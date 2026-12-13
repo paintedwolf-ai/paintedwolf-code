@@ -5,19 +5,28 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
@@ -732,5 +741,275 @@ func TestJobAndTerminalOutputRecallParityAndPolicyMigrationA7(t *testing.T) {
 	}
 	if !readerOnly.AuthorizedViews["job.output"] || readerOnly.AuthorizedViews["terminal.output"] {
 		t.Fatalf("expected only job.output authorized in reader-only projection, got %+v", readerOnly.AuthorizedViews)
+	}
+}
+
+type parityLiveOutputSink struct {
+	dirs map[string]string
+}
+
+func (s *parityLiveOutputSink) SessionOutputDir(sessionID string) (string, bool) {
+	d, ok := s.dirs[sessionID]
+	return d, ok
+}
+
+func (s *parityLiveOutputSink) RetainEndedFiles(context.Context, bgprocess.LiveEndedRetention) error {
+	return nil
+}
+
+func (s *parityLiveOutputSink) MaxSessionBytes() int64 { return 1 << 20 }
+
+// TestRealJobAndTerminalOutputPreRemovalParityA7 exercises the actual production
+// command_output and terminal_read handlers side by side with recall(job.output)
+// and recall(terminal.output) on equivalent independent session fixtures before
+// standalone reader removal.
+func TestRealJobAndTerminalOutputPreRemovalParityA7(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
+	legacySess := "a7-real-legacy"
+	recallSess := "a7-real-recall"
+	workerSess := "a7-real-worker"
+	for _, sid := range []string{legacySess, recallSess, workerSess} {
+		testdbseed.InsertSessionWithRoot(t, sqlDB, sid, testdbseed.DefaultProjectID, dir)
+	}
+
+	outLegacy := t.TempDir()
+	outRecall := t.TempDir()
+
+	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+	bg.SetLiveOutputSink(&parityLiveOutputSink{dirs: map[string]string{
+		legacySess: outLegacy,
+		recallSess: outRecall,
+	}})
+	t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
+
+	reg := tools.NewDefaultRegistry()
+	cmdOutTool := &command.CommandOutputTool{Registry: bg}
+	testutil.FailErr(t, "register command_output", reg.Register("command_output", cmdOutTool.Run))
+	testutil.FailErr(t, "register terminal tools", RegisterTerminalSessionTools(reg, bg))
+
+	svc := recall.NewService(sqlDB, "")
+	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	svc.SetRecordOperationGate(allowAllRecallGate)
+	testutil.FailErr(t, "BindRecallDomainViews", BindRecallDomainViews(svc, DomainViewBindings{
+		JobOutput:      cmdOutTool.Run,
+		TerminalOutput: terminal.ReadHandler(bg),
+	}))
+	testutil.FailErr(t, "RegisterRecallTool", RegisterRecallTool(reg, svc))
+
+	offered := []string{"recall", "command_output", "terminal_read", terminal.OpenToolName, terminal.SendToolName, terminal.CloseToolName}
+	plan := toolsurface.Compile(offered, nil)
+	makeCtx := func(sid, parent string) (context.Context, tools.ToolContext) {
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: sid, ParentSessionID: parent, ProjectID: testdbseed.DefaultProjectID},
+			Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
+			Turn:     tools.InvocationTurn{TurnOfferedToolNames: offered, TurnToolPlan: plan},
+		}
+		return toolreach.WithRequest(ctx, tools.TurnReach(tc)), tc
+	}
+
+	legacyCtx, legacyTC := makeCtx(legacySess, "")
+	recallCtx, recallTC := makeCtx(recallSess, "")
+	workerCtx, workerTC := makeCtx(workerSess, recallSess)
+
+	// --- Part 1: Real background job parity (cursor, approval, passive file opens, help, query, exit, worker/stale isolation) ---
+	startJob := func(sid string) (string, chan struct{}, chan struct{}, chan struct{}) {
+		p1 := make(chan struct{})
+		rel := make(chan struct{})
+		done := make(chan struct{})
+		h, err := bg.StartProgram(ctx, bgprocess.ProgramJobSpec{
+			SessionID:   sid,
+			ProjectID:   testdbseed.DefaultProjectID,
+			CommandLine: "parity-job",
+			OriginTool:  "command",
+			ToolCallID:  "call-" + sid,
+			Run: func(_ context.Context, stdout, stderr io.Writer) (bgprocess.ProgramJobResult, error) {
+				defer close(done)
+				_, _ = io.WriteString(stdout, "line-one\n")
+				_, _ = io.WriteString(stderr, "warn-one\n")
+				close(p1)
+				<-rel
+				_, _ = io.WriteString(stdout, "line-two\n")
+				return bgprocess.ProgramJobResult{ExitCode: 0}, nil
+			},
+		})
+		testutil.FailErr(t, "StartProgram "+sid, err)
+		<-p1
+		return h, p1, rel, done
+	}
+
+	hLegacy, _, relLegacy, doneLegacy := startJob(legacySess)
+	hRecall, _, relRecall, doneRecall := startJob(recallSess)
+
+	// Hold approval pause on both jobs and verify awaiting_approval parity.
+	endWaitLegacy := bg.BeginPersonWait(legacySess, hLegacy)
+	endWaitRecall := bg.BeginPersonWait(recallSess, hRecall)
+
+	// Passive reads of @output/jobs/<id>/status.json, recall help, and generic recall query
+	// must NOT alter cursor or observe exit.
+	if _, err := os.ReadFile(filepath.Join(outRecall, "jobs", hRecall, "status.json")); err != nil {
+		t.Fatalf("expected live status.json for %s: %v", hRecall, err)
+	}
+	_, err := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "job.output"}}}, recallTC)
+	testutil.FailErr(t, "recall help job.output", err)
+	_, err = reg.Run(recallCtx, "recall", map[string]any{"query": hRecall}, recallTC)
+	testutil.FailErr(t, "generic recall query", err)
+
+	rawLeg1, err := reg.Run(legacyCtx, "command_output", map[string]any{"handle": hLegacy, "cursor": 0}, legacyTC)
+	testutil.FailErr(t, "legacy command_output phase 1", err)
+	rawRec1, err := reg.Run(recallCtx, "recall", map[string]any{
+		"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": hRecall, "cursor": "0"}},
+	}, recallTC)
+	testutil.FailErr(t, "recall job.output phase 1", err)
+
+	var legObj1 map[string]any
+	testutil.FailErr(t, "unmarshal leg1", json.Unmarshal([]byte(rawLeg1), &legObj1))
+	var recRes1 recall.RecordResult
+	testutil.FailErr(t, "unmarshal rec1", json.Unmarshal([]byte(rawRec1), &recRes1))
+	recObj1 := recRes1.Data.(map[string]any)
+
+	if legObj1["awaiting_approval"] != true || recObj1["awaiting_approval"] != true {
+		t.Fatalf("awaiting_approval mismatch: leg=%v rec=%v", legObj1["awaiting_approval"], recObj1["awaiting_approval"])
+	}
+	if legObj1["next_cursor"] != recObj1["next_cursor"] || !reflect.DeepEqual(legObj1["chunks"], recObj1["chunks"]) {
+		t.Fatalf("phase 1 job output parity mismatch:\nleg=%#v\nrec=%#v", legObj1, recObj1)
+	}
+	if recRes1.NextRequest == nil || recRes1.NextRequest.Record.Params["cursor"] != recObj1["next_cursor"] {
+		t.Fatalf("expected canonical next_request cursor=%v, got %+v", recObj1["next_cursor"], recRes1.NextRequest)
+	}
+
+	// Worker isolation & stale handle rejection parity.
+	_, wErr := reg.Run(workerCtx, "recall", map[string]any{
+		"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": hRecall, "cursor": 0}},
+	}, workerTC)
+	if rej := toolrejection.AsToolReject(wErr); rej == nil || (rej.Code != "COMMAND_OUTPUT_NO_LIVE_JOB" && rej.Code != "BACKGROUND_HANDLE_NOT_FOUND") {
+		t.Fatalf("worker must not read parent job handle, got %v", wErr)
+	}
+
+	endWaitLegacy()
+	endWaitRecall()
+	close(relLegacy)
+	close(relRecall)
+	<-doneLegacy
+	<-doneRecall
+
+	// Phase 2: read with exact next_cursor and verify exit delivery parity.
+	rawLeg2, err := reg.Run(legacyCtx, "command_output", map[string]any{"handle": hLegacy, "cursor": legObj1["next_cursor"]}, legacyTC)
+	testutil.FailErr(t, "legacy command_output phase 2", err)
+	rawRec2, err := reg.Run(recallCtx, "recall", map[string]any{
+		"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": hRecall, "cursor": recObj1["next_cursor"]}},
+	}, recallTC)
+	testutil.FailErr(t, "recall job.output phase 2", err)
+
+	var legObj2 map[string]any
+	testutil.FailErr(t, "unmarshal leg2", json.Unmarshal([]byte(rawLeg2), &legObj2))
+	var recRes2 recall.RecordResult
+	testutil.FailErr(t, "unmarshal rec2", json.Unmarshal([]byte(rawRec2), &recRes2))
+	recObj2 := recRes2.Data.(map[string]any)
+	if legObj2["running"] != false || recObj2["running"] != false || legObj2["exit_code"] != recObj2["exit_code"] {
+		t.Fatalf("phase 2 exit parity mismatch:\nleg=%#v\nrec=%#v", legObj2, recObj2)
+	}
+
+	// --- Part 2: Real PTY parity (pagination, passive file/help/query non-consumption, timeout, exit, stale handle) ---
+	if runtime.GOOS == "windows" {
+		return
+	}
+	script := filepath.Join(dir, "pty_parity.sh")
+	body := "#!/bin/sh\nhead -c 1500 /dev/zero | tr '\\0' 'P'\nprintf '\\nREADY\\n'\nIFS= read -r line\nprintf 'ECHO:%s\\n' \"$line\"\n"
+	testutil.FailErr(t, "write pty parity script", os.WriteFile(script, []byte(body), 0o755))
+
+	openPTY := func(c context.Context, tc tools.ToolContext) terminal.OpenResult {
+		raw, err := reg.Run(c, terminal.OpenToolName, map[string]any{"command": script}, tc)
+		testutil.FailErr(t, "terminal_open", err)
+		var res terminal.OpenResult
+		testutil.FailErr(t, "unmarshal terminal_open", json.Unmarshal([]byte(raw), &res))
+		if res.OutputPath != "@output/terminals/"+res.ID+"/" {
+			t.Fatalf("unexpected output_path = %q", res.OutputPath)
+		}
+		if res.NextRequest == nil || res.NextRequest.Record.View != "terminal.output" {
+			t.Fatalf("expected canonical terminal.output next_request, got %+v", res.NextRequest)
+		}
+		return res
+	}
+
+	ptyLeg := openPTY(legacyCtx, legacyTC)
+	defer func() { _, _ = reg.Run(legacyCtx, terminal.CloseToolName, map[string]any{"id": ptyLeg.ID}, legacyTC) }()
+	ptyRec := openPTY(recallCtx, recallTC)
+	defer func() { _, _ = reg.Run(recallCtx, terminal.CloseToolName, map[string]any{"id": ptyRec.ID}, recallTC) }()
+
+	// Passive file read + recall help + generic query must NOT advance PTY cursor.
+	_, _ = os.ReadFile(filepath.Join(outRecall, "terminals", ptyRec.ID, "status.json"))
+	_, _ = os.ReadFile(filepath.Join(outRecall, "terminals", ptyRec.ID, "terminal.txt"))
+	_, err = reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "terminal.output"}}}, recallTC)
+	testutil.FailErr(t, "recall help terminal.output", err)
+	_, err = reg.Run(recallCtx, "recall", map[string]any{"query": ptyRec.ID}, recallTC)
+	testutil.FailErr(t, "generic recall query pty", err)
+
+	// Paginated first read (max_bytes=1024) on both independent PTYs.
+	rawTLeg1, err := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 2000, "max_bytes": 1024}, legacyTC)
+	testutil.FailErr(t, "legacy terminal_read page 1", err)
+	rawTRec1, err := reg.Run(recallCtx, "recall", map[string]any{
+		"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 150, "timeout_ms": 2000, "max_bytes": 1024}},
+	}, recallTC)
+	testutil.FailErr(t, "recall terminal.output page 1", err)
+
+	var tLeg1 terminal.TerminalReadResult
+	testutil.FailErr(t, "decode tLeg1", json.Unmarshal([]byte(rawTLeg1), &tLeg1))
+	var tRecWrap1 recall.RecordResult
+	testutil.FailErr(t, "decode tRecWrap1", json.Unmarshal([]byte(rawTRec1), &tRecWrap1))
+	tRecBytes1, _ := json.Marshal(tRecWrap1.Data)
+	var tRec1 terminal.TerminalReadResult
+	testutil.FailErr(t, "decode tRec1", json.Unmarshal(tRecBytes1, &tRec1))
+
+	if tLeg1.StartCursor != 0 || tRec1.StartCursor != 0 {
+		t.Fatalf("passive opens/help/query advanced PTY start_cursor: leg=%d rec=%d", tLeg1.StartCursor, tRec1.StartCursor)
+	}
+	if !tLeg1.PageContinuation || !tRec1.PageContinuation || tLeg1.BytesReturned != tRec1.BytesReturned {
+		t.Fatalf("PTY pagination parity mismatch: leg=(cont=%v bytes=%d) rec=(cont=%v bytes=%d)",
+			tLeg1.PageContinuation, tLeg1.BytesReturned, tRec1.PageContinuation, tRec1.BytesReturned)
+	}
+
+	// Drain remainder of READY banner on both, then verify quiet timeout parity.
+	_, err = reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 100, "timeout_ms": 2000}, legacyTC)
+	testutil.FailErr(t, "legacy drain", err)
+	_, err = reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 100, "timeout_ms": 2000}}}, recallTC)
+	testutil.FailErr(t, "recall drain", err)
+
+	rawTTimeoutLeg, err := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 40, "timeout_ms": 80}, legacyTC)
+	testutil.FailErr(t, "legacy quiet timeout", err)
+	rawTTimeoutRec, err := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 40, "timeout_ms": 80}}}, recallTC)
+	testutil.FailErr(t, "recall quiet timeout", err)
+	var ttLeg terminal.TerminalReadResult
+	testutil.FailErr(t, "decode ttLeg", json.Unmarshal([]byte(rawTTimeoutLeg), &ttLeg))
+	var ttRecWrap recall.RecordResult
+	testutil.FailErr(t, "decode ttRecWrap", json.Unmarshal([]byte(rawTTimeoutRec), &ttRecWrap))
+	ttRecBytes, _ := json.Marshal(ttRecWrap.Data)
+	var ttRec terminal.TerminalReadResult
+	testutil.FailErr(t, "decode ttRec", json.Unmarshal(ttRecBytes, &ttRec))
+	if !ttLeg.Running || !ttRec.Running || ttLeg.BytesReturned != 0 || ttRec.BytesReturned != 0 {
+		t.Fatalf("PTY quiet timeout parity mismatch: leg=%+v rec=%+v", ttLeg, ttRec)
+	}
+
+	// Send input -> verify ECHO + exit delivery parity.
+	_, err = reg.Run(legacyCtx, terminal.SendToolName, map[string]any{"id": ptyLeg.ID, "input": "bye{Enter}"}, legacyTC)
+	testutil.FailErr(t, "legacy send", err)
+	_, err = reg.Run(recallCtx, terminal.SendToolName, map[string]any{"id": ptyRec.ID, "input": "bye{Enter}"}, recallTC)
+	testutil.FailErr(t, "recall send", err)
+
+	rawTExitLeg, err := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 2000}, legacyTC)
+	testutil.FailErr(t, "legacy exit read", err)
+	rawTExitRec, err := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 150, "timeout_ms": 2000}}}, recallTC)
+	testutil.FailErr(t, "recall exit read", err)
+	if !strings.Contains(rawTExitLeg, "ECHO:bye") || !strings.Contains(rawTExitRec, "ECHO:bye") {
+		t.Fatalf("PTY exit output mismatch:\nleg=%s\nrec=%s", rawTExitLeg, rawTExitRec)
+	}
+
+	// Stale / worker-isolated PTY handle returns TERMINAL_NOT_FOUND on both.
+	_, staleErr := reg.Run(workerCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID}}}, workerTC)
+	if rej := toolrejection.AsToolReject(staleErr); rej == nil || rej.Code != "TERMINAL_NOT_FOUND" {
+		t.Fatalf("expected TERMINAL_NOT_FOUND for worker-isolated PTY handle, got %v", staleErr)
 	}
 }
