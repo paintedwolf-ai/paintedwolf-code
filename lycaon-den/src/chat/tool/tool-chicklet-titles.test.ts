@@ -187,24 +187,37 @@ describe("tool-chicklet-titles", () => {
     expect(toolSummaryFields(part).title).toBe("git_status");
   });
 
-  it("renders historical retired edit-family receipts without failing", () => {
+  it("renders historical retired edit-family receipts with uncatalogued fallback identity", () => {
     for (const [tool, args] of Object.entries({
       edit: { path: "pkg/foo.go" },
       replace_lines: { path: "pkg/foo.go" },
       code_rewrite: { path: "pkg/foo.go", pattern: "a", rewrite: "b" },
     })) {
-      const part = toolPartFromCall(
+      const result = {
+        id: `tr-hist-${tool}`,
+        role: "tool" as const,
+        origin: "tool" as const,
+        authority: "none" as const,
+        trust_tier: "untrusted" as const,
+        content: "ok",
+        tool_result: { content: "ok", outcome: "completed" as const },
+        created_at: "t",
+      };
+      const withPath = toolPartFromCall(
         { id: `tc-hist-${tool}`, name: tool, args },
-        {
-          id: `tr-hist-${tool}`,
-          role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
-          content: "ok",
-          tool_result: { content: "ok", outcome: "completed" },
-          created_at: "t",
-        },
+        result,
         "asst",
       );
-      expect(toolSummaryFields(part).title.length).toBeGreaterThan(0);
+      expect(withPath.status).toBe("completed");
+      expect(toolSummaryFields(withPath).title).toBe("pkg/foo.go");
+
+      const bare = toolPartFromCall(
+        { id: `tc-hist-bare-${tool}`, name: tool, args: {} },
+        result,
+        "asst",
+      );
+      expect(bare.status).toBe("completed");
+      expect(toolSummaryFields(bare).title).toBe(tool);
     }
   });
 

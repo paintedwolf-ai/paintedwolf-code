@@ -143,7 +143,7 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 	testutil.FailErr(t, "load stock profiles", err)
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
 	registry := tools.NewDefaultRegistry()
-	for _, name := range []string{"code_rewrite", "command", "verify"} {
+	for _, name := range []string{"command", "verify"} {
 		contract, _ := toolcontract.Lookup(name)
 		testutil.FailErr(t, "register "+name, registry.RegisterDefinition(tools.Definition{
 			Meta:     tools.ToolMeta{Name: name, ArgsSchema: map[string]any{"type": "object"}},
@@ -168,28 +168,36 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 		profile, surface, program string
 		want                      bool
 	}{
-		{"implement", "", "code-rewrite", true},
+		{"implement", "", "tee", true},
+		{"implement", "", "code-rewrite", false},
 		{"implement", "", "repo-map", false},
 		{"implement", "", "summarize", false},
 		{"implement", "", "outline", false},
+		{"explore_readonly", "", "tee", false},
 		{"explore_readonly", "", "code-rewrite", false},
 		{"explore_readonly", "", "repo-map", false},
 		{"explore_readonly", "", "summarize", false},
-		{"editor_file", "", "code-rewrite", true},
+		{"editor_file", "", "tee", true},
+		{"editor_file", "", "code-rewrite", false},
 		{"editor_file", "", "repo-map", false},
 		{"editor_file", "", "summarize", false},
+		{"plan_write_only", "", "tee", false},
 		{"plan_write_only", "", "code-rewrite", false},
 		{"plan_write_only", "", "repo-map", false},
 		{"plan_write_only", "", "summarize", false},
-		{"coordinator", "implement_investigate", "code-rewrite", true},
+		{"coordinator", "implement_investigate", "tee", true},
+		{"coordinator", "implement_investigate", "code-rewrite", false},
 		{"coordinator", "implement_investigate", "repo-map", false},
 		{"coordinator", "implement_investigate", "summarize", false},
+		{"coordinator", "implement_routing", "tee", false},
 		{"coordinator", "implement_routing", "code-rewrite", false},
 		{"coordinator", "implement_routing", "repo-map", false},
 		{"coordinator", "implement_routing", "summarize", false},
+		{"coordinator", "recon_reconcile", "tee", false},
 		{"coordinator", "recon_reconcile", "code-rewrite", false},
 		{"coordinator", "recon_reconcile", "repo-map", false},
 		{"coordinator", "recon_reconcile", "summarize", false},
+		{"coordinator", "implement_synthesis", "tee", false},
 		{"coordinator", "implement_synthesis", "code-rewrite", false},
 		{"coordinator", "implement_synthesis", "repo-map", false},
 		{"coordinator", "implement_synthesis", "summarize", false},

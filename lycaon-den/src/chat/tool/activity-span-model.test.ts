@@ -69,11 +69,15 @@ describe("weighted activity headlines", () => {
     expect(span.label).toBe("editing files");
   });
 
-  it("renders historical retired edit receipts without throwing", () => {
+  it("renders historical retired edit receipts using the uncatalogued tool name", () => {
     const span = spanOf([
       tool(part("h1", "edit", "a.go", { kind: "write" })),
     ]);
-    expect(span.label.length).toBeGreaterThan(0);
+    expect(span.label).toBe("edit");
+    expect(span.entries[0]?.kind).toBe("tool");
+    if (span.entries[0]?.kind === "tool") {
+      expect(span.entries[0].part.status).toBe("completed");
+    }
   });
 
   it("does not let incidental bookkeeping rename substantive work", () => {
