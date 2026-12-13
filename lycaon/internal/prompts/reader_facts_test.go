@@ -1,6 +1,8 @@
 package prompts_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -19,6 +21,8 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	anthropicprovider "github.com/lycaon/lycaon/internal/llm/providers/anthropic"
+	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/promptunit"
@@ -26,6 +30,7 @@ import (
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func expectedReaderFactKeySet(t *testing.T, eff *extpacks.EffectiveCatalog) (topKeys map[string]bool, nestedKeys map[string]map[string]bool) {
@@ -281,14 +286,155 @@ func TestEveryDeclaredReaderFactScalarIsReadByAtLeastOneShippedTemplate(t *testi
 		}
 	}
 
+	bindings, err := prompts.HostReaderBindings(eff)
+	testutil.FailErr(t, "HostReaderBindings", err)
+
 	var unused []string
 	for _, name := range prompts.DeclaredReaderFactScalarNames() {
-		if !referenced[name] {
-			unused = append(unused, name)
+		if referenced[name] {
+			continue
 		}
+		consumers := bindings.HostConsumersForScalar(name)
+		if len(consumers) == 0 {
+			unused = append(unused, name)
+			continue
+		}
+		verifyHostConsumerBehavioralContract(t, eff, name, consumers)
 	}
 	if len(unused) > 0 {
-		t.Fatalf("declared scalar reader facts unread by any shipped template or skill: %v", unused)
+		t.Fatalf("declared scalar reader facts unread by any shipped template, skill, or verified host consumer: %v", unused)
+	}
+}
+
+func verifyHostConsumerBehavioralContract(
+	t *testing.T,
+	eff *extpacks.EffectiveCatalog,
+	scalarName string,
+	consumers []prompts.ReaderHostConsumer,
+) {
+	t.Helper()
+	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
+	testutil.FailErr(t, "LoadToolProfilesWithCatalog", err)
+
+	switch scalarName {
+	case prompts.ReaderFactBundledPythonPublicImports.Name:
+		baseMeta := tools.ToolMeta{
+			Name:        "command",
+			Description: "Run a command.",
+			ArgsSchema:  map[string]any{"type": "object"},
+		}
+		marshalOffers := func(offer toolcontract.CommandPythonOfferView) (openAIWire, anthropicWire []byte) {
+			projected := tools.ApplyCommandPythonOffer([]tools.ToolMeta{baseMeta}, offer)
+			oai, err := json.Marshal(openaicompat.ProjectTools(projected))
+			testutil.FailErr(t, "marshal openaicompat wire tools", err)
+			ant, err := json.Marshal(anthropicprovider.ProjectTools(projected))
+			testutil.FailErr(t, "marshal anthropic wire tools", err)
+			return oai, ant
+		}
+		baseOAI, baseAnt := marshalOffers(toolcontract.CommandPythonOfferView{})
+
+		for _, c := range consumers {
+			for _, profileID := range []string{prompts.CoordinatorProfileID, "implement"} {
+				rA, err := prompts.NewReader(prompts.HostFacts{
+					Catalog:   eff,
+					Profiles:  profiles,
+					RootCount: 1,
+					PythonServices: toolcontract.PythonServices{
+						Runtime:       true,
+						ImageID:       "fixture-a",
+						PublicImports: []string{"alpha_pkg", "beta.sub"},
+					},
+				}, prompts.TurnProjection{ProfileID: profileID, Declared: true})
+				testutil.FailErr(t, "NewReader fixture A", err)
+
+				// Restricted Reader after removing command must not project bundled Python imports.
+				nonCommand := make([]string, 0, len(rA.Offered()))
+				for _, toolName := range rA.Offered() {
+					if toolName != "command" {
+						nonCommand = append(nonCommand, toolName)
+					}
+				}
+				rRestricted, err := rA.Restricted(nonCommand)
+				testutil.FailErr(t, "Restricted without command", err)
+
+				rB, err := prompts.NewReader(prompts.HostFacts{
+					Catalog:   eff,
+					Profiles:  profiles,
+					RootCount: 1,
+					PythonServices: toolcontract.PythonServices{
+						Runtime:       true,
+						ImageID:       "fixture-b",
+						PublicImports: []string{"gamma_pkg"},
+					},
+				}, prompts.TurnProjection{ProfileID: profileID, Declared: true})
+				testutil.FailErr(t, "NewReader fixture B", err)
+
+				rEmpty, err := prompts.NewReader(prompts.HostFacts{
+					Catalog:   eff,
+					Profiles:  profiles,
+					RootCount: 1,
+					PythonServices: toolcontract.PythonServices{
+						Runtime:       true,
+						ImageID:       "fixture-empty",
+						PublicImports: []string{},
+					},
+				}, prompts.TurnProjection{ProfileID: profileID, Declared: true})
+				testutil.FailErr(t, "NewReader fixture empty", err)
+
+				rAbsent, err := prompts.NewReader(prompts.HostFacts{
+					Catalog:        eff,
+					Profiles:       profiles,
+					RootCount:      1,
+					PythonServices: toolcontract.PythonServices{Runtime: false},
+				}, prompts.TurnProjection{ProfileID: profileID, Declared: true})
+				testutil.FailErr(t, "NewReader fixture absent", err)
+
+				projA := c.Project(rA)
+				projB := c.Project(rB)
+				projEmpty := c.Project(rEmpty)
+				projAbsent := c.Project(rAbsent)
+				projRestricted := c.Project(rRestricted)
+				if reflect.DeepEqual(projA, projB) {
+					t.Fatalf("host consumer %s (%s) ignored %s change between independent fixtures: %+v", c.Symbol, profileID, scalarName, projA)
+				}
+				if reflect.DeepEqual(projEmpty, projAbsent) {
+					t.Fatalf("host consumer %s (%s) conflated empty and absent %s: %+v", c.Symbol, profileID, scalarName, projEmpty)
+				}
+				if !reflect.DeepEqual(projRestricted, projAbsent) {
+					t.Fatalf("host consumer %s (%s) retained %s on Restricted Reader without command: %+v", c.Symbol, profileID, scalarName, projRestricted)
+				}
+
+				offerA, okA := projA.(toolcontract.CommandPythonOfferView)
+				offerB, okB := projB.(toolcontract.CommandPythonOfferView)
+				offerEmpty, okEmpty := projEmpty.(toolcontract.CommandPythonOfferView)
+				offerAbsent, okAbsent := projAbsent.(toolcontract.CommandPythonOfferView)
+				offerRestricted, okRestricted := projRestricted.(toolcontract.CommandPythonOfferView)
+				if !okA || !okB || !okEmpty || !okAbsent || !okRestricted {
+					t.Fatalf("host consumer %s returned unexpected projection type %T", c.Symbol, projA)
+				}
+
+				oaiA, antA := marshalOffers(offerA)
+				oaiB, antB := marshalOffers(offerB)
+				oaiEmpty, antEmpty := marshalOffers(offerEmpty)
+				oaiAbsent, antAbsent := marshalOffers(offerAbsent)
+				oaiRestricted, antRestricted := marshalOffers(offerRestricted)
+
+				if bytes.Equal(oaiA, oaiB) || !bytes.Contains(oaiA, []byte("alpha_pkg")) || !bytes.Contains(oaiA, []byte("beta.sub")) || !bytes.Contains(oaiB, []byte("gamma_pkg")) {
+					t.Fatalf("openaicompat wire offer (%s) failed to reflect %s: A=%s B=%s", profileID, scalarName, oaiA, oaiB)
+				}
+				if bytes.Equal(antA, antB) || !bytes.Contains(antA, []byte("alpha_pkg")) || !bytes.Contains(antA, []byte("beta.sub")) || !bytes.Contains(antB, []byte("gamma_pkg")) {
+					t.Fatalf("anthropic wire offer (%s) failed to reflect %s: A=%s B=%s", profileID, scalarName, antA, antB)
+				}
+				if bytes.Equal(oaiEmpty, oaiAbsent) || !bytes.Equal(oaiAbsent, baseOAI) || !bytes.Equal(oaiRestricted, baseOAI) {
+					t.Fatalf("openaicompat wire offer (%s) failed empty/absent/restricted distinction: empty=%s absent=%s restricted=%s", profileID, oaiEmpty, oaiAbsent, oaiRestricted)
+				}
+				if bytes.Equal(antEmpty, antAbsent) || !bytes.Equal(antAbsent, baseAnt) || !bytes.Equal(antRestricted, baseAnt) {
+					t.Fatalf("anthropic wire offer (%s) failed empty/absent/restricted distinction: empty=%s absent=%s restricted=%s", profileID, antEmpty, antAbsent, antRestricted)
+				}
+			}
+		}
+	default:
+		t.Fatalf("declared scalar %q has registered host consumer(s) %+v but no behavioral contract verifier in TestEveryDeclaredReaderFactScalarIsReadByAtLeastOneShippedTemplate", scalarName, consumers)
 	}
 }
 

@@ -235,16 +235,19 @@ type ReaderAssemblyOptions struct {
 	RequireComplete  bool
 	RequiredScalars  []string
 	RequiredFamilies []string
+	HostConsumers    []ReaderHostConsumer
 }
 
 // ReaderBindingSet is an immutable, validated set of Reader bindings resolved against
 // one specific ReaderFactVocabulary (derived from reader-facts.yaml + effective catalog).
 type ReaderBindingSet struct {
-	vocab       ReaderFactVocabulary
-	familyByPat map[string]ReaderFactFamilySpec
-	scalars     map[string][]ReaderBindingRegistration
-	families    map[string][]ReaderBindingRegistration
-	sources     map[string]bool
+	vocab               ReaderFactVocabulary
+	familyByPat         map[string]ReaderFactFamilySpec
+	scalars             map[string][]ReaderBindingRegistration
+	families            map[string][]ReaderBindingRegistration
+	sources             map[string]bool
+	hostConsumers       []ReaderHostConsumer
+	hostConsumersByFact map[string][]ReaderHostConsumer
 }
 
 // AssembleReaderBindings validates and indexes typed Reader bindings against vocab.
@@ -276,6 +279,12 @@ func AssembleReaderBindings(
 	if err := set.validateCompleteness(opts); err != nil {
 		return nil, err
 	}
+	consumers, byFact, err := validateReaderHostConsumers(vocab, opts.HostConsumers)
+	if err != nil {
+		return nil, err
+	}
+	set.hostConsumers = consumers
+	set.hostConsumersByFact = byFact
 	return set, nil
 }
 
