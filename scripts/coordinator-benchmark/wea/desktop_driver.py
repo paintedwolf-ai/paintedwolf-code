@@ -23,7 +23,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 from wea.native_den_linux import parse_png_info, run_linux_native_den, run_linux_tauri_native
 from wea.native_den_macos import run_macos_tauri_native
 from wea.provenance import REPO_ROOT, collect_provenance
-from wea.receipt_sink import emit_checked_stdout, serialize_and_screen, write_checked_receipt
+from wea.receipt_sink import emit_checked_stdout, emit_native_receipt, serialize_and_screen
 
 
 def _api_readback(api_url: str, token: str, path: str) -> Any:
@@ -41,19 +41,13 @@ def _write_wkwebview_receipt(
     *,
     forbidden_values: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    checked = serialize_and_screen(
+    return emit_native_receipt(
+        out / "native-den-macos-wkwebview-receipt.json",
         receipt,
-        failure_receipt={
-            "schema": receipt.get("schema", "wea-native-den-macos-wkwebview-v1"),
-            "tier": receipt.get("tier", "native-den-wkwebview"),
-            "status": "blocked",
-            "blocked_reason": "canary_in_receipt",
-            "passed": False,
-        },
+        default_schema="wea-native-den-macos-wkwebview-v1",
+        default_tier="native-den-wkwebview",
         forbidden_values=forbidden_values,
     )
-    write_checked_receipt(out / "native-den-macos-wkwebview-receipt.json", checked)
-    return checked.payload
 
 
 def run_macos_wkwebview_native(

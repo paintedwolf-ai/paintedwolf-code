@@ -40,33 +40,9 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from wea.observers import read_host_process_table
 from wea.provenance import REPO_ROOT, collect_provenance
-from wea.receipt_sink import emit_checked_stdout, serialize_and_screen, write_checked_receipt
+from wea.receipt_sink import emit_native_receipt
 
 _LISTENING_ADDR_RE = re.compile(r"server listening[^\n]*\baddr=(127\.0\.0\.1:\d+)")
-
-
-def _emit_native_receipt(
-    path: pathlib.Path,
-    receipt: dict[str, Any],
-    *,
-    forbidden_values: tuple[str, ...] = (),
-    emit_stdout: bool = False,
-) -> dict[str, Any]:
-    checked = serialize_and_screen(
-        receipt,
-        failure_receipt={
-            "schema": receipt.get("schema", "wea-native-den-linux-v1"),
-            "tier": receipt.get("tier", "native-den-linux"),
-            "status": "blocked",
-            "blocked_reason": "canary_in_receipt",
-            "passed": False,
-        },
-        forbidden_values=forbidden_values,
-    )
-    write_checked_receipt(path, checked)
-    if emit_stdout:
-        emit_checked_stdout(checked)
-    return checked.payload
 
 FIRST_RUN_DONE = """
 localStorage.setItem("paintedwolf.app-state.v1.onboarding", JSON.stringify({ completedSetupRevision: 2, completedLocalModelStepRevision: 2 }));
@@ -962,11 +938,9 @@ def run_linux_native_den(
                     page.kill()
                     page.wait()
 
-    return _emit_native_receipt(
-        out / "native-den-linux-webkitgtk-receipt.json",
-        receipt,
-        forbidden_values=(token,) if token else (),
-        emit_stdout=emit_stdout,
+    return emit_native_receipt(
+        out / "native-den-linux-webkitgtk-receipt.json", receipt,
+        forbidden_values=(token,) if token else (), emit_stdout=emit_stdout,
     )
 
 
@@ -1011,11 +985,7 @@ def run_linux_tauri_native(
             "provenance": prov,
             "passed": False,
         }
-        return _emit_native_receipt(
-            out / "native-den-linux-tauri-receipt.json",
-            receipt,
-            forbidden_values=(token,) if token else (),
-        )
+        return emit_native_receipt(out / "native-den-linux-tauri-receipt.json", receipt, forbidden_values=(token,) if token else ())
 
     app_sha = hashlib.sha256(app_path.read_bytes()).hexdigest()
     seeded_store_db = False
@@ -1388,11 +1358,7 @@ def run_linux_tauri_native(
     finally:
         owned.close()
 
-    return _emit_native_receipt(
-        out / "native-den-linux-tauri-receipt.json",
-        receipt,
-        forbidden_values=tuple(sensitive_tokens),
-    )
+    return emit_native_receipt(out / "native-den-linux-tauri-receipt.json", receipt, forbidden_values=sensitive_tokens)
 
 
 def main(argv: list[str] | None = None) -> int:

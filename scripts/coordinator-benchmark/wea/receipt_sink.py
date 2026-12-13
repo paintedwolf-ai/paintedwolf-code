@@ -148,3 +148,30 @@ def emit_checked_stdout(checked: CheckedReceipt) -> None:
         return
     sys.stdout.write(checked.raw_bytes.decode("utf-8"))
     sys.stdout.flush()
+
+
+def emit_native_receipt(
+    path: pathlib.Path,
+    receipt: Mapping[str, Any],
+    *,
+    default_schema: str = "wea-native-den-linux-v1",
+    default_tier: str = "native-den-linux",
+    forbidden_values: Iterable[str] = (),
+    emit_stdout: bool = False,
+) -> dict[str, Any]:
+    """Serialize, screen, persist, and optionally emit a native desktop receipt."""
+    checked = serialize_and_screen(
+        receipt,
+        failure_receipt={
+            "schema": receipt.get("schema", default_schema),
+            "tier": receipt.get("tier", default_tier),
+            "status": "blocked",
+            "blocked_reason": "canary_in_receipt",
+            "passed": False,
+        },
+        forbidden_values=forbidden_values,
+    )
+    write_checked_receipt(path, checked)
+    if emit_stdout:
+        emit_checked_stdout(checked)
+    return checked.payload
