@@ -3,6 +3,7 @@ package providerretry
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -106,14 +107,28 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 				return nil, err
 			}
 		}
-		if waitErr := a.awaitWithLease(ctx, retries, fault, delay); waitErr != nil {
+		if waitErr := a.awaitWithLease(ctx, budget, retries, fault, delay); waitErr != nil {
+			if errors.Is(waitErr, ErrCapacityWindowExpired) {
+				return nil, a.exhausted(fault, lastBody, budget.Attempts())
+			}
 			return nil, waitErr
 		}
 		retries++
 	}
 }
 
-func (a ProviderAttempt) awaitWithLease(ctx context.Context, retries int, fault Fault, delay time.Duration) error {
+func (a ProviderAttempt) awaitWithLease(ctx context.Context, budget *DeliveryBudget, retries int, fault Fault, delay time.Duration) error {
+	nowFn := a.Policy.now
+	_, _, hasCapFault := budget.CapacityFaultState()
+	var capDeadline time.Time
+	var hasCapDeadline bool
+	if hasCapFault {
+		now := nowFn()
+		capDeadline, hasCapDeadline = budget.effectiveCapacityDeadline(ctx, a.Policy.CapacitySchedule().Window(), now)
+		if hasCapDeadline && !now.Add(delay).Before(capDeadline) {
+			return ErrCapacityWindowExpired
+		}
+	}
 	next := retries + 2
 	if fault.Delivery.Attempts != 0 {
 		next = fault.Delivery.Attempts + 1
@@ -134,8 +149,29 @@ func (a ProviderAttempt) awaitWithLease(ctx context.Context, retries int, fault 
 	if err := a.Policy.sleepFn()(ctx, delay); err != nil {
 		return err
 	}
+	if hasCapFault && hasCapDeadline && !nowFn().Before(capDeadline) {
+		return ErrCapacityWindowExpired
+	}
 	if lease != nil {
-		return lease.ReacquireAfterWait(ctx)
+		reacquireCtx := ctx
+		var cancelReacquire context.CancelFunc
+		if hasCapFault && hasCapDeadline {
+			remaining := capDeadline.Sub(nowFn())
+			if remaining <= 0 {
+				return ErrCapacityWindowExpired
+			}
+			reacquireCtx, cancelReacquire = context.WithDeadlineCause(ctx, time.Now().Add(remaining), ErrCapacityWindowExpired)
+			defer cancelReacquire()
+		}
+		if err := lease.ReacquireAfterWait(reacquireCtx); err != nil {
+			if hasCapFault && hasCapDeadline && ctx.Err() == nil && errors.Is(context.Cause(reacquireCtx), ErrCapacityWindowExpired) {
+				return ErrCapacityWindowExpired
+			}
+			return err
+		}
+	}
+	if hasCapFault && hasCapDeadline && !nowFn().Before(capDeadline) {
+		return ErrCapacityWindowExpired
 	}
 	return nil
 }

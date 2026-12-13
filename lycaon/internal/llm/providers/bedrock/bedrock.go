@@ -233,6 +233,13 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		if !providerretry.ShouldRetryFault(p.httpRetry, retries, fault) {
 			break
 		}
+		delay := providerretry.WaitForFault(p.httpRetry, retries, fault)
+		if _, _, hasCapFault := budget.CapacityFaultState(); hasCapFault {
+			now := time.Now()
+			if capDeadline, hasCapDeadline := budget.EffectiveCapacityDeadline(ctx, p.httpRetry.CapacitySchedule().Window(), now); hasCapDeadline && !now.Add(delay).Before(capDeadline) {
+				break
+			}
+		}
 		lease := providerretry.DispatchLeaseFromContext(ctx)
 		if lease != nil {
 			lease.ReleaseForWait()
@@ -241,7 +248,27 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 			return nil, waitErr
 		}
 		if lease != nil {
-			if reacquireErr := lease.ReacquireAfterWait(ctx); reacquireErr != nil {
+			reacquireCtx := ctx
+			var cancelReacquire context.CancelFunc
+			if _, _, hasCapFault := budget.CapacityFaultState(); hasCapFault {
+				now := time.Now()
+				if capDeadline, hasCapDeadline := budget.EffectiveCapacityDeadline(ctx, p.httpRetry.CapacitySchedule().Window(), now); hasCapDeadline {
+					remaining := capDeadline.Sub(now)
+					if remaining <= 0 {
+						break
+					}
+					reacquireCtx, cancelReacquire = context.WithDeadlineCause(ctx, time.Now().Add(remaining), providerretry.ErrCapacityWindowExpired)
+				}
+			}
+			reacquireErr := lease.ReacquireAfterWait(reacquireCtx)
+			expiredReacquire := cancelReacquire != nil && ctx.Err() == nil && errors.Is(context.Cause(reacquireCtx), providerretry.ErrCapacityWindowExpired)
+			if cancelReacquire != nil {
+				cancelReacquire()
+			}
+			if reacquireErr != nil {
+				if expiredReacquire {
+					break
+				}
 				return nil, reacquireErr
 			}
 		}

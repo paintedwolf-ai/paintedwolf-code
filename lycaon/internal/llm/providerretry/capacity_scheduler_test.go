@@ -630,4 +630,62 @@ func TestCapacitySchedulerPreservesDistinctAdmissionErrorAndMixed503Then429Bound
 			t.Fatalf("writes = %d, want 2 (503 + 429; delayed retry must not send past capacity expiry)", writes)
 		}
 	})
+
+	t.Run("mixed 503 then non-adaptive 429 with long Retry-After terminates promptly without late reacquire or stale Retry-After", func(t *testing.T) {
+		t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+		clk := newFakeClock(t0)
+		lease := &blockingReacquireLease{held: true}
+		policy := ProviderHTTPRetry{
+			RateLimit: &ProviderRatePolicy{
+				Adaptive:          false,
+				Scope:             "provider",
+				InitialMs:         100,
+				MaxBackoffMs:      1000,
+				RecoverySuccesses: 2,
+			},
+			MaxRetries:  2,
+			MaxWaitMs:   60000,
+			BackoffMs:   []int{10, 20},
+			Statuses:    []int{http.StatusTooManyRequests},
+			WaitHeaders: []string{"Retry-After"},
+			Capacity: &ProviderCapacityMapping{
+				Statuses:    []int{http.StatusServiceUnavailable},
+				WaitHeaders: []string{"Retry-After"},
+			},
+		}.BindCapacitySchedule(CapacityRetrySchedule{
+			WindowMs:         50,
+			InitialBackoffMs: 10,
+			MaxBackoffMs:     20,
+		}).BindClockAndSleep(clk.Now, clk.Sleep, zeroJitter)
+
+		writes := 0
+		ctx := WithDispatchLease(WithDeliveryBudget(t.Context(), WithBudgetClock(clk.Now), WithCapacityWindow(50*time.Millisecond)), lease)
+		_, err := RunProviderAttempts(ctx, ProviderAttempt{
+			ProviderID: "r", Model: "m", Policy: policy,
+			Send: func(sendCtx context.Context) (*http.Response, error) {
+				markWrite(sendCtx)
+				writes++
+				if writes == 1 {
+					return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
+				}
+				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"120"}}, Body: http.NoBody}, nil
+			},
+		})
+		rateErr, ok := failure.AsProviderRateLimited(err)
+		if !ok {
+			t.Fatalf("err = %v, want ProviderRateLimitedError with 429's own Retry-After", err)
+		}
+		if rateErr.RetryAfter != 120*time.Second {
+			t.Fatalf("RetryAfter = %v, want 120s (429's own Retry-After)", rateErr.RetryAfter)
+		}
+		if writes != 2 {
+			t.Fatalf("writes = %d, want 2 (no late write after non-adaptive 429 crosses capacity expiry)", writes)
+		}
+		if clk.Now().Sub(t0) != 10*time.Millisecond {
+			t.Fatalf("clock advanced %v, want 10ms (must not sleep 120s past capacity expiry)", clk.Now().Sub(t0))
+		}
+		if lease.reacquired != 1 {
+			t.Fatalf("lease.reacquired = %d, want 1 (no late reacquire after 429)", lease.reacquired)
+		}
+	})
 }
