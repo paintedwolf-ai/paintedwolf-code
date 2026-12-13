@@ -369,9 +369,6 @@ func publishProfileAndRunnerScalars(
 ) error {
 	writeTools := orderedEnabledTools(nativeWriteTools, offeredSet)
 	runnerMutates := commandEffectFlags(true, effects).mutation
-	if offeredSet["python"] && runnerMutates {
-		writeTools = append([]string{"python"}, writeTools...)
-	}
 	if command.mutation {
 		writeTools = append([]string{"command"}, writeTools...)
 	}
