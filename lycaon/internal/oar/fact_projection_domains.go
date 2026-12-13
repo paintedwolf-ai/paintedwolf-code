@@ -243,3 +243,129 @@ func publishDerivedMap(pub *FactPublisher, sourceSymbol string, m map[string]any
 	}
 	return nil
 }
+
+// publishFixtureObservations routes conformance/scenario fixture inputs through the
+// validated FactPublisher rather than overlaying raw gc.Published maps onto the output.
+// Unknown keys are ignored, wrong types and inapplicable contexts fail with an error,
+// engine-authority facts cannot be overridden (derived from BindingRegistration.Authority
+// without a hand-maintained exclusion list), and non-zero authoritative domain writes
+// are never overwritten.
+func publishFixtureObservations(pub *FactPublisher, gc *GuardContext, decl *EngineDeclaration, reservedReview map[string]bool) error {
+	if gc == nil || len(gc.fixtureInputs) == 0 {
+		return nil
+	}
+	env := pub.set.Environment()
+	customHostPrefix := ""
+	if decl != nil && !isPaintedWolfHost(decl) && strings.TrimSpace(decl.Host) != "" {
+		customHostPrefix = strings.TrimSpace(decl.Host) + "."
+	}
+	names := make([]string, 0, len(gc.fixtureInputs))
+	for name := range gc.fixtureInputs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if reservedReview[name] {
+			return fmt.Errorf("oar fixture binding %s: reserved review fact must use ReviewObservation", name)
+		}
+		factDecl, declared := env.Facts[name]
+		if !declared {
+			continue
+		}
+		raw := gc.fixtureInputs[name]
+		decoded := decodeFixtureFactValue(factDecl.Type, raw)
+		normalized, ok := normalizeFactValue(factDecl.Type, decoded)
+		if !ok {
+			return fmt.Errorf("oar fixture binding %s: value of type %T does not match declared type %s", name, raw, factDecl.Type)
+		}
+		if customHostPrefix != "" && strings.HasPrefix(name, customHostPrefix) && len(pub.set.FactBindings(name)) == 0 {
+			if err := pub.recordWrite(name, normalized, AuthorityAuthoritative, "oar.conformance.fixture"); err != nil {
+				return fmt.Errorf("oar fixture binding %s: %w", name, err)
+			}
+			continue
+		}
+		reg, err := pub.set.selectFactBinding(name, pub.evalCtx)
+		if err != nil {
+			return fmt.Errorf("oar fixture binding %s: %w", name, err)
+		}
+		if reg.Authority == AuthorityEngine {
+			continue
+		}
+		if pub.Present(name) && pub.authority[name] >= AuthorityAuthoritative && !isZeroOARValue(factDecl.Type, pub.values[name]) {
+			continue
+		}
+		if err := pub.recordWrite(name, normalized, reg.Authority, reg.Source.Symbol); err != nil {
+			return fmt.Errorf("oar fixture binding %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func decodeFixtureFactValue(typ oarcore.FactType, raw any) any {
+	switch typ {
+	case oarcore.TypeInt:
+		if f, ok := raw.(float64); ok && f == float64(int64(f)) {
+			return int64(f)
+		}
+	case oarcore.TypeDouble:
+		switch n := raw.(type) {
+		case int:
+			return float64(n)
+		case int64:
+			return float64(n)
+		}
+	case oarcore.TypeListString:
+		if list, ok := raw.([]any); ok {
+			out := make([]string, 0, len(list))
+			for _, item := range list {
+				s, isStr := item.(string)
+				if !isStr {
+					return raw
+				}
+				out = append(out, s)
+			}
+			return out
+		}
+	case oarcore.TypeListMap:
+		if list, ok := raw.([]any); ok {
+			out := make([]map[string]any, 0, len(list))
+			for _, item := range list {
+				m, isMap := item.(map[string]any)
+				if !isMap {
+					return raw
+				}
+				out = append(out, m)
+			}
+			return out
+		}
+	}
+	return raw
+}
+
+func isZeroOARValue(typ oarcore.FactType, value any) bool {
+	switch typ {
+	case oarcore.TypeBool:
+		v, _ := value.(bool)
+		return !v
+	case oarcore.TypeInt:
+		v, _ := value.(int64)
+		return v == 0
+	case oarcore.TypeDouble:
+		v, _ := value.(float64)
+		return v == 0
+	case oarcore.TypeString:
+		v, _ := value.(string)
+		return v == ""
+	case oarcore.TypeListString:
+		v, _ := value.([]string)
+		return len(v) == 0
+	case oarcore.TypeMap:
+		v, _ := value.(map[string]any)
+		return len(v) == 0
+	case oarcore.TypeListMap:
+		v, _ := value.([]map[string]any)
+		return len(v) == 0
+	default:
+		return value == nil
+	}
+}

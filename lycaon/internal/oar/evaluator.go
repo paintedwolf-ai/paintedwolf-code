@@ -35,7 +35,11 @@ func (s *selectorFacts) match(r *Rule) (bool, error) {
 	}
 	// A completed provider can publish several facts, including after an error.
 	if s.values == nil || s.computed != computed {
-		s.values = activation(s.context)
+		vals, err := ProjectActivation(s.context)
+		if err != nil {
+			return false, err
+		}
+		s.values = vals
 		s.computed = computed
 	}
 	if r.document != nil {

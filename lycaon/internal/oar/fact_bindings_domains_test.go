@@ -520,3 +520,171 @@ func TestClosedFactValueVocabulariesMatchDomainSSOT(t *testing.T) {
 		}
 	}
 }
+
+func TestContextFreeProjectionRejectsScopedFactsAndUnknownRolesAcrossAnchorOrders(t *testing.T) {
+	decl := InstalledEngineDeclaration()
+
+	// Absent anchor must not gain credential-scoped or review-scoped facts.
+	gcNoAnchor := NewGuardContext()
+	gcNoAnchor.Credential.CredentialLength = 42
+	pubNoAnchor, actNoAnchor, err := publishOccurrence(gcNoAnchor, decl)
+	testutil.FailErr(t, "publishOccurrence context-free", err)
+	if pubNoAnchor.Present("paintedwolf.credential_length") {
+		t.Fatal("context-free projection must not publish anchor-scoped credential_length")
+	}
+	if _, exists := actNoAnchor["paintedwolf.credential_length"]; exists {
+		t.Fatal("context-free activation must not contain anchor-scoped credential_length")
+	}
+
+	// Unknown session role must be rejected, never rewritten to empty.
+	gcBadRole := NewGuardContext()
+	gcBadRole.Anchor = AnchorToolPreInvoke
+	gcBadRole.Session.Role = "invented_role"
+	if act, err := ProjectActivation(gcBadRole); err == nil || act != nil {
+		t.Fatalf("unknown session role at anchor must fail with nil map, got act=%v err=%v", act != nil, err)
+	}
+	gcBadRoleNoAnchor := NewGuardContext()
+	gcBadRoleNoAnchor.Session.Role = "invented_role"
+	if act, err := ProjectActivation(gcBadRoleNoAnchor); err == nil || act != nil {
+		t.Fatalf("unknown session role in context-free projection must fail with nil map, got act=%v err=%v", act != nil, err)
+	}
+
+	// Custom catalog with reordered anchors: absent anchor must never inherit the first sorted anchor.
+	customDecl := &EngineDeclaration{
+		Host: "acme",
+		ProfileMap: AnchorProfileMap{
+			Version: "1.0",
+			Core: map[string]string{
+				CoreAnchorToolPreInvoke:  "zzz.pre",
+				CoreAnchorToolPostInvoke: "aaa.post",
+			},
+			Unsupported: []string{
+				CoreAnchorToolHandler, CoreAnchorAgentPostTurn, CoreAnchorAgentFinalize,
+				CoreAnchorModelInput, CoreAnchorModelOutput, CoreAnchorModelToolResult,
+			},
+		},
+		HostFacts: []HostFactDecl{
+			{Name: "acme.scoped", Type: "string"},
+			{Name: "acme.universal", Type: "string"},
+		},
+	}
+	customEnv, err := customDecl.Environment()
+	testutil.FailErr(t, "customDecl.Environment", err)
+	keyScoped := NewFactKey[string]("acme.scoped", oarcore.TypeString)
+	keyUniv := NewFactKey[string]("acme.universal", oarcore.TypeString)
+	customSet, err := AssembleBindings(customEnv, []BindingRegistration{
+		ScalarBinding(keyScoped, FactSource{Symbol: "acme.scoped.src", Kind: SourceTypedEvent},
+			FactApplicability{Anchors: []string{"aaa.post"}}, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
+		ScalarBinding(keyUniv, FactSource{Symbol: "acme.univ.src", Kind: SourceTypedEvent},
+			allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
+	}, AssemblyOptions{})
+	testutil.FailErr(t, "AssembleBindings custom reordered anchors", err)
+
+	cfPub, err := customSet.NewContextFreePublisher("", nil)
+	testutil.FailErr(t, "NewContextFreePublisher custom", err)
+	scopedSP, err := cfPub.ForSource("acme.scoped.src")
+	testutil.FailErr(t, "ForSource acme.scoped.src", err)
+	if err := PublishFact(scopedSP, keyScoped, "leaked"); err == nil {
+		t.Fatal("context-free publisher must reject anchor-scoped fact even when its anchor sorts first")
+	}
+	univSP, err := cfPub.ForSource("acme.univ.src")
+	testutil.FailErr(t, "ForSource acme.univ.src", err)
+	testutil.FailErr(t, "PublishFact universal in context-free", PublishFact(univSP, keyUniv, "ok"))
+	if cfPub.Project()["acme.universal"] != "ok" {
+		t.Fatalf("acme.universal = %v, want ok", cfPub.Project()["acme.universal"])
+	}
+}
+
+func TestTypedFixtureAdapterRejectsWrongTypeWrongContextAndProtectsAuthority(t *testing.T) {
+	decl := InstalledEngineDeclaration()
+
+	// Valid fixture input passes through typed FactPublisher.
+	gcOK := factsToContext(map[string]any{
+		"anchor":      AnchorToolPreInvoke,
+		"tool":        "read",
+		"batch_phase": batch.PhaseDispatch,
+		"unknown_key": "must_not_publish",
+	})
+	actOK, err := activationWithDeclaration(gcOK, decl)
+	testutil.FailErr(t, "valid fixture activation", err)
+	if actOK["paintedwolf.batch_phase"] != batch.PhaseDispatch {
+		t.Fatalf("batch_phase = %v, want dispatch", actOK["paintedwolf.batch_phase"])
+	}
+	if _, exists := actOK["paintedwolf.unknown_key"]; exists {
+		t.Fatal("unknown fixture key must not be published")
+	}
+	if _, exists := actOK["unknown_key"]; exists {
+		t.Fatal("raw unknown fixture key must not be published")
+	}
+
+	// Wrong type in fixture fails with nil activation map.
+	gcWrongType := factsToContext(map[string]any{
+		"anchor":              AnchorToolPreInvoke,
+		"progress_open_items": "not_an_int",
+	})
+	if act, err := activationWithDeclaration(gcWrongType, decl); err == nil || act != nil {
+		t.Fatalf("wrong-type fixture must fail with nil map, got act=%v err=%v", act != nil, err)
+	}
+
+	// Wrong context in fixture (credential_length at tool.pre_invoke) fails with nil map.
+	gcWrongCtx := factsToContext(map[string]any{
+		"anchor":            AnchorToolPreInvoke,
+		"credential_length": float64(24),
+	})
+	if act, err := activationWithDeclaration(gcWrongCtx, decl); err == nil || act != nil {
+		t.Fatalf("wrong-context fixture must fail with nil map, got act=%v err=%v", act != nil, err)
+	}
+
+	// Fixture cannot override an authoritative non-zero domain fact or engine counter.
+	gcAuth := factsToContext(map[string]any{
+		"anchor":      AnchorToolPreInvoke,
+		"batch_phase": "fixture_attempt",
+		"fire_count":  float64(99),
+	})
+	gcAuth.Workflow.BatchPhase = batch.PhaseSynthesize
+	gcAuth.Counters.FireCount = 3
+	actAuth, err := activationWithDeclaration(gcAuth, decl)
+	testutil.FailErr(t, "authoritative precedence over fixture", err)
+	if actAuth["paintedwolf.batch_phase"] != batch.PhaseSynthesize {
+		t.Fatalf("fixture overrode authoritative batch_phase: got %v", actAuth["paintedwolf.batch_phase"])
+	}
+	if actAuth["fire_count"] != int64(3) {
+		t.Fatalf("fixture overrode engine fire_count: got %v", actAuth["fire_count"])
+	}
+}
+
+func TestActivationFailurePropagatesAtActualConsumptionWithoutPartialEvaluation(t *testing.T) {
+	pipe := newDomainBindingVerifyPipeline(t)
+
+	// Invalid session role fails selector/condition consumption through the real OAR
+	// error/on_error diagnostic path rather than silently evaluating a partial map.
+	gcBad := NewGuardContext()
+	gcBad.Session.SessionID = "sess-bad-role"
+	gcBad.Session.Role = "unknown_role"
+	gcBad.Invocation.Tool = "command"
+
+	res, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcBad)
+	testutil.FailErr(t, "EvaluateBlock with invalid role", err)
+	if res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock {
+		t.Fatalf("fail_closed rule must block on activation error, got %+v", res.Decision)
+	}
+	if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored {
+		t.Fatalf("expected TraceErrored in trace, got %+v", res.Trace.Entries)
+	}
+	if !strings.Contains(res.Trace.Entries[0].Error, "unknown session role") {
+		t.Fatalf("trace error = %q, want unknown session role", res.Trace.Entries[0].Error)
+	}
+
+	// ResolveNextSteps propagates activation failure in ResolvedSteps.Err without partial rendering.
+	nsRule := &Rule{
+		ID:        "NEXT_STEPS_ERR",
+		NextSteps: &NextStepsSpec{Steps: []NextStep{{Text: "fallback"}}},
+	}
+	steps := ResolveNextSteps(context.Background(), nsRule, gcBad)
+	if steps.Err == nil || !strings.Contains(steps.Err.Error(), "unknown session role") {
+		t.Fatalf("ResolveNextSteps err = %v, want unknown session role", steps.Err)
+	}
+	if steps.Text != "" {
+		t.Fatalf("ResolveNextSteps must not render text on activation failure, got %q", steps.Text)
+	}
+}

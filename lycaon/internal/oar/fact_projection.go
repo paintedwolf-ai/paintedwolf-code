@@ -24,17 +24,11 @@ func ProjectActivation(gc *GuardContext) (map[string]any, error) {
 	return activationWithDeclaration(gc, gc.effectiveDeclaration())
 }
 
-func activation(gc *GuardContext) map[string]any {
-	out, _ := ProjectActivation(gc)
-	return out
-}
-
 func activationWithDeclaration(gc *GuardContext, decl *EngineDeclaration) (map[string]any, error) {
-	pub, out, err := publishOccurrence(gc, decl)
+	_, out, err := publishOccurrence(gc, decl)
 	if err != nil {
-		return out, err
+		return nil, err
 	}
-	_ = pub
 	return out, nil
 }
 
@@ -49,19 +43,16 @@ func publishOccurrence(gc *GuardContext, decl *EngineDeclaration) (*FactPublishe
 	if err != nil {
 		return nil, nil, fmt.Errorf("oar activation: %w", err)
 	}
-	evalAnchor := strings.TrimSpace(gc.Anchor)
-	if evalAnchor == "" {
-		evalAnchor = defaultEvaluationAnchor(bindings)
+	var pub *FactPublisher
+	if strings.TrimSpace(gc.Anchor) != "" {
+		pub, err = bindings.NewPublisher(EvaluationContext{
+			Anchor:      gc.Anchor,
+			SessionRole: gc.Session.Role,
+			Guard:       gc,
+		})
+	} else {
+		pub, err = bindings.NewContextFreePublisher(gc.Session.Role, gc)
 	}
-	evalRole := strings.TrimSpace(gc.Session.Role)
-	if evalRole != "" && !validSessionRoles[evalRole] {
-		evalRole = ""
-	}
-	pub, err := bindings.NewPublisher(EvaluationContext{
-		Anchor:      evalAnchor,
-		SessionRole: evalRole,
-		Guard:       gc,
-	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("oar activation: %w", err)
 	}
@@ -69,55 +60,26 @@ func publishOccurrence(gc *GuardContext, decl *EngineDeclaration) (*FactPublishe
 	// Publish diagnostic metadata first at AuthorityDiagnostic so authoritative
 	// domains and engine identity/counters always supersede it.
 	if err := publishDiagnosticMetadata(pub, gc, decl, reservedReview); err != nil {
-		proj := pub.Project()
-		return pub, proj, err
+		return nil, nil, err
 	}
 	if err := publishTypedDomainBindings(pub, gc, decl); err != nil {
-		proj := pub.Project()
-		return pub, proj, err
+		return nil, nil, err
 	}
 	if err := publishRecoveryToolDefaultsAndLazy(pub, gc, decl); err != nil {
-		proj := pub.Project()
-		return pub, proj, err
+		return nil, nil, err
 	}
 	if err := publishAuthoritativeDerivations(pub, gc, decl); err != nil {
-		proj := pub.Project()
-		return pub, proj, err
+		return nil, nil, err
+	}
+	if gc.FromScenario {
+		if err := publishFixtureObservations(pub, gc, decl, reservedReview); err != nil {
+			return nil, nil, err
+		}
 	}
 	if err := publishTypedReviewFactsOnPublisher(gc, pub, reservedReview); err != nil {
-		proj := pub.Project()
-		return pub, proj, err
+		return nil, nil, err
 	}
-	out := pub.Project()
-	if gc.FromScenario {
-		applyScenarioFixtureOverrides(gc, reservedReview, out)
-	}
-	return pub, out, nil
-}
-
-func defaultEvaluationAnchor(bindings *BindingSet) string {
-	if bindings.declaresAnchor(AnchorToolPreInvoke) {
-		return AnchorToolPreInvoke
-	}
-	if len(bindings.sortedAnchors) > 0 {
-		return bindings.sortedAnchors[0]
-	}
-	return ""
-}
-
-// applyScenarioFixtureOverrides preserves conformance/scenario fixture inputs
-// outside the production publisher while keeping reserved review facts and
-// engine-maintained counters protected.
-func applyScenarioFixtureOverrides(gc *GuardContext, reservedReview map[string]bool, out map[string]any) {
-	for name, value := range gc.Published {
-		if reservedReview[name] {
-			continue
-		}
-		if name == "fire_count" || name == "breaker_count" || name == "same_code_reject_run" || name == "same_call_run" || name == "paintedwolf.credential_decisions" || name == "paintedwolf.anchor" {
-			continue
-		}
-		out[name] = value
-	}
+	return pub, pub.Project(), nil
 }
 
 func narrowCapabilityRecoveryByProjectedSchema(out map[string]any, reach toolreach.Request, tool string) {

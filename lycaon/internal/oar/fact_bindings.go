@@ -324,6 +324,32 @@ func (s *BindingSet) NewPublisher(evalCtx EvaluationContext) (*FactPublisher, er
 	}, nil
 }
 
+// NewContextFreePublisher creates a publisher for legitimate context-free consumers
+// (for example, standalone condition evaluation without an anchor occurrence). It never
+// infers a default anchor from catalog order: only AllApplicableAnchors bindings without
+// anchor or event restrictions are applicable, and unknown session roles are rejected.
+func (s *BindingSet) NewContextFreePublisher(sessionRole string, guard *GuardContext) (*FactPublisher, error) {
+	if s == nil {
+		return nil, fmt.Errorf("oar binding publisher: nil binding set")
+	}
+	role := strings.TrimSpace(sessionRole)
+	if role != "" && !validSessionRoles[role] {
+		return nil, fmt.Errorf("oar binding publisher: unknown session role %q", sessionRole)
+	}
+	return &FactPublisher{
+		set: s,
+		evalCtx: EvaluationContext{
+			Anchor:      "",
+			SessionRole: role,
+			Guard:       guard,
+		},
+		values:    make(map[string]any),
+		present:   make(map[string]bool),
+		authority: make(map[string]FactAuthority),
+		writtenBy: make(map[string]string),
+	}, nil
+}
+
 // ForSource returns a narrow publication capability bound to sourceSymbol.
 // Only facts whose selected binding declares sourceSymbol may be written through it.
 func (p *FactPublisher) ForSource(sourceSymbol string) (*SourcePublisher, error) {

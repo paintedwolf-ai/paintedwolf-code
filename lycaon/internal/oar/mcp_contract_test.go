@@ -25,7 +25,7 @@ func TestMCPCatalogueContainsStructuralFacts(t *testing.T) {
 }
 
 func TestMCPCatalogueConditionParity(t *testing.T) {
-	act := activation(NewGuardContext())
+	act := mustActivation(t, NewGuardContext())
 	for _, name := range structuralMCPFacts {
 		if _, ok := act[name]; !ok {
 			t.Fatalf("activation missing %q", name)

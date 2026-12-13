@@ -66,7 +66,7 @@ func TestOccurrenceFactDeclsPublishedInActivation(t *testing.T) {
 	gc := NewGuardContext()
 	gc.Invocation.Tool = "command"
 	gc.Session.WorkerLeg = true
-	act := activation(gc)
+	act := mustActivation(t, gc)
 	fields, ok := act["paintedwolf.capability_request_fields"].([]string)
 	if !ok || len(fields) == 0 {
 		t.Fatalf("paintedwolf.capability_request_fields = %#v, want non-empty []string", act["paintedwolf.capability_request_fields"])

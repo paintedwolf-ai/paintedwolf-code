@@ -89,6 +89,7 @@ type GuardContext struct {
 	// ReviewObservation carries authoritative review refusal facts projected by the
 	// review producer, isolated from generic ObservationData and Published maps.
 	ReviewObservation *ReviewObservation
+	fixtureInputs     map[string]any
 	capturedDecl      *EngineDeclaration
 }
 

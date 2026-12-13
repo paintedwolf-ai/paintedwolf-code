@@ -505,6 +505,15 @@ func selectMatchingBinding(name string, regs []BindingRegistration, evalCtx Eval
 }
 
 func matchesEvaluationContext(app FactApplicability, evalCtx EvaluationContext) bool {
+	if evalCtx.Anchor == "" {
+		if !app.AllApplicableAnchors || len(app.Anchors) > 0 || len(app.EventKinds) > 0 {
+			return false
+		}
+		if len(app.SessionRoles) > 0 {
+			return evalCtx.SessionRole != "" && slices.Contains(app.SessionRoles, evalCtx.SessionRole)
+		}
+		return true
+	}
 	if !app.AllApplicableAnchors && !slices.Contains(app.Anchors, evalCtx.Anchor) {
 		return false
 	}
