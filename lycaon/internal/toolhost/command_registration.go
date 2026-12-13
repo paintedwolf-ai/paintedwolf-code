@@ -219,8 +219,10 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		initiatingTool = "command"
 	}
 	req := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, initiatingTool, cmdReq.ReadOnly)
-	req.ProgramID = cmdReq.ProgramID
-	req.StageExecutionID = cmdReq.StageExecutionID
+	req.Stage = portablepython.StageAttribution{
+		ProgramID:        cmdReq.ProgramID,
+		StageExecutionID: cmdReq.StageExecutionID,
+	}
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
 	req.Script = cmdReq.Script
@@ -241,8 +243,10 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	}
 	req.Env = env
 	req.Stdin = cmdReq.Stdin
-	req.StageStdout = cmdReq.Stdout
-	req.StageStderr = cmdReq.Stderr
+	req.StageStreams = portablepython.StageStreams{
+		Stdout: cmdReq.Stdout,
+		Stderr: cmdReq.Stderr,
+	}
 	for i := range req.RootSpecs {
 		if req.RootSpecs[i].ID == cmdReq.RootID {
 			for j := range req.RootSpecs {

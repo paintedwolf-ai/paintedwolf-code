@@ -198,10 +198,10 @@ func deliverFastPathStreams(req ToolRequest, resp *ToolResponse) {
 	if resp == nil {
 		return
 	}
-	if req.StageStdout != nil {
+	if req.StageStreams.Stdout != nil {
 		resp.StageStdoutUsed = true
 		if resp.Stdout != "" {
-			n, err := io.WriteString(req.StageStdout, resp.Stdout)
+			n, err := io.WriteString(req.StageStreams.Stdout, resp.Stdout)
 			if err != nil {
 				resp.StageStdoutErr = err
 			} else if n < len(resp.Stdout) {
@@ -213,10 +213,10 @@ func deliverFastPathStreams(req ToolRequest, resp *ToolResponse) {
 			resp.StageStdoutDelivered = true
 		}
 	}
-	if req.StageStderr != nil {
+	if req.StageStreams.Stderr != nil {
 		resp.StageStderrUsed = true
 		if resp.Stderr != "" {
-			n, err := io.WriteString(req.StageStderr, resp.Stderr)
+			n, err := io.WriteString(req.StageStreams.Stderr, resp.Stderr)
 			if err != nil {
 				resp.StageStderrErr = err
 			} else if n < len(resp.Stderr) {

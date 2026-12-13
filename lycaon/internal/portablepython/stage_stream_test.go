@@ -152,8 +152,10 @@ func TestDeliverFastPathStreamsMarksUsedOnPartialWriteError(t *testing.T) {
 	boom := errors.New("broken pipe")
 	resp := &ToolResponse{Stdout: "hello", Stderr: "warn"}
 	deliverFastPathStreams(ToolRequest{
-		StageStdout: failingPrefixWriter{err: boom},
-		StageStderr: failingPrefixWriter{err: boom},
+		StageStreams: StageStreams{
+			Stdout: failingPrefixWriter{err: boom},
+			Stderr: failingPrefixWriter{err: boom},
+		},
 	}, resp)
 	if !resp.StageStdoutUsed || !resp.StageStderrUsed {
 		t.Fatalf("expected Used=true on both sinks after partial write error, got %+v", resp)

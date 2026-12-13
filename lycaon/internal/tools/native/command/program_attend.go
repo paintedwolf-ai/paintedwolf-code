@@ -421,13 +421,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		return programSettlement{}, err
 	}
 	outcome.Refusal = refusal
-	if run.tc.Effects.Out != nil {
-		run.tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
-			if len(o.Facts.PythonStageRuntimes) > 0 {
-				outcome.PythonRuntimes = append([]guidance.PythonStageRuntimeFact(nil), o.Facts.PythonStageRuntimes...)
-			}
-		})
-	}
+	attachPythonStageRuntimes(run.tc.Effects.Out, &outcome)
 	if refusal != nil && outcome.State == "rejected" {
 		run.tc.Effects.Out.ProgramRefusal = &tools.ProgramRefusalVisibility{
 			Code:            refusal.Code,
@@ -455,6 +449,17 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		releaseFeedback()
 	}
 	return settlement, nil
+}
+
+func attachPythonStageRuntimes(out *tools.ToolInvocationOut, outcome *ProgramOutcome) {
+	if out == nil || outcome == nil {
+		return
+	}
+	out.WithLock(func(o *tools.ToolInvocationOut) {
+		if len(o.Facts.PythonStageRuntimes) > 0 {
+			outcome.PythonRuntimes = append([]guidance.PythonStageRuntimeFact(nil), o.Facts.PythonStageRuntimes...)
+		}
+	})
 }
 
 // programLifetime releases a program's plan and frame once both the tool call

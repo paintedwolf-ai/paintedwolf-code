@@ -92,7 +92,7 @@ func (s *Service) finalizeResponse(
 	if view == "" {
 		view = "workspace"
 	}
-	parentOpID := strings.TrimSpace(req.StageExecutionID)
+	parentOpID := strings.TrimSpace(req.Stage.StageExecutionID)
 	if parentOpID == "" {
 		parentOpID = strings.TrimSpace(req.CallID)
 	}

@@ -450,6 +450,20 @@ type AdmissionOptions struct {
 	DocumentEvidence  pythondocuments.EvidenceSink
 }
 
+// StageStreams carries optional live command stage byte sinks separate from
+// screened model-facing previews and retained artifacts.
+type StageStreams struct {
+	Stdout io.Writer
+	Stderr io.Writer
+}
+
+// StageAttribution identifies the enclosing command program and stage when
+// Portable Python runs inside a command stage.
+type StageAttribution struct {
+	ProgramID        string
+	StageExecutionID string
+}
+
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
 	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
@@ -458,8 +472,7 @@ type ToolRequest struct {
 
 	ExecutionID        string
 	CallID             string
-	ProgramID          string
-	StageExecutionID   string
+	Stage              StageAttribution
 	SessionID          string
 	CheckoutID         string
 	Actor              string
@@ -478,9 +491,8 @@ type ToolRequest struct {
 	CWD          string
 	Args         []string
 	Env          map[string]string
-	Stdin       io.Reader
-	StageStdout io.Writer
-	StageStderr io.Writer
+	Stdin        io.Reader
+	StageStreams StageStreams
 
 	// Workspace backing: supply either Store (+ RootSpecs) or Roots (+ optional Editor / MutationDoor).
 	Store        pythondocuments.DocumentStore
@@ -626,7 +638,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	// When streaming to a command stage sink with no explicit MaxOutputBytes,
 	// let that stage stream's throughput budget govern it while still bounding
 	// any unattached buffered stream independently at DefaultMaxOutputBytes.
-	streamingStage := req.StageStdout != nil || req.StageStderr != nil
+	streamingStage := req.StageStreams.Stdout != nil || req.StageStreams.Stderr != nil
 	explicitOutputLimit := req.Limits.MaxOutputBytes
 	limits := applyDefaultLimits(req.Limits)
 	if streamingStage && explicitOutputLimit <= 0 {
@@ -714,14 +726,14 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	var stdoutStage, stderrStage *stageStreamWriter
 	var invStdout io.Writer = &stdoutBuf
 	var invStderr io.Writer = &stderrBuf
-	if req.StageStdout != nil {
-		stdoutStage = newStageStreamWriter(req.StageStdout, retentionLimit, req.HTTP.DestinationScreener)
+	if req.StageStreams.Stdout != nil {
+		stdoutStage = newStageStreamWriter(req.StageStreams.Stdout, retentionLimit, req.HTTP.DestinationScreener)
 		invStdout = stdoutStage
 	} else if streamingStage && explicitOutputLimit <= 0 {
 		invStdout = pythonruntime.NewSealedWriter(&stdoutBuf, stopLatch, DefaultMaxOutputBytes)
 	}
-	if req.StageStderr != nil {
-		stderrStage = newStageStreamWriter(req.StageStderr, retentionLimit, req.HTTP.DestinationScreener)
+	if req.StageStreams.Stderr != nil {
+		stderrStage = newStageStreamWriter(req.StageStreams.Stderr, retentionLimit, req.HTTP.DestinationScreener)
 		invStderr = stderrStage
 	} else if streamingStage && explicitOutputLimit <= 0 {
 		invStderr = pythonruntime.NewSealedWriter(&stderrBuf, stopLatch, DefaultMaxOutputBytes)
