@@ -87,6 +87,68 @@ func TestSweepCommittedRewindsReclaimsOrphanedAnchor(t *testing.T) {
 	}
 }
 
+func TestResolveOneRewindOperationMarksDivergedWhenProjectRootMissing(t *testing.T) {
+	rewinds, repository, _, sessionID, _ := newRewindControlFixture(t)
+	owner, err := repository.People.HostOwner(t.Context())
+	testutil.FailErr(t, "host owner", err)
+	ctx := people.WithCaller(t.Context(), owner)
+
+	opID := uuid.NewString()
+	_, _, err = repository.Rewind.BeginRewindOperation(ctx, sessionstore.RewindOperation{
+		ID:              opID,
+		SessionID:       sessionID,
+		AnchorMessageID: "u-missing-root",
+		InputDigest:     rewindInputDigest(sessionID, "u-missing-root"),
+		Status:          sessionstore.RewindApplying,
+		ProjectDir:      "",
+	})
+	testutil.FailErr(t, "begin rewind op", err)
+
+	err = rewinds.resolveOneRewindOperation(ctx, sessionstore.RewindOperation{
+		ID:              opID,
+		SessionID:       sessionID,
+		AnchorMessageID: "u-missing-root",
+		Status:          sessionstore.RewindApplying,
+		ProjectDir:      "",
+	})
+	if err == nil {
+		t.Fatal("resolveOneRewindOperation with empty ProjectDir succeeded, want error")
+	}
+	got, getErr := repository.Rewind.GetRewindOperation(ctx, opID)
+	testutil.FailErr(t, "get rewind op", getErr)
+	if got == nil || got.Status != sessionstore.RewindDiverged {
+		t.Fatalf("status after missing project root = %+v, want %q", got, sessionstore.RewindDiverged)
+	}
+}
+
+func TestResolveOneRewindOperationMarksDivergedWhenRollbackRefusesHumanBytes(t *testing.T) {
+	mgr, journal, path := prepareJournalFixture(t)
+	_, err := journal.Apply()
+	testutil.FailErr(t, "apply journal", err)
+	testutil.FailErr(t, "human edit after apply", os.WriteFile(path, []byte("human work"), 0o644))
+
+	op := sessionstore.RewindOperation{
+		ID:              journal.OperationID,
+		SessionID:       journal.SessionID,
+		AnchorMessageID: journal.AnchorMessageID,
+		InputDigest:     rewindInputDigest(journal.SessionID, journal.AnchorMessageID),
+		Status:          sessionstore.RewindApplying,
+		ProjectDir:      filepath.Dir(path),
+		JournalPath:     journal.Path(),
+	}
+	_, _, err = mgr.rewindStore.BeginRewindOperation(t.Context(), op)
+	testutil.FailErr(t, "begin rewind op", err)
+
+	if err := mgr.resolveOneRewindOperation(t.Context(), op); err == nil {
+		t.Fatal("resolveOneRewindOperation succeeded despite diverged human bytes")
+	}
+	got, err := mgr.rewindStore.GetRewindOperation(t.Context(), op.ID)
+	testutil.FailErr(t, "get rewind op", err)
+	if got == nil || got.Status != sessionstore.RewindDiverged {
+		t.Fatalf("status after rollback refusal = %+v, want %q", got, sessionstore.RewindDiverged)
+	}
+}
+
 func newRewindControlFixture(t *testing.T) (*Rewinds, *sessionstore.Repositories, *sourceledger.Store, string, string) {
 	t.Helper()
 	database := testdbfixture.Open(t, "session.db")

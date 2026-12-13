@@ -106,3 +106,29 @@ func TestManagedCleanupLeavesReplacementAndExternalTargetIntact(t *testing.T) {
 		t.Fatalf("outside changed: %v", err)
 	}
 }
+
+func TestManagedCleanupRefusesInvalidInputsCanceledContextAndNonRegularMarker(t *testing.T) {
+	m := ManagedFiles{DataDir: t.TempDir()}
+
+	if state, err := m.Remove(t.Context(), "../bad", "op-1", true); err == nil || state != wire.ManagedFilesStatePending {
+		t.Fatalf("invalid project id = (%q, %v), want pending + error", state, err)
+	}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if state, err := m.Remove(canceled, "proj-1", "op-1", true); !errors.Is(err, context.Canceled) || state != wire.ManagedFilesStatePending {
+		t.Fatalf("canceled context = (%q, %v), want pending + context.Canceled", state, err)
+	}
+
+	missingBase := ManagedFiles{DataDir: filepath.Join(t.TempDir(), "missing")}
+	if state, err := missingBase.Remove(t.Context(), "proj-1", "op-1", true); err == nil || state != wire.ManagedFilesStatePending {
+		t.Fatalf("missing base dir = (%q, %v), want pending + error", state, err)
+	}
+
+	original, _, err := m.paths("proj-1", "op-dir-marker")
+	testutil.FailErr(t, "paths", err)
+	testutil.FailErr(t, "mkdir original", os.MkdirAll(filepath.Join(original, ".removal-op-dir-marker"), 0o700))
+	if state, err := m.Remove(t.Context(), "proj-1", "op-dir-marker", true); err != nil || state != wire.ManagedFilesStateRetained {
+		t.Fatalf("non-regular marker = (%q, %v), want retained + nil", state, err)
+	}
+}
