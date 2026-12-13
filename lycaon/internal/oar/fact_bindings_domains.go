@@ -47,7 +47,11 @@ type domainFactBinding struct {
 	publish      func(sp *SourcePublisher, gc *GuardContext) error
 }
 
-func (b domainFactBinding) appliesToEnv(env *oarcore.Environment) bool {
+func isPaintedWolfHost(decl *EngineDeclaration) bool {
+	return decl != nil && strings.TrimSpace(decl.Host) == oarcopy.HostFactNamespace
+}
+
+func (b domainFactBinding) appliesToEnv(env *oarcore.Environment, paintedWolfHost bool) bool {
 	if env == nil {
 		return false
 	}
@@ -55,7 +59,7 @@ func (b domainFactBinding) appliesToEnv(env *oarcore.Environment) bool {
 		return env.Profiles[b.profile]
 	}
 	if b.hostOnly {
-		return env.Host == oarcopy.HostFactNamespace
+		return paintedWolfHost
 	}
 	return true
 }

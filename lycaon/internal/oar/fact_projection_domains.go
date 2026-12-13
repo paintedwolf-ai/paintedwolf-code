@@ -13,11 +13,12 @@ import (
 // publishTypedDomainBindings executes every applicable typed domain binding through
 // its own SourcePublisher. There is no second write list and no silent skipping of
 // missing sources or unregistered bindings.
-func publishTypedDomainBindings(pub *FactPublisher, gc *GuardContext) error {
+func publishTypedDomainBindings(pub *FactPublisher, gc *GuardContext, decl *EngineDeclaration) error {
 	env := pub.set.Environment()
+	paintedWolfHost := isPaintedWolfHost(decl)
 	sourcePubs := make(map[string]*SourcePublisher, 24)
 	for _, b := range hostTypedDomainBindings {
-		if !b.appliesToEnv(env) {
+		if !b.appliesToEnv(env, paintedWolfHost) {
 			continue
 		}
 		if !matchesEvaluationContext(b.registration.Applicability, pub.evalCtx) {
@@ -51,8 +52,8 @@ var (
 	keySurfaceSnapshotHandles        = NewFactKey[[]string]("paintedwolf.surface_snapshot_handles", oarcore.TypeListString)
 )
 
-func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext) error {
-	if pub.set.Environment().Host != oarcopy.HostFactNamespace {
+func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, decl *EngineDeclaration) error {
+	if !isPaintedWolfHost(decl) {
 		return nil
 	}
 	sp, err := pub.ForSource(RecoveryToolsSourceSymbol)
@@ -96,8 +97,8 @@ func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext) er
 	return nil
 }
 
-func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, reservedReview map[string]bool) error {
-	if gc == nil || len(gc.ObservationData) == 0 || pub.set.Environment().Host != oarcopy.HostFactNamespace {
+func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, decl *EngineDeclaration, reservedReview map[string]bool) error {
+	if gc == nil || len(gc.ObservationData) == 0 || !isPaintedWolfHost(decl) {
 		return nil
 	}
 	diagPub, err := pub.Diagnostic(DiagnosticProjectionSourceSymbol)
@@ -179,8 +180,8 @@ func coerceDiagnosticBoundaryValue(typ oarcore.FactType, value any) (any, bool) 
 	}
 }
 
-func publishAuthoritativeDerivations(pub *FactPublisher, gc *GuardContext) error {
-	if pub.set.Environment().Host != oarcopy.HostFactNamespace {
+func publishAuthoritativeDerivations(pub *FactPublisher, gc *GuardContext, decl *EngineDeclaration) error {
+	if !isPaintedWolfHost(decl) {
 		return nil
 	}
 	invMap := map[string]any{}

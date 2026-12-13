@@ -72,12 +72,13 @@ func requiredHostTargets(
 		}
 	}
 
-	isPaintedWolf := env.Host == oarcopy.HostFactNamespace
+	isPaintedWolf := isPaintedWolfHost(decl)
+	hostPrefix := strings.TrimSpace(decl.Host) + "."
 	for name := range env.Facts {
 		if _, anchorScoped := requiredFactAnchors[name]; anchorScoped {
 			continue
 		}
-		if !isPaintedWolf && strings.HasPrefix(name, env.Host+".") {
+		if !isPaintedWolf && hostPrefix != "." && strings.HasPrefix(name, hostPrefix) {
 			continue
 		}
 		requiredFacts = append(requiredFacts, name)
@@ -85,7 +86,7 @@ func requiredHostTargets(
 	sort.Strings(requiredFacts)
 
 	for name := range env.Functions {
-		if !isPaintedWolf && strings.HasPrefix(name, env.Host+".") {
+		if !isPaintedWolf && hostPrefix != "." && strings.HasPrefix(name, hostPrefix) {
 			continue
 		}
 		requiredFns = append(requiredFns, name)
@@ -99,9 +100,10 @@ func buildHostBindingRegistrations(
 	env *oarcore.Environment,
 	extra ...DomainBindingProvider,
 ) ([]BindingRegistration, error) {
+	isPaintedWolf := isPaintedWolfHost(decl)
 	var regs []BindingRegistration
 	for _, b := range hostTypedDomainBindings {
-		if !b.appliesToEnv(env) {
+		if !b.appliesToEnv(env, isPaintedWolf) {
 			continue
 		}
 		regs = append(regs, b.registration)
@@ -111,13 +113,13 @@ func buildHostBindingRegistrations(
 		return nil, err
 	}
 	regs = append(regs, reviewRegs...)
-	if env.Host == oarcopy.HostFactNamespace {
+	if isPaintedWolf {
 		regs = append(regs, invocationRecoveryRegistrations()...)
 		regs = append(regs, socketReferenceRegistrations()...)
 		regs = append(regs, diagnosticKnowledgeRegistrations()...)
 		regs = append(regs, nextStepsRegistration())
 		regs = append(regs, recoveryToolsDomainRegistrations()...)
-		regs = append(regs, diagnosticProjectionRegistrations(env)...)
+		regs = append(regs, diagnosticProjectionRegistrations(decl, env)...)
 	}
 	for _, provider := range extra {
 		if provider == nil {
@@ -132,7 +134,7 @@ func buildHostBindingRegistrations(
 	if err := validateNoDuplicateProviderName(regs); err != nil {
 		return nil, err
 	}
-	regs = append(regs, hostFunctionRegistrations(env)...)
+	regs = append(regs, hostFunctionRegistrations(decl, env)...)
 	return regs, nil
 }
 
@@ -169,7 +171,7 @@ func reviewDetailRegistrations(decl *EngineDeclaration, env *oarcore.Environment
 
 // hostFunctionRegistrations binds the real domain implementations for core, standard-profile,
 // and host observation functions. It never fabricates placeholder handlers from env.Functions.
-func hostFunctionRegistrations(env *oarcore.Environment) []BindingRegistration {
+func hostFunctionRegistrations(decl *EngineDeclaration, env *oarcore.Environment) []BindingRegistration {
 	allAnchors := FactApplicability{AllApplicableAnchors: true}
 	regs := []BindingRegistration{
 		CallableBinding(
@@ -195,7 +197,7 @@ func hostFunctionRegistrations(env *oarcore.Environment) []BindingRegistration {
 			},
 		),
 	}
-	if env.Host == oarcopy.HostFactNamespace {
+	if isPaintedWolfHost(decl) {
 		regs = append(regs,
 			CallableBinding(
 				NewFunctionKey[string, string](oarcopy.HostFactNamespace+".tool_arg_string", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeString}),

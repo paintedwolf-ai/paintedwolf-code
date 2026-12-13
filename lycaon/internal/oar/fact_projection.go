@@ -68,16 +68,16 @@ func publishOccurrence(gc *GuardContext, decl *EngineDeclaration) (*FactPublishe
 	reservedReview := reservedReviewFactNames(decl)
 	// Publish diagnostic metadata first at AuthorityDiagnostic so authoritative
 	// domains and engine identity/counters always supersede it.
-	if err := publishDiagnosticMetadata(pub, gc, reservedReview); err != nil {
+	if err := publishDiagnosticMetadata(pub, gc, decl, reservedReview); err != nil {
 		return pub, pub.Project(), err
 	}
-	if err := publishTypedDomainBindings(pub, gc); err != nil {
+	if err := publishTypedDomainBindings(pub, gc, decl); err != nil {
 		return pub, pub.Project(), err
 	}
-	if err := publishRecoveryToolDefaultsAndLazy(pub, gc); err != nil {
+	if err := publishRecoveryToolDefaultsAndLazy(pub, gc, decl); err != nil {
 		return pub, pub.Project(), err
 	}
-	if err := publishAuthoritativeDerivations(pub, gc); err != nil {
+	if err := publishAuthoritativeDerivations(pub, gc, decl); err != nil {
 		return pub, pub.Project(), err
 	}
 	if err := publishTypedReviewFactsOnPublisher(gc, pub, reservedReview); err != nil {

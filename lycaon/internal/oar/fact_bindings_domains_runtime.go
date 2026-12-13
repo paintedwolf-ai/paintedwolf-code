@@ -451,8 +451,8 @@ func recoveryToolsDomainRegistrations() []BindingRegistration {
 // diagnosticProjectionRegistrations derives diagnostic membership exclusively from
 // occurrence facts explicitly declared with SourceDiagnostic in occurrence_facts.go.
 // Omitting an authoritative registration never opens a diagnostic fallback route.
-func diagnosticProjectionRegistrations(env *oarcore.Environment) []BindingRegistration {
-	if env == nil || env.Host != oarcopy.HostFactNamespace {
+func diagnosticProjectionRegistrations(decl *EngineDeclaration, env *oarcore.Environment) []BindingRegistration {
+	if env == nil || !isPaintedWolfHost(decl) {
 		return nil
 	}
 	decls := explicitDiagnosticOccurrenceDecls()
