@@ -164,6 +164,58 @@ func buildHostBindingRegistrations(
 	return regs, nil
 }
 
+// typedReviewDetailBinding pairs one compiled FactKey[T] registration (never copied from
+// env.Facts) with a typed publish closure that writes through PublishFact[T] using that
+// exact same key.
+type typedReviewDetailBinding struct {
+	registration BindingRegistration
+	publish      func(sp *SourcePublisher, raw any) error
+}
+
+func bindReviewDetail[T any](
+	detailKey string,
+	key FactKey[T],
+	extract func(raw any) (T, bool),
+) typedReviewDetailBinding {
+	src := FactSource{
+		Symbol:      ReviewDetailSourceSymbol,
+		Kind:        SourceReviewDetail,
+		Description: fmt.Sprintf("review refusal detail %q", detailKey),
+	}
+	app := FactApplicability{Anchors: []string{AnchorToolRejected}}
+	return typedReviewDetailBinding{
+		registration: ScalarBinding(key, src, app, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
+		publish: func(sp *SourcePublisher, raw any) error {
+			val, ok := extract(raw)
+			if !ok {
+				return fmt.Errorf("oar binding %s: value of type %T does not match declared type %s", key.Name, raw, key.Type)
+			}
+			return PublishFact(sp, key, val)
+		},
+	}
+}
+
+func extractReviewString(raw any) (string, bool) {
+	v, ok := raw.(string)
+	return v, ok
+}
+
+func extractReviewStringList(raw any) ([]string, bool) {
+	v, ok := raw.([]string)
+	return v, ok
+}
+
+func extractReviewInt(raw any) (int64, bool) {
+	switch v := raw.(type) {
+	case int:
+		return int64(v), true
+	case int64:
+		return v, true
+	default:
+		return 0, false
+	}
+}
+
 func reviewDetailRegistrations(decl *EngineDeclaration, env *oarcore.Environment) ([]BindingRegistration, error) {
 	if decl == nil {
 		return nil, nil
@@ -177,6 +229,11 @@ func reviewDetailRegistrations(decl *EngineDeclaration, env *oarcore.Environment
 		if !ok {
 			return nil, fmt.Errorf("oar host bindings: review detail fact %s missing from environment", f.Name)
 		}
+		if typed, ok := shippedReviewDetailBindings[f.Name]; ok {
+			out = append(out, typed.registration)
+			continue
+		}
+		// Dynamic custom-declaration review detail extension.
 		out = append(out, BindingRegistration{
 			Kind:     BindingKindFact,
 			Name:     f.Name,
@@ -390,16 +447,9 @@ func publishTypedReviewFactsOnPublisher(gc *GuardContext, pub *FactPublisher, re
 	for _, name := range names {
 		raw := gc.ReviewObservation.values[name]
 		var pubErr error
-		switch v := raw.(type) {
-		case string:
-			pubErr = PublishFact(srcPub, NewFactKey[string](name, oarcore.TypeString), v)
-		case int:
-			pubErr = PublishFact(srcPub, NewFactKey[int](name, oarcore.TypeInt), v)
-		case int64:
-			pubErr = PublishFact(srcPub, NewFactKey[int64](name, oarcore.TypeInt), v)
-		case []string:
-			pubErr = PublishFact(srcPub, NewFactKey[[]string](name, oarcore.TypeListString), v)
-		default:
+		if typed, ok := shippedReviewDetailBindings[name]; ok {
+			pubErr = typed.publish(srcPub, raw)
+		} else {
 			pubErr = pub.publishBoundValue(name, raw, srcPub.sourceSymbol)
 		}
 		if pubErr != nil {
