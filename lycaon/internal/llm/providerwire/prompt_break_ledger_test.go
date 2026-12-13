@@ -40,9 +40,9 @@ func TestBreakLedgerSummaryPublicationPlusUnrelatedSurvivorEdit(t *testing.T) {
 			AttemptID:   "a1",
 			Sources: []modelcall.PromptSourceEntry{
 				{SourceID: "standing:sys", Tier: modelcall.PromptSourceTierStanding, ContentDigest: digestOf("standing"), ByteLen: 100, MessageIndex: 0},
-				{SourceID: "history:m1", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 1, OrdThrough: 1, ContentDigest: digestOf("row1"), ByteLen: 100, MessageIndex: 1},
-				{SourceID: "history:m2", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 2, OrdThrough: 2, ContentDigest: digestOf("row2"), ByteLen: 100, MessageIndex: 2},
-				{SourceID: "history:m3", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 3, OrdThrough: 3, ContentDigest: digestOf("survivor-v1"), ByteLen: 100, MessageIndex: 3},
+				{SourceID: "history:m1", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 1, OrdThrough: 1, Revision: "gen:0", ContentDigest: digestOf("row1"), ByteLen: 100, MessageIndex: 1},
+				{SourceID: "history:m2", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 2, OrdThrough: 2, Revision: "gen:0", ContentDigest: digestOf("row2"), ByteLen: 100, MessageIndex: 2},
+				{SourceID: "history:m3", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 3, OrdThrough: 3, Revision: "gen:0", ContentDigest: digestOf("survivor-v1"), ByteLen: 100, MessageIndex: 3},
 			},
 		},
 	}
@@ -65,10 +65,10 @@ func TestBreakLedgerSummaryPublicationPlusUnrelatedSurvivorEdit(t *testing.T) {
 			Sources: []modelcall.PromptSourceEntry{
 				{SourceID: "standing:sys", Tier: modelcall.PromptSourceTierStanding, ContentDigest: digestOf("standing"), ByteLen: 100, MessageIndex: 0},
 				{SourceID: "history:summary:sum1", Tier: modelcall.PromptSourceTierHistory, Revision: "gen:1", ContentDigest: digestOf("summary-1-2"), ByteLen: 100, MessageIndex: 1},
-				{SourceID: "history:m3", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 3, OrdThrough: 3, ContentDigest: digestOf("survivor-MUTATED"), ByteLen: 100, MessageIndex: 2},
+				{SourceID: "history:m3", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 3, OrdThrough: 3, Revision: "gen:1", ContentDigest: digestOf("survivor-MUTATED"), ByteLen: 100, MessageIndex: 2},
 			},
 			Receipts: []modelcall.PromptChangeReceipt{
-				{Kind: modelcall.ReceiptSummaryPublished, Tier: modelcall.PromptSourceTierHistory, OrdFrom: 1, OrdThrough: 2, Reason: "view_changed"},
+				{Kind: modelcall.ReceiptSummaryPublished, Tier: modelcall.PromptSourceTierHistory, OrdFrom: 1, OrdThrough: 2, Reason: "view_changed", Revision: "gen:1"},
 				{Kind: modelcall.ReceiptSummaryPublished, Tier: modelcall.PromptSourceTierHistory, SourceID: "history:summary:sum1", Reason: "view_changed", Revision: "gen:1"},
 			},
 		},

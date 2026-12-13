@@ -366,6 +366,7 @@ func evaluateBreakLedger(
 	}
 
 	// 3. Check every baseline source that disappeared from current.
+	curHistRev := currentTierRevision(curEntries, modelcall.PromptSourceTierHistory)
 	for _, id := range prev.order {
 		if _, stillPresent := curByID[id]; stillPresent {
 			continue
@@ -374,7 +375,11 @@ func evaluateBreakLedger(
 		if prior.Tier == modelcall.PromptSourceTierTail {
 			continue
 		}
-		ch := classifyRemovedEntry(prior, receipts)
+		transRev := curHistRev
+		if prior.Tier != modelcall.PromptSourceTierHistory {
+			transRev = currentTierRevision(curEntries, prior.Tier)
+		}
+		ch := classifyRemovedEntry(prior, receipts, transRev)
 		if ch.Unattributed {
 			unattributed++
 		}
@@ -571,8 +576,17 @@ func classifyAddedEntry(entry modelcall.PromptSourceEntry, prev breakBaseline, r
 	}
 }
 
-func classifyRemovedEntry(prior modelcall.PromptSourceEntry, receipts []modelcall.PromptChangeReceipt) observability.PromptCacheSemanticChange {
-	if receipt, ok := findCoveringReceipt(prior, receipts); ok {
+func currentTierRevision(entries []modelcall.PromptSourceEntry, tier modelcall.PromptSourceTier) string {
+	for _, e := range entries {
+		if e.Tier == tier && e.Revision != "" {
+			return e.Revision
+		}
+	}
+	return ""
+}
+
+func classifyRemovedEntry(prior modelcall.PromptSourceEntry, receipts []modelcall.PromptChangeReceipt, transitionRev string) observability.PromptCacheSemanticChange {
+	if receipt, ok := findRemovalReceipt(prior, receipts, transitionRev); ok {
 		return observability.PromptCacheSemanticChange{
 			Tier:          string(prior.Tier),
 			SourceID:      prior.SourceID,
@@ -593,6 +607,21 @@ func classifyRemovedEntry(prior modelcall.PromptSourceEntry, receipts []modelcal
 		Cause:        observability.BreakCauseHostEdit,
 		Unattributed: true,
 	}
+}
+
+func findRemovalReceipt(prior modelcall.PromptSourceEntry, receipts []modelcall.PromptChangeReceipt, transitionRev string) (modelcall.PromptChangeReceipt, bool) {
+	var best modelcall.PromptChangeReceipt
+	found := false
+	for _, r := range receipts {
+		if !r.CoversRemoval(prior, transitionRev) {
+			continue
+		}
+		if !found || compareReceipts(r, best) < 0 {
+			best = r
+			found = true
+		}
+	}
+	return best, found
 }
 
 // findCoveringReceipt chooses deterministically among all matching receipts so

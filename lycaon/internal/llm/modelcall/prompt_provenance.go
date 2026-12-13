@@ -184,6 +184,19 @@ func (r PromptChangeReceipt) Covers(entry PromptSourceEntry) bool {
 	return entry.OrdFrom >= r.OrdFrom && entry.OrdThrough <= r.OrdThrough
 }
 
+// CoversRemoval reports whether this receipt authorizes removing prior during
+// a transition targeting transitionRevision (for example, a gen:1 summary
+// publication removing covered gen:0 rows). Stale receipts whose Revision
+// matches neither transitionRevision nor prior.Revision are rejected.
+func (r PromptChangeReceipt) CoversRemoval(prior PromptSourceEntry, transitionRevision string) bool {
+	if r.Revision != "" && transitionRevision != "" && r.Revision == transitionRevision {
+		adj := prior
+		adj.Revision = transitionRevision
+		return r.Covers(adj)
+	}
+	return r.Covers(prior)
+}
+
 // CoversReorder reports whether this receipt authorizes a relative-order move
 // of entry (in addition to matching its identity, range, and revision).
 func (r PromptChangeReceipt) CoversReorder(entry PromptSourceEntry) bool {
