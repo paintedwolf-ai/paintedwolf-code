@@ -141,7 +141,7 @@ func ProjectLegacyTruncation(msg api.Message) api.Message {
 		return msg
 	}
 	for _, part := range msg.ContentParts {
-		if part.Source == "output_truncated" && part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthorityNone && part.TrustTier == api.ContentTrustTierTrusted {
+		if part.Source == api.ContentSourceOutputTruncated && part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthorityNone && part.TrustTier == api.ContentTrustTierTrusted {
 			msg.Content = api.UnconfirmedStepNotice
 			msg.ContentParts = []api.MessageContentPart{{Content: msg.Content, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted}}
 			return msg

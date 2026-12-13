@@ -126,10 +126,7 @@ var (
 )
 
 const (
-	checkpointDenialSource   = "checkpoint_denial"
 	checkpointGuidanceSource = "checkpoint_guidance"
-	checkpointDecisionSource = "checkpoint_decision"
-	checkpointApprovalSource = "checkpoint_approval"
 )
 
 // Project returns detached, model-ready messages with one utility authority
@@ -239,7 +236,7 @@ func checkpointDecisionParts(msg api.Message) []api.MessageContentPart {
 			parts = append(parts, api.MessageContentPart{
 				Content: CheckpointApprovalNotice(), Origin: api.MessageOriginHost,
 				Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
-				Source: checkpointApprovalSource,
+				Source: api.ContentSourceCheckpointApproval,
 			})
 		}
 		return parts
@@ -251,7 +248,7 @@ func checkpointDecisionParts(msg api.Message) []api.MessageContentPart {
 	parts = append(parts, api.MessageContentPart{
 		Content: CheckpointRejectionNotice(), Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
-		Source: checkpointDenialSource,
+		Source: api.ContentSourceCheckpointDenial,
 	})
 	direction := strings.TrimSpace(decision.Guidance)
 	if direction == "" {
@@ -260,7 +257,7 @@ func checkpointDecisionParts(msg api.Message) []api.MessageContentPart {
 	return append(parts, api.MessageContentPart{
 		Content: CheckpointGuidanceNotice(), Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
-		Source: checkpointDenialSource,
+		Source: api.ContentSourceCheckpointDenial,
 	}, api.MessageContentPart{
 		Content: direction, Origin: api.MessageOriginUser,
 		Authority: api.ContentAuthorityUser, TrustTier: api.ContentTrustTierTrusted,
@@ -279,18 +276,18 @@ func checkpointReceiptParts(decision api.CheckpointDecisionMeta) []api.MessageCo
 	return []api.MessageContentPart{{
 		Content: string(body), Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
-		Source: checkpointDecisionSource,
+		Source: api.ContentSourceCheckpointDecision,
 	}}
 }
 
-// ProjectContentParts renders parts as model text. Policy feedback entries are
-// host data read for retention, so the model sees only their rendered guidance.
+// ProjectContentParts renders parts as model text. Named host-origin parts fail
+// closed unless their source is declared model-visible in pkg/api.
 func ProjectContentParts(role api.MessageRole, parts []api.MessageContentPart) string {
 	var out []string
 	for _, raw := range parts {
 		part := raw
 		content := strings.TrimSpace(part.Content)
-		if content == "" || part.Source == api.ContentSourcePolicyFeedback {
+		if content == "" || !contentPartModelVisible(part) {
 			continue
 		}
 		if contentPartIsInstruction(part.Authority) {
@@ -304,6 +301,20 @@ func ProjectContentParts(role api.MessageRole, parts []api.MessageContentPart) s
 		out = append(out, dataHeader(part.Origin, part.Source)+"\n"+content)
 	}
 	return strings.Join(out, "\n\n")
+}
+
+// contentPartModelVisible fails closed on named host-origin parts: only host
+// sources declared model-visible in pkg/api reach model text. Empty-source
+// host parts (plain messages synthesized by MessageTextParts) stay visible.
+func contentPartModelVisible(part api.MessageContentPart) bool {
+	source := strings.TrimSpace(part.Source)
+	if part.Origin == api.MessageOriginHost || part.Origin == "" {
+		if source == "" {
+			return true
+		}
+		return api.HostContentSourceModelVisible(source)
+	}
+	return source != api.ContentSourcePolicyFeedback
 }
 
 // Assistant roles structurally identify model output without a transport label.

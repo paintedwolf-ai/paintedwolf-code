@@ -33,7 +33,7 @@ func RenderExecutionStateMessage(ctx context.Context, renderer *prompts.InjectRe
 			return api.Message{}
 		}
 		part := api.MessageContentPart{Content: strings.TrimSpace(block), Origin: api.MessageOriginHost,
-			Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: "execution_state"}
+			Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceExecutionState}
 		if view == "instructions" {
 			part.Authority = api.ContentAuthoritySystem
 		}

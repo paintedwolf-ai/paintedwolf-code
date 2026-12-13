@@ -2,12 +2,9 @@ package messageview
 
 import "github.com/lycaon/lycaon/pkg/api"
 
-// CompactionSummarySource identifies the continuation part stored in history.
-const CompactionSummarySource = "compaction_summary"
-
 // IsCompactionSummary identifies a single continuation summary part.
 func IsCompactionSummary(parts []api.MessageContentPart) bool {
-	return len(parts) == 1 && parts[0].Source == CompactionSummarySource
+	return len(parts) == 1 && parts[0].Source == api.ContentSourceCompactionSummary
 }
 
 // ContinuationFormat identifies a rebuildable history projection.

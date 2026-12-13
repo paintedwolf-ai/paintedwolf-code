@@ -337,7 +337,7 @@ func PromptContentParts(prose string, attachments, references []promptattach.Fra
 		Origin:    wire.MessageOriginHost,
 		Authority: wire.ContentAuthoritySystem,
 		TrustTier: wire.ContentTrustTierTrusted,
-		Source:    promptattach.SubjectBindingSource,
+		Source:    wire.ContentSourceAttachmentSubjectBinding,
 	})
 	for _, framed := range attachments {
 		parts = append(parts, wire.MessageContentPart{
