@@ -313,7 +313,7 @@ func IsCoordinatorSurfaceID(id string) bool {
 func toolSetMutationCapable(enabled map[string]bool, runnerMutates bool) bool {
 	loadNativeToolFamilies()
 	for _, name := range nativeMutationTools {
-		if !runnerMutates && (name == "command" || name == "python") {
+		if !runnerMutates && name == "command" {
 			continue
 		}
 		if enabled[name] && !strings.HasSuffix(name, "*") {
