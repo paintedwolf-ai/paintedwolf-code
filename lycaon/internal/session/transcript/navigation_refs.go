@@ -45,22 +45,14 @@ func (m *Service) NavigationRefs(ctx context.Context, sessionID string, msgs []a
 		}
 		// Keep enforceVisible true on lookup error so unadmitted outside refs fail closed.
 	}
-	areasCache := map[string]projectroot.SessionAreas{}
-	areasFor := func(id string) projectroot.SessionAreas {
-		id = strings.TrimSpace(id)
-		if m.scratch == nil || id == "" {
-			return projectroot.SessionAreas{}
+	var lookup func(string) projectroot.SessionAreas
+	if m.scratch != nil {
+		lookup = func(id string) projectroot.SessionAreas {
+			areas, _ := m.scratch.SessionAreasFor(ctx, id)
+			return areas
 		}
-		if cached, ok := areasCache[id]; ok {
-			return cached
-		}
-		areas, err := m.scratch.SessionAreasFor(ctx, id)
-		if err != nil {
-			areas = projectroot.SessionAreas{}
-		}
-		areasCache[id] = areas
-		return areas
 	}
+	areasFor := projectroot.MemoizeSessionAreas(lookup)
 	for i := range msgs {
 		if messageNeedsNavigationRefs(msgs[i]) {
 			contextProject := *p
