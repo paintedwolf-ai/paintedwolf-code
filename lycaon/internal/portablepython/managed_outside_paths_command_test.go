@@ -57,6 +57,7 @@ func TestManagedCommandPropagatesOrderedOutsidePathsAcrossFailedLaterStage(t *te
             pass
     assert False, "stage2_intentional_failure"
 `
+	testutil.FailErr(t, "write pytest.ini", os.WriteFile(filepath.Join(apiDir, "pytest.ini"), []byte("[pytest]\n"), 0o644))
 	testutil.FailErr(t, "write test_stage1.py", os.WriteFile(filepath.Join(apiDir, "test_stage1.py"), []byte(stage1Py), 0o644))
 	testutil.FailErr(t, "write test_stage2_fail.py", os.WriteFile(filepath.Join(apiDir, "test_stage2_fail.py"), []byte(stage2FailPy), 0o644))
 
@@ -87,7 +88,11 @@ func TestManagedCommandPropagatesOrderedOutsidePathsAcrossFailedLaterStage(t *te
 
 	got := callOut.Facts.PythonOutsidePaths
 	if got.Empty() || got.Summary.Attempts < 4 || len(got.Summary.Samples) != 3 {
-		t.Fatalf("real command outside paths = %+v, want attempts>=4 and 3 ordered samples", got)
+		var summary any
+		if !got.Empty() {
+			summary = *got.Summary
+		}
+		t.Fatalf("real command outside paths = %+v (folderVars=%v), want attempts>=4 and 3 ordered samples", summary, got.FolderVars)
 	}
 	wantSamples := []string{"/opt/stage1_only.txt", "/etc/hosts", "/opt/stage2_only.txt"}
 	for i, want := range wantSamples {

@@ -595,7 +595,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				ctx := toolreach.WithRequest(t.Context(), tc.reach)
-				raised := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeSuccess}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
+				raised := guidance.ToolResultFacts{}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
 					Summary: &pythonruntime.OutsidePathSummary{
 						Attempts: 3,
 						Samples: []pythonruntime.OutsidePathSample{
