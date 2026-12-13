@@ -42,11 +42,11 @@ func compareFzfRecords(a, b fzfScoredRecord, tac bool) int {
 // to textutil.SpillStorage when memory is exhausted, preserving exact
 // (sortKey, index) ordering across duplicates and spill merges.
 type fzfSorter struct {
-	ctx        context.Context
-	memory     *toolcontract.ProgramMemory
-	admission  tooloutput.SpillAdmission
-	spills     textutil.SpillStorage
-	tac        bool
+	ctx           context.Context
+	memory        *toolcontract.ProgramMemory
+	admission     tooloutput.SpillAdmission
+	spills        textutil.SpillStorage
+	tac           bool
 	memLimit      int64
 	recordMax     int64
 	fanInLimit    int
@@ -125,7 +125,15 @@ func (s *fzfSorter) add(rec fzfScoredRecord) error {
 		}
 	}
 	if err := s.reserveMem(cost); err != nil {
-		return err
+		if len(s.buf) == 0 {
+			return err
+		}
+		if spillErr := s.spillCurrent(); spillErr != nil {
+			return spillErr
+		}
+		if retryErr := s.reserveMem(cost); retryErr != nil {
+			return retryErr
+		}
 	}
 	copied := make([]byte, len(rec.output))
 	copy(copied, rec.output)

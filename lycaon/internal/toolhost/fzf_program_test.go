@@ -66,13 +66,19 @@ func TestToolhostFzfPerInvocationDefaultsAndConcurrentIsolation(t *testing.T) {
 		}
 	}
 
+	// Sequential check of opts-b.txt (--tac) through env's read authority.
+	outBSeq, err := env.Call(t, t.Context(), `printf 'first\nsecond\nthird\n' | FZF_DEFAULT_OPTS_FILE=opts-b.txt fzf -f ''`)
+	testutil.FailErr(t, "opts-b sequential", err)
+	if res := decodePipeOutcome(t, outBSeq); res.Status != 0 || res.Stdout != "third\nsecond\nfirst\n" {
+		t.Fatalf("opts-b sequential unexpected output: %+v", res)
+	}
+
 	// Run two concurrent toolhost invocations sharing the same composed owners
-	// factory with different option files / env defaults (proving zero shared
-	// mutable state in search/fzf owners while keeping Fixture.calls race-free).
+	// factory with different per-invocation option sources (FZF_DEFAULT_OPTS_FILE
+	// vs FZF_DEFAULT_OPTS), proving zero shared mutable state in search/fzf
+	// owners while keeping Fixture.calls race-free.
 	envB := newPipeSemanticsEnv(t)
 	envB.Runtime.Owners = env.Runtime.Owners
-	optBInB := filepath.Join(envB.Dir, "opts-b.txt")
-	testutil.FailErr(t, "write opts-b in envB", os.WriteFile(optBInB, []byte("--tac\n"), 0o600))
 
 	const rounds = 10
 	start := make(chan struct{})
@@ -100,7 +106,7 @@ func TestToolhostFzfPerInvocationDefaultsAndConcurrentIsolation(t *testing.T) {
 		defer wg.Done()
 		<-start
 		for range rounds {
-			out, err := envB.Call(t, t.Context(), `printf 'first\nsecond\nthird\n' | FZF_DEFAULT_OPTS_FILE=opts-b.txt fzf -f ''`)
+			out, err := envB.Call(t, t.Context(), `printf 'first\nsecond\nthird\n' | FZF_DEFAULT_OPTS='--tac' fzf -f ''`)
 			if err != nil {
 				errCh <- err
 				return
