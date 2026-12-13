@@ -452,6 +452,30 @@ func TestPythonAutoRoutesProjectScriptAndModuleOnceOnlyToPath(t *testing.T) {
 	if got := countLinesFile(t, scriptCountFile); got != 1 {
 		t.Fatalf("refused bundled invocation executed PATH script: count=%d", got)
 	}
+
+	// Unsupported bundled option (--bogus) must refuse before effects with zero
+	// bundled invocations and zero PATH fallback launches, while python_runtime=path
+	// preserves PATH argv untouched.
+	f.Runtime.PortablePython = stub
+	stubBefore := stub.calls.Load()
+	rawBogus, bogusErr := callCommandArgs(t, f, t.Context(), map[string]any{
+		"command":        "python3 --bogus -c 'print(1)'",
+		"python_runtime": "bundled",
+	})
+	if bogusErr == nil {
+		outBogus := decodeOutcome(t, rawBogus)
+		if outBogus.StopCode != "COMMAND_OPTION_UNSUPPORTED" && (outBogus.Refusal == nil || outBogus.Refusal.Code != "COMMAND_OPTION_UNSUPPORTED") {
+			t.Fatalf("expected COMMAND_OPTION_UNSUPPORTED for bundled --bogus, got %+v", outBogus)
+		}
+	} else if reject := toolrejection.AsToolReject(bogusErr); reject == nil || reject.Code != "COMMAND_OPTION_UNSUPPORTED" {
+		t.Fatalf("expected COMMAND_OPTION_UNSUPPORTED rejection for bundled --bogus, got %v", bogusErr)
+	}
+	if stub.calls.Load() != stubBefore {
+		t.Fatalf("unsupported bundled option invoked bundled runner: before=%d after=%d", stubBefore, stub.calls.Load())
+	}
+	if got := countLinesFile(t, scriptCountFile); got != 1 {
+		t.Fatalf("unsupported bundled option fell back to PATH: count=%d", got)
+	}
 }
 
 type venvPauseCheckpointMgr struct {
