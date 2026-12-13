@@ -347,8 +347,10 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 
 func TestPathCandidatesUnicodeCaseFoldResidual(t *testing.T) {
 	const (
-		longSPath  = "pkg/\u017fample.go" // ſample.go (U+017F folds to 's')
-		kelvinPath = "pkg/\u212aelvin.go" // Kelvin.go (U+212A folds to 'k')
+		// Place non-ASCII case-fold peers in a separate directory so case-insensitive
+		// filesystems (macOS APFS) do not collapse them onto pkg/sample.go and pkg/kelvin.go.
+		longSPath  = "u/\u017fample.go" // ſample.go (U+017F folds to 's')
+		kelvinPath = "u/\u212aelvin.go" // Kelvin.go (U+212A folds to 'k')
 	)
 	runSuite := func(t *testing.T, id string, broad bool) {
 		t.Helper()
