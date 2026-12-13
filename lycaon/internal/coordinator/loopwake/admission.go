@@ -81,6 +81,9 @@ func (l *Admission) decision(ctx context.Context, sessionID string) (api.WakeSta
 		return api.WakeStateDeferred, api.WakeReasonTurnBlocked, nil
 	}
 	deps := l.loopDeps()
+	if deps.GetSession == nil {
+		return api.WakeStateDropped, api.WakeReasonLookupFailed, nil
+	}
 	sess, err := deps.GetSession(ctx, sessionID)
 	if errors.Is(err, store.ErrSessionNotFound) {
 		return api.WakeStateDropped, api.WakeReasonSessionMissing, nil
@@ -153,6 +156,9 @@ func (l *Admission) ConsumeBudget(ctx context.Context, sessionID, runID string) 
 		runID = run.ID
 	}
 	deps := l.loopDeps()
+	if deps.GetSession == nil {
+		return api.WakeReasonLookupFailed
+	}
 	sess, err := deps.GetSession(ctx, sessionID)
 	if errors.Is(err, store.ErrSessionNotFound) {
 		return api.WakeReasonSessionMissing
@@ -185,6 +191,9 @@ func (l *Admission) AdmitAmbientWatchWake(ctx context.Context, sessionID string)
 		return false, false
 	}
 	deps := l.loopDeps()
+	if deps.GetSession == nil {
+		return false, false
+	}
 	sess, err := deps.GetSession(ctx, sessionID)
 	if err != nil || sess == nil || sess.IsWorkerChild() {
 		return false, false

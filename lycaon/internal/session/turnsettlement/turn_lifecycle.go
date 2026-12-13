@@ -3,10 +3,13 @@ package turnsettlement
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -222,8 +225,9 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 		})
 		return nil
 	}
+	settlementFacts := m.buildTurnSettlementFacts(hostCtx, ctx, sessionID, hostTurn, closeoutID)
 	continuation := rt.CoordinatorLoop().Waits.OnTurnComplete(
-		hostCtx, sessionID, hostTurn,
+		hostCtx, sessionID, settlementFacts,
 	)
 	m.deferredTurnSettlement.takeEligibility(sessionID)
 	m.batch.Reconcile(hostCtx, sessionID)
@@ -257,6 +261,38 @@ func (m *Service) Failure(sessionID string, turnErr error) error {
 
 func (m *Service) Settle(ctx context.Context, sessionID string, disposition api.SessionIdleDisposition) error {
 	return m.settleEntry(ctx, sessionID, deferredTurnSettlement{disposition: disposition})
+}
+
+// SettleBlocked settles a session idle with a visible host notice when bounded
+// continuation or read-recovery exhausts so the session never strands busy.
+// If a newer turn is already active on the session, it leaves that turn intact.
+func (m *Service) SettleBlocked(ctx context.Context, sessionID string, disposition api.SessionIdleDisposition, code, notice string) error {
+	if m == nil || m.store == nil {
+		return nil
+	}
+	if m.prompt != nil {
+		lock := m.prompt.Acquire(sessionID)
+		if !lock.TryLock() {
+			return nil
+		}
+		defer lock.Unlock()
+	}
+	if m.gate != nil && m.gate.InProgress(ctx, sessionID) {
+		return nil
+	}
+	if m.runtime != nil {
+		loop := m.runtime.CoordinatorLoop()
+		if loop.Admission.PromptExecutionActive(sessionID) || loop.Turns.Active(sessionID) {
+			return nil
+		}
+	}
+	return m.settleEntry(ctx, sessionID, deferredTurnSettlement{
+		disposition: disposition,
+		closeoutBlocked: &promptresult.CloseoutBlocked{
+			Code:   code,
+			Notice: notice,
+		},
+	})
 }
 
 func (m *Service) settleEntry(ctx context.Context, sessionID string, entry deferredTurnSettlement) error {
@@ -382,6 +418,40 @@ func (m *Service) BeginShutdown() {
 		return
 	}
 	m.engineStopping.Store(true)
+}
+
+func (m *Service) buildTurnSettlementFacts(hostCtx, turnCtx context.Context, sessionID string, hostTurn bool, closeoutID string) loopwake.TurnSettlementFacts {
+	origin := loopwake.TurnOriginUser
+	if hostTurn {
+		origin = loopwake.TurnOriginHost
+	}
+	facts := loopwake.TurnSettlementFacts{
+		Origin:     origin,
+		TurnID:     actionoutcome.CurrentTurn(turnCtx).ID(),
+		CloseoutID: closeoutID,
+	}
+	if m == nil || m.progress == nil {
+		return facts
+	}
+	rootID := sessionID
+	if m.store != nil {
+		rootID = sessiontree.RootID(hostCtx, m.store, sessionID)
+	}
+	snap, err := m.progress.Snapshot(hostCtx, rootID)
+	if err != nil {
+		facts.ProgressReadUnknown = true
+		return facts
+	}
+	facts.ProgressSessionID = rootID
+	if v := snap.DocumentVersion(); v <= math.MaxInt64 {
+		facts.ProgressVersion = int64(v)
+	}
+	facts.HasProgressVersion = true
+	facts.OpenRequiredProgress = snap.HasOpenSteps()
+	if snap.RunID != "" {
+		facts.RunID = snap.RunID
+	}
+	return facts
 }
 
 func (m *Service) Disposition(promptFailed bool) api.SessionIdleDisposition {
