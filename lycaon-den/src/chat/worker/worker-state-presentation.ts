@@ -4,6 +4,7 @@ import type {
   WorkerState,
   WorkerTask,
 } from "../../api/types.ts";
+import { isWorkerStatusInProgress } from "../../api/vocab-groups.generated.ts";
 import type { PendingWorkerApproval } from "./worker-approval-model.ts";
 import { workerFailureDisplay } from "./worker-failure-model.ts";
 import { workerDependencyLabel } from "./workers-model.ts";
@@ -28,6 +29,15 @@ function clipOneLine(text: string | undefined, max = 120): string | undefined {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+const RESULT_DISPOSITION_STATE = {
+  unaccounted: "delivered",
+  open: "delivered",
+  landed: "idle",
+  rejected: "idle",
+  shelved: "idle",
+  accounted: "idle",
+} as const satisfies Record<WorkerResultDisposition, WorkerState>;
+
 /** Derived worker state from board or round facts; never marks change ops as execution. */
 function derivedWorkerState(
   worker?: WorkerTask,
@@ -37,7 +47,7 @@ function derivedWorkerState(
   if (!worker) return undefined;
   if (worker.status === "failed") return "failed";
   if (worker.status === "canceled") return "closed";
-  if (worker.status === "running" || worker.status === "waiting" || worker.status === "held") {
+  if (isWorkerStatusInProgress(worker.status)) {
     return "working";
   }
   if (worker.status === "pending") {
@@ -51,10 +61,7 @@ function derivedWorkerState(
       return "asking";
     }
     const disp = worker.result_disposition;
-    if (disp === "unaccounted" || disp === "open") return "delivered";
-    if (disp === "landed" || disp === "rejected" || disp === "shelved" || disp === "accounted") {
-      return "idle";
-    }
+    if (disp) return RESULT_DISPOSITION_STATE[disp];
   }
   return undefined;
 }

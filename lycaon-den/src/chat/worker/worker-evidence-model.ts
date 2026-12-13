@@ -4,6 +4,7 @@ import type {
   WorkerSummaryMeta,
   WorkerTask,
 } from "../../api/types.ts";
+import { isWorkerStatusUnsuccessful } from "../../api/vocab-groups.generated.ts";
 import { citationGroundingPresent } from "../grounding/citation-grounding-model.ts";
 import { matchesWorkerIdentity, workerJobRef } from "./worker-identity.ts";
 import {
@@ -98,7 +99,7 @@ export function buildWorkerEvidenceFallbackView(
   const grounding = resolveCitationGrounding(meta, worker, jobId);
   if (citationGroundingPresent(grounding)) return undefined;
 
-  if (worker?.status === "failed" || worker?.status === "canceled") {
+  if (isWorkerStatusUnsuccessful(worker?.status)) {
     const failure = workerFailureDisplay(worker);
     return {
       jobId,

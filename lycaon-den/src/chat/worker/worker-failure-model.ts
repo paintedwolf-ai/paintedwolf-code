@@ -1,3 +1,4 @@
+import { isWorkerStatusUnsuccessful } from "../../api/vocab-groups.generated.ts";
 import type { WorkerTask } from "../../api/types.ts";
 
 export type WorkerFailureDisplay = {
@@ -14,7 +15,7 @@ const GENERIC_FAILED: WorkerFailureDisplay = {
 
 /** User-facing copy for terminal worker execute failures (wire failure from sidecar). */
 export function workerFailureDisplay(worker?: WorkerTask): WorkerFailureDisplay | undefined {
-  if (!worker || (worker.status !== "failed" && worker.status !== "canceled")) {
+  if (!worker || !isWorkerStatusUnsuccessful(worker.status)) {
     return undefined;
   }
   if (worker.status === "canceled") {

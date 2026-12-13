@@ -1,4 +1,5 @@
-import type { ActionDescriptor, ActionFact, ActionFactKind } from "../../api/types.ts";
+import type { ActionDescriptor, ActionFact, ActionFactKind, ActionResultOutcome } from "../../api/types.ts";
+import { isActionResultOutcome } from "../../api/vocab-groups.generated.ts";
 
 /** The label each fact kind shows; the host sends only the kind. */
 export const ACTION_FACT_LABELS: Readonly<Record<ActionFactKind, string>> = {
@@ -18,7 +19,7 @@ export const ACTION_FACT_LABELS: Readonly<Record<ActionFactKind, string>> = {
   loaded_by: "Loaded by",
 };
 
-const OUTCOMES: Readonly<Record<string, string>> = {
+const OUTCOMES: Readonly<Record<ActionResultOutcome, string>> = {
   passed: "Passed", failed: "Did not complete", refused: "Declined", interrupted: "Interrupted", completed: "Completed",
   created: "Created", updated: "Updated", deleted: "Deleted", moved: "Moved", copied: "Copied",
   committed: "Committed", merged: "Merged", checked_out: "Checked out", answered: "Answered",
@@ -60,7 +61,7 @@ function formatDuration(ms: number): string {
 }
 
 function outcome(fact: ActionFact): string {
-  const word = OUTCOMES[fact.outcome ?? ""] ?? "";
+  const word = isActionResultOutcome(fact.outcome) ? OUTCOMES[fact.outcome] : "";
   if (fact.http_status !== undefined) return word ? `${word} · ${fact.http_status}` : String(fact.http_status);
   if (fact.exit_code !== undefined) return word ? `${word} · exit ${fact.exit_code}` : `Exit ${fact.exit_code}`;
   return fact.ref ? `${word} ${fact.ref}`.trim() : word;

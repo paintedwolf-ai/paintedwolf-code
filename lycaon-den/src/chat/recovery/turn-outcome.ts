@@ -14,15 +14,18 @@ export function sessionIdleDisposition(
   return dispositions()[id];
 }
 
+const IDLE_DISPOSITION_HAS_OUTCOME = {
+  completed: false,
+  user_stopped: true,
+  turn_error: true,
+  interrupted: true,
+} as const satisfies Record<SessionIdleDisposition, boolean>;
+
 /** A completed turn needs no marker, so it has no outcome row to seat. */
 export function hasTurnOutcome(
   disposition: SessionIdleDisposition | undefined,
 ): boolean {
-  return (
-    disposition === "user_stopped" ||
-    disposition === "turn_error" ||
-    disposition === "interrupted"
-  );
+  return disposition !== undefined && IDLE_DISPOSITION_HAS_OUTCOME[disposition];
 }
 
 function clearDisposition(sessionId: string): void {

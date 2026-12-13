@@ -1,5 +1,6 @@
 import type { SidecarStatus } from "../../store/app-state-model.ts";
 import type { SessionStatus, WorkerTask, WorkflowRun } from "../../api/types.ts";
+import { isWorkerStatusExecuting } from "../../api/vocab-groups.generated.ts";
 import { isBackendReachable } from "../../platform/connection/sidecar-status.ts";
 import { isPendingSessionId } from "../session/session-scope.ts";
 
@@ -116,9 +117,7 @@ export function softPauseWorkerHint(
   workers: readonly WorkerTask[],
 ): string | null {
   if (activeWorkflow?.status !== "paused") return null;
-  const running = workers.filter(
-    (w) => w.status === "running" || w.status === "pending",
-  );
+  const running = workers.filter((w) => isWorkerStatusExecuting(w.status));
   if (running.length === 0) return null;
   return `${running.length} worker${running.length === 1 ? "" : "s"} still running — wait or cancel from Workers.`;
 }
