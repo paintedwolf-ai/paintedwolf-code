@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/pkg/api"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // WorkerWatchStateSnapshot provides initial reconciliation facts for coordinator worker and scan watches.

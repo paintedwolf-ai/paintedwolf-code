@@ -192,7 +192,7 @@ type waitMatchInput struct {
 	// alone ends the wait.
 	RefusalHandles []string
 	// WorkerHandles narrows next_worker_done to the named task ids.
-	WorkerHandles     []string
+	WorkerHandles []string
 	// WholeSet is the authoritative parent-scoped whole-set projection.
 	WholeSet          workeroutcomes.WholeSetProjection
 	CycleIdle         bool
