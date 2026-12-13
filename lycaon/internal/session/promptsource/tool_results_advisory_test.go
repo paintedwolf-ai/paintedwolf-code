@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -177,8 +178,22 @@ func TestEnrichToolBoundsOverflowingPostInvokeWarnAndPreservesWinningDecision(t 
 	}
 }
 
-func TestEnrichToolReplacesMatchingFeedbackByTrustedIdentityAndScreensSubjects(t *testing.T) {
-	const syntheticSecret = "ghp_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8"
+type enrichAdvisoryHarness struct {
+	dataDir     string
+	sqlDB       *db.Store
+	sqlStore    *store.Repositories
+	projectID   string
+	sess        *api.Session
+	outputDir   string
+	views       *outputviews.Manager
+	matcher     *secretmatch.Matcher
+	fbSvc       *policyfeedback.Service
+	toolResults *promptsource.ToolResults
+	reach       toolreach.Request
+}
+
+func newEnrichAdvisoryHarness(t *testing.T) *enrichAdvisoryHarness {
+	t.Helper()
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	moduleRoot := configlayout.FindModuleRoot()
 	repoRoot := filepath.Dir(moduleRoot)
@@ -225,7 +240,6 @@ func TestEnrichToolReplacesMatchingFeedbackByTrustedIdentityAndScreensSubjects(t
 	pfSvc.SetPipeline(pipeline)
 	pfSvc.SetSurface(stubSurface{})
 	pfSvc.SetSources(sqlStore.Sessions, sqlStore.Evidence, nil, fbSvc, stubActiveTools{})
-	toolResults := &promptsource.ToolResults{Policy: pfSvc}
 
 	offered := []string{"command", "recall"}
 	reach := toolreach.Offered(offered).
@@ -233,12 +247,27 @@ func TestEnrichToolReplacesMatchingFeedbackByTrustedIdentityAndScreensSubjects(t
 		WithSchemas(map[string]map[string]any{
 			"recall": {"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}, "window": map[string]any{"type": "object"}}},
 		})
-	mkCtx := func(occ string) context.Context {
-		return guidance.WithAdvisoryDeliveryMeta(toolreach.WithRequest(t.Context(), reach), guidance.AdvisoryDeliveryMeta{
-			SessionID: sess.ID, ProjectID: projectID, ToolName: "command", ToolCallID: "call-" + occ, OccurrenceKey: "occ-" + occ,
-			Revision: "rev-1", SessionOutputDir: dirs.Output, Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
-		})
+	return &enrichAdvisoryHarness{
+		dataDir: dataDir, sqlDB: sqlDB, sqlStore: sqlStore, projectID: projectID,
+		sess: sess, outputDir: dirs.Output, views: views, matcher: matcher,
+		fbSvc: fbSvc, toolResults: &promptsource.ToolResults{Policy: pfSvc}, reach: reach,
 	}
+}
+
+func (h *enrichAdvisoryHarness) ctx(t *testing.T, occ string) context.Context {
+	t.Helper()
+	return guidance.WithAdvisoryDeliveryMeta(toolreach.WithRequest(t.Context(), h.reach), guidance.AdvisoryDeliveryMeta{
+		SessionID: h.sess.ID, ProjectID: h.projectID, ToolName: "command", ToolCallID: "call-" + occ, OccurrenceKey: "occ-" + occ,
+		Revision: "rev-1", SessionOutputDir: h.outputDir, Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+	})
+}
+
+func TestEnrichToolReplacesMatchingFeedbackByTrustedIdentityAndScreensSubjects(t *testing.T) {
+	const syntheticSecret = "ghp_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8"
+	h := newEnrichAdvisoryHarness(t)
+	sess, toolResults, fbSvc := h.sess, h.toolResults, h.fbSvc
+	dataDir, views, sqlStore, matcher := h.dataDir, h.views, h.sqlStore, h.matcher
+	mkCtx := func(occ string) context.Context { return h.ctx(t, occ) }
 
 	assertNoSecretInFeedback := func(t *testing.T, label, out string, feedback []api.ToolFeedback) {
 		t.Helper()
