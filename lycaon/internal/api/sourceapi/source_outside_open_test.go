@@ -334,7 +334,7 @@ func TestOutsideSourceSymbolsAndFormatSettings(t *testing.T) {
 	sourceViewErrorCode(t, call("symbols", url.Values{"file_id": {firstOpened.FileID}, "root_id": {firstOpened.RootID}}), http.StatusBadRequest)
 	sourceViewErrorCode(t, call("symbols", url.Values{"file_id": {uuid.NewString()}}), http.StatusNotFound)
 
-	// Format settings: outside root returns 200 with typed empty sources; unknown root returns 404; missing path returns 400.
+	// Format settings: outside root -> 200 empty sources; unknown root -> 404; missing path -> 400.
 	fsRes := call("format-settings", url.Values{"root_id": {p.Outside.ID}, "path": {firstOpened.Path}})
 	if fsRes.Code != http.StatusOK {
 		t.Fatalf("outside format-settings returned %d: %s", fsRes.Code, fsRes.Body.String())
