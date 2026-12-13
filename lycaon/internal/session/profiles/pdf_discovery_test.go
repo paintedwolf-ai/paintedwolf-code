@@ -312,9 +312,11 @@ func TestWritePDFReportsReadOnlyAndPythonOnlyRendering(t *testing.T) {
 	tpl, err := pongoplain.Compile(authoring.Body)
 	testutil.FailErr(t, "compile write-pdf-reports body", err)
 
-	// Python-only profile must NOT imply a host CLI or command is available,
-	// and must state Python's write authority vs read-only inspection truthfully.
-	pyOnlyReader := makeProfileReader(t, eff, "python-only", []string{"python"}, 0)
+	// Bundled-Python without external_exec must NOT imply a host CLI is available,
+	// and must state write authority vs read-only inspection truthfully.
+	readOnlyEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	testutil.FailErr(t, "read-only command effects", err)
+	pyOnlyReader := makeProfileReader(t, eff, "python-only", []string{"command"}, readOnlyEffects, true)
 	pyOnlyVars, err := prompts.SkillVars(pyOnlyReader)
 	testutil.FailErr(t, "SkillVars python-only", err)
 	pyOnlyRendered, err := pongoplain.Execute(context.Background(), tpl, pyOnlyVars)
@@ -322,14 +324,12 @@ func TestWritePDFReportsReadOnlyAndPythonOnlyRendering(t *testing.T) {
 	if strings.Contains(pyOnlyRendered, "WeasyPrint") || strings.Contains(pyOnlyRendered, "CLI") {
 		t.Fatalf("python-only rendered body must not imply a host CLI is available:\n%s", pyOnlyRendered)
 	}
-	if !strings.Contains(pyOnlyRendered, "Python's own write authority governs") || !strings.Contains(pyOnlyRendered, "read-only inspection") {
+	if !strings.Contains(pyOnlyRendered, "write authority governs") || !strings.Contains(pyOnlyRendered, "read-only inspection") {
 		t.Fatalf("python-only rendered body missing conditional write-authority guidance:\n%s", pyOnlyRendered)
 	}
 
-	// Read-only mixed profile (python + read-only command) distinguishes inspection from publishing.
-	readOnlyEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	testutil.FailErr(t, "read-only command effects", err)
-	roReader := makeProfileReader(t, eff, "readonly-python", []string{"python", "command"}, readOnlyEffects)
+	// Read-only mixed profile (command + bundled Python) distinguishes inspection from publishing.
+	roReader := makeProfileReader(t, eff, "readonly-python", []string{"command"}, readOnlyEffects, true)
 	roVars, err := prompts.SkillVars(roReader)
 	testutil.FailErr(t, "SkillVars readonly", err)
 	roRendered, err := pongoplain.Execute(context.Background(), tpl, roVars)
@@ -338,18 +338,18 @@ func TestWritePDFReportsReadOnlyAndPythonOnlyRendering(t *testing.T) {
 		t.Fatalf("read-only rendered body did not distinguish inspection from publishing:\n%s", roRendered)
 	}
 
-	// Combined profile (python + command) exposes the conditional HTML/CSS CLI route while still
-	// stating Python's own write authority rather than conflating command write tools with Python.
-	rwReader := makeProfileReader(t, eff, "rw-python", []string{"python", "command"}, toolcontract.AllCommandEffects())
+	// Combined profile (command with external_exec + bundled Python) exposes the conditional HTML/CSS CLI route
+	// while still stating write authority.
+	rwReader := makeProfileReader(t, eff, "rw-python", []string{"command"}, toolcontract.AllCommandEffects(), true)
 	rwVars, err := prompts.SkillVars(rwReader)
 	testutil.FailErr(t, "SkillVars readwrite", err)
 	rwRendered, err := pongoplain.Execute(context.Background(), tpl, rwVars)
 	testutil.FailErr(t, "render write-pdf-reports readwrite", err)
 	if !strings.Contains(rwRendered, "WeasyPrint CLI") {
-		t.Fatalf("combined python+command rendered body missing WeasyPrint CLI route:\n%s", rwRendered)
+		t.Fatalf("combined command+bundled-python rendered body missing WeasyPrint CLI route:\n%s", rwRendered)
 	}
-	if !strings.Contains(rwRendered, "Python's own write authority governs") {
-		t.Fatalf("combined rendered body missing Python write-authority boundary:\n%s", rwRendered)
+	if !strings.Contains(rwRendered, "write authority governs") {
+		t.Fatalf("combined rendered body missing write-authority boundary:\n%s", rwRendered)
 	}
 }
 
