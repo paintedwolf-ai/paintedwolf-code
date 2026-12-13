@@ -167,16 +167,21 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 		if ino == 0 {
 			ino = a.allocInodeLocked()
 		}
-		node = &overlayNode{
-			kind:       kind,
-			target:     snap.Target,
-			data:       append([]byte(nil), snap.Bytes...),
-			mode:       snap.Mode,
-			accessTime: baseAt,
-			modTime:    baseMt,
-			dev:        snap.Dev,
-			inode:      ino,
-			linkTarget: snap.LinkTarget,
+		if ro, hasRO := a.readObjects[k]; hasRO && !ro.unlinked {
+			delete(a.readObjects, k)
+			node = ro
+		} else {
+			node = &overlayNode{
+				kind:       kind,
+				target:     snap.Target,
+				data:       append([]byte(nil), snap.Bytes...),
+				mode:       snap.Mode,
+				accessTime: baseAt,
+				modTime:    baseMt,
+				dev:        snap.Dev,
+				inode:      ino,
+				linkTarget: snap.LinkTarget,
+			}
 		}
 		a.overlay[k] = node
 	}
@@ -225,15 +230,31 @@ func (f *overlayFile) Utimens(atim, mtim int64) pythonruntime.Errno {
 	}
 	f.mu.Unlock()
 
+	f.adapter.mu.Lock()
+	defer f.adapter.mu.Unlock()
+
 	f.node.mu.Lock()
 	target := f.node.target
+	unlinked := f.node.unlinked
 	f.node.mu.Unlock()
 
+	if unlinked {
+		return pythonruntime.ErrnoENOENT
+	}
 	if r, ok := f.adapter.rootsByID[target.RootID]; ok && r.ReadOnly {
 		return pythonruntime.ErrnoEROFS
 	}
-	f.adapter.mu.Lock()
-	defer f.adapter.mu.Unlock()
+	if target.Namespace == pythonruntime.NamespaceWorkspace {
+		k := f.adapter.canonicalKey(target)
+		if ro, ok := f.adapter.readObjects[k]; ok && ro == f.node {
+			if atim != experimentalsys.UTIME_OMIT || mtim != experimentalsys.UTIME_OMIT {
+				f.adapter.overlay[k] = f.node
+				delete(f.adapter.readObjects, k)
+			}
+		} else if ov, ok := f.adapter.overlay[k]; !ok || ov != f.node {
+			return pythonruntime.ErrnoENOENT
+		}
+	}
 	return f.adapter.applyNodeTimesLocked(f.node, atim, mtim, f.parentOpID)
 }
 

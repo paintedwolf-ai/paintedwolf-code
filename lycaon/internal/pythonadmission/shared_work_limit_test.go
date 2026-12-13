@@ -29,7 +29,7 @@ func TestSharedAdmissionObserverWorkLimitAcrossMounts(t *testing.T) {
 
 	gate := pythonruntime.NewViewGate()
 	gate.Activate()
-	latch := pythonruntime.NewStopLatch()
+	latch := pythonruntime.NewStopLatch(nil)
 	acc := pythonruntime.NewExecutionAccounting()
 	obs := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
 		ExecutionID:  "cross-mount-work-limit",
@@ -38,10 +38,10 @@ func TestSharedAdmissionObserverWorkLimitAcrossMounts(t *testing.T) {
 		View:         "workspace",
 		Surface:      "python",
 		AllowedRoots: []string{"root-a", "root-b"},
-		MaxHostWork:  2,
+		MaxHostWork:  4,
 		StopLatch:    latch,
 		Policy: func(_ context.Context, _ pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
-			return pythonadmission.PolicyDecision{Kind: pythonadmission.PolicyAllow}
+			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 		},
 	})
 
@@ -52,7 +52,7 @@ func TestSharedAdmissionObserverWorkLimitAcrossMounts(t *testing.T) {
 		RootID:      "root-a",
 		Adapter:     overlay.ForRoot("root-a", ""),
 		Observer:    obs,
-		StopLatch:   latch,
+		Latch:       latch,
 		ViewGate:    gate,
 		Accounting:  acc,
 	})
@@ -63,7 +63,7 @@ func TestSharedAdmissionObserverWorkLimitAcrossMounts(t *testing.T) {
 		RootID:      "root-b",
 		Adapter:     overlay.ForRoot("root-b", ""),
 		Observer:    obs,
-		StopLatch:   latch,
+		Latch:       latch,
 		ViewGate:    gate,
 		Accounting:  acc,
 	})
@@ -93,8 +93,8 @@ func TestSharedAdmissionObserverWorkLimitAcrossMounts(t *testing.T) {
 	if !latch.Stopped() {
 		t.Fatal("expected shared StopLatch to be latched after crossing MaxHostWork")
 	}
-	if got := latch.Stop().Kind; got != pythonruntime.StopWorkLimitExceeded {
-		t.Fatalf("latched stop kind = %q, want %q", got, pythonruntime.StopWorkLimitExceeded)
+	if got := latch.Stop().Code; got != pythonruntime.StopWorkLimitExceeded {
+		t.Fatalf("latched stop code = %q, want %q", got, pythonruntime.StopWorkLimitExceeded)
 	}
 
 	// Subsequent operation on mountA is also stopped by the shared latch.

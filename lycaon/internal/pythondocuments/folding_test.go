@@ -164,14 +164,14 @@ func TestOverlayNameFoldingMatchesVolumeSemantics(t *testing.T) {
 		_ = w1.Close()
 
 		wSpace, errno := root.Open(ctx, pythonruntime.OpenRequest{
-			Path:  "keep space .txt",
+			Path:  "trail-space ",
 			Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
 		})
 		if errno != pythonruntime.ErrnoSuccess {
-			t.Fatalf("create 'keep space .txt': %s", errno)
+			t.Fatalf("create 'trail-space ': %s", errno)
 		}
 		if _, errno := wSpace.Write([]byte("space-payload")); errno != pythonruntime.ErrnoSuccess {
-			t.Fatalf("write 'keep space .txt': %s", errno)
+			t.Fatalf("write 'trail-space ': %s", errno)
 		}
 		_ = wSpace.Close()
 
@@ -209,23 +209,23 @@ func TestOverlayNameFoldingMatchesVolumeSemantics(t *testing.T) {
 			t.Fatalf("expected published staged creates, got %+v", report.Published)
 		}
 
-		// Verify byte-significant whitespace filename in directory listing, settlement, and reopen on disk.
+		// Verify actual trailing-whitespace filename in directory listing, settlement, and reopen on disk.
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
 		foundSpace := false
 		for _, e := range entries {
-			if e.Name() == "keep space .txt" {
+			if e.Name() == "trail-space " {
 				foundSpace = true
 			}
 		}
 		if !foundSpace {
-			t.Fatalf("expected exact 'keep space .txt' in directory listing")
+			t.Fatalf("expected exact 'trail-space ' in directory listing")
 		}
-		reopened, err := os.ReadFile(filepath.Join(dir, "keep space .txt"))
+		reopened, err := os.ReadFile(filepath.Join(dir, "trail-space "))
 		if err != nil || string(reopened) != "space-payload" {
-			t.Fatalf("reopened 'keep space .txt' = %q (err=%v), want space-payload", string(reopened), err)
+			t.Fatalf("reopened 'trail-space ' = %q (err=%v), want space-payload", string(reopened), err)
 		}
 		if !folding.Case {
 			uBytes, err := os.ReadFile(filepath.Join(dir, "StagedNew.txt"))

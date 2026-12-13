@@ -193,32 +193,65 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 		readOpID = a.recordDocumentReadWitnessLocked(parentOpID, snap, req.OriginFrame)
 	}
 	data := append([]byte(nil), snap.Bytes...)
+	baseAt := snap.AccessTime
+	if baseAt.IsZero() {
+		baseAt = snap.ModTime
+	}
 	if !isWrite {
+		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
+			if existing, ok := a.readObjects[k]; ok && !existing.unlinked {
+				return &overlayFile{adapter: a, node: existing, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
+			}
+		}
 		roNode := &overlayNode{
-			kind:    nodeFile,
-			target:  snap.Target,
-			data:    data,
-			mode:    snap.Mode,
-			modTime: snap.ModTime,
-			inode:   snap.Inode,
+			kind:       nodeFile,
+			target:     snap.Target,
+			data:       data,
+			mode:       snap.Mode,
+			accessTime: baseAt,
+			modTime:    snap.ModTime,
+			dev:        snap.Dev,
+			inode:      snap.Inode,
+		}
+		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
+			a.readObjects[k] = roNode
 		}
 		return &overlayFile{adapter: a, node: roNode, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
 	}
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
 		data = nil
 	}
-	node := &overlayNode{
-		kind:             nodeFile,
-		target:           snap.Target,
-		data:             data,
-		mode:             snap.Mode,
-		modTime:          a.now().UTC(),
-		inode:            snap.Inode,
-		createdInOverlay: false,
-		contentModified:  req.Flags&pythonruntime.OpenTruncate != 0,
-		mutationSeq:      a.allocSeqLocked(),
-		parentOpID:       parentOpID,
-		writeOriginFrame: req.OriginFrame,
+	var node *overlayNode
+	if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
+		if existing, ok := a.readObjects[k]; ok && !existing.unlinked {
+			delete(a.readObjects, k)
+			existing.mu.Lock()
+			existing.data = data
+			existing.modTime = a.now().UTC()
+			existing.contentModified = existing.contentModified || req.Flags&pythonruntime.OpenTruncate != 0
+			existing.mutationSeq = a.allocSeqLocked()
+			existing.parentOpID = parentOpID
+			existing.writeOriginFrame = req.OriginFrame
+			existing.mu.Unlock()
+			node = existing
+		}
+	}
+	if node == nil {
+		node = &overlayNode{
+			kind:             nodeFile,
+			target:           snap.Target,
+			data:             data,
+			mode:             snap.Mode,
+			accessTime:       baseAt,
+			modTime:          a.now().UTC(),
+			dev:              snap.Dev,
+			inode:            snap.Inode,
+			createdInOverlay: false,
+			contentModified:  req.Flags&pythonruntime.OpenTruncate != 0,
+			mutationSeq:      a.allocSeqLocked(),
+			parentOpID:       parentOpID,
+			writeOriginFrame: req.OriginFrame,
+		}
 	}
 	a.overlay[k] = node
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
@@ -426,6 +459,17 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 		return pythonruntime.ErrnoSuccess
 	}
 	parentOpID := pythonruntime.ParentOperationID(ctx)
+	if ro, ok := a.readObjects[k]; ok {
+		ro.mu.Lock()
+		ro.unlinked = true
+		ro.mu.Unlock()
+		delete(a.readObjects, k)
+	}
+	if existing, ok := a.overlay[k]; ok && existing.kind != nodeTombstone {
+		existing.mu.Lock()
+		existing.unlinked = true
+		existing.mu.Unlock()
+	}
 	if a.existedInHostLocked(ctx, target) {
 		_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
 		a.overlay[k] = &overlayNode{
@@ -558,24 +602,40 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 		if snapErrno != pythonruntime.ErrnoSuccess {
 			return snapErrno
 		}
-		kind := nodeFile
-		if snap.IsDir {
-			kind = nodeDir
-		} else if snap.IsSymlink {
-			kind = nodeSymlink
-		}
-		orig := snap.Target
-		oldNode = &overlayNode{
-			kind:             kind,
-			target:           snap.Target,
-			data:             append([]byte(nil), snap.Bytes...),
-			mode:             snap.Mode,
-			modTime:          snap.ModTime,
-			inode:            snap.Inode,
-			linkTarget:       snap.LinkTarget,
-			createdInOverlay: false,
-			originTarget:     &orig,
-			parentOpID:       parentOpID,
+		if ro, hasRO := a.readObjects[oldKey]; hasRO && !ro.unlinked {
+			delete(a.readObjects, oldKey)
+			orig := snap.Target
+			ro.mu.Lock()
+			ro.originTarget = &orig
+			ro.parentOpID = parentOpID
+			ro.mu.Unlock()
+			oldNode = ro
+		} else {
+			kind := nodeFile
+			if snap.IsDir {
+				kind = nodeDir
+			} else if snap.IsSymlink {
+				kind = nodeSymlink
+			}
+			orig := snap.Target
+			baseAt := snap.AccessTime
+			if baseAt.IsZero() {
+				baseAt = snap.ModTime
+			}
+			oldNode = &overlayNode{
+				kind:             kind,
+				target:           snap.Target,
+				data:             append([]byte(nil), snap.Bytes...),
+				mode:             snap.Mode,
+				accessTime:       baseAt,
+				modTime:          snap.ModTime,
+				dev:              snap.Dev,
+				inode:            snap.Inode,
+				linkTarget:       snap.LinkTarget,
+				createdInOverlay: false,
+				originTarget:     &orig,
+				parentOpID:       parentOpID,
+			}
 		}
 	}
 	if oldKey == newKey {
@@ -583,6 +643,12 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 	}
 
 	_, _ = a.pinHostStateLocked(ctx, newTarget, PinOriginBlindWrite)
+	if roDst, hasRO := a.readObjects[newKey]; hasRO {
+		roDst.mu.Lock()
+		roDst.unlinked = true
+		roDst.mu.Unlock()
+		delete(a.readObjects, newKey)
+	}
 	if !oldNode.createdInOverlay && oldNode.originTarget == nil {
 		orig := oldTarget
 		oldNode.originTarget = &orig
@@ -600,7 +666,6 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 
 	oldNode.mu.Lock()
 	oldNode.target = newTarget
-	oldNode.modTime = a.now().UTC()
 	if parentOpID != "" {
 		oldNode.parentOpID = parentOpID
 	}

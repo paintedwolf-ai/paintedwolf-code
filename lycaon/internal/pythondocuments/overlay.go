@@ -39,6 +39,7 @@ type overlayNode struct {
 	linkTarget       string
 	createdInOverlay bool
 	contentModified  bool
+	unlinked         bool
 	originTarget     *pythonruntime.CanonicalTarget
 	mutationSeq      uint64
 	parentOpID       string
@@ -86,9 +87,10 @@ type OverlayAdapter struct {
 
 	pins *RevisionPinTable
 
-	mu        sync.Mutex
-	overlay   map[CanonicalKey]*overlayNode
-	scratch   map[CanonicalKey]*overlayNode
+	mu          sync.Mutex
+	overlay     map[CanonicalKey]*overlayNode
+	readObjects map[CanonicalKey]*overlayNode
+	scratch     map[CanonicalKey]*overlayNode
 	nextSeq   uint64
 	nextOpID  uint64
 	nextInode uint64
@@ -143,6 +145,7 @@ func NewOverlayAdapter(cfg OverlayConfig) *OverlayAdapter {
 		cwd:            cleanRelPath(cfg.CWD),
 		roFiles:        roFiles,
 		overlay:        make(map[CanonicalKey]*overlayNode),
+		readObjects:    make(map[CanonicalKey]*overlayNode),
 		scratch:        make(map[CanonicalKey]*overlayNode),
 		nextInode:      100_000,
 	}
