@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -67,14 +68,6 @@ func TestBoardsRecallProductionAdmissionSideEffectFreeHelpAndDispatchReject(t *t
 
 	workerCalled := 0
 	sourceCalled := 0
-	testutil.FailErr(t, "register worker_history", reg.Register("worker_history", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-		workerCalled++
-		return `{"worker":"scout","messages":[]}`, nil
-	}))
-	testutil.FailErr(t, "register source_history", reg.Register("source_history", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-		sourceCalled++
-		return `{"mode":"overview","entries":[]}`, nil
-	}))
 
 	// Wire a real OAR GuardPipeline observing every BlockPlane.RejectObservation
 	// call so we prove help listing and help detail emit ZERO synthetic
@@ -108,6 +101,18 @@ func TestBoardsRecallProductionAdmissionSideEffectFreeHelpAndDispatchReject(t *t
 		},
 	})
 	testutil.FailErr(t, "wireRecallTool", rt.wireRecallTool())
+	// Bind domain-service probes directly onto r.Recall without registering
+	// executable legacy standalone tools on reg.
+	testutil.FailErr(t, "BindRecallDomainViews", rt.BindRecallDomainViews(native.DomainViewBindings{
+		WorkerHistory: func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+			workerCalled++
+			return `{"worker":"scout","messages":[]}`, nil
+		},
+		SourceHistory: func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+			sourceCalled++
+			return `{"mode":"overview","entries":[]}`, nil
+		},
+	}))
 
 	// Both source_history and worker_history are Callable on the turn,
 	// while the host policy denies worker_history by workflow/resource scope.

@@ -239,6 +239,12 @@ func shelveOverlayHandler(deps WorkerToolDeps) tools.ToolHandler {
 	}
 }
 
+// WorkerHistoryHandler returns the domain handler for paging one worker's
+// messages and rounds independent of executable standalone tool registrations.
+func WorkerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
+	return workerHistoryHandler(deps)
+}
+
 func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		name := strings.TrimSpace(stringArg(args["worker"]))

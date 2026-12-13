@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/board"
 	"github.com/lycaon/lycaon/internal/briefingstore"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
@@ -30,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	reporttools "github.com/lycaon/lycaon/internal/tools/native/reporting"
+	surveytools "github.com/lycaon/lycaon/internal/tools/native/survey"
 	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/visualscreen"
@@ -127,9 +129,26 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 
 func (r *Runtime) wireRecallTool() error {
 	recallSvc := recall.NewService(r.deps.Storage.Database, r.deps.Storage.Directory)
-	if err := native.BindRecallRecordViews(recallSvc, r.deps.Execution.Host.Registry); err != nil {
-		return fmt.Errorf("recall record views: %w", err)
+	r.Recall = recallSvc
+
+	bindings := native.DomainViewBindings{
+		SharedFindings: board.ReadFindingsHandler(board.ToolDeps{
+			Findings:    func() findings.Store { return r.Findings },
+			RootSession: r.rootSessionKey,
+		}),
 	}
+	if r.deps.Execution.Host != nil {
+		bindings.SourceHistory = (&surveytools.SourceHistoryTool{
+			Boundary: r.deps.Execution.Host.Boundary,
+		}).Run
+	}
+	if r.deps.Workflows != nil && r.deps.Workflows.Manager != nil {
+		bindings.WorkflowReview = r.deps.Workflows.Manager.Assignments.View
+	}
+	if err := native.BindRecallDomainViews(recallSvc, bindings); err != nil {
+		return fmt.Errorf("recall domain views: %w", err)
+	}
+
 	turnAuth := native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry())
 	recallSvc.SetRecordAuthorizer(turnAuth)
 	recallSvc.SetRecordVisibility(func(ctx context.Context, caller recall.Caller, view string) bool {
@@ -149,6 +168,15 @@ func (r *Runtime) wireRecallTool() error {
 		return fmt.Errorf("recall tool: %w", err)
 	}
 	return nil
+}
+
+// BindRecallDomainViews binds additional domain-service readers (such as
+// worker.history and held.call) directly onto the boards recall service.
+func (r *Runtime) BindRecallDomainViews(bindings native.DomainViewBindings) error {
+	if r == nil || r.Recall == nil {
+		return fmt.Errorf("recall service not initialized")
+	}
+	return native.BindRecallDomainViews(r.Recall, bindings)
 }
 
 func (r *Runtime) isRecallOperationVisible(ctx context.Context, caller recall.Caller, op string) bool {
