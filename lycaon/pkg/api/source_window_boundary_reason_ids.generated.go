@@ -35,3 +35,13 @@ var allSourceWindowBoundaryReasonValues = []SourceWindowBoundaryReason{
 func AllSourceWindowBoundaryReasonValues() []SourceWindowBoundaryReason {
 	return append([]SourceWindowBoundaryReason(nil), allSourceWindowBoundaryReasonValues...)
 }
+
+// IsBudgeted reports whether the SourceWindowBoundaryReason was caused by a capture budget.
+func (v SourceWindowBoundaryReason) IsBudgeted() bool {
+	switch v {
+	case SourceWindowBoundaryDirectoryCap, SourceWindowBoundarySubtreeCap, SourceWindowBoundaryWalkBudget:
+		return true
+	default:
+		return false
+	}
+}
