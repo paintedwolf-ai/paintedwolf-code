@@ -160,7 +160,7 @@ func TestOutputViewsA6ShortenedJSONTextCappedPagedAndSurfaces(t *testing.T) {
 	testutil.FailErr(t, "load ledger for recall check", err)
 	foundRec := false
 	for _, rec := range ledger.Records {
-		if rec.Handle == handleFull && !rec.Truncated && rec.Body == smallRaw {
+		if rec.Handle == handleFull && !rec.Truncated && strings.Join(rec.Body, "\n") == smallRaw {
 			foundRec = true
 		}
 	}

@@ -147,12 +147,12 @@ func evidenceOrdinalFromHandle(handle string) int {
 // authoritative evidence store, is complete (not truncated), has an intact
 // backing blob, and matches the retained screened bytes by exact digest.
 func (ev *sqlEvidence) ResolveEvidenceHandleFull(ctx context.Context, sessionID, handle, expectedSHA256 string, expectedBytes int64) bool {
-	if ev == nil || ev.database == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(handle) == "" || len(expectedSHA256) != 64 || expectedBytes <= 0 {
+	if ev == nil || ev.core == nil || ev.core.db == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(handle) == "" || len(expectedSHA256) != 64 || expectedBytes <= 0 {
 		return false
 	}
 	var projectID, blobSHA string
 	var truncated int
-	err := ev.database.QueryRowContext(ctx, `
+	err := ev.core.db.QueryRowContext(ctx, `
 		SELECT project_id, content_blob_sha256, truncated
 		FROM evidence_records
 		WHERE session_id = ? AND handle = ?
@@ -161,9 +161,10 @@ func (ev *sqlEvidence) ResolveEvidenceHandleFull(ctx context.Context, sessionID,
 		return false
 	}
 	rec := evidence.Record{Handle: handle}
-	if !ev.unmarshalEvidenceBody(projectID, blobSHA, &rec) || rec.Body == "" {
+	if !ev.core.unmarshalEvidenceBody(projectID, blobSHA, &rec) || len(rec.Body) == 0 {
 		return false
 	}
+	body := strings.Join(rec.Body, "\n")
 	matches := func(candidate string) bool {
 		if int64(len(candidate)) != expectedBytes {
 			return false
@@ -171,10 +172,14 @@ func (ev *sqlEvidence) ResolveEvidenceHandleFull(ctx context.Context, sessionID,
 		sum := sha256.Sum256([]byte(candidate))
 		return hex.EncodeToString(sum[:]) == expectedSHA256
 	}
-	if matches(rec.Body) {
+	if matches(body) {
 		return true
 	}
-	return matches(tooloutput.LineAddressableToolJSON(rec.Body))
+	if matches(tooloutput.LineAddressableToolJSON(body)) {
+		return true
+	}
+	tagged := "[" + handle + "]\n" + body
+	return matches(tagged) || matches(tooloutput.LineAddressableToolJSON(tagged))
 }
 
 func (ev *sqlEvidence) LoadLedger(ctx context.Context, sessionID string) (evidence.Ledger, error) {
