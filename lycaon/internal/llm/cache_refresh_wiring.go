@@ -141,7 +141,7 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 			if s.Registry == nil {
 				return nil, context.Canceled
 			}
-			return s.Registry.Get(providerID)
+			return s.Registry.RawProvider(providerID)
 		}
 	}
 	screenFn := cfg.Screen
@@ -218,7 +218,16 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 			if ctx.Err() != nil {
 				return nil, false
 			}
-			return slots.tryAcquireRefresh(providerID)
+			if s.Capacity != nil && s.Capacity.InCooldown(providerID, "") {
+				return nil, false
+			}
+			capKey := providerID
+			if p, err := resolveProvider(providerID); err == nil && p != nil {
+				if k := modelcall.CapacityKey(p); k != "" {
+					capKey = k
+				}
+			}
+			return slots.tryAcquireRefresh(capKey)
 		},
 		Dispatch: func(ctx context.Context, req modelcall.CompletionRequest) cacherefresh.DispatchResult {
 			if cfg.CurrentScope == nil {
@@ -252,6 +261,7 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 	s.cacheRefreshSlots = slots
 	s.cacheRefreshRates = cfg.RatesFor
 	s.cacheRefreshScope = cfg.CurrentScope
+	s.cacheRefreshStanding = make(map[string]int)
 	s.cacheRefreshDone = mgr.StartScheduler(ctx, cfg.TickCh)
 	s.mutationMu.Unlock()
 	if s.Registry != nil {
@@ -305,7 +315,11 @@ func (p *cacheRefreshForegroundProvider) CloseIdleConnections() {
 
 func (p *cacheRefreshForegroundProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	if p.service.cacheRefreshSlots != nil && !req.IsCacheRefresh() {
-		release := p.service.cacheRefreshSlots.enterForeground(p.inner.ID())
+		capKey := modelcall.CapacityKey(p.inner)
+		if capKey == "" {
+			capKey = p.inner.ID()
+		}
+		release := p.service.cacheRefreshSlots.enterForeground(capKey)
 		defer release()
 	}
 	started := time.Now().UTC()
@@ -322,7 +336,11 @@ func (p *cacheRefreshForegroundProvider) Complete(ctx context.Context, req model
 func (p *cacheRefreshForegroundProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	var release func()
 	if p.service.cacheRefreshSlots != nil && !req.IsCacheRefresh() {
-		release = p.service.cacheRefreshSlots.enterForeground(p.inner.ID())
+		capKey := modelcall.CapacityKey(p.inner)
+		if capKey == "" {
+			capKey = p.inner.ID()
+		}
+		release = p.service.cacheRefreshSlots.enterForeground(capKey)
 	}
 	started := time.Now().UTC()
 	if p.service.CacheRefresh != nil && !req.IsCacheRefresh() {
@@ -383,13 +401,6 @@ func (p *cacheRefreshForegroundProvider) recordForegroundCandidate(req modelcall
 		return
 	}
 	hist5M := usage.CacheCreationInputTokens - usage.CacheCreation1HInputTokens
-	if hist5M <= 0 {
-		// Cold standing-only write or read-only response without known 5m history delta -> reject as ambiguous.
-		return
-	}
-	standingToks := usage.CacheReadInputTokens + usage.CacheCreation1HInputTokens
-	framingToks := max(0, usage.PromptTokens-(usage.CacheReadInputTokens+usage.CacheCreationInputTokens))
-
 	agentID := foregroundAgentKey(req)
 	var scope cacherefresh.ScopeFingerprint
 	if p.service.cacheRefreshScope != nil {
@@ -400,6 +411,40 @@ func (p *cacheRefreshForegroundProvider) recordForegroundCandidate(req modelcall
 			Model:      req.Model,
 		}
 	}
+	standingKey := req.Debug.SessionID + "|" + agentID + "|" + scope.ProviderID + "|" + scope.Model
+	var standingToks, histDelta int
+	if usage.CacheCreation1HInputTokens > 0 && usage.CacheReadInputTokens == 0 {
+		// Cold standing write observed: record exact 1h standing token count.
+		p.service.mutationMu.Lock()
+		if p.service.cacheRefreshStanding == nil {
+			p.service.cacheRefreshStanding = make(map[string]int)
+		}
+		p.service.cacheRefreshStanding[standingKey] = usage.CacheCreation1HInputTokens
+		p.service.mutationMu.Unlock()
+		if hist5M <= 0 {
+			// Cold standing-only write (no 5m history created) -> reject.
+			return
+		}
+		standingToks = usage.CacheCreation1HInputTokens
+		histDelta = hist5M
+	} else {
+		// Warm read (standing + possibly prior 5m history): require known standing
+		// size so prior 5m history reads are attributed to HistoryDeltaTokens and
+		// warm standing is never counted as 5m history.
+		p.service.mutationMu.Lock()
+		knownStanding, hasStanding := p.service.cacheRefreshStanding[standingKey]
+		p.service.mutationMu.Unlock()
+		if !hasStanding || usage.CacheReadInputTokens < knownStanding {
+			return
+		}
+		priorHistoryRead := usage.CacheReadInputTokens - knownStanding
+		standingToks = knownStanding
+		histDelta = priorHistoryRead + max(0, hist5M)
+		if histDelta <= 0 {
+			return
+		}
+	}
+	framingToks := max(0, usage.PromptTokens-(usage.CacheReadInputTokens+usage.CacheCreationInputTokens))
 	var rates cacherefresh.RateSpec
 	if p.service.cacheRefreshRates != nil {
 		rates = p.service.cacheRefreshRates(p.inner.ID(), req.Model)

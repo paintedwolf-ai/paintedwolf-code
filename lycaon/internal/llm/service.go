@@ -30,11 +30,12 @@ type Service struct {
 	// Utility shares slot health, single-flight, and service budgets.
 	Utility *UtilityPlane
 	// CacheRefresh coordinates bounded proactive prompt-cache refresh during eligible host waits.
-	CacheRefresh      *cacherefresh.Manager
-	cacheRefreshSlots *spareSlotTracker
-	cacheRefreshDone  <-chan struct{}
-	cacheRefreshRates func(providerID, model string) cacherefresh.RateSpec
-	cacheRefreshScope func(sessionID, agentID string) cacherefresh.ScopeFingerprint
+	CacheRefresh         *cacherefresh.Manager
+	cacheRefreshSlots    *spareSlotTracker
+	cacheRefreshDone     <-chan struct{}
+	cacheRefreshRates    func(providerID, model string) cacherefresh.RateSpec
+	cacheRefreshScope    func(sessionID, agentID string) cacherefresh.ScopeFingerprint
+	cacheRefreshStanding map[string]int
 	// Capacity is the coordinator/worker overload plane.
 	Capacity *CapacityGate
 	// Refusals records pairs a host declined to serve.

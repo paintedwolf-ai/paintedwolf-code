@@ -341,6 +341,28 @@ func (r *Registry) foregroundDecorator() func(modelcall.Provider) modelcall.Prov
 	return r.foregroundDecoratorFn
 }
 
+// RawProvider returns the underlying undecorated provider for id (used by
+// cache refresh to validate exact final wire bytes and dispatch a single
+// non-retrying max_tokens=0 attempt without responseRetryProvider or
+// duplicate foreground telemetry).
+func (r *Registry) RawProvider(id string) (modelcall.Provider, error) {
+	if r == nil {
+		return nil, context.Canceled
+	}
+	snap := r.snapshot.Load()
+	if snap == nil {
+		return nil, context.Canceled
+	}
+	p, ok := snap.providers[id]
+	if !ok || p == nil {
+		return nil, context.Canceled
+	}
+	if lp, ok := p.(*loggingProvider); ok {
+		return lp.inner, nil
+	}
+	return p, nil
+}
+
 // Catalog exposes the underlying catalog.
 func (r *Registry) Catalog() *ProviderCatalog {
 	return r.catalog
