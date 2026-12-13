@@ -194,6 +194,19 @@ func TestOutcomeStoreTupleIdentityAuthorityHeldExportAndIntegrity(t *testing.T) 
 	_, err = db.ExecContext(ctx, `UPDATE invocation_outcomes SET attribution_json = '{"view":"terminal.output","target_handle":"pty-h"}' WHERE receipt_id = ?`, rHeld.ID)
 	testutil.FailErr(t, "restore held attribution_json", err)
 
+	assertExportContractAndBlobIntegrity(t, ctx, dataDir, store, freshStore, tuple1, tuple2, body1, body2, got1.BlobSHA256)
+}
+
+func assertExportContractAndBlobIntegrity(
+	t *testing.T,
+	ctx context.Context,
+	dataDir string,
+	store, freshStore *invocation.OutcomeStore,
+	tuple1, tuple2 invocation.OutcomeTuple,
+	body1, body2 []byte,
+	blob1SHA string,
+) {
+	t.Helper()
 	// CT07 export contract: failed export preserves original body; succeeded export omits inline body.
 	testutil.FailErr(t, "RecordExportResult failed", store.RecordExportResult(ctx, tuple1, invocation.OutcomeExport{
 		Status: "failed", ErrorCode: "EXPORT_WRITE_FAILED",
@@ -214,7 +227,7 @@ func TestOutcomeStoreTupleIdentityAuthorityHeldExportAndIntegrity(t *testing.T) 
 	}
 
 	// Missing/corrupt blob fails closed with ErrOutcomeUnavailable.
-	blobPath := filepath.Join(project.HostDataDir(dataDir, testdbseed.DefaultProjectID), "invocation_outcomes", got1.BlobSHA256[:2], got1.BlobSHA256+".bin")
+	blobPath := filepath.Join(project.HostDataDir(dataDir, testdbseed.DefaultProjectID), "invocation_outcomes", blob1SHA[:2], blob1SHA+".bin")
 	testutil.FailErr(t, "corrupt blob", os.WriteFile(blobPath, []byte("corrupted"), 0o600))
 	if _, err := freshStore.LoadByTuple(ctx, tuple1, allowOutcomeAuth); !errors.Is(err, invocation.ErrOutcomeUnavailable) {
 		t.Fatalf("corrupt blob must fail closed with ErrOutcomeUnavailable, got %v", err)
@@ -488,6 +501,19 @@ func TestOutcomeStoreInterleavedSameDigestPublicationCleanupRollbackAndRecoveryA
 		t.Fatalf("malformed SQL attribution_json = %v, want ErrOutcomeUnavailable", err)
 	}
 
+	assertIntermediateSymlinkRefusal(t, ctx, db, dataDir, recorder, store, contract)
+}
+
+func assertIntermediateSymlinkRefusal(
+	t *testing.T,
+	ctx context.Context,
+	database db.ReadHandle,
+	dataDir string,
+	recorder *invocation.SQLRecorder,
+	store *invocation.OutcomeStore,
+	contract toolcontract.Contract,
+) {
+	t.Helper()
 	// Intermediate symlink refusal: replace invocation_outcomes/<prefix> with a
 	// symlink to an outside directory; SettleWithOutcome must fail closed with
 	// ErrOutcomeUnavailable and write ZERO files into the outside directory.
@@ -502,7 +528,7 @@ func TestOutcomeStoreInterleavedSameDigestPublicationCleanupRollbackAndRecoveryA
 	testutil.FailErr(t, "create intermediate symlink", os.Symlink(outsideDir, prefixPath))
 
 	symArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "h-sym", "cursor": "0"}}}
-	seedAssistantToolCall(t, db, "s1", "asst-sym", "call-sym", "recall", 3, symArgs)
+	seedAssistantToolCall(t, database, "s1", "asst-sym", "call-sym", "recall", 3, symArgs)
 	rSym, err := recorder.Begin(ctx, invocation.Start{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
 		AssistantMessageID: "asst-sym", ToolCallID: "call-sym", ToolName: "recall",

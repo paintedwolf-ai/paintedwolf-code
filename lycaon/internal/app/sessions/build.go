@@ -206,7 +206,7 @@ func newOutcomeAuthorizer(sessionsStore *store.Repositories, mgr *session.Host) 
 		if target == "" {
 			return invocation.ErrOutcomeUnauthorized
 		}
-		op := ""
+		var op string
 		opArgs := map[string]any{}
 		recParams := map[string]any{}
 		switch tuple.ViewName {

@@ -1151,7 +1151,8 @@ func runRealPTYPreRemovalParity(
 			return terminal.TerminalReadResult{}, rErr
 		}
 		var res terminal.TerminalReadResult
-		return res, json.Unmarshal([]byte(raw), &res)
+		uErr := json.Unmarshal([]byte(raw), &res)
+		return res, uErr
 	})
 	tExitRec := readUntilExit(func() (terminal.TerminalReadResult, error) {
 		raw, rErr := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 150, "timeout_ms": 2000}}}, recallTC)

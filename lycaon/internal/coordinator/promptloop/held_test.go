@@ -383,6 +383,21 @@ func runJobOutputSettlementRecoveryA7(
 		t.Fatalf("revoked replay redispatched reader: dispatches=%d, want 1", jobDispatches.Load())
 	}
 
+	verifyDeniedJobOutputRecoveryA7(t, ctx, st, loop, recovery, sess, sessionID, hJob, baseTC, revokedTC, jobDispatches)
+}
+
+func verifyDeniedJobOutputRecoveryA7(
+	t *testing.T,
+	ctx context.Context,
+	st *store.Repositories,
+	loop *PromptLoop,
+	recovery *execution.Recovery,
+	sess *api.Session,
+	sessionID, hJob string,
+	baseTC, revokedTC tools.ToolContext,
+	jobDispatches *atomic.Int32,
+) {
+	t.Helper()
 	// Settled denied-access path: a forbidden recall(job.output) against a known
 	// valid handle produces the integrated prompt-loop host_rejection contract
 	// (status=error, class=host_rejection, code=RECALL_SCOPE_NOT_PERMITTED,
@@ -416,7 +431,7 @@ func runJobOutputSettlementRecoveryA7(
 	}
 	testutil.FailErr(t, "ReconcileToolResults bad 1", recovery.ReconcileToolResults(ctx, sessionID))
 	testutil.FailErr(t, "RecoverSettledToolResults bad 2", recovery.RecoverSettledToolResults(ctx))
-	msgs, err = st.Transcript.GetMessages(ctx, sessionID)
+	msgs, err := st.Transcript.GetMessages(ctx, sessionID)
 	testutil.FailErr(t, "GetMessages bad", err)
 	assertRecoveredDeniedRecall(t, msgs, badTC.ID, "asst-job-bad", badSettled.receipt.ID, "RECALL_SCOPE_NOT_PERMITTED")
 	if jobDispatches.Load() != 1 {
@@ -424,7 +439,7 @@ func runJobOutputSettlementRecoveryA7(
 	}
 
 	// Rejection followed by same-occurrence retry with permissions restored (baseTC)
-	// must NOT hang (inflight was released by settleRejectedInvocation) and must NOT
+	// must NOT hang (inflight was released by settleToolResult) and must NOT
 	// re-dispatch the underlying reader.
 	badRetryDone := make(chan toolInvocation, 1)
 	go func() {
@@ -437,13 +452,13 @@ func runJobOutputSettlementRecoveryA7(
 			badRetry.releaseInflight(nil, badRetry.receipt, nil)
 		}
 		if badRetry.invoked {
-			t.Fatalf("expected rejected same-occurrence retry not to succeed as invoked: %+v", badRetry)
+			t.Fatalf("expected denied same-occurrence retry not to succeed as invoked: %+v", badRetry)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("same-occurrence retry after rejection hung (inflight slot leaked)")
+		t.Fatal("same-occurrence retry after denial hung (inflight slot leaked)")
 	}
 	if jobDispatches.Load() != 1 {
-		t.Fatalf("retry after rejection redispatched reader: dispatches=%d, want 1", jobDispatches.Load())
+		t.Fatalf("retry after denial redispatched reader: dispatches=%d, want 1", jobDispatches.Load())
 	}
 }
 

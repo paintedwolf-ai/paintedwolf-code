@@ -288,38 +288,10 @@ func (l *toolInvocations) executeToolCall(
 	viewName := recallOutputViewName(tc)
 	var finishInflight func(*invocation.LoadedOutcome, *api.InvocationReceipt, error)
 	if l.Deps.InvocationOutcomes != nil && viewName != "" && assistantMessageID != "" {
-		occKey := invocation.OccurrenceKey{
-			SessionID: sessionID, ProjectID: sess.ProjectID, AssistantMessageID: assistantMessageID,
-			ToolCallID: tc.ID, ToolName: tc.Name, ViewName: viewName, ArgsDigest: argsDigest,
-			TargetHandle: recallOutputTargetHandle(tc),
-		}
-		auth := l.recallOutputOutcomeAuthorizer(ctx, sess, sessionID, tc, toolCtx)
-		if replayed, handled := l.lookupExistingRecallOutcome(ctx, occKey, auth, def.Contract); handled {
-			return replayed
-		}
-		var waited *invocation.LoadedOutcome
-		var waitedRec *api.InvocationReceipt
-		var waitErr error
-		finishInflight, waited, waitedRec, waitErr = l.Deps.InvocationOutcomes.AcquireOccurrenceInflight(ctx, occKey)
-		if finishInflight == nil {
-			if waitErr != nil {
-				return outcomeErrorInvocation(waitErr, waitedRec, def.Contract)
-			}
-			if waited != nil {
-				if authErr := auth(ctx, waited.Record.Tuple); authErr != nil {
-					return outcomeErrorInvocation(authErr, waitedRec, def.Contract)
-				}
-				return replayedToolInvocation(waited, waitedRec, def.Contract)
-			}
-			if replayed, handled := l.lookupExistingRecallOutcome(ctx, occKey, auth, def.Contract); handled {
-				return replayed
-			}
-			// Never fall through to Begin or invoke a nil finishInflight after waiting.
-			return outcomeErrorInvocation(invocation.ErrOutcomeUnavailable, waitedRec, def.Contract)
-		}
-		// Re-check durable store after acquiring the in-flight slot.
-		if replayed, handled := l.lookupExistingRecallOutcome(ctx, occKey, auth, def.Contract); handled {
-			finishInflight(nil, replayed.receipt, nil)
+		var replayed toolInvocation
+		var handled bool
+		finishInflight, replayed, handled = l.acquireRecallOutcomeOccurrence(ctx, sess, sessionID, assistantMessageID, viewName, argsDigest, tc, toolCtx, def.Contract)
+		if handled {
 			return replayed
 		}
 	}
@@ -407,6 +379,48 @@ func (l *toolInvocations) executeToolCall(
 	res.releaseInflight = finishInflight
 	handedOffInflight = true
 	return res
+}
+
+func (l *toolInvocations) acquireRecallOutcomeOccurrence(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID, assistantMessageID, viewName, argsDigest string,
+	tc api.ToolCall,
+	toolCtx tools.ToolContext,
+	contract toolcontract.Contract,
+) (func(*invocation.LoadedOutcome, *api.InvocationReceipt, error), toolInvocation, bool) {
+	occKey := invocation.OccurrenceKey{
+		SessionID: sessionID, ProjectID: sess.ProjectID, AssistantMessageID: assistantMessageID,
+		ToolCallID: tc.ID, ToolName: tc.Name, ViewName: viewName, ArgsDigest: argsDigest,
+		TargetHandle: recallOutputTargetHandle(tc),
+	}
+	auth := l.recallOutputOutcomeAuthorizer(ctx, sess, sessionID, tc, toolCtx)
+	if replayed, handled := l.lookupExistingRecallOutcome(ctx, occKey, auth, contract); handled {
+		return nil, replayed, true
+	}
+	finishInflight, waited, waitedRec, waitErr := l.Deps.InvocationOutcomes.AcquireOccurrenceInflight(ctx, occKey)
+	if finishInflight == nil {
+		if waitErr != nil {
+			return nil, outcomeErrorInvocation(waitErr, waitedRec, contract), true
+		}
+		if waited != nil {
+			if authErr := auth(ctx, waited.Record.Tuple); authErr != nil {
+				return nil, outcomeErrorInvocation(authErr, waitedRec, contract), true
+			}
+			return nil, replayedToolInvocation(waited, waitedRec, contract), true
+		}
+		if replayed, handled := l.lookupExistingRecallOutcome(ctx, occKey, auth, contract); handled {
+			return nil, replayed, true
+		}
+		// Never fall through to Begin or invoke a nil finishInflight after waiting.
+		return nil, outcomeErrorInvocation(invocation.ErrOutcomeUnavailable, waitedRec, contract), true
+	}
+	// Re-check durable store after acquiring the in-flight slot.
+	if replayed, handled := l.lookupExistingRecallOutcome(ctx, occKey, auth, contract); handled {
+		finishInflight(nil, replayed.receipt, nil)
+		return nil, replayed, true
+	}
+	return finishInflight, toolInvocation{}, false
 }
 
 func (l *toolInvocations) recallOutputOutcomeAuthorizer(ctx context.Context, sess *api.Session, sessionID string, tc api.ToolCall, toolCtx tools.ToolContext) invocation.OutcomeAuthorizer {
