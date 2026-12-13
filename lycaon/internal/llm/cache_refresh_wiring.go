@@ -3,6 +3,7 @@ package llm
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -14,7 +15,35 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
+	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type standingSplitRecord struct {
+	standingDigest [sha256.Size]byte
+	scope          cacherefresh.ScopeFingerprint
+	standingTTL    time.Duration
+	tokens         int
+}
+
+func standingPrefixDigest(req modelcall.CompletionRequest) ([sha256.Size]byte, bool) {
+	standingEnd := -1
+	for i, m := range req.Messages {
+		if m.PromptCacheBreakpoint == api.PromptCacheTierStanding {
+			standingEnd = i
+		}
+	}
+	if standingEnd < 0 {
+		return [sha256.Size]byte{}, false
+	}
+	raw, err := json.Marshal(struct {
+		Messages []api.Message
+		Tools    any
+	}{req.Messages[:standingEnd+1], req.Tools})
+	if err != nil {
+		return [sha256.Size]byte{}, false
+	}
+	return sha256.Sum256(raw), true
+}
 
 type wireBytesValidator interface {
 	PreparedWireBytes(req modelcall.CompletionRequest) (int, error)
@@ -141,7 +170,7 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 			if s.Registry == nil {
 				return nil, context.Canceled
 			}
-			return s.Registry.RawProvider(providerID)
+			return s.Registry.rawProvider(providerID)
 		}
 	}
 	screenFn := cfg.Screen
@@ -191,6 +220,9 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 				if _, refused := s.Refusals.Refused(scope.ProviderID, req.Model); refused {
 					return false, "model_refused"
 				}
+			}
+			if s.Capacity != nil && scope.ProviderID != "" && s.Capacity.InCooldown(scope.ProviderID, req.Model) {
+				return false, "model_in_cooldown"
 			}
 			p, err := resolveProvider(scope.ProviderID)
 			if err != nil || p == nil {
@@ -261,7 +293,7 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 	s.cacheRefreshSlots = slots
 	s.cacheRefreshRates = cfg.RatesFor
 	s.cacheRefreshScope = cfg.CurrentScope
-	s.cacheRefreshStanding = make(map[string]int)
+	s.cacheRefreshStanding = make(map[string]standingSplitRecord)
 	s.cacheRefreshDone = mgr.StartScheduler(ctx, cfg.TickCh)
 	s.mutationMu.Unlock()
 	if s.Registry != nil {
@@ -411,40 +443,66 @@ func (p *cacheRefreshForegroundProvider) recordForegroundCandidate(req modelcall
 			Model:      req.Model,
 		}
 	}
+	standingDigest, hasStandingBoundary := standingPrefixDigest(req)
+	if !hasStandingBoundary {
+		return
+	}
+	// Require unambiguous coverage through the history checkpoint (no uncached
+	// suffix beyond unmarked tail when history is the final message).
+	totalCached := usage.CacheReadInputTokens + usage.CacheCreationInputTokens
+	if totalCached <= 0 || usage.PromptTokens <= 0 {
+		return
+	}
+	lastMsg := req.Messages[len(req.Messages)-1]
+	if lastMsg.PromptCacheBreakpoint == api.PromptCacheTierHistory && usage.PromptTokens > totalCached {
+		// Warm hit at an earlier checkpoint left a suffix uncovered -> decline.
+		return
+	}
 	standingKey := req.Debug.SessionID + "|" + agentID + "|" + scope.ProviderID + "|" + scope.Model
 	var standingToks, histDelta int
-	if usage.CacheCreation1HInputTokens > 0 && usage.CacheReadInputTokens == 0 {
-		// Cold standing write observed: record exact 1h standing token count.
+	switch {
+	case usage.CacheCreation1HInputTokens > 0 && usage.CacheReadInputTokens == 0:
+		// Cold standing write observed: bind exact 1h standing token count to
+		// standing bytes digest, scope, and standing TTL.
 		p.service.mutationMu.Lock()
 		if p.service.cacheRefreshStanding == nil {
-			p.service.cacheRefreshStanding = make(map[string]int)
+			p.service.cacheRefreshStanding = make(map[string]standingSplitRecord)
 		}
-		p.service.cacheRefreshStanding[standingKey] = usage.CacheCreation1HInputTokens
+		if len(p.service.cacheRefreshStanding) >= 256 {
+			clear(p.service.cacheRefreshStanding)
+		}
+		p.service.cacheRefreshStanding[standingKey] = standingSplitRecord{
+			standingDigest: standingDigest,
+			scope:          scope,
+			standingTTL:    standingTTL,
+			tokens:         usage.CacheCreation1HInputTokens,
+		}
 		p.service.mutationMu.Unlock()
 		if hist5M <= 0 {
-			// Cold standing-only write (no 5m history created) -> reject.
 			return
 		}
 		standingToks = usage.CacheCreation1HInputTokens
 		histDelta = hist5M
-	} else {
-		// Warm read (standing + possibly prior 5m history): require known standing
-		// size so prior 5m history reads are attributed to HistoryDeltaTokens and
-		// warm standing is never counted as 5m history.
+	case usage.CacheCreation1HInputTokens > 0 && usage.CacheReadInputTokens > 0:
+		// Mixed warm read + new 1h write cannot be unambiguously split -> decline.
+		return
+	default:
+		// Warm read (standing + possibly prior 5m history): reuse standing size
+		// ONLY when standing bytes digest, scope, and standing TTL all match.
 		p.service.mutationMu.Lock()
-		knownStanding, hasStanding := p.service.cacheRefreshStanding[standingKey]
+		rec, ok := p.service.cacheRefreshStanding[standingKey]
 		p.service.mutationMu.Unlock()
-		if !hasStanding || usage.CacheReadInputTokens < knownStanding {
+		if !ok || rec.standingDigest != standingDigest || rec.scope != scope || rec.standingTTL != standingTTL || usage.CacheReadInputTokens < rec.tokens {
 			return
 		}
-		priorHistoryRead := usage.CacheReadInputTokens - knownStanding
-		standingToks = knownStanding
+		priorHistoryRead := usage.CacheReadInputTokens - rec.tokens
+		standingToks = rec.tokens
 		histDelta = priorHistoryRead + max(0, hist5M)
 		if histDelta <= 0 {
 			return
 		}
 	}
-	framingToks := max(0, usage.PromptTokens-(usage.CacheReadInputTokens+usage.CacheCreationInputTokens))
+	framingToks := max(0, usage.PromptTokens-totalCached)
 	var rates cacherefresh.RateSpec
 	if p.service.cacheRefreshRates != nil {
 		rates = p.service.cacheRefreshRates(p.inner.ID(), req.Model)

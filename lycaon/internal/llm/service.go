@@ -35,7 +35,7 @@ type Service struct {
 	cacheRefreshDone     <-chan struct{}
 	cacheRefreshRates    func(providerID, model string) cacherefresh.RateSpec
 	cacheRefreshScope    func(sessionID, agentID string) cacherefresh.ScopeFingerprint
-	cacheRefreshStanding map[string]int
+	cacheRefreshStanding map[string]standingSplitRecord
 	// Capacity is the coordinator/worker overload plane.
 	Capacity *CapacityGate
 	// Refusals records pairs a host declined to serve.
@@ -110,6 +110,9 @@ func (s *Service) ResetPlanes() {
 	s.Refusals.Reset()
 	if s.CacheRefresh != nil {
 		s.CacheRefresh.InvalidateAll("service_planes_reset")
+		s.mutationMu.Lock()
+		clear(s.cacheRefreshStanding)
+		s.mutationMu.Unlock()
 	}
 	if s.Capacity != nil {
 		if s.Catalog != nil {

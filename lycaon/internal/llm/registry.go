@@ -341,11 +341,9 @@ func (r *Registry) foregroundDecorator() func(modelcall.Provider) modelcall.Prov
 	return r.foregroundDecoratorFn
 }
 
-// RawProvider returns the underlying undecorated provider for id (used by
-// cache refresh to validate exact final wire bytes and dispatch a single
-// non-retrying max_tokens=0 attempt without responseRetryProvider or
-// duplicate foreground telemetry).
-func (r *Registry) RawProvider(id string) (modelcall.Provider, error) {
+// rawProvider returns the underlying undecorated provider for id (package-internal
+// helper for cache refresh after outbound screening and eligibility have passed).
+func (r *Registry) rawProvider(id string) (modelcall.Provider, error) {
 	if r == nil {
 		return nil, context.Canceled
 	}
