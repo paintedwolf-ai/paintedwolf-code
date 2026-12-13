@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/contributionkind"
 	"github.com/lycaon/lycaon/internal/oardraft"
 )
 
@@ -23,13 +24,13 @@ func NextStepsUnitID(code string) string { return NextStepsKindRoot + "/" + code
 const (
 	WorkflowsKindRoot   = "workflows"
 	AgentsKindRoot      = "agents"
-	CommandsKindRoot    = ContributionRootPrefix + "commands"
-	KeybindingsKindRoot = ContributionRootPrefix + "keybindings"
-	ThemesKindRoot      = ContributionRootPrefix + "themes"
+	CommandsKindRoot    = ContributionRootPrefix + contributionkind.Command
+	KeybindingsKindRoot = ContributionRootPrefix + contributionkind.Keybinding
+	ThemesKindRoot      = ContributionRootPrefix + contributionkind.Theme
 )
 
 // ContributionRootPrefix namespaces the declarative contribution kind roots.
-const ContributionRootPrefix = "contributions/"
+const ContributionRootPrefix = contributionkind.RootPrefix
 
 // ProviderSeparator is excluded from pack ids, making scoped unit ids unambiguous.
 const ProviderSeparator = ":"

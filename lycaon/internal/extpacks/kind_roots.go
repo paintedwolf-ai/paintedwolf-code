@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/contributionkind"
 )
 
 // kindRootSpec declares every property of one pack content kind root.
@@ -63,25 +65,13 @@ func IsReaderTemplateUnit(unitID string) bool {
 }
 
 // contributionRoots gives each contribution kind its root. Contributions
-// require device installation. extpacks stays below contribution in the import
-// graph; TestContributionKindsMatchInventoryRoots keeps this list closed
-// against contribution.Kinds.
+// require device installation.
 func contributionRoots() []kindRootSpec {
-	roots := []string{
-		CommandsKindRoot,
-		ContributionRootPrefix + "menus",
-		KeybindingsKindRoot,
-		ContributionRootPrefix + "editor-actions",
-		ContributionRootPrefix + "configuration",
-		ContributionRootPrefix + "mcp-requirements",
-		ContributionRootPrefix + "search-sources",
-		ContributionRootPrefix + "operations",
-		ThemesKindRoot,
-	}
-	out := make([]kindRootSpec, 0, len(roots))
-	for _, root := range roots {
+	kinds := contributionkind.All()
+	out := make([]kindRootSpec, 0, len(kinds))
+	for _, kind := range kinds {
 		out = append(out, kindRootSpec{
-			Root: root, Scope: ScopeDeviceOnly, ProviderScoped: true,
+			Root: contributionkind.UnitRoot(kind), Scope: ScopeDeviceOnly, ProviderScoped: true,
 			UnitID: contributionUnitID,
 		})
 	}
