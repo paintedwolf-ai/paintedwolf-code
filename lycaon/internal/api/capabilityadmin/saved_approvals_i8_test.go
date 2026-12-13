@@ -312,7 +312,8 @@ func TestDevStoreEveningReplaySavedApprovalsList(t *testing.T) {
 	}))
 	h := &handler
 
-	base := time.Date(2026, 12, 6, 16, 12, 29, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Second)
+	base := now.Add(-8 * time.Hour)
 	chatID := "33333333-3333-3333-3333-333333333333"
 	projectID := "44444444-4444-4444-4444-444444444444"
 	exp7d := base.Add(7 * 24 * time.Hour)
@@ -422,8 +423,10 @@ func TestDevStoreEveningReplaySavedApprovalsList(t *testing.T) {
 	if len(listed.Grants) != len(replay) {
 		t.Fatalf("listed %d grants, want %d (one row per approval)", len(listed.Grants), len(replay))
 	}
+	listedIDs := make(map[string]bool, len(listed.Grants))
 	var lines []string
 	for _, g := range listed.Grants {
+		listedIDs[g.ID] = true
 		if g.ID == "grant_evening_02_open" && g.Subject.Title != hitl.HostExecutionTitle {
 			t.Fatalf("execution_capability subject = %q, want %q", g.Subject.Title, hitl.HostExecutionTitle)
 		}
@@ -432,6 +435,11 @@ func TestDevStoreEveningReplaySavedApprovalsList(t *testing.T) {
 			allows = fmt.Sprintf("Write · %s", g.Subject.Summary)
 		}
 		lines = append(lines, fmt.Sprintf("| `%s` | `%s` | `%s` | %s | `%s` | %s |", g.ID, g.Category, g.Subject.Title, allows, g.Scope, g.ExpiresWhen))
+	}
+	for _, want := range replay {
+		if !listedIDs[want.ID] {
+			t.Fatalf("missing expected grant %q in listed grants", want.ID)
+		}
 	}
 	t.Logf("Saved approvals after dev-store evening replay (%d rows):\n| ID | Kind | Subject | Allows | Scope | Expiry |\n|---|---|---|---|---|---|\n%s",
 		len(listed.Grants), strings.Join(lines, "\n"))
