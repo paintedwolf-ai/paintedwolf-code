@@ -262,7 +262,7 @@ func TestOperationMergeAutostashLifecycleAndReapplyConflict(t *testing.T) {
 	reapplyDir := initConflictRepo(t)
 	writeConflictFile(t, reapplyDir, "stash-keep.txt", "regular-stash-body\n")
 	gittest.Run(t, reapplyDir, "stash", "push", "-u", "-m", "pre-existing-regular-stash")
-	preStashOID := strings.TrimSpace(gittest.Output(t, reapplyDir, "rev-parse", "refs/stash"))
+	preStashOID := strings.TrimSpace(gittest.Run(t, reapplyDir, "rev-parse", "refs/stash"))
 	gittest.Run(t, reapplyDir, "checkout", "-b", "feature")
 	writeConflictFile(t, reapplyDir, "shared.txt", "feature\n")
 	writeConflictFile(t, reapplyDir, "local.txt", "feature-local\n")
@@ -281,10 +281,10 @@ func TestOperationMergeAutostashLifecycleAndReapplyConflict(t *testing.T) {
 	if len(reapplyRes.After.Conflicts) != 1 || reapplyRes.After.Conflicts[0] != "local.txt" {
 		t.Fatalf("conflicts = %v, want [local.txt]", reapplyRes.After.Conflicts)
 	}
-	if gotPre := strings.TrimSpace(gittest.Output(t, reapplyDir, "rev-parse", "stash@{1}")); gotPre != preStashOID {
+	if gotPre := strings.TrimSpace(gittest.Run(t, reapplyDir, "rev-parse", "stash@{1}")); gotPre != preStashOID {
 		t.Fatalf("pre-existing stash@{1} = %q, want %q", gotPre, preStashOID)
 	}
-	if gotBody := gittest.Output(t, reapplyDir, "show", preStashOID+"^3:stash-keep.txt"); gotBody != "regular-stash-body\n" {
+	if gotBody := gittest.Run(t, reapplyDir, "show", preStashOID+"^3:stash-keep.txt"); gotBody != "regular-stash-body\n" {
 		t.Fatalf("pre-existing stash content = %q, want regular-stash-body", gotBody)
 	}
 	out, code, err := gitexec.Run(t.Context(), reapplyDir, []string{"stash", "list"}, hermeticOpts(0))
@@ -303,17 +303,17 @@ func TestOperationInterruptedMergeAutostashBeforeMergeHead(t *testing.T) {
 	dir := initConflictRepo(t)
 	writeConflictFile(t, dir, "stash-keep.txt", "keep-regular-stash\n")
 	gittest.Run(t, dir, "stash", "push", "-u", "-m", "regular-stash")
-	preStashOID := strings.TrimSpace(gittest.Output(t, dir, "rev-parse", "refs/stash"))
+	preStashOID := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "refs/stash"))
 
 	gittest.Run(t, dir, "checkout", "-b", "feature")
 	writeConflictFile(t, dir, "shared.txt", "feature\n")
 	gittest.Run(t, dir, "commit", "-a", "-m", "Feature")
 	gittest.Run(t, dir, "checkout", "main")
-	headBefore := strings.TrimSpace(gittest.Output(t, dir, "rev-parse", "HEAD"))
+	headBefore := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "HEAD"))
 
 	// Simulate a merge --autostash interrupted after recording MERGE_AUTOSTASH and before MERGE_HEAD exists.
 	writeConflictFile(t, dir, "local.txt", "interrupted-local-work\n")
-	autoStashOID := strings.TrimSpace(gittest.Output(t, dir, "stash", "create", "autostash"))
+	autoStashOID := strings.TrimSpace(gittest.Run(t, dir, "stash", "create", "autostash"))
 	if !validObjectID(autoStashOID) {
 		t.Fatalf("invalid autostash OID %q", autoStashOID)
 	}
@@ -337,7 +337,7 @@ func TestOperationInterruptedMergeAutostashBeforeMergeHead(t *testing.T) {
 	if raw, err := os.ReadFile(filepath.Join(dir, ".git", "MERGE_AUTOSTASH")); err != nil || strings.TrimSpace(string(raw)) != autoStashOID {
 		t.Fatalf("MERGE_AUTOSTASH altered after refused merge: %q err=%v", strings.TrimSpace(string(raw)), err)
 	}
-	if gotHead := strings.TrimSpace(gittest.Output(t, dir, "rev-parse", "HEAD")); gotHead != headBefore {
+	if gotHead := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "HEAD")); gotHead != headBefore {
 		t.Fatalf("HEAD moved after refused merge: %s vs %s", gotHead, headBefore)
 	}
 
@@ -365,10 +365,10 @@ func TestOperationInterruptedMergeAutostashBeforeMergeHead(t *testing.T) {
 	if got := readConflictFile(t, dir, "local.txt"); got != "interrupted-local-work\n" {
 		t.Fatalf("recovered local.txt = %q, want interrupted-local-work", got)
 	}
-	if gotPre := strings.TrimSpace(gittest.Output(t, dir, "rev-parse", "refs/stash")); gotPre != preStashOID {
+	if gotPre := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "refs/stash")); gotPre != preStashOID {
 		t.Fatalf("refs/stash = %q, want preserved %q", gotPre, preStashOID)
 	}
-	if gotBody := gittest.Output(t, dir, "show", preStashOID+"^3:stash-keep.txt"); gotBody != "keep-regular-stash\n" {
+	if gotBody := gittest.Run(t, dir, "show", preStashOID+"^3:stash-keep.txt"); gotBody != "keep-regular-stash\n" {
 		t.Fatalf("pre-existing stash content = %q, want keep-regular-stash", gotBody)
 	}
 
