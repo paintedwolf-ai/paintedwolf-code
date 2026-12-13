@@ -155,6 +155,14 @@ const GENERATED_VOCAB_SPECS: readonly GroupSpec[] = [
     },
   },
   {
+    name: "SearchHitKind",
+    table: vocab.SEARCH_HIT_KIND_GROUPS,
+    isMember: vocab.isSearchHitKind,
+    predicates: {
+      code_leg: vocab.isSearchHitKindCodeLeg,
+    },
+  },
+  {
     name: "SourceOperationState",
     table: vocab.SOURCE_OPERATION_STATE_GROUPS,
     isMember: vocab.isSourceOperationState,
@@ -247,7 +255,8 @@ describe("generated vocabulary groupings", () => {
     expect(isTranscriptItemKind(undefined)).toBe(false);
     expect(isTranscriptItemKind("__unknown_row__")).toBe(false);
 
-    const hitKinds = Object.keys(SEARCH_HIT_KIND_META) as SearchHitKind[];
+    const hitKinds = Object.keys(vocab.SEARCH_HIT_KIND_GROUPS) as SearchHitKind[];
+    expect(Object.keys(SEARCH_HIT_KIND_META).sort()).toEqual([...hitKinds].sort());
     for (const kind of hitKinds) {
       expect(isSearchHitKind(kind)).toBe(true);
       expect(normalizeSearchHitKind(` ${kind.toUpperCase()} `)).toBe(kind);

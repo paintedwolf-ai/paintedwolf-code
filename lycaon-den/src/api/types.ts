@@ -8027,7 +8027,7 @@ export interface components {
              * @description Stable identity for the same indexed row or source coordinate across pages and refreshed generations.
              */
             hit_id: string;
-            hit_kind: string;
+            hit_kind: components["schemas"]["SearchHitKind"];
             source: string;
             score?: number;
             /** Format: uuid */
@@ -17112,6 +17112,11 @@ export interface components {
          * @enum {string}
          */
         SearchBudget: "complete" | "interactive";
+        /**
+         * @description Kind of indexed or live hit returned by global and project search.
+         * @enum {string}
+         */
+        SearchHitKind: "evidence" | "message" | "claim" | "finding" | "web" | "code" | "file" | "symbol" | "tool" | "network" | "artifact" | "outcome";
         /** @description One recognized filter with its polarity preserved */
         SearchInterpretedFilter: {
             field: string;
@@ -35099,6 +35104,7 @@ export type CacheSavings = components["schemas"]["CacheSavings"];
 export type CostEstimateCoverage = components["schemas"]["CostEstimateCoverage"];
 export type CostPricingProvenance = components["schemas"]["CostPricingProvenance"];
 export type SearchBudget = components["schemas"]["SearchBudget"];
+export type SearchHitKind = components["schemas"]["SearchHitKind"];
 export type SearchInterpretedFilter = components["schemas"]["SearchInterpretedFilter"];
 export type SearchReplacePreviewRequest = components["schemas"]["SearchReplacePreviewRequest"];
 export type SearchReplacePreviewState = components["schemas"]["SearchReplacePreviewState"];

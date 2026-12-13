@@ -1,4 +1,6 @@
-import type { SearchHit } from "../api/types.ts";
+import type { SearchHit, SearchHitKind } from "../api/types.ts";
+
+export type { SearchHitKind } from "../api/types.ts";
 
 /**
  * One family of search results. Each is a Crossbar tab, a section of
@@ -14,20 +16,6 @@ export type SearchResultType = {
   kinds: readonly string[];
   emptyLabel: string;
 };
-
-export type SearchHitKind =
-  | "message"
-  | "file"
-  | "symbol"
-  | "code"
-  | "finding"
-  | "evidence"
-  | "claim"
-  | "tool"
-  | "web"
-  | "artifact"
-  | "outcome"
-  | "network";
 
 export type SearchHitKindMeta = {
   readonly family: SearchResultTypeId | null;

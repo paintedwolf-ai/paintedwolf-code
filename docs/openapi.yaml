@@ -21651,7 +21651,7 @@ components:
           format: uuid
           description: Stable identity for the same indexed row or source coordinate across pages and refreshed generations.
         hit_kind:
-          type: string
+          $ref: '#/components/schemas/SearchHitKind'
         source:
           type: string
         score:
@@ -42974,6 +42974,22 @@ components:
       description: |
         Crawl budget. Empty is complete. `interactive` walks origin roots first
         with small caps.
+    SearchHitKind:
+      type: string
+      description: Kind of indexed or live hit returned by global and project search.
+      enum:
+        - evidence
+        - message
+        - claim
+        - finding
+        - web
+        - code
+        - file
+        - symbol
+        - tool
+        - network
+        - artifact
+        - outcome
     SearchInterpretedFilter:
       x-go-generate: true
       type: object
