@@ -96,7 +96,7 @@ func TestCommandEntryParksAndResumesWithTheCompleteResult(t *testing.T) {
 	if !armed || lease.ID != parked.LeaseID || lease.Conditions[0].ProgramID != parked.ProgramID {
 		t.Fatalf("armed lease %+v", lease)
 	}
-	if f.loop.Waits.OnTurnComplete(t.Context(), f.Session, false) != UserTurnContinues {
+	if f.loop.Waits.OnTurnComplete(t.Context(), f.Session, UserTurnFacts()) != UserTurnContinues {
 		t.Fatal("the parked turn did not end on its wait")
 	}
 

@@ -26,7 +26,7 @@ func TestRealEvaluatorSleepReleasesTheTurnAndResumesThroughTheLease(t *testing.T
 	if !armed || lease.ID != parked.LeaseID || len(lease.Conditions) != 1 || lease.Conditions[0].ProgramID != parked.ProgramID {
 		t.Fatalf("lease %+v", lease)
 	}
-	if f.loop.Waits.OnTurnComplete(t.Context(), f.Session, false) != UserTurnContinues {
+	if f.loop.Waits.OnTurnComplete(t.Context(), f.Session, UserTurnFacts()) != UserTurnContinues {
 		t.Fatal("parked command retained its turn")
 	}
 	clock.Advance(119 * time.Second)

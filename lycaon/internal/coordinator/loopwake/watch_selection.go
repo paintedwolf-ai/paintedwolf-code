@@ -238,6 +238,9 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 		watchHandles:   request.WatchHandles,
 		refusalHandles: loop.watchedCommands(ctx, sessionID, request.WatchHandles),
 		mover:          SleepMoverHost, caller: waitCaller{tool: "wait", toolCallID: tctx.Identity.ToolCallID},
+		holdKind: SleepHoldExplicitWait,
+		trigger:  "wait_tool",
+		leaseID:  lease.ID,
 	})
 	loop.Waits.MarkWaitCalled(sessionID)
 	if tctx.Effects.Out != nil {

@@ -127,7 +127,7 @@ func TestProgramParkingArmsTheSessionLeaseAndEndsTheTurn(t *testing.T) {
 	if _, ok := triggers[WaitTriggerProgramDone]; !ok || !f.loop.Waits.IsSleeping(parkSession) {
 		t.Fatalf("sleep projection %v", f.loop.Waits.Triggers(parkSession))
 	}
-	if continuation := f.loop.Waits.OnTurnComplete(t.Context(), parkSession, false); continuation != UserTurnContinues {
+	if continuation := f.loop.Waits.OnTurnComplete(t.Context(), parkSession, UserTurnFacts()); continuation != UserTurnContinues {
 		t.Fatalf("parked turn continuation %v", continuation)
 	}
 	f.mu.Lock()

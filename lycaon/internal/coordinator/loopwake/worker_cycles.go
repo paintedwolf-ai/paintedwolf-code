@@ -42,6 +42,12 @@ func (l *WorkerCycles) hasWorkerStateSource() bool {
 	deps := l.loopDeps()
 	return deps.ParentWorkerReading != nil || deps.WorkerCycleIdle != nil
 }
+func (l *WorkerCycles) hasParentWorkerReading() bool {
+	if l == nil {
+		return false
+	}
+	return l.loopDeps().ParentWorkerReading != nil
+}
 
 // ReadParent returns the parent-scoped worker reading and whether its durable
 // generation is authoritative for transactional checks.

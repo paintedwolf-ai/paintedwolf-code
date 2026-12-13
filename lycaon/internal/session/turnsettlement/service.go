@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
@@ -41,6 +42,9 @@ type WorkflowPolicy interface {
 type Workspace interface {
 	ActivePath(context.Context, *api.Session) (string, error)
 }
+type Progress interface {
+	Snapshot(context.Context, string) (progress.Snapshot, error)
+}
 type Service struct {
 	store                       Sessions
 	gate                        Gate
@@ -52,6 +56,7 @@ type Service struct {
 	workflows                   *WorkflowDomains
 	loopWorkflowSource          *loopwake.WorkflowDomains
 	workerQueue                 workeroutcomes.CycleLedger
+	progress                    Progress
 	projectSandboxReconcile     ProjectSandboxReconcile
 	deferredTurnSettlement      deferredTurnSettlementStore
 	deferredWorkflowCompletions sync.Map
@@ -68,6 +73,7 @@ func (m *Service) SetWorkflowSource(source *loopwake.WorkflowDomains) {
 	m.loopWorkflowSource = source
 }
 func (m *Service) SetWorkers(workers workeroutcomes.CycleLedger) { m.workerQueue = workers }
+func (m *Service) SetProgress(p Progress)                        { m.progress = p }
 func (m *Service) Defer(sessionID string, disposition api.SessionIdleDisposition) {
 	m.deferredTurnSettlement.put(sessionID, disposition)
 }
