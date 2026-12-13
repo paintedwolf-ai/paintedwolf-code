@@ -241,6 +241,10 @@ type ContentFacts struct {
 	ContentContainsUntrusted bool
 	Content                  string
 	ContentSet               bool
+	PromptInjectionScore     float64
+	JailbreakScore           float64
+	PIIEntities              []any
+	SecretMatches            []any
 }
 
 type RejectionFacts struct {
