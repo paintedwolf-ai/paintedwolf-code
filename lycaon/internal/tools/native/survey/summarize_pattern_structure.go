@@ -190,7 +190,7 @@ func (g *summaryPatterns) sampleOutlineIdentifiers(ctx context.Context, display 
 		return nil
 	}
 	info, serr := g.access.reads.Stat(resolved)
-	if serr != nil || info.IsDir() {
+	if serr != nil || info.Mode.IsDir() {
 		return nil
 	}
 	sc, _, ok := g.sources.structureFromAbs(ctx, resolved.Abs, resolved.DisplayPath, resolved.Root.ID, resolved.ScopeRel)

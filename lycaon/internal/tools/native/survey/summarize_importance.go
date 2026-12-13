@@ -77,7 +77,7 @@ func (g *summaryRelations) seedDocLinkTargets(ctx context.Context, target string
 			continue
 		}
 		info, err := g.access.reads.Stat(resolved)
-		if err != nil || info.IsDir() {
+		if err != nil || info.Mode.IsDir() {
 			continue
 		}
 		content, err := g.sources.readFileCached(ctx, resolved.Abs)

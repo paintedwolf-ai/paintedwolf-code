@@ -102,36 +102,29 @@ func (s *ReadSession) hostAddressed(modelPath string) bool {
 	return ok
 }
 
-// Stat stats a path Resolve returned relative to its root via os.OpenRoot,
-// refusing symlinks that escape the root.
-func (s *ReadSession) Stat(resolved Resolved) (os.FileInfo, error) {
-	loc := resolved.EffectLocation()
-	root, err := os.OpenRoot(loc.Root)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = root.Close() }()
-	rel := loc.Rel
-	if rel == "" {
-		rel = "."
-	}
-	return root.Stat(rel)
+// Stat reports metadata for a path Resolve returned through the session's held root,
+// following only symlinks that remain inside the root.
+func (s *ReadSession) Stat(resolved Resolved) (fseffect.EntryStat, error) {
+	return s.stat(resolved, true)
 }
 
-// Lstat lstats a path Resolve returned relative to its root via os.OpenRoot,
+// Lstat reports no-follow metadata for a path Resolve returned through the session's held root,
 // refusing symlinks in parent components that escape the root.
-func (s *ReadSession) Lstat(resolved Resolved) (os.FileInfo, error) {
+func (s *ReadSession) Lstat(resolved Resolved) (fseffect.EntryStat, error) {
+	return s.stat(resolved, false)
+}
+
+func (s *ReadSession) stat(resolved Resolved, follow bool) (fseffect.EntryStat, error) {
 	loc := resolved.EffectLocation()
-	root, err := os.OpenRoot(loc.Root)
+	root, err := s.heldRoot(loc.Root)
 	if err != nil {
-		return nil, err
+		return fseffect.EntryStat{}, err
 	}
-	defer func() { _ = root.Close() }()
 	rel := loc.Rel
 	if rel == "" {
 		rel = "."
 	}
-	return root.Lstat(rel)
+	return root.Stat(rel, follow, nil)
 }
 
 // Open opens a path Resolve returned relative to its root's held descriptor,
