@@ -16,7 +16,8 @@ def create_store(path):
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("""CREATE TABLE messages (
             id TEXT, session_id TEXT, role TEXT, kind TEXT, visibility TEXT, ord INTEGER,
-            content TEXT, grounding_json TEXT, completion_report_json TEXT
+            content TEXT, grounding_json TEXT, completion_report_json TEXT,
+            workflow_feedback_json TEXT DEFAULT '', host_signal_id TEXT DEFAULT ''
         )""")
 
 

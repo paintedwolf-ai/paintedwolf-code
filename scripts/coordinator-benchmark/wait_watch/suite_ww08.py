@@ -765,7 +765,7 @@ def run_slot_c31_guidance_parity(
         # 1. Verify live serialized `watch` schema matches shipped watch.yaml contract.
         import yaml as _yaml
         watch_yaml_doc = _yaml.safe_load(WATCH_SCHEMA_PATH.read_text(encoding="utf-8")) or {}
-        shipped_watch_props = (watch_yaml_doc.get("parameters") or watch_yaml_doc).get("properties") or {}
+        shipped_watch_props = (watch_yaml_doc.get("schema") or watch_yaml_doc.get("parameters") or watch_yaml_doc).get("properties") or {}
         shipped_delivery_enum = ((shipped_watch_props.get("delivery") or {}).get("enum")) or []
         shipped_cond_kinds = (
             (((shipped_watch_props.get("conditions") or {}).get("items") or {}).get("properties") or {})
@@ -777,11 +777,13 @@ def run_slot_c31_guidance_parity(
         watch_props = watch_schema.get("properties") or {}
         delivery_enum = ((watch_props.get("delivery") or {}).get("enum")) or []
         cond_kinds = (((watch_props.get("conditions") or {}).get("items") or {}).get("properties") or {}).get("kind", {}).get("enum") or []
-        expected_core_kinds = set(shipped_cond_kinds)
+        expected_core_kinds = {"process_done", "timer", "file_change", "git_ref", "http_ready", "port_ready"}
+        if not expected_core_kinds <= set(shipped_cond_kinds):
+            raise ValueError(f"watch.yaml missing expected core kinds: {sorted(expected_core_kinds - set(shipped_cond_kinds))}")
         missing_kinds = sorted(expected_core_kinds - set(cond_kinds))
         checks["live_watch_schema_present"] = "watch" in idle_schemas
         checks["live_watch_delivery_enum_parity"] = bool(shipped_delivery_enum) and set(delivery_enum) == set(shipped_delivery_enum)
-        checks["live_watch_conditions_parity"] = bool(expected_core_kinds) and len(missing_kinds) == 0
+        checks["live_watch_conditions_parity"] = len(missing_kinds) == 0
         checks["live_watch_standing_prop_parity"] = "standing" in watch_props and "standing" in shipped_watch_props
         details["observed_watch_props"] = sorted(watch_props.keys())
         details["observed_watch_condition_kinds"] = sorted(cond_kinds)
@@ -837,7 +839,7 @@ def run_slot_c31_guidance_parity(
 
         # Verify live watch_control schema matches shipped watch_control.yaml (handle + operation + delivery).
         wc_yaml_doc = _yaml.safe_load(WATCH_CONTROL_SCHEMA_PATH.read_text(encoding="utf-8")) or {}
-        shipped_wc_props = (wc_yaml_doc.get("parameters") or wc_yaml_doc).get("properties") or {}
+        shipped_wc_props = (wc_yaml_doc.get("schema") or wc_yaml_doc.get("parameters") or wc_yaml_doc).get("properties") or {}
         shipped_wc_ops = ((shipped_wc_props.get("operation") or {}).get("enum")) or []
         wc_props = ((post_schemas.get("watch_control") or {}).get("schema") or {}).get("properties") or {}
         wc_op_enum = ((wc_props.get("operation") or {}).get("enum")) or []

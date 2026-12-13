@@ -51,7 +51,7 @@ def grade_delivery(expected, observed):
             return Grade("fail", "raw_present")
         if observed.replacement_matches != tuple(bool(count) for count in wanted):
             return Grade("fail", "replacement_missing")
-    elif expected.representation == "absent":
+    elif expected.representation in {"absent", "none"}:
         if any(observed.raw_matches):
             return Grade("fail", "raw_present")
     else:

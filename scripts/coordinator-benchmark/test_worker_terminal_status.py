@@ -176,7 +176,7 @@ class TypedOracleRegressionTests(unittest.TestCase):
             "",
         )
         with self.assertRaises(ValueError):
-            cf09_presentation.declared_gap_facts_from_api({"state": "undeclared_state_xyz"})
+            cf09_presentation.extract_declared_facts({"state": "undeclared_state_xyz"})
 
         ans = driver_adapters.adapt_replace_responses(
             {"files": [{"root_id": "r1", "path": "a.txt", "sha256": "abc"}]},
