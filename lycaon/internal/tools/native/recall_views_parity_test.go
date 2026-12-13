@@ -11,11 +11,15 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recall"
@@ -27,8 +31,10 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/heldtools"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/internal/toolsurface"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func allowAllRecallGate(context.Context, recall.Caller, string, string, map[string]any) error {
@@ -1141,5 +1147,414 @@ func runRealPTYPreRemovalParity(
 	_, staleErr := reg.Run(workerCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID}}}, workerTC)
 	if rej := toolrejection.AsToolReject(staleErr); rej == nil || rej.Code != "TERMINAL_NOT_FOUND" {
 		t.Fatalf("expected TERMINAL_NOT_FOUND for worker-isolated PTY handle, got %v", staleErr)
+	}
+}
+
+// TestRealOutputReadersAsyncSettlementReplayAndClaimsA7 verifies persisted
+// invocation replay across asynchronous settlement (heldcall.Registry ->
+// held_result / recall(held.call)), proving one dispatch and one claim per
+// invocation for both real job refusal/exit claims and consuming PTY reads
+// after passive @output/ file reads, help, and generic recall queries.
+func TestRealOutputReadersAsyncSettlementReplayAndClaimsA7(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "async-parity.db"))
+	legacySess := "a7-async-legacy"
+	recallSess := "a7-async-recall"
+	testdbseed.InsertSessionWithRoot(t, sqlDB, legacySess, testdbseed.DefaultProjectID, dir)
+	testdbseed.InsertSession(t, sqlDB, recallSess, testdbseed.DefaultProjectID)
+
+	outLegacy := t.TempDir()
+	outRecall := t.TempDir()
+
+	var obsMu sync.Mutex
+	exitObs := map[string]*bgprocess.ExitObservation{}
+	completedCh := make(chan string, 8)
+	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
+		Completed: func(_ context.Context, comp bgprocess.Completion) {
+			obsMu.Lock()
+			exitObs[comp.Handle] = comp.ExitObservation
+			obsMu.Unlock()
+			completedCh <- comp.Handle
+		},
+	})
+	bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+	bg.SetLiveOutputSink(&parityLiveOutputSink{dirs: map[string]string{
+		legacySess: outLegacy,
+		recallSess: outRecall,
+	}})
+	t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
+
+	settledCh := make(chan string, 8)
+	held := heldcall.New(nil, func(_, handle string) { settledCh <- handle })
+	t.Cleanup(func() { _ = held.Close(context.Background()) })
+
+	var legacyJobDispatches, recallJobDispatches atomic.Int32
+	var legacyPTYDispatches, recallPTYDispatches atomic.Int32
+	cmdOutTool := &command.CommandOutputTool{Registry: bg}
+	ptyReadFn := terminal.ReadHandler(bg)
+
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register command_output", reg.Register("command_output", func(c context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
+		legacyJobDispatches.Add(1)
+		return cmdOutTool.Run(c, a, tc)
+	}))
+	testutil.FailErr(t, "register terminal tools", RegisterTerminalSessionTools(reg, bg))
+	// Wrap terminal_read to count legacy dispatches explicitly.
+	testutil.FailErr(t, "override terminal_read", reg.Register(terminal.ReadToolName, func(c context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
+		legacyPTYDispatches.Add(1)
+		return ptyReadFn(c, a, tc)
+	}))
+	heldTool := &heldtools.ResultTool{Registry: held}
+	testutil.FailErr(t, "register held_result", reg.Register("held_result", heldTool.Run))
+
+	svc := recall.NewService(sqlDB, "")
+	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	svc.SetRecordOperationGate(allowAllRecallGate)
+	testutil.FailErr(t, "BindRecallDomainViews", BindRecallDomainViews(svc, DomainViewBindings{
+		HeldCall: heldTool.Run,
+		JobOutput: func(c context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
+			recallJobDispatches.Add(1)
+			return cmdOutTool.Run(c, a, tc)
+		},
+		TerminalOutput: func(c context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
+			recallPTYDispatches.Add(1)
+			return ptyReadFn(c, a, tc)
+		},
+	}))
+	testutil.FailErr(t, "RegisterRecallTool", RegisterRecallTool(reg, svc))
+
+	offered := []string{"recall", "held_result", "command_output", "terminal_read", terminal.OpenToolName, terminal.SendToolName, terminal.CloseToolName}
+	plan := toolsurface.Compile(offered, nil)
+	makeCtx := func(sid string) (context.Context, tools.ToolContext) {
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: sid, ProjectID: testdbseed.DefaultProjectID},
+			Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
+			Turn:     tools.InvocationTurn{TurnOfferedToolNames: offered, TurnToolPlan: plan},
+		}
+		return toolreach.WithRequest(ctx, tools.TurnReach(tc)), tc
+	}
+	legacyCtx, legacyTC := makeCtx(legacySess)
+	recallCtx, recallTC := makeCtx(recallSess)
+
+	t.Run("job_async_settlement_and_refusal_exit_claims", func(t *testing.T) {
+		runRealJobAsyncSettlementAndClaimsA7(t, ctx, bg, reg, held, settledCh, completedCh, &obsMu, exitObs,
+			outLegacy, outRecall, legacySess, recallSess, legacyCtx, legacyTC, recallCtx, recallTC,
+			&legacyJobDispatches, &recallJobDispatches)
+	})
+	t.Run("pty_async_settlement_and_one_consumption_replay", func(t *testing.T) {
+		runRealPTYAsyncSettlementAndReplayA7(t, dir, reg, held, settledCh, outLegacy, outRecall,
+			legacySess, recallSess, legacyCtx, legacyTC, recallCtx, recallTC,
+			&legacyPTYDispatches, &recallPTYDispatches)
+	})
+}
+
+func awaitHeldHandleSettle(t *testing.T, settledCh <-chan string, want string) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case got := <-settledCh:
+			if got == want {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for held handle %q to settle", want)
+		}
+	}
+}
+
+func replayHeldResultMap(t *testing.T, ctx context.Context, reg *tools.DefaultRegistry, tc tools.ToolContext, handle string, viaRecall bool) map[string]any {
+	t.Helper()
+	var obj map[string]any
+	if viaRecall {
+		raw, err := reg.Run(ctx, "recall", map[string]any{
+			"record": map[string]any{"view": "held.call", "params": map[string]any{"handle": handle}},
+		}, tc)
+		testutil.FailErr(t, "recall held.call", err)
+		rec := decodeRecallRecordEnvelope(t, raw, "held.call")
+		m, ok := rec.Data.(map[string]any)
+		if !ok {
+			t.Fatalf("held.call data type = %T, want map[string]any", rec.Data)
+		}
+		obj = m
+	} else {
+		raw, err := reg.Run(ctx, "held_result", map[string]any{"handle": handle}, tc)
+		testutil.FailErr(t, "held_result", err)
+		testutil.FailErr(t, "decode held_result", json.Unmarshal([]byte(raw), &obj))
+	}
+	delete(obj, "elapsed_ms")
+	return obj
+}
+
+func runRealJobAsyncSettlementAndClaimsA7(
+	t *testing.T,
+	ctx context.Context,
+	bg *bgprocess.Registry,
+	reg *tools.DefaultRegistry,
+	held *heldcall.Registry,
+	settledCh, completedCh <-chan string,
+	obsMu *sync.Mutex,
+	exitObs map[string]*bgprocess.ExitObservation,
+	outLegacy, outRecall, legacySess, recallSess string,
+	legacyCtx context.Context, legacyTC tools.ToolContext,
+	recallCtx context.Context, recallTC tools.ToolContext,
+	legacyDispatches, recallDispatches *atomic.Int32,
+) {
+	t.Helper()
+	startJobWithRefusal := func(sid string) string {
+		h, err := bg.StartProgram(ctx, bgprocess.ProgramJobSpec{
+			SessionID:   sid,
+			ProjectID:   testdbseed.DefaultProjectID,
+			CommandLine: "refusal-exit-job",
+			OriginTool:  "command",
+			ToolCallID:  "call-ref-" + sid,
+			Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+				_, _ = io.WriteString(stdout, "job-refusal-body\n")
+				return bgprocess.ProgramJobResult{
+					ExitCode: 0,
+					Observation: &confine.Observation{
+						Boundary: confine.Boundary{Applied: true},
+						Refusals: confine.SandboxRefusals{
+							Witness: confine.WitnessKernel,
+							Refusals: []confine.SandboxRefusal{{
+								Operation: "network-bind",
+								Target:    "/tmp/blocked.sock",
+								Count:     1,
+								Recovery:  confine.RecoverHostExecution,
+							}},
+						},
+					},
+				}, nil
+			},
+		})
+		testutil.FailErr(t, "StartProgram "+sid, err)
+		return h
+	}
+
+	hLegacy := startJobWithRefusal(legacySess)
+	hRecall := startJobWithRefusal(recallSess)
+
+	// Wait for both completions to publish ExitObservation.
+	seenComp := map[string]bool{}
+	for len(seenComp) < 2 {
+		select {
+		case h := <-completedCh:
+			if h == hLegacy || h == hRecall {
+				seenComp[h] = true
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for job completions: got %v", seenComp)
+		}
+	}
+
+	// Passive reads FIRST: require finalized ended output.txt + status.json, help, and generic query.
+	for _, tc := range []struct{ dir, h string }{{outLegacy, hLegacy}, {outRecall, hRecall}} {
+		data, st := waitForLiveOutputContains(t, tc.dir, "jobs", tc.h, "output.txt", "job-refusal-body\n")
+		if len(data) == 0 || st.State != "ended" || st.ExitCode == nil || *st.ExitCode != 0 {
+			t.Fatalf("expected finalized ended job view before structured read, got data=%q status=%+v", string(data), st)
+		}
+	}
+	_, err := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "job.output"}}}, recallTC)
+	testutil.FailErr(t, "passive help", err)
+	_, err = reg.Run(recallCtx, "recall", map[string]any{"query": hRecall}, recallTC)
+	testutil.FailErr(t, "passive query", err)
+
+	// Passive reads must NOT claim pending refusal OR pending exit on either job.
+	obsMu.Lock()
+	legObs, recObs := exitObs[hLegacy], exitObs[hRecall]
+	obsMu.Unlock()
+	if bg.Output.UnshownRefusals(legacySess, hLegacy) != 1 || bg.Output.UnshownRefusals(recallSess, hRecall) != 1 {
+		t.Fatalf("passive reads claimed pending refusal: leg=%d rec=%d",
+			bg.Output.UnshownRefusals(legacySess, hLegacy), bg.Output.UnshownRefusals(recallSess, hRecall))
+	}
+	if legObs == nil || recObs == nil || legObs.Observed() || recObs.Observed() {
+		t.Fatalf("passive reads claimed pending exit: leg=%v rec=%v", legObs.Observed(), recObs.Observed())
+	}
+
+	// Hold both reader invocations past budget so they settle asynchronously.
+	gate := make(chan struct{})
+	legHeld, err := held.Run(ctx, heldcall.Spec{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: legacySess, Tool: "command_output", ArgsDigest: "leg-job", Budget: 15 * time.Millisecond,
+	}, func(runCtx context.Context) heldcall.Settled {
+		<-gate
+		raw, runErr := reg.Run(legacyCtx, "command_output", map[string]any{"handle": hLegacy, "cursor": 0}, legacyTC)
+		if runErr != nil {
+			return heldcall.Settled{Tool: "command_output", Content: runErr.Error(), Outcome: api.ToolResultOutcomeError}
+		}
+		return heldcall.Settled{Tool: "command_output", Content: raw, Outcome: api.ToolResultOutcomeCompleted}
+	})
+	testutil.FailErr(t, "hold legacy command_output", err)
+	recHeld, err := held.Run(ctx, heldcall.Spec{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: recallSess, Tool: "recall", ArgsDigest: "rec-job", Budget: 15 * time.Millisecond,
+	}, func(runCtx context.Context) heldcall.Settled {
+		<-gate
+		raw, runErr := reg.Run(recallCtx, "recall", map[string]any{
+			"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": hRecall, "cursor": "0"}},
+		}, recallTC)
+		if runErr != nil {
+			return heldcall.Settled{Tool: "recall", Content: runErr.Error(), Outcome: api.ToolResultOutcomeError}
+		}
+		return heldcall.Settled{Tool: "recall", Content: raw, Outcome: api.ToolResultOutcomeCompleted}
+	})
+	testutil.FailErr(t, "hold recall job.output", err)
+	if legHeld.Handle == "" || recHeld.Handle == "" {
+		t.Fatalf("expected both calls to detach into held handles: leg=%+v rec=%+v", legHeld, recHeld)
+	}
+
+	close(gate)
+	awaitHeldHandleSettle(t, settledCh, legHeld.Handle)
+	awaitHeldHandleSettle(t, settledCh, recHeld.Handle)
+
+	// Replay each persisted settled outcome multiple times via held_result & recall(held.call).
+	legR1 := replayHeldResultMap(t, legacyCtx, reg, legacyTC, legHeld.Handle, false)
+	legR2 := replayHeldResultMap(t, legacyCtx, reg, legacyTC, legHeld.Handle, true)
+	recR1 := replayHeldResultMap(t, recallCtx, reg, recallTC, recHeld.Handle, true)
+	recR2 := replayHeldResultMap(t, recallCtx, reg, recallTC, recHeld.Handle, false)
+
+	if !reflect.DeepEqual(legR1, legR2) || !reflect.DeepEqual(recR1, recR2) {
+		t.Fatalf("persisted async replay diverged:\nleg1=%#v\nleg2=%#v\nrec1=%#v\nrec2=%#v", legR1, legR2, recR1, recR2)
+	}
+	if legR1["state"] != "settled" || recR1["state"] != "settled" || legR1["outcome"] != "completed" || recR1["outcome"] != "completed" {
+		t.Fatalf("unexpected settled states: leg=%#v rec=%#v", legR1, recR1)
+	}
+	legResultJSON, err := json.Marshal(legR1["result"])
+	testutil.FailErr(t, "marshal leg job replay result", err)
+	recResultJSON, err := json.Marshal(recR1["result"])
+	testutil.FailErr(t, "marshal rec job replay result", err)
+	if !strings.Contains(string(legResultJSON), "network-bind") || !strings.Contains(string(recResultJSON), "network-bind") {
+		t.Fatalf("persisted job replay missing refusal payload:\nleg=%s\nrec=%s", legResultJSON, recResultJSON)
+	}
+	// Prove ONE dispatch and ONE claim per invocation.
+	if legacyDispatches.Load() != 1 || recallDispatches.Load() != 1 {
+		t.Fatalf("expected exactly 1 dispatch per invocation: leg=%d rec=%d", legacyDispatches.Load(), recallDispatches.Load())
+	}
+	if bg.Output.UnshownRefusals(legacySess, hLegacy) != 0 || bg.Output.UnshownRefusals(recallSess, hRecall) != 0 {
+		t.Fatalf("expected refusal claimed exactly once: leg=%d rec=%d",
+			bg.Output.UnshownRefusals(legacySess, hLegacy), bg.Output.UnshownRefusals(recallSess, hRecall))
+	}
+	if !legObs.Observed() || !recObs.Observed() {
+		t.Fatalf("expected exit claimed exactly once: leg=%v rec=%v", legObs.Observed(), recObs.Observed())
+	}
+}
+
+func runRealPTYAsyncSettlementAndReplayA7(
+	t *testing.T,
+	dir string,
+	reg *tools.DefaultRegistry,
+	held *heldcall.Registry,
+	settledCh <-chan string,
+	outLegacy, outRecall, legacySess, recallSess string,
+	legacyCtx context.Context, legacyTC tools.ToolContext,
+	recallCtx context.Context, recallTC tools.ToolContext,
+	legacyDispatches, recallDispatches *atomic.Int32,
+) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return
+	}
+	script := filepath.Join(dir, "pty_async_replay.sh")
+	body := "#!/bin/sh\nprintf 'BOOT\\n'\nIFS= read -r _\nprintf 'ASYNC_PTY_READY\\n'\n"
+	testutil.FailErr(t, "write async pty script", os.WriteFile(script, []byte(body), 0o755))
+
+	openPTY := func(c context.Context, tc tools.ToolContext) terminal.OpenResult {
+		raw, err := reg.Run(c, terminal.OpenToolName, map[string]any{"command": script}, tc)
+		testutil.FailErr(t, "terminal_open", err)
+		var res terminal.OpenResult
+		testutil.FailErr(t, "unmarshal terminal_open", json.Unmarshal([]byte(raw), &res))
+		return res
+	}
+	ptyLeg := openPTY(legacyCtx, legacyTC)
+	defer func() { _, _ = reg.Run(legacyCtx, terminal.CloseToolName, map[string]any{"id": ptyLeg.ID}, legacyTC) }()
+	ptyRec := openPTY(recallCtx, recallTC)
+	defer func() { _, _ = reg.Run(recallCtx, terminal.CloseToolName, map[string]any{"id": ptyRec.ID}, recallTC) }()
+
+	// Passive reads FIRST: require live terminal.txt + status.json with BOOT, help, and generic query.
+	for _, tc := range []struct{ dir, id string }{{outLegacy, ptyLeg.ID}, {outRecall, ptyRec.ID}} {
+		data, st := waitForLiveOutputContains(t, tc.dir, "terminals", tc.id, "terminal.txt", "BOOT")
+		if len(data) == 0 || st.State != "live" || !st.Running {
+			t.Fatalf("unexpected live PTY view before async read: data=%q status=%+v", string(data), st)
+		}
+	}
+	_, err := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "terminal.output"}}}, recallTC)
+	testutil.FailErr(t, "passive help pty", err)
+	_, err = reg.Run(recallCtx, "recall", map[string]any{"query": ptyRec.ID}, recallTC)
+	testutil.FailErr(t, "passive query pty", err)
+
+	// Hold both PTY readers past budget (idle_ms=150 > 20ms budget) so they settle asynchronously.
+	legHeld, err := held.Run(t.Context(), heldcall.Spec{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: legacySess, Tool: terminal.ReadToolName, ArgsDigest: "leg-pty", Budget: 20 * time.Millisecond,
+	}, func(_ context.Context) heldcall.Settled {
+		raw, runErr := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 3000}, legacyTC)
+		if runErr != nil {
+			return heldcall.Settled{Tool: terminal.ReadToolName, Content: runErr.Error(), Outcome: api.ToolResultOutcomeError}
+		}
+		return heldcall.Settled{Tool: terminal.ReadToolName, Content: raw, Outcome: api.ToolResultOutcomeCompleted}
+	})
+	testutil.FailErr(t, "hold legacy terminal_read", err)
+	recHeld, err := held.Run(t.Context(), heldcall.Spec{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: recallSess, Tool: "recall", ArgsDigest: "rec-pty", Budget: 20 * time.Millisecond,
+	}, func(_ context.Context) heldcall.Settled {
+		raw, runErr := reg.Run(recallCtx, "recall", map[string]any{
+			"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 150, "timeout_ms": 3000}},
+		}, recallTC)
+		if runErr != nil {
+			return heldcall.Settled{Tool: "recall", Content: runErr.Error(), Outcome: api.ToolResultOutcomeError}
+		}
+		return heldcall.Settled{Tool: "recall", Content: raw, Outcome: api.ToolResultOutcomeCompleted}
+	})
+	testutil.FailErr(t, "hold recall terminal.output", err)
+	if legHeld.Handle == "" || recHeld.Handle == "" {
+		t.Fatalf("expected both PTY reads to detach into held handles: leg=%+v rec=%+v", legHeld, recHeld)
+	}
+
+	// Trigger producer completion while held reads are waiting.
+	_, err = reg.Run(legacyCtx, terminal.SendToolName, map[string]any{"id": ptyLeg.ID, "input": "go{Enter}"}, legacyTC)
+	testutil.FailErr(t, "legacy pty send", err)
+	_, err = reg.Run(recallCtx, terminal.SendToolName, map[string]any{"id": ptyRec.ID, "input": "go{Enter}"}, recallTC)
+	testutil.FailErr(t, "recall pty send", err)
+
+	awaitHeldHandleSettle(t, settledCh, legHeld.Handle)
+	awaitHeldHandleSettle(t, settledCh, recHeld.Handle)
+
+	// Replay each persisted settled PTY outcome multiple times via held_result & recall(held.call).
+	legR1 := replayHeldResultMap(t, legacyCtx, reg, legacyTC, legHeld.Handle, false)
+	legR2 := replayHeldResultMap(t, legacyCtx, reg, legacyTC, legHeld.Handle, true)
+	recR1 := replayHeldResultMap(t, recallCtx, reg, recallTC, recHeld.Handle, true)
+	recR2 := replayHeldResultMap(t, recallCtx, reg, recallTC, recHeld.Handle, false)
+	if !reflect.DeepEqual(legR1, legR2) || !reflect.DeepEqual(recR1, recR2) {
+		t.Fatalf("persisted async PTY replay diverged:\nleg1=%#v\nleg2=%#v\nrec1=%#v\nrec2=%#v", legR1, legR2, recR1, recR2)
+	}
+	if legacyDispatches.Load() != 1 || recallDispatches.Load() != 1 {
+		t.Fatalf("expected exactly 1 PTY dispatch before follow-up read: leg=%d rec=%d", legacyDispatches.Load(), recallDispatches.Load())
+	}
+
+	// Decode settled TerminalReadResult from both and assert StartCursor==0 + ASYNC_PTY_READY + exit 0.
+	legBytes, err := json.Marshal(legR1["result"])
+	testutil.FailErr(t, "marshal leg pty result", err)
+	var legRes terminal.TerminalReadResult
+	testutil.FailErr(t, "unmarshal leg pty result", json.Unmarshal(legBytes, &legRes))
+	recWrapBytes, err := json.Marshal(recR1["result"])
+	testutil.FailErr(t, "marshal rec pty wrap", err)
+	recRes, _ := decodeTerminalReadRecord(t, string(recWrapBytes))
+	if legRes.StartCursor != 0 || recRes.StartCursor != 0 || legRes.NextCursor == 0 || recRes.NextCursor == 0 {
+		t.Fatalf("unexpected settled PTY cursors: leg=(%d->%d) rec=(%d->%d)", legRes.StartCursor, legRes.NextCursor, recRes.StartCursor, recRes.NextCursor)
+	}
+	if !strings.Contains(legRes.Text, "ASYNC_PTY_READY") || !strings.Contains(recRes.Text, "ASYNC_PTY_READY") || legRes.Running || recRes.Running {
+		t.Fatalf("unexpected settled PTY output/state: leg=%+v rec=%+v", legRes, recRes)
+	}
+
+	// Follow-up fresh read proves one-consumption: starts at settled NextCursor with 0 bytes returned.
+	rawFollowLeg, err := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 50, "timeout_ms": 500}, legacyTC)
+	testutil.FailErr(t, "legacy follow-up read", err)
+	rawFollowRec, err := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 50, "timeout_ms": 500}}}, recallTC)
+	testutil.FailErr(t, "recall follow-up read", err)
+	var followLeg terminal.TerminalReadResult
+	testutil.FailErr(t, "decode followLeg", json.Unmarshal([]byte(rawFollowLeg), &followLeg))
+	followRec, _ := decodeTerminalReadRecord(t, rawFollowRec)
+	if followLeg.StartCursor != legRes.NextCursor || followRec.StartCursor != recRes.NextCursor || followLeg.BytesReturned != 0 || followRec.BytesReturned != 0 {
+		t.Fatalf("PTY async replay double-consumed or failed to advance once: leg=(%d->%d, bytes=%d) rec=(%d->%d, bytes=%d)",
+			legRes.NextCursor, followLeg.StartCursor, followLeg.BytesReturned, recRes.NextCursor, followRec.StartCursor, followRec.BytesReturned)
 	}
 }
