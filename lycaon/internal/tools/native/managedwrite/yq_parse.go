@@ -207,6 +207,7 @@ func isValidYqVarName(name string) bool {
 //   - `<literalPath> = $<newVar>`
 //   - `select(<literalPath> == $<oldVar>) | <literalPath> = $<newVar>`
 //     (or `select($<oldVar> == <literalPath>) | <literalPath> = $<newVar>`)
+//
 // with identical literal paths and distinct bound secret variables.
 func parseYqSinkExpression(expr string, secretArgs map[string]string) (*ScalarAssignment, error) {
 	q, err := gojq.Parse(expr)

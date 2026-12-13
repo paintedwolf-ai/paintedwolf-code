@@ -115,10 +115,10 @@ type Prepared struct {
 	Review       commandprogram.ArgvReview
 	ManagedWrite *managedwrite.Request
 	owners       *Owners
-	program   Program
-	request   commandprogram.OperationRequest
-	spec      toolcontract.CommandSpecification
-	run       utility
+	program      Program
+	request      commandprogram.OperationRequest
+	spec         toolcontract.CommandSpecification
+	run          utility
 }
 
 // SelectMode names the effect mode argv selects, as Prepare does.

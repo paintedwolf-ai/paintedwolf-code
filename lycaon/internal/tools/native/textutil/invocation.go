@@ -21,12 +21,12 @@ type invocation struct {
 	spec    toolcontract.CommandSpecification
 	argv    commandprogram.BoundArgv
 	// streams has non-nil Input and Error; Output is reached through out.
-	streams   commandprogram.Streams
-	out       *nativeutility.Output
-	errors    strings.Builder
-	status    int
-	published bool
-	uncertain bool
+	streams      commandprogram.Streams
+	out          *nativeutility.Output
+	errors       strings.Builder
+	status       int
+	published    bool
+	uncertain    bool
 	releases     []func()
 	sed          *preparedSed
 	managedWrite *managedwrite.Request

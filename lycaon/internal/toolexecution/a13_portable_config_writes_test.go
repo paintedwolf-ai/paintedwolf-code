@@ -735,15 +735,15 @@ var _ = hitl.DecisionStatusApproved
 var _ = api.CheckpointKindToolApproval
 
 // TestA13ApprovalPreviewDeclineAndReinitReceipts verifies that:
-// 1. Approval requests and previews for managed sed and yq retain managed
-//    references and contain zero resolved secret values or unescaped sentinel
-//    fragments.
-// 2. A declined checkpoint stops at outbound screening with DeliveryWithheld
-//    recorded for every involved reference, zero handoffs to the sink, zero
-//    mutation, and zero leaked bytes.
-// 3. Durable secret-use receipts and screening custody survive service and
-//    executor reinitialization against the same SQLite DB and vault, with
-//    actual post-reinit reads masking the written values.
+//  1. Approval requests and previews for managed sed and yq retain managed
+//     references and contain zero resolved secret values or unescaped sentinel
+//     fragments.
+//  2. A declined checkpoint stops at outbound screening with DeliveryWithheld
+//     recorded for every involved reference, zero handoffs to the sink, zero
+//     mutation, and zero leaked bytes.
+//  3. Durable secret-use receipts and screening custody survive service and
+//     executor reinitialization against the same SQLite DB and vault, with
+//     actual post-reinit reads masking the written values.
 func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	h := newA13Harness(t, sandbox.ToolProfile{})
 	envPath := filepath.Join(h.fixture.Dir, "app.env")
