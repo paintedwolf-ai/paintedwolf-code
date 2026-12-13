@@ -125,10 +125,20 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 			t.Fatalf("settled affordances = %v, want none", got)
 		}
 
-		resumed, err := f.svc.Reader.SessionAffordances(ctx, f.coord, workerops.AffordanceScope{ResumedAssignment: true})
+		resumed, err := f.svc.Reader.SessionAffordances(ctx, f.coord, workerops.AffordanceScope{
+			ActiveIntentJobIDs: map[string]bool{"job-1": true},
+			ResumedAssignment:  true,
+		})
 		testutil.FailErr(t, "resumed affordances", err)
 		if got := resumed.ToolNames(); !slices.Equal(got, []string{"instruct_worker", "worker_history"}) {
 			t.Fatalf("resumed assignment affordances = %v", got)
+		}
+
+		// Empty scope (no intent boundary and no active jobs) must NOT revive settled workers even with ResumedAssignment=true.
+		emptyResumed, err := f.svc.Reader.SessionAffordances(ctx, f.coord, workerops.AffordanceScope{ResumedAssignment: true})
+		testutil.FailErr(t, "empty resumed affordances", err)
+		if got := emptyResumed.ToolNames(); len(got) != 0 {
+			t.Fatalf("empty scope must not revive settled worker: %v", got)
 		}
 	})
 

@@ -131,9 +131,14 @@ func (m *State) buildAffordanceScope(ctx context.Context, sess *api.Session, his
 			scope.HasPendingPlan = progress.Summarize(snap.Rows).Pending > 0
 		}
 	}
-	if len(history) == 0 && m.transcriptStore != nil {
-		if loaded, err := m.transcriptStore.GetMessages(ctx, sess.ID); err == nil {
-			history = loaded
+	// If the projected history window is empty or lost the user-intent boundary
+	// (e.g. after compaction), recover the canonical transcript from the store
+	// rather than blindly adopting every settled worker.
+	if m.transcriptStore != nil {
+		if _, hasIntent := api.LastUserIntentMessage(history); len(history) == 0 || !hasIntent {
+			if canonical, err := m.transcriptStore.GetMessages(ctx, sess.ID); err == nil && len(canonical) > 0 {
+				history = canonical
+			}
 		}
 	}
 	if len(history) == 0 {
@@ -142,23 +147,6 @@ func (m *State) buildAffordanceScope(ctx context.Context, sess *api.Session, his
 	since := api.UserIntentBoundary(history)
 	if msg, ok := api.LastUserIntentMessage(history); ok {
 		scope.ActiveIntentSince = msg.CreatedAt
-	} else {
-		// No visible user intent in the history window (e.g., compacted history
-		// or host-owned continuation): only treat as a resumed assignment when
-		// explicit continuation evidence exists alongside open work.
-		hasCompaction := false
-		hasHostContinuation := false
-		for _, msg := range history {
-			if msg.CompactionCheckpoint || msg.CompactedChunk != nil {
-				hasCompaction = true
-			}
-			if msg.Origin == api.MessageOriginHost || msg.WorkerSummary != nil {
-				hasHostContinuation = true
-			}
-		}
-		if (hasCompaction && scope.HasPendingPlan) || (hasCompaction && hasHostContinuation) || (hasHostContinuation && scope.HasPendingPlan) {
-			scope.ResumedAssignment = true
-		}
 	}
 	// Collect jobs dispatched or reported BEFORE the active user intent so
 	// late-arriving summaries from superseded intents cannot revive controls.

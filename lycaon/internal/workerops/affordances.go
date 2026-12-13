@@ -225,12 +225,10 @@ func (r Reader) workerHasOpenWork(snap Snapshot, scope AffordanceScope) bool {
 }
 
 // workerInActiveScope reports whether a settled worker belongs to the active
-// user intent (or an explicitly resumed assignment) rather than a superseded
-// earlier intent.
+// user intent based on explicit active-intent job provenance or creation/settle
+// timestamp. An empty scope never confers authority on settled workers, and
+// ResumedAssignment never bypasses per-worker scoping.
 func (r Reader) workerInActiveScope(snap Snapshot, scope AffordanceScope) bool {
-	if scope.ResumedAssignment {
-		return true
-	}
 	latest, ok := snap.Latest()
 	if !ok {
 		return false
@@ -245,12 +243,12 @@ func (r Reader) workerInActiveScope(snap Snapshot, scope AffordanceScope) bool {
 		return false
 	}
 	if !scope.ActiveIntentSince.IsZero() {
-		if job, found := r.job(latest.JobID); found && !job.CreatedAt.IsZero() && job.CreatedAt.Before(scope.ActiveIntentSince) {
-			return false
+		if job, found := r.job(latest.JobID); found && !job.CreatedAt.IsZero() {
+			return !job.CreatedAt.Before(scope.ActiveIntentSince)
 		}
 		if settledAt, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(latest.SettledAt)); err == nil {
 			return !settledAt.Before(scope.ActiveIntentSince)
 		}
 	}
-	return true
+	return false
 }

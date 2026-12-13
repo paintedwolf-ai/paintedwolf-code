@@ -3,7 +3,6 @@ package workeroutcomes
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -82,24 +81,22 @@ func TestAffordancesForSessionHistoryProvenanceCompactionAndFailures(t *testing.
 		}
 	})
 
-	t.Run("compacted history with pending plan preserves resumed assignment", func(t *testing.T) {
+	t.Run("compacted history recovers canonical intent and does not blanket-adopt without provenance", func(t *testing.T) {
 		var gotScope AffordanceScope
 		st := NewState(StatePorts{
 			Progress: stubProgressReader{snap: progress.NewSnapshot("run-1", progress.Row{ID: "p2", Label: "remaining", State: progress.ProgressStatePending})},
 		})
 		st.SetWorkerAffordances(func(_ context.Context, _ string, scope AffordanceScope) (AffordanceSnapshot, error) {
 			gotScope = scope
-			return AffordanceSnapshot{Tools: []string{"instruct_worker", "worker_history"}, ObservedKnown: true}, nil
+			return AffordanceSnapshot{ObservedKnown: true}, nil
 		})
+		// Without canonical transcript, a bare compaction checkpoint must NOT set ResumedAssignment.
 		compacted := []api.Message{
 			{ID: "c1", Role: api.MessageRoleAssistant, CompactionCheckpoint: true, Content: "compacted summary"},
 		}
-		snap := st.AffordancesForSession(ctx, sess, compacted)
-		if !gotScope.ResumedAssignment || !gotScope.HasPlan || !gotScope.HasPendingPlan {
-			t.Fatalf("compacted open assignment scope = %+v", gotScope)
-		}
-		if !slices.Equal(snap.Tools, []string{"instruct_worker", "worker_history"}) {
-			t.Fatalf("compacted tools = %v", snap.Tools)
+		st.AffordancesForSession(ctx, sess, compacted)
+		if gotScope.ResumedAssignment {
+			t.Fatalf("bare compaction checkpoint must not blanket-set ResumedAssignment: %+v", gotScope)
 		}
 	})
 
