@@ -1,0 +1,362 @@
+package fzfhost
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	fzf "github.com/junegunn/fzf/src"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+)
+
+func shortSocketDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "fzfsock-*") //nolint:usetesting // short path keeps Unix socket sun_path under 104-byte OS limit
+	testutil.FailErr(t, "mkdirtemp for socket", err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
+	t.Helper()
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if cond() {
+			return
+		}
+		select {
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for %s", desc)
+		case <-ticker.C:
+		}
+	}
+}
+
+func TestUnixSocketListenerSafety(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix domain socket lifecycle tests require unix")
+	}
+
+	t.Run("preexisting_regular_file_refused_and_preserved", func(t *testing.T) {
+		dir := shortSocketDir(t)
+		sockPath := filepath.Join(dir, "existing.sock")
+		sentinel := []byte("do-not-delete-regular-file")
+		testutil.FailErr(t, "write regular file", os.WriteFile(sockPath, sentinel, 0o600))
+
+		_, _, err := StartHostListener(context.Background(), HostListenerConfig{
+			Addr: fzf.HostListenAddr{Sock: sockPath},
+		})
+		var ref *RefusalError
+		if !errors.As(err, &ref) || ref.Code != "FZF_LISTEN_REFUSED" || ref.Reason != "socket_path_occupied" {
+			t.Fatalf("expected FZF_LISTEN_REFUSED/socket_path_occupied, got %v", err)
+		}
+		got, readErr := os.ReadFile(sockPath)
+		testutil.FailErr(t, "read preserved regular file", readErr)
+		if !bytes.Equal(got, sentinel) {
+			t.Fatalf("regular file modified: got %q, want %q", got, sentinel)
+		}
+	})
+
+	t.Run("preexisting_symlink_refused_and_preserved", func(t *testing.T) {
+		dir := shortSocketDir(t)
+		target := filepath.Join(dir, "target.txt")
+		sentinel := []byte("symlink-target-sentinel")
+		testutil.FailErr(t, "write target", os.WriteFile(target, sentinel, 0o600))
+		sockPath := filepath.Join(dir, "link.sock")
+		testutil.FailErr(t, "create symlink", os.Symlink(target, sockPath))
+
+		_, _, err := StartHostListener(context.Background(), HostListenerConfig{
+			Addr: fzf.HostListenAddr{Sock: sockPath},
+		})
+		var ref *RefusalError
+		if !errors.As(err, &ref) || ref.Code != "FZF_LISTEN_REFUSED" || ref.Reason != "socket_path_occupied" {
+			t.Fatalf("expected FZF_LISTEN_REFUSED/socket_path_occupied, got %v", err)
+		}
+		info, lstatErr := os.Lstat(sockPath)
+		testutil.FailErr(t, "lstat preserved symlink", lstatErr)
+		if info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("expected symlink preserved at %s, got mode %v", sockPath, info.Mode())
+		}
+		got, readErr := os.ReadFile(target)
+		testutil.FailErr(t, "read preserved target", readErr)
+		if !bytes.Equal(got, sentinel) {
+			t.Fatalf("symlink target modified: got %q, want %q", got, sentinel)
+		}
+	})
+
+	t.Run("replaced_before_close_never_unlinks_replacement", func(t *testing.T) {
+		dir := shortSocketDir(t)
+		sockPath := filepath.Join(dir, "replace.sock")
+		closer, bound, err := StartHostListener(context.Background(), HostListenerConfig{
+			Addr: fzf.HostListenAddr{Sock: sockPath},
+		})
+		testutil.FailErr(t, "start unix listener", err)
+		if bound != sockPath {
+			t.Fatalf("bound = %q, want %q", bound, sockPath)
+		}
+
+		// Replace the socket path with a regular file before Close.
+		testutil.FailErr(t, "unlink original socket", os.Remove(sockPath))
+		replacement := []byte("replacement-owner-data")
+		testutil.FailErr(t, "write replacement file", os.WriteFile(sockPath, replacement, 0o600))
+
+		testutil.FailErr(t, "close listener", closer.Close())
+		got, readErr := os.ReadFile(sockPath)
+		testutil.FailErr(t, "read replacement after close", readErr)
+		if !bytes.Equal(got, replacement) {
+			t.Fatalf("replacement file altered or removed: got %q, want %q", got, replacement)
+		}
+	})
+
+	t.Run("concurrent_listeners_same_path_only_one_wins", func(t *testing.T) {
+		dir := shortSocketDir(t)
+		sockPath := filepath.Join(dir, "race.sock")
+
+		var wg sync.WaitGroup
+		var wins atomic.Int32
+		var winnerCloser io.Closer
+		var mu sync.Mutex
+		start := make(chan struct{})
+
+		for range 2 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				c, _, err := StartHostListener(context.Background(), HostListenerConfig{
+					Addr: fzf.HostListenAddr{Sock: sockPath},
+				})
+				if err == nil {
+					wins.Add(1)
+					mu.Lock()
+					winnerCloser = c
+					mu.Unlock()
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+
+		if wins.Load() != 1 {
+			t.Fatalf("expected exactly 1 winning listener, got %d", wins.Load())
+		}
+		if _, err := os.Lstat(sockPath); err != nil {
+			t.Fatalf("loser must not remove winner socket: %v", err)
+		}
+		testutil.FailErr(t, "close winning listener", winnerCloser.Close())
+		if _, err := os.Lstat(sockPath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected winner socket removed on Close, stat err=%v", err)
+		}
+	})
+
+	t.Run("cancellation_shuts_down_and_cleans_owned_socket", func(t *testing.T) {
+		dir := shortSocketDir(t)
+		sockPath := filepath.Join(dir, "cancel.sock")
+		ctx, cancel := context.WithCancel(context.Background())
+
+		_, _, err := StartHostListener(ctx, HostListenerConfig{
+			Addr: fzf.HostListenAddr{Sock: sockPath},
+		})
+		testutil.FailErr(t, "start cancellable unix listener", err)
+
+		cancel()
+		waitUntil(t, 2*time.Second, "cancelled unix socket removal", func() bool {
+			_, statErr := os.Lstat(sockPath)
+			return errors.Is(statErr, os.ErrNotExist)
+		})
+	})
+}
+
+func TestListenerDynamicPortRestrictionsAndLiveGetPostRevocation(t *testing.T) {
+	dir := t.TempDir()
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-dyn", ProjectID: "proj-dyn"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
+	}
+	paths, err := projectpaths.NewProgramPaths(context.Background(), nil, tctx, dir)
+	testutil.FailErr(t, "program paths", err)
+
+	// 1. Dynamic port 0 must be refused when ListenPorts restricts ports.
+	restrictedAuth := NewHostAuthority(HostAuthorityConfig{
+		ToolContext: tctx,
+		Paths:       paths,
+		AllowedRoot: dir,
+		LiveListenGrant: func(context.Context) confine.LocalNetworkGrant {
+			return confine.LocalNetworkGrant{Listen: true, ListenPorts: []uint16{18443}}
+		},
+	})
+	_, err = StartSession(context.Background(), SessionConfig{
+		Argv:          []string{"fzf", "--listen", "127.0.0.1:0"},
+		Cwd:           dir,
+		Input:         strings.NewReader("alpha\n"),
+		HostAuthority: restrictedAuth,
+	})
+	var ref *RefusalError
+	if !errors.As(err, &ref) || ref.Code != "FZF_LISTEN_REFUSED" || ref.Reason != "ephemeral_port_not_granted" {
+		t.Fatalf("dynamic port 0 with restricted ListenPorts = %v, want FZF_LISTEN_REFUSED/ephemeral_port_not_granted", err)
+	}
+
+	// 2. Live revocation shuts down idle listener AND cancels active child execution.
+	var listenGranted atomic.Bool
+	listenGranted.Store(true)
+
+	childStarted := make(chan struct{})
+	childCancelled := make(chan struct{})
+	liveAuth := NewHostAuthority(HostAuthorityConfig{
+		ToolContext: tctx,
+		Paths:       paths,
+		AllowedRoot: dir,
+		LiveListenGrant: func(context.Context) confine.LocalNetworkGrant {
+			return confine.LocalNetworkGrant{Listen: listenGranted.Load()}
+		},
+		ExecRunner: func(ctx context.Context, _, _ string, _ map[string]string) ([]byte, int, error) {
+			close(childStarted)
+			<-ctx.Done()
+			close(childCancelled)
+			return nil, 130, ctx.Err()
+		},
+	})
+
+	p, err := StartSession(context.Background(), SessionConfig{
+		Argv:          []string{"fzf", "--listen", "127.0.0.1:0"},
+		Cwd:           dir,
+		Input:         strings.NewReader("alpha\nbeta\n"),
+		HostAuthority: liveAuth,
+	})
+	testutil.FailErr(t, "start live listener session", err)
+	outCh := drainReader(p)
+	defer func() {
+		_ = p.Close()
+		<-outCh
+	}()
+
+	addr := p.Session().ListenAddr()
+	if addr == "" {
+		t.Fatal("expected active listen address")
+	}
+
+	// GET succeeds while granted.
+	client := &http.Client{Timeout: 1 * time.Second}
+	getReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+addr+"/", nil)
+	testutil.FailErr(t, "new GET request", err)
+	resp, err := client.Do(getReq)
+	testutil.FailErr(t, "initial GET", err)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("initial GET status = %d, want 200", resp.StatusCode)
+	}
+
+	// Start an active child command bound to the session context.
+	childCtx, childCancel := context.WithCancel(context.Background())
+	defer childCancel()
+	go func() {
+		_, _, _, _ = liveAuth.ExecCommand(childCtx, "preview", "sleep 60", nil)
+	}()
+	<-childStarted
+
+	// Revoke LiveListenGrant without sending any HTTP request: idle listener must shut down
+	// and session cancellation must propagate.
+	listenGranted.Store(false)
+	waitUntil(t, 2*time.Second, "idle listener shutdown after LiveListenGrant revocation", func() bool {
+		dialer := &net.Dialer{Timeout: 50 * time.Millisecond}
+		conn, dialErr := dialer.DialContext(context.Background(), "tcp", addr)
+		if dialErr != nil {
+			return true
+		}
+		_ = conn.Close()
+		return false
+	})
+
+	// Session context was cancelled by revocation, so Wait settles cleanly.
+	_ = p.Wait()
+	childCancel()
+	<-childCancelled
+}
+
+func TestOpenPopupExecutesAdmittedHelperAndRecordsReceipt(t *testing.T) {
+	dir := t.TempDir()
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-pop", ProjectID: "proj-pop"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
+	}
+	paths, err := projectpaths.NewProgramPaths(context.Background(), nil, tctx, dir)
+	testutil.FailErr(t, "program paths", err)
+
+	// 1. Admitted popup with TMUX + no LaunchPlan and no PopupRunner must fail closed (never simulate success).
+	noPlanAuth := NewHostAuthority(HostAuthorityConfig{
+		ToolContext: tctx,
+		Paths:       paths,
+		AllowedRoot: dir,
+		AllowPopup:  true,
+	})
+	_, err = StartSession(context.Background(), SessionConfig{
+		Argv:          []string{"fzf", "--tmux"},
+		Cwd:           dir,
+		Env:           map[string]string{"TMUX": "/tmp/tmux-1000/default,123,0"},
+		HostAuthority: noPlanAuth,
+		StaticHelperLookup: func(name string, _ map[string]string) (string, error) {
+			return "/usr/bin/" + name, nil
+		},
+	})
+	var ref *RefusalError
+	if !errors.As(err, &ref) || ref.Code != "FZF_POPUP_REFUSED" || ref.Reason != "no_launch_plan" {
+		t.Fatalf("popup without launch plan = %v, want FZF_POPUP_REFUSED/no_launch_plan", err)
+	}
+
+	// 2. Admitted popup with real PopupRunner captures selection, cleans temp dir, and records ChildReceipt.
+	admittedAuth := NewHostAuthority(HostAuthorityConfig{
+		ToolContext: tctx,
+		Paths:       paths,
+		AllowedRoot: dir,
+		AllowPopup:  true,
+	})
+	var seenArgs []string
+	p, err := StartSession(context.Background(), SessionConfig{
+		Argv:          []string{"fzf", "--tmux", "center,50%"},
+		Cwd:           dir,
+		Env:           map[string]string{"TMUX": "/tmp/tmux-1000/default,123,0"},
+		HostAuthority: admittedAuth,
+		StaticHelperLookup: func(name string, _ map[string]string) (string, error) {
+			return "/usr/bin/" + name, nil
+		},
+		PopupRunner: func(_ context.Context, _ string, args []string, _ map[string]string) ([]byte, int, error) {
+			seenArgs = append([]string(nil), args...)
+			return []byte("selected-from-popup.go\n"), 0, nil
+		},
+	})
+	testutil.FailErr(t, "start admitted popup", err)
+	outCh := drainReader(p)
+	testutil.FailErr(t, "wait admitted popup", p.Wait())
+	out := <-outCh
+	if out != "selected-from-popup.go\n" {
+		t.Fatalf("popup output = %q, want %q", out, "selected-from-popup.go\n")
+	}
+	if len(seenArgs) < 2 || seenArgs[0] != "display-popup" || seenArgs[1] != "-E" {
+		t.Fatalf("unexpected tmux popup args: %v", seenArgs)
+	}
+	receipts := p.ChildReceipts()
+	if len(receipts) != 1 || receipts[0].Kind != "popup" || receipts[0].ExitCode != 0 || receipts[0].StdoutBytes != len("selected-from-popup.go\n") {
+		t.Fatalf("unexpected popup child receipts: %+v", receipts)
+	}
+	if _, statErr := os.Stat(p.TempDir()); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected temp dir cleaned after popup exit, stat err=%v", statErr)
+	}
+}

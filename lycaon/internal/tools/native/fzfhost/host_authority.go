@@ -63,6 +63,7 @@ type HostAuthorityConfig struct {
 	AllowClipboard       bool
 	ClipboardSink        func(ctx context.Context, text string) error
 	AllowPopup           bool
+	OnChildReceipt       func(ChildReceipt)
 	BeforeHistoryCreate  func()
 	ExecRunner           func(ctx context.Context, cwd, command string, env map[string]string) ([]byte, int, error)
 }
@@ -139,7 +140,11 @@ func (h *HostAuthority) ChildReceipts() []ChildReceipt {
 func (h *HostAuthority) recordReceipt(r ChildReceipt) {
 	h.mu.Lock()
 	h.receipts = append(h.receipts, r)
+	cb := h.cfg.OnChildReceipt
 	h.mu.Unlock()
+	if cb != nil {
+		cb(r)
+	}
 }
 
 func (h *HostAuthority) triggerRevocation() {
@@ -505,7 +510,15 @@ func (h *HostAuthority) AuthorizeListen(ctx context.Context, addr fzf.HostListen
 	if !addr.IsLocal() {
 		return &RefusalError{Code: "FZF_LISTEN_REFUSED", Effect: "listen", Reason: "remote_listen_not_granted"}
 	}
-	if addr.Port > 0 && len(grant.ListenPorts) > 0 {
+	if addr.Sock == "" && len(grant.ListenPorts) > 0 {
+		if addr.Port == 0 {
+			return &RefusalError{
+				Code:   "FZF_LISTEN_REFUSED",
+				Effect: "listen",
+				Reason: "ephemeral_port_not_granted",
+				Detail: "dynamic port 0 is refused when listener grant is restricted to specific ports",
+			}
+		}
 		allowedPort := false
 		for _, p := range grant.ListenPorts {
 			if int(p) == addr.Port {
@@ -527,6 +540,17 @@ func (h *HostAuthority) AuthorizeListen(ctx context.Context, addr fzf.HostListen
 	}
 	if unsafe {
 		return &RefusalError{Code: "FZF_LISTEN_REFUSED", Effect: "listen-unsafe", Reason: "listen_unsafe_not_granted"}
+	}
+	return nil
+}
+
+// CheckListenAuthority revalidates live listener authority (including port
+// restrictions and root/lease authority). On failure, it triggers immediate
+// revocation so idle listeners shut down and active children are terminated.
+func (h *HostAuthority) CheckListenAuthority(ctx context.Context, boundAddr fzf.HostListenAddr, unsafe bool) error {
+	if err := h.AuthorizeListen(ctx, boundAddr, unsafe); err != nil {
+		h.triggerRevocation()
+		return err
 	}
 	return nil
 }

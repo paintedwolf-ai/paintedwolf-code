@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"context"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -17,6 +18,7 @@ func startNativeFzfPTY(
 	ctx context.Context,
 	bg *bgprocess.Registry,
 	boundary *sandbox.Boundary,
+	liveListenGrant LiveListenGrantFunc,
 	tctx tools.ToolContext,
 	cwd string,
 	req hostcmd.Request,
@@ -38,13 +40,48 @@ func startNativeFzfPTY(
 		return "", err
 	}
 
+	var (
+		receiptMu   sync.Mutex
+		boundHandle string
+		pendingRecs []bgprocess.PTYChildReceipt
+	)
+	recordChild := func(r fzfhost.ChildReceipt) {
+		rec := bgprocess.PTYChildReceipt{
+			Kind:        r.Kind,
+			Command:     r.Command,
+			ExitCode:    r.ExitCode,
+			StdoutBytes: r.StdoutBytes,
+			StderrBytes: r.StderrBytes,
+			DurationMS:  r.Duration.Milliseconds(),
+			Refused:     r.Refused,
+			Reason:      r.Reason,
+		}
+		receiptMu.Lock()
+		h := boundHandle
+		if h == "" {
+			pendingRecs = append(pendingRecs, rec)
+			receiptMu.Unlock()
+			return
+		}
+		receiptMu.Unlock()
+		bg.Terminal.RecordPTYChildReceipt(tctx.Identity.SessionID, h, rec)
+	}
+
+	authCfg := fzfhost.HostAuthorityConfig{
+		ToolContext:    tctx,
+		Paths:          paths,
+		Launch:         req.Launch,
+		AllowedRoot:    allowedRoot,
+		OnChildReceipt: recordChild,
+	}
+	if liveListenGrant != nil {
+		authCfg.LiveListenGrant = func(checkCtx context.Context) confine.LocalNetworkGrant {
+			return liveListenGrant(checkCtx, tctx)
+		}
+	}
+
 	env := lycexec.MergeInlineEnv(req.InlineEnv, stage.Env)
-	hostAuth := fzfhost.NewHostAuthority(fzfhost.HostAuthorityConfig{
-		ToolContext: tctx,
-		Paths:       paths,
-		Launch:      req.Launch,
-		AllowedRoot: allowedRoot,
-	})
+	hostAuth := fzfhost.NewHostAuthority(authCfg)
 
 	// Bind FZF_DEFAULT_OPTS_FILE revision at prepare time through the held-path
 	// owner, matching IS04's option-file revision binding contract.
@@ -57,7 +94,7 @@ func startNativeFzfPTY(
 		expectedOptRev = rev
 	}
 
-	return bg.Terminal.StartNativePTY(
+	handle, err := bg.Terminal.StartNativePTY(
 		ctx,
 		tctx.Identity.SessionID,
 		tctx.Identity.ParentSessionID,
@@ -78,4 +115,17 @@ func startNativeFzfPTY(
 			})
 		},
 	)
+	if err != nil {
+		return "", err
+	}
+
+	receiptMu.Lock()
+	boundHandle = handle
+	flushed := pendingRecs
+	pendingRecs = nil
+	receiptMu.Unlock()
+	for _, rec := range flushed {
+		bg.Terminal.RecordPTYChildReceipt(tctx.Identity.SessionID, handle, rec)
+	}
+	return handle, nil
 }

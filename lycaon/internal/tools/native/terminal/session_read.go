@@ -35,7 +35,8 @@ type TerminalReadResult struct {
 	AvailableThroughCursor int64  `json:"available_through_cursor"`
 	TruncationBanner       string `json:"truncation_banner,omitempty"`
 	confine.Report
-	Receipt surveyreceipt.Receipt `json:"receipt"`
+	Receipt       surveyreceipt.Receipt       `json:"receipt"`
+	ChildReceipts []bgprocess.PTYChildReceipt `json:"child_receipts,omitempty"`
 }
 
 // ReadHandler builds the terminal_read handler.
@@ -92,6 +93,7 @@ func readTerminal(ctx context.Context, bg *bgprocess.Registry, tctx tools.ToolCo
 	}
 	out.Receipt = terminalReceipt(ReadToolName, tctx, id, res.StartCursor, res.BytesReturned)
 	out.Receipt.Truncated = out.Truncated
+	out.ChildReceipts = bg.Terminal.PTYChildReceipts(tctx.Identity.SessionID, id)
 	return out, nil
 }
 

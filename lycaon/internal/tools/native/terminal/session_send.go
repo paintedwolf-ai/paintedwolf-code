@@ -36,7 +36,8 @@ type SendResult struct {
 	Height   int                     `json:"height,omitempty"`
 	confine.Report
 	toolcontract.LaunchDrafts
-	Receipt *surveyreceipt.Receipt `json:"receipt,omitempty"`
+	Receipt       *surveyreceipt.Receipt      `json:"receipt,omitempty"`
+	ChildReceipts []bgprocess.PTYChildReceipt `json:"child_receipts,omitempty"`
 }
 
 // SendHandler builds the terminal_send handler.
@@ -96,6 +97,7 @@ func SendHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			}
 			attachSnapshotToSend(&outPayload, snap)
 		}
+		outPayload.ChildReceipts = bg.Terminal.PTYChildReceipts(tctx.Identity.SessionID, in.ID)
 		out, _ := literaljson.Marshal(outPayload)
 		return string(out), nil
 	}

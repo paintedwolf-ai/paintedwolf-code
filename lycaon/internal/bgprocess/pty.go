@@ -51,6 +51,19 @@ type PTYReadResult struct {
 	Refusals               confine.SandboxRefusals
 }
 
+// PTYChildReceipt records one child command execution or refusal spawned
+// inside a native terminal session (such as fzf preview/reload/execute/transform).
+type PTYChildReceipt struct {
+	Kind        string `json:"kind"`
+	Command     string `json:"command"`
+	ExitCode    int    `json:"exit_code"`
+	StdoutBytes int    `json:"stdout_bytes"`
+	StderrBytes int    `json:"stderr_bytes,omitempty"`
+	DurationMS  int64  `json:"duration_ms,omitempty"`
+	Refused     bool   `json:"refused,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
 // PTYCloseResult reports termination without observing output.
 type PTYCloseResult struct {
 	ExitCode *int
@@ -311,6 +324,35 @@ func (r *Terminal) PTYReport(sessionID, handle string) (confine.Report, error) {
 		return confine.Report{}, fmt.Errorf("%w: handle %s", ErrNotPTY, handle)
 	}
 	return proc.facts.Report, nil
+}
+
+// RecordPTYChildReceipt appends a child command receipt to a live or settled PTY handle.
+func (r *Terminal) RecordPTYChildReceipt(sessionID, handle string, rec PTYChildReceipt) {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return
+	}
+	r.jobs.mu.Lock()
+	if proc.kind == processKindPTY {
+		proc.ptyChildReceipts = append(proc.ptyChildReceipts, rec)
+	}
+	r.jobs.mu.Unlock()
+}
+
+// PTYChildReceipts returns a snapshot of recorded child command receipts for a PTY handle.
+func (r *Terminal) PTYChildReceipts(sessionID, handle string) []PTYChildReceipt {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return nil
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	if proc.kind != processKindPTY || len(proc.ptyChildReceipts) == 0 {
+		return nil
+	}
+	out := make([]PTYChildReceipt, len(proc.ptyChildReceipts))
+	copy(out, proc.ptyChildReceipts)
+	return out
 }
 
 // LookupPTY accepts registered terminal handles, including exited processes.

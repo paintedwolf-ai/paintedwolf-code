@@ -95,7 +95,7 @@ type HostCallbacks struct {
 	ReadHistory    func(ctx context.Context, path string) ([]string, error)
 	AppendHistory  func(ctx context.Context, path string, entry string, maxSize int) error
 	WriteClipboard func(ctx context.Context, text string) error
-	OpenPopup      func(ctx context.Context, tmuxSpec string, args []string) (int, error)
+	OpenPopup      func(ctx context.Context, tmuxSpec string, args []string) ([]byte, int, error)
 	StartListener  func(ctx context.Context, addr HostListenAddr, unsafe bool, apiKey string, onActions func(spec string) error, onState func() map[string]any) (io.Closer, string, error)
 	CreateTempFile func(data []byte) (string, error)
 	RemoveTempFile func(path string) error
@@ -239,15 +239,18 @@ func NewHostSession(ctx context.Context, opts *HostOptions, cols, rows int, inpu
 			}
 			return nil, err
 		}
-		code, err := callbacks.OpenPopup(ctx, formatTmuxSpec(opts.Options.Tmux), nil)
+		popupOut, code, err := callbacks.OpenPopup(ctx, formatTmuxSpec(opts.Options.Tmux), nil)
 		if err != nil {
 			if callbacks.OnRefusal != nil {
 				callbacks.OnRefusal("popup", "popup_failed", err)
 			}
 			return nil, err
 		}
-		// Popup completed synchronously; return an already-settled session.
+		// Popup completed synchronously; emit captured output and return an already-settled session.
 		out := newHostOutputPipe()
+		if len(popupOut) > 0 {
+			_, _ = out.Write(popupOut)
+		}
 		_ = out.Close()
 		s := &HostSession{
 			opts:     opts,

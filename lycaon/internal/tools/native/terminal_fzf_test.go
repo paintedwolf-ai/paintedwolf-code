@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -553,5 +555,119 @@ func TestHostAuthorityMidSessionRevocationAndChildReceipts(t *testing.T) {
 	_ = pty.Close()
 	if _, statErr := os.Stat(tempDir); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("expected scoped tempDir %s removed on Close, stat err=%v", tempDir, statErr)
+	}
+}
+
+func TestTerminalOpenNativeFzfLiveRevocationAndChildReceipts(t *testing.T) {
+	t.Setenv("PATH", "")
+
+	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+	reg := tools.NewDefaultRegistry()
+
+	dir := t.TempDir()
+	testutil.FailErr(t, "write fixture", os.WriteFile(filepath.Join(dir, "item.go"), []byte("package main\n"), 0o600))
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
+		{ID: "coordinator", Tools: map[string]bool{"read": true, "write": true, "command": true, "terminal_open": true}},
+	})
+
+	// Reserve a concrete free loopback port so we can test both port-restricted
+	// dynamic-port refusal AND live revocation at the real terminal_open entry.
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	testutil.FailErr(t, "probe free port", err)
+	freePort := probe.Addr().(*net.TCPAddr).Port
+	testutil.FailErr(t, "close probe", probe.Close())
+
+	var liveGranted atomic.Bool
+	liveGranted.Store(true)
+	var restrictPort atomic.Bool
+	restrictPort.Store(true)
+
+	liveListen := func(_ context.Context, _ tools.ToolContext) confine.LocalNetworkGrant {
+		if !liveGranted.Load() {
+			return confine.LocalNetworkGrant{}
+		}
+		if restrictPort.Load() {
+			return confine.LocalNetworkGrant{Listen: true, ListenPorts: []uint16{uint16(freePort)}}
+		}
+		return confine.LocalNetworkGrant{Listen: true}
+	}
+
+	testutil.FailErr(t, "register terminal tools with live listen", native.RegisterTerminalSessionToolsWithOptions(
+		reg, bg, terminal.WithBoundary(boundary), terminal.WithLiveListenGrant(liveListen),
+	))
+
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-live-entry", ProjectID: "proj-live-entry", Agent: "coordinator"},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
+		Local:    tools.InvocationLocal{LocalListenGranted: true, LocalListenPorts: []uint16{uint16(freePort)}},
+	}
+
+	// 1. Dynamic port 0 is refused through real terminal_open when grant restricts ports.
+	_, err = reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
+		"command": "fzf --listen 127.0.0.1:0",
+	}, tctx)
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != "FZF_LISTEN_REFUSED" || reject.Data["reason"] != "ephemeral_port_not_granted" {
+		t.Fatalf("dynamic port 0 through terminal_open = %v, want FZF_LISTEN_REFUSED/ephemeral_port_not_granted", err)
+	}
+
+	// 2. Explicit granted port opens cleanly through real terminal_open, and child
+	// receipts (including refused callbacks) are surfaced in tool output.
+	openRaw, err := reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
+		"command": "fzf --listen 127.0.0.1:" + strconv.Itoa(freePort) + " --bind 'ctrl-y:execute-silent(pbcopy {})'",
+	}, tctx)
+	testutil.FailErr(t, "terminal_open fzf with live listen", err)
+	var opened terminal.OpenResult
+	testutil.FailErr(t, "unmarshal open", json.Unmarshal([]byte(openRaw), &opened))
+	defer func() {
+		_, _ = reg.Run(context.Background(), terminal.CloseToolName, map[string]any{"id": opened.ID}, tctx)
+	}()
+
+	// Trigger refused clipboard child callback through terminal_send and verify
+	// ChildReceipts are exposed on the production SendResult JSON.
+	sendRaw, err := reg.Run(context.Background(), terminal.SendToolName, map[string]any{
+		"id":      opened.ID,
+		"input":   "{Ctrl-Y}",
+		"observe": "ack",
+	}, tctx)
+	testutil.FailErr(t, "terminal_send Ctrl-Y", err)
+	var sent terminal.SendResult
+	testutil.FailErr(t, "unmarshal send", json.Unmarshal([]byte(sendRaw), &sent))
+	if len(sent.ChildReceipts) == 0 || !sent.ChildReceipts[0].Refused || sent.ChildReceipts[0].Reason != "clipboard_not_granted" {
+		t.Fatalf("expected refused child receipt in terminal_send output, got %+v", sent.ChildReceipts)
+	}
+
+	// Verify live listener responds to GET while granted.
+	addr := "127.0.0.1:" + strconv.Itoa(freePort)
+	client := &http.Client{Timeout: 1 * time.Second}
+	getReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+addr+"/", nil)
+	testutil.FailErr(t, "new GET request", err)
+	resp, err := client.Do(getReq)
+	testutil.FailErr(t, "GET active listener", err)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("active listener GET status = %d, want 200", resp.StatusCode)
+	}
+
+	// 3. Revoke live listen grant mid-session: idle listener shuts down automatically.
+	liveGranted.Store(false)
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(15 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		dialer := &net.Dialer{Timeout: 50 * time.Millisecond}
+		conn, dialErr := dialer.DialContext(context.Background(), "tcp", addr)
+		if dialErr != nil {
+			break
+		}
+		_ = conn.Close()
+		select {
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for idle listener at %s to shut down after live revocation", addr)
+		case <-ticker.C:
+		}
 	}
 }

@@ -47,15 +47,55 @@ type OpenResult struct {
 	Height   int                     `json:"height,omitempty"`
 	confine.Report
 	toolcontract.LaunchDrafts
-	Receipt *surveyreceipt.Receipt `json:"receipt,omitempty"`
+	Receipt       *surveyreceipt.Receipt      `json:"receipt,omitempty"`
+	ChildReceipts []bgprocess.PTYChildReceipt `json:"child_receipts,omitempty"`
+}
+
+// LiveListenGrantFunc resolves live local-listen authority for the active session.
+type LiveListenGrantFunc func(ctx context.Context, tctx tools.ToolContext) confine.LocalNetworkGrant
+
+type openConfig struct {
+	boundary        *sandbox.Boundary
+	liveListenGrant LiveListenGrantFunc
+}
+
+// OpenOption configures optional host dependencies for terminal_open.
+type OpenOption func(*openConfig)
+
+// WithBoundary attaches the host sandbox boundary to terminal_open.
+func WithBoundary(b *sandbox.Boundary) OpenOption {
+	return func(c *openConfig) {
+		c.boundary = b
+	}
+}
+
+// WithLiveListenGrant wires live local-listen authority for revocation-aware
+// native terminal sessions.
+func WithLiveListenGrant(fn LiveListenGrantFunc) OpenOption {
+	return func(c *openConfig) {
+		c.liveListenGrant = fn
+	}
 }
 
 // OpenHandler builds the terminal_open handler using the configured host boundary when provided.
 func OpenHandler(bg *bgprocess.Registry, boundaries ...*sandbox.Boundary) tools.ToolHandler {
-	var hostBoundary *sandbox.Boundary
-	if len(boundaries) > 0 {
-		hostBoundary = boundaries[0]
+	var opts []OpenOption
+	if len(boundaries) > 0 && boundaries[0] != nil {
+		opts = append(opts, WithBoundary(boundaries[0]))
 	}
+	return OpenHandlerWithOptions(bg, opts...)
+}
+
+// OpenHandlerWithOptions builds the terminal_open handler with explicit host options.
+func OpenHandlerWithOptions(bg *bgprocess.Registry, opts ...OpenOption) tools.ToolHandler {
+	var cfg openConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	hostBoundary := cfg.boundary
+	liveListenGrant := cfg.liveListenGrant
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		in, err := parseTerminalOpenArgs(args)
 		if err != nil {
@@ -159,7 +199,7 @@ func OpenHandler(bg *bgprocess.Registry, boundaries ...*sandbox.Boundary) tools.
 		}
 		var handle string
 		if stages[0].Name == "fzf" {
-			handle, err = startNativeFzfPTY(ctx, bg, hostBoundary, tctx, cwd, req, hostRunner, in.WinSize, facts)
+			handle, err = startNativeFzfPTY(ctx, bg, hostBoundary, liveListenGrant, tctx, cwd, req, hostRunner, in.WinSize, facts)
 		} else {
 			handle, err = bg.Terminal.StartPTY(
 				ctx, tctx.Identity.SessionID, tctx.Identity.ParentSessionID, tctx.Identity.ProjectID,
@@ -210,6 +250,7 @@ func OpenHandler(bg *bgprocess.Registry, boundaries ...*sandbox.Boundary) tools.
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.Process = &api.ToolProcessHandle{Handle: handle, Running: outPayload.Running}
 		}
+		outPayload.ChildReceipts = bg.Terminal.PTYChildReceipts(tctx.Identity.SessionID, handle)
 		out, _ := literaljson.Marshal(outPayload)
 		return string(out), nil
 	}

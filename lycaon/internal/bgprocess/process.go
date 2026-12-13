@@ -120,6 +120,8 @@ type processIOState struct {
 	toolCallID string
 	// failure is the run error the exit status does not carry.
 	failure *hostcmd.ExecFailure
+	// ptyChildReceipts records child command invocations/refusals for native PTYs.
+	ptyChildReceipts []PTYChildReceipt
 }
 
 type processConfinementState struct {

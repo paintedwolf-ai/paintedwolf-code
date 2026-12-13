@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -58,6 +59,7 @@ type SessionConfig struct {
 	Launch             lycexec.LaunchPlan
 	ExpectedOptRev     string // Optional revision digest bound at prepare time.
 	WriteClipboard     func(ctx context.Context, text string) error
+	PopupRunner        func(ctx context.Context, tmuxPath string, args []string, env map[string]string) ([]byte, int, error)
 	OnRefusal          func(kind string, reason string, err error)
 	StaticHelperLookup func(name string, env map[string]string) (string, error)
 }
@@ -290,22 +292,8 @@ func buildHostCallbacks(
 			}
 			return sink(cCtx, text)
 		},
-		OpenPopup: func(pCtx context.Context, tmuxSpec string, _ []string) (int, error) {
-			if err := auth.AuthorizePopup(pCtx, tmuxSpec); err != nil {
-				return 2, err
-			}
-			if strings.TrimSpace(env["TMUX"]) == "" {
-				return 2, &RefusalError{
-					Code:   "FZF_POPUP_REFUSED",
-					Effect: "popup",
-					Reason: "tmux_session_missing",
-					Detail: "fzf --tmux requires an active TMUX environment",
-				}
-			}
-			if _, lookErr := lookupHelper("tmux", env); lookErr != nil {
-				return 2, fmt.Errorf("fzf --tmux requires installed tmux helper: %w", lookErr)
-			}
-			return 0, nil
+		OpenPopup: func(pCtx context.Context, tmuxSpec string, _ []string) ([]byte, int, error) {
+			return runTmuxPopupHelper(pCtx, cwd, tmuxSpec, env, cfg, hostAuth, auth, lookupHelper)
 		},
 		StartListener: func(lCtx context.Context, addr fzf.HostListenAddr, unsafe bool, apiKey string, onActions func(spec string) error, onState func() map[string]any) (io.Closer, string, error) {
 			if err := auth.AuthorizeListen(lCtx, addr, unsafe); err != nil {
@@ -318,16 +306,19 @@ func buildHostCallbacks(
 				}
 				addr.Sock = resolved
 			}
-			guardedActions := onActions
-			if hostAuth != nil && onActions != nil {
-				guardedActions = func(spec string) error {
-					if err := hostAuth.CheckCurrentAuthority(lCtx); err != nil {
-						return err
-					}
-					return onActions(spec)
+			checkAuth := func(checkCtx context.Context, boundAddr fzf.HostListenAddr) error {
+				if hostAuth != nil {
+					return hostAuth.CheckListenAuthority(checkCtx, boundAddr, unsafe)
 				}
+				return auth.AuthorizeListen(checkCtx, boundAddr, unsafe)
 			}
-			closer, boundAddr, err := StartHostListener(lCtx, addr, apiKey, guardedActions, onState)
+			closer, boundAddr, err := StartHostListener(lCtx, HostListenerConfig{
+				Addr:           addr,
+				APIKey:         apiKey,
+				CheckAuthority: checkAuth,
+				OnActions:      onActions,
+				OnState:        onState,
+			})
 			if err != nil {
 				return nil, "", err
 			}
@@ -405,6 +396,105 @@ func (p *NativePTY) Classification() commandmode.FzfClassification { return p.cl
 
 // TempDir returns the scoped temp directory path (for leak assertions in tests).
 func (p *NativePTY) TempDir() string { return p.tempDir }
+
+// ChildReceipts returns a snapshot of recorded child command receipts.
+func (p *NativePTY) ChildReceipts() []ChildReceipt {
+	if p.hostAuth == nil {
+		return nil
+	}
+	return p.hostAuth.ChildReceipts()
+}
+
+func runTmuxPopupHelper(
+	pCtx context.Context,
+	cwd string,
+	tmuxSpec string,
+	env map[string]string,
+	cfg SessionConfig,
+	hostAuth *HostAuthority,
+	auth EffectAuthorizer,
+	lookupHelper func(name string, env map[string]string) (string, error),
+) ([]byte, int, error) {
+	if err := auth.AuthorizePopup(pCtx, tmuxSpec); err != nil {
+		if hostAuth != nil {
+			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Command: "tmux display-popup", Refused: true, Reason: err.Error()})
+		}
+		return nil, 2, err
+	}
+	if strings.TrimSpace(env["TMUX"]) == "" {
+		ref := &RefusalError{
+			Code:   "FZF_POPUP_REFUSED",
+			Effect: "popup",
+			Reason: "tmux_session_missing",
+			Detail: "fzf --tmux requires an active TMUX environment",
+		}
+		if hostAuth != nil {
+			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Command: "tmux display-popup", Refused: true, Reason: ref.Reason})
+		}
+		return nil, 2, ref
+	}
+	tmuxPath, lookErr := lookupHelper("tmux", env)
+	if lookErr != nil {
+		if hostAuth != nil {
+			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Command: "tmux display-popup", Refused: true, Reason: lookErr.Error()})
+		}
+		return nil, 2, fmt.Errorf("fzf --tmux requires installed tmux helper: %w", lookErr)
+	}
+	popupArgs := buildTmuxPopupArgs(tmuxSpec, cfg.Argv)
+	start := time.Now()
+	var (
+		out  []byte
+		code int
+		err  error
+	)
+	switch {
+	case cfg.PopupRunner != nil:
+		out, code, err = cfg.PopupRunner(pCtx, tmuxPath, popupArgs, env)
+	case cfg.Launch.Confinement == nil && cfg.Launch.Kind == "":
+		ref := &RefusalError{
+			Code:   "FZF_POPUP_REFUSED",
+			Effect: "popup",
+			Reason: "no_launch_plan",
+			Detail: "confined launch plan required for tmux popup helper",
+		}
+		if hostAuth != nil {
+			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Command: tmuxPath, Refused: true, Reason: ref.Reason})
+		}
+		return nil, 2, ref
+	default:
+		out, code, err = lycexec.Run(pCtx, tmuxPath, popupArgs, lycexec.ExecOpts{
+			Dir:       cwd,
+			InlineEnv: env,
+			Launch:    cfg.Launch,
+		})
+	}
+	if hostAuth != nil {
+		rec := ChildReceipt{
+			Kind:        "popup",
+			Command:     tmuxPath + " " + strings.Join(popupArgs, " "),
+			ExitCode:    code,
+			StdoutBytes: len(out),
+			Duration:    time.Since(start),
+		}
+		if err != nil {
+			rec.Reason = err.Error()
+		}
+		hostAuth.recordReceipt(rec)
+	}
+	return out, code, err
+}
+
+func buildTmuxPopupArgs(tmuxSpec string, argv []string) []string {
+	args := []string{"display-popup", "-E"}
+	if tmuxSpec != "" {
+		args = append(args, "-T", tmuxSpec)
+	}
+	if len(argv) > 0 {
+		args = append(args, "--")
+		args = append(args, argv...)
+	}
+	return args
+}
 
 func (p *NativePTY) cleanupTempDir() {
 	p.cleanupOnce.Do(func() {
