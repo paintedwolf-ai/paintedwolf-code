@@ -367,7 +367,7 @@ func TestFzfHistoryFailClosedConcurrentAndPostFailReceipt(t *testing.T) {
 	allowedDir := filepath.Join(dir, "allowed")
 	testutil.FailErr(t, "mkdir allowed", os.MkdirAll(allowedDir, 0o755))
 	writeOnlyBoundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
-		{ID: "writeonly", Tools: map[string]bool{"read": true, "write": true, "command": true}, ReadGlobs: []string{"allowed/**"}},
+		{ID: "writeonly", Tools: map[string]bool{"read": true, "write": true, "command": true}, ReadGlobs: []string{"allowed", "allowed/**"}},
 	})
 	woCtx := rwCtx
 	woCtx.Identity.Agent = "writeonly"
