@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -164,7 +165,8 @@ func (l *promptContext) coordinatorToolsForTurn(
 	}
 	all = l.askEnabledMCPMetas(ctx, sess, all)
 	mcpPlan := l.mcpToolPlan(ctx, sess, all, activated)
-	plan = l.compileRuntimeToolPlanForSurface(ctx, plan, surfaceID, frame.RunContext, all, activated, mcpPlan, openWorld, sess)
+	workerAff := l.derivedWorkerAffordances(ctx, sess, history)
+	plan = l.compileRuntimeToolPlanForSurface(ctx, plan, surfaceID, frame.RunContext, all, activated, mcpPlan, openWorld, sess, workerAff.Tools...)
 	plan = filterToolPlanForRootCount(plan, rootCount)
 	if ask {
 		plan = clampAskMode(plan, all)
@@ -173,9 +175,15 @@ func (l *promptContext) coordinatorToolsForTurn(
 		}
 		all = ProjectAskToolMetas(all)
 	}
+	plan = filterToolPlanForPermitted(plan, all, taskAllowlist)
 	verdict := phaseVerdictSchema(frame)
 	out.Metas, out.Plan = trimCoordinatorToolMetasForPlan(plan, all, taskAllowlist, verdict), plan
 	out.DeferredSchemas = deferredToolSchemas(plan, all, taskAllowlist, true, verdict)
+	out.WorkerRoster = tools.TurnWorkerRoster{
+		Known:      workerAff.Roster.Known,
+		Unreadable: workerAff.Roster.Unreadable,
+		Rounds:     maps.Clone(workerAff.Roster.Rounds),
+	}
 	return out, nil
 }
 
@@ -222,6 +230,25 @@ func filterToolPlanForRootCount(plan toolsurface.Plan, rootCount int) toolsurfac
 		if toolscope.RequiresProjectRoots(name) {
 			plan = plan.Without(name)
 		}
+	}
+	return plan
+}
+
+// filterToolPlanForPermitted reconciles the compiled plan with the policy-filtered
+// metas and spawn allowlist so provider schemas, procedure flags, discovery,
+// and execution admission all read one final plan.
+func filterToolPlanForPermitted(plan toolsurface.Plan, all []tools.ToolMeta, taskAllowlist []string) toolsurface.Plan {
+	permitted := make(map[string]bool, len(all))
+	for _, meta := range all {
+		permitted[meta.Name] = true
+	}
+	for _, name := range plan.AddressableNames() {
+		if !permitted[name] {
+			plan = plan.Without(name)
+		}
+	}
+	if taskAllowlist != nil && len(taskAllowlist) == 0 {
+		plan = plan.Without("task")
 	}
 	return plan
 }
@@ -273,6 +300,7 @@ func (l *promptContext) compileRuntimeToolPlanForSurface(
 	mcpPlan tools.MCPToolPlan,
 	openWorld bool,
 	sess *api.Session,
+	derivedWorkerTools ...string,
 ) toolsurface.Plan {
 	if strings.TrimSpace(runCtx.AdvanceWhenGateMet) == "coordinator" {
 		plan = plan.Promote("workflow_advance")
@@ -290,8 +318,20 @@ func (l *promptContext) compileRuntimeToolPlanForSurface(
 			plan = plan.Promote("wait")
 		}
 	}
+	permitted := make(map[string]bool, len(metas))
+	for _, meta := range metas {
+		permitted[meta.Name] = true
+	}
+	allowedByPolicy := func(name string) bool {
+		return len(permitted) == 0 || permitted[name]
+	}
+	for _, name := range derivedWorkerTools {
+		if plan.Addressable(name) && allowedByPolicy(name) {
+			plan = plan.Promote(name)
+		}
+	}
 	for name := range activated {
-		if plan.Addressable(name) || !toolcontract.IsCatalog(name) {
+		if (plan.Addressable(name) || !toolcontract.IsCatalog(name)) && allowedByPolicy(name) {
 			plan = plan.Promote(name)
 		}
 	}
@@ -389,6 +429,13 @@ func (l *promptContext) liveResources(ctx context.Context, sess *api.Session) to
 		return toolcontract.ResourcePresence{}
 	}
 	return l.Deps.LiveResources(ctx, sess.ID)
+}
+
+func (l *promptContext) derivedWorkerAffordances(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances {
+	if l == nil || l.Deps.WorkerAffordances == nil || sess == nil || sess.IsWorkerChild() {
+		return WorkerToolAffordances{}
+	}
+	return l.Deps.WorkerAffordances(ctx, sess, history)
 }
 
 func (l *promptContext) liveMCPMetas() []tools.ToolMeta {

@@ -25,6 +25,7 @@ type coordinatorTurnRequest struct {
 	// TranscriptEstimate is the pre-call token estimate.
 	TranscriptEstimate int
 	ToolPlan           toolsurface.Plan
+	WorkerRoster       tools.TurnWorkerRoster
 }
 
 func (st *promptLoopTurnState) requestFrame() *inject.CoordinatorTurnFrame {
@@ -177,6 +178,7 @@ func (l *modelTurn) buildTurnRequest(
 		SurfaceID:          surfaceID,
 		TranscriptEstimate: compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(req.Messages)),
 		ToolPlan:           toolPlan,
+		WorkerRoster:       projection.WorkerRoster,
 	}, nil
 }
 

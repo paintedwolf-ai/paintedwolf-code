@@ -138,6 +138,17 @@ func (m *Context) Build() promptloop.ContextDeps {
 		},
 		HostFacts:   m.ReaderFacts.HostFacts,
 		LoadedTools: m.Loading.LoadedTools,
+		WorkerAffordances: func(ctx context.Context, sess *api.Session, history []api.Message) promptloop.WorkerToolAffordances {
+			aff := m.WorkerState.AffordancesForSession(ctx, sess, history)
+			return promptloop.WorkerToolAffordances{
+				Tools: aff.Tools,
+				Roster: tools.TurnWorkerRoster{
+					Known:      aff.ObservedKnown,
+					Unreadable: aff.ObservationFailed,
+					Rounds:     aff.ObservedRounds,
+				},
+			}
+		},
 		LiveResources: func(ctx context.Context, sessionID string) toolcontract.ResourcePresence {
 			presence := toolcontract.ResourcePresence{}
 			if m != nil && m.Processes.Background != nil {

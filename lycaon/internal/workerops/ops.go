@@ -71,6 +71,12 @@ type Instruction struct {
 	Goal string
 	// AgentType changes the agent between rounds; scope mode follows its lane.
 	AgentType string
+	// RoundCheck selects how ExpectedRound is validated under the worker lock.
+	// When RoundCheckNone and ExpectedRound > 0, exact round matching applies.
+	RoundCheck RoundCheck
+	// ExpectedRound is the worker's latest round ordinal observed when the turn
+	// was compiled (0 for a roundless worker under RoundCheckExact).
+	ExpectedRound int64
 }
 
 // RoundJob is the job a new round runs on.
@@ -171,6 +177,9 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	}
 	if prior, ok, err := s.replay(ctx, actor, op, snap); err != nil || ok {
 		return prior, err
+	}
+	if err := validateObservedRound(snap, in); err != nil {
+		return Receipt{}, err
 	}
 	w, view := snap.Worker, snap.View
 	if in.AskMode {
