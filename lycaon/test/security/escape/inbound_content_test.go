@@ -25,8 +25,9 @@ import (
 
 type countingCheckpointManager struct {
 	hitl.CheckpointManager
-	mu       sync.Mutex
-	requests []hitl.CheckpointRequest
+	mu        sync.Mutex
+	requests  []hitl.CheckpointRequest
+	responses map[string]*hitl.CheckpointResponse
 }
 
 func (m *countingCheckpointManager) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
@@ -34,13 +35,24 @@ func (m *countingCheckpointManager) RequestCheckpoint(_ context.Context, req hit
 	defer m.mu.Unlock()
 	m.requests = append(m.requests, req)
 	now := time.Now().UTC()
-	return &hitl.CheckpointResponse{
+	resp := &hitl.CheckpointResponse{
 		CheckpointID: uuid.NewString(),
 		Kind:         req.Kind,
 		Status:       hitl.DecisionStatusRejected,
 		Result:       &hitl.DecisionResult{Approved: false},
 		ResolvedAt:   &now,
-	}, nil
+	}
+	if m.responses == nil {
+		m.responses = make(map[string]*hitl.CheckpointResponse)
+	}
+	m.responses[resp.CheckpointID] = resp
+	return resp, nil
+}
+
+func (m *countingCheckpointManager) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.responses[id], nil
 }
 
 func (m *countingCheckpointManager) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
