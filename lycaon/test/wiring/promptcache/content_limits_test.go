@@ -844,8 +844,72 @@ func TestPC10Decision007RepeatedAdapterBlocksAndRequestAdmission(t *testing.T) {
 		LogicalToolResultBytes: []int{totalBytes},
 		MaxToolResultBytes:     524288,
 	}})
-	if !rep.HasViolation("I16", "tool_result_limit_exceeded") {
-		t.Fatalf("expected tool_result_limit_exceeded for aggregated 600KB split result, got %+v", rep.Violations)
+	if !rep.HasViolation("I17", "tool_result_limit_exceeded") {
+		t.Fatalf("expected I17/tool_result_limit_exceeded for aggregated 600KB split result, got %+v", rep.Violations)
+	}
+	if rep.HasViolation("I16", "tool_result_limit_exceeded") {
+		t.Fatalf("individual tool result overflow must be classified under I17, not I16: %+v", rep.Violations)
+	}
+
+	// Verify I17/tool_result_limit_exceeded uses each window mode's independently
+	// derived MaxToolResultBytes ceiling (both auto and explicit) while total
+	// request input stays legal under I16.
+	windows := modelinfo.DefaultModelContextWindows()
+	policy := llm.ModelPolicy{Coordinator: llm.ModelRef{ProviderID: "p", Model: "m"}}
+	for _, wm := range []struct {
+		name    string
+		window  int
+		source  string
+		wantCap int
+	}{
+		{"32k_auto", 32768, compaction.WindowSourceAuto, 65536},
+		{"32k_explicit", 32768, compaction.WindowSourceExplicit, 65536},
+		{"131k_auto", 131072, compaction.WindowSourceAuto, 262144},
+		{"1m_auto", 1048576, compaction.WindowSourceAuto, 524288},
+		{"1m_explicit", 1048576, compaction.WindowSourceExplicit, 524288},
+	} {
+		cfg := compaction.DefaultCompactionConfig()
+		cfg.WindowSource = wm.source
+		if wm.source == compaction.WindowSourceExplicit {
+			cfg.ModelContextWindow = wm.window
+		}
+		lookup := stubContextLookup{{ProviderID: "p", Model: "m"}: wm.window}
+		outCfg, derived, err := llm.ApplyLiveBudget(cfg, policy, lookup, windows)
+		testutil.FailErr(t, "ApplyLiveBudget "+wm.name, err)
+		if derived.MaxToolResultBytes != wm.wantCap {
+			t.Fatalf("%s derived MaxToolResultBytes = %d want %d", wm.name, derived.MaxToolResultBytes, wm.wantCap)
+		}
+		usable := outCfg.ModelContextWindow
+		reqToks := usable / 2
+		modeRep := EvaluateWorkloadCost("i17_"+wm.name, []WorkloadStepSpec{{
+			LogicalID:                             "tool-cap-" + wm.name,
+			AttemptIndex:                          1,
+			StepIndex:                             1,
+			ProducerKind:                          modelcall.ProducerCoordinator,
+			Route:                                 "anthropic",
+			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: reqToks, Uncached: reqToks},
+			PriceSchedule:                         sched,
+			MaxUncachedTokens:                     reqToks,
+			SessionUsableInput:                    usable,
+			ProviderUsableInputAfterOutputReserve: usable,
+		}}, []CandidateStepObservation{{
+			LogicalID:              "tool-cap-" + wm.name,
+			AttemptIndex:           1,
+			StepIndex:              1,
+			CallID:                 "tool-cap-" + wm.name,
+			ProducerKind:           modelcall.ProducerCoordinator,
+			Route:                  "anthropic",
+			Bins:                   promptcachesim.BillingBins{TotalInput: reqToks, Uncached: reqToks},
+			SerializedInputTokens:  reqToks,
+			LogicalToolResultBytes: []int{derived.MaxToolResultBytes + 1},
+			MaxToolResultBytes:     derived.MaxToolResultBytes,
+		}})
+		if !modeRep.HasViolation("I17", "tool_result_limit_exceeded") {
+			t.Fatalf("%s expected I17/tool_result_limit_exceeded for cap+1 (%d), got %+v", wm.name, derived.MaxToolResultBytes+1, modeRep.Violations)
+		}
+		if modeRep.HasViolation("I16", "") {
+			t.Fatalf("%s legal total request input must not trigger I16, got %+v", wm.name, modeRep.Violations)
+		}
 	}
 
 	// Verify framing + media are charged by modelcall.EstimateRequestInput against
