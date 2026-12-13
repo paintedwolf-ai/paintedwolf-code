@@ -86,10 +86,10 @@ func TestCommandLanguageAdmitsIndexedSearchExamples(t *testing.T) {
 	if CommandLanguageAdmitsIndexedSearchExamples(map[string]bool{}) {
 		t.Fatal("missing command tool must not admit indexed search examples")
 	}
-	for _, denied := range []string{"rg", "fzf", "readtags"} {
+	for _, denied := range []string{"grep", "find"} {
 		held := map[string]bool{"command": true, ReachCommandDeniedPrefix + denied: true}
 		if CommandLanguageAdmitsIndexedSearchExamples(held) {
-			t.Fatalf("denying %s must omit indexed search examples", denied)
+			t.Fatalf("denying policy identity %s must omit indexed search examples", denied)
 		}
 	}
 }
