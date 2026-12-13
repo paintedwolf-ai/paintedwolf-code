@@ -830,7 +830,7 @@ func TestLiveOutputDisposeSessionJoinsPublisherAndBudget(t *testing.T) {
 	var disposeErr error
 	go func() {
 		defer close(disposeDone)
-		disposeErr = reg.Lifecycle.DisposeSession(ctx, "sess-dispose", TerminationSessionClosed)
+		disposeErr = reg.Lifecycle.DisposeSession(ctx, "sess-dispose", TerminationStoppedByUser)
 	}()
 
 	<-stopWaiting
