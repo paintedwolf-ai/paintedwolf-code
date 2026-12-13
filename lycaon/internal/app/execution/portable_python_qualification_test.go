@@ -462,8 +462,8 @@ func checkInstalledEvidenceIsolation(t *testing.T, ctx context.Context) {
 
 	retainedBytes, err := rt2.Host.Commands.ReadPythonRetainedOutput(ctx, authScope, artifactID)
 	testutil.FailErr(t, "read persisted retained stdout bytes after reopen via composed runtime", err)
-	if len(retainedBytes) < 80000 {
-		t.Fatalf("reopened retained bytes = %d, want >= 80000", len(retainedBytes))
+	if string(retainedBytes) != strings.Repeat("Q", 80000)+"\n" {
+		t.Fatalf("reopened stream differs, got %d bytes", len(retainedBytes))
 	}
 
 	// Cross-session and cross-worker scopes MUST be denied on both Den projection and retained output!
