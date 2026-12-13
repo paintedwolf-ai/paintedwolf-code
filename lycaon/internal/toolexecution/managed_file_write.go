@@ -22,14 +22,37 @@ func (e *Executor) checkManagedWriteLegacyDenials(
 	bound toolcontract.BoundOperation,
 	req *tools.FileSecretWriteRequest,
 ) error {
-	if e == nil || e.Metadata == nil || req == nil {
+	if req == nil || len(req.LegacyDeniedTools) == 0 {
 		return nil
+	}
+	inv := bound.Invocation()
+	failClosed := func(toolName, reason string) error {
+		return &toolrejection.ToolReject{
+			Code:         "COMMAND_OPERATION_NOT_ALLOWED",
+			FailureClass: api.FailureClassPolicyRejection,
+			OwnerRef:     bound.Definition().ReadOnlyFacts().Contract.Owner,
+			Data: map[string]any{
+				"tool":              toolName,
+				"command":           req.Command,
+				"native_command":    req.Command,
+				"profile":           profileID,
+				"reason":            reason,
+				"source_start_byte": inv.Span.StartByte,
+				"source_end_byte":   inv.Span.EndByte,
+				"source_line":       inv.Span.Line,
+				"source_column":     inv.Span.Column,
+				"source_unit_id":    inv.SourceUnitID,
+			},
+		}
+	}
+	if e == nil || e.Metadata == nil || e.Metadata.policy == nil {
+		return failClosed(req.LegacyDeniedTools[0], "explicit_tool_denial_unavailable")
 	}
 	checker, ok := e.Metadata.policy.(interface {
 		ExplicitToolDenied(context.Context, string, string) (bool, error)
 	})
 	if !ok {
-		return nil
+		return failClosed(req.LegacyDeniedTools[0], "explicit_tool_denial_unavailable")
 	}
 	for _, legacyTool := range req.LegacyDeniedTools {
 		denied, err := checker.ExplicitToolDenied(ctx, profileID, legacyTool)
@@ -37,23 +60,7 @@ func (e *Executor) checkManagedWriteLegacyDenials(
 			return err
 		}
 		if denied {
-			inv := bound.Invocation()
-			return &toolrejection.ToolReject{
-				Code:         "COMMAND_OPERATION_NOT_ALLOWED",
-				FailureClass: api.FailureClassPolicyRejection,
-				OwnerRef:     bound.Definition().ReadOnlyFacts().Contract.Owner,
-				Data: map[string]any{
-					"tool":              legacyTool,
-					"command":           req.Command,
-					"native_command":    req.Command,
-					"profile":           profileID,
-					"source_start_byte": inv.Span.StartByte,
-					"source_end_byte":   inv.Span.EndByte,
-					"source_line":       inv.Span.Line,
-					"source_column":     inv.Span.Column,
-					"source_unit_id":    inv.SourceUnitID,
-				},
-			}
+			return failClosed(legacyTool, "explicit_tool_denied")
 		}
 	}
 	return nil

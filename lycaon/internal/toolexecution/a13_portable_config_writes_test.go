@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -588,6 +589,22 @@ func TestA13PortableEditEquivalentsAndRevisionConflict(t *testing.T) {
 	h.assertNoSecretExposure(t, raw)
 }
 
+type a13PolicyWithoutExplicitDeny struct {
+	inner *toolprofiles.ProfilePolicyEngine
+}
+
+func (p *a13PolicyWithoutExplicitDeny) Evaluate(ctx context.Context, eval platform.PolicyContext) (*platform.PolicyDecision, error) {
+	return p.inner.Evaluate(ctx, eval)
+}
+
+func (p *a13PolicyWithoutExplicitDeny) FreezeCommandProfile(ctx context.Context, profileID string) (context.Context, toolcontract.CommandEffects, error) {
+	return p.inner.FreezeCommandProfile(ctx, profileID)
+}
+
+func (p *a13PolicyWithoutExplicitDeny) CommandOperationAllowed(ctx context.Context, profileID, identity, command string) (bool, error) {
+	return p.inner.CommandOperationAllowed(ctx, profileID, identity, command)
+}
+
 // TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks verifies that
 // explicit profile denies (write, edit, jq_edit) and read-only profiles block
 // portable secret writes with zero secret resolutions.
@@ -643,6 +660,73 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 			}
 		})
 	}
+
+	// Verify direct ProfilePolicyEngine composition (without ApprovalPolicyEngine)
+	// also enforces explicit legacy denials with zero secret resolutions.
+	t.Run("direct_profile_policy_enforces_legacy_deny", func(t *testing.T) {
+		prof := sandbox.ToolProfile{ID: "direct-deny", CommandEffects: allEffects, DenyTools: []string{"edit", "jq_edit"}}
+		h := newA13Harness(t, prof)
+		directExec := toolexecution.NewExecutor(
+			toolprofiles.NewProfilePolicyEngine(h.fixture.Boundary),
+			h.fixture.Runtime.Registry,
+			prof.ID,
+		)
+		directExec.Secrets.SetSecretMatcher(h.matcher)
+		directExec.Secrets.SetSecretResolver(h.sec.Service)
+		directExec.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureBalanced })
+		directExec.Approvals.SetCheckpointManager(t.Context(), h.checkpoints, nil)
+		h.fixture.Runtime.Executor = directExec
+
+		testutil.FailErr(t, "seed app.env", os.WriteFile(filepath.Join(h.fixture.Dir, "app.env"), []byte("API_KEY="+h.oldVal+"\n"), 0o600))
+		testutil.FailErr(t, "seed config.yaml", os.WriteFile(filepath.Join(h.fixture.Dir, "config.yaml"), []byte("database:\n  password: old\n"), 0o600))
+		for _, cmd := range []string{
+			`sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
+			`yq -i --arg v "$NEW" '.database.password = $v' config.yaml`,
+		} {
+			out, raw, runErr := h.run(t.Context(), cmd)
+			if runErr == nil && out.Status == 0 {
+				t.Fatalf("expected direct profile policy denial for %q, got success: %s", cmd, raw)
+			}
+		}
+		if h.resolveCalls.Load() != 0 {
+			t.Fatalf("direct profile policy denial triggered %d secret resolution(s), want 0", h.resolveCalls.Load())
+		}
+	})
+
+	// Verify fail-closed behavior when policy cannot evaluate ExplicitToolDenied.
+	t.Run("fail_closed_when_explicit_denial_unavailable", func(t *testing.T) {
+		prof := sandbox.ToolProfile{ID: "allow-all", CommandEffects: allEffects}
+		h := newA13Harness(t, prof)
+		noDenyExec := toolexecution.NewExecutor(
+			&a13PolicyWithoutExplicitDeny{inner: toolprofiles.NewProfilePolicyEngine(h.fixture.Boundary)},
+			h.fixture.Runtime.Registry,
+			prof.ID,
+		)
+		noDenyExec.Secrets.SetSecretMatcher(h.matcher)
+		noDenyExec.Secrets.SetSecretResolver(h.sec.Service)
+		noDenyExec.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureBalanced })
+		noDenyExec.Approvals.SetCheckpointManager(t.Context(), h.checkpoints, nil)
+		h.fixture.Runtime.Executor = noDenyExec
+
+		testutil.FailErr(t, "seed app.env", os.WriteFile(filepath.Join(h.fixture.Dir, "app.env"), []byte("API_KEY="+h.oldVal+"\n"), 0o600))
+		testutil.FailErr(t, "seed config.yaml", os.WriteFile(filepath.Join(h.fixture.Dir, "config.yaml"), []byte("database:\n  password: old\n"), 0o600))
+		for _, cmd := range []string{
+			`sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
+			`yq -i --arg v "$NEW" '.database.password = $v' config.yaml`,
+		} {
+			out, raw, runErr := h.run(t.Context(), cmd)
+			if runErr == nil && out.Status == 0 {
+				t.Fatalf("expected fail-closed denial for %q, got success: %s", cmd, raw)
+			}
+			rej := toolrejection.AsToolReject(runErr)
+			if (rej == nil || rej.Code != "COMMAND_OPERATION_NOT_ALLOWED") && !strings.Contains(raw, "COMMAND_OPERATION_NOT_ALLOWED") {
+				t.Fatalf("expected COMMAND_OPERATION_NOT_ALLOWED for %q, got err=%v raw=%s", cmd, runErr, raw)
+			}
+		}
+		if h.resolveCalls.Load() != 0 {
+			t.Fatalf("fail-closed denial triggered %d secret resolution(s), want 0", h.resolveCalls.Load())
+		}
+	})
 }
 
 var _ = hitl.DecisionStatusApproved
@@ -760,13 +844,14 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	handedOffBeforeDecline := countHandedOff()
 
 	h.checkpoints.reset(hitl.DecisionStatusRejected)
+	h.resolveCalls.Store(0)
 	h.resolveOK.Store(0)
 	out, raw, runErr := h.run(t.Context(), `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" declined.env`)
 	if runErr == nil && out.Status == 0 {
 		t.Fatalf("expected declined sed to fail, got status=0 raw=%s", raw)
 	}
-	if h.resolveOK.Load() != 0 {
-		t.Fatalf("declined sed handed off %d secret resolution(s), want 0", h.resolveOK.Load())
+	if h.resolveCalls.Load() != 1 || h.resolveOK.Load() != 0 {
+		t.Fatalf("declined sed calls=%d ok=%d, want calls=1 ok=0 (host screened & withheld)", h.resolveCalls.Load(), h.resolveOK.Load())
 	}
 	if got := countHandedOff(); got != handedOffBeforeDecline {
 		t.Fatalf("declined sed recorded DeliveryHandedOff (%d -> %d)", handedOffBeforeDecline, got)
@@ -785,13 +870,14 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 
 	// 4. Declined checkpoint for managed yq: zero handoffs, zero writes.
 	h.checkpoints.reset(hitl.DecisionStatusRejected)
+	h.resolveCalls.Store(0)
 	h.resolveOK.Store(0)
 	out, raw, runErr = h.run(t.Context(), `yq -i --arg v "$NEW" '.database.password = $v' declined.yaml`)
 	if runErr == nil && out.Status == 0 {
 		t.Fatalf("expected declined yq to fail, got status=0 raw=%s", raw)
 	}
-	if h.resolveOK.Load() != 0 {
-		t.Fatalf("declined yq handed off %d secret resolution(s), want 0", h.resolveOK.Load())
+	if h.resolveCalls.Load() != 1 || h.resolveOK.Load() != 0 {
+		t.Fatalf("declined yq calls=%d ok=%d, want calls=1 ok=0 (host screened & withheld)", h.resolveCalls.Load(), h.resolveOK.Load())
 	}
 	if got := countHandedOff(); got != handedOffBeforeDecline {
 		t.Fatalf("declined yq recorded DeliveryHandedOff (%d -> %d)", handedOffBeforeDecline, got)

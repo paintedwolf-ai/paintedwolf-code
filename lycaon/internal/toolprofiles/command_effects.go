@@ -82,7 +82,7 @@ func (p *ProfilePolicyEngine) ExplicitToolDenied(ctx context.Context, profileID,
 		ExplicitToolDenied(context.Context, string, string) (bool, error)
 	})
 	if !ok {
-		return false, nil
+		return false, fmt.Errorf("explicit tool denial boundary required")
 	}
 	return boundary.ExplicitToolDenied(ctx, profileID, toolName)
 }
