@@ -192,6 +192,18 @@ func newChildStreamView(writer io.Writer) *childStreamView {
 	return &childStreamView{target: source, ctx: ctx, memory: memory}
 }
 
+// NegotiateTypedProducer forwards private-pipe typed stage negotiation to the
+// underlying BytePipe.
+func (v *childStreamView) NegotiateTypedProducer(ctx context.Context, spec commandprogram.TypedPipeProducerSpec) (*commandprogram.TypedPipeSender, bool) {
+	if v == nil || v.target == nil {
+		return nil, false
+	}
+	if prod, ok := v.target.(commandprogram.TypedPipeProducer); ok {
+		return prod.NegotiateTypedProducer(ctx, spec)
+	}
+	return nil, false
+}
+
 // locatedRoot is the stream beneath any child views and counters.
 func locatedRoot(writer io.Writer) io.Writer {
 	for {

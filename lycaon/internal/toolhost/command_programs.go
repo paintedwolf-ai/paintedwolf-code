@@ -34,14 +34,17 @@ import (
 
 // programOwnerTools are the structured tools the command program owners share.
 type programOwnerTools struct {
-	http       httpaction.Deps
-	boundary   *sandbox.Boundary
-	summarize  *survey.SummarizeTool
-	repo       *reposurvey.RepoTool
-	operations mutation.Operations
-	reviewRoot mutation.RedirectRootReview
-	reviewRead mutation.RedirectReadReview
-	catalog    *sourcecatalog.Catalog
+	http              httpaction.Deps
+	boundary          *sandbox.Boundary
+	summarize         *survey.SummarizeTool
+	repo              *reposurvey.RepoTool
+	operations        mutation.Operations
+	reviewRoot        mutation.RedirectRootReview
+	reviewRead        mutation.RedirectReadReview
+	catalog           *sourcecatalog.Catalog
+	searchPlanMode    search.PlanMode
+	searchStreamBytes int64
+	onPipelinePlan    func(commandprogram.TypedPipePlan)
 	// git is the Git owner; nil leaves git to its unsupported refusal.
 	git *git.Manager
 	// privateGit is the manager worker Git forms run their prepared views through.
@@ -89,6 +92,11 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		return nil, err
 	}
 	searchOwners.Catalog = t.catalog
+	searchOwners.PlanMode = t.searchPlanMode
+	if t.searchStreamBytes > 0 {
+		searchOwners.StreamBytes = t.searchStreamBytes
+	}
+	searchOwners.OnPipelinePlan = t.onPipelinePlan
 	textOwners, err := textutil.NewOwners(revisions, recorder)
 	if err != nil {
 		return nil, err

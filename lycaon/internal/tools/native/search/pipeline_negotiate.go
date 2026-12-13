@@ -1,0 +1,512 @@
+package search
+
+import (
+	"io/fs"
+	"path/filepath"
+	"strings"
+	"unicode"
+
+	fzf "github.com/junegunn/fzf/src"
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+)
+
+// extractFzfPushdownSpec derives a conservative, provably necessary ASCII
+// pushdown specification from a parsed fzf filter invocation. Any query form
+// whose necessity cannot be proven (OR '|', negation '!', non-ASCII Unicode,
+// --tail, --ansi) leaves pushdown empty or declines so generic execution runs.
+func extractFzfPushdownSpec(inv *invocation, opts *fzf.HostOptions, query string, onPlan func(commandprogram.TypedPipePlan)) commandprogram.TypedPipeConsumerSpec {
+	delim := byte('\n')
+	if opts.ReadZero {
+		delim = 0
+	}
+	spec := commandprogram.TypedPipeConsumerSpec{
+		Consumer:  "fzf",
+		Delimiter: delim,
+		Tail:      opts.Tail,
+		Ansi:      opts.Ansi,
+		PlanSink:  onPlan,
+	}
+	if opts.Tail > 0 || opts.Ansi {
+		return spec
+	}
+	if query == "" {
+		return spec
+	}
+
+	// Determine case sensitivity: fzf default is smart-case (case-insensitive
+	// unless query contains an uppercase rune). Explicit -i forces insensitive;
+	// explicit +i forces sensitive.
+	caseInsensitive := true
+	if opts.Options != nil {
+		switch opts.Options.Case {
+		case fzf.CaseRespect:
+			caseInsensitive = false
+		case fzf.CaseIgnore:
+			caseInsensitive = true
+		default: // CaseSmart
+			for _, r := range query {
+				if unicode.IsUpper(r) {
+					caseInsensitive = false
+					break
+				}
+			}
+		}
+	}
+	spec.CaseInsensitive = caseInsensitive
+
+	// Non-ASCII queries may involve Unicode normalization / diacritic folding;
+	// decline pushdown rather than risking a false negative.
+	for i := 0; i < len(query); i++ {
+		if query[i] >= 0x80 {
+			return spec
+		}
+	}
+
+	// If the query uses OR ('|'), necessity of any single branch is not provable.
+	fields := strings.Fields(query)
+	for _, tok := range fields {
+		if tok == "|" || strings.Contains(tok, "|") {
+			return spec
+		}
+	}
+
+	// Select the longest provably necessary ASCII subsequence across AND-terms.
+	bestSubseq := ""
+	bestExactPrefix := ""
+	bestExactSubstr := ""
+	for _, tok := range fields {
+		if tok == "" || strings.HasPrefix(tok, "!") {
+			continue
+		}
+		core := tok
+		isPrefix := false
+		isExact := false
+		if strings.HasPrefix(core, "'") {
+			isExact = true
+			core = core[1:]
+		}
+		if strings.HasPrefix(core, "^") {
+			isPrefix = true
+			core = core[1:]
+		}
+		core = strings.TrimSuffix(core, "$")
+		if core == "" || strings.ContainsAny(core, "'^$!\\") {
+			continue
+		}
+		if caseInsensitive {
+			core = strings.ToLower(core)
+		}
+		if len(core) > len(bestSubseq) {
+			bestSubseq = core
+		}
+		if isPrefix && len(core) > len(bestExactPrefix) {
+			bestExactPrefix = core
+		}
+		if (isExact || isPrefix) && len(core) > len(bestExactSubstr) {
+			bestExactSubstr = core
+		}
+	}
+	spec.RequiredSubseq = bestSubseq
+
+	// Detect field-1 restriction (--nth=1 / -n 1) for readtags-to-fzf pushdown.
+	if isField1OnlyNth(inv, opts) {
+		spec.Field1Required = bestSubseq
+		spec.ExactField1Prefix = bestExactPrefix
+		spec.ExactField1Substr = bestExactSubstr
+	}
+	return spec
+}
+
+func isField1OnlyNth(inv *invocation, opts *fzf.HostOptions) bool {
+	if opts == nil || opts.Options == nil || len(opts.Options.Nth) != 1 {
+		return false
+	}
+	if inv == nil {
+		return false
+	}
+	nthVal := ""
+	args := inv.request.Argv.Values()
+	for i := 1; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		switch {
+		case a == "--nth" || a == "-n":
+			if i+1 < len(args) {
+				nthVal = args[i+1]
+				i++
+			}
+		case strings.HasPrefix(a, "--nth="):
+			nthVal = strings.TrimPrefix(a, "--nth=")
+		case strings.HasPrefix(a, "-n") && len(a) > 2:
+			nthVal = strings.TrimPrefix(a, "-n")
+		}
+	}
+	return nthVal == "1" || nthVal == "1..1"
+}
+
+// asciiSubseqMatch reports whether needle appears as an ordered subsequence in haystack.
+func asciiSubseqMatch(haystack, needle string, caseInsensitive bool) bool {
+	if needle == "" {
+		return true
+	}
+	ni := 0
+	for hi := 0; hi < len(haystack); hi++ {
+		hc := haystack[hi]
+		if caseInsensitive && hc >= 'A' && hc <= 'Z' {
+			hc += 'a' - 'A'
+		}
+		if hc == needle[ni] {
+			ni++
+			if ni == len(needle) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// tryRgFilesTypedPipeline negotiates an indexed rg --files -> fzf pipeline over
+// a private BytePipe. Returns (true, err) if typed execution ran, or (false, nil)
+// to run ordinary rg --files.
+func (r *grepRun) tryRgFilesTypedPipeline(dirEntry entry) (bool, error) {
+	if r.inv.owners.PlanMode == PlanModeForceOff || r.stopped {
+		return false, nil
+	}
+	prod, ok := r.inv.rawOutput.(commandprogram.TypedPipeProducer)
+	if !ok {
+		return false, nil
+	}
+	delim := byte('\n')
+	if r.nullNames {
+		delim = 0
+	}
+	sender, ok := prod.NegotiateTypedProducer(r.inv.ctx, commandprogram.TypedPipeProducerSpec{
+		Producer:  "rg_files",
+		Delimiter: delim,
+	})
+	if !ok {
+		return false, nil
+	}
+
+	cons := sender.Consumer
+	if cons.Consumer != "fzf" || cons.Delimiter != delim || cons.Tail > 0 || cons.Ansi {
+		sender.Decline("consumer_options_incompatible")
+		return false, nil
+	}
+	if cons.RequiredSubseq == "" {
+		sender.Decline("no_selective_subsequence")
+		return false, nil
+	}
+
+	catID, catPath, catRel, ok := resolveCatalogScope(r.walker, dirEntry)
+	if !ok {
+		sender.Decline("catalog_scope_unavailable")
+		return false, nil
+	}
+	query := r.buildRgCandidateQuery(dirEntry, catRel)
+	it, status, err := r.inv.owners.Catalog.Trees.OpenPathCandidates(
+		r.inv.ctx,
+		r.inv.tc.Identity.ProjectID,
+		sourcecatalog.Root{ID: catID, Path: catPath},
+		0,
+		query,
+	)
+	if err != nil {
+		sender.Decline("catalog_open_error")
+		return false, nil
+	}
+	defer func() { _ = it.Close() }()
+
+	frontiers := it.Frontier()
+	if r.selection.hidden {
+		frontiers, _ = appendRootVCSFrontier(frontiers, catPath, catRel)
+	}
+	if status.State != sourcecatalog.StateReady || it.Proof().Retired || len(frontiers) > 0 {
+		sender.Decline("catalog_not_complete")
+		return false, nil
+	}
+
+	logicalCount, measured, err := it.SubtreeEntryCount(r.inv.ctx)
+	if err != nil || !measured {
+		sender.Decline("subtree_count_unmeasured")
+		return false, nil
+	}
+	if r.walker.maximum > 0 && r.walker.logicalVisited+logicalCount > r.walker.maximum {
+		sender.Decline("traversal_limit_crossing")
+		return false, nil
+	}
+
+	filter, err := r.walker.filter(dirEntry.bound)
+	if err != nil {
+		sender.Decline("filter_error")
+		return false, nil
+	}
+
+	candidates, plan, declineWhy := r.collectRgTypedCandidates(it, dirEntry, catPath, catRel, delim, filter, cons)
+	if declineWhy != "" {
+		sender.Decline(declineWhy)
+		return false, nil
+	}
+	if acceptErr := sender.Accept(plan); acceptErr != nil {
+		return false, nil
+	}
+	if r.inv.owners.OnPipelinePlan != nil {
+		r.inv.owners.OnPipelinePlan(plan)
+	}
+
+	var sendErr error
+	for _, rec := range candidates {
+		if err := sender.Send(r.inv.ctx, rec); err != nil {
+			sendErr = err
+			break
+		}
+	}
+	sender.Close(sendErr)
+	if sendErr != nil {
+		return true, sendErr
+	}
+	if plan.TotalLogicalRecords == 0 {
+		r.inv.status = 1
+	}
+	return true, nil
+}
+
+func (r *grepRun) collectRgTypedCandidates(
+	it *sourcecatalog.PathCandidateIterator,
+	dirEntry entry,
+	catPath, catRel string,
+	delim byte,
+	filter func(string, bool) bool,
+	cons commandprogram.TypedPipeConsumerSpec,
+) ([]commandprogram.TypedPipeRecord, commandprogram.TypedPipePlan, string) {
+	dirAdmit := map[string]bool{}
+	admitAncestors := func(targetRel string) (bool, error) {
+		sub := relUnderRoot(catRel, targetRel)
+		if sub == "" {
+			return true, nil
+		}
+		parts := strings.Split(sub, "/")
+		if len(parts) <= 1 {
+			return true, nil
+		}
+		curRel := catRel
+		curDisp := dirEntry.display
+		for _, seg := range parts[:len(parts)-1] {
+			curRel = joinCatalogRel(curRel, seg)
+			curDisp = joinDisplay(curDisp, seg)
+			if cached, seen := dirAdmit[curRel]; seen {
+				if !cached {
+					return false, nil
+				}
+				continue
+			}
+			if isRecoveryExcluded(catPath, curRel) || (filter != nil && !filter(curRel, true)) {
+				dirAdmit[curRel] = false
+				return false, nil
+			}
+			ancEntry := syntheticEntry(dirEntry, curRel, curDisp, seg, fs.ModeDir|0o755, false)
+			admitted, admErr := r.selection.admit(ancEntry)
+			if admErr != nil {
+				return false, admErr
+			}
+			dirAdmit[curRel] = admitted
+			if !admitted {
+				return false, nil
+			}
+		}
+		return true, nil
+	}
+
+	var logicalBytes, logicalRecords, materializedBytes int64
+	var candidates []commandprogram.TypedPipeRecord
+	streamLimit := r.inv.owners.streamBytes()
+	hasPruning := !r.selection.hidden || (r.selection.unrestricted == 0 && !r.selection.noIgnore) ||
+		len(r.selection.excludeDirs) > 0 || len(r.selection.includeDirs) > 0 ||
+		len(r.selection.globs) > 0 || filter != nil
+
+	for {
+		if r.inv.ctx.Err() != nil {
+			return nil, commandprogram.TypedPipePlan{}, "canceled"
+		}
+		page, pageErr := it.NextPage(r.inv.ctx)
+		if pageErr != nil {
+			return nil, commandprogram.TypedPipePlan{}, "catalog_page_error"
+		}
+		if len(page) == 0 {
+			break
+		}
+		for _, cand := range page {
+			if cand.Path == catRel || (cand.Kind != sourcecatalog.EntryKindRegular && cand.Kind != sourcecatalog.EntryKindUnknown) {
+				continue
+			}
+			if (cand.AgentMetadata || strings.Contains(cand.Path, settingsoverlay.DirName())) && isRecoveryExcluded(catPath, cand.Path) {
+				continue
+			}
+			sub := relUnderRoot(catRel, cand.Path)
+			if sub == "" {
+				continue
+			}
+			disp := joinDisplay(dirEntry.display, sub)
+			if delim == '\n' && strings.ContainsRune(disp, '\n') {
+				return nil, commandprogram.TypedPipePlan{}, "lf_filename_in_lf_mode"
+			}
+			if hasPruning {
+				ancOK, admErr := admitAncestors(cand.Path)
+				if admErr != nil {
+					return nil, commandprogram.TypedPipePlan{}, "ancestor_admit_error"
+				}
+				if !ancOK || (filter != nil && !filter(cand.Path, false)) {
+					continue
+				}
+				fileEntry := syntheticEntry(dirEntry, cand.Path, disp, filepath.Base(cand.Path), 0o644, false)
+				admitted, admErr := r.selection.admit(fileEntry)
+				if admErr != nil {
+					return nil, commandprogram.TypedPipePlan{}, "entry_admit_error"
+				}
+				if !admitted {
+					continue
+				}
+			}
+			recLen := int64(len(disp)) + 1
+			logicalBytes += recLen
+			if streamLimit > 0 && logicalBytes > streamLimit {
+				return nil, commandprogram.TypedPipePlan{}, "stream_bytes_crossing"
+			}
+			idx := int32(logicalRecords)
+			logicalRecords++
+			if asciiSubseqMatch(disp, cons.RequiredSubseq, cons.CaseInsensitive) {
+				candidates = append(candidates, commandprogram.TypedPipeRecord{
+					Raw:   []byte(disp),
+					Index: idx,
+				})
+				materializedBytes += recLen
+			}
+		}
+	}
+
+	return candidates, commandprogram.TypedPipePlan{
+		Mode:                "indexed_rg_fzf",
+		Reason:              "warm_catalog_subseq_pushdown",
+		LogicalBytes:        logicalBytes,
+		MaterializedBytes:   materializedBytes,
+		TotalLogicalRecords: logicalRecords,
+		CandidateRecords:    int64(len(candidates)),
+	}, ""
+}
+
+// tryReadtagsTypedPipeline negotiates a generated readtags --project-tags -> fzf
+// pipeline with field-1 / subsequence pushdown and exact logical byte accounting.
+func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []tagEntry, ledger *rtMemoryLedger) (bool, error) {
+	if inv.owners.PlanMode == PlanModeForceOff {
+		return false, nil
+	}
+	prod, ok := inv.rawOutput.(commandprogram.TypedPipeProducer)
+	if !ok {
+		return false, nil
+	}
+	sender, ok := prod.NegotiateTypedProducer(inv.ctx, commandprogram.TypedPipeProducerSpec{
+		Producer:  "readtags_project_tags",
+		Delimiter: '\n',
+	})
+	if !ok {
+		return false, nil
+	}
+
+	cons := sender.Consumer
+	if cons.Consumer != "fzf" || cons.Delimiter != '\n' || cons.Tail > 0 || cons.Ansi {
+		sender.Decline("consumer_options_incompatible")
+		return false, nil
+	}
+	if cons.Field1Required == "" && cons.ExactField1Prefix == "" && cons.ExactField1Substr == "" && cons.RequiredSubseq == "" {
+		sender.Decline("no_selective_pushdown")
+		return false, nil
+	}
+
+	var logicalBytes, materializedBytes int64
+	var candidates []commandprogram.TypedPipeRecord
+	streamLimit := inv.owners.streamBytes()
+	field1Only := cons.Field1Required != "" || cons.ExactField1Prefix != "" || cons.ExactField1Substr != ""
+
+	for i, e := range selected {
+		if inv.ctx.Err() != nil {
+			sender.Decline("canceled")
+			return false, nil //nolint:nilerr // fall back to generic execution on cancellation
+		}
+		relLine, memErr := ledger.reserve(estimateTagLineBytes(e, opts.extFields, opts.lineNumber, opts.escape))
+		if memErr != nil {
+			sender.Decline("memory_limit_crossing")
+			return false, nil //nolint:nilerr // fall back to generic execution to reproduce exact memory crossing
+		}
+		line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape)
+		relLine()
+
+		recLen := int64(len(line))
+		logicalBytes += recLen
+		if streamLimit > 0 && logicalBytes > streamLimit {
+			sender.Decline("stream_bytes_crossing")
+			return false, nil
+		}
+
+		raw := strings.TrimSuffix(line, "\n")
+		if matchesReadtagsPushdown(e.Name, raw, cons, field1Only) {
+			candidates = append(candidates, commandprogram.TypedPipeRecord{
+				Raw:   []byte(raw),
+				Index: int32(i),
+			})
+			materializedBytes += recLen
+		}
+	}
+
+	reason := "generated_tags_subseq_pushdown"
+	if field1Only {
+		reason = "generated_tags_field1_pushdown"
+	}
+	plan := commandprogram.TypedPipePlan{
+		Mode:                "indexed_readtags_fzf",
+		Reason:              reason,
+		LogicalBytes:        logicalBytes,
+		MaterializedBytes:   materializedBytes,
+		TotalLogicalRecords: int64(len(selected)),
+		CandidateRecords:    int64(len(candidates)),
+	}
+	if acceptErr := sender.Accept(plan); acceptErr != nil {
+		return false, nil //nolint:nilerr // fall back to generic execution to reproduce exact quota crossing
+	}
+	if inv.owners.OnPipelinePlan != nil {
+		inv.owners.OnPipelinePlan(plan)
+	}
+
+	var sendErr error
+	for _, rec := range candidates {
+		if err := sender.Send(inv.ctx, rec); err != nil {
+			sendErr = err
+			break
+		}
+	}
+	sender.Close(sendErr)
+	return true, sendErr
+}
+
+func matchesReadtagsPushdown(name, fullLine string, cons commandprogram.TypedPipeConsumerSpec, field1Only bool) bool {
+	if field1Only {
+		target := name
+		if cons.CaseInsensitive {
+			target = strings.ToLower(name)
+		}
+		if cons.ExactField1Prefix != "" && !strings.HasPrefix(target, cons.ExactField1Prefix) {
+			return false
+		}
+		if cons.ExactField1Substr != "" && !strings.Contains(target, cons.ExactField1Substr) {
+			return false
+		}
+		if cons.Field1Required != "" && !asciiSubseqMatch(name, cons.Field1Required, cons.CaseInsensitive) {
+			return false
+		}
+		return true
+	}
+	return asciiSubseqMatch(fullLine, cons.RequiredSubseq, cons.CaseInsensitive)
+}

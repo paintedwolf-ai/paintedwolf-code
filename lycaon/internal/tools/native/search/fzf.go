@@ -314,13 +314,39 @@ func runFzfFilter(inv *invocation, opts *fzf.HostOptions) error {
 		return writeRecord([]byte(res.Output))
 	}
 
-	if opts.Tail > 0 {
-		if err := readFzfTail(inv, delim, trimCR, recordMax, opts.Tail, processRecord); err != nil {
-			return err
+	usedTypedPipe := false
+	if opts.Tail == 0 && inv.owners.PlanMode != PlanModeForceOff {
+		if cons, ok := inv.rawInput.(commandprogram.TypedPipeConsumer); ok {
+			spec := extractFzfPushdownSpec(inv, opts, *opts.Filter, inv.owners.OnPipelinePlan)
+			if recv, accepted := cons.NegotiateTypedConsumer(inv.ctx, spec); accepted {
+				usedTypedPipe = true
+				for {
+					rec, nextErr := recv.Next(inv.ctx)
+					if errors.Is(nextErr, io.EOF) {
+						break
+					}
+					if nextErr != nil {
+						_ = recv.Close()
+						return nextErr
+					}
+					if err := processRecord(rec.Raw, rec.Index); err != nil {
+						_ = recv.Close()
+						return err
+					}
+				}
+			}
 		}
-	} else {
-		if err := readFzfRecords(inv, delim, trimCR, recordMax, processRecord); err != nil {
-			return err
+	}
+
+	if !usedTypedPipe {
+		if opts.Tail > 0 {
+			if err := readFzfTail(inv, delim, trimCR, recordMax, opts.Tail, processRecord); err != nil {
+				return err
+			}
+		} else {
+			if err := readFzfRecords(inv, delim, trimCR, recordMax, processRecord); err != nil {
+				return err
+			}
 		}
 	}
 

@@ -113,6 +113,15 @@ func runReadtags(inv *invocation) error {
 		return err
 	}
 
+	// When streaming generated project tags into a private fzf pipe without
+	// custom postprocessors, attempt typed field/subsequence pushdown.
+	if opts.projectTags && !opts.listPseudo && !opts.withPseudo && filterAST == nil && sorterAST == nil && formatterAST == nil {
+		handled, pipeErr := tryReadtagsTypedPipeline(inv, opts, selected, ledger)
+		if pipeErr != nil || handled {
+			return pipeErr
+		}
+	}
+
 	var engine textsearch.POSIXEngine
 	if filterAST != nil || sorterAST != nil || formatterAST != nil {
 		engine = textsearch.POSIXEngine{Limits: inv.owners.regex}

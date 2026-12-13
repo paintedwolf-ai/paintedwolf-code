@@ -80,8 +80,8 @@ type Owners struct {
 	Catalog *sourcecatalog.Catalog
 	// PlanMode controls indexed candidate planning for rg --files and find.
 	PlanMode PlanMode
-	// Spills creates operation-private sort runs for fzf.
-	Spills textutil.SpillStorage
+	// OnPipelinePlan observes which typed or generic pipeline plan ran.
+	OnPipelinePlan func(commandprogram.TypedPipePlan)
 	// FzfTerminal and FzfEffect are typed ports for interactive and
 	// effect-capable fzf execution (IS09).
 	FzfTerminal FzfTerminalPort
