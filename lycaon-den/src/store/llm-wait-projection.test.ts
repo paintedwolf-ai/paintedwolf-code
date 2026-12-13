@@ -3,7 +3,7 @@ import { createAppStore } from "./app-state.ts";
 import { resolveThinkingActivityLabel } from "../chat/session/thinking-activity-label.ts";
 import { applySessionTranscriptSnapshot } from "../chat/session/session-transcript-hydrate.ts";
 import { applyMessageEvent } from "../chat/transcript/projection/message-events.ts";
-import type { LycaonClient } from "../api/client.ts";
+import { stubClient } from "../test/client-fixture.ts";
 import type { LLMCallEvent, Session, SessionBootstrap } from "../api/types.ts";
 
 function makeSession(id: string, status: Session["status"] = "busy"): Session {
@@ -515,12 +515,12 @@ describe("MW03 model wait projection, reconnect, ordering, and session isolation
   });
 
   it("preserves active bootstrap and newer live waits across transcript hydration while clearing terminal state", async () => {
-    const mockClient = {
+    const mockClient = stubClient({
       getActiveWorkflowRun: async () => null,
       listSessionWorkflowRuns: async () => ({ runs: [] }),
       listBlueprints: async () => [],
       listWorkflows: async () => ({ workflows: [] }),
-    } as unknown as LycaonClient;
+    });
     const emptyTranscript = {
       messages: [],
       watermark: 1,
