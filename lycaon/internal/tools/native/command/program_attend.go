@@ -521,6 +521,15 @@ func (l *programLifetime) settled() {
 	}
 }
 
+func observedBarePythonStage(facts []guidance.PythonStageRuntimeFact) bool {
+	for _, f := range facts {
+		if isBarePythonCommand(f.Command) {
+			return true
+		}
+	}
+	return false
+}
+
 // stampProgramRun states the settled program's run for verification evidence:
 // passed on status 0, failed otherwise, unverifiable when the host stopped it.
 // A program whose jobs still run states nothing.
@@ -541,7 +550,7 @@ func stampProgramRun(tc tools.ToolContext, source, pythonRuntime string, cwd pro
 	}
 	run := &tools.SourceRunCapture{
 		CheckID: tc.Identity.ToolCallID, ProgramID: outcome.ProgramID, IsCheck: tc.Execution.VerificationCheck,
-		Command: source, PythonRuntime: pythonRuntime, PythonStageObserved: len(outcome.PythonRuntimes) > 0, ExitCode: outcome.Status, Verdict: verdict, Cwd: cwd.DisplayPath,
+		Command: source, PythonRuntime: pythonRuntime, PythonStageObserved: observedBarePythonStage(outcome.PythonRuntimes), ExitCode: outcome.Status, Verdict: verdict, Cwd: cwd.DisplayPath,
 		UserIntentID: tc.Turn.UserIntentID, WorkflowRunID: tc.Turn.WorkflowRunID,
 	}
 	run.SourceRevision, run.SourceRootDigest = identity.Revision, identity.Root
