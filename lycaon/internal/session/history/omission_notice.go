@@ -2,6 +2,7 @@ package history
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -67,6 +68,19 @@ func tailOmissionNotice(ctx context.Context, recallAvailable func(context.Contex
 		return nil, nil
 	}
 	return omissionNotice(ctx, recallAvailable, sess, historyCoverageNoticeID, covered+1, through)
+}
+
+// insertHistoryCoverageNotice places notice immediately before firstTailOrd so
+// any preserved opener or earlier intent stays stably ahead of the omission gap.
+func insertHistoryCoverageNotice(history []api.Message, notice *api.Message, firstTailOrd int64) []api.Message {
+	if notice == nil {
+		return history
+	}
+	at := 0
+	for at < len(history) && history[at].Ord < firstTailOrd {
+		at++
+	}
+	return slices.Insert(history, at, *notice)
 }
 
 // omissionNotice is reference-only: it establishes no summary coverage.
