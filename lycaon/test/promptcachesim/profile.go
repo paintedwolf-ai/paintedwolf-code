@@ -233,24 +233,59 @@ func normalizeClaudeModelID(model string) string {
 	return strings.ReplaceAll(id, ".", "-")
 }
 
+// matchesClaudeVersion reports whether normalized id equals base exactly or
+// starts with base followed by a valid date/version/route suffix (e.g.
+// -20250514, -v1:0, -latest, :0), preventing near-match unsourced versions
+// like claude-opus-4-7 from matching claude-opus-4.
+func matchesClaudeVersion(id, base string) bool {
+	if id == base {
+		return true
+	}
+	if !strings.HasPrefix(id, base) {
+		return false
+	}
+	rest := id[len(base):]
+	if rest == "-latest" || strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, "-v") {
+		return true
+	}
+	// Accept -YYYYMMDD (8 digits, optionally followed by -vN:M or :N).
+	if len(rest) >= 9 && rest[0] == '-' {
+		allDigits := true
+		for i := 1; i <= 8; i++ {
+			if rest[i] < '0' || rest[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits && (len(rest) == 9 || rest[9] == '-' || rest[9] == ':') {
+			return true
+		}
+	}
+	return false
+}
+
 func claudeTokenBounds(model string) TokenBounds {
 	id := normalizeClaudeModelID(model)
+	// Strip region prefix like us. or eu. if present before anthropic.
+	if idx := strings.Index(id, "claude-"); idx > 0 {
+		id = id[idx:]
+	}
 	switch {
-	case strings.Contains(id, "claude-haiku-4-5") ||
-		strings.Contains(id, "claude-opus-4-5") ||
-		strings.Contains(id, "claude-opus-4-6"):
+	case matchesClaudeVersion(id, "claude-haiku-4-5") ||
+		matchesClaudeVersion(id, "claude-opus-4-5") ||
+		matchesClaudeVersion(id, "claude-opus-4-6"):
 		return TokenBounds{MinEligible: 4096, Known: true, Source: "anthropic-prompt-caching"}
-	case strings.Contains(id, "claude-sonnet-4-6") ||
-		strings.Contains(id, "claude-3-5-haiku") ||
-		strings.Contains(id, "claude-3-haiku"):
+	case matchesClaudeVersion(id, "claude-sonnet-4-6") ||
+		matchesClaudeVersion(id, "claude-3-5-haiku") ||
+		matchesClaudeVersion(id, "claude-3-haiku"):
 		return TokenBounds{MinEligible: 2048, Known: true, Source: "anthropic-prompt-caching"}
-	case strings.Contains(id, "claude-sonnet-4-5") ||
-		strings.Contains(id, "claude-sonnet-4") ||
-		strings.Contains(id, "claude-opus-4-1") ||
-		strings.Contains(id, "claude-opus-4") ||
-		strings.Contains(id, "claude-3-7-sonnet") ||
-		strings.Contains(id, "claude-3-5-sonnet") ||
-		strings.Contains(id, "claude-3-opus"):
+	case matchesClaudeVersion(id, "claude-sonnet-4-5") ||
+		matchesClaudeVersion(id, "claude-sonnet-4") ||
+		matchesClaudeVersion(id, "claude-opus-4-1") ||
+		matchesClaudeVersion(id, "claude-opus-4") ||
+		matchesClaudeVersion(id, "claude-3-7-sonnet") ||
+		matchesClaudeVersion(id, "claude-3-5-sonnet") ||
+		matchesClaudeVersion(id, "claude-3-opus"):
 		return TokenBounds{MinEligible: 1024, Known: true, Source: "anthropic-prompt-caching"}
 	default:
 		return TokenBounds{Known: false}
