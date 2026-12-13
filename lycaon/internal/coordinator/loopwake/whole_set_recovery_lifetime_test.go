@@ -160,24 +160,27 @@ func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
 
 	lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
 		SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
-		Deadline:   clock.Now().Add(10 * time.Minute),
-		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}, {Kind: "worker_done", Handles: []string{"worker-1"}}},
-		Reason:     "wait",
+		Deadline: clock.Now().Add(10 * time.Minute),
+		Conditions: []awaitstore.Condition{
+			{Kind: string(WaitTriggerAllWorkersIdle)},
+			{Kind: string(WaitTriggerNextWorkerDone), Handles: []string{"job-1"}},
+		},
+		Reason: "wait",
 	})
 	testutil.FailErr(t, "Arm", err)
 
 	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
 	testutil.WaitFor(t, "recovered recheck timer armed", func() bool {
-		return clock.Pending() > 0
+		return clock.Pending() == 1
 	})
 
-	// Another winning condition settles the lease before recheck fires.
+	// Another winning condition on this lease settles it before the recheck fires.
 	won, err := h.awaitDB.SettleLease(t.Context(), lease.ID, "resolved", awaitstore.Condition{
-		Kind: "worker_done", Outcome: "satisfied", Handles: []string{"worker-1"},
+		Kind: string(WaitTriggerNextWorkerDone), Outcome: "satisfied", Handles: []string{"job-1"},
 	})
-	testutil.FailErr(t, "SettleLease worker_done", err)
+	testutil.FailErr(t, "SettleLease next_worker_done", err)
 	if !won {
-		t.Fatal("expected worker_done to settle lease")
+		t.Fatal("expected next_worker_done to settle lease")
 	}
 
 	// Advance clock so recheck wakes, observes settled lease, and exits without shutdown cancellation; bound the join so a regression fails fast.
@@ -197,8 +200,8 @@ func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
 
 	resumes, err := h.awaitDB.PendingAgentResumes(t.Context())
 	testutil.FailErr(t, "PendingAgentResumes", err)
-	if len(resumes) != 1 || resumes[0].Winner.Kind != "worker_done" {
-		t.Fatalf("expected preserved worker_done winner, got %+v", resumes)
+	if len(resumes) != 1 || resumes[0].ID != lease.ID || resumes[0].Winner.Kind != string(WaitTriggerNextWorkerDone) {
+		t.Fatalf("expected preserved %s winner for lease %s, got %+v", WaitTriggerNextWorkerDone, lease.ID, resumes)
 	}
 	if len(h.failureCh) != 0 {
 		t.Fatalf("unexpected host failure when another winner settled the lease")
