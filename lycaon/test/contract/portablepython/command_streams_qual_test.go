@@ -72,6 +72,29 @@ func commandStreamsToolContext(dir, scratch, agent, sessionID, callID string) (t
 	return tc, out
 }
 
+func qualBytesProducerStage(name string, payload []byte) command.NativeOperation {
+	return command.NativeOperation{
+		Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, _ commandprogram.OperationRequest) (command.NativePrepared, error) {
+			return command.NativePrepared{
+				Mode:   "default",
+				Review: commandprogram.BoundArgv{Command: name}.Review(name),
+				Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+					if _, err := streams.Output.Write(payload); err != nil {
+						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+					}
+					return toolcontract.ProducerResult{
+						Status:              0,
+						Terminal:            toolcontract.ProducerCompleted,
+						Complete:            true,
+						PublicationEligible: true,
+						EffectCertainty:     toolcontract.NoEffect,
+					}, nil
+				},
+			}, nil
+		},
+	}
+}
+
 func qualWCStage(received *atomic.Int64, captured *bytes.Buffer) command.NativeOperation {
 	return command.NativeOperation{
 		Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, _ commandprogram.OperationRequest) (command.NativePrepared, error) {
@@ -116,7 +139,38 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 	boundary := newCommandStreamsBoundary(t)
 	runner := toolhost.NewCommandPythonBridge(svc, boundary, new(toolexecution.Secrets), pythonhttp.HTTPAuthority{})
 
-	t.Run("markdown-it stdin EOF produces exact 12 bytes HTML without fuel loop", func(t *testing.T) {
+	t.Run("markdown-it upstream pipe EOF produces exact 12 bytes HTML without fuel loop", func(t *testing.T) {
+		var received atomic.Int64
+		var captured bytes.Buffer
+		fix := programtest.New(t, programtest.Options{
+			Natives: func(string) map[string]command.NativeOperation {
+				return map[string]command.NativeOperation{
+					"printf": qualBytesProducerStage("printf", []byte("abcd\n")),
+					"wc":     qualWCStage(&received, &captured),
+				}
+			},
+		})
+		fix.Runtime.PortablePython = runner
+
+		raw, err := fix.Call(t, t.Context(), "printf 'abcd\\n' | markdown-it | wc -c")
+		testutil.FailErr(t, "markdown-it upstream pipe pipeline", err)
+		var outcome command.ProgramOutcome
+		testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(raw), &outcome))
+		if outcome.Status != 0 || outcome.StopCode != "" {
+			t.Fatalf("unexpected outcome: %+v", outcome)
+		}
+		if got := received.Load(); got != 12 {
+			t.Fatalf("downstream wc received %d bytes (%q), want 12 bytes (<p>abcd</p>\\n)", got, captured.String())
+		}
+		if captured.String() != "<p>abcd</p>\n" {
+			t.Fatalf("markdown-it HTML = %q, want %q", captured.String(), "<p>abcd</p>\n")
+		}
+		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].Command != "markdown-it" {
+			t.Fatalf("expected bundled markdown-it runtime fact on outcome, got %+v", outcome.PythonRuntimes)
+		}
+	})
+
+	t.Run("markdown-it here-string stdin EOF produces exact 12 bytes HTML without fuel loop", func(t *testing.T) {
 		var received atomic.Int64
 		var captured bytes.Buffer
 		fix := programtest.New(t, programtest.Options{
@@ -127,7 +181,7 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 		fix.Runtime.PortablePython = runner
 
 		raw, err := fix.Call(t, t.Context(), "markdown-it <<< 'abcd' | wc -c")
-		testutil.FailErr(t, "markdown-it stdin pipeline", err)
+		testutil.FailErr(t, "markdown-it here-string pipeline", err)
 		var outcome command.ProgramOutcome
 		testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(raw), &outcome))
 		if outcome.Status != 0 || outcome.StopCode != "" {
@@ -238,7 +292,15 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 			t.Fatalf("unexpected runtime fact: %+v", rtFact)
 		}
 
-		if hostPy, lookErr := exec.LookPath("python3"); lookErr == nil {
+		hostPy, lookErr := exec.LookPath("python3")
+		if lookErr != nil {
+			if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
+				t.Fatalf("installed python3 not found on PATH during native qual: %v", lookErr)
+			}
+		} else {
+			verOut, verErr := exec.CommandContext(t.Context(), hostPy, "--version").CombinedOutput()
+			testutil.FailErr(t, "installed python3 --version", verErr)
+			t.Logf("host python3 parity executed: path=%s version=%s", hostPy, strings.TrimSpace(string(verOut)))
 			cmd := exec.CommandContext(t.Context(), hostPy, "helper.py", "a", "--b")
 			cmd.Dir = dir
 			hostOut, runErr := cmd.Output()

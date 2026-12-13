@@ -46,6 +46,20 @@ type portablePythonRunner struct {
 	secrets  *toolexecution.Secrets
 }
 
+func newPortablePythonRunner(
+	svc *portablepython.Service,
+	boundary *sandbox.Boundary,
+	secrets *toolexecution.Secrets,
+	httpAuth pythonhttp.HTTPAuthority,
+) *portablePythonRunner {
+	return &portablePythonRunner{
+		service:  svc,
+		boundary: boundary,
+		http:     httpAuth,
+		secrets:  secrets,
+	}
+}
+
 // NewCommandPythonBridge constructs the production toolhost Python bridge for
 // staged-engine contract qualification tests.
 func NewCommandPythonBridge(
@@ -57,12 +71,7 @@ func NewCommandPythonBridge(
 	command.PythonRunner
 	Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error)
 } {
-	return &portablePythonRunner{
-		service:  svc,
-		boundary: boundary,
-		http:     httpAuth,
-		secrets:  secrets,
-	}
+	return newPortablePythonRunner(svc, boundary, secrets, httpAuth)
 }
 
 func (p *portablePythonRunner) SetService(svc *portablepython.Service) {
@@ -605,7 +614,7 @@ func registerCommandToolsWithPython(
 	if err != nil {
 		return err
 	}
-	pyHandler := &portablePythonRunner{service: pythonSvc, boundary: boundary}
+	pyHandler := newPortablePythonRunner(pythonSvc, boundary, nil, pythonhttp.HTTPAuthority{})
 	if pythonRunner != nil {
 		*pythonRunner = pyHandler
 	}
