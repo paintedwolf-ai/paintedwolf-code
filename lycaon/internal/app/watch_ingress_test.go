@@ -164,8 +164,10 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 	}
 	interruptedView, err := probe.store.Inspect(ctx, probe.owner, interrupted.Handle)
 	testutil.FailErr(t, "inspect decision-interrupted all_workers_idle", err)
-	if interruptedView.LatestMatch == nil || interruptedView.LatestMatch.SourceKind != "worker_decision_needed" {
-		t.Fatalf("decision-interrupted all_workers_idle match = %+v, want worker_decision_needed", interruptedView.LatestMatch)
+	if interruptedView.LatestMatch == nil ||
+		interruptedView.LatestMatch.SourceKind != "worker_decision_needed" ||
+		interruptedView.LatestMatch.Outcome != "decision_pending" {
+		t.Fatalf("decision-interrupted all_workers_idle match = %+v, want source_kind=worker_decision_needed outcome=decision_pending", interruptedView.LatestMatch)
 	}
 	_, err = probe.store.Cancel(ctx, probe.owner, interrupted.Handle)
 	testutil.FailErr(t, "cancel decision-interrupted all_workers_idle watch", err)
