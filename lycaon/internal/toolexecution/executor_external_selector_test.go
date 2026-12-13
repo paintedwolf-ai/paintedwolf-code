@@ -373,7 +373,7 @@ func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
 	cases := []struct {
 		name            string
 		offered         bool
-		offer           *tools.CommandPythonOffer
+		offer           *toolcontract.CommandPythonOfferView
 		wantSecretPart  bool
 		wantImportsPart bool
 	}{
@@ -388,7 +388,7 @@ func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
 		{
 			name:    "bundled_without_secrets",
 			offered: true,
-			offer: &tools.CommandPythonOffer{
+			offer: &toolcontract.CommandPythonOfferView{
 				BundledAvailable: true,
 				PublicImports:    []string{"json", "requests"},
 			},
@@ -397,7 +397,7 @@ func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
 		{
 			name:    "bundled_with_secrets",
 			offered: true,
-			offer: &tools.CommandPythonOffer{
+			offer: &toolcontract.CommandPythonOfferView{
 				BundledAvailable: true,
 				ResolvesSecrets:  true,
 				PublicImports:    []string{"json", "requests"},
