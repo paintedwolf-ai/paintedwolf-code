@@ -73,7 +73,7 @@ func TestTerminalOpenNativeFzfWithoutUpstreamBinary(t *testing.T) {
 	testutil.FailErr(t, "new search owners", err)
 	paths, err := projectpaths.NewProgramPaths(context.Background(), nil, tctx, dir)
 	testutil.FailErr(t, "program paths", err)
-	prep, err := searchOwners.Prepare(paths, nil, commandprogram.OperationRequest{
+	prep, err := searchOwners.Prepare(context.Background(), paths, nil, commandprogram.OperationRequest{
 		OperationID: "fzf",
 		Argv:        commandprogram.Fields{{Value: "fzf"}, {Value: "-f"}, {Value: "crsbr"}},
 		Environment: []string{},
@@ -276,7 +276,7 @@ func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
 	roCtx.Source.ReadOnly = true
 	roPaths, err := projectpaths.NewProgramPaths(context.Background(), boundary, roCtx, dir)
 	testutil.FailErr(t, "ro program paths", err)
-	roPrep, err := searchOwners.Prepare(roPaths, nil, commandprogram.OperationRequest{
+	roPrep, err := searchOwners.Prepare(context.Background(), roPaths, nil, commandprogram.OperationRequest{
 		OperationID: "fzf",
 		Argv:        commandprogram.Fields{{Value: "fzf"}, {Value: "--history"}, {Value: "hist.txt"}, {Value: "-f"}, {Value: "src"}},
 		Environment: []string{},
@@ -300,7 +300,7 @@ func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
 	rwCtx.Identity.Agent = "coordinator"
 	rwPaths, err := projectpaths.NewProgramPaths(context.Background(), boundary, rwCtx, dir)
 	testutil.FailErr(t, "rw program paths", err)
-	rwPrep, err := searchOwners.Prepare(rwPaths, nil, commandprogram.OperationRequest{
+	rwPrep, err := searchOwners.Prepare(context.Background(), rwPaths, nil, commandprogram.OperationRequest{
 		OperationID: "fzf",
 		Argv:        commandprogram.Fields{{Value: "fzf"}, {Value: "--history"}, {Value: "hist.txt"}, {Value: "-f"}, {Value: "src"}},
 		Environment: []string{},
@@ -324,7 +324,7 @@ func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
 
 	// 4c. Existing history file is left unchanged in filter mode, and no-match returns status 1.
 	testutil.FailErr(t, "seed hist.txt", os.WriteFile(filepath.Join(dir, "hist.txt"), []byte("previous\n"), 0o600))
-	noMatchPrep, err := searchOwners.Prepare(rwPaths, nil, commandprogram.OperationRequest{
+	noMatchPrep, err := searchOwners.Prepare(context.Background(), rwPaths, nil, commandprogram.OperationRequest{
 		OperationID: "fzf",
 		Argv:        commandprogram.Fields{{Value: "fzf"}, {Value: "--history"}, {Value: "hist.txt"}, {Value: "-f"}, {Value: "zzz_nomatch"}},
 		Environment: []string{},
@@ -412,7 +412,7 @@ func TestFzfHistoryFailClosedConcurrentAndPostFailReceipt(t *testing.T) {
 
 	// Forced post-creation filter failure preserves EffectCompleted in the receipt
 	// alongside the created file on disk.
-	postFailPrep, err := searchOwners.Prepare(rwPaths, nil, commandprogram.OperationRequest{
+	postFailPrep, err := searchOwners.Prepare(context.Background(), rwPaths, nil, commandprogram.OperationRequest{
 		OperationID: "fzf",
 		Argv:        commandprogram.Fields{{Value: "fzf"}, {Value: "--history"}, {Value: "postfail.hist"}, {Value: "-f"}, {Value: "src"}},
 		Environment: []string{},
