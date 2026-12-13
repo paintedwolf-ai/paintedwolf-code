@@ -4,6 +4,8 @@ import (
 	"context"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -413,21 +415,42 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 		if fitted, err = fitWithOmissionNotice(ctx, recall, cfg, contexts, rows, omission, fitted, tokens, reserve, firstDropped, through); err != nil {
 			return nil, err
 		}
-		kept := fitted[:0:0]
-		for _, row := range fitted {
-			isHostCoverage := row.Role == string(api.MessageRoleSystem) && row.Origin == api.MessageOriginHost && isHistoryCoverageNoticeID(row.ID)
-			if !isHostCoverage && row.ID != "host-context-trim-notice" {
-				kept = append(kept, row)
-			}
-		}
-		fitted = kept
 		firstDropped, through = omittedOrdinals(rows, fitted)
 	}
 	return withOmissionNotice(ctx, recall, compaction.ContextMessagesToAPI(fitted, rows), omission, firstDropped, through, prior)
 }
 
-// fitWithOmissionNotice refits with every disjoint omission notice pinned so
-// the token budget accounts for the exact notices withOmissionNotice emits.
+func uniqueFitRefPrefix(rows []api.Message) string {
+	prefix := "__fit-omission-ref:"
+	for slices.ContainsFunc(rows, func(r api.Message) bool { return strings.HasPrefix(r.ID, prefix) }) {
+		prefix += "_"
+	}
+	return prefix
+}
+
+func stripTemporaryFitRefs(fitted []compaction.ContextMessage, refPrefix string, rows []api.Message) []compaction.ContextMessage {
+	canonicalByID := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		if r.Ord > 0 && r.ID != "" {
+			canonicalByID[r.ID] = true
+		}
+	}
+	kept := fitted[:0:0]
+	for _, row := range fitted {
+		if strings.HasPrefix(row.ID, refPrefix) {
+			continue
+		}
+		if row.ID == "host-context-trim-notice" && !canonicalByID[row.ID] {
+			continue
+		}
+		kept = append(kept, row)
+	}
+	return kept
+}
+
+// fitWithOmissionNotice refits with every disjoint omission notice pinned via
+// unique temporary budget references, stripping only those references before
+// computing omittedOrdinals so canonical rows can never collide by ID.
 func fitWithOmissionNotice(
 	ctx context.Context,
 	recall bool,
@@ -439,6 +462,7 @@ func fitWithOmissionNotice(
 	tokens, reserve int,
 	from, through int64,
 ) ([]compaction.ContextMessage, error) {
+	refPrefix := uniqueFitRefPrefix(rows)
 	fitted := initial
 	for range 2 {
 		keptAPI := compaction.ContextMessagesToAPI(fitted, rows)
@@ -459,9 +483,9 @@ func fitWithOmissionNotice(
 			notices = []api.Message{*notice}
 		}
 		refs := make([]compaction.ContextMessage, 0, len(notices)+len(contexts))
-		for _, notice := range notices {
+		for i, notice := range notices {
 			refs = append(refs, compaction.ContextMessage{
-				ID:   notice.ID,
+				ID:   refPrefix + strconv.Itoa(i),
 				Role: string(notice.Role),
 				ContextMessageProvenance: compaction.ContextMessageProvenance{
 					Origin: notice.Origin, Authority: notice.Authority, TrustTier: notice.TrustTier,
@@ -470,7 +494,11 @@ func fitWithOmissionNotice(
 			})
 		}
 		refs = append(refs, contexts...)
-		fitted = compaction.DeterministicFitWithReserve(cfg, refs, tokens, reserve)
+		fitted = stripTemporaryFitRefs(
+			compaction.DeterministicFitWithReserve(cfg, refs, tokens, reserve),
+			refPrefix,
+			rows,
+		)
 		nextFrom, nextThrough := omittedOrdinals(rows, fitted)
 		if nextFrom == from && nextThrough == through {
 			break
