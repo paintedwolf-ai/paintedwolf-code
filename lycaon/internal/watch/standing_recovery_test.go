@@ -1,22 +1,13 @@
 package watch
 
 import (
-	"context"
 	"testing"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
-
-func (h *ww07StandingHarness) reopen() {
-	h.t.Helper()
-	testutil.FailErr(h.t, "close", h.db.Close())
-	h.db = testdbfixture.OpenPath(h.t, h.dbPath)
-	h.restartStore(h.t.Context())
-}
 
 func (h *ww07StandingHarness) saveTurn(run WatchRun) {
 	h.t.Helper()
@@ -48,7 +39,7 @@ func TestWH07ReopenExecutionBoundaries(t *testing.T) {
 			t.Fatalf("run %s/%s: %+v, %v", status, sid, got, err)
 		}
 	}
-	h.reopen()
+	reopenProgressStore(t, h)
 	assertState(RunQueued, "")
 	sid := "reused-chat"
 	testdbseed.InsertSession(t, h.db, sid, h.projectID)
@@ -57,23 +48,23 @@ func TestWH07ReopenExecutionBoundaries(t *testing.T) {
 	testutil.FailErr(t, "link", h.engine.LinkRunSessionTx(ctx, tx, run.RunID, sid))
 	testutil.FailErr(t, "commit", tx.Commit())
 	h.onDispatch = nil
-	h.reopen()
+	reopenProgressStore(t, h)
 	assertState(RunRunning, sid)
 	if len(h.dispatched) != 1 || h.dispatched[0].SessionID != sid {
 		t.Fatalf("dispatches %+v", h.dispatched)
 	}
 	run.SessionID = sid
 	h.saveTurn(run)
-	h.reopen()
+	reopenProgressStore(t, h)
 	assertState(RunRunning, sid)
 	testutil.FailErr(t, "unrelated idle", h.engine.ReconcileSession(ctx, sid))
 	assertState(RunRunning, sid)
 	_, err = h.db.ExecContext(ctx, `INSERT INTO checkpoints(id,session_id,project_id,kind,status,created_at) VALUES('review',?,?,'tool_approval','pending',?)`, sid, h.projectID, h.clock.Now().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "open checkpoint", err)
-	h.reopen()
+	reopenProgressStore(t, h)
 	assertState(RunWaitingForOwner, sid)
 	testutil.FailErr(t, "delete watch", h.engine.Delete(ctx, h.ownerID, h.projectID, sw.WatchID, sw.Revision))
-	h.reopen()
+	reopenProgressStore(t, h)
 	assertState(RunWaitingForOwner, sid)
 	prov, found, exists, err := h.engine.LookupChatProvenance(ctx, sid)
 	if err != nil || !found || exists || prov.RunID != run.RunID {
@@ -81,21 +72,21 @@ func TestWH07ReopenExecutionBoundaries(t *testing.T) {
 	}
 	_, err = h.db.ExecContext(ctx, "UPDATE checkpoints SET status='approved' WHERE id='review'")
 	testutil.FailErr(t, "resolve", err)
-	h.reopen()
+	reopenProgressStore(t, h)
 	assertState(RunRunning, sid)
 	_, err = h.db.ExecContext(ctx, "UPDATE turns SET status='complete' WHERE id=?", "turn-"+run.RunID)
 	testutil.FailErr(t, "complete turn", err)
 	_, err = h.db.ExecContext(ctx, "UPDATE prompt_submissions SET status='complete' WHERE id=?", run.RunID)
 	testutil.FailErr(t, "complete submission", err)
-	h.reopen()
+	reopenProgressStore(t, h)
 	assertState(RunCompleted, sid)
-	h.reopen()
+	reopenProgressStore(t, h)
 	assertState(RunCompleted, sid)
 	if len(h.dispatched) != 1 {
 		t.Fatalf("unexpected replay %+v", h.dispatched)
 	}
 	h.clock.Advance(CompletedRetentionWindow)
-	h.reopen()
+	reopenProgressStore(t, h)
 	var stripped bool
 	testutil.FailErr(t, "inspect retained execution", h.db.QueryRowContext(ctx, `SELECT execution_json IS NULL AND prompt_snapshot='' AND gate_snapshot_json IS NULL FROM watch_runs WHERE run_id=?`, run.RunID).Scan(&stripped))
 	if !stripped {
@@ -120,7 +111,7 @@ func TestWH07ReopenMissingOrInterruptedSubmission(t *testing.T) {
 					testutil.FailErr(t, "interrupt", err)
 				}
 			}
-			h.reopen()
+			reopenProgressStore(t, h)
 			got, err := getWatchRunByID(ctx, h.store, run.RunID)
 			testutil.FailErr(t, "inspect recovered run", err)
 			if got.EndedAt == nil || len(h.dispatched) != 1 || (got.Status != RunFailed && got.Status != RunCanceled) {
