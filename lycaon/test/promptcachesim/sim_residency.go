@@ -2,8 +2,8 @@ package promptcachesim
 
 import (
 	"fmt"
+	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 func (s *Simulator) simulateAutomaticPrefix(
@@ -154,78 +154,68 @@ func (s *Simulator) simulateResidencyPrefix(
 	res.Bins = bins
 }
 
-// buildResidencyChunks builds cumulative prefix checkpoints. When blockSize > 0,
-// long positions with RawText are split into exact blockSize-token sub-chunks
-// so a mutation after a common full block still reuses all leading full blocks.
+// buildResidencyChunks builds cumulative prefix checkpoints.
+// When blockSize > 0 and counter.CanSplitUnits(), every position is projected
+// into one unified stream of semantically framed atomic units (preserving
+// position index, FramingKey, and unit index) and grouped into exact
+// blockSize-token blocks. This guarantees:
+//   - identical first-block keys across 4-token vs 8-token positions,
+//   - offset blocks spanning multiple positions, and
+//   - zero false hits across role or tool_call_id changes.
+// When counter does not expose exact sub-position units (e.g. arbitrary BPE),
+// residency stays conservatively position-granular without assuming additivity.
 func buildResidencyChunks(positions []WirePosition, cumTokens []int, cumDigests []string, counter UnitCounter, blockSize int) []prefixChunk {
-	if blockSize <= 0 {
+	if blockSize <= 0 || !counter.CanSplitUnits() {
 		chunks := make([]prefixChunk, len(positions))
 		for i := range positions {
 			chunks[i] = prefixChunk{cumTokens: cumTokens[i], digest: cumDigests[i]}
 		}
 		return chunks
 	}
+
 	var chunks []prefixChunk
+	var blockBuf strings.Builder
+	inBlock := 0
 	running := 0
 	prevDigest := ""
-	for _, pos := range positions {
-		if pos.Tokens <= blockSize || pos.RawText == "" || counter.countFn == nil {
-			running += pos.Tokens
-			prevDigest = sha256Hex([]byte(prevDigest + "|" + pos.ContentHash))
-			chunks = append(chunks, prefixChunk{cumTokens: running, digest: prevDigest})
+
+	flushBlock := func() {
+		if inBlock == 0 {
+			return
+		}
+		blockHash := sha256Hex([]byte(blockBuf.String()))
+		prevDigest = sha256Hex([]byte(prevDigest + "|blk:" + blockHash))
+		chunks = append(chunks, prefixChunk{cumTokens: running, digest: prevDigest})
+		blockBuf.Reset()
+		inBlock = 0
+	}
+
+	for posIdx, pos := range positions {
+		framing := pos.FramingKey
+		if framing == "" {
+			framing = sha256Hex([]byte(string(pos.Section) + "|" + pos.BlockType))
+		}
+		units, ok := counter.SplitUnits(pos.RawText)
+		if !ok || len(units) != pos.Tokens {
+			// Fallback for non-splittable or opaque positions: emit opaque units bound to ContentHash.
+			for u := 0; u < pos.Tokens; u++ {
+				fmt.Fprintf(&blockBuf, "p=%d;f=%s;h=%s;u=%d|", posIdx, framing, pos.ContentHash, u)
+				inBlock++
+				running++
+				if inBlock == blockSize {
+					flushBlock()
+				}
+			}
 			continue
 		}
-		rem := pos.RawText
-		remTokens := pos.Tokens
-		partIdx := 0
-		for remTokens > blockSize && len(rem) > 0 {
-			splitByte, chunkToks := findTokenSplit(rem, counter, blockSize)
-			if splitByte <= 0 || splitByte >= len(rem) || chunkToks <= 0 {
-				break
+		for u, tokText := range units {
+			fmt.Fprintf(&blockBuf, "p=%d;f=%s;u=%d;t=%x|", posIdx, framing, u, tokText)
+			inBlock++
+			running++
+			if inBlock == blockSize {
+				flushBlock()
 			}
-			piece := rem[:splitByte]
-			running += chunkToks
-			pieceHash := sha256Hex([]byte(fmt.Sprintf("%s:%s:blk%d:%s", pos.Section, pos.BlockType, partIdx, piece)))
-			prevDigest = sha256Hex([]byte(prevDigest + "|" + pieceHash))
-			chunks = append(chunks, prefixChunk{cumTokens: running, digest: prevDigest})
-			rem = rem[splitByte:]
-			remTokens -= chunkToks
-			partIdx++
-		}
-		if remTokens > 0 {
-			running += remTokens
-			tailHash := sha256Hex([]byte(fmt.Sprintf("%s:%s:blk%d:%s", pos.Section, pos.BlockType, partIdx, rem)))
-			prevDigest = sha256Hex([]byte(prevDigest + "|" + tailHash))
-			chunks = append(chunks, prefixChunk{cumTokens: running, digest: prevDigest})
 		}
 	}
 	return chunks
-}
-
-func findTokenSplit(text string, counter UnitCounter, target int) (int, int) {
-	// Binary search over UTF-8 rune start offsets for the shortest prefix with Count >= target.
-	offsets := make([]int, 0, utf8.RuneCountInString(text)+1)
-	for i := range text {
-		offsets = append(offsets, i)
-	}
-	offsets = append(offsets, len(text))
-	lo, hi := 1, len(offsets)-1
-	for lo < hi {
-		mid := (lo + hi) / 2
-		n, err := counter.Count(text[:offsets[mid]])
-		if err != nil {
-			return 0, 0
-		}
-		if n >= target {
-			hi = mid
-		} else {
-			lo = mid + 1
-		}
-	}
-	cut := offsets[lo]
-	n, err := counter.Count(text[:cut])
-	if err != nil {
-		return 0, 0
-	}
-	return cut, n
 }

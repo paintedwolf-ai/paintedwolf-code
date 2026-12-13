@@ -93,6 +93,7 @@ func ParseOpenAIRequest(rawJSON []byte, headers http.Header, profile ResolvedPro
 		parsed.Positions = append(parsed.Positions, WirePosition{
 			Section:     LocationTools,
 			BlockType:   "tool",
+			FramingKey:  sha256Hex([]byte("tools|tool")),
 			ContentHash: sha256Hex(rawTool),
 			RawText:     string(rawTool),
 			Tokens:      toks,
@@ -133,6 +134,7 @@ func parseOpenAIMessage(parsed *ParsedRequest, msg openaiWireMessage, profile Re
 		parsed.Positions = append(parsed.Positions, WirePosition{
 			Section:     loc,
 			BlockType:   "reasoning",
+			FramingKey:  sha256Hex([]byte(string(loc) + "|" + msg.Role + "|reasoning")),
 			ContentHash: sha256Hex(canonical),
 			RawText:     string(canonical),
 			Tokens:      toks,
@@ -156,6 +158,7 @@ func parseOpenAIMessage(parsed *ParsedRequest, msg openaiWireMessage, profile Re
 				parsed.Positions = append(parsed.Positions, WirePosition{
 					Section:        loc,
 					BlockType:      "text",
+					FramingKey:     sha256Hex([]byte(string(loc) + "|" + msg.Role + "|" + msg.ToolCallID + "|text")),
 					ContentHash:    sha256Hex([]byte(msg.Role + ":" + msg.ToolCallID + ":text:" + text)),
 					RawText:        text,
 					Tokens:         toks,
@@ -192,6 +195,7 @@ func parseOpenAIMessage(parsed *ParsedRequest, msg openaiWireMessage, profile Re
 		parsed.Positions = append(parsed.Positions, WirePosition{
 			Section:     loc,
 			BlockType:   "tool_call",
+			FramingKey:  sha256Hex([]byte(string(loc) + "|" + msg.Role + "|tool_call|" + tc.ID + "|" + tc.Function.Name)),
 			ContentHash: sha256Hex(canonical),
 			RawText:     string(canonical),
 			Tokens:      toks,
@@ -220,6 +224,7 @@ func appendOpenAIPart(parsed *ParsedRequest, msg openaiWireMessage, loc MarkerLo
 	pos := WirePosition{
 		Section:        loc,
 		BlockType:      part.Type,
+		FramingKey:     sha256Hex([]byte(string(loc) + "|" + msg.Role + "|" + msg.ToolCallID + "|" + part.Type)),
 		ContentHash:    sha256Hex(canonical),
 		RawText:        text,
 		Tokens:         toks,

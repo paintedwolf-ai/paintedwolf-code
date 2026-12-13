@@ -117,8 +117,9 @@ type WirePosition struct {
 	BlockType      string
 	CollapsedKind  string // "tool_use" or "tool_result" when collapsible; "" otherwise
 	CollapsedIndex int    // provider lookback position index after collapsing tool runs
+	FramingKey     string // canonical semantic envelope (section, role, tool_call_id, block type)
 	ContentHash    string // canonical content digest excluding cache marker fields
-	RawText        string // model-visible text for intra-position block prefix splitting
+	RawText        string // model-visible text for exact unit-based block splitting
 	Tokens         int
 	LegalForMarker bool
 	Volatile       bool
