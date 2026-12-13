@@ -213,3 +213,38 @@ func TestProgramFramePrepaysFeedbackBeforeCapture(t *testing.T) {
 		t.Fatalf("frame escaped prepaid delivery admission: %+v %v %+v", frame, err, memory.InUse())
 	}
 }
+
+func TestProgramEvaluatorOutcomeFactsBindsExactParentTool(t *testing.T) {
+	parent, tc := frameFixture(t)
+	base := invocation.ProgramProjection{
+		ParentToolCallID: tc.Identity.ToolCallID,
+		ParentSessionID:  parent.SessionID,
+		Program: invocation.ProgramHeader{
+			ID:            parent.Identity.ProgramID,
+			CatalogDigest: parent.CatalogDigest,
+			State:         "rejected",
+		},
+	}
+
+	for _, toolName := range []string{"command", "verify"} {
+		proj := base
+		proj.ParentTool = toolName
+		if _, err := evaluatorOutcomeFacts(parent, toolName, tc, proj); err != nil {
+			t.Fatalf("exact match for %q failed: %v", toolName, err)
+		}
+	}
+
+	mismatches := [][2]string{
+		{"verify", "command"},
+		{"command", "verify"},
+		{"command", "summarize"},
+		{"verify", "summarize"},
+	}
+	for _, pair := range mismatches {
+		proj := base
+		proj.ParentTool = pair[1]
+		if _, err := evaluatorOutcomeFacts(parent, pair[0], tc, proj); err == nil {
+			t.Fatalf("mismatched parent tool expected=%q got=%q was accepted", pair[0], pair[1])
+		}
+	}
+}
