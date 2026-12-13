@@ -585,7 +585,11 @@ func TestA4SchemeCallPrecisionAndRecursion(t *testing.T) {
 		"  (run a))",
 		"(quote (helper 1))",
 		"'(helper 2)",
-		"`(helper 3)",
+		"`(helper 3 ,(live 4))",
+		"(let ((x (init_let 1))) (use_let x))",
+		"(let* ((y (init_star 2))) (use_star y))",
+		"(letrec ((z (init_rec 3))) (use_rec z))",
+		"(let loop ((n (init_named 4))) (loop n))",
 	}, "\n") + "\n"
 
 	out := repomap.TagsFromBytes(t.Context(), "precision.scm", []byte(src))
@@ -603,9 +607,23 @@ func TestA4SchemeCallPrecisionAndRecursion(t *testing.T) {
 	want := []wantCall{
 		{name: "helper", line: 2},
 		{name: "run", line: 3},
+		{name: "live", line: 6},
+		{name: "init_let", line: 7},
+		{name: "use_let", line: 7},
+		{name: "init_star", line: 8},
+		{name: "use_star", line: 8},
+		{name: "init_rec", line: 9},
+		{name: "use_rec", line: 9},
+		{name: "init_named", line: 10},
+		{name: "loop", line: 10},
 	}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
-		t.Fatalf("scheme calls = %+v, want exact %+v (no signature or quoted-data calls, keep recursive body call)", got, want)
+	if len(got) != len(want) {
+		t.Fatalf("scheme calls = %+v, want exact %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("scheme calls[%d] = %+v, want %+v (all=%+v)", i, got[i], want[i], got)
+		}
 	}
 
 	// Verify callable attribution for Scheme: comment-only -> none, body change -> body_changed, param change -> signature_changed.

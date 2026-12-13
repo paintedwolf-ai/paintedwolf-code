@@ -129,8 +129,9 @@ func callReferences(
 }
 
 // isSchemeNonCallList reports whether the Scheme list spanning [startByte, endByte)
-// sits inside quoted data or a declaration/binding header rather than an
-// executable call position.
+// sits inside quoted data or is itself a declaration/binding header rather than
+// an executable call. Executable initializers inside let/let*/letrec bindings
+// and calls inside unquote/unquote-splicing are retained.
 func isSchemeNonCallList(lang *gotreesitter.Language, root *gotreesitter.Node, src []byte, startByte, endByte uint32) bool {
 	node := findNodeByByteSpan(root, startByte, endByte)
 	if node == nil {
@@ -154,22 +155,46 @@ func isSchemeNonCallList(lang *gotreesitter.Language, root *gotreesitter.Node, s
 			if head == "quote" {
 				return true
 			}
-			// Check whether prev is the signature/parameter/bindings list (2nd named child).
-			if curr.NamedChildCount() >= 2 && curr.NamedChild(1) == prev {
-				switch head {
-				case "define", "define-syntax", "lambda", "let", "let*", "letrec":
+			// Only filter the header/parameter/bindings list or binding pair
+			// itself (prev == node), never executable initializer expressions
+			// nested inside a binding pair.
+			if prev == node {
+				if isSchemeHeaderOrBindingsList(lang, curr, head, node) {
 					return true
 				}
-			}
-			// A binding pair (name expr) directly inside (let ((name expr) ...) body...) is not a call.
-			if gp := curr.Parent(); gp != nil && gp.Type(lang) == "list" && gp.NamedChildCount() >= 2 && gp.NamedChild(1) == curr {
-				gpHead := schemeListHeadSymbol(lang, gp, src)
-				if gpHead == "let" || gpHead == "let*" || gpHead == "letrec" {
-					if prev == node {
+				if gp := curr.Parent(); gp != nil && gp.Type(lang) == "list" {
+					gpHead := schemeListHeadSymbol(lang, gp, src)
+					if isSchemeLetBindingsList(lang, gp, gpHead, curr) {
 						return true
 					}
 				}
 			}
+		}
+	}
+	return false
+}
+
+func isSchemeHeaderOrBindingsList(lang *gotreesitter.Language, parent *gotreesitter.Node, head string, child *gotreesitter.Node) bool {
+	if parent.NamedChildCount() >= 2 && parent.NamedChild(1) == child {
+		switch head {
+		case "define", "define-syntax", "lambda", "let", "let*", "letrec":
+			return true
+		}
+	}
+	return isSchemeLetBindingsList(lang, parent, head, child)
+}
+
+func isSchemeLetBindingsList(lang *gotreesitter.Language, letNode *gotreesitter.Node, head string, candidate *gotreesitter.Node) bool {
+	switch head {
+	case "let*", "letrec":
+		return letNode.NamedChildCount() >= 2 && letNode.NamedChild(1) == candidate
+	case "let":
+		if letNode.NamedChildCount() >= 2 && letNode.NamedChild(1) == candidate {
+			return true
+		}
+		// Named let: (let loop ((x init) ...) body...)
+		if letNode.NamedChildCount() >= 3 && letNode.NamedChild(1).Type(lang) == "symbol" && letNode.NamedChild(2) == candidate {
+			return true
 		}
 	}
 	return false
