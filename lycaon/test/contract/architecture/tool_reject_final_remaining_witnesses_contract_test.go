@@ -8,10 +8,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -308,7 +308,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 	t.Cleanup(func() { _ = execPkgEgress.Approvals.ReleaseEgressResolver(context.Background()) })
 	pkgTC := baseTC
-	pkgTC.Files.PackageExecution = confine.NewRemotePackageExecutionBoundary([]string{"registry.example"}, nil)
+	pkgTC.Files.PackageExecution = &packageexec.Execution{AllowedHosts: []string{"registry.example"}}
 	_, err = execPkgEgress.Invoke(ctx, "command", directIPArgs, pkgTC)
 	witnesses.record(t, "pre-run egress package destination undeclared", err, isolation.CodeRemotePackageCapabilityDenied,
 		"field github.com/lycaon/lycaon/internal/confine.EgressPreDialDecision.Rule",
