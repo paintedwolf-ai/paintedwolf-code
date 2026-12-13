@@ -68,9 +68,7 @@ func newStandingEqAssemblyEngine(t *testing.T, loaded func(string) map[string]bo
 		}}, 1, path, 0
 	}
 	fixture := turnreadertest.Fixture{
-		Lister: func(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
-			return prompttest.CoordinatorTools, nil
-		},
+		Lister: prompttest.CoordinatorTools,
 		Loaded: loaded,
 		Roots:  rootsFn,
 	}
