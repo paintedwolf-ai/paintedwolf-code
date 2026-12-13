@@ -281,15 +281,18 @@ func loadViewHistoryFromSnapshot(
 		}
 	}
 	if truncated {
-		notice, err := tailOmissionNotice(ctx, m.recallAvailable, sess, covered, oldest, tail)
+		retained := make([]api.Message, 0, len(out)+len(tail))
+		retained = append(retained, out...)
+		retained = append(retained, tail...)
+		notices, err := tailOmissionNotices(ctx, m.recallAvailable, sess, covered, oldest, retained)
 		if err != nil {
 			return nil, err
 		}
-		if notice != nil {
+		if len(notices) > 0 {
 			if refresh {
 				m.Schedule(ctx, sess)
 			}
-			out = append(out, *notice)
+			return append(out, insertHistoryCoverageNotices(tail, notices, oldest)...), nil
 		}
 	}
 	return append(out, tail...), nil
