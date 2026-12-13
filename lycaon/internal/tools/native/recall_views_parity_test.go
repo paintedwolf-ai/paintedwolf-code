@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
@@ -759,6 +760,29 @@ func (s *parityLiveOutputSink) RetainEndedFiles(context.Context, bgprocess.LiveE
 
 func (s *parityLiveOutputSink) MaxSessionBytes() int64 { return 1 << 20 }
 
+func waitForLiveOutputContains(t *testing.T, outDir, subdir, handle, leaf, want string) ([]byte, bgprocess.LiveOutputStatus) {
+	t.Helper()
+	dataPath := filepath.Join(outDir, subdir, handle, leaf)
+	statusPath := filepath.Join(outDir, subdir, handle, "status.json")
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		data, dErr := os.ReadFile(dataPath)
+		rawStatus, sErr := os.ReadFile(statusPath)
+		if dErr == nil && sErr == nil && len(data) > 0 && strings.Contains(string(data), want) {
+			var st bgprocess.LiveOutputStatus
+			if uErr := json.Unmarshal(rawStatus, &st); uErr == nil && st.Generation > 0 && st.HasOutput {
+				if meta, ok := st.Files[leaf]; ok && meta.Bytes == int64(len(data)) {
+					return data, st
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s/%s/%s to contain %q (last data=%q, dErr=%v, sErr=%v)", subdir, handle, leaf, want, string(data), dErr, sErr)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
+
 // TestRealJobAndTerminalOutputPreRemovalParityA7 exercises the actual production
 // command_output and terminal_read handlers side by side with recall(job.output)
 // and recall(terminal.output) on equivalent independent session fixtures before
@@ -848,10 +872,12 @@ func TestRealJobAndTerminalOutputPreRemovalParityA7(t *testing.T) {
 	endWaitLegacy := bg.BeginPersonWait(legacySess, hLegacy)
 	endWaitRecall := bg.BeginPersonWait(recallSess, hRecall)
 
-	// Passive reads of @output/jobs/<id>/status.json, recall help, and generic recall query
-	// must NOT alter cursor or observe exit.
-	if _, err := os.ReadFile(filepath.Join(outRecall, "jobs", hRecall, "status.json")); err != nil {
-		t.Fatalf("expected live status.json for %s: %v", hRecall, err)
+	// Synchronize on live publication and REQUIRE successful nonempty reads of
+	// output.txt + valid status.json with expected producer markers BEFORE
+	// asserting cursor/refusal/exit independence.
+	jobFileBytes, jobStatus := waitForLiveOutputContains(t, outRecall, "jobs", hRecall, "output.txt", "warn-one\n")
+	if !strings.Contains(string(jobFileBytes), "line-one\n") || jobStatus.State != "live" || !jobStatus.AwaitingApproval {
+		t.Fatalf("unexpected live job output/status before structured read: file=%q status=%+v", string(jobFileBytes), jobStatus)
 	}
 	_, err := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "job.output"}}}, recallTC)
 	testutil.FailErr(t, "recall help job.output", err)
@@ -864,6 +890,16 @@ func TestRealJobAndTerminalOutputPreRemovalParityA7(t *testing.T) {
 		"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": hRecall, "cursor": "0"}},
 	}, recallTC)
 	testutil.FailErr(t, "recall job.output phase 1", err)
+
+	// Replay control: repeating the exact same (handle, cursor=0) request yields
+	// identical chunks and next_cursor idempotently.
+	rawRec1Replay, err := reg.Run(recallCtx, "recall", map[string]any{
+		"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": hRecall, "cursor": 0}},
+	}, recallTC)
+	testutil.FailErr(t, "recall job.output phase 1 replay", err)
+	if rawRec1Replay != rawRec1 {
+		t.Fatalf("job.output replay diverged:\nfirst:  %s\nreplay: %s", rawRec1, rawRec1Replay)
+	}
 
 	var legObj1 map[string]any
 	testutil.FailErr(t, "unmarshal leg1", json.Unmarshal([]byte(rawLeg1), &legObj1))
@@ -940,9 +976,13 @@ func TestRealJobAndTerminalOutputPreRemovalParityA7(t *testing.T) {
 	ptyRec := openPTY(recallCtx, recallTC)
 	defer func() { _, _ = reg.Run(recallCtx, terminal.CloseToolName, map[string]any{"id": ptyRec.ID}, recallTC) }()
 
-	// Passive file read + recall help + generic query must NOT advance PTY cursor.
-	_, _ = os.ReadFile(filepath.Join(outRecall, "terminals", ptyRec.ID, "status.json"))
-	_, _ = os.ReadFile(filepath.Join(outRecall, "terminals", ptyRec.ID, "terminal.txt"))
+	// Synchronize on live PTY publication and REQUIRE successful nonempty reads
+	// of terminal.txt + valid status.json containing READY BEFORE asserting
+	// implicit PTY cursor independence.
+	ptyFileBytes, ptyStatus := waitForLiveOutputContains(t, outRecall, "terminals", ptyRec.ID, "terminal.txt", "READY")
+	if len(ptyFileBytes) < 1500 || ptyStatus.State != "live" || !ptyStatus.Running {
+		t.Fatalf("unexpected live PTY output/status before structured read: bytes=%d status=%+v", len(ptyFileBytes), ptyStatus)
+	}
 	_, err = reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "terminal.output"}}}, recallTC)
 	testutil.FailErr(t, "recall help terminal.output", err)
 	_, err = reg.Run(recallCtx, "recall", map[string]any{"query": ptyRec.ID}, recallTC)
@@ -972,11 +1012,23 @@ func TestRealJobAndTerminalOutputPreRemovalParityA7(t *testing.T) {
 			tLeg1.PageContinuation, tLeg1.BytesReturned, tRec1.PageContinuation, tRec1.BytesReturned)
 	}
 
-	// Drain remainder of READY banner on both, then verify quiet timeout parity.
-	_, err = reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 100, "timeout_ms": 2000}, legacyTC)
+	// Drain remainder of READY banner on both and verify exactly-once cursor
+	// continuation (page 2 starts at page 1's next_cursor, never re-reading page 1).
+	rawTLeg2, err := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 100, "timeout_ms": 2000}, legacyTC)
 	testutil.FailErr(t, "legacy drain", err)
-	_, err = reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 100, "timeout_ms": 2000}}}, recallTC)
+	rawTRec2, err := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 100, "timeout_ms": 2000}}}, recallTC)
 	testutil.FailErr(t, "recall drain", err)
+	var tLeg2 terminal.TerminalReadResult
+	testutil.FailErr(t, "decode tLeg2", json.Unmarshal([]byte(rawTLeg2), &tLeg2))
+	var tRecWrap2 recall.RecordResult
+	testutil.FailErr(t, "decode tRecWrap2", json.Unmarshal([]byte(rawTRec2), &tRecWrap2))
+	tRecBytes2, _ := json.Marshal(tRecWrap2.Data)
+	var tRec2 terminal.TerminalReadResult
+	testutil.FailErr(t, "decode tRec2", json.Unmarshal(tRecBytes2, &tRec2))
+	if tLeg2.StartCursor != tLeg1.NextCursor || tRec2.StartCursor != tRec1.NextCursor {
+		t.Fatalf("PTY cursor did not advance exactly once: leg=(%d->%d) rec=(%d->%d)",
+			tLeg1.NextCursor, tLeg2.StartCursor, tRec1.NextCursor, tRec2.StartCursor)
+	}
 
 	rawTTimeoutLeg, err := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 40, "timeout_ms": 80}, legacyTC)
 	testutil.FailErr(t, "legacy quiet timeout", err)
