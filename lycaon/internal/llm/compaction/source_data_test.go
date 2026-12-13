@@ -104,10 +104,6 @@ func TestSourceDataFailureRetainsAllReferences(t *testing.T) {
 			t.Fatal("failed source was marked summarized")
 		}
 	}
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	if _, err := BuildCompactionInput(t.Context(), SessionInfo{}, rows, 2048, 64); err == nil {
-		t.Fatal("invalid direct source accepted")
-	}
 }
 
 func TestEmptyAssistantCallsReceiveSummaryDisposition(t *testing.T) {

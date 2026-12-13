@@ -18,19 +18,19 @@ import (
 // payload whenever a field exceeds this bound or contains control characters.
 const maxHeaderIdentRunes = 64
 
-// sanitizeHeaderField bounds a single header identifier to maxRunes and strips
-// newlines/control characters so the header stays on one line and cannot block
-// a page. altered is true if the value was modified or truncated.
-func sanitizeHeaderField(s string, maxRunes int) (string, bool) {
+// sanitizeHeaderField bounds a single header identifier to maxHeaderIdentRunes
+// and strips newlines/control characters so the header stays on one line and
+// cannot block a page. altered is true if the value was modified or truncated.
+func sanitizeHeaderField(s string) (string, bool) {
 	if s == "" {
 		return "", false
 	}
 	var b strings.Builder
-	b.Grow(min(len(s), maxRunes))
+	b.Grow(min(len(s), maxHeaderIdentRunes))
 	altered := false
 	count := 0
 	for _, r := range s {
-		if count >= maxRunes {
+		if count >= maxHeaderIdentRunes {
 			altered = true
 			break
 		}
@@ -51,8 +51,8 @@ func sanitizeHeaderField(s string, maxRunes int) (string, bool) {
 // recorded execution fields, then the projected row text verbatim.
 func sourcePayload(msg ContextMessage) (string, error) {
 	content, _, _, _ := projectCompactionMessage(msg)
-	_, toolAltered := sanitizeHeaderField(msg.ToolName, maxHeaderIdentRunes)
-	_, callIDAltered := sanitizeHeaderField(msg.ToolCallID, maxHeaderIdentRunes)
+	_, toolAltered := sanitizeHeaderField(msg.ToolName)
+	_, callIDAltered := sanitizeHeaderField(msg.ToolCallID)
 	if len(msg.ToolCalls) == 0 && msg.Execution == nil && !toolAltered && !callIDAltered {
 		return content, nil
 	}

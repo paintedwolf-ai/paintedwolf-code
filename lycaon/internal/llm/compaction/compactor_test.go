@@ -266,9 +266,11 @@ func TestCompactionRecentMessagesTotalBudget(t *testing.T) {
 	}
 	msgs[len(msgs)-1].Content = "newest-marker " + msgs[len(msgs)-1].Content
 	const messageTokens = 64
-	input, err := BuildCompactionInput(context.Background(), SessionInfo{ID: "s1"}, msgs, 1024, messageTokens)
+	_, rows, err := prepareContinuationSources(msgs)
+	testutil.FailErr(t, "prepare sources", err)
+	page, err := buildCompactionPage(context.Background(), SessionInfo{ID: "s1"}, rows, summaryPageCursor{partNumber: 1}, 1024, messageTokens)
 	testutil.FailErr(t, "build bounded source page", err)
-	if tokenest.EstimateDefault(input.Text) > 1024 || input.Consumed <= 0 || len(input.Messages) == 0 || !strings.Contains(msgs[0].Content, input.Messages[0].Content) {
+	if tokenest.EstimateDefault(page.Text) > 1024 || len(page.Parts) == 0 || len(page.Messages) == 0 || !strings.Contains(msgs[0].Content, page.Messages[0].Content) {
 		t.Fatal("source page lost its bounded oldest-prefix coverage")
 	}
 }

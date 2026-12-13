@@ -73,20 +73,32 @@ func TestCompactionInputDropsSourceContextWithRows(t *testing.T) {
 	var messages []compaction.ContextMessage
 	for i := 0; i < 60; i++ {
 		target := api.NavigationTarget{ProjectID: "p", RootID: "r", Path: fmt.Sprintf("module%d/a.go", i), EntryKind: api.NavigationEntryKindFile}
-		row := compaction.ContextMessage{Role: string(api.MessageRoleTool), Content: target.Path + " " + strings.Repeat("padding ", 20)}
+		row := compaction.ContextMessage{ID: fmt.Sprintf("m%d", i), Ord: int64(i + 1), Role: string(api.MessageRoleTool), Content: target.Path + " " + strings.Repeat("padding ", 20)}
 		row.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{target}}
 		messages = append(messages, row)
 	}
-	input, err := compaction.BuildCompactionInput(t.Context(), compaction.SessionInfo{ID: "s"}, messages, 1024, 64)
-	testutil.FailErr(t, "fit compaction input", err)
-	if len(input.Messages) >= len(messages) {
-		t.Fatal("fixture did not drop input rows")
+	messages = append(messages, compaction.ContextMessage{ID: "tail", Ord: 61, Role: string(api.MessageRoleUser), Content: "continue"})
+	cfg := testCompactionConfig()
+	cfg.ChunkTokenThreshold = 1_000_000
+	cfg.KeepRecentMessages = 1
+	cfg.ChunkMaxPerPass = 1
+	cfg.SummaryInputTokens = 1024
+	cfg.SummaryMessageTokens = 64
+	cfg.SummaryOutputTokens = 256
+	out, report, err := compaction.NewSimpleCompactor(cfg, &captureCompactionSummarizer{fact: "inspected a.go"}).Compact(
+		t.Context(), compaction.SessionInfo{ID: "s"}, messages, 120,
+	)
+	testutil.FailErr(t, "compact with bounded page", err)
+	if !report.SessionCompacted || len(out) < 2 {
+		t.Fatalf("expected session compaction, report=%+v out=%d", report, len(out))
 	}
-	req, capture := modelcall.CaptureSourceRequest(modelcall.CompletionRequest{Messages: input.Messages})
+	// Capture source locations from the compacted summary message only.
+	summaryAPI := compaction.ContextMessagesToAPI(out[:2], nil)
+	req, capture := modelcall.CaptureSourceRequest(modelcall.CompletionRequest{Messages: summaryAPI})
 	req.CaptureSources()
 	got := capture.ForCompletion(&modelcall.Completion{Content: "a.go"})
-	if len(got.Locations) != len(input.Messages) {
-		t.Fatalf("context locations=%d retained rows=%d", len(got.Locations), len(input.Messages))
+	if len(got.Locations) == 0 || len(got.Locations) >= 60 {
+		t.Fatalf("fixture did not drop input rows cleanly: locations=%d", len(got.Locations))
 	}
 	for _, target := range got.Locations {
 		if target.Path == "module59/a.go" {

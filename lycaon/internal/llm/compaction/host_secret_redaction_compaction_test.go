@@ -38,15 +38,23 @@ func TestSessionCompactionCarriesHostRedactionOntoCheckpoint(t *testing.T) {
 	}
 }
 
+func buildTestCompactionPage(t *testing.T, info SessionInfo, msgs []ContextMessage, maxTokens, maxMessageTokens int) compactionPage {
+	t.Helper()
+	_, rows, err := prepareContinuationSources(msgs)
+	testutil.FailErr(t, "prepare compaction sources", err)
+	page, err := buildCompactionPage(context.Background(), info, rows, summaryPageCursor{partNumber: 1}, maxTokens, maxMessageTokens)
+	testutil.FailErr(t, "build compaction prompt", err)
+	return page
+}
+
 func TestCompactionPromptLabelsHostRedactionOutsideContent(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	input, err := BuildCompactionInput(context.Background(), SessionInfo{ID: "s1"}, []ContextMessage{{
+	input := buildTestCompactionPage(t, SessionInfo{ID: "s1"}, []ContextMessage{{
 		Role: string(api.MessageRoleTool), Content: "token=[REDACTED]",
 		ContextMessageProvenance: ContextMessageProvenance{
 			HostSecretRedaction: api.NewHostSecretRedactionMeta([]api.RedactedSpan{{Field: "content", Start: 0, Length: 10, Kind: api.RedactionKindSecret}}),
 		},
 	}}, 8192, 512)
-	testutil.FailErr(t, "build compaction prompt", err)
 	prompt := input.Text
 	if strings.Contains(prompt, "host_secret_references=true") {
 		t.Fatalf("a removal was labeled as a reference: %q", prompt)
@@ -55,7 +63,7 @@ func TestCompactionPromptLabelsHostRedactionOutsideContent(t *testing.T) {
 
 func TestCompactionPromptLabelsHostReferencesApartFromRedaction(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	input, err := BuildCompactionInput(context.Background(), SessionInfo{ID: "s1"}, []ContextMessage{{
+	input := buildTestCompactionPage(t, SessionInfo{ID: "s1"}, []ContextMessage{{
 		Role: string(api.MessageRoleTool), Content: "token={{paintedwolf-secret:018ff2db-85f7-7f31-8da2-b9e81cd1a150}}",
 		ContextMessageProvenance: ContextMessageProvenance{
 			HostSecretRedaction: api.NewHostSecretRedactionMeta([]api.RedactedSpan{{
@@ -63,7 +71,6 @@ func TestCompactionPromptLabelsHostReferencesApartFromRedaction(t *testing.T) {
 			}}),
 		},
 	}}, 8192, 512)
-	testutil.FailErr(t, "build compaction prompt", err)
 	if !strings.Contains(input.Text, "host_secret_references=true") || strings.Contains(input.Text, "host_secret_redaction=true") {
 		t.Fatalf("compaction prompt mislabeled a reference: %q", input.Text)
 	}
@@ -71,10 +78,9 @@ func TestCompactionPromptLabelsHostReferencesApartFromRedaction(t *testing.T) {
 
 func TestCompactionPromptKeepsModelHistoryFreeOfTransportLabels(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	input, err := BuildCompactionInput(context.Background(), SessionInfo{ID: "s1"}, []ContextMessage{{
+	input := buildTestCompactionPage(t, SessionInfo{ID: "s1"}, []ContextMessage{{
 		Role: string(api.MessageRoleAssistant), Content: "I inspected the repository.",
 	}}, 8192, 512)
-	testutil.FailErr(t, "build compaction prompt", err)
 	prompt := input.Text
 	if !strings.Contains(prompt, "I inspected the repository.") || strings.Contains(prompt, "Data from model") {
 		t.Fatalf("compaction prompt leaked model transport metadata: %q", prompt)
