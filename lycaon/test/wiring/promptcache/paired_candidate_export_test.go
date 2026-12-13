@@ -821,6 +821,134 @@ func buildReplaySideReport(s PairedCaptureSummary, m PairedSideMetrics) *PairedR
 	}
 }
 
+type independentWorkloadSpec struct {
+	coordCalls          int
+	workerCalls         int
+	minUtilityCalls     int
+	filesRead           int
+	requireWrite        bool
+	workerJobsCompleted int
+	minWorkerOverlap    int
+	requireWorkerCheck  bool
+	restartBoots        int
+	requireRecall       bool
+}
+
+func independentReplayWorkloadSpec(workload string) (independentWorkloadSpec, bool) {
+	switch workload {
+	case "review_short":
+		return independentWorkloadSpec{
+			coordCalls:      40,
+			minUtilityCalls: 1,
+			filesRead:       37,
+			requireRecall:   true,
+		}, true
+	case "implementation_long":
+		return independentWorkloadSpec{
+			coordCalls:      300,
+			minUtilityCalls: 1,
+			filesRead:       296,
+			requireWrite:    true,
+			requireRecall:   true,
+		}, true
+	case "restart_mid_session":
+		return independentWorkloadSpec{
+			coordCalls:      300,
+			minUtilityCalls: 1,
+			filesRead:       296,
+			restartBoots:    2,
+			requireRecall:   true,
+		}, true
+	case "worker_fanout":
+		return independentWorkloadSpec{
+			coordCalls:          4,
+			workerCalls:         6,
+			minUtilityCalls:     1,
+			filesRead:           3,
+			workerJobsCompleted: 3,
+			minWorkerOverlap:    2,
+			requireWorkerCheck:  true,
+		}, true
+	default:
+		return independentWorkloadSpec{}, false
+	}
+}
+
+// validateReplayIndependentWorkloadCounts cross-checks actual captured
+// exchanges and completion counts against independent PC03 workload script
+// expectations so truncated self-consistent "complete" receipts cannot pass.
+func validateReplayIndependentWorkloadCounts(
+	side, workload string,
+	receipt PairedCaptureReceipt,
+) []string {
+	spec, ok := independentReplayWorkloadSpec(workload)
+	if !ok {
+		return []string{fmt.Sprintf("%s:independent_counts:unknown_workload(%q)", side, workload)}
+	}
+	var actualCoord, actualWorker, actualUtility int
+	for _, ex := range receipt.Exchanges {
+		switch ex.Producer {
+		case string(modelcall.ProducerCoordinator):
+			actualCoord++
+		case string(modelcall.ProducerWorker):
+			actualWorker++
+		default:
+			actualUtility++
+		}
+	}
+
+	var reasons []string
+	minTotal := spec.coordCalls + spec.workerCalls + spec.minUtilityCalls
+	if len(receipt.Exchanges) < minTotal {
+		reasons = append(reasons, fmt.Sprintf("%s:independent_counts:exchanges(got=%d,want>=%d)",
+			side, len(receipt.Exchanges), minTotal))
+	}
+	if receipt.Summary.TotalExchanges != len(receipt.Exchanges) {
+		reasons = append(reasons, fmt.Sprintf("%s:independent_counts:summary_total_exchanges(got=%d,actual=%d)",
+			side, receipt.Summary.TotalExchanges, len(receipt.Exchanges)))
+	}
+	if actualCoord != spec.coordCalls || receipt.Summary.CoordinatorCalls != spec.coordCalls {
+		reasons = append(reasons, fmt.Sprintf("%s:independent_counts:coordinator_calls(actual=%d,summary=%d,want=%d)",
+			side, actualCoord, receipt.Summary.CoordinatorCalls, spec.coordCalls))
+	}
+	if actualWorker != spec.workerCalls || receipt.Summary.WorkerCalls != spec.workerCalls {
+		reasons = append(reasons, fmt.Sprintf("%s:independent_counts:worker_calls(actual=%d,summary=%d,want=%d)",
+			side, actualWorker, receipt.Summary.WorkerCalls, spec.workerCalls))
+	}
+	if actualUtility < spec.minUtilityCalls || receipt.Summary.UtilityCalls < spec.minUtilityCalls {
+		reasons = append(reasons, fmt.Sprintf("%s:independent_counts:utility_calls(actual=%d,summary=%d,want>=%d)",
+			side, actualUtility, receipt.Summary.UtilityCalls, spec.minUtilityCalls))
+	}
+
+	c := receipt.Summary.Completion
+	if c.FilesRead != spec.filesRead {
+		reasons = append(reasons, fmt.Sprintf("%s:independent_counts:files_read(got=%d,want=%d)",
+			side, c.FilesRead, spec.filesRead))
+	}
+	if spec.requireWrite && !c.WriteVerified {
+		reasons = append(reasons, fmt.Sprintf("%s:independent_counts:missing_write_verified", side))
+	}
+	if c.WorkerJobsCompleted != spec.workerJobsCompleted {
+		reasons = append(reasons, fmt.Sprintf("%s:independent_counts:worker_jobs_completed(got=%d,want=%d)",
+			side, c.WorkerJobsCompleted, spec.workerJobsCompleted))
+	}
+	if spec.minWorkerOverlap > 0 && c.PeakWorkerOverlap < spec.minWorkerOverlap {
+		reasons = append(reasons, fmt.Sprintf("%s:independent_counts:peak_worker_overlap(got=%d,want>=%d)",
+			side, c.PeakWorkerOverlap, spec.minWorkerOverlap))
+	}
+	if spec.requireWorkerCheck && !c.WorkerPayloadsVerified {
+		reasons = append(reasons, fmt.Sprintf("%s:independent_counts:missing_worker_payloads_verified", side))
+	}
+	if spec.restartBoots > 0 && c.RestartBootsCompleted != spec.restartBoots {
+		reasons = append(reasons, fmt.Sprintf("%s:independent_counts:restart_boots_completed(got=%d,want=%d)",
+			side, c.RestartBootsCompleted, spec.restartBoots))
+	}
+	if spec.requireRecall && !(c.RecallStep1IndexOK && c.RecallStep2RecordOK && c.RecallSentinelOnWire && c.RecallSourceVerified) {
+		reasons = append(reasons, fmt.Sprintf("%s:independent_counts:incomplete_recall_evidence", side))
+	}
+	return reasons
+}
+
 func validateReplaySummaryAgainstExpectedCell(
 	side string,
 	s PairedCaptureSummary,
@@ -890,6 +1018,12 @@ func replayOnePairedCell(
 	cellMismatchReasons = append(cellMismatchReasons, validateReplaySummaryAgainstExpectedCell(
 		"candidate", candReceipt.Summary, cellID, workload, winSpec, routeKind, requireExplicitCap,
 	)...)
+	if baseReceipt.Summary.Outcome == "complete" {
+		cellMismatchReasons = append(cellMismatchReasons,
+			validateReplayIndependentWorkloadCounts("base", workload, baseReceipt)...)
+	}
+	cellMismatchReasons = append(cellMismatchReasons,
+		validateReplayIndependentWorkloadCounts("candidate", workload, candReceipt)...)
 
 	modelID := strings.TrimSpace(candReceipt.Summary.Model)
 	if modelID == "" {
@@ -1386,6 +1520,10 @@ func makeValidReplayReceiptPair(
 	routeKind string,
 ) (PairedCaptureReceipt, PairedCaptureReceipt) {
 	t.Helper()
+	spec, ok := independentReplayWorkloadSpec(workload)
+	if !ok {
+		t.Fatalf("unsupported workload %q", workload)
+	}
 	cellID := fmt.Sprintf("%s/%s/%s", workload, winSpec.ID, routeKind)
 	routeID := fmt.Sprintf("pc03-h48-%s-%s-%s", workload, winSpec.ID, routeKind)
 	modelID := "claude-sonnet-4-6"
@@ -1395,13 +1533,18 @@ func makeValidReplayReceiptPair(
 	candBody := buildAnthropicWireJSONForModel(t, modelID, standing, []string{h1}, "tail1", false)
 
 	comp := PairedCompletionEvidence{
-		FilesRead:            37,
-		WriteVerified:        workload == "implementation_long",
-		RecallStep1IndexOK:   true,
-		RecallStep2RecordOK:  true,
-		RecallSentinelOnWire: true,
-		RecallSourceVerified: true,
+		FilesRead:              spec.filesRead,
+		WriteVerified:          spec.requireWrite,
+		WorkerJobsCompleted:    spec.workerJobsCompleted,
+		PeakWorkerOverlap:      spec.minWorkerOverlap,
+		WorkerPayloadsVerified: spec.requireWorkerCheck,
+		RestartBootsCompleted:  spec.restartBoots,
+		RecallStep1IndexOK:     spec.requireRecall,
+		RecallStep2RecordOK:    spec.requireRecall,
+		RecallSentinelOnWire:   spec.requireRecall,
+		RecallSourceVerified:   spec.requireRecall,
 	}
+	totalExchanges := spec.coordCalls + spec.workerCalls + spec.minUtilityCalls
 	baseSummary := PairedCaptureSummary{
 		CellID:           cellID,
 		Workload:         workload,
@@ -1413,31 +1556,42 @@ func makeValidReplayReceiptPair(
 		Model:            modelID,
 		DeciderMode:      candidatePairedDeciderMode,
 		Outcome:          "complete",
-		TotalExchanges:   1,
-		CoordinatorCalls: 1,
+		TotalExchanges:   totalExchanges,
+		CoordinatorCalls: spec.coordCalls,
+		WorkerCalls:      spec.workerCalls,
+		UtilityCalls:     spec.minUtilityCalls,
 		Completion:       comp,
 	}
 	candSummary := baseSummary
 	if workload == "implementation_long" && winSpec.ID == "1m_explicit" {
 		candSummary.ExplicitCapProven = true
 	}
-	base := PairedCaptureReceipt{
-		Summary: baseSummary,
-		Exchanges: []PairedCapturedExchange{{
-			Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Method: http.MethodPost, Path: "/v1/messages",
-			Route: "POST /v1/messages", RouteID: routeID, Model: modelID, Producer: "coordinator",
-			Host: "127.0.0.1:1", StatusCode: 200, HasVolatileTail: true, RawBody: baseBody,
-		}},
+
+	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	baseEx := make([]PairedCapturedExchange, 0, totalExchanges)
+	candEx := make([]PairedCapturedExchange, 0, totalExchanges)
+	appendRole := func(producer string, count int) {
+		for i := 0; i < count; i++ {
+			seq := len(baseEx) + 1
+			ts := t0.Add(time.Duration(seq) * time.Second).Format(time.RFC3339Nano)
+			common := PairedCapturedExchange{
+				Sequence: seq, Timestamp: ts, Method: http.MethodPost, Path: "/v1/messages",
+				Route: "POST /v1/messages", RouteID: routeID, Model: modelID, Producer: producer,
+				Host: "127.0.0.1:1", StatusCode: 200, HasVolatileTail: true,
+			}
+			b, c := common, common
+			b.RawBody = baseBody
+			c.RawBody = candBody
+			baseEx = append(baseEx, b)
+			candEx = append(candEx, c)
+		}
 	}
-	cand := PairedCaptureReceipt{
-		Summary: candSummary,
-		Exchanges: []PairedCapturedExchange{{
-			Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Method: http.MethodPost, Path: "/v1/messages",
-			Route: "POST /v1/messages", RouteID: routeID, Model: modelID, Producer: "coordinator",
-			Host: "127.0.0.1:1", StatusCode: 200, HasVolatileTail: true, RawBody: candBody,
-		}},
-	}
-	return base, cand
+	appendRole(string(modelcall.ProducerCoordinator), spec.coordCalls)
+	appendRole(string(modelcall.ProducerWorker), spec.workerCalls)
+	appendRole(string(modelcall.ProducerSessionTitle), spec.minUtilityCalls)
+
+	return PairedCaptureReceipt{Summary: baseSummary, Exchanges: baseEx},
+		PairedCaptureReceipt{Summary: candSummary, Exchanges: candEx}
 }
 
 // TestPC11ReplayRejectsRenamedPairAndMissingEvidence verifies strict replay
@@ -1528,6 +1682,36 @@ func TestPC11ReplayRejectsRenamedPairAndMissingEvidence(t *testing.T) {
 		if docCell.Status != "incomparable" || docCell.Comparable || docCell.UnexpectedFailure ||
 			docCell.ModeledCostDelta != nil || docCell.SavingsPct != nil {
 			t.Fatalf("expected documented incomparable baseline without unexpected failure or cost deltas, got %+v", docCell)
+		}
+	})
+
+	t.Run("TruncatedSelfConsistentCompletePairFails", func(t *testing.T) {
+		baseDir, candDir := t.TempDir(), t.TempDir()
+		base, cand := makeValidReplayReceiptPair(t, "review_short", win131k, "direct_claude")
+		// Truncate both sides to 1 coordinator exchange and 0 utility calls while
+		// keeping summary counts self-consistent and claiming complete with 37 FilesRead.
+		truncate := func(r *PairedCaptureReceipt) {
+			r.Exchanges = r.Exchanges[:1]
+			r.Summary.TotalExchanges = 1
+			r.Summary.CoordinatorCalls = 1
+			r.Summary.WorkerCalls = 0
+			r.Summary.UtilityCalls = 0
+		}
+		truncate(&base)
+		truncate(&cand)
+		fn := pairedCaptureFileName("review_short", win131k.ID, "direct_claude")
+		writeCandidateCaptureJSONL(t, filepath.Join(baseDir, fn), base)
+		writeCandidateCaptureJSONL(t, filepath.Join(candDir, fn), cand)
+
+		cell := replayOnePairedCell(baseDir, candDir, "review_short", win131k, "direct_claude", sched, counter)
+		if cell.Status != "failed_or_unmatched" || cell.Comparable || !cell.UnexpectedFailure ||
+			cell.ModeledCostDelta != nil || cell.SavingsPct != nil {
+			t.Fatalf("expected truncated self-consistent complete pair to fail strict replay, got %+v", cell)
+		}
+		if !slices.ContainsFunc(cell.IncomparableOrErrorReasons, func(r string) bool {
+			return strings.Contains(r, "independent_counts:coordinator_calls")
+		}) {
+			t.Fatalf("expected independent_counts:coordinator_calls reason, got %v", cell.IncomparableOrErrorReasons)
 		}
 	})
 }
