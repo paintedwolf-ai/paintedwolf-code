@@ -95,6 +95,20 @@ const HOST_WIRE_MIRRORS: &[Entry] = &[
         },
     },
     Entry {
+        file: "src/files/open_local_path.rs",
+        rust_type: "Destination",
+        binding: Binding::NotHostWire {
+            reason: "Tauri IPC command argument from the webview, never engine output",
+        },
+    },
+    Entry {
+        file: "src/files/open_local_path.rs",
+        rust_type: "Formats",
+        binding: Binding::NotHostWire {
+            reason: "reads the bundled shared/local-file-formats.json asset, never engine output",
+        },
+    },
+    Entry {
         file: "src/http_transport/linux_proxy.rs",
         rust_type: "Reply",
         binding: Binding::Mirror {

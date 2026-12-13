@@ -10,8 +10,6 @@ use std::io::{BufRead, BufReader};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde::Deserialize;
-
 use crate::sidecar::daemon::attach_existing_daemon;
 use crate::sidecar::{SidecarInfo, SidecarState};
 
@@ -39,25 +37,6 @@ pub struct ProjectRootsCache {
     inner: Arc<Mutex<CacheState>>,
     #[cfg(test)]
     watcher_disabled: bool,
-}
-
-#[derive(Deserialize)]
-struct ProjectResponse {
-    id: String,
-    #[serde(default)]
-    roots: Vec<ProjectRootEntry>,
-}
-
-#[derive(Deserialize)]
-struct ProjectRootEntry {
-    path: String,
-}
-
-#[derive(Deserialize)]
-struct SseEnvelope {
-    topic: String,
-    #[serde(default)]
-    payload: serde_json::Value,
 }
 
 impl ProjectRootsCache {
@@ -225,17 +204,28 @@ fn fetch_project_roots(sidecar: &SidecarInfo, project_id: &str) -> Result<Vec<St
         .call();
     match response {
         Ok(resp) => {
-            let project: ProjectResponse = serde_json::from_reader(resp.into_reader())
+            let project: serde_json::Value = serde_json::from_reader(resp.into_reader())
                 .map_err(|e| format!("decode project roots from engine: {e}"))?;
-            if project.id != project_id {
+            let returned_id = project
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "engine response missing project id".to_string())?;
+            if returned_id != project_id {
                 return Err("engine returned mismatched project_id".to_string());
             }
-            Ok(project
-                .roots
-                .into_iter()
-                .map(|r| r.path.trim().to_string())
-                .filter(|p| !p.is_empty())
-                .collect())
+            let roots = project
+                .get("roots")
+                .and_then(|v| v.as_array())
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .filter_map(|entry| entry.get("path").and_then(|p| p.as_str()))
+                        .map(|p| p.trim().to_string())
+                        .filter(|p| !p.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok(roots)
         }
         Err(ureq::Error::Status(404, _)) => Err("project not found".to_string()),
         Err(ureq::Error::Status(status, _)) => {
@@ -304,21 +294,24 @@ fn handle_sse_data(state: &mut CacheState, data: &str) {
     if data.is_empty() {
         return;
     }
-    let Ok(envelope) = serde_json::from_str::<SseEnvelope>(data) else {
+    let Ok(envelope) = serde_json::from_str::<serde_json::Value>(data) else {
         state.entries.clear();
         state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
         return;
     };
-    match envelope.topic.as_str() {
+    let topic = envelope
+        .get("topic")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let payload = envelope.get("payload");
+    match topic {
         "project" => {
-            let project_id = envelope
-                .payload
-                .get("id")
+            let project_id = payload
+                .and_then(|p| p.get("id"))
                 .and_then(|v| v.as_str())
                 .or_else(|| {
-                    envelope
-                        .payload
-                        .get("project")
+                    payload
+                        .and_then(|p| p.get("project"))
                         .and_then(|p| p.get("id"))
                         .and_then(|v| v.as_str())
                 });
