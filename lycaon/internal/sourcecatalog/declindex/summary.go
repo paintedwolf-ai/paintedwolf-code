@@ -1,4 +1,4 @@
-package sourcecatalog
+package declindex
 
 import (
 	"context"
@@ -32,7 +32,7 @@ type declWarmSummaryCache struct {
 	maxExtLine   int64
 }
 
-func (s *declarationStore) lookupWarmSummary(key declWarmSummaryKey) (declWarmSummaryCache, bool) {
+func (s *Store) lookupWarmSummary(key declWarmSummaryKey) (declWarmSummaryCache, bool) {
 	s.summaryMu.Lock()
 	defer s.summaryMu.Unlock()
 	if s.cachedSummary == nil || s.cachedSummary.key != key {
@@ -41,7 +41,7 @@ func (s *declarationStore) lookupWarmSummary(key declWarmSummaryKey) (declWarmSu
 	return *s.cachedSummary, true
 }
 
-func (s *declarationStore) storeWarmSummary(entry declWarmSummaryCache) {
+func (s *Store) storeWarmSummary(entry declWarmSummaryCache) {
 	s.summaryMu.Lock()
 	cp := entry
 	s.cachedSummary = &cp
@@ -71,27 +71,31 @@ type WarmDeclarationPrefixResult struct {
 	Close          func()
 }
 
-// QueryWarmDeclarationsWithSummary executes the metadata/coverage verification,
-// exact caller-admission proof, full-stream byte/record aggregate, and indexed
-// prefix row query inside ONE read-only SQLite snapshot transaction.
+// QueryWarmWithSummary executes the metadata/coverage verification, exact
+// caller-admission proof, full-stream byte/record aggregate, and indexed prefix
+// row query inside ONE read-only SQLite snapshot transaction.
 // On repeated warm queries against an unchanged complete snapshot with a stable
 // AdmitsCacheKey, the verified admission and aggregate metrics are served in
 // O(1) from the snapshot-keyed summary cache, leaving only the B-tree prefix
 // range scan.
-func (c *TreeStores) QueryWarmDeclarationsWithSummary(
+func (m *Manager) QueryWarmWithSummary(
 	ctx context.Context,
-	req DeclarationQuery,
+	key string,
+	req Query,
 	extFields, lineNumber bool,
 ) (WarmDeclarationPrefixResult, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return WarmDeclarationPrefixResult{}, false, err
+	}
+	if m == nil {
+		return WarmDeclarationPrefixResult{}, false, nil
 	}
 	if len(req.Drafts) > 0 || normalizeDir(req.SubtreePrefix) != "." || req.Prefix == "" {
 		return WarmDeclarationPrefixResult{}, false, nil
 	}
 	extractor := req.Extractor
 	if extractor == nil {
-		extractor = c.defaultDeclarationExtractor()
+		extractor = m.DefaultExtractor()
 	}
 	if extractor == nil {
 		return WarmDeclarationPrefixResult{}, false, nil
@@ -100,15 +104,13 @@ func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 	if parserVersion == "" {
 		parserVersion = "v1"
 	}
-	store, err := c.declarationStoreFor(req.ProjectID, req.Root)
+	store, err := m.StoreFor(key, req.ProjectID, req.RootID, req.RootPath)
 	if err != nil {
 		return WarmDeclarationPrefixResult{}, false, err
 	}
-	if store.isRetired() || store.isWarming() || c.isRootFenced(req.ProjectID, store.root.Path) {
+	if store.IsRetired() || store.isWarming() || m.isRootFenced(req.ProjectID, store.rootPath) {
 		return WarmDeclarationPrefixResult{}, false, nil
 	}
-
-	policy := c.policyFor(ctx, store.root.Path).forRoot(store.root)
 
 	db, releaseDB, ok, err := store.acquireWarmDB(ctx, parserVersion)
 	if err != nil || !ok {
@@ -121,14 +123,17 @@ func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 		}
 	}()
 
-	reader, _, rErr := c.OpenIndex(ctx, req.ProjectID, store.root, 0)
-	if rErr != nil || reader == nil {
+	if req.OpenCleanIndex == nil {
+		return WarmDeclarationPrefixResult{}, false, nil
+	}
+	cleanIdx, idxOK := req.OpenCleanIndex(ctx)
+	if !idxOK || cleanIdx == nil {
 		return WarmDeclarationPrefixResult{}, false, nil
 	}
 	keepReader := false
 	defer func() {
 		if !keepReader {
-			_ = reader.Close()
+			_ = cleanIdx.Close()
 		}
 	}()
 
@@ -143,14 +148,14 @@ func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 		return WarmDeclarationPrefixResult{}, false, err
 	}
 	dirty := store.snapshotDirty()
-	proof, frontier, pErr := reader.ValidateScopeCoverage(ctx, ".")
-	if pErr != nil || !proof.Clean() || len(frontier) > 0 {
+	snapInstance, snapCatalogRev, clean := cleanIdx.ValidateCoverage(ctx)
+	if !clean {
 		return WarmDeclarationPrefixResult{}, false, nil
 	}
-	reqScopeMask := declScopeMask(req.Scope)
+	reqScopeMask := req.Scope.Mask()
 	if !meta.completeSnapshot ||
-		meta.catalogInstance != proof.Instance ||
-		meta.catalogRevision != proof.Revision ||
+		meta.catalogInstance != snapInstance ||
+		meta.catalogRevision != snapCatalogRev ||
 		(reqScopeMask&^meta.verifiedScope) != 0 ||
 		dirty.hasAnyAfter(meta.verifiedSeq) {
 		return WarmDeclarationPrefixResult{}, false, nil
@@ -159,13 +164,13 @@ func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 	cacheKey := declWarmSummaryKey{
 		parserVersion:   parserVersion,
 		revision:        meta.revision,
-		catalogInstance: proof.Instance,
-		catalogRevision: proof.Revision,
+		catalogInstance: snapInstance,
+		catalogRevision: snapCatalogRev,
 		verifiedSeq:     meta.verifiedSeq,
 		scopeMask:       reqScopeMask,
 		admitsCacheKey:  req.AdmitsCacheKey,
 	}
-	summary, err := loadOrComputeWarmSummaryTx(ctx, tx, store, cacheKey, req, policy)
+	summary, err := loadOrComputeWarmSummaryTx(ctx, tx, store, cacheKey, req, m.pathAllowed)
 	if err != nil {
 		return WarmDeclarationPrefixResult{}, false, err
 	}
@@ -181,20 +186,18 @@ func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 
 	snapRevision := meta.revision
 	snapVerifiedSeq := meta.verifiedSeq
-	snapInstance := proof.Instance
-	snapCatalogRev := proof.Revision
 
 	keepDB = true
 	keepReader = true
 	revalidate := func(rctx context.Context) bool {
-		if rctx.Err() != nil || store.isRetired() || c.isRootFenced(req.ProjectID, store.root.Path) {
+		if rctx.Err() != nil || store.IsRetired() || m.isRootFenced(req.ProjectID, store.rootPath) {
 			return false
 		}
 		if store.snapshotDirty().hasAnyAfter(snapVerifiedSeq) {
 			return false
 		}
-		p, f, err := reader.ValidateScopeCoverage(rctx, ".")
-		if err != nil || !p.Clean() || len(f) > 0 || p.Instance != snapInstance || p.Revision != snapCatalogRev {
+		inst, rev, ok := cleanIdx.ValidateCoverage(rctx)
+		if !ok || inst != snapInstance || rev != snapCatalogRev {
 			return false
 		}
 		var curParser string
@@ -205,7 +208,7 @@ func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 		return curParser == parserVersion && curRev == snapRevision
 	}
 	closeFn := sync.OnceFunc(func() {
-		_ = reader.Close()
+		_ = cleanIdx.Close()
 		releaseDB()
 	})
 	return WarmDeclarationPrefixResult{
@@ -220,12 +223,12 @@ func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 
 // acquireWarmDB acquires a read lease on the pooled declaration DB without
 // creating a missing store or resetting a mismatched parser version.
-func (s *declarationStore) acquireWarmDB(ctx context.Context, parserVersion string) (*sql.DB, func(), bool, error) {
+func (s *Store) acquireWarmDB(ctx context.Context, parserVersion string) (*sql.DB, func(), bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, false, err
 	}
 	s.dbMu.Lock()
-	if s.isRetired() || s.isWarming() || s.dbSwitching || s.dbClosing {
+	if s.IsRetired() || s.isWarming() || s.dbSwitching || s.dbClosing {
 		s.dbMu.Unlock()
 		return nil, nil, false, nil
 	}
@@ -247,21 +250,21 @@ func (s *declarationStore) acquireWarmDB(ctx context.Context, parserVersion stri
 	s.dbMu.Unlock()
 
 	var db *sql.DB
-	var meta declMetaRecord
+	var meta metaRecord
 	var openErr error
 	if _, statErr := os.Stat(s.file); errors.Is(statErr, os.ErrNotExist) {
 		openErr = statErr
 	} else if statErr != nil {
 		openErr = statErr
 	} else {
-		db, openErr = openDeclarationDB(ctx, s.file)
+		db, openErr = openDB(ctx, s.file)
 		if openErr == nil {
-			meta, openErr = readDeclMeta(ctx, db)
+			meta, openErr = readMeta(ctx, db)
 		}
 	}
 
 	s.dbMu.Lock()
-	if openErr != nil || meta.parserVersion != parserVersion || s.isRetired() || s.isWarming() {
+	if openErr != nil || meta.parserVersion != parserVersion || s.IsRetired() || s.isWarming() {
 		if db != nil {
 			s.dbClosing = true
 			s.dbMu.Unlock()
@@ -293,17 +296,17 @@ func (s *declarationStore) acquireWarmDB(ctx context.Context, parserVersion stri
 func loadOrComputeWarmSummaryTx(
 	ctx context.Context,
 	tx *sql.Tx,
-	store *declarationStore,
+	store *Store,
 	cacheKey declWarmSummaryKey,
-	req DeclarationQuery,
-	policy walkPolicy,
+	req Query,
+	pathAllowed func(string, Scope) bool,
 ) (declWarmSummaryCache, error) {
 	if req.AdmitsCacheKey != "" {
 		if cached, hit := store.lookupWarmSummary(cacheKey); hit {
 			return cached, nil
 		}
 	}
-	admittedOK, err := verifyDeclFilesAdmittedTx(ctx, tx, req.Scope, policy, req.Admits, req.AdmitsDir)
+	admittedOK, err := verifyDeclFilesAdmittedTx(ctx, tx, req.Scope, req.Boundary, req.Admits, req.AdmitsDir, pathAllowed)
 	if err != nil {
 		return declWarmSummaryCache{}, err
 	}
@@ -331,9 +334,9 @@ func loadOrComputeWarmSummaryTx(
 	return summary, nil
 }
 
-func readDeclMetaTx(ctx context.Context, tx *sql.Tx, parserVersion string) (declMetaRecord, bool, error) {
+func readDeclMetaTx(ctx context.Context, tx *sql.Tx, parserVersion string) (metaRecord, bool, error) {
 	var (
-		meta     declMetaRecord
+		meta     metaRecord
 		complete int
 	)
 	err := tx.QueryRowContext(
@@ -346,13 +349,13 @@ func readDeclMetaTx(ctx context.Context, tx *sql.Tx, parserVersion string) (decl
 	)
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return declMetaRecord{}, false, nil
+			return metaRecord{}, false, nil
 		}
-		return declMetaRecord{}, false, err
+		return metaRecord{}, false, err
 	}
 	meta.completeSnapshot = complete != 0
 	if meta.parserVersion != parserVersion {
-		return declMetaRecord{}, false, nil
+		return metaRecord{}, false, nil
 	}
 	return meta, true, nil
 }
@@ -360,9 +363,10 @@ func readDeclMetaTx(ctx context.Context, tx *sql.Tx, parserVersion string) (decl
 func verifyDeclFilesAdmittedTx(
 	ctx context.Context,
 	tx *sql.Tx,
-	scope FileScope,
-	policy walkPolicy,
+	scope Scope,
+	boundary BoundaryFunc,
 	admits, admitsDir func(string) bool,
+	pathAllowed func(string, Scope) bool,
 ) (bool, error) {
 	var issueCount int64
 	if err := tx.QueryRowContext(
@@ -384,7 +388,7 @@ func verifyDeclFilesAdmittedTx(
 		if err := rows.Scan(&p); err != nil {
 			return false, err
 		}
-		if !declarationCallerAdmitsFile(p, scope, policy, admits, admitsDir) {
+		if !callerAdmitsFile(p, scope, boundary, admits, admitsDir, pathAllowed) {
 			return false, nil
 		}
 	}
@@ -440,7 +444,7 @@ FROM (
 	return agg, nil
 }
 
-func queryDeclPrefixTx(ctx context.Context, tx *sql.Tx, req DeclarationQuery) ([]DeclarationRow, error) {
+func queryDeclPrefixTx(ctx context.Context, tx *sql.Tx, req Query) ([]DeclarationRow, error) {
 	var (
 		query string
 		args  []any

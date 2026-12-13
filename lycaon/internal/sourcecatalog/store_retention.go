@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 )
 
 // treeTouchInterval bounds how often an open stamps last use on the file.
@@ -571,7 +572,6 @@ type TreeStores struct {
 	diagSampler     *DiagnosticSampler
 	diagActive      bool
 	coverage        atomic.Pointer[func(CoverageChange)]
-	declMu          sync.Mutex
-	declStores      map[string]*declarationStore
-	declExtractor   DeclarationExtractor
+	declOnce        sync.Once
+	decl            *declindex.Manager
 }
