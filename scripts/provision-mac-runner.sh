@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 host=$1
 remote() {
 	ssh -o BatchMode=yes -o PreferredAuthentications=publickey -o ForwardAgent=no \
-		-o ControlPath=none -o ServerAliveInterval=30 "$host" "$@"
+		-o StrictHostKeyChecking=yes -o ControlPath=none -o ServerAliveInterval=30 "$host" "$@"
 }
 
 commit=$(git rev-parse HEAD)
@@ -41,5 +41,11 @@ set -euo pipefail
 export REPO_DIR="$PWD/repo"
 export PW_ARTIFACT_ROOT="$PWD/artifacts" PW_TEST_CHECKOUT_CACHE="$PWD/lint"
 export BIALY_HEADS_DIR="$PWD/heads"
+revoke_direnv() {
+	if [[ -x /opt/homebrew/bin/direnv ]]; then
+		/opt/homebrew/bin/direnv deny "$REPO_DIR"
+	fi
+}
+trap revoke_direnv EXIT
 bash repo/scripts/provision-host.sh --runner
 REMOTE

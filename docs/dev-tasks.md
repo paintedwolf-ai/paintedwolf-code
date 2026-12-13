@@ -40,12 +40,32 @@ The Nix flake also provides Linux development shells (`nix develop`). Nix builds
 Verification copies the staged Git bundle into its captured tree but never
 provisions a missing one, so a fresh worktree fetches it first. Hosted lanes
 and offline hosts prepare their inputs with `./task setup-dev -- --ci-inputs`
-and related flags; `./task --summary setup-dev` lists them. On a fresh macOS
-host, `scripts/provision-host.sh` does everything except GitHub SSH access,
-passwordless sudo and `gh auth login`.
+and related flags; `./task --summary setup-dev` lists them. Run `./task` from the repository root.
+With direnv, setup allows `.envrc` so bare `task` works too.
 
-Run `./task` from the repository root. With direnv, setup allows `.envrc` so
-bare `task` works too; setup never edits shell startup files.
+### Apple silicon hosts
+
+Start with a selected, licensed Xcode installation. On the Mac itself,
+`scripts/provision-host.sh` prepares a persistent checkout at
+`~/git/github/paintedwolf-code` (override with `REPO_DIR`). It installs Homebrew
+with noninteractive sudo if needed, adds Homebrew and rustup to `~/.zshenv`,
+and downloads the Metal toolchain if missing. Cloning a missing checkout also
+requires `gh auth login` and repository access.
+
+For an ephemeral Mac, run `scripts/provision-mac-runner.sh user@host` from a
+trusted checkout on your workstation. Verify the host key and configure SSH
+key access first. The script sends the committed HEAD snapshot and verified
+decision heads from the local bin cache (override with `BIALY_HEADS_DIR`).
+It needs no agent forwarding or remote GitHub login. It leaves SSH settings,
+firewall policy, VM setup, and account authentication to the operator.
+
+The runner installs additional command-line tools, prepares analysis and
+verification inputs, runs development setup, installs Chromium and WebKit,
+and checks the managed browser, bundled Git, and sample Go and Python tests.
+The temporary checkout and build outputs are removed on exit. Toolchains,
+shared caches and model files remain for subsequent jobs. If the remote
+decision heads differ, verify that no jobs need them before moving them
+aside and rerunning setup.
 
 ### Build outputs, caches, and locks
 

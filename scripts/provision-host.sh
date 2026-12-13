@@ -127,7 +127,24 @@ if "$runner"; then
 	# setup-dev permits these components to fail on offline developer machines.
 	test -x lycaon-den/src-tauri/engine-root/gitengine/bin/git
 	LYCAON_DEV=1 "$(python3 scripts/artifact_paths.py build "$PWD")/lycaon-dev" browser ensure
-	(cd lycaon-den && ./node_modules/.bin/playwright install chromium webkit)
+	(
+		cd lycaon-den
+		./node_modules/.bin/playwright install chromium webkit
+		node --input-type=module <<'JS'
+import { chromium, webkit } from "@playwright/test";
+for (const engine of [chromium, webkit]) {
+  const browser = await engine.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent("<button>test</button>");
+    await page.locator("button").click();
+    console.log(engine.name(), browser.version(), "ok");
+  } finally {
+    await browser.close();
+  }
+}
+JS
+	)
 	./task test:digest -- ./internal/sourceblob
 	./task test:runner -- -k test_shell_resources_execution
 	./task test:status
