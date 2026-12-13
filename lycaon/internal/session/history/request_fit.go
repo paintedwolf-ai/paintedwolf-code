@@ -325,9 +325,11 @@ func withOmissionNotice(ctx context.Context, recall bool, kept []api.Message, om
 func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, recall bool, history []api.Message, omission requestOmission, record *messageview.Continuation, cfg compaction.CompactionConfig, tokens int, shrinkTools bool) ([]api.Message, error) {
 	rows := make([]api.Message, 0, len(history))
 	prior := false
+	priorNoticeTokens := 0
 	for i, row := range history {
 		if messageview.IsHistoryCoverageNotice(row) {
 			prior = true
+			priorNoticeTokens += compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI([]api.Message{row}))
 			for _, after := range history[i+1:] {
 				if after.Ord > 0 {
 					omission.throughDropped = max(omission.throughDropped, after.Ord-1)
@@ -393,12 +395,16 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 		}
 	}
 	contexts := compaction.ContextMessagesFromAPI(rows)
-	fitted := compaction.DeterministicFitWithReserve(cfg, contexts, tokens, reserve)
-	if canShrinkTools && compaction.EstimateMessagesTokens(fitted) > tokens {
+	fitTokens := tokens
+	if prior && priorNoticeTokens > 0 {
+		fitTokens = max(1, tokens-priorNoticeTokens)
+	}
+	fitted := compaction.DeterministicFitWithReserve(cfg, contexts, fitTokens, reserve)
+	if canShrinkTools && compaction.EstimateMessagesTokens(fitted) > fitTokens {
 		rows = projectRecordedToolBodies(ctx, recall, rows)
 		cfg.KeepRecentMessages = max(1, retainedToolTailMessages(rows, 0))
 		contexts = compaction.ContextMessagesFromAPI(rows)
-		fitted = compaction.DeterministicFitWithReserve(cfg, contexts, tokens, reserve)
+		fitted = compaction.DeterministicFitWithReserve(cfg, contexts, fitTokens, reserve)
 	}
 	firstDropped, through := omittedOrdinals(rows, fitted)
 	if through > 0 {
