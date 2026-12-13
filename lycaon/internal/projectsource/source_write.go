@@ -2,7 +2,6 @@ package projectsource
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -209,7 +208,7 @@ func applyProjectSourceWrite(plan *sourceWritePlan) error {
 				return ErrSourceWriteConflict
 			}
 			defer func() { _ = f.Close() }()
-			got, _, exceeded, err := streamBoundedSHA256(context.Background(), f, SourceWriteMaxBytes)
+			got, _, exceeded, err := streamBoundedSHA256Check(f, SourceWriteMaxBytes, nil)
 			if err != nil || exceeded || got != plan.BaseSHA256 {
 				return ErrSourceWriteConflict
 			}

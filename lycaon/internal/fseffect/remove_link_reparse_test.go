@@ -1,3 +1,5 @@
+//go:build windows
+
 package fseffect
 
 import (
@@ -103,6 +105,7 @@ func TestParseWindowsReparseTargetNormalization(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := parseWindowsReparseTarget(tc.buf)
 			testutil.FailErr(t, "parseWindowsReparseTarget", err)
 			if got != tc.want {
@@ -145,6 +148,7 @@ func TestParseWindowsReparseTargetRejectsMalformedBuffers(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if got, err := parseWindowsReparseTarget(tc.buf); err == nil {
 				t.Fatalf("expected error, got %q", got)
 			} else if !strings.Contains(err.Error(), "symbolic link changed before removal") {
