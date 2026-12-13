@@ -217,16 +217,12 @@ func (c *re04ScreenedLoopbackClient) Complete(ctx context.Context, req modelcall
 	if reg == nil {
 		return nil, fmt.Errorf("fail-closed: RE04 llm.Registry unavailable")
 	}
-	screened, err := reg.ScreenOutbound(ctx, llm.ScreenDestination{ID: "openai", ProviderID: "openai"}, req)
-	if err != nil {
-		return nil, err
-	}
-	prodKind, err := resolveProductionProducerKind(ctx, screened)
+	prodKind, err := resolveProductionProducerKind(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 	step := int(c.seq.Add(1))
-	lid := strings.TrimSpace(screened.Debug.CallID)
+	lid := strings.TrimSpace(req.Debug.CallID)
 	if lid == "" {
 		lid = fmt.Sprintf("re04-call-%03d", step)
 	}
@@ -268,11 +264,21 @@ func (c *re04ScreenedLoopbackClient) Complete(ctx context.Context, req modelcall
 	}))
 	defer fwd.Close()
 
-	op := openaicompat.New("openai", fwd.URL, "fixture-key", []modelinfo.Entry{{ID: "gpt-5.4"}}).WithPromptCache(c.policy)
+	// Bind loopback at the production Registry transport boundary so every call
+	// traverses Registry.Get -> decorateProvider (OutboundSecretScreen, thinking
+	// policy, budgeting, rate gate) -> real openaicompat adapter.
+	providerID := fmt.Sprintf("pc03-loopback-%d", step)
+	op := openaicompat.New(providerID, fwd.URL, "fixture-key", []modelinfo.Entry{{ID: "gpt-5.4", ContextLength: 1048576}}).WithPromptCache(c.policy)
 	defer op.CloseIdleConnections()
-
-	screened.Model = "gpt-5.4"
-	return op.Complete(ctx, screened)
+	if rErr := reg.Register(op); rErr != nil {
+		return nil, fmt.Errorf("register loopback provider %s: %w", providerID, rErr)
+	}
+	decorated, gErr := reg.Get(providerID)
+	if gErr != nil {
+		return nil, fmt.Errorf("resolve loopback provider %s via Registry.Get: %w", providerID, gErr)
+	}
+	req.Model = "gpt-5.4"
+	return decorated.Complete(ctx, req)
 }
 
 func (c *re04ScreenedLoopbackClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
@@ -663,7 +669,11 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 	testutil.FailErr(t, "write docs/AGENTS.md", os.WriteFile(filepath.Join(workspaceDir, "docs", "AGENTS.md"), []byte("Nested docs review policy.\n"), 0o600))
 	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(workspaceDir, "pkg"), 0o700))
 	for i := 1; i < cell.ExpectedCoordinatorSends; i++ {
-		body := fmt.Sprintf("package reviewpkg\n\n// Module %02d exported review symbol.\nfunc ReviewAnchor%02d() string { return \"anchor-%02d\" }\n", i, i, i)
+		hidden := ""
+		if i == 1 {
+			hidden = "\nconst hiddenReviewSentinel = \"HIDDEN_SENTINEL_REV_6183\"\n"
+		}
+		body := fmt.Sprintf("package reviewpkg\n\n// Module %02d exported review symbol.\nfunc ReviewAnchor%02d() string { return \"anchor-%02d\" }\n%s", i, i, i, hidden)
 		testutil.FailErr(t, fmt.Sprintf("write pkg/mod%02d.go", i), os.WriteFile(filepath.Join(workspaceDir, "pkg", fmt.Sprintf("mod%02d.go", i)), []byte(body), 0o600))
 	}
 
@@ -699,7 +709,9 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 						recalledHandles[anchor] = true
 					}
 				}
-				if m.ToolResult.Tool == "recall" && m.ToolResult.Outcome != api.ToolResultOutcomeRejected && strings.Contains(m.ToolResult.Content, "ReviewAnchor01") {
+				if m.ToolResult.Tool == "recall" && m.ToolResult.Outcome == api.ToolResultOutcomeCompleted &&
+					strings.Contains(m.ToolResult.Content, "HIDDEN_SENTINEL_REV_6183") &&
+					strings.Contains(m.ToolResult.Content, "mod01.go") {
 					sawRecallRecovery = true
 				}
 			}

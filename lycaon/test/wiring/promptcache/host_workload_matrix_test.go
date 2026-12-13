@@ -101,29 +101,56 @@ func waitForAssistantText(t *testing.T, ctx context.Context, h *wiring.Harness, 
 	return nil
 }
 
-func hasNonRejectedRecallContaining(msgs []api.Message, substr string) bool {
+// hasCompletedRecallWithHiddenValue requires an explicitly Completed recall
+// tool result containing BOTH a hidden sentinel (present only in the original
+// file read, never in prompts/queries/checkpoints) AND its source file hint.
+func hasCompletedRecallWithHiddenValue(msgs []api.Message, hiddenSentinel, sourceHint string) bool {
 	for _, m := range msgs {
 		if m.Role == api.MessageRoleTool && m.ToolResult != nil &&
 			m.ToolResult.Tool == "recall" &&
-			m.ToolResult.Outcome != api.ToolResultOutcomeRejected &&
-			strings.Contains(m.ToolResult.Content, substr) {
+			m.ToolResult.Outcome == api.ToolResultOutcomeCompleted &&
+			strings.Contains(m.ToolResult.Content, hiddenSentinel) &&
+			strings.Contains(m.ToolResult.Content, sourceHint) {
 			return true
 		}
 	}
 	return false
 }
 
+// verifyWorkerFanoutResults enforces independent per-job send counts and
+// distinct per-job hidden payloads (catching swapped results and per-job count
+// skew even when aggregate worker totals match).
+func verifyWorkerFanoutResults(jobSends map[string]int, jobPayloads map[string]string, expectedSendsPerJob int, expectedHiddenByJob map[string]string) error {
+	for job, wantHidden := range expectedHiddenByJob {
+		if got := jobSends[job]; got != expectedSendsPerJob {
+			return fmt.Errorf("worker job %s sends = %d, want %d", job, got, expectedSendsPerJob)
+		}
+		payload := jobPayloads[job]
+		if !strings.Contains(payload, wantHidden) {
+			return fmt.Errorf("worker job %s swapped/mismatched payload: missing %q", job, wantHidden)
+		}
+		for otherJob, otherHidden := range expectedHiddenByJob {
+			if otherJob != job && strings.Contains(payload, otherHidden) {
+				return fmt.Errorf("worker job %s swapped/mismatched payload: unexpectedly contains %s's %q", job, otherJob, otherHidden)
+			}
+		}
+	}
+	return nil
+}
+
 // TestPC03HostWorkloadImplementationLong300 executes the sustained 300-call
-// implementation workload and the explicit 1M in-workload above-cap proof
-// through real host wiring (wiring.BuildForTestAt + Submissions.Prompt +
-// Registry.ScreenOutbound + real SQLite persistence + real read/recall tools +
-// strict promptcachesim.Simulator).
+// implementation workload (with real history eviction before hidden-value
+// recall) plus the supplemental explicit 1M in-workload above-cap proof through
+// real host wiring (wiring.BuildForTestAt + Submissions.Prompt + production
+// Registry.Get decorator chain + real SQLite persistence + real read/recall
+// tools + strict promptcachesim.Simulator).
 func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
 
-	t.Run("implementation_long/131k_auto/300_calls_with_recall", func(t *testing.T) {
+	t.Run("implementation_long/32k_auto/300_calls_eviction_and_hidden_recall", func(t *testing.T) {
 		const totalCalls = 300
+		const hiddenSentinel = "HIDDEN_SENTINEL_IMPL_7492"
 		t0 := time.Date(2026, 12, 13, 15, 0, 0, 0, time.UTC)
 		clk := promptcachesim.NewFakeClock(t0)
 		sim := promptcachesim.NewSimulator(clk)
@@ -134,6 +161,8 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		var mu sync.Mutex
 		coordCalls := 0
 		totalCacheReads := 0
+		sawHiddenInActiveTurn2 := false
+		sawHiddenEvictedBeforeRecall := false
 		var attempts []ObservedWireAttempt
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -154,6 +183,12 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			}
 			n := coordCalls
 			totalCacheReads += res.Bins.Read
+			if prod == modelcall.ProducerCoordinator && n == 2 && strings.Contains(string(raw), hiddenSentinel) {
+				sawHiddenInActiveTurn2 = true
+			}
+			if prod == modelcall.ProducerCoordinator && n == totalCalls-1 && !strings.Contains(string(raw), hiddenSentinel) {
+				sawHiddenEvictedBeforeRecall = true
+			}
 			attempts = append(attempts, ObservedWireAttempt{
 				TransportID:  lid,
 				Route:        r.URL.Path,
@@ -176,6 +211,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 					Args: map[string]any{"path": fmt.Sprintf("pkg/mod%03d.go", n)},
 				}}, "")
 			case n == totalCalls-1:
+				// Search by ImplAnchor001 (NOT the hidden sentinel!) to prove recall recovers the hidden value.
 				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, []openAIToolCallSpec{{
 					ID:   fmt.Sprintf("call_impl_recall_%03d", n),
 					Name: "recall",
@@ -187,7 +223,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 					},
 				}}, "")
 			default:
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, nil, "Implementation 300-call sweep complete; recalled ImplAnchor001.")
+				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, nil, "Implementation 300-call sweep complete.")
 			}
 		}))
 		t.Cleanup(srv.Close)
@@ -206,13 +242,20 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			},
 		}
 		h = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client))
-		configureHostWindow(h, 131072, compaction.WindowSourceAuto, totalCalls+10)
+		configureHostWindow(h, 32768, compaction.WindowSourceAuto, totalCalls+10)
 
 		workspaceDir := t.TempDir()
-		testutil.FailErr(t, "write root AGENTS.md", os.WriteFile(filepath.Join(workspaceDir, "AGENTS.md"), []byte(strings.Repeat("Root policy directive. ", 600)), 0o600))
+		testutil.FailErr(t, "write root AGENTS.md", os.WriteFile(filepath.Join(workspaceDir, "AGENTS.md"), []byte(strings.Repeat("Root policy directive. ", 200)), 0o600))
 		testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(workspaceDir, "pkg"), 0o700))
+		// ~750 bytes per file × 298 reads ≈ 223 KB (~55k tokens) exceeds the 32K live budget (24,576),
+		// causing real host history fitting to evict turn 1's mod001.go result before recall at call 299.
+		moduleFiller := strings.Repeat("// implementation module verification evidence line\n", 14)
 		for i := 1; i < totalCalls-1; i++ {
-			body := fmt.Sprintf("package implpkg\n\nfunc ImplAnchor%03d() string { return \"impl-%03d\" }\n", i, i)
+			hiddenLine := ""
+			if i == 1 {
+				hiddenLine = fmt.Sprintf("const hiddenImplValue = %q\n", hiddenSentinel)
+			}
+			body := fmt.Sprintf("package implpkg\n\nfunc ImplAnchor%03d() string { return \"impl-%03d\" }\n%s%s", i, i, hiddenLine, moduleFiller)
 			testutil.FailErr(t, fmt.Sprintf("write pkg/mod%03d.go", i), os.WriteFile(filepath.Join(workspaceDir, "pkg", fmt.Sprintf("mod%03d.go", i)), []byte(body), 0o600))
 		}
 
@@ -226,27 +269,37 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		testutil.FailErr(t, "submit prompt", err)
 
 		msgs := waitForAssistantText(t, ctx, h, sess.ID, "Implementation 300-call sweep complete", 100*time.Second)
-		if !hasNonRejectedRecallContaining(msgs, "ImplAnchor001") {
-			t.Fatal("implementation_long expected non-rejected recall tool recovery of ImplAnchor001")
-		}
 
 		mu.Lock()
 		observed := append([]ObservedWireAttempt(nil), attempts...)
 		reads := totalCacheReads
+		inTurn2 := sawHiddenInActiveTurn2
+		evicted := sawHiddenEvictedBeforeRecall
 		mu.Unlock()
+
+		if !inTurn2 {
+			t.Fatal("implementation_long expected hidden sentinel from mod001.go to enter active history on turn 2")
+		}
+		if !evicted {
+			t.Fatal("implementation_long expected turn 1 hidden sentinel to leave active wire history under 32K window before recall at call 299")
+		}
+		if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "mod001.go") {
+			t.Fatalf("implementation_long expected Completed recall tool result recovering hidden sentinel %q with source mod001.go", hiddenSentinel)
+		}
 		if reads == 0 {
 			t.Fatal("implementation_long expected warm prompt-cache reads across 300 turns")
 		}
 
+		// Pre-declared independent expectation for 300 coordinator sends.
 		manifest := AllowanceManifest{
 			WorkloadID:   "implementation_long",
-			WindowCellID: "131k_auto",
+			WindowCellID: "32k_auto",
 			SendInventory: []ProducerOccurrenceAllowance{{
 				Kind:                  modelcall.ProducerCoordinator,
 				Purpose:               "turn",
 				ExpectedAttempts:      totalCalls,
 				ExpectedSends:         totalCalls,
-				MaxInputTokensPerSend: 131072,
+				MaxInputTokensPerSend: 32768,
 				BudgetSource:          "compaction.yaml",
 			}},
 		}
@@ -259,12 +312,13 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		}
 	})
 
-	t.Run("implementation_long/1m_explicit/in_workload_above_auto_cap", func(t *testing.T) {
-		// Drive real workspace reads inside a 1M explicit-window host session until
-		// the real host-assembled transcript crosses cfg.MaxLiveBudgetTokens (196608)
-		// DURING the workload (not a standalone synthetic payload).
+	t.Run("implementation_long/1m_explicit/supplemental_in_workload_above_auto_cap", func(t *testing.T) {
+		// Supplemental 38-send explicit 1M window proof: drives real workspace reads
+		// inside a host session until the real host-assembled transcript crosses
+		// cfg.MaxLiveBudgetTokens (196608) DURING the workload itself.
 		const readTurns = 36
-		const totalCalls = readTurns + 2 // 36 reads + 1 recall + 1 final answer = 38 sends
+		const totalCalls = readTurns + 2
+		const hiddenSentinel = "HIDDEN_SENTINEL_1M_5519"
 		t0 := time.Date(2026, 12, 13, 15, 30, 0, 0, time.UTC)
 		clk := promptcachesim.NewFakeClock(t0)
 		sim := promptcachesim.NewSimulator(clk)
@@ -328,7 +382,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 					},
 				}}, "")
 			default:
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, nil, "1M explicit in-workload sweep complete; recalled ExplicitAnchor01.")
+				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, nil, "1M explicit in-workload sweep complete.")
 			}
 		}))
 		t.Cleanup(srv.Close)
@@ -351,12 +405,14 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 
 		workspaceDir := t.TempDir()
 		testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(workspaceDir, "pkg"), 0o700))
-		// Each file is ~26 KB of real Go source (~6,500 tokens); 36 real reads accumulate
-		// > 220,000 tokens in the real host transcript (> 196,608 auto cap, < 786,432 explicit cap).
 		fillerLine := "// sustained explicit-window verification evidence line for host transcript accumulation\n"
 		filler := strings.Repeat(fillerLine, 290)
 		for i := 1; i <= readTurns; i++ {
-			body := fmt.Sprintf("package largepkg\n\nfunc ExplicitAnchor%02d() string { return \"explicit-%02d\" }\n%s", i, i, filler)
+			hiddenLine := ""
+			if i == 1 {
+				hiddenLine = fmt.Sprintf("const hiddenExplicitValue = %q\n", hiddenSentinel)
+			}
+			body := fmt.Sprintf("package largepkg\n\nfunc ExplicitAnchor%02d() string { return \"explicit-%02d\" }\n%s%s", i, i, hiddenLine, filler)
 			testutil.FailErr(t, fmt.Sprintf("write pkg/large%02d.go", i), os.WriteFile(filepath.Join(workspaceDir, "pkg", fmt.Sprintf("large%02d.go", i)), []byte(body), 0o600))
 		}
 
@@ -375,8 +431,8 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		testutil.FailErr(t, "submit prompt", err)
 
 		msgs := waitForAssistantText(t, ctx, h, sess.ID, "1M explicit in-workload sweep complete", 100*time.Second)
-		if !hasNonRejectedRecallContaining(msgs, "ExplicitAnchor01") {
-			t.Fatal("1m_explicit expected non-rejected recall tool recovery of ExplicitAnchor01")
+		if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "large01.go") {
+			t.Fatalf("1m_explicit expected Completed recall recovering hidden sentinel %q with source large01.go", hiddenSentinel)
 		}
 
 		mu.Lock()
@@ -386,7 +442,6 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		if reads == 0 {
 			t.Fatal("1m_explicit expected warm prompt-cache reads")
 		}
-		// Proof derived from real in-workload measured simulator InputTokens (not a standalone payload).
 		testutil.FailErr(t, "1m_explicit in-workload send must exceed auto cap", verifyExplicitCellExceededAutoCap(observed, cfg.MaxLiveBudgetTokens))
 
 		explicitLive := (1048576 * cfg.LiveBudgetPct) / 100
@@ -413,11 +468,44 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 }
 
 // TestPC03HostWorkloadWorkerFanout executes a real coordinator spawning 3
-// parallel researcher workers via the host `task` tool + DrainPendingWorkerJobs,
-// verifying real isolated worker child sessions, concurrent per-request
-// correlation across ProducerCoordinator and ProducerWorker, warm cache reads,
-// and strict reconciliation.
+// distinct researcher workers (worker_a, worker_b, worker_c) via the host
+// `task` tool + DrainPendingWorkerJobs, verifies distinct per-job file reads
+// and hidden payloads, reconciles against an independently pre-declared
+// manifest (EnforceExactCounts: true), and proves negative controls for a
+// swapped worker result, an extra worker send, and per-job count skew.
 func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
+	// Pre-declared independent expectations (NEVER copied from observed counts).
+	const expectedCoordSends = 2
+	const expectedWorkerSends = 6 // 3 workers × 2 turns each
+	const expectedSendsPerJob = 2
+	expectedHiddenByJob := map[string]string{
+		"worker_a": "HIDDEN_WORKER_A_9101",
+		"worker_b": "HIDDEN_WORKER_B_9202",
+		"worker_c": "HIDDEN_WORKER_C_9303",
+	}
+	fanoutManifest := AllowanceManifest{
+		WorkloadID:   "worker_fanout",
+		WindowCellID: "131k_auto",
+		SendInventory: []ProducerOccurrenceAllowance{
+			{
+				Kind:                  modelcall.ProducerCoordinator,
+				Purpose:               "turn",
+				ExpectedAttempts:      expectedCoordSends,
+				ExpectedSends:         expectedCoordSends,
+				MaxInputTokensPerSend: 131072,
+				BudgetSource:          "compaction.yaml",
+			},
+			{
+				Kind:                  modelcall.ProducerWorker,
+				Purpose:               "turn",
+				ExpectedAttempts:      expectedWorkerSends,
+				ExpectedSends:         expectedWorkerSends,
+				MaxInputTokensPerSend: 131072,
+				BudgetSource:          "compaction.yaml",
+			},
+		},
+	}
+
 	t0 := time.Date(2026, 12, 13, 16, 0, 0, 0, time.UTC)
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
@@ -428,7 +516,22 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 	var mu sync.Mutex
 	coordCalls := 0
 	totalCacheReads := 0
+	jobSends := make(map[string]int)
+	jobPayloads := make(map[string]string)
 	var attempts []ObservedWireAttempt
+
+	resolveWorkerJob := func(body string) (jobID, filePath, anchor string) {
+		switch {
+		case strings.Contains(body, "worker_a.go"):
+			return "worker_a", "worker_a.go", "WorkerAnchorA"
+		case strings.Contains(body, "worker_b.go"):
+			return "worker_b", "worker_b.go", "WorkerAnchorB"
+		case strings.Contains(body, "worker_c.go"):
+			return "worker_c", "worker_c.go", "WorkerAnchorC"
+		default:
+			return "", "", ""
+		}
+	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
@@ -441,6 +544,7 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		lid := r.Header.Get(hdrLogicalID)
 		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
 		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
+		rawStr := string(raw)
 
 		mu.Lock()
 		if prod == modelcall.ProducerCoordinator {
@@ -469,18 +573,29 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 					{ID: "call_wf_c", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_c.go and report WorkerAnchorC.")},
 				}, "")
 			} else {
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, nil, "Worker fanout complete across 3 parallel researcher workers.")
+				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, nil, "Worker fanout complete across 3 distinct researcher workers.")
 			}
 		case modelcall.ProducerWorker:
-			if !strings.Contains(string(raw), `"role":"tool"`) {
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_w_%d", stepIdx), res, []openAIToolCallSpec{{
-					ID:   fmt.Sprintf("call_w_read_%d", stepIdx),
+			jobID, filePath, anchor := resolveWorkerJob(rawStr)
+			if jobID == "" {
+				http.Error(w, "unidentifiable worker job brief", http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			jobSends[jobID]++
+			if strings.Contains(rawStr, `"role":"tool"`) {
+				jobPayloads[jobID] = rawStr
+			}
+			mu.Unlock()
+			if !strings.Contains(rawStr, `"role":"tool"`) {
+				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
+					ID:   fmt.Sprintf("call_w_%s_%d", jobID, stepIdx),
 					Name: "read",
-					Args: map[string]any{"path": "worker_a.go"},
+					Args: map[string]any{"path": filePath},
 				}}, "")
 			} else {
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_w_%d", stepIdx), res, nil,
-					wiring.MockWorkerCompletionJSON("complete", "Inspected worker_a.go and verified WorkerAnchorA.", []string{"inspect assigned module"}))
+				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, nil,
+					wiring.MockWorkerCompletionJSON("complete", fmt.Sprintf("Inspected %s and verified %s.", filePath, anchor), []string{"inspect " + filePath}))
 			}
 		default:
 			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_u_%d", stepIdx), res, nil, "ok")
@@ -503,9 +618,9 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 	h.Start(t)
 
 	workspaceDir := t.TempDir()
-	testutil.FailErr(t, "write worker_a.go", os.WriteFile(filepath.Join(workspaceDir, "worker_a.go"), []byte("package wf\n\nfunc WorkerAnchorA() string { return \"A\" }\n"), 0o600))
-	testutil.FailErr(t, "write worker_b.go", os.WriteFile(filepath.Join(workspaceDir, "worker_b.go"), []byte("package wf\n\nfunc WorkerAnchorB() string { return \"B\" }\n"), 0o600))
-	testutil.FailErr(t, "write worker_c.go", os.WriteFile(filepath.Join(workspaceDir, "worker_c.go"), []byte("package wf\n\nfunc WorkerAnchorC() string { return \"C\" }\n"), 0o600))
+	testutil.FailErr(t, "write worker_a.go", os.WriteFile(filepath.Join(workspaceDir, "worker_a.go"), []byte("package wf\n\nfunc WorkerAnchorA() string { return \"HIDDEN_WORKER_A_9101\" }\n"), 0o600))
+	testutil.FailErr(t, "write worker_b.go", os.WriteFile(filepath.Join(workspaceDir, "worker_b.go"), []byte("package wf\n\nfunc WorkerAnchorB() string { return \"HIDDEN_WORKER_B_9202\" }\n"), 0o600))
+	testutil.FailErr(t, "write worker_c.go", os.WriteFile(filepath.Join(workspaceDir, "worker_c.go"), []byte("package wf\n\nfunc WorkerAnchorC() string { return \"HIDDEN_WORKER_C_9303\" }\n"), 0o600))
 
 	askMode := api.SessionModeAsk
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
@@ -522,53 +637,62 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 	mu.Lock()
 	observed := append([]ObservedWireAttempt(nil), attempts...)
 	reads := totalCacheReads
+	gotJobSends := make(map[string]int, len(jobSends))
+	for k, v := range jobSends {
+		gotJobSends[k] = v
+	}
+	gotJobPayloads := make(map[string]string, len(jobPayloads))
+	for k, v := range jobPayloads {
+		gotJobPayloads[k] = v
+	}
 	mu.Unlock()
 
 	if reads == 0 {
 		t.Fatal("worker_fanout expected warm prompt-cache reads")
 	}
-	coordSeen := 0
-	workerSeen := 0
-	for _, att := range observed {
-		switch att.ProducerKind {
-		case modelcall.ProducerCoordinator:
-			coordSeen++
-		case modelcall.ProducerWorker:
-			workerSeen++
-		}
-	}
-	if coordSeen < 2 || workerSeen < 6 {
-		t.Fatalf("worker_fanout expected >=2 coordinator and >=6 worker sends (3 workers × 2 turns), got coord=%d worker=%d", coordSeen, workerSeen)
-	}
+	testutil.FailErr(t, "verify distinct worker payloads and per-job send counts",
+		verifyWorkerFanoutResults(gotJobSends, gotJobPayloads, expectedSendsPerJob, expectedHiddenByJob))
 
-	fanoutManifest := AllowanceManifest{
-		WorkloadID:   "worker_fanout",
-		WindowCellID: "131k_auto",
-		SendInventory: []ProducerOccurrenceAllowance{
-			{
-				Kind:                  modelcall.ProducerCoordinator,
-				Purpose:               "turn",
-				ExpectedAttempts:      coordSeen,
-				ExpectedSends:         coordSeen,
-				MaxInputTokensPerSend: 131072,
-				BudgetSource:          "compaction.yaml",
-			},
-			{
-				Kind:                  modelcall.ProducerWorker,
-				Purpose:               "turn",
-				ExpectedAttempts:      workerSeen,
-				ExpectedSends:         workerSeen,
-				MaxInputTokensPerSend: 131072,
-				BudgetSource:          "compaction.yaml",
-			},
-		},
-	}
 	rep := ReconcileObservedAttempts(fanoutManifest, observed, ReconcileOptions{
 		AllowedRoutes:      []string{"/chat/completions"},
 		EnforceExactCounts: true,
 	})
 	if len(rep.Violations) > 0 {
-		t.Fatalf("worker_fanout reconciliation failed: %v", rep.Violations)
+		t.Fatalf("worker_fanout reconciliation against pre-declared manifest failed: %v", rep.Violations)
+	}
+
+	// Negative control (a): swapped worker result (worker_a <-> worker_b) MUST fail.
+	swappedPayloads := map[string]string{
+		"worker_a": gotJobPayloads["worker_b"],
+		"worker_b": gotJobPayloads["worker_a"],
+		"worker_c": gotJobPayloads["worker_c"],
+	}
+	if err := verifyWorkerFanoutResults(gotJobSends, swappedPayloads, expectedSendsPerJob, expectedHiddenByJob); err == nil || !strings.Contains(err.Error(), "swapped/mismatched payload") {
+		t.Fatalf("expected swapped worker payload rejection, got %v", err)
+	}
+
+	// Negative control (b): per-job count skew (3+1+2 = 6 aggregate) MUST fail.
+	skewedSends := map[string]int{"worker_a": 3, "worker_b": 1, "worker_c": 2}
+	if err := verifyWorkerFanoutResults(skewedSends, gotJobPayloads, expectedSendsPerJob, expectedHiddenByJob); err == nil || !strings.Contains(err.Error(), "sends = 3, want 2") {
+		t.Fatalf("expected per-job count skew rejection even with matching aggregate total, got %v", err)
+	}
+
+	// Negative control (c): injected extra worker send (7 vs pre-declared 6) MUST fail EnforceExactCounts.
+	withExtraWorker := append(append([]ObservedWireAttempt(nil), observed...), ObservedWireAttempt{
+		TransportID:  "injected-extra-worker-send",
+		Route:        "/chat/completions",
+		ProducerKind: modelcall.ProducerWorker,
+		StepIndex:    99,
+		BodyDigest:   "extra001",
+		InputTokens:  1200,
+		StatusCode:   http.StatusOK,
+	})
+	extraRep := ReconcileObservedAttempts(fanoutManifest, withExtraWorker, ReconcileOptions{
+		AllowedRoutes:      []string{"/chat/completions"},
+		EnforceExactCounts: true,
+	})
+	if !strings.Contains(strings.Join(extraRep.Violations, "\n"), "producer worker: extra logical sends (7 > expected 6)") {
+		t.Fatalf("expected extra worker send violation (7 > 6), got %v", extraRep.Violations)
 	}
 }
 
@@ -577,12 +701,15 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 // wiring.BuildForTestAt on a shared storeDir while keeping the resident
 // promptcachesim.Simulator warm:
 //   - Boot 1 executes calls 1..150 (149 real reads + checkpoint answer) and shuts down.
-//   - Boot 2 reopens the same SQLite store, executes calls 151..300 (148 real reads +
-//     real `recall` recovery of Boot 1's RestartAnchor001 + final answer), verifies
-//     warm post-restart provider cache reuse, and reconciles exact 300 sends.
+//   - Boot 2 reopens the same SQLite store, verifies the VERY FIRST eligible
+//     post-boot dispatch (call 151) hits the retained warm prefix (Read > 0),
+//     executes calls 151..300 including Completed `recall` recovery of Boot 1's
+//     hidden sentinel (absent from prompts/queries/checkpoints), and reconciles
+//     exact 300 sends.
 func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 	const restartCall = 150
 	const totalCalls = 300
+	const hiddenSentinel = "HIDDEN_SENTINEL_RESTART_8391"
 
 	t0 := time.Date(2026, 12, 13, 17, 0, 0, 0, time.UTC)
 	clk := promptcachesim.NewFakeClock(t0)
@@ -593,7 +720,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 
 	var mu sync.Mutex
 	coordCalls := 0
-	postRestartReads := 0
+	firstPostRestartRead := 0
 	var attempts []ObservedWireAttempt
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -613,8 +740,8 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 			coordCalls++
 		}
 		n := coordCalls
-		if n > restartCall {
-			postRestartReads += res.Bins.Read
+		if prod == modelcall.ProducerCoordinator && n == restartCall+1 {
+			firstPostRestartRead = res.Bins.Read
 		}
 		attempts = append(attempts, ObservedWireAttempt{
 			TransportID:  lid,
@@ -638,7 +765,8 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 				Args: map[string]any{"path": fmt.Sprintf("pkg/mod%03d.go", n)},
 			}}, "")
 		case n == restartCall:
-			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, nil, "Pre-restart checkpoint at call 150: RestartAnchor001 persisted.")
+			// Checkpoint intentionally omits hiddenSentinel so only Boot 1's mod001.go tool result holds it.
+			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, nil, "Pre-restart checkpoint at call 150 persisted.")
 		case n < totalCalls-1:
 			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
 				ID:   fmt.Sprintf("call_r150_%03d", n),
@@ -657,7 +785,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 				},
 			}}, "")
 		default:
-			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, nil, "Post-restart 300-call session complete; recalled RestartAnchor001 across restart.")
+			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, nil, "Post-restart 300-call session complete.")
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -667,7 +795,11 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 	workspaceDir := t.TempDir()
 	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(workspaceDir, "pkg"), 0o700))
 	for i := 1; i < totalCalls; i++ {
-		body := fmt.Sprintf("package restartpkg\n\nfunc RestartAnchor%03d() string { return \"restart-%03d\" }\n", i, i)
+		hiddenLine := ""
+		if i == 1 {
+			hiddenLine = fmt.Sprintf("const hiddenRestartValue = %q\n", hiddenSentinel)
+		}
+		body := fmt.Sprintf("package restartpkg\n\nfunc RestartAnchor%03d() string { return \"restart-%03d\" }\n%s", i, i, hiddenLine)
 		testutil.FailErr(t, fmt.Sprintf("write pkg/mod%03d.go", i), os.WriteFile(filepath.Join(workspaceDir, "pkg", fmt.Sprintf("mod%03d.go", i)), []byte(body), 0o600))
 	}
 
@@ -736,17 +868,17 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 	testutil.FailErr(t, "submit boot 2 prompt", err)
 
 	msgs := waitForAssistantText(t, ctx, h2, sessID, "Post-restart 300-call session complete", 100*time.Second)
-	if !hasNonRejectedRecallContaining(msgs, "RestartAnchor001") {
-		t.Fatal("restart_mid_session expected post-restart recall tool recovery of Boot 1 RestartAnchor001")
+	if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "mod001.go") {
+		t.Fatalf("restart_mid_session expected Completed post-restart recall recovering Boot 1 hidden sentinel %q with source mod001.go", hiddenSentinel)
 	}
 
 	mu.Lock()
 	observed := append([]ObservedWireAttempt(nil), attempts...)
-	readsAfterRestart := postRestartReads
+	firstReadAfterRestart := firstPostRestartRead
 	mu.Unlock()
 
-	if readsAfterRestart == 0 {
-		t.Fatal("restart_mid_session expected warm resident provider cache reads after Boot 2 restart")
+	if firstReadAfterRestart == 0 {
+		t.Fatal("restart_mid_session expected the VERY FIRST post-boot dispatch (call 151) to hit the retained warm provider cache prefix")
 	}
 
 	manifest := AllowanceManifest{
