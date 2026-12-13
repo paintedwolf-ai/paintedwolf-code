@@ -1,6 +1,7 @@
 package events
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -107,5 +108,70 @@ func TestSessionLLMCallSnapshotAndMonotonicSeq(t *testing.T) {
 	})
 	if cur := pub.SessionLLMCall("sess-1"); cur != nil {
 		t.Fatalf("expected cleared snapshot after terminal event, got %+v", cur)
+	}
+
+	// Late active callback for terminated call-2 must be dropped (cannot resurrect or advance seq).
+	seqBefore := pub.llmCallSeq.Load()
+	pub.PublishLLM(t.Context(), "project", "sess-1", api.LLMCallEvent{
+		CallID:    "call-2",
+		Status:    api.LLMCallStatusActive,
+		WaitPhase: api.LLMCallWaitPhaseAwaitingResponse,
+		Writes:    1,
+	})
+	if cur := pub.SessionLLMCall("sess-1"); cur != nil {
+		t.Fatalf("late active callback resurrected terminated call-2: %+v", cur)
+	}
+	if pub.llmCallSeq.Load() != seqBefore {
+		t.Fatalf("late active callback for terminated call advanced seq from %d to %d", seqBefore, pub.llmCallSeq.Load())
+	}
+}
+
+func TestSessionLLMCallConcurrentTransitionsAndReplacement(t *testing.T) {
+	pub := &Publisher{}
+	started := time.Date(2026, 12, 13, 5, 0, 0, 0, time.UTC)
+
+	// Start call-A, then concurrently emit write/header/Stop on call-A while call-B replaces it.
+	pub.PublishLLM(t.Context(), "project", "sess-race", api.LLMCallEvent{
+		CallID:    "call-A",
+		Status:    api.LLMCallStatusActive,
+		StartedAt: &started,
+	})
+
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		pub.PublishLLM(t.Context(), "project", "sess-race", api.LLMCallEvent{
+			CallID:    "call-A",
+			Status:    api.LLMCallStatusActive,
+			WaitPhase: api.LLMCallWaitPhaseAwaitingResponse,
+			StartedAt: &started,
+			Writes:    1,
+		})
+	}()
+	go func() {
+		defer wg.Done()
+		pub.PublishLLM(t.Context(), "project", "sess-race", api.LLMCallEvent{
+			CallID:        "call-A",
+			Status:        api.LLMCallStatusError,
+			TerminalCause: api.LLMCallTerminalCauseCanceled,
+		})
+	}()
+	go func() {
+		defer wg.Done()
+		pub.PublishLLM(t.Context(), "project", "sess-race", api.LLMCallEvent{
+			CallID:    "call-B",
+			Status:    api.LLMCallStatusActive,
+			WaitPhase: api.LLMCallWaitPhaseAwaitingResponse,
+			StartedAt: &started,
+			Writes:    1,
+		})
+	}()
+	wg.Wait()
+
+	// After concurrent Stop/replacement, call-A must never be active in the snapshot;
+	// either call-B is active or snapshot is nil if call-B ran before call-A's replacement.
+	if cur := pub.SessionLLMCall("sess-race"); cur != nil && cur.CallID == "call-A" {
+		t.Fatalf("terminated/replaced call-A remained active in snapshot: %+v", cur)
 	}
 }

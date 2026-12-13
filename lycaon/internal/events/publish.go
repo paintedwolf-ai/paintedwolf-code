@@ -106,6 +106,7 @@ type Publisher struct {
 	activities        map[string]map[string]api.ActivityEvent
 	llmCallsMu        sync.Mutex
 	llmCalls          map[string]api.LLMCallEvent
+	llmTerminated     map[string][]string
 	llmCallSeq        atomic.Int64
 
 	messagePatchesMu sync.Mutex
@@ -295,8 +296,8 @@ func (p *Publisher) PublishLLM(ctx context.Context, projectIDOrDir, sessionID st
 		ev.CallID = uuid.NewString()
 	}
 	ev.SessionID = strings.TrimSpace(sessionID)
-	ev = p.observeLLMCall(ev)
-	if p.Hub == nil {
+	ev, accepted := p.observeLLMCall(ev)
+	if !accepted || p.Hub == nil {
 		return
 	}
 	key := PublishKeyFor(ctx, p.Lookup, projectIDOrDir, ev.SessionID)

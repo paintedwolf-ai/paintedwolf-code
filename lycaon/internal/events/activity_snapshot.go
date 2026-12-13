@@ -73,24 +73,61 @@ func cloneLLMCall(event api.LLMCallEvent) api.LLMCallEvent {
 	return event
 }
 
-func (p *Publisher) observeLLMCall(event api.LLMCallEvent) api.LLMCallEvent {
-	event.Seq = p.llmCallSeq.Add(1)
-	if event.SessionID == "" {
-		return event
+const maxTerminatedLLMCallsPerSession = 64
+
+func (p *Publisher) isLLMCallTerminatedLocked(sessionID, callID string) bool {
+	if callID == "" {
+		return false
 	}
+	return slices.Contains(p.llmTerminated[sessionID], callID)
+}
+
+func (p *Publisher) markLLMCallTerminatedLocked(sessionID, callID string) {
+	if callID == "" {
+		return
+	}
+	if p.llmTerminated == nil {
+		p.llmTerminated = make(map[string][]string)
+	}
+	list := p.llmTerminated[sessionID]
+	if slices.Contains(list, callID) {
+		return
+	}
+	list = append(list, callID)
+	if len(list) > maxTerminatedLLMCallsPerSession {
+		list = list[len(list)-maxTerminatedLLMCallsPerSession:]
+	}
+	p.llmTerminated[sessionID] = list
+}
+
+func (p *Publisher) observeLLMCall(event api.LLMCallEvent) (api.LLMCallEvent, bool) {
 	p.llmCallsMu.Lock()
 	defer p.llmCallsMu.Unlock()
+	if event.SessionID == "" {
+		event.Seq = p.llmCallSeq.Add(1)
+		return event, true
+	}
+	if p.isLLMCallTerminatedLocked(event.SessionID, event.CallID) {
+		// Reject late callbacks for a terminated or replaced call before
+		// assigning a sequence or mutating the active snapshot.
+		return event, false
+	}
+	event.Seq = p.llmCallSeq.Add(1)
 	if event.Status == api.LLMCallStatusActive {
 		if p.llmCalls == nil {
 			p.llmCalls = make(map[string]api.LLMCallEvent)
 		}
+		if cur, ok := p.llmCalls[event.SessionID]; ok && cur.CallID != "" && cur.CallID != event.CallID {
+			p.markLLMCallTerminatedLocked(event.SessionID, cur.CallID)
+		}
 		p.llmCalls[event.SessionID] = cloneLLMCall(event)
-		return event
+		return event, true
 	}
+	p.markLLMCallTerminatedLocked(event.SessionID, event.CallID)
 	if cur, ok := p.llmCalls[event.SessionID]; ok && (cur.CallID == event.CallID || event.CallID == "") {
 		delete(p.llmCalls, event.SessionID)
 	}
-	return event
+	return event, true
 }
 
 // SessionLLMCall returns the current active logical model call snapshot for
