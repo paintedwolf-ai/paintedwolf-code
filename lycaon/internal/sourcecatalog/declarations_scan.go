@@ -997,11 +997,11 @@ func discoverDeclarationFilesFromRoot(
 	}
 
 	var (
-		out         []declDiscoveredFile
-		discErrors  []DeclarationFileError
-		incomplete  bool
-		reasons     []string
-		stack       = []string{startRel}
+		out        []declDiscoveredFile
+		discErrors []DeclarationFileError
+		incomplete bool
+		reasons    []string
+		stack      = []string{startRel}
 	)
 	for len(stack) > 0 {
 		if err := ctx.Err(); err != nil {
