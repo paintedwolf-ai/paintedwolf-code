@@ -40,7 +40,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from wea.observers import read_host_process_table
 from wea.provenance import REPO_ROOT, collect_provenance
-from wea.receipt_sink import emit_native_receipt
+from wea.receipt_sink import emit_native_receipt, token_forbidden_values
 
 _LISTENING_ADDR_RE = re.compile(r"server listening[^\n]*\baddr=(127\.0\.0\.1:\d+)")
 
@@ -940,7 +940,7 @@ def run_linux_native_den(
 
     return emit_native_receipt(
         out / "native-den-linux-webkitgtk-receipt.json", receipt,
-        forbidden_values=(token,) if token else (), emit_stdout=emit_stdout,
+        forbidden_values=token_forbidden_values(token), emit_stdout=emit_stdout,
     )
 
 
@@ -985,7 +985,7 @@ def run_linux_tauri_native(
             "provenance": prov,
             "passed": False,
         }
-        return emit_native_receipt(out / "native-den-linux-tauri-receipt.json", receipt, forbidden_values=(token,) if token else ())
+        return emit_native_receipt(out / "native-den-linux-tauri-receipt.json", receipt, forbidden_values=token_forbidden_values(token))
 
     app_sha = hashlib.sha256(app_path.read_bytes()).hexdigest()
     seeded_store_db = False
@@ -1358,7 +1358,7 @@ def run_linux_tauri_native(
     finally:
         owned.close()
 
-    return emit_native_receipt(out / "native-den-linux-tauri-receipt.json", receipt, forbidden_values=sensitive_tokens)
+    return emit_native_receipt(out / "native-den-linux-tauri-receipt.json", receipt, forbidden_values=token_forbidden_values(*sensitive_tokens))
 
 
 def main(argv: list[str] | None = None) -> int:

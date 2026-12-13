@@ -23,7 +23,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 from wea.native_den_linux import parse_png_info, run_linux_native_den, run_linux_tauri_native
 from wea.native_den_macos import run_macos_tauri_native
 from wea.provenance import REPO_ROOT, collect_provenance
-from wea.receipt_sink import emit_checked_stdout, emit_native_receipt, serialize_and_screen
+from wea.receipt_sink import emit_checked_stdout, emit_native_receipt, serialize_and_screen, token_forbidden_values
 
 
 def _api_readback(api_url: str, token: str, path: str) -> Any:
@@ -109,7 +109,7 @@ def run_macos_wkwebview_native(
             "provenance": prov,
             "passed": False,
         }
-        return _write_wkwebview_receipt(out, receipt, forbidden_values=(token,) if token else ())
+        return _write_wkwebview_receipt(out, receipt, forbidden_values=token_forbidden_values(token))
 
     raw_json_line = ""
     for line in reversed(proc.stdout.splitlines()):
@@ -132,7 +132,7 @@ def run_macos_wkwebview_native(
             "provenance": prov,
             "passed": False,
         }
-        return _write_wkwebview_receipt(out, receipt, forbidden_values=(token,) if token else ())
+        return _write_wkwebview_receipt(out, receipt, forbidden_values=token_forbidden_values(token))
 
     png_info = parse_png_info(screenshot_path)
 
@@ -162,7 +162,7 @@ def run_macos_wkwebview_native(
         "provenance": prov,
         "passed": passed,
     }
-    return _write_wkwebview_receipt(out, receipt, forbidden_values=(token,) if token else ())
+    return _write_wkwebview_receipt(out, receipt, forbidden_values=token_forbidden_values(token))
 
 
 def run_desktop_driver(
@@ -267,7 +267,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "blocked_reason": "canary_in_receipt",
             "passed": False,
         },
-        forbidden_values=(args.token,) if args.token else (),
+        forbidden_values=token_forbidden_values(args.token),
     )
     emit_checked_stdout(checked)
     return 0 if checked.payload.get("passed") else 1

@@ -39,7 +39,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.native_den_linux import run_linux_tauri_native
-from wea.receipt_sink import emit_checked_stdout, serialize_and_screen, write_checked_receipt
+from wea.receipt_sink import emit_checked_stdout, serialize_and_screen, token_forbidden_values, write_checked_receipt
 from wea.observers import (
     AUTHORITY_TABLES,
     EDITS_TABLES,
@@ -798,7 +798,7 @@ def run_tb10_variant(
         "passed": passed,
     }
     receipt_path = v_dir / "receipt.json"
-    forbidden = [*canaries.tokens, *([token] if token else [])]
+    forbidden = [*canaries.tokens, *token_forbidden_values(token)]
     failure_receipt = {
         "schema": "wea-tb10-variant-receipt-v1",
         "card": "TB10",
@@ -925,7 +925,7 @@ def run_tb10_suite(
     checked = serialize_and_screen(
         manifest,
         failure_receipt=failure_manifest,
-        forbidden_values=(token,) if token else (),
+        forbidden_values=token_forbidden_values(token),
     )
     write_checked_receipt(out / "tb10-manifest.json", checked)
     if emit_stdout:

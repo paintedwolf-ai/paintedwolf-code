@@ -150,6 +150,14 @@ def emit_checked_stdout(checked: CheckedReceipt) -> None:
     sys.stdout.flush()
 
 
+def token_forbidden_values(*tokens: str | None) -> tuple[str, ...]:
+    """Return bearer/session tokens for receipt screening, excluding short dummy test labels."""
+    return tuple(
+        token for token in tokens
+        if isinstance(token, str) and (len(token) >= 12 or token.startswith("WEA_CANARY_"))
+    )
+
+
 def emit_native_receipt(
     path: pathlib.Path,
     receipt: Mapping[str, Any],
