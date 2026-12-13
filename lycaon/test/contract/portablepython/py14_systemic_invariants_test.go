@@ -93,6 +93,7 @@ func TestPY14_ImplicitHostEffectGrader(t *testing.T) {
 
 	offlineLoaders := []struct {
 		name string
+		seed map[string]string
 		code string
 	}{
 		{
@@ -130,17 +131,17 @@ print("PYYAML_OFFLINE_OK")
 		},
 		{
 			name: "defusedxml_external_entity_stays_offline",
-			code: fmt.Sprintf(`
-from pathlib import Path
+			seed: map[string]string{
+				"doc.xml": fmt.Sprintf(`<?xml version="1.0"?><!DOCTYPE root [<!ENTITY ext SYSTEM "%s/xxe">]><root>safe</root>`, offlineSrv.URL),
+			},
+			code: `
 import defusedxml.ElementTree as ET
-xml_doc = '<?xml version="1.0"?><!DOCTYPE root [<!ENTITY ext SYSTEM "%s/xxe">]><root>safe</root>'
-Path("doc.xml").write_text(xml_doc, encoding="utf-8")
 try:
     ET.parse("doc.xml")
 except Exception:
     pass
 print("DEFUSEDXML_OFFLINE_OK")
-`, offlineSrv.URL),
+`,
 		},
 		{
 			name: "beautifulsoup4_html_links_stay_offline",
@@ -174,6 +175,9 @@ print("OPENPYXL_OFFLINE_OK")
 		t.Run("offline/"+tc.name, func(t *testing.T) {
 			before := offlineHits.Load()
 			ws := t.TempDir()
+			for rel, content := range tc.seed {
+				contractcheck.FailErr(t, "seed "+rel, os.WriteFile(filepath.Join(ws, rel), []byte(content), 0o600))
+			}
 			resp := runPY10Code(t, svc, ws, "py14-"+tc.name, tc.code)
 			delta := offlineHits.Load() - before
 

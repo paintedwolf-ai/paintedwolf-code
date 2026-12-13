@@ -128,6 +128,15 @@ func ct11BaselineParityCases() []ct11ParityCase {
 			wantLanguage:   "html",
 		},
 		{
+			name:           "xml_doctype_entity_parity",
+			filename:       "doc.xml",
+			beforeAbsent:   true,
+			after:          `<?xml version="1.0"?><!DOCTYPE root [<!ENTITY ext SYSTEM "http://127.0.0.1/xxe">]><root>safe</root>`,
+			wantCode:       "MUTATION_BROKE_PARSE",
+			wantTransition: syntaxhealth.TransitionNewFileBroken,
+			wantNewPath:    true,
+		},
+		{
 			name:           "python_structural_short_string_fault",
 			filename:       "app.py",
 			beforeAbsent:   false,
