@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -142,7 +144,7 @@ func (c *pc10AnthropicLoopbackClient) Complete(ctx context.Context, req modelcal
 		return nil, fmt.Errorf("missing production dispatch CallID (producer=%s)", prodKind)
 	}
 	// Establish all controls (model, thinking) BEFORE production screening via Registry.Get.
-	if strings.TrimSpace(req.Model) == "" {
+	if trimmed := strings.TrimSpace(req.Model); trimmed == "" || trimmed == "mock" {
 		req.Model = modelID
 	}
 	if req.ThinkingOverride == nil {
@@ -431,11 +433,17 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	// 1. Worker summaries count Unicode code points (runes), not UTF-8 bytes.
 	// 16384 4-byte emoji = 65536 UTF-8 bytes, still exactly 16384 code points -> legal!
 	root := testutil.CheckoutRoot(t)
+	testutil.FailErr(t, "install bundled anchor catalog", anchorcatalog.InstallBundled())
+	profile := filepath.Join(root, "lycaon", "config", "packs", "painted-wolf", "platform", "host", "anchors", "oar-profile.yaml")
+	declaration, err := oar.LoadEngineDeclaration(profile)
+	testutil.FailErr(t, "load oar engine declaration", err)
+	oar.InstallEngineDeclaration(declaration)
 	loader, err := oar.NewLoader(filepath.Join(root, "schemas"))
 	testutil.FailErr(t, "load oar schemas", err)
 	rules, err := loader.LoadEffectivePolicy()
 	testutil.FailErr(t, "load effective oar policy", err)
 	pipeline := oar.NewGuardPipeline(rules, loader, oar.NewCounterStore())
+	pipeline.EnableAnchor(oar.AnchorWorkerReportCheck)
 
 	exactRunes := strings.Repeat("🐺", 16384)
 	if len(exactRunes) != 65536 || utf8.RuneCountInString(exactRunes) != 16384 {
@@ -662,9 +670,27 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 		t.Fatal("captured wire tool_result contains invalid UTF-8")
 	}
 	if totalBytes > capBytes {
-		t.Fatalf("captured wire tool_result (including last byte of truncation notice) = %d bytes, exceeds cap %d", totalBytes, capBytes)
+		t.Fatalf("captured wire tool_result (including data header and last byte of truncation notice) = %d bytes, exceeds cap %d", totalBytes, capBytes)
 	}
 	joined := strings.Join(blocks, "")
+	// Also verify the persisted SQLite tool message obeys capBytes directly.
+	persistedMsgs, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "get persisted utf8 transcript", err)
+	sawPersistedTool := false
+	for _, m := range persistedMsgs {
+		if m.Role == api.MessageRoleTool && m.ToolResult != nil {
+			sawPersistedTool = true
+			if !utf8.ValidString(m.ToolResult.Content) {
+				t.Fatal("persisted tool_result contains invalid UTF-8")
+			}
+			if len(m.ToolResult.Content) > capBytes {
+				t.Fatalf("persisted tool_result = %d bytes, exceeds cap %d", len(m.ToolResult.Content), capBytes)
+			}
+		}
+	}
+	if !sawPersistedTool {
+		t.Fatal("expected persisted tool message in utf8 transcript")
+	}
 	if !strings.Contains(joined, startSentinel) {
 		t.Fatalf("captured wire tool_result missing start sentinel (command output not present): %q", joined)
 	}
@@ -953,16 +979,18 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 45*time.Second)
 	defer cancel()
 
-	// Seed legitimate prior conversation history (~220,000 tokens > 196,608) in SQLite.
-	priorChunk := strings.Repeat("alpha beta gamma delta ", 4000) // ~92,000 bytes (~23,000 tokens)
-	priorMsgs := make([]api.Message, 0, 10)
-	for i := 0; i < 10; i++ {
+	// Seed legitimate prior conversation history (~207,000 tokens > 196,608) in SQLite
+	// using 120 normal-sized messages (< ChunkTokenThreshold=1800 each) so background
+	// chunk compaction does not rewrite them between turns.
+	priorChunk := strings.Repeat("alpha beta gamma delta ", 300) // 6,900 bytes (~1,725 tokens)
+	priorMsgs := make([]api.Message, 0, 120)
+	for i := 0; i < 120; i++ {
 		role := api.MessageRoleUser
 		if i%2 == 1 {
 			role = api.MessageRoleAssistant
 		}
 		priorMsgs = append(priorMsgs, api.Message{
-			ID:      fmt.Sprintf("prior-%02d", i+1),
+			ID:      fmt.Sprintf("prior-%03d", i+1),
 			Role:    role,
 			Content: priorChunk,
 		})
@@ -1087,7 +1115,9 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 
 	// (a) Legitimate explicit serialized input strictly over 196,608 tokens.
 	if send2.SimResult.Bins.TotalInput <= 196608 {
-		t.Fatalf("captured send 2 TotalInput = %d tokens, must strictly exceed maxLive 196608", send2.SimResult.Bins.TotalInput)
+		compCfg := h.Sessions.Manager.Limits.Compaction(ctx, sess)
+		t.Fatalf("captured send 2 TotalInput = %d tokens (send1=%d raw1=%d raw2=%d compCfg=%+v), must strictly exceed maxLive 196608",
+			send2.SimResult.Bins.TotalInput, send1.SimResult.Bins.TotalInput, len(send1.RawBody), len(send2.RawBody), compCfg)
 	}
 	// (b) Legal provider/session fit within min(sessionUsable, providerUsableAfterReserve).
 	if send2.SimResult.Bins.TotalInput > providerUsableAfterRes {
@@ -1110,18 +1140,59 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	if !strings.Contains(joined, startSentinel) {
 		t.Fatalf("captured send 2 tool_result missing start sentinel (command output not present)")
 	}
-	if !strings.Contains(joined, "Code: TOOL_OUTPUT_TRUNCATED") {
-		t.Fatalf("captured send 2 tool_result missing TOOL_OUTPUT_TRUNCATED notice")
+	if !strings.Contains(joined, "Code: TOOL_OUTPUT_TRUNCATED") && !strings.Contains(joined, `"truncated":true`) {
+		t.Fatalf("captured send 2 tool_result missing truncation notice (neither TOOL_OUTPUT_TRUNCATED nor truncated:true)")
 	}
-	// (d) Full artifact retrieval from on-disk spill preserves both start and end sentinels.
-	spillRel := extractSpillRelPath(joined)
-	if spillRel == "" {
-		t.Fatalf("captured send 2 tool_result missing spill path")
+	// (d) Full artifact retrieval from on-disk spill (tool-output/ or structured
+	//     CommandProgram.Outputs artifact) preserves both start and end sentinels.
+	var recovered []byte
+	if spillRel := extractSpillRelPath(joined); spillRel != "" {
+		rawSpill, rErr := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(hostDir, sess.ProjectID), spillRel))
+		testutil.FailErr(t, "read huge.txt spill artifact", rErr)
+		recovered, err = zstdcodec.Decompress(rawSpill)
+		testutil.FailErr(t, "decompress huge.txt spill artifact", err)
+	} else {
+		persisted, pErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
+		testutil.FailErr(t, "get explicit 1m persisted transcript", pErr)
+		var outPath string
+		for _, m := range persisted {
+			if m.Role == api.MessageRoleTool && m.ToolResult != nil && m.ToolResult.CommandProgram != nil {
+				for _, o := range m.ToolResult.CommandProgram.Outputs {
+					if strings.TrimSpace(o.OutputPath) != "" {
+						outPath = strings.TrimSpace(o.OutputPath)
+						break
+					}
+				}
+			}
+			if outPath != "" {
+				break
+			}
+		}
+		if outPath == "" {
+			t.Fatalf("captured send 2 tool_result missing spill path and CommandProgram.Outputs artifact path")
+		}
+		if !strings.Contains(joined, outPath) && !strings.Contains(joined, "output:stdout") {
+			t.Fatalf("captured send 2 tool_result did not expose native output locator (%q / output:stdout)", outPath)
+		}
+		diskPath := outPath
+		if strings.HasPrefix(outPath, "$output/") {
+			tctx, bErr := h.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
+			testutil.FailErr(t, "build session tool context for $output locator", bErr)
+			if strings.TrimSpace(tctx.Host.SessionOutputDir) == "" {
+				t.Fatal("session ToolContext missing SessionOutputDir for $output locator")
+			}
+			diskPath = filepath.Join(tctx.Host.SessionOutputDir, strings.TrimPrefix(outPath, "$output/"))
+		} else if !filepath.IsAbs(diskPath) {
+			diskPath = filepath.Join(project.HostDataDir(hostDir, sess.ProjectID), diskPath)
+		}
+		rawArtifact, rErr := os.ReadFile(diskPath)
+		testutil.FailErr(t, "read huge.txt command output artifact", rErr)
+		if decompressed, dErr := zstdcodec.Decompress(rawArtifact); dErr == nil {
+			recovered = decompressed
+		} else {
+			recovered = rawArtifact
+		}
 	}
-	rawSpill, err := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(hostDir, sess.ProjectID), spillRel))
-	testutil.FailErr(t, "read huge.txt spill artifact", err)
-	recovered, err := zstdcodec.Decompress(rawSpill)
-	testutil.FailErr(t, "decompress huge.txt spill artifact", err)
 	if !strings.Contains(string(recovered), startSentinel) || !strings.Contains(string(recovered), endSentinel) {
 		t.Fatalf("recalled huge.txt spill missing start/end sentinels (len=%d)", len(recovered))
 	}
@@ -1370,7 +1441,7 @@ func TestPC10CorrelationIndependenceAndCredentialRotationIsolation(t *testing.T)
 				CallID:       callID,
 			},
 			Messages: []api.Message{
-				{Role: api.MessageRoleSystem, Content: strings.Repeat("standing policy block ", 260), PromptCacheBreakpoint: api.PromptCacheTierStanding},
+				{Role: api.MessageRoleSystem, Content: strings.Repeat("standing policy block ", 500), PromptCacheBreakpoint: api.PromptCacheTierStanding},
 				{Role: api.MessageRoleUser, Content: "canonical history turn", PromptCacheBreakpoint: api.PromptCacheTierHistory},
 				{Role: api.MessageRoleUser, Content: "volatile tail"},
 			},

@@ -20,9 +20,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/pricing"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -1052,46 +1055,64 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 		}))
 		defer srv.Close()
 
+		t.Setenv("LYCAON_LLM_MOCK", "0")
+
 		hostDir := t.TempDir()
 		wiring.CleanupBundledRuntime(t, filepath.Join(hostDir, "config"))
-		var h *wiring.Harness
-		client := &pc10AnthropicLoopbackClient{
-			loopbackURL:  srv.URL,
-			policy:       claudePolicy,
-			providerID:   routeID,
-			modelID:      modelID,
-			windowTokens: 131072,
-			bootID:       "pc10-ledger-boot1",
-			registryFn: func() *llm.Registry {
-				if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
-					return nil
-				}
-				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
-			},
+		// Seed a fresh offline v2 LiteLLM pricing cache in the host pricing cache
+		// dir so PricingHost loads differentiated rates without network access.
+		cacheDir := enginepaths.PricingCacheRootUnder(hostDir)
+		testutil.FailErr(t, "mkdir pricing cache", os.MkdirAll(cacheDir, 0o750))
+		nowUTC := time.Now().UTC()
+		diffRatePayload := map[string]any{
+			"input_per_1k":          0.003,
+			"output_per_1k":         0.015,
+			"cache_read_per_1k":     0.0003,
+			"cache_write_per_1k":    0.00375,
+			"cache_write_1h_per_1k": 0.006,
+			"currency":              "USD",
 		}
-		t.Cleanup(client.CloseIdleConnections)
+		cacheBytes, err := json.Marshal(map[string]any{
+			"format":              2,
+			"source_id":           "litellm",
+			"fetched_at":          nowUTC.Format(time.RFC3339Nano),
+			"source_last_updated": nowUTC.Format(time.RFC3339Nano),
+			"status":              "ok",
+			"rates": []map[string]any{
+				{"kind": "anthropic", "model_id": modelID, "rate": diffRatePayload},
+				{"kind": routeID, "model_id": modelID, "rate": diffRatePayload},
+			},
+		})
+		testutil.FailErr(t, "marshal offline litellm cache", err)
+		testutil.FailErr(t, "write offline litellm cache", os.WriteFile(filepath.Join(cacheDir, "litellm.json"), cacheBytes, 0o600))
+
 		// Boot with the REAL production pricing path (no flat testCostPricer),
-		// eagerly register the loopback provider BEFORE pricing refresh and session creation.
-		h = wiring.BuildForTestAt(t, hostDir, wiring.WithProductionCostPricer(), wiring.WithLLMClient(client))
-		testutil.FailErr(t, "eagerly register anthropic loopback provider", client.Register())
+		// eagerly register the loopback anthropic provider on llm.Registry, and
+		// bind global coordinator/lite policy to (routeID, modelID) BEFORE pricing
+		// lookup and session creation.
+		h := wiring.BuildForTestAt(t, hostDir, wiring.WithProductionCostPricer())
+		rawProv := anthropic.New(routeID, srv.URL, "fixture-key", []modelinfo.Entry{{ID: modelID, ContextLength: 131072}}).
+			WithPromptCache(claudePolicy).
+			WithHTTPClient(&http.Client{Transport: &correlationRoundTripper{base: http.DefaultTransport}})
+		t.Cleanup(rawProv.CloseIdleConnections)
+		regProv := &pc10CorrelatingAnthropicProvider{
+			Provider: rawProv,
+			routeID:  routeID,
+			modelID:  modelID,
+			bootID:   "pc10-ledger-boot1",
+		}
+		testutil.FailErr(t, "eagerly register anthropic loopback provider",
+			h.Sessions.Manager.Coordinator.Model.LLMService.Registry.Register(regProv))
+		testutil.FailErr(t, "bind global model policy to loopback route",
+			h.Sessions.Manager.Coordinator.Model.LLMService.Policy.PutGlobal(llm.ModelPolicy{
+				Coordinator: llm.ModelRef{ProviderID: routeID, Model: modelID},
+				Lite:        llm.ModelRef{ProviderID: routeID, Model: modelID},
+			}))
 
 		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
 		defer cancel()
 
-		// Feed differentiated offline LiteLLM rates (with litellm_provider="anthropic")
-		// into the real PricingHost so production pricing resolves (routeID, modelID),
-		// persists RateSnapshot, and differentiates all 5 rate tiers.
-		litellmFixture := []byte(`{
-			"claude-sonnet-4-6": {
-				"litellm_provider": "anthropic",
-				"input_cost_per_token": 0.000003,
-				"output_cost_per_token": 0.000015,
-				"cache_read_input_token_cost": 0.0000003,
-				"cache_creation_input_token_cost": 0.00000375,
-				"cache_creation_input_token_cost_above_1hr": 0.000006
-			}
-		}`)
-		h.Providers.Pricing.GetBytes = func(context.Context, string) ([]byte, error) { return litellmFixture, nil }
+		// Enable only the offline-cached litellm source via the supported settings API.
 		patchBody := `{"cost_tracking_enabled":true,"sources":[{"id":"litellm","enabled":true},{"id":"models-dev","enabled":false},{"id":"ai-pricing-fyi","enabled":false}]}`
 		patchReq := httptest.NewRequestWithContext(ctx, http.MethodPatch, "/v1/settings/pricing", strings.NewReader(patchBody))
 		patchReq.Header.Set("Authorization", "Bearer "+h.APIToken)
@@ -1101,12 +1122,10 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 		if patchW.Code != http.StatusOK {
 			t.Fatalf("PATCH pricing status=%d body=%s", patchW.Code, patchW.Body.String())
 		}
-		_, err := h.Providers.Pricing.RefreshSource(ctx, "litellm")
-		testutil.FailErr(t, "refresh offline litellm pricing source", err)
 
 		// Verify production pricing resolves the exact (routeID, modelID) differentiated
 		// rates and RateSnapshot BEFORE sending any prompt.
-		preEst, err := h.Providers.Costs.Estimate(ctx, routeID, modelID, cost.TokenUsage{
+		preEst, err := h.Sessions.Manager.Coordinator.Model.Cost.Estimate(ctx, routeID, modelID, cost.TokenUsage{
 			PromptTokens:               1000,
 			CompletionTokens:           100,
 			CacheReadInputTokens:       200,
@@ -1171,31 +1190,36 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 		testutil.FailErr(t, "open wiring-test.db", err)
 		t.Cleanup(func() { _ = sqlDB.Close() })
 
-		queryLedgerByID := func() map[string]LedgerCallReceipt {
+		type ledgerRowWithScope struct {
+			receipt   LedgerCallReceipt
+			sessionID string
+		}
+		queryLedgerByID := func() map[string]ledgerRowWithScope {
 			rows, qErr := sqlDB.QueryContext(ctx, `
-				SELECT id, caller, status, prompt_tokens, completion_tokens, cache_read_tokens,
+				SELECT id, COALESCE(session_id, ''), caller, status, prompt_tokens, completion_tokens, cache_read_tokens,
 				       cache_write_tokens, cache_write_1h_tokens, COALESCE(estimated_nano_usd, 0),
 				       unpriced, rate_snapshot
 				FROM llm_calls
-				WHERE session_id = ?
-			`, sess.ID)
+				WHERE project_id = ?
+			`, sess.ProjectID)
 			testutil.FailErr(t, "query llm_calls", qErr)
 			defer rows.Close()
-			out := make(map[string]LedgerCallReceipt)
+			out := make(map[string]ledgerRowWithScope)
 			for rows.Next() {
 				var r LedgerCallReceipt
+				var sid string
 				testutil.FailErr(t, "scan llm_calls row", rows.Scan(
-					&r.ID, &r.Caller, &r.Status, &r.PromptTokens, &r.CompletionTokens,
+					&r.ID, &sid, &r.Caller, &r.Status, &r.PromptTokens, &r.CompletionTokens,
 					&r.CacheReadTokens, &r.CacheWriteTokens, &r.CacheWrite1HTokens,
 					&r.EstimatedNanoUSD, &r.Unpriced, &r.RateSnapshotJSON,
 				))
-				out[r.ID] = r
+				out[r.ID] = ledgerRowWithScope{receipt: r, sessionID: sid}
 			}
 			testutil.FailErr(t, "iterate llm_calls", rows.Err())
 			return out
 		}
 
-		var ledgerByID map[string]LedgerCallReceipt
+		var ledgerByID map[string]ledgerRowWithScope
 		var snap []observedLedgerCall
 		settleDeadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(settleDeadline) {
@@ -1205,8 +1229,8 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 			ledgerByID = queryLedgerByID()
 			allSettled := len(snap) >= 2
 			for _, c := range snap {
-				row, ok := ledgerByID[c.rawCallID]
-				if !ok || row.Status != "reported" {
+				entry, ok := ledgerByID[c.rawCallID]
+				if !ok || entry.receipt.Status != "reported" {
 					allSettled = false
 					break
 				}
@@ -1221,20 +1245,25 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 		diffTariff, err := ParseIndependentTariffRates("0.003", "0.00375", "0.006", "0.0003", "0.015")
 		testutil.FailErr(t, "parse differentiated tariff", err)
 
-		var expectedTotalNano int64
+		var expectedSessionNano int64
+		var expectedProjectNano int64
 		var sawRead, sawWrite5m, sawWrite1h, sawCommandResult bool
 		var first1hRow LedgerCallReceipt
 		var first1hBins promptcachesim.BillingBins
 
 		for _, c := range snap {
-			row, ok := ledgerByID[c.rawCallID]
+			entry, ok := ledgerByID[c.rawCallID]
 			if !ok {
 				t.Fatalf("captured call %s (%s) missing from llm_calls ledger", c.rawCallID, c.producer)
 			}
+			row := entry.receipt
 			testutil.FailErr(t, "ledger row parity for "+c.rawCallID, VerifyLedgerRowParity(row, c.bins, outputPerCall, diffTariff))
 			wantNano, rErr := IndependentReferenceChargeNanoUSD(c.bins, outputPerCall, diffTariff)
 			testutil.FailErr(t, "independent charge for "+c.rawCallID, rErr)
-			expectedTotalNano += wantNano
+			expectedProjectNano += wantNano
+			if entry.sessionID == sess.ID {
+				expectedSessionNano += wantNano
+			}
 
 			if c.bins.Read > 0 {
 				sawRead = true
@@ -1273,16 +1302,16 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 			t.Fatalf("VerifyLedgerRowParity failed to catch 1h write mispriced as 5m (row=%d want=%d)", mutatedRow.EstimatedNanoUSD, first1hRow.EstimatedNanoUSD)
 		}
 
-		// Assert exact parity with both Session and Project CostSummary.
+		// Assert exact parity with both Session and Project CostSummary (including auxiliary producers at project scope).
 		sessSummary, err := h.Sessions.Manager.Coordinator.Model.Cost.Summary(ctx, api.CostScopeSession, sess.ID, "")
 		testutil.FailErr(t, "session CostSummary", err)
-		if sessSummary.EstimateCoverage != api.CostEstimateComplete || sessSummary.EstimatedNanoUsd != expectedTotalNano {
-			t.Fatalf("session CostSummary = (coverage=%s nano=%d) want (complete, %d)", sessSummary.EstimateCoverage, sessSummary.EstimatedNanoUsd, expectedTotalNano)
+		if sessSummary.EstimateCoverage != api.CostEstimateComplete || sessSummary.EstimatedNanoUsd != expectedSessionNano {
+			t.Fatalf("session CostSummary = (coverage=%s nano=%d) want (complete, %d)", sessSummary.EstimateCoverage, sessSummary.EstimatedNanoUsd, expectedSessionNano)
 		}
 		projSummary, err := h.Sessions.Manager.Coordinator.Model.Cost.Summary(ctx, api.CostScopeProject, "", sess.ProjectID)
 		testutil.FailErr(t, "project CostSummary", err)
-		if projSummary.EstimateCoverage != api.CostEstimateComplete || projSummary.EstimatedNanoUsd != expectedTotalNano {
-			t.Fatalf("project CostSummary = (coverage=%s nano=%d) want (complete, %d)", projSummary.EstimateCoverage, projSummary.EstimatedNanoUsd, expectedTotalNano)
+		if projSummary.EstimateCoverage != api.CostEstimateComplete || projSummary.EstimatedNanoUsd != expectedProjectNano {
+			t.Fatalf("project CostSummary = (coverage=%s nano=%d) want (complete, %d)", projSummary.EstimateCoverage, projSummary.EstimatedNanoUsd, expectedProjectNano)
 		}
 	})
 
@@ -1387,6 +1416,54 @@ func (c *countingUsageClient) Complete(ctx context.Context, req modelcall.Comple
 
 func (c *countingUsageClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	comp, err := c.Complete(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	ch := make(chan modelcall.StreamChunk, 1)
+	ch <- modelcall.StreamChunk{Content: comp.Content, ToolCalls: comp.ToolCalls, Usage: comp.Usage, Done: true}
+	close(ch)
+	return ch, nil
+}
+
+// pc10CorrelatingAnthropicProvider embeds a real *anthropic.Provider registered
+// directly on llm.Registry so production RoutingClient and Registry.Get outbound
+// screening run end-to-end while attaching loopback test correlation metadata.
+type pc10CorrelatingAnthropicProvider struct {
+	*anthropic.Provider
+	routeID string
+	modelID string
+	bootID  string
+	seq     atomic.Int64
+}
+
+func (p *pc10CorrelatingAnthropicProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	prodKind, err := resolveProductionProducerKind(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	callID := strings.TrimSpace(req.Debug.CallID)
+	if callID == "" {
+		return nil, fmt.Errorf("missing production dispatch CallID (producer=%s)", prodKind)
+	}
+	if strings.TrimSpace(req.Model) == "" {
+		req.Model = p.modelID
+	}
+	if req.ThinkingOverride == nil {
+		thinkOff := false
+		req.ThinkingOverride = &modelcall.ThinkingOverride{Enabled: &thinkOff}
+	}
+	step := int(p.seq.Add(1))
+	ctx = withWireCorrelation(ctx, wireCorrelation{
+		logicalID: p.bootID + ":" + callID,
+		producer:  prodKind,
+		step:      step,
+		routeID:   p.routeID,
+	})
+	return p.Provider.Complete(ctx, req)
+}
+
+func (p *pc10CorrelatingAnthropicProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	comp, err := p.Complete(ctx, req)
 	if err != nil {
 		return nil, err
 	}

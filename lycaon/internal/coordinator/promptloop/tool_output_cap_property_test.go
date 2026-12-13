@@ -9,7 +9,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -58,7 +61,7 @@ func TestEveryCatalogToolResultIsFittedToItsCap(t *testing.T) {
 	for _, tool := range ids {
 		for name, size := range sizes {
 			content := capPropertyOutput(size)
-			got := loop.Batch.fitToolOutput(t.Context(), sess, tool, map[string]any{}, content, true)
+			got := loop.Batch.fitToolOutput(t.Context(), sess, tool, map[string]any{}, content, true, toolOutputFraming{})
 			if problem := capPropertyViolation(tool, content, got, hostDir); problem != "" {
 				t.Errorf("%s, %s its cap (%d bytes): %s", tool, name, size, problem)
 			}
@@ -141,4 +144,127 @@ func spillHolds(hostDir, content string) bool {
 		return nil
 	})
 	return found
+}
+
+// TestFitToolOutputProvenanceFramingBoundaries verifies that externally-authored
+// tool outputs strictly fit within maxBytes after datamark.Frame wrapping across
+// below/at/above framing overhead boundaries, both trailing-newline cases, and
+// pre-framed payloads whose original closing delimiter would be truncated.
+func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
+	const frameSource = "command"
+	overhead := len(datamark.Frame(frameSource, "x", time.Now().UTC())) - 1
+
+	assertValidClosedFrame := func(t *testing.T, framed string) {
+		t.Helper()
+		if !datamark.Framed(framed) {
+			t.Fatalf("expected valid opening datamark frame, got %q", framed)
+		}
+		openEnd := strings.Index(framed, "⟫\n")
+		if openEnd < 0 || !strings.HasPrefix(framed, "⟪external:") {
+			t.Fatalf("malformed opening datamark delimiter: %q", framed)
+		}
+		nonce := framed[len("⟪external:"):openEnd]
+		closing := "\n⟪/external:" + nonce + "⟫"
+		if !strings.HasSuffix(framed, closing) {
+			t.Fatalf("missing matching closing datamark delimiter %q in %q", closing, framed)
+		}
+	}
+
+	buildLoop := func(t *testing.T, maxBytes int) (*PromptLoop, string) {
+		t.Helper()
+		dataDir := t.TempDir()
+		loop := NewPromptLoopForTest(PromptLoopDeps{
+			Context: ContextDeps{Limits: func(context.Context, *api.Session) settings.SessionLimits {
+				return settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: capPropertySpillBytes}
+			}},
+			Closeout: CloseoutDeps{HintConfig: loadCoordinatorTestHintConfig(t)},
+			Tools:    ToolsDeps{DataDir: dataDir},
+		})
+		return loop, dataDir
+	}
+
+	sess := &api.Session{ID: "frame-sess", ProjectID: "frame-proj"}
+
+	// 1. Below and equal to framing overhead must fail closed (never drop
+	//    provenance or treat zero remainder as unlimited).
+	for _, tc := range []struct {
+		name   string
+		maxCap int
+	}{
+		{"below_overhead", overhead - 1},
+		{"equal_overhead", overhead},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loop, _ := buildLoop(t, tc.maxCap)
+			got := loop.Batch.fitToolOutput(t.Context(), sess, "command", map[string]any{}, "payload", true, toolOutputFraming{frameSource: frameSource})
+			if got.reject == nil || got.reject.Code != tooloutput.ToolResultTooLargeCode {
+				t.Fatalf("cap=%d (overhead=%d): expected %s rejection, got content=%q reject=%+v",
+					tc.maxCap, overhead, tooloutput.ToolResultTooLargeCode, got.content, got.reject)
+			}
+		})
+	}
+
+	// 2. Just above and well above framing overhead, both with and without
+	//    trailing newline: final composed message must be valid UTF-8, carry a
+	//    closed datamark frame, fit strictly within maxBytes, and preserve spill.
+	for _, delta := range []int{1, 16, 128, 512} {
+		for _, trailingNL := range []bool{false, true} {
+			name := "above_overhead_" + strconv.Itoa(delta)
+			if trailingNL {
+				name += "_with_nl"
+			} else {
+				name += "_no_nl"
+			}
+			t.Run(name, func(t *testing.T) {
+				maxCap := overhead + delta
+				loop, dataDir := buildLoop(t, maxCap)
+				raw := strings.Repeat("alpha-beta-gamma-狼", 120)
+				if trailingNL {
+					raw += "\n"
+				}
+				got := loop.Batch.fitToolOutput(t.Context(), sess, "command", map[string]any{}, raw, true, toolOutputFraming{frameSource: frameSource})
+				if got.reject != nil {
+					t.Fatalf("unexpected reject at cap=%d: %+v", maxCap, got.reject)
+				}
+				run := toolInvocation{content: got.content, facts: got.facts}
+				msg := loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, api.ToolCall{ID: "tc-1", Name: "command"}, "asst-1", api.MessageOriginTool, &run)
+				if !utf8.ValidString(msg.Content) {
+					t.Fatalf("emitted framed content is invalid UTF-8")
+				}
+				if len(msg.Content) > maxCap {
+					t.Fatalf("emitted framed content len=%d exceeds cap=%d (overhead=%d)", len(msg.Content), maxCap, overhead)
+				}
+				assertValidClosedFrame(t, msg.Content)
+				if !spillHolds(project.HostDataDir(dataDir, sess.ProjectID), raw) {
+					t.Fatalf("full raw payload was not preserved in spill artifact")
+				}
+			})
+		}
+	}
+
+	// 3. Pre-framed payload whose original closing delimiter would be severed by
+	//    truncation must unwrap, spill the inner payload, fit within maxBytes,
+	//    and emit a fresh validly closed datamark frame.
+	t.Run("preframed_payload_exceeding_cap_reframed_cleanly", func(t *testing.T) {
+		maxCap := overhead + 256
+		loop, dataDir := buildLoop(t, maxCap)
+		inner := strings.Repeat("preframed-body-line\n", 80)
+		preframed := datamark.Frame(frameSource, inner, time.Now().UTC())
+		if len(preframed) <= maxCap {
+			t.Fatalf("fixture sanity: preframed len=%d must exceed cap=%d", len(preframed), maxCap)
+		}
+		got := loop.Batch.fitToolOutput(t.Context(), sess, "command", map[string]any{}, preframed, true, toolOutputFraming{frameSource: frameSource})
+		if got.reject != nil {
+			t.Fatalf("unexpected reject for preframed payload: %+v", got.reject)
+		}
+		run := toolInvocation{content: got.content, facts: got.facts}
+		msg := loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, api.ToolCall{ID: "tc-2", Name: "command"}, "asst-2", api.MessageOriginTool, &run)
+		if len(msg.Content) > maxCap {
+			t.Fatalf("reframed emitted content len=%d exceeds cap=%d", len(msg.Content), maxCap)
+		}
+		assertValidClosedFrame(t, msg.Content)
+		if !spillHolds(project.HostDataDir(dataDir, sess.ProjectID), inner) {
+			t.Fatalf("unwrapped inner payload was not preserved in spill artifact")
+		}
+	})
 }

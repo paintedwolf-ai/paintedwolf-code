@@ -111,6 +111,9 @@ func (r *RegistrySummarizer) completeUtility(ctx context.Context, p modelcall.Pr
 	defer attempt.close()
 	callID, occupy := r.beginLaneCall(ctx, attempt.callID, attempt.provider, model)
 	defer r.endLaneCall(ctx, occupy, callID, attempt.provider, model, &err)
+	if attempt.callID != "" {
+		req.Debug.CallID = attempt.callID
+	}
 	resp, err = completeWithAdmission(attempt.ctx, p, req, adm) //nolint:contextcheck // attempt.ctx carries the call budget.
 	if pErr := adm.PreemptErr(); pErr != nil {
 		err = pErr

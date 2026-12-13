@@ -612,7 +612,19 @@ func (l *toolBatch) executeOneToolCall(
 	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
 	}
-	projected := l.fitToolOutput(ctx, sess, tc.Name, tc.Args, run.content, run.succeeded())
+	// Policy and transcript use the same result provenance.
+	toolOrigin := api.MessageOriginTool
+	if ingestion.IsRetrievalTool(tc.Name) {
+		toolOrigin = api.MessageOriginRetrieval
+	}
+	frameSource := ""
+	if api.ExternallyAuthored(toolOrigin) {
+		frameSource = retrievalSourceLabel(tc.Name, run.captures.retrievedFrom)
+	}
+	projected := l.fitToolOutput(ctx, sess, tc.Name, tc.Args, run.content, run.succeeded(), toolOutputFraming{
+		frameSource:     frameSource,
+		wireHeaderBytes: toolWireProjectionOverhead(tc, toolOrigin, run, toolCtx),
+	})
 	if projected.reject != nil {
 		run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, run, projected.reject.Code, projected.reject.Data)
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
@@ -623,12 +635,6 @@ func (l *toolBatch) executeOneToolCall(
 	// Spill refusal ends the call.
 	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
-	}
-
-	// Policy and transcript use the same result provenance.
-	toolOrigin := api.MessageOriginTool
-	if ingestion.IsRetrievalTool(tc.Name) {
-		toolOrigin = api.MessageOriginRetrieval
 	}
 	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentToolResult, oar.ContentObservation{Segments: []oar.ContentSegment{
 		oarContentSegment(run.content, api.MessageRoleTool, toolOrigin, api.ContentAuthorityNone, api.ContentTrustTierUntrusted, tc.Name),
