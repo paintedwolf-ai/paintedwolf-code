@@ -91,17 +91,12 @@ func advanceCutoff(rows []api.Message, alloc workingSetAllocation, floor int) in
 	reserveAlloc := alloc.lessReserve()
 	pick := max(floor, fittingStart(rows, reserveAlloc))
 	pickStart := min(completeExchangeStart(rows, pick), protected)
-	if pick < len(rows) {
+	if pick < len(rows) && alloc.rows >= PrefixGridRowStep && canonicalSuffixUsage(rows, floor).rows >= PrefixGridRowStep {
 		anchor := firstAtOrAfter(rows, (bounds.minOrd(rows[pick])+PrefixGridRowStep/2)/PrefixGridRowStep*PrefixGridRowStep)
 		if anchor <= floor && floor < len(rows) {
 			anchor = firstAtOrAfter(rows, (bounds.minOrd(rows[floor])/PrefixGridRowStep+1)*PrefixGridRowStep)
 		}
-		reserveSpan := pick - floor
-		maxOvershoot := PrefixGridRowStep / 2
-		if floor > 0 {
-			maxOvershoot = min(maxOvershoot, max(0, reserveSpan))
-		}
-		if anchor > floor && anchor <= protected && anchor-pick <= maxOvershoot {
+		if anchor > floor && anchor <= protected {
 			anchorStart := min(completeExchangeStart(rows, anchor), protected)
 			if anchorStart < protected || pickStart == protected {
 				if anchorStart >= pickStart || denseGridAnchorEligible(rows, alloc, reserveAlloc, floor, anchorStart) {
