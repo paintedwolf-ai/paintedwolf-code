@@ -162,6 +162,7 @@ func retireWatchRuntime(s *Store, watchID string) {
 		return
 	}
 	s.heap.Remove(KindWatchExpiry, watchID)
+	s.heap.Remove(KindProducerReplay, watchID)
 	s.heap.Remove(KindTimerTick, watchTimerPrefix+watchID)
 	s.heap.Remove(KindScheduleRun, standingTimerPrefix+watchID)
 	s.heap.Remove(KindScheduleRun, standingGapPrefix+watchID)
