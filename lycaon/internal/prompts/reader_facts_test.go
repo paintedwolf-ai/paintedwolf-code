@@ -281,9 +281,16 @@ func TestEveryDeclaredReaderFactScalarIsReadByAtLeastOneShippedTemplate(t *testi
 		}
 	}
 
+	// Scalars consumed directly by provider-facing tool schema projection
+	// (Reader.CommandPythonOffer -> tools.ProjectCommandPythonMeta) rather than
+	// Pongo2 prompt templates so the inventory is emitted once in tool metadata.
+	toolSchemaProjected := map[string]bool{
+		"bundled_python_public_imports": true,
+	}
+
 	var unused []string
 	for _, name := range prompts.DeclaredReaderFactScalarNames() {
-		if !referenced[name] {
+		if !referenced[name] && !toolSchemaProjected[name] {
 			unused = append(unused, name)
 		}
 	}
