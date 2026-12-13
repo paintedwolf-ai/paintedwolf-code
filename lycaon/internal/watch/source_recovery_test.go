@@ -8,11 +8,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func TestSamplerCapacityIsAtomicAcrossOwnersAndRecovery(t *testing.T) {
@@ -51,8 +54,8 @@ func TestSamplerCapacityIsAtomicAcrossOwnersAndRecovery(t *testing.T) {
 	first, err := register(owner, 1)
 	testutil.FailErr(t, "reserve penultimate slot", err)
 	_, err = register(owner, 2)
-	var refusal *ValidationError
-	if !errors.As(err, &refusal) || refusal.Code != "WATCH_CAPACITY_REACHED" {
+	var refusal *CapacityError
+	if !errors.As(err, &refusal) || refusal.SamplerLimit != MaxSamplerSubscribers {
 		t.Fatalf("expected probe capacity rejection, got %v", err)
 	}
 	assertCount(MaxSamplerSubscribers - 1)
@@ -63,6 +66,18 @@ func TestSamplerCapacityIsAtomicAcrossOwnersAndRecovery(t *testing.T) {
 	assertCount(MaxSamplerSubscribers)
 	store = NewStore(database, clock)
 	testutil.FailErr(t, "recover full sampler", store.Recover(ctx))
+	reg, dir := newWW04ToolRegistry(t, store)
+	testutil.FailErr(t, "seed selector", os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("baseline"), 0o644))
+	invocation := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: owner.ProjectID, SessionID: owner.SessionID, ToolCallID: "at-capacity", Agent: "coordinator"},
+		Source:   tools.InvocationSource{ActiveRootID: "repo", Roots: []projectroot.RootRef{{ID: "repo", Label: "repo", Path: dir, IsPrimary: true}}},
+	}
+	_, rejection := callWW04Tool(t, reg, "watch", map[string]any{
+		"conditions": []any{map[string]any{"kind": "file_change", "root": "repo", "path": "tracked.txt"}},
+	}, invocation)
+	if rejection == nil || rejection.Code != "WATCH_CAPACITY_REACHED" || rejection.Data["reason"] != refusal.Error() {
+		t.Fatalf("saturated file selector did not surface the sampled capacity error: %+v", rejection)
+	}
 	assertCount(MaxSamplerSubscribers)
 }
 
@@ -149,5 +164,31 @@ func TestRegistrationGapAndRecoveryUseSameProducerFacts(t *testing.T) {
 	testutil.FailErr(t, "collect recovered sources", err)
 	if !has || len(batch.Matches) != 4 {
 		t.Fatalf("history leaked or fact replayed: %+v", batch)
+	}
+}
+
+func TestCommittedSubscriptionSurvivesUnavailableProducerSnapshot(t *testing.T) {
+	ctx := t.Context()
+	store, clock, _, owner := openTestWatchStore(t)
+	reads := 0
+	store.SetProcessLookup(func(_ context.Context, _, handle string) (ProcessCompletionFact, bool, error) {
+		reads++
+		switch reads {
+		case 1:
+			return ProcessCompletionFact{}, false, nil
+		case 2:
+			return ProcessCompletionFact{}, false, errors.New("producer unavailable")
+		default:
+			return ProcessCompletionFact{OccurrenceID: "settled", Handle: handle, Outcome: "satisfied"}, true, nil
+		}
+	})
+	receipt, err := store.Register(ctx, RegisterRequest{Owner: owner, Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"done"}}}})
+	testutil.FailErr(t, "retain committed receipt", err)
+	clock.Advance(time.Second)
+	testutil.FailErr(t, "retry missing producer snapshot", store.AdvanceDue(ctx))
+	view, err := store.Inspect(ctx, owner, receipt.Handle)
+	testutil.FailErr(t, "inspect completion", err)
+	if view.State != StateTerminal || view.PendingMatches != 1 || view.LatestMatch == nil || view.LatestMatch.OccurrenceID != "settled" {
+		t.Fatalf("completion missed after replay retry: %+v", view)
 	}
 }
