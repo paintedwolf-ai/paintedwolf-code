@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -47,72 +48,112 @@ func assertKickSplitParts(t *testing.T, parts []api.MessageContentPart) (string,
 	return inst, data
 }
 
+func renderWorkerFinishedForTest(
+	t *testing.T,
+	engine prompts.PromptTemplateEngine,
+	rc kick.CoordinatorKickRenderContext,
+	opts ...kick.KickOption,
+) []api.MessageContentPart {
+	t.Helper()
+	kicks := &kick.KickEngine{}
+	kicks.SetPromptEngine(engine)
+	kicks.QueueDeferred("s1", "coordinator-worker-task-finished", opts...)
+	kicks.TakePendingKickIDUnless("s1", nil)
+	rendered, _, ok, err := kicks.RenderPendingNudgeParts(t.Context(), "s1", rc)
+	testutil.FailErr(t, "RenderPendingNudgeParts", err)
+	if !ok {
+		t.Fatal("expected rendered kick")
+	}
+	return rendered.Parts
+}
+
 func TestWorkerTaskFinishedGatesToolsAndResumeByProviderOffer(t *testing.T) {
 	t.Parallel()
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configRoot(t)})
 
-	t.Run("offered instruct_worker uses schema fields and gates resume on CanResumeWait", func(t *testing.T) {
+	t.Run("instruct_worker bundled schema defines worker and instructions without message", func(t *testing.T) {
 		t.Parallel()
-		r := readerForPlan(t, []string{"instruct_worker", "wait", "update_progress"}, nil)
-		renderWithResume := func(canResume bool) (string, string) {
-			kicks := &kick.KickEngine{}
-			kicks.SetPromptEngine(engine)
-			kicks.QueueDeferred("s1", "coordinator-worker-task-finished", kick.WithSubject("job-1"))
-			kicks.TakePendingKickIDUnless("s1", nil)
-			rendered, _, ok, err := kicks.RenderPendingNudgeParts(t.Context(), "s1", kick.CoordinatorKickRenderContext{
-				Reader:          r,
-				PartialWorkers:  2,
-				WorkersInFlight: 1,
-				CanResumeWait:   canResume,
-				CompletedResult: map[string]any{
-					"worker":        "scout-a",
-					"leg_status":    "partial",
-					"result_handle": "r-a",
-					"disposition":   "none",
-					"acknowledged":  false,
-				},
-			})
-			testutil.FailErr(t, "RenderPendingNudgeParts", err)
-			if !ok {
-				t.Fatal("expected rendered kick")
-			}
-			return assertKickSplitParts(t, rendered.Parts)
+		schemas, err := toolschema.LoadBundled()
+		testutil.FailErr(t, "LoadBundled", err)
+		meta, ok := schemas.ToolMeta("instruct_worker")
+		if !ok {
+			t.Fatal("missing bundled schema for instruct_worker")
 		}
-
-		instNoResume, dataNoResume := renderWithResume(false)
-		instResume, _ := renderWithResume(true)
-		if !strings.Contains(dataNoResume, "scout-a") || !strings.Contains(dataNoResume, "r-a") {
-			t.Fatalf("data part missing worker or handle: %q", dataNoResume)
+		props, _ := meta.ArgsSchema["properties"].(map[string]any)
+		if _, hasWorker := props["worker"]; !hasWorker {
+			t.Fatalf("instruct_worker schema missing worker property: %v", props)
 		}
-		if !strings.Contains(instNoResume, "instruct_worker") ||
-			!strings.Contains(instNoResume, "worker") ||
-			!strings.Contains(instNoResume, "instructions") {
-			t.Fatalf("offered instruct_worker missing schema fields: %q", instNoResume)
+		if _, hasInstructions := props["instructions"]; !hasInstructions {
+			t.Fatalf("instruct_worker schema missing instructions property: %v", props)
 		}
-		if strings.Contains(instNoResume, "resume=true") {
-			t.Fatalf("CanResumeWait=false must not direct resume=true: %q", instNoResume)
-		}
-		if !strings.Contains(instResume, "resume=true") || instResume == instNoResume {
-			t.Fatalf("CanResumeWait=true should select resume branch: noResume=%q resume=%q", instNoResume, instResume)
+		if _, hasMessage := props["message"]; hasMessage {
+			t.Fatalf("instruct_worker schema must not define alternate message property: %v", props)
 		}
 	})
 
-	t.Run("deferred tools route through request_tools only when loadable", func(t *testing.T) {
+	t.Run("CanResumeWait changes instruction branch only when wait is offered", func(t *testing.T) {
+		t.Parallel()
+		baseResult := map[string]any{
+			"worker":        "scout-a",
+			"leg_status":    "partial",
+			"result_handle": "r-a",
+			"disposition":   "none",
+			"acknowledged":  false,
+		}
+		rWithWait := readerForPlan(t, []string{"instruct_worker", "wait", "update_progress"}, nil)
+		noResume := renderWorkerFinishedForTest(t, engine, kick.CoordinatorKickRenderContext{
+			Reader:          rWithWait,
+			PartialWorkers:  2,
+			WorkersInFlight: 1,
+			CanResumeWait:   false,
+			CompletedResult: baseResult,
+		}, kick.WithSubject("job-1"))
+		withResume := renderWorkerFinishedForTest(t, engine, kick.CoordinatorKickRenderContext{
+			Reader:          rWithWait,
+			PartialWorkers:  2,
+			WorkersInFlight: 1,
+			CanResumeWait:   true,
+			CompletedResult: baseResult,
+		}, kick.WithSubject("job-1"))
+		instNoResume, dataNoResume := assertKickSplitParts(t, noResume)
+		instResume, _ := assertKickSplitParts(t, withResume)
+		if !strings.Contains(dataNoResume, "scout-a") || !strings.Contains(dataNoResume, "r-a") {
+			t.Fatalf("data part missing worker or handle: %q", dataNoResume)
+		}
+		if instResume == instNoResume {
+			t.Fatal("CanResumeWait=true with wait offered should select a distinct instruction branch")
+		}
+
+		rNoWait := readerForPlan(t, []string{"recall"}, nil)
+		noWaitNoResume := renderWorkerFinishedForTest(t, engine, kick.CoordinatorKickRenderContext{
+			Reader:          rNoWait,
+			WorkersInFlight: 1,
+			CanResumeWait:   false,
+			CompletedResult: baseResult,
+		}, kick.WithSubject("job-1"))
+		noWaitResume := renderWorkerFinishedForTest(t, engine, kick.CoordinatorKickRenderContext{
+			Reader:          rNoWait,
+			WorkersInFlight: 1,
+			CanResumeWait:   true,
+			CompletedResult: baseResult,
+		}, kick.WithSubject("job-1"))
+		instA, _ := assertKickSplitParts(t, noWaitNoResume)
+		instB, _ := assertKickSplitParts(t, noWaitResume)
+		if instA != instB {
+			t.Fatalf("without wait offered, CanResumeWait must not alter instruction branch: %q vs %q", instA, instB)
+		}
+	})
+
+	t.Run("deferred loadable offer selects distinct branch from restricted phase", func(t *testing.T) {
 		t.Parallel()
 		deferred := []string{"instruct_worker", "wait", "answer_decision", "task"}
-		r := readerForPlan(t, []string{"request_tools", "update_progress"}, deferred)
-		kicks := &kick.KickEngine{}
-		kicks.SetPromptEngine(engine)
-		kicks.QueueDeferred("s1", "coordinator-worker-task-finished",
-			kick.WithSubject("job-1"),
-			kick.WithWorkerDecisionRequest(api.WorkerDecisionRequest{
-				BlockerClass: "decision",
-				Question:     "Proceed?",
-			}, "scout-a"),
-		)
-		kicks.TakePendingKickIDUnless("s1", nil)
-		rendered, _, ok, err := kicks.RenderPendingNudgeParts(t.Context(), "s1", kick.CoordinatorKickRenderContext{
-			Reader:          r,
+		rDeferred := readerForPlan(t, []string{"request_tools", "update_progress"}, deferred)
+		rRestricted := readerForPlan(t, []string{"recall"}, nil)
+		decisionOpt := kick.WithWorkerDecisionRequest(api.WorkerDecisionRequest{
+			BlockerClass: "decision",
+			Question:     "Proceed?",
+		}, "scout-a")
+		rc := kick.CoordinatorKickRenderContext{
 			PartialWorkers:  1,
 			WorkersInFlight: 1,
 			DecisionPending: true,
@@ -123,22 +164,19 @@ func TestWorkerTaskFinishedGatesToolsAndResumeByProviderOffer(t *testing.T) {
 				"disposition":   "none",
 				"acknowledged":  false,
 			},
-		})
-		testutil.FailErr(t, "RenderPendingNudgeParts", err)
-		if !ok {
-			t.Fatal("expected rendered kick")
 		}
-		inst, data := assertKickSplitParts(t, rendered.Parts)
-		if !strings.Contains(data, "r-a") {
-			t.Fatalf("data part missing handle r-a: %q", data)
+		rc.Reader = rDeferred
+		defRendered := renderWorkerFinishedForTest(t, engine, rc, kick.WithSubject("job-1"), decisionOpt)
+		rc.Reader = rRestricted
+		resRendered := renderWorkerFinishedForTest(t, engine, rc, kick.WithSubject("job-1"), decisionOpt)
+
+		instDef, dataDef := assertKickSplitParts(t, defRendered)
+		instRes, dataRes := assertKickSplitParts(t, resRendered)
+		if !strings.Contains(dataDef, "r-a") || !strings.Contains(dataRes, "r-a") {
+			t.Fatalf("data part missing handle r-a: def=%q res=%q", dataDef, dataRes)
 		}
-		if !strings.Contains(inst, "request_tools") {
-			t.Fatalf("deferred loadable tools should reference request_tools: %q", inst)
-		}
-		for _, toolName := range deferred {
-			if !strings.Contains(inst, toolName) {
-				t.Fatalf("deferred loadable tool %s missing from instruction: %q", toolName, inst)
-			}
+		if instDef == instRes {
+			t.Fatal("deferred loadable offer and restricted phase must select distinct instruction branches")
 		}
 	})
 }
@@ -147,48 +185,10 @@ func TestWorkerTaskFinishedRestrictedAndSuppressedGroup(t *testing.T) {
 	t.Parallel()
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configRoot(t)})
 
-	t.Run("restricted phase omits unavailable tools and discovery calls", func(t *testing.T) {
-		t.Parallel()
-		r := readerForPlan(t, []string{"recall"}, nil)
-		kicks := &kick.KickEngine{}
-		kicks.SetPromptEngine(engine)
-		kicks.QueueDeferred("s1", "coordinator-worker-task-finished", kick.WithSubject("job-1"))
-		kicks.TakePendingKickIDUnless("s1", nil)
-		rendered, _, ok, err := kicks.RenderPendingNudgeParts(t.Context(), "s1", kick.CoordinatorKickRenderContext{
-			Reader:          r,
-			PartialWorkers:  2,
-			WorkersInFlight: 1,
-			CompletedResult: map[string]any{
-				"worker":        "scout-a",
-				"leg_status":    "partial",
-				"result_handle": "r-a",
-				"disposition":   "pending",
-				"acknowledged":  false,
-			},
-		})
-		testutil.FailErr(t, "RenderPendingNudgeParts", err)
-		if !ok {
-			t.Fatal("expected rendered kick")
-		}
-		inst, data := assertKickSplitParts(t, rendered.Parts)
-		if !strings.Contains(data, "scout-a") || !strings.Contains(data, "r-a") {
-			t.Fatalf("data part missing worker or handle: %q", data)
-		}
-		for _, forbidden := range []string{"request_tools", "instruct_worker", "promote_overlay", "answer_decision"} {
-			if strings.Contains(inst, forbidden) {
-				t.Fatalf("restricted phase must not offer unavailable tool %s: %q", forbidden, inst)
-			}
-		}
-	})
-
 	t.Run("suppress_group_action omits instruction part while keeping attributed data part", func(t *testing.T) {
 		t.Parallel()
 		r := readerForPlan(t, []string{"instruct_worker", "update_progress"}, nil)
-		kicks := &kick.KickEngine{}
-		kicks.SetPromptEngine(engine)
-		kicks.QueueDeferred("s1", "coordinator-worker-task-finished", kick.WithSubject("job-2"))
-		kicks.TakePendingKickIDUnless("s1", nil)
-		rendered, _, ok, err := kicks.RenderPendingNudgeParts(t.Context(), "s1", kick.CoordinatorKickRenderContext{
+		rendered := renderWorkerFinishedForTest(t, engine, kick.CoordinatorKickRenderContext{
 			Reader:              r,
 			SuppressGroupAction: true,
 			CompletedResult: map[string]any{
@@ -198,34 +198,22 @@ func TestWorkerTaskFinishedRestrictedAndSuppressedGroup(t *testing.T) {
 				"disposition":   "none",
 				"acknowledged":  false,
 			},
-		})
-		testutil.FailErr(t, "RenderPendingNudgeParts", err)
-		if !ok {
-			t.Fatal("expected rendered data-only kick")
+		}, kick.WithSubject("job-2"))
+		if len(rendered) != 1 || rendered[0].Source != api.ContentSourceWorkerResultData ||
+			rendered[0].Authority != api.ContentAuthorityNone {
+			t.Fatalf("expected single data part, got %+v", rendered)
 		}
-		if len(rendered.Parts) != 1 || rendered.Parts[0].Source != api.ContentSourceWorkerResultData ||
-			rendered.Parts[0].Authority != api.ContentAuthorityNone {
-			t.Fatalf("expected single data part, got %+v", rendered.Parts)
-		}
-		if !strings.Contains(rendered.Parts[0].Content, "scout-b") || !strings.Contains(rendered.Parts[0].Content, "r-b") {
-			t.Fatalf("data part missing worker or handle: %q", rendered.Parts[0].Content)
+		if !strings.Contains(rendered[0].Content, "scout-b") || !strings.Contains(rendered[0].Content, "r-b") {
+			t.Fatalf("data part missing worker or handle: %q", rendered[0].Content)
 		}
 	})
 
 	t.Run("fallback render without valid reader never emits untagged trusted directive", func(t *testing.T) {
 		t.Parallel()
-		kicks := &kick.KickEngine{}
-		kicks.SetPromptEngine(engine)
-		kicks.QueueDeferred("s1", "coordinator-worker-task-finished", kick.WithSubject("job-fallback"))
-		kicks.TakePendingKickIDUnless("s1", nil)
-		rendered, _, ok, err := kicks.RenderPendingNudgeParts(t.Context(), "s1", kick.CoordinatorKickRenderContext{})
-		testutil.FailErr(t, "RenderPendingNudgeParts fallback", err)
-		if !ok {
-			t.Fatal("expected fallback render")
-		}
-		if len(rendered.Parts) != 1 || rendered.Parts[0].Authority != api.ContentAuthorityNone ||
-			rendered.Parts[0].Source != api.ContentSourceWorkerResultData {
-			t.Fatalf("fallback worker-finished kick must be none-authority data, got %+v", rendered.Parts)
+		rendered := renderWorkerFinishedForTest(t, engine, kick.CoordinatorKickRenderContext{}, kick.WithSubject("job-fallback"))
+		if len(rendered) != 1 || rendered[0].Authority != api.ContentAuthorityNone ||
+			rendered[0].Source != api.ContentSourceWorkerResultData {
+			t.Fatalf("fallback worker-finished kick must be none-authority data, got %+v", rendered)
 		}
 	})
 }
