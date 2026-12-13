@@ -41,6 +41,7 @@ type wholeSetHarness struct {
 	readCount   int
 	resumes     []WaitDelivery
 	resumeCh    chan WaitDelivery
+	failureCh   chan RecoveredWaitFailure
 	promptCount atomic.Int32
 }
 
@@ -61,6 +62,7 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		projectID: testdbseed.DefaultProjectID,
 		reading:   workeroutcomes.ParentReading{ProjectID: testdbseed.DefaultProjectID, CoordinatorSessionID: sessionID, Known: true},
 		resumeCh:  make(chan WaitDelivery, 8),
+		failureCh: make(chan RecoveredWaitFailure, 8),
 	}
 	deps := loopDepsForTest()
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
@@ -91,6 +93,9 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		}
 		h.resumeCh <- delivery
 		return &promptresult.Result{}, nil
+	}
+	deps.OnRecoveredWaitFailure = func(_ context.Context, failure RecoveredWaitFailure) {
+		h.failureCh <- failure
 	}
 	deps.RunPrompt = func(_ context.Context, _ HostWakeActionableInput) (*promptresult.Result, error) {
 		h.promptCount.Add(1)
@@ -650,18 +655,24 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
 		select {
-		case delivery := <-h.resumeCh:
-			if delivery.LeaseID != lease.ID {
-				t.Fatalf("leaseID = %q, want %q", delivery.LeaseID, lease.ID)
+		case failure := <-h.failureCh:
+			if failure.LeaseID != lease.ID {
+				t.Fatalf("leaseID = %q, want %q", failure.LeaseID, lease.ID)
 			}
-			if delivery.Condition.Outcome == "satisfied" {
-				t.Fatalf("persistent unknown must NEVER report satisfied: %+v", delivery.Condition)
+			if failure.Condition.Outcome == "satisfied" {
+				t.Fatalf("persistent unknown must NEVER report satisfied: %+v", failure.Condition)
 			}
-			if delivery.Condition.Outcome != string(workeroutcomes.WaitInterruptUnknown) || delivery.Condition.Code != workerStateUnknownCode {
-				t.Fatalf("unexpected exhaustion condition: %+v", delivery.Condition)
+			if failure.Condition.Outcome != string(workeroutcomes.WaitInterruptUnknown) || failure.Condition.Code != workerStateUnknownCode {
+				t.Fatalf("unexpected exhaustion condition: %+v", failure.Condition)
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatal("timed out waiting for bounded recovery recheck exhaustion")
+		}
+		h.mu.Lock()
+		gotResumes := len(h.resumes)
+		h.mu.Unlock()
+		if gotResumes != 0 {
+			t.Fatalf("RunWaitResume calls = %d, want 0 (never launch a model on unknown exhaustion)", gotResumes)
 		}
 	})
 
