@@ -18,26 +18,32 @@ func TestStandingPolicyServiceMethods(t *testing.T) {
 	svc := &Service{Ledger: ledger}
 	sess := &api.Session{ID: "sess-standing-1"}
 
+	contractFor := func(name string) toolcontract.Contract {
+		if c, ok := toolcontract.Lookup(name); ok {
+			return c
+		}
+		return toolcontract.External("mcp:" + name)
+	}
 	reg := tools.NewDefaultRegistry()
 	for _, def := range []tools.Definition{
 		{
 			Meta:     tools.ToolMeta{Name: "edit", Deferred: true, Description: "Edit file", ArgsSchema: map[string]any{"type": "object"}},
-			Contract: toolcontract.External("native"),
+			Contract: contractFor("edit"),
 			Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "ok", nil },
 		},
 		{
 			Meta:     tools.ToolMeta{Name: "git_diff", Deferred: true, Description: "Git diff", ArgsSchema: map[string]any{"type": "object"}},
-			Contract: toolcontract.External("native"),
+			Contract: contractFor("git_diff"),
 			Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "ok", nil },
 		},
 		{
 			Meta:     tools.ToolMeta{Name: "web_search", Deferred: true, Description: "Web search", ArgsSchema: map[string]any{"type": "object"}},
-			Contract: toolcontract.External("native"),
+			Contract: contractFor("web_search"),
 			Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "ok", nil },
 		},
 		{
 			Meta:     tools.ToolMeta{Name: "mcp_alpha", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "alpha", Description: "Alpha", ArgsSchema: map[string]any{"type": "object"}},
-			Contract: toolcontract.External("mcp:alpha"),
+			Contract: contractFor("mcp_alpha"),
 			Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "ok", nil },
 		},
 	} {

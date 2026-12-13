@@ -91,6 +91,17 @@ func (p *mutablePolicyStub) ListForPrompt(context.Context, *api.Session, string)
 	return append([]tools.ToolMeta(nil), p.metas...)
 }
 
+func (*mutablePolicyStub) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
+	return nil
+}
+
+func testStandingContract(name string) toolcontract.Contract {
+	if c, ok := toolcontract.Lookup(name); ok {
+		return c
+	}
+	return toolcontract.External("mcp:" + name)
+}
+
 func (p *mutablePolicyStub) revoke(names ...string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -189,7 +200,7 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 		name := meta.Name
 		testutil.FailErr(t, "register "+name, reg.RegisterDefinition(tools.Definition{
 			Meta:     meta,
-			Contract: toolcontract.External("test:" + name),
+			Contract: testStandingContract(name),
 			Handler: func(_ context.Context, _ map[string]any, out tools.ToolContext) (string, error) {
 				invoked[name]++
 				if out.Effects.Out != nil {
@@ -391,7 +402,7 @@ func TestCoordinatorWarmStandingMidTurnFailoverAndTurnOpenPromotion(t *testing.T
 	for _, meta := range metas {
 		testutil.FailErr(t, "register "+meta.Name, reg.RegisterDefinition(tools.Definition{
 			Meta:     meta,
-			Contract: toolcontract.External("test:" + meta.Name),
+			Contract: testStandingContract(meta.Name),
 			Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "ok", nil },
 		}))
 	}
@@ -567,7 +578,7 @@ func TestClosedSurfacePolicyRevocationWithdrawsStillRegisteredNonCatalogTool(t *
 	for _, meta := range baseMetas[:3] {
 		testutil.FailErr(t, "register "+meta.Name, reg.RegisterDefinition(tools.Definition{
 			Meta:     meta,
-			Contract: toolcontract.External("test:" + meta.Name),
+			Contract: testStandingContract(meta.Name),
 			Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "ok", nil },
 		}))
 	}
