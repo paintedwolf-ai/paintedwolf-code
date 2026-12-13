@@ -3,6 +3,7 @@
 package fseffect
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -186,9 +187,10 @@ func InspectApprovedDirectory(dir string) (string, error) {
 }
 
 // InspectApprovedCreationParent opens parent using the same symlink-safe
-// ancestor walk, O_RDONLY|O_DIRECTORY open, and "." lookup requirements as
-// MkdirApproved and CreateApprovedFile, without mutating the filesystem, and
-// returns its platform identity from the held open descriptor.
+// ancestor walk, O_RDONLY|O_DIRECTORY open, "." lookup, and effective
+// write+search creation-eligibility check as MkdirApproved and
+// CreateApprovedFile, without mutating the filesystem, and returns its
+// platform identity from the held open descriptor.
 func InspectApprovedCreationParent(parent string) (string, error) {
 	if !filepath.IsAbs(parent) || filepath.Clean(parent) != parent {
 		return "", ErrInvalidPath
@@ -198,5 +200,10 @@ func InspectApprovedCreationParent(parent string) (string, error) {
 		return "", err
 	}
 	defer root.close()
+	if err := unix.Faccessat(root.fd, ".", unix.W_OK|unix.X_OK, unix.AT_EACCESS); err != nil {
+		if !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EOPNOTSUPP) && !errors.Is(err, unix.EINVAL) {
+			return "", err
+		}
+	}
 	return fspath.EntryIdentityAt(root.fd, ".")
 }

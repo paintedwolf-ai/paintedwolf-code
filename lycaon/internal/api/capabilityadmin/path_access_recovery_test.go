@@ -1023,3 +1023,87 @@ func TestPathAccessReadOnlyExistingDirAllowedVsCreationParentExcluded(t *testing
 		t.Fatalf("CapturePathIdentities(child under 0400) err = %v, want PathRecoveryParentInaccessible", err)
 	}
 }
+
+func TestPathAccessNonWritable0555CreationParentExcludedBeforeDisplay(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+	workspace := filepath.Join(base, "workspace")
+	testutil.FailErr(t, "mkdir workspace", os.Mkdir(workspace, 0o700))
+
+	// 0555 parent: readable + searchable (open O_RDONLY|O_DIRECTORY and stat(".")
+	// both succeed), but NOT writable so child creation would fail EACCES.
+	nonWritableParent := filepath.Join(base, "readonly-0555-parent")
+	testutil.FailErr(t, "mkdir 0555 parent", os.Mkdir(nonWritableParent, 0o700))
+	testutil.FailErr(t, "chmod 0555 parent", os.Chmod(nonWritableParent, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(nonWritableParent, 0o700) })
+
+	// Existing 0555 directory read-only listing MUST still succeed.
+	if id, err := fseffect.InspectApprovedDirectory(nonWritableParent); err != nil || id == "" {
+		t.Fatalf("InspectApprovedDirectory(0555) = (%q, %v), want non-empty identity", id, err)
+	}
+	// Creation parent check MUST reject 0555 via effective W_OK|X_OK.
+	if _, err := fseffect.InspectApprovedCreationParent(nonWritableParent); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("InspectApprovedCreationParent(0555) err = %v, want permission error", err)
+	}
+
+	nonWritableLeaf := filepath.Join(nonWritableParent, "new-child")
+	validParent := filepath.Join(base, "valid-writable-parent")
+	testutil.FailErr(t, "mkdir validParent", os.Mkdir(validParent, 0o700))
+	validLeaf := filepath.Join(validParent, "report")
+
+	database := testdbfixture.Open(t, "nonwritable-0555-parent.db")
+	testdbseed.InsertSessionWithRoot(t, database, "sess-0555", testdbseed.DefaultProjectID, workspace)
+	ctx := testdbseed.OwnerCaller(t, t.Context(), database)
+
+	g, _, writeRT := newPathGateFixture(t)
+	inst := &Installation{Gate: g, authorityMu: &sync.Mutex{}}
+	store := hitl.NewSQLStore(database)
+	checkpoints := hitl.NewCheckpoints(
+		store,
+		&events.Publisher{Hub: events.NewMemoryHub()},
+		authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}},
+	)
+	checkpoints.Authority.SetApprovalAuthorityInstaller(inst)
+	broker := &session.WriteRootCheckpointBroker{Checkpoints: checkpoints, Runtime: writeRT, Authority: g}
+
+	broker.ReviewPathRefusals(ctx, command.PathRefusalReview{
+		SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+			SessionID: "sess-0555", ProjectID: testdbseed.DefaultProjectID,
+			ToolCallID: "call-0555", ProjectDir: workspace, ToolName: "command", Command: "build",
+		},
+		ActionID: "action-0555",
+		Observation: confine.Observation{
+			Applied: true, TerminationReason: "exited", FailedStages: []string{"build"},
+			Refusals: confine.SandboxRefusals{
+				Witness: confine.WitnessKernel,
+				Refusals: []confine.SandboxRefusal{
+					{Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Target: nonWritableLeaf, Count: 1},
+					{Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Target: validLeaf, Count: 1},
+				},
+			},
+		},
+	})
+
+	pending, err := store.ListPending(ctx)
+	testutil.FailErr(t, "ListPending", err)
+	if len(pending) != 1 {
+		t.Fatalf("pending checkpoints = %d, want 1", len(pending))
+	}
+	planMap, _ := pending[0].Payload["approval_plan"].(map[string]any)
+	subjects, _ := planMap["path_subjects"].([]any)
+	if len(subjects) != 1 || subjects[0].(map[string]any)["path"] != validLeaf {
+		t.Fatalf("serialized path_subjects = %+v, want only %q", subjects, validLeaf)
+	}
+
+	resolved, err := checkpoints.Authority.ResolveApprovalOptionBy(
+		ctx, "sess-0555", pending[0].ID, "path_access_chat", hitl.HumanApproval().WithPathRungs([]int{0}),
+	)
+	testutil.FailErr(t, "ResolveApprovalOptionBy valid neighbor", err)
+	if resolved.Status != hitl.DecisionStatusApproved {
+		t.Fatalf("resolved status = %q, want approved", resolved.Status)
+	}
+	pathGrants := g.PathGrants("sess-0555", testdbseed.DefaultProjectID)
+	if len(pathGrants) != 1 || !pathgrant.Covers(pathGrants[0], validLeaf, pathgrant.AccessWrite) || pathgrant.Covers(pathGrants[0], nonWritableLeaf, pathgrant.AccessWrite) {
+		t.Fatalf("installed path grants = %+v, want only %q", pathGrants, validLeaf)
+	}
+}

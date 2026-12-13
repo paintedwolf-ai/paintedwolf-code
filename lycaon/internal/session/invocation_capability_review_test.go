@@ -418,7 +418,9 @@ func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
 		Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read,
 		ApprovalsDisabled: func(string) bool { return true },
 	}
-	write := filepath.Join(f.writeRoots[0], "report")
+	writeDir := filepath.Join(fspath.CanonicalPath(t.TempDir()), "build-state")
+	testutil.FailErr(t, "mkdir controlled write dir", os.MkdirAll(writeDir, 0o700))
+	write := filepath.Join(writeDir, "report")
 	read := f.readPaths[0]
 	testutil.FailErr(t, "create protected-config", os.WriteFile(read, []byte("cfg"), 0o600))
 	in := command.PathRefusalReview{
