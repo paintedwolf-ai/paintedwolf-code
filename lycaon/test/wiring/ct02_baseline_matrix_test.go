@@ -499,6 +499,10 @@ func ct02SeedLiveResource(t *testing.T, h *Harness, sess *api.Session, projectDi
 	}
 }
 
+// ct02ClassifyToolReach classifies turn-0 offered tools from recorded req.Tools
+// and classifies non-offered tools from the compiled surface/profile plan
+// (deferred+loadable is plan-inferred; see TestCT02BaselineObservedReach for
+// strictly observed request_tools loads and runtime dispatch/denial behavior).
 func ct02ClassifyToolReach(
 	t *testing.T,
 	h *Harness,
