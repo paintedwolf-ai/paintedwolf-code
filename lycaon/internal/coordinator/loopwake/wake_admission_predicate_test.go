@@ -202,6 +202,9 @@ func TestWakeAdmissionPredicate_IntermittentFinalRecheckFailureBoundsRecoveryWit
 	if h.loop.Nudges.sessionPendingQueue(h.sessionID).hasDeferred() {
 		t.Fatal("deferred wake remained queued after read recovery exhaustion")
 	}
+	if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+		t.Fatal("HasPendingLoopWakes remained true after read recovery exhaustion")
+	}
 	if got := h.promptCount.Load(); got != 0 {
 		t.Fatalf("prompts during failed final recheck = %d, want 0", got)
 	}
@@ -217,5 +220,261 @@ func TestWakeAdmissionPredicate_IntermittentFinalRecheckFailureBoundsRecoveryWit
 	h.mu.Unlock()
 	if totalReads > 30 {
 		t.Fatalf("total reads = %d, expected bounded recovery without tight loop", totalReads)
+	}
+}
+
+func TestWakeAdmissionPredicate_TwoSiblingsInSameRetryBatchExhaustOnceWithoutStranding(t *testing.T) {
+	ctx := t.Context()
+	h := newWholeSetHarness(t, "sess-admit-two-sib")
+	h.loop.Nudges.retryBaseDelay = 10 * time.Millisecond
+	h.loop.Nudges.maxReadRetryAttempts = 2
+
+	var exhausted atomic.Int32
+	exhaustedCh := make(chan error, 4)
+	deps := h.loop.Nudges.loopDeps()
+	deps.OnReadRecoveryExhausted = func(_ context.Context, _ string, err error) {
+		exhausted.Add(1)
+		select {
+		case exhaustedCh <- err:
+		default:
+		}
+	}
+	h.loop.Nudges.setDeps(deps)
+
+	persistentErr := errors.New("persistent delivery read failure")
+	h.setReading(workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, persistentErr)
+
+	// Enqueue two distinct wakes into the same retry episode.
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+
+	select {
+	case err := <-exhaustedCh:
+		if !errors.Is(err, persistentErr) {
+			t.Fatalf("exhaustion err = %v, want %v", err, persistentErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("two-sibling retry batch did not exhaust within 3s")
+	}
+
+	h.loop.Turns.WaitForAsyncTurns(ctx)
+	if h.loop.Nudges.readRetryArmed(h.sessionID) {
+		t.Fatal("read retry timer remained armed after exhaustion")
+	}
+	if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+		t.Fatal("HasPendingLoopWakes remained true after two-sibling exhaustion")
+	}
+	if got := exhausted.Load(); got != 1 {
+		t.Fatalf("OnReadRecoveryExhausted calls = %d, want 1", got)
+	}
+	if got := h.promptCount.Load(); got != 0 {
+		t.Fatalf("prompts = %d, want 0", got)
+	}
+}
+
+func TestWakeAdmissionPredicate_ReadRetryExhaustionPreservesUnrelatedWorkerDeferral(t *testing.T) {
+	ctx := t.Context()
+	h := newWholeSetHarness(t, "sess-admit-preserve")
+	h.loop.Nudges.retryBaseDelay = 10 * time.Millisecond
+	h.loop.Nudges.maxReadRetryAttempts = 2
+
+	var exhausted atomic.Int32
+	exhaustedCh := make(chan error, 4)
+	deps := h.loop.Nudges.loopDeps()
+	deps.OnReadRecoveryExhausted = func(_ context.Context, _ string, err error) {
+		exhausted.Add(1)
+		select {
+		case exhaustedCh <- err:
+		default:
+		}
+	}
+	h.loop.Nudges.setDeps(deps)
+
+	// 1. Defer an unrelated ordinary wake while a worker is running.
+	h.setReading(runningWorkerReading(h.projectID, h.sessionID, false, false), nil)
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+	h.loop.Turns.WaitForAsyncTurns(ctx)
+	if !h.loop.Nudges.sessionPendingQueue(h.sessionID).hasDeferred() {
+		t.Fatal("expected unrelated worker deferral in deferred queue")
+	}
+
+	// 2. Trigger a separate read-retry episode that exhausts.
+	persistentErr := errors.New("store read failure during second wake")
+	h.setReading(workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, persistentErr)
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+
+	select {
+	case <-exhaustedCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("read recovery did not exhaust within 3s")
+	}
+	h.loop.Turns.WaitForAsyncTurns(ctx)
+
+	if !h.loop.Nudges.sessionPendingQueue(h.sessionID).hasDeferred() {
+		t.Fatal("read-retry exhaustion dropped unrelated worker-cycle deferral")
+	}
+	if got := exhausted.Load(); got != 1 {
+		t.Fatalf("OnReadRecoveryExhausted calls = %d, want 1", got)
+	}
+
+	// 3. When the worker cycle later becomes eligible, the preserved wake delivers once.
+	h.setReading(workeroutcomes.ParentReading{
+		ProjectID:            h.projectID,
+		CoordinatorSessionID: h.sessionID,
+		Known:                true,
+		Generation:           2,
+	}, nil)
+	h.loop.Nudges.DrainPending(ctx, h.sessionID)
+	h.loop.Turns.WaitForAsyncTurns(ctx)
+
+	if got := h.promptCount.Load(); got != 1 {
+		t.Fatalf("preserved unrelated wake prompt count = %d, want 1", got)
+	}
+	if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+		t.Fatal("expected clean drain after preserved wake delivered")
+	}
+}
+
+func TestWakeAdmissionPredicate_LaterIndependentWakeRecoversWithoutInterveningPrompt(t *testing.T) {
+	ctx := t.Context()
+	h := newWholeSetHarness(t, "sess-admit-later")
+	h.loop.Nudges.retryBaseDelay = 10 * time.Millisecond
+	h.loop.Nudges.maxReadRetryAttempts = 2
+
+	var exhausted atomic.Int32
+	exhaustedCh := make(chan error, 4)
+	deps := h.loop.Nudges.loopDeps()
+	deps.OnReadRecoveryExhausted = func(_ context.Context, _ string, err error) {
+		exhausted.Add(1)
+		select {
+		case exhaustedCh <- err:
+		default:
+		}
+	}
+	h.loop.Nudges.setDeps(deps)
+
+	// Episode 1 exhausts under a persistent read failure with 0 successful prompts.
+	h.setReading(workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, errors.New("episode 1 outage"))
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+	select {
+	case <-exhaustedCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("episode 1 did not exhaust within 3s")
+	}
+	h.loop.Turns.WaitForAsyncTurns(ctx)
+	if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+		t.Fatal("episode 1 left stranded pending wakes")
+	}
+
+	// Episode 2: with NO intervening successful prompt, a later independent wake hits
+	// 1 transient failure and then recovers on its retry.
+	var ep2Reads atomic.Int32
+	h.mu.Lock()
+	h.onRead = func(_ int) {
+		if ep2Reads.Add(1) == 1 {
+			h.setReading(workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, errors.New("episode 2 transient"))
+		} else {
+			h.setReading(workeroutcomes.ParentReading{
+				ProjectID:            h.projectID,
+				CoordinatorSessionID: h.sessionID,
+				Known:                true,
+				Generation:           2,
+			}, nil)
+		}
+	}
+	h.mu.Unlock()
+
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if h.promptCount.Load() == 1 && !h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	h.loop.Turns.WaitForAsyncTurns(ctx)
+
+	if got := h.promptCount.Load(); got != 1 {
+		t.Fatalf("episode 2 recovered prompt count = %d, want 1", got)
+	}
+	if got := exhausted.Load(); got != 1 {
+		t.Fatalf("OnReadRecoveryExhausted calls = %d, want 1 (episode 2 should not exhaust)", got)
+	}
+	if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+		t.Fatal("episode 2 left pending wakes after recovery")
+	}
+}
+
+func TestWakeAdmissionPredicate_TwoSiblingsRecoverOnLastRetryAndStayVisibleDuringBlockedRead(t *testing.T) {
+	ctx := t.Context()
+	h := newWholeSetHarness(t, "sess-admit-last-retry")
+	h.loop.Nudges.retryBaseDelay = 10 * time.Millisecond
+	h.loop.Nudges.maxReadRetryAttempts = 2
+
+	var exhausted atomic.Int32
+	deps := h.loop.Nudges.loopDeps()
+	deps.OnReadRecoveryExhausted = func(_ context.Context, _ string, _ error) {
+		exhausted.Add(1)
+	}
+	h.loop.Nudges.setDeps(deps)
+
+	// Initial delivery fails for both siblings (2 reads), retry 1 fails for both siblings
+	// (reads 3 and 4; sibling 1 arms retry 2 at attempt=2, sibling 2 must join without
+	// exhausting!), and retry 2 blocks on a barrier during read 5 so we prove
+	// HasPendingLoopWakes stays true during the callback's blocked read, then succeeds.
+	read5Entered := make(chan struct{})
+	releaseRead5 := make(chan struct{})
+	var read5Once atomic.Bool
+	h.mu.Lock()
+	h.onRead = func(attempt int) {
+		if attempt <= 4 {
+			h.setReading(workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, errors.New("transient outage"))
+			return
+		}
+		if attempt == 5 && read5Once.CompareAndSwap(false, true) {
+			close(read5Entered)
+			<-releaseRead5
+		}
+		h.setReading(workeroutcomes.ParentReading{
+			ProjectID:            h.projectID,
+			CoordinatorSessionID: h.sessionID,
+			Known:                true,
+			Generation:           2,
+		}, nil)
+	}
+	h.mu.Unlock()
+
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+
+	select {
+	case <-read5Entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("did not reach final retry callback read 5 within 3s")
+	}
+	if !h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+		close(releaseRead5)
+		t.Fatal("HasPendingLoopWakes reported false while retry callback read was blocked")
+	}
+	close(releaseRead5)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if h.promptCount.Load() >= 2 && !h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	h.loop.Turns.WaitForAsyncTurns(ctx)
+
+	if got := exhausted.Load(); got != 0 {
+		t.Fatalf("OnReadRecoveryExhausted calls = %d, want 0 (both siblings should recover on final retry)", got)
+	}
+	if got := h.promptCount.Load(); got != 2 {
+		t.Fatalf("recovered sibling prompts = %d, want 2", got)
+	}
+	if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+		t.Fatal("HasPendingLoopWakes remained true after both siblings recovered")
 	}
 }
