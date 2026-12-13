@@ -175,13 +175,13 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
-			res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter)
+			lid, prod, stepIdx, routeID := extractRequestCorrelation(r)
+			res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter, routeID, "pc03-impl-32k-route", "gpt-5.4")
 			if sErr != nil {
 				http.Error(w, sErr.Error(), http.StatusBadRequest)
 				return
 			}
 			sum := sha256.Sum256(raw)
-			lid, prod, stepIdx, _ := extractRequestCorrelation(r)
 
 			mu.Lock()
 			if prod == modelcall.ProducerCoordinator {
@@ -198,6 +198,9 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			attempts = append(attempts, ObservedWireAttempt{
 				TransportID:  lid,
 				Route:        r.URL.Path,
+				RouteID:      routeID,
+				Model:        res.Model,
+				EndpointPath: r.URL.Path,
 				ProducerKind: prod,
 				StepIndex:    stepIdx,
 				BodyDigest:   hex.EncodeToString(sum[:8]),
@@ -316,6 +319,8 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		}
 		rep := ReconcileObservedAttempts(manifest, observed, ReconcileOptions{
 			AllowedRoutes:      []string{"/chat/completions"},
+			AllowedRouteIDs:    []string{"pc03-impl-32k-route"},
+			AllowedModels:      []string{"gpt-5.4"},
 			EnforceExactCounts: true,
 		})
 		if len(rep.Violations) > 0 {
@@ -344,13 +349,13 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
-			res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter)
+			lid, prod, stepIdx, routeID := extractRequestCorrelation(r)
+			res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter, routeID, "pc03-impl-1m-route", "gpt-5.4")
 			if sErr != nil {
 				http.Error(w, sErr.Error(), http.StatusBadRequest)
 				return
 			}
 			sum := sha256.Sum256(raw)
-			lid, prod, stepIdx, _ := extractRequestCorrelation(r)
 
 			mu.Lock()
 			if prod == modelcall.ProducerCoordinator {
@@ -361,6 +366,9 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			attempts = append(attempts, ObservedWireAttempt{
 				TransportID:  lid,
 				Route:        r.URL.Path,
+				RouteID:      routeID,
+				Model:        res.Model,
+				EndpointPath: r.URL.Path,
 				ProducerKind: prod,
 				StepIndex:    stepIdx,
 				BodyDigest:   hex.EncodeToString(sum[:8]),
@@ -473,6 +481,8 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		}
 		rep := ReconcileObservedAttempts(manifest, observed, ReconcileOptions{
 			AllowedRoutes:      []string{"/chat/completions"},
+			AllowedRouteIDs:    []string{"pc03-impl-1m-route"},
+			AllowedModels:      []string{"gpt-5.4"},
 			EnforceExactCounts: true,
 		})
 		if len(rep.Violations) > 0 {
@@ -555,13 +565,13 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
-			res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter)
+			lid, prod, stepIdx, routeID := extractRequestCorrelation(r)
+			res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter, routeID, "pc03-wf-route", "gpt-5.4")
 			if sErr != nil {
 				http.Error(w, sErr.Error(), http.StatusBadRequest)
 				return
 			}
 			sum := sha256.Sum256(raw)
-			lid, prod, stepIdx, _ := extractRequestCorrelation(r)
 			rawStr := string(raw)
 
 			if prod == modelcall.ProducerWorker {
@@ -593,6 +603,9 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 			captured = append(captured, ObservedWireAttempt{
 				TransportID:  lid,
 				Route:        r.URL.Path,
+				RouteID:      routeID,
+				Model:        res.Model,
+				EndpointPath: r.URL.Path,
 				ProducerKind: prod,
 				StepIndex:    stepIdx,
 				BodyDigest:   hex.EncodeToString(sum[:8]),
@@ -732,6 +745,8 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 
 	rep := ReconcileObservedAttempts(fanoutManifest, observed, ReconcileOptions{
 		AllowedRoutes:      []string{"/chat/completions"},
+		AllowedRouteIDs:    []string{"pc03-wf-route"},
+		AllowedModels:      []string{"gpt-5.4"},
 		EnforceExactCounts: true,
 	})
 	if len(rep.Violations) > 0 {
@@ -793,13 +808,13 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter)
+		lid, prod, stepIdx, routeID := extractRequestCorrelation(r)
+		res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter, routeID, "pc03-r150-route", "gpt-5.4")
 		if sErr != nil {
 			http.Error(w, sErr.Error(), http.StatusBadRequest)
 			return
 		}
 		sum := sha256.Sum256(raw)
-		lid, prod, stepIdx, _ := extractRequestCorrelation(r)
 
 		mu.Lock()
 		if prod == modelcall.ProducerCoordinator {
@@ -812,6 +827,9 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 		attempts = append(attempts, ObservedWireAttempt{
 			TransportID:  lid,
 			Route:        r.URL.Path,
+			RouteID:      routeID,
+			Model:        res.Model,
+			EndpointPath: r.URL.Path,
 			ProducerKind: prod,
 			StepIndex:    stepIdx,
 			BodyDigest:   hex.EncodeToString(sum[:8]),
@@ -971,6 +989,8 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 	}
 	rep := ReconcileObservedAttempts(manifest, observed, ReconcileOptions{
 		AllowedRoutes:      []string{"/chat/completions"},
+		AllowedRouteIDs:    []string{"pc03-r150-route"},
+		AllowedModels:      []string{"gpt-5.4"},
 		EnforceExactCounts: true,
 	})
 	if len(rep.Violations) > 0 {

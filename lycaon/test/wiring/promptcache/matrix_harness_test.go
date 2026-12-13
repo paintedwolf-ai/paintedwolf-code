@@ -36,6 +36,7 @@ const (
 	hdrLogicalID = "X-Test-Logical-ID"
 	hdrProducer  = "X-Test-Producer"
 	hdrStepIndex = "X-Test-Step"
+	hdrRouteID   = "X-Test-Route-ID"
 )
 
 type logicalTagTransport struct {
@@ -148,10 +149,20 @@ func newFailClosedLoopbackServer(
 		cleanHeaders.Del(hdrLogicalID)
 		cleanHeaders.Del(hdrProducer)
 		cleanHeaders.Del(hdrStepIndex)
+		cleanHeaders.Del(hdrRouteID)
+
+		routeID := strings.TrimSpace(r.Header.Get(hdrRouteID))
+		if routeID == "" {
+			if path == "/messages" {
+				routeID = "anthropic"
+			} else {
+				routeID = "openai"
+			}
+		}
 
 		var res *promptcachesim.SimResult
 		if path == "/messages" {
-			res, err = simulateAnthropicWireStrict(f.sim, body, f.anthropicProfile, f.counter, promptcachesim.ParseOptions{HasVolatileTail: true})
+			res, err = simulateAnthropicWireStrict(f.sim, body, f.anthropicProfile, f.counter, promptcachesim.ParseOptions{HasVolatileTail: true}, routeID, "", "")
 		} else {
 			parsed, perr := promptcachesim.ParseOpenAIRequest(body, cleanHeaders, f.openaiProfile, f.counter, promptcachesim.ParseOptions{})
 			if perr != nil {
@@ -159,7 +170,7 @@ func newFailClosedLoopbackServer(
 				return
 			}
 			res, err = f.sim.Simulate(promptcachesim.SimRequest{
-				Namespace: promptcachesim.Namespace{RouteID: "openai", Model: parsed.Model},
+				Namespace: promptcachesim.Namespace{RouteID: routeID, Model: parsed.Model},
 				Profile:   f.openaiProfile,
 				Counter:   f.counter,
 				Parsed:    parsed,

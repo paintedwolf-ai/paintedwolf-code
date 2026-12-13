@@ -95,22 +95,34 @@ func pc03OpenAIResidency() promptcachesim.ResidencyScenario {
 }
 
 // simulateAnthropicWireStrict enforces the simulator's blocking wire rules
-// unconditionally (AllowTopLevelVolatileTail=false), never waiving violations
-// or writing into the simulator on a blocking error.
+// unconditionally (AllowTopLevelVolatileTail=false), validates the resolved
+// routeID and parsed wire model against the declared cell BEFORE simulation,
+// and scopes cache residency to the actual (actualRouteID, parsed.Model) namespace.
 func simulateAnthropicWireStrict(
 	sim *promptcachesim.Simulator,
 	raw []byte,
 	claudeProf promptcachesim.ResolvedProfile,
 	counter promptcachesim.UnitCounter,
 	opts promptcachesim.ParseOptions,
+	actualRouteID, expectedRouteID, expectedModel string,
 ) (*promptcachesim.SimResult, error) {
+	actualRouteID = strings.TrimSpace(actualRouteID)
+	if actualRouteID == "" {
+		return nil, fmt.Errorf("missing resolved route_id before anthropic simulation")
+	}
+	if expectedRouteID != "" && actualRouteID != expectedRouteID {
+		return nil, fmt.Errorf("route mismatch before anthropic simulation: got %q, want %q", actualRouteID, expectedRouteID)
+	}
 	parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, opts)
 	if pErr != nil {
 		return nil, fmt.Errorf("parse anthropic: %w", pErr)
 	}
+	if expectedModel != "" && parsed.Model != expectedModel {
+		return nil, fmt.Errorf("model mismatch before anthropic simulation: got %q, want %q", parsed.Model, expectedModel)
+	}
 	res, err := sim.Simulate(promptcachesim.SimRequest{
 		Profile:   claudeProf,
-		Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
+		Namespace: promptcachesim.Namespace{RouteID: actualRouteID, Model: parsed.Model},
 		Counter:   counter,
 		Parsed:    parsed,
 	})
@@ -120,25 +132,40 @@ func simulateAnthropicWireStrict(
 	return res, nil
 }
 
+// simulateOpenAIWireStrict validates the resolved routeID and parsed wire model
+// against the declared cell BEFORE simulation and scopes cache residency to the
+// actual (actualRouteID, parsed.Model) namespace.
 func simulateOpenAIWireStrict(
 	sim *promptcachesim.Simulator,
 	raw []byte,
 	headers http.Header,
 	oaiProf promptcachesim.ResolvedProfile,
 	counter promptcachesim.UnitCounter,
+	actualRouteID, expectedRouteID, expectedModel string,
 ) (*promptcachesim.SimResult, error) {
+	actualRouteID = strings.TrimSpace(actualRouteID)
+	if actualRouteID == "" {
+		return nil, fmt.Errorf("missing resolved route_id before openai simulation")
+	}
+	if expectedRouteID != "" && actualRouteID != expectedRouteID {
+		return nil, fmt.Errorf("route mismatch before openai simulation: got %q, want %q", actualRouteID, expectedRouteID)
+	}
 	cleanHeaders := headers.Clone()
 	cleanHeaders.Del(hdrLogicalID)
 	cleanHeaders.Del(hdrProducer)
 	cleanHeaders.Del(hdrStepIndex)
+	cleanHeaders.Del(hdrRouteID)
 	cleanHeaders.Del("Authorization")
 	parsed, pErr := promptcachesim.ParseOpenAIRequest(raw, cleanHeaders, oaiProf, counter, promptcachesim.ParseOptions{})
 	if pErr != nil {
 		return nil, fmt.Errorf("parse openai: %w", pErr)
 	}
+	if expectedModel != "" && parsed.Model != expectedModel {
+		return nil, fmt.Errorf("model mismatch before openai simulation: got %q, want %q", parsed.Model, expectedModel)
+	}
 	res, err := sim.Simulate(promptcachesim.SimRequest{
 		Profile:   oaiProf,
-		Namespace: promptcachesim.Namespace{RouteID: "openai", Model: parsed.Model},
+		Namespace: promptcachesim.Namespace{RouteID: actualRouteID, Model: parsed.Model},
 		Counter:   counter,
 		Parsed:    parsed,
 	})
@@ -224,7 +251,8 @@ func extractRequestCorrelation(r *http.Request) (lid string, prod modelcall.Sess
 	lid = r.Header.Get(hdrLogicalID)
 	prod = modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
 	stepIdx, _ = strconv.Atoi(r.Header.Get(hdrStepIndex))
-	return lid, prod, stepIdx, ""
+	routeID = strings.TrimSpace(r.Header.Get(hdrRouteID))
+	return lid, prod, stepIdx, routeID
 }
 
 // re04ScreenedLoopbackClient registers ONE stable per-cell provider on the host
@@ -471,13 +499,13 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
-			res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter)
+			lid, prod, stepIdx, routeID := extractRequestCorrelation(r)
+			res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter, routeID, "pc03-smoke-route", "gpt-5.4")
 			if sErr != nil {
 				http.Error(w, sErr.Error(), http.StatusBadRequest)
 				return
 			}
 			sum := sha256.Sum256(raw)
-			lid, prod, stepIdx, _ := extractRequestCorrelation(r)
 
 			mu.Lock()
 			if prod == modelcall.ProducerCoordinator {
@@ -488,6 +516,9 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 			attempts = append(attempts, ObservedWireAttempt{
 				TransportID:  lid,
 				Route:        r.URL.Path,
+				RouteID:      routeID,
+				Model:        res.Model,
+				EndpointPath: r.URL.Path,
 				ProducerKind: prod,
 				StepIndex:    stepIdx,
 				BodyDigest:   hex.EncodeToString(sum[:8]),
@@ -594,6 +625,8 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 	}
 	posReport := ReconcileObservedAttempts(smokeManifest, posAttempts, ReconcileOptions{
 		AllowedRoutes:      smokeCell.AllowedRoutes,
+		AllowedRouteIDs:    []string{"pc03-smoke-route"},
+		AllowedModels:      []string{"gpt-5.4"},
 		EnforceExactCounts: true,
 	})
 	if len(posReport.Violations) > 0 {
@@ -662,13 +695,13 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter)
+		lid, prod, stepIdx, routeID := extractRequestCorrelation(r)
+		res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter, routeID, "pc03-40call-route", "gpt-5.4")
 		if sErr != nil {
 			http.Error(w, sErr.Error(), http.StatusBadRequest)
 			return
 		}
 		sum := sha256.Sum256(raw)
-		lid, prod, stepIdx, _ := extractRequestCorrelation(r)
 
 		mu.Lock()
 		if prod == modelcall.ProducerCoordinator {
@@ -679,6 +712,9 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 		attempts = append(attempts, ObservedWireAttempt{
 			TransportID:  lid,
 			Route:        r.URL.Path,
+			RouteID:      routeID,
+			Model:        res.Model,
+			EndpointPath: r.URL.Path,
 			ProducerKind: prod,
 			StepIndex:    stepIdx,
 			BodyDigest:   hex.EncodeToString(sum[:8]),
@@ -824,6 +860,8 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 	}
 	report := ReconcileObservedAttempts(cellManifest, observed, ReconcileOptions{
 		AllowedRoutes:      cell.AllowedRoutes,
+		AllowedRouteIDs:    []string{"pc03-40call-route"},
+		AllowedModels:      []string{"gpt-5.4"},
 		EnforceExactCounts: true,
 	})
 	if len(report.Violations) > 0 {
@@ -858,13 +896,13 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter)
+		lid, prod, stepIdx, routeID := extractRequestCorrelation(r)
+		res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter, routeID, "pc03-restart-route", "gpt-5.4")
 		if sErr != nil {
 			http.Error(w, sErr.Error(), http.StatusBadRequest)
 			return
 		}
 		sum := sha256.Sum256(raw)
-		lid, prod, stepIdx, _ := extractRequestCorrelation(r)
 
 		mu.Lock()
 		if prod == modelcall.ProducerCoordinator {
@@ -877,6 +915,9 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 		attempts = append(attempts, ObservedWireAttempt{
 			TransportID:  lid,
 			Route:        r.URL.Path,
+			RouteID:      routeID,
+			Model:        res.Model,
+			EndpointPath: r.URL.Path,
 			ProducerKind: prod,
 			StepIndex:    stepIdx,
 			BodyDigest:   hex.EncodeToString(sum[:8]),
@@ -1030,6 +1071,8 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 	}
 	rep := ReconcileObservedAttempts(restartManifest, observed, ReconcileOptions{
 		AllowedRoutes:      smokeCell.AllowedRoutes,
+		AllowedRouteIDs:    []string{"pc03-restart-route"},
+		AllowedModels:      []string{"gpt-5.4"},
 		EnforceExactCounts: true,
 	})
 	if len(rep.Violations) > 0 {
@@ -1067,7 +1110,7 @@ func TestPC03StrictTopLevelMarkerRejection(t *testing.T) {
 				{"role": "user", "content": [{"type": "text", "text": "volatile tail state injection"}]}
 			]
 		}`)
-		res, err := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
+		res, err := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true}, "pc03-strict-claude-route", "pc03-strict-claude-route", "claude-sonnet-4-6")
 		if !errors.Is(err, promptcachesim.ErrWireViolation) {
 			t.Fatalf("expected ErrWireViolation, got %v", err)
 		}
@@ -1077,7 +1120,7 @@ func TestPC03StrictTopLevelMarkerRejection(t *testing.T) {
 		if !strings.Contains(err.Error(), "top_level_marker_covers_volatile_tail@pos=") {
 			t.Fatalf("expected sanitized top_level_marker_covers_volatile_tail@pos= diagnostic, got %v", err)
 		}
-		ns := promptcachesim.Namespace{RouteID: "anthropic", Model: "claude-sonnet-4-6"}
+		ns := promptcachesim.Namespace{RouteID: "pc03-strict-claude-route", Model: "claude-sonnet-4-6"}
 		if evicted := sim.EvictInFlightAt(clk.Now(), ns); evicted != 0 {
 			t.Fatalf("rejected request must write 0 simulator cache entries, found %d", evicted)
 		}
@@ -1089,7 +1132,7 @@ func TestPC03StrictTopLevelMarkerRejection(t *testing.T) {
 		var capturedErr string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
-			_, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
+			_, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true}, "pc03-strict-claude-route", "pc03-strict-claude-route", "claude-sonnet-4-6")
 			if sErr != nil {
 				capturedErr = sErr.Error()
 				http.Error(w, sErr.Error(), http.StatusBadRequest)
@@ -1123,9 +1166,283 @@ func TestPC03StrictTopLevelMarkerRejection(t *testing.T) {
 		if !strings.Contains(capturedErr, "top_level_marker_covers_volatile_tail@pos=") && !strings.Contains(capturedErr, "duplicate_marker@pos=") {
 			t.Fatalf("expected sanitized top-level/duplicate marker violation, got %q (client err=%v)", capturedErr, err)
 		}
-		ns := promptcachesim.Namespace{RouteID: "anthropic", Model: "claude-sonnet-4-6"}
+		ns := promptcachesim.Namespace{RouteID: "pc03-strict-claude-route", Model: "claude-sonnet-4-6"}
 		if evicted := sim.EvictInFlightAt(clk.Now(), ns); evicted != 0 {
 			t.Fatalf("strict rejection must write 0 simulator cache entries, found %d", evicted)
+		}
+	})
+}
+
+// TestPC03CrossRouteIsolationAndSameRouteRebootReuse proves that:
+//  1. Byte-identical OpenAI-compat payloads on two distinct routes sharing
+//     /chat/completions never share cache residency (Read == 0 across routes),
+//     and a mismatched route is rejected fail-closed before simulation and by
+//     ReconcileObservedAttempts.
+//  2. Byte-identical direct Claude payloads on two distinct routes sharing
+//     /messages never share cache residency (Read == 0 across routes), and a
+//     mismatched route is rejected fail-closed before simulation and by
+//     ReconcileObservedAttempts.
+//  3. Rebooting the host on the SAME stable RouteID and Model (with distinct
+//     bootID correlation) preserves warm provider cache reuse on Boot 2's
+//     first dispatch while reconciling RouteID, Model, and EndpointPath.
+func TestPC03CrossRouteIsolationAndSameRouteRebootReuse(t *testing.T) {
+	t.Run("openai-compat identical payload on different route at shared /chat/completions has zero cross-route hit and rejects mismatch", func(t *testing.T) {
+		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC))
+		sim := promptcachesim.NewSimulator(clk)
+		counter := promptcachesim.NewFixtureCounter("pc03-cross-oai", func(s string) int { return max(1, len(s)/4) })
+		oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
+		oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
+
+		raw := []byte(`{"model":"gpt-5.4","messages":[{"role":"system","content":"` + strings.Repeat("standing policy rule block ", 260) + `"},{"role":"user","content":"identical user prompt"}]}`)
+
+		// Warm route A.
+		resA1, err := simulateOpenAIWireStrict(sim, raw, http.Header{}, oaiProf, counter, "pc03-oai-route-a", "pc03-oai-route-a", "gpt-5.4")
+		testutil.FailErr(t, "route A turn 1", err)
+		if resA1.Bins.Read != 0 {
+			t.Fatalf("cold route A expected Read=0, got %d", resA1.Bins.Read)
+		}
+		clk.Advance(5 * time.Second)
+
+		// Same route A hits warm cache.
+		resA2, err := simulateOpenAIWireStrict(sim, raw, http.Header{}, oaiProf, counter, "pc03-oai-route-a", "pc03-oai-route-a", "gpt-5.4")
+		testutil.FailErr(t, "route A turn 2", err)
+		if resA2.Bins.Read == 0 {
+			t.Fatal("same route A expected warm cache read > 0")
+		}
+
+		// Different route B at the exact same /chat/completions path MUST NOT get a cross-route cache hit.
+		resB, err := simulateOpenAIWireStrict(sim, raw, http.Header{}, oaiProf, counter, "pc03-oai-route-b", "pc03-oai-route-b", "gpt-5.4")
+		testutil.FailErr(t, "route B independent cell", err)
+		if resB.Bins.Read != 0 {
+			t.Fatalf("cross-route leak: route B got Read=%d from route A at shared /chat/completions", resB.Bins.Read)
+		}
+
+		// Sending route B into a cell declared for route A MUST fail closed BEFORE simulation.
+		if _, mismatchErr := simulateOpenAIWireStrict(sim, raw, http.Header{}, oaiProf, counter, "pc03-oai-route-b", "pc03-oai-route-a", "gpt-5.4"); mismatchErr == nil || !strings.Contains(mismatchErr.Error(), "route mismatch") {
+			t.Fatalf("expected fail-closed route mismatch before simulation, got %v", mismatchErr)
+		}
+
+		// Reconciliation MUST reject route_id mismatch even when EndpointPath matches.
+		manifest := AllowanceManifest{
+			WorkloadID:   "cross_route_check",
+			WindowCellID: "131k_auto",
+			SendInventory: []ProducerOccurrenceAllowance{{
+				Kind:                  modelcall.ProducerCoordinator,
+				ExpectedAttempts:      1,
+				ExpectedSends:         1,
+				MaxInputTokensPerSend: 131072,
+				BudgetSource:          "compaction.yaml",
+			}},
+		}
+		rep := ReconcileObservedAttempts(manifest, []ObservedWireAttempt{{
+			TransportID:  "cross-1",
+			Route:        "/chat/completions",
+			RouteID:      "pc03-oai-route-b",
+			Model:        "gpt-5.4",
+			EndpointPath: "/chat/completions",
+			ProducerKind: modelcall.ProducerCoordinator,
+			StepIndex:    1,
+			BodyDigest:   "abc12345",
+			InputTokens:  resB.Bins.TotalInput,
+			StatusCode:   http.StatusOK,
+		}}, ReconcileOptions{
+			AllowedRoutes:   []string{"/chat/completions"},
+			AllowedRouteIDs: []string{"pc03-oai-route-a"},
+			AllowedModels:   []string{"gpt-5.4"},
+		})
+		if !strings.Contains(strings.Join(rep.Violations, "\n"), "wrong route_id") {
+			t.Fatalf("expected wrong route_id reconciliation violation, got %v", rep.Violations)
+		}
+	})
+
+	t.Run("direct claude identical payload on different route at shared /messages has zero cross-route hit and rejects mismatch", func(t *testing.T) {
+		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 18, 5, 0, 0, time.UTC))
+		sim := promptcachesim.NewSimulator(clk)
+		counter := promptcachesim.NewFixtureCounter("pc03-cross-claude", func(s string) int { return max(1, len(s)/4) })
+		claudePolicy := providerprofile.PromptCachePolicy{
+			Profile: "anthropic",
+			Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+			Lifetime: providerprofile.PromptCacheLifetime{
+				Standing: providerprofile.CacheDuration(time.Hour),
+				History:  providerprofile.CacheDuration(5 * time.Minute),
+			},
+		}
+		claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+
+		raw := []byte(`{
+			"model": "claude-sonnet-4-6",
+			"max_tokens": 256,
+			"system": [{"type": "text", "text": "` + strings.Repeat("standing policy rule block ", 320) + `", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+			"messages": [{"role": "user", "content": [{"type": "text", "text": "identical user prompt"}]}]
+		}`)
+
+		// Warm route A.
+		resA1, err := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, promptcachesim.ParseOptions{}, "pc03-claude-route-a", "pc03-claude-route-a", "claude-sonnet-4-6")
+		testutil.FailErr(t, "claude route A turn 1", err)
+		if resA1.Bins.Read != 0 {
+			t.Fatalf("cold claude route A expected Read=0, got %d", resA1.Bins.Read)
+		}
+		clk.Advance(5 * time.Second)
+
+		// Same route A hits warm cache.
+		resA2, err := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, promptcachesim.ParseOptions{}, "pc03-claude-route-a", "pc03-claude-route-a", "claude-sonnet-4-6")
+		testutil.FailErr(t, "claude route A turn 2", err)
+		if resA2.Bins.Read == 0 {
+			t.Fatal("same claude route A expected warm cache read > 0")
+		}
+
+		// Different route B at the exact same /messages path MUST NOT get a cross-route cache hit.
+		resB, err := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, promptcachesim.ParseOptions{}, "pc03-claude-route-b", "pc03-claude-route-b", "claude-sonnet-4-6")
+		testutil.FailErr(t, "claude route B independent cell", err)
+		if resB.Bins.Read != 0 {
+			t.Fatalf("cross-route leak: claude route B got Read=%d from route A at shared /messages", resB.Bins.Read)
+		}
+
+		// Sending route B into a cell declared for route A MUST fail closed BEFORE simulation.
+		if _, mismatchErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, promptcachesim.ParseOptions{}, "pc03-claude-route-b", "pc03-claude-route-a", "claude-sonnet-4-6"); mismatchErr == nil || !strings.Contains(mismatchErr.Error(), "route mismatch") {
+			t.Fatalf("expected fail-closed claude route mismatch before simulation, got %v", mismatchErr)
+		}
+	})
+
+	t.Run("stable same-route reboot preserves warm cache reuse with distinct bootID correlation", func(t *testing.T) {
+		const stableRouteID = "pc03-stable-reboot-route"
+		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 18, 10, 0, 0, time.UTC))
+		sim := promptcachesim.NewSimulator(clk)
+		counter := promptcachesim.NewFixtureCounter("pc03-stable-reboot", func(s string) int { return max(1, len(s)/4) })
+		oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
+		oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
+
+		var mu sync.Mutex
+		coordCalls := 0
+		firstBoot2Read := 0
+		var attempts []ObservedWireAttempt
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			lid, prod, stepIdx, routeID := extractRequestCorrelation(r)
+			res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter, routeID, stableRouteID, "gpt-5.4")
+			if sErr != nil {
+				http.Error(w, sErr.Error(), http.StatusBadRequest)
+				return
+			}
+			sum := sha256.Sum256(raw)
+			mu.Lock()
+			if prod == modelcall.ProducerCoordinator {
+				coordCalls++
+			}
+			n := coordCalls
+			if strings.HasPrefix(lid, "reboot-iso-boot2:") && firstBoot2Read == 0 {
+				firstBoot2Read = res.Bins.Read
+			}
+			attempts = append(attempts, ObservedWireAttempt{
+				TransportID:  lid,
+				Route:        r.URL.Path,
+				RouteID:      routeID,
+				Model:        res.Model,
+				EndpointPath: r.URL.Path,
+				ProducerKind: prod,
+				StepIndex:    stepIdx,
+				BodyDigest:   hex.EncodeToString(sum[:8]),
+				InputTokens:  res.Bins.TotalInput,
+				StatusCode:   http.StatusOK,
+			})
+			mu.Unlock()
+			clk.Advance(5 * time.Second)
+			if n == 1 {
+				writeOpenAIToolOrTextResponse(w, "chatcmpl_rb_1", res, "", "", nil, "Boot 1 warm answer.")
+			} else {
+				writeOpenAIToolOrTextResponse(w, "chatcmpl_rb_2", res, "", "", nil, "Boot 2 same-route answer.")
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		storeDir := t.TempDir()
+		wiring.CleanupBundledRuntime(t, filepath.Join(storeDir, "config"))
+		workspaceDir := t.TempDir()
+		var sessID string
+
+		t.Run("boot1", func(t *testing.T) {
+			var h1 *wiring.Harness
+			c1 := &re04ScreenedLoopbackClient{
+				loopbackURL:  srv.URL,
+				policy:       oaiPolicy,
+				providerID:   stableRouteID,
+				modelID:      "gpt-5.4",
+				windowTokens: 131072,
+				bootID:       "reboot-iso-boot1",
+				registryFn: func() *llm.Registry {
+					if h1 == nil || h1.Sessions == nil || h1.Sessions.Manager == nil {
+						return nil
+					}
+					return h1.Sessions.Manager.Coordinator.Model.LLMService.Registry
+				},
+			}
+			t.Cleanup(c1.CloseIdleConnections)
+			h1 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(c1))
+			askMode := api.SessionModeAsk
+			sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, Model: "gpt-5.4"}, workspaceDir)
+			testutil.FailErr(t, "create session", err)
+			sessID = sess.ID
+			ctx, cancel := context.WithTimeout(h1.OwnerCtx(t, context.Background()), 30*time.Second)
+			defer cancel()
+			_, err = h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Warm Boot 1 prompt.")
+			testutil.FailErr(t, "boot1 prompt", err)
+			waitForAssistantText(t, ctx, h1, sessID, "Boot 1 warm answer", 20*time.Second)
+		})
+
+		var h2 *wiring.Harness
+		c2 := &re04ScreenedLoopbackClient{
+			loopbackURL:  srv.URL,
+			policy:       oaiPolicy,
+			providerID:   stableRouteID,
+			modelID:      "gpt-5.4",
+			windowTokens: 131072,
+			bootID:       "reboot-iso-boot2",
+			registryFn: func() *llm.Registry {
+				if h2 == nil || h2.Sessions == nil || h2.Sessions.Manager == nil {
+					return nil
+				}
+				return h2.Sessions.Manager.Coordinator.Model.LLMService.Registry
+			},
+		}
+		t.Cleanup(c2.CloseIdleConnections)
+		h2 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(c2))
+		ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 30*time.Second)
+		defer cancel()
+		_, err := h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Continue on Boot 2 same route.")
+		testutil.FailErr(t, "boot2 prompt", err)
+		waitForAssistantText(t, ctx, h2, sessID, "Boot 2 same-route answer", 20*time.Second)
+
+		mu.Lock()
+		observed := append([]ObservedWireAttempt(nil), attempts...)
+		gotFirstBoot2Read := firstBoot2Read
+		mu.Unlock()
+
+		if gotFirstBoot2Read == 0 {
+			t.Fatal("expected warm cache hit on Boot 2 first dispatch for same stable RouteID")
+		}
+		if len(observed) != 2 || !strings.HasPrefix(observed[0].TransportID, "reboot-iso-boot1:") || !strings.HasPrefix(observed[1].TransportID, "reboot-iso-boot2:") {
+			t.Fatalf("expected distinct boot1/boot2 correlation prefixes, got %+v", observed)
+		}
+		manifest := AllowanceManifest{
+			WorkloadID:   "same_route_reboot",
+			WindowCellID: "131k_auto",
+			SendInventory: []ProducerOccurrenceAllowance{{
+				Kind:                  modelcall.ProducerCoordinator,
+				ExpectedAttempts:      2,
+				ExpectedSends:         2,
+				MaxInputTokensPerSend: 131072,
+				BudgetSource:          "compaction.yaml",
+			}},
+		}
+		rep := ReconcileObservedAttempts(manifest, observed, ReconcileOptions{
+			AllowedRoutes:      []string{"/chat/completions"},
+			AllowedRouteIDs:    []string{stableRouteID},
+			AllowedModels:      []string{"gpt-5.4"},
+			EnforceExactCounts: true,
+		})
+		if len(rep.Violations) > 0 {
+			t.Fatalf("same-route reboot reconciliation failed: %v", rep.Violations)
 		}
 	})
 }
