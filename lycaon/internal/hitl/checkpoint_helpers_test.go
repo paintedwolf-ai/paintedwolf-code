@@ -1,10 +1,14 @@
 package hitl
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -177,6 +181,73 @@ func TestApprovalPlanFromMapPathSubjectsStrictStructureAndLiveDrift(t *testing.T
 	bad["path"] = ancestor + "/./leaf"
 	if _, err := approvalPlanFromMap(stored); err == nil {
 		t.Fatal("approvalPlanFromMap accepted structurally non-canonical path subject")
+	}
+}
+
+func TestCapturePathIdentitiesAndPlanRejectOpenFailureWhenStatSucceeds(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+	unopenableParent := filepath.Join(base, "unopenable-parent")
+	unopenableExisting := filepath.Join(base, "unopenable-existing")
+	validDir := filepath.Join(base, "valid-dir")
+	testutil.FailErr(t, "mkdir unopenableParent", os.Mkdir(unopenableParent, 0o700))
+	testutil.FailErr(t, "mkdir unopenableExisting", os.Mkdir(unopenableExisting, 0o700))
+	testutil.FailErr(t, "mkdir validDir", os.Mkdir(validDir, 0o700))
+
+	// Precondition: Lstat and EntryIdentity succeed on the target directories.
+	if _, err := os.Lstat(unopenableParent); err != nil {
+		t.Fatalf("precondition Lstat failed: %v", err)
+	}
+	if _, err := fspath.EntryIdentity(unopenableParent); err != nil {
+		t.Fatalf("precondition EntryIdentity failed: %v", err)
+	}
+
+	orig := inspectApprovedDirectory
+	t.Cleanup(func() { inspectApprovedDirectory = orig })
+	inspectApprovedDirectory = func(dir string) (string, error) {
+		if dir == unopenableParent || dir == unopenableExisting {
+			return "", fs.ErrPermission
+		}
+		return fseffect.InspectApprovedDirectory(dir)
+	}
+
+	// Missing leaf under unopenable parent must fail up-front before display.
+	leafSubj, err := pathgrant.BoundaryRefusalSubject(filepath.Join(unopenableParent, "leaf"), pathgrant.AccessWrite, true)
+	testutil.FailErr(t, "BoundaryRefusalSubject leaf", err)
+	if _, err := ApprovedCreationsForSubject(leafSubj); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("ApprovedCreationsForSubject err = %v, want permission error", err)
+	}
+	var pathErr *PathAccessRecoveryError
+	if _, err := CapturePathIdentities(leafSubj); !errors.As(err, &pathErr) || pathErr.Reason != PathRecoveryParentInaccessible {
+		t.Fatalf("CapturePathIdentities(leaf) err = %v, want PathRecoveryParentInaccessible", err)
+	}
+	if plan, err := PathAccessPlan([]pathgrant.Subject{leafSubj}, ProposedAction{
+		Invocation: ActionInvocation{Tool: "write_root"},
+		Scope:      ActionScope{SessionID: "s1", RootSessionID: "s1", ProjectID: "p1"},
+	}, WithPathAfterRefusal(true)); plan != nil || !errors.As(err, &pathErr) || pathErr.Reason != PathRecoveryParentInaccessible {
+		t.Fatalf("PathAccessPlan(leaf) = (%v, %v), want nil + PathRecoveryParentInaccessible", plan, err)
+	}
+
+	// Existing directory whose open fails must also fail up-front before display.
+	existingSubj, err := pathgrant.BoundaryRefusalSubject(unopenableExisting, pathgrant.AccessWrite, true)
+	testutil.FailErr(t, "BoundaryRefusalSubject existing", err)
+	if plan, err := PathAccessPlan([]pathgrant.Subject{existingSubj}, ProposedAction{
+		Invocation: ActionInvocation{Tool: "write_root"},
+		Scope:      ActionScope{SessionID: "s1", RootSessionID: "s1", ProjectID: "p1"},
+	}, WithPathAfterRefusal(true)); plan != nil || !errors.As(err, &pathErr) || pathErr.Reason != PathRecoveryTargetInaccessible {
+		t.Fatalf("PathAccessPlan(existing) = (%v, %v), want nil + PathRecoveryTargetInaccessible", plan, err)
+	}
+
+	// Valid neighbor remains usable and binds its identity.
+	validSubj, err := pathgrant.BoundaryRefusalSubject(filepath.Join(validDir, "new-leaf"), pathgrant.AccessWrite, true)
+	testutil.FailErr(t, "BoundaryRefusalSubject valid", err)
+	validPlan, err := PathAccessPlan([]pathgrant.Subject{validSubj}, ProposedAction{
+		Invocation: ActionInvocation{Tool: "write_root"},
+		Scope:      ActionScope{SessionID: "s1", RootSessionID: "s1", ProjectID: "p1"},
+	}, WithPathAfterRefusal(true))
+	testutil.FailErr(t, "PathAccessPlan(valid)", err)
+	if validPlan.RecommendedOptionID != "path_access_chat" {
+		t.Fatalf("validPlan.RecommendedOptionID = %q, want path_access_chat", validPlan.RecommendedOptionID)
 	}
 }
 

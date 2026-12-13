@@ -809,3 +809,131 @@ func TestPathAccessMixedValidAndMissingPostRefusalThroughRealInstall(t *testing.
 		}
 	}
 }
+
+func TestPathAccessUnopenableStatableParentExcludedBeforeDisplay(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+	workspace := filepath.Join(base, "workspace")
+	testutil.FailErr(t, "mkdir workspace", os.Mkdir(workspace, 0o700))
+
+	// Execute-only directory (0111): Lstat and EntryIdentity succeed, and missing
+	// children stat as ENOENT, but open(O_RDONLY|O_DIRECTORY) fails with EACCES.
+	unopenableParent := filepath.Join(base, "unopenable-parent")
+	testutil.FailErr(t, "mkdir unopenableParent", os.Mkdir(unopenableParent, 0o700))
+	testutil.FailErr(t, "chmod 0111 unopenableParent", os.Chmod(unopenableParent, 0o111))
+	t.Cleanup(func() { _ = os.Chmod(unopenableParent, 0o700) })
+
+	if _, err := os.Lstat(unopenableParent); err != nil {
+		t.Fatalf("fixture precondition Lstat failed: %v", err)
+	}
+	if _, err := fspath.EntryIdentity(unopenableParent); err != nil {
+		t.Fatalf("fixture precondition EntryIdentity failed: %v", err)
+	}
+
+	unopenableLeaf := filepath.Join(unopenableParent, "leaf")
+	validParent := filepath.Join(base, "valid-parent")
+	testutil.FailErr(t, "mkdir validParent", os.Mkdir(validParent, 0o700))
+	validLeaf := filepath.Join(validParent, "report")
+
+	t.Run("unusable target alone emits no checkpoint or grant recommendation", func(t *testing.T) {
+		database := testdbfixture.Open(t, "unopenable-only.db")
+		testdbseed.InsertSessionWithRoot(t, database, "sess-unopen-only", testdbseed.DefaultProjectID, workspace)
+		ctx := testdbseed.OwnerCaller(t, t.Context(), database)
+
+		g, _, writeRT := newPathGateFixture(t)
+		store := hitl.NewSQLStore(database)
+		checkpoints := hitl.NewCheckpoints(
+			store,
+			&events.Publisher{Hub: events.NewMemoryHub()},
+			authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}},
+		)
+		broker := &session.WriteRootCheckpointBroker{Checkpoints: checkpoints, Runtime: writeRT, Authority: g}
+		broker.ReviewPathRefusals(ctx, command.PathRefusalReview{
+			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+				SessionID: "sess-unopen-only", ProjectID: testdbseed.DefaultProjectID,
+				ToolCallID: "call-unopen-only", ProjectDir: workspace, ToolName: "command", Command: "build",
+			},
+			ActionID: "action-unopen-only",
+			Observation: confine.Observation{
+				Applied: true, TerminationReason: "exited", FailedStages: []string{"build"},
+				Refusals: confine.SandboxRefusals{
+					Witness: confine.WitnessKernel,
+					Refusals: []confine.SandboxRefusal{
+						{Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Target: unopenableLeaf, Count: 1},
+					},
+				},
+			},
+		})
+
+		pending, err := store.ListPending(ctx)
+		testutil.FailErr(t, "ListPending", err)
+		if len(pending) != 0 {
+			t.Fatalf("unopenable statable target raised %d pending checkpoints, want 0", len(pending))
+		}
+	})
+
+	t.Run("mixed unusable target and valid neighbor offers only valid neighbor", func(t *testing.T) {
+		database := testdbfixture.Open(t, "unopenable-mixed.db")
+		testdbseed.InsertSessionWithRoot(t, database, "sess-unopen-mixed", testdbseed.DefaultProjectID, workspace)
+		ctx := testdbseed.OwnerCaller(t, t.Context(), database)
+
+		g, _, writeRT := newPathGateFixture(t)
+		inst := &Installation{Gate: g, authorityMu: &sync.Mutex{}}
+		store := hitl.NewSQLStore(database)
+		checkpoints := hitl.NewCheckpoints(
+			store,
+			&events.Publisher{Hub: events.NewMemoryHub()},
+			authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}},
+		)
+		checkpoints.Authority.SetApprovalAuthorityInstaller(inst)
+		broker := &session.WriteRootCheckpointBroker{Checkpoints: checkpoints, Runtime: writeRT, Authority: g}
+		broker.ReviewPathRefusals(ctx, command.PathRefusalReview{
+			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+				SessionID: "sess-unopen-mixed", ProjectID: testdbseed.DefaultProjectID,
+				ToolCallID: "call-unopen-mixed", ProjectDir: workspace, ToolName: "command", Command: "build",
+			},
+			ActionID: "action-unopen-mixed",
+			Observation: confine.Observation{
+				Applied: true, TerminationReason: "exited", FailedStages: []string{"build"},
+				Refusals: confine.SandboxRefusals{
+					Witness: confine.WitnessKernel,
+					Refusals: []confine.SandboxRefusal{
+						{Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Target: unopenableLeaf, Count: 1},
+						{Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Target: validLeaf, Count: 1},
+					},
+				},
+			},
+		})
+
+		pending, err := store.ListPending(ctx)
+		testutil.FailErr(t, "ListPending", err)
+		if len(pending) != 1 {
+			t.Fatalf("pending checkpoints = %d, want 1", len(pending))
+		}
+		// Serialized approval_plan carries only the valid neighbor, never the unopenable target.
+		planMap, _ := pending[0].Payload["approval_plan"].(map[string]any)
+		subjects, _ := planMap["path_subjects"].([]any)
+		if len(subjects) != 1 {
+			t.Fatalf("serialized path_subjects = %+v, want 1 valid subject", subjects)
+		}
+		subjMap, _ := subjects[0].(map[string]any)
+		if subjMap["path"] != validLeaf {
+			t.Fatalf("serialized subject path = %v, want %q", subjMap["path"], validLeaf)
+		}
+		if planMap["recommended_option_id"] != "path_access_chat" {
+			t.Fatalf("recommended_option_id = %v, want path_access_chat", planMap["recommended_option_id"])
+		}
+
+		resolved, err := checkpoints.Authority.ResolveApprovalOptionBy(
+			ctx, "sess-unopen-mixed", pending[0].ID, "path_access_chat", hitl.HumanApproval().WithPathRungs([]int{0}),
+		)
+		testutil.FailErr(t, "ResolveApprovalOptionBy valid neighbor", err)
+		if resolved.Status != hitl.DecisionStatusApproved {
+			t.Fatalf("resolved status = %q, want approved", resolved.Status)
+		}
+		pathGrants := g.PathGrants("sess-unopen-mixed", testdbseed.DefaultProjectID)
+		if len(pathGrants) != 1 || !pathgrant.Covers(pathGrants[0], validLeaf, pathgrant.AccessWrite) || pathgrant.Covers(pathGrants[0], unopenableLeaf, pathgrant.AccessWrite) {
+			t.Fatalf("installed path grants = %+v, want only %q", pathGrants, validLeaf)
+		}
+	})
+}

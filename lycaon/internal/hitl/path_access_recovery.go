@@ -7,9 +7,15 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 )
+
+// inspectApprovedDirectory is the operation-specific directory open/identity
+// check matching actual installation (MkdirApproved, CreateApprovedFile, and
+// revalidateCheckedPath). Swappable only within package tests.
+var inspectApprovedDirectory = fseffect.InspectApprovedDirectory
 
 // PathAccessRecoveryReason classifies why an approved file-access target could
 // not be revalidated or realized at submission time.
@@ -81,10 +87,11 @@ func (e *PathAccessRecoveryError) UserMessage() string {
 	}
 }
 
-// CapturePathIdentities checks up-front accessibility for subject and binds
-// each existing path in its rung chain to its current filesystem identity.
-// If the subject itself (or its creation parent) cannot be accessed due to
-// missing, permission, symlink, or filesystem error, a typed
+// CapturePathIdentities checks up-front accessibility for subject using the
+// same symlink-safe directory open requirements as actual installation, and
+// binds each openable existing path in its rung chain to its filesystem
+// identity. If the subject itself (or its creation parent) cannot be accessed
+// or opened due to missing, permission, symlink, or filesystem error, a typed
 // *PathAccessRecoveryError is returned.
 func CapturePathIdentities(s pathgrant.Subject) (map[string]string, error) {
 	identities := make(map[string]string, len(s.Rungs))
@@ -103,11 +110,19 @@ func CapturePathIdentities(s pathgrant.Subject) (map[string]string, error) {
 		if info.Mode()&os.ModeSymlink != 0 {
 			return nil, &PathAccessRecoveryError{Reason: PathRecoverySymlinkSubstituted, Path: s.Path}
 		}
-		id, idErr := fspath.EntryIdentity(s.Path)
-		if idErr != nil {
-			return nil, &PathAccessRecoveryError{Reason: PathRecoveryTargetInaccessible, Path: s.Path, Err: idErr}
+		if s.Folder || info.IsDir() {
+			id, idErr := inspectApprovedDirectory(s.Path)
+			if idErr != nil {
+				return nil, classifyDirectoryInspectError(s.Path, idErr, false)
+			}
+			identities[s.Path] = id
+		} else {
+			id, idErr := fspath.EntryIdentity(s.Path)
+			if idErr != nil {
+				return nil, &PathAccessRecoveryError{Reason: PathRecoveryTargetInaccessible, Path: s.Path, Err: idErr}
+			}
+			identities[s.Path] = id
 		}
-		identities[s.Path] = id
 	} else {
 		parentPath := filepath.Dir(s.Create[0])
 		info, err := os.Lstat(parentPath)
@@ -124,9 +139,9 @@ func CapturePathIdentities(s pathgrant.Subject) (map[string]string, error) {
 		if !info.IsDir() {
 			return nil, &PathAccessRecoveryError{Reason: PathRecoveryParentReplaced, Path: parentPath}
 		}
-		id, idErr := fspath.EntryIdentity(parentPath)
+		id, idErr := inspectApprovedDirectory(parentPath)
 		if idErr != nil {
-			return nil, &PathAccessRecoveryError{Reason: PathRecoveryParentInaccessible, Path: parentPath, Err: idErr}
+			return nil, classifyDirectoryInspectError(parentPath, idErr, true)
 		}
 		identities[parentPath] = id
 	}
@@ -134,11 +149,7 @@ func CapturePathIdentities(s pathgrant.Subject) (map[string]string, error) {
 		if _, seen := identities[rungPath]; seen {
 			continue
 		}
-		info, err := os.Lstat(rungPath)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
-			continue
-		}
-		if id, idErr := fspath.EntryIdentity(rungPath); idErr == nil && id != "" {
+		if id, idErr := inspectApprovedDirectory(rungPath); idErr == nil && id != "" {
 			identities[rungPath] = id
 		}
 	}
@@ -146,4 +157,26 @@ func CapturePathIdentities(s pathgrant.Subject) (map[string]string, error) {
 		return nil, nil
 	}
 	return identities, nil
+}
+
+func classifyDirectoryInspectError(path string, err error, parent bool) *PathAccessRecoveryError {
+	if errors.Is(err, fseffect.ErrSymlink) {
+		return &PathAccessRecoveryError{Reason: PathRecoverySymlinkSubstituted, Path: path, Err: err}
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		if parent {
+			return &PathAccessRecoveryError{Reason: PathRecoveryParentMissing, Path: path, Err: err}
+		}
+		return &PathAccessRecoveryError{Reason: PathRecoveryTargetMissing, Path: path, Err: err}
+	}
+	if errors.Is(err, fseffect.ErrPostcondition) {
+		if parent {
+			return &PathAccessRecoveryError{Reason: PathRecoveryParentReplaced, Path: path, Err: err}
+		}
+		return &PathAccessRecoveryError{Reason: PathRecoveryTargetReplaced, Path: path, Err: err}
+	}
+	if parent {
+		return &PathAccessRecoveryError{Reason: PathRecoveryParentInaccessible, Path: path, Err: err}
+	}
+	return &PathAccessRecoveryError{Reason: PathRecoveryTargetInaccessible, Path: path, Err: err}
 }

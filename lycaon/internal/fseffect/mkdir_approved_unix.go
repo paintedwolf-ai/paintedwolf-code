@@ -4,6 +4,7 @@ package fseffect
 
 import (
 	"os"
+	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
@@ -162,4 +163,20 @@ func approvedDirectoryIdentity(parent *openedParent) (string, error) {
 		return "", ErrPostcondition
 	}
 	return fspath.FileIdentity(file)
+}
+
+// InspectApprovedDirectory opens dir using the same symlink-safe ancestor walk
+// and O_RDONLY|O_DIRECTORY open requirements as MkdirApproved and
+// CreateApprovedFile, without mutating the filesystem, and returns its
+// platform identity from the held open descriptor.
+func InspectApprovedDirectory(dir string) (string, error) {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return "", ErrInvalidPath
+	}
+	root, err := walkRootNoFollow(dir, dir, unix.O_RDONLY)
+	if err != nil {
+		return "", err
+	}
+	defer root.close()
+	return fspath.EntryIdentityAt(root.fd, ".")
 }

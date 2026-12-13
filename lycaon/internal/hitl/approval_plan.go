@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -206,7 +205,7 @@ func ApprovedCreationsForSubject(s pathgrant.Subject) ([]ApprovedWriteRootCreati
 	if err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("missing existing parent directory for %s", shallowest)
 	}
-	parentID, err := fspath.EntryIdentity(parent)
+	parentID, err := inspectApprovedDirectory(parent)
 	if err != nil {
 		return nil, fmt.Errorf("identify parent of %s: %w", shallowest, err)
 	}
