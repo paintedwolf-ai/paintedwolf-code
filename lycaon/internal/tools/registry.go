@@ -75,13 +75,17 @@ type ToolInvocationOut struct {
 	mu               sync.Mutex
 	sourceLocations  map[string]struct{}
 	SourceContext    *api.SourceContext
-	changedFilesSeen  map[string]struct{}
-	changedFilesSpool *scratch.ByteSpool
+	changedFilesSeen       map[string]struct{}
+	changedFilesSpool      *scratch.ByteSpool
+	changedFilesSpoolOpen  func() (*scratch.ByteSpool, error)
 	// ChangedFiles holds observed completed file effect paths in effect order,
 	// capped in memory at MaxChangedFiles; overflow spills to changedFilesSpool.
 	ChangedFiles []string
 	// ChangedFilesOmitted counts completed file effects past MaxChangedFiles.
 	ChangedFilesOmitted int
+	// ChangedFilesIncomplete is sticky when spilling or merging overflow paths
+	// fails so callers never advertise an incomplete overflow file as complete.
+	ChangedFilesIncomplete bool
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.

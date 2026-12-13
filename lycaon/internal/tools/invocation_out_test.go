@@ -28,10 +28,11 @@ const (
 
 // Every exported field of ToolInvocationOut has exactly one merge rule.
 var invocationOutRules = map[string]mergeRule{
-	"SourceContext":         committedEffect,
-	"ChangedFiles":          committedEffect,
-	"ChangedFilesOmitted":   committedEffect,
-	"FileEdits":             committedEffect,
+	"SourceContext":          committedEffect,
+	"ChangedFiles":           committedEffect,
+	"ChangedFilesOmitted":    committedEffect,
+	"ChangedFilesIncomplete": committedEffect,
+	"FileEdits":              committedEffect,
 	"FileEditsOmitted":      committedEffect,
 	"SourceReads":           committedEffect,
 	"SourceDeliveries":      committedEffect,
@@ -172,6 +173,7 @@ func TestMergeChildKeepsSourceContextAndDeliveriesBounded(t *testing.T) {
 	for range 2 {
 		child := filledOut(t)
 		child.ChangedFilesOmitted = 0
+		child.ChangedFilesIncomplete = false
 		parent.MergeChild(child, tools.MergeStageOK)
 	}
 	if got := len(parent.SourceContext.Locations); got != 1 {

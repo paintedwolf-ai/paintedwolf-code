@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -118,15 +120,15 @@ func TestSnapshotChangedFilesUsesCanonicalDisplayAndDeduplicatesInOrder(t *testi
 	tctx.RecordChangedFile(filepath.Join(outputDir, "report.txt"))
 	tctx.RecordChangedFile(filepath.Join(scratchDir, "docker-compose.yml"))
 
-	got, preOmitted := snapshotChangedFiles(tctx)
+	got, preOmitted, incomplete := snapshotChangedFiles(tctx)
 	want := []string{
 		"$scratch/docker-compose.yml",
 		"src/main.go",
 		"@lib/pkg/util.go",
 		"$output/report.txt",
 	}
-	if preOmitted != 0 || !slices.Equal(got, want) {
-		t.Fatalf("snapshotChangedFiles = (%v, %d), want (%v, 0)", got, preOmitted, want)
+	if preOmitted != 0 || incomplete || !slices.Equal(got, want) {
+		t.Fatalf("snapshotChangedFiles = (%v, %d, %v), want (%v, 0, false)", got, preOmitted, incomplete, want)
 	}
 	for _, entry := range got {
 		if filepath.IsAbs(entry) {
@@ -161,11 +163,13 @@ func TestApplyChangedFilesOverflowPublishesSessionScopedEffectsAndTruncatesConte
 		Effects: tools.InvocationEffects{Out: out},
 	}
 
-	// Exercise > tools.MaxChangedFiles (4096) AND a filename containing a literal
-	// newline to verify lossless bounded-memory spilling + unambiguous JSONL paging.
-	const totalFiles = tools.MaxChangedFiles + 9
-	wantAll := make([]string, 0, totalFiles)
-	for i := range totalFiles {
+	// Exercise > tools.MaxChangedFiles (4096), a filename containing a literal
+	// newline, AND repeated post-cap writes interleaved with new post-cap paths
+	// to verify lossless bounded-memory spilling, exact first-seen-order dedup,
+	// and unambiguous JSONL paging.
+	const totalUnique = tools.MaxChangedFiles + 9
+	wantAll := make([]string, 0, totalUnique)
+	for i := range tools.MaxChangedFiles {
 		var rel string
 		if i == 1 {
 			rel = "nested/with\nnewline/file-001.go"
@@ -177,8 +181,25 @@ func TestApplyChangedFilesOverflowPublishesSessionScopedEffectsAndTruncatesConte
 		tc.RecordChangedFile(abs)
 		wantAll = append(wantAll, rel)
 	}
-	if len(out.ChangedFiles) != tools.MaxChangedFiles || out.ChangedFilesOmitted != 9 {
-		t.Fatalf("bounded accumulator = (%d retained, %d omitted), want (%d, 9)", len(out.ChangedFiles), out.ChangedFilesOmitted, tools.MaxChangedFiles)
+	postCapRels := make([]string, 9)
+	for i := range postCapRels {
+		postCapRels[i] = fmt.Sprintf("nested/postcap-%02d/very-long-component-name-post-%02d.go", i, i)
+		wantAll = append(wantAll, postCapRels[i])
+	}
+	// Interleave repeated post-cap paths (and a repeat of prefix[0]) with new post-cap paths.
+	interleaved := []string{
+		postCapRels[0], postCapRels[1], postCapRels[0], postCapRels[2],
+		wantAll[0], postCapRels[1], postCapRels[3], postCapRels[4],
+		postCapRels[2], postCapRels[5], postCapRels[6], postCapRels[0],
+		postCapRels[7], postCapRels[8], postCapRels[8], postCapRels[3],
+	}
+	for _, rel := range interleaved {
+		abs := filepath.Join(appDir, filepath.FromSlash(rel))
+		tc.RecordSourcePath(abs, api.NavigationEntryKindFile)
+		tc.RecordChangedFile(abs)
+	}
+	if len(out.ChangedFiles) != tools.MaxChangedFiles {
+		t.Fatalf("bounded accumulator retained %d, want cap %d", len(out.ChangedFiles), tools.MaxChangedFiles)
 	}
 
 	run := &programRun{
@@ -191,7 +212,7 @@ func TestApplyChangedFilesOverflowPublishesSessionScopedEffectsAndTruncatesConte
 		State:            "completed",
 		Status:           0,
 		ExecutedChildren: 1,
-		CompletedEffects: totalFiles,
+		CompletedEffects: totalUnique,
 	}
 	fitted, err := applyChangedFiles(run, base)
 	testutil.FailErr(t, "applyChangedFiles", err)
@@ -202,8 +223,8 @@ func TestApplyChangedFilesOverflowPublishesSessionScopedEffectsAndTruncatesConte
 	if fitted.ChangedFilesPath != "$output/prog-overflow.effects" {
 		t.Fatalf("ChangedFilesPath = %q, want $output/prog-overflow.effects", fitted.ChangedFilesPath)
 	}
-	if len(fitted.ChangedFiles)+fitted.OmittedChangedFiles != totalFiles {
-		t.Fatalf("prefix %d + omitted %d != %d", len(fitted.ChangedFiles), fitted.OmittedChangedFiles, totalFiles)
+	if len(fitted.ChangedFiles)+fitted.OmittedChangedFiles != totalUnique {
+		t.Fatalf("prefix %d + omitted %d != deduplicated total %d", len(fitted.ChangedFiles), fitted.OmittedChangedFiles, totalUnique)
 	}
 	if out.SourceContext == nil || !out.SourceContext.Truncated {
 		t.Fatalf("overflow did not mark SourceContext truncated: %+v", out.SourceContext)
@@ -263,7 +284,7 @@ func TestApplyChangedFilesOverflowPublishesSessionScopedEffectsAndTruncatesConte
 		ID:    "proj-1",
 		Roots: []project.Root{{ID: "root-app", Label: "app", Path: appDir, IsPrimary: true}},
 	}
-	unseenBase := filepath.Base(wantAll[totalFiles-1])
+	unseenBase := filepath.Base(wantAll[totalUnique-1])
 	firstBase := filepath.Base(wantAll[0])
 	reply := fmt.Sprintf("Updated `%s` and `%s`.", firstBase, unseenBase)
 	refs := navigationref.BuildProjectPathReferences(proj, reply, out.SourceContext, "root-app")
@@ -394,5 +415,118 @@ func TestCommandEffectsEndToEndSessionFolderAmbiguityTrimmedFailureAndUncertain(
 	testutil.FailErr(t, "applyChangedFiles uncertain", err)
 	if len(outcomeUncertain.ChangedFiles) != 0 || outcomeUncertain.OmittedChangedFiles != 0 || outcomeUncertain.ChangedFilesTruncated {
 		t.Fatalf("uncertain effect listed changed files: %+v", outcomeUncertain)
+	}
+}
+
+func TestApplyChangedFilesNeverAdvertisesIncompleteOverflowPage(t *testing.T) {
+	appDir := resolvedTempDir(t)
+	outputDir := resolvedTempDir(t)
+
+	t.Run("sticky_spool_error_omits_path", func(t *testing.T) {
+		out := &tools.ToolInvocationOut{ChangedFilesIncomplete: true}
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1"},
+			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "app", Path: appDir, IsPrimary: true}}, ActiveRootID: "r1"},
+			Host:     tools.InvocationHost{ModelContextWindow: 16384, SessionOutputDir: outputDir},
+			Effects:  tools.InvocationEffects{Out: out},
+		}
+		for i := range 20 {
+			p := filepath.Join(appDir, fmt.Sprintf("f-%02d.go", i))
+			tc.RecordSourcePath(p, api.NavigationEntryKindFile)
+			tc.RecordChangedFile(p)
+		}
+		out.ChangedFilesOmitted = 5
+
+		run := &programRun{tc: tc, root: toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-incomplete"}}}
+		fitted, err := applyChangedFiles(run, ProgramOutcome{ProgramID: "prog-incomplete", State: "completed", Status: 0, CompletedEffects: 25})
+		testutil.FailErr(t, "applyChangedFiles incomplete", err)
+
+		if fitted.ChangedFilesPath != "" {
+			t.Fatalf("advertised incomplete overflow page: %q", fitted.ChangedFilesPath)
+		}
+		if !fitted.ChangedFilesTruncated || fitted.OmittedChangedFiles != 5 || len(fitted.ChangedFiles) != 20 {
+			t.Fatalf("incomplete outcome = %+v, want truncated with 20 retained and 5 omitted", fitted)
+		}
+		if out.SourceContext == nil || !out.SourceContext.Truncated {
+			t.Fatalf("expected SourceContext.Truncated=true, got %+v", out.SourceContext)
+		}
+		if _, err := os.Stat(filepath.Join(outputDir, "prog-incomplete.effects")); !os.IsNotExist(err) {
+			t.Fatalf("unexpected effects file created for incomplete spool: err=%v", err)
+		}
+	})
+
+	t.Run("publish_failure_omits_path_and_preserves_effects", func(t *testing.T) {
+		badOutputFile := filepath.Join(t.TempDir(), "not-a-dir")
+		testutil.FailErr(t, "create blocking file", os.WriteFile(badOutputFile, []byte("x"), 0o600))
+
+		out := &tools.ToolInvocationOut{}
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1"},
+			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "app", Path: appDir, IsPrimary: true}}, ActiveRootID: "r1"},
+			Host:     tools.InvocationHost{ModelContextWindow: 16384, SessionOutputDir: badOutputFile},
+			Effects:  tools.InvocationEffects{Out: out},
+		}
+		for i := range 400 {
+			p := filepath.Join(appDir, fmt.Sprintf("dir-%03d/long-component-filename-%03d.go", i, i))
+			tc.RecordSourcePath(p, api.NavigationEntryKindFile)
+			tc.RecordChangedFile(p)
+		}
+		run := &programRun{tc: tc, root: toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-pub-fail"}}}
+		fitted, err := applyChangedFiles(run, ProgramOutcome{ProgramID: "prog-pub-fail", State: "completed", Status: 0, CompletedEffects: 400})
+		testutil.FailErr(t, "applyChangedFiles publish failure must preserve committed outcome", err)
+
+		if fitted.ChangedFilesPath != "" {
+			t.Fatalf("advertised failed overflow page: %q", fitted.ChangedFilesPath)
+		}
+		if !fitted.ChangedFilesTruncated || fitted.OmittedChangedFiles == 0 || len(fitted.ChangedFiles) == 0 {
+			t.Fatalf("publish failure lost committed effects or truncation: %+v", fitted)
+		}
+		if out.SourceContext == nil || !out.SourceContext.Truncated {
+			t.Fatalf("expected SourceContext.Truncated=true, got %+v", out.SourceContext)
+		}
+	})
+}
+
+func TestProductionSmallContextBudgetAlwaysPreservesOverflowPointer(t *testing.T) {
+	appDir := resolvedTempDir(t)
+	outputDir := resolvedTempDir(t)
+	out := &tools.ToolInvocationOut{}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "app", Path: appDir, IsPrimary: true}}, ActiveRootID: "r1"},
+		Host:     tools.InvocationHost{ModelContextWindow: 16384, SessionOutputDir: outputDir}, // 12 KiB smallest budget
+		Effects:  tools.InvocationEffects{Out: out},
+	}
+	for i := range 200 {
+		p := filepath.Join(appDir, fmt.Sprintf("pkg-%03d/file-%03d.go", i, i))
+		tc.RecordChangedFile(p)
+	}
+
+	// Simulate production stream budget reservation from screenProgramOutputs:
+	// CommandOutputBudget(16384) - minChangedFilesReceiptReserve = 10 KiB split across stdout/stderr.
+	totalBudget := CommandOutputBudget(tc.Host.ModelContextWindow)
+	stdoutBudget, stderrBudget := splitStreamBudgets(totalBudget-minChangedFilesReceiptReserve, 8<<10, 8<<10)
+	base := ProgramOutcome{
+		ProgramID:        "00000000-0000-0000-0000-000000000001",
+		DetailRef:        "output:program-source:00000000-0000-0000-0000-000000000001",
+		State:            "completed",
+		Status:           0,
+		Stdout:           strings.Repeat("a", stdoutBudget),
+		Stderr:           strings.Repeat("b", stderrBudget),
+		ExecutedChildren: 1,
+		CompletedEffects: 200,
+	}
+	run := &programRun{tc: tc, root: toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: base.ProgramID}}}
+	fitted, err := applyChangedFiles(run, base)
+	testutil.FailErr(t, "applyChangedFiles under full small-context stdout+stderr", err)
+
+	wantPath := "$output/" + base.ProgramID + ".effects"
+	if fitted.ChangedFilesPath != wantPath || !fitted.ChangedFilesTruncated || fitted.OmittedChangedFiles == 0 {
+		t.Fatalf("small-context full-stream outcome lost overflow pointer: %+v", fitted)
+	}
+	encoded, err := literaljson.Marshal(fitted)
+	testutil.FailErr(t, "marshal small-context outcome", err)
+	if len(encoded) > totalBudget {
+		t.Fatalf("serialized outcome %d bytes exceeds small context budget %d", len(encoded), totalBudget)
 	}
 }

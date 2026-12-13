@@ -297,7 +297,14 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	ctx = observeProgramActivities(ctx, r.Recorder, tc)
 	stdout, stderr := r.newProgramStreams(ctx, run)
 	releaseOutputs := release
-	release = func() { _ = stdout.Close(); _ = stderr.Close(); releaseOutputs() }
+	release = func() {
+		_ = stdout.Close()
+		_ = stderr.Close()
+		if run.tc.Effects.Out != nil {
+			_ = run.tc.Effects.Out.CloseChangedFilesSpool()
+		}
+		releaseOutputs()
+	}
 	run.baseEnv, err = programEnvironment(tc)
 	if err != nil {
 		return "", err

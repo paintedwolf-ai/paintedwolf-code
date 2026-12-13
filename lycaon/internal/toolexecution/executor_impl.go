@@ -36,7 +36,12 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	defer socketScope.Close()
 	args = capabilityrequest.CanonicalArguments(args)
 	tc.BeginInvocation()
-	defer func() { tc.Effects.Secrets.Finish(ctx) }()
+	defer func() {
+		tc.Effects.Secrets.Finish(ctx)
+		if tc.Effects.Out != nil {
+			_ = tc.Effects.Out.CloseChangedFilesSpool()
+		}
+	}()
 	// Exits render their own rejects; this is the backstop for one that does not.
 	defer func() {
 		if err != nil && !errors.Is(err, context.Canceled) && toolrejection.AsToolReject(err) == nil {

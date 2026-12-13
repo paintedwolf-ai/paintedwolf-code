@@ -3,6 +3,7 @@ package tools
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -10,6 +11,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
+
+// ErrChangedFilesSpoolIncomplete reports that an overflow spool encountered a
+// write or merge error and cannot supply a complete effect list.
+var ErrChangedFilesSpoolIncomplete = errors.New("changed files overflow spool is incomplete")
 
 // ProgramRefusalVisibility records the refusal code and whether it preceded admission.
 type ProgramRefusalVisibility struct {
@@ -85,14 +90,24 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 			o.truncateSourceContext()
 		}
 	}
+	if child.ChangedFilesIncomplete {
+		o.ChangedFilesIncomplete = true
+		o.truncateSourceContext()
+	}
 	for _, path := range child.ChangedFiles {
 		o.recordChangedFile(path)
 	}
 	if child.changedFilesSpool != nil {
-		_ = walkChangedFilesSpool(child.changedFilesSpool, func(path string) error {
+		err := walkChangedFilesSpool(child.changedFilesSpool, func(path string) error {
 			o.recordChangedFile(path)
 			return nil
 		})
+		_ = child.changedFilesSpool.Close()
+		child.changedFilesSpool = nil
+		if err != nil {
+			o.ChangedFilesIncomplete = true
+			o.truncateSourceContext()
+		}
 	} else if child.ChangedFilesOmitted > 0 {
 		o.ChangedFilesOmitted += child.ChangedFilesOmitted
 		o.truncateSourceContext()
@@ -143,6 +158,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
 	taken.ChangedFiles, o.ChangedFiles = o.ChangedFiles, nil
 	taken.ChangedFilesOmitted, o.ChangedFilesOmitted = o.ChangedFilesOmitted, 0
+	taken.ChangedFilesIncomplete, o.ChangedFilesIncomplete = o.ChangedFilesIncomplete, false
 	taken.changedFilesSeen, o.changedFilesSeen = o.changedFilesSeen, nil
 	taken.changedFilesSpool, o.changedFilesSpool = o.changedFilesSpool, nil
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
@@ -249,33 +265,50 @@ func (o *ToolInvocationOut) recordChangedFile(absPath string) {
 }
 
 func (o *ToolInvocationOut) spillChangedFile(absPath string) {
+	if o.ChangedFilesIncomplete {
+		return
+	}
 	if o.changedFilesSpool == nil {
-		spool, err := scratch.NewByteSpool()
+		openSpool := o.changedFilesSpoolOpen
+		if openSpool == nil {
+			openSpool = scratch.NewByteSpool
+		}
+		spool, err := openSpool()
 		if err != nil {
+			o.ChangedFilesIncomplete = true
 			return
 		}
 		o.changedFilesSpool = spool
 	}
 	encoded, err := literaljson.Marshal(absPath)
 	if err != nil {
+		o.ChangedFilesIncomplete = true
 		return
 	}
-	_, _ = o.changedFilesSpool.Write(append(encoded, '\n'))
+	if _, err := o.changedFilesSpool.Write(append(encoded, '\n')); err != nil {
+		o.ChangedFilesIncomplete = true
+	}
 }
 
 // WalkChangedFiles invokes fn for each recorded completed file effect path in
 // effect order, streaming any entries spilled beyond MaxChangedFiles without
-// loading them all into memory.
+// loading them all into memory. Returns ErrChangedFilesSpoolIncomplete if any
+// spill write or child spool merge failed.
 func (o *ToolInvocationOut) WalkChangedFiles(fn func(absPath string) error) error {
 	if o == nil {
 		return nil
 	}
 	o.mu.Lock()
+	if o.ChangedFilesIncomplete {
+		o.mu.Unlock()
+		return ErrChangedFilesSpoolIncomplete
+	}
 	prefix := append([]string(nil), o.ChangedFiles...)
 	var reader *io.SectionReader
 	if o.changedFilesSpool != nil {
 		r, err := o.changedFilesSpool.Reader()
 		if err != nil {
+			o.ChangedFilesIncomplete = true
 			o.mu.Unlock()
 			return err
 		}
@@ -291,6 +324,31 @@ func (o *ToolInvocationOut) WalkChangedFiles(fn func(absPath string) error) erro
 	if reader == nil {
 		return nil
 	}
+	return walkChangedFilesReader(reader, fn)
+}
+
+// WalkSpilledChangedFiles invokes fn only for entries spilled past
+// MaxChangedFiles, streaming from the anonymous spool file.
+func (o *ToolInvocationOut) WalkSpilledChangedFiles(fn func(absPath string) error) error {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	if o.ChangedFilesIncomplete {
+		o.mu.Unlock()
+		return ErrChangedFilesSpoolIncomplete
+	}
+	if o.changedFilesSpool == nil {
+		o.mu.Unlock()
+		return nil
+	}
+	reader, err := o.changedFilesSpool.Reader()
+	if err != nil {
+		o.ChangedFilesIncomplete = true
+		o.mu.Unlock()
+		return err
+	}
+	o.mu.Unlock()
 	return walkChangedFilesReader(reader, fn)
 }
 
