@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
-	"crypto/sha1" //nolint:gosec // Git index trailer is SHA-1
+	"crypto/sha1"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -117,7 +117,7 @@ func writeTestLooseObject(t *testing.T, gitDir, kind string, body []byte) string
 	var raw bytes.Buffer
 	_, _ = fmt.Fprintf(&raw, "%s %d\x00", kind, len(body))
 	raw.Write(body)
-	sum := sha1.Sum(raw.Bytes()) //nolint:gosec // Git loose object ID is SHA-1
+	sum := sha1.Sum(raw.Bytes())
 	oid := hex.EncodeToString(sum[:])
 
 	var compressed bytes.Buffer
@@ -193,7 +193,7 @@ func buildTestV2Index(t *testing.T, relPath string, oidHex string, countOverride
 		entry.WriteByte(0)
 	}
 	buf.Write(entry.Bytes())
-	sum := sha1.Sum(buf.Bytes()) //nolint:gosec // Git index trailer is SHA-1
+	sum := sha1.Sum(buf.Bytes())
 	buf.Write(sum[:])
 	return buf.Bytes()
 }
