@@ -119,6 +119,7 @@ export function ActivityLiveSection(props: Props) {
     return (
       <li
         class={["flex flex-col gap-den-1-5 rounded-den-sm border border-den-line p-den-2", { "ml-den-4 bg-den-bg-base": nested }]}
+        data-activity-row={`agent:${key}`}
         data-testid={`activity-agent-watch-${w.handle}`}
       >
         <div class="flex flex-wrap items-start justify-between gap-den-2">
@@ -145,6 +146,7 @@ export function ActivityLiveSection(props: Props) {
                       variant="secondary"
                       compact
                       disabled={busy()}
+                      data-activity-action="watch-keep"
                       data-testid={`activity-watch-keep-${w.handle}`}
                       onClick={() => props.onPrefillFromAgentWatch(w)}
                     >
@@ -191,6 +193,7 @@ export function ActivityLiveSection(props: Props) {
                 variant="secondary"
                 compact
                 disabled={busy()}
+                data-activity-action="proposal-edit"
                 data-testid={`activity-proposal-edit-${w.handle}`}
                 onClick={() => props.onPrefillFromAgentWatch(w)}
               >
@@ -246,11 +249,13 @@ export function ActivityLiveSection(props: Props) {
               {(run) => (
                 <li
                   class="flex flex-wrap items-center justify-between gap-den-2 rounded-den-md border border-den-line bg-den-bg-surface p-den-2-5"
+                  data-activity-row={`run:${run.run_id}`}
                   data-testid={`activity-queued-run-${run.run_id}`}
                 >
                   <button
                     type="button"
                     class="den-chat-content-link text-den-body font-medium"
+                    data-activity-action="queued"
                     onClick={() => props.onSelectStandingWatch(run.watch_id)}
                   >
                     Queued · {run.watch_name}
@@ -300,6 +305,7 @@ export function ActivityLiveSection(props: Props) {
                       "border-den-line":
                         props.highlightedSessionId !== sessionId,
                     }]}
+                    data-activity-row={`session:${sessionId}`}
                     data-testid={`project-running-group-${sessionId}`}
                     aria-label={titleText()}
                   >
@@ -316,6 +322,7 @@ export function ActivityLiveSection(props: Props) {
                             <button
                               type="button"
                               class="den-chat-content-link text-den-caption"
+                              data-activity-action="live-run-watch"
                               data-testid={`activity-live-run-watch-${sessionId}`}
                               onClick={() =>
                                 props.onSelectStandingWatch(

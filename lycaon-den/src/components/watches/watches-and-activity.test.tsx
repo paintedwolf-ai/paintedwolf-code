@@ -637,7 +637,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     expect(screen.getByTestId("project-running-empty").textContent).toBe(
       "Nothing running or watching",
     );
-    fireEvent.click(screen.getByTestId("activity-empty-new-standing-watch"));
+    fireEvent.click(screen.getByTestId("activity-new-standing-watch"));
     flush();
 
     // Fill editor and verify live 3-run preview in time_zone.

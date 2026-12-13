@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import type { ProjectBackgroundProcess, WatchRun } from "../../api/types.ts";
 import { sessionTitle } from "../../chat/session/session-title.ts";
 import { formatBackgroundTerminationReason } from "../../project/background-termination-reason.ts";
@@ -9,6 +9,8 @@ import { DenButton } from "../primitives/DenButton.tsx";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
 
 type Props = {
+  expanded: boolean;
+  onToggle: () => void;
   endedProcesses: readonly ProjectBackgroundProcess[];
   endedRuns: readonly WatchRun[];
   onOpenSession: (sessionId: string) => void;
@@ -21,7 +23,6 @@ function formatTimeLabel(iso: string): string {
 
 /** Section 3 of Activity: recently ended background commands plus standing-watch runs in the last 24h. */
 export function ActivityEndedSection(props: Props) {
-  const [endedExpanded, setEndedExpanded] = createSignal(false);
 
   const endedProcessIds = createMemo(() =>
     props.endedProcesses.map((p) => p.process_id),
@@ -42,14 +43,14 @@ export function ActivityEndedSection(props: Props) {
         <button
           type="button"
           class="project-running-ended__toggle flex items-center gap-den-2 text-left text-den-body font-medium text-den-text-muted"
-          aria-expanded={endedExpanded() ? "true" : "false"}
+          aria-expanded={props.expanded ? "true" : "false"}
           data-testid="project-running-ended-toggle"
-          onClick={() => setEndedExpanded((prev) => !prev)}
+          onClick={props.onToggle}
         >
           <span>Recently ended ({totalCount()})</span>
         </button>
 
-        <Show when={endedExpanded()}>
+        <Show when={props.expanded}>
           <ul
             class="project-running-ended__list flex flex-col gap-den-2"
             data-testid="project-running-ended-list"
@@ -58,6 +59,7 @@ export function ActivityEndedSection(props: Props) {
               {(run) => (
                 <li
                   class="project-running-ended__row flex flex-col gap-den-1 rounded-den-sm border border-den-line bg-den-bg-surface p-den-2-5"
+                  data-activity-row={`activity-ended-run-${run.run_id}`}
                   data-testid={`activity-ended-run-${run.run_id}`}
                 >
                   <div class="flex items-start justify-between gap-den-3">
@@ -103,7 +105,8 @@ export function ActivityEndedSection(props: Props) {
                     {(item) => (
                       <li
                         class="project-running-ended__row flex flex-col gap-den-1 rounded-den-sm border border-den-line bg-den-bg-surface p-den-2-5"
-                        data-testid={`project-running-ended-row-${processId}`}
+                        data-activity-row={`project-running-ended-row-${processId}`}
+                  data-testid={`project-running-ended-row-${processId}`}
                       >
                         <div class="flex items-start justify-between gap-den-3">
                           <code

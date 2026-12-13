@@ -1,8 +1,12 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { isApiErrorCode } from "../../api/http.ts";
+import { focusWithoutScroll } from "../../platform/interaction/focus.ts";
+import { navigateFromActivity, ownActivityDraft } from "../../platform/navigation/activity-navigation.ts";
+import { projectWatchesFor, refreshProjectWatches, sessionWatchesFor } from "../../watches/watches-store.ts";
+import { Scrollport } from "../primitives/Scrollport.tsx";
+import { For, Show, createMemo, createSignal, onCleanup, onSettled } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type {
   StandingWatch,
-  WatchCondition,
   WatchGate,
 } from "../../api/types.ts";
 import {
@@ -41,48 +45,60 @@ type Props = {
   seed: StandingWatchEditorSeed;
   existingWatch?: StandingWatch;
   client: () => LycaonClient | null;
+  canSave: boolean;
+  onReload: () => void;
+  onDiscard: () => void;
   onSaved: (watch: StandingWatch) => void;
   onCancel: () => void;
 };
 
 export function StandingWatchEditor(props: Props) {
-  const [name, setName] = createSignal("");
-  const [prompt, setPrompt] = createSignal("");
-  const [conditions, setConditions] = createSignal<WatchCondition[]>([]);
-  const [gateKind, setGateKind] = createSignal<"" | "git_ref" | "file_change">("");
-  const [gateTarget, setGateTarget] = createSignal("");
-  const [minGapMinutes, setMinGapMinutes] = createSignal(15);
-  const [targetKind, setTargetKind] = createSignal<"new_chat" | "existing_chat">("new_chat");
-  const [targetSessionId, setTargetSessionId] = createSignal("");
-  const [workflowId, setWorkflowId] = createSignal("default");
-  const [modelId, setModelId] = createSignal("");
-  const [spendUsd, setSpendUsd] = createSignal("2");
-  const [allowUnpriced, setAllowUnpriced] = createSignal(false);
-  const [dailyRunCap, setDailyRunCap] = createSignal(8);
-  const [timeZone, setTimeZone] = createSignal("UTC");
-  const [enableWatch, setEnableWatch] = createSignal(false);
+  const seed = props.seed;
+  const [name, setName] = createSignal(seed.name);
+  const [prompt, setPrompt] = createSignal(seed.prompt);
+  const [conditions, setConditions] = createSignal(seed.conditions.map(condition => ({ ...condition })));
+  const [gateKind, setGateKind] = createSignal<"" | "git_ref" | "file_change">(seed.gate?.kind ?? "");
+  const [gateTarget, setGateTarget] = createSignal(seed.gate?.kind === "git_ref" ? seed.gate.ref ?? "" : seed.gate?.path ?? "");
+  const [minGapMinutes, setMinGapMinutes] = createSignal(seed.minGapMinutes);
+  const [targetKind, setTargetKind] = createSignal(seed.targetKind);
+  const [targetSessionId, setTargetSessionId] = createSignal(seed.targetSessionId);
+  const [workflowId, setWorkflowId] = createSignal(seed.workflowId);
+  const [modelId, setModelId] = createSignal(seed.modelId);
+  const [spendUsd, setSpendUsd] = createSignal(String(seed.runSpendLimitNanoUsd / 1_000_000_000));
+  const [allowUnpriced, setAllowUnpriced] = createSignal(seed.allowUnpriced);
+  const [dailyRunCap, setDailyRunCap] = createSignal(seed.dailyRunCap);
+  const [timeZone, setTimeZone] = createSignal(seed.timeZone);
+  const [enableWatch, setEnableWatch] = createSignal(Boolean(seed.enableDisabledTakeover));
   const [saving, setSaving] = createSignal(false);
-  let submitting = false;
+  const [conflict, setConflict] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
-
-  createEffect(() => [props.seed, props.existingWatch?.state] as const, ([s, existingState]) => {
-    setName(s.name);
-    setPrompt(s.prompt);
-    setConditions(s.conditions.map((c) => ({ ...c })));
-    setGateKind(s.gate?.kind ?? "");
-    setGateTarget(s.gate?.kind === "git_ref" ? (s.gate.ref ?? "") : (s.gate?.path ?? ""));
-    setMinGapMinutes(s.minGapMinutes);
-    setTargetKind(s.targetKind);
-    setTargetSessionId(s.targetSessionId);
-    setWorkflowId(s.workflowId || "default");
-    setModelId(s.modelId);
-    setSpendUsd(String(s.runSpendLimitNanoUsd / 1_000_000_000));
-    setAllowUnpriced(s.allowUnpriced);
-    setDailyRunCap(s.dailyRunCap);
-    setTimeZone(s.timeZone);
-    setEnableWatch(Boolean(s.enableDisabledTakeover || existingState === "disabled"));
-    setError(null);
+  let submitting = false;
+  let form!: HTMLFormElement;
+  let nameInput!: HTMLInputElement;
+  const raw = () => JSON.stringify([
+    name(), prompt(), conditions(), gateKind(), gateTarget(), minGapMinutes(), targetKind(),
+    targetSessionId(), workflowId(), modelId(), spendUsd(), allowUnpriced(), dailyRunCap(),
+    timeZone(), enableWatch(),
+    Array.from(form.querySelectorAll("input, textarea"), element => (element as HTMLInputElement).value),
+  ]);
+  let initial: string;
+  const draft = ownActivityDraft(props.projectId, () => conflict() || raw() !== initial, props.onDiscard);
+  onCleanup(draft.retire);
+  onSettled(() => {
+    initial = raw();
+    focusWithoutScroll(nameInput);
   });
+
+  const missing = () => {
+    if (seed.watchId) {
+      const current = projectWatchesFor(props.projectId).standingById.get(seed.watchId);
+      if (!current || current.state === "completed") return true;
+    }
+    const source = seed.keepSource;
+    return source && sessionWatchesFor(source.sessionId).byHandle.get(source.handle)?.state !== "live";
+  };
+  const blocked = () => !props.canSave || conflict() || missing() ||
+    (!!seed.watchId && !(seed.revision && seed.revision > 0));
 
   const zoneValid = createMemo(() => isValidTimeZone(timeZone()));
   const nextThreeRuns = createMemo(() => {
@@ -104,7 +120,7 @@ export function StandingWatchEditor(props: Props) {
   const handleSubmit = async (e: SubmitEvent) => {
     e.preventDefault();
     const client = props.client();
-    if (!client || submitting) return;
+    if (!client || submitting || blocked() || !zoneValid()) return;
     const trimmedName = name().trim();
     const trimmedPrompt = prompt().trim();
     if (!trimmedName || !trimmedPrompt) {
@@ -125,6 +141,7 @@ export function StandingWatchEditor(props: Props) {
     const tz = timeZone().trim() || "UTC";
 
     submitting = true;
+    draft.submitting();
     setSaving(true);
     setError(null);
     try {
@@ -154,7 +171,7 @@ export function StandingWatchEditor(props: Props) {
         );
         saved = res.standing_watch;
       } else if (props.seed.mode === "edit" && props.seed.watchId) {
-        const rev = props.existingWatch?.revision ?? props.seed.revision ?? 1;
+        const rev = props.seed.revision!;
         saved = await updateProjectStandingWatchAction(
           client,
           props.projectId,
@@ -192,47 +209,35 @@ export function StandingWatchEditor(props: Props) {
           time_zone: tz,
         });
       }
-      props.onSaved(saved);
+      draft.saved(() => props.onSaved(saved));
     } catch (err) {
+      if (isApiErrorCode(err, ["watch_revision_conflict"])) {
+        setConflict(true);
+        void refreshProjectWatches(client, props.projectId);
+      }
       setError(formatHostWatchError(err));
+      draft.failed();
     } finally {
       submitting = false;
       setSaving(false);
     }
   };
 
-  const titleLabel = () => {
-    if (props.seed.mode === "keep") return "Keep as standing watch";
-    if (props.seed.mode === "edit") return "Edit standing watch";
-    return "New standing watch";
-  };
-
   return (
-    <form
-      class="flex flex-col gap-den-3 rounded-den-md border border-den-line bg-den-bg-surface p-den-3"
-      data-testid="standing-watch-editor"
-      onSubmit={(e) => void handleSubmit(e)}
-    >
-      <div class="flex flex-wrap items-center justify-between gap-den-2">
-        <h3 class="text-den-body font-medium text-den-text-primary">
-          {titleLabel()}
-        </h3>
-        <DenButton
-          variant="ghost"
-          compact
-          data-testid="standing-watch-editor-close"
-          onClick={() => props.onCancel()}
-        >
-          Close
-        </DenButton>
-      </div>
-
+    <form ref={form} class="activity-editor" data-testid="standing-watch-editor"
+      onSubmit={event => void handleSubmit(event)}>
+      <Scrollport class="activity-scroll" contentClass="activity-content"
+        viewport={{ "data-testid": "activity-editor-viewport" }}>
+        <Show when={!props.client()}><p class="activity-hint" role="status">Reconnecting to backend…</p></Show>
+        <Show when={missing()}><p role="alert">This watch is no longer available.</p></Show>
+        <fieldset disabled={saving()} class="activity-fields" inert={saving()}>
       <label class="flex flex-col gap-den-1 text-den-caption">
         <span>
           Name {props.seed.changedFields.has("name") ? "(changed)" : ""}
         </span>
         <input
           type="text"
+          ref={nameInput}
           maxlength={80}
           required
           data-testid="standing-watch-name-input"
@@ -442,42 +447,26 @@ export function StandingWatchEditor(props: Props) {
         </Show>
       </div>
 
-      <Show when={error()}>
-        {(msg) => (
-          <p
-            role="alert"
-            class="text-den-caption text-den-err"
-            data-testid="standing-watch-editor-error"
-          >
-            {msg()}
-          </p>
-        )}
-      </Show>
-
-      <div class="flex flex-wrap items-center gap-den-2 pt-den-1">
-        <DenButton
-          type="submit"
-          variant="primary"
-          compact
-          disabled={saving() || !zoneValid()}
-          data-testid="standing-watch-editor-save"
-        >
-          {saving()
-            ? "Saving…"
-            : props.seed.mode === "keep"
-              ? "Keep"
-              : "Save standing watch"}
+        </fieldset>
+      </Scrollport>
+      <footer class="activity-footer">
+        <Show when={error()}>
+          <p role="alert" class="text-den-caption text-den-err" data-testid="standing-watch-editor-error">{error()}</p>
+        </Show>
+        <Show when={conflict() && !missing()}>
+          <DenButton variant="secondary" compact disabled={!props.canSave}
+            onClick={() => void navigateFromActivity(props.onReload)}>Reload latest</DenButton>
+        </Show>
+        <DenButton variant="secondary" compact disabled={saving()}
+          data-testid="standing-watch-editor-cancel" onClick={() => {
+            if (!submitting) props.onCancel();
+          }}>Cancel</DenButton>
+        <DenButton type="submit" variant="primary" compact
+          disabled={saving() || !zoneValid() || Boolean(blocked())}
+          data-testid="standing-watch-editor-save">
+          {saving() ? "Saving…" : seed.mode === "keep" ? "Keep" : "Save standing watch"}
         </DenButton>
-        <DenButton
-          variant="secondary"
-          compact
-          disabled={saving()}
-          data-testid="standing-watch-editor-cancel"
-          onClick={() => props.onCancel()}
-        >
-          Cancel
-        </DenButton>
-      </div>
+      </footer>
     </form>
   );
 }

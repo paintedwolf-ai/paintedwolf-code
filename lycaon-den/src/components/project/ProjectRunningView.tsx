@@ -1,10 +1,9 @@
-import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
+import { Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import type { AgentWatch, ProjectBackgroundProcess } from "../../api/types.ts";
+import type { StandingWatch } from "../../api/types.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import {
-  activityFocusRequest,
-  clearActivityFocusRequest,
+  openRunningStage, type OpenRunningRequest,
 } from "../../platform/navigation/open-running.ts";
 import {
   ensureProjectBackgroundHydrated,
@@ -20,24 +19,26 @@ import {
   viewerTimeZone,
 } from "../../watches/watch-format.ts";
 import {
-  buildEditorSeedFromAgentWatch,
   type StandingWatchEditorSeed,
 } from "../../watches/watch-schedule-preview.ts";
 import {
   ensureProjectWatchesHydrated,
-  ensureSessionWatchesHydrated,
   projectWatchesFor,
-  sessionWatchesFor,
 } from "../../watches/watches-store.ts";
 import { BrowseStagePanel } from "../browse/BrowseStagePanel.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
 import type { StageBack } from "../shell/StageBackChip.tsx";
 import { ActivityEndedSection } from "../watches/ActivityEndedSection.tsx";
 import { ActivityLiveSection } from "../watches/ActivityLiveSection.tsx";
-import {
-  StandingWatchesSection,
-  seedFromExistingStandingWatch,
-} from "../watches/StandingWatchesSection.tsx";
+import { StandingWatchesSection } from "../watches/StandingWatchesSection.tsx";
+import { StandingWatchEditor } from "../watches/StandingWatchEditor.tsx";
+import { StandingWatchRunHistory } from "../watches/StandingWatchRunHistory.tsx";
+import { Scrollport } from "../primitives/Scrollport.tsx";
+import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
+import { navigateFromActivity } from "../../platform/navigation/activity-navigation.ts";
+import { createActivityDestination } from "./activity-destination.ts";
+import { captureActivityPosition, revealActivityRow } from "./activity-viewport.ts";
+import { ActivityEmpty, ActivityFeedStatus, settled } from "./ActivityFeedStatus.tsx";
 
 type Props = {
   projectId: string;
@@ -67,254 +68,217 @@ function createBlankEditorSeed(): StandingWatchEditorSeed {
   };
 }
 
-/** Project Context → Activity — standing watches, live work, and recently ended items. */
+/** Activity's project boundary retires pending lookups and edits on a forced switch. */
 export function ProjectRunningView(props: Props) {
-  const [selectedWatchId, setSelectedWatchId] = createSignal<string | null>(null);
-  const [editorSeed, setEditorSeed] =
-    createSignal<StandingWatchEditorSeed | null>(null);
-  const [highlightedSessionId, setHighlightedSessionId] = createSignal<
-    string | null
-  >(null);
-
-  const resolveClient = (): LycaonClient | null =>
-    props.client ?? getLycaonClient();
-
-  createEffect(
-    () => ({ projectId: props.projectId, client: resolveClient() }),
-    ({ projectId, client }) => untrack(() => {
-      ensureProjectBackgroundHydrated(client, projectId);
-      ensureProjectWatchesHydrated(client, projectId);
-    }, false),
+  return (
+    <Show when={props.projectId} keyed>
+      {projectId => <ActivityStage {...props} projectId={projectId} />}
+    </Show>
   );
+}
 
-  const bgView = () => projectBackgroundFor(props.projectId);
-  const watchesView = () => projectWatchesFor(props.projectId);
-  const currentIntent = createMemo(() => {
-    const intent = activityFocusRequest();
-    return intent && (!intent.projectId || intent.projectId === props.projectId) ? intent : undefined;
-  });
+type Editor = { seed: StandingWatchEditorSeed; basis?: StandingWatch };
 
-  createEffect(() => {
-    const sessionId = currentIntent()?.prefillFromWatch?.sessionId;
-    if (sessionId) return { sessionId, client: resolveClient() };
-  }, (request) => {
-    if (request) untrack(() => ensureSessionWatchesHydrated(request.client, request.sessionId), false);
-  });
-
-  // Leave a prefill request pending until both the watch and its standing basis are available.
-  createEffect(() => {
-    const intent = currentIntent();
-    if (!intent) return;
-    const { serial } = intent;
-    if (intent.createNew) return { serial, watchId: null, seed: createBlankEditorSeed() };
-    if (intent.watchId) {
-      const target = watchesView().standingById.get(intent.watchId);
-      return { serial, watchId: intent.watchId, seed: target ? seedFromExistingStandingWatch(target) : undefined };
+function ActivityStage(props: Props) {
+  const projectId = props.projectId;
+  const [expanded, setExpanded] = createSignal<string | null>(null);
+  const [ended, setEnded] = createSignal(false);
+  const [editor, setEditor] = createSignal<Editor>();
+  const [completed, setCompleted] = createSignal<StandingWatch>();
+  const [highlighted, setHighlighted] = createSignal<string | null>(null);
+  const [unavailable, setUnavailable] = createSignal(false);
+  const client = () => props.appStore.state.sidecarStatus === "connected"
+    ? props.client === undefined ? getLycaonClient() : props.client
+    : null;
+  const background = () => projectBackgroundFor(projectId);
+  const watches = () => projectWatchesFor(projectId);
+  let viewport!: HTMLElement;
+  let title!: HTMLElement;
+  let restore: ReturnType<typeof captureActivityPosition> | undefined;
+  let origin: HTMLElement | null = null;
+  let returning: string | undefined;
+  const remember = () => {
+    if (viewport?.isConnected && !completed()) {
+      restore = captureActivityPosition(viewport, origin);
     }
-    if (intent.sessionId) return { serial, sessionId: intent.sessionId };
-    if (!intent.prefillFromWatch) return;
-
-    const { sessionId, handle } = intent.prefillFromWatch;
-    const view = watchesView();
-    const found = sessionWatchesFor(sessionId).byHandle.get(handle) ??
-      view.liveAgentWatches.find((watch) => watch.session_id === sessionId && watch.handle === handle);
-    if (!found) return;
-    const replaces = found.standing_draft?.replaces;
-    const replaced = replaces ? view.standingById.get(replaces) : undefined;
-    if (replaces && !replaced && !view.hydrated) return;
-    const seed = buildEditorSeedFromAgentWatch(found, replaced, Date.now());
-    return { serial, watchId: seed.watchId ?? null, seed };
-  }, (request) => {
-    if (!request) return;
-    if (request.sessionId) setHighlightedSessionId(request.sessionId);
-    if (request.watchId !== undefined) setSelectedWatchId(request.watchId);
-    if (request.seed) setEditorSeed(request.seed);
-    clearActivityFocusRequest(request.serial);
+  };
+  const cancel = () => {
+    returning = "restore";
+    setEditor(undefined);
+    setCompleted(undefined);
+  };
+  const edit = (seed: StandingWatchEditorSeed, basis?: StandingWatch) => {
+    remember();
+    setUnavailable(false);
+    setCompleted(undefined);
+    setEditor({ seed, basis });
+  };
+  const showSaved = (watch: StandingWatch) => {
+    returning = "watch:" + watch.watch_id;
+    setExpanded(watch.watch_id);
+    setEditor(undefined);
+  };
+  const reveal = (key: string) => queueMicrotask(() => {
+    if (viewport?.isConnected && !editor()) revealActivityRow(viewport, key);
   });
 
-  const isDisconnected = () =>
-    props.appStore.state.sidecarStatus === "disconnected" ||
-    props.appStore.state.sidecarStatus === "reconnecting";
+  createEffect(client, backend => {
+    ensureProjectBackgroundHydrated(backend, projectId);
+    ensureProjectWatchesHydrated(backend, projectId);
+  });
+  const destination = createActivityDestination(projectId, client, result => {
+    setUnavailable(result.kind === "unavailable");
+    switch (result.kind) {
+      case "editor": return edit(result.seed, result.basis);
+      case "create": return edit(createBlankEditorSeed());
+      case "completed":
+        remember();
+        setCompleted(result.watch);
+        return;
+      case "session":
+        setHighlighted(result.sessionId);
+        reveal("session:" + result.sessionId);
+        break;
+    }
+    setCompleted(undefined);
+  });
 
-  const hasStandingSection = () =>
-    watchesView().standingWatches.length > 0 || editorSeed() != null;
-  const hasLiveSection = () =>
-    bgView().runningGroups.length > 0 ||
-    watchesView().liveAgentWatches.length > 0 ||
-    watchesView().activeRunBySession.size > 0 ||
-    watchesView().queuedRuns.length > 0;
-  const hasEndedSection = () =>
-    bgView().recentlyEnded.length > 0 ||
-    watchesView().recentlyEndedRuns.length > 0;
-
-  const hasCachedRows = () =>
-    hasStandingSection() || hasLiveSection() || hasEndedSection();
-  const isHydrated = () => bgView().hydrated || watchesView().hydrated;
-  const showUnhydratedPlaceholder = () =>
-    (isDisconnected() || !isHydrated()) && !hasCachedRows();
-  const stageError = () => bgView().error ?? watchesView().error;
-
-  const spendLine = createMemo(() =>
-    formatActivitySpendHeader(
-      watchesView().standingWatches,
-      watchesView().hasUnpricedStandingWatch,
-    ),
+  const route = (request: OpenRunningRequest) => {
+    openRunningStage({ ...request, projectId }, "local");
+  };
+  const listMounted = (element: HTMLElement) => {
+    viewport = element;
+    const key = returning;
+    returning = undefined;
+    if (!key) return;
+    if (key === "restore") queueMicrotask(() => {
+      if (element.isConnected) restore?.(element, title);
+    });
+    else reveal(key);
+  };
+  const anyRows = () => Boolean(
+    watches().standingWatches.length || background().runningGroups.length ||
+    watches().liveAgentWatches.length || watches().activeRunBySession.size ||
+    watches().queuedRuns.length || background().recentlyEnded.length || watches().recentlyEndedRuns.length,
   );
-
-  const openCreateEditor = () => {
-    setSelectedWatchId(null);
-    setEditorSeed(createBlankEditorSeed());
+  const stageError = () => {
+    if (!client() || editor()) return;
+    return [
+      background().error && `Commands: ${background().error}`,
+      watches().error && `Watches: ${watches().error}`,
+    ].filter(Boolean).join(" · ") || undefined;
   };
-
-  const openPrefillFromWatch = (watch: AgentWatch) => {
-    const replaced = watch.standing_draft?.replaces
-      ? watchesView().standingById.get(watch.standing_draft.replaces)
-      : undefined;
-    const seed = buildEditorSeedFromAgentWatch(watch, replaced, Date.now());
-    setSelectedWatchId(seed.watchId ?? null);
-    setEditorSeed(seed);
+  const spend = () => formatActivitySpendHeader(watches().standingWatches, watches().hasUnpricedStandingWatch);
+  const titleText = () => {
+    switch (editor()?.seed.mode) {
+      case "keep": return "Keep as standing watch";
+      case "edit": return "Edit standing watch";
+      case "create": return "New standing watch";
+      default: return "Activity";
+    }
   };
-
-  const handleStopProcess = (proc: ProjectBackgroundProcess) => {
-    const client = resolveClient();
-    if (!client) return;
-    void stopProjectBackgroundCommand(
-      client,
-      props.projectId,
-      proc.process_id,
-    );
+  const canWrite = () => !!client() && settled(watches());
+  const back = createMemo(() => {
+    const target = props.back;
+    return target && { ...target, onBack: () => void navigateFromActivity(target.onBack) };
+  });
+  const newWatch = () => {
+    if (canWrite()) route({ createNew: true });
   };
-
-  const allEmpty = () =>
-    !hasStandingSection() && !hasLiveSection() && !hasEndedSection();
 
   return (
     <BrowseStagePanel
       appStore={props.appStore}
-      back={props.back}
-      title="Activity"
-      scrollHost="main"
+      back={back()}
+      title={<span class="activity-title" tabIndex={-1} ref={title}>{titleText()}</span>}
+      primary={editor() || completed() ? undefined : (
+        <div class="activity-command">
+          <DenButton variant="primary" compact disabled={!canWrite()}
+            data-activity-action="create" aria-label="New standing watch" data-tip="New standing watch"
+            data-testid="activity-new-standing-watch"
+            onClick={event => { origin = event.currentTarget; newWatch(); }}>
+            <ThemeIcon slot="plus" size={14} />
+            <span class="activity-command__label">New standing watch</span>
+          </DenButton>
+        </div>
+      )}
+      scrollHost="content"
       requireClient={false}
       testId="project-running-view"
-      error={!showUnhydratedPlaceholder() ? (stageError() ?? undefined) : undefined}
+      error={stageError()}
       errorTestId="project-running-error"
     >
-      <div class="project-running-view flex flex-col gap-den-4 px-den-stage-x py-den-3">
-        <Show
-          when={!showUnhydratedPlaceholder()}
-          fallback={
-            <p
-              class="den-browse-stage__hint"
-              data-testid="project-running-unhydrated"
-            >
-              {isDisconnected()
-                ? "Reconnecting to backend…"
-                : "Loading activity…"}
-            </p>
-          }
-        >
-          <Show when={isDisconnected() && hasCachedRows()}>
-            <p
-              class="den-browse-stage__hint"
-              data-testid="project-running-reconnecting"
-            >
-              Reconnecting to backend…
-            </p>
-          </Show>
-
-          <Show when={!allEmpty()}>
-            <header
-              class="flex flex-wrap items-center justify-between gap-den-2"
-              data-testid="activity-header"
-            >
-              <div class="text-den-caption text-den-text-muted">
-                <Show when={spendLine()}>
-                  {(line) => (
-                    <span data-testid="activity-daily-spend-line">
-                      {line()}
-                    </span>
-                  )}
-                </Show>
-              </div>
-              <DenButton
-                variant="primary"
-                compact
-                disabled={isDisconnected()}
-                data-testid="activity-new-standing-watch"
-                onClick={openCreateEditor}
-              >
-                New standing watch
-              </DenButton>
-            </header>
-          </Show>
-
-          <Show
-            when={!allEmpty()}
-            fallback={
-              <Show when={isHydrated() && !isDisconnected() && !stageError()}>
-                <div
-                  class="flex flex-col items-start gap-den-2-5"
-                  data-testid="activity-empty-state"
-                >
-                  <p
-                    class="den-browse-stage__hint"
-                    data-testid="project-running-empty"
-                  >
-                    Nothing running or watching
-                  </p>
-                  <DenButton
-                    variant="primary"
-                    compact
-                    data-testid="activity-empty-new-standing-watch"
-                    onClick={openCreateEditor}
-                  >
-                    New standing watch
-                  </DenButton>
-                </div>
+      <Show when={editor()} keyed fallback={
+        <Scrollport class="activity-scroll" contentClass="activity-content" viewportRef={listMounted}
+          viewport={{
+            "data-testid": "activity-list-viewport",
+            onFocusIn: event => { if (event.target instanceof HTMLElement) origin = event.target; },
+            onClick: event => { if (event.target instanceof Element) origin = event.target.closest("button"); },
+          }}>
+          <Show when={completed()} keyed fallback={
+            <>
+              <ActivityFeedStatus projectId={projectId} client={client()} hasRows={anyRows()}
+                pending={destination.pending()} lookupFailed={destination.failed()} retryLookup={destination.retry} />
+              <Show when={unavailable()}><p role="status">This activity is unavailable.</p></Show>
+              <Show when={!anyRows() && client() && settled(background()) && settled(watches()) && !destination.pending()}>
+                <ActivityEmpty />
               </Show>
-            }
-          >
-            <StandingWatchesSection
-              projectId={props.projectId}
-              standingWatches={watchesView().standingWatches}
-              selectedWatchId={selectedWatchId()}
-              editorSeed={editorSeed()}
-              client={resolveClient}
-              isDisconnected={isDisconnected()}
-              onSelectWatch={setSelectedWatchId}
-              onOpenEditorSeed={setEditorSeed}
-              onOpenSession={props.onOpenSession}
-            />
-
-            <ActivityLiveSection
-              runningGroups={bgView().runningGroups}
-              liveAgentWatches={watchesView().liveAgentWatches}
-              activeRunBySession={watchesView().activeRunBySession}
-              standingById={watchesView().standingById}
-              queuedRuns={watchesView().queuedRuns}
-              highlightedSessionId={highlightedSessionId()}
-              isDisconnected={isDisconnected()}
-              isStopping={(id) => bgView().stoppingIds.has(id)}
-              stopError={(id) => bgView().stopErrors.get(id) ?? null}
-              client={resolveClient}
-              onStopProcess={handleStopProcess}
-              onOpenSession={props.onOpenSession}
-              onSelectStandingWatch={(watchId) => {
-                const sw = watchesView().standingById.get(watchId);
-                setSelectedWatchId(watchId);
-                if (sw) setEditorSeed(seedFromExistingStandingWatch(sw));
-              }}
-              onPrefillFromAgentWatch={openPrefillFromWatch}
-            />
-
-            <ActivityEndedSection
-              endedProcesses={bgView().recentlyEnded}
-              endedRuns={watchesView().recentlyEndedRuns}
-              onOpenSession={props.onOpenSession}
-            />
+              <Show when={spend()}>
+                <p class="activity-hint" data-testid="activity-daily-spend-line">{spend()}</p>
+              </Show>
+              <StandingWatchesSection projectId={projectId} standingWatches={watches().standingWatches}
+                selectedWatchId={expanded()} client={client} isDisconnected={!client()}
+                onSelectWatch={setExpanded} onEdit={id => route({ watchId: id })}
+                onOpenSession={props.onOpenSession} />
+              <ActivityLiveSection
+                runningGroups={background().runningGroups}
+                liveAgentWatches={watches().liveAgentWatches}
+                activeRunBySession={watches().activeRunBySession}
+                standingById={watches().standingById}
+                queuedRuns={watches().queuedRuns}
+                highlightedSessionId={highlighted()}
+                isDisconnected={!client()}
+                isStopping={id => background().stoppingIds.has(id)}
+                stopError={id => background().stopErrors.get(id) ?? null}
+                client={client}
+                onStopProcess={process => {
+                  const backend = client();
+                  if (backend) void stopProjectBackgroundCommand(backend, projectId, process.process_id);
+                }}
+                onOpenSession={props.onOpenSession}
+                onSelectStandingWatch={watchId => route({ watchId })}
+                onPrefillFromAgentWatch={watch => route({ prefillFromWatch: {
+                  sessionId: watch.session_id, handle: watch.handle,
+                } })}
+              />
+              <ActivityEndedSection expanded={ended()} onToggle={() => setEnded(value => !value)}
+                endedProcesses={background().recentlyEnded}
+                endedRuns={watches().recentlyEndedRuns}
+                onOpenSession={props.onOpenSession} />
+            </>
+          }>
+            {watch => (
+              <>
+                <DenButton variant="secondary" compact autofocus onClick={cancel}>Return to Activity</DenButton>
+                <h2>{watch.name}</h2>
+                <StandingWatchRunHistory projectId={projectId} watch={watch} client={client}
+                  onOpenSession={props.onOpenSession} />
+              </>
+            )}
           </Show>
-        </Show>
-      </div>
+        </Scrollport>
+      }>
+        {session => (
+          <StandingWatchEditor projectId={projectId} seed={session.seed} existingWatch={session.basis}
+            client={client} canSave={canWrite()} onSaved={showSaved} onCancel={cancel}
+            onDiscard={() => setEditor(undefined)}
+            onReload={() => {
+              const source = session.seed.keepSource;
+              if (source) route({ prefillFromWatch: source });
+              else route({ watchId: session.seed.watchId });
+            }} />
+        )}
+      </Show>
     </BrowseStagePanel>
   );
 }

@@ -18,7 +18,6 @@ import {
 } from "../../watches/watches-actions.ts";
 import { BrowseOverflowMenu } from "../browse/BrowseOverflowMenu.tsx";
 import type { ContextMenuItem } from "../ContextMenu.tsx";
-import { StandingWatchEditor } from "./StandingWatchEditor.tsx";
 import { StandingWatchRunHistory } from "./StandingWatchRunHistory.tsx";
 
 export function seedFromExistingStandingWatch(
@@ -50,11 +49,10 @@ type Props = {
   projectId: string;
   standingWatches: readonly StandingWatch[];
   selectedWatchId: string | null;
-  editorSeed: StandingWatchEditorSeed | null;
   client: () => LycaonClient | null;
   isDisconnected: boolean;
   onSelectWatch: (watchId: string | null) => void;
-  onOpenEditorSeed: (seed: StandingWatchEditorSeed | null) => void;
+  onEdit: (watchId: string) => void;
   onOpenSession: (sessionId: string) => void;
 };
 
@@ -78,7 +76,7 @@ export function StandingWatchesSection(props: Props) {
     fn: (c: LycaonClient) => Promise<unknown>,
   ) => {
     const client = props.client();
-    if (!client || busyId() === watchId) return;
+    if (!client || props.isDisconnected || busyId() === watchId) return;
     setBusyId(watchId);
     setRowError(watchId, null);
     try {
@@ -147,10 +145,7 @@ export function StandingWatchesSection(props: Props) {
       label: "Edit",
       disabled,
       testId: `standing-watch-edit-${w.watch_id}`,
-      onSelect: () => {
-        props.onSelectWatch(w.watch_id);
-        props.onOpenEditorSeed(seedFromExistingStandingWatch(w));
-      },
+      onSelect: () => props.onEdit(w.watch_id),
     });
 
     items.push({
@@ -163,7 +158,6 @@ export function StandingWatchesSection(props: Props) {
           await deleteProjectStandingWatchAction(c, props.projectId, w.watch_id);
           if (props.selectedWatchId === w.watch_id) {
             props.onSelectWatch(null);
-            props.onOpenEditorSeed(null);
           }
         }),
     });
@@ -171,16 +165,8 @@ export function StandingWatchesSection(props: Props) {
     return items;
   };
 
-  const selectedWatch = () =>
-    props.standingWatches.find((w) => w.watch_id === props.selectedWatchId);
-
-  const standaloneEditor = () =>
-    props.editorSeed &&
-    (props.editorSeed.mode === "create" ||
-      (props.editorSeed.mode === "keep" && !props.editorSeed.watchId));
-
   return (
-    <Show when={props.standingWatches.length > 0 || props.editorSeed != null}>
+    <Show when={props.standingWatches.length > 0}>
       <section
         class="flex flex-col gap-den-3"
         aria-label="Standing watches"
@@ -190,22 +176,6 @@ export function StandingWatchesSection(props: Props) {
           Standing watches
         </h2>
 
-        <Show when={standaloneEditor() && props.editorSeed} keyed>
-          {(seed) => (
-            <StandingWatchEditor
-              projectId={props.projectId}
-              seed={seed}
-              client={props.client}
-              onSaved={(saved) => {
-                props.onOpenEditorSeed(null);
-                props.onSelectWatch(saved.watch_id);
-              }}
-              onCancel={() => props.onOpenEditorSeed(null)}
-            />
-          )}
-        </Show>
-
-        <Show when={props.standingWatches.length > 0}>
           <ul
             class="flex flex-col gap-den-2"
             data-testid="standing-watches-list"
@@ -235,6 +205,7 @@ export function StandingWatchesSection(props: Props) {
                       "border-den-accent": isSelected(),
                       "border-den-line": !isSelected(),
                     }]}
+                    data-activity-row={`watch:${w.watch_id}`}
                     data-testid={`standing-watch-row-${w.watch_id}`}
                   >
                     <div class="flex items-start justify-between gap-den-2">
@@ -243,17 +214,8 @@ export function StandingWatchesSection(props: Props) {
                         class="flex flex-1 flex-col gap-den-1 text-left"
                         aria-expanded={isSelected() ? "true" : "false"}
                         data-testid={`standing-watch-select-${w.watch_id}`}
-                        onClick={() => {
-                          if (isSelected()) {
-                            props.onSelectWatch(null);
-                            props.onOpenEditorSeed(null);
-                          } else {
-                            props.onSelectWatch(w.watch_id);
-                            props.onOpenEditorSeed(
-                              seedFromExistingStandingWatch(w),
-                            );
-                          }
-                        }}
+                        data-activity-action="history"
+                        onClick={() => props.onSelectWatch(isSelected() ? null : w.watch_id)}
                       >
                         <span
                           class="text-den-body font-medium text-den-text-primary"
@@ -296,42 +258,24 @@ export function StandingWatchesSection(props: Props) {
                       )}
                     </Show>
 
-                    <Show when={isSelected() && selectedWatch()} keyed>
-                      {(detailWatch) => (
+                    <Show when={isSelected()}>
                         <div
                           class="flex flex-col gap-den-3 border-t border-den-line pt-den-3"
                           data-testid={`standing-watch-detail-${w.watch_id}`}
                         >
-                          <StandingWatchEditor
-                            projectId={props.projectId}
-                            seed={
-                              props.editorSeed?.watchId === detailWatch.watch_id
-                                ? props.editorSeed
-                                : seedFromExistingStandingWatch(detailWatch)
-                            }
-                            existingWatch={detailWatch}
-                            client={props.client}
-                            onSaved={() => props.onOpenEditorSeed(null)}
-                            onCancel={() => {
-                              props.onSelectWatch(null);
-                              props.onOpenEditorSeed(null);
-                            }}
-                          />
                           <StandingWatchRunHistory
                             projectId={props.projectId}
-                            watch={detailWatch}
+                            watch={w}
                             client={props.client}
                             onOpenSession={props.onOpenSession}
                           />
                         </div>
-                      )}
                     </Show>
                   </li>
                 );
               }}
             </For>
           </ul>
-        </Show>
       </section>
     </Show>
   );
