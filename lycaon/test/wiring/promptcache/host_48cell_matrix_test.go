@@ -25,7 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
-	"github.com/lycaon/lycaon/internal/llm/providerhttp"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -74,7 +73,6 @@ var host48Routes = []string{
 // path without mutating req.Model or sharing mutable state across workers.
 type pc03AnthropicCorrelatingProvider struct {
 	*anthropic.Provider
-	client      *http.Client
 	loopbackURL string
 	routeID     string
 	modelID     string
@@ -101,12 +99,8 @@ func (p *pc03AnthropicCorrelatingProvider) delegateFor(ctx context.Context, req 
 	token := fmt.Sprintf("%s%s|%s|%d|%s|%s",
 		corrTokenPrefix, bootPrefix+":"+callID, prodKind, step, p.routeID, strings.TrimSpace(req.Debug.SessionID))
 	subURL := strings.TrimRight(p.loopbackURL, "/") + "/corr/" + url.PathEscape(token)
-	sub := anthropic.New(p.routeID, subURL, "fixture-anthropic-key", []modelinfo.Entry{{ID: p.modelID, ContextLength: p.window}}).
-		WithPromptCache(p.policy)
-	if p.client != nil {
-		sub = sub.WithHTTPClient(p.client)
-	}
-	return sub, nil
+	return anthropic.New(p.routeID, subURL, "fixture-anthropic-key", []modelinfo.Entry{{ID: p.modelID, ContextLength: p.window}}).
+		WithPromptCache(p.policy), nil
 }
 
 func (p *pc03AnthropicCorrelatingProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -114,6 +108,7 @@ func (p *pc03AnthropicCorrelatingProvider) Complete(ctx context.Context, req mod
 	if err != nil {
 		return nil, err
 	}
+	defer sub.CloseIdleConnections()
 	return sub.Complete(ctx, req)
 }
 
@@ -122,6 +117,7 @@ func (p *pc03AnthropicCorrelatingProvider) Stream(ctx context.Context, req model
 	if err != nil {
 		return nil, err
 	}
+	defer sub.CloseIdleConnections()
 	return sub.Stream(ctx, req)
 }
 
@@ -218,15 +214,12 @@ func registerHost48Route(
 			History:  providerprofile.CacheDuration(5 * time.Minute),
 		},
 	}
-	sharedClient := providerhttp.RequestClient()
-	t.Cleanup(sharedClient.CloseIdleConnections)
 	baseProv := anthropic.New(routeID, loopbackURL, "fixture-anthropic-key", []modelinfo.Entry{{ID: modelID, ContextLength: winSpec.WindowTokens}}).
-		WithPromptCache(claudePolicy).
-		WithHTTPClient(sharedClient)
+		WithPromptCache(claudePolicy)
+	t.Cleanup(baseProv.CloseIdleConnections)
 	var seq atomic.Int64
 	wrapped := &pc03AnthropicCorrelatingProvider{
 		Provider:    baseProv,
-		client:      sharedClient,
 		loopbackURL: loopbackURL,
 		routeID:     routeID,
 		modelID:     modelID,
