@@ -858,7 +858,7 @@ func runRealJobPreRemovalParity(
 	workerCtx context.Context, workerTC tools.ToolContext,
 ) {
 	t.Helper()
-	// --- Part 1: Real background job parity (cursor, approval, passive file opens, help, query, exit, worker/stale isolation) ---
+	// Real background job parity: cursor, approval, passive reads, help, query, exit, isolation.
 	startJob := func(sid string) (string, chan struct{}, chan struct{}, chan struct{}) {
 		p1 := make(chan struct{})
 		rel := make(chan struct{})
