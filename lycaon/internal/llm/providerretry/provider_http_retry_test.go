@@ -93,11 +93,11 @@ func TestWaitDurationHeaders(t *testing.T) {
 
 func TestRateHeadersRejectInvalidDurationsAndAcceptFractionalReset(t *testing.T) {
 	for _, value := range []string{"NaN", "+Inf", "-1", "1e100", "invalid"} {
-		if _, ok := parseWaitHeader("x-ratelimit-reset", http.Header{"X-Ratelimit-Reset": []string{value}}); ok {
+		if _, ok := parseWaitHeaderAt("x-ratelimit-reset", http.Header{"X-Ratelimit-Reset": []string{value}}, time.Time{}); ok {
 			t.Fatalf("accepted invalid reset %q", value)
 		}
 	}
-	if got, ok := parseWaitHeader("x-ratelimit-reset", http.Header{"X-Ratelimit-Reset": []string{"1.25"}}); !ok || got != 1250*time.Millisecond {
+	if got, ok := parseWaitHeaderAt("x-ratelimit-reset", http.Header{"X-Ratelimit-Reset": []string{"1.25"}}, time.Time{}); !ok || got != 1250*time.Millisecond {
 		t.Fatalf("fractional reset=%v valid=%v", got, ok)
 	}
 }

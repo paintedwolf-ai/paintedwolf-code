@@ -159,10 +159,6 @@ func (b *DeliveryBudget) ObserveAttempt(delivered bool) DeliveryProgress {
 	return b.observeAt(delivered, b.now())
 }
 
-func (b *DeliveryBudget) observe(delivered bool) DeliveryProgress {
-	return b.observeAt(delivered, b.now())
-}
-
 func (b *DeliveryBudget) observeAt(delivered bool, now time.Time) DeliveryProgress {
 	b.mu.Lock()
 	defer b.mu.Unlock()
