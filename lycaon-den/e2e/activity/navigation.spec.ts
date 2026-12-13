@@ -54,3 +54,63 @@ webE2e("Activity restores the viewport and keyboard origin after rows arrive", a
   expect(await scroll.evaluate(viewport => viewport.scrollTop)).toBeGreaterThan(before);
   expect(Math.abs(await menu.evaluate(button => button.getBoundingClientRect().top) - y)).toBeLessThanOrEqual(1);
 });
+
+webE2e("Activity keeps the default editor on one page and wraps settings within the pane", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const project = await apiCreateProjectWithRoot(request, e2eTempDir(request, "watch-fields"), e2eUniqueLabel("Editor"));
+  await gotoShell(page);
+  await activateProject(page, project.id);
+  await page.getByTestId("project-running-entry").click();
+  const stage = page.getByTestId("project-running-view");
+  await expect(stage.getByTestId("project-running-empty")).toBeVisible();
+  const resize = async (width: number, height: number) => {
+    await stage.evaluate(async (pane, bounds) => {
+      await document.fonts.ready;
+      Object.assign(pane.style, { width: bounds.width + "px", height: bounds.height + "px", flex: "none" });
+    }, { width, height });
+    await expect.poll(() => stage.evaluate(pane => ({
+      width: pane.clientWidth, height: pane.clientHeight,
+      narrow: pane.getAttribute("data-browse-band")?.split(" ").includes("max-560") ?? false,
+    }))).toEqual({ width, height, narrow: width <= 560 });
+  };
+  const create = stage.getByTestId("activity-new-standing-watch");
+  await resize(560, 744);
+  await expect(create).toHaveAccessibleName("New standing watch");
+  await expect(create.locator(".activity-command__label")).toBeHidden();
+  await resize(561, 744);
+  await expect(create.locator(".activity-command__label")).toBeVisible();
+  await resize(584, 744);
+  await create.press("Enter");
+  const name = stage.getByTestId("standing-watch-name-input");
+  await expect(name).toBeFocused();
+  const viewport = stage.getByTestId("activity-editor-viewport");
+  const dimensions = () => viewport.evaluate(box => ({
+    overflowX: box.scrollWidth - box.clientWidth, overflowY: box.scrollHeight - box.clientHeight,
+    columns: Array.from(box.querySelectorAll<HTMLElement>(".activity-group .activity-columns"),
+      grid => getComputedStyle(grid).gridTemplateColumns.split(" ").length),
+  }));
+  await expect.poll(dimensions).toEqual({ overflowX: 0, overflowY: 0, columns: [3, 3] });
+  const edges = await stage.evaluate(pane => {
+    const bounds = (selector: string) => pane.querySelector(selector)!.getBoundingClientRect();
+    const input = bounds('[data-testid="standing-watch-name-input"]');
+    return [
+      input.left - bounds(".den-stage-back, .activity-title").left,
+      input.left - bounds(".activity-group legend").left,
+      input.right - bounds('[data-testid="standing-watch-editor-save"]').right,
+    ];
+  });
+  for (const edge of edges) expect(Math.abs(edge)).toBeLessThanOrEqual(1);
+  await stage.getByRole("button", { name: /Run settings/ }).press("Enter");
+  for (const width of [360, 320, 900]) {
+    await resize(width, 480);
+    const last = stage.getByLabel(/Allow unpriced models/);
+    await last.focus();
+    await expect(last).toBeFocused();
+    await expect.poll(async () => (await dimensions()).overflowX).toBe(0);
+    await expect.poll(() => stage.evaluate(pane => {
+      const control = pane.querySelector('input[type="checkbox"]')!.getBoundingClientRect();
+      const footer = pane.querySelector(".activity-footer")!.getBoundingClientRect();
+      return control.bottom <= footer.top && footer.bottom <= pane.getBoundingClientRect().bottom + 1;
+    })).toBe(true);
+  }
+});
