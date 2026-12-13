@@ -804,7 +804,7 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 			t.Fatalf("RenderTodayLine did not change across date crossing: %q", todayN)
 		}
 		standingPad := strings.Repeat("Static summary standing policy for dated rollover verification. ", 180)
-		mkDatedReq := func(today string, withReceipt bool) modelcall.CompletionRequest {
+		mkDatedReq := func(today string, dateRev string, withReceipt bool) modelcall.CompletionRequest {
 			thinkOff := false
 			msgs := []api.Message{
 				{Role: api.MessageRoleSystem, Content: today + "\n\n" + standingPad, PromptCacheBreakpoint: api.PromptCacheTierStanding},
@@ -821,42 +821,79 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 					ProducerKind: modelcall.ProducerCoordinator,
 				},
 			}
-			r.Provenance = modelcall.BuildPromptProvenance(msgs, nil, sess.ID+"-dated", "summarizer", "v1")
+			r.Provenance = modelcall.BuildPromptProvenance(msgs, nil, sess.ID+"-dated", "summarizer", dateRev)
 			if withReceipt {
 				r.Provenance.AddReceipts(modelcall.PromptChangeReceipt{
 					Kind:     modelcall.ReceiptStandingDecision,
 					Tier:     modelcall.PromptSourceTierStanding,
 					SourceID: "standing:system_prompt",
 					Reason:   "dated_standing_rollover",
-					Revision: tNext.UTC().Format("2006-01-02"),
+					Revision: dateRev,
 				})
 			}
 			return r
 		}
 
+		day1Rev := t1.UTC().Format("2006-01-02")
+		day2Rev := tNext.UTC().Format("2006-01-02")
+
 		datedEnv := newPC08DispatchEnv(t, t1, sess.ID+"-dated")
-		outD1 := datedEnv.dispatchRequest(ctx, mkDatedReq(today1, false))
+		outD1 := datedEnv.dispatchRequest(ctx, mkDatedReq(today1, day1Rev, false))
 		testutil.FailErr(t, "validate dated day 1", providerwire.ValidateBreakLedger(outD1.obs))
 
 		datedEnv.clk.Advance(t2.Sub(t1))
-		outD1Same := datedEnv.dispatchRequest(ctx, mkDatedReq(today2, false))
+		outD1Same := datedEnv.dispatchRequest(ctx, mkDatedReq(today2, day1Rev, false))
 		testutil.FailErr(t, "validate dated same-day without receipt", providerwire.ValidateBreakLedger(outD1Same.obs))
-
-		// Next-day observation WITHOUT receipt must fail ValidateBreakLedger.
-		unattrEnv := newPC08DispatchEnv(t, t1, sess.ID+"-dated-unattr")
-		_ = unattrEnv.dispatchRequest(ctx, mkDatedReq(today1, false))
-		unattrEnv.clk.Advance(tNext.Sub(t1))
-		outUnattr := unattrEnv.dispatchRequest(ctx, mkDatedReq(todayN, false))
-		if err := providerwire.ValidateBreakLedger(outUnattr.obs); err == nil {
-			t.Fatal("dated standing change across midnight without receipt must fail ValidateBreakLedger")
+		if outD1Same.obs.StandingChanged || outD1Same.obs.UnattributedEdits != 0 || len(outD1Same.obs.SemanticChanges) != 0 {
+			t.Fatalf("dated same-day control expected no standing change or edits, got %+v", outD1Same.obs)
 		}
 
-		// Next-day observation WITH scoped dated-standing receipt passes.
+		// Next-day observation WITHOUT receipt must preserve physical conservation
+		// while recording an unattributed standing semantic change on standing:system_prompt.
+		unattrEnv := newPC08DispatchEnv(t, t1, sess.ID+"-dated-unattr")
+		_ = unattrEnv.dispatchRequest(ctx, mkDatedReq(today1, day1Rev, false))
+		unattrEnv.clk.Advance(tNext.Sub(t1))
+		outUnattr := unattrEnv.dispatchRequest(ctx, mkDatedReq(todayN, day2Rev, false))
+		testutil.FailErr(t, "validate dated day 2 unattributed physical conservation", providerwire.ValidateBreakLedger(outUnattr.obs))
+		if !outUnattr.obs.StandingChanged || outUnattr.obs.UnattributedEdits != 1 {
+			t.Fatalf("dated standing change without receipt expected StandingChanged=true and UnattributedEdits=1, got %+v", outUnattr.obs)
+		}
+		foundUnattrStanding := false
+		for _, ch := range outUnattr.obs.SemanticChanges {
+			if ch.Tier == string(modelcall.PromptSourceTierStanding) &&
+				ch.SourceID == "standing:system_prompt" &&
+				ch.Unattributed &&
+				ch.Cause == observability.BreakCauseHostEdit {
+				foundUnattrStanding = true
+				break
+			}
+		}
+		if !foundUnattrStanding {
+			t.Fatalf("dated standing change without receipt missing unattributed standing:system_prompt edit in %+v", outUnattr.obs.SemanticChanges)
+		}
+
+		// Next-day observation WITH scoped dated-standing receipt preserves physical
+		// conservation and attributes the standing:system_prompt change to the receipt.
 		datedEnv.clk.Advance(tNext.Sub(t2))
-		outD2 := datedEnv.dispatchRequest(ctx, mkDatedReq(todayN, true))
+		outD2 := datedEnv.dispatchRequest(ctx, mkDatedReq(todayN, day2Rev, true))
 		testutil.FailErr(t, "validate dated day 2 with receipt", providerwire.ValidateBreakLedger(outD2.obs))
 		if !outD2.obs.StandingChanged || outD2.obs.UnattributedEdits != 0 {
 			t.Fatalf("dated day 2 expected attributed standing change, got %+v", outD2.obs)
+		}
+		foundAttrStanding := false
+		for _, ch := range outD2.obs.SemanticChanges {
+			if ch.Tier == string(modelcall.PromptSourceTierStanding) &&
+				ch.SourceID == "standing:system_prompt" &&
+				!ch.Unattributed &&
+				ch.Cause == observability.BreakCauseAuthorizedChange &&
+				ch.ReceiptKind == string(modelcall.ReceiptStandingDecision) &&
+				ch.ReceiptReason == "dated_standing_rollover" {
+				foundAttrStanding = true
+				break
+			}
+		}
+		if !foundAttrStanding {
+			t.Fatalf("dated day 2 with receipt missing matched scoped standing_decision attribution in %+v", outD2.obs.SemanticChanges)
 		}
 	})
 }
