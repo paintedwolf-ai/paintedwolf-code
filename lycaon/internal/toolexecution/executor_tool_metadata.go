@@ -181,9 +181,17 @@ func (e *Metadata) projectRecallMeta(ctx context.Context, meta tools.ToolMeta, f
 	}
 	views := make([]string, 0, len(surface.AuthorizedViews))
 	for view, allowed := range surface.AuthorizedViews {
-		if allowed {
-			views = append(views, view)
+		if !allowed {
+			continue
 		}
+		// Keep live (non-retired) operations gated by turn reachability on full
+		// recall turns so unloaded sticky operations stay denied until loaded.
+		if op := viewOps[view]; op != "" && !surface.RecordOnly {
+			if _, retired := toolcontract.Retired(op); !retired {
+				continue
+			}
+		}
+		views = append(views, view)
 	}
 	slices.Sort(views)
 	enriched.RecallViews = views

@@ -53,7 +53,6 @@ func newProductionRecallExecutor(t *testing.T, profiles []sandbox.ToolProfile, r
 	testutil.FailErr(t, "register recall", native.RegisterRecallTool(reg, recallSvc))
 	schemas, err := toolschema.LoadBundled()
 	testutil.FailErr(t, "LoadBundled schemas", err)
-	testutil.FailErr(t, "ApplyToRegistry", schemas.ApplyToRegistry(reg))
 
 	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
 	if profileSource != nil {
@@ -65,7 +64,7 @@ func newProductionRecallExecutor(t *testing.T, profiles []sandbox.ToolProfile, r
 	}
 	policy := toolexecution.NewApprovalPolicyEngine(profilePolicy, nil)
 	exec := toolexecution.NewExecutor(policy, reg, "coordinator")
-	exec.SetToolSchemas(schemas)
+	exec.Metadata.SetToolSchemas(schemas)
 	return exec
 }
 
@@ -111,13 +110,13 @@ func TestProductionExecutorRecallAuthorityListingTurnAndSchemaLossReplay(t *test
 			exec := newProductionRecallExecutor(t, []sandbox.ToolProfile{stockCoordinator, stockWorker}, func(tool string) bool {
 				return tool == "recall" || tool == "scan_list" || tool == "scan_summary" || tool == "scan_query" || tool == "scan_compare"
 			}, nil)
-			listed, err := exec.List(context.Background(), platform.ToolFilter{ProfileID: profileID})
+			listed, err := exec.Metadata.List(context.Background(), platform.ToolFilter{ProfileID: profileID})
 			testutil.FailErr(t, "List", err)
 			if len(listed) != 0 {
 				t.Fatalf("expected recall omitted when excluded by workflow/runtime, got %+v", listed)
 			}
 			tctx := buildTurnContextFromListing("sess-1", profileID, listed)
-			if _, err := exec.Execute(context.Background(), recall.ToolName, map[string]any{
+			if _, err := exec.Invoke(context.Background(), recall.ToolName, map[string]any{
 				"record": map[string]any{"view": "scan.summary", "params": map[string]any{"scan_ids": []any{"scan-1"}}},
 			}, tctx); err == nil {
 				t.Fatal("expected workflow-excluded recall to fail through production executor")
@@ -147,7 +146,7 @@ func TestProductionExecutorRecallAuthorityListingTurnAndSchemaLossReplay(t *test
 			}
 			exec := newProductionRecallExecutor(t, []sandbox.ToolProfile{stockCoordinator, stockWorker}, tc.runtimeDeny, src)
 			ctx := sandbox.WithSessionID(context.Background(), "sess-2")
-			listed, err := exec.List(ctx, platform.ToolFilter{ProfileID: tc.profileID})
+			listed, err := exec.Metadata.List(ctx, platform.ToolFilter{ProfileID: tc.profileID})
 			testutil.FailErr(t, "List", err)
 			if len(listed) != 1 || listed[0].Name != recall.ToolName {
 				t.Fatalf("listed = %+v, want [recall]", listed)
@@ -158,7 +157,7 @@ func TestProductionExecutorRecallAuthorityListingTurnAndSchemaLossReplay(t *test
 			tctx := buildTurnContextFromListing("sess-2", tc.profileID, listed)
 
 			// Allowed view succeeds through production executor.
-			out, err := exec.Execute(ctx, recall.ToolName, map[string]any{
+			out, err := exec.Invoke(ctx, recall.ToolName, map[string]any{
 				"record": map[string]any{"view": "scan.summary", "params": map[string]any{"scan_ids": []any{"scan-1"}}},
 			}, tctx)
 			testutil.FailErr(t, "allowed scan.summary via executor", err)
@@ -167,7 +166,7 @@ func TestProductionExecutorRecallAuthorityListingTurnAndSchemaLossReplay(t *test
 			}
 
 			// Excluded view fails closed through production executor.
-			if _, err := exec.Execute(ctx, recall.ToolName, map[string]any{
+			if _, err := exec.Invoke(ctx, recall.ToolName, map[string]any{
 				"record": map[string]any{"view": "scan.findings", "params": map[string]any{"scan_ids": []any{"scan-1"}}},
 			}, tctx); err == nil {
 				t.Fatal("expected excluded scan.findings to fail through production executor")
@@ -197,7 +196,7 @@ func TestProductionExecutorRecallAuthorityListingTurnAndSchemaLossReplay(t *test
 			testutil.FailErr(t, "ParseToolProfile", err)
 
 			exec := newProductionRecallExecutor(t, []sandbox.ToolProfile{prof}, nil, nil)
-			listed, err := exec.List(context.Background(), platform.ToolFilter{ProfileID: prof.ID})
+			listed, err := exec.Metadata.List(context.Background(), platform.ToolFilter{ProfileID: prof.ID})
 			testutil.FailErr(t, "List", err)
 			if len(listed) != 1 || listed[0].Name != recall.ToolName {
 				t.Fatalf("expected record-only recall offered, got %+v", listed)
@@ -213,7 +212,7 @@ func TestProductionExecutorRecallAuthorityListingTurnAndSchemaLossReplay(t *test
 			}
 
 			tctx := buildTurnContextFromListing("sess-3", prof.ID, listed)
-			out, err := exec.Execute(context.Background(), recall.ToolName, map[string]any{
+			out, err := exec.Invoke(context.Background(), recall.ToolName, map[string]any{
 				"record": map[string]any{"view": "scan.summary", "params": map[string]any{"scan_ids": []any{"scan-1"}}},
 			}, tctx)
 			testutil.FailErr(t, "authorized scan.summary via production executor", err)
@@ -239,7 +238,7 @@ func TestProductionExecutorRecallAuthorityListingTurnAndSchemaLossReplay(t *test
 					{"history", map[string]any{"history": map[string]any{"search": "scan"}}},
 					{"unauthorized_scan_findings", map[string]any{"record": map[string]any{"view": "scan.findings", "params": map[string]any{"scan_ids": []any{"scan-1"}}}}},
 				} {
-					if _, err := exec.Execute(context.Background(), recall.ToolName, bad.args, variant.ctx); err == nil {
+					if _, err := exec.Invoke(context.Background(), recall.ToolName, bad.args, variant.ctx); err == nil {
 						t.Fatalf("%s/%s: expected rejection through production executor", variant.label, bad.name)
 					}
 				}
