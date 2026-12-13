@@ -1,3 +1,4 @@
+import { navigateFromActivity } from "../../platform/navigation/activity-navigation.ts";
 import { createEffect, createMemo, untrack } from "solid-js";
 import { chatListSortPref } from "../../settings/chat/chat-list-prefs.ts";
 import { type ShellScope } from "./shell-scope.ts";
@@ -127,11 +128,11 @@ export function createSessionNavigation(options: Pick<ShellScope,
     }
   };
 
-  const openProject = (projectId: string) => {
+  const openProject = (projectId: string) => navigateFromActivity(() => {
     options.closeSearch();
     const kind = stageSwitchKind(options.shell, projectId);
     enterProject(projectId, kind, { stageSwitchDone: true });
-  };
+  });
 
   const enterProject = (
     projectId: string,
@@ -157,7 +158,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
     }
   };
 
-  const newProject = () => {
+  const newProject = () => navigateFromActivity(() => {
     options.closeSearch();
     options.closeCrossbar();
     options.closeLauncher();
@@ -166,14 +167,14 @@ export function createSessionNavigation(options: Pick<ShellScope,
     void startEmptySession({ kind: "new-project" }).then(() => {
       if (options.activeChat()) options.focusComposer();
     });
-  };
+  });
 
-  const goHome = () => {
+  const goHome = () => navigateFromActivity(() => {
     options.closeSearch();
     options.shell.clearToHome();
     options.closeLauncher();
     options.showProjects();
-  };
+  });
 
   const localRetirementDeps = (): LocalRetirementDeps => ({
     activeChat: activeChatScope,
@@ -234,7 +235,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
   const resumeSession = async (
     row: RecentSession,
     opts?: { kind?: SwitchKind; stageSwitchDone?: boolean; keepStage?: boolean },
-  ) => {
+  ) => navigateFromActivity(async () => {
     const navigationGeneration = shellSessionSwitchGeneration.next();
     // A conversation column keeps its split companion during navigation.
     const keepStage = opts?.keepStage ?? options.conversationInLayout();
@@ -303,10 +304,10 @@ export function createSessionNavigation(options: Pick<ShellScope,
     if (!hadClient && !keepStage) {
       options.showProjects();
     }
-  };
+  }, (opts?.keepStage ?? options.conversationInLayout()) ? row.projectId : undefined);
 
   /** Resolve a sidebar pick from local and peer visibility. */
-  const selectSidebarSession = async (row: SidebarChatRow) => {
+  const selectSidebarSession = async (row: SidebarChatRow) => navigateFromActivity(async () => {
     void options.revealConversation();
     const subject = activeChatScope();
     const peer = itemWindowViews().find(
@@ -339,7 +340,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
         await resumeSession(sidebarRowAsRecent(row), { keepStage: true });
         return;
     }
-  };
+  }, options.conversationInLayout() ? row.projectId : undefined);
 
   const openSessionInNewWindow = (row: SidebarChatRow) => {
     void openItemWindow({
@@ -374,7 +375,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
     conversationInLayout: () => options.conversationInLayout(), sessionSwitchDeps: sessionSwitchDeps,
   });
 
-  const startNewChat = async (projectId: string) => {
+  const startNewChat = async (projectId: string) => navigateFromActivity(async () => {
     options.closeSearch();
     void options.revealConversation();
     if (!options.conversationInLayout()) options.showProjects();
@@ -404,7 +405,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
     await startEmptySession({ kind: "new-session", projectId });
     void options.projectSessions.refresh();
     options.focusComposer();
-  };
+  }, options.conversationInLayout() ? projectId : undefined);
 
   return {
     onFreshSession, sidebarSections, renameSession, openProject, newProject, goHome, sidebarRowAsRecent, sessionRetirementDeps,

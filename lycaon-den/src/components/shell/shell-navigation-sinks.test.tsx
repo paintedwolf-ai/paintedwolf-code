@@ -127,13 +127,11 @@ it("admits the latest Activity link before publishing focus or changing the shel
   const ask = vi.fn(() => new Promise<boolean>(resolve => { decide = resolve; }));
   const stop = setConfirmDestructivePresenter(ask);
   try {
-    openRunningStage({ projectId: "other", watchId: "one" });
+    const rejected = openRunningStage({ projectId: "other", watchId: "one" });
     expect(switchProject).not.toHaveBeenCalled();
     expect(activityFocusRequest()).toBeNull();
     decide(false);
-    await ask.mock.results[0]?.value;
-    await Promise.resolve();
-    await Promise.resolve();
+    await rejected;
     expect(discard).not.toHaveBeenCalled();
     expect(switchProject).not.toHaveBeenCalled();
 
@@ -142,11 +140,12 @@ it("admits the latest Activity link before publishing focus or changing the shel
     openRunningStage({ projectId: "later", watchId: "two" });
     expect(ask).toHaveBeenCalledTimes(1);
     draft.failed();
-    openRunningStage({ projectId: "final", sessionId: "target" });
+    const latest = openRunningStage({ projectId: "final", sessionId: "target" });
     expect(ask).toHaveBeenCalledTimes(2);
     expect(activityFocusRequest()).toBeNull();
     decide(true);
-    await vi.waitFor(() => expect(switchProject).toHaveBeenCalledExactlyOnceWith("final"));
+    await latest;
+    expect(switchProject).toHaveBeenCalledExactlyOnceWith("final");
     flush();
     expect(discard).toHaveBeenCalledOnce();
     expect(activityFocusRequest()).toMatchObject({ projectId: "final", sessionId: "target", serial: 1 });

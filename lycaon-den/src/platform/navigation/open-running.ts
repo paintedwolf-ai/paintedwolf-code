@@ -71,10 +71,10 @@ export function registerOpenRunningStageSink(next: OpenRunningSink, project?: ()
   };
 }
 
-export function openRunningStage(req?: OpenRunningRequest, placement: "local" | "routed" = "routed"): void {
+export function openRunningStage(req?: OpenRunningRequest, placement: "local" | "routed" = "routed") {
   const projectId = req?.projectId ?? activeProject?.() ?? undefined;
   const focus = req?.watchId || req?.sessionId || req?.prefillFromWatch || req?.createNew;
-  void navigateFromActivity(() => {
+  return navigateFromActivity(() => {
     if (focus && projectId) {
       setActivityFocusRequest({ ...req, projectId, serial: ++nextSerial });
     } else if (projectId && activityFocusRequest()?.projectId !== projectId) {

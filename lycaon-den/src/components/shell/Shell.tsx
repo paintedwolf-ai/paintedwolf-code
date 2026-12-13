@@ -393,14 +393,14 @@ export function Shell(props: ShellProps) {
     stage: ContextNavItemId,
     arrival: "routed" | "deliberate",
     open: () => void = stageOpeners[stage],
-  ) => {
+  ) => navigation.visitStage(stage, () => {
     if (hiddenSplitPanePref() === "stage") void panes.showContext();
     else void claimStageChrome(stagePlacementMode() === "split", stage);
     // Companion navigation preserves the split layout.
     if (props.shell.state.activeProjectId && stagePlacementMode() === "split" && nav() === stage) return;
     if (arrival === "routed") routeToStage(stage, open);
     else open();
-  };
+  });
 
   const settingsProjectDir = () =>
     projectDirForChat() ||
@@ -429,12 +429,12 @@ export function Shell(props: ShellProps) {
     openContextSection(section);
   };
 
-  const openRunningForProject = (projectId?: string) => {
+  const openRunningForProject = (projectId?: string) => navigation.visitStage("running", () => {
     if (projectId && props.shell.state.activeProjectId !== projectId) {
       openProject(projectId);
     }
-    goToContextStage("running");
-  };
+    openStageWithPlacement("running", "routed");
+  }, projectId);
 
   const { toggleStar, renameProject, dialogError, moveTarget, setMoveTarget, moveBusy, moveError, setMoveError, openMoveDialog, submitMove, activeProjectRoots, retryActiveProjectPromotion, cancelActiveProjectPromotion, addFolderToActiveProject, detachFolderFromActiveProject, detachProjectRoot } = createProjectLifecycle({
     projects: props.projects,

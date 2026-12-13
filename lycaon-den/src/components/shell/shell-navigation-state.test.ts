@@ -95,3 +95,30 @@ it("retains routed return until the editor admits a deliberate stage replacement
     draft.retire();
   }
 });
+
+it("releases only the newest queued destination on save and retires unanswered confirmations on teardown", async () => {
+  const { ownActivityDraft } = await import("../../platform/navigation/activity-navigation.ts");
+  const { setConfirmDestructivePresenter } = await import("../../platform/interaction/confirm-dialog.ts");
+  const navigation = navigationState();
+  const draft = ownActivityDraft("project", () => true, () => {});
+  draft.submitting();
+  const first = navigation.setNav("settings");
+  const latest = navigation.setNav("files");
+  expect(navigation.nav()).toBe("projects");
+  draft.saved(() => { throw new Error("Queued destination must take precedence"); });
+  await Promise.all([first, latest]);
+  expect(navigation.nav()).toBe("files");
+
+  let decide!: (approved: boolean) => void;
+  const stop = setConfirmDestructivePresenter(() => new Promise(resolve => { decide = resolve; }));
+  const next = ownActivityDraft("project", () => true, () => {});
+  try {
+    const pending = navigation.setNav("chats");
+    next.retire();
+    decide(true);
+    await pending;
+    expect(navigation.nav()).toBe("files");
+  } finally {
+    stop();
+  }
+});
