@@ -30,7 +30,7 @@ func countContent(messages []api.Message, content string) int {
 
 func observationContains(obs oar.ContentObservation, needle string) bool {
 	for _, seg := range obs.Segments {
-		if strings.Contains(seg.Text, needle) {
+		if strings.Contains(seg.Content, needle) {
 			return true
 		}
 	}
