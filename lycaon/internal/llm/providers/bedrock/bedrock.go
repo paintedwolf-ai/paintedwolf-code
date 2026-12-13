@@ -329,15 +329,19 @@ func (p *Provider) buildConverseInputWithProvenance(req *modelcall.CompletionReq
 	if req.ControlCapture != nil {
 		req.ControlCapture.RecordCredentialGeneration(nonsecretBedrockCredentialDigest(p.region, p.apiKey))
 	}
-	proj := providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
-	checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
 	var system []brtypes.SystemContentBlock
 	var messages []brtypes.Message
-	if req.Provenance != nil || req.ControlCapture != nil {
+	if p.profile.PromptCache.ForModel(model).Mode == providerprofile.PromptCacheExplicitBreakpoints || req.Provenance != nil || req.ControlCapture != nil {
 		var sysOrigins []int
 		var msgOrigins []bedrockBlockOrigin
-		system, messages, sysOrigins, msgOrigins = projectMessagesWithOrigins(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
-		attachBedrockWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+		system, messages, sysOrigins, msgOrigins = projectMessagesWithOrigins(preparedMsgs, nil, vision, req.Debug.SessionID)
+		positions := bedrockProjectedWirePositions(system, messages, sysOrigins, msgOrigins)
+		proj := providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities(), positions...)
+		checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
+		system, messages = applyBedrockCheckpoints(system, messages, sysOrigins, msgOrigins, checkpoints)
+		if req.Provenance != nil {
+			attachBedrockWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+		}
 		if req.ControlCapture != nil {
 			markedHistCount := 0
 			lastHistIdx := -1
@@ -352,6 +356,8 @@ func (p *Provider) buildConverseInputWithProvenance(req *modelcall.CompletionReq
 			}
 		}
 	} else {
+		proj := providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
+		checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
 		system, messages = ProjectMessages(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
 	}
 
