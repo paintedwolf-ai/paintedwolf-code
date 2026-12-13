@@ -437,3 +437,13 @@ var _ modelcall.Provider = (*Provider)(nil)
 func (p *Provider) CloseIdleConnections() {
 	providerhttp.Retire(p.client)
 }
+
+// PreparedWireBytes returns the exact serialized provider wire JSON byte length
+// for req (used by cache-refresh pre-send byte-limit validation).
+func (p *Provider) PreparedWireBytes(req modelcall.CompletionRequest) (int, error) {
+	body, err := literaljson.Marshal(p.prepareWithProvenance(&req, false))
+	if err != nil {
+		return 0, err
+	}
+	return len(body), nil
+}

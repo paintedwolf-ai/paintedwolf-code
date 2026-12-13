@@ -151,6 +151,9 @@ type Hooks struct {
 
 	// CheckEligibility re-validates provider, model, controls, and policy at dispatch.
 	CheckEligibility func(req modelcall.CompletionRequest) (bool, string)
+	// ValidateWirePayload validates the final serialized provider wire payload
+	// and returns its exact byte count against MaxRequestBytes before dispatch.
+	ValidateWirePayload func(req modelcall.CompletionRequest) (int, error)
 	// CurrentScope returns the live ScopeFingerprint for (sessionID, agentID).
 	CurrentScope func(sessionID, agentID string) ScopeFingerprint
 	// Screen runs outbound secret screening before send.

@@ -108,6 +108,12 @@ func (s *Service) Close(ctx context.Context) error {
 	}
 	if s.CacheRefresh != nil {
 		s.CacheRefresh.Stop()
+		if s.cacheRefreshDone != nil {
+			select {
+			case <-s.cacheRefreshDone:
+			case <-ctx.Done():
+			}
+		}
 	}
 	if s.modelFeedRefreshCancel != nil {
 		s.modelFeedRefreshCancel()

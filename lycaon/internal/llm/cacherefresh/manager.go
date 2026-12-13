@@ -430,6 +430,17 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		cleanupFlight(true)
 		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: reason}
 	}
+	if m.hooks.ValidateWirePayload != nil {
+		wireBytes, err := m.hooks.ValidateWirePayload(req)
+		if err != nil {
+			cleanupFlight(true)
+			return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "wire_payload_invalid"}
+		}
+		if m.hooks.MaxRequestBytes > 0 && wireBytes > m.hooks.MaxRequestBytes {
+			cleanupFlight(true)
+			return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "wire_payload_exceeds_limit"}
+		}
+	}
 
 	// 3. Break-even check (always applies even when spend-ceiling enforcement is disabled).
 	// Next foreground savings strictly exclude already-warm standing tokens:
@@ -501,6 +512,17 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 	if eligible, reason := m.hooks.CheckEligibility(req); !eligible {
 		cleanupFlight(true)
 		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: reason}
+	}
+	if m.hooks.ValidateWirePayload != nil {
+		wireBytes, err := m.hooks.ValidateWirePayload(req)
+		if err != nil {
+			cleanupFlight(true)
+			return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "wire_payload_invalid"}
+		}
+		if m.hooks.MaxRequestBytes > 0 && wireBytes > m.hooks.MaxRequestBytes {
+			cleanupFlight(true)
+			return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "wire_payload_exceeds_limit"}
+		}
 	}
 
 	// 8. Begin ledger entry before sending; fail closed if accounting cannot start.
@@ -752,5 +774,24 @@ func deepCloneAny(v any) any {
 	default:
 		// Primitives (int64, uint64, json.Number, float64, string, bool, nil) are immutable.
 		return v
+	}
+}
+
+// InvalidateAll cancels all active parks and clears pending handoffs (used when
+// host policy, provider credentials, or routing planes reset).
+func (m *Manager) InvalidateAll(_ string) {
+	m.mu.Lock()
+	var cancels []context.CancelFunc
+	for key, st := range m.parks {
+		st.disabled = true
+		if st.cancel != nil {
+			cancels = append(cancels, st.cancel)
+		}
+		delete(m.parks, key)
+	}
+	clear(m.handoffs)
+	m.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
 	}
 }
