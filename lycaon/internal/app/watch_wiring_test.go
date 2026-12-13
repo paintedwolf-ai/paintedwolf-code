@@ -171,7 +171,7 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 		t.Fatal("expected background process registry wired by Build")
 	}
 
-	testdbseed.InsertProjectRoot(t, built.DB, testdbseed.DefaultProjectID, root)
+	testdbseed.InsertProjectRootWithID(t, built.DB, testdbseed.DefaultProjectID, "repo", root)
 	if _, exists := built.Server.Sources.Watch.EnsureSourceWatch(t.Context(), testdbseed.DefaultProjectID); !exists || !repochange.Coverage(root).Watching {
 		t.Fatal("Watch fixture did not bind its workspace")
 	}

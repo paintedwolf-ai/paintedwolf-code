@@ -10,7 +10,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/people"
 )
 
 // ProjectAuthority returns only roots a project watch may observe.
@@ -86,12 +86,18 @@ func (auth Authority) Covers(saved Authority, conditions []awaitstore.Condition,
 
 // PersonAccess checks current host eligibility under the same snapshot as the mutation.
 func PersonAccess(ctx context.Context, q db.DBTX, projectID, personID string) (bool, error) {
-	var allowed bool
-	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM people p JOIN projects pr ON pr.id = ? WHERE p.id = ? AND p.role = ?)`, projectID, personID, api.PersonRoleOwner).Scan(&allowed)
-	return allowed, err
+	var person people.Person
+	err := q.QueryRowContext(ctx, `SELECT p.id, p.role FROM people p JOIN projects pr ON pr.id = ? WHERE p.id = ?`, projectID, personID).Scan(&person.ID, &person.Role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && people.MayInvoke(person, "runStandingWatchNow"), err
 }
 
-func (e *StandingEngine) requireActor(ctx context.Context, q db.DBTX, projectID, actor, watchID string) error {
+func requireActor(ctx context.Context, q db.DBTX, projectID, actor, watchID string) error {
+	if caller, ok := people.Caller(ctx); ok && (caller.ID != actor || !people.MayInvoke(caller, "updateStandingWatch")) {
+		return &NotOwnerError{WatchID: watchID}
+	}
 	allowed, err := PersonAccess(ctx, q, projectID, actor)
 	if err != nil {
 		return err
@@ -120,7 +126,7 @@ func (e *StandingEngine) reviewedWatch(ctx context.Context, q db.DBTX, actor, pr
 	if err != nil {
 		return StandingWatch{}, err
 	}
-	if err := e.requireActor(ctx, q, projectID, actor, watchID); err != nil {
+	if err := requireActor(ctx, q, projectID, actor, watchID); err != nil {
 		return StandingWatch{}, err
 	}
 	if action != takeWatch && actor != sw.OwnerPersonID {
@@ -170,7 +176,7 @@ func verifyStandingRoots(ctx context.Context, q db.DBTX, projectID string, auth 
 }
 
 func (e *StandingEngine) verifyCapture(ctx context.Context, q db.DBTX, actor string, in preparedStandingInput) error {
-	if err := e.requireActor(ctx, q, in.ProjectID, actor, ""); err != nil {
+	if err := requireActor(ctx, q, in.ProjectID, actor, ""); err != nil {
 		return err
 	}
 	return verifyStandingRoots(ctx, q, in.ProjectID, in.Authority, in.Conditions, in.Gate)
@@ -198,12 +204,12 @@ func authorizeStandingUse(ctx context.Context, e *StandingEngine, sw StandingWat
 }
 
 func standingAccessLoss(ctx context.Context, e *StandingEngine, q db.DBTX, sw StandingWatch) (string, error) {
-	var denied *NotOwnerError
-	if err := e.requireActor(ctx, q, sw.ProjectID, sw.OwnerPersonID, sw.WatchID); err != nil {
-		if errors.As(err, &denied) {
-			return "owner_access_revoked", nil
-		}
+	ok, err := PersonAccess(ctx, q, sw.ProjectID, sw.OwnerPersonID)
+	if err != nil {
 		return "", err
+	}
+	if !ok {
+		return "owner_access_revoked", nil
 	}
 	var invalid *ValidationError
 	if err := verifyStandingRoots(ctx, q, sw.ProjectID, sw.Authority, sw.Conditions, sw.Gate); err != nil {

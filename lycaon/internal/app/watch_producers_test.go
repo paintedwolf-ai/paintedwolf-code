@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
+	"github.com/lycaon/lycaon/internal/session/scope"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -84,6 +85,47 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	if ok, code, err := checkWatchAuthority(b, t.Context(), watch.Registration{Owner: watch.Owner{Kind: watch.OwnerSession, SessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID}}); err != nil || !ok || code != "" {
 		t.Fatalf("valid session authority = (%v, %q), want (true, \"\")", ok, code)
 	}
+
+	b.sessions.Manager.Workspace = scope.New(repos.Sessions)
+	checkSource := func(reg watch.Registration, wantCode string) {
+		t.Helper()
+		ok, code, err := checkWatchAuthority(b, t.Context(), reg)
+		if err != nil || ok != (wantCode == "") || code != wantCode {
+			t.Fatalf("%s authority = (%v,%q,%v), want code %q", reg.Owner.Kind, ok, code, err, wantCode)
+		}
+	}
+	auth, err := watch.ProjectAuthority(t.Context(), database, parent.ProjectID)
+	testutil.FailErr(t, "current roots", err)
+	root := auth.Roots[0]
+	reg := watch.Registration{
+		Owner:     watch.Owner{Kind: watch.OwnerSession, SessionID: parent.ID, ProjectID: parent.ProjectID},
+		Authority: auth, Conditions: []awaitstore.Condition{{Kind: "file_change", Root: root.RootID, Path: "README.md"}},
+	}
+	checkSource(reg, "")
+	reg.Authority.Roots[0].BranchID = "old-branch"
+	checkSource(reg, "SOURCE_UNAVAILABLE")
+	reg.Authority.Roots[0] = root
+	reg.Owner.SessionID = "child-prod-1"
+	checkSource(reg, "JOB_MISMATCH")
+	b.workerRuntime.Queue = worker.NewSQLServices(database, 1).Queue
+	reg.Owner.Kind = watch.OwnerJob
+	reg.Owner.WorkerJobID = "job-p1"
+	checkSource(reg, "JOB_UNAVAILABLE")
+	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET status='running' WHERE id='job-p1'")
+	testutil.FailErr(t, "activate job", err)
+	checkSource(reg, "")
+	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET status='complete' WHERE id='job-p1'")
+	testutil.FailErr(t, "complete job", err)
+	checkSource(reg, "JOB_UNAVAILABLE")
+	reg.Owner = watch.Owner{Kind: watch.OwnerPerson, ProjectID: parent.ProjectID, OwnerPersonID: "removed"}
+	checkSource(reg, "OWNER_ACCESS_REVOKED")
+	reg.Owner.OwnerPersonID = testdbseed.OwnerID(t, database)
+	checkSource(reg, "")
+	_, err = database.ExecContext(t.Context(), "UPDATE project_roots SET path=? WHERE id=?", t.TempDir(), root.RootID)
+	testutil.FailErr(t, "move project root", err)
+	checkSource(reg, "SOURCE_UNAVAILABLE")
+	reg.Owner = watch.Owner{Kind: watch.OwnerSession, SessionID: parent.ID, ProjectID: parent.ProjectID}
+	checkSource(reg, "SOURCE_UNAVAILABLE")
 
 	snap, err := lookupCoordinatorWatchState(b, t.Context(), parent.ID)
 	testutil.FailErr(t, "lookup coordinator watch state", err)

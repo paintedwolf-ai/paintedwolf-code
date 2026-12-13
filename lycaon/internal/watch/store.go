@@ -142,10 +142,17 @@ func checkWatchAuthority(s *Store, ctx context.Context, reg Registration) (bool,
 	s.mu.RLock()
 	fn := s.authorityChecker
 	s.mu.RUnlock()
-	if fn == nil {
+	if fn != nil {
+		return fn(ctx, reg)
+	}
+	if !hasStandingSourceCondition(reg.Conditions) {
 		return true, "", nil
 	}
-	return fn(ctx, reg)
+	current, err := ProjectAuthority(ctx, s.db, reg.Owner.ProjectID)
+	if err != nil || !current.Covers(reg.Authority, reg.Conditions, nil) {
+		return false, "SOURCE_UNAVAILABLE", err
+	}
+	return true, "", nil
 }
 
 func retireWatchRuntime(s *Store, watchID string) {

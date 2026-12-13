@@ -144,3 +144,17 @@ func TestWW07ReplacementRequiresReviewedDisabledBasis(t *testing.T) {
 		t.Fatal("duplicate takeover succeeded")
 	}
 }
+
+func TestWW07SourceGrantIdentity(t *testing.T) {
+	dir := t.TempDir()
+	selected := WatchRootGrant{RootID: "selected", Label: "docs", Path: dir, BranchID: "branch", PrivateBranch: true}
+	other := WatchRootGrant{RootID: "other", Label: "lib", Path: dir, BranchID: "branch", PrivateBranch: true}
+	saved := Authority{Roots: []WatchRootGrant{selected, other}}
+	source := awaitstore.Condition{Kind: "git_ref", Root: selected.RootID, Ref: "HEAD"}
+	for _, grant := range []WatchRootGrant{other, {RootID: selected.RootID, Path: dir, BranchID: "changed", PrivateBranch: true}, {RootID: selected.RootID, Path: dir, BranchID: "branch"}} {
+		current := Authority{Roots: []WatchRootGrant{grant}}
+		if current.Covers(saved, []awaitstore.Condition{source}, nil) || current.Covers(saved, nil, &source) {
+			t.Fatalf("grant %+v incorrectly covered %+v", grant, selected)
+		}
+	}
+}

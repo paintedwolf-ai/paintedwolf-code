@@ -19,12 +19,19 @@ func (s *Store) Register(ctx context.Context, req RegisterRequest) (RegisterRece
 	if !s.Configured() {
 		return RegisterReceipt{}, fmt.Errorf("watch store is not configured")
 	}
+	if err := bindAgentSources(&req); err != nil {
+		return RegisterReceipt{}, err
+	}
+	return s.registerBound(ctx, req)
+}
+
+func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (RegisterReceipt, error) {
 	now := s.clock.Now()
 	normalized, err := normalizeRegisterRequest(req, now)
 	if err != nil {
 		return RegisterReceipt{}, err
 	}
-	if err := bindAgentSources(s, ctx, &normalized); err != nil {
+	if err := verifyAgentCapture(s, ctx, normalized); err != nil {
 		return RegisterReceipt{}, err
 	}
 	if isTreeStopping(s, normalized.Owner.SessionID) {
@@ -156,6 +163,9 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 	req.Owner = req.Owner.Normalized()
 	req.InvocationID = strings.TrimSpace(req.InvocationID)
 	req.DerivedCommandHandle = strings.TrimSpace(req.DerivedCommandHandle)
+	if req.Owner.Kind == OwnerPerson || req.Owner.OwnerPersonID != "" {
+		return RegisterRequest{}, invalidField("owner", "agent watches require a session or job")
+	}
 	if req.Owner.SessionID == "" || req.Owner.ProjectID == "" {
 		return RegisterRequest{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "owner", Message: "session and project are required"}
 	}

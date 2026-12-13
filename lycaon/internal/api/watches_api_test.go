@@ -428,6 +428,8 @@ func TestWatchAuthorizationAndDisabledTakeover(t *testing.T) {
 		rctx := chiRouteRequest(c, method, path, body, map[string]string{"id": proj.ID, "watch_id": sw.WatchID})
 		rec := httptest.NewRecorder()
 		switch {
+		case method == http.MethodDelete:
+			env.srv.Routes.Watches.handleDeleteStandingWatch(rec, rctx)
 		case method == http.MethodPatch:
 			env.srv.Routes.Watches.handleUpdateStandingWatch(rec, rctx)
 		case strings.HasSuffix(path, "/pause"):
@@ -438,6 +440,20 @@ func TestWatchAuthorizationAndDisabledTakeover(t *testing.T) {
 			env.srv.Routes.Watches.handleRunStandingWatchNow(rec, rctx)
 		}
 		return rec
+	}
+
+	path := "/v1/projects/" + proj.ID + "/watches/" + sw.WatchID
+	for _, query := range []string{"", "?revision=0", "?revision=-1", "?revision=1&revision=2"} {
+		assertErrorResponse(t, invoke(ctx, http.MethodDelete, path+query, nil), http.StatusBadRequest, "invalid_query")
+	}
+	assertErrorResponse(t, invoke(otherCtx, http.MethodDelete, path+"?revision=1", nil), http.StatusForbidden, "watch_not_owner")
+	assertErrorResponse(t, invoke(ctx, http.MethodDelete, path+"?revision=2", nil), http.StatusConflict, "watch_revision_conflict")
+	assertErrorResponse(t, invoke(ctx, http.MethodPost, path+"/run", map[string]int{}), http.StatusBadRequest, "invalid_request")
+	assertErrorResponse(t, invoke(ctx, http.MethodPost, path+"/run", wire.StandingWatchRevisionRequest{Revision: 2}), http.StatusConflict, "watch_revision_conflict")
+	unchanged, err := env.watches.Standing().Get(ctx, proj.ID, sw.WatchID)
+	testutil.FailErr(t, "read rejected mutations", err)
+	if unchanged.Revision != sw.Revision || unchanged.State != sw.State {
+		t.Fatalf("rejected action changed watch: %+v", unchanged)
 	}
 
 	newPrompt := "Tampered prompt"

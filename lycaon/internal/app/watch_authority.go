@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -86,6 +87,9 @@ func currentWatchRoots(ctx context.Context, b *serveBuilder, sess *api.Session, 
 		base, err := b.storage.Projects.Get(ctx, sess.ProjectID)
 		if err != nil {
 			return watch.Authority{}, err
+		}
+		if err := git.NewManager().ValidateWorktree(ctx, binding.Toplevel, binding.WorktreePath, binding.Branch); err != nil {
+			return watch.Authority{}, ctx.Err()
 		}
 		projected := project.WithWorktree(base, binding)
 		for i, r := range current.Roots {
