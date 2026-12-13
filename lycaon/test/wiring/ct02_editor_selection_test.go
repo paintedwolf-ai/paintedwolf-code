@@ -115,30 +115,36 @@ func (e *ct02EditorHost) httpJSON(t *testing.T, method, path string, body any) *
 	return w
 }
 
-// invokeSelectionVerb submits the shipped editor selection verb through its real
-// HTTP application boundary (/v1/sessions/{id}/commands/{command_id}/invoke).
-func (e *ct02EditorHost) invokeSelectionVerb(t *testing.T, relPath string, startLine, endLine int, symbol string) {
+// invokeSelectionVerbStatus submits the shipped editor selection verb over HTTP
+// (/v1/sessions/{id}/commands/{command_id}/invoke) and returns the raw response.
+func (e *ct02EditorHost) invokeSelectionVerbStatus(t *testing.T, relPath string, startLine, endLine int, symbol string, documentRevision int) *httptest.ResponseRecorder {
 	t.Helper()
 	frame, err := e.h.Server.Admin.Extensions.Contributions.CaptureContributionFrame(t.Context(), e.sess.ProjectID, e.dir)
 	testutil.FailErr(t, "capture contribution frame", err)
 	route := "/v1/sessions/" + e.sess.ID + "/commands/" + url.PathEscape(ct02EditorSelectionCommandID) + "/invoke"
-	resp := e.httpJSON(t, http.MethodPost, route, wire.CommandInvokeRequest{
+	return e.httpJSON(t, http.MethodPost, route, wire.CommandInvokeRequest{
 		OperationID:   uuid.NewString(),
 		FrameRevision: frame.Revision,
 		Context: &wire.CommandInvokeContext{
-			Path:      relPath,
-			RootID:    e.rootID,
-			StartLine: startLine,
-			EndLine:   endLine,
-			Symbol:    symbol,
+			Path:             relPath,
+			RootID:           e.rootID,
+			DocumentRevision: documentRevision,
+			StartLine:        startLine,
+			EndLine:          endLine,
+			Symbol:           symbol,
 		},
 	})
+}
+
+func (e *ct02EditorHost) invokeSelectionVerb(t *testing.T, relPath string, startLine, endLine int, symbol string) {
+	t.Helper()
+	resp := e.invokeSelectionVerbStatus(t, relPath, startLine, endLine, symbol, 0)
 	if resp.Code != http.StatusAccepted {
 		t.Fatalf("invoke %s: status=%d body=%s", ct02EditorSelectionCommandID, resp.Code, resp.Body.String())
 	}
 }
 
-func (e *ct02EditorHost) openAndDirtyDraft(t *testing.T, relPath, draftContent string) wire.EditorDocument {
+func (e *ct02EditorHost) openDoc(t *testing.T, relPath string) wire.EditorDocument {
 	t.Helper()
 	openResp := e.httpJSON(t, http.MethodPost, "/v1/projects/"+e.sess.ProjectID+"/editor-documents", wire.OpenEditorDocumentRequest{
 		ClientID: "ct02-editor-window",
@@ -150,7 +156,12 @@ func (e *ct02EditorHost) openAndDirtyDraft(t *testing.T, relPath, draftContent s
 	}
 	var doc wire.EditorDocument
 	testutil.FailErr(t, "decode opened doc", json.Unmarshal(openResp.Body.Bytes(), &doc))
+	return doc
+}
 
+func (e *ct02EditorHost) openAndDirtyDraft(t *testing.T, relPath, draftContent string) wire.EditorDocument {
+	t.Helper()
+	doc := e.openDoc(t, relPath)
 	putResp := e.httpJSON(t, http.MethodPut, "/v1/projects/"+e.sess.ProjectID+"/editor-documents/"+doc.ID, wire.ReplaceEditorDocumentRequest{
 		ClientID:         "ct02-editor-window",
 		OperationID:      uuid.NewString(),
@@ -233,6 +244,13 @@ EOF`
 		if outcome != string(wire.ToolResultOutcomeCompleted) {
 			t.Fatalf("scoped_patch_via_shipped_selection_verb outcome=%q code=%q body=%q", outcome, code, body)
 		}
+		// Confirm portable python is also offered on the shipped selection verb surface.
+		// (Runtime Python write/revision parity is covered by internal/pythondocuments/revisions_test.go
+		// and internal/app/execution/portable_python_qualification_test.go.)
+		reqs := conversationRequests(e.rec)
+		if len(reqs) == 0 || !ct02HasTool(reqs[0], "python") {
+			t.Fatalf("shipped selection verb turn did not offer python on editor_file surface")
+		}
 		raw, err := os.ReadFile(filepath.Join(e.dir, "src", "calc.go"))
 		testutil.FailErr(t, "read src/calc.go", err)
 		got := string(raw)
@@ -240,7 +258,49 @@ EOF`
 			t.Fatalf("target function was not updated:\n%s", got)
 		}
 		assertUnrelatedLookalikesPreserved(t, got)
-		t.Logf("scoped_patch_via_shipped_selection_verb: outcome=%s lookalikes_preserved=true", outcome)
+		t.Logf("scoped_patch_via_shipped_selection_verb: outcome=%s python_offered=true lookalikes_preserved=true", outcome)
+	})
+
+	t.Run("pre_execution_stale_document_revision", func(t *testing.T) {
+		e := newCT02EditorHost(t, []llm.MockResponseEntry{{
+			Pattern:      "Rewrite the code at src/calc.go",
+			FollowUpText: "Should never run when selection document_revision is stale.",
+		}}, false)
+
+		// Capture selection at doc.Revision, then advance an unrelated line before invoke.
+		captured := e.openDoc(t, "src/calc.go")
+		unrelatedDraft := strings.Replace(
+			ct02EditorCalcFixture,
+			"// computeScore is referenced in this comment and must stay untouched.",
+			"// computeScore unrelated edit before invoke.",
+			1,
+		)
+		advanced := e.openAndDirtyDraft(t, "src/calc.go", unrelatedDraft)
+		if advanced.Revision <= captured.Revision {
+			t.Fatalf("expected revision advance: captured=%d advanced=%d", captured.Revision, advanced.Revision)
+		}
+
+		// Invoke with stale DocumentRevision: Authority.Authorize must refuse before any turn starts.
+		resp := e.invokeSelectionVerbStatus(t, "src/calc.go", 12, 14, "computeScore", int(captured.Revision))
+		if resp.Code != http.StatusForbidden {
+			t.Fatalf("pre_execution_stale_document_revision status=%d body=%s, want 403", resp.Code, resp.Body.String())
+		}
+		var errBody struct {
+			Code string `json:"code"`
+		}
+		testutil.FailErr(t, "decode stale error body", json.Unmarshal(resp.Body.Bytes(), &errBody))
+		if errBody.Code != string(wire.ApiErrorCodeContributionNotAuthorized) {
+			t.Fatalf("pre_execution_stale_document_revision code=%q, want %q", errBody.Code, wire.ApiErrorCodeContributionNotAuthorized)
+		}
+		if gotReqs := len(conversationRequests(e.rec)); gotReqs != 0 {
+			t.Fatalf("stale selection invocation started %d model turns, want 0", gotReqs)
+		}
+		raw, err := os.ReadFile(filepath.Join(e.dir, "src", "calc.go"))
+		testutil.FailErr(t, "read src/calc.go", err)
+		if string(raw) != ct02EditorCalcFixture {
+			t.Fatalf("stale selection invocation mutated src/calc.go:\n%s", string(raw))
+		}
+		t.Logf("pre_execution_stale_document_revision: status=%d code=%s model_turns=0", resp.Code, errBody.Code)
 	})
 
 	t.Run("stale_selection_revision_conflict_outside_hunk", func(t *testing.T) {
@@ -297,38 +357,54 @@ EOF`
 		t.Logf("stale_selection_revision_conflict_outside_hunk: outcome=%s code=%s", outcome, code)
 	})
 
-	t.Run("ambiguous_selection_refusal", func(t *testing.T) {
+	t.Run("ambiguous_selection_refusal_and_unique_control", func(t *testing.T) {
 		e := newCT02EditorHost(t, []llm.MockResponseEntry{{
 			Pattern: "Rewrite the code at src/ambiguous.go",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "ed-ambig-1",
-				Name: "command",
-				Args: map[string]any{"command": `patch --fuzz=0 -p0 <<'EOF'
+			ToolCalls: []llm.MockToolCall{
+				{
+					ID:   "ed-ambig-refuse",
+					Name: "command",
+					Args: map[string]any{"command": `edit --path src/ambiguous.go --old-string $'\treturn n + 1' --new-string $'\treturn n * 4'`},
+				},
+				{
+					ID:   "ed-ambig-unique-control",
+					Name: "command",
+					Args: map[string]any{"command": `patch -p0 <<'EOF'
 --- src/ambiguous.go
 +++ src/ambiguous.go
-@@ -1,3 +1,3 @@
- func gamma(n int) int {
+@@ -6,4 +6,4 @@
+ 
+ func beta(n int) int {
 -	return n + 1
 +	return n * 4
  }
 EOF`},
-			}},
-			FollowUpText: "Ambiguous selection refused.",
+				},
+			},
+			FollowUpText: "Ambiguous match refused and uniquely anchored target applied.",
 		}}, false)
 
 		e.invokeSelectionVerb(t, "src/ambiguous.go", 3, 9, "")
 		WaitForSessionIdleGate(t, e.h, t.Context(), e.sess.ID)
 
-		_, _, body := e.exactToolResult(t, "ed-ambig-1")
-		if !strings.Contains(body, "FAILED") {
-			t.Fatalf("ambiguous_selection_refusal expected failed hunk in result, got:\n%s", body)
+		ambigOutcome, ambigCode, ambigBody := e.exactToolResult(t, "ed-ambig-refuse")
+		if ambigOutcome != string(wire.ToolResultOutcomeRejected) || ambigCode != "EDIT_OLD_STRING_AMBIGUOUS" {
+			t.Fatalf("ambiguous match outcome=%q code=%q body=%q, want rejected/EDIT_OLD_STRING_AMBIGUOUS", ambigOutcome, ambigCode, ambigBody)
+		}
+		uniqOutcome, uniqCode, uniqBody := e.exactToolResult(t, "ed-ambig-unique-control")
+		if uniqOutcome != string(wire.ToolResultOutcomeCompleted) {
+			t.Fatalf("unique control outcome=%q code=%q body=%q, want completed", uniqOutcome, uniqCode, uniqBody)
 		}
 		raw, err := os.ReadFile(filepath.Join(e.dir, "src", "ambiguous.go"))
 		testutil.FailErr(t, "read src/ambiguous.go", err)
-		if string(raw) != ct02EditorAmbiguousFixture {
-			t.Fatalf("ambiguous selection mutated src/ambiguous.go:\n%s", string(raw))
+		got := string(raw)
+		if !strings.Contains(got, "func alpha(n int) int {\n\treturn n + 1\n}") {
+			t.Fatalf("unique control altered alpha:\n%s", got)
 		}
-		t.Logf("ambiguous_selection_refusal: hunk_failed=true file_unchanged=true")
+		if !strings.Contains(got, "func beta(n int) int {\n\treturn n * 4\n}") {
+			t.Fatalf("unique control did not update beta:\n%s", got)
+		}
+		t.Logf("ambiguous_selection_refusal_and_unique_control: ambig=%s/%s unique=%s", ambigOutcome, ambigCode, uniqOutcome)
 	})
 
 	t.Run("restricted_draft_handling", func(t *testing.T) {
