@@ -34,16 +34,16 @@ import (
 
 // programOwnerTools are the structured tools the command program owners share.
 type programOwnerTools struct {
-	http              httpaction.Deps
-	boundary          *sandbox.Boundary
-	summarize         *survey.SummarizeTool
-	repo              *reposurvey.RepoTool
-	operations        mutation.Operations
-	reviewRoot        mutation.RedirectRootReview
-	reviewRead        mutation.RedirectReadReview
-	catalog           *sourcecatalog.Catalog
-	searchPlanMode    search.PlanMode
-	searchStreamBytes int64
+	http                  httpaction.Deps
+	boundary              *sandbox.Boundary
+	summarize             *survey.SummarizeTool
+	repo                  *reposurvey.RepoTool
+	operations            mutation.Operations
+	reviewRoot            mutation.RedirectRootReview
+	reviewRead            mutation.RedirectReadReview
+	catalog               *sourcecatalog.Catalog
+	searchPlanMode        search.PlanMode
+	searchStreamBytes     int64
 	onPipelinePlan        func(commandprogram.TypedPipePlan)
 	onBeforePreloadAccept func()
 	// git is the Git owner; nil leaves git to its unsupported refusal.

@@ -519,25 +519,9 @@ func tryReadtagsPreloadTypedPipeline(
 	if err != nil || len(drafts) > 0 {
 		return sender, false, nil
 	}
-	var readFilter func(rel string, isDir bool) bool
-	if boundary := inv.owners.Revisions.Boundary; boundary != nil {
-		rf, rfErr := boundary.CompileReadFilter(inv.ctx, cwd.Root.Path, inv.tc.ProfileID())
-		if rfErr != nil {
-			return sender, false, nil
-		}
-		readFilter = rf
-	}
-	admitsDir := func(relPath string) bool {
-		if protectedpath.IsCredentialFile(relPath) {
-			return false
-		}
-		return readFilter == nil || readFilter(relPath, true)
-	}
-	admits := func(relPath string) bool {
-		if protectedpath.IsCredentialFile(relPath) {
-			return false
-		}
-		return readFilter == nil || readFilter(relPath, false)
+	admits, admitsDir, admitsCacheKey, ok := resolveReadtagsAdmits(inv, cwd.Root.Path)
+	if !ok {
+		return sender, false, nil
 	}
 
 	root := sourcecatalog.Root{ID: cwd.Root.ID, Path: cwd.Root.Path}
@@ -551,15 +535,16 @@ func tryReadtagsPreloadTypedPipeline(
 	defer specLedger.close()
 
 	prefixQuery := sourcecatalog.DeclarationQuery{
-		ProjectID: inv.tc.Identity.ProjectID,
-		Root:      root,
-		Scope:     sourcecatalog.FileScope{IncludeHidden: true},
-		Extractor: projectsource.DefaultDeclarationExtractor(),
-		Prefix:    cons.ExactField1Prefix,
-		FoldCase:  cons.PrefixCaseInsensitive,
-		Admits:    admits,
-		AdmitsDir: admitsDir,
-		RowBudget: specLedger.reserveHeld,
+		ProjectID:      inv.tc.Identity.ProjectID,
+		Root:           root,
+		Scope:          sourcecatalog.FileScope{IncludeHidden: true},
+		Extractor:      projectsource.DefaultDeclarationExtractor(),
+		Prefix:         cons.ExactField1Prefix,
+		FoldCase:       cons.PrefixCaseInsensitive,
+		Admits:         admits,
+		AdmitsDir:      admitsDir,
+		AdmitsCacheKey: admitsCacheKey,
+		RowBudget:      specLedger.reserveHeld,
 	}
 	snap, warmOK, err := inv.owners.Catalog.Trees.QueryWarmDeclarationsWithSummary(inv.ctx, prefixQuery, opts.extFields, opts.lineNumber)
 	if err != nil || !warmOK {
@@ -603,7 +588,7 @@ func tryReadtagsPreloadTypedPipeline(
 		raw := strings.TrimSuffix(line, "\n")
 		candidates = append(candidates, commandprogram.TypedPipeRecord{
 			Raw:   []byte(raw),
-			Index: int32(snap.BaseOrdinal + int64(i)),
+			Index: int32(i),
 		})
 		materializedBytes += int64(len(line))
 	}
@@ -640,6 +625,36 @@ func tryReadtagsPreloadTypedPipeline(
 	}
 	sender.Close(sendErr)
 	return nil, true, sendErr
+}
+
+func resolveReadtagsAdmits(inv *invocation, rootPath string) (admits, admitsDir func(string) bool, cacheKey string, ok bool) {
+	var readFilter func(rel string, isDir bool) bool
+	cacheKey = "credential-only|unrestricted"
+	if boundary := inv.owners.Revisions.Boundary; boundary != nil {
+		rs, rfErr := boundary.CompileReadScope(inv.ctx, rootPath, inv.tc.ProfileID())
+		if rfErr != nil {
+			return nil, nil, "", false
+		}
+		readFilter = rs.Filter
+		if rs.Key != "" {
+			cacheKey = "credential-only|" + rs.Key
+		} else {
+			cacheKey = ""
+		}
+	}
+	admitsDir = func(relPath string) bool {
+		if protectedpath.IsCredentialFile(relPath) {
+			return false
+		}
+		return readFilter == nil || readFilter(relPath, true)
+	}
+	admits = func(relPath string) bool {
+		if protectedpath.IsCredentialFile(relPath) {
+			return false
+		}
+		return readFilter == nil || readFilter(relPath, false)
+	}
+	return admits, admitsDir, cacheKey, true
 }
 
 // tryReadtagsTypedPipeline negotiates a generated readtags --project-tags -> fzf
@@ -688,7 +703,7 @@ func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []
 	for i, e := range selected {
 		if inv.ctx.Err() != nil {
 			sender.Decline("canceled")
-			return false, nil //nolint:nilerr // fall back to generic execution on cancellation
+			return false, nil
 		}
 		if field1Only {
 			recLen := exactTagLineLen(e, opts.extFields, opts.lineNumber, opts.escape)
@@ -721,7 +736,7 @@ func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []
 		relLine, memErr := ledger.reserve(estimateTagLineBytes(e, opts.extFields, opts.lineNumber, opts.escape))
 		if memErr != nil {
 			sender.Decline("memory_limit_crossing")
-			return false, nil //nolint:nilerr // fall back to generic execution to reproduce exact memory crossing
+			return false, nil
 		}
 		line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape)
 		relLine()
@@ -764,7 +779,7 @@ func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []
 		CandidateRecords:    int64(len(candidates)),
 	}
 	if acceptErr := sender.Accept(plan); acceptErr != nil {
-		return false, nil //nolint:nilerr // fall back to generic execution to reproduce exact quota crossing
+		return false, nil
 	}
 	if inv.owners.OnPipelinePlan != nil {
 		inv.owners.OnPipelinePlan(plan)

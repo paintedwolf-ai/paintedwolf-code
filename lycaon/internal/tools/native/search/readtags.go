@@ -140,6 +140,17 @@ func runReadtags(inv *invocation) error {
 	} else if preNegotiated != nil {
 		preNegotiated.Decline("ineligible_options")
 	}
+	return emitReadtagsResults(inv, opts, limits, ledger, selected, filterAST, sorterAST, formatterAST)
+}
+
+func emitReadtagsResults(
+	inv *invocation,
+	opts readtagsOptions,
+	limits readtagsExprLimits,
+	ledger *rtMemoryLedger,
+	selected []tagEntry,
+	filterAST, sorterAST, formatterAST *rtExpr,
+) error {
 	var engine textsearch.POSIXEngine
 	if filterAST != nil || sorterAST != nil || formatterAST != nil {
 		engine = textsearch.POSIXEngine{Limits: inv.owners.regex}

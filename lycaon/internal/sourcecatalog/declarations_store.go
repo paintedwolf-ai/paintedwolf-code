@@ -150,6 +150,11 @@ type DeclarationQuery struct {
 	// AdmitsDir optionally filters admitted root-relative ancestor/directory paths
 	// before traversing or reading descendants on the caller's behalf.
 	AdmitsDir func(relPath string) bool
+	// AdmitsCacheKey identifies the exact deterministic admission predicate
+	// (Admits + AdmitsDir) so repeated warm summary queries on an unchanged
+	// snapshot can reuse the verified aggregate without rescanning decl_files.
+	// Leave empty when Admits/AdmitsDir have no stable cache identity.
+	AdmitsCacheKey string
 	// MaxFilesPerBatch bounds per-transaction work during cold/stale scanning.
 	// Zero uses defaultDeclBatchSize.
 	MaxFilesPerBatch int
@@ -246,6 +251,11 @@ type declarationStore struct {
 	warming         bool
 	warmDone        chan struct{}
 	warmCancel      context.CancelFunc
+
+	// summaryMu guards cachedSummary for O(1) warm summary reuse on unchanged
+	// complete snapshots.
+	summaryMu     sync.Mutex
+	cachedSummary *declWarmSummaryCache
 
 	// test-only hook invoked right before pre-publish recheck & commit.
 	beforePublish func(paths []string)

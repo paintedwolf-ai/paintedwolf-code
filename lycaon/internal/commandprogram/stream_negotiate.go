@@ -25,8 +25,8 @@ type TypedPipeRecord struct {
 // TypedPipeConsumerSpec is offered by an admitted native consumer (such as fzf)
 // during private-pipe negotiation to request selective pushdown.
 type TypedPipeConsumerSpec struct {
-	Consumer          string
-	Delimiter         byte
+	Consumer              string
+	Delimiter             byte
 	RequiredSubseq        string
 	Field1Required        string
 	CaseInsensitive       bool
@@ -34,10 +34,10 @@ type TypedPipeConsumerSpec struct {
 	PrefixCaseInsensitive bool
 	ExactField1Substr     string
 	SubstrCaseInsensitive bool
-	Tail              int
-	Ansi              bool
-	RecordMaxBytes    int64
-	PlanSink          func(TypedPipePlan)
+	Tail                  int
+	Ansi                  bool
+	RecordMaxBytes        int64
+	PlanSink              func(TypedPipePlan)
 }
 
 // TypedPipeProducerSpec is offered by an admitted native producer (such as
