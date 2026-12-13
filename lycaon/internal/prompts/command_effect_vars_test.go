@@ -86,32 +86,79 @@ func TestReaderProjectsEachCommandEffect(t *testing.T) {
 	}
 }
 
-func TestPythonOnlyMutationGuidanceMatchesTheProfileAndRequest(t *testing.T) {
-	for _, writes := range []bool{false, true} {
-		classes := []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly}
-		if writes {
-			classes = append(classes, toolcontract.CommandMutation)
-		}
-		profile := sandbox.ToolProfile{
-			ID:             "worker",
-			Tools:          map[string]bool{"python": true},
-			CommandEffects: effectSet(t, classes...),
-		}
-		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}}, prompts.TurnProjection{
-			ProfileID: profile.ID,
-			Plan:      toolsurface.Compile([]string{"python"}, nil),
-			Offered:   []string{"python"},
-		})
-		testutil.FailErr(t, "freeze Python-only reader", err)
-		facts := reader.Facts()
-		if got := prompts.ToolProfileMutationCapable(profile); got != writes {
-			t.Errorf("profile mutation capability = %t, want %t", got, writes)
-		}
-		for _, name := range []string{"profile_mutation_capable", "profile_has_write_tools"} {
-			if got := facts[name]; got != writes {
-				t.Errorf("%s = %v, want %t", name, got, writes)
+func TestCommandMutationGuidanceMatchesProfileAndReach(t *testing.T) {
+	readOnly := effectSet(t, toolcontract.CommandReadOnly)
+	mutating := effectSet(t, toolcontract.CommandReadOnly, toolcontract.CommandMutation)
+	cases := []struct {
+		name               string
+		profileTools       map[string]bool
+		effects            toolcontract.CommandEffects
+		offered            []string
+		wantProfileMutates bool
+		wantRequestMutates bool
+		wantHasWriteTools  bool
+	}{
+		{
+			name:               "read_only_command",
+			profileTools:       map[string]bool{"command": true},
+			effects:            readOnly,
+			offered:            []string{"command"},
+			wantProfileMutates: false,
+			wantRequestMutates: false,
+			wantHasWriteTools:  false,
+		},
+		{
+			name:               "mutation_enabled_command",
+			profileTools:       map[string]bool{"command": true},
+			effects:            mutating,
+			offered:            []string{"command"},
+			wantProfileMutates: true,
+			wantRequestMutates: true,
+			wantHasWriteTools:  true,
+		},
+		{
+			name:               "withheld_command",
+			profileTools:       map[string]bool{"command": true, "read": true},
+			effects:            mutating,
+			offered:            []string{"read"},
+			wantProfileMutates: true,
+			wantRequestMutates: false,
+			wantHasWriteTools:  false,
+		},
+		{
+			name:               "retired_standalone_python_grants_no_mutation_authority",
+			profileTools:       map[string]bool{"python": true},
+			effects:            mutating,
+			offered:            []string{"python"},
+			wantProfileMutates: false,
+			wantRequestMutates: false,
+			wantHasWriteTools:  false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := sandbox.ToolProfile{
+				ID:             "worker",
+				Tools:          tc.profileTools,
+				CommandEffects: tc.effects,
 			}
-		}
+			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}}, prompts.TurnProjection{
+				ProfileID: profile.ID,
+				Plan:      toolsurface.Compile(tc.offered, nil),
+				Offered:   tc.offered,
+			})
+			testutil.FailErr(t, "freeze reader", err)
+			facts := reader.Facts()
+			if got := prompts.ToolProfileMutationCapable(profile); got != tc.wantProfileMutates {
+				t.Errorf("profile mutation capability = %t, want %t", got, tc.wantProfileMutates)
+			}
+			if got := facts["profile_mutation_capable"]; got != tc.wantRequestMutates {
+				t.Errorf("profile_mutation_capable = %v, want %t", got, tc.wantRequestMutates)
+			}
+			if got := facts["profile_has_write_tools"]; got != tc.wantHasWriteTools {
+				t.Errorf("profile_has_write_tools = %v, want %t", got, tc.wantHasWriteTools)
+			}
+		})
 	}
 }
 
