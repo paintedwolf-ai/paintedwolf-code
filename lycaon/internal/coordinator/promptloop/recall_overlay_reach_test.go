@@ -121,6 +121,7 @@ func newOverlayRecallHarness(t *testing.T, packYAML map[string]string) *overlayR
 	def.Meta.ArgsSchema = recallMeta.ArgsSchema
 	testutil.FailErr(t, "publish recall schema", rt.Registry.RegisterDefinition(def))
 	rt.Executor.Metadata.SetToolSchemas(schemas)
+	rt.Executor.Metadata.SetListingProfile(rt.Boundary.WithListingProfile)
 
 	h.policy = toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       rt.Executor.Metadata,
