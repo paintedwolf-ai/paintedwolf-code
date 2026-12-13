@@ -196,10 +196,10 @@ func (c Config) ToolContractRows() []ToolContractRow {
 
 			SecretReferenceSurface: strings.TrimSpace(c.SecretReferenceSurface[tool]),
 			SecretReferenceArgs:    append([]string(nil), c.SecretReferenceArgs[tool]...),
-			PaginatedArguments:     append([]string(nil), c.PaginatedArguments[tool]...),
-			KeystrokeArg:           strings.TrimSpace(c.KeystrokeArg[tool]),
-			DisplayOnlyArgs:        append([]string(nil), c.DisplayOnlyArgs[tool]...),
-			ProgramResultVersion:   c.ProgramResultVersion[tool],
+			PaginatedArguments:     append([]string(nil), c.Properties.PaginatedArguments[tool]...),
+			KeystrokeArg:           strings.TrimSpace(c.Properties.KeystrokeArg[tool]),
+			DisplayOnlyArgs:        append([]string(nil), c.Properties.DisplayOnlyArgs[tool]...),
+			ProgramResultVersion:   c.Properties.ProgramResultVersion[tool],
 		})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Tool < rows[j].Tool })

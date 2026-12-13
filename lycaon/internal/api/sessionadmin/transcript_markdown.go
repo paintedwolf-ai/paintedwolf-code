@@ -190,11 +190,6 @@ func sanitizeExportTitle(title string) string {
 	return out
 }
 
-func isMarkdownExportHiddenTool(name string) bool {
-	r, retired := toolcontract.Retired(name)
-	return retired && r.ContentContract == "paintedwolf.markdown_note"
-}
-
 func writeBody(b *strings.Builder, content string) {
 	content = strings.TrimRight(content, "\n")
 	if content == "" {

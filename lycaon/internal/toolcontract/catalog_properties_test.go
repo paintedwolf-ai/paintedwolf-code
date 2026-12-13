@@ -17,17 +17,17 @@ func TestCatalogPropertiesMatchManifest(t *testing.T) {
 		if !ok {
 			t.Fatalf("Lookup(%q) missing", name)
 		}
-		if !slices.Equal(contract.PaginatedArguments, cfg.PaginatedArguments[name]) {
-			t.Errorf("%s PaginatedArguments = %v, want %v", name, contract.PaginatedArguments, cfg.PaginatedArguments[name])
+		if !slices.Equal(contract.PaginatedArguments, cfg.Properties.PaginatedArguments[name]) {
+			t.Errorf("%s PaginatedArguments = %v, want %v", name, contract.PaginatedArguments, cfg.Properties.PaginatedArguments[name])
 		}
-		if contract.KeystrokeArg != cfg.KeystrokeArg[name] {
-			t.Errorf("%s KeystrokeArg = %q, want %q", name, contract.KeystrokeArg, cfg.KeystrokeArg[name])
+		if contract.KeystrokeArg != cfg.Properties.KeystrokeArg[name] {
+			t.Errorf("%s KeystrokeArg = %q, want %q", name, contract.KeystrokeArg, cfg.Properties.KeystrokeArg[name])
 		}
-		if !slices.Equal(contract.DisplayOnlyArgs, cfg.DisplayOnlyArgs[name]) {
-			t.Errorf("%s DisplayOnlyArgs = %v, want %v", name, contract.DisplayOnlyArgs, cfg.DisplayOnlyArgs[name])
+		if !slices.Equal(contract.DisplayOnlyArgs, cfg.Properties.DisplayOnlyArgs[name]) {
+			t.Errorf("%s DisplayOnlyArgs = %v, want %v", name, contract.DisplayOnlyArgs, cfg.Properties.DisplayOnlyArgs[name])
 		}
-		if contract.ProgramResultVersion != cfg.ProgramResultVersion[name] {
-			t.Errorf("%s ProgramResultVersion = %d, want %d", name, contract.ProgramResultVersion, cfg.ProgramResultVersion[name])
+		if contract.ProgramResultVersion != cfg.Properties.ProgramResultVersion[name] {
+			t.Errorf("%s ProgramResultVersion = %d, want %d", name, contract.ProgramResultVersion, cfg.Properties.ProgramResultVersion[name])
 		}
 		if got, want := ProgramResultTool(name), IsClass(name, ClassProgramExecution) || CommandFormTool(name); got != want {
 			t.Errorf("ProgramResultTool(%q) = %v, want %v", name, got, want)

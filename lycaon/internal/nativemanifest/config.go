@@ -107,6 +107,12 @@ type Config struct {
 	HostProducedTools []string `yaml:"host_produced_tools"`
 	// RuntimeRegisteredPrefixes identify tools registered after boot.
 	RuntimeRegisteredPrefixes []string `yaml:"runtime_registered_prefixes"`
+	// Properties holds additive per-tool argument and result metadata.
+	Properties ToolProperties `yaml:",inline"`
+}
+
+// ToolProperties holds additive per-tool argument and result metadata.
+type ToolProperties struct {
 	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
 	PaginatedArguments map[string][]string `yaml:"paginated_arguments"`
 	// KeystrokeArg names the argument carrying terminal keystrokes for decoding and masking.
@@ -139,7 +145,10 @@ func Load() (Config, error) {
 // absorb merges one manifest. Grouped lists combine; a name keyed in both
 // manifests is an error, because one name has one contract.
 func (c *Config) absorb(part Config) error {
-	into, from := reflect.ValueOf(c).Elem(), reflect.ValueOf(part)
+	return absorbStruct(reflect.ValueOf(c).Elem(), reflect.ValueOf(part))
+}
+
+func absorbStruct(into, from reflect.Value) error {
 	for i := range into.NumField() {
 		dst, src := into.Field(i), from.Field(i)
 		switch dst.Kind() {
@@ -159,6 +168,10 @@ func (c *Config) absorb(part Config) error {
 				default:
 					return fmt.Errorf("%s declared in both manifests", key)
 				}
+			}
+		case reflect.Struct:
+			if err := absorbStruct(dst, src); err != nil {
+				return err
 			}
 		default:
 			return fmt.Errorf("unsupported manifest field kind %s", dst.Kind())
@@ -627,7 +640,7 @@ func (c Config) ValidateSocketArg(known func(string) bool) error {
 
 // ValidatePaginatedArguments checks known tool names and non-empty unique pagination argument names.
 func (c Config) ValidatePaginatedArguments(known func(string) bool) error {
-	for tool, args := range c.PaginatedArguments {
+	for tool, args := range c.Properties.PaginatedArguments {
 		tool = strings.TrimSpace(tool)
 		if !known(tool) {
 			return fmt.Errorf("paginated_arguments: unknown tool %q", tool)
@@ -652,7 +665,7 @@ func (c Config) ValidatePaginatedArguments(known func(string) bool) error {
 
 // ValidateKeystrokeArg checks known tool names and non-empty keystroke argument names.
 func (c Config) ValidateKeystrokeArg(known func(string) bool) error {
-	for tool, arg := range c.KeystrokeArg {
+	for tool, arg := range c.Properties.KeystrokeArg {
 		if !known(strings.TrimSpace(tool)) {
 			return fmt.Errorf("keystroke_arg: unknown tool %q", tool)
 		}
@@ -665,7 +678,7 @@ func (c Config) ValidateKeystrokeArg(known func(string) bool) error {
 
 // ValidateDisplayOnlyArgs checks known tool names and non-empty unique display-only argument names.
 func (c Config) ValidateDisplayOnlyArgs(known func(string) bool) error {
-	for tool, args := range c.DisplayOnlyArgs {
+	for tool, args := range c.Properties.DisplayOnlyArgs {
 		tool = strings.TrimSpace(tool)
 		if !known(tool) {
 			return fmt.Errorf("display_only_args: unknown tool %q", tool)
@@ -690,7 +703,7 @@ func (c Config) ValidateDisplayOnlyArgs(known func(string) bool) error {
 
 // ValidateProgramResultVersion checks known tool names and positive result versions.
 func (c Config) ValidateProgramResultVersion(known func(string) bool) error {
-	for tool, version := range c.ProgramResultVersion {
+	for tool, version := range c.Properties.ProgramResultVersion {
 		if !known(strings.TrimSpace(tool)) {
 			return fmt.Errorf("program_result_version: unknown tool %q", tool)
 		}
