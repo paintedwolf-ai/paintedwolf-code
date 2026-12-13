@@ -7,6 +7,8 @@ import (
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/history"
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/policyindex"
@@ -22,13 +24,27 @@ type Model struct {
 	LLM         modelcall.LLMClient
 	LLMService  *llm.Service
 	Limits      *sessionlimits.Service
+	scratch     *scratch.Folders
 }
+
+// SetScratch supplies read-only session-area lookup for model source context filtering.
+func (m *Model) SetScratch(folders *scratch.Folders) { m.scratch = folders }
 
 func (m *Model) Build() promptloop.ModelDeps {
 	deps := promptloop.ModelDeps{
 		LLM:        m.LLM,
 		LLMService: m.LLMService,
 		Cost:       m.Cost,
+		SessionAreasFor: func(ctx context.Context, sessionID string) projectroot.SessionAreas {
+			if m == nil || m.scratch == nil || sessionID == "" {
+				return projectroot.SessionAreas{}
+			}
+			areas, err := m.scratch.SessionAreasFor(ctx, sessionID)
+			if err != nil {
+				return projectroot.SessionAreas{}
+			}
+			return areas
+		},
 	}
 	deps.CompactionConfig = m.Limits.Compaction
 	if m.History != nil {

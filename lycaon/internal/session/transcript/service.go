@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/stream"
@@ -82,6 +83,7 @@ type Service struct {
 	turnStore               Turns
 	people                  People
 	projects                Projects
+	scratch                 *scratch.Folders
 	Workspace               Workspace
 	workerQueue             Workers
 	workflows               *WorkflowDomains
@@ -97,6 +99,7 @@ func New(sessionStore Sessions, transcriptStore Transcript, turnStore Turns, peo
 	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, turnStore: turnStore, people: people, Workspace: workspace, Streams: stream.New(transcriptStore)}
 }
 func (m *Service) SetProjects(projects Projects)            { m.projects = projects }
+func (m *Service) SetScratch(folders *scratch.Folders)      { m.scratch = folders }
 func (m *Service) SetWorkers(workers Workers)               { m.workerQueue = workers }
 func (m *Service) SetWorkflow(workflow *WorkflowDomains)    { m.workflows = workflow }
 func (m *Service) SetPublisher(publisher *events.Publisher) { m.events = publisher }

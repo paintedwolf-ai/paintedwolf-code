@@ -87,7 +87,9 @@ func (s *Navigation) ResolveNavigationWorkspace(
 			continue
 		}
 		jobID := ref.WorkerID
-		if jobID == "" && (ref.Status == wire.NavigationPending || ref.WorkspaceKey != "") {
+		if p != nil && p.Outside.ID != "" && ref.RootID == p.Outside.ID {
+			jobID = ""
+		} else if jobID == "" && (ref.Status == wire.NavigationPending || ref.WorkspaceKey != "") {
 			jobID = msg.WorkerID
 		}
 		groups[jobID] = append(groups[jobID], i)

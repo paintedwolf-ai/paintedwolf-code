@@ -533,22 +533,18 @@ func sessionAreaDisplay(tctx tools.ToolContext, dir string) string {
 	if canonical == "" {
 		return ""
 	}
-	for _, area := range []struct{ label, dir string }{
-		{projectroot.VirtualOutputLabel, tctx.Host.SessionOutputDir},
-		{projectroot.VirtualScratchLabel, tctx.Host.SessionScratchDir},
-	} {
-		host := strings.TrimSpace(area.dir)
-		if host == "" {
-			continue
-		}
-		rel, err := filepath.Rel(fspath.CanonicalPath(host), canonical)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			continue
-		}
-		if rel == "." {
-			return "$" + area.label
-		}
-		return "$" + area.label + "/" + filepath.ToSlash(rel)
+	areas := projectroot.SessionAreas{
+		Scratch: canonicalSessionDir(tctx.Host.SessionScratchDir),
+		Output:  canonicalSessionDir(tctx.Host.SessionOutputDir),
 	}
-	return ""
+	display, _ := areas.DisplayAbs(canonical, "$")
+	return display
+}
+
+func canonicalSessionDir(dir string) string {
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
+		return ""
+	}
+	return fspath.CanonicalPath(trimmed)
 }

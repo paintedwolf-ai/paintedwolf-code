@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { markdownProjectPathLinkContextMenu } from "./markdown-project-path-link.ts";
+import { recordChatLocations } from "../../files/source/chat-locations.ts";
+import { recordOutsideRoot } from "../../files/source/outside-namespace.ts";
+import { markdownProjectPathLinkContextMenu, renderProjectPathButton } from "./markdown-project-path-link.ts";
 
 describe("markdownProjectPathLinkContextMenu", () => {
   it("builds Open / Reveal / Copy / Add to chat for a jailed path button", () => {
@@ -96,4 +98,80 @@ it.each([false, true])("offers reference actions before and after a path is reso
   expect(action).toHaveBeenLastCalledWith(button, "reference-1", "reveal");
   menu?.items.find((item) => item.testId === "path-menu-open")?.onSelect?.();
   expect(action).toHaveBeenLastCalledWith(button, "reference-1", "open");
+});
+
+describe("outside-root session-area tooltip and context menu", () => {
+  it("formats tooltip in @scratch/rel form using chat location or session-area mention", () => {
+    recordOutsideRoot("p-out", "outside-1");
+    recordChatLocations("p-out", [{
+      id: "loc-scratch",
+      session_id: "sess-1",
+      root_id: "outside-1",
+      label: "@scratch",
+      kind: "folder",
+      anchor: "Users/me/.config/paintedwolf-dev/scratch/u7",
+      path: "/Users/me/.config/paintedwolf-dev/scratch/u7",
+      hidden: false,
+      available: true,
+    }]);
+    try {
+      const fromLocation = renderProjectPathButton({
+        projectId: "p-out",
+        rootId: "outside-1",
+        path: "Users/me/.config/paintedwolf-dev/scratch/u7/dashboard.json",
+        entryKind: "file",
+        labelHtml: "dashboard.json",
+        labelText: "dashboard.json",
+      });
+      expect(fromLocation).toContain('data-tip="@scratch/dashboard.json"');
+      expect(fromLocation).not.toContain('data-tip="Users/me');
+
+      const fromMention = renderProjectPathButton({
+        projectId: "p-out",
+        rootId: "outside-1",
+        path: "Users/me/.config/paintedwolf-dev/output/u7/cmd.stdout",
+        entryKind: "file",
+        labelHtml: "$output/cmd.stdout",
+        labelText: "$output/cmd.stdout",
+      });
+      expect(fromMention).toContain('data-tip="@output/cmd.stdout"');
+    } finally {
+      recordChatLocations("p-out", []);
+    }
+  });
+
+  it("offers Open, Reveal in tree, and Copy path (host path) for outside-root links", () => {
+    recordOutsideRoot("p-out-menu", "outside-1");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const button = document.createElement("button");
+    button.setAttribute("data-den-navigation-reference", "ref-0");
+    button.setAttribute("data-project-id", "p-out-menu");
+    button.setAttribute("data-den-project-root-id", "outside-1");
+    button.setAttribute("data-den-source-path", "Users/me/.config/paintedwolf-dev/scratch/u7/dashboard.json");
+    const event = new MouseEvent("contextmenu", { cancelable: true, clientX: 10, clientY: 20 });
+    Object.defineProperty(event, "target", { value: button });
+    const action = vi.fn();
+
+    const menu = markdownProjectPathLinkContextMenu(event, {
+      projectId: "p-out-menu",
+      rootRefs: [{ id: "root-a", path: "/repo" }],
+      onReferenceAction: action,
+    });
+
+    expect(menu?.items.map((i) => i.testId)).toEqual([
+      "path-menu-open",
+      "path-menu-reveal-tree",
+      "path-menu-copy-path",
+    ]);
+    menu?.items.find((item) => item.testId === "path-menu-open")?.onSelect?.();
+    expect(action).toHaveBeenLastCalledWith(button, "ref-0", "open");
+    menu?.items.find((item) => item.testId === "path-menu-reveal-tree")?.onSelect?.();
+    expect(action).toHaveBeenLastCalledWith(button, "ref-0", "reveal");
+    menu?.items.find((item) => item.testId === "path-menu-copy-path")?.onSelect?.();
+    expect(writeText).toHaveBeenCalledWith("/Users/me/.config/paintedwolf-dev/scratch/u7/dashboard.json");
+  });
 });
