@@ -849,8 +849,13 @@ type ctxObservingStreamProvider struct {
 	stream func(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error)
 }
 
-func (p *ctxObservingStreamProvider) ID() string                    { return p.id }
-func (p *ctxObservingStreamProvider) Models() []modelcall.ModelInfo { return []modelcall.ModelInfo{{ID: "m"}} }
+func (p *ctxObservingStreamProvider) ID() string { return p.id }
+func (p *ctxObservingStreamProvider) Models() []modelcall.ModelInfo {
+	return []modelcall.ModelInfo{{ID: "m"}}
+}
+func (p *ctxObservingStreamProvider) Profile() providerprofile.Profile {
+	return providerprofile.Default()
+}
 func (p *ctxObservingStreamProvider) Complete(context.Context, modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	return nil, errors.New("unused")
 }
