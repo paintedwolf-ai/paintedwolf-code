@@ -480,9 +480,7 @@ type ToolRequest struct {
 	Stdin           io.Reader
 
 	// Host-spelled layout constraints and shared untracked temp configuration.
-	BlockedPaths    []string
-	SharedTempDir   string
-	AllowSharedTemp bool
+	TempLayout TempLayoutConfig
 
 	// Workspace backing: supply either Store (+ RootSpecs) or Roots (+ optional Editor / MutationDoor).
 	Store        pythondocuments.DocumentStore
@@ -501,6 +499,13 @@ type ToolRequest struct {
 
 	Limits            pythonruntime.ResourceLimits
 	InlineBudgetBytes int
+}
+
+// TempLayoutConfig configures host-spelled layout exclusions and shared untracked temp.
+type TempLayoutConfig struct {
+	BlockedPaths    []string
+	SharedTempDir   string
+	AllowSharedTemp bool
 }
 
 // ToolResponse carries the complete trusted host outcome of ExecuteTool.
@@ -621,8 +626,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Store:          store,
 		Roots:          rootSpecs,
 		CWD:            req.CWD,
-		BlockedPaths:   req.BlockedPaths,
-		SharedTempPath: req.SharedTempDir,
+		BlockedPaths:   req.TempLayout.BlockedPaths,
+		SharedTempPath: req.TempLayout.SharedTempDir,
 		Evidence:       docEvidence,
 		Now:            s.clock.Now,
 	})
@@ -721,13 +726,13 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		tempGuestPath string
 		tempHostFS    *pythonruntime.ConfinedTempFS
 	)
-	if req.AllowSharedTemp && req.SharedTempDir != "" && !req.ReadOnly && (req.AllowedEffects == nil || req.AllowedEffects.AllowMutation) {
-		ctfs, cleanupSharedTemp, openErr := openPinnedSharedTemp(filepath.FromSlash(req.SharedTempDir))
+	if req.TempLayout.AllowSharedTemp && req.TempLayout.SharedTempDir != "" && !req.ReadOnly && (req.AllowedEffects == nil || req.AllowedEffects.AllowMutation) {
+		ctfs, cleanupSharedTemp, openErr := openPinnedSharedTemp(filepath.FromSlash(req.TempLayout.SharedTempDir))
 		if openErr != nil {
 			return nil, fmt.Errorf("open shared temp directory: %w", openErr)
 		}
 		tempHostFS = ctfs
-		tempGuestPath = req.SharedTempDir
+		tempGuestPath = req.TempLayout.SharedTempDir
 		defer cleanupSharedTemp()
 	}
 

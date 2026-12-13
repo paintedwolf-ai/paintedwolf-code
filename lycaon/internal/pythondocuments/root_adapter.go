@@ -320,20 +320,20 @@ func joinAbsPosix(base, rel string) string {
 	return cleanBase + "/" + cleanRel
 }
 
-func (a *OverlayAdapter) checkDeniedAbsPath(cleaned string, folding layeredfs.NameFolding) bool {
+func checkDeniedAbsPath(blockedPaths []string, sharedTempPath, cleaned string, folding layeredfs.NameFolding) bool {
 	if cleaned == "" {
 		return false
 	}
 	if pythonruntime.IsReservedGuestPath(cleaned) {
 		return true
 	}
-	for _, blocked := range a.blockedPaths {
+	for _, blocked := range blockedPaths {
 		if _, ok := matchAbsPrefixWithFolding(cleaned, blocked, folding); ok {
 			return true
 		}
 	}
-	if a.sharedTempPath != "" {
-		if _, ok := matchAbsPrefixWithFolding(cleaned, a.sharedTempPath, folding); ok {
+	if sharedTempPath != "" {
+		if _, ok := matchAbsPrefixWithFolding(cleaned, sharedTempPath, folding); ok {
 			return true
 		}
 	}
@@ -356,9 +356,9 @@ func relPathDepth(rel string) int {
 	return strings.Count(c, "/") + 1
 }
 
-func (a *OverlayAdapter) bestMountForSpelling(cleaned string) (best RootSpec, bestRel string, bestDepth int, found bool, conflict bool) {
+func bestMountForSpelling(mountList []RootSpec, cleaned string) (best RootSpec, bestRel string, bestDepth int, found bool, conflict bool) {
 	bestDepth = -1
-	for _, r := range a.mountList {
+	for _, r := range mountList {
 		for _, base := range []string{r.GuestPath, r.PhysicalDir} {
 			bp := path.Clean(base)
 			if bp == "" || !strings.HasPrefix(bp, "/") {
@@ -386,16 +386,16 @@ func (a *OverlayAdapter) bestMountForSpelling(cleaned string) (best RootSpec, be
 // matchAbsoluteGuestPath resolves an absolute host-spelled guest path against
 // the mounted RootSpecs, resolving both equivalent logical and physical
 // spellings for deny-list, shared-temp, and nested-mount authority checks.
-func (a *OverlayAdapter) matchAbsoluteGuestPath(absPath string) (pythonruntime.CanonicalTarget, RootSpec, bool, pythonruntime.Errno) {
+func matchAbsoluteGuestPath(mountList []RootSpec, blockedPaths []string, sharedTempPath, absPath string) (pythonruntime.CanonicalTarget, RootSpec, bool, pythonruntime.Errno) {
 	cleaned := path.Clean(absPath)
 	if !strings.HasPrefix(cleaned, "/") {
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, false, pythonruntime.ErrnoSuccess
 	}
-	if a.checkDeniedAbsPath(cleaned, layeredfs.NameFolding{}) {
+	if checkDeniedAbsPath(blockedPaths, sharedTempPath, cleaned, layeredfs.NameFolding{}) {
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
 	}
 
-	best, bestRel, _, found, conflict := a.bestMountForSpelling(cleaned)
+	best, bestRel, _, found, conflict := bestMountForSpelling(mountList, cleaned)
 	if conflict {
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
 	}
@@ -415,14 +415,14 @@ func (a *OverlayAdapter) matchAbsoluteGuestPath(absPath string) (pythonruntime.C
 		reselected := false
 		bestRelDepth := relPathDepth(bestRel)
 		for _, cand := range equiv {
-			if a.checkDeniedAbsPath(cand, best.Folding) {
+			if checkDeniedAbsPath(blockedPaths, sharedTempPath, cand, best.Folding) {
 				return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
 			}
 			if _, ok := seen[cand]; ok {
 				continue
 			}
 			seen[cand] = struct{}{}
-			m2, rel2, _, found2, conflict2 := a.bestMountForSpelling(cand)
+			m2, rel2, _, found2, conflict2 := bestMountForSpelling(mountList, cand)
 			if conflict2 {
 				return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
 			}
