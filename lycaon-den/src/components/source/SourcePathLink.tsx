@@ -21,6 +21,7 @@ import { useChatDestinationScope } from "../../chat/composer/chat-destination-sc
 import type { ChatDestination } from "../../chat/composer/shared-composer-document.ts";
 import { startChatAttachmentDrag } from "../../chat/composer/chat-attachment-drag.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
+import { isOutsideRoot } from "../../files/source/outside-namespace.ts";
 import { useNoticesOptional } from "../../notices/notice-reporter.tsx";
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 import type { ScopeChangeKind } from "../../files/components/files-scope-change-mark.ts";
@@ -69,7 +70,9 @@ export type SourcePathLinkProps = SourcePathVariant & {
 };
 
 const MISSING_PATH = "This path is missing from the attached project folders.";
+const MISSING_OUTSIDE_PATH = "This outside path could not be found at its recorded location.";
 const UNAVAILABLE_PATH = "This path is unavailable in the attached project folders.";
+const WORKER_OUTSIDE_TREE_MESSAGE = "This location belongs to a worker workspace, outside the project tree.";
 
 function publishPathNotice(
   notices: ReturnType<typeof useNoticesOptional>,
@@ -266,13 +269,23 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       }
       beginSourceNavigation();
       if (resolutionError() === "outside_roots") {
-        publishPathNotice(
-          notices,
-          "source_path_outside_roots",
-          "Path is outside this project",
-          `${p} is outside the attached project folders. Attach its folder to this project to open it here.`,
-          "Attach its folder to this project, or open it from a registered location.",
-        );
+        if (isAbsolutePath(p)) {
+          publishPathNotice(
+            notices,
+            "source_path_outside_roots",
+            "Path is outside this project",
+            `${p} is outside the attached project folders.`,
+            "Attach its folder to this project, or open it from a registered location.",
+          );
+        } else {
+          publishPathNotice(
+            notices,
+            "source_path_unattached_root",
+            "Folder is not attached",
+            `${p} refers to a folder that is not attached to this project.`,
+            "Attach that folder to this project to open it here.",
+          );
+        }
       } else {
         publishPathNotice(notices, "source_path_unavailable", "Could not open that path", UNAVAILABLE_PATH);
       }
@@ -287,11 +300,29 @@ export function SourcePathLink(props: SourcePathLinkProps) {
         ? openSourceLocation(target, { client: getLycaonClient() })
         : openSourceLocation(target));
       if (result.status === "rejected") {
-        publishPathNotice(notices, "source_path_rejected", "Could not open that path", result.reason.trim() || UNAVAILABLE_PATH);
+        if (result.kind === "worker_outside_tree") {
+          publishPathNotice(
+            notices,
+            "worker_workspace_outside_tree",
+            "Location is in a worker workspace",
+            WORKER_OUTSIDE_TREE_MESSAGE,
+            "Open the file from the Workers section in Files.",
+          );
+        } else if (result.error !== undefined) {
+          notices.reportError(result.error);
+        } else {
+          publishPathNotice(notices, "source_path_unavailable", "Could not open that path", UNAVAILABLE_PATH);
+        }
       }
       if (result.status === "noop") {
         if (result.reason === "missing") {
-          publishPathNotice(notices, "source_path_missing", "Path could not be found", MISSING_PATH);
+          const isOutside = Boolean(target.fileId) || Boolean(target.rootId && isOutsideRoot(target.projectId, target.rootId));
+          publishPathNotice(
+            notices,
+            "source_path_missing",
+            "Path could not be found",
+            isOutside ? MISSING_OUTSIDE_PATH : MISSING_PATH,
+          );
         } else {
           publishPathNotice(notices, "source_path_unavailable", "Could not open that path", UNAVAILABLE_PATH);
         }
