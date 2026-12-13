@@ -459,7 +459,12 @@ func TestBedrockCapacity503ThenExhausted429Uses429RetryAfter(t *testing.T) {
 	)
 
 	p := transportProvider(t, srv.URL, policy, time.Minute)
-	_, err := p.Complete(t.Context(), converseRequest)
+	ctx := providerretry.WithDeliveryBudget(
+		t.Context(),
+		providerretry.WithBudgetClock(func() time.Time { return now }),
+		providerretry.WithCapacityWindow(300*time.Second),
+	)
+	_, err := p.Complete(ctx, converseRequest)
 
 	rateErr, ok := failure.AsProviderRateLimited(err)
 	if !ok {
