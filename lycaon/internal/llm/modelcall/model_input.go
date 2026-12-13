@@ -39,16 +39,6 @@ var modelInputFields = []struct {
 	{"contents", ModelInputMessage},
 }
 
-// ModelInputSegmentsForDialect parses a serialized provider request body into
-// canonical model-input segments using exact dialect grammar paths.
-func ModelInputSegmentsForDialect(body []byte, dialect WireDialect) []ModelInputSegment {
-	var wire map[string]json.RawMessage
-	if json.Unmarshal(body, &wire) != nil {
-		return nil
-	}
-	return modelInputSegments(wire, dialect)
-}
-
 func modelInputSegments(wire map[string]json.RawMessage, dialect WireDialect) []ModelInputSegment {
 	var out []ModelInputSegment
 	for _, field := range modelInputFields {
