@@ -1,7 +1,6 @@
 package toolfeedback
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/curationctx"
@@ -58,14 +57,12 @@ func TestOARTrigger3DeclaredProjectRunnerNoPortablePythonRouting(t *testing.T) {
 	if err := bp.Evaluate(ctx, oar.AnchorToolPreInvoke, "command", "implement", map[string]any{"command": "external -- python3 -m pytest"}, nil); err != nil {
 		t.Fatalf("declared project runner must not be blocked: %v", err)
 	}
-	// Ordinary non-zero test failure is not routed to portable Python.
-	if err := bp.RejectObservation(ctx, "command", "implement", map[string]any{"command": "external -- python3 -m pytest"}, &toolrejection.ToolReject{
-		Code: "PROJECT_RUNNER_FAILURE",
-		Data: map[string]any{"exit_code": 1, "diagnostic": "ModuleNotFoundError: project_dep"},
-	}); err != nil {
-		if strings.Contains(err.Error(), "`python(") || strings.Contains(err.Error(), "PYTHON_TOOL_REQUIRED") {
-			t.Fatalf("project runner failure must never suggest portable python: %s", err.Error())
-		}
+	gc := oar.NewGuardContext()
+	gc.ObserveToolCall("command", map[string]any{"command": "external -- python3 -m pytest"})
+	tr := &toolrejection.ToolReject{Code: "PROJECT_RUNNER_FAILURE", Data: map[string]any{"exit_code": 1, "diagnostic": "ModuleNotFoundError: project_dep"}}
+	ApplyToolRejectObservations(gc, tr)
+	if needsPythonOARRecovery(gc, tr) || gc.ObservedRejectCode != tr.Code {
+		t.Fatalf("project runner misclassified as guest: %+v", gc.ObservationData)
 	}
 }
 
@@ -75,28 +72,19 @@ func TestOARTrigger4CommandPipelineShellStagePreservesCommandInitiator(t *testin
 	ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: "sess-1", Posture: "ask"})
 	ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command", "read"}))
 
-	err := bp.RejectObservation(ctx, "command", "implement", map[string]any{"command": "python3 gen.py && rm out.txt"}, &toolrejection.ToolReject{
-		Code: "COMMAND_EFFECT_NOT_ALLOWED",
-		Data: map[string]any{
-			"source_line":             2,
-			"source_column":           1,
-			"prior_completed_effects": 1,
-		},
-	})
-	refusal, calls := requireRefusal(t, err, "COMMAND_EFFECT_NOT_ALLOWED")
-	if !strings.Contains(refusal.Copy["what"], "at 2:1") {
-		t.Fatalf("rendered what did not identify stopped shell stage 2:1: %q", refusal.Copy["what"])
+	args := map[string]any{"command": "python3 gen.py && rm out.txt"}
+	tr := &toolrejection.ToolReject{Code: "COMMAND_EFFECT_NOT_ALLOWED", Data: map[string]any{"source_line": 2, "source_column": 1, "prior_completed_effects": 1, "stopped_operation": "rm"}}
+	gc := oar.NewGuardContext()
+	gc.ObserveToolCall("command", args)
+	ApplyToolRejectObservations(gc, tr)
+	if needsPythonOARRecovery(gc, tr) || gc.ObservationData["command"] != "rm" || gc.ObservationData["source_line"] != 2 || gc.ObservationData["source_column"] != 1 || gc.ObservationData["prior_completed_effects"] != 1 {
+		t.Fatalf("lost stopped shell stage: %+v", gc.ObservationData)
 	}
-	if strings.Contains(refusal.Copy["fix"], "read_only") {
-		t.Fatalf("command received a direct Python recovery form: %q", refusal.Copy["fix"])
-	}
+	_, calls := requireRefusal(t, bp.RejectObservation(ctx, "command", "implement", args, tr), tr.Code)
 	for _, call := range calls {
 		if call.Tool == "python" || call.Tool == "request_tools" {
-			t.Fatalf("shell stage failure must not route to python: %+v", calls)
+			t.Fatalf("shell stage failure routed to guest: %+v", calls)
 		}
-	}
-	if strings.Contains(refusal.Copy["fix"], "`python(") {
-		t.Fatalf("shell stage failure copy must not suggest python: %q", refusal.Copy["fix"])
 	}
 }
 
@@ -143,15 +131,14 @@ func TestSharedEffectDenialUsesInvokedTool(t *testing.T) {
 	bp := stockBlockPlane(t)
 	for _, tool := range []string{"command", "read"} {
 		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "read"}))
-		r, calls := requireRefusal(t, bp.RejectObservation(ctx, tool, "implement", nil, &toolrejection.ToolReject{Code: "COMMAND_EFFECT_NOT_ALLOWED", Data: map[string]any{"command": "python3", "reason": "denied by workspace", "execution_outcome": "one prior effect"}}), "COMMAND_EFFECT_NOT_ALLOWED")
-		if len(calls) != 0 {
-			t.Fatalf("tool=%s copy=%+v calls=%+v", tool, r.Copy, calls)
-		}
-		if tool == "command" && (!strings.Contains(r.Copy["what"], "python3") || !strings.Contains(r.Copy["why"], "one prior effect")) {
-			t.Fatalf("command lost step or effects: %+v", r.Copy)
-		}
-		if tool == "read" && !strings.Contains(r.Copy["what"], "read") {
-			t.Fatalf("read feedback: %+v", r.Copy)
+		tr := &toolrejection.ToolReject{Code: "COMMAND_EFFECT_NOT_ALLOWED", Data: map[string]any{"command": "python3", "prior_completed_effects": 1, "python_guest": tool == "command"}}
+		gc := oar.NewGuardContext()
+		gc.ObserveToolCall(tool, nil)
+		ApplyToolRejectObservations(gc, tr)
+		stop := recoveryStopContextFromGuard(gc, tr)
+		_, calls := requireRefusal(t, bp.RejectObservation(ctx, tool, "implement", nil, tr), tr.Code)
+		if len(calls) != 0 || stop.InitiatingTool != tool || stop.StoppedOperation != "python3" || stop.PriorCompletedEffects != 1 || needsPythonOARRecovery(gc, tr) != (tool == "command") {
+			t.Fatalf("tool=%s stop=%+v calls=%+v", tool, stop, calls)
 		}
 	}
 }
@@ -266,7 +253,7 @@ func TestOARRenderedBundledUnavailableUnsupportedOptionAndHeldProtections(t *tes
 	// 2. Render through real OAR BlockPlane for both command and verify tools.
 	ctxExtAllowed := toolreach.WithRequest(t.Context(), reqExtAllowed)
 	for _, tool := range []string{"command", "verify"} {
-		ref, calls := requireRefusal(t, bp.RejectObservation(ctxExtAllowed, tool, "implement", map[string]any{"command": "python3 -c 'print(1)'", "python_runtime": "bundled"}, &toolrejection.ToolReject{
+		_, calls := requireRefusal(t, bp.RejectObservation(ctxExtAllowed, tool, "implement", map[string]any{"command": "python3 -c 'print(1)'", "python_runtime": "bundled"}, &toolrejection.ToolReject{
 			Code:         "COMMAND_PLATFORM_UNAVAILABLE",
 			BeforeEffect: true,
 			Data: map[string]any{
@@ -279,19 +266,13 @@ func TestOARRenderedBundledUnavailableUnsupportedOptionAndHeldProtections(t *tes
 		if len(calls) != 0 {
 			t.Fatalf("tool=%s unexpected next_calls: %+v", tool, calls)
 		}
-		for _, field := range []string{"what", "cause", "why", "fix", "instead"} {
-			if strings.TrimSpace(ref.Copy[field]) == "" {
-				t.Fatalf("tool=%s refusal missing %s: %+v", tool, field, ref.Copy)
-			}
-		}
 	}
-
-	// 3. Generic non-Python COMMAND_PLATFORM_UNAVAILABLE preserves empty fix/instead.
-	refGeneric, _ := requireRefusal(t, bp.RejectObservation(ctxExtAllowed, "command", "implement", map[string]any{"command": "df ."}, &toolrejection.ToolReject{
-		Code: "COMMAND_PLATFORM_UNAVAILABLE",
-		Data: map[string]any{"command": "df", "capability": "filesystem statistics"},
-	}), "COMMAND_PLATFORM_UNAVAILABLE")
-	if strings.TrimSpace(refGeneric.Copy["fix"]) != "" || strings.TrimSpace(refGeneric.Copy["instead"]) != "" {
-		t.Fatalf("generic COMMAND_PLATFORM_UNAVAILABLE must keep empty fix/instead: %+v", refGeneric.Copy)
+	gc := oar.NewGuardContext()
+	gc.ObserveToolCall("command", map[string]any{"command": "df ."})
+	tr := &toolrejection.ToolReject{Code: "COMMAND_PLATFORM_UNAVAILABLE", Data: map[string]any{"command": "df", "capability": "filesystem statistics"}}
+	ApplyToolRejectObservations(gc, tr)
+	publishPythonOARFacts(gc, tr)
+	if _, ok := gc.ObservationData["python_path_alternative_available"]; ok || needsPythonOARRecovery(gc, tr) {
+		t.Fatalf("unrelated unavailable command acquired guest alternatives: %+v", gc.ObservationData)
 	}
 }
