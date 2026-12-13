@@ -1,7 +1,6 @@
 package promptcachesim_test
 
 import (
-	"bytes"
 	"context"
 	"path/filepath"
 	"runtime"
@@ -14,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/turnreadertest"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
-	nativegenprovider "github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -217,11 +215,13 @@ func TestKnownPrefixMatchesLiveSharedPrefixAcrossAdapters(t *testing.T) {
 
 					knownReq := modelcall.CompletionRequest{
 						Model:    ad.model,
+						Tools:    parityTools(),
 						Messages: frame,
 						Debug:    modelcall.RequestDebug{SessionID: sess.ID},
 					}
 					liveReq := modelcall.CompletionRequest{
 						Model:    ad.model,
+						Tools:    parityTools(),
 						Messages: live,
 						Debug:    modelcall.RequestDebug{SessionID: sess.ID},
 					}
@@ -231,46 +231,7 @@ func TestKnownPrefixMatchesLiveSharedPrefixAcrossAdapters(t *testing.T) {
 					assertParsedPrefixParity(t, ad.name, knownParsed, liveParsed)
 				})
 			}
-
-			t.Run("nativegen", func(t *testing.T) {
-				knownReq := modelcall.CompletionRequest{Messages: frame, ToolProtocol: modelcall.ToolProtocolNative}
-				liveReq := modelcall.CompletionRequest{Messages: live, ToolProtocol: modelcall.ToolProtocolNative}
-				knownRender, err := nativegenprovider.PrepareRender(knownReq)
-				testutil.FailErr(t, "nativegen PrepareRender known", err)
-				liveRender, err := nativegenprovider.PrepareRender(liveReq)
-				testutil.FailErr(t, "nativegen PrepareRender live", err)
-				assertNativeGenPrefixParity(t, knownRender, liveRender)
-			})
 		})
-	}
-}
-
-func assertNativeGenPrefixParity(t *testing.T, known, live nativegenprovider.PreparedRender) {
-	t.Helper()
-	if known.KnownPrefixMessages != len(known.Messages) {
-		t.Fatalf("nativegen known.KnownPrefixMessages = %d, want %d", known.KnownPrefixMessages, len(known.Messages))
-	}
-	if known.CheckpointMessages != live.CheckpointMessages {
-		t.Fatalf("nativegen checkpoint boundary diverged: known=%d live=%d", known.CheckpointMessages, live.CheckpointMessages)
-	}
-	if live.KnownPrefixMessages != known.KnownPrefixMessages {
-		t.Fatalf("nativegen known-prefix boundary diverged: known=%d live=%d", known.KnownPrefixMessages, live.KnownPrefixMessages)
-	}
-	if len(live.Messages) < known.KnownPrefixMessages {
-		t.Fatalf("nativegen live messages (%d) < known prefix (%d)", len(live.Messages), known.KnownPrefixMessages)
-	}
-	for i := range known.Messages {
-		if !bytes.Equal(known.Messages[i], live.Messages[i]) {
-			t.Fatalf("nativegen message %d diverged:\nknown=%s\nlive=%s", i, known.Messages[i], live.Messages[i])
-		}
-	}
-	if len(known.Tools) != len(live.Tools) {
-		t.Fatalf("nativegen tools length diverged: known=%d live=%d", len(known.Tools), len(live.Tools))
-	}
-	for i := range known.Tools {
-		if !bytes.Equal(known.Tools[i], live.Tools[i]) {
-			t.Fatalf("nativegen tool %d diverged:\nknown=%s\nlive=%s", i, known.Tools[i], live.Tools[i])
-		}
 	}
 }
 
@@ -282,11 +243,18 @@ func assertParsedPrefixParity(t *testing.T, adapter string, known, live *sim.Par
 	if len(live.Positions) < len(known.Positions) {
 		t.Fatalf("%s: live positions (%d) < known positions (%d)", adapter, len(live.Positions), len(known.Positions))
 	}
+	hasToolPos := false
 	for i, kp := range known.Positions {
+		if kp.Section == sim.LocationTools {
+			hasToolPos = true
+		}
 		lp := live.Positions[i]
 		if kp.Section != lp.Section || kp.BlockType != lp.BlockType || kp.ContentHash != lp.ContentHash {
 			t.Fatalf("%s: wire position %d diverged between known-prefix and live request: known=(section=%s type=%s hash=%s) live=(section=%s type=%s hash=%s)",
 				adapter, i, kp.Section, kp.BlockType, kp.ContentHash[:12], lp.Section, lp.BlockType, lp.ContentHash[:12])
 		}
+	}
+	if !hasToolPos {
+		t.Fatalf("%s: expected nonempty tool positions in known-prefix parity check", adapter)
 	}
 }

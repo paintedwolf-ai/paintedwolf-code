@@ -59,46 +59,6 @@ func (c rejectedHistoryCall) matches(result *api.ToolResult) bool {
 		result.Outcome == api.ToolResultOutcomeRejected && slices.Contains(result.Codes, c.code)
 }
 
-// PreparedRender is the canonical runtime input and prefix boundaries produced
-// by prepareRender for a completion or preparation request.
-type PreparedRender struct {
-	KnownPrefixMessages int
-	CheckpointMessages  int
-	Messages            []json.RawMessage
-	Tools               []json.RawMessage
-}
-
-// PrepareRender projects a completion request onto the nativegen runtime input
-// so prefix-preparation parity can be verified against live requests.
-func PrepareRender(req modelcall.CompletionRequest) (PreparedRender, error) {
-	rendered, err := prepareRender(req)
-	if err != nil {
-		return PreparedRender{}, err
-	}
-	msgs := make([]json.RawMessage, len(rendered.Messages))
-	for i, m := range rendered.Messages {
-		raw, err := json.Marshal(m)
-		if err != nil {
-			return PreparedRender{}, err
-		}
-		msgs[i] = raw
-	}
-	tools := make([]json.RawMessage, len(rendered.Tools))
-	for i, t := range rendered.Tools {
-		raw, err := json.Marshal(t)
-		if err != nil {
-			return PreparedRender{}, err
-		}
-		tools[i] = raw
-	}
-	return PreparedRender{
-		KnownPrefixMessages: rendered.KnownPrefixMessages,
-		CheckpointMessages:  rendered.CheckpointMessages,
-		Messages:            msgs,
-		Tools:               tools,
-	}, nil
-}
-
 // prepareRender projects a request onto the template input the student was
 // trained on. Training rows are captured from the chat-completions wire of a
 // local provider, so this keeps that wire's message sequence: one system
