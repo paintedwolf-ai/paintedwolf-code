@@ -365,13 +365,6 @@ func (r *Registry) ProviderGeneration(id string) (uint64, bool) {
 	return gen, ok
 }
 
-// rawProvider returns the underlying undecorated provider for id (package-internal
-// helper for cache refresh after outbound screening and eligibility have passed).
-func (r *Registry) rawProvider(id string) (modelcall.Provider, error) {
-	p, _, err := r.rawProviderWithGeneration(id)
-	return p, err
-}
-
 // rawProviderWithGeneration atomically reads the underlying undecorated provider
 // and its snapshot generation from one registry snapshot.
 func (r *Registry) rawProviderWithGeneration(id string) (modelcall.Provider, uint64, error) {
