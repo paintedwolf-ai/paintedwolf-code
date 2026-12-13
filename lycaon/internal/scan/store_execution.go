@@ -33,8 +33,13 @@ func (s *RunStore) ClaimNext(ctx context.Context) (*api.CodeScan, error) {
 	for _, scannerID := range catalog.ClaimLastScannerIDs() {
 		claimLast = append(claimLast, db.NullString(scannerID))
 	}
-	id, err := qtx.NextPendingScanIDExcept(ctx, claimLast)
-	if db.IsNoRows(err) {
+	var id string
+	if len(claimLast) > 0 {
+		id, err = qtx.NextPendingScanIDExcept(ctx, claimLast)
+		if db.IsNoRows(err) {
+			id, err = qtx.NextPendingScanID(ctx)
+		}
+	} else {
 		id, err = qtx.NextPendingScanID(ctx)
 	}
 	if db.IsNoRows(err) {

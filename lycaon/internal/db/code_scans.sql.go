@@ -1639,7 +1639,7 @@ WHERE status = 'pending'
     -- codegen:ScanSourceSnapshot=warming:start
     'warming'
     -- codegen:ScanSourceSnapshot=warming:end
-  AND scanner_id NOT IN (/*SLICE:claim_last_scanner_ids*/?)
+  AND (scanner_id IS NULL OR scanner_id NOT IN (/*SLICE:claim_last_scanner_ids*/?))
 ORDER BY created_at
 LIMIT 1
 `
