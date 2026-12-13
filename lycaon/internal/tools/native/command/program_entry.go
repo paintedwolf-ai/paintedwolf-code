@@ -180,7 +180,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if r == nil || r.Executor == nil || r.Recorder == nil || r.Evaluate == nil || r.Supervisor == nil || r.Sessions == nil || r.Projector == nil || r.Provenance == nil || r.SourceObserver == nil {
 		return "", fmt.Errorf("command program runtime is not configured")
 	}
-	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	catalog, commands, memory, err := prepareProgramCatalogAndMemory()
 	if err != nil {
 		return "", err
 	}
@@ -193,18 +193,6 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 			call.end()
 		}
 	}()
-	commands, err := compiledCommandIndex()
-	if err != nil {
-		return "", err
-	}
-	limits, err := toolcontract.CatalogProgramMemoryLimits()
-	if err != nil {
-		return "", err
-	}
-	memory, err := toolcontract.NewProgramMemory(limits)
-	if err != nil {
-		return "", err
-	}
 	parsed, snapshot, err := parseProgram(ctx, memory, tool, source)
 	if err != nil {
 		return "", err

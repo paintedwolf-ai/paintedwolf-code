@@ -53,19 +53,19 @@ type VisualCapture struct {
 
 // SourceRunCapture is a settled source run.
 type SourceRunCapture struct {
-	ProgramID        string
-	CheckID          string
-	IsCheck          bool
+	ProgramID           string
+	CheckID             string
+	IsCheck             bool
 	Command             string
 	PythonRuntime       string
 	PythonStageObserved bool
 	ExitCode            int
-	Verdict          string
-	SourceRevision   string
-	SourceRootDigest string
-	Cwd              string
-	UserIntentID     string
-	WorkflowRunID    string
+	Verdict             string
+	SourceRevision      string
+	SourceRootDigest    string
+	Cwd                 string
+	UserIntentID        string
+	WorkflowRunID       string
 }
 
 // ToolInvocationOut collects host-side invocation outputs.

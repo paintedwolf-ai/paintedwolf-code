@@ -613,17 +613,17 @@ func (r pythonStageRouter) lookupExternalExecutable(cmdName string, requestEnv [
 	return lookup(cmdName, opts)
 }
 
-func (r pythonStageRouter) matchActivePythonVenv(cmdName string, requestEnv []string) (lookupPath string, lookupErr error, lookedUp bool, matched *commandprogram.MatchedActiveVenv) {
+func (r pythonStageRouter) matchActivePythonVenv(cmdName string, requestEnv []string) (lookupPath string, lookedUp bool, matched *commandprogram.MatchedActiveVenv, lookupErr error) {
 	if r.d == nil || r.d.run == nil || r.d.run.pythonState.activeVenv == nil {
-		return "", nil, false, nil
+		return "", false, nil, nil
 	}
 	lookupPath, lookupErr = r.lookupExternalExecutable(cmdName, requestEnv)
 	lookedUp = true
 	if lookupErr != nil || lookupPath == "" {
-		return lookupPath, lookupErr, lookedUp, nil
+		return lookupPath, lookedUp, nil, lookupErr
 	}
 	matched, _ = r.d.run.pythonState.activeVenv.MatchLookup(lookupPath)
-	return lookupPath, nil, lookedUp, matched
+	return lookupPath, lookedUp, matched, nil
 }
 
 func verifyActiveVenvUnchanged(m *commandprogram.MatchedActiveVenv, cmdName string) error {
@@ -671,7 +671,7 @@ func (r pythonStageRouter) invokePythonStage(ctx context.Context, spec toolcontr
 	switch requested {
 	case PythonRuntimePath:
 		routeToPath = true
-		lookupPath, lookupErr, lookedUp, matched := r.matchActivePythonVenv(cmdName, request.Environment)
+		lookupPath, lookedUp, matched, lookupErr := r.matchActivePythonVenv(cmdName, request.Environment)
 		route.LookedUp = lookedUp
 		route.LookupErr = lookupErr
 		if matched != nil {
@@ -684,7 +684,7 @@ func (r pythonStageRouter) invokePythonStage(ctx context.Context, spec toolcontr
 	case PythonRuntimeBundled:
 		routeToPath = false
 	default: // PythonRuntimeAuto
-		lookupPath, lookupErr, lookedUp, matched := r.matchActivePythonVenv(cmdName, request.Environment)
+		lookupPath, lookedUp, matched, lookupErr := r.matchActivePythonVenv(cmdName, request.Environment)
 		route.LookedUp = lookedUp
 		route.LookupErr = lookupErr
 		if matched != nil {
@@ -854,7 +854,7 @@ func (r pythonStageRouter) bindingInfo(name string, requestEnv []string) (mode s
 	if requested == "" {
 		requested = PythonRuntimeAuto
 	}
-	if _, _, _, matched := r.matchActivePythonVenv(name, requestEnv); matched != nil && requested != PythonRuntimeBundled {
+	if _, _, matched, _ := r.matchActivePythonVenv(name, requestEnv); matched != nil && requested != PythonRuntimeBundled {
 		return "active_venv", false, matched.ExecPath
 	}
 	if requested == PythonRuntimePath || d.run.pythonState.runner == nil {

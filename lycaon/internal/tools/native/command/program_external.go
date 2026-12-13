@@ -95,8 +95,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	}
 	if l.ResolvedExecutable == "" && !l.SkipPreflightLookup {
 		if _, err := lycexec.LaunchLookup(argv[0], opts); confine.IsCommandNotFound(err) {
-			_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", argv[0])
-			return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+			return externalCommandNotFound(streams.Error, argv[0]), nil
 		}
 	}
 	opts.ServiceEnv = append([]string(nil), tctx.Host.HostResourceEnv...)
@@ -109,10 +108,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		return externalLaunchFailure(err, refusedResult("POLICY_CONTEXT_CHANGED")), err
 	}
 	if _, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx); err != nil {
-		if ctx.Err() != nil {
-			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, errors.Join(ctx.Err(), err)
-		}
-		return externalLaunchFailure(err, refusedResult("COMMAND_EXEC_DENIED")), err
+		return externalStageError(ctx, err, "COMMAND_EXEC_DENIED")
 	}
 	launchArgv, cleanupProcSubst, err := materializeExternalArgv(tctx.Host.SessionScratchDir, fields)
 	if err != nil {
@@ -120,10 +116,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	}
 	defer cleanupProcSubst()
 	if _, err := tools.SaveLaunchDrafts(ctx, tctx); err != nil {
-		if ctx.Err() != nil {
-			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, errors.Join(ctx.Err(), err)
-		}
-		return externalLaunchFailure(err, refusedResult("TOOL_OWNER_FAILED")), err
+		return externalStageError(ctx, err, "TOOL_OWNER_FAILED")
 	}
 	release, err := l.window.enter(ctx, tctx, boundary)
 	if err != nil {
@@ -153,8 +146,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, errors.Join(ctx.Err(), err)
 		}
 		if errors.Is(err, exec.ErrNotFound) || confine.IsCommandNotFound(err) {
-			_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", argv[0])
-			return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+			return externalCommandNotFound(streams.Error, argv[0]), nil
 		}
 		return externalLaunchFailure(err, toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}), err
 	}
@@ -450,4 +442,16 @@ func reachedNetworkURLs(hosts []confine.EgressHost) []string {
 		urls = appendUniqueProvenanceStrings(urls, u.String())
 	}
 	return urls
+}
+
+func externalCommandNotFound(stderr io.Writer, cmd string) toolcontract.ProducerResult {
+	_, _ = fmt.Fprintf(nonNilWriter(stderr), "bash: %s: command not found\n", cmd)
+	return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}
+}
+
+func externalStageError(ctx context.Context, err error, code string) (toolcontract.ProducerResult, error) {
+	if ctx.Err() != nil {
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, errors.Join(ctx.Err(), err)
+	}
+	return externalLaunchFailure(err, refusedResult(code)), err
 }
