@@ -1,0 +1,222 @@
+package modelcall
+
+import (
+	"crypto/sha256"
+	"slices"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// PromptSourceTier classifies where a prompt source lives in the cache hierarchy.
+type PromptSourceTier string
+
+const (
+	PromptSourceTierTools            PromptSourceTier = "tools"
+	PromptSourceTierStanding         PromptSourceTier = "standing"
+	PromptSourceTierHistory          PromptSourceTier = "history"
+	PromptSourceTierTail             PromptSourceTier = "tail"
+	PromptSourceTierProviderInserted PromptSourceTier = "provider_inserted"
+)
+
+// PromptSourceEntry describes one logical prompt source assembled into a request.
+// Only bounded digests, ranges, and typed facts are retained—never prompt text.
+type PromptSourceEntry struct {
+	SourceID      string
+	Tier          PromptSourceTier
+	RowKind       string
+	OrdFrom       int64
+	OrdThrough    int64
+	Lineage       string
+	Revision      string
+	ContentDigest [sha256.Size]byte
+	ByteLen       int
+	// MessageIndex is the source's index in CompletionRequest.Messages, or -1
+	// for tools and provider-inserted blocks.
+	MessageIndex int
+	// CacheBreakpoint records any explicit prompt-cache checkpoint placed on this
+	// source so downstream rewrite bounds stop at the last written checkpoint.
+	CacheBreakpoint api.PromptCacheTier
+}
+
+// PromptChangeReceiptKind names the typed transformation a receipt authorizes.
+type PromptChangeReceiptKind string
+
+const (
+	ReceiptSummaryPublished   PromptChangeReceiptKind = "summary_published"
+	ReceiptFitCutoffAdvanced  PromptChangeReceiptKind = "fit_cutoff_advanced"
+	ReceiptWorkingSetAdvanced PromptChangeReceiptKind = "working_set_advanced"
+	ReceiptTailCutoffAdvanced PromptChangeReceiptKind = "tail_cutoff_advanced"
+	ReceiptToolBodyProjected  PromptChangeReceiptKind = "tool_body_projected"
+	ReceiptOmissionInterval   PromptChangeReceiptKind = "omission_interval"
+	ReceiptLineageChanged     PromptChangeReceiptKind = "lineage_changed"
+	ReceiptConfigChanged      PromptChangeReceiptKind = "config_changed"
+	ReceiptStateRebuilt       PromptChangeReceiptKind = "state_rebuilt"
+	ReceiptStandingDecision   PromptChangeReceiptKind = "standing_decision"
+	ReceiptToolSurfaceChange  PromptChangeReceiptKind = "tool_surface_change"
+	ReceiptRecoveryChanged    PromptChangeReceiptKind = "recovery_changed"
+	ReceiptControlChange      PromptChangeReceiptKind = "control_change"
+)
+
+// PromptChangeReceipt is a scoped authorization for a specific source identity
+// or canonical ordinal interval and transformation kind. Mode labels alone
+// never authorize content changes.
+type PromptChangeReceipt struct {
+	Kind       PromptChangeReceiptKind
+	Tier       PromptSourceTier
+	SourceID   string
+	OrdFrom    int64
+	OrdThrough int64
+	Reason     string
+	Revision   string
+}
+
+// Covers reports whether this receipt authorizes a change to the entire entry.
+// An unscoped receipt (empty SourceID and zero ordinal range) authorizes nothing.
+func (r PromptChangeReceipt) Covers(entry PromptSourceEntry) bool {
+	if r.Kind == "" || r.Tier != entry.Tier {
+		return false
+	}
+	if r.SourceID != "" {
+		return r.SourceID == entry.SourceID
+	}
+	if r.OrdFrom <= 0 || r.OrdThrough < r.OrdFrom {
+		return false
+	}
+	if entry.OrdFrom <= 0 || entry.OrdThrough < entry.OrdFrom {
+		return false
+	}
+	return entry.OrdFrom >= r.OrdFrom && entry.OrdThrough <= r.OrdThrough
+}
+
+// PartiallyCovers reports whether this receipt overlaps an entry's ordinal
+// interval without covering the entire entry.
+func (r PromptChangeReceipt) PartiallyCovers(entry PromptSourceEntry) bool {
+	if r.Kind == "" || r.Tier != entry.Tier || r.SourceID != "" {
+		return false
+	}
+	if r.OrdFrom <= 0 || r.OrdThrough < r.OrdFrom || entry.OrdFrom <= 0 || entry.OrdThrough < entry.OrdFrom {
+		return false
+	}
+	if r.Covers(entry) {
+		return false
+	}
+	return r.OrdFrom <= entry.OrdThrough && entry.OrdFrom <= r.OrdThrough
+}
+
+// PromptSourceSpan links a wire block back to one logical source (or sub-part).
+type PromptSourceSpan struct {
+	SourceID     string
+	Tier         PromptSourceTier
+	MessageIndex int
+	OrdFrom      int64
+	OrdThrough   int64
+	// PartIndex and PartCount record 1:N splits of a single source across blocks.
+	PartIndex int
+	PartCount int
+}
+
+// WireBlockProvenance maps one final adapter wire block or element back to the
+// assembly sources that contributed to it (1:1, 1:N split, N:1 merge, or
+// provider-inserted).
+type WireBlockProvenance struct {
+	Section          ModelInputKind
+	MessageIndex     int
+	BlockIndex       int
+	ProviderInserted bool
+	Sources          []PromptSourceSpan
+	ContentDigest    [sha256.Size]byte
+	ByteLen          int
+}
+
+// HistoryOmissionInterval records one contiguous omitted ordinal range.
+type HistoryOmissionInterval struct {
+	From    int64 `json:"from"`
+	Through int64 `json:"through"`
+}
+
+// PromptProvenance is the transient side-table attached to a CompletionRequest.
+// It maps assembly identities and scoped change receipts through adapter
+// projection to final wire blocks without entering the provider wire payload.
+type PromptProvenance struct {
+	Sources    []PromptSourceEntry
+	Receipts   []PromptChangeReceipt
+	WireBlocks []WireBlockProvenance
+	Omissions  []HistoryOmissionInterval
+	// CacheNamespace is an opaque tuple scoping provider cache residency
+	// (endpoint/route, model, account/workspace, cache-affecting controls, affinity).
+	CacheNamespace string
+	// AttemptID uniquely identifies one dispatch attempt (separates retries and refreshes).
+	AttemptID string
+	// DispatchSeq orders foreground dispatches within a session/agent stream.
+	DispatchSeq uint64
+	// AgentID separates independent agent streams sharing a session or workspace.
+	AgentID string
+}
+
+// Clone returns a shallow-independent copy of p suitable for request detachment.
+func (p *PromptProvenance) Clone() *PromptProvenance {
+	if p == nil {
+		return nil
+	}
+	out := &PromptProvenance{
+		Sources:        slices.Clone(p.Sources),
+		Receipts:       slices.Clone(p.Receipts),
+		Omissions:      slices.Clone(p.Omissions),
+		CacheNamespace: p.CacheNamespace,
+		AttemptID:      p.AttemptID,
+		DispatchSeq:    p.DispatchSeq,
+		AgentID:        p.AgentID,
+	}
+	if len(p.WireBlocks) > 0 {
+		out.WireBlocks = make([]WireBlockProvenance, len(p.WireBlocks))
+		for i, wb := range p.WireBlocks {
+			wb.Sources = slices.Clone(wb.Sources)
+			out.WireBlocks[i] = wb
+		}
+	}
+	return out
+}
+
+// SourceByMessageIndex returns the source entry associated with msgIdx, if any.
+func (p *PromptProvenance) SourceByMessageIndex(msgIdx int) (PromptSourceEntry, bool) {
+	if p == nil || msgIdx < 0 {
+		return PromptSourceEntry{}, false
+	}
+	for _, src := range p.Sources {
+		if src.MessageIndex == msgIdx {
+			return src, true
+		}
+	}
+	return PromptSourceEntry{}, false
+}
+
+// SpansForMessageIndices builds source spans for one or more original message
+// indices (supporting N:1 merges/coalescing).
+func (p *PromptProvenance) SpansForMessageIndices(indices ...int) []PromptSourceSpan {
+	if len(indices) == 0 {
+		return nil
+	}
+	spans := make([]PromptSourceSpan, 0, len(indices))
+	for _, idx := range indices {
+		if src, ok := p.SourceByMessageIndex(idx); ok {
+			spans = append(spans, PromptSourceSpan{
+				SourceID:     src.SourceID,
+				Tier:         src.Tier,
+				MessageIndex: idx,
+				OrdFrom:      src.OrdFrom,
+				OrdThrough:   src.OrdThrough,
+			})
+			continue
+		}
+		spans = append(spans, PromptSourceSpan{MessageIndex: idx})
+	}
+	return spans
+}
+
+// AddReceipts appends scoped change receipts to p, allocating p if needed.
+func (p *PromptProvenance) AddReceipts(receipts ...PromptChangeReceipt) {
+	if p == nil || len(receipts) == 0 {
+		return
+	}
+	p.Receipts = append(p.Receipts, receipts...)
+}

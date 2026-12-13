@@ -1,0 +1,616 @@
+package providerwire
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+const (
+	billingBucket5M      = "write_5m"
+	billingBucket1H      = "write_1h"
+	billingBucketUnknown = "unknown"
+
+	attributionBasisProviderTotal = "provider_total"
+)
+
+// breakBaseline retains bounded digests and identities of the last committed
+// foreground dispatch. No prompt text outlives the request.
+type breakBaseline struct {
+	sources        map[string]modelcall.PromptSourceEntry
+	order          []string
+	maxHistoryOrd  int64
+	maxHistoryIdx  int
+	cacheNamespace string
+	controlsDigest [sha256.Size]byte
+}
+
+func newBreakBaseline(entries []modelcall.PromptSourceEntry, namespace string, controls [sha256.Size]byte) breakBaseline {
+	b := breakBaseline{
+		sources:        make(map[string]modelcall.PromptSourceEntry, len(entries)),
+		order:          make([]string, 0, len(entries)),
+		maxHistoryIdx:  -1,
+		cacheNamespace: namespace,
+		controlsDigest: controls,
+	}
+	for _, entry := range entries {
+		b.sources[entry.SourceID] = entry
+		b.order = append(b.order, entry.SourceID)
+		if entry.Tier == modelcall.PromptSourceTierHistory {
+			if entry.OrdThrough > b.maxHistoryOrd {
+				b.maxHistoryOrd = entry.OrdThrough
+			}
+			if entry.MessageIndex > b.maxHistoryIdx {
+				b.maxHistoryIdx = entry.MessageIndex
+			}
+		}
+	}
+	return b
+}
+
+// resolveRequestProvenance returns the source entries, receipts, and wire
+// blocks attached to req (or captured by the adapter), falling back to derived
+// entries when a caller did not populate req.Provenance.
+func resolveRequestProvenance(req modelcall.CompletionRequest) ([]modelcall.PromptSourceEntry, []modelcall.PromptChangeReceipt, []modelcall.WireBlockProvenance) {
+	if req.Provenance != nil && len(req.Provenance.Sources) > 0 {
+		return req.Provenance.Sources, req.Provenance.Receipts, req.Provenance.WireBlocks
+	}
+	if capProv := req.ControlCapture.Provenance(); capProv != nil && len(capProv.Sources) > 0 {
+		return capProv.Sources, capProv.Receipts, capProv.WireBlocks
+	}
+	return deriveFallbackSources(req), nil, nil
+}
+
+func deriveFallbackSources(req modelcall.CompletionRequest) []modelcall.PromptSourceEntry {
+	entries := make([]modelcall.PromptSourceEntry, 0, len(req.Tools)+len(req.Messages))
+	for _, meta := range req.Tools {
+		raw, _ := json.Marshal(struct {
+			Name, Description string
+			Args              map[string]any
+		}{meta.Name, meta.Description, meta.ArgsSchema})
+		entries = append(entries, modelcall.PromptSourceEntry{
+			SourceID:      "tool:" + meta.Name,
+			Tier:          modelcall.PromptSourceTierTools,
+			RowKind:       "tool_schema",
+			ContentDigest: sha256.Sum256(raw),
+			ByteLen:       len(raw),
+			MessageIndex:  -1,
+		})
+	}
+	standingEnd, historyEnd := SystemPreambleEnd(req.Messages), 0
+	marked := false
+	for i, m := range req.Messages {
+		switch m.PromptCacheBreakpoint {
+		case api.PromptCacheTierStanding:
+			standingEnd = i + 1
+			marked = true
+		case api.PromptCacheTierHistory:
+			historyEnd = i + 1
+		}
+	}
+	if !marked && historyEnd == 0 {
+		historyEnd = len(req.Messages)
+	}
+	if historyEnd < standingEnd {
+		historyEnd = standingEnd
+	}
+	for i, m := range req.Messages {
+		tier := modelcall.PromptSourceTierTail
+		if i < standingEnd {
+			tier = modelcall.PromptSourceTierStanding
+		} else if i < historyEnd {
+			tier = modelcall.PromptSourceTierHistory
+		}
+		raw, _ := json.Marshal(struct {
+			Role      api.MessageRole
+			Content   string
+			Calls     []api.ToolCall
+			Result    *api.ToolResult
+			Artifacts []string
+			Reasoning *api.ModelReasoning
+		}{m.Role, m.Content, cacheToolCalls(m.ToolCalls), cacheToolResult(m.ToolResult), m.ArtifactIDs, m.ModelReasoning})
+		id := strings.TrimSpace(m.ID)
+		if id != "" {
+			id = fmt.Sprintf("%s:%s", tier, id)
+		} else if tier == modelcall.PromptSourceTierStanding && i == 0 {
+			id = "standing:system_prompt"
+		} else if m.Ord > 0 {
+			id = fmt.Sprintf("%s:ord:%d", tier, m.Ord)
+		} else {
+			id = fmt.Sprintf("%s:%s:%d", tier, m.Role, i)
+		}
+		entries = append(entries, modelcall.PromptSourceEntry{
+			SourceID:        id,
+			Tier:            tier,
+			RowKind:         string(m.Role),
+			OrdFrom:         m.Ord,
+			OrdThrough:      m.Ord,
+			ContentDigest:   sha256.Sum256(raw),
+			ByteLen:         len(raw),
+			MessageIndex:    i,
+			CacheBreakpoint: m.PromptCacheBreakpoint,
+		})
+	}
+	return entries
+}
+
+// evaluateBreakLedger compares ALL surviving sources across ALL tiers against
+// prev, validates each change against scoped receipts, and attributes physical
+// written tokens with exact per-TTL conservation to the earliest invalidating
+// final wire position.
+func evaluateBreakLedger(
+	prev breakBaseline,
+	hasBaseline bool,
+	curEntries []modelcall.PromptSourceEntry,
+	receipts []modelcall.PromptChangeReceipt,
+	wireBlocks []modelcall.WireBlockProvenance,
+	policy providerprofile.PromptCachePolicy,
+	namespace string,
+	controlsChanged bool,
+	isRefresh bool,
+	expired bool,
+	usage modelcall.TokenUsage,
+) ([]observability.PromptCacheSemanticChange, []observability.PromptCachePhysicalWrite, int) {
+	if !hasBaseline {
+		cause := observability.BreakCauseInitialWrite
+		if isRefresh {
+			cause = observability.BreakCauseRefreshMiss
+		}
+		return nil, expandTTLBins(usage, policy, observability.PromptCachePhysicalWrite{
+			Cause:            cause,
+			AttributionBasis: attributionBasisProviderTotal,
+		}), 0
+	}
+
+	var changes []observability.PromptCacheSemanticChange
+	unattributed := 0
+	curByID := make(map[string]modelcall.PromptSourceEntry, len(curEntries))
+	for _, entry := range curEntries {
+		curByID[entry.SourceID] = entry
+	}
+
+	// 1. Compare every current source against baseline (including all survivors).
+	for _, entry := range curEntries {
+		prior, existed := prev.sources[entry.SourceID]
+		if existed {
+			if prior.ContentDigest == entry.ContentDigest {
+				continue
+			}
+			ch := classifyChangedEntry(entry, receipts)
+			if ch.Unattributed {
+				unattributed++
+			}
+			changes = append(changes, ch)
+			continue
+		}
+		ch := classifyAddedEntry(entry, prev, receipts)
+		if ch.Unattributed {
+			unattributed++
+		}
+		changes = append(changes, ch)
+	}
+
+	// 2. Check every baseline source that disappeared from current.
+	for _, id := range prev.order {
+		if _, stillPresent := curByID[id]; stillPresent {
+			continue
+		}
+		prior := prev.sources[id]
+		if prior.Tier == modelcall.PromptSourceTierTail {
+			continue
+		}
+		ch := classifyRemovedEntry(prior, receipts)
+		if ch.Unattributed {
+			unattributed++
+		}
+		changes = append(changes, ch)
+	}
+
+	wirePos := indexWirePositions(curEntries, prev, wireBlocks)
+	slices.SortFunc(changes, func(a, b observability.PromptCacheSemanticChange) int {
+		if c := cmp.Compare(wirePos[a.SourceID], wirePos[b.SourceID]); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.SourceID, b.SourceID)
+	})
+	for i := range changes {
+		if changes[i].SourceID != "" && changes[i].SourceDigest == "" {
+			changes[i].SourceDigest = shortSourceDigest(changes[i].SourceID)
+		}
+	}
+
+	namespaceChanged := controlsChanged || (namespace != "" && prev.cacheNamespace != "" && namespace != prev.cacheNamespace)
+	writes := attributePhysicalWrites(usage, policy, changes, curEntries, wirePos, namespaceChanged, isRefresh, expired)
+	for i := range writes {
+		if writes[i].BoundaryID != "" && writes[i].BoundaryDigest == "" {
+			writes[i].BoundaryDigest = shortSourceDigest(writes[i].BoundaryID)
+		}
+	}
+	return changes, writes, unattributed
+}
+
+func shortSourceDigest(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return "sha256:" + hex.EncodeToString(sum[:8])
+}
+
+// indexWirePositions maps each source ID to its earliest final wire position
+// (0-based), preferring adapter WireBlocks and falling back to deterministic
+// tier+message order when WireBlocks are absent.
+func indexWirePositions(cur []modelcall.PromptSourceEntry, prev breakBaseline, blocks []modelcall.WireBlockProvenance) map[string]int {
+	pos := make(map[string]int, len(cur)+len(prev.order))
+	if len(blocks) > 0 {
+		for idx, wb := range blocks {
+			for _, sp := range wb.Sources {
+				if sp.SourceID == "" {
+					continue
+				}
+				if existing, ok := pos[sp.SourceID]; !ok || idx < existing {
+					pos[sp.SourceID] = idx
+				}
+			}
+		}
+	}
+	nextPos := len(blocks)
+	for _, entry := range cur {
+		if _, ok := pos[entry.SourceID]; !ok {
+			pos[entry.SourceID] = nextPos
+			nextPos++
+		}
+	}
+	for i, id := range prev.order {
+		if _, ok := pos[id]; !ok {
+			// Removed sources keep their baseline prefix position relative to
+			// surviving entries so an earlier removal still precedes later edits.
+			pos[id] = i
+		}
+	}
+	return pos
+}
+
+func classifyChangedEntry(entry modelcall.PromptSourceEntry, receipts []modelcall.PromptChangeReceipt) observability.PromptCacheSemanticChange {
+	if receipt, ok := findCoveringReceipt(entry, receipts); ok {
+		return observability.PromptCacheSemanticChange{
+			Tier:          string(entry.Tier),
+			SourceID:      entry.SourceID,
+			RowKind:       entry.RowKind,
+			OrdFrom:       entry.OrdFrom,
+			OrdThrough:    entry.OrdThrough,
+			Cause:         observability.BreakCauseAuthorizedChange,
+			ReceiptKind:   string(receipt.Kind),
+			ReceiptReason: receipt.Reason,
+		}
+	}
+	if entry.Tier == modelcall.PromptSourceTierTail {
+		return observability.PromptCacheSemanticChange{
+			Tier:     string(entry.Tier),
+			SourceID: entry.SourceID,
+			RowKind:  entry.RowKind,
+			Cause:    observability.BreakCauseLawfulAppend,
+		}
+	}
+	partial := hasPartialReceipt(entry, receipts)
+	return observability.PromptCacheSemanticChange{
+		Tier:           string(entry.Tier),
+		SourceID:       entry.SourceID,
+		RowKind:        entry.RowKind,
+		OrdFrom:        entry.OrdFrom,
+		OrdThrough:     entry.OrdThrough,
+		Cause:          observability.BreakCauseHostEdit,
+		Unattributed:   true,
+		PartialReceipt: partial,
+	}
+}
+
+func classifyAddedEntry(entry modelcall.PromptSourceEntry, prev breakBaseline, receipts []modelcall.PromptChangeReceipt) observability.PromptCacheSemanticChange {
+	if entry.Tier == modelcall.PromptSourceTierTail {
+		return observability.PromptCacheSemanticChange{
+			Tier:     string(entry.Tier),
+			SourceID: entry.SourceID,
+			RowKind:  entry.RowKind,
+			Cause:    observability.BreakCauseLawfulAppend,
+		}
+	}
+	if entry.Tier == modelcall.PromptSourceTierHistory {
+		isTailAppend := (entry.OrdFrom > 0 && entry.OrdFrom > prev.maxHistoryOrd) ||
+			(entry.OrdFrom == 0 && entry.MessageIndex > prev.maxHistoryIdx)
+		if isTailAppend {
+			return observability.PromptCacheSemanticChange{
+				Tier:       string(entry.Tier),
+				SourceID:   entry.SourceID,
+				RowKind:    entry.RowKind,
+				OrdFrom:    entry.OrdFrom,
+				OrdThrough: entry.OrdThrough,
+				Cause:      observability.BreakCauseLawfulAppend,
+			}
+		}
+	}
+	if receipt, ok := findCoveringReceipt(entry, receipts); ok {
+		return observability.PromptCacheSemanticChange{
+			Tier:          string(entry.Tier),
+			SourceID:      entry.SourceID,
+			RowKind:       entry.RowKind,
+			OrdFrom:       entry.OrdFrom,
+			OrdThrough:    entry.OrdThrough,
+			Cause:         observability.BreakCauseAuthorizedChange,
+			ReceiptKind:   string(receipt.Kind),
+			ReceiptReason: receipt.Reason,
+		}
+	}
+	return observability.PromptCacheSemanticChange{
+		Tier:         string(entry.Tier),
+		SourceID:     entry.SourceID,
+		RowKind:      entry.RowKind,
+		OrdFrom:      entry.OrdFrom,
+		OrdThrough:   entry.OrdThrough,
+		Cause:        observability.BreakCauseHostEdit,
+		Unattributed: true,
+	}
+}
+
+func classifyRemovedEntry(prior modelcall.PromptSourceEntry, receipts []modelcall.PromptChangeReceipt) observability.PromptCacheSemanticChange {
+	if receipt, ok := findCoveringReceipt(prior, receipts); ok {
+		return observability.PromptCacheSemanticChange{
+			Tier:          string(prior.Tier),
+			SourceID:      prior.SourceID,
+			RowKind:       prior.RowKind,
+			OrdFrom:       prior.OrdFrom,
+			OrdThrough:    prior.OrdThrough,
+			Cause:         observability.BreakCauseAuthorizedChange,
+			ReceiptKind:   string(receipt.Kind),
+			ReceiptReason: receipt.Reason,
+		}
+	}
+	return observability.PromptCacheSemanticChange{
+		Tier:         string(prior.Tier),
+		SourceID:     prior.SourceID,
+		RowKind:      prior.RowKind,
+		OrdFrom:      prior.OrdFrom,
+		OrdThrough:   prior.OrdThrough,
+		Cause:        observability.BreakCauseHostEdit,
+		Unattributed: true,
+	}
+}
+
+// findCoveringReceipt chooses deterministically among all matching receipts so
+// reversing or permuting the receipt slice produces identical results.
+func findCoveringReceipt(entry modelcall.PromptSourceEntry, receipts []modelcall.PromptChangeReceipt) (modelcall.PromptChangeReceipt, bool) {
+	var best modelcall.PromptChangeReceipt
+	found := false
+	for _, r := range receipts {
+		if !r.Covers(entry) {
+			continue
+		}
+		if !found || compareReceipts(r, best) < 0 {
+			best = r
+			found = true
+		}
+	}
+	return best, found
+}
+
+func compareReceipts(a, b modelcall.PromptChangeReceipt) int {
+	if c := cmp.Compare(a.Kind, b.Kind); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.SourceID, b.SourceID); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.OrdFrom, b.OrdFrom); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.OrdThrough, b.OrdThrough); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.Reason, b.Reason); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Revision, b.Revision)
+}
+
+func hasPartialReceipt(entry modelcall.PromptSourceEntry, receipts []modelcall.PromptChangeReceipt) bool {
+	return slices.ContainsFunc(receipts, func(r modelcall.PromptChangeReceipt) bool {
+		return r.PartiallyCovers(entry)
+	})
+}
+
+type ttlBin struct {
+	bucket string
+	tokens int
+}
+
+// ttlWriteBins partitions CacheCreationInputTokens into exact disjoint TTL
+// billing buckets (write_1h, write_5m, or unknown when tier data is absent).
+func ttlWriteBins(usage modelcall.TokenUsage, policy providerprofile.PromptCachePolicy) []ttlBin {
+	total := usage.CacheCreationInputTokens
+	if total <= 0 {
+		return nil
+	}
+	if usage.CacheCreation1HInputTokens > 0 {
+		w1h := min(usage.CacheCreation1HInputTokens, total)
+		w5m := total - w1h
+		bins := make([]ttlBin, 0, 2)
+		if w1h > 0 {
+			bins = append(bins, ttlBin{bucket: billingBucket1H, tokens: w1h})
+		}
+		if w5m > 0 {
+			bins = append(bins, ttlBin{bucket: billingBucket5M, tokens: w5m})
+		}
+		return bins
+	}
+	if !policy.Mode.Caches() {
+		return []ttlBin{{bucket: billingBucketUnknown, tokens: total}}
+	}
+	return []ttlBin{{bucket: billingBucket5M, tokens: total}}
+}
+
+func expandTTLBins(usage modelcall.TokenUsage, policy providerprofile.PromptCachePolicy, tmpl observability.PromptCachePhysicalWrite) []observability.PromptCachePhysicalWrite {
+	bins := ttlWriteBins(usage, policy)
+	if len(bins) == 0 {
+		return nil
+	}
+	out := make([]observability.PromptCachePhysicalWrite, len(bins))
+	for i, b := range bins {
+		w := tmpl
+		w.Tokens = b.tokens
+		w.BillingBucket = b.bucket
+		out[i] = w
+	}
+	return out
+}
+
+func attributePhysicalWrites(
+	usage modelcall.TokenUsage,
+	policy providerprofile.PromptCachePolicy,
+	changes []observability.PromptCacheSemanticChange,
+	entries []modelcall.PromptSourceEntry,
+	wirePos map[string]int,
+	namespaceChanged, isRefresh, expired bool,
+) []observability.PromptCachePhysicalWrite {
+	if usage.CacheCreationInputTokens <= 0 {
+		return nil
+	}
+	if isRefresh {
+		return expandTTLBins(usage, policy, observability.PromptCachePhysicalWrite{
+			Cause:            observability.BreakCauseRefreshMiss,
+			AttributionBasis: attributionBasisProviderTotal,
+		})
+	}
+	if namespaceChanged {
+		return expandTTLBins(usage, policy, observability.PromptCachePhysicalWrite{
+			Cause:            observability.BreakCauseNamespaceChange,
+			BoundaryTier:     "controls",
+			AttributionBasis: attributionBasisProviderTotal,
+		})
+	}
+	if len(changes) == 0 {
+		cause := observability.BreakCauseUnknown
+		if expired {
+			cause = observability.BreakCauseExpiry
+		}
+		return expandTTLBins(usage, policy, observability.PromptCachePhysicalWrite{
+			Cause:            cause,
+			AttributionBasis: attributionBasisProviderTotal,
+		})
+	}
+
+	// changes is already sorted by earliest final wire position.
+	earliest := changes[0]
+	earliestPos := wirePos[earliest.SourceID]
+	changedSet := make(map[string]bool, len(changes))
+	for _, ch := range changes {
+		changedSet[ch.SourceID] = true
+	}
+
+	// Find the actual last written checkpoint position so any unmarked history
+	// suffix beyond the last write checkpoint is treated as uncached input,
+	// never as a cache rewrite.
+	lastCheckpointPos, hasCheckpointBound := lastWrittenCheckpointPos(entries, wirePos)
+
+	// Compute modeled post-boundary bytes strictly excluding unchanged read
+	// prefixes before earliestPos and any unmarked suffix beyond lastCheckpointPos.
+	// Never invent token counts by prorating across tiers with potentially
+	// different bytes-per-token.
+	boundaryBytes, downstreamBytes, downstreamBlocks := 0, 0, 0
+	for _, entry := range entries {
+		p := wirePos[entry.SourceID]
+		if p < earliestPos {
+			continue // unchanged read prefix
+		}
+		if hasCheckpointBound && p > lastCheckpointPos {
+			continue // unmarked suffix beyond last written checkpoint
+		}
+		if p == earliestPos {
+			boundaryBytes += entry.ByteLen
+			continue
+		}
+		if entry.Tier != modelcall.PromptSourceTierTail && !changedSet[entry.SourceID] {
+			downstreamBytes += entry.ByteLen
+			downstreamBlocks++
+		}
+	}
+
+	return expandTTLBins(usage, policy, observability.PromptCachePhysicalWrite{
+		Cause:                     earliest.Cause,
+		BoundaryTier:              earliest.Tier,
+		BoundaryID:                earliest.SourceID,
+		BoundaryPosition:          earliestPos,
+		AttributionBasis:          attributionBasisProviderTotal,
+		ModeledBoundaryBytes:      boundaryBytes,
+		ModeledDownstreamBytes:    downstreamBytes,
+		DownstreamUnchangedBlocks: downstreamBlocks,
+	})
+}
+
+func lastWrittenCheckpointPos(entries []modelcall.PromptSourceEntry, wirePos map[string]int) (int, bool) {
+	last := -1
+	for _, entry := range entries {
+		if entry.CacheBreakpoint != api.PromptCacheTierNone {
+			if p, ok := wirePos[entry.SourceID]; ok && p > last {
+				last = p
+			}
+		}
+	}
+	return last, last >= 0
+}
+
+// ValidateBreakLedger checks I3 and I12 invariants on an observation:
+//   - No unattributed history edits.
+//   - Physical write attributions conserve WrittenTokens and per-TTL Written1HTokens.
+//   - Reported read + written tokens do not exceed inclusive InputTokens.
+func ValidateBreakLedger(obs observability.PromptCacheObservation) error {
+	for _, ch := range obs.SemanticChanges {
+		if ch.Unattributed && ch.Tier == string(modelcall.PromptSourceTierHistory) {
+			return fmt.Errorf("unattributed history edit on source %q (ord %d..%d, partial=%v)",
+				ch.SourceID, ch.OrdFrom, ch.OrdThrough, ch.PartialReceipt)
+		}
+	}
+	if obs.UsageReported && !obs.UsageIncomplete {
+		if obs.Written1HTokens < 0 || obs.Written1HTokens > obs.WrittenTokens {
+			return fmt.Errorf("invalid 1h write tokens %d for total written tokens %d",
+				obs.Written1HTokens, obs.WrittenTokens)
+		}
+		sum, sum1H := 0, 0
+		for _, w := range obs.PhysicalWrites {
+			if w.Tokens < 0 {
+				return fmt.Errorf("negative physical write attribution %d for cause %q", w.Tokens, w.Cause)
+			}
+			sum += w.Tokens
+			if w.BillingBucket == billingBucket1H {
+				sum1H += w.Tokens
+			}
+		}
+		if sum != obs.WrittenTokens {
+			return fmt.Errorf("physical write attribution total %d != written tokens %d", sum, obs.WrittenTokens)
+		}
+		if sum1H != obs.Written1HTokens {
+			return fmt.Errorf("physical write 1h attribution total %d != written 1h tokens %d", sum1H, obs.Written1HTokens)
+		}
+		if obs.InputTokens > 0 && obs.ReadTokens+obs.WrittenTokens > obs.InputTokens {
+			return fmt.Errorf("cache read (%d) + written (%d) exceeds input tokens (%d)",
+				obs.ReadTokens, obs.WrittenTokens, obs.InputTokens)
+		}
+	}
+	return nil
+}
+
+// cacheNamespaceKey constructs the opaque cache namespace tuple from route,
+// model, scope, and effective controls.
+func cacheNamespaceKey(scope observability.PromptCacheScope, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy) string {
+	if req.Provenance != nil && strings.TrimSpace(req.Provenance.CacheNamespace) != "" {
+		return strings.TrimSpace(req.Provenance.CacheNamespace)
+	}
+	if strings.TrimSpace(scope.CacheNamespace) != "" {
+		return strings.TrimSpace(scope.CacheNamespace)
+	}
+	return scope.ProviderID + "|" + scope.Model + "|" + policy.Mode.WireValue()
+}

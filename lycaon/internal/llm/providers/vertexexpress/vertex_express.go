@@ -111,13 +111,15 @@ func (p *Provider) newHTTPRequest(ctx context.Context, url string, body []byte) 
 }
 
 func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	attachWireProvenance(&req)
 	body, err := literaljson.Marshal(p.Prepare(req))
 	if err != nil {
 		return nil, err
 	}
 	model := p.ResolveModel(req)
 	url := p.modelURL(model, "generateContent", false)
-	req.ControlCapture.Record(body)
+	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectVertexExpress, body)
+	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
 	resp, err := p.doGenerateContentWithHTTPRetry(ctx, model, url, body)
 	if err != nil {
 		return nil, err
@@ -162,13 +164,15 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 }
 
 func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	attachWireProvenance(&req)
 	body, err := literaljson.Marshal(p.Prepare(req))
 	if err != nil {
 		return nil, err
 	}
 	model := p.ResolveModel(req)
 	url := p.modelURL(model, "streamGenerateContent", true)
-	req.ControlCapture.Record(body)
+	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectVertexExpress, body)
+	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
 	resp, err := p.doGenerateContentWithHTTPRetry(ctx, model, url, body) //nolint:bodyclose // The reader goroutine closes the body.
 	if err != nil {
 		return nil, err
@@ -187,7 +191,8 @@ func (p *Provider) doGenerateContentWithHTTPRetry(ctx context.Context, model, ur
 			if err != nil {
 				return nil, err
 			}
-			return p.client.Do(httpReq)
+			resp, _, err := providerwire.RecordHTTPAttempt(attemptCtx, modelcall.AttemptCaptureFromContext(attemptCtx), modelcall.WireDialectVertexExpress, httpReq, body, p.client.Do)
+			return resp, err
 		},
 		Describe: vertexExpressHTTPError,
 	})

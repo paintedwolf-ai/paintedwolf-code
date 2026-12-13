@@ -92,7 +92,7 @@ func (p *Provider) postChat(ctx context.Context, model string, body []byte, clie
 	if client == nil {
 		client = providerhttp.RequestClient()
 	}
-	resp, err := client.Do(req)
+	resp, _, err := providerwire.RecordHTTPAttempt(ctx, modelcall.AttemptCaptureFromContext(ctx), modelcall.WireDialectOpenAICompat, req, body, client.Do)
 	if err != nil {
 		return nil, err
 	}

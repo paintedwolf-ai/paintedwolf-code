@@ -132,7 +132,7 @@ func (p *Provider) ensureClient(ctx context.Context) (*bedrockruntime.Client, er
 // observed request.
 func (p *Provider) runtimeOptions() []func(*bedrockruntime.Options) {
 	return append(providerauth.BedrockRuntimeOptions(p.apiKey), func(o *bedrockruntime.Options) {
-		o.HTTPClient = providerhttp.NewStreamingClient(p.profile.CompleteResponseHeaderTimeout)
+		o.HTTPClient = newBedrockCaptureClient(providerhttp.NewStreamingClient(p.profile.CompleteResponseHeaderTimeout))
 		o.Retryer = aws.NopRetryer{}
 	})
 }
@@ -144,6 +144,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	}
 	model := p.ResolveModel(req)
 	input := p.buildConverseInput(req, model)
+	ctx, captureBinding := withBedrockCaptureBinding(ctx, req)
 	var lastErr error
 	var fault providerretry.Fault
 	var attempts int
@@ -162,6 +163,14 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 				return nil, err
 			}
 			completion := mapConverseOutput(out)
+			if captureBinding != nil && completion != nil {
+				captureBinding.mu.Lock()
+				seq := captureBinding.lastAttemptSeq
+				captureBinding.mu.Unlock()
+				if seq > 0 {
+					req.ControlCapture.BindPhysicalAttemptUsage(seq, modelcall.AttemptOutcomeSucceeded, &completion.Usage)
+				}
+			}
 			if modelcall.CompletionHasPayload(completion) {
 				return completion, modelcall.OutputTruncation(req, p.id, model, string(out.StopReason), completion.Usage, len(completion.ToolCalls) > 0)
 			}
@@ -470,8 +479,13 @@ func (p *Provider) CloseIdleConnections() {
 	p.clientMu.Lock()
 	defer p.clientMu.Unlock()
 	if p.client != nil {
-		if client, ok := p.client.Options().HTTPClient.(*http.Client); ok {
+		switch client := p.client.Options().HTTPClient.(type) {
+		case *http.Client:
 			providerhttp.Retire(client)
+		case *bedrockCaptureClient:
+			if client != nil && client.base != nil {
+				providerhttp.Retire(client.base)
+			}
 		}
 	}
 }
