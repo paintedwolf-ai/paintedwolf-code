@@ -481,6 +481,15 @@ func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedg
 		}
 		readFilter = rf
 	}
+	admitsDir := func(relPath string) bool {
+		if protectedpath.IsCredentialFile(relPath) {
+			return false
+		}
+		if readFilter != nil && !readFilter(relPath, true) {
+			return false
+		}
+		return true
+	}
 	admits := func(relPath string) bool {
 		if protectedpath.IsCredentialFile(relPath) {
 			return false
@@ -499,6 +508,7 @@ func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedg
 		Drafts:        drafts,
 		Extractor:     projectsource.DefaultDeclarationExtractor(),
 		Admits:        admits,
+		AdmitsDir:     admitsDir,
 		Limit:         0,
 	}
 
