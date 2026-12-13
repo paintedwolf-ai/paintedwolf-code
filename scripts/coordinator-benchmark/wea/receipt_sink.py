@@ -100,8 +100,10 @@ def serialize_and_screen(
     - The exact ASCII-JSON bytes returned in ``CheckedReceipt.raw_bytes`` are screened against
       ``CANARY_PREFIX`` and every raw/encoded spelling of ``forbidden_values``.
     - On screening failure, this function fails closed: it serializes and screens
-      ``failure_receipt``; if that fallback also fails screening, it emits the hardcoded
-      minimal failure payload (``_HARDCODED_MINIMAL_FAILURE``) so tainted bytes are never emitted.
+      ``failure_receipt`` (projected through ``allowlist`` when provided) and returns those
+      checked bytes with ``screened_clean=False``; if ``failure_receipt`` is empty or fails
+      screening, it falls back to ``_HARDCODED_MINIMAL_FAILURE``, and raises ``ValueError``
+      if even that hardcoded minimal receipt fails screening so tainted bytes are never returned.
     """
     allowed = tuple(allowlist) if allowlist is not None else None
     if allowed is not None:
