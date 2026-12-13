@@ -284,8 +284,13 @@ func fitTruncatedToolOutputWithBanner(preview, code, hint string, maxBytes int) 
 		return combined
 	}
 	banner := guidance.AppendOutputBanner("", code, hint)
-	if len(banner) > maxBytes {
-		return fitCompactTruncationIndicator(code, maxBytes)
+	if len(banner)+2 >= maxBytes {
+		compact := compactOutputBanner(code, hint)
+		if len(compact) <= maxBytes {
+			banner = compact
+		} else if len(banner) > maxBytes {
+			return fitCompactTruncationIndicator(code, maxBytes)
+		}
 	}
 	if len(banner) == maxBytes {
 		return banner
@@ -311,6 +316,20 @@ func fitTruncatedToolOutputWithBanner(preview, code, hint string, maxBytes int) 
 		return banner
 	}
 	return cut + "\n\n" + banner
+}
+
+// compactOutputBanner preserves the relative spill path, read hint, and hint
+// code when the full verbose guidance banner would crowd out the inline preview.
+func compactOutputBanner(code, hint string) string {
+	prefix := tooloutput.ToolOutputSpillDir + "/"
+	if idx := strings.Index(hint, prefix); idx >= 0 {
+		rest := hint[idx:]
+		if end := strings.IndexAny(rest, " \t\r\n\"'`;,)("); end >= 0 {
+			rest = rest[:end]
+		}
+		return guidance.AppendOutputBanner("", code, "Spilled to "+rest+"; read with sed -n 1,50p.")
+	}
+	return guidance.AppendOutputBanner("", code, "Output truncated.")
 }
 
 // fitCompactTruncationIndicator preserves the truncation indicator and code
