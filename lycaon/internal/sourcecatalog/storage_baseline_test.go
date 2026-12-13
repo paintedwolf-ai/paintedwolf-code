@@ -2,15 +2,17 @@ package sourcecatalog
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -19,57 +21,83 @@ import (
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
-func generateIS01ScaleFiles(t *testing.T, rootDir string, dirs, filesPerDir int) int {
+// generateIS01CanonicalScaleTree matches programtest.GenerateScaleCorpus (seed 701)
+// identically so storage and command baselines share the exact same fixture & SHA-256.
+func generateIS01CanonicalScaleTree(t *testing.T, rootDir string, dirs, filesPerDir int) (int, string) {
 	t.Helper()
+	const seed uint64 = 701
+	targetCount := min(10, dirs)
+	sharedDecl := min(250, dirs*filesPerDir)
 	testutil.FailErr(t, "mkdir root", os.MkdirAll(rootDir, 0o755))
+
+	type dirRank struct {
+		dir  int
+		rank [32]byte
+	}
+	ranks := make([]dirRank, dirs)
+	for d := 0; d < dirs; d++ {
+		ranks[d] = dirRank{dir: d, rank: sha256.Sum256([]byte(fmt.Sprintf("%d:%04d", seed, d)))}
+	}
+	sort.Slice(ranks, func(i, j int) bool {
+		for k := range 32 {
+			if ranks[i].rank[k] != ranks[j].rank[k] {
+				return ranks[i].rank[k] < ranks[j].rank[k]
+			}
+		}
+		return ranks[i].dir < ranks[j].dir
+	})
+	targetDirs := make(map[int]int, targetCount)
+	for i := 0; i < targetCount && i < len(ranks); i++ {
+		targetDirs[ranks[i].dir] = i
+	}
+
+	hasher := sha256.New()
+	halfPerDir := filesPerDir / 2
 	seq := 0
 	for d := 0; d < dirs; d++ {
 		dirRel := fmt.Sprintf("d%04d", d)
 		dirAbs := filepath.Join(rootDir, dirRel)
 		testutil.FailErr(t, "mkdir dir", os.MkdirAll(dirAbs, 0o755))
+		targetIdx, isTargetDir := targetDirs[d]
 		for f := 0; f < filesPerDir; f++ {
-			name := fmt.Sprintf("half_f%06d.go", seq)
-			if f >= filesPerDir/2 {
+			var name string
+			if isTargetDir {
+				switch {
+				case f == 0:
+					name = fmt.Sprintf("crossbar_target_%02d.go", targetIdx)
+				case f <= halfPerDir:
+					name = fmt.Sprintf("half_f%06d.go", seq)
+				default:
+					name = fmt.Sprintf("rest_f%06d.go", seq)
+				}
+			} else if f < halfPerDir {
+				name = fmt.Sprintf("half_f%06d.go", seq)
+			} else {
 				name = fmt.Sprintf("rest_f%06d.go", seq)
 			}
-			body := fmt.Sprintf("package %s\n\nfunc Sym%06d() int { return %d }\n", dirRel, seq, seq)
+			rel := dirRel + "/" + name
+			declName := fmt.Sprintf("Sym%06d", seq)
+			if seq < sharedDecl {
+				declName = fmt.Sprintf("SearchSourceItem%03d", seq)
+			}
+			body := fmt.Sprintf("package %s\n\nfunc %s() int { return %d }\n", dirRel, declName, seq)
+			if isTargetDir && f == 0 {
+				body += "// xqztarget marker\n"
+			}
 			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dirAbs, name), []byte(body), 0o644))
+			_, _ = fmt.Fprintf(hasher, "%s\x00%s\x00", rel, body)
 			seq++
 		}
 	}
-	return seq
+	return seq, hex.EncodeToString(hasher.Sum(nil))
 }
 
-func cpuTimeSeconds() float64 {
-	var ru syscall.Rusage
-	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
-		return 0
-	}
-	return float64(ru.Utime.Sec) + float64(ru.Utime.Usec)/1e6 + float64(ru.Stime.Sec) + float64(ru.Stime.Usec)/1e6
-}
-
-// TestIS01CatalogStorageBaseline exercises the real persistent TreeStores SQLite
-// index isolated under LYCAON_CONFIG_DIR, verifying confinement, pre-write WAL
-// peak sampling, sqlite_master schema (zero path-trigram tables), cold + incremental
-// build CPU/wall work, and linked-checkout storage.
-func TestIS01CatalogStorageBaseline(t *testing.T) {
-	cfgDir := t.TempDir()
-	t.Setenv("LYCAON_CONFIG_DIR", cfgDir)
-
-	dirs, filesPerDir := 20, 50
-	if os.Getenv("PW_IS01_SCALE") == "100k" {
-		dirs, filesPerDir = 1000, 100
-	}
-	rootDir := filepath.Join(t.TempDir(), "checkout")
-	totalFiles := generateIS01ScaleFiles(t, rootDir, dirs, filesPerDir)
-
+func measureRootStorage(t *testing.T, cfgDir, projectID string, root Root) (map[string]any, *Catalog, *indexStore, TreeStatus) {
+	t.Helper()
 	catalog := New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
-	root := Root{ID: "is01-r1", Path: rootDir}
 
-	// Admit store metadata BEFORE starting writes so we sample the exact WAL path
-	// and verify strict confinement under cfgDir.
-	store, err := catalog.Trees.indexStore(t.Context(), "is01-baseline", root)
+	store, err := catalog.Trees.indexStore(t.Context(), projectID, root)
 	testutil.FailErr(t, "admit index store", err)
 	if !strings.HasPrefix(store.file, cfgDir+string(filepath.Separator)) {
 		t.Fatalf("index DB %q escaped isolated LYCAON_CONFIG_DIR %q", store.file, cfgDir)
@@ -130,7 +158,7 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	var reader *IndexReader
 	var status TreeStatus
 	for deadline := time.Now().Add(120 * time.Second); time.Now().Before(deadline); {
-		reader, status, err = catalog.Trees.OpenIndex(t.Context(), "is01-baseline", root, 500*time.Millisecond)
+		reader, status, err = catalog.Trees.OpenIndex(t.Context(), projectID, root, 500*time.Millisecond)
 		testutil.FailErr(t, "open persistent index", err)
 		if reader != nil {
 			if status.Complete {
@@ -158,15 +186,12 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	walksDelta := workcount.For("catalog_walks_completed").Count(root.ID) - beforeWalks
 	fullDelta := workcount.For("catalog_walks_full").Count(root.ID) - beforeFull
 	if walksDelta < 1 {
+		_ = reader.Close()
 		t.Fatalf("expected >=1 completed catalog walk, got %d", walksDelta)
 	}
 
 	fileCount, err := reader.FileCount(t.Context(), FileScope{Audience: AgentAudience, IncludeHidden: true})
 	testutil.FailErr(t, "indexed file count", err)
-	if fileCount != totalFiles {
-		_ = reader.Close()
-		t.Fatalf("indexed file count=%d, want %d", fileCount, totalFiles)
-	}
 
 	rows, err := reader.tx.QueryContext(t.Context(), `SELECT type || ':' || name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`)
 	testutil.FailErr(t, "query sqlite_master", err)
@@ -187,6 +212,66 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 		}
 	}
 
+	preInfo, err := os.Stat(store.file)
+	testutil.FailErr(t, "stat index db pre-checkpoint", err)
+	dbConn, err := sql.Open("sqlite", store.file)
+	testutil.FailErr(t, "open index db for checkpoint", err)
+	var busy, logPages, checkpointed int
+	testutil.FailErr(t, "wal_checkpoint(TRUNCATE)", dbConn.QueryRowContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logPages, &checkpointed))
+	testutil.FailErr(t, "close checkpoint conn", dbConn.Close())
+	if busy != 0 {
+		t.Fatalf("wal_checkpoint(TRUNCATE) reported busy=%d (log=%d checkpointed=%d)", busy, logPages, checkpointed)
+	}
+	postInfo, err := os.Stat(store.file)
+	testutil.FailErr(t, "stat index db post-checkpoint", err)
+
+	var structBytes int64
+	if sInfo, serr := os.Stat(store.structureFile); serr == nil {
+		structBytes = sInfo.Size()
+	}
+
+	metrics := map[string]any{
+		"isolated_config_dir":    cfgDir,
+		"files":                  fileCount,
+		"cold_build_ms":          float64(coldDur.Microseconds()) / 1000.0,
+		"cold_cpu_s":             coldCPU,
+		"walks_completed_delta":  walksDelta,
+		"walks_full_delta":       fullDelta,
+		"index_db_pre_bytes":     preInfo.Size(),
+		"index_db_checked_bytes": postInfo.Size(),
+		"checkpoint_busy":        busy,
+		"checkpoint_log_pages":   logPages,
+		"checkpointed_pages":     checkpointed,
+		"peak_wal_bytes":         peakWAL.Load(),
+		"wal_samples":            walSamples.Load(),
+		"wal_nonzero_samples":    walNonZero.Load(),
+		"structure_file_bytes":   structBytes,
+		"schema_objects":         schemaObjs,
+	}
+	return metrics, catalog, store, status
+}
+
+// TestIS01CatalogStorageBaseline exercises the real persistent TreeStores SQLite
+// index isolated under LYCAON_CONFIG_DIR over the canonical seed-701 corpus
+// (plus an optional real clean linked Painted Wolf checkout when PW_IS01_LINKED_CHECKOUT is set).
+func TestIS01CatalogStorageBaseline(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", cfgDir)
+
+	dirs, filesPerDir := 20, 50
+	if os.Getenv("PW_IS01_SCALE") == "100k" {
+		dirs, filesPerDir = 1000, 100
+	}
+	rootDir := filepath.Join(t.TempDir(), "checkout")
+	totalFiles, fixtureHash := generateIS01CanonicalScaleTree(t, rootDir, dirs, filesPerDir)
+
+	root := Root{ID: "is01-r1", Path: rootDir}
+	metrics, catalog, _, status := measureRootStorage(t, cfgDir, "is01-baseline", root)
+	if metrics["files"].(int) != totalFiles {
+		t.Fatalf("indexed file count=%d, want %d", metrics["files"].(int), totalFiles)
+	}
+	metrics["fixture_sha256"] = fixtureHash
+
 	// Incremental update measurement: add one file and notify the catalog with structural path.
 	incTarget := filepath.Join(rootDir, "d0000", "inc_added.go")
 	testutil.FailErr(t, "add file for incremental build", os.WriteFile(incTarget, []byte("package d0000\n\nfunc IncAdded() int { return 999 }\n"), 0o644))
@@ -194,11 +279,9 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	incCPUBefore := cpuTimeSeconds()
 	incStart := time.Now()
 	catalog.InvalidateRootChange(rootDir, []string{"d0000/inc_added.go"}, repochange.StructuralPathSet{Paths: []string{"d0000/inc_added.go"}})
-	var incReader *IndexReader
-	var incStatus TreeStatus
 	incAdvanced := false
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
-		incReader, incStatus, err = catalog.Trees.OpenIndex(t.Context(), "is01-baseline", root, 200*time.Millisecond)
+		incReader, incStatus, err := catalog.Trees.OpenIndex(t.Context(), "is01-baseline", root, 200*time.Millisecond)
 		testutil.FailErr(t, "reopen after incremental change", err)
 		if incReader != nil {
 			_ = incReader.Close()
@@ -218,79 +301,27 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	if incFullDelta != 0 {
 		t.Fatalf("expected 0 full walks on named incremental change, got %d", incFullDelta)
 	}
+	metrics["incremental_ms"] = float64(incDur.Microseconds()) / 1000.0
+	metrics["incremental_cpu_s"] = incCPU
+	metrics["incremental_full_delta"] = incFullDelta
 
-	// Checkpoint and measure final DB bytes separately from peak WAL.
-	preInfo, err := os.Stat(store.file)
-	testutil.FailErr(t, "stat index db pre-checkpoint", err)
-	dbConn, err := sql.Open("sqlite", store.file)
-	testutil.FailErr(t, "open index db for checkpoint", err)
-	var busy, logPages, checkpointed int
-	testutil.FailErr(t, "wal_checkpoint(TRUNCATE)", dbConn.QueryRowContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logPages, &checkpointed))
-	testutil.FailErr(t, "close checkpoint conn", dbConn.Close())
-	postInfo, err := os.Stat(store.file)
-	testutil.FailErr(t, "stat index db post-checkpoint", err)
-
-	var structBytes int64
-	if sInfo, serr := os.Stat(store.structureFile); serr == nil {
-		structBytes = sInfo.Size()
+	// Opt-in real clean linked Painted Wolf checkout measurement (zero source mutation).
+	if linkedPath := os.Getenv("PW_IS01_LINKED_CHECKOUT"); linkedPath != "" {
+		linkedCfg := t.TempDir()
+		t.Setenv("LYCAON_CONFIG_DIR", linkedCfg)
+		linkedRoot := Root{ID: "is01-linked-real", Path: linkedPath}
+		linkedMetrics, _, _, _ := measureRootStorage(t, linkedCfg, "is01-linked-real", linkedRoot)
+		linkedMetrics["checkout_path"] = linkedPath
+		metrics["real_linked_checkout"] = linkedMetrics
 	}
 
-	// Linked-checkout storage check (second attached root in the same isolated config dir).
-	linkedDir := filepath.Join(t.TempDir(), "linked-checkout")
-	linkedFiles := generateIS01ScaleFiles(t, linkedDir, 5, 20)
-	linkedRoot := Root{ID: "is01-linked", Path: linkedDir}
-	var linkedReader *IndexReader
-	var linkedStatus TreeStatus
-	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
-		linkedReader, linkedStatus, err = catalog.Trees.OpenIndex(t.Context(), "is01-baseline", linkedRoot, 200*time.Millisecond)
-		testutil.FailErr(t, "open linked checkout index", err)
-		if linkedReader != nil {
-			if linkedStatus.Complete {
-				break
-			}
-			_ = linkedReader.Close()
-			linkedReader = nil
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if linkedReader == nil || !linkedStatus.Complete {
-		t.Fatalf("linked checkout index did not complete: status=%+v", linkedStatus)
-	}
-	linkedCount, err := linkedReader.FileCount(t.Context(), FileScope{Audience: AgentAudience, IncludeHidden: true})
-	testutil.FailErr(t, "linked file count", err)
-	linkedStoreFile := linkedReader.store.file
-	testutil.FailErr(t, "close linked reader", linkedReader.Close())
-	if linkedCount != linkedFiles {
-		t.Fatalf("linked checkout file count=%d, want %d", linkedCount, linkedFiles)
-	}
-	if !strings.HasPrefix(linkedStoreFile, cfgDir+string(filepath.Separator)) {
-		t.Fatalf("linked index DB %q escaped isolated LYCAON_CONFIG_DIR %q", linkedStoreFile, cfgDir)
-	}
-
-	t.Logf("IS01 storage baseline (isolated): files=%d cold=%s cold_cpu=%.3fs inc=%s inc_cpu=%.3fs inc_full_delta=%d walks=%d full=%d pre_db=%d checkpointed_db=%d peak_wal=%d wal_samples=%d wal_nonzero=%d struct_bytes=%d linked_files=%d schema_objects=%d",
-		fileCount, coldDur, coldCPU, incDur, incCPU, incFullDelta, walksDelta, fullDelta, preInfo.Size(), postInfo.Size(), peakWAL.Load(), walSamples.Load(), walNonZero.Load(), structBytes, linkedCount, len(schemaObjs))
+	t.Logf("IS01 storage baseline (canonical seed-701): hash=%s files=%d cold=%.1fms cold_cpu=%.3fs inc=%.2fms inc_cpu=%.3fs inc_full_delta=%d checkpointed_db=%d peak_wal=%d wal_samples=%d",
+		fixtureHash[:12], metrics["files"].(int), metrics["cold_build_ms"].(float64), metrics["cold_cpu_s"].(float64),
+		metrics["incremental_ms"].(float64), incCPU, incFullDelta, metrics["index_db_checked_bytes"].(int64), metrics["peak_wal_bytes"].(int64), metrics["wal_samples"].(int64))
 
 	if receiptDir := os.Getenv("PW_IS01_RECEIPT_DIR"); receiptDir != "" {
 		testutil.FailErr(t, "mkdir receiptDir", os.MkdirAll(receiptDir, 0o755))
-		payload, err := json.MarshalIndent(map[string]any{
-			"isolated_config_dir":    cfgDir,
-			"files":                  fileCount,
-			"cold_build_ms":          float64(coldDur.Microseconds()) / 1000.0,
-			"cold_cpu_s":             coldCPU,
-			"incremental_ms":         float64(incDur.Microseconds()) / 1000.0,
-			"incremental_cpu_s":      incCPU,
-			"incremental_full_delta": incFullDelta,
-			"walks_completed_delta":  walksDelta,
-			"walks_full_delta":       fullDelta,
-			"index_db_pre_bytes":     preInfo.Size(),
-			"index_db_checked_bytes": postInfo.Size(),
-			"peak_wal_bytes":         peakWAL.Load(),
-			"wal_samples":            walSamples.Load(),
-			"wal_nonzero_samples":    walNonZero.Load(),
-			"structure_file_bytes":   structBytes,
-			"linked_checkout_files":  linkedCount,
-			"schema_objects":         schemaObjs,
-		}, "", "  ")
+		payload, err := json.MarshalIndent(metrics, "", "  ")
 		testutil.FailErr(t, "marshal storage baseline", err)
 		testutil.FailErr(t, "write storage baseline", os.WriteFile(filepath.Join(receiptDir, "storage-baseline.json"), payload, 0o644))
 	}

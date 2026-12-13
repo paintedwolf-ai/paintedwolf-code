@@ -317,53 +317,38 @@ func BenchmarkIS01CommandSearchBaseline(b *testing.B) {
 			b.Logf("fixture=%s files=%d half=%d", manifest.FixtureSHA256[:12], manifest.Files, wantHalf)
 			for _, s := range shapes {
 				b.Run(s.name, func(b *testing.B) {
-					// Verify exact full-stream count before the timed loop (handles shapes
-					// whose full stdout exceeds the inline ProgramOutcome projection cap).
-					countRaw := f.run(b, s.program+" | wc -l")
-					var countOut command.ProgramOutcome
-					testutil.FailErr(b, "unmarshal count "+s.name, json.Unmarshal([]byte(countRaw), &countOut))
-					var gotCount int
-					if _, err := fmt.Sscanf(strings.TrimSpace(countOut.Stdout), "%d", &gotCount); err != nil {
-						b.Fatalf("%s: parse wc -l output %q: %v", s.name, countOut.Stdout, err)
+					// Capture the FULL ordered emitted byte stream outside b.Loop() via
+					// redirection so truncation never hides tail paths/ordering, and verify
+					// exact status, line count, and full-stream SHA-256 separately from timing.
+					verifyFile := "is01_verify_" + s.name + ".out"
+					verifyAbs := filepath.Join(f.Dir, verifyFile)
+					_ = os.Remove(verifyAbs)
+					vRaw := f.run(b, s.program+" > "+verifyFile)
+					var vOut command.ProgramOutcome
+					testutil.FailErr(b, "unmarshal verify "+s.name, json.Unmarshal([]byte(vRaw), &vOut))
+					if vOut.Status != 0 {
+						b.Fatalf("%s: verify status=%d stderr=%q", s.name, vOut.Status, vOut.Stderr)
+					}
+					fullBytes, err := os.ReadFile(verifyAbs)
+					testutil.FailErr(b, "read full stream "+s.name, err)
+					_ = os.Remove(verifyAbs)
+
+					gotCount := 0
+					if len(fullBytes) > 0 {
+						gotCount = bytes.Count(fullBytes, []byte{'\n'})
 					}
 					if gotCount != s.wantLines {
 						b.Fatalf("%s: full stream line count=%d, want %d", s.name, gotCount, s.wantLines)
 					}
+					fullDigest := sha256.Sum256(fullBytes)
+					b.Logf("shape=%s lines=%d full_stream_bytes=%d full_stdout_sha256=%x", s.name, gotCount, len(fullBytes), fullDigest)
 
-					verify := func(raw string) string {
-						var out command.ProgramOutcome
-						testutil.FailErr(b, "unmarshal "+s.name, json.Unmarshal([]byte(raw), &out))
-						if out.Status != 0 {
-							b.Fatalf("%s: status=%d stderr=%q", s.name, out.Status, out.Stderr)
-						}
-						if !out.Truncated {
-							trimmed := strings.TrimSpace(out.Stdout)
-							gotLines := 0
-							if trimmed != "" {
-								gotLines = len(strings.Split(trimmed, "\n"))
-							}
-							if gotLines != s.wantLines {
-								b.Fatalf("%s: inline line count=%d, want %d", s.name, gotLines, s.wantLines)
-							}
-						}
-						payload := []byte(out.Stdout)
-						if out.Truncated && len(payload) > 4096 {
-							// Truncated inline previews append a per-call output ref footer;
-							// hash the deterministic leading path prefix for loop stability.
-							payload = payload[:4096]
-						}
-						sum := sha256.Sum256(payload)
-						return hex.EncodeToString(sum[:8])
-					}
-					digest := verify(f.run(b, s.program))
-					b.Logf("shape=%s lines=%d stdout_sha256_prefix=%s", s.name, gotCount, digest)
+					// Warmup once, then time ONLY the command itself with zero verification overhead.
+					f.run(b, s.program)
 					b.ReportAllocs()
 					b.ResetTimer()
 					for b.Loop() {
-						gotDigest := verify(f.run(b, s.program))
-						if gotDigest != digest {
-							b.Fatalf("%s: stdout digest drifted %s != %s", s.name, gotDigest, digest)
-						}
+						f.run(b, s.program)
 					}
 				})
 			}
