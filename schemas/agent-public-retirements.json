@@ -252,6 +252,18 @@
     "paintedwolf.board_empty_skip_to_verify": {
       "version": 1,
       "summary": "A pack_board view reported no entries; the board text always states its current state, so no separate notice is raised."
+    },
+    "paintedwolf.batch_ready_ignoring_progress": {
+      "version": 1,
+      "summary": "Host fact of type bool; replaced by shared assignment report eligibility gating."
+    },
+    "paintedwolf.synthesis_delay_count": {
+      "version": 1,
+      "summary": "Host fact of type int; replaced by shared assignment report eligibility gating."
+    },
+    "paintedwolf.turn_tools": {
+      "version": 1,
+      "summary": "Host fact of type list<string>; removed unused host fact with no active anchor consumers."
     }
   },
   "vocabularies": {
@@ -588,7 +600,19 @@
       ],
       "paintedwolf.max_lines": [
         "paintedwolf.max_rows"
-      ]
+      ],
+      "paintedwolf.batch_ready_ignoring_progress": {
+        "content_contract": "paintedwolf.batch_ready_ignoring_progress",
+        "version": 1
+      },
+      "paintedwolf.synthesis_delay_count": {
+        "content_contract": "paintedwolf.synthesis_delay_count",
+        "version": 1
+      },
+      "paintedwolf.turn_tools": {
+        "content_contract": "paintedwolf.turn_tools",
+        "version": 1
+      }
     },
     "rejection_codes": {
       "COMMAND_PROGRAMS_DISABLED": [
