@@ -459,7 +459,6 @@ func evaluatePairedSide(
 			Model:          parsed.Model,
 			AccountScope:   sideTag,
 			WorkspaceScope: receipt.Summary.CellID,
-			ControlsDigest: parsed.ControlsDigest,
 		}
 		simRes, err := sim.Simulate(promptcachesim.SimRequest{
 			Namespace: ns,
@@ -1324,8 +1323,9 @@ func testPC11FaultStandingAndRootGuidance(t *testing.T) {
 	if vp1.Positions[0].ContentHash != vp2.Positions[0].ContentHash {
 		t.Fatal("valid control: expected identical standing digest across requests (I1/I14)")
 	}
-	if !strings.Contains(vp1.Positions[0].RawText, "ROOT_AGENTS_GUIDANCE") || strings.Contains(vp1.Positions[len(vp1.Positions)-1].RawText, "ROOT_AGENTS_GUIDANCE") {
-		t.Fatal("valid control: expected root guidance before history, not in tail")
+	inSysValid, inTailValid := inspectAnthropicRootGuidancePlacement(t, validReq1, "ROOT_AGENTS_GUIDANCE")
+	if !inSysValid || inTailValid {
+		t.Fatalf("valid control: expected root guidance before history, not in tail (inSys=%v inTail=%v)", inSysValid, inTailValid)
 	}
 
 	// Fault A (I1/I14): request-lifetime field rendered in standing mutates
@@ -1344,18 +1344,14 @@ func testPC11FaultStandingAndRootGuidance(t *testing.T) {
 	tailRootReq := buildAnthropicWireJSON(t, strings.Repeat("standing ", 100), []string{strings.Repeat("h1 ", 80)}, "tail1 "+rootGuidance, false)
 	tp, err := promptcachesim.ParseAnthropicRequest(tailRootReq, profile, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
 	testutil.FailErr(t, "parse tail root guidance", err)
-	rootPos := -1
-	for i, pos := range tp.Positions {
-		if strings.Contains(pos.RawText, "ROOT_AGENTS_GUIDANCE") {
-			rootPos = i
-		}
-	}
-	if rootPos != len(tp.Positions)-1 || !tp.Positions[rootPos].Volatile {
-		t.Fatalf("expected root guidance placement detector to flag volatile tail position, pos=%d/%d", rootPos, len(tp.Positions))
+	inSysFault, inTailFault := inspectAnthropicRootGuidancePlacement(t, tailRootReq, "ROOT_AGENTS_GUIDANCE")
+	if inSysFault || !inTailFault || !tp.Positions[len(tp.Positions)-1].Volatile {
+		t.Fatalf("expected root guidance placement detector to flag volatile tail position (inSys=%v inTail=%v tailVolatile=%v)",
+			inSysFault, inTailFault, tp.Positions[len(tp.Positions)-1].Volatile)
 	}
 
 	ref := []WorkloadStepSpec{{
-		LogicalID: "step-1", StepIndex: 1, Checkpoint: "cp1",
+		LogicalID: "step-1", AttemptIndex: 1, StepIndex: 1, Checkpoint: "cp1",
 		ProducerKind: modelcall.ProducerCoordinator, Route: "anthropic", Model: "claude-opus-4-6",
 		ReferenceBins:     promptcachesim.BillingBins{TotalInput: 1000, Read: 900, Uncached: 100},
 		PriceSchedule:     sched,
@@ -1364,7 +1360,7 @@ func testPC11FaultStandingAndRootGuidance(t *testing.T) {
 	}}
 	// Valid control under I18 passes cleanly.
 	cleanReport := EvaluateWorkloadCost("pc11-root-guidance-clean", ref, []CandidateStepObservation{{
-		LogicalID: "step-1", StepIndex: 1, ProducerKind: modelcall.ProducerCoordinator,
+		LogicalID: "step-1", AttemptIndex: 1, StepIndex: 1, ProducerKind: modelcall.ProducerCoordinator,
 		Route: "anthropic", Model: "claude-opus-4-6",
 		Bins: promptcachesim.BillingBins{TotalInput: 1000, Read: 900, Uncached: 100},
 	}})
@@ -1373,13 +1369,42 @@ func testPC11FaultStandingAndRootGuidance(t *testing.T) {
 	}
 	// Faulty tail-repeated root guidance fails I18.
 	badReport := EvaluateWorkloadCost("pc11-root-guidance-tail", ref, []CandidateStepObservation{{
-		LogicalID: "step-1", StepIndex: 1, ProducerKind: modelcall.ProducerCoordinator,
+		LogicalID: "step-1", AttemptIndex: 1, StepIndex: 1, ProducerKind: modelcall.ProducerCoordinator,
 		Route: "anthropic", Model: "claude-opus-4-6",
 		Bins: promptcachesim.BillingBins{TotalInput: 5500, Read: 900, Uncached: 4600},
 	}})
 	if !badReport.HasViolation("I18", "") {
 		t.Fatalf("expected I18 violation when root guidance moves into tail, got %+v", badReport.Violations)
 	}
+}
+
+func inspectAnthropicRootGuidancePlacement(t *testing.T, raw json.RawMessage, sentinel string) (inSystem, inTail bool) {
+	t.Helper()
+	var wire struct {
+		System []struct {
+			Text string `json:"text"`
+		} `json:"system"`
+		Messages []struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	testutil.FailErr(t, "decode anthropic wire for placement check", json.Unmarshal(raw, &wire))
+	for _, blk := range wire.System {
+		if strings.Contains(blk.Text, sentinel) {
+			inSystem = true
+		}
+	}
+	if len(wire.Messages) > 0 {
+		last := wire.Messages[len(wire.Messages)-1]
+		for _, blk := range last.Content {
+			if strings.Contains(blk.Text, sentinel) {
+				inTail = true
+			}
+		}
+	}
+	return inSystem, inTail
 }
 
 func testPC11FaultHiddenIllegalEdit(t *testing.T) {
@@ -1458,7 +1483,7 @@ func testPC11FaultMarkerTailAndOmittedBridge(t *testing.T) {
 	raw1 := buildAnthropicWireJSON(t, sys, baseHistory, "tail", false)
 	p1, err := promptcachesim.ParseAnthropicRequest(raw1, profile, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
 	testutil.FailErr(t, "parse base", err)
-	ns := promptcachesim.Namespace{RouteID: "anthropic-direct", Model: p1.Model, ControlsDigest: p1.ControlsDigest}
+	ns := promptcachesim.Namespace{RouteID: "anthropic-direct", Model: p1.Model}
 	_, err = sim.Simulate(promptcachesim.SimRequest{Namespace: ns, Profile: profile, Counter: counter, Parsed: p1})
 	testutil.FailErr(t, "sim base", err)
 
@@ -1597,7 +1622,7 @@ func runSimulatedRebuildTrace(t *testing.T, rebuildEveryRequest bool) []Observed
 		wire := buildAnthropicWireJSON(t, sys, rendered, fmt.Sprintf("tail-%d", step), false)
 		parsed, err := promptcachesim.ParseAnthropicRequest(wire, profile, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
 		testutil.FailErr(t, "parse rebuild trace step", err)
-		ns := promptcachesim.Namespace{RouteID: "anthropic-direct", Model: parsed.Model, ControlsDigest: parsed.ControlsDigest}
+		ns := promptcachesim.Namespace{RouteID: "anthropic-direct", Model: parsed.Model}
 		res, err := sim.Simulate(promptcachesim.SimRequest{Namespace: ns, Profile: profile, Counter: counter, Parsed: parsed})
 		testutil.FailErr(t, "sim rebuild trace step", err)
 
@@ -1672,7 +1697,7 @@ func testPC11FaultRefreshAccountingAndSkip(t *testing.T) {
 	prefixWire := buildAnthropicWireJSON(t, strings.Repeat("standing ", 100), []string{strings.Repeat("hist ", 120)}, "", false)
 	parsed, err := promptcachesim.ParseAnthropicRequest(prefixWire, profile, counter, promptcachesim.ParseOptions{})
 	testutil.FailErr(t, "parse refresh prefix", err)
-	ns := promptcachesim.Namespace{RouteID: "anthropic-direct", Model: parsed.Model, ControlsDigest: parsed.ControlsDigest}
+	ns := promptcachesim.Namespace{RouteID: "anthropic-direct", Model: parsed.Model}
 	_, err = sim.Simulate(promptcachesim.SimRequest{Namespace: ns, Profile: profile, Counter: counter, Parsed: parsed})
 	testutil.FailErr(t, "seed refresh prefix", err)
 
@@ -1841,7 +1866,7 @@ func testPC11FaultExplicitWindowLimits(t *testing.T) {
 	// beyond the auto content-sizing ceiling for the same true window.
 	sched := mustSyntheticTariff(t)
 	ref := []WorkloadStepSpec{{
-		LogicalID: "exp-1", StepIndex: 1, Checkpoint: "cp1",
+		LogicalID: "exp-1", AttemptIndex: 1, StepIndex: 1, Checkpoint: "cp1",
 		ProducerKind: modelcall.ProducerCoordinator, Route: "anthropic", Model: "claude-opus-4-6",
 		ReferenceBins:     promptcachesim.BillingBins{TotalInput: 250000, Read: 240000, Uncached: 10000},
 		PriceSchedule:     sched,
@@ -1853,7 +1878,7 @@ func testPC11FaultExplicitWindowLimits(t *testing.T) {
 	}}
 	// Valid control: legal explicit history (250k) with inline tool payload within limit.
 	validReport := EvaluateWorkloadCost("pc11-explicit-valid", ref, []CandidateStepObservation{{
-		LogicalID: "exp-1", StepIndex: 1, ProducerKind: modelcall.ProducerCoordinator,
+		LogicalID: "exp-1", AttemptIndex: 1, StepIndex: 1, ProducerKind: modelcall.ProducerCoordinator,
 		Route: "anthropic", Model: "claude-opus-4-6",
 		Bins:                   promptcachesim.BillingBins{TotalInput: 250000, Read: 240000, Uncached: 10000},
 		SerializedInputTokens:  250000,
@@ -1865,7 +1890,7 @@ func testPC11FaultExplicitWindowLimits(t *testing.T) {
 	}
 	// Faulty explicit-window content growth exceeds MaxToolResultBytes (I17).
 	faultReport := EvaluateWorkloadCost("pc11-explicit-growth-fault", ref, []CandidateStepObservation{{
-		LogicalID: "exp-1", StepIndex: 1, ProducerKind: modelcall.ProducerCoordinator,
+		LogicalID: "exp-1", AttemptIndex: 1, StepIndex: 1, ProducerKind: modelcall.ProducerCoordinator,
 		Route: "anthropic", Model: "claude-opus-4-6",
 		Bins:                   promptcachesim.BillingBins{TotalInput: 250000, Read: 240000, Uncached: 10000},
 		SerializedInputTokens:  250000,
