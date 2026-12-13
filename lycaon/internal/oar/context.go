@@ -198,6 +198,15 @@ func (gc *GuardContext) snapshotLazyObservations() map[string]lazyObservation {
 	return out
 }
 
+func (gc *GuardContext) lazyVersion() int {
+	if gc == nil {
+		return 0
+	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	return len(gc.lazy.computed) + len(gc.lazy.observations)
+}
+
 // RegisterProvider registers a lazy fact provider by catalogue name.
 func (gc *GuardContext) RegisterProvider(name string, p FactProvider) {
 	if gc == nil || name == "" || p == nil {

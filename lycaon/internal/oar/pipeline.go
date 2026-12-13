@@ -337,7 +337,7 @@ func (p *GuardPipeline) evalRule(ctx context.Context, holder *evalHolder, r *Rul
 		if decl == nil {
 			decl = gc.effectiveDeclaration()
 		}
-		act, actErr := activationWithDeclaration(gc, decl)
+		act, actErr := holder.activationFor(gc, decl, r.Kind == KindDetector)
 		if actErr != nil {
 			return TraceErrored, actErr
 		}
