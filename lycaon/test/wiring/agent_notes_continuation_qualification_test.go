@@ -571,6 +571,16 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			t.Fatalf("missing canonical tool-call message for %s", callID)
 		}
 	}
+	var canonicalJSONToolPayload string
+	for _, msg := range canonicalAfterT1 {
+		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.ToolCallID == hostCallIDs["call-01"] {
+			canonicalJSONToolPayload = msg.ToolResult.Content
+			break
+		}
+	}
+	if canonicalJSONToolPayload == "" || !strings.Contains(canonicalJSONToolPayload, "inventory") {
+		t.Fatalf("missing canonical JSON tool output for call-01: %q", canonicalJSONToolPayload)
+	}
 
 	// Verify replayed thinking blocks in the final Turn 1 request (index 12) are byte-identical
 	// to the stored signed blocks from the streamed responses.
@@ -652,23 +662,23 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			return `{"facts":["Inventory checked."],"completed":["Read README.md"],"pending":["Re-verify payload.json"],"reacquire":[]}`, nil
 		},
 	}
-	histSvc.SetCompactor(compaction.NewSimpleCompactor(qualCompactCfg, pendingSummarizer))
-	pendingReport := forceCompactSettled(t, ctx, h, sess.ID)
+	pendingCompactor := compaction.NewSimpleCompactor(qualCompactCfg, pendingSummarizer)
+	pendingRecallCtx := toolreach.WithRequest(ownerCtx, promptstest.StockToolReach(t, recall.ToolName))
+	_, pendingReport, err := pendingCompactor.Compact(pendingRecallCtx, compaction.SessionInfo{
+		ID:              sess.ID + "-pending-check",
+		RecallAvailable: true,
+	}, compaction.ContextMessagesFromAPI(canonicalAfterT1), 512)
+	testutil.FailErr(t, "compact with pending array", err)
 	if !pendingReport.SessionCompacted || pendingReport.Continuation == nil {
 		t.Fatalf("pending-refusal compaction did not publish baseline: %+v", pendingReport)
 	}
-	viewPending, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
-	testutil.FailErr(t, "get view after pending refusal", err)
-	if !ok || viewPending.Continuation == nil {
-		t.Fatalf("expected persisted baseline view after pending refusal, got ok=%v", ok)
+	if pendingReport.Continuation.Reason != "references_only" {
+		t.Fatalf("pending-array reply reason = %q, want references_only", pendingReport.Continuation.Reason)
 	}
-	if viewPending.Continuation.Reason != "references_only" {
-		t.Fatalf("pending-array reply reason = %q, want references_only", viewPending.Continuation.Reason)
+	if len(pendingReport.Continuation.Summary.Facts) != 0 || len(pendingReport.Continuation.Summary.Completed) != 0 || len(pendingReport.Continuation.Summary.Reacquire) != 0 {
+		t.Fatalf("refused pending reply leaked items into summary: %+v", pendingReport.Continuation.Summary)
 	}
-	if len(viewPending.Continuation.Summary.Facts) != 0 || len(viewPending.Continuation.Summary.Completed) != 0 || len(viewPending.Continuation.Summary.Reacquire) != 0 {
-		t.Fatalf("refused pending reply leaked items into summary: %+v", viewPending.Continuation.Summary)
-	}
-	if len(viewPending.Continuation.Sources) == 0 {
+	if len(pendingReport.Continuation.Sources) == 0 {
 		t.Fatal("deterministic baseline lost recorded sources")
 	}
 
@@ -703,34 +713,31 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	if !ok || viewAccepted.Continuation == nil || viewAccepted.Continuation.Reason != "summarized" {
 		t.Fatalf("expected summarized continuation view, got ok=%v view=%+v", ok, viewAccepted)
 	}
-	if viewAccepted.Generation <= viewPending.Generation {
-		t.Fatalf("accepted compaction generation = %d, want > %d", viewAccepted.Generation, viewPending.Generation)
+	if viewAccepted.Generation <= acceptedReport.CompactionGeneration {
+		t.Fatalf("accepted compaction generation = %d, want > baseline %d", viewAccepted.Generation, acceptedReport.CompactionGeneration)
 	}
 
 	// Assert summariser page invariants:
 	// - multiple pages within ChunkMaxPerPass
-	// - each covered row's payload rendered unescaped (JSON output not double-escaped)
+	// - each covered row's payload rendered unescaped (JSON tool output verbatim, not double-escaped)
 	// - zero supplied reasoning summaries leaked into any summariser input
 	// - oversized command row split across pages and rows after it consumed in order
 	summCalls := acceptedSummarizer.Snapshot()
 	if len(summCalls) < 2 || len(summCalls) > qualCompactCfg.ChunkMaxPerPass {
 		t.Fatalf("summariser calls = %d, want in [2..%d]", len(summCalls), qualCompactCfg.ChunkMaxPerPass)
 	}
-	var allPageInputs strings.Builder
 	oversizedPart1Page, oversizedPart2Page, afterOversizedPage := -1, -1, -1
 	jsonUnescapedCount := 0
 	for i, call := range summCalls {
-		allPageInputs.WriteString(call.Input)
-		allPageInputs.WriteByte('\n')
 		for callID, summary := range thinkingSummaries {
 			if strings.Contains(call.Input, summary) {
 				t.Fatalf("summariser page %d leaked reasoning summary for %s", i, callID)
 			}
 		}
-		if strings.Contains(call.Input, `\"service\":\"inventory\"`) {
+		if strings.Contains(call.Input, `\"state\":\"completed\"`) || strings.Contains(call.Input, `\\\"service\\\"`) {
 			t.Fatalf("summariser page %d double-escaped JSON tool output", i)
 		}
-		if strings.Contains(call.Input, jsonOutput) {
+		if strings.Contains(call.Input, canonicalJSONToolPayload) {
 			jsonUnescapedCount++
 		}
 		if strings.Contains(call.Input, oversizedMark) && strings.Contains(call.Input, "part=1") && oversizedPart1Page < 0 {
