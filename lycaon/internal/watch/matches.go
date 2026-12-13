@@ -9,17 +9,19 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 )
 
 // MatchInput describes one producer observation to record against a watch.
 type MatchInput struct {
-	SourceKind   string
-	OccurrenceID string
-	Outcome      string
-	Evidence     map[string]any
-	RetainedRef  string
-	Restricted   bool
+	SourceKind            string
+	OccurrenceID          string
+	Outcome               string
+	Evidence              map[string]any
+	RetainedRef           string
+	Restricted            bool
+	ParentGenerationGuard *awaitstore.ParentGenerationGuard
 }
 
 // RecordedMatch is a persisted match row.
@@ -57,6 +59,9 @@ func (s *Store) RecordMatch(ctx context.Context, watchID string, input MatchInpu
 		return RecordedMatch{}, false, nil
 	}
 	if stopped, err := isStoppedTx(ctx, tx, preReg.Owner.SessionID); err != nil || stopped {
+		return RecordedMatch{}, false, err
+	}
+	if err := verifyWatchParentGenerationTx(ctx, tx, input.ParentGenerationGuard); err != nil {
 		return RecordedMatch{}, false, err
 	}
 

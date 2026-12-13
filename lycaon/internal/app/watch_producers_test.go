@@ -239,4 +239,7 @@ func TestLookupCoordinatorWatchStatePropagatesReadErrorAndInterrupts(t *testing.
 	if len(snap.WholeSetInterruptHandles) != 1 || snap.WholeSetInterruptHandles[0] != "rev-ask" {
 		t.Fatalf("handles = %v, want [rev-ask]", snap.WholeSetInterruptHandles)
 	}
+	if !snap.HasParentGeneration || snap.ParentGeneration != 3 {
+		t.Fatalf("generation = (%v, %d), want (true, 3)", snap.HasParentGeneration, snap.ParentGeneration)
+	}
 }

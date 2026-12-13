@@ -20,6 +20,8 @@ type WorkerWatchStateSnapshot struct {
 	OverlayPromotePending    bool
 	WholeSetInterruptReason  string
 	WholeSetInterruptHandles []string
+	ParentGeneration         int64
+	HasParentGeneration      bool
 	CompletedScans           []ScanDoneFact
 }
 
@@ -60,6 +62,8 @@ type WorkerWatchEvent struct {
 	WholeSetUnknown          bool
 	WholeSetInterruptReason  string
 	WholeSetInterruptHandles []string
+	ParentGeneration         int64
+	HasParentGeneration      bool
 }
 
 // CoordinatorStateLookup resolves initial snapshot facts for coordinator watches on registration.
@@ -188,7 +192,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				}
 			}
 		case "all_workers_idle":
-			if match, matchCursors, ok := initialAllWorkersIdleMatch(snap, altIdx); ok {
+			if match, matchCursors, ok := initialAllWorkersIdleMatch(req.Owner.SessionID, snap, altIdx); ok {
 				for k, v := range matchCursors {
 					cursors[k] = v
 				}

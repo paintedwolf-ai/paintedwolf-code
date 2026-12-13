@@ -82,6 +82,8 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 					WholeSetUnknown:          facts.unknown,
 					WholeSetInterruptReason:  facts.interruptReason,
 					WholeSetInterruptHandles: facts.interruptHandles,
+					ParentGeneration:         facts.generation,
+					HasParentGeneration:      facts.hasGeneration,
 				})
 			}
 			mgr.Coordinator.Workers.OnWatchRunning = func(ctx context.Context, parentID, jobID, workerName, kind, outcome, occID, summary string) {
@@ -98,6 +100,8 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 					WholeSetUnknown:          facts.unknown,
 					WholeSetInterruptReason:  facts.interruptReason,
 					WholeSetInterruptHandles: facts.interruptHandles,
+					ParentGeneration:         facts.generation,
+					HasParentGeneration:      facts.hasGeneration,
 				})
 			}
 		}
@@ -178,6 +182,8 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 			WholeSetUnknown:          facts.unknown,
 			WholeSetInterruptReason:  facts.interruptReason,
 			WholeSetInterruptHandles: facts.interruptHandles,
+			ParentGeneration:         facts.generation,
+			HasParentGeneration:      facts.hasGeneration,
 		})
 		return claimed
 	}
@@ -210,6 +216,8 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 	snap.OverlayPromotePending = facts.overlayPending
 	snap.WholeSetInterruptReason = facts.interruptReason
 	snap.WholeSetInterruptHandles = facts.interruptHandles
+	snap.ParentGeneration = facts.generation
+	snap.HasParentGeneration = facts.hasGeneration
 	if facts.hasWorkers {
 		snap.HasWorkerCycle = true
 	}
@@ -299,6 +307,8 @@ type coordinatorWatchLevelFacts struct {
 	hasWorkers       bool
 	interruptReason  string
 	interruptHandles []string
+	generation       int64
+	hasGeneration    bool
 }
 
 func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excludingJobID string) (coordinatorWatchLevelFacts, error) {
@@ -307,7 +317,7 @@ func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excl
 	}
 	loop := b.server.Coordinator.CoordinatorLoop()
 	overlayPending := loop.Waits.Subscriptions.OverlayPromoteDue(ctx, sessionID)
-	proj, _, err := loop.Cycles.WholeSetWait(ctx, sessionID, excludingJobID)
+	proj, hasGen, err := loop.Cycles.WholeSetWait(ctx, sessionID, excludingJobID)
 	if err != nil || !proj.Known {
 		return coordinatorWatchLevelFacts{
 			overlayPending:  overlayPending,
@@ -329,6 +339,8 @@ func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excl
 		hasWorkers:       hasWorkers,
 		interruptReason:  string(proj.InterruptReason),
 		interruptHandles: handles,
+		generation:       proj.Generation,
+		hasGeneration:    hasGen,
 	}, nil
 }
 
