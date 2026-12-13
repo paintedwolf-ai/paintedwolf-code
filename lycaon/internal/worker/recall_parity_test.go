@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -115,10 +114,10 @@ func TestWorkerHistoryRealDomainParityAndUnreadPreservation(t *testing.T) {
 	}
 
 	// 3. Reading via recall NEVER clears unread messages or accounts for pending results.
-	unread, err := f.ops.ReadBounded(t.Context(), f.coord, "surveyor", workerops.ReadQuery{Limit: 10})
+	unread, err := f.records.OpenPageBounded(t.Context(), f.coord, f.workerID, 0, 5, workerrecords.MaxHistoryPageBytes)
 	testutil.FailErr(t, "check unread after recall", err)
-	if len(unread.Messages) == 0 {
-		t.Fatal("recall worker.history cleared unread worker messages")
+	if len(unread.Messages) != 5 {
+		t.Fatalf("recall worker.history cleared unread worker messages: got %d", len(unread.Messages))
 	}
 
 	// 4. Denied worker.history stays denied via help and continuation.

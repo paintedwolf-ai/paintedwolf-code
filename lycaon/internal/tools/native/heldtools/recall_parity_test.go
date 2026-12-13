@@ -83,9 +83,9 @@ func TestHeldCallRealDomainSideBySideParity(t *testing.T) {
 		return got
 	}
 
-	// 1. Running state parity.
+	// 1. Running state parity (stopped omits false via omitempty).
 	running := assertParity("running", map[string]any{"handle": handle})
-	if running["state"] != "running" || running["stopped"] != false {
+	if running["state"] != "running" || running["stopped"] == true {
 		t.Fatalf("unexpected running payload: %#v", running)
 	}
 
