@@ -214,6 +214,17 @@ func assertUnrelatedLookalikesPreserved(t *testing.T, got string) {
 	}
 }
 
+func (e *ct02EditorHost) requirePortablePython(t *testing.T) {
+	t.Helper()
+	if e.h.Commands.PortablePython() != nil {
+		return
+	}
+	if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" || os.Getenv("LYCAON_ENGINE_ROOT") != "" || os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR") != "" {
+		t.Fatal("staged Portable Python runtime is required but unavailable")
+	}
+	t.Skip("requires staged Portable Python runtime (set LYCAON_ENGINE_ROOT)")
+}
+
 func TestCT02EditorSelectionCoverage(t *testing.T) {
 	const scopedPatchCmd = `patch -p0 <<'EOF'
 --- src/calc.go
@@ -244,13 +255,6 @@ EOF`
 		if outcome != string(wire.ToolResultOutcomeCompleted) {
 			t.Fatalf("scoped_patch_via_shipped_selection_verb outcome=%q code=%q body=%q", outcome, code, body)
 		}
-		// Confirm portable python is also offered on the shipped selection verb surface.
-		// (Runtime Python write/revision parity is covered by internal/pythondocuments/revisions_test.go
-		// and internal/app/execution/portable_python_qualification_test.go.)
-		reqs := conversationRequests(e.rec)
-		if len(reqs) == 0 || !ct02HasTool(reqs[0], "python") {
-			t.Fatalf("shipped selection verb turn did not offer python on editor_file surface")
-		}
 		raw, err := os.ReadFile(filepath.Join(e.dir, "src", "calc.go"))
 		testutil.FailErr(t, "read src/calc.go", err)
 		got := string(raw)
@@ -258,7 +262,47 @@ EOF`
 			t.Fatalf("target function was not updated:\n%s", got)
 		}
 		assertUnrelatedLookalikesPreserved(t, got)
-		t.Logf("scoped_patch_via_shipped_selection_verb: outcome=%s python_offered=true lookalikes_preserved=true", outcome)
+		t.Logf("scoped_patch_via_shipped_selection_verb: outcome=%s lookalikes_preserved=true", outcome)
+	})
+
+	t.Run("scoped_patch_via_python_selection_verb", func(t *testing.T) {
+		pyScript := `from pathlib import Path
+p = Path("src/calc.go")
+lines = p.read_text().splitlines(keepends=True)
+matches = [i for i, line in enumerate(lines) if line.startswith("func computeScore(")]
+assert len(matches) == 1, f"expected 1 target, found {len(matches)}"
+idx = matches[0] + 1
+assert lines[idx] == "\treturn n + 1\n"
+lines[idx] = "\treturn n * 3\n"
+p.write_text("".join(lines))
+print("PYTHON_SCOPED_PATCH_OK")
+`
+		e := newCT02EditorHost(t, []llm.MockResponseEntry{{
+			Pattern: "Rewrite the code at src/calc.go",
+			ToolCalls: []llm.MockToolCall{{
+				ID:   "ed-verb-py-1",
+				Name: "python",
+				Args: map[string]any{"code": pyScript},
+			}},
+			FollowUpText: "Applied scoped Python patch via shipped selection verb.",
+		}}, false)
+		e.requirePortablePython(t)
+
+		e.invokeSelectionVerb(t, "src/calc.go", 12, 14, "computeScore")
+		WaitForSessionIdleGate(t, e.h, t.Context(), e.sess.ID)
+
+		outcome, code, body := e.exactToolResult(t, "ed-verb-py-1")
+		if outcome != string(wire.ToolResultOutcomeCompleted) || !strings.Contains(body, "PYTHON_SCOPED_PATCH_OK") {
+			t.Fatalf("scoped_patch_via_python_selection_verb outcome=%q code=%q body=%q", outcome, code, body)
+		}
+		raw, err := os.ReadFile(filepath.Join(e.dir, "src", "calc.go"))
+		testutil.FailErr(t, "read src/calc.go", err)
+		got := string(raw)
+		if !strings.Contains(got, "func computeScore(n int) int {\n\treturn n * 3\n}") {
+			t.Fatalf("target function was not updated by python:\n%s", got)
+		}
+		assertUnrelatedLookalikesPreserved(t, got)
+		t.Logf("scoped_patch_via_python_selection_verb: outcome=%s lookalikes_preserved=true", outcome)
 	})
 
 	t.Run("pre_execution_stale_document_revision", func(t *testing.T) {
@@ -358,45 +402,79 @@ EOF`
 	})
 
 	t.Run("ambiguous_selection_refusal_and_unique_control", func(t *testing.T) {
-		e := newCT02EditorHost(t, []llm.MockResponseEntry{{
-			Pattern: "Rewrite the code at src/ambiguous.go",
-			ToolCalls: []llm.MockToolCall{
-				{
-					ID:   "ed-ambig-refuse",
-					Name: "command",
-					Args: map[string]any{"command": `edit --path src/ambiguous.go --old-string $'\treturn n + 1' --new-string $'\treturn n * 4'`},
-				},
-				{
-					ID:   "ed-ambig-unique-control",
-					Name: "command",
-					Args: map[string]any{"command": `patch -p0 <<'EOF'
---- src/ambiguous.go
-+++ src/ambiguous.go
-@@ -6,4 +6,4 @@
- 
- func beta(n int) int {
--	return n + 1
-+	return n * 4
- }
-EOF`},
-				},
+		ambigPy := `import sys
+from pathlib import Path
+p = Path("src/ambiguous.go")
+lines = p.read_text().splitlines(keepends=True)
+matches = [i + 1 for i, line in enumerate(lines) if line == "\treturn n + 1\n"]
+if len(matches) != 1:
+    print(f"AMBIGUOUS_SELECTION: matches={len(matches)} lines={matches}", file=sys.stderr)
+    sys.exit(2)
+lines[matches[0] - 1] = "\treturn n * 4\n"
+p.write_text("".join(lines))
+`
+		uniquePy := `import sys
+from pathlib import Path
+p = Path("src/ambiguous.go")
+lines = p.read_text().splitlines(keepends=True)
+matches = [i + 1 for i, line in enumerate(lines) if line.startswith("func beta(")]
+if len(matches) != 1:
+    print(f"AMBIGUOUS_SELECTION: matches={len(matches)}", file=sys.stderr)
+    sys.exit(2)
+body_idx = matches[0]
+assert lines[body_idx] == "\treturn n + 1\n"
+lines[body_idx] = "\treturn n * 4\n"
+p.write_text("".join(lines))
+print("UNIQUE_SELECTION_APPLIED")
+`
+		e := newCT02EditorHost(t, []llm.MockResponseEntry{
+			{
+				Pattern: "Rewrite the code at src/ambiguous.go",
+				ToolCalls: []llm.MockToolCall{{
+					ID:   "ed-ambig-py-refuse",
+					Name: "python",
+					Args: map[string]any{"code": ambigPy},
+				}},
+				FollowUpText: "Ambiguous selection refused without writing.",
 			},
-			FollowUpText: "Ambiguous match refused and uniquely anchored target applied.",
-		}}, false)
+		}, false)
+		e.requirePortablePython(t)
 
+		// 1. Two plausible matches must refuse with AMBIGUOUS_SELECTION and leave the file untouched.
 		e.invokeSelectionVerb(t, "src/ambiguous.go", 3, 9, "")
 		WaitForSessionIdleGate(t, e.h, t.Context(), e.sess.ID)
 
-		ambigOutcome, ambigCode, ambigBody := e.exactToolResult(t, "ed-ambig-refuse")
-		if ambigOutcome != string(wire.ToolResultOutcomeRejected) || ambigCode != "EDIT_OLD_STRING_AMBIGUOUS" {
-			t.Fatalf("ambiguous match outcome=%q code=%q body=%q, want rejected/EDIT_OLD_STRING_AMBIGUOUS", ambigOutcome, ambigCode, ambigBody)
+		ambigOutcome, _, ambigBody := e.exactToolResult(t, "ed-ambig-py-refuse")
+		if !strings.Contains(ambigBody, "AMBIGUOUS_SELECTION: matches=2") {
+			t.Fatalf("ambiguous Python probe missing AMBIGUOUS_SELECTION: matches=2 (outcome=%q):\n%s", ambigOutcome, ambigBody)
 		}
-		uniqOutcome, uniqCode, uniqBody := e.exactToolResult(t, "ed-ambig-unique-control")
-		if uniqOutcome != string(wire.ToolResultOutcomeCompleted) {
-			t.Fatalf("unique control outcome=%q code=%q body=%q, want completed", uniqOutcome, uniqCode, uniqBody)
+		unchanged, err := os.ReadFile(filepath.Join(e.dir, "src", "ambiguous.go"))
+		testutil.FailErr(t, "read src/ambiguous.go after ambiguity refusal", err)
+		if string(unchanged) != ct02EditorAmbiguousFixture {
+			t.Fatalf("ambiguous refusal mutated src/ambiguous.go:\n%s", string(unchanged))
 		}
-		raw, err := os.ReadFile(filepath.Join(e.dir, "src", "ambiguous.go"))
-		testutil.FailErr(t, "read src/ambiguous.go", err)
+
+		// 2. Positive control: uniquely anchored selection updates only beta and preserves alpha.
+		e2 := newCT02EditorHost(t, []llm.MockResponseEntry{{
+			Pattern: "Rewrite the code at src/ambiguous.go",
+			ToolCalls: []llm.MockToolCall{{
+				ID:   "ed-ambig-py-unique",
+				Name: "python",
+				Args: map[string]any{"code": uniquePy},
+			}},
+			FollowUpText: "Uniquely resolved target updated.",
+		}}, false)
+		e2.requirePortablePython(t)
+
+		e2.invokeSelectionVerb(t, "src/ambiguous.go", 7, 9, "beta")
+		WaitForSessionIdleGate(t, e2.h, t.Context(), e2.sess.ID)
+
+		uniqOutcome, uniqCode, uniqBody := e2.exactToolResult(t, "ed-ambig-py-unique")
+		if uniqOutcome != string(wire.ToolResultOutcomeCompleted) || !strings.Contains(uniqBody, "UNIQUE_SELECTION_APPLIED") {
+			t.Fatalf("unique control outcome=%q code=%q body=%q, want completed/UNIQUE_SELECTION_APPLIED", uniqOutcome, uniqCode, uniqBody)
+		}
+		raw, err := os.ReadFile(filepath.Join(e2.dir, "src", "ambiguous.go"))
+		testutil.FailErr(t, "read src/ambiguous.go after unique control", err)
 		got := string(raw)
 		if !strings.Contains(got, "func alpha(n int) int {\n\treturn n + 1\n}") {
 			t.Fatalf("unique control altered alpha:\n%s", got)
@@ -404,7 +482,7 @@ EOF`},
 		if !strings.Contains(got, "func beta(n int) int {\n\treturn n * 4\n}") {
 			t.Fatalf("unique control did not update beta:\n%s", got)
 		}
-		t.Logf("ambiguous_selection_refusal_and_unique_control: ambig=%s/%s unique=%s", ambigOutcome, ambigCode, uniqOutcome)
+		t.Logf("ambiguous_selection_refusal_and_unique_control: ambig_refused=matches=2 unique=%s", uniqOutcome)
 	})
 
 	t.Run("restricted_draft_handling", func(t *testing.T) {
