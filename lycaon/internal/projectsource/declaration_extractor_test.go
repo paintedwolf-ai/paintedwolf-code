@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -213,4 +214,42 @@ int SharedDecl(int n) {
     return n + 1;
 }
 `)
+}
+
+func TestDefaultDeclarationExtractorConcurrentSafe(t *testing.T) {
+	ext := DefaultDeclarationExtractor()
+	ce, ok := ext.(sourcecatalog.ConcurrentDeclarationExtractor)
+	if !ok || !ce.ConcurrentSafe() {
+		t.Fatalf("DefaultDeclarationExtractor must opt into ConcurrentDeclarationExtractor")
+	}
+
+	samples := []struct {
+		path string
+		body string
+		want string
+	}{
+		{"a.go", "package p\nfunc SharedDecl() {}\n", "SharedDecl"},
+		{"b.ts", "export function SharedDecl(): void {}\n", "SharedDecl"},
+		{"c.py", "def SharedDecl():\n    return 1\n", "SharedDecl"},
+		{"d.rs", "pub fn SharedDecl() {}\n", "SharedDecl"},
+		{"e.c", "int SharedDecl(int n) { return n; }\n", "SharedDecl"},
+	}
+
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for worker := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 20 {
+				s := samples[(id+i)%len(samples)]
+				got := ext.ExtractDeclarations(ctx, s.path, []byte(s.body))
+				if got.Err != nil || got.Partial || !got.Supported || len(got.Declarations) == 0 || got.Declarations[0].Name != s.want {
+					t.Errorf("worker %d sample %s: got %+v", id, s.path, got)
+					return
+				}
+			}
+		}(worker)
+	}
+	wg.Wait()
 }
