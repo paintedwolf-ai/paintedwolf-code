@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
@@ -757,63 +758,128 @@ func attributePhysicalWrites(
 			AttributionBasis: attributionBasisProviderTotal,
 		})
 	}
-	if len(changes) == 0 {
-		cause := observability.BreakCauseUnknown
-		if expired {
-			cause = observability.BreakCauseExpiry
-		}
-		return expandTTLBins(usage, policy, observability.PromptCachePhysicalWrite{
-			Cause:            cause,
-			AttributionBasis: attributionBasisProviderTotal,
-		})
+	bins := ttlWriteBins(usage, policy)
+	if len(bins) == 0 {
+		return nil
 	}
 
-	// changes is already sorted by earliest final wire position.
-	earliest := changes[0]
-	earliestPos := wirePos[earliest.SourceID]
+	// Find the actual last written checkpoint position (overall and per-TTL
+	// bucket) BEFORE selecting causal changes so an edit/append strictly after
+	// a checkpoint can never be blamed for rewriting that earlier checkpoint.
+	lastCheckpointPos, hasCheckpointBound := lastWrittenCheckpointPos(entries, wirePos)
 	changedSet := make(map[string]bool, len(changes))
 	for _, ch := range changes {
 		changedSet[ch.SourceID] = true
 	}
 
-	// Find the actual last written checkpoint position so any unmarked history
-	// suffix beyond the last write checkpoint is treated as uncached input,
-	// never as a cache rewrite.
-	lastCheckpointPos, hasCheckpointBound := lastWrittenCheckpointPos(entries, wirePos)
+	out := make([]observability.PromptCachePhysicalWrite, 0, len(bins))
+	for _, b := range bins {
+		boundPos, hasBound := checkpointBoundForBucket(b.bucket, policy, entries, wirePos, lastCheckpointPos, hasCheckpointBound)
 
-	// Compute modeled post-boundary bytes strictly excluding unchanged read
-	// prefixes before earliestPos and any unmarked suffix beyond lastCheckpointPos.
-	// Never invent token counts by prorating across tiers with potentially
-	// different bytes-per-token.
-	boundaryBytes, downstreamBytes, downstreamBlocks := 0, 0, 0
-	for _, entry := range entries {
-		p := wirePos[entry.SourceID]
-		if p < earliestPos {
-			continue // unchanged read prefix
+		// changes is already sorted by earliest final wire position. Select the
+		// earliest causal change at or before this bin's written checkpoint bound.
+		var earliest *observability.PromptCacheSemanticChange
+		earliestPos := 0
+		for i := range changes {
+			p := wirePos[changes[i].SourceID]
+			if hasBound && p > boundPos {
+				continue
+			}
+			earliest = &changes[i]
+			earliestPos = p
+			break
 		}
-		if hasCheckpointBound && p > lastCheckpointPos {
-			continue // unmarked suffix beyond last written checkpoint
-		}
-		if p == earliestPos {
-			boundaryBytes += entry.ByteLen
+		if earliest == nil {
+			cause := observability.BreakCauseUnknown
+			if expired {
+				cause = observability.BreakCauseExpiry
+			}
+			out = append(out, observability.PromptCachePhysicalWrite{
+				Cause:            cause,
+				Tokens:           b.tokens,
+				BillingBucket:    b.bucket,
+				AttributionBasis: attributionBasisProviderTotal,
+			})
 			continue
 		}
-		if entry.Tier != modelcall.PromptSourceTierTail && !changedSet[entry.SourceID] {
-			downstreamBytes += entry.ByteLen
-			downstreamBlocks++
+
+		// Compute modeled post-boundary bytes strictly excluding unchanged read
+		// prefixes before earliestPos and any unmarked suffix beyond boundPos.
+		// Never infer token splits from bytes.
+		boundaryBytes, downstreamBytes, downstreamBlocks := 0, 0, 0
+		for _, entry := range entries {
+			p := wirePos[entry.SourceID]
+			if p < earliestPos {
+				continue // unchanged read prefix
+			}
+			if hasBound && p > boundPos {
+				continue // suffix beyond this bin's written checkpoint
+			}
+			if p == earliestPos {
+				boundaryBytes += entry.ByteLen
+				continue
+			}
+			if entry.Tier != modelcall.PromptSourceTierTail && !changedSet[entry.SourceID] {
+				downstreamBytes += entry.ByteLen
+				downstreamBlocks++
+			}
+		}
+
+		out = append(out, observability.PromptCachePhysicalWrite{
+			Cause:                     earliest.Cause,
+			BoundaryTier:              earliest.Tier,
+			BoundaryID:                earliest.SourceID,
+			BoundaryPosition:          earliestPos,
+			Tokens:                    b.tokens,
+			BillingBucket:             b.bucket,
+			AttributionBasis:          attributionBasisProviderTotal,
+			ModeledBoundaryBytes:      boundaryBytes,
+			ModeledDownstreamBytes:    downstreamBytes,
+			DownstreamUnchangedBlocks: downstreamBlocks,
+		})
+	}
+	return out
+}
+
+func checkpointBoundForBucket(
+	bucket string,
+	policy providerprofile.PromptCachePolicy,
+	entries []modelcall.PromptSourceEntry,
+	wirePos map[string]int,
+	lastCheckpointPos int,
+	hasCheckpointBound bool,
+) (int, bool) {
+	if !hasCheckpointBound {
+		return -1, false
+	}
+	if bucket == billingBucket1H {
+		last1H := -1
+		for _, entry := range entries {
+			if entry.CacheBreakpoint == api.PromptCacheTierNone {
+				continue
+			}
+			if checkpointTierIs1H(entry.CacheBreakpoint, policy) {
+				if p, ok := wirePos[entry.SourceID]; ok && p > last1H {
+					last1H = p
+				}
+			}
+		}
+		if last1H >= 0 {
+			return last1H, true
 		}
 	}
+	return lastCheckpointPos, true
+}
 
-	return expandTTLBins(usage, policy, observability.PromptCachePhysicalWrite{
-		Cause:                     earliest.Cause,
-		BoundaryTier:              earliest.Tier,
-		BoundaryID:                earliest.SourceID,
-		BoundaryPosition:          earliestPos,
-		AttributionBasis:          attributionBasisProviderTotal,
-		ModeledBoundaryBytes:      boundaryBytes,
-		ModeledDownstreamBytes:    downstreamBytes,
-		DownstreamUnchangedBlocks: downstreamBlocks,
-	})
+func checkpointTierIs1H(tier api.PromptCacheTier, policy providerprofile.PromptCachePolicy) bool {
+	switch tier {
+	case api.PromptCacheTierStanding:
+		return policy.Lifetime.Standing.Duration() == time.Hour
+	case api.PromptCacheTierHistory:
+		return policy.Lifetime.History.Duration() == time.Hour
+	default:
+		return false
+	}
 }
 
 func lastWrittenCheckpointPos(entries []modelcall.PromptSourceEntry, wirePos map[string]int) (int, bool) {

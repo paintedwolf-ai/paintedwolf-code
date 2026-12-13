@@ -550,3 +550,113 @@ func TestBreakLedgerDetectsSwappedSurvivorsDuplicateIDsAndWireRepDrift(t *testin
 		}
 	})
 }
+
+func TestPhysicalAttributionIgnoresChangesBeyondCheckpointAndEarlierTTLBins(t *testing.T) {
+	policy := providerprofile.PromptCachePolicy{
+		Mode: providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.PromptCacheTTL1H,
+			History:  providerprofile.PromptCacheTTL5M,
+		},
+	}
+	baseEntries := []modelcall.PromptSourceEntry{
+		{SourceID: "standing:sys", Tier: modelcall.PromptSourceTierStanding, RowKind: "system", ContentDigest: digest("sys"), ByteLen: 400, MessageIndex: 0, CacheBreakpoint: api.PromptCacheTierStanding},
+		{SourceID: "history:m1", Tier: modelcall.PromptSourceTierHistory, RowKind: "user", OrdFrom: 1, OrdThrough: 1, ContentDigest: digest("m1"), ByteLen: 200, MessageIndex: 1},
+		{SourceID: "history:m2", Tier: modelcall.PromptSourceTierHistory, RowKind: "assistant", OrdFrom: 2, OrdThrough: 2, ContentDigest: digest("m2"), ByteLen: 200, MessageIndex: 2, CacheBreakpoint: api.PromptCacheTierHistory},
+		{SourceID: "history:unmarked", Tier: modelcall.PromptSourceTierHistory, RowKind: "user", OrdFrom: 3, OrdThrough: 3, ContentDigest: digest("u1"), ByteLen: 150, MessageIndex: 3},
+	}
+	baseBlocks := []modelcall.WireBlockProvenance{
+		{Section: modelcall.ModelInputSystem, BlockIndex: 0, Sources: []modelcall.PromptSourceSpan{{SourceID: "standing:sys"}}},
+		{Section: modelcall.ModelInputMessage, MessageIndex: 0, Sources: []modelcall.PromptSourceSpan{{SourceID: "history:m1"}}},
+		{Section: modelcall.ModelInputMessage, MessageIndex: 1, Sources: []modelcall.PromptSourceSpan{{SourceID: "history:m2"}}},
+		{Section: modelcall.ModelInputMessage, MessageIndex: 2, Sources: []modelcall.PromptSourceSpan{{SourceID: "history:unmarked"}}},
+	}
+	base := newBreakBaseline(baseEntries, baseBlocks, "ns1", digest("ctrl"))
+
+	// Unmarked suffix changes after the last written checkpoint (pos 2 -> unmarked at pos 3).
+	suffixChanged := append([]modelcall.PromptSourceEntry(nil), baseEntries...)
+	suffixChanged[3].ContentDigest = digest("u2-changed")
+
+	usage := modelcall.TokenUsage{
+		Present:                    true,
+		PromptTokens:               1000,
+		CacheCreationInputTokens:   800,
+		CacheCreation1HInputTokens: 500,
+	}
+
+	t.Run("expired prefix plus changed unmarked suffix attributes writes to expiry, not suffix", func(t *testing.T) {
+		changes, writes, _ := evaluateBreakLedger(base, true, suffixChanged, nil, baseBlocks, policy, "ns1", false, false, true, usage)
+		if len(changes) != 1 || changes[0].SourceID != "history:unmarked" {
+			t.Fatalf("semantic change on unmarked suffix must be preserved, got %+v", changes)
+		}
+		if len(writes) != 2 {
+			t.Fatalf("expected 2 per-TTL write bins (1h + 5m), got %+v", writes)
+		}
+		sum, sum1H := 0, 0
+		for _, w := range writes {
+			if w.Cause != observability.BreakCauseExpiry {
+				t.Fatalf("expired prefix write must be attributed to expiry, not later unmarked suffix: %+v", w)
+			}
+			if w.BoundaryID != "" {
+				t.Fatalf("expired prefix write must not name unmarked suffix as boundary: %+v", w)
+			}
+			sum += w.Tokens
+			if w.BillingBucket == billingBucket1H {
+				sum1H += w.Tokens
+			}
+		}
+		if sum != 800 || sum1H != 500 {
+			t.Fatalf("token conservation violated: sum=%d (want 800), 1h=%d (want 500)", sum, sum1H)
+		}
+	})
+
+	t.Run("non-expired unknown miss plus changed unmarked suffix attributes writes to unknown, not suffix", func(t *testing.T) {
+		changes, writes, _ := evaluateBreakLedger(base, true, suffixChanged, nil, baseBlocks, policy, "ns1", false, false, false, usage)
+		if len(changes) != 1 || changes[0].SourceID != "history:unmarked" {
+			t.Fatalf("semantic change on unmarked suffix must be preserved, got %+v", changes)
+		}
+		sum, sum1H := 0, 0
+		for _, w := range writes {
+			if w.Cause != observability.BreakCauseUnknown {
+				t.Fatalf("non-expired unknown miss must be attributed to unknown, not later unmarked suffix: %+v", w)
+			}
+			if w.BoundaryID != "" {
+				t.Fatalf("unknown miss must not name unmarked suffix as boundary: %+v", w)
+			}
+			sum += w.Tokens
+			if w.BillingBucket == billingBucket1H {
+				sum1H += w.Tokens
+			}
+		}
+		if sum != 800 || sum1H != 500 {
+			t.Fatalf("token conservation violated: sum=%d (want 800), 1h=%d (want 500)", sum, sum1H)
+		}
+	})
+
+	t.Run("ordered per-TTL bins cannot charge earlier 1h standing checkpoint to later history edit", func(t *testing.T) {
+		histEdited := append([]modelcall.PromptSourceEntry(nil), baseEntries...)
+		histEdited[1].ContentDigest = digest("m1-edited")
+		changes, writes, _ := evaluateBreakLedger(base, true, histEdited, nil, baseBlocks, policy, "ns1", false, false, false, usage)
+		if len(changes) != 1 || changes[0].SourceID != "history:m1" {
+			t.Fatalf("expected semantic change on history:m1, got %+v", changes)
+		}
+		if len(writes) != 2 {
+			t.Fatalf("expected 2 per-TTL bins, got %+v", writes)
+		}
+		var w1h, w5m observability.PromptCachePhysicalWrite
+		for _, w := range writes {
+			switch w.BillingBucket {
+			case billingBucket1H:
+				w1h = w
+			case billingBucket5M:
+				w5m = w
+			}
+		}
+		if w1h.Tokens != 500 || w1h.Cause != observability.BreakCauseUnknown || w1h.BoundaryID != "" {
+			t.Fatalf("earlier 1h standing checkpoint must not be charged to later history:m1 edit: %+v", w1h)
+		}
+		if w5m.Tokens != 300 || w5m.Cause != observability.BreakCauseHostEdit || w5m.BoundaryID != "history:m1" {
+			t.Fatalf("5m history checkpoint must be charged to history:m1 edit: %+v", w5m)
+		}
+	})
+}
