@@ -6,12 +6,15 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/repomap"
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestSourceNavPoliciesFireThroughPostToolOAR(t *testing.T) {
+	// Warm the Go tree-sitter grammar so steady-state 25 ms foreground budget is exercised.
+	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
 	mgr := newPostToolGuidanceManager(t)
 	sess := &api.Session{ID: "sess-nav-1"}
 

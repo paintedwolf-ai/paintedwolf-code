@@ -67,9 +67,10 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 
 	// Mid-body slice missing name line -> missing_name variant.
 	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s1",
-		TurnID:    "turn-1",
-		CallerID:  "c1",
+		SessionID:        "s1",
+		TurnID:           "turn-1",
+		CallerID:         "c1",
+		ForegroundBudget: 2 * time.Second,
 		Observation: sourcenav.Observation{
 			InvocationID: "inv-1",
 			Reads: []sourcenav.ReadWindow{{
@@ -245,18 +246,16 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 
 	files := make([]navcapture.PinnedFile, 0, 64)
 	files = append(files, navcapture.PinnedFile{
-		RootID:        "r1",
-		Path:          "pkg/compute.go",
-		ContentDigest: "edited",
-		OverlayBytes:  []byte(bodyEdit),
+		RootID:       "r1",
+		Path:         "pkg/compute.go",
+		OverlayBytes: []byte(bodyEdit),
 	})
 	for i := 1; i <= 63; i++ {
 		callerSrc := fmt.Sprintf("package c%d\n\nfunc Use%d() int {\n\treturn Compute(%d)\n}\n", i, i, i)
 		files = append(files, navcapture.PinnedFile{
-			RootID:        "r1",
-			Path:          fmt.Sprintf("callers/f%02d.go", i),
-			ContentDigest: fmt.Sprintf("d%02d", i),
-			OverlayBytes:  []byte(callerSrc),
+			RootID:       "r1",
+			Path:         fmt.Sprintf("callers/f%02d.go", i),
+			OverlayBytes: []byte(callerSrc),
 		})
 	}
 	manifest := navcapture.CaptureManifest{
@@ -336,9 +335,9 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 		Revision:   1,
 		Enumerated: true,
 		Files: []navcapture.PinnedFile{
-			{RootID: "r1", Path: "pkg/work.go", ContentDigest: "w3", OverlayBytes: []byte(v3)},
-			{RootID: "r1", Path: "pkg/ work.go", ContentDigest: "ws3", OverlayBytes: []byte(v3)},
-			{RootID: "r1", Path: "use/use.go", ContentDigest: "u1", OverlayBytes: []byte(caller)},
+			{RootID: "r1", Path: "pkg/work.go", OverlayBytes: []byte(v3)},
+			{RootID: "r1", Path: "pkg/ work.go", OverlayBytes: []byte(v3)},
+			{RootID: "r1", Path: "use/use.go", OverlayBytes: []byte(caller)},
 		},
 	}
 	captures := navcapture.NewCaptureIndex(nil, nil, 64, 4<<20)
@@ -372,8 +371,8 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 			},
 		},
 		ForegroundBudget: 2 * time.Second,
-	}); !ok || note.Policy != sourcenav.PolicyWriteCalls {
-		t.Fatalf("continuous writes should emit SOURCE_WRITE_CALLS, got ok=%v note=%+v", ok, note)
+	}); !ok || note.Policy != sourcenav.PolicyWriteCalls || !strings.Contains(note.Summary, "1 sites in 1 files (complete)") {
+		t.Fatalf("continuous writes should emit complete SOURCE_WRITE_CALLS, got ok=%v note=%+v", ok, note)
 	}
 
 	// 3. Exact path identity including whitespace: "pkg/ work.go" is distinct from "pkg/work.go".
