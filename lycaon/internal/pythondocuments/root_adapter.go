@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
@@ -110,9 +111,7 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}
-	if rootSpec.ReadOnly {
-		return pythonruntime.ErrnoEROFS
-	}
+	_ = rootSpec
 	if target.Namespace != pythonruntime.NamespaceWorkspace {
 		return pythonruntime.ErrnoEROFS
 	}
@@ -126,7 +125,7 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 	}
 	target = resolved
 	// Re-check destination root read-only authority after symlink traversal.
-	if destRoot, ok := a.rootsByID[target.RootID]; ok && destRoot.ReadOnly {
+	if a.isTargetReadOnly(target) {
 		return pythonruntime.ErrnoEROFS
 	}
 
@@ -236,6 +235,90 @@ func (f *overlayFile) Utimens(atim, mtim int64) pythonruntime.Errno {
 	return f.adapter.applyNodeTimesLocked(f.node, atim, mtim, f.parentOpID)
 }
 
+func (a *OverlayAdapter) rootForTarget(target pythonruntime.CanonicalTarget) (RootSpec, bool) {
+	for _, r := range a.mountList {
+		if r.ID == target.RootID && r.Branch == target.Branch {
+			return r, true
+		}
+	}
+	if r, ok := a.rootsByID[target.RootID]; ok {
+		return r, true
+	}
+	return RootSpec{}, false
+}
+
+func (a *OverlayAdapter) isTargetReadOnly(target pythonruntime.CanonicalTarget) bool {
+	if target.Namespace == pythonruntime.NamespaceRuntime || target.Namespace == pythonruntime.NamespacePackages {
+		return true
+	}
+	if r, ok := a.rootForTarget(target); ok {
+		return r.ReadOnly
+	}
+	return false
+}
+
+func (a *OverlayAdapter) guestPathForTarget(target pythonruntime.CanonicalTarget) (string, bool) {
+	r, ok := a.rootForTarget(target)
+	if !ok || !strings.HasPrefix(r.GuestPath, "/") {
+		return "", false
+	}
+	base := path.Clean(r.GuestPath)
+	rel := cleanRelPath(target.RelPath)
+	if rel == "" {
+		return base, true
+	}
+	if base == "/" {
+		return "/" + rel, true
+	}
+	return base + "/" + rel, true
+}
+
+func matchAbsPrefixWithFolding(candidate, base string, folding layeredfs.NameFolding) (string, bool) {
+	cleanBase := path.Clean(base)
+	if cleanBase == "" || !strings.HasPrefix(cleanBase, "/") {
+		return "", false
+	}
+	if candidate == cleanBase {
+		return "", true
+	}
+	if cleanBase == "/" {
+		return strings.TrimPrefix(candidate, "/"), true
+	}
+	if strings.HasPrefix(candidate, cleanBase+"/") {
+		return strings.TrimPrefix(candidate, cleanBase+"/"), true
+	}
+	if !folding.Folds() {
+		return "", false
+	}
+	candParts := strings.Split(strings.TrimPrefix(candidate, "/"), "/")
+	baseParts := strings.Split(strings.TrimPrefix(cleanBase, "/"), "/")
+	if len(candParts) < len(baseParts) {
+		return "", false
+	}
+	for i, bp := range baseParts {
+		if folding.RelKey(candParts[i]) != folding.RelKey(bp) {
+			return "", false
+		}
+	}
+	if len(candParts) == len(baseParts) {
+		return "", true
+	}
+	return strings.Join(candParts[len(baseParts):], "/"), true
+}
+
+func (a *OverlayAdapter) anyMountFolds() layeredfs.NameFolding {
+	var combined layeredfs.NameFolding
+	for _, r := range a.mountList {
+		if r.Folding.Case {
+			combined.Case = true
+		}
+		if r.Folding.Unicode {
+			combined.Unicode = true
+		}
+	}
+	return combined
+}
+
 // matchAbsoluteGuestPath resolves an absolute host-spelled guest path against
 // the mounted RootSpecs, refusing reserved guest subtrees, blocked ambiguous
 // paths, and the untracked shared temp directory.
@@ -247,13 +330,16 @@ func (a *OverlayAdapter) matchAbsoluteGuestPath(absPath string) (pythonruntime.C
 	if pythonruntime.IsReservedGuestPath(cleaned) {
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
 	}
+	combinedFolding := a.anyMountFolds()
 	for _, blocked := range a.blockedPaths {
-		if cleaned == blocked || strings.HasPrefix(cleaned, blocked+"/") {
+		if _, ok := matchAbsPrefixWithFolding(cleaned, blocked, combinedFolding); ok {
 			return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
 		}
 	}
-	if a.sharedTempPath != "" && (cleaned == a.sharedTempPath || strings.HasPrefix(cleaned, a.sharedTempPath+"/")) {
-		return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
+	if a.sharedTempPath != "" {
+		if _, ok := matchAbsPrefixWithFolding(cleaned, a.sharedTempPath, combinedFolding); ok {
+			return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
+		}
 	}
 
 	var (
@@ -263,29 +349,19 @@ func (a *OverlayAdapter) matchAbsoluteGuestPath(absPath string) (pythonruntime.C
 		found   bool
 	)
 	for _, r := range a.mountList {
-		gp := path.Clean(r.GuestPath)
-		if gp == "" || !strings.HasPrefix(gp, "/") {
-			continue
+		if gp := path.Clean(r.GuestPath); strings.HasPrefix(gp, "/") {
+			if rel, ok := matchAbsPrefixWithFolding(cleaned, gp, r.Folding); ok && len(gp) > bestLen {
+				best = r
+				bestRel = rel
+				bestLen = len(gp)
+				found = true
+			}
 		}
-		if cleaned == gp {
-			if len(gp) > bestLen {
+		if pp := path.Clean(r.PhysicalDir); pp != "" && strings.HasPrefix(pp, "/") {
+			if rel, ok := matchAbsPrefixWithFolding(cleaned, pp, r.Folding); ok && len(pp) > bestLen {
 				best = r
-				bestRel = ""
-				bestLen = len(gp)
-				found = true
-			}
-		} else if gp == "/" {
-			if len(gp) > bestLen {
-				best = r
-				bestRel = strings.TrimPrefix(cleaned, "/")
-				bestLen = len(gp)
-				found = true
-			}
-		} else if strings.HasPrefix(cleaned, gp+"/") {
-			if len(gp) > bestLen {
-				best = r
-				bestRel = strings.TrimPrefix(cleaned, gp+"/")
-				bestLen = len(gp)
+				bestRel = rel
+				bestLen = len(pp)
 				found = true
 			}
 		}

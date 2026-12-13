@@ -84,7 +84,7 @@ func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRe
 					mu.Lock()
 					recorded = append(recorded, op)
 					mu.Unlock()
-					return pythonadmission.PolicyDecision{Kind: pythonadmission.DecisionAllow}
+					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 				},
 			})
 			jobs := pythonadmission.NewMemorySessionJobRegistry()
@@ -182,11 +182,16 @@ func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRe
 			}
 
 			// Verify Den projection records the screened preview listener.
-			ledger := pythonevidence.NewExecutionLedger("exec-preview-bind", "sess-preview", "agent:coder")
+			ledger := pythonevidence.NewExecutionLedger(pythonevidence.ExecutionRecord{
+				ExecutionID: "exec-preview-bind",
+				SessionID:   "sess-preview",
+				Actor:       "agent:coder",
+			}, screener, nil)
 			testutil.FailErr(t, "RecordPreviewListener", ledger.RecordPreviewListener(rec, "op-preview-bind"))
-			proj := pythonevidence.ProjectDenExecution(ledger, pythonevidence.DenVisibilityContext{
-				ViewerActor:      "agent:coder",
-				ViewerIsOperator: true,
+			proj := pythonevidence.ProjectForDen(ledger, pythonevidence.ViewerScope{
+				Role:      pythonevidence.RoleCoordinator,
+				SessionID: "sess-preview",
+				Actor:     "coordinator",
 			})
 			if len(proj.PreviewListeners) != 1 || proj.PreviewListeners[0].Directory != rec.Directory {
 				t.Fatalf("Den preview projection = %+v, want directory %q", proj.PreviewListeners, rec.Directory)
@@ -216,7 +221,7 @@ func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRe
 		obs := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
 			ExecutionID: "exec-preview-replace",
 			Policy: func(_ context.Context, _ pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
-				return pythonadmission.PolicyDecision{Kind: pythonadmission.DecisionAllow}
+				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 			},
 		})
 		jobs := pythonadmission.NewMemorySessionJobRegistry()

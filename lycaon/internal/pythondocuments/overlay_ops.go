@@ -18,10 +18,10 @@ func (a *OverlayAdapter) Open(ctx context.Context, req pythonruntime.OpenRequest
 		return &nullGuestFile{target: target, now: a.now}, pythonruntime.ErrnoSuccess
 	}
 	isWrite := req.Flags&(pythonruntime.OpenWrite|pythonruntime.OpenCreate|pythonruntime.OpenTruncate|pythonruntime.OpenAppend) != 0
-	if rootSpec.ReadOnly && isWrite {
-		return nil, pythonruntime.ErrnoEROFS
-	}
 	if target.Namespace == pythonruntime.NamespaceRuntime || target.Namespace == pythonruntime.NamespacePackages {
+		if isWrite {
+			return nil, pythonruntime.ErrnoEROFS
+		}
 		data, ok := a.roFiles[CanonicalKeyOf(target)]
 		if !ok {
 			return nil, pythonruntime.ErrnoENOENT
@@ -45,6 +45,10 @@ func (a *OverlayAdapter) Open(ctx context.Context, req pythonruntime.OpenRequest
 		return nil, symErrno
 	}
 	target = resolved
+	if isWrite && a.isTargetReadOnly(target) {
+		return nil, pythonruntime.ErrnoEROFS
+	}
+	_ = rootSpec
 	parentOpID := pythonruntime.ParentOperationID(ctx)
 
 	if target.Namespace == pythonruntime.NamespaceScratch {
@@ -350,15 +354,20 @@ func (a *OverlayAdapter) readDirLocked(ctx context.Context, target pythonruntime
 }
 
 func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.FileMode) pythonruntime.Errno {
-	target, rootSpec, errno := a.resolvePath(rawPath)
+	target, _, errno := a.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}
-	if rootSpec.ReadOnly || target.Namespace == pythonruntime.NamespaceRuntime || target.Namespace == pythonruntime.NamespacePackages {
-		return pythonruntime.ErrnoEROFS
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	resolved, symErrno := a.followSymlinksLocked(ctx, target, false)
+	if symErrno != pythonruntime.ErrnoSuccess {
+		return symErrno
+	}
+	target = resolved
+	if a.isTargetReadOnly(target) {
+		return pythonruntime.ErrnoEROFS
+	}
 	if _, stErrno := a.statTargetLocked(ctx, target); stErrno == pythonruntime.ErrnoSuccess {
 		return pythonruntime.ErrnoEEXIST
 	}
@@ -391,12 +400,9 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 }
 
 func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonruntime.Errno {
-	target, rootSpec, errno := a.resolvePath(rawPath)
+	target, _, errno := a.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
-	}
-	if rootSpec.ReadOnly || target.Namespace == pythonruntime.NamespaceRuntime || target.Namespace == pythonruntime.NamespacePackages {
-		return pythonruntime.ErrnoEROFS
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -405,6 +411,9 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 		return symErrno
 	}
 	target = resolved
+	if a.isTargetReadOnly(target) {
+		return pythonruntime.ErrnoEROFS
+	}
 	info, stErrno := a.statTargetLocked(ctx, target)
 	if stErrno != pythonruntime.ErrnoSuccess {
 		return stErrno
@@ -434,15 +443,20 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 }
 
 func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntime.Errno {
-	target, rootSpec, errno := a.resolvePath(rawPath)
+	target, _, errno := a.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}
-	if rootSpec.ReadOnly || target.Namespace == pythonruntime.NamespaceRuntime || target.Namespace == pythonruntime.NamespacePackages {
-		return pythonruntime.ErrnoEROFS
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	resolved, symErrno := a.followSymlinksLocked(ctx, target, false)
+	if symErrno != pythonruntime.ErrnoSuccess {
+		return symErrno
+	}
+	target = resolved
+	if a.isTargetReadOnly(target) {
+		return pythonruntime.ErrnoEROFS
+	}
 	info, stErrno := a.statTargetLocked(ctx, target)
 	if stErrno != pythonruntime.ErrnoSuccess {
 		return stErrno
@@ -480,19 +494,13 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 }
 
 func (a *OverlayAdapter) Rename(ctx context.Context, oldPath, newPath string) pythonruntime.Errno {
-	oldTarget, oldRoot, errno := a.resolvePath(oldPath)
+	oldTarget, _, errno := a.resolvePath(oldPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}
-	newTarget, newRoot, errno := a.resolvePath(newPath)
+	newTarget, _, errno := a.resolvePath(newPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
-	}
-	if oldTarget.Namespace != newTarget.Namespace || oldTarget.RootID != newTarget.RootID || oldTarget.Branch != newTarget.Branch {
-		return pythonruntime.ErrnoEXDEV
-	}
-	if oldRoot.ReadOnly || newRoot.ReadOnly || oldTarget.Namespace == pythonruntime.NamespaceRuntime || oldTarget.Namespace == pythonruntime.NamespacePackages {
-		return pythonruntime.ErrnoEROFS
 	}
 
 	a.mu.Lock()
@@ -506,6 +514,12 @@ func (a *OverlayAdapter) Rename(ctx context.Context, oldPath, newPath string) py
 	newTarget, symErrno = a.followSymlinksLocked(ctx, newTarget, false)
 	if symErrno != pythonruntime.ErrnoSuccess {
 		return symErrno
+	}
+	if oldTarget.Namespace != newTarget.Namespace || oldTarget.RootID != newTarget.RootID || oldTarget.Branch != newTarget.Branch {
+		return pythonruntime.ErrnoEXDEV
+	}
+	if a.isTargetReadOnly(oldTarget) || a.isTargetReadOnly(newTarget) {
+		return pythonruntime.ErrnoEROFS
 	}
 	if errParent := a.ensureParentDirLocked(ctx, newTarget); errParent != pythonruntime.ErrnoSuccess {
 		return errParent

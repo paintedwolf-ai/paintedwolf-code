@@ -5,6 +5,7 @@ package pythonruntime
 import (
 	"fmt"
 	"os"
+	"strings"
 )
 
 type scratchLease struct {
@@ -12,6 +13,10 @@ type scratchLease struct {
 }
 
 func createLeasedScratchDir(scratchRoot string) (*scratchLease, error) {
+	scratchRoot = strings.TrimSpace(scratchRoot)
+	if scratchRoot == "" {
+		scratchRoot = os.TempDir()
+	}
 	if err := os.MkdirAll(scratchRoot, 0o700); err != nil {
 		return nil, err
 	}
