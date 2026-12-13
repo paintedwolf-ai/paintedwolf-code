@@ -35,19 +35,74 @@ type procExitTracker struct {
 	code   atomic.Uint32
 }
 
+type wasiTimePathListener struct{}
+
+func (wasiTimePathListener) Before(ctx context.Context, _ api.Module, _ api.FunctionDefinition, params []uint64, _ experimental.StackIterator) {
+	if st := wasiTimeStateFromContext(ctx); st != nil && len(params) >= 7 {
+		st.inPathSetTimes = true
+		st.lookupFlags = api.DecodeU32(params[1])
+		st.fstFlags = api.DecodeU32(params[6])
+	}
+}
+
+func (wasiTimePathListener) After(ctx context.Context, _ api.Module, _ api.FunctionDefinition, _ []uint64) {
+	if st := wasiTimeStateFromContext(ctx); st != nil {
+		st.inPathSetTimes = false
+		st.lookupFlags = 0
+		st.fstFlags = 0
+	}
+}
+
+func (wasiTimePathListener) Abort(ctx context.Context, _ api.Module, _ api.FunctionDefinition, _ error) {
+	if st := wasiTimeStateFromContext(ctx); st != nil {
+		st.inPathSetTimes = false
+		st.lookupFlags = 0
+		st.fstFlags = 0
+	}
+}
+
+type wasiTimeFdListener struct{}
+
+func (wasiTimeFdListener) Before(ctx context.Context, _ api.Module, _ api.FunctionDefinition, params []uint64, _ experimental.StackIterator) {
+	if st := wasiTimeStateFromContext(ctx); st != nil && len(params) >= 4 {
+		st.inFdSetTimes = true
+		st.fstFlags = api.DecodeU32(params[3])
+	}
+}
+
+func (wasiTimeFdListener) After(ctx context.Context, _ api.Module, _ api.FunctionDefinition, _ []uint64) {
+	if st := wasiTimeStateFromContext(ctx); st != nil {
+		st.inFdSetTimes = false
+		st.fstFlags = 0
+	}
+}
+
+func (wasiTimeFdListener) Abort(ctx context.Context, _ api.Module, _ api.FunctionDefinition, _ error) {
+	if st := wasiTimeStateFromContext(ctx); st != nil {
+		st.inFdSetTimes = false
+		st.fstFlags = 0
+	}
+}
+
 func newProcExitListenerFactory() experimental.FunctionListenerFactory {
 	return experimental.FunctionListenerFactoryFunc(func(def api.FunctionDefinition) experimental.FunctionListener {
-		if def.Name() != "proc_exit" {
+		switch def.Name() {
+		case "proc_exit":
+			return experimental.FunctionListenerFunc(func(ctx context.Context, _ api.Module, _ api.FunctionDefinition, params []uint64, _ experimental.StackIterator) {
+				if tr, ok := ctx.Value(procExitContextKey{}).(*procExitTracker); ok && tr != nil {
+					tr.called.Store(true)
+					if len(params) > 0 {
+						tr.code.Store(wasiWord(params[0]))
+					}
+				}
+			})
+		case "path_filestat_set_times":
+			return wasiTimePathListener{}
+		case "fd_filestat_set_times":
+			return wasiTimeFdListener{}
+		default:
 			return nil
 		}
-		return experimental.FunctionListenerFunc(func(ctx context.Context, _ api.Module, _ api.FunctionDefinition, params []uint64, _ experimental.StackIterator) {
-			if tr, ok := ctx.Value(procExitContextKey{}).(*procExitTracker); ok && tr != nil {
-				tr.called.Store(true)
-				if len(params) > 0 {
-					tr.code.Store(wasiWord(params[0]))
-				}
-			}
-		})
 	})
 }
 
@@ -219,6 +274,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	accounting := NewExecutionAccounting()
 	procExit := &procExitTracker{}
 	execCtx = context.WithValue(execCtx, procExitContextKey{}, procExit)
+	execCtx = context.WithValue(execCtx, wasiTimeCallKey{}, &wasiTimeCallState{})
 	if r.memLimitPgs > 0 {
 		execCtx = experimental.WithMemoryAllocator(execCtx, memoryLimitAllocator{
 			limitBytes: uint64(r.memLimitPgs) * wasmPageBytes,

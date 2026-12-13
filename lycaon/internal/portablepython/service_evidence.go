@@ -116,6 +116,9 @@ func (s *Service) finalizeResponse(
 	// Populate pythonevidence.ExecutionLedger and project EvidenceSummary.
 	submittedSource := req.Code
 	if submittedSource == "" {
+		submittedSource = req.SubmittedScript
+	}
+	if submittedSource == "" {
 		submittedSource = req.Script
 	}
 	if submittedSource == "" {

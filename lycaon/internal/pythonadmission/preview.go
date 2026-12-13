@@ -259,6 +259,10 @@ func StartPreviewListener(ctx context.Context, cfg PreviewConfig) (*PreviewListe
 	if hasPathEscape(dirPath) {
 		return nil, fmt.Errorf("%w: directory %q escapes workspace", ErrPreviewDenied, spec.Directory)
 	}
+	dirStat, statErrno := cfg.Workspace.Stat(ctx, dirPath)
+	if statErrno != pythonruntime.ErrnoSuccess || !dirStat.IsDir {
+		return nil, fmt.Errorf("%w: preview directory %q is not an admitted directory", ErrPreviewDenied, spec.Directory)
+	}
 
 	clk := cfg.Clock
 	if clk == nil {
@@ -589,6 +593,15 @@ func streamBoundedGuestFile(
 }
 
 func joinWorkspacePath(base, rel string) string {
+	if strings.HasPrefix(rel, "/") {
+		return path.Clean(rel)
+	}
+	if strings.HasPrefix(base, "/") {
+		if rel == "" || rel == "." {
+			return path.Clean(base)
+		}
+		return path.Clean(base + "/" + rel)
+	}
 	base = strings.TrimSpace(base)
 	rel = strings.TrimSpace(rel)
 	if base == "" || base == "." {

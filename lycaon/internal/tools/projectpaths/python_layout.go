@@ -2,27 +2,19 @@ package projectpaths
 
 import (
 	"context"
-	"os"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
-
-// PythonReservedSubtrees lists the complete guest subtrees reserved for the
-// verified Python runtime image, virtual devices, and host control bridge.
-var PythonReservedSubtrees = []string{
-	"/usr/local/lib",
-	"/packages",
-	"/dev",
-	"/.pw_http",
-}
 
 // PythonMountKind classifies an entry in a Python invocation layout.
 type PythonMountKind string
@@ -73,31 +65,24 @@ type PythonLayout struct {
 }
 
 // PythonBoundTarget carries the four distinct values bound once at the tool
-// boundary for a cwd or script field.
+// boundary for a cwd or script field: submitted operand, logical guest path,
+// canonical document target, and backing entry identity for revalidation.
 type PythonBoundTarget struct {
-	Submitted  string
-	GuestPath  string
-	RootID     string
-	Branch     string
-	RelPath    string
-	BackingDir string
-	EntryKind  PythonMountKind
-	IsDir      bool
+	Submitted       string
+	GuestPath       string
+	RootID          string
+	Branch          string
+	RelPath         string
+	BackingDir      string
+	BackingIdentity string
+	EntryKind       PythonMountKind
+	IsDir           bool
 }
 
 // IsPythonReservedPath reports whether guestPath equals or lies beneath a
 // reserved guest runtime, device, or bridge subtree.
 func IsPythonReservedPath(guestPath string) bool {
-	cleaned := normalizeGuestPosix(guestPath)
-	if cleaned == "" {
-		return false
-	}
-	for _, reserved := range PythonReservedSubtrees {
-		if pathAtOrUnderPosix(cleaned, reserved) {
-			return true
-		}
-	}
-	return false
+	return pythonruntime.IsReservedGuestPath(guestPath)
 }
 
 // BuildPythonLayout constructs the caller's immutable Python invocation layout
@@ -401,16 +386,77 @@ func BindPythonScript(ctx context.Context, tc tools.ToolContext, layout PythonLa
 		})
 	}
 	guestPath := joinGuestPosix(entry.LogicalDir, rel)
+	backingID, isDir, _ := probeConfinedEntryIdentity(entry, rel)
 	return PythonBoundTarget{
-		Submitted:  rawScript,
-		GuestPath:  guestPath,
-		RootID:     entry.RootID,
-		Branch:     entry.Branch,
-		RelPath:    rel,
-		BackingDir: entry.PhysicalDir,
-		EntryKind:  entry.Kind,
-		IsDir:      false,
+		Submitted:       rawScript,
+		GuestPath:       guestPath,
+		RootID:          entry.RootID,
+		Branch:          entry.Branch,
+		RelPath:         rel,
+		BackingDir:      entry.PhysicalDir,
+		BackingIdentity: backingID,
+		EntryKind:       entry.Kind,
+		IsDir:           isDir,
 	}, nil
+}
+
+// RevalidatePythonBoundTarget verifies that a previously bound target still
+// resolves to the same root, branch, and backing entry identity before execution.
+func RevalidatePythonBoundTarget(ctx context.Context, tc tools.ToolContext, layout PythonLayout, bound PythonBoundTarget) error {
+	if reject := tools.ValidateRootsCurrent(tc); reject != nil {
+		return reject
+	}
+	if err := tools.ValidateWorkerBranch(ctx, tc); err != nil {
+		return err
+	}
+	entry, rel, ok := layout.MatchAbsolute(bound.GuestPath)
+	if !ok || entry.RootID != bound.RootID || entry.Branch != bound.Branch || rel != bound.RelPath {
+		return &toolrejection.ToolReject{
+			Code: "CWD_OUT_OF_SCOPE",
+			Data: map[string]any{"cwd": bound.Submitted, "tool": "python"},
+		}
+	}
+	if bound.BackingIdentity != "" {
+		curID, curDir, err := probeConfinedEntryIdentity(entry, rel)
+		if err != nil || curID != bound.BackingIdentity || curDir != bound.IsDir {
+			return &toolrejection.ToolReject{
+				Code: "TOOL_ARGS_INVALID",
+				Data: map[string]any{"reason": "bound path changed between approval and execution", "tool": "python"},
+			}
+		}
+	}
+	return nil
+}
+
+func probeConfinedEntryIdentity(entry PythonMountEntry, rel string) (string, bool, error) {
+	rootDir := filepath.FromSlash(entry.LogicalDir)
+	if entry.PhysicalDir != "" {
+		rootDir = filepath.FromSlash(entry.PhysicalDir)
+	}
+	rr, err := fseffect.OpenReadRoot(rootDir)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = rr.Close() }()
+	targetRel := "."
+	if rel != "" {
+		targetRel = filepath.FromSlash(rel)
+	}
+	info, err := rr.Stat(targetRel, true, nil)
+	if err != nil {
+		return "", false, err
+	}
+	abs := rootDir
+	if rel != "" {
+		abs = filepath.Join(rootDir, filepath.FromSlash(rel))
+	}
+	id, _ := fspath.EntryIdentity(abs)
+	if id == "" {
+		if dev, ino, ok := fspath.StatDevIno(info); ok {
+			id = filepath.ToSlash(rootDir) + ":" + string(rune(dev)) + ":" + string(rune(ino))
+		}
+	}
+	return id, info.IsDir(), nil
 }
 
 func validatePythonDirTarget(submitted string, entry PythonMountEntry, rel string) (PythonBoundTarget, error) {
@@ -421,29 +467,23 @@ func validatePythonDirTarget(submitted string, entry PythonMountEntry, rel strin
 			Data: map[string]any{"cwd": submitted, "tool": "python"},
 		}
 	}
-	hostPath := filepath.FromSlash(entry.LogicalDir)
-	if entry.PhysicalDir != "" {
-		hostPath = filepath.FromSlash(entry.PhysicalDir)
-	}
-	if rel != "" {
-		hostPath = filepath.Join(hostPath, filepath.FromSlash(rel))
-	}
-	info, err := os.Stat(hostPath)
-	if err != nil || !info.IsDir() {
+	backingID, isDir, err := probeConfinedEntryIdentity(entry, rel)
+	if err != nil || !isDir {
 		return PythonBoundTarget{}, &toolrejection.ToolReject{
 			Code: "CWD_NOT_DIRECTORY",
 			Data: map[string]any{"cwd": submitted, "tool": "python"},
 		}
 	}
 	return PythonBoundTarget{
-		Submitted:  submitted,
-		GuestPath:  guestPath,
-		RootID:     entry.RootID,
-		Branch:     entry.Branch,
-		RelPath:    rel,
-		BackingDir: entry.PhysicalDir,
-		EntryKind:  entry.Kind,
-		IsDir:      true,
+		Submitted:       submitted,
+		GuestPath:       guestPath,
+		RootID:          entry.RootID,
+		Branch:          entry.Branch,
+		RelPath:         rel,
+		BackingDir:      entry.PhysicalDir,
+		BackingIdentity: backingID,
+		EntryKind:       entry.Kind,
+		IsDir:           true,
 	}, nil
 }
 

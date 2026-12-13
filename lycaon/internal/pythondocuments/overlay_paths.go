@@ -10,63 +10,42 @@ import (
 )
 
 func (a *OverlayAdapter) resolvePath(raw string) (pythonruntime.CanonicalTarget, RootSpec, pythonruntime.Errno) {
-	raw = strings.TrimSpace(raw)
+	// Preserve exact filename bytes (including leading/trailing whitespace and
+	// literal "@" names).
 	if raw == "" {
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoENOENT
 	}
 	if raw == "/dev/null" {
 		return pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceNullDevice}, RootSpec{}, pythonruntime.ErrnoSuccess
 	}
-	if target, root, ok, errno := a.resolveSpecialPrefix(raw); ok || errno != pythonruntime.ErrnoSuccess {
-		return target, root, errno
-	}
 
-	// Attached root addressing: @label/sub or /@label/sub
-	trimmed := strings.TrimPrefix(raw, "/")
-	if strings.HasPrefix(trimmed, "@") {
-		rest := strings.TrimPrefix(trimmed, "@")
-		label, sub, _ := strings.Cut(rest, "/")
-		root, ok := a.rootsByLbl[label]
-		if !ok {
-			return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoENOENT
-		}
-		cleaned, ok := cleanConfinedRel(sub)
-		if !ok {
-			return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoEACCES
-		}
-		return pythonruntime.CanonicalTarget{
-			Namespace: pythonruntime.NamespaceWorkspace,
-			RootID:    root.ID,
-			Branch:    root.Branch,
-			RelPath:   cleaned,
-		}, root, pythonruntime.ErrnoSuccess
-	}
-
-	// Default workspace root via /workspace/... or relative path against CWD.
-	if raw == "/workspace" || strings.HasPrefix(raw, "/workspace/") {
-		rel := strings.TrimPrefix(strings.TrimPrefix(raw, "/workspace"), "/")
-		cleaned, ok := cleanConfinedRel(rel)
-		if !ok {
-			return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoEACCES
-		}
-		return pythonruntime.CanonicalTarget{
-			Namespace: pythonruntime.NamespaceWorkspace,
-			RootID:    a.defaultRoot.ID,
-			Branch:    a.defaultRoot.Branch,
-			RelPath:   cleaned,
-		}, a.defaultRoot, pythonruntime.ErrnoSuccess
-	}
-
+	// Host-spelled absolute paths match the most specific mounted RootSpec
+	// (rejecting reserved subtrees, blocked collisions, and shared temp).
 	if strings.HasPrefix(raw, "/") {
+		if target, root, matched, errno := a.matchAbsoluteGuestPath(raw); matched {
+			return target, root, errno
+		}
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoEACCES
 	}
 
-	// Paths arriving from WASI (WorkspaceSysFS) are already resolved relative to
-	// the /workspace mount root by WASI + guest os.chdir(cwd), so do not prepend
-	// a.cwd a second time.
+	// Relative path against the default root (used by direct OverlayAdapter
+	// callers without a RootAdapter wrapper).
 	cleaned, ok := cleanConfinedRel(raw)
 	if !ok {
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoEACCES
+	}
+	if a.defaultRoot.GuestPath != "" {
+		joined := a.defaultRoot.GuestPath
+		if cleaned != "" {
+			if joined == "/" {
+				joined = "/" + cleaned
+			} else {
+				joined = joined + "/" + cleaned
+			}
+		}
+		if target, root, matched, errno := a.matchAbsoluteGuestPath(joined); matched {
+			return target, root, errno
+		}
 	}
 	return pythonruntime.CanonicalTarget{
 		Namespace: pythonruntime.NamespaceWorkspace,
@@ -74,34 +53,6 @@ func (a *OverlayAdapter) resolvePath(raw string) (pythonruntime.CanonicalTarget,
 		Branch:    a.defaultRoot.Branch,
 		RelPath:   cleaned,
 	}, a.defaultRoot, pythonruntime.ErrnoSuccess
-}
-
-func (a *OverlayAdapter) resolveSpecialPrefix(raw string) (pythonruntime.CanonicalTarget, RootSpec, bool, pythonruntime.Errno) {
-	specs := []struct {
-		prefix string
-		ns     pythonruntime.Namespace
-		id     string
-		ro     bool
-	}{
-		{"/scratch", pythonruntime.NamespaceScratch, "scratch", false},
-		{"/runtime", pythonruntime.NamespaceRuntime, "runtime", true},
-		{"/packages", pythonruntime.NamespacePackages, "packages", true},
-	}
-	for _, sp := range specs {
-		if raw == sp.prefix || strings.HasPrefix(raw, sp.prefix+"/") {
-			rel := strings.TrimPrefix(strings.TrimPrefix(raw, sp.prefix), "/")
-			cleaned, ok := cleanConfinedRel(rel)
-			if !ok {
-				return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
-			}
-			return pythonruntime.CanonicalTarget{
-				Namespace: sp.ns,
-				RootID:    sp.id,
-				RelPath:   cleaned,
-			}, RootSpec{ID: sp.id, Label: sp.id, ReadOnly: sp.ro}, true, pythonruntime.ErrnoSuccess
-		}
-	}
-	return pythonruntime.CanonicalTarget{}, RootSpec{}, false, pythonruntime.ErrnoSuccess
 }
 
 func cleanConfinedRel(rel string) (string, bool) {
@@ -151,16 +102,29 @@ func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target python
 			if !isLink {
 				continue
 			}
-			var base string
 			if strings.HasPrefix(linkTarget, "/") {
-				base = strings.TrimPrefix(linkTarget, "/")
-			} else {
-				parent := path.Dir(prefix)
-				if parent == "." {
-					base = linkTarget
-				} else {
-					base = parent + "/" + linkTarget
+				full := linkTarget
+				if i+1 < len(parts) {
+					remaining := strings.Join(parts[i+1:], "/")
+					full = path.Join(full, remaining)
 				}
+				nextTarget, _, matched, matchErr := a.matchAbsoluteGuestPath(full)
+				if !matched {
+					return pythonruntime.CanonicalTarget{}, pythonruntime.ErrnoEACCES
+				}
+				if matchErr != pythonruntime.ErrnoSuccess {
+					return pythonruntime.CanonicalTarget{}, matchErr
+				}
+				cur = nextTarget
+				followed = true
+				break
+			}
+			var base string
+			parent := path.Dir(prefix)
+			if parent == "." {
+				base = linkTarget
+			} else {
+				base = parent + "/" + linkTarget
 			}
 			if i+1 < len(parts) {
 				remaining := strings.Join(parts[i+1:], "/")
@@ -311,15 +275,21 @@ func nodeStatInfo(n *overlayNode) pythonruntime.StatInfo {
 	if n.target.RelPath == "" {
 		name = n.target.RootID
 	}
+	at := n.accessTime
+	if at.IsZero() {
+		at = n.modTime
+	}
 	return pythonruntime.StatInfo{
-		Target:    n.target,
-		Name:      name,
-		Size:      int64(len(n.data)),
-		Mode:      n.mode,
-		ModTime:   n.modTime,
-		IsDir:     n.kind == nodeDir,
-		IsSymlink: n.kind == nodeSymlink,
-		Inode:     n.inode,
+		Target:     n.target,
+		Name:       name,
+		Size:       int64(len(n.data)),
+		Mode:       n.mode,
+		AccessTime: at,
+		ModTime:    n.modTime,
+		IsDir:      n.kind == nodeDir,
+		IsSymlink:  n.kind == nodeSymlink,
+		Dev:        n.dev,
+		Inode:      n.inode,
 	}
 }
 
@@ -328,14 +298,20 @@ func snapshotStatInfo(snap DocumentSnapshot) pythonruntime.StatInfo {
 	if snap.Target.RelPath == "" {
 		name = snap.Target.RootID
 	}
+	at := snap.AccessTime
+	if at.IsZero() {
+		at = snap.ModTime
+	}
 	return pythonruntime.StatInfo{
-		Target:    snap.Target,
-		Name:      name,
-		Size:      int64(len(snap.Bytes)),
-		Mode:      snap.Mode,
-		ModTime:   snap.ModTime,
-		IsDir:     snap.IsDir,
-		IsSymlink: snap.IsSymlink,
-		Inode:     snap.Inode,
+		Target:     snap.Target,
+		Name:       name,
+		Size:       int64(len(snap.Bytes)),
+		Mode:       snap.Mode,
+		AccessTime: at,
+		ModTime:    snap.ModTime,
+		IsDir:      snap.IsDir,
+		IsSymlink:  snap.IsSymlink,
+		Dev:        snap.Dev,
+		Inode:      snap.Inode,
 	}
 }

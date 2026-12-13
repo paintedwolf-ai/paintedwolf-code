@@ -139,7 +139,9 @@ For a durable artifact, qualify each supported writer against the reader that wi
 
 Structured tool names, `Code:` meanings, rule effects, theme tokens, and other model- or extension-authored ids are contracts because external text or content can name them.
 
-Path addressing is agent-public too. Structured path fields and `cwd` address an attached folder as `@<label>/path`, with `@scratch` and `@output` as host-owned virtual labels no folder may take. Command source addresses folders through `$name` variables and treats `@` as a literal.
+Path addressing is agent-public too. Structured path fields and `cwd` address an attached folder as `@<label>/path`, with `@scratch` and `@output` as host-owned virtual labels no folder may take. Command source and Python address folders through `$name` variables (and `os.environ["name"]` in direct Python) using host paths, treating `@` as a literal inside programs.
+
+Python settlement receipts include the additive publication operation `set_times` (zero written bytes, metadata-only recovery and display) alongside `create`, `write`, `delete`, `move`, and `mkdir`. Historical receipts and submitted-source digests remain readable without remapping against current attachments.
 
 - do not reuse a retired id for a different meaning;
 - mark it deprecated and name a successor;
