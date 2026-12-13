@@ -180,6 +180,19 @@ func invokeStandingDispatcher(ctx context.Context, e *StandingEngine, sw Standin
 	if dispatcher == nil {
 		return nil
 	}
+	auth, err := ProjectAuthority(ctx, e.store.db, sw.ProjectID)
+	if err != nil {
+		return err
+	}
+	sw.Authority = auth
+	_, defModel, _ := lookupProjectDefaults(ctx, e, auth.RootPaths)
+	sw, err = resolveStandingExecution(ctx, e, sw, defModel)
+	if err != nil {
+		if settleErr := settleStandingRunByID(ctx, e, run.RunID, run.SessionID, RunFailed, now); settleErr != nil {
+			return settleErr
+		}
+		return err
+	}
 	out, err := dispatcher(ctx, sw, run, BuildStandingRunPrompt(sw, run))
 	if out.BusyRetry {
 		return e.RequeueBusyRunByID(ctx, run.RunID)

@@ -106,7 +106,7 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 	}
 
 	target := StandingTarget{Kind: "new_chat"}
-	if in.Target != nil && strings.TrimSpace(in.Target.Kind) != "" {
+	if in.Target != nil {
 		target.Kind = strings.TrimSpace(in.Target.Kind)
 		target.SessionID = strings.TrimSpace(in.Target.SessionID)
 	}
@@ -131,18 +131,27 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 	}
 
 	workflowID := strings.TrimSpace(in.WorkflowID)
-	if workflowID == "" {
+	if workflowID == "" && target.Kind == "new_chat" {
 		workflowID = defWorkflow
 	}
-	modelID := strings.TrimSpace(in.ModelID)
-	if modelID == "" {
-		modelID = defModel
+	modelID := ""
+	if in.ModelID != nil {
+		modelID = strings.TrimSpace(*in.ModelID)
+	}
+	if target.Kind == "existing_chat" {
+		if modelID != "" || (workflowID != "" && workflowID != "default") {
+			return preparedStandingInput{}, invalidField("target", "an existing chat uses its own model and workflow")
+		}
+		workflowID = "default"
+	}
+	if workflowID == "" {
+		workflowID = "default"
 	}
 
 	spendLimit := DefaultRunSpendLimitUSD
 	if in.RunSpendLimitUSD != nil {
-		spendLimit = math.Round(*in.RunSpendLimitUSD*100) / 100
-		if spendLimit < MinRunSpendLimitUSD || spendLimit > MaxRunSpendLimitUSD {
+		spendLimit = *in.RunSpendLimitUSD
+		if math.IsNaN(spendLimit) || spendLimit < MinRunSpendLimitUSD || spendLimit > MaxRunSpendLimitUSD {
 			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "run_spend_limit_usd", Message: "run_spend_limit_usd must be between 0.10 and 100.00"}
 		}
 	}
@@ -150,14 +159,8 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 	if in.AllowUnpriced != nil {
 		allowUnpriced = *in.AllowUnpriced
 	}
-	if !allowUnpriced {
-		priced, pErr := checkModelPriced(ctx, e, projectID, modelID)
-		if pErr != nil {
-			return preparedStandingInput{}, pErr
-		}
-		if !priced {
-			return preparedStandingInput{}, &SpendUnenforceableError{ModelID: modelID}
-		}
+	if _, err := resolveStandingExecution(ctx, e, StandingWatch{ProjectID: projectID, Target: target, WorkflowID: workflowID, ModelID: modelID, AllowUnpriced: allowUnpriced, Authority: auth}, defModel); err != nil {
+		return preparedStandingInput{}, err
 	}
 
 	dailyCap := DefaultDailyRunCap
