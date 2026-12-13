@@ -107,3 +107,19 @@ it("repairs a missing event from the current project client without waiting for 
   await vi.waitFor(() => expect(projectWatchesFor(pid).outstandingRuns).toHaveLength(2));
   expect(fetchWindow).toHaveBeenCalledTimes(2);
 });
+
+it("refreshes after a shared pre-reconnect request settles without further events", async () => {
+  const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "test" });
+  const running = row(2, "running", { session_id: sid, started_at: start });
+  let reply!: (res: Response) => void;
+  const fetchWindow = vi.fn(async () => response(2, [running], watch));
+  fetchWindow.mockImplementationOnce(() => new Promise<Response>((resolve) => { reply = resolve; }));
+  vi.stubGlobal("fetch", fetchWindow);
+  const first = refreshProjectWatches(client, pid);
+  invalidateWatchesForReconnect();
+  const next = refreshProjectWatches(client, pid);
+  reply(response(1, [], watch));
+  await Promise.all([first, next]);
+  await vi.waitFor(() => expect(projectWatchesFor(pid).outstandingRuns).toEqual([running]));
+  expect(fetchWindow).toHaveBeenCalledTimes(2);
+});
