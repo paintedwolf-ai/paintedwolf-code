@@ -424,8 +424,10 @@ func TestFzfHistoryFailClosedConcurrentAndPostFailReceipt(t *testing.T) {
 	if postFailErr == nil {
 		t.Fatal("expected injected stream read failure from InvokeOwner")
 	}
-	if postFailRes.EffectCertainty != toolcontract.EffectCompleted {
-		t.Fatalf("post-creation failure EffectCertainty = %q, want %q", postFailRes.EffectCertainty, toolcontract.EffectCompleted)
+	// When EnsureHistoryFile created the file before filtering failed, inv.effects
+	// is non-NoEffect so inv.settle(err) reports EffectUnknown (never NoEffect).
+	if postFailRes.EffectCertainty != toolcontract.EffectUnknown {
+		t.Fatalf("post-creation failure EffectCertainty = %q, want %q (not %q)", postFailRes.EffectCertainty, toolcontract.EffectUnknown, toolcontract.NoEffect)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "postfail.hist")); statErr != nil {
 		t.Fatalf("expected postfail.hist created on disk before filter failure: %v", statErr)
