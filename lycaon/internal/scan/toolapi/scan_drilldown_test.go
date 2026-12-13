@@ -27,9 +27,15 @@ func registerNativeScanTools(t *testing.T) (*tools.DefaultRegistry, scanbase.Sca
 	store := scanbase.NewSQLStore(sqlDB)
 	coord := newTestCoordinator(t, store, nil)
 	reg := tools.NewDefaultRegistry()
-	if err := scantoolapi.RegisterScanTools(reg, coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, scancadence.New(store, coord, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil); err != nil {
+	views := scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}
+	if err := scantoolapi.RegisterScanTools(reg, coord, views, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, scancadence.New(store, coord, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil); err != nil {
 		testutil.FailErr(t, "RegisterScanTools failed", err)
 	}
+	handlers := scantoolapi.NewRecordViewHandlers(coord, views, nil, nil, nil)
+	testutil.FailErr(t, "bind test scan_list", reg.Register("scan_list", handlers.List))
+	testutil.FailErr(t, "bind test scan_summary", reg.Register("scan_summary", handlers.Summary))
+	testutil.FailErr(t, "bind test scan_query", reg.Register("scan_query", handlers.Findings))
+	testutil.FailErr(t, "bind test scan_compare", reg.Register("scan_compare", handlers.Compare))
 	return reg, coord, store, projectDir
 }
 

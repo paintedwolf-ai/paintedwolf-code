@@ -139,8 +139,8 @@ func TestSkillVarsCoordinatorAddressableTools(t *testing.T) {
 	reader := skillTestReader(t, HostFacts{RootCount: 1}, TurnProjection{ProfileID: CoordinatorProfileID, SurfaceID: "implement_routing"})
 	vars, err := SkillVars(reader)
 	testutil.FailErr(t, "skill vars", err)
-	if vars["profile_has_scan_query"] != true {
-		t.Fatalf("floor tool outside Offered must render as addressable: %v", vars["profile_has_scan_query"])
+	if vars["profile_has_recall"] != true {
+		t.Fatalf("floor tool must render as addressable: %v", vars["profile_has_recall"])
 	}
 	if vars["profile_has_command_output"] != true {
 		t.Fatalf("loadable tool must render as addressable before request_tools: %v", vars["profile_has_command_output"])

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 
@@ -150,19 +149,16 @@ func (noFullScans) RequestFull(context.Context, string, []string, api.ScanTrigge
 func TestScanQueryAccountingViewReadsWorkflowAccounting(t *testing.T) {
 	ledger := &inventoryLedger{}
 	accounting := &recordingAccounting{}
-	scanners := &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register", RegisterScanTools(reg, ledger, ResultViews{}, scanners, noFullScans{}, nil, nil, accounting))
+	handlers := NewRecordViewHandlers(ledger, ResultViews{}, nil, nil, accounting)
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}, Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "root"}}
-	out, err := reg.Run(t.Context(), toolScanQuery, map[string]any{"scan_ids": []any{"s"}, "view": "accounting"}, tctx)
+	out, err := handlers.Findings(t.Context(), map[string]any{"scan_ids": []any{"s"}, "view": "accounting"}, tctx)
 	testutil.FailErr(t, "accounting view", err)
 	if out != `{"view":"accounting"}` || accounting.sessionID != "session" || ledger.request.ScanID != "" {
 		t.Fatalf("out = %s session = %q ledger request = %+v", out, accounting.sessionID, ledger.request)
 	}
 
-	unwired := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register unwired", RegisterScanTools(unwired, ledger, ResultViews{}, scanners, noFullScans{}, nil, nil, nil))
-	if _, err := unwired.Run(t.Context(), toolScanQuery, map[string]any{"scan_ids": []any{"s"}, "view": "accounting"}, tctx); err == nil {
+	unwired := NewRecordViewHandlers(ledger, ResultViews{}, nil, nil, nil)
+	if _, err := unwired.Findings(t.Context(), map[string]any{"scan_ids": []any{"s"}, "view": "accounting"}, tctx); err == nil {
 		t.Fatal("accounting view answered without workflow accounting")
 	}
 }

@@ -373,7 +373,7 @@ func (l *toolInvocations) overlayIntegrateRejectEndsToolLoop(
 	return true
 }
 
-func retiredRecallViewForTool(name string, reach toolreach.Reach, toolCtx tools.ToolContext) (string, bool) {
+func retiredRecallViewForTool(name string, reach toolreach.Request, toolCtx tools.ToolContext) (string, bool) {
 	retirement, ok := toolcontract.Retired(name)
 	if !ok || !slices.Contains(retirement.Successors, "recall") {
 		return "", false

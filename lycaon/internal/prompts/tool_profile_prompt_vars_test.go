@@ -171,11 +171,11 @@ func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 
 func TestToolProfileCapabilityVarsExploreReadonly(t *testing.T) {
 	vars := loadProfileCapabilityVars(t, "explore_readonly")
-	if vars["profile_has_scan_drilldown"] != false || vars["more_tools_loadable"] != true {
-		t.Fatal("unloaded scan tools stay untaught while the profile says more can load")
+	if vars["profile_has_scan_drilldown"] != true || vars["more_tools_loadable"] != true {
+		t.Fatal("explore_readonly offers recall scan drilldown while the profile says more can load")
 	}
-	if required, _ := vars["tool_check_scan_drilldown_tools"].([]string); len(required) != 0 {
-		t.Fatalf("deferred scans must not fail the eager schema check: %v", required)
+	if required, _ := vars["tool_check_scan_drilldown_tools"].([]string); !reflect.DeepEqual(required, []string{"recall"}) {
+		t.Fatalf("recall scan drilldown tools = %v, want [recall]", required)
 	}
 	if vars["profile_has_write_tools"] != false {
 		t.Fatalf("explore_readonly must not advertise write tools")
@@ -299,8 +299,8 @@ func TestToolProfileCapabilityVarsWebResearch(t *testing.T) {
 		t.Fatalf("web_research must not have command")
 	}
 	mcp, _ := vars["tool_check_scan_drilldown_tools"].([]string)
-	if !reflect.DeepEqual(mcp, []string{"scan_query"}) {
-		t.Fatalf("web_research must expose only the advisory inventory query: %v", mcp)
+	if !reflect.DeepEqual(mcp, []string{"recall"}) {
+		t.Fatalf("web_research must expose recall for advisory inventory queries: %v", mcp)
 	}
 }
 
