@@ -14,11 +14,53 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-const defaultSpillDedupChunkCap = tools.MaxChangedFiles
+const (
+	defaultSpillDedupChunkCap = tools.MaxChangedFiles
+	defaultSpillMergeFanIn    = 16
+)
 
 type spilledEntry struct {
 	Seq  int    `json:"s"`
 	Path string `json:"p"`
+}
+
+type runSlice struct {
+	offset int64
+	length int64
+}
+
+type packedRuns struct {
+	spool   *scratch.ByteSpool
+	slices  []runSlice
+	onClose func()
+}
+
+func (p *packedRuns) close() {
+	if p == nil || p.spool == nil {
+		return
+	}
+	_ = p.spool.Close()
+	p.spool = nil
+	p.slices = nil
+	if p.onClose != nil {
+		p.onClose()
+		p.onClose = nil
+	}
+}
+
+func (p *packedRuns) appendRun(entries []spilledEntry) error {
+	start := p.spool.Size()
+	for _, entry := range entries {
+		encoded, err := literaljson.Marshal(entry)
+		if err != nil {
+			return err
+		}
+		if _, err := p.spool.Write(append(encoded, '\n')); err != nil {
+			return err
+		}
+	}
+	p.slices = append(p.slices, runSlice{offset: start, length: p.spool.Size() - start})
+	return nil
 }
 
 type runReader struct {
@@ -28,8 +70,8 @@ type runReader struct {
 	err     error
 }
 
-func newRunReader(spool *scratch.ByteSpool) (*runReader, error) {
-	r, err := spool.Reader()
+func newSliceRunReader(spool *scratch.ByteSpool, sl runSlice) (*runReader, error) {
+	r, err := spool.SliceReader(sl.offset, sl.length)
 	if err != nil {
 		return nil, err
 	}
@@ -86,33 +128,6 @@ func (h *runMinHeap) Pop() any {
 	return item
 }
 
-func writeSpillRun(entries []spilledEntry) (*scratch.ByteSpool, error) {
-	spool, err := scratch.NewByteSpool()
-	if err != nil {
-		return nil, err
-	}
-	for _, entry := range entries {
-		encoded, err := literaljson.Marshal(entry)
-		if err != nil {
-			_ = spool.Close()
-			return nil, err
-		}
-		if _, err := spool.Write(append(encoded, '\n')); err != nil {
-			_ = spool.Close()
-			return nil, err
-		}
-	}
-	return spool, nil
-}
-
-func closeSpillRuns(runs []*scratch.ByteSpool) {
-	for _, run := range runs {
-		if run != nil {
-			_ = run.Close()
-		}
-	}
-}
-
 func sortAndDedupPathChunk(chunk []spilledEntry) []spilledEntry {
 	slices.SortFunc(chunk, func(a, b spilledEntry) int {
 		if a.Path < b.Path {
@@ -134,39 +149,140 @@ func sortAndDedupPathChunk(chunk []spilledEntry) []spilledEntry {
 	return chunk[:writeIdx]
 }
 
+// mergeSliceGroup performs one bounded k-way merge over slices of spool.
+func mergeSliceGroup(
+	spool *scratch.ByteSpool,
+	group []runSlice,
+	bySeq, dedup bool,
+	emit func(spilledEntry) error,
+) error {
+	readers := make([]*runReader, len(group))
+	h := &runMinHeap{bySeq: bySeq}
+	for i, sl := range group {
+		rr, err := newSliceRunReader(spool, sl)
+		if err != nil {
+			return err
+		}
+		readers[i] = rr
+		if rr.ok {
+			heap.Push(h, runHeapItem{entry: rr.current, run: i})
+		}
+	}
+	var lastPath string
+	hasLast := false
+	for h.Len() > 0 {
+		item := heap.Pop(h).(runHeapItem)
+		rr := readers[item.run]
+		rr.advance()
+		if rr.err != nil {
+			return rr.err
+		}
+		if rr.ok {
+			heap.Push(h, runHeapItem{entry: rr.current, run: item.run})
+		}
+		if dedup && hasLast && item.entry.Path == lastPath {
+			continue
+		}
+		lastPath = item.entry.Path
+		hasLast = true
+		if err := emit(item.entry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reducePackedRuns performs fixed-width multi-level k-way merges so at most
+// fanIn slices remain, keeping <= 2 live packed spools and <= fanIn live
+// scanners at any point in time.
+func reducePackedRuns(
+	in *packedRuns,
+	bySeq, dedup bool,
+	fanIn int,
+	openPacked func() (*packedRuns, error),
+) (*packedRuns, error) {
+	for len(in.slices) > fanIn {
+		out, err := openPacked()
+		if err != nil {
+			return in, err
+		}
+		for start := 0; start < len(in.slices); start += fanIn {
+			end := min(start+fanIn, len(in.slices))
+			runStart := out.spool.Size()
+			err := mergeSliceGroup(in.spool, in.slices[start:end], bySeq, dedup, func(entry spilledEntry) error {
+				encoded, err := literaljson.Marshal(entry)
+				if err != nil {
+					return err
+				}
+				_, err = out.spool.Write(append(encoded, '\n'))
+				return err
+			})
+			if err != nil {
+				out.close()
+				return in, err
+			}
+			out.slices = append(out.slices, runSlice{offset: runStart, length: out.spool.Size() - runStart})
+		}
+		in.close()
+		in = out
+	}
+	return in, nil
+}
+
 // dedupSpilledChangedFiles performs a 3-pass external merge-sort deduplication
-// over spilled paths using O(chunkCap) memory, canonicalizing each path once
-// and emitting unique paths in exact first-seen order.
+// over spilled paths using packed single-spool runs and fixed-width multi-level
+// merges (<= 2 live packed spools, O(chunkCap + fanIn) memory), canonicalizing
+// each path once and emitting unique paths in exact first-seen order.
 func dedupSpilledChangedFiles(
 	walkSpilled func(func(string) error) error,
 	displayFn func(string) string,
 	prefixSeen map[string]struct{},
-	chunkCap int,
+	chunkCap, fanIn int,
+	openPacked func() (*packedRuns, error),
 	emit func(display string) error,
 ) (int, error) {
 	if chunkCap <= 0 {
 		chunkCap = defaultSpillDedupChunkCap
 	}
-	var pathRuns []*scratch.ByteSpool
-	var seqRuns []*scratch.ByteSpool
+	if fanIn < 2 {
+		fanIn = defaultSpillMergeFanIn
+	}
+	if openPacked == nil {
+		openPacked = func() (*packedRuns, error) {
+			spool, err := scratch.NewByteSpool()
+			if err != nil {
+				return nil, err
+			}
+			return &packedRuns{spool: spool}, nil
+		}
+	}
+
+	var pathRuns *packedRuns
+	var seqRuns *packedRuns
 	defer func() {
-		closeSpillRuns(pathRuns)
-		closeSpillRuns(seqRuns)
+		pathRuns.close()
+		seqRuns.close()
 	}()
 
-	// Pass 1: canonicalize once, sort and locally dedup chunks by (path, seq).
+	// Pass 1: canonicalize once, sort and locally dedup chunks by (path, seq)
+	// into a single packed spool.
 	chunk := make([]spilledEntry, 0, min(chunkCap, 256))
 	seq := 0
 	flushPathChunk := func() error {
 		if len(chunk) == 0 {
 			return nil
 		}
+		if pathRuns == nil {
+			var err error
+			pathRuns, err = openPacked()
+			if err != nil {
+				return err
+			}
+		}
 		deduped := sortAndDedupPathChunk(chunk)
-		run, err := writeSpillRun(deduped)
-		if err != nil {
+		if err := pathRuns.appendRun(deduped); err != nil {
 			return err
 		}
-		pathRuns = append(pathRuns, run)
 		chunk = chunk[:0]
 		return nil
 	}
@@ -189,7 +305,7 @@ func dedupSpilledChangedFiles(
 	}
 
 	// Single-chunk fast path: dedup and restore first-seen order in memory.
-	if len(pathRuns) == 0 {
+	if pathRuns == nil {
 		if len(chunk) == 0 {
 			return 0, nil
 		}
@@ -206,19 +322,12 @@ func dedupSpilledChangedFiles(
 		return 0, err
 	}
 
-	// Pass 2: k-way merge pathRuns by (path, seq) to keep minimum seq per unique path,
-	// writing seq-sorted chunks into seqRuns.
-	readers := make([]*runReader, len(pathRuns))
-	h := &runMinHeap{bySeq: false}
-	for i, run := range pathRuns {
-		rr, err := newRunReader(run)
-		if err != nil {
-			return 0, err
-		}
-		readers[i] = rr
-		if rr.ok {
-			heap.Push(h, runHeapItem{entry: rr.current, run: i})
-		}
+	// Pass 2: fixed-width multi-level merge by (path, seq), then final merge
+	// into seq-sorted chunks packed into one seqRuns spool.
+	var err error
+	pathRuns, err = reducePackedRuns(pathRuns, false, true, fanIn, openPacked)
+	if err != nil {
+		return 0, err
 	}
 
 	seqChunk := make([]spilledEntry, 0, min(chunkCap, 256))
@@ -226,44 +335,32 @@ func dedupSpilledChangedFiles(
 		if len(seqChunk) == 0 {
 			return nil
 		}
+		if seqRuns == nil {
+			seqRuns, err = openPacked()
+			if err != nil {
+				return err
+			}
+		}
 		slices.SortFunc(seqChunk, func(a, b spilledEntry) int { return a.Seq - b.Seq })
-		run, err := writeSpillRun(seqChunk)
-		if err != nil {
+		if err := seqRuns.appendRun(seqChunk); err != nil {
 			return err
 		}
-		seqRuns = append(seqRuns, run)
 		seqChunk = seqChunk[:0]
 		return nil
 	}
 
-	var lastPath string
-	hasLast := false
-	for h.Len() > 0 {
-		item := heap.Pop(h).(runHeapItem)
-		rr := readers[item.run]
-		rr.advance()
-		if rr.err != nil {
-			return 0, rr.err
-		}
-		if rr.ok {
-			heap.Push(h, runHeapItem{entry: rr.current, run: item.run})
-		}
-		if hasLast && item.entry.Path == lastPath {
-			continue
-		}
-		lastPath = item.entry.Path
-		hasLast = true
-		seqChunk = append(seqChunk, item.entry)
+	if err := mergeSliceGroup(pathRuns.spool, pathRuns.slices, false, true, func(entry spilledEntry) error {
+		seqChunk = append(seqChunk, entry)
 		if len(seqChunk) >= chunkCap {
-			if err := flushSeqChunk(); err != nil {
-				return 0, err
-			}
+			return flushSeqChunk()
 		}
+		return nil
+	}); err != nil {
+		return 0, err
 	}
-	closeSpillRuns(pathRuns)
-	pathRuns = nil
+	pathRuns.close()
 
-	if len(seqRuns) == 0 {
+	if seqRuns == nil {
 		slices.SortFunc(seqChunk, func(a, b spilledEntry) int { return a.Seq - b.Seq })
 		for _, entry := range seqChunk {
 			if err := emit(entry.Path); err != nil {
@@ -276,42 +373,28 @@ func dedupSpilledChangedFiles(
 		return 0, err
 	}
 
-	// Pass 3: k-way merge seqRuns by seq into emit in exact first-seen order.
-	seqReaders := make([]*runReader, len(seqRuns))
-	seqHeap := &runMinHeap{bySeq: true}
-	for i, run := range seqRuns {
-		rr, err := newRunReader(run)
-		if err != nil {
-			return 0, err
-		}
-		seqReaders[i] = rr
-		if rr.ok {
-			heap.Push(seqHeap, runHeapItem{entry: rr.current, run: i})
-		}
+	// Pass 3: fixed-width multi-level merge by seq, then emit in exact first-seen order.
+	seqRuns, err = reducePackedRuns(seqRuns, true, false, fanIn, openPacked)
+	if err != nil {
+		return 0, err
 	}
-
 	uniqueCount := 0
-	for seqHeap.Len() > 0 {
-		item := heap.Pop(seqHeap).(runHeapItem)
-		rr := seqReaders[item.run]
-		rr.advance()
-		if rr.err != nil {
-			return 0, rr.err
-		}
-		if rr.ok {
-			heap.Push(seqHeap, runHeapItem{entry: rr.current, run: item.run})
-		}
-		if err := emit(item.entry.Path); err != nil {
-			return 0, err
+	if err := mergeSliceGroup(seqRuns.spool, seqRuns.slices, true, false, func(entry spilledEntry) error {
+		if err := emit(entry.Path); err != nil {
+			return err
 		}
 		uniqueCount++
+		return nil
+	}); err != nil {
+		return 0, err
 	}
 	return uniqueCount, nil
 }
 
 // publishChangedFilesOverflowWithChunkCap streams all unique recorded changed
 // file paths (prefix + spilled) in exact first-seen order as JSONL into
-// $output/<programID>.effects using O(chunkCap) memory.
+// $output/<programID>.effects using O(chunkCap + fanIn) memory and <= 2 packed
+// spool FDs.
 func publishChangedFilesOverflowWithChunkCap(tc tools.ToolContext, programID string, prefix []string, hasSpill bool, chunkCap int) (int, error) {
 	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" || tc.Effects.Out == nil {
 		return len(prefix), nil
@@ -351,6 +434,8 @@ func publishChangedFilesOverflowWithChunkCap(tc tools.ToolContext, programID str
 				func(absPath string) string { return commandDirDisplay(tc, absPath) },
 				prefixSeen,
 				chunkCap,
+				defaultSpillMergeFanIn,
+				nil,
 				writeLine,
 			)
 			total += spilledUnique

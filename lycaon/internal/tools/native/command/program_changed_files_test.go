@@ -582,6 +582,53 @@ func TestHeavilyEscapedStreamsReWindowToPreserveOverflowPointerOn12KiBBudget(t *
 	memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 32 << 20, State: 64 << 20})
 	testutil.FailErr(t, "NewProgramMemory", err)
 	programID := "00000000-0000-0000-0000-000000000002"
+	contract, _ := toolcontract.Lookup("command")
+	parentReceipt, err := recorder.Begin(ctx, invocation.Start{
+		ProjectID:  testdbseed.DefaultProjectID,
+		SessionID:  "sess-escaped",
+		ToolCallID: "call-escaped",
+		ToolName:   "command",
+		Args:       map[string]any{"command": "echo escaped"},
+		Contract:   contract,
+	})
+	testutil.FailErr(t, "recorder.Begin", err)
+	sourceDigest := strings.Repeat("a", 64)
+	testutil.FailErr(t, "recorder.BeginProgram", recorder.BeginProgram(ctx, toolcontract.ProgramStart{
+		Version: toolcontract.ProgramVersion{
+			ProgramID:       programID,
+			ParentReceiptID: parentReceipt.ID,
+			RootExecutionID: "00000000-0000-0000-0000-000000000003",
+			LanguageVersion: toolcontract.LanguageVersion,
+			CatalogDigest:   toolcontract.LanguageCatalogDigest(),
+			SourceUnitID:    "submitted",
+			SourceDigest:    sourceDigest,
+			SourceReference: "output:program-source:" + programID,
+		},
+		PlanReference:   "output:validated-plan",
+		SourceExact:     true,
+		SyntaxValidated: true,
+		Sources: []toolcontract.ProgramSource{{
+			UnitID: "submitted",
+			Pin: toolcontract.SourcePin{
+				SourceID:       "submitted-program",
+				Revision:       sourceDigest,
+				Representation: toolcontract.UTF8SourceBytes,
+				SHA256:         sourceDigest,
+				EndByte:        12,
+			},
+			DetailReference: "output:program-source:" + programID,
+		}},
+		Nodes: []toolcontract.ProgramNode{{
+			ID:           "node-1",
+			SourceUnitID: "submitted",
+			Span:         toolcontract.SourceSpan{StartByte: 0, EndByte: 12, Line: 1, Column: 1},
+		}},
+	}))
+	outputs, err := invocation.NewProgramOutputRetention(ctx, recorder, blobs, "sess-escaped", rt.sessionResources("sess-escaped"))
+	testutil.FailErr(t, "NewProgramOutputRetention", err)
+	testutil.FailErr(t, "outputs.Restore", outputs.Restore(ctx))
+	defer func() { _ = outputs.Close(ctx) }()
+
 	run := &programRun{
 		tc:     tc,
 		root:   toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: programID}},
@@ -592,7 +639,7 @@ func TestHeavilyEscapedStreamsReWindowToPreserveOverflowPointerOn12KiBBudget(t *
 	testutil.FailErr(t, "screenProgramOutputs", err)
 	defer staged.close()
 	for i := range staged {
-		testutil.FailErr(t, "window initial stream", reWindowProgramStream(ctx, run, &staged[i], staged[i].budget))
+		testutil.FailErr(t, "attachProgramStream", rt.attachProgramStream(ctx, run, outputs, &staged[i]))
 	}
 
 	outcome := ProgramOutcome{
@@ -610,7 +657,10 @@ func TestHeavilyEscapedStreamsReWindowToPreserveOverflowPointerOn12KiBBudget(t *
 	if len(initialEncoded) <= totalBudget {
 		t.Fatalf("expected initial escaped-stream outcome (%d bytes) to exceed budget (%d bytes)", len(initialEncoded), totalBudget)
 	}
-	testutil.FailErr(t, "fitStagedStreamsToReceiptBudget", rt.fitStagedStreamsToReceiptBudget(ctx, run, nil, staged, &outcome))
+	testutil.FailErr(t, "fitStagedStreamsToReceiptBudget", rt.fitStagedStreamsToReceiptBudget(ctx, run, staged, &outcome))
+	for _, stream := range staged {
+		testutil.FailErr(t, "AttachDeliveryWindow once after fitting", outputs.AttachDeliveryWindow(ctx, programID, stream.window))
+	}
 	fitted, err := applyChangedFiles(run, outcome)
 	testutil.FailErr(t, "applyChangedFiles", err)
 
@@ -623,12 +673,19 @@ func TestHeavilyEscapedStreamsReWindowToPreserveOverflowPointerOn12KiBBudget(t *
 	if fitted.ChangedFilesPath != wantPath || !fitted.ChangedFilesTruncated || fitted.OmittedChangedFiles == 0 {
 		t.Fatalf("escaped-stream outcome lost overflow pointer: path=%q truncated=%v omitted=%d", fitted.ChangedFilesPath, fitted.ChangedFilesTruncated, fitted.OmittedChangedFiles)
 	}
-	if len(fitted.Outputs) != 1 || !fitted.Outputs[0].Truncated || fitted.Outputs[0].TotalBytes != int64(len(rawStdout)) || fitted.Outputs[0].OmittedBytes <= 0 {
+	if len(fitted.Outputs) != 1 || !fitted.Outputs[0].Truncated || fitted.Outputs[0].TotalBytes != int64(len(rawStdout)) || fitted.Outputs[0].OmittedBytes <= 0 || fitted.Outputs[0].InlineBudgetBytes < 1 {
 		t.Fatalf("re-windowed stdout metadata inaccurate: %+v", fitted.Outputs)
 	}
 	win := fitted.Outputs[0]
 	if win.HeadEndByte+win.OmittedBytes != win.TailStartByte {
 		t.Fatalf("inconsistent window ranges: head=%d omitted=%d tail=%d", win.HeadEndByte, win.OmittedBytes, win.TailStartByte)
+	}
+
+	// Verify the persisted delivery window descriptor in ProgramOutputRetention matches published Outputs.
+	projected, err := recorder.ProjectProgram(ctx, "sess-escaped", programID, 4)
+	testutil.FailErr(t, "ProjectProgram", err)
+	if len(projected.Program.Outputs) != 1 || projected.Program.Outputs[0] != win {
+		t.Fatalf("persisted delivery window = %+v, want %+v", projected.Program.Outputs, win)
 	}
 
 	// Verify $output/<programID>.effects is reachable through projectpaths.ReadSession.
@@ -644,7 +701,8 @@ func TestHeavilyEscapedStreamsReWindowToPreserveOverflowPointerOn12KiBBudget(t *
 func TestExternalMergeSortDedupLargeSkewedMultiChunk(t *testing.T) {
 	const (
 		totalInputs = 20000
-		chunkCap    = 512 // forces ~40 chunks/runs across all 3 passes
+		chunkCap    = 128 // ~157 initial runs
+		fanIn       = 4   // forces 3+ merge levels (157 -> 40 -> 10 -> 3)
 	)
 	inputs := make([]string, 0, totalInputs)
 	want := make([]string, 0, 7000)
@@ -674,6 +732,23 @@ func TestExternalMergeSortDedupLargeSkewedMultiChunk(t *testing.T) {
 		}
 	}
 
+	liveSpools := 0
+	maxLiveSpools := 0
+	openPacked := func() (*packedRuns, error) {
+		spool, err := scratch.NewByteSpool()
+		if err != nil {
+			return nil, err
+		}
+		liveSpools++
+		if liveSpools > maxLiveSpools {
+			maxLiveSpools = liveSpools
+		}
+		return &packedRuns{
+			spool:   spool,
+			onClose: func() { liveSpools-- },
+		}, nil
+	}
+
 	displayCalls := 0
 	var got []string
 	uniqueCount, err := dedupSpilledChangedFiles(
@@ -691,6 +766,8 @@ func TestExternalMergeSortDedupLargeSkewedMultiChunk(t *testing.T) {
 		},
 		prefixSeen,
 		chunkCap,
+		fanIn,
+		openPacked,
 		func(display string) error {
 			got = append(got, display)
 			return nil
@@ -703,5 +780,11 @@ func TestExternalMergeSortDedupLargeSkewedMultiChunk(t *testing.T) {
 	}
 	if uniqueCount != len(want) || !slices.Equal(got, want) {
 		t.Fatalf("dedup mismatch: uniqueCount=%d got=%d want=%d", uniqueCount, len(got), len(want))
+	}
+	if maxLiveSpools > 2 {
+		t.Fatalf("max live packed spools = %d, want <= 2", maxLiveSpools)
+	}
+	if liveSpools != 0 {
+		t.Fatalf("leaked %d open packed spools after return", liveSpools)
 	}
 }

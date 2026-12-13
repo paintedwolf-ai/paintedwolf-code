@@ -2,10 +2,8 @@ package command
 
 import (
 	"context"
-	"errors"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -161,20 +159,19 @@ func populateOutcomeStreams(out *ProgramOutcome, staged screenedProgramOutputs) 
 	}
 }
 
+// reWindowProgramStream derives a tighter window directly from the already
+// retained output.sample without rereading the spill, clamping budget >= 1 so
+// InlineBudgetBytes always satisfies delivery window validation.
 func reWindowProgramStream(ctx context.Context, run *programRun, output *screenedProgramOutput, budget int) error {
+	if budget < 1 {
+		budget = 1
+	}
 	program := run.root.Identity.ProgramID
 	reference := "output:program:" + program + ":" + output.name
 	outputPath := "$output/" + program + "." + output.name
-	body, err := output.spill.Open(ctx)
-	if err != nil {
-		return err
-	}
-	sample, err := sampleOutput(body, budget)
-	if err := errors.Join(err, body.Close()); err != nil {
-		return err
-	}
 	complete := !output.stream.truncated && output.spill.Complete
-	inline, window, ranges, err := sample.window(ctx, programRunOutputReach(ctx, run), output.name, reference, outputPath, complete)
+	sub := output.sample.shrink(budget)
+	inline, window, ranges, err := sub.window(ctx, programRunOutputReach(ctx, run), output.name, reference, outputPath, complete)
 	if err != nil {
 		return err
 	}
@@ -187,13 +184,13 @@ func reWindowProgramStream(ctx context.Context, run *programRun, output *screene
 }
 
 // fitStagedStreamsToReceiptBudget shrinks and re-windows inline stdout/stderr
-// streams whenever JSON escaping or metadata pushes the serialized receipt
-// (including overflow pointer metadata when changed files are present) over
-// CommandOutputBudget, keeping Outputs windows and retained ranges accurate.
+// streams in memory whenever JSON escaping or metadata pushes the serialized
+// receipt (including overflow pointer metadata when changed files are present)
+// over CommandOutputBudget, keeping Outputs windows and retained ranges accurate
+// and preserving InlineBudgetBytes >= 1 for single AttachDeliveryWindow persistence.
 func (r *ProgramRuntime) fitStagedStreamsToReceiptBudget(
 	ctx context.Context,
 	run *programRun,
-	outputs *invocation.ProgramOutputRetention,
 	staged screenedProgramOutputs,
 	out *ProgramOutcome,
 ) error {
@@ -242,6 +239,9 @@ func (r *ProgramRuntime) fitStagedStreamsToReceiptBudget(
 			if staged[i].name == "stdout" {
 				b = outB
 			}
+			if b < 1 {
+				b = 1
+			}
 			if err := reWindowProgramStream(ctx, run, &staged[i], b); err != nil {
 				return err
 			}
@@ -250,8 +250,9 @@ func (r *ProgramRuntime) fitStagedStreamsToReceiptBudget(
 		return nil
 	}
 
-	lo, hi := 0, currentBudget
-	best := 0
+	minBudget := len(staged)
+	lo, hi := minBudget, max(minBudget, currentBudget)
+	best := minBudget
 	for lo <= hi {
 		mid := lo + (hi-lo)/2
 		if err := applyStreamBudget(mid); err != nil {
@@ -268,17 +269,7 @@ func (r *ProgramRuntime) fitStagedStreamsToReceiptBudget(
 			hi = mid - 1
 		}
 	}
-	if err := applyStreamBudget(best); err != nil {
-		return err
-	}
-	if outputs != nil {
-		for _, stream := range staged {
-			if err := outputs.AttachDeliveryWindow(ctx, programID, stream.window); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return applyStreamBudget(best)
 }
 
 func applyChangedFiles(run *programRun, out ProgramOutcome) (ProgramOutcome, error) {

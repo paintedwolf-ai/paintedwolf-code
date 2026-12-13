@@ -131,8 +131,13 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		}()
 	}
 	populateOutcomeStreams(&out, staged)
-	if err := r.fitStagedStreamsToReceiptBudget(ctx, run, outputs, staged, &out); err != nil {
+	if err := r.fitStagedStreamsToReceiptBudget(ctx, run, staged, &out); err != nil {
 		return ProgramOutcome{}, err
+	}
+	for _, stream := range staged {
+		if err := outputs.AttachDeliveryWindow(ctx, programID, stream.window); err != nil {
+			return ProgramOutcome{}, err
+		}
 	}
 	for _, stream := range staged {
 		err := r.recordProgramStreamDelivery(ctx, run, stream)
@@ -213,6 +218,7 @@ type screenedProgramOutput struct {
 	name          string
 	budget        int
 	redacted      bool
+	sample        outputSample
 	inline        string
 	window        api.CommandProgramOutputWindow
 	ranges        []deliveredOutputPart
@@ -304,6 +310,7 @@ func (r *ProgramRuntime) attachProgramStream(ctx context.Context, run *programRu
 		return err
 	}
 	complete := !stream.truncated && spill.Complete
+	output.sample = sample
 	output.inline, output.window, output.ranges, err = sample.window(ctx, programRunOutputReach(ctx, run), name, reference, outputPath, complete)
 	if err != nil {
 		return err
@@ -320,10 +327,8 @@ func (r *ProgramRuntime) attachProgramStream(ctx context.Context, run *programRu
 		}
 	}
 	retained := invocation.RetainedOutput{Stream: name, Reference: reference, Complete: complete, Redacted: redacted, Mappings: mappings}
-	if _, err := outputs.Attach(ctx, program, retained, spill); err != nil {
-		return err
-	}
-	return outputs.AttachDeliveryWindow(ctx, program, output.window)
+	_, err = outputs.Attach(ctx, program, retained, spill)
+	return err
 }
 
 func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *programRun, output screenedProgramOutput) error {
