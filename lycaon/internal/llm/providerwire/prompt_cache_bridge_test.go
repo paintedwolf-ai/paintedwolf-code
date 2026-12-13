@@ -1,0 +1,179 @@
+package providerwire
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func TestDecision001OmitsTopLevelRequestMarkerCoveringVolatileTail(t *testing.T) {
+	msgs := []api.Message{
+		{Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+		{Role: api.MessageRoleUser, Content: "history", PromptCacheBreakpoint: api.PromptCacheTierHistory},
+		{Role: api.MessageRoleSystem, Content: "volatile tail"},
+	}
+	req := modelcall.CompletionRequest{Model: "claude-sonnet-4-6", Messages: msgs}
+
+	// 1. Direct Claude Messages (explicit breakpoints) must NOT set RequestMarker.
+	explicitPolicy := providerprofile.PromptCachePolicy{
+		Mode: providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
+	proj := ProjectPromptCache(req, explicitPolicy, modelinfo.ModelCapabilities{})
+	if proj.RequestMarker {
+		t.Fatalf("explicit breakpoints must omit top-level RequestMarker covering volatile tail: %+v", proj)
+	}
+	if len(proj.Breakpoints) != 2 || proj.Breakpoints[0].Index != 0 || proj.Breakpoints[1].Index != 1 {
+		t.Fatalf("expected standing + history breakpoints only, got %+v", proj.Breakpoints)
+	}
+
+	// 2. Marker-capable proxy classified as automatic (e.g. OpenRouter Anthropic)
+	// must also omit RequestMarker when explicit boundaries cover prefix before volatile tail.
+	proxyPolicy := providerprofile.PromptCachePolicy{
+		Mode:          providerprofile.PromptCacheAutomaticPrefix,
+		Marker:        providerprofile.PromptCacheMarkerCacheControl,
+		RequestMarker: true,
+	}
+	proxyProj := ProjectPromptCache(req, proxyPolicy, modelinfo.ModelCapabilities{})
+	if proxyProj.RequestMarker {
+		t.Fatalf("marker-capable proxy must omit top-level RequestMarker when explicit boundaries precede volatile tail: %+v", proxyProj)
+	}
+	if len(proxyProj.Breakpoints) != 2 {
+		t.Fatalf("expected 2 explicit boundaries on proxy, got %+v", proxyProj.Breakpoints)
+	}
+}
+
+func TestBridgePlannerLookback19Vs20Vs21ParallelToolsAndNova(t *testing.T) {
+	// Helper to build alternating user/assistant messages after a standing + prior history boundary.
+	buildAlternating := func(extraTurns int) ([]api.Message, []PromptCacheBreakpoint) {
+		msgs := []api.Message{
+			{ID: "sys", Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{ID: "prior-h", Role: api.MessageRoleUser, Content: "prior history"},
+		}
+		for i := range extraTurns {
+			role := api.MessageRoleAssistant
+			if i%2 == 1 {
+				role = api.MessageRoleUser
+			}
+			msgs = append(msgs, api.Message{ID: fmt.Sprintf("m-%d", i), Role: role, Content: fmt.Sprintf("step %d", i)})
+		}
+		msgs[len(msgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+		bps := []PromptCacheBreakpoint{
+			{Index: 0, Tier: api.PromptCacheTierStanding, Lifetime: time.Hour},
+			{Index: len(msgs) - 1, Tier: api.PromptCacheTierHistory, Lifetime: 5 * time.Minute},
+		}
+		return msgs, bps
+	}
+
+	t.Run("Claude distance 19 and 20 stay within inclusive 20-position lookback without bridge", func(t *testing.T) {
+		for _, dist := range []int{19, 20} {
+			msgs, bps := buildAlternating(dist)
+			res := PlanCheckpointsWithBridge(BridgePlanInput{
+				Messages:             msgs,
+				BaseBreakpoints:      bps,
+				MaxSlots:             4,
+				LookbackLimit:        20,
+				CollapseLikeToolRuns: true,
+				PriorBoundaryID:      "prior-h",
+				HistoryLifetime:      5 * time.Minute,
+			})
+			if res.UsedBridgeSlot || res.Constraint != BridgeWithinLookback || res.Distance != dist {
+				t.Fatalf("dist=%d: expected BridgeWithinLookback without bridge, got %+v", dist, res)
+			}
+		}
+	})
+
+	t.Run("Claude 30 distinct alternating positions exceeds lookback and places bridge on prior surviving boundary", func(t *testing.T) {
+		msgs, bps := buildAlternating(30)
+		res := PlanCheckpointsWithBridge(BridgePlanInput{
+			Messages:             msgs,
+			BaseBreakpoints:      bps,
+			MaxSlots:             4,
+			LookbackLimit:        20,
+			CollapseLikeToolRuns: true,
+			PriorBoundaryID:      "prior-h",
+			HistoryLifetime:      5 * time.Minute,
+		})
+		if !res.UsedBridgeSlot || res.Constraint != BridgeApplied || res.BridgeIndex != 1 || len(res.Breakpoints) != 3 {
+			t.Fatalf("30 distinct alternating positions must place bridge at index 1, got %+v", res)
+		}
+		if res.Breakpoints[1].Index != 1 || res.Breakpoints[1].Lifetime != 5*time.Minute {
+			t.Fatalf("bridge checkpoint mismatch: %+v", res.Breakpoints)
+		}
+	})
+
+	t.Run("30 parallel tool uses + 30 tool results collapse on Claude (width != distance)", func(t *testing.T) {
+		msgs := []api.Message{
+			{ID: "sys", Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{ID: "prior-h", Role: api.MessageRoleUser, Content: "prior history"},
+		}
+		calls := make([]api.ToolCall, 30)
+		for i := range 30 {
+			calls[i] = api.ToolCall{ID: fmt.Sprintf("c%d", i), Name: "read"}
+		}
+		msgs = append(msgs, api.Message{ID: "asst-parallel", Role: api.MessageRoleAssistant, ToolCalls: calls})
+		for i := range 30 {
+			msgs = append(msgs, api.Message{
+				ID:         fmt.Sprintf("tr-%d", i),
+				Role:       api.MessageRoleTool,
+				Content:    "ok",
+				ToolResult: &api.ToolResult{ToolCallID: fmt.Sprintf("c%d", i), Content: "ok"},
+			})
+		}
+		msgs[len(msgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+		bps := []PromptCacheBreakpoint{
+			{Index: 0, Tier: api.PromptCacheTierStanding, Lifetime: time.Hour},
+			{Index: len(msgs) - 1, Tier: api.PromptCacheTierHistory, Lifetime: 5 * time.Minute},
+		}
+		res := PlanCheckpointsWithBridge(BridgePlanInput{
+			Messages:             msgs,
+			BaseBreakpoints:      bps,
+			MaxSlots:             4,
+			LookbackLimit:        20,
+			CollapseLikeToolRuns: true,
+			PriorBoundaryID:      "prior-h",
+			HistoryLifetime:      5 * time.Minute,
+		})
+		// Collapsed distance = 2 (1 tool_use_run + 1 tool_result_run) <= 20!
+		if res.UsedBridgeSlot || res.Distance != 2 || res.Constraint != BridgeWithinLookback {
+			t.Fatalf("30 parallel tool uses/results should collapse to distance 2 on Claude, got %+v", res)
+		}
+	})
+
+	t.Run("exact-only route (Nova, LookbackLimit=0) places bridge even at distance 1, and slot limit reports typed constraint", func(t *testing.T) {
+		msgs, bps := buildAlternating(1)
+		res := PlanCheckpointsWithBridge(BridgePlanInput{
+			Messages:        msgs,
+			BaseBreakpoints: bps,
+			MaxSlots:        4,
+			LookbackLimit:   0,
+			PriorBoundaryID: "prior-h",
+			HistoryLifetime: 5 * time.Minute,
+		})
+		if !res.UsedBridgeSlot || res.Constraint != BridgeApplied || res.BridgeIndex != 1 {
+			t.Fatalf("exact-only route must place bridge at dist=1, got %+v", res)
+		}
+
+		// When MaxSlots == 2 (standing + current history already consume all slots),
+		// bridge reports typed BridgeSlotLimit constraint.
+		resFull := PlanCheckpointsWithBridge(BridgePlanInput{
+			Messages:        msgs,
+			BaseBreakpoints: bps,
+			MaxSlots:        2,
+			LookbackLimit:   0,
+			PriorBoundaryID: "prior-h",
+			HistoryLifetime: 5 * time.Minute,
+		})
+		if resFull.UsedBridgeSlot || resFull.Constraint != BridgeSlotLimit {
+			t.Fatalf("expected BridgeSlotLimit when all slots occupied, got %+v", resFull)
+		}
+	})
+}

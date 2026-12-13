@@ -12,12 +12,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Explicit breakpoints a request may carry beside each transport's automatic
-// one. Anthropic and OpenAI allow four cache writes per request and place one
-// themselves; Bedrock Converse takes four checkpoints and places none.
+// Explicit breakpoints a request may carry. Anthropic, Bedrock Converse, and
+// marker-capable proxies allow up to four explicit checkpoints; Decision 001
+// omits any top-level request marker that would cover a volatile tail.
 const (
-	AnthropicExplicitBreakpointLimit = 3
-	OpenAIExplicitBreakpointLimit    = 3
+	AnthropicExplicitBreakpointLimit = 4
+	OpenAIExplicitBreakpointLimit    = 4
 	BedrockCacheCheckpointLimit      = 4
 )
 
@@ -59,10 +59,11 @@ func ProjectPromptCache(req modelcall.CompletionRequest, policy providerprofile.
 	policy = policy.ForModel(req.Model)
 	switch policy.Mode {
 	case providerprofile.PromptCacheExplicitBreakpoints:
+		// Decision 001: place explicit checkpoints only on legal standing and
+		// fitted-history boundaries; never emit a top-level request marker that
+		// would cover a volatile tail.
 		return PromptCacheProjection{
-			Breakpoints:     promptCacheBreakpoints(req.Messages, policy.Lifetime),
-			RequestMarker:   true,
-			RequestLifetime: policy.Lifetime.History.Duration(),
+			Breakpoints: dedupeBreakpoints(promptCacheBreakpoints(req.Messages, policy.Lifetime)),
 		}
 	case providerprofile.PromptCacheAutomaticPrefix:
 		var proj PromptCacheProjection
@@ -84,8 +85,13 @@ func ProjectPromptCache(req modelcall.CompletionRequest, policy providerprofile.
 		}
 		if marker != providerprofile.PromptCacheMarkerNone {
 			proj.Marker = marker
-			proj.RequestMarker = policy.RequestMarker
-			proj.Breakpoints = promptCacheBreakpoints(req.Messages, providerprofile.PromptCacheLifetime{})
+			bps := dedupeBreakpoints(promptCacheBreakpoints(req.Messages, providerprofile.PromptCacheLifetime{}))
+			proj.Breakpoints = bps
+			// Decision 001: omit top-level RequestMarker on marker-capable proxy
+			// routes whenever explicit boundaries exist or a volatile tail follows.
+			if policy.RequestMarker && len(bps) == 0 && !hasVolatileTail(req.Messages, bps) {
+				proj.RequestMarker = true
+			}
 		}
 		proj.PromptCacheRetention = policy.Retention
 		return proj
