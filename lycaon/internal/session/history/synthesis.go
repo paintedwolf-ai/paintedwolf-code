@@ -136,14 +136,6 @@ func checkSynthesisSnapshot(ctx context.Context, sessions Sessions, compactions 
 	return err
 }
 
-func (m *Service) publishSynthesis(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation) error {
-	chunkRevision, err := nextEnrichmentRevision(ctx, m, info.ID)
-	if err != nil {
-		return err
-	}
-	return m.publishSynthesisWithRevision(ctx, info, snapshot, enriched, chunkRevision)
-}
-
 func (m *Service) publishSynthesisWithRevision(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation, chunkRevision int64) error {
 	if err := checkSynthesisSnapshot(ctx, m.sessionStore, m.compactionStore, m.Model, info, snapshot); err != nil {
 		return err
