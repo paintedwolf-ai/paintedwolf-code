@@ -526,42 +526,40 @@ func pruneCompletedStandingWatches(ctx context.Context, s *Store, now time.Time)
 }
 
 func getWatchRunByID(ctx context.Context, s *Store, runID string) (WatchRun, error) {
-	return scanWatchRun(s.db.QueryRowContext(ctx, `SELECT run_id, watch_id, project_id, run_key, status,
-		scheduled_for, COALESCE(session_id, ''), missed_count, condition_detail_json,
-		COALESCE(gate_snapshot_json, ''), prompt_snapshot, spend_limit_usd, allow_unpriced,
-		created_at, COALESCE(started_at, ''), COALESCE(ended_at, '')
-		FROM watch_runs WHERE run_id = ?`, strings.TrimSpace(runID)))
+	return readWatchRun(ctx, s.db, runID)
 }
 
 func scanWatchRun(row scanner) (WatchRun, error) {
 	var r WatchRun
-	var status, schedStr, detailStr, createdStr, startedStr, endedStr string
+	var status, schedStr, detailStr, createdStr, startedStr, endedStr, reserved string
 	var allowInt int
 	if err := row.Scan(
 		&r.RunID, &r.WatchID, &r.ProjectID, &r.RunKey, &status, &schedStr, &r.SessionID,
 		&r.MissedCount, &detailStr, &r.GateSnapshot, &r.PromptSnapshot,
-		&r.SpendLimitUSD, &allowInt, &createdStr, &startedStr, &endedStr,
+		&r.SpendLimitUSD, &allowInt, &createdStr, &startedStr, &endedStr, &r.Sequence, &r.WatchName, &r.WatchState, &reserved,
 	); err != nil {
 		return WatchRun{}, err
 	}
 	r.Status, r.AllowUnpriced, r.ConditionDetail = WatchRunStatus(status), allowInt == 1, json.RawMessage(detailStr)
-	if parsed, err := time.Parse(time.RFC3339Nano, schedStr); err == nil {
-		r.ScheduledFor = parsed.UTC()
+	var err error
+	if r.ScheduledFor, err = time.Parse(time.RFC3339Nano, schedStr); err != nil {
+		return WatchRun{}, err
 	}
-	if parsed, err := time.Parse(time.RFC3339Nano, createdStr); err == nil {
-		r.CreatedAt = parsed.UTC()
+	if r.CreatedAt, err = time.Parse(time.RFC3339Nano, createdStr); err != nil {
+		return WatchRun{}, err
 	}
-	if startedStr != "" {
-		if parsed, err := time.Parse(time.RFC3339Nano, startedStr); err == nil {
-			u := parsed.UTC()
-			r.StartedAt = &u
+	for _, field := range []struct {
+		raw  string
+		dest **time.Time
+	}{{startedStr, &r.StartedAt}, {endedStr, &r.EndedAt}, {reserved, &r.ReservedAt}} {
+		if field.raw == "" {
+			continue
 		}
-	}
-	if endedStr != "" {
-		if parsed, err := time.Parse(time.RFC3339Nano, endedStr); err == nil {
-			u := parsed.UTC()
-			r.EndedAt = &u
+		value, err := time.Parse(time.RFC3339Nano, field.raw)
+		if err != nil {
+			return WatchRun{}, err
 		}
+		*field.dest = &value
 	}
 	return r, nil
 }
@@ -707,8 +705,12 @@ func emitStandingNotice(ctx context.Context, e *StandingEngine, projectID, watch
 }
 
 func publishWatchEventTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int) error {
+	seq, err := advanceWatchSequence(ctx, tx, projectID, runID)
+	if err != nil {
+		return err
+	}
 	if fn := e.callbacks().EventPublisher; fn != nil {
-		return fn(ctx, tx, topic, projectID, sessionID, watchID, runID, revision)
+		return fn(ctx, tx, topic, projectID, sessionID, watchID, runID, revision, seq)
 	}
 	return nil
 }

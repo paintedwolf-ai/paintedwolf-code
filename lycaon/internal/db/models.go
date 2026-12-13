@@ -2446,6 +2446,11 @@ type WatchPresentationClaims struct {
 	CreatedAt            string         `json:"created_at"`
 }
 
+type WatchProjectSequences struct {
+	ProjectID string `json:"project_id"`
+	Sequence  int64  `json:"sequence"`
+}
+
 type WatchRegistrations struct {
 	WatchID              string         `json:"watch_id"`
 	ProjectID            string         `json:"project_id"`
@@ -2498,6 +2503,8 @@ type WatchRunWorkers struct {
 }
 
 type WatchRuns struct {
+	Sequence            int64          `json:"sequence"`
+	WatchName           string         `json:"watch_name"`
 	RunID               string         `json:"run_id"`
 	WatchID             string         `json:"watch_id"`
 	BillingStartNs      sql.NullInt64  `json:"billing_start_ns"`

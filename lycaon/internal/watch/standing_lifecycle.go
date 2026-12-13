@@ -241,19 +241,21 @@ func (e *StandingEngine) ListRuns(ctx context.Context, projectID, watchID, after
 	if limit <= 0 || limit > 50 {
 		limit = 50
 	}
-	query := `SELECT run_id, watch_id, project_id, run_key, status, scheduled_for, COALESCE(session_id, ''),
-		missed_count, condition_detail_json, COALESCE(gate_snapshot_json, ''), prompt_snapshot,
-		spend_limit_usd, allow_unpriced, created_at, COALESCE(started_at, ''), COALESCE(ended_at, '')
-		FROM watch_runs WHERE watch_id = ? AND project_id = ?`
+	query := watchRunSelect + " WHERE watch_id=? AND project_id=?"
 	args := []any{strings.TrimSpace(watchID), strings.TrimSpace(projectID)}
 	if strings.TrimSpace(afterRunID) != "" {
-		query += ` AND (rtrim(scheduled_for,'Z'), rtrim(created_at,'Z'), run_id) <
- (SELECT rtrim(scheduled_for,'Z'), rtrim(created_at,'Z'), run_id FROM watch_runs WHERE run_id=? AND watch_id=? AND project_id=?)`
-		args = append(args, strings.TrimSpace(afterRunID), strings.TrimSpace(watchID), strings.TrimSpace(projectID))
+		var scheduled, created string
+		err := e.store.db.QueryRowContext(ctx, "SELECT scheduled_for,created_at FROM watch_runs WHERE run_id=? AND watch_id=? AND project_id=?", afterRunID, watchID, projectID).Scan(&scheduled, &created)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, "", invalidField("cursor", "cursor does not identify a run of this watch")
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		query += " AND (rtrim(scheduled_for,'Z'),rtrim(created_at,'Z'),run_id)<(rtrim(?,'Z'),rtrim(?,'Z'),?)"
+		args = append(args, scheduled, created, afterRunID)
 	}
-	// Stored timestamps are UTC RFC3339Nano. A missing fraction sorts before
-	// any nonzero fraction once the trailing zone marker has been removed.
-	query += ` ORDER BY rtrim(scheduled_for,'Z') DESC,rtrim(created_at,'Z') DESC,run_id DESC LIMIT ?`
+	query += " ORDER BY " + runOrder + " LIMIT ?"
 	args = append(args, limit+1)
 	rows, err := e.store.db.QueryContext(ctx, query, args...)
 	if err != nil {
