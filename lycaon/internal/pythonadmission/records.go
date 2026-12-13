@@ -69,6 +69,7 @@ type HTTPRecord struct {
 // static preview listener bound for `python[3] -m http.server`.
 type PreviewListenerRecord struct {
 	JobID       string    `json:"job_id"`
+	SessionID   string    `json:"session_id,omitempty"`
 	ExecutionID string    `json:"execution_id,omitempty"`
 	CallID      string    `json:"call_id,omitempty"`
 	Address     string    `json:"address"`

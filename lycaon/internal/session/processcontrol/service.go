@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -40,17 +41,22 @@ type Nudges interface {
 	NudgeProcessRefused(context.Context, string, string, anchor.Envelope)
 	NudgeProcessFinished(context.Context, string, string, anchor.Envelope)
 }
+type PythonPreviewController interface {
+	ActivePythonPreviewJobsForSession(sessionID string) []pythonadmission.PreviewListenerRecord
+	StopPythonPreviewJobForSession(ctx context.Context, sessionID, jobID string) error
+}
 type Service struct {
-	Background   *bgprocess.Registry
-	Held         *heldcall.Registry
-	Verification Verification
-	ToolPolicy   ToolPolicy
-	Guidance     Guidance
-	store        Sessions
-	waits        Waits
-	nudges       Nudges
-	watches      *watch.Store
-	database     db.Handle
+	Background     *bgprocess.Registry
+	Held           *heldcall.Registry
+	Verification   Verification
+	ToolPolicy     ToolPolicy
+	Guidance       Guidance
+	pythonPreviews PythonPreviewController
+	store          Sessions
+	waits          Waits
+	nudges         Nudges
+	watches        *watch.Store
+	database       db.Handle
 }
 
 func New(database db.Handle, sessions Sessions, verification Verification, policy ToolPolicy, guidance Guidance) *Service {
@@ -75,6 +81,11 @@ func (s *Service) observe(ctx context.Context, sessionID, handle string) {
 }
 
 func (s *Service) SetLoop(waits Waits, nudges Nudges) { s.waits, s.nudges = waits, nudges }
+func (s *Service) SetPythonPreviews(ctrl PythonPreviewController) {
+	if s != nil {
+		s.pythonPreviews = ctrl
+	}
+}
 func (s *Service) SetWatches(watches *watch.Store) {
 	s.watches = watches
 	if watches != nil {

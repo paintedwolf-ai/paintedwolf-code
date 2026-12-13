@@ -422,6 +422,29 @@ func (s *Service) ActivePreviewJobs() []pythonadmission.PreviewListenerRecord {
 	return out
 }
 
+// ActivePreviewJobsForSession returns snapshots of active supervised preview
+// listeners owned by sessionID. Empty sessionID returns nil (fail-closed).
+func (s *Service) ActivePreviewJobsForSession(sessionID string) []pythonadmission.PreviewListenerRecord {
+	sessionID = strings.TrimSpace(sessionID)
+	if s == nil || sessionID == "" {
+		return nil
+	}
+	s.previewMu.Lock()
+	defer s.previewMu.Unlock()
+	var out []pythonadmission.PreviewListenerRecord
+	for id, pl := range s.activePreviews {
+		if !pl.Active() {
+			delete(s.activePreviews, id)
+			continue
+		}
+		rec := pl.Record()
+		if rec.SessionID == sessionID {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
 // StopPreviewJob stops a supervised preview listener by its JobID and
 // unregisters it from the session job registry.
 func (s *Service) StopPreviewJob(ctx context.Context, jobID string) error {
@@ -438,6 +461,58 @@ func (s *Service) StopPreviewJob(ctx context.Context, jobID string) error {
 		return fmt.Errorf("preview job %q not found", jobID)
 	}
 	return pl.Stop(ctx)
+}
+
+// StopPreviewJobForSession stops a supervised preview listener only when it is
+// owned by sessionID; mismatched or empty sessionID fails closed without
+// stopping or removing another session's listener.
+func (s *Service) StopPreviewJobForSession(ctx context.Context, sessionID, jobID string) error {
+	sessionID = strings.TrimSpace(sessionID)
+	jobID = strings.TrimSpace(jobID)
+	if s == nil {
+		return errors.New("portable python service is not initialized")
+	}
+	if sessionID == "" || jobID == "" {
+		return fmt.Errorf("preview job %q not found", jobID)
+	}
+	s.previewMu.Lock()
+	pl, ok := s.activePreviews[jobID]
+	if !ok || pl == nil || pl.Record().SessionID != sessionID {
+		s.previewMu.Unlock()
+		return fmt.Errorf("preview job %q not found", jobID)
+	}
+	delete(s.activePreviews, jobID)
+	s.previewMu.Unlock()
+	return pl.Stop(ctx)
+}
+
+// StopSessionPreviewJobs stops all active supervised preview listeners owned
+// by sessionID (used during session disposal/teardown).
+func (s *Service) StopSessionPreviewJobs(ctx context.Context, sessionID string) error {
+	sessionID = strings.TrimSpace(sessionID)
+	if s == nil || sessionID == "" {
+		return nil
+	}
+	s.previewMu.Lock()
+	var owned []*pythonadmission.PreviewListener
+	for id, pl := range s.activePreviews {
+		if pl == nil || !pl.Active() {
+			delete(s.activePreviews, id)
+			continue
+		}
+		if pl.Record().SessionID == sessionID {
+			delete(s.activePreviews, id)
+			owned = append(owned, pl)
+		}
+	}
+	s.previewMu.Unlock()
+	var firstErr error
+	for _, pl := range owned {
+		if err := pl.Stop(ctx); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 // AdmissionOptions configures optional per-invocation admission and evidence
@@ -861,6 +936,7 @@ func (s *Service) executePreview(
 	}
 	pl, err := pythonadmission.StartPreviewListener(ctx, pythonadmission.PreviewConfig{
 		ExecutionID: execID,
+		SessionID:   req.SessionID,
 		CallID:      req.CallID,
 		CWD:         req.CWD,
 		Args:        req.Args,

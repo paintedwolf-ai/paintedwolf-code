@@ -3,6 +3,7 @@ package toolhost
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"sync"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
@@ -21,6 +23,7 @@ func TestCommandPythonResponseCarriesTruncationReceiptAndEffects(t *testing.T) {
 		Backend:              pythonruntime.BackendNativeAOT,
 		EngineTag:            "test-engine",
 		ExitCode:             0,
+		CleanCompletion:      true,
 		Stdout:               "preview-out",
 		Stderr:               "preview-err",
 		StdoutTruncated:      true,
@@ -194,4 +197,101 @@ func TestRecordCommandPythonRuntimeFactPreservesInitiatingToolAndConcurrentStage
 	if out.PythonReceiptID != "" {
 		t.Fatalf("stage fact recording must not mutate outer-envelope PythonReceiptID, got %q", out.PythonReceiptID)
 	}
+}
+
+func TestCommandPythonSettlementBridgeDistinguishesSuccessFailureAndConflict(t *testing.T) {
+	t.Parallel()
+
+	t.Run("clean create and manifest-only succeed without stop", func(t *testing.T) {
+		t.Parallel()
+		manifestResp := commandPythonResponseFromTool(&portablepython.ToolResponse{
+			ExecutionID:     "exec-manifest",
+			ExitCode:        0,
+			CleanCompletion: true,
+			Stdout:          "[]\n",
+		})
+		if manifestResp.StopCode != "" || manifestResp.ExitCode != 0 {
+			t.Fatalf("manifest-only response unexpectedly stopped: %+v", manifestResp)
+		}
+
+		writeResp := commandPythonResponseFromTool(&portablepython.ToolResponse{
+			ExecutionID:     "exec-create",
+			ReceiptID:       "rcpt-create",
+			ExitCode:        0,
+			CleanCompletion: true,
+			Settlement: &pythonruntime.SettlementReport{
+				CleanCompletion: true,
+				Published:       []pythonruntime.PublishedChange{{Target: pythonruntime.CanonicalTarget{RelPath: "report.xlsx"}}},
+			},
+		})
+		if writeResp.StopCode != "" || writeResp.EffectCertainty != toolcontract.EffectCompleted {
+			t.Fatalf("successful write response = %+v", writeResp)
+		}
+	})
+
+	t.Run("normal non-zero guest exception remains ordinary exit", func(t *testing.T) {
+		t.Parallel()
+		got := commandPythonResponseFromTool(&portablepython.ToolResponse{
+			ExecutionID:     "exec-exc",
+			ReceiptID:       "rcpt-exc",
+			ExitCode:        1,
+			CleanCompletion: false,
+			Stderr:          "ValueError: boom\n",
+		})
+		if got.StopCode != "" || got.ExitCode != 1 {
+			t.Fatalf("normal exception must stay ordinary exit 1, got %+v", got)
+		}
+	})
+
+	t.Run("denied write settlement fails closed with typed stop code", func(t *testing.T) {
+		t.Parallel()
+		denied := commandPythonResponseFromTool(&portablepython.ToolResponse{
+			ExecutionID:     "exec-denied",
+			ReceiptID:       "rcpt-denied",
+			ExitCode:        0,
+			CleanCompletion: false,
+			Settlement: &pythonruntime.SettlementReport{
+				CleanCompletion:     false,
+				PartialFailure:      &toolrejection.ToolReject{Code: "COORDINATOR_INVESTIGATE_DENIED_PATH"},
+				PartialFailureError: "write denied on investigate surface",
+			},
+		})
+		if denied.StopCode != "COORDINATOR_INVESTIGATE_DENIED_PATH" || denied.BeforeEffect || denied.EffectCertainty != toolcontract.EffectUnknown {
+			t.Fatalf("denied settlement response = %+v", denied)
+		}
+
+		permDenied := commandPythonResponseFromTool(&portablepython.ToolResponse{
+			ExecutionID:     "exec-eperm",
+			ReceiptID:       "rcpt-eperm",
+			ExitCode:        0,
+			CleanCompletion: false,
+			Settlement: &pythonruntime.SettlementReport{
+				CleanCompletion:     false,
+				Published:           []pythonruntime.PublishedChange{{Target: pythonruntime.CanonicalTarget{RelPath: "a.txt"}}},
+				PartialFailure:      fs.ErrPermission,
+				PartialFailureError: "permission denied",
+			},
+		})
+		if permDenied.StopCode != "WRITE_PATH_DENIED" || permDenied.SettlementPublishedCount != 1 || permDenied.EffectCertainty != toolcontract.EffectUnknown {
+			t.Fatalf("partial permission failure response = %+v", permDenied)
+		}
+	})
+
+	t.Run("revision conflict maps to COMMAND_REVISION_CONFLICT", func(t *testing.T) {
+		t.Parallel()
+		got := commandPythonResponseFromTool(&portablepython.ToolResponse{
+			ExecutionID:     "exec-conflict",
+			ReceiptID:       "rcpt-conflict",
+			ExitCode:        0,
+			CleanCompletion: false,
+			Settlement: &pythonruntime.SettlementReport{
+				CleanCompletion:     false,
+				Conflicts:           []pythonruntime.RevisionConflict{{Target: pythonruntime.CanonicalTarget{RelPath: "a.txt"}}},
+				PartialFailureError: "revision mismatch",
+			},
+		})
+		if got.StopCode != "COMMAND_REVISION_CONFLICT" || got.BeforeEffect {
+			t.Fatalf("conflict response = %+v", got)
+		}
+	})
 }
