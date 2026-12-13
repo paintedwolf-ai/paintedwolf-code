@@ -759,7 +759,7 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		)
 		snapMid := readStoreSnapshot(t, st, sess.ID)
 		// Evaluate mid before newer commits (simulating an in-flight concurrent reader).
-		authority := svc.renderingAuthorityKey(ctx, sess, cfg)
+		authority := renderingAuthorityKey(ctx, svc, sess, cfg)
 		evalMidInFlight, err := svc.continuity.evaluate(sess.ID, snapMid, authority, time.Now().UTC())
 		testutil.FailErr(t, "evaluate mid snapshot", err)
 

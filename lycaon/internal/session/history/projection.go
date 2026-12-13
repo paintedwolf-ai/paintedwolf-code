@@ -23,12 +23,12 @@ func (m *Service) Project(ctx context.Context, sess *api.Session) ([]api.Message
 		copy := *sess
 		sess = &copy
 	}
-	rows, snap, eval, hasSnap, err := m.projectSnapshot(ctx, sess, false)
+	rows, snap, eval, hasSnap, err := projectSnapshot(ctx, m, sess, false)
 	if err != nil {
 		return nil, err
 	}
 	if hasSnap {
-		out := m.applyViewWithSnapshot(ctx, sess, rows, snap.View, snap.ViewCurrent)
+		out := applyViewWithSnapshot(ctx, m, sess, rows, snap.View, snap.ViewCurrent)
 		m.continuity.commit(sess.ID, eval)
 		return out, nil
 	}
@@ -36,7 +36,7 @@ func (m *Service) Project(ctx context.Context, sess *api.Session) ([]api.Message
 }
 
 func (m *Service) project(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, error) {
-	rows, _, eval, hasSnap, err := m.projectSnapshot(ctx, sess, refresh)
+	rows, _, eval, hasSnap, err := projectSnapshot(ctx, m, sess, refresh)
 	if err != nil {
 		return nil, err
 	}
@@ -46,24 +46,24 @@ func (m *Service) project(ctx context.Context, sess *api.Session, refresh bool) 
 	return rows, nil
 }
 
-func (m *Service) projectSnapshot(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, store.HistorySnapshot, continuityEvaluation, bool, error) {
+func projectSnapshot(ctx context.Context, m *Service, sess *api.Session, refresh bool) ([]api.Message, store.HistorySnapshot, continuityEvaluation, bool, error) {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
 		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, fmt.Errorf("session store and session are required")
 	}
 	cfg := m.compactionConfig(ctx, sess)
 	bounds := canonicalTailBounds(cfg)
-	snap, hasSnap, err := m.readHistorySnapshot(ctx, sess, bounds.maxRows)
+	snap, hasSnap, err := readHistorySnapshot(ctx, m, sess, bounds.maxRows)
 	if err != nil {
 		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
 	}
 	if hasSnap {
-		return m.projectFromConsistentSnapshot(ctx, sess, snap, cfg, refresh)
+		return projectFromConsistentSnapshot(ctx, m, sess, snap, cfg, refresh)
 	}
-	rows, err := m.projectFallbackRevalidated(ctx, sess, refresh)
+	rows, err := projectFallbackRevalidated(ctx, m, sess, refresh)
 	return rows, store.HistorySnapshot{}, continuityEvaluation{}, false, err
 }
 
-func (m *Service) projectFallbackRevalidated(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, error) {
+func projectFallbackRevalidated(ctx context.Context, m *Service, sess *api.Session, refresh bool) ([]api.Message, error) {
 	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
 	if err != nil {
 		return nil, err
@@ -211,10 +211,10 @@ func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []ap
 	if currentErr != nil || !current {
 		return history
 	}
-	return m.applyViewWithSnapshot(ctx, sess, history, view, true)
+	return applyViewWithSnapshot(ctx, m, sess, history, view, true)
 }
 
-func (m *Service) applyViewWithSnapshot(ctx context.Context, sess *api.Session, history []api.Message, view *store.CompactionView, viewCurrent bool) []api.Message {
+func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, history []api.Message, view *store.CompactionView, viewCurrent bool) []api.Message {
 	if m == nil || sess == nil || view == nil || !viewCurrent || view.Generation < sess.CompactionGeneration {
 		return history
 	}

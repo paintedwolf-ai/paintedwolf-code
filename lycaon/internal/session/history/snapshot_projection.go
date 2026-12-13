@@ -166,7 +166,7 @@ func (c *continuityTracker) forget(sessionID string) {
 	c.sessions.Delete(sessionID)
 }
 
-func (m *Service) readHistorySnapshot(ctx context.Context, sess *api.Session, maxRows int) (store.HistorySnapshot, bool, error) {
+func readHistorySnapshot(ctx context.Context, m *Service, sess *api.Session, maxRows int) (store.HistorySnapshot, bool, error) {
 	reader, ok := m.compactionStore.(store.HistorySnapshotReader)
 	if !ok {
 		return store.HistorySnapshot{}, false, nil
@@ -181,21 +181,22 @@ func (m *Service) readHistorySnapshot(ctx context.Context, sess *api.Session, ma
 	return snap, true, nil
 }
 
-func (m *Service) renderingAuthorityKey(ctx context.Context, sess *api.Session, cfg compaction.CompactionConfig) string {
+func renderingAuthorityKey(ctx context.Context, m *Service, sess *api.Session, cfg compaction.CompactionConfig) string {
 	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 	provider, model := m.Model(ctx, sess)
 	return fmt.Sprintf("recall=%t|provider=%s|model=%s|window=%d|hard=%d|target=%d",
 		recall, provider, model, cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens)
 }
 
-func (m *Service) projectFromConsistentSnapshot(
+func projectFromConsistentSnapshot(
 	ctx context.Context,
+	m *Service,
 	sess *api.Session,
 	snap store.HistorySnapshot,
 	cfg compaction.CompactionConfig,
 	refresh bool,
 ) ([]api.Message, store.HistorySnapshot, continuityEvaluation, bool, error) {
-	authority := m.renderingAuthorityKey(ctx, sess, cfg)
+	authority := renderingAuthorityKey(ctx, m, sess, cfg)
 	eval, err := m.continuity.evaluate(sess.ID, snap, authority, time.Now().UTC())
 	if err != nil {
 		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
@@ -207,7 +208,7 @@ func (m *Service) projectFromConsistentSnapshot(
 		}
 	}
 	if snap.View == nil || snap.View.Generation < sess.CompactionGeneration {
-		rows, err := m.loadBoundedCanonicalFromSlice(ctx, sess, snap.Canonical, snap.Truncated, cfg, refresh)
+		rows, err := loadBoundedCanonicalFromSlice(ctx, m, sess, snap.Canonical, snap.Truncated, cfg, refresh)
 		snap.View = nil
 		snap.ViewCurrent = false
 		return rows, snap, eval, true, err
@@ -216,24 +217,25 @@ func (m *Service) projectFromConsistentSnapshot(
 		if refresh {
 			m.Schedule(ctx, sess)
 		}
-		rows, err := m.loadBoundedCanonicalFromSlice(ctx, sess, snap.Canonical, snap.Truncated, cfg, refresh)
+		rows, err := loadBoundedCanonicalFromSlice(ctx, m, sess, snap.Canonical, snap.Truncated, cfg, refresh)
 		snap.View = nil
 		snap.ViewCurrent = false
 		return rows, snap, eval, true, err
 	}
 	// Background publication may advance the caller's session snapshot.
 	sess.CompactionGeneration = snap.View.Generation
-	if restored, ok, err := m.restoreCanonicalTailFromCanonical(ctx, sess, snap.View, snap.Canonical, cfg); err != nil {
+	if restored, ok, err := restoreCanonicalTailFromCanonical(ctx, m, sess, snap.View, snap.Canonical, cfg); err != nil {
 		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
 	} else if ok {
 		return restored, snap, eval, true, nil
 	}
-	rows, err := m.loadViewHistoryFromSnapshot(ctx, sess, snap.View, snap.Canonical, snap.Truncated, cfg, refresh)
+	rows, err := loadViewHistoryFromSnapshot(ctx, m, sess, snap.View, snap.Canonical, snap.Truncated, cfg, refresh)
 	return rows, snap, eval, true, err
 }
 
-func (m *Service) loadViewHistoryFromSnapshot(
+func loadViewHistoryFromSnapshot(
 	ctx context.Context,
+	m *Service,
 	sess *api.Session,
 	view *store.CompactionView,
 	canonical []api.Message,
@@ -294,8 +296,9 @@ func (m *Service) loadViewHistoryFromSnapshot(
 	return append(out, tail...), nil
 }
 
-func (m *Service) loadBoundedCanonicalFromSlice(
+func loadBoundedCanonicalFromSlice(
 	ctx context.Context,
+	m *Service,
 	sess *api.Session,
 	canonical []api.Message,
 	snapshotTruncated bool,

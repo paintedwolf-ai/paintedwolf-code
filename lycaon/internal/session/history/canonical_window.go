@@ -199,7 +199,7 @@ func (m *Service) restoreCanonicalTail(ctx context.Context, sess *api.Session, v
 	return tail, true, nil
 }
 
-func (m *Service) restoreCanonicalTailFromCanonical(ctx context.Context, sess *api.Session, view *store.CompactionView, canonical []api.Message, cfg compaction.CompactionConfig) ([]api.Message, bool, error) {
+func restoreCanonicalTailFromCanonical(ctx context.Context, m *Service, sess *api.Session, view *store.CompactionView, canonical []api.Message, cfg compaction.CompactionConfig) ([]api.Message, bool, error) {
 	if view == nil || view.Continuation == nil || view.Continuation.Window <= 0 || cfg.ModelContextWindow <= view.Continuation.Window || cfg.TargetTokens <= 0 {
 		return nil, false, nil
 	}
