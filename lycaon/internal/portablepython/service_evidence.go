@@ -92,7 +92,10 @@ func (s *Service) finalizeResponse(
 	if view == "" {
 		view = "workspace"
 	}
-	parentOpID := strings.TrimSpace(req.CallID)
+	parentOpID := strings.TrimSpace(req.StageExecutionID)
+	if parentOpID == "" {
+		parentOpID = strings.TrimSpace(req.CallID)
+	}
 	if parentOpID == "" {
 		parentOpID = resp.ExecutionID
 	}
@@ -236,7 +239,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	}
 
 	// Enforce inline budget and retain overflow in RetainedArtifactStore.
-	if len(screenedStdout) > budget {
+	if len(screenedStdout) > budget || resp.StdoutTruncated {
 		resp.StdoutTruncated = true
 		if s.retainedStore != nil {
 			if summary, err := s.retainedStore.Put(ctx, pythonevidence.PutRequest{
@@ -258,12 +261,16 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 				}
 			}
 		}
-		resp.Stdout = screenedStdout[:budget]
+		if len(screenedStdout) > budget {
+			resp.Stdout = screenedStdout[:budget]
+		} else {
+			resp.Stdout = screenedStdout
+		}
 	} else {
 		resp.Stdout = screenedStdout
 	}
 
-	if len(screenedStderr) > budget {
+	if len(screenedStderr) > budget || resp.StderrTruncated {
 		resp.StderrTruncated = true
 		if s.retainedStore != nil {
 			if summary, err := s.retainedStore.Put(ctx, pythonevidence.PutRequest{
@@ -280,7 +287,11 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 				resp.RetainedStderrArtifactID = summary.ArtifactID
 			}
 		}
-		resp.Stderr = screenedStderr[:budget]
+		if len(screenedStderr) > budget {
+			resp.Stderr = screenedStderr[:budget]
+		} else {
+			resp.Stderr = screenedStderr
+		}
 	} else {
 		resp.Stderr = screenedStderr
 	}

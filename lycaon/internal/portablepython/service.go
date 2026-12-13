@@ -458,6 +458,8 @@ type ToolRequest struct {
 
 	ExecutionID        string
 	CallID             string
+	ProgramID          string
+	StageExecutionID   string
 	SessionID          string
 	CheckoutID         string
 	Actor              string
@@ -476,7 +478,9 @@ type ToolRequest struct {
 	CWD          string
 	Args         []string
 	Env          map[string]string
-	Stdin        io.Reader
+	Stdin       io.Reader
+	StageStdout io.Writer
+	StageStderr io.Writer
 
 	// Workspace backing: supply either Store (+ RootSpecs) or Roots (+ optional Editor / MutationDoor).
 	Store        pythondocuments.DocumentStore
@@ -503,6 +507,7 @@ type ToolResponse struct {
 	ExecutionID              string                                   `json:"execution_id"`
 	Backend                  pythonruntime.BackendKind                `json:"backend,omitempty"`
 	EngineTag                string                                   `json:"engine_tag,omitempty"`
+	RuntimeImageID           string                                   `json:"runtime_image_id,omitempty"`
 	ExitCode                 int                                      `json:"exit_code"`
 	CleanCompletion          bool                                     `json:"clean_completion"`
 	Stdout                   string                                   `json:"stdout,omitempty"`
@@ -521,6 +526,10 @@ type ToolResponse struct {
 	Usage                    pythonruntime.ResourceUsage              `json:"usage"`
 	EvidenceSummary          *pythonevidence.PythonActivityProjection `json:"evidence_summary,omitempty"`
 	ReceiptID                string                                   `json:"-"`
+	StageStdoutDelivered     bool                                     `json:"-"`
+	StageStderrDelivered     bool                                     `json:"-"`
+	StageStdoutErr           error                                    `json:"-"`
+	StageStderrErr           error                                    `json:"-"`
 	Preview                  *pythonadmission.PreviewListener         `json:"-"`
 	AdmissionEvidence        *pythonadmission.MemoryEvidenceStore     `json:"-"`
 	DocumentEvidence         *pythondocuments.EvidenceLog             `json:"-"`
@@ -557,7 +566,11 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 	// 1. Read-only pip inventory and on-demand package help directly from the
 	// verified manifest (no WASI startup required).
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "pip" {
-		return s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
+		resp, err := s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
+		if err == nil {
+			deliverFastPathStreams(req, resp)
+		}
+		return resp, err
 	}
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "portablepython.help" {
 		var help string
@@ -566,12 +579,14 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		} else {
 			help = pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
 		}
-		return &ToolResponse{
+		resp := &ToolResponse{
 			ExecutionID:     execID,
 			ExitCode:        0,
 			CleanCompletion: true,
 			Stdout:          help,
-		}, nil
+		}
+		deliverFastPathStreams(req, resp)
+		return resp, nil
 	}
 
 	if req.Mode == pythonruntime.ModeCLI {
@@ -606,7 +621,14 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 
 	// Apply production default limits whenever any limit field is unset.
+	// When streaming to command stage sinks with no explicit MaxOutputBytes,
+	// let the command stream's own throughput budget govern stage output.
+	streamingStage := req.StageStdout != nil || req.StageStderr != nil
+	explicitOutputLimit := req.Limits.MaxOutputBytes
 	limits := applyDefaultLimits(req.Limits)
+	if streamingStage && explicitOutputLimit <= 0 {
+		limits.MaxOutputBytes = 0
+	}
 
 	// Build per-invocation WorkspaceAdapter (PY03 OverlayAdapter).
 	store, rootSpecs := buildDocumentStore(req)
@@ -669,7 +691,25 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		guestCWD = pythonruntime.DefaultGuestWorkspaceMount + "/" + relCWD
 	}
 
+	inlineBudget := req.InlineBudgetBytes
+	if inlineBudget <= 0 {
+		inlineBudget = s.inlineBudget
+	}
+	if inlineBudget <= 0 {
+		inlineBudget = DefaultInlineBudgetBytes
+	}
 	var stdoutBuf, stderrBuf bytes.Buffer
+	var stdoutStage, stderrStage *stageStreamWriter
+	var invStdout io.Writer = &stdoutBuf
+	var invStderr io.Writer = &stderrBuf
+	if req.StageStdout != nil {
+		stdoutStage = newStageStreamWriter(req.StageStdout, inlineBudget+1)
+		invStdout = stdoutStage
+	}
+	if req.StageStderr != nil {
+		stderrStage = newStageStreamWriter(req.StageStderr, inlineBudget+1)
+		invStderr = stderrStage
+	}
 	inv := pythonruntime.Invocation{
 		ExecutionID:  execID,
 		Actor:        req.Actor,
@@ -685,8 +725,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Args:         req.Args,
 		Env:          req.Env,
 		Stdin:        req.Stdin,
-		Stdout:       &stdoutBuf,
-		Stderr:       &stderrBuf,
+		Stdout:       invStdout,
+		Stderr:       invStderr,
 		Limits:       limits,
 		Workspace:    overlay,
 		Observer:     observer,
@@ -705,25 +745,39 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		return nil, err
 	}
 
+	stdoutOut := stdoutBuf.String()
+	if stdoutStage != nil {
+		stdoutOut = stdoutStage.PreviewString()
+	}
 	stderrOut := stderrBuf.String()
+	if stderrStage != nil {
+		stderrOut = stderrStage.PreviewString()
+	}
 	if stderrOut == "" && res.GuestStderr != "" {
 		stderrOut = res.GuestStderr
 	}
 
 	resp := &ToolResponse{
-		ExecutionID:        res.ExecutionID,
-		Backend:            res.Backend,
-		EngineTag:          res.EngineTag,
-		ExitCode:           res.ExitCode,
-		CleanCompletion:    res.CleanCompletion,
-		Stdout:             stdoutBuf.String(),
-		Stderr:             stderrOut,
-		Stop:               res.Stop,
-		Settlement:         res.Settlement,
-		RuntimeDiagnostics: res.Diagnostics,
-		Usage:              res.Usage,
-		AdmissionEvidence:  memAdm,
-		DocumentEvidence:   memDoc,
+		ExecutionID:          res.ExecutionID,
+		Backend:              res.Backend,
+		EngineTag:            res.EngineTag,
+		RuntimeImageID:       s.runtimeManifest.ImageID,
+		ExitCode:             res.ExitCode,
+		CleanCompletion:      res.CleanCompletion,
+		Stdout:               stdoutOut,
+		Stderr:               stderrOut,
+		StdoutTruncated:      stdoutStage.Truncated(),
+		StderrTruncated:      stderrStage.Truncated(),
+		StageStdoutDelivered: stdoutStage.Delivered(),
+		StageStderrDelivered: stderrStage.Delivered(),
+		StageStdoutErr:       stdoutStage.SinkErr(),
+		StageStderrErr:       stderrStage.SinkErr(),
+		Stop:                 res.Stop,
+		Settlement:           res.Settlement,
+		RuntimeDiagnostics:   res.Diagnostics,
+		Usage:                res.Usage,
+		AdmissionEvidence:    memAdm,
+		DocumentEvidence:     memDoc,
 	}
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil

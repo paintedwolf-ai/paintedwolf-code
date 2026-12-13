@@ -343,3 +343,44 @@ func (w *SealedWriter) Write(p []byte) (int, error) {
 	w.mu.Unlock()
 	return n, err
 }
+
+const maxGuestStderrCaptureBytes = 64 * 1024
+
+// cappedCaptureBuffer retains at most max bytes of diagnostic stderr without
+// failing writes or growing unboundedly on streaming stages.
+type cappedCaptureBuffer struct {
+	mu  sync.Mutex
+	max int
+	buf []byte
+}
+
+func newCappedCaptureBuffer(maxBytes int) *cappedCaptureBuffer {
+	if maxBytes <= 0 {
+		maxBytes = maxGuestStderrCaptureBytes
+	}
+	return &cappedCaptureBuffer{max: maxBytes}
+}
+
+func (b *cappedCaptureBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	if rem := b.max - len(b.buf); rem > 0 {
+		take := min(len(p), rem)
+		b.buf = append(b.buf, p[:take]...)
+	}
+	b.mu.Unlock()
+	return len(p), nil
+}
+
+func (b *cappedCaptureBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.buf)
+}
+
+func isStreamClosedPipe(err error) bool {
+	if errors.Is(err, io.ErrClosedPipe) {
+		return true
+	}
+	var cc interface{ ConsumerClosed() bool }
+	return errors.As(err, &cc) && cc.ConsumerClosed()
+}
