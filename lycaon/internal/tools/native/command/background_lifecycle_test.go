@@ -243,7 +243,7 @@ func assertAttributedOutsideEffect(
 	}
 }
 
-func assertChatFileIsolation(t *testing.T, ctx context.Context, sqlDB *db.DB, st *sourceledger.Store) {
+func assertChatFileIsolation(t *testing.T, ctx context.Context, sqlDB *db.Store, st *sourceledger.Store) {
 	t.Helper()
 	var ownerSession string
 	var changed, opened int
@@ -263,7 +263,7 @@ func assertChatFileIsolation(t *testing.T, ctx context.Context, sqlDB *db.DB, st
 
 func assertRetryAndRestartPersistence(
 	t *testing.T, ctx context.Context, foreground command.ConfinedForeground, tc tools.ToolContext,
-	sqlDB *db.DB, st *sourceledger.Store, outside, dbPath, blobDir string, originalLoc sourceledger.ChatLocation,
+	sqlDB *db.Store, st *sourceledger.Store, outside, dbPath, blobDir string, originalLoc sourceledger.ChatLocation,
 ) {
 	t.Helper()
 	// A subsequent confined command in the same outside folder must not duplicate source_chat_locations.
