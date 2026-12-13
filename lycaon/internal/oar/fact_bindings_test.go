@@ -666,11 +666,12 @@ func TestHostBindingSetCachesOnceAcrossConcurrentReadsAndReload(t *testing.T) {
 
 	// Clone declaration without pre-populated resolved cache and exercise concurrent readers.
 	cloned := *installed
-	cloned.HostFacts = append([]HostFactDecl(nil), installed.HostFacts...)
-	for i := range cloned.HostFacts {
-		if cloned.HostFacts[i].Name == "paintedwolf.review_reason" {
-			cloned.HostFacts[i].ReviewDetail = ""
+	cloned.HostFacts = make([]HostFactDecl, 0, len(installed.HostFacts))
+	for _, f := range installed.HostFacts {
+		if f.Name == "paintedwolf.review_reason" {
+			continue
 		}
+		cloned.HostFacts = append(cloned.HostFacts, f)
 	}
 	cloned.resolved = nil
 
