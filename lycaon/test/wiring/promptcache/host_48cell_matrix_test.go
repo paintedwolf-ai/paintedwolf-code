@@ -244,7 +244,7 @@ func writeAnthropicToolOrTextResponse(w http.ResponseWriter, rawReq []byte, msgI
 	write1h := res.Bins.WriteByTTL[time.Hour]
 	write5m := res.Bins.WriteByTTL[5*time.Minute]
 	usage := map[string]any{
-		"input_tokens":                max(1, res.Bins.Uncached),
+		"input_tokens":                res.Bins.Uncached,
 		"cache_creation_input_tokens": res.Bins.TotalWrites(),
 		"cache_creation": map[string]any{
 			"ephemeral_1h_input_tokens": write1h,
