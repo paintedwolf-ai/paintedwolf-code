@@ -16,7 +16,7 @@ func TestWorkerManifestRowsBounds(t *testing.T) {
 	grounded := api.Message{
 		ID:            "m2",
 		Content:       "Modified: src/a.go",
-		WorkerSummary: &api.WorkerSummary{Status: api.WorkerSummaryStatusComplete, Grounding: &api.WorkerGrounding{}},
+		WorkerSummary: &api.WorkerSummaryMeta{Status: api.WorkerSummaryStatusComplete, Grounding: &api.CitationGrounding{}},
 	}
 	if rows := workerManifestRows("p1", "s1", grounded, "2026-01-01T00:00:00Z", "assistant"); rows != nil {
 		t.Fatalf("grounded summary rows = %+v, want nil", rows)
@@ -26,7 +26,7 @@ func TestWorkerManifestRowsBounds(t *testing.T) {
 	empty := api.Message{
 		ID:            "m3",
 		Content:       "no manifest paths here",
-		WorkerSummary: &api.WorkerSummary{Status: api.WorkerSummaryStatusComplete},
+		WorkerSummary: &api.WorkerSummaryMeta{Status: api.WorkerSummaryStatusComplete},
 	}
 	if rows := workerManifestRows("p1", "s1", empty, "2026-01-01T00:00:00Z", "assistant"); len(rows) != 0 {
 		t.Fatalf("empty manifest rows = %+v, want empty", rows)
@@ -36,7 +36,7 @@ func TestWorkerManifestRowsBounds(t *testing.T) {
 	valid := api.Message{
 		ID:            "m4",
 		Content:       "Files:\n- `lycaon/internal/search/project_lifecycle.go`\n",
-		WorkerSummary: &api.WorkerSummary{Status: api.WorkerSummaryStatusComplete},
+		WorkerSummary: &api.WorkerSummaryMeta{Status: api.WorkerSummaryStatusComplete},
 	}
 	rows := workerManifestRows("p1", "s1", valid, "2026-01-01T00:00:00Z", "assistant")
 	if len(rows) == 0 {

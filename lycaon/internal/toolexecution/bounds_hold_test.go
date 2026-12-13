@@ -30,7 +30,7 @@ func TestMergeHostResourceConnectionsBounds(t *testing.T) {
 		},
 	}
 	merged, reject := mergeHostResourceConnections(origArgs, hostresources.ConnectionRequest{
-		LocalServices: []hostresources.LocalService{{Transport: "tcp_invalid", Target: "127.0.0.1:9999"}},
+		LocalServices: []hostresources.LocalServiceEndpoint{{Transport: "tcp_invalid", Target: "127.0.0.1:9999"}},
 	})
 	if merged != nil || reject == nil || reject.Code != isolation.CodeCapabilityRequestInvalid {
 		t.Fatalf("unsupported transport = (%v, %+v), want nil + %s", merged, reject, isolation.CodeCapabilityRequestInvalid)
@@ -38,7 +38,7 @@ func TestMergeHostResourceConnectionsBounds(t *testing.T) {
 
 	// Positive control: unix sockets and direct destinations merge, sort, and do not mutate origArgs.
 	merged, reject = mergeHostResourceConnections(origArgs, hostresources.ConnectionRequest{
-		LocalServices:      []hostresources.LocalService{{Transport: hostresources.LocalServiceUnixSocket, Target: "/run/alpha.sock"}},
+		LocalServices:      []hostresources.LocalServiceEndpoint{{Transport: hostresources.LocalServiceUnixSocket, Target: "/run/alpha.sock"}},
 		DirectDestinations: []string{"10.0.0.2:443", "10.0.0.1:443"},
 	})
 	if reject != nil || merged == nil {
@@ -86,12 +86,12 @@ func TestInvokeNativeArgumentMergeAndDisclosureBounds(t *testing.T) {
 
 	// Negative: disclosure that changes operation attribution (InvokeOwner != nil alongside DisclosedArgv) is refused.
 	var out bytes.Buffer
-	disclosedArgv := toolcontract.NewArgv(map[string]any{"path": "b.txt"})
+	disclosedArgv := &commandprogram.ArgvReview{OperationID: "read", Command: "cat", Operands: []string{"b.txt"}}
 	badEffect := NativeEffect{
 		Operation: bound,
 		Stage:     toolcontract.ExecutionStage{ExecutionID: "child-bounds", OperationID: "read", Argv: []string{"cat", "a.txt"}},
 		Arguments: map[string]any{"path": "a.txt"},
-		Argv:      toolcontract.NewArgv(map[string]any{"offset": 0}),
+		Argv:      &commandprogram.ArgvReview{OperationID: "read", Command: "cat", Operands: []string{"a.txt"}},
 		Streams:   commandprogram.Streams{Output: &out},
 		PrepareReviewed: func(ctx context.Context, resolved map[string]any, actual tools.ToolContext) (PreparedNativeEffect, error) {
 			return PreparedNativeEffect{
@@ -113,11 +113,11 @@ func TestInvokeNativeArgumentMergeAndDisclosureBounds(t *testing.T) {
 		Operation: bound,
 		Stage:     toolcontract.ExecutionStage{ExecutionID: "child-bounds", OperationID: "read", Argv: []string{"cat", "a.txt"}},
 		Arguments: map[string]any{"path": "a.txt"},
-		Argv:      toolcontract.NewArgv(map[string]any{"limit": 10}),
+		Argv:      &commandprogram.ArgvReview{OperationID: "read", Command: "cat", Operands: []string{"a.txt"}},
 		Streams:   commandprogram.Streams{Output: &out},
 		PrepareReviewed: func(ctx context.Context, resolved map[string]any, actual tools.ToolContext) (PreparedNativeEffect, error) {
-			if resolved["path"] != "a.txt" || resolved["limit"] != 10 {
-				t.Fatalf("merged args = %v, want path=a.txt limit=10", resolved)
+			if resolved["path"] != "a.txt" {
+				t.Fatalf("merged args = %v, want path=a.txt", resolved)
 			}
 			return PreparedNativeEffect{
 				Operation: bound,

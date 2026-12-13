@@ -10,23 +10,23 @@ func TestInjectDiffDriverFlagsBounds(t *testing.T) {
 
 	// Negative: non-diff subcommands return args unchanged.
 	statusArgs := []string{"status", "--short"}
-	if got := injectDiffDriverFlags(statusArgs); !reflect.DeepEqual(got, statusArgs) {
-		t.Fatalf("injectDiffDriverFlags(status) = %v, want %v", got, statusArgs)
+	if got := diffDriverFlagArgs(statusArgs); !reflect.DeepEqual(got, statusArgs) {
+		t.Fatalf("diffDriverFlagArgs(status) = %v, want %v", got, statusArgs)
 	}
 
 	// Negative: flags after '--' are pathspecs, not diff options, so flags are still injected before '--'.
-	afterDash := injectDiffDriverFlags([]string{"diff", "--", "--no-ext-diff", "--no-textconv"})
+	afterDash := diffDriverFlagArgs([]string{"diff", "--", "--no-ext-diff", "--no-textconv"})
 	if len(afterDash) != 4+len(diffDriverFlags) {
-		t.Fatalf("injectDiffDriverFlags(after --) = %v, want injected flags before --", afterDash)
+		t.Fatalf("diffDriverFlagArgs(after --) = %v, want injected flags before --", afterDash)
 	}
 
 	// Positive control: 'diff HEAD' injects all diffDriverFlags once; re-running is idempotent.
-	once := injectDiffDriverFlags([]string{"diff", "HEAD"})
+	once := diffDriverFlagArgs([]string{"diff", "HEAD"})
 	if len(once) != 2+len(diffDriverFlags) || once[0] != "diff" || once[len(once)-1] != "HEAD" {
-		t.Fatalf("injectDiffDriverFlags(diff HEAD) = %v", once)
+		t.Fatalf("diffDriverFlagArgs(diff HEAD) = %v", once)
 	}
-	twice := injectDiffDriverFlags(once)
+	twice := diffDriverFlagArgs(once)
 	if !reflect.DeepEqual(twice, once) {
-		t.Fatalf("injectDiffDriverFlags not idempotent: once=%v twice=%v", once, twice)
+		t.Fatalf("diffDriverFlagArgs not idempotent: once=%v twice=%v", once, twice)
 	}
 }
