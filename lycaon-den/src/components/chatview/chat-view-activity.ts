@@ -10,6 +10,7 @@ import {
   resolveThinkingActivityLabel,
 } from "../../chat/session/thinking-activity-label.ts";
 import { createThinkingLabelHold } from "../../chat/session/thinking-label-hold.ts";
+import { useNow } from "../../time/now.ts";
 import { hasImmediateWaitTransition } from "../../chat/session/wait-target-activity.ts";
 import { sameSessionWorkers, sessionWorkers } from "../../chat/actions/chat-actions.ts";
 import { transcriptMessageSnapshot } from "../../chat/transcript/projection/plain-message-rows.ts";
@@ -41,6 +42,13 @@ export function createChatViewActivity(props: ChatViewProps) {
   const stopping = () =>
     sessionActivityFor(props.appStore, props.sessionId).stopping === true;
   const llmTurn = () => llmTurnFor(props.appStore, props.sessionId);
+  const waitCountdownNowMs = useNow(
+    "second",
+    () =>
+      llmTurn()?.status === "active" &&
+      llmTurn()?.waitPhase === "capacity_backoff" &&
+      Boolean(llmTurn()?.nextRetryAt),
+  );
 
   let prevTurnSnapshot: Message[] | undefined;
   let prevFullSnapshot: Message[] | undefined;
@@ -116,6 +124,7 @@ export function createChatViewActivity(props: ChatViewProps) {
       promptStarting: isPromptStarting(props.appStore, props.sessionId),
       providers: props.providers,
       providerKinds: props.providerKinds,
+      nowMs: waitCountdownNowMs(),
     });
   };
 
@@ -124,6 +133,10 @@ export function createChatViewActivity(props: ChatViewProps) {
     resolveLabel: resolvedThinkingLabel,
     immediate: () => {
       backgroundProcessRevision();
+      const turn = llmTurn();
+      if (turn?.status === "active" && turn.waitPhase) {
+        return true;
+      }
       const activities = Object.values(sessionActivityFor(props.appStore, props.sessionId).activities ?? {});
       return (
         activities.some((a) => a.status === "active" && a.kind === "running_tool" && a.progress !== undefined) ||
