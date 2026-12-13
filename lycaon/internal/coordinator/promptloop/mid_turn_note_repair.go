@@ -125,50 +125,17 @@ func (l *PromptLoop) handleMidTurnNoteRepair(
 	repo := l.Closeout.Deps.MidTurnNoteRepairs
 	currentIntent := currentUserIntentID(st.history)
 	if completion != nil && len(completion.ToolCalls) > 0 {
-		// Scope invalidation strictly to the addressed eligible (sessionID, intentID, token)
-		// so a stale mixed response referencing an older token cannot consume a newer pending target.
-		if repo != nil {
-			rec, err := repo.GetMidTurnNoteRepairByToken(ctx, sessionID, ctrl.Token)
-			if err != nil {
-				return true, out, err
-			}
-			if rec != nil && rec.Status == store.MidTurnNoteRepairPending && strings.TrimSpace(rec.IntentID) == currentIntent {
-				if err := repo.ExhaustPendingMidTurnNoteRepair(ctx, sessionID, rec.Token); err != nil {
-					return true, out, err
-				}
-				if st != nil {
-					st.midTurnRepairPending = false
-				}
-			}
-		}
-		if err := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMsg.ID, guidance.MidTurnNoteRepairInvalidCode); err != nil {
-			return true, out, err
-		}
-		l.notifyMidTurnRepairOutcome(ctx, sess, sessionID, surfaceID, guidance.MidTurnNoteRepairInvalidCode, "mixed_tool_calls", st.history)
-		out.continueLoop = true
-		return true, out, nil
+		return l.handleMixedMidTurnNoteRepair(ctx, sess, sessionID, surfaceID, currentIntent, st, assistantMsg, ctrl)
 	}
-
 	if repo == nil {
-		if err := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMsg.ID, guidance.MidTurnNoteRepairStaleCode); err != nil {
-			return true, out, err
-		}
-		l.notifyMidTurnRepairOutcome(ctx, sess, sessionID, surfaceID, guidance.MidTurnNoteRepairStaleCode, "", st.history)
-		out.continueLoop = true
-		return true, out, nil
+		return l.rejectMidTurnNoteRepair(ctx, sess, sessionID, surfaceID, st, assistantMsg.ID, guidance.MidTurnNoteRepairStaleCode, "")
 	}
-
 	rec, err := repo.GetMidTurnNoteRepairByToken(ctx, sessionID, ctrl.Token)
 	if err != nil {
 		return true, out, err
 	}
 	if rec == nil {
-		if err := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMsg.ID, guidance.MidTurnNoteRepairStaleCode); err != nil {
-			return true, out, err
-		}
-		l.notifyMidTurnRepairOutcome(ctx, sess, sessionID, surfaceID, guidance.MidTurnNoteRepairStaleCode, "", st.history)
-		out.continueLoop = true
-		return true, out, nil
+		return l.rejectMidTurnNoteRepair(ctx, sess, sessionID, surfaceID, st, assistantMsg.ID, guidance.MidTurnNoteRepairStaleCode, "")
 	}
 
 	// Check duplicate accepted delivery FIRST using the durable body digest
@@ -176,14 +143,8 @@ func (l *PromptLoop) handleMidTurnNoteRepair(
 	if rec.Status == store.MidTurnNoteRepairPublished {
 		return l.handleDuplicatePublishedRepair(ctx, sess, sessionID, surfaceID, currentIntent, st, assistantMsg, rec, ctrl)
 	}
-
 	if rec.Status != store.MidTurnNoteRepairPending || strings.TrimSpace(rec.IntentID) != currentIntent {
-		if err := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMsg.ID, guidance.MidTurnNoteRepairStaleCode); err != nil {
-			return true, out, err
-		}
-		l.notifyMidTurnRepairOutcome(ctx, sess, sessionID, surfaceID, guidance.MidTurnNoteRepairStaleCode, "", st.history)
-		out.continueLoop = true
-		return true, out, nil
+		return l.rejectMidTurnNoteRepair(ctx, sess, sessionID, surfaceID, st, assistantMsg.ID, guidance.MidTurnNoteRepairStaleCode, "")
 	}
 
 	val, evErr := l.validateMidTurnNoteRepairCandidate(ctx, sess, sessionID, st.history, rec, ctrl.Body)
@@ -195,12 +156,7 @@ func (l *PromptLoop) handleMidTurnNoteRepair(
 		if st != nil {
 			st.midTurnRepairPending = false
 		}
-		if err := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMsg.ID, guidance.MidTurnNoteRepairInvalidCode); err != nil {
-			return true, out, err
-		}
-		l.notifyMidTurnRepairOutcome(ctx, sess, sessionID, surfaceID, guidance.MidTurnNoteRepairInvalidCode, "evidence_unavailable", st.history)
-		out.continueLoop = true
-		return true, out, nil
+		return l.rejectMidTurnNoteRepair(ctx, sess, sessionID, surfaceID, st, assistantMsg.ID, guidance.MidTurnNoteRepairInvalidCode, "evidence_unavailable")
 	}
 	if !val.Valid {
 		if err := repo.ExhaustPendingMidTurnNoteRepair(ctx, sessionID, rec.Token); err != nil {
@@ -209,14 +165,52 @@ func (l *PromptLoop) handleMidTurnNoteRepair(
 		if st != nil {
 			st.midTurnRepairPending = false
 		}
-		if err := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMsg.ID, guidance.MidTurnNoteRepairInvalidCode); err != nil {
-			return true, out, err
-		}
-		l.notifyMidTurnRepairOutcome(ctx, sess, sessionID, surfaceID, guidance.MidTurnNoteRepairInvalidCode, val.Reason, st.history)
-		out.continueLoop = true
-		return true, out, nil
+		return l.rejectMidTurnNoteRepair(ctx, sess, sessionID, surfaceID, st, assistantMsg.ID, guidance.MidTurnNoteRepairInvalidCode, val.Reason)
 	}
 
+	return l.publishValidatedMidTurnNoteRepair(ctx, sess, sessionID, surfaceID, currentIntent, st, assistantMsg, rec, ctrl, val)
+}
+
+func (l *PromptLoop) handleMixedMidTurnNoteRepair(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID, surfaceID, currentIntent string,
+	st *promptLoopTurnState,
+	assistantMsg api.Message,
+	ctrl guidance.MidTurnNoteRepairControl,
+) (bool, promptLoopAssistantTurnResult, error) {
+	var out promptLoopAssistantTurnResult
+	// Scope invalidation strictly to the addressed eligible (sessionID, intentID, token)
+	// so a stale mixed response referencing an older token cannot consume a newer pending target.
+	if repo := l.Closeout.Deps.MidTurnNoteRepairs; repo != nil {
+		rec, err := repo.GetMidTurnNoteRepairByToken(ctx, sessionID, ctrl.Token)
+		if err != nil {
+			return true, out, err
+		}
+		if rec != nil && rec.Status == store.MidTurnNoteRepairPending && strings.TrimSpace(rec.IntentID) == currentIntent {
+			if err := repo.ExhaustPendingMidTurnNoteRepair(ctx, sessionID, rec.Token); err != nil {
+				return true, out, err
+			}
+			if st != nil {
+				st.midTurnRepairPending = false
+			}
+		}
+	}
+	return l.rejectMidTurnNoteRepair(ctx, sess, sessionID, surfaceID, st, assistantMsg.ID, guidance.MidTurnNoteRepairInvalidCode, "mixed_tool_calls")
+}
+
+func (l *PromptLoop) publishValidatedMidTurnNoteRepair(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID, surfaceID, currentIntent string,
+	st *promptLoopTurnState,
+	assistantMsg api.Message,
+	rec *store.MidTurnNoteRepair,
+	ctrl guidance.MidTurnNoteRepairControl,
+	val guidance.MidTurnNoteRepairValidation,
+) (bool, promptLoopAssistantTurnResult, error) {
+	var out promptLoopAssistantTurnResult
+	repo := l.Closeout.Deps.MidTurnNoteRepairs
 	note := api.Message{
 		ID:            api.MidTurnNoteID(rec.CarrierID),
 		Role:          api.MessageRoleAssistant,
@@ -242,19 +236,9 @@ func (l *PromptLoop) handleMidTurnNoteRepair(
 			if latest != nil && latest.Status == store.MidTurnNoteRepairPublished &&
 				strings.TrimSpace(latest.IntentID) == currentIntent &&
 				latest.AcceptedBodySHA256 != "" && latest.AcceptedBodySHA256 == acceptedBodySHA {
-				if rerr := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMsg.ID, guidance.MidTurnNoteRepairPublishedCode); rerr != nil {
-					return true, out, rerr
-				}
-				l.notifyMidTurnRepairOutcome(ctx, sess, sessionID, surfaceID, guidance.MidTurnNoteRepairPublishedCode, "", st.history)
-				out.continueLoop = true
-				return true, out, nil
+				return l.rejectMidTurnNoteRepair(ctx, sess, sessionID, surfaceID, st, assistantMsg.ID, guidance.MidTurnNoteRepairPublishedCode, "")
 			}
-			if rerr := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMsg.ID, guidance.MidTurnNoteRepairStaleCode); rerr != nil {
-				return true, out, rerr
-			}
-			l.notifyMidTurnRepairOutcome(ctx, sess, sessionID, surfaceID, guidance.MidTurnNoteRepairStaleCode, "", st.history)
-			out.continueLoop = true
-			return true, out, nil
+			return l.rejectMidTurnNoteRepair(ctx, sess, sessionID, surfaceID, st, assistantMsg.ID, guidance.MidTurnNoteRepairStaleCode, "")
 		}
 		return true, out, err
 	}
@@ -267,6 +251,22 @@ func (l *PromptLoop) handleMidTurnNoteRepair(
 	}
 	st.history = foldStorageSafeMessages(st.history, []api.Message{stored}, []*api.Message{transient}, st)
 	l.notifyMidTurnRepairOutcome(ctx, sess, sessionID, surfaceID, guidance.MidTurnNoteRepairPublishedCode, "", st.history)
+	out.continueLoop = true
+	return true, out, nil
+}
+
+func (l *PromptLoop) rejectMidTurnNoteRepair(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID, surfaceID string,
+	st *promptLoopTurnState,
+	assistantMessageID, code, reason string,
+) (bool, promptLoopAssistantTurnResult, error) {
+	var out promptLoopAssistantTurnResult
+	if err := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMessageID, code); err != nil {
+		return true, out, err
+	}
+	l.notifyMidTurnRepairOutcome(ctx, sess, sessionID, surfaceID, code, reason, st.history)
 	out.continueLoop = true
 	return true, out, nil
 }
@@ -320,7 +320,7 @@ func (l *PromptLoop) validateMidTurnNoteRepairCandidate(
 	}
 	boundary, err := guidance.ParseMidTurnEvidenceBoundary(rec.EvidenceBoundaryJSON)
 	if err != nil {
-		return guidance.MidTurnNoteRepairValidation{Reason: "invalid_boundary"}, nil
+		return guidance.MidTurnNoteRepairValidation{}, err
 	}
 	return guidance.ValidateMidTurnNoteRepair(guidance.MidTurnNoteRepairValidationInput{
 		OriginalText:    rec.ScreenedDraftText,

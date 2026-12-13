@@ -93,12 +93,6 @@ type midTurnCarrierAudit struct {
 	presentable  []string
 }
 
-// auditCarrier reads the screened revision held on the carrier and a snapshot
-// of the evidence observed so far.
-func (l *toolBatch) auditCarrier(ctx context.Context, sess *api.Session, sessionID string, history []api.Message, carrierID, surfaceID string) guidance.MidTurnNoteAudit {
-	return l.auditCarrierWithBoundary(ctx, sess, sessionID, history, carrierID, surfaceID).audit
-}
-
 // auditCarrierWithBoundary returns both the audit decision and the pre-dispatch
 // screened text and evidence snapshot for optional citation-only repair.
 func (l *toolBatch) auditCarrierWithBoundary(ctx context.Context, sess *api.Session, sessionID string, history []api.Message, carrierID, surfaceID string) midTurnCarrierAudit {

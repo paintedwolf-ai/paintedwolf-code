@@ -363,5 +363,6 @@ func ValidateMidTurnNoteRepair(in MidTurnNoteRepairValidationInput) MidTurnNoteR
 		ContentSHA256: hex.EncodeToString(sum[:]),
 		Grounding:     audit.Grounding,
 		ArtifactIDs:   audit.ArtifactIDs,
+		Data:          audit.Data,
 	}
 }
