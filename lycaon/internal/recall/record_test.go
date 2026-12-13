@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -40,8 +41,8 @@ func TestRecordSelectorNegativeMatrix(t *testing.T) {
 	allowGate := func(context.Context, recall.Caller, string, string, map[string]any) error { return nil }
 	for _, tc := range rawInvalidCases {
 		t.Run("raw/"+tc.name, func(t *testing.T) {
-			args, err := recall.DecodeRawRecallJSON([]byte(tc.raw))
-			if err == nil {
+			args, truncated, malformed, _ := providerwire.DecodeToolCallArguments(tc.raw, false, true)
+			if !truncated && !malformed {
 				req, parseErr := recall.ParseAndValidateRecordArgs(args)
 				if parseErr == nil {
 					_, dispatchErr := reg.DispatchWithGate(t.Context(), coordinator(), allowAll, allowGate, *req)
@@ -427,8 +428,10 @@ func TestRecordRegistryExtensibilityAndCanonicalNextRequest(t *testing.T) {
 	// Exact depth 8 is accepted: record(1) -> params(2) -> filter(3) -> paths(4) <= 8.
 	raw, err := json.Marshal(next)
 	testutil.FailErr(t, "marshal canonical next request", err)
-	decoded, err := recall.DecodeRawRecallJSON(raw)
-	testutil.FailErr(t, "decode canonical next request", err)
+	decoded, truncated, malformed, _ := providerwire.DecodeToolCallArguments(string(raw), false, true)
+	if truncated || malformed {
+		t.Fatalf("decode canonical next request: truncated=%v malformed=%v", truncated, malformed)
+	}
 	parsed, err := recall.ParseAndValidateRecordArgs(decoded)
 	testutil.FailErr(t, "parse canonical next request", err)
 	testutil.FailErr(t, "validate canonical next request", reg.ValidateRequest(*parsed))
@@ -478,11 +481,13 @@ func TestRecordExactInt64PrecisionAbove2Pow53AndOutOfContractRejection(t *testin
 	allowAll := func(context.Context, recall.Caller, string) bool { return true }
 	allowGate := func(context.Context, recall.Caller, string, string, map[string]any) error { return nil }
 
-	// 1. Raw JSON request > 2^53 preserves exact 9007199254740993 through decode,
-	// validation, handler invocation, and serialized NextRequest continuation.
-	raw := []byte(`{"record":{"view":"shared.findings","params":{"findings_after":9007199254740993}}}`)
-	decoded, err := recall.DecodeRawRecallJSON(raw)
-	testutil.FailErr(t, "decode raw >2^53", err)
+	// 1. Raw JSON request > 2^53 preserves exact 9007199254740993 through production
+	// providerwire decode, validation, handler invocation, and serialized NextRequest.
+	raw := `{"record":{"view":"shared.findings","params":{"findings_after":9007199254740993}}}`
+	decoded, truncated, malformed, _ := providerwire.DecodeToolCallArguments(raw, false, true)
+	if truncated || malformed {
+		t.Fatalf("decode raw >2^53 failed: truncated=%v malformed=%v", truncated, malformed)
+	}
 	req, err := recall.ParseAndValidateRecordArgs(decoded)
 	testutil.FailErr(t, "parse >2^53", err)
 	res1, err := reg.DispatchWithGate(t.Context(), coordinator(), allowAll, allowGate, *req)
@@ -493,8 +498,10 @@ func TestRecordExactInt64PrecisionAbove2Pow53AndOutOfContractRejection(t *testin
 	if !strings.Contains(string(nextRaw), "9007199254740995") {
 		t.Fatalf("serialized continuation rounded >2^53 cursor: %s", nextRaw)
 	}
-	decodedNext, err := recall.DecodeRawRecallJSON(nextRaw)
-	testutil.FailErr(t, "decode next >2^53", err)
+	decodedNext, truncated, malformed, _ := providerwire.DecodeToolCallArguments(string(nextRaw), false, true)
+	if truncated || malformed {
+		t.Fatalf("decode next >2^53 failed: truncated=%v malformed=%v", truncated, malformed)
+	}
 	reqNext, err := recall.ParseAndValidateRecordArgs(decodedNext)
 	testutil.FailErr(t, "parse next >2^53", err)
 	_, err = reg.DispatchWithGate(t.Context(), coordinator(), allowAll, allowGate, *reqNext)
@@ -504,30 +511,35 @@ func TestRecordExactInt64PrecisionAbove2Pow53AndOutOfContractRejection(t *testin
 		t.Fatalf("cursors = %v, want [%d %d]", seen, bigCursor, bigCursor+2)
 	}
 
-	// 2. Out-of-contract numbers (overflow, fractional, negative, unsafe float64)
-	// are rejected before handler dispatch without silently selecting another ID.
+	// 2. Out-of-contract numbers (overflow, exponent/decimal above 2^53, near-integer
+	// fractions, negative, float overflow) are rejected before handler dispatch.
 	for _, tc := range []struct {
 		name string
 		raw  string
 	}{
 		{"int64 overflow", `{"record":{"view":"shared.findings","params":{"findings_after":99999999999999999999999}}}`},
+		{"float64 overflow", `{"record":{"view":"shared.findings","params":{"findings_after":1e309}}}`},
+		{"exponent above 2^53", `{"record":{"view":"shared.findings","params":{"findings_after":9007199254740993e0}}}`},
+		{"decimal above 2^53", `{"record":{"view":"shared.findings","params":{"findings_after":9007199254740993.0}}}`},
+		{"near-integer above 2^53", `{"record":{"view":"shared.findings","params":{"findings_after":9007199254740992.4}}}`},
+		{"near-integer below 2^53", `{"record":{"view":"shared.findings","params":{"findings_after":42.00000000000000001}}}`},
+		{"near-zero fraction", `{"record":{"view":"shared.findings","params":{"findings_after":1e-400}}}`},
 		{"fractional cursor", `{"record":{"view":"shared.findings","params":{"findings_after":1.5}}}`},
 		{"negative cursor", `{"record":{"view":"shared.findings","params":{"findings_after":-1}}}`},
 		{"zero finding_id", `{"record":{"view":"shared.findings","params":{"finding_id":0}}}`},
 		{"worker before overflow", `{"record":{"view":"worker.history","params":{"worker":"scout","before":99999999999999999999999}}}`},
+		{"worker before exponent", `{"record":{"view":"worker.history","params":{"worker":"scout","before":9007199254740993e0}}}`},
+		{"worker before decimal", `{"record":{"view":"worker.history","params":{"worker":"scout","before":9007199254740993.0}}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d, err := recall.DecodeRawRecallJSON([]byte(tc.raw))
-			if err == nil {
+			d, trunc, malf, _ := providerwire.DecodeToolCallArguments(tc.raw, false, true)
+			if !trunc && !malf {
 				r, parseErr := recall.ParseAndValidateRecordArgs(d)
 				if parseErr == nil {
-					_, err = reg.DispatchWithGate(t.Context(), coordinator(), allowAll, allowGate, *r)
-				} else {
-					err = parseErr
+					if _, dispErr := reg.DispatchWithGate(t.Context(), coordinator(), allowAll, allowGate, *r); dispErr == nil {
+						t.Fatalf("expected %s to be rejected", tc.name)
+					}
 				}
-			}
-			if err == nil {
-				t.Fatalf("expected %s to be rejected", tc.name)
 			}
 		})
 	}

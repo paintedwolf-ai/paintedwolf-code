@@ -107,3 +107,53 @@ func TestProviderwirePreservesInt64Above2Pow53StreamedAndNonStreamed(t *testing.
 		t.Fatal("DecodeToolCallArguments accepted trailing tokens")
 	}
 }
+
+func TestProviderwireNumericFormsAndFloatOverflow(t *testing.T) {
+	// Precision-losing decimal/exponent tokens and near-integer fractions stay
+	// exact json.Number instead of silently rounding to float64 integers.
+	preserved := []string{
+		"9007199254740993e0",
+		"9007199254740993.0",
+		"9007199254740992.4",
+		"42.00000000000000001",
+		"1e-400",
+	}
+	for _, tok := range preserved {
+		t.Run("preserve/"+tok, func(t *testing.T) {
+			raw := `{"n":` + tok + `}`
+			args, truncated, malformed, outcome := DecodeToolCallArguments(raw, false, true)
+			if truncated || malformed || outcome != ToolArgsOutcomeObject {
+				t.Fatalf("decode(%s) failed: truncated=%v malformed=%v outcome=%s", raw, truncated, malformed, outcome)
+			}
+			num, ok := args["n"].(json.Number)
+			if !ok || num.String() != tok {
+				t.Fatalf("n = %T(%v), want json.Number(%s)", args["n"], args["n"], tok)
+			}
+		})
+	}
+
+	// Float64 overflow remains malformed across both decoders.
+	for _, tok := range []string{"1e309", "-1e309"} {
+		t.Run("overflow/"+tok, func(t *testing.T) {
+			raw := `{"n":` + tok + `}`
+			args, truncated, malformed, outcome := DecodeToolCallArguments(raw, false, true)
+			if args != nil || truncated || !malformed || outcome != ToolArgsOutcomeMalformed {
+				t.Fatalf("DecodeToolCallArguments(%s) = (args=%v, trunc=%v, malf=%v, outcome=%s), want malformed",
+					raw, args, truncated, malformed, outcome)
+			}
+			uArgs, uMalformed := DecodeUniqueJSONObject([]byte(raw))
+			if uArgs != nil || !uMalformed {
+				t.Fatalf("DecodeUniqueJSONObject(%s) = (args=%v, malf=%v), want malformed", raw, uArgs, uMalformed)
+			}
+		})
+	}
+
+	// Ordinary fractional and safe decimal numbers stay float64 for existing tools.
+	args, truncated, malformed, outcome := DecodeToolCallArguments(`{"temp":1.5,"exact":1.0,"small":42}`, false, true)
+	if truncated || malformed || outcome != ToolArgsOutcomeObject {
+		t.Fatalf("ordinary numbers failed: truncated=%v malformed=%v outcome=%s", truncated, malformed, outcome)
+	}
+	if args["temp"] != float64(1.5) || args["exact"] != float64(1.0) || args["small"] != float64(42) {
+		t.Fatalf("ordinary numbers changed type/value: %#v", args)
+	}
+}

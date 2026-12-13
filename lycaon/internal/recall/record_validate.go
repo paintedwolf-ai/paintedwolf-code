@@ -1,10 +1,8 @@
 package recall
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"strings"
 )
 
@@ -56,84 +54,6 @@ var allowedRecallTopLevelKeys = map[string]struct{}{
 	"window":  {},
 	"widen":   {},
 	"limit":   {},
-}
-
-// DecodeRawRecallJSON decodes raw recall JSON arguments while rejecting duplicate
-// object keys at every nesting level, trailing tokens, and over-budget record payloads.
-func DecodeRawRecallJSON(raw []byte) (map[string]any, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return nil, &ErrRecordInvalid{Field: "record", Reason: "empty JSON payload"}
-	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.UseNumber()
-	val, err := decodeUniqueJSONValue(dec)
-	if err != nil {
-		return nil, err
-	}
-	if tok, err := dec.Token(); err != io.EOF {
-		return nil, &ErrRecordInvalid{Field: "record", Reason: fmt.Sprintf("unexpected trailing JSON token %v", tok)}
-	}
-	obj, ok := val.(map[string]any)
-	if !ok {
-		return nil, &ErrRecordInvalid{Field: "record", Reason: "recall arguments must be a JSON object"}
-	}
-	if _, hasRecord := obj["record"]; hasRecord && len(trimmed) > MaxRecordPayloadBytes {
-		return nil, &ErrRecordInvalid{Field: "record", Reason: fmt.Sprintf("record payload exceeds %d bytes", MaxRecordPayloadBytes)}
-	}
-	return obj, nil
-}
-
-func decodeUniqueJSONValue(dec *json.Decoder) (any, error) {
-	tok, err := dec.Token()
-	if err != nil {
-		return nil, &ErrRecordInvalid{Field: "record", Reason: fmt.Sprintf("malformed JSON: %v", err)}
-	}
-	delim, isDelim := tok.(json.Delim)
-	if !isDelim {
-		return tok, nil
-	}
-	switch delim {
-	case '{':
-		out := make(map[string]any)
-		for dec.More() {
-			keyTok, err := dec.Token()
-			if err != nil {
-				return nil, &ErrRecordInvalid{Field: "record", Reason: fmt.Sprintf("malformed JSON object key: %v", err)}
-			}
-			key, ok := keyTok.(string)
-			if !ok {
-				return nil, &ErrRecordInvalid{Field: "record", Reason: "JSON object key must be a string"}
-			}
-			if _, dup := out[key]; dup {
-				return nil, &ErrRecordInvalid{Field: key, Reason: fmt.Sprintf("duplicate JSON field %q", key)}
-			}
-			val, err := decodeUniqueJSONValue(dec)
-			if err != nil {
-				return nil, err
-			}
-			out[key] = val
-		}
-		if _, err := dec.Token(); err != nil {
-			return nil, &ErrRecordInvalid{Field: "record", Reason: fmt.Sprintf("unterminated JSON object: %v", err)}
-		}
-		return out, nil
-	case '[':
-		out := make([]any, 0)
-		for dec.More() {
-			val, err := decodeUniqueJSONValue(dec)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, val)
-		}
-		if _, err := dec.Token(); err != nil {
-			return nil, &ErrRecordInvalid{Field: "record", Reason: fmt.Sprintf("unterminated JSON array: %v", err)}
-		}
-		return out, nil
-	default:
-		return nil, &ErrRecordInvalid{Field: "record", Reason: fmt.Sprintf("unexpected JSON delimiter %q", delim)}
-	}
 }
 
 // ValidateSelectorExclusivity enforces mutual exclusivity across query, history,

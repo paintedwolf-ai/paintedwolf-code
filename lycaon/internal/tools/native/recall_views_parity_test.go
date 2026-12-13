@@ -419,6 +419,18 @@ func TestRecallDomainViewsPreserveInt64CursorsAbove2Pow53(t *testing.T) {
 	if receivedBefore != bigBefore || receivedRound != bigRound {
 		t.Fatalf("followed cursors = (before:%s, before_round:%s), want (%s, %s)", receivedBefore, receivedRound, bigBefore, bigRound)
 	}
+
+	// 3. Unsupported decimal/exponent/overflow forms on the production providerwire
+	// path are rejected without silently rounding or invoking the domain handler.
+	for _, bad := range []string{"9007199254740993e0", "9007199254740993.0", "9007199254740992.4", "42.00000000000000001", "1e309"} {
+		badRaw := `{"record":{"view":"worker.history","params":{"worker":"scout","before":` + bad + `}}}`
+		badArgs, trunc, malf, _ := providerwire.DecodeToolCallArguments(badRaw, false, true)
+		if !trunc && !malf {
+			if _, err := reg.Run(t.Context(), recall.ToolName, badArgs, tctx); err == nil {
+				t.Fatalf("expected bad numeric form %s to be rejected", bad)
+			}
+		}
+	}
 }
 
 func TestDecodeDomainPayloadPreservesTrailingTextFallback(t *testing.T) {

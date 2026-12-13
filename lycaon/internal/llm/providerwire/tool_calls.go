@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -144,44 +145,98 @@ func decodeObjectPreservingLargeInts(raw []byte) (map[string]any, error) {
 	if !ok {
 		return nil, fmt.Errorf("JSON value is not an object")
 	}
-	return normalizeWireNumbers(obj).(map[string]any), nil
+	norm, err := normalizeWireNumbers(obj)
+	if err != nil {
+		return nil, err
+	}
+	return norm.(map[string]any), nil
 }
 
-// normalizeWireNumbers converts ordinary numbers within IEEE-754 exact integer
-// range (< 2^53) or fractional numbers to float64 for compatibility with
-// existing tools, while preserving integers >= 2^53 (and int64 overflows) as
-// exact json.Number so cursors/IDs never silently round.
-func normalizeWireNumbers(v any) any {
+// normalizeWireNumbers converts safe numbers to float64 for existing tools,
+// keeps integers >= 2^53, int64 overflows, and precision-losing or near-integer
+// decimal/exponent tokens as exact json.Number, and rejects float64 overflows.
+func normalizeWireNumbers(v any) (any, error) {
 	switch tv := v.(type) {
 	case map[string]any:
 		for k, val := range tv {
-			tv[k] = normalizeWireNumbers(val)
+			norm, err := normalizeWireNumbers(val)
+			if err != nil {
+				return nil, err
+			}
+			tv[k] = norm
 		}
-		return tv
+		return tv, nil
 	case []any:
 		for i, val := range tv {
-			tv[i] = normalizeWireNumbers(val)
-		}
-		return tv
-	case json.Number:
-		s := tv.String()
-		if !strings.ContainsAny(s, ".eE") {
-			if n, err := tv.Int64(); err == nil {
-				if n >= -maxSafeFloat64Int && n <= maxSafeFloat64Int {
-					return float64(n)
-				}
-				return tv
+			norm, err := normalizeWireNumbers(val)
+			if err != nil {
+				return nil, err
 			}
-			// Integer literal overflowing int64 stays json.Number so validators reject it.
-			return tv
+			tv[i] = norm
 		}
-		if f, err := tv.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return f
-		}
-		return tv
+		return tv, nil
+	case json.Number:
+		return normalizeWireNumber(tv)
 	default:
-		return v
+		return v, nil
 	}
+}
+
+func normalizeWireNumber(tv json.Number) (any, error) {
+	s := tv.String()
+	if !strings.ContainsAny(s, ".eE") {
+		if n, err := tv.Int64(); err == nil {
+			if n >= -maxSafeFloat64Int && n <= maxSafeFloat64Int {
+				return float64(n), nil
+			}
+			return tv, nil
+		}
+		// Reject float64 overflow (e.g. > 1e308) as malformed; keep smaller
+		// int64 overflows as json.Number so integer validators reject them.
+		if f, err := tv.Float64(); err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return nil, fmt.Errorf("numeric overflow %q", s)
+		}
+		return tv, nil
+	}
+	f, err := tv.Float64()
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return nil, fmt.Errorf("numeric overflow %q", s)
+	}
+	if f != math.Trunc(f) {
+		return f, nil
+	}
+	if math.Abs(f) > float64(maxSafeFloat64Int) || !isExactDecimalInteger(s) {
+		return tv, nil
+	}
+	return f, nil
+}
+
+func isExactDecimalInteger(s string) bool {
+	if s == "" {
+		return false
+	}
+	if s[0] == '-' || s[0] == '+' {
+		s = s[1:]
+	}
+	mantissa := s
+	exp := 0
+	if idx := strings.IndexAny(s, "eE"); idx >= 0 {
+		mantissa = s[:idx]
+		e, err := strconv.Atoi(s[idx+1:])
+		if err != nil {
+			return false
+		}
+		exp = e
+	}
+	intPart, fracPart, _ := strings.Cut(mantissa, ".")
+	digits := intPart + fracPart
+	decPos := len(intPart) + exp
+	for i := range len(digits) {
+		if i >= decPos && digits[i] != '0' {
+			return false
+		}
+	}
+	return true
 }
 
 // JSONHasDuplicateKeys reports whether raw JSON contains duplicate object keys
