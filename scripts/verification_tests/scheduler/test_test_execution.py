@@ -629,19 +629,16 @@ while True: time.sleep(.1)
     def test_a_run_builds_in_leased_temp_that_leaves_with_it(self):
         body = ("import json, os, tempfile\nfrom pathlib import Path\n"
                 "Path(tempfile.gettempdir(), 'go-build1', 'b001').mkdir(parents=True)\n"
-                "data = {key: os.environ[key] for key in ('TMPDIR', 'GOTMPDIR', 'PW_HOST_TMPDIR')}\n"
-                "data['REAL_TMPDIR'] = str(Path(os.environ['TMPDIR']).resolve())\n"
-                "print(json.dumps(data))")
+                "print(json.dumps({key: os.environ[key] for key in ('TMPDIR', 'GOTMPDIR', 'PW_HOST_TMPDIR')}))")
         process = self.start("temp", body)
         out, err = process.communicate()
         self.assertEqual(process.returncode, 0, err)
         seen = json.loads(out)
-        run = Path(seen["REAL_TMPDIR"]).parent
+        run = Path(seen["TMPDIR"]).parent
         self.assertEqual(run.parent.resolve(), run_root(self.env))
         self.assertEqual(seen["GOTMPDIR"], seen["TMPDIR"])
         self.assertEqual(seen["PW_HOST_TMPDIR"], str(self.host_temp))
         self.assertFalse(run.exists())
-        self.assertFalse(Path(seen["TMPDIR"]).exists() or Path(seen["TMPDIR"]).is_symlink())
         self.assertEqual(list(run.parent.iterdir()), [run.parent / ".collection.lock"])
 
     def test_child_failure_releases_admission_and_preserves_exit_code(self):

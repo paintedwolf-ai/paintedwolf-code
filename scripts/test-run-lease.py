@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import sys
 
-from verification_lifecycle.run_lease import prune, remove, short_temp_path
+from verification_lifecycle.run_lease import prune, remove
 
 if __name__ == "__main__":
     if sys.argv[1] == "lock":
@@ -26,7 +26,5 @@ if __name__ == "__main__":
         prune(Path(sys.argv[2]))
     elif sys.argv[1] == "remove":
         remove(Path(sys.argv[2]), Path(sys.argv[3]))
-    elif sys.argv[1] == "temp-path":
-        print(short_temp_path(Path(sys.argv[2])))
     else:
-        raise SystemExit("expected lock, try-lock, path-key, prune, remove, or temp-path")
+        raise SystemExit("expected lock, try-lock, path-key, prune, or remove")

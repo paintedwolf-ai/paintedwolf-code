@@ -8,7 +8,6 @@ import fcntl
 import os
 from pathlib import Path
 import re
-import secrets
 import shutil
 import stat
 import subprocess
@@ -24,10 +23,6 @@ OWNER_RELEASE_SECONDS = 15
 HOLDERS_EXIT_SECONDS = 5
 SIGKILL_PENDING = 1 << 8
 FUSE_CONNECTIONS = Path("/sys/fs/fuse/connections")
-# Short alias keeps AF_UNIX sun_path within platform limits (104 bytes macOS, 108 Linux)
-# while storing files physically on the configured host temp volume.
-SHORT_TMP_LIMIT = 56
-SOCKET_ALIAS_ROOT = Path(f"/tmp/pw-t-{os.getuid()}") if hasattr(os, "getuid") else None
 
 
 class Connection(NamedTuple):
@@ -217,15 +212,6 @@ def remove_tree(candidate: Path) -> None:
             if status.st_dev != device:
                 raise OSError(errno.EBUSY, "mounted filesystem in test run", str(path))
             os.chmod(path, status.st_mode | stat.S_IRWXU)
-    # Remove any short socket-path alias created for this leased run.
-    alias_record = candidate / ".tmp-link"
-    if alias_record.is_file() and not alias_record.is_symlink():
-        try:
-            alias = Path(alias_record.read_text(encoding="utf-8").strip())
-            if SOCKET_ALIAS_ROOT is not None and alias.parent == SOCKET_ALIAS_ROOT:
-                alias.unlink(missing_ok=True)
-        except OSError:
-            pass
     # The lease goes last: a partial removal is retried under its lease.
     for child in candidate.iterdir():
         if child.name == ".lease":
@@ -303,32 +289,11 @@ def create(root: Path, kind: str) -> tuple[Path, IO]:
     # Creation and collection share a lock until the new directory is leased.
     with (root / ".collection.lock").open("a") as collection:
         fcntl.flock(collection, fcntl.LOCK_EX)
-        run = Path(tempfile.mkdtemp(prefix=f"{kind}.lease.", dir=root))
+        run = Path(tempfile.mkdtemp(prefix=f"{kind[:1]}.", dir=root))
         lease = (run / ".lease").open("w")
         fcntl.flock(lease, fcntl.LOCK_EX)
-    (run / "tmp").mkdir()
+    (run / "t").mkdir()
     return run, lease
-
-
-def short_temp_path(run: Path) -> Path:
-    """Return a short path to run/tmp so AF_UNIX sockets stay within sun_path limits."""
-    target = run / "tmp"
-    if len(str(target)) <= SHORT_TMP_LIMIT or SOCKET_ALIAS_ROOT is None:
-        return target
-    try:
-        SOCKET_ALIAS_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.chmod(SOCKET_ALIAS_ROOT, 0o700)
-        for _ in range(16):
-            alias = SOCKET_ALIAS_ROOT / secrets.token_hex(4)
-            try:
-                os.symlink(target, alias)
-            except FileExistsError:
-                continue
-            (run / ".tmp-link").write_text(str(alias), encoding="utf-8")
-            return alias
-    except OSError:
-        return target
-    return target
 
 
 @contextlib.contextmanager
@@ -340,7 +305,7 @@ def operation_temp(kind: str, root: Path | None = None) -> Iterator[tuple[Path, 
     root = run_root(os.environ) if root is None else root
     run, lease = create(root, kind)
     try:
-        yield short_temp_path(run), lease.fileno()
+        yield run / "t", lease.fileno()
     finally:
         lease.close()
         remove(root, run)
