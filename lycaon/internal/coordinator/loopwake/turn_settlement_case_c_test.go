@@ -10,6 +10,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -640,23 +641,159 @@ func TestCaseC_DeduplicationByJobAndAccountedStaleCannotReopen(t *testing.T) {
 func TestCaseC_RestartRecoveryAndBoundedUnknownStateRecovery(t *testing.T) {
 	t.Run("crash after outcome commit before wake enqueue recovers through RecoverWaitLeases with no armed lease", func(t *testing.T) {
 		h := newWholeSetHarness(t, "sess-restart-owed")
-		gen := h.bumpGen()
-		h.setReading(workeroutcomes.ParentReading{
-			Known:      true,
-			Generation: gen,
-			Workers: []workeroutcomes.WorkerReading{{
-				Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w7", WorkerName: "reader", JobID: "job-7"},
-				State:             workerstate.Delivered,
-				Unaccounted:       true,
-				UnaccountedJobs:   []string{"job-7"},
-				LatestResultJobID: "job-7",
-			}},
-		}, nil)
+		// Seed a pre-migration delivered-but-unaccounted worker_results row with NO
+		// worker_parent_generations row and NO armed wait lease.
+		_, err := h.db.ExecContext(t.Context(), `
+			INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
+			VALUES('job-7', ?, ?, 'repo-researcher', 'complete', 'p', 'b', '2026-12-12T20:48:00Z')`,
+			h.projectID, h.sessionID)
+		testutil.FailErr(t, "seed worker_jobs", err)
+		_, err = h.db.ExecContext(t.Context(), `
+			INSERT INTO worker_results(id, worker_job_id, status, result_json, created_at)
+			VALUES('res-7', 'job-7', 'complete', '{}', '2026-12-12T20:48:01Z')`)
+		testutil.FailErr(t, "seed worker_results", err)
 
-		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
-		testutil.WaitFor(t, "restarted coordinator recovers owed completion without armed lease", func() bool {
-			return h.promptCount.Load() == 1
+		// Fresh LoopEngine instance simulating a process restart with no future event.
+		fresh := NewLoopEngine()
+		fresh.Subscriptions.SetWaitStore(h.awaitDB)
+		var freshPrompts atomic.Int32
+		deps := loopDepsForTest()
+		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
+			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 		})
+		deps.GetSession = func(_ context.Context, id string) (*api.Session, error) {
+			return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, nil
+		}
+		deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ParentReading{
+				Known: true,
+				Workers: []workeroutcomes.WorkerReading{{
+					Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w7", WorkerName: "reader", JobID: "job-7"},
+					State:             workerstate.Delivered,
+					Unaccounted:       true,
+					UnaccountedJobs:   []string{"job-7"},
+					LatestResultJobID: "job-7",
+				}},
+			}, nil
+		}
+		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
+			freshPrompts.Add(1)
+			return &promptresult.Result{}, nil
+		}
+		fresh.SetDeps(deps)
+
+		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), fresh.Subscriptions, h.awaitDB))
+		testutil.WaitFor(t, "fresh loop recovers pre-migration unaccounted outcome without armed lease", func() bool {
+			return freshPrompts.Load() == 1
+		})
+	})
+
+	t.Run("fresh-process boot recovery retries transient read failure and wakes on recovery", func(t *testing.T) {
+		h := newWholeSetHarness(t, "sess-restart-retry")
+		_, err := h.db.ExecContext(t.Context(), `
+			INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
+			VALUES('job-r1', ?, ?, 'repo-researcher', 'complete', 'p', 'b', '2026-12-12T20:48:00Z')`,
+			h.projectID, h.sessionID)
+		testutil.FailErr(t, "seed worker_jobs", err)
+		_, err = h.db.ExecContext(t.Context(), `
+			INSERT INTO worker_results(id, worker_job_id, status, result_json, created_at)
+			VALUES('res-r1', 'job-r1', 'complete', '{}', '2026-12-12T20:48:01Z')`)
+		testutil.FailErr(t, "seed worker_results", err)
+
+		fresh := NewLoopEngine()
+		fresh.Subscriptions.SetWaitStore(h.awaitDB)
+		fresh.Nudges.retryBaseDelay = 5 * time.Millisecond
+		fresh.Nudges.maxReadRetryAttempts = 4
+		var reads atomic.Int32
+		var freshPrompts atomic.Int32
+		deps := loopDepsForTest()
+		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
+			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
+		})
+		deps.GetSession = func(_ context.Context, id string) (*api.Session, error) {
+			return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, nil
+		}
+		deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+			if reads.Add(1) <= 2 {
+				return workeroutcomes.ParentReading{}, errors.New("transient sqlite busy during boot")
+			}
+			return workeroutcomes.ParentReading{
+				Known: true,
+				Workers: []workeroutcomes.WorkerReading{{
+					Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w1", WorkerName: "reader", JobID: "job-r1"},
+					State:             workerstate.Delivered,
+					Unaccounted:       true,
+					UnaccountedJobs:   []string{"job-r1"},
+					LatestResultJobID: "job-r1",
+				}},
+			}, nil
+		}
+		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
+			freshPrompts.Add(1)
+			return &promptresult.Result{}, nil
+		}
+		fresh.SetDeps(deps)
+
+		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), fresh.Subscriptions, h.awaitDB))
+		testutil.WaitFor(t, "boot recovery retries transient read failure and wakes once", func() bool {
+			return freshPrompts.Load() == 1
+		})
+	})
+
+	t.Run("fresh-process boot recovery refuses to reawaken durably stopped or superseded assignment", func(t *testing.T) {
+		for _, mode := range []string{"durably_stopped", "superseded_closed_batch"} {
+			t.Run(mode, func(t *testing.T) {
+				h := newWholeSetHarness(t, "sess-restart-"+mode)
+				_, err := h.db.ExecContext(t.Context(), `
+					INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
+					VALUES('job-s1', ?, ?, 'repo-researcher', 'complete', 'p', 'b', '2026-12-12T20:48:00Z')`,
+					h.projectID, h.sessionID)
+				testutil.FailErr(t, "seed worker_jobs", err)
+				_, err = h.db.ExecContext(t.Context(), `
+					INSERT INTO worker_results(id, worker_job_id, status, result_json, created_at)
+					VALUES('res-s1', 'job-s1', 'complete', '{}', '2026-12-12T20:48:01Z')`)
+				testutil.FailErr(t, "seed worker_results", err)
+
+				fresh := NewLoopEngine()
+				fresh.Subscriptions.SetWaitStore(h.awaitDB)
+				var freshPrompts atomic.Int32
+				deps := loopDepsForTest()
+				wf := StubLoopWF{run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"}}
+				if mode == "superseded_closed_batch" {
+					wf.vars = map[string]any{"coordinator_batch": map[string]any{"phase": string(batch.PhaseClosed), "seq": 2}}
+				}
+				deps.WorkflowSource = workflowFixturePorts(wf)
+				if mode == "durably_stopped" {
+					deps.HostTurnBlocked = func(context.Context, string) bool { return true }
+				}
+				deps.GetSession = func(_ context.Context, id string) (*api.Session, error) {
+					return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, nil
+				}
+				deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+					return workeroutcomes.ParentReading{
+						Known: true,
+						Workers: []workeroutcomes.WorkerReading{{
+							Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w1", WorkerName: "reader", JobID: "job-s1"},
+							State:             workerstate.Delivered,
+							Unaccounted:       true,
+							UnaccountedJobs:   []string{"job-s1"},
+							LatestResultJobID: "job-s1",
+						}},
+					}, nil
+				}
+				deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
+					freshPrompts.Add(1)
+					return &promptresult.Result{}, nil
+				}
+				fresh.SetDeps(deps)
+
+				testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), fresh.Subscriptions, h.awaitDB))
+				fresh.Turns.WaitForAsyncTurns(t.Context())
+				if freshPrompts.Load() != 0 {
+					t.Fatalf("mode=%s: fresh recovery reopened stopped/superseded assignment (%d prompts)", mode, freshPrompts.Load())
+				}
+			})
+		}
 	})
 
 	t.Run("unknown state uses bounded recovery and surfaces host failure on exhaustion", func(t *testing.T) {

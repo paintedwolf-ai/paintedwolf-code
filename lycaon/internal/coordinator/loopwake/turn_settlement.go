@@ -240,6 +240,7 @@ func (l *Waits) clearStaleGenuineHoldSleep(ctx context.Context, sessionID string
 		if !l.Facts.sessionHostObligationHeld(ctx, sessionID) {
 			l.breakSleep(ctx, sessionID, "host_obligation_released", false)
 		}
+	default:
 	}
 }
 
@@ -457,6 +458,22 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 	if facts.Origin == TurnOriginHost && ordinaryEligible {
 		return l.installIdleAfterHostSleep(ctx, sessionID, facts, elig, hasGen)
 	}
+	if !ordinaryEligible {
+		return l.resolveIneligibleTurnComplete(ctx, sessionID, facts, elig, readErr)
+	}
+	if l.Nudges != nil {
+		l.Nudges.resetSettlementContinuations(sessionID)
+	}
+	return UserTurnSettled
+}
+
+func (l *Waits) resolveIneligibleTurnComplete(
+	ctx context.Context,
+	sessionID string,
+	facts TurnSettlementFacts,
+	elig workeroutcomes.EligibilityInputs,
+	readErr error,
+) UserTurnContinuation {
 	if facts.SideReply {
 		loopLogSleepDecision(sessionID, "turn_complete_side_reply", sleepLogFields{
 			origin:  facts.Origin,
@@ -507,22 +524,16 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 	// remains (e.g. open required progress, unaccounted outcome, unresolved
 	// overlay, or asking decision), schedule a bounded continuation turn so the
 	// coordinator never stalls silently.
-	if !ordinaryEligible {
-		if l.Nudges != nil && !l.Nudges.HasPendingLoopWakes(sessionID) &&
-			!hasLiveWorkerDependency(elig) && !facts.HasLiveDependency &&
-			!facts.CloseoutBlocked && !facts.ForcedCloseout &&
-			hasActionableRemainingWork(facts, elig) &&
-			l.Nudges.canAdmitHostContinuation(ctx, sessionID) {
-			if !l.Nudges.scheduleSettlementContinuation(ctx, sessionID, facts, elig) {
-				return UserTurnSettled
-			}
+	if l.Nudges != nil && !l.Nudges.HasPendingLoopWakes(sessionID) &&
+		!hasLiveWorkerDependency(elig) && !facts.HasLiveDependency &&
+		!facts.CloseoutBlocked && !facts.ForcedCloseout &&
+		hasActionableRemainingWork(facts, elig) &&
+		l.Nudges.canAdmitHostContinuation(ctx, sessionID) {
+		if !l.Nudges.scheduleSettlementContinuation(ctx, sessionID, facts, elig) {
+			return UserTurnSettled
 		}
-		return UserTurnContinues
 	}
-	if l.Nudges != nil {
-		l.Nudges.resetSettlementContinuations(sessionID)
-	}
-	return UserTurnSettled
+	return UserTurnContinues
 }
 
 func (l *Waits) installIdleAfterHostSleep(

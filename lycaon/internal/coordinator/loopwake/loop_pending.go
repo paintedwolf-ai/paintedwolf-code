@@ -27,21 +27,22 @@ func (k wakeDedupKey) active() bool {
 
 // pendingLoopWake preserves wake ordering across prompt execution.
 type pendingLoopWake struct {
-	queue           *sessionNudgeQueue
-	ticket          *actionoutcome.Ticket
-	wake            anchor.ID
-	seq             uint64
-	raisedAt        time.Time
-	inform          anchor.ID
-	informHandled   bool
-	legID           string
-	completingJobID string
-	env             anchor.Envelope
-	runID           string
-	revision        int64
-	leaseID         string
-	postTurnDrain   bool
-	dedupKey        wakeDedupKey
+	queue              *sessionNudgeQueue
+	ticket             *actionoutcome.Ticket
+	wake               anchor.ID
+	seq                uint64
+	raisedAt           time.Time
+	inform             anchor.ID
+	informHandled      bool
+	legID              string
+	completingJobID    string
+	env                anchor.Envelope
+	runID              string
+	revision           int64
+	leaseID            string
+	postTurnDrain      bool
+	recoverOwedOnRetry bool
+	dedupKey           wakeDedupKey
 }
 
 type sessionNudgeQueue struct {

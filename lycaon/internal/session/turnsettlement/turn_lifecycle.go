@@ -166,9 +166,26 @@ func (m *Service) Settle(ctx context.Context, sessionID string, disposition api.
 
 // SettleBlocked settles a session idle with a visible host notice when bounded
 // continuation or read-recovery exhausts so the session never strands busy.
+// If a newer turn is already active on the session, it leaves that turn intact.
 func (m *Service) SettleBlocked(ctx context.Context, sessionID string, disposition api.SessionIdleDisposition, code, notice string) error {
-	if m == nil {
+	if m == nil || m.store == nil {
 		return nil
+	}
+	if m.prompt != nil {
+		lock := m.prompt.Acquire(sessionID)
+		if !lock.TryLock() {
+			return nil
+		}
+		defer lock.Unlock()
+	}
+	if m.gate != nil && m.gate.InProgress(ctx, sessionID) {
+		return nil
+	}
+	if m.runtime != nil {
+		loop := m.runtime.CoordinatorLoop()
+		if loop.Admission.PromptExecutionActive(sessionID) || loop.Turns.Active(sessionID) {
+			return nil
+		}
 	}
 	return m.settleEntry(ctx, sessionID, deferredTurnSettlement{
 		disposition: disposition,

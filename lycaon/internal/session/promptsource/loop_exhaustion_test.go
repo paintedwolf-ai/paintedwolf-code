@@ -118,3 +118,65 @@ func TestLoopBuildWiresProductionReadAndContinuationExhaustionSettlement(t *test
 		})
 	}
 }
+
+type activeTurnGate struct{ active bool }
+
+func (g activeTurnGate) InProgress(context.Context, string) bool { return g.active }
+
+func TestSettleBlockedDoesNotResetActiveNewerTurnToIdle(t *testing.T) {
+	for _, guardMode := range []string{"prompt_mutex", "gate_in_progress", "prompt_execution_active"} {
+		t.Run(guardMode, func(t *testing.T) {
+			st := storetest.New(t, testdbseed.DefaultProjectID)
+			sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testutil.FailErr(t, "mark session busy", st.Sessions.SetSessionStatus(t.Context(), sess.ID, api.SessionStatusBusy))
+
+			hub := events.NewMemoryHub()
+			sub, unsubscribe, err := hub.Subscribe(t.Context(), events.Subscription{
+				Project: sess.ProjectID,
+				Viewer:  testutil.HostOwner(),
+			})
+			testutil.FailErr(t, "subscribe session events", err)
+			defer unsubscribe()
+
+			promptMu := &promptstate.MutexRegistry{}
+			gate := activeTurnGate{active: guardMode == "gate_in_progress"}
+			status := execution.NewStatus(st.Sessions, st.Transcript)
+			status.SetPublisher(&events.Publisher{Hub: hub})
+			rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+			settlement := turnsettlement.New(st.Sessions, gate, promptMu, status, nil, &batchcontrol.Service{})
+			settlement.Clocks = turnclock.New(st.Sessions, st.Turns)
+			settlement.SetRuntime(rt)
+
+			if guardMode == "prompt_mutex" {
+				lock := promptMu.Acquire(sess.ID)
+				lock.Lock()
+				defer lock.Unlock()
+			}
+			if guardMode == "prompt_execution_active" {
+				done := rt.CoordinatorLoop().Admission.BeginPromptExecution(t.Context(), sess.ID)
+				defer done()
+			}
+
+			loop := &Loop{
+				SessionStore:    st.Sessions,
+				TranscriptStore: st.Transcript,
+				Settlement:      settlement,
+			}
+			deps := loop.Build()
+			deps.OnReadRecoveryExhausted(t.Context(), sess.ID, errors.New("stale read exhaustion"))
+			deps.OnSettlementBlocked(t.Context(), sess.ID, "bounded_continuation_exhausted")
+
+			updated, err := st.Sessions.Get(t.Context(), sess.ID)
+			testutil.FailErr(t, "read session", err)
+			if updated.Status != api.SessionStatusBusy {
+				t.Fatalf("guard=%s: late exhaustion reset active newer turn to %s, want busy", guardMode, updated.Status)
+			}
+			select {
+			case env := <-sub:
+				t.Fatalf("guard=%s: late exhaustion published unexpected idle event: %+v", guardMode, env)
+			default:
+			}
+		})
+	}
+}

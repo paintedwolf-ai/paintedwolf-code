@@ -8,6 +8,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -133,27 +134,51 @@ func recoverOwedWorkerWakesForStore(ctx context.Context, loop *WaitSubscriptions
 		return err
 	}
 	for _, sessionID := range parents {
-		if lease, active, err := store.ForSession(ctx, sessionID); err == nil && active && strings.TrimSpace(lease.WorkerJobID) == "" {
-			continue
-		}
-		if err := recoverOwedWorkerWakes(ctx, loop, sessionID); err != nil {
-			slog.WarnContext(ctx, "owed worker wake recovery deferred on unreadable state",
+		if err := recoverOwedWorkerWakesForSession(ctx, loop, store, sessionID); err != nil {
+			slog.WarnContext(ctx, "owed worker wake recovery deferred for bounded retry",
 				"component", loopLogComponent, "session_id", sessionID, "error", err)
+			if loop.Nudges != nil {
+				loop.Nudges.deferForReadRetry(ctx, sessionID, pendingLoopWake{
+					wake:               anchor.LoopWake,
+					inform:             anchor.LoopWake,
+					recoverOwedOnRetry: true,
+				}, err)
+			}
 		}
 	}
 	return nil
 }
 
+func recoverOwedWorkerWakesForSession(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store, sessionID string) error {
+	if store != nil {
+		lease, active, err := store.ForSession(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		if active && strings.TrimSpace(lease.WorkerJobID) == "" {
+			return nil
+		}
+	}
+	return recoverOwedWorkerWakes(ctx, loop, sessionID)
+}
+
 // recoverOwedWorkerWakes inspects durable parent worker facts for sessionID
 // after a restart (including a crash after outcome commit before wake enqueue)
 // and re-enqueues deduplicated wakes for still-owed completions while
-// preserving genuine holds, explicit stops, and active durable leases.
+// preserving genuine holds, explicit stops, superseded batches, and active
+// durable leases.
 func recoverOwedWorkerWakes(ctx context.Context, loop *WaitSubscriptions, sessionID string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if loop == nil || sessionID == "" {
 		return nil
 	}
 	if loop.Waits.isExplicitlyStopped(sessionID) {
+		return nil
+	}
+	if loop.Nudges != nil && loop.Nudges.Turns != nil && loop.Nudges.Turns.hostTurnBlocked(ctx, sessionID) {
+		return nil
+	}
+	if loop.Policy != nil && loop.Policy.coordinatorBatchState(ctx, sessionID).Phase == batch.PhaseClosed {
 		return nil
 	}
 	if !loop.Cycles.hasParentWorkerReading() {

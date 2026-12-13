@@ -114,21 +114,45 @@ type Lease struct {
 type Store struct{ DB db.Handle }
 
 // ParentSessionsWithWorkerState returns distinct parent session IDs that have
-// durable worker generation or unacknowledged worker outcome rows, so boot
-// recovery can reconcile owed worker wakes even when no wait lease is armed.
+// durable outstanding worker candidates (active jobs, undelivered outcomes,
+// unaccounted results including pre-migration sessions without generation rows,
+// pending decisions, or unresolved overlays), skipping settled history.
 func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, error) {
 	if s == nil || s.DB == nil {
 		return nil, nil
 	}
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT DISTINCT parent_session_id FROM worker_parent_generations WHERE parent_session_id != ''
-		UNION
-		SELECT DISTINCT wj.parent_session_id
-		FROM worker_jobs wj
-		LEFT JOIN worker_outcome_deliveries wod ON wod.worker_job_id = wj.id
-		WHERE COALESCE(wj.parent_session_id, '') != ''
-		  AND wj.status IN ('complete', 'failed', 'canceled', 'held')
-		  AND wod.worker_job_id IS NULL
+		SELECT DISTINCT parent_session_id FROM (
+			SELECT wj.parent_session_id
+			FROM worker_jobs wj
+			WHERE COALESCE(wj.parent_session_id, '') != ''
+			  AND wj.status IN ('pending', 'running', 'waiting', 'held')
+			UNION
+			SELECT wj.parent_session_id
+			FROM worker_jobs wj
+			LEFT JOIN worker_outcome_deliveries wod ON wod.worker_job_id = wj.id
+			WHERE COALESCE(wj.parent_session_id, '') != ''
+			  AND wj.status IN ('complete', 'failed', 'canceled', 'held')
+			  AND wod.worker_job_id IS NULL
+			UNION
+			SELECT wj.parent_session_id
+			FROM worker_results wr
+			JOIN worker_jobs wj ON wj.id = wr.worker_job_id
+			LEFT JOIN worker_result_dispositions wrd ON wrd.result_id = wr.id
+			WHERE COALESCE(wj.parent_session_id, '') != ''
+			  AND wrd.accounted_at IS NULL
+			UNION
+			SELECT wj.parent_session_id
+			FROM worker_decisions wd
+			JOIN worker_jobs wj ON wj.id = wd.job_id
+			WHERE COALESCE(wj.parent_session_id, '') != ''
+			UNION
+			SELECT wj.parent_session_id
+			FROM worker_jobs wj
+			WHERE COALESCE(wj.parent_session_id, '') != ''
+			  AND wj.status = 'complete'
+			  AND wj.merge_status = 'pending'
+		)
 		ORDER BY 1`)
 	if err != nil {
 		return nil, err

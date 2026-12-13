@@ -187,30 +187,8 @@ func (m *Loop) Build() loopwake.LoopDeps {
 			ScanCycleOpen: func(ctx context.Context, sessionID string) bool {
 				return m != nil && m.ScanInFlight != nil && m.ScanInFlight(ctx, sessionID)
 			},
-			OnReadRecoveryExhausted: func(ctx context.Context, sessionID string, cause error) {
-				notice := "Coordinator state recovery failed after bounded retries; retry when storage is available."
-				slog.ErrorContext(ctx, "coordinator read recovery exhausted", "session_id", sessionID, "error", cause)
-				if m != nil && m.Settlement != nil {
-					if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionTurnError, "COORDINATOR_STATE_READ_UNKNOWN", notice); err != nil {
-						slog.ErrorContext(ctx, "settle read-recovery exhaustion", "session_id", sessionID, "error", err)
-					}
-				}
-				if m != nil && m.Admission != nil {
-					m.Admission.RoundEnd(ctx, sessionID)
-				}
-			},
-			OnSettlementBlocked: func(ctx context.Context, sessionID, reason string) {
-				notice := "Coordinator paused because required work remains open after bounded continuation attempts."
-				slog.WarnContext(ctx, "coordinator settlement continuation exhausted", "session_id", sessionID, "reason", reason)
-				if m != nil && m.Settlement != nil {
-					if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionCompleted, "COORDINATOR_CONTINUATION_EXHAUSTED", notice); err != nil {
-						slog.ErrorContext(ctx, "settle bounded continuation exhaustion", "session_id", sessionID, "error", err)
-					}
-				}
-				if m != nil && m.Admission != nil {
-					m.Admission.RoundEnd(ctx, sessionID)
-				}
-			},
+			OnReadRecoveryExhausted: m.onReadRecoveryExhausted,
+			OnSettlementBlocked:     m.onSettlementBlocked,
 		},
 		LoopProcessDeps: loopwake.LoopProcessDeps{
 			ProcessRunning: m.Processes.HandlesRunning,
@@ -233,6 +211,32 @@ func (m *Loop) Build() loopwake.LoopDeps {
 		},
 	}
 }
+func (m *Loop) onReadRecoveryExhausted(ctx context.Context, sessionID string, cause error) {
+	notice := "Coordinator state recovery failed after bounded retries; retry when storage is available."
+	slog.ErrorContext(ctx, "coordinator read recovery exhausted", "session_id", sessionID, "error", cause)
+	if m != nil && m.Settlement != nil {
+		if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionTurnError, "COORDINATOR_STATE_READ_UNKNOWN", notice); err != nil {
+			slog.ErrorContext(ctx, "settle read-recovery exhaustion", "session_id", sessionID, "error", err)
+		}
+	}
+	if m != nil && m.Admission != nil {
+		m.Admission.RoundEnd(ctx, sessionID)
+	}
+}
+
+func (m *Loop) onSettlementBlocked(ctx context.Context, sessionID, reason string) {
+	notice := "Coordinator paused because required work remains open after bounded continuation attempts."
+	slog.WarnContext(ctx, "coordinator settlement continuation exhausted", "session_id", sessionID, "reason", reason)
+	if m != nil && m.Settlement != nil {
+		if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionCompleted, "COORDINATOR_CONTINUATION_EXHAUSTED", notice); err != nil {
+			slog.ErrorContext(ctx, "settle bounded continuation exhaustion", "session_id", sessionID, "error", err)
+		}
+	}
+	if m != nil && m.Admission != nil {
+		m.Admission.RoundEnd(ctx, sessionID)
+	}
+}
+
 func (m *Loop) Escalated(sessionID string) bool {
 	if m == nil || m.Grounding == nil {
 		return false
