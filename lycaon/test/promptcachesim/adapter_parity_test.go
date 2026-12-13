@@ -121,37 +121,44 @@ func assertResolvedWireContracts(t *testing.T, kind string, mc modelCase, sessio
 	}
 }
 
-// assertStandingAndHistoryMarkerPositions independently verifies that marker[0]
-// lands on the standing system block ("Standing instructions."), marker[1] lands
-// on the history tool-result block ("package main") strictly before the trailing
-// user turn ("Summarize what you found."), and both marked prefixes meet known
-// eligibility bounds under the declared counter.
+// assertStandingAndHistoryMarkerPositions independently verifies exact marker
+// positions from standardParityRequest's structure (1 tool, 1 standing system
+// block, 3 history message blocks ending in tool_result, 1 trailing user turn)
+// without relying on RawText or rendered prompt wording, and checks eligibility
+// bounds under the declared counter.
 func assertStandingAndHistoryMarkerPositions(t *testing.T, prof sim.ResolvedProfile, parsed *sim.ParsedRequest) {
 	t.Helper()
 	standingIdx := -1
-	historyIdx := -1
-	trailingIdx := -1
 	for i, pos := range parsed.Positions {
-		switch {
-		case pos.Section == sim.LocationSystem && strings.Contains(pos.RawText, "Standing instructions."):
+		if pos.Section == sim.LocationSystem {
 			standingIdx = i
-		case pos.Section == sim.LocationMessages && strings.Contains(pos.RawText, "package main"):
-			historyIdx = i
-		case pos.Section == sim.LocationMessages && strings.Contains(pos.RawText, "Summarize what you found."):
-			trailingIdx = i
 		}
 	}
-	if standingIdx < 0 || historyIdx < 0 || trailingIdx < 0 {
-		t.Fatalf("missing expected parity target positions (standing=%d history=%d trailing=%d) in %+v",
-			standingIdx, historyIdx, trailingIdx, parsed.Positions)
+	if standingIdx < 0 {
+		t.Fatalf("missing LocationSystem position in %+v", parsed.Positions)
 	}
+	// In standardParityRequest, the history checkpoint is on the tool result
+	// immediately preceding the single trailing user turn (penultimate position).
+	if len(parsed.Positions) < standingIdx+3 {
+		t.Fatalf("too few wire positions (%d) after standing=%d: %+v", len(parsed.Positions), standingIdx, parsed.Positions)
+	}
+	historyIdx := len(parsed.Positions) - 2
+	trailingIdx := len(parsed.Positions) - 1
+
 	if parsed.Markers[0].PositionIndex != standingIdx {
-		t.Fatalf("standing marker landed at position %d (%+v), want exact standing position %d (%+v)",
+		t.Fatalf("standing marker landed at position %d (%+v), want exact standing LocationSystem position %d (%+v)",
 			parsed.Markers[0].PositionIndex, parsed.Positions[parsed.Markers[0].PositionIndex], standingIdx, parsed.Positions[standingIdx])
 	}
 	if parsed.Markers[1].PositionIndex != historyIdx {
-		t.Fatalf("history marker landed at position %d (%+v), want exact history tool-result position %d (%+v)",
+		t.Fatalf("history marker landed at position %d (%+v), want exact penultimate history position %d (%+v)",
 			parsed.Markers[1].PositionIndex, parsed.Positions[parsed.Markers[1].PositionIndex], historyIdx, parsed.Positions[historyIdx])
+	}
+	histPos := parsed.Positions[historyIdx]
+	if histPos.Section != sim.LocationMessages {
+		t.Fatalf("history marker position %d has section %q, want LocationMessages", historyIdx, histPos.Section)
+	}
+	if (prof.Grammar == sim.GrammarAnthropicMessages || prof.Grammar == sim.GrammarBedrockConverse) && histPos.BlockType != "tool_result" {
+		t.Fatalf("%s history marker landed on block type %q (pos %d), want tool_result", prof.Grammar, histPos.BlockType, historyIdx)
 	}
 	if parsed.Markers[1].PositionIndex >= trailingIdx {
 		t.Fatalf("history marker %d must precede trailing user turn %d", parsed.Markers[1].PositionIndex, trailingIdx)

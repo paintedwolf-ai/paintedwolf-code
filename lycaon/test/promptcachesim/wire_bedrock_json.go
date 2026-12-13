@@ -46,10 +46,10 @@ type bedrockHTTPMessage struct {
 }
 
 type bedrockHTTPContentBlk struct {
-	Text       *string               `json:"text,omitempty"`
-	ToolUse    *bedrockHTTPToolUse   `json:"toolUse,omitempty"`
-	ToolResult *bedrockHTTPToolRes   `json:"toolResult,omitempty"`
-	CachePoint *bedrockHTTPCachePt   `json:"cachePoint,omitempty"`
+	Text       *string             `json:"text,omitempty"`
+	ToolUse    *bedrockHTTPToolUse `json:"toolUse,omitempty"`
+	ToolResult *bedrockHTTPToolRes `json:"toolResult,omitempty"`
+	CachePoint *bedrockHTTPCachePt `json:"cachePoint,omitempty"`
 }
 
 type bedrockHTTPToolUse struct {
