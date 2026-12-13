@@ -60,8 +60,9 @@ func outlineCaptureAnalyzer(ctx context.Context, path string, src []byte) (sourc
 func pinDiskFile(t *testing.T, rootID, rootPath, rel string) sourcecatalog.PinnedFile {
 	t.Helper()
 	full := filepath.Join(rootPath, filepath.FromSlash(rel))
-	obs, err := fspath.ObserveFile(full)
-	testutil.FailErr(t, "observe pinned file", err)
+	info, err := os.Stat(full)
+	testutil.FailErr(t, "stat pinned file", err)
+	obs := fspath.ObserveFile(info)
 	return sourcecatalog.PinnedFile{
 		RootID:   rootID,
 		RootPath: rootPath,

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -482,8 +483,8 @@ func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64) (func
 				return nil, ErrStalePin
 			}
 			if rootPath != "" && rel != "" {
-				after, statErr := fspath.ObserveFile(filepath.Join(rootPath, filepath.FromSlash(rel)))
-				if statErr != nil || after != obs {
+				info, statErr := os.Stat(filepath.Join(rootPath, filepath.FromSlash(rel)))
+				if statErr != nil || fspath.ObserveFile(info) != obs {
 					return nil, ErrStalePin
 				}
 			}
