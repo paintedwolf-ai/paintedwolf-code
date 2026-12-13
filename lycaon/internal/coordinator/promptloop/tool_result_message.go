@@ -317,6 +317,15 @@ func fitTruncatedToolOutputWithBanner(preview, code, hint string, facts compactS
 		if fitted, ok := tooloutput.FitWireJSON(preview, bodyBudget); ok && len(fitted)+2+len(banner) <= maxBytes {
 			return fitted + "\n\n" + banner
 		}
+		// If the verbose banner leaves too little room for valid structured JSON,
+		// use the compact structured spill banner so valid JSON and preview fit.
+		if compact := compactOutputBanner(code, facts); len(compact) < len(banner) {
+			if compactBudget := maxBytes - len(compact) - 2; compactBudget > 0 {
+				if fitted, ok := tooloutput.FitWireJSON(preview, compactBudget); ok && len(fitted)+2+len(compact) <= maxBytes {
+					return fitted + "\n\n" + compact
+				}
+			}
+		}
 	}
 	base := strings.TrimSuffix(preview, runeclamp.TruncatedSuffix)
 	const suffix = runeclamp.TruncatedSuffix

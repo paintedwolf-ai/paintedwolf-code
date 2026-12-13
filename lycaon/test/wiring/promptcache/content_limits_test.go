@@ -1009,11 +1009,22 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	testutil.FailErr(t, "load shipped config budget snapshot", err)
 	sched := mustSyntheticTariff(t)
 	const (
-		expectedRoute      = explicitRouteID
-		expectedModel      = explicitModelID
-		priorHistoryTokens = 230000 // 10 seeded messages x 92,000 bytes / 4
-		minReadFloor       = 200000 // seeded prior history must remain cache-resident on send 2
+		expectedRoute = explicitRouteID
+		expectedModel = explicitModelID
+		userPrompt    = "Read huge.txt and report its anchors."
+		minReadFloor  = 200000 // seeded prior history must remain cache-resident on send 2
 	)
+	// Derive the EXACT independently scripted eligible history token span using
+	// the fixture counter after transcript.Project's documented strings.TrimSpace
+	// per-message normalization (120 x 6,899/4 = 206,880 + userPrompt 37/4 = 9 -> 206,889).
+	priorHistoryTokens := 0
+	for _, m := range priorMsgs {
+		priorHistoryTokens += counter.Count(strings.TrimSpace(m.Content))
+	}
+	priorHistoryTokens += counter.Count(strings.TrimSpace(userPrompt))
+	if priorHistoryTokens <= 196608 {
+		t.Fatalf("scripted priorHistoryTokens=%d must exceed 196608 floor", priorHistoryTokens)
+	}
 	standingCap := cfgSnap.CoordinatorTripartiteLimitBytes/4 + cfgSnap.CoordinatorToolsLimitBytes/4 + cfgSnap.CoordinatorInjectsLimitBytes/4 + 16384
 	history1Cap := priorHistoryTokens + 8192
 	tail1Cap := 8192
@@ -1060,7 +1071,7 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 		},
 	}
 
-	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read huge.txt and report its anchors.")
+	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, userPrompt)
 	testutil.FailErr(t, "submit explicit 1m prompt", err)
 
 	// Wait for full workload completion (final assistant message persisted in SQLite)
@@ -1200,10 +1211,21 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 		t.Fatalf("recalled huge.txt spill len=%d must exceed inline cap %d", len(recovered), derivedToolCapBytes)
 	}
 
+	// Verify every intended scripted row (120 seeded prior messages + user prompt)
+	// reached the Anthropic adapter before declaring a full history cache read.
+	var send2Wire struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	testutil.FailErr(t, "unmarshal send 2 wire messages", json.Unmarshal(send2.RawBody, &send2Wire))
+	if len(send2Wire.Messages) < len(priorMsgs)+1 {
+		t.Fatalf("send 2 wire messages = %d, expected at least %d (all seeded rows + user prompt)",
+			len(send2Wire.Messages), len(priorMsgs)+1)
+	}
+
 	// Prove standing and history tier hits on send 2 strictly from matched "read"
-	// intervals in simRes.Intervals against the independently expected end of the
-	// scripted eligible prefix (standingEnd + scripted priorHistoryTokens), never
-	// letting a candidate-placed earlier marker shrink the interval proof.
+	// intervals in simRes.Intervals against the exact independently derived end of
+	// the scripted eligible prefix (standingEnd + priorHistoryTokens), never letting
+	// a candidate-placed earlier marker shrink the interval proof.
 	standingEnd1 := standingSectionEnd(send1.Parsed)
 	expectedHistoryEnd := standingEnd1 + priorHistoryTokens
 	if standingEnd1 <= 0 || expectedHistoryEnd <= standingEnd1 {
@@ -1213,6 +1235,19 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	if !send2TierHits["standing"] || !send2TierHits["history"] {
 		t.Fatalf("send 2 interval proof failed: tierHits=%+v standingEnd=%d expectedHistoryEnd=%d intervals=%+v",
 			send2TierHits, standingEnd1, expectedHistoryEnd, send2.SimResult.Intervals)
+	}
+	// Negative control: a read interval ending even 1 token short of the exact
+	// scripted eligible history end must fail the history tier proof.
+	earlyIntervals := append([]promptcachesim.IntervalRecord(nil), send2.SimResult.Intervals...)
+	for i := range earlyIntervals {
+		if earlyIntervals[i].Bin == "read" && earlyIntervals[i].EndTokens >= expectedHistoryEnd {
+			earlyIntervals[i].EndTokens = expectedHistoryEnd - 1
+		}
+	}
+	earlyHits := proveTierHitsFromIntervals(earlyIntervals, standingEnd1, expectedHistoryEnd)
+	if earlyHits["history"] {
+		t.Fatalf("negative control failed: early read end (%d) must not satisfy expectedHistoryEnd (%d)",
+			expectedHistoryEnd-1, expectedHistoryEnd)
 	}
 
 	// Map real dispatch CallIDs to scripted logical slots without aliasing

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/datamark"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -265,6 +266,81 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 		assertValidClosedFrame(t, msg.Content)
 		if !spillHolds(project.HostDataDir(dataDir, sess.ProjectID), inner) {
 			t.Fatalf("unwrapped inner payload was not preserved in spill artifact")
+		}
+	})
+
+	// 4. Unclosed frame prefix must NOT be dropped by unwrapDatamarkFrame, and
+	//    a well-formed frame with a trailing newline preserves that newline.
+	t.Run("unwrap_datamark_frame_boundaries", func(t *testing.T) {
+		unclosed := "⟪external:deadbeef⟫\nsource: command · retrieved 2026-12-13T00:00:00Z\n" +
+			datamark.UntrustedTeaching + "\n\npartial body without close"
+		if got, ok := unwrapDatamarkFrame(unclosed); ok || got != unclosed {
+			t.Fatalf("unclosed frame must not drop prefix: ok=%v got=%q", ok, got)
+		}
+		withNL := "line1\nline2\n"
+		framed := datamark.Frame(frameSource, withNL, time.Now().UTC())
+		got, ok := unwrapDatamarkFrame(framed)
+		if !ok || got != withNL {
+			t.Fatalf("well-formed frame with trailing newline: ok=%v got=%q want=%q", ok, got, withNL)
+		}
+	})
+
+	// 5. Committed wire cap enforcement with prepended handle tags:
+	//    (a) near-cap structured JSON fits cleanly without corrupting JSON, and
+	//    (b) impossible-to-fit cap fails closed with TOOL_RESULT_TOO_LARGE.
+	t.Run("committed_wire_cap_with_handles_and_impossible_cap", func(t *testing.T) {
+		handle := "ev:00000000-0000-0000-0000-000000000001"
+		jsonBody := `{"stdout":"UTF8_SENTINEL ` + strings.Repeat("abc", 120) + `","status":0}`
+		tagged := guidance.PrependHandleTag(jsonBody, handle) + "\n\nSpilled to `tool-output/x.txt`\nCode: TOOL_OUTPUT_TRUNCATED"
+
+		// (a) Near-cap: fits within 512 bytes preserving handle, sentinel, and valid JSON.
+		loopFit, _ := buildLoop(t, 512)
+		msgFit := api.Message{
+			ID:              "m-fit",
+			Role:            api.MessageRoleTool,
+			Origin:          api.MessageOriginTool,
+			Authority:       api.ContentAuthorityNone,
+			TrustTier:       api.ContentTrustTierUntrusted,
+			Content:         tagged,
+			EvidenceHandles: []string{handle},
+			ToolResult: &api.ToolResult{
+				Tool:       "command",
+				ToolCallID: "tc-fit",
+				Content:    tagged,
+				Outcome:    api.ToolResultOutcomeCompleted,
+			},
+		}
+		loopFit.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgFit)
+		if gotBytes := toolWireProjectionBytes(msgFit); gotBytes > 512 {
+			t.Fatalf("near-cap projected wire bytes = %d exceeds 512", gotBytes)
+		}
+		if !strings.Contains(msgFit.Content, "UTF8_SENTINEL") || !strings.Contains(msgFit.Content, "Code: TOOL_OUTPUT_TRUNCATED") {
+			t.Fatalf("near-cap fit lost sentinel or truncation code: %q", msgFit.Content)
+		}
+
+		// (b) Impossible cap: fails closed with explicit TOOL_RESULT_TOO_LARGE refusal.
+		loopTiny, _ := buildLoop(t, 48)
+		msgTiny := api.Message{
+			ID:              "m-tiny",
+			Role:            api.MessageRoleTool,
+			Origin:          api.MessageOriginTool,
+			Authority:       api.ContentAuthorityNone,
+			TrustTier:       api.ContentTrustTierUntrusted,
+			Content:         tagged,
+			EvidenceHandles: []string{handle},
+			ToolResult: &api.ToolResult{
+				Tool:       "command",
+				ToolCallID: "tc-tiny",
+				Content:    tagged,
+				Outcome:    api.ToolResultOutcomeCompleted,
+			},
+		}
+		loopTiny.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgTiny)
+		if msgTiny.ToolResult.Outcome != api.ToolResultOutcomeRejected {
+			t.Fatalf("impossible cap expected rejected outcome, got %q", msgTiny.ToolResult.Outcome)
+		}
+		if !slices.Contains(msgTiny.ToolResult.Codes, tooloutput.ToolResultTooLargeCode) {
+			t.Fatalf("impossible cap missing %s code: %v", tooloutput.ToolResultTooLargeCode, msgTiny.ToolResult.Codes)
 		}
 	})
 }

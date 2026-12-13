@@ -58,6 +58,7 @@ func (l *toolBatch) enrichToolRow(
 	}
 	st.stateDeliveryCoverage(stored)
 	l.compactToolWireOnCommit(ctx, sess, toolName, stored)
+	l.enforceCommittedToolWireCap(ctx, sess, toolName, stored)
 	return nil
 }
 
