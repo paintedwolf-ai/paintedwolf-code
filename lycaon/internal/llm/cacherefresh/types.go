@@ -2,11 +2,76 @@ package cacherefresh
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 )
+
+type flightContextKey struct{}
+
+// FlightBinding binds an approved provider/generation handle strictly to one
+// in-flight refresh attempt and its immutable OriginScope. Step defers Release()
+// unconditionally so provider references are never leaked on suppression or
+// cancellation, and concurrent/superseded flights for the same agent can never
+// consume each other's approval.
+type FlightBinding struct {
+	Gen         uint64
+	OriginScope ScopeFingerprint
+	mu          sync.Mutex
+	approved    any
+	released    bool
+}
+
+func withFlight(ctx context.Context, f *FlightBinding) context.Context {
+	return context.WithValue(ctx, flightContextKey{}, f)
+}
+
+// FlightFromContext returns the active FlightBinding for this refresh attempt.
+func FlightFromContext(ctx context.Context) *FlightBinding {
+	if ctx == nil {
+		return nil
+	}
+	f, _ := ctx.Value(flightContextKey{}).(*FlightBinding)
+	return f
+}
+
+// SetApproved stores the flight-scoped approval payload unless already released.
+func (f *FlightBinding) SetApproved(v any) {
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	if !f.released {
+		f.approved = v
+	}
+	f.mu.Unlock()
+}
+
+// Approved returns the flight-scoped approval payload if bound and not released.
+func (f *FlightBinding) Approved() (any, bool) {
+	if f == nil {
+		return nil, false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.released || f.approved == nil {
+		return nil, false
+	}
+	return f.approved, true
+}
+
+// Release unconditionally drops any held provider reference for this flight.
+func (f *FlightBinding) Release() {
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	f.released = true
+	f.approved = nil
+	f.mu.Unlock()
+}
 
 // DefaultRefreshLeadTime is the conservative scheduling offset before TTL expiry.
 const DefaultRefreshLeadTime = 30 * time.Second

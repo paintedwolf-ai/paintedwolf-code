@@ -1116,3 +1116,262 @@ func TestServiceCacheRefreshProviderRotationAtLedgerBarrierSendsZero(t *testing.
 		t.Fatalf("expected rotated pre-send call voided in ledger, got voided=%d", voided)
 	}
 }
+
+func TestServiceCacheRefreshFlightBindingCancellationAndSupersession(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+
+	t.Run("cancellation during screening sends zero and releases flight binding", func(t *testing.T) {
+		clk := promptcachesim.NewFakeClock(t0)
+		var sends atomic.Int32
+		raw := &stubRefreshProvider{
+			id:     "anthropic-cancel-screen",
+			policy: testAnthropicDualTTLPolicy(),
+			completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+				if req.IsCacheRefresh() {
+					sends.Add(1)
+				}
+				return &modelcall.Completion{
+					Content: "ok",
+					Usage: modelcall.TokenUsage{
+						Present: true, PromptTokens: 10000,
+						CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
+					},
+				}, nil
+			},
+		}
+
+		screenEntered := make(chan *cacherefresh.FlightBinding, 1)
+		tracker := &hostRefreshLedgerTracker{}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		svc := &Service{
+			Capacity: NewCapacityGate(CapacityPolicy{}),
+			Refusals: providerretry.NewModelRefusalGate(),
+		}
+		svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+			Clock:           clk,
+			TickCh:          make(chan time.Time),
+			Ledger:          tracker,
+			Tracker:         tracker,
+			SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+			ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+			CurrentScope: func(string, string) cacherefresh.ScopeFingerprint {
+				return cacherefresh.ScopeFingerprint{ProviderID: "anthropic-cancel-screen", Model: "claude-sonnet-4-6"}
+			},
+			RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+			ProviderLookup: func(string) (modelcall.Provider, error) { return raw, nil },
+			Screen: func(sctx context.Context, _ modelcall.CompletionRequest) error {
+				screenEntered <- cacherefresh.FlightFromContext(sctx)
+				<-sctx.Done()
+				return sctx.Err()
+			},
+		})
+		defer func() { _ = svc.Close(context.Background()) }()
+
+		fg := svc.WrapForegroundProvider(raw)
+		_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-cs", "coord", "claude-sonnet-4-6", "standing", "history"))
+		if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+			SessionID: "sess-cs", AgentID: "coord", LeaseID: "L-cs",
+			Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+		}) {
+			t.Fatal("expected park transfer")
+		}
+		clk.Advance(4*time.Minute + 35*time.Second)
+
+		stepDone := make(chan cacherefresh.RefreshOutcome, 1)
+		go func() {
+			stepDone <- svc.CacheRefresh.Step(ctx, "sess-cs", "coord")
+		}()
+		flight := <-screenEntered
+		svc.CacheRefresh.CancelForForeground("sess-cs", "coord")
+		out := <-stepDone
+		if !out.Suppressed || sends.Load() != 0 {
+			t.Fatalf("expected suppressed 0 sends on cancel during screening, got out=%+v sends=%d", out, sends.Load())
+		}
+		if _, stillHeld := flight.Approved(); stillHeld {
+			t.Fatal("flight binding must be released after cancellation during screening")
+		}
+	})
+
+	t.Run("cancellation after screening before admission sends zero and releases flight binding", func(t *testing.T) {
+		clk := promptcachesim.NewFakeClock(t0)
+		var sends atomic.Int32
+		raw := &stubRefreshProvider{
+			id:     "anthropic-cancel-postscreen",
+			policy: testAnthropicDualTTLPolicy(),
+			completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+				if req.IsCacheRefresh() {
+					sends.Add(1)
+				}
+				return &modelcall.Completion{
+					Content: "ok",
+					Usage: modelcall.TokenUsage{
+						Present: true, PromptTokens: 10000,
+						CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
+					},
+				}, nil
+			},
+		}
+
+		var capturedFlight *cacherefresh.FlightBinding
+		tracker := &hostRefreshLedgerTracker{}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		svc := &Service{
+			Capacity: NewCapacityGate(CapacityPolicy{}),
+			Refusals: providerretry.NewModelRefusalGate(),
+		}
+		svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+			Clock:           clk,
+			TickCh:          make(chan time.Time),
+			Ledger:          tracker,
+			Tracker:         tracker,
+			SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+			ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+			CurrentScope: func(string, string) cacherefresh.ScopeFingerprint {
+				return cacherefresh.ScopeFingerprint{ProviderID: "anthropic-cancel-postscreen", Model: "claude-sonnet-4-6"}
+			},
+			RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+			ProviderLookup: func(string) (modelcall.Provider, error) { return raw, nil },
+			Screen: func(sctx context.Context, _ modelcall.CompletionRequest) error {
+				capturedFlight = cacherefresh.FlightFromContext(sctx)
+				// Cancel right as screening completes, before admission/dispatch.
+				svc.CacheRefresh.CancelForForeground("sess-cp", "coord")
+				return nil
+			},
+		})
+		defer func() { _ = svc.Close(context.Background()) }()
+
+		fg := svc.WrapForegroundProvider(raw)
+		_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-cp", "coord", "claude-sonnet-4-6", "standing", "history"))
+		if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+			SessionID: "sess-cp", AgentID: "coord", LeaseID: "L-cp",
+			Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+		}) {
+			t.Fatal("expected park transfer")
+		}
+		clk.Advance(4*time.Minute + 35*time.Second)
+
+		out := svc.CacheRefresh.Step(ctx, "sess-cp", "coord")
+		if !out.Suppressed || sends.Load() != 0 {
+			t.Fatalf("expected suppressed 0 sends on cancel after screening, got out=%+v sends=%d", out, sends.Load())
+		}
+		if capturedFlight == nil {
+			t.Fatal("expected flight binding captured during screening")
+		}
+		if _, stillHeld := capturedFlight.Approved(); stillHeld {
+			t.Fatal("flight binding must be released after post-screen cancellation")
+		}
+	})
+
+	t.Run("superseded flight and replacement for same agent have isolated flight bindings", func(t *testing.T) {
+		clk := promptcachesim.NewFakeClock(t0)
+		oldScreenBlocked := make(chan *cacherefresh.FlightBinding, 1)
+		releaseOldScreen := make(chan struct{})
+		var screenCount atomic.Int32
+		var refreshSends atomic.Int32
+		var newFlight *cacherefresh.FlightBinding
+
+		raw := &stubRefreshProvider{
+			id:     "anthropic-supersede",
+			policy: testAnthropicDualTTLPolicy(),
+			completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+				if req.IsCacheRefresh() {
+					refreshSends.Add(1)
+					return &modelcall.Completion{
+						Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10000, CacheReadInputTokens: 10000},
+					}, nil
+				}
+				return &modelcall.Completion{
+					Content: "ok",
+					Usage: modelcall.TokenUsage{
+						Present: true, PromptTokens: 10000,
+						CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
+					},
+				}, nil
+			},
+		}
+
+		tracker := &hostRefreshLedgerTracker{}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		svc := &Service{
+			Capacity: NewCapacityGate(CapacityPolicy{}),
+			Refusals: providerretry.NewModelRefusalGate(),
+		}
+		svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+			Clock:           clk,
+			TickCh:          make(chan time.Time),
+			Ledger:          tracker,
+			Tracker:         tracker,
+			SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+			ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+			CurrentScope: func(string, string) cacherefresh.ScopeFingerprint {
+				return cacherefresh.ScopeFingerprint{ProviderID: "anthropic-supersede", Model: "claude-sonnet-4-6"}
+			},
+			RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+			ProviderLookup: func(string) (modelcall.Provider, error) { return raw, nil },
+			Screen: func(sctx context.Context, _ modelcall.CompletionRequest) error {
+				n := screenCount.Add(1)
+				f := cacherefresh.FlightFromContext(sctx)
+				if n == 1 {
+					oldScreenBlocked <- f
+					<-releaseOldScreen
+					return nil
+				}
+				newFlight = f
+				return nil
+			},
+		})
+		defer func() { _ = svc.Close(context.Background()) }()
+
+		fg := svc.WrapForegroundProvider(raw)
+		_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-sup", "coord", "claude-sonnet-4-6", "standing", "history-1"))
+		if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+			SessionID: "sess-sup", AgentID: "coord", LeaseID: "L-old",
+			Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+		}) {
+			t.Fatal("expected old park transfer")
+		}
+		clk.Advance(4*time.Minute + 35*time.Second)
+
+		oldDone := make(chan cacherefresh.RefreshOutcome, 1)
+		go func() {
+			oldDone <- svc.CacheRefresh.Step(ctx, "sess-sup", "coord")
+		}()
+		oldFlight := <-oldScreenBlocked
+
+		// Supersede old flight with a new foreground turn + new park lease for the SAME agent
+		// while the old flight is still blocked in screening!
+		_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-sup", "coord", "claude-sonnet-4-6", "standing", "history-2"))
+		if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+			SessionID: "sess-sup", AgentID: "coord", LeaseID: "L-new",
+			Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+		}) {
+			t.Fatal("expected replacement park transfer")
+		}
+		clk.Advance(4*time.Minute + 35*time.Second)
+
+		// Replacement flight runs and succeeds with its own isolated FlightBinding.
+		newOut := svc.CacheRefresh.Step(ctx, "sess-sup", "coord")
+		if !newOut.Succeeded || refreshSends.Load() != 1 {
+			t.Fatalf("expected replacement flight to succeed cleanly, got out=%+v sends=%d", newOut, refreshSends.Load())
+		}
+
+		// Now unblock the superseded old flight: it MUST NOT send or disturb the replacement!
+		close(releaseOldScreen)
+		oldOut := <-oldDone
+		if oldOut.Succeeded || refreshSends.Load() != 1 {
+			t.Fatalf("superseded flight must not send or succeed, got oldOut=%+v sends=%d", oldOut, refreshSends.Load())
+		}
+		if oldFlight == newFlight || oldFlight.Gen == newFlight.Gen {
+			t.Fatal("superseded and replacement flights must have distinct FlightBindings")
+		}
+		if _, held := oldFlight.Approved(); held {
+			t.Fatal("old flight binding must be released")
+		}
+		if _, held := newFlight.Approved(); held {
+			t.Fatal("new flight binding must be released")
+		}
+	})
+}

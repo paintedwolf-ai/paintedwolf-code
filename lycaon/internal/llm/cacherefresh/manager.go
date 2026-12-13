@@ -410,6 +410,9 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 	cumSpend := st.cumulativeSpendNano
 	gen := m.genSeq.Add(1)
 	reqCtx, cancel := context.WithCancel(ctx)
+	flight := &FlightBinding{Gen: gen, OriginScope: prefix.Scope}
+	defer flight.Release()
+	reqCtx = withFlight(reqCtx, flight)
 	st.inFlight = true
 	st.inFlightCancel = cancel
 	st.inFlightGen = gen

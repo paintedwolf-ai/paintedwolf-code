@@ -299,14 +299,23 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 	if currentScope == nil {
 		currentScope = s.LiveScope
 	}
+	verifyScope := func(sessionID, agentID string, pinned cacherefresh.ScopeFingerprint) cacherefresh.ScopeFingerprint {
+		if cfg.VerifyScope != nil {
+			return cfg.VerifyScope(sessionID, agentID, pinned)
+		}
+		return currentScope(sessionID, agentID)
+	}
 	baseScreen := cfg.Screen
 	if baseScreen == nil {
 		baseScreen = func(ctx context.Context, req modelcall.CompletionRequest) error {
 			if s.Registry == nil || s.Registry.outboundScreen() == nil {
 				return errRefreshScreenUnavailable
 			}
-			scope := currentScope(req.Debug.SessionID, foregroundAgentKey(req))
-			dest := s.resolveScreenDestination(scope.ProviderID)
+			flight := cacherefresh.FlightFromContext(ctx)
+			if flight == nil {
+				return errRefreshScreenUnavailable
+			}
+			dest := s.resolveScreenDestination(flight.OriginScope.ProviderID)
 			screened, err := s.Registry.ScreenOutbound(ctx, dest, req)
 			if err != nil {
 				return err
@@ -320,28 +329,35 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 		}
 	}
 	screenFn := func(ctx context.Context, req modelcall.CompletionRequest) error {
+		flight := cacherefresh.FlightFromContext(ctx)
+		if flight == nil {
+			return errRefreshScreenUnavailable
+		}
 		agentID := foregroundAgentKey(req)
-		scope := currentScope(req.Debug.SessionID, agentID)
-		p, gen, err := resolveProviderWithGen(scope.ProviderID)
+		originScope := flight.OriginScope
+		// Verify strictly against the original immutable candidate proof (never re-capturing).
+		if verifyScope(req.Debug.SessionID, agentID, originScope) != originScope {
+			return errRefreshProviderRotated
+		}
+		p, gen, err := resolveProviderWithGen(originScope.ProviderID)
 		if err != nil || p == nil {
 			return errRefreshScreenUnavailable
 		}
 		if err := baseScreen(ctx, req); err != nil {
 			return err
 		}
-		// Bind the exact screened provider instance and registry generation so
-		// Dispatch can never send through a rotated or unscreened provider.
-		s.cacheRefreshMu.Lock()
-		if s.cacheRefreshApproved == nil {
-			s.cacheRefreshApproved = make(map[string]approvedRefreshBinding)
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		s.cacheRefreshApproved[req.Debug.SessionID+"|"+agentID] = approvedRefreshBinding{
-			scope:      scope,
-			providerID: scope.ProviderID,
+		// Bind the exact screened provider instance, generation, and original
+		// immutable candidate proof onto THIS flight only (released unconditionally
+		// via defer flight.Release() in Manager.Step on every exit path).
+		flight.SetApproved(approvedRefreshBinding{
+			scope:      originScope,
+			providerID: originScope.ProviderID,
 			gen:        gen,
 			provider:   p,
-		}
-		s.cacheRefreshMu.Unlock()
+		})
 		return nil
 	}
 	maxBytes := cfg.MaxRequestBytes
@@ -371,27 +387,9 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 			if s.Capacity != nil && scope.ProviderID != "" && s.Capacity.InCooldown(scope.ProviderID, req.Model) {
 				return false, "model_in_cooldown"
 			}
-			// Prefer the bound approved provider instance when already screened,
-			// failing closed if the provider generation rotated since screening.
-			bindKey := req.Debug.SessionID + "|" + agentID
-			s.cacheRefreshMu.Lock()
-			binding, hasBinding := s.cacheRefreshApproved[bindKey]
-			s.cacheRefreshMu.Unlock()
-			var p modelcall.Provider
-			if hasBinding && binding.provider != nil {
-				if binding.scope != scope || binding.providerID != scope.ProviderID {
-					return false, "provider_rotated"
-				}
-				if _, liveGen, err := resolveProviderWithGen(scope.ProviderID); err != nil || liveGen != binding.gen {
-					return false, "provider_rotated"
-				}
-				p = binding.provider
-			} else {
-				var err error
-				p, err = resolveProvider(scope.ProviderID)
-				if err != nil || p == nil {
-					return false, "provider_unavailable"
-				}
+			p, err := resolveProvider(scope.ProviderID)
+			if err != nil || p == nil {
+				return false, "provider_unavailable"
 			}
 			p = unwrapRefreshProvider(p)
 			checker, ok := p.(refreshEligibilityChecker)
@@ -429,29 +427,29 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 			return slots.tryAcquireRefresh(capKey)
 		},
 		Dispatch: func(ctx context.Context, req modelcall.CompletionRequest) cacherefresh.DispatchResult {
-			agentID := foregroundAgentKey(req)
-			bindKey := req.Debug.SessionID + "|" + agentID
-			s.cacheRefreshMu.Lock()
-			binding, hasBinding := s.cacheRefreshApproved[bindKey]
-			delete(s.cacheRefreshApproved, bindKey)
-			s.cacheRefreshMu.Unlock()
-			if !hasBinding || binding.provider == nil {
+			flight := cacherefresh.FlightFromContext(ctx)
+			if flight == nil {
 				return cacherefresh.DispatchResult{Accepted: false, Err: errRefreshProviderRotated}
 			}
-			var liveScope cacherefresh.ScopeFingerprint
-			if cfg.VerifyScope != nil {
-				liveScope = cfg.VerifyScope(req.Debug.SessionID, agentID, binding.scope)
-			} else {
-				liveScope = currentScope(req.Debug.SessionID, agentID)
+			rawBinding, ok := flight.Approved()
+			if !ok {
+				return cacherefresh.DispatchResult{Accepted: false, Err: errRefreshProviderRotated}
 			}
-			if liveScope != binding.scope || liveScope.ProviderID != binding.providerID {
+			binding, ok := rawBinding.(approvedRefreshBinding)
+			if !ok || binding.provider == nil || binding.scope != flight.OriginScope {
+				return cacherefresh.DispatchResult{Accepted: false, Err: errRefreshProviderRotated}
+			}
+			agentID := foregroundAgentKey(req)
+			liveScope := verifyScope(req.Debug.SessionID, agentID, flight.OriginScope)
+			if liveScope != flight.OriginScope || liveScope.ProviderID != binding.providerID {
 				return cacherefresh.DispatchResult{Accepted: false, Err: errRefreshProviderRotated}
 			}
 			if _, liveGen, err := resolveProviderWithGen(liveScope.ProviderID); err != nil || liveGen != binding.gen {
 				return cacherefresh.DispatchResult{Accepted: false, Err: errRefreshProviderRotated}
 			}
-			// Unwrap logging/foreground wrappers on the EXACT approved provider instance
-			// so refresh calls never dispatch to a rotated provider and never double-record.
+			// Unwrap logging/foreground wrappers on the EXACT flight-approved provider
+			// instance so refresh calls never dispatch to a rotated provider and never
+			// consume another flight's approval.
 			p := unwrapRefreshProvider(binding.provider)
 			if req.ControlCapture == nil {
 				req.ControlCapture = &modelcall.RequestControlCapture{}
@@ -475,7 +473,6 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 	s.cacheRefreshScope = currentScope
 	s.cacheRefreshStanding = make(map[string]standingSplitRecord)
 	s.cacheRefreshRoutes = make(map[string]foregroundRouteRecord)
-	s.cacheRefreshApproved = make(map[string]approvedRefreshBinding)
 	s.cacheRefreshDone = mgr.StartScheduler(ctx, cfg.TickCh)
 	s.cacheRefreshMu.Unlock()
 	if s.Registry != nil {

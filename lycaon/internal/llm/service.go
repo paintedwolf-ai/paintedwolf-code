@@ -39,7 +39,6 @@ type Service struct {
 	cacheRefreshScope     func(sessionID, agentID string) cacherefresh.ScopeFingerprint
 	cacheRefreshStanding  map[string]standingSplitRecord
 	cacheRefreshRoutes    map[string]foregroundRouteRecord
-	cacheRefreshApproved  map[string]approvedRefreshBinding
 	cacheRefreshPolicyRev atomic.Uint64
 	// Capacity is the coordinator/worker overload plane.
 	Capacity *CapacityGate
@@ -119,7 +118,6 @@ func (s *Service) ResetPlanes() {
 		s.cacheRefreshMu.Lock()
 		clear(s.cacheRefreshStanding)
 		clear(s.cacheRefreshRoutes)
-		clear(s.cacheRefreshApproved)
 		s.cacheRefreshMu.Unlock()
 	}
 	if s.Capacity != nil {
