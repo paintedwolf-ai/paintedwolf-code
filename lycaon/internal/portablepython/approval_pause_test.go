@@ -53,6 +53,10 @@ func (*pythonPauseApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.A
 	return nil
 }
 
+func (*pythonPauseApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error) {
+	return false, nil
+}
+
 type pythonPauseHITL struct {
 	onPause func()
 	calls   atomic.Int32
