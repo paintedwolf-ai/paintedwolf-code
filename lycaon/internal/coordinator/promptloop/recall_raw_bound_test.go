@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
+	"github.com/lycaon/lycaon/internal/extpacks/extpackstest"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -16,6 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -52,7 +55,15 @@ func runPromptLoopRecallCall(
 	svc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(svc.RecordRegistry()))
 	svc.SetRecordOperationGate(func(context.Context, recall.Caller, string, string, map[string]any) error { return nil })
 
-	reg := tools.NewDefaultRegistry()
+	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{
+		ConfigRoot: filepath.Join("..", "..", ".."),
+		Catalog:    extpackstest.StockCatalog(t),
+	})
+	testutil.FailErr(t, "toolhost.NewRuntime", err)
+	schemas, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
+	testutil.FailErr(t, "load schemas", err)
+
+	reg := rt.Registry
 	testutil.FailErr(t, "register recall", native.RegisterRecallTool(reg, svc))
 	testutil.FailErr(t, "register source_history", reg.Register("source_history", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return `{}`, nil
@@ -63,9 +74,18 @@ func runPromptLoopRecallCall(
 	def, _ := reg.Definition(recall.ToolName)
 	def.Meta.ArgsSchema = meta.ArgsSchema
 	testutil.FailErr(t, "publish recall schema", reg.RegisterDefinition(def))
+	rt.Executor.Metadata.SetToolSchemas(schemas)
+
+	policyEngine := toolpolicy.NewEngine(toolpolicy.EngineDeps{
+		ToolLister:       rt.Executor.Metadata,
+		ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+		ProjectChat:      func(context.Context, *api.Session) bool { return true },
+	})
 
 	rec := newRecordingRecorder()
 	deps := promptloop.StoreDeps(sessionStore)
+	deps.Context.Policy = policyEngine
+	deps.Context.ProjectRootCount = func(context.Context, *api.Session) int { return 1 }
 	deps.Context.HostFacts = func(_ context.Context, _ *api.Session) (prompts.HostFacts, error) {
 		profiles, profErr := sandbox.LoadToolProfiles()
 		if profErr != nil {
