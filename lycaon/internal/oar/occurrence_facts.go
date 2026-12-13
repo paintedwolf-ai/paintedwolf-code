@@ -29,6 +29,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"parser_utf8_bom", oarcore.TypeBool, FactTierHost, ""},
 	{"parser_nul_byte", oarcore.TypeBool, FactTierHost, ""},
 	{"parser_invalid_utf8", oarcore.TypeBool, FactTierHost, ""},
+	{"parser_reserved_function_name", oarcore.TypeBool, FactTierHost, ""},
 	{"parser_single_quote", oarcore.TypeBool, FactTierHost, ""},
 
 	{"source_excerpt", oarcore.TypeString, FactTierHost, ""},
@@ -39,6 +40,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"diagnostic_top_level", oarcore.TypeBool, FactTierHost, ""},
 	{"parser_message", oarcore.TypeString, FactTierHost, ""},
 	{"parser_expected", oarcore.TypeString, FactTierHost, ""},
+	{"parser_found", oarcore.TypeString, FactTierHost, ""},
 
 	{"resource_unit", oarcore.TypeString, FactTierHost, ""},
 	{"limit_id", oarcore.TypeString, FactTierHost, ""},

@@ -27,6 +27,7 @@ func TestProgramSyntaxFeedbackUsesTypedSpansWithoutGuessedRepairs(t *testing.T) 
 		}{
 			{"unfinished if", "printf ok; if", "COMMAND_SYNTAX_INVALID", 11, 12, 1, 12},
 			{"unknown trap", "if false; then trap unknown; fi", "COMMAND_SYNTAX_UNSUPPORTED", 15, 19, 1, 16},
+			{"reserved function name", "printf ok\nedit() { :; }", "COMMAND_SYNTAX_UNSUPPORTED", 10, 14, 2, 1},
 			{"zsh flag expansion", "printf ok; echo ${(q)name}", "COMMAND_SYNTAX_UNSUPPORTED", 16, 17, 1, 17},
 			{"oversized", oversized, "COMMAND_LIMIT_EXCEEDED", 0, 0, 1, 1},
 		} {

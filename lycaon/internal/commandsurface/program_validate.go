@@ -92,8 +92,10 @@ func (c *programCompiler) validateNode(n syntax.Node) {
 	case *syntax.CaseItem:
 	case *syntax.FuncDecl:
 		_, block := v.Body.Cmd.(*syntax.Block)
-		if v.RsrvWord || !v.Parens || v.Name == nil || !block || c.nativeName(v.Name.Value) {
+		if v.RsrvWord || !v.Parens || v.Name == nil || !block {
 			c.unsupported(n, "NAME() { ...; } with a non-reserved name")
+		} else if c.nativeName(v.Name.Value) {
+			c.reservedFunction(v.Name, v.Name.Value)
 		}
 	case *syntax.Assign:
 		if v.Name != nil && v.Name.Value == "PIPESTATUS" {

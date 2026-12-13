@@ -121,9 +121,16 @@ func runRg(inv *invocation) error {
 		return err
 	}
 	if inv.flag("--files") {
+		inv.noMatchPublishes = true
 		r.mode = modeFileList
 		r.operands = inv.argv.Operands()
-		return r.searchOperands()
+		if err := r.searchOperands(); err != nil {
+			return err
+		}
+		if inv.status != inv.failure && !r.selected {
+			inv.status = 1
+		}
+		return nil
 	}
 	spec := textsearch.Spec{Dialect: dialect, Word: inv.flag("-w")}
 	r.rgCase(&spec)

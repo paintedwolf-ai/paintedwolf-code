@@ -9,6 +9,7 @@ func publishParserFacts(out map[string]any) {
 		"parser_unclosed_quote": "unclosed_quote", "parser_unclosed_heredoc": "unclosed_heredoc",
 		"parser_expected_closer": "expected_closer", "parser_expected_following": "expected_following",
 		"parser_utf8_bom": "utf8_bom", "parser_nul_byte": "nul_byte", "parser_invalid_utf8": "invalid_utf8",
+		"parser_reserved_function_name": "reserved_function_name",
 	} {
 		out["paintedwolf."+name] = kind == value
 	}
