@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -17,6 +18,14 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+func vr04HostCounts(t *testing.T, h *Harness, sessionID string) (approvals, checkpoints, leases int) {
+	t.Helper()
+	testutil.FailErr(t, "query approval_operations", h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM approval_operations WHERE session_id = ?`, sessionID).Scan(&approvals))
+	testutil.FailErr(t, "query checkpoints", h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM checkpoints WHERE session_id = ?`, sessionID).Scan(&checkpoints))
+	testutil.FailErr(t, "query wait_leases", h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM wait_leases WHERE session_id = ?`, sessionID).Scan(&leases))
+	return approvals, checkpoints, leases
+}
 
 var vr04RepairTokenRE = regexp.MustCompile(`\[repair-note:\s*([^\s\]]+)\]`)
 
@@ -177,7 +186,11 @@ func TestVR04_A7_CorrectionWithoutReplayAndAckLoss(t *testing.T) {
 					}
 				}
 			}
-			t.Logf("A7(%s): receipts=1 executions=%d approvals=0 publications=1 leases=0", tc.name, gotExec)
+			dbApprovals, dbCheckpoints, dbLeases := vr04HostCounts(t, h, sess.ID)
+			if dbApprovals != 0 || dbCheckpoints != 0 || dbLeases != 0 {
+				t.Fatalf("A7(%s): unexpected durable host counts: approvals=%d checkpoints=%d leases=%d", tc.name, dbApprovals, dbCheckpoints, dbLeases)
+			}
+			t.Logf("A7(%s): receipts=1 executions=%d db_approvals=%d db_checkpoints=%d publications=1 db_leases=%d", tc.name, gotExec, dbApprovals, dbCheckpoints, dbLeases)
 		})
 	}
 }
@@ -195,14 +208,14 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 		CleanupBundledRuntime(t, filepath.Join(stateDir, "config"))
 		projDir := t.TempDir()
 		testutil.FailErr(t, "seed notes.txt", os.WriteFile(filepath.Join(projDir, "notes.txt"), []byte("line1\nline2\n"), 0o644))
+		execCounter := filepath.Join(projDir, "a8_exec.count")
+		vr04WriteScript(t, projDir, "a8_run.sh", fmt.Sprintf("#!/bin/sh\necho run >> %q\necho done\nexit 0\n", execCounter))
 
 		var sessionID string
 		var token string
 		repairedBody := "Uncited update [notes.txt:1]."
 
-		// Phase 1: Run turn that creates a pending mid_turn_note_repairs row, then
-		// simulate crash/restart before repair by ending the first ServeApp while
-		// the durable pending target exists in SQLite.
+		// Boot 1: Create durable pending repair row, then interrupt and close SQLite cleanly.
 		t.Run("boot1_create_pending_repair", func(t *testing.T) {
 			script := &vr04ScriptLLM{steps: []vr04Step{
 				{
@@ -213,20 +226,16 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 				{
 					text: func(modelcall.CompletionRequest) string { return "Uncited update." },
 					calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-						return []wire.ToolCall{{ID: "a8-cmd", Name: "command", Args: map[string]any{"command": "echo run >> exec.count && echo done"}}}
+						return []wire.ToolCall{{ID: "a8-cmd", Name: "command", Args: map[string]any{"command": "sh a8_run.sh"}}}
 					},
 				},
 				{
-					// Capture token and finish boot1 by publishing? No: first test pending across reopen!
-					// Actually, an ordinary text reply retires pending; to preserve pending across restart
-					// we return a transient error on step 3 so the turn interrupts cleanly with pending row intact.
 					text: func(req modelcall.CompletionRequest) string {
 						token = extractRepairToken(req)
 						return ""
 					},
 				},
 			}}
-			// Use a wrapper that returns an error on step 3 after capturing the token.
 			interrupting := &vr04InterruptAfterTokenLLM{inner: script, tokenOut: &token, interruptOnStep: 2}
 			h1 := BuildForTestAt(t, stateDir, WithLLMClient(interrupting))
 			sess, err := h1.CreateHarnessSession(t, wire.CreateSessionRequest{}, projDir)
@@ -244,9 +253,9 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 			t.Logf("A8 boot1 persisted pending token=%s carrier=%s", pending.Token, pending.CarrierID)
 		})
 
-		// Phase 2: Reopen SQLite from scratch, reconstruct coordinator, exercise
-		// the PENDING repair retry (must publish once, 0 extra executions).
-		t.Run("boot2_reopen_and_publish_pending_retry", func(t *testing.T) {
+		// Boot 2: Reopen SQLite, reconstruct coordinator, and ACTUALLY deliver the
+		// PENDING same-intent [repair-note: <token>] correction via LoopWake!
+		t.Run("boot2_reopen_and_publish_pending_retry_same_intent", func(t *testing.T) {
 			script := &vr04ScriptLLM{steps: []vr04Step{
 				{
 					text: func(modelcall.CompletionRequest) string {
@@ -255,114 +264,144 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 				},
 				{
 					text: func(modelcall.CompletionRequest) string {
-						return "Closeout after boot2 repair [notes.txt:2]."
+						return "Closeout after boot2 pending repair [notes.txt:2]."
 					},
 				},
 			}}
 			h2 := BuildForTestAt(t, stateDir, WithLLMClient(script))
-			// Verify SQLite reopened with the pending row intact.
+			AttachDefaultAmbient(t, h2, t.Context(), sessionID)
 			pending, err := h2.Store.MidTurnNoteRepairs.GetPendingMidTurnNoteRepair(t.Context(), sessionID)
 			testutil.FailErr(t, "get pending after reopen", err)
 			if pending == nil || pending.Token != token {
 				t.Fatalf("pending repair did not survive SQLite close+reopen: got %+v want token %q", pending, token)
 			}
 
-			// Resume coordinator loop on same intent (via direct Turn resume or continuation prompt).
-			// Note: A new user prompt starts a new intent, which must NOT inherit an old intent's repair!
-			// Let's verify BOTH:
-			// 1. Direct durable lookup + coordinator repair on the same intent (tested in boot2b below), AND
-			// 2. A new user prompt ("different intent") gets NO inherited repair and retires pending!
-			_, err = h2.Sessions.Manager.Submissions.Prompt(t.Context(), sessionID, "Different user intent after restart.")
-			testutil.FailErr(t, "prompt different intent", err)
+			_, err = h2.Sessions.Manager.Submissions.LoopWake(t.Context(), sessionID)
+			testutil.FailErr(t, "LoopWake same intent for pending repair", err)
 
-			pendingAfter, err := h2.Store.MidTurnNoteRepairs.GetPendingMidTurnNoteRepair(t.Context(), sessionID)
-			testutil.FailErr(t, "pending after different intent", err)
-			if pendingAfter != nil {
-				t.Fatalf("A8 different user intent must retire prior pending repair, still got %+v", pendingAfter)
+			rec, err := h2.Store.MidTurnNoteRepairs.GetMidTurnNoteRepairByToken(t.Context(), sessionID, token)
+			testutil.FailErr(t, "load published repair", err)
+			if rec == nil || rec.Status != "published" || rec.PublishedNoteID == "" {
+				t.Fatalf("A8 boot2 pending retry via resumed coordinator failed to publish: %+v", rec)
 			}
 			msgs, err := h2.Store.Transcript.GetMessages(t.Context(), sessionID)
-			testutil.FailErr(t, "get messages after different intent", err)
-			if notes := countAgentNotes(msgs); notes != 0 {
-				t.Fatalf("A8 different intent must not inherit/publish prior repair, notes=%d", notes)
+			testutil.FailErr(t, "get messages boot2", err)
+			if notes := countAgentNotes(msgs); notes != 1 {
+				t.Fatalf("A8 boot2 published notes = %d, want 1", notes)
 			}
-			if cmds := countToolResultsByName(msgs, "command"); cmds != 2 {
-				t.Fatalf("A8 command receipts = %d, want 2 (1 setup + 1 op)", cmds)
+			raw, err := os.ReadFile(execCounter)
+			testutil.FailErr(t, "read execCounter boot2", err)
+			if lines := len(strings.Split(strings.TrimSpace(string(raw)), "\n")); lines != 1 {
+				t.Fatalf("A8 boot2 executions = %d, want 1", lines)
 			}
+			dbApprovals, dbCheckpoints, dbLeases := vr04HostCounts(t, h2, sessionID)
+			if dbApprovals != 0 || dbCheckpoints != 0 || dbLeases != 0 {
+				t.Fatalf("A8 boot2 unexpected host counts: approvals=%d checkpoints=%d leases=%d", dbApprovals, dbCheckpoints, dbLeases)
+			}
+			t.Logf("A8 boot2 pending retry via resumed coordinator: receipts=1 executions=1 db_approvals=%d publications=1 db_leases=%d", dbApprovals, dbLeases)
 		})
 
-		// Phase 3: Fresh session — publish repair, close SQLite, evict evidence rows
-		// directly in SQLite, reopen SQLite, and verify accepted duplicate retry is
-		// recognized durably via accepted_body_sha256 without re-execution or second note!
-		t.Run("boot3_accepted_retry_after_sqlite_reopen_and_evidence_eviction", func(t *testing.T) {
-			evictDir := t.TempDir()
-			CleanupBundledRuntime(t, filepath.Join(evictDir, "config"))
-			evictCounter := filepath.Join(projDir, "evict.count")
-			vr04WriteScript(t, projDir, "run_evict.sh", fmt.Sprintf("#!/bin/sh\necho run >> %q\necho ok\nexit 0\n", evictCounter))
-			var evictSessID string
-			var evictToken string
+		// Evict ALL live evidence records directly from closed SQLite before Boot 3!
+		rawDB, err := db.Open(filepath.Join(stateDir, "wiring-test.db"))
+		testutil.FailErr(t, "open sqlite for eviction", err)
+		_, err = rawDB.ExecContext(t.Context(), `DELETE FROM evidence_records WHERE session_id = ?`, sessionID)
+		testutil.FailErr(t, "evict evidence_records", err)
+		testutil.FailErr(t, "close sqlite after eviction", rawDB.Close())
 
-			t.Run("publish_before_eviction", func(t *testing.T) {
-				script := &vr04ScriptLLM{steps: []vr04Step{
-					{
-						calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-							return []wire.ToolCall{{ID: "ev-read", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
-						},
+		// Boot 3: Reopen SQLite AFTER evidence eviction, reconstruct coordinator, and
+		// ACTUALLY replay the ACCEPTED same-intent [repair-note: <token>] via LoopWake!
+		t.Run("boot3_reopen_after_eviction_and_replay_accepted_retry_same_intent", func(t *testing.T) {
+			script := &vr04ScriptLLM{steps: []vr04Step{
+				{
+					text: func(modelcall.CompletionRequest) string {
+						return "[repair-note: " + token + "]\n" + repairedBody
 					},
+				},
+				{
+					text: func(modelcall.CompletionRequest) string {
+						return "Done after duplicate accepted replay."
+					},
+				},
+			}}
+			h3 := BuildForTestAt(t, stateDir, WithLLMClient(script))
+			AttachDefaultAmbient(t, h3, t.Context(), sessionID)
+
+			_, err := h3.Sessions.Manager.Submissions.LoopWake(t.Context(), sessionID)
+			testutil.FailErr(t, "LoopWake same intent for accepted duplicate replay after eviction", err)
+
+			rec, err := h3.Store.MidTurnNoteRepairs.GetMidTurnNoteRepairByToken(t.Context(), sessionID, token)
+			testutil.FailErr(t, "load repair by token after reopen+eviction", err)
+			if rec == nil || rec.Status != "published" || rec.PublishedNoteID == "" {
+				t.Fatalf("A8 accepted repair did not survive SQLite close+reopen+eviction: %+v", rec)
+			}
+			wantDigest := guidance.NormalizeMidTurnNoteRepairBodyDigest(repairedBody)
+			if rec.AcceptedBodySHA256 != wantDigest {
+				t.Fatalf("A8 accepted_body_sha256 = %q, want %q", rec.AcceptedBodySHA256, wantDigest)
+			}
+			raw, err := os.ReadFile(execCounter)
+			testutil.FailErr(t, "read execCounter boot3", err)
+			if lines := len(strings.Split(strings.TrimSpace(string(raw)), "\n")); lines != 1 {
+				t.Fatalf("A8 boot3 executions after accepted replay = %d, want 1", lines)
+			}
+			msgs, err := h3.Store.Transcript.GetMessages(t.Context(), sessionID)
+			testutil.FailErr(t, "get messages boot3", err)
+			if notes := countAgentNotes(msgs); notes != 1 {
+				t.Fatalf("A8 boot3 published notes after accepted replay = %d, want 1", notes)
+			}
+			if cmds := countToolResultsByName(msgs, "command"); cmds != 2 {
+				t.Fatalf("A8 boot3 command receipts = %d, want 2 (1 setup + 1 op)", cmds)
+			}
+			dbApprovals, dbCheckpoints, dbLeases := vr04HostCounts(t, h3, sessionID)
+			if dbApprovals != 0 || dbCheckpoints != 0 || dbLeases != 0 {
+				t.Fatalf("A8 boot3 unexpected host counts: approvals=%d checkpoints=%d leases=%d", dbApprovals, dbCheckpoints, dbLeases)
+			}
+			t.Logf("A8 boot3 accepted replay after SQLite reopen+eviction: receipts=1 executions=1 db_approvals=%d publications=1 db_leases=%d accepted_sha=%s", dbApprovals, dbLeases, rec.AcceptedBodySHA256[:12])
+		})
+
+		// Different user intent after restart must NOT inherit a pending repair.
+		t.Run("different_intent_retires_pending_without_inheriting", func(t *testing.T) {
+			diffDir := t.TempDir()
+			CleanupBundledRuntime(t, filepath.Join(diffDir, "config"))
+			var diffSessID, diffTok string
+			t.Run("create_pending", func(t *testing.T) {
+				script := &vr04ScriptLLM{steps: []vr04Step{
+					{calls: func(modelcall.CompletionRequest) []wire.ToolCall {
+						return []wire.ToolCall{{ID: "di-read", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
+					}},
 					{
 						text: func(modelcall.CompletionRequest) string { return "Uncited update." },
 						calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-							return []wire.ToolCall{{ID: "ev-cmd", Name: "command", Args: map[string]any{"command": "sh run_evict.sh"}}}
+							return []wire.ToolCall{{ID: "di-cmd", Name: "command", Args: map[string]any{"command": "echo hi"}}}
 						},
 					},
-					{
-						text: func(req modelcall.CompletionRequest) string {
-							evictToken = extractRepairToken(req)
-							return "[repair-note: " + evictToken + "]\n" + repairedBody
-						},
-					},
-					{
-						text: func(modelcall.CompletionRequest) string { return "Done [notes.txt:1]." },
-					},
+					{text: func(req modelcall.CompletionRequest) string { diffTok = extractRepairToken(req); return "" }},
 				}}
-				h := BuildForTestAt(t, evictDir, WithLLMClient(script))
-				sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, projDir)
+				h1 := BuildForTestAt(t, diffDir, WithLLMClient(&vr04InterruptAfterTokenLLM{inner: script, tokenOut: &diffTok, interruptOnStep: 2}))
+				sess, err := h1.CreateHarnessSession(t, wire.CreateSessionRequest{}, projDir)
 				testutil.FailErr(t, "create session", err)
-				evictSessID = sess.ID
-				AttachDefaultAmbient(t, h, t.Context(), sess.ID)
-				_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Run and publish repair.")
-				testutil.FailErr(t, "prompt", err)
+				diffSessID = sess.ID
+				AttachDefaultAmbient(t, h1, t.Context(), sess.ID)
+				_, _ = h1.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "First intent.")
 			})
-
-			// Evict live evidence records directly from closed SQLite before reopening.
-			rawDB, err := db.Open(filepath.Join(evictDir, "wiring-test.db"))
-			testutil.FailErr(t, "open sqlite for eviction", err)
-			_, err = rawDB.ExecContext(t.Context(), `DELETE FROM evidence_records WHERE session_id = ?`, evictSessID)
-			testutil.FailErr(t, "evict evidence_records", err)
-			testutil.FailErr(t, "close sqlite after eviction", rawDB.Close())
-
-			t.Run("reopen_after_eviction_and_check_durable_accepted_state", func(t *testing.T) {
-				hReopen := BuildForTestAt(t, evictDir)
-				rec, err := hReopen.Store.MidTurnNoteRepairs.GetMidTurnNoteRepairByToken(t.Context(), evictSessID, evictToken)
-				testutil.FailErr(t, "load repair by token after reopen", err)
-				if rec == nil || rec.Status != "published" || rec.PublishedNoteID == "" {
-					t.Fatalf("A8 accepted repair did not survive SQLite close+reopen+eviction: %+v", rec)
+			t.Run("new_intent_after_reopen", func(t *testing.T) {
+				script := &vr04ScriptLLM{steps: []vr04Step{
+					{text: func(modelcall.CompletionRequest) string { return "[repair-note: " + diffTok + "]\n" + repairedBody }},
+					{text: func(modelcall.CompletionRequest) string { return "Second intent closeout." }},
+				}}
+				h2 := BuildForTestAt(t, diffDir, WithLLMClient(script))
+				AttachDefaultAmbient(t, h2, t.Context(), diffSessID)
+				_, err := h2.Sessions.Manager.Submissions.Prompt(t.Context(), diffSessID, "Different user intent after restart.")
+				testutil.FailErr(t, "prompt different intent", err)
+				pendingAfter, err := h2.Store.MidTurnNoteRepairs.GetPendingMidTurnNoteRepair(t.Context(), diffSessID)
+				testutil.FailErr(t, "pending after different intent", err)
+				if pendingAfter != nil {
+					t.Fatalf("A8 different intent must retire prior pending repair, got %+v", pendingAfter)
 				}
-				wantDigest := guidance.NormalizeMidTurnNoteRepairBodyDigest(repairedBody)
-				if rec.AcceptedBodySHA256 != wantDigest {
-					t.Fatalf("A8 accepted_body_sha256 = %q, want %q", rec.AcceptedBodySHA256, wantDigest)
+				msgs, err := h2.Store.Transcript.GetMessages(t.Context(), diffSessID)
+				testutil.FailErr(t, "get messages", err)
+				if notes := countAgentNotes(msgs); notes != 0 {
+					t.Fatalf("A8 different intent must not inherit/publish prior repair, notes=%d", notes)
 				}
-				// Verify side-effect executed exactly once.
-				raw, err := os.ReadFile(evictCounter)
-				testutil.FailErr(t, "read evict counter", err)
-				if lines := len(strings.Split(strings.TrimSpace(string(raw)), "\n")); lines != 1 {
-					t.Fatalf("A8 executions = %d, want 1", lines)
-				}
-				msgs, err := hReopen.Store.Transcript.GetMessages(t.Context(), evictSessID)
-				testutil.FailErr(t, "get messages after reopen", err)
-				if notes := countAgentNotes(msgs); notes != 1 {
-					t.Fatalf("A8 published notes after reopen = %d, want 1", notes)
-				}
-				t.Logf("A8 reopen+eviction verified: receipts=1 executions=1 approvals=0 publications=1 leases=0 accepted_sha=%s", rec.AcceptedBodySHA256[:12])
 			})
 		})
 	})
@@ -567,36 +606,118 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 	})
 
 	t.Run("wait_hidden_text_refuses_with_zero_leases_then_accepted_wait_creates_one", func(t *testing.T) {
-		h, sess, _, err := runStack(t, &stackScriptLLM{steps: []stackStep{
-			commandStep("", "cat -n notes.txt"),
-			waitStep("Uncited wait narration."),
-			waitStep("Waiting on [notes.txt:1]."),
-			{text: "Wait complete [notes.txt:2]."},
-		}}, "inspect")
-		testutil.FailErr(t, "runStack", err)
+		projDir := t.TempDir()
+		testutil.FailErr(t, "seed notes.txt", os.WriteFile(filepath.Join(projDir, "notes.txt"), []byte("line1\nline2\n"), 0o644))
+		releaseGate := filepath.Join(projDir, "release.gate")
+		vr04WriteScript(t, projDir, "gated_job.sh", fmt.Sprintf("#!/bin/sh\nwhile [ ! -f %q ]; do sleep 0.05; done\necho done\nexit 0\n", releaseGate))
 
-		msgs := stackMessages(t, h, sess.ID)
+		var h *Harness
+		var sess *wire.Session
+		var bgHandle string
+		var leasesAfterRefusal int
+		var parkedLeaseCount int
+		var parkedConditions string
+		var parkedOwnerCallID string
+
+		script := &vr04ScriptLLM{steps: []vr04Step{
+			{
+				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
+					return []wire.ToolCall{{ID: "a11w-read", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
+				},
+			},
+			{
+				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
+					return []wire.ToolCall{{ID: "a11w-bg", Name: "command", Args: map[string]any{"command": "sh gated_job.sh &"}}}
+				},
+			},
+			{
+				// Step 3: Submit valid wait whose narration fails visibility (WAIT_HIDDEN_TEXT) BEFORE admission -> 0 leases!
+				text: func(modelcall.CompletionRequest) string { return "Uncited wait narration." },
+				calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
+					bgHandle = extractJSONHandle(req)
+					return []wire.ToolCall{{
+						ID:   "a11w-wait-refused",
+						Name: "wait",
+						Args: map[string]any{
+							"until_complete": true,
+							"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{bgHandle}}},
+						},
+					}}
+				},
+			},
+			{
+				// Step 4: Observe 0 leases after pre-admission refusal, then submit cited admitted wait.
+				text: func(modelcall.CompletionRequest) string {
+					_, _, leasesAfterRefusal = vr04HostCounts(t, h, sess.ID)
+					return "Waiting on " + bgHandle + " after reading [notes.txt:1]."
+				},
+				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
+					// Watch SQLite wait_leases in a goroutine to capture the ARMED lease while parked,
+					// then write release.gate to unblock the job cleanly.
+					go func() {
+						deadline := time.Now().Add(10 * time.Second)
+						for time.Now().Before(deadline) {
+							var cnt int
+							var cond, owner string
+							err := h.DB.QueryRowContext(context.Background(), `
+								SELECT COUNT(*), COALESCE(MAX(conditions_json), ''), COALESCE(MAX(tool_call_id), '')
+								FROM wait_leases WHERE session_id = ? AND status = 'armed'`, sess.ID).Scan(&cnt, &cond, &owner)
+							if err == nil && cnt > 0 {
+								parkedLeaseCount = cnt
+								parkedConditions = cond
+								parkedOwnerCallID = owner
+								_ = os.WriteFile(releaseGate, []byte("go"), 0o644)
+								return
+							}
+							time.Sleep(25 * time.Millisecond)
+						}
+						_ = os.WriteFile(releaseGate, []byte("go"), 0o644)
+					}()
+					return []wire.ToolCall{{
+						ID:   "a11w-wait-admitted",
+						Name: "wait",
+						Args: map[string]any{
+							"until_complete": true,
+							"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{bgHandle}}},
+						},
+					}}
+				},
+			},
+			{
+				text: func(modelcall.CompletionRequest) string { return "Wait complete [notes.txt:2]." },
+			},
+		}}
+
+		h = BuildForTest(t, WithLLMClient(script))
+		var err error
+		sess, err = h.CreateHarnessSession(t, wire.CreateSessionRequest{}, projDir)
+		testutil.FailErr(t, "create session", err)
+		AttachDefaultAmbient(t, h, t.Context(), sess.ID)
+
+		_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Wait for gated background job.")
+		testutil.FailErr(t, "prompt", err)
+
+		msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
+		testutil.FailErr(t, "get messages", err)
 		refused := toolResults(msgs, "wait", wire.ToolResultOutcomeRejected)
-		completed := toolResults(msgs, "wait", wire.ToolResultOutcomeCompleted)
 		if len(refused) != 1 || !strings.Contains(refused[0].Content, "Code: WAIT_HIDDEN_TEXT") {
 			t.Fatalf("A11 expected 1 WAIT_HIDDEN_TEXT refusal before admission, got %+v", refused)
 		}
-		if len(completed) != 1 {
-			t.Fatalf("A11 expected exactly 1 accepted wait lease, got %d", len(completed))
+		if leasesAfterRefusal != 0 {
+			t.Fatalf("A11 pre-admission refused wait created %d leases, want 0", leasesAfterRefusal)
+		}
+		if parkedLeaseCount != 1 || parkedOwnerCallID != "a11w-wait-admitted" || !strings.Contains(parkedConditions, bgHandle) {
+			t.Fatalf("A11 parked wait lease mismatch: count=%d owner=%q conditions=%q want handle %q", parkedLeaseCount, parkedOwnerCallID, parkedConditions, bgHandle)
+		}
+		dbApprovals, dbCheckpoints, totalLeases := vr04HostCounts(t, h, sess.ID)
+		if totalLeases != 1 || dbApprovals != 0 || dbCheckpoints != 0 {
+			t.Fatalf("A11 final durable SQLite counts unexpected: total_wait_leases=%d approvals=%d checkpoints=%d", totalLeases, dbApprovals, dbCheckpoints)
 		}
 		if notes := agentNotes(msgs); len(notes) != 1 {
 			t.Fatalf("A11 expected 1 cited note, got %d", len(notes))
 		}
-		// Inspect ACTUAL durable wait_leases and checkpoints (approvals) in SQLite.
-		var leaseCount, approvalCount int
-		testutil.FailErr(t, "query wait_leases", h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM wait_leases WHERE session_id = ?`, sess.ID).Scan(&leaseCount))
-		testutil.FailErr(t, "query checkpoints", h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM checkpoints WHERE session_id = ?`, sess.ID).Scan(&approvalCount))
-		// Note: waitStep uses an already-satisfied/immediate wait condition in runStack, so either
-		// 0 armed leases remain or 1 resolved lease was recorded; verify zero extra leases or approvals.
-		if leaseCount > 1 || approvalCount != 0 {
-			t.Fatalf("A11 durable SQLite counts unexpected: wait_leases=%d checkpoints=%d", leaseCount, approvalCount)
-		}
-		t.Logf("A11 wait verified: refused_before_admission=1 accepted=1 notes=1 db_wait_leases=%d db_checkpoints=%d", leaseCount, approvalCount)
+		t.Logf("A11 wait lease verified: after_refusal=0 parked=1 (owner=%s conditions=%s) total_leases=%d db_approvals=%d db_checkpoints=%d",
+			parkedOwnerCallID, parkedConditions, totalLeases, dbApprovals, dbCheckpoints)
 	})
 }
 

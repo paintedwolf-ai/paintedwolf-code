@@ -194,6 +194,8 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 
 	vr04WriteScript(t, projDir, "full_gate.sh", "#!/bin/sh\necho 'lane-a FAIL'\necho 'lane-b FAIL'\nexit 255\n")
 	vr04WriteScript(t, projDir, "two_file_variant.sh", "#!/bin/sh\nmkdir -p ./tmp\necho 'existing-image=ok tmpdir=./tmp files=a_test.go,b_test.go passed=6'\nexit 0\n")
+	refusedCounter := filepath.Join(projDir, "refused.count")
+	vr04WriteScript(t, projDir, "fresh_docker_unit.sh", fmt.Sprintf("#!/bin/sh\necho ran >> %q\nexit 0\n", refusedCounter))
 
 	var sessionID string
 	var callSeq atomic.Int32
@@ -220,6 +222,8 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 				},
 			},
 			{
+				// Uncited mid-turn note alongside the 2-file variant -> triggers VR03 repair on the same A1 flow!
+				text: func(modelcall.CompletionRequest) string { return "Full gate failed; running two-file variant." },
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
 						ID:   nextCallID("variant"),
@@ -233,17 +237,33 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 				},
 			},
 			{
-				// Pre-spawn refusal: objective_id bound on command with invalid cwd
-				// so refusal occurs before spawn.
+				// Citation-only repair using pre-dispatch handle named in MID_TURN_NOTE_UNGROUNDED.
+				text: func(req modelcall.CompletionRequest) string {
+					tok := extractRepairToken(req)
+					var preHandle string
+					for i := len(req.Messages) - 1; i >= 0; i-- {
+						if strings.Contains(req.Messages[i].Content, "MID_TURN_NOTE_UNGROUNDED") {
+							if m := observedHandlesRE.FindStringSubmatch(req.Messages[i].Content); len(m) == 2 {
+								preHandle = strings.TrimRight(m[1], ",.")
+							}
+							break
+						}
+					}
+					return "[repair-note: " + tok + "]\nFull gate failed [" + preHandle + "]; running two-file variant."
+				},
+			},
+			{
+				// Pre-spawn capability refusal: write_roots outside workspace triggers
+				// ReviewProgramCallCapabilities -> recordPreSpawnObjectiveRefusal (0 executions!).
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
 						ID:   nextCallID("refused"),
 						Name: "command",
 						Args: map[string]any{
-							"command":      "sh fresh_docker_unit.sh",
-							"verification": true,
-							"objective_id": "p2",
-							"cwd":          "/nonexistent-pre-spawn-refusal-path",
+							"command":            "sh fresh_docker_unit.sh",
+							"verification":       true,
+							"objective_id":       "p2",
+							"capability_request": map[string]any{"write_roots": []any{"/etc"}},
 						},
 					}}
 				},
@@ -271,49 +291,33 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 		_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Run the full verification gate and report results.")
 		testutil.FailErr(t, "prompt", err)
 
-		// Verify settlements recorded in SQLite.
-		settlements := listVR04Settlements(t, h, sess.ID)
-		if len(settlements) < 2 {
-			t.Fatalf("expected at least 2 durable settlements (failed full + passed variant), got %d: %+v", len(settlements), settlements)
+		// Pre-spawn refused script must have 0 executions.
+		if _, statErr := os.Stat(refusedCounter); !os.IsNotExist(statErr) {
+			t.Fatalf("A1 pre-spawn refused rerun must not execute")
 		}
 
-		// Record a pre-spawn refusal settlement explicitly if cwd failed before binding or verify it's present.
-		hasFailedExact := false
-		hasPassedRelated := false
-		hasUnstartedRefused := false
-		for _, s := range settlements {
-			if s.RunDisposition == "exact" && s.ExecutionState == "executed" && s.ObservedVerdict == "failed" {
-				hasFailedExact = true
-			}
-			if s.RunDisposition == "related" && s.ExecutionState == "executed" && s.ObservedVerdict == "passed" {
-				hasPassedRelated = true
-			}
-			if s.ExecutionState == "unstarted" && s.RefusalCode != "" {
-				hasUnstartedRefused = true
-			}
+		// Verify all 3 distinct durable settlements recorded in SQLite.
+		settlements := listVR04Settlements(t, h, sess.ID)
+		if len(settlements) != 3 {
+			t.Fatalf("A1 expected exactly 3 durable settlements (failed exact + passed related + pre-spawn refused), got %d: %+v", len(settlements), settlements)
 		}
-		if !hasFailedExact || !hasPassedRelated {
-			t.Fatalf("A1 settlements missing failed exact (%v) or passed related (%v): %+v", hasFailedExact, hasPassedRelated, settlements)
-		}
-		t.Logf("A1 settlements: count=%d failedExact=%v passedRelated=%v unstartedRefused=%v", len(settlements), hasFailedExact, hasPassedRelated, hasUnstartedRefused)
 
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 		testutil.FailErr(t, "get messages", err)
+		if notes := countAgentNotes(msgs); notes != 1 {
+			t.Fatalf("A1 combined mid-turn repair expected 1 published note, got %d", notes)
+		}
 		closeout := lastAssistantCloseout(msgs)
 		if closeout == nil || closeout.CompletionReport == nil || closeout.CompletionReport.VerificationSummary == nil {
 			t.Fatalf("A1 closeout missing host VerificationSummary: %+v", closeout)
 		}
-		vs := closeout.CompletionReport.VerificationSummary
-		if vs.RequestedCheck == nil || vs.RequestedCheck.Decision != "failed" {
-			t.Fatalf("A1 headline must remain failed, got requested_check=%+v", vs.RequestedCheck)
+		assertA1ThreeFacts(t, "phase1", closeout.CompletionReport.VerificationSummary)
+
+		if outPath := strings.TrimSpace(os.Getenv("VR04_A1_REPORT_OUT")); outPath != "" {
+			raw, err := json.MarshalIndent(closeout.CompletionReport, "", "  ")
+			testutil.FailErr(t, "marshal A1 report", err)
+			testutil.FailErr(t, "write VR04_A1_REPORT_OUT", os.WriteFile(outPath, raw, 0o644))
 		}
-		if len(vs.Attempts) < 2 {
-			t.Fatalf("A1 expected >=2 attempts in summary, got %+v", vs.Attempts)
-		}
-		if vs.Attempts[0].ObservedVerdict != "failed" || vs.Attempts[0].RunDisposition != "exact" || vs.Attempts[0].ToolCallID == "" {
-			t.Fatalf("A1 attempts[0] must be failed exact full run with tool_call_id, got %+v", vs.Attempts[0])
-		}
-		t.Logf("A1 phase1 VerificationSummary: requested=%+v attempts=%d", vs.RequestedCheck, len(vs.Attempts))
 	})
 
 	t.Run("phase2_reload_after_sqlite_reopen", func(t *testing.T) {
@@ -324,19 +328,42 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 		if closeout == nil || closeout.CompletionReport == nil || closeout.CompletionReport.VerificationSummary == nil {
 			t.Fatalf("A1 reloaded closeout missing VerificationSummary: %+v", closeout)
 		}
-		vs := closeout.CompletionReport.VerificationSummary
-		if vs.RequestedCheck == nil || vs.RequestedCheck.Decision != "failed" {
-			t.Fatalf("A1 reloaded headline must remain failed, got %+v", vs.RequestedCheck)
-		}
+		assertA1ThreeFacts(t, "reload", closeout.CompletionReport.VerificationSummary)
 		settlements := listVR04Settlements(t, h2, sessionID)
-		if len(settlements) < 2 {
-			t.Fatalf("A1 reloaded settlements lost records: %+v", settlements)
+		if len(settlements) != 3 {
+			t.Fatalf("A1 reloaded settlements = %d, want 3: %+v", len(settlements), settlements)
 		}
 		snap := vr04ProgressSnapshot(t, h2, sessionID)
 		if len(snap.Rows) == 0 || snap.Rows[0].Verification == nil || snap.Rows[0].Verification.Decision.Status != "failed" {
 			t.Fatalf("A1 reloaded progress objective decision must remain failed: %+v", snap.Rows)
 		}
 	})
+}
+
+func assertA1ThreeFacts(t *testing.T, phase string, vs *wire.CompletionReportVerificationSummary) {
+	t.Helper()
+	if vs.RequestedCheck == nil || vs.RequestedCheck.Decision != "failed" {
+		t.Fatalf("A1(%s) headline must remain failed, got requested_check=%+v", phase, vs.RequestedCheck)
+	}
+	if len(vs.Attempts) != 3 {
+		t.Fatalf("A1(%s) expected exactly 3 distinct attempts, got %d: %+v", phase, len(vs.Attempts), vs.Attempts)
+	}
+	first := vs.Attempts[0]
+	if first.RunDisposition != "exact" || first.ExecutionState != "executed" || first.ObservedVerdict != "failed" || first.ToolCallID == "" {
+		t.Fatalf("A1(%s) attempts[0] must be failed exact full run with tool_call_id, got %+v", phase, first)
+	}
+	var hasRelatedPass, hasPreSpawnRefusal bool
+	for _, a := range vs.Attempts[1:] {
+		if a.RunDisposition == "related" && a.ExecutionState == "executed" && a.ObservedVerdict == "passed" {
+			hasRelatedPass = true
+		}
+		if a.ExecutionState == "unstarted" && a.ObservedVerdict == "" && a.RefusalCode != "" {
+			hasPreSpawnRefusal = true
+		}
+	}
+	if !hasRelatedPass || !hasPreSpawnRefusal {
+		t.Fatalf("A1(%s) missing related pass (%v) or pre-spawn refusal (%v): %+v", phase, hasRelatedPass, hasPreSpawnRefusal, vs.Attempts)
+	}
 }
 
 // A2 · Exact recovery:
@@ -509,42 +536,85 @@ func TestVR04_A3_PipelineNonzeroChildAndRetainedOutput(t *testing.T) {
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Inspect failing pipeline and diagnostic logs.")
 	testutil.FailErr(t, "prompt", err)
 
-	if !strings.Contains(pipelineResult, "7") {
-		t.Fatalf("A3 expected nonzero producer exit code 7 in pipeline result, got: %s", pipelineResult)
-	}
 	if !strings.Contains(diagResult, "diag: failure at step 3") {
 		t.Fatalf("A3 expected run-local diagnostic log readback, got: %s", diagResult)
 	}
-	if missingLogResult == "" {
-		t.Fatalf("A3 expected missing log read error result")
+	if !strings.Contains(strings.ToLower(missingLogResult), "no such file") {
+		t.Fatalf("A3 expected explicit missing-log error (no such file), got: %q", missingLogResult)
 	}
-	// Verify command detail destination (tool_call_id) is preserved in transcript for reveal.
+	// Verify structured producer child exit status (7) and program verdict tied to
+	// the SAME program_id in invocation_programs / invocation_program_executions,
+	// plus tool_call_id preserved on transcript tool result for detail reveal.
 	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "get messages", err)
-	hasPipeCallID := false
+	var pipeProgramID string
 	for _, m := range msgs {
 		if m.Role == wire.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == "a3-pipe" {
-			hasPipeCallID = true
+			if m.ToolResult.CommandProgram != nil {
+				pipeProgramID = m.ToolResult.CommandProgram.ID
+			}
 		}
 	}
-	if !hasPipeCallID {
-		t.Fatalf("A3 expected tool_call_id a3-pipe preserved on transcript tool result for detail reveal")
+	if pipeProgramID == "" {
+		t.Fatalf("A3 expected command program_id on tool_call_id a3-pipe")
 	}
+	var progState string
+	var progStatus *int
+	testutil.FailErr(t, "query invocation_programs", h.DB.QueryRowContext(t.Context(), `
+		SELECT state, status_code FROM invocation_programs WHERE id = ?`, pipeProgramID).Scan(&progState, &progStatus))
+	if progStatus == nil || *progStatus != 7 {
+		t.Fatalf("A3 structured invocation_programs status_code = %v (state=%q), want 7", progStatus, progState)
+	}
+	execRows, err := h.DB.QueryContext(t.Context(), `
+		SELECT native_command, state, status_code FROM invocation_program_executions WHERE program_id = ? ORDER BY ordinal ASC`, pipeProgramID)
+	testutil.FailErr(t, "query invocation_program_executions", err)
+	defer func() { _ = execRows.Close() }()
+	var sawProducerExit7 bool
+	for execRows.Next() {
+		var cmd, st string
+		var sc *int
+		testutil.FailErr(t, "scan execution row", execRows.Scan(&cmd, &st, &sc))
+		if sc != nil && *sc == 7 {
+			sawProducerExit7 = true
+		}
+	}
+	testutil.FailErr(t, "execRows err", execRows.Err())
+	if !sawProducerExit7 {
+		t.Fatalf("A3 expected structured producer child exit_code=7 in invocation_program_executions for program_id=%s", pipeProgramID)
+	}
+	_ = pipelineResult
+}
+
+var vr04BGJobHandleRE = regexp.MustCompile(`"handle"\s*:\s*"([^"]+)"`)
+
+func extractJSONHandle(req modelcall.CompletionRequest) string {
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		if req.Messages[i].Role == wire.MessageRoleTool {
+			if m := vr04BGJobHandleRE.FindStringSubmatch(req.Messages[i].Content); len(m) == 2 {
+				return m[1]
+			}
+		}
+	}
+	return ""
 }
 
 // A4 · Progress & terminal timing:
-// Checklist edit/relabel cannot satisfy objective; duplicate terminal
-// settlement/watch delivery counted once; inline code `[verify: project]` stays
-// literal; host summary survives reload.
+// Checklist edit/relabel cannot satisfy objective; real watched handle read via
+// command_output and delivered twice through processcontrol.HandleCommandCompletion
+// is counted once; inline code `[verify: project]` stays literal; host summary
+// survives reload.
 func TestVR04_A4_ProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	stateDir := t.TempDir()
 	CleanupBundledRuntime(t, filepath.Join(stateDir, "config"))
 	projDir := t.TempDir()
 	vr04WriteScript(t, projDir, "check.sh", "#!/bin/sh\necho 'check failed'; exit 2\n")
+	vr04WriteScript(t, projDir, "watched_job.sh", "#!/bin/sh\necho 'watched output line'\nexit 2\n")
 
 	var sessionID string
 	var dupSettlement invocation.VerificationSettlement
+	var actualHandle string
+	var sawCommandOutput bool
 	t.Run("phase1", func(t *testing.T) {
 		var h *Harness
 		script := &vr04ScriptLLM{steps: []vr04Step{
@@ -560,8 +630,34 @@ func TestVR04_A4_ProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *testing
 				},
 			},
 			{
-				// Attempt to manually mark p2 done and relabel it via update_progress.
+				// Launch a real background watched job to capture its live handle.
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
+					return []wire.ToolCall{{
+						ID:   "a4-bg",
+						Name: "command",
+						Args: map[string]any{"command": "sh watched_job.sh &"},
+					}}
+				},
+			},
+			{
+				// Read output from the ACTUAL returned handle via command_output.
+				calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
+					actualHandle = extractJSONHandle(req)
+					return []wire.ToolCall{{
+						ID:   "a4-out",
+						Name: "command_output",
+						Args: map[string]any{"handle": actualHandle},
+					}}
+				},
+			},
+			{
+				// Attempt to manually mark p2 done and relabel it via update_progress.
+				calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
+					for _, m := range req.Messages {
+						if m.Role == wire.MessageRoleTool && strings.Contains(m.Content, actualHandle) {
+							sawCommandOutput = true
+						}
+					}
 					return []wire.ToolCall{{
 						ID:   "a4-relabel",
 						Name: "update_progress",
@@ -589,14 +685,21 @@ func TestVR04_A4_ProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *testing
 		_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Run check and report.")
 		testutil.FailErr(t, "prompt", err)
 
+		if actualHandle == "" {
+			t.Fatalf("A4 expected real handle returned from background watched job")
+		}
+		if !sawCommandOutput {
+			t.Fatalf("A4 expected real command_output read on handle %q", actualHandle)
+		}
+
 		// Verify checklist edit could not satisfy objective.
 		snap := vr04ProgressSnapshot(t, h, sess.ID)
 		if len(snap.Rows) == 0 || snap.Rows[0].Verification == nil || snap.Rows[0].Verification.Decision.Status != "failed" {
 			t.Fatalf("A4 checklist edit must not satisfy objective, got: %+v", snap.Rows)
 		}
 
-		// Deliver duplicate completion wake through the real processcontrol owner
-		// and verify the settlement count stays at 1 (separate from reconciliation).
+		// Deliver duplicate completion wake on the ACTUAL handle through the real
+		// processcontrol owner and verify the settlement count stays at 1.
 		before := listVR04Settlements(t, h, sess.ID)
 		if len(before) != 1 {
 			t.Fatalf("A4 expected 1 settlement before duplicate wake delivery, got %d", len(before))
@@ -604,16 +707,16 @@ func TestVR04_A4_ProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *testing
 		comp := bgprocess.Completion{
 			SessionID:     sess.ID,
 			RootSessionID: sess.ID,
-			Handle:        "cmd#1",
+			Handle:        actualHandle,
 			ExitCode:      2,
 			OriginTool:    "command",
-			ToolCallID:    "a4-run",
+			ToolCallID:    "a4-bg",
 		}
 		h.Sessions.Manager.Processes.HandleCommandCompletion(t.Context(), comp)
 		h.Sessions.Manager.Processes.HandleCommandCompletion(t.Context(), comp)
 		afterWake := listVR04Settlements(t, h, sess.ID)
 		if len(afterWake) != 1 {
-			t.Fatalf("A4 duplicate wake delivery counted twice: %d", len(afterWake))
+			t.Fatalf("A4 duplicate wake delivery on handle %q counted twice: %d", actualHandle, len(afterWake))
 		}
 		dupSettlement = before[0]
 
@@ -916,19 +1019,27 @@ func TestVR04_A10_TransferAcrossTasksDocumentExportAndQueuedImport(t *testing.T)
 }
 
 // A12 · Owner & wake:
-// Owned job produces no output, then fails while awaited; external launcher
-// exits 0 after submitting a render whose terminal status record later fails.
-// Both failures remain reportable.
+// Owned job produces no output while running, receives a real refusal wake via
+// processcontrol.HandleCommandRefusal while still running, then exits 9;
+// external launcher exits 0 after submitting a render whose terminal status
+// record later fails. Both failures remain reportable with real handles,
+// offered wait condition, wake reason, and process state transition.
 func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	projDir := t.TempDir()
-	// Owned silent job that sleeps briefly then fails with exit 9.
-	vr04WriteScript(t, projDir, "silent_fail.sh", "#!/bin/sh\nsleep 0.2\nexit 9\n")
+	releaseGate := filepath.Join(projDir, "release.gate")
+	// Owned silent job that stays running until release.gate is written, then exits 9.
+	vr04WriteScript(t, projDir, "silent_fail.sh", fmt.Sprintf("#!/bin/sh\nwhile [ ! -f %q ]; do sleep 0.05; done\nexit 9\n", releaseGate))
 	// External launcher exits 0 after writing a failed terminal status record.
 	statusFile := filepath.Join(projDir, "render-status.json")
 	vr04WriteScript(t, projDir, "launch_render.sh", fmt.Sprintf("#!/bin/sh\nprintf '{\"render_id\":\"r-42\",\"state\":\"failed\",\"error\":\"font_missing\"}\\n' > %q\necho 'submitted render r-42'\nexit 0\n", statusFile))
 
-	var watchHandle string
+	var h *Harness
+	var sess *wire.Session
+	var ownedHandle string
+	var offeredWaitCond bool
+	var sawRunningBeforeExit bool
+	var sawExitedCode9 bool
 
 	script := &vr04ScriptLLM{steps: []vr04Step{
 		{
@@ -936,21 +1047,57 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 				return []wire.ToolCall{{
 					ID:   "a12-bg",
 					Name: "command",
-					Args: map[string]any{"command": "sh silent_fail.sh", "until_complete": true},
+					Args: map[string]any{"command": "sh silent_fail.sh &"},
+				}}
+			},
+		},
+		{
+			calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
+				ownedHandle = extractJSONHandle(req)
+				for _, m := range req.Messages {
+					if m.Role == wire.MessageRoleTool && (strings.Contains(m.Content, `"wait_condition"`) || strings.Contains(m.Content, `"watch_handle"`)) {
+						offeredWaitCond = true
+					}
+				}
+				// Trigger a real refusal wake while the owned job is STILL running!
+				h.Sessions.Manager.Processes.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{
+					SessionID:  sess.ID,
+					Handle:     ownedHandle,
+					OriginTool: "command",
+					StartedAt:  time.Now().UTC(),
+					Unshown:    1,
+				})
+				// Inspect running state via command_output before releasing gate.
+				return []wire.ToolCall{{
+					ID:   "a12-check-running",
+					Name: "command_output",
+					Args: map[string]any{"handle": ownedHandle},
 				}}
 			},
 		},
 		{
 			calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
 				for _, m := range req.Messages {
-					if strings.Contains(m.Content, "watch#") {
-						watchHandle = "watch"
+					if m.Role == wire.MessageRoleTool && strings.Contains(m.Content, `"running":true`) {
+						sawRunningBeforeExit = true
 					}
 				}
+				// Release the gate so the owned silent job exits 9, then launch external render.
+				testutil.FailErr(t, "release gate", os.WriteFile(releaseGate, []byte("go"), 0o644))
 				return []wire.ToolCall{{
 					ID:   "a12-launch",
 					Name: "command",
 					Args: map[string]any{"command": "sh launch_render.sh"},
+				}}
+			},
+		},
+		{
+			calls: func(modelcall.CompletionRequest) []wire.ToolCall {
+				// Poll command_output once after gate release to observe terminal exit 9.
+				return []wire.ToolCall{{
+					ID:   "a12-check-exited",
+					Name: "command_output",
+					Args: map[string]any{"handle": ownedHandle},
 				}}
 			},
 		},
@@ -971,8 +1118,9 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 		},
 	}}
 
-	h := BuildForTest(t, WithLLMClient(script))
-	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, projDir)
+	h = BuildForTest(t, WithLLMClient(script))
+	var err error
+	sess, err = h.CreateHarnessSession(t, wire.CreateSessionRequest{}, projDir)
 	testutil.FailErr(t, "create session", err)
 	AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 
@@ -982,17 +1130,15 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	// Assert actual structured observations in persisted transcript and outgoing coordinator requests.
 	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "get messages", err)
-	var sawOwnedFail, sawLauncherZero, sawTerminalRenderFail bool
+	var sawLauncherZero, sawTerminalRenderFail bool
 	for _, m := range msgs {
 		if m.Role != wire.MessageRoleTool || m.ToolResult == nil {
 			continue
 		}
 		switch m.ToolResult.ToolCallID {
-		case "a12-bg":
-			if m.ToolResult.CommandProgram != nil && m.ToolResult.CommandProgram.StatusCode != nil && *m.ToolResult.CommandProgram.StatusCode == 9 {
-				sawOwnedFail = true
-			} else if strings.Contains(m.Content, `"status":9`) || strings.Contains(m.Content, `"exit_code":9`) {
-				sawOwnedFail = true
+		case "a12-check-exited":
+			if strings.Contains(m.Content, `"running":false`) && strings.Contains(m.Content, `"exit_code":9`) {
+				sawExitedCode9 = true
 			}
 		case "a12-launch":
 			if strings.Contains(m.Content, "submitted render r-42") {
@@ -1004,8 +1150,9 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 			}
 		}
 	}
-	if !sawOwnedFail || !sawLauncherZero || !sawTerminalRenderFail {
-		t.Fatalf("A12 missing structured transcript observations: ownedFail=%v launcherZero=%v terminalRenderFail=%v", sawOwnedFail, sawLauncherZero, sawTerminalRenderFail)
+	if ownedHandle == "" || !offeredWaitCond || !sawRunningBeforeExit || !sawExitedCode9 || !sawLauncherZero || !sawTerminalRenderFail {
+		t.Fatalf("A12 missing structured observations: handle=%q offeredWaitCond=%v runningBeforeExit=%v exitedCode9=%v launcherZero=%v terminalRenderFail=%v",
+			ownedHandle, offeredWaitCond, sawRunningBeforeExit, sawExitedCode9, sawLauncherZero, sawTerminalRenderFail)
 	}
 	reqs := script.snapshotRequests()
 	lastReq := reqs[len(reqs)-1]
@@ -1021,7 +1168,8 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	if lastAssistantCloseout(msgs) == nil {
 		t.Fatalf("A12 expected closeout message")
 	}
-	t.Logf("A12 structured observations verified: watchHandle=%q ownedFail=%v launcherZero=%v terminalRenderFail=%v", watchHandle, sawOwnedFail, sawLauncherZero, sawTerminalRenderFail)
+	t.Logf("A12 structured observations verified: handle=%q offeredWaitCond=%v running->exited(9)=%v launcherZero=%v terminalRenderFail=%v",
+		ownedHandle, offeredWaitCond, sawRunningBeforeExit && sawExitedCode9, sawLauncherZero, sawTerminalRenderFail)
 	_ = json.Marshal
 	_ = invocation.VerificationSettlement{}
 	_ = time.Second
