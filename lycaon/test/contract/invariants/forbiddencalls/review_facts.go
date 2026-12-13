@@ -19,7 +19,7 @@ var reviewFacts = []invariants.Invariant{{
 		for _, pkg := range r.TypedPackages(invariants.Source...) {
 			syntax := pkg.Syntax()
 			for i, f := range pkg.Files {
-				if invariants.Under(f, "internal/workflow/review") || invariants.Under(f, "internal/toolrejection") {
+				if invariants.Under(f, "internal/workflow/review") {
 					continue
 				}
 				ast.Inspect(syntax[i], func(n ast.Node) bool {
