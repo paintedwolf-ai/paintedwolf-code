@@ -138,6 +138,7 @@ func publishWiredReaderFacts(
 	if err != nil {
 		return err
 	}
+	pub.allowOfferedTools(offeredSet)
 	sessionPub, err := pub.ForSource(readerSourceSessionDerive)
 	if err != nil {
 		return err
@@ -219,9 +220,6 @@ func publishWiredProfileHasFamily(
 			continue
 		}
 		if _, isScalar := declaredReaderFactScalars["profile_has_"+name]; isScalar {
-			continue
-		}
-		if !vocab.Tools[name] {
 			continue
 		}
 		offered := true
