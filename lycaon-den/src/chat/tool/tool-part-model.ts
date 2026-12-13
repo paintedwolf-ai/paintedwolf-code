@@ -14,6 +14,7 @@ import type {
   ToolProcessHandle,
   ToolCompletion,
   InvocationReceipt,
+  CommandActivityState,
   CommandProgramReceipt,
   VerdictOutcome,
   HostSecretRedactionMeta,
@@ -21,7 +22,6 @@ import type {
   ToolResultOutcome,
 } from "../../api/types.ts";
 import {
-  isCommandActivityStateUnsuccessful,
   isCommandProgramStateActive,
   isCommandProgramStateUnsuccessful,
   isInvocationStatusUnsuccessful,
@@ -191,10 +191,22 @@ function statusFromToolResult(
   return "completed";
 }
 
+const BACKGROUND_PROCESS_ERROR_ACTIVITY_STATE = {
+  running: false,
+  waiting: false,
+  completed: false,
+  refused: true,
+  failed: true,
+  interrupted: false,
+  unknown: false,
+} as const satisfies Record<CommandActivityState, boolean>;
+
 function processDisplayStatus(snapshot: BackgroundProcessSnapshot): ToolPartStatus {
   if (snapshot.running) return "running";
   const state = snapshot.activity?.state;
-  return isCommandActivityStateUnsuccessful(state) || snapshot.terminationReason === "timed_out" ? "error" : "completed";
+  return (state !== undefined && BACKGROUND_PROCESS_ERROR_ACTIVITY_STATE[state]) || snapshot.terminationReason === "timed_out"
+    ? "error"
+    : "completed";
 }
 
 /** Resolves status against the live process mirror. */

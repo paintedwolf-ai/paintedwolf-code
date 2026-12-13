@@ -239,19 +239,19 @@ export function rejectMessageForCode(code: AttachmentRejectCode): string {
 }
 
 const COMPOSER_PENDING_KIND_META = {
-  image: { role: "payload", projected: false },
-  text: { role: "payload", projected: false },
-  document: { role: "payload", projected: true },
-  video: { role: "payload", projected: true },
-  reject: { role: "status", projected: false },
-  "path-file": { role: "reference", projected: false },
-  "path-folder": { role: "reference", projected: false },
-  "external-file": { role: "reference", projected: false },
-  "external-folder": { role: "reference", projected: false },
-  artifact: { role: "reference", projected: false },
-  "search-hit": { role: "reference", projected: false },
-  secret: { role: "reference", projected: false },
-} as const satisfies Record<ComposerPendingKind, { role: "payload" | "reference" | "status"; projected: boolean }>;
+  image: { category: "payload", projected: false },
+  text: { category: "payload", projected: false },
+  document: { category: "payload", projected: true },
+  video: { category: "payload", projected: true },
+  reject: { category: "reject", projected: false },
+  "path-file": { category: "reference", projected: false },
+  "path-folder": { category: "reference", projected: false },
+  "external-file": { category: "reference", projected: false },
+  "external-folder": { category: "reference", projected: false },
+  artifact: { category: "reference", projected: false },
+  "search-hit": { category: "reference", projected: false },
+  secret: { category: "reference", projected: false },
+} as const satisfies Record<ComposerPendingKind, { category: "payload" | "reference" | "reject"; projected: boolean }>;
 
 /** True when a host-projected attachment keeps its staged payload beside the reference. */
 export function isProjectedAttachmentKind(kind: ComposerPendingKind): boolean {
@@ -260,7 +260,7 @@ export function isProjectedAttachmentKind(kind: ComposerPendingKind): boolean {
 
 /** True for a host-detected family whose bytes ride the prompt. */
 function isPayloadKind(kind: ComposerPendingKind): kind is PayloadKind {
-  return COMPOSER_PENDING_KIND_META[kind].role === "payload";
+  return COMPOSER_PENDING_KIND_META[kind].category === "payload";
 }
 
 /** True for a staged payload chip, narrowed to its byte-attachment shape. */
@@ -331,7 +331,7 @@ export function countsAsImage(attachment: ComposerPendingKind | ComposerPendingA
 
 /** True when the chip is a coordinates-only reference. */
 export function isReferenceKind(kind: ComposerPendingKind): boolean {
-  return COMPOSER_PENDING_KIND_META[kind].role === "reference";
+  return COMPOSER_PENDING_KIND_META[kind].category === "reference";
 }
 
 /** Decoded-byte sum for sendable payload chips. */
