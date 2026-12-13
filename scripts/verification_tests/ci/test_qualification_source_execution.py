@@ -178,15 +178,21 @@ class QualificationSourceTests(unittest.TestCase):
     def test_cli_routes_checkout_checkout_source_and_default(self):
         with patch.object(source, "checkout_bound_source", return_value=0) as bound, \
                 patch.object(source, "checkout_source", return_value=0) as checked, \
+                patch.object(source, "checkout_controller", return_value=0) as ctrl_chk, \
                 patch.object(source, "write_release_controller", return_value=0) as release_ctrl, \
+                patch.object(source, "write_secrets_check_controller", return_value=0) as secrets_ctrl, \
                 patch.object(source, "main", return_value=0) as default:
             self.assertEqual(source.cli(["checkout"]), 0)
             self.assertEqual(source.cli(["checkout-source", "--allow-tooling-drift"]), 0)
+            self.assertEqual(source.cli(["checkout-controller", "--target", ".release-controller"]), 0)
             self.assertEqual(source.cli(["release-controller"]), 0)
+            self.assertEqual(source.cli(["secrets-check-controller"]), 0)
             self.assertEqual(source.cli([]), 0)
         bound.assert_called_once()
         checked.assert_called_once_with(source.os.environ, ["--allow-tooling-drift"])
+        ctrl_chk.assert_called_once_with(source.os.environ, ["--target", ".release-controller"])
         release_ctrl.assert_called_once()
+        secrets_ctrl.assert_called_once()
         default.assert_called_once()
 
 
@@ -267,14 +273,12 @@ class ReleaseControllerOperationalTests(unittest.TestCase):
                     "source_tree": main_tree, "publish": False,
                 })
 
-                # 4. Feature-branch dry run: preserves dry-run semantics with zero publication.
-                dry_branch = source.select_release_controller(dict(
-                    GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/feature",
-                    GITHUB_WORKFLOW_SHA=feature, SOURCE_SHA=feature, PUBLISH="false"))
-                self.assertEqual(dry_branch, {
-                    "controller_sha": feature, "source_sha": feature,
-                    "source_tree": feature_tree, "publish": False,
-                })
+                # 4. Feature-branch dry run in release.yml is refused so non-main rehearsals cannot reach
+                # release-signing / release-publication credentials (they use release-rehearsal.yml instead).
+                with self.assertRaisesRegex(ValueError, "admitted main"):
+                    source.select_release_controller(dict(
+                        GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/feature",
+                        GITHUB_WORKFLOW_SHA=feature, SOURCE_SHA=feature, PUBLISH="false"))
 
                 # 5. Divergent non-main source is refused on publishing or main-ref runs.
                 for env in (
@@ -285,6 +289,66 @@ class ReleaseControllerOperationalTests(unittest.TestCase):
                 ):
                     with self.subTest(env=env), self.assertRaisesRegex(ValueError, "ancestor"):
                         source.select_release_controller(env)
+
+    def test_secrets_check_controller_binds_immutable_main_for_dispatch_and_workflow_call(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory) / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+            (repo / "VERSION").write_text("1.0.0\n")
+            historical = self._commit(repo, "Historical v1.0.0")
+            (repo / "VERSION").write_text("1.1.0\n")
+            main_tip = self._commit(repo, "Main tip")
+            subprocess.run(["git", "update-ref", "refs/remotes/origin/main", main_tip], cwd=repo, check=True)
+            subprocess.run(["git", "checkout", "-q", "-b", "feature", historical], cwd=repo, check=True)
+            (repo / "VERSION").write_text("1.0.1-dev.1\n")
+            feature = self._commit(repo, "Feature branch")
+            subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
+            output = Path(directory) / "secrets_output"
+
+            with patch.object(source, "ROOT", repo):
+                # Standalone workflow_dispatch on main succeeds and binds immutable main_tip.
+                dispatch_main = dict(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
+                                     GITHUB_WORKFLOW_SHA=main_tip, GITHUB_SHA=main_tip, GITHUB_OUTPUT=str(output))
+                self.assertEqual(source.write_secrets_check_controller(dispatch_main), 0)
+                rows = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                self.assertEqual(rows, {"controller_sha": main_tip, "source_sha": main_tip})
+
+                # Standalone workflow_dispatch on non-main branch is refused before any secret job runs.
+                with self.assertRaisesRegex(ValueError, "refs/heads/main"):
+                    source.select_secrets_check_controller(dict(
+                        GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/feature",
+                        GITHUB_WORKFLOW_SHA=feature, GITHUB_SHA=feature))
+
+                # Reusable workflow_call from release/qualification with bound main controller and historical source succeeds.
+                called = source.select_secrets_check_controller(dict(
+                    GITHUB_EVENT_NAME="push", GITHUB_REF="refs/tags/v1.0.0",
+                    CONTROLLER_SHA=main_tip, SOURCE_SHA=historical))
+                self.assertEqual(called, {"controller_sha": main_tip, "source_sha": historical})
+
+                # Reusable workflow_call with non-main source is refused.
+                with self.assertRaisesRegex(ValueError, "ancestor"):
+                    source.select_secrets_check_controller(dict(
+                        GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
+                        CONTROLLER_SHA=main_tip, SOURCE_SHA=feature))
+
+                # Reusable workflow_call with non-main controller is refused.
+                with self.assertRaisesRegex(ValueError, "ancestor"):
+                    source.select_secrets_check_controller(dict(
+                        GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/feature",
+                        CONTROLLER_SHA=feature, SOURCE_SHA=feature))
+
+                # checkout_controller detaches to main ancestor and supports --target, while refusing non-main commits.
+                target_dir = Path(directory) / "ctrl-worktree"
+                self.assertEqual(source.checkout_controller({"CONTROLLER_SHA": historical}, ["--target", str(target_dir)]), 0)
+                self.assertEqual(self._git(target_dir, "rev-parse", "HEAD"), historical)
+                self.assertEqual(source.checkout_controller({"CONTROLLER_SHA": historical}), 0)
+                self.assertEqual(self._git(repo, "rev-parse", "HEAD"), historical)
+                subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
+                with self.assertRaisesRegex(ValueError, "ancestor"):
+                    source.checkout_controller({"CONTROLLER_SHA": feature})
+                with self.assertRaisesRegex(ValueError, "unknown checkout-controller"):
+                    source.checkout_controller({"CONTROLLER_SHA": main_tip}, ["--bogus"])
 
     def test_packaging_from_divergent_controller_preserves_candidate_version_keys_and_digest(self):
         import os

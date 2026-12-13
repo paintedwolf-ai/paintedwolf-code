@@ -143,21 +143,26 @@ class ReleaseCheckoutLaws(unittest.TestCase):
                         continue
                     with self.subTest(workflow=wf_name, job=name, checkout=index):
                         ref = render(step.inputs.get("ref", ""), CONTEXT)
-                        if wf_name == "release" and name == "classify" and index == 0:
-                            self.assertEqual(ref, "refs/heads/main")
-                        elif wf_name == "release" and name in REPLAY_JOBS:
+                        if wf_name == "release" and name in REPLAY_JOBS:
                             self.assertEqual(ref, CONTROLLER)
                         else:
-                            # Every downstream job (including .release-controller and release-linux-delivery)
-                            # uses the exact immutable controller_sha bound once at classify, never moving main
-                            # or a tag's github.workflow_sha.
-                            self.assertEqual(ref, BOUND_CONTROLLER)
+                            # Static refs/heads/main checkout avoids CodeQL untrusted-ref findings,
+                            # and every downstream job immediately binds the immutable controller_sha
+                            # via ci_policy.qualification_source checkout-controller.
+                            self.assertEqual(ref, "refs/heads/main")
                 if wf_name == "release" and name in ADMITTED_SOURCE_JOBS:
                     self.assertTrue(any("ci_policy.qualification_source" in step.modules() for step in job.steps), name)
+                if not (wf_name == "release" and name in {"classify"} | REPLAY_JOBS) and job.checkouts():
+                    bind_steps = [step for step in job.steps
+                                  if "ci_policy.qualification_source" in step.modules()
+                                  and "checkout-controller" in step.raw.get("run", "")]
+                    self.assertTrue(bind_steps, f"{wf_name}.{name} must bind immutable controller_sha")
+                    self.assertTrue(any(render(step.env.get("CONTROLLER_SHA", ""), CONTEXT) == BOUND_CONTROLLER
+                                        for step in bind_steps), f"{wf_name}.{name}")
                 if job.environment in {"release-signing", "release-publication"}:
                     # Privileged signing and publication jobs never detach the workspace to candidate code.
                     for step in job.steps:
-                        if "ci_policy.qualification_source" in step.modules():
+                        if "ci_policy.qualification_source" in step.modules() and "checkout-source" in step.raw.get("run", ""):
                             self.assertIn("--target", step.raw.get("run", ""), f"{wf_name}.{name}")
         delivery_call = workflow("release").jobs["linux-delivery"].raw["with"]
         self.assertEqual(delivery_call["controller_sha"], "${{ needs.classify.outputs.controller_sha }}")

@@ -94,6 +94,7 @@ jobs:
     uses: ./.github/workflows/release-secrets-check.yml
     secrets: inherit
     with:
+      controller_sha: ${{ fromJSON(needs.source.outputs.record).controller_sha }}
       source_sha: ${{ needs.source.outputs.source-sha }}
 
   selection:

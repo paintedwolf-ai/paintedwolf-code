@@ -112,15 +112,19 @@ def checkout_source(environment, argv=()):
 
 
 def select_release_controller(environment):
-    """Bind one immutable controller SHA before classify switches to candidate source."""
+    """Bind one immutable main controller SHA before classify switches to candidate source.
+
+    Signed/notarized dry runs and publications in release.yml are restricted to admitted main;
+    non-main rehearsals must use the isolated rehearsal workflows with disposable keys.
+    """
     source = commit(environment.get("SOURCE_SHA"))
     publish = environment.get("PUBLISH") == "true"
+    event = environment.get("GITHUB_EVENT_NAME", "")
     ref = environment.get("GITHUB_REF", "")
-    if publish or ref == "refs/heads/main":
-        controller = commit(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip())
-        require_main_ancestor(source, controller)
-    else:
-        controller = commit(environment.get("GITHUB_WORKFLOW_SHA"))
+    if not publish and (event != "workflow_dispatch" or ref != "refs/heads/main"):
+        raise ValueError("signed release dry runs must use admitted main; use release-rehearsal for non-main branches")
+    controller = commit(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip())
+    require_main_ancestor(source, controller)
     tree = subprocess.check_output(["git", "rev-parse", source + "^{tree}"], cwd=ROOT, text=True).strip()
     return {
         "controller_sha": controller,
@@ -139,6 +143,52 @@ def write_release_controller(environment):
             f"source_tree={record['source_tree']}\n"
             f"publish={'true' if record['publish'] else 'false'}\n"
         )
+    return 0
+
+
+def checkout_controller(environment, argv=()):
+    """Verify an immutable controller commit is an ancestor of checked-out main, then detach to it."""
+    target = None
+    if len(argv) == 2 and argv[0] == "--target":
+        target = argv[1]
+    elif argv:
+        raise ValueError(f"unknown checkout-controller argument: {argv[0]}")
+    controller = commit(environment.get("CONTROLLER_SHA"))
+    main_head = commit(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip())
+    require_main_ancestor(controller, main_head)
+    if target:
+        subprocess.run(["git", "worktree", "add", "--detach", target, controller], cwd=ROOT, check=True)
+    else:
+        subprocess.run(["git", "checkout", "--detach", controller], cwd=ROOT, check=True)
+    return 0
+
+
+def select_secrets_check_controller(environment):
+    """Bind release-secrets-check to immutable main controller tooling for both workflow_call and dispatch."""
+    event = environment.get("GITHUB_EVENT_NAME", "")
+    ref = environment.get("GITHUB_REF", "")
+    called_controller = environment.get("CONTROLLER_SHA", "")
+    called_source = environment.get("SOURCE_SHA", "")
+    main_head = commit(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip())
+    if called_controller or called_source:
+        controller = commit(called_controller)
+        require_main_ancestor(controller, main_head)
+        source = commit(called_source)
+        require_main_ancestor(source, controller)
+    else:
+        if event != "workflow_dispatch" or ref != "refs/heads/main":
+            raise ValueError("standalone release-secrets-check dispatch must run on refs/heads/main")
+        controller = commit(environment.get("GITHUB_WORKFLOW_SHA"))
+        require_main_ancestor(controller, main_head)
+        source = commit(environment.get("GITHUB_SHA"))
+        require_main_ancestor(source, controller)
+    return {"controller_sha": controller, "source_sha": source}
+
+
+def write_secrets_check_controller(environment):
+    record = select_secrets_check_controller(environment)
+    with open(environment["GITHUB_OUTPUT"], "a") as output:
+        output.write(f"controller_sha={record['controller_sha']}\nsource_sha={record['source_sha']}\n")
     return 0
 
 
@@ -175,8 +225,12 @@ def cli(argv=None):
         return checkout_bound_source(os.environ)
     if args[:1] == ["checkout-source"]:
         return checkout_source(os.environ, args[1:])
+    if args[:1] == ["checkout-controller"]:
+        return checkout_controller(os.environ, args[1:])
     if args == ["release-controller"]:
         return write_release_controller(os.environ)
+    if args == ["secrets-check-controller"]:
+        return write_secrets_check_controller(os.environ)
     return main()
 
 
