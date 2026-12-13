@@ -237,23 +237,10 @@ func (d *EngineDeclaration) UnsupportedCoreAnchors() []string {
 
 var installedDeclaration atomic.Pointer[EngineDeclaration]
 
-// InstallEngineDeclaration publishes a valid process declaration, attaching its
-// declaration-owned binding cache before sharing. An invalid declaration (one whose
-// Environment fails validation) is refused without replacing the installed declaration.
-func InstallEngineDeclaration(d *EngineDeclaration) {
-	if d != nil {
-		if _, err := d.Environment(); err != nil {
-			return
-		}
-		d.attachBindingCache()
-	}
-	installedDeclaration.Store(d)
-}
-
-// InstallValidatedEngineDeclaration validates d's closed environment and host bindings
-// before publishing d as the process declaration. On error, the previously installed
-// declaration remains untouched.
-func InstallValidatedEngineDeclaration(d *EngineDeclaration) error {
+// InstallEngineDeclaration validates d's closed environment and host bindings
+// before publishing d as the process declaration. On error, the previously
+// installed declaration remains untouched.
+func InstallEngineDeclaration(d *EngineDeclaration) error {
 	if d == nil {
 		return fmt.Errorf("oar engine declaration: nil declaration")
 	}
@@ -357,11 +344,7 @@ func installDeclarationRaw(schemaDir string, raw []byte) error {
 	if err := d.requireHostAdapters(); err != nil {
 		return err
 	}
-	if err := d.requireHostBindings(); err != nil {
-		return err
-	}
-	InstallEngineDeclaration(d)
-	return nil
+	return InstallEngineDeclaration(d)
 }
 
 // requireProfilesMatchCatalogue checks claimed profiles against the facts the

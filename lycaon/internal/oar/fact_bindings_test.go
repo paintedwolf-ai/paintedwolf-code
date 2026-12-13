@@ -629,8 +629,14 @@ cause: "{{ paintedwolf.review_reason }}"
 		}
 
 		prev := InstalledEngineDeclaration()
-		InstallEngineDeclaration(&reloaded)
-		t.Cleanup(func() { InstallEngineDeclaration(prev) })
+		if err := InstallEngineDeclaration(&reloaded); err != nil {
+			t.Fatalf("InstallEngineDeclaration(reloaded): %v", err)
+		}
+		t.Cleanup(func() {
+			if prev != nil {
+				_ = InstallEngineDeclaration(prev)
+			}
+		})
 
 		gc := NewGuardContext()
 		gc.Anchor = AnchorToolRejected
@@ -740,19 +746,46 @@ func TestHostBindingSetCachesOnceAcrossConcurrentReadsAndReload(t *testing.T) {
 		t.Fatal("shallow.ResolveHostBindings() must not alias installed BindingSet")
 	}
 
-	// Invalid custom declarations must fail BEFORE replacing the installed declaration.
+	// Invalid custom declarations (both env-invalid and env-valid-but-binding-invalid)
+	// must fail InstallEngineDeclaration and installDeclarationRaw BEFORE replacing the installed declaration.
 	invalid := &EngineDeclaration{Host: "invalid host!"}
-	if err := InstallValidatedEngineDeclaration(invalid); err == nil {
-		t.Fatal("InstallValidatedEngineDeclaration must reject invalid custom declaration")
+	if err := InstallEngineDeclaration(invalid); err == nil {
+		t.Fatal("InstallEngineDeclaration must reject env-invalid custom declaration")
 	}
 	if InstalledEngineDeclaration() != installed {
-		t.Fatal("failed InstallValidatedEngineDeclaration must not replace installed declaration")
-	}
-	InstallEngineDeclaration(invalid)
-	if InstalledEngineDeclaration() != installed {
-		t.Fatal("InstallEngineDeclaration must refuse invalid declaration without replacing installed declaration")
+		t.Fatal("failed InstallEngineDeclaration must not replace installed declaration")
 	}
 	if _, err := invalid.HostBindingSet(); err == nil {
 		t.Fatal("invalid declaration must fail HostBindingSet")
+	}
+
+	// Environment-valid but binding-invalid declaration: omits tool.rejected anchor while
+	// declaring review_detail facts (which require AnchorToolRejected), so Environment()
+	// succeeds while requireHostBindings() fails.
+	bindingInvalid := *installed
+	bindingInvalid.HostAnchors = make([]string, 0, len(installed.HostAnchors))
+	for _, a := range installed.HostAnchors {
+		if a != AnchorToolRejected {
+			bindingInvalid.HostAnchors = append(bindingInvalid.HostAnchors, a)
+		}
+	}
+	if _, err := bindingInvalid.Environment(); err != nil {
+		t.Fatalf("bindingInvalid fixture should have a valid Environment(), got %v", err)
+	}
+	if err := InstallEngineDeclaration(&bindingInvalid); err == nil || !strings.Contains(err.Error(), AnchorToolRejected) {
+		t.Fatalf("InstallEngineDeclaration must reject env-valid/binding-invalid declaration naming %s, got %v", AnchorToolRejected, err)
+	}
+	if InstalledEngineDeclaration() != installed {
+		t.Fatal("binding-invalid InstallEngineDeclaration must not replace installed declaration")
+	}
+	bindingInvalidYAML, err := yaml.Marshal(&bindingInvalid)
+	if err != nil {
+		t.Fatalf("marshal bindingInvalid: %v", err)
+	}
+	if err := installDeclarationRaw("", bindingInvalidYAML); err == nil || !strings.Contains(err.Error(), AnchorToolRejected) {
+		t.Fatalf("installDeclarationRaw must propagate binding error naming %s, got %v", AnchorToolRejected, err)
+	}
+	if InstalledEngineDeclaration() != installed {
+		t.Fatal("binding-invalid installDeclarationRaw must not replace installed declaration")
 	}
 }
