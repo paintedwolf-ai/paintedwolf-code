@@ -88,7 +88,8 @@ func firstAtOrAfter(rows []api.Message, ord int64) int {
 func advanceCutoff(rows []api.Message, alloc workingSetAllocation, floor int) int {
 	bounds := indexDraftExchanges(rows)
 	protected := latestExchangeStart(rows)
-	pick := max(floor, fittingStart(rows, alloc.lessReserve()))
+	reserveAlloc := alloc.lessReserve()
+	pick := max(floor, fittingStart(rows, reserveAlloc))
 	pickStart := min(completeExchangeStart(rows, pick), protected)
 	if pick < len(rows) {
 		anchor := firstAtOrAfter(rows, (bounds.minOrd(rows[pick])+PrefixGridRowStep/2)/PrefixGridRowStep*PrefixGridRowStep)
@@ -102,15 +103,67 @@ func advanceCutoff(rows []api.Message, alloc workingSetAllocation, floor int) in
 		}
 		if anchor > floor && anchor <= protected && anchor-pick <= maxOvershoot {
 			anchorStart := min(completeExchangeStart(rows, anchor), protected)
-			// Require the aligned grid suffix to preserve the full feasible
-			// policy reserve across every dimension (anchorStart >= pickStart),
-			// without collapsing a constrained window to protected unless pickStart already does.
-			if anchorStart >= pickStart && (anchorStart < protected || pickStart == protected) {
-				return anchorStart
+			if anchorStart < protected || pickStart == protected {
+				if anchorStart >= pickStart || denseGridAnchorEligible(rows, alloc, reserveAlloc, floor, anchorStart) {
+					return anchorStart
+				}
 			}
 		}
 	}
 	return pickStart
+}
+
+// denseGridAnchorEligible reports whether a backward grid snap (anchorStart < pickStart)
+// is eligible to preserve dense phase alignment or an initial shared tail grid.
+// It requires dense canonical ordinals, a grid-capable window under the binding
+// dimensions, hard-budget satisfaction, and at least half of the policy reserve
+// remaining as headroom in every binding dimension.
+func denseGridAnchorEligible(rows []api.Message, alloc, reserveAlloc workingSetAllocation, floor, anchorStart int) bool {
+	if alloc.rows < PrefixGridRowStep || anchorStart <= floor || !denseCanonicalOrdinals(rows, anchorStart) {
+		return false
+	}
+	if canonicalSuffixUsage(rows, floor).rows < PrefixGridRowStep {
+		return false
+	}
+	used := canonicalSuffixUsage(rows, anchorStart)
+	if used.exceeds(alloc) {
+		return false
+	}
+	return headroomRetainsHalfReserve(alloc.rows, reserveAlloc.rows, used.rows) &&
+		headroomRetainsHalfReserve(alloc.tokens, reserveAlloc.tokens, used.tokens) &&
+		headroomRetainsHalfReserve(alloc.bytes, reserveAlloc.bytes, used.bytes)
+}
+
+func headroomRetainsHalfReserve(limit, reserveLimit, used int) bool {
+	if limit <= 0 || used <= reserveLimit {
+		return true
+	}
+	reserve := limit - reserveLimit
+	return (limit - used) >= reserve/2
+}
+
+func canonicalSuffixUsage(rows []api.Message, from int) workingSetUsage {
+	var used workingSetUsage
+	for i := max(0, from); i < len(rows); i++ {
+		if !isProjectedHistoryMetadata(rows[i]) {
+			used.add(rows[i])
+		}
+	}
+	return used
+}
+
+func denseCanonicalOrdinals(rows []api.Message, from int) bool {
+	var prev int64
+	for i := max(0, from); i < len(rows); i++ {
+		if isProjectedHistoryMetadata(rows[i]) || rows[i].Ord <= 0 {
+			continue
+		}
+		if prev > 0 && rows[i].Ord != prev+1 {
+			return false
+		}
+		prev = rows[i].Ord
+	}
+	return prev > 0
 }
 
 // selectCutoff keeps a held ordinal while the rows from it fit, and otherwise

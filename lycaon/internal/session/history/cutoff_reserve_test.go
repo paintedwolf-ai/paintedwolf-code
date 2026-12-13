@@ -347,9 +347,13 @@ func TestConstrainedWindowsHoldAndLeaveFeasibleReserve(t *testing.T) {
 		cfg := compaction.DefaultCompactionConfig()
 		cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 65536, 40000, 20000
 		svc, sqlStore, sess := stableTurnSession(t, cfg)
-		body := strings.Repeat("recorded observation ", 16)
-		seedTurn(t, sqlStore, sess.ID, 40, body)
-		frame := strings.Repeat("Standing instructions. ", 5000)
+		// Seed a small prefix so step 0 fits and consumes the initial state_rebuilt
+		// receipt without triggering a same-step fit cut. A large frame leaves ~7k-8k
+		// tokens for history under the 40k hard ceiling, which is independently tighter
+		// than activeTurnAllocation (128 rows / 16384 tokens / 65536 bytes).
+		body := strings.Repeat("recorded observation ", 60)
+		seedTurn(t, sqlStore, sess.ID, 6, body)
+		frame := strings.Repeat("Standing instructions. ", 5500)
 		budgets := fixedBudgets{window: cfg.ModelContextWindow}
 
 		sawFitAdvance := false
@@ -366,6 +370,9 @@ func TestConstrainedWindowsHoldAndLeaveFeasibleReserve(t *testing.T) {
 			facts := fitted.Debug.HistoryCut
 			if facts.Change == cutoffFitAdvanced {
 				sawFitAdvance = true
+				if facts.FitOrd <= 0 {
+					t.Fatalf("step %d: fit advance missing FitOrd: %+v", step, facts)
+				}
 				if facts.LimitingDimension != cutoffLimitTokens {
 					t.Fatalf("step %d: fit advance limitingDimension = %q, want tokens", step, facts.LimitingDimension)
 				}
