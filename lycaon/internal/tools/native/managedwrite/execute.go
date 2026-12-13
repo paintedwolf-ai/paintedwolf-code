@@ -197,7 +197,7 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 	writeCtx := secretcap.WithResolution(ctx, resolution)
 
 	writeRes, err := deps.Write.Apply(writeCtx, native.WriteInput{
-		Path:        source.Abs,
+		Path:        bound.Resolved.Abs,
 		Content:     newText,
 		Admission:   native.WriteExecutionPinned,
 		Destination: destination,

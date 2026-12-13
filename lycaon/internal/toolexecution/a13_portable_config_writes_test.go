@@ -403,6 +403,67 @@ func TestA13ScalarTargetValidationPrecedesSecretResolution(t *testing.T) {
 	exposure.Absent(t, raw, h.newVal)
 }
 
+// TestA13PortableEditEquivalentsAndRevisionConflict exercises line ranges,
+// EOF/no-final-newline preservation, indentation preservation, paths with
+// spaces, and same-destination revision conflict detection.
+func TestA13PortableEditEquivalentsAndRevisionConflict(t *testing.T) {
+	allEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
+	testutil.FailErr(t, "effects", err)
+	h := newA13Harness(t, sandbox.ToolProfile{ID: "implement", CommandEffects: allEffects})
+
+	// 1. Line range + indentation + no-final-newline + path with spaces via sed.
+	spacedPath := filepath.Join(h.fixture.Dir, "my configs", "service.env")
+	testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(spacedPath), 0o755))
+	initial := "  # header\n  TOKEN=placeholder\n  TOKEN=keep-line-3\n  TAIL=no-nl"
+	testutil.FailErr(t, "seed service.env", os.WriteFile(spacedPath, []byte(initial), 0o600))
+
+	out, raw, err := h.run(t.Context(), `sed -i "2,2s|placeholder|$NEW|" "my configs/service.env"`)
+	testutil.FailErr(t, "sed line range", err)
+	if out.Status != 0 {
+		t.Fatalf("sed line range failed: status=%d raw=%s", out.Status, raw)
+	}
+	got, err := os.ReadFile(spacedPath)
+	testutil.FailErr(t, "read service.env", err)
+	want := "  # header\n  TOKEN=" + h.newVal + "\n  TOKEN=keep-line-3\n  TAIL=no-nl"
+	if string(got) != want {
+		t.Fatalf("service.env = %q, want %q", string(got), want)
+	}
+	exposure.Absent(t, raw, h.newVal)
+
+	// 2. Same-destination revision race: disk changes before commit -> conflict, no overwrite, delivery withheld.
+	racePath := filepath.Join(h.fixture.Dir, "race.yaml")
+	testutil.FailErr(t, "seed race.yaml", os.WriteFile(racePath, []byte("password: old\n"), 0o600))
+	usesBefore, err := h.sec.Service.Uses(t.Context(), "proj-a13", h.newRef, 0)
+	testutil.FailErr(t, "uses before race", err)
+
+	origConfigure := h.fixture.Configure
+	h.fixture.Configure = func(tc *tools.ToolContext) {
+		origConfigure(tc)
+		tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error {
+			// Simulate concurrent external writer mutating race.yaml during review.
+			return os.WriteFile(racePath, []byte("password: concurrent-external-write\n"), 0o600)
+		}
+	}
+	out, raw, runErr := h.run(t.Context(), `yq -i --arg v "$NEW" '.password = $v' race.yaml`)
+	if runErr == nil && out.Status == 0 {
+		t.Fatalf("expected revision conflict, got success: %s", raw)
+	}
+	disk, err := os.ReadFile(racePath)
+	testutil.FailErr(t, "read race.yaml", err)
+	if string(disk) != "password: concurrent-external-write\n" {
+		t.Fatalf("concurrent write was overwritten: %q", string(disk))
+	}
+	usesAfter, err := h.sec.Service.Uses(t.Context(), "proj-a13", h.newRef, 0)
+	testutil.FailErr(t, "uses after race", err)
+	if len(usesAfter.Items) > len(usesBefore.Items) {
+		latest := usesAfter.Items[0]
+		if latest.Delivery == secretcap.DeliveryHandedOff {
+			t.Fatalf("failed race commit recorded DeliveryHandedOff: %+v", latest)
+		}
+	}
+	exposure.Absent(t, raw, h.newVal)
+}
+
 // TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks verifies that
 // explicit profile denies (write, edit, jq_edit) and read-only profiles block
 // portable secret writes with zero secret resolutions.

@@ -349,7 +349,7 @@ func parseLiteralPathQuery(q *gojq.Query) ([]nativejq.ScalarPathStep, bool) {
 		return nil, false
 	}
 	for _, suffix := range term.SuffixList {
-		if suffix == nil || suffix.Optional || suffix.Iter || suffix.Bind != nil || suffix.Index == nil {
+		if suffix == nil || suffix.Optional || suffix.Iter || suffix.Index == nil {
 			return nil, false
 		}
 		step, ok := parseLiteralIndex(suffix.Index)
@@ -388,7 +388,7 @@ func parseLiteralBracketQuery(q *gojq.Query) (nativejq.ScalarPathStep, bool) {
 		return nativejq.ScalarPathStep{}, false
 	}
 	switch q.Term.Type {
-	case gojq.TermTypeStr:
+	case gojq.TermTypeString:
 		if q.Term.Str == nil || len(q.Term.Str.Queries) > 0 {
 			return nativejq.ScalarPathStep{}, false
 		}

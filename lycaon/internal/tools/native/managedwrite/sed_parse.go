@@ -77,8 +77,8 @@ func ParseSedRequest(bound commandprogram.BoundArgv, rawArgv commandprogram.Fiel
 	}
 
 	operands := bound.Operands()
-	// Handle BSD-style `sed -i '' -e SCRIPT FILE` empty backup suffix operand.
-	if hasExpr && len(operands) > 0 && operands[0].Value == "" {
+	// Handle BSD-style `sed -i '' ...` empty backup suffix operand.
+	if len(operands) > 0 && operands[0].Value == "" {
 		operands = operands[1:]
 	}
 	if !hasExpr {
