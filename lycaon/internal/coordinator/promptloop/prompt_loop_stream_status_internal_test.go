@@ -308,7 +308,7 @@ func TestCollectPromptStreamReceiptAccountingOnUncertainVsAnsweredFailure(t *tes
 
 	t.Run("definite answered 503 voids receipt", func(t *testing.T) {
 		ledger := &recordingCostLedger{}
-		turn := &modelTurn{Deps: ModelDeps{Cost: ledger}}
+		turn := &modelTurn{Deps: ModelDeps{Cost: ledger}, Context: &turnContext{}}
 		client := scriptedStreamClient{fn: func(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 			providerretry.RequestDeliveryBudget(ctx, nil).ObserveAttemptOutcome(true, true)
 			return nil, &failure.ProviderOverloadedError{ProviderID: "p", Model: "m", Status: 503}
@@ -324,7 +324,7 @@ func TestCollectPromptStreamReceiptAccountingOnUncertainVsAnsweredFailure(t *tes
 
 	t.Run("written silent expiry marks receipt unknown", func(t *testing.T) {
 		ledger := &recordingCostLedger{}
-		turn := &modelTurn{Deps: ModelDeps{Cost: ledger}}
+		turn := &modelTurn{Deps: ModelDeps{Cost: ledger}, Context: &turnContext{}}
 		client := scriptedStreamClient{fn: func(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 			providerretry.RequestDeliveryBudget(ctx, nil).ObserveAttemptOutcome(true, false)
 			return nil, &failure.ProviderSilentError{ProviderID: "p", Model: "m", Attempts: 1, Writes: 1, UncertainDelivery: true}
@@ -340,7 +340,7 @@ func TestCollectPromptStreamReceiptAccountingOnUncertainVsAnsweredFailure(t *tes
 
 	t.Run("cancellation after observed write preserves uncertainty even when cause replaces error", func(t *testing.T) {
 		ledger := &recordingCostLedger{}
-		turn := &modelTurn{Deps: ModelDeps{Cost: ledger}}
+		turn := &modelTurn{Deps: ModelDeps{Cost: ledger}, Context: &turnContext{}}
 		ctx, cancel := context.WithCancel(t.Context())
 		client := scriptedStreamClient{fn: func(streamCtx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 			providerretry.RequestDeliveryBudget(streamCtx, nil).ObserveAttemptOutcome(true, false)
