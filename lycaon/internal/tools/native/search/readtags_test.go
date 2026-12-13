@@ -3,6 +3,8 @@ package search
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -21,13 +23,36 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-const pinnedReadtagsOracle = "/tmp/pw-ics-oracles-darwin-arm64/bin/readtags"
-
 func oracleReadtagsPath() string {
-	if fi, err := os.Stat(pinnedReadtagsOracle); err == nil && !fi.IsDir() {
-		return pinnedReadtagsOracle
+	bin := strings.TrimSpace(os.Getenv("PW_READTAGS_ORACLE"))
+	if bin == "" {
+		return ""
+	}
+	if fi, err := os.Stat(bin); err == nil && !fi.IsDir() {
+		return bin
 	}
 	return ""
+}
+
+func oracleReadtagsSHA256(bin string) string {
+	if bin == "" {
+		return ""
+	}
+	data, err := os.ReadFile(bin) // #nosec G304 -- explicit opt-in test oracle path
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func requireReadtagsOracleIfEnabled(t *testing.T) string {
+	t.Helper()
+	bin := oracleReadtagsPath()
+	if os.Getenv("PW_REQUIRE_READTAGS_ORACLE") == "1" && bin == "" {
+		t.Fatalf("PW_REQUIRE_READTAGS_ORACLE=1 but PW_READTAGS_ORACLE (%q) is missing or unreadable", os.Getenv("PW_READTAGS_ORACLE"))
+	}
+	return bin
 }
 
 func runOracleReadtags(t *testing.T, dir, stdin string, args ...string) (string, string, int) {
@@ -571,6 +596,7 @@ func TestReadtagsSortDetectionAndBinarySearch(t *testing.T) {
 		},
 	}
 
+	oracleBin := requireReadtagsOracleIfEnabled(t)
 	oracleCount := 0
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -581,17 +607,24 @@ func TestReadtagsSortDetectionAndBinarySearch(t *testing.T) {
 			if r.stdout != tc.wantOut {
 				t.Fatalf("stdout mismatch:\ngot:  %q\nwant: %q", r.stdout, tc.wantOut)
 			}
-			if oracleReadtagsPath() != "" {
+			if oracleBin != "" {
 				oracleCount++
 				oOut, oErr, oCode := runOracleReadtags(t, h.root, "", tc.args...)
-				if oCode != r.result.Status || oOut != r.stdout {
-					t.Fatalf("oracle mismatch for %v:\nnative: rc=%d out=%q\noracle: rc=%d out=%q err=%q",
-						tc.args, r.result.Status, r.stdout, oCode, oOut, oErr)
+				if oCode != r.result.Status || oOut != r.stdout || (oErr != "") != (r.stderr != "") {
+					t.Fatalf("oracle mismatch for %v:\nnative: rc=%d out=%q err=%q\noracle: rc=%d out=%q err=%q",
+						tc.args, r.result.Status, r.stdout, r.stderr, oCode, oOut, oErr)
 				}
 			}
 		})
 	}
-	t.Logf("sort-detection differential oracle comparisons executed: %d", oracleCount)
+	if oracleBin != "" && oracleCount != len(cases) {
+		t.Fatalf("expected %d sort-detection oracle comparisons, executed %d", len(cases), oracleCount)
+	}
+	if os.Getenv("PW_REQUIRE_READTAGS_ORACLE") == "1" && oracleCount == 0 {
+		t.Fatal("PW_REQUIRE_READTAGS_ORACLE=1 but 0 sort-detection oracle comparisons executed")
+	}
+	t.Logf("sort-detection differential oracle comparisons executed: %d / %d (bin=%s sha256=%s)",
+		oracleCount, len(cases), oracleBin, oracleReadtagsSHA256(oracleBin))
 }
 
 type recordingSpillStorage struct {
@@ -768,7 +801,7 @@ func TestReadtagsPinnedOracleCorpus(t *testing.T) {
 		{"dsl-F-regex-capture", []string{"-F", `(list (#/^([A-Z][a-z]+)([A-Z][a-z]+)$/ $name 1 "no") "+" (#/^([A-Z][a-z]+)([A-Z][a-z]+)$/ $name 2 "no") #t)`, "-", "SearchSource"}},
 	}
 
-	oracleBin := oracleReadtagsPath()
+	oracleBin := requireReadtagsOracleIfEnabled(t)
 	oracleExecuted := 0
 	for _, tc := range cases {
 		t.Run(tc.id, func(t *testing.T) {
@@ -782,17 +815,48 @@ func TestReadtagsPinnedOracleCorpus(t *testing.T) {
 			if oracleBin != "" {
 				oracleExecuted++
 				oOut, oErr, oCode := runOracleReadtags(t, h.root, "", tc.args...)
-				if oCode != r.result.Status || oOut != r.stdout {
+				if oCode != r.result.Status || oOut != r.stdout || (oErr != "") != (r.stderr != "") {
 					t.Fatalf("oracle mismatch for %s (%v):\nnative: rc=%d out=%q err=%q\noracle: rc=%d out=%q err=%q",
 						tc.id, tc.args, r.result.Status, r.stdout, r.stderr, oCode, oOut, oErr)
 				}
 			}
 		})
 	}
-	if oracleBin != "" && oracleExecuted != len(cases) {
-		t.Fatalf("expected %d oracle comparisons, executed %d", len(cases), oracleExecuted)
+	// Verify diagnostic parity on error cases (missing tags file, malformed -Q expression).
+	for _, errCase := range []struct {
+		id   string
+		args []string
+	}{
+		{"diag-missing-tags", []string{"-t", "nonexistent.tags", "-l"}},
+		{"diag-bad-filter-expr", []string{"-Q", "(eq? $name", "-l"}},
+	} {
+		t.Run(errCase.id, func(t *testing.T) {
+			r := h.exec("", append([]string{"readtags"}, errCase.args...)...)
+			if r.result.Status == 0 && r.err == nil {
+				t.Fatalf("expected non-zero status for %s", errCase.id)
+			}
+			if r.stderr == "" && r.err == nil {
+				t.Fatalf("expected diagnostic stderr or error for %s", errCase.id)
+			}
+			if oracleBin != "" {
+				oracleExecuted++
+				oOut, oErr, oCode := runOracleReadtags(t, h.root, "", errCase.args...)
+				if oCode == 0 || oErr == "" || oOut != r.stdout {
+					t.Fatalf("oracle diagnostic mismatch for %s: native=(rc=%d out=%q err=%q) oracle=(rc=%d out=%q err=%q)",
+						errCase.id, r.result.Status, r.stdout, r.stderr, oCode, oOut, oErr)
+				}
+			}
+		})
 	}
-	t.Logf("pinned readtags v6.2.0 oracle corpus executed: %d / %d (oracle present: %v)", oracleExecuted, len(cases), oracleBin != "")
+	wantOracle := len(cases) + 2
+	if oracleBin != "" && oracleExecuted != wantOracle {
+		t.Fatalf("expected %d oracle comparisons, executed %d", wantOracle, oracleExecuted)
+	}
+	if os.Getenv("PW_REQUIRE_READTAGS_ORACLE") == "1" && oracleExecuted == 0 {
+		t.Fatal("PW_REQUIRE_READTAGS_ORACLE=1 but 0 oracle comparisons executed")
+	}
+	t.Logf("pinned readtags oracle corpus executed: %d / %d (bin=%s sha256=%s)",
+		oracleExecuted, wantOracle, oracleBin, oracleReadtagsSHA256(oracleBin))
 }
 
 func TestReadtagsProjectTagsAboveUICaps(t *testing.T) {
@@ -834,6 +898,39 @@ func TestReadtagsProjectTagsAboveUICaps(t *testing.T) {
 	}
 	if !strings.HasPrefix(lines[len(lines)-1], "Decl_54_11\tpkg/p54/file.go\t14;\"\tkind:function\tline:14") {
 		t.Fatalf("unexpected last line: %q", lines[len(lines)-1])
+	}
+
+	// Materialize generated project-tags and verify differential parity with concrete tags + pinned oracle.
+	matPath := filepath.Join(h.root, "materialized.tags")
+	matHeader := "!_TAG_FILE_FORMAT\t2\t//\n!_TAG_FILE_SORTED\t1\t//\n"
+	testutil.FailErr(t, "write materialized.tags", os.WriteFile(matPath, []byte(matHeader+r.stdout), 0o600))
+	rPrefixProj := h.exec("", "readtags", "--project-tags", "-ne", "-p", "Decl_10_")
+	rPrefixMat := h.exec("", "readtags", "-t", "materialized.tags", "-ne", "-p", "Decl_10_")
+	if rPrefixProj.err != nil || rPrefixMat.err != nil || rPrefixProj.stdout != rPrefixMat.stdout {
+		t.Fatalf("materialized parity mismatch: proj=(%v, %q) mat=(%v, %q)",
+			rPrefixProj.err, rPrefixProj.stdout, rPrefixMat.err, rPrefixMat.stdout)
+	}
+	if oracleBin := requireReadtagsOracleIfEnabled(t); oracleBin != "" {
+		oOut, oErr, oCode := runOracleReadtags(t, h.root, "", "-t", "materialized.tags", "-ne", "-p", "Decl_10_")
+		if oCode != 0 || oErr != "" || oOut != rPrefixProj.stdout {
+			t.Fatalf("materialized oracle mismatch: native=%q oracle=(rc=%d out=%q err=%q)",
+				rPrefixProj.stdout, oCode, oOut, oErr)
+		}
+	}
+
+	// Verify tight ProgramMemory refuses during declaration collection (RowBudget)
+	// before retaining all 660 rows, and releases all working bytes cleanly.
+	tightMem, memErr := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 8 << 10, State: 8 << 10})
+	if memErr != nil {
+		t.Fatalf("NewProgramMemory(tight project-tags): %v", memErr)
+	}
+	h.owners.Revisions.Memory = tightMem
+	rTight := h.exec("", "readtags", "--project-tags", "-ne", "-l")
+	if rTight.err == nil && rTight.result.Status == 0 {
+		t.Fatalf("expected tight ProgramMemory to refuse 660 generated declarations, got status=0")
+	}
+	if inUse := tightMem.InUse(); inUse.Working != 0 || inUse.State != 0 {
+		t.Fatalf("tight project-tags leaked ProgramMemory: inUse=%+v", inUse)
 	}
 }
 
