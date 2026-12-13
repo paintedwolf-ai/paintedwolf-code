@@ -144,20 +144,40 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	}
 	model := p.ResolveModel(req)
 	input := p.buildConverseInput(req, model)
+	budget := providerretry.RequestDeliveryBudget(ctx, nil)
+	attempt := providerretry.ProviderAttempt{ProviderID: p.id, Model: model, Policy: p.httpRetry}
 	var lastErr error
 	var fault providerretry.Fault
-	var attempts int
+	var retryAfter time.Duration
 	retries := 0
-	for attempt := 0; ; attempt++ {
-		attempts = attempt + 1
-		admission, admitErr := (providerretry.ProviderAttempt{ProviderID: p.id, Model: model, Policy: p.httpRetry}).Admission(ctx)
+	for {
+		retryAfter = 0
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		admission, capExpired, admitErr := attempt.AdmitWithinCapacity(ctx, budget)
 		if admitErr != nil {
 			return nil, admitErr
+		}
+		if capExpired {
+			lastCapFault, lastCapRetryAfter, ok := budget.CapacityFaultState()
+			if !ok {
+				return nil, providerretry.ExhaustedHTTPError(p.id, model, http.StatusServiceUnavailable, budget.Attempts(), providerretry.ErrCapacityWindowExpired)
+			}
+			var detail error
+			if lastCapFault.Err != nil {
+				detail = fmt.Errorf("bedrock: converse: %w", lastCapFault.Err)
+			}
+			err := providerretry.ExhaustedHTTPError(p.id, model, lastCapFault.Status, budget.Attempts(), detail)
+			p.httpRetry.ApplyRetryAfter(err, lastCapFault, lastCapRetryAfter)
+			return nil, err
 		}
 		obsCtx, readObs := httpclient.Observe(ctx)
 		started := time.Now()
 		out, err := client.Converse(obsCtx, input)
+		obs := readObs()
 		if err == nil {
+			budget.ObserveAttempt(obs.Delivered())
 			if err := admission.Succeeded(ctx); err != nil {
 				return nil, err
 			}
@@ -187,34 +207,58 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 			return nil, failure.InterruptedResponse(ctx, p.id, model, err)
 		}
 		var sent bool
-		fault, sent = classifyConverse(ctx, readObs(), time.Since(started), err)
+		fault, sent = classifyConverse(ctx, obs, time.Since(started), err)
 		if fault.Kind == providerretry.FaultCanceled {
 			return nil, fault.Err
 		}
 		if !sent {
 			return nil, fmt.Errorf("bedrock: converse: %w", err)
 		}
+		fault.Delivery = budget.ObserveAttempt(obs.Delivered())
 		if fault.Kind == providerretry.FaultRateLimited && admission != nil {
-			if err := admission.Limited(ctx, nil, p.httpRetry); err != nil {
+			if err := admission.Limited(ctx, fault.Header, p.httpRetry); err != nil {
 				return nil, err
 			}
 			if p.httpRetry.RateLimit.Adaptive {
 				continue
 			}
 		}
+		if fault.Kind == providerretry.FaultCapacity {
+			delay, wakeAt, allowed, plannedRetryAfter := p.httpRetry.PlanCapacityRetry(ctx, budget, p.id, model, fault)
+			budget.NoteCapacityFault(fault, plannedRetryAfter)
+			retryAfter = plannedRetryAfter
+			if !allowed {
+				break
+			}
+			expired, waitErr := p.httpRetry.WaitCapacityRetry(ctx, budget, p.id, model, fault, delay, wakeAt)
+			if waitErr != nil {
+				return nil, waitErr
+			}
+			if expired {
+				break
+			}
+			continue
+		}
 		if !providerretry.ShouldRetryFault(p.httpRetry, retries, fault) {
 			break
 		}
-		if waitErr := providerretry.AwaitFaultRetry(ctx, p.httpRetry, retries, fault); waitErr != nil {
+		delay := providerretry.WaitForFault(p.httpRetry, retries, fault)
+		if waitErr := attempt.AwaitFaultWithLease(ctx, budget, retries, fault, delay); waitErr != nil {
+			if errors.Is(waitErr, providerretry.ErrCapacityWindowExpired) {
+				break
+			}
 			return nil, waitErr
 		}
 		retries++
 	}
+	attempts := budget.Attempts()
 	if fault.Transport() {
 		return nil, providerretry.TransportFaultError(p.id, model, fault, attempts)
 	}
 	wrapped := fmt.Errorf("bedrock: converse: %w", lastErr)
-	return nil, providerretry.ExhaustedHTTPError(p.id, model, fault.Status, attempts, wrapped)
+	err = providerretry.ExhaustedHTTPError(p.id, model, fault.Status, attempts, wrapped)
+	p.httpRetry.ApplyRetryAfter(err, fault, retryAfter)
+	return nil, err
 }
 
 // classifyConverse maps a Converse failure onto providerretry's fault kinds:
@@ -226,6 +270,7 @@ func classifyConverse(ctx context.Context, obs httpclient.RequestObservation, el
 	}
 	if bedrockAnswered(err) {
 		fault = providerretry.FaultForStatus(bedrockAnsweredStatus(err), err)
+		fault.Header = bedrockResponseHeaders(err)
 		fault.Elapsed = elapsed
 		return fault, true
 	}
@@ -422,6 +467,15 @@ func bedrockResponseStatus(err error) int {
 		return responseErr.HTTPStatusCode()
 	}
 	return 0
+}
+
+// bedrockResponseHeaders recovers HTTP headers (e.g. Retry-After) when the SDK wrapped a response.
+func bedrockResponseHeaders(err error) http.Header {
+	var responseErr *smithyhttp.ResponseError
+	if errors.As(err, &responseErr) && responseErr.Response != nil {
+		return responseErr.Response.Header
+	}
+	return nil
 }
 
 // bedrockRetryStatus maps typed Converse faults onto the statuses the

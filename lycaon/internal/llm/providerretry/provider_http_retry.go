@@ -14,17 +14,22 @@ import (
 
 // ProviderHTTPRetry defines one provider's retry policy.
 type ProviderHTTPRetry struct {
-	Availability *ProviderAvailabilityRetry `yaml:"availability,omitempty"`
-	RateLimit    *ProviderRatePolicy        `yaml:"rate_limit,omitempty"`
-	rateGate     *ProviderRateGate
-	rateOrigin   string
-	MaxRetries   int                     `yaml:"max_retries"`
-	MaxWaitMs    int                     `yaml:"max_wait_ms"`
-	BackoffMs    []int                   `yaml:"backoff_ms"`
-	Statuses     []int                   `yaml:"statuses"`
-	WaitHeaders  []string                `yaml:"wait_headers"`
-	Capacity     *ProviderHTTPRetry      `yaml:"capacity,omitempty"`
-	Transport    *ProviderTransportRetry `yaml:"transport,omitempty"`
+	Availability        *ProviderAvailabilityRetry `yaml:"availability,omitempty"`
+	RateLimit           *ProviderRatePolicy        `yaml:"rate_limit,omitempty"`
+	rateGate            *ProviderRateGate
+	rateOrigin          string
+	capacitySchedule    *CapacityRetrySchedule
+	capacityCoordinator CapacityCoordinator
+	clock               func() time.Time
+	sleep               func(context.Context, time.Duration) error
+	capacityJitter      func(time.Duration) time.Duration
+	MaxRetries          int                      `yaml:"max_retries"`
+	MaxWaitMs           int                      `yaml:"max_wait_ms"`
+	BackoffMs           []int                    `yaml:"backoff_ms"`
+	Statuses            []int                    `yaml:"statuses"`
+	WaitHeaders         []string                 `yaml:"wait_headers"`
+	Capacity            *ProviderCapacityMapping `yaml:"capacity,omitempty"`
+	Transport           *ProviderTransportRetry  `yaml:"transport,omitempty"`
 }
 
 // ProviderTransportRetry handles faults without a status.
@@ -84,15 +89,14 @@ func (p ProviderHTTPRetry) AllowsStatus(code int) bool {
 	return false
 }
 
-// PolicyForStatus returns the nested capacity schedule when it handles the status.
+// PolicyForStatus returns the effective status retry policy.
 func (p ProviderHTTPRetry) PolicyForStatus(status int) ProviderHTTPRetry {
-	if p.Capacity != nil && slices.Contains(p.Capacity.Statuses, status) {
-		cap := *p.Capacity
-		cap.Capacity = nil
-		return cap
-	}
 	out := p
 	out.Capacity = nil
+	if p.Capacity != nil && p.Capacity.AllowsStatus(status) {
+		out.Statuses = append([]int(nil), p.Capacity.Statuses...)
+		out.WaitHeaders = append([]string(nil), p.Capacity.WaitHeaders...)
+	}
 	return out
 }
 
@@ -106,6 +110,10 @@ func (p ProviderHTTPRetry) Clone() ProviderHTTPRetry {
 	if p.RateLimit != nil {
 		policy := *p.RateLimit
 		out.RateLimit = &policy
+	}
+	if p.capacitySchedule != nil {
+		sched := *p.capacitySchedule
+		out.capacitySchedule = &sched
 	}
 	if p.BackoffMs != nil {
 		out.BackoffMs = append([]int(nil), p.BackoffMs...)
@@ -186,37 +194,13 @@ func ValidateHTTPRetry(p ProviderHTTPRetry) error {
 			}
 		}
 	}
-	if err := validateHTTPRetryCapacity(p); err != nil {
+	if p.Capacity != nil && !p.Capacity.Disabled && p.Availability != nil {
+		return fmt.Errorf("http_retry.availability cannot be combined with an active http_retry.capacity mapping")
+	}
+	if err := validateCapacityMapping(p); err != nil {
 		return err
 	}
 	return validateHTTPRetryTransport(p.Transport)
-}
-
-func validateHTTPRetryCapacity(p ProviderHTTPRetry) error {
-	if p.Capacity == nil {
-		return nil
-	}
-	if p.Capacity.Capacity != nil {
-		return fmt.Errorf("http_retry.capacity must not nest another capacity block")
-	}
-	if p.Capacity.RateLimit != nil {
-		return fmt.Errorf("http_retry.capacity must not define rate_limit")
-	}
-	if p.Capacity.Transport != nil {
-		return fmt.Errorf("http_retry.capacity must not nest a transport block; transport is status-independent")
-	}
-	if p.Capacity.Availability != nil {
-		return fmt.Errorf("http_retry.availability belongs on the root policy")
-	}
-	if err := ValidateHTTPRetry(*p.Capacity); err != nil {
-		return fmt.Errorf("http_retry.capacity: %w", err)
-	}
-	for _, s := range p.Capacity.Statuses {
-		if slices.Contains(p.Statuses, s) {
-			return fmt.Errorf("http_retry.statuses and http_retry.capacity.statuses both name %d", s)
-		}
-	}
-	return nil
 }
 
 func validateHTTPRetryTransport(t *ProviderTransportRetry) error {
@@ -254,11 +238,13 @@ func ShouldRetry(policy ProviderHTTPRetry, attempt int, status int) bool {
 	if !policy.AllowsStatus(status) {
 		return false
 	}
-	sub := policy.PolicyForStatus(status)
-	if sub.MaxRetries <= 0 {
+	if policy.Capacity != nil && policy.Capacity.AllowsStatus(status) {
+		return policy.AllowsCapacityRetry(status)
+	}
+	if policy.MaxRetries <= 0 {
 		return false
 	}
-	return attempt < sub.MaxRetries
+	return attempt < policy.MaxRetries
 }
 
 // ShouldRetryFault checks the matching retry budget.
@@ -289,6 +275,10 @@ func WaitForFault(policy ProviderHTTPRetry, attempt int, fault Fault) time.Durat
 	if policy.waitsForAvailability(fault) {
 		return policy.availabilityWait(attempt, fault)
 	}
+	if fault.Kind == FaultCapacity && policy.AllowsCapacityRetry(fault.Status) {
+		delay, _, _ := policy.capacityBackoff(attempt, fault.Header, policy.now())
+		return delay
+	}
 	if fault.Transport() {
 		t := policy.TransportPolicy()
 		return ClampWait(backoffForAttempt(t.BackoffMs, attempt), time.Duration(t.MaxWaitMs)*time.Millisecond)
@@ -298,6 +288,9 @@ func WaitForFault(policy ProviderHTTPRetry, attempt int, fault Fault) time.Durat
 
 func maxAttemptsForFault(policy ProviderHTTPRetry, fault Fault) int {
 	if policy.waitsForAvailability(fault) {
+		return 0
+	}
+	if fault.Kind == FaultCapacity && policy.AllowsCapacityRetry(fault.Status) {
 		return 0
 	}
 	if fault.Transport() {
@@ -353,10 +346,14 @@ func waitDuration(policy ProviderHTTPRetry, attempt int, hdr http.Header) time.D
 
 // Every declared server deadline is a lower bound, independent of the fallback cap.
 func headerWait(names []string, hdr http.Header) (time.Duration, bool) {
+	return headerWaitAt(names, hdr, time.Now())
+}
+
+func headerWaitAt(names []string, hdr http.Header, now time.Time) (time.Duration, bool) {
 	var longest time.Duration
 	found := false
 	for _, name := range names {
-		if delay, ok := parseWaitHeader(strings.TrimSpace(name), hdr); ok {
+		if delay, ok := parseWaitHeaderAt(strings.TrimSpace(name), hdr, now); ok {
 			longest = max(longest, delay)
 			found = true
 		}
@@ -411,7 +408,7 @@ func ClampWait(d, maxWait time.Duration) time.Duration {
 	return d
 }
 
-func parseWaitHeader(name string, hdr http.Header) (time.Duration, bool) {
+func parseWaitHeaderAt(name string, hdr http.Header, now time.Time) (time.Duration, bool) {
 	if hdr == nil {
 		return 0, false
 	}
@@ -421,7 +418,7 @@ func parseWaitHeader(name string, hdr http.Header) (time.Duration, bool) {
 	}
 	switch strings.ToLower(name) {
 	case "retry-after":
-		return parseRetryAfter(val)
+		return parseRetryAfterAt(val, now)
 	case "retry-after-ms", "x-ms-retry-after-ms":
 		return numericWait(val, time.Millisecond)
 	case "x-ratelimit-reset":
@@ -444,7 +441,7 @@ func headerGetCI(hdr http.Header, name string) string {
 	return ""
 }
 
-func parseRetryAfter(val string) (time.Duration, bool) {
+func parseRetryAfterAt(val string, now time.Time) (time.Duration, bool) {
 	val = strings.TrimSpace(val)
 	if val == "" {
 		return 0, false
@@ -462,7 +459,7 @@ func parseRetryAfter(val string) (time.Duration, bool) {
 	if err != nil {
 		return 0, false
 	}
-	d := time.Until(t)
+	d := t.Sub(now)
 	if d < 0 {
 		return 0, true
 	}
@@ -474,4 +471,39 @@ func (p ProviderHTTPRetry) BindRateGate(gate *ProviderRateGate, origin string) P
 	p.rateGate = gate
 	p.rateOrigin = origin
 	return p
+}
+
+// BindCapacitySchedule attaches the validated host capacity retry schedule.
+func (p ProviderHTTPRetry) BindCapacitySchedule(sched CapacityRetrySchedule) ProviderHTTPRetry {
+	copied := sched
+	p.capacitySchedule = &copied
+	return p
+}
+
+// BindCapacityCoordinator attaches the shared capacity wakeup coordinator.
+func (p ProviderHTTPRetry) BindCapacityCoordinator(coord CapacityCoordinator) ProviderHTTPRetry {
+	p.capacityCoordinator = coord
+	return p
+}
+
+// BindClockAndSleep injects deterministic time, sleep, and jitter functions for testing.
+func (p ProviderHTTPRetry) BindClockAndSleep(now func() time.Time, sleep func(context.Context, time.Duration) error, jitter func(time.Duration) time.Duration) ProviderHTTPRetry {
+	p.clock = now
+	p.sleep = sleep
+	p.capacityJitter = jitter
+	return p
+}
+
+func (p ProviderHTTPRetry) now() time.Time {
+	if p.clock != nil {
+		return p.clock()
+	}
+	return time.Now()
+}
+
+func (p ProviderHTTPRetry) sleepFn() func(context.Context, time.Duration) error {
+	if p.sleep != nil {
+		return p.sleep
+	}
+	return SleepHTTPRetry
 }
