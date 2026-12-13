@@ -186,4 +186,35 @@ func TestBreakLedgerResolvesCapturedWireBlocksAndDetectsAdapterMutation(t *testi
 	if unattr != 0 || len(changes) != 1 || changes[0].SourceID != "standing:core" {
 		t.Fatalf("coalesced neighbor implicated: unattr=%d changes=%+v", unattr, changes)
 	}
+
+	// Single-source system block: adapter-only wire change must be caught even if FragmentDigest is unchanged.
+	singleSys1 := []modelcall.WireBlockProvenance{{
+		Section: modelcall.ModelInputSystem, BlockIndex: 0,
+		ContentDigest: sha256.Sum256([]byte("serialized-v1")),
+		Sources:       []modelcall.PromptSourceSpan{{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v1"))}},
+	}}
+	singleSys2 := []modelcall.WireBlockProvenance{{
+		Section: modelcall.ModelInputSystem, BlockIndex: 0,
+		ContentDigest: sha256.Sum256([]byte("serialized-v2-adapter-drift")),
+		Sources:       []modelcall.PromptSourceSpan{{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v1"))}},
+	}}
+	baseSingle := newBreakBaseline([]modelcall.PromptSourceEntry{s1}, singleSys1, "ns-single", [sha256.Size]byte{})
+	chSingle, _, unattrSingle := evaluateBreakLedger(baseSingle, true, []modelcall.PromptSourceEntry{s1}, nil, singleSys2, policy, "ns-single", false, false, false, modelcall.TokenUsage{Present: true, PromptTokens: 50, CacheCreationInputTokens: 50})
+	if unattrSingle != 1 || len(chSingle) != 1 || chSingle[0].SourceID != "standing:core" {
+		t.Fatalf("single-source adapter system drift missed: unattr=%d changes=%+v", unattrSingle, chSingle)
+	}
+
+	// Merged multi-source block with unexplained wire drift while both fragments are unchanged.
+	wbDrift := []modelcall.WireBlockProvenance{{
+		Section: modelcall.ModelInputSystem, BlockIndex: 0,
+		ContentDigest: sha256.Sum256([]byte("core-v1\n\nINJECTED\n\nagents-v1")),
+		Sources: []modelcall.PromptSourceSpan{
+			{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v1"))},
+			{SourceID: "standing:agents", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("agents-v1"))},
+		},
+	}}
+	chDrift, _, unattrDrift := evaluateBreakLedger(baseCoalesced, true, []modelcall.PromptSourceEntry{s1, s2}, nil, wbDrift, policy, "ns-merged", false, false, false, modelcall.TokenUsage{Present: true, PromptTokens: 50, CacheCreationInputTokens: 50})
+	if unattrDrift != 1 || len(chDrift) != 1 || chDrift[0].ReceiptReason != "adapter_merged_block_drift" {
+		t.Fatalf("merged-block unexplained wire drift missed: unattr=%d changes=%+v", unattrDrift, chDrift)
+	}
 }

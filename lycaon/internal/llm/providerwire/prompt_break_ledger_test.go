@@ -64,11 +64,11 @@ func TestBreakLedgerSummaryPublicationPlusUnrelatedSurvivorEdit(t *testing.T) {
 			AttemptID:   "a2",
 			Sources: []modelcall.PromptSourceEntry{
 				{SourceID: "standing:sys", Tier: modelcall.PromptSourceTierStanding, ContentDigest: digestOf("standing"), ByteLen: 100, MessageIndex: 0},
-				{SourceID: "history:summary:sum1", Tier: modelcall.PromptSourceTierHistory, ContentDigest: digestOf("summary-1-2"), ByteLen: 100, MessageIndex: 1},
+				{SourceID: "history:summary:sum1", Tier: modelcall.PromptSourceTierHistory, Revision: "gen:1", ContentDigest: digestOf("summary-1-2"), ByteLen: 100, MessageIndex: 1},
 				{SourceID: "history:m3", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 3, OrdThrough: 3, ContentDigest: digestOf("survivor-MUTATED"), ByteLen: 100, MessageIndex: 2},
 			},
 			Receipts: []modelcall.PromptChangeReceipt{
-				{Kind: modelcall.ReceiptSummaryPublished, Tier: modelcall.PromptSourceTierHistory, OrdFrom: 1, OrdThrough: 2, Reason: "view_changed", Revision: "gen:1"},
+				{Kind: modelcall.ReceiptSummaryPublished, Tier: modelcall.PromptSourceTierHistory, OrdFrom: 1, OrdThrough: 2, Reason: "view_changed"},
 				{Kind: modelcall.ReceiptSummaryPublished, Tier: modelcall.PromptSourceTierHistory, SourceID: "history:summary:sum1", Reason: "view_changed", Revision: "gen:1"},
 			},
 		},

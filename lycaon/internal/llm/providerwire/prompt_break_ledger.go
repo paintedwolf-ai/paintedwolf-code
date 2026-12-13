@@ -29,6 +29,7 @@ type breakBaseline struct {
 	sources        map[string]modelcall.PromptSourceEntry
 	order          []string
 	wireShape      map[string][sha256.Size]byte
+	mergedBlocks   map[string][sha256.Size]byte
 	maxHistoryOrd  int64
 	maxHistoryIdx  int
 	cacheNamespace string
@@ -40,6 +41,7 @@ func newBreakBaseline(entries []modelcall.PromptSourceEntry, wireBlocks []modelc
 		sources:        make(map[string]modelcall.PromptSourceEntry, len(entries)),
 		order:          make([]string, 0, len(entries)),
 		wireShape:      wireShapeDigests(wireBlocks),
+		mergedBlocks:   mergedBlockDigests(wireBlocks),
 		maxHistoryIdx:  -1,
 		cacheNamespace: namespace,
 		controlsDigest: controls,
@@ -79,12 +81,16 @@ func wireShapeDigests(blocks []modelcall.WireBlockProvenance) map[string][sha256
 	}
 	bySource := make(map[string][]partFact)
 	for _, wb := range blocks {
+		merged := len(wb.Sources) > 1
 		for _, sp := range wb.Sources {
 			if sp.SourceID == "" {
 				continue
 			}
+			// Always retain the final serialized wire digest for single-source blocks
+			// so adapter-only mutations in serialized text are always caught.
+			// For merged multi-source blocks, use per-source FragmentDigest when set.
 			digest := wb.ContentDigest
-			if sp.FragmentDigest != ([sha256.Size]byte{}) {
+			if merged && sp.FragmentDigest != ([sha256.Size]byte{}) {
 				digest = sp.FragmentDigest
 			}
 			bySource[sp.SourceID] = append(bySource[sp.SourceID], partFact{
@@ -101,6 +107,24 @@ func wireShapeDigests(blocks []modelcall.WireBlockProvenance) map[string][sha256
 	for id, parts := range bySource {
 		raw, _ := json.Marshal(parts)
 		out[id] = sha256.Sum256(raw)
+	}
+	return out
+}
+
+func mergedBlockKey(wb modelcall.WireBlockProvenance) string {
+	return fmt.Sprintf("%s:%d:%d", wb.Section, wb.MessageIndex, wb.BlockIndex)
+}
+
+func mergedBlockDigests(blocks []modelcall.WireBlockProvenance) map[string][sha256.Size]byte {
+	var out map[string][sha256.Size]byte
+	for _, wb := range blocks {
+		if len(wb.Sources) <= 1 || wb.ContentDigest == ([sha256.Size]byte{}) {
+			continue
+		}
+		if out == nil {
+			out = make(map[string][sha256.Size]byte)
+		}
+		out[mergedBlockKey(wb)] = wb.ContentDigest
 	}
 	return out
 }
@@ -355,6 +379,36 @@ func evaluateBreakLedger(
 			unattributed++
 		}
 		changes = append(changes, ch)
+	}
+
+	// 3b. Detect unexplained wire drift on merged multi-source blocks whose
+	// serialized ContentDigest changed while none of their constituent sources changed.
+	for _, wb := range wireBlocks {
+		if len(wb.Sources) <= 1 || wb.ContentDigest == ([sha256.Size]byte{}) {
+			continue
+		}
+		prevDig, existed := prev.mergedBlocks[mergedBlockKey(wb)]
+		if !existed || prevDig == wb.ContentDigest {
+			continue
+		}
+		anySourceChanged := false
+		for _, sp := range wb.Sources {
+			if changedIDs[sp.SourceID] {
+				anySourceChanged = true
+				break
+			}
+		}
+		if !anySourceChanged {
+			unattributed++
+			changes = append(changes, observability.PromptCacheSemanticChange{
+				Tier:          string(wb.Sources[0].Tier),
+				SourceID:      "wire_merged:" + mergedBlockKey(wb),
+				RowKind:       string(wb.Section),
+				Cause:         observability.BreakCauseHostEdit,
+				ReceiptReason: "adapter_merged_block_drift",
+				Unattributed:  true,
+			})
+		}
 	}
 
 	wirePos := indexWirePositions(curEntries, prev, wireBlocks)
