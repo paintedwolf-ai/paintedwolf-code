@@ -13,12 +13,14 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -440,6 +442,75 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 		}
 		if msgPreOver.ToolResult.Invocation == nil || msgPreOver.ToolResult.Invocation.ID != "inv-pre-over" {
 			t.Fatalf("pre-rejected failure dropped durable Invocation receipt: %+v", msgPreOver.ToolResult.Invocation)
+		}
+	})
+
+	t.Run("command_result_projected_wire_fit_converges_for_1536_and_1024", func(t *testing.T) {
+		const startSentinel = "UTF8_START_狼🐺界"
+		stdout := startSentinel + "\n" + strings.Repeat("狼🐺界", 400)
+		payload, err := json.Marshal(map[string]any{
+			"program_id": "prog-utf8-fit",
+			"state":      "completed",
+			"status":     0,
+			"stdout":     stdout,
+			"stderr":     "",
+			"outputs": []map[string]any{{
+				"stream":      "stdout",
+				"total_bytes": len(stdout),
+				"total_lines": 11,
+				"complete":    true,
+				"truncated":   false,
+				"output_path": ".paintedwolf/tool-output/stdout.log",
+			}},
+		})
+		testutil.FailErr(t, "marshal command payload", err)
+		statusZero := 0
+		for _, capBytes := range []int{1536, 1024} {
+			loop, _ := buildLoop(t, capBytes)
+			sess := &api.Session{ID: "sess-cmd-fit", ProjectID: "proj-cmd-fit"}
+			tc := api.ToolCall{ID: "tc-cmd-fit", Name: "command", Args: map[string]any{"command": "cat utf8.txt"}}
+			run := toolInvocation{
+				content: string(payload),
+				facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeCompleted},
+				captures: toolCaptures{
+					commandProgram: &api.CommandProgramReceipt{
+						ID:         "prog-utf8-fit",
+						State:      "completed",
+						StatusCode: &statusZero,
+					},
+				},
+			}
+			_, refused := loop.Batch.fitToolOutputToProjectedWire(
+				t.Context(), sess, sess.ID, tc, "asst-cmd-fit", api.MessageOriginTool, tools.ToolContext{}, &run,
+			)
+			if refused {
+				t.Fatalf("cap=%d unexpectedly refused valid command payload: %q", capBytes, run.content)
+			}
+			msg := loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, tc, "asst-cmd-fit", api.MessageOriginTool, &run)
+			msg.ToolResult.Invocation = &api.InvocationReceipt{
+				ID:         uuid.Nil.String(),
+				Tool:       tc.Name,
+				ToolCallID: tc.ID,
+				Status:     api.InvocationStatusCompleted,
+				Invoked:    true,
+			}
+			tagged := guidance.PrependHandleTag(msg.Content, "command#9999")
+			msg.Content = tagged
+			msg.ToolResult.Content = tagged
+			msg.EvidenceHandles = []string{"command#9999"}
+			gotBytes := toolWireProjectionBytes(msg)
+			if gotBytes > capBytes {
+				t.Fatalf("cap=%d projected wire bytes = %d exceeds cap", capBytes, gotBytes)
+			}
+			if !utf8.ValidString(msg.Content) {
+				t.Fatalf("cap=%d produced invalid UTF-8", capBytes)
+			}
+			if !strings.Contains(msg.Content, startSentinel) {
+				t.Fatalf("cap=%d missing start sentinel in bounded output: %q", capBytes, msg.Content)
+			}
+			if !strings.Contains(msg.Content, "Code: TOOL_OUTPUT_TRUNCATED") {
+				t.Fatalf("cap=%d missing TOOL_OUTPUT_TRUNCATED banner: %q", capBytes, msg.Content)
+			}
 		}
 	})
 }

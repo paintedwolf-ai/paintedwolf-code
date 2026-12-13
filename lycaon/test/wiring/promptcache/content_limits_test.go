@@ -773,12 +773,15 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 			t.Fatalf("1024-byte wire tool_result = %d bytes, exceeds cap %d", tightTotal, tightCap)
 		}
 		tightJoined := strings.Join(tightBlocks, "")
-		if !strings.Contains(tightJoined, "TOOL_RESULT_TOO_LARGE") && !strings.Contains(tightJoined, "TOOL_OUTPUT_TRUNCATED") {
-			t.Fatalf("1024-byte wire tool_result missing truthful bounded delivery code: %q", tightJoined)
+		if !strings.Contains(tightJoined, "Code: TOOL_OUTPUT_TRUNCATED") {
+			t.Fatalf("1024-byte wire tool_result missing TOOL_OUTPUT_TRUNCATED notice: %q", tightJoined)
+		}
+		if strings.Contains(tightJoined, "TOOL_RESULT_TOO_LARGE") {
+			t.Fatalf("1024-byte wire tool_result unexpectedly refused instead of bounded delivery: %q", tightJoined)
 		}
 		tightSpillRel := extractSpillRelPath(tightJoined)
 		if tightSpillRel == "" {
-			t.Fatalf("1024-byte wire tool_result lost spill locator on refusal/truncation: %q", tightJoined)
+			t.Fatalf("1024-byte wire tool_result lost spill locator on truncation: %q", tightJoined)
 		}
 		tightRawSpill, rErr := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(hostDir, sessTight.ProjectID), tightSpillRel))
 		testutil.FailErr(t, "read 1024-byte spill artifact", rErr)

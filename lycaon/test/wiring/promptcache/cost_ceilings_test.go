@@ -1084,11 +1084,19 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 		testutil.FailErr(t, "marshal offline litellm cache", err)
 		testutil.FailErr(t, "write offline litellm cache", os.WriteFile(filepath.Join(cacheDir, "litellm.json"), cacheBytes, 0o600))
 
-		// Boot offline with LYCAON_LLM_MOCK=1 so NewService does not start
-		// background model-feed refresh, then clear it to "0" so RoutingClient
-		// routes through LLMService.Registry and real utility calls run.
+		// Pre-seed pricing.yaml before boot so PricingHost.SyncFromStore selects
+		// only the offline-cached litellm source and never starts an asynchronous
+		// models-dev refresh that could trigger a registry rebuild mid-dispatch.
+		configDir := filepath.Join(hostDir, "config")
+		testutil.FailErr(t, "mkdir pricing config dir", os.MkdirAll(configDir, 0o750))
+		pricingYAML := "cost_tracking_enabled: true\nsources:\n  - id: litellm\n    enabled: true\n  - id: models-dev\n    enabled: false\n  - id: ai-pricing-fyi\n    enabled: false\n"
+		testutil.FailErr(t, "write offline pricing.yaml", os.WriteFile(filepath.Join(configDir, "pricing.yaml"), []byte(pricingYAML), 0o600))
+
+		// Boot offline with LYCAON_LLM_MOCK=1 + bundled model-feed fixture so
+		// NewService does not start background network model-feed refresh, then
+		// clear it to "0" so RoutingClient routes through LLMService.Registry.
 		t.Setenv("LYCAON_LLM_MOCK", "1")
-		h := wiring.BuildForTestAt(t, hostDir, wiring.WithProductionCostPricer())
+		h := wiring.BuildForTestAt(t, hostDir, wiring.WithProductionCostPricer(), wiring.WithModelFeedFixture())
 		t.Setenv("LYCAON_LLM_MOCK", "0")
 
 		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
@@ -1105,6 +1113,21 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 			t.Fatalf("PATCH pricing status=%d body=%s", patchW.Code, patchW.Body.String())
 		}
 
+		// Persist the loopback route in the provider catalog and credential store
+		// via the supported Service mutation API so its kind ("anthropic") and
+		// identity are durable across any registry reload, then overlay the
+		// correlating loopback transport wrapper for exact wire-to-ledger IDs.
+		llmSvc := h.Sessions.Manager.Coordinator.Model.LLMService
+		requiresKey := true
+		testutil.FailErr(t, "persist loopback provider in catalog", llmSvc.PutProvider(ctx, llm.ProviderEntry{
+			ID:             routeID,
+			Kind:           "anthropic",
+			BaseURL:        srv.URL,
+			RequiresAPIKey: &requiresKey,
+			Models:         []modelinfo.Entry{{ID: modelID, ContextLength: 131072}},
+		}))
+		testutil.FailErr(t, "persist loopback provider credential", llmSvc.SetProviderCredential(ctx, routeID, "fixture-key"))
+
 		rawProv := anthropic.New(routeID, srv.URL, "fixture-key", []modelinfo.Entry{{ID: modelID, ContextLength: 131072}}).
 			WithPromptCache(claudePolicy).
 			WithHTTPClient(&http.Client{Transport: &correlationRoundTripper{base: http.DefaultTransport}})
@@ -1115,10 +1138,10 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 			modelID:  modelID,
 			bootID:   "pc10-ledger-boot1",
 		}
-		testutil.FailErr(t, "eagerly register anthropic loopback provider",
-			h.Sessions.Manager.Coordinator.Model.LLMService.Registry.Register(regProv))
+		testutil.FailErr(t, "register correlating anthropic loopback provider",
+			llmSvc.Registry.Register(regProv))
 		testutil.FailErr(t, "bind global model policy to loopback route",
-			h.Sessions.Manager.Coordinator.Model.LLMService.Policy.PutGlobal(llm.ModelPolicy{
+			llmSvc.Policy.PutGlobal(llm.ModelPolicy{
 				Coordinator: llm.ModelRef{ProviderID: routeID, Model: modelID},
 				Lite:        llm.ModelRef{ProviderID: routeID, Model: modelID},
 			}))
@@ -1324,7 +1347,7 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 		mock := llm.NewMockProvider(&llm.MockConfig{
 			Responses: []llm.MockResponseEntry{{Pattern: ".*", Text: "unpriced_ok"}},
 		})
-		h := wiring.BuildForTest(t, wiring.WithProductionCostPricer(), wiring.WithLLMClient(mock))
+		h := wiring.BuildForTest(t, wiring.WithProductionCostPricer(), wiring.WithModelFeedFixture(), wiring.WithLLMClient(mock))
 		ctx := h.OwnerCtx(t, context.Background())
 
 		patchBody := `{"cost_tracking_enabled":false,"sources":[{"id":"models-dev","enabled":true},{"id":"litellm","enabled":false},{"id":"ai-pricing-fyi","enabled":false}]}`

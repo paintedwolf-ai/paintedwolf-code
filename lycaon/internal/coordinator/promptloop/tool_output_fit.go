@@ -37,9 +37,10 @@ func toolWireProjectionBytes(msg api.Message) int {
 }
 
 // toolWireProjectionOverhead measures the initial model-facing byte overhead
-// added by transcript.Project for a MessageRoleTool payload so the first pass
-// of fitToolOutput reserves close to the final wire budget.
-func toolWireProjectionOverhead(tc api.ToolCall, origin api.MessageOrigin, run toolInvocation, toolCtx tools.ToolContext) int {
+// added by transcript.Project (and commit-time evidence handle tagging when
+// eligible) for a MessageRoleTool payload so the first pass of fitToolOutput
+// reserves close to the final wire budget.
+func toolWireProjectionOverhead(sess *api.Session, tc api.ToolCall, origin api.MessageOrigin, run toolInvocation, toolCtx tools.ToolContext) int {
 	rev, digest := invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
 	if src := run.captures.sourceRun; src != nil {
 		rev, digest = src.SourceRevision, src.SourceRootDigest
@@ -48,17 +49,25 @@ func toolWireProjectionOverhead(tc api.ToolCall, origin api.MessageOrigin, run t
 	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
 		status = api.InvocationStatusRejected
 	}
+	content := "x"
+	var handles []string
+	if run.captures.commandProgram != nil || (sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args)) {
+		const sampleHandle = "command#9999"
+		content = guidance.PrependHandleTag(content, sampleHandle)
+		handles = []string{sampleHandle}
+	}
 	probe := api.Message{
-		ID:        uuid.Nil.String(),
-		Role:      api.MessageRoleTool,
-		Origin:    origin,
-		Authority: api.ContentAuthorityNone,
-		TrustTier: api.ContentTrustTierUntrusted,
-		Content:   "x",
+		ID:              uuid.Nil.String(),
+		Role:            api.MessageRoleTool,
+		Origin:          origin,
+		Authority:       api.ContentAuthorityNone,
+		TrustTier:       api.ContentTrustTierUntrusted,
+		Content:         content,
+		EvidenceHandles: handles,
 		ToolResult: &api.ToolResult{
 			Tool:       tc.Name,
 			ToolCallID: tc.ID,
-			Content:    "x",
+			Content:    content,
 			Invocation: &api.InvocationReceipt{
 				ID:               uuid.Nil.String(),
 				Tool:             tc.Name,
@@ -191,7 +200,7 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 	}
 	framing := toolOutputFraming{
 		frameSource:     frameSource,
-		wireHeaderBytes: toolWireProjectionOverhead(tc, toolOrigin, *run, toolCtx),
+		wireHeaderBytes: toolWireProjectionOverhead(sess, tc, toolOrigin, *run, toolCtx),
 	}
 	projected := l.fitToolOutput(ctx, sess, tc.Name, tc.Args, rawContent, run.succeeded(), framing)
 	if projected.reject != nil {
@@ -244,7 +253,17 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 		if actualWireBytes <= effectiveMaxBytes {
 			return singleToolOutcome{}, false
 		}
-		framing.wireHeaderBytes += actualWireBytes - effectiveMaxBytes
+		excess := actualWireBytes - effectiveMaxBytes
+		// Use the full measured projection overhead (minus any provenance frame
+		// reserve that fitToolOutput already accounts for) so discrete-size
+		// fitters such as FitWireJSON immediately target len(content) <= len(run.content)-excess
+		// instead of creeping by excess bytes absorbed into fitter slack.
+		datamarkReserve := 0
+		if framing.frameSource != "" && strings.TrimSpace(run.content) != "" && !datamark.Framed(run.content) {
+			datamarkReserve = len(datamark.Frame(framing.frameSource, "x", time.Now().UTC())) - 1
+		}
+		measuredOverhead := actualWireBytes - len(run.content) - datamarkReserve
+		framing.wireHeaderBytes = max(framing.wireHeaderBytes+excess, measuredOverhead)
 		refit := l.fitToolOutput(ctx, sess, tc.Name, tc.Args, rawContent, run.succeeded(), framing)
 		if refit.reject != nil {
 			*run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, *run, refit.reject.Code, refit.reject.Data)

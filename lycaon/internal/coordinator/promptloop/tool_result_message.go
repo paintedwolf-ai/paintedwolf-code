@@ -349,15 +349,40 @@ func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint stri
 			return fitted + "\n\n" + banner
 		}
 		// If the verbose banner leaves too little room for valid structured JSON,
-		// use the compact structured spill banner so valid JSON and preview fit.
-		if compact := compactOutputBanner(code, facts); len(compact) < len(banner) {
-			if compactBudget := maxBytes - len(compact) - 2; compactBudget > 0 {
-				if len(jsonCandidate) <= compactBudget && len(jsonCandidate)+2+len(compact) <= maxBytes {
-					return jsonCandidate + "\n\n" + compact
+		// try progressively shorter structured spill banners while preserving both
+		// the truncation code and the durable spill locator.
+		tryStructuredBanner := func(candidateBanner string, requireSpillInBody bool) (string, bool) {
+			if len(candidateBanner) >= len(banner) {
+				return "", false
+			}
+			budget := maxBytes - len(candidateBanner) - 2
+			if budget <= 0 {
+				return "", false
+			}
+			if len(jsonCandidate) <= budget && len(jsonCandidate)+2+len(candidateBanner) <= maxBytes {
+				if !requireSpillInBody || facts.spillPath == "" || strings.Contains(jsonCandidate, facts.spillPath) {
+					return jsonCandidate + "\n\n" + candidateBanner, true
 				}
-				if fitted, ok := tooloutput.FitWireJSON(jsonCandidate, compactBudget); ok && len(fitted)+2+len(compact) <= maxBytes {
-					return fitted + "\n\n" + compact
+			}
+			if fitted, ok := tooloutput.FitWireJSON(jsonCandidate, budget); ok && len(fitted)+2+len(candidateBanner) <= maxBytes {
+				if !requireSpillInBody || facts.spillPath == "" || strings.Contains(fitted, facts.spillPath) {
+					return fitted + "\n\n" + candidateBanner, true
 				}
+			}
+			return "", false
+		}
+		if out, ok := tryStructuredBanner(compactOutputBanner(code, facts), false); ok {
+			return out
+		}
+		if facts.commandReachable && strings.TrimSpace(facts.spillPath) != "" {
+			pathOnlyFacts := compactSpillFacts{spillPath: facts.spillPath, spillCapped: facts.spillCapped}
+			if out, ok := tryStructuredBanner(compactOutputBanner(code, pathOnlyFacts), false); ok {
+				return out
+			}
+		}
+		if codeBanner := "Code: " + strings.TrimSpace(code); strings.TrimSpace(code) != "" {
+			if out, ok := tryStructuredBanner(codeBanner, true); ok {
+				return out
 			}
 		}
 		// Never byte-cut known structured JSON; signal caller to emit explicit refusal.
