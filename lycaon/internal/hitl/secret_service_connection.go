@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Account for connections the selected action option would grant alongside the secret.
