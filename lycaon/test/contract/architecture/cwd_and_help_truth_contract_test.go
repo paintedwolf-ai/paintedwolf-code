@@ -1,7 +1,6 @@
 package contract
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -25,7 +24,7 @@ import (
 
 func TestCwdRefusalPoliciesMatchRealProducers(t *testing.T) {
 	ctx := t.Context()
-	schemaDir := configlayout.SchemasDir()
+	schemaDir := configlayout.SchemasDir(configlayout.FindModuleRoot())
 	contractcheck.FailErr(t, "install anchor catalog", anchorcatalog.InstallBundled())
 	contractcheck.FailErr(t, "install OAR engine declaration", oar.InstallEngineDeclarationBundled(schemaDir))
 
@@ -117,8 +116,7 @@ func TestCwdRefusalPoliciesMatchRealProducers(t *testing.T) {
 	// terminal_open route via real terminal.OpenHandler
 	termDir := t.TempDir()
 	contractcheck.FailErr(t, "write terminal README.md", os.WriteFile(filepath.Join(termDir, "README.md"), []byte("ok\n"), 0o644))
-	bg := bgprocess.NewRegistry()
-	t.Cleanup(func() { bg.StopAll(context.Background()) })
+	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	termHandler := terminal.OpenHandler(bg)
 	termCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess-term", Agent: "implement"},
