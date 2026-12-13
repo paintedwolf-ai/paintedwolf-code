@@ -300,7 +300,7 @@ func TestTreeGrantDoesNotCoverSensitiveChildren(t *testing.T) {
 }
 
 func TestOrdinaryOutsideWriteStartsExactAndCanWiden(t *testing.T) {
-	dir := filepath.Join(filepath.VolumeName(os.TempDir())+string(filepath.Separator), "unattached", t.Name())
+	dir := filepath.Join(outsideScratchDir(t), "unattached", t.Name())
 	file := filepath.Join(dir, "out.txt")
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
