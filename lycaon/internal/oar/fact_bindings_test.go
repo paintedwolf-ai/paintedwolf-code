@@ -3,8 +3,10 @@ package oar
 import (
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"gopkg.in/yaml.v3"
@@ -625,11 +627,16 @@ cause: "{{ paintedwolf.review_reason }}"
 				reloaded.HostFacts[i].ReviewDetail = ""
 			}
 		}
-		reloaded.resolved = nil
 
 		prev := InstalledEngineDeclaration()
-		InstallEngineDeclaration(&reloaded)
-		t.Cleanup(func() { InstallEngineDeclaration(prev) })
+		if err := InstallEngineDeclaration(&reloaded); err != nil {
+			t.Fatalf("InstallEngineDeclaration(reloaded): %v", err)
+		}
+		t.Cleanup(func() {
+			if prev != nil {
+				_ = InstallEngineDeclaration(prev)
+			}
+		})
 
 		gc := NewGuardContext()
 		gc.Anchor = AnchorToolRejected
@@ -651,59 +658,134 @@ cause: "{{ paintedwolf.review_reason }}"
 }
 
 func TestHostBindingSetCachesOnceAcrossConcurrentReadsAndReload(t *testing.T) {
-	t.Parallel()
 	installed := InstalledEngineDeclaration()
 	if installed == nil {
 		t.Fatal("InstalledEngineDeclaration returned nil")
-	}
-	if installed.resolved == nil {
-		t.Fatal("InstalledEngineDeclaration must eagerly populate resolved host bindings")
 	}
 	baseSet, err := installed.HostBindingSet()
 	if err != nil {
 		t.Fatalf("HostBindingSet(installed): %v", err)
 	}
 
-	// Clone declaration without pre-populated resolved cache and exercise concurrent readers.
-	cloned := *installed
-	cloned.HostFacts = append([]HostFactDecl(nil), installed.HostFacts...)
-	for i := range cloned.HostFacts {
-		if cloned.HostFacts[i].Name == "paintedwolf.review_reason" {
-			cloned.HostFacts[i].ReviewDetail = ""
-		}
+	// Verify hostBindingsInit runs a local counted builder EXACTLY ONCE under concurrent cold reads.
+	raw, err := config.Read(config.OARProfile)
+	if err != nil {
+		t.Fatalf("config.Read(OARProfile): %v", err)
 	}
-	cloned.resolved = nil
+	coldDecl, err := ParseEngineDeclarationShape(raw)
+	if err != nil {
+		t.Fatalf("ParseEngineDeclarationShape: %v", err)
+	}
 
+	var localBuilds atomic.Int64
+	localInit := &hostBindingsInit{decl: coldDecl}
 	const readers = 8
-	sets := make([]*BindingSet, readers)
+	localSets := make([]*BindingSet, readers)
+	coldSets := make([]*BindingSet, readers)
 	var wg sync.WaitGroup
+	start := make(chan struct{})
 	for i := range readers {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			s, err := cloned.HostBindingSet()
-			if err != nil {
-				t.Errorf("concurrent HostBindingSet(cloned): %v", err)
+			<-start
+			res := localInit.get(func() *resolvedHostBindings {
+				localBuilds.Add(1)
+				return resolveHostBindingsOnce(coldDecl)
+			})
+			if res.err != nil {
+				t.Errorf("localInit.get: %v", res.err)
 				return
 			}
-			sets[idx] = s
-			_ = reservedReviewFactNames(&cloned)
+			localSets[idx] = res.set
+
+			s, err := coldDecl.HostBindingSet()
+			if err != nil {
+				t.Errorf("concurrent HostBindingSet(cold): %v", err)
+				return
+			}
+			coldSets[idx] = s
+			_ = reservedReviewFactNames(coldDecl)
 		}(i)
 	}
+	close(start)
 	wg.Wait()
 
-	if sets[0] == nil || sets[0] == baseSet {
-		t.Fatal("cloned declaration must resolve its own distinct cached BindingSet")
+	if got := localBuilds.Load(); got != 1 {
+		t.Fatalf("hostBindingsInit executed builder %d times under concurrency, want exactly 1", got)
+	}
+	if coldSets[0] == nil || coldSets[0] == baseSet {
+		t.Fatal("parsed cold declaration must resolve its own distinct BindingSet")
 	}
 	for i := 1; i < readers; i++ {
-		if sets[i] != sets[0] {
+		if localSets[i] != localSets[0] || coldSets[i] != coldSets[0] {
 			t.Fatalf("concurrent reader %d got distinct BindingSet pointer", i)
 		}
 	}
-	if reservedReviewFactNames(&cloned)["paintedwolf.review_reason"] {
-		t.Fatal("cloned declaration without review_reason review_detail must not reserve paintedwolf.review_reason")
+
+	// Shallow-copying installed and mutating HostFacts WITHOUT resetting any private field
+	// must never inherit installed's stale snapshot or mutate installed.
+	shallow := *installed
+	shallow.HostFacts = append([]HostFactDecl(nil), installed.HostFacts...)
+	for i := range shallow.HostFacts {
+		if shallow.HostFacts[i].Name == "paintedwolf.review_reason" {
+			shallow.HostFacts[i].ReviewDetail = ""
+		}
+	}
+	if reservedReviewFactNames(&shallow)["paintedwolf.review_reason"] {
+		t.Fatal("shallow-copied declaration without review_reason review_detail inherited stale reserved set")
 	}
 	if !reservedReviewFactNames(installed)["paintedwolf.review_reason"] {
 		t.Fatal("installed declaration must retain paintedwolf.review_reason in its precomputed reserved set")
+	}
+	shallowSet, err := shallow.ResolveHostBindings()
+	if err != nil {
+		t.Fatalf("shallow.ResolveHostBindings(): %v", err)
+	}
+	if shallowSet == baseSet {
+		t.Fatal("shallow.ResolveHostBindings() must not alias installed BindingSet")
+	}
+
+	// Invalid custom declarations (both env-invalid and env-valid-but-binding-invalid)
+	// must fail InstallEngineDeclaration and installDeclarationRaw BEFORE replacing the installed declaration.
+	invalid := &EngineDeclaration{Host: "invalid host!"}
+	if err := InstallEngineDeclaration(invalid); err == nil {
+		t.Fatal("InstallEngineDeclaration must reject env-invalid custom declaration")
+	}
+	if InstalledEngineDeclaration() != installed {
+		t.Fatal("failed InstallEngineDeclaration must not replace installed declaration")
+	}
+	if _, err := invalid.HostBindingSet(); err == nil {
+		t.Fatal("invalid declaration must fail HostBindingSet")
+	}
+
+	// Environment-valid but binding-invalid declaration: omits tool.rejected anchor while
+	// declaring review_detail facts (which require AnchorToolRejected), so Environment()
+	// succeeds while requireHostBindings() fails.
+	bindingInvalid := *installed
+	bindingInvalid.HostAnchors = make([]string, 0, len(installed.HostAnchors))
+	for _, a := range installed.HostAnchors {
+		if a != AnchorToolRejected {
+			bindingInvalid.HostAnchors = append(bindingInvalid.HostAnchors, a)
+		}
+	}
+	if _, err := bindingInvalid.Environment(); err != nil {
+		t.Fatalf("bindingInvalid fixture should have a valid Environment(), got %v", err)
+	}
+	if err := InstallEngineDeclaration(&bindingInvalid); err == nil || !strings.Contains(err.Error(), AnchorToolRejected) {
+		t.Fatalf("InstallEngineDeclaration must reject env-valid/binding-invalid declaration naming %s, got %v", AnchorToolRejected, err)
+	}
+	if InstalledEngineDeclaration() != installed {
+		t.Fatal("binding-invalid InstallEngineDeclaration must not replace installed declaration")
+	}
+	bindingInvalidYAML, err := yaml.Marshal(&bindingInvalid)
+	if err != nil {
+		t.Fatalf("marshal bindingInvalid: %v", err)
+	}
+	if err := installDeclarationRaw("", bindingInvalidYAML); err == nil || !strings.Contains(err.Error(), AnchorToolRejected) {
+		t.Fatalf("installDeclarationRaw must propagate binding error naming %s, got %v", AnchorToolRejected, err)
+	}
+	if InstalledEngineDeclaration() != installed {
+		t.Fatal("binding-invalid installDeclarationRaw must not replace installed declaration")
 	}
 }
