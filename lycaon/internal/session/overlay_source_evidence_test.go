@@ -165,6 +165,8 @@ func TestCompleteWriteWorkerThenHostCycleSelectsOverlayPromote(t *testing.T) {
 	if !won {
 		t.Fatal("completion claim lost")
 	}
+	// Real host wakes run after outcome delivery is acknowledged.
+	testutil.FailErr(t, "mark outcome delivered", q.MarkOutcomeDelivered(ctx, jobID))
 
 	state := mgr.Workers.State.ForSession(ctx, parent)
 	if len(state.PendingOverlayIDs) != 1 || state.PendingOverlayIDs[0] != jobID {

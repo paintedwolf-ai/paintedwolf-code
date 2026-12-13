@@ -72,6 +72,11 @@ func resolveGenerationReader(req ReadParentRequest) ParentGenerationReader {
 	if req.Facts.Records != nil {
 		return req.Facts.Records
 	}
+	if req.BoundedLedger != nil {
+		if gr, ok := req.BoundedLedger.(ParentGenerationReader); ok {
+			return gr
+		}
+	}
 	if gr, ok := req.Ledger.(ParentGenerationReader); ok {
 		return gr
 	}
@@ -118,7 +123,11 @@ func readParentOnce(
 	pendingOverlayByJob := map[string]api.WorkerTask{}
 	nonTerminalByJob := map[string]api.WorkerTask{}
 	if req.Ledger != nil {
-		if bounded, ok := req.Ledger.(BoundedParentLedger); ok {
+		bounded := req.BoundedLedger
+		if bounded == nil {
+			bounded, _ = req.Ledger.(BoundedParentLedger)
+		}
+		if bounded != nil {
 			pending, err := bounded.ListPendingOutcomesForParent(ctx, projectID, parentID)
 			if err != nil {
 				return unknownReadFailed(projectID, parentID, "list pending outcomes", err)

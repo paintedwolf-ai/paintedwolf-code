@@ -1723,6 +1723,7 @@ type Sessions struct {
 	Started              int64          `json:"started"`
 	UpgradedFromAsk      int64          `json:"upgraded_from_ask"`
 	ScratchName          string         `json:"scratch_name"`
+	WorkerGeneration     int64          `json:"worker_generation"`
 }
 
 type SourceAgentPresentations struct {
@@ -2640,11 +2641,6 @@ type WorkerOperations struct {
 type WorkerOutcomeDeliveries struct {
 	WorkerJobID string `json:"worker_job_id"`
 	DeliveredAt string `json:"delivered_at"`
-}
-
-type WorkerParentGenerations struct {
-	ParentSessionID string `json:"parent_session_id"`
-	Generation      int64  `json:"generation"`
 }
 
 type WorkerPrerequisites struct {
