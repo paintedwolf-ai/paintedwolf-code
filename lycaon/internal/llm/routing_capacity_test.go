@@ -769,33 +769,64 @@ func TestRoutingBlockedInitialLaneRespectsCapacityDeadlineAndKeepsAdmittedStream
 	})
 
 	t.Run("stream admitted before capacity expiry stays alive past capacity expiry", func(t *testing.T) {
-		sched := providerretry.CapacityRetrySchedule{WindowMs: 40, InitialBackoffMs: 10, MaxBackoffMs: 20}
-		gate := NewCapacityGate(CapacityPolicy{Retry: sched, CooldownMs: 5})
+		synctest.Test(t, func(t *testing.T) {
+			sched := providerretry.CapacityRetrySchedule{WindowMs: 40, InitialBackoffMs: 10, MaxBackoffMs: 20}
+			gate := NewCapacityGate(CapacityPolicy{Retry: sched, CooldownMs: 5})
 
-		chunkReady := make(chan struct{})
-		p := &scriptedStreamProvider{
-			id: "slow-stream",
-			fn: func(int) (<-chan modelcall.StreamChunk, error) {
-				ch := make(chan modelcall.StreamChunk, 1)
-				go func() {
-					defer close(ch)
-					<-chunkReady
-					ch <- modelcall.StreamChunk{Content: "after-capacity-expiry", Done: true}
-				}()
-				return ch, nil
-			},
-		}
-		client := testRoutingWithProvider(t, p, gate)
-		stream, err := client.Stream(t.Context(), modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}}})
-		testutil.FailErr(t, "open stream before capacity expiry", err)
+			chunkReady := make(chan struct{})
+			var streamCtxCanceled atomic.Bool
+			p := &ctxObservingStreamProvider{
+				id: "slow-stream",
+				stream: func(streamCtx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+					ch := make(chan modelcall.StreamChunk, 1)
+					go func() {
+						defer close(ch)
+						select {
+						case <-streamCtx.Done():
+							streamCtxCanceled.Store(true)
+							ch <- modelcall.StreamChunk{Err: streamCtx.Err()}
+						case <-chunkReady:
+							if streamCtx.Err() != nil {
+								streamCtxCanceled.Store(true)
+								ch <- modelcall.StreamChunk{Err: streamCtx.Err()}
+								return
+							}
+							ch <- modelcall.StreamChunk{Content: "after-capacity-expiry", Done: true}
+						}
+					}()
+					return ch, nil
+				},
+			}
+			client := testRoutingWithProvider(t, p, gate)
+			stream, err := client.Stream(t.Context(), modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}}})
+			testutil.FailErr(t, "open stream before capacity expiry", err)
 
-		// Wait past the 40ms capacity window before sending the stream chunk.
-		time.Sleep(60 * time.Millisecond)
-		close(chunkReady)
-		comp, _, err := modelcall.CollectStream(stream)
-		testutil.FailErr(t, "stream must outlive capacity window", err)
-		if comp.Content != "after-capacity-expiry" {
-			t.Fatalf("content = %q, want after-capacity-expiry", comp.Content)
-		}
+			// Advance virtual time deterministically past the 40ms capacity window.
+			<-time.After(60 * time.Millisecond)
+			synctest.Wait()
+			close(chunkReady)
+			comp, _, err := modelcall.CollectStream(stream)
+			testutil.FailErr(t, "stream must outlive capacity window", err)
+			if streamCtxCanceled.Load() {
+				t.Fatal("stream context was canceled when capacity window expired")
+			}
+			if comp.Content != "after-capacity-expiry" {
+				t.Fatalf("content = %q, want after-capacity-expiry", comp.Content)
+			}
+		})
 	})
+}
+
+type ctxObservingStreamProvider struct {
+	id     string
+	stream func(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error)
+}
+
+func (p *ctxObservingStreamProvider) ID() string                    { return p.id }
+func (p *ctxObservingStreamProvider) Models() []modelcall.ModelInfo { return []modelcall.ModelInfo{{ID: "m"}} }
+func (p *ctxObservingStreamProvider) Complete(context.Context, modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	return nil, errors.New("unused")
+}
+func (p *ctxObservingStreamProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	return p.stream(ctx, req)
 }
