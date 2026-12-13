@@ -30,17 +30,13 @@ and updates are in [Release](operations/release.md) and
 qualification are in [`scripts/portable-python/README.md`](../scripts/portable-python/README.md).
 The Nix flake also provides Linux development shells (`nix develop`). Nix builds and admitted release rehearsal children, including the candidate executable, receive only variables in the [release build allowlist](../scripts/linux_release/build_environment.py).
 
-On Linux hosts where `kernel.apparmor_restrict_unprivileged_userns = 1`,
-`./task setup-dev` does not check or install AppArmor profiles. Installed
-packages carry the `painted-wolf-code` AppArmor profile for the installed
-engine binary ([security](security.md)). For confined Go tests and smoke runs,
-the static verification profile in
-[`.github/actions/setup-verification/apparmor-verification-userns`](../.github/actions/setup-verification/apparmor-verification-userns)
-grants `userns` to `/tmp/paintedwolf-test-runs-*/**/*.test`,
-`/tmp/paintedwolf-test-runs-*/**/lycaon-smoke-bin-*/lycaon`, and `/tmp/lycaon`;
-[`.github/actions/setup-verification/action.yml`](../.github/actions/setup-verification/action.yml)
-additionally generates per-workspace rules for the built `lycaon-dev` and WEA
-sidecars, keeping `kernel.apparmor_restrict_unprivileged_userns = 1` intact.
+On Linux hosts with `kernel.apparmor_restrict_unprivileged_userns = 1`
+(unchecked by `setup-dev`), installed packages ship `painted-wolf-code`
+([security](security.md)); confined tests require loading the static
+[verification profile](../.github/actions/setup-verification/apparmor-verification-userns)
+for test paths plus the generated sidecar rules in
+[`action.yml`](../.github/actions/setup-verification/action.yml), keeping the
+sysctl intact.
 
 ## First-time setup
 
@@ -49,15 +45,14 @@ sidecars, keeping `kernel.apparmor_restrict_unprivileged_userns = 1` intact.
 ./task gitengine:fetch   # in each fresh worktree, before tests that use Git
 ```
 
-Verification copies the staged Git bundle into its captured tree but never
-provisions a missing one, so a fresh worktree fetches it first. Hosted lanes
-and offline hosts prepare their inputs with `./task setup-dev -- --ci-inputs`
-and related flags; `./task --summary setup-dev` lists them. On a fresh macOS
-host, `scripts/provision-host.sh` does everything except GitHub SSH access,
-passwordless sudo and `gh auth login`.
+Verification copies the staged Git bundle without provisioning it, so fresh
+worktrees fetch it first. Hosted and offline lanes use
+`./task setup-dev -- --ci-inputs` (`./task --summary setup-dev` lists flags).
+On fresh macOS hosts, `scripts/provision-host.sh` handles everything except
+GitHub SSH, passwordless sudo, and `gh auth login`.
 
-Run `./task` from the repository root. With direnv, setup allows `.envrc` so
-bare `task` works too; setup never edits shell startup files.
+Run `./task` from the repo root (with direnv, `.envrc` enables bare `task`;
+setup never edits shell profiles).
 
 ### Build outputs, caches, and locks
 
@@ -71,11 +66,10 @@ and `scripts/artifact-paths.sh` exports them to every script:
 - the **tool directory**: pinned third-party tools shared by every checkout;
 - the **lock root**: snapshot and capture locks.
 
-`pw-document-core` builds are also shared, addressed by a digest of their
-sources. Per-checkout roots are keyed by the checkout's name and a hash of its
-path, so a scratch worktree never replaces the main checkout's builds. Print a
-root with `python3 scripts/artifact_paths.py artifacts|build|bin|locks`; the
-script's help lists the override variables.
+`pw-document-core` builds are shared by source digest. Per-checkout roots key on
+checkout name and path hash, so scratch worktrees never overwrite main builds.
+Run `python3 scripts/artifact_paths.py artifacts|build|bin|locks` to print a
+root (`--help` lists override variables).
 
 ### Credentials in development
 
