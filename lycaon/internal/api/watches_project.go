@@ -429,6 +429,7 @@ func (h *Watches) failActionWatchError(w http.ResponseWriter, r *http.Request, e
 		revConflict *watch.RevisionConflictError
 		runActive   *watch.RunActiveError
 		capReached  *watch.DailyCapReachedError
+		sampler     *watch.CapacityError
 		nameTaken   *watch.NameTakenError
 		notOwner    *watch.NotOwnerError
 		notPerson   *watch.NotPersonOwnedError
@@ -443,6 +444,8 @@ func (h *Watches) failActionWatchError(w http.ResponseWriter, r *http.Request, e
 		h.responses.Fail(w, wire.ApiErrorCodeWatchRevisionConflict, revConflict.Error())
 	case errors.As(err, &runActive):
 		h.responses.Fail(w, wire.ApiErrorCodeWatchRunActive, runActive.Error())
+	case errors.As(err, &sampler):
+		h.responses.Fail(w, wire.ApiErrorCodeWatchCapacityReached, sampler.Error())
 	case errors.As(err, &capReached):
 		h.responses.Fail(w, wire.ApiErrorCodeWatchDailyCapReached, capReached.Error())
 	case errors.As(err, &nameTaken):

@@ -52,8 +52,8 @@ func TestSamplerCapacityIsAtomicAcrossOwnersAndRecovery(t *testing.T) {
 	first, err := register(owner, 1)
 	testutil.FailErr(t, "reserve penultimate slot", err)
 	_, err = register(owner, 2)
-	var refusal *ValidationError
-	if !errors.As(err, &refusal) || refusal.Code != "WATCH_CAPACITY_REACHED" {
+	var refusal *CapacityError
+	if !errors.As(err, &refusal) || refusal.SamplerLimit != MaxSamplerSubscribers {
 		t.Fatalf("expected probe capacity rejection, got %v", err)
 	}
 	assertCount(MaxSamplerSubscribers - 1)
