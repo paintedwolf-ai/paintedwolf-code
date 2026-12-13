@@ -58,7 +58,8 @@ func TestOllamaRecallProjectionRoundTrip(t *testing.T) {
 
 func TestOllamaPreservesRawRecordWhitespaceAndEscapes(t *testing.T) {
 	const limit = 16 * 1024
-	validArgs := `{"record":{"view":"source.history","params":{"mode":"lines","path":"a.go"}}}`
+	const validRecord = `{"view":"source.history","params":{"mode":"lines","path":"a.go"}}`
+	validArgs := `{"record":` + validRecord + `}`
 	wsArgs := `{"record":{"view":"source.history","params":{` + strings.Repeat(" ", limit+128) + `"mode":"lines","path":"a.go"}}}`
 	escArgs := `{"record":{"view":"source.history","params":{"mode":"lines","path":"` + strings.Repeat(`\u0061`, 3000) + `"}}}`
 
@@ -91,8 +92,8 @@ func TestOllamaPreservesRawRecordWhitespaceAndEscapes(t *testing.T) {
 			if tc.wantOver && sized.RawBytes <= limit {
 				t.Fatalf("RawBytes = %d, want > %d", sized.RawBytes, limit)
 			}
-			if !tc.wantOver && sized.RawBytes > limit {
-				t.Fatalf("RawBytes = %d, want <= %d", sized.RawBytes, limit)
+			if !tc.wantOver && sized.RawBytes != len(validRecord) {
+				t.Fatalf("RawBytes = %d, want exact %d", sized.RawBytes, len(validRecord))
 			}
 		})
 	}

@@ -11,7 +11,8 @@ import (
 
 func TestAnthropicPreservesRawRecordWhitespaceAndEscapes(t *testing.T) {
 	const limit = 16 * 1024
-	validInput := `{"record":{"view":"source.history","params":{"mode":"lines","path":"a.go"}}}`
+	const validRecord = `{"view":"source.history","params":{"mode":"lines","path":"a.go"}}`
+	validInput := `{"record":` + validRecord + `}`
 	wsInput := `{"record":{"view":"source.history","params":{` + strings.Repeat(" ", limit+128) + `"mode":"lines","path":"a.go"}}}`
 	escInput := `{"record":{"view":"source.history","params":{"mode":"lines","path":"` + strings.Repeat(`\u0061`, 3000) + `"}}}`
 
@@ -45,8 +46,8 @@ func TestAnthropicPreservesRawRecordWhitespaceAndEscapes(t *testing.T) {
 			if tc.wantOver && sized.RawBytes <= limit {
 				t.Fatalf("RawBytes = %d, want > %d", sized.RawBytes, limit)
 			}
-			if !tc.wantOver && sized.RawBytes > limit {
-				t.Fatalf("RawBytes = %d, want <= %d", sized.RawBytes, limit)
+			if !tc.wantOver && sized.RawBytes != len(validRecord) {
+				t.Fatalf("RawBytes = %d, want exact %d", sized.RawBytes, len(validRecord))
 			}
 		})
 	}
