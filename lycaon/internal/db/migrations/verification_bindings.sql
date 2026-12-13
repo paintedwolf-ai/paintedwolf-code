@@ -48,7 +48,7 @@ CREATE TABLE verification_settlements (
     display_name TEXT NOT NULL DEFAULT '',
     settled_at TEXT NOT NULL,
     PRIMARY KEY (program_id, terminal_occurrence_id)
-) STRICT;
+) STRICT, WITHOUT ROWID;
 
 CREATE INDEX idx_verification_settlements_session
     ON verification_settlements(session_id, settled_at);
