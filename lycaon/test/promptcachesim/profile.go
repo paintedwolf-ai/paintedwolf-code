@@ -215,17 +215,42 @@ func (p ResolvedProfile) AllowsTTL(ttl time.Duration) bool {
 }
 
 func isBedrock5mOnlyClaude(id string) bool {
-	return strings.Contains(id, "claude-3-7-sonnet") || strings.Contains(id, "claude-3-5-sonnet-20241022")
+	norm := normalizeClaudeModelID(id)
+	return strings.Contains(norm, "claude-3-7-sonnet") || strings.Contains(norm, "claude-3-5-sonnet-20241022")
+}
+
+// normalizeClaudeModelID canonicalizes provider prefixes and dot/hyphen version
+// aliases (e.g. claude-opus-4.6 == claude-opus-4-6) so equivalent catalog
+// aliases always resolve to identical cache eligibility bounds.
+func normalizeClaudeModelID(model string) string {
+	id := strings.ToLower(strings.TrimSpace(model))
+	if idx := strings.LastIndex(id, "/"); idx >= 0 {
+		id = id[idx+1:]
+	}
+	if idx := strings.LastIndex(id, "anthropic."); idx >= 0 {
+		id = id[idx+len("anthropic."):]
+	}
+	return strings.ReplaceAll(id, ".", "-")
 }
 
 func claudeTokenBounds(model string) TokenBounds {
-	id := strings.ToLower(strings.TrimSpace(model))
+	id := normalizeClaudeModelID(model)
 	switch {
-	case strings.Contains(id, "claude-haiku-4-5") || strings.Contains(id, "claude-opus-4-5") || strings.Contains(id, "claude-opus-4-6"):
+	case strings.Contains(id, "claude-haiku-4-5") ||
+		strings.Contains(id, "claude-opus-4-5") ||
+		strings.Contains(id, "claude-opus-4-6"):
 		return TokenBounds{MinEligible: 4096, Known: true, Source: "anthropic-prompt-caching"}
-	case strings.Contains(id, "claude-3-5-haiku") || strings.Contains(id, "claude-3-haiku"):
+	case strings.Contains(id, "claude-sonnet-4-6") ||
+		strings.Contains(id, "claude-3-5-haiku") ||
+		strings.Contains(id, "claude-3-haiku"):
 		return TokenBounds{MinEligible: 2048, Known: true, Source: "anthropic-prompt-caching"}
-	case strings.Contains(id, "claude-"):
+	case strings.Contains(id, "claude-sonnet-4-5") ||
+		strings.Contains(id, "claude-sonnet-4") ||
+		strings.Contains(id, "claude-opus-4-1") ||
+		strings.Contains(id, "claude-opus-4") ||
+		strings.Contains(id, "claude-3-7-sonnet") ||
+		strings.Contains(id, "claude-3-5-sonnet") ||
+		strings.Contains(id, "claude-3-opus"):
 		return TokenBounds{MinEligible: 1024, Known: true, Source: "anthropic-prompt-caching"}
 	default:
 		return TokenBounds{Known: false}
