@@ -187,14 +187,14 @@ func TestHandleAcceptedCloseoutReport_FinalPublicationRevalidationCatchesRace(t 
 						}
 						// Late worker result raced publication and bumped WorkerGeneration.
 						return &promptresult.EligibilityDisposition{
-							Status:                promptresult.EligibilityStatusBlocked,
-							BlockReason:           "pending_deliveries",
-							RemedyCode:            "COORDINATOR_HOST_TURN_REQUIRES_WAIT",
-							WorkerGeneration:      21,
-							ProgressVersion:       6,
-							RunID:                 "run-1",
-							IntentID:              "intent-1",
-							HasPendingDeliveries:  true,
+							Status:               promptresult.EligibilityStatusBlocked,
+							BlockReason:          "pending_deliveries",
+							RemedyCode:           "COORDINATOR_HOST_TURN_REQUIRES_WAIT",
+							WorkerGeneration:     21,
+							ProgressVersion:      6,
+							RunID:                "run-1",
+							IntentID:             "intent-1",
+							HasPendingDeliveries: true,
 						}
 					},
 					ResumeCloseoutWork: func(context.Context, string) { resumeCalled++ },
