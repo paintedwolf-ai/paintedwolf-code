@@ -28,7 +28,7 @@ func TestFloorTransitionPreservesRequestedAndExpiresFloorOnly(t *testing.T) {
 	investigateLoadable := []string{"answer_decision", "instruct_worker", "secret_generate", "task", "verify", "wait", "web_search", "worker_cancel", "worker_history"}
 	allAuthorized := append(append([]string(nil), investigateFloor...), append(investigateLoadable, "promote_overlay", "preview_overlay", "reject_overlay", "shelve_overlay")...)
 
-	// Receipt 5 equivalent: open investigate, predict secret_generate, request worker tools + non-worker tool (web_search).
+	// Receipt 5 equivalent: open investigate, predict secret_generate, request worker + web_search.
 	l.BeginTurn("s1", TurnOpening{
 		OpeningMessageID: "u1",
 		Immediate:        investigateFloor,
@@ -47,7 +47,7 @@ func TestFloorTransitionPreservesRequestedAndExpiresFloorOnly(t *testing.T) {
 		t.Fatalf("investigate active = %v", got)
 	}
 
-	// Receipt 13 equivalent: move to implement_overlay_promote where worker tools + verify + promote_overlay are immediate on the floor.
+	// Receipt 13 equivalent: move to implement_overlay_promote with worker + overlay tools on floor.
 	promoteFloor := []string{"answer_decision", "ask_user", "command", "instruct_worker", "preview_overlay", "promote_overlay", "python", "recall", "reject_overlay", "request_tools", "shelve_overlay", "task", "update_progress", "verify", "wait", "worker_cancel", "worker_history"}
 	promoteLoadable := []string{"secret_generate", "web_search"}
 	promoteSurface := Surface{Immediate: promoteFloor, Loadable: promoteLoadable, Authorized: allAuthorized}
@@ -59,7 +59,7 @@ func TestFloorTransitionPreservesRequestedAndExpiresFloorOnly(t *testing.T) {
 		t.Fatal("identical promote continuation must not report changed")
 	}
 
-	// Standing still preserves every requested tool; Active only includes deferred-active tools (no double emission of floor tools).
+	// Standing preserves every requested tool; Active includes only deferred-active tools.
 	if got := standingNames(l, "s1"); got != wantStanding {
 		t.Fatalf("promote standing lost requested tools: %s", got)
 	}
@@ -131,7 +131,7 @@ func TestClosedParkAndRestrictedSurfacesPreserveRequestedWithoutMakingAbsentCall
 		t.Fatalf("park must have no active deferred tools (absent web_search must not be active): %v", active)
 	}
 
-	// Restricted phase (plan_stub): neither instruct_worker nor web_search is on the surface, but both remain authorized.
+	// Restricted phase (plan_stub): both tools are absent from surface yet remain authorized.
 	stubFloor := []string{"ask_user", "command", "recall"}
 	l.ReconcileCatalog("s1", Surface{Immediate: stubFloor, Loadable: nil, Authorized: authorized}, "")
 	if got := standingNames(l, "s1"); got != "instruct_worker,web_search,worker_history" {

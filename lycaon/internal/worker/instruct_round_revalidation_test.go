@@ -34,7 +34,7 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 			t.Fatalf("first receipt = %+v, want started round 2", first)
 		}
 
-		// Replay of the accepted ToolCallID succeeds even after surveyor moved to round 2 and even if roster is unreadable.
+		// Replay of accepted ToolCallID succeeds even after round 2 or unreadable roster.
 		replayCtx := baseCtx
 		replayCtx.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Unreadable: true}
 		replayRaw, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "continue audit"}, replayCtx)
@@ -53,7 +53,7 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 			t.Fatalf("stale call err = %v, want StaleRoundChanged(expected=1, actual=2)", err)
 		}
 
-		// Failed affordance read (Unreadable: true) with a new tool call -> StaleRoundUnreadable (must NOT target unobserved round 2).
+		// Failed affordance read (Unreadable: true) must refuse with StaleRoundUnreadable.
 		unreadableCtx := baseCtx
 		unreadableCtx.Identity.ToolCallID = "call-3-unreadable"
 		unreadableCtx.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Unreadable: true}

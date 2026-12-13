@@ -134,7 +134,7 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 			t.Fatalf("resumed assignment affordances = %v", got)
 		}
 
-		// Empty scope (no intent boundary and no active jobs) must NOT revive settled workers even with ResumedAssignment=true.
+		// Empty scope must not revive settled workers even with ResumedAssignment=true.
 		emptyResumed, err := f.svc.Reader.SessionAffordances(ctx, f.coord, workerops.AffordanceScope{ResumedAssignment: true})
 		testutil.FailErr(t, "empty resumed affordances", err)
 		if got := emptyResumed.ToolNames(); len(got) != 0 {
@@ -284,7 +284,7 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 		t.Fatalf("closed worker enqueued %d times, want 0", enqueued["w6"])
 	}
 
-	// 5. Introduce a newer round (w1 is already on round 2) and send a NEW operation expecting round 1 -> StaleRoundError.
+	// 5. Newer round (w1 is on round 2) with a new op expecting round 1 -> StaleRoundError.
 	var stale *workerops.StaleRoundError
 	if _, err := f.svc.Instruct(ctx, f.coord, op("batch-stale-op"), workerops.Instruction{
 		Worker:        "w1",

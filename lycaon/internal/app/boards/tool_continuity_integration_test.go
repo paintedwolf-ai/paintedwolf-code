@@ -488,7 +488,7 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 	testutil.FailErr(t, "PromptLoop.Run", err)
 
 	// 1. Inspect the actual fitted provider request sent to the LLM:
-	// production instruct_worker schema MUST be offered with required [worker, instructions] (no extra required fields).
+	// Production instruct_worker schema must require [worker, instructions].
 	if len(llm.requests) < 1 {
 		t.Fatal("expected at least 1 LLM request")
 	}
@@ -557,7 +557,9 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 	}
 	unreadableLoop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.SessionLimits{MaxIterations: 4} },
+			Limits: func(context.Context, *api.Session) settings.SessionLimits {
+				return settings.SessionLimits{MaxIterations: 4}
+			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},

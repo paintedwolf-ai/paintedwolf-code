@@ -89,7 +89,9 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 		turnStore:       repo,
 		Ledger:          turnload.NewLedger(),
 		policy:          func() toolpolicy.Engine { return staticPolicy{metas: metas} },
-		implement:       func(context.Context, *api.Session) surface.ImplementSessionState { return surface.ImplementSessionState{} },
+		implement: func(context.Context, *api.Session) surface.ImplementSessionState {
+			return surface.ImplementSessionState{}
+		},
 	}
 	sess := &api.Session{ID: "session", WorkspacePath: "/repo"}
 
@@ -137,7 +139,7 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 		t.Fatalf("floor-only promote_overlay leaked into active: %v", active)
 	}
 
-	// Observe/vet surface: web_search and instruct_worker are loadable on observe_investigate, while secret_generate is absent.
+	// Observe/vet surface: web_search and instruct_worker are loadable; secret_generate is absent.
 	obsSurf, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "observe_investigate", 1)
 	svc.reconcileVisibility(t.Context(), sess, "u1", "observe_investigate", obsSurf, "")
 	obsActive := svc.Ledger.Active(sess.ID)
