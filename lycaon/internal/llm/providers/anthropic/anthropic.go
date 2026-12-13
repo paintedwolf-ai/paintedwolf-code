@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -86,8 +87,16 @@ func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, strea
 	projReq.Messages = preparedMsgs
 	proj := providerwire.ProjectPromptCache(projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
 	breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
-	system, messages, sysOrigins, msgOrigins := projectMessagesWithOrigins(preparedMsgs, breakpoints, vision, req.Debug.SessionID, p.id, model)
-	attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+	var system []ContentBlock
+	var messages []anthropicMessage
+	if req.Provenance != nil {
+		var sysOrigins []int
+		var msgOrigins []anthropicBlockOrigin
+		system, messages, sysOrigins, msgOrigins = projectMessagesWithOrigins(preparedMsgs, breakpoints, vision, req.Debug.SessionID, p.id, model)
+		attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+	} else {
+		system, messages = ProjectMessages(preparedMsgs, breakpoints, vision, req.Debug.SessionID, p.id, model)
+	}
 
 	out := p.resolveRequestControls(projReq, model)
 	out.System = system
@@ -224,13 +233,7 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 
 		var usage modelcall.TokenUsage
 		streamOutcome := modelcall.AttemptOutcomeUnknown
-		defer func() {
-			binder.ObserveUsage(usage)
-			if streamOutcome == modelcall.AttemptOutcomeUnknown && ctx.Err() != nil {
-				streamOutcome = modelcall.AttemptOutcomeCanceled
-			}
-			binder.Finish(streamOutcome)
-		}()
+		defer func() { finishStreamAttempt(ctx, binder, usage, streamOutcome) }()
 		var inputReported bool
 		var stopReason string
 		toolAcc := make(map[int]*providerwire.StreamTool)
@@ -239,8 +242,7 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 		sawOutput := false
 		sawTerminal := false
 
-		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		scanner := newSSEScanner(resp.Body)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
 			if !strings.HasPrefix(line, "data:") {
@@ -412,4 +414,18 @@ var _ modelcall.Provider = (*Provider)(nil)
 // CloseIdleConnections releases cached connections without interrupting active requests.
 func (p *Provider) CloseIdleConnections() {
 	providerhttp.Retire(p.client)
+}
+
+func finishStreamAttempt(ctx context.Context, binder *modelcall.StreamAttemptBinder, usage modelcall.TokenUsage, outcome modelcall.AttemptOutcome) {
+	binder.ObserveUsage(usage)
+	if outcome == modelcall.AttemptOutcomeUnknown && ctx.Err() != nil {
+		outcome = modelcall.AttemptOutcomeCanceled
+	}
+	binder.Finish(outcome)
+}
+
+func newSSEScanner(r io.Reader) *bufio.Scanner {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	return scanner
 }

@@ -2,6 +2,7 @@
 package providerwire
 
 import (
+	"log/slog"
 	"strings"
 	"time"
 
@@ -156,6 +157,19 @@ func NotePromptCacheUsage(providerID string, req modelcall.CompletionRequest, pr
 	}
 	scope := PromptCacheScope(providerID, req.Model, req.Debug)
 	policy := profile.PromptCache.ForModel(req.Model)
-	observation := globalPromptCacheHitTracker.note(scope, req, policy, usage, started, time.Now().UTC(), failed)
+	observation := globalPromptCacheLedger.Observe(scope, req, policy, usage, started, time.Now().UTC(), failed)
+	if err := ValidateBreakLedger(observation); err != nil {
+		if observation.Alert == "" {
+			observation.Alert = "break_ledger_invalid"
+			observation.Warn = true
+		}
+		slog.Warn("prompt cache break ledger invariant",
+			"provider_id", scope.ProviderID,
+			"model", scope.Model,
+			"purpose", scope.Purpose,
+			"unattributed_edits", observation.UnattributedEdits,
+			"written_tokens", observation.WrittenTokens,
+		)
+	}
 	observability.LogPromptCacheObservability(observation)
 }
