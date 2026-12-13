@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
@@ -196,7 +198,7 @@ func (l *toolInvocations) truncateToolResultForSession(
 				}
 			}
 			if len(combined) > maxBytes {
-				combined = fitTruncatedToolOutputWithBanner(clamp.Output, "TOOL_SURVEY_BYTE_CLAMPED", msg, maxBytes)
+				combined = fitTruncatedToolOutputWithBanner(clamp.Output, "TOOL_SURVEY_BYTE_CLAMPED", msg, compactSpillFacts{}, maxBytes)
 			}
 		}
 		return toolResultProjection{
@@ -253,12 +255,18 @@ func (l *toolInvocations) truncateToolResultForSession(
 			"spill_bytes", out.SpillBytes,
 			"spill_path", out.SpillPath)
 	}
+	reach := toolreach.FromContext(ctx)
+	compactFacts := compactSpillFacts{
+		spillPath:        out.SpillPath,
+		spillCapped:      out.SpillCapped,
+		commandReachable: reach.Status("command") == toolreach.Callable && reach.Program("sed"),
+	}
 	hintVars := spillHintVars(out)
 	if overlayPromote {
 		hintVars["overlay_id"] = toolOutputField(durableContent, "result_handle")
 		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, compaction.OverlayPromoteSpillCode, hintVars)
 		return toolResultProjection{
-			content: fitTruncatedToolOutputWithBanner(out.Preview, compaction.OverlayPromoteSpillCode, hint, maxBytes),
+			content: fitTruncatedToolOutputWithBanner(out.Preview, compaction.OverlayPromoteSpillCode, hint, compactFacts, maxBytes),
 			limit:   agentpresence.OutputLimit{Spilled: true},
 		}.withCode(compaction.OverlayPromoteSpillCode)
 	}
@@ -270,22 +278,28 @@ func (l *toolInvocations) truncateToolResultForSession(
 
 	hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, hintCode, hintVars)
 	return toolResultProjection{
-		content: fitTruncatedToolOutputWithBanner(out.Preview, hintCode, hint, maxBytes),
+		content: fitTruncatedToolOutputWithBanner(out.Preview, hintCode, hint, compactFacts, maxBytes),
 		limit:   agentpresence.OutputLimit{Spilled: true},
 	}.withCode(hintCode)
+}
+
+type compactSpillFacts struct {
+	spillPath        string
+	spillCapped      bool
+	commandReachable bool
 }
 
 // fitTruncatedToolOutputWithBanner enforces maxBytes on the final model-visible
 // UTF-8 payload including the very last byte of the truncation/recall notice
 // banner without splitting any multibyte UTF-8 rune.
-func fitTruncatedToolOutputWithBanner(preview, code, hint string, maxBytes int) string {
+func fitTruncatedToolOutputWithBanner(preview, code, hint string, facts compactSpillFacts, maxBytes int) string {
 	combined := guidance.AppendOutputBanner(preview, code, hint)
 	if maxBytes <= 0 || len(combined) <= maxBytes {
 		return combined
 	}
 	banner := guidance.AppendOutputBanner("", code, hint)
 	if len(banner)+2 >= maxBytes {
-		compact := compactOutputBanner(code, hint)
+		compact := compactOutputBanner(code, facts)
 		if len(compact) <= maxBytes {
 			banner = compact
 		} else if len(banner) > maxBytes {
@@ -318,20 +332,19 @@ func fitTruncatedToolOutputWithBanner(preview, code, hint string, maxBytes int) 
 	return cut + "\n\n" + banner
 }
 
-// compactOutputBanner preserves the host-relative spill locator, any permitted
-// read hint already present in hint, and the hint code when the full verbose
-// guidance banner would crowd out the screened inline preview.
-func compactOutputBanner(code, hint string) string {
-	prefix := tooloutput.ToolOutputSpillDir + "/"
-	if idx := strings.Index(hint, prefix); idx >= 0 {
-		rest := hint[idx:]
-		if end := strings.IndexAny(rest, " \t\r\n\"'`;,)("); end >= 0 {
-			rest = rest[:end]
+// compactOutputBanner renders a compact notice strictly from structured spill
+// and tool-reachability facts (never parsing rendered guidance prose).
+func compactOutputBanner(code string, facts compactSpillFacts) string {
+	spillPath := strings.TrimSpace(facts.spillPath)
+	if spillPath != "" {
+		label := "Spilled"
+		if facts.spillCapped {
+			label = "Capped spill"
 		}
-		if strings.Contains(hint, "sed -n") {
-			return guidance.AppendOutputBanner("", code, "Spilled to "+rest+"; read with sed -n 1,50p.")
+		if facts.commandReachable {
+			return guidance.AppendOutputBanner("", code, fmt.Sprintf("%s to `%s`; run `sed -n '1,50p' %s`", label, spillPath, spillPath))
 		}
-		return guidance.AppendOutputBanner("", code, "Spilled to "+rest+".")
+		return guidance.AppendOutputBanner("", code, fmt.Sprintf("%s to `%s`", label, spillPath))
 	}
 	return guidance.AppendOutputBanner("", code, "Output truncated.")
 }

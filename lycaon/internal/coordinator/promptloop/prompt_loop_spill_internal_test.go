@@ -163,7 +163,8 @@ func TestSpillRecoveryUsesRetainedByteBudget(t *testing.T) {
 func TestFitTruncatedToolOutputWithBannerTinyLimitsPreserveIndicator(t *testing.T) {
 	preview := strings.Repeat("狼", 200)
 	const code = "TOOL_OUTPUT_TRUNCATED"
-	const hint = "Full output spilled to tool-output/abc.txt; read with sed -n 1,50p."
+	const hint = "Full output spilled to tool-output/abc.txt; read with sed -n '1,50p' tool-output/abc.txt."
+	facts := compactSpillFacts{spillPath: "tool-output/abc.txt", commandReachable: true}
 
 	for _, tc := range []struct {
 		name     string
@@ -177,7 +178,7 @@ func TestFitTruncatedToolOutputWithBannerTinyLimitsPreserveIndicator(t *testing.
 		{"sub_marker_tiny", 5, "[trun"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := fitTruncatedToolOutputWithBanner(preview, code, hint, tc.maxBytes)
+			got := fitTruncatedToolOutputWithBanner(preview, code, hint, facts, tc.maxBytes)
 			if len(got) > tc.maxBytes {
 				t.Fatalf("len=%d exceeds maxBytes=%d: %q", len(got), tc.maxBytes, got)
 			}
@@ -186,4 +187,97 @@ func TestFitTruncatedToolOutputWithBannerTinyLimitsPreserveIndicator(t *testing.
 			}
 		})
 	}
+}
+
+func TestCompactSpillBannerUsesStructuredReachabilityAndResolvesStoredPayload(t *testing.T) {
+	root := testutil.CheckoutRoot(t)
+	loader, err := oar.NewLoader(filepath.Join(root, "schemas"))
+	testutil.FailErr(t, "create loader", err)
+	rules, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "load policy", err)
+	hintCfg := loadCoordinatorTestHintConfig(t)
+	nextSteps := tools.HintNextStepsResolver(rules)
+
+	extractRel := func(s string) string {
+		prefix := tooloutput.ToolOutputSpillDir + "/"
+		idx := strings.Index(s, prefix)
+		if idx < 0 {
+			return ""
+		}
+		rest := s[idx:]
+		if end := strings.IndexAny(rest, " \t\r\n\"'`;,)("); end >= 0 {
+			return rest[:end]
+		}
+		return rest
+	}
+
+	t.Run("command_unavailable_omits_command_and_locator_resolves_screened_payload", func(t *testing.T) {
+		dataDir := t.TempDir()
+		screened := "token=[REDACTED]\n" + strings.Repeat("safe-line\n", 400)
+		raw := "token=SECRET_RAW\n" + strings.Repeat("safe-line\n", 400)
+		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(nil))
+		loop := NewPromptLoopForTest(PromptLoopDeps{
+			Closeout: CloseoutDeps{HintConfig: hintCfg, HintNextSteps: nextSteps},
+			Tools:    ToolsDeps{DataDir: dataDir},
+		})
+		got := loop.Tools.truncateToolResultForSession(ctx, "read", toolResultStorageProjection{content: screened}, raw, 512, 0, &api.Session{
+			ID:        "s-nocmd",
+			ProjectID: "proj-nocmd",
+		})
+		if len(got.content) > 512 {
+			t.Fatalf("len=%d exceeds 512 cap", len(got.content))
+		}
+		if strings.Contains(got.content, "SECRET_RAW") || !strings.Contains(got.content, "[REDACTED]") {
+			t.Fatalf("must preserve screened projection without raw secret: %q", got.content)
+		}
+		if strings.Contains(got.content, "sed -n") {
+			t.Fatalf("command-unavailable case must not invent sed command: %q", got.content)
+		}
+		rel := extractRel(got.content)
+		if rel == "" {
+			t.Fatalf("missing host-relative spill locator: %q", got.content)
+		}
+		diskRaw, err := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(dataDir, "proj-nocmd"), rel))
+		testutil.FailErr(t, "read spilled file via recovered locator", err)
+		recovered, err := zstdcodec.Decompress(diskRaw)
+		testutil.FailErr(t, "decompress spilled file", err)
+		if string(recovered) != screened {
+			t.Fatalf("recovered spill len=%d want screened len=%d", len(recovered), len(screened))
+		}
+	})
+
+	t.Run("capped_spill_with_reachable_command_includes_operand_and_resolves_stored_payload", func(t *testing.T) {
+		dataDir := t.TempDir()
+		screened := "token=[REDACTED]\n" + strings.Repeat("capped-line\n", 400) // ~4800 bytes > 1024 spill cap
+		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "sed" }))
+		loop := NewPromptLoopForTest(PromptLoopDeps{
+			Closeout: CloseoutDeps{HintConfig: hintCfg, HintNextSteps: nextSteps},
+			Tools:    ToolsDeps{DataDir: dataDir},
+		})
+		got := loop.Tools.truncateToolResultForSession(ctx, "command", toolResultStorageProjection{content: screened}, screened, 512, 1024, &api.Session{
+			ID:        "s-capped",
+			ProjectID: "proj-capped",
+		})
+		if len(got.content) > 512 {
+			t.Fatalf("len=%d exceeds 512 cap: %q", len(got.content), got.content)
+		}
+		if !strings.Contains(got.content, "Code: TOOL_OUTPUT_SPILL_CAPPED") {
+			t.Fatalf("expected TOOL_OUTPUT_SPILL_CAPPED code: %q", got.content)
+		}
+		rel := extractRel(got.content)
+		if rel == "" {
+			t.Fatalf("missing host-relative spill locator: %q", got.content)
+		}
+		wantCmd := "sed -n '1,50p' " + rel
+		if !strings.Contains(got.content, wantCmd) {
+			t.Fatalf("expected complete command with file operand %q in %q", wantCmd, got.content)
+		}
+		diskRaw, err := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(dataDir, "proj-capped"), rel))
+		testutil.FailErr(t, "read capped spill via recovered locator", err)
+		recovered, err := zstdcodec.Decompress(diskRaw)
+		testutil.FailErr(t, "decompress capped spill", err)
+		if !strings.Contains(string(recovered), "[REDACTED]") || len(recovered) == 0 {
+			t.Fatalf("recovered capped spill missing screened content: len=%d", len(recovered))
+		}
+	})
 }
