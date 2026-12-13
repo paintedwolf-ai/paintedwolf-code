@@ -3,20 +3,36 @@ package loopwake
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
+	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
-	allWorkersIdleSatisfiedReport    = "No working or asking rounds remain."
-	workerDecisionNeededKind         = "worker_decision_needed"
-	workerDecisionPendingReport      = "A worker decision is pending."
-	prerequisiteActionRequiredReport = "A dependent worker is held on a failed or rejected prerequisite."
-	maxGenerationCommitAttempts      = 4
+	allWorkersIdleSatisfiedReport       = "No working or asking rounds remain."
+	workerDecisionNeededKind            = "worker_decision_needed"
+	workerDecisionPendingReport         = "A worker decision is pending."
+	prerequisiteActionRequiredReport    = "A dependent worker is held on a failed or rejected prerequisite."
+	workerStateUnknownCode              = "WORKER_STATE_UNKNOWN"
+	workerStateUnknownRecoveryReport    = "Worker state remained unavailable after bounded recovery rechecks."
+	maxGenerationCommitAttempts         = 4
+	recoveredWholeSetRecheckMaxAttempts = 5
+	recoveredWholeSetRecheckBaseDelay   = 50 * time.Millisecond
+	recoveredWholeSetRecheckMaxDelay    = 2 * time.Second
+)
+
+type recoveredWholeSetOutcome uint8
+
+const (
+	recoveredWholeSetUnchanged recoveredWholeSetOutcome = iota
+	recoveredWholeSetSettled
+	recoveredWholeSetNeedsRecheck
 )
 
 func workerRoundHandles(keys []workeroutcomes.WorkerRoundKey) []string {
@@ -148,23 +164,34 @@ func generationMismatchReadUnknown(sessionID, detail string) *workeroutcomes.Rea
 	}
 }
 
+func recoveryLeaseInactive(ctx context.Context, loop *WaitSubscriptions, lease awaitstore.Lease) bool {
+	return ctx.Err() != nil || waitDeadlineExpired(loop, lease)
+}
+
 func reconcileRecoveredWholeSetLease(
 	ctx context.Context,
 	loop *WaitSubscriptions,
 	store *awaitstore.Store,
 	lease awaitstore.Lease,
 	triggers []WaitTrigger,
-) (bool, error) {
+) (recoveredWholeSetOutcome, error) {
 	if strings.TrimSpace(lease.WorkerJobID) != "" || !waitSubscribesAllWorkersIdle(triggers) {
-		return false, nil
+		return recoveredWholeSetUnchanged, nil
 	}
-	if waitDeadlineExpired(loop, lease) || !loop.Cycles.hasWorkerStateSource() {
-		return false, nil
+	if recoveryLeaseInactive(ctx, loop, lease) || !loop.Cycles.hasWorkerStateSource() {
+		return recoveredWholeSetUnchanged, nil
 	}
-	for range maxGenerationCommitAttempts {
-		proj, hasGen, err := loop.Cycles.WholeSetWait(ctx, lease.SessionID, "")
-		if err != nil || !proj.Known {
-			return false, nil
+	for attempt := range maxGenerationCommitAttempts {
+		if recoveryLeaseInactive(ctx, loop, lease) {
+			return recoveredWholeSetUnchanged, nil
+		}
+		proj, hasGen, readErr := loop.Cycles.WholeSetWait(ctx, lease.SessionID, "")
+		if recoveryLeaseInactive(ctx, loop, lease) {
+			return recoveredWholeSetUnchanged, nil
+		}
+		if readErr != nil || !proj.Known {
+			unk := unknownReadError(readErr, proj.Unknown, lease.SessionID, "worker state unknown during wait recovery")
+			return recoveredWholeSetNeedsRecheck, unk
 		}
 		var winner awaitstore.Condition
 		if cond, interrupted := wholeSetInterruptCondition(proj); interrupted {
@@ -176,7 +203,10 @@ func reconcileRecoveredWholeSetLease(
 				Report:  allWorkersIdleSatisfiedReport,
 			}
 		} else {
-			return false, nil
+			return recoveredWholeSetUnchanged, nil
+		}
+		if recoveryLeaseInactive(ctx, loop, lease) {
+			return recoveredWholeSetUnchanged, nil
 		}
 		var won bool
 		var settleErr error
@@ -189,16 +219,198 @@ func reconcileRecoveredWholeSetLease(
 			won, settleErr = store.SettleLease(ctx, lease.ID, "resolved", winner)
 		}
 		if errors.Is(settleErr, awaitstore.ErrGenerationMismatch) {
+			if attempt+1 == maxGenerationCommitAttempts {
+				return recoveredWholeSetNeedsRecheck, generationMismatchReadUnknown(
+					lease.SessionID,
+					"parent worker generation changed during wait recovery",
+				)
+			}
 			continue
 		}
 		if settleErr != nil {
-			return false, settleErr
+			return recoveredWholeSetUnchanged, settleErr
 		}
 		if won {
 			loop.resumeResolvedLease(ctx, lease, winner)
-			return true, nil
 		}
-		return false, nil
+		// Whether this call won or another winner already settled the lease,
+		// do not reinstall sleep over a settled lease.
+		return recoveredWholeSetSettled, nil
 	}
-	return false, nil
+	return recoveredWholeSetNeedsRecheck, generationMismatchReadUnknown(
+		lease.SessionID,
+		"parent worker generation changed during wait recovery",
+	)
+}
+
+func startRecoveredWholeSetRecheck(
+	ctx context.Context,
+	loop *WaitSubscriptions,
+	store *awaitstore.Store,
+	lease awaitstore.Lease,
+	triggers []WaitTrigger,
+	initialErr error,
+) {
+	if loop == nil || store == nil || loop.Waits == nil {
+		return
+	}
+	recheckCtx, finishWork, err := loop.Waits.timerWork.Begin(ctx)
+	if err != nil {
+		return
+	}
+	slog.WarnContext(recheckCtx, "recovered whole-set wait read unknown; scheduling bounded rechecks",
+		"component", "coordinator_loop", "session_id", lease.SessionID, "lease_id", lease.ID, "error", initialErr)
+	go func() {
+		defer finishWork()
+		defer observability.GuardPanic("coordinator.loopwake.recovered_whole_set_recheck")
+		runRecoveredWholeSetRecheck(recheckCtx, loop, store, lease, triggers, initialErr)
+	}()
+}
+
+func runRecoveredWholeSetRecheck(
+	ctx context.Context,
+	loop *WaitSubscriptions,
+	store *awaitstore.Store,
+	lease awaitstore.Lease,
+	triggers []WaitTrigger,
+	lastErr error,
+) {
+	delay := loop.recoveredRecheckBaseDelay
+	if delay <= 0 {
+		delay = recoveredWholeSetRecheckBaseDelay
+	}
+	for range recoveredWholeSetRecheckMaxAttempts {
+		timerFired := make(chan struct{})
+		stopTimer := loop.clock().AfterFunc(delay, func() { close(timerFired) })
+		select {
+		case <-ctx.Done():
+			stopTimer()
+			return
+		case <-timerFired:
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if delay < recoveredWholeSetRecheckMaxDelay {
+			delay *= 2
+			if delay > recoveredWholeSetRecheckMaxDelay {
+				delay = recoveredWholeSetRecheckMaxDelay
+			}
+		}
+
+		finish, open := loop.Nudges.lifetimes.enter(lease.SessionID)
+		if !open {
+			return
+		}
+		done, nextErr := stepRecoveredWholeSetRecheck(ctx, loop, store, lease, triggers)
+		finish()
+		if done || ctx.Err() != nil {
+			return
+		}
+		if nextErr != nil {
+			lastErr = nextErr
+		}
+	}
+
+	if ctx.Err() != nil || waitDeadlineExpired(loop, lease) {
+		return
+	}
+	// Exhausted bounded rechecks: surface persistent unknown failure cleanly
+	// without fabricating all_workers_idle satisfaction or launching a model.
+	finish, open := loop.Nudges.lifetimes.enter(lease.SessionID)
+	if !open {
+		return
+	}
+	defer finish()
+	if ctx.Err() != nil || waitDeadlineExpired(loop, lease) {
+		return
+	}
+	winner := awaitstore.Condition{
+		Kind:    string(WaitTriggerAllWorkersIdle),
+		Outcome: string(workeroutcomes.WaitInterruptUnknown),
+		Code:    workerStateUnknownCode,
+		Report:  workerStateUnknownRecoveryReport,
+	}
+	active, ok, lookupErr := store.ForSession(ctx, lease.SessionID)
+	if ctx.Err() != nil || waitDeadlineExpired(loop, lease) {
+		return
+	}
+	if lookupErr != nil {
+		// Lease store is unreadable: surface recoverable host failure without
+		// launching a model and leave durable recovery intact.
+		loop.Deliveries.surfaceRecoveredWaitFailure(ctx, RecoveredWaitFailure{
+			SessionID: lease.SessionID,
+			ProjectID: lease.ProjectID,
+			LeaseID:   lease.ID,
+			Condition: winner,
+			Err:       lookupErr,
+		})
+		return
+	}
+	if !ok || active.ID != lease.ID {
+		return
+	}
+	won, settleErr := store.SettleLease(ctx, lease.ID, "resolved", winner)
+	if settleErr != nil {
+		// Lease store is unwritable: surface recoverable host failure without
+		// launching a model and leave durable recovery intact.
+		loop.Deliveries.surfaceRecoveredWaitFailure(ctx, RecoveredWaitFailure{
+			SessionID: lease.SessionID,
+			ProjectID: lease.ProjectID,
+			LeaseID:   lease.ID,
+			Condition: winner,
+			Err:       settleErr,
+		})
+		return
+	}
+	if !won {
+		return
+	}
+	// Route through WaitDeliveries so both live exhaustion and restart replay
+	// of a settled unknown winner share one non-model host failure path.
+	activity := loop.Waits.beginWaitDelivery(ctx, lease.SessionID, lease.ToolCallID)
+	delivery := loop.Deliveries.rememberWaitDelivery(ctx, lease.SessionID, lease.ID, winner, activity)
+	loop.Waits.breakSleep(ctx, lease.SessionID, winner.Kind, false)
+	if delivery != nil {
+		loop.Deliveries.deliverUnknownWaitFailure(ctx, lease.SessionID, delivery)
+		return
+	}
+	loop.Deliveries.surfaceRecoveredWaitFailure(ctx, RecoveredWaitFailure{
+		SessionID: lease.SessionID,
+		ProjectID: lease.ProjectID,
+		LeaseID:   lease.ID,
+		Condition: winner,
+		Err:       lastErr,
+	})
+}
+
+func stepRecoveredWholeSetRecheck(
+	ctx context.Context,
+	loop *WaitSubscriptions,
+	store *awaitstore.Store,
+	lease awaitstore.Lease,
+	triggers []WaitTrigger,
+) (done bool, err error) {
+	if recoveryLeaseInactive(ctx, loop, lease) {
+		return true, nil
+	}
+	active, ok, lookupErr := store.ForSession(ctx, lease.SessionID)
+	if recoveryLeaseInactive(ctx, loop, lease) {
+		return true, nil
+	}
+	if lookupErr != nil {
+		return false, lookupErr
+	}
+	if !ok || active.ID != lease.ID {
+		return true, nil
+	}
+	outcome, recErr := reconcileRecoveredWholeSetLease(ctx, loop, store, lease, triggers)
+	switch outcome {
+	case recoveredWholeSetSettled:
+		return true, nil
+	case recoveredWholeSetUnchanged:
+		return recErr == nil, recErr
+	default:
+		return false, recErr
+	}
 }

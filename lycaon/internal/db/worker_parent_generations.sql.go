@@ -11,13 +11,13 @@ import (
 
 const getWorkerParentGeneration = `-- name: GetWorkerParentGeneration :one
 SELECT CAST(COALESCE(
-    (SELECT generation FROM worker_parent_generations WHERE parent_session_id = ?),
+    (SELECT worker_generation FROM sessions WHERE id = ?),
     0
 ) AS INTEGER) AS generation
 `
 
-func (q *Queries) GetWorkerParentGeneration(ctx context.Context, parentSessionID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, getWorkerParentGeneration, parentSessionID)
+func (q *Queries) GetWorkerParentGeneration(ctx context.Context, id string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerParentGeneration, id)
 	var generation int64
 	err := row.Scan(&generation)
 	return generation, err

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -36,13 +37,14 @@ type WaitSubscriptions struct {
 	watchStore *watch.Store
 	clockVal   commandprogram.Clock
 	// parkedPrograms holds each session's parked command call.
-	parkedPrograms    sync.Map
-	lostProgramResult func(ctx context.Context, sessionID, programID string) (string, error)
-	Nudges            *Nudges
-	Facts             *SessionFacts
-	Deliveries        *WaitDeliveries
-	Waits             *Waits
-	Cycles            *WorkerCycles
+	parkedPrograms            sync.Map
+	lostProgramResult         func(ctx context.Context, sessionID, programID string) (string, error)
+	recoveredRecheckBaseDelay time.Duration
+	Nudges                    *Nudges
+	Facts                     *SessionFacts
+	Deliveries                *WaitDeliveries
+	Waits                     *Waits
+	Cycles                    *WorkerCycles
 }
 
 func (l *WaitSubscriptions) setDeps(deps WaitSubscriptionsDeps) {

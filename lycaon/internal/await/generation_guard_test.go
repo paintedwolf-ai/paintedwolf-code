@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
 func bumpParentGen(t *testing.T, database *db.Store, parentID string) int64 {
@@ -21,12 +20,9 @@ func bumpParentGen(t *testing.T, database *db.Store, parentID string) int64 {
 	tx, err := database.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "BeginTx", err)
 	defer func() { _ = tx.Rollback() }()
-	_, err = tx.ExecContext(t.Context(), `INSERT INTO worker_parent_generations (parent_session_id, generation)
-		VALUES (?, 1)
-		ON CONFLICT(parent_session_id) DO UPDATE SET generation = generation + 1`,
-		parentID)
-	testutil.FailErr(t, "bump worker_parent_generations", err)
-	gen, err := workerrecords.ParentGenerationFromTx(t.Context(), tx, parentID)
+	_, err = tx.ExecContext(t.Context(), `UPDATE sessions SET worker_generation = worker_generation + 1 WHERE id = ?`, parentID)
+	testutil.FailErr(t, "bump sessions.worker_generation", err)
+	gen, err := await.ParentGenerationFromTx(t.Context(), tx, parentID)
 	testutil.FailErr(t, "ParentGenerationFromTx", err)
 	testutil.FailErr(t, "Commit", tx.Commit())
 	return gen

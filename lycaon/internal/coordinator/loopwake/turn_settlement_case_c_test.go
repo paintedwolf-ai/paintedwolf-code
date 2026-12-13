@@ -607,7 +607,7 @@ func TestCaseC_DeduplicationByJobAndAccountedStaleCannotReopen(t *testing.T) {
 }
 
 // Case C6a: Fresh-process restart recovers pre-migration unaccounted results
-// with no worker_parent_generations row and no armed wait lease.
+// with zero sessions.worker_generation and no armed wait lease.
 func TestCaseC_RestartRecoveryFromPreMigrationUnaccountedResult(t *testing.T) {
 	h := newWholeSetHarness(t, "sess-restart-owed")
 	_, err := h.db.ExecContext(t.Context(), `
