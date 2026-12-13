@@ -102,7 +102,7 @@ func qualWCStage(received *atomic.Int64, captured *bytes.Buffer) command.NativeO
 				Mode:   "default",
 				Review: commandprogram.BoundArgv{Command: "wc"}.Review("wc"),
 				Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-					var dst io.Writer = io.Discard
+					dst := io.Discard
 					if captured != nil {
 						dst = captured
 					}

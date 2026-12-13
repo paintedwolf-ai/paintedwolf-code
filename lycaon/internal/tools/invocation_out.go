@@ -97,14 +97,8 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 	case MergeStageFailed:
 		o.Facts = o.Facts.WithPythonReferencePlaces(child.Facts.PythonUnresolvedPlaces...)
 		o.Facts = o.Facts.WithPythonStageRuntimes(child.Facts.PythonStageRuntimes...)
-		if o.PythonReceiptID == "" && child.PythonReceiptID != "" {
-			o.PythonReceiptID = child.PythonReceiptID
-		}
 	case MergeProgram:
 		o.Facts = o.Facts.Merge(child.Facts)
-		if o.PythonReceiptID == "" && child.PythonReceiptID != "" {
-			o.PythonReceiptID = child.PythonReceiptID
-		}
 		o.CommandStarted = o.CommandStarted || child.CommandStarted
 		if child.CommandDeliveryReject != nil {
 			o.CommandDeliveryReject = child.CommandDeliveryReject

@@ -20,6 +20,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/httpevidence"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -1303,4 +1304,134 @@ func TestPythonStageNeverDoubleWritesOnPartialWriteError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPythonCommandSettlementDerivesDeterministicReceiptAndPreservesParent(t *testing.T) {
+	t.Run("two concurrent stages completing in either order derive deterministic receipt on command envelope", func(t *testing.T) {
+		runOrder := func(firstStageFinishesFirst bool) (string, []guidance.PythonStageRuntimeFact) {
+			t.Helper()
+			callOut := &tools.ToolInvocationOut{}
+			fix := programtest.New(t, programtest.Options{
+				Configure: func(tc *tools.ToolContext) {
+					tc.Effects.Out = callOut
+				},
+			})
+			stage1Done := make(chan struct{})
+			stage2Done := make(chan struct{})
+			fix.Runtime.PortablePython = stubPythonRunner{
+				fn: func(_ context.Context, req command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
+					isFirst := len(req.Args) > 0 && req.Args[0] == "first.md"
+					if firstStageFinishesFirst {
+						if !isFirst {
+							<-stage1Done
+						}
+					} else {
+						if isFirst {
+							<-stage2Done
+						}
+					}
+					rcpt := "rcpt-second"
+					execID := "exec-second"
+					if isFirst {
+						rcpt = "rcpt-first"
+						execID = "exec-first"
+					}
+					if req.ToolCtx.Effects.Out != nil {
+						req.ToolCtx.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
+							o.Facts = o.Facts.WithPythonStageRuntimes(guidance.PythonStageRuntimeFact{
+								Command:          req.CommandName,
+								InitiatingTool:   req.InitiatingTool,
+								ProgramID:        req.ProgramID,
+								StageExecutionID: req.StageExecutionID,
+								RuntimeKind:      "bundled",
+								ExecutionID:      execID,
+								ReceiptID:        rcpt,
+								CleanCompletion:  true,
+							})
+						})
+					}
+					_, _ = io.WriteString(req.Stdout, "ok\n")
+					if isFirst {
+						close(stage1Done)
+					} else {
+						close(stage2Done)
+					}
+					return command.PythonExecutionResponse{
+						ExitCode:             0,
+						StageStdoutUsed:      true,
+						StageStdoutDelivered: true,
+						ExecutionID:          execID,
+						ReceiptID:            rcpt,
+					}, nil
+				},
+			}
+			raw, err := fix.Call(t, t.Context(), "markdown-it first.md | markdown-it second.md")
+			testutil.FailErr(t, "concurrent pipeline", err)
+			var outcome command.ProgramOutcome
+			testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(raw), &outcome))
+			if len(outcome.PythonRuntimes) != 2 {
+				t.Fatalf("expected 2 stage runtime facts, got %+v", outcome.PythonRuntimes)
+			}
+			// Must be deterministically sorted by StageExecutionID and pick the first sorted ReceiptID.
+			if outcome.PythonRuntimes[0].StageExecutionID >= outcome.PythonRuntimes[1].StageExecutionID {
+				t.Fatalf("expected sorted PythonRuntimes by StageExecutionID, got %+v", outcome.PythonRuntimes)
+			}
+			if callOut.PythonReceiptID != outcome.PythonRuntimes[0].ReceiptID {
+				t.Fatalf("command envelope PythonReceiptID = %q, want first sorted stage receipt %q",
+					callOut.PythonReceiptID, outcome.PythonRuntimes[0].ReceiptID)
+			}
+			return callOut.PythonReceiptID, outcome.PythonRuntimes
+		}
+
+		rcptA, factsA := runOrder(true)
+		rcptB, factsB := runOrder(false)
+		if rcptA == "" || rcptB == "" || len(factsA) != 2 || len(factsB) != 2 {
+			t.Fatalf("unexpected deterministic settlement outputs: A=(%q, %d) B=(%q, %d)", rcptA, len(factsA), rcptB, len(factsB))
+		}
+	})
+
+	t.Run("preserves existing parent PythonReceiptID and captures failed nested stage receipt", func(t *testing.T) {
+		parentOut := &tools.ToolInvocationOut{PythonReceiptID: "existing-parent-rcpt"}
+		fix := programtest.New(t, programtest.Options{
+			Configure: func(tc *tools.ToolContext) {
+				tc.Effects.Out = parentOut
+			},
+		})
+		fix.Runtime.PortablePython = stubPythonRunner{
+			fn: func(_ context.Context, req command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
+				if req.ToolCtx.Effects.Out != nil {
+					req.ToolCtx.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
+						o.Facts = o.Facts.WithPythonStageRuntimes(guidance.PythonStageRuntimeFact{
+							Command:          req.CommandName,
+							InitiatingTool:   req.InitiatingTool,
+							ProgramID:        req.ProgramID,
+							StageExecutionID: req.StageExecutionID,
+							RuntimeKind:      "bundled",
+							ExecutionID:      "exec-failed-subst",
+							ReceiptID:        "rcpt-failed-subst",
+							ExitCode:         1,
+							StopCode:         "PYTHON_WORK_LIMIT_EXCEEDED",
+						})
+					})
+				}
+				return command.PythonExecutionResponse{
+					ExitCode:    1,
+					ExecutionID: "exec-failed-subst",
+					ReceiptID:   "rcpt-failed-subst",
+					StopCode:    "PYTHON_WORK_LIMIT_EXCEEDED",
+					StopMsg:     "work limit exceeded",
+				}, nil
+			},
+		}
+		raw, err := fix.Call(t, t.Context(), "x=$(markdown-it bad.md)")
+		testutil.FailErr(t, "nested failed stage", err)
+		var outcome command.ProgramOutcome
+		testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(raw), &outcome))
+		if parentOut.PythonReceiptID != "existing-parent-rcpt" {
+			t.Fatalf("existing parent PythonReceiptID overwritten: got %q", parentOut.PythonReceiptID)
+		}
+		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].ReceiptID != "rcpt-failed-subst" || outcome.PythonRuntimes[0].StopCode != "PYTHON_WORK_LIMIT_EXCEEDED" {
+			t.Fatalf("failed nested stage runtime fact not preserved: %+v", outcome.PythonRuntimes)
+		}
+	})
 }
