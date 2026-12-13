@@ -64,6 +64,18 @@ func (r *CommandServices) PortablePythonAvailable() bool {
 	return r.PortablePython() != nil
 }
 
+// PortablePythonInventory returns the sorted, deduplicated public import names
+// and active image ID from the attached Portable Python service's validated
+// manifest. Returns (nil, "") when the service is unavailable.
+func (r *CommandServices) PortablePythonInventory() ([]string, string) {
+	svc := r.PortablePython()
+	if svc == nil {
+		return nil, ""
+	}
+	manifest := svc.CatalogManifest()
+	return manifest.PublicImportNames(), manifest.ImageID
+}
+
 // ActivePythonPreviewJobs returns active supervised Python preview listeners.
 func (r *CommandServices) ActivePythonPreviewJobs() []pythonadmission.PreviewListenerRecord {
 	svc := r.PortablePython()

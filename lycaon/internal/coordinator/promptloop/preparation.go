@@ -116,6 +116,7 @@ func (l *PromptLoop) ProjectPreparation(ctx context.Context, sess *api.Session, 
 		if err != nil {
 			return modelcall.CompletionRequest{}, err
 		}
+		turn.Metas = tools.ApplyCommandPythonOffer(turn.Metas, reader.CommandPythonOffer())
 		messages, err = l.Tools.appendToolProcedures(ctx, sess, reader, messages)
 		if err != nil {
 			return modelcall.CompletionRequest{}, err

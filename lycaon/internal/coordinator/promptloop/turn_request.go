@@ -101,6 +101,11 @@ func (l *modelTurn) buildTurnRequest(
 	if readerErr != nil {
 		slog.WarnContext(ctx, "request reader unavailable; reader-gated copy omitted", "session_id", sessionID, "error", readerErr)
 	} else {
+		offer := reader.CommandPythonOffer()
+		turnTools = tools.ApplyCommandPythonOffer(turnTools, offer)
+		if len(callable) > 0 {
+			callable = tools.ApplyCommandPythonOffer(callable, offer)
+		}
 		messages, err = l.Tools.appendToolProcedures(ctx, sess, reader, messages)
 		if err != nil {
 			return coordinatorTurnRequest{}, err

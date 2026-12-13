@@ -28,7 +28,7 @@ x-paintedwolf-scenarios:
       controlled_header: Proxy-Authorization
   - id: python_request
     vars:
-      tool: python
+      tool: command
       python_guest: true
       controlled_header: Connection
     expect_contains: ["Remove `Connection` from the headers passed to requests."]

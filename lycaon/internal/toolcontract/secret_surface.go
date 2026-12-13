@@ -65,6 +65,22 @@ func SessionPythonSource(sess *api.Session, source PythonSource) PythonSession {
 // PythonServices reports the host services available to the current entry.
 type PythonServices struct {
 	Runtime, Resolver bool
+	// PublicImports is the sorted, deduplicated public import inventory from
+	// the validated active manifest (nil when unavailable; non-nil empty slice
+	// when available with 0 public imports).
+	PublicImports []string `json:"public_imports,omitempty"`
+	// ImageID identifies the active bundled Python image for offer invalidation.
+	ImageID string `json:"image_id,omitempty"`
+}
+
+// CommandPythonOfferView is the resolved, request-captured Reader view
+// consumed by the provider-facing command tool description renderer.
+// PublicImports is nil when unavailable/absent and non-nil (possibly empty)
+// when a validated active manifest is available for this request.
+type CommandPythonOfferView struct {
+	BundledAvailable bool
+	ResolvesSecrets  bool
+	PublicImports    []string
 }
 
 // PythonAuthority is the effective admission shared by the runner and its descriptions.

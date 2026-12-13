@@ -156,6 +156,25 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	}, nil
 }
 
+// CommandPythonOffer returns the resolved, request-captured Reader view for
+// rendering the provider-facing command tool description.
+func (r Reader) CommandPythonOffer() toolcontract.CommandPythonOfferView {
+	avail, _ := r.facts["bundled_python_available"].(bool)
+	if !avail {
+		return toolcontract.CommandPythonOfferView{}
+	}
+	resolvesSecrets, _ := r.facts["python_resolves_secrets"].(bool)
+	var imports []string
+	if raw, ok := r.facts["bundled_python_public_imports"].([]string); ok && raw != nil {
+		imports = slices.Clone(raw)
+	}
+	return toolcontract.CommandPythonOfferView{
+		BundledAvailable: true,
+		ResolvesSecrets:  resolvesSecrets,
+		PublicImports:    imports,
+	}
+}
+
 // Restricted derives the Reader of a request that offers only names from r's
 // immediate tools, with r's host facts and nothing requestable.
 func (r Reader) Restricted(names []string) (Reader, error) {

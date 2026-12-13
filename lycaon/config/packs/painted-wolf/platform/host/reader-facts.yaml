@@ -2,6 +2,12 @@ facts:
   - name: agent_tools
     type: "[]map[string]any"
     states: Offered worker tools with required argument summaries.
+  - name: bundled_python_available
+    type: bool
+    states: Bundled Portable Python stages are eligible through command on this turn.
+  - name: bundled_python_public_imports
+    type: "[]string"
+    states: Sorted, deduplicated public import names from the validated active Portable Python image manifest (dotted names preserved, private names omitted; empty when the manifest has zero public imports; nil when unavailable).
   - name: can_any_git_read
     type: bool
     states: At least one workspace root has Git, is not a worker branch, and offers Git inspection forms through command.
@@ -124,7 +130,7 @@ facts:
     states: Structural code rewrite is offered directly or through command.
   - name: python_resolves_secrets
     type: bool
-    states: Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch.
+    states: Bundled Python is eligible through command in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch.
   - name: profile_has_managed_secrets
     type: bool
     states: Every managed secret tool is offered on this turn.

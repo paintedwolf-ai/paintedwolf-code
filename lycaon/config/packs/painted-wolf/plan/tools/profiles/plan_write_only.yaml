@@ -4,7 +4,6 @@ command_effects: [read_only, mutation]
 tools:
   summarize: sticky
   command: sticky
-  python: sticky
   command_output: sticky
   command_stop: sticky
   complete_leg: sticky

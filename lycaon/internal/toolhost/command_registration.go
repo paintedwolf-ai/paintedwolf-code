@@ -286,6 +286,11 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	}
 	recordCommandPythonPlaces(cmdReq.ToolCtx.Effects.Out, resp)
 	recordCommandPythonRuntimeFact(cmdReq.ToolCtx.Effects.Out, cmdReq, resp)
+	stopCode := ""
+	if resp.Stop != nil {
+		stopCode = string(resp.Stop.Code)
+	}
+	statePythonCardFactsWithCode(cmdReq.ToolCtx.Effects.Out, resp, stopCode)
 	return commandPythonResponseFromTool(resp), nil
 }
 
@@ -641,9 +646,6 @@ func registerCommandToolsWithPython(
 	*commandOutputTool = &command.CommandOutputTool{}
 	*commandStopTool = &command.CommandStopTool{}
 	if err := reg.Register("command", (*commandTool).Run); err != nil {
-		return err
-	}
-	if err := reg.Register("python", pyHandler.Run); err != nil {
 		return err
 	}
 	if err := reg.Register("verify", (*verifyTool).Run); err != nil {

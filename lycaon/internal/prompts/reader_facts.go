@@ -259,7 +259,15 @@ func buildReaderFacts(
 		offered, offeredSet, effectiveSchemas, command.externalExec,
 	)
 
+	bundledPythonAvail := offeredSet["command"] && host.PythonServices.Runtime
+	var bundledPythonImports []string
+	if bundledPythonAvail && host.PythonServices.PublicImports != nil {
+		bundledPythonImports = slices.Clone(host.PythonServices.PublicImports)
+	}
+
 	f := ReaderFacts{
+		BundledPythonAvailable:        bundledPythonAvail,
+		BundledPythonPublicImports:    bundledPythonImports,
 		CanAnyGitRead:                 canAnyGitRead,
 		CanAskUserSecret:              offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]),
 		CanNameSecretVariable:         canNameSecretVariable,
@@ -294,7 +302,7 @@ func buildReaderFacts(
 		ProfileCommandExternalExec:    command.externalExec,
 		ProfileCommandNetworkEgress:   command.networkEgress,
 		ProfileHasCodeRewrite:         command.mutation && (offeredSet["code_rewrite"] || toolcontract.CommandLanguageReachable("code-rewrite", reachHeld)),
-		PythonResolvesSecrets:         host.PythonSession.RequestAuthority(offeredSet["python"], host.PythonServices, effects).ResolvesSecrets,
+		PythonResolvesSecrets:         host.PythonSession.RequestAuthority(offeredSet["command"], host.PythonServices, effects).ResolvesSecrets,
 		ProfileHasManagedSecrets:      len(nativeSecretTools) > 0 && allPresent(nativeSecretTools, offeredSet),
 		ProfileHasPageControls:        hasToolFamily(offeredSet, "page"),
 		ProfileHasRetrieval:           profileHasRetrievalTool(offeredSet),

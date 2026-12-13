@@ -29,12 +29,13 @@ import (
 
 // ExternalStages launches literal argv under the admitted boundary.
 type ExternalStages struct {
-	ToolContext       tools.ToolContext
-	Cwd               projectpaths.Resolved
-	BaseEnvironment   []string
-	ObserveStage      func(tools.ToolContext, confine.StampedRefusal, []confine.EgressHost, bool)
-	ObserveExecutable func(string)
-	DeclareLaunch     func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
+	ToolContext        tools.ToolContext
+	Cwd                projectpaths.Resolved
+	BaseEnvironment    []string
+	ObserveStage       func(tools.ToolContext, confine.StampedRefusal, []confine.EgressHost, bool)
+	ObserveExecutable  func(string)
+	ResolvedExecutable string
+	DeclareLaunch      func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
 	// window observes the source changes of the program this launch belongs to.
 	window *programWindow
 }
@@ -91,9 +92,11 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	if err != nil {
 		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": err.Error(), "expected": "an environment without host-reserved keys"})
 	}
-	if _, err := lycexec.LaunchLookup(argv[0], opts); confine.IsCommandNotFound(err) {
-		_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", argv[0])
-		return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+	if l.ResolvedExecutable == "" {
+		if _, err := lycexec.LaunchLookup(argv[0], opts); confine.IsCommandNotFound(err) {
+			_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", argv[0])
+			return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+		}
 	}
 	opts.ServiceEnv = append([]string(nil), tctx.Host.HostResourceEnv...)
 	opts.NoTimeout, opts.SeparateStderr, opts.Stdout, opts.HostConsumer = true, true, nonNilWriter(streams.Output), true

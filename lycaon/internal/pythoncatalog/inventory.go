@@ -248,8 +248,8 @@ func RenderPackageHelp(manifest ImageManifest) string {
 	}
 
 	b.WriteString("\nDiscovery and project-environment routes:\n")
-	b.WriteString("- Read-only inventory: python -m pip list | list --format=json | show NAME | freeze\n")
-	b.WriteString("- Task and import help: python -m portablepython.help QUERY\n")
+	b.WriteString("- Read-only inventory (python_runtime=bundled): python -m pip list | list --format=json | show NAME | freeze\n")
+	b.WriteString("- Task and import help (python_runtime=bundled): python -m portablepython.help QUERY\n")
 	fmt.Fprintf(&b, "- Packages cannot be added to this image; use `%s` or an explicit project interpreter path for system or project environments.\n", ExternalPythonRoute)
 	return b.String()
 }

@@ -1,4 +1,5 @@
 steps:
-  - tool: "python"
+  - tool: "command"
+    args: {python_runtime: "bundled"}
     say: "{% if load %}Load the tool with {{ load }}, then run{% else %}Run{% endif %} the stopped step with {{ call }}."
     otherwise: "Report that the stopped step cannot be resumed with the tools available here."

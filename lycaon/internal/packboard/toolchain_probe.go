@@ -56,7 +56,11 @@ func (tc toolchainDef) parse(out string) string {
 		}
 	}
 	if m := semverRegexp.FindString(out); m != "" {
-		return tc.binary + " " + strings.TrimPrefix(m, "v")
+		ver := strings.TrimPrefix(m, "v")
+		if tc.binary == "python3" {
+			return tc.binary + " " + ver + " (PATH)"
+		}
+		return tc.binary + " " + ver
 	}
 	return ""
 }

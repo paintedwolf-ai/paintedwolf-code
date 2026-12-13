@@ -59,6 +59,25 @@ func NewEngine(deps EngineDeps) Engine {
 	return &engine{deps: deps}
 }
 
+type commandPythonOfferCtxKey struct{}
+
+// WithCommandPythonOffer binds a request's resolved Reader view for the
+// provider-facing command tool description renderer.
+func WithCommandPythonOffer(ctx context.Context, offer toolcontract.CommandPythonOfferView) context.Context {
+	return context.WithValue(ctx, commandPythonOfferCtxKey{}, offer)
+}
+
+func commandPythonOfferFromContext(ctx context.Context) (*toolcontract.CommandPythonOfferView, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	offer, ok := ctx.Value(commandPythonOfferCtxKey{}).(toolcontract.CommandPythonOfferView)
+	if !ok {
+		return nil, false
+	}
+	return &offer, true
+}
+
 func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta {
 	if e == nil || e.deps.ToolLister == nil {
 		return nil
@@ -71,6 +90,9 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 		pythonSource = e.deps.PythonSource(ctx, sess)
 	}
 	filter := platform.ToolFilter{ProfileID: profileID, SurfaceID: coordinatorSurfaceFromContext(ctx), PythonSession: toolcontract.SessionPythonSource(sess, pythonSource)}
+	if offer, ok := commandPythonOfferFromContext(ctx); ok {
+		filter.PythonOffer = offer
+	}
 	if e.deps.ToolAccess != nil {
 		filter.ToolAccess = e.deps.ToolAccess(ctx, sess)
 	}

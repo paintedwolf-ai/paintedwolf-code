@@ -517,6 +517,14 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 			return false
 		}
 	}
+	if sk.RequiresBundledPython() {
+		if avail, _ := vars["bundled_python_available"].(bool); !avail {
+			if memoKey != "" {
+				skillOfferedForReaderCache.Store(memoKey, false)
+			}
+			return false
+		}
+	}
 	offered := reader.Held()
 	anyOf := sk.AnyOfTools()
 	rendered, renderErr := renderSkillTextProjected(localCache, sk.Body, vars)

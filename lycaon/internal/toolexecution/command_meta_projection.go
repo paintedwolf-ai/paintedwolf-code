@@ -59,6 +59,13 @@ func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects
 	return meta
 }
 
+// ProjectCommandPythonMeta appends bundled-Python secret-resolution guidance
+// and the manifest-backed public import inventory once to the offered command
+// description strictly from the request's resolved Reader view.
+func ProjectCommandPythonMeta(meta tools.ToolMeta, offer toolcontract.CommandPythonOfferView) tools.ToolMeta {
+	return tools.ProjectCommandPythonMeta(meta, offer)
+}
+
 func (e *Metadata) commandEffectsForFilter(ctx context.Context, filter platform.ToolFilter) toolcontract.CommandEffects {
 	if e == nil || e.policy == nil {
 		return 0

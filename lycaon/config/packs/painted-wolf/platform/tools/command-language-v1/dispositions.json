@@ -1325,25 +1325,6 @@
       "command_forms": []
     },
     {
-      "tool": "python",
-      "owner": "processes",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "effect_attempt",
-      "reuse": "Bundled WASI CPython with mediated workspace access.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/python.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Retain structured Python tool and historical receipts.",
-      "selected_disposition": "Retain bundled Python tool",
-      "behavior_change_or_retention": "Direct Python uses the bundled runtime. Command uses its authorized installed interpreter.",
-      "existing_semantic_difference": "Curated immutable WASI CPython image with mediated workspace authority and managed secret delivery in requests",
-      "implementing_issues": [
-        "PY01"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
       "tool": "read",
       "owner": "filesystem",
       "disposition": "replace-routine-schema",

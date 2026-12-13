@@ -5,13 +5,15 @@ description_effects:
   mutation: >-
     File creation, edits, and redirects.
   external_exec: >-
-    Bare python and python3 use the installed interpreter on the command PATH. Installed programs and `&` jobs cannot open host output paths
+    Installed programs and `&` jobs cannot open host output paths
     (`tool-output/...`); pipe `cat PATH | program`. `"$(native_path -- PATH)"`
     prints a host path and grants nothing.
   external_exec_selector: >-
     `external -- NAME` runs the installed binary that shares a native name.
   network_egress: >-
     HTTP requests with `curl`.
+  python_resolves_secrets: >-
+    In bundled Python, os.environ secret references resolve in requests calls.
 schema:
   type: object
   properties:

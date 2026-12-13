@@ -2,16 +2,17 @@
 name: write-pdf-reports
 description: Write and verify PDF reports offline.
 metadata:
-  paintedwolf.any_of_tools: python
+  paintedwolf.any_of_tools: command
+  paintedwolf.requires_bundled_python: "true"
 ---
 
 # Write PDF reports
 
-Use bundled `python` to author and verify offline PDF reports without external converters. Python's own write authority governs whether a run may publish output files or is limited to read-only inspection: publish only where writing is authorized and retain the editable source; on read-only surfaces or postures, inspect existing PDFs and validate inputs without claiming authority to publish.
+Use bundled Python through `command` (for example `python3 - <<'EOF'` for multiline scripts or `python_runtime: "bundled"` for `-m` modules) to author and verify offline PDF reports without external converters. Command write authority governs whether a run may publish output files or is limited to read-only inspection: publish only where writing is authorized and retain the editable source; on read-only surfaces or postures, inspect existing PDFs and validate inputs without claiming authority to publish.
 
 ## Route and help
 
-- **General offline PDF authoring:** use `fpdf2` with bundled DejaVu Unicode fonts. Query targeted Python help instead of guessing imports: `python(module="portablepython.help", args=["make a PDF report"])` for `fpdf2` authoring snippets and `python(module="portablepython.help", args=["inspect PDF links"])` for read-only `pypdf` verification snippets.{% if profile_command_external_exec %}
+- **General offline PDF authoring:** use `fpdf2` with bundled DejaVu Unicode fonts. Query targeted Python help instead of guessing imports: `command(command="python3 -m portablepython.help 'make a PDF report'", python_runtime="bundled")` for `fpdf2` authoring snippets and `command(command="python3 -m portablepython.help 'inspect PDF links'", python_runtime="bundled")` for read-only `pypdf` verification snippets.{% if profile_command_external_exec %}
 - **HTML/CSS print route:** for a supplied print template, existing HTML source, or explicitly styled HTML/CSS deliverable (including a new print-HTML report), use the authorized WeasyPrint CLI when available; an unconstrained fresh brief can also use print HTML on a capable machine when assessed for layout quality.{% endif %}
 
 ## Workflow

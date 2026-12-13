@@ -21,7 +21,7 @@ x-paintedwolf-scenarios:
     vars: {}
   - id: python_request
     vars:
-      tool: python
+      tool: command
       python_guest: true
       python_http_request: true
       port: '8443'
@@ -35,7 +35,7 @@ x-paintedwolf-scenarios:
     expect_contains: ["Respect the declined connection. Report the blocked requests call and follow fresh user direction before seeking access again."]
   - id: python_non_request
     vars:
-      tool: python
+      tool: command
       python_guest: true
       python_http_request: false
     expect_contains: ["was not granted the requested connection to the local service."]

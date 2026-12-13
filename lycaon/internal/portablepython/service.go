@@ -595,6 +595,7 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		}
 		resp := &ToolResponse{
 			ExecutionID:     execID,
+			RuntimeImageID:  s.catalogManifest.ImageID,
 			ExitCode:        0,
 			CleanCompletion: true,
 			Stdout:          help,
@@ -866,6 +867,7 @@ func (s *Service) executePreview(
 	s.previewMu.Unlock()
 	resp := &ToolResponse{
 		ExecutionID:       execID,
+		RuntimeImageID:    s.catalogManifest.ImageID,
 		ExitCode:          0,
 		CleanCompletion:   true,
 		Stdout:            fmt.Sprintf("Serving preview %s on http://%s (directory: %s)\n", rec.JobID, rec.Address, rec.Directory),

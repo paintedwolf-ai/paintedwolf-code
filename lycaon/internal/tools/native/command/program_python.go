@@ -705,6 +705,7 @@ type activePythonVenv struct {
 
 type matchedActiveVenv struct {
 	RootDir           string
+	BinDir            string
 	ExecPath          string
 	SymlinkTarget     string
 	BinDirInfo        os.FileInfo
@@ -838,6 +839,7 @@ func (d *ProgramDispatcher) matchActivePythonVenv(cmdName string, requestEnv []s
 	target, _ := os.Readlink(lookupPath)
 	return &matchedActiveVenv{
 		RootDir:           d.run.pythonState.activeVenv.RootDir,
+		BinDir:            d.run.pythonState.activeVenv.BinDir,
 		ExecPath:          lookupPath,
 		SymlinkTarget:     target,
 		BinDirInfo:        binDirInfo,
@@ -848,25 +850,43 @@ func (d *ProgramDispatcher) matchActivePythonVenv(cmdName string, requestEnv []s
 	}, true
 }
 
-func (m *matchedActiveVenv) verifyUnchanged(d *ProgramDispatcher, cmdName string, requestEnv []string) error {
+func (m *matchedActiveVenv) verifyUnchanged(cmdName string) error {
 	if m == nil {
 		return nil
 	}
-	current, ok := d.matchActivePythonVenv(cmdName, requestEnv)
-	if !ok {
+	// Revalidate the already-selected path and venv directory identities
+	// directly without performing a second PATH lookup.
+	binDirInfo, err := os.Stat(m.BinDir)
+	if err != nil {
 		return toolrejection.RejectInvalidArguments("POLICY_CONTEXT_CHANGED", map[string]any{
 			"command":     cmdName,
 			"active_venv": m.RootDir,
-			"reason":      "active Python virtual environment changed while awaiting approval",
+			"reason":      "active Python virtual environment disappeared while awaiting approval",
 		})
 	}
-	if current.ExecPath != m.ExecPath ||
-		current.SymlinkTarget != m.SymlinkTarget ||
-		!os.SameFile(current.BinDirInfo, m.BinDirInfo) ||
-		!os.SameFile(current.EntryInfo, m.EntryInfo) ||
-		!os.SameFile(current.TargetInfo, m.TargetInfo) ||
-		current.TargetModTimeUnix != m.TargetModTimeUnix ||
-		current.TargetSize != m.TargetSize {
+	entryInfo, err := os.Lstat(m.ExecPath)
+	if err != nil {
+		return toolrejection.RejectInvalidArguments("POLICY_CONTEXT_CHANGED", map[string]any{
+			"command":     cmdName,
+			"active_venv": m.RootDir,
+			"reason":      "active Python interpreter disappeared while awaiting approval",
+		})
+	}
+	targetInfo, err := os.Stat(m.ExecPath)
+	if err != nil {
+		return toolrejection.RejectInvalidArguments("POLICY_CONTEXT_CHANGED", map[string]any{
+			"command":     cmdName,
+			"active_venv": m.RootDir,
+			"reason":      "active Python interpreter target disappeared while awaiting approval",
+		})
+	}
+	target, _ := os.Readlink(m.ExecPath)
+	if target != m.SymlinkTarget ||
+		!os.SameFile(binDirInfo, m.BinDirInfo) ||
+		!os.SameFile(entryInfo, m.EntryInfo) ||
+		!os.SameFile(targetInfo, m.TargetInfo) ||
+		targetInfo.ModTime().UnixNano() != m.TargetModTimeUnix ||
+		targetInfo.Size() != m.TargetSize {
 		return toolrejection.RejectInvalidArguments("POLICY_CONTEXT_CHANGED", map[string]any{
 			"command":     cmdName,
 			"active_venv": m.RootDir,
@@ -957,10 +977,15 @@ func (d *ProgramDispatcher) invokeExternalPython(ctx context.Context, request co
 	}
 	var launched bool
 	var launchedExecPath string
+	resolvedExec := ""
+	if route.MatchedVenv != nil {
+		resolvedExec = route.MatchedVenv.ExecPath
+	}
 	result, err := d.invokeExternalWithHooks(ctx, request, streams, externalStageHooks{
+		resolvedExecutable: resolvedExec,
 		preLaunchCheck: func() error {
 			if route.MatchedVenv != nil {
-				return route.MatchedVenv.verifyUnchanged(d, cmdName, request.Environment)
+				return route.MatchedVenv.verifyUnchanged(cmdName)
 			}
 			return nil
 		},
