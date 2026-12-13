@@ -361,7 +361,7 @@ func TestPathAccessRecoveryRealOSFixtures(t *testing.T) {
 	})
 }
 
-func TestEndToEndCheckpointSubmissionToGrantStoreRecovery(t *testing.T) {
+func TestPathAccessEndToEndCheckpointSubmissionToGrantStoreRecovery(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve base", err)
 	workspace := filepath.Join(base, "workspace")

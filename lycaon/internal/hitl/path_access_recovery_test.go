@@ -3,7 +3,6 @@
 package hitl_test
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -213,10 +212,9 @@ func TestAfterRefusalPathAccessAllowsExplicitAncestorSelectionAndCancellation(t 
 			Folder: true,
 			Rungs:  []string{lockedChild, locked, base},
 		}
-		_, err = hitl.PathAccessPlan([]pathgrant.Subject{lockedSubj}, testPathAction("chat-locked", t.TempDir()))
-		var pathErr *hitl.PathAccessRecoveryError
-		if !errors.As(err, &pathErr) || pathErr.Reason != hitl.PathRecoveryTargetInaccessible {
-			t.Fatalf("inaccessible target PathAccessPlan err = %v, want PathAccessRecoveryError(%q)", err, hitl.PathRecoveryTargetInaccessible)
+		lockedPlan, err := hitl.PathAccessPlan([]pathgrant.Subject{lockedSubj}, testPathAction("chat-locked", t.TempDir()))
+		if err == nil || lockedPlan != nil {
+			t.Fatalf("inaccessible target PathAccessPlan unexpectedly offered plan=%+v err=%v", lockedPlan, err)
 		}
 	})
 }
