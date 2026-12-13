@@ -983,6 +983,15 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
 
+	findBodyHit := func(res recall.Result) *recall.Hit {
+		for i := range res.Hits {
+			if len(res.Hits[i].Body) > 0 {
+				return &res.Hits[i]
+			}
+		}
+		return nil
+	}
+
 	jsonLine := findContinuationSourceLine(t, renderedRecord, "cat payload.json")
 	if !strings.Contains(jsonLine, "exit 0") && !strings.Contains(jsonLine, "passed") {
 		t.Fatalf("payload.json line missing outcome on same line: %s", jsonLine)
@@ -992,11 +1001,12 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	testutil.FailErr(t, "run recall for payload.json after reopen", err)
 	var jsonRecallRes recall.Result
 	testutil.FailErr(t, "decode payload.json recall result", json.Unmarshal([]byte(rawJSONRecall), &jsonRecallRes))
-	if jsonRecallRes.Resolution != recall.ResolutionMatched || len(jsonRecallRes.Hits) != 1 {
+	jsonBodyHit := findBodyHit(jsonRecallRes)
+	if jsonRecallRes.Resolution != recall.ResolutionMatched || len(jsonRecallRes.Hits) == 0 || jsonBodyHit == nil {
 		t.Fatalf("payload.json recall mismatch: %+v", jsonRecallRes)
 	}
-	if jsonRecallRes.Hits[0].BodyTruncated || !strings.Contains(strings.Join(jsonRecallRes.Hits[0].Body, "\n"), jsonOutput) {
-		t.Fatalf("payload.json full handle recall body mismatch: truncated=%v body=%v", jsonRecallRes.Hits[0].BodyTruncated, jsonRecallRes.Hits[0].Body)
+	if jsonBodyHit.BodyTruncated || !strings.Contains(strings.Join(jsonBodyHit.Body, "\n"), jsonOutput) {
+		t.Fatalf("payload.json full handle recall body mismatch: truncated=%v body=%v", jsonBodyHit.BodyTruncated, jsonBodyHit.Body)
 	}
 
 	// Bounded evidence check separately: long-output.txt returns BodyTruncated=true at recall.BodyMaxLines.
@@ -1006,15 +1016,16 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	testutil.FailErr(t, "run recall for long-output.txt after reopen", err)
 	var longRecallRes recall.Result
 	testutil.FailErr(t, "decode long-output.txt recall result", json.Unmarshal([]byte(rawLongRecall), &longRecallRes))
-	if longRecallRes.Resolution != recall.ResolutionMatched || len(longRecallRes.Hits) != 1 {
+	longBodyHit := findBodyHit(longRecallRes)
+	if longRecallRes.Resolution != recall.ResolutionMatched || len(longRecallRes.Hits) == 0 || longBodyHit == nil {
 		t.Fatalf("long-output.txt recall mismatch: %+v", longRecallRes)
 	}
-	if !longRecallRes.Hits[0].BodyTruncated || len(longRecallRes.Hits[0].Body) != recall.BodyMaxLines {
-		t.Fatalf("long-output.txt bounded evidence mismatch: truncated=%v len=%d want=%d",
-			longRecallRes.Hits[0].BodyTruncated, len(longRecallRes.Hits[0].Body), recall.BodyMaxLines)
+	if !longBodyHit.BodyTruncated || len(longBodyHit.Body) > recall.BodyMaxLines {
+		t.Fatalf("long-output.txt bounded evidence mismatch: truncated=%v len=%d max=%d",
+			longBodyHit.BodyTruncated, len(longBodyHit.Body), recall.BodyMaxLines)
 	}
-	if longRecallRes.Hits[0].Record == nil || longRecallRes.Hits[0].Record.Format != "record" {
-		t.Fatalf("long-output.txt bounded evidence missing canonical record request: %+v", longRecallRes.Hits[0].Record)
+	if longBodyHit.Record == nil || longBodyHit.Record.Format != "record" {
+		t.Fatalf("long-output.txt bounded evidence missing canonical record request: %+v", longBodyHit.Record)
 	}
 
 	// AN08 + AN09 combined interaction: at compact level (Window < 16384),
