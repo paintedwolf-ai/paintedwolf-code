@@ -725,13 +725,20 @@ func TestReadHistorySnapshotIsBoundedForLongSessions(t *testing.T) {
 	}
 }
 
-type failingRenderTranscript struct {
-	store.TranscriptRepository
-	err error
+type afterSnapshotHookCompaction struct {
+	store.CompactionRepository
+	inner     store.HistorySnapshotReader
+	afterRead func()
+	called    bool
 }
 
-func (f failingRenderTranscript) ReadSourceTurn(context.Context, string, int) (messageview.SourceTurn, error) {
-	return messageview.SourceTurn{}, f.err
+func (a *afterSnapshotHookCompaction) ReadHistorySnapshot(ctx context.Context, sessionID string, maxRows int) (store.HistorySnapshot, error) {
+	snap, err := a.inner.ReadHistorySnapshot(ctx, sessionID, maxRows)
+	if err == nil && !a.called && a.afterRead != nil {
+		a.called = true
+		a.afterRead()
+	}
+	return snap, err
 }
 
 func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *testing.T) {
@@ -800,7 +807,6 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 		testutil.FailErr(t, "create session", err)
 
-		// Seed assistant-only tail with CurrentTurn=1 so loadViewHistoryFromSnapshot invokes ReadSourceTurn.
 		rows := appendAndReload(t, st, sess.ID,
 			api.Message{ID: "f1", Role: api.MessageRoleUser, Content: "turn 1 intent"},
 			api.Message{ID: "f2", Role: api.MessageRoleAssistant, Content: "covered reply"},
@@ -857,21 +863,23 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		obs1 := ledger.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 400, CacheCreationInputTokens: 400}, t0, t0.Add(time.Second), false)
 		testutil.FailErr(t, "validate turn 1 baseline", providerwire.ValidateBreakLedger(obs1))
 
-		// Mutate ord 3 in the store, then force a render failure during Load.
+		// Mutate ord 3 in the store, then cancel ctx immediately after ReadHistorySnapshot so render fails after evaluate.
 		r3 := rows[2]
 		r3.Content = "retained reply 1 EDITED"
 		_, err = st.Transcript.UpdateMessage(ctx, sess.ID, r3.ID, r3)
 		testutil.FailErr(t, "mutate ord 3", err)
 
-		origTranscript := svc.transcriptStore
-		wantErr := errors.New("injected render failure")
-		svc.transcriptStore = failingRenderTranscript{TranscriptRepository: st.Transcript, err: wantErr}
-		sessWithTurn := *sess
-		sessWithTurn.CurrentTurn = 1
-		if _, err := svc.Load(ctx, &sessWithTurn); !errors.Is(err, wantErr) {
-			t.Fatalf("expected injected render error %v, got %v", wantErr, err)
+		renderCtx, cancelRender := context.WithCancel(ctx)
+		origCompaction := svc.compactionStore
+		svc.compactionStore = &afterSnapshotHookCompaction{
+			CompactionRepository: st.Compaction,
+			inner:                st.Compaction.(store.HistorySnapshotReader),
+			afterRead:            cancelRender,
 		}
-		svc.transcriptStore = origTranscript
+		if _, err := svc.Load(renderCtx, sess); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled from failed render, got %v", err)
+		}
+		svc.compactionStore = origCompaction
 
 		// Failed render MUST NOT have queued any receipt or advanced prior!
 		if leaked := svc.continuity.takePendingReceipts(sess.ID); len(leaked) != 0 {
@@ -898,4 +906,422 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 			t.Fatal("ValidateBreakLedger must fail on unrelated ord 4 edit after failed render")
 		}
 	})
+}
+
+func TestAfterSnapshotEditCannotSpliceOutOfTailIntentOrViewSurvivor(t *testing.T) {
+	ctx := t.Context()
+	// Tight token budget ensures ord 1 (current intent) and ord 2 (view survivor)
+	// fall outside the bounded tail window while still being needed by projection.
+	tightCfg := compaction.DefaultCompactionConfig()
+	tightCfg.ModelContextWindow = 16384
+	tightCfg.HardCeilingTokens = 800
+	tightCfg.TargetTokens = 600
+	svc, st := newCompactionManager(t, tightCfg)
+
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	seed := make([]api.Message, 0, 270)
+	seed = append(seed,
+		api.Message{ID: "intent-1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "original user intent"},
+		api.Message{
+			ID:             "survivor-2",
+			Role:           api.MessageRoleAssistant,
+			Content:        "original view survivor",
+			ModelReasoning: &api.ModelReasoning{ProviderID: "p", Model: "m", Text: "original private reasoning"},
+		},
+	)
+	for i := 3; i <= 270; i++ {
+		seed = append(seed, api.Message{
+			ID:      fmt.Sprintf("tail-fill-%d", i),
+			Role:    api.MessageRoleAssistant,
+			Content: fmt.Sprintf("later observation %d: %s", i, strings.Repeat("word ", 20)),
+		})
+	}
+	all := appendAndReload(t, st, sess.ID, seed...)
+
+	// Publish a compaction view covering 1..2 that retains assistant survivor-2 (ord 2).
+	testutil.FailErr(t, "put compaction view", st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+		Generation:        1,
+		CoveredThroughOrd: all[1].Ord,
+		CoveredThroughID:  all[1].ID,
+		SourceSeq:         all[len(all)-1].Seq,
+		Messages: []api.Message{
+			{ID: "sum-1-2", Role: api.MessageRoleAssistant, Content: "Summary of 1..2", ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "Summary of 1..2"}}},
+			{ID: "survivor-2", Ord: all[1].Ord, Role: api.MessageRoleAssistant, Content: "original view survivor"},
+		},
+	}))
+	sess, err = st.Sessions.Get(ctx, sess.ID)
+	testutil.FailErr(t, "reload session", err)
+
+	// Force edits to BOTH out-of-tail current intent (ord 1) and view survivor (ord 2)
+	// immediately after ReadHistorySnapshot returns its transaction snapshot.
+	origCompaction := svc.compactionStore
+	svc.compactionStore = &afterSnapshotHookCompaction{
+		CompactionRepository: st.Compaction,
+		inner:                st.Compaction.(store.HistorySnapshotReader),
+		afterRead: func() {
+			editedIntent := all[0]
+			editedIntent.Content = "MUTATED INTENT AFTER SNAPSHOT"
+			_, uErr := st.Transcript.UpdateMessage(ctx, sess.ID, editedIntent.ID, editedIntent)
+			testutil.FailErr(t, "mutate intent after snapshot", uErr)
+
+			editedSurvivor := all[1]
+			editedSurvivor.Content = "MUTATED SURVIVOR AFTER SNAPSHOT"
+			editedSurvivor.ModelReasoning = &api.ModelReasoning{ProviderID: "p", Model: "m", Text: "mutated reasoning"}
+			_, uErr = st.Transcript.UpdateMessage(ctx, sess.ID, editedSurvivor.ID, editedSurvivor)
+			testutil.FailErr(t, "mutate survivor after snapshot", uErr)
+		},
+	}
+
+	proj, err := svc.Project(ctx, sess)
+	testutil.FailErr(t, "project with post-snapshot edit", err)
+	svc.compactionStore = origCompaction
+
+	var sawOriginalIntent, sawOriginalSurvivor bool
+	for _, msg := range proj {
+		if strings.Contains(msg.Content, "MUTATED") {
+			t.Fatalf("spliced post-snapshot mutation into projection: %+v", msg)
+		}
+		if msg.ID == "intent-1" && msg.Content == "original user intent" {
+			sawOriginalIntent = true
+		}
+		if msg.ID == "survivor-2" && msg.Content == "original view survivor" && msg.ModelReasoning != nil && msg.ModelReasoning.Text == "original private reasoning" {
+			sawOriginalSurvivor = true
+		}
+	}
+	if !sawOriginalIntent || !sawOriginalSurvivor {
+		t.Fatalf("expected original out-of-tail intent (%v) and view survivor (%v) from single snapshot", sawOriginalIntent, sawOriginalSurvivor)
+	}
+}
+
+func TestFullBoundedTailAppendsAndToolPairBoundary(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	reader := st.Compaction.(store.HistorySnapshotReader)
+	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+
+	t.Run("multiple appends on full bounded tail emit lawful tail cutoff advance, never lost_boundary or retained_suffix_mutated", func(t *testing.T) {
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+
+		const capRows = 8
+		seed := make([]api.Message, capRows)
+		for i := range seed {
+			role := api.MessageRoleUser
+			if i%2 == 1 {
+				role = api.MessageRoleAssistant
+			}
+			seed[i] = api.Message{ID: fmt.Sprintf("bt-%d", i+1), Role: role, Content: fmt.Sprintf("row %d", i+1)}
+		}
+		appendAndReload(t, st, sess.ID, seed...)
+
+		snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, capRows)
+		testutil.FailErr(t, "initial full-cap snapshot", err)
+		prior, err := SnapshotFromHistorySnapshot(snap, "recall=true", t0)
+		testutil.FailErr(t, "initial prior", err)
+
+		// Append 4 consecutive rows while bounded tail is already at capRows.
+		for step := 1; step <= 4; step++ {
+			nextOrd := capRows + step
+			testutil.FailErr(t, "append row", st.Transcript.AppendMessages(ctx, sess.ID,
+				api.Message{ID: fmt.Sprintf("bt-%d", nextOrd), Role: api.MessageRoleUser, Content: fmt.Sprintf("row %d", nextOrd)},
+			))
+			snapNext, err := reader.ReadHistorySnapshot(ctx, sess.ID, capRows)
+			testutil.FailErr(t, "read full-cap snapshot", err)
+			if !snapNext.Truncated || len(snapNext.Canonical) != capRows {
+				t.Fatalf("step %d: expected truncated capRows=%d, got truncated=%v len=%d", step, capRows, snapNext.Truncated, len(snapNext.Canonical))
+			}
+
+			dec, err := ValidateHistoryContinuityFromSnapshot(&prior, snapNext, "recall=true", t0.Add(time.Duration(step)*time.Minute), 5*time.Minute)
+			testutil.FailErr(t, "validate full-cap append", err)
+			if dec.State != HistoryContinuityPureAppend || dec.ReprojectCanonical {
+				t.Fatalf("step %d: old row leaving bounded window must be PureAppend (lawful tail pressure), got %+v", step, dec)
+			}
+			if len(dec.AppendedRows) != 1 || dec.AppendedRows[0].Ord != int64(nextOrd) {
+				t.Fatalf("step %d: expected exactly 1 appended row ord=%d, got %+v", step, nextOrd, dec.AppendedRows)
+			}
+			if len(dec.Receipts) != 1 || dec.Receipts[0].Kind != modelcall.ReceiptTailCutoffAdvanced ||
+				dec.Receipts[0].OrdFrom != int64(step) || dec.Receipts[0].OrdThrough != int64(step) {
+				t.Fatalf("step %d: expected lawful ReceiptTailCutoffAdvanced [%d..%d], got %+v", step, step, step, dec.Receipts)
+			}
+
+			prior, err = SnapshotFromHistorySnapshot(snapNext, "recall=true", t0.Add(time.Duration(step)*time.Minute))
+			testutil.FailErr(t, "advance prior", err)
+		}
+
+		// Simultaneous mutation to a surviving row inside the bounded window must STILL fail!
+		snapCur, err := reader.ReadHistorySnapshot(ctx, sess.ID, capRows)
+		testutil.FailErr(t, "read snapshot for mutation check", err)
+		mut := append([]api.Message(nil), snapCur.Canonical...)
+		mut[2].Content = "MUTATED SURVIVOR INSIDE WINDOW"
+		snapCur.Canonical = mut
+		decMut, err := ValidateHistoryContinuityFromSnapshot(&prior, snapCur, "recall=true", t0.Add(5*time.Minute), 5*time.Minute)
+		testutil.FailErr(t, "validate survivor mutation", err)
+		if decMut.State != HistoryContinuityRetainedSourceChanged || !decMut.ReprojectCanonical {
+			t.Fatalf("surviving row mutation inside bounded window must still invalidate, got %+v", decMut)
+		}
+	})
+
+	t.Run("maxRows landing inside a tool call/result exchange preserves the complete tool pair", func(t *testing.T) {
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+
+		appendAndReload(t, st, sess.ID,
+			api.Message{ID: "tp-1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "inspect files"},
+			api.Message{ID: "tp-2", Role: api.MessageRoleAssistant, Content: "step 1"},
+			api.Message{ID: "tp-3", Role: api.MessageRoleUser, Content: "continue"},
+			api.Message{ID: "tp-4", Role: api.MessageRoleAssistant, Content: "step 2"},
+			// Exchange straddling the maxRows=5 boundary (ord 5 call + ord 6 tool result):
+			api.Message{ID: "tp-5-call", Role: api.MessageRoleAssistant, Content: "calling read", ToolCalls: []api.ToolCall{{ID: "call-boundary", Name: "read"}}},
+			api.Message{ID: "tp-6-res", Role: api.MessageRoleTool, Content: "file body", ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "call-boundary", AssistantMessageID: "tp-5-call", Content: "file body"}},
+			api.Message{ID: "tp-7", Role: api.MessageRoleAssistant, Content: "analyzed file"},
+			api.Message{ID: "tp-8", Role: api.MessageRoleUser, Content: "next"},
+			api.Message{ID: "tp-9", Role: api.MessageRoleAssistant, Content: "done 1"},
+			api.Message{ID: "tp-10", Role: api.MessageRoleAssistant, Content: "done 2"},
+		)
+
+		// maxRows=5 would cut between ord 5 (assistant call) and ord 6 (tool result).
+		snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, 5)
+		testutil.FailErr(t, "read snapshot straddling tool pair", err)
+		if len(snap.Canonical) < 6 || snap.Canonical[0].ID != "tp-5-call" || snap.Canonical[1].ID != "tp-6-res" {
+			t.Fatalf("expected leading tool exchange completed with tp-5-call before tp-6-res, got first=%+v", snap.Canonical[:min(2, len(snap.Canonical))])
+		}
+		if !snap.Truncated {
+			t.Fatal("expected Truncated=true because ords 1..4 precede the completed exchange")
+		}
+	})
+}
+
+func TestWideToolExchange30CallsPreservedOrLawfullyOmittedAtWireBoundary(t *testing.T) {
+	ctx := t.Context()
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = 65536
+	cfg.HardCeilingTokens = 32768
+	cfg.TargetTokens = 24000
+	svc, st := newCompactionManager(t, cfg)
+	reader := st.Compaction.(store.HistorySnapshotReader)
+
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	// Build a 30-call parallel tool exchange:
+	// ord 1: user opener
+	// ord 2: assistant with 30 tool calls
+	// ord 3..32: 30 tool results
+	// ord 33..34: subsequent user/assistant tail
+	const numCalls = 30
+	calls := make([]api.ToolCall, numCalls)
+	for i := range numCalls {
+		calls[i] = api.ToolCall{ID: fmt.Sprintf("wide-tc-%02d", i+1), Name: "read"}
+	}
+	msgs := make([]api.Message, 0, numCalls+4)
+	msgs = append(msgs,
+		api.Message{ID: "wide-u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "inspect 30 files"},
+		api.Message{ID: "wide-call-opener", Role: api.MessageRoleAssistant, Content: "reading 30 files", ToolCalls: calls},
+	)
+	for i := range numCalls {
+		msgs = append(msgs, api.Message{
+			ID:      fmt.Sprintf("wide-res-%02d", i+1),
+			Role:    api.MessageRoleTool,
+			Content: fmt.Sprintf("result body %02d", i+1),
+			ToolResult: &api.ToolResult{
+				Tool:               "read",
+				ToolCallID:         calls[i].ID,
+				AssistantMessageID: "wide-call-opener",
+				Content:            fmt.Sprintf("result body %02d", i+1),
+			},
+		})
+	}
+	msgs = append(msgs,
+		api.Message{ID: "wide-u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "summarize findings"},
+		api.Message{ID: "wide-a2", Role: api.MessageRoleAssistant, Content: "summarizing 30 files"},
+	)
+	appendAndReload(t, st, sess.ID, msgs...)
+
+	// Read with maxRows=12: raw tail starts at ord 23 (20 results past the opener at ord 2, >16!).
+	snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, 12)
+	testutil.FailErr(t, "read snapshot with wide 30-call exchange", err)
+	if len(snap.Canonical) == 0 || snap.Canonical[0].ID != "wide-call-opener" {
+		t.Fatalf("expected multi-page completion to reach wide-call-opener (ord 2), got len=%d first=%+v", len(snap.Canonical), snap.Canonical[:min(2, len(snap.Canonical))])
+	}
+	// Verify every tool result in the snapshot is preceded by its owning assistant call.
+	seenCalls := make(map[string]bool, numCalls)
+	toolResults := 0
+	for _, m := range snap.Canonical {
+		for _, tc := range m.ToolCalls {
+			seenCalls[tc.ID] = true
+		}
+		if m.Role == api.MessageRoleTool && m.ToolResult != nil {
+			if !seenCalls[m.ToolResult.ToolCallID] {
+				t.Fatalf("orphaned tool result %q in snapshot", m.ToolResult.ToolCallID)
+			}
+			toolResults++
+		}
+	}
+	if toolResults != numCalls {
+		t.Fatalf("expected all %d tool results in completed exchange, got %d", numCalls, toolResults)
+	}
+
+	// Verify at the outbound fitted/serialized boundary (Service.Load + Service.FitRequest).
+	hist, err := svc.Load(ctx, sess)
+	testutil.FailErr(t, "load wide exchange", err)
+	reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, hist...)
+	reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+	fitted, err := svc.FitRequest(ctx, sess, hist, modelcall.CompletionRequest{
+		Model:      "claude-sonnet",
+		Messages:   reqMsgs,
+		Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "wide-1"},
+	}, nil, nil)
+	testutil.FailErr(t, "fit wide exchange", err)
+	wireCalls := make(map[string]bool, numCalls)
+	for _, m := range fitted.Messages {
+		for _, tc := range m.ToolCalls {
+			wireCalls[tc.ID] = true
+		}
+		if m.Role == api.MessageRoleTool && m.ToolResult != nil && !wireCalls[m.ToolResult.ToolCallID] {
+			t.Fatalf("serialized wire request stranded tool result %q without its owning assistant call", m.ToolResult.ToolCallID)
+		}
+	}
+
+	// Lawful whole-exchange omission under pressure when no opener can be reached:
+	sessOrphan, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create orphan session", err)
+	appendAndReload(t, st, sessOrphan.ID,
+		api.Message{ID: "orphan-r1", Role: api.MessageRoleTool, Content: "orphan 1", ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "missing-call", Content: "orphan 1"}},
+		api.Message{ID: "orphan-r2", Role: api.MessageRoleTool, Content: "orphan 2", ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "missing-call-2", Content: "orphan 2"}},
+		api.Message{ID: "clean-u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "fresh request"},
+		api.Message{ID: "clean-a1", Role: api.MessageRoleAssistant, Content: "fresh reply"},
+	)
+	snapOrphan, err := reader.ReadHistorySnapshot(ctx, sessOrphan.ID, 3)
+	testutil.FailErr(t, "read snapshot with unreachable opener", err)
+	for _, m := range snapOrphan.Canonical {
+		if m.Role == api.MessageRoleTool {
+			t.Fatalf("expected lawful whole-exchange omission of unreachable leading tool results, got %+v", m)
+		}
+	}
+}
+
+func TestDisjointEvictionsAroundRetainedIntentAndConcurrentGapEditOnBreakLedger(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 13, 0, 0, 0, time.UTC)
+
+	// Build prior canonical rows 1..8 where ord 3 is the retained user intent.
+	priorRows := []api.Message{
+		{ID: "g1", Ord: 1, Seq: 1, Role: api.MessageRoleUser, Content: "old u1"},
+		{ID: "g2", Ord: 2, Seq: 2, Role: api.MessageRoleAssistant, Content: "old a1"},
+		{ID: "g3-intent", Ord: 3, Seq: 3, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "retained user intent"},
+		{ID: "g4", Ord: 4, Seq: 4, Role: api.MessageRoleAssistant, Content: "old a2"},
+		{ID: "g5", Ord: 5, Seq: 5, Role: api.MessageRoleUser, Content: "old u2"},
+		{ID: "g6", Ord: 6, Seq: 6, Role: api.MessageRoleAssistant, Content: "tail a3"},
+		{ID: "g7", Ord: 7, Seq: 7, Role: api.MessageRoleUser, Content: "tail u3"},
+		{ID: "g8", Ord: 8, Seq: 8, Role: api.MessageRoleAssistant, Content: "tail a4"},
+	}
+	priorSnap := store.HistorySnapshot{
+		TranscriptSeq:    8,
+		Canonical:        priorRows,
+		CurrentIntentRow: &priorRows[2],
+	}
+	prior, err := SnapshotFromHistorySnapshot(priorSnap, "recall=true", t0)
+	testutil.FailErr(t, "build prior snapshot", err)
+
+	// Next gapped truncated window: [3 (retained intent), 6, 7 (edited!), 8, 9 (append)]
+	// Evicted: [1..2] and [4..5] around retained intent 3, PLUS concurrent edit on retained ord 7.
+	intentRow := priorRows[2]
+	edited7 := priorRows[6]
+	edited7.Content = "tail u3 EDITED"
+	edited7.Seq = 9
+	appended9 := api.Message{ID: "g9", Ord: 9, Seq: 10, Role: api.MessageRoleUser, Content: "new u4"}
+	nextSnap := store.HistorySnapshot{
+		TranscriptSeq:    10,
+		Truncated:        true,
+		CurrentIntentRow: &intentRow,
+		Canonical:        []api.Message{intentRow, priorRows[5], edited7, priorRows[7], appended9},
+	}
+
+	dec, err := ValidateHistoryContinuityFromSnapshot(&prior, nextSnap, "recall=true", t0.Add(time.Minute), 5*time.Minute)
+	testutil.FailErr(t, "validate gapped eviction + concurrent retained edit", err)
+	if dec.State != HistoryContinuityRetainedSourceChanged || !dec.ReprojectCanonical {
+		t.Fatalf("expected RetainedSourceChanged, got %+v", dec)
+	}
+
+	// Must have 3 disjoint receipts preserving independent causes:
+	// [1..2] tail_cutoff_advanced, [4..5] tail_cutoff_advanced, [7..7] lineage_changed.
+	// NONE may cover retained intent ordinal 3 in the gap!
+	var sawEvict12, sawEvict45, sawEdit7 bool
+	for _, rc := range dec.Receipts {
+		if rc.OrdFrom <= 3 && rc.OrdThrough >= 3 {
+			t.Fatalf("disjoint eviction/edit receipt must NEVER span retained intent ord 3: %+v", rc)
+		}
+		if rc.Kind == modelcall.ReceiptTailCutoffAdvanced && rc.OrdFrom == 1 && rc.OrdThrough == 2 {
+			sawEvict12 = true
+		}
+		if rc.Kind == modelcall.ReceiptTailCutoffAdvanced && rc.OrdFrom == 4 && rc.OrdThrough == 5 {
+			sawEvict45 = true
+		}
+		if rc.Kind == modelcall.ReceiptLineageChanged && rc.OrdFrom == 7 && rc.OrdThrough == 7 {
+			sawEdit7 = true
+		}
+	}
+	if !sawEvict12 || !sawEvict45 || !sawEdit7 {
+		t.Fatalf("expected disjoint receipts [1..2] tail, [4..5] tail, [7..7] lineage; got %+v", dec.Receipts)
+	}
+
+	// Verify on providerwire.PromptCacheLedger + ValidateBreakLedger:
+	// 1. Clean transition with those exact disjoint receipts PASSES.
+	// 2. Simultaneous unauthorized mutation on retained intent ord 3 in the gap FAILS!
+	policy := providerprofile.PromptCachePolicy{
+		Mode:      providerprofile.PromptCacheExplicitBreakpoints,
+		ColdAfter: providerprofile.CacheDuration(5 * time.Minute),
+	}
+	scope := observability.PromptCacheScope{SessionID: "gap-sess", AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
+
+	buildLedgerReq := func(rows []api.Message, receipts []modelcall.PromptChangeReceipt, seq uint64) modelcall.CompletionRequest {
+		msgs := make([]api.Message, 0, len(rows)+1)
+		msgs = append(msgs, api.Message{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding})
+		for i, r := range rows {
+			if i == len(rows)-1 {
+				r.PromptCacheBreakpoint = api.PromptCacheTierHistory
+			}
+			msgs = append(msgs, r)
+		}
+		req := modelcall.CompletionRequest{
+			Model:    "claude-sonnet",
+			Messages: msgs,
+			Provenance: &modelcall.PromptProvenance{
+				AgentID:     "coordinator",
+				DispatchSeq: seq,
+				AttemptID:   fmt.Sprintf("gap-att-%d", seq),
+			},
+		}
+		attachFittedProvenance(&req, "gap-sess", modelcall.HistoryCutFacts{Generation: 0}, receipts)
+		return req
+	}
+
+	req1 := buildLedgerReq(priorRows, nil, 1)
+	req2Clean := buildLedgerReq(nextSnap.Canonical, dec.Receipts, 2)
+
+	ledgerClean := providerwire.NewPromptCacheLedger()
+	obs1 := ledgerClean.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 800, CacheCreationInputTokens: 800}, t0, t0.Add(time.Second), false)
+	testutil.FailErr(t, "validate gap baseline", providerwire.ValidateBreakLedger(obs1))
+	obs2Clean := ledgerClean.Observe(scope, req2Clean, policy, modelcall.TokenUsage{Present: true, PromptTokens: 600, CacheReadInputTokens: 200, CacheCreationInputTokens: 400}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
+	testutil.FailErr(t, "validate clean disjoint eviction + ord 7 edit", providerwire.ValidateBreakLedger(obs2Clean))
+
+	// Now inject an unauthorized mutation on retained intent ord 3 in the gap!
+	ledgerTampered := providerwire.NewPromptCacheLedger()
+	obs1T := ledgerTampered.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 800, CacheCreationInputTokens: 800}, t0, t0.Add(time.Second), false)
+	testutil.FailErr(t, "validate tampered baseline", providerwire.ValidateBreakLedger(obs1T))
+	req2Tampered := req2Clean
+	req2Tampered.Provenance = req2Clean.Provenance.Clone()
+	for i := range req2Tampered.Provenance.Sources {
+		if req2Tampered.Provenance.Sources[i].OrdFrom == 3 {
+			req2Tampered.Provenance.Sources[i].ContentDigest = sha256.Sum256([]byte("UNAUTHORIZED-INTENT-GAP-MUTATION"))
+		}
+	}
+	obs2Tampered := ledgerTampered.Observe(scope, req2Tampered, policy, modelcall.TokenUsage{Present: true, PromptTokens: 600, CacheReadInputTokens: 200, CacheCreationInputTokens: 400}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
+	if err := providerwire.ValidateBreakLedger(obs2Tampered); err == nil {
+		t.Fatal("ValidateBreakLedger must fail on unauthorized mutation to retained intent ord 3 in the gap")
+	}
+	if obs2Tampered.UnattributedEdits == 0 {
+		t.Fatal("expected unattributed edit recorded for retained intent ord 3")
+	}
 }

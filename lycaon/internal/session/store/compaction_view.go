@@ -28,14 +28,18 @@ type CompactionView struct {
 
 // HistorySnapshot captures one read-transaction snapshot of the session's
 // transcript sequence clock, active compaction view, its covered-watermark
-// validity at that sequence, and the bounded canonical tail rows.
+// validity at that sequence, the bounded canonical tail rows, and any
+// out-of-tail references (covered boundary, current user intent opener, and
+// retained view survivor rows) resolved in the same transaction.
 type HistorySnapshot struct {
-	TranscriptSeq int64
-	View          *CompactionView
-	ViewCurrent   bool
-	Canonical     []api.Message
-	Truncated     bool
-	BoundaryRow   *api.Message
+	TranscriptSeq    int64
+	View             *CompactionView
+	ViewCurrent      bool
+	Canonical        []api.Message
+	Truncated        bool
+	BoundaryRow      *api.Message
+	CurrentIntentRow *api.Message
+	ViewSurvivorRows map[string]api.Message
 }
 
 // HistorySnapshotReader reads one consistent bounded history snapshot for a session.

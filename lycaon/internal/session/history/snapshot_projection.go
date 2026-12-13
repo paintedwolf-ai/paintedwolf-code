@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -208,7 +209,7 @@ func projectFromConsistentSnapshot(
 		}
 	}
 	if snap.View == nil || snap.View.Generation < sess.CompactionGeneration {
-		rows, tailAdvanced, err := loadBoundedCanonicalFromSlice(ctx, m, sess, snap.Canonical, snap.Truncated, cfg, refresh)
+		rows, tailAdvanced, err := loadBoundedCanonicalFromSlice(ctx, m, sess, snap.Canonical, snap.CurrentIntentRow, snap.Truncated, cfg, refresh)
 		if err != nil {
 			return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
 		}
@@ -227,7 +228,7 @@ func projectFromConsistentSnapshot(
 		if refresh {
 			m.Schedule(ctx, sess)
 		}
-		rows, tailAdvanced, err := loadBoundedCanonicalFromSlice(ctx, m, sess, snap.Canonical, snap.Truncated, cfg, refresh)
+		rows, tailAdvanced, err := loadBoundedCanonicalFromSlice(ctx, m, sess, snap.Canonical, snap.CurrentIntentRow, snap.Truncated, cfg, refresh)
 		if err != nil {
 			return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
 		}
@@ -244,12 +245,12 @@ func projectFromConsistentSnapshot(
 	}
 	// Background publication may advance the caller's session snapshot.
 	sess.CompactionGeneration = snap.View.Generation
-	if restored, ok, err := restoreCanonicalTailFromCanonical(ctx, m, sess, snap.View, snap.Canonical, cfg); err != nil {
+	if restored, ok, err := restoreCanonicalTailFromCanonical(ctx, m, sess, snap.View, snap.Canonical, snap.CurrentIntentRow, cfg); err != nil {
 		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
 	} else if ok {
 		return restored, snap, eval, true, nil
 	}
-	rows, cutAdvanced, err := loadViewHistoryFromSnapshot(ctx, m, sess, snap.View, snap.Canonical, snap.Truncated, cfg, refresh)
+	rows, cutAdvanced, err := loadViewHistoryFromSnapshot(ctx, m, sess, snap, cfg, refresh)
 	if err != nil {
 		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
 	}
@@ -285,26 +286,26 @@ func loadViewHistoryFromSnapshot(
 	ctx context.Context,
 	m *Service,
 	sess *api.Session,
-	view *store.CompactionView,
-	canonical []api.Message,
-	snapshotTruncated bool,
+	snap store.HistorySnapshot,
 	cfg compaction.CompactionConfig,
 	refresh bool,
 ) ([]api.Message, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	view := snap.View
+	canonical := snap.Canonical
 	covered := view.CoveredThroughOrd
 	bounds := canonicalTailBounds(cfg)
 	tail, truncated, limitDim := trimCanonicalTailWithLimit(canonical, bounds, viewTailStop(covered, activeTurnAllocation(cfg)))
-	truncated = truncated || (snapshotTruncated && len(tail) > 0 && tail[0].Ord > covered+1)
+	truncated = truncated || (snap.Truncated && len(tail) > 0 && tail[0].Ord > covered+1)
 	tail, truncated, tailAdvanced := m.cutoffs.holdTail(m.cutoffKey(ctx, sess, cfg, view), sess.ID, tail, truncated, limitDim, bounds)
 	oldest := int64(0)
 	if len(tail) > 0 {
 		oldest = tail[0].Ord
 	}
-	if _, ok := api.LastUserIntentMessage(tail); !ok {
-		var err error
-		if tail, err = withCurrentRequest(ctx, m.sessionStore, m.transcriptStore, sess, tail); err != nil {
-			return nil, false, err
-		}
+	if _, ok := api.LastUserIntentMessage(tail); !ok && snap.CurrentIntentRow != nil && api.IsUserIntentMessage(*snap.CurrentIntentRow) {
+		tail = messageview.PreserveRequestIntent(tail, []api.Message{*snap.CurrentIntentRow})
 	}
 	workStart, workAdvanced := m.cutoffs.holdWorkingSetWithAdvance(m.cutoffKey(ctx, sess, cfg, view), sess.ID, tail, activeTurnAllocation(cfg))
 	splice := planViewSplice(tail, view, workStart)
@@ -324,11 +325,9 @@ func loadViewHistoryFromSnapshot(
 			out = append(out, canonRow)
 			continue
 		}
-		canonRow, err := m.transcriptStore.GetMessage(ctx, sess.ID, row.ID)
-		if err != nil {
-			return nil, false, err
+		if survivor, ok := snap.ViewSurvivorRows[row.ID]; ok {
+			out = append(out, survivor)
 		}
-		out = append(out, canonRow)
 	}
 	if truncated {
 		notice, err := tailOmissionNotice(ctx, m.recallAvailable, sess, covered, oldest, tail)
@@ -350,10 +349,14 @@ func loadBoundedCanonicalFromSlice(
 	m *Service,
 	sess *api.Session,
 	canonical []api.Message,
+	currentIntent *api.Message,
 	snapshotTruncated bool,
 	cfg compaction.CompactionConfig,
 	refresh bool,
 ) ([]api.Message, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	bounds := canonicalTailBounds(cfg)
 	history, truncated, limitDim := trimCanonicalTailWithLimit(canonical, bounds, nil)
 	truncated = truncated || (snapshotTruncated && len(history) > 0 && history[0].Ord > 1)
@@ -363,10 +366,8 @@ func loadBoundedCanonicalFromSlice(
 		return history, tailAdvanced, nil
 	}
 	firstTailOrd := history[0].Ord
-	var err error
-	history, err = withCurrentRequest(ctx, m.sessionStore, m.transcriptStore, sess, history)
-	if err != nil {
-		return nil, false, err
+	if currentIntent != nil && api.IsUserIntentMessage(*currentIntent) {
+		history = messageview.PreserveRequestIntent(history, []api.Message{*currentIntent})
 	}
 	if refresh {
 		m.Schedule(ctx, sess)
