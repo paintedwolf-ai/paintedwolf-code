@@ -295,6 +295,22 @@ func (s *ReaderBindingSet) Vocabulary() ReaderFactVocabulary {
 	return s.vocab
 }
 
+// ScalarBindings returns a copy of the registered bindings for scalar name.
+func (s *ReaderBindingSet) ScalarBindings(name string) []ReaderBindingRegistration {
+	if s == nil {
+		return nil
+	}
+	return slices.Clone(s.scalars[name])
+}
+
+// FamilyBindings returns a copy of the registered bindings for family pattern.
+func (s *ReaderBindingSet) FamilyBindings(pattern string) []ReaderBindingRegistration {
+	if s == nil {
+		return nil
+	}
+	return slices.Clone(s.families[pattern])
+}
+
 func (s *ReaderBindingSet) validateRegistration(raw ReaderBindingRegistration) (ReaderBindingRegistration, error) {
 	reg := raw
 	reg.Name = strings.TrimSpace(reg.Name)
@@ -656,10 +672,9 @@ func (p *ReaderPublisher) ApplyTo(out map[string]any) {
 	}
 	for name, val := range p.scalars {
 		if parts := strings.Split(name, "."); len(parts) == 2 {
-			nested, ok := out[parts[0]].(map[string]any)
-			if !ok || nested == nil {
-				nested = map[string]any{}
-			}
+			existing, _ := out[parts[0]].(map[string]any)
+			nested := make(map[string]any, len(existing)+1)
+			maps.Copy(nested, existing)
 			nested[parts[1]] = cloneReaderValue(val)
 			out[parts[0]] = nested
 			continue
@@ -669,16 +684,35 @@ func (p *ReaderPublisher) ApplyTo(out map[string]any) {
 	for pat, members := range p.families {
 		spec := p.set.familyByPat[pat]
 		if spec.Nested {
-			nested := make(map[string]any, len(members))
-			for k, v := range members {
-				nested[k] = cloneReaderValue(v)
-			}
-			out[spec.Prefix] = nested
+			out[spec.Prefix] = projectNestedFamilyMap(spec.Type, members)
 			continue
 		}
 		for k, v := range members {
 			out[spec.Prefix+k] = cloneReaderValue(v)
 		}
+	}
+}
+
+func projectNestedFamilyMap(typ string, members map[string]any) any {
+	switch typ {
+	case "bool":
+		nested := make(map[string]bool, len(members))
+		for k, v := range members {
+			nested[k], _ = v.(bool)
+		}
+		return nested
+	case "string":
+		nested := make(map[string]string, len(members))
+		for k, v := range members {
+			nested[k], _ = v.(string)
+		}
+		return nested
+	default:
+		nested := make(map[string]any, len(members))
+		for k, v := range members {
+			nested[k] = cloneReaderValue(v)
+		}
+		return nested
 	}
 }
 
