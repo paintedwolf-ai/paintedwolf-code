@@ -39,6 +39,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
+	"gopkg.in/yaml.v3"
 )
 
 type a13CheckpointMgr struct {
@@ -89,14 +90,23 @@ type a13Harness struct {
 	otherSessRef string
 	oldVal       string
 	newVal       string
+	oldFrag      string
+	newFrag      string
+}
+
+func (h *a13Harness) assertNoSecretExposure(t *testing.T, text string) {
+	t.Helper()
+	exposure.Absent(t, text, h.oldVal, h.newVal, h.oldFrag, h.newFrag)
 }
 
 func newA13Harness(t *testing.T, profile sandbox.ToolProfile) *a13Harness {
 	t.Helper()
 	h := &a13Harness{
-		t:      t,
-		oldVal: `synthetic-old-val-^$.*+?[](){}|&/\"'`,
-		newVal: `synthetic-new-val-/\|&"'$1🔐`,
+		t:       t,
+		oldFrag: "A13OLDTOK9X7Q2M",
+		newFrag: "A13NEWTOK4V8W5P",
+		oldVal:  `synthetic-old-A13OLDTOK9X7Q2M-^$.*+?[](){}|&/\"'`,
+		newVal:  `synthetic-new-A13NEWTOK4V8W5P-/\|&"'$1🔐`,
 	}
 	f := programtest.New(t, programtest.Options{
 		Session: "sess-a13",
@@ -331,8 +341,7 @@ func TestA13PortableConfigWritesEndToEnd(t *testing.T) {
 		if h.resolveCalls.Load() != callsBefore {
 			t.Fatalf("denied command %q triggered %d resolution(s), want 0", cmd, h.resolveCalls.Load()-callsBefore)
 		}
-		exposure.Absent(t, raw, h.oldVal)
-		exposure.Absent(t, raw, h.newVal)
+		h.assertNoSecretExposure(t, raw)
 	}
 
 	// 2. Cross-session reference produces ZERO successful resolutions and ZERO writes.
@@ -351,8 +360,7 @@ func TestA13PortableConfigWritesEndToEnd(t *testing.T) {
 	if out.Status != 0 {
 		t.Fatalf("sed guarded rotation failed: status=%d raw=%s", out.Status, raw)
 	}
-	exposure.Absent(t, raw, h.oldVal)
-	exposure.Absent(t, raw, h.newVal)
+	h.assertNoSecretExposure(t, raw)
 	envAfter, err := os.ReadFile(envFile)
 	testutil.FailErr(t, "read app.env", err)
 	if string(envAfter) != "API_KEY="+h.newVal+"\nOTHER=1\n" {
@@ -370,8 +378,7 @@ func TestA13PortableConfigWritesEndToEnd(t *testing.T) {
 	if out.Status != 0 {
 		t.Fatalf("yq guarded rotation failed: status=%d raw=%s", out.Status, raw)
 	}
-	exposure.Absent(t, raw, h.oldVal)
-	exposure.Absent(t, raw, h.newVal)
+	h.assertNoSecretExposure(t, raw)
 	yamlAfter, err := os.ReadFile(yamlFile)
 	testutil.FailErr(t, "read config.yaml", err)
 	if !strings.Contains(string(yamlAfter), "# db") || !strings.Contains(string(yamlAfter), "synthetic-new-val") {
@@ -437,8 +444,7 @@ func TestA13ScalarTargetValidationPrecedesSecretResolution(t *testing.T) {
 			if string(disk) != initial {
 				t.Fatalf("%s mutated target.yaml: got %q", tc.name, string(disk))
 			}
-			exposure.Absent(t, raw, h.oldVal)
-			exposure.Absent(t, raw, h.newVal)
+			h.assertNoSecretExposure(t, raw)
 		})
 	}
 
@@ -466,8 +472,7 @@ func TestA13ScalarTargetValidationPrecedesSecretResolution(t *testing.T) {
 	if out.Status != 0 {
 		t.Fatalf("guarded rotation control failed: status=%d raw=%s", out.Status, raw)
 	}
-	exposure.Absent(t, raw, h.oldVal)
-	exposure.Absent(t, raw, h.newVal)
+	h.assertNoSecretExposure(t, raw)
 
 	// Duplicate JSON object members (direct, nested, escape-equivalent) refuse
 	// with ZERO secret lookups and leave all bytes unchanged.
@@ -492,7 +497,7 @@ func TestA13ScalarTargetValidationPrecedesSecretResolution(t *testing.T) {
 		if string(disk) != body {
 			t.Fatalf("%s mutated despite duplicate-key refusal: %q", name, string(disk))
 		}
-		exposure.Absent(t, raw, h.newVal)
+		h.assertNoSecretExposure(t, raw)
 	}
 }
 
@@ -521,7 +526,7 @@ func TestA13PortableEditEquivalentsAndRevisionConflict(t *testing.T) {
 	if string(got) != want {
 		t.Fatalf("service.env = %q, want %q", string(got), want)
 	}
-	exposure.Absent(t, raw, h.newVal)
+	h.assertNoSecretExposure(t, raw)
 
 	// 2. Same-destination revision race: disk changes before commit -> conflict, no overwrite, delivery withheld.
 	racePath := filepath.Join(h.fixture.Dir, "race.yaml")
@@ -554,7 +559,7 @@ func TestA13PortableEditEquivalentsAndRevisionConflict(t *testing.T) {
 			t.Fatalf("failed race commit recorded DeliveryHandedOff: %+v", latest)
 		}
 	}
-	exposure.Absent(t, raw, h.newVal)
+	h.assertNoSecretExposure(t, raw)
 }
 
 // TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks verifies that
@@ -617,15 +622,16 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 var _ = hitl.DecisionStatusApproved
 var _ = api.CheckpointKindToolApproval
 
-// TestA13ApprovalPreviewDeclineAndRestartReceipts verifies that:
+// TestA13ApprovalPreviewDeclineAndReinitReceipts verifies that:
 // 1. Approval requests and previews for managed sed and yq retain managed
-//    references and contain zero resolved secret bytes.
+//    references and contain zero resolved secret values or unescaped sentinel
+//    fragments.
 // 2. A declined checkpoint stops before resolution with zero lookups, zero
 //    mutation, and zero leaked bytes.
-// 3. Durable secret-use receipts and screening custody survive a host restart
-//    (fresh secretcap.Service + fresh secretmatch.Matcher on the same DB/vault)
-//    with zero plaintext secret bytes in durable receipts.
-func TestA13ApprovalPreviewDeclineAndRestartReceipts(t *testing.T) {
+// 3. Durable secret-use receipts and screening custody survive service and
+//    executor reinitialization against the same SQLite DB and vault, with
+//    actual post-reinit reads masking the written values.
+func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	h := newA13Harness(t, sandbox.ToolProfile{})
 	envPath := filepath.Join(h.fixture.Dir, "app.env")
 	yamlPath := filepath.Join(h.fixture.Dir, "config.yaml")
@@ -638,6 +644,13 @@ func TestA13ApprovalPreviewDeclineAndRestartReceipts(t *testing.T) {
 	testutil.FailErr(t, "seed config.yaml", os.WriteFile(yamlPath, []byte(yamlSeed), 0o600))
 	testutil.FailErr(t, "seed declined.env", os.WriteFile(declinedEnvPath, []byte(envSeed), 0o600))
 	testutil.FailErr(t, "seed declined.yaml", os.WriteFile(declinedYAMLPath, []byte(yamlSeed), 0o600))
+
+	// Positive control: unescaped sentinel fragments survive JSON/YAML encoding.
+	marshaledControl, err := json.Marshal(map[string]string{"old": h.oldVal, "new": h.newVal})
+	testutil.FailErr(t, "marshal control", err)
+	if !strings.Contains(string(marshaledControl), h.oldFrag) || !strings.Contains(string(marshaledControl), h.newFrag) {
+		t.Fatalf("sentinel fragments did not survive JSON escaping: %s", string(marshaledControl))
+	}
 
 	// 1. Approved managed sed: inspect approval request & preview.
 	h.checkpoints.reset(hitl.DecisionStatusApproved)
@@ -655,7 +668,7 @@ func TestA13ApprovalPreviewDeclineAndRestartReceipts(t *testing.T) {
 	if !strings.Contains(sedReqJSON, h.oldRef) || !strings.Contains(sedReqJSON, h.newRef) {
 		t.Fatalf("sed approval request missing managed refs: %s", sedReqJSON)
 	}
-	exposure.Absent(t, sedReqJSON+"\n"+raw, h.oldVal, h.newVal)
+	h.assertNoSecretExposure(t, sedReqJSON+"\n"+raw)
 
 	// 2. Approved managed yq: inspect approval request & preview.
 	h.checkpoints.reset(hitl.DecisionStatusApproved)
@@ -673,7 +686,29 @@ func TestA13ApprovalPreviewDeclineAndRestartReceipts(t *testing.T) {
 	if !strings.Contains(yqReqJSON, h.oldRef) || !strings.Contains(yqReqJSON, h.newRef) {
 		t.Fatalf("yq approval request missing managed refs: %s", yqReqJSON)
 	}
-	exposure.Absent(t, yqReqJSON+"\n"+raw, h.oldVal, h.newVal)
+	h.assertNoSecretExposure(t, yqReqJSON+"\n"+raw)
+
+	// Positive controls on disk before screening: verify new values were written
+	// verbatim (including decoded YAML scalar) and sentinel fragments are visible.
+	envDisk, err := os.ReadFile(envPath)
+	testutil.FailErr(t, "read app.env", err)
+	if string(envDisk) != "API_KEY="+h.newVal+"\n" || !strings.Contains(string(envDisk), h.newFrag) {
+		t.Fatalf("app.env disk positive control failed: %q", string(envDisk))
+	}
+	yamlDisk, err := os.ReadFile(yamlPath)
+	testutil.FailErr(t, "read config.yaml", err)
+	if !strings.Contains(string(yamlDisk), h.newFrag) {
+		t.Fatalf("config.yaml serialized bytes missing sentinel fragment %q: %q", h.newFrag, string(yamlDisk))
+	}
+	var decodedYAML struct {
+		Database struct {
+			Password string `yaml:"password"`
+		} `yaml:"database"`
+	}
+	testutil.FailErr(t, "decode config.yaml", yaml.Unmarshal(yamlDisk, &decodedYAML))
+	if decodedYAML.Database.Password != h.newVal {
+		t.Fatalf("decoded config.yaml password = %q, want %q", decodedYAML.Database.Password, h.newVal)
+	}
 
 	// 3. Declined checkpoint for managed sed: zero resolutions, zero writes.
 	h.checkpoints.reset(hitl.DecisionStatusRejected)
@@ -695,7 +730,7 @@ func TestA13ApprovalPreviewDeclineAndRestartReceipts(t *testing.T) {
 	}
 	declinedSedReq, err := json.Marshal(h.checkpoints.reqs)
 	testutil.FailErr(t, "marshal declined sed reqs", err)
-	exposure.Absent(t, string(declinedSedReq)+"\n"+raw, h.oldVal, h.newVal)
+	h.assertNoSecretExposure(t, string(declinedSedReq)+"\n"+raw)
 
 	// 4. Declined checkpoint for managed yq: zero resolutions, zero writes.
 	h.checkpoints.reset(hitl.DecisionStatusRejected)
@@ -717,13 +752,13 @@ func TestA13ApprovalPreviewDeclineAndRestartReceipts(t *testing.T) {
 	}
 	declinedYQReq, err := json.Marshal(h.checkpoints.reqs)
 	testutil.FailErr(t, "marshal declined yq reqs", err)
-	exposure.Absent(t, string(declinedYQReq)+"\n"+raw, h.oldVal, h.newVal)
+	h.assertNoSecretExposure(t, string(declinedYQReq)+"\n"+raw)
 
-	// 5. Simulated restart: fresh secretcap.Service on the same durable DB/vault.
-	restarted := secretcap.NewWithStore(h.secDB, h.secVault, nil)
-	restarted.SetFingerprinter(h.secFP)
-	uses, err := restarted.Uses(t.Context(), "proj-a13", h.newRef, 0)
-	testutil.FailErr(t, "restarted uses", err)
+	// 5. Service and executor reinitialization against the same durable DB/vault.
+	reinitSvc := secretcap.NewWithStore(h.secDB, h.secVault, nil)
+	reinitSvc.SetFingerprinter(h.secFP)
+	uses, err := reinitSvc.Uses(t.Context(), "proj-a13", h.newRef, 0)
+	testutil.FailErr(t, "reinit uses", err)
 	handedOff := 0
 	for _, item := range uses.Items {
 		if item.Delivery == secretcap.DeliveryHandedOff {
@@ -731,22 +766,23 @@ func TestA13ApprovalPreviewDeclineAndRestartReceipts(t *testing.T) {
 		}
 	}
 	if handedOff < 2 {
-		t.Fatalf("expected >=2 durable DeliveryHandedOff receipts after restart, got %d (%+v)", handedOff, uses.Items)
+		t.Fatalf("expected >=2 durable DeliveryHandedOff receipts after reinit, got %d (%+v)", handedOff, uses.Items)
 	}
 	usesJSON, err := json.Marshal(uses)
 	testutil.FailErr(t, "marshal durable uses", err)
-	exposure.Absent(t, string(usesJSON), h.oldVal, h.newVal)
+	h.assertNoSecretExposure(t, string(usesJSON))
 
-	// Verify screening custody survives restart and masks re-reads of both files.
-	testutil.FailErr(t, "remember after restart", restarted.RememberProjectValues(t.Context(), "proj-a13", "sess-a13"))
-	if !restarted.Protects("proj-a13", h.newVal) {
-		t.Fatalf("restarted service lost protection for written secret")
+	// Reinitialize screening matcher + executor wired to the reinitialized service,
+	// and verify actual reads through the executor mask both written files.
+	testutil.FailErr(t, "remember after reinit", reinitSvc.RememberProjectValues(t.Context(), "proj-a13", "sess-a13"))
+	if !reinitSvc.Protects("proj-a13", h.newVal) {
+		t.Fatalf("reinitialized service lost protection for written secret")
 	}
 	freshMatcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
 	testutil.FailErr(t, "fresh matcher", err)
 	freshMatcher.SetFingerprinter(h.secFP)
 	freshMatcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
-		managed := restarted.DurableScreeningValues("proj-a13")
+		managed := reinitSvc.DurableScreeningValues("proj-a13")
 		out := make([]secretmatch.HarvestedValue, 0, len(managed))
 		for _, v := range managed {
 			out = append(out, secretmatch.HarvestedValue{
@@ -757,10 +793,26 @@ func TestA13ApprovalPreviewDeclineAndRestartReceipts(t *testing.T) {
 		}
 		return out
 	})
-	for _, path := range []string{envPath, yamlPath} {
-		diskBytes, err := os.ReadFile(path)
-		testutil.FailErr(t, "read after restart", err)
-		masked, _ := freshMatcher.ProjectLabeledWhere(t.Context(), "", string(diskBytes), func(secretmatch.Match) bool { return true })
-		exposure.Absent(t, masked, h.newVal)
+	reinitExec := toolexecution.NewExecutor(
+		toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(h.fixture.Boundary), nil),
+		h.fixture.Runtime.Registry,
+		"fixture",
+	)
+	reinitExec.Secrets.SetSecretMatcher(freshMatcher)
+	reinitExec.Secrets.SetSecretResolver(reinitSvc)
+	reinitExec.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureBalanced })
+	reinitExec.Approvals.SetCheckpointManager(t.Context(), &a13CheckpointMgr{status: hitl.DecisionStatusApproved}, nil)
+	h.fixture.Runtime.Executor = reinitExec
+
+	for _, readCmd := range []string{
+		`sed -n '1p' app.env`,
+		`yq -r '.database.password' config.yaml`,
+	} {
+		readOut, readRaw, readErr := h.run(t.Context(), readCmd)
+		testutil.FailErr(t, "post-reinit read "+readCmd, readErr)
+		if readOut.Status != 0 {
+			t.Fatalf("post-reinit read %q failed: status=%d raw=%s", readCmd, readOut.Status, readRaw)
+		}
+		h.assertNoSecretExposure(t, readRaw)
 	}
 }
