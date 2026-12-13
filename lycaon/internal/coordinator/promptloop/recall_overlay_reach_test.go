@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -39,7 +40,7 @@ type overlayRecallHarness struct {
 	policy           toolpolicy.Engine
 	svc              *recall.Service
 	profiles         []sandbox.ToolProfile
-	store            *storetest.Fixture
+	store            *store.Repositories
 	scanSummaryCalls int
 	scanFindingCalls int
 }
@@ -164,10 +165,18 @@ func (h *overlayRecallHarness) runWorkerCall(
 	testutil.FailErr(t, "run prompt loop", err)
 	_, settlement := rec.only(t)
 	var offered []tools.ToolMeta
+	var toolOutput string
 	if len(llmClient.requests) > 0 {
 		offered = llmClient.requests[0].Tools
 	}
-	return settlement.Status, settlement.Failure, settlement.Output, offered
+	if len(llmClient.requests) > 1 {
+		for _, m := range llmClient.requests[1].Messages {
+			if m.Role == api.MessageRoleTool && m.ToolCallID == call.ID {
+				toolOutput = m.Content
+			}
+		}
+	}
+	return settlement.Status, settlement.Failure, toolOutput, offered
 }
 
 func findOfferedTool(metas []tools.ToolMeta, name string) (tools.ToolMeta, bool) {
@@ -186,7 +195,7 @@ func assertRecallScopeDenied(t *testing.T, label string, st api.InvocationStatus
 	}
 }
 
-func newChildSession(t *testing.T, st *storetest.Fixture) *api.Session {
+func newChildSession(t *testing.T, st *store.Repositories) *api.Session {
 	t.Helper()
 	rootSess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create root", err)
@@ -456,7 +465,7 @@ func TestDistinctProjectsSameProfileIDCatalogViewsIsolation(t *testing.T) {
 
 	dir := t.TempDir()
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
-	store := storetest.New(t, projectA)
+	store := storetest.New(t, projectA, projectB)
 	rootA, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, projectA)
 	testutil.FailErr(t, "create rootA", err)
 	rootB, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, projectB)
