@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/scan"
-	scanbase "github.com/lycaon/lycaon/internal/scan/base"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -92,7 +91,7 @@ func TestClaimNextClaimsNullScannerBeforeOlderClaimLast(t *testing.T) {
 		t.Fatalf("second claimed = %q, want scan-claim-last", second.ID)
 	}
 
-	if third, err := store.Runs.ClaimNext(ctx); !errors.Is(err, scanbase.ErrNoPendingScans) {
+	if third, err := store.Runs.ClaimNext(ctx); !errors.Is(err, scan.ErrNoPendingScans) {
 		t.Fatalf("third ClaimNext = (%v, %v), want ErrNoPendingScans while only warming remains", third, err)
 	}
 }
