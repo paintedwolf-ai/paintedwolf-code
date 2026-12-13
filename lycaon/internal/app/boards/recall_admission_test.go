@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
+	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -24,7 +25,19 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type stubRecallWorkspace struct{ root string }
+
+func (w stubRecallWorkspace) ActivePath(context.Context, *api.Session) (string, error) {
+	return w.root, nil
+}
+func (w stubRecallWorkspace) SettingsPath(context.Context, *api.Session) string { return w.root }
+func (w stubRecallWorkspace) RootCount(context.Context, *api.Session) int       { return 1 }
+func (w stubRecallWorkspace) SettingsRoots(context.Context, *api.Session) []string {
+	return []string{w.root}
+}
 
 type stubWorkflowDenyRules struct {
 	deniedOp string
@@ -77,7 +90,7 @@ func TestBoardsRecallProductionAdmissionSideEffectFreeHelpAndDispatchReject(t *t
 	feedbackSvc := policyfeedback.New()
 
 	ruleSpy := &stubWorkflowDenyRules{deniedOp: "worker_history"}
-	guards := turnguards.New(sqlStore.Sessions, toolPolicySvc, nil, feedbackSvc, nil, nil, nil, nil, nil, nil, nil, nil)
+	guards := turnguards.New(sqlStore.Sessions, toolPolicySvc, nil, feedbackSvc, nil, nil, stubRecallWorkspace{root: dir}, nil, nil, nil, &profiles.Service{}, nil)
 	guards.SetRules(ruleSpy)
 
 	mgr := &session.Host{Coordinator: &coordinatorcontrol.Service{Guards: guards}}
