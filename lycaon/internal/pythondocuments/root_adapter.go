@@ -188,18 +188,21 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 }
 
 func (a *OverlayAdapter) applyNodeTimesLocked(node *overlayNode, atim, mtim int64, parentOpID string) pythonruntime.Errno {
+	updated := false
 	node.mu.Lock()
 	if atim != experimentalsys.UTIME_OMIT {
 		node.accessTime = time.Unix(0, atim).UTC()
 		node.atimeExplicit = true
 		node.metadataModified = true
+		updated = true
 	}
 	if mtim != experimentalsys.UTIME_OMIT {
 		node.modTime = time.Unix(0, mtim).UTC()
 		node.mtimeExplicit = true
 		node.metadataModified = true
+		updated = true
 	}
-	if node.metadataModified {
+	if updated {
 		node.metadataSeq = a.allocSeqLocked()
 		if parentOpID != "" {
 			node.metadataParentOpID = parentOpID
@@ -208,7 +211,7 @@ func (a *OverlayAdapter) applyNodeTimesLocked(node *overlayNode, atim, mtim int6
 	target := node.target
 	node.mu.Unlock()
 
-	if target.Namespace == pythonruntime.NamespaceWorkspace {
+	if updated && target.Namespace == pythonruntime.NamespaceWorkspace {
 		a.recordOverlayEventLocked(parentOpID, "set_times", target, nil, 0, nil)
 	}
 	return pythonruntime.ErrnoSuccess

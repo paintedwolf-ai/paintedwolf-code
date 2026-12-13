@@ -131,4 +131,111 @@ func TestOverlayNameFoldingMatchesVolumeSemantics(t *testing.T) {
 			t.Fatal("expected case-sensitive host volume to keep upper.txt distinct from Upper.txt pin")
 		}
 	})
+
+	t.Run("staged creates follow actual volume folding and preserve whitespace through settlement and reopen", func(t *testing.T) {
+		dir := t.TempDir()
+		folding := layeredfs.ProbeNameFolding(dir)
+		door := &testMutationDoor{rootDir: dir}
+		store := NewHostDocumentStore([]HostRootConfig{{ID: "r1", Dir: dir}}, nil, door)
+		adapter := NewOverlayAdapter(OverlayConfig{
+			ExecutionID: "exec-probed-staged-create",
+			Store:       store,
+			Roots: []RootSpec{{
+				ID:        "r1",
+				Label:     "r1",
+				GuestPath: filepath.ToSlash(dir),
+				Folding:   folding,
+				Default:   true,
+			}},
+		})
+		root := adapter.ForRoot("r1", "")
+
+		// Stage a create with uppercase spelling and a byte-significant whitespace filename.
+		w1, errno := root.Open(ctx, pythonruntime.OpenRequest{
+			Path:  "StagedNew.txt",
+			Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+		})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("create StagedNew.txt: %s", errno)
+		}
+		if _, errno := w1.Write([]byte("staged-upper")); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("write StagedNew.txt: %s", errno)
+		}
+		_ = w1.Close()
+
+		wSpace, errno := root.Open(ctx, pythonruntime.OpenRequest{
+			Path:  "keep space .txt",
+			Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+		})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("create 'keep space .txt': %s", errno)
+		}
+		if _, errno := wSpace.Write([]byte("space-payload")); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("write 'keep space .txt': %s", errno)
+		}
+		_ = wSpace.Close()
+
+		if folding.Case {
+			// On a folding volume (macOS APFS), reading the lowercase alias observes the staged create.
+			rAlias, errno := root.Open(ctx, pythonruntime.OpenRequest{Path: "stagednew.txt", Flags: pythonruntime.OpenRead})
+			if errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("folding volume read stagednew.txt: %s", errno)
+			}
+			got := readAllGuest(t, rAlias)
+			_ = rAlias.Close()
+			if string(got) != "staged-upper" {
+				t.Fatalf("folding alias read = %q, want staged-upper", string(got))
+			}
+		} else {
+			// On a case-sensitive volume (Linux), distinct case creates survive independently.
+			wLower, errno := root.Open(ctx, pythonruntime.OpenRequest{
+				Path:  "stagednew.txt",
+				Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+			})
+			if errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("case-sensitive create stagednew.txt: %s", errno)
+			}
+			if _, errno := wLower.Write([]byte("staged-lower")); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("write stagednew.txt: %s", errno)
+			}
+			_ = wLower.Close()
+		}
+
+		report, err := adapter.Settle(ctx, true)
+		if err != nil {
+			t.Fatalf("Settle: %v", err)
+		}
+		if len(report.Published) < 2 {
+			t.Fatalf("expected published staged creates, got %+v", report.Published)
+		}
+
+		// Verify byte-significant whitespace filename in directory listing, settlement, and reopen on disk.
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		foundSpace := false
+		for _, e := range entries {
+			if e.Name() == "keep space .txt" {
+				foundSpace = true
+			}
+		}
+		if !foundSpace {
+			t.Fatalf("expected exact 'keep space .txt' in directory listing")
+		}
+		reopened, err := os.ReadFile(filepath.Join(dir, "keep space .txt"))
+		if err != nil || string(reopened) != "space-payload" {
+			t.Fatalf("reopened 'keep space .txt' = %q (err=%v), want space-payload", string(reopened), err)
+		}
+		if !folding.Case {
+			uBytes, err := os.ReadFile(filepath.Join(dir, "StagedNew.txt"))
+			if err != nil || string(uBytes) != "staged-upper" {
+				t.Fatalf("StagedNew.txt = %q (err=%v)", string(uBytes), err)
+			}
+			lBytes, err := os.ReadFile(filepath.Join(dir, "stagednew.txt"))
+			if err != nil || string(lBytes) != "staged-lower" {
+				t.Fatalf("stagednew.txt = %q (err=%v)", string(lBytes), err)
+			}
+		}
+	})
 }
