@@ -50,4 +50,16 @@ func TestBedrockRecallProjectionRoundTrip(t *testing.T) {
 	recReq, err := recall.ParseAndValidateRecordArgs(args)
 	testutil.FailErr(t, "parse record args", err)
 	testutil.FailErr(t, "validate stock view", recall.NewStockRecordRegistry().ValidateRequest(*recReq))
+
+	// Duplicate keys in a raw Smithy document must be rejected before lossy map decode.
+	rawDup := rawJSONDocument(`{"record":{"view":"source.history","params":{"mode":"lines","mode":"diff"}}}`)
+	dupArgs, malformed := decodeDocumentArgs(rawDup)
+	if !malformed || dupArgs != nil {
+		t.Fatalf("bedrock accepted duplicate keys: args=%v malformed=%v", dupArgs, malformed)
+	}
 }
+
+type rawJSONDocument string
+
+func (d rawJSONDocument) UnmarshalSmithyDocument(v any) error { return json.Unmarshal([]byte(d), v) }
+func (d rawJSONDocument) MarshalSmithyDocument() ([]byte, error) { return []byte(d), nil }

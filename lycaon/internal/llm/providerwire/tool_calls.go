@@ -68,6 +68,9 @@ func DecodeToolCallArguments(raw string, lengthCapped, done bool) (args map[stri
 		}
 		return nil, false, false, ToolArgsOutcomeNull
 	}
+	if done && JSONHasDuplicateKeys([]byte(trimmed)) {
+		return nil, false, true, ToolArgsOutcomeMalformed
+	}
 	if err := json.Unmarshal([]byte(trimmed), &args); err != nil {
 		switch {
 		case lengthCapped:
@@ -85,16 +88,32 @@ func DecodeToolCallArguments(raw string, lengthCapped, done bool) (args map[stri
 		}
 		return nil, false, false, ToolArgsOutcomeNull
 	}
-	if done && jsonHasDuplicateKeys([]byte(trimmed)) {
-		return nil, false, true, ToolArgsOutcomeMalformed
-	}
 	if len(args) == 0 {
 		return args, false, false, ToolArgsOutcomeEmptyObject
 	}
 	return args, false, false, ToolArgsOutcomeObject
 }
 
-func jsonHasDuplicateKeys(raw []byte) bool {
+// DecodeUniqueJSONObject decodes a JSON object while rejecting duplicate object
+// keys at any nesting level before lossy map unmarshaling.
+func DecodeUniqueJSONObject(raw []byte) (map[string]any, bool) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil, false
+	}
+	if JSONHasDuplicateKeys([]byte(trimmed)) {
+		return nil, true
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
+		return nil, true
+	}
+	return out, false
+}
+
+// JSONHasDuplicateKeys reports whether raw JSON contains duplicate object keys
+// at any nesting level (or malformed JSON structure).
+func JSONHasDuplicateKeys(raw []byte) bool {
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	return scanDuplicateKeys(dec)
 }

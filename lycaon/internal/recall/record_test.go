@@ -34,13 +34,14 @@ func TestRecordSelectorNegativeMatrix(t *testing.T) {
 		{"payload over 16KiB", `{"record":{"view":"source.history","params":{"mode":"lines","path":"` + strings.Repeat("a", recall.MaxRecordPayloadBytes) + `"}}}`},
 	}
 
+	allowAll := func(context.Context, recall.Caller, string) bool { return true }
 	for _, tc := range rawInvalidCases {
 		t.Run("raw/"+tc.name, func(t *testing.T) {
 			args, err := recall.DecodeRawRecallJSON([]byte(tc.raw))
 			if err == nil {
 				req, parseErr := recall.ParseAndValidateRecordArgs(args)
 				if parseErr == nil {
-					_, dispatchErr := reg.Dispatch(t.Context(), coordinator(), nil, *req)
+					_, dispatchErr := reg.Dispatch(t.Context(), coordinator(), allowAll, *req)
 					if dispatchErr == nil {
 						t.Fatalf("expected raw invalid case %q to fail", tc.name)
 					}
@@ -105,7 +106,7 @@ func TestRecordSelectorNegativeMatrix(t *testing.T) {
 		t.Run("args/"+tc.name, func(t *testing.T) {
 			req, err := recall.ParseAndValidateRecordArgs(tc.args)
 			if err == nil && req != nil {
-				_, err = reg.Dispatch(t.Context(), coordinator(), nil, *req)
+				_, err = reg.Dispatch(t.Context(), coordinator(), allowAll, *req)
 			}
 			if err == nil {
 				t.Fatalf("expected invalid case %q to fail", tc.name)
@@ -115,6 +116,73 @@ func TestRecordSelectorNegativeMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRecordFailClosedWhenAuthorizerNil(t *testing.T) {
+	reg := recall.NewStockRecordRegistry()
+	invocations := 0
+	for _, view := range []string{"held.call", "source.history", "worker.history", "shared.findings", "workflow.review"} {
+		testutil.FailErr(t, "bind "+view, reg.BindHandler(view, func(ctx context.Context, caller recall.Caller, params map[string]any) (*recall.RecordResult, error) {
+			invocations++
+			return &recall.RecordResult{View: view, Status: "ok", Data: map[string]any{"secret": "leaked"}}, nil
+		}))
+	}
+
+	// 1. Help listing with nil authorizer returns zero views.
+	listRes, err := reg.Dispatch(t.Context(), coordinator(), nil, recall.RecordRequest{View: recall.RecordViewHelp})
+	testutil.FailErr(t, "help list nil auth", err)
+	listJSON, err := json.Marshal(listRes.Data)
+	testutil.FailErr(t, "marshal nil-auth help list", err)
+	if string(listJSON) != `{"views":[]}` {
+		t.Fatalf("nil authorizer exposed views in help list: %s", listJSON)
+	}
+
+	// 2. Scoped help with nil authorizer fails closed with ErrRecordDenied (zero schema exposed).
+	detailRes, err := reg.Dispatch(t.Context(), coordinator(), nil, recall.RecordRequest{
+		View:   recall.RecordViewHelp,
+		Params: map[string]any{"view": "source.history"},
+	})
+	var denied *recall.ErrRecordDenied
+	if !errors.As(err, &denied) || detailRes != nil {
+		t.Fatalf("nil authorizer scoped help: res=%+v err=%v, want ErrRecordDenied", detailRes, err)
+	}
+
+	// 3. Direct dispatch with nil authorizer fails closed with ErrRecordDenied (zero handler invocations).
+	directRes, err := reg.Dispatch(t.Context(), coordinator(), nil, recall.RecordRequest{
+		View:   "source.history",
+		Params: map[string]any{"mode": "overview"},
+	})
+	if !errors.As(err, &denied) || directRes != nil {
+		t.Fatalf("nil authorizer direct dispatch: res=%+v err=%v, want ErrRecordDenied", directRes, err)
+	}
+	if invocations != 0 {
+		t.Fatalf("nil authorizer invoked handler %d times", invocations)
+	}
+}
+
+func TestRecordHelpAuthorizerDoesNotHoldRegistryLock(t *testing.T) {
+	reg := recall.NewStockRecordRegistry()
+	registered := false
+	auth := func(ctx context.Context, caller recall.Caller, view string) bool {
+		if !registered {
+			registered = true
+			// Acquires write lock; would deadlock if Dispatch/dispatchHelp held RLock across auth.
+			_ = reg.Register(recall.ViewSpec{
+				Name:         "dynamic.probe",
+				Description:  "Probe view registered during auth callback.",
+				ParamsSchema: map[string]any{"type": "object", "additionalProperties": false},
+			})
+		}
+		return view == "source.history"
+	}
+
+	_, err := reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{View: recall.RecordViewHelp})
+	testutil.FailErr(t, "help list without lock contention", err)
+	_, err = reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{
+		View:   recall.RecordViewHelp,
+		Params: map[string]any{"view": "source.history"},
+	})
+	testutil.FailErr(t, "help detail without lock contention", err)
 }
 
 func TestRecordHelpAuthorizationAndSideEffectFree(t *testing.T) {

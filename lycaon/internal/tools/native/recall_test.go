@@ -1,6 +1,7 @@
 package native
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -179,18 +180,32 @@ func TestRecallToolRecordHelpAndWindowRejects(t *testing.T) {
 	sessionID := "coord-recall-record-1"
 	testdbseed.InsertSessionWithRoot(t, sqlDB, sessionID, testdbseed.DefaultProjectID, dir)
 
+	svc := recall.NewService(sqlDB, dir)
 	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register recall tool", RegisterRecallTool(reg, recall.NewService(sqlDB, dir)))
+	testutil.FailErr(t, "register recall tool", RegisterRecallTool(reg, svc))
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
 
+	// Default (nil authorizer) fails closed: help lists zero views.
 	out, err := reg.Run(t.Context(), recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "help"},
 	}, tctx)
-	testutil.FailErr(t, "run recall record help", err)
-	if !strings.Contains(out, `"source.history"`) || !strings.Contains(out, `"held.call"`) {
+	testutil.FailErr(t, "run recall record help fail-closed", err)
+	if !strings.Contains(out, `"views":[]`) {
+		t.Fatalf("expected fail-closed empty views list, got: %s", out)
+	}
+
+	// With explicit authorizer, help lists only authorized views.
+	svc.SetRecordAuthorizer(func(_ context.Context, _ recall.Caller, view string) bool {
+		return view == "source.history" || view == "held.call"
+	})
+	out, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
+		"record": map[string]any{"view": "help"},
+	}, tctx)
+	testutil.FailErr(t, "run recall record help authorized", err)
+	if !strings.Contains(out, `"source.history"`) || !strings.Contains(out, `"held.call"`) || strings.Contains(out, `"worker.history"`) {
 		t.Fatalf("unexpected help output: %s", out)
 	}
 

@@ -186,11 +186,13 @@ func mapConverseOutput(out *bedrockruntime.ConverseOutput) *modelcall.Completion
 		case *brtypes.ContentBlockMemberText:
 			content.WriteString(b.Value)
 		case *brtypes.ContentBlockMemberToolUse:
+			args, malformed := decodeDocumentArgs(b.Value.Input)
 			completion.ToolCalls = append(completion.ToolCalls, api.ToolCall{
-				ID:     providerwire.NewToolCallID(),
-				WireID: aws.ToString(b.Value.ToolUseId),
-				Name:   aws.ToString(b.Value.Name),
-				Args:   documentToMap(b.Value.Input),
+				ID:            providerwire.NewToolCallID(),
+				WireID:        aws.ToString(b.Value.ToolUseId),
+				Name:          aws.ToString(b.Value.Name),
+				Args:          args,
+				ArgsMalformed: malformed,
 			})
 		}
 	}
@@ -221,13 +223,13 @@ func bedrockUsage(u *brtypes.TokenUsage) modelcall.TokenUsage {
 	}
 }
 
-func documentToMap(doc document.Interface) map[string]any {
+func decodeDocumentArgs(doc document.Interface) (map[string]any, bool) {
 	if doc == nil {
-		return nil
+		return nil, false
 	}
-	var m map[string]any
-	if err := doc.UnmarshalSmithyDocument(&m); err != nil {
-		return nil
+	raw, err := doc.MarshalSmithyDocument()
+	if err != nil {
+		return nil, true
 	}
-	return m
+	return providerwire.DecodeUniqueJSONObject(raw)
 }

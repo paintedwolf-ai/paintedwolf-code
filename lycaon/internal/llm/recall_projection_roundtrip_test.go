@@ -187,6 +187,13 @@ func TestRecallProviderProjectionRoundTrips(t *testing.T) {
 			if !malformed {
 				t.Fatal("providerwire.DecodeToolCallArguments accepted duplicate JSON keys")
 			}
+
+			// Verify Anthropic ContentBlock rejects duplicate JSON keys before lossy map decode.
+			var block anthropic.ContentBlock
+			testutil.FailErr(t, "unmarshal anthropic dup tool_use", json.Unmarshal([]byte(`{"type":"tool_use","id":"tu_1","name":"recall","input":`+dupRaw+`}`), &block))
+			if !block.InputMalformed || block.Input != nil {
+				t.Fatalf("anthropic ContentBlock accepted duplicate JSON keys: %+v", block)
+			}
 		})
 	}
 }

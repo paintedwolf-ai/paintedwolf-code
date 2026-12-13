@@ -225,7 +225,7 @@ func (r *RecordRegistry) Dispatch(ctx context.Context, caller Caller, auth Recor
 	if !ok {
 		return nil, &ErrRecordInvalid{Field: "record.view", View: view, Reason: fmt.Sprintf("unknown record view %q", view)}
 	}
-	if auth != nil && !auth(ctx, caller, view) {
+	if auth == nil || !auth(ctx, caller, view) {
 		return nil, &ErrRecordDenied{View: view, Reason: "view is not authorized for this caller"}
 	}
 	if err := validateViewParams(entry, req.Params); err != nil {
@@ -248,16 +248,28 @@ func (r *RecordRegistry) dispatchHelp(ctx context.Context, caller Caller, auth R
 	targetView, _ := params["view"].(string)
 	targetView = strings.TrimSpace(targetView)
 
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
 	if targetView == "" {
-		summaries := make([]HelpViewSummary, 0, len(r.order))
+		// Fail closed when no authorizer is configured.
+		if auth == nil {
+			return &RecordResult{
+				View:   RecordViewHelp,
+				Status: "ok",
+				Data:   map[string]any{"views": []HelpViewSummary{}},
+			}, nil
+		}
+		// Snapshot view specs before releasing RLock so external auth callbacks never run under lock.
+		r.mu.RLock()
+		specs := make([]ViewSpec, 0, len(r.order))
 		for _, name := range r.order {
-			if auth != nil && !auth(ctx, caller, name) {
+			specs = append(specs, r.views[name].spec)
+		}
+		r.mu.RUnlock()
+
+		summaries := make([]HelpViewSummary, 0, len(specs))
+		for _, spec := range specs {
+			if !auth(ctx, caller, spec.Name) {
 				continue
 			}
-			spec := r.views[name].spec
 			summaries = append(summaries, HelpViewSummary{
 				View:        spec.Name,
 				Description: spec.Description,
@@ -271,25 +283,31 @@ func (r *RecordRegistry) dispatchHelp(ctx context.Context, caller Caller, auth R
 		}, nil
 	}
 
+	r.mu.RLock()
 	entry, ok := r.views[targetView]
+	var spec ViewSpec
+	if ok {
+		spec = entry.spec
+	}
+	r.mu.RUnlock()
+
 	if !ok {
 		return nil, &ErrRecordInvalid{Field: "record.params.view", View: RecordViewHelp, Reason: fmt.Sprintf("unknown record view %q", targetView)}
 	}
-	if auth != nil && !auth(ctx, caller, targetView) {
+	if auth == nil || !auth(ctx, caller, targetView) {
 		return nil, &ErrRecordDenied{View: targetView, Reason: "view is not authorized for this caller"}
 	}
-	example := entry.spec.CanonicalExample
 	canonical := &RecordContinuation{
-		Record: RecordRequest{View: entry.spec.Name, Params: example},
+		Record: RecordRequest{View: spec.Name, Params: spec.CanonicalExample},
 	}
 	return &RecordResult{
 		View:   RecordViewHelp,
 		Status: "ok",
 		Data: HelpViewDetail{
-			View:          entry.spec.Name,
-			Description:   entry.spec.Description,
-			Modes:         slices.Clone(entry.spec.Modes),
-			Schema:        entry.spec.ParamsSchema,
+			View:          spec.Name,
+			Description:   spec.Description,
+			Modes:         slices.Clone(spec.Modes),
+			Schema:        spec.ParamsSchema,
 			CanonicalCall: canonical,
 		},
 	}, nil

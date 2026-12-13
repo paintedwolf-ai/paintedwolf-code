@@ -45,4 +45,9 @@ func TestNativegenRecallProjectionRoundTrip(t *testing.T) {
 	recReq, err := recall.ParseAndValidateRecordArgs(args)
 	testutil.FailErr(t, "parse record args", err)
 	testutil.FailErr(t, "validate stock view", recall.NewStockRecordRegistry().ValidateRequest(*recReq))
+
+	// Duplicate keys in nativegen tool arguments must be rejected before lossy decode.
+	if _, err := parseArguments(`{"record":{"view":"workflow.review","params":{"view":"summary","view":"subject"}}}`); err == nil {
+		t.Fatal("nativegen parseArguments accepted duplicate keys")
+	}
 }

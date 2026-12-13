@@ -47,4 +47,12 @@ func TestOllamaRecallProjectionRoundTrip(t *testing.T) {
 	recReq, err := recall.ParseAndValidateRecordArgs(calls[0].Args)
 	testutil.FailErr(t, "parse record args", err)
 	testutil.FailErr(t, "validate stock view", recall.NewStockRecordRegistry().ValidateRequest(*recReq))
+
+	// Duplicate keys in wire JSON must be rejected before lossy map decode.
+	var dupCall ollamaToolCall
+	testutil.FailErr(t, "unmarshal dup ollama call", json.Unmarshal([]byte(`{"function":{"name":"recall","arguments":{"record":{"view":"worker.history","view":"held.call"}}}}`), &dupCall))
+	dupAPI := ollamaToolCallsToAPI([]ollamaToolCall{dupCall})
+	if len(dupAPI) != 1 || !dupAPI[0].ArgsMalformed || dupAPI[0].Args != nil {
+		t.Fatalf("ollama accepted duplicate keys: %+v", dupAPI)
+	}
 }
