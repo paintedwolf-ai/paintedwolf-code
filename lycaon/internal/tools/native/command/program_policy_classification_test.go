@@ -1318,15 +1318,21 @@ func TestPythonCommandSettlementDerivesDeterministicReceiptAndPreservesParent(t 
 			stage1Done := make(chan struct{})
 			stage2Done := make(chan struct{})
 			fix.Runtime.PortablePython = stubPythonRunner{
-				fn: func(_ context.Context, req command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
+				fn: func(ctx context.Context, req command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
 					isFirst := len(req.Args) > 0 && req.Args[0] == "first.md"
 					if firstStageFinishesFirst {
 						if !isFirst {
-							<-stage1Done
+							select {
+							case <-stage1Done:
+							case <-ctx.Done():
+								return command.PythonExecutionResponse{}, ctx.Err()
+							}
 						}
-					} else {
-						if isFirst {
-							<-stage2Done
+					} else if isFirst {
+						select {
+						case <-stage2Done:
+						case <-ctx.Done():
+							return command.PythonExecutionResponse{}, ctx.Err()
 						}
 					}
 					rcpt := "rcpt-second"
@@ -1349,7 +1355,6 @@ func TestPythonCommandSettlementDerivesDeterministicReceiptAndPreservesParent(t 
 							})
 						})
 					}
-					_, _ = io.WriteString(req.Stdout, "ok\n")
 					if isFirst {
 						close(stage1Done)
 					} else {
