@@ -22,6 +22,9 @@ func NextPendingIntakeKey(def workflowdef.PhaseDef, vars map[string]any) (string
 }
 
 func IntakeDecisionReceived(vars map[string]any, key string) bool {
+	if choice, ok := DotPathString(vars, "intake."+key); ok && strings.TrimSpace(choice) != "" {
+		return true
+	}
 	bucket, _ := vars["user_decision"].(map[string]any)
 	if bucket == nil {
 		return false
