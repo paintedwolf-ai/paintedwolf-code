@@ -2,6 +2,7 @@ package portablepython_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -42,13 +43,14 @@ func TestManagedCommandPropagatesOrderedOutsidePathsAcrossFailedLaterStage(t *te
 	testutil.FailErr(t, "mkdir api", os.MkdirAll(apiDir, 0o755))
 
 	stage1Py := `def test_stage1_outside_probe():
-    try:
-        open('/etc/hosts')
-    except OSError:
-        pass
+    for p in ('/opt/stage1_only.txt', '/etc/hosts'):
+        try:
+            open(p)
+        except OSError:
+            pass
 `
 	stage2FailPy := `def test_stage2_outside_probe_then_fail():
-    for p in ('/etc/hosts', '/opt/stage2_missing.txt'):
+    for p in ('/etc/hosts', '/opt/stage2_only.txt'):
         try:
             open(p)
         except OSError:
@@ -59,7 +61,7 @@ func TestManagedCommandPropagatesOrderedOutsidePathsAcrossFailedLaterStage(t *te
 	testutil.FailErr(t, "write test_stage2_fail.py", os.WriteFile(filepath.Join(apiDir, "test_stage2_fail.py"), []byte(stage2FailPy), 0o644))
 
 	callOut := &tools.ToolInvocationOut{}
-	_, err = fixture.Invoke(t, context.Background(), "command", map[string]any{
+	raw, err := fixture.Invoke(t, context.Background(), "command", map[string]any{
 		"command": "pytest -q test_stage1.py && pytest -q test_stage2_fail.py",
 	}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		tc.Identity.Agent = "implement"
@@ -73,14 +75,27 @@ func TestManagedCommandPropagatesOrderedOutsidePathsAcrossFailedLaterStage(t *te
 	})
 	testutil.FailErr(t, "run real two-stage managed command", err)
 
+	var cmdResult struct {
+		Status            int               `json:"status"`
+		NonzeroExecutions []json.RawMessage `json:"nonzero_executions"`
+	}
+	testutil.FailErr(t, "decode command result", json.Unmarshal([]byte(raw), &cmdResult))
+	if cmdResult.Status == 0 || len(cmdResult.NonzeroExecutions) == 0 {
+		t.Fatalf("expected non-zero failure from second stage, got status=%d nonzero=%d raw=%s",
+			cmdResult.Status, len(cmdResult.NonzeroExecutions), raw)
+	}
+
 	got := callOut.Facts.PythonOutsidePaths
-	if got.Empty() || got.Summary.Attempts < 3 || len(got.Summary.Samples) != 2 {
-		t.Fatalf("real command outside paths = %+v, want attempts>=3 and 2 ordered samples", got)
+	if got.Empty() || got.Summary.Attempts < 4 || len(got.Summary.Samples) != 3 {
+		t.Fatalf("real command outside paths = %+v, want attempts>=4 and 3 ordered samples", got)
 	}
-	if got.Summary.Samples[0].Path != "/etc/hosts" || got.Summary.Samples[1].Path != "/opt/stage2_missing.txt" {
-		t.Fatalf("real command sample order = %+v, want [/etc/hosts, /opt/stage2_missing.txt]", got.Summary.Samples)
+	wantSamples := []string{"/opt/stage1_only.txt", "/etc/hosts", "/opt/stage2_only.txt"}
+	for i, want := range wantSamples {
+		if got.Summary.Samples[i].Path != want {
+			t.Fatalf("real command sample[%d] = %q, want %q (all=%+v)", i, got.Summary.Samples[i].Path, want, got.Summary.Samples)
+		}
 	}
-	wantVars := []string{"api", "repo", "scratch"}
+	wantVars := []string{"api", "repo", "scratch", "output"}
 	if !reflect.DeepEqual(got.FolderVars, wantVars) {
 		t.Fatalf("real command FolderVars = %v, want %v", got.FolderVars, wantVars)
 	}
