@@ -112,7 +112,7 @@ func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, decl *Engin
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if !strings.HasPrefix(name, oarcopy.HostFactNamespace+".") || occurrenceIdentityFacts[name] || reservedReview[name] {
+		if !strings.HasPrefix(name, oarcopy.HostFactNamespace+".") || occurrenceIdentityFacts[name] || reservedReview[name] || name == "paintedwolf.command_form" {
 			continue
 		}
 		decl, ok := pub.set.Environment().Facts[name]

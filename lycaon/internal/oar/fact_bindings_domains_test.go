@@ -233,6 +233,7 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 id: DOMAIN_BINDING_VERIFY
 on: tool.pre_invoke
 kind: policy
+selector: {}
 effect: block
 requires_facts:
   - paintedwolf.operation
@@ -434,6 +435,7 @@ func TestLazyObservationAndCrossSessionIsolation(t *testing.T) {
 id: LAZY_RECOVERY_CHECK
 on: tool.pre_invoke
 kind: policy
+selector: {}
 effect: warn
 requires_facts:
   - paintedwolf.task_callable

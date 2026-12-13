@@ -120,23 +120,28 @@ func TestProjectedSchemaNarrowsCapabilityRecoveryFacts(t *testing.T) {
 				"command": map[string]any{"type": "string"},
 				"capability_request": map[string]any{
 					"properties": map[string]any{
-						"read_path": map[string]any{"type": "array"},
+						"socket_paths": map[string]any{"type": "array"},
 					},
 				},
 			},
 		},
 	})
 	facts := activation(gc)
-	if facts["paintedwolf.supports_read_path"] != true || facts["paintedwolf.missing_capability_read_path"] != true {
-		t.Fatalf("expected projected read_path to remain supported/missing, got %v / %v", facts["paintedwolf.supports_read_path"], facts["paintedwolf.missing_capability_read_path"])
+	if facts["paintedwolf.supports_socket_paths"] != true || facts["paintedwolf.missing_capability_socket_paths"] != true {
+		t.Fatalf("expected projected socket_paths to remain supported/missing, got %v / %v", facts["paintedwolf.supports_socket_paths"], facts["paintedwolf.missing_capability_socket_paths"])
 	}
-	for _, stripped := range []string{"credential_store", "host_execution", "process_control"} {
+	for _, stripped := range []string{"local_listen", "loopback_connect"} {
 		if facts["paintedwolf.supports_"+stripped] != false || facts["paintedwolf.missing_capability_"+stripped] != false {
 			t.Fatalf("expected stripped %s capability to be false, got supports=%v missing=%v", stripped, facts["paintedwolf.supports_"+stripped], facts["paintedwolf.missing_capability_"+stripped])
 		}
 	}
+	for _, stripped := range []string{"credential_store", "host_execution", "process_control", "read_path"} {
+		if facts["paintedwolf.missing_capability_"+stripped] != false {
+			t.Fatalf("expected stripped %s missing_capability to be false, got %v", stripped, facts["paintedwolf.missing_capability_"+stripped])
+		}
+	}
 	admitted, _ := facts["paintedwolf.capability_request_fields"].([]string)
-	if !slices.Equal(admitted, []string{"read_path"}) {
-		t.Fatalf("capability_request_fields = %v, want [read_path]", admitted)
+	if !slices.Equal(admitted, []string{"socket_paths"}) {
+		t.Fatalf("capability_request_fields = %v, want [socket_paths]", admitted)
 	}
 }

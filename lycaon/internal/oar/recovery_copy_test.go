@@ -35,7 +35,32 @@ func TestRecoveryRecipesRequireUnrequestedSupportedCapabilities(t *testing.T) {
 							args["capability_request"] = map[string]any{tc.field: true}
 						}
 						gc.ObserveToolCall(tool, args)
-						gc.ObservationData = map[string]any{tc.target: "123", "supports_" + tc.field: spoof, "missing_capability_" + tc.field: spoof, "tool": "command", "tool_args": map[string]any{}}
+						setTarget := func(present bool) {
+							vals := []string(nil)
+							if present {
+								vals = []string{"123"}
+							}
+							switch tc.target {
+							case "refused_read_grants":
+								gc.Refusals.RefusedReadGrants = vals
+							case "ordinary_write_grants":
+								gc.Refusals.OrdinaryWriteGrants = vals
+							case "refused_socket_paths":
+								gc.Refusals.RefusedSocketPaths = vals
+							case "refused_signals":
+								gc.Refusals.RefusedSignals = vals
+							case "unsandboxed_refusals":
+								gc.Refusals.UnsandboxedRefusals = vals
+							case "port":
+								if present {
+									gc.ObservationData["port"] = "123"
+								} else {
+									delete(gc.ObservationData, "port")
+								}
+							}
+						}
+						gc.ObservationData = map[string]any{"supports_" + tc.field: spoof, "missing_capability_" + tc.field: spoof, "tool": "command", "tool_args": map[string]any{}}
+						setTarget(true)
 						gc.Published = map[string]any{"paintedwolf.missing_capability_" + tc.field: spoof}
 						facts := activation(gc)
 						text := oarcore.RenderCopy(hints.HintCodes[tc.code].Fix, facts)
@@ -44,7 +69,7 @@ func TestRecoveryRecipesRequireUnrequestedSupportedCapabilities(t *testing.T) {
 							t.Fatalf("recipe=%q, want available=%t", text, want)
 						}
 						if want && tc.target != "" {
-							delete(gc.ObservationData, tc.target)
+							setTarget(false)
 							if text := strings.TrimSpace(oarcore.RenderCopy(hints.HintCodes[tc.code].Fix, activation(gc))); text != "" {
 								t.Fatalf("missing target acquired a recipe: %s", text)
 							}
