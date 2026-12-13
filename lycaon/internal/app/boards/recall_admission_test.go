@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -79,8 +80,7 @@ func TestBoardsRecallProductionAdmissionSideEffectFreeHelpAndDispatchReject(t *t
 	guards := turnguards.New(sqlStore.Sessions, toolPolicySvc, nil, feedbackSvc, nil, nil, nil, nil, nil, nil, nil, nil)
 	guards.SetRules(ruleSpy)
 
-	mgr := &session.Host{}
-	mgr.Coordinator.Guards = guards
+	mgr := &session.Host{Coordinator: &coordinatorcontrol.Service{Guards: guards}}
 
 	rt := New(Dependencies{
 		Storage: persistence.Runtime{

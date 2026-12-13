@@ -152,7 +152,7 @@ func (r *Runtime) wireRecallTool() error {
 }
 
 func (r *Runtime) isRecallOperationVisible(ctx context.Context, caller recall.Caller, op string) bool {
-	if r == nil || r.deps.Storage.Sessions == nil || r.deps.Sessions == nil || r.deps.Sessions.Manager == nil || r.deps.Sessions.Manager.Coordinator.Guards == nil {
+	if r == nil || r.deps.Storage.Sessions == nil || r.deps.Sessions == nil || r.deps.Sessions.Manager == nil || r.deps.Sessions.Manager.Coordinator == nil || r.deps.Sessions.Manager.Coordinator.Guards == nil {
 		return false
 	}
 	sess, err := r.deps.Storage.Sessions.Sessions.Get(ctx, caller.SessionID)
@@ -163,7 +163,7 @@ func (r *Runtime) isRecallOperationVisible(ctx context.Context, caller recall.Ca
 }
 
 func (r *Runtime) evaluateRecallOperationAdmission(ctx context.Context, caller recall.Caller, op string, params map[string]any) error {
-	if r == nil || r.deps.Storage.Sessions == nil || r.deps.Sessions == nil || r.deps.Sessions.Manager == nil || r.deps.Sessions.Manager.Coordinator.Guards == nil {
+	if r == nil || r.deps.Storage.Sessions == nil || r.deps.Sessions == nil || r.deps.Sessions.Manager == nil || r.deps.Sessions.Manager.Coordinator == nil || r.deps.Sessions.Manager.Coordinator.Guards == nil {
 		return &recall.ErrRecordDenied{View: op, Reason: "host admission policy is unavailable"}
 	}
 	sess, err := r.deps.Storage.Sessions.Sessions.Get(ctx, caller.SessionID)
