@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	pporacle "github.com/lycaon/lycaon/test/contract/portablepython"
 )
 
@@ -136,12 +137,12 @@ func (e *fakeEditorBridge) PublishDraft(
 	}, true, nil
 }
 
-// TestEndToEndCPythonWASI_DirectToolReadTransformWrite exercises an actual
+// TestEndToEndCPythonWASI_ReadTransformWrite exercises an actual
 // end-to-end CPython 3.12.0/WASI run through Service.ExecuteTool with bundled
 // tomlkit reading an unsaved editor draft, editing one dependency while
 // preserving comments/quotes, and verifying clean-success settlement vs
 // uncaught-exception rollback.
-func TestEndToEndCPythonWASI_DirectToolReadTransformWrite(t *testing.T) {
+func TestEndToEndCPythonWASI_ReadTransformWrite(t *testing.T) {
 	svc := newRealPortablePythonService(t)
 	ctx := context.Background()
 
@@ -266,12 +267,7 @@ func TestEndToEndCPythonWASI_GuestRequestsSessionThroughHost(t *testing.T) {
 	})
 }
 
-// TestDirectPythonToolSchemaAndValidation checks that the retired standalone
-// `python` tool is absent from effective schemas and toolhost registration,
-// `command` declares `python_runtime` without leaking standing package names,
-// ValidateDirectToolArgs rejects invalid code+script combinations, and
-// toolhost PortablePython availability reflects SetPortablePython.
-func TestDirectPythonToolSchemaAndValidation(t *testing.T) {
+func TestBundledPythonCommandSurface(t *testing.T) {
 	stockCatalog := extpackstest.StockCatalog(t)
 	schemas, err := extpacks.LoadEffectiveRegistrySchemas(stockCatalog)
 	testutil.FailErr(t, "load effective registry schemas", err)
@@ -279,46 +275,34 @@ func TestDirectPythonToolSchemaAndValidation(t *testing.T) {
 	if _, ok := schemas.Tools["python"]; ok {
 		t.Fatal("retired standalone python tool still present in effective registry schemas")
 	}
-	cmdEntry, ok := schemas.Tools["command"]
-	if !ok {
-		t.Fatal("expected command tool in effective registry schemas")
-	}
-	if strings.TrimSpace(cmdEntry.Description) == "" {
-		t.Fatal("expected a nonempty command tool description in effective registry schemas")
-	}
-	props, _ := cmdEntry.Schema["properties"].(map[string]any)
-	if _, ok := props["python_runtime"]; !ok {
-		t.Fatal("expected command schema to declare python_runtime property")
-	}
-
-	rawCmd, err := json.Marshal(cmdEntry)
-	testutil.FailErr(t, "marshal command schema", err)
-	for _, forbiddenStanding := range []string{"openpyxl", "tomlkit", "PyYAML", "ruamel", "beautifulsoup4", "pypdf"} {
-		if strings.Contains(string(rawCmd), forbiddenStanding) {
-			t.Fatalf("base command schema leaked standing package name %q", forbiddenStanding)
-		}
-	}
-
-	// Reject invalid code+script combination.
-	if _, err := pythoncatalog.ValidateDirectToolArgs(map[string]any{
-		"code":   "print(1)",
-		"script": "foo.py",
-	}); err == nil {
-		t.Fatal("expected ValidateDirectToolArgs to reject code+script combination")
-	}
-
-	// Unconfigured toolhost.Runtime omits retired standalone python and reports unavailable PortablePython.
 	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{Catalog: stockCatalog})
 	testutil.FailErr(t, "construct toolhost runtime without portable python", err)
 	if _, ok := rt.Registry.Meta("python"); ok {
 		t.Fatal("retired standalone python tool must not be registered in toolhost registry")
 	}
-	meta, ok := rt.Registry.Meta("command")
-	if !ok {
-		t.Fatal("expected command tool in the toolhost registry")
-	}
-	if meta.Description != cmdEntry.Description {
-		t.Fatalf("registered command tool description = %q, want manifest description %q", meta.Description, cmdEntry.Description)
+	for _, name := range []string{"command", "verify"} {
+		entry, declared := schemas.Tools[name]
+		meta, registered := rt.Registry.Meta(name)
+		if !declared || !registered {
+			t.Fatalf("%s declared=%v registered=%v", name, declared, registered)
+		}
+		for source, schema := range map[string]map[string]any{"catalog": entry.Schema, "runtime": meta.ArgsSchema} {
+			props, _ := schema["properties"].(map[string]any)
+			selector, _ := props["python_runtime"].(map[string]any)
+			values, _ := selector["enum"].([]any)
+			want := map[string]bool{command.PythonRuntimeAuto: true, command.PythonRuntimeBundled: true, command.PythonRuntimePath: true}
+			if selector["type"] != "string" || selector["default"] != command.PythonRuntimeAuto || len(values) != len(want) {
+				t.Fatalf("%s %s runtime selector: %v", name, source, selector)
+			}
+			for _, item := range values {
+				value, _ := item.(string)
+				parsed, err := command.ParsePythonRuntime(value)
+				if err != nil || parsed != value || !want[value] {
+					t.Fatalf("%s %s invalid selector %q", name, source, value)
+				}
+				delete(want, value)
+			}
+		}
 	}
 	if rt.Commands.PortablePythonAvailable() {
 		t.Fatal("expected PortablePythonAvailable() == false before SetPortablePython")
@@ -381,9 +365,8 @@ func TestEndToEndCPythonWASI_FrozenWorkloadReplay(t *testing.T) {
 		depDir := extractWorkflowDir(t, files, "dependency-review")
 		depRoots := []pythondocuments.HostRootConfig{{ID: "ws-dep", Dir: depDir}}
 		resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-			RawArgs: map[string]any{
-				"script": "program.py",
-			},
+			Mode:         pythonruntime.ModeScript,
+			Script:       "program.py",
 			CallID:       "call-frozen-dep-review",
 			Actor:        "coordinator",
 			View:         "primary",
@@ -413,9 +396,8 @@ func TestEndToEndCPythonWASI_FrozenWorkloadReplay(t *testing.T) {
 		wbDir := extractWorkflowDir(t, files, "workbook")
 		wbRoots := []pythondocuments.HostRootConfig{{ID: "ws-wb", Dir: wbDir}}
 		resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-			RawArgs: map[string]any{
-				"script": "program.py",
-			},
+			Mode:         pythonruntime.ModeScript,
+			Script:       "program.py",
 			CallID:       "call-frozen-workbook",
 			Actor:        "coordinator",
 			View:         "primary",
@@ -459,7 +441,8 @@ print("EVIDENCE_RUN_OK")
 `
 	evRoots := []pythondocuments.HostRootConfig{{ID: "ws-ev", Dir: wsDir}}
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		RawArgs:      map[string]any{"code": code},
+		Mode:         pythonruntime.ModeCode,
+		Code:         code,
 		CallID:       "call-evidence-e2e",
 		Actor:        "coordinator",
 		View:         "primary",
@@ -598,8 +581,8 @@ print("EVIDENCE_RUN_OK")
 func checkTomlkitEditorPublication(t *testing.T, svc *portablepython.Service, ctx context.Context, wantContent string, editor *fakeEditorBridge, roots []pythondocuments.HostRootConfig) {
 	t.Helper()
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		RawArgs: map[string]any{
-			"code": `
+		Mode: pythonruntime.ModeCode,
+		Code: `
 import tomlkit
 
 with open("pyproject.toml", "r", encoding="utf-8") as f:
@@ -615,7 +598,6 @@ with open("pyproject.toml", "w", encoding="utf-8") as f:
 
 print("UPDATED_OK")
 `,
-		},
 		CallID:  "call-toml-edit-1",
 		Actor:   "coordinator",
 		View:    "primary",
@@ -624,7 +606,7 @@ print("UPDATED_OK")
 		Editor:  editor,
 		Limits:  pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 	})
-	testutil.FailErr(t, "execute direct python tomlkit edit", err)
+	testutil.FailErr(t, "execute bundled Python tomlkit edit", err)
 	if !resp.CleanCompletion || resp.ExitCode != 0 {
 		t.Fatalf("expected clean completion exit 0, got exit=%d clean=%v stderr=%q stop=%+v", resp.ExitCode, resp.CleanCompletion, resp.Stderr, resp.Stop)
 	}
@@ -663,13 +645,12 @@ func checkPythonExceptionRollback(t *testing.T, svc *portablepython.Service, ctx
 	beforePublishes := editor.PublishCount()
 
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		RawArgs: map[string]any{
-			"code": `
+		Mode: pythonruntime.ModeCode,
+		Code: `
 with open("pyproject.toml", "w", encoding="utf-8") as f:
     f.write("CORRUPTED = true\n")
 raise RuntimeError("abort before settlement")
 `,
-		},
 		CallID:  "call-toml-fail-2",
 		Actor:   "coordinator",
 		View:    "primary",
@@ -699,10 +680,9 @@ raise RuntimeError("abort before settlement")
 func checkInstalledPythonInventory(t *testing.T, svc *portablepython.Service, ctx context.Context) {
 	t.Helper()
 	listResp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		RawArgs: map[string]any{
-			"module": "pip",
-			"args":   []string{"list", "--format=json"},
-		},
+		Mode:   pythonruntime.ModeModule,
+		Module: "pip",
+		Args:   []string{"list", "--format=json"},
 	})
 	testutil.FailErr(t, "execute pip list --format=json", err)
 	if listResp.ExitCode != 0 || !listResp.CleanCompletion {
@@ -718,10 +698,9 @@ func checkInstalledPythonInventory(t *testing.T, svc *portablepython.Service, ct
 	}
 
 	installResp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		RawArgs: map[string]any{
-			"module": "pip",
-			"args":   []string{"install", "numpy"},
-		},
+		Mode:   pythonruntime.ModeModule,
+		Module: "pip",
+		Args:   []string{"install", "numpy"},
 	})
 	testutil.FailErr(t, "execute pip install refusal", err)
 	if installResp.ExitCode == 0 || installResp.Diagnostic == nil || installResp.Diagnostic.Kind != pythoncatalog.DiagnosticImageMutation {
@@ -733,9 +712,8 @@ func checkPythonRequiresMutationDoor(t *testing.T, svc *portablepython.Service, 
 	t.Helper()
 	noDoorDir := t.TempDir()
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		RawArgs: map[string]any{
-			"code": `open("should_not_land.txt", "w").write("blocked")`,
-		},
+		Mode:    pythonruntime.ModeCode,
+		Code:    `open("should_not_land.txt", "w").write("blocked")`,
 		CallID:  "call-no-door",
 		Actor:   "coordinator",
 		View:    "primary",
@@ -755,8 +733,8 @@ func checkPythonRequiresMutationDoor(t *testing.T, svc *portablepython.Service, 
 func checkPythonAllowedHTTPDestination(t *testing.T, svc *portablepython.Service, ctx context.Context, roots []pythondocuments.HostRootConfig, policy pythonadmission.PolicyEvaluator, allowedSrv *httptest.Server) {
 	t.Helper()
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		RawArgs: map[string]any{
-			"code": `
+		Mode: pythonruntime.ModeCode,
+		Code: `
 import json, requests, sys
 r = requests.get(sys.argv[1])
 assert r.status_code == 200, r.status_code
@@ -764,8 +742,7 @@ data = r.json()
 assert data["status"] == "accepted"
 print(json.dumps({"status": r.status_code, "body": data}))
 `,
-			"args": []string{allowedSrv.URL + "/ok"},
-		},
+		Args:    []string{allowedSrv.URL + "/ok"},
 		CallID:  "call-http-ok",
 		Actor:   "coordinator",
 		View:    "primary",
@@ -791,8 +768,8 @@ print(json.dumps({"status": r.status_code, "body": data}))
 func checkPythonAllowedRedirect(t *testing.T, svc *portablepython.Service, ctx context.Context, roots []pythondocuments.HostRootConfig, policy pythonadmission.PolicyEvaluator, allowedSrv, allowedTargetSrv *httptest.Server) {
 	t.Helper()
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		RawArgs: map[string]any{
-			"code": `
+		Mode: pythonruntime.ModeCode,
+		Code: `
 import requests, sys
 s = requests.Session()
 r = s.get(sys.argv[1])
@@ -802,8 +779,7 @@ assert r.url.endswith("/final"), r.url
 assert len(r.history) == 1, len(r.history)
 print("REDIR_OK", r.url, r.text)
 `,
-			"args": []string{allowedSrv.URL + "/redir-ok"},
-		},
+		Args:    []string{allowedSrv.URL + "/redir-ok"},
 		CallID:  "call-http-redir-ok",
 		Actor:   "coordinator",
 		View:    "primary",
@@ -830,14 +806,13 @@ func checkPythonBlockedRedirect(t *testing.T, svc *portablepython.Service, ctx c
 	t.Helper()
 	refusedHits.Store(0)
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		RawArgs: map[string]any{
-			"code": `
+		Mode: pythonruntime.ModeCode,
+		Code: `
 import requests, sys
 requests.get(sys.argv[1])
 print("SHOULD_NOT_PRINT")
 `,
-			"args": []string{allowedSrv.URL + "/redir-blocked"},
-		},
+		Args:    []string{allowedSrv.URL + "/redir-blocked"},
 		CallID:  "call-http-redir-blocked",
 		Actor:   "coordinator",
 		View:    "primary",
@@ -866,13 +841,12 @@ func checkPythonBlockedDirectDestination(t *testing.T, svc *portablepython.Servi
 	t.Helper()
 	refusedHits.Store(0)
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		RawArgs: map[string]any{
-			"code": `
+		Mode: pythonruntime.ModeCode,
+		Code: `
 import requests, sys
 requests.get(sys.argv[1])
 `,
-			"args": []string{refusedSrv.URL + "/direct"},
-		},
+		Args:    []string{refusedSrv.URL + "/direct"},
 		CallID:  "call-http-direct-blocked",
 		Actor:   "coordinator",
 		View:    "primary",

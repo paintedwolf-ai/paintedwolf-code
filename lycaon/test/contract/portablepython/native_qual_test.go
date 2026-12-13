@@ -146,12 +146,10 @@ func (e *qualEditorBridge) PublishDraft(
 func execQualScript(t *testing.T, svc *portablepython.Service, dir, script string, args []string) *portablepython.ToolResponse {
 	t.Helper()
 	roots := []pythondocuments.HostRootConfig{{ID: "ws-qual", Dir: dir}}
-	raw := map[string]any{"script": script}
-	if len(args) > 0 {
-		raw["args"] = args
-	}
 	resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-		RawArgs:      raw,
+		Mode:         pythonruntime.ModeScript,
+		Script:       script,
+		Args:         args,
 		CallID:       "call-qual-" + script,
 		SessionID:    "sess-native-qual",
 		Actor:        "coordinator",
@@ -272,8 +270,9 @@ func TestNativeQual_SixFrozenWorkloads(t *testing.T) {
 		}}
 		roots := []pythondocuments.HostRootConfig{{ID: "ws-worker", Branch: "worker-qual-1", Dir: wsDir}}
 		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			RawArgs: map[string]any{"code": `print(open("draft.txt").read())`},
-			CallID:  "call-worker-editor", SessionID: "sess-resumed", Actor: "worker-1", View: "worker-qual-1", Surface: "agent",
+			Mode:   pythonruntime.ModeCode,
+			Code:   `print(open("draft.txt").read())`,
+			CallID: "call-worker-editor", SessionID: "sess-resumed", Actor: "worker-1", View: "worker-qual-1", Surface: "agent",
 			Roots: roots, Editor: editor, MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 			Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 		})
@@ -319,12 +318,13 @@ func TestNativeQual_PairedDenialAndFuelControls(t *testing.T) {
 			contractcheck.FailErr(t, "write blocked.txt", os.WriteFile(filepath.Join(wsDir, "blocked.txt"), []byte(sentinel), 0o644))
 			roots := []pythondocuments.HostRootConfig{{ID: "ws-deny", Dir: wsDir}}
 			resp, err := targetSvc.ExecuteTool(ctx, portablepython.ToolRequest{
-				RawArgs: map[string]any{"code": `
+				Mode: pythonruntime.ModeCode,
+				Code: `
 try:
     print(open("blocked.txt").read())
 except OSError as e:
     print("DENIED_ERRNO", e.errno)
-`},
+`,
 				CallID: "call-deny-" + label, SessionID: "sess-deny", Actor: "coordinator", View: "primary", Surface: "agent",
 				Roots: roots, MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 				Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
@@ -388,8 +388,9 @@ except OSError as e:
 			code := "s = 0\nfor i in range(400):\n    s += i\nprint(s)\n"
 			baseReq := func(maxFuel uint64) portablepython.ToolRequest {
 				return portablepython.ToolRequest{
-					RawArgs: map[string]any{"code": code},
-					CallID:  "call-fuel-" + label, Actor: "coordinator", View: "primary", Surface: "agent", Roots: roots,
+					Mode:   pythonruntime.ModeCode,
+					Code:   code,
+					CallID: "call-fuel-" + label, Actor: "coordinator", View: "primary", Surface: "agent", Roots: roots,
 					Env:    map[string]string{"PYTHONHASHSEED": "0"},
 					Limits: pythonruntime.ResourceLimits{MaxGuestWork: maxFuel, Timeout: 60 * time.Second},
 				}
@@ -431,8 +432,9 @@ func TestNativeQual_LifecycleAndIsolationMatrix(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		defer cancel()
 		resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-			RawArgs: map[string]any{"code": "while True:\n    pass\n"},
-			CallID:  "call-cancel-cpu", Actor: "coordinator", View: "primary", Surface: "agent",
+			Mode:   pythonruntime.ModeCode,
+			Code:   "while True:\n    pass\n",
+			CallID: "call-cancel-cpu", Actor: "coordinator", View: "primary", Surface: "agent",
 			Roots:  []pythondocuments.HostRootConfig{{ID: "ws-cpu", Dir: wsDir}},
 			Limits: pythonruntime.ResourceLimits{MaxGuestWork: 10_000_000_000, Timeout: 30 * time.Second},
 		})
@@ -447,8 +449,9 @@ func TestNativeQual_LifecycleAndIsolationMatrix(t *testing.T) {
 		roots := []pythondocuments.HostRootConfig{{ID: "ws-rb", Dir: wsDir}}
 		door := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
 		rb, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			RawArgs: map[string]any{"code": "open('partial.txt','w').write('dirty')\nraise RuntimeError('boom')\n"},
-			CallID:  "call-rb", Actor: "coordinator", View: "primary", Surface: "agent",
+			Mode:   pythonruntime.ModeCode,
+			Code:   "open('partial.txt','w').write('dirty')\nraise RuntimeError('boom')\n",
+			CallID: "call-rb", Actor: "coordinator", View: "primary", Surface: "agent",
 			Roots: roots, MutationDoor: door, Limits: pythonruntime.ResourceLimits{Timeout: 30 * time.Second},
 		})
 		contractcheck.FailErr(t, "execute exception rollback", err)
@@ -460,8 +463,9 @@ func TestNativeQual_LifecycleAndIsolationMatrix(t *testing.T) {
 		}
 
 		outResp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			RawArgs: map[string]any{"code": "print('X' * 131072)"},
-			CallID:  "call-outlim", Actor: "coordinator", View: "primary", Surface: "agent",
+			Mode:   pythonruntime.ModeCode,
+			Code:   "print('X' * 131072)",
+			CallID: "call-outlim", Actor: "coordinator", View: "primary", Surface: "agent",
 			Roots: roots, Limits: pythonruntime.ResourceLimits{MaxOutputBytes: 4096, Timeout: 30 * time.Second},
 		})
 		contractcheck.FailErr(t, "execute output limit", err)
@@ -476,8 +480,9 @@ func TestNativeQual_LifecycleAndIsolationMatrix(t *testing.T) {
 		contractcheck.FailErr(t, "create memory-limited service", err)
 		t.Cleanup(func() { _ = memSvc.Close(context.Background()) })
 		memResp, err := memSvc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			RawArgs: map[string]any{"code": "a = bytearray(32 * 1024 * 1024)\nprint(len(a))\n"},
-			CallID:  "call-memlim", Actor: "coordinator", View: "primary", Surface: "agent",
+			Mode:   pythonruntime.ModeCode,
+			Code:   "a = bytearray(32 * 1024 * 1024)\nprint(len(a))\n",
+			CallID: "call-memlim", Actor: "coordinator", View: "primary", Surface: "agent",
 			Roots: roots, Limits: pythonruntime.ResourceLimits{MaxMemoryPages: 256, Timeout: 30 * time.Second},
 		})
 		contractcheck.FailErr(t, "execute memory limit", err)
@@ -500,8 +505,9 @@ func TestNativeQual_LifecycleAndIsolationMatrix(t *testing.T) {
 					code = "open('trap.txt','w').write('bad')\nraise ValueError('trap')\n"
 				}
 				resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-					RawArgs: map[string]any{"code": code},
-					CallID:  "call-conc", Actor: "coordinator", View: "primary", Surface: "agent",
+					Mode:   pythonruntime.ModeCode,
+					Code:   code,
+					CallID: "call-conc", Actor: "coordinator", View: "primary", Surface: "agent",
 					Roots: roots, MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 					Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 				})
@@ -531,8 +537,9 @@ func TestNativeQual_LifecycleAndIsolationMatrix(t *testing.T) {
 		afterDir := t.TempDir()
 		afterRoots := []pythondocuments.HostRootConfig{{ID: "ws-after", Dir: afterDir}}
 		after, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			RawArgs: map[string]any{"code": "print('RECOVERED')"},
-			CallID:  "call-after", Actor: "coordinator", View: "primary", Surface: "agent",
+			Mode:   pythonruntime.ModeCode,
+			Code:   "print('RECOVERED')",
+			CallID: "call-after", Actor: "coordinator", View: "primary", Surface: "agent",
 			Roots: afterRoots, Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 		})
 		contractcheck.FailErr(t, "execute subsequent guest", err)

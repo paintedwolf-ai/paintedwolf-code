@@ -55,25 +55,28 @@ func TestGuestEnvironmentRunnerEntries(t *testing.T) {
 	store := secretcap.NewWithStore(f.Database, values, nil)
 	f.Runtime.Executor.Secrets.SetSecretResolver(store)
 
-	direct := func(expected string) bool {
+	checkBinding := func(expected string) bool {
 		t.Helper()
-		raw, err := f.Invoke(t, t.Context(), "command", map[string]any{"code": "import os, sys; print(os.getenv('SERVICE_TOKEN', 'empty') == sys.argv[1])", "args": []string{expected}}, runner.Run)
-		testutil.FailErr(t, "invoke direct Python", err)
-		var out portablepython.ToolResponse
-		testutil.FailErr(t, "decode direct Python result", json.Unmarshal([]byte(raw), &out))
-		if !out.CleanCompletion || out.ExitCode != 0 {
-			t.Fatal("direct Python did not complete the environment check")
+		raw, err := f.CallArgs(t, t.Context(), map[string]any{
+			"command":        "python3 - <<'PY'\nimport os\nprint(os.getenv('SERVICE_TOKEN', 'empty') == " + strconv.Quote(expected) + ")\nPY",
+			"python_runtime": "bundled",
+		})
+		testutil.FailErr(t, "invoke bundled Python", err)
+		var out command.ProgramOutcome
+		testutil.FailErr(t, "decode Python command", json.Unmarshal([]byte(raw), &out))
+		if out.State != "completed" || out.Status != 0 {
+			t.Fatalf("Python failed with %s / %d", out.State, out.Status)
 		}
 		return strings.TrimSpace(out.Stdout) == "True"
 	}
-	if !direct("empty") {
+	if !checkBinding("empty") {
 		t.Fatal("empty store supplied a guest binding")
 	}
 	meta, err := store.Generate(t.Context(), secretcap.GenerateRequest{ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session,
 		OperationID: "environment-entries", Name: "service token", Variable: "SERVICE_TOKEN", Scope: secretcap.ScopeProject, Purpose: "test environment delivery"})
 	testutil.FailErr(t, "generate a managed binding", err)
-	if !direct(meta.Reference) {
-		t.Fatal("direct Python did not receive the stored reference")
+	if !checkBinding(meta.Reference) {
+		t.Fatal("bundled Python did not receive the stored reference")
 	}
 	probe := "import os\ndef test_environment():\n    assert os.environ['SERVICE_TOKEN'] == " + strconv.Quote(meta.Reference) + "\n    print('reference-matches')\n"
 	testutil.FailErr(t, "seed pytest binding probe", os.WriteFile(filepath.Join(f.Dir, "test_environment.py"), []byte(probe), 0o600))

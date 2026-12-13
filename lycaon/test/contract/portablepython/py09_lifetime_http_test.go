@@ -86,13 +86,12 @@ func TestPY09_NativeLifetimeCloseDuringHeldHostCallAndFreshService(t *testing.T)
 	go func() {
 		defer close(doneCh)
 		execResp, execErr = svc.ExecuteTool(ctx, portablepython.ToolRequest{
-			RawArgs: map[string]any{
-				"code": `
+			Mode: pythonruntime.ModeCode,
+			Code: `
 with open("held_output.txt", "w", encoding="utf-8") as f:
     f.write("must-not-be-published-on-close")
 print("SHOULD_NOT_COMPLETE")
 `,
-			},
 			CallID:       "call-py09-held-close",
 			SessionID:    "sess-py09-lifetime",
 			Actor:        "coordinator",
@@ -173,13 +172,12 @@ print("SHOULD_NOT_COMPLETE")
 	freshDir := t.TempDir()
 	freshRoots := []pythondocuments.HostRootConfig{{ID: "ws-py09-fresh", Dir: freshDir}}
 	freshResp, err := freshSvc.ExecuteTool(ctx, portablepython.ToolRequest{
-		RawArgs: map[string]any{
-			"code": `
+		Mode: pythonruntime.ModeCode,
+		Code: `
 with open("fresh_ok.txt", "w", encoding="utf-8") as f:
     f.write("FRESH_SERVICE_OK")
 print("FRESH_SERVICE_OK")
 `,
-		},
 		CallID:       "call-py09-fresh-after-close",
 		SessionID:    "sess-py09-lifetime",
 		Actor:        "coordinator",
@@ -268,15 +266,14 @@ func TestPY09_UncertainHTTPSPostAbruptCloseAndReceiptRecovery(t *testing.T) {
 
 	roots := []pythondocuments.HostRootConfig{{ID: "ws-py09-http", Dir: wsDir}}
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		RawArgs: map[string]any{
-			"code": `
+		Mode: pythonruntime.ModeCode,
+		Code: `
 import requests, sys
 payload = '{"event":"py09-uncertain-post","nonce":"n-01"}'
 r = requests.post(sys.argv[1], data=payload, headers={"Content-Type": "application/json"})
 print("UNEXPECTED_SUCCESS", r.status_code)
 `,
-			"args": []string{tlsSrv.URL + "/commit"},
-		},
+		Args:      []string{tlsSrv.URL + "/commit"},
 		CallID:    "call-py09-uncertain-post",
 		SessionID: "sess-py09-http",
 		Actor:     "coordinator",
@@ -422,8 +419,8 @@ func TestPY09_NativeActivityToReopenedFilesAndDen(t *testing.T) {
 
 	roots := []pythondocuments.HostRootConfig{{ID: "ws-py09-den", Dir: wsDir}}
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		RawArgs: map[string]any{
-			"code": `
+		Mode: pythonruntime.ModeCode,
+		Code: `
 import json
 report = {"witness": "py09-den-files", "rows": 42}
 with open("den_witness.json", "w", encoding="utf-8") as f:
@@ -431,7 +428,6 @@ with open("den_witness.json", "w", encoding="utf-8") as f:
 for i in range(40):
     print(f"PY09_WITNESS_LINE_{i:02d}_" + "x" * 24)
 `,
-		},
 		CallID:       "call-py09-den-witness",
 		SessionID:    "sess-py09-den",
 		CheckoutID:   "chk-py09-den",
