@@ -44,7 +44,8 @@ type programOwnerTools struct {
 	catalog           *sourcecatalog.Catalog
 	searchPlanMode    search.PlanMode
 	searchStreamBytes int64
-	onPipelinePlan    func(commandprogram.TypedPipePlan)
+	onPipelinePlan        func(commandprogram.TypedPipePlan)
+	onBeforePreloadAccept func()
 	// git is the Git owner; nil leaves git to its unsupported refusal.
 	git *git.Manager
 	// privateGit is the manager worker Git forms run their prepared views through.
@@ -97,6 +98,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		searchOwners.StreamBytes = t.searchStreamBytes
 	}
 	searchOwners.OnPipelinePlan = t.onPipelinePlan
+	searchOwners.OnBeforePreloadAccept = t.onBeforePreloadAccept
 	textOwners, err := textutil.NewOwners(revisions, recorder)
 	if err != nil {
 		return nil, err

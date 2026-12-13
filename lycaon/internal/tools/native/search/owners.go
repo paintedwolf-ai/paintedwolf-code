@@ -81,7 +81,8 @@ type Owners struct {
 	// PlanMode controls indexed candidate planning for rg --files and find.
 	PlanMode PlanMode
 	// OnPipelinePlan observes which typed or generic pipeline plan ran.
-	OnPipelinePlan func(commandprogram.TypedPipePlan)
+	OnPipelinePlan        func(commandprogram.TypedPipePlan)
+	OnBeforePreloadAccept func()
 	// FzfTerminal and FzfEffect are typed ports for interactive and
 	// effect-capable fzf execution (IS09).
 	FzfTerminal FzfTerminalPort

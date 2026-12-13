@@ -86,7 +86,7 @@ func runReadtags(inv *invocation) error {
 
 	var preNegotiated *commandprogram.TypedPipeSender
 	if opts.projectTags && opts.list && !opts.listPseudo && !opts.withPseudo && !opts.canonicalize && !opts.absoluteInput && filterAST == nil && sorterAST == nil && formatterAST == nil {
-		sender, handled, pipeErr := tryReadtagsPreloadTypedPipeline(inv, opts, ledger)
+		sender, handled, pipeErr := tryReadtagsPreloadTypedPipeline(inv, opts)
 		if pipeErr != nil || handled {
 			return pipeErr
 		}

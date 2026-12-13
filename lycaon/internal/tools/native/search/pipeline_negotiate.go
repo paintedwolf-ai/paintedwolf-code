@@ -481,7 +481,6 @@ func (r *grepRun) collectRgTypedCandidates(
 func tryReadtagsPreloadTypedPipeline(
 	inv *invocation,
 	opts readtagsOptions,
-	ledger *rtMemoryLedger,
 ) (*commandprogram.TypedPipeSender, bool, error) {
 	if inv.owners.PlanMode == PlanModeForceOff || inv.owners.Catalog == nil || inv.owners.Catalog.Trees == nil {
 		return nil, false, nil
@@ -520,61 +519,67 @@ func tryReadtagsPreloadTypedPipeline(
 	if err != nil || len(drafts) > 0 {
 		return sender, false, nil
 	}
+	var readFilter func(rel string, isDir bool) bool
 	if boundary := inv.owners.Revisions.Boundary; boundary != nil {
 		rf, rfErr := boundary.CompileReadFilter(inv.ctx, cwd.Root.Path, inv.tc.ProfileID())
-		if rfErr != nil || rf != nil {
+		if rfErr != nil {
 			return sender, false, nil
 		}
+		readFilter = rf
+	}
+	admitsDir := func(relPath string) bool {
+		if protectedpath.IsCredentialFile(relPath) {
+			return false
+		}
+		return readFilter == nil || readFilter(relPath, true)
+	}
+	admits := func(relPath string) bool {
+		if protectedpath.IsCredentialFile(relPath) {
+			return false
+		}
+		return readFilter == nil || readFilter(relPath, false)
 	}
 
 	root := sourcecatalog.Root{ID: cwd.Root.ID, Path: cwd.Root.Path}
 	if root.ID == "" {
 		root.ID = root.Path
 	}
-	extractor := projectsource.DefaultDeclarationExtractor()
-	summaryQuery := sourcecatalog.DeclarationQuery{
-		ProjectID: inv.tc.Identity.ProjectID,
-		Root:      root,
-		Scope:     sourcecatalog.FileScope{IncludeHidden: true},
-		Extractor: extractor,
-	}
-	summary, warmOK, err := inv.owners.Catalog.Trees.SummarizeWarmDeclarations(inv.ctx, summaryQuery, opts.extFields, opts.lineNumber)
-	if err != nil || !warmOK {
-		return sender, false, nil
-	}
-	streamLimit := inv.owners.streamBytes()
-	if streamLimit > 0 && summary.LogicalBytes > streamLimit {
-		sender.Decline("stream_bytes_crossing")
-		return nil, false, nil
-	}
-	if cons.RecordMaxBytes > 0 && summary.MaxRecordBytes > cons.RecordMaxBytes {
-		sender.Decline("record_bytes_crossing")
-		return nil, false, nil
-	}
 
-	admits := func(relPath string) bool { return !protectedpath.IsCredentialFile(relPath) }
+	// Dedicated speculative ledger so all speculative prefix reservations are
+	// guaranteed to release before ordinary fallback.
+	specLedger := newRTMemoryLedger(inv.ctx, inv.owners.Revisions.Memory)
+	defer specLedger.close()
+
 	prefixQuery := sourcecatalog.DeclarationQuery{
 		ProjectID: inv.tc.Identity.ProjectID,
 		Root:      root,
 		Scope:     sourcecatalog.FileScope{IncludeHidden: true},
-		Extractor: extractor,
+		Extractor: projectsource.DefaultDeclarationExtractor(),
 		Prefix:    cons.ExactField1Prefix,
 		FoldCase:  cons.PrefixCaseInsensitive,
 		Admits:    admits,
-		AdmitsDir: admits,
-		RowBudget: ledger.reserveHeld,
+		AdmitsDir: admitsDir,
+		RowBudget: specLedger.reserveHeld,
 	}
-	res, err := inv.owners.Catalog.Trees.EnumerateDeclarations(inv.ctx, prefixQuery)
-	if err != nil || res.Incomplete || len(res.Errors) > 0 {
+	snap, warmOK, err := inv.owners.Catalog.Trees.QueryWarmDeclarationsWithSummary(inv.ctx, prefixQuery, opts.extFields, opts.lineNumber)
+	if err != nil || !warmOK {
 		return sender, false, nil
 	}
+	defer snap.Close()
 
-	candLedger := newRTMemoryLedger(inv.ctx, inv.owners.Revisions.Memory)
-	defer candLedger.close()
+	streamLimit := inv.owners.streamBytes()
+	if streamLimit > 0 && snap.LogicalBytes > streamLimit {
+		sender.Decline("stream_bytes_crossing")
+		return nil, false, nil
+	}
+	if cons.RecordMaxBytes > 0 && snap.MaxRecordBytes > cons.RecordMaxBytes {
+		sender.Decline("record_bytes_crossing")
+		return nil, false, nil
+	}
 
-	candidates := make([]commandprogram.TypedPipeRecord, 0, len(res.Rows))
+	candidates := make([]commandprogram.TypedPipeRecord, 0, len(snap.Rows))
 	var materializedBytes int64
-	for i, row := range res.Rows {
+	for i, row := range snap.Rows {
 		if inv.ctx.Err() != nil {
 			sender.Decline("canceled")
 			return nil, false, nil
@@ -590,7 +595,7 @@ func tryReadtagsPreloadTypedPipeline(
 			Kind:              row.Kind,
 		}
 		recLen := exactTagLineLen(entry, opts.extFields, opts.lineNumber, opts.escape)
-		if memErr := candLedger.reserveHeld(recLen + 32); memErr != nil {
+		if memErr := specLedger.reserveHeld(recLen + 32); memErr != nil {
 			sender.Decline("memory_limit_crossing")
 			return nil, false, nil
 		}
@@ -598,17 +603,25 @@ func tryReadtagsPreloadTypedPipeline(
 		raw := strings.TrimSuffix(line, "\n")
 		candidates = append(candidates, commandprogram.TypedPipeRecord{
 			Raw:   []byte(raw),
-			Index: int32(i),
+			Index: int32(snap.BaseOrdinal + int64(i)),
 		})
 		materializedBytes += int64(len(line))
+	}
+
+	if hook := inv.owners.OnBeforePreloadAccept; hook != nil {
+		hook()
+	}
+	if !snap.Revalidate(inv.ctx) {
+		sender.Decline("snapshot_invalidated_before_accept")
+		return nil, false, nil
 	}
 
 	plan := commandprogram.TypedPipePlan{
 		Mode:                "indexed_readtags_fzf",
 		Reason:              "warm_declarations_index_prefix_pushdown",
-		LogicalBytes:        summary.LogicalBytes,
+		LogicalBytes:        snap.LogicalBytes,
 		MaterializedBytes:   materializedBytes,
-		TotalLogicalRecords: summary.TotalRows,
+		TotalLogicalRecords: snap.TotalRows,
 		CandidateRecords:    int64(len(candidates)),
 	}
 	if acceptErr := sender.Accept(plan); acceptErr != nil {
