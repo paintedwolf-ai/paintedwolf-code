@@ -714,12 +714,12 @@ func TestStandingWatchLinkRunSessionFailureAbortsTurnLaunch(t *testing.T) {
 	ownerPerson, err := repos.People.HostOwner(ctx)
 	testutil.FailErr(t, "host owner", err)
 
-	// Fail only the pre-dispatch LinkRunSession UPDATE (running row with NULL session_id),
+	// Fail only the pre-dispatch LinkRunSession UPDATE (reserved row with NULL session_id),
 	// while still allowing invokeStandingDispatcher's terminal RunFailed settlement UPDATE.
 	_, err = database.ExecContext(ctx, `
 		CREATE TRIGGER fail_standing_link_for_test
 		BEFORE UPDATE OF session_id ON watch_runs
-		WHEN OLD.session_id IS NULL AND NEW.session_id IS NOT NULL AND NEW.status = 'running'
+		WHEN OLD.session_id IS NULL AND NEW.session_id IS NOT NULL AND NEW.reserved_at IS NOT NULL
 		BEGIN
 			SELECT RAISE(ABORT, 'injected link failure');
 		END;`)
