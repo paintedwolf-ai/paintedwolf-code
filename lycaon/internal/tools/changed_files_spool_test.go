@@ -24,8 +24,8 @@ func TestChangedFilesSpoolOpenAndWriteErrorsAreStickyAndPropagate(t *testing.T) 
 		if out.SourceContext == nil || !out.SourceContext.Truncated {
 			t.Fatalf("expected SourceContext.Truncated=true, got %+v", out.SourceContext)
 		}
-		if err := out.WalkChangedFiles(func(string) error { return nil }); !errors.Is(err, ErrChangedFilesSpoolIncomplete) {
-			t.Fatalf("WalkChangedFiles err = %v, want ErrChangedFilesSpoolIncomplete", err)
+		if err := out.WalkSpilledChangedFiles(func(string) error { return nil }); !errors.Is(err, ErrChangedFilesSpoolIncomplete) {
+			t.Fatalf("WalkSpilledChangedFiles err = %v, want ErrChangedFilesSpoolIncomplete", err)
 		}
 
 		parent := &ToolInvocationOut{}

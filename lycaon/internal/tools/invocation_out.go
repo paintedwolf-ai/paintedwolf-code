@@ -290,43 +290,6 @@ func (o *ToolInvocationOut) spillChangedFile(absPath string) {
 	}
 }
 
-// WalkChangedFiles invokes fn for each recorded completed file effect path in
-// effect order, streaming any entries spilled beyond MaxChangedFiles without
-// loading them all into memory. Returns ErrChangedFilesSpoolIncomplete if any
-// spill write or child spool merge failed.
-func (o *ToolInvocationOut) WalkChangedFiles(fn func(absPath string) error) error {
-	if o == nil {
-		return nil
-	}
-	o.mu.Lock()
-	if o.ChangedFilesIncomplete {
-		o.mu.Unlock()
-		return ErrChangedFilesSpoolIncomplete
-	}
-	prefix := append([]string(nil), o.ChangedFiles...)
-	var reader *io.SectionReader
-	if o.changedFilesSpool != nil {
-		r, err := o.changedFilesSpool.Reader()
-		if err != nil {
-			o.ChangedFilesIncomplete = true
-			o.mu.Unlock()
-			return err
-		}
-		reader = r
-	}
-	o.mu.Unlock()
-
-	for _, path := range prefix {
-		if err := fn(path); err != nil {
-			return err
-		}
-	}
-	if reader == nil {
-		return nil
-	}
-	return walkChangedFilesReader(reader, fn)
-}
-
 // WalkSpilledChangedFiles invokes fn only for entries spilled past
 // MaxChangedFiles, streaming from the anonymous spool file.
 func (o *ToolInvocationOut) WalkSpilledChangedFiles(fn func(absPath string) error) error {

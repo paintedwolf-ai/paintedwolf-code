@@ -244,19 +244,19 @@ func TestMergeChildBoundsChangedFilesAndPreservesOrder(t *testing.T) {
 		t.Fatalf("merged overflow did not truncate SourceContext: %+v", parent.SourceContext)
 	}
 
-	// Verify WalkChangedFiles streams all 4096 + 8 = 4104 entries in exact effect order without loss.
-	var walked []string
-	if err := parent.WalkChangedFiles(func(absPath string) error {
+	// Verify prefix + WalkSpilledChangedFiles yields all 4096 + 8 = 4104 entries in exact effect order without loss.
+	walked := append([]string(nil), parent.ChangedFiles...)
+	if err := parent.WalkSpilledChangedFiles(func(absPath string) error {
 		walked = append(walked, absPath)
 		return nil
 	}); err != nil {
-		t.Fatalf("WalkChangedFiles: %v", err)
+		t.Fatalf("WalkSpilledChangedFiles: %v", err)
 	}
 	if len(walked) != tools.MaxChangedFiles+8 {
-		t.Fatalf("WalkChangedFiles yielded %d entries, want %d", len(walked), tools.MaxChangedFiles+8)
+		t.Fatalf("prefix + spilled yielded %d entries, want %d", len(walked), tools.MaxChangedFiles+8)
 	}
 	if walked[0] != "/ws/first.go" || walked[2] != "/ws/third.go" || walked[len(walked)-1] != fmt.Sprintf("/ws/wide/%d.go", tools.MaxChangedFiles+4) {
-		t.Fatalf("WalkChangedFiles order mismatch: first=%q third=%q last=%q", walked[0], walked[2], walked[len(walked)-1])
+		t.Fatalf("changed files order mismatch: first=%q third=%q last=%q", walked[0], walked[2], walked[len(walked)-1])
 	}
 }
 
