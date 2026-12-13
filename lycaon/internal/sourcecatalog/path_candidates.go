@@ -766,8 +766,8 @@ func (it *PathCandidateIterator) probeSelectiveCandidates(ctx context.Context) (
 	if err != nil {
 		return false, err
 	}
+	defer func() { _ = rows.Close() }()
 	scanned, _, rawCount, err := it.scanCandidateRowsCounted(ctx, rows, true)
-	_ = rows.Close()
 	if err != nil {
 		return false, err
 	}

@@ -123,7 +123,7 @@ type storeCoverageSnapshot struct {
 	invParents   map[string]uint64
 }
 
-func (s *indexStore) snapshotCoverageState() storeCoverageSnapshot {
+func snapshotStoreCoverageState(s *indexStore) storeCoverageSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snap := storeCoverageSnapshot{
@@ -160,9 +160,8 @@ func (r *IndexReader) evaluateScopeCoverage(
 	followSymlinks bool,
 	unrepresentable bool,
 ) (ScopeCoverageProof, []LiveFrontierScope, map[string]struct{}, int64, error) {
-	snap := r.store.snapshotCoverageState()
+	snap := snapshotStoreCoverageState(r.store)
 	curEpoch := repochange.CurrentEpoch(snap.root.Path)
-	watchCov := repochange.Coverage(snap.root.watchRoot())
 
 	proof := ScopeCoverageProof{
 		ProjectID:         snap.projectID,
@@ -177,8 +176,6 @@ func (r *IndexReader) evaluateScopeCoverage(
 		InvalidationEpoch: snap.invNext,
 		RepoEpoch:         curEpoch,
 		SettledEpoch:      snap.settledEpoch,
-		WatcherComplete:   watchCov.Complete && !watchCov.Faulted,
-		WatcherFaulted:    watchCov.Faulted,
 		AncestorsValid:    true,
 		ProvenExclusion:   provenExclusion,
 	}
@@ -243,6 +240,9 @@ func (r *IndexReader) collectRootLevelFrontiers(
 	if snap.curInstance != r.Status.Instance || snap.curStatus.Revision != r.Status.Revision {
 		addInvalid(subtree, FrontierInvalidated, "pinned generation superseded")
 	}
+	watchCov := repochange.Coverage(snap.root.watchRoot())
+	proof.WatcherComplete = watchCov.Complete && !watchCov.Faulted
+	proof.WatcherFaulted = watchCov.Faulted
 	if snap.settledEpoch != (repochange.Epoch{}) && snap.settledEpoch != proof.RepoEpoch {
 		addInvalid(subtree, FrontierInvalidated, "repository epoch advanced")
 	}
@@ -315,8 +315,8 @@ func (r *IndexReader) collectStaleInvalidations(
 			continue
 		}
 		if dir != "." {
-			isDir, n, err := r.isIndexedDir(ctx, dir)
-			examined += n
+			isDir, err := r.isIndexedDir(ctx, dir)
+			examined++
 			if err != nil {
 				return nil, examined, err
 			}
@@ -332,8 +332,8 @@ func (r *IndexReader) collectStaleInvalidations(
 		if !pathOverlapsSubtree(p, subtree) {
 			continue
 		}
-		isDir, n, err := r.isIndexedDir(ctx, p)
-		examined += n
+		isDir, err := r.isIndexedDir(ctx, p)
+		examined++
 		if err != nil {
 			return nil, examined, err
 		}
@@ -347,16 +347,16 @@ func (r *IndexReader) collectStaleInvalidations(
 	return out, examined, nil
 }
 
-func (r *IndexReader) isIndexedDir(ctx context.Context, rel string) (bool, int64, error) {
+func (r *IndexReader) isIndexedDir(ctx context.Context, rel string) (bool, error) {
 	var isDir, isSymlink bool
 	err := r.tx.QueryRowContext(ctx, "SELECT is_dir,symlink FROM nodes WHERE path=? AND indexed=1", rel).Scan(&isDir, &isSymlink)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, 1, nil
+		return false, nil
 	}
 	if err != nil {
-		return false, 1, err
+		return false, err
 	}
-	return isDir && !isSymlink, 1, nil
+	return isDir && !isSymlink, nil
 }
 
 func (r *IndexReader) collectSQLFrontierScopes(ctx context.Context, subtree string, followSymlinks bool) ([]LiveFrontierScope, int64, error) {
@@ -559,7 +559,7 @@ func (it *PathCandidateIterator) revalidateForDelivery(ctx context.Context, page
 	if it.reader == nil || it.reader.store == nil {
 		return nil
 	}
-	snap := it.reader.store.snapshotCoverageState()
+	snap := snapshotStoreCoverageState(it.reader.store)
 	curEpoch := repochange.CurrentEpoch(snap.root.Path)
 	watchCov := repochange.Coverage(snap.root.watchRoot())
 
