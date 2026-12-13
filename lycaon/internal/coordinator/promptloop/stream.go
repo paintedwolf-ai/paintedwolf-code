@@ -582,11 +582,12 @@ func (l *modelTurn) collectPromptStream(
 		err = context.Cause(ctx)
 	}
 	if err != nil {
-		// Never claim zero cost when a request was written on the wire with an
-		// uncertain outcome (header timeout or cancellation after write).
+		// Never claim zero cost when a written request is currently unanswered
+		// (header timeout or cancellation after write). Answered rejections
+		// (definite 503/refusal) still void the receipt cleanly.
 		silent, isSilent := failure.AsProviderSilent(err)
-		writes := providerretry.RequestDeliveryBudget(streamCtx, nil).Snapshot(time.Time{}).Writes
-		if (isSilent && silent.Uncertain()) || writes > 0 {
+		unanswered := providerretry.RequestDeliveryBudget(streamCtx, nil).HasUnansweredWrite()
+		if (isSilent && silent.Uncertain()) || unanswered {
 			l.markCostReceiptUnknown(context.WithoutCancel(ctx), callID)
 		} else {
 			l.voidCostReceipt(context.WithoutCancel(ctx), callID)

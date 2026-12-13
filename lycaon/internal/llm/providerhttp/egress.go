@@ -164,13 +164,17 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	parentCtx := req.Context()
 	headerCtx, cancelHeader := context.WithCancelCause(parentCtx)
 
+	const (
+		headerWaitPending        int32 = 0
+		headerWaitHeadersArrived int32 = 1
+		headerWaitTimedOut       int32 = 2
+	)
+	var waitState atomic.Int32
 	var timerMu sync.Mutex
 	var stopTimer func() bool
-	headersDone := false
 
 	stopHeaderTimer := func() {
 		timerMu.Lock()
-		headersDone = true
 		stop := stopTimer
 		stopTimer = nil
 		timerMu.Unlock()
@@ -181,11 +185,11 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	tracedCtx := httptrace.WithClientTrace(headerCtx, &httptrace.ClientTrace{
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
-			if info.Err != nil {
+			if info.Err != nil || waitState.Load() != headerWaitPending {
 				return
 			}
 			timerMu.Lock()
-			if headersDone {
+			if waitState.Load() != headerWaitPending {
 				timerMu.Unlock()
 				return
 			}
@@ -193,16 +197,20 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 				stopTimer()
 			}
 			stopTimer = t.startTimer(headerTimeout, func() {
-				cancelHeader(ErrResponseHeaderTimeout)
+				if waitState.CompareAndSwap(headerWaitPending, headerWaitTimedOut) {
+					cancelHeader(ErrResponseHeaderTimeout)
+				}
 			})
 			timerMu.Unlock()
 		},
 	})
 
 	resp, err := t.Transport.RoundTrip(req.WithContext(tracedCtx))
-	stopHeaderTimer()
 	if err != nil {
-		headerExpired := parentCtx.Err() == nil && errors.Is(context.Cause(headerCtx), ErrResponseHeaderTimeout)
+		// Transition out of pending if not already timed out, then stop timer.
+		waitState.CompareAndSwap(headerWaitPending, headerWaitHeadersArrived)
+		stopHeaderTimer()
+		headerExpired := parentCtx.Err() == nil && (waitState.Load() == headerWaitTimedOut || errors.Is(context.Cause(headerCtx), ErrResponseHeaderTimeout))
 		cancelHeader(nil)
 		t.drainRetired()
 		if headerExpired {
@@ -210,6 +218,15 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return nil, err
 	}
+	if !waitState.CompareAndSwap(headerWaitPending, headerWaitHeadersArrived) {
+		// Timeout already won the race while RoundTrip was returning late headers.
+		stopHeaderTimer()
+		_ = resp.Body.Close()
+		cancelHeader(nil)
+		t.drainRetired()
+		return nil, ErrResponseHeaderTimeout
+	}
+	stopHeaderTimer()
 	resp.Body = &providerBody{
 		ReadCloser: resp.Body,
 		pool:       t,

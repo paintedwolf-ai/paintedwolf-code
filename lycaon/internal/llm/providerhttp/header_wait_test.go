@@ -29,6 +29,7 @@ func TestStreamingHeaderWaitDelayedHeadersSucceedOnSingleWrite(t *testing.T) {
 
 	// Base default is short (30ms), while caller resolves a longer 300ms header wait.
 	client := NewStreamingClient(30 * time.Millisecond)
+	defer Retire(client)
 	ctx := WithResponseHeaderTimeout(t.Context(), 300*time.Millisecond)
 	resp, err := providerretry.RunProviderAttempts(ctx, providerretry.ProviderAttempt{
 		ProviderID: "fixture",
@@ -75,6 +76,7 @@ func TestStreamingHeaderExpiryTerminatesWithUncertainDeliveryAndZeroReplay(t *te
 	}()
 
 	client := NewStreamingClient(time.Minute)
+	defer Retire(client)
 	ctx := WithResponseHeaderTimeout(t.Context(), 60*time.Millisecond)
 	_, err := providerretry.RunProviderAttempts(ctx, providerretry.ProviderAttempt{
 		ProviderID: "fixture",
@@ -128,6 +130,7 @@ func TestStreamingHeaderWaitCancellationShorterParentPreWriteAndSilentBody(t *te
 		}()
 
 		client := NewStreamingClient(time.Minute)
+		defer Retire(client)
 		ctx, cancel := context.WithCancel(WithResponseHeaderTimeout(t.Context(), 5*time.Minute))
 		go func() {
 			time.Sleep(30 * time.Millisecond)
@@ -155,6 +158,7 @@ func TestStreamingHeaderWaitCancellationShorterParentPreWriteAndSilentBody(t *te
 		}()
 
 		client := NewStreamingClient(time.Minute)
+		defer Retire(client)
 		ctx, cancel := context.WithTimeout(WithResponseHeaderTimeout(t.Context(), 5*time.Minute), 40*time.Millisecond)
 		defer cancel()
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("hi"))
@@ -170,6 +174,7 @@ func TestStreamingHeaderWaitCancellationShorterParentPreWriteAndSilentBody(t *te
 		srv.Close()
 
 		client := NewStreamingClient(50 * time.Millisecond)
+		defer Retire(client)
 		_, err := providerretry.RunProviderAttempts(WithResponseHeaderTimeout(t.Context(), 5*time.Minute), providerretry.ProviderAttempt{
 			ProviderID: "fixture",
 			Model:      "m",
@@ -203,6 +208,7 @@ func TestStreamingHeaderWaitCancellationShorterParentPreWriteAndSilentBody(t *te
 		defer srv.Close()
 
 		client := NewStreamingClient(50 * time.Millisecond)
+		defer Retire(client)
 		req, _ := http.NewRequestWithContext(WithResponseHeaderTimeout(t.Context(), 50*time.Millisecond), http.MethodPost, srv.URL, strings.NewReader("hi"))
 		resp, err := client.Do(req)
 		if err != nil {
@@ -233,6 +239,7 @@ func TestSharedStreamingTransportSupportsSimultaneousShortAndLongCallers(t *test
 
 	// One shared client/transport pool used concurrently by a short caller (35ms) and a long caller (300ms).
 	shared := NewStreamingClient(time.Minute)
+	defer Retire(shared)
 
 	var wg sync.WaitGroup
 	var shortErr, longErr error
@@ -270,4 +277,69 @@ func TestSharedStreamingTransportSupportsSimultaneousShortAndLongCallers(t *test
 	if longErr != nil || longBody != "served" {
 		t.Fatalf("long caller err=%v body=%q, want nil/served", longErr, longBody)
 	}
+}
+
+func TestHeaderWaitAtomicArbitrationStaleCallbackAndLateHeaders(t *testing.T) {
+	t.Run("stale queued timer callback after headers arrive cannot cancel response body", func(t *testing.T) {
+		bodyReady := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			<-bodyReady
+			_, _ = w.Write([]byte("still-alive"))
+		}))
+		defer srv.Close()
+
+		var capturedCallback func()
+		client := NewStreamingClient(time.Minute)
+		defer Retire(client)
+		client.Transport.(*Transport).afterFunc = func(_ time.Duration, fn func()) func() bool {
+			capturedCallback = fn
+			return func() bool { return false } // simulate callback already queued
+		}
+
+		req, _ := http.NewRequestWithContext(WithResponseHeaderTimeout(t.Context(), 50*time.Millisecond), http.MethodPost, srv.URL, strings.NewReader("hi"))
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("RoundTrip failed: %v", err)
+		}
+		defer resp.Body.Close()
+
+		// Fire the stale timer callback AFTER headers have already arrived!
+		if capturedCallback == nil {
+			t.Fatal("timer hook was not invoked")
+		}
+		capturedCallback()
+
+		close(bodyReady)
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || string(body) != "still-alive" {
+			t.Fatalf("stale callback disrupted body: err=%v body=%q", err, string(body))
+		}
+	})
+
+	t.Run("complete client ignores streaming context header timeout override", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(60 * time.Millisecond)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("complete-ok"))
+		}))
+		defer srv.Close()
+
+		completeClient := NewCompleteClient(time.Minute)
+		defer Retire(completeClient)
+		// A short streaming header override must NOT cut off a non-streaming complete client.
+		req, _ := http.NewRequestWithContext(WithResponseHeaderTimeout(t.Context(), 15*time.Millisecond), http.MethodPost, srv.URL, strings.NewReader("hi"))
+		resp, err := completeClient.Do(req)
+		if err != nil {
+			t.Fatalf("complete client was overridden by streaming header timeout: %v", err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		if string(body) != "complete-ok" {
+			t.Fatalf("body = %q", string(body))
+		}
+	})
 }

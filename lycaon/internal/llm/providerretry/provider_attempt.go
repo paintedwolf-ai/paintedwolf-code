@@ -55,7 +55,7 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 		obs := readObs()
 		finished := nowFn()
 		fault := ClassifyAttempt(ctx, resp, obs, finished.Sub(started), err)
-		fault.Delivery = budget.observeAt(obs.Delivered(), finished)
+		fault.Delivery = budget.observeOutcomeAt(obs.Delivered(), resp != nil, finished)
 		if fault.Kind == FaultNone {
 			if err := admission.Succeeded(ctx); err != nil {
 				_ = resp.Body.Close()

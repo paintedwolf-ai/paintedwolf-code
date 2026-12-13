@@ -259,14 +259,14 @@ func TestBedrockSilentEndpointIsATypedFault(t *testing.T) {
 	}
 }
 
-func TestBedrockSilentEndpointFollowsTheTransportRetrySchedule(t *testing.T) {
+func TestBedrockSilentEndpointTerminatesWithoutAutomaticReplay(t *testing.T) {
 	srv, calls, _ := converseServer(t, stall)
 	policy := providerretry.ProviderHTTPRetry{Transport: &providerretry.ProviderTransportRetry{MaxRetries: 1, BackoffMs: []int{1}}}
 
 	_, err := transportProvider(t, srv.URL, policy, 100*time.Millisecond).Complete(t.Context(), converseRequest)
 	silent, ok := failure.AsProviderSilent(err)
-	if !ok || silent.Attempts != 2 || calls.Load() != 2 {
-		t.Fatalf("err = %v, %d server calls; want a silent fault after 2 attempts", err, calls.Load())
+	if !ok || silent.Attempts != 1 || silent.Writes != 1 || !silent.Uncertain() || calls.Load() != 1 {
+		t.Fatalf("err = %v, %d server calls; want terminal uncertain silent fault after 1 attempt", err, calls.Load())
 	}
 }
 

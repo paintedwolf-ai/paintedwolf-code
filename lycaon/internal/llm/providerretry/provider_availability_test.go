@@ -41,10 +41,11 @@ func TestAvailabilityNeverWidensModelOutputRetries(t *testing.T) {
 			t.Errorf("retried non-availability fault: %+v", fault)
 		}
 	}
-	for _, kind := range []FaultKind{FaultUnreachable, FaultSilent} {
-		if !ShouldRetryFault(policy, 10000, Fault{Kind: kind}) {
-			t.Errorf("did not wait for %s", kind)
-		}
+	if !ShouldRetryFault(policy, 10000, Fault{Kind: FaultUnreachable}) {
+		t.Errorf("did not wait for unreachable")
+	}
+	if ShouldRetryFault(policy, 10000, Fault{Kind: FaultSilent, Delivery: DeliveryProgress{Attempts: 1, Writes: 1}}) {
+		t.Errorf("written silent fault must not auto-replay even under availability")
 	}
 }
 
