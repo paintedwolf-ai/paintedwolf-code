@@ -682,59 +682,57 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		t.Fatalf("replay of req2 after Turn 2 advancement must emit 2 markers (no bridge when boundary coincides), got %d", len(parsedReplay2.Markers))
 	}
 
-	// 4. Real-clock TTL expiry probe using a short explicit history TTL on a dedicated session:
-	// positive control via real adapter Prepare before TTL expiry emits 3 markers (bridge active),
-	// then waiting past the TTL expires cleanly and emits 2 markers (no bridge).
-	shortProf := providerprofile.Anthropic()
-	shortProf.PromptCache = providerprofile.PromptCachePolicy{
-		Profile: "anthropic",
-		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(30 * time.Millisecond),
-		},
-	}
-	pShort := anthropic.New("anthropic-short-ttl", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(shortProf.PromptCache)
-	t.Cleanup(pShort.CloseIdleConnections)
-	shortReq1 := req1
-	shortReq1.Debug.SessionID = "sess-live-short-ttl"
-	shortReq1.ControlCapture = &modelcall.RequestControlCapture{}
-	if _, err := captureLLMComplete("anthropic-short-ttl", shortProf, shortReq1, func() (*modelcall.Completion, error) {
-		return pShort.Complete(context.Background(), shortReq1)
-	}); err != nil {
-		t.Fatalf("short-ttl turn 1 Complete: %v", err)
-	}
-	shortReq2 := req2
-	shortReq2.Debug.SessionID = "sess-live-short-ttl"
-	shortReq2.ControlCapture = &modelcall.RequestControlCapture{}
-	shortSimProf := promptcachesim.ResolveProfile(shortProf.PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	wirePreExp := pShort.Prepare(shortReq2, false)
-	rawPreExp, err := json.Marshal(wirePreExp)
-	if err != nil {
-		t.Fatalf("marshal wirePreExp: %v", err)
-	}
-	parsedPreExp, err := promptcachesim.ParseAnthropicRequest(rawPreExp, shortSimProf, probeCounter, promptcachesim.ParseOptions{})
-	if err != nil {
-		t.Fatalf("parse wirePreExp: %v", err)
-	}
-	if len(parsedPreExp.Markers) != 3 {
-		t.Fatalf("pre-expiry positive control expected 3 markers (standing+bridge+history), got %d", len(parsedPreExp.Markers))
-	}
-	time.Sleep(50 * time.Millisecond)
-	shortReq2Exp := shortReq2
-	shortReq2Exp.ControlCapture = &modelcall.RequestControlCapture{}
-	wireExp := pShort.Prepare(shortReq2Exp, false)
-	rawExp, err := json.Marshal(wireExp)
-	if err != nil {
-		t.Fatalf("marshal wireExp: %v", err)
-	}
-	parsedExp, err := promptcachesim.ParseAnthropicRequest(rawExp, shortSimProf, probeCounter, promptcachesim.ParseOptions{})
-	if err != nil {
-		t.Fatalf("parse wireExp: %v", err)
-	}
-	if len(parsedExp.Markers) != 2 {
-		t.Fatalf("expired boundary must emit 2 markers (no bridge), got %d", len(parsedExp.Markers))
-	}
+	// 4. Deterministic TTL expiry probe using testing/synctest (zero wall-clock sleeps,
+	// zero exported test clock): seed via production captureLLMComplete -> positive control
+	// via real adapter Prepare emits 3 markers -> synctest time.Sleep(6m) -> expires cleanly to 2 markers.
+	synctest.Test(t, func(t *testing.T) {
+		pExp := anthropic.New("anthropic-synctest-ttl", "https://example.invalid", "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(anthropicProf.PromptCache)
+		t.Cleanup(pExp.CloseIdleConnections)
+		expReq1 := req1
+		expReq1.Debug.SessionID = "sess-live-synctest-ttl"
+		expReq1.ControlCapture = &modelcall.RequestControlCapture{}
+		// Real adapter Prepare records CredentialGeneration & emitted history boundary, then
+		// production captureLLMComplete binds usage on completion inside the synctest bubble.
+		_ = pExp.Prepare(expReq1, false)
+		if _, err := captureLLMComplete("anthropic-synctest-ttl", anthropicProf, expReq1, func() (*modelcall.Completion, error) {
+			return &modelcall.Completion{
+				Content: "ok",
+				Usage:   modelcall.TokenUsage{PromptTokens: 7000, CacheCreationInputTokens: 7000, Present: true},
+			}, nil
+		}); err != nil {
+			t.Fatalf("synctest turn 1 captureLLMComplete: %v", err)
+		}
+		expReq2 := req2
+		expReq2.Debug.SessionID = "sess-live-synctest-ttl"
+		expReq2.ControlCapture = &modelcall.RequestControlCapture{}
+		wirePreExp := pExp.Prepare(expReq2, false)
+		rawPreExp, err := json.Marshal(wirePreExp)
+		if err != nil {
+			t.Fatalf("marshal wirePreExp: %v", err)
+		}
+		parsedPreExp, err := promptcachesim.ParseAnthropicRequest(rawPreExp, simProf, probeCounter, promptcachesim.ParseOptions{})
+		if err != nil {
+			t.Fatalf("parse wirePreExp: %v", err)
+		}
+		if len(parsedPreExp.Markers) != 3 {
+			t.Fatalf("pre-expiry positive control expected 3 markers (standing+bridge+history), got %d", len(parsedPreExp.Markers))
+		}
+		time.Sleep(6 * time.Minute)
+		expReq2After := expReq2
+		expReq2After.ControlCapture = &modelcall.RequestControlCapture{}
+		wireExp := pExp.Prepare(expReq2After, false)
+		rawExp, err := json.Marshal(wireExp)
+		if err != nil {
+			t.Fatalf("marshal wireExp: %v", err)
+		}
+		parsedExp, err := promptcachesim.ParseAnthropicRequest(rawExp, simProf, probeCounter, promptcachesim.ParseOptions{})
+		if err != nil {
+			t.Fatalf("parse wireExp: %v", err)
+		}
+		if len(parsedExp.Markers) != 2 {
+			t.Fatalf("expired boundary must emit 2 markers (no bridge), got %d", len(parsedExp.Markers))
+		}
+	})
 
 	mu.Lock()
 	if len(bodies) < 2 {

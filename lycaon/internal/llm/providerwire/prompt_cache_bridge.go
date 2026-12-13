@@ -275,10 +275,7 @@ func recordCommittedHistoryBoundary(providerID string, req modelcall.CompletionR
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
-	globalPriorBoundaryStore.mu.Lock()
-	hasClock := globalPriorBoundaryStore.nowFn != nil
-	globalPriorBoundaryStore.mu.Unlock()
-	if hasClock || finished.IsZero() {
+	if finished.IsZero() {
 		finished = priorBoundaryNow()
 	}
 	rec := PriorBoundaryRecord{
