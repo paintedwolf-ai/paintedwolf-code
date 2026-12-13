@@ -67,6 +67,8 @@ type EnumValue struct {
 	// Retired marks a value with no writer, kept so values a published build
 	// stored stay readable.
 	Retired bool `yaml:"retired"`
+	// Budgeted marks boundary reasons where a capture budget cut the walk short.
+	Budgeted bool `yaml:"budgeted"`
 }
 
 func loadVocabDir(dir string) ([]EnumDef, error) {

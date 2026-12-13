@@ -3,15 +3,54 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import uuid
 import yaml
 from capture_storage import closed_ledger, ledger_path, projects_directory, write_ahead_log
 from progress import save
-from snapshot import file_hash
+from snapshot import ROOT, file_hash
 
 VERSION = 1
-METHODS = {'inspection', 'targeted', 'project', 'blocked'}
-BUDGETED_BOUNDARIES = {'directory_cap', 'subtree_cap', 'walk_budget'}
+
+
+def _load_verification_methods(repo_root=ROOT):
+    path = pathlib.Path(repo_root) / 'docs/openapi/components/schemas/session/worker-reports.yaml'
+    doc = yaml.safe_load(path.read_text()) or {}
+    methods = doc['components']['schemas']['CitationVerification']['properties']['method']['enum']
+    if not methods or not all(isinstance(m, str) and m for m in methods):
+        raise ValueError('worker-reports schema defines no verification methods')
+    return frozenset(methods)
+
+
+METHODS = _load_verification_methods()
+
+
+def _boundary_reasons(source):
+    rel = pathlib.Path('docs/openapi/vocab/SourceWindowBoundaryReason.yaml')
+    for root in (pathlib.Path(source), ROOT):
+        candidate = root / rel
+        if candidate.is_file():
+            doc = yaml.safe_load(candidate.read_text()) or {}
+            values = doc.get('values') or []
+            if not values:
+                raise ValueError('snapshot boundary vocabulary is empty')
+            return (
+                frozenset(v['id'] for v in values),
+                frozenset(v['id'] for v in values if v.get('budgeted')),
+            )
+    raise ValueError('snapshot boundary vocabulary is unavailable: ' + str(rel))
+
+
+def _overlay_dir_name(source):
+    rel = pathlib.Path('lycaon/internal/settingsoverlay/basenames.go')
+    for root in (pathlib.Path(source), ROOT):
+        candidate = root / rel
+        if candidate.is_file():
+            match = re.search(r'func\s+DirName\s*\(\)\s*string\s*\{\s*return\s+"([^"]+)"\s*\}', candidate.read_text())
+            if match:
+                return match.group(1)
+            raise ValueError('overlay directory definition is unreadable: ' + str(candidate))
+    raise ValueError('overlay directory definition is unavailable: ' + str(rel))
 
 
 def path_for(capture, session):
@@ -27,12 +66,16 @@ def _exclude_patterns(capture, source):
     for candidate in (pathlib.Path(source) / 'lycaon/config' / rel, pathlib.Path(capture) / 'module/config' / rel):
         if candidate.is_file():
             doc = yaml.safe_load(candidate.read_text()) or {}
+            groups = doc.get('groups') or []
+            if not groups:
+                raise ValueError('scan-excludes defines no exclude groups: ' + str(candidate))
+            overlay = _overlay_dir_name(source)
             return tuple(
-                pattern.replace('${overlay_dir}', '.paintedwolf').strip('/')
-                for group in doc.get('groups') or []
+                pattern.replace('${overlay_dir}', overlay).strip('/')
+                for group in groups
                 for pattern in group.get('patterns') or []
             )
-    return ()
+    raise ValueError('scan-excludes catalog is unavailable for capture delivery comparison')
 
 
 def _excluded(rel_posix, patterns):
@@ -196,15 +239,17 @@ def _read_session(db, row, project_id):
     }
 
 
-def _read_snapshots(db, delivered):
+def _read_snapshots(db, delivered, source):
+    known_reasons, budgeted_reasons = _boundary_reasons(source)
     snapshots = {}
     for row in db.execute('SELECT id, roots_key, capture_quality FROM source_snapshots ORDER BY id'):
         sid = row['id']
         roots = [r['root_path'] for r in db.execute('SELECT root_path FROM source_snapshot_roots WHERE snapshot_id = ? ORDER BY ordinal', (sid,))]
-        budgeted = any(
-            b['reason'] in BUDGETED_BOUNDARIES
-            for b in db.execute('SELECT reason FROM source_snapshot_boundaries WHERE snapshot_id = ?', (sid,))
-        )
+        reasons = [b['reason'] for b in db.execute('SELECT reason FROM source_snapshot_boundaries WHERE snapshot_id = ?', (sid,))]
+        unknown = [reason for reason in reasons if reason not in known_reasons]
+        if unknown:
+            raise ValueError('unknown snapshot boundary reason: ' + ', '.join(sorted(set(unknown))))
+        budgeted = any(reason in budgeted_reasons for reason in reasons)
         matches = False
         if row['capture_quality'] == 'exact' and len(roots) == 1 and not budgeted:
             entries = db.execute(
@@ -272,8 +317,8 @@ def _read_ledger(capture, session_id, project, source):
                 (project_id,),
             )
         }
-        delivered = _delivered_files(project, _exclude_patterns(capture, source))
-        snapshots = _read_snapshots(db, delivered)
+        delivered = _delivered_files(project, _exclude_patterns(capture, source)) if project else {}
+        snapshots = _read_snapshots(db, delivered, source)
         execution = _read_execution(db, session_id)
         allowance = _read_allowance(db, session_id)
     verify_path = projects_directory(capture) / project_id / 'evidence' / session_id / 'tests' / 'verify.jsonl'

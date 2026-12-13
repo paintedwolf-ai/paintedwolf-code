@@ -88,6 +88,23 @@ func renderGo(e EnumDef) ([]byte, error) {
 	fmt.Fprintf(&b, "func %s() []%s {\n", allFn, e.Name)
 	fmt.Fprintf(&b, "\treturn append([]%s(nil), %s...)\n", e.Name, allVar)
 	b.WriteString("}\n")
+	budgetedNames := make([]string, 0)
+	for i, value := range e.Values {
+		if value.Budgeted {
+			budgetedNames = append(budgetedNames, names[i])
+		}
+	}
+	if len(budgetedNames) > 0 {
+		fmt.Fprintf(&b, "\n// IsBudgeted reports whether the %s was caused by a capture budget.\n", e.Name)
+		fmt.Fprintf(&b, "func (v %s) IsBudgeted() bool {\n", e.Name)
+		b.WriteString("\tswitch v {\n")
+		fmt.Fprintf(&b, "\tcase %s:\n", strings.Join(budgetedNames, ", "))
+		b.WriteString("\t\treturn true\n")
+		b.WriteString("\tdefault:\n")
+		b.WriteString("\t\treturn false\n")
+		b.WriteString("\t}\n")
+		b.WriteString("}\n")
+	}
 	deprecated := make([]EnumValue, 0)
 	for _, value := range e.Values {
 		if value.Deprecated {

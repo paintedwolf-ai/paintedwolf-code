@@ -216,7 +216,25 @@ class EpisodeExportTests(unittest.TestCase):
                     (project / 'sub').mkdir()
                     (project / 'linkdir').symlink_to(project / 'sub', target_is_directory=True)
                 with self.assertRaises(ValueError):
-                    episode_evidence.export(capture, {'session_id': session, 'project_dir': str(project)}, capture)
+                    episode_evidence.export(capture, {'session_id': session, 'project_dir': str(project)}, ROOT)
+        # Missing scan-excludes catalog must be refused when comparing a delivered project (no silent empty fallback).
+        with tempfile.TemporaryDirectory() as temporary:
+            capture = pathlib.Path(temporary)
+            project = capture / 'delivery'
+            project.mkdir()
+            seed_ledger(ledger_path(capture), session)
+            with self.assertRaisesRegex(ValueError, 'scan-excludes catalog is unavailable'):
+                episode_evidence.export(capture, {'session_id': session, 'project_dir': str(project)}, capture)
+        # Unknown snapshot boundary reason must be refused rather than silently treated as non-budgeted.
+        with tempfile.TemporaryDirectory() as temporary:
+            capture = pathlib.Path(temporary)
+            def bad_boundary(db):
+                db.execute("INSERT INTO source_snapshots VALUES ('snap-bad', 'rk', 'exact')")
+                db.execute("INSERT INTO source_snapshot_roots VALUES ('snap-bad', '/orig', 0, 'm-1')")
+                db.execute("INSERT INTO source_snapshot_boundaries VALUES ('snap-bad', 'unknown_reason')")
+            seed_ledger(ledger_path(capture), session, populate=bad_boundary)
+            with self.assertRaisesRegex(ValueError, 'unknown snapshot boundary reason'):
+                episode_evidence.export(capture, {'session_id': session}, ROOT)
         for fault in ['root', 'version', 'store', 'wal']:
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temporary:
                 capture = pathlib.Path(temporary)
