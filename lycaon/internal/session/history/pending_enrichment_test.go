@@ -81,7 +81,7 @@ func TestPendingEnrichmentDiscretionaryOnceAndOverlappingEpisodes(t *testing.T) 
 	enriched1 := messageview.CloneContinuation(view1.Continuation)
 	enriched1.SummaryThroughOrd = canonical[2].Ord
 	enriched1.Summary.Facts = []string{"episode 1 fact"}
-	testutil.FailErr(t, "publish first enrichment", svc.publishSynthesis(ctx, compaction.SessionInfo{ID: sess.ID}, *view1, enriched1))
+	testutil.FailErr(t, "publish first enrichment", publishTestSynthesis(ctx, svc, compaction.SessionInfo{ID: sess.ID}, *view1, enriched1))
 
 	after1, ok, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
 	testutil.FailErr(t, "get view after discretionary adoption", err)
@@ -94,7 +94,7 @@ func TestPendingEnrichmentDiscretionaryOnceAndOverlappingEpisodes(t *testing.T) 
 	enriched2 := messageview.CloneContinuation(after1.Continuation)
 	enriched2.SummaryThroughOrd = canonical[len(canonical)-1].Ord
 	enriched2.Summary.Facts = []string{"episode 1 fact", "episode 2 fact"}
-	testutil.FailErr(t, "stage second enrichment", svc.publishSynthesis(ctx, compaction.SessionInfo{ID: sess.ID}, *after1, enriched2))
+	testutil.FailErr(t, "stage second enrichment", publishTestSynthesis(ctx, svc, compaction.SessionInfo{ID: sess.ID}, *after1, enriched2))
 
 	stillGen2, ok, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
 	testutil.FailErr(t, "get active view while second enrichment staged", err)
@@ -139,7 +139,7 @@ func TestPendingEnrichmentAdoptedOnInjectedNecessaryCut(t *testing.T) {
 	enriched := messageview.CloneContinuation(view1.Continuation)
 	enriched.SummaryThroughOrd = canonical[len(canonical)-1].Ord
 	enriched.Summary.Facts = []string{"deferred fact"}
-	testutil.FailErr(t, "stage deferred enrichment", svc.publishSynthesis(ctx, compaction.SessionInfo{ID: sess.ID}, *view1, enriched))
+	testutil.FailErr(t, "stage deferred enrichment", publishTestSynthesis(ctx, svc, compaction.SessionInfo{ID: sess.ID}, *view1, enriched))
 
 	if cur, _, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID); err != nil || cur.Generation != 1 {
 		t.Fatalf("expected active view held at gen 1, got gen=%d err=%v", cur.Generation, err)
@@ -582,7 +582,7 @@ func TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve(
 	enriched := messageview.CloneContinuation(view1.Continuation)
 	enriched.SummaryThroughOrd = canonical[len(canonical)-1].Ord
 	enriched.Summary.Facts = []string{deferredFact}
-	testutil.FailErr(t, "stage deferred enrichment", svc.publishSynthesis(ctx, compaction.SessionInfo{ID: sess.ID}, *view1, enriched))
+	testutil.FailErr(t, "stage deferred enrichment", publishTestSynthesis(ctx, svc, compaction.SessionInfo{ID: sess.ID}, *view1, enriched))
 
 	// Pure append within working-set reserve must hold both cutoff and gen 1
 	// through projectFromConsistentSnapshot (no premature promotion).
@@ -625,4 +625,12 @@ func TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve(
 	if !hasPrior || prior.Generation != 2 {
 		t.Fatalf("continuity tracker not updated to promoted generation 2: ok=%v gen=%d", hasPrior, prior.Generation)
 	}
+}
+
+func publishTestSynthesis(ctx context.Context, svc *Service, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation) error {
+	chunkRevision, err := nextEnrichmentRevision(ctx, svc, info.ID)
+	if err != nil {
+		return err
+	}
+	return svc.publishSynthesisWithRevision(ctx, info, snapshot, enriched, chunkRevision)
 }

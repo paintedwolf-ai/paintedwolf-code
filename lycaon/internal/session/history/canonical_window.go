@@ -32,14 +32,10 @@ func (m *Service) readBoundedCanonicalTail(ctx context.Context, sessionID string
 	return tail, err
 }
 
-// readCanonicalTail reads backward through complete exchanges until stop or a
-// hard bound; truncated reports that a hard bound ended the read. The latest
-// exchange is admitted whole, and a bound never strands a result from its call.
-func (m *Service) readCanonicalTail(ctx context.Context, sessionID string, bounds tailWindowBounds, stop func(api.Message) bool) ([]api.Message, bool, error) {
-	tail, truncated, _, err := m.readCanonicalTailWithLimit(ctx, sessionID, bounds, stop)
-	return tail, truncated, err
-}
-
+// readCanonicalTailWithLimit reads backward through complete exchanges until
+// stop or a hard bound; truncated reports that a hard bound ended the read and
+// limitDim names the binding dimension. The latest exchange is admitted whole,
+// and a bound never strands a result from its call.
 func (m *Service) readCanonicalTailWithLimit(ctx context.Context, sessionID string, bounds tailWindowBounds, stop func(api.Message) bool) ([]api.Message, bool, string, error) {
 	if bounds.maxRows <= 0 {
 		bounds.maxRows = UncompactedLimit
@@ -108,7 +104,8 @@ func (m *Service) readCanonicalTailWithLimit(ctx context.Context, sessionID stri
 }
 
 // trimCanonicalTail applies the same backward exchange-preserving hard bounds
-// as readCanonicalTail directly over an already-captured canonical snapshot.
+// as readCanonicalTailWithLimit directly over an already-captured canonical
+// snapshot.
 func trimCanonicalTail(canonical []api.Message, bounds tailWindowBounds, stop func(api.Message) bool) ([]api.Message, bool) {
 	out, truncated, _ := trimCanonicalTailWithLimit(canonical, bounds, stop)
 	return out, truncated
