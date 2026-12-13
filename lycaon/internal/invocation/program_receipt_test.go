@@ -159,6 +159,41 @@ func TestProgramHostLossKeepsCompletedWriteAndUnknownAttemptSeparate(t *testing.
 	}
 }
 
+func TestReadProgramPreservesSupportedReleaseV1ReceiptIdentities(t *testing.T) {
+	f := newProgramReceiptFixture(t)
+	// Overwrite the recorded program row to a supported-release v1 receipt
+	// with its own historical catalog digest and external owner identity.
+	const v1Digest = "sha256:v1-supported-release-catalog"
+	_, err := f.db.ExecContext(t.Context(), `UPDATE invocation_programs SET language_version = 1, catalog_digest = ? WHERE id = ?`, v1Digest, f.program)
+	testutil.FailErr(t, "seed v1 receipt row", err)
+
+	child := f.childFor(t, "cat")
+	f.start(t, child)
+	v1Outcome := toolcontract.ProducerResult{
+		Status:              0,
+		Terminal:            toolcontract.ProducerCompleted,
+		Complete:            true,
+		PublicationEligible: true,
+		EffectCertainty:     toolcontract.NoEffect,
+		Evidence:            toolcontract.OperationEvidence{Owner: "external", Kind: "process", OwnerRef: "proc:v1-1"},
+	}
+	testutil.FailErr(t, "settle v1 child", f.recorder.SettleChild(t.Context(), child.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{
+		Result:            v1Outcome,
+		OwnerInvoked:      true,
+		OutputPublishable: true,
+		DetailReference:   "output:v1-stdout",
+	}))
+
+	page, err := f.recorder.ReadProgramPage(t.Context(), f.session, f.program, "", 20)
+	testutil.FailErr(t, "read v1 receipt page", err)
+	if page.Program.LanguageVersion != 1 || page.Program.CatalogDigest != v1Digest {
+		t.Fatalf("v1 receipt language/catalog identity rewritten: version=%d digest=%q", page.Program.LanguageVersion, page.Program.CatalogDigest)
+	}
+	if len(page.Executions) != 1 || page.Executions[0].Owner != "external" || page.Executions[0].DetailRef != "output:v1-stdout" {
+		t.Fatalf("v1 receipt owner/output identity rewritten: %+v", page.Executions)
+	}
+}
+
 func TestProgramForReceiptFindsOnlyTheProgramThatReceiptLaunched(t *testing.T) {
 	f := newProgramReceiptFixture(t)
 	got, err := f.recorder.ProgramForReceipt(t.Context(), f.session, f.parent)

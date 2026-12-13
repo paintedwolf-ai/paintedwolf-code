@@ -483,6 +483,87 @@ func TestPythonAutoRoutesProjectScriptAndModuleOnceOnlyToPath(t *testing.T) {
 	}
 }
 
+func TestPythonExplicitPathPreservesExactArgvBoundary(t *testing.T) {
+	f := newProgramFixture(t)
+	baseDir := t.TempDir()
+	binDir := filepath.Join(baseDir, "bin")
+	testutil.FailErr(t, "mkdir bin", os.MkdirAll(binDir, 0o755))
+	countFile := filepath.Join(f.Dir, "path_argv_launches.txt")
+
+	// Fake PATH python3 records every argument verbatim one per line as `[arg]`.
+	fakePy := filepath.Join(binDir, "python3")
+	fakeBody := "#!/bin/sh\necho x >> " + strconv.Quote(countFile) + "\nfor a in \"$@\"; do\n  printf '[%s]\\n' \"$a\"\ndone\n"
+	testutil.FailErr(t, "write fake argv-echoing python3", os.WriteFile(fakePy, []byte(fakeBody), 0o755))
+
+	t.Setenv("VIRTUAL_ENV", "")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	stub := &countingStubPythonRunner{}
+	f.Runtime.PortablePython = stub
+
+	cases := []struct {
+		name     string
+		cmd      string
+		wantArgs []string
+	}{
+		{
+			name:     "interpreter flags and -c",
+			cmd:      `python3 -O -u -B -c "print(1)"`,
+			wantArgs: []string{"-O", "-u", "-B", "-c", "print(1)"},
+		},
+		{
+			name:     "-m module with trailing args",
+			cmd:      `python3 -m pkg.mod --flag val`,
+			wantArgs: []string{"-m", "pkg.mod", "--flag", "val"},
+		},
+		{
+			name:     "-c code with flag-shaped program args",
+			cmd:      `python3 -c "print(1)" --flag -O`,
+			wantArgs: []string{"-c", "print(1)", "--flag", "-O"},
+		},
+		{
+			name:     "extensionless script with flag-shaped args",
+			cmd:      `python3 mytool -O --version -c foo`,
+			wantArgs: []string{"mytool", "-O", "--version", "-c", "foo"},
+		},
+		{
+			name:     "unrecognized option passed verbatim to PATH",
+			cmd:      `python3 --bogus literal-arg`,
+			wantArgs: []string{"--bogus", "literal-arg"},
+		},
+	}
+
+	for idx, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := callCommandArgs(t, f, t.Context(), map[string]any{
+				"command":        tc.cmd,
+				"python_runtime": "path",
+			})
+			testutil.FailErr(t, "run explicit path "+tc.name, err)
+			outcome := decodeOutcome(t, raw)
+			if outcome.Status != 0 {
+				t.Fatalf("status=%d stderr=%q", outcome.Status, outcome.Stderr)
+			}
+			var wantBuf strings.Builder
+			for _, a := range tc.wantArgs {
+				wantBuf.WriteString("[" + a + "]\n")
+			}
+			if outcome.Stdout != wantBuf.String() {
+				t.Fatalf("explicit PATH argv mismatch:\ngot:\n%s\nwant:\n%s", outcome.Stdout, wantBuf.String())
+			}
+			if stub.calls.Load() != 0 {
+				t.Fatalf("bundled runner called %d times under python_runtime=path", stub.calls.Load())
+			}
+			if got := countLinesFile(t, countFile); got != idx+1 {
+				t.Fatalf("launch count = %d, want %d", got, idx+1)
+			}
+			if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "path" || outcome.PythonRuntimes[0].RequestedSelection != "path" {
+				t.Fatalf("unexpected runtime facts: %+v", outcome.PythonRuntimes)
+			}
+		})
+	}
+}
+
 type venvPauseCheckpointMgr struct {
 	hitl.CheckpointManager
 	mu          sync.Mutex

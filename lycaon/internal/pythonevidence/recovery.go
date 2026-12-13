@@ -33,28 +33,29 @@ const (
 // environment surface. Pack OAR facts MUST be derived strictly from this
 // surface and NEVER reference an unreachable tool or unadmitted runner.
 type ReachableSurface struct {
-	DirectPythonOffered    bool     `json:"direct_python_offered"`
-	CommandOffered         bool     `json:"command_offered"`
-	ProjectRunnerAvailable bool     `json:"project_runner_available"`
-	ProjectRunnerCommand   string   `json:"project_runner_command,omitempty"`
-	RequestToolsAvailable  bool     `json:"request_tools_available"`
-	RequestableTools       []string `json:"requestable_tools,omitempty"`
-	NativeReadOffered      bool     `json:"native_read_offered"`
-	ReadOnly               bool     `json:"read_only"`
+	BundledPythonStageOffered bool     `json:"bundled_python_stage_offered"`
+	CommandOffered            bool     `json:"command_offered"`
+	ProjectRunnerAvailable    bool     `json:"project_runner_available"`
+	ProjectRunnerCommand      string   `json:"project_runner_command,omitempty"`
+	RequestToolsAvailable     bool     `json:"request_tools_available"`
+	RequestableTools          []string `json:"requestable_tools,omitempty"`
+	NativeReadOffered         bool     `json:"native_read_offered"`
+	ReadOnly                  bool     `json:"read_only"`
 }
 
 // ReachableSurfaceFromRequest derives a ReachableSurface directly from Painted
 // Wolf's frozen toolreach.Request without any parallel reachability table.
 func ReachableSurfaceFromRequest(req toolreach.Request, readOnly bool, admittedProjectRunner string) ReachableSurface {
+	commandOffered := req.Status(toolreach.ProgramTool) == toolreach.Callable
 	surface := ReachableSurface{
-		DirectPythonOffered:   req.Status("python") == toolreach.Callable,
-		CommandOffered:        req.Status(toolreach.ProgramTool) == toolreach.Callable,
-		RequestToolsAvailable: req.Status(toolreach.LoaderTool) == toolreach.Callable,
-		NativeReadOffered:     req.Status("read") == toolreach.Callable,
-		ReadOnly:              readOnly,
+		BundledPythonStageOffered: commandOffered,
+		CommandOffered:            commandOffered,
+		RequestToolsAvailable:     req.Status(toolreach.LoaderTool) == toolreach.Callable,
+		NativeReadOffered:         req.Status("read") == toolreach.Callable,
+		ReadOnly:                  readOnly,
 	}
-	if req.Status("python") == toolreach.Loadable {
-		surface.RequestableTools = []string{"python"}
+	if req.Status(toolreach.ProgramTool) == toolreach.Loadable {
+		surface.RequestableTools = []string{toolreach.ProgramTool}
 	}
 	if cmd := strings.TrimSpace(admittedProjectRunner); cmd != "" && !readOnly && surface.CommandOffered {
 		surface.ProjectRunnerAvailable = true
@@ -80,9 +81,10 @@ type RecoveryStopContext struct {
 	Conflict              *pythonruntime.RevisionConflict `json:"conflict,omitempty"`
 }
 
-// DirectPythonCallForm declares the exact projected schema arguments for the
-// direct `python` tool (`code` | `script` | `module`, with optional `cwd`, `args`).
-type DirectPythonCallForm struct {
+// BundledPythonStageForm declares the exact projected schema arguments for
+// running bundled Python through the `command` tool (`command`, `python_runtime`,
+// with optional `cwd`).
+type BundledPythonStageForm struct {
 	Tool         string   `json:"tool"`
 	ModeArgs     []string `json:"mode_args"`
 	OptionalArgs []string `json:"optional_args"`
@@ -128,13 +130,13 @@ type OARRecoveryFacts struct {
 	PriorEffects           int                             `json:"prior_effects"`
 	ExitCode               int                             `json:"exit_code,omitempty"`
 	DiagnosticPreserved    bool                            `json:"diagnostic_preserved,omitempty"`
-	PendingHeldOperationID string                          `json:"pending_held_operation_id,omitempty"`
-	ReachableDirectPython  *DirectPythonCallForm           `json:"reachable_direct_python,omitempty"`
-	RequestableNeed        *RequestToolsCallForm           `json:"requestable_need,omitempty"`
-	AdmittedExternalRunner *AdmittedExternalRunnerForm     `json:"admitted_external_runner,omitempty"`
-	ReachableNativeRead    *NativeReadCallForm             `json:"reachable_native_read,omitempty"`
-	Conflict               *pythonruntime.RevisionConflict `json:"conflict,omitempty"`
-	NoRecoveryRoute        bool                            `json:"no_recovery_route"`
+	PendingHeldOperationID      string                          `json:"pending_held_operation_id,omitempty"`
+	ReachableBundledPythonStage *BundledPythonStageForm         `json:"reachable_bundled_python_stage,omitempty"`
+	RequestableNeed             *RequestToolsCallForm           `json:"requestable_need,omitempty"`
+	AdmittedExternalRunner      *AdmittedExternalRunnerForm     `json:"admitted_external_runner,omitempty"`
+	ReachableNativeRead         *NativeReadCallForm             `json:"reachable_native_read,omitempty"`
+	Conflict                    *pythonruntime.RevisionConflict `json:"conflict,omitempty"`
+	NoRecoveryRoute             bool                            `json:"no_recovery_route"`
 }
 
 // BuildOARRecoveryFacts populates structured pack OAR facts strictly from
@@ -158,8 +160,8 @@ func BuildOARRecoveryFacts(surface ReachableSurface, ctx RecoveryStopContext) OA
 	switch {
 	case ctx.PolicyCode == StopPythonToolRequired:
 		populatePythonToolRequired(surface, &facts)
-	case ctx.PolicyCode == StopPythonException || (facts.InitiatingTool == "python" && facts.RuntimeKind == RuntimeKindPortablePython && ctx.PolicyCode == ""):
-		populateDirectPythonException(surface, &facts)
+	case ctx.PolicyCode == StopPythonException || (facts.RuntimeKind == RuntimeKindPortablePython && ctx.PolicyCode == ""):
+		populateBundledPythonException(surface, &facts)
 	case ctx.PolicyCode == StopProjectRunnerFailure || facts.RuntimeKind == RuntimeKindProjectRunner:
 		populateProjectRunnerFailure(surface, &facts)
 	case ctx.PolicyCode == StopShellStageFailure || facts.RuntimeKind == RuntimeKindShellStage:
@@ -171,33 +173,33 @@ func BuildOARRecoveryFacts(surface ReachableSurface, ctx RecoveryStopContext) OA
 	case ctx.PolicyCode == pythonruntime.StopEffectNotAllowed:
 		populateEffectNotAllowed(surface, ctx, &facts)
 	default:
-		if !surface.ReadOnly && surface.DirectPythonOffered && facts.PendingHeldOperationID == "" {
-			facts.ReachableDirectPython = directPythonForm()
+		if !surface.ReadOnly && surface.BundledPythonStageOffered && facts.PendingHeldOperationID == "" {
+			facts.ReachableBundledPythonStage = bundledPythonStageForm()
 		}
 	}
 
 	facts.NoRecoveryRoute = facts.PendingHeldOperationID == "" &&
-		facts.ReachableDirectPython == nil &&
+		facts.ReachableBundledPythonStage == nil &&
 		facts.RequestableNeed == nil &&
 		facts.AdmittedExternalRunner == nil &&
 		facts.ReachableNativeRead == nil
 	return facts
 }
 
-func directPythonForm() *DirectPythonCallForm {
-	return &DirectPythonCallForm{
-		Tool:         "python",
-		ModeArgs:     []string{"code", "script", "module"},
-		OptionalArgs: []string{"cwd", "args"},
-		CallableForm: `python(code=...|script=...|module=..., cwd=..., args=[...])`,
+func bundledPythonStageForm() *BundledPythonStageForm {
+	return &BundledPythonStageForm{
+		Tool:         toolreach.ProgramTool,
+		ModeArgs:     []string{"command", "python_runtime"},
+		OptionalArgs: []string{"cwd"},
+		CallableForm: `command(command="python3 ...", python_runtime="bundled")`,
 	}
 }
 
-func requestPythonNeedForm() *RequestToolsCallForm {
+func requestCommandNeedForm() *RequestToolsCallForm {
 	return &RequestToolsCallForm{
-		Tool:         "request_tools",
-		Need:         "python",
-		CallableForm: `request_tools(need="python")`,
+		Tool:         toolreach.LoaderTool,
+		Need:         toolreach.ProgramTool,
+		CallableForm: `request_tools(need="command")`,
 	}
 }
 
@@ -210,18 +212,18 @@ func admittedRunnerForm(surface ReachableSurface) *AdmittedExternalRunnerForm {
 		return nil
 	}
 	return &AdmittedExternalRunnerForm{
-		Tool:         "command",
+		Tool:         toolreach.ProgramTool,
 		Command:      cmd,
 		CallableForm: fmt.Sprintf(`command(command=%q)`, cmd),
 	}
 }
 
-func populateDirectPythonException(surface ReachableSurface, facts *OARRecoveryFacts) {
+func populateBundledPythonException(surface ReachableSurface, facts *OARRecoveryFacts) {
 	facts.DiagnosticPreserved = true
-	if surface.DirectPythonOffered {
-		facts.ReachableDirectPython = directPythonForm()
-	} else if surface.RequestToolsAvailable && slices.Contains(surface.RequestableTools, "python") {
-		facts.RequestableNeed = requestPythonNeedForm()
+	if surface.BundledPythonStageOffered {
+		facts.ReachableBundledPythonStage = bundledPythonStageForm()
+	} else if surface.RequestToolsAvailable && slices.Contains(surface.RequestableTools, toolreach.ProgramTool) {
+		facts.RequestableNeed = requestCommandNeedForm()
 	}
 }
 
@@ -231,10 +233,10 @@ func populateProjectRunnerFailure(surface ReachableSurface, facts *OARRecoveryFa
 }
 
 func populatePythonToolRequired(surface ReachableSurface, facts *OARRecoveryFacts) {
-	if surface.DirectPythonOffered {
-		facts.ReachableDirectPython = directPythonForm()
-	} else if surface.RequestToolsAvailable && slices.Contains(surface.RequestableTools, "python") {
-		facts.RequestableNeed = requestPythonNeedForm()
+	if surface.BundledPythonStageOffered {
+		facts.ReachableBundledPythonStage = bundledPythonStageForm()
+	} else if surface.RequestToolsAvailable && slices.Contains(surface.RequestableTools, toolreach.ProgramTool) {
+		facts.RequestableNeed = requestCommandNeedForm()
 	}
 	facts.AdmittedExternalRunner = admittedRunnerForm(surface)
 }
@@ -251,8 +253,8 @@ func populateRevisionConflict(surface ReachableSurface, ctx RecoveryStopContext,
 			CallableForm: fmt.Sprintf(`read(path=%q)`, target),
 		}
 	}
-	if !surface.ReadOnly && surface.DirectPythonOffered {
-		facts.ReachableDirectPython = directPythonForm()
+	if !surface.ReadOnly && surface.BundledPythonStageOffered {
+		facts.ReachableBundledPythonStage = bundledPythonStageForm()
 	}
 }
 

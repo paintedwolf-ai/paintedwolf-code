@@ -48,7 +48,7 @@ func TestVersionOneGrammarIsLoweredWithoutExecution(t *testing.T) {
 	for _, source := range cases {
 		t.Run(source, func(t *testing.T) {
 			p := parseProgram(t, source)
-			if p.Version != 1 || len(p.Statements) == 0 || p.SourceDigest == "" || p.CatalogDigest == "" {
+			if p.Version != toolcontract.LanguageVersion || len(p.Statements) == 0 || p.SourceDigest == "" || p.CatalogDigest == "" {
 				t.Fatalf("incomplete plan: %#v", p)
 			}
 		})

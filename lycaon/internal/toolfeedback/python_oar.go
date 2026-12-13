@@ -50,7 +50,21 @@ func publishPythonOARFacts(gc *oar.GuardContext, tr *toolrejection.ToolReject) {
 }
 
 func needsPythonOARRecovery(gc *oar.GuardContext, tr *toolrejection.ToolReject) bool {
-	return gc != nil && tr != nil && gc.Invocation.Tool == "python"
+	if gc == nil || tr == nil {
+		return false
+	}
+	if gc.Invocation.Tool == "python" {
+		return true
+	}
+	if tr.Data != nil {
+		if guest, ok := tr.Data["python_guest"].(bool); ok && guest {
+			return true
+		}
+		if stringFromMap(tr.Data, "runtime_kind") == pythonevidence.RuntimeKindPortablePython {
+			return true
+		}
+	}
+	return false
 }
 
 // isReadOnlyPosture determines read-only posture strictly from resolved
