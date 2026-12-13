@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
@@ -220,11 +221,13 @@ func (*verifyPauseGate) AskQuietLive(string, string) (hitl.AskQuiet, bool) {
 
 type verifyPauseCheckpointMgr struct {
 	hitl.CheckpointManager
-	once    sync.Once
-	onPause func()
+	checkpoints atomic.Int64
+	once        sync.Once
+	onPause     func()
 }
 
 func (m *verifyPauseCheckpointMgr) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	m.checkpoints.Add(1)
 	return &hitl.CheckpointResponse{CheckpointID: "cp-verify", Status: hitl.DecisionStatusPending}, nil
 }
 
@@ -249,7 +252,7 @@ func (m *verifyPauseCheckpointMgr) PollCheckpoint(_ context.Context, id string) 
 }
 
 func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
-	setupVerifyPause := func(t *testing.T, onPause func(projectDir, verifyPath string)) (*programtest.Fixture, *native.VerifyTool, string, string) {
+	setupVerifyPause := func(t *testing.T, onPause func(projectDir, verifyPath string) error) (*programtest.Fixture, *native.VerifyTool, *verifyPauseCheckpointMgr, *error, string, string) {
 		t.Helper()
 		f := programtest.New(t, programtest.Options{Tools: []string{"verify"}})
 		cfgDir := t.TempDir()
@@ -272,11 +275,12 @@ func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
 		}))
 
 		verifyPath := filepath.Join(f.Dir, ".paintedwolf", "verify.yaml")
+		var mutErr error
 		gateImpl := &verifyPauseGate{}
 		mgr := &verifyPauseCheckpointMgr{
 			onPause: func() {
 				if onPause != nil {
-					onPause(f.Dir, verifyPath)
+					mutErr = onPause(f.Dir, verifyPath)
 				}
 			},
 		}
@@ -293,12 +297,16 @@ func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
 			Programs:       f.Runtime,
 			DeclaredRecipe: store.VerifyRecipe,
 		}
-		return f, tool, recipeCmd, marker
+		return f, tool, mgr, &mutErr, recipeCmd, marker
 	}
 
 	t.Run("unchanged approval succeeds as positive control", func(t *testing.T) {
-		f, tool, _, marker := setupVerifyPause(t, nil)
+		f, tool, mgr, mutErr, _, marker := setupVerifyPause(t, nil)
 		raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{}, tool.Run)
+		testutil.FailErr(t, "pause hook", *mutErr)
+		if mgr.checkpoints.Load() < 1 {
+			t.Fatal("expected approval checkpoint to be reached on unchanged positive control")
+		}
 		testutil.FailErr(t, "unchanged approval", err)
 		var outcome command.ProgramOutcome
 		testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(raw), &outcome))
@@ -312,11 +320,15 @@ func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
 
 	t.Run("selector-only drift on disk during approval refuses before effects", func(t *testing.T) {
 		const cmd = "python3 -c 'print(1)'"
-		f, tool, _, marker := setupVerifyPause(t, func(_, verifyPath string) {
+		f, tool, mgr, mutErr, _, marker := setupVerifyPause(t, func(_, verifyPath string) error {
 			// Mutate ONLY python_runtime on disk outside VerifyStore (bypassing projectCache).
-			_ = os.WriteFile(verifyPath, []byte("test: \""+cmd+"\"\npython_runtime: bundled\n"), 0o600)
+			return os.WriteFile(verifyPath, []byte("test: \""+cmd+"\"\npython_runtime: bundled\n"), 0o600)
 		})
 		raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{}, tool.Run)
+		testutil.FailErr(t, "mutate verify.yaml during pause", *mutErr)
+		if mgr.checkpoints.Load() < 1 {
+			t.Fatal("expected approval checkpoint to be reached on selector-only drift path")
+		}
 		if err == nil {
 			var outcome command.ProgramOutcome
 			testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(raw), &outcome))
@@ -332,11 +344,15 @@ func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
 	})
 
 	t.Run("disappeared declared recipe on verbatim command refuses before effects", func(t *testing.T) {
-		f, tool, recipeCmd, marker := setupVerifyPause(t, func(_, verifyPath string) {
+		f, tool, mgr, mutErr, recipeCmd, marker := setupVerifyPause(t, func(_, verifyPath string) error {
 			// Delete verify.yaml on disk while paused; must NOT fall back to ad hoc auto.
-			_ = os.Remove(verifyPath)
+			return os.Remove(verifyPath)
 		})
 		raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"command": recipeCmd}, tool.Run)
+		testutil.FailErr(t, "remove verify.yaml during pause", *mutErr)
+		if mgr.checkpoints.Load() < 1 {
+			t.Fatal("expected approval checkpoint to be reached on disappeared-recipe path")
+		}
 		if err == nil {
 			var outcome command.ProgramOutcome
 			testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(raw), &outcome))
