@@ -27,7 +27,7 @@ func GNUReference(ctx context.Context, name string, family ReferenceFamily, minM
 			continue
 		}
 		out, _, code, err := execpkg.RunSeparate(ctx, path, []string{"--version"}, execpkg.ExecOpts{
-			Launch:    execpkg.HostLaunch("GNU reference version probe"),
+			Launch:    execpkg.HostLaunch("gnu reference version probe"),
 			NoTimeout: true,
 		})
 		if err != nil || code != 0 {
