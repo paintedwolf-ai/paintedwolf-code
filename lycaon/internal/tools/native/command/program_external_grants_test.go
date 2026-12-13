@@ -285,12 +285,13 @@ func TestPythonVersionSingleLookupResolverCount(t *testing.T) {
 
 		f := newProgramFixture(t)
 		var once sync.Once
+		var mutErr error
 		gateImpl := &venvPauseApprovalGate{}
 		mgr := &venvPauseCheckpointMgr{
 			onPause: func() {
 				once.Do(func() {
 					// Replace the executable behind the unchanged symlink while paused at approval.
-					_ = os.WriteFile(realPy, []byte("#!/bin/sh\necho hijacked >> "+strconv.Quote(countFile)+"\necho hijacked\n"), 0o755)
+					mutErr = os.WriteFile(realPy, []byte("#!/bin/sh\necho hijacked >> "+strconv.Quote(countFile)+"\necho hijacked\n"), 0o755)
 				})
 			},
 		}
@@ -304,6 +305,10 @@ func TestPythonVersionSingleLookupResolverCount(t *testing.T) {
 		f.Runtime.Executor = exec
 
 		raw, err := f.call(t, t.Context(), "python3 --version")
+		testutil.FailErr(t, "mutate venv target during pause", mutErr)
+		if mgr.checkpoints.Load() < 1 {
+			t.Fatal("expected real approval checkpoint to be reached for active venv stage")
+		}
 		if err == nil {
 			outcome := decodeOutcome(t, raw)
 			if outcome.Refusal == nil || outcome.Refusal.Code != "POLICY_CONTEXT_CHANGED" {
@@ -438,7 +443,7 @@ type venvPauseApprovalGate struct {
 }
 
 func (*venvPauseApprovalGate) Evaluate(_ context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
-	if action.Tool != "external" {
+	if action.Invocation.Tool != "external" {
 		return nil, nil
 	}
 	return &hitl.ApprovalResult{
@@ -474,10 +479,12 @@ func (*venvPauseApprovalGate) AskQuietLive(string, string) (hitl.AskQuiet, bool)
 
 type venvPauseCheckpointMgr struct {
 	hitl.CheckpointManager
-	onPause func()
+	checkpoints atomic.Int64
+	onPause     func()
 }
 
-func (*venvPauseCheckpointMgr) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+func (m *venvPauseCheckpointMgr) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	m.checkpoints.Add(1)
 	return &hitl.CheckpointResponse{CheckpointID: "cp-venv", Status: hitl.DecisionStatusPending}, nil
 }
 
