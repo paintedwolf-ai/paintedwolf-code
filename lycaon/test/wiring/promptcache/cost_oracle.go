@@ -859,6 +859,99 @@ func AggregateLogicalToolResultBytes(blocks []string) (totalBytes int, validUTF8
 	return totalBytes, validUTF8
 }
 
+// IndependentTariffRates holds published per-1K-token USD rates for independent
+// reference charge verification without reusing production internal/cost helpers.
+type IndependentTariffRates struct {
+	UncachedInputPer1K *big.Rat
+	Write5mPer1K       *big.Rat
+	Write1hPer1K       *big.Rat
+	CacheReadPer1K     *big.Rat
+	OutputPer1K        *big.Rat
+}
+
+// ParseIndependentTariffRates parses exact decimal USD-per-1K rates into rationals.
+func ParseIndependentTariffRates(uncached, write5m, write1h, cacheRead, output string) (IndependentTariffRates, error) {
+	parse := func(name, s string) (*big.Rat, error) {
+		r, ok := new(big.Rat).SetString(strings.TrimSpace(s))
+		if !ok || r.Sign() < 0 {
+			return nil, fmt.Errorf("invalid tariff rate %s=%q", name, s)
+		}
+		return r, nil
+	}
+	rU, err := parse("uncached", uncached)
+	if err != nil {
+		return IndependentTariffRates{}, err
+	}
+	r5m, err := parse("write5m", write5m)
+	if err != nil {
+		return IndependentTariffRates{}, err
+	}
+	r1h, err := parse("write1h", write1h)
+	if err != nil {
+		return IndependentTariffRates{}, err
+	}
+	rR, err := parse("cacheRead", cacheRead)
+	if err != nil {
+		return IndependentTariffRates{}, err
+	}
+	rOut, err := parse("output", output)
+	if err != nil {
+		return IndependentTariffRates{}, err
+	}
+	return IndependentTariffRates{
+		UncachedInputPer1K: rU,
+		Write5mPer1K:       r5m,
+		Write1hPer1K:       r1h,
+		CacheReadPer1K:     rR,
+		OutputPer1K:        rOut,
+	}, nil
+}
+
+// IndependentReferenceChargeNanoUSD computes exact expected USD charge in
+// nanoUSD (1e9 per USD, rounded half-up) directly from disjoint billing bins,
+// output tokens, and published per-1K tariff rates without reusing internal/cost.
+func IndependentReferenceChargeNanoUSD(bins promptcachesim.BillingBins, outputTokens int, tariff IndependentTariffRates) (int64, error) {
+	if err := bins.VerifyConservation(); err != nil {
+		return 0, err
+	}
+	if outputTokens < 0 {
+		return 0, fmt.Errorf("negative output tokens: %d", outputTokens)
+	}
+	// Sum token * per1KRate across all disjoint charge buckets (including
+	// zero-output cache refreshes where outputTokens == 0).
+	sumPer1K := new(big.Rat)
+	addTerm := func(tokens int, rate *big.Rat) {
+		if tokens == 0 || rate == nil {
+			return
+		}
+		sumPer1K.Add(sumPer1K, new(big.Rat).Mul(big.NewRat(int64(tokens), 1), rate))
+	}
+	addTerm(bins.Uncached, tariff.UncachedInputPer1K)
+	addTerm(bins.WriteByTTL[5*time.Minute], tariff.Write5mPer1K)
+	addTerm(bins.WriteByTTL[time.Hour], tariff.Write1hPer1K)
+	addTerm(bins.Read, tariff.CacheReadPer1K)
+	addTerm(outputTokens, tariff.OutputPer1K)
+
+	// Convert (USD * 1000) to nanoUSD: multiply by 1_000_000 (since 1e9 / 1e3 = 1e6).
+	nanoRat := new(big.Rat).Mul(sumPer1K, big.NewRat(1_000_000, 1))
+	return roundRatHalfUpInt64(nanoRat), nil
+}
+
+func roundRatHalfUpInt64(r *big.Rat) int64 {
+	if r == nil || r.Sign() == 0 {
+		return 0
+	}
+	num := new(big.Int).Set(r.Num())
+	den := new(big.Int).Set(r.Denom())
+	half := new(big.Int).Rsh(den, 1)
+	if num.Sign() >= 0 {
+		num.Add(num, half)
+	} else {
+		num.Sub(num, half)
+	}
+	return new(big.Int).Quo(num, den).Int64()
+}
+
 func usesMultiRoutePricing(ref []WorkloadStepSpec) bool {
 	var first *big.Rat
 	for _, r := range ref {

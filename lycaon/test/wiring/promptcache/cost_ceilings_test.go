@@ -1,15 +1,30 @@
 package promptcache
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/pricing"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 func mustSyntheticTariff(t *testing.T) promptcachesim.PriceSchedule {
@@ -844,4 +859,310 @@ func TestPC10FullyModeledCellsIdleRestartRetriesAndReadFloors(t *testing.T) {
 	if !zeroDemandRep.ReadExpectation.NotApplicable {
 		t.Fatal("zero eligible demand must report ReadExpectation.NotApplicable=true")
 	}
+}
+
+// TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity verifies
+// independent reference charge calculation (without reusing internal/cost)
+// against the live SQLite llm_calls ledger and session/project CostSummary,
+// plus unpriced tracking-off and spend-ceiling negative controls.
+func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testing.T) {
+	t.Run("mixed_ttl_and_refresh_independent_nano_usd_charges", func(t *testing.T) {
+		// Published Claude Sonnet rates per 1K tokens:
+		// uncached=$0.003, 5m write=$0.00375, 1h write=$0.006, read=$0.0003, output=$0.015.
+		sonnet, err := ParseIndependentTariffRates("0.003", "0.00375", "0.006", "0.0003", "0.015")
+		testutil.FailErr(t, "parse sonnet tariff", err)
+
+		// Mixed call: 1000 uncached ($0.003) + 20000 1h write ($0.12) + 10000 5m write ($0.0375)
+		// + 50000 read ($0.015) + 1000 output ($0.015) = $0.1905 = 190_500_000 nanoUSD.
+		mixedBins := promptcachesim.BillingBins{
+			TotalInput: 81000,
+			Uncached:   1000,
+			Read:       50000,
+			WriteByTTL: map[time.Duration]int{
+				time.Hour:       20000,
+				5 * time.Minute: 10000,
+			},
+		}
+		gotMixed, err := IndependentReferenceChargeNanoUSD(mixedBins, 1000, sonnet)
+		testutil.FailErr(t, "independent mixed charge", err)
+		if gotMixed != 190_500_000 {
+			t.Fatalf("mixed nanoUSD = %d want 190500000", gotMixed)
+		}
+
+		// Zero-output cache refresh: 120000 read ($0.036) + 64 framing uncached ($0.000192) + 0 output
+		// = $0.036192 = 36_192_000 nanoUSD.
+		refreshBins := promptcachesim.BillingBins{
+			TotalInput: 120064,
+			Read:       120000,
+			Uncached:   64,
+		}
+		gotRefresh, err := IndependentReferenceChargeNanoUSD(refreshBins, 0, sonnet)
+		testutil.FailErr(t, "independent refresh charge", err)
+		if gotRefresh != 36_192_000 {
+			t.Fatalf("refresh nanoUSD = %d want 36192000", gotRefresh)
+		}
+
+		// Mispricing 20000 1h write as 5m write undercharges by exactly $0.045 (45_000_000 nanoUSD).
+		mispricedBins := promptcachesim.BillingBins{
+			TotalInput: 81000,
+			Uncached:   1000,
+			Read:       50000,
+			WriteByTTL: map[time.Duration]int{5 * time.Minute: 30000},
+		}
+		gotMispriced, err := IndependentReferenceChargeNanoUSD(mispricedBins, 1000, sonnet)
+		testutil.FailErr(t, "independent mispriced charge", err)
+		if diff := gotMixed - gotMispriced; diff != 45_000_000 {
+			t.Fatalf("1h-vs-5m charge delta = %d want 45000000 nanoUSD", diff)
+		}
+	})
+
+	t.Run("sqlite_llm_calls_and_session_project_summary_parity", func(t *testing.T) {
+		const (
+			routeID       = "pc10-ledger-claude-route"
+			modelID       = "claude-sonnet-4-6"
+			outputPerCall = 24
+		)
+		t0 := time.Date(2026, 12, 13, 13, 0, 0, 0, time.UTC)
+		clk := promptcachesim.NewFakeClock(t0)
+		sim := promptcachesim.NewSimulator(clk)
+		counter := promptcachesim.NewFixtureCounter("pc10-ledger", func(s string) int { return max(1, len(s)/4) })
+		claudePolicy := providerprofile.PromptCachePolicy{
+			Profile: "anthropic",
+			Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+			Lifetime: providerprofile.PromptCacheLifetime{
+				Standing: providerprofile.CacheDuration(time.Hour),
+				History:  providerprofile.CacheDuration(5 * time.Minute),
+			},
+		}
+		claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, modelID)
+
+		var mu sync.Mutex
+		coordCallNum := 0
+		var wireBins []promptcachesim.BillingBins
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			_, prod, stepIdx, gotRoute := extractRequestCorrelation(r)
+			res, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true}, gotRoute, routeID, modelID)
+			if sErr != nil {
+				http.Error(w, sErr.Error(), http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			coordCallNum++
+			n := coordCallNum
+			wireBins = append(wireBins, res.Bins)
+			mu.Unlock()
+			clk.Advance(2 * time.Second)
+
+			var content []map[string]any
+			stopReason := "end_turn"
+			if prod == modelcall.ProducerCoordinator && n == 1 {
+				stopReason = "tool_use"
+				content = []map[string]any{{
+					"type":  "tool_use",
+					"id":    "toolu_ledger_1",
+					"name":  "read",
+					"input": map[string]any{"path": "sample.go"},
+				}}
+			} else {
+				content = []map[string]any{{"type": "text", "text": "LEDGER_PARITY_DONE"}}
+			}
+			w.Header().Set("content-type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":          fmt.Sprintf("msg_ledger_%d", stepIdx),
+				"type":        "message",
+				"role":        "assistant",
+				"model":       modelID,
+				"content":     content,
+				"stop_reason": stopReason,
+				"usage": map[string]any{
+					"input_tokens":                res.Bins.Uncached,
+					"output_tokens":               outputPerCall,
+					"cache_read_input_tokens":     res.Bins.Read,
+					"cache_creation_input_tokens": res.Bins.TotalWrites(),
+					"cache_creation": map[string]any{
+						"ephemeral_5m_input_tokens": res.Bins.WriteByTTL[5*time.Minute],
+						"ephemeral_1h_input_tokens": res.Bins.WriteByTTL[time.Hour],
+					},
+				},
+			})
+		}))
+		defer srv.Close()
+
+		hostDir := t.TempDir()
+		wiring.CleanupBundledRuntime(t, filepath.Join(hostDir, "config"))
+		var h *wiring.Harness
+		client := &pc10AnthropicLoopbackClient{
+			loopbackURL:  srv.URL,
+			policy:       claudePolicy,
+			providerID:   routeID,
+			modelID:      modelID,
+			windowTokens: 131072,
+			bootID:       "pc10-ledger-boot1",
+			registryFn: func() *llm.Registry {
+				if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
+					return nil
+				}
+				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
+			},
+		}
+		t.Cleanup(client.CloseIdleConnections)
+		h = wiring.BuildForTestAt(t, hostDir, wiring.WithLLMClient(client))
+
+		workspaceDir := t.TempDir()
+		testutil.FailErr(t, "write sample.go", os.WriteFile(filepath.Join(workspaceDir, "sample.go"), []byte("package sample\n\nfunc Anchor() string { return \"ok\" }\n"), 0o600))
+
+		askMode := api.SessionModeAsk
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+		testutil.FailErr(t, "create ask session", err)
+
+		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
+		defer cancel()
+		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read sample.go.")
+		testutil.FailErr(t, "submit prompt", err)
+
+		settled := false
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) {
+			msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
+			testutil.FailErr(t, "get transcript", lErr)
+			for _, m := range msgs {
+				if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "LEDGER_PARITY_DONE") {
+					settled = true
+					break
+				}
+			}
+			if settled {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if !settled {
+			t.Fatal("ledger parity workload did not settle")
+		}
+
+		mu.Lock()
+		binsSnap := append([]promptcachesim.BillingBins(nil), wireBins...)
+		mu.Unlock()
+		if len(binsSnap) != 2 {
+			t.Fatalf("captured wire calls = %d want 2", len(binsSnap))
+		}
+
+		// Independent reference tariff matching testCostPricer's published flat fixture rates
+		// ($0.005/1K prompt tokens across all input buckets, $0.015/1K output tokens).
+		fixtureTariff, err := ParseIndependentTariffRates("0.005", "0.005", "0.005", "0.005", "0.015")
+		testutil.FailErr(t, "parse fixture tariff", err)
+
+		// Inspect the real SQLite llm_calls table directly.
+		sqlDB, err := db.Open(filepath.Join(hostDir, "wiring-test.db"))
+		testutil.FailErr(t, "open wiring-test.db", err)
+		t.Cleanup(func() { _ = sqlDB.Close() })
+
+		rows, err := sqlDB.QueryContext(ctx, `
+			SELECT prompt_tokens, completion_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, estimated_nano_usd, status, unpriced
+			FROM llm_calls
+			WHERE session_id = ?
+			ORDER BY started_at ASC, rowid ASC
+		`, sess.ID)
+		testutil.FailErr(t, "query llm_calls", err)
+		defer rows.Close()
+
+		var expectedTotalNano int64
+		rowIdx := 0
+		for rows.Next() {
+			var promptTok, compTok, readTok, writeTok, write1hTok, unpriced int
+			var estNano int64
+			var status string
+			testutil.FailErr(t, "scan llm_calls row", rows.Scan(&promptTok, &compTok, &readTok, &writeTok, &write1hTok, &estNano, &status, &unpriced))
+			if rowIdx >= len(binsSnap) {
+				t.Fatalf("llm_calls has more rows than captured wire calls (%d)", len(binsSnap))
+			}
+			b := binsSnap[rowIdx]
+			if status != "reported" || unpriced != 0 {
+				t.Fatalf("row[%d] status=%q unpriced=%d want reported/0", rowIdx, status, unpriced)
+			}
+			if promptTok != b.TotalInput || compTok != outputPerCall || readTok != b.Read || writeTok != b.TotalWrites() || write1hTok != b.WriteByTTL[time.Hour] {
+				t.Fatalf("row[%d] tokens=(prompt=%d comp=%d read=%d write=%d write1h=%d) != wire bins=(total=%d comp=%d read=%d write=%d write1h=%d)",
+					rowIdx, promptTok, compTok, readTok, writeTok, write1hTok, b.TotalInput, outputPerCall, b.Read, b.TotalWrites(), b.WriteByTTL[time.Hour])
+			}
+			wantNano, rErr := IndependentReferenceChargeNanoUSD(b, outputPerCall, fixtureTariff)
+			testutil.FailErr(t, "compute independent nanoUSD", rErr)
+			if estNano != wantNano {
+				t.Fatalf("row[%d] llm_calls.estimated_nano_usd = %d != independent reference %d", rowIdx, estNano, wantNano)
+			}
+			expectedTotalNano += wantNano
+			rowIdx++
+		}
+		testutil.FailErr(t, "iterate llm_calls rows", rows.Err())
+		if rowIdx != len(binsSnap) {
+			t.Fatalf("llm_calls row count = %d want %d", rowIdx, len(binsSnap))
+		}
+
+		// Assert exact parity with both Session and Project CostSummary.
+		sessSummary, err := h.Sessions.Manager.Coordinator.Model.Cost.Summary(ctx, api.CostScopeSession, sess.ID, "")
+		testutil.FailErr(t, "session CostSummary", err)
+		if sessSummary.EstimateCoverage != api.CostEstimateComplete || sessSummary.EstimatedNanoUsd != expectedTotalNano {
+			t.Fatalf("session CostSummary = (coverage=%s nano=%d) want (complete, %d)", sessSummary.EstimateCoverage, sessSummary.EstimatedNanoUsd, expectedTotalNano)
+		}
+		projSummary, err := h.Sessions.Manager.Coordinator.Model.Cost.Summary(ctx, api.CostScopeProject, "", sess.ProjectID)
+		testutil.FailErr(t, "project CostSummary", err)
+		if projSummary.EstimateCoverage != api.CostEstimateComplete || projSummary.EstimatedNanoUsd != expectedTotalNano {
+			t.Fatalf("project CostSummary = (coverage=%s nano=%d) want (complete, %d)", projSummary.EstimateCoverage, projSummary.EstimatedNanoUsd, expectedTotalNano)
+		}
+	})
+
+	t.Run("negative_control_unpriced_tracking_off", func(t *testing.T) {
+		mock := llm.NewMockProvider(&llm.MockConfig{
+			Responses: []llm.MockResponseEntry{{Pattern: ".*", Text: "unpriced_ok"}},
+		})
+		h := wiring.BuildForTest(t, wiring.WithProductionCostPricer(), wiring.WithLLMClient(mock))
+		ctx := h.OwnerCtx(t, context.Background())
+
+		patchBody := `{"cost_tracking_enabled":false,"sources":[{"id":"models-dev","enabled":true},{"id":"litellm","enabled":false},{"id":"ai-pricing-fyi","enabled":false}]}`
+		patchReq := httptest.NewRequestWithContext(ctx, http.MethodPatch, "/v1/settings/pricing", strings.NewReader(patchBody))
+		patchReq.Header.Set("Authorization", "Bearer "+h.APIToken)
+		patchReq.Header.Set("Content-Type", "application/json")
+		patchW := httptest.NewRecorder()
+		h.Server.ServeHTTP(patchW, patchReq)
+		if patchW.Code != http.StatusOK {
+			t.Fatalf("PATCH pricing status=%d body=%s", patchW.Code, patchW.Body.String())
+		}
+
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, t.TempDir())
+		testutil.FailErr(t, "create session", err)
+		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "hello")
+		testutil.FailErr(t, "submit prompt", err)
+
+		summary, err := h.Sessions.Manager.Coordinator.Model.Cost.Summary(ctx, api.CostScopeSession, sess.ID, "")
+		testutil.FailErr(t, "unpriced CostSummary", err)
+		if summary.EstimateCoverage != api.CostEstimateUnpriced || summary.EstimatedNanoUsd != 0 {
+			t.Fatalf("tracking-off summary must be unpriced/0, got coverage=%s nano=%d", summary.EstimateCoverage, summary.EstimatedNanoUsd)
+		}
+	})
+
+	t.Run("negative_control_spend_ceiling_exceeded", func(t *testing.T) {
+		mock := llm.NewMockProvider(&llm.MockConfig{
+			Responses: []llm.MockResponseEntry{{Pattern: ".*", Text: "ceiling_ok"}},
+		})
+		h := wiring.BuildForTest(t, wiring.WithLLMClient(mock))
+		lim := settings.DefaultSessionLimits()
+		lim.SpendCeilingEnabled = true
+		lim.SessionSpendCeilingUSD = 0.0001 // 100,000 nanoUSD ceiling
+		h.Sessions.Manager.Limits.SetDefaults(lim)
+		h.Sessions.Manager.Limits.SetProvider(stubSettingsProvider{lim: lim})
+
+		ctx := h.OwnerCtx(t, context.Background())
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, t.TempDir())
+		testutil.FailErr(t, "create ceiling session", err)
+		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "hello")
+		testutil.FailErr(t, "submit prompt under tight ceiling", err)
+
+		summary, err := h.Sessions.Manager.Coordinator.Model.Cost.Summary(ctx, api.CostScopeSession, sess.ID, "")
+		testutil.FailErr(t, "ceiling CostSummary", err)
+		const ceilingNano = int64(100_000)
+		if summary.EstimatedNanoUsd <= ceilingNano {
+			t.Fatalf("expected recorded spend > ceiling %d nanoUSD, got %d", ceilingNano, summary.EstimatedNanoUsd)
+		}
+	})
 }
