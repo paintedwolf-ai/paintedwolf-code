@@ -5,12 +5,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Compiled producer symbols bound to each OAR fact domain.
 const (
 	InvocationSourceSymbol           = "github.com/lycaon/lycaon/internal/oar.InvocationFacts"
-	ToolPropertySourceSymbol         = "github.com/lycaon/lycaon/internal/oar.GuardContext.DeriveToolClassFacts"
+	ToolPropertySourceSymbol         = toolcontract.ToolPropertySourceSymbol
 	InvocationRecoverySourceSymbol   = "github.com/lycaon/lycaon/internal/oarcopy.PublishInvocationRecovery"
 	SessionSourceSymbol              = "github.com/lycaon/lycaon/internal/oar.SessionFacts"
 	ProgressSourceSymbol             = "github.com/lycaon/lycaon/internal/oar.ProgressFacts"
@@ -154,25 +155,20 @@ func invocationDomainBindings() []domainFactBinding {
 	}
 }
 
-// toolPropertyDomainBindings binds the seven tool-classification facts at normal assembly.
+// toolPropertyDomainBindings consumes the catalog-derived tool-property binding
+// descriptors from internal/toolcontract so each tool property has one definition.
 func toolPropertyDomainBindings() []domainFactBinding {
-	src := FactSource{Symbol: ToolPropertySourceSymbol, Kind: SourceCatalogProperty}
-	return []domainFactBinding{
-		bindScalar("paintedwolf.tool_is_state", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.ToolIsState }),
-		bindScalar("paintedwolf.tool_is_delegation", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.ToolIsDelegation }),
-		bindScalar("paintedwolf.tool_is_python", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.ToolIsPython }),
-		bindScalar("paintedwolf.tool_is_program", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.ToolIsProgram }),
-		bindScalar("paintedwolf.tool_is_task", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.ToolIsTask }),
-		bindScalar("paintedwolf.tool_payload_chunkable", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.ToolPayloadChunkable }),
-		bindScalar("paintedwolf.tool_is_handoff", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.ToolIsHandoff }),
+	domainBindings := toolcontract.ToolPropertyBindings()
+	out := make([]domainFactBinding, 0, len(domainBindings))
+	for _, b := range domainBindings {
+		binding := b
+		src := FactSource{Symbol: binding.SourceSymbol, Kind: SourceCatalogProperty, Description: binding.Description}
+		out = append(out, bindScalar(binding.FactName, oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool {
+				return binding.Read(toolcontract.InvocationClassesOf(gc.Invocation.Tool))
+			}))
 	}
+	return out
 }
 
 func sessionDomainBindings() []domainFactBinding {
