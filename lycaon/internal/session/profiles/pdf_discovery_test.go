@@ -361,10 +361,14 @@ func TestPDF01PromptBudgetDeltas(t *testing.T) {
 		baseConvertDocsEntry = "- `convert-documents`: Convert Markdown, HTML, DOCX, rst, LaTeX, or PDF outputs with pandoc."
 	)
 
-	rawPy, err := config.Read(config.ToolSchemasDir.Join("python.yaml"))
-	testutil.FailErr(t, "read python.yaml", err)
-	pyEntry, err := toolschema.ParseEntry("python", rawPy)
-	testutil.FailErr(t, "parse python.yaml", err)
+	// Standalone python.yaml schema must be retired under PC01.
+	if _, err := config.Read(config.ToolSchemasDir.Join("python.yaml")); err == nil {
+		t.Fatal("standalone python.yaml schema must not exist after PC01")
+	}
+	rawCmd, err := config.Read(config.ToolSchemasDir.Join("command.yaml"))
+	testutil.FailErr(t, "read command.yaml", err)
+	pyEntry, err := toolschema.ParseEntry("command", rawCmd)
+	testutil.FailErr(t, "parse command.yaml", err)
 
 	eff := stockCatalogForPDFTest(t)
 	bundled := loadBundledPDFSkills(t, eff)
@@ -391,15 +395,15 @@ func TestPDF01PromptBudgetDeltas(t *testing.T) {
 		return n
 	}
 
-	// 1. Provider-visible Python schema description stays approximately the same length.
+	// 1. Provider-visible command schema base description stays compact.
 	pyBeforeO := count(o200k, basePythonDesc)
 	pyAfterO := count(o200k, pyEntry.Description)
 	pyDeltaO := pyAfterO - pyBeforeO
 	pyBeforeC := count(cl100k, basePythonDesc)
 	pyAfterC := count(cl100k, pyEntry.Description)
-	if pyDeltaO > 2 || pyDeltaO < -5 {
-		t.Fatalf("python schema description o200k_base delta = %d (before=%d after=%d), want approximately same length",
-			pyDeltaO, pyBeforeO, pyAfterO)
+	if pyAfterO > pyBeforeO+2 {
+		t.Fatalf("command schema base description o200k_base = %d (delta=%d vs baseline %d)",
+			pyAfterO, pyDeltaO, pyBeforeO)
 	}
 
 	// 2. Profile standing-prompt deltas (fixed instructions = 0, auto-included bodies = 0 like-for-like).
