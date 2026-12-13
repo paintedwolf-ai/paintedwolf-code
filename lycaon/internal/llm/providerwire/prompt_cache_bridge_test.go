@@ -73,21 +73,34 @@ func TestBridgePlannerLookback19Vs20Vs21ParallelToolsAndNova(t *testing.T) {
 		return msgs, bps
 	}
 
-	t.Run("Claude distance 19 and 20 stay within inclusive 20-position lookback without bridge", func(t *testing.T) {
-		for _, dist := range []int{19, 20} {
-			msgs, bps := buildAlternating(dist)
-			res := PlanCheckpointsWithBridge(BridgePlanInput{
-				Messages:             msgs,
-				BaseBreakpoints:      bps,
-				MaxSlots:             4,
-				LookbackLimit:        20,
-				CollapseLikeToolRuns: true,
-				PriorBoundaryID:      "prior-h",
-				HistoryLifetime:      5 * time.Minute,
-			})
-			if res.UsedBridgeSlot || res.Constraint != BridgeWithinLookback || res.Distance != dist {
-				t.Fatalf("dist=%d: expected BridgeWithinLookback without bridge, got %+v", dist, res)
-			}
+	t.Run("Claude distance 19 hits within inclusive 20-block lookback; distance 20 requires a bridge", func(t *testing.T) {
+		msgs19, bps19 := buildAlternating(19)
+		res19 := PlanCheckpointsWithBridge(BridgePlanInput{
+			Messages:             msgs19,
+			BaseBreakpoints:      bps19,
+			MaxSlots:             4,
+			LookbackLimit:        20,
+			CollapseLikeToolRuns: true,
+			PriorBoundaryID:      "prior-h",
+			HistoryLifetime:      5 * time.Minute,
+		})
+		if res19.UsedBridgeSlot || res19.Constraint != BridgeWithinLookback || res19.Distance != 19 {
+			t.Fatalf("dist=19: expected BridgeWithinLookback without bridge, got %+v", res19)
+		}
+
+		// Distance 20 exceeds 0..19 lookback (current block counts as 1 of 20) -> MUST bridge!
+		msgs20, bps20 := buildAlternating(20)
+		res20 := PlanCheckpointsWithBridge(BridgePlanInput{
+			Messages:             msgs20,
+			BaseBreakpoints:      bps20,
+			MaxSlots:             4,
+			LookbackLimit:        20,
+			CollapseLikeToolRuns: true,
+			PriorBoundaryID:      "prior-h",
+			HistoryLifetime:      5 * time.Minute,
+		})
+		if !res20.UsedBridgeSlot || res20.Constraint != BridgeApplied || res20.BridgeIndex != 1 || res20.Distance != 20 {
+			t.Fatalf("dist=20: expected BridgeApplied at index 1, got %+v", res20)
 		}
 	})
 

@@ -1,9 +1,15 @@
 package providerwire
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,7 +25,98 @@ const (
 	BridgeCoincidentBoundary BridgeConstraint = "coincident_boundary"
 	BridgeSlotLimit          BridgeConstraint = "slot_limit"
 	BridgeIneligiblePosition BridgeConstraint = "ineligible_position"
+	BridgeBelowMinPrefix     BridgeConstraint = "below_min_prefix"
 )
+
+// PriorBoundaryRecord holds the last successful eligible history boundary
+// identity and projected prefix digest for one scoped agent/route/namespace.
+type PriorBoundaryRecord struct {
+	BoundaryID   string
+	PrefixDigest [sha256.Size]byte
+}
+
+type priorBoundaryStore struct {
+	mu      sync.Mutex
+	records map[string]PriorBoundaryRecord
+}
+
+var globalPriorBoundaryStore = &priorBoundaryStore{
+	records: make(map[string]PriorBoundaryRecord),
+}
+
+func priorBoundaryScopeKey(req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy) string {
+	sess := strings.TrimSpace(req.Debug.SessionID)
+	if sess == "" {
+		return ""
+	}
+	raw, _ := json.Marshal([5]string{
+		sess,
+		strings.TrimSpace(req.Debug.AgentType),
+		strings.TrimSpace(policy.Profile),
+		strings.TrimSpace(req.Model),
+		strings.TrimSpace(req.Debug.Purpose),
+	})
+	return string(raw)
+}
+
+// RecordCommittedHistoryBoundary records the last successful eligible history
+// boundary (its durable ID and prefix digest through that boundary) for the
+// scoped (session, agent, route/profile, model, purpose) so the next warm
+// append can place a bridge checkpoint when the prior boundary leaves lookback.
+func RecordCommittedHistoryBoundary(req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy) {
+	key := priorBoundaryScopeKey(req, policy)
+	if key == "" {
+		return
+	}
+	histIdx := -1
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		if req.Messages[i].PromptCacheBreakpoint == api.PromptCacheTierHistory {
+			histIdx = i
+			break
+		}
+	}
+	if histIdx < 0 || req.Messages[histIdx].ID == "" {
+		return
+	}
+	rec := PriorBoundaryRecord{
+		BoundaryID:   req.Messages[histIdx].ID,
+		PrefixDigest: projectedPrefixDigest(req.Messages[:histIdx+1]),
+	}
+	globalPriorBoundaryStore.mu.Lock()
+	globalPriorBoundaryStore.records[key] = rec
+	globalPriorBoundaryStore.mu.Unlock()
+}
+
+// ClearCommittedHistoryBoundaries resets process-local prior boundary state (used in tests).
+func ClearCommittedHistoryBoundaries() {
+	globalPriorBoundaryStore.mu.Lock()
+	clear(globalPriorBoundaryStore.records)
+	globalPriorBoundaryStore.mu.Unlock()
+}
+
+func (s *priorBoundaryStore) lookup(key string) (PriorBoundaryRecord, bool) {
+	if key == "" {
+		return PriorBoundaryRecord{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.records[key]
+	return rec, ok
+}
+
+func projectedPrefixDigest(prefix []api.Message) [sha256.Size]byte {
+	type row struct {
+		ID      string
+		Role    api.MessageRole
+		Content string
+	}
+	rows := make([]row, len(prefix))
+	for i, m := range prefix {
+		rows[i] = row{ID: m.ID, Role: m.Role, Content: m.Content}
+	}
+	raw, _ := json.Marshal(rows)
+	return sha256.Sum256(raw)
+}
 
 // BridgePlanInput captures the resolved profile rules and prior surviving
 // history boundary needed to decide whether a bridge checkpoint is required.
@@ -27,11 +124,17 @@ type BridgePlanInput struct {
 	Messages             []api.Message
 	BaseBreakpoints      []PromptCacheBreakpoint
 	MaxSlots             int
-	LookbackLimit        int // 20 for Direct/Bedrock Claude; 0 for exact-only routes (Nova)
+	LookbackLimit        int // 20 for Direct/Bedrock Claude (0..19 hit, >=20 needs bridge); 0 for exact-only (Nova)
 	CollapseLikeToolRuns bool
 	PriorBoundaryID      string
-	PriorBoundaryIndex   int // -1 when unknown
-	HistoryLifetime      time.Duration
+	PriorPrefixDigest    [sha256.Size]byte
+	// PriorBoundaryIndex is optional when PriorBoundaryID is empty; must be >= 0
+	// only when HasPriorBoundaryIndex is true so zero-value never fabricates index 0.
+	HasPriorBoundaryIndex bool
+	PriorBoundaryIndex    int
+	HistoryLifetime       time.Duration
+	MinPrefixTokens       int
+	PriorPrefixTokens     int
 }
 
 // BridgePlanResult returns the final deduplicated, slot-bounded breakpoints
@@ -52,7 +155,6 @@ func dedupeBreakpoints(bps []PromptCacheBreakpoint) []PromptCacheBreakpoint {
 	order := make([]int, 0, len(bps))
 	for _, bp := range bps {
 		if existing, dup := byIdx[bp.Index]; dup {
-			// Prefer standing or longer TTL on coincident positions.
 			if bp.Tier == api.PromptCacheTierStanding || bp.Lifetime > existing.Lifetime {
 				byIdx[bp.Index] = bp
 			}
@@ -69,22 +171,55 @@ func dedupeBreakpoints(bps []PromptCacheBreakpoint) []PromptCacheBreakpoint {
 	return out
 }
 
-func hasVolatileTail(messages []api.Message, bps []PromptCacheBreakpoint) bool {
-	if len(messages) == 0 {
-		return false
+// prioritizeStandingAndHistory preserves standing and current history checkpoints
+// over any extra intermediate slots when bounding to maxSlots.
+func prioritizeStandingAndHistory(bps []PromptCacheBreakpoint, maxSlots int) []PromptCacheBreakpoint {
+	if len(bps) <= maxSlots {
+		return bps
 	}
-	if len(bps) == 0 {
-		return false
+	if maxSlots <= 0 {
+		return nil
 	}
-	return bps[len(bps)-1].Index < len(messages)-1
+	var standing, currentHistory *PromptCacheBreakpoint
+	for i := range bps {
+		if bps[i].Tier == api.PromptCacheTierStanding {
+			bp := bps[i]
+			standing = &bp
+		} else if bps[i].Tier == api.PromptCacheTierHistory {
+			bp := bps[i]
+			currentHistory = &bp
+		}
+	}
+	var kept []PromptCacheBreakpoint
+	if standing != nil && len(kept) < maxSlots {
+		kept = append(kept, *standing)
+	}
+	if currentHistory != nil && len(kept) < maxSlots && (standing == nil || currentHistory.Index != standing.Index) {
+		kept = append(kept, *currentHistory)
+	}
+	// Fill any remaining slots with trailing additional checkpoints.
+	for i := len(bps) - 1; i >= 0 && len(kept) < maxSlots; i-- {
+		dup := false
+		for _, k := range kept {
+			if k.Index == bps[i].Index {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			kept = append(kept, bps[i])
+		}
+	}
+	return dedupeBreakpoints(kept)
 }
 
 // PlanCheckpointsWithBridge applies Decision 001 checkpoint priority:
 //  1. Prefer standing and current history checkpoints.
 //  2. Deduplicate coincident positions.
 //  3. When a prior surviving legal history boundary would fall outside the
-//     profile's lookback window (or on a route without lookback), spend one
-//     available legal slot to mark that prior boundary itself with equal TTL.
+//     profile's lookback window (0..LookbackLimit-1 hit; >=LookbackLimit needs
+//     a bridge because the current block counts toward the 20-block search),
+//     spend one available legal slot to mark that prior boundary itself.
 //  4. Report a typed BridgeConstraint when a bridge cannot be placed.
 func PlanCheckpointsWithBridge(in BridgePlanInput) BridgePlanResult {
 	base := dedupeBreakpoints(in.BaseBreakpoints)
@@ -99,11 +234,10 @@ func PlanCheckpointsWithBridge(in BridgePlanInput) BridgePlanResult {
 		return res
 	}
 	if len(base) > in.MaxSlots {
-		base = TrailingPromptCacheBreakpoints(base, in.MaxSlots)
+		base = prioritizeStandingAndHistory(base, in.MaxSlots)
 		res.Breakpoints = base
 	}
 
-	// Locate current history boundary (last history breakpoint).
 	curHistIdx := -1
 	for i := len(base) - 1; i >= 0; i-- {
 		if base[i].Tier == api.PromptCacheTierHistory {
@@ -116,7 +250,6 @@ func PlanCheckpointsWithBridge(in BridgePlanInput) BridgePlanResult {
 		return res
 	}
 
-	// Resolve prior surviving boundary index by durable ID first, then explicit index.
 	priorIdx := -1
 	if in.PriorBoundaryID != "" {
 		for i, m := range in.Messages {
@@ -125,32 +258,42 @@ func PlanCheckpointsWithBridge(in BridgePlanInput) BridgePlanResult {
 				break
 			}
 		}
-	} else if in.PriorBoundaryIndex >= 0 && in.PriorBoundaryIndex < len(in.Messages) {
+	} else if in.HasPriorBoundaryIndex && in.PriorBoundaryIndex >= 0 && in.PriorBoundaryIndex < len(in.Messages) {
 		priorIdx = in.PriorBoundaryIndex
 	}
 	if priorIdx < 0 || priorIdx > curHistIdx {
 		res.Constraint = BridgePriorNotSurviving
 		return res
 	}
+	// Verify surviving projected prefix identity (not just ID alone) when digest is provided.
+	if in.PriorPrefixDigest != ([sha256.Size]byte{}) {
+		if projectedPrefixDigest(in.Messages[:priorIdx+1]) != in.PriorPrefixDigest {
+			res.Constraint = BridgePriorNotSurviving
+			return res
+		}
+	}
 	if priorIdx == curHistIdx {
 		res.Constraint = BridgeCoincidentBoundary
 		return res
 	}
-	// If already marked (e.g. coincident with standing boundary), no extra slot needed.
 	for _, bp := range base {
 		if bp.Index == priorIdx {
 			res.Constraint = BridgeCoincidentBoundary
 			return res
 		}
 	}
+	if in.MinPrefixTokens > 0 && in.PriorPrefixTokens > 0 && in.PriorPrefixTokens < in.MinPrefixTokens {
+		res.Constraint = BridgeBelowMinPrefix
+		return res
+	}
 
 	dist := collapsedPositionDistance(in.Messages, priorIdx, curHistIdx, in.CollapseLikeToolRuns)
 	res.Distance = dist
-	// Inclusive lookback: Claude searches up to 20 positions backward from the
-	// current checkpoint (distance <= 20 hits without a bridge; distance > 20
-	// needs a bridge). Routes with LookbackLimit == 0 (Nova) always need an
-	// exact bridge whenever dist > 0.
-	if in.LookbackLimit > 0 && dist <= in.LookbackLimit {
+	// PC02 lookupExplicitMarker counts the current block itself:
+	// distances 0..(LookbackLimit-1) hit without a bridge; distance >= LookbackLimit
+	// (e.g. 20 on Direct Claude) requires an explicit bridge on the prior boundary.
+	// Routes with LookbackLimit == 0 (Nova) always require a bridge when dist > 0.
+	if in.LookbackLimit > 0 && dist < in.LookbackLimit {
 		res.Constraint = BridgeWithinLookback
 		return res
 	}
@@ -158,7 +301,6 @@ func PlanCheckpointsWithBridge(in BridgePlanInput) BridgePlanResult {
 		res.Constraint = BridgeSlotLimit
 		return res
 	}
-	// Check that priorIdx is a legal non-empty cacheable message position.
 	priorMsg := in.Messages[priorIdx]
 	if priorMsg.Content == "" && len(priorMsg.ToolCalls) == 0 && priorMsg.ToolResult == nil {
 		res.Constraint = BridgeIneligiblePosition
@@ -178,10 +320,6 @@ func PlanCheckpointsWithBridge(in BridgePlanInput) BridgePlanResult {
 	return res
 }
 
-// collapsedPositionDistance counts wire lookup positions between priorIdx
-// (exclusive) and curIdx (inclusive). When collapseLikeToolRuns is true
-// (Direct Claude), consecutive tool-use assistant turns or consecutive tool
-// results collapse as a single run position rather than N positions.
 func collapsedPositionDistance(msgs []api.Message, priorIdx, curIdx int, collapseLikeToolRuns bool) int {
 	if curIdx <= priorIdx || priorIdx < 0 || curIdx >= len(msgs) {
 		return 0

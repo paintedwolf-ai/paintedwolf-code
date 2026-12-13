@@ -50,6 +50,10 @@ type PromptCacheProjection struct {
 	SessionAffinityValue  string
 	// KeepAlive controls local model residency.
 	KeepAlive string
+	// BridgeConstraint records the typed prior-boundary bridge decision.
+	BridgeConstraint BridgeConstraint
+	// BridgeIndex is the message index of any emitted bridge checkpoint, or -1.
+	BridgeIndex int
 }
 
 // ProjectPromptCache derives the cache controls one request sends from the
@@ -62,9 +66,24 @@ func ProjectPromptCache(req modelcall.CompletionRequest, policy providerprofile.
 		// Decision 001: place explicit checkpoints only on legal standing and
 		// fitted-history boundaries; never emit a top-level request marker that
 		// would cover a volatile tail.
-		return PromptCacheProjection{
-			Breakpoints: dedupeBreakpoints(promptCacheBreakpoints(req.Messages, policy.Lifetime)),
+		base := dedupeBreakpoints(promptCacheBreakpoints(req.Messages, policy.Lifetime))
+		proj := PromptCacheProjection{Breakpoints: base}
+		if prior, ok := globalPriorBoundaryStore.lookup(priorBoundaryScopeKey(req, policy)); ok {
+			plan := PlanCheckpointsWithBridge(BridgePlanInput{
+				Messages:             req.Messages,
+				BaseBreakpoints:      base,
+				MaxSlots:             AnthropicExplicitBreakpointLimit,
+				LookbackLimit:        20,
+				CollapseLikeToolRuns: true,
+				PriorBoundaryID:      prior.BoundaryID,
+				PriorPrefixDigest:    prior.PrefixDigest,
+				HistoryLifetime:      policy.Lifetime.History.Duration(),
+			})
+			proj.Breakpoints = plan.Breakpoints
+			proj.BridgeConstraint = plan.Constraint
+			proj.BridgeIndex = plan.BridgeIndex
 		}
+		return proj
 	case providerprofile.PromptCacheAutomaticPrefix:
 		var proj PromptCacheProjection
 		if key := strings.TrimSpace(req.Debug.SessionID); key != "" {
@@ -85,13 +104,10 @@ func ProjectPromptCache(req modelcall.CompletionRequest, policy providerprofile.
 		}
 		if marker != providerprofile.PromptCacheMarkerNone {
 			proj.Marker = marker
-			bps := dedupeBreakpoints(promptCacheBreakpoints(req.Messages, providerprofile.PromptCacheLifetime{}))
-			proj.Breakpoints = bps
-			// Decision 001: omit top-level RequestMarker on marker-capable proxy
-			// routes whenever explicit boundaries exist or a volatile tail follows.
-			if policy.RequestMarker && len(bps) == 0 && !hasVolatileTail(req.Messages, bps) {
-				proj.RequestMarker = true
-			}
+			// Decision 001: never emit a top-level RequestMarker covering a
+			// volatile tail or unmarked/empty history on marker-capable proxies.
+			proj.RequestMarker = false
+			proj.Breakpoints = dedupeBreakpoints(promptCacheBreakpoints(req.Messages, providerprofile.PromptCacheLifetime{}))
 		}
 		proj.PromptCacheRetention = policy.Retention
 		return proj
