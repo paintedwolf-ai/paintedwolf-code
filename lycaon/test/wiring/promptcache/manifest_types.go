@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"gopkg.in/yaml.v3"
 )
 
 // WindowSourceMode distinguishes automatic live-budget clamping from explicit
@@ -146,7 +147,7 @@ func decodeShippedYAML(path string, dst any) error {
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
-	if err := config.DecodeYAML(data, dst); err != nil {
+	if err := yaml.Unmarshal(data, dst); err != nil {
 		return fmt.Errorf("decode %s: %w", path, err)
 	}
 	return nil
