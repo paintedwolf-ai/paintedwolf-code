@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceref"
@@ -213,8 +214,27 @@ func (m *Summaries) completeWorkerSummary(
 			m.digests.PutChangedSummary(draft.input.JobID, *summary)
 		}
 	}
+	var childAreas projectroot.SessionAreas
+	var areasForSession func(string) projectroot.SessionAreas
+	if m.scratch != nil {
+		if areas, err := m.scratch.SessionAreasFor(ctx, draft.input.ChildSessionID); err == nil {
+			childAreas = areas
+		}
+		areasCache := map[string]projectroot.SessionAreas{draft.input.ChildSessionID: childAreas}
+		areasForSession = func(id string) projectroot.SessionAreas {
+			if cached, ok := areasCache[id]; ok {
+				return cached
+			}
+			areas, err := m.scratch.SessionAreasFor(ctx, id)
+			if err != nil {
+				areas = projectroot.SessionAreas{}
+			}
+			areasCache[id] = areas
+			return areas
+		}
+	}
 	ws := &api.WorkerSummaryMeta{
-		SourceContext:  sourceref.ForResponse(draft.childMessages, envelope),
+		SourceContext:  sourceref.ForResponseWithAreas(draft.childMessages, envelope, childAreas, areasForSession),
 		DelegationID:   draft.input.DelegationID,
 		LegID:          draft.input.LegID,
 		WorkerID:       draft.input.JobID,

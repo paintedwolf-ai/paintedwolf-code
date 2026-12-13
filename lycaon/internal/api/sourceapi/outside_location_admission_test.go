@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/navigationref"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -468,7 +469,7 @@ func TestOutsideLocationStableIdentityHideShowReplaceAndOverlap(t *testing.T) {
 		}},
 	}
 	prose := "Inspect `/" + recordedRel + "`, `/" + unrecordedRel + "`, `/" + nestedRel + "`, and `/" + exactRel + "`."
-	refs := navigationref.BuildProjectPathReferencesWithOptions(p, prose, srcCtx, navigationref.BuildOptions{VisibleLocations: visible})
+	refs := navigationref.BuildProjectPathReferences(p, prose, srcCtx, "", navigationref.BuildOptions{VisibleLocations: visible})
 	if len(refs) != 4 {
 		t.Fatalf("refs = %+v", refs)
 	}
@@ -523,5 +524,337 @@ func TestOutsideLocationStableIdentityHideShowReplaceAndOverlap(t *testing.T) {
 		if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationUnavailable {
 			t.Fatalf("replacing locA with loc-B at same path must refuse %+v, got %+v", ref, got)
 		}
+	}
+}
+
+func TestOutsideWorkerSessionAreasAndVisibleLocationContextFree(t *testing.T) {
+	ctx := t.Context()
+	stateRoot := fspath.CanonicalPath(t.TempDir())
+	t.Setenv(configdir.EnvConfigDir, stateRoot)
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProject(t, database, "p1")
+	testdbseed.InsertProjectRoot(t, database, "p1", t.TempDir())
+	sessions := store.NewSQL(database)
+	ownerCtx := testdbseed.OwnerCaller(t, ctx, database)
+
+	chatA, err := sessions.Sessions.Create(ownerCtx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "p1")
+	testutil.FailErr(t, "create chatA", err)
+	chatB, err := sessions.Sessions.Create(ownerCtx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "p1")
+	testutil.FailErr(t, "create chatB", err)
+	workerSess, err := sessions.Sessions.CreateChild(ownerCtx, chatA, api.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "create worker session", err)
+	workerID := workerSess.ID
+	workerName, found, err := sessions.Sessions.NameFor(ownerCtx, workerID)
+	testutil.FailErr(t, "read worker scratch name", err)
+	if !found || workerName == "" {
+		t.Fatal("expected worker scratch name")
+	}
+
+	ledger := sourceledger.New(database, filepath.Join(t.TempDir(), "content"), sourceledger.Timing{})
+	outside, err := db.New(database).GetProjectOutsideRootID(ctx, "p1")
+	testutil.FailErr(t, "read outside root", err)
+	p := &project.Project{ID: "p1", Outside: project.Root{ID: outside, ProjectID: "p1", Path: "/", Kind: project.RootKindOutside}}
+
+	workerScratchDir := enginepaths.SessionScratchUnder(stateRoot, workerName)
+	promDir := filepath.Join(workerScratchDir, "prometheus")
+	subDir := filepath.Join(workerScratchDir, "sub")
+	testutil.FailErr(t, "mkdir prometheus", os.MkdirAll(promDir, 0o700))
+	testutil.FailErr(t, "mkdir sub", os.MkdirAll(subDir, 0o700))
+	filePath := filepath.Join(subDir, "file.txt")
+	testutil.FailErr(t, "write file", os.WriteFile(filePath, []byte("hello worker"), 0o600))
+
+	workerScratchRel, _ := projectroot.OutsideRel(fspath.CanonicalPath(workerScratchDir))
+	promRel, _ := projectroot.OutsideRel(fspath.CanonicalPath(promDir))
+	fileRel, _ := projectroot.OutsideRel(fspath.CanonicalPath(filePath))
+	workerScratchID, err := projectroot.OutsideDirectoryIdentity(fspath.CanonicalPath(workerScratchDir))
+	testutil.FailErr(t, "worker scratch identity", err)
+
+	// Register worker's visible scratch location under root chatA (no recorded tool effect).
+	_, err = database.ExecContext(ctx, `INSERT INTO source_chat_locations (id, session_id, anchor, anchor_identity, kind, hidden, created_ts) VALUES ('loc-worker-scratch', ?, ?, ?, 'folder', 0, '2026-01-01T00:00:00Z')`,
+		chatA.ID, workerScratchRel, workerScratchID)
+	testutil.FailErr(t, "insert worker scratch location", err)
+
+	folders := scratch.New(stateRoot)
+	folders.BindNames(sessions.Sessions)
+	workspace := &Workspace{SourceLedger: ledger, ScratchFolders: folders, SessionQueries: sessions.Sessions}
+
+	workerAreas, err := folders.SessionAreasFor(ctx, workerID)
+	testutil.FailErr(t, "worker session areas", err)
+	anchors, err := ledger.VisibleChatLocationAnchors(ctx, workerID)
+	testutil.FailErr(t, "worker visible anchors", err)
+	visible := make([]navigationref.VisibleLocation, 0, len(anchors))
+	for _, a := range anchors {
+		visible = append(visible, navigationref.VisibleLocation{
+			LocationID: a.ID,
+			Anchor:     a.Anchor,
+			ExactFile:  a.Kind == sourceledger.ChatLocationFile,
+			HideDirs:   []string{enginepaths.ProgramTempDirName},
+		})
+	}
+
+	// Context-free reply naming $scratch/prometheus, @scratch/prometheus, and $scratch/sub/file.txt.
+	prose := "Inspect `$scratch/prometheus`, `@scratch/prometheus`, and `$scratch/sub/file.txt`."
+	refs := navigationref.BuildProjectPathReferences(p, prose, nil, "", navigationref.BuildOptions{
+		SessionAreas:     workerAreas,
+		VisibleLocations: visible,
+	})
+	if len(refs) != 3 {
+		t.Fatalf("expected 3 refs, got %+v", refs)
+	}
+	wantPaths := []string{promRel, promRel, fileRel}
+	for i, wantPath := range wantPaths {
+		if refs[i].RootID != outside || refs[i].Path != wantPath || refs[i].Status != api.NavigationPending || refs[i].LocationID != "loc-worker-scratch" || refs[i].FileID != "" {
+			t.Fatalf("ref[%d] = %+v, want outside path %q pending with loc-worker-scratch", i, refs[i], wantPath)
+		}
+	}
+
+	// Resolve from both worker session and root chatA.
+	for _, sessID := range []string{workerID, chatA.ID} {
+		resolved := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, sessID, refs)
+		if resolved[0].Status != api.NavigationResolved || resolved[0].EntryKind != api.NavigationEntryKindFolder || resolved[0].FileID != "" {
+			t.Fatalf("sess=%s $scratch/prometheus = %+v", sessID, resolved[0])
+		}
+		if resolved[1].Status != api.NavigationResolved || resolved[1].EntryKind != api.NavigationEntryKindFolder || resolved[1].FileID != "" {
+			t.Fatalf("sess=%s @scratch/prometheus = %+v", sessID, resolved[1])
+		}
+		if resolved[2].Status != api.NavigationResolved || resolved[2].EntryKind != api.NavigationEntryKindFile || resolved[2].FileID == "" {
+			t.Fatalf("sess=%s $scratch/sub/file.txt = %+v", sessID, resolved[2])
+		}
+	}
+
+	// Another chat (chatB) must never be able to resolve or open the worker's scratch refs.
+	leaked := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatB.ID, refs)
+	for i, got := range leaked {
+		if got.Status != api.NavigationUnavailable {
+			t.Fatalf("chatB leaked ref[%d] = %+v", i, got)
+		}
+	}
+}
+
+func TestOutsideWorkerVsParentSameNameScratchCollisionResolvesAndOpensDistinctBytes(t *testing.T) {
+	ctx := t.Context()
+	stateRoot := fspath.CanonicalPath(t.TempDir())
+	t.Setenv(configdir.EnvConfigDir, stateRoot)
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProject(t, database, "p1")
+	testdbseed.InsertProjectRoot(t, database, "p1", t.TempDir())
+	sessions := store.NewSQL(database)
+	ownerCtx := testdbseed.OwnerCaller(t, ctx, database)
+
+	chatA, err := sessions.Sessions.Create(ownerCtx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "p1")
+	testutil.FailErr(t, "create chatA", err)
+	parentName, found, err := sessions.Sessions.NameFor(ownerCtx, chatA.ID)
+	testutil.FailErr(t, "read parent scratch name", err)
+	if !found || parentName == "" {
+		t.Fatal("expected parent scratch name")
+	}
+	workerSess, err := sessions.Sessions.CreateChild(ownerCtx, chatA, api.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "create worker session", err)
+	workerID := workerSess.ID
+	workerName, found, err := sessions.Sessions.NameFor(ownerCtx, workerID)
+	testutil.FailErr(t, "read worker scratch name", err)
+	if !found || workerName == "" {
+		t.Fatal("expected worker scratch name")
+	}
+
+	ledger := sourceledger.New(database, filepath.Join(t.TempDir(), "content"), sourceledger.Timing{})
+	outside, err := db.New(database).GetProjectOutsideRootID(ctx, "p1")
+	testutil.FailErr(t, "read outside root", err)
+	p := &project.Project{ID: "p1", Outside: project.Root{ID: outside, ProjectID: "p1", Path: "/", Kind: project.RootKindOutside}}
+
+	parentScratchDir := enginepaths.SessionScratchUnder(stateRoot, parentName)
+	workerScratchDir := enginepaths.SessionScratchUnder(stateRoot, workerName)
+	testutil.FailErr(t, "mkdir parent scratch", os.MkdirAll(parentScratchDir, 0o700))
+	testutil.FailErr(t, "mkdir worker scratch", os.MkdirAll(workerScratchDir, 0o700))
+	parentFile := filepath.Join(parentScratchDir, "x.txt")
+	workerFile := filepath.Join(workerScratchDir, "x.txt")
+	testutil.FailErr(t, "write parent x.txt", os.WriteFile(parentFile, []byte("parent-bytes"), 0o600))
+	testutil.FailErr(t, "write worker x.txt", os.WriteFile(workerFile, []byte("worker-bytes"), 0o600))
+
+	parentScratchRel, _ := projectroot.OutsideRel(fspath.CanonicalPath(parentScratchDir))
+	workerScratchRel, _ := projectroot.OutsideRel(fspath.CanonicalPath(workerScratchDir))
+	parentFileRel, _ := projectroot.OutsideRel(fspath.CanonicalPath(parentFile))
+	workerFileRel, _ := projectroot.OutsideRel(fspath.CanonicalPath(workerFile))
+	parentScratchID, err := projectroot.OutsideDirectoryIdentity(fspath.CanonicalPath(parentScratchDir))
+	testutil.FailErr(t, "parent scratch identity", err)
+	workerScratchID, err := projectroot.OutsideDirectoryIdentity(fspath.CanonicalPath(workerScratchDir))
+	testutil.FailErr(t, "worker scratch identity", err)
+
+	_, err = database.ExecContext(ctx, `INSERT INTO source_chat_locations (id, session_id, anchor, anchor_identity, kind, hidden, created_ts) VALUES ('loc-parent-scratch', ?, ?, ?, 'folder', 0, '2026-01-01T00:00:00Z')`,
+		chatA.ID, parentScratchRel, parentScratchID)
+	testutil.FailErr(t, "insert parent scratch location", err)
+	_, err = database.ExecContext(ctx, `INSERT INTO source_chat_locations (id, session_id, anchor, anchor_identity, kind, hidden, created_ts) VALUES ('loc-worker-scratch', ?, ?, ?, 'folder', 0, '2026-01-01T00:00:00Z')`,
+		chatA.ID, workerScratchRel, workerScratchID)
+	testutil.FailErr(t, "insert worker scratch location", err)
+
+	folders := scratch.New(stateRoot)
+	folders.BindNames(sessions.Sessions)
+	workspace := &Workspace{SourceLedger: ledger, ScratchFolders: folders, SessionQueries: sessions.Sessions}
+
+	parentAreas, err := folders.SessionAreasFor(ctx, chatA.ID)
+	testutil.FailErr(t, "parent areas", err)
+	workerAreas, err := folders.SessionAreasFor(ctx, workerID)
+	testutil.FailErr(t, "worker areas", err)
+	anchors, err := ledger.VisibleChatLocationAnchors(ctx, chatA.ID)
+	testutil.FailErr(t, "visible anchors", err)
+	visible := make([]navigationref.VisibleLocation, 0, len(anchors))
+	for _, a := range anchors {
+		visible = append(visible, navigationref.VisibleLocation{
+			LocationID: a.ID,
+			Anchor:     a.Anchor,
+			ExactFile:  a.Kind == sourceledger.ChatLocationFile,
+			HideDirs:   []string{enginepaths.ProgramTempDirName},
+		})
+	}
+
+	parentRefs := navigationref.BuildProjectPathReferences(p, "Parent wrote `$scratch/x.txt`.", nil, "", navigationref.BuildOptions{
+		SessionAreas: parentAreas, VisibleLocations: visible,
+	})
+	workerRefs := navigationref.BuildProjectPathReferences(p, "Worker wrote `$scratch/x.txt`.", nil, "", navigationref.BuildOptions{
+		SessionAreas: workerAreas, VisibleLocations: visible,
+	})
+	if len(parentRefs) != 1 || parentRefs[0].Path != parentFileRel || parentRefs[0].LocationID != "loc-parent-scratch" {
+		t.Fatalf("parentRefs = %+v", parentRefs)
+	}
+	if len(workerRefs) != 1 || workerRefs[0].Path != workerFileRel || workerRefs[0].LocationID != "loc-worker-scratch" {
+		t.Fatalf("workerRefs = %+v", workerRefs)
+	}
+
+	resolved := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{parentRefs[0], workerRefs[0]})
+	if resolved[0].Status != api.NavigationResolved || resolved[1].Status != api.NavigationResolved {
+		t.Fatalf("resolved = %+v", resolved)
+	}
+	if resolved[0].FileID == "" || resolved[1].FileID == "" || resolved[0].FileID == resolved[1].FileID {
+		t.Fatalf("expected distinct FileIDs, got %+v", resolved)
+	}
+
+	// Verify admitted open via OpenCanonicalOutsideEntry returns each session's distinct bytes.
+	readAdmitted := func(ref api.NavigationReference) string {
+		t.Helper()
+		loc, ok := workspace.admitOutsideNavigationLocation(ctx, p, chatA.ID, ref.Path, ref.LocationID)
+		if !ok {
+			t.Fatalf("expected admitted location for %+v", ref)
+		}
+		entry, err := projectsource.OpenCanonicalOutsideEntry(ref.Path, projectroot.OutsideBinding{
+			Directory: loc.Directory(), Identity: loc.AnchorIdentity,
+		}, true)
+		testutil.FailErr(t, "open canonical outside entry", err)
+		defer func() { _ = entry.File.Close() }()
+		raw, err := os.ReadFile(entry.File.Name())
+		testutil.FailErr(t, "read opened file", err)
+		return string(raw)
+	}
+	if got := readAdmitted(resolved[0]); got != "parent-bytes" {
+		t.Fatalf("parent opened bytes = %q, want parent-bytes", got)
+	}
+	if got := readAdmitted(resolved[1]); got != "worker-bytes" {
+		t.Fatalf("worker opened bytes = %q, want worker-bytes", got)
+	}
+}
+
+func TestOutsideVisibilityNoReimportExplicitNoAnchorAndSessionOutputAdmission(t *testing.T) {
+	ctx := t.Context()
+	stateRoot := fspath.CanonicalPath(t.TempDir())
+	t.Setenv(configdir.EnvConfigDir, stateRoot)
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProject(t, database, "p1")
+	testdbseed.InsertProjectRoot(t, database, "p1", t.TempDir())
+	sessions := store.NewSQL(database)
+	ownerCtx := testdbseed.OwnerCaller(t, ctx, database)
+
+	chatA, err := sessions.Sessions.Create(ownerCtx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "p1")
+	testutil.FailErr(t, "create chatA", err)
+	chatB, err := sessions.Sessions.Create(ownerCtx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "p1")
+	testutil.FailErr(t, "create chatB", err)
+	nameA, found, err := sessions.Sessions.NameFor(ownerCtx, chatA.ID)
+	testutil.FailErr(t, "read chatA name", err)
+	if !found || nameA == "" {
+		t.Fatal("expected chatA scratch name")
+	}
+
+	ledger := sourceledger.New(database, filepath.Join(t.TempDir(), "content"), sourceledger.Timing{})
+	outside, err := db.New(database).GetProjectOutsideRootID(ctx, "p1")
+	testutil.FailErr(t, "read outside root", err)
+	p := &project.Project{ID: "p1", Outside: project.Root{ID: outside, ProjectID: "p1", Path: "/", Kind: project.RootKindOutside}}
+
+	scratchDir := enginepaths.SessionScratchUnder(stateRoot, nameA)
+	outputDir := enginepaths.SessionOutputUnder(stateRoot, nameA)
+	testutil.FailErr(t, "mkdir scratch", os.MkdirAll(scratchDir, 0o700))
+	testutil.FailErr(t, "mkdir output", os.MkdirAll(outputDir, 0o700))
+	unrecordedFile := filepath.Join(scratchDir, "untracked.yml")
+	outputFile := filepath.Join(outputDir, "cmd.log")
+	testutil.FailErr(t, "write untracked", os.WriteFile(unrecordedFile, []byte("untracked-bytes"), 0o600))
+	testutil.FailErr(t, "write output", os.WriteFile(outputFile, []byte("output-bytes"), 0o600))
+
+	scratchRel, _ := projectroot.OutsideRel(fspath.CanonicalPath(scratchDir))
+	outputRel, _ := projectroot.OutsideRel(fspath.CanonicalPath(outputDir))
+	unrecordedRel, _ := projectroot.OutsideRel(fspath.CanonicalPath(unrecordedFile))
+	outputFileRel, _ := projectroot.OutsideRel(fspath.CanonicalPath(outputFile))
+	scratchID, err := projectroot.OutsideDirectoryIdentity(fspath.CanonicalPath(scratchDir))
+	testutil.FailErr(t, "scratch identity", err)
+	outputID, err := projectroot.OutsideDirectoryIdentity(fspath.CanonicalPath(outputDir))
+	testutil.FailErr(t, "output identity", err)
+
+	_, err = database.ExecContext(ctx, `INSERT INTO source_chat_locations (id, session_id, anchor, anchor_identity, kind, hidden, created_ts) VALUES ('loc-scratch-a', ?, ?, ?, 'folder', 0, '2026-01-01T00:00:00Z')`,
+		chatA.ID, scratchRel, scratchID)
+	testutil.FailErr(t, "insert scratch loc", err)
+	_, err = database.ExecContext(ctx, `INSERT INTO source_chat_locations (id, session_id, anchor, anchor_identity, kind, hidden, created_ts) VALUES ('loc-output-a', ?, ?, ?, 'folder', 0, '2026-01-01T00:00:00Z')`,
+		chatA.ID, outputRel, outputID)
+	testutil.FailErr(t, "insert output loc", err)
+
+	folders := scratch.New(stateRoot)
+	folders.BindNames(sessions.Sessions)
+	workspace := &Workspace{SourceLedger: ledger, ScratchFolders: folders, SessionQueries: sessions.Sessions}
+
+	// 1. Visibility check resolves unrecordedFile WITHOUT importing it into source_files!
+	pathOnlyRef := api.NavigationReference{
+		ProjectID: p.ID, RootID: outside, Path: unrecordedRel, LocationID: "loc-scratch-a", Status: api.NavigationPending,
+	}
+	vis := workspace.ResolveNavigationPathsForVisibility(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{pathOnlyRef})[0]
+	if vis.Status != api.NavigationResolved || vis.EntryKind != api.NavigationEntryKindFile || vis.FileID != "" {
+		t.Fatalf("visibility check must resolve without minting FileID: %+v", vis)
+	}
+	if _, err := ledger.History.ResolveHead(ctx, p.ID, sourcebranch.Trunk, outside, unrecordedRel); err == nil {
+		t.Fatal("visibility check must not import/track unrecorded file bytes in ledger")
+	}
+
+	// Hide location -> next visibility check returns unavailable; restore -> resolved again without import.
+	testutil.FailErr(t, "hide scratch loc", ledger.HideChatLocation(ctx, p.ID, "loc-scratch-a", true))
+	if hiddenVis := workspace.ResolveNavigationPathsForVisibility(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{vis})[0]; hiddenVis.Status != api.NavigationUnavailable {
+		t.Fatalf("hidden visibility check = %+v", hiddenVis)
+	}
+	testutil.FailErr(t, "show scratch loc", ledger.HideChatLocation(ctx, p.ID, "loc-scratch-a", false))
+	if restoredVis := workspace.ResolveNavigationPathsForVisibility(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{vis})[0]; restoredVis.Status != api.NavigationResolved {
+		t.Fatalf("restored visibility check = %+v", restoredVis)
+	}
+
+	// Real click imports and returns live FileID; subsequent hide refuses even cached click!
+	clicked := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{vis})[0]
+	if clicked.Status != api.NavigationResolved || clicked.FileID == "" {
+		t.Fatalf("click must assign live FileID: %+v", clicked)
+	}
+	testutil.FailErr(t, "hide scratch loc after click", ledger.HideChatLocation(ctx, p.ID, "loc-scratch-a", true))
+	if revokedClick := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{clicked})[0]; revokedClick.Status != api.NavigationUnavailable {
+		t.Fatalf("cached click after hide must be unavailable: %+v", revokedClick)
+	}
+	testutil.FailErr(t, "show scratch loc back", ledger.HideChatLocation(ctx, p.ID, "loc-scratch-a", false))
+
+	// 2. Explicit no-anchor unavailable ref must stay unavailable even if a location now covers the path!
+	noAnchorRef := api.NavigationReference{
+		ProjectID: p.ID, RootID: outside, Path: unrecordedRel, Explicit: true, Status: api.NavigationUnavailable,
+	}
+	if gotNoAnchor := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{noAnchorRef})[0]; gotNoAnchor.Status != api.NavigationUnavailable {
+		t.Fatalf("explicit no-anchor unavailable ref acquired a later location: %+v", gotNoAnchor)
+	}
+
+	// 3. Recorded $output link passes control-plane & admission rules for own chatA, and is refused for chatB!
+	outputRef := api.NavigationReference{
+		ProjectID: p.ID, RootID: outside, Path: outputFileRel, LocationID: "loc-output-a", Status: api.NavigationPending,
+	}
+	if gotOutA := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{outputRef})[0]; gotOutA.Status != api.NavigationResolved || gotOutA.FileID == "" {
+		t.Fatalf("own chatA $output link must resolve: %+v", gotOutA)
+	}
+	if gotOutB := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatB.ID, []api.NavigationReference{outputRef})[0]; gotOutB.Status != api.NavigationUnavailable {
+		t.Fatalf("other chatB $output link must be unavailable: %+v", gotOutB)
 	}
 }

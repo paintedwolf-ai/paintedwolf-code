@@ -44,12 +44,13 @@ func (s *Navigation) HandleResolveMessageNavigation(w http.ResponseWriter, r *ht
 		return
 	}
 	caller := requestscope.Caller(r)
+	visibilityOnly := req.ReferenceID == ""
 	result, err := s.Sessions.Runner.Transcript.ResolveNavigation(
 		ctx,
 		sessionID,
 		req,
 		func(ctx context.Context, p *project.Project, msg wire.Message, refs []wire.NavigationReference) []wire.NavigationReference {
-			return s.ResolveNavigationWorkspace(ctx, caller, sessionID, p, msg, refs)
+			return s.ResolveNavigationWorkspace(ctx, caller, sessionID, p, msg, refs, visibilityOnly)
 		},
 	)
 	switch {
@@ -79,7 +80,9 @@ func (s *Navigation) ResolveNavigationWorkspace(
 	p *project.Project,
 	msg wire.Message,
 	refs []wire.NavigationReference,
+	visibilityOnly ...bool,
 ) []wire.NavigationReference {
+	trackOnOpen := len(visibilityOnly) == 0 || !visibilityOnly[0]
 	out := append(make([]wire.NavigationReference, 0, len(refs)), refs...)
 	groups := map[string][]int{}
 	for i, ref := range refs {
@@ -87,7 +90,9 @@ func (s *Navigation) ResolveNavigationWorkspace(
 			continue
 		}
 		jobID := ref.WorkerID
-		if jobID == "" && (ref.Status == wire.NavigationPending || ref.WorkspaceKey != "") {
+		if p != nil && p.Outside.ID != "" && ref.RootID == p.Outside.ID {
+			jobID = ""
+		} else if jobID == "" && (ref.Status == wire.NavigationPending || ref.WorkspaceKey != "") {
 			jobID = msg.WorkerID
 		}
 		groups[jobID] = append(groups[jobID], i)
@@ -97,7 +102,7 @@ func (s *Navigation) ResolveNavigationWorkspace(
 		for _, position := range positions {
 			batch = append(batch, refs[position])
 		}
-		resolved := s.ResolveNavigationJob(ctx, person, sessionID, p, jobID, batch)
+		resolved := s.resolveNavigationJob(ctx, person, sessionID, p, jobID, batch, trackOnOpen)
 		for i, position := range positions {
 			out[position] = resolved[i]
 		}
@@ -115,7 +120,22 @@ func (s *Navigation) ResolveNavigationJob(
 	jobID string,
 	refs []wire.NavigationReference,
 ) []wire.NavigationReference {
+	return s.resolveNavigationJob(ctx, person, sessionID, p, jobID, refs, true)
+}
+
+func (s *Navigation) resolveNavigationJob(
+	ctx context.Context,
+	person people.Person,
+	sessionID string,
+	p *project.Project,
+	jobID string,
+	refs []wire.NavigationReference,
+	trackOnOpen bool,
+) []wire.NavigationReference {
 	if jobID == "" {
+		if !trackOnOpen {
+			return s.sourceWorkspace.ResolveNavigationPathsForVisibility(ctx, p, sourcebranch.Trunk, sessionID, refs)
+		}
 		return s.sourceWorkspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, sessionID, refs)
 	}
 	unavailable := func(workspaceKey string, reason wire.NavigationUnavailableReason) []wire.NavigationReference {

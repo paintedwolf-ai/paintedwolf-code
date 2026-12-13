@@ -53,7 +53,7 @@ func TestVisibleLocationsAdmitCompleteOutsideAddressesWithoutFilesystem(t *testi
 		"`/does-not-exist/single/sibling.txt`, and " +
 		"[hosts](/etc/hosts)."
 
-	refs := BuildProjectPathReferencesWithOptions(p, prose, nil, opts)
+	refs := BuildProjectPathReferences(p, prose, nil, "", opts)
 	if len(refs) != 6 {
 		t.Fatalf("expected 6 references (5 admitted pending + 1 explicit unavailable), got %d: %+v", len(refs), refs)
 	}
@@ -90,7 +90,7 @@ func TestVisibleLocationsNeverReplaceBoundFileID(t *testing.T) {
 	opts := BuildOptions{
 		VisibleLocations: []VisibleLocation{{LocationID: "loc-scratch", Anchor: "does-not-exist/scratch/chat1"}},
 	}
-	refs := BuildProjectPathReferencesWithOptions(p, "See `/does-not-exist/scratch/chat1/recorded.txt`.", ctx, opts)
+	refs := BuildProjectPathReferences(p, "See `/does-not-exist/scratch/chat1/recorded.txt`.", ctx, "", opts)
 	if len(refs) != 1 || refs[0].FileID != "recorded-id" || refs[0].LocationID != "loc-scratch" || refs[0].Status != api.NavigationResolved {
 		t.Fatalf("bound file ID or location ID was replaced or lost: %+v", refs)
 	}
@@ -106,7 +106,7 @@ func TestVisibleLocationsPickMostSpecificOverlappingAnchorAndPersistLocationID(t
 		},
 	}
 	prose := "See `/var/work/root.yml`, `/var/work/sub/nested.yml`, and `/var/work/sub/exact.yml`."
-	refs := BuildProjectPathReferencesWithOptions(p, prose, nil, opts)
+	refs := BuildProjectPathReferences(p, prose, nil, "", opts)
 	if len(refs) != 3 {
 		t.Fatalf("refs = %+v", refs)
 	}
@@ -123,5 +123,46 @@ func TestVisibleLocationsPickMostSpecificOverlappingAnchorAndPersistLocationID(t
 	}
 	if len(decoded.Refs) != 3 || decoded.Refs[0].LocationID != "loc-parent" || decoded.Refs[1].LocationID != "loc-child" || decoded.Refs[2].LocationID != "loc-exact" {
 		t.Fatalf("location_id did not survive persistence round-trip: %+v", decoded.Refs)
+	}
+}
+
+func TestVisibleLocationsStampBareBoundAndAmbiguousOutsideCandidates(t *testing.T) {
+	p := &project.Project{ID: "p", Outside: project.Root{ID: "outside"}}
+	ctx := &api.SourceContext{
+		Locations: []api.NavigationTarget{
+			{ProjectID: "p", RootID: "outside", Path: "var/scratch/chat1/docker-compose.yml", EntryKind: api.NavigationEntryKindFile, FileID: "file-unique"},
+			{ProjectID: "p", RootID: "outside", Path: "var/scratch/chat1/a/shared.yml", EntryKind: api.NavigationEntryKindFile, FileID: "file-a"},
+			{ProjectID: "p", RootID: "outside", Path: "var/scratch/chat2/b/shared.yml", EntryKind: api.NavigationEntryKindFile, FileID: "file-b"},
+		},
+	}
+	opts := BuildOptions{
+		VisibleLocations: []VisibleLocation{
+			{LocationID: "loc-1", Anchor: "var/scratch/chat1"},
+			{LocationID: "loc-2", Anchor: "var/scratch/chat2"},
+		},
+	}
+	refs := BuildProjectPathReferences(p, "Updated `docker-compose.yml` and `shared.yml`.", ctx, "", opts)
+	if len(refs) != 2 {
+		t.Fatalf("refs = %+v", refs)
+	}
+	if refs[0].FileID != "file-unique" || refs[0].LocationID != "loc-1" || refs[0].Status != api.NavigationResolved {
+		t.Fatalf("bare-name bound outside ref missed LocationID: %+v", refs[0])
+	}
+	if refs[1].Status != api.NavigationAmbiguous || len(refs[1].Candidates) != 2 {
+		t.Fatalf("ambiguous outside ref = %+v", refs[1])
+	}
+	if refs[1].Candidates[0].LocationID != "loc-1" || refs[1].Candidates[1].LocationID != "loc-2" {
+		t.Fatalf("ambiguous outside candidates missed LocationID: %+v", refs[1].Candidates)
+	}
+	encoded, err := sourceref.EncodeMetadata(refs, ctx)
+	if err != nil {
+		t.Fatalf("encode metadata: %v", err)
+	}
+	decoded, err := sourceref.DecodeMetadata(encoded)
+	if err != nil {
+		t.Fatalf("decode metadata: %v", err)
+	}
+	if decoded.Refs[0].LocationID != "loc-1" || decoded.Refs[1].Candidates[0].LocationID != "loc-1" || decoded.Refs[1].Candidates[1].LocationID != "loc-2" {
+		t.Fatalf("candidate location_id lost across reload: %+v", decoded.Refs)
 	}
 }

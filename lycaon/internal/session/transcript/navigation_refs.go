@@ -43,23 +43,49 @@ func (m *Service) NavigationRefs(ctx context.Context, sessionID string, msgs []a
 			visibleLocations = locs
 		}
 	}
+	areasCache := map[string]projectroot.SessionAreas{}
+	areasFor := func(id string) projectroot.SessionAreas {
+		id = strings.TrimSpace(id)
+		if m.scratch == nil || id == "" {
+			return projectroot.SessionAreas{}
+		}
+		if cached, ok := areasCache[id]; ok {
+			return cached
+		}
+		areas, err := m.scratch.SessionAreasFor(ctx, id)
+		if err != nil {
+			areas = projectroot.SessionAreas{}
+		}
+		areasCache[id] = areas
+		return areas
+	}
 	for i := range msgs {
 		if messageNeedsNavigationRefs(msgs[i]) {
 			contextProject := *p
 			contextProject.Roots = navigationRootAliases(aliases)
+			ownerSessionID := sess.ID
+			if msgs[i].WorkerSummary != nil && strings.TrimSpace(msgs[i].WorkerSummary.ChildSessionID) != "" {
+				ownerSessionID = strings.TrimSpace(msgs[i].WorkerSummary.ChildSessionID)
+			}
 			if m.workerQueue != nil && msgs[i].WorkerID != "" {
-				if task, ok := m.workerQueue.Get(msgs[i].WorkerID); ok && task != nil && task.ProjectID == p.ID && task.EffectiveScope().IsWrite() {
-					if branchRoots, err := workspace.BranchRootAddresses(task.WorkspaceRoot); err == nil {
-						contextProject.Roots = append(contextProject.Roots, navigationRootAliases(branchRoots)...)
+				if task, ok := m.workerQueue.Get(msgs[i].WorkerID); ok && task != nil && task.ProjectID == p.ID {
+					if ownerSessionID == sess.ID && strings.TrimSpace(task.ChildSessionID) != "" {
+						ownerSessionID = strings.TrimSpace(task.ChildSessionID)
+					}
+					if task.EffectiveScope().IsWrite() {
+						if branchRoots, err := workspace.BranchRootAddresses(task.WorkspaceRoot); err == nil {
+							contextProject.Roots = append(contextProject.Roots, navigationRootAliases(branchRoots)...)
+						}
 					}
 				}
 			}
-			msgs[i].NavigationRefs = navigationref.BuildProjectPathReferencesWithOptions(
+			msgs[i].NavigationRefs = navigationref.BuildProjectPathReferences(
 				&contextProject,
 				msgs[i].Content,
 				msgs[i].SourceContext,
+				sess.WorkspaceRootID,
 				navigationref.BuildOptions{
-					ActiveRootID:     sess.WorkspaceRootID,
+					SessionAreas:     areasFor(ownerSessionID),
 					VisibleLocations: visibleLocations,
 				},
 			)

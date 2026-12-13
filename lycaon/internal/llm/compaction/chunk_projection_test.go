@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -133,7 +134,7 @@ func TestCompactionRetainsPinsAndCompleteToolExchange(t *testing.T) {
 func TestChunkProjectionUpdatesToolResultBody(t *testing.T) {
 	canonical := []api.Message{{ID: "tool", Role: api.MessageRoleTool, Content: "original", ToolResult: &api.ToolResult{Content: "original", ToolCallID: "call"}}}
 	msg := applyChunkProjection(ContextMessageFromAPI(canonical[0]), messageview.ChunkProjection{
-		Content: "residue", Meta: &api.CompactedChunkMeta{Strategy: "spill_index"}})
+		Content: "residue", Meta: &api.CompactedChunkMeta{Strategy: "spill_index"}}, projectroot.SessionAreas{})
 	out := ContextMessagesToAPI([]ContextMessage{msg}, canonical)
 	if out[0].ToolResult.Content != "residue" || canonical[0].ToolResult.Content != "original" {
 		t.Fatal("tool result body disagrees with prompt projection")

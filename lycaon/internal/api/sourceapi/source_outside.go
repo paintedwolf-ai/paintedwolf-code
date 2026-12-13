@@ -154,6 +154,25 @@ func (s *Workspace) ownsScratch(ctx context.Context, chatID, abs string) bool {
 	return err == nil && session.ParentSessionID == chatID
 }
 
+// ownsSessionArea reports whether abs lies in the scratch or session-output of chat or one of its workers.
+func (s *Workspace) ownsSessionArea(ctx context.Context, chatID, abs string) bool {
+	if s.ownsScratch(ctx, chatID, abs) {
+		return true
+	}
+	_, owner, ok := s.ScratchFolders.OutputOwnerForPath(ctx, abs)
+	if !ok {
+		return false
+	}
+	if owner == chatID {
+		return true
+	}
+	if s.SessionQueries == nil {
+		return false
+	}
+	session, err := s.SessionQueries.Get(ctx, owner)
+	return err == nil && session.ParentSessionID == chatID
+}
+
 // isOutsideProgramTempPath reports whether abs lies inside a session's program temp dir.
 func (s *Workspace) isOutsideProgramTempPath(ctx context.Context, abs string) bool {
 	if s.isProgramTempPath(ctx, abs) {
@@ -196,7 +215,7 @@ func (s *Workspace) admitOutsideNavigationLocation(ctx context.Context, p *proje
 		return sourceledger.ChatLocation{}, false
 	}
 	canonicalAbs := fspath.CanonicalPath(abs)
-	if confine.CurrentControlPlane().Contains(canonicalAbs) && !s.ownsScratch(ctx, location.SessionID, abs) {
+	if confine.CurrentControlPlane().Contains(canonicalAbs) && !s.ownsSessionArea(ctx, location.SessionID, abs) {
 		return sourceledger.ChatLocation{}, false
 	}
 	if location.Kind != sourceledger.ChatLocationFile && confine.ClassifyBlockedWrite(abs).Kind != confine.WriteSubjectOrdinary {

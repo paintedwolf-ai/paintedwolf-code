@@ -14,14 +14,24 @@ import (
 )
 
 func (s *Workspace) ResolveNavigationPaths(ctx context.Context, p *project.Project, branch sourcebranch.ID, sessionID string, refs []wire.NavigationReference) []wire.NavigationReference {
+	return s.resolveNavigationPaths(ctx, p, branch, sessionID, refs, true)
+}
+
+// ResolveNavigationPathsForVisibility re-verifies live admission and entry kind
+// without reading or importing file contents into the ledger.
+func (s *Workspace) ResolveNavigationPathsForVisibility(ctx context.Context, p *project.Project, branch sourcebranch.ID, sessionID string, refs []wire.NavigationReference) []wire.NavigationReference {
+	return s.resolveNavigationPaths(ctx, p, branch, sessionID, refs, false)
+}
+
+func (s *Workspace) resolveNavigationPaths(ctx context.Context, p *project.Project, branch sourcebranch.ID, sessionID string, refs []wire.NavigationReference, trackOnOpen bool) []wire.NavigationReference {
 	out := make([]wire.NavigationReference, 0, len(refs))
 	for _, ref := range refs {
-		out = append(out, s.resolveNavigationPath(ctx, p, branch, sessionID, ref))
+		out = append(out, s.resolveNavigationPath(ctx, p, branch, sessionID, ref, trackOnOpen))
 	}
 	return out
 }
 
-func (s *Workspace) resolveNavigationPath(ctx context.Context, p *project.Project, branch sourcebranch.ID, sessionID string, ref wire.NavigationReference) wire.NavigationReference {
+func (s *Workspace) resolveNavigationPath(ctx context.Context, p *project.Project, branch sourcebranch.ID, sessionID string, ref wire.NavigationReference, trackOnOpen bool) wire.NavigationReference {
 	ref.Deleted = false
 	var file sourceledger.BranchHead
 	if ref.FileID != "" {
@@ -39,7 +49,7 @@ func (s *Workspace) resolveNavigationPath(ctx context.Context, p *project.Projec
 	scoped := p
 	if p != nil && p.Outside.ID != "" && ref.RootID == p.Outside.ID {
 		if ref.FileID == "" {
-			return s.resolveOutsideLocationNavigation(ctx, p, sessionID, ref)
+			return s.resolveOutsideLocationNavigation(ctx, p, sessionID, ref, trackOnOpen)
 		}
 		heldRoot, heldPath, err := s.SourceLedger.HeldFileAddress(ctx, p.ID, ref.FileID)
 		if err != nil || heldRoot != p.Outside.ID || heldPath != ref.Path {
@@ -88,7 +98,12 @@ func (s *Workspace) resolveNavigationPath(ctx context.Context, p *project.Projec
 	return ref
 }
 
-func (s *Workspace) resolveOutsideLocationNavigation(ctx context.Context, p *project.Project, sessionID string, ref wire.NavigationReference) wire.NavigationReference {
+func (s *Workspace) resolveOutsideLocationNavigation(ctx context.Context, p *project.Project, sessionID string, ref wire.NavigationReference, trackOnOpen bool) wire.NavigationReference {
+	// An explicit authored link that had no covering location at parse time stays
+	// unavailable and must never acquire an unrelated later location.
+	if ref.Status == wire.NavigationUnavailable && ref.LocationID == "" {
+		return ref
+	}
 	location, admitted := s.admitOutsideNavigationLocation(ctx, p, sessionID, ref.Path, ref.LocationID)
 	if !admitted {
 		ref.Status = wire.NavigationUnavailable
@@ -107,6 +122,16 @@ func (s *Workspace) resolveOutsideLocationNavigation(ctx context.Context, p *pro
 		defer func() { _ = entry.File.Close() }()
 		if s.isOutsideProgramTempPath(ctx, entry.File.Name()) {
 			ref.Status = wire.NavigationUnavailable
+			return ref
+		}
+		if !trackOnOpen {
+			info, statErr := entry.File.Stat()
+			if statErr != nil || !info.Mode().IsRegular() {
+				ref.Status = wire.NavigationUnavailable
+				return ref
+			}
+			ref.Status = wire.NavigationResolved
+			ref.EntryKind = wire.NavigationEntryKindFile
 			return ref
 		}
 		observed, obsErr := observeOutsideFile(entry.File)

@@ -145,3 +145,86 @@ func TestNavigationRefsUsesVisibleLocationProvider(t *testing.T) {
 		t.Fatalf("second ref = %+v", msgs[0].NavigationRefs[1])
 	}
 }
+
+func TestResolveNavigationReverifiesOutsideRefsOnVisibilityAndPropagatesCandidateLocationID(t *testing.T) {
+	content := "Check `/tmp/scratch/a.yml`, `/tmp/scratch/b.yml`, [hosts](/etc/hosts), and `shared.yml`."
+	hash := store.NavigationContentHash(content)
+	st := &stubTranscript{
+		msg: api.Message{
+			ID:      "m1",
+			Role:    api.MessageRoleAssistant,
+			Content: content,
+			NavigationRefs: []api.NavigationReference{
+				{ID: "ref-0", ProjectID: "p1", RootID: "outside", Path: "tmp/scratch/a.yml", LocationID: "loc-a", Status: api.NavigationResolved, EntryKind: api.NavigationEntryKindFile},
+				{ID: "ref-1", ProjectID: "p1", RootID: "outside", Path: "tmp/scratch/b.yml", FileID: "bound-b", LocationID: "loc-a", Status: api.NavigationResolved, EntryKind: api.NavigationEntryKindFile},
+				{ID: "ref-2", ProjectID: "p1", RootID: "outside", Path: "etc/hosts", Explicit: true, Status: api.NavigationUnavailable},
+				{
+					ID: "ref-3", ProjectID: "p1", Path: "shared.yml", Status: api.NavigationAmbiguous,
+					Candidates: []api.NavigationTarget{
+						{ProjectID: "p1", RootID: "outside", Path: "tmp/scratch/a/shared.yml", FileID: "file-a", LocationID: "loc-a", EntryKind: api.NavigationEntryKindFile},
+					},
+				},
+			},
+		},
+	}
+	svc := New(
+		stubSessions{sess: &api.Session{ID: "chat-1", ProjectID: "p1"}},
+		st, nil, nil, stubWorkspace{},
+	)
+	svc.SetProjects(stubProjects{p: &project.Project{ID: "p1", Outside: project.Root{ID: "outside"}}})
+
+	hidden := true
+	seenIDs := []string{}
+	resolver := func(_ context.Context, _ *project.Project, _ api.Message, refs []api.NavigationReference) []api.NavigationReference {
+		out := append([]api.NavigationReference{}, refs...)
+		for i := range out {
+			seenIDs = append(seenIDs, out[i].ID)
+			if hidden {
+				out[i].Status = api.NavigationUnavailable
+			} else {
+				out[i].Status = api.NavigationResolved
+				out[i].EntryKind = api.NavigationEntryKindFile
+			}
+		}
+		return out
+	}
+
+	// Pass 1 (hidden): re-verifies ref-0 and ref-1; skips explicit no-anchor ref-2 and ambiguous ref-3.
+	vis1, err := svc.ResolveNavigation(t.Context(), "chat-1", api.ResolveMessageNavigationRequest{MessageID: "m1", ContentSHA256: hash}, resolver)
+	if err != nil {
+		t.Fatalf("visibility pass 1: %v", err)
+	}
+	if len(seenIDs) != 2 || seenIDs[0] != "ref-0" || seenIDs[1] != "ref-1" {
+		t.Fatalf("expected only ref-0 and ref-1 to be re-verified, saw %v", seenIDs)
+	}
+	if vis1.References[0].Status != api.NavigationUnavailable || vis1.References[1].Status != api.NavigationUnavailable {
+		t.Fatalf("hidden refs must become unavailable on visibility check: %+v", vis1.References)
+	}
+
+	// Pass 2 (location restored): next visibility check restores both ref-0 and ref-1 to resolved.
+	hidden = false
+	seenIDs = nil
+	vis2, err := svc.ResolveNavigation(t.Context(), "chat-1", api.ResolveMessageNavigationRequest{MessageID: "m1", ContentSHA256: hash}, resolver)
+	if err != nil {
+		t.Fatalf("visibility pass 2: %v", err)
+	}
+	if vis2.References[0].Status != api.NavigationResolved || vis2.References[0].FileID != "" || vis2.References[1].Status != api.NavigationResolved || vis2.References[1].FileID != "bound-b" {
+		t.Fatalf("restored visibility check = %+v", vis2.References)
+	}
+
+	// Candidate selection propagates candidate.LocationID to resolver.
+	idx := 0
+	var selectedLocID string
+	clickRes, err := svc.ResolveNavigation(t.Context(), "chat-1", api.ResolveMessageNavigationRequest{
+		MessageID: "m1", ContentSHA256: hash, ReferenceID: "ref-3", CandidateIndex: &idx,
+	}, func(_ context.Context, _ *project.Project, _ api.Message, refs []api.NavigationReference) []api.NavigationReference {
+		selectedLocID = refs[0].LocationID
+		return refs
+	})
+	if err != nil {
+		t.Fatalf("candidate click: %v", err)
+	}
+	if selectedLocID != "loc-a" || len(clickRes.References) != 1 || clickRes.References[0].LocationID != "loc-a" {
+		t.Fatalf("candidate LocationID was not propagated: selected=%q res=%+v", selectedLocID, clickRes.References)
+	}
+}
