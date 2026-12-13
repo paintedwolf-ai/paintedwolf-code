@@ -163,7 +163,7 @@ def checkout_controller(environment, argv=()):
     return 0
 
 
-def select_secrets_check_controller(environment):
+def select_probe_controller(environment):
     """Bind release-secrets-check to immutable main controller tooling for both workflow_call and dispatch."""
     event = environment.get("GITHUB_EVENT_NAME", "")
     ref = environment.get("GITHUB_REF", "")
@@ -177,7 +177,7 @@ def select_secrets_check_controller(environment):
         require_main_ancestor(source, controller)
     else:
         if event != "workflow_dispatch" or ref != "refs/heads/main":
-            raise ValueError("standalone release-secrets-check dispatch must run on refs/heads/main")
+            raise ValueError("standalone release probe dispatch must run on refs/heads/main")
         controller = commit(environment.get("GITHUB_WORKFLOW_SHA"))
         require_main_ancestor(controller, main_head)
         source = commit(environment.get("GITHUB_SHA"))
@@ -185,8 +185,8 @@ def select_secrets_check_controller(environment):
     return {"controller_sha": controller, "source_sha": source}
 
 
-def write_secrets_check_controller(environment):
-    record = select_secrets_check_controller(environment)
+def write_probe_controller(environment):
+    record = select_probe_controller(environment)
     with open(environment["GITHUB_OUTPUT"], "a") as output:
         output.write(f"controller_sha={record['controller_sha']}\nsource_sha={record['source_sha']}\n")
     return 0
@@ -229,8 +229,8 @@ def cli(argv=None):
         return checkout_controller(os.environ, args[1:])
     if args == ["release-controller"]:
         return write_release_controller(os.environ)
-    if args == ["secrets-check-controller"]:
-        return write_secrets_check_controller(os.environ)
+    if args == ["probe-controller"]:
+        return write_probe_controller(os.environ)
     return main()
 
 

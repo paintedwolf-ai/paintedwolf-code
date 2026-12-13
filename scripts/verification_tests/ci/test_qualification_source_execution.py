@@ -180,19 +180,19 @@ class QualificationSourceTests(unittest.TestCase):
                 patch.object(source, "checkout_source", return_value=0) as checked, \
                 patch.object(source, "checkout_controller", return_value=0) as ctrl_chk, \
                 patch.object(source, "write_release_controller", return_value=0) as release_ctrl, \
-                patch.object(source, "write_secrets_check_controller", return_value=0) as secrets_ctrl, \
+                patch.object(source, "write_probe_controller", return_value=0) as probe_ctrl, \
                 patch.object(source, "main", return_value=0) as default:
             self.assertEqual(source.cli(["checkout"]), 0)
             self.assertEqual(source.cli(["checkout-source", "--allow-tooling-drift"]), 0)
             self.assertEqual(source.cli(["checkout-controller", "--target", ".release-controller"]), 0)
             self.assertEqual(source.cli(["release-controller"]), 0)
-            self.assertEqual(source.cli(["secrets-check-controller"]), 0)
+            self.assertEqual(source.cli(["probe-controller"]), 0)
             self.assertEqual(source.cli([]), 0)
         bound.assert_called_once()
         checked.assert_called_once_with(source.os.environ, ["--allow-tooling-drift"])
         ctrl_chk.assert_called_once_with(source.os.environ, ["--target", ".release-controller"])
         release_ctrl.assert_called_once()
-        secrets_ctrl.assert_called_once()
+        probe_ctrl.assert_called_once()
         default.assert_called_once()
 
 
@@ -290,7 +290,7 @@ class ReleaseControllerOperationalTests(unittest.TestCase):
                     with self.subTest(env=env), self.assertRaisesRegex(ValueError, "ancestor"):
                         source.select_release_controller(env)
 
-    def test_secrets_check_controller_binds_immutable_main_for_dispatch_and_workflow_call(self):
+    def test_probe_controller_binds_immutable_main_for_dispatch_and_workflow_call(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory) / "repo"
             repo.mkdir()
@@ -304,37 +304,37 @@ class ReleaseControllerOperationalTests(unittest.TestCase):
             (repo / "VERSION").write_text("1.0.1-dev.1\n")
             feature = self._commit(repo, "Feature branch")
             subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
-            output = Path(directory) / "secrets_output"
+            output = Path(directory) / "probe_output"
 
             with patch.object(source, "ROOT", repo):
                 # Standalone workflow_dispatch on main succeeds and binds immutable main_tip.
                 dispatch_main = dict(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
                                      GITHUB_WORKFLOW_SHA=main_tip, GITHUB_SHA=main_tip, GITHUB_OUTPUT=str(output))
-                self.assertEqual(source.write_secrets_check_controller(dispatch_main), 0)
+                self.assertEqual(source.write_probe_controller(dispatch_main), 0)
                 rows = dict(line.split("=", 1) for line in output.read_text().splitlines())
                 self.assertEqual(rows, {"controller_sha": main_tip, "source_sha": main_tip})
 
-                # Standalone workflow_dispatch on non-main branch is refused before any secret job runs.
+                # Standalone workflow_dispatch on non-main branch is refused before any probe job runs.
                 with self.assertRaisesRegex(ValueError, "refs/heads/main"):
-                    source.select_secrets_check_controller(dict(
+                    source.select_probe_controller(dict(
                         GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/feature",
                         GITHUB_WORKFLOW_SHA=feature, GITHUB_SHA=feature))
 
                 # Reusable workflow_call from release/qualification with bound main controller and historical source succeeds.
-                called = source.select_secrets_check_controller(dict(
+                called = source.select_probe_controller(dict(
                     GITHUB_EVENT_NAME="push", GITHUB_REF="refs/tags/v1.0.0",
                     CONTROLLER_SHA=main_tip, SOURCE_SHA=historical))
                 self.assertEqual(called, {"controller_sha": main_tip, "source_sha": historical})
 
                 # Reusable workflow_call with non-main source is refused.
                 with self.assertRaisesRegex(ValueError, "ancestor"):
-                    source.select_secrets_check_controller(dict(
+                    source.select_probe_controller(dict(
                         GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
                         CONTROLLER_SHA=main_tip, SOURCE_SHA=feature))
 
                 # Reusable workflow_call with non-main controller is refused.
                 with self.assertRaisesRegex(ValueError, "ancestor"):
-                    source.select_secrets_check_controller(dict(
+                    source.select_probe_controller(dict(
                         GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/feature",
                         CONTROLLER_SHA=feature, SOURCE_SHA=feature))
 
