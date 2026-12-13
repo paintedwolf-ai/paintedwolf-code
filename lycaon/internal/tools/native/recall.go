@@ -40,6 +40,13 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 	if err != nil {
 		return "", recallReject(err)
 	}
+	if recordReq == nil && isRecordOnlyRecallTurn(tctx) {
+		return "", &toolrejection.ToolReject{
+			Code:      recallScopeNotPermitted,
+			Retryable: false,
+			Data:      map[string]any{"reason": "recall is restricted to authorized record views on this surface"},
+		}
+	}
 	query, _ := args["query"].(string)
 	if strings.TrimSpace(query) == "" && args["history"] == nil && recordReq == nil {
 		return "", &toolrejection.ToolReject{
@@ -96,6 +103,24 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 		return "", fmt.Errorf("encode recall result: %w", err)
 	}
 	return string(raw), nil
+}
+
+func isRecordOnlyRecallTurn(tctx tools.ToolContext) bool {
+	if len(tctx.Turn.TurnOfferedToolSchemas) == 0 {
+		return false
+	}
+	schema, ok := tctx.Turn.TurnOfferedToolSchemas[recall.ToolName]
+	if !ok || schema == nil {
+		return false
+	}
+	props, ok := schema["properties"].(map[string]any)
+	if !ok {
+		return false
+	}
+	_, hasRecord := props["record"]
+	_, hasQuery := props["query"]
+	_, hasHistory := props["history"]
+	return hasRecord && !hasQuery && !hasHistory
 }
 
 func parseWindowArgs(args map[string]any) (*recall.WindowRequest, error) {

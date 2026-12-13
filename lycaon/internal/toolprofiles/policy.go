@@ -53,12 +53,29 @@ func (p *ProfilePolicyEngine) RecallViewPolicy(ctx context.Context, profileID st
 	if p == nil {
 		return sandbox.RecallViewPolicy{}
 	}
+	var pol sandbox.RecallViewPolicy
 	if source, ok := p.boundary.(interface {
 		RecallViewPolicy(context.Context, string, map[string]string) sandbox.RecallViewPolicy
 	}); ok {
-		return source.RecallViewPolicy(ctx, profileID, viewOps)
+		pol = source.RecallViewPolicy(ctx, profileID, viewOps)
 	}
-	return sandbox.RecallViewPolicy{}
+	if denied, _ := p.runtimeDenied("recall"); denied {
+		pol.RecallExplicitlyDenied = true
+		pol.RecallAllowed = false
+	}
+	if pol.OperationDenies == nil {
+		pol.OperationDenies = make(map[string]bool)
+	}
+	for _, op := range viewOps {
+		if op == "" {
+			continue
+		}
+		if denied, _ := p.runtimeDenied(op); denied {
+			pol.OperationDenies[op] = true
+			delete(pol.OperationGrants, op)
+		}
+	}
+	return pol
 }
 
 // Evaluate checks whether a tool is allowed for the profile.

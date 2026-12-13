@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -128,13 +129,48 @@ func (e *Metadata) projectRecallMeta(ctx context.Context, meta tools.ToolMeta, f
 		return e.enrichToolMeta(ctx, meta, filter), true
 	}
 	reg := recall.NewStockRecordRegistry()
-	pol := source.RecallViewPolicy(ctx, filter.ProfileID, reg.RegisteredViewOperations())
+	viewOps := reg.RegisteredViewOperations()
+	pol := source.RecallViewPolicy(ctx, filter.ProfileID, viewOps)
+
+	// Distinguish an absent general recall grant on a legacy scan-only profile
+	// from an explicit turn/workflow restriction that disallowed recall despite
+	// a profile grant.
+	recallExplicitlyDenied := pol.RecallExplicitlyDenied || (pol.RecallAllowed && !recallAllowed)
+	opGrants := maps.Clone(pol.OperationGrants)
+	opDenies := maps.Clone(pol.OperationDenies)
+	if opDenies == nil {
+		opDenies = make(map[string]bool)
+	}
+	// Intersect every registered view operation (scan and non-scan) with active
+	// listing authority so a constrained turn never grants excluded operations.
+	for _, op := range viewOps {
+		if op == "" {
+			continue
+		}
+		opDecision, err := tools.EvaluateListVisible(ctx, e.policy, platform.PolicyContext{
+			ProfileID:  filter.ProfileID,
+			ToolAccess: filter.ToolAccess,
+			ToolName:   op,
+		})
+		if err != nil || (opDecision != nil && opDecision.Blocked) {
+			opDenies[op] = true
+			delete(opGrants, op)
+			continue
+		}
+		if _, retired := toolcontract.Retired(op); !retired {
+			if opDecision == nil || !opDecision.Allowed {
+				opDenies[op] = true
+				delete(opGrants, op)
+			}
+		}
+	}
+
 	surface := recall.ResolveRecordSurface(reg, recall.RecordPolicyInput{
 		RecallAllowed:          recallAllowed && pol.RecallAllowed,
-		RecallExplicitlyDenied: pol.RecallExplicitlyDenied,
+		RecallExplicitlyDenied: recallExplicitlyDenied,
 		ViewGrants:             pol.ViewGrants,
-		OperationGrants:        pol.OperationGrants,
-		OperationDenies:        pol.OperationDenies,
+		OperationGrants:        opGrants,
+		OperationDenies:        opDenies,
 	})
 	if !surface.OfferRecall {
 		return tools.ToolMeta{}, false
