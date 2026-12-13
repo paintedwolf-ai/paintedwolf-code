@@ -255,11 +255,10 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	}
 	deliverCtx := ctx
 	if res != nil && res.Decision != nil && raised.HasCode(res.Decision.Code) {
-		if sub := raised.FeedbackFor(res.Decision.Code).Subject; sub != nil {
-			meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
-			meta.RaisedSubject = sub
-			deliverCtx = guidance.WithAdvisoryDeliveryMeta(ctx, meta)
-		}
+		meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
+		meta.HasRaisedFeedback = true
+		meta.RaisedSubject = raised.FeedbackFor(res.Decision.Code).Subject
+		deliverCtx = guidance.WithAdvisoryDeliveryMeta(ctx, meta)
 	}
 	delivered, facts = m.feedback.DeliverPostToolResult(deliverCtx, oar.AnchorToolPost, output, res)
 	return delivered, facts

@@ -309,15 +309,16 @@ func BoundRetentionDetail(fullText string, maxBytes int) (string, bool) {
 // AdvisoryDeliveryMeta binds an optional post-invoke warning delivery to the
 // current session, revision, occurrence, output namespace, and shared budget.
 type AdvisoryDeliveryMeta struct {
-	SessionID        string
-	ProjectID        string
-	ToolName         string
-	ToolCallID       string
-	OccurrenceKey    string
-	Revision         string
-	SessionOutputDir string
-	Budget           *AdvisoryBudget
-	RaisedSubject    *api.FeedbackSubject
+	SessionID         string
+	ProjectID         string
+	ToolName          string
+	ToolCallID        string
+	OccurrenceKey     string
+	Revision          string
+	SessionOutputDir  string
+	Budget            *AdvisoryBudget
+	HasRaisedFeedback bool
+	RaisedSubject     *api.FeedbackSubject
 }
 
 type advisoryDeliveryMetaKey struct{}

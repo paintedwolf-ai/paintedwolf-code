@@ -348,4 +348,40 @@ func TestEnrichToolReplacesMatchingFeedbackByTrustedIdentityAndScreensSubjects(t
 		t.Fatalf("fail-closed EnrichTool altered unaffected sibling: %+v", unavailFacts.Feedback[1])
 	}
 	assertNoSecretInFeedback(t, "fail-closed EnrichTool", unavailOut, unavailFacts.Feedback)
+
+	// 4. Inverse shape: selected raised entry has nil Subject on ToolFeedback
+	// while Details carries "subject" matching a later sibling's Subject.
+	// Replacement identity MUST use the nil original Subject (index 0) and
+	// MUST NOT replace the sibling (index 1).
+	fbSvc.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{
+		DataDir:                dataDir,
+		OutputViews:            views,
+		CommitAdvisoryEvidence: sqlStore.Evidence.CommitAdvisoryDetail,
+		ScreenText: func(ctx context.Context, _ string, text string) (string, error) {
+			return matcher.RedactString(ctx, text), nil
+		},
+	})
+	inverseRaised := guidance.ToolResultFacts{}.
+		WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
+			"subject":                        map[string]any{"kind": "file", "id": "sibling.go"},
+			"grep_input_path":                "/tmp/" + syntheticSecret + ".go",
+			"grep_stop_line":                 1,
+			"grep_stop_resource":             "regex_work_steps",
+			"grep_lines_emitted_before_stop": 0,
+			"grep_stopped_count":             1,
+			"grep_stopped_inputs":            []string{"/tmp/" + syntheticSecret + ".go:1"},
+			"grep_searched_files":            2,
+			"grep_matched_files":             1,
+		}, nil).
+		WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
+			"note": "sibling with matching Details.subject must stay untouched",
+		}, siblingSubj)
+	invOut, invFacts := toolResults.EnrichTool(mkCtx("inverse"), sess, "command", map[string]any{"command": "grep x ."}, "ok\n", inverseRaised, nil, 1)
+	if len(invFacts.Feedback) != 2 {
+		t.Fatalf("inverse EnrichTool expected 2 entries, got %d: %+v", len(invFacts.Feedback), invFacts.Feedback)
+	}
+	if invFacts.Feedback[1].Subject == nil || invFacts.Feedback[1].Subject.ID != "sibling.go" || invFacts.Feedback[1].Details["note"] != "sibling with matching Details.subject must stay untouched" {
+		t.Fatalf("inverse EnrichTool wrongly replaced sibling instead of nil-subject primary: %+v", invFacts.Feedback)
+	}
+	assertNoSecretInFeedback(t, "inverse EnrichTool", invOut, invFacts.Feedback)
 }

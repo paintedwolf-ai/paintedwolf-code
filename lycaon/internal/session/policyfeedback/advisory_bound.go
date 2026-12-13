@@ -61,6 +61,7 @@ type boundedWarnOutcome struct {
 	text        string
 	details     map[string]any
 	subject     *api.FeedbackSubject
+	hasOrig     bool
 	origSubject *api.FeedbackSubject
 	omitted     bool
 	overflow    bool
@@ -77,9 +78,16 @@ func (m *Service) boundOptionalPostInvokeWarn(
 	meta AdvisoryDeliveryMeta,
 ) boundedWarnOutcome {
 	rawDetails := Details(decision.Rule, decision.Data)
-	origSubject := meta.RaisedSubject
-	if origSubject == nil {
-		origSubject = Subject("", decision.Data)
+	// Keep selected raised occurrence identity (including nil Subject) completely
+	// independent from the display Subject derived for screened output.
+	hasOrig := meta.HasRaisedFeedback
+	var origSubject *api.FeedbackSubject
+	if hasOrig {
+		origSubject = meta.RaisedSubject
+	}
+	displaySubject := meta.RaisedSubject
+	if displaySubject == nil {
+		displaySubject = Subject("", decision.Data)
 	}
 	itemCap := guidance.OptionalPostInvokeCeiling(decision.Code)
 	ceiling := meta.Budget.RemainingFor(itemCap, needsSep)
@@ -88,7 +96,7 @@ func (m *Service) boundOptionalPostInvokeWarn(
 	// screening is absent or returns an error: never allow unscreened producer
 	// content to escape in inline text, feedback details, subject, or storage.
 	if m == nil || m.retention.ScreenText == nil {
-		return m.failClosedScreeningOutcome(ctx, decision, origSubject, ceiling, needsSep, meta)
+		return m.failClosedScreeningOutcome(ctx, decision, hasOrig, origSubject, ceiling, needsSep, meta)
 	}
 	screenInline := func(text string) (string, error) {
 		return m.retention.ScreenText(ctx, meta.SessionID, text)
@@ -96,49 +104,50 @@ func (m *Service) boundOptionalPostInvokeWarn(
 	screenedInitial, err := screenInline(initialBody)
 	if err != nil {
 		slog.WarnContext(ctx, "advisory inline screening failed closed", "code", decision.Code, "session_id", meta.SessionID, "error", err)
-		return m.failClosedScreeningOutcome(ctx, decision, origSubject, ceiling, needsSep, meta)
+		return m.failClosedScreeningOutcome(ctx, decision, hasOrig, origSubject, ceiling, needsSep, meta)
 	}
 	screenedDetails, err := screenDetailsMap(rawDetails, screenInline)
 	if err != nil {
 		slog.WarnContext(ctx, "advisory details screening failed closed", "code", decision.Code, "session_id", meta.SessionID, "error", err)
-		return m.failClosedScreeningOutcome(ctx, decision, origSubject, ceiling, needsSep, meta)
+		return m.failClosedScreeningOutcome(ctx, decision, hasOrig, origSubject, ceiling, needsSep, meta)
 	}
-	screenedSubject, err := screenFeedbackSubject(origSubject, screenInline)
+	screenedSubject, err := screenFeedbackSubject(displaySubject, screenInline)
 	if err != nil {
 		slog.WarnContext(ctx, "advisory subject screening failed closed", "code", decision.Code, "session_id", meta.SessionID, "error", err)
-		return m.failClosedScreeningOutcome(ctx, decision, origSubject, ceiling, needsSep, meta)
+		return m.failClosedScreeningOutcome(ctx, decision, hasOrig, origSubject, ceiling, needsSep, meta)
 	}
 
 	if ceiling > 0 && len(screenedInitial) <= ceiling && utf8.ValidString(screenedInitial) {
 		if meta.Budget != nil {
 			meta.Budget.Record(screenedInitial, needsSep)
 		}
-		return boundedWarnOutcome{text: screenedInitial, details: screenedDetails, subject: screenedSubject, origSubject: origSubject}
+		return boundedWarnOutcome{text: screenedInitial, details: screenedDetails, subject: screenedSubject, hasOrig: hasOrig, origSubject: origSubject}
 	}
 
 	// Retain authorized detail even when remaining inline budget is zero so
 	// omitted warnings do not drop full diagnostic custody.
 	ret := m.retainAdvisoryOverflow(ctx, decision, initialBody, meta)
 	if ret.unavailableReason == "screening_unavailable" {
-		return m.failClosedScreeningOutcome(ctx, decision, origSubject, ceiling, needsSep, meta)
+		return m.failClosedScreeningOutcome(ctx, decision, hasOrig, origSubject, ceiling, needsSep, meta)
 	}
 	details := attachAdvisoryRetentionDetails(screenedDetails, ret)
 	if ceiling <= 0 {
-		return boundedWarnOutcome{details: details, subject: screenedSubject, origSubject: origSubject, omitted: true, overflow: true, retention: ret}
+		return boundedWarnOutcome{details: details, subject: screenedSubject, hasOrig: hasOrig, origSubject: origSubject, omitted: true, overflow: true, retention: ret}
 	}
 	rendered, ok := renderBoundedAdvisory(ctx, decision, ceiling, toolreach.FromContext(ctx), ret, screenInline)
 	if !ok {
-		return boundedWarnOutcome{details: details, subject: screenedSubject, origSubject: origSubject, omitted: true, overflow: true, retention: ret}
+		return boundedWarnOutcome{details: details, subject: screenedSubject, hasOrig: hasOrig, origSubject: origSubject, omitted: true, overflow: true, retention: ret}
 	}
 	if meta.Budget != nil {
 		meta.Budget.Record(rendered, needsSep)
 	}
-	return boundedWarnOutcome{text: rendered, details: details, subject: screenedSubject, origSubject: origSubject, overflow: true, retention: ret}
+	return boundedWarnOutcome{text: rendered, details: details, subject: screenedSubject, hasOrig: hasOrig, origSubject: origSubject, overflow: true, retention: ret}
 }
 
 func (m *Service) failClosedScreeningOutcome(
 	ctx context.Context,
 	decision *oar.Decision,
+	hasOrig bool,
 	origSubject *api.FeedbackSubject,
 	ceiling int,
 	needsSep bool,
@@ -153,18 +162,18 @@ func (m *Service) failClosedScreeningOutcome(
 		safeDetails[oar.PolicyRuleDetailKey] = decision.Rule
 	}
 	if ceiling <= 0 {
-		return boundedWarnOutcome{details: safeDetails, origSubject: origSubject, omitted: true, overflow: true, retention: ret}
+		return boundedWarnOutcome{details: safeDetails, hasOrig: hasOrig, origSubject: origSubject, omitted: true, overflow: true, retention: ret}
 	}
 	fixed, err := guidance.RenderPolicyCopy(ctx, decision.Code, string(decision.Effect), map[string]string{
 		"what": screeningUnavailableSummary,
 	}, nil)
 	if err != nil || fixed == "" || len(fixed) > ceiling || !utf8.ValidString(fixed) {
-		return boundedWarnOutcome{details: safeDetails, origSubject: origSubject, omitted: true, overflow: true, retention: ret}
+		return boundedWarnOutcome{details: safeDetails, hasOrig: hasOrig, origSubject: origSubject, omitted: true, overflow: true, retention: ret}
 	}
 	if meta.Budget != nil {
 		meta.Budget.Record(fixed, needsSep)
 	}
-	return boundedWarnOutcome{text: fixed, details: safeDetails, origSubject: origSubject, overflow: true, retention: ret}
+	return boundedWarnOutcome{text: fixed, details: safeDetails, hasOrig: hasOrig, origSubject: origSubject, overflow: true, retention: ret}
 }
 
 func screenFeedbackSubject(sub *api.FeedbackSubject, screen func(string) (string, error)) (*api.FeedbackSubject, error) {
