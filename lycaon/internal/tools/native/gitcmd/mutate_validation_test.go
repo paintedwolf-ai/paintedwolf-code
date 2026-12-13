@@ -167,7 +167,7 @@ func TestCloneAndPullValidationAndFailurePathsReportNoEffect(t *testing.T) {
 	}
 
 	// Clone with invalid branch name refused before running git.
-	badBranch := h.exec("git", "clone", "-b", "bad..ref", origin, "clone-bad-branch")
+	badBranch := h.exec("git", "clone", "-b", " -bad", origin, "clone-bad-branch")
 	badBranch.refused(t, "invalid clone branch", "COMMAND_OPERAND_INVALID")
 	if badBranch.result.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("invalid clone branch EffectCertainty = %q, want %q", badBranch.result.EffectCertainty, toolcontract.EffectNone)
