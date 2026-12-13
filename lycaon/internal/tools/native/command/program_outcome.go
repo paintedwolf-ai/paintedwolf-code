@@ -39,6 +39,10 @@ type ProgramOutcome struct {
 	ExecutedChildren         int                              `json:"executed_children"`
 	CompletedEffects         int                              `json:"completed_effects"`
 	UncertainEffects         int                              `json:"uncertain_effects"`
+	ChangedFiles             []string                         `json:"changed_files,omitempty"`
+	OmittedChangedFiles      int                              `json:"omitted_changed_files,omitempty"`
+	ChangedFilesPath         string                           `json:"changed_files_path,omitempty"`
+	ChangedFilesTruncated    bool                             `json:"changed_files_truncated,omitempty"`
 	NativeGaps               int                              `json:"native_gaps,omitempty"`
 	// CPUTimeUnmeasured marks a time report whose user and sys count native
 	// operations as zero.

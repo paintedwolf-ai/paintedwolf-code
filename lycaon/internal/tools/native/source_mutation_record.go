@@ -327,6 +327,7 @@ func recordAgentMutationPaths(tctx tools.ToolContext, m agentMutation) {
 		kind = api.NavigationEntryKindFolder
 	}
 	tctx.RecordSourcePath(m.AbsPath, kind)
+	tctx.RecordChangedFile(m.AbsPath)
 	if m.FromAbsPath != "" {
 		tctx.RecordSourcePath(m.FromAbsPath, kind)
 	}
@@ -368,5 +369,6 @@ func recordCommittedOutsideMutation(ctx context.Context, tc tools.ToolContext, m
 	}
 	record(effect.RootID, effect.Path)
 	record(effect.FromRootID, effect.FromPath)
+	tc.RecordChangedFile(mutation.AbsPath)
 	return true
 }

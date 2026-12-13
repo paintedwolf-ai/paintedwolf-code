@@ -71,9 +71,15 @@ type ToolInvocationOut struct {
 	// DisplaySubject names the resolved target before durable secret screening.
 	DisplaySubject string
 	// mu guards a value that several goroutines write, such as a program's.
-	mu              sync.Mutex
-	sourceLocations map[string]struct{}
-	SourceContext   *api.SourceContext
+	mu               sync.Mutex
+	sourceLocations  map[string]struct{}
+	SourceContext    *api.SourceContext
+	changedFilesSeen map[string]struct{}
+	// ChangedFiles holds observed completed file effect paths in effect order,
+	// capped at MaxChangedFiles.
+	ChangedFiles []string
+	// ChangedFilesOmitted counts completed file effects past MaxChangedFiles.
+	ChangedFilesOmitted int
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.

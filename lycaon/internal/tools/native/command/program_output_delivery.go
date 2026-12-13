@@ -149,6 +149,10 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			break
 		}
 	}
+	out, err = applyChangedFiles(run, out)
+	if err != nil {
+		return ProgramOutcome{}, err
+	}
 	if err := r.Provenance.MarkProgramPublicationMaterialized(ctx, target.SessionID, programID); err != nil {
 		return ProgramOutcome{}, err
 	}
@@ -242,7 +246,11 @@ func (outputs screenedProgramOutputs) hasVisibleOutput() bool {
 }
 
 func (r *ProgramRuntime) screenProgramOutputs(ctx context.Context, run *programRun, stdout, stderr *programStream, scope captureprojection.Scope) (screenedProgramOutputs, error) {
-	stdoutBudget, stderrBudget := splitStreamBudgets(CommandOutputBudget(run.tc.Host.ModelContextWindow), int(stdout.Len()), int(stderr.Len()))
+	streamBudget := CommandOutputBudget(run.tc.Host.ModelContextWindow)
+	if hasChangedFiles(run.tc) && streamBudget > 2*minChangedFilesReceiptReserve {
+		streamBudget -= minChangedFilesReceiptReserve
+	}
+	stdoutBudget, stderrBudget := splitStreamBudgets(streamBudget, int(stdout.Len()), int(stderr.Len()))
 	var outputs screenedProgramOutputs
 	for _, output := range []screenedProgramOutput{
 		{stream: stdout, name: "stdout", budget: stdoutBudget},

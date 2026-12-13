@@ -1,0 +1,363 @@
+package command
+
+import (
+	"bufio"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/transcript"
+	"github.com/lycaon/lycaon/internal/navigationref"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/sourceref"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
+)
+
+func TestFitChangedFilesExactBoundaryAndEscapedBytes(t *testing.T) {
+	base := ProgramOutcome{
+		ProgramID:        "prog-budget",
+		DetailRef:        "output:program-source:prog-budget",
+		State:            "completed",
+		Status:           0,
+		ExecutedChildren: 1,
+		CompletedEffects: 3,
+	}
+	// Include quotes, backslashes, tabs, and multibyte Unicode to verify
+	// literaljson.Marshal exact byte accounting.
+	effects := []string{
+		`$scratch/a"quote.yml`,
+		`$scratch/b\slash.yml`,
+		"$scratch/c\ttab-λ.yml",
+	}
+	full := base
+	full.ChangedFiles = effects
+	fullEncoded, err := literaljson.Marshal(full)
+	testutil.FailErr(t, "marshal exact fit", err)
+	exactBudget := len(fullEncoded)
+
+	// Exact fit: all effects included, no omission or truncation metadata.
+	gotExact, err := fitChangedFiles(base, effects, 0, exactBudget, "$output/prog-budget.effects")
+	testutil.FailErr(t, "fit exact", err)
+	if !slices.Equal(gotExact.ChangedFiles, effects) {
+		t.Fatalf("exact fit changed_files = %v, want %v", gotExact.ChangedFiles, effects)
+	}
+	if gotExact.OmittedChangedFiles != 0 || gotExact.ChangedFilesTruncated || gotExact.ChangedFilesPath != "" {
+		t.Fatalf("exact fit set overflow metadata: %+v", gotExact)
+	}
+
+	// 1 byte over: overflow triggers, longest prefix including overflow metadata fits exactBudget-1.
+	gotOver, err := fitChangedFiles(base, effects, 0, exactBudget-1, "$output/prog-budget.effects")
+	testutil.FailErr(t, "fit 1 byte over", err)
+	if !gotOver.ChangedFilesTruncated || gotOver.OmittedChangedFiles == 0 || gotOver.ChangedFilesPath != "$output/prog-budget.effects" {
+		t.Fatalf("1 byte over did not mark overflow: %+v", gotOver)
+	}
+	if len(gotOver.ChangedFiles)+gotOver.OmittedChangedFiles != len(effects) {
+		t.Fatalf("prefix %d + omitted %d != total %d", len(gotOver.ChangedFiles), gotOver.OmittedChangedFiles, len(effects))
+	}
+	overEncoded, err := literaljson.Marshal(gotOver)
+	testutil.FailErr(t, "marshal overflow", err)
+	if len(gotOver.ChangedFiles) > 0 && len(overEncoded) > exactBudget-1 {
+		t.Fatalf("overflow receipt %d bytes exceeds budget %d", len(overEncoded), exactBudget-1)
+	}
+	// Verify prefix is maximal: adding one more effect would exceed exactBudget-1.
+	if len(gotOver.ChangedFiles) < len(effects) {
+		next := gotOver
+		next.ChangedFiles = effects[:len(gotOver.ChangedFiles)+1]
+		next.OmittedChangedFiles = len(effects) - len(next.ChangedFiles)
+		nextEncoded, err := literaljson.Marshal(next)
+		testutil.FailErr(t, "marshal next prefix", err)
+		if len(nextEncoded) <= exactBudget-1 {
+			t.Fatalf("prefix was not maximal: prefix %d fit in %d bytes (budget %d)", len(next.ChangedFiles), len(nextEncoded), exactBudget-1)
+		}
+	}
+
+	// Upstream pre-omitted count forces truncation even when retained slice fits budget.
+	gotPre, err := fitChangedFiles(base, effects[:1], 5, exactBudget+512, "$output/prog-budget.effects")
+	testutil.FailErr(t, "fit pre-omitted", err)
+	if !gotPre.ChangedFilesTruncated || gotPre.OmittedChangedFiles != 5 || !slices.Equal(gotPre.ChangedFiles, effects[:1]) {
+		t.Fatalf("pre-omitted fit = %+v, want truncated with 5 omitted and 1 retained", gotPre)
+	}
+}
+
+func TestSnapshotChangedFilesUsesCanonicalDisplayAndDeduplicatesInOrder(t *testing.T) {
+	tctx, app, lib, scratchDir, outputDir := dirDisplayContext(t)
+	tctx.Effects.Out = &tools.ToolInvocationOut{}
+	tctx.RecordChangedFile(filepath.Join(scratchDir, "docker-compose.yml"))
+	tctx.RecordChangedFile(filepath.Join(app, "src", "main.go"))
+	tctx.RecordChangedFile(filepath.Join(lib, "pkg", "util.go"))
+	tctx.RecordChangedFile(filepath.Join(outputDir, "report.txt"))
+	tctx.RecordChangedFile(filepath.Join(scratchDir, "docker-compose.yml"))
+
+	got, preOmitted := snapshotChangedFiles(tctx)
+	want := []string{
+		"$scratch/docker-compose.yml",
+		"src/main.go",
+		"@lib/pkg/util.go",
+		"$output/report.txt",
+	}
+	if preOmitted != 0 || !slices.Equal(got, want) {
+		t.Fatalf("snapshotChangedFiles = (%v, %d), want (%v, 0)", got, preOmitted, want)
+	}
+	for _, entry := range got {
+		if filepath.IsAbs(entry) {
+			t.Fatalf("canonical address leaked machine-absolute path: %q", entry)
+		}
+	}
+}
+
+func TestApplyChangedFilesOverflowPublishesSessionScopedEffectsAndTruncatesContext(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", cfg)
+	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
+	folders := scratch.New(cfg)
+	own, err := folders.Ensure("session-own")
+	testutil.FailErr(t, "own session folders", err)
+	other, err := folders.Ensure("session-other")
+	testutil.FailErr(t, "other session folders", err)
+
+	appDir := resolvedTempDir(t)
+	out := &tools.ToolInvocationOut{}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "session-own"},
+		Source: tools.InvocationSource{
+			Roots:        []projectroot.RootRef{{ID: "root-app", Label: "app", Path: appDir, IsPrimary: true}},
+			ActiveRootID: "root-app",
+		},
+		Host: tools.InvocationHost{
+			ModelContextWindow: 16384, // 12 KiB command output budget
+			SessionScratchDir:  own.Scratch,
+			SessionOutputDir:   own.Output,
+		},
+		Effects: tools.InvocationEffects{Out: out},
+	}
+
+	const totalFiles = 260
+	wantAll := make([]string, 0, totalFiles)
+	for i := range totalFiles {
+		rel := fmt.Sprintf("nested/module-%03d/very-long-component-name-file-%03d.go", i, i)
+		abs := filepath.Join(appDir, filepath.FromSlash(rel))
+		tc.RecordSourcePath(abs, api.NavigationEntryKindFile)
+		tc.RecordChangedFile(abs)
+		wantAll = append(wantAll, rel)
+	}
+
+	run := &programRun{
+		tc:   tc,
+		root: toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-overflow"}},
+	}
+	base := ProgramOutcome{
+		ProgramID:        "prog-overflow",
+		DetailRef:        "output:program-source:prog-overflow",
+		State:            "completed",
+		Status:           0,
+		ExecutedChildren: 1,
+		CompletedEffects: totalFiles,
+	}
+	fitted, err := applyChangedFiles(run, base)
+	testutil.FailErr(t, "applyChangedFiles", err)
+
+	if !fitted.ChangedFilesTruncated || fitted.OmittedChangedFiles == 0 {
+		t.Fatalf("expected overflow truncation, got %+v", fitted)
+	}
+	if fitted.ChangedFilesPath != "$output/prog-overflow.effects" {
+		t.Fatalf("ChangedFilesPath = %q, want $output/prog-overflow.effects", fitted.ChangedFilesPath)
+	}
+	if len(fitted.ChangedFiles)+fitted.OmittedChangedFiles != totalFiles {
+		t.Fatalf("prefix %d + omitted %d != %d", len(fitted.ChangedFiles), fitted.OmittedChangedFiles, totalFiles)
+	}
+	if out.SourceContext == nil || !out.SourceContext.Truncated {
+		t.Fatalf("overflow did not mark SourceContext truncated: %+v", out.SourceContext)
+	}
+
+	// Verify serialized JSON fits within the 12 KiB budget.
+	encoded, err := literaljson.Marshal(fitted)
+	testutil.FailErr(t, "marshal fitted overflow outcome", err)
+	if len(encoded) > CommandOutputBudget(tc.Host.ModelContextWindow) {
+		t.Fatalf("serialized outcome %d bytes exceeds budget %d", len(encoded), CommandOutputBudget(tc.Host.ModelContextWindow))
+	}
+
+	// Verify owning session can read $output/prog-overflow.effects in pages without gaps or duplicates.
+	ownReads := projectpaths.NewReadSession(nil, tc)
+	defer ownReads.Close()
+	resolved, err := ownReads.Resolve(t.Context(), "@output/prog-overflow.effects")
+	testutil.FailErr(t, "resolve own effects file", err)
+	file, err := ownReads.Open(t.Context(), resolved)
+	testutil.FailErr(t, "open own effects file", err)
+	var allLines []string
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		allLines = append(allLines, scanner.Text())
+	}
+	testutil.FailErr(t, "scan effects file", scanner.Err())
+	testutil.FailErr(t, "close effects file", file.Close())
+
+	// Simulate paged reads (page size 50) without gaps or duplicates.
+	var paged []string
+	const pageSize = 50
+	for start := 0; start < len(allLines); start += pageSize {
+		end := min(start+pageSize, len(allLines))
+		paged = append(paged, allLines[start:end]...)
+	}
+	if !slices.Equal(paged, wantAll) {
+		t.Fatalf("paged effects mismatch: got %d lines, want %d", len(paged), len(wantAll))
+	}
+
+	// Verify another session cannot read owning session's effects file.
+	otherTC := tc
+	otherTC.Identity.SessionID = "session-other"
+	otherTC.Host.SessionScratchDir = other.Scratch
+	otherTC.Host.SessionOutputDir = other.Output
+	otherReads := projectpaths.NewReadSession(nil, otherTC)
+	defer otherReads.Close()
+	if _, err := otherReads.Resolve(t.Context(), filepath.Join(own.Output, "prog-overflow.effects")); err == nil {
+		t.Fatal("other session was able to resolve owning session's effects file")
+	}
+
+	// Verify SourceContext.Truncated prevents bare-name binding even for files on the first page,
+	// and unseen pages do NOT establish fitted context.
+	proj := &project.Project{
+		ID:    "proj-1",
+		Roots: []project.Root{{ID: "root-app", Label: "app", Path: appDir, IsPrimary: true}},
+	}
+	unseenBase := filepath.Base(wantAll[totalFiles-1])
+	firstBase := filepath.Base(wantAll[0])
+	reply := fmt.Sprintf("Updated `%s` and `%s`.", firstBase, unseenBase)
+	refs := navigationref.BuildProjectPathReferences(proj, reply, out.SourceContext, "root-app")
+	if len(refs) != 0 {
+		t.Fatalf("truncated context or unseen page bound bare names: %+v", refs)
+	}
+}
+
+func TestCommandEffectsEndToEndSessionFolderAmbiguityTrimmedFailureAndUncertain(t *testing.T) {
+	appDir := resolvedTempDir(t)
+	proj := &project.Project{
+		ID:    "proj-e2e",
+		Roots: []project.Root{{ID: "root-app", Label: "app", Path: appDir, IsPrimary: true}},
+	}
+
+	makeToolMsg := func(msgID, callID, progID string, status int, state string, outcome ProgramOutcome, sc *api.SourceContext) api.Message {
+		raw, err := literaljson.Marshal(outcome)
+		testutil.FailErr(t, "marshal outcome", err)
+		st := status
+		return api.Message{
+			ID:            msgID,
+			Role:          api.MessageRoleTool,
+			Origin:        api.MessageOriginTool,
+			Authority:     api.ContentAuthorityNone,
+			TrustTier:     api.ContentTrustTierUntrusted,
+			Content:       string(raw),
+			SourceContext: sc,
+			ToolResult: &api.ToolResult{
+				Tool:       "command",
+				ToolCallID: callID,
+				Content:    string(raw),
+				Outcome:    api.ToolResultOutcomeCompleted,
+				Invocation: &api.InvocationReceipt{ID: "inv-" + callID, Tool: "command", ToolCallID: callID, Invoked: true},
+				CommandProgram: &api.CommandProgramReceipt{
+					ID:              progID,
+					ParentReceiptID: "inv-" + callID,
+					State:           state,
+					StatusCode:      &st,
+				},
+			},
+		}
+	}
+
+	runReplyPipeline := func(msgs []api.Message, reply string) (*api.SourceContext, []api.NavigationReference) {
+		projected := transcript.ProjectFor(transcript.AudiencePublisher, msgs)
+		req, capture := modelcall.CaptureSourceRequest(modelcall.CompletionRequest{Messages: projected})
+		req.CaptureSources()
+		completionCtx := capture.ForCompletion(&modelcall.Completion{Content: reply})
+		replyCtx := sourceref.Mentioned(completionCtx, reply)
+		refs := navigationref.BuildProjectPathReferences(proj, reply, replyCtx, "root-app")
+		return replyCtx, refs
+	}
+
+	// 1. Session-folder write + bare-name reply resolves through fitted request.
+	out1 := &tools.ToolInvocationOut{}
+	tc1 := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: proj.ID, SessionID: "sess-1"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root-app", Label: "app", Path: appDir, IsPrimary: true}}, ActiveRootID: "root-app"},
+		Effects:  tools.InvocationEffects{Out: out1},
+	}
+	fileA := filepath.Join(appDir, "dir1", "config.yaml")
+	tc1.RecordSourcePath(fileA, api.NavigationEntryKindFile)
+	tc1.RecordChangedFile(fileA)
+	run1 := &programRun{tc: tc1, root: toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-1"}}}
+	outcome1, err := applyChangedFiles(run1, ProgramOutcome{ProgramID: "prog-1", State: "completed", Status: 0, CompletedEffects: 1})
+	testutil.FailErr(t, "applyChangedFiles 1", err)
+	msg1 := makeToolMsg("msg-1", "call-1", "prog-1", 0, "completed", outcome1, out1.SourceContext)
+
+	replyCtx, refs := runReplyPipeline([]api.Message{msg1}, "Updated `config.yaml`.")
+	if len(replyCtx.Locations) != 1 || replyCtx.Locations[0].Path != "dir1/config.yaml" {
+		t.Fatalf("replyCtx = %+v, want dir1/config.yaml", replyCtx)
+	}
+	if len(refs) != 1 || refs[0].Status != api.NavigationResolved || refs[0].Path != "dir1/config.yaml" {
+		t.Fatalf("refs = %+v, want 1 resolved ref to dir1/config.yaml", refs)
+	}
+
+	// 2. Two commands writing same basename in different folders -> bare name ambiguous; distinguishing path resolves.
+	out2 := &tools.ToolInvocationOut{}
+	tc2 := tc1
+	tc2.Effects = tools.InvocationEffects{Out: out2}
+	fileB := filepath.Join(appDir, "dir2", "config.yaml")
+	tc2.RecordSourcePath(fileB, api.NavigationEntryKindFile)
+	tc2.RecordChangedFile(fileB)
+	run2 := &programRun{tc: tc2, root: toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-2"}}}
+	outcome2, err := applyChangedFiles(run2, ProgramOutcome{ProgramID: "prog-2", State: "completed", Status: 0, CompletedEffects: 1})
+	testutil.FailErr(t, "applyChangedFiles 2", err)
+	msg2 := makeToolMsg("msg-2", "call-2", "prog-2", 0, "completed", outcome2, out2.SourceContext)
+
+	_, ambigRefs := runReplyPipeline([]api.Message{msg1, msg2}, "Updated `config.yaml` and `dir2/config.yaml`.")
+	if len(ambigRefs) != 2 {
+		t.Fatalf("expected 2 refs (1 ambiguous, 1 resolved), got %+v", ambigRefs)
+	}
+	if ambigRefs[0].Status != api.NavigationAmbiguous || len(ambigRefs[0].Candidates) != 2 {
+		t.Fatalf("bare name ref = %+v, want ambiguous with 2 candidates", ambigRefs[0])
+	}
+	if ambigRefs[1].Status != api.NavigationResolved || ambigRefs[1].Path != "dir2/config.yaml" {
+		t.Fatalf("distinguishing path ref = %+v, want resolved dir2/config.yaml", ambigRefs[1])
+	}
+
+	// 3. Trimmed control: tool result trimmed out of fitted request -> reply keeps no location.
+	trimmedCtx, trimmedRefs := runReplyPipeline([]api.Message{
+		{ID: "msg-user", Role: api.MessageRoleUser, Content: "Summarize what changed."},
+	}, "Updated `config.yaml`.")
+	if len(trimmedCtx.Locations) != 0 || len(trimmedRefs) != 0 {
+		t.Fatalf("trimmed request retained locations=%+v refs=%+v", trimmedCtx, trimmedRefs)
+	}
+
+	// 4. Command failing after a completed write still lists the completed write.
+	parentOut := &tools.ToolInvocationOut{}
+	stageOut := &tools.ToolInvocationOut{}
+	stageOut.RecordChangedFile(filepath.Join(appDir, "partial.txt"))
+	parentOut.MergeChild(stageOut, tools.MergeStageFailed)
+	tcFail := tc1
+	tcFail.Effects = tools.InvocationEffects{Out: parentOut}
+	runFail := &programRun{tc: tcFail, root: toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-fail"}}}
+	outcomeFail, err := applyChangedFiles(runFail, ProgramOutcome{ProgramID: "prog-fail", State: "failed", Status: 1, CompletedEffects: 1})
+	testutil.FailErr(t, "applyChangedFiles failed", err)
+	if !slices.Equal(outcomeFail.ChangedFiles, []string{"partial.txt"}) {
+		t.Fatalf("failed command after completed write ChangedFiles = %v, want [partial.txt]", outcomeFail.ChangedFiles)
+	}
+
+	// 5. Command with uncertain effect (not committed) does not list it as changed.
+	uncertainOut := &tools.ToolInvocationOut{}
+	tcUncertain := tc1
+	tcUncertain.Effects = tools.InvocationEffects{Out: uncertainOut}
+	runUncertain := &programRun{tc: tcUncertain, root: toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-uncertain"}}}
+	outcomeUncertain, err := applyChangedFiles(runUncertain, ProgramOutcome{ProgramID: "prog-uncertain", State: "failed", Status: 1, UncertainEffects: 1})
+	testutil.FailErr(t, "applyChangedFiles uncertain", err)
+	if len(outcomeUncertain.ChangedFiles) != 0 || outcomeUncertain.OmittedChangedFiles != 0 || outcomeUncertain.ChangedFilesTruncated {
+		t.Fatalf("uncertain effect listed changed files: %+v", outcomeUncertain)
+	}
+}

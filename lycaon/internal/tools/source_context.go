@@ -89,6 +89,14 @@ func (c ToolContext) RecordSourcePath(value string, kind api.NavigationEntryKind
 	c.RecordSourceLocation(target)
 }
 
+// RecordChangedFile records an observed completed file effect path on the invocation.
+func (c ToolContext) RecordChangedFile(absPath string) {
+	if c.Effects.Out == nil || absPath == "" {
+		return
+	}
+	c.Effects.Out.RecordChangedFile(absPath)
+}
+
 // RecordSourceContext merges a recalled source context into the tool result.
 func (c ToolContext) RecordSourceContext(context *api.SourceContext) {
 	if context == nil || c.Effects.Out == nil {

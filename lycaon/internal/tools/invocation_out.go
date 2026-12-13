@@ -51,6 +51,11 @@ const (
 // one for every match; its records stay citable by path.
 const MaxSourceDeliveryTags = 16
 
+// MaxChangedFiles caps in-memory collected completed file effect paths per
+// invocation, matching api.MaxSourceContextLocations so memory stays strictly
+// bounded across collection and child merges.
+const MaxChangedFiles = api.MaxSourceContextLocations
+
 // MergeChild moves a child's outputs onto o. Effects that already happened
 // always cross. Advisory facts cross by scope. Program settlement facts cross
 // only with the whole program.
@@ -73,6 +78,13 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 		if context.Truncated {
 			o.truncateSourceContext()
 		}
+	}
+	for _, path := range child.ChangedFiles {
+		o.recordChangedFile(path)
+	}
+	if child.ChangedFilesOmitted > 0 {
+		o.ChangedFilesOmitted += child.ChangedFilesOmitted
+		o.truncateSourceContext()
 	}
 	o.SourceReads = append(o.SourceReads, child.SourceReads...)
 	for _, tag := range child.SourceDeliveries {
@@ -118,6 +130,9 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
 	taken.SourceContext, o.SourceContext = o.SourceContext, nil
 	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
+	taken.ChangedFiles, o.ChangedFiles = o.ChangedFiles, nil
+	taken.ChangedFilesOmitted, o.ChangedFilesOmitted = o.ChangedFilesOmitted, 0
+	taken.changedFilesSeen, o.changedFilesSeen = o.changedFilesSeen, nil
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.Listener, o.Listener = o.Listener, nil
@@ -193,6 +208,37 @@ func (o *ToolInvocationOut) recordSourceLocation(target api.NavigationTarget) {
 	}
 	o.sourceLocations[key] = struct{}{}
 	o.SourceContext.Locations = append(o.SourceContext.Locations, target)
+}
+
+// RecordChangedFile records an observed completed file effect path in effect
+// order, deduplicating repeated writes to the same path.
+func (o *ToolInvocationOut) RecordChangedFile(absPath string) {
+	o.WithLock(func(o *ToolInvocationOut) { o.recordChangedFile(absPath) })
+}
+
+func (o *ToolInvocationOut) recordChangedFile(absPath string) {
+	if absPath == "" {
+		return
+	}
+	if _, exists := o.changedFilesSeen[absPath]; exists {
+		return
+	}
+	if len(o.ChangedFiles) >= MaxChangedFiles {
+		o.ChangedFilesOmitted++
+		o.truncateSourceContext()
+		return
+	}
+	if o.changedFilesSeen == nil {
+		o.changedFilesSeen = make(map[string]struct{})
+	}
+	o.changedFilesSeen[absPath] = struct{}{}
+	o.ChangedFiles = append(o.ChangedFiles, absPath)
+}
+
+// TruncateSourceContext marks the invocation's SourceContext as truncated so
+// incomplete lists cannot establish unique bare-name abbreviations.
+func (o *ToolInvocationOut) TruncateSourceContext() {
+	o.WithLock(func(o *ToolInvocationOut) { o.truncateSourceContext() })
 }
 
 func (o *ToolInvocationOut) truncateSourceContext() {
