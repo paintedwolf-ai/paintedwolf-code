@@ -298,12 +298,10 @@ func touchOverlayParentDir(ctx context.Context, a *OverlayAdapter, target python
 	if parentRel == "." {
 		parentRel = ""
 	}
-	parent := pythonruntime.CanonicalTarget{
-		Namespace: target.Namespace,
-		RootID:    target.RootID,
-		Branch:    target.Branch,
-		RelPath:   parentRel,
-	}
+	parent := target
+	parent.RelPath = parentRel
+	parent.DocumentID = ""
+	parent.EntryID = ""
 	pk := a.canonicalKey(parent)
 	effective := a.dirModTime[pk]
 	if n, ok := a.overlay[pk]; ok && n.kind == nodeDir {
