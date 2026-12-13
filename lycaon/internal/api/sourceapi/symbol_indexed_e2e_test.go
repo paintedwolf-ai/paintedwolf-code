@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/search"
@@ -169,15 +170,35 @@ func TestSourceAPISymbolSearchIndexedMatchesLiveAbbreviationsRankingAndCase(t *t
 				t.Fatalf("cold %s hits=%d want %d (%v)", tc.name, len(coldRep.Hits), len(tc.wantTitles), tc.wantTitles)
 			}
 
-			var warmRep search.ExecutorReport
-			testutil.WaitFor(t, "warm "+tc.name, func() bool {
-				rep, rErr := exec.Run(t.Context(), leg)
-				if rErr != nil || rep.Symbol.FilesOutlined != 0 {
-					return false
+			// Observe background warm completion directly on the declaration
+			// store rather than repeatedly invoking SymbolExecutor.Run.
+			catRoot := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
+			ext := projectsource.DefaultDeclarationExtractor()
+			testutil.WaitFor(t, "warm declarations "+tc.name, func() bool {
+				res, wErr := sourcecatalog.Process().Trees.EnumerateDeclarations(t.Context(), sourcecatalog.DeclarationQuery{
+					ProjectID: p.ID,
+					Root:      catRoot,
+					Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
+					Extractor: ext,
+					WarmOnly:  true,
+				})
+				if wErr != nil {
+					t.Fatalf("warm declaration poll failed: %v", wErr)
 				}
-				warmRep = rep
-				return true
+				return !res.Incomplete
 			})
+
+			warmRep, err := exec.Run(t.Context(), leg)
+			testutil.FailErr(t, "warm "+tc.name, err)
+			if warmRep.Symbol.FilesOutlined != 0 {
+				t.Fatalf("warm %s outlined %d files, want 0", tc.name, warmRep.Symbol.FilesOutlined)
+			}
+			// Repeated query reuses completed warm inventory without re-outlining.
+			warmRep2, err := exec.Run(t.Context(), leg)
+			testutil.FailErr(t, "warm repeat "+tc.name, err)
+			if warmRep2.Symbol.FilesOutlined != 0 || len(warmRep2.Hits) != len(warmRep.Hits) {
+				t.Fatalf("warm repeat %s outlined=%d hits=%d, want 0 and %d", tc.name, warmRep2.Symbol.FilesOutlined, len(warmRep2.Hits), len(warmRep.Hits))
+			}
 
 			if len(warmRep.Hits) != len(coldRep.Hits) {
 				t.Fatalf("%s hit count mismatch: warm=%d cold=%d", tc.name, len(warmRep.Hits), len(coldRep.Hits))

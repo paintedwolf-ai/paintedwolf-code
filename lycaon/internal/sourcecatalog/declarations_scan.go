@@ -132,11 +132,6 @@ func (c *TreeStores) WarmDeclarations(ctx context.Context, projectID string, roo
 	}()
 }
 
-// EnumerateDeclarations returns verified source declarations for req.Root,
-// driving discovery from pinned catalog coverage when clean, warming missing
-// or stale files in cancellable bounded batches using root-relative held reads,
-// overlaying session-scoped unsaved drafts without writing them to shared
-// storage, and returning rows in canonical readtags order without interactive caps.
 func checkWarmOnlyEarly(store *declarationStore, req DeclarationQuery, parserVersion string) (DeclarationResult, bool) {
 	if !req.WarmOnly {
 		return DeclarationResult{}, false
@@ -160,6 +155,11 @@ func checkWarmOnlyEarly(store *declarationStore, req DeclarationQuery, parserVer
 	return DeclarationResult{}, false
 }
 
+// EnumerateDeclarations returns verified source declarations for req.Root,
+// driving discovery from pinned catalog coverage when clean, warming missing
+// or stale files in cancellable bounded batches using root-relative held reads,
+// overlaying session-scoped unsaved drafts without writing them to shared
+// storage, and returning rows in canonical readtags order without interactive caps.
 func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQuery) (DeclarationResult, error) {
 	if err := ctx.Err(); err != nil {
 		return DeclarationResult{}, err

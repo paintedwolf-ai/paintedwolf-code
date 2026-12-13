@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -234,7 +235,7 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		if trees := sourcecatalog.Process().Trees; trees != nil {
 			ext := projectsource.DefaultDeclarationExtractor()
 			for _, catRoot := range pendingWarm {
-				trees.WarmDeclarations(context.WithoutCancel(ctx), p.ID, catRoot, sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true}, ext)
+				trees.WarmDeclarations(ctx, p.ID, catRoot, sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true}, ext)
 			}
 		}
 	}
@@ -367,7 +368,7 @@ func indexedDeclarationsForProject(projectID string, excludeDirs []string, onCol
 				return nil, false, err
 			}
 			if res.Incomplete {
-				if onColdRoot != nil {
+				if onColdRoot != nil && !slices.Contains(res.IncompleteReasons, "warm_only_warming") {
 					onColdRoot(catRoot)
 				}
 				return nil, false, nil
