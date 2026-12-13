@@ -61,12 +61,12 @@ HTTP runs as `curl` via the shared native HTTP owner: pinned-hop transport, egre
 
 Bare `python`/`python3` stages in `command` and `verify` select their runtime automatically: an active venv wins first; otherwise inline `-c`, stdin, here-docs and session-scratch scripts run in the bundled WASI CPython, while workspace scripts and `-m` modules use PATH. Explicit interpreter paths, project runners and shebangs keep installed process semantics. Pin a frame with `python_runtime=bundled|path`, or one stage with `external -- python3`.
 
-- **Fresh guest per stage:** No interpreter state, open file or secret survives across stages; failed stages leave nothing behind.
-- **One file boundary:** Reads use a per-stage workspace view pinned at first read; writes publish in order through the file-edit path only on exit 0 with no host stop. Concurrent external changes stop publication as a conflict. Published edits enter **Files edited** and source history.
-- **Native HTTP egress:** `requests` shares `curl`'s egress approval and screening. Managed secrets in `os.environ` stay references until substituted at credential positions ([Secrets](secrets.md#value-metadata-and-reference)).
-- **Surface effects apply:** Read-only turns allow reads and code execution; writes and network refuse.
+- **Fresh bundled guest per stage:** For eligible bundled guest execution, no interpreter state, open file or secret carries across stages. Already delivered streamed bytes, earlier completed effects and possible HTTP effects can still survive a stage failure.
+- **One file boundary (bundled guest):** Reads use a per-stage workspace view pinned at first read; writes publish in order through the file-edit path only on exit 0 with no host stop. Concurrent external changes stop publication as a conflict. Published edits enter **Files edited** and source history.
+- **Native HTTP egress (bundled guest):** `requests` shares `curl`'s egress approval and screening. Managed secrets in `os.environ` stay references until substituted at credential positions ([Secrets](secrets.md#value-metadata-and-reference)).
+- **Surface effects apply (bundled guest):** Read-only turns allow reads and code execution; writes and network refuse.
 
-Each stage records a durable, screened receipt linked to its parent `command`/`verify` invocation (requested selection, resolved runtime, files, conflicts, refusals, network, exit and stop).
+Bundled guest execution records a durable, screened guest receipt linked to its parent `command`/`verify` invocation (selection, runtime, files, conflicts, refusals, network, exit and stop); manifest-only `help`/`pip` fast-paths record stage evidence without a guest receipt, and PATH stages record external execution records.
 
 ### Saved recipes, overlays and external clients
 
