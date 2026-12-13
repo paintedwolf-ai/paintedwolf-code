@@ -161,9 +161,18 @@ func TestIndexedRgFileListParityA01(t *testing.T) {
 	for _, argv := range cases {
 		t.Run(strings.Join(argv, " "), func(t *testing.T) {
 			_, onRun := assertParity(t, h, cat, "rg-files", argv...)
-			work := logs.records[onRun.execution]
-			if work["indexed_plans"] < 1 {
-				t.Fatalf("expected indexed_plans >= 1 for %v, got work=%v", argv, work)
+			// Multi-operand runs with pruning conservatively decline indexed
+			// narrowing under traversal_visits limits to preserve exact
+			// cross-root/live-only limit crossings; single-operand cases must
+			// still take the indexed plan.
+			isMultiOperand := strings.Join(argv, " ") == "rg --files src docs" ||
+				strings.Join(argv, " ") == "rg --files src src" ||
+				strings.Join(argv, " ") == "rg --files src/main.go docs"
+			if !isMultiOperand {
+				work := logs.records[onRun.execution]
+				if work["indexed_plans"] < 1 {
+					t.Fatalf("expected indexed_plans >= 1 for %v, got work=%v", argv, work)
+				}
 			}
 		})
 	}
@@ -789,6 +798,36 @@ func TestIndexedRgMultiOperandPrunedLimitAndResumedLimit(t *testing.T) {
 				autoRun.refused(t, "auto over actual limit", "COMMAND_LIMIT_EXCEEDED")
 			} else if offRun.result.Status != 0 {
 				t.Fatalf("limit %d: expected success, got %+v err=%v", limit, offRun.result, offRun.err)
+			}
+		})
+	}
+
+	// (a2) Mixed roots / unindexed live-only second operand substantially larger
+	// than root1*2 (~140): small indexed root1 (with pruned ignored subtree) +
+	// larger unindexed authorized second root (250 visible .go files). Verify
+	// exact output prefix, status, and diagnostics around the actual crossing (254).
+	extDir := t.TempDir()
+	for i := range 250 {
+		p := filepath.Join(extDir, fmt.Sprintf("ext_%03d.go", i))
+		testutil.FailErr(t, "write ext file", os.WriteFile(p, []byte("package ext\n"), 0o644))
+	}
+	extRoot := h.tc.Source.Roots[0]
+	extRoot.ID = "ext-root"
+	extRoot.Path = extDir
+	h.tc.Source.Roots = append(h.tc.Source.Roots, extRoot)
+	for _, limit := range []int64{240, 254, 255, 260, 270} {
+		h.owners.overrides = map[string]int64{"traversal_visits": limit}
+		t.Run(fmt.Sprintf("mixed-root-live-only-limit-%d", limit), func(t *testing.T) {
+			offRun, onRun, autoRun := assertThreeWayParity(t, h, cat, "mixed-root-limit", "rg", "--files", "-g", "*.go", "small", extDir)
+			if limit < 255 {
+				offRun.refused(t, "off over mixed-root limit", "COMMAND_LIMIT_EXCEEDED")
+				onRun.refused(t, "on over mixed-root limit", "COMMAND_LIMIT_EXCEEDED")
+				autoRun.refused(t, "auto over mixed-root limit", "COMMAND_LIMIT_EXCEEDED")
+			} else if offRun.result.Status != 0 {
+				t.Fatalf("mixed-root limit %d: expected success, got %+v err=%v", limit, offRun.result, offRun.err)
+			}
+			if onRun.stdout != offRun.stdout || autoRun.stdout != offRun.stdout || onRun.stderr != offRun.stderr || autoRun.stderr != offRun.stderr {
+				t.Fatalf("limit %d output/stderr mismatch vs ordinary traversal", limit)
 			}
 		})
 	}

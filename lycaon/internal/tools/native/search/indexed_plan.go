@@ -580,21 +580,16 @@ func (r *grepRun) walkIndexedFileList(dir entry) (bool, error) {
 			return false, nil
 		}
 		// For multi-operand rg --files, when pruning (ignore/hidden/dir-globs/
-		// read-filter) or live frontiers mean logicalCount is not an exact visit
-		// count, only admit indexed execution if even the entire root repeated
-		// across all operands cannot cross traversal_visits; otherwise use
-		// ordinary traversal so exact limit crossings and output are preserved.
+		// read-filter) or live frontiers make logicalCount inexact for this
+		// operand, later operands may span a different/larger root, an external
+		// authorized directory, or unindexed live-only subtrees whose visits
+		// cannot be bounded from this iterator. Use ordinary traversal so exact
+		// limit crossings, output prefixes, statuses, and diagnostics match.
 		hasNegGlob := slices.ContainsFunc(r.selection.globs, func(g rgGlob) bool { return g.exclude })
 		hasPruning := !r.selection.hidden || (r.selection.unrestricted == 0 && !r.selection.noIgnore) ||
 			len(r.selection.excludeDirs) > 0 || len(r.selection.includeDirs) > 0 || hasNegGlob || filter != nil
 		if len(r.operands) > 1 && (hasPruning || len(frontiers) > 0) {
-			rootCount, rootMeasured, rootErr := it.RootEntryCount(r.inv.ctx)
-			if rootErr != nil {
-				return false, rootErr
-			}
-			if !rootMeasured || r.walker.logicalVisited+rootCount*int64(len(r.operands)) > r.walker.maximum {
-				return false, nil
-			}
+			return false, nil
 		}
 	}
 
