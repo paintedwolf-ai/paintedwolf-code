@@ -38,10 +38,12 @@ func (m *Service) NavigationRefs(ctx context.Context, sessionID string, msgs []a
 		aliases = append(aliases, project.SubstituteWorktreeRoots(aliases, binding)...)
 	}
 	var visibleLocations []navigationref.VisibleLocation
-	if m.visibleLocations != nil && p.Outside.ID != "" {
+	enforceVisible := m.visibleLocations != nil && p.Outside.ID != ""
+	if enforceVisible {
 		if locs, err := m.visibleLocations(ctx, sessionID); err == nil {
 			visibleLocations = locs
 		}
+		// Keep enforceVisible true on lookup error so unadmitted outside refs fail closed.
 	}
 	areasCache := map[string]projectroot.SessionAreas{}
 	areasFor := func(id string) projectroot.SessionAreas {
@@ -85,8 +87,9 @@ func (m *Service) NavigationRefs(ctx context.Context, sessionID string, msgs []a
 				msgs[i].SourceContext,
 				sess.WorkspaceRootID,
 				navigationref.BuildOptions{
-					SessionAreas:     areasFor(ownerSessionID),
-					VisibleLocations: visibleLocations,
+					SessionAreas:            areasFor(ownerSessionID),
+					VisibleLocations:        visibleLocations,
+					EnforceVisibleLocations: enforceVisible,
 				},
 			)
 		}

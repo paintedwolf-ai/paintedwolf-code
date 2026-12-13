@@ -24,8 +24,9 @@ var pathTokenRE = regexp.MustCompile(`[-\p{L}\p{N}_@./\\${}]+(?::[0-9]+(?:-[0-9]
 // BuildOptions configures host-supplied context for navigation reference
 // parsing without performing filesystem work.
 type BuildOptions struct {
-	SessionAreas     projectroot.SessionAreas
-	VisibleLocations []VisibleLocation
+	SessionAreas            projectroot.SessionAreas
+	VisibleLocations        []VisibleLocation
+	EnforceVisibleLocations bool
 }
 
 // VisibleLocation describes a chat's visible outside anchor as pure path data.
@@ -122,6 +123,32 @@ func BuildProjectPathReferences(p *project.Project, prose string, context *api.S
 						if loc, covered := coveringVisibleLocation(options.VisibleLocations, cand.Path); covered {
 							cand.LocationID = loc.LocationID
 						}
+					}
+				}
+				if options.EnforceVisibleLocations {
+					if ref.Status == api.NavigationAmbiguous && len(ref.Candidates) > 1 {
+						admitted := make([]api.NavigationTarget, 0, len(ref.Candidates))
+						for _, cand := range ref.Candidates {
+							if p.Outside.ID != "" && cand.RootID == p.Outside.ID && cand.LocationID == "" {
+								continue
+							}
+							admitted = append(admitted, cand)
+						}
+						if len(admitted) == 0 {
+							if !ref.Explicit {
+								return
+							}
+							ref.Status, ref.Candidates, ref.FileID = api.NavigationUnavailable, nil, ""
+						} else {
+							// Keep ambiguous even if one candidate remains so an
+							// originally ambiguous basename never silently opens the wrong file.
+							ref.Status, ref.Candidates = api.NavigationAmbiguous, admitted
+						}
+					} else if boundOutside && ref.LocationID == "" {
+						if !ref.Explicit {
+							return
+						}
+						ref.Status, ref.FileID = api.NavigationUnavailable, ""
 					}
 				}
 			} else if outside {

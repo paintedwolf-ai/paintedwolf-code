@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -164,5 +165,47 @@ func TestVisibleLocationsStampBareBoundAndAmbiguousOutsideCandidates(t *testing.
 	}
 	if decoded.Refs[0].LocationID != "loc-1" || decoded.Refs[1].Candidates[0].LocationID != "loc-1" || decoded.Refs[1].Candidates[1].LocationID != "loc-2" {
 		t.Fatalf("candidate location_id lost across reload: %+v", decoded.Refs)
+	}
+}
+
+func TestEnforceVisibleLocationsFailsClosedOnUnadmittedBoundTargetsAndMixedChoosers(t *testing.T) {
+	p := &project.Project{ID: "p", Outside: project.Root{ID: "outside"}}
+	ctx := &api.SourceContext{
+		Locations: []api.NavigationTarget{
+			{ProjectID: "p", RootID: "outside", Path: "var/scratch/hidden/secret.yml", EntryKind: api.NavigationEntryKindFile, FileID: "file-hidden"},
+			{ProjectID: "p", RootID: "outside", Path: "var/scratch/visible/visible.yml", EntryKind: api.NavigationEntryKindFile, FileID: "file-visible"},
+			{ProjectID: "p", RootID: "outside", Path: "var/scratch/visible/shared.yml", EntryKind: api.NavigationEntryKindFile, FileID: "file-shared-vis"},
+			{ProjectID: "p", RootID: "outside", Path: "var/scratch/hidden/shared.yml", EntryKind: api.NavigationEntryKindFile, FileID: "file-shared-hid"},
+			{ProjectID: "p", RootID: "outside", Path: "var/scratch/hidden/a/allhid.yml", EntryKind: api.NavigationEntryKindFile, FileID: "file-allhid-a"},
+			{ProjectID: "p", RootID: "outside", Path: "var/scratch/hidden/b/allhid.yml", EntryKind: api.NavigationEntryKindFile, FileID: "file-allhid-b"},
+		},
+	}
+	opts := BuildOptions{
+		SessionAreas: projectroot.SessionAreas{Scratch: "/var/scratch/hidden"},
+		VisibleLocations: []VisibleLocation{
+			{LocationID: "loc-vis", Anchor: "var/scratch/visible"},
+		},
+		EnforceVisibleLocations: true,
+	}
+
+	// Hidden bound target: inferred mentions are dropped; explicit link stays
+	// unavailable with empty FileID. Visible bound target resolves normally.
+	// Mixed chooser stays ambiguous with only the admitted candidate; all-hidden
+	// chooser drops inferred mentions.
+	prose := "Inferred `secret.yml`, `/var/scratch/hidden/secret.yml`, `$scratch/secret.yml`, " +
+		"[explicit hidden](/var/scratch/hidden/secret.yml), " +
+		"`visible.yml`, `shared.yml`, and `allhid.yml`."
+	refs := BuildProjectPathReferences(p, prose, ctx, "", opts)
+	if len(refs) != 3 {
+		t.Fatalf("expected 3 refs (explicit hidden, visible, mixed chooser), got %d: %+v", len(refs), refs)
+	}
+	if !refs[0].Explicit || refs[0].Status != api.NavigationUnavailable || refs[0].FileID != "" || refs[0].LocationID != "" {
+		t.Fatalf("explicit hidden bound ref must fail closed with empty FileID/LocationID: %+v", refs[0])
+	}
+	if refs[1].Status != api.NavigationResolved || refs[1].FileID != "file-visible" || refs[1].LocationID != "loc-vis" {
+		t.Fatalf("visible bound control ref = %+v", refs[1])
+	}
+	if refs[2].Status != api.NavigationAmbiguous || len(refs[2].Candidates) != 1 || refs[2].Candidates[0].FileID != "file-shared-vis" || refs[2].Candidates[0].LocationID != "loc-vis" {
+		t.Fatalf("mixed chooser must remain ambiguous with only admitted candidate: %+v", refs[2])
 	}
 }

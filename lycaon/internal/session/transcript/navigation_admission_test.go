@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/navigationref"
@@ -226,5 +227,38 @@ func TestResolveNavigationReverifiesOutsideRefsOnVisibilityAndPropagatesCandidat
 	}
 	if selectedLocID != "loc-a" || len(clickRes.References) != 1 || clickRes.References[0].LocationID != "loc-a" {
 		t.Fatalf("candidate LocationID was not propagated: selected=%q res=%+v", selectedLocID, clickRes.References)
+	}
+}
+
+func TestNavigationRefsFailsClosedOnVisibleLocationLookupError(t *testing.T) {
+	svc := &Service{
+		sessionStore:    stubSessions{sess: &api.Session{ID: "chat-1", ProjectID: "p1"}},
+		transcriptStore: &stubTranscript{},
+		turnStore:       struct{ Turns }{},
+		people:          struct{ People }{},
+		projects:        stubProjects{p: &project.Project{ID: "p1", Outside: project.Root{ID: "outside"}}},
+		Workspace:       stubWorkspace{},
+	}
+	svc.SetVisibleLocations(func(context.Context, string) ([]navigationref.VisibleLocation, error) {
+		return nil, errors.New("db unavailable")
+	})
+	msgs := []api.Message{{
+		ID:      "m1",
+		Role:    api.MessageRoleAssistant,
+		Content: "Inferred `secret.yml` and [explicit](/var/scratch/chat-1/secret.yml).",
+		SourceContext: &api.SourceContext{
+			Locations: []api.NavigationTarget{{
+				ProjectID: "p1", RootID: "outside", Path: "var/scratch/chat-1/secret.yml",
+				EntryKind: api.NavigationEntryKindFile, FileID: "file-secret",
+			}},
+		},
+	}}
+	svc.NavigationRefs(t.Context(), "chat-1", msgs)
+	if len(msgs[0].NavigationRefs) != 1 {
+		t.Fatalf("lookup error must fail closed (drop inferred, keep explicit unavailable): %+v", msgs[0].NavigationRefs)
+	}
+	ref := msgs[0].NavigationRefs[0]
+	if !ref.Explicit || ref.Status != api.NavigationUnavailable || ref.FileID != "" || ref.LocationID != "" {
+		t.Fatalf("explicit ref on lookup error must fail closed: %+v", ref)
 	}
 }

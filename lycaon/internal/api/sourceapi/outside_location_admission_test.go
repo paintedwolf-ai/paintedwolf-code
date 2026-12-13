@@ -858,3 +858,117 @@ func TestOutsideVisibilityNoReimportExplicitNoAnchorAndSessionOutputAdmission(t 
 		t.Fatalf("other chatB $output link must be unavailable: %+v", gotOutB)
 	}
 }
+
+func TestOutsideFailClosedMintingSurvivesReloadAndReplacementLocationB(t *testing.T) {
+	ctx := t.Context()
+	stateRoot := fspath.CanonicalPath(t.TempDir())
+	t.Setenv(configdir.EnvConfigDir, stateRoot)
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProject(t, database, "p1")
+	testdbseed.InsertProjectRoot(t, database, "p1", t.TempDir())
+	sessions := store.NewSQL(database)
+	ownerCtx := testdbseed.OwnerCaller(t, ctx, database)
+
+	chatA, err := sessions.Sessions.Create(ownerCtx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "p1")
+	testutil.FailErr(t, "create chatA", err)
+	nameA, found, err := sessions.Sessions.NameFor(ownerCtx, chatA.ID)
+	testutil.FailErr(t, "read chatA name", err)
+	if !found || nameA == "" {
+		t.Fatal("expected chatA scratch name")
+	}
+	ledger := sourceledger.New(database, filepath.Join(t.TempDir(), "content"), sourceledger.Timing{})
+	outside, err := db.New(database).GetProjectOutsideRootID(ctx, "p1")
+	testutil.FailErr(t, "read outside root", err)
+	p := &project.Project{ID: "p1", Outside: project.Root{ID: outside, ProjectID: "p1", Path: "/", Kind: project.RootKindOutside}}
+
+	scratchDir := enginepaths.SessionScratchUnder(stateRoot, nameA)
+	otherDir := filepath.Join(t.TempDir(), "visible-dir")
+	testutil.FailErr(t, "mkdir scratch", os.MkdirAll(scratchDir, 0o700))
+	testutil.FailErr(t, "mkdir visible-dir", os.MkdirAll(otherDir, 0o700))
+	hiddenFile := filepath.Join(scratchDir, "shared.yml")
+	visibleFile := filepath.Join(otherDir, "shared.yml")
+	testutil.FailErr(t, "write hiddenFile", os.WriteFile(hiddenFile, []byte("from-hidden"), 0o600))
+	testutil.FailErr(t, "write visibleFile", os.WriteFile(visibleFile, []byte("from-visible"), 0o600))
+
+	scratchRel, _ := projectroot.OutsideRel(fspath.CanonicalPath(scratchDir))
+	hiddenRel, _ := projectroot.OutsideRel(fspath.CanonicalPath(hiddenFile))
+	visibleRel, _ := projectroot.OutsideRel(fspath.CanonicalPath(visibleFile))
+	scratchID, err := projectroot.OutsideDirectoryIdentity(fspath.CanonicalPath(scratchDir))
+	testutil.FailErr(t, "scratch identity", err)
+
+	// Record both files so both have ledger identities and chat locations.
+	for _, rel := range []string{hiddenRel, visibleRel} {
+		testutil.FailErr(t, "record "+rel, ledger.Record(ctx, sourceledger.RecordInput{
+			ProjectID: p.ID, SessionID: chatA.ID,
+			RecordLocation: sourceledger.RecordLocation{RootID: outside, Path: rel},
+			Origin:         api.SourceChangeOriginAgent, Op: api.SourceChangeOpCreate, After: []byte("ok"),
+		}))
+	}
+	hiddenHead, err := ledger.History.ResolveHead(ctx, p.ID, sourcebranch.Trunk, outside, hiddenRel)
+	testutil.FailErr(t, "resolve hidden head", err)
+	visibleHead, err := ledger.History.ResolveHead(ctx, p.ID, sourcebranch.Trunk, outside, visibleRel)
+	testutil.FailErr(t, "resolve visible head", err)
+	locA, found, err := ledger.ChatLocationCovering(ctx, chatA.ID, hiddenRel)
+	testutil.FailErr(t, "find locA", err)
+	if !found {
+		t.Fatal("expected locA")
+	}
+
+	// Hide locA BEFORE minting the message references.
+	testutil.FailErr(t, "hide locA", ledger.HideChatLocation(ctx, p.ID, locA.ID, true))
+	anchors, err := ledger.VisibleChatLocationAnchors(ctx, chatA.ID)
+	testutil.FailErr(t, "visible anchors", err)
+	visible := make([]navigationref.VisibleLocation, 0, len(anchors))
+	for _, a := range anchors {
+		visible = append(visible, navigationref.VisibleLocation{
+			LocationID: a.ID, Anchor: a.Anchor, ExactFile: a.Kind == sourceledger.ChatLocationFile,
+		})
+	}
+	folders := scratch.New(stateRoot)
+	folders.BindNames(sessions.Sessions)
+	areas, err := folders.SessionAreasFor(ctx, chatA.ID)
+	testutil.FailErr(t, "session areas", err)
+	srcCtx := &api.SourceContext{
+		Locations: []api.NavigationTarget{
+			{ProjectID: p.ID, RootID: outside, Path: hiddenRel, EntryKind: api.NavigationEntryKindFile, FileID: hiddenHead.FileID},
+			{ProjectID: p.ID, RootID: outside, Path: visibleRel, EntryKind: api.NavigationEntryKindFile, FileID: visibleHead.FileID},
+		},
+	}
+
+	prose := "Inferred `/" + hiddenRel + "` and `$scratch/shared.yml`, explicit [hidden](/" + hiddenRel + "), and chooser `shared.yml`."
+	refs := navigationref.BuildProjectPathReferences(p, prose, srcCtx, "", navigationref.BuildOptions{
+		SessionAreas:            areas,
+		VisibleLocations:        visible,
+		EnforceVisibleLocations: true,
+	})
+	if len(refs) != 2 {
+		t.Fatalf("expected 2 refs (explicit hidden + mixed chooser), got %+v", refs)
+	}
+	if !refs[0].Explicit || refs[0].Status != api.NavigationUnavailable || refs[0].FileID != "" || refs[0].LocationID != "" {
+		t.Fatalf("explicit hidden ref = %+v", refs[0])
+	}
+	if refs[1].Status != api.NavigationAmbiguous || len(refs[1].Candidates) != 1 || refs[1].Candidates[0].FileID != visibleHead.FileID {
+		t.Fatalf("mixed chooser = %+v", refs[1])
+	}
+
+	// Persist & reload, then remove locA and register brand-new loc-B at the exact same path & inode.
+	encoded, err := sourceref.EncodeMetadata(refs, srcCtx)
+	testutil.FailErr(t, "encode metadata", err)
+	reloaded, err := sourceref.DecodeMetadata(encoded)
+	testutil.FailErr(t, "decode metadata", err)
+	_, err = database.ExecContext(ctx, `DELETE FROM source_chat_locations WHERE id = ?`, locA.ID)
+	testutil.FailErr(t, "delete locA", err)
+	_, err = database.ExecContext(ctx, `INSERT INTO source_chat_locations (id, session_id, anchor, anchor_identity, kind, hidden, created_ts) VALUES ('loc-B-replacement', ?, ?, ?, 'folder', 0, '2026-01-01T00:00:05Z')`,
+		chatA.ID, scratchRel, scratchID)
+	testutil.FailErr(t, "insert replacement loc-B", err)
+
+	workspace := &Workspace{SourceLedger: ledger, ScratchFolders: folders, SessionQueries: sessions.Sessions}
+	// Explicit hidden ref must stay unavailable and NEVER resolve via loc-B.
+	if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{reloaded.Refs[0]})[0]; got.Status != api.NavigationUnavailable {
+		t.Fatalf("explicit hidden ref resolved via replacement loc-B: %+v", got)
+	}
+	// Mixed chooser still has only the visible candidate (hidden candidate never snuck in).
+	if len(reloaded.Refs[1].Candidates) != 1 || reloaded.Refs[1].Candidates[0].FileID != visibleHead.FileID {
+		t.Fatalf("reloaded chooser leaked hidden candidate: %+v", reloaded.Refs[1])
+	}
+}
