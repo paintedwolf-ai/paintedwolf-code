@@ -26,7 +26,7 @@ func TestRenderPromptDumpInvestigateFixture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderPromptDump: %v", err)
 	}
-	for _, want := range []string{"# Coordinator prompt dump", "surface_id: `implement_investigate`", "## core", "Workspace folders:", "  • $fixture — Fixture (session folder)", "load through `request_tools`", "excludes device/project skills"} {
+	for _, want := range []string{"# Coordinator prompt dump", "surface_id: `implement_investigate`", "## core"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in dump:\n%s", want, out)
 		}

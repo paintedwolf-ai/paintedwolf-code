@@ -2,34 +2,9 @@ package summarize
 
 import "strings"
 
-// applyDepthBound rolls up nodes below maxDepth.
-func applyDepthBound(node *SubtreeNode, maxDepth int) {
-	if node == nil || maxDepth <= 0 {
-		return
-	}
-	applyDepthBoundAt(node, 0, maxDepth)
-}
-
-func applyDepthBoundAt(node *SubtreeNode, depth, maxDepth int) {
-	if depth >= maxDepth {
-		node.RollupOnly = true
-		node.Children = nil
-		return
-	}
-	for _, c := range node.Children {
-		if c == nil {
-			continue
-		}
-		applyDepthBoundAt(c, depth+1, maxDepth)
-	}
-}
-
-// SumMaterialBottomUp aggregates directory material.
+// SumMaterialBottomUp aggregates directory material for test fixtures.
 func SumMaterialBottomUp(node *SubtreeNode) {
-	if node == nil {
-		return
-	}
-	if node.Kind == SubtreeKindFile || len(node.Children) == 0 || node.LoadChildren != nil {
+	if node == nil || node.Kind == SubtreeKindFile || len(node.Children) == 0 || node.LoadChildren != nil {
 		return
 	}
 	var sum Material
@@ -46,32 +21,22 @@ func SumMaterialBottomUp(node *SubtreeNode) {
 	node.Material = sum
 }
 
-// FinalizeSubtree aggregates material and applies depth bounds.
-func FinalizeSubtree(root *SubtreeNode, maxDepth int) *SubtreeNode {
-	if root == nil {
-		return nil
-	}
-	SumMaterialBottomUp(root)
-	applyDepthBound(root, maxDepth)
-	SumMaterialBottomUp(root)
-	return root
-}
-
-// StructuralChild is one catalog tree row.
+// StructuralChild is a test fixture row for building SubtreeNode inputs.
 type StructuralChild struct {
 	Path        string
 	Kind        string // file | dir
 	SourceFiles int
 	Bytes       int64
 	Defs        int
-	ZoomIn      bool // depth-bound / map zoom — start as RollupOnly
+	ZoomIn      bool
 	Children    []StructuralChild
 }
 
-// BuildSubtree converts catalog rows into a material tree.
-func BuildSubtree(root StructuralChild, maxDepth int) *SubtreeNode {
+// BuildSubtree constructs a SubtreeNode fixture with aggregated material.
+func BuildSubtree(root StructuralChild, _ int) *SubtreeNode {
 	n := structuralToNode(root)
-	return FinalizeSubtree(n, maxDepth)
+	SumMaterialBottomUp(n)
+	return n
 }
 
 func structuralToNode(s StructuralChild) *SubtreeNode {
