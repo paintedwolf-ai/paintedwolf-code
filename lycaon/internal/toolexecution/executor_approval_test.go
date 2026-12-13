@@ -289,61 +289,75 @@ func TestExecutorCarriesApprovalToCheckpointAndRevalidatesAfterReview(t *testing
 }
 
 func TestExecutorCommandStopApprovalShowsRecordedCommand(t *testing.T) {
-	reg := tools.NewDefaultRegistry()
-	if err := reg.Register("command_stop", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
-		if args["handle"] != "process-123" {
-			t.Fatalf("handle = %#v want process-123", args["handle"])
-		}
-		return "stopped", nil
-	}); err != nil {
-		testutil.FailErr(t, "register command_stop", err)
+	cases := []struct {
+		name    string
+		handle  string
+		command string
+	}{
+		{name: "background_process", handle: "process-123", command: "npm run dev"},
+		{name: "bundled_python_preview", handle: "py-preview-456", command: "python3 -m http.server --bind 127.0.0.1 8123 (.)"},
 	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := tools.NewDefaultRegistry()
+			if err := reg.Register("command_stop", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+				if args["handle"] != tc.handle {
+					t.Fatalf("handle = %#v want %q", args["handle"], tc.handle)
+				}
+				return "stopped", nil
+			}); err != nil {
+				testutil.FailErr(t, "register command_stop", err)
+			}
 
-	mgr := &asyncHITL{requested: make(chan struct{}, 1)}
-	executor := toolexecution.NewExecutor(stubPolicy{decision: &platform.PolicyDecision{
-		Allowed:          true,
-		RequiresApproval: true,
-	}}, reg, "implement")
-	executor.Approvals.SetCheckpointManager(t.Context(), mgr, nil)
-	executor.Approvals.SetBackgroundCommandResolver(func(sessionID, handle string) string {
-		if sessionID != "session-123" || handle != "process-123" {
-			t.Fatalf("resolver received session=%q handle=%q", sessionID, handle)
-		}
-		return "npm run dev"
-	})
-	executor.Approvals.SetApprovalExplainer(approvalExplainerFunc(func(action hitl.ProposedAction) toolapproval.ApprovalExplanation {
-		return toolapproval.ApprovalExplanation{What: "Stop the background command: " + action.Presentation.Command + "."}
-	}))
+			mgr := &asyncHITL{requested: make(chan struct{}, 1)}
+			executor := toolexecution.NewExecutor(stubPolicy{decision: &platform.PolicyDecision{
+				Allowed:          true,
+				RequiresApproval: true,
+			}}, reg, "implement")
+			executor.Approvals.SetCheckpointManager(t.Context(), mgr, nil)
+			executor.Approvals.SetBackgroundCommandResolver(func(sessionID, handle string) string {
+				if sessionID != "session-123" || handle != tc.handle {
+					t.Fatalf("resolver received session=%q handle=%q", sessionID, handle)
+				}
+				return tc.command
+			})
+			executor.Approvals.SetApprovalExplainer(approvalExplainerFunc(func(action hitl.ProposedAction) toolapproval.ApprovalExplanation {
+				return toolapproval.ApprovalExplanation{What: action.Presentation.Command}
+			}))
 
-	type result struct {
-		out string
-		err error
-	}
-	done := make(chan result, 1)
-	go func() {
-		out, err := executor.Invoke(context.Background(), "command_stop", map[string]any{"handle": "process-123"}, tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: "session-123",
-				Agent: "implement"},
+			type result struct {
+				out string
+				err error
+			}
+			done := make(chan result, 1)
+			go func() {
+				out, err := executor.Invoke(context.Background(), "command_stop", map[string]any{"handle": tc.handle}, tools.ToolContext{
+					Identity: tools.InvocationIdentity{
+						SessionID: "session-123",
+						Agent:     "implement",
+					},
+				})
+				done <- result{out: out, err: err}
+			}()
+
+			select {
+			case <-mgr.requested:
+			case <-t.Context().Done():
+				t.Fatal("timed out waiting for command_stop approval")
+			}
+			if mgr.request.ProposedAction == nil || mgr.request.ProposedAction.Presentation.Command != tc.command {
+				t.Fatalf("approval action = %+v, want command %q", mgr.request.ProposedAction, tc.command)
+			}
+			if mgr.request.Explanation == nil || mgr.request.Explanation.What != tc.command {
+				t.Fatalf("approval explanation = %+v", mgr.request.Explanation)
+			}
+			mgr.approve()
+			got := <-done
+			testutil.FailErr(t, "invoke command_stop", got.err)
+			if got.out != "stopped" {
+				t.Fatalf("output = %q want stopped", got.out)
+			}
 		})
-		done <- result{out: out, err: err}
-	}()
-
-	select {
-	case <-mgr.requested:
-	case <-t.Context().Done():
-		t.Fatal("timed out waiting for command_stop approval")
-	}
-	if mgr.request.ProposedAction == nil || mgr.request.ProposedAction.Presentation.Command != "npm run dev" {
-		t.Fatalf("approval action = %+v", mgr.request.ProposedAction)
-	}
-	if mgr.request.Explanation == nil || mgr.request.Explanation.What != "Stop the background command: npm run dev." {
-		t.Fatalf("approval explanation = %+v", mgr.request.Explanation)
-	}
-	mgr.approve()
-	got := <-done
-	testutil.FailErr(t, "invoke command_stop", got.err)
-	if got.out != "stopped" {
-		t.Fatalf("output = %q want stopped", got.out)
 	}
 }
 

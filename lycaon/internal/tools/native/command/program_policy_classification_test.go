@@ -1340,6 +1340,7 @@ func TestPC01BindPythonArgvAndRuntimeParsing(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			bound, err := command.BindPythonArgv(tc.argv)
 			testutil.FailErr(t, "BindPythonArgv", err)
 			if bound.Mode != tc.wantMode || bound.Version != tc.wantVer || bound.Help != tc.wantHelp || bound.HasUnsupportedBundledOption != tc.wantUnsup {

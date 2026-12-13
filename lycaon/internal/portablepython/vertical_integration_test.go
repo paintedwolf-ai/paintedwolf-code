@@ -266,52 +266,38 @@ func TestEndToEndCPythonWASI_GuestRequestsSessionThroughHost(t *testing.T) {
 	})
 }
 
-// TestDirectPythonToolSchemaAndValidation checks the projected `python` tool
-// schema description verbatim, rejects invalid code+script combinations, and
-// verifies toolhost registration wiring (both unconfigured and configured).
+// TestDirectPythonToolSchemaAndValidation checks that the retired standalone
+// `python` tool is absent from effective schemas and toolhost registration,
+// `command` declares `python_runtime` without leaking standing package names,
+// ValidateDirectToolArgs rejects invalid code+script combinations, and
+// toolhost PortablePython availability reflects SetPortablePython.
 func TestDirectPythonToolSchemaAndValidation(t *testing.T) {
 	stockCatalog := extpackstest.StockCatalog(t)
 	schemas, err := extpacks.LoadEffectiveRegistrySchemas(stockCatalog)
 	testutil.FailErr(t, "load effective registry schemas", err)
 
-	entry, ok := schemas.Tools["python"]
-	if !ok {
-		t.Fatal("expected python tool in effective registry schemas")
+	if _, ok := schemas.Tools["python"]; ok {
+		t.Fatal("retired standalone python tool still present in effective registry schemas")
 	}
-	if strings.TrimSpace(entry.Description) == "" {
-		t.Fatal("expected a nonempty python tool description in effective registry schemas")
+	cmdEntry, ok := schemas.Tools["command"]
+	if !ok {
+		t.Fatal("expected command tool in effective registry schemas")
+	}
+	if strings.TrimSpace(cmdEntry.Description) == "" {
+		t.Fatal("expected a nonempty command tool description in effective registry schemas")
+	}
+	props, _ := cmdEntry.Schema["properties"].(map[string]any)
+	if _, ok := props["python_runtime"]; !ok {
+		t.Fatal("expected command schema to declare python_runtime property")
 	}
 
-	// Verify matched offered vs unoffered `python` tool schema byte delta:
-	// when unoffered, python contributes 0 bytes; when offered, its projected
-	// tool declaration carries only the compact schema and manifest
-	// description (no standing package list or extra prompt prose).
-	type projectedToolDef struct {
-		Name        string         `json:"name"`
-		Description string         `json:"description"`
-		Schema      map[string]any `json:"schema"`
-	}
-	unofferedDefs := []projectedToolDef{
-		{Name: "command", Description: schemas.Tools["command"].Description, Schema: schemas.Tools["command"].Schema},
-	}
-	offeredDefs := []projectedToolDef{
-		unofferedDefs[0],
-		{Name: "python", Description: entry.Description, Schema: entry.Schema},
-	}
-	unofferedRaw, err := json.Marshal(unofferedDefs)
-	testutil.FailErr(t, "marshal unoffered tool definitions", err)
-	offeredRaw, err := json.Marshal(offeredDefs)
-	testutil.FailErr(t, "marshal offered tool definitions", err)
-	byteDelta := len(offeredRaw) - len(unofferedRaw)
-	if byteDelta <= 0 || byteDelta > 1024 {
-		t.Fatalf("unexpected offered-vs-unoffered python schema byte delta: %d bytes (want 1..1024)", byteDelta)
-	}
+	rawCmd, err := json.Marshal(cmdEntry)
+	testutil.FailErr(t, "marshal command schema", err)
 	for _, forbiddenStanding := range []string{"openpyxl", "tomlkit", "PyYAML", "ruamel", "beautifulsoup4", "pypdf"} {
-		if strings.Contains(string(offeredRaw), forbiddenStanding) {
-			t.Fatalf("offered python tool schema leaked standing package name %q", forbiddenStanding)
+		if strings.Contains(string(rawCmd), forbiddenStanding) {
+			t.Fatalf("base command schema leaked standing package name %q", forbiddenStanding)
 		}
 	}
-	t.Logf("matched offered vs unoffered python tool schema byte delta: +%d bytes (description=%d bytes)", byteDelta, len(entry.Description))
 
 	// Reject invalid code+script combination.
 	if _, err := pythoncatalog.ValidateDirectToolArgs(map[string]any{
@@ -321,41 +307,29 @@ func TestDirectPythonToolSchemaAndValidation(t *testing.T) {
 		t.Fatal("expected ValidateDirectToolArgs to reject code+script combination")
 	}
 
-	// Unconfigured toolhost.Runtime preserves clean error and still validates args.
+	// Unconfigured toolhost.Runtime omits retired standalone python and reports unavailable PortablePython.
 	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{Catalog: stockCatalog})
 	testutil.FailErr(t, "construct toolhost runtime without portable python", err)
-	meta, ok := rt.Registry.Meta("python")
+	if _, ok := rt.Registry.Meta("python"); ok {
+		t.Fatal("retired standalone python tool must not be registered in toolhost registry")
+	}
+	meta, ok := rt.Registry.Meta("command")
 	if !ok {
-		t.Fatal("expected python tool in the toolhost registry")
+		t.Fatal("expected command tool in the toolhost registry")
 	}
-	if meta.Description != entry.Description {
-		t.Fatalf("registered python tool description = %q, want manifest description %q", meta.Description, entry.Description)
+	if meta.Description != cmdEntry.Description {
+		t.Fatalf("registered command tool description = %q, want manifest description %q", meta.Description, cmdEntry.Description)
 	}
-	if _, err := rt.Registry.Run(context.Background(), "python", map[string]any{
-		"code":   "print(1)",
-		"script": "foo.py",
-	}, tools.ToolContext{}); err == nil {
-		t.Fatal("expected registered python handler to reject code+script combination")
-	}
-	_, err = rt.Registry.Run(context.Background(), "python", map[string]any{
-		"code": "print(1)",
-	}, tools.ToolContext{})
-	if err == nil || !strings.Contains(err.Error(), "portable python runtime is not configured") {
-		t.Fatalf("expected unconfigured error, got %v", err)
+	if rt.Commands.PortablePythonAvailable() {
+		t.Fatal("expected PortablePythonAvailable() == false before SetPortablePython")
 	}
 
-	// When PW_PORTABLE_PYTHON_IMAGE_DIR is set, verify live toolhost dispatch!
+	// When PW_PORTABLE_PYTHON_IMAGE_DIR is set, verify live PortablePython attachment.
 	if strings.TrimSpace(os.Getenv(portablepython.EnvImageDir)) != "" {
 		svc := newRealPortablePythonService(t)
 		rt.Commands.SetPortablePython(svc)
-		raw, err := rt.Registry.Run(context.Background(), "python", map[string]any{
-			"code": "print('TOOLHOST_LIVE_OK')",
-		}, tools.ToolContext{})
-		testutil.FailErr(t, "execute python tool via toolhost.Registry", err)
-		var decoded portablepython.ToolResponse
-		testutil.FailErr(t, "decode toolhost python response", json.Unmarshal([]byte(raw), &decoded))
-		if !decoded.CleanCompletion || decoded.ExitCode != 0 || strings.TrimSpace(decoded.Stdout) != "TOOLHOST_LIVE_OK" {
-			t.Fatalf("unexpected toolhost python response: %+v", decoded)
+		if !rt.Commands.PortablePythonAvailable() {
+			t.Fatal("expected PortablePythonAvailable() == true after SetPortablePython")
 		}
 	}
 }

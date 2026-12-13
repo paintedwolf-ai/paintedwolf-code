@@ -64,14 +64,14 @@ func BindPythonArgv(argv []string) (BoundPythonInvocation, error) {
 		}
 		if !endOfOptions && strings.HasPrefix(word, "-") {
 			if strings.HasPrefix(word, "--") {
-				switch {
-				case word == "--version":
+				switch word {
+				case "--version":
 					out.Version = true
 					return out, nil
-				case word == "--help":
+				case "--help":
 					out.Help = true
 					return out, nil
-				case word == "--check-hash-based-pycs":
+				case "--check-hash-based-pycs":
 					markUnsupportedPythonOption(&out, word)
 					i += 2
 				default:

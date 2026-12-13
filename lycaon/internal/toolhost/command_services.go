@@ -39,7 +39,6 @@ type CommandServices struct {
 	commandOutputTool *command.CommandOutputTool
 	commandStopTool   *command.CommandStopTool
 	pythonRunner      *PortablePythonRunner
-	reviews           *toolexecution.Approvals
 	paths             *toolexecution.Boundary
 }
 
@@ -85,6 +84,16 @@ func (r *CommandServices) ActivePythonPreviewJobs() []pythonadmission.PreviewLis
 	return svc.ActivePreviewJobs()
 }
 
+// ActivePythonPreviewJobsForSession returns active supervised Python preview
+// listeners owned by sessionID.
+func (r *CommandServices) ActivePythonPreviewJobsForSession(sessionID string) []pythonadmission.PreviewListenerRecord {
+	svc := r.PortablePython()
+	if svc == nil {
+		return nil
+	}
+	return svc.ActivePreviewJobsForSession(sessionID)
+}
+
 // StopPythonPreviewJob stops an active supervised Python preview listener by JobID.
 func (r *CommandServices) StopPythonPreviewJob(ctx context.Context, jobID string) error {
 	svc := r.PortablePython()
@@ -92,6 +101,26 @@ func (r *CommandServices) StopPythonPreviewJob(ctx context.Context, jobID string
 		return fmt.Errorf("portable python service is not configured")
 	}
 	return svc.StopPreviewJob(ctx, jobID)
+}
+
+// StopPythonPreviewJobForSession stops an active supervised Python preview
+// listener only when owned by sessionID.
+func (r *CommandServices) StopPythonPreviewJobForSession(ctx context.Context, sessionID, jobID string) error {
+	svc := r.PortablePython()
+	if svc == nil {
+		return fmt.Errorf("%w: portable python service is not configured", pythonadmission.ErrPreviewJobNotFound)
+	}
+	return svc.StopPreviewJobForSession(ctx, sessionID, jobID)
+}
+
+// StopSessionPythonPreviewJobs stops all active supervised Python preview
+// listeners owned by sessionID.
+func (r *CommandServices) StopSessionPythonPreviewJobs(ctx context.Context, sessionID string) error {
+	svc := r.PortablePython()
+	if svc == nil {
+		return nil
+	}
+	return svc.StopSessionPreviewJobs(ctx, sessionID)
 }
 
 // PythonDenProjection projects a persisted Portable Python execution for
@@ -140,9 +169,6 @@ func (r *CommandServices) SetBackgroundRegistry(reg *bgprocess.Registry) {
 	}
 	if programs := r.programs(); programs != nil {
 		programs.Supervisor.Background = reg
-	}
-	if r.reviews != nil {
-		r.reviews.SetBackgroundCommandResolver(r.backgroundCommandLine)
 	}
 }
 
@@ -255,7 +281,15 @@ func (r *CommandServices) SetVerifyDeclaredRecipe(resolve command.DeclaredVerify
 }
 
 func (r *CommandServices) backgroundCommandLine(sessionID, handle string) string {
-	if r == nil || r.bgRegistry == nil {
+	if r == nil {
+		return ""
+	}
+	for _, rec := range r.ActivePythonPreviewJobsForSession(sessionID) {
+		if rec.Active && rec.JobID == handle {
+			return fmt.Sprintf("python3 -m http.server --bind 127.0.0.1 %d (%s)", rec.Port, rec.Directory)
+		}
+	}
+	if r.bgRegistry == nil {
 		return ""
 	}
 	command, err := r.bgRegistry.CommandLine(sessionID, handle)
@@ -377,6 +411,9 @@ func (r *CommandServices) RecoverProgramPublications(ctx context.Context, output
 
 // setProgramExecutor binds the executor that admits each native child.
 func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
+	if executor != nil && executor.Approvals != nil {
+		executor.Approvals.SetBackgroundCommandResolver(r.backgroundCommandLine)
+	}
 	if programs := r.programs(); programs != nil {
 		programs.Executor = executor
 		if r.pythonRunner != nil {
@@ -394,12 +431,19 @@ func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 }
 
 // DisposeProgramSession releases the session's program job owner after closing
-// admission and draining its registered jobs.
+// admission and draining its registered jobs, then seals and stops any owned
+// Python preview listeners.
 func (r *CommandServices) DisposeProgramSession(ctx context.Context, sessionID string) error {
+	var firstErr error
 	if programs := r.programs(); programs != nil {
-		return programs.Supervisor.DisposeSession(ctx, sessionID)
+		if err := programs.Supervisor.DisposeSession(ctx, sessionID); err != nil {
+			firstErr = err
+		}
 	}
-	return nil
+	if err := r.StopSessionPythonPreviewJobs(ctx, sessionID); err != nil && firstErr == nil {
+		firstErr = err
+	}
+	return firstErr
 }
 
 // SetVerificationProgress connects verification receipts to the root progress document.
