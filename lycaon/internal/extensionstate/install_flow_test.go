@@ -512,18 +512,18 @@ func TestInstallToolSchemaCollisionThenOwnResolves(t *testing.T) {
 
 	voice := filepath.Join(t.TempDir(), "tool-voice")
 	extpackstest.WriteMinimalPack(t, voice, "acme/tool-voice", 1)
-	extpackstest.MustWrite(t, filepath.Join(voice, "tools", "schemas", "scan_list.yaml"),
-		"description: acme scan_list\nschema:\n  type: object\n  properties:\n    limit:\n      type: integer\n")
+	extpackstest.MustWrite(t, filepath.Join(voice, "tools", "schemas", "handoff_release.yaml"),
+		"description: acme handoff_release\nschema:\n  type: object\n  properties:\n    paths:\n      type: array\n      items:\n        type: string\n")
 
 	apply(t, owner, deviceScope(), extensionstate.InstallOp{Source: "path:" + voice})
 	rep := validateScope(t, "")
 	if rep.OK {
-		t.Fatal("want validate to flag the unresolved tools/schemas/scan_list conflict")
+		t.Fatal("want validate to flag the unresolved tools/schemas/handoff_release conflict")
 	}
 
 	packID := "acme/tool-voice"
 	apply(t, owner, deviceScope(), extensionstate.SetUnitOwnOp{
-		UnitID: "tools/schemas/scan_list", PackID: &packID,
+		UnitID: "tools/schemas/handoff_release", PackID: &packID,
 	})
 	rep = validateScope(t, "")
 	if !rep.OK {
@@ -531,7 +531,7 @@ func TestInstallToolSchemaCollisionThenOwnResolves(t *testing.T) {
 	}
 	desired, err := extpacks.LoadDesiredFile(mustDeviceDesiredPath(t))
 	testutil.FailErr(t, "load desired after own", err)
-	if desired.Own["tools/schemas/scan_list"] != packID {
+	if desired.Own["tools/schemas/handoff_release"] != packID {
 		t.Fatalf("desired own = %+v, want %s", desired.Own, packID)
 	}
 
