@@ -69,3 +69,82 @@
 .activity-empty p {
   grid-column: 2;
 }
+
+.activity-editor {
+  .activity-group {
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    border: 0;
+    border-top: 1px solid var(--den-line);
+    margin-top: 0.25rem;
+    padding-top: 1rem;
+  }
+
+  .activity-group > legend {
+    float: left;
+    margin-bottom: 0.25rem;
+  }
+
+  .activity-group > legend + * {
+    clear: both;
+  }
+
+  .activity-heading,
+  .activity-days,
+  .activity-preview {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.375rem 0.75rem;
+    min-width: 0;
+    font-size: var(--text-den-caption);
+  }
+
+  .activity-heading {
+    width: 100%;
+    justify-content: space-between;
+    white-space: normal;
+    font-weight: 500;
+  }
+
+  .activity-heading .activity-hint {
+    font-weight: 400;
+  }
+
+  .activity-columns {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(10rem, 31%)), 1fr));
+    align-items: end;
+    gap: 0.75rem;
+    padding-block: 0.375rem;
+  }
+
+  .activity-wide {
+    grid-column: 1 / -1;
+  }
+
+  .activity-condition + .activity-condition {
+    border-top: 1px solid var(--den-line);
+    padding-top: 0.375rem;
+    margin-top: 0.375rem;
+  }
+
+  .activity-preview button {
+    margin-inline-start: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+  }
+
+  .den-field,
+  .den-input,
+  .den-number-input {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  textarea {
+    resize: vertical;
+  }
+}

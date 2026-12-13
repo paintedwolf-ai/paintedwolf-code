@@ -1,0 +1,145 @@
+import { Show } from "solid-js";
+import { draftLimits, type WatchDraft } from "../../watches/watch-draft.ts";
+import { formatNanoUsdShort } from "../../watches/watch-format.ts";
+import { DenButton } from "../primitives/DenButton.tsx";
+import { DenCheckbox } from "../primitives/DenCheckbox.tsx";
+import { DenField } from "../primitives/DenField.tsx";
+import { DenInput } from "../primitives/DenInput.tsx";
+import { DenNumberInput } from "../primitives/DenNumberInput.tsx";
+import { DenSelect } from "../primitives/DenSelect.tsx";
+import { WatchSelectorFields, type WatchFields } from "./WatchSelectorFields.tsx";
+
+const targets = [
+  { value: "new_chat", label: "New chat each run" },
+  { value: "existing_chat", label: "Existing chat" },
+];
+const gates = [
+  { value: "", label: "No gate" },
+  { value: "git_ref", label: "Git ref changed" },
+  { value: "file_change", label: "Files changed" },
+];
+
+type Props = {
+  fields: WatchFields;
+  draft: WatchDraft;
+  change: (patch: Partial<WatchDraft>) => void;
+  workflows: readonly string[];
+  workflowError?: string;
+  reloadWorkflows: () => void;
+  expanded: boolean;
+  toggle: () => void;
+};
+
+export function hasSettings(draft: WatchDraft) {
+  return Boolean(draft.gate || draft.targetKind !== "new_chat" || draft.workflowId !== "default"
+    || draft.modelId || draft.allowUnpriced);
+}
+
+export function WatchRunFields(props: Props) {
+  const { id, describedBy } = props.fields;
+  const estimate = () => {
+    if (props.draft.allowUnpriced) return "No daily spend limit";
+    const limits = draftLimits(props.draft);
+    if ("field" in limits) return "";
+    return "Estimated limit " + formatNanoUsdShort(limits.cap * limits.cents * 10_000_000) + " a day";
+  };
+  const timerOnly = () => props.draft.conditions.every(c => c.kind === "timer");
+  const gateOptions = () => gates.map(gate => ({ ...gate, disabled: !!gate.value && !timerOnly() }));
+  const changeGate = (kind: string) => {
+    if (!kind) props.change({ gate: null });
+    else if (kind !== props.draft.gate?.kind && (kind === "git_ref" || kind === "file_change")) {
+      props.change({ gate: { kind, root_id: "" } });
+    }
+  };
+  const summary = () => [
+    targets.find(t => t.value === props.draft.targetKind)?.label,
+    gates.find(g => g.value === (props.draft.gate?.kind ?? ""))?.label,
+  ].join(" · ");
+  const workflowOptions = () => {
+    const options = props.workflows.map(value => ({ value, label: value, disabled: false }));
+    const selected = props.draft.workflowId;
+    if (selected && !props.workflows.includes(selected)) options.push({ value: selected, label: selected + " (unavailable)", disabled: true });
+    return options;
+  };
+  return (
+    <>
+      <fieldset class="activity-group">
+        <legend class="activity-heading">
+          <span>Run limits</span>
+          <span class="activity-hint" data-testid="standing-watch-ceiling">{estimate()}</span>
+        </legend>
+        <div class="activity-columns">
+          <DenField label="Minimum gap (minutes)">
+            <DenNumberInput id={id("gap")} aria-describedby={describedBy("gap")}
+              min={15} max={1440} step={1} value={props.draft.minGapMinutes}
+              onInput={event => props.change({ minGapMinutes: event.currentTarget.value })} />
+          </DenField>
+          <DenField label="Spend per run (USD)">
+            <DenNumberInput id={id("spend")} aria-describedby={describedBy("spend")}
+              min={0.1} max={100} step={0.01} value={props.draft.spendUsd}
+              onInput={event => props.change({ spendUsd: event.currentTarget.value })} />
+          </DenField>
+          <DenField label="Daily run cap">
+            <DenNumberInput id={id("cap")} aria-describedby={describedBy("cap")}
+              min={1} max={96} step={1} value={props.draft.dailyRunCap}
+              onInput={event => props.change({ dailyRunCap: event.currentTarget.value })} />
+          </DenField>
+        </div>
+        <p class="activity-hint">The gap applies to file and Git changes. Estimates use the configured limits.</p>
+      </fieldset>
+      <DenButton type="button" variant="ghost" class="activity-heading" aria-expanded={props.expanded}
+        aria-controls={id("settings")} onClick={props.toggle}>
+        <span>{props.expanded ? "▾" : "▸"} Run settings</span>
+        <span class="activity-hint">{summary()}</span>
+      </DenButton>
+      <div id={id("settings")} hidden={!props.expanded}>
+        <div class="activity-columns">
+          <DenField label="Target">
+            <DenSelect aria-label="Target" options={targets} value={props.draft.targetKind}
+              onValueChange={value => props.change({ targetKind: value === "existing_chat" ? value : "new_chat" })} />
+          </DenField>
+          <Show when={props.draft.targetKind === "existing_chat"} fallback={
+            <>
+              <DenField label="Workflow">
+                <DenSelect id={id("workflow")} aria-describedby={describedBy("workflow")} aria-label="Workflow"
+                  options={workflowOptions()} value={props.draft.workflowId}
+                  onValueChange={workflowId => props.change({ workflowId })} />
+              </DenField>
+              <DenField label="Model (optional)">
+                <DenInput placeholder="Follow project" value={props.draft.modelId}
+                  onInput={event => props.change({ modelId: event.currentTarget.value })} />
+              </DenField>
+              <Show when={props.workflowError}>
+                <p class="activity-wide" role="status">Could not load additional workflows.
+                  <DenButton type="button" variant="link" onClick={props.reloadWorkflows}>Retry</DenButton>
+                </p>
+              </Show>
+            </>
+          }>
+            <DenField label="Session ID">
+              <DenInput id={id("session")} aria-describedby={describedBy("session")} value={props.draft.targetSessionId}
+                onInput={event => props.change({ targetSessionId: event.currentTarget.value })} />
+            </DenField>
+            <p class="activity-hint">Workflow and model follow the existing chat.</p>
+          </Show>
+          <DenField label="Gate">
+            <DenSelect id={id("gate")} aria-describedby={describedBy("gate")} aria-label="Gate"
+              options={gateOptions()} disabled={!timerOnly() && !props.draft.gate}
+              value={props.draft.gate?.kind ?? ""} onValueChange={changeGate} />
+          </DenField>
+          <Show when={!timerOnly()}>
+            <p class="activity-hint">Only timer conditions can use a gate.</p>
+          </Show>
+          <Show when={props.draft.gate}>
+            <WatchSelectorFields fields={props.fields} prefix="gate" label="Gate" selector={props.draft.gate!}
+              onChange={gate => props.change({ gate })} />
+          </Show>
+          <DenCheckbox class="activity-wide" checked={props.draft.allowUnpriced}
+            onChange={event => props.change({ allowUnpriced: event.currentTarget.checked })}>
+            Allow unpriced models. Spend limits cannot be enforced for these models.
+          </DenCheckbox>
+        </div>
+      </div>
+    </>
+  );
+}

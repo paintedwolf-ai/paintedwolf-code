@@ -13,8 +13,8 @@ import { formatRelativeTime } from "../../time/time-copy.ts";
 import { formatHostWatchError } from "../../watches/watch-format.ts";
 import {
   cancelSessionWatchAction,
-  keepSessionWatchAction,
 } from "../../watches/watches-actions.ts";
+import { createWatchProposal } from "./watch-proposal.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
 
@@ -110,13 +110,10 @@ export function ActivityLiveSection(props: Props) {
 
   const renderAgentWatchRow = (w: AgentWatch, nested: boolean) => {
     const key = `${w.session_id}:${w.handle}`;
-    const busy = () => busyWatchKey() === key || props.isDisconnected;
-    const errText = () => watchErrors().get(key) ?? null;
     const draft = w.standing_draft;
-    const replacement = () =>
-      draft?.replaces ? props.standingById.get(draft.replaces) : undefined;
-    const replacedRev = () => replacement()?.revision;
-
+    const proposal = draft && createWatchProposal(w, props.client, () => props.standingById);
+    const busy = () => busyWatchKey() === key || props.isDisconnected || Boolean(proposal?.busy());
+    const errText = () => proposal?.error() ?? watchErrors().get(key);
     return (
       <li
         class={["flex flex-col gap-den-1-5 rounded-den-sm border border-den-line p-den-2", { "ml-den-4 bg-den-bg-base": nested }]}
@@ -133,7 +130,10 @@ export function ActivityLiveSection(props: Props) {
                   : `Watch · ${w.handle}`}
             </span>
             <span class="text-den-caption text-den-text-muted">
-              {w.condition_summary}
+              {proposal?.text() ?? w.condition_summary}
+              <Show when={proposal?.failed()}>
+                <DenButton type="button" variant="link" onClick={() => proposal?.retry()}>Retry</DenButton>
+              </Show>
             </span>
           </div>
 
@@ -173,22 +173,12 @@ export function ActivityLiveSection(props: Props) {
               <DenButton
                 variant="primary"
                 compact
-                disabled={busy() || Boolean(draft?.replaces && (!replacedRev() || replacement()?.state === "disabled"))}
+                disabled={busy() || proposal?.disabled()}
+                data-activity-action="proposal-keep"
                 data-testid={`activity-proposal-keep-${w.handle}`}
-                onClick={() =>
-                  void runWatchAction(key, (c) =>
-                    keepSessionWatchAction(
-                      c,
-                      w.session_id,
-                      w.handle,
-                      replacedRev() !== undefined
-                        ? { revision: replacedRev() }
-                        : {},
-                    ),
-                  )
-                }
+                onClick={() => proposal?.review() ? props.onPrefillFromAgentWatch(w) : void proposal?.keep()}
               >
-                Keep
+                {proposal?.review() ? "Review changes" : "Keep"}
               </DenButton>
               <DenButton
                 variant="secondary"

@@ -1,33 +1,18 @@
 import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import { isApiErrorCode } from "../../api/http.ts";
-import type { AgentWatch, StandingWatch } from "../../api/types.ts";
+import { DenButton } from "../primitives/DenButton.tsx";
+import { createWatchProposal } from "./watch-proposal.ts";
+import type { AgentWatch } from "../../api/types.ts";
 import { openRunningStage } from "../../platform/navigation/open-running.ts";
 import { viewerCalendarTimeFormat } from "../../time/calendar-time.ts";
-import {
-  DEFAULT_DAILY_RUN_CAP,
-  DEFAULT_RUN_SPEND_LIMIT_NANO_USD,
-  formatFirstPromptLine,
-  formatHostWatchError,
-  formatNanoUsdShort,
-  formatWatchConditionsSummary,
-  viewerTimeZone,
-} from "../../watches/watch-format.ts";
-import {
-  computeDraftChangedFields,
-  convertAgentConditionForStanding,
-} from "../../watches/watch-schedule-preview.ts";
-import {
-  cancelSessionWatchAction,
-  keepSessionWatchAction,
-} from "../../watches/watches-actions.ts";
+import { formatFirstPromptLine, formatHostWatchError } from "../../watches/watch-format.ts";
+import { cancelSessionWatchAction } from "../../watches/watches-actions.ts";
 import {
   ensureProjectWatchesHydrated,
   ensureSessionWatchesHydrated,
   hideProposalOverflow,
   isProposalOverflowHidden,
   projectWatchesFor,
-  refreshProjectWatches,
   sessionWatchesFor,
 } from "../../watches/watches-store.ts";
 import type { SlotContent } from "../../ui/slot-content.ts";
@@ -89,14 +74,9 @@ function WatchProposalStack(props: Props) {
   const [busyHandles, setBusyHandles] = createSignal<ReadonlySet<string>>(
     new Set(),
   );
-  const [conflictHandles, setConflictHandles] = createSignal<
-    ReadonlySet<string>
-  >(new Set());
   const [errorsByHandle, setErrorsByHandle] = createSignal<
     ReadonlyMap<string, string>
   >(new Map());
-  const renderedRevisions = new Map<string, number>();
-
   observeWatchProposalHydration(() => props.client(), () => props.sessionId, () => props.projectId);
 
   const proposals = createMemo(
@@ -136,51 +116,6 @@ function WatchProposalStack(props: Props) {
     });
   };
 
-  const markConflict = (handle: string) => {
-    setConflictHandles((prev) => {
-      const next = new Set(prev);
-      next.add(handle);
-      return next;
-    });
-  };
-
-  const handleKeep = async (
-    watch: AgentWatch,
-    replaced: StandingWatch | undefined,
-  ) => {
-    const client = props.client();
-    if (!client || busyHandles().has(watch.handle)) return;
-    const draft = watch.standing_draft;
-    if (!draft) return;
-
-    setBusy(watch.handle, true);
-    setCardError(watch.handle, null);
-    try {
-      const rev = draft.replaces
-        ? (renderedRevisions.get(watch.handle) ?? replaced?.revision)
-        : undefined;
-      if (draft.replaces && (!replaced || !rev || replaced.state === "disabled")) {
-        markConflict(watch.handle);
-        return;
-      }
-      await keepSessionWatchAction(
-        client,
-        props.sessionId,
-        watch.handle,
-        rev !== undefined ? { revision: rev } : {},
-      );
-    } catch (err) {
-      if (isApiErrorCode(err, ["watch_revision_conflict"])) {
-        markConflict(watch.handle);
-        void refreshProjectWatches(client, props.projectId);
-      } else {
-        setCardError(watch.handle, formatHostWatchError(err));
-      }
-    } finally {
-      setBusy(watch.handle, false);
-    }
-  };
-
   const handleDismiss = async (watch: AgentWatch) => {
     const client = props.client();
     if (!client || busyHandles().has(watch.handle)) return;
@@ -197,10 +132,6 @@ function WatchProposalStack(props: Props) {
 
   const ariaLive = () =>
     props.announceLive === false ? ("off" as const) : ("polite" as const);
-  const defaultSpendText = `Up to ${formatNanoUsdShort(
-    DEFAULT_DAILY_RUN_CAP * DEFAULT_RUN_SPEND_LIMIT_NANO_USD,
-  )} a day`;
-
   return (
     <div
       class="flex flex-col gap-den-2"
@@ -210,43 +141,16 @@ function WatchProposalStack(props: Props) {
         {(watch) => {
           const draft = watch.standing_draft;
           if (!draft) return null;
-          const replaced = () =>
-            draft.replaces
-              ? standingById().get(draft.replaces)
-              : undefined;
-          createEffect(() => replaced()?.revision, (revision) => {
-            if (revision !== undefined && !renderedRevisions.has(watch.handle)) {
-              renderedRevisions.set(watch.handle, revision);
-            }
-          });
-          const tz = () => replaced()?.time_zone ?? viewerTimeZone();
-          const converted = () => {
-            const baseMs = Date.parse(watch.created_at) || Date.now();
-            return watch.conditions.map((c) =>
-              convertAgentConditionForStanding(c, {
-                repeat: watch.repeat,
-                baseMs,
-                timeZone: tz(),
-              }),
-            );
-          };
-          const whenLine = () =>
-            `${formatWatchConditionsSummary(converted(), {
-              timeZone: tz(),
-              repeat: true,
-            })} · New chat each run · ${defaultSpendText}`;
+          const proposal = createWatchProposal(watch, props.client, standingById);
           const changedFieldsLine = () => {
-            const rep = replaced();
-            if (!draft.replaces) return null;
-            if (!rep) return "Updates existing standing watch";
-            const fields = computeDraftChangedFields(draft, converted(), rep);
-            const suffix =
-              fields.length > 0 ? `: ${fields.join(", ")}` : "";
-            return `Changes ${rep.name}${suffix}`;
+            const basis = proposal.basis();
+            const seed = proposal.intent();
+            if (!basis || !seed) return;
+            const fields = [...seed.changedFields];
+            return "Changes " + basis.name + (fields.length ? ": " + fields.join(", ") : "");
           };
-          const hasConflict = () => conflictHandles().has(watch.handle);
-          const isBusy = () => busyHandles().has(watch.handle);
-          const errText = () => errorsByHandle().get(watch.handle) ?? null;
+          const isBusy = () => proposal.busy() || busyHandles().has(watch.handle);
+          const errText = () => proposal.error() ?? errorsByHandle().get(watch.handle);
           const firstOverlap = () => watch.overlapping_standing?.[0];
 
           return (
@@ -261,10 +165,10 @@ function WatchProposalStack(props: Props) {
               dismissTestId={`watch-proposal-dismiss-${watch.handle}`}
               onDismiss={() => void handleDismiss(watch)}
               primaryAction={
-                hasConflict() || replaced()?.state === "disabled"
+                proposal.review()
                   ? {
                       label: "Review changes",
-                      disabled: isBusy(),
+                      disabled: isBusy() || proposal.disabled(),
                       testId: `watch-proposal-review-${watch.handle}`,
                       onClick: () =>
                         openRunningStage({
@@ -278,9 +182,9 @@ function WatchProposalStack(props: Props) {
                     }
                   : {
                       label: "Keep",
-                      disabled: isBusy(),
+                      disabled: isBusy() || proposal.disabled(),
                       testId: `watch-proposal-keep-${watch.handle}`,
-                      onClick: () => handleKeep(watch, replaced()),
+                      onClick: proposal.keep,
                     }
               }
               secondaryAction={{
@@ -299,13 +203,16 @@ function WatchProposalStack(props: Props) {
               description={
                 <div class="flex flex-col gap-den-0-5">
                   <p data-testid={`watch-proposal-when-${watch.handle}`}>
-                    {whenLine()}
+                    {proposal.text()}
+                    <Show when={proposal.failed()}>
+                      <DenButton type="button" variant="link" onClick={proposal.retry}>Retry</DenButton>
+                    </Show>
                   </p>
                   <p data-testid={`watch-proposal-prompt-${watch.handle}`}>
                     {formatFirstPromptLine(draft.prompt)}
                   </p>
                   <Show
-                    when={hasConflict()}
+                    when={proposal.stale()}
                     fallback={
                       <Show when={changedFieldsLine()}>
                         {(line) => (
