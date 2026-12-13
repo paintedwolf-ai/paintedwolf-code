@@ -45,6 +45,7 @@ type readtagsOptions struct {
 }
 
 func runReadtags(inv *invocation) error {
+	inv.failure = 1
 	opts, err := parseReadtagsOptions(inv)
 	if err != nil {
 		return err
@@ -121,7 +122,6 @@ func runReadtags(inv *invocation) error {
 			return pipeErr
 		}
 	}
-
 	var engine textsearch.POSIXEngine
 	if filterAST != nil || sorterAST != nil || formatterAST != nil {
 		engine = textsearch.POSIXEngine{Limits: inv.owners.regex}
@@ -219,19 +219,19 @@ func compileReadtagsASTs(inv *invocation, opts readtagsOptions, limits readtagsE
 	if opts.filterExpr != "" {
 		filterAST, err = parseReadtagsExpr(opts.filterExpr, limits, ledger)
 		if err != nil {
-			return nil, nil, nil, handleReadtagsExprErr(inv, err)
+			return nil, nil, nil, handleReadtagsExprErr(inv, "filter", opts.filterExpr, err)
 		}
 	}
 	if opts.sorterExpr != "" {
 		sorterAST, err = parseReadtagsExpr(opts.sorterExpr, limits, ledger)
 		if err != nil {
-			return nil, nil, nil, handleReadtagsExprErr(inv, err)
+			return nil, nil, nil, handleReadtagsExprErr(inv, "sorter", opts.sorterExpr, err)
 		}
 	}
 	if opts.formatterExpr != "" {
 		formatterAST, err = parseReadtagsExpr(opts.formatterExpr, limits, ledger)
 		if err != nil {
-			return nil, nil, nil, handleReadtagsExprErr(inv, err)
+			return nil, nil, nil, handleReadtagsExprErr(inv, "formatter", opts.formatterExpr, err)
 		}
 	}
 	return filterAST, sorterAST, formatterAST, nil
@@ -385,10 +385,11 @@ func readtagsMaxInputBytes(inv *invocation) int64 {
 	return defaultReadtagsMaxInputBytes
 }
 
-func handleReadtagsExprErr(inv *invocation, err error) error {
+func handleReadtagsExprErr(inv *invocation, kind, rawExpr string, err error) error {
 	var parseErr *rtExprParseError
 	if errors.As(err, &parseErr) {
-		inv.fail(false, "%s", parseErr.Error())
+		_, _ = fmt.Fprintf(inv.stderr, "Failed to read the expression for %s: %s\nReason: READ-ERROR\n", kind, rawExpr)
+		inv.status = 1
 		return errUsage
 	}
 	return err

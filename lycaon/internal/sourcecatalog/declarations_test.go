@@ -163,8 +163,9 @@ func TestDeclarationsAtomicEditRenameDeleteAndPartialError(t *testing.T) {
 	}
 
 	// Edit one.go, rename two.go -> two_renamed.go, add broken.go.
-	time.Sleep(15 * time.Millisecond)
 	writeDeclFile(t, rootDir, "one.go", "DECL function NewName\nDECL function ExtraName\n")
+	future := time.Now().Add(2 * time.Second)
+	testutil.FailErr(t, "advance one.go mtime", os.Chtimes(filepath.Join(rootDir, "one.go"), future, future))
 	testutil.FailErr(t, "rename", os.Rename(filepath.Join(rootDir, "two.go"), filepath.Join(rootDir, "two_renamed.go")))
 	writeDeclFile(t, rootDir, "broken.go", "DECL function PartialSym\nBROKEN\n")
 

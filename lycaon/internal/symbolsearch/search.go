@@ -507,6 +507,8 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 	}, true, nil
 }
 
+var nowFunc = time.Now
+
 func (r *symbolSearchRun) hydrateIndexedMatches(
 	ctx context.Context,
 	matches []Match,
@@ -518,7 +520,7 @@ func (r *symbolSearchRun) hydrateIndexedMatches(
 	for _, root := range r.roots {
 		rootPaths[root.ID] = root.Path
 	}
-	deadline := time.Now().Add(outlineWall)
+	deadline := nowFunc().Add(outlineWall)
 	contentCache := make(map[projectsource.DeclarationFileKey]string, min(len(matches), OutlineFileCap))
 	filesRead := 0
 
@@ -526,7 +528,7 @@ func (r *symbolSearchRun) hydrateIndexedMatches(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return verified, true, false, ctxErr
 		}
-		if outlineWall > 0 && time.Now().After(deadline) {
+		if outlineWall > 0 && nowFunc().After(deadline) {
 			return verified, true, true, nil
 		}
 		key := projectsource.DeclarationFileKey{RootID: matches[i].RootID, Path: matches[i].Path}

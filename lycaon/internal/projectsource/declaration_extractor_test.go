@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -146,7 +145,6 @@ func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
 	}
 
 	// Verify partial parse error does NOT certify completeness.
-	time.Sleep(15 * time.Millisecond)
 	writeDeclFixture(t, rootDir, "lang/broken.go", "package lang\n\nfunc BeforeError() {}\nfunc (\n")
 	brokenRes, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
 		ProjectID: "proj-a07",

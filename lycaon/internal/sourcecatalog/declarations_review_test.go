@@ -319,7 +319,6 @@ func TestDeclarationsSameSizePreservedMtimeReplacementDetected(t *testing.T) {
 	}
 
 	// 1. In-place same-size overwrite with preserved mtime (ctime advances on POSIX).
-	time.Sleep(15 * time.Millisecond)
 	testutil.FailErr(t, "overwrite same size", os.WriteFile(target, []byte("DECL function BBBB\n"), 0o644))
 	testutil.FailErr(t, "preserve mtime", os.Chtimes(target, origMod, origMod))
 
@@ -330,7 +329,6 @@ func TestDeclarationsSameSizePreservedMtimeReplacementDetected(t *testing.T) {
 	}
 
 	// 2. Atomic rename replacement with same size and preserved mtime.
-	time.Sleep(15 * time.Millisecond)
 	tmp := filepath.Join(rootDir, ".tmp_same")
 	testutil.FailErr(t, "write tmp", os.WriteFile(tmp, []byte("DECL function CCCC\n"), 0o644))
 	testutil.FailErr(t, "chtimes tmp", os.Chtimes(tmp, origMod, origMod))
@@ -500,8 +498,9 @@ func TestDeclarationsOlderScanFinishingLastCannotOverwriteNewerGeneration(t *tes
 	}()
 
 	<-entered
-	time.Sleep(15 * time.Millisecond)
 	writeDeclFile(t, rootDir, "race.go", "DECL function LiveLatest\n")
+	future := time.Now().Add(2 * time.Second)
+	testutil.FailErr(t, "advance race.go mtime", os.Chtimes(filepath.Join(rootDir, "race.go"), future, future))
 	newer, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext})
 	testutil.FailErr(t, "newer concurrent scan", err)
 	close(release)
