@@ -26,6 +26,22 @@ type Engine interface {
 	EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error
 }
 
+// OperationVisibility reports whether a tool passes host visibility checks
+// without emitting a synthetic tool.rejected occurrence.
+type OperationVisibility interface {
+	IsOperationVisible(ctx context.Context, sess *api.Session, toolName string) bool
+}
+
+// IsOperationVisible evaluates side-effect-free operation visibility on eng.
+// Fails closed if eng is nil or does not implement OperationVisibility.
+func IsOperationVisible(ctx context.Context, eng Engine, sess *api.Session, toolName string) bool {
+	vis, ok := eng.(OperationVisibility)
+	if !ok || vis == nil {
+		return false
+	}
+	return vis.IsOperationVisible(ctx, sess, toolName)
+}
+
 // RuleEvaluator evaluates scaffold rules before tool execution.
 type RuleEvaluator interface {
 	Evaluate(ctx context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error)
@@ -123,6 +139,16 @@ func (e *engine) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName
 		return e.rejectRuleOutcome(ctx, sess, toolName, args, evalCtx, *outcome)
 	}
 	return nil
+}
+
+func (e *engine) IsOperationVisible(ctx context.Context, sess *api.Session, toolName string) bool {
+	if e == nil || sess == nil {
+		return false
+	}
+	_, outcome, err := e.checkInvocation(ctx, sess, toolName, nil, func() (policyFacts, error) {
+		return capturePolicyFacts(ctx, e.deps, sess)
+	})
+	return err == nil && (outcome == nil || outcome.Allowed)
 }
 
 // Listing asks the same host requirements without inventing a tool.rejected occurrence.

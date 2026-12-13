@@ -44,9 +44,10 @@ type ContentBlock struct {
 	// image (user attachments and tool results on vision models)
 	Source *ImageSource `json:"source,omitempty"`
 	// tool_use
-	ID    string         `json:"id,omitempty"`
-	Name  string         `json:"name,omitempty"`
-	Input map[string]any `json:"input,omitempty"`
+	ID             string         `json:"id,omitempty"`
+	Name           string         `json:"name,omitempty"`
+	Input          map[string]any `json:"input,omitempty"`
+	InputMalformed bool           `json:"-"`
 	// tool_result
 	ToolUseID  string `json:"tool_use_id,omitempty"`
 	ResultText string `json:"content,omitempty"`
@@ -88,6 +89,28 @@ func (b ContentBlock) MarshalJSON() ([]byte, error) {
 		}{plain(b), input})
 	}
 	return marshalUnescaped(plain(b))
+}
+
+// UnmarshalJSON checks tool_use input for duplicate keys before lossy map decode.
+func (b *ContentBlock) UnmarshalJSON(data []byte) error {
+	type alias ContentBlock
+	var raw struct {
+		alias
+		Input json.RawMessage `json:"input,omitempty"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*b = ContentBlock(raw.alias)
+	if len(raw.Input) > 0 {
+		args, malformed := providerwire.DecodeUniqueJSONObject(raw.Input)
+		if !malformed && strings.TrimSpace(b.Name) == "recall" {
+			providerwire.AttachRawFieldSize(args, raw.Input, "record")
+		}
+		b.Input = args
+		b.InputMalformed = malformed
+	}
+	return nil
 }
 
 // marshalUnescaped matches the request encoder, which leaves HTML characters as written.
@@ -347,11 +370,16 @@ func mapAnthropicResponse(resp *Response) (*modelcall.Completion, error) {
 			}
 			reasoningDetails = append(reasoningDetails, raw)
 		case "tool_use":
+			args := block.Input
+			if block.InputMalformed {
+				args = nil
+			}
 			toolCalls = append(toolCalls, api.ToolCall{
-				ID:     providerwire.NewToolCallID(),
-				WireID: block.ID,
-				Name:   block.Name,
-				Args:   block.Input,
+				ID:            providerwire.NewToolCallID(),
+				WireID:        block.ID,
+				Name:          block.Name,
+				Args:          args,
+				ArgsMalformed: block.InputMalformed,
 			})
 		}
 	}
