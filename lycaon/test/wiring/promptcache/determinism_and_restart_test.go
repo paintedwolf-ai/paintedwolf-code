@@ -39,6 +39,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	anchortestsetup "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/testutil/prompttest"
@@ -79,6 +80,8 @@ func pc08RecallToolMeta(t testing.TB) tools.ToolMeta {
 	}
 }
 
+var pc08InstallAnchorOnce sync.Once
+
 func pc08AssemblyEngine(
 	t *testing.T,
 	workspacePath string,
@@ -86,6 +89,7 @@ func pc08AssemblyEngine(
 	loadedOrder []string,
 ) *assembly.AssemblyEngine {
 	t.Helper()
+	pc08InstallAnchorOnce.Do(anchortestsetup.Install)
 	root := configlayout.FindModuleRoot()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 
