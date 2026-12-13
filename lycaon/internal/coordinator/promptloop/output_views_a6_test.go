@@ -146,11 +146,11 @@ func TestOutputViewsA6ShortenedJSONTextCappedPagedAndSurfaces(t *testing.T) {
 
 	// 5a. Committed complete evidence record matching retained bytes -> advertises full handle recovery.
 	smallRaw := strings.Repeat("x", 1024)
-	handleFull, _, err := sqlStore.Evidence.CommitEvidenceToolResult(t.Context(), sess.ID, dataDir, "read", map[string]any{"path": "a.go"}, smallRaw)
+	handleFull, _, err := sqlStore.Evidence.CommitEvidenceToolResult(t.Context(), sess.ID, dataDir, "write", map[string]any{"path": "a.go"}, smallRaw)
 	testutil.FailErr(t, "commit complete evidence record", err)
 	patchedFull := "[" + handleFull + "]\n" + smallRaw
 	gotHandleFull := loop.Tools.truncateToolResultForSessionWithMeta(
-		recallOnlyCtx, "read",
+		recallOnlyCtx, "write",
 		toolResultStorageProjection{content: patchedFull}, patchedFull,
 		256, 1<<20, sess,
 		toolOutputFitMeta{toolCallID: "call-hf", occurrenceKey: "occ-hf", sessionOutputDir: outputDir},

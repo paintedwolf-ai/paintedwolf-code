@@ -273,7 +273,7 @@ def test_read_repaired_output_view():
 		ToolCtx: embedTC,
 		Mode:    "code",
 		Code:    pyFailCheck,
-		CWD:     "@repo",
+		CWD:     "/workspace/@repo",
 		Env:     map[string]string{"output": "/workspace/@output", "KEEP": "yes"},
 		RootID:  "primary",
 	})
