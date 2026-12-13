@@ -1,14 +1,23 @@
 package promptcachesim
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 )
 
-// ErrWireViolation is returned when a parsed wire request violates a blocking
-// provider grammar or profile constraint (e.g. 5th marker, Nova TTL, thinking marker).
-var ErrWireViolation = errors.New("wire grammar or cache constraint violation")
+var (
+	// ErrWireViolation is returned when a parsed wire request violates a blocking
+	// provider grammar or profile constraint (e.g. 5th marker, Nova TTL, thinking marker).
+	ErrWireViolation = errors.New("wire grammar or cache constraint violation")
+	// ErrInvalidTiming is returned when a request's timing schedule is non-monotonic
+	// (e.g. Access < Start, Publish < Start, or Complete < Publish).
+	ErrInvalidTiming = errors.New("invalid non-monotonic request timing")
+	// ErrNamespaceConflict is returned when caller-supplied Namespace.Model or
+	// Namespace.ControlsDigest conflicts with the parsed wire request identity.
+	ErrNamespaceConflict = errors.New("namespace conflicts with wire request identity")
+)
 
 // Simulator evaluates parsed wire requests against a provider cache Store and
 // an injected Clock.
@@ -31,14 +40,29 @@ func NewSimulator(clock Clock) *Simulator {
 // Store returns the underlying provider cache store for inspection or eviction.
 func (s *Simulator) Store() *Store { return s.store }
 
-// Evict evicts all cached entries in namespace ns at the current clock time.
+// Evict evicts already-resident entries in namespace ns at the current clock time.
 func (s *Simulator) Evict(ns Namespace) int {
-	return s.store.Evict(ns, s.clock.Now())
+	return s.store.EvictAt(s.clock.Now(), ns)
 }
 
-// EvictReplica evicts all cached entries for replicaID at the current clock time.
+// EvictAt evicts already-resident entries (PublishedAt <= at) matching ns at event time at.
+func (s *Simulator) EvictAt(at time.Time, ns Namespace) int {
+	return s.store.EvictAt(at, ns)
+}
+
+// EvictInFlightAt invalidates matching entries including future in-flight publications.
+func (s *Simulator) EvictInFlightAt(at time.Time, ns Namespace) int {
+	return s.store.EvictInFlightAt(at, ns)
+}
+
+// EvictReplica evicts already-resident entries for replicaID at the current clock time.
 func (s *Simulator) EvictReplica(replicaID string) int {
-	return s.store.EvictReplica(replicaID, s.clock.Now())
+	return s.store.EvictReplicaAt(s.clock.Now(), replicaID)
+}
+
+// EvictReplicaAt evicts already-resident entries for replicaID at event time at.
+func (s *Simulator) EvictReplicaAt(at time.Time, replicaID string) int {
+	return s.store.EvictReplicaAt(at, replicaID)
 }
 
 // SimRequest bundles one parsed wire request with its namespace, profile,
@@ -75,14 +99,15 @@ func (s *Simulator) Simulate(req SimRequest) (*SimResult, error) {
 	if req.Parsed == nil {
 		return nil, fmt.Errorf("promptcachesim: ParsedRequest is nil")
 	}
-	timing := req.Timing.Normalize(s.clock.Now())
-	ns := req.Namespace
-	if ns.Model == "" {
-		ns.Model = req.Parsed.Model
+	timing, err := validateAndNormalizeTiming(req.Timing, s.clock.Now())
+	if err != nil {
+		return nil, err
 	}
-	if ns.ControlsDigest == "" {
-		ns.ControlsDigest = req.Parsed.ControlsDigest
+	ns, err := resolveAndVerifyNamespace(req.Namespace, req.Parsed, req.Profile)
+	if err != nil {
+		return nil, err
 	}
+
 	res := &SimResult{
 		Namespace:       ns,
 		RouteProfile:    req.Profile.RouteProfile,
@@ -107,9 +132,9 @@ func (s *Simulator) Simulate(req SimRequest) (*SimResult, error) {
 	case LookupExplicitLookback, LookupExplicitExact:
 		s.simulateExplicit(res, ns, req.Profile, req.Parsed, cumTokens, cumDigests, timing)
 	case LookupAutomaticPrefix:
-		s.simulateAutomaticPrefix(res, ns, req.Profile, req.Parsed, cumTokens, cumDigests, timing)
+		s.simulateAutomaticPrefix(res, ns, req.Profile, req.Counter, req.Parsed, cumTokens, cumDigests, timing)
 	case LookupLocalKV:
-		s.simulateLocalKV(res, ns, req.Profile, req.Parsed, cumTokens, cumDigests, timing)
+		s.simulateLocalKV(res, ns, req.Profile, req.Counter, req.Parsed, cumTokens, cumDigests, timing)
 	default:
 		s.simulateNone(res, req.Parsed)
 	}
@@ -120,6 +145,61 @@ func (s *Simulator) Simulate(req SimRequest) (*SimResult, error) {
 	}
 	res.Cost = cost
 	return res, nil
+}
+
+func validateAndNormalizeTiming(t RequestTiming, fallback time.Time) (RequestTiming, error) {
+	norm := t.Normalize(fallback)
+	if norm.Access.Before(norm.Start) {
+		return RequestTiming{}, fmt.Errorf("%w: access (%s) precedes start (%s)", ErrInvalidTiming, norm.Access, norm.Start)
+	}
+	if norm.Publish.Before(norm.Start) {
+		return RequestTiming{}, fmt.Errorf("%w: publish (%s) precedes start (%s)", ErrInvalidTiming, norm.Publish, norm.Start)
+	}
+	if norm.Complete.Before(norm.Publish) {
+		return RequestTiming{}, fmt.Errorf("%w: complete (%s) precedes publish (%s)", ErrInvalidTiming, norm.Complete, norm.Publish)
+	}
+	return norm, nil
+}
+
+func resolveAndVerifyNamespace(ns Namespace, parsed *ParsedRequest, profile ResolvedProfile) (Namespace, error) {
+	wireModel := parsed.Model
+	if wireModel != "" {
+		if ns.Model != "" && ns.Model != wireModel {
+			return Namespace{}, fmt.Errorf("%w: namespace model %q != wire model %q", ErrNamespaceConflict, ns.Model, wireModel)
+		}
+		ns.Model = wireModel
+	}
+	effectiveControls := effectiveControlsDigest(parsed, profile)
+	if effectiveControls != "" {
+		if ns.ControlsDigest != "" && ns.ControlsDigest != effectiveControls {
+			return Namespace{}, fmt.Errorf("%w: namespace controls_digest %q != wire controls_digest %q", ErrNamespaceConflict, ns.ControlsDigest, effectiveControls)
+		}
+		ns.ControlsDigest = effectiveControls
+	}
+	return ns, nil
+}
+
+func effectiveControlsDigest(parsed *ParsedRequest, profile ResolvedProfile) string {
+	raw, _ := json.Marshal(struct {
+		WireControls         string  `json:"wire_controls"`
+		Grammar              Grammar `json:"grammar"`
+		RouteProfile         string  `json:"route_profile"`
+		PromptCacheKey       string  `json:"prompt_cache_key,omitempty"`
+		PromptCacheRetention string  `json:"prompt_cache_retention,omitempty"`
+		AffinityHeader       string  `json:"affinity_header,omitempty"`
+		AffinityValue        string  `json:"affinity_value,omitempty"`
+		KeepAlive            string  `json:"keep_alive,omitempty"`
+	}{
+		WireControls:         parsed.ControlsDigest,
+		Grammar:              parsed.Grammar,
+		RouteProfile:         profile.RouteProfile,
+		PromptCacheKey:       parsed.PromptCacheKey,
+		PromptCacheRetention: parsed.PromptCacheRetention,
+		AffinityHeader:       parsed.AffinityHeader,
+		AffinityValue:        parsed.AffinityValue,
+		KeepAlive:            parsed.KeepAlive,
+	})
+	return sha256Hex(raw)
 }
 
 func (s *Simulator) simulateNone(res *SimResult, parsed *ParsedRequest) {

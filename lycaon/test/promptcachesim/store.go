@@ -5,33 +5,55 @@ import (
 	"time"
 )
 
-// CacheEntry represents one provider-resident cached prefix interval.
-type CacheEntry struct {
-	Namespace    Namespace
-	NamespaceKey string
-	PrefixDigest string
-	PrefixTokens int
-	TTL          time.Duration
-	// NoExpiry is true for local KV / residency scenarios with ColdAfter == 0
-	// where only explicit eviction removes the entry.
-	NoExpiry     bool
-	PublishedAt  time.Time
-	ExpiresAt    time.Time
-	Evicted      bool
-	EvictedAt    time.Time
-	LastAccessAt time.Time
+// RenewalEvent records one event-time TTL extension triggered by a cache read.
+// A renewal only takes effect for queries whose start time is >= AccessAt.
+type RenewalEvent struct {
+	AccessAt     time.Time
+	NewExpiresAt time.Time
 }
 
-// IsReadableAt reports whether entry is published, not evicted, and unexpired
-// at request start time. Exact TTL boundary (start == ExpiresAt) is expired.
-func (e *CacheEntry) IsReadableAt(start time.Time) bool {
-	if e == nil || e.Evicted {
+// CacheEntry represents one provider-resident cached prefix interval.
+type CacheEntry struct {
+	Namespace     Namespace
+	NamespaceKey  string
+	PrefixDigest  string
+	PrefixTokens  int
+	TTL           time.Duration
+	NoExpiry      bool
+	PublishedAt   time.Time
+	BaseExpiresAt time.Time
+	Renewals      []RenewalEvent
+	Evicted       bool
+	EvictedAt     time.Time
+	LastAccessAt  time.Time
+}
+
+// EffectiveExpiresAt evaluates the entry's expiry at queryStart using only
+// renewals with AccessAt <= queryStart.
+func (e *CacheEntry) EffectiveExpiresAt(queryStart time.Time) time.Time {
+	exp := e.BaseExpiresAt
+	for _, r := range e.Renewals {
+		if !r.AccessAt.After(queryStart) && r.NewExpiresAt.After(exp) {
+			exp = r.NewExpiresAt
+		}
+	}
+	return exp
+}
+
+// IsReadableAt reports whether entry is published, not evicted as of queryStart,
+// and unexpired as of queryStart. Exact TTL boundary (queryStart == EffectiveExpiresAt)
+// is expired.
+func (e *CacheEntry) IsReadableAt(queryStart time.Time) bool {
+	if e == nil {
 		return false
 	}
-	if e.PublishedAt.After(start) {
+	if e.PublishedAt.After(queryStart) {
 		return false
 	}
-	if !e.NoExpiry && !e.ExpiresAt.After(start) {
+	if e.Evicted && !e.EvictedAt.After(queryStart) {
+		return false
+	}
+	if !e.NoExpiry && !e.EffectiveExpiresAt(queryStart).After(queryStart) {
 		return false
 	}
 	return true
@@ -65,7 +87,7 @@ func (s *Store) Put(ns Namespace, prefixDigest string, prefixTokens int, ttl tim
 		LastAccessAt: publishedAt,
 	}
 	if ttl > 0 {
-		entry.ExpiresAt = publishedAt.Add(ttl)
+		entry.BaseExpiresAt = publishedAt.Add(ttl)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -92,22 +114,25 @@ func (s *Store) Lookup(nsKey, prefixDigest string, start time.Time) (*CacheEntry
 		return nil, CauseCold
 	}
 	var best *CacheEntry
+	var bestExp time.Time
 	sawUnpublished := false
 	sawEvicted := false
 	sawExpired := false
 	for _, e := range list {
 		if e.IsReadableAt(start) {
-			if best == nil || e.NoExpiry || (!best.NoExpiry && e.ExpiresAt.After(best.ExpiresAt)) {
+			exp := e.EffectiveExpiresAt(start)
+			if best == nil || e.NoExpiry || (!best.NoExpiry && exp.After(bestExp)) {
 				best = e
+				bestExp = exp
 			}
 			continue
 		}
 		switch {
-		case !e.Evicted && e.PublishedAt.After(start):
-			sawUnpublished = true
-		case e.Evicted:
+		case e.Evicted && !e.EvictedAt.After(start):
 			sawEvicted = true
-		case !e.NoExpiry && !e.ExpiresAt.After(start):
+		case e.PublishedAt.After(start):
+			sawUnpublished = true
+		case !e.NoExpiry && !e.EffectiveExpiresAt(start).After(start):
 			sawExpired = true
 		}
 	}
@@ -126,57 +151,77 @@ func (s *Store) Lookup(nsKey, prefixDigest string, start time.Time) (*CacheEntry
 	}
 }
 
-// Renew extends an entry's ExpiresAt to max(ExpiresAt, accessTime + TTL).
+// Renew records an event-time renewal at accessTime. Queries starting before
+// accessTime will not see this renewal.
 func (s *Store) Renew(entry *CacheEntry, accessTime time.Time) {
 	if entry == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entry.LastAccessAt = accessTime
+	if accessTime.After(entry.LastAccessAt) {
+		entry.LastAccessAt = accessTime
+	}
 	if entry.NoExpiry || entry.TTL <= 0 {
 		return
 	}
-	candidate := accessTime.Add(entry.TTL)
-	if candidate.After(entry.ExpiresAt) {
-		entry.ExpiresAt = candidate
-	}
+	entry.Renewals = append(entry.Renewals, RenewalEvent{
+		AccessAt:     accessTime,
+		NewExpiresAt: accessTime.Add(entry.TTL),
+	})
 }
 
-// Evict marks all entries matching the non-empty fields of ns as evicted at time at.
+// EvictAt marks only already-resident entries (PublishedAt <= at) matching the
+// non-empty fields of ns as evicted at time at. Future publications (PublishedAt > at)
+// remain unaffected and readable at t >= PublishedAt.
+func (s *Store) EvictAt(at time.Time, ns Namespace) int {
+	return s.evictFiltered(at, ns, false, -1)
+}
+
+// Evict is a convenience alias for EvictAt(at, ns) (resident-only at event time).
 func (s *Store) Evict(ns Namespace, at time.Time) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	count := 0
-	for _, byDigest := range s.entries {
-		for _, list := range byDigest {
-			for _, e := range list {
-				if !e.Evicted && namespaceMatches(e.Namespace, ns) {
-					e.Evicted = true
-					e.EvictedAt = at
-					count++
-				}
-			}
-		}
-	}
-	return count
+	return s.EvictAt(at, ns)
 }
 
-// EvictReplica marks all entries belonging to replicaID as evicted at time at.
+// EvictInFlightAt invalidates matching entries including in-flight publications
+// whose PublishedAt > at.
+func (s *Store) EvictInFlightAt(at time.Time, ns Namespace) int {
+	return s.evictFiltered(at, ns, true, -1)
+}
+
+// EvictReplicaAt marks already-resident entries for replicaID as evicted at time at.
+func (s *Store) EvictReplicaAt(at time.Time, replicaID string) int {
+	return s.EvictAt(at, Namespace{ReplicaID: replicaID})
+}
+
+// EvictReplica marks already-resident entries for replicaID as evicted at time at.
 func (s *Store) EvictReplica(replicaID string, at time.Time) int {
-	return s.Evict(Namespace{ReplicaID: replicaID}, at)
+	return s.EvictReplicaAt(at, replicaID)
 }
 
-// EvictPrefix marks entries matching the non-empty fields of ns with
-// PrefixTokens == prefixTokens as evicted at time at.
+// EvictPrefix marks already-resident entries matching ns with PrefixTokens == prefixTokens
+// as evicted at time at.
 func (s *Store) EvictPrefix(ns Namespace, prefixTokens int, at time.Time) int {
+	return s.evictFiltered(at, ns, false, prefixTokens)
+}
+
+func (s *Store) evictFiltered(at time.Time, ns Namespace, includeFuture bool, prefixTokens int) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	count := 0
 	for _, byDigest := range s.entries {
 		for _, list := range byDigest {
 			for _, e := range list {
-				if !e.Evicted && e.PrefixTokens == prefixTokens && namespaceMatches(e.Namespace, ns) {
+				if e.Evicted {
+					continue
+				}
+				if !includeFuture && e.PublishedAt.After(at) {
+					continue
+				}
+				if prefixTokens >= 0 && e.PrefixTokens != prefixTokens {
+					continue
+				}
+				if namespaceMatches(e.Namespace, ns) {
 					e.Evicted = true
 					e.EvictedAt = at
 					count++

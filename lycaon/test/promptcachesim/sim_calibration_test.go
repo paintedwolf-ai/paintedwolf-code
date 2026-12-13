@@ -339,14 +339,24 @@ func TestOverlappingUnpublishedWritesAndNamespaceIsolation(t *testing.T) {
 	}
 
 	// Distinct workspace, model, and controls must NOT hit ws-A's cache.
-	distinct := []sim.Namespace{
-		{RouteID: "anthropic", Model: prof.Model, WorkspaceScope: "ws-B"},
-		{RouteID: "anthropic", Model: "claude-opus-4-5", WorkspaceScope: "ws-A"},
-		{RouteID: "anthropic", Model: prof.Model, WorkspaceScope: "ws-A", ControlsDigest: "different-controls"},
+	parsedOpus, err := sim.ParseAnthropicRequest(buildAnthropicJSON(t, "claude-opus-4-5", sys, nil), prof, counter, sim.ParseOptions{})
+	testutil.FailErr(t, "parse opus", err)
+	rawTemp, err := json.Marshal(map[string]any{"model": prof.Model, "system": sys, "temperature": 0.5})
+	testutil.FailErr(t, "marshal diff temp", err)
+	parsedDiffCtrl, err := sim.ParseAnthropicRequest(rawTemp, prof, counter, sim.ParseOptions{})
+	testutil.FailErr(t, "parse diff controls", err)
+
+	distinctCases := []struct {
+		ns     sim.Namespace
+		parsed *sim.ParsedRequest
+	}{
+		{sim.Namespace{RouteID: "anthropic", Model: prof.Model, WorkspaceScope: "ws-B"}, parsed},
+		{sim.Namespace{RouteID: "anthropic", Model: "claude-opus-4-5", WorkspaceScope: "ws-A"}, parsedOpus},
+		{sim.Namespace{RouteID: "anthropic", Model: prof.Model, WorkspaceScope: "ws-A"}, parsedDiffCtrl},
 	}
-	for i, ns := range distinct {
+	for i, tc := range distinctCases {
 		r, err := eng.Simulate(sim.SimRequest{
-			Namespace: ns, Profile: prof, Counter: counter, Parsed: parsed,
+			Namespace: tc.ns, Profile: prof, Counter: counter, Parsed: tc.parsed,
 			Timing: sim.RequestTiming{Start: t0.Add(3 * time.Second)},
 		})
 		testutil.FailErr(t, fmt.Sprintf("distinct ns %d", i), err)

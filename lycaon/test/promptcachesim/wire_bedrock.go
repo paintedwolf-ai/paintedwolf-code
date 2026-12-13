@@ -12,8 +12,8 @@ import (
 )
 
 // ParseBedrockConverseInput parses a Bedrock ConverseInput in prefix order
-// (ToolConfig -> System -> Messages) and validates Bedrock Claude and Nova
-// checkpoint semantics independently.
+// (ToolConfig -> System -> Messages), hashing and counting all model-visible
+// fields and rejecting unsupported block types explicitly.
 func ParseBedrockConverseInput(input *bedrockruntime.ConverseInput, profile ResolvedProfile, counter UnitCounter, opts ParseOptions) (*ParsedRequest, error) {
 	if input == nil {
 		return nil, fmt.Errorf("bedrock ConverseInput is nil")
@@ -28,19 +28,14 @@ func ParseBedrockConverseInput(input *bedrockruntime.ConverseInput, profile Reso
 		ControlsDigest: bedrockControlsDigest(input, model),
 	}
 
-	// 1. ToolConfig section.
 	if input.ToolConfig != nil {
 		if err := parseBedrockTools(parsed, input.ToolConfig.Tools, profile, counter); err != nil {
 			return nil, err
 		}
 	}
-
-	// 2. System section.
 	if err := parseBedrockSystem(parsed, input.System, profile, counter); err != nil {
 		return nil, err
 	}
-
-	// 3. Messages section.
 	if err := parseBedrockMessages(parsed, input.Messages, profile, counter); err != nil {
 		return nil, err
 	}
@@ -55,26 +50,35 @@ func parseBedrockTools(parsed *ParsedRequest, tools []brtypes.Tool, profile Reso
 	for _, t := range tools {
 		switch v := t.(type) {
 		case *brtypes.ToolMemberToolSpec:
-			name := aws.ToString(v.Value.Name)
-			desc := aws.ToString(v.Value.Description)
-			canonical, _ := json.Marshal(struct {
-				Name        string `json:"name"`
-				Description string `json:"description,omitempty"`
-			}{name, desc})
+			schemaJSON, err := marshalBedrockToolSchema(v.Value.InputSchema)
+			if err != nil {
+				return err
+			}
+			canonical, err := json.Marshal(struct {
+				Name        string          `json:"name"`
+				Description string          `json:"description,omitempty"`
+				InputSchema json.RawMessage `json:"input_schema,omitempty"`
+			}{aws.ToString(v.Value.Name), aws.ToString(v.Value.Description), schemaJSON})
+			if err != nil {
+				return fmt.Errorf("marshal bedrock tool %q: %w", aws.ToString(v.Value.Name), err)
+			}
 			toks, err := counter.Count(string(canonical))
 			if err != nil {
-				return fmt.Errorf("count bedrock tool %q: %w", name, err)
+				return fmt.Errorf("count bedrock tool %q: %w", aws.ToString(v.Value.Name), err)
 			}
 			parsed.TotalTokens += toks
 			parsed.Positions = append(parsed.Positions, WirePosition{
 				Section:        LocationTools,
 				BlockType:      "tool_spec",
 				ContentHash:    sha256Hex(canonical),
+				RawText:        string(canonical),
 				Tokens:         toks,
 				LegalForMarker: profile.AllowsLocation(LocationTools),
 			})
 		case *brtypes.ToolMemberCachePoint:
 			attachBedrockCachePoint(parsed, profile, LocationTools, v.Value)
+		default:
+			return fmt.Errorf("unsupported bedrock tool block %T", t)
 		}
 	}
 	return nil
@@ -93,11 +97,14 @@ func parseBedrockSystem(parsed *ParsedRequest, blocks []brtypes.SystemContentBlo
 				Section:        LocationSystem,
 				BlockType:      "text",
 				ContentHash:    sha256Hex([]byte("system:text:" + v.Value)),
+				RawText:        v.Value,
 				Tokens:         toks,
 				LegalForMarker: profile.AllowsLocation(LocationSystem),
 			})
 		case *brtypes.SystemContentBlockMemberCachePoint:
 			attachBedrockCachePoint(parsed, profile, LocationSystem, v.Value)
+		default:
+			return fmt.Errorf("unsupported bedrock system block %T", blk)
 		}
 	}
 	return nil
@@ -107,89 +114,108 @@ func parseBedrockMessages(parsed *ParsedRequest, msgs []brtypes.Message, profile
 	for _, msg := range msgs {
 		role := string(msg.Role)
 		for _, blk := range msg.Content {
-			switch v := blk.(type) {
-			case *brtypes.ContentBlockMemberText:
-				toks, err := counter.Count(v.Value)
-				if err != nil {
-					return fmt.Errorf("count bedrock message text: %w", err)
-				}
-				parsed.TotalTokens += toks
-				parsed.Positions = append(parsed.Positions, WirePosition{
-					Section:        LocationMessages,
-					BlockType:      "text",
-					ContentHash:    sha256Hex([]byte(role + ":text:" + v.Value)),
-					Tokens:         toks,
-					LegalForMarker: profile.AllowsLocation(LocationMessages),
-				})
-			case *brtypes.ContentBlockMemberToolUse:
-				text := aws.ToString(v.Value.Name) + ":" + aws.ToString(v.Value.ToolUseId)
-				toks, err := counter.Count(text)
-				if err != nil {
-					return fmt.Errorf("count bedrock tool_use: %w", err)
-				}
-				parsed.TotalTokens += toks
-				parsed.Positions = append(parsed.Positions, WirePosition{
-					Section:        LocationMessages,
-					BlockType:      "tool_use",
-					CollapsedKind:  "tool_use",
-					ContentHash:    sha256Hex([]byte(role + ":tool_use:" + text)),
-					Tokens:         toks,
-					LegalForMarker: profile.AllowsLocation(LocationMessages),
-				})
-			case *brtypes.ContentBlockMemberToolResult:
-				var sb strings.Builder
-				for _, part := range v.Value.Content {
-					if tp, ok := part.(*brtypes.ToolResultContentBlockMemberText); ok {
-						sb.WriteString(tp.Value)
-					}
-				}
-				toks, err := counter.Count(sb.String())
-				if err != nil {
-					return fmt.Errorf("count bedrock tool_result: %w", err)
-				}
-				parsed.TotalTokens += toks
-				parsed.Positions = append(parsed.Positions, WirePosition{
-					Section:        LocationMessages,
-					BlockType:      "tool_result",
-					CollapsedKind:  "tool_result",
-					ContentHash:    sha256Hex([]byte(role + ":tool_result:" + aws.ToString(v.Value.ToolUseId) + ":" + sb.String())),
-					Tokens:         toks,
-					LegalForMarker: profile.AllowsLocation(LocationMessages),
-				})
-			case *brtypes.ContentBlockMemberCachePoint:
-				attachBedrockCachePoint(parsed, profile, LocationMessages, v.Value)
+			if cp, ok := blk.(*brtypes.ContentBlockMemberCachePoint); ok {
+				attachBedrockCachePoint(parsed, profile, LocationMessages, cp.Value)
+				continue
 			}
+			pos, err := parseBedrockContentBlock(role, blk, profile, counter)
+			if err != nil {
+				return err
+			}
+			parsed.TotalTokens += pos.Tokens
+			parsed.Positions = append(parsed.Positions, pos)
 		}
 	}
 	return nil
 }
 
+func parseBedrockContentBlock(role string, blk brtypes.ContentBlock, profile ResolvedProfile, counter UnitCounter) (WirePosition, error) {
+	switch v := blk.(type) {
+	case *brtypes.ContentBlockMemberText:
+		toks, err := counter.Count(v.Value)
+		if err != nil {
+			return WirePosition{}, fmt.Errorf("count bedrock text: %w", err)
+		}
+		return WirePosition{
+			Section: LocationMessages, BlockType: "text",
+			ContentHash: sha256Hex([]byte(role + ":text:" + v.Value)), RawText: v.Value,
+			Tokens: toks, LegalForMarker: profile.AllowsLocation(LocationMessages),
+		}, nil
+	case *brtypes.ContentBlockMemberToolUse:
+		inputJSON, err := marshalSmithyDoc(v.Value.Input)
+		if err != nil {
+			return WirePosition{}, fmt.Errorf("marshal bedrock tool_use input: %w", err)
+		}
+		canonical, _ := json.Marshal(struct {
+			Role  string          `json:"role"`
+			ID    string          `json:"tool_use_id"`
+			Name  string          `json:"name"`
+			Input json.RawMessage `json:"input,omitempty"`
+		}{role, aws.ToString(v.Value.ToolUseId), aws.ToString(v.Value.Name), inputJSON})
+		toks, err := counter.Count(string(canonical))
+		if err != nil {
+			return WirePosition{}, fmt.Errorf("count bedrock tool_use: %w", err)
+		}
+		return WirePosition{
+			Section: LocationMessages, BlockType: "tool_use", CollapsedKind: "tool_use",
+			ContentHash: sha256Hex(canonical), RawText: string(canonical),
+			Tokens: toks, LegalForMarker: profile.AllowsLocation(LocationMessages),
+		}, nil
+	case *brtypes.ContentBlockMemberToolResult:
+		return parseBedrockToolResult(role, v.Value, profile, counter)
+	case *brtypes.ContentBlockMemberImage:
+		canonical, err := marshalBedrockImage(role, v.Value)
+		if err != nil {
+			return WirePosition{}, err
+		}
+		toks, err := counter.Count(string(canonical))
+		if err != nil {
+			return WirePosition{}, fmt.Errorf("count bedrock image: %w", err)
+		}
+		return WirePosition{
+			Section: LocationMessages, BlockType: "image",
+			ContentHash: sha256Hex(canonical), RawText: string(canonical),
+			Tokens: toks, LegalForMarker: profile.AllowsLocation(LocationMessages),
+		}, nil
+	case *brtypes.ContentBlockMemberDocument:
+		canonical, err := marshalBedrockDocument(role, v.Value)
+		if err != nil {
+			return WirePosition{}, err
+		}
+		toks, err := counter.Count(string(canonical))
+		if err != nil {
+			return WirePosition{}, fmt.Errorf("count bedrock document: %w", err)
+		}
+		return WirePosition{
+			Section: LocationMessages, BlockType: "document",
+			ContentHash: sha256Hex(canonical), RawText: string(canonical),
+			Tokens: toks, LegalForMarker: profile.AllowsLocation(LocationMessages),
+		}, nil
+	case *brtypes.ContentBlockMemberReasoningContent:
+		return parseBedrockReasoning(role, v.Value, profile, counter)
+	default:
+		return WirePosition{}, fmt.Errorf("unsupported bedrock message content block %T", blk)
+	}
+}
+
 func attachBedrockCachePoint(parsed *ParsedRequest, profile ResolvedProfile, loc MarkerLocation, cp brtypes.CachePointBlock) {
 	if !profile.AllowsLocation(loc) {
 		parsed.Violations = append(parsed.Violations, WireViolation{
-			Code:     "illegal_marker_location",
-			Message:  fmt.Sprintf("cachePoint is not supported in %s for model %q", loc, profile.Model),
-			Position: len(parsed.Positions) - 1,
-			Blocking: true,
+			Code: "illegal_marker_location", Message: fmt.Sprintf("cachePoint is not supported in %s for model %q", loc, profile.Model),
+			Position: len(parsed.Positions) - 1, Blocking: true,
 		})
 		return
 	}
 	if len(parsed.Positions) == 0 {
 		parsed.Violations = append(parsed.Violations, WireViolation{
-			Code:     "empty_checkpoint",
-			Message:  "cachePoint has no preceding content",
-			Position: -1,
-			Blocking: true,
+			Code: "empty_checkpoint", Message: "cachePoint has no preceding content", Position: -1, Blocking: true,
 		})
 		return
 	}
 	idx := len(parsed.Positions) - 1
 	if parsed.Positions[idx].Marker != nil {
 		parsed.Violations = append(parsed.Violations, WireViolation{
-			Code:     "duplicate_marker",
-			Message:  fmt.Sprintf("duplicate cachePoint at position %d", idx),
-			Position: idx,
-			Blocking: true,
+			Code: "duplicate_marker", Message: fmt.Sprintf("duplicate cachePoint at position %d", idx), Position: idx, Blocking: true,
 		})
 		return
 	}
@@ -199,10 +225,8 @@ func attachBedrockCachePoint(parsed *ParsedRequest, profile ResolvedProfile, loc
 	if profile.TTL.BareCheckpointOnly {
 		if explicit {
 			parsed.Violations = append(parsed.Violations, WireViolation{
-				Code:     "explicit_ttl_rejected",
-				Message:  fmt.Sprintf("model %q requires bare cachePoint without ttl (got %q)", profile.Model, rawTTL),
-				Position: idx,
-				Blocking: true,
+				Code: "explicit_ttl_rejected", Message: fmt.Sprintf("model %q requires bare cachePoint without ttl (got %q)", profile.Model, rawTTL),
+				Position: idx, Blocking: true,
 			})
 			return
 		}
@@ -213,35 +237,15 @@ func attachBedrockCachePoint(parsed *ParsedRequest, profile ResolvedProfile, loc
 			parsedTTL, err := parseCacheTTLToken(rawTTL)
 			if err != nil || !profile.AllowsTTL(parsedTTL) {
 				parsed.Violations = append(parsed.Violations, WireViolation{
-					Code:     "invalid_ttl",
-					Message:  fmt.Sprintf("unsupported Bedrock cachePoint ttl %q for model %q", rawTTL, profile.Model),
-					Position: idx,
-					Blocking: true,
+					Code: "invalid_ttl", Message: fmt.Sprintf("unsupported Bedrock cachePoint ttl %q for model %q", rawTTL, profile.Model),
+					Position: idx, Blocking: true,
 				})
 				return
 			}
 			ttl = parsedTTL
 		}
 	}
-	marker := WireMarker{
-		TTL:           ttl,
-		ExplicitTTL:   explicit,
-		Kind:          "cache_point",
-		Location:      loc,
-		PositionIndex: idx,
-	}
+	marker := WireMarker{TTL: ttl, ExplicitTTL: explicit, Kind: "cache_point", Location: loc, PositionIndex: idx}
 	parsed.Positions[idx].Marker = &marker
 	parsed.Markers = append(parsed.Markers, marker)
-}
-
-func bedrockControlsDigest(input *bedrockruntime.ConverseInput, model string) string {
-	var temp *float32
-	if input.InferenceConfig != nil {
-		temp = input.InferenceConfig.Temperature
-	}
-	raw, _ := json.Marshal(struct {
-		Model       string   `json:"model"`
-		Temperature *float32 `json:"temperature,omitempty"`
-	}{model, temp})
-	return sha256Hex(raw)
 }

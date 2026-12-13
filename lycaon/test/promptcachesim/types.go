@@ -118,6 +118,7 @@ type WirePosition struct {
 	CollapsedKind  string // "tool_use" or "tool_result" when collapsible; "" otherwise
 	CollapsedIndex int    // provider lookback position index after collapsing tool runs
 	ContentHash    string // canonical content digest excluding cache marker fields
+	RawText        string // model-visible text for intra-position block prefix splitting
 	Tokens         int
 	LegalForMarker bool
 	Volatile       bool
