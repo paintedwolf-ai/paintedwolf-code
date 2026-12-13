@@ -255,6 +255,10 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 			ReadOnly: false,
 			AskMode:  false,
 		},
+		Host: tools.InvocationHost{
+			SessionOutputDir:  t.TempDir(),
+			SessionScratchDir: t.TempDir(),
+		},
 	}
 
 	req := buildPortablePythonRequest(ctx, rt.Boundary, pythonhttp.HTTPAuthority{}, rt.Executor.Secrets, baseTC, "command", false)
@@ -343,8 +347,8 @@ func assertBR09TypedCommandRefusal(t *testing.T, label string, sc br09PythonSurf
 	}
 	if err == nil && strings.TrimSpace(raw) != "" {
 		var outcome command.ProgramOutcome
-		if decodeErr := json.Unmarshal([]byte(raw), &outcome); decodeErr == nil && outcome.ProgramStopCode == "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
-			return outcome.ProgramStopCode
+		if decodeErr := json.Unmarshal([]byte(raw), &outcome); decodeErr == nil && outcome.StopCode == "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+			return outcome.StopCode
 		}
 	}
 	t.Fatalf("%s %s expected typed COORDINATOR_ORCHESTRATE_WRITE_DENIED refusal, got raw=%q err=%T (%v)", sc.id, label, raw, err, err)
