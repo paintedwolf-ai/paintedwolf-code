@@ -7,84 +7,21 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
-	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type fakeEditorDocuments struct {
-	mu      sync.Mutex
-	docs    map[string]tools.EditorDocumentText
-	applied []tools.EditorDocumentEdit
-}
-
-func newFakeEditorDocuments() *fakeEditorDocuments {
-	return &fakeEditorDocuments{docs: make(map[string]tools.EditorDocumentText)}
-}
-
-func (f *fakeEditorDocuments) key(rootID, relPath string) string {
-	return rootID + ":" + filepath.ToSlash(relPath)
-}
-
-func (f *fakeEditorDocuments) put(rootID, relPath string, doc tools.EditorDocumentText) {
-	f.mu.Lock()
-	f.docs[f.key(rootID, relPath)] = doc
-	f.mu.Unlock()
-}
-
-func (f *fakeEditorDocuments) get(rootID, relPath string) tools.EditorDocumentText {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.docs[f.key(rootID, relPath)]
-}
-
-func (f *fakeEditorDocuments) OpenDocument(_ context.Context, _ string, _ sourcebranch.ID, rootID, relPath string) (tools.EditorDocumentText, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	doc, ok := f.docs[f.key(rootID, relPath)]
-	return doc, ok, nil
-}
-
-func (f *fakeEditorDocuments) PreviewAgentEdits(_ context.Context, _ string, _ []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
-	return nil, errors.New("unused in test")
-}
-
-func (f *fakeEditorDocuments) ApplyAgentEdit(_ context.Context, _ string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplyResult, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for k, doc := range f.docs {
-		if doc.ID != edit.DocumentID {
-			continue
-		}
-		if edit.ExpectedRevision != doc.Revision {
-			return tools.EditorDocumentApplyResult{}, tools.ErrEditorExecutionConflict
-		}
-		doc.Text = edit.Content
-		doc.Revision++
-		doc.Dirty = true
-		f.docs[k] = doc
-		f.applied = append(f.applied, edit)
-		return tools.EditorDocumentApplyResult{Document: doc, Saved: false}, nil
-	}
-	return tools.EditorDocumentApplyResult{}, tools.ErrEditorDocumentMoved
-}
-
-func (f *fakeEditorDocuments) appliedCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.applied)
-}
 
 func TestCT11EditorDraftRoutingSyntaxHealthAndConflicts(t *testing.T) {
 	const (
@@ -94,16 +31,21 @@ func TestCT11EditorDraftRoutingSyntaxHealthAndConflicts(t *testing.T) {
 		brokenOther = "package p\n\nfunc A( {\n\treturn 99\n}\n\nfunc B( {\n\treturn 2\n}\n"
 	)
 
-	newOverlay := func(t *testing.T, dir string, docs *fakeEditorDocuments, op string) (*pythondocuments.OverlayAdapter, tools.ToolContext) {
+	newOverlay := func(t *testing.T, dir string, docs *pythonEditorDocsStub, op string) (*pythondocuments.OverlayAdapter, tools.ToolContext) {
 		t.Helper()
 		tc := tools.ToolContext{
-			Identity: tools.ToolIdentity{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: "call-1"},
-			Source:   tools.ToolSource{Documents: docs},
-			Effects:  tools.ToolEffects{Out: &tools.ToolInvocationOut{}},
+			Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: "call-1"},
+			Source: tools.InvocationSource{
+				SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+				ActiveRootID:        "r1",
+				Roots:               []projectroot.RootRef{{ID: "r1", Label: "workspace", Path: dir}},
+				EditorDocuments:     docs,
+			},
+			Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		}
 		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
 		door := native.NewPythonMutationDoor(tc, roots).WithOperation(op)
-		bridge := newEditorDocumentsBridge(tc, op)
+		bridge := newEditorDocumentsBridgeForOperation(tc, op)
 		store := pythondocuments.NewHostDocumentStore(roots, bridge, door)
 		overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 			ExecutionID: "exec-editor-ct11",
@@ -116,14 +58,14 @@ func TestCT11EditorDraftRoutingSyntaxHealthAndConflicts(t *testing.T) {
 	t.Run("unsaved broken editor draft allows improving repair while disk is clean", func(t *testing.T) {
 		dir := t.TempDir()
 		testutil.FailErr(t, "seed clean disk", os.WriteFile(filepath.Join(dir, "main.go"), []byte(cleanGo), 0o644))
-		docs := newFakeEditorDocuments()
-		docs.put("r1", "main.go", tools.EditorDocumentText{
+		docs := newPythonEditorDocsStub()
+		docs.docs["r1/main.go"] = &tools.EditorDocumentText{
 			ID:         "doc-main",
 			Revision:   3,
 			Text:       brokenTwo,
 			BaseSHA256: pythondocuments.SHA256Hex([]byte(cleanGo)),
 			Dirty:      true,
-		})
+		}
 		overlay, tc := newOverlay(t, dir, docs, "python")
 
 		f, errno := overlay.Open(context.Background(), pythonruntime.OpenRequest{
@@ -138,10 +80,10 @@ func TestCT11EditorDraftRoutingSyntaxHealthAndConflicts(t *testing.T) {
 
 		report, err := overlay.Settle(context.Background(), true)
 		testutil.FailErr(t, "improving repair against broken editor draft should succeed", err)
-		if len(report.Published) != 1 || docs.appliedCount() != 1 {
-			t.Fatalf("expected 1 editor publication, report=%+v applied=%d", report, docs.appliedCount())
+		if len(report.Published) != 1 || docs.applied != 1 {
+			t.Fatalf("expected 1 editor publication, report=%+v applied=%d", report, docs.applied)
 		}
-		if got := docs.get("r1", "main.go").Text; got != brokenOne {
+		if got := docs.docs["r1/main.go"].Text; got != brokenOne {
 			t.Fatalf("editor draft = %q, want %q", got, brokenOne)
 		}
 		if len(tc.Effects.Out.FileEdits) != 1 {
@@ -152,14 +94,14 @@ func TestCT11EditorDraftRoutingSyntaxHealthAndConflicts(t *testing.T) {
 	t.Run("unsaved broken editor draft rejects non-improving repair without mutating draft", func(t *testing.T) {
 		dir := t.TempDir()
 		testutil.FailErr(t, "seed clean disk", os.WriteFile(filepath.Join(dir, "main.go"), []byte(cleanGo), 0o644))
-		docs := newFakeEditorDocuments()
-		docs.put("r1", "main.go", tools.EditorDocumentText{
+		docs := newPythonEditorDocsStub()
+		docs.docs["r1/main.go"] = &tools.EditorDocumentText{
 			ID:         "doc-main",
 			Revision:   3,
 			Text:       brokenTwo,
 			BaseSHA256: pythondocuments.SHA256Hex([]byte(cleanGo)),
 			Dirty:      true,
-		})
+		}
 		overlay, tc := newOverlay(t, dir, docs, "python")
 
 		f, errno := overlay.Open(context.Background(), pythonruntime.OpenRequest{
@@ -180,10 +122,10 @@ func TestCT11EditorDraftRoutingSyntaxHealthAndConflicts(t *testing.T) {
 		if reject.Data["tool"] != "python" || reject.Data["mutation_new_path"] != false {
 			t.Fatalf("unexpected reject data: %+v", reject.Data)
 		}
-		if docs.appliedCount() != 0 || len(report.Published) != 0 || len(tc.Effects.Out.FileEdits) != 0 {
-			t.Fatalf("rejected draft write mutated state: applied=%d report=%+v edits=%+v", docs.appliedCount(), report, tc.Effects.Out.FileEdits)
+		if docs.applied != 0 || len(report.Published) != 0 || len(tc.Effects.Out.FileEdits) != 0 {
+			t.Fatalf("rejected draft write mutated state: applied=%d report=%+v edits=%+v", docs.applied, report, tc.Effects.Out.FileEdits)
 		}
-		if got := docs.get("r1", "main.go").Text; got != brokenTwo {
+		if got := docs.docs["r1/main.go"].Text; got != brokenTwo {
 			t.Fatalf("editor draft changed on reject: %q", got)
 		}
 	})
@@ -191,14 +133,14 @@ func TestCT11EditorDraftRoutingSyntaxHealthAndConflicts(t *testing.T) {
 	t.Run("concurrent human edit in editor reports revision conflict instead of syntax error", func(t *testing.T) {
 		dir := t.TempDir()
 		testutil.FailErr(t, "seed clean disk", os.WriteFile(filepath.Join(dir, "main.go"), []byte(cleanGo), 0o644))
-		docs := newFakeEditorDocuments()
-		docs.put("r1", "main.go", tools.EditorDocumentText{
+		docs := newPythonEditorDocsStub()
+		docs.docs["r1/main.go"] = &tools.EditorDocumentText{
 			ID:         "doc-main",
 			Revision:   3,
 			Text:       cleanGo,
 			BaseSHA256: pythondocuments.SHA256Hex([]byte(cleanGo)),
 			Dirty:      true,
-		})
+		}
 		overlay, _ := newOverlay(t, dir, docs, "command")
 
 		f, errno := overlay.Open(context.Background(), pythonruntime.OpenRequest{
@@ -212,21 +154,21 @@ func TestCT11EditorDraftRoutingSyntaxHealthAndConflicts(t *testing.T) {
 		_ = f.Close()
 
 		// Simulate concurrent human edit advancing editor revision before Settle.
-		docs.put("r1", "main.go", tools.EditorDocumentText{
+		docs.docs["r1/main.go"] = &tools.EditorDocumentText{
 			ID:         "doc-main",
 			Revision:   4,
 			Text:       strings.Replace(cleanGo, "return 1", "return 77", 1),
 			BaseSHA256: pythondocuments.SHA256Hex([]byte(cleanGo)),
 			Dirty:      true,
-		})
+		}
 
 		report, err := overlay.Settle(context.Background(), true)
 		var conflictErr *pythondocuments.RevisionConflictError
 		if !errors.As(err, &conflictErr) || len(report.Conflicts) != 1 {
 			t.Fatalf("expected RevisionConflictError, got err=%v report=%+v", err, report)
 		}
-		if docs.appliedCount() != 0 {
-			t.Fatalf("conflicting edit should not apply, applied=%d", docs.appliedCount())
+		if docs.applied != 0 {
+			t.Fatalf("conflicting edit should not apply, applied=%d", docs.applied)
 		}
 	})
 }

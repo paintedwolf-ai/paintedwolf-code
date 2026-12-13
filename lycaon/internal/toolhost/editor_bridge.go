@@ -30,7 +30,11 @@ type editorDocumentsBridge struct {
 
 var _ pythondocuments.EditorBridge = (*editorDocumentsBridge)(nil)
 
-func newEditorDocumentsBridge(tc tools.ToolContext, operation string) pythondocuments.EditorBridge {
+func newEditorDocumentsBridge(tc tools.ToolContext) pythondocuments.EditorBridge {
+	return newEditorDocumentsBridgeForOperation(tc, "python")
+}
+
+func newEditorDocumentsBridgeForOperation(tc tools.ToolContext, operation string) pythondocuments.EditorBridge {
 	docs, ok := tools.ProjectDocuments(tc)
 	if !ok || docs == nil {
 		return nil
