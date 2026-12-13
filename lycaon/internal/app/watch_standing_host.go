@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"database/sql"
+	"github.com/google/uuid"
 
 	"encoding/json"
 	"errors"
@@ -79,8 +81,8 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 	engine := watchStore.Standing()
 	if b.sessions != nil && b.sessions.Manager != nil {
 		mgr := b.sessions.Manager
-		if mgr.Limits != nil {
-			mgr.Limits.SetRunSpendLookup(engine.ActiveRunSpendLimit)
+		if mgr.Runner != nil && mgr.Runner.Spend != nil {
+			mgr.Runner.Spend.SetRunSpendLookup(engine.ActiveRunSpend)
 		}
 		if mgr.Chats != nil {
 			mgr.Chats.SetOnSessionUnavailable(func(ctx context.Context, sessionID string) {
@@ -282,27 +284,16 @@ func dispatchStandingWatchRun(
 	ownerCtx := people.WithCaller(ctx, people.Person{ID: sw.OwnerPersonID, Role: api.PersonRoleOwner})
 	if sw.Target.Kind == "new_chat" {
 		if sessionID == "" {
-			sess, err := b.storage.Sessions.Sessions.Create(ownerCtx, api.CreateSessionRequest{
-				ProjectID:  sw.ProjectID,
-				Posture:    api.SessionPostureBuild,
-				ProviderID: providerID,
-				Model:      model,
-			}, sw.ProjectID)
+			sessionID = uuid.NewString()
+			_, err := b.storage.Sessions.Sessions.CreateReserved(ownerCtx, sessionID, api.CreateSessionRequest{
+				ProjectID: sw.ProjectID, Posture: api.SessionPostureBuild, ProviderID: providerID, Model: model,
+			}, sw.ProjectID, api.SessionStatusIdle, func(txCtx context.Context, tx *sql.Tx) error {
+				return engine.LinkRunSessionTx(txCtx, tx, run.RunID, sessionID)
+			})
 			if err != nil {
 				return watch.StandingRunDispatchOutcome{}, err
 			}
-			sessionID = sess.ID
-			_ = engine.RecordChatProvenance(ctx, watch.StandingChatProvenance{
-				SessionID: sessionID,
-				ProjectID: sw.ProjectID,
-				WatchID:   sw.WatchID,
-				WatchName: sw.Name,
-				RunID:     run.RunID,
-			})
-			if linkErr := engine.LinkRunSession(ctx, run.RunID, sessionID); linkErr != nil {
-				slog.WarnContext(ctx, "link standing watch run session before dispatch", "run_id", run.RunID, "session_id", sessionID, "err", linkErr)
-				return watch.StandingRunDispatchOutcome{SessionID: sessionID}, linkErr
-			}
+			watch.NotifyEvents(b.watchStore())
 		}
 	} else {
 		sessionID = strings.TrimSpace(sw.Target.SessionID)

@@ -182,15 +182,34 @@ func summarizeRunConditionDetail(detail map[string]any, scheduledFor time.Time) 
 	}
 }
 
-// LinkRunSession records the run's target session ID before asynchronous turn execution starts.
-func (e *StandingEngine) LinkRunSession(ctx context.Context, runID, sessionID string) error {
-	if e == nil || !e.store.Configured() || strings.TrimSpace(runID) == "" || strings.TrimSpace(sessionID) == "" {
-		return nil
+// LinkRunSessionTx binds a new chat to its immutable reservation. The host
+// inserts the session and this provenance in a single transaction.
+func (e *StandingEngine) LinkRunSessionTx(ctx context.Context, tx *sql.Tx, runID, sessionID string) error {
+	var snapshot string
+	err := tx.QueryRowContext(ctx, `UPDATE watch_runs SET session_id=?,created_session_id=?
+ WHERE run_id=? AND status='queued' AND reserved_at IS NOT NULL AND session_id IS NULL AND created_session_id IS NULL
+ AND EXISTS(SELECT 1 FROM sessions s WHERE s.id=? AND s.project_id=watch_runs.project_id)
+ RETURNING execution_json`, sessionID, sessionID, runID, sessionID).Scan(&snapshot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrStandingWithdrawn
 	}
-	_, err := e.store.db.ExecContext(ctx,
-		`UPDATE watch_runs SET session_id = ? WHERE run_id = ? AND COALESCE(session_id, '') = ''`,
-		strings.TrimSpace(sessionID), strings.TrimSpace(runID))
-	return err
+	if err != nil {
+		return err
+	}
+	var sw StandingWatch
+	if err := json.Unmarshal([]byte(snapshot), &sw); err != nil {
+		return err
+	}
+	if sw.Target.Kind != "new_chat" {
+		return ErrStandingWithdrawn
+	}
+	if _, err := e.reviewedWatch(ctx, tx, sw.OwnerPersonID, sw.ProjectID, sw.WatchID, sw.Revision, runWatch); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO standing_watch_chat_provenance(session_id,project_id,watch_id,watch_name,run_id,created_at) VALUES(?,?,?,?,?,?)`, sessionID, sw.ProjectID, sw.WatchID, sw.Name, runID, e.store.clock.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return err
+	}
+	return publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, sessionID, sw.WatchID, runID, sw.Revision)
 }
 
 func (e *StandingEngine) MarkWaitingForOwner(ctx context.Context, sessionID string) error {

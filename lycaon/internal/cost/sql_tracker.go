@@ -45,11 +45,15 @@ func (t *SQLTracker) BeginCall(ctx context.Context, evt UsageEvent) error {
 	if strings.TrimSpace(evt.ID) == "" {
 		return fmt.Errorf("cost call id is required")
 	}
+	guarded, err := t.checkWatchCall(ctx, evt)
+	if err != nil {
+		return err
+	}
 	started := evt.StartedAt.UTC()
 	if started.IsZero() {
 		started = time.Now().UTC()
 	}
-	_, err := t.db.ExecContext(ledgerCtx(ctx), `
+	_, err = t.db.ExecContext(ledgerCtx(ctx), `
 		INSERT INTO llm_calls (
 			id, session_id, parent_session_id, project_id, provider_id, model, caller,
 			status, started_at, no_charge
@@ -57,6 +61,9 @@ func (t *SQLTracker) BeginCall(ctx context.Context, evt UsageEvent) error {
 		ON CONFLICT(id) DO NOTHING
 	`, evt.ID, evt.SessionID, evt.ParentSessionID, evt.ProjectID, evt.ProviderID, evt.Model,
 		normalizeCaller(evt.Caller), timelayout.Format(started), boolInt(t.NoCharge(evt.ProviderID, evt.Model)))
+	if err != nil && guarded {
+		return fmt.Errorf("%w: %w", ErrWatchAccounting, err)
+	}
 	return err
 }
 

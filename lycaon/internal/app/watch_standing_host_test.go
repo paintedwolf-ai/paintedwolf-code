@@ -230,9 +230,13 @@ func TestStandingWatchHostEventsAndDispatch(t *testing.T) {
 	swNew := swExisting
 	swNew.Target = watch.StandingTarget{Kind: "new_chat"}
 	outNew, err := dispatchStandingWatchRun(b, t.Context(), &wg, engine, tracker, swNew, watch.WatchRun{RunID: uuid.NewString()}, "start new run")
-	testutil.FailErr(t, "dispatch new chat run", err)
-	if outNew.SessionID == "" {
-		t.Fatal("expected created SessionID for new_chat run")
+	if !errors.Is(err, watch.ErrStandingWithdrawn) || outNew.SessionID != "" {
+		t.Fatalf("unreserved new chat: %+v, %v", outNew, err)
+	}
+	var chatCount int
+	testutil.FailErr(t, "count surviving chats", database.QueryRowContext(t.Context(), "SELECT count(*) FROM sessions WHERE project_id=?", swNew.ProjectID).Scan(&chatCount))
+	if chatCount != 1 {
+		t.Fatalf("unreserved run leaked a chat, count=%d", chatCount)
 	}
 	wg.Wait()
 }
@@ -461,12 +465,17 @@ func TestObserveStandingWatchEventIgnoresSessionCreatedIdle(t *testing.T) {
 	engine := ws.Standing()
 	engine.SetCallbacks(watch.StandingCallbacks{
 		RunDispatcher: func(dCtx context.Context, _ watch.StandingWatch, run watch.WatchRun, _ string) (watch.StandingRunDispatchOutcome, error) {
-			_ = engine.LinkRunSession(dCtx, run.RunID, sess.ID)
+
 			tx, err := database.BeginTx(dCtx, nil)
 			if err != nil {
 				return watch.StandingRunDispatchOutcome{}, err
 			}
 			defer func() { _ = tx.Rollback() }()
+			if run.SessionID == "" {
+				if err := engine.LinkRunSessionTx(dCtx, tx, run.RunID, sess.ID); err != nil {
+					return watch.StandingRunDispatchOutcome{}, err
+				}
+			}
 			if err := engine.AdmitRunTx(dCtx, tx, run.RunID, sess.ID); err != nil {
 				return watch.StandingRunDispatchOutcome{}, err
 			}

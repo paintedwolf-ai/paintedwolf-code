@@ -39,6 +39,9 @@ func reserveStandingRun(ctx context.Context, e *StandingEngine, sw StandingWatch
 		return false, err
 	}
 	target := sw.Target.SessionID
+	if sw.Target.Kind == "new_chat" {
+		target = run.SessionID
+	}
 	var occupied bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM watch_runs
  WHERE (watch_id=? OR session_id=?) AND (reserved_at IS NOT NULL OR status IN ('running','waiting_for_owner')))`, sw.WatchID, target).Scan(&occupied); err != nil || occupied {
@@ -90,7 +93,7 @@ func reserveStandingRun(ctx context.Context, e *StandingEngine, sw StandingWatch
 // AdmitRunTx converts one exclusive reservation to a start inside the host submission transaction.
 func (e *StandingEngine) AdmitRunTx(ctx context.Context, tx *sql.Tx, runID, sessionID string) error {
 	var snapshot string
-	err := tx.QueryRowContext(ctx, `SELECT execution_json FROM watch_runs WHERE run_id=? AND status='queued' AND reserved_at IS NOT NULL AND (session_id IS NULL OR session_id=?)`, runID, sessionID).Scan(&snapshot)
+	err := tx.QueryRowContext(ctx, `SELECT execution_json FROM watch_runs WHERE run_id=? AND status='queued' AND reserved_at IS NOT NULL AND session_id=?`, runID, sessionID).Scan(&snapshot)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrStandingWithdrawn
 	}

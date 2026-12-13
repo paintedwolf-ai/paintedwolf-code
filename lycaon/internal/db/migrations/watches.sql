@@ -84,6 +84,7 @@ CREATE TABLE watch_runs (
     run_id TEXT PRIMARY KEY,
     watch_id TEXT NOT NULL,
     billing_start_ns INTEGER,
+    created_session_id TEXT,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     run_key TEXT NOT NULL UNIQUE CHECK (run_key != ''),
     status TEXT NOT NULL CHECK (status IN (

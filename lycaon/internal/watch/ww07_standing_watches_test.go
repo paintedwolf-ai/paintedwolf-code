@@ -133,9 +133,6 @@ func (h *ww07StandingHarness) attachStore(store *Store) {
 				sid = "run-chat-" + run.RunID[:8]
 				testdbseed.InsertSession(h.t, h.db, sid, sw.ProjectID)
 				_, _ = h.db.ExecContext(ctx, `UPDATE sessions SET seen_at = ? WHERE id = ?`, h.clock.Now().Format(time.RFC3339Nano), sid)
-				_ = h.engine.RecordChatProvenance(ctx, StandingChatProvenance{
-					SessionID: sid, ProjectID: sw.ProjectID, WatchID: sw.WatchID, WatchName: sw.Name, RunID: run.RunID,
-				})
 			} else if sw.Target.Kind == "existing_chat" {
 				sid = sw.Target.SessionID
 			}
@@ -144,6 +141,11 @@ func (h *ww07StandingHarness) attachStore(store *Store) {
 				return StandingRunDispatchOutcome{}, err
 			}
 			defer func() { _ = tx.Rollback() }()
+			if sw.Target.Kind == "new_chat" && run.SessionID == "" {
+				if err := h.engine.LinkRunSessionTx(ctx, tx, run.RunID, sid); err != nil {
+					return StandingRunDispatchOutcome{}, err
+				}
+			}
 			if err := h.engine.AdmitRunTx(ctx, tx, run.RunID, sid); err != nil {
 				return StandingRunDispatchOutcome{}, err
 			}
@@ -975,8 +977,8 @@ func TestWW07C26SpendOwnerLifecycle(t *testing.T) {
 
 	r1, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, swGov.WatchID, swGov.Revision)
 	testutil.FailErr(t, "run now 1", err)
-	if limit, ok := h.engine.ActiveRunSpendLimit(ctx, r1.SessionID); !ok || limit != 1.50 {
-		t.Fatalf("expected ActiveRunSpendLimit=(1.50, true), got (%v, %v)", limit, ok)
+	if runSpend, err := h.engine.ActiveRunSpend(ctx, r1.SessionID); err != nil || runSpend.LimitUSD != 1.50 {
+		t.Fatalf("watch spend = %+v, err %v", runSpend, err)
 	}
 	// RunNow while active must return RunActiveError.
 	var activeErr *RunActiveError
@@ -1119,8 +1121,8 @@ func checkWW07UnpricedOptIn(t *testing.T, h *ww07StandingHarness) {
 	testutil.FailErr(t, "create allow_unpriced watch", err)
 	unpricedRun, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, unpricedSW.WatchID, unpricedSW.Revision)
 	testutil.FailErr(t, "run unpriced watch", err)
-	if limit, ok := h.engine.ActiveRunSpendLimit(ctx, unpricedRun.SessionID); ok || limit != 0 {
-		t.Fatalf("allow_unpriced run should have no enforced spend limit, got limit=%v ok=%v", limit, ok)
+	if runSpend, err := h.engine.ActiveRunSpend(ctx, unpricedRun.SessionID); err != nil || runSpend.LimitUSD != 0 {
+		t.Fatalf("watch spend = %+v, err %v", runSpend, err)
 	}
 	testutil.FailErr(t, "settle unpriced run", h.engine.SettleRun(ctx, unpricedRun.SessionID, RunCompleted))
 	_, _ = h.engine.Pause(ctx, h.ownerID, h.projectID, unpricedSW.WatchID, unpricedSW.Revision)

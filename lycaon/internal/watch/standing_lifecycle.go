@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/cost"
 	"path"
 	"strings"
 	"time"
@@ -195,22 +196,6 @@ func standingConditionsOverlap(existing, candidate []awaitstore.Condition) bool 
 	return false
 }
 
-func (e *StandingEngine) RecordChatProvenance(ctx context.Context, prov StandingChatProvenance) error {
-	if e == nil || !e.store.Configured() || strings.TrimSpace(prov.SessionID) == "" {
-		return nil
-	}
-	recordedAt := prov.RecordedAt
-	if recordedAt.IsZero() {
-		recordedAt = e.store.clock.Now()
-	}
-	_, err := e.store.db.ExecContext(ctx, `INSERT OR REPLACE INTO standing_watch_chat_provenance
-		(session_id, project_id, watch_id, watch_name, run_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		strings.TrimSpace(prov.SessionID), strings.TrimSpace(prov.ProjectID),
-		strings.TrimSpace(prov.WatchID), strings.TrimSpace(prov.WatchName),
-		strings.TrimSpace(prov.RunID), recordedAt.UTC().Format(time.RFC3339Nano))
-	return err
-}
-
 func (e *StandingEngine) LookupChatProvenance(ctx context.Context, sessionID string) (StandingChatProvenance, bool, bool, error) {
 	if e == nil || !e.store.Configured() || strings.TrimSpace(sessionID) == "" {
 		return StandingChatProvenance{}, false, false, nil
@@ -234,20 +219,11 @@ func (e *StandingEngine) LookupChatProvenance(ctx context.Context, sessionID str
 	return prov, true, existsInt == 1, nil
 }
 
-func (e *StandingEngine) ActiveRunSpendLimit(ctx context.Context, sessionID string) (float64, bool) {
-	if e == nil || !e.store.Configured() || strings.TrimSpace(sessionID) == "" {
-		return 0, false
+func (e *StandingEngine) ActiveRunSpend(ctx context.Context, sessionID string) (cost.RunSpend, error) {
+	if e == nil || !e.store.Configured() {
+		return cost.RunSpend{}, cost.ErrWatchAccounting
 	}
-	var limitUSD float64
-	var allowUnpriced int
-	err := e.store.db.QueryRowContext(ctx,
-		`SELECT spend_limit_usd, allow_unpriced FROM watch_runs
-		 WHERE session_id = ? AND status IN ('running', 'waiting_for_owner')
-		 ORDER BY created_at DESC LIMIT 1`, strings.TrimSpace(sessionID)).Scan(&limitUSD, &allowUnpriced)
-	if err != nil || allowUnpriced == 1 || limitUSD <= 0 {
-		return 0, false
-	}
-	return limitUSD, true
+	return cost.ActiveWatchSpend(ctx, e.store.db, sessionID)
 }
 
 func (e *StandingEngine) ListRuns(ctx context.Context, projectID, watchID, afterRunID string, limit int) ([]WatchRun, string, error) {
