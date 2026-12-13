@@ -18,13 +18,6 @@ func windowsLinkDigestHex(target string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func requireWindowsSymlink(t *testing.T, target, link string) {
-	t.Helper()
-	if err := os.Symlink(target, link); err != nil {
-		t.Skipf("symlink creation unavailable on this Windows host: %v", err)
-	}
-}
-
 func TestWindowsConditionalLinkRemoveMatchesReadlinkAndPreservesStaleReplacement(t *testing.T) {
 	root := t.TempDir()
 	targetPath := filepath.Join(root, "target.txt")
@@ -32,7 +25,7 @@ func TestWindowsConditionalLinkRemoveMatchesReadlinkAndPreservesStaleReplacement
 
 	// 1. Matching relative symlink is removed without affecting its target.
 	relLink := filepath.Join(root, "rel.txt")
-	requireWindowsSymlink(t, "target.txt", relLink)
+	testutil.FailErr(t, "create relative symlink", os.Symlink("target.txt", relLink))
 	observedRel, err := os.Readlink(relLink)
 	testutil.FailErr(t, "readlink rel", err)
 	testutil.FailErr(t, "remove matching rel link", Remove(RemoveRequest{
@@ -50,7 +43,7 @@ func TestWindowsConditionalLinkRemoveMatchesReadlinkAndPreservesStaleReplacement
 
 	// 2. Matching absolute symlink uses normalized SubstituteName matching os.Readlink.
 	absLink := filepath.Join(root, "abs.txt")
-	requireWindowsSymlink(t, targetPath, absLink)
+	testutil.FailErr(t, "create absolute symlink", os.Symlink(targetPath, absLink))
 	observedAbs, err := os.Readlink(absLink)
 	testutil.FailErr(t, "readlink abs", err)
 	testutil.FailErr(t, "remove matching abs link", Remove(RemoveRequest{
@@ -78,7 +71,7 @@ func TestWindowsConditionalLinkRemoveMatchesReadlinkAndPreservesStaleReplacement
 
 	// 4. Changed symlink target survives with conflict.
 	changedLink := filepath.Join(root, "changed.txt")
-	requireWindowsSymlink(t, "other.txt", changedLink)
+	testutil.FailErr(t, "create changed symlink", os.Symlink("other.txt", changedLink))
 	if err := Remove(RemoveRequest{
 		Location:   Location{Root: root, Rel: "changed.txt"},
 		LinkSHA256: windowsLinkDigestHex("target.txt"),
