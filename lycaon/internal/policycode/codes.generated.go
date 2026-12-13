@@ -154,7 +154,6 @@ var (
 	DeleteNotFound                              = Code{"DELETE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	DeletePathDenied                            = Code{"DELETE_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	DesktopCaptureDisallowed                    = Code{"DESKTOP_CAPTURE_DISALLOWED", api.ToolResultUiVisibilityBenign}
-	DiffFileTooLarge                            = Code{"DIFF_FILE_TOO_LARGE", api.ToolResultUiVisibilityBenign}
 	DisallowedAgent                             = Code{"DISALLOWED_AGENT", api.ToolResultUiVisibilityNormal}
 	DoomLoopCodeRepeat                          = Code{"DOOM_LOOP_CODE_REPEAT", api.ToolResultUiVisibilityBenign}
 	DoomLoopFruitlessSearch                     = Code{"DOOM_LOOP_FRUITLESS_SEARCH", api.ToolResultUiVisibilityBenign}
@@ -213,7 +212,6 @@ var (
 	GitSshTransportDialFailed                   = Code{"GIT_SSH_TRANSPORT_DIAL_FAILED", api.ToolResultUiVisibilityBenign}
 	GitSshTransportLeaseEnded                   = Code{"GIT_SSH_TRANSPORT_LEASE_ENDED", api.ToolResultUiVisibilityBenign}
 	GitSshTransportSetupFailed                  = Code{"GIT_SSH_TRANSPORT_SETUP_FAILED", api.ToolResultUiVisibilityBenign}
-	GrepDeadlineExceeded                        = Code{"GREP_DEADLINE_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	GrepMatchBudget                             = Code{"GREP_MATCH_BUDGET", api.ToolResultUiVisibilityBenign}
 	GrepPathNotFound                            = Code{"GREP_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	GrepRegexInvalid                            = Code{"GREP_REGEX_INVALID", api.ToolResultUiVisibilityBenign}
@@ -311,6 +309,7 @@ var (
 	MutationParseFailed                         = Code{"MUTATION_PARSE_FAILED", api.ToolResultUiVisibilityBenign}
 	MutationParseIncomplete                     = Code{"MUTATION_PARSE_INCOMPLETE", api.ToolResultUiVisibilityBenign}
 	MutationRepairNotImproved                   = Code{"MUTATION_REPAIR_NOT_IMPROVED", api.ToolResultUiVisibilityBenign}
+	OperationAddressedSessionOnly               = Code{"OPERATION_ADDRESSED_SESSION_ONLY", api.ToolResultUiVisibilityBenign}
 	OptionalProtectedReadWithheld               = Code{"OPTIONAL_PROTECTED_READ_WITHHELD", api.ToolResultUiVisibilityBenign}
 	OrchestratePostureNoPlanWriter              = Code{"ORCHESTRATE_POSTURE_NO_PLAN_WRITER", api.ToolResultUiVisibilityNormal}
 	OutboundSecretDenied                        = Code{"OUTBOUND_SECRET_DENIED", api.ToolResultUiVisibilityBenign}
@@ -369,7 +368,6 @@ var (
 	ReadBinaryDenied                            = Code{"READ_BINARY_DENIED", api.ToolResultUiVisibilityBenign}
 	ReadFileTooLarge                            = Code{"READ_FILE_TOO_LARGE", api.ToolResultUiVisibilityBenign}
 	ReadIsDirectory                             = Code{"READ_IS_DIRECTORY", api.ToolResultUiVisibilityBenign}
-	ReadOffsetBeyondEof                         = Code{"READ_OFFSET_BEYOND_EOF", api.ToolResultUiVisibilityBenign}
 	ReadOnlyWriteDenied                         = Code{"READ_ONLY_WRITE_DENIED", api.ToolResultUiVisibilityBenign}
 	ReadPathNotFound                            = Code{"READ_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	ReadReviewInvalid                           = Code{"READ_REVIEW_INVALID", api.ToolResultUiVisibilityBenign}
@@ -564,7 +562,6 @@ var (
 	SurveyBundleRequired                        = Code{"SURVEY_BUNDLE_REQUIRED", api.ToolResultUiVisibilityBenign}
 	SurveyBundleUnknown                         = Code{"SURVEY_BUNDLE_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	SurveyGlobInvalid                           = Code{"SURVEY_GLOB_INVALID", api.ToolResultUiVisibilityBenign}
-	SurveyInventoryWarming                      = Code{"SURVEY_INVENTORY_WARMING", api.ToolResultUiVisibilityBenign}
 	SurveyPathEscape                            = Code{"SURVEY_PATH_ESCAPE", api.ToolResultUiVisibilityBenign}
 	SyntaxCheckOverridden                       = Code{"SYNTAX_CHECK_OVERRIDDEN", api.ToolResultUiVisibilityBenign}
 	SynthCitationUnverifiable                   = Code{"SYNTH_CITATION_UNVERIFIABLE", api.ToolResultUiVisibilityBenign}
