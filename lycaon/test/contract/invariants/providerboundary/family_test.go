@@ -113,9 +113,7 @@ func IsSpecial(e CatalogEntry) bool {
 		renamed: map[string]string{
 			"lycaon/internal/models/types.go": "package models\n\ntype Entry struct{ Model string }\n",
 		},
-		empty: tree(map[string]string{
-			"lycaon/internal/llm/types.go": "package llm\n",
-		}),
+		empty: tree(nil),
 		unreadableFiles: invariantstest.With(clean, map[string]string{
 			"lycaon/internal/llm/broken.go": "package llm\n\nfunc broken( {\n",
 		}),
