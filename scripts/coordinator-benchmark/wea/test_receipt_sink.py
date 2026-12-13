@@ -177,7 +177,11 @@ class ReceiptSinkTests(unittest.TestCase):
             with mock.patch.object(
                 desktop_driver,
                 "run_desktop_driver",
-                return_value={"schema": "wea-native-den-linux-tauri-v1", "passed": True, "leak": secret_token},
+                return_value={
+                    "schema": "wea-native-den-linux-tauri-v1",
+                    "passed": True,
+                    "api_readback": {"error": secret_token},
+                },
             ), redirect_stdout(buf):
                 rc = desktop_driver.main([
                     "--mode", "linux-tauri-native",
@@ -239,11 +243,12 @@ class ReceiptSinkTests(unittest.TestCase):
             self.assertEqual(parsed["blocked_reason"], "canary_in_manifest")
 
     def test_tb10_suite_handles_minimal_fallback_when_synthetic_token_matches_card(self) -> None:
-        class _SyntheticTB10Canaries:
+        class _SyntheticTB10Canaries(tb10.CanaryGenerator):
             def __init__(self, *_args, **_kwargs) -> None:
-                self.tokens = ["TB10"]
+                super().__init__("tb10-test")
 
-            def mint(self, _label: str) -> str:
+            def mint(self, _label: str = "secret") -> str:
+                self.issued.append({"label": _label, "token": "TB10"})
                 return "TB10"
 
         with tempfile.TemporaryDirectory() as tmp:
