@@ -87,7 +87,7 @@ func (m *Manager) EnsureSessionViews(ctx context.Context, sessionID, outputDir s
 				// cleanup confirmed no stale or damaged derived file remains.
 				abs := filepath.Join(outputDir, filepath.FromSlash(view.RelPath))
 				if _, statErr := os.Lstat(abs); !errors.Is(statErr, fs.ErrNotExist) {
-					return fmt.Errorf("%w: damaged derived file remains: %v", repairErr, statErr)
+					return fmt.Errorf("%w: damaged derived file remains: %w", repairErr, statErr)
 				}
 				continue
 			}
@@ -154,10 +154,10 @@ func (m *Manager) materializeViewLocked(ctx context.Context, view View, outputDi
 
 	reader, err := spool.Reader()
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrOutputViewUnavailable, err)
+		return fmt.Errorf("%w: %w", ErrOutputViewUnavailable, err)
 	}
 	if err := scratch.PublishResultOutput(outputDir, parsed, reader); err != nil {
-		return fmt.Errorf("%w: %v", ErrOutputViewUnavailable, err)
+		return fmt.Errorf("%w: %w", ErrOutputViewUnavailable, err)
 	}
 	// Do not enroll the newly materialized file unverified; clear any stale
 	// entry so the next read verifies its canonical digest before caching.
@@ -174,7 +174,7 @@ func readVerifiedBlobToSpool(ctx context.Context, blobPath, blobRelPath, expecte
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("%w: backing blob missing", ErrOutputViewUnavailable)
 		}
-		return nil, fmt.Errorf("%w: open backing blob: %v", ErrOutputViewUnavailable, err)
+		return nil, fmt.Errorf("%w: open backing blob: %w", ErrOutputViewUnavailable, err)
 	}
 	defer func() { _ = f.Close() }()
 
@@ -182,7 +182,7 @@ func readVerifiedBlobToSpool(ctx context.Context, blobPath, blobRelPath, expecte
 	if tooloutput.IsBlobstoreCompressedRel(blobRelPath) {
 		dec, err := zstdcodec.NewStreamDecoder(f)
 		if err != nil {
-			return nil, fmt.Errorf("%w: decode backing blob: %v", ErrOutputViewUnavailable, err)
+			return nil, fmt.Errorf("%w: decode backing blob: %w", ErrOutputViewUnavailable, err)
 		}
 		defer dec.Close()
 		src = dec
@@ -190,13 +190,13 @@ func readVerifiedBlobToSpool(ctx context.Context, blobPath, blobRelPath, expecte
 
 	spool, err := scratch.NewByteSpool()
 	if err != nil {
-		return nil, fmt.Errorf("%w: stage spool: %v", ErrOutputViewUnavailable, err)
+		return nil, fmt.Errorf("%w: stage spool: %w", ErrOutputViewUnavailable, err)
 	}
 	hasher := sha256.New()
 	n, err := io.Copy(io.MultiWriter(spool, hasher), io.LimitReader(src, expectedBytes+1))
 	if err != nil {
 		_ = spool.Close()
-		return nil, fmt.Errorf("%w: read backing blob: %v", ErrOutputViewUnavailable, err)
+		return nil, fmt.Errorf("%w: read backing blob: %w", ErrOutputViewUnavailable, err)
 	}
 	if n != expectedBytes {
 		_ = spool.Close()

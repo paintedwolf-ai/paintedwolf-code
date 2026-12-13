@@ -155,18 +155,7 @@ func isCoverProducerTool(toolName string) bool {
 
 var spillWireLog = observability.LazyComponent("tool_spill")
 
-// truncateToolResultForSession fits screened tool output to the session wire.
-func (l *toolInvocations) truncateToolResultForSession(
-	ctx context.Context,
-	tool string,
-	projection toolResultStorageProjection,
-	rawContent string,
-	maxBytes, maxSpillBytes int,
-	sess *api.Session,
-) toolResultProjection {
-	return l.truncateToolResultForSessionWithMeta(ctx, tool, projection, rawContent, maxBytes, maxSpillBytes, sess, toolOutputFitMeta{})
-}
-
+// truncateToolResultForSessionWithMeta fits screened tool output to the session wire.
 func (l *toolInvocations) truncateToolResultForSessionWithMeta(
 	ctx context.Context,
 	tool string,
@@ -253,84 +242,89 @@ func (l *toolInvocations) truncateToolResultForSessionWithMeta(
 			"spill_bytes", out.SpillBytes,
 			"spill_path", out.SpillPath)
 	}
-	var view *outputviews.View
-	viewUnavailableReason := ""
-	if out.SpillPath != "" && l.Deps.OutputViews != nil && sess != nil && strings.TrimSpace(meta.sessionOutputDir) != "" {
-		origin := "tool_result"
-		if overlayPromote {
-			origin = "overlay_promote"
+	view, viewUnavailableReason := l.publishOutputViewForSpill(ctx, tool, sess, meta, overlayPromote, maxBytes, &out)
+	return l.formatSpillProjection(ctx, out, view, viewUnavailableReason, durableContent, screened, overlayPromote, maxSpillBytes)
+}
+
+func (l *toolInvocations) publishOutputViewForSpill(
+	ctx context.Context,
+	tool string,
+	sess *api.Session,
+	meta toolOutputFitMeta,
+	overlayPromote bool,
+	maxBytes int,
+	out *tooloutput.WireSpillOutcome,
+) (*outputviews.View, string) {
+	if out.SpillPath == "" || l.Deps.OutputViews == nil || sess == nil || strings.TrimSpace(meta.sessionOutputDir) == "" {
+		return nil, ""
+	}
+	origin := "tool_result"
+	if overlayPromote {
+		origin = "overlay_promote"
+	}
+	published, viewErr := l.Deps.OutputViews.Publish(ctx, outputviews.PublishRequest{
+		SessionID:      sess.ID,
+		ProjectID:      sess.ProjectID,
+		OccurrenceKey:  meta.occurrenceKey,
+		ToolName:       tool,
+		ToolCallID:     meta.toolCallID,
+		BlobRelPath:    out.SpillPath,
+		BlobSHA256:     out.RetainedSHA256,
+		Representation: out.Representation,
+		Complete:       out.Complete,
+		RetainedBytes:  int64(out.SpillBytes),
+		OriginalBytes:  int64(out.OriginalBytes),
+		Origin:         origin,
+		OutputDir:      meta.sessionOutputDir,
+	})
+	if viewErr != nil {
+		reason := "unavailable"
+		if errors.Is(viewErr, outputviews.ErrQuotaExceeded) {
+			reason = "quota_exceeded"
 		}
-		published, viewErr := l.Deps.OutputViews.Publish(ctx, outputviews.PublishRequest{
-			SessionID:      sess.ID,
-			ProjectID:      sess.ProjectID,
-			OccurrenceKey:  meta.occurrenceKey,
-			ToolName:       tool,
-			ToolCallID:     meta.toolCallID,
-			BlobRelPath:    out.SpillPath,
-			BlobSHA256:     out.RetainedSHA256,
-			Representation: out.Representation,
-			Complete:       out.Complete,
-			RetainedBytes:  int64(out.SpillBytes),
-			OriginalBytes:  int64(out.OriginalBytes),
-			Origin:         origin,
-			OutputDir:      meta.sessionOutputDir,
+		spillWireLog.Warn("session output view unavailable",
+			"tool", tool,
+			"session_id", sess.ID,
+			"reason", reason,
+			"error", viewErr)
+		return nil, reason
+	}
+	if !overlayPromote && tooloutput.IsStructuredToolJSON(out.Preview) {
+		injected := tooloutput.InjectOutputView(out.Preview, tooloutput.OutputViewMetadata{
+			OutputPath:     published.OutputPath,
+			Representation: published.Representation,
+			Complete:       published.Complete,
+			RetainedBytes:  published.RetainedBytes,
+			OriginalBytes:  published.OriginalBytes,
 		})
-		if viewErr == nil {
-			view = &published
-			if !overlayPromote && tooloutput.IsStructuredToolJSON(out.Preview) {
-				injected := tooloutput.InjectOutputView(out.Preview, tooloutput.OutputViewMetadata{
-					OutputPath:     published.OutputPath,
-					Representation: published.Representation,
-					Complete:       published.Complete,
-					RetainedBytes:  published.RetainedBytes,
-					OriginalBytes:  published.OriginalBytes,
-				})
-				if maxBytes <= 0 || len(injected) <= maxBytes {
-					out.Preview = injected
-				} else if fitted, ok := tooloutput.FitWireJSON(injected, maxBytes); ok {
-					out.Preview = fitted
-				}
-			}
-		} else {
-			if errors.Is(viewErr, outputviews.ErrQuotaExceeded) {
-				viewUnavailableReason = "quota_exceeded"
-			} else {
-				viewUnavailableReason = "unavailable"
-			}
-			spillWireLog.Warn("session output view unavailable",
-				"tool", tool,
-				"session_id", sess.ID,
-				"reason", viewUnavailableReason,
-				"error", viewErr)
+		if maxBytes <= 0 || len(injected) <= maxBytes {
+			out.Preview = injected
+		} else if fitted, ok := tooloutput.FitWireJSON(injected, maxBytes); ok {
+			out.Preview = fitted
 		}
 	}
+	return &published, ""
+}
 
+func (l *toolInvocations) formatSpillProjection(
+	ctx context.Context,
+	out tooloutput.WireSpillOutcome,
+	view *outputviews.View,
+	viewUnavailableReason string,
+	durableContent string,
+	screened tooloutput.ScreenedOutput,
+	overlayPromote bool,
+	maxSpillBytes int,
+) toolResultProjection {
 	hintVars := spillHintVars(out, view, viewUnavailableReason)
+	hintCode := "TOOL_OUTPUT_TRUNCATED"
 	if overlayPromote {
 		hintVars["overlay_id"] = toolOutputField(durableContent, "result_handle")
-		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, compaction.OverlayPromoteSpillCode, hintVars)
-		full := guidance.AppendOutputBanner(out.Preview, compaction.OverlayPromoteSpillCode, hint)
-		return toolResultProjection{
-			content: full,
-			limit:   agentpresence.OutputLimit{Spilled: true},
-			spill: &spillHintBinding{
-				hintCode:        compaction.OverlayPromoteSpillCode,
-				hintVars:        hintVars,
-				initialBanner:   guidance.AppendOutputBanner("", compaction.OverlayPromoteSpillCode, hint),
-				screenedContent: screened.String(),
-				retainedSHA256:  out.RetainedSHA256,
-				retainedBytes:   int64(out.SpillBytes),
-				spillCapped:     out.SpillCapped,
-				reach:           toolreach.FromContext(ctx),
-			},
-		}.withCode(compaction.OverlayPromoteSpillCode)
-	}
-	hintCode := "TOOL_OUTPUT_TRUNCATED"
-	if out.SpillCapped {
+		hintCode = compaction.OverlayPromoteSpillCode
+	} else if out.SpillCapped {
 		hintCode = "TOOL_OUTPUT_SPILL_CAPPED"
 		hintVars["cap"] = tooloutput.EffectiveMaxSpillFileBytes(maxSpillBytes)
 	}
-
 	hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, hintCode, hintVars)
 	full := guidance.AppendOutputBanner(out.Preview, hintCode, hint)
 	return toolResultProjection{

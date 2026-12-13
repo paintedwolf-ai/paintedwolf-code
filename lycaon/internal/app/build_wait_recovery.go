@@ -17,7 +17,7 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 	}
 	var outputViews *outputviews.Manager
 	if b.storage.Database != nil && b.storage.Directory != "" {
-		outputViews = outputviews.New(b.storage.Database, b.storage.Directory)
+		outputViews = outputviews.New(b.storage.Database, b.storage.Directory, outputviews.WithMaxSessionBytes(outputviews.DefaultMaxSessionOutputBytes))
 		if b.sessions != nil && b.sessions.Manager != nil {
 			if b.sessions.Manager.ToolContext != nil {
 				b.sessions.Manager.ToolContext.SetOutputViews(outputViews)

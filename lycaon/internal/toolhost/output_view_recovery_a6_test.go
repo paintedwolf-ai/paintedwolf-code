@@ -409,7 +409,7 @@ func TestCommandStreamIdentityFastPathAndSameLengthTamperRepair(t *testing.T) {
 	testutil.FailErr(t, "write replacement file", os.WriteFile(replaced, []byte(strings.Repeat("R", len(wantStdout))), 0o444))
 	testutil.FailErr(t, "swap stdout with replacement", os.Rename(replaced, stdoutAbs))
 	testutil.FailErr(t, "repair replaced stdout", f.Runtime.EnsureCommandOutputViews(t.Context(), f.Session, f.OutputDir))
-	_, repairs5 := f.Runtime.CommandOutputRepairStats()
+	hashes5, repairs5 := f.Runtime.CommandOutputRepairStats()
 	if repairs5 != 3 {
 		t.Fatalf("expected replaced file to trigger repair (repairs=%d, want 3)", repairs5)
 	}
@@ -418,10 +418,14 @@ func TestCommandStreamIdentityFastPathAndSameLengthTamperRepair(t *testing.T) {
 	if string(gotReplaced) != wantStdout {
 		t.Fatalf("repaired replaced stdout = %q want %q", string(gotReplaced), wantStdout)
 	}
-	// First clean launch after repair verifies canonical digest and enrolls;
-	// subsequent clean launches hit the zero-rehash fast path.
+	// First clean launch after repair verifies canonical digest once (proving
+	// repair did not eagerly enroll unverified cache state) with zero repair;
+	// subsequent clean launch hits the zero-rehash fast path.
 	testutil.FailErr(t, "post-repair verify enroll", f.Runtime.EnsureCommandOutputViews(t.Context(), f.Session, f.OutputDir))
 	hashesAfterEnroll, repairsAfterEnroll := f.Runtime.CommandOutputRepairStats()
+	if hashesAfterEnroll != hashes5+1 || repairsAfterEnroll != repairs5 {
+		t.Fatalf("first clean launch after repair expected +1 hash and 0 repairs: hashes %d->%d repairs %d->%d", hashes5, hashesAfterEnroll, repairs5, repairsAfterEnroll)
+	}
 	testutil.FailErr(t, "post-repair fast path", f.Runtime.EnsureCommandOutputViews(t.Context(), f.Session, f.OutputDir))
 	hashesFast, repairsFast := f.Runtime.CommandOutputRepairStats()
 	if hashesFast != hashesAfterEnroll || repairsFast != repairsAfterEnroll {

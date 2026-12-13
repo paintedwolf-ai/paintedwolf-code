@@ -59,7 +59,7 @@ func TestEveryCatalogToolResultIsFittedToItsCap(t *testing.T) {
 	for _, tool := range ids {
 		for name, size := range sizes {
 			content := capPropertyOutput(size)
-			got := loop.Batch.fitToolOutput(t.Context(), sess, tool, map[string]any{}, content, true)
+			got := loop.Batch.fitToolOutputWithMeta(t.Context(), sess, tool, map[string]any{}, content, true, toolOutputFitMeta{})
 			if problem := capPropertyViolation(tool, content, got, hostDir); problem != "" {
 				t.Errorf("%s, %s its cap (%d bytes): %s", tool, name, size, problem)
 			}

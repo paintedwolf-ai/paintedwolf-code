@@ -14,14 +14,10 @@ type toolOutputFitMeta struct {
 	sessionOutputDir string
 }
 
-// fitToolOutput is the one gate every tool result passes on its way to the
-// model: a successful result past the spill cap that carries no truncation
+// fitToolOutputWithMeta is the one gate every tool result passes on its way to
+// the model: a successful result past the spill cap that carries no truncation
 // receipt is refused, and every other result is fitted to the session wire,
 // whole, truncated with a receipt, or refused.
-func (l *toolBatch) fitToolOutput(ctx context.Context, sess *api.Session, tool string, args map[string]any, content string, succeeded bool) toolResultProjection {
-	return l.fitToolOutputWithMeta(ctx, sess, tool, args, content, succeeded, toolOutputFitMeta{})
-}
-
 func (l *toolBatch) fitToolOutputWithMeta(ctx context.Context, sess *api.Session, tool string, args map[string]any, content string, succeeded bool, meta toolOutputFitMeta) toolResultProjection {
 	maxBytes, maxSpillBytes := l.toolResultLimits(ctx, sess)
 	if succeeded {

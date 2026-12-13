@@ -36,7 +36,7 @@ func TestTruncateToolResultForSessionClampAppendsRegisteredCode(t *testing.T) {
 			HintConfig: loadCoordinatorTestHintConfig(t),
 		},
 	})
-	got := loop.Tools.truncateToolResultForSession(t.Context(), "find", toolResultStorageProjection{content: string(payload)}, string(payload), 8192, 0, &api.Session{ID: "s1"})
+	got := loop.Tools.truncateToolResultForSessionWithMeta(t.Context(), "find", toolResultStorageProjection{content: string(payload)}, string(payload), 8192, 0, &api.Session{ID: "s1"}, toolOutputFitMeta{})
 	if !strings.Contains(got.content, "Code: TOOL_SURVEY_BYTE_CLAMPED") {
 		t.Fatalf("expected registered clamp banner, got %q", got.content)
 	}
@@ -66,10 +66,10 @@ func TestTruncateToolResultForSessionOverlaySpillsUnderProject(t *testing.T) {
 	for _, job := range []string{"job-1", "job-2"} {
 		tail := `{"result_handle":"w-` + job + `","conflicts":[{"path":"a.go"}],"mode":"preview"}`
 		payload := strings.Repeat("x", (512<<10)+len(tail)+64) + tail
-		got := loop.Tools.truncateToolResultForSession(t.Context(), "preview_overlay", toolResultStorageProjection{content: payload}, payload, 4096, 0, &api.Session{
+		got := loop.Tools.truncateToolResultForSessionWithMeta(t.Context(), "preview_overlay", toolResultStorageProjection{content: payload}, payload, 4096, 0, &api.Session{
 			ID:        "s1",
 			ProjectID: "proj-spill",
-		})
+		}, toolOutputFitMeta{})
 		if !strings.Contains(got.content, "Code: OVERLAY_PROMOTE_SPILL") {
 			t.Fatalf("expected overlay spill banner, got tail=%q", got.content[len(got.content)-120:])
 		}
@@ -109,10 +109,10 @@ func TestTruncateToolResultForSessionGenericSpillsInHostData(t *testing.T) {
 			DataDir: dataDir,
 		},
 	})
-	got := loop.Tools.truncateToolResultForSession(ctx, "read", toolResultStorageProjection{content: payload}, payload, 512, 0, &api.Session{
+	got := loop.Tools.truncateToolResultForSessionWithMeta(ctx, "read", toolResultStorageProjection{content: payload}, payload, 512, 0, &api.Session{
 		ID:        "s1",
 		ProjectID: "proj-spill",
-	})
+	}, toolOutputFitMeta{})
 	if !strings.Contains(got.content, "Code: TOOL_OUTPUT_TRUNCATED") {
 		t.Fatalf("expected truncation banner, got tail=%q", got.content[max(0, len(got.content)-200):])
 	}
