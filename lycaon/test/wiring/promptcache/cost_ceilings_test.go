@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1880,7 +1881,7 @@ func newGroupedFailureRetrySimServer(
 				"type":  "tool_use",
 				"id":    toolUseID,
 				"name":  "command",
-				"input": map[string]any{"command": "cat sample.go"},
+				"input": map[string]any{"command": "cat gate.txt"},
 			}}
 		case prod == modelcall.ProducerCoordinator:
 			content = []map[string]any{{"type": "text", "text": "GROUPED_PARITY_DONE"}}
@@ -2089,7 +2090,6 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 	}))
 
 	workspaceDir := t.TempDir()
-	testutil.FailErr(t, "write sample.go", os.WriteFile(filepath.Join(workspaceDir, "sample.go"), []byte("package sample\n\nfunc Anchor() string { return \"ok\" }\n"), 0o600))
 
 	askMode := api.SessionModeAsk
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{
@@ -2098,6 +2098,8 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 		Model:      modelID,
 	}, workspaceDir)
 	testutil.FailErr(t, "create grouped ask session", err)
+	_, err = h.Store.Sessions.UpdateTitleIfUnset(ctx, sess.ID, "Grouped Parity Session")
+	testutil.FailErr(t, "set grouped session title", err)
 	projectIDMu.Lock()
 	activeProjectID = sess.ProjectID
 	projectIDMu.Unlock()
@@ -2108,8 +2110,102 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 		api.Message{ID: "grouped-prior-2", Role: api.MessageRoleAssistant, Content: priorBody},
 	))
 
-	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect sample.go with command.")
-	testutil.FailErr(t, "submit grouped prompt", err)
+	// Create a FIFO after session setup so cat gate.txt holds the turn open in a
+	// real mid-turn local-process wait before OnTurnComplete cancels handoffs.
+	gatePath := filepath.Join(workspaceDir, "gate.txt")
+	testutil.FailErr(t, "mkfifo gate.txt", syscall.Mkfifo(gatePath, 0o600))
+
+	promptErrCh := make(chan error, 1)
+	go func() {
+		_, pErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect gate.txt with command.")
+		promptErrCh <- pErr
+	}()
+
+	type gateOpenResult struct {
+		f   *os.File
+		err error
+	}
+	gateOpenCh := make(chan gateOpenResult, 1)
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		f, oErr := os.OpenFile(gatePath, os.O_WRONLY, 0)
+		gateOpenCh <- gateOpenResult{f: f, err: oErr}
+	}()
+
+	var gateW *os.File
+	gateClosed := atomic.Bool{}
+	t.Cleanup(func() {
+		// Keep a non-blocking reader open until the writer goroutine exits so
+		// any blocked O_WRONLY opener unblocks deterministically, then drain
+		// gateOpenCh and close any unconsumed writer FD.
+		var dummyR *os.File
+		select {
+		case <-writerDone:
+		default:
+			if r, oErr := os.OpenFile(gatePath, os.O_RDONLY|syscall.O_NONBLOCK, 0); oErr == nil {
+				dummyR = r
+			}
+			<-writerDone
+		}
+		select {
+		case res := <-gateOpenCh:
+			if res.f != nil {
+				_ = res.f.Close()
+			}
+		default:
+		}
+		if gateW != nil && !gateClosed.Swap(true) {
+			_ = gateW.Close()
+		}
+		if dummyR != nil {
+			_ = dummyR.Close()
+		}
+	})
+
+	select {
+	case res := <-gateOpenCh:
+		testutil.FailErr(t, "open gate.txt FIFO writer", res.err)
+		gateW = res.f
+	case pErr := <-promptErrCh:
+		t.Fatalf("prompt exited before command opened gate.txt: %v", pErr)
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for command to open gate.txt: %v", ctx.Err())
+	}
+
+	// Coordinator call 1 finished and cat gate.txt is actively blocked mid-turn.
+	// Transfer the live foreground handoff once and execute a real PC12 refresh.
+	coordAgentID := regProv.lastCoordAgentID()
+	if !llmSvc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: sess.ID,
+		AgentID:   coordAgentID,
+		LeaseID:   "pc10-grouped-park-1",
+		Triggers:  []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		if !gateClosed.Swap(true) {
+			_ = gateW.Close()
+		}
+		t.Fatalf("TransferToPark failed for (session=%s agent=%s)", sess.ID, coordAgentID)
+	}
+	clk.Advance(4*time.Minute + 35*time.Second)
+	refreshOut := llmSvc.CacheRefresh.Step(ctx, sess.ID, coordAgentID)
+	_, writeErr := gateW.WriteString("package sample\n\nfunc Anchor() string { return \"ok\" }\n")
+	var closeErr error
+	if !gateClosed.Swap(true) {
+		closeErr = gateW.Close()
+	}
+	testutil.FailErr(t, "write gate.txt payload", writeErr)
+	testutil.FailErr(t, "close gate.txt writer", closeErr)
+	if !refreshOut.Attempted || !refreshOut.Succeeded || refreshOut.CallID == "" {
+		t.Fatalf("expected real PC12 refresh to succeed, got %+v", refreshOut)
+	}
+
+	select {
+	case pErr := <-promptErrCh:
+		testutil.FailErr(t, "submit grouped prompt", pErr)
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for grouped prompt to finish: %v", ctx.Err())
+	}
 
 	settled := false
 	deadline := time.Now().Add(20 * time.Second)
@@ -2129,22 +2225,6 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 	}
 	if !settled {
 		t.Fatal("grouped parity workload did not settle after 429 retry")
-	}
-
-	// Exercise a real PC12 cacherefresh send in the same grouped session.
-	coordAgentID := regProv.lastCoordAgentID()
-	if !llmSvc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-		SessionID: sess.ID,
-		AgentID:   coordAgentID,
-		LeaseID:   "pc10-grouped-park-1",
-		Triggers:  []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
-	}) {
-		t.Fatalf("TransferToPark failed for (session=%s agent=%s)", sess.ID, coordAgentID)
-	}
-	clk.Advance(4*time.Minute + 35*time.Second)
-	refreshOut := llmSvc.CacheRefresh.Step(ctx, sess.ID, coordAgentID)
-	if !refreshOut.Attempted || !refreshOut.Succeeded || refreshOut.CallID == "" {
-		t.Fatalf("expected real PC12 refresh to succeed, got %+v", refreshOut)
 	}
 
 	sqlDB, err := db.Open(filepath.Join(hostDir, "wiring-test.db"))
