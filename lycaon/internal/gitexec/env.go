@@ -46,7 +46,11 @@ func (e execution) buildEnv(ctx context.Context, bin string, opts Opts, includeS
 		// Git reads a set but empty allow list as "no protocol", ahead of any protocol.*.allow.
 		extras = append(extras, "GIT_ALLOW_PROTOCOL=")
 	}
-	extras = append(extras, toolchainEnvFor(bin, layout, exec.EffectivePathValue())...)
+	var launchExtraEnv []string
+	if agent, ok := AgentLaunchFrom(ctx); ok {
+		launchExtraEnv = agent.Plan.ExtraEnv
+	}
+	extras = append(extras, toolchainEnvFor(bin, layout, launchPathValue(launchExtraEnv, exec.EffectivePathValue))...)
 	trust, err := hostTrustEnv(layout, opts.Profile)
 	if err != nil {
 		return nil, err
@@ -88,6 +92,35 @@ func toolchainEnv(bin string) ([]string, error) {
 		return nil, err
 	}
 	return toolchainEnvFor(bin, layout, exec.EffectivePathValue()), nil
+}
+
+// launchPathValue returns the PATH explicitly supplied by a launch plan
+// (preserving an explicit empty PATH=), falling back to ambient PATH only when
+// the launch did not specify one.
+func launchPathValue(extraEnv []string, fallback func() string) string {
+	if val, ok := envPathOverride(extraEnv); ok {
+		return val
+	}
+	return fallback()
+}
+
+func envPathOverride(entries []string) (string, bool) {
+	var value string
+	found := false
+	for _, entry := range entries {
+		if strings.TrimSpace(entry) == "" {
+			continue
+		}
+		key, val, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if key == "PATH" || (filepath.ListSeparator == ';' && strings.EqualFold(key, "PATH")) {
+			value = val
+			found = true
+		}
+	}
+	return value, found
 }
 
 func toolchainEnvFor(bin string, layout gitengine.Layout, pathValue string) []string {

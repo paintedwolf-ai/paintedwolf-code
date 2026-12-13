@@ -676,6 +676,61 @@ func TestBuildEnvRestoresResolvedSSHAgentSocket(t *testing.T) {
 	}
 }
 
+func TestBuildEnvPreservesLaunchPathOverride(t *testing.T) {
+	e := productionExecution()
+	e.emptyHooksDir = func() (string, error) { return t.TempDir(), nil }
+	layout, err := gitengine.PinnedLayout()
+	testutil.FailErr(t, "read pinned layout", err)
+	root := filepath.Join(t.TempDir(), "engine")
+	bin := filepath.Join(root, filepath.FromSlash(layout.Git))
+	var runtimeDirs []string
+	for _, dir := range layout.RuntimePath {
+		runtimeDirs = append(runtimeDirs, filepath.Join(root, filepath.FromSlash(dir)))
+	}
+	prefix := strings.Join(runtimeDirs, string(filepath.ListSeparator))
+	sep := string(filepath.ListSeparator)
+
+	const ambient = "/ambient/first:/ambient/second"
+	t.Setenv("PATH", ambient)
+
+	pathOf := func(env []string) string {
+		for _, entry := range env {
+			if val, ok := strings.CutPrefix(entry, "PATH="); ok {
+				return val
+			}
+		}
+		return ""
+	}
+
+	reduced := "/custom/ssh" + sep + "/usr/bin"
+	reducedCtx := WithAgentLaunch(t.Context(), AgentLaunch{
+		Plan: exec.HostLaunch("git").WithExtraEnv("FOO=bar", "PATH="+reduced),
+	})
+	reducedEnv, err := e.buildEnv(reducedCtx, bin, Opts{}, false)
+	testutil.FailErr(t, "buildEnv reduced PATH", err)
+	if got, want := pathOf(reducedEnv), prefix+sep+reduced; got != want {
+		t.Fatalf("reduced launch PATH = %q, want %q", got, want)
+	}
+
+	emptyCtx := WithAgentLaunch(t.Context(), AgentLaunch{
+		Plan: exec.HostLaunch("git").WithExtraEnv("PATH="),
+	})
+	emptyEnv, err := e.buildEnv(emptyCtx, bin, Opts{}, false)
+	testutil.FailErr(t, "buildEnv empty PATH", err)
+	if got, want := pathOf(emptyEnv), prefix; got != want {
+		t.Fatalf("empty launch PATH = %q, want %q (must not reintroduce ambient PATH)", got, want)
+	}
+
+	fallbackCtx := WithAgentLaunch(t.Context(), AgentLaunch{
+		Plan: exec.HostLaunch("git").WithExtraEnv("FOO=bar"),
+	})
+	fallbackEnv, err := e.buildEnv(fallbackCtx, bin, Opts{}, false)
+	testutil.FailErr(t, "buildEnv fallback PATH", err)
+	if got, want := pathOf(fallbackEnv), prefix+sep+ambient; got != want {
+		t.Fatalf("fallback launch PATH = %q, want %q", got, want)
+	}
+}
+
 type stubHostConfig struct {
 	helper string
 	ssh    string
