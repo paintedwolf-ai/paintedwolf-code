@@ -20,7 +20,7 @@ func TestApprovedCheckpointReachesModelAsData(t *testing.T) {
 	if len(parts) != 2 || parts[0].Authority != api.ContentAuthorityNone || parts[0].Origin != api.MessageOriginHost {
 		t.Fatalf("approval must be host data, not permission: %+v", parts)
 	}
-	if parts[1].Authority != api.ContentAuthoritySystem || parts[1].Source != checkpointApprovalSource || parts[1].Content != CheckpointApprovalNotice() {
+	if parts[1].Authority != api.ContentAuthoritySystem || parts[1].Source != api.ContentSourceCheckpointApproval || parts[1].Content != CheckpointApprovalNotice() {
 		t.Fatalf("approval continuation lost its host frame: %+v", parts)
 	}
 	var receipt struct {
