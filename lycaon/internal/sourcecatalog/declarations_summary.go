@@ -38,13 +38,16 @@ func (c *TreeStores) SummarizeWarmDeclarations(
 	if extractor == nil {
 		return WarmDeclarationSummary{}, false, nil
 	}
-	parserVersion := strings.TrimSpace(extractor.Version())
+	parserVersion := strings.TrimSpace(extractor.ParserVersion())
 	if parserVersion == "" {
-		return WarmDeclarationSummary{}, false, nil
+		parserVersion = "v1"
 	}
 	store, err := c.declarationStoreFor(req.ProjectID, req.Root)
 	if err != nil {
 		return WarmDeclarationSummary{}, false, err
+	}
+	if store.isRetired() || c.isRootFenced(req.ProjectID, store.root.Path) {
+		return WarmDeclarationSummary{}, false, nil
 	}
 
 	store.writeMu.Lock()

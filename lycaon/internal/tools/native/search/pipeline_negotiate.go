@@ -572,9 +572,9 @@ func tryReadtagsPreloadTypedPipeline(
 	candLedger := newRTMemoryLedger(inv.ctx, inv.owners.Revisions.Memory)
 	defer candLedger.close()
 
-	candidates := make([]commandprogram.TypedPipeRecord, 0, len(res.Declarations))
+	candidates := make([]commandprogram.TypedPipeRecord, 0, len(res.Rows))
 	var materializedBytes int64
-	for i, row := range res.Declarations {
+	for i, row := range res.Rows {
 		if inv.ctx.Err() != nil {
 			sender.Decline("canceled")
 			return nil, false, nil
