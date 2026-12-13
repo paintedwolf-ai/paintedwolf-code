@@ -74,7 +74,7 @@ func (auth Authority) Covers(saved Authority, conditions []awaitstore.Condition,
 		}
 		old, ok := boundWatchRoot(saved, c.Root)
 		current, exists := boundWatchRoot(auth, c.Root)
-		return ok && exists && old.Path == current.Path && old.BranchID == current.BranchID && old.PrivateBranch == current.PrivateBranch
+		return ok && exists && old.Path == current.Path && old.SourcePath == current.SourcePath && old.BranchID == current.BranchID && old.PrivateBranch == current.PrivateBranch
 	}
 	for _, c := range conditions {
 		if !covers(c) {
@@ -239,12 +239,19 @@ func suspendStandingTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw St
 	if err != nil {
 		return err
 	}
-	publishWatchEventTx(ctx, e, tx, "watch.updated", sw.ProjectID, "", sw.WatchID, "", sw.Revision+1)
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", sw.ProjectID, "", sw.WatchID, "", sw.Revision+1); err != nil {
+		return err
+	}
 	for _, id := range ids {
-		publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, id, sw.Revision+1)
+		if err := publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, id, sw.Revision+1); err != nil {
+			return err
+		}
 	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return err
+	}
+	if len(ids) > 0 {
+		e.notifyRunCapacity(sw.ProjectID)
 	}
 	retireWatchRuntime(e.store, sw.WatchID)
 	emitStandingNotice(ctx, e, sw.ProjectID, sw.WatchID, sw.Name, notice, reason, false)

@@ -151,7 +151,9 @@ describe("watches-store hiddenProposalOverflows persistence and hydration", () =
   });
 });
 
-it("publishes and clears standing-watch conditions within their project", async () => {
+const pauseReasons = ["consecutive_failures", "target_unavailable", "source_unavailable"] as const;
+
+it.each(pauseReasons)("publishes and clears %s within its project", async (reason) => {
   retainProjectWatchesProject(null);
   const noticeStore = createNoticeStore();
   const unmountNotices = mountStandingWatchNotices({ notices: noticeStore });
@@ -172,7 +174,7 @@ it("publishes and clears standing-watch conditions within their project", async 
     daily_run_cap: 8,
     time_zone: "UTC",
     state: "paused",
-    state_reason: "consecutive_failures",
+    state_reason: reason,
     revision: 1,
     created_at: "2026-04-20T10:00:00Z",
     updated_at: "2026-04-20T10:00:00Z",
@@ -196,7 +198,7 @@ it("publishes and clears standing-watch conditions within their project", async 
           })),
           daily_spend_cap_nano_usd: 16_000_000_000,
           has_unpriced_standing_watch: false,
-          enabled_standing_total: 0,
+          sequence: 1, runs: [], enabled_standing_total: 0,
         }),
       }),
       PROJ_ID,

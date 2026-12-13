@@ -92,13 +92,22 @@ func newWatchAPITestEnv(t *testing.T) *watchAPITestEnv {
 			if err != nil {
 				return watch.StandingRunDispatchOutcome{}, err
 			}
-			_ = watchStore.Standing().RecordChatProvenance(c, watch.StandingChatProvenance{
-				SessionID: sess.ID,
-				ProjectID: sw.ProjectID,
-				WatchID:   sw.WatchID,
-				WatchName: sw.Name,
-				RunID:     run.RunID,
-			})
+			tx, err := watchStore.Database().BeginTx(c, nil)
+			if err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if sw.Target.Kind == "new_chat" && run.SessionID == "" {
+				if err := watchStore.Standing().LinkRunSessionTx(c, tx, run.RunID, sess.ID); err != nil {
+					return watch.StandingRunDispatchOutcome{}, err
+				}
+			}
+			if err := watchStore.Standing().AdmitRunTx(c, tx, run.RunID, sess.ID); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			if err := tx.Commit(); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
 			return watch.StandingRunDispatchOutcome{SessionID: sess.ID}, nil
 		},
 	})

@@ -16,6 +16,9 @@ func watchChoiceError(field, message string) error {
 func resolveWatchExecution(ctx context.Context, b *serveBuilder, sw watch.StandingWatch) (string, error) {
 	model := sw.ModelID
 	if sw.Target.Kind == "existing_chat" {
+		if b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
+			return "", watchChoiceError("target.session_id", "choose an available project chat")
+		}
 		sess, err := b.storage.Sessions.Sessions.Get(ctx, sw.Target.SessionID)
 		if err != nil {
 			return "", err
@@ -90,6 +93,12 @@ func attachWatchWorkflow(ctx context.Context, ambient *workflow.Ambient, session
 		}
 		return watchChoiceError("workflow_id", "the new chat is already using a different workflow")
 	}
-	_, err = ambient.StartAmbient(ctx, sessionID, id, version)
-	return err
+	started, err := ambient.StartAmbient(ctx, sessionID, id, version)
+	if err != nil {
+		return err
+	}
+	if started == nil || started.WorkflowID != id || started.WorkflowVersion != version {
+		return watchChoiceError("workflow_id", "the selected workflow could not start")
+	}
+	return nil
 }

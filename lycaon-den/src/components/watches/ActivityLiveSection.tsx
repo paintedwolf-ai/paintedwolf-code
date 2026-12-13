@@ -21,12 +21,8 @@ import { ShowLatest } from "../primitives/ShowLatest.tsx";
 type Props = {
   runningGroups: readonly ProjectBackgroundChatGroup[];
   liveAgentWatches: readonly AgentWatch[];
-  activeRunBySession: ReadonlyMap<
-    string,
-    { watch: StandingWatch; run: WatchRun }
-  >;
+  outstandingRuns: readonly WatchRun[];
   standingById: ReadonlyMap<string, StandingWatch>;
-  queuedRuns: readonly WatchRun[];
   sessionRequest?: { serial: number; sessionId: string };
   onRevealSession?: (serial: number, group: HTMLElement) => void;
   highlightedSessionId: string | null;
@@ -84,6 +80,18 @@ export function ActivityLiveSection(props: Props) {
     }
   };
 
+  const activeRunBySession = createMemo(() => {
+    const linked = new Map<string, WatchRun>();
+    for (const run of props.outstandingRuns) {
+      if (run.session_id && (run.status === "running" || run.status === "waiting_for_owner")) {
+        linked.set(run.session_id, run);
+      }
+    }
+    return linked;
+  });
+  const ungrouped = createMemo(() =>
+    props.outstandingRuns.filter((run) => !run.session_id || run.status === "queued" || run.status === "pending"),
+  );
   const sessionIds = createMemo(() => {
     const ordered: string[] = [];
     const seen = new Set<string>();
@@ -94,7 +102,7 @@ export function ActivityLiveSection(props: Props) {
       }
     };
     for (const g of props.runningGroups) add(g.sessionId);
-    for (const sid of props.activeRunBySession.keys()) add(sid);
+    for (const sid of activeRunBySession().keys()) add(sid);
     for (const w of props.liveAgentWatches) add(w.session_id);
     return ordered;
   });
@@ -106,7 +114,7 @@ export function ActivityLiveSection(props: Props) {
     props.liveAgentWatches.filter((w) => w.session_id === sessionId);
 
   const hasAnyLive = () =>
-    sessionIds().length > 0 || props.queuedRuns.length > 0;
+    sessionIds().length > 0 || ungrouped().length > 0;
 
   const renderAgentWatchRow = (w: AgentWatch, nested: boolean) => {
     const key = `${w.session_id}:${w.handle}`;
@@ -231,12 +239,12 @@ export function ActivityLiveSection(props: Props) {
       >
         <h2 class="text-den-body font-medium text-den-text-primary">Live</h2>
 
-        <Show when={props.queuedRuns.length > 0}>
+        <Show when={ungrouped().length > 0}>
           <ul
             class="flex flex-col gap-den-2"
             data-testid="activity-queued-runs"
           >
-            <For each={props.queuedRuns}>
+            <For each={ungrouped()}>
               {(run) => (
                 <li
                   class="flex flex-wrap items-center justify-between gap-den-2 rounded-den-md border border-den-line bg-den-bg-surface p-den-2-5"
@@ -249,7 +257,7 @@ export function ActivityLiveSection(props: Props) {
                     data-activity-action="queued"
                     onClick={() => props.onSelectStandingWatch(run.watch_id)}
                   >
-                    Queued · {run.watch_name}
+                    {run.status === "pending" ? "Waiting to start" : run.status === "queued" && !run.reserved_at ? "Queued" : run.status === "waiting_for_owner" ? "Waiting for owner" : run.status === "running" ? "Running" : "Starting"} · {run.watch_name}
                   </button>
                   <span class="text-den-caption text-den-text-muted">
                     Scheduled {formatTimeLabel(run.scheduled_at)}
@@ -272,7 +280,7 @@ export function ActivityLiveSection(props: Props) {
                   if (request?.sessionId === sessionId) props.onRevealSession?.(request.serial, section);
                 });
                 const group = () => groupForSession(sessionId);
-                const activeRun = () => props.activeRunBySession.get(sessionId);
+                const activeRun = () => activeRunBySession().get(sessionId);
                 const processIds = createMemo(
                   () => group()?.processes.map((p) => p.process_id) ?? [],
                 );
@@ -289,7 +297,7 @@ export function ActivityLiveSection(props: Props) {
                 });
                 const titleText = () =>
                   sessionTitle(
-                    group()?.sessionTitle ?? activeRun()?.watch.name,
+                    group()?.sessionTitle ?? activeRun()?.watch_name,
                   );
 
                 return (
@@ -322,11 +330,11 @@ export function ActivityLiveSection(props: Props) {
                               data-testid={`activity-live-run-watch-${sessionId}`}
                               onClick={() =>
                                 props.onSelectStandingWatch(
-                                  entry.watch.watch_id,
+                                  entry.watch_id,
                                 )
                               }
                             >
-                              Standing watch · {entry.watch.name}
+                              Standing watch · {entry.watch_name}
                             </button>
                           )}
                         </Show>

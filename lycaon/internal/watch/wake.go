@@ -9,14 +9,17 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 )
 
 // AmbientWakeGate evaluates session and workflow eligibility before admitting an ambient wake turn.
 type AmbientWakeGate struct {
 	SessionEligible func(ctx context.Context, sessionID string) (eligible bool, retryable bool)
 	WorkflowAdmit   func(ctx context.Context, sessionID string) (allow bool, hasWorkflow bool)
-	DispatchTurn    func(ctx context.Context, sessionID, submissionID, text string, onAdmitted func() error) error
+	DispatchTurn    func(ctx context.Context, sessionID, submissionID, text string, admission *sessionstore.SubmissionAdmission) error
 }
+
+var errWakeWithdrawn = errors.New("ambient wake withdrawn")
 
 // TryScheduleAmbientWake reserves at most one ambient wake batch for sessionID within the rolling hourly budget.
 func TryScheduleAmbientWake(ctx context.Context, s *Store, sessionID string, gate AmbientWakeGate) (bool, error) {
@@ -27,6 +30,10 @@ func TryScheduleAmbientWake(ctx context.Context, s *Store, sessionID string, gat
 	if sessionID == "" || isTreeStopping(s, sessionID) {
 		return false, nil
 	}
+	if !s.wakes.begin(sessionID) {
+		return false, nil
+	}
+	defer s.wakes.finish(sessionID)
 	if gate.SessionEligible != nil {
 		eligible, _ := gate.SessionEligible(ctx, sessionID)
 		if !eligible {
@@ -44,28 +51,46 @@ func TryScheduleAmbientWake(ctx context.Context, s *Store, sessionID string, gat
 		return false, nil
 	}
 
-	if gate.WorkflowAdmit != nil {
-		allow, _ := gate.WorkflowAdmit(ctx, sessionID)
-		if !allow {
-			_ = releaseAmbientWakeBatch(ctx, s, sessionID, batch.DeliveryID)
-			return false, nil
-		}
-	}
-
 	if ok, err := authorizeWakeBatch(ctx, s, batch); !ok || err != nil {
-		_ = releaseAmbientWakeBatch(ctx, s, sessionID, batch.DeliveryID)
-		return false, err
+		return false, errors.Join(err, releaseAmbientWakeBatch(context.WithoutCancel(ctx), s, sessionID, batch.DeliveryID))
 	}
 	admitted := false
-	err = gate.DispatchTurn(ctx, sessionID, batch.DeliveryID, FormatCollectedBatch(batch), func() error {
-		admitted = true
-		return commitAmbientWakeAdmission(ctx, s, sessionID, batch.DeliveryID)
+	var observe func()
+	err = gate.DispatchTurn(ctx, sessionID, batch.DeliveryID, FormatCollectedBatch(batch), &sessionstore.SubmissionAdmission{
+		Eligible: func(ctx context.Context) bool {
+			if gate.SessionEligible != nil {
+				if ok, _ := gate.SessionEligible(ctx, sessionID); !ok {
+					return false
+				}
+			}
+			if gate.WorkflowAdmit == nil {
+				return true
+			}
+			allowed, _ := gate.WorkflowAdmit(ctx, sessionID)
+			return allowed
+		},
+		BeforeCommit: func(ctx context.Context, tx *sql.Tx) error {
+			var err error
+			observe, err = commitAmbientWakeTx(ctx, s, tx, sessionID, batch)
+			return err
+		},
+		AfterCommit: func() error {
+			admitted = true
+			if observe != nil {
+				observe()
+			}
+			return nil
+		},
 	})
-	if err != nil || !admitted {
-		_ = releaseAmbientWakeBatch(ctx, s, sessionID, batch.DeliveryID)
-		return false, err
+	if admitted {
+		return true, err
 	}
-	return true, nil
+	if errors.Is(err, errWakeWithdrawn) {
+		// Reconcile grants after rollback. A revocation during admission must
+		// close its source before the remaining demand is offered again.
+		_, err = authorizeWakeBatch(ctx, s, batch)
+	}
+	return false, errors.Join(err, releaseAmbientWakeBatch(context.WithoutCancel(ctx), s, sessionID, batch.DeliveryID))
 }
 
 // WithdrawAmbientWakeIfNoDemand releases a queued ambient batch when no live/pending wake watch remains.
@@ -88,18 +113,19 @@ func WithdrawAmbientWakeIfNoDemand(ctx context.Context, s *Store, sessionID stri
 		return err
 	}
 	if demand > 0 {
+		s.OfferAmbientWake(sessionID)
 		return nil
 	}
 	var queuedID sql.NullString
 	err = tx.QueryRowContext(ctx,
 		`SELECT queued_wake_batch_id FROM watch_session_state WHERE session_id = ?`, sessionID).Scan(&queuedID)
-	if errors.Is(err, sql.ErrNoRows) || !queuedID.Valid || queuedID.String == "" {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (!queuedID.Valid || queuedID.String == "")) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if err := releaseAmbientTx(ctx, tx, sessionID, queuedID.String); err != nil {
+	if err := releaseReservationTx(ctx, tx, sessionID, queuedID.String); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -116,46 +142,37 @@ func prepareAmbientWakeBatch(ctx context.Context, s *Store, sessionID string, no
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO watch_session_state (session_id, next_seq) VALUES (?, 1) ON CONFLICT(session_id) DO NOTHING`,
-		sessionID); err != nil {
-		return CollectedBatch{}, time.Time{}, false, err
-	}
-
 	var stoppedAt, admissionsJSON, queuedID sql.NullString
 	if err := tx.QueryRowContext(ctx,
 		`SELECT stopped_at, wake_admissions_json, queued_wake_batch_id FROM watch_session_state WHERE session_id = ?`,
-		sessionID).Scan(&stoppedAt, &admissionsJSON, &queuedID); err != nil {
+		sessionID).Scan(&stoppedAt, &admissionsJSON, &queuedID); errors.Is(err, sql.ErrNoRows) {
+		return CollectedBatch{}, time.Time{}, false, nil
+	} else if err != nil {
 		return CollectedBatch{}, time.Time{}, false, err
 	}
 	if stoppedAt.Valid && stoppedAt.String != "" {
 		return CollectedBatch{}, time.Time{}, false, nil
 	}
+	// A queued reservation can predate an armed lease or a grant change.
+	// Release and select again under this transaction before offering a prompt.
 	if queuedID.Valid && queuedID.String != "" {
-		var payload, state string
-		err := tx.QueryRowContext(ctx,
-			`SELECT payload_json, state FROM watch_deliveries WHERE delivery_id = ?`, queuedID.String).Scan(&payload, &state)
-		if err == nil && state == "reserved" {
-			var existing CollectedBatch
-			if json.Unmarshal([]byte(payload), &existing) == nil {
-				_ = tx.Commit()
-				return existing, time.Time{}, true, nil
-			}
+		if err := releaseReservationTx(ctx, tx, sessionID, queuedID.String); err != nil {
+			return CollectedBatch{}, time.Time{}, false, err
 		}
 	}
-
-	var armedWaits int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM wait_leases WHERE session_id = ? AND COALESCE(worker_job_id, '') = '' AND status = 'armed'`,
-		sessionID).Scan(&armedWaits); err != nil {
+	armed, err := sessionWaitArmedTx(ctx, tx, sessionID)
+	if err != nil {
 		return CollectedBatch{}, time.Time{}, false, err
 	}
-	if armedWaits > 0 {
-		return CollectedBatch{}, time.Time{}, false, nil
+	if armed {
+		return CollectedBatch{}, time.Time{}, false, tx.Commit()
 	}
 
 	hasWakePending, err := hasPendingWakeMatchesTx(ctx, tx, sessionID)
-	if err != nil || !hasWakePending {
+	if err == nil && !hasWakePending {
+		return CollectedBatch{}, time.Time{}, false, tx.Commit()
+	}
+	if err != nil {
 		return CollectedBatch{}, time.Time{}, false, err
 	}
 
@@ -178,7 +195,10 @@ func prepareAmbientWakeBatch(ctx context.Context, s *Store, sessionID string, no
 	}
 
 	batch, ok, err := reserveWakeMatchesTx(ctx, s, tx, sessionID, now)
-	if err != nil || !ok {
+	if err == nil && !ok {
+		return CollectedBatch{}, time.Time{}, false, tx.Commit()
+	}
+	if err != nil {
 		return CollectedBatch{}, time.Time{}, false, err
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -227,7 +247,7 @@ func checkHourlyWakeBudget(rawJSON string, now time.Time) ([]string, time.Time) 
 
 func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID string, now time.Time) (CollectedBatch, bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations
-		WHERE session_id = ? AND owner_kind = 'session' ORDER BY seq ASC`, sessionID)
+		WHERE session_id = ? AND owner_kind = 'session' ORDER BY (delivery='wake') DESC,seq ASC`, sessionID)
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}
@@ -250,6 +270,9 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 	var overflow *OverflowSummary
 	usedBytes := 0
 	for _, reg := range regs {
+		if len(claimed) == 0 && reg.Lifecycle.Delivery != DeliveryWake {
+			break
+		}
 		pending, err := loadPendingMatchesTx(ctx, tx, reg.WatchID)
 		if err != nil {
 			return CollectedBatch{}, false, err
@@ -268,6 +291,9 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 		}
 		took := false
 		for _, m := range pending {
+			if m.Restricted {
+				continue
+			}
 			m.Handle = reg.Handle
 			entryBytes := len(m.Evidence) + 64
 			if len(claimed) > 0 && usedBytes+entryBytes > MaxBatchBytes {
@@ -329,93 +355,6 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 	return batch, true, nil
 }
 
-func commitAmbientWakeAdmission(ctx context.Context, s *Store, sessionID, deliveryID string) error {
-	now := s.clock.Now()
-	nowStr := now.UTC().Format(time.RFC3339Nano)
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var watchIDsJSON, payloadJSON, state string
-	err = tx.QueryRowContext(ctx,
-		`SELECT watch_ids_json, payload_json, state FROM watch_deliveries WHERE delivery_id = ? AND session_id = ?`,
-		deliveryID, sessionID).Scan(&watchIDsJSON, &payloadJSON, &state)
-	if errors.Is(err, sql.ErrNoRows) || state == "committed" {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE watch_matches SET reservation_state = 'delivered' WHERE delivery_id = ?`, deliveryID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE watch_deliveries SET state = 'committed', committed_at = ? WHERE delivery_id = ?`,
-		nowStr, deliveryID); err != nil {
-		return err
-	}
-	diagEnabled := s.diagnostics.Enabled()
-	var watchIDs []string
-	_ = json.Unmarshal([]byte(watchIDsJSON), &watchIDs)
-	var regOwners map[string]regOwnerFact
-	if diagEnabled {
-		regOwners = make(map[string]regOwnerFact, len(watchIDs))
-	}
-	for _, wID := range watchIDs {
-		if reg, err := loadRegistrationByIDTx(ctx, tx, wID); err == nil {
-			if diagEnabled {
-				regOwners[reg.WatchID] = regOwnerFact{
-					watchID:     reg.WatchID,
-					handle:      reg.Handle,
-					sessionID:   reg.Owner.SessionID,
-					workerJobID: reg.Owner.WorkerJobID,
-				}
-			}
-			_ = releaseCompletedOneShotSlotTx(ctx, tx, &reg, nowStr)
-		}
-	}
-
-	var rawStamps string
-	var stopFenceSeq int64
-	var stoppedAtRaw sql.NullString
-	if diagEnabled {
-		_ = tx.QueryRowContext(ctx,
-			`SELECT wake_admissions_json, stop_fence_seq, stopped_at FROM watch_session_state WHERE session_id = ?`, sessionID).
-			Scan(&rawStamps, &stopFenceSeq, &stoppedAtRaw)
-	} else {
-		_ = tx.QueryRowContext(ctx,
-			`SELECT wake_admissions_json FROM watch_session_state WHERE session_id = ?`, sessionID).Scan(&rawStamps)
-	}
-	kept, _ := checkHourlyWakeBudget(rawStamps, now)
-	kept = append(kept, nowStr)
-	stampsBytes, err := json.Marshal(kept)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE watch_session_state SET wake_admissions_json = ?, queued_wake_batch_id = CASE WHEN queued_wake_batch_id = ? THEN NULL ELSE queued_wake_batch_id END WHERE session_id = ?`,
-		string(stampsBytes), deliveryID, sessionID); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	var batch CollectedBatch
-	if json.Unmarshal([]byte(payloadJSON), &batch) == nil {
-		for _, m := range batch.Matches {
-			_ = MarkPresentationAdmitted(ctx, s, SessionOwner(sessionID), m.OccurrenceID, deliveryID)
-		}
-		if diagEnabled {
-			historicalFence := parseHistoricalStopFence(sessionID, stopFenceSeq, stoppedAtRaw, diagClockDomain(s.clock))
-			observeCommittedDeliveryBoundary(s, s.diagnostics, sessionID, "", deliveryID, "ambient_wake", true, regOwners, historicalFence, batch, now.UTC())
-		}
-	}
-	return nil
-}
-
 func releaseAmbientWakeBatch(ctx context.Context, s *Store, sessionID, deliveryID string) error {
 	if !s.Configured() || deliveryID == "" {
 		return nil
@@ -425,35 +364,32 @@ func releaseAmbientWakeBatch(ctx context.Context, s *Store, sessionID, deliveryI
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := releaseAmbientTx(ctx, tx, sessionID, deliveryID); err != nil {
+	if err := releaseReservationTx(ctx, tx, sessionID, deliveryID); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func releaseAmbientTx(ctx context.Context, tx *sql.Tx, sessionID, deliveryID string) error {
-	var state string
-	err := tx.QueryRowContext(ctx,
-		`SELECT state FROM watch_deliveries WHERE delivery_id = ? AND session_id = ?`,
-		deliveryID, sessionID).Scan(&state)
-	if errors.Is(err, sql.ErrNoRows) || state != "reserved" {
-		return nil
+func reserveHourlyWakeTx(ctx context.Context, tx *sql.Tx, sessionID string, now time.Time) (bool, time.Time, error) {
+	var raw string
+	err := tx.QueryRowContext(ctx, `SELECT wake_admissions_json FROM watch_session_state WHERE session_id = ?`, sessionID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		raw = "[]"
+		if _, iErr := tx.ExecContext(ctx, `INSERT INTO watch_session_state (session_id) VALUES (?)`, sessionID); iErr != nil {
+			return false, time.Time{}, iErr
+		}
+	} else if err != nil {
+		return false, time.Time{}, err
 	}
+	kept, retryAt := checkHourlyWakeBudget(raw, now)
+	if !retryAt.IsZero() {
+		return false, retryAt, nil
+	}
+	kept = append(kept, now.UTC().Format(time.RFC3339Nano))
+	encoded, err := json.Marshal(kept)
 	if err != nil {
-		return err
+		return false, time.Time{}, err
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE watch_matches SET reservation_state = 'pending', delivery_id = NULL WHERE delivery_id = ? AND reservation_state = 'reserved'`,
-		deliveryID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM watch_deliveries WHERE delivery_id = ? AND state = 'reserved'`,
-		deliveryID); err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx,
-		`UPDATE watch_session_state SET queued_wake_batch_id = NULL WHERE session_id = ? AND queued_wake_batch_id = ?`,
-		sessionID, deliveryID)
-	return err
+	_, err = tx.ExecContext(ctx, `UPDATE watch_session_state SET wake_admissions_json = ? WHERE session_id = ?`, string(encoded), sessionID)
+	return err == nil, time.Time{}, err
 }

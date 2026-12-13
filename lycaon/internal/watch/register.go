@@ -84,12 +84,17 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 		return RegisterReceipt{}, ErrSessionStopped
 	}
 
-	receipt, reg, replayed, err := registerWatchTx(ctx, tx, normalized, now, initialMatches)
+	receipt, reg, replayed, err := registerWatchTx(ctx, tx, normalized, s.clock.Now(), initialMatches)
 	if err != nil {
 		return RegisterReceipt{}, err
 	}
 	if !replayed {
-		publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision)
+		if err := reserveSampledAlternatives(ctx, tx, reg.Conditions); err != nil {
+			return RegisterReceipt{}, err
+		}
+		if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision); err != nil {
+			return RegisterReceipt{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return RegisterReceipt{}, err
@@ -110,6 +115,18 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 	}
 	if !replayed && len(initialMatches) > 0 {
 		receipt = reconcileInitialProcessClaims(s, ctx, reg, receipt, initialMatches)
+		if receipt.PendingMatches > 0 && reg.Owner.Kind == OwnerSession && reg.Lifecycle.Delivery == DeliveryWake {
+			s.OfferAmbientWake(reg.Owner.SessionID)
+		}
+	}
+	if !replayed && !sourceLostOnInit && reg.Lifecycle.State == StateLive && hasReplaySource(reg.Conditions) {
+		if err := replayProducerFacts(ctx, s, reg); err != nil {
+			return RegisterReceipt{}, err
+		}
+		receipt, err = readRegistrationReceipt(ctx, s, reg.WatchID)
+		if err != nil {
+			return RegisterReceipt{}, err
+		}
 	}
 	if receipt.StandingDraft {
 		overlaps := s.Standing().Overlapping(ctx, normalized.Owner.ProjectID, normalized.Conditions)
@@ -145,7 +162,7 @@ func reconcileInitialProcessClaims(s *Store, ctx context.Context, reg Registrati
 				slog.WarnContext(ctx, "mark initial watch match delivered", "watch_id", reg.WatchID, "err", err)
 			}
 			if _, err := s.db.ExecContext(ctx, `UPDATE watch_registrations
-				SET slot_released = CASE WHEN state = 'terminal' THEN 1 ELSE slot_released END
+				SET slot_released = CASE WHEN state = 'terminal' AND NOT EXISTS(SELECT 1 FROM watch_matches WHERE watch_id=watch_registrations.watch_id AND reservation_state IN ('pending','reserved')) THEN 1 ELSE slot_released END
 				WHERE watch_id = ?`, reg.WatchID); err != nil {
 				slog.WarnContext(ctx, "release terminal initial watch slot", "watch_id", reg.WatchID, "err", err)
 			}

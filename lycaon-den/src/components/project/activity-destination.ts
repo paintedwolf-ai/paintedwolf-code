@@ -64,7 +64,7 @@ export function createActivityDestination(
     const project = projectWatchesFor(projectId);
     if (sessionId && !source && !watchId) {
       const bg = projectBackgroundFor(projectId);
-      const present = project.activeRunBySession.has(sessionId) ||
+      const present = project.outstandingRuns.some(run => run.session_id === sessionId && (run.status === "running" || run.status === "waiting_for_owner")) ||
         project.liveAgentWatches.some(w => w.session_id === sessionId) ||
         bg.runningGroups.some(group => group.sessionId === sessionId);
       if (!present && (!bg.hydrated || bg.loading || bg.error ||
