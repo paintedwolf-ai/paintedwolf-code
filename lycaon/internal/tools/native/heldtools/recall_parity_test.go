@@ -169,16 +169,18 @@ func TestHeldResultDurableFallbackAndLiveAuthorizationParity(t *testing.T) {
 	tuple := invocation.OutcomeTuple{
 		ReceiptID: rec.ID, SessionID: "s1", ProjectID: testdbseed.DefaultProjectID,
 		AssistantMessageID: "asst-1", ToolCallID: "call-1", ToolName: "recall", ViewName: "terminal.output", ArgsDigest: rec.ArgsDigest,
+		TargetHandle: "pty-1",
 	}
 	testutil.FailErr(t, "MarkHeldPending", outcomes.MarkHeldPending(ctx, tuple, handle))
 	close(release)
 	testutil.FailErr(t, "CompleteHeldOutcome", outcomes.CompleteHeldOutcome(ctx, invocation.OutcomeRecord{
 		Tuple: tuple, HeldHandle: handle, Outcome: api.ToolResultOutcomeCompleted,
+		AttributionJSON: `{"view":"terminal.output","target_handle":"pty-1"}`,
 	}, []byte(`{"record":{"view":"terminal.output","data":{"text":"LIVE_AND_DURABLE"}}}`)))
 
 	authorized := true
 	auth := func(_ context.Context, got invocation.OutcomeTuple) error {
-		if !authorized || got.SessionID != "s1" || got.ProjectID != testdbseed.DefaultProjectID {
+		if !authorized || got.SessionID != "s1" || got.ProjectID != testdbseed.DefaultProjectID || got.TargetHandle != "pty-1" {
 			return invocation.ErrOutcomeUnauthorized
 		}
 		return nil
@@ -234,5 +236,19 @@ func TestHeldResultDurableFallbackAndLiveAuthorizationParity(t *testing.T) {
 	_, err = liveReg.Run(ctx, "held_result", map[string]any{"handle": handle}, s1Ctx)
 	if !errors.As(err, &rej) || rej.Code != invocation.OutcomeUnavailableCode {
 		t.Fatalf("pruned live protected call must fail closed with INVOCATION_OUTCOME_UNAVAILABLE, got %v", err)
+	}
+	// 4. Live protected call with missing TargetHandle fails closed with INVOCATION_OUTCOME_UNAVAILABLE.
+	noTargetOut, err := heldReg.Run(ctx, heldcall.Spec{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1", ToolCallID: "call-notarget",
+		Tool: "recall", ProtectedView: "terminal.output", ArgsDigest: "d-notarget", Budget: 1,
+	}, func(_ context.Context) heldcall.Settled {
+		return heldcall.Settled{Content: `{"ok":true}`, Outcome: api.ToolResultOutcomeCompleted}
+	})
+	testutil.FailErr(t, "hold no-target call", err)
+	if noTargetOut.Handle != "" {
+		_, err = liveReg.Run(ctx, "held_result", map[string]any{"handle": noTargetOut.Handle}, s1Ctx)
+		if !errors.As(err, &rej) || rej.Code != invocation.OutcomeUnavailableCode {
+			t.Fatalf("live protected call without TargetHandle must fail closed, got %v", err)
+		}
 	}
 }

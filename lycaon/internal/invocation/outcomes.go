@@ -132,6 +132,7 @@ type OccurrenceKey struct {
 	ToolName           string
 	ViewName           string
 	ArgsDigest         string
+	TargetHandle       string
 }
 
 // Validate checks that every required occurrence field is present.
@@ -316,7 +317,8 @@ func (s *OutcomeStore) SettleWithOutcome(
 	return receipt, nil
 }
 
-// MarkHeldPending records a held invocation handle as pending (not final delivery).
+// MarkHeldPending records a held invocation handle as pending (not final delivery),
+// binding the validated target handle attribution for the entire held lifetime.
 // Monotonic: ON CONFLICT(receipt_id) DO NOTHING ensures a late pending mark can
 // never overwrite an already-settled outcome row or blob reference.
 func (s *OutcomeStore) MarkHeldPending(ctx context.Context, tuple OutcomeTuple, heldHandle string) error {
@@ -329,6 +331,13 @@ func (s *OutcomeStore) MarkHeldPending(ctx context.Context, tuple OutcomeTuple, 
 	if strings.TrimSpace(heldHandle) == "" {
 		return fmt.Errorf("held handle is required")
 	}
+	if isOutputView(tuple.ViewName) && strings.TrimSpace(tuple.TargetHandle) == "" {
+		return fmt.Errorf("target handle is required for output view %q", tuple.ViewName)
+	}
+	attrJSON, err := marshalTargetAttribution(tuple.ViewName, tuple.TargetHandle)
+	if err != nil {
+		return err
+	}
 	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 	return s.queries.MarkInvocationOutcomeHeldPending(ctx, db.MarkInvocationOutcomeHeldPendingParams{
 		ReceiptID:          tuple.ReceiptID,
@@ -340,14 +349,16 @@ func (s *OutcomeStore) MarkHeldPending(ctx context.Context, tuple OutcomeTuple, 
 		ViewName:           tuple.ViewName,
 		ArgsDigest:         tuple.ArgsDigest,
 		HeldHandle:         heldHandle,
+		AttributionJson:    attrJSON,
 		CreatedAt:          nowStr,
 		UpdatedAt:          nowStr,
 	})
 }
 
 // LookupByOccurrence resolves an already-persisted outcome and receipt for one
-// exact occurrence BEFORE issuing a new SQLRecorder.Begin, enforcing current
-// authority on the stored full tuple.
+// exact occurrence BEFORE issuing a new SQLRecorder.Begin, enforcing target
+// binding and current authority on the stored full tuple and preserving the
+// existing receipt on denial or unavailability.
 func (s *OutcomeStore) LookupByOccurrence(ctx context.Context, key OccurrenceKey, auth OutcomeAuthorizer) (*LoadedOutcome, *api.InvocationReceipt, error) {
 	if s == nil || s.queries == nil {
 		return nil, nil, fmt.Errorf("invocation outcome store is not configured")
@@ -388,13 +399,21 @@ func (s *OutcomeStore) LookupByOccurrence(ctx context.Context, key OccurrenceKey
 	if err != nil {
 		return nil, nil, err
 	}
+	storedTarget, targetOK := parseValidTargetHandleFromAttribution(row.AttributionJson, row.ViewName)
+	if isOutputView(row.ViewName) {
+		if !targetOK || (strings.TrimSpace(key.TargetHandle) != "" && storedTarget != strings.TrimSpace(key.TargetHandle)) {
+			return nil, rec, fmt.Errorf("%w: target binding mismatch for receipt %q", ErrOutcomeUnavailable, row.ID)
+		}
+	}
 	tuple := OutcomeTuple{
 		ReceiptID: row.ID, SessionID: row.SessionID, ProjectID: row.ProjectID,
 		AssistantMessageID: row.AssistantMessageID.String, ToolCallID: row.ToolCallID,
 		ToolName: row.ToolName, ViewName: row.ViewName, ArgsDigest: row.ArgsDigest,
+		TargetHandle: storedTarget,
 	}
 	if err := auth(ctx, tuple); err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrOutcomeUnauthorized, err)
+		// Preserve existing receipt on denial so callers never re-settle or lose receipt identity.
+		return nil, rec, fmt.Errorf("%w: %w", ErrOutcomeUnauthorized, err)
 	}
 	if row.HeldState == "pending" {
 		return nil, rec, ErrOutcomePending
@@ -711,6 +730,13 @@ func (s *OutcomeStore) LoadUnansweredBody(ctx context.Context, item UnansweredBo
 		return nil, fmt.Errorf("%w: recovery authorizer required", ErrOutcomeUnauthorized)
 	}
 	stored := item.Outcome.Tuple
+	if isOutputView(stored.ViewName) {
+		validatedTarget, ok := parseValidTargetHandleFromAttribution(item.Outcome.AttributionJSON, stored.ViewName)
+		if !ok || validatedTarget == "" || (stored.TargetHandle != "" && stored.TargetHandle != validatedTarget) {
+			return nil, fmt.Errorf("%w: invalid or missing target attribution for receipt %q", ErrOutcomeUnavailable, item.Receipt.ID)
+		}
+		stored.TargetHandle = validatedTarget
+	}
 	receiptTuple := OutcomeTuple{
 		ReceiptID:          item.Receipt.ID,
 		SessionID:          item.SessionID,
@@ -1006,17 +1032,51 @@ func tupleFromOutcomeRow(row db.InvocationOutcomes) OutcomeTuple {
 	}
 }
 
-func extractTargetHandleFromAttribution(raw string) string {
+func isOutputView(viewName string) bool {
+	return viewName == "job.output" || viewName == "terminal.output"
+}
+
+func marshalTargetAttribution(viewName, targetHandle string) (string, error) {
+	if !isOutputView(viewName) && strings.TrimSpace(targetHandle) == "" {
+		return "", nil
+	}
+	raw, err := json.Marshal(map[string]any{
+		"view":          viewName,
+		"target_handle": strings.TrimSpace(targetHandle),
+	})
+	if err != nil {
+		return "", fmt.Errorf("encode target attribution: %w", err)
+	}
+	return string(raw), nil
+}
+
+func parseValidTargetHandleFromAttribution(raw, expectedView string) (string, bool) {
 	if strings.TrimSpace(raw) == "" {
-		return ""
+		return "", false
 	}
 	var attr struct {
+		View         string `json:"view"`
 		TargetHandle string `json:"target_handle"`
 	}
 	if err := json.Unmarshal([]byte(raw), &attr); err != nil {
+		return "", false
+	}
+	target := strings.TrimSpace(attr.TargetHandle)
+	if target == "" {
+		return "", false
+	}
+	if expectedView != "" && strings.TrimSpace(attr.View) != expectedView {
+		return "", false
+	}
+	return target, true
+}
+
+func extractTargetHandleFromAttribution(raw string) string {
+	target, ok := parseValidTargetHandleFromAttribution(raw, "")
+	if !ok {
 		return ""
 	}
-	return strings.TrimSpace(attr.TargetHandle)
+	return target
 }
 
 func unansweredBoundFromGlobalRow(r db.ListCompletedBoundOutcomesWithoutResultRow) (UnansweredBoundOutcome, error) {

@@ -291,6 +291,7 @@ func (l *toolInvocations) executeToolCall(
 		occKey := invocation.OccurrenceKey{
 			SessionID: sessionID, ProjectID: sess.ProjectID, AssistantMessageID: assistantMessageID,
 			ToolCallID: tc.ID, ToolName: tc.Name, ViewName: viewName, ArgsDigest: argsDigest,
+			TargetHandle: recallOutputTargetHandle(tc),
 		}
 		auth := l.recallOutputOutcomeAuthorizer(ctx, sess, sessionID, tc, toolCtx)
 		if replayed, handled := l.lookupExistingRecallOutcome(ctx, occKey, auth, def.Contract); handled {

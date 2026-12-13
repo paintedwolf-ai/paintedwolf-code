@@ -120,6 +120,7 @@ func (l *toolBatch) runHeldToolCall(
 			ToolName:           held.receipt.Tool,
 			ViewName:           viewName,
 			ArgsDigest:         held.receipt.ArgsDigest,
+			TargetHandle:       targetHandle,
 		}
 		if err := l.Tools.Deps.InvocationOutcomes.MarkHeldPending(context.WithoutCancel(ctx), tuple, outcome.Handle); err != nil {
 			ownerFailureLog.Warn("mark durable held outcome pending failed", "receipt_id", held.receipt.ID, "handle", outcome.Handle, "err", err)

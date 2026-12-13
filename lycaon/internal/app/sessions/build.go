@@ -79,22 +79,22 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		if err != nil || sess == nil || sess.ProjectID != tuple.ProjectID {
 			return invocation.ErrOutcomeUnauthorized
 		}
+		target := strings.TrimSpace(tuple.TargetHandle)
+		if target == "" {
+			return invocation.ErrOutcomeUnauthorized
+		}
 		op := ""
 		opArgs := map[string]any{}
 		recParams := map[string]any{}
 		switch tuple.ViewName {
 		case "job.output":
 			op = "command_output"
-			if tuple.TargetHandle != "" {
-				opArgs["handle"] = tuple.TargetHandle
-				recParams["handle"] = tuple.TargetHandle
-			}
+			opArgs["handle"] = target
+			recParams["handle"] = target
 		case "terminal.output":
 			op = "terminal_read"
-			if tuple.TargetHandle != "" {
-				opArgs["id"] = tuple.TargetHandle
-				recParams["id"] = tuple.TargetHandle
-			}
+			opArgs["id"] = target
+			recParams["id"] = target
 		default:
 			return invocation.ErrOutcomeUnauthorized
 		}

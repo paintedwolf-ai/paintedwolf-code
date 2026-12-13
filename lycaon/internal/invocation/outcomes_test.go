@@ -109,14 +109,48 @@ func TestOutcomeStoreTupleIdentityAuthorityHeldExportAndIntegrity(t *testing.T) 
 		ReceiptID: rHeld.ID, SessionID: "s1", ProjectID: testdbseed.DefaultProjectID,
 		AssistantMessageID: "asst-h", ToolCallID: "call-h", ToolName: "recall", ViewName: "terminal.output", ArgsDigest: rHeld.ArgsDigest,
 	}
+	// Missing target handle must be rejected on MarkHeldPending for output views.
+	if err := store.MarkHeldPending(ctx, tupleHeld, "held-1"); err == nil {
+		t.Fatal("expected MarkHeldPending without TargetHandle to fail for output view")
+	}
+	tupleHeld.TargetHandle = "pty-h"
 	testutil.FailErr(t, "MarkHeldPending", store.MarkHeldPending(ctx, tupleHeld, "held-1"))
+	// Pending lookup preserves TargetHandle on LookupHeldTuple.
+	pendingTuple, err := freshStore.LookupHeldTuple(ctx, "s1", testdbseed.DefaultProjectID, "held-1")
+	testutil.FailErr(t, "LookupHeldTuple pending", err)
+	if pendingTuple.TargetHandle != "pty-h" {
+		t.Fatalf("pending TargetHandle = %q, want pty-h", pendingTuple.TargetHandle)
+	}
 	if _, err := freshStore.LoadByHeldHandle(ctx, "s1", testdbseed.DefaultProjectID, "held-1", allowOutcomeAuth); !errors.Is(err, invocation.ErrOutcomePending) {
 		t.Fatalf("expected ErrOutcomePending while held call is pending, got %v", err)
 	}
 	heldBody := []byte(`{"record":{"view":"terminal.output","data":{"text":"READY"}}}`)
 	testutil.FailErr(t, "CompleteHeldOutcome", store.CompleteHeldOutcome(ctx, invocation.OutcomeRecord{
 		Tuple: tupleHeld, HeldHandle: "held-1", Outcome: api.ToolResultOutcomeCompleted,
+		AttributionJSON: `{"view":"terminal.output","target_handle":"pty-h"}`,
 	}, heldBody))
+	// LookupByOccurrence with mismatched TargetHandle fails closed AND preserves receipt.
+	_, recMismatch, err := freshStore.LookupByOccurrence(ctx, invocation.OccurrenceKey{
+		SessionID: "s1", ProjectID: testdbseed.DefaultProjectID, AssistantMessageID: "asst-h",
+		ToolCallID: "call-h", ToolName: "recall", ViewName: "terminal.output", ArgsDigest: rHeld.ArgsDigest,
+		TargetHandle: "pty-other",
+	}, allowOutcomeAuth)
+	if !errors.Is(err, invocation.ErrOutcomeUnavailable) || recMismatch == nil || recMismatch.ID != rHeld.ID {
+		t.Fatalf("mismatched target occurrence lookup = (rec=%+v, err=%v), want ErrOutcomeUnavailable + preserved receipt", recMismatch, err)
+	}
+	// LookupByOccurrence on revoked auth preserves existing receipt AND receives trusted target.
+	var seenTarget string
+	_, recDenied, err := freshStore.LookupByOccurrence(ctx, invocation.OccurrenceKey{
+		SessionID: "s1", ProjectID: testdbseed.DefaultProjectID, AssistantMessageID: "asst-h",
+		ToolCallID: "call-h", ToolName: "recall", ViewName: "terminal.output", ArgsDigest: rHeld.ArgsDigest,
+		TargetHandle: "pty-h",
+	}, func(_ context.Context, got invocation.OutcomeTuple) error {
+		seenTarget = got.TargetHandle
+		return errors.New("denied")
+	})
+	if !errors.Is(err, invocation.ErrOutcomeUnauthorized) || recDenied == nil || recDenied.ID != rHeld.ID || seenTarget != "pty-h" {
+		t.Fatalf("revoked occurrence lookup = (rec=%+v, target=%q, err=%v), want ErrOutcomeUnauthorized + receipt + target=pty-h", recDenied, seenTarget, err)
+	}
 	// Cross-session lookup for held handle must fail not found / unauthorized.
 	if _, err := freshStore.LoadByHeldHandle(ctx, "s2", testdbseed.DefaultProjectID, "held-1", allowOutcomeAuth); !errors.Is(err, invocation.ErrOutcomeNotFound) {
 		t.Fatalf("cross-session held handle lookup = %v, want ErrOutcomeNotFound", err)
@@ -372,13 +406,15 @@ func TestOutcomeStoreInterleavedSameDigestPublicationCleanupRollbackAndRecoveryA
 		t.Fatalf("expected 1 rolled-back orphan blob reclaimed, got %d", removed)
 	}
 
-	// Recovery binding mismatch & revoked reach checks in LoadUnansweredBody.
+	// Recovery binding mismatch, malformed target attribution & revoked reach checks in LoadUnansweredBody.
+	loaded.Record.AttributionJSON = `{"view":"job.output","target_handle":"h1"}`
+	loaded.Record.Tuple.TargetHandle = "h1"
 	item := invocation.UnansweredBoundOutcome{
 		SessionID:          "s1",
+		ProjectID:          testdbseed.DefaultProjectID,
 		AssistantMessageID: "asst-1",
 		Receipt: api.InvocationReceipt{
-			ID: r1.ID, ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
-			ToolCallID: "call-1", Tool: "recall", ArgsDigest: r1.ArgsDigest,
+			ID: r1.ID, ToolCallID: "call-1", Tool: "recall", ArgsDigest: r1.ArgsDigest,
 		},
 		Outcome:       loaded.Record,
 		BlobRelPath:   "invocation_outcomes/" + loaded.BlobSHA256[:2] + "/" + loaded.BlobSHA256 + ".bin",
@@ -390,6 +426,17 @@ func TestOutcomeStoreInterleavedSameDigestPublicationCleanupRollbackAndRecoveryA
 	mismatch.Outcome.Tuple.ArgsDigest = "tampered-digest"
 	if _, err := store.LoadUnansweredBody(ctx, mismatch, allowOutcomeAuth); !errors.Is(err, invocation.ErrOutcomeUnavailable) {
 		t.Fatalf("stored binding mismatch = %v, want ErrOutcomeUnavailable", err)
+	}
+	// Malformed or empty target attribution fails closed with ErrOutcomeUnavailable.
+	malformed := item
+	malformed.Outcome.AttributionJSON = `{bad-json`
+	if _, err := store.LoadUnansweredBody(ctx, malformed, allowOutcomeAuth); !errors.Is(err, invocation.ErrOutcomeUnavailable) {
+		t.Fatalf("malformed attribution = %v, want ErrOutcomeUnavailable", err)
+	}
+	wrongViewAttr := item
+	wrongViewAttr.Outcome.AttributionJSON = `{"view":"terminal.output","target_handle":"h1"}`
+	if _, err := store.LoadUnansweredBody(ctx, wrongViewAttr, allowOutcomeAuth); !errors.Is(err, invocation.ErrOutcomeUnavailable) {
+		t.Fatalf("mismatched view attribution = %v, want ErrOutcomeUnavailable", err)
 	}
 	// Revoked authority fails closed with ErrOutcomeUnauthorized.
 	revokeAuth := func(context.Context, invocation.OutcomeTuple) error { return errors.New("reach revoked") }

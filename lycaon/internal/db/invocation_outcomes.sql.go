@@ -707,7 +707,7 @@ INSERT INTO invocation_outcomes (
 ) VALUES (
     ?, ?, ?, ?, ?,
     ?, ?, ?, ?, 'pending', 'completed',
-    '', '', 0, '', '',
+    '', '', 0, '', ?,
     '', '', '', '',
     0, '', '', ?, ?
 )
@@ -724,6 +724,7 @@ type MarkInvocationOutcomeHeldPendingParams struct {
 	ViewName           string `json:"view_name"`
 	ArgsDigest         string `json:"args_digest"`
 	HeldHandle         string `json:"held_handle"`
+	AttributionJson    string `json:"attribution_json"`
 	CreatedAt          string `json:"created_at"`
 	UpdatedAt          string `json:"updated_at"`
 }
@@ -739,6 +740,7 @@ func (q *Queries) MarkInvocationOutcomeHeldPending(ctx context.Context, arg Mark
 		arg.ViewName,
 		arg.ArgsDigest,
 		arg.HeldHandle,
+		arg.AttributionJson,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)

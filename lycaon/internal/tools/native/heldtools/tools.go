@@ -63,6 +63,9 @@ func (t *ResultTool) Run(ctx context.Context, args map[string]any, tctx tools.To
 		if t.OutcomeAuth == nil {
 			return "", &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN", Data: map[string]any{"handle": handle}}
 		}
+		if strings.TrimSpace(status.TargetHandle) == "" {
+			return "", &toolrejection.ToolReject{Code: invocation.OutcomeUnavailableCode, Data: map[string]any{"handle": handle}}
+		}
 		var tuple invocation.OutcomeTuple
 		var lookupErr error
 		if t.Outcomes != nil {
@@ -83,8 +86,8 @@ func (t *ResultTool) Run(ctx context.Context, args map[string]any, tctx tools.To
 		if authErr := t.OutcomeAuth(ctx, authTuple); authErr != nil {
 			return "", &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN", Data: map[string]any{"handle": handle}}
 		}
-		// Fail closed if the protected binding itself is missing (e.g., pruned while live).
-		if lookupErr != nil {
+		// Fail closed if the protected binding is missing or mismatched on view/target.
+		if lookupErr != nil || tuple.ViewName != status.ProtectedView || tuple.TargetHandle == "" || tuple.TargetHandle != status.TargetHandle {
 			return "", &toolrejection.ToolReject{Code: invocation.OutcomeUnavailableCode, Data: map[string]any{"handle": handle}}
 		}
 	} else if t.Outcomes != nil {

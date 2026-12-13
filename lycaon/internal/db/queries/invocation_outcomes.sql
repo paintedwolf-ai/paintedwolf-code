@@ -8,7 +8,7 @@ INSERT INTO invocation_outcomes (
 ) VALUES (
     ?, ?, ?, ?, ?,
     ?, ?, ?, ?, 'pending', 'completed',
-    '', '', 0, '', '',
+    '', '', 0, '', ?,
     '', '', '', '',
     0, '', '', ?, ?
 )
