@@ -650,7 +650,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			return `{"facts":["Inventory checked."],"completed":["Read README.md"],"pending":["Re-verify payload.json"],"reacquire":[]}`, nil
 		},
 	}
-	histSvc.SetCompactor(compaction.NewSimpleCompactor(qualCompactCfg, pendingSummarizer))
+	histSvc.Compactor = compaction.NewSimpleCompactor(qualCompactCfg, pendingSummarizer)
 	pendingReport := forceCompactSettled(t, ctx, h, sess.ID)
 	if !pendingReport.SessionCompacted || pendingReport.Continuation == nil {
 		t.Fatalf("pending-refusal compaction did not publish baseline: %+v", pendingReport)
@@ -690,7 +690,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			return string(raw), err
 		},
 	}
-	histSvc.SetCompactor(compaction.NewSimpleCompactor(qualCompactCfg, acceptedSummarizer))
+	histSvc.Compactor = compaction.NewSimpleCompactor(qualCompactCfg, acceptedSummarizer)
 	acceptedReport := forceCompactSettled(t, ctx, h, sess.ID)
 	if !acceptedReport.SessionCompacted {
 		t.Fatalf("accepted compaction report = %+v", acceptedReport)
@@ -877,7 +877,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			return string(raw), err
 		},
 	}
-	histSvc.SetCompactor(compaction.NewSimpleCompactor(evictCfg, evictSummarizer))
+	histSvc.Compactor = compaction.NewSimpleCompactor(evictCfg, evictSummarizer)
 	_ = forceCompactSettled(t, ctx, h, evictSess.ID)
 
 	evictView, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, evictSess.ID)
@@ -1092,7 +1092,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		},
 	}
 	reopenFmt1.Sessions.Manager.Runner.History.Limits = nil
-	reopenFmt1.Sessions.Manager.Runner.History.SetCompactor(compaction.NewSimpleCompactor(qualCompactCfg, rebuildSummarizer))
+	reopenFmt1.Sessions.Manager.Runner.History.Compactor = compaction.NewSimpleCompactor(qualCompactCfg, rebuildSummarizer)
 	_ = forceCompactSettled(t, ctx, reopenFmt1, sess.ID)
 	rebuiltView, ok, err := reopenFmt1.Store.Compaction.GetCompactionView(reopenFmt1Ctx, sess.ID)
 	testutil.FailErr(t, "get rebuilt view", err)
