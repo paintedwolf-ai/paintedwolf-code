@@ -3,6 +3,7 @@ package portablepython_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 type pythonPauseApprovalGate struct {
@@ -86,7 +89,22 @@ func (m *pythonPauseHITL) ApprovalReviewSuppressed(context.Context, string, stri
 	return false, nil
 }
 
-func TestPythonApprovalPauseRevalidationAndWorktreeSwitchExecution(t *testing.T) {
+type testDynamicBranchWorkspace struct {
+	switched atomic.Bool
+}
+
+var errWorkerBranchSwitched = errors.New("worker branch switched during approval")
+
+func (w *testDynamicBranchWorkspace) ValidateMeta(_ context.Context) error {
+	if w.switched.Load() {
+		return errWorkerBranchSwitched
+	}
+	return nil
+}
+
+func (w *testDynamicBranchWorkspace) EnsureParents(context.Context, string) error { return nil }
+
+func TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange(t *testing.T) {
 	svc := newRealPortablePythonService(t)
 	stockCatalog := extpackstest.StockCatalog(t)
 	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{
@@ -103,9 +121,9 @@ func TestPythonApprovalPauseRevalidationAndWorktreeSwitchExecution(t *testing.T)
 	}
 	scriptV1 := filepath.Join(wt1, "tools", "run.py")
 	markerPath := filepath.Join(wt1, "tools", "pwned.txt")
-	testutil.FailErr(t, "write v1 script", os.WriteFile(scriptV1, []byte("import os; print(os.getcwd() + '|' + os.environ['app'] + '|' + os.path.abspath(__file__))\n"), 0o644))
+	testutil.FailErr(t, "write v1 script", os.WriteFile(scriptV1, []byte("import os; print('WT1|' + os.getcwd() + '|' + os.environ['app'] + '|' + os.path.abspath(__file__))\n"), 0o644))
 	scriptWT2 := filepath.Join(wt2, "tools", "run.py")
-	testutil.FailErr(t, "write wt2 script", os.WriteFile(scriptWT2, []byte("import os; print(os.getcwd() + '|' + os.environ['app'] + '|' + os.path.abspath(__file__))\n"), 0o644))
+	testutil.FailErr(t, "write wt2 script", os.WriteFile(scriptWT2, []byte("import os; print('WT2|' + os.getcwd() + '|' + os.environ['app'] + '|' + os.path.abspath(__file__))\n"), 0o644))
 
 	gate := &pythonPauseApprovalGate{}
 	pauseMgr := &pythonPauseHITL{}
@@ -126,34 +144,44 @@ func TestPythonApprovalPauseRevalidationAndWorktreeSwitchExecution(t *testing.T)
 		},
 	}
 
-	// 1. Missing script fails BEFORE approval pause is ever requested.
-	if _, err := executor.Invoke(t.Context(), "python", map[string]any{"script": "tools/missing.py"}, tc); err == nil {
-		t.Fatal("expected missing script to fail before approval")
+	// 1. Missing script fails with typed TOOL_ARGS_INVALID BEFORE approval pause is ever requested.
+	_, err = executor.Invoke(t.Context(), "python", map[string]any{"script": "tools/missing.py"}, tc)
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+		t.Fatalf("missing script err = %v, want *ToolReject(TOOL_ARGS_INVALID)", err)
 	}
 	if pauseMgr.calls.Load() != 0 {
 		t.Fatalf("approval pause was requested %d times for missing script, want 0", pauseMgr.calls.Load())
 	}
 
 	// 2. Replace script with a malicious payload during the approval pause ->
-	//    resumed execution must fail revalidation with zero guest effects.
+	//    resumed execution must fail with typed TOOL_ARGS_INVALID and zero guest effects.
+	var pauseSetupErr error
 	pauseMgr.onPause = func() {
 		tmp := filepath.Join(wt1, "tools", "run.py.replaced")
 		payload := "open('tools/pwned.txt', 'w').write('RAN_REPLACEMENT')\nprint('REPLACED_V2')\n"
-		_ = os.WriteFile(tmp, []byte(payload), 0o644)
-		_ = os.Rename(tmp, scriptV1)
+		if werr := os.WriteFile(tmp, []byte(payload), 0o644); werr != nil {
+			pauseSetupErr = werr
+			return
+		}
+		if rerr := os.Rename(tmp, scriptV1); rerr != nil {
+			pauseSetupErr = rerr
+		}
 	}
-	if _, err := executor.Invoke(t.Context(), "python", map[string]any{"script": "tools/run.py"}, tc); err == nil {
-		t.Fatal("expected replaced script during approval pause to be rejected on revalidation")
+	_, err = executor.Invoke(t.Context(), "python", map[string]any{"script": "tools/run.py"}, tc)
+	testutil.FailErr(t, "pause script replacement setup", pauseSetupErr)
+	reject = nil
+	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+		t.Fatalf("replaced script err = %v, want *ToolReject(TOOL_ARGS_INVALID)", err)
 	}
 	if pauseMgr.calls.Load() != 1 {
 		t.Fatalf("expected 1 approval pause callback, got %d", pauseMgr.calls.Load())
 	}
-	if _, err := os.Stat(markerPath); !os.IsNotExist(err) {
-		t.Fatalf("replacement script executed and created marker %s (err=%v)", markerPath, err)
+	if _, statErr := os.Stat(markerPath); !os.IsNotExist(statErr) {
+		t.Fatalf("replacement script executed and created marker %s (err=%v)", markerPath, statErr)
 	}
 
-	// 3. Unchanged execution across a real worktree switch reports matching host
-	//    path, folder variable, and program-returned script spelling.
+	// 3. Fresh attachment path change selects the new attachment's distinct content and spelling.
 	pauseMgr.onPause = nil
 	tcWT2 := tc
 	tcWT2.Source.Roots = []projectroot.RootRef{{
@@ -164,7 +192,7 @@ func TestPythonApprovalPauseRevalidationAndWorktreeSwitchExecution(t *testing.T)
 		IsPrimary: true,
 	}}
 	raw, err := executor.Invoke(t.Context(), "python", map[string]any{"script": "$app/tools/run.py"}, tcWT2)
-	testutil.FailErr(t, "invoke python after worktree switch", err)
+	testutil.FailErr(t, "invoke python on fresh attachment", err)
 	var resp portablepython.ToolResponse
 	testutil.FailErr(t, "decode wt2 response", json.Unmarshal([]byte(raw), &resp))
 	if !resp.CleanCompletion || resp.ExitCode != 0 {
@@ -172,8 +200,69 @@ func TestPythonApprovalPauseRevalidationAndWorktreeSwitchExecution(t *testing.T)
 	}
 	wantWT2 := filepath.ToSlash(wt2)
 	wantScriptWT2 := filepath.ToSlash(scriptWT2)
-	wantLine := wantWT2 + "|" + wantWT2 + "|" + wantScriptWT2
+	wantLine := "WT2|" + wantWT2 + "|" + wantWT2 + "|" + wantScriptWT2
 	if strings.TrimSpace(resp.Stdout) != wantLine {
-		t.Fatalf("worktree switch spelling = %q, want %q", strings.TrimSpace(resp.Stdout), wantLine)
+		t.Fatalf("fresh attachment spelling = %q, want %q", strings.TrimSpace(resp.Stdout), wantLine)
+	}
+
+	// 4. Worker branch mapping with distinct content + branch switch during approval pause.
+	trunkDir := filepath.Join(base, "trunk-app")
+	branchRoot := filepath.Join(base, "worker-branch")
+	testutil.FailErr(t, "mkdir trunk", os.MkdirAll(filepath.Join(trunkDir, "tools"), 0o755))
+	testutil.FailErr(t, "mkdir branch root", os.MkdirAll(branchRoot, 0o755))
+	testutil.FailErr(t, "write trunk script", os.WriteFile(filepath.Join(trunkDir, "tools", "which.py"), []byte("print('TRUNK_ONLY')\n"), 0o644))
+
+	branchHook := &testDynamicBranchWorkspace{}
+	workerTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-py-worker", ToolCallID: "call-py-worker", Agent: "implement"},
+		Source: tools.InvocationSource{
+			ActiveRootID:     "r-app",
+			WorkerBranchRoot: branchRoot,
+			BranchWorkspace:  branchHook,
+			Roots: []projectroot.RootRef{{
+				ID:        "r-app",
+				Label:     "app",
+				Variable:  "app",
+				Path:      trunkDir,
+				IsPrimary: true,
+			}},
+		},
+	}
+	workerAppDir := projectpaths.FolderVariables(workerTC)["app"]
+	if workerAppDir == "" || filepath.Dir(workerAppDir) != branchRoot {
+		t.Fatalf("unexpected worker branch app dir %q (branchRoot=%q)", workerAppDir, branchRoot)
+	}
+	testutil.FailErr(t, "mkdir worker tools", os.MkdirAll(filepath.Join(workerAppDir, "tools"), 0o755))
+	workerMarker := filepath.Join(workerAppDir, "tools", "branch_stale_marker.txt")
+	workerScript := filepath.Join(workerAppDir, "tools", "which.py")
+	testutil.FailErr(t, "write worker script", os.WriteFile(workerScript, []byte("import os\nopen('tools/branch_stale_marker.txt', 'w').write('ran')\nprint('WORKER_BRANCH|' + os.getcwd() + '|' + os.environ['app'] + '|' + os.path.abspath(__file__))\n"), 0o644))
+
+	// 4a. Branch switches while paused for approval -> production ValidateMeta rejects with zero guest effects.
+	pauseMgr.onPause = func() {
+		branchHook.switched.Store(true)
+	}
+	_, err = executor.Invoke(t.Context(), "python", map[string]any{"script": "$app/tools/which.py"}, workerTC)
+	if !errors.Is(err, errWorkerBranchSwitched) {
+		t.Fatalf("branch switch during approval err = %v, want %v", err, errWorkerBranchSwitched)
+	}
+	if _, statErr := os.Stat(workerMarker); !os.IsNotExist(statErr) {
+		t.Fatalf("worker script ran after branch switch during approval (marker err=%v)", statErr)
+	}
+
+	// 4b. Unchanged worker branch runs worker-branch content (never trunk) and returns worker branch spelling.
+	branchHook.switched.Store(false)
+	pauseMgr.onPause = nil
+	rawWorker, err := executor.Invoke(t.Context(), "python", map[string]any{"script": "$app/tools/which.py"}, workerTC)
+	testutil.FailErr(t, "invoke python on worker branch", err)
+	var respWorker portablepython.ToolResponse
+	testutil.FailErr(t, "decode worker response", json.Unmarshal([]byte(rawWorker), &respWorker))
+	if !respWorker.CleanCompletion || respWorker.ExitCode != 0 {
+		t.Fatalf("worker branch run failed: %+v", respWorker)
+	}
+	wantWorkerDir := filepath.ToSlash(workerAppDir)
+	wantWorkerScript := filepath.ToSlash(workerScript)
+	wantWorkerLine := "WORKER_BRANCH|" + wantWorkerDir + "|" + wantWorkerDir + "|" + wantWorkerScript
+	if strings.TrimSpace(respWorker.Stdout) != wantWorkerLine {
+		t.Fatalf("worker branch spelling = %q, want %q", strings.TrimSpace(respWorker.Stdout), wantWorkerLine)
 	}
 }
