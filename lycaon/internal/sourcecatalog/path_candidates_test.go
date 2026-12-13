@@ -382,14 +382,19 @@ func TestPathCandidatesBoundedBroadSelectiveAndHonestAccounting(t *testing.T) {
 	if stats.PeakBuffered > maxExpectedBuffer {
 		t.Fatalf("PeakBuffered=%d exceeded bounded window %d", stats.PeakBuffered, maxExpectedBuffer)
 	}
+	// Honest measured counters on broad selective query: QueryRowsProbed honestly
+	// counts the discarded window+1 probe rows plus DFS rows, while QueryRowsReturned==3
+	// and PeakBuffered stays bounded.
+	if stats.QueryRowsProbed < int64(maxExpectedBuffer+1) {
+		t.Fatalf("QueryRowsProbed=%d did not account for discarded window+1 probe (%d)", stats.QueryRowsProbed, maxExpectedBuffer+1)
+	}
 	cancel()
 	if _, err := it.NextPage(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled after early cancel, got %v", err)
 	}
 	testutil.FailErr(t, "close broad selective", it.Close())
 
-	// Honest work accounting on zero-hit covering scan: QueryRowsReturned==0,
-	// while QueryRowsExamined accounts for the indexed population scanned.
+	// Honest measured counters on zero-hit selective probe: no root totals substitution.
 	zeroIt, err := reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
 		Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
 		RequiredLiterals:      []string{"nonexistent_needle_xyz"},
@@ -400,12 +405,121 @@ func TestPathCandidatesBoundedBroadSelectiveAndHonestAccounting(t *testing.T) {
 	zeroGot := collectAllCandidates(t, t.Context(), zeroIt)
 	zeroStats := zeroIt.Stats()
 	testutil.FailErr(t, "close zero-hit", zeroIt.Close())
-	if len(zeroGot) != 0 || zeroStats.QueryRowsReturned != 0 {
-		t.Fatalf("zero-hit returned=%d stats=%+v", len(zeroGot), zeroStats)
+	if len(zeroGot) != 0 || zeroStats.QueryRowsReturned != 0 || zeroStats.QueryRowsProbed != 0 {
+		t.Fatalf("zero-hit expected 0 returned and 0 probed, got returned=%d stats=%+v", len(zeroGot), zeroStats)
 	}
-	if zeroStats.QueryRowsExamined < totalFiles {
-		t.Fatalf("zero-hit covering scan underreported QueryRowsExamined=%d (want >= %d)", zeroStats.QueryRowsExamined, totalFiles)
+
+	// Scoped query with large unrelated sibling subtree: QueryRowsProbed and
+	// QueryRowsExamined must reflect only the scoped subtree, never root totals.
+	cScoped, scopedRoot, startScopedWatch := newTestCatalogWithWatch(t, "scoped-honest-root")
+	for i := range 6 {
+		writeIndexFile(t, scopedRoot.Path, fmt.Sprintf("subA/f%02d.go", i), "package suba\n")
 	}
+	for i := range 200 {
+		writeIndexFile(t, scopedRoot.Path, fmt.Sprintf("subB/u%03d.go", i), "package subb\n")
+	}
+	startScopedWatch()
+	scopedReader := waitIndex(t, cScoped, scopedRoot)
+	defer func() { _ = scopedReader.Close() }()
+	sIt, err := scopedReader.OpenPathCandidates(t.Context(), PathCandidateQuery{
+		Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
+		SubtreePrefix:         "subA",
+		RequiredLiterals:      []string{"f0"},
+		LiteralsCaseSensitive: true,
+		PageSize:              8,
+	})
+	testutil.FailErr(t, "open scoped selective", err)
+	sGot := collectAllCandidates(t, t.Context(), sIt)
+	sStats := sIt.Stats()
+	testutil.FailErr(t, "close scoped selective", sIt.Close())
+	if len(sGot) != 6 || sStats.QueryRowsReturned != 6 {
+		t.Fatalf("scoped selective got=%d stats=%+v want 6", len(sGot), sStats)
+	}
+	if sStats.QueryRowsProbed != 6 || sStats.QueryRowsExamined >= 50 {
+		t.Fatalf("scoped counters inflated by unrelated sibling subtree: %+v", sStats)
+	}
+}
+
+func TestPathCandidatesSelectiveNestedAncestorRevocationReplacementAndFinalProbe(t *testing.T) {
+	setupSelective := func(t *testing.T, id string) (*Catalog, Root, *PathCandidateIterator, PathCandidate) {
+		t.Helper()
+		c, root, startWatch := newTestCatalogWithWatch(t, id)
+		writeIndexFile(t, root.Path, "p1/sub/target.go", "package p1\n")
+		writeIndexFile(t, root.Path, "p2/sub/target.go", "package p2\n")
+		startWatch()
+		waitIndex(t, c, root)
+		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+			Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
+			RequiredLiterals:      []string{"target.go"},
+			LiteralsCaseSensitive: true,
+			PageSize:              1,
+		})
+		testutil.FailErr(t, "open selective nested", err)
+		t.Cleanup(func() { _ = it.Close() })
+		page1, err := it.NextPage(t.Context())
+		testutil.FailErr(t, "selective page 1", err)
+		if len(page1) != 1 || page1[0].Path != "p1/sub/target.go" {
+			t.Fatalf("page 1=%+v want p1/sub/target.go", page1)
+		}
+		return c, root, it, page1[0]
+	}
+
+	t.Run("revoke_second_nested_parent_before_page2", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("chmod 000 requires non-root unix")
+		}
+		_, root, it, p1 := setupSelective(t, "sel-revoke-p2")
+		p2Dir := filepath.Join(root.Path, "p2")
+		testutil.FailErr(t, "chmod 000 p2", os.Chmod(p2Dir, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(p2Dir, 0o755) })
+		if page2, err := it.NextPage(t.Context()); !errors.Is(err, ErrCoverageInvalidated) || len(page2) != 0 {
+			t.Fatalf("expected ErrCoverageInvalidated and 0 stale rows, got page=%+v err=%v", page2, err)
+		}
+		if it.LastEmittedPath() != p1.Path {
+			t.Fatalf("LastEmittedPath=%q want %q", it.LastEmittedPath(), p1.Path)
+		}
+		testutil.FailErr(t, "restore p2", os.Chmod(p2Dir, 0o755))
+	})
+
+	t.Run("replace_second_nested_parent_with_same_mode_dir_before_page2", func(t *testing.T) {
+		_, root, it, p1 := setupSelective(t, "sel-replace-p2")
+		p2Dir := filepath.Join(root.Path, "p2")
+		p2Info, err := os.Lstat(p2Dir)
+		testutil.FailErr(t, "stat p2", err)
+		testutil.FailErr(t, "rename p2 away", os.Rename(p2Dir, filepath.Join(root.Path, "p2_backup")))
+		testutil.FailErr(t, "mkdir same-mode p2", os.Mkdir(p2Dir, p2Info.Mode().Perm()))
+		if page2, err := it.NextPage(t.Context()); !errors.Is(err, ErrCoverageInvalidated) || len(page2) != 0 {
+			t.Fatalf("expected ErrCoverageInvalidated on same-mode dir replacement, got page=%+v err=%v", page2, err)
+		}
+		if it.LastEmittedPath() != p1.Path {
+			t.Fatalf("LastEmittedPath=%q want %q", it.LastEmittedPath(), p1.Path)
+		}
+	})
+
+	t.Run("invalidation_during_final_zero_hit_probe", func(t *testing.T) {
+		c, root, startWatch := newTestCatalogWithWatch(t, "sel-final-probe")
+		writeIndexFile(t, root.Path, "p1/a.go", "package p1\n")
+		startWatch()
+		waitIndex(t, c, root)
+		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+			Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
+			RequiredLiterals:      []string{"created_mid_probe.go"},
+			LiteralsCaseSensitive: true,
+			PageSize:              4,
+		})
+		testutil.FailErr(t, "open zero-hit probe", err)
+		defer func() { _ = it.Close() }()
+		it.afterReadHook = func() {
+			writeIndexFile(t, root.Path, "p1/created_mid_probe.go", "package p1\n")
+			c.InvalidateRoot(root.Path, "p1")
+		}
+		if page, err := it.NextPage(t.Context()); !errors.Is(err, ErrCoverageInvalidated) || len(page) != 0 {
+			t.Fatalf("expected ErrCoverageInvalidated on mid-probe invalidation (no silent stale negative), got page=%+v err=%v", page, err)
+		}
+		if len(it.Frontier()) == 0 {
+			t.Fatal("expected non-empty frontier after mid-probe invalidation")
+		}
+	})
 }
 
 func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
@@ -463,12 +577,10 @@ func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
 			return nil
 		})
 		testutil.FailErr(t, "visit resumed frontier", err)
-		slices.SortFunc(merged, func(a, b orderedEntry) int {
-			return CompareTraversalOrder(a.Path, b.Path)
-		})
+		// Assert exact un-sorted ordered delivery (page 1 followed directly by resumed frontier).
 		want := walkAuthorizedOrdered(rootPath, FileScope{Audience: HumanAudience, IncludeHidden: true}, ".", "")
 		if !slices.Equal(merged, want) {
-			t.Fatalf("resumed ordered sequence mismatch:\ngot:  %v\nwant: %v", merged, want)
+			t.Fatalf("resumed un-sorted ordered sequence mismatch:\ngot:  %v\nwant: %v", merged, want)
 		}
 	}
 
@@ -547,35 +659,49 @@ func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 		defer func() { _ = it.Close() }()
 
 		cands := collectAllCandidates(t, t.Context(), it)
-		seen := make(map[string]struct{}, len(cands))
-		merged := make([]orderedEntry, 0, len(cands))
-		for _, cand := range cands {
-			if _, dup := seen[cand.Path]; dup {
-				t.Fatalf("%s: duplicate indexed candidate %q", stage, cand.Path)
+		indexed := make([]orderedEntry, 0, len(cands))
+		for i, cand := range cands {
+			if i > 0 && CompareTraversalOrder(cands[i-1].Path, cand.Path) >= 0 {
+				t.Fatalf("%s: indexed stream out of traversal order at %q -> %q", stage, cands[i-1].Path, cand.Path)
 			}
-			seen[cand.Path] = struct{}{}
-			merged = append(merged, orderedEntry{Path: cand.Path, Kind: cand.Kind})
+			indexed = append(indexed, orderedEntry{Path: cand.Path, Kind: cand.Kind})
 		}
 
-		// Walk every live frontier scope and assert ZERO overlap with indexed candidates.
+		var live []orderedEntry
 		err = it.VisitFrontier(t.Context(), func(f LiveFrontierScope) error {
 			for _, e := range walkAuthorizedOrdered(rootPath, scope, f.Path, f.ResumeAfter) {
-				if _, dup := seen[e.Path]; dup {
-					t.Errorf("%s: overlap between indexed candidates and frontier %+v on path %q", stage, f, e.Path)
+				if len(live) > 0 && CompareTraversalOrder(live[len(live)-1].Path, e.Path) >= 0 {
+					t.Errorf("%s: live frontier stream out of traversal order or duplicate at %q -> %q", stage, live[len(live)-1].Path, e.Path)
 				}
-				seen[e.Path] = struct{}{}
-				merged = append(merged, e)
+				live = append(live, e)
 			}
 			return nil
 		})
 		testutil.FailErr(t, stage+": visit frontier", err)
 
-		slices.SortFunc(merged, func(a, b orderedEntry) int {
-			return CompareTraversalOrder(a.Path, b.Path)
-		})
+		// Perform an exact two-way ordered merge (NO post-hoc sorting!) and assert
+		// strict disjointness + exact un-sorted sequence equality.
+		merged := make([]orderedEntry, 0, len(indexed)+len(live))
+		i, j := 0, 0
+		for i < len(indexed) && j < len(live) {
+			cmp := CompareTraversalOrder(indexed[i].Path, live[j].Path)
+			if cmp == 0 {
+				t.Fatalf("%s: overlap between indexed candidates and live frontier on path %q", stage, indexed[i].Path)
+			}
+			if cmp < 0 {
+				merged = append(merged, indexed[i])
+				i++
+			} else {
+				merged = append(merged, live[j])
+				j++
+			}
+		}
+		merged = append(merged, indexed[i:]...)
+		merged = append(merged, live[j:]...)
+
 		want := walkAuthorizedOrdered(rootPath, scope, ".", "")
 		if !slices.Equal(merged, want) {
-			t.Fatalf("%s: exact ordered sequence mismatch:\ngot:  %v\nwant: %v", stage, merged, want)
+			t.Fatalf("%s: exact un-sorted ordered sequence mismatch:\ngot:  %v\nwant: %v", stage, merged, want)
 		}
 	}
 

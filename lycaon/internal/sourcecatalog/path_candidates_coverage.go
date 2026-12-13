@@ -550,10 +550,12 @@ func (it *PathCandidateIterator) parentObservationValid(ctx context.Context, par
 }
 
 // revalidateForDelivery checks pinned generation, invalidation epoch, watcher
-// coverage, root detach, and active directory accessibility before delivering
-// each page. On mid-iteration invalidation it discards unemitted buffers and
-// transitions remaining unemitted scope into Frontier() with ResumeAfter.
-func (it *PathCandidateIterator) revalidateForDelivery(ctx context.Context) error {
+// coverage, root detach, and the complete ancestor directory chain (including
+// DirectoryObservation stamps, dev/ino identity, and open/access permissions)
+// for the subtree, active DFS stack, and every candidate parent in page.
+// On mid-iteration invalidation it discards unemitted buffers and transitions
+// remaining unemitted scope into Frontier() with ResumeAfter.
+func (it *PathCandidateIterator) revalidateForDelivery(ctx context.Context, page []PathCandidate) error {
 	if it.reader == nil || it.reader.store == nil {
 		return nil
 	}
@@ -589,9 +591,9 @@ func (it *PathCandidateIterator) revalidateForDelivery(ctx context.Context) erro
 		reason = FrontierWatcherGap
 		detail = "watcher coverage degraded mid-iteration"
 	default:
-		if permReason, permDetail := it.checkActiveDirectoryAccess(ctx); permReason != "" {
-			reason = permReason
-			detail = permDetail
+		if dirReason, dirDetail := it.validateAncestorChains(ctx, page); dirReason != "" {
+			reason = dirReason
+			detail = dirDetail
 		}
 	}
 	if reason == "" {
@@ -616,35 +618,89 @@ func (it *PathCandidateIterator) revalidateForDelivery(ctx context.Context) erro
 	return ErrCoverageInvalidated
 }
 
-// checkActiveDirectoryAccess verifies that the active directory (or subtree
-// root) is still readable with its observed directory mode/stamp, catching
-// live permission revocations (e.g. chmod 000) before a watcher event arrives.
-func (it *PathCandidateIterator) checkActiveDirectoryAccess(_ context.Context) (FrontierReason, string) {
+// validateAncestorChains verifies every relevant ancestor directory (subtree
+// ancestors, active DFS stack, and all candidate parent chains in page) against
+// its DirectoryObservation stamp, live dev/ino identity, and readability.
+func (it *PathCandidateIterator) validateAncestorChains(ctx context.Context, page []PathCandidate) (FrontierReason, string) {
 	if it.root.Path == "" {
 		return "", ""
 	}
-	checkDir := it.compiled.subtree
-	expectedMode := it.subtreeDirMode
-	if len(it.dfsStack) > 0 {
-		top := it.dfsStack[len(it.dfsStack)-1]
-		checkDir = top.dir
-		expectedMode = top.mode
+	dirs := it.collectDirsToValidate(page)
+	if len(dirs) == 0 {
+		return "", ""
 	}
-	abs := it.root.Path
-	if checkDir != "" && checkDir != "." {
-		abs = filepath.Join(it.root.Path, filepath.FromSlash(checkDir))
-	}
-	info, err := os.Lstat(abs)
+	osRoot, err := os.OpenRoot(it.root.Path)
 	if err != nil {
 		return FrontierFault, err.Error()
 	}
-	if !info.IsDir() {
-		return FrontierInvalidated, "directory replaced mid-iteration"
+	defer func() { _ = osRoot.Close() }()
+
+	if it.dirBaselines == nil {
+		it.dirBaselines = make(map[string]os.FileInfo)
 	}
-	if expectedMode != 0 && uint32(info.Mode()) != expectedMode {
-		return FrontierFault, "directory mode changed mid-iteration"
+	for _, dir := range dirs {
+		if reason, detail := it.validateOneDirectory(ctx, osRoot, dir); reason != "" {
+			return reason, detail
+		}
 	}
-	f, err := os.Open(abs)
+	return "", ""
+}
+
+func (it *PathCandidateIterator) collectDirsToValidate(page []PathCandidate) []string {
+	seen := make(map[string]struct{}, 4+len(it.dfsStack)+len(page))
+	var dirs []string
+	addChain := func(dir string) {
+		for _, anc := range indexAncestors(normalizeDir(dir)) {
+			if _, ok := seen[anc]; ok {
+				continue
+			}
+			seen[anc] = struct{}{}
+			dirs = append(dirs, anc)
+		}
+	}
+	addChain(it.compiled.subtree)
+	for _, f := range it.dfsStack {
+		addChain(f.dir)
+	}
+	for _, cand := range page {
+		if cand.Parent != "" {
+			addChain(cand.Parent)
+		}
+		if cand.Kind == EntryKindDir {
+			addChain(cand.Path)
+		}
+	}
+	return dirs
+}
+
+func (it *PathCandidateIterator) validateOneDirectory(ctx context.Context, osRoot *os.Root, dir string) (FrontierReason, string) {
+	obs, obsErr := it.reader.store.readObservation(ctx, dir)
+	mark := it.reader.store.observationMark(dir)
+	if obsErr != nil || !obs.Complete || obs.Failure != "" || obs.Invalidation < mark {
+		return FrontierInvalidated, "directory observation missing or stale: " + dir
+	}
+	rel := filepath.FromSlash(dir)
+	info, err := osRoot.Lstat(rel)
+	if err != nil {
+		return FrontierFault, err.Error()
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return FrontierInvalidated, "directory replaced mid-iteration: " + dir
+	}
+	if obs.Stamp.known() {
+		liveStamp := directoryStampOf(info)
+		if !liveStamp.known() || liveStamp != obs.Stamp {
+			return FrontierInvalidated, "directory stamp changed mid-iteration: " + dir
+		}
+	}
+	if baseline, ok := it.dirBaselines[dir]; ok {
+		if !os.SameFile(baseline, info) || baseline.Mode() != info.Mode() {
+			return FrontierInvalidated, "directory identity or mode changed mid-iteration: " + dir
+		}
+	} else {
+		it.dirBaselines[dir] = info
+	}
+	f, err := osRoot.Open(rel)
 	if err != nil {
 		return FrontierFault, err.Error()
 	}

@@ -142,9 +142,10 @@ type PathCandidateQuery struct {
 	PageSize                 int
 }
 
-// PathCandidateStats tracks query work separately from catalog pass counters.
+// PathCandidateStats tracks measured query work separately from catalog pass counters.
 type PathCandidateStats struct {
 	QueryRowsExamined int64
+	QueryRowsProbed   int64
 	QueryRowsReturned int64
 	FrontierScopes    int64
 	FrontierVisits    int64
@@ -153,6 +154,7 @@ type PathCandidateStats struct {
 
 var (
 	catalogQueryRowsExamined = workcount.For("catalog_query_rows_examined")
+	catalogQueryRowsProbed   = workcount.For("catalog_query_rows_probed")
 	catalogQueryRowsReturned = workcount.For("catalog_query_rows_returned")
 	catalogFrontierVisits    = workcount.For("catalog_frontier_visits")
 )
@@ -414,19 +416,20 @@ func selectiveProbeWindow(pageSize int) int {
 // PathCandidateIterator pages authorized path candidates from a pinned catalog
 // generation in component-wise traversal order alongside disjoint live frontiers.
 type PathCandidateIterator struct {
-	reader         *IndexReader
-	ownsReader     bool
-	root           Root
-	status         TreeStatus
-	proof          ScopeCoverageProof
-	frontier       []LiveFrontierScope
-	invalidDirs    map[string]struct{}
-	validParents   map[string]bool
-	compiled       compiledCandidateQuery
-	stats          PathCandidateStats
-	subtreeDirMode uint32
-	lastEmitted    string
-	invalidated    bool
+	reader        *IndexReader
+	ownsReader    bool
+	root          Root
+	status        TreeStatus
+	proof         ScopeCoverageProof
+	frontier      []LiveFrontierScope
+	invalidDirs   map[string]struct{}
+	validParents  map[string]bool
+	compiled      compiledCandidateQuery
+	stats         PathCandidateStats
+	dirBaselines  map[string]os.FileInfo
+	afterReadHook func()
+	lastEmitted   string
+	invalidated   bool
 
 	// DFS state for streaming scans over node_children(parent, path).
 	dfsInit  bool
@@ -517,15 +520,6 @@ func (r *IndexReader) openPathCandidates(ctx context.Context, query PathCandidat
 		},
 	}
 	it.recordExamined(examined)
-	// Record observed mode of subtree root if it is a directory for live access revalidation.
-	var mode uint32
-	var isDir, isSymlink bool
-	if err := r.tx.QueryRowContext(ctx, "SELECT mode,is_dir,symlink FROM nodes WHERE path=? AND indexed=1", compiled.subtree).Scan(&mode, &isDir, &isSymlink); err == nil {
-		it.recordExamined(1)
-		if isDir && !isSymlink {
-			it.subtreeDirMode = mode
-		}
-	}
 	return it, nil
 }
 
@@ -625,6 +619,17 @@ func (it *PathCandidateIterator) recordExamined(n int64) {
 	}
 }
 
+func (it *PathCandidateIterator) recordProbed(n int64) {
+	if n <= 0 {
+		return
+	}
+	it.stats.QueryRowsProbed += n
+	if it.reader != nil && it.reader.store != nil {
+		it.reader.store.work.queryRowsProbed.Add(n)
+		catalogQueryRowsProbed.Add(it.reader.store.root.ID, n)
+	}
+}
+
 func (it *PathCandidateIterator) recordReturned(n int64) {
 	if n <= 0 {
 		return
@@ -658,7 +663,7 @@ func (it *PathCandidateIterator) NextPage(ctx context.Context) ([]PathCandidate,
 		it.done = true
 		return nil, nil
 	}
-	if err := it.revalidateForDelivery(ctx); err != nil {
+	if err := it.revalidateForDelivery(ctx, nil); err != nil {
 		return nil, err
 	}
 	var page []PathCandidate
@@ -669,6 +674,15 @@ func (it *PathCandidateIterator) NextPage(ctx context.Context) ([]PathCandidate,
 		page, err = it.nextDFSPage(ctx)
 	}
 	if err != nil {
+		return nil, err
+	}
+	if it.afterReadHook != nil {
+		it.afterReadHook()
+	}
+	// Revalidate coverage and every ancestor chain in page right before delivery
+	// (including zero-hit / EOF pages) so mid-probe mutations never leak stale rows
+	// or silent stale negatives.
+	if err := it.revalidateForDelivery(ctx, page); err != nil {
 		return nil, err
 	}
 	if len(page) > 0 {
@@ -752,24 +766,12 @@ func (it *PathCandidateIterator) probeSelectiveCandidates(ctx context.Context) (
 		// Broad selective result: discard probe buffer and stream via bounded DFS.
 		return true, nil
 	}
-	// Honest work accounting: a covering scan that reached EOF examined the
-	// indexed population in SQLite even when few or zero rows matched.
-	if it.compiled.hasCoveringScan() {
-		var totalIndexed int64
-		if err := it.reader.tx.QueryRowContext(ctx, "SELECT files FROM totals WHERE id=1").Scan(&totalIndexed); err == nil && totalIndexed > int64(rawCount) {
-			it.recordExamined(totalIndexed - int64(rawCount))
-		}
-	}
 	slices.SortFunc(scanned, func(a, b PathCandidate) int {
 		return CompareTraversalOrder(a.Path, b.Path)
 	})
 	it.selItems = scanned
 	it.recordBuffered(len(scanned))
 	return false, nil
-}
-
-func (c compiledCandidateQuery) hasCoveringScan() bool {
-	return len(c.requiredLiterals) > 0 || c.subsequence != ""
 }
 
 func (it *PathCandidateIterator) nextDFSPage(ctx context.Context) ([]PathCandidate, error) {
@@ -940,5 +942,22 @@ func (it *PathCandidateIterator) scanCandidateRowsCounted(ctx context.Context, r
 		}
 	}
 	it.recordExamined(examined)
+	it.recordProbed(examined)
 	return out, lastPath, int(examined), rows.Err()
+}
+
+// TierPathCandidatesPage serves ranked regular-file UI tiers (used by
+// projectsource Crossbar search) through the shared pinned IndexReader while
+// recording query telemetry independently from catalog pass counters.
+func (r *IndexReader) TierPathCandidatesPage(ctx context.Context, scope FileScope, query string, match FilePathMatch, after string, limit int) ([]string, error) {
+	paths, err := r.MatchingFilePathsPage(ctx, scope, query, match, after, limit)
+	if n := int64(len(paths)); n > 0 && r != nil && r.store != nil {
+		r.store.work.queryRowsExamined.Add(n)
+		r.store.work.queryRowsProbed.Add(n)
+		r.store.work.queryRowsReturned.Add(n)
+		catalogQueryRowsExamined.Add(r.store.root.ID, n)
+		catalogQueryRowsProbed.Add(r.store.root.ID, n)
+		catalogQueryRowsReturned.Add(r.store.root.ID, n)
+	}
+	return paths, err
 }
