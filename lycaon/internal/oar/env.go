@@ -26,7 +26,7 @@ type evalHolder struct {
 	cachedGC       *GuardContext
 	cachedDecl     *EngineDeclaration
 	cachedAnchor   string
-	cachedLazyVer  int
+	cachedLazyVer  uint64
 	cachedObsFuncs map[string]func(any) (any, error)
 }
 
@@ -67,7 +67,7 @@ func (h *evalHolder) activationFor(gc *GuardContext, decl *EngineDeclaration, is
 		return activationWithDeclaration(gc, decl)
 	}
 	anchor := ""
-	lazyVer := 0
+	var lazyVer uint64
 	if gc != nil {
 		anchor = gc.Anchor
 		lazyVer = gc.lazyVersion()
