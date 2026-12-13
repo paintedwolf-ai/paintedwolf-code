@@ -699,43 +699,96 @@ func hasCallAtLine(calls []repomap.CallReference, lang, want string, line int) b
 	return false
 }
 
+func assertFixtureExtraction(t *testing.T, filename string, fx a4LanguageFixture) {
+	t.Helper()
+	out := repomap.TagsFromBytes(t.Context(), filename, []byte(fx.src))
+	if out.Language != fx.lang {
+		t.Fatalf("%s: detected language = %q, want %q (skip=%+v failure=%v)", filename, out.Language, fx.lang, out.Skip, out.Failure)
+	}
+	if out.Failure != nil {
+		t.Fatalf("%s: unexpected parse failure: %v", filename, out.Failure)
+	}
+	hasMultiline := false
+	matchedNamed := false
+	for _, u := range out.Units {
+		if u.FirstLine < 1 || u.LastLine < u.FirstLine {
+			t.Fatalf("%s: invalid unit line span: %+v", filename, u)
+		}
+		if u.LastLine > u.FirstLine {
+			hasMultiline = true
+		}
+		if u.Named && u.Name == fx.wantUnitName && u.Kind == fx.wantUnitKind &&
+			u.NameLine == fx.wantUnitNameLine && u.FirstLine == fx.wantUnitFirst && u.LastLine == fx.wantUnitLast {
+			matchedNamed = true
+		}
+	}
+	if !hasMultiline {
+		t.Errorf("%s: expected at least one multiline structural unit for %s, got %+v", filename, fx.lang, out.Units)
+	}
+	if !matchedNamed {
+		t.Errorf("%s: expected exact unit (%s %q nameLine=%d lines=%d-%d) for %s, got %+v",
+			filename, fx.wantUnitKind, fx.wantUnitName, fx.wantUnitNameLine, fx.wantUnitFirst, fx.wantUnitLast, fx.lang, out.Units)
+	}
+	if filekind.IsCallableLanguage(fx.lang) {
+		for _, wc := range fx.wantCalls {
+			if !hasCallAtLine(out.Calls, fx.lang, wc.name, wc.line) {
+				t.Errorf("%s: expected call %q at line %d in %s, got %+v", filename, wc.name, wc.line, fx.lang, out.Calls)
+			}
+		}
+		matchedCallable := false
+		for _, c := range out.Callables {
+			if c.Name == fx.wantCallableName && c.FirstLine == fx.wantCallableFirst && c.LastLine == fx.wantCallableLast {
+				matchedCallable = true
+			}
+		}
+		if !matchedCallable {
+			t.Errorf("%s: expected callable %q at lines %d-%d for %s, got %+v",
+				filename, fx.wantCallableName, fx.wantCallableFirst, fx.wantCallableLast, fx.lang, out.Callables)
+		}
+	} else if fx.lang != "html" && fx.lang != "vue" && len(out.Calls) > 0 {
+		t.Errorf("%s: declarative format %s produced unexpected calls: %+v", filename, fx.lang, out.Calls)
+	}
+}
+
 func TestA4ProductionAliasesAndSpecialFilenames(t *testing.T) {
-	cases := []struct {
-		filename string
-		wantLang string
-		src      string
-	}{
-		{"Dockerfile", "dockerfile", "FROM alpine\nRUN echo hi\n"},
-		{"build.gradle", "groovy", "def run() {\n  echo(1)\n}\n"},
-		{"mod.mjs", "javascript", "function f() {\n  g()\n}\n"},
-		{"mod.cjs", "javascript", "function f() {\n  g()\n}\n"},
-		{"conf.yml", "yaml", "a:\n  b: 1\n"},
-		{"page.htm", "html", "<div>\n  <h1>Hi</h1>\n</div>\n"},
-		{"infra.tf", "hcl", "resource \"x\" \"y\" {\n  a = 1\n}\n"},
-		{"vars.tfvars", "hcl", "a = {\n  b = 1\n}\n"},
-		{"script.kts", "kotlin", "fun f() {\n  g()\n}\n"},
-		{"mix.exs", "elixir", "defmodule M do\n  def f do\n    1\n  end\nend\n"},
-		{"lib.libsonnet", "jsonnet", "local f(x) =\n  x + 1;\nf(1)\n"},
-		{"hdr.hpp", "cpp", "int f() {\n  return 1;\n}\n"},
-		{"App.tsx", "tsx", "export function App() {\n  return <div />;\n}\n"},
-		{"script.R", "r", "f <- function() {\n  1\n}\n"},
-		{"mod.psm1", "powershell", "function Invoke-X {\n  Write-Host 1\n}\n"},
-		{"lib.pm", "perl", "sub f {\n  return 1;\n}\n"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.filename, func(t *testing.T) {
-			det := filekind.Detect(t.Context(), filekind.DetectReq{
-				Filename: tc.filename, HeadSample: []byte(tc.src), Mode: filekind.DepthShallow,
+	// Dynamically expand every supported language fixture across all effective
+	// file forms registered in filekind (including .gradle fallback and .jsx),
+	// asserting exact extraction facts rather than only language detection.
+	for _, fx := range a4LanguageFixtures {
+		forms := filekind.RegisteredFileForms(fx.lang)
+		if len(forms) == 0 {
+			t.Fatalf("no effective registered file forms for %q", fx.lang)
+		}
+		for _, form := range forms {
+			t.Run(fx.lang+"/"+form, func(t *testing.T) {
+				det := filekind.Detect(t.Context(), filekind.DetectReq{
+					Filename: form, HeadSample: []byte(fx.src), Mode: filekind.DepthShallow,
+				})
+				if det.Grammar == nil || det.Grammar.Name != fx.lang {
+					t.Fatalf("Detect(%q) = %+v, want %q", form, det.Grammar, fx.lang)
+				}
+				assertFixtureExtraction(t, form, fx)
 			})
-			if det.Grammar == nil || det.Grammar.Name != tc.wantLang {
-				t.Fatalf("Detect(%q) = %+v, want %q", tc.filename, det.Grammar, tc.wantLang)
-			}
-			out := repomap.TagsFromBytes(t.Context(), tc.filename, []byte(tc.src))
-			if out.Language != tc.wantLang || out.Failure != nil {
-				t.Fatalf("TagsFromBytes(%q) lang=%q failure=%v", tc.filename, out.Language, out.Failure)
-			}
-		})
+		}
 	}
+
+	// Cover JSX syntax explicitly through actual production detection.
+	t.Run("jsx_component", func(t *testing.T) {
+		jsxSrc := "export function Card(x) {\n  helper(x);\n  return <div>{x}</div>;\n}\n"
+		det := filekind.Detect(t.Context(), filekind.DetectReq{
+			Filename: "Card.jsx", HeadSample: []byte(jsxSrc), Mode: filekind.DepthShallow,
+		})
+		if det.Grammar == nil || (det.Grammar.Name != "javascript" && det.Grammar.Name != "jsx") {
+			t.Fatalf("Detect(Card.jsx) = %+v, want javascript/jsx", det.Grammar)
+		}
+		out := repomap.TagsFromBytes(t.Context(), "Card.jsx", []byte(jsxSrc))
+		if out.Failure != nil || !hasCallAtLine(out.Calls, out.Language, "helper", 2) {
+			t.Fatalf("Card.jsx extraction failed: lang=%q calls=%+v failure=%v", out.Language, out.Calls, out.Failure)
+		}
+		if len(out.Callables) != 1 || out.Callables[0].Name != "Card" || out.Callables[0].FirstLine != 1 || out.Callables[0].LastLine != 4 {
+			t.Fatalf("Card.jsx callables = %+v, want Card at 1-4", out.Callables)
+		}
+	})
 }
 
 func TestA4DartSiblingCallableBoundaries(t *testing.T) {
