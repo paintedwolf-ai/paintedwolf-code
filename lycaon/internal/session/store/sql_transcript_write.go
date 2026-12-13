@@ -201,7 +201,7 @@ func (s *sqlTranscript) UpdateMessage(ctx context.Context, sessionID, messageID 
 }
 
 // PromoteMessageIfCurrent promotes a message inside the immediate SQLite writer
-// transaction only if worker_parent_generations and session_progress still
+// transaction only if sessions.worker_generation and session_progress still
 // match guard; otherwise it rolls back and returns ErrStalePromotionVersion.
 func (s *sqlTranscript) PromoteMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message, guard PromotionVersionGuard) (api.Message, error) {
 	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false, nil, &guard)
