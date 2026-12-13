@@ -10,10 +10,10 @@ import (
 	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolexecution"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
 )
@@ -60,8 +60,9 @@ func outOfScopeRejectSelects(hints *guidance.HintConfig, tool, scope string) boo
 		return false
 	}
 	if scope == string(toolcontract.SessionScopeAddressed) {
-		entry, ok := hints.HintCodes[toolexecution.OperationAddressedSessionOnlyCode]
-		return ok && entry.Selects(toolexecution.OperationAddressedSessionOnlyCode, tool, "") == nil
+		code := policycode.OperationAddressedSessionOnly.String()
+		entry, ok := hints.HintCodes[code]
+		return ok && entry.Selects(code, tool, "") == nil
 	}
 	for _, entry := range hints.HintCodes {
 		for _, selected := range append(append([]string(nil), entry.Tools...), entry.Operations()...) {

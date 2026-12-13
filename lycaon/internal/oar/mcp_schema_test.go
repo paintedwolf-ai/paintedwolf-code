@@ -202,11 +202,11 @@ func TestMCPResultMembersReadByType(t *testing.T) {
 // produces: an MCP profile fact whose published value follows the schema
 // result, or an MCP profile function.
 func TestMCPSchemaNeedFollowsSchemaOutputs(t *testing.T) {
-	without := activation(NewGuardContext())
+	without := mustActivation(t, NewGuardContext())
 	schemaGC := NewGuardContext()
 	schemaGC.MCP.MCPSchemaMatched = true
 	schemaGC.MCP.MCPFields = map[string]any{"k": true}
-	with := activation(schemaGC)
+	with := mustActivation(t, schemaGC)
 	mcp := oarcore.StandardProfiles()[oarcopy.ProfileMCP]
 	for name := range mcp.Facts {
 		reads := !reflect.DeepEqual(without[name], with[name])

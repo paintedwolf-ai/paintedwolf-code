@@ -5,10 +5,10 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/decide"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/summarize"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tsparse"
@@ -125,5 +125,5 @@ func reportParseFailures(tctx tools.ToolContext, failures []tsparse.FileFailure,
 	}
 	data["parse_paths"] = paths
 	out := tctx.Effects.Out
-	out.Facts = out.Facts.WithFeedback(toolrejection.SourceAnalysisUnavailableCode, data, &api.FeedbackSubject{Kind: "path", ID: first.Path})
+	out.Facts = out.Facts.WithFeedback(policycode.SourceAnalysisUnavailable, data, &api.FeedbackSubject{Kind: "path", ID: first.Path})
 }

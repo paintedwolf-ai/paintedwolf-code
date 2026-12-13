@@ -29,7 +29,7 @@ func TestRefusedCapabilityFamiliesCountsEachFamilyOnce(t *testing.T) {
 			}
 		}
 		want := int64(bits.OnesCount(uint(mask)))
-		if got := activation(gc)["paintedwolf.refused_capability_families"]; got != want {
+		if got := mustActivation(t, gc)["paintedwolf.refused_capability_families"]; got != want {
 			t.Fatalf("mask %07b: refused_capability_families = %v, want %d", mask, got, want)
 		}
 	}
@@ -41,7 +41,7 @@ func TestOutsideSandboxFactsFollowCauseProperty(t *testing.T) {
 	for _, cause := range append(confine.GitTransportCauses(), confine.GitTransportCauseNone) {
 		gc := NewGuardContext()
 		gc.Execution.GitTransportCause = string(cause)
-		if got := activation(gc)["paintedwolf.git_transport_outside_sandbox"]; got != cause.OutsideSandbox() {
+		if got := mustActivation(t, gc)["paintedwolf.git_transport_outside_sandbox"]; got != cause.OutsideSandbox() {
 			t.Errorf("git_transport_outside_sandbox for %q = %v", cause, got)
 		}
 	}
@@ -50,7 +50,7 @@ func TestOutsideSandboxFactsFollowCauseProperty(t *testing.T) {
 	for _, cause := range sshCauses {
 		gc := NewGuardContext()
 		gc.Execution.SSHFailureCause = string(cause)
-		if got := activation(gc)["paintedwolf.ssh_failure_outside_sandbox"]; got != cause.OutsideSandbox() {
+		if got := mustActivation(t, gc)["paintedwolf.ssh_failure_outside_sandbox"]; got != cause.OutsideSandbox() {
 			t.Errorf("ssh_failure_outside_sandbox for %q = %v", cause, got)
 		}
 	}

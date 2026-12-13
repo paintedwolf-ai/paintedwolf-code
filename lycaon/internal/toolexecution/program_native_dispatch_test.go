@@ -499,7 +499,7 @@ func TestSessionScopeRefusalFollowsDeclaredScope(t *testing.T) {
 				continue
 			}
 			rejected := toolrejection.AsToolReject(err)
-			coded := rejected != nil && rejected.Code == OperationAddressedSessionOnlyCode && rejected.Data["tool"] == "git_checkout"
+			coded := rejected != nil && rejected.Code == policycode.OperationAddressedSessionOnly && rejected.Data["tool"] == "git_checkout"
 			if coded != (scope == toolcontract.SessionScopeAddressed) {
 				t.Fatalf("scope %q worker=%v: refusal %v", scope, workerChild, err)
 			}
