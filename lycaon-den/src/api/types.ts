@@ -13010,9 +13010,13 @@ export interface components {
             /** @description Host citation audit of the verdict's cited evidence. */
             grounding?: components["schemas"]["CitationGrounding"];
         };
+        /**
+         * @description Who holds a listening loopback port an exchange reached.
+         * @enum {string}
+         */
+        LoopbackHolderKind: "this_session" | "other_session" | "container_forwarder" | "external_process" | "unknown";
         LoopbackListenerHolder: {
-            /** @enum {string} */
-            kind: "this_session" | "other_session" | "container_forwarder" | "external_process" | "unknown";
+            kind: components["schemas"]["LoopbackHolderKind"];
             address?: string;
             pid?: number;
             process_name?: string;
@@ -13037,8 +13041,7 @@ export interface components {
         };
         /** @description Host-observed loopback listener attribution for an http_request whose first hop connected to a loopback address. */
         LoopbackListenerFact: {
-            /** @enum {string} */
-            kind?: "this_session" | "other_session" | "container_forwarder" | "external_process" | "unknown";
+            kind?: components["schemas"]["LoopbackHolderKind"];
             address?: string;
             connected_address?: string;
             pid?: number;
@@ -34777,6 +34780,7 @@ export type CheckpointDecisionMeta = components["schemas"]["CheckpointDecisionMe
 export type SkillActivation = components["schemas"]["SkillActivation"];
 export type ToolProcessHandle = components["schemas"]["ToolProcessHandle"];
 export type VerdictOutcome = components["schemas"]["VerdictOutcome"];
+export type LoopbackHolderKind = components["schemas"]["LoopbackHolderKind"];
 export type LoopbackListenerHolder = components["schemas"]["LoopbackListenerHolder"];
 export type LoopbackPublishedContainer = components["schemas"]["LoopbackPublishedContainer"];
 export type LoopbackListenerFact = components["schemas"]["LoopbackListenerFact"];

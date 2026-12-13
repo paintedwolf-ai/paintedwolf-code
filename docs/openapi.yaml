@@ -33946,6 +33946,15 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/CitationGrounding'
           description: Host citation audit of the verdict's cited evidence.
+    LoopbackHolderKind:
+      type: string
+      description: Who holds a listening loopback port an exchange reached.
+      enum:
+        - this_session
+        - other_session
+        - container_forwarder
+        - external_process
+        - unknown
     LoopbackListenerHolder:
       x-go-generate: true
       type: object
@@ -33954,13 +33963,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-            - this_session
-            - other_session
-            - container_forwarder
-            - external_process
-            - unknown
+          $ref: '#/components/schemas/LoopbackHolderKind'
         address:
           type: string
         pid:
@@ -34020,13 +34023,7 @@ components:
         Host-observed loopback listener attribution for an http_request whose first hop connected to a loopback address.
       properties:
         kind:
-          type: string
-          enum:
-            - this_session
-            - other_session
-            - container_forwarder
-            - external_process
-            - unknown
+          $ref: '#/components/schemas/LoopbackHolderKind'
         address:
           type: string
         connected_address:

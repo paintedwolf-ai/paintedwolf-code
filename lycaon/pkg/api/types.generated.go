@@ -6049,7 +6049,7 @@ type LogDigestTimeSpan struct {
 
 // LoopbackListenerFact Host-observed loopback listener attribution for an http_request whose first hop connected to a loopback address.
 type LoopbackListenerFact struct {
-	Kind               string                      `json:"kind,omitempty"`
+	Kind               LoopbackHolderKind          `json:"kind,omitempty"`
 	Address            string                      `json:"address,omitempty"`
 	ConnectedAddress   string                      `json:"connected_address,omitempty"`
 	PID                int                         `json:"pid,omitempty"`
@@ -6073,19 +6073,19 @@ type LoopbackListenerFact struct {
 
 // LoopbackListenerHolder
 type LoopbackListenerHolder struct {
-	Kind          string `json:"kind"`
-	Address       string `json:"address,omitempty"`
-	PID           int    `json:"pid,omitempty"`
-	ProcessName   string `json:"process_name,omitempty"`
-	SessionID     string `json:"session_id,omitempty"`
-	SessionTitle  string `json:"session_title,omitempty"`
-	ProjectID     string `json:"project_id,omitempty"`
-	ProjectName   string `json:"project_name,omitempty"`
-	Handle        string `json:"handle,omitempty"`
-	Command       string `json:"command,omitempty"`
-	Background    bool   `json:"background,omitempty"`
-	ContainerID   string `json:"container_id,omitempty"`
-	ContainerName string `json:"container_name,omitempty"`
+	Kind          LoopbackHolderKind `json:"kind"`
+	Address       string             `json:"address,omitempty"`
+	PID           int                `json:"pid,omitempty"`
+	ProcessName   string             `json:"process_name,omitempty"`
+	SessionID     string             `json:"session_id,omitempty"`
+	SessionTitle  string             `json:"session_title,omitempty"`
+	ProjectID     string             `json:"project_id,omitempty"`
+	ProjectName   string             `json:"project_name,omitempty"`
+	Handle        string             `json:"handle,omitempty"`
+	Command       string             `json:"command,omitempty"`
+	Background    bool               `json:"background,omitempty"`
+	ContainerID   string             `json:"container_id,omitempty"`
+	ContainerName string             `json:"container_name,omitempty"`
 }
 
 // LoopbackPublishedContainer
