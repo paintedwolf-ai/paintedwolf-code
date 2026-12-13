@@ -96,6 +96,16 @@
       "fixture_ids": [
         "cd-operands-valid",
         "cd-rejection"
+      ],
+      "path_frame": "reviewed",
+      "activity": [
+        {
+          "when": "always",
+          "group": "Inspecting environment",
+          "label": "Change directory",
+          "phase": "inspect",
+          "role": "context"
+        }
       ]
     },
     {
@@ -212,7 +222,8 @@
         "basename-option-s-suffix",
         "basename-option-a-multiple",
         "basename-option-z-zero"
-      ]
+      ],
+      "path_frame": "direct"
     },
     {
       "name": "dirname",
@@ -289,7 +300,8 @@
       "fixture_ids": [
         "dirname-operands-valid",
         "dirname-rejection"
-      ]
+      ],
+      "path_frame": "direct"
     },
     {
       "name": "realpath",
@@ -454,6 +466,15 @@
         "realpath-option-z-zero",
         "realpath-option-relativeto",
         "realpath-option-relativebase"
+      ],
+      "path_frame": "reviewed",
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "Check file info",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -567,6 +588,15 @@
         "readlink-option-f",
         "readlink-option-e-canonicalizeexisting",
         "readlink-option-m-canonicalizemissing"
+      ],
+      "path_frame": "reviewed",
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "Check file info",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -656,7 +686,8 @@
         "native_path-operands-valid",
         "native_path-rejection",
         "native_path-option-0"
-      ]
+      ],
+      "path_frame": "reviewed"
     },
     {
       "name": "source",

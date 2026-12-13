@@ -1,5 +1,6 @@
 description: >-
   The user answers through this tool. Parks until answered; one request at a time. Prefer choices.
+path_arguments: []
 schema:
   type: object
   properties:

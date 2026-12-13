@@ -1,4 +1,5 @@
 description: Propose a workflow run on the current session. The host records the proposal; an explicit human action starts it.
+path_arguments: []
 schema:
   type: object
   properties:

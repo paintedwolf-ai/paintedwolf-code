@@ -312,10 +312,11 @@ func TestDevStoreEveningReplaySavedApprovalsList(t *testing.T) {
 	}))
 	h := &handler
 
-	base := time.Date(2026, 12, 6, 16, 12, 29, 0, time.UTC)
+	base := time.Now().UTC().Truncate(time.Second).Add(-7 * time.Hour)
 	chatID := "33333333-3333-3333-3333-333333333333"
 	projectID := "44444444-4444-4444-4444-444444444444"
-	exp7d := base.Add(7 * 24 * time.Hour)
+	pytestGrantedAt := base.Add(2*time.Hour + 40*time.Minute)
+	exp7d := pytestGrantedAt.Add(7 * 24 * time.Hour)
 
 	swiftPM := pathgrant.Canonical(filepath.Join(t.TempDir(), "swiftpm"))
 	tempItems := pathgrant.Canonical(filepath.Join(t.TempDir(), "TemporaryItems"))
@@ -347,7 +348,7 @@ func TestDevStoreEveningReplaySavedApprovalsList(t *testing.T) {
 		{
 			ID: "grant_evening_04_pytest", Scope: hitl.ApprovalGrantScopeProject, ProjectID: projectID,
 			Title: hitl.TitleAllowForThisProject, Coverage: "run pytest@9.2.0",
-			GrantedAt: base.Add(2*time.Hour + 40*time.Minute), ExpiresAt: &exp7d, ExpiresWhen: hitl.ExpiresIn7DaysOrRevoked, ReaskWhen: "version changes",
+			GrantedAt: pytestGrantedAt, ExpiresAt: &exp7d, ExpiresWhen: hitl.ExpiresIn7DaysOrRevoked, ReaskWhen: "version changes",
 			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPackageCoordinate, Pattern: "pytest@9.2.0"},
 		},
 		{

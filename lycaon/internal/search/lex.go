@@ -303,6 +303,13 @@ func skipSpace(s string, i int) int {
 	return i
 }
 
+// timeBoundError reports a value a time-bound field could not parse.
+func timeBoundError(offset int, field string, err error) *ParseError {
+	parseErr := newParseError(offset, ParseErrInvalidValue, field, field+": "+err.Error())
+	parseErr.TimeBound = true
+	return parseErr
+}
+
 func newParseError(offset int, kind ParseErrorKind, field, message string) *ParseError {
 	return &ParseError{Offset: offset, Kind: kind, Field: field, Message: message}
 }

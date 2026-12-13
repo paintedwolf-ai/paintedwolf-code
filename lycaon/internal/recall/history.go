@@ -18,7 +18,19 @@ const historyBodyRunes = 4096
 type ErrHistoryCoordinates struct {
 	Field  string
 	Reason string
+	Defect HistoryDefect
 }
+
+// HistoryDefect classifies which history coordinate a request got wrong.
+type HistoryDefect string
+
+const (
+	HistoryDefectNone   HistoryDefect = ""
+	HistoryDefectMode   HistoryDefect = "mode"
+	HistoryDefectBounds HistoryDefect = "bounds"
+	HistoryDefectBody   HistoryDefect = "body"
+	HistoryDefectSearch HistoryDefect = "search"
+)
 
 func (e *ErrHistoryCoordinates) Error() string { return "recall: " + e.Reason }
 

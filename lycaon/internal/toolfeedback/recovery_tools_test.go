@@ -296,30 +296,28 @@ func TestBinaryReadRecoveryRequiresOfferedViewerAndSupportedFormat(t *testing.T)
 	bp := stockBlockPlane(t)
 	for _, supported := range []bool{false, true} {
 		for _, offered := range [][]string{nil, {}, {"view_image"}, {"command"}, {"view_image", "command"}} {
-			for _, image := range []bool{false, true} {
-				t.Run(fmt.Sprintf("supported=%v/offered=%v/image=%v", supported, offered, image), func(t *testing.T) {
-					ctx := t.Context()
-					if offered != nil {
-						ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered).WithPrograms(func(string) bool { return true }))
-					}
-					err := bp.RejectObservation(ctx, "read", "fixture", nil, &toolrejection.ToolReject{Code: "READ_BINARY_DENIED", Data: map[string]any{
-						"path": "asset", "bytes": 4, "reason": "binary", "is_image": image, "workspace_image_supported": supported,
-						"can_view_image": true, "can_stat": true,
-					}})
-					refusal, ok := guidance.RefusalFromError(err)
-					if !ok || refusal.Copy == nil {
-						t.Fatalf("missing OAR recovery: %v", err)
-					}
-					fix := refusal.Copy["fix"]
-					viewer := supported && slices.Contains(offered, "view_image")
-					if strings.Contains(fix, "`view_image(") != viewer {
-						t.Fatalf("incorrect viewer remedy: %s", fix)
-					}
-					if strings.Contains(fix, "perceive") {
-						t.Fatalf("recovery overclaimed evidence: %s", fix)
-					}
-				})
-			}
+			t.Run(fmt.Sprintf("supported=%v/offered=%v", supported, offered), func(t *testing.T) {
+				ctx := t.Context()
+				if offered != nil {
+					ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered).WithPrograms(func(string) bool { return true }))
+				}
+				err := bp.RejectObservation(ctx, "read", "fixture", nil, &toolrejection.ToolReject{Code: "READ_BINARY_DENIED", Data: map[string]any{
+					"path": "asset", "bytes": 4, "reason": "binary", "workspace_image_supported": supported,
+					"can_view_image": true, "can_stat": true,
+				}})
+				refusal, ok := guidance.RefusalFromError(err)
+				if !ok || refusal.Copy == nil {
+					t.Fatalf("missing OAR recovery: %v", err)
+				}
+				fix := refusal.Copy["fix"]
+				viewer := supported && slices.Contains(offered, "view_image")
+				if strings.Contains(fix, "`view_image(") != viewer {
+					t.Fatalf("incorrect viewer remedy: %s", fix)
+				}
+				if strings.Contains(fix, "perceive") {
+					t.Fatalf("recovery overclaimed evidence: %s", fix)
+				}
+			})
 		}
 	}
 }

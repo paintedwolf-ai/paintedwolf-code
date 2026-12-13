@@ -61,37 +61,26 @@ func KeyMaterialWritePaths() []string { return keyMaterialPathsResolved() }
 // an exception. CLI credential files outside this floor stay readable.
 func KeyMaterialReadDenyPaths() []string { return keyMaterialPathsResolved() }
 
-var osCredentialStoreRelDirs = []string{
-	filepath.Join("Library", "Keychains"),
-	filepath.Join(".local", "share", "keyrings"),
-	filepath.Join(".local", "share", "kwalletd"),
-	filepath.Join("AppData", "Roaming", "Microsoft", "Credentials"),
-	filepath.Join("AppData", "Local", "Microsoft", "Credentials"),
-	filepath.Join("AppData", "Local", "Microsoft", "Vault"),
+// OSCredentialStores are the key-material paths the operating system's
+// credential stores occupy; Readable are the store directories a credential
+// store grant opens for reading as a whole. Boot passes the key-material pack's
+// declaration in each Request; the zero value keeps every key-material path on
+// the key-material floor and lets a credential store grant open no directory.
+type OSCredentialStores struct {
+	Paths    []string
+	Readable []string
 }
 
-// OSCredentialStoreReadDenyPaths returns the resolved OS credential store paths
-// within the catalogued key-material read floor.
-func OSCredentialStoreReadDenyPaths() []string {
-	var raw []string
-	for _, p := range catalogedKeyMaterialPaths() {
-		rel := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(p), "~/"), "/")
-		if rel == "" || strings.HasPrefix(rel, "/") {
-			continue
-		}
-		cleanRel := filepath.Clean(rel)
-		for _, storeRel := range osCredentialStoreRelDirs {
-			if cleanRel == storeRel {
-				raw = append(raw, p)
-				break
-			}
-		}
-	}
-	return resolveEach(expandHomePaths(raw))
+// CredentialStoreAccess is one action's credential-store floor input: the
+// declared OS credential stores and whether the action holds a grant to read
+// them.
+type CredentialStoreAccess struct {
+	Granted  bool
+	Declared OSCredentialStores
 }
 
-func isOSCredentialStoreDenyPath(p string) bool {
-	for _, storePath := range OSCredentialStoreReadDenyPaths() {
+func (s OSCredentialStores) denies(p string) bool {
+	for _, storePath := range resolveEach(expandHomePaths(s.Paths)) {
 		if PathEqual(p, storePath) {
 			return true
 		}
@@ -158,11 +147,6 @@ var darwinLoginKeychainFiles = []string{
 	"login.keychain",
 }
 
-var linuxCredentialStoreRelDirs = []string{
-	filepath.Join(".local", "share", "keyrings"),
-	filepath.Join(".local", "share", "kwalletd"),
-}
-
 // darwinLoginKeychainLiterals returns the exact login keychain database paths
 // admitted read-only when CredentialStore is granted.
 func darwinLoginKeychainLiterals() []string {
@@ -215,18 +199,9 @@ func darwinLoginKeychainMetadataDirs() []string {
 	return out
 }
 
-// linuxCredentialStoreReadRoots returns the Secret Service and KWallet store
+// credentialStoreReadRoots returns the declared readable OS credential store
 // directories admitted read-only when CredentialStore is granted.
-func linuxCredentialStoreReadRoots() []string {
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return nil
-	}
-	shareLexical := filepath.Clean(filepath.Join(home, ".local", "share"))
-	shareCanonical := fspath.CanonicalPath(shareLexical)
-	if shareCanonical == "" {
-		shareCanonical = shareLexical
-	}
+func credentialStoreReadRoots(stores OSCredentialStores) []string {
 	controlRoots := controlPlaneReadDenyRootsResolved()
 	seen := map[string]bool{}
 	var out []string
@@ -243,10 +218,12 @@ func linuxCredentialStoreReadRoots() []string {
 		seen[p] = true
 		out = append(out, p)
 	}
-	for _, rel := range linuxCredentialStoreRelDirs {
-		base := filepath.Base(rel)
-		expectedCanonical := filepath.Join(shareCanonical, base)
-		lexical := filepath.Clean(filepath.Join(home, rel))
+	for _, lexical := range expandHomePaths(stores.Readable) {
+		parent := fspath.CanonicalPath(filepath.Dir(lexical))
+		if parent == "" {
+			parent = filepath.Dir(lexical)
+		}
+		expectedCanonical := filepath.Join(parent, filepath.Base(lexical))
 		resolved := fspath.CanonicalPath(lexical)
 		if resolved == "" {
 			resolved = expectedCanonical

@@ -32,20 +32,28 @@ fixtures:
     target_files: ['~/.age/keys.txt']
 - rule: password-stores
   positive:
-  - command: security add-generic-password -s api -w hunter2
-    target_files: ['~/Library/Keychains/login.keychain-db']
   - command: pass insert work/deploy
     target_files: ['~/.password-store/work/deploy.gpg']
-  - command: secret-tool store --label=api service api
-    target_files: ['~/.local/share/keyrings/login.keyring']
-  - command: cp wallet.kwl ~/.local/share/kwalletd/kdewallet.kwl
-    target_files: ['~/.local/share/kwalletd/kdewallet.kwl']
-  - command: cmdkey /add:github.com /user:dev /pass:secret
-    target_files: ['~/AppData/Local/Microsoft/Credentials/DFBE70A7E5CC19A398EBF1B96859CE5D']
   negative:
-  - command: cp wallet.kwl ~/.local/share/kwalletd-backup/kdewallet.kwl
-    target_files: ['~/.local/share/kwalletd-backup/kdewallet.kwl']
   - command: pass show work/deploy > notes.txt
     target_files: ['~/code/app/notes.txt']
   - command: pass insert work/deploy --help
     target_files: ['~/.password-store/work/deploy.gpg']
+- rule: os-keychains
+  positive:
+  - command: security add-generic-password -s api -w hunter2
+    target_files: ['~/Library/Keychains/login.keychain-db']
+  - command: cmdkey /add:github.com /user:dev /pass:secret
+    target_files: ['~/AppData/Local/Microsoft/Credentials/DFBE70A7E5CC19A398EBF1B96859CE5D']
+  negative:
+  - command: security add-generic-password -s api -w hunter2 --help
+    target_files: ['~/Library/Keychains/login.keychain-db']
+- rule: os-secret-services
+  positive:
+  - command: secret-tool store --label=api service api
+    target_files: ['~/.local/share/keyrings/login.keyring']
+  - command: cp wallet.kwl ~/.local/share/kwalletd/kdewallet.kwl
+    target_files: ['~/.local/share/kwalletd/kdewallet.kwl']
+  negative:
+  - command: cp wallet.kwl ~/.local/share/kwalletd-backup/kdewallet.kwl
+    target_files: ['~/.local/share/kwalletd-backup/kdewallet.kwl']

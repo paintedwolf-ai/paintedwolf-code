@@ -31,7 +31,7 @@ func TestDefaultConfinementProtectsBundledKWalletStore(t *testing.T) {
 		writeFixtureFile(t, filepath.Join(store, name))
 	}
 	writeFixtureFile(t, sibling)
-	c, on := confine.DefaultConfinement(confine.Request{Roots: []string{t.TempDir()}})
+	c, on := confine.DefaultConfinement(confine.Request{Roots: []string{t.TempDir()}, OSCredentialStores: osCredentialStores})
 	if !on || c == nil {
 		t.Fatal("default confinement must be available")
 	}

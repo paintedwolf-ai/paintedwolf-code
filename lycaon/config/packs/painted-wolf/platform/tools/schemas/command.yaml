@@ -12,6 +12,7 @@ description_effects:
     `external -- NAME` runs the installed binary that shares a native name.
   network_egress: >-
     HTTP requests with `curl`.
+path_arguments: []
 schema:
   type: object
   properties:

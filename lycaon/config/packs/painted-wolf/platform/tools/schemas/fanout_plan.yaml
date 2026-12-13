@@ -3,6 +3,7 @@ description: >-
   then workflow_advance. Stamping records the plan only; it does not enqueue workers.
   In the worker phase, dispatch each leg with task and its host-issued
   workflow_work_id. Recover incomplete legs within the plan's attempt allowance.
+path_arguments: []
 schema:
   type: object
   required: [legs]

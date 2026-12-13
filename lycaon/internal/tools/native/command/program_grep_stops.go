@@ -29,7 +29,7 @@ func stateGrepStops(e *programEvaluation) {
 		"grep_stop_line":                 first.Line,
 		"grep_record_bytes":              first.RecordBytes,
 		"grep_stop_resource":             first.Resource,
-		"grep_stop_memory":               first.Resource == "evaluation_memory_bytes",
+		"grep_stop_memory":               first.Memory,
 		"grep_lines_emitted_before_stop": first.LinesEmitted,
 		"grep_pattern_literal":           searches[0].PatternLiteral,
 		"grep_stopped_count":             len(inputs),

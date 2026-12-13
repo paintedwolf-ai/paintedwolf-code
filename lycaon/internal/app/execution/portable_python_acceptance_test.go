@@ -18,6 +18,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -38,7 +39,7 @@ func buildInstalledExecutionRuntime(t *testing.T) (execution.Runtime, string) {
 	t.Setenv(configdir.EnvConfigDir, cfgDir)
 
 	catalog := extpackstest.StockCatalog(t)
-	rt, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
+	rt, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t), confine.OSCredentialStores{})
 	testutil.FailErr(t, "execution.Build with staged engine-root image", err)
 	if rt.Host.Commands.PortablePython() == nil {
 		t.Fatal("expected execution.Build to auto-wire portablepython.Service")
@@ -420,7 +421,7 @@ func checkInstalledScratchIsolation(t *testing.T, ctx context.Context, rt execut
 	testutil.FailErr(t, "plant orphan scratch file", os.WriteFile(filepath.Join(orphanDir, "leftover.tmp"), []byte("stale"), 0o600))
 
 	catalog := extpackstest.StockCatalog(t)
-	restarted, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
+	restarted, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t), confine.OSCredentialStores{})
 	testutil.FailErr(t, "restart execution.Build for orphan scratch sweep", err)
 	t.Cleanup(func() {
 		if svc := restarted.Host.Commands.PortablePython(); svc != nil {

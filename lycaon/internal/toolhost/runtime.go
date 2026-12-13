@@ -57,6 +57,9 @@ type RuntimeConfig struct {
 	PrivateGit *privategit.Manager
 	// PortablePython optionally wires a compiled Portable Python service into the direct `python` tool.
 	PortablePython *portablepython.Service
+	// OSCredentialStores are the key-material pack's declared OS credential
+	// stores loaded at boot.
+	OSCredentialStores confine.OSCredentialStores
 }
 
 // NewRuntime loads sandbox, profiles, native tools, and constructs the executor chain.
@@ -144,6 +147,7 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	}
 	policy := toolexecution.NewApprovalPolicyEngine(profilePolicy, approvalGate)
 	executor := toolexecution.NewExecutor(policy, registry, toolprofiles.DefaultToolProfileID)
+	executor.Boundary.SetOSCredentialStores(cfg.OSCredentialStores)
 
 	executor.Metadata.SetPythonAvailability(runtime.Commands.PortablePythonAvailable)
 	runtime.Executor = executor

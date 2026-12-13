@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scopedstore"
@@ -111,7 +112,7 @@ func UnreachableNames(c *Catalog, corpus string, reachable map[string]bool) []st
 		add(name)
 	}
 	if !reachable[toolcontract.ReachCommandMutation] {
-		for _, name := range toolcontract.MutatingMixedModeInvocationsIn(corpus) {
+		for _, name := range commandmode.MutatingMixedModeInvocationsIn(corpus) {
 			add(name)
 		}
 	}

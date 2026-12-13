@@ -48,7 +48,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 	if int64(len(stages)) > f.e.limits["pipeline_stages"] {
 		return f.refuseLimit(s.SyntaxLocation, "pipeline_stages", int64(len(stages)))
 	}
-	run, err := f.beginRecorded(ctx, s.SyntaxLocation, "|")
+	run, err := f.beginRecorded(ctx, s.SyntaxLocation, toolcontract.ConstructPipeline)
 	if err != nil {
 		return err
 	}
@@ -243,7 +243,7 @@ func (g *frame) stage(ctx context.Context, s commandsurface.Statement) stageResu
 	out := stageResult{err: err, redirects: redirects}
 	_, stopped := g.state.latch.Stop()
 	if last := g.state.last; last != nil && (stopped || last.Result.Status == g.state.control.Status()) {
-		out.executionID, out.result, out.cause, out.external = last.Identity.ExecutionID, last.Result, last.Diagnostic, last.Command == "external"
+		out.executionID, out.result, out.cause, out.external = last.Identity.ExecutionID, last.Result, last.Diagnostic, toolcontract.IsExternalLaunchForm(last.Command)
 		return out
 	}
 	out.executionID = uuid.NewString()

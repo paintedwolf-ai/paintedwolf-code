@@ -194,7 +194,7 @@ func TestAgentEffectBatchAdmitsBeforeIntentAndReleasesAbandonment(t *testing.T) 
 	testutil.FailErr(t, "limited memory", err)
 	_, err = service.PrepareEffects(t.Context(), limited, []sourceeffect.Plan{effect})
 	var limit *toolcontract.ProgramMemoryLimitError
-	if !errors.As(err, &limit) || limit.Account != "state" {
+	if !errors.As(err, &limit) || limit.LimitID != "program_state_bytes" {
 		t.Fatalf("pending-record admission error=%v", err)
 	}
 	var count int

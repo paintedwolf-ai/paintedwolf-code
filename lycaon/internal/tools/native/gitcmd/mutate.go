@@ -30,17 +30,11 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 		out.w = io.Discard
 	}
 	spec := p.command.spec
+	if p.operationMode.ReadOnly {
+		status, err := p.run(ctx, tc, streams)
+		return settle(status, err, spec.Name)
+	}
 	switch spec.Name {
-	case "git stash":
-		if len(p.command.beforeDash) > 0 && p.command.beforeDash[0] == "show" {
-			status, err := p.run(ctx, tc, streams)
-			return settle(status, err, spec.Name)
-		}
-	case "git clean":
-		if has(p.Argv, "-n") {
-			status, err := p.run(ctx, tc, streams)
-			return settle(status, err, spec.Name)
-		}
 	case "git init":
 		return runInit(ctx, p, tc, out, stderr)
 	case "git clone":
@@ -48,7 +42,7 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 	case "git apply":
 		return runApply(ctx, p, tc, streams, out, stderr)
 	}
-	write := spec.Name != "git ls-remote" && !bisectReads[spec.Name]
+	write := spec.Name != "git ls-remote" && !spec.ReadsOnly()
 	dir, repo, status, err := resolveCommandRepo(ctx, p, tc, stderr, write)
 	if err != nil || status != 0 {
 		return settle(status, err, spec.Name)

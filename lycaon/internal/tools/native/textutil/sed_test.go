@@ -143,7 +143,7 @@ func TestSedGNUForms(t *testing.T) {
 	if h.read("gnu") != "p\np\n" {
 		t.Fatalf("gnu %q", h.read("gnu"))
 	}
-	modes := map[string]string{"sed p": "stream-script", "sed -i p f": "-i", "sed -I x p f": "-i", "sed 'w out'": "w-command", "sort -o x": "-o", "uniq a b": "OUTPUT-supplied", "uniq": "stdin-input-only", "tac": ""}
+	modes := map[string]string{"sed p": "stream-script", "sed -i p f": "-i", "sed -I x p f": "-i", "sed 'w out'": "w-command", "sort -o x": "-o", "uniq a b": "OUTPUT-supplied", "uniq": "stdin-input-only", "tac": "always"}
 	for source, mode := range modes {
 		words := strings.Fields(strings.ReplaceAll(source, "'", ""))
 		if source == "sed 'w out'" {

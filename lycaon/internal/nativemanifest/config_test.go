@@ -216,3 +216,15 @@ func TestMultiRootRejectsAnUnknownTool(t *testing.T) {
 		t.Fatalf("error should name the tool: %v", err)
 	}
 }
+
+// Command activity is one manifest's declaration: a second one is refused.
+func TestCommandActivityIsDeclaredByOneManifest(t *testing.T) {
+	cfg, err := nativemanifest.Load()
+	testutil.FailErr(t, "nativemanifest.Load", err)
+	if len(cfg.CommandActivity.Operations) == 0 || len(cfg.CommandActivity.Defaults) == 0 {
+		t.Fatalf("bundled manifests declare no command activity: %+v", cfg.CommandActivity)
+	}
+	if err := cfg.Absorb(nativemanifest.Config{CommandActivity: cfg.CommandActivity}); err == nil {
+		t.Fatal("command activity declared in two manifests was merged")
+	}
+}

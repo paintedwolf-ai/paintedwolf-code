@@ -404,10 +404,13 @@ func TestNoteNativeFileMutationCustody(t *testing.T) {
 	var nilRun *programRun
 	applyFixtureCustody(t, nilRun, "rm", nil)
 
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "catalog", err)
 	store := newFakeProvenanceStore()
 	store.seed("sess-1", "src.txt", "https://ext.example/src.txt")
 	rmRun := &programRun{
 		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}},
+		catalog: catalog,
 		custody: store,
 	}
 	applyFixtureCustody(t, rmRun, "rm", []commandprogram.PathTarget{{Path: "src.txt"}})
@@ -417,6 +420,7 @@ func TestNoteNativeFileMutationCustody(t *testing.T) {
 
 	cpRun := &programRun{
 		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}},
+		catalog: catalog,
 		custody: store,
 	}
 	applyFixtureCustody(t, cpRun, "cp", []commandprogram.PathTarget{
@@ -473,12 +477,14 @@ func applyFixtureCustody(t *testing.T, run *programRun, action string, targets [
 }
 
 func TestCopyAndMoveRequireSourceCustodyBeforeChangingDestination(t *testing.T) {
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "catalog", err)
 	for _, action := range []string{"cp", "mv"} {
 		t.Run(action, func(t *testing.T) {
 			fault := errors.New("custody store unavailable")
 			store := newFakeProvenanceStore()
 			store.lookupErr = fault
-			run := &programRun{tc: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "worker"}}, custody: store}
+			run := &programRun{tc: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "worker"}}, catalog: catalog, custody: store}
 			run.addCustodyFile("destination", []string{"https://example.invalid/previous"})
 			targets := []commandprogram.PathTarget{{Path: "source"}, {Path: "destination", Write: true}}
 			result, err := run.invokeWithFileCustody(t.Context(), action, targets, func() (toolcontract.ProducerResult, error) {

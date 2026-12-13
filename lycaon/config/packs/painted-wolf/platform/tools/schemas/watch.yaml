@@ -1,5 +1,6 @@
 tags: [process, sync]
 description: "Observe conditions asynchronously; returns a handle and watch_match condition for wait (call wait directly if blocked now). One-off <=30d in this chat: omit standing, use delivery wake for idle turns, and state in one sentence when you return. Recurring, new-chat, or >30d: set standing, state schedule + top proposal card in one sentence (never ask chat confirmation), name overlapping_standing, and never poll or loop."
+path_arguments: []
 schema:
   type: object
   properties:

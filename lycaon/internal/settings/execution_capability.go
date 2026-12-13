@@ -43,7 +43,7 @@ func executionCapabilityDecision(result *hitl.ApprovalResult) bool {
 		return false
 	}
 	for _, fact := range result.Decision.Cited {
-		if fact.Key == "boundary.execution" {
+		if fact.Key == gate.ExecutionBoundaryFact {
 			return true
 		}
 	}

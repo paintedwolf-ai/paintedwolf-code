@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
@@ -102,10 +103,14 @@ func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 	if f1.NoRecoveryRoute || f1.ReachableDirectPython == nil || f1.AdmittedExternalRunner == nil {
 		t.Fatalf("expected direct python + admitted external runner, got %+v", f1)
 	}
-	if !slices.Equal(f1.ReachableDirectPython.ModeArgs, []string{"code", "script", "module"}) ||
-		!slices.Equal(f1.ReachableDirectPython.OptionalArgs, []string{"cwd", "args"}) ||
-		strings.Contains(f1.ReachableDirectPython.CallableForm, "mode=") {
-		t.Fatalf("python call form must match real schema (code/script/module, cwd, args), got %+v", f1.ReachableDirectPython)
+	form := f1.ReachableDirectPython
+	if len(form.ModeArgs) == 0 || len(form.OptionalArgs) == 0 {
+		t.Fatalf("python call form names no mode or optional arguments: %+v", form)
+	}
+	for _, arg := range append(slices.Clone(form.ModeArgs), form.OptionalArgs...) {
+		if !strings.Contains(form.CallableForm, arg+"=") || slices.Contains(toolcontract.GrantIdentityNeutralArgs("python"), arg) {
+			t.Fatalf("python call form %q must spell %q and no grant-neutral argument", form.CallableForm, arg)
+		}
 	}
 
 	// 2. Direct Python NOT offered, requestable via request_tools(need="python").

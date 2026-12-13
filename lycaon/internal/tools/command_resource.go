@@ -2,7 +2,6 @@ package tools
 
 import (
 	"errors"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -13,15 +12,12 @@ import (
 func commandResourceUnit(id string) string {
 	if catalog, err := toolcontract.LanguageV1(); err == nil {
 		for _, limit := range catalog.Language.Limits {
-			if limit.ID == id && limit.Unit != "" {
+			if limit.ID == id {
 				return limit.Unit
 			}
 		}
 	}
-	if strings.HasSuffix(id, "_bytes") {
-		return "bytes"
-	}
-	return "items"
+	return ""
 }
 
 // CommandLimitExceeded reports the reached catalog limit and actual counters.
@@ -43,18 +39,10 @@ func CommandResourceRejection(err error) error {
 	if !errors.As(err, &memory) {
 		return err
 	}
-	var id string
-	switch memory.Account {
-	case "working":
-		id = "evaluation_memory_bytes"
-	case "state":
-		id = "program_state_bytes"
-	case "session_spill_bytes":
-		id = memory.Account
-	default:
+	if memory.LimitID == "" {
 		return err
 	}
-	rejection := CommandLimitExceeded(id, memory.Maximum, memory.Observed)
+	rejection := CommandLimitExceeded(memory.LimitID, memory.Maximum, memory.Observed)
 	if reject := toolrejection.AsToolReject(rejection); reject != nil {
 		if memory.Requested > 0 {
 			reject.Data["held_bytes"], reject.Data["requested_bytes"] = memory.Held, memory.Requested

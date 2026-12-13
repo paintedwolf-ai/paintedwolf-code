@@ -1,6 +1,7 @@
 tags: [process, sync]
 description: >-
   Park without a worker slot. Omit conditions for a timer; use until_complete to avoid periodic wakes.
+path_arguments: []
 schema:
   type: object
   properties:

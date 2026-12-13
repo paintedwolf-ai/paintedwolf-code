@@ -4,6 +4,7 @@ description: >-
   held pty, then return the settled vt grid. Never send known plaintext passwords,
   tokens, or passphrases. An opaque {{paintedwolf-secret:…}} reference is allowed when the
   interactive prompt is the consuming boundary; the host resolves and screens it.
+path_arguments: []
 schema:
   type: object
   properties:

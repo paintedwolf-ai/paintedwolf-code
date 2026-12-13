@@ -109,7 +109,7 @@ func TestExpansionChargesProgramMemory(t *testing.T) {
 	scope := testScope(t, memory, []string{"V=" + strings.Repeat("v", 512)})
 	_, err = expander.ExpandFields(t.Context(), scope, parsedWords(t, `: a"$V"b`)[1])
 	var exhausted *toolcontract.ProgramMemoryLimitError
-	if !errors.As(err, &exhausted) || exhausted.Account != "working" {
+	if !errors.As(err, &exhausted) || exhausted.LimitID != toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountWorking) {
 		t.Fatalf("err = %v, want working memory refusal", err)
 	}
 	if memory.InUse().Working != 0 {

@@ -110,11 +110,11 @@ func batch7AuthorityScope(site rejectinventory.Site) bool {
 		"internal/toolexecution/invocation_capability_review.go":
 		return true
 	case "internal/toolexecution/direct_ip_capability.go":
-		return site.Line == 240 ||
-			site.Line == 409 ||
-			site.Line == 419 ||
-			site.Line == 433 ||
-			site.Line == 435
+		return site.Line == 241 ||
+			site.Line == 410 ||
+			site.Line == 420 ||
+			site.Line == 434 ||
+			site.Line == 436
 	default:
 		return false
 	}
@@ -189,7 +189,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		},
 	}
 
-	// 1. direct_ip_capability.go:240 — approved without runtime permit.
+	// 1. direct_ip_capability.go:241 — approved without runtime permit.
 	execDirectIPNoRuntime := newBatch7Executor(t)
 	execDirectIPNoRuntime.Approvals.SetCheckpointManager(
 		ctx,
@@ -208,7 +208,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/toolexecution.Capabilities.directIPRuntime",
 	)
 
-	// 2. direct_ip_capability.go:409,419,433 — checkpoint rejected.
+	// 2. direct_ip_capability.go:410,420,434 — checkpoint rejected.
 	execDirectIPRejected := newBatch7Executor(t)
 	execDirectIPRejected.Approvals.SetCheckpointManager(
 		ctx,
@@ -227,7 +227,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
 	)
 
-	// 3. direct_ip_capability.go:435 — default branch (approved without Result.Approved).
+	// 3. direct_ip_capability.go:436 — default branch (approved without Result.Approved).
 	execDirectIPDefault := newBatch7Executor(t)
 	execDirectIPDefault.Approvals.SetCheckpointManager(
 		ctx,

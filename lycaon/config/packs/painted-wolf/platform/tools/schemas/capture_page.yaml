@@ -4,6 +4,7 @@ description: >-
   HTTP server replacement) or capture a running localhost url + process_handle in a headless
   browser: one-shot open→act→snapshot→close returning screenshot/filmstrip/timeline, DOM
   structure, console errors, and network requests. Prefer page_* for live/authenticated state.
+path_arguments: [path]
 schema:
   type: object
   properties:

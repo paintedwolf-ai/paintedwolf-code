@@ -20,10 +20,10 @@ func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRu
 	t.Helper()
 	path := pathgrant.Canonical(filepath.Join(t.TempDir(), "state"))
 	access := pathgrant.AccessWrite
-	target := "write_root"
+	target := api.ApprovalTargetKindWriteRoot
 	if read {
 		access = pathgrant.AccessRead
-		target = "read_path"
+		target = api.ApprovalTargetKindReadPath
 	}
 	scope := ApprovalGrantScopeChat
 	title := TitleAllowForThisChat
@@ -34,7 +34,7 @@ func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRu
 	}
 	action := ProposedAction{
 		Invocation: ActionInvocation{
-			Tool:     target,
+			Tool:     string(target),
 			Args:     map[string]any{"path": path},
 			ActionID: "call",
 		},
@@ -44,7 +44,7 @@ func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRu
 		},
 	}
 	grant := ApprovalGrant{
-		ID: "grant_" + target, Scope: scope, ChatSessionID: "session", ProjectID: "project",
+		ID: "grant_" + string(target), Scope: scope, ChatSessionID: "session", ProjectID: "project",
 		Predicate: ApprovalGrantPredicate{
 			Category: ApprovalGrantCategoryPath,
 			Pattern:  path,

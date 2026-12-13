@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -97,6 +98,8 @@ func parseCommand(spec toolcontract.CommandSpecification, argv commandprogram.Fi
 	rule := readForms[spec.Name]
 	if rule == nil {
 		rule = mutateForms[spec.Name]
+	} else if !spec.SelectsReadOnlyForm(commandmode.Facts(bound)) {
+		return nil, operandInvalid(spec, spec.Name, spec.Argv)
 	}
 	if err := rule(spec, bound); err != nil {
 		return nil, err
@@ -171,18 +174,9 @@ func blameOperands(spec toolcontract.CommandSpecification, bound commandprogram.
 	return nil
 }
 
-// branchOperands: names are patterns only with --list; otherwise Git
-// would create a branch.
-func branchOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
-	if operands := bound.Operands(); len(operands) > 0 && !has(bound, "--list") {
-		return operandInvalid(spec, operands[0].Value, "--list before a branch PATTERN")
-	}
-	return nil
-}
-
 // tagOperands: tag lists only with -l/--list.
 func tagOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
-	if !has(bound, "-l") {
+	if len(bound.Operands()) == 0 && !has(bound, "-l") {
 		return operandInvalid(spec, spec.Name, "-l or --list")
 	}
 	return nil

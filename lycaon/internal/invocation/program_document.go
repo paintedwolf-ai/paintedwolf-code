@@ -197,7 +197,7 @@ func loadReceiptPart(ctx context.Context, tx *sql.Tx, sessionID string, scope Re
 		// Ordinals are assigned densely from 1 and never reused.
 		err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(ordinal),0) FROM invocation_program_executions WHERE program_id=?`, scope.ProgramID).Scan(&part.executions)
 	} else {
-		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM invocation_program_executions e WHERE e.program_id=? `+activityExecutionFilter, scope.ProgramID, part.selection.ids, part.selection.ids).Scan(&part.executions)
+		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM invocation_program_executions e WHERE e.program_id=? `+activityExecutionFilter, scope.ProgramID, part.selection.ids, part.selection.ids, backgroundOperation, backgroundOperation).Scan(&part.executions)
 	}
 	if err != nil {
 		return part, err

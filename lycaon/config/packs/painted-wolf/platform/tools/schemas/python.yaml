@@ -3,6 +3,7 @@ description: >-
   Bundled Python for scripts, data, and PDFs. Fixed packages. No subprocesses. Paths in os.environ.
 description_effects:
   python_resolves_secrets: In os.environ, secret references resolve in requests calls.
+path_arguments: []
 schema:
   type: object
   properties:

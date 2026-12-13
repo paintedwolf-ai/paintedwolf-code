@@ -4,6 +4,7 @@ description: >-
   Non-terminal verdicts re-loop within the cap. Terminal verdicts must cite observed
   evidence paths/handles in cited_evidence or fetched URLs in cited_urls.
   Invented references reject; non-terminal verdicts need no citations.
+path_arguments: []
 schema:
   type: object
   properties:

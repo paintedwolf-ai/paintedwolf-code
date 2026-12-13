@@ -139,3 +139,20 @@ func TestServiceEnvYieldsToTheProgramsExport(t *testing.T) {
 		t.Fatalf("program export did not win: %v", got)
 	}
 }
+
+// A service's client variable replaces a launch default of the same name, so
+// a program reading the first match sees the service's value.
+func TestServiceEnvReplacesTheLaunchDefault(t *testing.T) {
+	opts := ExecOpts{Launch: LaunchPlan{}.WithReducedEnvironment().WithExtraEnv("GOCACHE=/cache/go-build"), ServiceEnv: []string{"GOCACHE=/scratch/go-build"}}
+	env, err := FinalProcessEnvironment(opts, nil)
+	testutil.FailErr(t, "service environment", err)
+	var values []string
+	for _, entry := range env {
+		if value, ok := strings.CutPrefix(entry, "GOCACHE="); ok {
+			values = append(values, value)
+		}
+	}
+	if !slices.Equal(values, []string{"/scratch/go-build"}) {
+		t.Fatalf("GOCACHE entries %q, want only the service value", values)
+	}
+}
