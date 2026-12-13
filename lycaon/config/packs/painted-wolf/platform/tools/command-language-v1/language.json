@@ -1182,6 +1182,7 @@
     "pwd",
     "read",
     "readlink",
+    "readtags",
     "realpath",
     "replace-lines",
     "repo-map",
