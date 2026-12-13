@@ -19,8 +19,9 @@ const (
 
 var recoveryRootNames = map[string]bool{
 	"ProgramRuntime.RecoverProgramPublications": true,
-	"ProgramRuntime.recoverProgramPublication":  true,
-	"ProgramRuntime.materializeProgramOutputs":  true,
+	"commandOutputRecovery.recoverAll":          true,
+	"commandOutputRecovery.recoverOne":          true,
+	"commandOutputRecovery.materialize":         true,
 }
 
 var forbiddenCommandEntrypoints = map[string]bool{
@@ -43,8 +44,9 @@ var publicationRecovery = []invariants.Invariant{{
 	Name: "publication-recovery-never-reexecutes-or-launches",
 	Anchors: []invariants.Anchor{
 		invariants.Func(nativeCommandDir, "ProgramRuntime.RecoverProgramPublications"),
-		invariants.Func(nativeCommandDir, "ProgramRuntime.recoverProgramPublication"),
-		invariants.Func(nativeCommandDir, "ProgramRuntime.materializeProgramOutputs"),
+		invariants.Func(nativeCommandDir, "commandOutputRecovery.recoverAll"),
+		invariants.Func(nativeCommandDir, "commandOutputRecovery.recoverOne"),
+		invariants.Func(nativeCommandDir, "commandOutputRecovery.materialize"),
 	},
 	Check: checkPublicationRecoveryIsolation,
 }}

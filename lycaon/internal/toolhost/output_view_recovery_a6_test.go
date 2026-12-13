@@ -386,6 +386,37 @@ func TestCommandStreamIdentityFastPathAndSameLengthTamperRepair(t *testing.T) {
 	if string(gotStdout) != wantStdout {
 		t.Fatalf("repaired stdout = %q want %q", string(gotStdout), wantStdout)
 	}
+
+	// Contained symlink inside outputDir pointing to another regular file with
+	// identical bytes must still be refused by OpenCanonicalFile and repaired
+	// back to a real 0444 regular file.
+	decoy := filepath.Join(f.OutputDir, "decoy.txt")
+	testutil.FailErr(t, "write decoy inside outputDir", os.WriteFile(decoy, []byte(wantStdout), 0o444))
+	testutil.FailErr(t, "remove stdout for symlink", os.Remove(stdoutAbs))
+	testutil.FailErr(t, "create contained symlink", os.Symlink("decoy.txt", stdoutAbs))
+	testutil.FailErr(t, "repair contained symlink stdout", f.Runtime.EnsureCommandOutputViews(t.Context(), f.Session, f.OutputDir))
+	_, repairs4 := f.Runtime.CommandOutputRepairStats()
+	if repairs4 != 2 {
+		t.Fatalf("expected contained symlink to trigger repair (repairs=%d, want 2)", repairs4)
+	}
+	if linkInfo, err := os.Lstat(stdoutAbs); err != nil || !linkInfo.Mode().IsRegular() {
+		t.Fatalf("repaired stdout must be a regular file, not symlink: info=%v err=%v", linkInfo, err)
+	}
+
+	// Regular-file replacement with new inode and tampered bytes triggers repair.
+	replaced := filepath.Join(f.OutputDir, "replaced.tmp")
+	testutil.FailErr(t, "write replacement file", os.WriteFile(replaced, []byte(strings.Repeat("R", len(wantStdout))), 0o444))
+	testutil.FailErr(t, "swap stdout with replacement", os.Rename(replaced, stdoutAbs))
+	testutil.FailErr(t, "repair replaced stdout", f.Runtime.EnsureCommandOutputViews(t.Context(), f.Session, f.OutputDir))
+	_, repairs5 := f.Runtime.CommandOutputRepairStats()
+	if repairs5 != 3 {
+		t.Fatalf("expected replaced file to trigger repair (repairs=%d, want 3)", repairs5)
+	}
+	gotReplaced, err := os.ReadFile(stdoutAbs)
+	testutil.FailErr(t, "read repaired replaced stdout", err)
+	if string(gotReplaced) != wantStdout {
+		t.Fatalf("repaired replaced stdout = %q want %q", string(gotReplaced), wantStdout)
+	}
 	f.Runtime.ForgetCommandOutputCache(f.Session)
 }
 
