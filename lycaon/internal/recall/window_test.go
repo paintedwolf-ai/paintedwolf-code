@@ -51,7 +51,7 @@ func TestWindow11KBSingleLineJSONBody(t *testing.T) {
 	st.SetDataDir(f.dataDir)
 
 	// Build an ~11 KB single-line JSON document without newlines.
-	payload := `{"items":[` + strings.Repeat(`{"key":"alpha","token":"needle-7711","pad":"0123456789abcdef"},`, 160) + `{"key":"omega"}]}`
+	payload := `{"items":[` + strings.Repeat(`{"key":"alpha","token":"needle-7711","pad":"0123456789abcdef"},`, 190) + `{"key":"omega"}]}`
 	if len(payload) < 11*1024 {
 		t.Fatalf("fixture payload too small: %d bytes", len(payload))
 	}
@@ -111,7 +111,7 @@ func TestWindowLongLineUTF8BoundarySplitAndFollowToEnd(t *testing.T) {
 
 	// > 36 KB single line filled with multi-byte UTF-8 runes (3-byte CJK + 4-byte emoji).
 	unit := "狼🐺alpha-needle-"
-	longLine := strings.Repeat(unit, 1600)
+	longLine := strings.Repeat(unit, 2000)
 	if len(longLine) <= recall.WindowMaxBytes*2 {
 		t.Fatalf("longLine too short: %d", len(longLine))
 	}
