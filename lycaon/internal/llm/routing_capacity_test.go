@@ -789,7 +789,7 @@ func TestRoutingBlockedInitialLaneRespectsCapacityDeadlineAndKeepsAdmittedStream
 	t.Run("pre-attached empty DeliveryBudget preserves short capacity policy initial-lane bound", func(t *testing.T) {
 		sched := providerretry.CapacityRetrySchedule{WindowMs: 50, InitialBackoffMs: 10, MaxBackoffMs: 20}
 		gate := NewCapacityGate(CapacityPolicy{Retry: sched, CooldownMs: 20})
-		gate.NoteOverload("prebudget-p", "m", 20*time.Millisecond)
+		gate.NoteFailure("prebudget-p", "m", &failure.ProviderOverloadedError{Status: 503})
 
 		plane := NewUtilityPlane()
 		var writes atomic.Int32

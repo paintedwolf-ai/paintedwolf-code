@@ -276,21 +276,18 @@ func TestCompleteStreamPublishesLLMForCoordinatorTurns(t *testing.T) {
 }
 
 type recordingCostLedger struct {
-	cost.Tracker
+	cost.CostTracker
 	voided  []string
 	unknown []string
 }
 
-func (r *recordingCostLedger) RecordCall(context.Context, *cost.CallEvent) error { return nil }
+func (r *recordingCostLedger) BeginCall(context.Context, cost.UsageEvent) error { return nil }
 func (r *recordingCostLedger) VoidCall(_ context.Context, callID string) error {
 	r.voided = append(r.voided, callID)
 	return nil
 }
 func (r *recordingCostLedger) MarkCallUnknown(_ context.Context, callID string) error {
 	r.unknown = append(r.unknown, callID)
-	return nil
-}
-func (r *recordingCostLedger) FinalizeCall(context.Context, string, cost.CallFinalization) error {
 	return nil
 }
 
@@ -307,7 +304,7 @@ func (c scriptedStreamClient) Stream(ctx context.Context, req modelcall.Completi
 }
 
 func TestCollectPromptStreamReceiptAccountingOnUncertainVsAnsweredFailure(t *testing.T) {
-	sess := &api.Session{ID: "s1", ProjectDir: "/tmp/p"}
+	sess := &api.Session{ID: "s1", ProjectID: "p1"}
 
 	t.Run("definite answered 503 voids receipt", func(t *testing.T) {
 		ledger := &recordingCostLedger{}
