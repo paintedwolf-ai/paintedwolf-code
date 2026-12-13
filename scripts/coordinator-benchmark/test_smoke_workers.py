@@ -436,6 +436,7 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
             project = root / 'proj'
             project.mkdir()
             (project / 'a.txt').write_text('ok')
+            (project / 'a.txt').write_text('ok')
             self._seed_store(root)
             with sqlite3.connect(ledger_path(root)) as db:
                 db.execute('INSERT INTO worker_jobs VALUES(?,?,?)', ('j-ok', 'sess-1', '{}'))
@@ -480,6 +481,7 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
             root = pathlib.Path(tmp)
             project = root / 'proj'
             project.mkdir()
+            (project / 'a.txt').write_text('ok')
             config_directory(root).mkdir()
             outcomes_directory(root).mkdir(parents=True)
             (outcomes_directory(root) / 'job-1.json').write_text(json.dumps([{'kind': 'complete', 'code': 'OK'}]))
