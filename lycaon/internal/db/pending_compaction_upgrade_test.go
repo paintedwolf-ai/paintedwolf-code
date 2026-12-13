@@ -7,6 +7,23 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func assertNoForeignKeyViolations(t *testing.T, reader *sql.DB, version string) {
+	t.Helper()
+	rows, err := reader.QueryContext(t.Context(), `PRAGMA foreign_key_check`)
+	testutil.FailErr(t, "foreign_key_check", err)
+	defer func() {
+		testutil.FailErr(t, "close fk rows", rows.Close())
+	}()
+	var fkErrors int
+	for rows.Next() {
+		fkErrors++
+	}
+	testutil.FailErr(t, "foreign_key_check rows", rows.Err())
+	if fkErrors != 0 {
+		t.Fatalf("upgrade from %s left %d foreign key violations", version, fkErrors)
+	}
+}
+
 func TestReleasedBaselinesUpgradePendingCompactionTables(t *testing.T) {
 	ctx := t.Context()
 	for _, version := range releasedCorpusStores(t) {
@@ -27,18 +44,7 @@ func TestReleasedBaselinesUpgradePendingCompactionTables(t *testing.T) {
 						t.Fatalf("table %s missing after upgrade from %s", table, version)
 					}
 				}
-				var fkErrors int
-				rows, err := reader.QueryContext(ctx, `PRAGMA foreign_key_check`)
-				testutil.FailErr(t, "foreign_key_check", err)
-				defer func() { _ = rows.Close() }()
-				for rows.Next() {
-					fkErrors++
-				}
-				testutil.FailErr(t, "foreign_key_check rows", rows.Err())
-				testutil.FailErr(t, "close fk rows", rows.Close())
-				if fkErrors != 0 {
-					t.Fatalf("upgrade from %s left %d foreign key violations", version, fkErrors)
-				}
+				assertNoForeignKeyViolations(t, reader, version)
 				testutil.FailErr(t, "close reader", reader.Close())
 			}
 
