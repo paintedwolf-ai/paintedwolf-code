@@ -593,7 +593,7 @@ func TestFzfConcurrentSchemesAndTiebreaksRace(t *testing.T) {
 	wg.Wait()
 	close(errCh)
 	for err := range errCh {
-		t.Fatal(err)
+		testutil.FailErr(t, "concurrent fzf filter worker", err)
 	}
 }
 
