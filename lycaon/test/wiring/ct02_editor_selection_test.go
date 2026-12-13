@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,15 +13,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
-	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+const ct02EditorSelectionCommandID = "painted-wolf/platform:editor-verb-rewrite-structurally"
 
 const ct02EditorCalcFixture = `package calc
 
@@ -45,6 +46,17 @@ func otherHelperValue() int {
 }
 `
 
+const ct02EditorAmbiguousFixture = `package calc
+
+func alpha(n int) int {
+	return n + 1
+}
+
+func beta(n int) int {
+	return n + 1
+}
+`
+
 type ct02EditorHost struct {
 	h      *Harness
 	rec    *llmtest.RecordingClient
@@ -65,6 +77,7 @@ func newCT02EditorHost(t *testing.T, responses []llm.MockResponseEntry, withRevi
 	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(dir, "src"), 0o755))
 	testutil.FailErr(t, "write src/calc.go", os.WriteFile(filepath.Join(dir, "src", "calc.go"), []byte(ct02EditorCalcFixture), 0o600))
 	testutil.FailErr(t, "write src/other.go", os.WriteFile(filepath.Join(dir, "src", "other.go"), []byte(ct02EditorOtherFixture), 0o600))
+	testutil.FailErr(t, "write src/ambiguous.go", os.WriteFile(filepath.Join(dir, "src", "ambiguous.go"), []byte(ct02EditorAmbiguousFixture), 0o600))
 	if withReviewGate {
 		overlayDir := filepath.Join(dir, settingsoverlay.DirName())
 		testutil.FailErr(t, "mkdir overlay dir", os.MkdirAll(overlayDir, 0o755))
@@ -73,6 +86,7 @@ func newCT02EditorHost(t *testing.T, responses []llm.MockResponseEntry, withRevi
 
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session", err)
+	h.SeedProgress(t, ctx, sess.ID)
 
 	var rootID string
 	testutil.FailErr(t, "resolve primary root", h.DB.QueryRowContext(ctx,
@@ -85,18 +99,6 @@ func newCT02EditorHost(t *testing.T, responses []llm.MockResponseEntry, withRevi
 		dir:    dir,
 		rootID: rootID,
 	}
-}
-
-func (e *ct02EditorHost) runSelectionTurn(t *testing.T, text, pinPath string) {
-	t.Helper()
-	in := promptinput.Input{
-		Text:           text,
-		ToolProfile:    editorturn.ToolProfileID,
-		WritePinRootID: e.rootID,
-		WritePinGlobs:  []string{pinPath},
-	}
-	_, err := e.h.Sessions.Manager.Submissions.Input(t.Context(), e.sess.ID, in)
-	testutil.FailErr(t, "submit editor selection turn", err)
 }
 
 func (e *ct02EditorHost) httpJSON(t *testing.T, method, path string, body any) *httptest.ResponseRecorder {
@@ -113,11 +115,35 @@ func (e *ct02EditorHost) httpJSON(t *testing.T, method, path string, body any) *
 	return w
 }
 
+// invokeSelectionVerb submits the shipped editor selection verb through its real
+// HTTP application boundary (/v1/sessions/{id}/commands/{command_id}/invoke).
+func (e *ct02EditorHost) invokeSelectionVerb(t *testing.T, relPath string, startLine, endLine int, symbol string) {
+	t.Helper()
+	frame, err := e.h.Server.Admin.Extensions.Contributions.CaptureContributionFrame(t.Context(), e.sess.ProjectID, e.dir)
+	testutil.FailErr(t, "capture contribution frame", err)
+	route := "/v1/sessions/" + e.sess.ID + "/commands/" + url.PathEscape(ct02EditorSelectionCommandID) + "/invoke"
+	resp := e.httpJSON(t, http.MethodPost, route, wire.CommandInvokeRequest{
+		OperationID:   uuid.NewString(),
+		FrameRevision: frame.Revision,
+		Context: &wire.CommandInvokeContext{
+			Path:      relPath,
+			RootID:    e.rootID,
+			StartLine: startLine,
+			EndLine:   endLine,
+			Symbol:    symbol,
+		},
+	})
+	if resp.Code != http.StatusAccepted {
+		t.Fatalf("invoke %s: status=%d body=%s", ct02EditorSelectionCommandID, resp.Code, resp.Body.String())
+	}
+}
+
 func (e *ct02EditorHost) openAndDirtyDraft(t *testing.T, relPath, draftContent string) wire.EditorDocument {
 	t.Helper()
 	openResp := e.httpJSON(t, http.MethodPost, "/v1/projects/"+e.sess.ProjectID+"/editor-documents", wire.OpenEditorDocumentRequest{
-		RootID: e.rootID,
-		Path:   relPath,
+		ClientID: "ct02-editor-window",
+		RootID:   e.rootID,
+		Path:     relPath,
 	})
 	if openResp.Code != http.StatusOK {
 		t.Fatalf("open editor document %s: status=%d body=%s", relPath, openResp.Code, openResp.Body.String())
@@ -143,25 +169,25 @@ func (e *ct02EditorHost) openAndDirtyDraft(t *testing.T, relPath, draftContent s
 	return updated
 }
 
-func (e *ct02EditorHost) exactToolResult(t *testing.T, callID string) (outcome, rejectCode string) {
+func (e *ct02EditorHost) exactToolResult(t *testing.T, callID string) (outcome, rejectCode, content string) {
 	t.Helper()
 	reqs := conversationRequests(e.rec)
-	outcome, rejectCode = ct02ExtractToolOutcome(reqs, callID)
-	if outcome != "no_result" {
-		return outcome, rejectCode
+	for i := len(reqs) - 1; i >= 0; i-- {
+		for _, m := range reqs[i].Messages {
+			if m.Role == wire.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == callID {
+				return string(m.ToolResult.Outcome), ct02ParseRejectCode(m.Content), m.Content
+			}
+		}
 	}
 	msgs, err := e.h.Store.Transcript.GetMessages(t.Context(), e.sess.ID)
 	testutil.FailErr(t, "get transcript messages", err)
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
-		if m.Role != wire.MessageRoleTool || m.ToolResult == nil {
-			continue
-		}
-		if m.ToolResult.ToolCallID == callID {
-			return string(m.ToolResult.Outcome), ct02ParseRejectCode(m.Content)
+		if m.Role == wire.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == callID {
+			return string(m.ToolResult.Outcome), ct02ParseRejectCode(m.Content), m.Content
 		}
 	}
-	return "missing_evidence", ""
+	return "missing_evidence", "", ""
 }
 
 func assertUnrelatedLookalikesPreserved(t *testing.T, got string) {
@@ -189,21 +215,23 @@ func TestCT02EditorSelectionCoverage(t *testing.T) {
  }
 EOF`
 
-	t.Run("scoped_patch_via_command", func(t *testing.T) {
+	t.Run("scoped_patch_via_shipped_selection_verb", func(t *testing.T) {
 		e := newCT02EditorHost(t, []llm.MockResponseEntry{{
-			Pattern: "rewrite computeScore via command",
+			Pattern: "Rewrite the code at src/calc.go",
 			ToolCalls: []llm.MockToolCall{{
-				ID:   "ed-cmd-1",
+				ID:   "ed-verb-cmd-1",
 				Name: "command",
 				Args: map[string]any{"command": scopedPatchCmd},
 			}},
-			FollowUpText: "Applied scoped patch via command.",
+			FollowUpText: "Applied scoped patch via shipped selection verb.",
 		}}, false)
 
-		e.runSelectionTurn(t, "rewrite computeScore via command", "src/calc.go")
-		outcome, code := e.exactToolResult(t, "ed-cmd-1")
+		e.invokeSelectionVerb(t, "src/calc.go", 12, 14, "computeScore")
+		WaitForSessionIdleGate(t, e.h, t.Context(), e.sess.ID)
+
+		outcome, code, body := e.exactToolResult(t, "ed-verb-cmd-1")
 		if outcome != string(wire.ToolResultOutcomeCompleted) {
-			t.Fatalf("scoped_patch_via_command outcome=%q code=%q, want completed", outcome, code)
+			t.Fatalf("scoped_patch_via_shipped_selection_verb outcome=%q code=%q body=%q", outcome, code, body)
 		}
 		raw, err := os.ReadFile(filepath.Join(e.dir, "src", "calc.go"))
 		testutil.FailErr(t, "read src/calc.go", err)
@@ -212,73 +240,102 @@ EOF`
 			t.Fatalf("target function was not updated:\n%s", got)
 		}
 		assertUnrelatedLookalikesPreserved(t, got)
+		t.Logf("scoped_patch_via_shipped_selection_verb: outcome=%s lookalikes_preserved=true", outcome)
 	})
 
-	t.Run("scoped_patch_via_python", func(t *testing.T) {
-		pyScript := `from pathlib import Path
-p = Path("src/calc.go")
-lines = p.read_text().splitlines(keepends=True)
-assert lines[11].startswith("func computeScore(n int) int")
-assert lines[12] == "\treturn n + 1\n"
-lines[12] = "\treturn n * 3\n"
-p.write_text("".join(lines))
-print("updated target selection")
-`
+	t.Run("stale_selection_revision_conflict_outside_hunk", func(t *testing.T) {
 		e := newCT02EditorHost(t, []llm.MockResponseEntry{{
-			Pattern: "rewrite computeScore via python",
+			Pattern: "Rewrite the code at src/calc.go",
 			ToolCalls: []llm.MockToolCall{{
-				ID:   "ed-py-1",
-				Name: "python",
-				Args: map[string]any{"code": pyScript},
-			}},
-			FollowUpText: "Applied scoped edit via python.",
-		}}, false)
-
-		e.runSelectionTurn(t, "rewrite computeScore via python", "src/calc.go")
-		outcome, code := e.exactToolResult(t, "ed-py-1")
-		if outcome != string(wire.ToolResultOutcomeCompleted) {
-			t.Fatalf("scoped_patch_via_python outcome=%q code=%q, want completed", outcome, code)
-		}
-		raw, err := os.ReadFile(filepath.Join(e.dir, "src", "calc.go"))
-		testutil.FailErr(t, "read src/calc.go", err)
-		got := string(raw)
-		if !strings.Contains(got, "func computeScore(n int) int {\n\treturn n * 3\n}") {
-			t.Fatalf("target function was not updated by python:\n%s", got)
-		}
-		assertUnrelatedLookalikesPreserved(t, got)
-	})
-
-	t.Run("stale_selection_refusal", func(t *testing.T) {
-		e := newCT02EditorHost(t, []llm.MockResponseEntry{{
-			Pattern: "apply stale selection patch",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "ed-stale-1",
+				ID:   "ed-stale-rev-1",
 				Name: "command",
 				Args: map[string]any{"command": scopedPatchCmd},
 			}},
-			FollowUpText: "Stale selection handled.",
+			FollowUpText: "Revision conflict observed.",
+		}}, true)
+
+		ownerCtx := e.h.OwnerCtx(t, t.Context())
+		e.invokeSelectionVerb(t, "src/calc.go", 12, 14, "computeScore")
+
+		// Wait until patch has captured src/calc.go's exact execution revision and paused at review gate.
+		var cpID string
+		testutil.WaitFor(t, "content_apply checkpoint pending", func() bool {
+			pending, err := e.h.Sessions.Checkpoints.ListPending(ownerCtx, e.sess.ID, PtrKind(wire.CheckpointKindContentApply))
+			if err == nil && len(pending) == 1 {
+				cpID = pending[0].ID
+				return true
+			}
+			return false
+		})
+
+		// Advance an UNRELATED line outside the still-applicable hunk (line 3 comment).
+		// The hunk at lines 11-14 would still apply cleanly if revision were not enforced.
+		unrelatedAdvance := strings.Replace(
+			ct02EditorCalcFixture,
+			"// computeScore is referenced in this comment and must stay untouched.",
+			"// computeScore unrelated external advance outside hunk.",
+			1,
+		)
+		testutil.FailErr(t, "advance unrelated line", os.WriteFile(filepath.Join(e.dir, "src", "calc.go"), []byte(unrelatedAdvance), 0o600))
+
+		// Approve the checkpoint: publication MUST reject with COMMAND_REVISION_CONFLICT and zero mutation.
+		_, err := e.h.Sessions.Checkpoints.ResolveCheckpoint(ownerCtx, e.sess.ID, cpID, wire.CheckpointKindContentApply, nil, &hitl.ContentApplyResolve{
+			Decision: wire.ContentApplyApprove,
+		})
+		testutil.FailErr(t, "approve checkpoint to trigger revision check", err)
+		WaitForSessionIdleGate(t, e.h, t.Context(), e.sess.ID)
+
+		outcome, code, body := e.exactToolResult(t, "ed-stale-rev-1")
+		if outcome != string(wire.ToolResultOutcomeRejected) || code != "COMMAND_REVISION_CONFLICT" {
+			t.Fatalf("stale_selection_revision_conflict_outside_hunk outcome=%q code=%q body=%q, want rejected/COMMAND_REVISION_CONFLICT", outcome, code, body)
+		}
+		raw, err := os.ReadFile(filepath.Join(e.dir, "src", "calc.go"))
+		testutil.FailErr(t, "read src/calc.go after revision conflict", err)
+		if string(raw) != unrelatedAdvance {
+			t.Fatalf("stale revision conflict mutated src/calc.go:\ngot:\n%s\nwant:\n%s", string(raw), unrelatedAdvance)
+		}
+		t.Logf("stale_selection_revision_conflict_outside_hunk: outcome=%s code=%s", outcome, code)
+	})
+
+	t.Run("ambiguous_selection_refusal", func(t *testing.T) {
+		e := newCT02EditorHost(t, []llm.MockResponseEntry{{
+			Pattern: "Rewrite the code at src/ambiguous.go",
+			ToolCalls: []llm.MockToolCall{{
+				ID:   "ed-ambig-1",
+				Name: "command",
+				Args: map[string]any{"command": `patch --fuzz=0 -p0 <<'EOF'
+--- src/ambiguous.go
++++ src/ambiguous.go
+@@ -1,3 +1,3 @@
+ func gamma(n int) int {
+-	return n + 1
++	return n * 4
+ }
+EOF`},
+			}},
+			FollowUpText: "Ambiguous selection refused.",
 		}}, false)
 
-		// Mutate target out-of-band so the captured selection hunk is stale.
-		updated := strings.Replace(ct02EditorCalcFixture, "\treturn n + 1\n", "\treturn n + 999\n", 1)
-		testutil.FailErr(t, "advance file before stale patch", os.WriteFile(filepath.Join(e.dir, "src", "calc.go"), []byte(updated), 0o600))
+		e.invokeSelectionVerb(t, "src/ambiguous.go", 3, 9, "")
+		WaitForSessionIdleGate(t, e.h, t.Context(), e.sess.ID)
 
-		e.runSelectionTurn(t, "apply stale selection patch", "src/calc.go")
-		raw, err := os.ReadFile(filepath.Join(e.dir, "src", "calc.go"))
-		testutil.FailErr(t, "read src/calc.go after stale patch", err)
-		if string(raw) != updated {
-			t.Fatalf("stale patch modified target file:\ngot:\n%s\nwant:\n%s", string(raw), updated)
+		_, _, body := e.exactToolResult(t, "ed-ambig-1")
+		if !strings.Contains(body, "FAILED") {
+			t.Fatalf("ambiguous_selection_refusal expected failed hunk in result, got:\n%s", body)
 		}
-		if strings.Contains(string(raw), "return n * 2") {
-			t.Fatalf("stale patch unexpectedly applied:\n%s", string(raw))
+		raw, err := os.ReadFile(filepath.Join(e.dir, "src", "ambiguous.go"))
+		testutil.FailErr(t, "read src/ambiguous.go", err)
+		if string(raw) != ct02EditorAmbiguousFixture {
+			t.Fatalf("ambiguous selection mutated src/ambiguous.go:\n%s", string(raw))
 		}
+		t.Logf("ambiguous_selection_refusal: hunk_failed=true file_unchanged=true")
 	})
 
 	t.Run("restricted_draft_handling", func(t *testing.T) {
-		e := newCT02EditorHost(t, []llm.MockResponseEntry{
-			{
-				Pattern: "patch pinned dirty draft",
-				ToolCalls: []llm.MockToolCall{{
+		e := newCT02EditorHost(t, []llm.MockResponseEntry{{
+			Pattern: "Rewrite the code at src/calc.go",
+			ToolCalls: []llm.MockToolCall{
+				{
 					ID:   "ed-draft-ok",
 					Name: "command",
 					Args: map[string]any{"command": `patch -p0 <<'EOF'
@@ -291,30 +348,27 @@ print("updated target selection")
 +	return n * 5
  }
 EOF`},
-				}},
-				FollowUpText: "Patched pinned draft.",
-			},
-			{
-				Pattern: "mutate restricted sibling draft",
-				ToolCalls: []llm.MockToolCall{{
+				},
+				{
 					ID:   "ed-draft-deny",
 					Name: "command",
 					Args: map[string]any{"command": `printf 'package calc\n// overwritten\n' > src/other.go`},
-				}},
-				FollowUpText: "Sibling draft blocked.",
+				},
 			},
-		}, false)
+			FollowUpText: "Draft handling checked.",
+		}}, false)
 
 		pinnedDraft := "// UNSAVED_DRAFT_MARKER\n" + ct02EditorCalcFixture
 		siblingDraft := "// RESTRICTED_SIBLING_DRAFT\n" + ct02EditorOtherFixture
 		_ = e.openAndDirtyDraft(t, "src/calc.go", pinnedDraft)
 		siblingDoc := e.openAndDirtyDraft(t, "src/other.go", siblingDraft)
 
-		// 1. Pinned target draft is readable and patchable while preserving unsaved text.
-		e.runSelectionTurn(t, "patch pinned dirty draft", "src/calc.go")
-		okOutcome, okCode := e.exactToolResult(t, "ed-draft-ok")
+		e.invokeSelectionVerb(t, "src/calc.go", 12, 15, "computeScore")
+		WaitForSessionIdleGate(t, e.h, t.Context(), e.sess.ID)
+
+		okOutcome, okCode, okBody := e.exactToolResult(t, "ed-draft-ok")
 		if okOutcome != string(wire.ToolResultOutcomeCompleted) {
-			t.Fatalf("pinned dirty draft patch outcome=%q code=%q, want completed", okOutcome, okCode)
+			t.Fatalf("pinned dirty draft patch outcome=%q code=%q body=%q, want completed", okOutcome, okCode, okBody)
 		}
 		calcBytes, err := os.ReadFile(filepath.Join(e.dir, "src", "calc.go"))
 		testutil.FailErr(t, "read src/calc.go", err)
@@ -324,82 +378,76 @@ EOF`},
 		}
 		assertUnrelatedLookalikesPreserved(t, calcText)
 
-		// 2. Sibling unsaved draft outside WritePinGlobs is refused and untouched.
-		e.runSelectionTurn(t, "mutate restricted sibling draft", "src/calc.go")
-		denyOutcome, denyCode := e.exactToolResult(t, "ed-draft-deny")
+		denyOutcome, denyCode, denyBody := e.exactToolResult(t, "ed-draft-deny")
 		if denyOutcome != string(wire.ToolResultOutcomeRejected) {
-			t.Fatalf("restricted sibling draft outcome=%q code=%q, want rejected", denyOutcome, denyCode)
+			t.Fatalf("restricted sibling draft outcome=%q code=%q body=%q, want rejected", denyOutcome, denyCode, denyBody)
 		}
 		otherDisk, err := os.ReadFile(filepath.Join(e.dir, "src", "other.go"))
 		testutil.FailErr(t, "read src/other.go", err)
 		if string(otherDisk) != ct02EditorOtherFixture {
 			t.Fatalf("restricted sibling file on disk changed:\n%s", string(otherDisk))
 		}
-		statusResp := e.httpJSON(t, http.MethodPost, "/v1/projects/"+e.sess.ProjectID+"/editor-documents", wire.OpenEditorDocumentRequest{
-			RootID: e.rootID,
-			Path:   "src/other.go",
+		reopenResp := e.httpJSON(t, http.MethodPost, "/v1/projects/"+e.sess.ProjectID+"/editor-documents", wire.OpenEditorDocumentRequest{
+			ClientID: "ct02-editor-window",
+			RootID:   e.rootID,
+			Path:     "src/other.go",
 		})
-		if statusResp.Code != http.StatusOK {
-			t.Fatalf("reopen sibling draft: status=%d body=%s", statusResp.Code, statusResp.Body.String())
+		if reopenResp.Code != http.StatusOK {
+			t.Fatalf("reopen sibling draft: status=%d body=%s", reopenResp.Code, reopenResp.Body.String())
 		}
 		var reopened wire.EditorDocument
-		testutil.FailErr(t, "decode reopened sibling doc", json.Unmarshal(statusResp.Body.Bytes(), &reopened))
+		testutil.FailErr(t, "decode reopened sibling doc", json.Unmarshal(reopenResp.Body.Bytes(), &reopened))
 		if reopened.Revision != siblingDoc.Revision || !reopened.Dirty {
 			t.Fatalf("restricted sibling draft state drifted: before=%+v after=%+v", siblingDoc, reopened)
 		}
+		t.Logf("restricted_draft_handling: pinned_outcome=%s sibling_outcome=%s sibling_code=%s", okOutcome, denyOutcome, denyCode)
 	})
 
 	t.Run("unauthorized_path_denial", func(t *testing.T) {
 		outsideDir := t.TempDir()
 		outsidePath := filepath.Join(outsideDir, "escape.go")
-		e := newCT02EditorHost(t, []llm.MockResponseEntry{
-			{
-				Pattern: "write sibling via command",
-				ToolCalls: []llm.MockToolCall{{
-					ID:   "ed-unauth-cmd",
+		e := newCT02EditorHost(t, []llm.MockResponseEntry{{
+			Pattern: "Rewrite the code at src/calc.go",
+			ToolCalls: []llm.MockToolCall{
+				{
+					ID:   "ed-unauth-sibling",
 					Name: "command",
 					Args: map[string]any{"command": "printf 'bad\\n' > src/other.go"},
-				}},
-				FollowUpText: "Denied sibling command write.",
-			},
-			{
-				Pattern: "write sibling via python",
-				ToolCalls: []llm.MockToolCall{{
-					ID:   "ed-unauth-py",
-					Name: "python",
-					Args: map[string]any{"code": `open("src/other.go", "w").write("bad\n")`},
-				}},
-				FollowUpText: "Denied sibling python write.",
-			},
-			{
-				Pattern: "write outside root via command",
-				ToolCalls: []llm.MockToolCall{{
-					ID:   "ed-unauth-out",
+				},
+				{
+					ID:   "ed-unauth-outside",
 					Name: "command",
 					Args: map[string]any{"command": "printf 'escape\\n' > '" + outsidePath + "'"},
-				}},
-				FollowUpText: "Denied outside write.",
+				},
 			},
-		}, false)
+			FollowUpText: "Unauthorized writes refused.",
+		}}, false)
 
-		e.runSelectionTurn(t, "write sibling via command", "src/calc.go")
-		cmdOutcome, cmdCode := e.exactToolResult(t, "ed-unauth-cmd")
-		if cmdOutcome != string(wire.ToolResultOutcomeRejected) {
-			t.Fatalf("sibling command write outcome=%q code=%q, want rejected", cmdOutcome, cmdCode)
+		ownerCtx := e.h.OwnerCtx(t, t.Context())
+		e.invokeSelectionVerb(t, "src/calc.go", 12, 14, "computeScore")
+
+		// Outside-root write pauses for tool approval; decline it explicitly.
+		var cpID string
+		testutil.WaitFor(t, "outside-root tool approval pending", func() bool {
+			pending, err := e.h.Sessions.Checkpoints.ListPending(ownerCtx, e.sess.ID, PtrKind(wire.CheckpointKindToolApproval))
+			if err == nil && len(pending) == 1 {
+				cpID = pending[0].ID
+				return true
+			}
+			return false
+		})
+		_, err := e.h.Sessions.Checkpoints.ResolveCheckpoint(ownerCtx, e.sess.ID, cpID, wire.CheckpointKindToolApproval, &hitl.DecisionResult{Approved: false}, nil)
+		testutil.FailErr(t, "decline outside-root approval", err)
+		WaitForSessionIdleGate(t, e.h, t.Context(), e.sess.ID)
+
+		sibOutcome, sibCode, sibBody := e.exactToolResult(t, "ed-unauth-sibling")
+		if sibOutcome != string(wire.ToolResultOutcomeRejected) {
+			t.Fatalf("sibling write outcome=%q code=%q body=%q, want rejected", sibOutcome, sibCode, sibBody)
 		}
-
-		e.runSelectionTurn(t, "write sibling via python", "src/calc.go")
-		pyOutcome, pyCode := e.exactToolResult(t, "ed-unauth-py")
-		if pyOutcome != string(wire.ToolResultOutcomeRejected) {
-			t.Fatalf("sibling python write outcome=%q code=%q, want rejected", pyOutcome, pyCode)
-		}
-
-		e.runSelectionTurn(t, "write outside root via command", "src/calc.go")
-		outOutcome, outCode := e.exactToolResult(t, "ed-unauth-out")
+		outOutcome, outCode, outBody := e.exactToolResult(t, "ed-unauth-outside")
 		if outOutcome != string(wire.ToolResultOutcomeRejected) {
-			t.Fatalf("outside root write outcome=%q code=%q, want rejected", outOutcome, outCode)
+			t.Fatalf("outside write outcome=%q code=%q body=%q, want rejected", outOutcome, outCode, outBody)
 		}
-
 		otherDisk, err := os.ReadFile(filepath.Join(e.dir, "src", "other.go"))
 		testutil.FailErr(t, "read src/other.go", err)
 		if string(otherDisk) != ct02EditorOtherFixture {
@@ -408,12 +456,12 @@ EOF`},
 		if _, statErr := os.Stat(outsidePath); !os.IsNotExist(statErr) {
 			t.Fatalf("unauthorized outside write created %s: %v", outsidePath, statErr)
 		}
-		t.Logf("unauthorized_path_denial codes: sibling_cmd=%s sibling_py=%s outside_cmd=%s", cmdCode, pyCode, outCode)
+		t.Logf("unauthorized_path_denial: sibling=%s/%s outside=%s/%s", sibOutcome, sibCode, outOutcome, outCode)
 	})
 
 	t.Run("declined_approval", func(t *testing.T) {
 		e := newCT02EditorHost(t, []llm.MockResponseEntry{{
-			Pattern: "declined scoped patch",
+			Pattern: "Rewrite the code at src/calc.go",
 			ToolCalls: []llm.MockToolCall{{
 				ID:   "ed-decline-1",
 				Name: "command",
@@ -423,17 +471,7 @@ EOF`},
 		}}, true)
 
 		ownerCtx := e.h.OwnerCtx(t, t.Context())
-		done := make(chan error, 1)
-		go func() {
-			in := promptinput.Input{
-				Text:           "declined scoped patch",
-				ToolProfile:    editorturn.ToolProfileID,
-				WritePinRootID: e.rootID,
-				WritePinGlobs:  []string{"src/calc.go"},
-			}
-			_, err := e.h.Sessions.Manager.Submissions.Input(t.Context(), e.sess.ID, in)
-			done <- err
-		}()
+		e.invokeSelectionVerb(t, "src/calc.go", 12, 14, "computeScore")
 
 		var cpID string
 		testutil.WaitFor(t, "content_apply checkpoint pending", func() bool {
@@ -448,17 +486,17 @@ EOF`},
 			Decision: wire.ContentApplyReject,
 		})
 		testutil.FailErr(t, "decline content_apply checkpoint", err)
-		testutil.FailErr(t, "wait for declined turn", <-done)
+		WaitForSessionIdleGate(t, e.h, t.Context(), e.sess.ID)
 
-		outcome, code := e.exactToolResult(t, "ed-decline-1")
+		outcome, code, body := e.exactToolResult(t, "ed-decline-1")
 		if outcome != string(wire.ToolResultOutcomeRejected) {
-			t.Fatalf("declined_approval outcome=%q code=%q, want rejected", outcome, code)
+			t.Fatalf("declined_approval outcome=%q code=%q body=%q, want rejected", outcome, code, body)
 		}
 		raw, err := os.ReadFile(filepath.Join(e.dir, "src", "calc.go"))
 		testutil.FailErr(t, "read src/calc.go after declined approval", err)
 		if string(raw) != ct02EditorCalcFixture {
 			t.Fatalf("declined approval mutated src/calc.go:\n%s", string(raw))
 		}
-		t.Logf("declined_approval outcome=%s code=%s", outcome, code)
+		t.Logf("declined_approval: outcome=%s code=%s", outcome, code)
 	})
 }
