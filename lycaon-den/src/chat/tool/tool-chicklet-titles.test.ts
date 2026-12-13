@@ -12,9 +12,6 @@ import {
 const SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   read: { path: "src/main.go" },
   write: { path: "README.md" },
-  edit: { path: "pkg/foo.go" },
-  replace_lines: { path: "pkg/foo.go" },
-  code_rewrite: { path: "pkg/foo.go", pattern: "fmt.Println($A)", rewrite: "log.Info($A)" },
   request_tools: { need: "decode and hash helpers" },
   find: { name_glob: "**/*.go" },
   grep: { pattern: "TODO" },
@@ -188,6 +185,27 @@ describe("tool-chicklet-titles", () => {
       "asst",
     );
     expect(toolSummaryFields(part).title).toBe("git_status");
+  });
+
+  it("renders historical retired edit-family receipts without failing", () => {
+    for (const [tool, args] of Object.entries({
+      edit: { path: "pkg/foo.go" },
+      replace_lines: { path: "pkg/foo.go" },
+      code_rewrite: { path: "pkg/foo.go", pattern: "a", rewrite: "b" },
+    })) {
+      const part = toolPartFromCall(
+        { id: `tc-hist-${tool}`, name: tool, args },
+        {
+          id: `tr-hist-${tool}`,
+          role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
+          content: "ok",
+          tool_result: { content: "ok", outcome: "completed" },
+          created_at: "t",
+        },
+        "asst",
+      );
+      expect(toolSummaryFields(part).title.length).toBeGreaterThan(0);
+    }
   });
 
   it("titles the argument-free source_history call with its declared fallback", () => {
