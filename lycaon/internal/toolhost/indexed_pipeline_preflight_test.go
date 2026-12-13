@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func TestIndexedPipeline100kPreflightTiming(t *testing.T) {
 	}
 
 	envOn, catOn := newIndexedPipelineEnv(t, search.PlanModeAuto, 0, recordPlan)
-	envOff, _ := newIndexedPipelineEnv(t, search.PlanModeForceOff, 0, nil)
+	envOff, catOff := newIndexedPipelineEnv(t, search.PlanModeForceOff, 0, nil)
 
 	// Seed 100k files across 1,000 directories with 10 crossbar targets and 250 SearchSource declarations.
 	seed100k := func(dir string) {
@@ -51,13 +52,16 @@ func TestIndexedPipeline100kPreflightTiming(t *testing.T) {
 	seed100k(envOn.Dir)
 	seed100k(envOff.Dir)
 	warmCatalogForEnv(t, catOn, envOn)
+	warmCatalogForEnv(t, catOff, envOff)
 
 	shapes := []struct {
-		name string
-		cmd  string
+		name     string
+		cmd      string
+		wantMode string
+		wantHits int
 	}{
-		{name: "rg_files_fzf_100k", cmd: `rg --files | fzf -f 'crsbr'`},
-		{name: "readtags_fzf_100k", cmd: `readtags --project-tags -l -e -n | fzf --nth=1 -f '^SearchSourceTarget'`},
+		{name: "rg_files_fzf_100k", cmd: `rg --files | fzf -f 'crsbr'`, wantMode: "indexed_rg_fzf", wantHits: 10},
+		{name: "readtags_fzf_100k", cmd: `readtags --project-tags -l -e -n | fzf --nth=1 -f '^SearchSourceTarget'`, wantMode: "indexed_readtags_fzf", wantHits: 250},
 	}
 
 	const warmups = 2
@@ -65,14 +69,24 @@ func TestIndexedPipeline100kPreflightTiming(t *testing.T) {
 	for _, shape := range shapes {
 		t.Run(shape.name, func(t *testing.T) {
 			for range warmups {
-				_, err := envOn.Call(t, context.Background(), shape.cmd)
+				wOn, err := envOn.Call(t, context.Background(), shape.cmd)
 				testutil.FailErr(t, "warmup on", err)
-				_, err = envOff.Call(t, context.Background(), shape.cmd)
+				if r := decodePipeOutcome(t, wOn); r.Status != 0 {
+					t.Fatalf("warmup on failed: status=%d stderr=%q", r.Status, r.Stderr)
+				}
+				wOff, err := envOff.Call(t, context.Background(), shape.cmd)
 				testutil.FailErr(t, "warmup off", err)
+				if r := decodePipeOutcome(t, wOff); r.Status != 0 {
+					t.Fatalf("warmup off failed: status=%d stderr=%q", r.Status, r.Stderr)
+				}
 			}
 			var onDur, offDur []time.Duration
 			var samplePlan commandprogram.TypedPipePlan
 			for range samples {
+				plansMu.Lock()
+				lastPlan = commandprogram.TypedPipePlan{}
+				plansMu.Unlock()
+
 				t0 := time.Now()
 				outOn, errOn := envOn.Call(t, context.Background(), shape.cmd)
 				dOn := time.Since(t0)
@@ -87,9 +101,21 @@ func TestIndexedPipeline100kPreflightTiming(t *testing.T) {
 				testutil.FailErr(t, "sample off", errOff)
 
 				resOn, resOff := decodePipeOutcome(t, outOn), decodePipeOutcome(t, outOff)
-				if resOn.Status != resOff.Status || resOn.Stdout != resOff.Stdout {
-					t.Fatalf("100k parity mismatch: on status=%d len=%d off status=%d len=%d",
-						resOn.Status, len(resOn.Stdout), resOff.Status, len(resOff.Stdout))
+				if resOn.Status != 0 || resOff.Status != 0 {
+					t.Fatalf("expected status 0: on=%d (%q) off=%d (%q)", resOn.Status, resOn.Stderr, resOff.Status, resOff.Stderr)
+				}
+				if resOn.Stdout != resOff.Stdout {
+					t.Fatalf("100k parity mismatch: on len=%d off len=%d", len(resOn.Stdout), len(resOff.Stdout))
+				}
+				hits := strings.Count(resOn.Stdout, "\n")
+				if hits != shape.wantHits {
+					t.Fatalf("hit count = %d, want %d", hits, shape.wantHits)
+				}
+				if samplePlan.Mode != shape.wantMode {
+					t.Fatalf("plan mode = %q, want %q (plan=%+v)", samplePlan.Mode, shape.wantMode, samplePlan)
+				}
+				if samplePlan.MaterializedBytes >= samplePlan.LogicalBytes {
+					t.Fatalf("expected materialized < logical bytes: %+v", samplePlan)
 				}
 				onDur = append(onDur, dOn)
 				offDur = append(offDur, dOff)
@@ -99,7 +125,10 @@ func TestIndexedPipeline100kPreflightTiming(t *testing.T) {
 			p50On := onDur[len(onDur)/2]
 			p50Off := offDur[len(offDur)/2]
 			speedup := float64(p50Off) / float64(max(1, p50On))
-			t.Logf("%s: p50_on=%v p50_off=%v speedup=%.2fx plan=%+v", shape.name, p50On, p50Off, speedup, samplePlan)
+			t.Logf("%s: hits=%d p50_on=%v p50_off=%v speedup=%.2fx logical_bytes=%d materialized_bytes=%d total_records=%d candidate_records=%d plan=%+v",
+				shape.name, shape.wantHits, p50On, p50Off, speedup,
+				samplePlan.LogicalBytes, samplePlan.MaterializedBytes,
+				samplePlan.TotalLogicalRecords, samplePlan.CandidateRecords, samplePlan)
 		})
 	}
 }
