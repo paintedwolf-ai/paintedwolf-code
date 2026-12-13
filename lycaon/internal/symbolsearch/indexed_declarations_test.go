@@ -289,15 +289,11 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 	}
 	exhaustRes, err := Run(context.Background(), p2, Request{
 		Query:               "WallHit",
-		OutlineWall:         25 * time.Millisecond,
+		OutlineWall:         time.Nanosecond,
 		IndexedDeclarations: wallTwoLookup,
 		VerifyIndexedRevision: func(_, rel, _ string) bool {
 			verifyCalls++
-			if rel == "a.go" {
-				time.Sleep(40 * time.Millisecond) // exhaust OutlineWall before second hit
-				return true
-			}
-			return false
+			return rel == "a.go"
 		},
 	}, testDeclarationSearch)
 	testutil.FailErr(t, "outline wall exhaustion before stale second hit", err)

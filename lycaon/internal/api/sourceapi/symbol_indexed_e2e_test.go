@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -79,7 +78,6 @@ func TestSourceAPIColdToWarmDeclarationTransitionWithoutPrewarming(t *testing.T)
 			warmReport = rep
 			return true
 		}
-		time.Sleep(25 * time.Millisecond)
 		return false
 	})
 
