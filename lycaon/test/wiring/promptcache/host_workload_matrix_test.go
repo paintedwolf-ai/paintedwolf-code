@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -545,10 +544,15 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		jobSends := make(map[string]int)
 		jobPayloads := make(map[string]string)
 		var captured []ObservedWireAttempt
-		var inFlightWorkers atomic.Int32
-		var peakWorkers atomic.Int32
-		overlapReady := make(chan struct{})
+		inFlightDistinct := make(map[string]int)
+		peakDistinctWorkers := 0
+		firstOverlapJobID := ""
+		overlapAchieved := make(chan struct{})
 		var overlapOnce sync.Once
+		releaseHandlers := make(chan struct{})
+		var releaseOnce sync.Once
+		workloadCtx, workloadCancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer workloadCancel()
 
 		resolveWorkerJob := func(body string) (jobID, filePath, anchor string) {
 			switch {
@@ -575,23 +579,49 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 			rawStr := string(raw)
 
 			if prod == modelcall.ProducerWorker {
-				cur := inFlightWorkers.Add(1)
-				for {
-					prev := peakWorkers.Load()
-					if cur <= prev || peakWorkers.CompareAndSwap(prev, cur) {
-						break
-					}
+				workerJobID, _, _ := resolveWorkerJob(rawStr)
+				if workerJobID == "" {
+					http.Error(w, "unidentifiable worker job brief", http.StatusBadRequest)
+					return
 				}
-				if cur >= 2 {
-					overlapOnce.Do(func() { close(overlapReady) })
-				} else if faultMode == "" {
-					// Briefly hold first worker so a sibling goroutine genuinely overlaps in-flight.
+				shouldWait := false
+				mu.Lock()
+				inFlightDistinct[workerJobID]++
+				distinctCount := len(inFlightDistinct)
+				if distinctCount > peakDistinctWorkers {
+					peakDistinctWorkers = distinctCount
+				}
+				if distinctCount >= 2 {
+					overlapOnce.Do(func() { close(overlapAchieved) })
+				} else if faultMode == "" && firstOverlapJobID == "" {
+					firstOverlapJobID = workerJobID
+					shouldWait = true
+				}
+				mu.Unlock()
+				defer func() {
+					mu.Lock()
+					inFlightDistinct[workerJobID]--
+					if inFlightDistinct[workerJobID] <= 0 {
+						delete(inFlightDistinct, workerJobID)
+					}
+					mu.Unlock()
+				}()
+				if shouldWait {
+					// Synchronize deterministically on a second distinct worker arriving
+					// concurrently; abort explicitly on context cancellation or cleanup.
 					select {
-					case <-overlapReady:
-					case <-time.After(150 * time.Millisecond):
+					case <-overlapAchieved:
+					case <-r.Context().Done():
+						http.Error(w, "overlap barrier aborted: request context canceled before second distinct worker arrived", http.StatusRequestTimeout)
+						return
+					case <-workloadCtx.Done():
+						http.Error(w, "overlap barrier aborted: workload deadline expired before second distinct worker arrived", http.StatusGatewayTimeout)
+						return
+					case <-releaseHandlers:
+						http.Error(w, "overlap barrier aborted: cleanup released handler before overlap", http.StatusServiceUnavailable)
+						return
 					}
 				}
-				defer inFlightWorkers.Add(-1)
 			}
 
 			mu.Lock()
@@ -665,7 +695,12 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_u_%d", stepIdx), res, nil, "ok")
 			}
 		}))
+		// Register srv.Close first so LIFO cleanup releases blocked handlers before srv.Close waits.
 		t.Cleanup(srv.Close)
+		t.Cleanup(func() {
+			releaseOnce.Do(func() { close(releaseHandlers) })
+			workloadCancel()
+		})
 
 		var h *wiring.Harness
 		client := &re04ScreenedLoopbackClient{
@@ -696,8 +731,7 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, Model: "gpt-5.4"}, workspaceDir)
 		testutil.FailErr(t, "create ask session", err)
 
-		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 60*time.Second)
-		defer cancel()
+		ctx := h.OwnerCtx(t, workloadCtx)
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Fan out 3 parallel researcher workers to inspect worker_a.go, worker_b.go, and worker_c.go.")
 		testutil.FailErr(t, "submit worker fanout prompt", err)
 
@@ -728,8 +762,16 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		for k, v := range jobPayloads {
 			gotJobPayloads[k] = v
 		}
+		peak := peakDistinctWorkers
 		mu.Unlock()
-		return observed, reads, gotJobSends, gotJobPayloads, int(peakWorkers.Load())
+		if faultMode == "" {
+			select {
+			case <-overlapAchieved:
+			default:
+				t.Fatalf("worker_fanout overlap barrier was never closed by a second distinct worker (peak=%d)", peak)
+			}
+		}
+		return observed, reads, gotJobSends, gotJobPayloads, peak
 	}
 
 	// 1. Positive control: distinct payloads, true concurrent worker overlap (>= 2 in-flight), exact pre-declared counts.
