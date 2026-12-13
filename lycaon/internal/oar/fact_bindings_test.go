@@ -865,7 +865,7 @@ func TestReviewPublicationExercisesDeclaredTypedKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ForSource: %v", err)
 	}
-	badKey := NewFactKey[string]("paintedwolf.review_reason", oarcore.TypeInt)
+	badKey := FactKey[string]{Name: "paintedwolf.review_reason", Type: oarcore.TypeInt}
 	if err := PublishFact(srcPub, badKey, "uncited"); err == nil || !strings.Contains(err.Error(), "key type") {
 		t.Fatalf("PublishFact must reject mismatched key.Type, got %v", err)
 	}
