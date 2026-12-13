@@ -280,7 +280,19 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 		testutil.FailErr(t, "create session", err)
 		ct02PromptAndWait(t, h, sess.ID, "start background job denied")
 
-		for i, req := range conversationRequests(rec) {
+		reqs := conversationRequests(rec)
+		if len(reqs) < 2 {
+			t.Fatalf("expected >= 2 requests (initial + post-job), got %d", len(reqs))
+		}
+		jobOutcome, jobCode, jobBody := ct02FindToolResult(t, h, sess.ID, reqs, "ct02-bg-start-deny")
+		if jobOutcome != string(wire.ToolResultOutcomeCompleted) {
+			t.Fatalf("background job start failed: outcome=%q code=%q body=%q", jobOutcome, jobCode, jobBody)
+		}
+		turn1 := ct02OfferedNames(reqs[1])
+		if !slices.Contains(turn1, "command_stop") {
+			t.Fatalf("expected allowed sibling command_stop promoted after live job, got %v", turn1)
+		}
+		for i, req := range reqs {
 			if slices.Contains(ct02OfferedNames(req), "command_output") {
 				t.Fatalf("request %d promoted explicitly denied command_output", i)
 			}
@@ -288,10 +300,35 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 	})
 }
 
+func ct02FindToolResult(t *testing.T, h *Harness, sessionID string, reqs []modelcall.CompletionRequest, callID string) (outcome, code, content string) {
+	t.Helper()
+	for i := len(reqs) - 1; i >= 0; i-- {
+		for _, m := range reqs[i].Messages {
+			if m.Role == wire.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == callID {
+				return string(m.ToolResult.Outcome), ct02ParseRejectCode(m.Content), m.Content
+			}
+		}
+	}
+	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sessionID)
+	testutil.FailErr(t, "get transcript messages", err)
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role == wire.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == callID {
+			return string(m.ToolResult.Outcome), ct02ParseRejectCode(m.Content), m.Content
+		}
+	}
+	return "missing_evidence", "", ""
+}
+
 func runCT02LegacyDenyToolsCompat(t *testing.T) {
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
 		Responses: []llm.MockResponseEntry{{
-			Pattern:      "check legacy deny_tools",
+			Pattern: "check legacy deny_tools",
+			ToolCalls: []llm.MockToolCall{{
+				ID:   "ct02-legacy-write-probe",
+				Name: "command",
+				Args: map[string]any{"command": "printf 'blocked\\n' > legacy_denied.txt"},
+			}},
 			FollowUpText: "Legacy deny profile loaded.",
 		}},
 	}))
@@ -302,6 +339,7 @@ tools:
   command: sticky
   wait: sticky
 deny_tools:
+  - recall
   - write
   - edit
   - replace_lines
@@ -323,10 +361,22 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 		t.Fatal("expected model request with legacy deny_tools overlay")
 	}
 	offered := ct02OfferedNames(reqs[0])
+	// Prove override took effect via an active stock coordinator tool (recall)
+	// in addition to legacy retired names.
+	if slices.Contains(offered, "recall") {
+		t.Fatalf("override pack did not take effect: stock tool recall still offered (%v)", offered)
+	}
 	for _, denied := range []string{"write", "edit", "replace_lines", "code_rewrite", "jq_edit"} {
 		if slices.Contains(offered, denied) {
 			t.Fatalf("legacy denied tool %q appeared in offer: %v", denied, offered)
 		}
+	}
+	outcome, code, body := ct02FindToolResult(t, h, sess.ID, reqs, "ct02-legacy-write-probe")
+	if outcome != string(wire.ToolResultOutcomeRejected) {
+		t.Fatalf("expected denied write via command to be rejected, got outcome=%q code=%q body=%q", outcome, code, body)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "legacy_denied.txt")); !os.IsNotExist(statErr) {
+		t.Fatalf("denied write created legacy_denied.txt: %v", statErr)
 	}
 }
 
