@@ -2,6 +2,7 @@ package command
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -31,12 +32,15 @@ func TestFitChangedFilesExactBoundaryAndEscapedBytes(t *testing.T) {
 		ExecutedChildren: 1,
 		CompletedEffects: 3,
 	}
-	// Include quotes, backslashes, tabs, and multibyte Unicode to verify
+	// Include quotes, backslashes, tabs, newlines, and multibyte Unicode to verify
 	// literaljson.Marshal exact byte accounting.
 	effects := []string{
 		`$scratch/a"quote.yml`,
 		`$scratch/b\slash.yml`,
 		"$scratch/c\ttab-λ.yml",
+		"$scratch/d\nnewline-entry.yml",
+		"$scratch/nested/directory/longer-filename-01.yml",
+		"$scratch/nested/directory/longer-filename-02.yml",
 	}
 	full := base
 	full.ChangedFiles = effects
@@ -85,6 +89,23 @@ func TestFitChangedFilesExactBoundaryAndEscapedBytes(t *testing.T) {
 	testutil.FailErr(t, "fit pre-omitted", err)
 	if !gotPre.ChangedFilesTruncated || gotPre.OmittedChangedFiles != 5 || !slices.Equal(gotPre.ChangedFiles, effects[:1]) {
 		t.Fatalf("pre-omitted fit = %+v, want truncated with 5 omitted and 1 retained", gotPre)
+	}
+
+	// Zero-prefix tight-budget edge case: even when 0-prefix + full overflow metadata
+	// exceeds budget, serialized output must still respect <= budget whenever base fits.
+	baseEncoded, err := literaljson.Marshal(base)
+	testutil.FailErr(t, "marshal base", err)
+	for _, tightBudget := range []int{len(baseEncoded), len(baseEncoded) + 32, len(baseEncoded) + 64} {
+		gotTight, err := fitChangedFiles(base, effects, 0, tightBudget, "$output/prog-budget.effects")
+		testutil.FailErr(t, "fit tight budget", err)
+		tightBytes, err := literaljson.Marshal(gotTight)
+		testutil.FailErr(t, "marshal tight budget", err)
+		if len(tightBytes) > tightBudget {
+			t.Fatalf("tight budget %d exceeded: serialized %d bytes (%s)", tightBudget, len(tightBytes), tightBytes)
+		}
+		if len(gotTight.ChangedFiles) != 0 {
+			t.Fatalf("tight budget %d unexpectedly kept changed_files: %+v", tightBudget, gotTight.ChangedFiles)
+		}
 	}
 }
 
@@ -140,14 +161,24 @@ func TestApplyChangedFilesOverflowPublishesSessionScopedEffectsAndTruncatesConte
 		Effects: tools.InvocationEffects{Out: out},
 	}
 
-	const totalFiles = 260
+	// Exercise > tools.MaxChangedFiles (4096) AND a filename containing a literal
+	// newline to verify lossless bounded-memory spilling + unambiguous JSONL paging.
+	const totalFiles = tools.MaxChangedFiles + 9
 	wantAll := make([]string, 0, totalFiles)
 	for i := range totalFiles {
-		rel := fmt.Sprintf("nested/module-%03d/very-long-component-name-file-%03d.go", i, i)
+		var rel string
+		if i == 1 {
+			rel = "nested/with\nnewline/file-001.go"
+		} else {
+			rel = fmt.Sprintf("nested/module-%04d/very-long-component-name-file-%04d.go", i, i)
+		}
 		abs := filepath.Join(appDir, filepath.FromSlash(rel))
 		tc.RecordSourcePath(abs, api.NavigationEntryKindFile)
 		tc.RecordChangedFile(abs)
 		wantAll = append(wantAll, rel)
+	}
+	if len(out.ChangedFiles) != tools.MaxChangedFiles || out.ChangedFilesOmitted != 9 {
+		t.Fatalf("bounded accumulator = (%d retained, %d omitted), want (%d, 9)", len(out.ChangedFiles), out.ChangedFilesOmitted, tools.MaxChangedFiles)
 	}
 
 	run := &programRun{
@@ -185,30 +216,34 @@ func TestApplyChangedFilesOverflowPublishesSessionScopedEffectsAndTruncatesConte
 		t.Fatalf("serialized outcome %d bytes exceeds budget %d", len(encoded), CommandOutputBudget(tc.Host.ModelContextWindow))
 	}
 
-	// Verify owning session can read $output/prog-overflow.effects in pages without gaps or duplicates.
+	// Verify owning session can read $output/prog-overflow.effects as unambiguous
+	// JSONL in pages without gaps or duplicates, including >4096 spilled entries
+	// and filenames containing literal newlines.
 	ownReads := projectpaths.NewReadSession(nil, tc)
 	defer ownReads.Close()
 	resolved, err := ownReads.Resolve(t.Context(), "@output/prog-overflow.effects")
 	testutil.FailErr(t, "resolve own effects file", err)
 	file, err := ownReads.Open(t.Context(), resolved)
 	testutil.FailErr(t, "open own effects file", err)
-	var allLines []string
+	var allDecoded []string
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
-		allLines = append(allLines, scanner.Text())
+		var entry string
+		testutil.FailErr(t, "decode jsonl effects line", json.Unmarshal(scanner.Bytes(), &entry))
+		allDecoded = append(allDecoded, entry)
 	}
 	testutil.FailErr(t, "scan effects file", scanner.Err())
 	testutil.FailErr(t, "close effects file", file.Close())
 
-	// Simulate paged reads (page size 50) without gaps or duplicates.
+	// Simulate paged reads (page size 250) without gaps or duplicates.
 	var paged []string
-	const pageSize = 50
-	for start := 0; start < len(allLines); start += pageSize {
-		end := min(start+pageSize, len(allLines))
-		paged = append(paged, allLines[start:end]...)
+	const pageSize = 250
+	for start := 0; start < len(allDecoded); start += pageSize {
+		end := min(start+pageSize, len(allDecoded))
+		paged = append(paged, allDecoded[start:end]...)
 	}
 	if !slices.Equal(paged, wantAll) {
-		t.Fatalf("paged effects mismatch: got %d lines, want %d", len(paged), len(wantAll))
+		t.Fatalf("paged effects mismatch: got %d entries, want %d (entry[1]=%q, last=%q)", len(paged), len(wantAll), paged[1], paged[len(paged)-1])
 	}
 
 	// Verify another session cannot read owning session's effects file.

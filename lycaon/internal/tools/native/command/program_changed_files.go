@@ -1,6 +1,8 @@
 package command
 
 import (
+	"errors"
+	"io"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -53,7 +55,9 @@ func snapshotChangedFiles(tc tools.ToolContext) ([]string, int) {
 // fitChangedFiles keeps the longest prefix of effects in effect order whose
 // actual serialized JSON receipt bytes (including JSON escaping and overflow
 // metadata when truncated) fit within budget. preOmitted carries any overflow
-// already capped during in-memory collection (tools.MaxChangedFiles).
+// already spilled past tools.MaxChangedFiles. When even a zero-prefix overflow
+// receipt exceeds budget, it degrades overflow fields so the serialized outcome
+// still respects budget whenever base itself fits.
 func fitChangedFiles(base ProgramOutcome, effects []string, preOmitted, budget int, effectsPath string) (ProgramOutcome, error) {
 	if len(effects) == 0 && preOmitted == 0 {
 		return base, nil
@@ -79,6 +83,39 @@ func fitChangedFiles(base ProgramOutcome, effects []string, preOmitted, budget i
 		c.ChangedFilesPath = effectsPath
 		c.ChangedFilesTruncated = true
 		return c
+	}
+
+	// Verify whether zero-prefix overflow metadata fits the budget; if not,
+	// degrade cleanly so serialized output never exceeds budget when base fits.
+	zero := candidate(0)
+	zeroBytes, err := literaljson.Marshal(zero)
+	if err != nil {
+		return ProgramOutcome{}, err
+	}
+	if len(zeroBytes) > budget {
+		totalOmitted := preOmitted + len(effects)
+		for _, fallback := range []ProgramOutcome{
+			func() ProgramOutcome {
+				c := base
+				c.OmittedChangedFiles = totalOmitted
+				c.ChangedFilesTruncated = true
+				return c
+			}(),
+			func() ProgramOutcome {
+				c := base
+				c.ChangedFilesTruncated = true
+				return c
+			}(),
+		} {
+			b, err := literaljson.Marshal(fallback)
+			if err != nil {
+				return ProgramOutcome{}, err
+			}
+			if len(b) <= budget {
+				return fallback, nil
+			}
+		}
+		return base, nil
 	}
 
 	maxPrefix := len(effects) - 1
@@ -107,7 +144,53 @@ func fitChangedFiles(base ProgramOutcome, effects []string, preOmitted, budget i
 	return candidate(best), nil
 }
 
+// publishChangedFilesOverflow streams all recorded changed file paths (both
+// in-memory and spilled) as unambiguous JSONL (one JSON-encoded string per
+// line) into $output/<programID>.effects without loading spilled entries into
+// memory.
+func publishChangedFilesOverflow(tc tools.ToolContext, programID string) error {
+	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" || tc.Effects.Out == nil {
+		return nil
+	}
+	pr, pw := io.Pipe()
+	writeErrCh := make(chan error, 1)
+	go func() {
+		seen := make(map[string]struct{}, tools.MaxChangedFiles)
+		err := tc.Effects.Out.WalkChangedFiles(func(absPath string) error {
+			display := commandDirDisplay(tc, absPath)
+			if display == "" {
+				return nil
+			}
+			if _, dup := seen[display]; dup {
+				return nil
+			}
+			if len(seen) < tools.MaxChangedFiles {
+				seen[display] = struct{}{}
+			}
+			encoded, err := literaljson.Marshal(display)
+			if err != nil {
+				return err
+			}
+			_, err = pw.Write(append(encoded, '\n'))
+			return err
+		})
+		_ = pw.CloseWithError(err)
+		writeErrCh <- err
+	}()
+	publishErr := scratch.PublishCommandOutput(
+		tc.Host.SessionOutputDir,
+		scratch.CommandOutput{ProgramID: programID, Stream: "effects"},
+		pr,
+	)
+	_ = pr.Close()
+	writeErr := <-writeErrCh
+	return errors.Join(publishErr, writeErr)
+}
+
 func applyChangedFiles(run *programRun, out ProgramOutcome) (ProgramOutcome, error) {
+	if run.tc.Effects.Out != nil {
+		defer func() { _ = run.tc.Effects.Out.CloseChangedFilesSpool() }()
+	}
 	effects, preOmitted := snapshotChangedFiles(run.tc)
 	if len(effects) == 0 && preOmitted == 0 {
 		return out, nil
@@ -121,14 +204,10 @@ func applyChangedFiles(run *programRun, out ProgramOutcome) (ProgramOutcome, err
 	if err != nil {
 		return ProgramOutcome{}, err
 	}
-	if fitted.OmittedChangedFiles > 0 {
-		if strings.TrimSpace(run.tc.Host.SessionOutputDir) != "" {
-			body := strings.Join(effects, "\n") + "\n"
-			if err := scratch.PublishCommandOutput(
-				run.tc.Host.SessionOutputDir,
-				scratch.CommandOutput{ProgramID: programID, Stream: "effects"},
-				strings.NewReader(body),
-			); err != nil {
+	overflowed := preOmitted > 0 || fitted.ChangedFilesTruncated || fitted.OmittedChangedFiles > 0 || len(fitted.ChangedFiles) < len(effects)
+	if overflowed {
+		if fitted.ChangedFilesPath != "" {
+			if err := publishChangedFilesOverflow(run.tc, programID); err != nil {
 				return ProgramOutcome{}, err
 			}
 		}

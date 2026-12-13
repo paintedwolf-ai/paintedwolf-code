@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -74,9 +75,10 @@ type ToolInvocationOut struct {
 	mu               sync.Mutex
 	sourceLocations  map[string]struct{}
 	SourceContext    *api.SourceContext
-	changedFilesSeen map[string]struct{}
+	changedFilesSeen  map[string]struct{}
+	changedFilesSpool *scratch.ByteSpool
 	// ChangedFiles holds observed completed file effect paths in effect order,
-	// capped at MaxChangedFiles.
+	// capped in memory at MaxChangedFiles; overflow spills to changedFilesSpool.
 	ChangedFiles []string
 	// ChangedFilesOmitted counts completed file effects past MaxChangedFiles.
 	ChangedFilesOmitted int

@@ -1,8 +1,14 @@
 package tools
 
 import (
+	"bufio"
+	"encoding/json"
+	"io"
+
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // ProgramRefusalVisibility records the refusal code and whether it preceded admission.
@@ -82,7 +88,12 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 	for _, path := range child.ChangedFiles {
 		o.recordChangedFile(path)
 	}
-	if child.ChangedFilesOmitted > 0 {
+	if child.changedFilesSpool != nil {
+		_ = walkChangedFilesSpool(child.changedFilesSpool, func(path string) error {
+			o.recordChangedFile(path)
+			return nil
+		})
+	} else if child.ChangedFilesOmitted > 0 {
 		o.ChangedFilesOmitted += child.ChangedFilesOmitted
 		o.truncateSourceContext()
 	}
@@ -133,6 +144,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.ChangedFiles, o.ChangedFiles = o.ChangedFiles, nil
 	taken.ChangedFilesOmitted, o.ChangedFilesOmitted = o.ChangedFilesOmitted, 0
 	taken.changedFilesSeen, o.changedFilesSeen = o.changedFilesSeen, nil
+	taken.changedFilesSpool, o.changedFilesSpool = o.changedFilesSpool, nil
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.Listener, o.Listener = o.Listener, nil
@@ -226,6 +238,7 @@ func (o *ToolInvocationOut) recordChangedFile(absPath string) {
 	if len(o.ChangedFiles) >= MaxChangedFiles {
 		o.ChangedFilesOmitted++
 		o.truncateSourceContext()
+		o.spillChangedFile(absPath)
 		return
 	}
 	if o.changedFilesSeen == nil {
@@ -233,6 +246,90 @@ func (o *ToolInvocationOut) recordChangedFile(absPath string) {
 	}
 	o.changedFilesSeen[absPath] = struct{}{}
 	o.ChangedFiles = append(o.ChangedFiles, absPath)
+}
+
+func (o *ToolInvocationOut) spillChangedFile(absPath string) {
+	if o.changedFilesSpool == nil {
+		spool, err := scratch.NewByteSpool()
+		if err != nil {
+			return
+		}
+		o.changedFilesSpool = spool
+	}
+	encoded, err := literaljson.Marshal(absPath)
+	if err != nil {
+		return
+	}
+	_, _ = o.changedFilesSpool.Write(append(encoded, '\n'))
+}
+
+// WalkChangedFiles invokes fn for each recorded completed file effect path in
+// effect order, streaming any entries spilled beyond MaxChangedFiles without
+// loading them all into memory.
+func (o *ToolInvocationOut) WalkChangedFiles(fn func(absPath string) error) error {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	prefix := append([]string(nil), o.ChangedFiles...)
+	var reader *io.SectionReader
+	if o.changedFilesSpool != nil {
+		r, err := o.changedFilesSpool.Reader()
+		if err != nil {
+			o.mu.Unlock()
+			return err
+		}
+		reader = r
+	}
+	o.mu.Unlock()
+
+	for _, path := range prefix {
+		if err := fn(path); err != nil {
+			return err
+		}
+	}
+	if reader == nil {
+		return nil
+	}
+	return walkChangedFilesReader(reader, fn)
+}
+
+// CloseChangedFilesSpool releases any anonymous overflow spool held by o.
+func (o *ToolInvocationOut) CloseChangedFilesSpool() error {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	spool := o.changedFilesSpool
+	o.changedFilesSpool = nil
+	o.mu.Unlock()
+	if spool == nil {
+		return nil
+	}
+	return spool.Close()
+}
+
+func walkChangedFilesSpool(spool *scratch.ByteSpool, fn func(absPath string) error) error {
+	reader, err := spool.Reader()
+	if err != nil {
+		return err
+	}
+	return walkChangedFilesReader(reader, fn)
+}
+
+func walkChangedFilesReader(r io.Reader, fn func(absPath string) error) error {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 16<<10), 1<<20)
+	for scanner.Scan() {
+		var path string
+		if err := json.Unmarshal(scanner.Bytes(), &path); err != nil {
+			return err
+		}
+		if err := fn(path); err != nil {
+			return err
+		}
+	}
+	return scanner.Err()
 }
 
 // TruncateSourceContext marks the invocation's SourceContext as truncated so
