@@ -227,24 +227,49 @@ func TestUnavailableSummarizerReturnsErrorAndNoText(t *testing.T) {
 }
 
 func TestUtilityCallsPolicyOverridesEnvDefault(t *testing.T) {
-	prev := SetUtilityCallsPolicy(UtilityCallsDefault)
-	defer SetUtilityCallsPolicy(prev)
-
 	t.Setenv("LYCAON_DEV", "1")
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_LLM_MANUAL", "")
 
-	if ProviderUtilityCallsEnabled() {
-		t.Fatal("default policy should respect LYCAON_LLM_MOCK=1")
+	hostDefault := &Service{}
+	hostEnabled := &Service{}
+	hostDisabled := &Service{}
+
+	if hostDefault.UtilityCallsEnabled() {
+		t.Fatal("default host policy should respect LYCAON_LLM_MOCK=1")
 	}
-	SetUtilityCallsPolicy(UtilityCallsEnabled)
-	if !ProviderUtilityCallsEnabled() {
-		t.Fatal("UtilityCallsEnabled must permit utility calls even under LYCAON_LLM_MOCK=1")
-	}
-	SetUtilityCallsPolicy(UtilityCallsDisabled)
+	hostEnabled.SetUtilityCallsPolicy(UtilityCallsEnabled)
+	hostDisabled.SetUtilityCallsPolicy(UtilityCallsDisabled)
+
+	// Verify concurrent hosts remain isolated without global mutation leaks.
+	done := make(chan struct{}, 2)
+	go func() {
+		defer func() { done <- struct{}{} }()
+		for range 100 {
+			if !hostEnabled.UtilityCallsEnabled() {
+				t.Errorf("hostEnabled must permit utility calls even under LYCAON_LLM_MOCK=1")
+				return
+			}
+		}
+	}()
+	go func() {
+		defer func() { done <- struct{}{} }()
+		for range 100 {
+			if hostDisabled.UtilityCallsEnabled() {
+				t.Errorf("hostDisabled must disable utility calls")
+				return
+			}
+		}
+	}()
+	<-done
+	<-done
+
 	t.Setenv("LYCAON_LLM_MOCK", "")
-	if ProviderUtilityCallsEnabled() {
-		t.Fatal("UtilityCallsDisabled must disable utility calls even without mock env")
+	if !hostDefault.UtilityCallsEnabled() {
+		t.Fatal("default host policy should enable utility calls without mock env")
+	}
+	if hostDisabled.UtilityCallsEnabled() {
+		t.Fatal("hostDisabled must stay disabled even without mock env")
 	}
 }
 
