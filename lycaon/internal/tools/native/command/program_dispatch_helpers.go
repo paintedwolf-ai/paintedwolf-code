@@ -655,3 +655,23 @@ func rebindReviewedFrame(ctx context.Context, paths *projectpaths.ProgramPaths, 
 	}
 	return paths.Rebind(ctx, admitted)
 }
+
+func prepareProgramCatalogAndMemory() (toolcontract.LanguageCatalog, map[string]toolcontract.CommandSpecification, *toolcontract.ProgramMemory, error) {
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	if err != nil {
+		return toolcontract.LanguageCatalog{}, nil, nil, err
+	}
+	commands, err := compiledCommandIndex()
+	if err != nil {
+		return toolcontract.LanguageCatalog{}, nil, nil, err
+	}
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	if err != nil {
+		return toolcontract.LanguageCatalog{}, nil, nil, err
+	}
+	memory, err := toolcontract.NewProgramMemory(limits)
+	if err != nil {
+		return toolcontract.LanguageCatalog{}, nil, nil, err
+	}
+	return catalog, commands, memory, nil
+}
