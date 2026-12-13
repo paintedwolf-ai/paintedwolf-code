@@ -22,14 +22,15 @@ func TestWorkerManifestRowsBounds(t *testing.T) {
 		t.Fatalf("grounded summary rows = %+v, want nil", rows)
 	}
 
-	// Negative: ungrounded summary with empty/non-manifest content produces zero rows cleanly.
+	// Negative: ungrounded summary with non-manifest text emits only the single fallback summary row (no spurious path rows).
 	empty := api.Message{
 		ID:            "m3",
 		Content:       "no manifest paths here",
 		WorkerSummary: &api.WorkerSummaryMeta{Status: api.WorkerSummaryStatusComplete},
 	}
-	if rows := workerManifestRows("p1", "s1", empty, "2026-01-01T00:00:00Z", "assistant"); len(rows) != 0 {
-		t.Fatalf("empty manifest rows = %+v, want empty", rows)
+	fallbackRows := workerManifestRows("p1", "s1", empty, "2026-01-01T00:00:00Z", "assistant")
+	if len(fallbackRows) != 1 || fallbackRows[0].Path != "" || fallbackRows[0].Kind != "worker_manifest" {
+		t.Fatalf("fallback manifest rows = %+v, want single pathless worker_manifest row", fallbackRows)
 	}
 
 	// Positive control: valid ungrounded manifest content emits bounded worker_manifest IndexRows.
