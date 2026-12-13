@@ -342,6 +342,12 @@ func (p PromptCachePolicy) ForModel(model string) PromptCachePolicy {
 	promptCacheRules.mu.RLock()
 	rules := promptCacheRules.rules
 	promptCacheRules.mu.RUnlock()
+	return p.ForModelIn(model, rules)
+}
+
+// ForModelIn resolves the model's prompt-cache policy against one pinned rule
+// table so correlated readers stay on a single catalog revision.
+func (p PromptCachePolicy) ForModelIn(model string, rules []PromptCacheRule) PromptCachePolicy {
 	if rule, ok := modelinfo.MatchModelRuleFor(p.ModelIDNamespace, model, rules, func(r PromptCacheRule) ([]string, []string, bool) {
 		return r.Models, r.Prefixes, slices.Contains(r.Profiles, p.Profile)
 	}); ok {

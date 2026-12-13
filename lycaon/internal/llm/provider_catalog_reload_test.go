@@ -185,41 +185,82 @@ func TestModelInfoEmptyNamespaceDeclarationClearsStaleNamespaces(t *testing.T) {
 	}
 }
 
-func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
-	localPath := filepath.Join(t.TempDir(), "providers.local.yaml")
-	validA := `providers:
+const (
+	reloadRaceRevA = `providers:
   - id: openai-1
     kind: openai
     base_url: https://api.openai.com/v1
 model_thinking:
-  - models: [race-probe-a]
+  - models: [race-probe]
     style: effort_levels
 model_cutoff:
-  - models: [race-probe-a]
+  - models: [race-probe]
     cutoff: "2026-01"
+model_prompt_cache:
+  - profiles: [openai]
+    models: [race-probe]
+    mode: none
+capacity:
+  hold:
+    max_holds: 2
+    wait_ms: [100]
+    max_wait_ms: 500
+  cooldown:
+    overloaded_ms: 1000
 `
-	validB := `providers:
+	reloadRaceRevB = `providers:
   - id: openai-1
     kind: openai
     base_url: https://api.openai.com/v1
 model_thinking:
-  - models: [race-probe-b]
+  - models: [race-probe]
     style: adaptive
 model_cutoff:
-  - models: [race-probe-b]
+  - models: [race-probe]
     cutoff: "2026-02"
+model_prompt_cache:
+  - profiles: [openai]
+    models: [race-probe]
+    mode: explicit
+capacity:
+  hold:
+    max_holds: 3
+    wait_ms: [100]
+    max_wait_ms: 500
+  cooldown:
+    overloaded_ms: 1000
 `
-	invalid := `providers:
+	// reloadRaceRevC removes all local overrides (thinking, cutoff, prompt_cache, capacity).
+	reloadRaceRevC = `providers:
   - id: openai-1
     kind: openai
     base_url: https://api.openai.com/v1
+`
+	reloadRaceRejected = `providers:
+  - id: openai-1
+    kind: openai
+    base_url: https://api.openai.com/v1
+model_thinking:
+  - models: [race-probe]
+    style: budget_tokens
+model_cutoff:
+  - models: [race-probe]
+    cutoff: "2026-09"
+model_prompt_cache:
+  - profiles: [openai]
+    models: [race-probe]
+    mode: none
 capacity:
   hold:
     max_holds: -1
 `
-	testutil.FailErr(t, "write initial", os.WriteFile(localPath, []byte(validA), 0o600))
+)
+
+func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
+	localPath := filepath.Join(t.TempDir(), "providers.local.yaml")
+	testutil.FailErr(t, "write revA", os.WriteFile(localPath, []byte(reloadRaceRevA), 0o600))
 	cat, err := NewProviderCatalogAt(localPath)
-	testutil.FailErr(t, "load initial", err)
+	testutil.FailErr(t, "load revA", err)
 	t.Cleanup(func() {
 		if kinds, kErr := providerkind.Load(); kErr == nil {
 			if cfg, cErr := LoadProviderConfig(); cErr == nil {
@@ -230,44 +271,120 @@ capacity:
 		}
 	})
 
+	type observedTuple struct {
+		hasThink   bool
+		thinkStyle string
+		cutoff     string
+		cacheMode  providerprofile.PromptCacheMode
+		holdMax    int
+		hasNS      bool
+	}
+	defaultHoldMax := DefaultCapacityPolicy().HoldMax
+	validTuples := map[observedTuple]string{
+		{hasThink: true, thinkStyle: "effort_levels", cutoff: "2026-01", cacheMode: providerprofile.PromptCacheNone, holdMax: 2, hasNS: true}: "revA",
+		{hasThink: true, thinkStyle: "adaptive", cutoff: "2026-02", cacheMode: providerprofile.PromptCacheExplicit, holdMax: 3, hasNS: true}:  "revB",
+		{hasThink: false, thinkStyle: "", cutoff: "", cacheMode: providerprofile.PromptCacheImplicit, holdMax: defaultHoldMax, hasNS: true}:   "revC",
+	}
+	readTuple := func() observedTuple {
+		rev := cat.Revision()
+		if rev == nil {
+			t.Error("Revision() returned nil after load")
+			return observedTuple{}
+		}
+		think, ok := rev.MatchThinkingRule("anthropic/race-probe")
+		cutoff := rev.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "race-probe")
+		cache := rev.PromptCacheForModel(providerprofile.PromptCachePolicy{Profile: "openai", Mode: providerprofile.PromptCacheImplicit}, "race-probe")
+		return observedTuple{
+			hasThink:   ok,
+			thinkStyle: think.Style,
+			cutoff:     cutoff,
+			cacheMode:  cache.Mode,
+			holdMax:    rev.Capacity.HoldMax,
+			hasNS:      slices.Contains(rev.Namespaces, providerkind.ModelIDNamespaceVendorSlash),
+		}
+	}
+
+	var (
+		mu       sync.Mutex
+		seenRevs = make(map[string]int)
+		badTuple *observedTuple
+		started  sync.WaitGroup
+		wg       sync.WaitGroup
+	)
 	done := make(chan struct{})
-	var wg sync.WaitGroup
-	for range 4 {
+	const readers = 4
+	started.Add(readers)
+	for range readers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			cache := providerprofile.PromptCachePolicy{Profile: "openai", Mode: providerprofile.PromptCacheImplicit}
+			first := true
 			for {
+				got := readTuple()
+				mu.Lock()
+				if name, ok := validTuples[got]; ok {
+					seenRevs[name]++
+				} else if badTuple == nil {
+					cp := got
+					badTuple = &cp
+				}
+				mu.Unlock()
+				if first {
+					first = false
+					started.Done()
+				}
 				select {
 				case <-done:
 					return
 				default:
-					_ = cat.List()
-					_ = cat.CapacityPolicy()
-					_ = modelinfo.ActiveModelIDNamespaces()
-					_, _ = modelinfo.MatchThinkingRule("race-probe-a")
-					_, _ = modelinfo.MatchThinkingRule("race-probe-b")
-					_ = ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "race-probe-a")
-					_ = cache.ForModel("race-probe-a")
 				}
 			}
 		}()
 	}
-	for i := range 12 {
-		switch i % 3 {
-		case 0:
-			testutil.FailErr(t, "write B", os.WriteFile(localPath, []byte(validB), 0o600))
-			testutil.FailErr(t, "reload B", cat.Reload())
-		case 1:
-			testutil.FailErr(t, "write invalid", os.WriteFile(localPath, []byte(invalid), 0o600))
-			if err := cat.Reload(); err == nil {
-				t.Fatal("expected reload error for invalid capacity")
+	started.Wait()
+
+	steps := []struct {
+		name    string
+		yaml    string
+		wantErr bool
+	}{
+		{"rejected-after-A", reloadRaceRejected, true},
+		{"revB", reloadRaceRevB, false},
+		{"rejected-after-B", reloadRaceRejected, true},
+		{"revC-overrides-removed", reloadRaceRevC, false},
+		{"rejected-after-C", reloadRaceRejected, true},
+		{"revA-again", reloadRaceRevA, false},
+		{"revB-again", reloadRaceRevB, false},
+		{"revC-final", reloadRaceRevC, false},
+	}
+	for _, step := range steps {
+		testutil.FailErr(t, "write "+step.name, os.WriteFile(localPath, []byte(step.yaml), 0o600))
+		err := cat.Reload()
+		if step.wantErr {
+			if err == nil {
+				t.Fatalf("%s: expected reload error, got nil", step.name)
 			}
-		case 2:
-			testutil.FailErr(t, "write A", os.WriteFile(localPath, []byte(validA), 0o600))
-			testutil.FailErr(t, "reload A", cat.Reload())
+			continue
 		}
+		testutil.FailErr(t, "reload "+step.name, err)
+		got := readTuple()
+		name, ok := validTuples[got]
+		if !ok {
+			t.Fatalf("post-%s tuple invalid: %+v", step.name, got)
+		}
+		mu.Lock()
+		seenRevs[name]++
+		mu.Unlock()
 	}
 	close(done)
 	wg.Wait()
+
+	if badTuple != nil {
+		t.Fatalf("concurrent reader observed mixed or rejected revision tuple: %+v", *badTuple)
+	}
+	for _, want := range []string{"revA", "revB", "revC"} {
+		if seenRevs[want] == 0 {
+			t.Fatalf("never observed valid complete revision %s (seen=%v)", want, seenRevs)
+		}
+	}
 }

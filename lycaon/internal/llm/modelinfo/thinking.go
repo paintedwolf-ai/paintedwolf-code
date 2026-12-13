@@ -356,3 +356,11 @@ func MatchThinkingRuleIn(model string, rules []ThinkingRule) (ThinkingRule, bool
 		return r.Models, r.Prefixes, true
 	})
 }
+
+// MatchThinkingRuleInWithNamespaces resolves model against rules using one
+// pinned namespace list so callers read both tables from the same revision.
+func MatchThinkingRuleInWithNamespaces(namespaces []providerkind.ModelIDNamespace, model string, rules []ThinkingRule) (ThinkingRule, bool) {
+	return matchModelRuleWithNamespaces(namespaces, model, rules, func(r ThinkingRule) ([]string, []string, bool) {
+		return r.Models, r.Prefixes, true
+	})
+}

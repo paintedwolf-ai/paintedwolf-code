@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/catalogruntime"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -131,6 +132,7 @@ type ProviderCatalog struct {
 	entries     *catalogruntime.Catalog[CatalogEntry]
 	capacity    CapacityPolicy
 	diagnostics []ProviderCatalogDiagnostic
+	revision    atomic.Pointer[CatalogRevision]
 }
 
 // Diagnostics returns typed settings diagnostics recorded on the last Reload.
@@ -302,8 +304,13 @@ func (c *ProviderCatalog) Reload() error {
 		}
 	}
 
+	namespaces := kinds.ModelIDNamespaces()
+	rev := newCatalogRevision(namespaces, thinkingRules, cutoffRules, promptCacheRules, capacity)
+
 	c.mu.Lock()
-	modelinfo.SetCatalogRules(kinds.ModelIDNamespaces(), thinkingRules)
+	c.revision.Store(rev)
+	activeCatalogRevision.Store(rev)
+	modelinfo.SetCatalogRules(namespaces, thinkingRules)
 	SetModelCutoffRules(cutoffRules)
 	providerprofile.SetPromptCacheRules(promptCacheRules)
 	c.templates = templates
