@@ -19,21 +19,25 @@ import (
 )
 
 type outcomeAuthRuleSpy struct {
-	calls      []rules.EvalContext
-	denyTool   string
-	denyTarget string
+	calls       []rules.EvalContext
+	denyTool    string
+	denyTarget  string
+	deniedCount int
 }
 
 func (s *outcomeAuthRuleSpy) Evaluate(_ context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error) {
 	s.calls = append(s.calls, eval)
 	if s.denyTool != "" && eval.ToolName == s.denyTool {
+		s.deniedCount++
 		return &rules.RuleOutcome{Allowed: false, RejectCode: "POLICY_REVOKED", Message: "revoked"}, nil
 	}
 	if s.denyTarget != "" {
 		if h, _ := eval.ToolArgs["handle"].(string); h == s.denyTarget {
+			s.deniedCount++
 			return &rules.RuleOutcome{Allowed: false, RejectCode: "TARGET_REVOKED", Message: "target revoked"}, nil
 		}
 		if id, _ := eval.ToolArgs["id"].(string); id == s.denyTarget {
+			s.deniedCount++
 			return &rules.RuleOutcome{Allowed: false, RejectCode: "TARGET_REVOKED", Message: "target revoked"}, nil
 		}
 	}
@@ -75,8 +79,10 @@ func TestProductionOutcomeAuthorizerRestartPermittedAndRevoked(t *testing.T) {
 		ViewName: "job.output", TargetHandle: "job-restart-1", ArgsDigest: jobRec.ArgsDigest,
 	}
 	_, err = outcomes.SettleWithOutcome(ctx, recorder, invocation.Settlement{
-		Status:  api.InvocationStatusCompleted,
-		Invoked: true,
+		Status:       api.InvocationStatusCompleted,
+		Invoked:      true,
+		EvidenceKind: string(contract.Evidence()),
+		EvidenceRef:  "msg-job",
 	}, invocation.OutcomeRecord{
 		Tuple:   jobTuple,
 		Outcome: api.ToolResultOutcomeCompleted,
@@ -106,16 +112,19 @@ func TestProductionOutcomeAuthorizerRestartPermittedAndRevoked(t *testing.T) {
 		Outcome:    api.ToolResultOutcomeCompleted,
 	}, []byte(`{"view":"terminal.output","data":{"id":"pty-restart-1","text":"persisted-pty-body"}}`)))
 
-	// Simulate host restart with fresh OutcomeStore, fresh session.Host, and
-	// the real production newOutcomeAuthorizer over the same SQLite database.
-	freshOutcomes := invocation.NewOutcomeStore(sqlDB, dataDir)
-	freshMgr := session.NewHost(st, session.Models{Limits: settings.DefaultSessionLimits()}, nil)
+	// Close and reopen the SQLite database to exercise an actual restart with
+	// fresh store, OutcomeStore, session.Host, and production newOutcomeAuthorizer.
+	testutil.FailErr(t, "close db before restart", sqlDB.Close())
+	reopenedDB := testdbfixture.OpenPath(t, dbPath)
+	freshStore := store.NewSQL(reopenedDB)
+	freshOutcomes := invocation.NewOutcomeStore(reopenedDB, dataDir)
+	freshMgr := session.NewHost(freshStore, session.Models{Limits: settings.DefaultSessionLimits()}, nil)
 	freshMgr.Coordinator.Guards.SetRuntimeRules(loadProfileRuntimeRules())
 	spy := &outcomeAuthRuleSpy{}
 	freshMgr.Coordinator.Guards.SetRules(spy)
-	prodAuth := newOutcomeAuthorizer(st, freshMgr)
+	prodAuth := newOutcomeAuthorizer(freshStore, freshMgr)
 
-	// 1. Permitted job.output recovery after restart passes handle + required cursor.
+	// 1. Permitted job.output recovery after restart reaches EvaluateInvoke with handle + cursor=0.
 	unanswered, err := freshOutcomes.ListCompletedBoundWithoutResult(ctx, sess.ID)
 	testutil.FailErr(t, "list unanswered after restart", err)
 	var jobItem *invocation.UnansweredBoundOutcome
@@ -133,37 +142,65 @@ func TestProductionOutcomeAuthorizerRestartPermittedAndRevoked(t *testing.T) {
 	if len(jobView.Body) == 0 || jobView.Record.Tuple.TargetHandle != "job-restart-1" {
 		t.Fatalf("unexpected restarted job outcome: %+v", jobView)
 	}
-	var sawCommandOutputCursor bool
+	var sawRecallJob, sawCommandOutputCursor bool
 	for _, call := range spy.calls {
+		if call.ToolName == "recall" {
+			sawRecallJob = true
+		}
 		if call.ToolName == "command_output" && call.ToolArgs["handle"] == "job-restart-1" && call.ToolArgs["cursor"] == "0" {
 			sawCommandOutputCursor = true
 		}
 	}
-	if !sawCommandOutputCursor {
-		t.Fatalf("expected production authorizer to pass handle+cursor=0 to command_output policy check, calls=%+v", spy.calls)
+	if !sawRecallJob || !sawCommandOutputCursor {
+		t.Fatalf("expected production authorizer to evaluate recall and command_output(handle+cursor=0), calls=%+v", spy.calls)
 	}
 
-	// 2. Permitted terminal.output durable held lookup after restart succeeds.
+	// 2. Permitted terminal.output durable held lookup after restart reaches EvaluateInvoke with id.
+	spy.calls = nil
 	ptyView, err := freshOutcomes.LoadByHeldHandle(ctx, sess.ID, testdbseed.DefaultProjectID, "held-pty-restart-1", prodAuth)
 	testutil.FailErr(t, "load permitted terminal.output held handle after restart", err)
 	if len(ptyView.Body) == 0 || ptyView.Record.Tuple.TargetHandle != "pty-restart-1" {
 		t.Fatalf("unexpected restarted pty outcome: %+v", ptyView)
 	}
+	var sawRecallPTY, sawTerminalReadID bool
+	for _, call := range spy.calls {
+		if call.ToolName == "recall" {
+			sawRecallPTY = true
+		}
+		if call.ToolName == "terminal_read" && call.ToolArgs["id"] == "pty-restart-1" {
+			sawTerminalReadID = true
+		}
+	}
+	if !sawRecallPTY || !sawTerminalReadID {
+		t.Fatalf("expected production authorizer to evaluate recall and terminal_read(id), calls=%+v", spy.calls)
+	}
 
-	// 3. Revoked target/operation on the SAME session/project after restart fails closed.
+	// 3. Revoked target/operation on the SAME session/project after restart fails closed at the policy evaluator.
 	spy.denyTarget = "job-restart-1"
+	deniedBefore := spy.deniedCount
 	if _, err := freshOutcomes.LoadUnansweredBody(ctx, *jobItem, prodAuth); !errors.Is(err, invocation.ErrOutcomeUnauthorized) {
 		t.Fatalf("expected ErrOutcomeUnauthorized when job target is revoked, got %v", err)
 	}
+	if spy.deniedCount != deniedBefore+1 {
+		t.Fatalf("expected job target revocation to fail at policy evaluator (deniedCount %d -> %d)", deniedBefore, spy.deniedCount)
+	}
 	spy.denyTarget = ""
 	spy.denyTool = "terminal_read"
+	deniedBefore = spy.deniedCount
 	if _, err := freshOutcomes.LoadByHeldHandle(ctx, sess.ID, testdbseed.DefaultProjectID, "held-pty-restart-1", prodAuth); !errors.Is(err, invocation.ErrOutcomeUnauthorized) {
 		t.Fatalf("expected ErrOutcomeUnauthorized when terminal_read is revoked, got %v", err)
 	}
+	if spy.deniedCount != deniedBefore+1 {
+		t.Fatalf("expected terminal_read revocation to fail at policy evaluator (deniedCount %d -> %d)", deniedBefore, spy.deniedCount)
+	}
 
-	// 4. Empty target handle fails closed.
+	// 4. Empty target handle fails closed without invoking policy rules.
 	spy.denyTool = ""
+	spy.calls = nil
 	if err := prodAuth(ctx, invocation.OutcomeTuple{SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID, ViewName: "job.output"}); !errors.Is(err, invocation.ErrOutcomeUnauthorized) {
 		t.Fatalf("expected ErrOutcomeUnauthorized for empty target handle, got %v", err)
+	}
+	if len(spy.calls) != 0 {
+		t.Fatalf("expected empty target handle to fail before policy evaluation, got calls=%+v", spy.calls)
 	}
 }
