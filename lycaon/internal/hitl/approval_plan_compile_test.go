@@ -129,7 +129,16 @@ func TestCompileCheckpointApprovalPlanExecutionCapabilities(t *testing.T) {
 			req := CheckpointRequest{
 				SessionID:  "session-1",
 				ToolCallID: "call-1",
-				Decision:   &gate.Decision{Primary: api.GateCapabilityWidening, Posture: gate.PostureStrict},
+				Decision: &gate.Decision{
+					Primary: api.GateCapabilityWidening,
+					Posture: gate.PostureStrict,
+					Cited: []gate.Fact{{
+						Gate:   api.GateCapabilityWidening,
+						Key:    gate.ExecutionBoundaryFact,
+						Value:  tc.name,
+						Source: "boundary",
+					}},
+				},
 				ProposedAction: &ProposedAction{
 					Invocation:   ActionInvocation{Tool: "command"},
 					Presentation: ActionPresentation{Command: "git status"},
