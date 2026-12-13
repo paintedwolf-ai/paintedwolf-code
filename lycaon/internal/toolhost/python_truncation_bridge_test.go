@@ -191,4 +191,7 @@ func TestRecordCommandPythonRuntimeFactPreservesInitiatingToolAndConcurrentStage
 	if !sawVerify || !sawCommand {
 		t.Fatalf("expected both verify and command initiating tools preserved, sawVerify=%v sawCommand=%v", sawVerify, sawCommand)
 	}
+	if out.PythonReceiptID != "" {
+		t.Fatalf("stage fact recording must not mutate outer-envelope PythonReceiptID, got %q", out.PythonReceiptID)
+	}
 }
