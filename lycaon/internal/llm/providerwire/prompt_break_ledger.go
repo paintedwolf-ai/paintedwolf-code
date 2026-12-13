@@ -386,24 +386,31 @@ func evaluateBreakLedger(
 		changes = append(changes, ch)
 	}
 
-	// 3b. Detect unexplained wire drift on merged multi-source blocks whose
-	// serialized ContentDigest changed while none of their constituent sources changed.
+	// 3b. Detect unexplained wire drift on merged multi-source blocks. When
+	// ExpectedMergedDigest is provided, compare the actual serialized wire
+	// ContentDigest directly against the expected projection of current fragments
+	// (catching simultaneous authorized A edit + unexplained serialized B drift).
 	for _, wb := range wireBlocks {
 		if len(wb.Sources) <= 1 || wb.ContentDigest == ([sha256.Size]byte{}) {
 			continue
 		}
-		prevDig, existed := prev.mergedBlocks[mergedBlockKey(wb)]
-		if !existed || prevDig == wb.ContentDigest {
-			continue
-		}
-		anySourceChanged := false
-		for _, sp := range wb.Sources {
-			if changedIDs[sp.SourceID] {
-				anySourceChanged = true
-				break
+		drifted := false
+		if wb.ExpectedMergedDigest != ([sha256.Size]byte{}) {
+			drifted = wb.ContentDigest != wb.ExpectedMergedDigest
+		} else {
+			prevDig, existed := prev.mergedBlocks[mergedBlockKey(wb)]
+			if existed && prevDig != wb.ContentDigest {
+				anySourceChanged := false
+				for _, sp := range wb.Sources {
+					if changedIDs[sp.SourceID] {
+						anySourceChanged = true
+						break
+					}
+				}
+				drifted = !anySourceChanged
 			}
 		}
-		if !anySourceChanged {
+		if drifted {
 			unattributed++
 			changes = append(changes, observability.PromptCacheSemanticChange{
 				Tier:          string(wb.Sources[0].Tier),

@@ -217,4 +217,38 @@ func TestBreakLedgerResolvesCapturedWireBlocksAndDetectsAdapterMutation(t *testi
 	if unattrDrift != 1 || len(chDrift) != 1 || chDrift[0].ReceiptReason != "adapter_merged_block_drift" {
 		t.Fatalf("merged-block unexplained wire drift missed: unattr=%d changes=%+v", unattrDrift, chDrift)
 	}
+
+	// Simultaneous authorized A edit + unexplained serialized B mutation on merged block:
+	// ExpectedMergedDigest catches the serialized drift even though constituent A changed legally!
+	wbSimul := []modelcall.WireBlockProvenance{{
+		Section:              modelcall.ModelInputSystem,
+		BlockIndex:           0,
+		ContentDigest:        sha256.Sum256([]byte("core-v2\n\nagents-MUTATED-BY-ADAPTER")),
+		ExpectedMergedDigest: sha256.Sum256([]byte("core-v2\n\nagents-v1")),
+		Sources: []modelcall.PromptSourceSpan{
+			{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v2"))},
+			{SourceID: "standing:agents", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("agents-v1"))},
+		},
+	}}
+	chSimul, _, unattrSimul := evaluateBreakLedger(baseCoalesced, true, []modelcall.PromptSourceEntry{s1Edited, s2}, []modelcall.PromptChangeReceipt{receipt}, wbSimul, policy, "ns-merged", false, false, false, modelcall.TokenUsage{Present: true, PromptTokens: 50, CacheCreationInputTokens: 50})
+	if unattrSimul != 1 {
+		t.Fatalf("simultaneous authorized A + unexplained serialized B drift missed: unattr=%d changes=%+v", unattrSimul, chSimul)
+	}
+
+	// Stale gen:0 summary receipt must NOT authorize a gen:0 -> gen:1 removal!
+	staleBase := newBreakBaseline([]modelcall.PromptSourceEntry{
+		{SourceID: "history:m1", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 1, OrdThrough: 1, Revision: "gen:0", ContentDigest: sha256.Sum256([]byte("r1"))},
+		{SourceID: "history:m2", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 2, OrdThrough: 2, Revision: "gen:0", ContentDigest: sha256.Sum256([]byte("r2"))},
+	}, nil, "ns-gen", [sha256.Size]byte{})
+	staleCur := []modelcall.PromptSourceEntry{
+		{SourceID: "history:summary:s1", Tier: modelcall.PromptSourceTierHistory, Revision: "gen:1", ContentDigest: sha256.Sum256([]byte("sum1"))},
+	}
+	staleReceipts := []modelcall.PromptChangeReceipt{
+		{Kind: modelcall.ReceiptSummaryPublished, Tier: modelcall.PromptSourceTierHistory, OrdFrom: 1, OrdThrough: 2, Revision: "gen:0"},
+		{Kind: modelcall.ReceiptSummaryPublished, Tier: modelcall.PromptSourceTierHistory, SourceID: "history:summary:s1", Revision: "gen:1"},
+	}
+	_, _, unattrStale := evaluateBreakLedger(staleBase, true, staleCur, staleReceipts, nil, policy, "ns-gen", false, false, false, modelcall.TokenUsage{Present: true, PromptTokens: 50, CacheCreationInputTokens: 50})
+	if unattrStale != 2 {
+		t.Fatalf("stale gen:0 receipt must not authorize gen:1 removal of m1/m2, got unattributed=%d", unattrStale)
+	}
 }

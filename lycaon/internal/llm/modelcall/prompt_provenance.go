@@ -186,10 +186,14 @@ func (r PromptChangeReceipt) Covers(entry PromptSourceEntry) bool {
 
 // CoversRemoval reports whether this receipt authorizes removing prior during
 // a transition targeting transitionRevision (for example, a gen:1 summary
-// publication removing covered gen:0 rows). Stale receipts whose Revision
-// matches neither transitionRevision nor prior.Revision are rejected.
+// publication removing covered gen:0 rows). When transitionRevision is known
+// and the receipt carries a Revision, it must strictly match transitionRevision
+// (preventing a stale gen:0 receipt from authorizing a gen:1 removal).
 func (r PromptChangeReceipt) CoversRemoval(prior PromptSourceEntry, transitionRevision string) bool {
-	if r.Revision != "" && transitionRevision != "" && r.Revision == transitionRevision {
+	if r.Revision != "" && transitionRevision != "" {
+		if r.Revision != transitionRevision {
+			return false
+		}
 		adj := prior
 		adj.Revision = transitionRevision
 		return r.Covers(adj)
@@ -251,7 +255,11 @@ type WireBlockProvenance struct {
 	ProviderInserted bool
 	Sources          []PromptSourceSpan
 	ContentDigest    [sha256.Size]byte
-	ByteLen          int
+	// ExpectedMergedDigest hashes the expected canonical serialized wire payload
+	// of a multi-source merged block from its projected fragments, so unexplained
+	// serialized drift is detected even when one constituent changed legally.
+	ExpectedMergedDigest [sha256.Size]byte
+	ByteLen              int
 }
 
 // HistoryOmissionInterval records one contiguous omitted ordinal range.
