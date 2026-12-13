@@ -13,12 +13,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Explicit breakpoints a request may carry. Anthropic, Bedrock Converse, and
-// marker-capable proxies allow up to four explicit checkpoints; Decision 001
-// omits any top-level request marker that would cover a volatile tail.
+// Explicit breakpoints a request may carry. Anthropic and Bedrock Converse
+// allow up to four explicit checkpoints; OpenAI explicit breakpoints allow up
+// to three. Decision 001 omits any top-level request marker that would cover a
+// volatile tail.
 const (
 	AnthropicExplicitBreakpointLimit = 4
-	OpenAIExplicitBreakpointLimit    = 4
+	OpenAIExplicitBreakpointLimit    = 3
 	BedrockCacheCheckpointLimit      = 4
 )
 
