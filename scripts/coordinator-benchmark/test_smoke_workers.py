@@ -436,7 +436,6 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
             project = root / 'proj'
             project.mkdir()
             (project / 'a.txt').write_text('ok')
-            (project / 'a.txt').write_text('ok')
             self._seed_store(root)
             with sqlite3.connect(ledger_path(root)) as db:
                 db.execute('INSERT INTO worker_jobs VALUES(?,?,?)', ('j-ok', 'sess-1', '{}'))
@@ -512,22 +511,23 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
                     ('job-2', 'sess-1', 'child-1', 'complete', 'pending', '', '{}'),
                 )
             app = Mock(directory=root)
-            app.wait_for.side_effect = lambda fn, *_args, **_kwargs: fn()
             app.submission_settled.return_value = True
             app.request.side_effect = [
                 {'pending': True, 'session_id': 'sess-1', 'id': 'req-1', 'messages': []},
                 {},
                 {'pending': False},
             ]
-            # First wait_for exercises pending wake branch; second exercises prompt_submissions settlement.
-            self.assertFalse(app.wait_for.side_effect(lambda: None) or False)
+            # First probe exercises pending wake branch; second exercises prompt_submissions settlement.
             calls_seen = []
+
             def run_until_true(fn, *_args, **_kwargs):
-                while True:
+                for _ in range(2):
                     res = fn()
                     calls_seen.append(res)
                     if res:
                         return res
+                self.fail(f'wait_for did not settle within 2 probes: {calls_seen!r}')
+
             app.wait_for.side_effect = run_until_true
             smoke_workers.settle(app, 'sess-1', text='Done.', completion_signals={('host_loop_wake', 'loop.wake')})
             self.assertEqual(calls_seen, [False, True])
