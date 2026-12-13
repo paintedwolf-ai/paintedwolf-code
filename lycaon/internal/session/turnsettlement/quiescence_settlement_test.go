@@ -509,3 +509,85 @@ func TestQuiescenceSettlement_LiveObligationWithPendingWakeNeverSettlesIdle(t *t
 		t.Fatalf("unexpected idle events while live obligation remains: %v", got)
 	}
 }
+
+type hookProgressReader struct {
+	onSnapshot func(context.Context, string) (progress.Snapshot, error)
+}
+
+func (r hookProgressReader) Snapshot(ctx context.Context, rootID string) (progress.Snapshot, error) {
+	return r.onSnapshot(ctx, rootID)
+}
+
+func TestQuiescenceSettlement_ContendedOnLoopQuiescentDuringSettlePendingHandoff(t *testing.T) {
+	ctx := t.Context()
+	doneSnap := progress.NewSnapshot("run-1", progress.Row{ID: "p1", Label: "done", State: progress.ProgressStateDone})
+	h := newQuiescenceHarness(
+		t,
+		doneSnap,
+		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
+			return api.WakeReasonNonActionable
+		},
+		func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			return &promptresult.Result{}, nil
+		},
+	)
+
+	// 1. Control: genuinely pending wake with no contending OnLoopQuiescent exits in 1 pass without spinning.
+	finishExec := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(ctx, h.sess.ID)
+	h.svc.Begin(h.sess.ID)
+	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+	testutil.FailErr(t, "finish turn with pending wake", h.svc.Finish(ctx, h.sess.ID, false, true, ""))
+
+	var snapshotCalls atomic.Int32
+	h.svc.SetProgress(hookProgressReader{
+		onSnapshot: func(context.Context, string) (progress.Snapshot, error) {
+			snapshotCalls.Add(1)
+			return doneSnap, nil
+		},
+	})
+	testutil.FailErr(t, "unclaimed SettlePending while wake genuinely pending", h.svc.SettlePending(ctx, h.sess.ID))
+	if snapshotCalls.Load() != 0 {
+		t.Fatalf("expected immediate exit on unclaimed BeginUserTurnSettlement, snapshotCalls=%d", snapshotCalls.Load())
+	}
+	if !h.svc.Pending(h.sess.ID) {
+		t.Fatal("expected deferred entry to remain pending while wake genuinely pending")
+	}
+
+	// 2. Overlap: clear the wake and let SettlePending acquire the lock, observe a
+	// re-queued wake during OnTurnComplete (restoring entry), while OnLoopQuiescent
+	// contends on the prompt lock after quiescence. Require single settlement with
+	// NO extra external Drain call.
+	h.rt.CoordinatorLoop().Nudges.ClearPending(h.sess.ID, api.WakeReasonTurnSettled)
+	finishExec()
+	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
+
+	var pass atomic.Int32
+	h.svc.SetProgress(hookProgressReader{
+		onSnapshot: func(sCtx context.Context, _ string) (progress.Snapshot, error) {
+			if pass.Add(1) == 1 {
+				// Queue a stale wake so pass 1's OnTurnComplete returns UserTurnSettleOnQuiescence
+				// and restores the deferred entry; synchronously invoke a contended SettlePending
+				// while m.prompt is held (hits !lock.TryLock() -> markRetry), then release execution
+				// so the stale wake drops and pass 2 settles without any extra external Drain.
+				endTemp := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(sCtx, h.sess.ID)
+				_ = h.rt.CoordinatorLoop().Nudges.Nudge(sCtx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+				_ = h.svc.SettlePending(sCtx, h.sess.ID)
+				endTemp()
+			}
+			return doneSnap, nil
+		},
+	})
+	// Single SettlePending call with NO extra external Drain must settle to Idle once.
+	testutil.FailErr(t, "single SettlePending with contended quiescence handoff", h.svc.SettlePending(ctx, h.sess.ID))
+	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
+
+	updated, err := h.store.Sessions.Get(ctx, h.sess.ID)
+	testutil.FailErr(t, "read session after contended handoff", err)
+	if updated.Status != api.SessionStatusIdle {
+		t.Fatalf("session status = %s, want idle (single SettlePending handoff)", updated.Status)
+	}
+	disps := collectIdleDispositions(t, h.eventCh)
+	if len(disps) != 1 || disps[0] != api.SessionIdleDispositionCompleted {
+		t.Fatalf("idle dispositions = %v, want [completed]", disps)
+	}
+}

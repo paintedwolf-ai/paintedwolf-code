@@ -26,6 +26,26 @@ type deferredTurnSettlementStore struct {
 	mu              sync.Mutex
 	bySession       map[string]deferredTurnSettlement
 	closeoutBlocked map[string]*promptresult.CloseoutBlocked
+	retryRequested  map[string]bool
+}
+
+func (s *deferredTurnSettlementStore) markRetry(sessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.retryRequested == nil {
+		s.retryRequested = make(map[string]bool)
+	}
+	s.retryRequested[sessionID] = true
+}
+
+func (s *deferredTurnSettlementStore) consumeRetry(sessionID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.retryRequested[sessionID] {
+		return false
+	}
+	delete(s.retryRequested, sessionID)
+	return true
 }
 
 func (s *deferredTurnSettlementStore) noteCloseoutBlocked(sessionID string, blocked *promptresult.CloseoutBlocked) {
@@ -71,6 +91,7 @@ func (s *deferredTurnSettlementStore) remove(sessionID string) {
 	defer s.mu.Unlock()
 	delete(s.bySession, sessionID)
 	delete(s.closeoutBlocked, sessionID)
+	delete(s.retryRequested, sessionID)
 }
 
 // NoteCloseoutBlocked records that the active turn settled as closeout_blocked
@@ -240,18 +261,41 @@ func (m *Service) SettlePending(ctx context.Context, sessionID string) error {
 		return nil
 	}
 	lock := m.prompt.Acquire(sessionID)
-	if !lock.TryLock() {
+	for {
+		if !lock.TryLock() {
+			// Record contended settlement (e.g. OnLoopQuiescent racing a lock holder
+			// that just observed a pending wake) so the lock holder rechecks before
+			// releasing without requiring another external Drain.
+			m.deferredTurnSettlement.markRetry(sessionID)
+			return nil
+		}
+		err, keepChecking := m.settlePendingLocked(ctx, sessionID)
+		if keepChecking && m.deferredTurnSettlement.consumeRetry(sessionID) {
+			lock.Unlock()
+			continue
+		}
+		lock.Unlock()
+		if err != nil {
+			return err
+		}
+		// Close the narrow window between consumeRetry and lock.Unlock().
+		if keepChecking && m.deferredTurnSettlement.consumeRetry(sessionID) {
+			continue
+		}
 		return nil
 	}
-	defer lock.Unlock()
+}
+
+func (m *Service) settlePendingLocked(ctx context.Context, sessionID string) (err error, keepChecking bool) {
+	m.deferredTurnSettlement.consumeRetry(sessionID)
 	if m.gate.InProgress(ctx, sessionID) {
 		m.deferredTurnSettlement.remove(sessionID)
 		m.deferredWorkflowCompletions.Delete(sessionID)
-		return nil
+		return nil, false
 	}
 	completedRun, completed, err := m.completedWorkflow(ctx, sessionID)
 	if err != nil {
-		return err
+		return err, false
 	}
 	entry, ok := m.deferredTurnSettlement.takeEntry(sessionID)
 	hadDeferred := ok
@@ -259,7 +303,7 @@ func (m *Service) SettlePending(ctx context.Context, sessionID string) error {
 		entry, ok = deferredTurnSettlement{disposition: api.SessionIdleDispositionCompleted}, true
 	}
 	if !ok {
-		return nil
+		return nil, false
 	}
 	loop := m.runtime.CoordinatorLoop()
 	release, claimed := loop.Turns.BeginUserTurnSettlement(ctx, sessionID)
@@ -267,7 +311,7 @@ func (m *Service) SettlePending(ctx context.Context, sessionID string) error {
 		if hadDeferred {
 			m.deferredTurnSettlement.putEntry(sessionID, entry)
 		}
-		return nil
+		return nil, true
 	}
 	if completed {
 		ready, err := loop.Subscriptions.CloseCompletedWorkflowWait(ctx, sessionID)
@@ -276,7 +320,7 @@ func (m *Service) SettlePending(ctx context.Context, sessionID string) error {
 			if hadDeferred {
 				m.deferredTurnSettlement.putEntry(sessionID, entry)
 			}
-			return err
+			return err, err == nil
 		}
 	}
 	sess, err := m.store.Get(ctx, sessionID)
@@ -285,14 +329,14 @@ func (m *Service) SettlePending(ctx context.Context, sessionID string) error {
 		if hadDeferred {
 			m.deferredTurnSettlement.putEntry(sessionID, entry)
 		}
-		return fmt.Errorf("read deferred user turn: %w", err)
+		return fmt.Errorf("read deferred user turn: %w", err), false
 	}
 	if sess.Status != api.SessionStatusBusy {
 		if completed {
 			m.deferredWorkflowCompletions.CompareAndDelete(sessionID, completedRun)
 		}
 		release()
-		return nil
+		return nil, false
 	}
 	if entry.settleOnQuiescence {
 		facts := m.buildTurnSettlementFacts(ctx, ctx, sessionID, entry.hostTurn, entry.closeoutID)
@@ -304,10 +348,10 @@ func (m *Service) SettlePending(ctx context.Context, sessionID string) error {
 				m.deferredTurnSettlement.putEntry(sessionID, entry)
 			}
 			release()
-			return nil
+			return nil, true
 		case loopwake.UserTurnContinues:
 			release()
-			return nil
+			return nil, false
 		}
 	}
 	err = m.settleEntry(ctx, sessionID, entry)
@@ -320,7 +364,7 @@ func (m *Service) SettlePending(ctx context.Context, sessionID string) error {
 			m.deferredTurnSettlement.putEntry(sessionID, entry)
 		}
 	}
-	return err
+	return err, false
 }
 
 // Active workflow phases keep the timer backstop armed.
