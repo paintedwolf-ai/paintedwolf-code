@@ -372,8 +372,9 @@ func TestOfferedExtraToolAdmittedOnlyForProfileHas(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildReaderFactVocabulary: %v", err)
 	}
-	if vocab.Tools["edit"] {
-		t.Fatal("test fixture precondition: edit must be outside stock vocab.Tools")
+	const extraOffer = "custom_extra_tool"
+	if vocab.Tools[extraOffer] || vocab.ReceiptTools[extraOffer] {
+		t.Fatalf("test fixture precondition: %s must be outside stock vocab.Tools and vocab.ReceiptTools", extraOffer)
 	}
 	regs := []ReaderBindingRegistration{
 		NewReaderFamilyBinding(ReaderFamilyProfileHas,
@@ -391,35 +392,35 @@ func TestOfferedExtraToolAdmittedOnlyForProfileHas(t *testing.T) {
 		t.Fatalf("AssembleReaderBindings: %v", err)
 	}
 
-	// Publisher with offered extra tool "edit": admitted ONLY for ReaderFamilyProfileHas.
+	// Publisher with offered extra tool: admitted ONLY for ReaderFamilyProfileHas.
 	pub, err := set.NewPublisher(ReaderRoleWorker)
 	if err != nil {
 		t.Fatalf("NewPublisher: %v", err)
 	}
-	pub.allowOfferedTools(map[string]bool{"edit": true})
+	pub.allowOfferedTools(map[string]bool{extraOffer: true})
 
 	hasSrc, err := pub.ForSource("test.profile_has")
 	if err != nil {
 		t.Fatalf("ForSource(profile_has): %v", err)
 	}
-	if err := PublishReaderFamilyMember(hasSrc, ReaderFamilyProfileHas, "edit", true); err != nil {
-		t.Fatalf("expected valid offered extra tool edit to be accepted for profile_has: %v", err)
+	if err := PublishReaderFamilyMember(hasSrc, ReaderFamilyProfileHas, extraOffer, true); err != nil {
+		t.Fatalf("expected valid offered extra tool %s to be accepted for profile_has: %v", extraOffer, err)
 	}
 
 	canReqSrc, err := pub.ForSource("test.profile_can_request")
 	if err != nil {
 		t.Fatalf("ForSource(profile_can_request): %v", err)
 	}
-	if err := PublishReaderFamilyMember(canReqSrc, ReaderFamilyProfileCanRequest, "edit", true); err == nil || !strings.Contains(err.Error(), "outside effective") {
-		t.Fatalf("expected out-of-catalog offer edit to be refused for profile_can_request, got %v", err)
+	if err := PublishReaderFamilyMember(canReqSrc, ReaderFamilyProfileCanRequest, extraOffer, true); err == nil || !strings.Contains(err.Error(), "outside effective") {
+		t.Fatalf("expected out-of-catalog offer %s to be refused for profile_can_request, got %v", extraOffer, err)
 	}
 
 	receiptSrc, err := pub.ForSource("test.receipt_kind")
 	if err != nil {
 		t.Fatalf("ForSource(receipt_kind): %v", err)
 	}
-	if err := PublishReaderFamilyMember(receiptSrc, ReaderFamilyReceiptKind, "edit", "survey"); err == nil || !strings.Contains(err.Error(), "outside effective") {
-		t.Fatalf("expected out-of-catalog offer edit to be refused for receipt_kind, got %v", err)
+	if err := PublishReaderFamilyMember(receiptSrc, ReaderFamilyReceiptKind, extraOffer, "survey"); err == nil || !strings.Contains(err.Error(), "outside effective") {
+		t.Fatalf("expected out-of-catalog offer %s to be refused for receipt_kind, got %v", extraOffer, err)
 	}
 
 	// Fresh publisher without allowOfferedTools must refuse the same out-of-catalog offer.
@@ -431,8 +432,8 @@ func TestOfferedExtraToolAdmittedOnlyForProfileHas(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ForSource(fresh profile_has): %v", err)
 	}
-	if err := PublishReaderFamilyMember(freshHasSrc, ReaderFamilyProfileHas, "edit", true); err == nil || !strings.Contains(err.Error(), "outside effective") {
-		t.Fatalf("expected fresh publisher to refuse out-of-catalog offer edit for profile_has, got %v", err)
+	if err := PublishReaderFamilyMember(freshHasSrc, ReaderFamilyProfileHas, extraOffer, true); err == nil || !strings.Contains(err.Error(), "outside effective") {
+		t.Fatalf("expected fresh publisher to refuse out-of-catalog offer %s for profile_has, got %v", extraOffer, err)
 	}
 }
 
