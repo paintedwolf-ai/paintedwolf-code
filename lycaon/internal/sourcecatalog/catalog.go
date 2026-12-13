@@ -5,11 +5,15 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/workscope"
 )
@@ -233,4 +237,294 @@ func (c *Catalog) ObserveDependencyScope(ctx context.Context, root Root) (Snapsh
 	policy := c.Trees.policyFor(ctx, within).under(filepath.ToSlash(base))
 	policy.includeDependencies = true
 	return buildSnapshot(ctx, roots, policy)
+}
+
+const declarationStoreDirName = "declarations-v1"
+
+// Declaration inventory types re-exported from declindex for sourcecatalog callers.
+type (
+	DeclarationState               = declindex.DeclarationState
+	ExtractedDeclaration           = declindex.ExtractedDeclaration
+	DeclarationExtraction          = declindex.DeclarationExtraction
+	DeclarationExtractor           = declindex.DeclarationExtractor
+	ConcurrentDeclarationExtractor = declindex.ConcurrentDeclarationExtractor
+	DeclarationDraftOverlay        = declindex.DeclarationDraftOverlay
+	DeclarationRow                 = declindex.DeclarationRow
+	DeclarationFileError           = declindex.DeclarationFileError
+	DeclarationResult              = declindex.DeclarationResult
+)
+
+const (
+	DeclarationStateComplete  = declindex.DeclarationStateComplete
+	DeclarationStateEmpty     = declindex.DeclarationStateEmpty
+	DeclarationStateError     = declindex.DeclarationStateError
+	DeclarationStateOversized = declindex.DeclarationStateOversized
+)
+
+// DeclarationRowBytes estimates the working-memory footprint of one DeclarationRow.
+func DeclarationRowBytes(r DeclarationRow) int64 {
+	return declindex.DeclarationRowBytes(r)
+}
+
+// CompareDeclarationOrder compares two declarations by canonical readtags order.
+func CompareDeclarationOrder(a, b DeclarationRow) int {
+	return declindex.CompareDeclarationOrder(a, b)
+}
+
+// FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode)
+// for a live os.FileInfo so callers can verify cached declaration freshness.
+func FileRevisionKey(info os.FileInfo) string {
+	stamp := directoryStampOf(info)
+	return declindex.FormatRevisionKey(info, declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed})
+}
+
+// DeclarationQuery selects declarations from a root's declaration inventory.
+type DeclarationQuery struct {
+	ProjectID        string
+	Root             Root
+	Scope            FileScope
+	SubtreePrefix    string
+	Name             string
+	Prefix           string
+	Subseq           string
+	FoldCase         bool
+	Drafts           DeclarationDraftOverlay
+	Extractor        DeclarationExtractor
+	Admits           func(relPath string) bool
+	AdmitsDir        func(relPath string) bool
+	MaxFilesPerBatch int
+	MaxFileBytes     int64
+	WarmOnly         bool
+	Limit            int
+	RowBudget        func(rowBytes int64) error
+	backgroundWarm   bool
+}
+
+func toDeclScope(scope FileScope) declindex.Scope {
+	return declindex.Scope{
+		HumanAudience: scope.Audience == HumanAudience,
+		IncludeHidden: scope.IncludeHidden,
+	}
+}
+
+func (c *TreeStores) declManager() *declindex.Manager {
+	if c == nil {
+		return nil
+	}
+	c.declOnce.Do(func() {
+		c.decl = declindex.NewManager(declindex.Host{
+			DirPath:      c.declarationDirPath,
+			IsRootFenced: c.isRootFenced,
+			AdmitBackground: func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error) {
+				if c.broker == nil {
+					return ctx, func() {}, nil
+				}
+				return admitMetadata(ctx, c.broker, backgroundwork.Request{
+					Key:       projectID + ":" + rootID + ":declarations",
+					Epoch:     repochange.CurrentEpoch(rootPath).Value,
+					Lane:      rootPath,
+					Priority:  backgroundwork.PriorityProactive,
+					Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+				})
+			},
+			StampOf: func(info os.FileInfo) declindex.FileStamp {
+				stamp := directoryStampOf(info)
+				return declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed}
+			},
+			PathAllowed: func(rel string, scope declindex.Scope) bool {
+				if skippedIndexPath(rel) {
+					return false
+				}
+				if !scope.HumanAudience && agentMetadataPath(rel) {
+					return false
+				}
+				if !scope.IncludeHidden && hiddenIndexPath(rel) {
+					return false
+				}
+				return true
+			},
+		})
+	})
+	return c.decl
+}
+
+func (c *TreeStores) declarationDirPath() (string, error) {
+	if c.treeDir != "" {
+		return filepath.Join(c.treeDir, declarationStoreDirName), nil
+	}
+	base, err := configdir.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(enginepaths.SourceCatalogCacheRootUnder(base), declarationStoreDirName), nil
+}
+
+func (c *TreeStores) isRootFenced(projectID, rootPath string) bool {
+	if c == nil {
+		return false
+	}
+	c.fencedMu.Lock()
+	fenced := c.fenced[rootBinding{projectID, filepath.Clean(rootPath)}] > 0
+	c.fencedMu.Unlock()
+	return fenced
+}
+
+// SetDeclarationExtractor installs the default extractor used when a
+// DeclarationQuery omits Extractor.
+func (c *TreeStores) SetDeclarationExtractor(extractor DeclarationExtractor) {
+	c.declManager().SetExtractor(extractor)
+}
+
+func (c *TreeStores) defaultDeclarationExtractor() DeclarationExtractor {
+	return c.declManager().DefaultExtractor()
+}
+
+func (c *TreeStores) declarationStoreFor(projectID string, root Root) (*declindex.Store, error) {
+	cleaned, err := cleanRoots([]Root{root})
+	if err != nil {
+		return nil, err
+	}
+	root = cleaned[0]
+	return c.declManager().StoreFor(rootKey(projectID, root), projectID, root.ID, root.Path)
+}
+
+type cleanDeclIndex struct {
+	reader *IndexReader
+	proof  ScopeCoverageProof
+}
+
+func (i *cleanDeclIndex) Instance() uint64 { return i.proof.Instance }
+func (i *cleanDeclIndex) Revision() uint64 { return i.proof.Revision }
+func (i *cleanDeclIndex) Close() error     { return i.reader.Close() }
+
+func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context, subtree string) ([]declindex.DiscoveredFile, error) {
+	broadScope := FileScope{Audience: HumanAudience, IncludeHidden: true}
+	var out []declindex.DiscoveredFile
+	after := ""
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		entries, err := i.reader.FilePage(ctx, broadScope, after, TreeFilePageLimit)
+		if err != nil {
+			return nil, err
+		}
+		if len(entries) == 0 {
+			break
+		}
+		for _, e := range entries {
+			after = e.Path
+			if e.IsDir || e.IsSymlink {
+				continue
+			}
+			if !declindex.PathInSubtree(e.Path, subtree) {
+				continue
+			}
+			out = append(out, declindex.DiscoveredFile{
+				Path:            e.Path,
+				RevisionKey:     declindex.CatalogMetaPrefix(e.Size, e.Modified),
+				CatalogMetaOnly: true,
+				Size:            e.Size,
+			})
+		}
+		if len(entries) < TreeFilePageLimit {
+			break
+		}
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].Path < out[b].Path })
+	return out, nil
+}
+
+// WarmDeclarations starts or coalesces a lazy background declaration scan for
+// the given root. It returns immediately and never blocks the caller.
+func (c *TreeStores) WarmDeclarations(ctx context.Context, projectID string, root Root, scope FileScope, extractor DeclarationExtractor) {
+	if c == nil {
+		return
+	}
+	cleaned, err := cleanRoots([]Root{root})
+	if err != nil {
+		return
+	}
+	root = cleaned[0]
+	c.declManager().Warm(ctx, rootKey(projectID, root), projectID, root.ID, root.Path, extractor, func(runCtx context.Context) {
+		_, _ = c.EnumerateDeclarations(runCtx, DeclarationQuery{
+			ProjectID:      projectID,
+			Root:           root,
+			Scope:          scope,
+			Extractor:      extractor,
+			backgroundWarm: true,
+		})
+	})
+}
+
+// EnumerateDeclarations returns verified source declarations for req.Root.
+func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQuery) (DeclarationResult, error) {
+	if err := ctx.Err(); err != nil {
+		return DeclarationResult{}, err
+	}
+	if c == nil {
+		return DeclarationResult{}, errors.New("sourcecatalog: tree stores unavailable")
+	}
+	cleaned, err := cleanRoots([]Root{req.Root})
+	if err != nil {
+		return DeclarationResult{}, err
+	}
+	root := cleaned[0]
+	policy := c.policyFor(ctx, root.Path).forRoot(root)
+	return c.declManager().Enumerate(ctx, rootKey(req.ProjectID, root), declindex.Query{
+		ProjectID:     req.ProjectID,
+		RootID:        root.ID,
+		RootPath:      root.Path,
+		Scope:         toDeclScope(req.Scope),
+		SubtreePrefix: req.SubtreePrefix,
+		Name:          req.Name,
+		Prefix:        req.Prefix,
+		Subseq:        req.Subseq,
+		FoldCase:      req.FoldCase,
+		Drafts:        req.Drafts,
+		Extractor:     req.Extractor,
+		Admits:        req.Admits,
+		AdmitsDir:     req.AdmitsDir,
+		Boundary:      policy.boundaryPath,
+		OpenCleanIndex: func(openCtx context.Context) (declindex.CleanIndex, bool) {
+			r, _, rErr := c.OpenIndex(openCtx, req.ProjectID, root, 0)
+			if rErr != nil || r == nil {
+				return nil, false
+			}
+			p, frontier, pErr := r.ValidateScopeCoverage(openCtx, ".")
+			if pErr == nil && p.Clean() && len(frontier) == 0 {
+				return &cleanDeclIndex{reader: r, proof: p}, true
+			}
+			_ = r.Close()
+			return nil, false
+		},
+		MaxFilesPerBatch: req.MaxFilesPerBatch,
+		MaxFileBytes:     req.MaxFileBytes,
+		WarmOnly:         req.WarmOnly,
+		Limit:            req.Limit,
+		RowBudget:        req.RowBudget,
+		BackgroundWarm:   req.backgroundWarm,
+	})
+}
+
+func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
+	c.declManager().Invalidate(func(storeRootPath string) ([]string, bool) {
+		return treeChangesForRoot(rootPath, storeRootPath, paths)
+	})
+}
+
+func (c *TreeStores) drainDeclarations(ctx context.Context) error {
+	return c.declManager().Drain(ctx)
+}
+
+func (c *TreeStores) clearDeclarationStores(ctx context.Context) {
+	c.declManager().Clear(ctx)
+}
+
+func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string) {
+	c.declManager().ReleaseRoot(ctx, rootPath)
+}
+
+func (c *TreeStores) suspendProjectDeclarations(projectID string) {
+	c.declManager().SuspendProject(projectID)
 }

@@ -1,0 +1,615 @@
+package declindex
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/lycaon/lycaon/internal/pagedview"
+)
+
+const declarationFileSuffix = ".db"
+
+// Manager owns per-root declaration stores, default extractor registration, and
+// coordinated lifecycle/invalidation operations.
+type Manager struct {
+	host      Host
+	mu        sync.Mutex
+	stores    map[string]*Store
+	extractor DeclarationExtractor
+}
+
+// NewManager constructs a declaration store manager bound to host callbacks.
+func NewManager(host Host) *Manager {
+	return &Manager{host: host}
+}
+
+// SetExtractor installs the default extractor used when a Query omits Extractor.
+func (m *Manager) SetExtractor(extractor DeclarationExtractor) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.extractor = extractor
+	m.mu.Unlock()
+}
+
+// DefaultExtractor returns the configured default extractor.
+func (m *Manager) DefaultExtractor() DeclarationExtractor {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	ex := m.extractor
+	m.mu.Unlock()
+	return ex
+}
+
+func (m *Manager) isRootFenced(projectID, rootPath string) bool {
+	if m == nil || m.host.IsRootFenced == nil {
+		return false
+	}
+	return m.host.IsRootFenced(projectID, rootPath)
+}
+
+func (m *Manager) stampOf(info os.FileInfo) FileStamp {
+	if m != nil && m.host.StampOf != nil {
+		return m.host.StampOf(info)
+	}
+	return FileStamp{Modified: info.ModTime().UnixNano(), Changed: info.ModTime().UnixNano()}
+}
+
+func (m *Manager) pathAllowed(rel string, scope Scope) bool {
+	if m != nil && m.host.PathAllowed != nil {
+		return m.host.PathAllowed(rel, scope)
+	}
+	return true
+}
+
+// StoreFor returns or creates the declaration Store for a canonical root key.
+func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, error) {
+	m.mu.Lock()
+	if m.stores == nil {
+		m.stores = make(map[string]*Store)
+	}
+	if existing, ok := m.stores[key]; ok && existing != nil {
+		if existing.isRetiring() {
+			m.mu.Unlock()
+			return nil, pagedview.ErrExpired
+		}
+		if !existing.IsRetired() {
+			m.mu.Unlock()
+			return existing, nil
+		}
+	}
+	m.mu.Unlock()
+
+	dir, err := m.host.DirPath()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256([]byte(schema + "\x00" + key))
+	file := filepath.Join(dir, hex.EncodeToString(sum[:])+declarationFileSuffix)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stores == nil {
+		m.stores = make(map[string]*Store)
+	}
+	if existing, ok := m.stores[key]; ok && existing != nil {
+		if existing.isRetiring() {
+			return nil, pagedview.ErrExpired
+		}
+		if !existing.IsRetired() {
+			return existing, nil
+		}
+	}
+	s := &Store{
+		projectID: projectID,
+		rootID:    rootID,
+		rootPath:  rootPath,
+		file:      file,
+	}
+	m.stores[key] = s
+	return s, nil
+}
+
+// Invalidate marks affected stores dirty using a caller-supplied root matcher.
+func (m *Manager) Invalidate(match func(storeRootPath string) ([]string, bool)) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	stores := make([]*Store, 0, len(m.stores))
+	for _, s := range m.stores {
+		stores = append(stores, s)
+	}
+	m.mu.Unlock()
+
+	for _, s := range stores {
+		changed, relevant := match(s.rootPath)
+		if !relevant {
+			continue
+		}
+		s.markDirty(changed)
+	}
+}
+
+// Drain cancels and joins all active background warming goroutines.
+func (m *Manager) Drain(ctx context.Context) error {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	var pending []<-chan struct{}
+	for _, s := range m.stores {
+		s.mu.Lock()
+		if s.warming && s.warmCancel != nil {
+			s.warmCancel()
+			pending = append(pending, s.warmDone)
+		}
+		s.mu.Unlock()
+	}
+	m.mu.Unlock()
+
+	for _, done := range pending {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
+	}
+	return nil
+}
+
+// retire stops warming, closes pooled DBs, optionally unlinks DB files, and
+// removes matching stores from the registry.
+func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) {
+	if m == nil {
+		return
+	}
+	type retiringEntry struct {
+		key   string
+		store *Store
+	}
+	m.mu.Lock()
+	var entries []retiringEntry
+	var pending []<-chan struct{}
+	var waitRetiring []<-chan struct{}
+	for key, s := range m.stores {
+		if !match(s) {
+			continue
+		}
+		s.mu.Lock()
+		if s.retiring {
+			if unlinkFiles {
+				s.retireUnlink = true
+			}
+			if s.retireDone != nil {
+				waitRetiring = append(waitRetiring, s.retireDone)
+			}
+			s.mu.Unlock()
+			continue
+		}
+		s.retired = true
+		s.retiring = true
+		s.retireUnlink = unlinkFiles
+		s.retireDone = make(chan struct{})
+		if s.warming && s.warmCancel != nil {
+			s.warmCancel()
+			pending = append(pending, s.warmDone)
+		}
+		s.mu.Unlock()
+		entries = append(entries, retiringEntry{key: key, store: s})
+	}
+	m.mu.Unlock()
+
+	for _, done := range pending {
+		<-done
+	}
+	for _, e := range entries {
+		e.store.drainAndCloseDB()
+		unlinked := false
+		for {
+			e.store.mu.Lock()
+			doUnlink := e.store.retireUnlink && !unlinked
+			e.store.mu.Unlock()
+			if doUnlink {
+				_ = os.Remove(e.store.file)
+				_ = os.Remove(e.store.file + "-wal")
+				_ = os.Remove(e.store.file + "-shm")
+				unlinked = true
+			}
+
+			m.mu.Lock()
+			e.store.mu.Lock()
+			if e.store.retireUnlink && !unlinked {
+				e.store.mu.Unlock()
+				m.mu.Unlock()
+				continue
+			}
+			e.store.retiring = false
+			e.store.retireUnlink = false
+			done := e.store.retireDone
+			e.store.retireDone = nil
+			e.store.mu.Unlock()
+			if m.stores[e.key] == e.store {
+				delete(m.stores, e.key)
+			}
+			if done != nil {
+				close(done)
+			}
+			m.mu.Unlock()
+			break
+		}
+	}
+	for _, done := range waitRetiring {
+		<-done
+	}
+}
+
+// Clear retires all registered stores without deleting DB files.
+func (m *Manager) Clear(_ context.Context) {
+	m.retire(func(*Store) bool { return true }, false)
+}
+
+// ReleaseRoot retires and unlinks all stores for rootPath.
+func (m *Manager) ReleaseRoot(_ context.Context, rootPath string) {
+	rootPath = filepath.Clean(strings.TrimSpace(rootPath))
+	m.retire(func(s *Store) bool {
+		return filepath.Clean(s.rootPath) == rootPath
+	}, true)
+}
+
+// SuspendProject retires all stores belonging to projectID without unlinking DB files.
+func (m *Manager) SuspendProject(projectID string) {
+	m.retire(func(s *Store) bool {
+		return s.projectID == projectID
+	}, false)
+}
+
+// Store owns one root's derived SQLite declaration inventory and coalesces
+// background warming for that root.
+type Store struct {
+	projectID string
+	rootID    string
+	rootPath  string
+	file      string
+
+	// writeMu serializes SQLite write transactions and parser-version resets.
+	writeMu sync.Mutex
+
+	// dbMu guards the pooled *sql.DB handle, active user count, and parser-switch
+	// or close exclusion. Parser switches and root-removal drains wait until
+	// dbUsers == 0, !dbSwitching, and !dbClosing.
+	dbMu            sync.Mutex
+	db              *sql.DB
+	dbUsers         int
+	dbSwitching     bool
+	dbClosing       bool
+	dbIdle          chan struct{}
+	dbParserVersion string
+
+	// genSeq issues strictly monotonic write generations so an older scan
+	// finishing last can never overwrite rows published by a newer scan.
+	genSeq atomic.Uint64
+
+	mu              sync.Mutex
+	retired         bool
+	retiring        bool
+	retireUnlink    bool
+	retireDone      chan struct{}
+	invalidationSeq uint64
+	dirtyAllSeq     uint64
+	dirtyPathSeq    map[string]uint64
+	warming         bool
+	warmDone        chan struct{}
+	warmCancel      context.CancelFunc
+
+	// test-only hook invoked right before pre-publish recheck & commit.
+	beforePublish func(paths []string)
+}
+
+// File returns the SQLite file path for this store.
+func (s *Store) File() string { return s.file }
+
+// SetBeforePublish installs a test hook invoked right before pre-publish recheck & commit.
+func (s *Store) SetBeforePublish(fn func(paths []string)) {
+	s.beforePublish = fn
+}
+
+// IsRetired reports whether the store has been retired.
+func (s *Store) IsRetired() bool {
+	s.mu.Lock()
+	retired := s.retired
+	s.mu.Unlock()
+	return retired
+}
+
+func (s *Store) isRetiring() bool {
+	s.mu.Lock()
+	retiring := s.retiring
+	s.mu.Unlock()
+	return retiring
+}
+
+func (s *Store) isWarming() bool {
+	s.mu.Lock()
+	warming := s.warming
+	s.mu.Unlock()
+	return warming
+}
+
+func (s *Store) nextGeneration() uint64 {
+	return s.genSeq.Add(1)
+}
+
+func (s *Store) syncGenFloor(floor uint64) {
+	for {
+		cur := s.genSeq.Load()
+		if cur >= floor {
+			return
+		}
+		if s.genSeq.CompareAndSwap(cur, floor) {
+			return
+		}
+	}
+}
+
+func (s *Store) markDirty(paths []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.invalidationSeq++
+	seq := s.invalidationSeq
+	if len(paths) == 0 {
+		s.dirtyAllSeq = seq
+		return
+	}
+	if s.dirtyPathSeq == nil {
+		s.dirtyPathSeq = make(map[string]uint64, len(paths))
+	}
+	for _, p := range paths {
+		if rel := normalizeRelPath(p); rel != "" {
+			s.dirtyPathSeq[rel] = seq
+		} else {
+			// Root-level invalidation (e.g. ".") dirties the whole root.
+			s.dirtyAllSeq = seq
+		}
+	}
+}
+
+type dirtySnapshot struct {
+	seq     uint64
+	allSeq  uint64
+	pathSeq map[string]uint64
+}
+
+func (d dirtySnapshot) requiredSeq(rel string) uint64 {
+	req := d.allSeq
+	if ps := d.pathSeq[rel]; ps > req {
+		req = ps
+	}
+	return req
+}
+
+func (d dirtySnapshot) hasAnyAfter(verifiedSeq uint64) bool {
+	if d.allSeq > verifiedSeq {
+		return true
+	}
+	for _, s := range d.pathSeq {
+		if s > verifiedSeq {
+			return true
+		}
+	}
+	return false
+}
+
+// snapshotDirty reads the current invalidation state WITHOUT consuming it.
+// Consumption happens only after a successful commit for the verified paths/scope.
+func (s *Store) snapshotDirty() dirtySnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var copyMap map[string]uint64
+	if len(s.dirtyPathSeq) > 0 {
+		copyMap = make(map[string]uint64, len(s.dirtyPathSeq))
+		for k, v := range s.dirtyPathSeq {
+			copyMap[k] = v
+		}
+	}
+	return dirtySnapshot{
+		seq:     s.invalidationSeq,
+		allSeq:  s.dirtyAllSeq,
+		pathSeq: copyMap,
+	}
+}
+
+// markPathsCleaned prunes dirtyPathSeq entries ONLY for paths that were
+// successfully published at or after their recorded invalidation sequence.
+func (s *Store) markPathsCleaned(paths []string, verifiedSeq uint64) {
+	if len(paths) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range paths {
+		if cur, ok := s.dirtyPathSeq[p]; ok && cur <= verifiedSeq {
+			delete(s.dirtyPathSeq, p)
+		}
+	}
+}
+
+func (s *Store) waitIdleLocked() <-chan struct{} {
+	if s.dbIdle == nil {
+		s.dbIdle = make(chan struct{})
+	}
+	return s.dbIdle
+}
+
+func (s *Store) broadcastIdleLocked() {
+	if s.dbIdle != nil {
+		close(s.dbIdle)
+		s.dbIdle = nil
+	}
+}
+
+func (s *Store) drainAndCloseDB() {
+	for {
+		s.dbMu.Lock()
+		if s.dbUsers == 0 && !s.dbSwitching && !s.dbClosing {
+			toClose := s.db
+			s.db = nil
+			s.dbParserVersion = ""
+			if toClose != nil {
+				s.dbClosing = true
+				s.dbMu.Unlock()
+				_ = toClose.Close()
+				s.dbMu.Lock()
+				s.dbClosing = false
+				s.broadcastIdleLocked()
+				s.dbMu.Unlock()
+				return
+			}
+			s.broadcastIdleLocked()
+			s.dbMu.Unlock()
+			return
+		}
+		idle := s.waitIdleLocked()
+		s.dbMu.Unlock()
+		<-idle
+	}
+}
+
+func (s *Store) releaseDB() {
+	s.dbMu.Lock()
+	s.dbUsers--
+	var toClose *sql.DB
+	if s.dbUsers == 0 {
+		if s.IsRetired() && s.db != nil && !s.dbSwitching && !s.dbClosing {
+			toClose = s.db
+			s.db = nil
+			s.dbParserVersion = ""
+			s.dbClosing = true
+		} else {
+			s.broadcastIdleLocked()
+		}
+	}
+	s.dbMu.Unlock()
+	if toClose != nil {
+		_ = toClose.Close()
+		s.dbMu.Lock()
+		s.dbClosing = false
+		s.broadcastIdleLocked()
+		s.dbMu.Unlock()
+	}
+}
+
+// acquireDB acquires a leased *sql.DB handle verified for parserVersion.
+func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, metaRecord, func(), error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, metaRecord{}, nil, err
+		}
+		s.dbMu.Lock()
+		if s.IsRetired() {
+			s.dbMu.Unlock()
+			return nil, metaRecord{}, nil, pagedview.ErrExpired
+		}
+		if s.dbSwitching {
+			idle := s.waitIdleLocked()
+			s.dbMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, metaRecord{}, nil, ctx.Err()
+			case <-idle:
+				continue
+			}
+		}
+		if s.db != nil && s.dbParserVersion == parserVersion {
+			db := s.db
+			s.dbUsers++
+			s.dbMu.Unlock()
+
+			meta, err := readMeta(ctx, db)
+			if err != nil {
+				s.releaseDB()
+				return nil, metaRecord{}, nil, err
+			}
+			return db, meta, s.releaseDB, nil
+		}
+		if s.dbUsers > 0 {
+			idle := s.waitIdleLocked()
+			s.dbMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, metaRecord{}, nil, ctx.Err()
+			case <-idle:
+				continue
+			}
+		}
+
+		// Exclusive initialization or parser-version transition: dbUsers == 0.
+		s.dbSwitching = true
+		existingDB := s.db
+		s.dbMu.Unlock()
+
+		db := existingDB
+		var openErr error
+		if db == nil {
+			db, openErr = openDB(ctx, s.file)
+		}
+		var meta metaRecord
+		var metaErr error
+		if openErr == nil {
+			s.writeMu.Lock()
+			meta, _, metaErr = ensureParserVersion(ctx, db, parserVersion)
+			s.writeMu.Unlock()
+		}
+
+		s.dbMu.Lock()
+		s.dbSwitching = false
+		if openErr != nil || metaErr != nil {
+			if existingDB == nil && db != nil {
+				_ = db.Close()
+			}
+			s.broadcastIdleLocked()
+			s.dbMu.Unlock()
+			if openErr != nil {
+				return nil, metaRecord{}, nil, openErr
+			}
+			return nil, metaRecord{}, nil, metaErr
+		}
+		s.db = db
+		s.dbParserVersion = parserVersion
+		if s.IsRetired() {
+			toClose := s.db
+			s.db = nil
+			s.dbParserVersion = ""
+			if toClose != nil {
+				s.dbClosing = true
+				s.dbMu.Unlock()
+				_ = toClose.Close()
+				s.dbMu.Lock()
+				s.dbClosing = false
+				s.broadcastIdleLocked()
+				s.dbMu.Unlock()
+			} else {
+				s.broadcastIdleLocked()
+				s.dbMu.Unlock()
+			}
+			return nil, metaRecord{}, nil, pagedview.ErrExpired
+		}
+		s.dbUsers++
+		s.broadcastIdleLocked()
+		s.dbMu.Unlock()
+		return db, meta, s.releaseDB, nil
+	}
+}
