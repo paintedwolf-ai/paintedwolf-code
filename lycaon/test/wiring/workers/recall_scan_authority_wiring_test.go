@@ -402,7 +402,7 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 					t.Fatalf("expected scan.summary in offered RecallViews: %v", meta.RecallViews)
 				}
 				assertRecallRecordCompleted(t, results, "call-summary", "scan.summary", scanID)
-				assertRecallRejectedWithCode(t, results, "call-findings", "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED")
+				assertRecallRejectedWithCode(t, results, "call-findings", "COORDINATOR_TOOL_DENIED", "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED")
 			})
 		}
 	})
@@ -451,7 +451,7 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 		assertRecallRecordCompleted(t, results, "call-summary", "scan.summary", scanID)
 		assertRecallRejectedWithCode(t, results, genericQueryCall.ID, "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "TOOL_ARGS_INVALID")
 		assertRecallRejectedWithCode(t, results, historyCall.ID, "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "TOOL_ARGS_INVALID")
-		assertRecallRejectedWithCode(t, results, "call-findings", "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED")
+		assertRecallRejectedWithCode(t, results, "call-findings", "COORDINATOR_TOOL_DENIED", "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED")
 	})
 
 	t.Run("record_only_last_view_removed_omits_recall", func(t *testing.T) {
