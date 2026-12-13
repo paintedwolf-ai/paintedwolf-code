@@ -433,7 +433,7 @@ func (m *vr04InterruptAfterTokenLLM) Complete(ctx context.Context, req modelcall
 		if m.tokenOut != nil {
 			*m.tokenOut = extractRepairToken(req)
 		}
-		return nil, context.Canceled
+		return nil, fmt.Errorf("simulated transient provider disconnect")
 	}
 	return m.inner.Complete(ctx, req)
 }
@@ -613,11 +613,34 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 
 		var h *Harness
 		var sess *wire.Session
-		var bgHandle string
+		var bgHandle, watchHandle string
+		var waitKind, waitTarget string
 		var leasesAfterRefusal int
 		var parkedLeaseCount int
 		var parkedConditions string
 		var parkedOwnerCallID string
+		watchCtx, watchCancel := context.WithCancel(t.Context())
+		defer watchCancel()
+		watcherDone := make(chan struct{})
+		var watcherStarted atomic.Bool
+
+		vr04WatchRE := regexp.MustCompile(`"watch_handle"\s*:\s*"([^"]+)"`)
+		extractWaitTarget := func(req modelcall.CompletionRequest) {
+			bgHandle = extractJSONHandle(req)
+			for i := len(req.Messages) - 1; i >= 0; i-- {
+				if req.Messages[i].Role == wire.MessageRoleTool {
+					if m := vr04WatchRE.FindStringSubmatch(req.Messages[i].Content); len(m) == 2 {
+						watchHandle = m[1]
+						break
+					}
+				}
+			}
+			if watchHandle != "" {
+				waitKind, waitTarget = "watch_match", watchHandle
+			} else {
+				waitKind, waitTarget = "process_done", bgHandle
+			}
+		}
 
 		script := &vr04ScriptLLM{steps: []vr04Step{
 			{
@@ -634,13 +657,13 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 				// Step 3: Submit valid wait whose narration fails visibility (WAIT_HIDDEN_TEXT) BEFORE admission -> 0 leases!
 				text: func(modelcall.CompletionRequest) string { return "Uncited wait narration." },
 				calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
-					bgHandle = extractJSONHandle(req)
+					extractWaitTarget(req)
 					return []wire.ToolCall{{
 						ID:   "a11w-wait-refused",
 						Name: "wait",
 						Args: map[string]any{
 							"until_complete": true,
-							"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{bgHandle}}},
+							"conditions":     []any{map[string]any{"kind": waitKind, "handles": []any{waitTarget}}},
 						},
 					}}
 				},
@@ -652,33 +675,38 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 					return "Waiting on " + bgHandle + " after reading [notes.txt:1]."
 				},
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-					// Watch SQLite wait_leases in a goroutine to capture the ARMED lease while parked,
-					// then write release.gate to unblock the job cleanly.
-					go func() {
-						deadline := time.Now().Add(10 * time.Second)
-						for time.Now().Before(deadline) {
-							var cnt int
-							var cond, owner string
-							err := h.DB.QueryRowContext(context.Background(), `
-								SELECT COUNT(*), COALESCE(MAX(conditions_json), ''), COALESCE(MAX(tool_call_id), '')
-								FROM wait_leases WHERE session_id = ? AND status = 'armed'`, sess.ID).Scan(&cnt, &cond, &owner)
-							if err == nil && cnt > 0 {
-								parkedLeaseCount = cnt
-								parkedConditions = cond
-								parkedOwnerCallID = owner
-								_ = os.WriteFile(releaseGate, []byte("go"), 0o644)
-								return
+					if watcherStarted.CompareAndSwap(false, true) {
+						go func() {
+							defer close(watcherDone)
+							deadline := time.Now().Add(10 * time.Second)
+							for time.Now().Before(deadline) {
+								if watchCtx.Err() != nil {
+									_ = os.WriteFile(releaseGate, []byte("go"), 0o644)
+									return
+								}
+								var cnt int
+								var cond, owner string
+								err := h.DB.QueryRowContext(watchCtx, `
+									SELECT COUNT(*), COALESCE(MAX(conditions_json), ''), COALESCE(MAX(tool_call_id), '')
+									FROM wait_leases WHERE session_id = ? AND status = 'armed'`, sess.ID).Scan(&cnt, &cond, &owner)
+								if err == nil && cnt > 0 {
+									parkedLeaseCount = cnt
+									parkedConditions = cond
+									parkedOwnerCallID = owner
+									_ = os.WriteFile(releaseGate, []byte("go"), 0o644)
+									return
+								}
+								time.Sleep(25 * time.Millisecond)
 							}
-							time.Sleep(25 * time.Millisecond)
-						}
-						_ = os.WriteFile(releaseGate, []byte("go"), 0o644)
-					}()
+							_ = os.WriteFile(releaseGate, []byte("go"), 0o644)
+						}()
+					}
 					return []wire.ToolCall{{
 						ID:   "a11w-wait-admitted",
 						Name: "wait",
 						Args: map[string]any{
 							"until_complete": true,
-							"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{bgHandle}}},
+							"conditions":     []any{map[string]any{"kind": waitKind, "handles": []any{waitTarget}}},
 						},
 					}}
 				},
@@ -695,6 +723,10 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 		AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 
 		_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Wait for gated background job.")
+		watchCancel()
+		if watcherStarted.Load() {
+			<-watcherDone
+		}
 		testutil.FailErr(t, "prompt", err)
 
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
@@ -706,8 +738,8 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 		if leasesAfterRefusal != 0 {
 			t.Fatalf("A11 pre-admission refused wait created %d leases, want 0", leasesAfterRefusal)
 		}
-		if parkedLeaseCount != 1 || parkedOwnerCallID != "a11w-wait-admitted" || !strings.Contains(parkedConditions, bgHandle) {
-			t.Fatalf("A11 parked wait lease mismatch: count=%d owner=%q conditions=%q want handle %q", parkedLeaseCount, parkedOwnerCallID, parkedConditions, bgHandle)
+		if parkedLeaseCount != 1 || parkedOwnerCallID != "a11w-wait-admitted" || !strings.Contains(parkedConditions, waitTarget) {
+			t.Fatalf("A11 parked wait lease mismatch: count=%d owner=%q conditions=%q want target %q", parkedLeaseCount, parkedOwnerCallID, parkedConditions, waitTarget)
 		}
 		dbApprovals, dbCheckpoints, totalLeases := vr04HostCounts(t, h, sess.ID)
 		if totalLeases != 1 || dbApprovals != 0 || dbCheckpoints != 0 {
