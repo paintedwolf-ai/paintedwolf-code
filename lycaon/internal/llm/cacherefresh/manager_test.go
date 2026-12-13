@@ -2,6 +2,7 @@ package cacherefresh
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -397,4 +398,100 @@ func TestCacheRefreshInFlightRaceAndAnthropicIncompatibility(t *testing.T) {
 	if outFail.Succeeded || !outFail.EndedForPark || outFail.Reason != "accounting_failed" || failSends != 1 || len(failLedger.unknown) != 1 {
 		t.Fatalf("RecordUsage failure must mark unknown and end park without retry: out=%+v sends=%d unknown=%v", outFail, failSends, failLedger.unknown)
 	}
+}
+
+func TestCacheRefreshPreservesExactInt64AndReasoningAndConcurrentSchedulerStop(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+
+	t.Run("deep clone preserves ModelReasoning and exact 64-bit integer without caller aliasing", func(t *testing.T) {
+		clk := newManualClock(t0)
+		var captured modelcall.CompletionRequest
+		m := NewManager(clk, completeHooks(nil, func(_ context.Context, req modelcall.CompletionRequest) DispatchResult {
+			captured = req
+			return DispatchResult{Accepted: true, Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000}}
+		}))
+		const exactInt int64 = 9007199254740993
+		cand := baseCandidate(t0)
+		cand.Request.Messages = []api.Message{
+			{Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{
+				Role:           api.MessageRoleAssistant,
+				Content:        "calling tool",
+				ModelReasoning: &api.ModelReasoning{ProviderID: "anthropic", Model: "claude-sonnet-4-6", Text: "trace", Details: []json.RawMessage{json.RawMessage(`{"type":"thinking","thinking":"x","signature":"sig"}`)}},
+				ToolCalls:      []api.ToolCall{{ID: "tc1", Name: "calc", Args: map[string]any{"big": exactInt}}},
+			},
+			{Role: api.MessageRoleUser, Content: "history", PromptCacheBreakpoint: api.PromptCacheTierHistory},
+		}
+		if !m.RecordForegroundSuccess(cand) {
+			t.Fatal("expected handoff accepted")
+		}
+		// Mutate caller's nested map and reasoning slice after handoff.
+		cand.Request.Messages[1].ToolCalls[0].Args["big"] = int64(0)
+		cand.Request.Messages[1].ModelReasoning.Text = "MUTATED"
+
+		m.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L1", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
+		clk.Advance(4*time.Minute + 30*time.Second)
+		if out := m.Step(context.Background(), "sess-1", "coord"); !out.Succeeded {
+			t.Fatalf("refresh failed: %+v", out)
+		}
+		gotInt, ok := captured.Messages[1].ToolCalls[0].Args["big"].(int64)
+		if !ok || gotInt != exactInt {
+			t.Fatalf("exact int64 lost or mutated: got %T(%v), want int64(%d)", captured.Messages[1].ToolCalls[0].Args["big"], captured.Messages[1].ToolCalls[0].Args["big"], exactInt)
+		}
+		if captured.Messages[1].ModelReasoning == nil || captured.Messages[1].ModelReasoning.Text != "trace" {
+			t.Fatalf("ModelReasoning dropped or mutated: %+v", captured.Messages[1].ModelReasoning)
+		}
+	})
+
+	t.Run("blocked agent A does not starve due agent B and Stop exits idle scheduler", func(t *testing.T) {
+		clk := newManualClock(t0)
+		aBlocked := make(chan struct{})
+		releaseA := make(chan struct{})
+		bDone := make(chan struct{})
+
+		hooks := completeHooks(nil, func(_ context.Context, req modelcall.CompletionRequest) DispatchResult {
+			if req.Debug.SessionID == "sess-A" {
+				close(aBlocked)
+				<-releaseA
+			} else if req.Debug.SessionID == "sess-B" {
+				close(bDone)
+			}
+			return DispatchResult{Accepted: true, Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000}}
+		})
+		m := NewManager(clk, hooks)
+		candA := baseCandidate(t0)
+		candA.SessionID = "sess-A"
+		candB := baseCandidate(t0)
+		candB.SessionID = "sess-B"
+		m.RecordForegroundSuccess(candA)
+		m.RecordForegroundSuccess(candB)
+		m.TransferToPark(Lease{SessionID: "sess-A", AgentID: "coord", LeaseID: "LA", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
+		m.TransferToPark(Lease{SessionID: "sess-B", AgentID: "coord", LeaseID: "LB", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
+
+		clk.Advance(4*time.Minute + 30*time.Second)
+		go m.RunDue(context.Background())
+
+		select {
+		case <-aBlocked:
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for agent A to enter dispatch")
+		}
+		// B MUST complete even while A is still blocked!
+		select {
+		case <-bDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("blocked agent A starved due agent B")
+		}
+		close(releaseA)
+
+		// Stop must exit StartScheduler promptly even when tickCh never sends.
+		idleTicks := make(chan time.Time)
+		schedDone := m.StartScheduler(context.Background(), idleTicks)
+		m.Stop()
+		select {
+		case <-schedDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("Stop did not exit scheduler on idle tick channel")
+		}
+	})
 }

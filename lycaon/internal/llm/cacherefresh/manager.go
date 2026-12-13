@@ -47,6 +47,7 @@ type Manager struct {
 	callSeq atomic.Uint64
 	genSeq  atomic.Uint64
 	stopped bool
+	stopCh  chan struct{}
 }
 
 // NewManager constructs a refresh manager with empty transient state (a
@@ -66,6 +67,7 @@ func NewManager(clock Clock, hooks Hooks) *Manager {
 		hooks:   hooks,
 		handoff: make(map[agentKey]*handoffEntry),
 		parks:   make(map[agentKey]*parkState),
+		stopCh:  make(chan struct{}),
 	}
 }
 
@@ -228,7 +230,10 @@ func (m *Manager) SettleLease(sessionID, agentID, leaseID string) {
 func (m *Manager) Stop() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.stopped = true
+	if !m.stopped {
+		m.stopped = true
+		close(m.stopCh)
+	}
 	for key := range m.handoff {
 		m.dropHandoffLocked(key)
 	}
@@ -642,28 +647,18 @@ func cloneImmutableCheckpointPrefix(req modelcall.CompletionRequest) (modelcall.
 	out.AttemptBudget = nil
 	out.EmptyResponseRecovery = nil
 	out.Provenance = nil
-	// Deep-copy messages and tools through JSON round-trip so nested maps/slices
-	// (ToolCall.Args, ToolMeta.ArgsSchema, ToolResult.Visual, ContentParts)
-	// cannot alias caller-owned mutable memory.
-	rawMsgs, err := json.Marshal(req.Messages[:lastHistoryIdx+1])
-	if err != nil {
-		return modelcall.CompletionRequest{}, 0, false
+	// Explicit deep copy of messages and tools preserving non-JSON fields
+	// (such as ModelReasoning) and exact 64-bit integer precision in ToolCall.Args
+	// and ToolMeta.ArgsSchema without aliasing caller-owned mutable memory.
+	out.Messages = make([]api.Message, lastHistoryIdx+1)
+	for i := 0; i <= lastHistoryIdx; i++ {
+		out.Messages[i] = deepCloneMessage(req.Messages[i])
 	}
-	var clonedMsgs []api.Message
-	if err := json.Unmarshal(rawMsgs, &clonedMsgs); err != nil {
-		return modelcall.CompletionRequest{}, 0, false
-	}
-	out.Messages = clonedMsgs
 	if len(req.Tools) > 0 {
-		rawTools, err := json.Marshal(req.Tools)
-		if err != nil {
-			return modelcall.CompletionRequest{}, 0, false
+		out.Tools = make([]tools.ToolMeta, len(req.Tools))
+		for i, tm := range req.Tools {
+			out.Tools[i] = deepCloneToolMeta(tm)
 		}
-		var clonedTools []tools.ToolMeta
-		if err := json.Unmarshal(rawTools, &clonedTools); err != nil {
-			return modelcall.CompletionRequest{}, 0, false
-		}
-		out.Tools = clonedTools
 	}
 	if req.ThinkingOverride != nil {
 		ov := *req.ThinkingOverride
@@ -685,4 +680,77 @@ func cloneImmutableCheckpointPrefix(req modelcall.CompletionRequest) (modelcall.
 		return modelcall.CompletionRequest{}, 0, false
 	}
 	return out, len(raw), true
+}
+
+func deepCloneMessage(m api.Message) api.Message {
+	if len(m.ArtifactIDs) > 0 {
+		m.ArtifactIDs = append([]string(nil), m.ArtifactIDs...)
+	}
+	if len(m.ToolCalls) > 0 {
+		calls := make([]api.ToolCall, len(m.ToolCalls))
+		for i, tc := range m.ToolCalls {
+			tc.Args = deepCloneMap(tc.Args)
+			tc.ExtraContent = deepCloneMap(tc.ExtraContent)
+			calls[i] = tc
+		}
+		m.ToolCalls = calls
+	}
+	if m.ToolResult != nil {
+		tr := *m.ToolResult
+		if tr.Visual != nil {
+			vis := *tr.Visual
+			tr.Visual = &vis
+		}
+		m.ToolResult = &tr
+	}
+	if m.ModelReasoning != nil {
+		mr := *m.ModelReasoning
+		if len(mr.Details) > 0 {
+			details := make([]json.RawMessage, len(mr.Details))
+			for i, d := range mr.Details {
+				details[i] = append(json.RawMessage(nil), d...)
+			}
+			mr.Details = details
+		}
+		m.ModelReasoning = &mr
+	}
+	return m
+}
+
+func deepCloneToolMeta(tm tools.ToolMeta) tools.ToolMeta {
+	tm.ArgsSchema = deepCloneMap(tm.ArgsSchema)
+	return tm
+}
+
+func deepCloneMap(in map[string]any) map[string]any {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = deepCloneAny(v)
+	}
+	return out
+}
+
+func deepCloneAny(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		return deepCloneMap(x)
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = deepCloneAny(item)
+		}
+		return out
+	case []string:
+		return append([]string(nil), x...)
+	case []byte:
+		return append([]byte(nil), x...)
+	case json.RawMessage:
+		return append(json.RawMessage(nil), x...)
+	default:
+		// Primitives (int64, uint64, json.Number, float64, string, bool, nil) are immutable.
+		return v
+	}
 }

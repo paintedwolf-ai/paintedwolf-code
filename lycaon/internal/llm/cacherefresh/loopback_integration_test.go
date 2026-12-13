@@ -62,9 +62,8 @@ func TestCacheRefreshHostToLoopbackWarmResumeProof(t *testing.T) {
 		}
 		res, err := sim.Simulate(promptcachesim.SimRequest{
 			Namespace: promptcachesim.Namespace{
-				RouteID:        "anthropic",
-				Model:          "claude-sonnet-4-6",
-				ControlsDigest: parsed.ControlsDigest,
+				RouteID: "anthropic",
+				Model:   "claude-sonnet-4-6",
 			},
 			Profile:   prof,
 			Counter:   counter,
