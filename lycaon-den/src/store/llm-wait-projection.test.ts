@@ -620,18 +620,22 @@ describe("MW03 model wait projection, reconnect, ordering, and session isolation
         { active_llm_call_seq: 20, active_llm_call_epoch: "ep-1" },
       ),
     );
-    applyMessageEvent(store, {
+    const applied = applyMessageEvent(store, {
       session_id: "sess-1",
       op: "append",
       message: {
         id: "msg-replayed-tool",
         session_id: "sess-1",
         role: "assistant",
+        origin: "model",
+        authority: "none",
+        trust_tier: "trusted",
         content: "",
         created_at: "2026-12-13T04:59:50Z",
-        tool_calls: [{ id: "tc-old", name: "read", arguments: "{}" }],
+        tool_calls: [{ id: "tc-old", name: "read", args: {} }],
       },
     });
+    expect(applied).toBe(true);
     expect(store.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-active");
     expect(store.state.sessionActivity["sess-1"]?.llmTurn?.waitPhase).toBe("awaiting_response");
   });
