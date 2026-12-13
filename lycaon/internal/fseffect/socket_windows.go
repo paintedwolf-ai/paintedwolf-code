@@ -3,78 +3,37 @@
 package fseffect
 
 import (
+	"context"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
-	"sync"
+	"net"
 )
 
-// HeldSocketParent pins socket parent and bound identity on Windows.
-type HeldSocketParent struct {
-	mu       sync.Mutex
-	sockPath string
-	sockInfo os.FileInfo
-	closed   bool
+// ErrUnixSocketOwnershipUnsupported reports that held-parent atomic Unix socket
+// ownership is unavailable on Windows. TCP loopback listeners remain supported.
+var ErrUnixSocketOwnershipUnsupported = errors.New("held-parent atomic unix socket ownership is unavailable on windows")
+
+// SocketBindHooks mirrors the Unix bind hook struct for cross-platform compilation.
+type SocketBindHooks struct {
+	BeforeBind    func()
+	BeforePublish func()
 }
 
-// OpenSocketParent validates the parent directory and refuses any pre-existing occupant.
-func OpenSocketParent(sockPath string) (*HeldSocketParent, error) {
-	parentDir := filepath.Dir(sockPath)
-	pInfo, err := os.Lstat(parentDir)
-	if err != nil {
-		return nil, fmt.Errorf("stat socket parent %s: %w", parentDir, err)
-	}
-	if pInfo.Mode()&os.ModeSymlink != 0 || !pInfo.IsDir() {
-		return nil, fmt.Errorf("socket parent %q must be a real directory", parentDir)
-	}
-	if _, err := os.Lstat(sockPath); err == nil {
-		return nil, fmt.Errorf("socket path %q already exists: %w", sockPath, os.ErrExist)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("stat socket path %s: %w", sockPath, err)
-	}
-	return &HeldSocketParent{sockPath: sockPath}, nil
+// HeldSocketParent is unavailable on Windows because held-parent atomic socket
+// publication and identity-verified quarantine removal require Unix directory fds.
+type HeldSocketParent struct{}
+
+// OpenSocketParent explicitly refuses Unix domain socket listeners on Windows.
+func OpenSocketParent(_ string) (*HeldSocketParent, error) {
+	return nil, ErrUnixSocketOwnershipUnsupported
 }
 
-// RecordBound captures the bound socket identity.
-func (h *HeldSocketParent) RecordBound() error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	info, err := os.Lstat(h.sockPath)
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSocket == 0 {
-		return fmt.Errorf("bound path %q is not a socket", h.sockPath)
-	}
-	h.sockInfo = info
-	return nil
+// ListenUnix explicitly refuses Unix domain socket listeners on Windows.
+func (*HeldSocketParent) ListenUnix(_ context.Context, _ ...SocketBindHooks) (net.Listener, error) {
+	return nil, ErrUnixSocketOwnershipUnsupported
 }
 
-// RemoveOwned removes the socket only when it still matches the bound identity.
-func (h *HeldSocketParent) RemoveOwned() error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.closed || h.sockInfo == nil {
-		return nil
-	}
-	cur, err := os.Lstat(h.sockPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	if cur.Mode()&os.ModeSocket == 0 || !os.SameFile(h.sockInfo, cur) {
-		return nil
-	}
-	return os.Remove(h.sockPath)
-}
+// RemoveOwned is a no-op on Windows where OpenSocketParent always refuses.
+func (*HeldSocketParent) RemoveOwned() error { return nil }
 
-// Close marks the held socket parent closed.
-func (h *HeldSocketParent) Close() error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.closed = true
-	return nil
-}
+// Close is a no-op on Windows where OpenSocketParent always refuses.
+func (*HeldSocketParent) Close() error { return nil }

@@ -49,22 +49,25 @@ func (l *hostListener) closeWithContext(parent context.Context) error {
 	l.once.Do(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Second)
 		defer cancel()
-		err = l.server.Shutdown(ctx)
+		shutdownErr := l.server.Shutdown(ctx)
 		_ = l.listener.Close()
 		<-l.done
-		l.cleanupOwnedSocket()
+		cleanupErr := l.cleanupOwnedSocket()
+		err = errors.Join(shutdownErr, cleanupErr)
 	})
 	return err
 }
 
 // cleanupOwnedSocket quarantines and unlinks the Unix socket strictly through
-// the held parent directory fd and verified (dev, ino) identity.
-func (l *hostListener) cleanupOwnedSocket() {
+// the held parent directory fd and verified (dev, ino) identity, propagating
+// any removal or descriptor close failure.
+func (l *hostListener) cleanupOwnedSocket() error {
 	if l.heldSocket == nil {
-		return
+		return nil
 	}
-	_ = l.heldSocket.RemoveOwned()
-	_ = l.heldSocket.Close()
+	removeErr := l.heldSocket.RemoveOwned()
+	closeErr := l.heldSocket.Close()
+	return errors.Join(removeErr, closeErr)
 }
 
 type boundListener struct {
@@ -75,11 +78,18 @@ type boundListener struct {
 }
 
 func bindHostListenerEndpoint(ctx context.Context, addr fzf.HostListenAddr) (boundListener, error) {
-	var lc net.ListenConfig
 	if addr.Sock != "" {
 		sockPath := addr.Sock
 		held, err := fseffect.OpenSocketParent(sockPath)
 		if err != nil {
+			if errors.Is(err, fseffect.ErrUnixSocketOwnershipUnsupported) {
+				return boundListener{}, &RefusalError{
+					Code:   "FZF_LISTEN_REFUSED",
+					Effect: "listen",
+					Reason: "unix_socket_unsupported_platform",
+					Detail: err.Error(),
+				}
+			}
 			if errors.Is(err, os.ErrExist) {
 				return boundListener{}, &RefusalError{
 					Code:   "FZF_LISTEN_REFUSED",
@@ -96,24 +106,18 @@ func bindHostListenerEndpoint(ctx context.Context, addr fzf.HostListenAddr) (bou
 			}
 		}
 
-		ln, err := lc.Listen(ctx, "unix", sockPath)
+		ln, err := held.ListenUnix(ctx)
 		if err != nil {
-			_ = held.Close()
-			return boundListener{}, fmt.Errorf("listen unix %s: %w", sockPath, err)
-		}
-		if ul, ok := ln.(*net.UnixListener); ok {
-			// Disable stdlib name-based unlink so Close never removes a replaced occupant.
-			ul.SetUnlinkOnClose(false)
-		}
-		if err := held.RecordBound(); err != nil {
-			_ = ln.Close()
-			_ = held.Close()
-			return boundListener{}, &RefusalError{
-				Code:   "FZF_LISTEN_REFUSED",
-				Effect: "listen",
-				Reason: "socket_identity_unverified",
-				Detail: err.Error(),
+			closeErr := held.Close()
+			if errors.Is(err, os.ErrExist) {
+				return boundListener{}, &RefusalError{
+					Code:   "FZF_LISTEN_REFUSED",
+					Effect: "listen",
+					Reason: "socket_path_occupied",
+					Detail: errors.Join(err, closeErr).Error(),
+				}
 			}
+			return boundListener{}, errors.Join(fmt.Errorf("listen unix %s: %w", sockPath, err), closeErr)
 		}
 		return boundListener{
 			ln:            ln,
@@ -123,6 +127,7 @@ func bindHostListenerEndpoint(ctx context.Context, addr fzf.HostListenAddr) (bou
 		}, nil
 	}
 
+	var lc net.ListenConfig
 	host := addr.Host
 	if host == "" {
 		host = "127.0.0.1"
@@ -211,8 +216,9 @@ func StartHostListener(ctx context.Context, cfg HostListenerConfig) (io.Closer, 
 		if authErr := cfg.CheckAuthority(ctx, bound.boundHostAddr); authErr != nil {
 			_ = bound.ln.Close()
 			if bound.heldSocket != nil {
-				_ = bound.heldSocket.RemoveOwned()
-				_ = bound.heldSocket.Close()
+				remErr := bound.heldSocket.RemoveOwned()
+				closeErr := bound.heldSocket.Close()
+				return nil, "", errors.Join(authErr, remErr, closeErr)
 			}
 			return nil, "", authErr
 		}
