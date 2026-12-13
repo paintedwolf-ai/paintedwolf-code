@@ -33,6 +33,8 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/session/limits"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -641,7 +643,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	qualCompactCfg.ChunkTokenThreshold = 100_000
 
 	histSvc := h.Sessions.Manager.Runner.History
-	histSvc.Limits = nil
+	histSvc.Limits = limits.New(settings.DefaultSessionLimits(), nil)
 
 	// 2a. Controlled reply with a `pending` array is refused and deterministic baseline is published.
 	pendingSummarizer := &controlledQualSummarizer{
@@ -650,7 +652,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			return `{"facts":["Inventory checked."],"completed":["Read README.md"],"pending":["Re-verify payload.json"],"reacquire":[]}`, nil
 		},
 	}
-	histSvc.Compactor = compaction.NewSimpleCompactor(qualCompactCfg, pendingSummarizer)
+	histSvc.SetCompactor(compaction.NewSimpleCompactor(qualCompactCfg, pendingSummarizer))
 	pendingReport := forceCompactSettled(t, ctx, h, sess.ID)
 	if !pendingReport.SessionCompacted || pendingReport.Continuation == nil {
 		t.Fatalf("pending-refusal compaction did not publish baseline: %+v", pendingReport)
@@ -690,7 +692,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			return string(raw), err
 		},
 	}
-	histSvc.Compactor = compaction.NewSimpleCompactor(qualCompactCfg, acceptedSummarizer)
+	histSvc.SetCompactor(compaction.NewSimpleCompactor(qualCompactCfg, acceptedSummarizer))
 	acceptedReport := forceCompactSettled(t, ctx, h, sess.ID)
 	if !acceptedReport.SessionCompacted {
 		t.Fatalf("accepted compaction report = %+v", acceptedReport)
@@ -877,7 +879,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			return string(raw), err
 		},
 	}
-	histSvc.Compactor = compaction.NewSimpleCompactor(evictCfg, evictSummarizer)
+	histSvc.SetCompactor(compaction.NewSimpleCompactor(evictCfg, evictSummarizer))
 	_ = forceCompactSettled(t, ctx, h, evictSess.ID)
 
 	evictView, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, evictSess.ID)
@@ -1091,8 +1093,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			return `{"facts":["Rebuilt continuation in current format."],"completed":[],"reacquire":[]}`, nil
 		},
 	}
-	reopenFmt1.Sessions.Manager.Runner.History.Limits = nil
-	reopenFmt1.Sessions.Manager.Runner.History.Compactor = compaction.NewSimpleCompactor(qualCompactCfg, rebuildSummarizer)
+	reopenFmt1.Sessions.Manager.Runner.History.Limits = limits.New(settings.DefaultSessionLimits(), nil)
+	reopenFmt1.Sessions.Manager.Runner.History.SetCompactor(compaction.NewSimpleCompactor(qualCompactCfg, rebuildSummarizer))
 	_ = forceCompactSettled(t, ctx, reopenFmt1, sess.ID)
 	rebuiltView, ok, err := reopenFmt1.Store.Compaction.GetCompactionView(reopenFmt1Ctx, sess.ID)
 	testutil.FailErr(t, "get rebuilt view", err)
