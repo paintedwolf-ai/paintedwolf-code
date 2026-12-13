@@ -3,6 +3,7 @@ package confine
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -144,29 +145,39 @@ func TestNearestExistingDirBoundary(t *testing.T) {
 }
 
 func TestVolumeFoldsCaseBoundaries(t *testing.T) {
-	// Absent and digit-only directories walk ancestors safely without reading file contents.
-	absent := filepath.Join(t.TempDir(), "absent")
-	_ = volumeFoldsCase(absent)
-
-	digits := t.TempDir()
-	testutil.FailErr(t, "write numeric entry", os.WriteFile(filepath.Join(digits, "12345"), []byte("x"), 0o644))
-	_ = volumeFoldsCase(digits)
-
-	// Alphabetic entry decides case sensitivity directly via Lstat without reading contents.
+	// Establish the parent filesystem decision on an alphabetic entry.
 	alphaDir := t.TempDir()
 	testutil.FailErr(t, "write alpha entry", os.WriteFile(filepath.Join(alphaDir, "alpha"), []byte("x"), 0o644))
-	gotAlpha := volumeFoldsCase(alphaDir)
 	_, statErr := os.Stat(filepath.Join(alphaDir, "ALPHA"))
 	wantFolds := statErr == nil
-	if gotAlpha != wantFolds {
-		t.Fatalf("volumeFoldsCase(alphaDir) = %v, want %v", gotAlpha, wantFolds)
+	if got := volumeFoldsCase(alphaDir); got != wantFolds {
+		t.Fatalf("volumeFoldsCase(alphaDir) = %v, want %v", got, wantFolds)
+	}
+
+	// Absent and digit-only directories walk up to the decided parent filesystem.
+	absent := filepath.Join(alphaDir, "absent")
+	if got := volumeFoldsCase(absent); got != wantFolds {
+		t.Fatalf("volumeFoldsCase(absent) = %v, want %v", got, wantFolds)
+	}
+
+	digits := filepath.Join(alphaDir, "digits")
+	testutil.FailErr(t, "mkdir digits", os.MkdirAll(digits, 0o755))
+	testutil.FailErr(t, "write numeric entry", os.WriteFile(filepath.Join(digits, "12345"), []byte("x"), 0o644))
+	if got := volumeFoldsCase(digits); got != wantFolds {
+		t.Fatalf("volumeFoldsCase(digits) = %v, want %v", got, wantFolds)
 	}
 
 	// Dangling symlink is handled via Lstat without following target.
-	symDir := t.TempDir()
-	if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), filepath.Join(symDir, "betaLink")); err == nil {
-		if gotSym := volumeFoldsCase(symDir); gotSym != wantFolds {
-			t.Fatalf("volumeFoldsCase(symDir) = %v, want %v", gotSym, wantFolds)
+	symDir := filepath.Join(alphaDir, "sym")
+	testutil.FailErr(t, "mkdir symDir", os.MkdirAll(symDir, 0o755))
+	if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), filepath.Join(symDir, "betaLink")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Logf("skipping symlink probe on windows without symlink privilege: %v", err)
+			return
 		}
+		testutil.FailErr(t, "create dangling symlink", err)
+	}
+	if got := volumeFoldsCase(symDir); got != wantFolds {
+		t.Fatalf("volumeFoldsCase(symDir) = %v, want %v", got, wantFolds)
 	}
 }
