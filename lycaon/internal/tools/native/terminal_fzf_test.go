@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -167,7 +169,21 @@ func TestTerminalOpenNativeFzfWithoutUpstreamBinary(t *testing.T) {
 		t.Fatalf("expected exit_code 130 on terminal_close, got %s", closeRaw)
 	}
 
-	// 7. Denied effects through terminal_open return structured ToolReject with zero fallback.
+	// 7. Denied effects through terminal_open return structured ToolReject with
+	// zero fallback, and each emitted code resolves to registered stock guidance
+	// whose selector covers terminal_open.
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load stock hint registry", err)
+	assertTerminalOpenGuidance := func(code string) {
+		entry, ok := hints.HintCodes[code]
+		if !ok {
+			t.Fatalf("missing stock guidance entry for %s", code)
+		}
+		if !slices.Contains(entry.Tools, terminal.OpenToolName) {
+			t.Fatalf("stock guidance entry %s selector.tools=%v missing %s", code, entry.Tools, terminal.OpenToolName)
+		}
+	}
+
 	_, err = reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
 		"command": "fzf --listen localhost:0",
 	}, tctx)
@@ -175,6 +191,7 @@ func TestTerminalOpenNativeFzfWithoutUpstreamBinary(t *testing.T) {
 	if reject == nil || reject.Code != "FZF_LISTEN_REFUSED" {
 		t.Fatalf("denied --listen through terminal_open = %v, want ToolReject FZF_LISTEN_REFUSED", err)
 	}
+	assertTerminalOpenGuidance(reject.Code)
 
 	_, err = reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
 		"command": "fzf --history /etc/passwd",
@@ -183,6 +200,7 @@ func TestTerminalOpenNativeFzfWithoutUpstreamBinary(t *testing.T) {
 	if reject == nil || reject.Code != "FZF_HISTORY_REFUSED" {
 		t.Fatalf("denied --history through terminal_open = %v, want ToolReject FZF_HISTORY_REFUSED", err)
 	}
+	assertTerminalOpenGuidance(reject.Code)
 }
 
 func ioNopCloser(s string) *nopStringCloser { return &nopStringCloser{Reader: strings.NewReader(s)} }
