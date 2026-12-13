@@ -312,7 +312,9 @@ func TestDevStoreEveningReplaySavedApprovalsList(t *testing.T) {
 	}))
 	h := &handler
 
-	base := time.Date(2026, 12, 6, 16, 12, 29, 0, time.UTC)
+	// Anchor the 7-hour evening replay 24h before now so all 11 grants keep
+	// their exact relative chronology while the 7-day grant remains active.
+	base := time.Now().UTC().Truncate(time.Second).Add(-24 * time.Hour)
 	chatID := "33333333-3333-3333-3333-333333333333"
 	projectID := "44444444-4444-4444-4444-444444444444"
 	exp7d := base.Add(7 * 24 * time.Hour)

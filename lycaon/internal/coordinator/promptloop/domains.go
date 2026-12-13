@@ -78,6 +78,10 @@ type ContextSurfaceDeps struct {
 	PromptTurnSurface               func(sessionID string) string
 	ToolObserved                    func(ctx context.Context, sess *api.Session, toolCtx tools.ToolContext, tool string)
 	SwapObservedSessionMode         func(sessionID string, mode api.SessionMode) (api.SessionMode, bool)
+	// Decision 003 standing-tier policy hooks wired to the session loading ledger.
+	ReconcileStandingTools  func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta) []string
+	ProposeSpeculativeTools func(ctx context.Context, sess *api.Session, proposed map[string]float64) (applied, deferred []string)
+	OnModelFailover         func(ctx context.Context, sess *api.Session, fromProvider, fromModel, toProvider, toModel string) []string
 }
 
 type ModelDeps struct {
