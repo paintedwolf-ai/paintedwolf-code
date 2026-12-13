@@ -3,6 +3,7 @@ package invocation
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 
@@ -95,7 +96,11 @@ func scanProgramOutputPublicationFiles(rows *sql.Rows) ([]ProgramOutputPublicati
 func populateBlobMeta(file *ProgramOutputPublicationFile, blobJSON string) {
 	var blob blobstore.Blob
 	if err := json.Unmarshal([]byte(blobJSON), &blob); err == nil {
-		file.BlobSHA256 = blob.SHA256
+		if len(blob.ID) >= 64 {
+			if _, hexErr := hex.DecodeString(blob.ID[:64]); hexErr == nil {
+				file.BlobSHA256 = blob.ID[:64]
+			}
+		}
 		file.BlobSize = blob.Size
 	}
 }

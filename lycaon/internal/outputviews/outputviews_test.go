@@ -28,8 +28,8 @@ import (
 type outputViewFixture struct {
 	dataDir   string
 	dbPath    string
-	sqlDB     *db.DB
-	sessions  *store.SQL
+	sqlDB     *db.Store
+	sessions  *store.Repositories
 	folders   *scratch.Folders
 	projectID string
 	sessionID string
