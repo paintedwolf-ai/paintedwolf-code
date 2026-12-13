@@ -678,7 +678,7 @@ func TestActivationFailurePropagatesAtActualConsumptionWithoutPartialEvaluation(
 	// ResolveNextSteps propagates activation failure in ResolvedSteps.Err without partial rendering.
 	nsRule := &Rule{
 		ID:        "NEXT_STEPS_ERR",
-		NextSteps: &NextStepsSpec{Steps: []NextStep{{Text: "fallback"}}},
+		NextSteps: &NextSteps{Steps: []NextStep{{Say: "fallback"}}},
 	}
 	steps := ResolveNextSteps(context.Background(), nsRule, gcBad)
 	if steps.Err == nil || !strings.Contains(steps.Err.Error(), "unknown session role") {
