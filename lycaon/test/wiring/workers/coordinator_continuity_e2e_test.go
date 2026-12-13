@@ -2,6 +2,7 @@ package workers
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -213,6 +214,7 @@ func buildCaseACoordStep(
 				Name: "wait",
 				Args: map[string]any{
 					"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
+					"timeout_ms": 300000,
 				},
 			}}}
 		case 3:
@@ -287,6 +289,7 @@ func buildCaseACoordStep(
 				Name: "wait",
 				Args: map[string]any{
 					"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
+					"timeout_ms": 300000,
 				},
 			}}}
 		case 7:
@@ -591,6 +594,8 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 	if counters.waits.Load() < 2 || secondLease.ID == "" || secondLease.ID == firstLease.ID {
 		t.Fatalf("waits=%d first=%s second=%s", counters.waits.Load(), firstLease.ID, secondLease.ID)
 	}
+	assertWaitLeaseWinner(t, ctx, h.DB, "first", firstLease.ID, "all_workers_idle")
+	assertWaitLeaseWinner(t, ctx, h.DB, "second", secondLease.ID, "all_workers_idle")
 	if len(publishedMsgs) != 1 {
 		t.Fatalf("published completion reports = %d, want 1", len(publishedMsgs))
 	}
@@ -731,4 +736,22 @@ func assertTracedFileGrounding(t *testing.T, msg api.Message, wantPathSuffix str
 		}
 	}
 	t.Fatalf("expected cited evidence entry for %s:%d, got %+v", wantPathSuffix, wantLine, msg.Grounding.CitedEvidence)
+}
+
+func assertWaitLeaseWinner(t *testing.T, ctx context.Context, db *sql.DB, label, leaseID, wantKind string) {
+	t.Helper()
+	var leaseStatus, winnerJSON string
+	err := db.QueryRowContext(ctx,
+		`SELECT status, COALESCE(winner_json, '') FROM wait_leases WHERE id = ?`,
+		leaseID,
+	).Scan(&leaseStatus, &winnerJSON)
+	testutil.FailErr(t, "read "+label+" wait lease "+leaseID, err)
+	var winner await.Condition
+	if winnerJSON != "" {
+		testutil.FailErr(t, "decode "+label+" wait lease winner_json", json.Unmarshal([]byte(winnerJSON), &winner))
+	}
+	if leaseStatus != "resolved" || winner.Kind != wantKind {
+		t.Fatalf("%s wait lease %s: status=%q winner=%+v, want status=resolved kind=%q",
+			label, leaseID, leaseStatus, winner, wantKind)
+	}
 }

@@ -3,9 +3,11 @@ package turnsettlement
 import (
 	"context"
 	"math"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -311,6 +313,106 @@ func TestFinish_DC03DC04DispositionGovernsIdleSleepRegistration(t *testing.T) {
 			}
 			if gotPending := svc.Pending(sess.ID); gotPending != tc.wantPending {
 				t.Fatalf("Pending = %v, want %v", gotPending, tc.wantPending)
+			}
+		})
+	}
+}
+
+type dynamicProgressReader struct {
+	version *atomic.Int64
+}
+
+func (d dynamicProgressReader) Snapshot(context.Context, string) (progress.Snapshot, error) {
+	v := uint64(max(0, d.version.Load()))
+	return progress.Snapshot{
+		Rows: []progress.Row{{ID: "p1", State: progress.ProgressStateDone, Label: "Done"}},
+	}.WithDocumentVersion(v), nil
+}
+
+func TestDeferredQuiescenceSettlement_RechecksEligibilityAndContendedHandoff(t *testing.T) {
+	cases := []struct {
+		name           string
+		advanceProgVer bool
+		wantStatus     api.SessionStatus
+	}{
+		{
+			name:           "contended handoff settles idle when eligibility stays current",
+			advanceProgVer: false,
+			wantStatus:     api.SessionStatusIdle,
+		},
+		{
+			name:           "contended handoff refuses stale idle when progress version advances",
+			advanceProgVer: true,
+			wantStatus:     api.SessionStatusBusy,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			sessionStore := storetest.New(t, "proj-1")
+			sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{}, "proj-1")
+			testutil.FailErr(t, "create session", err)
+			testutil.FailErr(t, "mark session busy", sessionStore.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
+
+			status := execution.NewStatus(sessionStore.Sessions, sessionStore.Transcript)
+			status.SetPublisher(&events.Publisher{Hub: events.NewMemoryHub()})
+			rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+			mutexes := &promptstate.MutexRegistry{}
+			svc := New(sessionStore.Sessions, stubGate{}, mutexes, status, nil, &batchcontrol.Service{})
+			svc.SetRuntime(rt)
+
+			var progVer atomic.Int64
+			progVer.Store(2)
+			svc.SetProgress(dynamicProgressReader{version: &progVer})
+
+			rt.CoordinatorLoop().SetDeps(loopwake.LoopDeps{
+				GetSession: func(context.Context, string) (*api.Session, error) {
+					return sess, nil
+				},
+				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+					return workeroutcomes.ParentReading{
+						CoordinatorSessionID: sess.ID,
+						Generation:           7,
+						Known:                true,
+					}, nil
+				},
+			})
+
+			svc.Begin(sess.ID)
+			// Queue a pending loop wake so Finish defers with UserTurnSettleOnQuiescence.
+			_ = rt.CoordinatorLoop().Nudges.Nudge(ctx, sess.ID, anchor.LoopWake, "", "", anchor.Envelope{})
+			svc.NoteEligibility(sess.ID, &promptresult.EligibilityDisposition{
+				Status:           promptresult.EligibilityStatusEligible,
+				WorkerGeneration: 7,
+				ProgressVersion:  2,
+			})
+			testutil.FailErr(t, "finish deferred quiescence turn", svc.Finish(ctx, sess.ID, false, true, ""))
+			if !svc.Pending(sess.ID) {
+				t.Fatal("expected deferred quiescence settlement to stay pending while loop wake is queued")
+			}
+			if got := svc.Eligibility(sess.ID); got == nil || got.WorkerGeneration != 7 || got.ProgressVersion != 2 {
+				t.Fatalf("deferred Eligibility after Finish = %+v, want (gen=7, ver=2)", got)
+			}
+
+			// Simulate a contended SettlePending while the prompt lock is held and quiescence completes.
+			lock := mutexes.Acquire(sess.ID)
+			lock.Lock()
+			rt.CoordinatorLoop().Nudges.ClearPending(sess.ID, api.WakeReasonTurnSettled)
+			if tc.advanceProgVer {
+				progVer.Store(3)
+			}
+			// Contended caller sees TryLock fail but publishes retry marker before returning.
+			testutil.FailErr(t, "contended SettlePending while locked", svc.SettlePending(ctx, sess.ID))
+			lock.Unlock()
+
+			// Post-unlock SettlePending consumes the handoff and rechecks entry.eligibility.
+			testutil.FailErr(t, "post-unlock SettlePending", svc.SettlePending(ctx, sess.ID))
+
+			after, err := sessionStore.Sessions.Get(ctx, sess.ID)
+			testutil.FailErr(t, "read session after contended settlement", err)
+			if after.Status != tc.wantStatus {
+				t.Fatalf("session status = %q, want %q", after.Status, tc.wantStatus)
 			}
 		})
 	}

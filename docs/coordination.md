@@ -107,17 +107,18 @@ The coordinator reaches the person through a tool checkpoint, `ask_user` or a wo
 
 ## Awaiting a person vs. host-managed continuation
 
-Painted Wolf Code separates holds that require a person from waits that the host owns:
+Painted Wolf Code separates holds that require a person, waits that the host owns, and ordinary settled idle:
 
 | State | Owner | What holds the session |
 |---|---|---|
-| **Awaiting a person** | Person | An explicit `ask_user` prompt, a tool approval checkpoint, a workflow gate, or an ordinary settled idle turn after all required work and report eligibility checks pass. |
-| **Host-managed continuation** | Host | Any runnable, running, approval-waiting or parked worker round, an explicit `wait` lease (including `all_workers_idle`), an undelivered or unaccounted worker outcome, an unresolved overlay, or open required progress rows. |
+| **Awaiting a person (pending decision)** | Person | An explicit `ask_user` prompt, a tool approval checkpoint (including an approval raised by a worker), or a workflow gate. The host cannot satisfy these on its own; only the person's decision releases them. |
+| **Host-managed continuation** | Host | Any runnable, running or parked worker round, an explicit `wait` lease (including `all_workers_idle`), an undelivered or unaccounted worker outcome, an unresolved overlay, or open required progress rows. An approval-waiting worker also stays outstanding for the host's round accounting, though the approval itself remains owned by the person. |
+| **Ordinary settled idle** | None (settled) | All required work, worker rounds, overlays and report eligibility checks have passed. No action is required from the person unless they choose to start new work. |
 
 - **Parked workers stay outstanding:** a worker parked on a watch, process or timer frees its execution slot, but its round remains outstanding. Whole-set waits (`all_workers_idle`) stay armed until every outstanding round and pending delivery settles, while waking immediately with a dedicated reason if a worker asks for a decision or a dependent faces a failed producer.
 - **Turn settlement shares report eligibility:** when a host turn ends with open required progress, active or parked workers, unaccounted outcomes, unresolved overlays, or an unreadable/stale state version, turn settlement fails closed and never installs an awaiting-user idle sleep. A settled idle turn is installed only when the committed worker generation and progress document version still match the validated report eligibility.
 - **Side replies do not settle background work:** a direct user status question answered without adopting or mutating an active assignment settles its own reply visibly while preserving the running assignment's lease and queued continuation.
-- **Genuine holds stay protected:** a worker finish never replaces an active `ask_user`, approval checkpoint or host obligation; the completion stays owed and drains once the person releases the hold.
+- **Genuine holds stay protected:** a worker finish never replaces an active `ask_user`, approval checkpoint, workflow gate or host-owned observation; the completion stays owed and drains once the person resolves a pending user decision or the host-owned trigger releases.
 
 ## Worker result boundary
 

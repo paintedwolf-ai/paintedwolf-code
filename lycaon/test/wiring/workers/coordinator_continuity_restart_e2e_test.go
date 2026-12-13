@@ -47,19 +47,29 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 	testutil.FailErr(t, "seed doc.txt", os.WriteFile(filepath.Join(projDir, "doc.txt"), []byte("fact one\n"), 0o600))
 
 	var (
-		sessID       string
-		projectID    string
-		workerJobID  string
-		runID        string
-		askPhaseID   string
-		compactedGen int
+		sessID        string
+		projectID     string
+		workerJobID   string
+		phase1LeaseID string
+		runID         string
+		askPhaseID    string
+		compactedGen  int
 	)
 
 	// Phase 1 runs in its own synchronous subtest so BuildForTestAt's t.Cleanup(app.Close)
 	// fully closes h1 before Phase 2 opens h2 on the same stateDir (true cold restart).
 	t.Run("phase1", func(t *testing.T) {
 		var phase1Step atomic.Int32
+		var phase1WorkerRead atomic.Bool
 		c1 := &continuityReplayClient{
+			workerFn: func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.Completion {
+				if !phase1WorkerRead.Swap(true) {
+					return modelcall.Completion{ToolCalls: []api.ToolCall{reads("doc.txt")}}
+				}
+				return modelcall.Completion{ToolCalls: []api.ToolCall{
+					delivers("complete", "doc.txt verified before restart crash gap."),
+				}}
+			},
 			coordFn: func(_ context.Context, req modelcall.CompletionRequest) modelcall.Completion {
 				step := phase1Step.Add(1)
 				t.Logf("phase1 coord step=%d msgs=%d tools=%d", step, len(req.Messages), len(req.Tools))
@@ -194,9 +204,11 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 			if curBeforeClose.Status != api.SessionStatusBusy {
 				t.Fatalf("expected busy status while wait lease is armed before cold restart, got %s", curBeforeClose.Status)
 			}
-			if _, hasLease, lErr := awaitStore1.ForSession(ctx, sess.ID); lErr != nil || !hasLease {
-				t.Fatalf("expected armed wait lease before cold restart: hasLease=%t err=%v", hasLease, lErr)
+			lease, hasLease, lErr := awaitStore1.ForSession(ctx, sess.ID)
+			if lErr != nil || !hasLease || lease.ID == "" {
+				t.Fatalf("expected armed wait lease before cold restart: hasLease=%t lease=%+v err=%v", hasLease, lease, lErr)
 			}
+			phase1LeaseID = lease.ID
 		}
 		afterSess, err := st.Sessions.Get(ctx, sess.ID)
 		testutil.FailErr(t, "read post-prompt compacted session", err)
@@ -213,7 +225,10 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 		}
 
 		if mode == restartCrashGapNoHold {
-			// Exercise the crash gap: commit the worker outcome BEFORE restart with no wake queued.
+			// Exercise the crash gap: execute the claimed worker through the real
+			// LocalWorkerExecutor (binding a real child session, transcript, and
+			// evaluated result) and commit its terminal outcome BEFORE restart
+			// without running SessionOutcomeBridge.OnWorkerComplete or MarkOutcomeDelivered.
 			claimed, claimErr := h1.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
 				ProjectID:       sess.ProjectID,
 				ClaimedBy:       "dc07-crash-gap-fixture",
@@ -223,17 +238,17 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 			if claimed == nil || claimed.ID != workerJobID {
 				t.Fatalf("claimed = %+v, want %s", claimed, workerJobID)
 			}
-			won, compErr := h1.Workers.Queue.Complete(ctx, claimed, api.WorkerResult{
-				Status:  "complete",
-				Summary: "doc.txt verified before restart crash gap.",
-				CompletionReport: &api.WorkerCompletionReport{
-					LegStatus: "complete",
-					Brief:     "doc.txt verified before restart crash gap.",
-				},
-			})
+			exec := wiring.WiringWorkerExecutor(h1)
+			result, execErr := exec.Execute(ctx, *claimed, worker.RunContextForTask(*claimed, claimed.WorkspacePath))
+			testutil.FailErr(t, "execute phase 1 worker before crash gap", execErr)
+			won, compErr := h1.Workers.Queue.Complete(ctx, claimed, result)
 			testutil.FailErr(t, "complete phase 1 worker before crash gap", compErr)
 			if !won {
 				t.Fatal("expected pre-restart worker completion to win")
+			}
+			reloaded, ok := h1.Workers.Queue.Lookup(ctx, workerJobID)
+			if !ok || reloaded == nil || reloaded.Status != api.WorkerStatusComplete || strings.TrimSpace(reloaded.ChildSessionID) == "" {
+				t.Fatalf("expected production-valid committed worker with child session binding before shutdown, got ok=%t task=%+v", ok, reloaded)
 			}
 			pending, pendErr := h1.Workers.Queue.ListPendingOutcomes(ctx)
 			testutil.FailErr(t, "verify pending outcome before crash gap", pendErr)
@@ -277,7 +292,10 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 				switch call {
 				case 1:
 					args := h2.ProgressUpdateArgs(t, ctx2, sessID, "## Progress\n- [x] wiring test plan\n")
-					if handles := ackHandles(t, ctx2, h2, projectID, sessID); len(handles) > 0 {
+					handles := ackHandles(t, ctx2, h2, projectID, sessID)
+					if len(handles) != 1 {
+						t.Errorf("restart phase2 call 1: durable unaccounted handles = %d, want 1", len(handles))
+					} else {
 						assertHandlesVisibleInRequest(t, "restart phase2 call 1", req, handles)
 						args["acknowledge_results"] = handles
 					}
@@ -353,6 +371,10 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 		}
 
 		testutil.WaitFor(t, "drained autonomous coordinator recovery after cold restart", func() bool {
+			// Fail promptly if extra repair calls fire (even while still busy).
+			if phase2Calls.Load() > 2 {
+				return true
+			}
 			if phase2Calls.Load() < 2 {
 				return false
 			}
@@ -372,6 +394,9 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 			pending, pErr := h2.Workers.Queue.ListPendingOutcomes(ctx2)
 			return pErr == nil && len(pending) == 0
 		})
+		if mode == restartCrashGapNoHold {
+			assertWaitLeaseWinner(t, ctx2, h2.DB, "phase1-crash-gap", phase1LeaseID, "all_workers_idle")
+		}
 		turnMu.Lock()
 		turnCount := len(distinctTurns)
 		turnMu.Unlock()

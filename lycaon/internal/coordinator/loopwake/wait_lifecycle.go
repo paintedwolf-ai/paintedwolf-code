@@ -433,7 +433,6 @@ func (l *Waits) parkForPendingUserInputWithMeta(ctx context.Context, sessionID, 
 		trigger:  "pending_ask",
 		turnID:   turnID,
 	})
-	l.MarkWaitCalled(sessionID)
 }
 func (l *Waits) ParkForHostObligation(ctx context.Context, sessionID string) {
 	if l == nil {
@@ -452,5 +451,4 @@ func (l *Waits) ParkForHostObligation(ctx context.Context, sessionID string) {
 		holdKind: SleepHoldHostObligation,
 		trigger:  "host_obligation",
 	})
-	l.MarkWaitCalled(sessionID)
 }
