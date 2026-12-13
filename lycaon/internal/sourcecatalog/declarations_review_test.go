@@ -762,3 +762,218 @@ func TestDeclarationsWarmSelective100kScaleAndLatency(t *testing.T) {
 		t.Fatalf("TargetTen_Drafted missing from draft overlay result")
 	}
 }
+
+type recordingDeclExtractor struct {
+	inner DeclarationExtractor
+	mu    sync.Mutex
+	seen  []string
+}
+
+func (r *recordingDeclExtractor) ParserVersion() string { return r.inner.ParserVersion() }
+
+func (r *recordingDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+	r.mu.Lock()
+	r.seen = append(r.seen, relPath)
+	r.mu.Unlock()
+	return r.inner.ExtractDeclarations(ctx, relPath, content)
+}
+
+func (r *recordingDeclExtractor) reset() {
+	r.mu.Lock()
+	r.seen = nil
+	r.mu.Unlock()
+}
+
+func (r *recordingDeclExtractor) snapshot() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]string, len(r.seen))
+	copy(out, r.seen)
+	return out
+}
+
+func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testing.T) {
+	cat := newTestDeclCatalog(t)
+	rootDir := t.TempDir()
+	root := Root{ID: "r-auth", Path: rootDir}
+	recExt := &recordingDeclExtractor{inner: &stubDeclExtractor{version: "test-v1"}}
+	ctx := context.Background()
+
+	writeDeclFile(t, rootDir, "allowed/pub.go", "DECL function AllowedSym\n")
+	writeDeclFile(t, rootDir, "secret/cred.go", "DECL function SecretSym\n")
+	writeDeclFile(t, rootDir, "denied_file.go", "DECL function DeniedFileSym\n")
+	writeDeclFile(t, rootDir, ".hidden/hid.go", "DECL function HiddenSym\n")
+
+	admits := func(rel string) bool {
+		return rel != "denied_file.go" && rel != "secret/cred.go" && !strings.HasPrefix(rel, "secret/")
+	}
+	admitsDir := func(rel string) bool {
+		return rel != "secret" && !strings.HasPrefix(rel, "secret/")
+	}
+	restrictedScope := FileScope{Audience: AgentAudience, IncludeHidden: false}
+	broadScope := FileScope{Audience: HumanAudience, IncludeHidden: true}
+
+	// 1. Cold restricted command (no catalog index yet): must never touch, extract,
+	// or persist any denied directory/file or hidden file, and must not certify a
+	// broad complete snapshot.
+	coldRes, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-auth",
+		Root:      root,
+		Scope:     restrictedScope,
+		Admits:    admits,
+		AdmitsDir: admitsDir,
+		Extractor: recExt,
+	})
+	testutil.FailErr(t, "cold restricted enumerate", err)
+	if len(coldRes.Rows) != 1 || coldRes.Rows[0].Name != "AllowedSym" {
+		t.Fatalf("cold restricted rows = %+v, want only AllowedSym", coldRes.Rows)
+	}
+	for _, p := range recExt.snapshot() {
+		if p != "allowed/pub.go" {
+			t.Fatalf("cold restricted command extracted denied path %q", p)
+		}
+	}
+
+	store, err := cat.Trees.declarationStoreFor("p-auth", root)
+	testutil.FailErr(t, "declarationStoreFor", err)
+	db, err := openDeclarationDB(ctx, store.file)
+	testutil.FailErr(t, "openDeclarationDB", err)
+	storedFiles, _, err := loadDeclFiles(ctx, db)
+	testutil.FailErr(t, "loadDeclFiles", err)
+	if _, leaked := storedFiles["secret/cred.go"]; leaked {
+		t.Fatalf("cold restricted command persisted denied secret/cred.go")
+	}
+	if _, leaked := storedFiles["denied_file.go"]; leaked {
+		t.Fatalf("cold restricted command persisted denied_file.go")
+	}
+	if _, leaked := storedFiles[".hidden/hid.go"]; leaked {
+		t.Fatalf("cold restricted command persisted .hidden/hid.go")
+	}
+	meta, err := loadDeclMeta(ctx, db)
+	testutil.FailErr(t, "loadDeclMeta", err)
+	if meta.completeSnapshot {
+		t.Fatalf("cold restricted command must not certify complete_snapshot")
+	}
+	_ = db.Close()
+
+	// 2. Warm the tree catalog and perform an independently authorized project-wide
+	// warm (broadScope, Admits=nil).
+	reader, _, err := cat.Trees.OpenIndex(ctx, "p-auth", root, 0)
+	testutil.FailErr(t, "OpenIndex", err)
+	_ = reader.Close()
+
+	recExt.reset()
+	broadRes, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-auth",
+		Root:      root,
+		Scope:     broadScope,
+		Extractor: recExt,
+	})
+	testutil.FailErr(t, "independent broad warm", err)
+	if len(broadRes.Rows) != 4 {
+		t.Fatalf("independent broad warm rows = %d, want 4 (%+v)", len(broadRes.Rows), broadRes.Rows)
+	}
+
+	// 3. Valid independent generation exists: BOTH narrower (restricted command)
+	// and broader warm lookups must hit the selective warm fast path with zero
+	// tree walks and zero extractor calls.
+	recExt.reset()
+	warmNarrowAllowed, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-auth",
+		Root:      root,
+		Scope:     restrictedScope,
+		Admits:    admits,
+		AdmitsDir: admitsDir,
+		Name:      "AllowedSym",
+		Extractor: recExt,
+	})
+	testutil.FailErr(t, "warm narrow allowed", err)
+	if len(warmNarrowAllowed.Rows) != 1 || warmNarrowAllowed.FilesScanned != 0 || warmNarrowAllowed.TreeWalks != 0 {
+		t.Fatalf("warm narrow allowed = rows=%d scanned=%d walks=%d",
+			len(warmNarrowAllowed.Rows), warmNarrowAllowed.FilesScanned, warmNarrowAllowed.TreeWalks)
+	}
+	if len(recExt.snapshot()) != 0 {
+		t.Fatalf("warm narrow lookup invoked extractor: %v", recExt.snapshot())
+	}
+
+	warmNarrowSecret, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-auth",
+		Root:      root,
+		Scope:     restrictedScope,
+		Admits:    admits,
+		AdmitsDir: admitsDir,
+		Name:      "SecretSym",
+		Extractor: recExt,
+	})
+	testutil.FailErr(t, "warm narrow secret", err)
+	if len(warmNarrowSecret.Rows) != 0 || warmNarrowSecret.FilesScanned != 0 || warmNarrowSecret.TreeWalks != 0 {
+		t.Fatalf("warm narrow secret = rows=%+v scanned=%d walks=%d",
+			warmNarrowSecret.Rows, warmNarrowSecret.FilesScanned, warmNarrowSecret.TreeWalks)
+	}
+
+	warmBroadSecret, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-auth",
+		Root:      root,
+		Scope:     broadScope,
+		Name:      "SecretSym",
+		Extractor: recExt,
+	})
+	testutil.FailErr(t, "warm broad secret", err)
+	if len(warmBroadSecret.Rows) != 1 || warmBroadSecret.FilesScanned != 0 || warmBroadSecret.TreeWalks != 0 {
+		t.Fatalf("warm broad secret = rows=%+v scanned=%d walks=%d",
+			warmBroadSecret.Rows, warmBroadSecret.FilesScanned, warmBroadSecret.TreeWalks)
+	}
+
+	// 4. Excluded file changes on disk: restricted command must neither extract
+	// the changed excluded file, nor delete its previously stored shared rows,
+	// nor re-certify the broad snapshot; a subsequent broader lookup must see
+	// the updated declaration.
+	writeDeclFile(t, rootDir, "secret/cred.go", "DECL function SecretSymV2\n")
+	cat.Trees.NotifyDeclarationChange("p-auth", root.Path, []string{"secret/cred.go"})
+
+	recExt.reset()
+	afterMutRestricted, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-auth",
+		Root:      root,
+		Scope:     restrictedScope,
+		Admits:    admits,
+		AdmitsDir: admitsDir,
+		Extractor: recExt,
+	})
+	testutil.FailErr(t, "restricted after excluded mutation", err)
+	if len(afterMutRestricted.Rows) != 1 || afterMutRestricted.Rows[0].Name != "AllowedSym" {
+		t.Fatalf("restricted after excluded mutation rows = %+v, want AllowedSym", afterMutRestricted.Rows)
+	}
+	for _, p := range recExt.snapshot() {
+		if p == "secret/cred.go" || p == "denied_file.go" || p == ".hidden/hid.go" {
+			t.Fatalf("restricted command extracted excluded file %q after mutation", p)
+		}
+	}
+
+	// Confirm previously valid shared row for secret/cred.go was NOT tombstoned.
+	db2, err := openDeclarationDB(ctx, store.file)
+	testutil.FailErr(t, "openDeclarationDB after restricted", err)
+	storedAfterRestricted, _, err := loadDeclFiles(ctx, db2)
+	testutil.FailErr(t, "loadDeclFiles after restricted", err)
+	if _, ok := storedAfterRestricted["secret/cred.go"]; !ok {
+		t.Fatalf("restricted command tombstoned previously valid shared row for secret/cred.go")
+	}
+	_ = db2.Close()
+
+	// Broader lookup must now re-extract secret/cred.go and serve SecretSymV2.
+	recExt.reset()
+	afterMutBroad, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-auth",
+		Root:      root,
+		Scope:     broadScope,
+		Name:      "SecretSymV2",
+		Extractor: recExt,
+	})
+	testutil.FailErr(t, "broad after excluded mutation", err)
+	if len(afterMutBroad.Rows) != 1 || afterMutBroad.Rows[0].Name != "SecretSymV2" {
+		t.Fatalf("broad after excluded mutation rows = %+v, want SecretSymV2", afterMutBroad.Rows)
+	}
+	if !slices.Contains(recExt.snapshot(), "secret/cred.go") {
+		t.Fatalf("expected broad lookup to extract updated secret/cred.go, saw %v", recExt.snapshot())
+	}
+}

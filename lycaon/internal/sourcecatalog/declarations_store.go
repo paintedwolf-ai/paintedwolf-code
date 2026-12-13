@@ -145,8 +145,11 @@ type DeclarationQuery struct {
 	// Extractor parses source files when warming or analyzing drafts.
 	// If nil, TreeStores' configured default extractor is used.
 	Extractor DeclarationExtractor
-	// Admits optionally filters admitted root-relative paths before reading/returning.
+	// Admits optionally filters admitted root-relative file paths before reading/returning.
 	Admits func(relPath string) bool
+	// AdmitsDir optionally filters admitted root-relative ancestor/directory paths
+	// before traversing or reading descendants on the caller's behalf.
+	AdmitsDir func(relPath string) bool
 	// MaxFilesPerBatch bounds per-transaction work during cold/stale scanning.
 	// Zero uses defaultDeclBatchSize.
 	MaxFilesPerBatch int
@@ -801,10 +804,7 @@ func queryPersistedDeclarations(ctx context.Context, db *sql.DB, req Declaration
 		if !pathInSubtree(r.Path, subtree) {
 			continue
 		}
-		if !declarationPathAdmitted(r.Path, req.Scope, policy) {
-			continue
-		}
-		if req.Admits != nil && !req.Admits(r.Path) {
+		if !declarationCallerAdmitsFile(r.Path, req.Scope, policy, req.Admits, req.AdmitsDir) {
 			continue
 		}
 		out = append(out, r)

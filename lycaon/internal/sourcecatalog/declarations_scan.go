@@ -242,6 +242,9 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	}
 	defer func() { _ = osRoot.Close() }()
 
+	broadScope := FileScope{Audience: HumanAudience, IncludeHidden: true}
+	restrictedCaller := req.Admits != nil || req.AdmitsDir != nil || req.Scope != broadScope
+
 	if catalogClean {
 		// Pinned clean catalog supplies the complete regular-file population without a tree walk.
 		broadFiles, err = discoverDeclarationFilesFromIndex(ctx, reader, subtree)
@@ -250,21 +253,17 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		}
 	} else {
 		treeWalks = 1
-		broadFiles, discoveryErrors, discoveryIncomplete, incompleteReasons, err = discoverDeclarationFilesFromRoot(ctx, osRoot, policy, subtree)
+		broadFiles, discoveryErrors, discoveryIncomplete, incompleteReasons, err = discoverDeclarationFilesFromRoot(ctx, osRoot, policy, subtree, req.Scope, req.Admits, req.AdmitsDir)
 		if err != nil {
 			return DeclarationResult{}, err
 		}
 	}
 
-	broadScope := FileScope{Audience: HumanAudience, IncludeHidden: true}
 	broadSet := make(map[string]struct{}, len(broadFiles))
 	admittedSet := make(map[string]struct{}, len(broadFiles))
 	for _, f := range broadFiles {
 		broadSet[f.path] = struct{}{}
-		if !declarationPathAdmitted(f.path, req.Scope, policy) {
-			continue
-		}
-		if req.Admits != nil && !req.Admits(f.path) {
+		if !declarationCallerAdmitsFile(f.path, req.Scope, policy, req.Admits, req.AdmitsDir) {
 			continue
 		}
 		admittedSet[f.path] = struct{}{}
@@ -277,11 +276,15 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	store.syncGenFloor(maxGen)
 	scanGen := store.nextGeneration()
 
-	// Compute tombstones ONLY for paths proven deleted from the authoritative root
-	// population (never due to narrower Scope, Admits, or permission/walk errors).
+	// Compute tombstones ONLY for paths proven deleted within the caller's
+	// admitted scope, preserving previously valid shared rows for excluded paths
+	// and never touching excluded paths on disk.
 	var tombstones []string
 	for p := range existing {
 		if !pathInSubtree(p, subtree) {
+			continue
+		}
+		if restrictedCaller && !declarationCallerAdmitsFile(p, req.Scope, policy, req.Admits, req.AdmitsDir) {
 			continue
 		}
 		if _, ok := broadSet[p]; ok {
@@ -317,12 +320,14 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		}
 	}
 
-	// Partition root-authorized disk files into reused vs stale/missing so the
-	// shared root store warms independently of per-request Admits or narrower Scope.
-	// Per-request Admits and Scope filter all returned rows and errors at delivery.
+	// Partition ONLY caller-admitted disk files into reused vs stale/missing so
+	// a restricted command never opens, extracts, or persists files it cannot read.
 	var stale []declDiscoveredFile
 	reused := 0
 	for _, f := range broadFiles {
+		if _, inCallerScope := admittedSet[f.path]; !inCallerScope {
+			continue
+		}
 		if _, shadowed := draftPaths[f.path]; shadowed {
 			continue
 		}
@@ -332,9 +337,7 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 			rec.parserVersion == parserVersion &&
 			rec.verifiedSeq >= reqSeq &&
 			declRevisionMatches(rec.revisionKey, f) {
-			if _, inCallerScope := admittedSet[f.path]; inCallerScope {
-				reused++
-			}
+			reused++
 			continue
 		}
 		stale = append(stale, f)
@@ -348,16 +351,7 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	filesScanned := 0
 	var prePublishErrors []DeclarationFileError
 	if req.WarmOnly {
-		// In WarmOnly mode, report incomplete only if any caller-admitted file is
-		// uncovered or tombstoned.
-		for _, f := range stale {
-			if _, inCallerScope := admittedSet[f.path]; inCallerScope {
-				discoveryIncomplete = true
-				incompleteReasons = appendUniqueReason(incompleteReasons, "warm_only_uncovered")
-				break
-			}
-		}
-		if len(tombstones) > 0 {
+		if len(stale) > 0 || len(tombstones) > 0 {
 			discoveryIncomplete = true
 			incompleteReasons = appendUniqueReason(incompleteReasons, "warm_only_uncovered")
 		}
@@ -368,17 +362,13 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		}
 		scanned, rev, pubErrs, pubReasons, scanErr := scanDeclarationBatches(
 			ctx, c, store, osRoot, db, parserVersion, scanGen, dirty.seq,
-			policy, broadScope, nil, extractor, stale, batchSize, maxBytes,
+			policy, req.Scope, req.Admits, req.AdmitsDir, extractor, stale, batchSize, maxBytes,
 		)
 		filesScanned = scanned
 		if rev > 0 {
 			revision = rev
 		}
-		for _, pe := range pubErrs {
-			if _, inCallerScope := admittedSet[pe.Path]; inCallerScope {
-				prePublishErrors = append(prePublishErrors, pe)
-			}
-		}
+		prePublishErrors = append(prePublishErrors, pubErrs...)
 		if len(prePublishErrors) > 0 {
 			discoveryIncomplete = true
 			for _, r := range pubReasons {
@@ -398,14 +388,13 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		}
 	}
 
-	// If this was a clean, full-root catalog sync with no errors and no drafts
-	// shadowing disk files, record the verified catalog generation & full root
-	// scope in decl_meta so subsequent warm selective lookups (including callers
-	// with Admits != nil or narrower scopes) take the zero-walk fast path.
+	// Only independently authorized scans (no per-command Admits/AdmitsDir filter)
+	// with zero errors across the full root may certify a complete catalog snapshot.
+	// Record the verified scope mask actually scanned, never a broader scope.
 	if catalogClean && !req.WarmOnly && !discoveryIncomplete && len(prePublishErrors) == 0 &&
-		subtree == "." && len(drafts) == 0 {
+		subtree == "." && len(drafts) == 0 && req.Admits == nil && req.AdmitsDir == nil {
 		store.writeMu.Lock()
-		_ = recordDeclCatalogSnapshot(ctx, db, proof.Instance, proof.Revision, dirty.seq, declScopeMask(broadScope), true)
+		_ = recordDeclCatalogSnapshot(ctx, db, proof.Instance, proof.Revision, dirty.seq, declScopeMask(req.Scope), true)
 		store.writeMu.Unlock()
 	}
 
@@ -466,10 +455,7 @@ func finalizeDeclarationResult(
 			if _, shadowed := draftPaths[item.path]; shadowed {
 				continue
 			}
-			if !pathInSubtree(item.path, subtree) || !declarationPathAdmitted(item.path, req.Scope, policy) {
-				continue
-			}
-			if req.Admits != nil && !req.Admits(item.path) {
+			if !pathInSubtree(item.path, subtree) || !declarationCallerAdmitsFile(item.path, req.Scope, policy, req.Admits, req.AdmitsDir) {
 				continue
 			}
 			switch item.state {
@@ -557,7 +543,7 @@ func finalizeDeclarationResult(
 			if !pathInSubtree(relPath, subtree) {
 				continue
 			}
-			if req.Admits != nil && !req.Admits(relPath) {
+			if !declarationCallerAdmitsFile(relPath, req.Scope, policy, req.Admits, req.AdmitsDir) {
 				continue
 			}
 			ext := extractor.ExtractDeclarations(ctx, relPath, drafts[relPath])
@@ -630,6 +616,7 @@ func scanDeclarationBatches(
 	policy walkPolicy,
 	scope FileScope,
 	admits func(string) bool,
+	admitsDir func(string) bool,
 	extractor DeclarationExtractor,
 	stale []declDiscoveredFile,
 	batchSize int,
@@ -692,7 +679,7 @@ func scanDeclarationBatches(
 			verified := make([]declFileUpdate, 0, len(updates))
 			for _, u := range updates {
 				if u.openedInfo != nil && (u.state == DeclarationStateComplete || u.state == DeclarationStateEmpty) {
-					if reason, recheckErr := recheckBeforePublish(osRoot, u, policy, scope, admits); recheckErr != nil {
+					if reason, recheckErr := recheckBeforePublish(osRoot, u, policy, scope, admits, admitsDir); recheckErr != nil {
 						pubErrors = append(pubErrors, DeclarationFileError{Path: u.path, Error: recheckErr.Error()})
 						pubReasons = appendUniqueReason(pubReasons, reason)
 						continue
@@ -727,8 +714,8 @@ func scanDeclarationBatches(
 // recheckBeforePublish validates that the file still has the exact same
 // filesystem identity (no symlink replacement), unchanged revision (size, mtime,
 // ctime), and remains readable and admitted right before SQLite publication.
-func recheckBeforePublish(osRoot *os.Root, u declFileUpdate, policy walkPolicy, scope FileScope, admits func(string) bool) (string, error) {
-	if !declarationPathAdmitted(u.path, scope, policy) || (admits != nil && !admits(u.path)) {
+func recheckBeforePublish(osRoot *os.Root, u declFileUpdate, policy walkPolicy, scope FileScope, admits func(string) bool, admitsDir func(string) bool) (string, error) {
+	if !declarationCallerAdmitsFile(u.path, scope, policy, admits, admitsDir) {
 		return "authority_revoked", errors.New("path no longer admitted before publication")
 	}
 	fsPath := filepath.FromSlash(u.path)
@@ -988,10 +975,16 @@ func discoverDeclarationFilesFromRoot(
 	osRoot *os.Root,
 	policy walkPolicy,
 	subtree string,
+	scope FileScope,
+	admits func(string) bool,
+	admitsDir func(string) bool,
 ) ([]declDiscoveredFile, []DeclarationFileError, bool, []string, error) {
 	startRel := "."
 	if subtree != "" && subtree != "." {
 		startRel = subtree
+		if !declarationAncestorsAdmitted(startRel, scope, policy, admitsDir) {
+			return nil, nil, false, nil, nil
+		}
 	}
 	info, err := osRoot.Lstat(filepath.FromSlash(startRel))
 	if err != nil {
@@ -1007,7 +1000,7 @@ func discoverDeclarationFilesFromRoot(
 	if !info.IsDir() {
 		if info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
 			rel := normalizeDeclRelPath(startRel)
-			if rel != "" && !skippedIndexPath(rel) && policy.boundaryPath(rel, false) == "" {
+			if rel != "" && declarationCallerAdmitsFile(rel, scope, policy, admits, admitsDir) {
 				return []declDiscoveredFile{{
 					path:        rel,
 					revisionKey: makeDeclRevisionKeyFromInfo(info),
@@ -1015,6 +1008,9 @@ func discoverDeclarationFilesFromRoot(
 				}}, nil, false, nil, nil
 			}
 		}
+		return nil, nil, false, nil, nil
+	}
+	if startRel != "." && !declarationCallerAdmitsDir(startRel, scope, policy, admitsDir) {
 		return nil, nil, false, nil, nil
 	}
 
@@ -1070,13 +1066,13 @@ func discoverDeclarationFilesFromRoot(
 				continue
 			}
 			if d.IsDir() {
-				if skippedIndexPath(childRel) || policy.boundaryPath(childRel, true) != "" {
+				if !declarationCallerAdmitsDir(childRel, scope, policy, admitsDir) {
 					continue
 				}
 				stack = append(stack, childRel)
 				continue
 			}
-			if skippedIndexPath(childRel) || policy.boundaryPath(childRel, false) != "" {
+			if !declarationCallerAdmitsFile(childRel, scope, policy, admits, admitsDir) {
 				continue
 			}
 			fi, infoErr := osRoot.Lstat(filepath.FromSlash(childRel))
@@ -1116,6 +1112,61 @@ func declarationPathAdmitted(rel string, scope FileScope, policy walkPolicy) boo
 		return false
 	}
 	if !scope.IncludeHidden && hiddenIndexPath(rel) {
+		return false
+	}
+	return true
+}
+
+func declarationAncestorsAdmitted(rel string, scope FileScope, policy walkPolicy, admitsDir func(string) bool) bool {
+	dir := path.Dir(rel)
+	for dir != "." && dir != "/" && dir != "" {
+		if skippedIndexPath(dir) || policy.boundaryPath(dir, true) != "" {
+			return false
+		}
+		if scope.Audience != HumanAudience && agentMetadataPath(dir) {
+			return false
+		}
+		if !scope.IncludeHidden && hiddenIndexPath(dir) {
+			return false
+		}
+		if admitsDir != nil && !admitsDir(dir) {
+			return false
+		}
+		dir = path.Dir(dir)
+	}
+	return true
+}
+
+func declarationCallerAdmitsDir(dirRel string, scope FileScope, policy walkPolicy, admitsDir func(string) bool) bool {
+	if dirRel == "" || dirRel == "." {
+		return true
+	}
+	if !declarationAncestorsAdmitted(dirRel, scope, policy, admitsDir) {
+		return false
+	}
+	if skippedIndexPath(dirRel) || policy.boundaryPath(dirRel, true) != "" {
+		return false
+	}
+	if scope.Audience != HumanAudience && agentMetadataPath(dirRel) {
+		return false
+	}
+	if !scope.IncludeHidden && hiddenIndexPath(dirRel) {
+		return false
+	}
+	if admitsDir != nil && !admitsDir(dirRel) {
+		return false
+	}
+	return true
+}
+
+func declarationCallerAdmitsFile(rel string, scope FileScope, policy walkPolicy, admits func(string) bool, admitsDir func(string) bool) bool {
+	if !declarationPathAdmitted(rel, scope, policy) {
+		return false
+	}
+	if !declarationAncestorsAdmitted(rel, scope, policy, admitsDir) {
+		return false
+	}
+	if admits != nil && !admits(rel) {
 		return false
 	}
 	return true
