@@ -36,18 +36,18 @@ func OwnsEnvironmentName(name string) bool {
 // zero unclosed workspace write descriptors) — no guest-visible completion
 // nonce or marker is used.
 type BootstrapConfig struct {
-	Mode           ExecutionMode
-	Code           string
-	Script         string
-	Module         string
-	CLI            string
-	ConsoleEntry   string
+	Mode             ExecutionMode
+	Code             string
+	Script           string
+	Module           string
+	CLI              string
+	ConsoleEntry     string
 	CWD              string
 	Args             []string
 	InterpreterFlags []string
 	PackagesMount    string
-	ScratchMount   string
-	HTTPBridgePath string
+	ScratchMount     string
+	HTTPBridgePath   string
 }
 
 // BuildBootstrapArgv returns the isolated CPython argv (`python3 -I -B -c <bootstrap>`)
