@@ -1,6 +1,7 @@
 package promptcachesim
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 
@@ -26,15 +27,21 @@ func marshalSmithyDoc(doc document.Interface) (json.RawMessage, error) {
 	if doc == nil {
 		return nil, nil
 	}
-	var v any
-	if err := doc.UnmarshalSmithyDocument(&v); err != nil {
-		return nil, err
-	}
-	raw, err := json.Marshal(v)
+	raw, err := doc.MarshalSmithyDocument()
 	if err != nil {
 		return nil, err
 	}
-	return json.RawMessage(raw), nil
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var canonical any
+	if err := dec.Decode(&canonical); err != nil {
+		return nil, err
+	}
+	out, err := json.Marshal(canonical)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(out), nil
 }
 
 func marshalBedrockImage(scope string, img brtypes.ImageBlock) (json.RawMessage, error) {

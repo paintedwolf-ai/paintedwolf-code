@@ -518,7 +518,8 @@ func TestAutomaticPrefixLocalKVAndUnpricedReporting(t *testing.T) {
 		sim.WithResidency(sim.ResidencyScenario{Name: "ollama-resident-kv"}))
 	nsAgent1 := sim.Namespace{RouteID: "ollama", Model: "qwen3:32b", WorkspaceScope: "agent-1", ReplicaID: "ollama-1"}
 	nsAgent2 := sim.Namespace{RouteID: "ollama", Model: "qwen3:32b", WorkspaceScope: "agent-2", ReplicaID: "ollama-1"}
-	pLocal, err := sim.ParseOpenAIRequest([]byte(body), nil, profOllama, counter, sim.ParseOptions{})
+	ollamaBody := `{"model":"qwen3:32b","messages":[{"role":"system","content":"standing"},{"role":"user","content":"hello"}]}`
+	pLocal, err := sim.ParseOpenAIRequest([]byte(ollamaBody), nil, profOllama, counter, sim.ParseOptions{})
 	testutil.FailErr(t, "parse ollama", err)
 
 	_, err = eng.Simulate(sim.SimRequest{Namespace: nsAgent1, Profile: profOllama, Counter: counter, Parsed: pLocal})
