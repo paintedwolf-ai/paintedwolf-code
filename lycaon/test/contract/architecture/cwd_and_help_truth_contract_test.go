@@ -11,14 +11,15 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -121,7 +122,7 @@ func TestCwdRefusalPoliciesMatchRealProducers(t *testing.T) {
 	termHandler := terminal.OpenHandler(bg)
 	termCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess-term", Agent: "implement"},
-		Source: tools.ToolSourceContext{
+		Source: tools.InvocationSource{
 			ActiveRootID: "r1",
 			Roots: []projectroot.RootRef{
 				{ID: "r1", Label: "repo", Variable: "repo", Path: termDir, IsPrimary: true},
@@ -136,23 +137,29 @@ func TestCwdRefusalPoliciesMatchRealProducers(t *testing.T) {
 		})
 	}
 
-	// python route via real BindPythonCWD producer
+	// python route via real registered python tool handler in toolhost.Runtime
 	pyDir := t.TempDir()
 	contractcheck.FailErr(t, "write python README.md", os.WriteFile(filepath.Join(pyDir, "README.md"), []byte("ok\n"), 0o644))
+	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{
+		ConfigRoot:     configlayout.FindModuleRoot(),
+		Catalog:        catalog,
+		PortablePython: &portablepython.Service{},
+	})
+	contractcheck.FailErr(t, "new toolhost runtime", err)
 	pyCtx := tools.ToolContext{
-		Source: tools.ToolSourceContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-py", Agent: "implement"},
+		Source: tools.InvocationSource{
 			ActiveRootID: "r1",
 			Roots: []projectroot.RootRef{
 				{ID: "r1", Label: "repo", Variable: "repo", Path: pyDir, IsPrimary: true},
 			},
 		},
 	}
-	layout := projectpaths.BuildPythonLayout(pyCtx, false)
 	for _, tc := range cases {
 		t.Run("python/"+tc.name, func(t *testing.T) {
 			args := map[string]any{"code": "pass", "cwd": tc.cwdInput}
-			_, bindErr := projectpaths.BindPythonCWD(ctx, pyCtx, layout, tc.cwdInput)
-			evaluateReject(t, "python", args, bindErr, tc.wantCode, tc.cwdInput)
+			_, runErr := rt.Registry.Run(ctx, "python", args, pyCtx)
+			evaluateReject(t, "python", args, runErr, tc.wantCode, tc.cwdInput)
 		})
 	}
 
