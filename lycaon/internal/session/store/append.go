@@ -124,7 +124,11 @@ func (s *sqlTranscript) PatchLiveProjection(ctx context.Context, sessionID, mess
 	}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	core.bumpPrefixMutation(sessionID)
+	return nil
 }
 
 // carryCheckpointDecision preserves a settled decision across stale row writes.

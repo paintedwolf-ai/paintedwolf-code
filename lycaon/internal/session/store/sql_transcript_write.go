@@ -339,6 +339,7 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	if err := tx.Commit(); err != nil {
 		return api.Message{}, err
 	}
+	s.bumpPrefixMutation(sessionID)
 	if rescreen {
 		if database, ok := s.db.(*db.Store); ok {
 			database.RequestWALTruncation()

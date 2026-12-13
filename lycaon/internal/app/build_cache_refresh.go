@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/cost"
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -143,49 +143,6 @@ type latchedPrefixBound struct {
 	maxOrd     int64
 }
 
-type prefixRevisionProof struct {
-	boundOrd     int64
-	rowCount     int64
-	maxOrd       int64
-	maxSeq       int64
-	sumSeq       int64
-	maxScreenGen int64
-}
-
-// queryBoundedPrefixRevision reads a bounded SQLite revision proof for rows
-// with ord <= boundOrd using idx_messages_session_ord without materializing
-// transcript bodies. Authorized suffix appends (ord > boundOrd, such as an
-// assistant tool-call row persisted between foreground return and durable park)
-// leave the proof unchanged, while any edit/redaction/truncation within
-// ord <= boundOrd changes rowCount, maxOrd, seq aggregates, or screen generation.
-// Missing or unreadable DB state fails closed (ok == false).
-func queryBoundedPrefixRevision(ctx context.Context, database db.ReadHandle, sessionID string, boundOrd int64) (prefixRevisionProof, bool) {
-	if database == nil || strings.TrimSpace(sessionID) == "" {
-		return prefixRevisionProof{}, false
-	}
-	if boundOrd <= 0 {
-		var headOrd int64
-		if err := database.QueryRowContext(ctx,
-			`SELECT COALESCE(MAX(ord), 0) FROM messages WHERE session_id = ?`,
-			sessionID,
-		).Scan(&headOrd); err != nil {
-			return prefixRevisionProof{}, false
-		}
-		boundOrd = headOrd
-	}
-	var proof prefixRevisionProof
-	proof.boundOrd = boundOrd
-	if err := database.QueryRowContext(ctx,
-		`SELECT COUNT(*), COALESCE(MAX(ord), 0), COALESCE(MAX(seq), 0), COALESCE(SUM(seq), 0), COALESCE(MAX(secret_screen_generation), 0)
-		 FROM messages
-		 WHERE session_id = ? AND ord <= ?`,
-		sessionID, boundOrd,
-	).Scan(&proof.rowCount, &proof.maxOrd, &proof.maxSeq, &proof.sumSeq, &proof.maxScreenGen); err != nil {
-		return prefixRevisionProof{}, false
-	}
-	return proof, true
-}
-
 func sessionPolicyDigest(svc *llm.Service, sess *wire.Session) string {
 	var b strings.Builder
 	if sess != nil {
@@ -227,12 +184,12 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 		return
 	}
 	var sessionReader tree.Reader
-	if b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil {
-		sessionReader = b.storage.Sessions.Sessions
-	}
-	var revDB db.ReadHandle
-	if b.storage.Database != nil {
-		revDB = b.storage.Database
+	var transcriptRepo sessionstore.TranscriptRepository
+	if b.storage.Sessions != nil {
+		if b.storage.Sessions.Sessions != nil {
+			sessionReader = b.storage.Sessions.Sessions
+		}
+		transcriptRepo = b.storage.Sessions.Transcript
 	}
 	var limitsReader cacheRefreshLimitsReader
 	if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Limits != nil {
@@ -264,6 +221,9 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 		}
 		if sess != nil {
 			scope.Policy = scope.Policy + "|" + sessionPolicyDigest(svc, sess)
+			if transcriptRepo == nil {
+				return cacherefresh.ScopeFingerprint{}
+			}
 			boundOrd, captureSeq, _ := svc.OriginPrefixBoundary(sessionID, agentID)
 			boundKey := sessionID + "|" + agentID
 			if boundOrd <= 0 {
@@ -273,21 +233,21 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 				}
 				boundMu.Unlock()
 			}
-			proof, ok := queryBoundedPrefixRevision(ctx, revDB, sessionID, boundOrd)
-			if !ok {
+			proof, err := transcriptRepo.PrefixRevision(ctx, sessionID, boundOrd)
+			if err != nil || !proof.PrefixPresent {
 				return cacherefresh.ScopeFingerprint{}
 			}
-			if boundOrd <= 0 && proof.boundOrd > 0 {
+			if boundOrd <= 0 && proof.BoundOrd > 0 {
 				boundMu.Lock()
 				if len(latchedBounds) >= 256 {
 					clear(latchedBounds)
 				}
-				latchedBounds[boundKey] = latchedPrefixBound{captureSeq: captureSeq, maxOrd: proof.boundOrd}
+				latchedBounds[boundKey] = latchedPrefixBound{captureSeq: captureSeq, maxOrd: proof.BoundOrd}
 				boundMu.Unlock()
 			}
-			scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|ord:%d|n:%d|mo:%d|ms:%d|ss:%d|sg:%d",
+			scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|ord:%d|min:%d|mr:%d",
 				sessionID, sess.CompactionGeneration, sess.CurrentTurn,
-				proof.boundOrd, proof.rowCount, proof.maxOrd, proof.maxSeq, proof.sumSeq, proof.maxScreenGen)
+				proof.BoundOrd, proof.MinOrd, proof.MutationRev)
 		}
 		return scope
 	}

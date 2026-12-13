@@ -727,7 +727,27 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 		t.Fatalf("transcript edit while parked must invalidate scope with 0 sends, got out=%+v sends=%d", outB, refreshSends.Load())
 	}
 
-	// Subcase C: Compaction generation increment while parked invalidates scope -> 0 sends.
+	// Subcase C: PatchLiveProjection on an origin row while parked with NO active
+	// compaction view MUST invalidate scope with 0 sends (even though seq is unchanged).
+	if _, err := fg.Complete(t.Context(), req); err != nil {
+		t.Fatalf("foreground complete C-patch: %v", err)
+	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-patch-live",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected park transfer C-patch")
+	}
+	testutil.FailErr(t, "patch live projection with no compaction view", st.Transcript.PatchLiveProjection(
+		t.Context(), sess.ID, "msg-1", "PATCHED live projection while parked", nil,
+	))
+	clk.Advance(4*time.Minute + 35*time.Second)
+	outPatch := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
+	if !outPatch.Suppressed || outPatch.Reason != "scope_changed" || refreshSends.Load() != 0 {
+		t.Fatalf("PatchLiveProjection while parked (no compaction view) must invalidate scope with 0 sends, got out=%+v sends=%d", outPatch, refreshSends.Load())
+	}
+
+	// Subcase D: Compaction generation increment while parked invalidates scope -> 0 sends.
 	if _, err := fg.Complete(t.Context(), req); err != nil {
 		t.Fatalf("foreground complete C: %v", err)
 	}
@@ -746,7 +766,7 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 		t.Fatalf("compaction generation change while parked must invalidate scope with 0 sends, got out=%+v sends=%d", outC, refreshSends.Load())
 	}
 
-	// Subcase D: Truncating origin prefix while parked invalidates scope -> 0 sends.
+	// Subcase E: Truncating origin prefix while parked invalidates scope -> 0 sends.
 	if _, err := fg.Complete(t.Context(), req); err != nil {
 		t.Fatalf("foreground complete D: %v", err)
 	}
@@ -764,12 +784,9 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 		t.Fatalf("origin prefix truncation while parked must invalidate scope with 0 sends, got out=%+v sends=%d", outD, refreshSends.Load())
 	}
 
-	// Subcase E: Missing/unavailable DB revision proof fails closed.
-	if _, ok := queryBoundedPrefixRevision(t.Context(), nil, sess.ID, 1); ok {
-		t.Fatal("nil database handle must fail closed on bounded prefix revision proof")
-	}
-	if _, ok := queryBoundedPrefixRevision(t.Context(), database, "", 1); ok {
-		t.Fatal("empty sessionID must fail closed on bounded prefix revision proof")
+	// Subcase F: Empty sessionID fails closed on store PrefixRevision proof.
+	if _, err := st.Transcript.PrefixRevision(t.Context(), "", 1); err == nil {
+		t.Fatal("empty sessionID must fail closed on PrefixRevision proof")
 	}
 }
 
