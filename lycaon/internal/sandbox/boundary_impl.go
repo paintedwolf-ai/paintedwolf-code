@@ -101,6 +101,8 @@ func (b *Boundary) WithToolProfileSnapshot(ctx context.Context, profileID string
 	prof.StickyTools = maps.Clone(prof.StickyTools)
 	prof.DeferredTools = maps.Clone(prof.DeferredTools)
 	prof.DenyTools = append([]string(nil), prof.DenyTools...)
+	prof.RecallViewGrants = maps.Clone(prof.RecallViewGrants)
+	prof.RecallViewDenies = maps.Clone(prof.RecallViewDenies)
 	prof.MCPDeny = append([]string(nil), prof.MCPDeny...)
 	prof.ReadGlobs = append([]string(nil), prof.ReadGlobs...)
 	prof.WriteGlobs = append([]string(nil), prof.WriteGlobs...)
@@ -258,6 +260,65 @@ func (b *Boundary) ProfileAllowsTool(profileID, toolName string) bool {
 	return b.AssertToolAllowed(context.Background(), profileID, toolName, ToolAccessProfile) == nil
 }
 
+// RecallRecordOnly reports whether profileID projects recall in record-only mode
+// within the session/project catalog bound to ctx.
+func (b *Boundary) RecallRecordOnly(ctx context.Context, profileID string) bool {
+	if b == nil {
+		return false
+	}
+	prof, ok := b.lookupProfile(ctx, profileID)
+	return ok && prof.RecallRecordOnlyProjection()
+}
+
+// RecallViewPolicy returns the profile's translated recall view grants/denies,
+// record-only flag, and whole-successor denial within the catalog bound to ctx.
+func (b *Boundary) RecallViewPolicy(ctx context.Context, profileID string) (grants, denies map[string]bool, recordOnly, recallDenied bool) {
+	if b == nil {
+		return nil, nil, false, false
+	}
+	prof, ok := b.lookupProfile(ctx, profileID)
+	if !ok {
+		return nil, nil, false, false
+	}
+	recallDenied = prof.ToolDenied("recall")
+	grants = maps.Clone(prof.RecallViewGrants)
+	denies = maps.Clone(prof.RecallViewDenies)
+	// Support Go struct literal fixtures that populate RecallViews/DenyTools
+	// without going through ParseToolProfile.
+	if !recallDenied && len(prof.RecallViews) > 0 {
+		if grants == nil {
+			grants = make(map[string]bool, len(prof.RecallViews))
+		}
+		for _, v := range prof.RecallViews {
+			if !denies[v] {
+				grants[v] = true
+			}
+		}
+	}
+	for legacyOp, view := range LegacyRecallReaderViews {
+		if prof.ToolDenied(legacyOp) {
+			if denies == nil {
+				denies = make(map[string]bool)
+			}
+			denies[view] = true
+			delete(grants, view)
+		} else if !recallDenied && !denies[view] && prof.ToolAllowed(legacyOp) {
+			if grants == nil {
+				grants = make(map[string]bool)
+			}
+			grants[view] = true
+		}
+	}
+	if recallDenied {
+		grants = nil
+	}
+	recordOnly = prof.RecallRecordOnlyProjection()
+	if !recordOnly && !recallDenied && !prof.ToolAllowed("recall") && len(grants) > 0 {
+		recordOnly = true
+	}
+	return grants, denies, recordOnly, recallDenied
+}
+
 // AssertToolAllowed checks tool profile allow/deny lists.
 func (b *Boundary) AssertToolAllowed(ctx context.Context, profileID, toolName string, access ToolAccess) error {
 	prof, ok := b.lookupProfile(ctx, profileID)
@@ -308,46 +369,6 @@ func (b *Boundary) WatchConditions(profileID string) []string {
 		return nil
 	}
 	return append([]string(nil), prof.WatchConditions...)
-}
-
-// RecallViews returns the profile's authorized recall record views under ctx
-// (honoring session/project profile overrides).
-func (b *Boundary) RecallViews(ctx context.Context, profileID string) []string {
-	prof, ok := b.lookupProfile(ctx, profileID)
-	if !ok {
-		return nil
-	}
-	return append([]string(nil), prof.RecallViews...)
-}
-
-// RecallViewPolicy resolves the effective recall and record-view grants/denies
-// for profileID under ctx (honoring project overrides and explicit denies).
-func (b *Boundary) RecallViewPolicy(ctx context.Context, profileID string, viewOps map[string]string) RecallViewPolicy {
-	prof, ok := b.lookupProfile(ctx, profileID)
-	if !ok {
-		return RecallViewPolicy{}
-	}
-	pol := RecallViewPolicy{
-		RecallAllowed:          prof.ToolAllowed("recall"),
-		RecallExplicitlyDenied: prof.ToolDenied("recall"),
-		ViewGrants:             make(map[string]bool, len(prof.RecallViews)),
-		OperationGrants:        make(map[string]bool, len(viewOps)),
-		OperationDenies:        make(map[string]bool, len(viewOps)),
-	}
-	for _, view := range prof.RecallViews {
-		pol.ViewGrants[view] = true
-	}
-	for _, op := range viewOps {
-		if op == "" {
-			continue
-		}
-		if prof.ToolDenied(op) {
-			pol.OperationDenies[op] = true
-		} else if prof.ToolAllowed(op) {
-			pol.OperationGrants[op] = true
-		}
-	}
-	return pol
 }
 
 // ExecMode returns subprocess policy for a profile, read from the

@@ -40,6 +40,45 @@ func (p *ProfilePolicyEngine) WaitConditions(profileID string) []string {
 	return nil
 }
 
+func (p *ProfilePolicyEngine) RecallRecordOnly(ctx context.Context, profileID string) bool {
+	if p == nil {
+		return false
+	}
+	if source, ok := p.boundary.(interface {
+		RecallRecordOnly(context.Context, string) bool
+	}); ok {
+		return source.RecallRecordOnly(ctx, profileID)
+	}
+	return false
+}
+
+func (p *ProfilePolicyEngine) RecallViewPolicy(ctx context.Context, profileID string) (grants, denies map[string]bool, recordOnly, recallDenied bool) {
+	if p == nil {
+		return nil, nil, false, false
+	}
+	if source, ok := p.boundary.(interface {
+		RecallViewPolicy(context.Context, string) (map[string]bool, map[string]bool, bool, bool)
+	}); ok {
+		grants, denies, recordOnly, recallDenied = source.RecallViewPolicy(ctx, profileID)
+	}
+	if denied, _ := p.runtimeDenied("recall"); denied {
+		return nil, denies, false, true
+	}
+	for op, view := range sandbox.LegacyRecallReaderViews {
+		if denied, _ := p.runtimeDenied(op); denied {
+			if denies == nil {
+				denies = make(map[string]bool)
+			}
+			denies[view] = true
+			delete(grants, view)
+		}
+	}
+	if recordOnly && len(grants) == 0 {
+		recordOnly = false
+	}
+	return grants, denies, recordOnly, recallDenied
+}
+
 func (p *ProfilePolicyEngine) WatchConditions(profileID string) []string {
 	if p == nil {
 		return nil
@@ -48,35 +87,6 @@ func (p *ProfilePolicyEngine) WatchConditions(profileID string) []string {
 		return source.WatchConditions(profileID)
 	}
 	return nil
-}
-
-func (p *ProfilePolicyEngine) RecallViewPolicy(ctx context.Context, profileID string, viewOps map[string]string) sandbox.RecallViewPolicy {
-	if p == nil {
-		return sandbox.RecallViewPolicy{}
-	}
-	var pol sandbox.RecallViewPolicy
-	if source, ok := p.boundary.(interface {
-		RecallViewPolicy(context.Context, string, map[string]string) sandbox.RecallViewPolicy
-	}); ok {
-		pol = source.RecallViewPolicy(ctx, profileID, viewOps)
-	}
-	if denied, _ := p.runtimeDenied("recall"); denied {
-		pol.RecallExplicitlyDenied = true
-		pol.RecallAllowed = false
-	}
-	if pol.OperationDenies == nil {
-		pol.OperationDenies = make(map[string]bool)
-	}
-	for _, op := range viewOps {
-		if op == "" {
-			continue
-		}
-		if denied, _ := p.runtimeDenied(op); denied {
-			pol.OperationDenies[op] = true
-			delete(pol.OperationGrants, op)
-		}
-	}
-	return pol
 }
 
 // Evaluate checks whether a tool is allowed for the profile.
@@ -115,11 +125,9 @@ func (p *ProfilePolicyEngine) Evaluate(ctx context.Context, eval platform.Policy
 }
 
 func (p *ProfilePolicyEngine) evaluateRecallInvocation(ctx context.Context, profileID string, eval platform.PolicyContext) (*platform.PolicyDecision, error) {
-	viewOps := sandbox.KnownRecallViewOperations()
-	pol := p.RecallViewPolicy(ctx, profileID, viewOps)
+	grants, denies, recordOnly, recallDenied := p.RecallViewPolicy(ctx, profileID)
 	recallAllowed := p.boundary.AssertToolAllowed(ctx, profileID, "recall", eval.ToolAccess) == nil
-	recallExplicitlyDenied := pol.RecallExplicitlyDenied || (pol.RecallAllowed && !recallAllowed)
-	if recallExplicitlyDenied {
+	if recallDenied {
 		reject := policyBlockObservation(eval)
 		return &platform.PolicyDecision{
 			Blocked:     true,
@@ -128,17 +136,8 @@ func (p *ProfilePolicyEngine) evaluateRecallInvocation(ctx context.Context, prof
 			BlockReason: reject.Code,
 		}, nil
 	}
-	authorized := make(map[string]bool)
-	for view, op := range viewOps {
-		if op != "" && pol.OperationDenies[op] {
-			continue
-		}
-		if pol.ViewGrants[view] || (op != "" && pol.OperationGrants[op]) {
-			authorized[view] = true
-		}
-	}
-	genericAllowed := recallAllowed && pol.RecallAllowed
-	if !genericAllowed && len(authorized) == 0 {
+	genericAllowed := recallAllowed && !recordOnly
+	if !genericAllowed && len(grants) == 0 {
 		reject := policyBlockObservation(eval)
 		return &platform.PolicyDecision{
 			Blocked:     true,
@@ -150,7 +149,7 @@ func (p *ProfilePolicyEngine) evaluateRecallInvocation(ctx context.Context, prof
 	if !genericAllowed {
 		// Record-only recall surface: reject generic query/history/widen (including on schema loss or replay).
 		view, ok := recordViewFromPolicyArgs(eval.ToolArgs)
-		if !ok || (view != "help" && !authorized[view]) {
+		if !ok || (view != "help" && (!grants[view] || denies[view])) {
 			reject := policyBlockObservation(eval)
 			return &platform.PolicyDecision{
 				Blocked:     true,
@@ -163,14 +162,28 @@ func (p *ProfilePolicyEngine) evaluateRecallInvocation(ctx context.Context, prof
 	}
 	if eval.ToolArgs != nil {
 		if _, hasRecord := eval.ToolArgs["record"]; hasRecord {
-			if view, ok := recordViewFromPolicyArgs(eval.ToolArgs); ok && view != "help" && !authorized[view] {
-				reject := policyBlockObservation(eval)
-				return &platform.PolicyDecision{
-					Blocked:     true,
-					RejectCode:  reject.Code,
-					RejectData:  reject.Data,
-					BlockReason: reject.Code,
-				}, nil
+			if view, ok := recordViewFromPolicyArgs(eval.ToolArgs); ok && view != "help" {
+				if denies[view] {
+					reject := policyBlockObservation(eval)
+					return &platform.PolicyDecision{
+						Blocked:     true,
+						RejectCode:  reject.Code,
+						RejectData:  reject.Data,
+						BlockReason: reject.Code,
+					}, nil
+				}
+				viewOps := sandbox.KnownRecallViewOperations()
+				if op := viewOps[view]; op != "" {
+					if _, retired := toolcontract.Retired(op); retired && !grants[view] {
+						reject := policyBlockObservation(eval)
+						return &platform.PolicyDecision{
+							Blocked:     true,
+							RejectCode:  reject.Code,
+							RejectData:  reject.Data,
+							BlockReason: reject.Code,
+						}, nil
+					}
+				}
 			}
 		}
 	}

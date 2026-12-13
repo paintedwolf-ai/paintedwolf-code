@@ -10,8 +10,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolscope"
 )
 
 type recallToolContextKey struct{}
@@ -46,9 +48,11 @@ func recallToolContextFrom(ctx context.Context) (tools.ToolContext, bool) {
 }
 
 // TurnReachRecordAuthorizer derives fail-closed per-view authorization from
-// the turn's frozen tool reach. Only operations currently Callable on the turn
-// are admitted; Absent, rootless-denied, profile-denied, and unloaded Loadable
-// operations remain denied. Generic recall permission never widens view reach.
+// the strict intersection of the turn's frozen tool reach, root posture, and
+// translated legacy recall policy. Unknown turn reach always fails closed.
+// Live executable operations must be Callable on the active turn; retired
+// operations require Callable recall plus an explicit translated view grant
+// and root availability when required.
 func TurnReachRecordAuthorizer(reg *recall.RecordRegistry) recall.RecordAuthorizer {
 	return func(ctx context.Context, _ recall.Caller, view string) bool {
 		if reg == nil {
@@ -59,11 +63,11 @@ func TurnReachRecordAuthorizer(reg *recall.RecordRegistry) recall.RecordAuthoriz
 			return false
 		}
 		tctx, hasCtx := recallToolContextFrom(ctx)
+		if hasCtx && tctx.Turn.RecallExplicitlyDenied {
+			return false
+		}
 		reach := toolreach.FromContext(ctx)
-		if !reach.Known() {
-			if !hasCtx {
-				return false
-			}
+		if !reach.Known() && hasCtx {
 			if len(tctx.Turn.TurnOfferedToolNames) > 0 || tctx.Turn.TurnToolPlan.Compiled() || len(tctx.Turn.TurnOfferedToolSchemas) > 0 {
 				reach = tools.TurnReach(tctx)
 			}
@@ -71,14 +75,60 @@ func TurnReachRecordAuthorizer(reg *recall.RecordRegistry) recall.RecordAuthoriz
 		if !reach.Known() {
 			return false
 		}
-		if reach.Status("recall") != toolreach.Callable {
+		if hasCtx && tctx.Turn.RecallViewDenies[view] {
 			return false
 		}
-		if hasCtx && slices.Contains(tctx.Turn.TurnRecallViews, view) {
+		if hasCtx && tctx.Turn.TurnRootCountKnown && tctx.Turn.TurnRootCount == 0 && toolscope.RequiresProjectRoots(op) {
+			return false
+		}
+		if isLiveOperation(op) {
+			if reach.Status(op) != toolreach.Callable {
+				return false
+			}
+			if hasCtx && (len(tctx.Turn.RecallViewGrants) > 0 || len(tctx.Turn.RecallViewDenies) > 0 || tctx.Turn.RecallRecordOnly) {
+				if reach.Status(recall.ToolName) != toolreach.Callable {
+					return false
+				}
+				decision := recall.ResolveRecordSurface(reg, recall.RecordPolicyInput{
+					RecallAllowed:          !tctx.Turn.RecallRecordOnly && reach.Status(recall.ToolName) == toolreach.Callable,
+					RecallExplicitlyDenied: tctx.Turn.RecallExplicitlyDenied,
+					OperationGrants:        map[string]bool{op: true},
+					ViewDenies:             tctx.Turn.RecallViewDenies,
+				})
+				return decision.AuthorizedViews[view]
+			}
 			return true
 		}
-		return reach.Status(op) == toolreach.Callable
+		if !hasCtx || reach.Status(recall.ToolName) != toolreach.Callable {
+			return false
+		}
+		// Retired views that require project roots fail closed on both missing
+		// root authority (TurnRootCountKnown == false) and known zero roots.
+		if toolscope.RequiresProjectRoots(op) && (!tctx.Turn.TurnRootCountKnown || tctx.Turn.TurnRootCount <= 0) {
+			return false
+		}
+		viewGrants := tctx.Turn.RecallViewGrants
+		if len(viewGrants) == 0 && len(tctx.Turn.TurnRecallViews) > 0 {
+			viewGrants = make(map[string]bool, len(tctx.Turn.TurnRecallViews))
+			for _, v := range tctx.Turn.TurnRecallViews {
+				viewGrants[v] = true
+			}
+		}
+		decision := recall.ResolveRecordSurface(reg, recall.RecordPolicyInput{
+			RecallAllowed:          !tctx.Turn.RecallRecordOnly && reach.Status(recall.ToolName) == toolreach.Callable,
+			RecallExplicitlyDenied: tctx.Turn.RecallExplicitlyDenied,
+			ViewGrants:             viewGrants,
+			ViewDenies:             tctx.Turn.RecallViewDenies,
+		})
+		return decision.AuthorizedViews[view]
 	}
+}
+
+func isLiveOperation(op string) bool {
+	if _, live := toolcontract.Lookup(op); live {
+		return true
+	}
+	return toolcontract.IsCommandOperation(op)
 }
 
 // BindRecallDomainViews binds recall record views directly to domain-service

@@ -217,6 +217,8 @@ func buildTurnContextFromListing(sessionID, profileID string, listed []tools.Too
 			TurnOfferedToolSchemas: schemas,
 			TurnRecallViews:        recallViews,
 			TurnToolPlan:           toolsurface.Compile(offered, offered),
+			TurnRootCountKnown:     true,
+			TurnRootCount:          1,
 		},
 	}
 }

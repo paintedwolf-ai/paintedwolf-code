@@ -9,16 +9,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// RecallViewPolicy captures the profile's effective recall and record-view
-// grants/denies resolved under the request context (including project overrides).
-type RecallViewPolicy struct {
-	RecallAllowed          bool
-	RecallExplicitlyDenied bool
-	ViewGrants             map[string]bool
-	OperationGrants        map[string]bool
-	OperationDenies        map[string]bool
-}
-
 // ToolProfile is a loaded tool permission profile.
 type ToolProfile struct {
 	ID          string
@@ -27,15 +17,18 @@ type ToolProfile struct {
 	// StickyTools always load their schemas.
 	StickyTools map[string]bool
 	// DeferredTools load their schemas through request_tools.
-	DeferredTools   map[string]bool
-	DenyTools       []string
-	MCPDeny         []string
-	ReadGlobs       []string
-	WriteGlobs      []string
-	WaitConditions  []string
-	WatchConditions []string
-	RecallViews     []string
-	CommandEffects  toolcontract.CommandEffects
+	DeferredTools    map[string]bool
+	DenyTools        []string
+	MCPDeny          []string
+	ReadGlobs        []string
+	WriteGlobs       []string
+	WaitConditions   []string
+	WatchConditions  []string
+	RecallViews      []string
+	CommandEffects   toolcontract.CommandEffects
+	RecallViewGrants map[string]bool
+	RecallViewDenies map[string]bool
+	RecallRecordOnly bool
 }
 
 // ToolDeferred reports whether toolName loads on demand. Exact entries win
@@ -134,6 +127,10 @@ type toolProfileFile struct {
 
 // ParseToolProfile parses profile YAML and resolves read_scope / write_scope via scopes.
 func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error) {
+	return parseToolProfileWithLiveCheck(data, scopes, isLiveTool)
+}
+
+func parseToolProfileWithLiveCheck(data []byte, scopes PathScopeRegistry, liveCheck func(string) bool) (ToolProfile, error) {
 	var raw toolProfileFile
 	if err := config.DecodeYAML(data, &raw); err != nil {
 		return ToolProfile{}, err
@@ -149,22 +146,10 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	if err != nil {
 		return ToolProfile{}, err
 	}
-	tools := make(map[string]bool, len(raw.Tools))
-	var sticky, deferred map[string]bool
-	for name, mode := range raw.Tools {
-		tools[name] = true
-		if mode.Sticky {
-			if sticky == nil {
-				sticky = make(map[string]bool)
-			}
-			sticky[name] = true
-		} else {
-			if deferred == nil {
-				deferred = make(map[string]bool)
-			}
-			deferred[name] = true
-		}
+	if err := validateRecallViews(raw.ID, raw.RecallViews); err != nil {
+		return ToolProfile{}, err
 	}
+	tools, sticky, deferred, denies, viewGrants, viewDenies, recordOnly := applyLegacyRecallCompatibility(raw.Tools, raw.DenyTools, raw.RecallViews, liveCheck)
 	if deferred["request_tools"] {
 		return ToolProfile{}, fmt.Errorf("profile %q: request_tools is the deferral recovery path and cannot itself defer — mark it sticky or omit it", raw.ID)
 	}
@@ -172,9 +157,6 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		return ToolProfile{}, err
 	}
 	if err := validateWatchConditions(raw.ID, tools, raw.WatchConditions); err != nil {
-		return ToolProfile{}, err
-	}
-	if err := validateRecallViews(raw.ID, tools, raw.RecallViews); err != nil {
 		return ToolProfile{}, err
 	}
 	// Deferred profiles require request_tools.
@@ -186,19 +168,22 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		sticky["request_tools"] = true
 	}
 	return ToolProfile{
-		ID:              raw.ID,
-		Description:     raw.Description,
-		Tools:           tools,
-		StickyTools:     sticky,
-		DeferredTools:   deferred,
-		DenyTools:       raw.DenyTools,
-		MCPDeny:         raw.MCPDeny,
-		ReadGlobs:       readGlobs,
-		WriteGlobs:      writeGlobs,
-		WaitConditions:  append([]string(nil), raw.WaitConditions...),
-		WatchConditions: append([]string(nil), raw.WatchConditions...),
-		RecallViews:     append([]string(nil), raw.RecallViews...),
-		CommandEffects:  effects,
+		ID:               raw.ID,
+		Description:      raw.Description,
+		Tools:            tools,
+		StickyTools:      sticky,
+		DeferredTools:    deferred,
+		DenyTools:        denies,
+		MCPDeny:          raw.MCPDeny,
+		ReadGlobs:        readGlobs,
+		WriteGlobs:       writeGlobs,
+		WaitConditions:   append([]string(nil), raw.WaitConditions...),
+		WatchConditions:  append([]string(nil), raw.WatchConditions...),
+		RecallViews:      append([]string(nil), raw.RecallViews...),
+		CommandEffects:   effects,
+		RecallViewGrants: viewGrants,
+		RecallViewDenies: viewDenies,
+		RecallRecordOnly: recordOnly,
 	}, nil
 }
 
@@ -251,35 +236,12 @@ func validateWatchConditions(profileID string, tools map[string]bool, conditions
 	return nil
 }
 
-var supportedRecallViews = map[string]string{
-	"held.call":       "held_result",
-	"source.history":  "source_history",
-	"worker.history":  "worker_history",
-	"shared.findings": "read_findings",
-	"workflow.review": "read_review",
-	"job.output":      "command_output",
-	"terminal.output": "terminal_read",
-	"scan.list":       "scan_list",
-	"scan.summary":    "scan_summary",
-	"scan.findings":   "scan_query",
-	"scan.compare":    "scan_compare",
-}
-
-// KnownRecallViewOperations returns a copy of the view -> host operation map
-// for declarative profile policy evaluation without importing internal/recall.
-func KnownRecallViewOperations() map[string]string {
-	out := make(map[string]string, len(supportedRecallViews))
-	for k, v := range supportedRecallViews {
-		out[k] = v
-	}
-	return out
-}
-
-func validateRecallViews(profileID string, _ map[string]bool, views []string) error {
+func validateRecallViews(profileID string, views []string) error {
+	known := KnownRecallViewOperations()
 	seen := make(map[string]struct{}, len(views))
 	for _, view := range views {
 		view = strings.TrimSpace(view)
-		if _, ok := supportedRecallViews[view]; !ok {
+		if _, ok := known[view]; !ok {
 			return fmt.Errorf("profile %q has unknown recall view %q", profileID, view)
 		}
 		if _, duplicate := seen[view]; duplicate {

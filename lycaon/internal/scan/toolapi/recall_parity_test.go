@@ -82,6 +82,8 @@ func recallToolContext(sessionID, projectDir string, views []string, offered ...
 	tctx := scanToolContext(sessionID, projectDir)
 	tctx.Turn.TurnOfferedToolNames = offered
 	tctx.Turn.TurnRecallViews = views
+	tctx.Turn.TurnRootCountKnown = true
+	tctx.Turn.TurnRootCount = 1
 	tctx.Turn.TurnToolPlan = toolsurface.Compile(offered, offered)
 	return tctx
 }

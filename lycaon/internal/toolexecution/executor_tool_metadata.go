@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/recall"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -68,6 +67,9 @@ func (e *Metadata) invocationArgsSchema(ctx context.Context, sessionID, tool str
 	if tool == "command" && !e.ProfileCanPark(ctx, filter) {
 		return toolschema.PruneCommandParkSchema(schema)
 	}
+	if tool == recall.ToolName && e.ProfileRecallRecordOnly(ctx, filter) {
+		return recall.ProjectRecordOnlySchema(schema)
+	}
 	return schema
 }
 
@@ -119,50 +121,24 @@ func (e *Metadata) List(ctx context.Context, filter platform.ToolFilter) ([]tool
 }
 
 func (e *Metadata) projectRecallMeta(ctx context.Context, meta tools.ToolMeta, filter platform.ToolFilter, recallAllowed bool) (tools.ToolMeta, bool) {
-	source, ok := e.policy.(interface {
-		RecallViewPolicy(context.Context, string, map[string]string) sandbox.RecallViewPolicy
-	})
-	if !ok {
-		if !recallAllowed {
-			return tools.ToolMeta{}, false
-		}
-		return e.enrichToolMeta(ctx, meta, filter), true
+	grants, denies, recordOnly, recallDenied := e.RecallViewPolicy(ctx, filter.ProfileID)
+	if recallDenied {
+		return tools.ToolMeta{}, false
 	}
 	reg := recall.NewStockRecordRegistry()
 	viewOps := reg.RegisteredViewOperations()
-	pol := source.RecallViewPolicy(ctx, filter.ProfileID, viewOps)
-
-	// Distinguish an absent general recall grant on a legacy scan-only profile
-	// from an explicit turn/workflow restriction that disallowed recall despite
-	// a profile grant.
-	recallExplicitlyDenied := pol.RecallExplicitlyDenied || (pol.RecallAllowed && !recallAllowed)
-	opGrants := maps.Clone(pol.OperationGrants)
-	opDenies := maps.Clone(pol.OperationDenies)
-	if opDenies == nil {
-		opDenies = make(map[string]bool)
+	viewGrants := maps.Clone(grants)
+	viewDenies := maps.Clone(denies)
+	if viewDenies == nil {
+		viewDenies = make(map[string]bool)
 	}
-	// Intersect every registered view operation (scan and non-scan) with active
-	// listing authority so a constrained turn never grants excluded operations.
-	for _, op := range viewOps {
+	// Intersect live (non-retired) view operations with active listing authority
+	// so a constrained turn never grants excluded or deferred live operations.
+	for view, op := range viewOps {
 		if op == "" {
 			continue
 		}
 		if _, retired := toolcontract.Retired(op); retired {
-			// Retired operations are intentionally absent from modern profiles'
-			// tools maps; explicit profile deny_tools and runtime denies are
-			// already recorded in pol.OperationDenies. If a legacy profile
-			// granted the retired op in tools, still honor active listing denial.
-			if pol.OperationGrants[op] {
-				opDecision, err := tools.EvaluateListVisible(ctx, e.policy, platform.PolicyContext{
-					ProfileID:  filter.ProfileID,
-					ToolAccess: filter.ToolAccess,
-					ToolName:   op,
-				})
-				if err != nil || opDecision == nil || !opDecision.Allowed {
-					opDenies[op] = true
-					delete(opGrants, op)
-				}
-			}
 			continue
 		}
 		opDecision, err := tools.EvaluateListVisible(ctx, e.policy, platform.PolicyContext{
@@ -171,17 +147,16 @@ func (e *Metadata) projectRecallMeta(ctx context.Context, meta tools.ToolMeta, f
 			ToolName:   op,
 		})
 		if err != nil || opDecision == nil || !opDecision.Allowed || opDecision.Deferred {
-			opDenies[op] = true
-			delete(opGrants, op)
+			viewDenies[view] = true
+			delete(viewGrants, view)
 		}
 	}
 
 	surface := recall.ResolveRecordSurface(reg, recall.RecordPolicyInput{
-		RecallAllowed:          recallAllowed && pol.RecallAllowed,
-		RecallExplicitlyDenied: recallExplicitlyDenied,
-		ViewGrants:             pol.ViewGrants,
-		OperationGrants:        opGrants,
-		OperationDenies:        opDenies,
+		RecallAllowed:          recallAllowed && !recordOnly,
+		RecallExplicitlyDenied: recallDenied,
+		ViewGrants:             viewGrants,
+		ViewDenies:             viewDenies,
 	})
 	if !surface.OfferRecall {
 		return tools.ToolMeta{}, false
@@ -257,7 +232,43 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 			meta.ArgsSchema = toolschema.PruneCommandParkSchema(meta.ArgsSchema)
 		}
 	}
+	if meta.Name == recall.ToolName && e.ProfileRecallRecordOnly(ctx, filter) {
+		meta.ArgsSchema = recall.ProjectRecordOnlySchema(meta.ArgsSchema)
+	}
 	return meta
+}
+
+// ProfileRecallRecordOnly reports whether the profile projects recall in
+// record-only mode (translated legacy reader views without generic query/history).
+func (e *Metadata) ProfileRecallRecordOnly(ctx context.Context, filter platform.ToolFilter) bool {
+	if e == nil || e.policy == nil || filter.ProfileID == "" {
+		return false
+	}
+	if e.listingProfile != nil {
+		ctx = e.listingProfile(ctx, filter.ProfileID)
+	}
+	source, ok := e.policy.(interface {
+		RecallRecordOnly(context.Context, string) bool
+	})
+	return ok && source.RecallRecordOnly(ctx, filter.ProfileID)
+}
+
+// RecallViewPolicy returns the profile's translated recall view grants/denies,
+// record-only flag, and whole-successor denial within the session/project ctx.
+func (e *Metadata) RecallViewPolicy(ctx context.Context, profileID string) (grants, denies map[string]bool, recordOnly, recallDenied bool) {
+	if e == nil || e.policy == nil || profileID == "" {
+		return nil, nil, false, false
+	}
+	if e.listingProfile != nil {
+		ctx = e.listingProfile(ctx, profileID)
+	}
+	source, ok := e.policy.(interface {
+		RecallViewPolicy(context.Context, string) (map[string]bool, map[string]bool, bool, bool)
+	})
+	if !ok {
+		return nil, nil, false, false
+	}
+	return source.RecallViewPolicy(ctx, profileID)
 }
 
 // ProfileCanPark reports whether the request can wait on its originating command.

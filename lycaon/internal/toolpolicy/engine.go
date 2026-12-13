@@ -42,6 +42,21 @@ func IsOperationVisible(ctx context.Context, eng Engine, sess *api.Session, tool
 	return vis.IsOperationVisible(ctx, sess, toolName)
 }
 
+// RecallPolicyProvider exposes translated per-view recall grants/denies and
+// record-only projection for the active session profile.
+type RecallPolicyProvider interface {
+	RecallViewPolicy(ctx context.Context, sess *api.Session, profileID string) (grants, denies map[string]bool, recordOnly, recallDenied bool)
+}
+
+// RecallViewPolicy resolves translated recall view policy from eng when supported.
+func RecallViewPolicy(ctx context.Context, eng Engine, sess *api.Session, profileID string) (grants, denies map[string]bool, recordOnly, recallDenied bool) {
+	prov, ok := eng.(RecallPolicyProvider)
+	if !ok || prov == nil {
+		return nil, nil, false, false
+	}
+	return prov.RecallViewPolicy(ctx, sess, profileID)
+}
+
 // RuleEvaluator evaluates scaffold rules before tool execution.
 type RuleEvaluator interface {
 	Evaluate(ctx context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error)
@@ -180,6 +195,24 @@ func (e *engine) IsOperationVisible(ctx context.Context, sess *api.Session, tool
 		return capturePolicyFacts(ctx, e.deps, sess)
 	})
 	return err == nil && (outcome == nil || outcome.Allowed)
+}
+
+// RecallViewPolicy resolves the profile's translated recall view grants/denies,
+// record-only flag, and whole-successor denial in the session's scoped context.
+func (e *engine) RecallViewPolicy(ctx context.Context, sess *api.Session, profileID string) (grants, denies map[string]bool, recordOnly, recallDenied bool) {
+	if e == nil || e.deps.ToolLister == nil || strings.TrimSpace(profileID) == "" {
+		return nil, nil, false, false
+	}
+	if sess != nil && strings.TrimSpace(sess.ID) != "" {
+		ctx = sandbox.WithSessionID(ctx, sess.ID)
+	}
+	source, ok := e.deps.ToolLister.(interface {
+		RecallViewPolicy(context.Context, string) (map[string]bool, map[string]bool, bool, bool)
+	})
+	if !ok {
+		return nil, nil, false, false
+	}
+	return source.RecallViewPolicy(ctx, profileID)
 }
 
 // Listing asks the same host requirements without inventing a tool.rejected occurrence.

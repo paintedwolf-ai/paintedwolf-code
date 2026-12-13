@@ -43,19 +43,28 @@ func (p *ApprovalPolicyEngine) WatchConditions(profileID string) []string {
 	return p.profile.WatchConditions(profileID)
 }
 
-func (p *ApprovalPolicyEngine) RecallViewPolicy(ctx context.Context, profileID string, viewOps map[string]string) sandbox.RecallViewPolicy {
-	if p == nil || p.profile == nil {
-		return sandbox.RecallViewPolicy{}
-	}
-	return p.profile.RecallViewPolicy(ctx, profileID, viewOps)
-}
-
 // CommandEffects delegates to the underlying profile policy engine.
 func (p *ApprovalPolicyEngine) CommandEffects(ctx context.Context, profileID string) (toolcontract.CommandEffects, error) {
 	if p == nil || p.profile == nil {
 		return 0, nil
 	}
 	return p.profile.CommandEffects(ctx, profileID)
+}
+
+// RecallRecordOnly delegates to the underlying profile policy engine.
+func (p *ApprovalPolicyEngine) RecallRecordOnly(ctx context.Context, profileID string) bool {
+	if p == nil || p.profile == nil {
+		return false
+	}
+	return p.profile.RecallRecordOnly(ctx, profileID)
+}
+
+// RecallViewPolicy delegates to the underlying profile policy engine.
+func (p *ApprovalPolicyEngine) RecallViewPolicy(ctx context.Context, profileID string) (grants, denies map[string]bool, recordOnly, recallDenied bool) {
+	if p == nil || p.profile == nil {
+		return nil, nil, false, false
+	}
+	return p.profile.RecallViewPolicy(ctx, profileID)
 }
 
 // EvaluateForList returns tools allowed by the sandbox profile only (not approval ask/deny).
