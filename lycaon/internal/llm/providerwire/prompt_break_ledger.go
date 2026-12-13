@@ -71,6 +71,7 @@ func wireShapeDigests(blocks []modelcall.WireBlockProvenance) map[string][sha256
 	}
 	type partFact struct {
 		Section          modelcall.ModelInputKind
+		Role             string
 		PartIndex        int
 		PartCount        int
 		ProviderInserted bool
@@ -82,12 +83,17 @@ func wireShapeDigests(blocks []modelcall.WireBlockProvenance) map[string][sha256
 			if sp.SourceID == "" {
 				continue
 			}
+			digest := wb.ContentDigest
+			if sp.FragmentDigest != ([sha256.Size]byte{}) {
+				digest = sp.FragmentDigest
+			}
 			bySource[sp.SourceID] = append(bySource[sp.SourceID], partFact{
 				Section:          wb.Section,
+				Role:             wb.Role,
 				PartIndex:        sp.PartIndex,
 				PartCount:        sp.PartCount,
 				ProviderInserted: wb.ProviderInserted,
-				Digest:           wb.ContentDigest,
+				Digest:           digest,
 			})
 		}
 	}

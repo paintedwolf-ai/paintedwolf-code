@@ -107,11 +107,39 @@ func ReceiptKindAllowsReorder(k PromptChangeReceiptKind) bool {
 	}
 }
 
+// ReceiptKindAllowsTier reports whether receipt kind k is applicable to
+// content/structural changes in tier. For example, ReceiptControlChange applies
+// only to cache-affecting controls/namespace, never to history or standing body edits.
+func ReceiptKindAllowsTier(k PromptChangeReceiptKind, tier PromptSourceTier) bool {
+	switch k {
+	case ReceiptControlChange:
+		return false
+	case ReceiptToolSurfaceChange:
+		return tier == PromptSourceTierTools
+	case ReceiptStandingDecision:
+		return tier == PromptSourceTierStanding
+	case ReceiptSummaryPublished,
+		ReceiptFitCutoffAdvanced,
+		ReceiptWorkingSetAdvanced,
+		ReceiptTailCutoffAdvanced,
+		ReceiptToolBodyProjected,
+		ReceiptOmissionInterval,
+		ReceiptLineageChanged,
+		ReceiptStateRebuilt,
+		ReceiptRecoveryChanged:
+		return tier == PromptSourceTierHistory
+	case ReceiptConfigChanged:
+		return tier == PromptSourceTierTools || tier == PromptSourceTierStanding || tier == PromptSourceTierHistory
+	default:
+		return false
+	}
+}
+
 // Covers reports whether this receipt authorizes a change to the entire entry.
 // An unscoped receipt (empty SourceID and zero ordinal range) authorizes nothing.
 // When Revision or an ordinal range is supplied alongside SourceID, both must match.
 func (r PromptChangeReceipt) Covers(entry PromptSourceEntry) bool {
-	if !IsValidReceiptKind(r.Kind) || r.Tier != entry.Tier {
+	if !IsValidReceiptKind(r.Kind) || !ReceiptKindAllowsTier(r.Kind, entry.Tier) || r.Tier != entry.Tier {
 		return false
 	}
 	if r.Revision != "" && entry.Revision != r.Revision {
@@ -178,6 +206,10 @@ type PromptSourceSpan struct {
 	// PartIndex and PartCount record 1:N splits of a single source across blocks.
 	PartIndex int
 	PartCount int
+	// FragmentDigest hashes this specific source's projected wire fragment when
+	// multiple sources are coalesced into a single wire block, so editing one
+	// coalesced source does not alter an unchanged neighbor's digest.
+	FragmentDigest [sha256.Size]byte
 }
 
 // WireBlockProvenance maps one final adapter wire block or element back to the
@@ -185,6 +217,7 @@ type PromptSourceSpan struct {
 // provider-inserted).
 type WireBlockProvenance struct {
 	Section          ModelInputKind
+	Role             string
 	MessageIndex     int
 	BlockIndex       int
 	ProviderInserted bool

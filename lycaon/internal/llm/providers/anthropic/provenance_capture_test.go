@@ -227,3 +227,53 @@ func TestAnthropicStreamCancelAfterPartialUsageMarksIncomplete(t *testing.T) {
 		t.Fatalf("partial canceled usage = %+v", attempts[0].Usage)
 	}
 }
+
+func TestAnthropicRealDispatchPopulatesWireBlocksAndIsolatesCoalescedNeighbors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":50,"output_tokens":3,"cache_creation_input_tokens":50}}`))
+	}))
+	defer srv.Close()
+
+	p := New("anthropic-test", srv.URL, "sk-ant-secret", []modelinfo.Entry{{ID: "claude-sonnet-4-5"}})
+	defer p.CloseIdleConnections()
+
+	dispatch := func(u1Text string) *modelcall.RequestControlCapture {
+		cap := &modelcall.RequestControlCapture{}
+		msgs := []api.Message{
+			{ID: "sys", Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{ID: "u1", Role: api.MessageRoleUser, Ord: 1, Content: u1Text},
+			{ID: "u2", Role: api.MessageRoleUser, Ord: 2, Content: "neighbor-unchanged", PromptCacheBreakpoint: api.PromptCacheTierHistory},
+		}
+		prov := &modelcall.PromptProvenance{
+			Sources: []modelcall.PromptSourceEntry{
+				{SourceID: "standing:sys", Tier: modelcall.PromptSourceTierStanding, RowKind: "system", MessageIndex: 0},
+				{SourceID: "history:u1", Tier: modelcall.PromptSourceTierHistory, RowKind: "user", OrdFrom: 1, OrdThrough: 1, MessageIndex: 1},
+				{SourceID: "history:u2", Tier: modelcall.PromptSourceTierHistory, RowKind: "user", OrdFrom: 2, OrdThrough: 2, MessageIndex: 2},
+			},
+		}
+		req := modelcall.CompletionRequest{
+			Model:          "claude-sonnet-4-5",
+			Messages:       msgs,
+			Provenance:     prov,
+			ControlCapture: cap,
+		}
+		_, err := p.Complete(context.Background(), req)
+		testutil.FailErr(t, "anthropic Complete", err)
+		return cap
+	}
+
+	cap1 := dispatch("first-v1")
+	cap2 := dispatch("first-v2")
+	wb1 := cap1.Provenance().WireBlocks
+	wb2 := cap2.Provenance().WireBlocks
+	if len(wb1) != 3 || len(wb2) != 3 {
+		t.Fatalf("expected 3 WireBlocks (1 system + 2 coalesced user blocks), got %d and %d", len(wb1), len(wb2))
+	}
+	if wb1[1].ContentDigest == wb2[1].ContentDigest {
+		t.Fatalf("edited coalesced block u1 digest did not change")
+	}
+	if wb1[2].ContentDigest == ([32]byte{}) || wb1[2].ContentDigest != wb2[2].ContentDigest {
+		t.Fatalf("unchanged coalesced neighbor u2 digest changed or zero: %x vs %x", wb1[2].ContentDigest, wb2[2].ContentDigest)
+	}
+}

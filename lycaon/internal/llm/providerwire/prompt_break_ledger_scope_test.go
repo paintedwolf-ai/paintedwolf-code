@@ -38,6 +38,9 @@ func TestBreakLedgerReceiptScopeRevisionKindAndReorder(t *testing.T) {
 			receipt modelcall.PromptChangeReceipt
 		}{
 			{"invalid kind", modelcall.PromptChangeReceipt{Kind: "mode_only_waiver", Tier: modelcall.PromptSourceTierHistory, SourceID: "history:row-a"}},
+			{"inapplicable control receipt on history", modelcall.PromptChangeReceipt{Kind: modelcall.ReceiptControlChange, Tier: modelcall.PromptSourceTierHistory, SourceID: "history:row-a", Revision: "rev-2"}},
+			{"inapplicable standing receipt on history", modelcall.PromptChangeReceipt{Kind: modelcall.ReceiptStandingDecision, Tier: modelcall.PromptSourceTierHistory, SourceID: "history:row-a", Revision: "rev-2"}},
+			{"inapplicable tool receipt on history", modelcall.PromptChangeReceipt{Kind: modelcall.ReceiptToolSurfaceChange, Tier: modelcall.PromptSourceTierHistory, SourceID: "history:row-a", Revision: "rev-2"}},
 			{"stale revision", modelcall.PromptChangeReceipt{Kind: modelcall.ReceiptToolBodyProjected, Tier: modelcall.PromptSourceTierHistory, SourceID: "history:row-a", Revision: "rev-1"}},
 			{"narrower interval", modelcall.PromptChangeReceipt{Kind: modelcall.ReceiptToolBodyProjected, Tier: modelcall.PromptSourceTierHistory, SourceID: "history:row-a", OrdFrom: 12, OrdThrough: 18}},
 		}
@@ -133,5 +136,33 @@ func TestBreakLedgerResolvesCapturedWireBlocksAndDetectsAdapterMutation(t *testi
 	}
 	if len(obs.SemanticChanges) != 1 || obs.SemanticChanges[0].SourceID != "history:u1" {
 		t.Fatalf("expected only history:u1 implicated, got %+v", obs.SemanticChanges)
+	}
+
+	// Single coalesced wire block with two source spans: editing one fragment must not implicate its unchanged neighbor.
+	s1 := modelcall.PromptSourceEntry{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, RowKind: "system", ContentDigest: sha256.Sum256([]byte("core-v1")), ByteLen: 7}
+	s2 := modelcall.PromptSourceEntry{SourceID: "standing:agents", Tier: modelcall.PromptSourceTierStanding, RowKind: "system", ContentDigest: sha256.Sum256([]byte("agents-v1")), ByteLen: 9}
+	wb1 := []modelcall.WireBlockProvenance{{
+		Section: modelcall.ModelInputSystem, BlockIndex: 0,
+		ContentDigest: sha256.Sum256([]byte("core-v1\n\nagents-v1")),
+		Sources: []modelcall.PromptSourceSpan{
+			{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v1"))},
+			{SourceID: "standing:agents", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("agents-v1"))},
+		},
+	}}
+	s1Edited := s1
+	s1Edited.ContentDigest = sha256.Sum256([]byte("core-v2"))
+	wb2 := []modelcall.WireBlockProvenance{{
+		Section: modelcall.ModelInputSystem, BlockIndex: 0,
+		ContentDigest: sha256.Sum256([]byte("core-v2\n\nagents-v1")),
+		Sources: []modelcall.PromptSourceSpan{
+			{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v2"))},
+			{SourceID: "standing:agents", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("agents-v1"))},
+		},
+	}}
+	baseCoalesced := newBreakBaseline([]modelcall.PromptSourceEntry{s1, s2}, wb1, "ns-merged", [sha256.Size]byte{})
+	receipt := modelcall.PromptChangeReceipt{Kind: modelcall.ReceiptStandingDecision, Tier: modelcall.PromptSourceTierStanding, SourceID: "standing:core"}
+	changes, _, unattr := evaluateBreakLedger(baseCoalesced, true, []modelcall.PromptSourceEntry{s1Edited, s2}, []modelcall.PromptChangeReceipt{receipt}, wb2, policy, "ns-merged", false, false, false, modelcall.TokenUsage{Present: true, PromptTokens: 50, CacheCreationInputTokens: 50})
+	if unattr != 0 || len(changes) != 1 || changes[0].SourceID != "standing:core" {
+		t.Fatalf("coalesced neighbor implicated: unattr=%d changes=%+v", unattr, changes)
 	}
 }
