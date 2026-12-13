@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "linux"))]
 use std::process::Command;
 
+use crate::files::project_roots::{active_sidecar, ProjectRootsCache};
+use crate::sidecar::{SidecarInfo, SidecarState};
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Destination {
@@ -13,14 +16,18 @@ pub enum Destination {
 #[tauri::command]
 pub async fn open_local_path(
     window: tauri::WebviewWindow,
+    state: tauri::State<'_, SidecarState>,
+    roots_cache: tauri::State<'_, ProjectRootsCache>,
     absolute_path: String,
-    project_roots: Vec<String>,
+    project_id: String,
     destination: Destination,
     browser: String,
     custom_browser_command: Option<String>,
 ) -> Result<(), String> {
+    let sidecar = active_sidecar(&state)?;
+    let cache = roots_cache.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let path = validate_file(&absolute_path, &project_roots)?;
+        let path = validate_file_for_project(&cache, &sidecar, &absolute_path, &project_id)?;
         match destination {
             Destination::DefaultApplication => open_default_application(&path, &window),
             Destination::Browser => {
@@ -37,6 +44,16 @@ pub async fn open_local_path(
             }
         }
     }).await.map_err(|error| error.to_string())?
+}
+
+pub(crate) fn validate_file_for_project(
+    cache: &ProjectRootsCache,
+    sidecar: &SidecarInfo,
+    raw: &str,
+    project_id: &str,
+) -> Result<PathBuf, String> {
+    let project_roots = cache.roots_for_project(sidecar, project_id)?;
+    validate_file(raw, &project_roots)
 }
 
 fn validate_file(raw: &str, roots: &[String]) -> Result<PathBuf, String> {

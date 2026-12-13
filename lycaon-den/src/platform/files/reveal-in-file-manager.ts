@@ -90,20 +90,21 @@ export function pathIsUnderProjectRoots(
 export type RevealInFileManagerOptions = {
   platform?: TauriPlatform | null;
   isTauri?: boolean;
+  projectId?: string;
   invokeReveal?: (
     absolutePath: string,
-    projectRoots: readonly string[],
+    projectId: string,
   ) => Promise<void>;
 };
 
 async function defaultInvokeReveal(
   absolutePath: string,
-  projectRoots: readonly string[],
+  projectId: string,
 ): Promise<void> {
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("reveal_in_file_manager", {
     absolutePath,
-    projectRoots: [...projectRoots],
+    projectId,
   });
 }
 
@@ -133,9 +134,14 @@ export async function revealInFileManager(
     return { status: "rejected", reason: "desktop_unavailable" };
   }
 
+  const projectId = options?.projectId?.trim() ?? "";
+  if (!projectId) {
+    return { status: "rejected", reason: "outside_jail" };
+  }
+
   const invokeReveal = options?.invokeReveal ?? defaultInvokeReveal;
   try {
-    await invokeReveal(trimmed, projectRoots);
+    await invokeReveal(trimmed, projectId);
     return { status: "revealed" };
   } catch {
     return { status: "rejected", reason: "spawn_failed" };

@@ -107,11 +107,12 @@ describe("revealInFileManager", () => {
       const result = await revealInFileManager(abs, projectRoots, {
         platform,
         isTauri: true,
+        projectId: "proj-1",
         invokeReveal,
       });
 
       expect(result).toEqual({ status: "revealed" });
-      expect(invokeReveal).toHaveBeenCalledWith(abs, projectRoots);
+      expect(invokeReveal).toHaveBeenCalledWith(abs, "proj-1");
     },
   );
 
@@ -132,6 +133,7 @@ describe("revealInFileManager", () => {
     const result = await revealInFileManager("/Users/me/proj/a.go", roots, {
       platform: "linux",
       isTauri: true,
+      projectId: "proj-1",
       invokeReveal: async () => {
         throw new Error("spawn failed");
       },

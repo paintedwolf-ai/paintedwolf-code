@@ -4,7 +4,7 @@ export type PathKind = "file" | "folder" | "missing";
 
 export async function pathKind(
   absPath: string,
-  projectRoots: readonly string[],
+  projectId: string,
 ): Promise<PathKind> {
   if (!isTauriRuntime()) {
     throw new Error("requires the desktop app");
@@ -12,7 +12,7 @@ export async function pathKind(
   const { invoke } = await import("@tauri-apps/api/core");
   const kind = await invoke<string>("path_kind", {
     absPath,
-    projectRoots: [...projectRoots],
+    projectId,
   });
   if (kind === "file" || kind === "folder" || kind === "missing") {
     return kind;

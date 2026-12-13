@@ -3,15 +3,19 @@ package backup
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fssync"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 func ensureDirectoryPath(root, leaf string) error {
@@ -95,13 +99,170 @@ func installFileAtomic(ctx context.Context, root, src, dest string, entry Pendin
 	return syncDirectoryTree(root, filepath.Dir(dest))
 }
 
-func installSymlinkAtomic(root, src, dest, rel string) error {
-	raw, err := os.ReadFile(src)
+const maxSymlinkResolutionHops = 40
+
+// readSymlinkTargetBounded reads a staged symlink target from an open regular
+// file handle, enforcing maxSymlinkTargetBytes on the handle itself.
+func readSymlinkTargetBounded(path, rel string) ([]byte, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("read staged symlink: %w", err)
+		return nil, fmt.Errorf("open staged symlink %s: %w", rel, err)
 	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat staged symlink %s: %w", rel, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, &InvalidError{Detail: fmt.Sprintf("staged symlink %s is not a regular file", rel)}
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxSymlinkTargetBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read staged symlink %s: %w", rel, err)
+	}
+	if int64(len(raw)) > maxSymlinkTargetBytes {
+		return nil, &InvalidError{Detail: fmt.Sprintf("symlink target for %s exceeds size limit", rel)}
+	}
+	return raw, nil
+}
+
+// validateSymlinkTarget enforces that a backup archive symlink target is relative,
+// contains no ".." component, and resolves inside root even when intermediate
+// symlink aliases exist on disk (including dangling aliases). Missing final
+// destinations under a confined prefix are allowed.
+func validateSymlinkTarget(root, rel string, raw []byte) error {
 	if len(raw) == 0 || int64(len(raw)) > maxSymlinkTargetBytes || bytes.IndexByte(raw, 0) >= 0 {
-		return fmt.Errorf("staged symlink target is invalid")
+		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s is invalid", rel)}
+	}
+	target := string(raw)
+	if filepath.IsAbs(target) || filepath.VolumeName(target) != "" || strings.HasPrefix(target, "/") || strings.HasPrefix(target, `\`) {
+		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s must be relative", rel)}
+	}
+	if sandbox.HasParentTraversal(target) {
+		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s must not contain parent traversal", rel)}
+	}
+	resolvedRel := filepath.ToSlash(filepath.Clean(filepath.Join(filepath.Dir(filepath.FromSlash(rel)), filepath.FromSlash(target))))
+	if resolvedRel == ".." || strings.HasPrefix(resolvedRel, "../") || filepath.IsAbs(resolvedRel) {
+		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s escapes restore root", rel)}
+	}
+	cleanRoot := filepath.Clean(root)
+	realRoot, err := filepath.EvalSymlinks(cleanRoot)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("resolve restore root for %s: %w", rel, err)
+		}
+		realRoot = cleanRoot
+	}
+	if _, err := joinUnder(realRoot, resolvedRel); err != nil {
+		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s escapes restore root", rel)}
+	}
+	if err := verifyResolvedPathUnderRoot(realRoot, resolvedRel, rel); err != nil {
+		return err
+	}
+	return nil
+}
+
+// verifyResolvedPathUnderRoot walks resolvedRel component by component beneath
+// realRoot, following any existing intermediate symlinks (including dangling
+// ones) to prove final-root confinement while allowing missing destinations.
+func verifyResolvedPathUnderRoot(realRoot, resolvedRel, entryRel string) error {
+	pending := splitSlashComponents(resolvedRel)
+	current := realRoot
+	hops := 0
+	for len(pending) > 0 {
+		part := pending[0]
+		pending = pending[1:]
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." {
+			if current == realRoot {
+				return &InvalidError{Detail: fmt.Sprintf("symlink target for %s resolves outside restore root", entryRel)}
+			}
+			parent := filepath.Dir(current)
+			if !pathWithinRoot(realRoot, parent) {
+				return &InvalidError{Detail: fmt.Sprintf("symlink target for %s resolves outside restore root", entryRel)}
+			}
+			current = parent
+			continue
+		}
+		next := filepath.Join(current, part)
+		if !pathWithinRoot(realRoot, next) {
+			return &InvalidError{Detail: fmt.Sprintf("symlink target for %s resolves outside restore root", entryRel)}
+		}
+		info, err := os.Lstat(next)
+		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+			// Remaining components do not exist on disk yet (or lie under a
+			// non-directory file that restore will replace); conservatively
+			// decline any remaining parent traversal.
+			for _, rest := range pending {
+				if rest == ".." {
+					return &InvalidError{Detail: fmt.Sprintf("symlink target for %s resolves outside restore root", entryRel)}
+				}
+			}
+			return nil
+		}
+		if err != nil {
+			return &InvalidError{Detail: fmt.Sprintf("symlink target for %s could not be verified: %v", entryRel, err)}
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			hops++
+			if hops > maxSymlinkResolutionHops {
+				return &InvalidError{Detail: fmt.Sprintf("symlink target for %s exceeds resolution limit", entryRel)}
+			}
+			linkDest, err := os.Readlink(next)
+			if err != nil {
+				return &InvalidError{Detail: fmt.Sprintf("symlink target for %s could not read intermediate link: %v", entryRel, err)}
+			}
+			// Preserve raw link component order without lexical Clean/Join so
+			// patterns like "alias/.." follow "alias" before applying "..",
+			// matching kernel path resolution.
+			destSlash := filepath.ToSlash(linkDest)
+			if filepath.IsAbs(linkDest) || strings.HasPrefix(linkDest, "/") || strings.HasPrefix(linkDest, `\`) {
+				rootSlash := strings.TrimSuffix(filepath.ToSlash(realRoot), "/")
+				switch {
+				case destSlash == rootSlash:
+					current = realRoot
+				case strings.HasPrefix(destSlash, rootSlash+"/"):
+					current = realRoot
+					expanded := splitSlashComponents(destSlash[len(rootSlash)+1:])
+					pending = append(expanded, pending...)
+				default:
+					return &InvalidError{Detail: fmt.Sprintf("symlink target for %s resolves outside restore root via %s", entryRel, next)}
+				}
+			} else {
+				expanded := splitSlashComponents(destSlash)
+				pending = append(expanded, pending...)
+			}
+			continue
+		}
+		current = next
+	}
+	if !pathWithinRoot(realRoot, current) {
+		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s resolves outside restore root", entryRel)}
+	}
+	return nil
+}
+
+func splitSlashComponents(rel string) []string {
+	if rel == "" || rel == "." {
+		return nil
+	}
+	return strings.Split(rel, "/")
+}
+
+func pathWithinRoot(realRoot, candidate string) bool {
+	rel, err := filepath.Rel(realRoot, filepath.Clean(candidate))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func installSymlinkAtomic(root, src, dest, rel string) error {
+	raw, err := readSymlinkTargetBounded(src, rel)
+	if err != nil {
+		return err
+	}
+	if err := validateSymlinkTarget(root, rel, raw); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return fmt.Errorf("mkdir symlink destination: %w", err)
