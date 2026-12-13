@@ -415,3 +415,86 @@ func TestOperationInterruptedMergeAutostashBeforeMergeHead(t *testing.T) {
 		})
 	}
 }
+
+func TestOperationRebaseContinueDetachedAndMetadataGuards(t *testing.T) {
+	t.Parallel()
+	mgr := NewManager()
+
+	// 1. Normal detached-HEAD rebase continuation succeeds.
+	detachedDir := initConflictRepo(t)
+	gittest.Run(t, detachedDir, "checkout", "-b", "topic")
+	writeConflictFile(t, detachedDir, "shared.txt", "topic\n")
+	gittest.Run(t, detachedDir, "commit", "-a", "-m", "Topic")
+	topicOID := strings.TrimSpace(gittest.Run(t, detachedDir, "rev-parse", "HEAD"))
+	gittest.Run(t, detachedDir, "checkout", "main")
+	writeConflictFile(t, detachedDir, "shared.txt", "main\n")
+	gittest.Run(t, detachedDir, "commit", "-a", "-m", "Main")
+	gittest.Run(t, detachedDir, "checkout", "--detach", topicOID)
+
+	rb, err := mgr.Operate(t.Context(), detachedDir, OperationRequest{Kind: "rebase", Ref: "main"})
+	testutil.FailErr(t, "detached rebase conflict", err)
+	if rb.Status != "conflicts" {
+		t.Fatalf("expected rebase conflict, got %+v", rb)
+	}
+	res, err := mgr.Operate(t.Context(), detachedDir, OperationRequest{Kind: "restore", ConflictSide: "theirs", Paths: []string{"shared.txt"}})
+	testutil.FailErr(t, "restore --theirs during detached rebase", err)
+	if res.Status != "completed" {
+		t.Fatalf("restore --theirs = %+v", res)
+	}
+	addRes, err := mgr.Operate(t.Context(), detachedDir, OperationRequest{Kind: "add", Paths: []string{"shared.txt"}})
+	testutil.FailErr(t, "add during detached rebase", err)
+	if addRes.Status != "completed" {
+		t.Fatalf("add = %+v", addRes)
+	}
+	contRes, err := mgr.Operate(t.Context(), detachedDir, OperationRequest{Kind: "rebase", Action: "continue"})
+	testutil.FailErr(t, "detached rebase continue", err)
+	if contRes.Status != "completed" || contRes.After.Branch != "" {
+		t.Fatalf("detached rebase continue = %+v", contRes)
+	}
+	if got := readConflictFile(t, detachedDir, "shared.txt"); got != "topic\n" {
+		t.Fatalf("shared.txt after detached rebase = %q", got)
+	}
+
+	// 2. Changed target branch during review and invalid head-name metadata are refused without altering the repository.
+	guardDir := initConflictRepo(t)
+	gittest.Run(t, guardDir, "checkout", "-b", "topic")
+	writeConflictFile(t, guardDir, "shared.txt", "topic\n")
+	gittest.Run(t, guardDir, "commit", "-a", "-m", "Topic")
+	gittest.Run(t, guardDir, "checkout", "main")
+	writeConflictFile(t, guardDir, "shared.txt", "main\n")
+	gittest.Run(t, guardDir, "commit", "-a", "-m", "Main")
+	mainOID := strings.TrimSpace(gittest.Run(t, guardDir, "rev-parse", "main"))
+	gittest.Run(t, guardDir, "checkout", "topic")
+
+	rb2, err := mgr.Operate(t.Context(), guardDir, OperationRequest{Kind: "rebase", Ref: "main"})
+	testutil.FailErr(t, "branch rebase conflict", err)
+	if rb2.Status != "conflicts" {
+		t.Fatalf("expected branch rebase conflict, got %+v", rb2)
+	}
+	_, err = mgr.Operate(t.Context(), guardDir, OperationRequest{Kind: "restore", ConflictSide: "theirs", Paths: []string{"shared.txt"}})
+	testutil.FailErr(t, "restore --theirs", err)
+	_, err = mgr.Operate(t.Context(), guardDir, OperationRequest{Kind: "add", Paths: []string{"shared.txt"}})
+	testutil.FailErr(t, "add", err)
+
+	// Moving refs/heads/topic during Review must trigger repository_changed_during_review without finishing the rebase.
+	_, err = mgr.Operate(t.Context(), guardDir, OperationRequest{
+		Kind:   "rebase",
+		Action: "continue",
+		Review: func(context.Context, []RestoreFile) error {
+			gittest.Run(t, guardDir, "update-ref", "refs/heads/topic", mainOID)
+			return nil
+		},
+	})
+	assertPrecondition(t, err, "repository_changed_during_review")
+	if _, statErr := os.Stat(filepath.Join(guardDir, ".git", "rebase-merge")); statErr != nil {
+		t.Fatalf("rebase-merge removed despite review race refusal: %v", statErr)
+	}
+
+	// Invalid rebase-merge/head-name metadata is refused before any mutation.
+	testutil.FailErr(t, "corrupt head-name", os.WriteFile(filepath.Join(guardDir, ".git", "rebase-merge", "head-name"), []byte("../escape\n"), 0o644))
+	_, err = mgr.Operate(t.Context(), guardDir, OperationRequest{Kind: "rebase", Action: "continue"})
+	assertPrecondition(t, err, "invalid_rebase_head")
+	if _, statErr := os.Stat(filepath.Join(guardDir, ".git", "rebase-merge")); statErr != nil {
+		t.Fatalf("rebase-merge altered on invalid_rebase_head: %v", statErr)
+	}
+}

@@ -287,21 +287,6 @@ func sequenceInProgress(repo gitrepo.Repo) (string, error) {
 
 // copySequenceState carries the interrupted operation into the rehearsal.
 func (p *preparedOperation) copySequenceState(ctx context.Context, repo gitrepo.Repo, scratch string) error {
-	for _, dirName := range []string{"rebase-merge", "rebase-apply"} {
-		raw, err := os.ReadFile(filepath.Join(repo.GitDir, dirName, "head-name"))
-		if err != nil {
-			continue
-		}
-		headRef := strings.TrimSpace(string(raw))
-		if !strings.HasPrefix(headRef, "refs/heads/") {
-			continue
-		}
-		if oid, err := ResolveOptionalObject(ctx, repo.Root, headRef); err == nil && oid != "" {
-			if err := writeScratchRef(scratch, headRef, oid); err != nil {
-				return err
-			}
-		}
-	}
 	for _, name := range sequenceState {
 		source := filepath.Join(repo.GitDir, name)
 		info, err := os.Lstat(source)
@@ -330,6 +315,51 @@ func (p *preparedOperation) copySequenceState(ctx context.Context, repo gitrepo.
 		if err != nil {
 			return err
 		}
+	}
+	if p.request.Kind == "rebase" {
+		return p.bindRebaseHeadRef(ctx, repo, scratch)
+	}
+	return nil
+}
+
+// bindRebaseHeadRef reads the already-copied confined rebase head-name snapshot,
+// validates a full branch ref (or detached HEAD), pins it for post-review
+// revalidation, and materializes that branch ref in scratch.
+func (p *preparedOperation) bindRebaseHeadRef(ctx context.Context, repo gitrepo.Repo, scratch string) error {
+	for _, dirName := range []string{"rebase-merge", "rebase-apply"} {
+		copied, err := readRestoreContent(filepath.Join(scratch, ".git", dirName, "head-name"))
+		if err != nil {
+			return err
+		}
+		if !copied.Exists {
+			continue
+		}
+		if err := p.capture(filepath.Join(repo.GitDir, dirName, "head-name")); err != nil {
+			return err
+		}
+		headRef := strings.TrimSpace(string(copied.Bytes))
+		if headRef == "detached HEAD" {
+			return nil
+		}
+		branch, ok := strings.CutPrefix(headRef, "refs/heads/")
+		if !ok || branch == "" {
+			return operationRefusal("invalid_rebase_head")
+		}
+		if err := validateGitRef(branch, "branch"); err != nil {
+			return operationRefusal("invalid_rebase_head")
+		}
+		if _, err := restoreGit(ctx, repo.Root, hermeticOpts(0), "check-ref-format", headRef); err != nil {
+			return operationRefusal("invalid_rebase_head")
+		}
+		oid, err := ResolveOptionalObject(ctx, repo.Root, headRef)
+		if err != nil {
+			return err
+		}
+		if oid == "" {
+			return operationRefusal("branch_missing")
+		}
+		p.refs[headRef] = oid
+		return writeScratchRef(scratch, headRef, oid)
 	}
 	return nil
 }
