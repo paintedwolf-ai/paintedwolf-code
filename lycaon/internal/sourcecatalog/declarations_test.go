@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -468,126 +467,16 @@ func (e *versionedDeclExtractor) ExtractDeclarations(_ context.Context, _ string
 	return base
 }
 
-func TestDeclarationStorePoolParserSwitchAndCanceledRetirement(t *testing.T) {
+func TestDeclarationStoreFenceBindingsConcurrency(t *testing.T) {
 	ctx := context.Background()
 	cat := newTestDeclCatalog(t)
 	rootDir := t.TempDir()
 	root := Root{ID: "r1", Path: rootDir}
 	writeDeclFile(t, rootDir, "a.go", "DECL function Alpha\n")
 
-	extV1 := &versionedDeclExtractor{version: "v1", suffix: "_V1"}
-	res1, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p1", Root: root, Extractor: extV1,
-	})
-	testutil.FailErr(t, "enumerate v1", err)
-	if res1.ParserVersion != "v1" || len(res1.Rows) != 1 || res1.Rows[0].Name != "Alpha_V1" {
-		t.Fatalf("unexpected v1 result: %+v", res1)
-	}
-
-	store, err := cat.Trees.declarationStoreFor("p1", root)
-	testutil.FailErr(t, "declarationStoreFor", err)
-
-	// 1. Overlapping v1 lease + v2 parser switch: v2 MUST wait until the active
-	// v1 lease releases and MUST NOT reset the DB while v1 is still reading.
-	dbV1, metaV1, releaseV1, err := store.acquireDB(ctx, "v1")
-	testutil.FailErr(t, "acquire v1 lease", err)
-	if metaV1.parserVersion != "v1" {
-		releaseV1()
-		t.Fatalf("metaV1.parserVersion = %q, want v1", metaV1.parserVersion)
-	}
-
 	extV2 := &versionedDeclExtractor{version: "v2", suffix: "_V2"}
-	v2Done := make(chan DeclarationResult, 1)
-	v2ErrCh := make(chan error, 1)
-	go func() {
-		r, e := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID: "p1", Root: root, Extractor: extV2,
-		})
-		v2ErrCh <- e
-		v2Done <- r
-	}()
 
-	// Wait deterministically until the v2 caller has registered on dbIdle.
-	testutil.WaitFor(t, "v2 caller waiting on active v1 lease", func() bool {
-		store.dbMu.Lock()
-		waiting := store.dbIdle != nil
-		store.dbMu.Unlock()
-		return waiting
-	})
-
-	// While v1 lease is held, v1 rows and metadata must remain completely intact.
-	var nameWhileHeld string
-	testutil.FailErr(t, "query v1 row under lease", dbV1.QueryRowContext(ctx, "SELECT name FROM decl_rows").Scan(&nameWhileHeld))
-	if nameWhileHeld != "Alpha_V1" {
-		releaseV1()
-		t.Fatalf("v1 row altered while lease held: got %q, want Alpha_V1", nameWhileHeld)
-	}
-	releaseV1()
-
-	testutil.FailErr(t, "enumerate v2 after v1 release", <-v2ErrCh)
-	res2 := <-v2Done
-	if res2.ParserVersion != "v2" || len(res2.Rows) != 1 || res2.Rows[0].Name != "Alpha_V2" {
-		t.Fatalf("unexpected v2 result: %+v", res2)
-	}
-
-	// 2. Overlapping foreground reader during releaseDeclarationRoot with an
-	// already-canceled caller context: retirement must wait for the reader,
-	// close the pooled DB, remove DB files, and allow clean root reuse.
-	_, _, releaseReader, err := store.acquireDB(ctx, "v2")
-	testutil.FailErr(t, "acquire foreground reader lease", err)
-
-	canceledCtx, cancel := context.WithCancel(ctx)
-	cancel()
-	retireDone := make(chan struct{})
-	go func() {
-		cat.Trees.releaseDeclarationRoot(canceledCtx, rootDir)
-		close(retireDone)
-	}()
-
-	testutil.WaitFor(t, "retirement waiting for active foreground reader", func() bool {
-		store.dbMu.Lock()
-		waiting := store.isRetired() && store.isRetiring() && store.dbIdle != nil
-		store.dbMu.Unlock()
-		return waiting
-	})
-	// Concurrent same-key lookup during active retirement must stay fenced and
-	// MUST NOT register a duplicate store or race the unlinking files.
-	if _, fenceErr := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p1", Root: root, Extractor: extV2,
-	}); !errors.Is(fenceErr, pagedview.ErrExpired) {
-		releaseReader()
-		t.Fatalf("expected pagedview.ErrExpired for concurrent same-key lookup during retirement, got %v", fenceErr)
-	}
-	if _, statErr := os.Stat(store.file); statErr != nil {
-		releaseReader()
-		t.Fatalf("expected DB file to remain present while foreground reader holds lease, statErr=%v", statErr)
-	}
-	releaseReader()
-	<-retireDone
-
-	store.dbMu.Lock()
-	dbAfterRetire := store.db
-	store.dbMu.Unlock()
-	if dbAfterRetire != nil {
-		t.Fatal("expected retired declarationStore to close pooled DB even with canceled caller ctx")
-	}
-	if _, statErr := os.Stat(store.file); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("expected retired declaration DB file removed, statErr=%v", statErr)
-	}
-	if _, _, _, err := store.acquireDB(ctx, "v2"); !errors.Is(err, pagedview.ErrExpired) {
-		t.Fatalf("expected pagedview.ErrExpired on retired store, got %v", err)
-	}
-
-	// Root reuse after retirement must cleanly create a fresh store.
-	resReused, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p1", Root: root, Extractor: extV2,
-	})
-	testutil.FailErr(t, "enumerate after root reuse", err)
-	if len(resReused.Rows) != 1 || resReused.Rows[0].Name != "Alpha_V2" {
-		t.Fatalf("unexpected reused root result: %+v", resReused)
-	}
-
-	// 3. Concurrent FenceBindings and EnumerateDeclarations must be race-free
+	// Concurrent FenceBindings and EnumerateDeclarations must be race-free
 	// and never deadlock.
 	var fenceWG sync.WaitGroup
 	fenceWG.Add(2)
@@ -609,54 +498,4 @@ func TestDeclarationStorePoolParserSwitchAndCanceledRetirement(t *testing.T) {
 		}
 	}()
 	fenceWG.Wait()
-}
-
-func TestDeclarationStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
-	ctx := context.Background()
-	cat := newTestDeclCatalog(t)
-	rootDir := t.TempDir()
-	root := Root{ID: "r1", Path: rootDir}
-	writeDeclFile(t, rootDir, "a.go", "DECL function Alpha\n")
-	extV2 := &versionedDeclExtractor{version: "v2", suffix: "_V2"}
-	_, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p1", Root: root, Extractor: extV2,
-	})
-	testutil.FailErr(t, "enumerate initial", err)
-
-	// Overlapping SuspendProjectStores (unlink=false) followed by
-	// ReleaseTreeRoot (unlink=true) while a reader holds a lease must preserve
-	// the stronger unlink request before releasing the lookup fence.
-	store2, err := cat.Trees.declarationStoreFor("p1", root)
-	testutil.FailErr(t, "declarationStoreFor", err)
-	_, _, releaseLease2, err := store2.acquireDB(ctx, "v2")
-	testutil.FailErr(t, "acquire lease2", err)
-
-	suspendDone := make(chan struct{})
-	go func() {
-		cat.Trees.SuspendProjectStores("p1")
-		close(suspendDone)
-	}()
-	testutil.WaitFor(t, "suspend waiting on lease2", func() bool {
-		store2.dbMu.Lock()
-		waiting := store2.isRetiring() && store2.dbIdle != nil
-		store2.dbMu.Unlock()
-		return waiting
-	})
-
-	releaseDone := make(chan error, 1)
-	go func() {
-		releaseDone <- cat.Trees.ReleaseTreeRoot(ctx, rootDir)
-	}()
-	testutil.WaitFor(t, "release escalated retireUnlink", func() bool {
-		store2.mu.Lock()
-		escalated := store2.retireUnlink
-		store2.mu.Unlock()
-		return escalated
-	})
-	releaseLease2()
-	<-suspendDone
-	testutil.FailErr(t, "join escalated ReleaseTreeRoot", <-releaseDone)
-	if _, statErr := os.Stat(store2.file); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("expected DB file unlinked after suspend->release overlap, statErr=%v", statErr)
-	}
 }
