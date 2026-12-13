@@ -163,10 +163,8 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 		if tracker.isActive(ev.SessionID) {
 			return
 		}
-		if ev.Status == api.CheckpointStatusPending {
-			_ = engine.MarkWaitingForOwner(ctx, ev.SessionID)
-		} else {
-			_ = engine.MarkResumed(ctx, ev.SessionID)
+		if err := engine.ReconcileSession(ctx, ev.SessionID); err != nil {
+			slog.WarnContext(ctx, "checkpoint reconciliation deferred", "error", err)
 		}
 		return
 	}
@@ -185,16 +183,10 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 		if ev.Status == api.SessionStatusIdle {
 			b.watchStore().OfferAmbientWake(ev.ID)
 		}
-		if ev.Status == api.SessionStatusIdle && !tracker.isActive(ev.ID) && !sessionHasOpenCheckpoint(b, ctx, ev.ID) {
-			status := watch.RunCompleted
-			switch ev.IdleDisposition {
-			case api.SessionIdleDispositionCompleted:
-			case api.SessionIdleDispositionTurnError:
-				status = watch.RunFailed
-			case api.SessionIdleDispositionUserStopped, api.SessionIdleDispositionInterrupted:
-				status = watch.RunCanceled
+		if ev.Status == api.SessionStatusIdle && !tracker.isActive(ev.ID) {
+			if err := engine.ReconcileSession(ctx, ev.ID); err != nil {
+				slog.WarnContext(ctx, "watch reconciliation deferred", "error", err)
 			}
-			_ = engine.SettleRun(ctx, ev.ID, status)
 		}
 	}
 }
@@ -336,6 +328,13 @@ func dispatchStandingWatchRun(
 	wg.Add(1)
 	go func(runID, sid string) {
 		defer wg.Done()
+		finish := func(status watch.WatchRunStatus) error {
+			err := engine.FinishDispatch(runCtx, runID, sid, status)
+			if err != nil {
+				slog.WarnContext(runCtx, "watch outcome deferred", "run_id", runID, "error", err)
+			}
+			return err
+		}
 		defer releaseOutcome()
 		leftTracker := false
 		leaveTracker := func() {
@@ -352,7 +351,7 @@ func dispatchStandingWatchRun(
 			eligible, retryable := b.sessions.Manager.Submissions.AmbientWakeEligible(turnCtx, sid)
 			if !eligible {
 				if retryable {
-					requeueErr := engine.RequeueBusyRunByID(runCtx, runID)
+					requeueErr := finish(watch.RunPending)
 					unlockDispatch()
 					leaveTracker()
 					if requeueErr == nil {
@@ -388,25 +387,25 @@ func dispatchStandingWatchRun(
 		var daily *watch.DailyCapReachedError
 		switch {
 		case errors.Is(runErr, watch.ErrStandingBusy):
-			_ = engine.RequeueBusyRunByID(runCtx, runID)
+			_ = finish(watch.RunPending)
 		case errors.As(runErr, &daily):
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunSkippedDailyCap)
+			_ = finish(watch.RunSkippedDailyCap)
 		case errors.Is(runErr, watch.ErrStandingWithdrawn) || errors.Is(runErr, watch.ErrSessionStopped):
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunCanceled)
-		case errors.Is(runErr, spendguard.ErrCeiling) || (resp != nil && resp.Outcome == promptresult.OutcomeSpendLimit):
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunFenced)
+			_ = finish(watch.RunCanceled)
+		case errors.Is(runErr, cost.ErrWatchAccounting) || errors.Is(runErr, spendguard.ErrCeiling) || (resp != nil && resp.Outcome == promptresult.OutcomeSpendLimit):
+			_ = finish(watch.RunFenced)
 		case errors.Is(runErr, lifecycle.ErrStopping):
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunCanceled)
+			_ = finish(watch.RunCanceled)
 		case runErr != nil:
 			slog.WarnContext(runCtx, "standing watch run turn failed", "run_id", runID, "session_id", sid, "err", runErr)
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunFailed)
+			_ = finish(watch.RunFailed)
 		case !admitted:
 			slog.WarnContext(runCtx, "standing watch run turn blocked before admission", "run_id", runID, "session_id", sid)
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunFailed)
+			_ = finish(watch.RunFailed)
 		case sessionHasOpenCheckpoint(b, runCtx, sid):
-			_ = engine.MarkWaitingForOwnerByID(runCtx, runID, sid)
+			_ = finish(watch.RunWaitingForOwner)
 		default:
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunCompleted)
+			_ = finish(watch.RunCompleted)
 		}
 	}(run.RunID, sessionID)
 	return watch.StandingRunDispatchOutcome{SessionID: sessionID}, nil
