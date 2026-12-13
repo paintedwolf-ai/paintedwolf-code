@@ -136,6 +136,10 @@ admit:
 			s.inventoryMu.Unlock()
 			return err
 		}
+		if state.CompletedGeneration > req.RootsGeneration {
+			s.inventoryMu.Unlock()
+			return nil
+		}
 		// Incomplete watcher coverage expires ready state.
 		if state.CompletedGeneration == req.RootsGeneration &&
 			state.EpochToken == req.requestedEpoch &&

@@ -340,7 +340,9 @@ func TestEnsureInventoryPropagatesProjectLookupFailureAndReleasesLock(t *testing
 	if cov := repochange.Coverage(root); cov.Watching {
 		t.Fatalf("failed project lookup opened watcher: %+v", cov)
 	}
-	st.Inventory.inventoryMu.Lock()
+	if !st.Inventory.inventoryMu.TryLock() {
+		t.Fatal("inventoryMu remained locked after project lookup failure")
+	}
 	activeJobs := len(st.Inventory.inventoryJobs)
 	st.Inventory.inventoryMu.Unlock()
 	if activeJobs != 0 {
@@ -361,5 +363,39 @@ func TestEnsureInventoryPropagatesProjectLookupFailureAndReleasesLock(t *testing
 	testutil.FailErr(t, "state after recovery", err)
 	if !state.Complete || state.CompletedGeneration != 0 {
 		t.Fatalf("recovered state = %+v, want complete at gen 0", state)
+	}
+}
+
+func TestEnsureInventoryPreservesNewerCompletedGenerationState(t *testing.T) {
+	st, ctx := openLedger(t)
+	root := t.TempDir()
+	t.Cleanup(func() { repochange.CloseRoot(root) })
+
+	// Complete generation 2 on the default branch while seeded project generation is 0.
+	testutil.FailErr(t, "complete generation 2", st.Inventory.EnsureInventory(ctx, InventoryRequest{
+		ProjectID:       "p1",
+		RootsGeneration: 2,
+		Roots:           []RootSpec{{ID: "r1", Path: root}},
+	}))
+	before, err := st.Inventory.InventoryState(ctx, "p1", "", 2)
+	testutil.FailErr(t, "state after generation 2", err)
+	if !before.Complete || before.Phase != InventoryReady || before.CompletedGeneration != 2 {
+		t.Fatalf("state after gen 2 = %+v, want ready at gen 2", before)
+	}
+
+	// Issue an older ordinary request (generation 1) on the same branch; it must not
+	// overwrite phase/epoch or strand the newer ready state as queued.
+	testutil.FailErr(t, "older generation 1 request", st.Inventory.EnsureInventory(ctx, InventoryRequest{
+		ProjectID:       "p1",
+		RootsGeneration: 1,
+		Roots:           []RootSpec{{ID: "r1", Path: root}},
+	}))
+	after, err := st.Inventory.InventoryState(ctx, "p1", "", 2)
+	testutil.FailErr(t, "state after older generation 1", err)
+	if !after.Complete || after.Phase != InventoryReady ||
+		after.CompletedGeneration != before.CompletedGeneration ||
+		after.EpochToken != before.EpochToken {
+		t.Fatalf("newer completed state disrupted: got %+v, want phase=%q gen=%d epoch=%q",
+			after, before.Phase, before.CompletedGeneration, before.EpochToken)
 	}
 }
