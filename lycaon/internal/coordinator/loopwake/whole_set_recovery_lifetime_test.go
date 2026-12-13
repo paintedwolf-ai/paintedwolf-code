@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -80,6 +81,9 @@ func TestRecoveredWholeSetRecheckDeadlineCrossedDuringBlockedReadNeverSatisfies(
 	deadline := clock.Now().Add(10 * time.Second)
 	attempt2Entered := make(chan struct{})
 	releaseAttempt2 := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseAttempt2) }) }
+	t.Cleanup(release)
 	var enteredBeforeExpiry atomic.Bool
 	var completedAfterExpiry atomic.Bool
 	h.mu.Lock()
@@ -88,7 +92,11 @@ func TestRecoveredWholeSetRecheckDeadlineCrossedDuringBlockedReadNeverSatisfies(
 		if attempt == 2 {
 			enteredBeforeExpiry.Store(clock.Now().Before(deadline))
 			close(attempt2Entered)
-			<-releaseAttempt2
+			select {
+			case <-releaseAttempt2:
+			case <-t.Context().Done():
+				return
+			}
 			completedAfterExpiry.Store(!clock.Now().Before(deadline))
 			h.setReading(workeroutcomes.ParentReading{
 				ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
@@ -116,9 +124,11 @@ func TestRecoveredWholeSetRecheckDeadlineCrossedDuringBlockedReadNeverSatisfies(
 		t.Fatal("attempt 2 must enter before lease deadline")
 	}
 	clock.Advance(15 * time.Second)
-	close(releaseAttempt2)
-	// Recheck observes expiry and exits cleanly without shutdown cancellation.
-	testutil.FailErr(t, "WaitSleepTimers", h.loop.Waits.WaitSleepTimers(t.Context()))
+	release()
+	// Recheck observes expiry and exits cleanly without shutdown cancellation; bound the join so a regression fails fast.
+	joinCtx, cancelJoin := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelJoin()
+	testutil.FailErr(t, "WaitSleepTimers", h.loop.Waits.WaitSleepTimers(joinCtx))
 	if !completedAfterExpiry.Load() {
 		t.Fatal("attempt 2 must complete after lease deadline")
 	}
@@ -170,9 +180,11 @@ func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
 		t.Fatal("expected process_done to settle lease")
 	}
 
-	// Advance clock so recheck wakes, observes settled lease, and exits without shutdown cancellation.
+	// Advance clock so recheck wakes, observes settled lease, and exits without shutdown cancellation; bound the join so a regression fails fast.
 	clock.Advance(25 * time.Millisecond)
-	testutil.FailErr(t, "WaitSleepTimers", h.loop.Waits.WaitSleepTimers(t.Context()))
+	joinCtx, cancelJoin := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelJoin()
+	testutil.FailErr(t, "WaitSleepTimers", h.loop.Waits.WaitSleepTimers(joinCtx))
 	if pending := clock.Pending(); pending != 0 {
 		t.Fatalf("pending recheck timers = %d, want 0 after observing settled lease", pending)
 	}
