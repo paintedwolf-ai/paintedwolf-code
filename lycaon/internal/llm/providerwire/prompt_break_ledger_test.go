@@ -552,11 +552,12 @@ func TestBreakLedgerDetectsSwappedSurvivorsDuplicateIDsAndWireRepDrift(t *testin
 }
 
 func TestPhysicalAttributionIgnoresChangesBeyondCheckpointAndEarlierTTLBins(t *testing.T) {
+	digest := func(s string) [32]byte { return sha256.Sum256([]byte(s)) }
 	policy := providerprofile.PromptCachePolicy{
 		Mode: providerprofile.PromptCacheExplicitBreakpoints,
 		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.PromptCacheTTL1H,
-			History:  providerprofile.PromptCacheTTL5M,
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
 		},
 	}
 	baseEntries := []modelcall.PromptSourceEntry{
