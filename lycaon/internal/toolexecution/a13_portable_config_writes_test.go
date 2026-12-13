@@ -1085,7 +1085,7 @@ func assertA13ScreenedPostReinitRead(t *testing.T, h *a13Harness, readCmd string
 	}
 
 	// Inspect the newly persisted SQL invocation receipt and page for this read.
-	proj, projErr := h.fixture.Recorder.ProjectProgram(t.Context(), h.fixture.Session, readOut.ProgramID, 65536)
+	proj, projErr := h.fixture.Recorder.ProjectProgram(t.Context(), h.fixture.Session, readOut.ProgramID, 16)
 	testutil.FailErr(t, "project persisted read program "+readOut.ProgramID, projErr)
 	if proj.Program.ID != readOut.ProgramID || proj.ExecutedChildren < 1 {
 		t.Fatalf("persisted program projection for %q incomplete: id=%q children=%d",
