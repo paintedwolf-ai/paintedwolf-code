@@ -621,9 +621,10 @@ func runCT02A3PhasesAndAsk(t *testing.T) {
 			h.Start(t)
 			dir := t.TempDir()
 			WriteTestProjectApprovalsAllowWrite(t, dir)
+			mode := tc.mode
 			sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
 				Posture: wire.SessionPostureBuild,
-				Mode:    tc.mode,
+				Mode:    &mode,
 			}, dir)
 			testutil.FailErr(t, "create session", err)
 			if wfID != "" {
@@ -682,7 +683,7 @@ func runCT02A3RetainedJobAndPTY(t *testing.T) {
 		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 		testutil.FailErr(t, "create session", err)
 
-		bg := h.Sessions.BGProcess
+		bg := h.Interactions.Processes
 		handle, err := bg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
 			SessionID: sess.ID,
 			ProjectID: sess.ProjectID,
@@ -723,7 +724,7 @@ func runCT02A3RetainedJobAndPTY(t *testing.T) {
 		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 		testutil.FailErr(t, "create session", err)
 
-		bg := h.Sessions.BGProcess
+		bg := h.Interactions.Processes
 		handle, err := bg.Terminal.StartPTY(t.Context(), sess.ID, sess.ID, sess.ProjectID, hostcmd.Request{
 			ProjectDir: dir,
 			Launch:     lycexec.HostLaunch("ct02 retained pty"),
@@ -759,7 +760,7 @@ func runCT02A3RetainedJobAndPTY(t *testing.T) {
 		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 		testutil.FailErr(t, "create session", err)
 
-		held := h.Sessions.HeldCalls
+		held := h.Interactions.Calls
 		release := make(chan struct{})
 		out, err := held.Run(t.Context(), heldcall.Spec{
 			DisplayTitle: "ct02 retained held",
