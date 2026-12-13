@@ -71,7 +71,7 @@ type EngineDeclaration struct {
 	ExpressionNodesMax int  `yaml:"expression_nodes_max" json:"expression_nodes_max"`
 	SupportsChunk      bool `yaml:"supports_chunk" json:"supports_chunk"`
 
-	bindings *BindingSet
+	resolved *resolvedHostBindings
 }
 
 // AnchorProfileMap is the published anchor profile map
@@ -253,6 +253,9 @@ func InstalledEngineDeclaration() *EngineDeclaration {
 		}
 		d, err := ParseEngineDeclaration(raw)
 		if err != nil {
+			return
+		}
+		if err := d.requireHostBindings(); err != nil {
 			return
 		}
 		installedDeclaration.CompareAndSwap(nil, d)

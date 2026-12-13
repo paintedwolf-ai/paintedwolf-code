@@ -4,10 +4,22 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
+
+// resolvedHostBindings caches the validated BindingSet and precomputed reserved review-fact
+// names once per effective EngineDeclaration. Stored as an immutable pointer (never a
+// value-embedded mutex/Once) so cloning an EngineDeclaration cannot copy locks.
+type resolvedHostBindings struct {
+	set            *BindingSet
+	reservedReview map[string]bool
+	err            error
+}
+
+var hostBindingsByDecl sync.Map // map[*EngineDeclaration]*resolvedHostBindings
 
 // ReviewDetailSourceSymbol is the compiled producer symbol bound to declared review refusal facts.
 const ReviewDetailSourceSymbol = "github.com/lycaon/lycaon/internal/workflow/review.rejectSubmitVerdict"
@@ -258,27 +270,7 @@ func hostFunctionRegistrations(decl *EngineDeclaration, env *oarcore.Environment
 	return regs
 }
 
-func (d *EngineDeclaration) requireHostBindings() error {
-	bindings, err := HostBindings(d)
-	if err != nil {
-		return err
-	}
-	d.bindings = bindings
-	return nil
-}
-
-// HostBindingSet returns the validated BindingSet for d, assembling it lazily if needed.
-func (d *EngineDeclaration) HostBindingSet() (*BindingSet, error) {
-	if d == nil {
-		return nil, fmt.Errorf("oar host bindings: nil engine declaration")
-	}
-	if d.bindings != nil {
-		return d.bindings, nil
-	}
-	return HostBindings(d)
-}
-
-func reservedReviewFactNames(decl *EngineDeclaration) map[string]bool {
+func computeReservedReviewFactNames(decl *EngineDeclaration) map[string]bool {
 	if decl == nil {
 		return nil
 	}
@@ -289,6 +281,53 @@ func reservedReviewFactNames(decl *EngineDeclaration) map[string]bool {
 		}
 	}
 	return out
+}
+
+func resolveHostBindingsOnce(d *EngineDeclaration) *resolvedHostBindings {
+	bindings, err := HostBindings(d)
+	return &resolvedHostBindings{
+		set:            bindings,
+		reservedReview: computeReservedReviewFactNames(d),
+		err:            err,
+	}
+}
+
+func (d *EngineDeclaration) resolvedHostBindings() *resolvedHostBindings {
+	if d == nil {
+		return &resolvedHostBindings{err: fmt.Errorf("oar host bindings: nil engine declaration")}
+	}
+	if d.resolved != nil {
+		return d.resolved
+	}
+	if cached, ok := hostBindingsByDecl.Load(d); ok {
+		return cached.(*resolvedHostBindings)
+	}
+	fresh := resolveHostBindingsOnce(d)
+	actual, _ := hostBindingsByDecl.LoadOrStore(d, fresh)
+	return actual.(*resolvedHostBindings)
+}
+
+func (d *EngineDeclaration) requireHostBindings() error {
+	res := resolveHostBindingsOnce(d)
+	if res.err != nil {
+		return res.err
+	}
+	d.resolved = res
+	return nil
+}
+
+// HostBindingSet returns the validated BindingSet for d, resolving and caching it once
+// per effective EngineDeclaration across bundled, default, and custom paths.
+func (d *EngineDeclaration) HostBindingSet() (*BindingSet, error) {
+	res := d.resolvedHostBindings()
+	return res.set, res.err
+}
+
+func reservedReviewFactNames(decl *EngineDeclaration) map[string]bool {
+	if decl == nil {
+		return nil
+	}
+	return decl.resolvedHostBindings().reservedReview
 }
 
 // publishTypedReviewFactsOnPublisher enforces the closed publication boundary for
