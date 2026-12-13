@@ -41,3 +41,21 @@ def parse_execution_response(text: str) -> dict | None:
             return None
         return stage
     return None
+
+
+def settled_receipt(receipts_dir, stage: dict, session_id: str) -> dict:
+    """Match the last durable record for this execution to its owning stage."""
+    record = None
+    with (receipts_dir / "executions.jsonl").open(encoding="utf-8") as ledger:
+        for line in ledger:
+            if line.strip():
+                row = json.loads(line)
+                if row.get("execution_id") == stage["execution_id"]:
+                    record = row
+    if record is None:
+        raise AssertionError("tool response and persisted receipt identify different executions")
+    if record.get("session_id") != session_id or record.get("call_id") != stage["stage_execution_id"]:
+        raise AssertionError("persisted receipt belongs to another session or command stage")
+    if record.get("clean_completion") is not True or record.get("exit_code") != 0 or record.get("stop"):
+        raise AssertionError("persisted Python execution did not settle cleanly")
+    return record

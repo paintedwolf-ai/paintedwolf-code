@@ -34,7 +34,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from python_stage import bundled_script, parse_execution_response
+from python_stage import bundled_script, parse_execution_response, settled_receipt
 
 WITNESS_SCRIPT = """import sys
 from pathlib import Path
@@ -351,6 +351,7 @@ def main():
         for fname in ("executions.jsonl", "admissions.jsonl", "publications.jsonl"):
             for p in cfg_dir.rglob(fname):
                 shutil.copy2(p, receipts_dir / fname)
+        settled_receipt(receipts_dir, tool_json, sess_id)
 
         retained_out_dir = out_dir / "retained-output"
         retained_out_dir.mkdir(parents=True, exist_ok=True)

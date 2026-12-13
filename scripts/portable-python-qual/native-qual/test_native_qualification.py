@@ -17,7 +17,6 @@ import zipfile
 
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
 REPO_ROOT = HERE.parents[2]
 ENGINE_TAG = "pw-cpython-wasi-engine-v-test"
 IMAGE_ID = "verified-image"
@@ -52,7 +51,8 @@ def command_outcome(stage):
 def load_driver(name):
     spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
     driver = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(driver)
+    with patch.object(sys, "path", [str(HERE), *sys.path]):
+        spec.loader.exec_module(driver)
     return driver
 
 
@@ -253,7 +253,10 @@ class InstalledScenario:
         assert (self.workspace / ("workbook.py" if self.workbook else "py09_witness.py")).is_file()
         json_file(self.result_path, command_outcome(self.result))
         cfg = Path(self.sidecar_profiles[0])
-        json_file(cfg / "executions.jsonl", {**RESULT, "runtime_image_id": IMAGE_ID, "actor": "implement"})
+        json_file(cfg / "executions.jsonl", {
+            **RESULT, "runtime_image_id": IMAGE_ID, "actor": "implement",
+            "session_id": "session-qualified", "call_id": RESULT["stage_execution_id"],
+        })
         for receipt in ("admissions.jsonl", "publications.jsonl"):
             json_file(cfg / receipt, {"execution_id": RESULT["execution_id"]})
         if self.workbook:
@@ -342,6 +345,13 @@ class InstalledQualificationTest(unittest.TestCase):
                 self.assertTrue((scenario.out / "api-reopen-messages.json").is_file())
                 self.assertGreater(verdict["retained_output_blobs"][0]["bytes"], 65000)
                 self.assertTrue(all(proc.stopped for proc in scenario.processes))
+
+    def test_native_drivers_require_the_settled_receipt_for_the_observed_stage(self):
+        for name in ("verify-build-to-tool", "verify-py09-den-reopen", "verify-py09-macos-tauri-reopen"):
+            with self.subTest(driver=name):
+                scenario = self.scenario(name, result={**RESULT, "stage_execution_id": "stale-stage"})
+                with self.assertRaisesRegex(AssertionError, "another session or command stage"):
+                    scenario.run_main()
 
     def test_native_reopen_rejects_dom_claim_without_live_native_window(self):
         scenario = self.scenario("verify-py09-macos-tauri-reopen", windows=False)
