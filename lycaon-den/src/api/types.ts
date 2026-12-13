@@ -8514,7 +8514,7 @@ export interface components {
          */
         ActionResultOutcome: "passed" | "failed" | "refused" | "interrupted" | "completed" | "created" | "updated" | "deleted" | "moved" | "copied" | "committed" | "merged" | "checked_out" | "answered" | "approved" | "declined" | "pass" | "fail" | "captured" | "loaded" | "cancellation_requested" | "canceled";
         /** @enum {string} */
-        DraftStatus: "live" | "committed" | "withdrawn" | "rejected";
+        DraftStatus: "live" | "committed" | "step" | "withdrawn" | "rejected";
         /**
          * @description Lifecycle state of one command program receipt.
          * @enum {string}

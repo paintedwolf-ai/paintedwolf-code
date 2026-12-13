@@ -22858,6 +22858,7 @@ components:
       enum:
         - live
         - committed
+        - step
         - withdrawn
         - rejected
     CommandProgramState:
