@@ -430,4 +430,23 @@ func TestDeclarationsSubseqAbbreviationsUnicodeAndDraftOverlay(t *testing.T) {
 	if len(resDraft.Rows) != 1 || resDraft.Rows[0].Name != "DraftParseConfig" || !resDraft.Rows[0].FromDraft {
 		t.Fatalf("draft subseq pc = %+v, want [DraftParseConfig FromDraft=true]", resDraft.Rows)
 	}
+
+	// Pathological repeated-character name + query must remain strictly linear
+	// (no wildcard backtracking blowup).
+	longName := strings.Repeat("a", 200) + "b"
+	writeDeclFile(t, rootDir, "repeat.go", "DECL function "+longName+"\n")
+	_, err = cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext})
+	testutil.FailErr(t, "warm repeat", err)
+	t0 := time.Now()
+	resMiss, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p1", Root: root, Extractor: ext,
+		Subseq: strings.Repeat("a", 32) + "z", FoldCase: true,
+	})
+	testutil.FailErr(t, "repeat subseq miss", err)
+	if len(resMiss.Rows) != 0 {
+		t.Fatalf("expected 0 hits for repeated-char mismatch, got %+v", resMiss.Rows)
+	}
+	if elapsed := time.Since(t0); elapsed > 2*time.Second {
+		t.Fatalf("repeated-character Subseq took %v (expected linear time)", elapsed)
+	}
 }

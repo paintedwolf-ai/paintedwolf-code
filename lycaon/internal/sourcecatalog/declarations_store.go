@@ -757,22 +757,17 @@ func recordDeclCatalogSnapshot(ctx context.Context, db *sql.DB, instance, catalo
 
 // prefixUpperBound computes the smallest byte string strictly greater than all
 // strings starting with prefix, or ("", false) when all bytes are 0xFF.
-func subseqGlobPattern(s string) string {
-	var b strings.Builder
-	b.Grow(len(s)*2 + 1)
-	b.WriteByte('*')
+func distinctRunes(s string, maxCount int) []rune {
+	var out []rune
 	for _, r := range s {
-		switch r {
-		case '*', '?', '[':
-			b.WriteByte('[')
-			b.WriteRune(r)
-			b.WriteByte(']')
-		default:
-			b.WriteRune(r)
+		if !slices.Contains(out, r) {
+			out = append(out, r)
+			if len(out) >= maxCount {
+				break
+			}
 		}
-		b.WriteByte('*')
 	}
-	return b.String()
+	return out
 }
 
 func runeSubseqMatch(haystack, needle string) bool {
@@ -807,8 +802,10 @@ func prefixUpperBound(prefix string) (string, bool) {
 
 func queryPersistedDeclarations(ctx context.Context, db *sql.DB, req DeclarationQuery, draftPaths map[string]struct{}, subtree string, policy walkPolicy) ([]DeclarationRow, int64, error) {
 	var (
-		query string
-		args  []any
+		query      string
+		args       []any
+		subseqNeed string
+		subseqFold bool
 	)
 	switch {
 	case req.Name != "" && !req.FoldCase:
@@ -834,12 +831,25 @@ func queryPersistedDeclarations(ctx context.Context, db *sql.DB, req Declaration
 			query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_fold WHERE fold_key>=? ORDER BY name, path, line, kind, ordinal"
 			args = []any{folded}
 		}
-	case req.Subseq != "" && len([]rune(req.Subseq)) <= 64 && !req.FoldCase:
-		query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows WHERE name GLOB ? ORDER BY name, path, line, kind, ordinal"
-		args = []any{subseqGlobPattern(req.Subseq)}
-	case req.Subseq != "" && len([]rune(req.Subseq)) <= 64 && req.FoldCase:
-		query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows WHERE fold_key GLOB ? ORDER BY name, path, line, kind, ordinal"
-		args = []any{subseqGlobPattern(strings.ToLower(req.Subseq))}
+	case req.Subseq != "":
+		col := "name"
+		needle := req.Subseq
+		if req.FoldCase {
+			col = "fold_key"
+			needle = strings.ToLower(req.Subseq)
+		}
+		subseqNeed = needle
+		subseqFold = req.FoldCase
+		// Strictly linear O(N) SQLite prefilter using distinct runes (no GLOB
+		// wildcard backtracking on repeated characters), followed by O(len)
+		// ordered-rune subsequence verification in Go below.
+		distinct := distinctRunes(needle, 4)
+		var conds []string
+		for _, r := range distinct {
+			conds = append(conds, "instr("+col+", ?) > 0")
+			args = append(args, string(r))
+		}
+		query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows WHERE " + strings.Join(conds, " AND ") + " ORDER BY name, path, line, kind, ordinal"
 	default:
 		query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_name ORDER BY name, path, line, kind, ordinal"
 	}
@@ -858,6 +868,15 @@ func queryPersistedDeclarations(ctx context.Context, db *sql.DB, req Declaration
 			return nil, examined, err
 		}
 		examined++
+		if subseqNeed != "" {
+			hay := r.Name
+			if subseqFold {
+				hay = r.FoldKey
+			}
+			if !runeSubseqMatch(hay, subseqNeed) {
+				continue
+			}
+		}
 		if _, shadowed := draftPaths[r.Path]; shadowed {
 			continue
 		}

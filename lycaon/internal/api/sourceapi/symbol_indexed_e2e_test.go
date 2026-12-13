@@ -89,106 +89,116 @@ func TestSourceAPIColdToWarmDeclarationTransitionWithoutPrewarming(t *testing.T)
 }
 
 func TestSourceAPISymbolSearchIndexedMatchesLiveAbbreviationsRankingAndCase(t *testing.T) {
-	cfgDir := t.TempDir()
-	t.Setenv("LYCAON_CONFIG_DIR", cfgDir)
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
-
-	root := t.TempDir()
-	testutil.FailErr(t, "write config.go", os.WriteFile(filepath.Join(root, "config.go"), []byte(
-		"package p\n\nfunc ParseConfig() {}\nfunc ParseCfg() {}\nfunc MyParseCfgHelper() {}\nfunc CaféHandler() {}\n",
-	), 0o600))
-
-	repochangetest.Watch(t, root)
-	testutil.WaitFor(t, "watcher coverage complete", func() bool {
-		cov := repochange.Coverage(root)
-		return cov.Watching && cov.Complete && !cov.Faulted
-	})
-
-	reg := projecttest.NewRegistry(t)
-	p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
-	testutil.FailErr(t, "create project", err)
-	testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
-
-	exec := NewSymbolExecutor(reg)
 	cases := []struct {
 		name          string
 		query         string
 		caseSensitive bool
-		wantMinHits   int
+		wantTitles    []string
 	}{
-		{name: "abbreviation_pc", query: "pc", wantMinHits: 2},
-		{name: "mixed_contiguous_and_abbreviation", query: "ParseCfg", wantMinHits: 3},
-		{name: "case_sensitive_ParseCfg", query: "ParseCfg", caseSensitive: true, wantMinHits: 2},
-		{name: "unicode_case_fold", query: "café", wantMinHits: 1},
+		{
+			name:       "abbreviation_only_pc",
+			query:      "pc",
+			wantTitles: []string{"ParseCfg", "ParseConfig", "MyParseCfgHelper"},
+		},
+		{
+			name:       "mixed_contiguous_and_abbreviation",
+			query:      "ParseCfg",
+			wantTitles: []string{"ParseCfg", "MyParseCfgHelper", "ParseConfig"},
+		},
+		{
+			name:          "case_sensitive_ParseCfg",
+			query:         "ParseCfg",
+			caseSensitive: true,
+			wantTitles:    []string{"ParseCfg", "MyParseCfgHelper", "ParseConfig"},
+		},
+		{
+			name:       "unicode_case_fold",
+			query:      "café",
+			wantTitles: []string{"CaféHandler"},
+		},
 	}
 
-	// Capture cold (live) baseline first, then wait for warm indexed declarations
-	// and assert identical hit IDs, ranking order, and highlight spans.
-	coldReports := make(map[string]search.ExecutorReport, len(cases))
+	// Isolate each case in its own root, config dir, and executor so the cold
+	// control is guaranteed to execute live outlining (FilesOutlined > 0) before
+	// comparing against complete warm indexed results (FilesOutlined == 0).
 	for _, tc := range cases {
-		leg := search.PlanLeg{
-			Symbol: &search.SymbolPlanLeg{
-				Name:   tc.query,
-				Query:  search.TextExpr{Text: tc.query},
-				Flags:  search.MatchFlags{CaseSensitive: tc.caseSensitive},
-				Cap:    20,
-				Budget: search.BudgetComplete,
-				Roots: []search.CodeRoot{{
-					ProjectID: p.ID,
-					RootID:    p.Roots[0].ID,
-					Path:      p.Roots[0].Path,
-				}},
-			},
-		}
-		rep, rErr := exec.Run(t.Context(), leg)
-		testutil.FailErr(t, "cold "+tc.name, rErr)
-		if len(rep.Hits) < tc.wantMinHits {
-			t.Fatalf("cold %s hits=%d want >=%d", tc.name, len(rep.Hits), tc.wantMinHits)
-		}
-		coldReports[tc.name] = rep
-	}
+		t.Run(tc.name, func(t *testing.T) {
+			cfgDir := t.TempDir()
+			t.Setenv("LYCAON_CONFIG_DIR", cfgDir)
+			t.Setenv("XDG_CONFIG_HOME", cfgDir)
+			t.Setenv("HOME", cfgDir)
 
-	for _, tc := range cases {
-		leg := search.PlanLeg{
-			Symbol: &search.SymbolPlanLeg{
-				Name:   tc.query,
-				Query:  search.TextExpr{Text: tc.query},
-				Flags:  search.MatchFlags{CaseSensitive: tc.caseSensitive},
-				Cap:    20,
-				Budget: search.BudgetComplete,
-				Roots: []search.CodeRoot{{
-					ProjectID: p.ID,
-					RootID:    p.Roots[0].ID,
-					Path:      p.Roots[0].Path,
-				}},
-			},
-		}
-		var warmRep search.ExecutorReport
-		testutil.WaitFor(t, "warm "+tc.name, func() bool {
-			rep, rErr := exec.Run(t.Context(), leg)
-			if rErr != nil || rep.Symbol.FilesOutlined != 0 {
-				return false
+			root := t.TempDir()
+			testutil.FailErr(t, "write config.go", os.WriteFile(filepath.Join(root, "config.go"), []byte(
+				"package p\n\nfunc ParseConfig() {}\nfunc ParseCfg() {}\nfunc MyParseCfgHelper() {}\nfunc CaféHandler() {}\n",
+			), 0o600))
+
+			repochangetest.Watch(t, root)
+			testutil.WaitFor(t, "watcher coverage complete", func() bool {
+				cov := repochange.Coverage(root)
+				return cov.Watching && cov.Complete && !cov.Faulted
+			})
+
+			reg := projecttest.NewRegistry(t)
+			p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
+			testutil.FailErr(t, "create project", err)
+			testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
+
+			exec := NewSymbolExecutor(reg)
+			leg := search.PlanLeg{
+				Symbol: &search.SymbolPlanLeg{
+					Name:   tc.query,
+					Query:  search.TextExpr{Text: tc.query},
+					Flags:  search.MatchFlags{CaseSensitive: tc.caseSensitive},
+					Cap:    20,
+					Budget: search.BudgetComplete,
+					Roots: []search.CodeRoot{{
+						ProjectID: p.ID,
+						RootID:    p.Roots[0].ID,
+						Path:      p.Roots[0].Path,
+					}},
+				},
 			}
-			warmRep = rep
-			return true
-		})
-		coldRep := coldReports[tc.name]
-		if len(warmRep.Hits) != len(coldRep.Hits) {
-			t.Fatalf("%s hit count mismatch: warm=%d cold=%d", tc.name, len(warmRep.Hits), len(coldRep.Hits))
-		}
-		for i := range coldRep.Hits {
-			if warmRep.Hits[i].ID != coldRep.Hits[i].ID {
-				t.Fatalf("%s rank[%d] mismatch: warm=%s cold=%s", tc.name, i, warmRep.Hits[i].ID, coldRep.Hits[i].ID)
+
+			coldRep, err := exec.Run(t.Context(), leg)
+			testutil.FailErr(t, "cold live "+tc.name, err)
+			if coldRep.Symbol.FilesOutlined == 0 {
+				t.Fatalf("cold %s unexpectedly outlined 0 files (not a live control)", tc.name)
 			}
-			if len(warmRep.Hits[i].TitleHighlights) != len(coldRep.Hits[i].TitleHighlights) {
-				t.Fatalf("%s highlights[%d] count mismatch: warm=%+v cold=%+v", tc.name, i, warmRep.Hits[i].TitleHighlights, coldRep.Hits[i].TitleHighlights)
+			if len(coldRep.Hits) != len(tc.wantTitles) {
+				t.Fatalf("cold %s hits=%d want %d (%v)", tc.name, len(coldRep.Hits), len(tc.wantTitles), tc.wantTitles)
 			}
-			for j := range coldRep.Hits[i].TitleHighlights {
-				if warmRep.Hits[i].TitleHighlights[j] != coldRep.Hits[i].TitleHighlights[j] {
-					t.Fatalf("%s highlight[%d][%d] mismatch: warm=%+v cold=%+v", tc.name, i, j, warmRep.Hits[i].TitleHighlights[j], coldRep.Hits[i].TitleHighlights[j])
+
+			var warmRep search.ExecutorReport
+			testutil.WaitFor(t, "warm "+tc.name, func() bool {
+				rep, rErr := exec.Run(t.Context(), leg)
+				if rErr != nil || rep.Symbol.FilesOutlined != 0 {
+					return false
+				}
+				warmRep = rep
+				return true
+			})
+
+			if len(warmRep.Hits) != len(coldRep.Hits) {
+				t.Fatalf("%s hit count mismatch: warm=%d cold=%d", tc.name, len(warmRep.Hits), len(coldRep.Hits))
+			}
+			for i := range coldRep.Hits {
+				if warmRep.Hits[i].ID != coldRep.Hits[i].ID || warmRep.Hits[i].Title != coldRep.Hits[i].Title {
+					t.Fatalf("%s rank[%d] mismatch: warm=(%s,%s) cold=(%s,%s)",
+						tc.name, i, warmRep.Hits[i].ID, warmRep.Hits[i].Title, coldRep.Hits[i].ID, coldRep.Hits[i].Title)
+				}
+				if warmRep.Hits[i].Title != tc.wantTitles[i] {
+					t.Fatalf("%s title[%d]=%q want %q", tc.name, i, warmRep.Hits[i].Title, tc.wantTitles[i])
+				}
+				if len(warmRep.Hits[i].TitleHighlights) != len(coldRep.Hits[i].TitleHighlights) {
+					t.Fatalf("%s highlights[%d] count mismatch: warm=%+v cold=%+v", tc.name, i, warmRep.Hits[i].TitleHighlights, coldRep.Hits[i].TitleHighlights)
+				}
+				for j := range coldRep.Hits[i].TitleHighlights {
+					if warmRep.Hits[i].TitleHighlights[j] != coldRep.Hits[i].TitleHighlights[j] {
+						t.Fatalf("%s highlight[%d][%d] mismatch: warm=%+v cold=%+v", tc.name, i, j, warmRep.Hits[i].TitleHighlights[j], coldRep.Hits[i].TitleHighlights[j])
+					}
 				}
 			}
-		}
+		})
 	}
 }
