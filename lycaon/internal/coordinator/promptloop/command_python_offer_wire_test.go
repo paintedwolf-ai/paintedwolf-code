@@ -129,11 +129,11 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 				return turnOAI, turnAnt, prepOAI, prepAnt
 			}
 
-			// 1. Cold (Runtime: false) baseline — verify real catalog command schema & selector fields are serialized.
+			// 1. Cold (Runtime: false) baseline — verify real catalog command schema & python_runtime selector are serialized.
 			currentServices = toolcontract.PythonServices{Runtime: false}
 			coldOAI, coldAnt, _, _ := buildBoth()
-			if !bytes.Contains(coldOAI, []byte(`"program"`)) || !bytes.Contains(coldAnt, []byte(`"program"`)) {
-				t.Fatalf("serialized wire tools missing real catalog command schema fields: oai=%s", coldOAI)
+			if !bytes.Contains(coldOAI, []byte(`"python_runtime"`)) || !bytes.Contains(coldAnt, []byte(`"python_runtime"`)) {
+				t.Fatalf("serialized wire tools missing real catalog command python_runtime selector: oai=%s", coldOAI)
 			}
 			if bytes.Contains(coldOAI, []byte("alpha_pkg")) || bytes.Contains(coldAnt, []byte("alpha_pkg")) {
 				t.Fatalf("cold offer leaked imports: oai=%s", coldOAI)
