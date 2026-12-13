@@ -663,7 +663,7 @@ func (p *ReaderPublisher) memberInDomain(spec ReaderFactFamilySpec, member strin
 	if p.set.memberInDomain(spec, member) {
 		return true
 	}
-	return spec.Over == "tools" && spec.Prefix != "receipt_kind" && p.offeredTools[member]
+	return spec.Pattern == ReaderFamilyProfileHas.Pattern && p.offeredTools[member]
 }
 
 func (s *ReaderBindingSet) memberInDomain(spec ReaderFactFamilySpec, member string) bool {

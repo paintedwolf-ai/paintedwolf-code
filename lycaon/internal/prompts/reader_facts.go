@@ -173,14 +173,17 @@ func deriveSpawnFactFlags(
 		if err != nil {
 			return false, false, false, fmt.Errorf("agent surface checks for %q: %w", name, err)
 		}
-		if host.SessionMode == "ask" && caps.ok && caps.mutationCapable {
+		if !caps.ok {
+			return false, false, false, fmt.Errorf("agent surface checks for %q: unresolved tool profile %q", name, prof.ToolProfile)
+		}
+		if host.SessionMode == "ask" && caps.mutationCapable {
 			continue
 		}
-		if host.RootCount == 0 && caps.ok && (caps.mutationCapable || caps.surveysProjectTree) {
+		if host.RootCount == 0 && (caps.mutationCapable || caps.surveysProjectTree) {
 			continue
 		}
 		kept++
-		if caps.ok && caps.mutationCapable {
+		if caps.mutationCapable {
 			canSpawnImplementer = true
 		}
 		if isExternal {
@@ -224,6 +227,7 @@ func buildReaderFacts(
 	}
 
 	offeredSet := toolNameSet(offered)
+	pub.allowOfferedTools(offeredSet)
 	command := commandEffectFlags(offeredSet["command"], effects)
 	reachHeld := readerProfileHeldSet(profile, offeredSet, effects, host.CommandExternalHidden)
 	rawCanRequest := requestableToolSet(offered, requestable)
