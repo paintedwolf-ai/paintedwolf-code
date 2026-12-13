@@ -34657,11 +34657,15 @@ components:
       description: What one reviewed target of an approval subject is.
       enum:
         - action
+        - action_set
+        - tool
+        - host_resource
         - package
         - socket
         - destination
         - direct_ip
         - secret
+        - secret_recipient
         - process_inventory
         - process
         - process_control
