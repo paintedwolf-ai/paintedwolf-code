@@ -1,4 +1,5 @@
-# AuthorityFormat: stored in approval_operations.authority_format, chat_grants.authority_format, checkpoints.authority_format.
+# AuthorityFormat: stored in approval_operations, chat_grants, and checkpoints
+# authority_format columns.
 name: AuthorityFormat
 go_package: lycaon/internal/db
 go_const_prefix: AuthorityFormat

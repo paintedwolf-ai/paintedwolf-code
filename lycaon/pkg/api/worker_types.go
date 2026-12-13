@@ -23,6 +23,7 @@ func ParseWorkerSummaryStatus(value string) (WorkerSummaryStatus, bool) {
 func (r WorkerResult) DeclaredStatus() (WorkerSummaryStatus, bool) {
 	return ParseWorkerSummaryStatus(r.Status)
 }
+
 type SpawnReason string
 
 const (
