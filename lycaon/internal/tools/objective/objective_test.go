@@ -601,11 +601,15 @@ func TestSettlementStorageFailureConvergesOnReplay(t *testing.T) {
 	}
 }
 
-func seedRefusalProgramRows(t *testing.T, storeDB *db.DB, programID, receiptID, toolCallID, src string, includeInvokedZeroChild bool) {
+func seedRefusalProgramRows(t *testing.T, storeDB db.Handle, programID, receiptID, toolCallID, src string, includeInvokedZeroChild bool) {
 	t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	srcHash := textfile.StringSHA256(src)
 	_, err := storeDB.ExecContext(t.Context(), `
+		INSERT OR IGNORE INTO session_entries (id, session_id, ord, created_at)
+		VALUES ('entry-turn-1', 'sess-1', 1, ?), ('entry-asst-1', 'sess-1', 2, ?)`, now, now)
+	testutil.FailErr(t, "seed refusal entries", err)
+	_, err = storeDB.ExecContext(t.Context(), `
 		INSERT OR IGNORE INTO messages (id, entry_id, session_id, role, origin, authority, trust_tier, kind, content, seq, ord, ts)
 		VALUES ('turn-1', 'entry-turn-1', 'sess-1', 'user', 'user', 'user', 'trusted', 'message', 'verify', 1, 1, ?),
 		       ('asst-1', 'entry-asst-1', 'sess-1', 'assistant', 'model', 'none', 'untrusted', 'message', 'running', 2, 2, ?)`, now, now)
