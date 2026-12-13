@@ -14,6 +14,27 @@ type SessionAreas struct {
 	Output  string
 }
 
+// MemoizeSessionAreas caches per-session area lookups for one operation.
+// Blank session IDs and a nil lookup return zero SessionAreas.
+func MemoizeSessionAreas(lookup func(string) SessionAreas) func(string) SessionAreas {
+	if lookup == nil {
+		return func(string) SessionAreas { return SessionAreas{} }
+	}
+	cache := map[string]SessionAreas{}
+	return func(id string) SessionAreas {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return SessionAreas{}
+		}
+		if cached, ok := cache[id]; ok {
+			return cached
+		}
+		areas := lookup(id)
+		cache[id] = areas
+		return areas
+	}
+}
+
 // Dir returns the configured directory for area (scratch or output).
 func (a SessionAreas) Dir(area string) string {
 	switch strings.ToLower(strings.TrimSpace(area)) {
@@ -70,15 +91,6 @@ func (a SessionAreas) DisplayAbs(abs, prefix string) (string, bool) {
 		return prefix + entry.label + "/" + filepath.ToSlash(rel), true
 	}
 	return "", false
-}
-
-// DisplayOutsideRel renders an outside-namespace relative path under the
-// session's scratch or output folder as <prefix>scratch[/rel] or <prefix>output[/rel].
-func (a SessionAreas) DisplayOutsideRel(outsideRel, prefix string) (string, bool) {
-	if strings.TrimSpace(outsideRel) == "" {
-		return "", false
-	}
-	return a.DisplayAbs(OutsideAbs(outsideRel), prefix)
 }
 
 // SessionAddress recognizes an exact host-owned session namespace in either

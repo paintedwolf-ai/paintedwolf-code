@@ -13,15 +13,19 @@ func location(path string) api.NavigationTarget {
 	return api.NavigationTarget{ProjectID: "p", RootID: "r", Path: path, EntryKind: api.NavigationEntryKindFile}
 }
 
+func forResponse(messages []api.Message, response string) *api.SourceContext {
+	return ForResponseWithAreas(messages, response, projectroot.SessionAreas{}, nil)
+}
+
 func TestSuppliedUsesRetainedContentAndOriginalIdentity(t *testing.T) {
 	source := location(".ignored/My File.md")
 	source.WorkerID = "worker"
 	context := &api.SourceContext{Locations: []api.NavigationTarget{source, location("dropped.go")}}
-	got := ForResponse([]api.Message{{Content: `{"path":".ignored/My File.md"}`, SourceContext: context}, {Content: "invented.go"}}, "See `.ignored/My File.md` and invented.go")
+	got := forResponse([]api.Message{{Content: `{"path":".ignored/My File.md"}`, SourceContext: context}, {Content: "invented.go"}}, "See `.ignored/My File.md` and invented.go")
 	if len(got.Locations) != 1 || got.Locations[0] != source {
 		t.Fatalf("supplied=%+v", got)
 	}
-	if got := ForResponse([]api.Message{{Content: "tool output removed", SourceContext: context}}, "See `.ignored/My File.md`"); len(got.Locations) != 0 {
+	if got := forResponse([]api.Message{{Content: "tool output removed", SourceContext: context}}, "See `.ignored/My File.md`"); len(got.Locations) != 0 {
 		t.Fatalf("dropped output retained identity: %+v", got)
 	}
 	if len(context.Locations) != 2 {
@@ -55,7 +59,7 @@ func TestResponseSelectionPrecedesAggregateBound(t *testing.T) {
 		}
 		messages = append(messages, api.Message{Content: content.String(), SourceContext: context})
 	}
-	got := ForResponse(messages, "Updated module2/file2047.go")
+	got := forResponse(messages, "Updated module2/file2047.go")
 	if got.Truncated || len(got.Locations) != 1 || got.Locations[0].Path != "module2/file2047.go" {
 		t.Fatalf("unrelated context consumed response bound: %+v", got)
 	}
@@ -63,7 +67,7 @@ func TestResponseSelectionPrecedesAggregateBound(t *testing.T) {
 
 func TestQualifiedRetentionDoesNotImportSameBasename(t *testing.T) {
 	context := &api.SourceContext{Locations: []api.NavigationTarget{location("one/a.go"), location("two/a.go")}}
-	got := ForResponse([]api.Message{{Content: "one/a.go", SourceContext: context}}, "a.go")
+	got := forResponse([]api.Message{{Content: "one/a.go", SourceContext: context}}, "a.go")
 	if len(got.Locations) != 1 || got.Locations[0].Path != "one/a.go" {
 		t.Fatalf("discarded identity returned: %+v", got)
 	}
@@ -81,7 +85,7 @@ func TestRetainedPathsKeepTheirAddressScope(t *testing.T) {
 		{"@root/a.go", "a.go"},
 	} {
 		t.Run(tc.content, func(t *testing.T) {
-			got := ForResponse([]api.Message{{Content: tc.content, SourceContext: context}}, "a.go")
+			got := forResponse([]api.Message{{Content: tc.content, SourceContext: context}}, "a.go")
 			if len(got.Locations) != 1 || got.Locations[0].Path != tc.want {
 				t.Fatalf("retained path changed scope: %+v", got)
 			}
@@ -93,7 +97,7 @@ func TestSourceContextRetainsDirectoryAbbreviations(t *testing.T) {
 	target := location("packages/component/scripts")
 	target.EntryKind = api.NavigationEntryKindFolder
 	context := &api.SourceContext{Locations: []api.NavigationTarget{target}}
-	got := ForResponse([]api.Message{{Content: "`packages/component/scripts/`", SourceContext: context}}, "See scripts/.")
+	got := forResponse([]api.Message{{Content: "`packages/component/scripts/`", SourceContext: context}}, "See scripts/.")
 	if len(got.Locations) != 1 || got.Locations[0] != target {
 		t.Fatalf("directory identity was lost: %+v", got)
 	}
@@ -103,7 +107,7 @@ func TestSourceContextRetainsSpacedFileLineAddresses(t *testing.T) {
 	target := location("notes/My File.md")
 	context := &api.SourceContext{Locations: []api.NavigationTarget{target}}
 	for _, response := range []string{"`My File.md:12`", "`My File.md#L12-L20`", "`notes/My File.md:12-20`"} {
-		got := ForResponse([]api.Message{{Content: `{"path":"notes/My File.md"}`, SourceContext: context}}, response)
+		got := forResponse([]api.Message{{Content: `{"path":"notes/My File.md"}`, SourceContext: context}}, response)
 		if len(got.Locations) != 1 || got.Locations[0] != target {
 			t.Fatalf("line address %q lost its source: %+v", response, got)
 		}
