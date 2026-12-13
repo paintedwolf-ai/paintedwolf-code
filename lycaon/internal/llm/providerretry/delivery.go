@@ -84,9 +84,7 @@ func WithDeliveryBudget(ctx context.Context, opts ...DeliveryBudgetOption) conte
 			}
 			existing.mu.Lock()
 			if existing.start.IsZero() {
-				if tmp.now != nil && existing.now == nil {
-					existing.now = tmp.now
-				} else if tmp.now != nil {
+				if tmp.now != nil {
 					existing.now = tmp.now
 				}
 				if existing.capacityWindow <= 0 && tmp.capacityWindow > 0 {
@@ -121,13 +119,17 @@ func (b *DeliveryBudget) Anchor(now time.Time) {
 	if b == nil {
 		return
 	}
-	if now.IsZero() {
-		now = b.now()
-	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.start.IsZero() {
 		return
+	}
+	if now.IsZero() {
+		if b.now != nil {
+			now = b.now()
+		} else {
+			now = time.Now()
+		}
 	}
 	b.start = now
 	if b.capacityWindow > 0 {
@@ -137,8 +139,14 @@ func (b *DeliveryBudget) Anchor(now time.Time) {
 
 // Now returns the current instant on the budget's clock.
 func (b *DeliveryBudget) Now() time.Time {
-	if b != nil && b.now != nil {
-		return b.now()
+	if b == nil {
+		return time.Now()
+	}
+	b.mu.Lock()
+	clock := b.now
+	b.mu.Unlock()
+	if clock != nil {
+		return clock()
 	}
 	return time.Now()
 }
@@ -182,17 +190,11 @@ func RequestDeliveryBudget(ctx context.Context, now func() time.Time) *DeliveryB
 	return &DeliveryBudget{now: now, start: now()}
 }
 
-// ObserveAttempt records one completed transport attempt and whether a request
-// write was observed on the wire.
-func (b *DeliveryBudget) ObserveAttempt(delivered bool) DeliveryProgress {
-	return b.observeOutcomeAt(delivered, false, b.now())
-}
-
 // ObserveAttemptOutcome records one transport attempt with explicit delivery
 // and answer state so answered rejections (e.g. 503/401) are distinguished from
 // an unanswered write (header timeout or cancellation after write).
 func (b *DeliveryBudget) ObserveAttemptOutcome(delivered, answered bool) DeliveryProgress {
-	return b.observeOutcomeAt(delivered, answered, b.now())
+	return b.observeOutcomeAt(delivered, answered, b.Now())
 }
 
 // HasUnansweredWrite reports whether the latest transport attempt wrote a
@@ -204,10 +206,6 @@ func (b *DeliveryBudget) HasUnansweredWrite() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.unansweredWrite
-}
-
-func (b *DeliveryBudget) observeAt(delivered bool, now time.Time) DeliveryProgress {
-	return b.observeOutcomeAt(delivered, false, now)
 }
 
 func (b *DeliveryBudget) observeOutcomeAt(delivered, answered bool, now time.Time) DeliveryProgress {

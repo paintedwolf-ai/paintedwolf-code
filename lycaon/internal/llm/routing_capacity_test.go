@@ -785,4 +785,44 @@ func TestRoutingBlockedInitialLaneRespectsCapacityDeadlineAndKeepsAdmittedStream
 			t.Fatalf("content = %q, want after-capacity-expiry", comp.Content)
 		}
 	})
+
+	t.Run("pre-attached empty DeliveryBudget preserves short capacity policy initial-lane bound", func(t *testing.T) {
+		sched := providerretry.CapacityRetrySchedule{WindowMs: 50, InitialBackoffMs: 10, MaxBackoffMs: 20}
+		gate := NewCapacityGate(CapacityPolicy{Retry: sched, CooldownMs: 20})
+		gate.NoteOverload("prebudget-p", "m", 20*time.Millisecond)
+
+		plane := NewUtilityPlane()
+		var writes atomic.Int32
+		p := &attemptTestProvider{
+			id:           "prebudget-p",
+			singleFlight: true,
+			policy: providerretry.ProviderHTTPRetry{
+				Capacity: &providerretry.ProviderCapacityMapping{Statuses: []int{http.StatusServiceUnavailable}},
+			}.BindCapacitySchedule(sched).BindCapacityCoordinator(gate),
+			send: func(ctx context.Context) (*http.Response, error) {
+				writes.Add(1)
+				return &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody}, nil
+			},
+		}
+		client := testRoutingWithProvider(t, p, gate)
+		client.plane = plane
+		client.registry.SetUtilityPlane(plane)
+
+		relHolder, err := plane.acquireForeground(t.Context(), p)
+		testutil.FailErr(t, "acquire foreground holder", err)
+		defer relHolder()
+
+		// Mirror collectPromptStream pre-attaching an unconfigured DeliveryBudget.
+		ctx := providerretry.WithDeliveryBudget(t.Context())
+		_, err = client.Complete(ctx, modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}}})
+		if _, ok := failure.AsProviderOverloaded(err); !ok {
+			t.Fatalf("err = %v, want ProviderOverloadedError on short policy with pre-attached DeliveryBudget", err)
+		}
+		if writes.Load() != 0 {
+			t.Fatalf("writes = %d, want 0", writes.Load())
+		}
+		if providerretry.RequestDeliveryBudget(ctx, nil).HasUnansweredWrite() {
+			t.Fatal("blocked initial lane with zero writes must not mark unanswered write")
+		}
+	})
 }

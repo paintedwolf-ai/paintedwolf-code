@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -317,6 +318,48 @@ func TestHeaderWaitAtomicArbitrationStaleCallbackAndLateHeaders(t *testing.T) {
 		body, err := io.ReadAll(resp.Body)
 		if err != nil || string(body) != "still-alive" {
 			t.Fatalf("stale callback disrupted body: err=%v body=%q", err, string(body))
+		}
+	})
+
+	t.Run("timeout winning race with late headers closes response and returns header timeout", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("late-body"))
+		}))
+		defer srv.Close()
+
+		var mu sync.Mutex
+		var capturedCallback func()
+		client := NewStreamingClient(time.Minute)
+		defer Retire(client)
+		client.Transport.(*Transport).afterFunc = func(_ time.Duration, fn func()) func() bool {
+			mu.Lock()
+			capturedCallback = fn
+			mu.Unlock()
+			return func() bool { return false }
+		}
+
+		// Fire the header-timeout callback right as the first response byte arrives,
+		// winning the CAS before RoundTrip finishes returning resp.
+		ctx := WithResponseHeaderTimeout(t.Context(), 50*time.Millisecond)
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GotFirstResponseByte: func() {
+				mu.Lock()
+				fn := capturedCallback
+				mu.Unlock()
+				if fn != nil {
+					fn()
+				}
+			},
+		})
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("hi"))
+		resp, err := client.Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+			t.Fatalf("expected nil response when timeout wins race, got status %d", resp.StatusCode)
+		}
+		if !errors.Is(err, ErrResponseHeaderTimeout) {
+			t.Fatalf("err = %v, want ErrResponseHeaderTimeout", err)
 		}
 	})
 
