@@ -129,7 +129,7 @@ func TestProductionOutcomeAuthorizerRestartPermittedAndRevoked(t *testing.T) {
 	testutil.FailErr(t, "list unanswered after restart", err)
 	var jobItem *invocation.UnansweredBoundOutcome
 	for i := range unanswered {
-		if unanswered[i].Tuple.ReceiptID == jobRec.ID {
+		if unanswered[i].Receipt.ID == jobRec.ID {
 			jobItem = &unanswered[i]
 			break
 		}
