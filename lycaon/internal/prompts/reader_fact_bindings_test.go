@@ -180,26 +180,37 @@ func TestHostReaderBindingsOmissionFailuresAndReloadSnapshotPreservation(t *test
 		t.Fatalf("BuildReaderFactVocabulary: %v", err)
 	}
 
-	// Prove removing an actual registration from EACH migrated Reader domain fails assembly.
+	// Prove removing an actual registration from EACH migrated Reader domain fails closed-contract assembly.
 	fullRegs := wiredHostReaderRegistrations()
 	omissions := []struct {
 		domain string
 		name   string
 	}{
 		{"session_scalar", "web_search_enabled"},
+		{"vision_scalar", "caps.vision"},
 		{"derived_scalar", "multi_root"},
+		{"coordinator_worker_scalar", "write_globs"},
+		{"visual_show_scalar", "visual_show_available"},
 		{"profile_has_family", "profile_has_{tool}"},
+		{"profile_can_request_family", "profile_can_request.{tool}"},
+		{"mints_family", "mints.{kind}"},
+		{"receipt_kind_family", "receipt_kind.{tool}"},
+		{"agent_has_skill_family", "agent_has_skill_{skill}"},
+		{"can_run_family", "can_run.{program}"},
 	}
 	for _, tc := range omissions {
 		t.Run("omitted_"+tc.domain, func(t *testing.T) {
-			pruned := make([]ReaderBindingRegistration, 0, len(fullRegs)-1)
+			pruned := make([]ReaderBindingRegistration, 0, len(fullRegs))
+			removed := 0
 			for _, r := range fullRegs {
-				if r.Name != tc.name {
-					pruned = append(pruned, r)
+				if r.Name == tc.name {
+					removed++
+					continue
 				}
+				pruned = append(pruned, r)
 			}
-			if len(pruned) != len(fullRegs)-1 {
-				t.Fatalf("expected to prune one registration for %s", tc.name)
+			if removed == 0 {
+				t.Fatalf("expected to prune at least one registration for %s", tc.name)
 			}
 			_, err := assembleHostReaderBindings(vocab, pruned)
 			if err == nil || !strings.Contains(err.Error(), "missing binding") || !strings.Contains(err.Error(), tc.name) {
@@ -357,8 +368,291 @@ func TestLiveReaderObservationBindingsCatchSameTypeSwapsAndSessionLeakage(t *tes
 	if hasWebA, ok := readReaderFamilyMember(varsA, ReaderFamilyProfileHas, "web_search"); !ok || hasWebA {
 		t.Fatalf("session A profile_has_web_search = (%v, %v), want (false, true)", hasWebA, ok)
 	}
+	assertVarsRejectShadowing(t, readerA)
+}
+
+func assertVarsRejectShadowing(t *testing.T, readerA Reader) {
+	t.Helper()
 	if _, err := Vars(readerA, map[string]any{"web_search_enabled": true}); err == nil {
 		t.Fatal("Vars must reject occurrence key shadowing declared reader fact web_search_enabled")
+	}
+	if _, err := Vars(readerA, map[string]any{"profile_can_request": map[string]bool{}}); err == nil {
+		t.Fatal("Vars must reject occurrence key shadowing reserved reader family profile_can_request")
+	}
+}
+
+func TestHostReaderBindingsCompleteCoverageAndRoleIsolation(t *testing.T) {
+	eff, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		t.Fatalf("CatalogForConsumers: %v", err)
+	}
+	bindings, err := HostReaderBindings(eff)
+	if err != nil {
+		t.Fatalf("HostReaderBindings: %v", err)
+	}
+	vocab := bindings.Vocabulary()
+	for name := range vocab.Scalars {
+		if len(bindings.ScalarBindings(name)) == 0 {
+			t.Fatalf("declared scalar %q has no registered binding", name)
+		}
+	}
+	for _, fam := range vocab.Families {
+		if len(bindings.FamilyBindings(fam.Pattern)) == 0 {
+			t.Fatalf("declared family %q has no registered binding", fam.Pattern)
+		}
+	}
+
+	// Coordinator publisher cannot impersonate worker source for role-disjoint facts.
+	coordPub, err := bindings.NewPublisher(ReaderRoleCoordinator)
+	if err != nil {
+		t.Fatalf("NewPublisher(coordinator): %v", err)
+	}
+	workerSrc, err := coordPub.ForSource(readerSourceWorkerFacts)
+	if err != nil {
+		t.Fatalf("ForSource(worker): %v", err)
+	}
+	if err := PublishReaderScalar(workerSrc, ReaderFactWriteGlobs, []string{"**"}); err == nil || !strings.Contains(err.Error(), "cannot publish fact bound to") {
+		t.Fatalf("coordinator role must reject worker source publishing write_globs, got %v", err)
+	}
+
+	// Worker publisher cannot impersonate coordinator source for role-disjoint facts.
+	workerPub, err := bindings.NewPublisher(ReaderRoleWorker)
+	if err != nil {
+		t.Fatalf("NewPublisher(worker): %v", err)
+	}
+	coordSrc, err := workerPub.ForSource(readerSourceCoordinatorFacts)
+	if err != nil {
+		t.Fatalf("ForSource(coordinator): %v", err)
+	}
+	if err := PublishReaderScalar(coordSrc, ReaderFactSurfaceCardLabel, "spoof"); err == nil || !strings.Contains(err.Error(), "cannot publish fact bound to") {
+		t.Fatalf("worker role must reject coordinator source publishing surface_card_label, got %v", err)
+	}
+}
+
+func TestReaderWithVisionAndReloadSkillSnapshotIsolation(t *testing.T) {
+	eff, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		t.Fatalf("CatalogForConsumers: %v", err)
+	}
+	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
+	if err != nil {
+		t.Fatalf("LoadToolProfilesWithCatalog: %v", err)
+	}
+	schemas, _ := loadToolSchemaCached(eff)
+
+	baseReader, err := NewReader(HostFacts{
+		Catalog:   eff,
+		Profiles:  profiles,
+		Schemas:   schemas,
+		RootCount: 1,
+		HasGit:    true,
+		WebSearch: true,
+	}, TurnProjection{ProfileID: CoordinatorProfileID, Declared: true})
+	if err != nil {
+		t.Fatalf("NewReader(base): %v", err)
+	}
+	visionReader := baseReader.WithVision(true)
+	baseVars, err := Vars(baseReader, nil)
+	if err != nil {
+		t.Fatalf("Vars(base): %v", err)
+	}
+	visionVars, err := Vars(visionReader, nil)
+	if err != nil {
+		t.Fatalf("Vars(vision): %v", err)
+	}
+	assertReaderScalar(t, baseVars, ReaderFactCapsVision, false)
+	assertReaderScalar(t, visionVars, ReaderFactCapsVision, true)
+
+	// Reload into a customized catalog revision v2 that adds a stock skill.
+	customSkill := "synthetic-reload-skill"
+	customSkillNorm := "synthetic_reload_skill"
+	v2 := *eff
+	v2.Revision = eff.Revision + "-skill-reload-v2"
+	v2.Loaded = maps.Clone(eff.Loaded)
+	v2.Loaded["skills/"+customSkill] = extpacks.UnitEffective{
+		ID:           "skills/" + customSkill,
+		Kind:         "skills",
+		WinnerPackID: "painted-wolf/platform",
+		Content:      []byte("---\nname: " + customSkill + "\ndescription: synthetic\n---\nbody"),
+	}
+	v2Reader, err := NewReader(HostFacts{
+		Catalog:   &v2,
+		Profiles:  profiles,
+		Schemas:   schemas,
+		RootCount: 1,
+		HasGit:    true,
+		WebSearch: true,
+	}, TurnProjection{ProfileID: CoordinatorProfileID, Declared: true})
+	if err != nil {
+		t.Fatalf("NewReader(v2): %v", err)
+	}
+	skillOcc := map[string]any{
+		"agent_skills": []AgentSkillView{{Name: customSkill, Description: "synthetic"}},
+	}
+	v1VarsAfterReload, err := Vars(baseReader, skillOcc)
+	if err != nil {
+		t.Fatalf("Vars(v1 after reload): %v", err)
+	}
+	v2Vars, err := Vars(v2Reader, skillOcc)
+	if err != nil {
+		t.Fatalf("Vars(v2): %v", err)
+	}
+	if _, exists := ReaderFamilyAgentHasSkill.ReadMember(v1VarsAfterReload, customSkillNorm); exists {
+		t.Fatal("in-flight v1 reader must not acquire v2 stock skill membership after reload")
+	}
+	if active, ok := ReaderFamilyAgentHasSkill.ReadMember(v2Vars, customSkillNorm); !ok || !active {
+		t.Fatalf("v2 reader agent_has_skill_%s = (%v, %v), want (true, true)", customSkillNorm, active, ok)
+	}
+}
+
+func TestReaderCatalogIsolationAcrossRevisionsAndAgentErrors(t *testing.T) {
+	effA, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		t.Fatalf("CatalogForConsumers: %v", err)
+	}
+	implUnit, ok := effA.Loaded["agents/implementer"]
+	if !ok {
+		t.Fatal("stock catalog missing agents/implementer")
+	}
+	implRaw := string(implUnit.Content)
+	if !strings.Contains(implRaw, "tool_profile: implement") {
+		t.Fatalf("unexpected agents/implementer content: missing tool_profile: implement")
+	}
+
+	// Revision B keeps the same agent ID ("implementer") but changes its tool profile to explore_readonly.
+	effB := *effA
+	effB.Revision = effA.Revision + "-implementer-readonly-revB"
+	effB.Loaded = maps.Clone(effA.Loaded)
+	implUnitB := implUnit
+	implUnitB.Content = []byte(strings.Replace(implRaw, "tool_profile: implement", "tool_profile: explore_readonly", 1))
+	effB.Loaded["agents/implementer"] = implUnitB
+
+	profiles, err := sandbox.LoadToolProfilesWithCatalog(effA)
+	if err != nil {
+		t.Fatalf("LoadToolProfilesWithCatalog: %v", err)
+	}
+	schemas, _ := loadToolSchemaCached(effA)
+
+	buildCoordVars := func(cat *extpacks.EffectiveCatalog, mode string) map[string]any {
+		t.Helper()
+		r, rErr := NewReader(HostFacts{
+			Catalog:        cat,
+			Profiles:       profiles,
+			Schemas:        schemas,
+			SessionMode:    mode,
+			RootCount:      1,
+			HasGit:         true,
+			WebSearch:      true,
+			SpawnAllowlist: []string{"implementer"},
+		}, TurnProjection{ProfileID: CoordinatorProfileID, Declared: true})
+		if rErr != nil {
+			t.Fatalf("NewReader(%s, %s): %v", cat.Revision, mode, rErr)
+		}
+		v, vErr := Vars(r, nil)
+		if vErr != nil {
+			t.Fatalf("Vars(%s, %s): %v", cat.Revision, mode, vErr)
+		}
+		return v
+	}
+
+	// Interleave A -> B -> A in agent and ask modes: A stays stable while B reflects explore_readonly.
+	varsAgentA1 := buildCoordVars(effA, "agent")
+	varsAgentB := buildCoordVars(&effB, "agent")
+	varsAgentA2 := buildCoordVars(effA, "agent")
+	assertReaderScalar(t, varsAgentA1, ReaderFactCanSpawnImplementer, true)
+	assertReaderScalar(t, varsAgentA1, ReaderFactCanSpawnWorkers, true)
+	assertReaderScalar(t, varsAgentB, ReaderFactCanSpawnImplementer, false)
+	assertReaderScalar(t, varsAgentB, ReaderFactCanSpawnWorkers, true)
+	assertReaderScalar(t, varsAgentA2, ReaderFactCanSpawnImplementer, true)
+
+	varsAskA := buildCoordVars(effA, "ask")
+	varsAskB := buildCoordVars(&effB, "ask")
+	assertReaderScalar(t, varsAskA, ReaderFactCanSpawnImplementer, false)
+	assertReaderScalar(t, varsAskA, ReaderFactCanSpawnWorkers, false)
+	assertReaderScalar(t, varsAskB, ReaderFactCanSpawnImplementer, false)
+	assertReaderScalar(t, varsAskB, ReaderFactCanSpawnWorkers, true)
+
+	// Scope resolution in DeclaredReader must use the supplied catalog, not global ToolProfileForAgent.
+	declA, err := DeclaredReader(effA, "implementer")
+	if err != nil {
+		t.Fatalf("DeclaredReader(A, implementer): %v", err)
+	}
+	declB, err := DeclaredReader(&effB, "implementer")
+	if err != nil {
+		t.Fatalf("DeclaredReader(B, implementer): %v", err)
+	}
+	if declA.ProfileID() != "implement" {
+		t.Fatalf("DeclaredReader(A, implementer).ProfileID() = %q, want implement", declA.ProfileID())
+	}
+	if declB.ProfileID() != "explore_readonly" {
+		t.Fatalf("DeclaredReader(B, implementer).ProfileID() = %q, want explore_readonly", declB.ProfileID())
+	}
+}
+
+func TestReaderCatalogErrorsDoNotBorrowGlobalState(t *testing.T) {
+	effA, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		t.Fatalf("CatalogForConsumers: %v", err)
+	}
+	implUnit, ok := effA.Loaded["agents/implementer"]
+	if !ok {
+		t.Fatal("stock catalog missing agents/implementer")
+	}
+	profiles, err := sandbox.LoadToolProfilesWithCatalog(effA)
+	if err != nil {
+		t.Fatalf("LoadToolProfilesWithCatalog: %v", err)
+	}
+	schemas, _ := loadToolSchemaCached(effA)
+
+	// Broken catalog must propagate agent definition load errors rather than borrowing global state.
+	effBroken := *effA
+	effBroken.Revision = effA.Revision + "-broken-agentdef"
+	effBroken.Loaded = maps.Clone(effA.Loaded)
+	brokenUnit := implUnit
+	brokenUnit.Content = []byte(":::not-valid-yaml:::\n\t[")
+	effBroken.Loaded["agents/implementer"] = brokenUnit
+
+	if _, err := NewReader(HostFacts{
+		Catalog:        &effBroken,
+		Profiles:       profiles,
+		Schemas:        schemas,
+		SessionMode:    "agent",
+		RootCount:      1,
+		HasGit:         true,
+		WebSearch:      true,
+		SpawnAllowlist: []string{"implementer"},
+	}, TurnProjection{ProfileID: CoordinatorProfileID, Declared: true}); err == nil {
+		t.Fatal("NewReader with broken agent definition catalog must return error instead of falling back to global state")
+	}
+	if _, err := DeclaredReader(&effBroken, "implementer"); err == nil {
+		t.Fatal("DeclaredReader with broken agent definition catalog must return error instead of falling back to global state")
+	}
+
+	// Otherwise-valid catalog whose worker names a missing tool profile must propagate
+	// the concrete surface resolution error rather than silently counting the worker.
+	effMissingProfile := *effA
+	effMissingProfile.Revision = effA.Revision + "-missing-worker-profile"
+	effMissingProfile.Loaded = maps.Clone(effA.Loaded)
+	missingUnit := implUnit
+	missingUnit.Content = []byte(strings.Replace(
+		string(implUnit.Content),
+		"tool_profile: implement",
+		"tool_profile: nonexistent_profile_xyz\ncapabilities:\n  - external",
+		1,
+	))
+	effMissingProfile.Loaded["agents/implementer"] = missingUnit
+
+	if _, err := NewReader(HostFacts{
+		Catalog:        &effMissingProfile,
+		Profiles:       profiles,
+		Schemas:        schemas,
+		SessionMode:    "agent",
+		RootCount:      1,
+		HasGit:         true,
+		WebSearch:      true,
+		SpawnAllowlist: []string{"implementer"},
+	}, TurnProjection{ProfileID: CoordinatorProfileID, Declared: true}); err == nil || !strings.Contains(err.Error(), "nonexistent_profile_xyz") {
+		t.Fatalf("NewReader with missing worker tool profile must fail naming nonexistent_profile_xyz, got %v", err)
 	}
 }
 

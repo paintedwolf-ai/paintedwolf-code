@@ -36,29 +36,6 @@ type ReaderFactFamilySpec struct {
 	States  string `yaml:"states"`
 }
 
-var stockSkillMembershipKeys = sync.OnceValue(func() map[string]string {
-	out := map[string]string{}
-	eff, err := extpacks.CatalogForConsumers()
-	if err != nil || eff == nil {
-		return out
-	}
-	for _, id := range eff.LoadedUnitIDs() {
-		name, ok := strings.CutPrefix(id, "skills/")
-		if !ok || name == "" {
-			continue
-		}
-		if u, ok := eff.Loaded[id]; ok && eff.StockAuthority(u.WinnerPackID) {
-			out[name] = agentSkillMembershipPrefix + strings.ReplaceAll(name, "-", "_")
-		}
-	}
-	return out
-})
-
-func agentSkillMembershipKey(name string) string {
-	name = strings.TrimSpace(name)
-	return stockSkillMembershipKeys()[name]
-}
-
 // HasReservedReaderFactPrefix reports whether ref begins with a reserved reader-fact prefix.
 func HasReservedReaderFactPrefix(ref string) bool {
 	ref = strings.TrimSpace(ref)
@@ -105,18 +82,22 @@ func Vars(reader Reader, occurrence map[string]any) (map[string]any, error) {
 	if !slices.Contains(reader.Offered(), "skills_read") {
 		clearSkillRosterWithoutSkillsRead(out)
 	}
-	return withAgentSkillMembershipVars(out), nil
+	if err := publishAgentSkillMembershipVars(reader.bindings, reader.role, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ReaderFactVocabulary holds the expanded family sets for a catalog.
 type ReaderFactVocabulary struct {
-	Scalars       map[string]ReaderFactScalarSpec
-	Families      []ReaderFactFamilySpec
-	Tools         map[string]bool
-	ReceiptTools  map[string]bool
-	EvidenceKinds map[string]bool
-	Skills        map[string]bool
-	SkillKeys     []string
+	Scalars        map[string]ReaderFactScalarSpec
+	Families       []ReaderFactFamilySpec
+	Tools          map[string]bool
+	ReceiptTools   map[string]bool
+	EvidenceKinds  map[string]bool
+	Skills         map[string]bool
+	SkillKeys      []string
+	StockSkillKeys map[string]string
 }
 
 var cachedNativeManifest = sync.OnceValues(nativemanifest.Load)
@@ -182,6 +163,7 @@ func buildReaderFactVocabularyUncached(eff *extpacks.EffectiveCatalog) (ReaderFa
 
 	skillSet := map[string]bool{}
 	skillKeySet := map[string]bool{}
+	stockSkillKeys := map[string]string{}
 	for _, id := range eff.LoadedUnitIDs() {
 		name, ok := strings.CutPrefix(id, "skills/")
 		if !ok || name == "" {
@@ -192,6 +174,7 @@ func buildReaderFactVocabularyUncached(eff *extpacks.EffectiveCatalog) (ReaderFa
 		skillSet[norm] = true
 		if u, ok := eff.Loaded[id]; ok && eff.StockAuthority(u.WinnerPackID) {
 			skillKeySet[norm] = true
+			stockSkillKeys[name] = norm
 		}
 	}
 
@@ -203,6 +186,7 @@ func buildReaderFactVocabularyUncached(eff *extpacks.EffectiveCatalog) (ReaderFa
 			skillSet[norm] = true
 			if !sk.UserProvided && eff.StockAuthority(sk.PackID) {
 				skillKeySet[norm] = true
+				stockSkillKeys[sk.Name] = norm
 			}
 		}
 	}
@@ -212,13 +196,14 @@ func buildReaderFactVocabularyUncached(eff *extpacks.EffectiveCatalog) (ReaderFa
 	}
 	sort.Strings(skillKeys)
 	return ReaderFactVocabulary{
-		Scalars:       DeclaredReaderFactScalars(),
-		Families:      ReaderFactFamilies(),
-		Tools:         tools,
-		ReceiptTools:  receiptTools,
-		EvidenceKinds: kinds,
-		Skills:        skillSet,
-		SkillKeys:     skillKeys,
+		Scalars:        DeclaredReaderFactScalars(),
+		Families:       ReaderFactFamilies(),
+		Tools:          tools,
+		ReceiptTools:   receiptTools,
+		EvidenceKinds:  kinds,
+		Skills:         skillSet,
+		SkillKeys:      skillKeys,
+		StockSkillKeys: stockSkillKeys,
 	}, nil
 }
 

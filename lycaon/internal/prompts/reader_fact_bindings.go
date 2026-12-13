@@ -17,6 +17,24 @@ type ReaderScalarKey[T any] struct {
 	Type string
 }
 
+// Read extracts a typed scalar value from a rendered Reader facts/vars map.
+func (k ReaderScalarKey[T]) Read(vars map[string]any) (T, bool) {
+	var zero T
+	if vars == nil {
+		return zero, false
+	}
+	if root, sub, hasDot := strings.Cut(k.Name, "."); hasDot && !strings.Contains(sub, ".") {
+		nested, ok := vars[root].(map[string]any)
+		if !ok {
+			return zero, false
+		}
+		v, ok := nested[sub].(T)
+		return v, ok
+	}
+	v, ok := vars[k.Name].(T)
+	return v, ok
+}
+
 // ReaderFamilyKey is a typed member accessor for one Reader family declared in reader-facts.yaml.
 type ReaderFamilyKey[T any] struct {
 	Pattern string
@@ -24,6 +42,27 @@ type ReaderFamilyKey[T any] struct {
 	Nested  bool
 	Over    string
 	Type    string
+}
+
+// ReadMember extracts a typed family member value from a rendered Reader facts/vars map.
+func (k ReaderFamilyKey[T]) ReadMember(vars map[string]any, member string) (T, bool) {
+	var zero T
+	if vars == nil || strings.TrimSpace(member) == "" {
+		return zero, false
+	}
+	if k.Nested {
+		if m, ok := vars[k.Prefix].(map[string]T); ok {
+			v, exists := m[member]
+			return v, exists
+		}
+		if m, ok := vars[k.Prefix].(map[string]any); ok {
+			v, exists := m[member].(T)
+			return v, exists
+		}
+		return zero, false
+	}
+	v, ok := vars[k.Prefix+member].(T)
+	return v, ok
 }
 
 // ReaderFactSourceKind classifies the underlying observation source for a Reader fact.
@@ -247,6 +286,22 @@ func (s *ReaderBindingSet) Vocabulary() ReaderFactVocabulary {
 		return ReaderFactVocabulary{}
 	}
 	return s.vocab
+}
+
+// ScalarBindings returns a copy of the registered bindings for scalar name.
+func (s *ReaderBindingSet) ScalarBindings(name string) []ReaderBindingRegistration {
+	if s == nil {
+		return nil
+	}
+	return slices.Clone(s.scalars[name])
+}
+
+// FamilyBindings returns a copy of the registered bindings for family pattern.
+func (s *ReaderBindingSet) FamilyBindings(pattern string) []ReaderBindingRegistration {
+	if s == nil {
+		return nil
+	}
+	return slices.Clone(s.families[pattern])
 }
 
 func (s *ReaderBindingSet) validateRegistration(raw ReaderBindingRegistration) (ReaderBindingRegistration, error) {
@@ -627,10 +682,9 @@ func (p *ReaderPublisher) ApplyTo(out map[string]any) {
 	}
 	for name, val := range p.scalars {
 		if root, sub, hasDot := strings.Cut(name, "."); hasDot && !strings.Contains(sub, ".") {
-			nested, ok := out[root].(map[string]any)
-			if !ok || nested == nil {
-				nested = map[string]any{}
-			}
+			existing, _ := out[root].(map[string]any)
+			nested := make(map[string]any, len(existing)+1)
+			maps.Copy(nested, existing)
 			nested[sub] = cloneReaderValue(val)
 			out[root] = nested
 			continue
@@ -640,17 +694,43 @@ func (p *ReaderPublisher) ApplyTo(out map[string]any) {
 	for pat, members := range p.families {
 		spec := p.set.familyByPat[pat]
 		if spec.Nested {
-			nested := make(map[string]any, len(members))
-			for k, v := range members {
-				nested[k] = cloneReaderValue(v)
-			}
-			out[spec.Prefix] = nested
+			out[spec.Prefix] = projectNestedFamilyMap(spec.Type, members)
 			continue
 		}
 		for k, v := range members {
 			out[spec.Prefix+k] = cloneReaderValue(v)
 		}
 	}
+}
+
+func projectNestedFamilyMap(typ string, members map[string]any) any {
+	switch typ {
+	case "bool":
+		nested := make(map[string]bool, len(members))
+		for k, v := range members {
+			nested[k], _ = v.(bool)
+		}
+		return nested
+	case "string":
+		nested := make(map[string]string, len(members))
+		for k, v := range members {
+			nested[k], _ = v.(string)
+		}
+		return nested
+	default:
+		nested := make(map[string]any, len(members))
+		for k, v := range members {
+			nested[k] = cloneReaderValue(v)
+		}
+		return nested
+	}
+}
+
+// Project returns a new map containing all published scalar and family facts.
+func (p *ReaderPublisher) Project() map[string]any {
+	out := make(map[string]any, len(p.scalars))
+	p.ApplyTo(out)
+	return out
 }
 
 func matchesReaderType(typ string, value any) bool {
