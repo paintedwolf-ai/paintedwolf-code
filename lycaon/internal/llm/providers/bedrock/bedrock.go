@@ -318,10 +318,6 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	return ch, nil
 }
 
-func (p *Provider) buildConverseInput(req modelcall.CompletionRequest, model string) *bedrockruntime.ConverseInput {
-	return p.buildConverseInputWithProvenance(&req, model)
-}
-
 func (p *Provider) buildConverseInputWithProvenance(req *modelcall.CompletionRequest, model string) *bedrockruntime.ConverseInput {
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
@@ -335,20 +331,28 @@ func (p *Provider) buildConverseInputWithProvenance(req *modelcall.CompletionReq
 	}
 	proj := providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
 	checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
-	system, messages, sysOrigins, msgOrigins := projectMessagesWithOrigins(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
-	attachBedrockWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
-	if req.ControlCapture != nil {
-		markedHistCount := 0
-		lastHistIdx := -1
-		for _, bp := range checkpoints {
-			if bp.Tier == api.PromptCacheTierHistory && bp.Index >= 0 && bp.Index < len(preparedMsgs) && bedrockMsgEmittedOnWire(bp.Index, msgOrigins) {
-				markedHistCount++
-				lastHistIdx = bp.Index
+	var system []brtypes.SystemContentBlock
+	var messages []brtypes.Message
+	if req.Provenance != nil || req.ControlCapture != nil {
+		var sysOrigins []int
+		var msgOrigins []bedrockBlockOrigin
+		system, messages, sysOrigins, msgOrigins = projectMessagesWithOrigins(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
+		attachBedrockWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+		if req.ControlCapture != nil {
+			markedHistCount := 0
+			lastHistIdx := -1
+			for _, bp := range checkpoints {
+				if bp.Tier == api.PromptCacheTierHistory && bp.Index >= 0 && bp.Index < len(preparedMsgs) && bedrockMsgEmittedOnWire(bp.Index, msgOrigins) {
+					markedHistCount++
+					lastHistIdx = bp.Index
+				}
+			}
+			if lastHistIdx >= 0 {
+				req.ControlCapture.RecordEmittedHistoryBoundary(lastHistIdx, preparedMsgs[lastHistIdx].ID, markedHistCount)
 			}
 		}
-		if lastHistIdx >= 0 {
-			req.ControlCapture.RecordEmittedHistoryBoundary(lastHistIdx, preparedMsgs[lastHistIdx].ID, markedHistCount)
-		}
+	} else {
+		system, messages = ProjectMessages(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
 	}
 
 	var temperature *float32
@@ -507,8 +511,10 @@ func (p *Provider) CloseIdleConnections() {
 		case *http.Client:
 			providerhttp.Retire(client)
 		case *bedrockCaptureClient:
-			if client != nil && client.base != nil {
-				providerhttp.Retire(client.base)
+			if client != nil {
+				if hc, ok := client.base.(*http.Client); ok && hc != nil {
+					providerhttp.Retire(hc)
+				}
 			}
 		}
 	}

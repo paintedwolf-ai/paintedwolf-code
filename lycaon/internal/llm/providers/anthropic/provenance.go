@@ -23,7 +23,7 @@ func attachWireProvenanceFromOrigins(req *modelcall.CompletionRequest, sysOrigin
 				Section:      modelcall.ModelInputTools,
 				MessageIndex: -1,
 				BlockIndex:   toolIdx,
-				Sources:      []modelcall.PromptSourceSpan{{SourceID: src.SourceID, Tier: src.Tier, MessageIndex: -1}},
+				Sources:      []modelcall.PromptSourceSpan{{SourceID: src.SourceID, Tier: src.Tier, MessageIndex: -1, OrdFrom: src.OrdFrom, OrdThrough: src.OrdThrough}},
 			})
 			toolIdx++
 		}
