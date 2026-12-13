@@ -31,6 +31,7 @@ type Service struct {
 	Utility *UtilityPlane
 	// CacheRefresh coordinates bounded proactive prompt-cache refresh during eligible host waits.
 	CacheRefresh      *cacherefresh.Manager
+	cacheRefreshSlots *spareSlotTracker
 	cacheRefreshDone  <-chan struct{}
 	cacheRefreshRates func(providerID, model string) cacherefresh.RateSpec
 	cacheRefreshScope func(sessionID, agentID string) cacherefresh.ScopeFingerprint

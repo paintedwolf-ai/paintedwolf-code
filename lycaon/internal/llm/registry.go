@@ -57,7 +57,8 @@ type registryCore struct {
 	modelFeed atomic.Pointer[modelfeed.Feed]
 	listCache *catalogruntime.SnapshotCache[[]api.ProviderMeta]
 	// outboundSecretScreen is the final provider boundary.
-	outboundSecretScreen OutboundSecretScreen
+	outboundSecretScreen  OutboundSecretScreen
+	foregroundDecoratorFn func(modelcall.Provider) modelcall.Provider
 }
 
 type registryState struct {
@@ -313,7 +314,31 @@ func (r *Registry) decorateProvider(snapshot *providerRegistrySnapshot, p modelc
 		limit:              limit,
 		capacity:           capacity,
 	}
-	return &lifecycleProvider{limit: limit, Provider: &thinkingPolicyProvider{Provider: p, registry: r}, capacity: capacity}
+	p = &lifecycleProvider{limit: limit, Provider: &thinkingPolicyProvider{Provider: p, registry: r}, capacity: capacity}
+	if dec := r.foregroundDecorator(); dec != nil {
+		p = dec(p)
+	}
+	return p
+}
+
+// SetForegroundDecorator registers an optional provider wrapper applied to
+// decorated foreground providers returned by Registry.
+func (r *Registry) SetForegroundDecorator(fn func(modelcall.Provider) modelcall.Provider) {
+	if r == nil {
+		return
+	}
+	r.screenMu.Lock()
+	r.foregroundDecoratorFn = fn
+	r.screenMu.Unlock()
+}
+
+func (r *Registry) foregroundDecorator() func(modelcall.Provider) modelcall.Provider {
+	if r == nil {
+		return nil
+	}
+	r.screenMu.RLock()
+	defer r.screenMu.RUnlock()
+	return r.foregroundDecoratorFn
 }
 
 // Catalog exposes the underlying catalog.
