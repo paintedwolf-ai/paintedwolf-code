@@ -970,22 +970,18 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			testutil.FailErr(t, fmt.Sprintf("write pkg/mod%03d.go", i), os.WriteFile(filepath.Join(workspaceDir, "pkg", fmt.Sprintf("mod%03d.go", i)), []byte(body), 0o600))
 		}
 
-		var createReq api.CreateSessionRequest
+		// Use explicit Ask mode + Build posture for implementation_long (and Ask
+		// mode for review_short) so the standing prompt + tool schemas stay
+		// legally below the 32K physical window across all 6 window cells while
+		// admitting command and recall identically on every window.
+		askMode := api.SessionModeAsk
+		createReq := api.CreateSessionRequest{
+			Mode:       &askMode,
+			ProviderID: client.providerID,
+			Model:      client.modelID,
+		}
 		if workload == "implementation_long" {
-			agentMode := api.SessionModeAgent
-			createReq = api.CreateSessionRequest{
-				Mode:       &agentMode,
-				Posture:    api.SessionPostureBuild,
-				ProviderID: client.providerID,
-				Model:      client.modelID,
-			}
-		} else {
-			askMode := api.SessionModeAsk
-			createReq = api.CreateSessionRequest{
-				Mode:       &askMode,
-				ProviderID: client.providerID,
-				Model:      client.modelID,
-			}
+			createReq.Posture = api.SessionPostureBuild
 		}
 		sess, err := h.CreateHarnessSession(t, createReq, workspaceDir)
 		testutil.FailErr(t, "create session", err)
@@ -1239,9 +1235,13 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		testutil.FailErr(t, "write worker_b.go", os.WriteFile(filepath.Join(workspaceDir, "worker_b.go"), []byte("package wf\n\nfunc WorkerAnchorB() string { return \"HIDDEN_WORKER_B_9202\" }\n"), 0o600))
 		testutil.FailErr(t, "write worker_c.go", os.WriteFile(filepath.Join(workspaceDir, "worker_c.go"), []byte("package wf\n\nfunc WorkerAnchorC() string { return \"HIDDEN_WORKER_C_9303\" }\n"), 0o600))
 
-		agentMode := api.SessionModeAgent
+		// Use explicit Ask mode + Build posture: Build posture exposes `task`,
+		// Ask mode legally admits read-scoped repo-researcher workers
+		// (session_ask_admission_test.go:75) while keeping standing system +
+		// tool-schema tokens below 32K (unlike Agent+Build's ~33,111 tokens).
+		askMode := api.SessionModeAsk
 		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{
-			Mode:       &agentMode,
+			Mode:       &askMode,
 			Posture:    api.SessionPostureBuild,
 			ProviderID: client.providerID,
 			Model:      client.modelID,
