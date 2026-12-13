@@ -135,103 +135,108 @@ func notifyProcessOutput(s *Store, ctx context.Context, sessionID, handle string
 	}
 
 	for _, reg := range regs {
-		if ok, err := authorizeSourceRead(ctx, s, reg); err != nil {
+		if err := reconcileOutput(ctx, s, reg, handle); err != nil {
 			return err
-		} else if !ok {
-			continue
-		}
-		key := processOutputCursorKey(handle)
-		since, _ := strconv.ParseInt(reg.Cursors[key], 10, 64)
-		state, ok, err := lookupProcessOutput(s, ctx, sessionID, handle, since)
-		if err != nil || !ok {
-			continue
-		}
-		if state.Lost {
-			if reg.Lifecycle.State == StateLive {
-				_ = s.MarkSourceLost(ctx, reg.WatchID)
-			}
-			continue
-		}
-		if state.HasProcessBytes && state.ProcessEndCursor > since {
-			coalesced, cErr := coalescePendingProcessOutputMatch(s, ctx, reg.WatchID, handle, state)
-			if cErr != nil {
-				return cErr
-			}
-			if coalesced {
-				continue
-			}
-			if reg.Lifecycle.State == StateLive {
-				_, _, err = s.RecordMatch(ctx, reg.WatchID, MatchInput{
-					SourceKind:   "process_output",
-					OccurrenceID: fmt.Sprintf("process_output:%s:%d..%d", handle, since, state.ProcessEndCursor),
-					Outcome:      "satisfied",
-					Evidence:     buildProcessOutputEvidence(handle, since, state),
-				}, map[string]string{key: strconv.FormatInt(state.ProcessEndCursor, 10)})
-				if err != nil {
-					return err
-				}
-			}
-			continue
-		}
-		if !state.Running && state.HasExit && reg.Lifecycle.State == StateLive && len(reg.Conditions) == 1 {
-			_ = completeSilentExitedOutputWatch(s, ctx, reg.WatchID)
 		}
 	}
 	return nil
 }
 
-func coalescePendingProcessOutputMatch(s *Store, ctx context.Context, watchID, handle string, state bgprocess.ProcessOutputState) (bool, error) {
-	nowStr := s.clock.Now().UTC().Format(time.RFC3339Nano)
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var matchID, evStr string
-	err = tx.QueryRowContext(ctx, `SELECT match_id, evidence_json FROM watch_matches
-		WHERE watch_id = ? AND source_kind = 'process_output' AND reservation_state = 'pending'
-		ORDER BY seq DESC LIMIT 1`, watchID).Scan(&matchID, &evStr)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	var prev map[string]any
-	if json.Unmarshal([]byte(evStr), &prev) != nil {
-		return false, nil
-	}
-	if h, _ := prev["handle"].(string); h != handle {
-		return false, nil
-	}
-	fromFloat, _ := prev["from_cursor"].(float64)
-	fromCursor := int64(fromFloat)
-	prevTrunc, _ := prev["truncated"].(bool)
-
-	mergedState := state
-	mergedState.Truncated = prevTrunc || state.Truncated
-	newEv, err := json.Marshal(buildProcessOutputEvidence(handle, fromCursor, mergedState))
-	if err != nil {
-		return false, err
-	}
-	newOcc := fmt.Sprintf("process_output:%s:%d..%d", handle, fromCursor, state.ProcessEndCursor)
-	if _, err := tx.ExecContext(ctx, `UPDATE watch_matches
-		SET source_occurrence_id = ?, evidence_json = ?
-		WHERE match_id = ? AND reservation_state = 'pending'`,
-		newOcc, string(newEv), matchID); err != nil {
-		return false, err
+func reconcileOutput(ctx context.Context, s *Store, reg Registration, handle string) error {
+	if ok, err := authorizeSourceRead(ctx, s, reg); err != nil {
+		return err
+	} else if !ok {
+		return nil
 	}
 	key := processOutputCursorKey(handle)
-	if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations
-		SET cursors_json = json_set(cursors_json, ?, ?), revision = revision + 1, updated_at = ?
-		WHERE watch_id = ?`,
-		"$."+key, strconv.FormatInt(state.ProcessEndCursor, 10), nowStr, watchID); err != nil {
-		return false, err
+	since, _ := strconv.ParseInt(reg.Cursors[key], 10, 64)
+	state, ok, err := lookupProcessOutput(s, ctx, reg.Owner.SessionID, handle, since)
+	if err != nil || !ok {
+		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return false, err
+	if state.Lost {
+		if reg.Lifecycle.State == StateLive {
+			return s.MarkSourceLost(ctx, reg.WatchID)
+		}
+		return nil
 	}
+	if state.HasProcessBytes && state.ProcessEndCursor > since {
+		_, _, err = s.RecordMatch(ctx, reg.WatchID, MatchInput{
+			SourceKind:   "process_output",
+			OccurrenceID: fmt.Sprintf("process_output:%s:%d..%d", handle, since, state.ProcessEndCursor),
+			Outcome:      "satisfied",
+			Evidence:     buildProcessOutputEvidence(handle, since, state),
+		}, map[string]string{key: strconv.FormatInt(state.ProcessEndCursor, 10)})
+		return err
+	}
+	if !state.Running && state.HasExit && reg.Lifecycle.State == StateLive && len(reg.Conditions) == 1 {
+		if err := completeSilentExitedOutputWatch(s, ctx, reg.WatchID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Coalesce and insert under the same writer lock. Another observer may
+// already have advanced this handle or delivered an earlier byte range.
+func coalesceOutputTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registration, input *MatchInput, now time.Time) (bool, error) {
+	handle, _ := input.Evidence["handle"].(string)
+	end, ok := input.Evidence["end_cursor"].(int64)
+	if !ok || handle == "" {
+		return false, nil
+	}
+	key := processOutputCursorKey(handle)
+	start, err := strconv.ParseInt(reg.Cursors[key], 10, 64)
+	if err != nil {
+		return true, err
+	}
+	if end <= start {
+		return true, nil
+	}
+	var id string
+	var from int64
+	var truncated bool
+	err = tx.QueryRowContext(ctx, `SELECT match_id, json_extract(evidence_json,'$.from_cursor'),
+		COALESCE(json_extract(evidence_json,'$.truncated'),0) FROM watch_matches
+		WHERE watch_id=? AND source_kind='process_output' AND reservation_state='pending'
+		  AND json_extract(evidence_json,'$.handle')=? ORDER BY seq DESC LIMIT 1`, reg.WatchID, handle).Scan(&id, &from, &truncated)
+	pending := err == nil
+	if !pending && !errors.Is(err, sql.ErrNoRows) {
+		return true, err
+	}
+	if pending {
+		start = from
+	}
+	input.Evidence["from_cursor"] = start
+	input.OccurrenceID = fmt.Sprintf("process_output:%s:%d..%d", handle, start, end)
+	if !pending {
+		return false, nil
+	}
+	if truncated {
+		input.Evidence["truncated"] = true
+	}
+	raw, err := json.Marshal(input.Evidence)
+	if err != nil {
+		return true, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE watch_matches SET source_occurrence_id=?,evidence_json=? WHERE match_id=?`, input.OccurrenceID, string(raw), id); err != nil {
+		return true, err
+	}
+	reg.Cursors[key] = strconv.FormatInt(end, 10)
+	raw, err = json.Marshal(reg.Cursors)
+	if err != nil {
+		return true, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE watch_registrations SET cursors_json=?,revision=revision+1,updated_at=? WHERE watch_id=?`, string(raw), now.UTC().Format(time.RFC3339Nano), reg.WatchID); err != nil {
+		return true, err
+	}
+	if err = publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+		return true, err
+	}
+	if err = tx.Commit(); err != nil {
+		return true, err
+	}
+	NotifyEvents(s)
 	return true, nil
 }
 
@@ -247,20 +252,8 @@ func completeSilentExitedOutputWatch(s *Store, ctx context.Context, watchID stri
 	if err != nil || reg.Lifecycle.State != StateLive {
 		return err
 	}
-	if err := transitionTerminalTx(ctx, tx, reg, OutcomeCompleted, now); err != nil {
-		return err
+	if expiredAgent(reg, now) {
+		return commitExpiry(ctx, s, tx, reg, now)
 	}
-	woke, err := settleSelectedLeasesForWatchTx(ctx, s, tx, watchID, now)
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	retireWatchRuntime(s, watchID)
-	for _, w := range woke {
-		s.heap.Remove(KindWaitDeadline, w.lease.ID)
-		notifyLeaseWake(s, ctx, w.lease, w.winner)
-	}
-	return nil
+	return commitTerminalObservation(ctx, s, tx, reg, OutcomeCompleted, now)
 }

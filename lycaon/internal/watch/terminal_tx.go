@@ -170,7 +170,10 @@ func expiredAgent(reg Registration, now time.Time) bool {
 }
 
 func commitExpiry(ctx context.Context, s *Store, tx *sql.Tx, reg Registration, now time.Time) error {
-	if err := transitionTerminalTx(ctx, tx, reg, OutcomeExpired, now); err != nil {
+	return commitTerminalObservation(ctx, s, tx, reg, OutcomeExpired, now)
+}
+func commitTerminalObservation(ctx context.Context, s *Store, tx *sql.Tx, reg Registration, outcome TerminalOutcome, now time.Time) error {
+	if err := transitionTerminalTx(ctx, tx, reg, outcome, now); err != nil {
 		return err
 	}
 	if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {

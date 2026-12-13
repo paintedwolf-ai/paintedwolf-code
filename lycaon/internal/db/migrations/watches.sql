@@ -175,6 +175,14 @@ BEGIN
     DELETE FROM watch_run_charges WHERE call_id = OLD.id;
 END;
 
+CREATE TABLE watch_run_invocations (
+    session_id TEXT NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    run_id TEXT NOT NULL REFERENCES watch_runs(run_id) ON DELETE CASCADE,
+    PRIMARY KEY (session_id, tool_call_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX idx_watch_run_invocations_run_fk ON watch_run_invocations(run_id);
+
 CREATE TABLE standing_watch_chat_provenance (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

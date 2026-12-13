@@ -192,15 +192,11 @@ func reconcileGitRefAlternative(s *Store, ctx context.Context, reg Registration,
 	curState := formatGitRefState(oid, exists)
 	key := gitRefCursorKey(altIdx)
 	prevState := reg.Cursors[key]
-	if prevState == "" {
-		_ = updateWatchCursor(s, ctx, reg.WatchID, key, curState)
-		return false, nil
-	}
 	if curState == prevState {
 		return false, nil
 	}
 	beforeOID, _ := parseGitRefState(prevState)
-	occID := fmt.Sprintf("git_ref:%d:%s->%s", altIdx, prevState, curState)
+	sample := beginSample(reg, altIdx)
 	ev := map[string]any{
 		"kind":       "git_ref",
 		"root":       cond.Root,
@@ -209,10 +205,9 @@ func reconcileGitRefAlternative(s *Store, ctx context.Context, reg Registration,
 		"after_oid":  oid,
 		"deleted":    !exists,
 	}
-	return emitSourceWatchMatch(s, ctx, reg, MatchInput{
-		SourceKind:   "git_ref",
-		OccurrenceID: occID,
-		Outcome:      "satisfied",
-		Evidence:     ev,
+	return sample.commit(ctx, s, &MatchInput{
+		SourceKind: "git_ref",
+		Outcome:    "satisfied",
+		Evidence:   ev,
 	}, map[string]string{key: curState})
 }
