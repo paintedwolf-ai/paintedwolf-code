@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"maps"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -13,6 +15,12 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
+
+// ErrCoverageInvalidated is returned by NextPage when the pinned generation,
+// invalidation epoch, watcher coverage, directory access, or root attachment is
+// invalidated mid-iteration. Callers keep already-emitted output intact and
+// resume remaining scopes via Frontier() using each scope's ResumeAfter cursor.
+var ErrCoverageInvalidated = errors.New("catalog path candidate coverage invalidated mid-iteration")
 
 // FrontierReason classifies why a scope requires original live traversal.
 type FrontierReason string
@@ -32,10 +40,13 @@ const (
 
 // LiveFrontierScope is a disjoint root-relative subtree that requires original
 // live traversal because the catalog cannot prove completeness or freshness.
+// When ResumeAfter is non-empty, live traversal must skip paths <= ResumeAfter
+// in CompareTraversalOrder so already-emitted output is never duplicated.
 type LiveFrontierScope struct {
-	Path   string
-	Reason FrontierReason
-	Detail string
+	Path        string
+	Reason      FrontierReason
+	Detail      string
+	ResumeAfter string
 }
 
 // ScopeCoverageProof records the host-side proofs validated for a candidate
@@ -481,13 +492,162 @@ func mergeDisjointFrontiers(scopes []LiveFrontierScope, subtree string) []LiveFr
 	})
 	merged := clamped[:0]
 	for _, s := range clamped {
-		if len(merged) > 0 {
-			prev := merged[len(merged)-1]
-			if s.Path == prev.Path || isDescendantPath(s.Path, prev.Path) {
-				continue
-			}
+		if len(merged) > 0 && frontierSubsumes(merged[len(merged)-1], s) {
+			continue
 		}
 		merged = append(merged, s)
 	}
 	return merged
+}
+
+func frontierSubsumes(outer, inner LiveFrontierScope) bool {
+	if outer.Path != inner.Path && !isDescendantPath(inner.Path, outer.Path) {
+		return false
+	}
+	if outer.ResumeAfter == "" {
+		return true
+	}
+	if inner.ResumeAfter != "" && CompareTraversalOrder(outer.ResumeAfter, inner.ResumeAfter) <= 0 {
+		return true
+	}
+	return CompareTraversalOrder(inner.Path, outer.ResumeAfter) > 0
+}
+
+// inFrontier reports whether rel is covered by any current LiveFrontierScope.
+func (it *PathCandidateIterator) inFrontier(rel string) bool {
+	rel = normalizeDir(rel)
+	for _, f := range it.frontier {
+		if f.Path == "." || rel == f.Path || isDescendantPath(rel, f.Path) {
+			if f.ResumeAfter == "" || CompareTraversalOrder(rel, f.ResumeAfter) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// parentObservationValid verifies that parent has a complete, unfailed,
+// non-stale DirectoryObservation in the store, caching per parent directory.
+func (it *PathCandidateIterator) parentObservationValid(ctx context.Context, parent string) bool {
+	parent = normalizeDir(parent)
+	if _, bad := it.invalidDirs[parent]; bad {
+		return false
+	}
+	if it.inFrontier(parent) {
+		return false
+	}
+	if it.validParents == nil {
+		it.validParents = make(map[string]bool)
+	}
+	if ok, cached := it.validParents[parent]; cached {
+		return ok
+	}
+	obs, err := it.reader.store.readObservation(ctx, parent)
+	mark := it.reader.store.observationMark(parent)
+	valid := err == nil && obs.Complete && obs.Failure == "" && obs.Invalidation >= mark
+	it.validParents[parent] = valid
+	return valid
+}
+
+// revalidateForDelivery checks pinned generation, invalidation epoch, watcher
+// coverage, root detach, and active directory accessibility before delivering
+// each page. On mid-iteration invalidation it discards unemitted buffers and
+// transitions remaining unemitted scope into Frontier() with ResumeAfter.
+func (it *PathCandidateIterator) revalidateForDelivery(ctx context.Context) error {
+	if it.reader == nil || it.reader.store == nil {
+		return nil
+	}
+	snap := it.reader.store.snapshotCoverageState()
+	curEpoch := repochange.CurrentEpoch(snap.root.Path)
+	watchCov := repochange.Coverage(snap.root.watchRoot())
+
+	var reason FrontierReason
+	var detail string
+	switch {
+	case snap.retired:
+		it.proof.Retired = true
+		reason = FrontierDetached
+		detail = "root store retired or detached mid-iteration"
+	case snap.curInstance != it.status.Instance || snap.curStatus.Revision != it.status.Revision:
+		reason = FrontierInvalidated
+		detail = "pinned generation superseded mid-iteration"
+	case snap.invNext != it.proof.InvalidationEpoch:
+		it.proof.InvalidationEpoch = snap.invNext
+		reason = FrontierInvalidated
+		detail = "invalidation epoch advanced mid-iteration"
+	case snap.refreshing:
+		it.proof.Refreshing = true
+		reason = FrontierInvalidated
+		detail = "catalog refresh started mid-iteration"
+	case curEpoch != it.proof.RepoEpoch:
+		it.proof.RepoEpoch = curEpoch
+		reason = FrontierInvalidated
+		detail = "repository epoch advanced mid-iteration"
+	case it.proof.WatcherComplete && (!watchCov.Complete || watchCov.Faulted):
+		it.proof.WatcherComplete = false
+		it.proof.WatcherFaulted = watchCov.Faulted
+		reason = FrontierWatcherGap
+		detail = "watcher coverage degraded mid-iteration"
+	default:
+		if permReason, permDetail := it.checkActiveDirectoryAccess(ctx); permReason != "" {
+			reason = permReason
+			detail = permDetail
+		}
+	}
+	if reason == "" {
+		return nil
+	}
+
+	it.selItems = nil
+	it.dfsStack = nil
+	it.done = true
+	it.invalidated = true
+	it.proof.AncestorsValid = false
+
+	scope := LiveFrontierScope{
+		Path:        it.compiled.subtree,
+		Reason:      reason,
+		Detail:      detail,
+		ResumeAfter: it.lastEmitted,
+	}
+	it.frontier = mergeDisjointFrontiers(append(it.frontier, scope), it.compiled.subtree)
+	it.proof.FrontierCount = len(it.frontier)
+	it.stats.FrontierScopes = int64(len(it.frontier))
+	return ErrCoverageInvalidated
+}
+
+// checkActiveDirectoryAccess verifies that the active directory (or subtree
+// root) is still readable with its observed directory mode/stamp, catching
+// live permission revocations (e.g. chmod 000) before a watcher event arrives.
+func (it *PathCandidateIterator) checkActiveDirectoryAccess(_ context.Context) (FrontierReason, string) {
+	if it.root.Path == "" {
+		return "", ""
+	}
+	checkDir := it.compiled.subtree
+	expectedMode := it.subtreeDirMode
+	if len(it.dfsStack) > 0 {
+		top := it.dfsStack[len(it.dfsStack)-1]
+		checkDir = top.dir
+		expectedMode = top.mode
+	}
+	abs := it.root.Path
+	if checkDir != "" && checkDir != "." {
+		abs = filepath.Join(it.root.Path, filepath.FromSlash(checkDir))
+	}
+	info, err := os.Lstat(abs)
+	if err != nil {
+		return FrontierFault, err.Error()
+	}
+	if !info.IsDir() {
+		return FrontierInvalidated, "directory replaced mid-iteration"
+	}
+	if expectedMode != 0 && uint32(info.Mode()) != expectedMode {
+		return FrontierFault, "directory mode changed mid-iteration"
+	}
+	f, err := os.Open(abs)
+	if err != nil {
+		return FrontierFault, err.Error()
+	}
+	_ = f.Close()
+	return "", ""
 }

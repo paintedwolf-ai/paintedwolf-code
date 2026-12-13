@@ -3,6 +3,7 @@ package sourcecatalog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -18,6 +19,28 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func()) {
+	t.Helper()
+	rootPath := t.TempDir()
+	c := New()
+	c.Trees.treeDir = t.TempDir()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", c.Drain(context.Background())) })
+	startWatch := func() {
+		unbind := repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
+			if event.ProjectDir == rootPath && event.Kind == repochange.WorktreeChanged && len(event.Paths) > 0 {
+				c.InvalidateRoot(rootPath, event.Paths...)
+			}
+		})
+		t.Cleanup(unbind)
+		repochangetest.Watch(t, rootPath)
+		testutil.WaitFor(t, "watcher coverage complete", func() bool {
+			cov := repochange.Coverage(rootPath)
+			return cov.Watching && cov.Complete && !cov.Faulted
+		})
+	}
+	return c, Root{ID: rootID, Path: rootPath}, startWatch
+}
 
 func collectAllCandidates(t *testing.T, ctx context.Context, it *PathCandidateIterator) []PathCandidate {
 	t.Helper()
@@ -40,6 +63,76 @@ func candidatePaths(candidates []PathCandidate) []string {
 	return out
 }
 
+type orderedEntry struct {
+	Path string
+	Kind EntryKind
+}
+
+func walkAuthorizedOrdered(rootPath string, scope FileScope, startRel string, resumeAfter string) []orderedEntry {
+	walkRoot := rootPath
+	if startRel != "" && startRel != "." {
+		walkRoot = filepath.Join(rootPath, filepath.FromSlash(startRel))
+	}
+	var out []orderedEntry
+	seen := make(map[string]struct{})
+	_ = filepath.WalkDir(walkRoot, func(abs string, d fs.DirEntry, walkErr error) error {
+		rel, relErr := filepath.Rel(rootPath, abs)
+		if relErr != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if rel != "." && skippedIndexPath(rel) {
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !scope.IncludeHidden && rel != "." && hiddenIndexPath(rel) {
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if scope.Audience != HumanAudience && rel != "." && agentMetadataPath(rel) {
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if resumeAfter != "" && CompareTraversalOrder(rel, resumeAfter) <= 0 {
+			return nil
+		}
+		if _, dup := seen[rel]; dup {
+			return nil
+		}
+		if walkErr != nil {
+			seen[rel] = struct{}{}
+			out = append(out, orderedEntry{Path: rel, Kind: EntryKindDir})
+			return nil
+		}
+		info, statErr := os.Lstat(abs)
+		if statErr != nil {
+			return nil
+		}
+		seen[rel] = struct{}{}
+		out = append(out, orderedEntry{
+			Path: rel,
+			Kind: DeriveEntryKind(
+				info.Mode().IsRegular(),
+				info.IsDir(),
+				info.Mode()&os.ModeSymlink != 0,
+				uint32(info.Mode()),
+				true,
+			),
+		})
+		return nil
+	})
+	slices.SortFunc(out, func(a, b orderedEntry) int {
+		return CompareTraversalOrder(a.Path, b.Path)
+	})
+	return out
+}
+
 func TestDeriveEntryKindRequiresPositiveEvidence(t *testing.T) {
 	cases := []struct {
 		name           string
@@ -50,8 +143,8 @@ func TestDeriveEntryKindRequiresPositiveEvidence(t *testing.T) {
 		parentObserved bool
 		want           EntryKind
 	}{
-		{name: "unobserved parent hides regular", regular: true, parentObserved: false, want: EntryKindUnknown},
-		{name: "unobserved parent hides dir", isDir: true, parentObserved: false, want: EntryKindUnknown},
+		{name: "unobserved parent hides regular", regular: true, mode: 0o644, parentObserved: false, want: EntryKindUnknown},
+		{name: "unobserved parent hides dir even with mode", isDir: true, mode: uint32(os.ModeDir | 0o755), parentObserved: false, want: EntryKindUnknown},
 		{name: "omitted regular bit does not prove dir or link", regular: false, isDir: false, isSymlink: false, mode: 0, parentObserved: true, want: EntryKindUnknown},
 		{name: "positive regular", regular: true, mode: 0o644, parentObserved: true, want: EntryKindRegular},
 		{name: "positive dir", isDir: true, mode: uint32(os.ModeDir | 0o755), parentObserved: true, want: EntryKindDir},
@@ -67,8 +160,7 @@ func TestDeriveEntryKindRequiresPositiveEvidence(t *testing.T) {
 }
 
 func TestPathCandidatesOrderPunctuationSiblingsByComponent(t *testing.T) {
-	c := treeTestCatalog(t)
-	root := Root{ID: "punct-root", Path: t.TempDir()}
+	c, root, startWatch := newTestCatalogWithWatch(t, "punct-root")
 	for _, rel := range []string{
 		"a/b/c.txt",
 		"a/b-1.txt",
@@ -77,9 +169,11 @@ func TestPathCandidatesOrderPunctuationSiblingsByComponent(t *testing.T) {
 		"a.b",
 		"a_b",
 	} {
-		writeTreeTestFile(t, root.Path, rel, "x")
+		writeIndexFile(t, root.Path, rel, "x")
 	}
-	reader := readyIndex(t, c, root)
+	startWatch()
+	reader := waitIndex(t, c, root)
+	defer func() { _ = reader.Close() }()
 
 	wantAll := []string{
 		".",
@@ -130,8 +224,7 @@ func TestPathCandidatesOrderPunctuationSiblingsByComponent(t *testing.T) {
 }
 
 func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
-	c := treeTestCatalog(t)
-	root := Root{ID: "pred-root", Path: t.TempDir()}
+	c, root, startWatch := newTestCatalogWithWatch(t, "pred-root")
 	for _, rel := range []string{
 		"src/Alpha.go",
 		"src/alpha_test.go",
@@ -140,9 +233,11 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 		".hidden/secret.txt",
 		".paintedwolf/rules.yaml",
 	} {
-		writeTreeTestFile(t, root.Path, rel, "content")
+		writeIndexFile(t, root.Path, rel, "content")
 	}
-	reader := readyIndex(t, c, root)
+	startWatch()
+	reader := waitIndex(t, c, root)
+	defer func() { _ = reader.Close() }()
 
 	// Exact basename (ASCII case-insensitive).
 	it, err := reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
@@ -224,7 +319,8 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 		t.Fatalf("agent visible scope unexpected paths: %v", got)
 	}
 
-	// Unrepresentable query surfaces FrontierUnrepresentableQuery.
+	// Unrepresentable query surfaces FrontierUnrepresentableQuery and stays strictly disjoint
+	// (0 indexed candidates emitted because "." is covered by frontier).
 	it, err = reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
 		Scope:           FileScope{Audience: HumanAudience, IncludeHidden: true},
 		Unrepresentable: true,
@@ -233,6 +329,9 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	defer func() { _ = it.Close() }()
 	if it.Proof().ProvenExclusion {
 		t.Fatal("expected ProvenExclusion=false for unrepresentable query")
+	}
+	if cands := collectAllCandidates(t, t.Context(), it); len(cands) != 0 {
+		t.Fatalf("frontier-covered unrepresentable query emitted %d indexed candidates; want 0", len(cands))
 	}
 	hasUnrep := false
 	for _, f := range it.Frontier() {
@@ -245,167 +344,257 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	}
 }
 
-func TestPathCandidatesUnionWithFrontierMatchesExhaustiveWalkAcrossMutations(t *testing.T) {
-	rootPath := t.TempDir()
-	c := New()
-	c.Trees.treeDir = t.TempDir()
-	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", c.Drain(context.Background())) })
-
-	unbind := repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
-		if event.ProjectDir == rootPath && event.Kind == repochange.WorktreeChanged {
-			c.InvalidateRoot(rootPath, event.Paths...)
+func TestPathCandidatesBoundedBroadSelectiveAndHonestAccounting(t *testing.T) {
+	c, root, startWatch := newTestCatalogWithWatch(t, "bounded-sel-root")
+	const totalFiles = 240
+	for i := range totalFiles {
+		prefix := "other_"
+		if i%2 == 0 {
+			prefix = "match_"
 		}
-	})
-	t.Cleanup(unbind)
-	repochangetest.Watch(t, rootPath)
+		writeIndexFile(t, root.Path, fmt.Sprintf("dir/%s%03d.go", prefix, i), "package dir\n")
+	}
+	startWatch()
+	reader := waitIndex(t, c, root)
+	defer func() { _ = reader.Close() }()
 
-	root := Root{ID: "union-root", Path: rootPath}
+	// Broad 50%-match selective query with tiny PageSize=3: must fall back to
+	// bounded streaming DFS without draining all 120 matches, and stop immediately
+	// on early cancellation after page 1.
+	ctx, cancel := context.WithCancel(t.Context())
+	it, err := reader.OpenPathCandidates(ctx, PathCandidateQuery{
+		Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
+		RequiredLiterals:      []string{"match_"},
+		LiteralsCaseSensitive: true,
+		PageSize:              3,
+	})
+	testutil.FailErr(t, "open broad selective", err)
+	page1, err := it.NextPage(ctx)
+	testutil.FailErr(t, "broad selective page 1", err)
+	if len(page1) != 3 {
+		t.Fatalf("page 1 len=%d want 3", len(page1))
+	}
+	stats := it.Stats()
+	if stats.QueryRowsReturned != 3 {
+		t.Fatalf("QueryRowsReturned=%d want 3", stats.QueryRowsReturned)
+	}
+	maxExpectedBuffer := selectiveProbeWindow(3)
+	if stats.PeakBuffered > maxExpectedBuffer {
+		t.Fatalf("PeakBuffered=%d exceeded bounded window %d", stats.PeakBuffered, maxExpectedBuffer)
+	}
+	cancel()
+	if _, err := it.NextPage(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled after early cancel, got %v", err)
+	}
+	testutil.FailErr(t, "close broad selective", it.Close())
+
+	// Honest work accounting on zero-hit covering scan: QueryRowsReturned==0,
+	// while QueryRowsExamined accounts for the indexed population scanned.
+	zeroIt, err := reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
+		Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
+		RequiredLiterals:      []string{"nonexistent_needle_xyz"},
+		LiteralsCaseSensitive: true,
+		PageSize:              8,
+	})
+	testutil.FailErr(t, "open zero-hit selective", err)
+	zeroGot := collectAllCandidates(t, t.Context(), zeroIt)
+	zeroStats := zeroIt.Stats()
+	testutil.FailErr(t, "close zero-hit", zeroIt.Close())
+	if len(zeroGot) != 0 || zeroStats.QueryRowsReturned != 0 {
+		t.Fatalf("zero-hit returned=%d stats=%+v", len(zeroGot), zeroStats)
+	}
+	if zeroStats.QueryRowsExamined < totalFiles {
+		t.Fatalf("zero-hit covering scan underreported QueryRowsExamined=%d (want >= %d)", zeroStats.QueryRowsExamined, totalFiles)
+	}
+}
+
+func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
+	setup := func(t *testing.T, id string) (*Catalog, Root, *PathCandidateIterator, []orderedEntry) {
+		t.Helper()
+		c, root, startWatch := newTestCatalogWithWatch(t, id)
+		for _, rel := range []string{"a/01.go", "a/02.go", "b/01.go", "b/02.go", "c/01.go"} {
+			writeIndexFile(t, root.Path, rel, "package p\n")
+		}
+		startWatch()
+		waitIndex(t, c, root)
+		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+			Scope:    FileScope{Audience: HumanAudience, IncludeHidden: true},
+			PageSize: 2,
+		})
+		testutil.FailErr(t, "open barrier iterator", err)
+		t.Cleanup(func() { _ = it.Close() })
+		page1, err := it.NextPage(t.Context())
+		testutil.FailErr(t, "barrier page 1", err)
+		if len(page1) != 2 {
+			t.Fatalf("page 1 len=%d want 2", len(page1))
+		}
+		emitted := make([]orderedEntry, len(page1))
+		for i, cand := range page1 {
+			emitted[i] = orderedEntry{Path: cand.Path, Kind: cand.Kind}
+		}
+		return c, root, it, emitted
+	}
+
+	resumeAndCompare := func(t *testing.T, rootPath string, it *PathCandidateIterator, emitted []orderedEntry) {
+		t.Helper()
+		if !it.Invalidated() {
+			t.Fatal("expected iterator.Invalidated() == true")
+		}
+		last := it.LastEmittedPath()
+		if last == "" || last != emitted[len(emitted)-1].Path {
+			t.Fatalf("LastEmittedPath=%q want %q", last, emitted[len(emitted)-1].Path)
+		}
+		seen := make(map[string]struct{}, len(emitted))
+		for _, e := range emitted {
+			seen[e.Path] = struct{}{}
+		}
+		merged := append([]orderedEntry(nil), emitted...)
+		err := it.VisitFrontier(t.Context(), func(f LiveFrontierScope) error {
+			if f.ResumeAfter != last {
+				t.Errorf("frontier scope %+v missing ResumeAfter=%q", f, last)
+			}
+			for _, e := range walkAuthorizedOrdered(rootPath, FileScope{Audience: HumanAudience, IncludeHidden: true}, f.Path, f.ResumeAfter) {
+				if _, dup := seen[e.Path]; dup {
+					t.Errorf("duplicate path %q across emitted page 1 and resumed frontier", e.Path)
+				}
+				seen[e.Path] = struct{}{}
+				merged = append(merged, e)
+			}
+			return nil
+		})
+		testutil.FailErr(t, "visit resumed frontier", err)
+		slices.SortFunc(merged, func(a, b orderedEntry) int {
+			return CompareTraversalOrder(a.Path, b.Path)
+		})
+		want := walkAuthorizedOrdered(rootPath, FileScope{Audience: HumanAudience, IncludeHidden: true}, ".", "")
+		if !slices.Equal(merged, want) {
+			t.Fatalf("resumed ordered sequence mismatch:\ngot:  %v\nwant: %v", merged, want)
+		}
+	}
+
+	t.Run("stale_negative_create_after_page1", func(t *testing.T) {
+		c, root, it, emitted := setup(t, "barrier-create")
+		writeIndexFile(t, root.Path, "b/03_new.go", "package b\n")
+		c.InvalidateRoot(root.Path, "b")
+		if _, err := it.NextPage(t.Context()); !errors.Is(err, ErrCoverageInvalidated) {
+			t.Fatalf("expected ErrCoverageInvalidated on stale negative, got %v", err)
+		}
+		resumeAndCompare(t, root.Path, it, emitted)
+	})
+
+	t.Run("stale_positive_delete_after_page1", func(t *testing.T) {
+		c, root, it, emitted := setup(t, "barrier-delete")
+		testutil.FailErr(t, "delete unemitted file", os.Remove(filepath.Join(root.Path, "b/02.go")))
+		c.InvalidateRoot(root.Path, "b")
+		if _, err := it.NextPage(t.Context()); !errors.Is(err, ErrCoverageInvalidated) {
+			t.Fatalf("expected ErrCoverageInvalidated on stale positive, got %v", err)
+		}
+		resumeAndCompare(t, root.Path, it, emitted)
+	})
+
+	t.Run("detach_after_page1", func(t *testing.T) {
+		c, root, it, emitted := setup(t, "barrier-detach")
+		testutil.FailErr(t, "release root", c.Trees.ReleaseTreeRoot(t.Context(), root.Path))
+		if _, err := it.NextPage(t.Context()); !errors.Is(err, ErrCoverageInvalidated) {
+			t.Fatalf("expected ErrCoverageInvalidated on detach, got %v", err)
+		}
+		if !it.Proof().Retired {
+			t.Fatalf("expected Proof().Retired=true, got %+v", it.Proof())
+		}
+		resumeAndCompare(t, root.Path, it, emitted)
+	})
+
+	t.Run("permission_revocation_after_page1", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("chmod 000 requires non-root unix")
+		}
+		_, root, it, emitted := setup(t, "barrier-chmod")
+		// Page 1 emitted "." and "a", so DFS stack top is "a". Revoke "a" permissions
+		// directly without calling InvalidateRoot to prove delivery-time access check.
+		aDir := filepath.Join(root.Path, "a")
+		testutil.FailErr(t, "chmod 000 a", os.Chmod(aDir, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(aDir, 0o755) })
+		if _, err := it.NextPage(t.Context()); !errors.Is(err, ErrCoverageInvalidated) {
+			t.Fatalf("expected ErrCoverageInvalidated on chmod 000, got %v", err)
+		}
+		if it.LastEmittedPath() != emitted[len(emitted)-1].Path {
+			t.Fatalf("LastEmittedPath=%q want %q", it.LastEmittedPath(), emitted[len(emitted)-1].Path)
+		}
+		testutil.FailErr(t, "restore a", os.Chmod(aDir, 0o755))
+	})
+}
+
+func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
+	c, root, startWatch := newTestCatalogWithWatch(t, "union-root")
+	rootPath := root.Path
 	writeIndexFile(t, rootPath, "src/main.go", "package main\n")
+	writeIndexFile(t, rootPath, "src/delete_me.go", "package main\n")
 	writeIndexFile(t, rootPath, "src/sub/util.go", "package sub\n")
 	writeIndexFile(t, rootPath, ".hidden/cfg.toml", "k=1\n")
 	writeIndexFile(t, rootPath, ".paintedwolf/rules.yaml", "rules: []\n")
 	testutil.FailErr(t, "symlink file", os.Symlink("main.go", filepath.Join(rootPath, "src", "link_main.go")))
 	testutil.FailErr(t, "symlink dir", os.Symlink("sub", filepath.Join(rootPath, "src", "link_sub")))
+	startWatch()
 
-	verifyUnion := func(stage string, scope FileScope) {
+	verifyExactOrderedDisjoint := func(stage string, scope FileScope, followSymlinks bool) {
 		t.Helper()
-		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{Scope: scope})
+		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+			Scope:          scope,
+			FollowSymlinks: followSymlinks,
+			PageSize:       3,
+		})
 		testutil.FailErr(t, stage+": open candidates", err)
 		defer func() { _ = it.Close() }()
 
 		cands := collectAllCandidates(t, t.Context(), it)
-		gotSet := make(map[string]EntryKind, len(cands))
+		seen := make(map[string]struct{}, len(cands))
+		merged := make([]orderedEntry, 0, len(cands))
 		for _, cand := range cands {
-			gotSet[cand.Path] = cand.Kind
+			if _, dup := seen[cand.Path]; dup {
+				t.Fatalf("%s: duplicate indexed candidate %q", stage, cand.Path)
+			}
+			seen[cand.Path] = struct{}{}
+			merged = append(merged, orderedEntry{Path: cand.Path, Kind: cand.Kind})
 		}
 
-		// Walk every live frontier scope via ordinary filesystem discovery.
+		// Walk every live frontier scope and assert ZERO overlap with indexed candidates.
 		err = it.VisitFrontier(t.Context(), func(f LiveFrontierScope) error {
-			walkRoot := filepath.Join(rootPath, filepath.FromSlash(f.Path))
-			if f.Path == "." {
-				walkRoot = rootPath
+			for _, e := range walkAuthorizedOrdered(rootPath, scope, f.Path, f.ResumeAfter) {
+				if _, dup := seen[e.Path]; dup {
+					t.Errorf("%s: overlap between indexed candidates and frontier %+v on path %q", stage, f, e.Path)
+				}
+				seen[e.Path] = struct{}{}
+				merged = append(merged, e)
 			}
-			_ = filepath.WalkDir(walkRoot, func(abs string, d fs.DirEntry, walkErr error) error {
-				rel, relErr := filepath.Rel(rootPath, abs)
-				if relErr != nil {
-					return nil
-				}
-				rel = filepath.ToSlash(rel)
-				if rel != "." && skippedIndexPath(rel) {
-					if d != nil && d.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if !scope.IncludeHidden && rel != "." && hiddenIndexPath(rel) {
-					if d != nil && d.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if scope.Audience != HumanAudience && rel != "." && agentMetadataPath(rel) {
-					if d != nil && d.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if walkErr != nil {
-					if _, exists := gotSet[rel]; !exists {
-						gotSet[rel] = EntryKindDir
-					}
-					return nil
-				}
-				info, statErr := os.Lstat(abs)
-				if statErr != nil {
-					return nil
-				}
-				gotSet[rel] = DeriveEntryKind(
-					info.Mode().IsRegular(),
-					info.IsDir(),
-					info.Mode()&os.ModeSymlink != 0,
-					uint32(info.Mode()),
-					true,
-				)
-				return nil
-			})
 			return nil
 		})
 		testutil.FailErr(t, stage+": visit frontier", err)
 
-		// Exhaustive live walk reference.
-		wantSet := make(map[string]EntryKind)
-		_ = filepath.WalkDir(rootPath, func(abs string, d fs.DirEntry, walkErr error) error {
-			rel, relErr := filepath.Rel(rootPath, abs)
-			if relErr != nil {
-				return nil
-			}
-			rel = filepath.ToSlash(rel)
-			if rel != "." && skippedIndexPath(rel) {
-				if d != nil && d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !scope.IncludeHidden && rel != "." && hiddenIndexPath(rel) {
-				if d != nil && d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if scope.Audience != HumanAudience && rel != "." && agentMetadataPath(rel) {
-				if d != nil && d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if walkErr != nil {
-				wantSet[rel] = EntryKindDir
-				return nil
-			}
-			info, statErr := os.Lstat(abs)
-			if statErr != nil {
-				return nil
-			}
-			wantSet[rel] = DeriveEntryKind(
-				info.Mode().IsRegular(),
-				info.IsDir(),
-				info.Mode()&os.ModeSymlink != 0,
-				uint32(info.Mode()),
-				true,
-			)
-			return nil
+		slices.SortFunc(merged, func(a, b orderedEntry) int {
+			return CompareTraversalOrder(a.Path, b.Path)
 		})
-
-		for p, wantKind := range wantSet {
-			gotKind, ok := gotSet[p]
-			if !ok {
-				t.Errorf("%s: missing path %q (want kind %s)", stage, p, wantKind)
-			} else if gotKind != wantKind && gotKind != EntryKindUnknown {
-				t.Errorf("%s: path %q kind=%s want=%s", stage, p, gotKind, wantKind)
-			}
-		}
-		for p := range gotSet {
-			if _, ok := wantSet[p]; !ok {
-				t.Errorf("%s: extra path %q in catalog+frontier union", stage, p)
-			}
+		want := walkAuthorizedOrdered(rootPath, scope, ".", "")
+		if !slices.Equal(merged, want) {
+			t.Fatalf("%s: exact ordered sequence mismatch:\ngot:  %v\nwant: %v", stage, merged, want)
 		}
 	}
 
 	humanAll := FileScope{Audience: HumanAudience, IncludeHidden: true}
 	agentVis := FileScope{Audience: AgentAudience, IncludeHidden: false}
 
-	// Stage 1: initial settled tree.
+	// Stage 1: initial settled tree (clean, visible-only, and partial symlink frontier).
 	waitIndex(t, c, root)
-	verifyUnion("initial-human", humanAll)
-	verifyUnion("initial-agent-visible", agentVis)
+	verifyExactOrderedDisjoint("initial-human", humanAll, false)
+	verifyExactOrderedDisjoint("initial-agent-visible", agentVis, false)
+	verifyExactOrderedDisjoint("initial-follow-symlinks-disjoint", humanAll, true)
 
 	// Stage 2: create + rename + delete.
 	writeIndexFile(t, rootPath, "src/created.go", "package src\n")
 	testutil.FailErr(t, "rename", os.Rename(filepath.Join(rootPath, "src/sub/util.go"), filepath.Join(rootPath, "src/sub/renamed.go")))
-	testutil.FailErr(t, "delete", os.Remove(filepath.Join(rootPath, "src/main.go")))
+	testutil.FailErr(t, "delete", os.Remove(filepath.Join(rootPath, "src/delete_me.go")))
 	c.InvalidateRoot(rootPath, "src", "src/sub")
 	waitIndex(t, c, root)
-	verifyUnion("mutated-human", humanAll)
+	verifyExactOrderedDisjoint("mutated-human", humanAll, false)
 
 	// Stage 3: unreadable directory (fault) on unix when not root.
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
@@ -432,16 +621,17 @@ func TestPathCandidatesUnionWithFrontierMatchesExhaustiveWalkAcrossMutations(t *
 		if !foundFault {
 			t.Fatalf("expected locked dir fault in frontier, got %+v", frontier)
 		}
-		verifyUnion("locked-dir", humanAll)
+		verifyExactOrderedDisjoint("locked-dir", humanAll, false)
 		testutil.FailErr(t, "restore locked", os.Chmod(refusedDir, 0o755))
 	}
 }
 
 func TestScopeCoverageProofSurfacesWatcherGapInvalidationWarmingAndDetach(t *testing.T) {
-	// 1. Unwatched root -> FrontierWatcherGap.
+	// 1. Unwatched root -> FrontierWatcherGap + 0 indexed candidates (strict disjointness).
 	cUnwatched, unwatchedRoot := indexFixture(t)
 	writeIndexFile(t, unwatchedRoot.Path, "a.go", "package a\n")
 	unwatchedReader := waitIndex(t, cUnwatched, unwatchedRoot)
+	defer func() { _ = unwatchedReader.Close() }()
 	itUnwatched, err := unwatchedReader.OpenPathCandidates(t.Context(), PathCandidateQuery{
 		Scope: FileScope{Audience: HumanAudience, IncludeHidden: true},
 	})
@@ -452,17 +642,17 @@ func TestScopeCoverageProofSurfacesWatcherGapInvalidationWarmingAndDetach(t *tes
 	if len(itUnwatched.Frontier()) == 0 || itUnwatched.Frontier()[0].Reason != FrontierWatcherGap {
 		t.Fatalf("unwatched root frontier=%+v want FrontierWatcherGap", itUnwatched.Frontier())
 	}
+	if cands := collectAllCandidates(t, t.Context(), itUnwatched); len(cands) != 0 {
+		t.Fatalf("unwatched root emitted %d indexed candidates overlapping FrontierWatcherGap", len(cands))
+	}
 	testutil.FailErr(t, "close unwatched it", itUnwatched.Close())
 
 	// 2. Watched + settled root -> Clean proof, empty frontier, then stale negative + detach.
-	rootPath := t.TempDir()
-	c := New()
-	c.Trees.treeDir = t.TempDir()
-	t.Cleanup(func() { testutil.FailErr(t, "drain watched", c.Drain(context.Background())) })
-	repochangetest.Watch(t, rootPath)
-	root := Root{ID: "proof-root", Path: rootPath}
+	c, root, startWatch := newTestCatalogWithWatch(t, "proof-root")
+	rootPath := root.Path
 	writeIndexFile(t, rootPath, "src/a.go", "package src\n")
 	testutil.FailErr(t, "symlink", os.Symlink("a.go", filepath.Join(rootPath, "src/link.go")))
+	startWatch()
 	reader := waitIndex(t, c, root)
 
 	itClean, err := reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
@@ -474,7 +664,7 @@ func TestScopeCoverageProofSurfacesWatcherGapInvalidationWarmingAndDetach(t *tes
 	}
 	testutil.FailErr(t, "close clean", itClean.Close())
 
-	// FollowSymlinks surfaces FrontierSymlinkBoundary.
+	// FollowSymlinks surfaces FrontierSymlinkBoundary and omits symlink from indexed candidates.
 	itSym, err := reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
 		Scope:          FileScope{Audience: HumanAudience, IncludeHidden: true},
 		FollowSymlinks: true,
@@ -482,6 +672,10 @@ func TestScopeCoverageProofSurfacesWatcherGapInvalidationWarmingAndDetach(t *tes
 	testutil.FailErr(t, "open follow symlinks", err)
 	if len(itSym.Frontier()) != 1 || itSym.Frontier()[0].Path != "src/link.go" || itSym.Frontier()[0].Reason != FrontierSymlinkBoundary {
 		t.Fatalf("symlink frontier=%+v", itSym.Frontier())
+	}
+	symCands := candidatePaths(collectAllCandidates(t, t.Context(), itSym))
+	if slices.Contains(symCands, "src/link.go") {
+		t.Fatalf("indexed candidates overlapped FrontierSymlinkBoundary: %v", symCands)
 	}
 	testutil.FailErr(t, "close sym", itSym.Close())
 
@@ -547,6 +741,11 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	root.ID = "cand-telemetry-root"
 	writeIndexFile(t, root.Path, "src/a.go", "package src\n")
 	writeIndexFile(t, root.Path, "src/b.go", "package src\n")
+	repochangetest.Watch(t, root.Path)
+	testutil.WaitFor(t, "watcher coverage complete", func() bool {
+		cov := repochange.Coverage(root.Path)
+		return cov.Watching && cov.Complete && !cov.Faulted
+	})
 	waitIndex(t, c, root)
 
 	walks := func() (started, full, completed int64) {
@@ -560,9 +759,9 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	beforeWork, err := c.Trees.ProductWorkCounters(t.Context(), "p", root)
 	testutil.FailErr(t, "product counters before", err)
 	beforeExamined := catalogQueryRowsExamined.Count(root.ID)
-	beforeFrontier := catalogFrontierVisits.Count(root.ID)
+	beforeReturned := catalogQueryRowsReturned.Count(root.ID)
 
-	// Warm lookup: zero new catalog walks, increments QueryRowsExamined.
+	// Warm lookup: zero new catalog walks, increments QueryRowsExamined and QueryRowsReturned.
 	it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, time.Second, PathCandidateQuery{
 		Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
 		RequiredLiterals:      []string{".go"},
@@ -573,8 +772,6 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("warm lookup got %d candidates, want 2", len(got))
 	}
-	err = it.VisitFrontier(t.Context(), func(LiveFrontierScope) error { return nil })
-	testutil.FailErr(t, "visit frontier", err)
 	stats := it.Stats()
 	testutil.FailErr(t, "close warm it", it.Close())
 
@@ -584,31 +781,54 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	}
 	afterWork, err := c.Trees.ProductWorkCounters(t.Context(), "p", root)
 	testutil.FailErr(t, "product counters after", err)
-	if stats.QueryRowsExamined == 0 || afterWork.QueryRowsExamined <= beforeWork.QueryRowsExamined {
+	if stats.QueryRowsExamined == 0 || afterWork.QueryRowsExamined <= beforeWork.QueryRowsExamined || catalogQueryRowsExamined.Count(root.ID) <= beforeExamined {
 		t.Fatalf("expected QueryRowsExamined > 0: stats=%+v before=%d after=%d", stats, beforeWork.QueryRowsExamined, afterWork.QueryRowsExamined)
 	}
-	if catalogQueryRowsExamined.Count(root.ID) <= beforeExamined {
-		t.Fatalf("global catalog_query_rows_examined did not increment")
-	}
-	if stats.FrontierVisits == 0 || afterWork.FrontierVisits <= beforeWork.FrontierVisits || catalogFrontierVisits.Count(root.ID) <= beforeFrontier {
-		t.Fatalf("expected FrontierVisits > 0: stats=%+v work=%+v", stats, afterWork)
+	if stats.QueryRowsReturned != 2 || afterWork.QueryRowsReturned != beforeWork.QueryRowsReturned+2 || catalogQueryRowsReturned.Count(root.ID) != beforeReturned+2 {
+		t.Fatalf("expected QueryRowsReturned=2: stats=%+v work=%+v", stats, afterWork)
 	}
 
-	// Ordinary named invalidation: zero new full passes.
-	writeIndexFile(t, root.Path, "src/c.go", "package src\n")
-	c.InvalidateRoot(root.Path, "src")
-	waitIndex(t, c, root)
-	s2, f2, c2 := walks()
-	if s2 != s0+1 || f2 != f0 || c2 != c0+1 {
-		t.Fatalf("named invalidation walks=(%d,%d,%d) want (%d,%d,%d)", s2, f2, c2, s0+1, f0, c0+1)
+	// Frontier visit telemetry stays separate from catalog pass counters.
+	beforeFrontier := catalogFrontierVisits.Count(root.ID)
+	itUnrep, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, time.Second, PathCandidateQuery{
+		Scope:           FileScope{Audience: HumanAudience, IncludeHidden: true},
+		Unrepresentable: true,
+	})
+	testutil.FailErr(t, "open frontier visit", err)
+	testutil.FailErr(t, "visit frontier", itUnrep.VisitFrontier(t.Context(), func(LiveFrontierScope) error { return nil }))
+	testutil.FailErr(t, "close frontier visit", itUnrep.Close())
+	if catalogFrontierVisits.Count(root.ID) <= beforeFrontier {
+		t.Fatal("expected catalog_frontier_visits to increment")
+	}
+
+	// Ordinary named invalidation on a root without unattributed epoch drift:
+	// zero new full passes (started=2, full=1, completed=2).
+	cNamed, namedRoot := indexFixture(t)
+	namedRoot.ID = "cand-named-inv-root"
+	writeIndexFile(t, namedRoot.Path, "src/a.go", "package src\n")
+	waitIndex(t, cNamed, namedRoot)
+	namedWalks := func() (started, full, completed int64) {
+		return catalogWalksStarted.Count(namedRoot.ID), catalogWalksFull.Count(namedRoot.ID), catalogWalksCompleted.Count(namedRoot.ID)
+	}
+	ns0, nf0, nc0 := namedWalks()
+	if ns0 != 1 || nf0 != 1 || nc0 != 1 {
+		t.Fatalf("named root initial walks=(%d,%d,%d) want (1,1,1)", ns0, nf0, nc0)
+	}
+	writeIndexFile(t, namedRoot.Path, "src/c.go", "package src\n")
+	cNamed.InvalidateRoot(namedRoot.Path, "src")
+	waitIndex(t, cNamed, namedRoot)
+	ns1, nf1, nc1 := namedWalks()
+	if ns1 != 2 || nf1 != 1 || nc1 != 2 {
+		t.Fatalf("named invalidation walks=(%d,%d,%d) want (2,1,2)", ns1, nf1, nc1)
 	}
 }
 
 func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
-	c, root := indexFixture(t)
+	c, root, startWatch := newTestCatalogWithWatch(t, "concurrent-root")
 	for i := range 30 {
 		writeIndexFile(t, root.Path, path.Join("pkg", "file_"+string(rune('a'+i%26))+".go"), "package pkg\n")
 	}
+	startWatch()
 	waitIndex(t, c, root)
 
 	// Cancellation mid-iteration returns context.Canceled.
@@ -651,6 +871,10 @@ func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
 				}
 				for {
 					p, nextErr := rIt.NextPage(t.Context())
+					if errors.Is(nextErr, ErrCoverageInvalidated) {
+						// Mid-iteration invalidation is expected under concurrent mutation.
+						break
+					}
 					if nextErr != nil {
 						t.Errorf("reader %d next: %v", id, nextErr)
 						break

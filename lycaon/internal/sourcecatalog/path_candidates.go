@@ -145,13 +145,15 @@ type PathCandidateQuery struct {
 // PathCandidateStats tracks query work separately from catalog pass counters.
 type PathCandidateStats struct {
 	QueryRowsExamined int64
-	RowsReturned      int64
+	QueryRowsReturned int64
 	FrontierScopes    int64
 	FrontierVisits    int64
+	PeakBuffered      int
 }
 
 var (
 	catalogQueryRowsExamined = workcount.For("catalog_query_rows_examined")
+	catalogQueryRowsReturned = workcount.For("catalog_query_rows_returned")
 	catalogFrontierVisits    = workcount.For("catalog_frontier_visits")
 )
 
@@ -170,6 +172,17 @@ type compiledCandidateQuery struct {
 	selective        bool
 	provenExclusion  bool
 	pageSize         int
+
+	// Compiled Go-side necessary-condition filters used when streaming DFS
+	// handles broad selective queries without unbounded buffering.
+	basenameExact            string
+	basenameExactFold        bool
+	basenamePrefix           string
+	basenamePrefixFold       bool
+	requiredLiterals         []string
+	literalsFold             bool
+	subsequence              string
+	subsequenceCaseSensitive bool
 }
 
 func compilePathCandidateQuery(q PathCandidateQuery) compiledCandidateQuery {
@@ -222,10 +235,14 @@ func (c *compiledCandidateQuery) compileNamePredicates(q PathCandidateQuery) {
 		if q.BasenameCaseSensitive {
 			c.predicateClauses = append(c.predicateClauses, "name=?")
 			c.predicateArgs = append(c.predicateArgs, q.BasenameExact)
+			c.basenameExact = q.BasenameExact
 			c.selective = true
 		} else if isASCII(q.BasenameExact) {
+			folded := strings.ToLower(q.BasenameExact)
 			c.predicateClauses = append(c.predicateClauses, "search_name=?")
-			c.predicateArgs = append(c.predicateArgs, strings.ToLower(q.BasenameExact))
+			c.predicateArgs = append(c.predicateArgs, folded)
+			c.basenameExact = folded
+			c.basenameExactFold = true
 			c.selective = true
 		} else {
 			c.provenExclusion = false
@@ -235,10 +252,14 @@ func (c *compiledCandidateQuery) compileNamePredicates(q PathCandidateQuery) {
 		if q.BasenameCaseSensitive {
 			c.predicateClauses = append(c.predicateClauses, "name GLOB ?")
 			c.predicateArgs = append(c.predicateArgs, pathGlobLiteral(q.BasenamePrefix)+"*")
+			c.basenamePrefix = q.BasenamePrefix
 			c.selective = true
 		} else if isASCII(q.BasenamePrefix) {
+			folded := strings.ToLower(q.BasenamePrefix)
 			c.predicateClauses = append(c.predicateClauses, "search_name GLOB ?")
-			c.predicateArgs = append(c.predicateArgs, pathGlobLiteral(strings.ToLower(q.BasenamePrefix))+"*")
+			c.predicateArgs = append(c.predicateArgs, pathGlobLiteral(folded)+"*")
+			c.basenamePrefix = folded
+			c.basenamePrefixFold = true
 			c.selective = true
 		} else {
 			c.provenExclusion = false
@@ -247,6 +268,7 @@ func (c *compiledCandidateQuery) compileNamePredicates(q PathCandidateQuery) {
 }
 
 func (c *compiledCandidateQuery) compileLiteralPredicates(q PathCandidateQuery) {
+	c.literalsFold = !q.LiteralsCaseSensitive
 	for _, lit := range q.RequiredLiterals {
 		if lit == "" {
 			continue
@@ -254,10 +276,13 @@ func (c *compiledCandidateQuery) compileLiteralPredicates(q PathCandidateQuery) 
 		if q.LiteralsCaseSensitive {
 			c.predicateClauses = append(c.predicateClauses, "instr(path,?)>0")
 			c.predicateArgs = append(c.predicateArgs, lit)
+			c.requiredLiterals = append(c.requiredLiterals, lit)
 			c.selective = true
 		} else if isASCII(lit) {
+			folded := strings.ToLower(lit)
 			c.predicateClauses = append(c.predicateClauses, "instr(search_path,?)>0")
-			c.predicateArgs = append(c.predicateArgs, strings.ToLower(lit))
+			c.predicateArgs = append(c.predicateArgs, folded)
+			c.requiredLiterals = append(c.requiredLiterals, folded)
 			c.selective = true
 		} else {
 			c.provenExclusion = false
@@ -295,6 +320,8 @@ func (c *compiledCandidateQuery) compileSubsequencePredicate(q PathCandidateQuer
 	}
 	c.predicateClauses = append(c.predicateClauses, col+" GLOB ?")
 	c.predicateArgs = append(c.predicateArgs, pattern.String())
+	c.subsequence = sub
+	c.subsequenceCaseSensitive = q.SubsequenceCaseSensitive
 	c.selective = true
 }
 
@@ -325,36 +352,99 @@ func (c compiledCandidateQuery) matchesCandidate(cand PathCandidate) bool {
 			return false
 		}
 	}
+	return c.matchesSelective(cand)
+}
+
+func (c compiledCandidateQuery) matchesSelective(cand PathCandidate) bool {
+	if c.basenameExact != "" {
+		name := cand.Name
+		if c.basenameExactFold {
+			name = strings.ToLower(name)
+		}
+		if name != c.basenameExact {
+			return false
+		}
+	}
+	if c.basenamePrefix != "" {
+		name := cand.Name
+		if c.basenamePrefixFold {
+			name = strings.ToLower(name)
+		}
+		if !strings.HasPrefix(name, c.basenamePrefix) {
+			return false
+		}
+	}
+	if len(c.requiredLiterals) > 0 {
+		target := cand.Path
+		if c.literalsFold {
+			target = strings.ToLower(target)
+		}
+		for _, lit := range c.requiredLiterals {
+			if !strings.Contains(target, lit) {
+				return false
+			}
+		}
+	}
+	if c.subsequence != "" {
+		target := cand.Path
+		if !c.subsequenceCaseSensitive {
+			target = strings.ToLower(target)
+		}
+		if !hasSubsequence(target, c.subsequence) {
+			return false
+		}
+	}
 	return true
+}
+
+func hasSubsequence(haystack, needle string) bool {
+	j := 0
+	for i := 0; i < len(haystack) && j < len(needle); i++ {
+		if haystack[i] == needle[j] {
+			j++
+		}
+	}
+	return j == len(needle)
+}
+
+func selectiveProbeWindow(pageSize int) int {
+	return min(TreeFilePageLimit, max(pageSize*4, 64))
 }
 
 // PathCandidateIterator pages authorized path candidates from a pinned catalog
 // generation in component-wise traversal order alongside disjoint live frontiers.
 type PathCandidateIterator struct {
-	reader      *IndexReader
-	ownsReader  bool
-	root        Root
-	status      TreeStatus
-	proof       ScopeCoverageProof
-	frontier    []LiveFrontierScope
-	invalidDirs map[string]struct{}
-	compiled    compiledCandidateQuery
-	stats       PathCandidateStats
+	reader         *IndexReader
+	ownsReader     bool
+	root           Root
+	status         TreeStatus
+	proof          ScopeCoverageProof
+	frontier       []LiveFrontierScope
+	invalidDirs    map[string]struct{}
+	validParents   map[string]bool
+	compiled       compiledCandidateQuery
+	stats          PathCandidateStats
+	subtreeDirMode uint32
+	lastEmitted    string
+	invalidated    bool
 
-	// DFS state for streaming non-selective scans over node_children(parent, path).
+	// DFS state for streaming scans over node_children(parent, path).
 	dfsInit  bool
 	dfsStack []dfsFrame
 
-	// Selective scan state: paged from SQLite, sorted in traversal order, served in pages.
-	selLoaded bool
-	selItems  []PathCandidate
-	selPos    int
+	// Bounded selective probe state: holds at most selectiveProbeWindow(pageSize)
+	// items for sparse queries; broad queries fall back immediately to DFS.
+	selProbed      bool
+	selFallbackDFS bool
+	selItems       []PathCandidate
+	selPos         int
 
 	done bool
 }
 
 type dfsFrame struct {
 	dir     string
+	mode    uint32
 	after   string
 	batch   []PathCandidate
 	idx     int
@@ -427,6 +517,15 @@ func (r *IndexReader) openPathCandidates(ctx context.Context, query PathCandidat
 		},
 	}
 	it.recordExamined(examined)
+	// Record observed mode of subtree root if it is a directory for live access revalidation.
+	var mode uint32
+	var isDir, isSymlink bool
+	if err := r.tx.QueryRowContext(ctx, "SELECT mode,is_dir,symlink FROM nodes WHERE path=? AND indexed=1", compiled.subtree).Scan(&mode, &isDir, &isSymlink); err == nil {
+		it.recordExamined(1)
+		if isDir && !isSymlink {
+			it.subtreeDirMode = mode
+		}
+	}
 	return it, nil
 }
 
@@ -460,6 +559,8 @@ func (it *PathCandidateIterator) Status() TreeStatus            { return it.stat
 func (it *PathCandidateIterator) Root() Root                    { return it.root }
 func (it *PathCandidateIterator) Proof() ScopeCoverageProof     { return it.proof }
 func (it *PathCandidateIterator) Stats() PathCandidateStats     { return it.stats }
+func (it *PathCandidateIterator) LastEmittedPath() string       { return it.lastEmitted }
+func (it *PathCandidateIterator) Invalidated() bool             { return it.invalidated }
 func (it *PathCandidateIterator) Frontier() []LiveFrontierScope { return slices.Clone(it.frontier) }
 
 // RecordFrontierVisit records live traversal visits against the iterator and
@@ -524,9 +625,28 @@ func (it *PathCandidateIterator) recordExamined(n int64) {
 	}
 }
 
+func (it *PathCandidateIterator) recordReturned(n int64) {
+	if n <= 0 {
+		return
+	}
+	it.stats.QueryRowsReturned += n
+	if it.reader != nil && it.reader.store != nil {
+		it.reader.store.work.queryRowsReturned.Add(n)
+		catalogQueryRowsReturned.Add(it.reader.store.root.ID, n)
+	}
+}
+
+func (it *PathCandidateIterator) recordBuffered(n int) {
+	if n > it.stats.PeakBuffered {
+		it.stats.PeakBuffered = n
+	}
+}
+
 // NextPage returns the next page of PathCandidates in component-wise traversal
-// order, bounded by PageSize (at most TreeFilePageLimit). Returns (nil, nil)
-// when exhausted.
+// order, bounded by PageSize (at most TreeFilePageLimit). It revalidates
+// coverage on every page and returns ErrCoverageInvalidated if the generation,
+// invalidation epoch, watcher coverage, directory access, or root attachment
+// changed mid-iteration. Returns (nil, nil) when exhausted.
 func (it *PathCandidateIterator) NextPage(ctx context.Context) ([]PathCandidate, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -534,18 +654,41 @@ func (it *PathCandidateIterator) NextPage(ctx context.Context) ([]PathCandidate,
 	if it == nil || it.done || it.reader == nil {
 		return nil, nil
 	}
-	if it.compiled.selective {
-		return it.nextSelectivePage(ctx)
+	if it.inFrontier(it.compiled.subtree) {
+		it.done = true
+		return nil, nil
 	}
-	return it.nextDFSPage(ctx)
+	if err := it.revalidateForDelivery(ctx); err != nil {
+		return nil, err
+	}
+	var page []PathCandidate
+	var err error
+	if it.compiled.selective && !it.selFallbackDFS {
+		page, err = it.nextSelectivePage(ctx)
+	} else {
+		page, err = it.nextDFSPage(ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(page) > 0 {
+		it.lastEmitted = page[len(page)-1].Path
+		it.recordReturned(int64(len(page)))
+	}
+	return page, nil
 }
 
 func (it *PathCandidateIterator) nextSelectivePage(ctx context.Context) ([]PathCandidate, error) {
-	if !it.selLoaded {
-		if err := it.loadSelectiveCandidates(ctx); err != nil {
+	if !it.selProbed {
+		it.selProbed = true
+		fellBack, err := it.probeSelectiveCandidates(ctx)
+		if err != nil {
 			return nil, err
 		}
-		it.selLoaded = true
+		if fellBack {
+			it.selFallbackDFS = true
+			return it.nextDFSPage(ctx)
+		}
 	}
 	if it.selPos >= len(it.selItems) {
 		it.done = true
@@ -554,14 +697,18 @@ func (it *PathCandidateIterator) nextSelectivePage(ctx context.Context) ([]PathC
 	end := min(it.selPos+it.compiled.pageSize, len(it.selItems))
 	page := slices.Clone(it.selItems[it.selPos:end])
 	it.selPos = end
-	it.stats.RowsReturned += int64(len(page))
 	if it.selPos >= len(it.selItems) {
 		it.done = true
 	}
 	return page, nil
 }
 
-func (it *PathCandidateIterator) loadSelectiveCandidates(ctx context.Context) error {
+// probeSelectiveCandidates performs one bounded SQLite probe up to window+1
+// rows. Sparse selective queries fit within the window and sort in traversal
+// order; broad queries discard the buffer immediately and fall back to bounded
+// streaming DFS.
+func (it *PathCandidateIterator) probeSelectiveCandidates(ctx context.Context) (bool, error) {
+	window := selectiveProbeWindow(it.compiled.pageSize)
 	clauses := []string{"indexed=1"}
 	var args []any
 	if it.compiled.scope.Audience != HumanAudience {
@@ -587,40 +734,42 @@ func (it *PathCandidateIterator) loadSelectiveCandidates(ctx context.Context) er
 	}
 	clauses = append(clauses, it.compiled.predicateClauses...)
 	args = append(args, it.compiled.predicateArgs...)
-	baseWhere := strings.Join(clauses, " AND ")
+	args = append(args, window+1)
 
-	after := ""
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		pageArgs := make([]any, 0, len(args)+2)
-		pageArgs = append(pageArgs, args...)
-		pageArgs = append(pageArgs, after, it.compiled.pageSize)
-		// #nosec G202 -- clauses are internal fixed templates; all values are bound.
-		rows, err := it.reader.tx.QueryContext(ctx,
-			"SELECT "+candidateColumns+" FROM nodes WHERE "+baseWhere+" AND path>? ORDER BY path LIMIT ?",
-			pageArgs...)
-		if err != nil {
-			return err
-		}
-		scanned, lastPath, err := it.scanCandidateRows(rows, true)
-		_ = rows.Close()
-		if err != nil {
-			return err
-		}
-		if len(scanned) > 0 {
-			it.selItems = append(it.selItems, scanned...)
-		}
-		if lastPath == "" {
-			break
-		}
-		after = lastPath
+	// #nosec G202 -- clauses are internal fixed templates; all values are bound.
+	rows, err := it.reader.tx.QueryContext(ctx,
+		"SELECT "+candidateColumns+" FROM nodes WHERE "+strings.Join(clauses, " AND ")+" ORDER BY path LIMIT ?",
+		args...)
+	if err != nil {
+		return false, err
 	}
-	slices.SortFunc(it.selItems, func(a, b PathCandidate) int {
+	scanned, _, rawCount, err := it.scanCandidateRowsCounted(ctx, rows, true)
+	_ = rows.Close()
+	if err != nil {
+		return false, err
+	}
+	if rawCount > window {
+		// Broad selective result: discard probe buffer and stream via bounded DFS.
+		return true, nil
+	}
+	// Honest work accounting: a covering scan that reached EOF examined the
+	// indexed population in SQLite even when few or zero rows matched.
+	if it.compiled.hasCoveringScan() {
+		var totalIndexed int64
+		if err := it.reader.tx.QueryRowContext(ctx, "SELECT files FROM totals WHERE id=1").Scan(&totalIndexed); err == nil && totalIndexed > int64(rawCount) {
+			it.recordExamined(totalIndexed - int64(rawCount))
+		}
+	}
+	slices.SortFunc(scanned, func(a, b PathCandidate) int {
 		return CompareTraversalOrder(a.Path, b.Path)
 	})
-	return nil
+	it.selItems = scanned
+	it.recordBuffered(len(scanned))
+	return false, nil
+}
+
+func (c compiledCandidateQuery) hasCoveringScan() bool {
+	return len(c.requiredLiterals) > 0 || c.subsequence != ""
 }
 
 func (it *PathCandidateIterator) nextDFSPage(ctx context.Context) ([]PathCandidate, error) {
@@ -631,7 +780,7 @@ func (it *PathCandidateIterator) nextDFSPage(ctx context.Context) ([]PathCandida
 		if err != nil {
 			return nil, err
 		}
-		if !found {
+		if !found || it.inFrontier(rootCand.Path) {
 			it.done = true
 			return nil, nil
 		}
@@ -639,7 +788,7 @@ func (it *PathCandidateIterator) nextDFSPage(ctx context.Context) ([]PathCandida
 			page = append(page, rootCand)
 		}
 		if it.shouldDescend(rootCand) {
-			it.dfsStack = append(it.dfsStack, dfsFrame{dir: rootCand.Path})
+			it.dfsStack = append(it.dfsStack, dfsFrame{dir: rootCand.Path, mode: rootCand.Mode})
 		}
 	}
 	for len(page) < it.compiled.pageSize && len(it.dfsStack) > 0 {
@@ -663,6 +812,7 @@ func (it *PathCandidateIterator) nextDFSPage(ctx context.Context) ([]PathCandida
 			if lastPath != "" {
 				frame.after = lastPath
 			}
+			it.recordBuffered(it.currentDFSBuffered())
 			if len(batch) == 0 {
 				if eof {
 					it.dfsStack = it.dfsStack[:len(it.dfsStack)-1]
@@ -672,23 +822,38 @@ func (it *PathCandidateIterator) nextDFSPage(ctx context.Context) ([]PathCandida
 		}
 		child := frame.batch[frame.idx]
 		frame.idx++
+		if it.inFrontier(child.Path) {
+			continue
+		}
 		if it.compiled.matchesCandidate(child) {
 			page = append(page, child)
 		}
 		if it.shouldDescend(child) {
-			it.dfsStack = append(it.dfsStack, dfsFrame{dir: child.Path})
+			it.dfsStack = append(it.dfsStack, dfsFrame{dir: child.Path, mode: child.Mode})
 		}
 	}
 	if len(page) == 0 {
 		it.done = true
 		return nil, nil
 	}
-	it.stats.RowsReturned += int64(len(page))
 	return page, nil
+}
+
+func (it *PathCandidateIterator) currentDFSBuffered() int {
+	total := 0
+	for _, f := range it.dfsStack {
+		if f.idx < len(f.batch) {
+			total += len(f.batch) - f.idx
+		}
+	}
+	return total
 }
 
 func (it *PathCandidateIterator) shouldDescend(c PathCandidate) bool {
 	if c.Kind != EntryKindDir {
+		return false
+	}
+	if it.inFrontier(c.Path) {
 		return false
 	}
 	if it.compiled.hasMaxDepth && c.Depth >= it.compiled.maxDepth {
@@ -710,7 +875,7 @@ func (it *PathCandidateIterator) readSingleNode(ctx context.Context, rel string)
 		return PathCandidate{}, false, err
 	}
 	defer func() { _ = rows.Close() }()
-	scanned, _, err := it.scanCandidateRows(rows, false)
+	scanned, _, _, err := it.scanCandidateRowsCounted(ctx, rows, false)
 	if err != nil || len(scanned) == 0 {
 		return PathCandidate{}, false, err
 	}
@@ -725,19 +890,14 @@ func (it *PathCandidateIterator) readChildrenBatch(ctx context.Context, parent, 
 		return nil, "", true, err
 	}
 	defer func() { _ = rows.Close() }()
-	scanned, lastPath, rawCount, err := it.scanCandidateRowsCounted(rows, false)
+	scanned, lastPath, rawCount, err := it.scanCandidateRowsCounted(ctx, rows, false)
 	if err != nil {
 		return nil, "", true, err
 	}
 	return scanned, lastPath, rawCount < it.compiled.pageSize, nil
 }
 
-func (it *PathCandidateIterator) scanCandidateRows(rows *sql.Rows, applyFilter bool) ([]PathCandidate, string, error) {
-	scanned, lastPath, _, err := it.scanCandidateRowsCounted(rows, applyFilter)
-	return scanned, lastPath, err
-}
-
-func (it *PathCandidateIterator) scanCandidateRowsCounted(rows *sql.Rows, applyFilter bool) ([]PathCandidate, string, int, error) {
+func (it *PathCandidateIterator) scanCandidateRowsCounted(ctx context.Context, rows *sql.Rows, applyFilter bool) ([]PathCandidate, string, int, error) {
 	var out []PathCandidate
 	var lastPath string
 	var examined int64
@@ -755,6 +915,9 @@ func (it *PathCandidateIterator) scanCandidateRowsCounted(rows *sql.Rows, applyF
 		}
 		examined++
 		lastPath = c.Path
+		if it.inFrontier(c.Path) {
+			continue
+		}
 		c.RootID = it.root.ID
 		if c.Path == "." {
 			hidden = false
@@ -764,11 +927,12 @@ func (it *PathCandidateIterator) scanCandidateRowsCounted(rows *sql.Rows, applyF
 		c.AgentMetadata = agentMeta
 		c.Modified = time.Unix(0, modified).UTC()
 		c.TargetIsDir = isSymlink && isDir
-		parentObserved := c.Path == "." || (firstListed > 0 || c.Mode != 0)
-		if parentObserved && c.Parent != "" {
-			if _, bad := it.invalidDirs[c.Parent]; bad {
-				parentObserved = false
-			}
+
+		var parentObserved bool
+		if c.Path == "." {
+			parentObserved = it.proof.AncestorsValid && it.parentObservationValid(ctx, ".")
+		} else {
+			parentObserved = firstListed > 0 && it.parentObservationValid(ctx, c.Parent)
 		}
 		c.Kind = DeriveEntryKind(regular, isDir, isSymlink, c.Mode, parentObserved)
 		if !applyFilter || it.compiled.matchesCandidate(c) {
