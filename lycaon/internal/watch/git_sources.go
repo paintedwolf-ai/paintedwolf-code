@@ -209,7 +209,7 @@ func reconcileGitRefAlternative(s *Store, ctx context.Context, reg Registration,
 		"after_oid":  oid,
 		"deleted":    !exists,
 	}
-	return emitSourceWatchMatch(s, ctx, reg, MatchInput{
+	return emitSourceWatchMatch(s, ctx, reg, MatchInput{Alternative: altIdx,
 		SourceKind:   "git_ref",
 		OccurrenceID: occID,
 		Outcome:      "satisfied",
