@@ -324,6 +324,85 @@ func TestA13PortableConfigWritesEndToEnd(t *testing.T) {
 	}
 }
 
+// TestA13ScalarTargetValidationPrecedesSecretResolution verifies that
+// value-independent scalar target errors (incompatible parent, invalid array
+// index, nonscalar leaf, absent guarded target) produce ZERO secret lookups,
+// unchanged disk bytes, and zero new custody entries through native dispatch,
+// while allowed new leaf creation and guarded rotation still succeed.
+func TestA13ScalarTargetValidationPrecedesSecretResolution(t *testing.T) {
+	allEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
+	testutil.FailErr(t, "effects", err)
+	h := newA13Harness(t, sandbox.ToolProfile{ID: "implement", CommandEffects: allEffects})
+
+	escapedOld := strings.ReplaceAll(strings.ReplaceAll(h.oldVal, `\`, `\\`), `"`, `\"`)
+	yamlFile := filepath.Join(h.fixture.Dir, "target.yaml")
+	initial := "scalar_parent: hello\nitems:\n  - one\nnested:\n  child: val\n  password: \"" + escapedOld + "\"\n"
+	testutil.FailErr(t, "seed target.yaml", os.WriteFile(yamlFile, []byte(initial), 0o600))
+
+	impossibleCases := []struct {
+		name string
+		cmd  string
+	}{
+		{"incompatible_parent_key_on_scalar", `yq -i --arg v "$NEW" '.scalar_parent.sub = $v' target.yaml`},
+		{"incompatible_parent_index_on_map", `yq -i --arg v "$NEW" '.nested[0] = $v' target.yaml`},
+		{"invalid_array_index_out_of_range", `yq -i --arg v "$NEW" '.items[5] = $v' target.yaml`},
+		{"nonscalar_leaf_map", `yq -i --arg v "$NEW" '.nested = $v' target.yaml`},
+		{"nonscalar_leaf_array", `yq -i --arg v "$NEW" '.items = $v' target.yaml`},
+		{"absent_guarded_target", `yq -i --arg old "$OLD" --arg v "$NEW" 'select(.nested.missing == $old) | .nested.missing = $v' target.yaml`},
+		{"absent_guarded_parent", `yq -i --arg old "$OLD" --arg v "$NEW" 'select(.nope.password == $old) | .nope.password = $v' target.yaml`},
+	}
+
+	usesBefore, err := h.sec.Service.Uses(t.Context(), "proj-a13", h.newRef, 0)
+	testutil.FailErr(t, "uses before", err)
+
+	for _, tc := range impossibleCases {
+		t.Run(tc.name, func(t *testing.T) {
+			callsBefore := h.resolveCalls.Load()
+			out, raw, runErr := h.run(t.Context(), tc.cmd)
+			if runErr == nil && out.Status == 0 {
+				t.Fatalf("%s unexpectedly succeeded: %s", tc.name, raw)
+			}
+			if h.resolveCalls.Load() != callsBefore {
+				t.Fatalf("%s triggered %d secret lookup(s), want 0", tc.name, h.resolveCalls.Load()-callsBefore)
+			}
+			disk, err := os.ReadFile(yamlFile)
+			testutil.FailErr(t, "read target.yaml", err)
+			if string(disk) != initial {
+				t.Fatalf("%s mutated target.yaml: got %q", tc.name, string(disk))
+			}
+			exposure.Absent(t, raw, h.oldVal)
+			exposure.Absent(t, raw, h.newVal)
+		})
+	}
+
+	usesAfterDenied, err := h.sec.Service.Uses(t.Context(), "proj-a13", h.newRef, 0)
+	testutil.FailErr(t, "uses after denied", err)
+	if len(usesAfterDenied.Items) != len(usesBefore.Items) {
+		t.Fatalf("denied scalar targets created %d new custody records, want 0", len(usesAfterDenied.Items)-len(usesBefore.Items))
+	}
+
+	// Positive control 1: allowed new leaf creation inside an existing mapping.
+	out, raw, err := h.run(t.Context(), `yq -i --arg v "$NEW" '.nested.added_token = $v' target.yaml`)
+	testutil.FailErr(t, "new leaf creation", err)
+	if out.Status != 0 {
+		t.Fatalf("new leaf creation failed: status=%d raw=%s", out.Status, raw)
+	}
+	disk, err := os.ReadFile(yamlFile)
+	testutil.FailErr(t, "read target.yaml after add", err)
+	if !strings.Contains(string(disk), "added_token:") {
+		t.Fatalf("target.yaml missing added_token: %q", string(disk))
+	}
+
+	// Positive control 2: guarded rotation succeeds.
+	out, raw, err = h.run(t.Context(), `yq -i --arg old "$OLD" --arg v "$NEW" 'select(.nested.password == $old) | .nested.password = $v' target.yaml`)
+	testutil.FailErr(t, "guarded rotation control", err)
+	if out.Status != 0 {
+		t.Fatalf("guarded rotation control failed: status=%d raw=%s", out.Status, raw)
+	}
+	exposure.Absent(t, raw, h.oldVal)
+	exposure.Absent(t, raw, h.newVal)
+}
+
 // TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks verifies that
 // explicit profile denies (write, edit, jq_edit) and read-only profiles block
 // portable secret writes with zero secret resolutions.

@@ -108,6 +108,15 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 				"path": displayPath, "count": doc.DocumentCount(),
 			})
 		}
+		matched, err := doc.ValidateScalarTarget(req.ScalarAssign.Path, req.ScalarAssign.OldRefID != "")
+		if err != nil {
+			return Result{}, err
+		}
+		if !matched {
+			return Result{}, safecmd.Reject("JQ_EDIT_EMPTY", map[string]any{
+				"path": displayPath, "query": req.ScalarAssign.Query,
+			})
+		}
 	case KindGuardedLineReplace:
 		if req.GuardedLine == nil {
 			return Result{}, errors.New("managed line replacement details missing")

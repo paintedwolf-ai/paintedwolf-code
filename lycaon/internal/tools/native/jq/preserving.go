@@ -75,6 +75,101 @@ func (d *PreservingDocument) Encode(query string, values []any) (string, error) 
 	return out, nil
 }
 
+// ValidateScalarTarget performs all value-independent path traversal, parent
+// type, array bounds, and scalar-leaf checks on a single-document file before
+// any secret resolution occurs. When hasOldGuard is true, an absent path,
+// incompatible parent, out-of-range index, or non-string leaf reports
+// matched=false with err=nil so the caller emits JQ_EDIT_EMPTY with zero
+// secret lookups. When hasOldGuard is false, new leaf key creation inside an
+// existing mapping is permitted.
+func (d *PreservingDocument) ValidateScalarTarget(steps []ScalarPathStep, hasOldGuard bool) (matched bool, err error) {
+	if len(steps) == 0 {
+		return false, safecmd.Reject("JQ_QUERY_INVALID", map[string]any{"detail": "scalar assignment requires a non-empty field or index path"})
+	}
+	inputs := d.doc.inputs()
+	if len(inputs) != 1 {
+		return false, safecmd.Reject("JQ_EDIT_RESULT_COUNT", map[string]any{"path": d.path, "count": len(inputs)})
+	}
+	ok, verr := validateScalarAt(inputs[0], steps, hasOldGuard)
+	if verr != nil {
+		return false, safecmd.Reject("JQ_EDIT_ENCODE", map[string]any{"path": d.path, "format": d.format, "detail": verr.Error()})
+	}
+	return ok, nil
+}
+
+func validateScalarAt(node any, steps []ScalarPathStep, hasOldGuard bool) (bool, error) {
+	step := steps[0]
+	last := len(steps) == 1
+	if step.IsIndex {
+		arr, ok := node.([]any)
+		if !ok {
+			if hasOldGuard {
+				return false, nil
+			}
+			return false, fmt.Errorf("index [%d] requires an array", step.Index)
+		}
+		if step.Index < 0 || step.Index >= len(arr) {
+			if hasOldGuard {
+				return false, nil
+			}
+			return false, fmt.Errorf("index [%d] is out of range", step.Index)
+		}
+		if last {
+			if !checkScalarTargetShape(arr[step.Index], true, hasOldGuard) {
+				if hasOldGuard {
+					return false, nil
+				}
+				return false, fmt.Errorf("target at index [%d] is not a scalar", step.Index)
+			}
+			return true, nil
+		}
+		return validateScalarAt(arr[step.Index], steps[1:], hasOldGuard)
+	}
+	obj, ok := node.(map[string]any)
+	if !ok {
+		if hasOldGuard {
+			return false, nil
+		}
+		return false, fmt.Errorf("field %q requires an object", step.Key)
+	}
+	existing, exists := obj[step.Key]
+	if last {
+		if !checkScalarTargetShape(existing, exists, hasOldGuard) {
+			if hasOldGuard {
+				return false, nil
+			}
+			return false, fmt.Errorf("target field %q is not a scalar", step.Key)
+		}
+		return true, nil
+	}
+	if !exists {
+		if hasOldGuard {
+			return false, nil
+		}
+		return false, fmt.Errorf("parent field %q does not exist", step.Key)
+	}
+	return validateScalarAt(existing, steps[1:], hasOldGuard)
+}
+
+func checkScalarTargetShape(existing any, exists bool, hasOldGuard bool) bool {
+	if hasOldGuard {
+		if !exists {
+			return false
+		}
+		_, ok := existing.(string)
+		return ok
+	}
+	if !exists {
+		return true
+	}
+	switch existing.(type) {
+	case map[string]any, []any:
+		return false
+	default:
+		return true
+	}
+}
+
 // AssignScalar updates a single scalar string at steps in a single-document
 // file and re-encodes it in the source format. When oldValue is non-nil, the
 // existing scalar at steps must be a string equal to *oldValue; otherwise
