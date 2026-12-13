@@ -74,15 +74,22 @@ func (p *Provider) Profile() providerprofile.Profile { return p.profile }
 
 // Prepare projects a completion onto the block-structured wire.
 func (p *Provider) Prepare(req modelcall.CompletionRequest, stream bool) Request {
-	model := p.ResolveModel(req)
+	return p.prepareWithProvenance(&req, stream)
+}
+
+func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, stream bool) Request {
+	model := p.ResolveModel(*req)
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
-	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	proj := providerwire.ProjectPromptCache(req, p.profile.PromptCache, entry.EffectiveCapabilities())
+	preparedMsgs := providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
+	projReq := *req
+	projReq.Messages = preparedMsgs
+	proj := providerwire.ProjectPromptCache(projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
 	breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
-	system, messages := ProjectMessages(req.Messages, breakpoints, vision, req.Debug.SessionID, p.id, model)
+	system, messages, sysOrigins, msgOrigins := projectMessagesWithOrigins(preparedMsgs, breakpoints, vision, req.Debug.SessionID, p.id, model)
+	attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
 
-	out := p.resolveRequestControls(req, model)
+	out := p.resolveRequestControls(projReq, model)
 	out.System = system
 	out.Messages = messages
 	out.Stream = stream
@@ -112,12 +119,13 @@ func (p *Provider) newHTTPRequest(ctx context.Context, body []byte) (*http.Reque
 }
 
 func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	body, err := literaljson.Marshal(p.Prepare(req, false))
+	body, err := literaljson.Marshal(p.prepareWithProvenance(&req, false))
 	if err != nil {
 		return nil, err
 	}
-	req.ControlCapture.Record(body)
-	resp, err := p.doMessagesWithHTTPRetry(ctx, p.ResolveModel(req), body)
+	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectAnthropic, body)
+	var attemptSeq int
+	resp, err := p.doMessagesWithHTTPRetry(ctx, p.ResolveModel(req), req.ControlCapture, body, &attemptSeq)
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +142,9 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	if err != nil {
 		return nil, err
 	}
+	if attemptSeq > 0 {
+		req.ControlCapture.BindPhysicalAttemptUsage(attemptSeq, modelcall.AttemptOutcomeSucceeded, &out.Usage)
+	}
 	model := p.ResolveModel(req)
 	entry, _ := p.ModelEntry(model)
 	if !modelcall.CompletionHasPayload(out) {
@@ -146,19 +157,20 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 }
 
 func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	body, err := literaljson.Marshal(p.Prepare(req, true))
+	body, err := literaljson.Marshal(p.prepareWithProvenance(&req, true))
 	if err != nil {
 		return nil, err
 	}
-	req.ControlCapture.Record(body)
-	resp, err := p.doMessagesWithHTTPRetry(ctx, p.ResolveModel(req), body) //nolint:bodyclose // The reader goroutine closes the body.
+	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectAnthropic, body)
+	var attemptSeq int
+	resp, err := p.doMessagesWithHTTPRetry(ctx, p.ResolveModel(req), req.ControlCapture, body, &attemptSeq) //nolint:bodyclose // The reader goroutine closes the body.
 	if err != nil {
 		return nil, err
 	}
-	return p.streamFromResponse(ctx, req, resp), nil
+	return p.streamFromResponse(ctx, req, resp, attemptSeq), nil
 }
 
-func (p *Provider) doMessagesWithHTTPRetry(ctx context.Context, model string, body []byte) (*http.Response, error) {
+func (p *Provider) doMessagesWithHTTPRetry(ctx context.Context, model string, capture *modelcall.RequestControlCapture, body []byte, lastSeq *int) (*http.Response, error) {
 	return providerretry.RunProviderAttempts(ctx, providerretry.ProviderAttempt{
 		ProviderID:   p.id,
 		Model:        model,
@@ -169,7 +181,11 @@ func (p *Provider) doMessagesWithHTTPRetry(ctx context.Context, model string, bo
 			if err != nil {
 				return nil, err
 			}
-			return p.client.Do(httpReq)
+			resp, seq, err := providerwire.RecordHTTPAttempt(attemptCtx, capture, modelcall.WireDialectAnthropic, httpReq, body, p.client.Do)
+			if lastSeq != nil && seq > 0 {
+				*lastSeq = seq
+			}
+			return resp, err
 		},
 		Describe: anthropicHTTPError,
 	})
@@ -198,14 +214,23 @@ type anthropicStreamDelta struct {
 	StopReason  string `json:"stop_reason"`
 }
 
-func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.CompletionRequest, resp *http.Response) <-chan modelcall.StreamChunk {
+func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.CompletionRequest, resp *http.Response, attemptSeq int) <-chan modelcall.StreamChunk {
 	model := p.ResolveModel(req)
 	ch := make(chan modelcall.StreamChunk)
+	binder := modelcall.NewStreamAttemptBinder(req.ControlCapture, attemptSeq)
 	go func() {
 		defer close(ch)
 		defer func() { _ = resp.Body.Close() }()
 
 		var usage modelcall.TokenUsage
+		streamOutcome := modelcall.AttemptOutcomeUnknown
+		defer func() {
+			binder.ObserveUsage(usage)
+			if streamOutcome == modelcall.AttemptOutcomeUnknown && ctx.Err() != nil {
+				streamOutcome = modelcall.AttemptOutcomeCanceled
+			}
+			binder.Finish(streamOutcome)
+		}()
 		var inputReported bool
 		var stopReason string
 		toolAcc := make(map[int]*providerwire.StreamTool)
@@ -227,6 +252,7 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			}
 			var ev anthropicStreamEvent
 			if err := json.Unmarshal([]byte(payload), &ev); err != nil {
+				streamOutcome = modelcall.AttemptOutcomeFailed
 				modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: fmt.Errorf("anthropic: malformed SSE payload: %w", err), Done: true})
 				return
 			}
@@ -311,6 +337,7 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 					}
 				}
 			case "error":
+				streamOutcome = modelcall.AttemptOutcomeFailed
 				modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: fmt.Errorf("anthropic: stream error: %s", payload), Done: true})
 				return
 			case "message_stop":
@@ -318,10 +345,16 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			}
 		}
 		if err := failure.ClassifyStreamEnd(ctx, p.id, model, scanner.Err(), sawTerminal, sawOutput || len(toolAcc) > 0, "stream ended before message_stop", true); err != nil {
+			if ctx.Err() != nil {
+				streamOutcome = modelcall.AttemptOutcomeCanceled
+			} else {
+				streamOutcome = modelcall.AttemptOutcomeFailed
+			}
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: err, Usage: usage, Done: true})
 			return
 		}
 		if !sawOutput {
+			streamOutcome = modelcall.AttemptOutcomeFailed
 			entry, _ := p.ModelEntry(model)
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
 				Err: modelcall.EmptyOrTruncatedOutputError(
@@ -335,6 +368,7 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			return
 		}
 		if len(toolAcc) > 0 {
+			streamOutcome = modelcall.AttemptOutcomeSucceeded
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
 				ToolCalls:        providerwire.CollectToolCalls(toolAcc, stopReason == "max_tokens", true),
 				ReasoningDetails: anthropicReasoningDetails(reasoningBlocks),
@@ -344,6 +378,7 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			})
 			return
 		}
+		streamOutcome = modelcall.AttemptOutcomeSucceeded
 		modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Usage: usage, ReasoningDetails: anthropicReasoningDetails(reasoningBlocks), FinishReason: stopReason, Done: true, Err: modelcall.OutputTruncation(req, p.id, model, stopReason, usage, false)})
 	}()
 	return ch
