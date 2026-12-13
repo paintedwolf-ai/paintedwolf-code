@@ -474,26 +474,6 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 			return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "wire_payload_exceeds_limit"}
 		}
 	}
-	// Re-check spend settings after admission so a ceiling lowered or enabled
-	// while waiting stops the send before BeginCall/Dispatch.
-	postSettings, postSpend := m.hooks.SpendSettings(sessionID)
-	if postSettings.EnforceCeiling {
-		if postSettings.CeilingNanoUSD <= 0 || postSpend+missCost > postSettings.CeilingNanoUSD {
-			cleanupFlight(true)
-			return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "insufficient_spend_headroom_after_admission"}
-		}
-		if !reservedHeadroom {
-			rel, reserved := m.hooks.ReserveHeadroom(sessionID, missCost)
-			if !reserved {
-				cleanupFlight(true)
-				return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "headroom_reservation_refused_after_admission"}
-			}
-			reservedHeadroom = true
-			if rel != nil {
-				defer rel()
-			}
-		}
-	}
 
 	// 3. Break-even check (always applies even when spend-ceiling enforcement is disabled).
 	// Next foreground savings strictly exclude already-warm standing tokens:
