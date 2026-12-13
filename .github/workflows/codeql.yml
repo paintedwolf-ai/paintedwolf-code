@@ -1,4 +1,15 @@
-name: CodeQL
+# Dormant CodeQL Advanced workflow (default OFF until explicit cutover).
+#
+# Guarded by repository variable `PW_CODEQL_ADVANCED_ENABLED == 'true'` so this
+# workflow stays dormant while GitHub CodeQL default setup remains active,
+# avoiding competing SARIF uploads or suppression of existing scans.
+#
+# Current Go coverage remains blocked by an upstream CodeQL Go evaluator failure
+# in `BadRedirectCheck.ql` (CWE-601). Activation requires separate owner
+# approval, proof of successful qualification on supported hosts (Linux and
+# macOS), and a documented rollback plan before disabling default setup and
+# setting `PW_CODEQL_ADVANCED_ENABLED=true`.
+name: CodeQL Advanced
 
 on:
   push:
@@ -19,7 +30,7 @@ on:
 
 concurrency:
   group: >-
-    codeql-${{ github.event_name }}-${{
+    codeql-advanced-${{ github.event_name }}-${{
       github.event_name == 'pull_request' && format('{0}-{1}', github.event.pull_request.number, github.event.pull_request.draft)
       || github.ref
     }}
@@ -31,7 +42,7 @@ permissions:
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ vars.PW_CODEQL_ADVANCED_ENABLED == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     permissions:
@@ -80,7 +91,7 @@ jobs:
 
   analyze-go:
     name: Analyze (go / ${{ matrix.target }})
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ vars.PW_CODEQL_ADVANCED_ENABLED == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     permissions:
@@ -97,9 +108,6 @@ jobs:
           - target: darwin
             os: macos-15
             category: /language:go-darwin
-          - target: windows
-            os: windows-latest
-            category: /language:go-windows
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -133,7 +141,7 @@ jobs:
                 (cd "${mod}" && go build ./...)
               done
               ;;
-            darwin|windows)
+            darwin)
               (cd lycaon && go build ./...)
               ;;
             *)
