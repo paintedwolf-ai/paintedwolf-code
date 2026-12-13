@@ -395,6 +395,13 @@ func mergeStandingPatch(current StandingWatch, patch StandingWatchPatch) (merged
 	if patch.TimeZone != nil && strings.TrimSpace(*patch.TimeZone) != current.TimeZone {
 		tzChanged = true
 		merged.TimeZone = *patch.TimeZone
+		if patch.Conditions == nil {
+			for i, c := range merged.Conditions {
+				if c.Kind == "timer" {
+					merged.Conditions[i].TimeZone = ""
+				}
+			}
+		}
 	}
 	return merged, condChanged, gateChanged, tzChanged
 }
