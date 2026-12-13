@@ -379,13 +379,21 @@ describe("workers-model", () => {
     ]);
   });
 
-  it("normalizeWorkerEvent fills parent_session_id from active session", () => {
-    expect(
-      normalizeWorkerEvent(
-        { label: "Worker", worker_id: "job-1", status: "running" },
-        "sess-1",
-      ).parent_session_id,
-    ).toBe("sess-1");
+  it("keeps the worker history address across event-first and transcript-first delivery", () => {
+    const scope = { kind: "session", project_id: "proj-1", session_id: "sess-1" } as const;
+    const event = { label: "implementer", worker_id: "job-1", status: "running", worker_record_id: "rec-1" } as const;
+    for (const seeded of [false, true]) {
+      const store = createAppStore();
+      const dispatch = { ...event, parent_session_id: scope.session_id };
+      if (seeded) store.actions.updateWorker(dispatch);
+      store.actions.updateWorker(normalizeWorkerEvent(event, scope));
+      store.actions.updateWorker({ ...dispatch, status: "complete" });
+      expect(sessionWorkers(store, scope.session_id)).toMatchObject([{
+        id: event.worker_id, worker_record_id: "rec-1", project_id: scope.project_id,
+        parent_session_id: scope.session_id, status: "complete",
+      }]);
+    }
+    expect(normalizeWorkerEvent(event, { kind: "project", project_id: "proj-1" }).parent_session_id).toBeUndefined();
   });
 
   it("includes nested grandchild workers in the session family and formats their heading", () => {
