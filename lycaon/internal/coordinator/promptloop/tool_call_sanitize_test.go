@@ -67,8 +67,8 @@ func TestSanitizeToolCallsForExecutionKeepsTruncatedCall(t *testing.T) {
 
 func TestSanitizeToolCallsForExecutionKeepsMalformedCall(t *testing.T) {
 	// The executor returns structured feedback for malformed arguments.
-	malformed := api.ToolCall{ID: "tc1", Name: "summarize", Args: nil, ArgsMalformed: true}
-	sibling := api.ToolCall{ID: "tc2", Name: "summarize", Args: map[string]any{"task": "t", "path": "README.md"}}
+	malformed := api.ToolCall{ID: "tc1", Name: "web_search", Args: nil, ArgsMalformed: true}
+	sibling := api.ToolCall{ID: "tc2", Name: "web_search", Args: map[string]any{"query": "t"}}
 	got := sanitizeToolCallsForExecution([]api.ToolCall{malformed, sibling})
 	var keptMalformed bool
 	for _, tc := range got {

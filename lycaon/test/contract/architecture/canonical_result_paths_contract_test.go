@@ -2,7 +2,6 @@ package contract
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,11 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -26,7 +22,7 @@ func TestCanonicalResultPathsReceiptsAndCommandCwd(t *testing.T) {
 	fix := newMultiRootFixture(t)
 	fix.activeID = "d"
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true},
-		[]sandbox.ToolProfile{{ID: "implement", Tools: map[string]bool{"summarize": true}}})
+		[]sandbox.ToolProfile{{ID: "implement", Tools: map[string]bool{"command": true}}})
 	tctx := fix.tctx("s1")
 	ctx := context.Background()
 	primaryFile := filepath.Join(fix.primaryDir, "primary-sentinel.txt")
@@ -47,17 +43,6 @@ func TestCanonicalResultPathsReceiptsAndCommandCwd(t *testing.T) {
 		if resolved.DisplayPath != tc.want {
 			t.Fatalf("%s display = %q want %q", tc.name, resolved.DisplayPath, tc.want)
 		}
-	}
-
-	// summarize SUMMARIZE_NO_MATERIAL receipt renders canonical paths.
-	_, summarizeErr := (&survey.SummarizeTool{Boundary: boundary, Caps: summarize.DefaultCaps()}).Run(ctx,
-		map[string]any{"path": "@lycaon/primary-sentinel.txt", "pattern": `func handle[A-Z]`}, tctx)
-	var reject *toolrejection.ToolReject
-	if !errors.As(summarizeErr, &reject) || reject.Code != "SUMMARIZE_NO_MATERIAL" {
-		t.Fatalf("summarize err = %v, want SUMMARIZE_NO_MATERIAL", summarizeErr)
-	}
-	if reject.Data["path"] != "@lycaon/primary-sentinel.txt" {
-		t.Fatalf("summarize receipt path = %v want @lycaon/primary-sentinel.txt", reject.Data["path"])
 	}
 
 	// CommandCwd returns canonical displays for every operand spelling.

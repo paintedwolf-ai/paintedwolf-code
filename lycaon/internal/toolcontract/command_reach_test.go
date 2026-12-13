@@ -2,10 +2,10 @@ package toolcontract
 
 import "testing"
 
-func TestHyphenatedCommandFormsInAdmitsDeclaredAliases(t *testing.T) {
-	corpus := "Run `repo-map` or its `survey-repo` spelling; `not-a-form` is undeclared."
+func TestHyphenatedCommandFormsInExcludesRetiredOrientationForms(t *testing.T) {
+	corpus := "Run `replace-lines` or `code-rewrite`; retired `repo-map` and `survey-repo` are undeclared."
 	got := HyphenatedCommandFormsIn(corpus)
-	want := []string{"repo-map", "survey-repo"}
+	want := []string{"replace-lines", "code-rewrite"}
 	if len(got) != len(want) {
 		t.Fatalf("HyphenatedCommandFormsIn(%q) = %v, want %v", corpus, got, want)
 	}
@@ -16,31 +16,29 @@ func TestHyphenatedCommandFormsInAdmitsDeclaredAliases(t *testing.T) {
 	}
 }
 
-func TestCommandLanguageReachableResolvesAliasGate(t *testing.T) {
-	held := map[string]bool{"command": true, "survey_repo": true}
-	if !CommandLanguageReachable("survey-repo", held) {
-		t.Fatal("survey-repo should be reachable with command and survey_repo held")
+func TestCommandLanguageReachableExcludesRetiredOrientationForms(t *testing.T) {
+	held := map[string]bool{"command": true, ReachCommandMutation: true, "code_rewrite": true}
+	if !CommandLanguageReachable("code-rewrite", held) {
+		t.Fatal("code-rewrite should be reachable with command, mutation, and code_rewrite held")
 	}
-	if CommandLanguageReachable("survey-repo", map[string]bool{"command": true}) {
-		t.Fatal("survey-repo must require the survey_repo tool")
+	if CommandLanguageReachable("code-rewrite", map[string]bool{"command": true, ReachCommandMutation: true}) {
+		t.Fatal("code-rewrite must require the code_rewrite tool")
 	}
-	if CommandLanguageReachable("survey-repo", map[string]bool{"survey_repo": true}) {
-		t.Fatal("survey-repo must require command")
-	}
-	if CommandLanguageReachable("repo-map", held) != CommandLanguageReachable("survey-repo", held) {
-		t.Fatal("alias and canonical form must agree")
+	for _, retired := range []string{"summarize", "repo-map", "survey-repo", "outline"} {
+		if CommandLanguageReachable(retired, held) {
+			t.Fatalf("retired form %q must not be reachable in command language", retired)
+		}
 	}
 }
 
-func TestCommandFormToolOfResolvesAlias(t *testing.T) {
-	if got := CommandFormToolOf("survey-repo"); got != "survey_repo" {
-		t.Fatalf("CommandFormToolOf(survey-repo) = %q, want survey_repo", got)
+func TestCommandFormToolOfResolvesActiveAndIgnoresRetired(t *testing.T) {
+	if got := CommandFormToolOf("code-rewrite"); got != "code_rewrite" {
+		t.Fatalf("CommandFormToolOf(code-rewrite) = %q, want code_rewrite", got)
 	}
-	if got := CommandFormToolOf("repo-map"); got != "survey_repo" {
-		t.Fatalf("CommandFormToolOf(repo-map) = %q, want survey_repo", got)
-	}
-	if got := CommandFormToolOf("not-a-form"); got != "" {
-		t.Fatalf("CommandFormToolOf(not-a-form) = %q, want empty", got)
+	for _, name := range []string{"survey-repo", "repo-map", "summarize", "outline", "not-a-form"} {
+		if got := CommandFormToolOf(name); got != "" {
+			t.Fatalf("CommandFormToolOf(%q) = %q, want empty", name, got)
+		}
 	}
 }
 

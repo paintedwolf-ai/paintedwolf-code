@@ -261,9 +261,6 @@ host_facts:
  - name: paintedwolf.refused_credential_store_paths
    type: list<string>
    observation: Host OS credential store paths or session D-Bus endpoints the kernel refused the invocation's processes; empty when none.
- - name: paintedwolf.receiving_tool_summarize
-   type: bool
-   observation: The receiving tool identity is summarize.
  - name: paintedwolf.refused_terminal_read_paths
    type: list<string>
    observation: Kernel-observed read paths whose floor no approval opens.
@@ -836,8 +833,6 @@ host_facts:
    type: string
  - name: paintedwolf.token_jar_name
    type: string
- - name: paintedwolf.grep_nested_repeat
-   type: bool
  - name: paintedwolf.grep_input_path
    type: string
    observation: Path of the grep input whose record search stopped on a work or memory budget.
@@ -975,12 +970,6 @@ host_facts:
    type: int
  - name: paintedwolf.review_terminal_value
    type: string
- - name: paintedwolf.summary_source_limited
-   type: bool
- - name: paintedwolf.summary_skipped_count
-   type: int
- - name: paintedwolf.summary_skipped_paths
-   type: list<string>
  - name: paintedwolf.execution_outcome
    type: string
  - name: paintedwolf.can_secret_generate
@@ -1029,8 +1018,6 @@ host_facts:
    type: bool
  - name: paintedwolf.unmet_criteria
    type: list<string>
- - name: paintedwolf.missing_paths
-   type: list<string>
  - name: paintedwolf.can_request_tools
    type: bool
  - name: paintedwolf.tool_loadable
@@ -1078,10 +1065,6 @@ host_facts:
  - name: paintedwolf.can_render_view
    type: bool
  - name: paintedwolf.can_skills_read
-   type: bool
- - name: paintedwolf.can_summarize
-   type: bool
- - name: paintedwolf.can_survey_repo
    type: bool
  - name: paintedwolf.can_wait
    type: bool
@@ -1175,16 +1158,10 @@ host_facts:
    type: bool
  - name: paintedwolf.command_grep_reachable
    type: bool
- - name: paintedwolf.command_repo_map_reachable
-   type: bool
  - name: paintedwolf.admitted_command_forms
    type: list<string>
    observation: Replacement command forms for paintedwolf.need admitted by the frozen request; empty when none are admitted or reach is unknown.
- - name: paintedwolf.bare_repo_scope
-   type: bool
  - name: paintedwolf.blocked
-   type: string
- - name: paintedwolf.bundle
    type: string
  - name: paintedwolf.bytes
    type: string
@@ -1583,8 +1560,6 @@ host_facts:
  - name: paintedwolf.rule_scope
    type: string
  - name: paintedwolf.rule_unit_id
-   type: string
- - name: paintedwolf.sample_identifiers
    type: string
  - name: paintedwolf.shape
    type: string

@@ -2,6 +2,7 @@ package toolcontract
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -53,4 +54,11 @@ func RetiredUse(site, name string) error {
 func RetiredToPublishedText(name string) bool {
 	contract, ok := compiledRetiredToContent[name]
 	return ok && contract == MarkdownNoteContract
+}
+
+// RetiredToCommand reports a retired tool whose recorded public successor
+// includes command, independent of live native program dispositions.
+func RetiredToCommand(name string) bool {
+	retirement, ok := Retired(name)
+	return ok && slices.Contains(retirement.Successors, "command")
 }

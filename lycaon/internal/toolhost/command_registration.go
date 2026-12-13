@@ -446,8 +446,6 @@ var formTools = []struct {
 	name string
 	argv func(map[string]any) []string
 }{
-	{"summarize", toolreach.SummarizeArgv},
-	{"survey_repo", toolreach.SurveyRepoArgv},
 	{"code_rewrite", toolreach.CodeRewriteArgv},
 }
 

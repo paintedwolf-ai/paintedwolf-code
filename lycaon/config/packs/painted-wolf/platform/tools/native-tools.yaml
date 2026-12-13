@@ -4,8 +4,6 @@ native:
     - code_rewrite
     - restore_version
   meta:
-    - summarize
-    - survey_repo
     - request_tools
     - verify
     - skills_read
@@ -125,8 +123,6 @@ multi_root:
     - terminal_snapshot
     - terminal_close
   discovery:
-    - summarize
-    - survey_repo
 
 # These write tools require the worker's private branch before execution.
 # Codegen: ./task codegen:worker-branch-tools
@@ -444,8 +440,6 @@ approval_reversibility:
   workflow_persist: reversible
   workflow_transition: reversible
   code_rewrite: reversible
-  summarize: reversible
-  survey_repo: reversible
 
 # Subsystem owner for commit and recovery.
 owner:
@@ -520,8 +514,6 @@ owner:
   workflow_persist: workflows
   workflow_transition: workflows
   code_rewrite: filesystem
-  summarize: summarization
-  survey_repo: survey
 
 # Sibling execution policy for each tool.
 batch_policy:
@@ -596,8 +588,6 @@ batch_policy:
   workflow_persist: serial
   workflow_transition: serial
   code_rewrite: serial
-  summarize: same_tool
-  survey_repo: shared
 
 # Boolean schema arguments that explicitly enable otherwise serial same-tool
 # calls in one assistant response. Omission preserves serial execution.
@@ -609,7 +599,6 @@ batch_opt_in_arg:
 batch_concurrency_limit:
   fetch_url: 4
   web_search: 4
-  summarize: 4
 
 # Presence of the named argument keeps that call serial even when opted in.
 batch_serial_when_arg: {}
@@ -619,7 +608,6 @@ turn_order:
   complete_leg: terminal
   request_decision: terminal
   wait: terminal
-  summarize: late
 
 # Durability shape for each tool operation.
 lifecycle:
@@ -694,8 +682,6 @@ lifecycle:
   workflow_persist: effect_attempt
   workflow_transition: db_transaction
   code_rewrite: effect_attempt
-  summarize: read_only
-  survey_repo: read_only
 
 # Calls allowed in Ask. Worker and workflow calls check their resolved targets.
 ask_allowed:
@@ -726,8 +712,6 @@ ask_allowed:
   - secret_list
   - skills_read
   - source_history
-  - summarize
-  - survey_repo
   - task
   - update_progress
   - wait
@@ -744,5 +728,3 @@ chunkable_payload:
   - code_rewrite
 
 detach_after_budget:
-  - summarize
-  - survey_repo
