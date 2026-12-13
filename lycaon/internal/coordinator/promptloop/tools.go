@@ -259,7 +259,6 @@ func (l *toolInvocations) executeToolCall(
 	toolCtx.Effects.Out = &tools.ToolInvocationOut{}
 	toolCtx.Effects.ArgsTruncated = tc.ArgsTruncated
 	toolCtx.Effects.ArgsMalformed = tc.ArgsMalformed
-	toolCtx.Effects.RawRecordBytes = tc.RawRecordBytes()
 	toolCtx.Identity.ToolCallID = tc.ID
 	if toolCtx.Turn.TurnOfferedToolNames != nil && !slices.Contains(toolCtx.Turn.TurnOfferedToolNames, tc.Name) {
 		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, unofferedToolCode(tc.Name, toolCtx.Turn.TurnSurfaceID), nil))

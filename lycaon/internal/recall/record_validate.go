@@ -127,9 +127,24 @@ func ParseAndValidateRecordArgs(args map[string]any) (*RecordRequest, error) {
 	if !exists {
 		return nil, nil
 	}
-	recMap, ok := rawRecord.(map[string]any)
-	if !ok || recMap == nil {
+	var recMap map[string]any
+	var rawRecordBytes int
+	switch rv := rawRecord.(type) {
+	case map[string]any:
+		recMap = rv
+	case interface{ RawJSONObject() (map[string]any, int) }:
+		recMap, rawRecordBytes = rv.RawJSONObject()
+	default:
 		return nil, &ErrRecordInvalid{Field: "record", Reason: "record must be a JSON object"}
+	}
+	if recMap == nil {
+		return nil, &ErrRecordInvalid{Field: "record", Reason: "record must be a JSON object"}
+	}
+	if rawRecordBytes > MaxRecordPayloadBytes {
+		return nil, &ErrRecordInvalid{
+			Field:  "record",
+			Reason: fmt.Sprintf("raw record payload %d bytes exceeds maximum of %d bytes", rawRecordBytes, MaxRecordPayloadBytes),
+		}
 	}
 	for key := range recMap {
 		if key != "view" && key != "params" {

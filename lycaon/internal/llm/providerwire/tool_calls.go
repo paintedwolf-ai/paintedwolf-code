@@ -239,6 +239,40 @@ func isExactDecimalInteger(s string) bool {
 	return true
 }
 
+// RawSizedJSONObject binds a decoded JSON object to its exact original raw
+// UTF-8 byte length on the individual tool call, without global side tables or
+// ID lookups. It marshals transparently as the underlying JSON object.
+type RawSizedJSONObject struct {
+	Object   map[string]any
+	RawBytes int
+}
+
+// MarshalJSON encodes the underlying decoded object transparently.
+func (r RawSizedJSONObject) MarshalJSON() ([]byte, error) {
+	return json.Marshal(r.Object)
+}
+
+// RawJSONObject exposes the decoded map and exact original raw byte length to
+// host validators without creating package import cycles.
+func (r RawSizedJSONObject) RawJSONObject() (map[string]any, int) {
+	return r.Object, r.RawBytes
+}
+
+// AttachRawFieldSize binds the exact original UTF-8 byte length of a top-level
+// object field directly onto args[field] when present and valid.
+func AttachRawFieldSize(args map[string]any, raw []byte, field string) {
+	if args == nil {
+		return
+	}
+	obj, ok := args[field].(map[string]any)
+	if !ok || obj == nil {
+		return
+	}
+	if n := RawTopLevelFieldBytes(raw, field); n > 0 {
+		args[field] = RawSizedJSONObject{Object: obj, RawBytes: n}
+	}
+}
+
 // RawTopLevelFieldBytes returns the exact original UTF-8 byte length of a
 // top-level JSON object field's value (excluding outer wrapper and surrounding
 // whitespace, while preserving internal whitespace and escapes), or 0 if absent.
@@ -360,9 +394,7 @@ func CollectToolCallsWithDiagnostics(acc map[int]*StreamTool, lengthCapped, done
 			tc.SetTruncatedArgsBytes(len(raw))
 		}
 		if !malformed && strings.TrimSpace(slot.Name) == "recall" {
-			if n := RawTopLevelFieldBytes([]byte(raw), "record"); n > 0 {
-				tc.SetRawRecordBytes(n)
-			}
+			AttachRawFieldSize(args, []byte(raw), "record")
 		}
 		if done && tc.ID != "" {
 			diags[tc.ID] = toolcontract.ToolCallArgsDiagnostic{

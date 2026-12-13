@@ -64,7 +64,15 @@ func TestProviderwirePreservesInt64Above2Pow53StreamedAndNonStreamed(t *testing.
 
 	checkArgs := func(label string, args map[string]any) {
 		t.Helper()
-		rec := args["record"].(map[string]any)
+		var rec map[string]any
+		switch rv := args["record"].(type) {
+		case map[string]any:
+			rec = rv
+		case RawSizedJSONObject:
+			rec = rv.Object
+		default:
+			t.Fatalf("%s: unexpected record type %T", label, args["record"])
+		}
 		params := rec["params"].(map[string]any)
 		if got, ok := params["before"].(json.Number); !ok || got.String() != "9007199254740993" {
 			t.Fatalf("%s: before = %T(%v), want json.Number(9007199254740993)", label, params["before"], params["before"])

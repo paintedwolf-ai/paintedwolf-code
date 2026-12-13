@@ -246,16 +246,12 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 					if part.FunctionCall.ArgsMalformed {
 						args = nil
 					}
-					tc := api.ToolCall{
+					toolCalls = append(toolCalls, api.ToolCall{
 						ID:            providerwire.NewToolCallID(),
 						Name:          part.FunctionCall.Name,
 						Args:          args,
 						ArgsMalformed: part.FunctionCall.ArgsMalformed,
-					}
-					if part.FunctionCall.ArgsRawRecordBytes > 0 {
-						tc.SetRawRecordBytes(part.FunctionCall.ArgsRawRecordBytes)
-					}
-					toolCalls = append(toolCalls, tc)
+					})
 					if !modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{ToolCalls: toolCalls, Progress: true}) {
 						return
 					}

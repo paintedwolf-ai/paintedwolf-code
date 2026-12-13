@@ -59,10 +59,9 @@ type ollamaToolCall struct {
 }
 
 type ollamaToolCallFunction struct {
-	Name                    string         `json:"name"`
-	Arguments               map[string]any `json:"arguments"`
-	ArgumentsMalformed      bool           `json:"-"`
-	ArgumentsRawRecordBytes int            `json:"-"`
+	Name               string         `json:"name"`
+	Arguments          map[string]any `json:"arguments"`
+	ArgumentsMalformed bool           `json:"-"`
 }
 
 func (f *ollamaToolCallFunction) UnmarshalJSON(data []byte) error {
@@ -76,11 +75,11 @@ func (f *ollamaToolCallFunction) UnmarshalJSON(data []byte) error {
 	f.Name = raw.Name
 	if len(raw.Arguments) > 0 {
 		args, malformed := providerwire.DecodeUniqueJSONObject(raw.Arguments)
+		if !malformed && strings.TrimSpace(f.Name) == "recall" {
+			providerwire.AttachRawFieldSize(args, raw.Arguments, "record")
+		}
 		f.Arguments = args
 		f.ArgumentsMalformed = malformed
-		if !malformed && strings.TrimSpace(f.Name) == "recall" {
-			f.ArgumentsRawRecordBytes = providerwire.RawTopLevelFieldBytes(raw.Arguments, "record")
-		}
 	}
 	return nil
 }
@@ -195,16 +194,12 @@ func ollamaToolCallsToAPI(calls []ollamaToolCall) []api.ToolCall {
 		if tc.Function.ArgumentsMalformed {
 			args = nil
 		}
-		call := api.ToolCall{
+		out = append(out, api.ToolCall{
 			ID:            providerwire.NewToolCallID(),
 			Name:          tc.Function.Name,
 			Args:          args,
 			ArgsMalformed: tc.Function.ArgumentsMalformed,
-		}
-		if tc.Function.ArgumentsRawRecordBytes > 0 {
-			call.SetRawRecordBytes(tc.Function.ArgumentsRawRecordBytes)
-		}
-		out = append(out, call)
+		})
 	}
 	return out
 }

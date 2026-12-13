@@ -802,28 +802,3 @@ func (tc ToolCall) TruncatedArgsBytes() int {
 	}
 	return 0
 }
-
-// rawToolCallRecordBytes retains the original raw JSON byte size of a wire
-// tool call's record field without changing the generated OpenAPI ToolCall schema.
-var rawToolCallRecordBytes sync.Map
-
-// SetRawRecordBytes records the original raw JSON byte size of the record field.
-func (tc *ToolCall) SetRawRecordBytes(n int) {
-	if tc == nil || strings.TrimSpace(tc.ID) == "" || n <= 0 {
-		return
-	}
-	rawToolCallRecordBytes.Store(strings.TrimSpace(tc.ID), n)
-}
-
-// RawRecordBytes returns the recorded raw JSON byte size of the record field.
-func (tc ToolCall) RawRecordBytes() int {
-	if strings.TrimSpace(tc.ID) == "" {
-		return 0
-	}
-	if v, ok := rawToolCallRecordBytes.Load(strings.TrimSpace(tc.ID)); ok {
-		if n, ok := v.(int); ok && n > 0 {
-			return n
-		}
-	}
-	return 0
-}

@@ -473,12 +473,17 @@ func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 	exactSlot := &providerwire.StreamTool{ID: "call-exact-16k", Name: recall.ToolName}
 	exactSlot.Args.WriteString(`{"record":` + exactRecordVal + `}`)
 	exactCalls := providerwire.CollectToolCalls(map[int]*providerwire.StreamTool{0: exactSlot}, false, true)
-	if len(exactCalls) != 1 || exactCalls[0].ArgsMalformed || exactCalls[0].RawRecordBytes() != recall.MaxRecordPayloadBytes {
-		t.Fatalf("exact 16KiB decode unexpected: %+v rawRecordBytes=%d", exactCalls, exactCalls[0].RawRecordBytes())
+	if len(exactCalls) != 1 || exactCalls[0].ArgsMalformed {
+		t.Fatalf("exact 16KiB decode unexpected: %+v", exactCalls)
+	}
+	exactSized, ok := exactCalls[0].Args["record"].(providerwire.RawSizedJSONObject)
+	if !ok || exactSized.RawBytes != recall.MaxRecordPayloadBytes {
+		t.Fatalf("exact 16KiB record wrapper = %T (%+v), want RawBytes=%d",
+			exactCalls[0].Args["record"], exactCalls[0].Args["record"], recall.MaxRecordPayloadBytes)
 	}
 	exactCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: exactCalls[0].ID},
-		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}, RawRecordBytes: exactCalls[0].RawRecordBytes()},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "worker_history"}},
 	}
 	if _, err := reg.Run(t.Context(), recall.ToolName, exactCalls[0].Args, exactCtx); err != nil {
@@ -494,12 +499,16 @@ func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 	outerSlot := &providerwire.StreamTool{ID: "call-outer-pad", Name: recall.ToolName}
 	outerSlot.Args.WriteString(outerPadRaw)
 	outerCalls := providerwire.CollectToolCalls(map[int]*providerwire.StreamTool{0: outerSlot}, false, true)
-	if len(outerCalls) != 1 || outerCalls[0].ArgsMalformed || outerCalls[0].RawRecordBytes() > recall.MaxRecordPayloadBytes {
-		t.Fatalf("outer-padded decode unexpected: %+v rawRecordBytes=%d", outerCalls, outerCalls[0].RawRecordBytes())
+	if len(outerCalls) != 1 || outerCalls[0].ArgsMalformed {
+		t.Fatalf("outer-padded decode unexpected: %+v", outerCalls)
+	}
+	outerSized, ok := outerCalls[0].Args["record"].(providerwire.RawSizedJSONObject)
+	if !ok || outerSized.RawBytes > recall.MaxRecordPayloadBytes {
+		t.Fatalf("outer-padded RawBytes = %d, want <= %d", outerSized.RawBytes, recall.MaxRecordPayloadBytes)
 	}
 	outerCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: outerCalls[0].ID},
-		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}, RawRecordBytes: outerCalls[0].RawRecordBytes()},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "worker_history"}},
 	}
 	if _, err := reg.Run(t.Context(), recall.ToolName, outerCalls[0].Args, outerCtx); err != nil {
@@ -538,13 +547,14 @@ func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 					t.Fatalf("test fixture normalized size %d already exceeds cap", len(normBytes))
 				}
 			}
-			if calls[0].RawRecordBytes() <= recall.MaxRecordPayloadBytes {
-				t.Fatalf("RawRecordBytes = %d, want > %d", calls[0].RawRecordBytes(), recall.MaxRecordPayloadBytes)
+			sized, ok := calls[0].Args["record"].(providerwire.RawSizedJSONObject)
+			if !ok || sized.RawBytes <= recall.MaxRecordPayloadBytes {
+				t.Fatalf("RawBytes = %d, want > %d", sized.RawBytes, recall.MaxRecordPayloadBytes)
 			}
 
 			tctx := tools.ToolContext{
 				Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: calls[0].ID},
-				Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}, RawRecordBytes: calls[0].RawRecordBytes()},
+				Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 				Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "worker_history"}},
 			}
 			_, err := reg.Run(t.Context(), recall.ToolName, calls[0].Args, tctx)
@@ -563,12 +573,12 @@ func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 	qSlot := &providerwire.StreamTool{ID: "call-raw-query", Name: recall.ToolName}
 	qSlot.Args.WriteString(queryRaw)
 	qCalls := providerwire.CollectToolCalls(map[int]*providerwire.StreamTool{0: qSlot}, false, true)
-	if len(qCalls) != 1 || qCalls[0].ArgsMalformed || qCalls[0].RawRecordBytes() != 0 {
-		t.Fatalf("unexpected query decode: %+v rawRecordBytes=%d", qCalls, qCalls[0].RawRecordBytes())
+	if len(qCalls) != 1 || qCalls[0].ArgsMalformed {
+		t.Fatalf("unexpected query decode: %+v", qCalls)
 	}
 	qCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: qCalls[0].ID},
-		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}, RawRecordBytes: qCalls[0].RawRecordBytes()},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall"}},
 	}
 	if _, err := reg.Run(t.Context(), recall.ToolName, qCalls[0].Args, qCtx); err != nil {
