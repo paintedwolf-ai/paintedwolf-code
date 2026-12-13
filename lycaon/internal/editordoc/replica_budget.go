@@ -2,6 +2,7 @@ package editordoc
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"math"
 
@@ -70,7 +71,7 @@ func (m replicaManager) retainedUndo(ctx context.Context, id string, pending *do
 		retained = append(retained, pending.Undo)
 		weight = pending.UndoUnits*4 + uint64(len(pending.Undo))
 	}
-	rows, err := s.store.db.QueryContext(ctx, `SELECT revision,undo_bytes,undo_units FROM editor_document_changes WHERE document_id=? AND actor_kind IN ('agent','restore') ORDER BY revision DESC LIMIT 256`, id)
+	rows, err := s.store.db.QueryContext(ctx, retainedUndoSQL, id)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -80,7 +81,7 @@ func (m replicaManager) retainedUndo(ctx context.Context, id string, pending *do
 		var revision int64
 		var undo []byte
 		var units uint64
-		if err := rows.Scan(&revision, s.store.bytes(&id, &revision, "undo_bytes", &undo), &units); err != nil {
+		if err := rows.Scan(&revision, s.store.bytes(ctx, &id, &revision, "undo_bytes", &undo), &units); err != nil {
 			return nil, 0, err
 		}
 		if len(retained) >= maxUndoEntries || weight+units*4+uint64(len(undo)) > maxUndoBytes {
@@ -108,3 +109,6 @@ func (r *replicaRuntime) trim(ctx context.Context, keep string, incoming int) {
 		r.evict(ctx, oldest)
 	}
 }
+
+//go:embed retained_undo.sql
+var retainedUndoSQL string

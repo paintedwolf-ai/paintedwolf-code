@@ -20,7 +20,8 @@ import (
 // macOS, the system utility on Linux. It must identify itself as GNU.
 func gnuTool(t *testing.T, name string) string {
 	t.Helper()
-	for _, candidate := range []string{"/opt/homebrew/bin/g" + name, "/usr/local/bin/g" + name, "/usr/bin/" + name, "/bin/" + name} {
+	// Ubuntu installs GNU coreutils beside uutils as /usr/bin/gnu<name>.
+	for _, candidate := range []string{"/opt/homebrew/bin/g" + name, "/usr/local/bin/g" + name, "/usr/bin/gnu" + name, "/usr/bin/" + name, "/bin/" + name} {
 		path, err := exec.LookPath(candidate)
 		if err != nil {
 			continue
@@ -30,7 +31,7 @@ func gnuTool(t *testing.T, name string) string {
 			return path
 		}
 	}
-	t.Fatalf("GNU %s is not installed (g%s on macOS, %s on Linux)", name, name, name)
+	t.Fatalf("GNU %s is not installed (g%s on macOS, %s or gnu%s on Linux)", name, name, name, name)
 	return ""
 }
 
@@ -40,7 +41,7 @@ type echoChild struct{}
 func (echoChild) RunNested(_ context.Context, _ commandprogram.OperationRequest, argv commandprogram.Fields, _ map[string]string, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	values := argv.Values()
 	if values[0] != "echo" {
-		return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	_, err := io.WriteString(streams.Output, strings.Join(values[1:], " ")+"\n")
 	return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectAttempted}, err

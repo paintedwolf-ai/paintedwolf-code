@@ -471,7 +471,12 @@ func TestCheckTemplateVocabularyRejectsCapabilitySetDerivations(t *testing.T) {
 func TestEveryReaderTemplateRootChecksStockUnits(t *testing.T) {
 	eff, err := extpacks.CatalogForConsumers()
 	testutil.FailErr(t, "CatalogForConsumers", err)
-	for _, root := range extpacks.ReaderTemplateRoots() {
+	checked := 0
+	for _, root := range extpacks.UnitKindRoots() {
+		if !extpacks.IsReaderTemplateUnit(root + "/probe") {
+			continue
+		}
+		checked++
 		t.Run(root, func(t *testing.T) {
 			clone := *eff
 			clone.Loaded = maps.Clone(eff.Loaded)
@@ -486,5 +491,8 @@ func TestEveryReaderTemplateRootChecksStockUnits(t *testing.T) {
 				t.Fatalf("%s: undeclared reader fact accepted", id)
 			}
 		})
+	}
+	if checked == 0 {
+		t.Fatal("expected at least one reader-template kind root")
 	}
 }

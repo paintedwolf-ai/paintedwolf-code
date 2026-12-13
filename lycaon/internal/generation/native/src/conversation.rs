@@ -8,7 +8,6 @@ pub const ORDERED_TEMPLATE: &str = include_str!("../../templates/gemma4-code-v1.
 
 pub enum ConversationFormat {
     Canonical,
-    Stock12B,
     OrderedV1,
 }
 
@@ -24,16 +23,6 @@ impl ConversationFormat {
             _ => Err(Error::Tokenizer(
                 "unsupported conversation format or template".into(),
             )),
-        }
-    }
-
-    /// Signed stock MLX revision whose template ends tool continuations inside the model turn.
-    pub fn bind_artifact(self, artifact_id: &str) -> Self {
-        const STOCK_12B: &str = "080e17f977edb9396c50df9462e2519000dd324be0ae55b4d026f51c791d86e3";
-        if matches!(self, Self::Canonical) && artifact_id == STOCK_12B {
-            Self::Stock12B
-        } else {
-            self
         }
     }
 

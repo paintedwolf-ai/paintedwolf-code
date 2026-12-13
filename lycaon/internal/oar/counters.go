@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // CounterKind identifies an engine-managed counter fact.
@@ -207,7 +209,7 @@ func (s *CounterStore) recordOccurrence(gc *GuardContext, anchor string, decisio
 		s.runs[key] = runs
 	}
 	switch {
-	case decision == nil || decision.Effect != EffectBlock:
+	case decision == nil || decision.Effect != oarcore.EffectBlock:
 		runs.blockCode, runs.blockRun = "", 0
 	case runs.blockRun > 0 && runs.blockCode == decision.Code:
 		runs.blockRun++

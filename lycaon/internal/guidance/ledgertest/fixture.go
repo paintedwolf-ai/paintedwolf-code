@@ -47,6 +47,9 @@ func BuildFromMessages(projectDir string, messages []api.Message) evidence.Ledge
 				continue
 			}
 			record.SourceTool = call.name
+			if msg.ToolResult != nil && msg.ToolResult.Visual != nil {
+				record.ArtifactID = strings.TrimSpace(msg.ToolResult.Visual.ID)
+			}
 			counters[record.Kind]++
 			record.Handle = evidence.FormatHandle(record.Kind, counters[record.Kind])
 			records = append(records, record)

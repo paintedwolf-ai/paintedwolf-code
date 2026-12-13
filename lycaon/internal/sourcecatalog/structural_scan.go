@@ -457,6 +457,7 @@ func (q *structuralScanQueue) close() {
 
 func (q *structuralScanQueue) writeSpool(rel string) error {
 	if q.spool == nil {
+		holds.filesystemCall()
 		if err := os.MkdirAll(q.dir, 0o700); err != nil { // #nosec G703 -- dir is a host-owned catalog or temporary directory.
 			return err
 		}

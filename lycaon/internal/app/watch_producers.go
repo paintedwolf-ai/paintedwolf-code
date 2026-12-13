@@ -153,12 +153,12 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 		_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
 		outcome := awaitstore.OutcomeSatisfied
 		switch api.WorkerSummaryStatus(status) {
+		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld, api.WorkerSummaryStatusOpen:
+			// These summaries impose no additional wait outcome.
 		case api.WorkerSummaryStatusFailed:
 			outcome = awaitstore.OutcomeFailed
 		case api.WorkerSummaryStatusNeedsDecision:
 			outcome = awaitstore.OutcomeNeedsDecision
-		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld, api.WorkerSummaryStatusOpen:
-			// Delivery satisfies the watch even when the worker did not finish its task.
 		}
 		idle, overlay := coordinatorLevelFacts(b, ctx, parentSessionID)
 		claimed, _ := watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
@@ -214,11 +214,11 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 						})
 					}
 				}
-				if status := api.WorkerStatus(j.status); status == api.WorkerStatusComplete || status == api.WorkerStatusFailed {
+				if j.status.IsTerminal() {
 					snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
 						WorkerHandle: workerName,
 						JobID:        j.id,
-						Status:       string(status),
+						Status:       j.status,
 					})
 				}
 			}
@@ -227,7 +227,7 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 	if b.scanning != nil && b.scanning.Store != nil && b.scanning.Store.Reads != nil {
 		if scans, sErr := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID); sErr == nil {
 			for _, sc := range scans {
-				if sc.Status != "" && sc.Status != api.CodeScanStatusPending && sc.Status != api.CodeScanStatusRunning {
+				if sc.Status != "" && !sc.Status.Active() {
 					var cats []string
 					for _, c := range sc.Categories {
 						if s := strings.TrimSpace(string(c)); s != "" {
@@ -248,7 +248,8 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 }
 
 type coordinatorWorkerJobRow struct {
-	id, child, status string
+	id, child string
+	status    api.WorkerStatus
 }
 
 func queryCoordinatorWorkerJobs(ctx context.Context, b *serveBuilder, sessionID string) ([]coordinatorWorkerJobRow, error) {

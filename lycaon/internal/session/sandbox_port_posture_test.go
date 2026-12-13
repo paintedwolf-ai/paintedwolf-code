@@ -4,10 +4,15 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -58,20 +63,33 @@ func postureOf(p gate.Posture) func(string) gate.Posture {
 }
 
 type portBrokers struct {
+	gate                 *settings.RuleApprovalGate
 	listenRT, loopbackRT *approvalstate.SandboxPortGrantRuntime
-	listen               *ListenCheckpointBroker
-	loopback             *LoopbackCheckpointBroker
+	listen               tools.LocalListenGate
+	loopback             tools.LoopbackConnectGate
 	network              *LocalNetworkCheckpointBroker
 }
 
 func newPortBrokers(posture gate.Posture, prov LoopbackProvenanceResolver) portBrokers {
+	store, _ := settings.NewApprovalStoreAt(filepath.Join(os.TempDir(), "port-posture-nonexistent-"+uuid.NewString()+".yaml"))
+	gateStore := settings.NewRuleApprovalGate(store, settings.Sources{}).(*settings.RuleApprovalGate)
 	listenRT := approvalstate.NewSandboxPortGrantRuntime()
 	loopbackRT := approvalstate.NewSandboxPortGrantRuntime()
+	listenRT.SetPortGrantsSource(gateStore.PortGrants, approvalstate.PortDirectionListen)
+	loopbackRT.SetPortGrantsSource(gateStore.PortGrants, approvalstate.PortDirectionConnect)
+	net := &LocalNetworkCheckpointBroker{
+		Listen:     listenRT,
+		Loopback:   loopbackRT,
+		Authority:  gateStore,
+		Provenance: prov,
+		Posture:    postureOf(posture),
+	}
 	return portBrokers{
+		gate:     gateStore,
 		listenRT: listenRT, loopbackRT: loopbackRT,
-		listen:   &ListenCheckpointBroker{Runtime: listenRT, Posture: postureOf(posture)},
-		loopback: &LoopbackCheckpointBroker{Runtime: loopbackRT, Provenance: prov, Posture: postureOf(posture)},
-		network:  &LocalNetworkCheckpointBroker{Listen: listenRT, Loopback: loopbackRT, Provenance: prov, Posture: postureOf(posture)},
+		listen:   net.ListenGate(),
+		loopback: net.LoopbackGate(),
+		network:  net,
 	}
 }
 
@@ -150,7 +168,7 @@ func TestPortBrokersProvenanceNuances(t *testing.T) {
 
 		b := newPortBrokers(gate.PostureStrict, fixedProvenance{owned: map[uint16]bool{8000: true}})
 		checkpoints := &cannedWriteRootCheckpoints{approve: false}
-		b.loopback.Checkpoints = checkpoints
+		b.network.Checkpoints = checkpoints
 		first := b.connect(t, "chat-strict", 8000)
 		if first.Authorized || !first.Raised || checkpoints.requested == nil {
 			t.Fatalf("strict connect to an owned service: %+v, want a denied ask", first)
@@ -236,7 +254,11 @@ func TestAutomaticOwnedLoopbackNeverCreatesAStickyLease(t *testing.T) {
 	if next := brokers.connect(t, "fixture-chat", 8123); next.Authorized {
 		t.Fatal("closed or foreign-rebound listener retained automatic authority")
 	}
-	brokers.loopbackRT.GrantSessionPorts("fixture-chat", []uint16{8123})
+	_, _ = brokers.gate.ApplyGrant(hitl.ApprovalGrant{
+		ID: "grant_fixture_8123", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "fixture-chat",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8123 (connect)", LocalPort: &hitl.LocalPort{Port: 8123, Connect: true}},
+		Title:     hitl.TitleAllowForThisChat, Coverage: "connecting to local port 8123",
+	})
 	explicit := brokers.connect(t, "fixture-chat", 8123)
 	if !explicit.Authorized || explicit.RequiresOwnedListener {
 		t.Fatalf("independent approved connect authority was lost: %+v", explicit)
@@ -407,23 +429,25 @@ func sandboxServicePermission() *hitl.SecretPermission {
 
 func TestLocalCapabilityCardsComposeSecretPermission(t *testing.T) {
 	permission := sandboxServicePermission()
-	loopback, err := (&LoopbackCheckpointBroker{}).buildCard(t.Context(), tools.LoopbackConnectAsk{
+	broker := &LocalNetworkCheckpointBroker{}
+	loopback, err := broker.buildPortCard(t.Context(), localPortCardInput{
 		ProjectID: "project", ToolName: "http_request", SecretPermission: permission,
-	}, "chat", "chat", []uint16{8080})
+		ConnectRequested: true, ConnectPorts: []uint16{8080},
+	}, "chat", "chat")
 	testutil.FailErr(t, "build combined HTTP permission", err)
-	combined, err := (&LocalNetworkCheckpointBroker{}).buildCard(t.Context(), tools.LocalNetworkAsk{
-		ProjectID: "project", ToolName: "command", ListenPorts: []uint16{8080}, ConnectPorts: []uint16{8080}, SecretPermission: permission,
+	combined, err := broker.buildPortCard(t.Context(), localPortCardInput{
+		ProjectID: "project", ToolName: "command", ListenRequested: true, ListenPorts: []uint16{8080}, ConnectRequested: true, ConnectPorts: []uint16{8080}, SecretPermission: permission,
 	}, "chat", "chat")
 	testutil.FailErr(t, "build combined process permission", err)
 	for _, card := range []sandboxAskCard{loopback, combined} {
 		connections := 0
 		for _, target := range card.Plan.Subject.Targets {
-			if target.Kind == "loopback_connect" {
+			if target.Kind == "local_port" {
 				connections++
 			}
 		}
 		if connections != 1 {
-			t.Fatalf("combined card has %d connection targets, want one", connections)
+			t.Fatalf("combined card has %d local_port targets, want one", connections)
 		}
 		selected, _ := card.Plan.Option(card.Plan.RecommendedOptionID)
 		want := hitl.ApprovalRungChat
@@ -437,12 +461,12 @@ func TestLocalCapabilityCardsComposeSecretPermission(t *testing.T) {
 			if !option.Disabled && option.Rung == hitl.ApprovalRungChat {
 				grants := 0
 				for _, delta := range option.Authority {
-					if delta.Kind == hitl.AuthorityLoopbackConnectChat {
+					if delta.Kind == hitl.AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Category == hitl.ApprovalGrantCategoryLocalPort && delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Connect {
 						grants++
 					}
 				}
 				if grants != 1 {
-					t.Fatalf("combined chat option installs %d connection grants, want one", grants)
+					t.Fatalf("combined chat option installs %d local_port connect grants, want one", grants)
 				}
 			}
 			if option.Kind == hitl.ApprovalOptionQuiet && !option.Disabled {
@@ -573,4 +597,172 @@ func TestFailedTurnBlocksAutomaticAdmissionButAllowsExplicitRetry(t *testing.T) 
 			t.Fatalf("automatic retry: admitted=%v failures=%d", admitted, failures)
 		}
 	}
+}
+
+// TestLocalPortGrantSingleRecordAndDirectionIsolation verifies I8 and direction
+// isolation: one approval for listen+connect installs one grant in the gate's
+// store, Saved approvals lists it once, revoking removes both directions at the
+// boundary, and a single-direction grant never covers the other direction.
+func TestLocalPortGrantSingleRecordAndDirectionIsolation(t *testing.T) {
+	admissiontest.Enable(t)
+	testutil.RequireConfinement(t, confine.Available())
+	storePath := filepath.Join(t.TempDir(), "approvals.yaml")
+	approvalStore, err := settings.NewApprovalStoreAt(storePath)
+	testutil.FailErr(t, "NewApprovalStoreAt", err)
+	gateStore := settings.NewRuleApprovalGate(approvalStore, settings.Sources{})
+	ruleGate := gateStore.(*settings.RuleApprovalGate)
+
+	listenRT := approvalstate.NewSandboxPortGrantRuntime()
+	loopbackRT := approvalstate.NewSandboxPortGrantRuntime()
+	listenRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionListen)
+	loopbackRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionConnect)
+
+	broker := &LocalNetworkCheckpointBroker{
+		Listen:    listenRT,
+		Loopback:  loopbackRT,
+		Authority: gateStore,
+	}
+
+	// Build a combined listen+connect card for port 8765.
+	card, err := broker.buildPortCard(t.Context(), localPortCardInput{
+		ProjectID:        "proj-1",
+		ProjectDir:       "/tmp/proj",
+		ToolName:         "command",
+		Command:          "node server.js",
+		ListenRequested:  true,
+		ListenPorts:      []uint16{8765},
+		ConnectRequested: true,
+		ConnectPorts:     []uint16{8765},
+	}, "chat-1", "chat-1")
+	testutil.FailErr(t, "build combined port card", err)
+	if card.Plan.Subject.Kind != hitl.ApprovalSubjectLocalPort {
+		t.Fatalf("subject kind = %q, want local_port", card.Plan.Subject.Kind)
+	}
+	if len(card.Plan.Subject.Targets) != 1 {
+		t.Fatalf("targets = %d, want 1 (port 8765 named once)", len(card.Plan.Subject.Targets))
+	}
+
+	// Install the chat option's authority into the gate store.
+	var chatOpt hitl.ApprovalOption
+	for _, opt := range card.Plan.Options {
+		if opt.Rung == hitl.ApprovalRungChat && !opt.Disabled {
+			chatOpt = opt
+			break
+		}
+	}
+	if len(chatOpt.Authority) != 1 {
+		t.Fatalf("chat option authority count = %d, want 1", len(chatOpt.Authority))
+	}
+	delta := chatOpt.Authority[0]
+	if delta.Kind != hitl.AuthorityGrant || delta.Grant == nil {
+		t.Fatalf("chat option delta = %+v, want grant", delta)
+	}
+	created, err := gateStore.ApplyGrant(*delta.Grant)
+	testutil.FailErr(t, "ApplyGrant combined", err)
+	if !created {
+		t.Fatal("expected combined port grant to be created")
+	}
+
+	// Saved approvals lists it exactly once.
+	listed := gateStore.ListGrants("chat-1")
+	if len(listed) != 1 {
+		t.Fatalf("ListGrants = %d, want 1", len(listed))
+	}
+	if listed[0].Predicate.Category != hitl.ApprovalGrantCategoryLocalPort {
+		t.Fatalf("listed category = %q, want local_port", listed[0].Predicate.Category)
+	}
+
+	projectDir := t.TempDir()
+	assertBoundaryPorts := func(t *testing.T, label, chatID, projectID string, wantListen bool, wantListenPorts []uint16, wantConnect bool, wantConnectPorts []uint16) {
+		t.Helper()
+		lOk, lPorts := listenRT.SessionPortsForProject(chatID, projectID)
+		cOk, cPorts := loopbackRT.SessionPortsForProject(chatID, projectID)
+		req := hitl.ActionConfineRequest(hitl.ActionConfineInputs{
+			ProjectID:            projectID,
+			Roots:                []string{projectDir},
+			LocalListen:          lOk,
+			LocalListenPorts:     lPorts,
+			LoopbackConnect:      cOk,
+			LoopbackConnectPorts: cPorts,
+		})
+		if req.LocalListen != wantListen || !slices.Equal(req.LocalListenPorts, wantListenPorts) {
+			t.Fatalf("%s request listen = (%v, %v), want (%v, %v)", label, req.LocalListen, req.LocalListenPorts, wantListen, wantListenPorts)
+		}
+		if req.LoopbackConnect != wantConnect || !slices.Equal(req.LoopbackConnectPorts, wantConnectPorts) {
+			t.Fatalf("%s request connect = (%v, %v), want (%v, %v)", label, req.LoopbackConnect, req.LoopbackConnectPorts, wantConnect, wantConnectPorts)
+		}
+		c, ok := confine.ConfinementFor(req, "launch")
+		if !ok || c == nil {
+			t.Fatalf("%s ConfinementFor unavailable", label)
+		}
+		if c.LocalListen != wantListen || !slices.Equal(c.LocalListenPorts, wantListenPorts) {
+			t.Fatalf("%s boundary listen = (%v, %v), want (%v, %v)", label, c.LocalListen, c.LocalListenPorts, wantListen, wantListenPorts)
+		}
+		if c.LoopbackConnect != wantConnect || !slices.Equal(c.LoopbackConnectPorts, wantConnectPorts) {
+			t.Fatalf("%s boundary connect = (%v, %v), want (%v, %v)", label, c.LoopbackConnect, c.LoopbackConnectPorts, wantConnect, wantConnectPorts)
+		}
+	}
+
+	// Both boundary directions see port 8765 through ActionConfineRequest + ConfinementFor.
+	assertBoundaryPorts(t, "combined before revoke", "chat-1", "proj-1", true, []uint16{8765}, true, []uint16{8765})
+
+	// Revoking removes both directions at the boundary.
+	revoked, err := gateStore.RevokeGrant(listed[0].ID)
+	testutil.FailErr(t, "RevokeGrant", err)
+	if !revoked {
+		t.Fatal("expected RevokeGrant to return true")
+	}
+	assertBoundaryPorts(t, "combined after revoke", "chat-1", "proj-1", false, nil, false, nil)
+
+	// Direction isolation at the boundary: listen-only grant refuses connect, and the reverse.
+	listenOnly := hitl.ApprovalGrant{
+		ID: "grant_listen_only", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-2", ProjectID: "proj-1",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "9001 (listen)", LocalPort: &hitl.LocalPort{Port: 9001, Listen: true}},
+		Title:     hitl.TitleAllowForThisChat, Coverage: "listening on local port 9001",
+	}
+	_, err = gateStore.ApplyGrant(listenOnly)
+	testutil.FailErr(t, "ApplyGrant listen-only", err)
+	assertBoundaryPorts(t, "listen-only grant", "chat-2", "proj-1", true, []uint16{9001}, false, nil)
+
+	connectOnly := hitl.ApprovalGrant{
+		ID: "grant_connect_only", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-3", ProjectID: "proj-1",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "9002 (connect)", LocalPort: &hitl.LocalPort{Port: 9002, Connect: true}},
+		Title:     hitl.TitleAllowForThisChat, Coverage: "connecting to local port 9002",
+	}
+	_, err = gateStore.ApplyGrant(connectOnly)
+	testutil.FailErr(t, "ApplyGrant connect-only", err)
+	assertBoundaryPorts(t, "connect-only grant", "chat-3", "proj-1", false, nil, true, []uint16{9002})
+
+	// Auto-grant route (ApprovalsDisabled) installs one grant in the gate store,
+	// Saved approvals lists it once, and revoking removes both directions at the boundary.
+	autoBroker := &LocalNetworkCheckpointBroker{
+		Listen:            listenRT,
+		Loopback:          loopbackRT,
+		Authority:         gateStore,
+		ApprovalsDisabled: func(string) bool { return true },
+	}
+	autoRes, err := autoBroker.AwaitCombined(t.Context(), tools.LocalNetworkAsk{
+		SessionID:    "chat-auto",
+		ProjectID:    "proj-1",
+		ProjectDir:   projectDir,
+		ToolCallID:   "call-auto",
+		ListenPorts:  []uint16{7000},
+		ConnectPorts: []uint16{7000},
+	})
+	testutil.FailErr(t, "AwaitCombined auto-grant", err)
+	if !autoRes.Authorized {
+		t.Fatal("auto-grant combined ask was not authorized")
+	}
+	autoListed := gateStore.ListGrants("chat-auto")
+	if len(autoListed) != 1 {
+		t.Fatalf("auto-grant ListGrants = %d, want 1", len(autoListed))
+	}
+	// ApprovalsDisabled installs one any-port listen+connect grant.
+	assertBoundaryPorts(t, "auto-grant before revoke", "chat-auto", "proj-1", true, nil, true, nil)
+	revokedAuto, err := gateStore.RevokeGrant(autoListed[0].ID)
+	testutil.FailErr(t, "RevokeGrant auto", err)
+	if !revokedAuto {
+		t.Fatal("expected auto-grant revoke to return true")
+	}
+	assertBoundaryPorts(t, "auto-grant after revoke", "chat-auto", "proj-1", false, nil, false, nil)
 }

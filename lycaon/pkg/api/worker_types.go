@@ -8,16 +8,6 @@ import (
 	"time"
 )
 
-// IsTerminal reports whether the worker task status has reached a terminal state.
-func (s WorkerStatus) IsTerminal() bool {
-	switch s {
-	case WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled:
-		return true
-	default:
-		return false
-	}
-}
-
 // ParseWorkerSummaryStatus returns the settlement status a value names, and
 // false for any value outside the WorkerSummaryStatus vocabulary.
 func ParseWorkerSummaryStatus(value string) (WorkerSummaryStatus, bool) {
@@ -59,14 +49,6 @@ func WorkerResultStatusReactable(status string) bool {
 	status = strings.TrimSpace(status)
 	return status == "" || WorkerSummaryStatus(status).IsReactable()
 }
-
-// TaskScopeMode selects read-only or write-overlay worker behavior.
-type TaskScopeMode string
-
-const (
-	TaskScopeModeRead  TaskScopeMode = "read"
-	TaskScopeModeWrite TaskScopeMode = "write"
-)
 
 // WorkerTaskCharter is a bounded worker assignment.
 type WorkerTaskCharter struct {
@@ -152,19 +134,6 @@ func (s TaskScope) Summary() string {
 	}
 	return mode + " · focus: " + s.Paths[0] + " (+ " + strconv.Itoa(len(s.Paths)-1) + " more)"
 }
-
-// WorkerMergeStatus tracks the observable write-overlay lifecycle.
-type WorkerMergeStatus string
-
-const (
-	WorkerMergeStatusPending  WorkerMergeStatus = "pending"
-	WorkerMergeStatusApplying WorkerMergeStatus = "applying"
-	WorkerMergeStatusMerged   WorkerMergeStatus = "merged"
-	WorkerMergeStatusRebasing WorkerMergeStatus = "rebasing"
-	WorkerMergeStatusOrphaned WorkerMergeStatus = "orphaned"
-	WorkerMergeStatusRejected WorkerMergeStatus = "rejected"
-	WorkerMergeStatusAborted  WorkerMergeStatus = "aborted"
-)
 
 // WorkerPromotePathOutcome tracks one observed path through promotion.
 type WorkerPromotePathOutcome string
@@ -334,6 +303,7 @@ const (
 )
 
 type WorkerTask struct {
+	Label             string                  `json:"label"`
 	Dependencies      []WorkerDependency      `json:"dependencies,omitempty"`
 	AfterWorkers      []string                `json:"after_workers,omitempty"`
 	ID                string                  `json:"id"`

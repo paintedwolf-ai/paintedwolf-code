@@ -109,14 +109,14 @@ func TestBB05_M07_ContinuedProgramStopDispatchAndPositiveCounterpart(t *testing.
 								Terminal:            toolcontract.ProducerCompleted,
 								Complete:            true,
 								PublicationEligible: true,
-								EffectCertainty:     toolcontract.NoEffect,
+								EffectCertainty:     toolcontract.EffectNone,
 							}, nil
 						case <-ctx.Done():
 							return toolcontract.ProducerResult{
 								Status:          130,
 								Terminal:        toolcontract.ProducerInterrupted,
 								StopCode:        toolrejection.ToolOwnerInterruptedCode,
-								EffectCertainty: toolcontract.NoEffect,
+								EffectCertainty: toolcontract.EffectNone,
 							}, ctx.Err()
 						}
 					}

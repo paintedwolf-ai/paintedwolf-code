@@ -50,7 +50,7 @@ func (a *Adapter) forceRemoveRecordedMount(ctx context.Context, rec adapter.Reco
 		state, _, err := findRecordedMount(rec)
 		return err == nil && state == recordedMountAbsent, err
 	}
-	uCtx, cancel := context.WithTimeout(ctx, unmountWaitBound)
+	uCtx, cancel := context.WithTimeout(ctx, forcedUnmountWaitBound)
 	out, uErr := runBoundedHelper(uCtx, "nfs_unmount", umountBin, "-f", mountPath)
 	cancel()
 	if gone, err := removed(); err != nil || gone {

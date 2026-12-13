@@ -39,7 +39,6 @@ type ConditionDependencies struct {
 	Agents                  *orchestration.MemoryAgentRegistry
 	Postures                *profiles.PostureRegistry
 	EffectiveCatalog        *extpacks.EffectiveCatalog
-	TestTemplatesDir        string
 	ProjectSettingsGate     *settings.ProjectSurfaceGate
 	SourceVerifyPassed      func(ctx context.Context, sessionID string) (bool, error)
 	DeliveryReported        func(ctx context.Context, sessionID, runID, phase string) (bool, error)
@@ -121,13 +120,7 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 		composer.Policy = composePolicy
 	}
 
-	loadTemplates := func() (workflowcomposition.TemplateCatalog, error) {
-		if deps.TestTemplatesDir != "" {
-			return workflowcomposition.LoadTemplatesFromDir(extpacks.OnDisk(deps.TestTemplatesDir))
-		}
-		return workflowcomposition.LoadTemplatesEffective(deps.EffectiveCatalog)
-	}
-	templates, err := loadTemplates()
+	templates, err := workflowcomposition.LoadTemplatesEffective(deps.EffectiveCatalog)
 	if err != nil {
 		return fmt.Errorf("workflow templates: %w", err)
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/documentcore"
 )
 
@@ -20,8 +21,9 @@ type PresenceRange struct {
 }
 
 type Participant struct {
-	expiry   *time.Timer
-	ClientID string
+	// cancelExpiry cancels the pending expiry scheduled on the presence clock.
+	cancelExpiry func() bool
+	ClientID     string
 	// PersonID is the person working in the client.
 	PersonID     string
 	Incarnation  string
@@ -200,9 +202,7 @@ func (p *PresenceService) Leave(ctx context.Context, id, projectID, clientID, in
 		s.presenceMu.Unlock()
 		return nil
 	}
-	if participant := s.participants[id][clientID]; participant.expiry != nil {
-		participant.expiry.Stop()
-	}
+	s.participants[id][clientID].stopExpiry()
 	delete(s.participants[id], clientID)
 	if len(s.participants[id]) == 0 {
 		delete(s.participants, id)
@@ -221,9 +221,7 @@ func (p *PresenceService) DisconnectClient(ctx context.Context, clientID string)
 	for id, participants := range s.participants {
 		if _, ok := participants[clientID]; ok {
 			ids = append(ids, id)
-			if participant := participants[clientID]; participant.expiry != nil {
-				participant.expiry.Stop()
-			}
+			participants[clientID].stopExpiry()
 			delete(participants, clientID)
 		}
 		if len(participants) == 0 {
@@ -266,7 +264,7 @@ func (p *PresenceService) UpdatePresence(ctx context.Context, id, projectID stri
 	changed := previous.Main != participant.Main || !slices.EqualFunc(previous.Ranges, participant.Ranges, func(a, b PresenceRange) bool { return bytes.Equal(a.Anchor, b.Anchor) && bytes.Equal(a.Head, b.Head) })
 	participant.WindowNumber, participant.PersonID = previous.WindowNumber, previous.PersonID
 	participant.Ranges = clonePresenceRanges(participant.Ranges)
-	participant.expiry = previous.expiry
+	participant.cancelExpiry = previous.cancelExpiry
 	participant.UpdatedAt = time.Now().UTC()
 	s.refreshParticipant(ctx, id, &participant)
 	s.participants[id][participant.ClientID] = participant
@@ -280,11 +278,22 @@ func (p *PresenceService) UpdatePresence(ctx context.Context, id, projectID stri
 // Caller holds presenceMu. A heartbeat extends presence without creating a
 // content event or keeping durable work alive.
 func (p *PresenceService) refreshParticipant(ctx context.Context, id string, participant *Participant) {
-	if participant.expiry != nil {
-		participant.expiry.Stop()
-	}
+	participant.stopExpiry()
 	clientID, updated := participant.ClientID, participant.UpdatedAt
-	participant.expiry = time.AfterFunc(participantTTL, func() { p.s.expireParticipant(context.WithoutCancel(ctx), id, clientID, updated) })
+	participant.cancelExpiry = p.clock.AfterFunc(participantTTL, func() { p.s.expireParticipant(context.WithoutCancel(ctx), id, clientID, updated) })
+}
+
+func (p Participant) stopExpiry() {
+	if p.cancelExpiry != nil {
+		p.cancelExpiry()
+	}
+}
+
+// SetPresenceClock sets the clock participants expire on.
+func (p *PresenceService) SetPresenceClock(clock commandprogram.Clock) {
+	p.presenceMu.Lock()
+	defer p.presenceMu.Unlock()
+	p.clock = clock
 }
 
 func (p *PresenceService) expireParticipant(ctx context.Context, id, clientID string, updated time.Time) {

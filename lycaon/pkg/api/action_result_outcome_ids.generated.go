@@ -7,27 +7,28 @@ package api
 type ActionResultOutcome string
 
 const (
-	ActionResultOutcomePassed      ActionResultOutcome = "passed"
-	ActionResultOutcomeFailed      ActionResultOutcome = "failed"
-	ActionResultOutcomeRefused     ActionResultOutcome = "refused"
-	ActionResultOutcomeInterrupted ActionResultOutcome = "interrupted"
-	ActionResultOutcomeCompleted   ActionResultOutcome = "completed"
-	ActionResultOutcomeCreated     ActionResultOutcome = "created"
-	ActionResultOutcomeUpdated     ActionResultOutcome = "updated"
-	ActionResultOutcomeDeleted     ActionResultOutcome = "deleted"
-	ActionResultOutcomeMoved       ActionResultOutcome = "moved"
-	ActionResultOutcomeCopied      ActionResultOutcome = "copied"
-	ActionResultOutcomeCommitted   ActionResultOutcome = "committed"
-	ActionResultOutcomeMerged      ActionResultOutcome = "merged"
-	ActionResultOutcomeCheckedOut  ActionResultOutcome = "checked_out"
-	ActionResultOutcomeAnswered    ActionResultOutcome = "answered"
-	ActionResultOutcomeApproved    ActionResultOutcome = "approved"
-	ActionResultOutcomeDeclined    ActionResultOutcome = "declined"
-	ActionResultOutcomePass        ActionResultOutcome = "pass"
-	ActionResultOutcomeFail        ActionResultOutcome = "fail"
-	ActionResultOutcomeCaptured    ActionResultOutcome = "captured"
-	ActionResultOutcomeLoaded      ActionResultOutcome = "loaded"
-	ActionResultOutcomeCanceled    ActionResultOutcome = "canceled"
+	ActionResultOutcomePassed                ActionResultOutcome = "passed"
+	ActionResultOutcomeFailed                ActionResultOutcome = "failed"
+	ActionResultOutcomeRefused               ActionResultOutcome = "refused"
+	ActionResultOutcomeInterrupted           ActionResultOutcome = "interrupted"
+	ActionResultOutcomeCompleted             ActionResultOutcome = "completed"
+	ActionResultOutcomeCreated               ActionResultOutcome = "created"
+	ActionResultOutcomeUpdated               ActionResultOutcome = "updated"
+	ActionResultOutcomeDeleted               ActionResultOutcome = "deleted"
+	ActionResultOutcomeMoved                 ActionResultOutcome = "moved"
+	ActionResultOutcomeCopied                ActionResultOutcome = "copied"
+	ActionResultOutcomeCommitted             ActionResultOutcome = "committed"
+	ActionResultOutcomeMerged                ActionResultOutcome = "merged"
+	ActionResultOutcomeCheckedOut            ActionResultOutcome = "checked_out"
+	ActionResultOutcomeAnswered              ActionResultOutcome = "answered"
+	ActionResultOutcomeApproved              ActionResultOutcome = "approved"
+	ActionResultOutcomeDeclined              ActionResultOutcome = "declined"
+	ActionResultOutcomePass                  ActionResultOutcome = "pass"
+	ActionResultOutcomeFail                  ActionResultOutcome = "fail"
+	ActionResultOutcomeCaptured              ActionResultOutcome = "captured"
+	ActionResultOutcomeLoaded                ActionResultOutcome = "loaded"
+	ActionResultOutcomeCancellationRequested ActionResultOutcome = "cancellation_requested"
+	ActionResultOutcomeCanceled              ActionResultOutcome = "canceled"
 )
 
 var allActionResultOutcomeValues = []ActionResultOutcome{
@@ -51,6 +52,7 @@ var allActionResultOutcomeValues = []ActionResultOutcome{
 	ActionResultOutcomeFail,
 	ActionResultOutcomeCaptured,
 	ActionResultOutcomeLoaded,
+	ActionResultOutcomeCancellationRequested,
 	ActionResultOutcomeCanceled,
 }
 

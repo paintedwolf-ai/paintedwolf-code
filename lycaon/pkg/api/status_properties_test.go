@@ -1,24 +1,30 @@
-package api
+package api_test
 
 import (
 	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestCodeScanStatusActiveOnlyBeforeSettlement(t *testing.T) {
-	for _, status := range AllCodeScanStatuses() {
-		want := status == CodeScanStatusPending || status == CodeScanStatusRunning
+	statuses, err := enumvalues.Of[api.CodeScanStatus]()
+	testutil.FailErr(t, "enumerate CodeScanStatus", err)
+	for _, status := range statuses {
+		want := status == api.CodeScanStatusPending || status == api.CodeScanStatusRunning
 		if status.Active() != want {
 			t.Errorf("%q active=%v", status, status.Active())
 		}
 	}
-	if CodeScanStatus("undeclared").Active() {
+	if api.CodeScanStatus("undeclared").Active() {
 		t.Fatal("an undeclared scan status must not hold the host awake")
 	}
 }
 
 func TestApprovalSubjectKindsAreDistinct(t *testing.T) {
-	kinds := AllApprovalSubjectKinds()
+	kinds := api.AllApprovalSubjectKinds()
 	sorted := slices.Clone(kinds)
 	slices.Sort(sorted)
 	if len(slices.Compact(sorted)) != len(kinds) {
@@ -27,55 +33,55 @@ func TestApprovalSubjectKindsAreDistinct(t *testing.T) {
 }
 
 func TestWorkerLegOutcomesCoverEveryTerminalLegStatus(t *testing.T) {
-	outcomes := WorkerLegOutcomes()
-	for _, status := range AllWorkerStatusValues() {
+	outcomes := api.WorkerLegOutcomes()
+	for _, status := range api.AllWorkerStatusValues() {
 		if !status.IsTerminal() {
 			continue
 		}
-		task := WorkerTask{Status: status}
-		if status == WorkerStatusComplete {
-			for _, leg := range AllCompletionLegStatusValues() {
-				task.Result = &WorkerResult{CompletionReport: &WorkerCompletionReport{LegStatus: leg}}
-				if got := WorkerTaskLegStatus(task); !slices.Contains(outcomes, got) {
+		task := api.WorkerTask{Status: status}
+		if status == api.WorkerStatusComplete {
+			for _, leg := range api.AllCompletionLegStatusValues() {
+				task.Result = &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: leg}}
+				if got := api.WorkerTaskLegStatus(task); !slices.Contains(outcomes, got) {
 					t.Errorf("leg status %q is not a declared outcome", got)
 				}
 			}
 			task.Result = nil
 		}
-		if got := WorkerTaskLegStatus(task); !slices.Contains(outcomes, got) {
+		if got := api.WorkerTaskLegStatus(task); !slices.Contains(outcomes, got) {
 			t.Errorf("leg status %q is not a declared outcome", got)
 		}
 	}
 }
 
 func TestCommandProgramStateIsEitherActiveOrTerminal(t *testing.T) {
-	for _, state := range AllCommandProgramStateValues() {
+	for _, state := range api.AllCommandProgramStateValues() {
 		if state.IsActive() == state.IsTerminal() {
 			t.Errorf("%q active=%v terminal=%v", state, state.IsActive(), state.IsTerminal())
 		}
 	}
-	if undeclared := CommandProgramState("undeclared"); undeclared.IsActive() || undeclared.IsTerminal() {
+	if undeclared := api.CommandProgramState("undeclared"); undeclared.IsActive() || undeclared.IsTerminal() {
 		t.Fatal("an undeclared program state must belong to no group")
 	}
 }
 
 func TestWorkerOutputStateIsDeclaredForEveryWorkerAndResultStatus(t *testing.T) {
-	statuses := append(AllWorkerStatusValues(), WorkerStatus("undeclared"))
+	statuses := append(api.AllWorkerStatusValues(), api.WorkerStatus("undeclared"))
 	results := []string{"", "undeclared"}
-	for _, status := range AllWorkerSummaryStatusValues() {
+	for _, status := range api.AllWorkerSummaryStatusValues() {
 		results = append(results, string(status))
 	}
 	for _, status := range statuses {
 		for _, result := range results {
-			task := &WorkerTask{Status: status, Result: &WorkerResult{Status: result}}
-			state := WorkerOutputState(task)
-			if !slices.Contains(AllWorkerDependencyStateValues(), state) {
+			task := &api.WorkerTask{Status: status, Result: &api.WorkerResult{Status: result}}
+			state := api.WorkerOutputState(task)
+			if !slices.Contains(api.AllWorkerDependencyStateValues(), state) {
 				t.Fatalf("status %q, result %q: undeclared output state %q", status, result, state)
 			}
-			if state == WorkerDependencyStateReady && !WorkerSummaryStatus(result).IsSucceeded() {
+			if state == api.WorkerDependencyStateReady && !api.WorkerSummaryStatus(result).IsSucceeded() {
 				t.Fatalf("status %q, result %q: ready without a succeeded result", status, result)
 			}
-			if !slices.Contains(AllWorkerStatusValues(), status) && state != WorkerDependencyStateBlocked {
+			if !slices.Contains(api.AllWorkerStatusValues(), status) && state != api.WorkerDependencyStateBlocked {
 				t.Fatalf("undeclared worker status %q reads as %q", status, state)
 			}
 		}

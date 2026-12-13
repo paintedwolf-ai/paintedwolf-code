@@ -34,7 +34,7 @@ func sleepOperation(spec toolcontract.CommandSpecification) NativeOperation {
 				if reject := toolrejection.AsToolReject(err); reject != nil {
 					return refusedResult(reject.Code), err
 				}
-				return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.NoEffect}, err
+				return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.EffectNone}, err
 			}
 			return readResult(0), nil
 		}, nil

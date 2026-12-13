@@ -22,7 +22,8 @@ func init() {
 
 // commandResult describes a command call with no program, such as one the
 // host refused before parsing, and the output and stop calls on a job.
-func commandResult(result api.ToolResult) Parts {
+func commandResult(in ResultInput) Parts {
+	result := in.Result
 	parts := Parts{Noun: "command"}
 	if command, ok := submittedCommand(result); ok {
 		parts.Ran = command
@@ -39,6 +40,8 @@ func commandResult(result api.ToolResult) Parts {
 // programParts describes a program that recorded no activities from its own state.
 func programParts(parts Parts, program api.CommandProgramReceipt) Parts {
 	switch program.State {
+	case api.CommandProgramStateRunning, api.CommandProgramStateWaiting:
+		// The program has no result yet.
 	case api.CommandProgramStateCompleted:
 		parts.Facts = append(parts.Facts, completedResultFact(program.StatusCode))
 	case api.CommandProgramStateFailed:
@@ -47,8 +50,6 @@ func programParts(parts Parts, program api.CommandProgramReceipt) Parts {
 		parts.Facts = append(parts.Facts, resultFact("refused"))
 	case api.CommandProgramStateInterrupted:
 		parts.Facts = append(parts.Facts, resultFact("interrupted"))
-	case api.CommandProgramStateRunning, api.CommandProgramStateWaiting:
-		// There is no settled result to display.
 	}
 	if program.StopCode != "" && program.State != api.CommandProgramStateCompleted {
 		parts.Facts = append(parts.Facts, stoppedByFact("host_stop", program.StopCode))
@@ -84,6 +85,8 @@ func ForActivity(program api.CommandProgramReceipt, activity api.CommandActivity
 		}
 	}
 	switch activity.State {
+	case api.CommandActivityStateRunning, api.CommandActivityStateWaiting, api.CommandActivityStateUnknown:
+		// No settled result is available.
 	case api.CommandActivityStateCompleted:
 		facts = append(facts, completedResultFact(activity.StatusCode))
 		descriptor.Row = append(descriptor.Row, api.ActionFactResult)
@@ -99,8 +102,6 @@ func ForActivity(program api.CommandProgramReceipt, activity api.CommandActivity
 	case api.CommandActivityStateInterrupted:
 		facts = append(facts, resultFact("interrupted"))
 		descriptor.Row = append(descriptor.Row, api.ActionFactResult)
-	case api.CommandActivityStateRunning, api.CommandActivityStateWaiting, api.CommandActivityStateUnknown:
-		// There is no settled result to display.
 	}
 	repeated := activity.ExecutionCount > 1 && activity.Repetitions > 1
 	if activity.ExecutionCount > 1 {

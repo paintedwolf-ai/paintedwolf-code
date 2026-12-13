@@ -46,32 +46,6 @@ func Accepts(kind, argument string) bool {
 	return ok && slices.Contains(k.Arguments, argument)
 }
 
-// Names returns every declared kind, sorted.
-func Names() []string {
-	out := make([]string, 0, len(kinds))
-	for name := range kinds {
-		out = append(out, name)
-	}
-	slices.Sort(out)
-	return out
-}
-
-// WaitKinds returns the kinds the wait schema enumerates, sorted.
-func WaitKinds() []string { return selectKinds(func(k Kind) bool { return k.Wait }) }
-
-// WatchKinds returns the kinds the watch schema enumerates, sorted.
-func WatchKinds() []string { return selectKinds(func(k Kind) bool { return k.Watch }) }
-
-func selectKinds(keep func(Kind) bool) []string {
-	var out []string
-	for _, name := range Names() {
-		if keep(kinds[name]) {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
 // Is reports whether kind is declared and has the property has selects.
 func Is(kind string, has func(Kind) bool) bool {
 	k, ok := Lookup(kind)

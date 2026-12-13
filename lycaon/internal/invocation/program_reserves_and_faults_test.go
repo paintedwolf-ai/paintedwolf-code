@@ -111,10 +111,10 @@ func TestProgramTraceReservesProtectTerminalSettlementUnderExhaustion(t *testing
 	testutil.FailErr(t, "set trace_bytes to non-terminal boundary", err)
 
 	// Started work (runningChild, heldChild, progress, and parent program) must all settle from reserved capacity.
-	completed := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect, Evidence: toolcontract.OperationEvidence{Owner: "filesystem", Kind: "result"}}
+	completed := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone, Evidence: toolcontract.OperationEvidence{Owner: "filesystem", Kind: "result"}}
 	testutil.FailErr(t, "settle running child from reserve", f.recorder.SettleChild(t.Context(), runningChild.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: completed, OwnerInvoked: true, OutputPublishable: true, DetailReference: "output:running-done"}))
 
-	denied := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "APPROVAL_DENIED", EffectCertainty: toolcontract.NoEffect}
+	denied := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "APPROVAL_DENIED", EffectCertainty: toolcontract.EffectNone}
 	testutil.FailErr(t, "settle held child from reserve", f.recorder.SettleChild(t.Context(), heldChild.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: denied, OwnerInvoked: false, DetailReference: "output:approval-denied"}))
 
 	testutil.FailErr(t, "settle live progress from reserve", f.recorder.SettleProgramProgress(t.Context(), invocation.ProgressSettlement{Identity: progressID, OwnerInvoked: true, State: "committed", DetailReference: "output:progress-done"}))
@@ -137,7 +137,7 @@ func TestProgramApprovalWaitDenialAndHeldVersionFaults(t *testing.T) {
 	}
 
 	// Approval denial settles the waiting child without owner_started or owner_invoked.
-	refused := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "APPROVAL_DENIED", EffectCertainty: toolcontract.NoEffect}
+	refused := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "APPROVAL_DENIED", EffectCertainty: toolcontract.EffectNone}
 	testutil.FailErr(t, "settle denied approval child", f.recorder.SettleChild(t.Context(), deniedChild.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: refused, OwnerInvoked: false, DetailReference: "output:denied"}))
 
 	// Second child waits for approval, resumes to owner seam, and is refused on held-version conflict.
@@ -147,7 +147,7 @@ func TestProgramApprovalWaitDenialAndHeldVersionFaults(t *testing.T) {
 		Status:          1,
 		Terminal:        toolcontract.ProducerRefused,
 		StopCode:        "TEXT_WRITE_CONFLICT",
-		EffectCertainty: toolcontract.NoEffect,
+		EffectCertainty: toolcontract.EffectNone,
 		Evidence:        toolcontract.OperationEvidence{Owner: "filesystem", Kind: "refusal", HeldVersionID: "held-ver-7"},
 	}
 	conflict := &toolcontract.RevisionConflict{Path: "src/app.go", ExpectedRevision: "rev:1", ObservedRevision: "rev:2"}
@@ -201,7 +201,7 @@ func TestProgramChildAndSettlementLedgerFaultsRollBackCleanly(t *testing.T) {
 	f.start(t, child)
 	_, err = f.database.ExecContext(t.Context(), `CREATE TRIGGER fixture_settle_fault BEFORE UPDATE ON invocation_program_executions WHEN NEW.state='completed' BEGIN SELECT RAISE(ABORT,'fixture settle fault'); END`)
 	testutil.FailErr(t, "install settle fault trigger", err)
-	completed := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}
+	completed := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 	if err := f.recorder.SettleChild(t.Context(), child.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: completed, OwnerInvoked: true, DetailReference: "output:done"}); err == nil {
 		t.Fatal("SettleChild succeeded despite settle fault")
 	}

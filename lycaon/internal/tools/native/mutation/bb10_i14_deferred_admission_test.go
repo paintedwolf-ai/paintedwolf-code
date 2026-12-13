@@ -50,7 +50,7 @@ func (printfBuiltin) Invoke(_ context.Context, req commandprogram.OperationReque
 		text := strings.ReplaceAll(req.Argv[1].Value, `\n`, "\n")
 		_, _ = fmt.Fprint(streams.Output, text)
 	}
-	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 }
 
 func i14DeferredFixture(t *testing.T, barrier *deferredWindowBarrier, launches *atomic.Int64) *programtest.Fixture {
@@ -257,7 +257,7 @@ func TestBB10I14DeferredAdmissionNamesSameResource(t *testing.T) {
 			for _, exec := range page.Executions {
 				if strings.Contains(exec.Command, "/bin/cat") {
 					catExecID = exec.ID
-					if tc.wantRefusal != "" && (exec.State != "refused" || exec.EffectCertainty != string(toolcontract.NoEffect)) {
+					if tc.wantRefusal != "" && (exec.State != "refused" || exec.EffectCertainty != string(toolcontract.EffectNone)) {
 						t.Fatalf("%s: /bin/cat state=%q certainty=%q", tc.name, exec.State, exec.EffectCertainty)
 					}
 				}

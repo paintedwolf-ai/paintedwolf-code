@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"syscall"
 	"testing"
 
@@ -14,6 +15,21 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// programReleaseGate keeps a byte buffered until the child consumes it, even
+// when the parent releases the child before it opens the FIFO.
+func programReleaseGate(t *testing.T, dir string) (string, func() error) {
+	t.Helper()
+	path := filepath.Join(dir, "release")
+	testutil.FailErr(t, "create release gate", syscall.Mkfifo(path, 0o600))
+	gate, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0)
+	testutil.FailErr(t, "hold release gate", err)
+	t.Cleanup(func() { _ = gate.Close() })
+	return path, func() error {
+		_, err := gate.WriteString("\n")
+		return err
+	}
+}
 
 // A detached job ends after its call returned; the last published snapshot is
 // the settled program the receipt reads.
@@ -25,8 +41,7 @@ func TestDetachedProgramPublishesItsSettledActivities(t *testing.T) {
 	}{{"clean exit", 0, "completed"}, {"failed exit", 1, "failed"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newProgramFixture(t)
-			release := filepath.Join(f.Dir, "release")
-			testutil.FailErr(t, "make release fifo", syscall.Mkfifo(release, 0o600))
+			fifo, release := programReleaseGate(t, f.Dir)
 			snapshots := make(chan api.CommandProgramReceipt, 256)
 			f.Configure = func(ctx *tools.ToolContext) {
 				ctx.Effects.ReportProgress = func(progress api.ToolProgress) {
@@ -35,15 +50,13 @@ func TestDetachedProgramPublishesItsSettledActivities(t *testing.T) {
 					}
 				}
 			}
-			out, err := f.call(t, t.Context(), fmt.Sprintf("external -- /bin/sh -c 'read _ < release; exit %d' &", tc.exit))
+			out, err := f.call(t, t.Context(), fmt.Sprintf("external -- /bin/sh -c 'read _ < \"$1\"; exit %d' sh %s &", tc.exit, strconv.Quote(fifo)))
 			testutil.FailErr(t, "launch detached job", err)
 			outcome := decodeOutcome(t, out)
 			if outcome.State != "running" {
 				t.Fatalf("call returned a settled program: %s", out)
 			}
-			writer, err := os.OpenFile(release, os.O_WRONLY, 0)
-			testutil.FailErr(t, "open release fifo", err)
-			testutil.FailErr(t, "release detached job", writer.Close())
+			testutil.FailErr(t, "release detached job", release())
 
 			var last api.CommandProgramReceipt
 			for last.State == "" || last.State == "running" || last.State == "waiting" {

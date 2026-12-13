@@ -281,11 +281,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 	// A caller that already attributes the action (native curl names its
 	// command line) keeps that attribution and its lifetime.
 	if egressgate.From(ctx) == nil {
-		ctx = egressgate.WithAttribution(ctx, confine.EgressCommand{
-			SessionID: tctx.Identity.SessionID, RootSessionID: tctx.ChatSessionID(), ProjectID: tctx.Identity.ProjectID,
-			ProjectDir: tctx.ActiveRootPath(), ToolCallID: tctx.Identity.ToolCallID, Image: "http_request", ToolName: "http_request",
-			ActionID: tctx.EffectActionID(),
-		})
+		ctx = egressgate.WithAttribution(ctx, tools.HTTPRequestEgressAttribution(tctx))
 		defer confine.ForgetEgressAction(tctx.Identity.SessionID, tctx.EffectActionID())
 	}
 	lastHop := cookieSpec
@@ -371,19 +367,11 @@ func afterResponse(resp outboundhttp.Response, err error) error {
 
 // parseRequestSpec validates declared fields before screening or transport.
 func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any, prepared []byte, form []string) (requestSpec, error) {
-	method, _ := args["method"].(string)
-	method = strings.ToUpper(strings.TrimSpace(method))
-	if method == "" {
-		method = "GET"
-	}
-	rawURL, _ := args["url"].(string)
-	if err := referencesOutsideTheirFields(rawURL, args["host_header"]); err != nil {
-		return requestSpec{}, err
-	}
-	target, err := outboundhttp.NormalizeURL(rawURL)
+	dest, err := egressgate.ParseHTTPRequestTarget(args)
 	if err != nil {
 		return requestSpec{}, err
 	}
+	method, target, unixSocket, hostHeader := dest.Method, dest.URL, dest.UnixSocket, dest.HostHeader
 	headers, err := parseHeaders(args["headers"])
 	if err != nil {
 		return requestSpec{}, err
@@ -410,14 +398,6 @@ func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tool
 		return requestSpec{}, err
 	}
 	redirects, _ := args["redirects"].(string)
-	unixSocket, err := parseUnixSocket(args["unix_socket"])
-	if err != nil {
-		return requestSpec{}, err
-	}
-	hostHeader, err := parseHostHeader(args["host_header"])
-	if err != nil {
-		return requestSpec{}, err
-	}
 	captureTokens, err := parseCaptureTokens(args["capture_tokens"])
 	if err != nil {
 		return requestSpec{}, err

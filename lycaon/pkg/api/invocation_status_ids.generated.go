@@ -27,6 +27,22 @@ func AllInvocationStatusValues() []InvocationStatus {
 	return append([]InvocationStatus(nil), allInvocationStatusValues...)
 }
 
+// IsSettledByFailure reports whether the value is in the settled_by_failure
+// group: The call stopped through an error or an interruption, so recovery may
+// replay what it started.
+func (v InvocationStatus) IsSettledByFailure() bool {
+	switch v {
+	case InvocationStatusError, InvocationStatusInterrupted:
+		return true
+	}
+	return false
+}
+
+// InvocationStatusSettledByFailureValues returns the settled_by_failure group in vocab order.
+func InvocationStatusSettledByFailureValues() []InvocationStatus {
+	return []InvocationStatus{InvocationStatusError, InvocationStatusInterrupted}
+}
+
 // IsTerminal reports whether the value is in the terminal group: The call has
 // ended; its receipt records how.
 func (v InvocationStatus) IsTerminal() bool {
@@ -40,4 +56,19 @@ func (v InvocationStatus) IsTerminal() bool {
 // InvocationStatusTerminalValues returns the terminal group in vocab order.
 func InvocationStatusTerminalValues() []InvocationStatus {
 	return []InvocationStatus{InvocationStatusCompleted, InvocationStatusRejected, InvocationStatusError, InvocationStatusInterrupted}
+}
+
+// IsUnsuccessful reports whether the value is in the unsuccessful group: The
+// call settled without a result the model can use.
+func (v InvocationStatus) IsUnsuccessful() bool {
+	switch v {
+	case InvocationStatusRejected, InvocationStatusError, InvocationStatusInterrupted:
+		return true
+	}
+	return false
+}
+
+// InvocationStatusUnsuccessfulValues returns the unsuccessful group in vocab order.
+func InvocationStatusUnsuccessfulValues() []InvocationStatus {
+	return []InvocationStatus{InvocationStatusRejected, InvocationStatusError, InvocationStatusInterrupted}
 }

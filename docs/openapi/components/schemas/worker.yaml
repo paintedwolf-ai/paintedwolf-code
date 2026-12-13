@@ -276,18 +276,7 @@ components:
       - rejected
       - shelved
     WorkerMergeStatus:
-      type: string
-      description: |
-        Lifecycle of a write overlay. Every transition is an explicit event
-        the coordinator can observe — there is no silent "skipped" state.
-      enum:
-      - pending
-      - applying
-      - merged
-      - rebasing
-      - orphaned
-      - rejected
-      - aborted
+      $ref: worker-merge-status.generated.yaml#/components/schemas/WorkerMergeStatus
     WorkerPromotePathOutcome:
       type: string
       description: |
@@ -371,10 +360,7 @@ components:
           items:
             $ref: worker.yaml#/components/schemas/WorkerPromotePathStatus
     TaskScopeMode:
-      type: string
-      enum:
-      - read
-      - write
+      $ref: task-scope-mode.generated.yaml#/components/schemas/TaskScopeMode
     TaskScope:
       x-go-generate: true
       type: object
@@ -530,6 +516,7 @@ components:
       type: object
       required:
       - id
+      - label
       - status
       - agent_type
       - created_at
@@ -547,6 +534,9 @@ components:
         id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Human-facing display label for this worker.
         worker_record_id:
           type: string
           format: uuid
@@ -755,6 +745,9 @@ components:
         review_of:
           type: string
           format: uuid
+        brief:
+          type: string
+          description: The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
         result:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerResult

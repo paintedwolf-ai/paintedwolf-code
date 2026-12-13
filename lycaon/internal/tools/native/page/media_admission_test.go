@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -198,5 +199,22 @@ func TestWorkspaceImageAdmissionUsesSharedFormatPolicy(t *testing.T) {
 		if !supported && reject.Data["supported_formats"] != strings.Join(attachmentformat.WorkspaceImageExtensions(), ", ") {
 			t.Fatalf("viewer advertised different formats: %v", reject.Data)
 		}
+	}
+}
+
+func TestWithheldSVGReportsScreenedTextWithoutAttachingPixels(t *testing.T) {
+	source := []byte(`<svg><text>private source text</text></svg>`)
+	safe := screened{text: "public <label> & summary", perception: visualscreen.PerceptionWithheld, gap: string(secretmatch.GapEmbeddedReference)}
+	effects := &tools.ToolInvocationOut{}
+	tc := tools.ToolContext{Effects: tools.InvocationEffects{Out: effects}}
+	raw, err := renderSVGView(t.Context(), &browser.Rasterizer{}, tc, source, "diagram.svg", viewImageArgs{}, safe)
+	testutil.FailErr(t, "render withheld SVG", err)
+	var result viewImageResult
+	testutil.FailErr(t, "decode withheld SVG result", json.Unmarshal([]byte(raw), &result))
+	if result.Path != "diagram.svg" || result.Format != "svg" || result.SizeBytes != int64(len(source)) || result.Perception != string(visualscreen.PerceptionWithheld) || result.ScreeningGap != safe.gap {
+		t.Fatalf("withheld SVG metadata = %+v", result)
+	}
+	if effects.Visual != nil || result.Text != safe.text || !strings.Contains(raw, safe.text) || strings.Contains(raw, "private source text") {
+		t.Fatalf("withheld SVG output = %s, attached visual = %v", raw, effects.Visual != nil)
 	}
 }

@@ -227,7 +227,7 @@ func executionOperation(identity SourceIdentity, execution api.CommandExecutionR
 	case api.CommandExecutionStatePrepared, api.CommandExecutionStateWaiting, api.CommandExecutionStateRunning, api.CommandExecutionStateInterrupted:
 	}
 	switch toolcontract.EffectCertainty(execution.EffectCertainty) {
-	case toolcontract.NoEffect:
+	case toolcontract.EffectNone:
 		op.EffectState = EffectsNone
 	case toolcontract.EffectCompleted:
 		op.EffectState = EffectsKnown

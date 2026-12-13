@@ -64,7 +64,7 @@ func (c Catalog) Entries() []Entry {
 // Names returns the names that apply in ctx, in catalog order.
 func (c Catalog) Names(ctx Context) []string {
 	var out []string
-	for _, e := range c.entries {
+	for _, e := range c.Entries() {
 		if slices.Contains(e.In, ctx) {
 			out = append(out, e.Name)
 		}

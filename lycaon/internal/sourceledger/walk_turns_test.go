@@ -3,18 +3,19 @@ package sourceledger
 import (
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
-	"testing"
-	"time"
 
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
+	"testing"
+	"time"
 )
 
 func insertWalkMessage(t *testing.T, store *Store, id, session, kind, visibility, content string, ord int64) {
 	t.Helper()
-	testdbseed.InsertSessionEntry(t, store.sqlDB, "entry-"+id, session, "utterance", id, ord)
+	testdbseed.InsertSessionEntry(t, store.sqlDB, "entry-"+id, session, ord)
 	_, err := store.sqlDB.ExecContext(t.Context(), `
 		INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority,
 		 trust_tier, kind, visibility, ord, ts)
@@ -88,7 +89,7 @@ func TestWalkEffectsByIDAndGroup(t *testing.T) {
 			OperationID:     "op-gt-1",
 			GitTransitionID: "gt-1",
 			Cause:           CauseGitOperation,
-			CaptureQuality:  CaptureReconciled,
+			CaptureQuality:  string(sourcesnapshot.CaptureReconciled),
 			Op:              api.SourceChangeOpCreate,
 			Origin:          api.SourceChangeOriginExternal,
 			After:           []byte("one"),
@@ -99,7 +100,7 @@ func TestWalkEffectsByIDAndGroup(t *testing.T) {
 			OperationID:     "op-gt-1",
 			GitTransitionID: "gt-1",
 			Cause:           CauseGitOperation,
-			CaptureQuality:  CaptureReconciled,
+			CaptureQuality:  string(sourcesnapshot.CaptureReconciled),
 			Op:              api.SourceChangeOpCreate,
 			Origin:          api.SourceChangeOriginExternal,
 			After:           []byte("two"),
@@ -158,7 +159,7 @@ func TestWalkEffectsByIDAndGroup(t *testing.T) {
 			OperationID:     "op-gt-oversized",
 			GitTransitionID: "gt-oversized",
 			Cause:           CauseGitOperation,
-			CaptureQuality:  CaptureReconciled,
+			CaptureQuality:  string(sourcesnapshot.CaptureReconciled),
 			Op:              api.SourceChangeOpCreate,
 			Origin:          api.SourceChangeOriginExternal,
 			After:           []byte("x"),

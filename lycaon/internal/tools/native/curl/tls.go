@@ -74,7 +74,7 @@ func materialFailure(code int, message string, err error) error {
 	if errors.As(err, &material) {
 		message += ": " + material.Reason
 	}
-	return &curlFailure{code: code, message: message, certainty: toolcontract.NoEffect, cause: err}
+	return &curlFailure{code: code, message: message, certainty: toolcontract.EffectNone, cause: err}
 }
 
 // readCAPath concatenates the regular files of a --capath directory, read

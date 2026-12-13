@@ -5,7 +5,7 @@ export type FilesEditorToolbarMenuKind = "find" | "goto" | "copy";
 
 export type FilesEditorFindMenuActions = {
   findInFile: () => void;
-  replaceInFile: () => void;
+  replaceInFile?: () => void;
   findNext: () => void;
   findPrev: () => void;
   selectAllMatches: () => void;
@@ -20,10 +20,12 @@ export function filesEditorFindMenuItems(
       testId: "files-editor-find-in-file",
       onSelect: actions.findInFile,
     }),
-    contextAction("replaceInFile", {
-      testId: "files-editor-find-replace",
-      onSelect: actions.replaceInFile,
-    }),
+    ...(actions.replaceInFile
+      ? [contextAction("replaceInFile", {
+          testId: "files-editor-find-replace",
+          onSelect: actions.replaceInFile,
+        })]
+      : []),
     contextAction("findNext", {
       testId: "files-editor-find-next",
       onSelect: actions.findNext,

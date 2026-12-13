@@ -119,7 +119,7 @@ func newOrderHarness(t *testing.T) orderHarness {
 	// Left undrained: the queued rows are the assertion.
 	outbox := eventoutbox.New(sqlDB, events.NewMemoryHub())
 	sessions := store.NewSQL(sqlDB)
-	sessions.SetEventOutbox(outbox)
+	sessions.SetEventOutbox(outbox, &events.Publisher{})
 	runs := workflowpersistence.New(sqlDB)
 	runs.Transactions.SetEventOutbox(outbox)
 	runs.Transactions.SetSessionPersistence(sessions.Sessions, sessions.Transcript)

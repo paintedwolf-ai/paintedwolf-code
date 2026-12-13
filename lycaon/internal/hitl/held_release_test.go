@@ -112,9 +112,9 @@ func (f heldFixture) requestUnlock(t *testing.T) string {
 
 func (f heldFixture) proof(t *testing.T, challenge hitl.UnlockChallenge) presence.Proof {
 	t.Helper()
-	signature := ed25519.Sign(f.key, presence.SigningMessage(challenge.ProofPayload, presence.AuthenticatorMacOS))
+	signature := ed25519.Sign(f.key, presence.SigningMessage(challenge.ProofPayload, string(api.PresenceAuthenticatorMacOS)))
 	return presence.Proof{
-		ChallengeID: challenge.ID, Authenticator: presence.AuthenticatorMacOS,
+		ChallengeID: challenge.ID, Authenticator: string(api.PresenceAuthenticatorMacOS),
 		Signature: base64.RawURLEncoding.EncodeToString(signature),
 	}
 }

@@ -128,8 +128,11 @@ func fill(v reflect.Value, depth int) {
 	}
 }
 
+// implementsJSONCodec reports whether t carries a custom UnmarshalJSON codec
+// (e.g. a discriminated union whose variants exclude one another). Generated
+// structs that only define MarshalJSON to default nil slices/maps are ordinary
+// structs and should still be populated by fill.
 func implementsJSONCodec(t reflect.Type) bool {
 	unmarshaler := reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
-	marshaler := reflect.TypeOf((*json.Marshaler)(nil)).Elem()
-	return reflect.PointerTo(t).Implements(unmarshaler) || t.Implements(marshaler) || reflect.PointerTo(t).Implements(marshaler)
+	return reflect.PointerTo(t).Implements(unmarshaler)
 }

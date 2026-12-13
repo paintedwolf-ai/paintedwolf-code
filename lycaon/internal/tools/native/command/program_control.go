@@ -192,7 +192,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	if err := d.publishAcceptedDocuments(ctx, request.Invocation); err != nil {
 		result := ownerFailure(err)
 		// Preparation has its own child receipt; this producer never ran.
-		result.EffectCertainty, result.Evidence = toolcontract.NoEffect, toolcontract.OperationEvidence{}
+		result.EffectCertainty, result.Evidence = toolcontract.EffectNone, toolcontract.OperationEvidence{}
 		return result, err
 	}
 	ctx, releasePins := tools.WithDraftPins(ctx)

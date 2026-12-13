@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -72,7 +73,7 @@ func nativeReadAdmissionFixture(t *testing.T, inputPath, modelTool string) {
 	// independently of the raw native path handed to the existing read door.
 	var observationRules []*oar.Rule
 	for _, anchor := range []string{oar.AnchorToolPreInvoke, oar.AnchorToolHandler} {
-		observationRules = append(observationRules, &oar.Rule{ID: anchor, Kind: oar.KindPolicy, Anchor: anchor, Effect: oar.EffectBlock, Enforcement: "enforce", When: `tool != "` + modelTool + `" || paintedwolf.native_operation != "read" || paintedwolf.tool_arg_string("command") != "fixture" || paintedwolf.tool_arg_string("path") != ""`})
+		observationRules = append(observationRules, &oar.Rule{ID: anchor, Kind: oar.KindPolicy, Anchor: anchor, Effect: oarcore.EffectBlock, Enforcement: "enforce", When: `tool != "` + modelTool + `" || paintedwolf.native_operation != "read" || paintedwolf.tool_arg_string("command") != "fixture" || paintedwolf.tool_arg_string("path") != ""`})
 	}
 	pipeline := oar.NewGuardPipeline(oar.NewRuleSet(observationRules), nil, nil)
 	pipeline.EnableAnchor(oar.AnchorToolPreInvoke)
@@ -124,7 +125,7 @@ func nativeReadAdmissionFixture(t *testing.T, inputPath, modelTool string) {
 			if _, err := streams.Output.Write(data); err != nil {
 				return toolcontract.ProducerResult{}, err
 			}
-			return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+			return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 		}}, nil
 	}
 	starts := 0
@@ -148,7 +149,7 @@ func nativeReadAdmissionFixture(t *testing.T, inputPath, modelTool string) {
 	callerCtx := people.WithCaller(t.Context(), people.Person{ID: "person-1", Role: api.PersonRoleOwner})
 	result, err := executor.InvokeNative(callerCtx, frame, surface, admission, nativeProgressFixture{owner}, observer, effect, tc)
 	testutil.FailErr(t, "invoke actual native read binding", err)
-	if !result.OwnerInvoked || !result.OutputPublishable || result.Producer.EffectCertainty != toolcontract.NoEffect || starts != 1 || admission.InUse().State != 0 || stdout.String() != "original bytes" {
+	if !result.OwnerInvoked || !result.OutputPublishable || result.Producer.EffectCertainty != toolcontract.EffectNone || starts != 1 || admission.InUse().State != 0 || stdout.String() != "original bytes" {
 		t.Fatalf("lost invoked/read distinction or reservation: %+v held%d", result, admission.InUse().State)
 	}
 	invoked = false
@@ -256,7 +257,7 @@ func testNativeOwnerPolicyAfterRecorder(t *testing.T, phases []string) {
 					}
 					defer file.Close()
 					_, err = io.Copy(streams.Output, file)
-					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, err
+					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, err
 				}}, nil
 			}
 			observer := nativeStartFunc(func(context.Context, toolcontract.BoundOperation, string, toolcontract.ReviewedOperationInputs) error {
@@ -416,7 +417,7 @@ func TestNativePreparationRechecksAuthorityAfterApproval(t *testing.T) {
 				}
 				return PreparedNativeEffect{Operation: bound, InvokeOwner: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					_, err := io.Copy(streams.Output, bytes.NewReader(preparedBytes.Bytes()))
-					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, err
+					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, err
 				}}, nil
 			}
 			owner := progresstest.New(t, parent.SessionID)

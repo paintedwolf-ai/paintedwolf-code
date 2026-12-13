@@ -6,11 +6,11 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func TestSendResultReportsNoPayloadLength(t *testing.T) {
-	encoded, err := surveyjson.Marshal(SendResult{ID: "term-1", Running: true, Observe: terminalObserveAck})
+	encoded, err := literaljson.Marshal(SendResult{ID: "term-1", Running: true, Observe: terminalObserveAck})
 	if err != nil {
 		t.Fatalf("marshal send result: %v", err)
 	}
@@ -45,7 +45,7 @@ func TestOpenOmitsTheCommandWithoutACanonicalStamp(t *testing.T) {
 	if echo := canonicalCommandEcho(tools.ToolContext{}); echo != "" {
 		t.Fatalf("echo without a canonical stamp = %q", echo)
 	}
-	encoded, err := surveyjson.Marshal(OpenResult{ID: "term-1", Running: true})
+	encoded, err := literaljson.Marshal(OpenResult{ID: "term-1", Running: true})
 	if err != nil {
 		t.Fatalf("marshal open result: %v", err)
 	}

@@ -10,6 +10,7 @@ import {
 function worker(overrides: Partial<WorkerTask> = {}): WorkerTask {
   return {
     id: "job-1",
+    label: "implementer",
     agent_type: "implementer",
     status: "complete",
     created_at: "2026-11-15T01:00:00Z",

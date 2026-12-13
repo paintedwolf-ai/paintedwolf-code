@@ -22,15 +22,6 @@ const (
 	rewindJournalName    = "journal.json"
 )
 
-type rewindJournalPhase string
-
-const (
-	PhasePrepared     rewindJournalPhase = "prepared"
-	PhaseApplying     rewindJournalPhase = "applying"
-	PhaseFilesApplied rewindJournalPhase = "files_applied"
-	PhaseRolledBack   rewindJournalPhase = "rolled_back"
-)
-
 type Journal struct {
 	Version         int                     `json:"version"`
 	ID              string                  `json:"id"`
@@ -38,7 +29,7 @@ type Journal struct {
 	TranscriptID    string                  `json:"transcript_session_id"`
 	AnchorMessageID string                  `json:"anchor_message_id"`
 	ProjectDir      string                  `json:"project_dir"`
-	Phase           rewindJournalPhase      `json:"phase"`
+	Phase           RewindStatus            `json:"phase"`
 	Source          *sourcerewind.Operation `json:"source"`
 	path            string
 	sourceApply     func() error

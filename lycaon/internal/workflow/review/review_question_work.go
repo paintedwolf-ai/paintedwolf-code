@@ -117,9 +117,8 @@ func (m *Questions) AssertTask(ctx context.Context, run *api.WorkflowRun, def wo
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(questions, func(q reviewQuestionWork) bool {
-		return q.ID == task.WorkflowWorkID || questionReviewWorkID(q.ID) == task.WorkflowWorkID
-	}) {
+	questionID, review, ok := questionWorkFor(questions, task.WorkflowWorkID)
+	if !ok {
 		return toolguard.RejectFanoutTask("unknown_review_question", task)
 	}
 	if m.WorkerTasks == nil {
@@ -143,14 +142,13 @@ func (m *Questions) AssertTask(ctx context.Context, run *api.WorkflowRun, def wo
 			}
 		}
 	}
-	if strings.HasSuffix(task.WorkflowWorkID, "/review") {
+	if review {
 		if task.ChildSessionID != "" || task.EffectiveScope().BaseOverlayID != "" {
 			return &toolrejection.ToolReject{Code: "TASK_REVIEW_FRESH_WORKSPACE_REQUIRED", Data: map[string]any{"workflow_work_id": task.WorkflowWorkID}}
 		}
 		if !slices.Contains(def.RequiredAgents, task.AgentType) {
 			return toolguard.RejectFanoutTask("review_question_requires_declared_reviewer", task)
 		}
-		questionID := strings.TrimSuffix(task.WorkflowWorkID, "/review")
 		completed, active := questionAttempts(tasks, run.CurrentPhase, questionID)
 		if active {
 			return toolguard.RejectFanoutTask("review_question_investigation_active", task)
@@ -171,17 +169,29 @@ func (m *Questions) AssertTask(ctx context.Context, run *api.WorkflowRun, def wo
 			return toolguard.RejectFanoutTask("review_question_already_reviewed", task)
 		}
 	}
-	if strings.HasSuffix(task.WorkflowWorkID, "/review") {
+	if review {
 		tasks = slices.DeleteFunc(slices.Clone(tasks), func(prior api.WorkerTask) bool { return prior.AgentType != task.AgentType })
 	}
 	completed, active := questionAttempts(tasks, run.CurrentPhase, task.WorkflowWorkID)
 	if active {
 		return toolguard.RejectFanoutTask("review_question_already_active", task)
 	}
-	if !strings.HasSuffix(task.WorkflowWorkID, "/review") && !isContinuation && completed >= def.FollowupAttempts {
+	if !review && !isContinuation && completed >= def.FollowupAttempts {
 		return toolguard.RejectFanoutTask("review_question_attempts_exhausted", task)
 	}
 	return nil
+}
+
+// questionWorkFor resolves a work ID against the registered questions: a
+// question's own ID is its investigation, and its review work ID is its review.
+func questionWorkFor(questions []reviewQuestionWork, workID string) (questionID string, review, ok bool) {
+	if i := slices.IndexFunc(questions, func(q reviewQuestionWork) bool { return q.ID == workID }); i >= 0 {
+		return questions[i].ID, false, true
+	}
+	if i := slices.IndexFunc(questions, func(q reviewQuestionWork) bool { return questionReviewWorkID(q.ID) == workID }); i >= 0 {
+		return questions[i].ID, true, true
+	}
+	return "", false, false
 }
 
 func questionReviewed(tasks []api.WorkerTask, phase, id string, agents []string) bool {

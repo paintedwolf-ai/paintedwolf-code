@@ -34,8 +34,8 @@ VALUES ('pass', '/tmp/project', '["lycaon-sast"]', 'manual', ?, ?);
 	_, err = database.ExecContext(ctx, `
 INSERT INTO workflow_runs(id, session_id, project_id, workflow_id, workflow_version, status, current_phase, created_at, updated_at, completed_at)
 VALUES ('run', 'child', ?, 'plan', '1.0.0', 'complete', 'done', ?, ?, ?);
-INSERT INTO session_entries(id, session_id, ord, resource_kind, resource_id, created_at)
-VALUES ('entry', 'child', 1, 'utterance', 'message', ?);
+INSERT INTO session_entries(id, session_id, ord, created_at)
+VALUES ('entry', 'child', 1, ?);
 INSERT INTO messages(id, entry_id, session_id, role, content, origin, authority, trust_tier, workflow_run_id, ts)
 VALUES ('message', 'entry', 'child', 'user', 'retained history', 'user', 'user', 'trusted', 'run', ?);
 `, testdbseed.DefaultProjectID, old, old, old, old, old)
@@ -362,10 +362,12 @@ func TestMaintenanceWaitsForQuietWritesWithoutAbandoningItsWake(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := &Store{writer: &sql.DB{}}
 		done := make(chan error, 1)
+		start := time.Now()
 		go func() { done <- waitForMaintenanceTurn(t.Context(), store) }()
 		synctest.Wait()
-		store.writeCount.Add(1)
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(maintenanceQuietPeriod / 2)
+		store.noteWrite()
+		time.Sleep(maintenanceQuietPeriod / 2)
 		synctest.Wait()
 		select {
 		case err := <-done:
@@ -373,6 +375,9 @@ func TestMaintenanceWaitsForQuietWritesWithoutAbandoningItsWake(t *testing.T) {
 		default:
 		}
 		testutil.FailErr(t, "resume pending maintenance after writes quiet", <-done)
+		if waited := time.Since(start); waited != maintenanceQuietPeriod*3/2 {
+			t.Fatalf("maintenance waited %v after the last write's quiet period", waited)
+		}
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		if err := waitForMaintenanceTurn(ctx, store); !errors.Is(err, context.Canceled) {

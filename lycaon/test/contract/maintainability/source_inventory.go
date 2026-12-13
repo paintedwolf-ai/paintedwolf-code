@@ -1,6 +1,8 @@
 package maintainability
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -57,6 +59,11 @@ func languageOf(relative string) string {
 		return "python"
 	case ".sh", ".bash":
 		return "bash"
+	case ".md":
+		// Only design docs carry a word budget.
+		if strings.HasPrefix(relative, "docs/") {
+			return "markdown"
+		}
 	}
 	if relative == "task" {
 		return "bash"
@@ -73,16 +80,38 @@ func excludedPath(relative string) bool {
 	return slices.Contains(parts, "vendor") || slices.Contains(parts, "node_modules") || slices.Contains(parts, "testdata")
 }
 
+//go:embed test-code.json
+var testCodeRule []byte
+
+// testCode is the one declaration of test code, which scripts changed coverage reads too.
+var testCode = func() (rule struct {
+	Directories []string `json:"directories"`
+	Names       []string `json:"names"`
+}) {
+	if err := json.Unmarshal(testCodeRule, &rule); err != nil || len(rule.Directories) == 0 || len(rule.Names) == 0 {
+		panic(fmt.Sprintf("maintainability test-code rule is invalid: %v", err))
+	}
+	for _, pattern := range rule.Names {
+		if _, err := path.Match(pattern, ""); err != nil {
+			panic(fmt.Sprintf("maintainability test-code name glob %q: %v", pattern, err))
+		}
+	}
+	return rule
+}()
+
 func testPath(relative string) bool {
-	for _, part := range strings.Split(relative, "/") {
-		switch part {
-		case "test", "tests", "e2e", "testutil", "testcorpus", "testsupport", "testfixture", "verification_tests", "__tests__":
+	for _, part := range strings.Split(path.Dir(relative), "/") {
+		if slices.Contains(testCode.Directories, part) {
 			return true
 		}
 	}
 	name := path.Base(relative)
-	return name == "tests.rs" || strings.HasSuffix(name, "_test.go") || strings.Contains(name, ".test.") || strings.Contains(name, ".spec.") ||
-		strings.HasPrefix(name, "test_") || strings.HasSuffix(name, "_test.py") || strings.Contains(name, "_testutil.") || strings.Contains(name, "_testsupport.")
+	for _, pattern := range testCode.Names {
+		if matched, _ := path.Match(pattern, name); matched {
+			return true
+		}
+	}
+	return false
 }
 
 // generatedOutputs trusts generator declarations, never filenames or
@@ -136,10 +165,12 @@ func generatedOutputs(tree *workingTree) (map[string]bool, error) {
 		var entry struct {
 			Name         string
 			GoFile       string `yaml:"go_file"`
+			GoPackage    string `yaml:"go_package"`
 			StateMachine *struct {
 				TSFile string `yaml:"ts_file"`
 			} `yaml:"state_machine"`
 			TSLabels *struct{ Path string } `yaml:"ts_labels"`
+			TSGroups *struct{ Path string } `yaml:"ts_groups"`
 		}
 		raw, err := tree.read(file)
 		if err == nil {
@@ -161,17 +192,29 @@ func generatedOutputs(tree *workingTree) (map[string]bool, error) {
 			}
 			entry.GoFile = snake.String() + "_ids.generated.go"
 		}
-		out["lycaon/pkg/api/"+entry.GoFile] = true
+		goDir := "lycaon/pkg/api"
+		if entry.GoPackage != "" {
+			goDir = entry.GoPackage
+		}
+		out[goDir+"/"+entry.GoFile] = true
 		if entry.StateMachine != nil {
 			out[entry.StateMachine.TSFile] = true
 		}
 		if entry.TSLabels != nil {
 			out[entry.TSLabels.Path] = true
 		}
+		if entry.TSGroups != nil {
+			out[entry.TSGroups.Path] = true
+		}
 		if entry.Name == "EventTopic" {
 			out["lycaon-den/src/api/event-topics.generated.ts"] = true
 			out["lycaon-den/src/api/event-payloads.generated.ts"] = true
 		}
+	}
+	if predicates, err := glob(tree, "docs/openapi/vocab/predicates/*.yaml"); err != nil {
+		return nil, err
+	} else if len(predicates) > 0 {
+		out["lycaon/pkg/api/predicates.generated.go"] = true
 	}
 	return out, nil
 }

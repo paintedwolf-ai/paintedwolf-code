@@ -89,11 +89,7 @@ const (
 )
 
 // CompletionRequest is a chat completion request to a provider.
-// RecoveryTarget pins a fresh attempt to the adapter and artifact that withheld the batch.
-type RecoveryTarget struct{ Provider, Model, Artifact string }
-
 type CompletionRequest struct {
-	RecoveryTarget *RecoveryTarget `json:"-" yaml:"-"`
 	// EmptyResponseRecovery renders host policy only for an admitted terminal-empty retry.
 	EmptyResponseRecovery func(context.Context) (string, error) `json:"-" yaml:"-"`
 	ToolProtocol          ToolCallProtocol                      `json:"-" yaml:"-"`
@@ -118,8 +114,6 @@ type CompletionRequest struct {
 	Think ThinkLevel
 	// TurnClass is the declared class of a coordinator surface turn.
 	TurnClass turnclass.Class `json:"-" yaml:"-"`
-	// AgentToolAttempt identifies an executable Agent round projected by the coordinator.
-	AgentToolAttempt bool `json:"-" yaml:"-"`
 	// MaxTokens caps completion output when positive.
 	MaxTokens int
 	// ResponseFormat requests structured output.

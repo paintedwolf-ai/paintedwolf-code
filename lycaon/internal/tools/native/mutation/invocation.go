@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -155,9 +156,9 @@ func (inv *invocation) recordPin(pin toolcontract.ExecutionRevision) error {
 
 // ordinaryCodes are owner refusals the utilities report on stderr and survive.
 var ordinaryCodes = map[string]string{
-	"DELETE_NOT_FOUND": "No such file or directory", "MOVE_NOT_FOUND": "No such file or directory", "COPY_NOT_FOUND": "No such file or directory",
-	"READ_PATH_NOT_FOUND": "No such file or directory", "DELETE_NOT_EMPTY": "Directory not empty", "DELETE_IS_DIRECTORY": "Is a directory",
-	"MOVE_IS_DIRECTORY": "Is a directory", "COPY_IS_DIRECTORY": "Is a directory", "MKDIR_FILE_EXISTS": "File exists",
+	"DELETE_NOT_FOUND": projectpaths.UtilityMessage(syscall.ENOENT), "MOVE_NOT_FOUND": projectpaths.UtilityMessage(syscall.ENOENT), "COPY_NOT_FOUND": projectpaths.UtilityMessage(syscall.ENOENT),
+	"READ_PATH_NOT_FOUND": projectpaths.UtilityMessage(syscall.ENOENT), "DELETE_NOT_EMPTY": projectpaths.UtilityMessage(syscall.ENOTEMPTY), "DELETE_IS_DIRECTORY": projectpaths.UtilityMessage(syscall.EISDIR),
+	"MOVE_IS_DIRECTORY": projectpaths.UtilityMessage(syscall.EISDIR), "COPY_IS_DIRECTORY": projectpaths.UtilityMessage(syscall.EISDIR), "MKDIR_FILE_EXISTS": projectpaths.UtilityMessage(syscall.EEXIST),
 }
 
 // ordinary classifies an operand failure the utility survives. Authority,
@@ -172,10 +173,10 @@ func ordinary(err error) (string, bool) {
 		return "", false
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return "No such file or directory", true
+		return projectpaths.UtilityMessage(syscall.ENOENT), true
 	}
 	if errors.Is(err, os.ErrExist) {
-		return "File exists", true
+		return projectpaths.UtilityMessage(syscall.EEXIST), true
 	}
 	return "", false
 }
@@ -199,7 +200,7 @@ func (inv *invocation) outcome(err error) (toolcontract.ProducerResult, error) {
 	if inv.owners != nil {
 		err = native.ProgramWriteScopeReject(inv.ctx, inv.owners.Revisions.Boundary, inv.tc, inv.tc.ProfileID(), inv.name(), err)
 	}
-	certainty := toolcontract.NoEffect
+	certainty := toolcontract.EffectNone
 	if inv.effects > 0 {
 		certainty = toolcontract.EffectCompleted
 	} else if inv.uncertain {
@@ -209,7 +210,7 @@ func (inv *invocation) outcome(err error) (toolcontract.ProducerResult, error) {
 	case err == nil:
 		return toolcontract.ProducerResult{Status: inv.status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: inv.status == 0, EffectCertainty: certainty}, nil
 	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
-		if certainty == toolcontract.NoEffect {
+		if certainty == toolcontract.EffectNone {
 			certainty = toolcontract.EffectUnknown
 		}
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: certainty}, err
@@ -230,7 +231,7 @@ func (inv *invocation) outcome(err error) (toolcontract.ProducerResult, error) {
 		_, _ = fmt.Fprintf(inv.stderr, "%s: %s [%s]\n", inv.name(), pathErr.Error(), pathErr.Code)
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: pathErr.Code, EffectCertainty: certainty}, err
 	}
-	if certainty == toolcontract.NoEffect && !errors.Is(err, commandprogram.ErrConsumerClosed) {
+	if certainty == toolcontract.EffectNone && !errors.Is(err, commandprogram.ErrConsumerClosed) {
 		certainty = toolcontract.EffectUnknown
 	}
 	_, _ = fmt.Fprintf(inv.stderr, "%s: %s\n", inv.name(), err.Error())

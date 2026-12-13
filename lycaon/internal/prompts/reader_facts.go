@@ -503,6 +503,7 @@ func fillWorkerReaderFacts(
 		}
 	}
 	f.AgentTools = toolsCtx
+	f.WorkerCheckIns = CheckInVars(CheckIns(slices.Concat(offered, requestable)))
 	f.WriteGlobs = slices.Clone(profile.WriteGlobs)
 	f.MoreToolsLoadable = len(requestable) > 0
 	if len(requestable) > 0 {

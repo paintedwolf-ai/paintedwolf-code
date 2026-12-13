@@ -22,14 +22,14 @@ import (
 func runHelperIfInvoked() {
 	if denialprobe.Invoked(os.Args) {
 		if err := denialprobe.Serve(os.Args[2], os.Stderr); err != nil {
-			fmt.Fprint(os.Stderr, HelperStderrPrefix+err.Error()+"\n")
+			fmt.Fprint(os.Stderr, HelperFailureLine(err))
 			exitHelper(HelperFailureExit)
 		}
 		exitHelper(0)
 	}
 	if len(os.Args) == 2 && os.Args[1] == linuxsandbox.PerformerFlag {
 		if err := linuxsandbox.ServePerformer(); err != nil {
-			fmt.Fprint(os.Stderr, HelperStderrPrefix+err.Error()+"\n")
+			fmt.Fprint(os.Stderr, HelperFailureLine(err))
 			exitHelper(HelperFailureExit)
 		}
 		exitHelper(0)
@@ -44,7 +44,7 @@ func runHelperIfInvoked() {
 			fmt.Fprint(os.Stderr, HelperStderrPrefix+linuxsandbox.UnavailableMarker+unavailable.UnavailableJSON()+"\n")
 			exitHelper(HelperUnavailableExit)
 		}
-		fmt.Fprint(os.Stderr, HelperStderrPrefix+err.Error()+"\n")
+		fmt.Fprint(os.Stderr, HelperFailureLine(err))
 		if IsCommandNotFound(err) {
 			exitHelper(CommandNotFoundExit)
 		}

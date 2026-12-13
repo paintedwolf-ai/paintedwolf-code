@@ -1,6 +1,9 @@
 package toolcontract
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // ExecutionIdentity separates one static node from each dynamic invocation.
 // Retrying a held execution retains this identity; a new attempt allocates another.
@@ -135,15 +138,6 @@ const (
 	NativeComparisonPublication
 )
 
-type EffectCertainty string
-
-const (
-	NoEffect        EffectCertainty = "none"
-	EffectCompleted EffectCertainty = "completed"
-	EffectAttempted EffectCertainty = "attempted"
-	EffectUnknown   EffectCertainty = "unknown"
-)
-
 // OperationEvidence identifies the invoked domain's authoritative terminal and
 // recovery facts. The aggregate records these without settling them again.
 type OperationEvidence struct {
@@ -173,9 +167,7 @@ func (r ProducerResult) Validate() error {
 	default:
 		return fmt.Errorf("invalid producer terminal outcome")
 	}
-	switch r.EffectCertainty {
-	case NoEffect, EffectCompleted, EffectAttempted, EffectUnknown:
-	default:
+	if !slices.Contains(allEffectCertaintyValues, r.EffectCertainty) {
 		return fmt.Errorf("invalid effect certainty")
 	}
 	if r.PublicationEligible && (!r.Complete || r.Terminal != ProducerCompleted || r.StopCode != "") {

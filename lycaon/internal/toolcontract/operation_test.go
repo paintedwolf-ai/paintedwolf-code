@@ -39,7 +39,7 @@ func TestOperationDefinitionIsDetachedAndUsesExistingContract(t *testing.T) {
 }
 
 func TestProducerPublicationRequiresCompleteEligibleOutcome(t *testing.T) {
-	completeNoMatch := ProducerResult{Status: 1, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: NativeComparisonPublication, EffectCertainty: NoEffect}
+	completeNoMatch := ProducerResult{Status: 1, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: NativeComparisonPublication, EffectCertainty: EffectNone}
 	if err := completeNoMatch.Validate(); err != nil {
 		t.Fatalf("status one complete result: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestProducerPublicationRequiresCompleteEligibleOutcome(t *testing.T) {
 		{Status: 1, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true},
 		{Status: -1, Terminal: ProducerCompleted}, {Terminal: "invented"},
 	} {
-		result.EffectCertainty = NoEffect
+		result.EffectCertainty = EffectNone
 		if result.Validate() == nil {
 			t.Fatalf("invalid producer admitted: %+v", result)
 		}

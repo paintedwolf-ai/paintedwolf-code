@@ -55,7 +55,7 @@ func tryApply(t *testing.T, owner *extensionstate.Owner, scope extensionstate.Sc
 func applyWithRetry(t *testing.T, owner *extensionstate.Owner, scope extensionstate.Scope, op extensionstate.Op) error {
 	t.Helper()
 	for {
-		revision, err := owner.CurrentRevision(scope.ProjectDir)
+		revision, err := owner.CurrentRevision(t.Context(), scope.ProjectDir)
 		if err != nil {
 			return err
 		}

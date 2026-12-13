@@ -47,14 +47,12 @@ describe("InvocationRenderingSlot", () => {
           sessionId="sess"
           assistantMessageId="assistant-1"
           toolCallId="call-1"
-          layout="chat"
         />
         <InvocationRenderingSlot
           client={client}
           sessionId="sess"
           assistantMessageId="assistant-2"
           toolCallId="call-2"
-          layout="chat"
         />
       </>
     ));
@@ -84,7 +82,6 @@ describe("InvocationRenderingSlot", () => {
         sessionId="sess"
         assistantMessageId="assistant-1"
         toolCallId="call-1"
-        layout="chat"
       />
     ));
 
@@ -112,7 +109,6 @@ describe("InvocationRenderingSlot", () => {
         assistantMessageId="parent-assistant"
         toolCallId="task-call"
         mirrorHolderSessionId="child"
-        layout="chat"
       />
     ));
 

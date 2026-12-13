@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -100,7 +101,7 @@ func TestProgramPolicyBlockSettlesBeforeRenderingEarlierEffects(t *testing.T) {
 	testutil.FailErr(t, "install policy anchors", anchorcatalog.InstallBundled())
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	const code = "FIXTURE_NATIVE_POLICY_STOP"
-	rule := &oar.Rule{ID: code, Kind: oar.KindPolicy, Anchor: oar.AnchorToolPreInvoke, Effect: oar.EffectBlock, Enforcement: "enforce", When: `tool == "command" && paintedwolf.native_operation == "read" && paintedwolf.tool_arg_string("command") == "${op} arg"`, Copy: oar.Copy{What: "Frozen actual policy occurrence", Fix: "Inspect the existing result before preparing remaining work."}}
+	rule := &oar.Rule{ID: code, Kind: oar.KindPolicy, Anchor: oar.AnchorToolPreInvoke, Effect: oarcore.EffectBlock, Enforcement: "enforce", When: `tool == "command" && paintedwolf.native_operation == "read" && paintedwolf.tool_arg_string("command") == "${op} arg"`, Copy: oar.Copy{What: "Frozen actual policy occurrence", Fix: "Inspect the existing result before preparing remaining work."}}
 	pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{rule}), nil, nil)
 	pipeline.EnableAnchor(oar.AnchorToolPreInvoke)
 	executor.Rejections.SetBlockPlane(&toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(nil, nil)})
@@ -221,7 +222,7 @@ func TestProgramNativeDispatchRealEntryFixtures(t *testing.T) {
 		fc := newProgramReceiptFixture(t)
 		child := fc.childFor(t, tcCase.op)
 		res, ex, fr, tc, mem, invokeErr := runNative(t, fc, "fixture", child.Effects(), child, []string{tcCase.cmd, "input"}, tcCase.offered, func(context.Context, tools.ToolContext) (toolcontract.ProducerResult, error) {
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: tcCase.code, EffectCertainty: toolcontract.NoEffect}, tcCase.reject
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: tcCase.code, EffectCertainty: toolcontract.EffectNone}, tcCase.reject
 		})
 		refusal, proj := assertRenderedFeedback(t, fc, child, res, invokeErr, ex, fr, tc, mem, "rejected", tcCase.code)
 		if tcCase.code == "TOOL_NOT_OFFERED" && (!strings.Contains(refusal.Body, "request_tools") || !strings.Contains(proj, `"tool_loadable":true`)) {
@@ -250,7 +251,7 @@ func TestProgramNativeDispatchRealEntryFixtures(t *testing.T) {
 	f6 := newProgramReceiptFixture(t)
 	g6 := f6.childFor(t, "grep")
 	_, _, fr6, tc6, mem6, err6 := runNative(t, f6, "fixture", g6.Effects(), g6, []string{"grep", "input"}, nil, func(context.Context, tools.ToolContext) (toolcontract.ProducerResult, error) {
-		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, errors.New("stderr: Code: COMMAND_EFFECT_NOT_ALLOWED")
+		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, errors.New("stderr: Code: COMMAND_EFFECT_NOT_ALLOWED")
 	})
 	if prep6, prepErr := toolexecution.PrepareProgramFailure(t.Context(), fr6, f6.recorder, mem6, diagnosticScreen(f6), tc6, g6, err6); prep6 != nil || prepErr != nil {
 		t.Fatalf("misleading stderr fabricated native program failure: %+v %v", prep6, prepErr)

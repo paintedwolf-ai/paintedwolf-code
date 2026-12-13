@@ -58,18 +58,15 @@ func TestMessageUserInstructionContentExcludesAttachmentParts(t *testing.T) {
 // an origin nothing declares is neither marked nor trusted.
 func TestExternalAuthorshipIsOneAxis(t *testing.T) {
 	for origin, traits := range messageOrigins {
-		if got := ExternallyAuthored(origin); got != traits.external {
-			t.Errorf("ExternallyAuthored(%q) = %t, want declared %t", origin, got, traits.external)
-		}
 		if got := defaultContentTrustTier(origin); got != traits.trust {
 			t.Errorf("defaultContentTrustTier(%q) = %q, want declared %q", origin, got, traits.trust)
 		}
-		if traits.external && traits.trust != ContentTrustTierUntrusted {
+		if origin.IsExternallyAuthored() && traits.trust != ContentTrustTierUntrusted {
 			t.Errorf("origin %q is external but starts %q", origin, traits.trust)
 		}
 	}
 	for _, undeclared := range []MessageOrigin{"", MessageOrigin("undeclared_origin")} {
-		if ExternallyAuthored(undeclared) || defaultContentTrustTier(undeclared) != ContentTrustTierUnknown {
+		if undeclared.IsExternallyAuthored() || defaultContentTrustTier(undeclared) != ContentTrustTierUnknown {
 			t.Errorf("undeclared origin %q must be unmarked and of unknown trust", undeclared)
 		}
 	}

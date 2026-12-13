@@ -138,7 +138,7 @@ func (s *Catalog) buildExtensionsCatalogViewFresh(r *http.Request) (wire.Extensi
 	if err != nil {
 		return wire.ExtensionsCatalogView{}, err
 	}
-	revision, err := s.Mutations.Owner.CurrentRevision(projectDir)
+	revision, err := s.Mutations.Owner.CurrentRevision(r.Context(), projectDir)
 	if err != nil {
 		return wire.ExtensionsCatalogView{}, err
 	}

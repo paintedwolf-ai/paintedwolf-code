@@ -4,12 +4,16 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 )
 
 // For every declared gap reason, saved progress reports the gap exactly when
 // a later pass cannot close it.
 func TestSavedProgressKeepsOnlyUnretryableGaps(t *testing.T) {
-	reasons := append(projectsource.DeclarationGapReasons(), projectsource.DeclarationGapReason("undeclared"))
+	declared, err := enumvalues.Of[projectsource.DeclarationGapReason]()
+	testutil.FailErr(t, "enumerate DeclarationGapReason", err)
+	reasons := append(declared, projectsource.DeclarationGapReason("undeclared"))
 	run := &symbolSearchRun{}
 	for _, reason := range reasons {
 		run.coverage.Gaps = append(run.coverage.Gaps, projectsource.DeclarationGap{Reason: reason, Count: 1})

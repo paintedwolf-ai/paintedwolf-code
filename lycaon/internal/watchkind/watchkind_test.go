@@ -16,17 +16,13 @@ func TestAccessorsReadTheTable(t *testing.T) {
 		"coordinator_snapshot": {NeedsCoordinatorSnapshot, func(k Kind) bool { return k.CoordinatorSnapshot }},
 		"worker_decision":      {MatchesWorkerDecision, func(k Kind) bool { return k.WorkerDecision }},
 	}
-	names := Names()
-	if len(names) != len(kinds) || !slices.IsSorted(names) {
-		t.Fatalf("Names() = %v", names)
+	if len(kinds) == 0 {
+		t.Fatal("expected declared watch/wait condition kinds")
 	}
-	for _, name := range names {
+	for name := range kinds {
 		k, ok := Lookup(" " + name + " ")
 		if !ok || !k.Wait && !k.Watch {
 			t.Fatalf("%s: lookup %v, wait %v, watch %v", name, ok, k.Wait, k.Watch)
-		}
-		if slices.Contains(WaitKinds(), name) != k.Wait || slices.Contains(WatchKinds(), name) != k.Watch {
-			t.Errorf("%s: wait/watch lists disagree with the table", name)
 		}
 		for _, arg := range append(slices.Clone(k.Arguments), "undeclared_argument") {
 			if Accepts(name, arg) != slices.Contains(k.Arguments, arg) {

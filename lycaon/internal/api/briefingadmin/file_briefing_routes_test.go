@@ -23,7 +23,10 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-const briefingsPath = "/v1/projects/{id}/source/file-briefings"
+const (
+	briefingsPath    = "/v1/projects/{id}/source/file-briefings"
+	testWorkspaceKey = "6f1c1f5e-8a8e-5d43-9a59-2b4f8f0a1c11"
+)
 
 type briefingRoutes struct {
 	router    http.Handler
@@ -61,7 +64,6 @@ func newBriefingRoutes(t *testing.T, setting *switchable) briefingRoutes {
 	h := briefingadmin.New(&httpio.Responder{Logger: slog.Default()}, briefingadmin.Dependencies{
 		EditorDocuments: deps.Source.EditorDocuments, Briefings: briefingadmin.Services{Files: briefings},
 		ProjectRegistry: deps.Core.Projects, SessionStore: deps.Core.Store.Sessions, SourceLedger: deps.Source.SourceLedger,
-		WorkerBranchRoot: func(context.Context, string, string) (string, func()) { return "", func() {} },
 	})
 	r := chi.NewRouter()
 	r.Get(briefingsPath, h.HandleGetFileBriefing)
@@ -140,7 +142,12 @@ func TestFileBriefingRequestRefusals(t *testing.T) {
 		{"unknown trigger", b.request(`"path":"main.go","presentation":"current","trigger":"later"`), wire.ApiErrorCodeInvalidRequest},
 		{"unknown presentation", b.request(`"path":"main.go","presentation":"draft","trigger":"manual"`), wire.ApiErrorCodeInvalidRequest},
 		{"current with a version", b.request(`"path":"main.go","presentation":"current","trigger":"manual","version_id":"v"`), wire.ApiErrorCodeInvalidRequest},
-		{"document with a worker", b.request(`"path":"main.go","presentation":"document","trigger":"manual","worker_id":"w"`), wire.ApiErrorCodeInvalidRequest},
+		{"document with a worker", b.request(`"path":"main.go","presentation":"document","trigger":"manual","document_id":"d","document_revision":1,"workspace_key":"` + testWorkspaceKey + `"`), wire.ApiErrorCodeInvalidRequest},
+		{"removed worker selector", b.request(`"path":"main.go","presentation":"current","trigger":"manual","worker_id":"w"`), wire.ApiErrorCodeInvalidJson},
+		{"incarnation without a workspace", b.request(`"path":"main.go","presentation":"current","trigger":"manual","expected_incarnation":"i"`), wire.ApiErrorCodeInvalidRequest},
+		{"malformed workspace", b.request(`"path":"main.go","presentation":"current","trigger":"manual","workspace_key":"w"`), wire.ApiErrorCodeInvalidRequest},
+		// main.go exists in the project's copy; a worker briefing never falls back to it.
+		{"unknown worker workspace", b.request(`"path":"main.go","presentation":"current","trigger":"manual","workspace_key":"` + testWorkspaceKey + `"`), wire.ApiErrorCodeWorkerWorkspaceNotFound},
 		{"document without a revision", b.request(`"path":"main.go","presentation":"document","trigger":"manual","document_id":"d"`), wire.ApiErrorCodeInvalidRequest},
 		{"version with a document", b.request(`"path":"main.go","presentation":"version","trigger":"manual","document_id":"d"`), wire.ApiErrorCodeInvalidRequest},
 		{"version without an id", b.request(`"path":"main.go","presentation":"version","trigger":"manual"`), wire.ApiErrorCodeInvalidRequest},
@@ -171,6 +178,8 @@ func TestFileBriefingReadRefusals(t *testing.T) {
 		{"bad document revision", "root_id=" + rootID + "&path=main.go&presentation=document&document_revision=x", wire.ApiErrorCodeInvalidQuery},
 		{"document without an id", "root_id=" + rootID + "&path=main.go&presentation=document&document_revision=1", wire.ApiErrorCodeInvalidRequest},
 		{"missing file", "root_id=" + rootID + "&path=absent.go&presentation=current", wire.ApiErrorCodeSourceNotFound},
+		{"removed worker selector", "root_id=" + rootID + "&path=main.go&presentation=current&worker_id=w", wire.ApiErrorCodeInvalidRequest},
+		{"unknown worker workspace", "root_id=" + rootID + "&path=main.go&presentation=current&workspace_key=" + testWorkspaceKey, wire.ApiErrorCodeWorkerWorkspaceNotFound},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

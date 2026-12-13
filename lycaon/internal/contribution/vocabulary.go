@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -90,10 +91,6 @@ var menuSlots = map[MenuSlot]bool{
 // Keybinding scopes follow descending dispatch precedence.
 var keybindingScopes = map[string]bool{
 	"global": true, "files": true, "composer": true, "overlay": true,
-}
-
-var bindingPlatforms = map[string]bool{
-	"macos": true, "windows": true, "linux": true,
 }
 
 // TargetKind is the closed editor-action target vocabulary.
@@ -290,7 +287,7 @@ func bindingSystemReserved(platform, binding string) bool {
 	if reservedChords[chordIdentity(binding)] {
 		return true
 	}
-	if platform != "windows" && platform != "linux" {
+	if p := hostos.CatalogPlatform(platform); p != hostos.CatalogWindows && p != hostos.CatalogLinux {
 		return false
 	}
 	parts := strings.Fields(binding)
@@ -307,15 +304,15 @@ func bindingSystemReserved(platform, binding string) bool {
 
 // osInterceptedChords lists chords each platform consumes before an app window
 // sees them. A spec ending in "+*" covers every chord holding its modifiers.
-var osInterceptedChords = map[string][]string{
-	"macos": {
+var osInterceptedChords = map[hostos.CatalogPlatform][]string{
+	hostos.CatalogMacOS: {
 		"Mod+Space", "Mod+Alt+Space", "Mod+Ctrl+Space", "Ctrl+Space",
 		"Mod+Tab", "Mod+Alt+Escape", "Mod+Shift+Q", "Mod+Ctrl+Q", "Mod+Alt+D",
 		"Mod+Shift+3", "Mod+Shift+4", "Mod+Shift+5",
 		"Ctrl+ArrowUp", "Ctrl+ArrowDown", "Ctrl+ArrowLeft", "Ctrl+ArrowRight",
 	},
-	"windows": {"Alt+Tab", "Mod+Shift+Escape", "Mod+Alt+Delete", "Super+*"},
-	"linux": {
+	hostos.CatalogWindows: {"Alt+Tab", "Mod+Shift+Escape", "Mod+Alt+Delete", "Super+*"},
+	hostos.CatalogLinux: {
 		"Super+*", "Alt+Tab", "Mod+Alt+Delete",
 		// Workspace switching, the window menu, and the window manager's move,
 		// resize, and maximize gestures.
@@ -334,7 +331,7 @@ var assistiveReservedKeys = []string{"CapsLock", "Insert", "ScrollLock"}
 func OSInterceptedChords() map[string][]string {
 	out := make(map[string][]string, len(osInterceptedChords))
 	for platform, specs := range osInterceptedChords {
-		out[platform] = append([]string(nil), specs...)
+		out[string(platform)] = append([]string(nil), specs...)
 	}
 	return out
 }
@@ -355,7 +352,7 @@ func bindingOSIntercepted(platform, binding string) bool {
 	for _, token := range tokens[:len(tokens)-1] {
 		held[token] = true
 	}
-	for _, spec := range osInterceptedChords[platform] {
+	for _, spec := range osInterceptedChords[hostos.CatalogPlatform(platform)] {
 		if family, ok := strings.CutSuffix(spec, "+*"); ok {
 			if allHeld(held, strings.Split(family, "+")) {
 				return true

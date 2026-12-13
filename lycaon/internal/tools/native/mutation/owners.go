@@ -59,11 +59,6 @@ var utilities = map[string]utility{
 	"edit": runEdit, "replace-lines": runReplaceLines, "code-rewrite": runCodeRewrite, "patch": runPatch,
 }
 
-// createOperations names the owner of utilities whose catalog entry has no
-// structured tool disposition: they create and replace files through the
-// write operation.
-var createOperations = map[string]string{"touch": "write", "mktemp": "write", "patch": "write"}
-
 // NewOwners binds the frozen catalog's specifications and operation identities.
 func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, operations Operations) (*Owners, error) {
 	if operations.Write == nil || operations.Delete == nil || operations.Move == nil || operations.Copy == nil || operations.Mkdir == nil ||
@@ -80,14 +75,11 @@ func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, operations
 			o.specs[command.Name] = command
 		}
 	}
-	for _, disposition := range catalog.Tools {
-		for _, form := range disposition.CommandForms {
-			if _, ok := o.specs[form]; ok {
-				o.ops[form] = disposition.Tool
-			}
+	for name := range utilities {
+		op, err := commandprogram.StageTool(name)
+		if err != nil {
+			return nil, err
 		}
-	}
-	for name, op := range createOperations {
 		o.ops[name] = op
 	}
 	for name := range utilities {
@@ -185,7 +177,7 @@ func mutationMode(spec toolcontract.CommandSpecification, bound commandprogram.B
 // InvokeOwner runs the bound utility once and settles its producer outcome.
 func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	if p.run == nil {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, fmt.Errorf("mutation invocation is not prepared")
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("mutation invocation is not prepared")
 	}
 	if p.Argv.Help {
 		if streams.Input != nil {

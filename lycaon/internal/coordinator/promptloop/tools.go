@@ -301,15 +301,16 @@ func (l *toolInvocations) executeToolCall(
 		schema = offered
 	}
 	if reject := tools.ValidateCallArguments(tc.Name, tc.Args, schema, toolCtx); reject != nil {
-		refused := refusedInvocation(l.curateToolRejectOccurrence(ctx, sess, tc, toolCtx, reject))
-		refused.receipt, refused.contract = receipt, def.Contract
-		if typed := toolrejection.AsToolReject(refused.reject); typed != nil && typed.FailureClass != "" {
-			refused.failure = rejectionFailure(refused.reject.Code(), typed.FailureClass, invocationFailureOwner(def.Contract, toolCaptures{}), refused.facts.FeedbackFor(refused.reject.Code()).Details)
-		}
-		return refused
+		return l.refuseToolReject(ctx, sess, tc, toolCtx, reject, receipt, def.Contract)
 	}
 	if l.Deps.BeforeToolRun != nil {
 		if out, skip, err := l.Deps.BeforeToolRun(ctx, sess, history, tc.Name, tc.Args); err != nil {
+			// A hook's unrendered rejection takes the same curation as argument checks.
+			if _, rendered := guidance.RefusalFromError(err); !rendered {
+				if reject := toolrejection.AsToolReject(err); reject != nil {
+					return l.refuseToolReject(ctx, sess, tc, toolCtx, reject, receipt, def.Contract)
+				}
+			}
 			refused := refusedInvocation(rejectForCallError(err))
 			refused.receipt, refused.contract = receipt, def.Contract
 			return refused
@@ -534,4 +535,22 @@ func invocationOwnerRef(explicit string, result *api.ToolResult) string {
 		return strings.TrimSpace(result.Visual.ID)
 	}
 	return ""
+}
+
+// refuseToolReject curates a typed rejection raised before the tool owner runs.
+func (l *toolInvocations) refuseToolReject(
+	ctx context.Context,
+	sess *api.Session,
+	tc api.ToolCall,
+	toolCtx tools.ToolContext,
+	reject *toolrejection.ToolReject,
+	receipt *api.InvocationReceipt,
+	contract toolcontract.Contract,
+) toolInvocation {
+	refused := refusedInvocation(l.curateToolRejectOccurrence(ctx, sess, tc, toolCtx, reject))
+	refused.receipt, refused.contract = receipt, contract
+	if typed := toolrejection.AsToolReject(refused.reject); typed != nil && typed.FailureClass != "" {
+		refused.failure = rejectionFailure(refused.reject.Code(), typed.FailureClass, invocationFailureOwner(contract, toolCaptures{}), refused.facts.FeedbackFor(refused.reject.Code()).Details)
+	}
+	return refused
 }

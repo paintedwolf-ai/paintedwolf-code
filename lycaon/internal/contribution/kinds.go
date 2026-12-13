@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/theme"
 	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
@@ -316,15 +317,15 @@ func validateAction(a Action, stock bool) error {
 		value string
 		want  bool
 	}
-	need := func(kind api.ContributionActionKind, field string) bool { return a.Kind == kind }
+	need := func(kind api.ContributionActionKind) bool { return a.Kind == kind }
 	rules := []fieldRule{
 		{"ref", a.Ref, a.Kind == api.ContributionActionEditorAction || a.Kind == api.ContributionActionOperation},
-		{"workflow", a.Workflow, need(api.ContributionActionWorkflowStart, "workflow")},
-		{"requirement", a.Requirement, need(api.ContributionActionMCPTool, "requirement")},
-		{"tool", a.Tool, need(api.ContributionActionMCPTool, "tool")},
-		{"text", a.Text, need(api.ContributionActionComposerPrefill, "text")},
-		{"destination", a.Destination, need(api.ContributionActionNavigate, "destination")},
-		{"url", a.URL, need(api.ContributionActionExternalLink, "url")},
+		{"workflow", a.Workflow, need(api.ContributionActionWorkflowStart)},
+		{"requirement", a.Requirement, need(api.ContributionActionMCPTool)},
+		{"tool", a.Tool, need(api.ContributionActionMCPTool)},
+		{"text", a.Text, need(api.ContributionActionComposerPrefill)},
+		{"destination", a.Destination, need(api.ContributionActionNavigate)},
+		{"url", a.URL, need(api.ContributionActionExternalLink)},
 		{"handler", a.Handler, a.Kind == api.ContributionActionNativeUI},
 	}
 	for _, rule := range rules {
@@ -399,7 +400,7 @@ func validateKeybinding(k *Keybinding, stock bool) error {
 		return fmt.Errorf("bindings is required")
 	}
 	for platform, bindings := range k.Bindings {
-		if !bindingPlatforms[platform] {
+		if _, declared := hostos.PlatformNamed(platform); !declared {
 			return fmt.Errorf("unknown platform %q", platform)
 		}
 		if len(bindings) == 0 {
@@ -425,7 +426,7 @@ func validateKeybinding(k *Keybinding, stock bool) error {
 	}
 	seen := map[string]bool{}
 	for _, platform := range k.SystemMenu {
-		if !bindingPlatforms[platform] {
+		if _, declared := hostos.PlatformNamed(platform); !declared {
 			return fmt.Errorf("unknown system_menu platform %q", platform)
 		}
 		if seen[platform] {

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -30,7 +31,7 @@ type ProgramProgressFacts interface {
 }
 
 // NativeInvocationResult preserves reached execution separately from mutations.
-// An invoked read can report NoEffect; it still forbids claiming zero execution.
+// An invoked read can report EffectNone; it still forbids claiming zero execution.
 type NativeInvocationResult struct {
 	OwnerInvoked      bool
 	HostStopCode      string
@@ -99,7 +100,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 			enrichNativeEffectRejection(ctx, surface, effect, tc, err)
 		}
 		if !ownerStarted && result.Producer.Terminal == "" {
-			certainty := toolcontract.NoEffect
+			certainty := toolcontract.EffectNone
 			if boundaryStarted {
 				certainty = toolcontract.EffectUnknown
 			}
@@ -119,6 +120,9 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	tc, err = frame.ChildContext(ctx, definition, invocation, tc)
 	if err != nil {
 		return result, err
+	}
+	for _, grant := range tc.Socket.SocketGrants {
+		_ = socketref.RetainForInvocation(ctx, grant.Binding)
 	}
 	child := &tools.ToolInvocationOut{}
 	tc.Effects.Out = child
@@ -210,6 +214,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		firstWait.Do(func() { observer.BeforeNativeApprovalWait(ctx, effect.Operation, checkpointID) })
 	})
 	boundaryStarted = true
+	ctx = egressgate.WithReviewedRecipients(ctx)
 	canonical, tc, boundaryApproved, err := e.applyPreInvokeBoundary(ctx, facts.Identity, surface.profile, arguments.values, tc)
 	if err != nil {
 		return result, err
@@ -312,7 +317,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 			continue
 		}
 		if err := check(ctx); err != nil {
-			result.Producer = nativeAdmissionFailure(err, toolcontract.NoEffect)
+			result.Producer = nativeAdmissionFailure(err, toolcontract.EffectNone)
 			return result, err
 		}
 	}

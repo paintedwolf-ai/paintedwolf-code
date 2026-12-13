@@ -301,7 +301,7 @@ func MapSourceVersion(
 		Contributors: mapSourceContributors(version.Contributors),
 		ID:           version.ID, FileID: version.FileID,
 		WorkspaceKind: version.BranchID.Kind(), RootID: version.RootID, Path: version.Path,
-		State: version.State, ContentSha256: version.ContentSHA256,
+		State: wire.SourceVersionState(version.State), ContentSha256: version.ContentSHA256,
 		SizeBytes: version.ByteSize, CaptureState: version.CaptureState,
 		CaptureReason: version.CaptureReason, CaptureQuality: version.CaptureQuality,
 		Landing: version.Landing,

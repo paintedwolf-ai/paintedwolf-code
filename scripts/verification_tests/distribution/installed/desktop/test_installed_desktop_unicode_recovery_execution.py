@@ -25,19 +25,13 @@ class _FakeApp:
         self,
         _binding,
         *,
-        private_api_available: bool = True,
         capture_complete: bool = True,
         output_limit: bool = False,
-        responder=None,
-        streams=None,
     ):
         self.observations = {
             "capture_complete": capture_complete,
             "output_limit": output_limit,
-            "private_api_available": private_api_available,
         }
-        self._responder = responder or (lambda method, path, body=None: {"status": 200, "body": {}})
-        self._streams = streams or {}
 
     def __enter__(self):
         return self
@@ -46,13 +40,13 @@ class _FakeApp:
         return False
 
     def request(self, method: str, path: str, body=None):
-        return self._responder(method, path, body)
+        return {"status": 200, "body": {}}
 
     def stop(self):
         pass
 
     def streams(self) -> dict[str, bytes]:
-        return dict(self._streams)
+        return {}
 
 
 class InstalledDesktopUnicodeRecoveryTests(unittest.TestCase):
@@ -153,123 +147,12 @@ class InstalledDesktopUnicodeRecoveryTests(unittest.TestCase):
                 "at-spi-unavailable",
             )
 
-    def test_credential_preservation_positive_and_negative_controls(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            profile_dir = root / "profile"
-            profile_dir.mkdir(mode=0o700)
-            vault = profile_dir / "credential-vault.age"
-            vault.write_bytes(b"age-encryption.org/v1\nciphertext-only\n")
-            vault.chmod(0o600)
-            store = profile_dir / "store.db"
-            store.write_bytes(b"SQLite format 3\x00no-secrets-here")
-
-            stored = {"configured": False, "secret": None, "deletes": 0}
-
-            def good_responder(method, path, body=None):
-                if path == "/health":
-                    return {"status": 200, "body": {"ok": True}}
-                if method == "PUT" and path.endswith("/credential"):
-                    stored["configured"] = True
-                    stored["secret"] = body["api_key"]
-                    return {"status": 204, "body": {}}
-                if method == "DELETE" and path.endswith("/credential"):
-                    stored["configured"] = False
-                    stored["deletes"] += 1
-                    return {"status": 204, "body": {}}
-                if method == "GET" and path == "/v1/providers":
-                    return {"status": 200, "body": {"providers": [{"id": "openai", "configured": stored["configured"]}]}}
-                return {"status": 404, "body": {}}
-
-            # Honest unverified overall (recovery-point restore not wired) with passing restart custody sub-assertion.
-            with patch.object(drv, "_profile_dir", return_value=profile_dir), \
-                    patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, responder=good_responder)), \
-                    patch.object(drv, "interactive_window", return_value={"visible": True}):
-                result = desktop.execute(BINDING, "recovery", "credential-preservation", root / "ev-unv-scope")
-                self.assertEqual(result["status"], "unverified")
-                obs = _read_execution(root / "ev-unv-scope", "recovery", "credential-preservation")["observations"]
-                self.assertEqual(obs["reason"], "recovery-point-restore-not-wired")
-                self.assertEqual(obs["plaintext_leaks"], 0)
-                self.assertEqual(
-                    obs["sub_assertions"],
-                    {
-                        "restart_credential_custody": "passed",
-                        "recovery_point_restore": "unverified",
-                    },
-                )
-                self.assertFalse(stored["configured"], "synthetic credential must be cleaned up after test")
-
-            # Negative control 1: broken app loses credential across restart -> failed (and DELETE still runs in finally).
-            launch_idx = {"n": 0}
-            lost_deletes = {"count": 0}
-
-            def losing_app(b):
-                launch_idx["n"] += 1
-                is_second = launch_idx["n"] >= 2
-
-                def resp(method, path, body=None):
-                    if path == "/health":
-                        return {"status": 200, "body": {}}
-                    if method == "PUT":
-                        return {"status": 204, "body": {}}
-                    if method == "DELETE":
-                        lost_deletes["count"] += 1
-                        return {"status": 204, "body": {}}
-                    if method == "GET" and path == "/v1/providers":
-                        return {"status": 200, "body": {"providers": [{"id": "openai", "configured": not is_second}]}}
-                    return {"status": 204, "body": {}}
-
-                return _FakeApp(b, responder=resp)
-
-            with patch.object(drv, "_profile_dir", return_value=profile_dir), \
-                    patch.object(drv, "InstalledApp", side_effect=losing_app), \
-                    patch.object(drv, "interactive_window", return_value={"visible": True}):
-                result = desktop.execute(BINDING, "recovery", "credential-preservation", root / "ev-lost")
-                self.assertEqual(result["status"], "failed")
-                self.assertEqual(
-                    _read_execution(root / "ev-lost", "recovery", "credential-preservation")["observations"]["reason"],
-                    "credential-not-preserved-across-restart",
-                )
-                self.assertEqual(lost_deletes["count"], 1, "DELETE cleanup must execute in finally on failure")
-
-            # Negative control 2: broken app leaks plaintext secret into store.db -> failed.
-            def leaking_responder(method, path, body=None):
-                if method == "PUT" and body:
-                    store.write_bytes(b"SQLite format 3\x00" + body["api_key"].encode("utf-8"))
-                    return {"status": 204, "body": {}}
-                if method == "GET" and path == "/v1/providers":
-                    return {"status": 200, "body": {"providers": [{"id": "openai", "configured": True}]}}
-                return {"status": 200, "body": {}}
-
-            with patch.object(drv, "_profile_dir", return_value=profile_dir), \
-                    patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, responder=leaking_responder)), \
-                    patch.object(drv, "interactive_window", return_value={"visible": True}):
-                result = desktop.execute(BINDING, "recovery", "credential-preservation", root / "ev-leak")
-                self.assertEqual(result["status"], "failed")
-                self.assertEqual(
-                    _read_execution(root / "ev-leak", "recovery", "credential-preservation")["observations"]["reason"],
-                    "credential-plaintext-leak",
-                )
-            store.write_bytes(b"SQLite format 3\x00no-secrets-here")
-
-            # Negative control 3: world-readable vault (0o644) -> failed.
-            vault.chmod(0o644)
-            with patch.object(drv, "_profile_dir", return_value=profile_dir), \
-                    patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, responder=good_responder)), \
-                    patch.object(drv, "interactive_window", return_value={"visible": True}):
-                result = desktop.execute(BINDING, "recovery", "credential-preservation", root / "ev-perm")
-                self.assertEqual(result["status"], "failed")
-                self.assertEqual(
-                    _read_execution(root / "ev-perm", "recovery", "credential-preservation")["observations"]["reason"],
-                    "credential-vault-unsafe-permissions",
-                )
-            vault.chmod(0o600)
-
-            # Precondition unavailable: private_api_available=False -> honest unverified.
-            with patch.object(drv, "_profile_dir", return_value=profile_dir), \
-                    patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, private_api_available=False)):
-                result = desktop.execute(BINDING, "recovery", "credential-preservation", root / "ev-unv")
-                self.assertEqual(result["status"], "unverified")
+    def test_credential_restore_requires_the_explicit_fresh_corpus(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = desktop.execute(BINDING, "recovery", "credential-preservation", Path(directory))
+            self.assertEqual(result["status"], "unverified")
+            receipt = _read_execution(Path(directory), "recovery", "credential-preservation")
+            self.assertIn("fresh released-corpus",receipt["observations"]["reason"])
 
 
 if __name__ == "__main__":

@@ -43,7 +43,7 @@ func (p *WaitingProgram) Evaluate(ctx context.Context, _ commandsurface.ProgramS
 	unblock, err := ports.Waits.Block(ctx, p.State(p.Clock.Now()))
 	close(p.Blocked)
 	if err != nil {
-		refused := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "COMMAND_LIMIT_EXCEEDED", EffectCertainty: toolcontract.NoEffect}
+		refused := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "COMMAND_LIMIT_EXCEEDED", EffectCertainty: toolcontract.EffectNone}
 		return commandprogram.ProgramOutcome{Status: 1, Stop: &commandprogram.HostStop{Kind: commandprogram.StopOwner, Result: refused}}, err
 	}
 	defer unblock()

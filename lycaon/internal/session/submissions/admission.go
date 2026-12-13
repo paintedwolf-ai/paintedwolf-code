@@ -295,7 +295,7 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 			if getErr != nil {
 				return nil, errors.Join(runErr, getErr)
 			}
-			if !stored.Status.Terminal() {
+			if !stored.Status.IsTerminal() {
 				return nil, runErr
 			}
 			continue

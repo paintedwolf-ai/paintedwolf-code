@@ -3,6 +3,7 @@ package projectsource
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -253,7 +254,7 @@ func reclaimDiscardedMutationSlots(ctx context.Context, database db.Handle, reco
 		id   string
 		plan sourceMutationPlan
 	}
-	mutRows, err := database.QueryContext(ctx, `SELECT id, plan_json FROM source_mutations WHERE status NOT IN ('prepared', 'file_applied') AND json_extract(plan_json,'$.disposal')='discard' AND json_type(plan_json,'$.native_trash')='object' ORDER BY created_at ASC, id ASC`)
+	mutRows, err := database.QueryContext(ctx, discardedMutationSlotsSQL)
 	if err != nil {
 		return err
 	}
@@ -444,7 +445,7 @@ func reclaimMovedAsideRecovery(ctx context.Context, s *SourceMutationService) er
 		}
 	}
 
-	pendingRows, err := s.History.db.QueryContext(ctx, `SELECT id, plan_json FROM source_mutations WHERE status IN ('prepared', 'file_applied')`)
+	pendingRows, err := s.History.db.QueryContext(ctx, inFlightMutationPlansSQL)
 	if err != nil {
 		return err
 	}
@@ -678,3 +679,9 @@ func reclaimMemoryRecovery(ctx context.Context, s *SourceMutationService) error 
 	}
 	return nil
 }
+
+//go:embed in_flight_mutation_plans.sql
+var inFlightMutationPlansSQL string
+
+//go:embed discarded_mutation_slots.sql
+var discardedMutationSlotsSQL string

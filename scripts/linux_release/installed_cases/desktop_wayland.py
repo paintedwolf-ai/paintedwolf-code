@@ -407,7 +407,7 @@ def execute_pure_wayland_case(
         "root": str(root),
     }).encode("utf-8")
 
-    scratch_dir = Path(tempfile.mkdtemp(prefix="pw-wayland-case-"))
+    scratch_dir = Path(tempfile.mkdtemp(prefix="pw-wayland-case-", dir="/tmp"))
     proc: subprocess.Popen | None = None
     try:
         proc = subprocess.Popen(

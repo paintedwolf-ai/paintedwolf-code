@@ -3,6 +3,7 @@ package invocation
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 
 	"github.com/lycaon/lycaon/pkg/api"
@@ -61,7 +62,7 @@ func readExecutionOutputs(ctx context.Context, tx *sql.Tx, program string, execu
 	if err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT o.execution_id,o.stream,o.reference,json_extract(o.blob_json,'$.Size'),o.complete,o.redacted,o.preview,o.preview_truncated,o.tail_preview,o.line_count FROM invocation_program_outputs o WHERE o.program_id=? AND o.execution_id IN (SELECT value FROM json_each(?)) AND `+latestExecutionOutput+publishedProgramOutput+` ORDER BY o.execution_id,o.stream`, program, string(encoded))
+	rows, err := tx.QueryContext(ctx, executionOutputsSQL+latestExecutionOutput+publishedProgramOutput+` ORDER BY o.execution_id,o.stream`, program, string(encoded))
 	if err != nil {
 		return err
 	}
@@ -88,4 +89,8 @@ func readExecutionOutputs(ctx context.Context, tx *sql.Tx, program string, execu
 	return readExecutionTransports(ctx, tx, program, executions)
 }
 
-const latestExecutionOutput = `o.stream IN ('stdout','stderr') AND NOT EXISTS (SELECT 1 FROM invocation_program_outputs later WHERE later.program_id=o.program_id AND later.execution_id=o.execution_id AND later.stream=o.stream AND (later.created_at>o.created_at OR (later.created_at=o.created_at AND later.id>o.id)))`
+//go:embed latest_execution_output.sql
+var latestExecutionOutput string
+
+//go:embed execution_outputs.sql
+var executionOutputsSQL string

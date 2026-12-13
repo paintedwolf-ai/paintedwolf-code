@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/pkgmanifest"
@@ -31,21 +30,7 @@ type nixReceipt struct {
 	NixStore      string `json:"nix_store"`
 }
 
-var running = sync.OnceValues(func() (*Layout, error) {
-	if runtime.GOOS != "linux" {
-		return nil, nil
-	}
-	executable, err := os.Readlink("/proc/self/exe")
-	if err != nil {
-		return nil, err
-	}
-	image, err := os.Open("/proc/self/exe")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = image.Close() }()
-	return readLayout(executable, image)
-})
+var running = sync.OnceValues(runningLayout)
 
 // Running returns immutable layout facts tied to the running ELF descriptor.
 // A malformed present receipt is an error, not a developer-layout fallback.

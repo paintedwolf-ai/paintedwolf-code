@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -23,32 +24,14 @@ var ErrPromptSubmissionAuthorship = errors.New("prompt submission authorship doe
 // ErrPromptAttachmentRetained reports an active history reference.
 var ErrPromptAttachmentRetained = errors.New("prompt attachment is retained")
 
-// PromptSubmissionStatus is the durable lifecycle of one admitted turn.
-type PromptSubmissionStatus string
-
-const (
-	PromptSubmissionQueued      PromptSubmissionStatus = "queued"
-	PromptSubmissionRunning     PromptSubmissionStatus = "running"
-	PromptSubmissionComplete    PromptSubmissionStatus = "complete"
-	PromptSubmissionFailed      PromptSubmissionStatus = "failed"
-	PromptSubmissionInterrupted PromptSubmissionStatus = "interrupted"
-	// PromptSubmissionCanceled is terminal without a claim.
-	PromptSubmissionCanceled PromptSubmissionStatus = "canceled"
-)
-
 // AllPromptSubmissionStatuses returns every PromptSubmissionStatus.
 func AllPromptSubmissionStatuses() []PromptSubmissionStatus {
-	return []PromptSubmissionStatus{PromptSubmissionQueued, PromptSubmissionRunning, PromptSubmissionComplete, PromptSubmissionFailed, PromptSubmissionInterrupted, PromptSubmissionCanceled}
+	return AllPromptSubmissionStatusValues()
 }
 
 // Terminal reports whether no further receipt transition is valid.
 func (s PromptSubmissionStatus) Terminal() bool {
-	switch s {
-	case PromptSubmissionComplete, PromptSubmissionFailed, PromptSubmissionInterrupted, PromptSubmissionCanceled:
-		return true
-	default:
-		return false
-	}
+	return s.IsTerminal()
 }
 
 // PromptSubmissionOrigin determines recovery behavior for an admitted turn.
@@ -174,8 +157,9 @@ func normalizedBlobIDs(ids []string) []string {
 	return out
 }
 
-func (s *sqlCore) promptSubmissionFromRow(row db.GetPromptSubmissionRow) (*PromptSubmission, error) {
+func (s *sqlCore) promptSubmissionFromRow(ctx context.Context, row db.GetPromptSubmissionRow) (*PromptSubmission, error) {
 	return s.promptSubmissionFromValues(
+		ctx,
 		row.ID, row.SessionID, row.AdmissionSeq, row.ProjectID, row.InputDigest, row.InputJson, row.Status,
 		row.ClaimToken, row.ResultJson, PromptSubmissionFailure{Message: row.Error, Code: row.ErrorCode},
 		row.CreatedAt, row.StartedAt, row.CompletedAt, row.Origin, row.SubmittedBy,
@@ -183,6 +167,7 @@ func (s *sqlCore) promptSubmissionFromRow(row db.GetPromptSubmissionRow) (*Promp
 }
 
 func (s *sqlCore) promptSubmissionFromValues(
+	ctx context.Context,
 	id, sessionID string,
 	admissionSeq int64,
 	projectID, inputDigest, inputJSON, status, claimToken, resultJSON string,
@@ -191,7 +176,7 @@ func (s *sqlCore) promptSubmissionFromValues(
 	startedAt, completedAt sql.NullString,
 	origin, submittedBy string,
 ) (*PromptSubmission, error) {
-	opened, err := s.openJournal("submission", id, projectID, sessionID, inputJSON)
+	opened, err := s.openJournal(ctx, "submission", id, projectID, sessionID, inputJSON)
 	if err != nil {
 		return nil, err
 	}

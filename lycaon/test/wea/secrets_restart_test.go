@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type restartObservation struct {
@@ -54,7 +55,7 @@ func TestManagedCapabilityReopensLockedWithRetiredScreening(t *testing.T) {
 		facts.Reference = meta.Reference
 		_, err = service.ReplaceValue(ctx, secretcap.ReplaceValueRequest{ProjectID: project, Reference: meta.Reference, Value: facts.Current})
 		testutil.FailErr(t, "replace fixture", err)
-		if !unlocks.Open(presence.NewUnlock(chat, presence.Verified{PersonID: owner, ChallengeID: "fixture", WindowLabel: "test", Authenticator: presence.AuthenticatorLinux, VerifiedAt: time.Now()})) {
+		if !unlocks.Open(presence.NewUnlock(chat, presence.Verified{PersonID: owner, ChallengeID: "fixture", WindowLabel: "test", Authenticator: string(api.PresenceAuthenticatorLinux), VerifiedAt: time.Now()})) {
 			t.Fatal("could not establish the pre-restart unlock")
 		}
 		input, err := json.Marshal(facts)

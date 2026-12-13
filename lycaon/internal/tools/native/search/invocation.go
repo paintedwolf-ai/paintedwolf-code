@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/textsearch"
@@ -54,7 +55,7 @@ func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, stream
 		owners.Revisions.Literals = owners.Catalog.Literals
 	}
 	inv := &invocation{ctx: ctx, owners: &owners, tc: tc, paths: p.paths, dispatch: p.dispatch, request: p.request, spec: p.spec, argv: p.Argv,
-		input: streams.Input, stderr: streams.Error, failure: 2, effects: toolcontract.NoEffect}
+		input: streams.Input, stderr: streams.Error, failure: 2, effects: toolcontract.EffectNone}
 	if inv.input == nil {
 		inv.input = commandprogram.NullInput()
 	}
@@ -139,9 +140,9 @@ func ordinary(err error) (string, bool) {
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		switch reject.Code {
 		case "READ_PATH_NOT_FOUND":
-			return "No such file or directory", true
+			return projectpaths.UtilityMessage(syscall.ENOENT), true
 		case "READ_IS_DIRECTORY":
-			return "Is a directory", true
+			return projectpaths.UtilityMessage(syscall.EISDIR), true
 		}
 		return "", false
 	}
@@ -151,9 +152,9 @@ func ordinary(err error) (string, bool) {
 	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return "No such file or directory", true
+		return projectpaths.UtilityMessage(syscall.ENOENT), true
 	case errors.Is(err, fs.ErrPermission):
-		return "Permission denied", true
+		return projectpaths.UtilityMessage(syscall.EACCES), true
 	}
 	return "", false
 }
@@ -275,7 +276,7 @@ func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			result.Status, result.Terminal, result.StopCode = 130, toolcontract.ProducerInterrupted, ""
 		}
-		if inv.effects != toolcontract.NoEffect {
+		if inv.effects != toolcontract.EffectNone {
 			result.EffectCertainty = toolcontract.EffectUnknown
 		}
 		return result, err

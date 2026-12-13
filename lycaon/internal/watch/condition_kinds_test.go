@@ -8,13 +8,15 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/testutil/watchkindtest"
 	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 // declaredArguments is every condition argument any kind declares.
-func declaredArguments() []string {
+func declaredArguments(t testing.TB) []string {
+	t.Helper()
 	var out []string
-	for _, name := range watchkind.Names() {
+	for _, name := range watchkindtest.Names(t) {
 		k, _ := watchkind.Lookup(name)
 		for _, arg := range k.Arguments {
 			if !slices.Contains(out, arg) {
@@ -61,8 +63,8 @@ func conditionWithArgument(t *testing.T, kind, argument string) awaitstore.Condi
 }
 
 func TestEveryConditionKindPropertyReachesItsConsumers(t *testing.T) {
-	arguments := append(declaredArguments(), "kind")
-	for _, name := range watchkind.Names() {
+	arguments := append(declaredArguments(t), "kind")
+	for _, name := range watchkindtest.Names(t) {
 		k, _ := watchkind.Lookup(name)
 		bare := []awaitstore.Condition{{Kind: name}}
 

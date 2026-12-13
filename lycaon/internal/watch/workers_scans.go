@@ -34,7 +34,7 @@ type OpenWorkerDecisionFact struct {
 type SettledWorkerFact struct {
 	WorkerHandle string
 	JobID        string
-	Status       string
+	Status       api.WorkerStatus
 	Summary      string
 }
 
@@ -139,7 +139,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				continue
 			}
 			for _, w := range snap.SettledWorkers {
-				if api.WorkerStatus(w.Status) != api.WorkerStatusFailed || !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
+				if w.Status != api.WorkerStatusFailed || !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
 					continue
 				}
 				handle := nonEmptyHandle(w.WorkerHandle, w.JobID)
@@ -168,7 +168,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				}
 				handle := nonEmptyHandle(w.WorkerHandle, w.JobID)
 				outcome := awaitstore.OutcomeSatisfied
-				if api.WorkerStatus(w.Status) == api.WorkerStatusFailed {
+				if w.Status == api.WorkerStatusFailed {
 					outcome = awaitstore.OutcomeFailed
 				}
 				out = append(out, MatchInput{
@@ -179,7 +179,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 						"kind":    "next_worker_done",
 						"worker":  handle,
 						"job_id":  w.JobID,
-						"status":  w.Status,
+						"status":  string(w.Status),
 						"summary": w.Summary,
 					},
 				})

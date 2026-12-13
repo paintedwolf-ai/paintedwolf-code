@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -154,7 +153,7 @@ func (d *ProgramDispatcher) Launch(ctx context.Context, request commandprogram.O
 		return refusedResult("COMMAND_OPERAND_INVALID"), err
 	}
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.NoEffect}, err
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.EffectNone}, err
 	}
 	result, err = d.invokeExternal(ctx, request, streams)
 	if err == nil && result.Status == 0 {
@@ -212,7 +211,7 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 		return refusedResult("COMMAND_OPERAND_INVALID"), err
 	}
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.NoEffect}, err
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.EffectNone}, err
 	}
 	if resolved, ok, err := commandprogram.ResolveCommand(request.Argv); err == nil && ok && resolved.Name != "external" {
 		if bound, err := d.binder.Bind(resolved, request.Argv); err == nil && bound.Help {
@@ -458,6 +457,10 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	if err := d.checkPreparedPolicy(ctx, d.run.tc, spec, mode, request, d.paths.Cwd(), prepared.Review); err != nil {
 		return d.refuseArgv(ctx, spec, request, err, streams)
 	}
+	// A tool the registry offers for the command runs as itself, and every
+	// other stage runs under its command's own identity, natively or hosted:
+	// the registry's ProgramStageTool, which the pre-run review also decides
+	// each reached stage under.
 	tool := prepared.Tool
 	if tool == "" {
 		tool = operation.Tool
@@ -466,11 +469,11 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		return d.invokeHosted(ctx, spec, prepared, request, streams)
 	}
 	var operationDef toolcontract.OperationDefinition
-	if definition, ok := d.run.registry.Operation(tool); ok && definitionHasCommand(definition.Operation, spec.Name) {
+	if definition, ok := d.run.registry.ProgramStageOperation(tool, spec.Name); ok {
 		operationDef = offeredProgramDefinition(tool, definition.Operation, operation.SecretSlots)
 	} else if tool == spec.Name {
 		var err error
-		operationDef, err = catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
+		operationDef, err = toolcontract.CatalogCommandOperation(spec, d.run.catalog.Language.Limits)
 		if err != nil {
 			return refusedResult("COMMAND_PLATFORM_UNAVAILABLE"), err
 		}
@@ -684,7 +687,7 @@ func (d *ProgramDispatcher) prepareChildFailure(streams commandprogram.Streams, 
 
 // prepare records a child of a catalog command that has no registered tool.
 func (d *ProgramDispatcher) prepare(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest, inputs map[string]any) (programChild, error) {
-	definition, err := catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
+	definition, err := toolcontract.CatalogCommandOperation(spec, d.run.catalog.Language.Limits)
 	if err != nil {
 		return programChild{}, err
 	}
@@ -761,42 +764,6 @@ func (d *ProgramDispatcher) settleWith(ctx context.Context, child programChild, 
 	return d.run.recorder.SettleChild(context.WithoutCancel(ctx), child.id, settlement)
 }
 
-// compiledCatalogDefinitions holds each command's definition for the process:
-// every caller passes a specification and limits from the one compiled catalog.
-var compiledCatalogDefinitions sync.Map
-
-func catalogOperationDefinition(spec toolcontract.CommandSpecification, limits []toolcontract.ResourceLimit) (toolcontract.OperationDefinition, error) {
-	if cached, ok := compiledCatalogDefinitions.Load(spec.Name); ok {
-		return cached.(toolcontract.OperationDefinition), nil
-	}
-	contract, ok := toolcontract.Lookup("command")
-	if !ok {
-		return toolcontract.OperationDefinition{}, fmt.Errorf("command contract missing")
-	}
-	contract.Owner = spec.Owner
-	statuses := map[int]string{}
-	for status, meaning := range spec.Statuses {
-		var code int
-		if _, err := fmt.Sscanf(status, "%d", &code); err == nil {
-			statuses[code] = meaning
-		}
-	}
-	if len(statuses) == 0 {
-		statuses[0] = "owner terminal outcome"
-	}
-	definition, err := toolcontract.NewOperationDefinition(toolcontract.OperationFacts{
-		Identity: spec.Name, Version: 1, Contract: contract, Arguments: json.RawMessage(`{"type":"object"}`),
-		Commands: []toolcontract.CommandSpecification{spec}, Resources: limits,
-		Streams:      toolcontract.StreamContract{Input: spec.Encoding, Output: spec.Encoding, Error: "typed owner rejection; prose is diagnostic", Statuses: statuses},
-		ProgressGate: toolcontract.ProgressNotRequired, RejectionContract: spec.Name,
-	})
-	if err != nil {
-		return toolcontract.OperationDefinition{}, err
-	}
-	compiledCatalogDefinitions.Store(spec.Name, definition)
-	return definition, nil
-}
-
 func ownerFailure(err error) toolcontract.ProducerResult {
 	var domain toolcontract.ProducerFailure
 	if errors.As(err, &domain) {
@@ -804,7 +771,7 @@ func ownerFailure(err error) toolcontract.ProducerResult {
 	}
 	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}
 	if rejected := toolrejection.AsToolReject(err); rejected != nil {
-		result.Status, result.Terminal, result.StopCode, result.EffectCertainty = 2, toolcontract.ProducerRefused, rejected.Code, toolcontract.NoEffect
+		result.Status, result.Terminal, result.StopCode, result.EffectCertainty = 2, toolcontract.ProducerRefused, rejected.Code, toolcontract.EffectNone
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		result.Terminal = toolcontract.ProducerInterrupted

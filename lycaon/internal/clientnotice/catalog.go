@@ -29,6 +29,38 @@ type Notice struct {
 	SuggestedAction string `yaml:"suggested_action"`
 	// Action identifies an in-app destination.
 	Action string `yaml:"action"`
+	// StartFailure marks the notice as the stop for the managed engine start
+	// failure whose code equals Kind.
+	StartFailure *StartFailure `yaml:"start_failure"`
+}
+
+// StartFailureRecovery is the way out a start-failure stop offers.
+type StartFailureRecovery string
+
+const (
+	RecoveryReconnect            StartFailureRecovery = "reconnect"
+	RecoveryQuitDesktop          StartFailureRecovery = "quit_desktop"
+	RecoveryResetCredentialVault StartFailureRecovery = "reset_credential_vault"
+)
+
+// StartFailureRecoveries returns the closed recovery vocabulary, in emission order.
+func StartFailureRecoveries() []StartFailureRecovery {
+	return []StartFailureRecovery{
+		RecoveryReconnect,
+		RecoveryQuitDesktop,
+		RecoveryResetCredentialVault,
+	}
+}
+
+// StartFailure declares how Den stops for one engine start failure. This type
+// defines the start_failure schema; codegen-client-notices derives Den's
+// SidecarStartFailure, StartFailureRecovery and START_FAILURES from it.
+type StartFailure struct {
+	Recovery StartFailureRecovery `yaml:"recovery"`
+	// Resettable offers destructive vault reset beside the recovery.
+	Resettable bool `yaml:"resettable"`
+	// ShowDiagnostic shows the shell's start detail under the catalog copy.
+	ShowDiagnostic bool `yaml:"show_diagnostic"`
 }
 
 // Catalog is every client notice, ordered by kind so codegen output is stable.
@@ -84,6 +116,9 @@ func (n Notice) validate() error {
 	}
 	if n.Action != "" && !slices.Contains(api.AllNoticeActionValues(), api.NoticeAction(n.Action)) {
 		return fmt.Errorf("action must be one of %v (got %q)", api.AllNoticeActionValues(), n.Action)
+	}
+	if n.StartFailure != nil && !slices.Contains(StartFailureRecoveries(), n.StartFailure.Recovery) {
+		return fmt.Errorf("start_failure.recovery must be one of %v (got %q)", StartFailureRecoveries(), n.StartFailure.Recovery)
 	}
 	return nil
 }

@@ -105,7 +105,7 @@ describe("transcript-items", () => {
     ]);
   });
 
-  it("falls back to content when a workflow_feedback message lacks meta", () => {
+  it("draws a workflow_feedback row without its typed question as the fallback item", () => {
     const items = messagesToTranscriptItems([
       {
         id: "q1",
@@ -115,14 +115,7 @@ describe("transcript-items", () => {
         created_at: "t1",
       },
     ]);
-    expect(items).toEqual([
-      {
-        kind: "workflow_feedback",
-        key: "q1",
-        runId: undefined,
-        meta: { phase_id: "", prompt: "What now?", response_type: "text" },
-      },
-    ]);
+    expect(items.map((item) => item.kind)).toEqual(["fallback"]);
   });
 
   it("transcript projector refreshes prebuilt workflow_feedback when answer is stamped", () => {
@@ -150,7 +143,7 @@ describe("transcript-items", () => {
           prompt: "Which API?",
           response_type: "text" as const,
           answer: "REST",
-          resolved_by: "user",
+          resolved_by: "user" as const,
         },
         created_at: "t",
       },

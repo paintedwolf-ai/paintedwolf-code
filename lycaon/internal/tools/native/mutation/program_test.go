@@ -37,17 +37,17 @@ func (d programDispatch) Invoke(ctx context.Context, request commandprogram.Oper
 			if errors.As(err, &failure) {
 				return failure.ProducerResult(), err
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 		}
 	}
 	argv := request.Argv.Values()
 	if argv[0] == "echo" {
 		_, err := io.WriteString(streams.Output, strings.Join(argv[1:], " ")+"\n")
-		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, err
+		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, err
 	}
 	prepared, err := d.h.owners.Prepare(d.h.program, request)
 	if err != nil {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: "COMMAND_OPTION_UNSUPPORTED", EffectCertainty: toolcontract.NoEffect}, err
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: "COMMAND_OPTION_UNSUPPORTED", EffectCertainty: toolcontract.EffectNone}, err
 	}
 	return prepared.InvokeOwner(ctx, d.h.tc, streams)
 }
@@ -62,7 +62,7 @@ func (d programDispatch) Launch(ctx context.Context, request commandprogram.Oper
 			if errors.As(err, &failure) {
 				return failure.ProducerResult(), err
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 		}
 	}
 	_, _ = io.WriteString(streams.Output, "partial prefix\n")
@@ -197,7 +197,7 @@ func (d programDispatch) InvokeEvaluator(ctx context.Context, request commandpro
 			if errors.As(err, &failure) {
 				return failure.ProducerResult(), err
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 		}
 	}
 	return body(ctx, streams)

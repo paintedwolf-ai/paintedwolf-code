@@ -1,20 +1,6 @@
 // Package isolation defines the closed outcome vocabulary for agent isolation.
 package isolation
 
-// Disposition distinguishes observations from isolation stop conditions.
-type Disposition string
-
-const (
-	// DispositionObservation reports an effect after a command has run.
-	DispositionObservation Disposition = "observation"
-	// DispositionRetry allows a corrected invocation to reach approval.
-	DispositionRetry Disposition = "retry"
-	// DispositionHumanDecision means the person declined the exact authority.
-	DispositionHumanDecision Disposition = "human_decision"
-	// DispositionControlPlane is the sole system-terminal authorization outcome.
-	DispositionControlPlane Disposition = "control_plane"
-)
-
 // Outcome binds an agent-public code to its authorization disposition.
 type Outcome struct {
 	Code        string
@@ -36,6 +22,7 @@ const (
 	PathDenialNonHumanRejected   PathDenialCause = "nonhuman_rejected"
 	PathDenialApprovalRule       PathDenialCause = "approval_rule"
 	PathDenialControlPlanePolicy PathDenialCause = "control_plane_policy"
+	PathDenialPathTooLong        PathDenialCause = "path_too_long"
 )
 
 // Agent isolation outcome codes.
@@ -58,6 +45,7 @@ const (
 	CodeLoopbackConnectDenied              = "SANDBOX_LOOPBACK_CONNECT_DENIED"
 	CodeLoopbackConnectRequestInvalid      = "SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID"
 	CodeReadPathDenied                     = "SANDBOX_READ_PATH_DENIED"
+	CodePathTooLong                        = "SANDBOX_PATH_TOO_LONG"
 	CodeSocketPathDenied                   = "SANDBOX_SOCKET_PATH_DENIED"
 	CodeSocketPermitRequired               = "SANDBOX_SOCKET_PERMIT_REQUIRED"
 	CodeSocketPathChanged                  = "SANDBOX_SOCKET_PATH_CHANGED"
@@ -107,6 +95,7 @@ var outcomes = [...]Outcome{
 	{CodeLoopbackConnectDenied, DispositionHumanDecision},
 	{CodeLoopbackConnectRequestInvalid, DispositionRetry},
 	{CodeReadPathDenied, DispositionHumanDecision},
+	{CodePathTooLong, DispositionRetry},
 	{CodeSocketPathDenied, DispositionHumanDecision},
 	{CodeSocketPathChanged, DispositionRetry},
 	{CodeSocketPermitRequired, DispositionRetry},

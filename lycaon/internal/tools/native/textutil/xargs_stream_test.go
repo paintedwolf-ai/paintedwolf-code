@@ -18,7 +18,7 @@ type countingBatches struct{ items atomic.Int64 }
 
 func (c *countingBatches) RunNested(_ context.Context, _ commandprogram.OperationRequest, argv commandprogram.Fields, _ map[string]string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	c.items.Add(int64(len(argv) - 1))
-	return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+	return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 }
 
 func TestXargsRetainsOnlyBoundedBatches(t *testing.T) {
@@ -88,7 +88,7 @@ func TestXargsParallelPreservesStoppedChildAndJoinedFailure(t *testing.T) {
 	}
 	stages := []commandprogram.PipelineStageOutcome{
 		{ExecutionID: "xargs", Result: r.result, RequiredInputComplete: true, Closure: commandprogram.NativeConsumerClosure(pipe, r.err, "xargs", "head")},
-		{ExecutionID: "head", Result: toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, RequiredInputComplete: true},
+		{ExecutionID: "head", Result: toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, RequiredInputComplete: true},
 	}
 	result, err := commandprogram.SettlePipeline("parallel", stages, &commandprogram.OutcomeLatch{})
 	testutil.FailErr(t, "settle preserved child failure", err)

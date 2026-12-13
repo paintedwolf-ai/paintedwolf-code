@@ -2,6 +2,10 @@ package api
 
 import "strings"
 
+// ContentSourceAuthorityNotice is the Source of the content part that carries
+// the host's instruction and data authority notice.
+const ContentSourceAuthorityNotice = "content_authority_notice"
+
 // NormalizeMessageProvenance fills absent provenance from structured message
 // state. It never inspects prose. Callers with mixed or elevated content stamp
 // explicit values or ContentParts before this function runs.
@@ -48,13 +52,10 @@ func NormalizeMessageProvenance(msg Message) Message {
 
 // messageOriginTraits declares what each origin implies for content the host
 // did not label itself. An origin missing here gets the zero traits: unknown
-// trust and no external-provenance marking.
+// trust.
 type messageOriginTraits struct {
 	// trust is the tier content of this origin starts with.
 	trust ContentTrustTier
-	// external marks content a third party wrote, which the model sees framed
-	// as data whatever its instruction trust.
-	external bool
 }
 
 var messageOrigins = map[MessageOrigin]messageOriginTraits{
@@ -63,9 +64,9 @@ var messageOrigins = map[MessageOrigin]messageOriginTraits{
 	MessageOriginModel:      {trust: ContentTrustTierTrusted},
 	MessageOriginProject:    {trust: ContentTrustTierTrusted},
 	MessageOriginTool:       {trust: ContentTrustTierUntrusted},
-	MessageOriginPeerAgent:  {trust: ContentTrustTierUntrusted, external: true},
-	MessageOriginAttachment: {trust: ContentTrustTierUntrusted, external: true},
-	MessageOriginRetrieval:  {trust: ContentTrustTierUntrusted, external: true},
+	MessageOriginPeerAgent:  {trust: ContentTrustTierUntrusted},
+	MessageOriginAttachment: {trust: ContentTrustTierUntrusted},
+	MessageOriginRetrieval:  {trust: ContentTrustTierUntrusted},
 	MessageOriginUnknown:    {trust: ContentTrustTierUnknown},
 }
 
@@ -126,11 +127,6 @@ func MessageUserInstructionContent(msg Message) string {
 		}
 	}
 	return strings.Join(content, "\n\n")
-}
-
-// ExternallyAuthored selects provenance marking independently of instruction trust.
-func ExternallyAuthored(origin MessageOrigin) bool {
-	return messageOrigins[origin].external
 }
 
 // trustRank orders tiers so a floor can be composed. Unknown sits between: not

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 func main() {
@@ -34,14 +35,15 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	outConditionKindsGo := flags.String("out-condition-kinds-go", "", "output path for watchkind kinds.generated.go")
 	outConditionKindsAPIGo := flags.String("out-condition-kinds-api-go", "", "output path for pkg/api watch condition kinds")
 	outConditionKindsOpenAPI := flags.String("out-condition-kinds-openapi", "", "output path for the OpenAPI watch condition kind fragment")
+	outHTTPArgumentsGo := flags.String("out-http-arguments-go", "", "output path for http_arguments.generated.go")
 	retirementsPath := flags.String("retirements", "", "path to schemas/agent-public-retirements.json")
 	check := flags.Bool("check", false, "exit 1 if any output is stale")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *outGo == "" || *outContractGo == "" || *retirementsPath == "" ||
+	if *outGo == "" || *outContractGo == "" || *outHTTPArgumentsGo == "" || *retirementsPath == "" ||
 		*outConditionKindsGo == "" || *outConditionKindsAPIGo == "" || *outConditionKindsOpenAPI == "" {
-		return fmt.Errorf("--out-go, --out-contract-go, --out-condition-kinds-go, --out-condition-kinds-api-go, --out-condition-kinds-openapi and --retirements are required")
+		return fmt.Errorf("--out-go, --out-contract-go, --out-condition-kinds-go, --out-condition-kinds-api-go, --out-condition-kinds-openapi, --out-http-arguments-go and --retirements are required")
 	}
 	retirements, err := loadToolRetirements(*retirementsPath)
 	if err != nil {
@@ -121,6 +123,14 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
+	schemas, err := toolschema.LoadBundled()
+	if err != nil {
+		return err
+	}
+	httpTool, httpArguments, err := httpArgumentTable(cfg.ToolContractRows(), schemas)
+	if err != nil {
+		return err
+	}
 
 	goBody, err = gofmtSource(goBody)
 	if err != nil {
@@ -142,6 +152,10 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
+	httpArgumentsBody, err := gofmtSource(renderHTTPArguments(httpTool, httpArguments))
+	if err != nil {
+		return err
+	}
 
 	outputs := []struct {
 		path string
@@ -153,6 +167,7 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 		{*outConditionKindsGo, conditionKindsBody, "Go condition kinds"},
 		{*outConditionKindsAPIGo, conditionKindsAPIBody, "pkg/api condition kinds"},
 		{*outConditionKindsOpenAPI, renderConditionKindsOpenAPI(conditionKinds), "OpenAPI condition kinds"},
+		{*outHTTPArgumentsGo, httpArgumentsBody, "Go HTTP argument egress"},
 	}
 
 	if *check {

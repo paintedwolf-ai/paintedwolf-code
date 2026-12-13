@@ -12,17 +12,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// SourceMutationStatus is the journal state of one source_mutations row.
-type SourceMutationStatus string
-
-const (
-	SourceMutationPrepared    SourceMutationStatus = "prepared"
-	SourceMutationFileApplied SourceMutationStatus = "file_applied"
-	SourceMutationCommitted   SourceMutationStatus = "committed"
-	SourceMutationDiverged    SourceMutationStatus = "diverged"
-	SourceMutationFailed      SourceMutationStatus = "failed"
-)
-
 // Disposal selects the filesystem effect; recovery is described by the plan.
 type sourceDisposal string
 

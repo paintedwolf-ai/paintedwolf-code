@@ -15,7 +15,7 @@ func TestLoadOrInitReportsUnexpectedVaultStatFailures(t *testing.T) {
 	path := filepath.Join(t.TempDir(), VaultBasename)
 	testutil.FailErr(t, "make the vault path a symlink loop", os.Symlink(path, path))
 	slot := Slot{Path: path, Namespace: "ns", Context: "ctx"}
-	if _, err := LoadOrInit(slot, "id", nil, func() (string, error) { return "secret", nil }, nil); err == nil {
+	if _, err := LoadOrInit(t.Context(), slot, "id", nil, func() (string, error) { return "secret", nil }, nil); err == nil {
 		t.Fatal("LoadOrInit ignored a vault stat failure")
 	}
 }
@@ -31,7 +31,7 @@ func TestLoadOrInitFailsWhenTheVaultCannotBeCommitted(t *testing.T) {
 	defer func() { testutil.FailErr(t, "restore the vault directory", os.Chmod(dir, 0o700)) }()
 
 	vault := &vaultFile{path: path, provider: good}
-	if _, err := vault.loadOrInit(good, "ns", "id", nil,
+	if _, err := vault.loadOrInit(t.Context(), good, "ns", "id", nil,
 		func() (string, error) { return "secret", nil }, nil); err == nil {
 		t.Fatal("LoadOrInit ignored a vault commit failure")
 	}

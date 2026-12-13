@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // managedRequestService returns a vault and the owner its store seeds.
@@ -257,7 +258,7 @@ func newHeldSetup(t *testing.T) (*secretcap.Service, string, secretcap.Metadata,
 	now := opened
 	unlocks.SetClock(func() time.Time { return now })
 	unlocks.Open(presence.NewUnlock("root-1", presence.Verified{
-		ChallengeID: unlockID, PersonID: owner, Authenticator: presence.AuthenticatorMacOS,
+		ChallengeID: unlockID, PersonID: owner, Authenticator: string(api.PresenceAuthenticatorMacOS),
 		WindowLabel: "main", VerifiedAt: opened,
 	}))
 	meta, err := service.CreateSettingsSecret(t.Context(), secretcap.CreateSettingsSecretRequest{
