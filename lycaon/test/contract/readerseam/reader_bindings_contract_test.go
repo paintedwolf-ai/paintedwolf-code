@@ -156,14 +156,14 @@ func assertInterleavedSessionObservations(t *testing.T, coordVarsA, workerVarsB 
 
 func assertAllSixFamiliesPopulated(t *testing.T, coordVars, workerVars map[string]any) {
 	t.Helper()
-	if _, ok := prompts.ReaderFamilyProfileHas.ReadMember(coordVars, "read_file"); !ok {
-		t.Fatal("profile_has_read_file missing from coordinator vars")
+	if _, ok := prompts.ReaderFamilyProfileHas.ReadMember(coordVars, "read"); !ok {
+		t.Fatal("profile_has_read missing from coordinator vars")
 	}
-	if _, ok := prompts.ReaderFamilyProfileCanRequest.ReadMember(coordVars, "read_file"); !ok {
-		t.Fatal("profile_can_request.read_file missing from coordinator vars")
+	if _, ok := prompts.ReaderFamilyProfileCanRequest.ReadMember(coordVars, "read"); !ok {
+		t.Fatal("profile_can_request.read missing from coordinator vars")
 	}
-	if _, ok := prompts.ReaderFamilyReceiptKind.ReadMember(coordVars, "read_file"); !ok {
-		t.Fatal("receipt_kind.read_file missing from coordinator vars")
+	if _, ok := prompts.ReaderFamilyReceiptKind.ReadMember(coordVars, "read"); !ok {
+		t.Fatal("receipt_kind.read missing from coordinator vars")
 	}
 	if webHasB, ok := prompts.ReaderFamilyProfileHas.ReadMember(workerVars, "web_search"); !ok || webHasB {
 		t.Fatalf("worker B with WebSearch=false has profile_has_web_search=(%v,%v), want (false,true)", webHasB, ok)
