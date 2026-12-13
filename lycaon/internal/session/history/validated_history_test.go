@@ -310,6 +310,43 @@ func TestValidatedHistoryFullyCoveredAppendStructuredEditAndDisjointReceipts(t *
 	}
 }
 
+func fitNextSendWithStandingPrompt(
+	t *testing.T,
+	ctx context.Context,
+	svc *Service,
+	sess *api.Session,
+	dispatchSeq uint64,
+) modelcall.CompletionRequest {
+	t.Helper()
+	hist, err := svc.Load(ctx, sess)
+	testutil.FailErr(t, "load history", err)
+	msgs := make([]api.Message, 0, len(hist)+1)
+	msgs = append(msgs, api.Message{
+		ID:                    "standing-sys",
+		Role:                  api.MessageRoleSystem,
+		Content:               "Standing system prompt.",
+		PromptCacheBreakpoint: api.PromptCacheTierStanding,
+	})
+	for i, row := range hist {
+		if i == len(hist)-1 {
+			row.PromptCacheBreakpoint = api.PromptCacheTierHistory
+		}
+		msgs = append(msgs, row)
+	}
+	req := modelcall.CompletionRequest{
+		Model:    "claude-sonnet",
+		Messages: msgs,
+		Provenance: &modelcall.PromptProvenance{
+			AgentID:     "coordinator",
+			DispatchSeq: dispatchSeq,
+			AttemptID:   fmt.Sprintf("attempt-%d", dispatchSeq),
+		},
+	}
+	fitted, err := svc.FitRequest(ctx, sess, hist, req, nil, nil)
+	testutil.FailErr(t, "fit request", err)
+	return fitted
+}
+
 func TestValidatedHistoryNextSendDisjointReceiptsAndSummaryScopeOnBreakLedger(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
@@ -323,37 +360,6 @@ func TestValidatedHistoryNextSendDisjointReceiptsAndSummaryScopeOnBreakLedger(t 
 		ColdAfter: providerprofile.CacheDuration(5 * time.Minute),
 	}
 	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
-
-	fitNextSend := func(t *testing.T, sess *api.Session, dispatchSeq uint64) modelcall.CompletionRequest {
-		t.Helper()
-		hist, err := svc.Load(ctx, sess)
-		testutil.FailErr(t, "load history", err)
-		msgs := make([]api.Message, 0, len(hist)+1)
-		msgs = append(msgs, api.Message{
-			ID:                    "standing-sys",
-			Role:                  api.MessageRoleSystem,
-			Content:               "Standing system prompt.",
-			PromptCacheBreakpoint: api.PromptCacheTierStanding,
-		})
-		for i, row := range hist {
-			if i == len(hist)-1 {
-				row.PromptCacheBreakpoint = api.PromptCacheTierHistory
-			}
-			msgs = append(msgs, row)
-		}
-		req := modelcall.CompletionRequest{
-			Model:    "claude-sonnet",
-			Messages: msgs,
-			Provenance: &modelcall.PromptProvenance{
-				AgentID:     "coordinator",
-				DispatchSeq: dispatchSeq,
-				AttemptID:   fmt.Sprintf("attempt-%d", dispatchSeq),
-			},
-		}
-		fitted, err := svc.FitRequest(ctx, sess, hist, req, nil, nil)
-		testutil.FailErr(t, "fit request", err)
-		return fitted
-	}
 
 	t.Run("disjoint edits at ordinals 3 and 8 do not waive unauthorized mutation in gap 4..7", func(t *testing.T) {
 		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
@@ -371,7 +377,7 @@ func TestValidatedHistoryNextSendDisjointReceiptsAndSummaryScopeOnBreakLedger(t 
 		scope := observability.PromptCacheScope{SessionID: sess.ID, AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
 
 		// Turn 1 baseline
-		req1 := fitNextSend(t, sess, 1)
+		req1 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 1)
 		ledgerClean := providerwire.NewPromptCacheLedger()
 		obs1 := ledgerClean.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 800, CacheCreationInputTokens: 800}, t0, t0.Add(time.Second), false)
 		testutil.FailErr(t, "validate turn 1 baseline", providerwire.ValidateBreakLedger(obs1))
@@ -387,7 +393,7 @@ func TestValidatedHistoryNextSendDisjointReceiptsAndSummaryScopeOnBreakLedger(t 
 		testutil.FailErr(t, "edit ord 8", err)
 
 		// Turn 2: clean next send carries disjoint [3..3] and [8..8] receipts and passes break ledger.
-		req2 := fitNextSend(t, sess, 2)
+		req2 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 2)
 		var sawOrd3, sawOrd8 bool
 		for _, rc := range req2.Provenance.Receipts {
 			if rc.OrdFrom <= 5 && rc.OrdThrough >= 5 {
@@ -426,6 +432,21 @@ func TestValidatedHistoryNextSendDisjointReceiptsAndSummaryScopeOnBreakLedger(t 
 			t.Fatal("expected unattributed edit recorded for gap ordinal 5")
 		}
 	})
+}
+
+func TestValidatedHistorySummaryPublicationReceiptNeverWaivesRetainedEdit(t *testing.T) {
+	ctx := t.Context()
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = 65536
+	cfg.HardCeilingTokens = 32768
+	cfg.TargetTokens = 24000
+	svc, st := newCompactionManager(t, cfg)
+
+	policy := providerprofile.PromptCachePolicy{
+		Mode:      providerprofile.PromptCacheExplicitBreakpoints,
+		ColdAfter: providerprofile.CacheDuration(5 * time.Minute),
+	}
+	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 
 	t.Run("summary publication receipt covers only covered range and never waives retained edit", func(t *testing.T) {
 		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
@@ -440,7 +461,7 @@ func TestValidatedHistoryNextSendDisjointReceiptsAndSummaryScopeOnBreakLedger(t 
 		)
 		scope := observability.PromptCacheScope{SessionID: sess.ID, AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
 
-		req1 := fitNextSend(t, sess, 1)
+		req1 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 1)
 		ledger := providerwire.NewPromptCacheLedger()
 		obs1 := ledger.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 600, CacheCreationInputTokens: 600}, t0, t0.Add(time.Second), false)
 		testutil.FailErr(t, "validate baseline before summary", providerwire.ValidateBreakLedger(obs1))
@@ -459,7 +480,7 @@ func TestValidatedHistoryNextSendDisjointReceiptsAndSummaryScopeOnBreakLedger(t 
 			}},
 		}))
 
-		req2 := fitNextSend(t, sess, 2)
+		req2 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 2)
 		for _, rc := range req2.Provenance.Receipts {
 			if rc.Kind == modelcall.ReceiptSummaryPublished && rc.OrdThrough > 2 {
 				t.Fatalf("summary receipt must not cover retained rows beyond ord 2: %+v", rc)
@@ -1680,6 +1701,14 @@ func TestBoundedCanonicalCoverageNoticeFollowsOpenerOnBothPaths(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBoundedCanonicalDisjointOmissionGapsAroundRetainedIntent(t *testing.T) {
+	ctx := t.Context()
+	tightCfg := compaction.DefaultCompactionConfig()
+	tightCfg.ModelContextWindow = 16384
+	tightCfg.HardCeilingTokens = 800
+	tightCfg.TargetTokens = 600
 
 	t.Run("disjoint omission gaps around retained opener and surviving older intent", func(t *testing.T) {
 		svc, _ := newCompactionManager(t, tightCfg)

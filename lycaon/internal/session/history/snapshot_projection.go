@@ -181,6 +181,11 @@ func projectFromConsistentSnapshot(
 		switch eval.decision.State {
 		case HistoryContinuityLostBoundary, HistoryContinuityCoveredSourceChanged, HistoryContinuityUnprovable:
 			m.cutoffs.sessions.Delete(sess.ID)
+		case HistoryContinuityPureAppend,
+			HistoryContinuityRetainedSourceChanged,
+			HistoryContinuityGenerationChanged,
+			HistoryContinuityRenderingAuthorityChanged:
+			// Retain cutoffs; only boundary loss, covered-source change, or unprovable continuity invalidates them.
 		}
 	}
 	if snap.View == nil || snap.View.Generation < sess.CompactionGeneration {
