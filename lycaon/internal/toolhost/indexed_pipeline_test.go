@@ -42,7 +42,7 @@ func newIndexedPipelineEnv(t *testing.T, mode search.PlanMode, streamBytes int64
 func warmCatalogForEnv(t *testing.T, cat *sourcecatalog.Catalog, env *pipeSemanticsEnv) {
 	t.Helper()
 	root := sourcecatalog.Root{ID: "r1", Path: env.Dir}
-	testutil.WaitFor(t, 10*time.Second, "warm catalog index ready", func() bool {
+	testutil.WaitFor(t, "warm catalog index ready", func() bool {
 		reader, status, err := cat.Trees.OpenIndex(t.Context(), testdbseed.DefaultProjectID, root, 2*time.Second)
 		testutil.FailErr(t, "open warm catalog index", err)
 		if reader != nil {
