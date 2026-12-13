@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -172,6 +173,17 @@ func TestBeforeFinish_UnknownWorkerReadNeverCertifiesSettlement(t *testing.T) {
 	if !blocked || reject == nil {
 		t.Fatalf("unknown worker read must block settlement, got blocked=%v reject=%v", blocked, reject)
 	}
+	// Forced closeout (invokeAllowed=false) must also refuse to certify on unknown worker read.
+	forcedReject, forcedBlocked := svc.BeforeFinish(
+		t.Context(), sess, history, "All done.", guidance.CloseoutDraft{}, "implement_investigate", true, nil, false,
+	)
+	if !forcedBlocked || forcedReject == nil || !errors.Is(forcedReject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("unknown worker read on forced closeout must stop, got blocked=%v reject=%v", forcedBlocked, forcedReject)
+	}
+	// AssertCompletion must also fail rather than bypassing idle-only gates.
+	if err := svc.AssertCompletion(t.Context(), sess); !errors.Is(err, guidance.ErrCloseoutStopped) {
+		t.Fatalf("AssertCompletion on unknown worker read = %v, want ErrCloseoutStopped", err)
+	}
 }
 
 func TestBeforeFinish_SideReplyDuringRunningReviewAndAskMode(t *testing.T) {
@@ -237,5 +249,99 @@ func TestBeforeFinish_HostTurnExhaustionStopsAfterTwoDecisions(t *testing.T) {
 	reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Waiting prose again", guidance.CloseoutDraft{}, "implement_investigate", false, []string{"read"}, true)
 	if !blocked || reject == nil || !errors.Is(reject, guidance.ErrCloseoutStopped) {
 		t.Fatalf("3rd unchanged attempt must stop with ErrCloseoutStopped, got blocked=%v reject=%v", blocked, reject)
+	}
+}
+
+type failingProgress struct {
+	snap progress.Snapshot
+	err  error
+}
+
+func (f *failingProgress) Snapshot(context.Context, string) (progress.Snapshot, error) {
+	if f.err != nil {
+		return progress.Snapshot{}, f.err
+	}
+	return f.snap, nil
+}
+
+func TestBeforeFinish_UnknownProgressReadBlocksNormalAndForcedThenRecovers(t *testing.T) {
+	state := stubParentState{reading: workeroutcomes.ParentReading{Known: true}}
+	svc, sess, _ := newEligibilityTestService(t, state, progress.Snapshot{})
+	fp := &failingProgress{err: errors.New("progress db unavailable")}
+	svc.SetProgress(fp)
+
+	history := []api.Message{
+		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Finish task."},
+	}
+	// Unknown progress read must NOT be treated as plan-free.
+	disp := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil, true)
+	if disp == nil || disp.Status != promptresult.EligibilityStatusUnknown || disp.BlockReason != string(workeroutcomes.EligibilityBlockUnknownProgressRead) {
+		t.Fatalf("expected unknown progress read disposition, got %+v", disp)
+	}
+	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Done.", guidance.CloseoutDraft{}, "implement_investigate", true, nil, true); !blocked || reject == nil {
+		t.Fatalf("normal closeout with unknown progress read must block: blocked=%v reject=%v", blocked, reject)
+	}
+	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Done.", guidance.CloseoutDraft{}, "implement_investigate", true, nil, false); !blocked || reject == nil || !errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("forced closeout with unknown progress read must stop: blocked=%v reject=%v", blocked, reject)
+	}
+	if err := svc.AssertCompletion(t.Context(), sess); !errors.Is(err, guidance.ErrCloseoutStopped) {
+		t.Fatalf("AssertCompletion with unknown progress read = %v, want ErrCloseoutStopped", err)
+	}
+
+	// Recovery once progress store becomes readable (terminal plan).
+	fp.err = nil
+	fp.snap = progress.Snapshot{
+		Rows: []progress.Row{{ID: "p1", State: progress.ProgressStateDone, Label: "Done"}},
+	}.WithDocumentVersion(1)
+	dispAfter := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil, true)
+	if dispAfter == nil || dispAfter.Status != promptresult.EligibilityStatusEligible {
+		t.Fatalf("expected eligible after progress read recovers, got %+v", dispAfter)
+	}
+	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Done.", guidance.ParseCloseoutDraft("Done.", citationmd.Options{}), "implement_investigate", true, nil, true); blocked || reject != nil {
+		t.Fatalf("expected normal closeout allowed after recovery: blocked=%v reject=%v", blocked, reject)
+	}
+}
+
+func TestBeforeFinish_SideReplyAfterWorkersSettledAndAdoptionSemantics(t *testing.T) {
+	// All workers settled, but open progress and a delivered/unaccounted result remain.
+	settledState := stubParentState{
+		reading: workeroutcomes.ParentReading{
+			Known: true,
+			Workers: []workeroutcomes.WorkerReading{
+				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 1, JobID: "j1"}, State: workerstate.Delivered, OutcomeStatus: "partial", Unaccounted: true},
+			},
+		},
+	}
+	snap := progress.Snapshot{
+		Rows: []progress.Row{{ID: "p1", State: progress.ProgressStatePending, Label: "Remaining review"}},
+	}.WithDocumentVersion(1)
+	svc, sess, _ := newEligibilityTestService(t, settledState, snap)
+
+	// Separate direct user turn u2 after prior assignment u1, with no completed mutation:
+	// allowed as SideReply without settling the assignment.
+	sideHistory := []api.Message{
+		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Audit repo"},
+		{ID: "u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "What is the current status?"},
+		// A rejected mutation attempt does NOT adopt the assignment.
+		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "update_progress", Outcome: api.ToolResultOutcomeRejected}},
+	}
+	disp := svc.CheckReportEligibility(t.Context(), sess, sideHistory, "implement_investigate", []string{"update_progress"}, true)
+	if disp == nil || !disp.IsSideReply() {
+		t.Fatalf("direct user status reply after workers settled (with rejected mutation only) must remain SideReply, got %+v", disp)
+	}
+	if reject, blocked := svc.BeforeFinish(t.Context(), sess, sideHistory, "w1 finished partial; p1 is still pending.", guidance.CloseoutDraft{}, "implement_investigate", true, []string{"update_progress"}, true); blocked || reject != nil {
+		t.Fatalf("side reply must remain visible without blocking: blocked=%v reject=%v", blocked, reject)
+	}
+
+	// Once u2 completes an assignment-mutating tool, u2 has adopted the assignment and stays gated!
+	adoptedHistory := append(append([]api.Message(nil), sideHistory[:2]...),
+		api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "update_progress", Outcome: api.ToolResultOutcomeCompleted}},
+	)
+	dispAdopted := svc.CheckReportEligibility(t.Context(), sess, adoptedHistory, "implement_investigate", []string{"update_progress"}, true)
+	if dispAdopted == nil || dispAdopted.IsSideReply() || dispAdopted.Status != promptresult.EligibilityStatusBlocked {
+		t.Fatalf("adopted turn with completed update_progress must be gated, got %+v", dispAdopted)
+	}
+	if reject, blocked := svc.BeforeFinish(t.Context(), sess, adoptedHistory, "All finished!", guidance.CloseoutDraft{}, "implement_investigate", true, []string{"update_progress"}, true); !blocked || reject == nil {
+		t.Fatalf("adopted turn with open work must block: blocked=%v reject=%v", blocked, reject)
 	}
 }

@@ -76,8 +76,11 @@ func (m *Service) evaluateFinishEligibility(
 	}
 	root := sessiontree.RootID(ctx, m.store, sess.ID)
 	var snap progress.Snapshot
+	progressReadFailed := false
 	if m.progress != nil {
-		if s, err := m.progress.Snapshot(ctx, root); err == nil {
+		if s, err := m.progress.Snapshot(ctx, root); err != nil {
+			progressReadFailed = true
+		} else {
 			snap = s
 		}
 	}
@@ -125,12 +128,17 @@ func (m *Service) evaluateFinishEligibility(
 
 	hostCycleTurn := surface.HostCycleTurn(history)
 	surfaceMayFinish := guard.SurfaceFinishesWithUserProse(surfaceID)
-	directSideReply := !hostCycleTurn && !isUserContinuationTurn(history) && !turnMutatedAssignment(turnTools) && surfaceMayFinish
+	directSideReply := !hostCycleTurn &&
+		!isUserContinuationTurn(history) &&
+		hasPriorUserIntent(history) &&
+		!turnAdoptedAssignment(history, turnTools) &&
+		surfaceMayFinish
 
 	req := workeroutcomes.ReportEligibilityRequest{
 		Inputs:              inputs,
 		HasInputs:           hasInputs,
 		Progress:            snap,
+		ProgressReadFailed:  progressReadFailed,
 		SurfaceID:           strings.TrimSpace(surfaceID),
 		SurfaceMayFinish:    surfaceMayFinish,
 		HostCycleTurn:       hostCycleTurn,
@@ -171,24 +179,67 @@ func isUserContinuationTurn(history []api.Message) bool {
 	return false
 }
 
-// turnMutatedAssignment reports whether any tool invoked in this turn adopted
-// or modified assignment state (typed tool names only, never prose heuristics).
-func turnMutatedAssignment(turnTools []string) bool {
-	for _, name := range turnTools {
-		switch strings.TrimSpace(name) {
-		case "update_progress",
-			"task",
-			"instruct_worker",
-			"worker_cancel",
-			"answer_decision",
-			"promote_overlay",
-			"reject_overlay",
-			"shelve_overlay",
-			"edit",
-			"write",
-			"verify":
+// hasPriorUserIntent reports whether an earlier visible user intent exists
+// before the current user intent boundary, indicating a prior assignment that
+// a new direct user turn has not necessarily adopted.
+func hasPriorUserIntent(history []api.Message) bool {
+	since := api.UserIntentBoundary(history)
+	if since <= 1 {
+		return false
+	}
+	for i := 0; i < since-1; i++ {
+		if api.IsUserIntentMessage(history[i]) {
 			return true
 		}
+	}
+	return false
+}
+
+// turnAdoptedAssignment reports whether the current turn (since the latest
+// visible user intent boundary) actually completed an assignment-mutating tool
+// action. A rejected tool call does not count as adoption.
+func turnAdoptedAssignment(history []api.Message, turnTools []string) bool {
+	since := api.UserIntentBoundary(history)
+	sawToolResults := false
+	for i := since; i < len(history); i++ {
+		msg := history[i]
+		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
+			continue
+		}
+		sawToolResults = true
+		if msg.ToolResult.Outcome != api.ToolResultOutcomeCompleted {
+			continue
+		}
+		if isAssignmentMutatingTool(msg.ToolResult.Tool) {
+			return true
+		}
+	}
+	// When no tool results appear in history (unit tests passing turnTools only),
+	// fall back to checking turnTools.
+	if !sawToolResults {
+		for _, name := range turnTools {
+			if isAssignmentMutatingTool(name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isAssignmentMutatingTool(name string) bool {
+	switch strings.TrimSpace(name) {
+	case "update_progress",
+		"task",
+		"instruct_worker",
+		"worker_cancel",
+		"answer_decision",
+		"promote_overlay",
+		"reject_overlay",
+		"shelve_overlay",
+		"edit",
+		"write",
+		"verify":
+		return true
 	}
 	return false
 }

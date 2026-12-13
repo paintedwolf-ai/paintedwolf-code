@@ -20,6 +20,7 @@ type ReportEligibilityBlockReason string
 const (
 	EligibilityBlockNone                    ReportEligibilityBlockReason = ""
 	EligibilityBlockUnknownWorkerRead       ReportEligibilityBlockReason = "unknown_worker_read"
+	EligibilityBlockUnknownProgressRead     ReportEligibilityBlockReason = "unknown_progress_read"
 	EligibilityBlockPendingOverlays         ReportEligibilityBlockReason = "pending_overlays"
 	EligibilityBlockAskingDecisions         ReportEligibilityBlockReason = "asking_decisions"
 	EligibilityBlockActionablePrerequisites ReportEligibilityBlockReason = "actionable_prerequisites"
@@ -46,6 +47,10 @@ type ReportEligibilityRequest struct {
 	HasInputs bool
 	// Progress is the current scoped plan snapshot.
 	Progress progress.Snapshot
+	// ProgressReadFailed distinguishes an unavailable/failed progress read from
+	// a known plan-free session. An unknown progress read can never certify
+	// ordinary or forced settlement.
+	ProgressReadFailed bool
 	// SurfaceID and SurfaceMayFinish come from the surface catalog.
 	SurfaceID        string
 	SurfaceMayFinish bool
@@ -121,12 +126,15 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 		known = req.Inputs.Known
 		d.HasActiveWorkers = req.Inputs.Obligations.HasActiveWork || req.Inputs.Work.RunnableCount > 0
 		d.HasPendingDeliveries = req.Inputs.Obligations.HasPendingDeliveries
-		d.HasUnaccountedResults = req.Inputs.Obligations.HasUnaccountedResults
+		d.HasUnaccountedResults = req.Inputs.Obligations.HasUnaccountedResults ||
+			len(req.Inputs.Obligations.UnaccountedJobIDs) > 0 ||
+			hasUnaccountedOutcomeJobs(req.Inputs.LatestEffectiveOutcomes)
 		d.HasUnresolvedOverlays = req.Inputs.Obligations.HasUnresolvedOverlays
 		d.HasAskingDecisions = req.Inputs.Obligations.HasAskingDecisions
 		d.HasActionablePrereqs = req.Inputs.Obligations.HasActionablePrerequisites
 		d.HasOpenPartialOutcome = hasLatestPartialOutcome(req.Inputs.LatestEffectiveOutcomes)
 	} else if req.LegacyState != nil {
+		known = !req.LegacyState.WorkerReadUnknown
 		d.HasActiveWorkers = req.LegacyState.WorkersInFlight > 0
 		d.HasUnresolvedOverlays = len(req.LegacyState.PendingOverlayIDs) > 0
 		d.HasUnaccountedResults = req.LegacyState.WorkersDelivered > 0 || len(req.LegacyState.DeliveredJobIDs) > 0
@@ -147,26 +155,34 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 	}
 
 	// 2. Separate informational side reply to a direct user turn while a
-	// background worker assignment continues independently.
-	if req.DirectUserSideReply && !req.HostCycleTurn && known &&
-		d.HasActiveWorkers &&
+	// prior assignment has outstanding work (active workers, open progress, or
+	// delivered/unaccounted results) and this turn has not adopted or modified it.
+	if req.DirectUserSideReply && !req.HostCycleTurn && known && !req.ProgressReadFailed &&
+		(d.HasActiveWorkers || d.PendingProgressCount > 0 || d.HasUnaccountedResults || d.HasPendingDeliveries) &&
 		!d.HasUnresolvedOverlays && !d.HasAskingDecisions &&
-		!d.HasUnaccountedResults && !d.HasActionablePrereqs &&
-		!d.HasPendingDeliveries && req.SurfaceMayFinish {
+		!d.HasActionablePrereqs && req.SurfaceMayFinish {
 		d.Status = promptresult.EligibilityStatusSideReply
 		d.Eligible = true
 		d.SubstantiveKey = buildSubstantiveKey(req, d, known)
 		return d
 	}
 
-	// 3. Unknown/unavailable worker reading can never erase pending work or
-	// certify ordinary settlement.
+	// 3. Unknown/unavailable worker or progress reading can never erase pending
+	// work or certify ordinary or forced settlement.
 	if !known {
 		d.Status = promptresult.EligibilityStatusUnknown
 		d.Eligible = false
 		d.BlockReason = EligibilityBlockUnknownWorkerRead
 		d.RemedyCode = remedyHostTurnWait
 		d.SubstantiveKey = buildSubstantiveKey(req, d, known)
+		return d
+	}
+	if req.ProgressReadFailed {
+		d.Status = promptresult.EligibilityStatusUnknown
+		d.Eligible = false
+		d.BlockReason = EligibilityBlockUnknownProgressRead
+		d.RemedyCode = remedyHostTurnWait
+		d.SubstantiveKey = buildSubstantiveKey(req, d, false)
 		return d
 	}
 
@@ -286,6 +302,15 @@ func progressEligibilityFacts(snap progress.Snapshot) (pendingIDs []string, term
 	}
 	sort.Strings(pendingIDs)
 	return pendingIDs, snap.AllTerminal() && hasNA
+}
+
+func hasUnaccountedOutcomeJobs(outcomes []WorkerOutcomeFact) bool {
+	for _, o := range outcomes {
+		if len(o.UnaccountedJobs) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func hasLatestPartialOutcome(outcomes []WorkerOutcomeFact) bool {

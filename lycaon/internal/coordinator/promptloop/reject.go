@@ -47,7 +47,7 @@ func (l *toolInvocations) tryRejectNoToolTurn(
 	workersIdle := true
 	if l.Context.Deps.ImplementSessionState != nil {
 		state := l.Context.Deps.ImplementSessionState(ctx, sess)
-		workersIdle = state.WorkersInFlight == 0
+		workersIdle = !state.WorkerReadUnknown && state.WorkersInFlight == 0
 	}
 	if invokeAllowed || (st != nil && st.output.recoveryAdmitted) {
 		reject = outputRejection

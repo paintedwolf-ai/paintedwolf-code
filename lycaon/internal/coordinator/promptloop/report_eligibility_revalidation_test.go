@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonshape"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -95,11 +94,9 @@ func TestHandleAcceptedCloseoutReport_GenerationChangeInvalidatesCitationRepairA
 	resumeCalled := 0
 	var currentDisp *promptresult.EligibilityDisposition
 
-	ev := evidence.NewLedger()
 	loop := &PromptLoop{
 		Closeout: &turnCloseout{
 			Deps: CloseoutDeps{
-				EvidenceLedger: staticCloseoutLedger{ledger: ev},
 				EvaluateCloseoutBlock: func(context.Context, *api.Session, *oar.GuardContext) (*oar.Decision, error) {
 					return nil, nil
 				},
@@ -169,11 +166,9 @@ func TestHandleAcceptedCloseoutReport_FinalPublicationRevalidationCatchesRace(t 
 	checks := 0
 	resumeCalled := 0
 	committed := 0
-	ev := evidence.NewLedger()
 	loop := &PromptLoop{
 		Closeout: &turnCloseout{
 			Deps: CloseoutDeps{
-				EvidenceLedger: staticCloseoutLedger{ledger: ev},
 				EvaluateCloseoutBlock: func(context.Context, *api.Session, *oar.GuardContext) (*oar.Decision, error) {
 					return nil, nil
 				},
@@ -246,9 +241,9 @@ func TestBuildCloseoutBlocked_CarriesPendingRows(t *testing.T) {
 		}, nil)
 	refusal.Copy = map[string]string{"message": "Continue unfinished work before answering"}
 
-	blocked := buildCloseoutBlocked(refusal, inject.CoordinatorTurnFrame{
-		RunContext: inject.CoordinatorRunContext{CurrentPhase: "execute"},
-	})
+	var frame inject.CoordinatorTurnFrame
+	frame.RunContext.CurrentPhase = "execute"
+	blocked := buildCloseoutBlocked(refusal, frame)
 	if blocked.Code != "PROGRESS_OPEN_BEFORE_CLOSEOUT" {
 		t.Fatalf("Code = %q", blocked.Code)
 	}
@@ -258,12 +253,4 @@ func TestBuildCloseoutBlocked_CarriesPendingRows(t *testing.T) {
 	if !strings.Contains(blocked.Notice, "Continue unfinished work") {
 		t.Fatalf("Notice = %q", blocked.Notice)
 	}
-}
-
-type staticCloseoutLedger struct {
-	ledger evidence.Ledger
-}
-
-func (s staticCloseoutLedger) LoadLedger(context.Context, string) (evidence.Ledger, error) {
-	return s.ledger, nil
 }

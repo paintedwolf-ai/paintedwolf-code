@@ -2,6 +2,7 @@ package turnguards
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
@@ -116,6 +117,15 @@ func (m *Service) BeforeFinish(
 	decision, implState, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, workersIdle, true, turnTools, invokeAllowed)
 	if decision.Status == promptresult.EligibilityStatusSideReply || decision.Status == promptresult.EligibilityStatusExempt {
 		return nil, false
+	}
+	// An unknown/failed worker reading can never certify settlement, even on
+	// forced closeout (invokeAllowed == false).
+	if decision.Status == promptresult.EligibilityStatusUnknown && !invokeAllowed {
+		cause := guidance.ErrCloseoutStopped
+		if decision.Inputs.Unknown != nil {
+			cause = errors.Join(cause, decision.Inputs.Unknown)
+		}
+		return guidance.NewRefusal(guard.CoordinatorHostTurnRequiresWaitCode, cause.Error()).WithCause(cause), true
 	}
 	implState.ProgressOpenCount = decision.PendingProgressCount
 	if decision.HasUnresolvedOverlays && len(implState.PendingOverlayIDs) == 0 {

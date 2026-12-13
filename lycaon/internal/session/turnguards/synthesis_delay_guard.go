@@ -24,7 +24,7 @@ const synthesisDelayMaxPerPrompt = 2
 // and settles with a typed incomplete/stopped refusal on exhaustion rather than
 // waiving unfinished work into success.
 func (m *Service) OpenProgress(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string, workersIdle bool, implState surface.ImplementSessionState, invokeAllowed bool) (*guidance.Refusal, bool) {
-	if m == nil || m.progress == nil || sess == nil || !invokeAllowed {
+	if m == nil || m.progress == nil || sess == nil || !invokeAllowed || !workersIdle {
 		return nil, false
 	}
 	decision, _, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, workersIdle, true, nil, invokeAllowed)
@@ -56,11 +56,10 @@ func (m *Service) openProgressForDecision(
 		return nil, false
 	}
 	root := sessiontree.RootID(ctx, m.store, sess.ID)
-	count, retry := m.closeouts.DelayForState(sess.ID, root, closeouts.ProgressDelay, decision.SubstantiveKey, true, synthesisDelayMaxPerPrompt)
+	_, retry := m.closeouts.DelayForState(sess.ID, root, closeouts.ProgressDelay, decision.SubstantiveKey, true, synthesisDelayMaxPerPrompt)
 	reject, block := m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 		gc.Workers.WorkersIdle = true
 		gc.Progress.ProgressOpenItems = int64(pending)
-		gc.Workflow.SynthesisDelayCount = int64(count)
 		data := map[string]any{"pending": pending}
 		if len(decision.PendingRowIDs) > 0 {
 			data["pending_rows"] = decision.PendingRowIDs

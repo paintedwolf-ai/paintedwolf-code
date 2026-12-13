@@ -178,6 +178,24 @@ func TestEvaluateReportEligibility_IndependentBlockersAndPriority(t *testing.T) 
 			wantRemedy: "COORDINATOR_HOST_TURN_REQUIRES_WAIT",
 		},
 		{
+			name: "older unaccounted job blocks even when latest round is idle and accounted",
+			reading: workeroutcomes.ParentReading{
+				Known: true,
+				Workers: []workeroutcomes.WorkerReading{{
+					Key:             workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 2, JobID: "j-round2"},
+					State:           workerstate.Idle,
+					OutcomeStatus:   "complete",
+					Accounted:       true,
+					UnaccountedJobs: []string{"j-round1"},
+				}},
+			},
+			snap:       terminalSnap,
+			mayFinish:  true,
+			wantStatus: promptresult.EligibilityStatusBlocked,
+			wantReason: workeroutcomes.EligibilityBlockUnaccountedResults,
+			wantRemedy: "COORDINATOR_HOST_TURN_REQUIRES_WAIT",
+		},
+		{
 			name: "pending terminal delivery blocks independently",
 			reading: workeroutcomes.ParentReading{
 				Known:               true,
