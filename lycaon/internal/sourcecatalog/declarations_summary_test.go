@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -102,8 +103,10 @@ func TestWarmDeclarationSummaryCacheIsolationAndPostEditInvalidation(t *testing.
 		t.Fatalf("repeat summary mismatch: got (ok=%t %d,%d) want (true %d,%d)", ok2, res2.TotalRows, res2.LogicalBytes, res1.TotalRows, res1.LogicalBytes)
 	}
 
-	// 4. Edit pkg/a.go, invalidate, verify stale cache rejection, then rewarm
-	// and verify repeated queries recompute and cache fresh metrics.
+	// 4. Edit pkg/a.go, invalidate, verify stale cache rejection, then let the
+	// OS watcher observe the edit and settle the catalog before rewarming so
+	// delayed FSEvents delivery cannot bump RepoEpoch after rewarm.
+	beforeEditEpoch := repochange.CurrentEpoch(rootDir)
 	writeDeclFile(t, rootDir, "pkg/a.go", "DECL function SearchOne\nDECL function SearchThreeAdded\nDECL function HelperA\n")
 	cat.InvalidateRoot(rootDir, "pkg/a.go")
 
@@ -111,6 +114,9 @@ func TestWarmDeclarationSummaryCacheIsolationAndPostEditInvalidation(t *testing.
 		t.Fatalf("expected stale summary cache to be rejected after edit/invalidation")
 	}
 
+	testutil.WaitFor(t, "watcher observed pkg/a.go edit", func() bool {
+		return repochange.CurrentEpoch(rootDir).Value > beforeEditEpoch.Value
+	})
 	waitCatalogComplete(t, cat, "p1", root)
 	rewarm, err := cat.Trees.EnumerateDeclarations(context.Background(), DeclarationQuery{
 		ProjectID: "p1",
