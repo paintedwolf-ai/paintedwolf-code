@@ -1,6 +1,7 @@
-//go:build windows
-
-package fseffect
+// Package winreparse decodes Windows REPARSE_DATA_BUFFER payloads for symbolic
+// link and mount point targets using SubstituteName only (matching Go's
+// os.Readlink / os.normaliseLinkPath semantics).
+package winreparse
 
 import (
 	"encoding/binary"
@@ -9,68 +10,69 @@ import (
 )
 
 const (
-	windowsReparseTagSymlink    uint32 = 0xA000000C
-	windowsReparseTagMountPoint uint32 = 0xA0000003
-	windowsSymlinkFlagRelative  uint32 = 0x00000001
+	// MaxBufferBytes is the maximum size of a Windows REPARSE_DATA_BUFFER.
+	MaxBufferBytes = 16 * 1024
 
-	windowsReparseHeaderBytes    = 8
-	windowsSymlinkBodyBytes      = 12
-	windowsMountPointBodyBytes   = 8
-	windowsMaxReparseBufferBytes = 16 * 1024
+	tagSymlink    uint32 = 0xA000000C
+	tagMountPoint uint32 = 0xA0000003
+	flagRelative  uint32 = 0x00000001
+
+	headerBytes    = 8
+	symlinkBody    = 12
+	mountPointBody = 8
 )
 
-// parseWindowsReparseTarget extracts the kernel-resolved target path from a
-// raw Windows REPARSE_DATA_BUFFER using SubstituteName only (matching Go's
-// os.Readlink / internal/syscall/windows SymbolicLinkReparseBuffer.Path and
-// os.normaliseLinkPath). PrintName is display text and is never trusted.
-func parseWindowsReparseTarget(buf []byte) (string, error) {
-	if len(buf) < windowsReparseHeaderBytes {
+// ParseTarget extracts the kernel-resolved target path from a raw Windows
+// REPARSE_DATA_BUFFER using SubstituteName only. PrintName is display text and
+// is never trusted.
+func ParseTarget(buf []byte) (string, error) {
+	if len(buf) < headerBytes {
 		return "", fmt.Errorf("symbolic link changed before removal")
 	}
 	tag := binary.LittleEndian.Uint32(buf[0:4])
 	dataLen := int(binary.LittleEndian.Uint16(buf[4:6]))
-	dataEnd := windowsReparseHeaderBytes + dataLen
+	dataEnd := headerBytes + dataLen
 	if dataEnd > len(buf) {
 		return "", fmt.Errorf("symbolic link changed before removal")
 	}
 
 	switch tag {
-	case windowsReparseTagSymlink:
-		pathStart := windowsReparseHeaderBytes + windowsSymlinkBodyBytes
+	case tagSymlink:
+		pathStart := headerBytes + symlinkBody
 		if dataEnd < pathStart {
 			return "", fmt.Errorf("symbolic link changed before removal")
 		}
 		subOff := int(binary.LittleEndian.Uint16(buf[8:10]))
 		subLen := int(binary.LittleEndian.Uint16(buf[10:12]))
 		flags := binary.LittleEndian.Uint32(buf[16:20])
-		target, err := decodeWindowsReparseUTF16(buf[pathStart:dataEnd], subOff, subLen)
+		target, err := decodeUTF16(buf[pathStart:dataEnd], subOff, subLen)
 		if err != nil {
 			return "", err
 		}
-		if flags&windowsSymlinkFlagRelative != 0 {
+		if flags&flagRelative != 0 {
 			return target, nil
 		}
-		return normalizeWindowsLinkPath(target), nil
+		return normalizeLinkPath(target), nil
 
-	case windowsReparseTagMountPoint:
-		pathStart := windowsReparseHeaderBytes + windowsMountPointBodyBytes
+	case tagMountPoint:
+		pathStart := headerBytes + mountPointBody
 		if dataEnd < pathStart {
 			return "", fmt.Errorf("symbolic link changed before removal")
 		}
 		subOff := int(binary.LittleEndian.Uint16(buf[8:10]))
 		subLen := int(binary.LittleEndian.Uint16(buf[10:12]))
-		target, err := decodeWindowsReparseUTF16(buf[pathStart:dataEnd], subOff, subLen)
+		target, err := decodeUTF16(buf[pathStart:dataEnd], subOff, subLen)
 		if err != nil {
 			return "", err
 		}
-		return normalizeWindowsLinkPath(target), nil
+		return normalizeLinkPath(target), nil
 
 	default:
 		return "", fmt.Errorf("symbolic link changed before removal")
 	}
 }
 
-func decodeWindowsReparseUTF16(pathBuf []byte, offset, length int) (string, error) {
+func decodeUTF16(pathBuf []byte, offset, length int) (string, error) {
 	if offset < 0 || length < 0 || offset%2 != 0 || length%2 != 0 {
 		return "", fmt.Errorf("symbolic link changed before removal")
 	}
@@ -89,12 +91,12 @@ func decodeWindowsReparseUTF16(pathBuf []byte, offset, length int) (string, erro
 	return string(utf16.Decode(u16)), nil
 }
 
-// normalizeWindowsLinkPath mirrors Go's os.normaliseLinkPath for absolute
-// reparse targets:
+// normalizeLinkPath mirrors Go's os.normaliseLinkPath for absolute reparse
+// targets:
 //   - \??\C:\foo\bar       -> C:\foo\bar
 //   - \??\UNC\server\share -> \\server\share
 //   - \??\Volume{abc}\     -> \\?\Volume{abc}\
-func normalizeWindowsLinkPath(path string) string {
+func normalizeLinkPath(path string) string {
 	if len(path) < 4 || path[:4] != `\??\` {
 		return path
 	}

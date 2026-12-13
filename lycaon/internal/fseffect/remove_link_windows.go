@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/fseffect/winreparse"
 	"golang.org/x/sys/windows"
 )
 
@@ -45,7 +46,7 @@ func removeWindowsLinkConditionally(parent *windowsParent, wantSHA string) error
 }
 
 func readWindowsSymlinkTarget(handle windows.Handle) (string, error) {
-	buf := make([]byte, windowsMaxReparseBufferBytes)
+	buf := make([]byte, winreparse.MaxBufferBytes)
 	var returned uint32
 	if err := windows.DeviceIoControl(
 		handle,
@@ -60,5 +61,5 @@ func readWindowsSymlinkTarget(handle windows.Handle) (string, error) {
 	if int(returned) > len(buf) {
 		return "", fmt.Errorf("symbolic link changed before removal")
 	}
-	return parseWindowsReparseTarget(buf[:returned])
+	return winreparse.ParseTarget(buf[:returned])
 }

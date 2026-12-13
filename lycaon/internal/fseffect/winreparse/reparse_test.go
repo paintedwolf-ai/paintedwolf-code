@@ -1,6 +1,4 @@
-//go:build windows
-
-package fseffect
+package winreparse
 
 import (
 	"encoding/binary"
@@ -20,13 +18,13 @@ func encodeUTF16LE(s string) []byte {
 	return out
 }
 
-func buildSymlinkReparseBuffer(substituteName, printName string, flags uint32) []byte {
+func buildSymlinkBuffer(substituteName, printName string, flags uint32) []byte {
 	sub := encodeUTF16LE(substituteName)
 	prt := encodeUTF16LE(printName)
 	pathBuf := append(append([]byte{}, sub...), prt...)
-	dataLen := windowsSymlinkBodyBytes + len(pathBuf)
-	buf := make([]byte, windowsReparseHeaderBytes+dataLen)
-	binary.LittleEndian.PutUint32(buf[0:4], windowsReparseTagSymlink)
+	dataLen := symlinkBody + len(pathBuf)
+	buf := make([]byte, headerBytes+dataLen)
+	binary.LittleEndian.PutUint32(buf[0:4], tagSymlink)
 	binary.LittleEndian.PutUint16(buf[4:6], uint16(dataLen))
 	binary.LittleEndian.PutUint16(buf[8:10], 0)
 	binary.LittleEndian.PutUint16(buf[10:12], uint16(len(sub)))
@@ -37,13 +35,13 @@ func buildSymlinkReparseBuffer(substituteName, printName string, flags uint32) [
 	return buf
 }
 
-func buildMountPointReparseBuffer(substituteName, printName string) []byte {
+func buildMountPointBuffer(substituteName, printName string) []byte {
 	sub := encodeUTF16LE(substituteName)
 	prt := encodeUTF16LE(printName)
 	pathBuf := append(append([]byte{}, sub...), prt...)
-	dataLen := windowsMountPointBodyBytes + len(pathBuf)
-	buf := make([]byte, windowsReparseHeaderBytes+dataLen)
-	binary.LittleEndian.PutUint32(buf[0:4], windowsReparseTagMountPoint)
+	dataLen := mountPointBody + len(pathBuf)
+	buf := make([]byte, headerBytes+dataLen)
+	binary.LittleEndian.PutUint32(buf[0:4], tagMountPoint)
 	binary.LittleEndian.PutUint16(buf[4:6], uint16(dataLen))
 	binary.LittleEndian.PutUint16(buf[8:10], 0)
 	binary.LittleEndian.PutUint16(buf[10:12], uint16(len(sub)))
@@ -53,24 +51,24 @@ func buildMountPointReparseBuffer(substituteName, printName string) []byte {
 	return buf
 }
 
-func TestParseWindowsReparseTargetIgnoresDivergentPrintName(t *testing.T) {
+func TestParseTargetIgnoresDivergentPrintName(t *testing.T) {
 	t.Parallel()
-	buf := buildSymlinkReparseBuffer(`\??\C:\real\target.txt`, `C:\spoofed\display.txt`, 0)
-	got, err := parseWindowsReparseTarget(buf)
-	testutil.FailErr(t, "parseWindowsReparseTarget divergent print name", err)
+	buf := buildSymlinkBuffer(`\??\C:\real\target.txt`, `C:\spoofed\display.txt`, 0)
+	got, err := ParseTarget(buf)
+	testutil.FailErr(t, "ParseTarget divergent print name", err)
 	if got != `C:\real\target.txt` {
 		t.Fatalf("got = %q, want %q (must bind to SubstituteName, never PrintName)", got, `C:\real\target.txt`)
 	}
 
-	relBuf := buildSymlinkReparseBuffer(`..\real.txt`, `innocent.txt`, windowsSymlinkFlagRelative)
-	gotRel, err := parseWindowsReparseTarget(relBuf)
-	testutil.FailErr(t, "parseWindowsReparseTarget relative divergent print name", err)
+	relBuf := buildSymlinkBuffer(`..\real.txt`, `innocent.txt`, flagRelative)
+	gotRel, err := ParseTarget(relBuf)
+	testutil.FailErr(t, "ParseTarget relative divergent print name", err)
 	if gotRel != `..\real.txt` {
 		t.Fatalf("got relative = %q, want %q", gotRel, `..\real.txt`)
 	}
 }
 
-func TestParseWindowsReparseTargetNormalization(t *testing.T) {
+func TestParseTargetNormalization(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name string
@@ -79,35 +77,35 @@ func TestParseWindowsReparseTargetNormalization(t *testing.T) {
 	}{
 		{
 			name: "relative symlink",
-			buf:  buildSymlinkReparseBuffer(`sub\target.txt`, `sub\target.txt`, windowsSymlinkFlagRelative),
+			buf:  buildSymlinkBuffer(`sub\target.txt`, `sub\target.txt`, flagRelative),
 			want: `sub\target.txt`,
 		},
 		{
 			name: "absolute drive letter symlink",
-			buf:  buildSymlinkReparseBuffer(`\??\C:\workspace\file.txt`, `C:\workspace\file.txt`, 0),
+			buf:  buildSymlinkBuffer(`\??\C:\workspace\file.txt`, `C:\workspace\file.txt`, 0),
 			want: `C:\workspace\file.txt`,
 		},
 		{
 			name: "UNC symlink",
-			buf:  buildSymlinkReparseBuffer(`\??\UNC\server\share\dir\file.txt`, `\\server\share\dir\file.txt`, 0),
+			buf:  buildSymlinkBuffer(`\??\UNC\server\share\dir\file.txt`, `\\server\share\dir\file.txt`, 0),
 			want: `\\server\share\dir\file.txt`,
 		},
 		{
 			name: "volume GUID symlink",
-			buf:  buildSymlinkReparseBuffer(`\??\Volume{1234}\foo`, `C:\foo`, 0),
+			buf:  buildSymlinkBuffer(`\??\Volume{1234}\foo`, `C:\foo`, 0),
 			want: `\\?\Volume{1234}\foo`,
 		},
 		{
 			name: "mount point junction",
-			buf:  buildMountPointReparseBuffer(`\??\D:\mounted\dir`, `D:\spoofed`),
+			buf:  buildMountPointBuffer(`\??\D:\mounted\dir`, `D:\spoofed`),
 			want: `D:\mounted\dir`,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := parseWindowsReparseTarget(tc.buf)
-			testutil.FailErr(t, "parseWindowsReparseTarget", err)
+			got, err := ParseTarget(tc.buf)
+			testutil.FailErr(t, "ParseTarget", err)
 			if got != tc.want {
 				t.Fatalf("got = %q, want %q", got, tc.want)
 			}
@@ -115,9 +113,9 @@ func TestParseWindowsReparseTargetNormalization(t *testing.T) {
 	}
 }
 
-func TestParseWindowsReparseTargetRejectsMalformedBuffers(t *testing.T) {
+func TestParseTargetRejectsMalformedBuffers(t *testing.T) {
 	t.Parallel()
-	valid := buildSymlinkReparseBuffer(`target.txt`, `target.txt`, windowsSymlinkFlagRelative)
+	valid := buildSymlinkBuffer(`target.txt`, `target.txt`, flagRelative)
 
 	oddOffset := append([]byte{}, valid...)
 	binary.LittleEndian.PutUint16(oddOffset[8:10], 1)
@@ -149,7 +147,7 @@ func TestParseWindowsReparseTargetRejectsMalformedBuffers(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got, err := parseWindowsReparseTarget(tc.buf); err == nil {
+			if got, err := ParseTarget(tc.buf); err == nil {
 				t.Fatalf("expected error, got %q", got)
 			} else if !strings.Contains(err.Error(), "symbolic link changed before removal") {
 				t.Fatalf("err = %v, want symbolic link changed conflict", err)
