@@ -321,6 +321,7 @@ func TestQuiescenceSettlement_StaleWakeDropsAfterClassificationBeforeRegistratio
 				// Runs after OnTurnComplete classified UserTurnSettleOnQuiescence and before putEntry.
 				finishExec()
 				h.rt.DrainLoopPending(dCtx, sessionID)
+				h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(dCtx)
 			},
 		},
 	})
