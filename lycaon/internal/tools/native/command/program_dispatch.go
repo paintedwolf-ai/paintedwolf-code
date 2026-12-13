@@ -227,12 +227,12 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	switch {
 	case !native || spec.Name == "external":
 		if extArgv := externalArgv(request.Argv.Values()); len(extArgv) > 0 && isBarePythonCommand(extArgv[0]) && request.Argv[0].Value == "external" {
-			result, err = d.invokeExternalPython(ctx, request, streams, pythonExternalRoute{RequestedSelection: "external", RuntimeSource: "path"})
+			result, err = (pythonStageRouter{d: d}).invokeExternalPython(ctx, request, streams, pythonExternalRoute{RequestedSelection: "external", RuntimeSource: "path"})
 		} else {
 			result, err = d.invokeExternal(ctx, request, streams)
 		}
 	case spec.Name == "python3":
-		result, err = d.invokePythonStage(ctx, spec, request, streams)
+		result, err = (pythonStageRouter{d: d}).invokePythonStage(ctx, spec, request, streams)
 	case d.natives[spec.Name].Prepare != nil:
 		result, err = d.invokeNative(ctx, spec, d.natives[spec.Name], request, streams)
 	case pathCommands[spec.Name]:

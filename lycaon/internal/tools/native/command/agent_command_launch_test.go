@@ -169,6 +169,7 @@ func TestActivePythonVenvIdentityAndDriftDetection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewProgramPaths: %v", err)
 	}
+	t.Setenv("PATH", venvBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	d := &ProgramDispatcher{
 		run: &programRun{
 			tc:          tc,
@@ -178,7 +179,7 @@ func TestActivePythonVenvIdentityAndDriftDetection(t *testing.T) {
 		paths: paths,
 	}
 
-	matched, ok := d.matchActivePythonVenv("python3", nil)
+	matched, ok := (pythonStageRouter{d: d}).matchActivePythonVenv("python3", nil)
 	if !ok || matched == nil {
 		t.Fatal("expected pre-symlink bin match for active venv")
 	}
@@ -195,7 +196,7 @@ func TestActivePythonVenvIdentityAndDriftDetection(t *testing.T) {
 	}
 
 	// Re-capture after target update, then replace the venv directory at the same path.
-	matched2, ok := d.matchActivePythonVenv("python3", nil)
+	matched2, ok := (pythonStageRouter{d: d}).matchActivePythonVenv("python3", nil)
 	if !ok {
 		t.Fatal("expected re-match")
 	}

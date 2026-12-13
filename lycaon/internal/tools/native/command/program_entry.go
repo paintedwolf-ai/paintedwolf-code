@@ -227,11 +227,10 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
-	pythonRuntime, err := extractPythonRuntimeArg(args)
+	run, err := initProgramRun(tool, catalog, commands, args, requestedWriteRoots, tc, memory, source, r.clock())
 	if err != nil {
 		return "", err
 	}
-	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock()), pythonState: newPythonRoutingState(pythonRuntime, tc)}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
 		return "", err
@@ -325,6 +324,30 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		stdout: stdout, stderr: stderr, outputs: outputs, scope: scope,
 		paths: paths, verification: verification, failureAttempt: failureAttempt, release: release, callTC: callTC,
 	})
+}
+
+func initProgramRun(
+	tool string,
+	catalog toolcontract.LanguageCatalog,
+	commands map[string]toolcontract.CommandSpecification,
+	args map[string]any,
+	requestedWriteRoots []string,
+	tc tools.ToolContext,
+	memory *toolcontract.ProgramMemory,
+	source string,
+	clock commandprogram.Clock,
+) (*programRun, error) {
+	pythonRuntime, err := extractPythonRuntimeArg(args)
+	if err != nil {
+		return nil, err
+	}
+	return &programRun{
+		tool: tool, catalog: catalog, commands: commands,
+		envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots,
+		tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID,
+		window:      newProgramWindow(tc, CanonicalCommandKey(tc, args), clock),
+		pythonState: newPythonRoutingState(pythonRuntime, tc),
+	}, nil
 }
 
 func buildProgramEvaluationPorts(

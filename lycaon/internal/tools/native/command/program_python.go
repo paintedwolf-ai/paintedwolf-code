@@ -439,171 +439,12 @@ func stageWriteFailureResult(werr error, effectCertainty toolcontract.EffectCert
 	}
 }
 
-// BoundPythonInvocation is the catalog-bound form of a `python` or `python3`
-// command stage before execution.
-type BoundPythonInvocation struct {
-	Command                     string
-	Mode                        pythonruntime.ExecutionMode
-	Code                        string
-	Script                      string
-	Module                      string
-	Args                        []string
-	Version                     bool
-	VersionVerbose              bool
-	Help                        bool
-	HasUnsupportedBundledOption bool
-	UnsupportedOption           string
-}
+// BoundPythonInvocation aliases commandprogram.BoundPythonInvocation.
+type BoundPythonInvocation = commandprogram.BoundPythonInvocation
 
-// BindPythonArgv binds a `python` or `python3` argv according to the catalog
-// invocation grammar: `-c CODE [ARG...]`, `-m MODULE [ARG...]`, `- [ARG...]`,
-// `SCRIPT [ARG...]`, `-V`/`--version`/`-VV`, `-h`/`--help`, or bare interpreter
-// reading a program from stdin. Arguments after the source operand are preserved
-// verbatim in Args.
+// BindPythonArgv binds a `python` or `python3` argv via commandprogram.BindPythonArgv.
 func BindPythonArgv(argv []string) (BoundPythonInvocation, error) {
-	if len(argv) == 0 {
-		return BoundPythonInvocation{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
-			"reason": "python invocation requires a command name",
-		})
-	}
-	cmd := argv[0]
-	if cmd != "python" && cmd != "python3" {
-		return BoundPythonInvocation{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
-			"command": cmd,
-			"reason":  "unsupported python interpreter spelling",
-		})
-	}
-	out := BoundPythonInvocation{Command: cmd}
-	i := 1
-	endOfOptions := false
-	for i < len(argv) {
-		word := argv[i]
-		if !endOfOptions && word == "--" {
-			endOfOptions = true
-			i++
-			continue
-		}
-		if !endOfOptions && word == "-" {
-			out.Mode = pythonruntime.ModeStdin
-			out.Args = append([]string(nil), argv[i+1:]...)
-			return out, nil
-		}
-		if !endOfOptions && strings.HasPrefix(word, "-") {
-			switch {
-			case word == "-V" || word == "--version":
-				out.Version = true
-				return out, nil
-			case word == "-VV":
-				out.Version = true
-				out.VersionVerbose = true
-				return out, nil
-			case word == "-h" || word == "--help" || word == "-?":
-				out.Help = true
-				return out, nil
-			case word == "-c":
-				if i+1 >= len(argv) {
-					return BoundPythonInvocation{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
-						"command": cmd,
-						"option":  "-c",
-						"reason":  "-c requires a program string",
-					})
-				}
-				out.Mode = pythonruntime.ModeCode
-				out.Code = argv[i+1]
-				out.Args = append([]string(nil), argv[i+2:]...)
-				return out, nil
-			case strings.HasPrefix(word, "-c") && len(word) > 2:
-				out.Mode = pythonruntime.ModeCode
-				out.Code = word[2:]
-				out.Args = append([]string(nil), argv[i+1:]...)
-				return out, nil
-			case word == "-m":
-				if i+1 >= len(argv) || strings.TrimSpace(argv[i+1]) == "" {
-					return BoundPythonInvocation{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
-						"command": cmd,
-						"option":  "-m",
-						"reason":  "-m requires a module name",
-					})
-				}
-				out.Mode = pythonruntime.ModeModule
-				out.Module = argv[i+1]
-				out.Args = append([]string(nil), argv[i+2:]...)
-				return out, nil
-			case strings.HasPrefix(word, "-m") && len(word) > 2:
-				out.Mode = pythonruntime.ModeModule
-				out.Module = word[2:]
-				out.Args = append([]string(nil), argv[i+1:]...)
-				return out, nil
-			case word == "-W" || word == "-X" || word == "--check-hash-based-pycs":
-				if !out.HasUnsupportedBundledOption {
-					out.HasUnsupportedBundledOption = true
-					out.UnsupportedOption = word
-				}
-				i += 2
-				continue
-			case strings.HasPrefix(word, "-W") || strings.HasPrefix(word, "-X") || strings.HasPrefix(word, "--check-hash-based-pycs="):
-				if !out.HasUnsupportedBundledOption {
-					out.HasUnsupportedBundledOption = true
-					out.UnsupportedOption = word
-				}
-				i++
-				continue
-			case isSupportedPythonShortFlags(word):
-				i++
-				continue
-			case isRecognizedCPythonShortFlags(word):
-				if !out.HasUnsupportedBundledOption {
-					out.HasUnsupportedBundledOption = true
-					out.UnsupportedOption = word
-				}
-				i++
-				continue
-			default:
-				if !out.HasUnsupportedBundledOption {
-					out.HasUnsupportedBundledOption = true
-					out.UnsupportedOption = word
-				}
-				i++
-				continue
-			}
-		}
-		// Script operand: everything after it is preserved verbatim as sys.argv[1:].
-		out.Mode = pythonruntime.ModeScript
-		out.Script = word
-		out.Args = append([]string(nil), argv[i+1:]...)
-		return out, nil
-	}
-	// Bare `python` or `python3` with no script/module reads program source from stdin.
-	out.Mode = pythonruntime.ModeStdin
-	return out, nil
-}
-
-func isRecognizedCPythonShortFlags(word string) bool {
-	if len(word) < 2 || word[0] != '-' || word[1] == '-' {
-		return false
-	}
-	for _, ch := range word[1:] {
-		switch ch {
-		case 'u', 'B', 'I', 'E', 's', 'S', 'O', 'q', 'd', 'i', 'v', 'x', 'b', 'P':
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-func isSupportedPythonShortFlags(word string) bool {
-	if len(word) < 2 || word[0] != '-' || word[1] == '-' {
-		return false
-	}
-	for _, ch := range word[1:] {
-		switch ch {
-		case 'u', 'B', 'I', 'E', 's', 'S', 'O', 'q':
-		default:
-			return false
-		}
-	}
-	return true
+	return commandprogram.BindPythonArgv(argv)
 }
 
 // NewPythonNativeOperation binds a `python` or `python3` command stage to
@@ -798,12 +639,19 @@ func isSessionScratchPath(absPath, scratchDir string) bool {
 	return pathWithinDir(absPath, scratchDir)
 }
 
-func (d *ProgramDispatcher) lookupExternalExecutable(cmdName string, requestEnv []string) (string, error) {
+// pythonStageRouter routes bare python/python3 stages across active venvs,
+// bundled Portable Python, and PATH without expanding ProgramDispatcher's
+// receiver surface.
+type pythonStageRouter struct {
+	d *ProgramDispatcher
+}
+
+func (r pythonStageRouter) lookupExternalExecutable(cmdName string, requestEnv []string) (string, error) {
 	opts, err := lycexec.AgentLaunchOptions(
-		lycexec.LaunchPlan{}.WithTrustedEnvironment(d.run.baseEnv),
-		d.paths.Cwd().Abs,
+		lycexec.LaunchPlan{}.WithTrustedEnvironment(r.d.run.baseEnv),
+		r.d.paths.Cwd().Abs,
 		requestEnv,
-		d.run.tc.Host.HostResourcePathExtra,
+		r.d.run.tc.Host.HostResourcePathExtra,
 	)
 	if err != nil {
 		return "", err
@@ -811,20 +659,20 @@ func (d *ProgramDispatcher) lookupExternalExecutable(cmdName string, requestEnv 
 	return lycexec.LaunchLookup(cmdName, opts)
 }
 
-func (d *ProgramDispatcher) matchActivePythonVenv(cmdName string, requestEnv []string) (*matchedActiveVenv, bool) {
-	if d == nil || d.run == nil || d.run.pythonState.activeVenv == nil {
+func (r pythonStageRouter) matchActivePythonVenv(cmdName string, requestEnv []string) (*matchedActiveVenv, bool) {
+	if r.d == nil || r.d.run == nil || r.d.run.pythonState.activeVenv == nil {
 		return nil, false
 	}
-	lookupPath, err := d.lookupExternalExecutable(cmdName, requestEnv)
+	lookupPath, err := r.lookupExternalExecutable(cmdName, requestEnv)
 	if err != nil || lookupPath == "" {
 		return nil, false
 	}
 	// Match the venv's bin directory against the effective PATH lookup BEFORE
 	// resolving any interpreter symlink to its base installation.
-	if evalExistingDir(filepath.Dir(lookupPath)) != d.run.pythonState.activeVenv.EvalBinDir {
+	if evalExistingDir(filepath.Dir(lookupPath)) != r.d.run.pythonState.activeVenv.EvalBinDir {
 		return nil, false
 	}
-	binDirInfo, err := os.Stat(d.run.pythonState.activeVenv.BinDir)
+	binDirInfo, err := os.Stat(r.d.run.pythonState.activeVenv.BinDir)
 	if err != nil {
 		return nil, false
 	}
@@ -838,8 +686,8 @@ func (d *ProgramDispatcher) matchActivePythonVenv(cmdName string, requestEnv []s
 	}
 	target, _ := os.Readlink(lookupPath)
 	return &matchedActiveVenv{
-		RootDir:           d.run.pythonState.activeVenv.RootDir,
-		BinDir:            d.run.pythonState.activeVenv.BinDir,
+		RootDir:           r.d.run.pythonState.activeVenv.RootDir,
+		BinDir:            r.d.run.pythonState.activeVenv.BinDir,
 		ExecPath:          lookupPath,
 		SymlinkTarget:     target,
 		BinDirInfo:        binDirInfo,
@@ -906,7 +754,8 @@ func isBarePythonCommand(name string) bool {
 	return name == "python" || name == "python3"
 }
 
-func (d *ProgramDispatcher) invokePythonStage(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (r pythonStageRouter) invokePythonStage(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	d := r.d
 	argv := request.Argv.Values()
 	cmdName := argv[0]
 	requested := d.run.pythonState.runtime
@@ -923,14 +772,14 @@ func (d *ProgramDispatcher) invokePythonStage(ctx context.Context, spec toolcont
 	switch requested {
 	case PythonRuntimePath:
 		routeToPath = true
-		if matched, ok := d.matchActivePythonVenv(cmdName, request.Environment); ok {
+		if matched, ok := r.matchActivePythonVenv(cmdName, request.Environment); ok {
 			route.RuntimeSource = "active_venv"
 			route.MatchedVenv = matched
 		}
 	case PythonRuntimeBundled:
 		routeToPath = false
 	default: // PythonRuntimeAuto
-		if matched, ok := d.matchActivePythonVenv(cmdName, request.Environment); ok {
+		if matched, ok := r.matchActivePythonVenv(cmdName, request.Environment); ok {
 			routeToPath = true
 			route.RuntimeSource = "active_venv"
 			route.MatchedVenv = matched
@@ -956,7 +805,7 @@ func (d *ProgramDispatcher) invokePythonStage(ctx context.Context, spec toolcont
 	}
 
 	if routeToPath {
-		return d.invokeExternalPython(ctx, request, streams, route)
+		return r.invokeExternalPython(ctx, request, streams, route)
 	}
 	if d.run.pythonRunner == nil {
 		writeHostRefusal(streams, cmdName, "", "COMMAND_PLATFORM_UNAVAILABLE")
@@ -969,7 +818,8 @@ func (d *ProgramDispatcher) invokePythonStage(ctx context.Context, spec toolcont
 	return d.invokeNative(ctx, spec, d.natives["python3"], request, streams)
 }
 
-func (d *ProgramDispatcher) invokeExternalPython(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, route pythonExternalRoute) (toolcontract.ProducerResult, error) {
+func (r pythonStageRouter) invokeExternalPython(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, route pythonExternalRoute) (toolcontract.ProducerResult, error) {
+	d := r.d
 	argv := externalArgv(request.Argv.Values())
 	cmdName := "python3"
 	if len(argv) > 0 {
@@ -996,12 +846,13 @@ func (d *ProgramDispatcher) invokeExternalPython(ctx context.Context, request co
 		},
 	})
 	if launched {
-		d.recordExternalPythonRuntimeFact(request, cmdName, route, launchedExecPath, result)
+		r.recordExternalPythonRuntimeFact(request, cmdName, route, launchedExecPath, result)
 	}
 	return result, err
 }
 
-func (d *ProgramDispatcher) recordExternalPythonRuntimeFact(request commandprogram.OperationRequest, cmdName string, route pythonExternalRoute, execPath string, result toolcontract.ProducerResult) {
+func (r pythonStageRouter) recordExternalPythonRuntimeFact(request commandprogram.OperationRequest, cmdName string, route pythonExternalRoute, execPath string, result toolcontract.ProducerResult) {
+	d := r.d
 	if d == nil || d.run == nil || d.run.tc.Effects.Out == nil {
 		return
 	}
@@ -1040,14 +891,10 @@ func (d *ProgramDispatcher) PythonBindingInfo(name string, requestEnv []string) 
 	if requested == "" {
 		requested = PythonRuntimeAuto
 	}
-	if matched, ok := d.matchActivePythonVenv(name, requestEnv); ok && requested != PythonRuntimeBundled {
+	if matched, ok := (pythonStageRouter{d: d}).matchActivePythonVenv(name, requestEnv); ok && requested != PythonRuntimeBundled {
 		return "active_venv", false, matched.ExecPath
 	}
-	bundledAvail := d.run.pythonRunner != nil
-	if requested == PythonRuntimePath {
-		return "path", false, ""
-	}
-	if !bundledAvail {
+	if requested == PythonRuntimePath || d.run.pythonRunner == nil {
 		return "path", false, ""
 	}
 	return requested, true, ""
