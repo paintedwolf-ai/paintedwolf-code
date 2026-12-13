@@ -117,6 +117,7 @@ func TestWorkflowReviewRealDomainParityAndWorkerFencing(t *testing.T) {
 	assignedWorkerCtx := coordCtx
 	assignedWorkerCtx.Identity.SessionID = "child-assigned"
 	assignedWorkerCtx.Identity.ParentSessionID = run.SessionID
+	assignedWorkerCtx.Identity.WorkerJobID = "job-assigned"
 	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "workflow.review", "params": map[string]any{"view": "subject", "assignment_id": "job-assigned"}},
 	}, assignedWorkerCtx)
@@ -125,6 +126,7 @@ func TestWorkflowReviewRealDomainParityAndWorkerFencing(t *testing.T) {
 	siblingWorkerCtx := coordCtx
 	siblingWorkerCtx.Identity.SessionID = "child-sibling"
 	siblingWorkerCtx.Identity.ParentSessionID = run.SessionID
+	siblingWorkerCtx.Identity.WorkerJobID = "job-sibling"
 	_, legacyDeny := mgr.Assignments.View(t.Context(), map[string]any{"view": "subject", "assignment_id": "job-assigned"}, siblingWorkerCtx)
 	_, recallDeny := reg.Run(t.Context(), recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "workflow.review", "params": map[string]any{"view": "subject", "assignment_id": "job-assigned"}},

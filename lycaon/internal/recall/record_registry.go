@@ -500,6 +500,7 @@ func stockViewSpecs() []ViewSpec {
 				"additionalProperties": false,
 			},
 			CanonicalExample: map[string]any{"worker": "<worker-name>"},
+			Validate:         validateWorkerHistoryParams,
 		},
 		{
 			Name:        "shared.findings",
@@ -559,22 +560,50 @@ func validateSourceHistoryParams(params map[string]any) error {
 	if mode != "mine" && mode != "overview" && path == "" {
 		return &ErrRecordInvalid{Field: "record.params.path", View: "source.history", Reason: fmt.Sprintf("%s mode requires path", mode)}
 	}
-	startLine, hasStart := intFromAny(params["start_line"])
-	endLine, hasEnd := intFromAny(params["end_line"])
+	startLine, hasStart := int64FromAny(params["start_line"])
+	endLine, hasEnd := int64FromAny(params["end_line"])
 	if hasStart && hasEnd && endLine < startLine {
 		return &ErrRecordInvalid{Field: "record.params.end_line", View: "source.history", Reason: "end_line must be >= start_line"}
+	}
+	for _, field := range []string{"offset", "limit", "start_line", "end_line", "before_ordinal"} {
+		if raw, exists := params[field]; exists {
+			if _, ok := int64FromAny(raw); !ok {
+				return &ErrRecordInvalid{Field: "record.params." + field, View: "source.history", Reason: field + " must be an exact int64 integer"}
+			}
+		}
 	}
 	return nil
 }
 
 func validateSharedFindingsParams(params map[string]any) error {
-	_, hasID := params["finding_id"]
-	_, hasAfter := params["findings_after"]
+	rawID, hasID := params["finding_id"]
+	rawAfter, hasAfter := params["findings_after"]
 	if hasID && hasAfter {
 		return &ErrRecordInvalid{Field: "record.params", View: "shared.findings", Reason: "finding_id and findings_after are mutually exclusive"}
 	}
 	if !hasID && !hasAfter {
 		return &ErrRecordInvalid{Field: "record.params", View: "shared.findings", Reason: "either finding_id or findings_after is required"}
+	}
+	if hasID {
+		if id, ok := int64FromAny(rawID); !ok || id < 1 {
+			return &ErrRecordInvalid{Field: "record.params.finding_id", View: "shared.findings", Reason: "finding_id must be a positive int64 integer"}
+		}
+	}
+	if hasAfter {
+		if after, ok := int64FromAny(rawAfter); !ok || after < 0 {
+			return &ErrRecordInvalid{Field: "record.params.findings_after", View: "shared.findings", Reason: "findings_after must be a non-negative int64 integer"}
+		}
+	}
+	return nil
+}
+
+func validateWorkerHistoryParams(params map[string]any) error {
+	for _, field := range []string{"before", "before_round", "limit"} {
+		if raw, exists := params[field]; exists {
+			if v, ok := int64FromAny(raw); !ok || v < 1 {
+				return &ErrRecordInvalid{Field: "record.params." + field, View: "worker.history", Reason: field + " must be a positive int64 integer"}
+			}
+		}
 	}
 	return nil
 }
@@ -588,15 +617,20 @@ func validateWorkflowReviewParams(params map[string]any) error {
 	return nil
 }
 
-func intFromAny(v any) (int, bool) {
+const maxSafeFloatInt = 1 << 53
+
+func int64FromAny(v any) (int64, bool) {
 	switch n := v.(type) {
 	case int:
-		return n, true
+		return int64(n), true
 	case int64:
-		return int(n), true
+		return n, true
+	case json.Number:
+		i, err := n.Int64()
+		return i, err == nil
 	case float64:
-		if float64(int(n)) == n {
-			return int(n), true
+		if n >= -maxSafeFloatInt && n <= maxSafeFloatInt && float64(int64(n)) == n {
+			return int64(n), true
 		}
 	}
 	return 0, false

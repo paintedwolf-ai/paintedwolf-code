@@ -81,7 +81,7 @@ func DecodeRawRecallJSON(raw []byte) (map[string]any, error) {
 	if _, hasRecord := obj["record"]; hasRecord && len(trimmed) > MaxRecordPayloadBytes {
 		return nil, &ErrRecordInvalid{Field: "record", Reason: fmt.Sprintf("record payload exceeds %d bytes", MaxRecordPayloadBytes)}
 	}
-	return normalizeJSONNumbers(obj).(map[string]any), nil
+	return obj, nil
 }
 
 func decodeUniqueJSONValue(dec *json.Decoder) (any, error) {
@@ -133,30 +133,6 @@ func decodeUniqueJSONValue(dec *json.Decoder) (any, error) {
 		return out, nil
 	default:
 		return nil, &ErrRecordInvalid{Field: "record", Reason: fmt.Sprintf("unexpected JSON delimiter %q", delim)}
-	}
-}
-
-func normalizeJSONNumbers(v any) any {
-	switch tv := v.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(tv))
-		for k, val := range tv {
-			out[k] = normalizeJSONNumbers(val)
-		}
-		return out
-	case []any:
-		out := make([]any, len(tv))
-		for i, val := range tv {
-			out[i] = normalizeJSONNumbers(val)
-		}
-		return out
-	case json.Number:
-		if f, err := tv.Float64(); err == nil {
-			return f
-		}
-		return tv.String()
-	default:
-		return v
 	}
 }
 

@@ -24,7 +24,7 @@ func TestHeldCallRealDomainSideBySideParity(t *testing.T) {
 	dir := t.TempDir()
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "held.db"))
 	testdbseed.InsertSessionWithRoot(t, sqlDB, "s1", testdbseed.DefaultProjectID, dir)
-	testdbseed.InsertSessionWithRoot(t, sqlDB, "s2", testdbseed.DefaultProjectID, dir)
+	testdbseed.InsertSession(t, sqlDB, "s2", testdbseed.DefaultProjectID)
 
 	heldReg := heldcall.New(nil, nil)
 	release := make(chan struct{})

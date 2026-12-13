@@ -2,9 +2,11 @@ package native
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/pkg/api"
+	"math"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recall"
@@ -163,18 +165,31 @@ func parseWindowArgs(args map[string]any) (*recall.WindowRequest, error) {
 	return w, nil
 }
 
-func strictIntArg(v any) (int, bool) {
+const maxSafeFloatInt = 1 << 53
+
+func strictInt64Arg(v any) (int64, bool) {
 	switch n := v.(type) {
 	case int:
-		return n, true
+		return int64(n), true
 	case int64:
-		return int(n), true
+		return n, true
+	case json.Number:
+		i, err := n.Int64()
+		return i, err == nil
 	case float64:
-		if float64(int(n)) == n {
-			return int(n), true
+		if n >= -maxSafeFloatInt && n <= maxSafeFloatInt && float64(int64(n)) == n {
+			return int64(n), true
 		}
 	}
 	return 0, false
+}
+
+func strictIntArg(v any) (int, bool) {
+	n, ok := strictInt64Arg(v)
+	if !ok || n < math.MinInt || n > math.MaxInt {
+		return 0, false
+	}
+	return int(n), true
 }
 
 // recallReject preserves structured recovery failures, including original

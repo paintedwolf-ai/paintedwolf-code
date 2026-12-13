@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -114,9 +115,9 @@ func TestWorkerHistoryRealDomainParityAndUnreadPreservation(t *testing.T) {
 	}
 
 	// 3. Reading via recall NEVER clears unread messages or accounts for pending results.
-	unread, err := f.records.ReadUnread(t.Context(), f.coord, f.workerID, 10)
+	unread, err := f.ops.ReadBounded(t.Context(), f.coord, "surveyor", workerops.ReadQuery{Limit: 10})
 	testutil.FailErr(t, "check unread after recall", err)
-	if len(unread) == 0 {
+	if len(unread.Messages) == 0 {
 		t.Fatal("recall worker.history cleared unread worker messages")
 	}
 

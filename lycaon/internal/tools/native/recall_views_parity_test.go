@@ -341,3 +341,62 @@ func TestTurnReachRecordAuthorizerRequiresCallableAndHonorsDenies(t *testing.T) 
 		t.Fatalf("unexpected authorized output: %s (called=%d)", out, called)
 	}
 }
+
+func TestRecallDomainViewsPreserveInt64CursorsAbove2Pow53(t *testing.T) {
+	const bigBefore = "9007199254740993"
+	const bigRound = "9007199254740995"
+	dir := t.TempDir()
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
+	sessionID := "coord-bigcursor-1"
+	testdbseed.InsertSessionWithRoot(t, sqlDB, sessionID, testdbseed.DefaultProjectID, dir)
+
+	var receivedBefore, receivedRound string
+	svc := recall.NewService(sqlDB, dir)
+	testutil.FailErr(t, "bind worker.history", BindRecallDomainViews(svc, DomainViewBindings{
+		WorkerHistory: func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+			if raw, ok := args["before"]; ok {
+				receivedBefore = fmt.Sprint(raw)
+			}
+			if raw, ok := args["before_round"]; ok {
+				receivedRound = fmt.Sprint(raw)
+			}
+			return `{"worker":"scout","messages":[{"seq":` + bigBefore + `}],"rounds":[{"round":` + bigRound + `}],"before":` + bigBefore + `,"before_round":` + bigRound + `}`, nil
+		},
+	}))
+	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	svc.SetRecordOperationGate(allowAllRecallGate)
+
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register recall", RegisterRecallTool(reg, svc))
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "worker_history"}},
+	}
+
+	raw1, err := reg.Run(t.Context(), recall.ToolName, map[string]any{
+		"record": map[string]any{"view": "worker.history", "params": map[string]any{"worker": "scout"}},
+	}, tctx)
+	testutil.FailErr(t, "page 1", err)
+	if !strings.Contains(raw1, `"before":`+bigBefore) || !strings.Contains(raw1, `"before_round":`+bigRound) {
+		t.Fatalf("page 1 rounded >2^53 cursors: %s", raw1)
+	}
+
+	// Decode page 1 with UseNumber, extract NextRequests, and follow both through DecodeRawRecallJSON.
+	dec := json.NewDecoder(strings.NewReader(raw1))
+	dec.UseNumber()
+	var res1 recall.Result
+	testutil.FailErr(t, "decode page 1", dec.Decode(&res1))
+
+	for _, key := range []string{"messages", "rounds"} {
+		contRaw, err := json.Marshal(res1.Record.NextRequests[key])
+		testutil.FailErr(t, "marshal "+key, err)
+		contArgs, err := recall.DecodeRawRecallJSON(contRaw)
+		testutil.FailErr(t, "decode raw "+key, err)
+		_, err = reg.Run(t.Context(), recall.ToolName, contArgs, tctx)
+		testutil.FailErr(t, "follow "+key, err)
+	}
+	if receivedBefore != bigBefore || receivedRound != bigRound {
+		t.Fatalf("followed cursors = (before:%s, before_round:%s), want (%s, %s)", receivedBefore, receivedRound, bigBefore, bigRound)
+	}
+}

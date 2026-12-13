@@ -141,8 +141,10 @@ func decodeDomainPayload(raw string) any {
 	if trimmed == "" {
 		return map[string]any{}
 	}
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	dec.UseNumber()
 	var decoded any
-	if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil {
+	if err := dec.Decode(&decoded); err != nil {
 		return raw
 	}
 	return decoded
@@ -159,7 +161,7 @@ func buildCanonicalNextRequests(reg *recall.RecordRegistry, view string, params 
 	var nextParams map[string]any
 	switch view {
 	case "source.history":
-		if ord, ok := positiveIntField(obj, "next_before_ordinal"); ok {
+		if ord, ok := positiveInt64Field(obj, "next_before_ordinal"); ok {
 			nextParams = maps.Clone(params)
 			if nextParams == nil {
 				nextParams = map[string]any{}
@@ -169,7 +171,7 @@ func buildCanonicalNextRequests(reg *recall.RecordRegistry, view string, params 
 	case "shared.findings":
 		hasMore, _ := obj["has_more"].(bool)
 		if hasMore {
-			if nextAfter, ok := nonNegativeIntField(obj, "next_after"); ok {
+			if nextAfter, ok := nonNegativeInt64Field(obj, "next_after"); ok {
 				nextParams = map[string]any{"findings_after": nextAfter}
 			}
 		}
@@ -200,8 +202,8 @@ func buildWorkerHistoryContinuations(reg *recall.RecordRegistry, params, obj map
 	if strings.TrimSpace(worker) == "" {
 		return nil, nil
 	}
-	limit, hasLimit := positiveIntField(params, "limit")
-	makeCont := func(cursorKey string, cursorVal int) *recall.RecordContinuation {
+	limit, hasLimit := positiveInt64Field(params, "limit")
+	makeCont := func(cursorKey string, cursorVal int64) *recall.RecordContinuation {
 		p := map[string]any{"worker": worker, cursorKey: cursorVal}
 		if hasLimit {
 			p["limit"] = limit
@@ -214,10 +216,10 @@ func buildWorkerHistoryContinuations(reg *recall.RecordRegistry, params, obj map
 	}
 
 	var msgCont, roundCont *recall.RecordContinuation
-	if before, ok := positiveIntField(obj, "before"); ok {
+	if before, ok := positiveInt64Field(obj, "before"); ok {
 		msgCont = makeCont("before", before)
 	}
-	if beforeRound, ok := positiveIntField(obj, "before_round"); ok {
+	if beforeRound, ok := positiveInt64Field(obj, "before_round"); ok {
 		roundCont = makeCont("before_round", beforeRound)
 	}
 	if msgCont == nil && roundCont == nil {
@@ -241,16 +243,16 @@ func buildWorkerHistoryContinuations(reg *recall.RecordRegistry, params, obj map
 	return roundCont, nil
 }
 
-func positiveIntField(m map[string]any, key string) (int, bool) {
-	v, ok := nonNegativeIntField(m, key)
+func positiveInt64Field(m map[string]any, key string) (int64, bool) {
+	v, ok := nonNegativeInt64Field(m, key)
 	return v, ok && v > 0
 }
 
-func nonNegativeIntField(m map[string]any, key string) (int, bool) {
+func nonNegativeInt64Field(m map[string]any, key string) (int64, bool) {
 	raw, exists := m[key]
 	if !exists {
 		return 0, false
 	}
-	n, ok := strictIntArg(raw)
+	n, ok := strictInt64Arg(raw)
 	return n, ok && n >= 0
 }

@@ -452,3 +452,86 @@ func TestRecordRegistryExtensibilityAndCanonicalNextRequest(t *testing.T) {
 		t.Fatal("expected unknown nested filter field to be rejected")
 	}
 }
+
+func TestRecordExactInt64PrecisionAbove2Pow53AndOutOfContractRejection(t *testing.T) {
+	const bigCursor int64 = 9007199254740993 // 2^53 + 1; float64 rounds this to 9007199254740992.
+	reg := recall.NewStockRecordRegistry()
+	var seen []int64
+	testutil.FailErr(t, "bind shared.findings", reg.BindHandler("shared.findings", func(_ context.Context, _ recall.Caller, params map[string]any) (*recall.RecordResult, error) {
+		num, ok := params["findings_after"].(json.Number)
+		if !ok {
+			t.Fatalf("expected exact json.Number, got %T (%v)", params["findings_after"], params["findings_after"])
+		}
+		got, err := num.Int64()
+		testutil.FailErr(t, "parse int64", err)
+		seen = append(seen, got)
+		next, err := reg.CanonicalNextRequest("shared.findings", map[string]any{"findings_after": got + 2})
+		testutil.FailErr(t, "canonical next", err)
+		return &recall.RecordResult{
+			View:        "shared.findings",
+			Status:      "ok",
+			Data:        map[string]any{"next_after": got + 2},
+			NextRequest: next,
+		}, nil
+	}))
+
+	allowAll := func(context.Context, recall.Caller, string) bool { return true }
+	allowGate := func(context.Context, recall.Caller, string, string, map[string]any) error { return nil }
+
+	// 1. Raw JSON request > 2^53 preserves exact 9007199254740993 through decode,
+	// validation, handler invocation, and serialized NextRequest continuation.
+	raw := []byte(`{"record":{"view":"shared.findings","params":{"findings_after":9007199254740993}}}`)
+	decoded, err := recall.DecodeRawRecallJSON(raw)
+	testutil.FailErr(t, "decode raw >2^53", err)
+	req, err := recall.ParseAndValidateRecordArgs(decoded)
+	testutil.FailErr(t, "parse >2^53", err)
+	res1, err := reg.DispatchWithGate(t.Context(), coordinator(), allowAll, allowGate, *req)
+	testutil.FailErr(t, "dispatch >2^53", err)
+
+	nextRaw, err := json.Marshal(res1.NextRequest)
+	testutil.FailErr(t, "marshal next >2^53", err)
+	if !strings.Contains(string(nextRaw), "9007199254740995") {
+		t.Fatalf("serialized continuation rounded >2^53 cursor: %s", nextRaw)
+	}
+	decodedNext, err := recall.DecodeRawRecallJSON(nextRaw)
+	testutil.FailErr(t, "decode next >2^53", err)
+	reqNext, err := recall.ParseAndValidateRecordArgs(decodedNext)
+	testutil.FailErr(t, "parse next >2^53", err)
+	_, err = reg.DispatchWithGate(t.Context(), coordinator(), allowAll, allowGate, *reqNext)
+	testutil.FailErr(t, "dispatch next >2^53", err)
+
+	if len(seen) != 2 || seen[0] != bigCursor || seen[1] != bigCursor+2 {
+		t.Fatalf("cursors = %v, want [%d %d]", seen, bigCursor, bigCursor+2)
+	}
+
+	// 2. Out-of-contract numbers (overflow, fractional, negative, unsafe float64)
+	// are rejected before handler dispatch without silently selecting another ID.
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"int64 overflow", `{"record":{"view":"shared.findings","params":{"findings_after":99999999999999999999999}}}`},
+		{"fractional cursor", `{"record":{"view":"shared.findings","params":{"findings_after":1.5}}}`},
+		{"negative cursor", `{"record":{"view":"shared.findings","params":{"findings_after":-1}}}`},
+		{"zero finding_id", `{"record":{"view":"shared.findings","params":{"finding_id":0}}}`},
+		{"worker before overflow", `{"record":{"view":"worker.history","params":{"worker":"scout","before":99999999999999999999999}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, err := recall.DecodeRawRecallJSON([]byte(tc.raw))
+			if err == nil {
+				r, parseErr := recall.ParseAndValidateRecordArgs(d)
+				if parseErr == nil {
+					_, err = reg.DispatchWithGate(t.Context(), coordinator(), allowAll, allowGate, *r)
+				} else {
+					err = parseErr
+				}
+			}
+			if err == nil {
+				t.Fatalf("expected %s to be rejected", tc.name)
+			}
+		})
+	}
+	if len(seen) != 2 {
+		t.Fatalf("out-of-contract number invoked handler; seen=%v", seen)
+	}
+}
