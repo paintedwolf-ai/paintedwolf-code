@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func evaluatorScreen(t *testing.T, memory *toolcontract.ProgramMemory) ProgramDiagnosticScreen {
@@ -219,7 +220,7 @@ func TestProgramEvaluatorOutcomeFactsBindsExactParentTool(t *testing.T) {
 	base := invocation.ProgramProjection{
 		ParentToolCallID: tc.Identity.ToolCallID,
 		ParentSessionID:  parent.SessionID,
-		Program: invocation.ProgramHeader{
+		Program: api.CommandProgramReceipt{
 			ID:            parent.Identity.ProgramID,
 			CatalogDigest: parent.CatalogDigest,
 			State:         "rejected",
