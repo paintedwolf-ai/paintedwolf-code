@@ -167,8 +167,8 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 	type testCase struct {
 		name           string
 		result         PathPreflightResult
-		wantWriteCode  string
-		wantReadCode   string
+		wantWriteCode  policycode.Code
+		wantReadCode   policycode.Code
 		wantGuidance   string
 		wantRuleFields bool
 	}
@@ -182,8 +182,8 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 					UnitID: denyRule.Source.UnitID, PackID: denyRule.Source.PackID, Scope: string(denyRule.Source.Scope),
 				}},
 			},
-			wantWriteCode:  "APPROVAL_RULE_DENIED",
-			wantReadCode:   "APPROVAL_RULE_DENIED",
+			wantWriteCode:  policycode.ApprovalRuleDenied,
+			wantReadCode:   policycode.ApprovalRuleDenied,
 			wantRuleFields: true,
 		},
 		{
@@ -339,7 +339,7 @@ func assertPathDenialPreflights(
 func TestComposedLocalPortDenialFollowsTheRequestedDirections(t *testing.T) {
 	for _, tc := range []struct {
 		port hitl.LocalPort
-		want string
+		want policycode.Code
 	}{
 		{hitl.LocalPort{Port: 8080, Connect: true}, policycode.SandboxLoopbackConnectDenied},
 		{hitl.LocalPort{Port: 8080, Listen: true}, policycode.SandboxLocalListenDenied},

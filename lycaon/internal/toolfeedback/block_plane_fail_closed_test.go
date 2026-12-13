@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -22,9 +23,9 @@ func TestEveryBlockDecisionRefuses(t *testing.T) {
 	testutil.FailErr(t, "create loader", err)
 	stock, err := loader.LoadEffectivePolicy()
 	testutil.FailErr(t, "load stock policy", err)
-	cases := []*oar.Rule{{ID: "HAND_BUILT_BLOCK", Effect: oar.EffectBlock}}
+	cases := []*oar.Rule{{ID: "HAND_BUILT_BLOCK", Effect: oarcore.EffectBlock}}
 	for _, rule := range stock.All() {
-		if rule.Effect == oar.EffectBlock {
+		if rule.Effect == oarcore.EffectBlock {
 			cases = append(cases, rule)
 		}
 	}
@@ -39,7 +40,7 @@ func TestEveryBlockDecisionRefuses(t *testing.T) {
 		}
 		for _, anchor := range []string{oar.AnchorToolPreInvoke, oar.AnchorToolRejected} {
 			for _, render := range []*oar.Renderer{nil, renderer} {
-				rule := &oar.Rule{ID: source.ID, Code: source.Code, Kind: oar.KindPolicy, Anchor: anchor, Effect: oar.EffectBlock, Enforcement: "enforce"}
+				rule := &oar.Rule{ID: source.ID, Code: source.Code, Kind: oar.KindPolicy, Anchor: anchor, Effect: oarcore.EffectBlock, Enforcement: "enforce"}
 				pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{rule}), nil, nil)
 				pipeline.EnableAnchor(anchor)
 				bp := &BlockPlane{Pipeline: pipeline, Renderer: render}
