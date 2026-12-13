@@ -31,3 +31,25 @@ func TestModuleOperandsReachGuestVerbatim(t *testing.T) {
 		})
 	}
 }
+
+func TestConflictingPythonEntryPointsFailBeforeDispatch(t *testing.T) {
+	t.Parallel()
+	rt := &fakeRuntime{onExecute: func(context.Context, pythonruntime.Invocation) (*pythonruntime.ExecutionResult, error) {
+		t.Fatal("conflicting request reached the guest")
+		return nil, nil
+	}}
+	svc := newFakeService(rt, &stepClock{now: time.Unix(1, 0)}, &captureReceiptStore{})
+	for _, req := range []ToolRequest{
+		{Mode: pythonruntime.ModeCode, Code: "print(1)", Script: "run.py"},
+		{Mode: pythonruntime.ModeModule, Module: "pip", Code: "print(1)"},
+		{Mode: pythonruntime.ModeModule, Module: "portablepython.help", CLI: "pytest"},
+		{Mode: pythonruntime.ModeModule, Module: "http.server", Script: "run.py"},
+		{Mode: pythonruntime.ModeScript, Script: "run.py", Module: "pip"},
+		{Mode: pythonruntime.ModeStdin, Code: "print(1)"},
+		{Mode: pythonruntime.ModeCLI, CLI: "pytest", Module: "unittest"},
+	} {
+		if resp, err := svc.ExecuteTool(t.Context(), req); err == nil || resp != nil {
+			t.Errorf("conflicting mode %s got %#v, %v", req.Mode, resp, err)
+		}
+	}
+}

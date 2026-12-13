@@ -2,7 +2,6 @@ package toolhost
 
 import (
 	"context"
-
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
-
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
@@ -161,13 +159,6 @@ func (p *PortablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
 	req.Script = cmdReq.Script
-	if req.Mode == pythonruntime.ModeScript {
-		guestScript, resolveErr := resolvePythonScript(cmdReq.ToolCtx, req.Script)
-		if resolveErr != nil {
-			return command.PythonExecutionResponse{}, resolveErr
-		}
-		req.Script = guestScript
-	}
 	req.Module = cmdReq.Module
 	req.CLI = cmdReq.CLI
 	req.CWD = cmdReq.CWD
@@ -206,6 +197,9 @@ func (p *PortablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		req.MutationDoor = native.NewPythonMutationDoor(cmdReq.ToolCtx, req.Roots)
 	}
 
+	if req.Mode == pythonruntime.ModeScript {
+		req.Script = pythonGuestScript(req)
+	}
 	resp, err := executePortablePython(ctx, svc, cmdReq.ToolCtx, req)
 	if err != nil {
 		return command.PythonExecutionResponse{}, err

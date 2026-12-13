@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -56,7 +57,7 @@ func TestWorkerBranchParityAcrossSeededVarsCwdApprovalAndPythonScript(t *testing
 	// 2. Python script approval path matches the worker branch execution target.
 	scriptApproval, err := tools.ApprovalFolderVariablePath(workerTC, "$api/tools/check.py")
 	testutil.FailErr(t, "python script approval", err)
-	roots, _ := buildPythonRoots(t.Context(), nil, workerTC, "command", false)
+	roots, specs := buildPythonRoots(t.Context(), nil, workerTC, "command", false)
 	var apiHostDir string
 	for _, r := range roots {
 		if r.ID == "r-outside" {
@@ -69,8 +70,7 @@ func TestWorkerBranchParityAcrossSeededVarsCwdApprovalAndPythonScript(t *testing
 	if apiHostDir == "" {
 		t.Fatal("expected r-api in python roots")
 	}
-	guestScript, err := resolvePythonScript(workerTC, "$api/tools/check.py")
-	testutil.FailErr(t, "resolve python guest script", err)
+	guestScript := pythonGuestScript(portablepython.ToolRequest{Script: scriptApproval, Roots: roots, RootSpecs: specs})
 	if guestScript != "/workspace/@api/tools/check.py" {
 		t.Fatalf("guestScript = %q, want /workspace/@api/tools/check.py", guestScript)
 	}
@@ -92,32 +92,23 @@ func TestPythonGuestScriptAddresses(t *testing.T) {
 		{ID: "r1", Label: "My App", Variable: "my_app", Path: root, IsPrimary: true},
 	}
 	tc.Source.ActiveRootID = "r1"
-	tc.Host.SessionScratchDir = filepath.Join(base, "scratch")
+	tc.Host.SessionScratchDir = filepath.Join(root, "scratch")
 	tc.Host.SessionOutputDir = filepath.Join(base, "output")
-	for _, folder := range []struct{ variable, label, path string }{
-		{"my_app", "My App", root},
-		{"scratch", "scratch", tc.Host.SessionScratchDir},
-		{"output", "output", tc.Host.SessionOutputDir},
-	} {
-		for _, suffix := range []string{"", "/nested/file.py", "/ a file.py "} {
-			want := "@" + folder.label + suffix
-			for _, input := range []string{"$" + folder.variable + suffix, want, folder.path + suffix} {
-				script, err := resolvePythonScript(tc, input)
-				testutil.FailErr(t, "resolve script "+input, err)
-				if script != "/workspace/"+want {
-					t.Errorf("script(%q) = %q, want /workspace/%s", input, script, want)
+	for _, readOnly := range []bool{false, true} {
+		roots, specs := buildPythonRoots(t.Context(), nil, tc, "command", readOnly)
+		for _, folder := range []struct{ label, dir string }{{"My App", root}, {"scratch", tc.Host.SessionScratchDir}, {"output", tc.Host.SessionOutputDir}} {
+			for _, suffix := range []string{"", "/nested/file.py", "/ a file.py ", "/@api/$literal.py"} {
+				req := portablepython.ToolRequest{Script: folder.dir + suffix, Roots: roots, RootSpecs: specs}
+				if got, want := pythonGuestScript(req), "/workspace/@"+folder.label+suffix; got != want {
+					t.Errorf("script(%q) = %q, want %q", req.Script, got, want)
 				}
 			}
 		}
-	}
-	for _, literal := range []string{" relative.py ", " $my_app/check.py", " @scratch/check.py "} {
-		if got, err := resolvePythonScript(tc, literal); err != nil || got != literal {
-			t.Errorf("literal script %q resolved to %q, %v", literal, got, err)
-		}
-	}
-	for _, input := range []string{"$missing/sub", "@unknown/sub"} {
-		if _, err := resolvePythonScript(tc, input); err == nil {
-			t.Errorf("unknown address %q resolved", input)
+		for _, literal := range []string{" relative.py ", "$my_app/check.py", "@scratch/check.py", " @scratch/check.py ", filepath.Join(base, "unmounted", "a.py")} {
+			req := portablepython.ToolRequest{Script: literal, Roots: roots, RootSpecs: specs}
+			if got := pythonGuestScript(req); got != literal {
+				t.Errorf("literal script %q resolved to %q", literal, got)
+			}
 		}
 	}
 }
