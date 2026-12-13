@@ -115,7 +115,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		return result, err
 	}
 	if effect.ManagedWrite != nil {
-		if err := e.checkManagedWriteLegacyDenials(ctx, surface.profile, bound, effect.ManagedWrite); err != nil {
+		if err := checkManagedWriteLegacyDenials(ctx, e.Metadata, surface.profile, bound, effect.ManagedWrite); err != nil {
 			return result, err
 		}
 	}
@@ -353,7 +353,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		return result, err
 	}
 	if effect.ManagedWrite != nil {
-		tc.Effects.ResolveFileSecretWrite = e.managedFileWriteResolver()
+		tc.Effects.ResolveFileSecretWrite = managedFileWriteResolver(e.Secrets)
 	}
 	ownerStarted, result.OwnerInvoked = true, true
 	result.Producer, err = prepared.InvokeOwner(ctx, tc, effect.Streams)
