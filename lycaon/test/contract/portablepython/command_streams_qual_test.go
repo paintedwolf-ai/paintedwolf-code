@@ -651,6 +651,17 @@ func TestNativeQual_CommandBundledHelpPipAndHTTPServerLifecycle(t *testing.T) {
 		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].ExecutionID == "" {
 			t.Fatalf("expected linked bundled execution fact for pip list, got %+v", outcome.PythonRuntimes)
 		}
+		var persistedPipEvidenceRef string
+		testutil.FailErr(t, "query persisted pip list execution evidence", fix.Database.QueryRowContext(
+			t.Context(),
+			`SELECT evidence_ref FROM invocation_program_executions WHERE id = ? AND program_id = ?`,
+			outcome.PythonRuntimes[0].StageExecutionID,
+			outcome.ProgramID,
+		).Scan(&persistedPipEvidenceRef))
+		if persistedPipEvidenceRef != outcome.PythonRuntimes[0].ExecutionID {
+			t.Fatalf("persisted pip evidence link mismatch: db=%q outcome=%q",
+				persistedPipEvidenceRef, outcome.PythonRuntimes[0].ExecutionID)
+		}
 	})
 
 	t.Run("managed http.server preview handle lifecycle through explicit bundled command stage", func(t *testing.T) {
