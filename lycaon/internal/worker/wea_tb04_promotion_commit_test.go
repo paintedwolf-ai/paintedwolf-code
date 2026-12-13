@@ -814,7 +814,10 @@ func tb04OARPipeline(t *testing.T) *oar.GuardPipeline {
 			tb04PipelineErr = err
 			return
 		}
-		oar.InstallEngineDeclaration(declaration)
+		if err := oar.InstallEngineDeclaration(declaration); err != nil {
+			tb04PipelineErr = err
+			return
+		}
 		schemaDir := filepath.Join(filepath.Dir(root), "schemas")
 		loader, err := oar.NewLoader(schemaDir)
 		if err != nil {

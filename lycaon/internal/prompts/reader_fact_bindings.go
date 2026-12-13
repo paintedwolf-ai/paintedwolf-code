@@ -7,28 +7,14 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 // ReaderScalarKey is a typed identifier for one scalar Reader fact declared in reader-facts.yaml.
 type ReaderScalarKey[T any] struct {
 	Name string
 	Type string
-}
-
-// Read extracts a typed scalar value from a rendered Reader facts/vars map.
-func (k ReaderScalarKey[T]) Read(vars map[string]any) (T, bool) {
-	var zero T
-	if vars == nil {
-		return zero, false
-	}
-	raw, ok := conditions.DotPathGet(vars, k.Name)
-	if !ok {
-		return zero, false
-	}
-	v, ok := raw.(T)
-	return v, ok
 }
 
 // ReaderFamilyKey is a typed member accessor for one Reader family declared in reader-facts.yaml.
@@ -38,35 +24,6 @@ type ReaderFamilyKey[T any] struct {
 	Nested  bool
 	Over    string
 	Type    string
-}
-
-// MemberKey returns the public template variable name for member.
-func (k ReaderFamilyKey[T]) MemberKey(member string) string {
-	if k.Nested {
-		return k.Prefix + "." + member
-	}
-	return k.Prefix + member
-}
-
-// ReadMember extracts a typed family member value from a rendered Reader facts/vars map.
-func (k ReaderFamilyKey[T]) ReadMember(vars map[string]any, member string) (T, bool) {
-	var zero T
-	if vars == nil || strings.TrimSpace(member) == "" {
-		return zero, false
-	}
-	if k.Nested {
-		if m, ok := vars[k.Prefix].(map[string]T); ok {
-			v, exists := m[member]
-			return v, exists
-		}
-		if m, ok := vars[k.Prefix].(map[string]any); ok {
-			v, exists := m[member].(T)
-			return v, exists
-		}
-		return zero, false
-	}
-	v, ok := vars[k.Prefix+member].(T)
-	return v, ok
 }
 
 // ReaderFactSourceKind classifies the underlying observation source for a Reader fact.
@@ -461,6 +418,7 @@ func checkReaderRolesCovered(kind ReaderBindingKind, name string, regs []ReaderB
 type ReaderPublisher struct {
 	set           *ReaderBindingSet
 	role          string
+	offeredTools  map[string]bool
 	scalars       map[string]any
 	scalarPresent map[string]bool
 	scalarAuth    map[string]ReaderFactAuthority
@@ -468,6 +426,20 @@ type ReaderPublisher struct {
 	families      map[string]map[string]any
 	familyAuth    map[string]map[string]ReaderFactAuthority
 	familySource  map[string]map[string]string
+}
+
+func (p *ReaderPublisher) allowOfferedTools(offered map[string]bool) {
+	if p == nil || len(offered) == 0 {
+		return
+	}
+	if p.offeredTools == nil {
+		p.offeredTools = make(map[string]bool, len(offered))
+	}
+	for name, ok := range offered {
+		if ok && toolschema.ValidToolName(name) {
+			p.offeredTools[name] = true
+		}
+	}
 }
 
 // NewPublisher creates a request-scoped publisher for role (coordinator or worker).
@@ -571,7 +543,7 @@ func (p *ReaderPublisher) publishFamilyMemberValue(pattern, member string, value
 	if member == "" {
 		return fmt.Errorf("reader family %s: empty member name", pattern)
 	}
-	if !p.set.memberInDomain(spec, member) {
+	if !p.memberInDomain(spec, member) {
 		return fmt.Errorf("reader family %s: member %q is outside effective %s domain", pattern, member, spec.Over)
 	}
 	if !matchesReaderType(reg.Type, value) {
@@ -623,6 +595,13 @@ func (p *ReaderPublisher) selectFamily(pattern string) (ReaderBindingRegistratio
 	return ReaderBindingRegistration{}, fmt.Errorf("reader family %s: not applicable to role %q", pattern, p.role)
 }
 
+func (p *ReaderPublisher) memberInDomain(spec ReaderFactFamilySpec, member string) bool {
+	if p.set.memberInDomain(spec, member) {
+		return true
+	}
+	return spec.Pattern == ReaderFamilyProfileHas.Pattern && p.offeredTools[member]
+}
+
 func (s *ReaderBindingSet) memberInDomain(spec ReaderFactFamilySpec, member string) bool {
 	switch spec.Over {
 	case "tools":
@@ -639,11 +618,6 @@ func (s *ReaderBindingSet) memberInDomain(spec ReaderFactFamilySpec, member stri
 	default:
 		return false
 	}
-}
-
-// Present reports whether scalar name was explicitly published in this request.
-func (p *ReaderPublisher) Present(name string) bool {
-	return p != nil && p.scalarPresent[name]
 }
 
 // ApplyTo projects all published scalar and family facts onto out.
@@ -679,13 +653,6 @@ func (p *ReaderPublisher) ApplyTo(out map[string]any) {
 	}
 }
 
-// Project returns a new map containing all published scalar and family facts.
-func (p *ReaderPublisher) Project() map[string]any {
-	out := make(map[string]any, len(p.scalars))
-	p.ApplyTo(out)
-	return out
-}
-
 func matchesReaderType(typ string, value any) bool {
 	switch typ {
 	case "bool":
@@ -714,7 +681,9 @@ func cloneReaderValue(value any) any {
 		if v == nil {
 			return []string(nil)
 		}
-		return append([]string(nil), v...)
+		out := make([]string, len(v))
+		copy(out, v)
+		return out
 	case []map[string]any:
 		if v == nil {
 			return []map[string]any(nil)

@@ -71,7 +71,7 @@ type EngineDeclaration struct {
 	ExpressionNodesMax int  `yaml:"expression_nodes_max" json:"expression_nodes_max"`
 	SupportsChunk      bool `yaml:"supports_chunk" json:"supports_chunk"`
 
-	resolved *resolvedHostBindings
+	bindingCache *hostBindingsInit
 }
 
 // AnchorProfileMap is the published anchor profile map
@@ -122,6 +122,7 @@ func ParseEngineDeclarationShape(raw []byte) (*EngineDeclaration, error) {
 	if _, err := d.Environment(); err != nil {
 		return nil, err
 	}
+	d.attachBindingCache()
 	return &d, nil
 }
 
@@ -236,9 +237,21 @@ func (d *EngineDeclaration) UnsupportedCoreAnchors() []string {
 
 var installedDeclaration atomic.Pointer[EngineDeclaration]
 
-// InstallEngineDeclaration publishes the process declaration.
-func InstallEngineDeclaration(d *EngineDeclaration) {
+// InstallEngineDeclaration validates d's closed environment and host bindings
+// before publishing d as the process declaration. On error, the previously
+// installed declaration remains untouched.
+func InstallEngineDeclaration(d *EngineDeclaration) error {
+	if d == nil {
+		return fmt.Errorf("oar engine declaration: nil declaration")
+	}
+	if _, err := d.Environment(); err != nil {
+		return err
+	}
+	if err := d.requireHostBindings(); err != nil {
+		return err
+	}
 	installedDeclaration.Store(d)
+	return nil
 }
 
 // InstalledEngineDeclaration returns the installed or bundled declaration.
@@ -331,11 +344,7 @@ func installDeclarationRaw(schemaDir string, raw []byte) error {
 	if err := d.requireHostAdapters(); err != nil {
 		return err
 	}
-	if err := d.requireHostBindings(); err != nil {
-		return err
-	}
-	InstallEngineDeclaration(d)
-	return nil
+	return InstallEngineDeclaration(d)
 }
 
 // requireProfilesMatchCatalogue checks claimed profiles against the facts the

@@ -10,16 +10,30 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
-// resolvedHostBindings caches the validated BindingSet and precomputed reserved review-fact
-// names once per effective EngineDeclaration. Stored as an immutable pointer (never a
-// value-embedded mutex/Once) so cloning an EngineDeclaration cannot copy locks.
+// resolvedHostBindings is the immutable validated snapshot of one EngineDeclaration's
+// host bindings and precomputed reserved review-fact set.
 type resolvedHostBindings struct {
 	set            *BindingSet
 	reservedReview map[string]bool
 	err            error
 }
 
-var hostBindingsByDecl sync.Map // map[*EngineDeclaration]*resolvedHostBindings
+// hostBindingsInit is a declaration-owned single-flight initializer stored by pointer on
+// EngineDeclaration so cloning the struct never copies a sync.Once and never inherits
+// another declaration's snapshot (checked via decl pointer identity).
+// It must be attached at the single-goroutine construction/load boundary before sharing d.
+type hostBindingsInit struct {
+	decl *EngineDeclaration
+	once sync.Once
+	res  *resolvedHostBindings
+}
+
+func (h *hostBindingsInit) get(build func() *resolvedHostBindings) *resolvedHostBindings {
+	h.once.Do(func() {
+		h.res = build()
+	})
+	return h.res
+}
 
 // ReviewDetailSourceSymbol is the compiled producer symbol bound to declared review refusal facts.
 const ReviewDetailSourceSymbol = "github.com/lycaon/lycaon/internal/workflow/review.rejectSubmitVerdict"
@@ -106,42 +120,85 @@ func buildHostBindingRegistrations(
 }
 
 func engineIdentityRegistrations(env *oarcore.Environment) []BindingRegistration {
-	engineFacts := []struct {
-		name   string
-		kind   FactSourceKind
-		symbol string
-		cap    CapturePoint
-	}{
-		{"fire_count", SourceEngineCounter, "github.com/lycaon/lycaon/internal/oar.CounterStore", CaptureEngineCounter},
-		{"breaker_count", SourceEngineCounter, "github.com/lycaon/lycaon/internal/oar.CounterStore", CaptureEngineCounter},
-		{"same_code_reject_run", SourceEngineCounter, "github.com/lycaon/lycaon/internal/oar.CounterStore", CaptureEngineCounter},
-		{"same_call_run", SourceEngineCounter, "github.com/lycaon/lycaon/internal/oar.CounterStore", CaptureEngineCounter},
-		{"paintedwolf.anchor", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.publishOccurrenceAnchor", CaptureOccurrence},
-		{"paintedwolf.rejection_code", SourceTypedEvent, "github.com/lycaon/lycaon/internal/toolfeedback.ApplyToolRejectObservations", CaptureOccurrence},
-		{"paintedwolf.tool_profile", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.GuardContext", CaptureOccurrence},
-		{"paintedwolf.session_posture", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.GuardContext", CaptureOccurrence},
-		{"paintedwolf.principal", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.GuardContext", CaptureOccurrence},
-		{"paintedwolf.principal_roles", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.GuardContext", CaptureOccurrence},
-		{"paintedwolf.credential_decisions", SourceEngineCounter, "github.com/lycaon/lycaon/internal/oar.CounterStore", CaptureEngineCounter},
+	allAnchors := FactApplicability{AllApplicableAnchors: true}
+	counterSrc := FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.CounterStore", Kind: SourceEngineCounter}
+	anchorSrc := FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.publishOccurrenceAnchor", Kind: SourceTypedEvent}
+	rejectSrc := FactSource{Symbol: "github.com/lycaon/lycaon/internal/toolfeedback.ApplyToolRejectObservations", Kind: SourceTypedEvent}
+	guardSrc := FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.GuardContext", Kind: SourceTypedEvent}
+
+	candidates := []BindingRegistration{
+		ScalarBinding(NewFactKey[int64]("fire_count", oarcore.TypeInt), counterSrc, allAnchors, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[int64]("breaker_count", oarcore.TypeInt), counterSrc, allAnchors, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[int64]("same_code_reject_run", oarcore.TypeInt), counterSrc, allAnchors, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[int64]("same_call_run", oarcore.TypeInt), counterSrc, allAnchors, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[string]("paintedwolf.anchor", oarcore.TypeString), anchorSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[string]("paintedwolf.rejection_code", oarcore.TypeString), rejectSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[string]("paintedwolf.tool_profile", oarcore.TypeString), guardSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[string]("paintedwolf.session_posture", oarcore.TypeString), guardSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[string]("paintedwolf.principal", oarcore.TypeString), guardSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[[]string]("paintedwolf.principal_roles", oarcore.TypeListString), guardSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[int64]("paintedwolf.credential_decisions", oarcore.TypeInt), counterSrc, allAnchors, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
 	}
-	out := make([]BindingRegistration, 0, len(engineFacts))
-	for _, item := range engineFacts {
-		decl, ok := env.Facts[item.name]
-		if !ok {
+	out := make([]BindingRegistration, 0, len(candidates))
+	for _, reg := range candidates {
+		if _, ok := env.Facts[reg.Name]; !ok {
 			continue
 		}
-		out = append(out, BindingRegistration{
-			Kind:          BindingKindFact,
-			Name:          item.name,
-			FactType:      decl.Type,
-			Source:        FactSource{Symbol: item.symbol, Kind: item.kind},
-			Applicability: FactApplicability{AllApplicableAnchors: true},
-			Capture:       item.cap,
-			Absence:       AbsenceZeroDefault,
-			Authority:     AuthorityEngine,
-		})
+		out = append(out, reg)
 	}
 	return out
+}
+
+// typedReviewDetailBinding pairs one compiled FactKey[T] registration (never copied from
+// env.Facts) with a typed publish closure that writes through PublishFact[T] using that
+// exact same key.
+type typedReviewDetailBinding struct {
+	registration BindingRegistration
+	publish      func(sp *SourcePublisher, raw any) error
+}
+
+func bindReviewDetail[T any](
+	detailKey string,
+	key FactKey[T],
+	extract func(raw any) (T, bool),
+) typedReviewDetailBinding {
+	src := FactSource{
+		Symbol:      ReviewDetailSourceSymbol,
+		Kind:        SourceReviewDetail,
+		Description: fmt.Sprintf("review refusal detail %q", detailKey),
+	}
+	app := FactApplicability{Anchors: []string{AnchorToolRejected}}
+	return typedReviewDetailBinding{
+		registration: ScalarBinding(key, src, app, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
+		publish: func(sp *SourcePublisher, raw any) error {
+			val, ok := extract(raw)
+			if !ok {
+				return fmt.Errorf("oar binding %s: value of type %T does not match declared type %s", key.Name, raw, key.Type)
+			}
+			return PublishFact(sp, key, val)
+		},
+	}
+}
+
+func extractReviewString(raw any) (string, bool) {
+	v, ok := raw.(string)
+	return v, ok
+}
+
+func extractReviewStringList(raw any) ([]string, bool) {
+	v, ok := raw.([]string)
+	return v, ok
+}
+
+func extractReviewInt(raw any) (int64, bool) {
+	switch v := raw.(type) {
+	case int:
+		return int64(v), true
+	case int64:
+		return v, true
+	default:
+		return 0, false
+	}
 }
 
 func reviewDetailRegistrations(decl *EngineDeclaration, env *oarcore.Environment) ([]BindingRegistration, error) {
@@ -157,6 +214,11 @@ func reviewDetailRegistrations(decl *EngineDeclaration, env *oarcore.Environment
 		if !ok {
 			return nil, fmt.Errorf("oar host bindings: review detail fact %s missing from environment", f.Name)
 		}
+		if typed, ok := shippedReviewDetailBindings[f.Name]; ok {
+			out = append(out, typed.registration)
+			continue
+		}
+		// Dynamic custom-declaration review detail extension.
 		out = append(out, BindingRegistration{
 			Kind:     BindingKindFact,
 			Name:     f.Name,
@@ -282,32 +344,50 @@ func resolveHostBindingsOnce(d *EngineDeclaration) *resolvedHostBindings {
 	}
 }
 
+// attachBindingCache initializes the declaration-scoped single-flight cache.
+// Callers must invoke it only at single-goroutine construction/load boundaries before
+// sharing d across goroutines.
+func (d *EngineDeclaration) attachBindingCache() {
+	if d == nil {
+		return
+	}
+	if d.bindingCache == nil || d.bindingCache.decl != d {
+		d.bindingCache = &hostBindingsInit{decl: d}
+	}
+}
+
+// ResolveHostBindings binds and validates host bindings once on d. Call before
+// sharing a shallow-copied or directly constructed EngineDeclaration across goroutines.
+func (d *EngineDeclaration) ResolveHostBindings() (*BindingSet, error) {
+	if d == nil {
+		return nil, fmt.Errorf("oar host bindings: nil engine declaration")
+	}
+	d.attachBindingCache()
+	res := d.resolvedHostBindings()
+	return res.set, res.err
+}
+
 func (d *EngineDeclaration) resolvedHostBindings() *resolvedHostBindings {
 	if d == nil {
 		return &resolvedHostBindings{err: fmt.Errorf("oar host bindings: nil engine declaration")}
 	}
-	if d.resolved != nil {
-		return d.resolved
+	if c := d.bindingCache; c != nil && c.decl == d {
+		return c.get(func() *resolvedHostBindings {
+			return resolveHostBindingsOnce(d)
+		})
 	}
-	if cached, ok := hostBindingsByDecl.Load(d); ok {
-		return cached.(*resolvedHostBindings)
-	}
-	fresh := resolveHostBindingsOnce(d)
-	actual, _ := hostBindingsByDecl.LoadOrStore(d, fresh)
-	return actual.(*resolvedHostBindings)
+	// Shallow-copied or raw struct-literal declaration without ResolveHostBindings:
+	// compute without mutating d, inheriting another declaration's snapshot, or retaining globally.
+	return resolveHostBindingsOnce(d)
 }
 
 func (d *EngineDeclaration) requireHostBindings() error {
-	res := resolveHostBindingsOnce(d)
-	if res.err != nil {
-		return res.err
-	}
-	d.resolved = res
-	return nil
+	_, err := d.ResolveHostBindings()
+	return err
 }
 
-// HostBindingSet returns the validated BindingSet for d, resolving and caching it once
-// per effective EngineDeclaration across bundled, default, and custom paths.
+// HostBindingSet returns the validated BindingSet for d, resolving once per initialized
+// EngineDeclaration without retaining dropped declarations in any process-global map.
 func (d *EngineDeclaration) HostBindingSet() (*BindingSet, error) {
 	res := d.resolvedHostBindings()
 	return res.set, res.err
@@ -366,9 +446,19 @@ func publishTypedReviewFacts(gc *GuardContext, decl *EngineDeclaration, reserved
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if err := pub.publishBoundValue(name, gc.ReviewObservation.values[name], srcPub.sourceSymbol); err != nil {
-			return fmt.Errorf("oar review binding: %w", err)
+		raw := gc.ReviewObservation.values[name]
+		var pubErr error
+		if typed, ok := shippedReviewDetailBindings[name]; ok {
+			pubErr = typed.publish(srcPub, raw)
+		} else {
+			pubErr = pub.publishBoundValue(name, raw, srcPub.sourceSymbol)
 		}
+		if pubErr != nil {
+			return fmt.Errorf("oar review binding: %w", pubErr)
+		}
+	}
+	if err := pub.ValidateRequired(); err != nil {
+		return fmt.Errorf("oar review binding: %w", err)
 	}
 	for name, val := range pub.Project() {
 		out[name] = val

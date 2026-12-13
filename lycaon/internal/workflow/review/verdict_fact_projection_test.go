@@ -37,16 +37,16 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 	plane := toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(hints), nil)}
 
 	scenarios := []struct {
-		name              string
-		reason            string
-		expectedCall      string
-		terminalValue     string
-		attempt           int
-		iterationCap      int
-		missingReviewers  []string
-		uncitedReviewers  []string
-		ungroundedSample  []string
-		observedHandles   []string
+		name             string
+		reason           string
+		expectedCall     string
+		terminalValue    string
+		attempt          int
+		iterationCap     int
+		missingReviewers []string
+		uncitedReviewers []string
+		ungroundedSample []string
+		observedHandles  []string
 	}{
 		{
 			name:             "scenario_alpha",
