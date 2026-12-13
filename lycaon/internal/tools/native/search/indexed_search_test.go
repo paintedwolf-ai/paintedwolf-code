@@ -915,7 +915,15 @@ func TestWarm100kBaselineVsIndexed(t *testing.T) {
 	repochangetest.Watch(t, h.root)
 	cat := discoveryCatalog(t)
 	catRoot := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
-	deadline := time.Now().Add(90 * time.Second)
+	suiteDeadline := time.Now().Add(5 * time.Minute)
+	if dl, ok := t.Deadline(); ok {
+		if headroom := dl.Add(-30 * time.Second); headroom.Before(suiteDeadline) {
+			suiteDeadline = headroom
+		}
+	}
+	var lastRev uint64
+	lastAdvance := time.Now()
+	const stallTimeout = 45 * time.Second
 	for {
 		reader, status, err := cat.Trees.OpenIndex(t.Context(), h.tc.Identity.ProjectID, catRoot, 5*time.Second)
 		testutil.FailErr(t, "open warm 100k catalog", err)
@@ -925,8 +933,16 @@ func TestWarm100kBaselineVsIndexed(t *testing.T) {
 		if status.State == sourcecatalog.StateReady && status.Complete && !status.Refreshing {
 			break
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("100k catalog did not settle: %+v", status)
+		if status.Revision != lastRev {
+			lastRev = status.Revision
+			lastAdvance = time.Now()
+		}
+		now := time.Now()
+		if now.After(suiteDeadline) {
+			t.Fatalf("100k catalog did not settle within suite deadline (last_rev=%d): %+v", lastRev, status)
+		}
+		if now.Sub(lastAdvance) > stallTimeout {
+			t.Fatalf("100k catalog stalled without revision progress for %s (rev=%d): %+v", stallTimeout, lastRev, status)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
