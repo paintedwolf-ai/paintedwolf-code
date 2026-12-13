@@ -327,7 +327,12 @@ func buildPortablePythonRequest(
 		AllowExternalExec:  allowedEffects.Allows(pyEffectExternalExec),
 	}
 	if tc.Host.SessionOutputViews != nil && strings.TrimSpace(tc.Host.SessionOutputDir) != "" {
-		_ = tc.Host.SessionOutputViews.EnsureSessionViews(ctx, tc.Identity.SessionID, tc.Host.SessionOutputDir)
+		if err := tc.Host.SessionOutputViews.EnsureSessionViews(ctx, tc.Identity.SessionID, tc.Host.SessionOutputDir); err != nil {
+			// Withhold the @output mount and its environment binding when view
+			// verification/repair fails so the Python guest cannot consume
+			// unverified or stale files, while preserving unaffected workspace reads.
+			tc.Host.SessionOutputDir = ""
+		}
 	}
 	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, readOnly)
 

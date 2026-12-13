@@ -80,7 +80,16 @@ func (m *Manager) EnsureSessionViews(ctx context.Context, sessionID, outputDir s
 		unlock := m.lockView(sessionID, view.RelPath)
 		repairErr := m.verifyAndRepairLocked(ctx, view, outputDir, false)
 		unlock()
-		if repairErr != nil && !errors.Is(repairErr, ErrOutputViewUnavailable) && !errors.Is(repairErr, ErrQuotaExceeded) {
+		if repairErr != nil {
+			if errors.Is(repairErr, ErrOutputViewUnavailable) || errors.Is(repairErr, ErrQuotaExceeded) {
+				// Only allow continuing past an unavailable/quota view when
+				// cleanup confirmed no stale or damaged derived file remains.
+				abs := filepath.Join(outputDir, filepath.FromSlash(view.RelPath))
+				if _, statErr := os.Lstat(abs); !errors.Is(statErr, fs.ErrNotExist) {
+					return fmt.Errorf("%w: damaged derived file remains: %v", repairErr, statErr)
+				}
+				continue
+			}
 			return repairErr
 		}
 	}
@@ -104,20 +113,17 @@ func (m *Manager) verifyAndRepairLocked(ctx context.Context, view View, outputDi
 	}
 
 	if err := m.checkRepairQuota(ctx, view); err != nil {
-		m.removeTamperedDerived(view, outputDir)
-		return err
+		return errors.Join(err, m.removeTamperedDerived(view, outputDir))
 	}
 	if err := m.materializeViewLocked(ctx, view, outputDir); err != nil {
-		m.removeTamperedDerived(view, outputDir)
-		return err
+		return errors.Join(err, m.removeTamperedDerived(view, outputDir))
 	}
 	res, err := m.database.ExecContext(ctx, `UPDATE session_output_views SET materialized = 1 WHERE host_id = ? AND session_id = ?`, view.HostID, view.SessionID)
 	if err != nil {
 		return err
 	}
 	if affected, affErr := res.RowsAffected(); affErr != nil || affected != 1 {
-		m.removeTamperedDerived(view, outputDir)
-		return ErrOutputViewNotFound
+		return errors.Join(ErrOutputViewNotFound, m.removeTamperedDerived(view, outputDir))
 	}
 	return nil
 }
@@ -212,9 +218,9 @@ func readVerifiedBlobToSpool(ctx context.Context, blobPath, blobRelPath, expecte
 	return spool, nil
 }
 
-func (m *Manager) removeTamperedDerived(view View, outputDir string) {
+func (m *Manager) removeTamperedDerived(view View, outputDir string) error {
 	m.deleteCachedStat(view.SessionID, view.RelPath)
-	_ = scratch.RemoveResultOutput(outputDir, view.HostID)
+	return scratch.RemoveResultOutput(outputDir, view.HostID)
 }
 
 func (m *Manager) lookupByRelPath(ctx context.Context, sessionID, relPath string) (View, bool, error) {
