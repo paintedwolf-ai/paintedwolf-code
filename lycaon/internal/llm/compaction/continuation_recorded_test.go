@@ -118,7 +118,7 @@ func TestRecordedContinuationRenderMatrix(t *testing.T) {
 				record.Reason, record.SummaryThroughOrd = "summarized", record.ThroughOrd
 				record.Summary.Facts = []string{"Inventory checks passed."}
 				if tc.level == "references" {
-					record.Summary.Pending = []string{strings.Repeat("Inventory coverage remains under review. ", 4)}
+					record.Summary.Facts = append(record.Summary.Facts, strings.Repeat("Inventory coverage observed in detail. ", 6))
 				}
 			case tc.name == "zero recorded rows":
 				record.Sources, record.RecordedRows = nil, 0

@@ -12,9 +12,7 @@ import (
 func appendSummaryPage(summary, page compactionSummary) compactionSummary {
 	summary.Facts = appendSummaryItems(summary.Facts, page.Facts, 16)
 	summary.Completed = appendSummaryItems(summary.Completed, page.Completed, 10)
-	summary.Pending = appendSummaryItems(summary.Pending, page.Pending, 10)
 	summary.Reacquire = appendSummaryItems(summary.Reacquire, page.Reacquire, 16)
-	summary.Constraints = appendSummaryItems(summary.Constraints, page.Constraints, 10)
 	summary.SourceContext = sourceref.Merge(summary.SourceContext, page.SourceContext)
 	return summary
 }
@@ -42,11 +40,9 @@ func synthesisContext(record *messageview.Continuation, budget int) *messageview
 	prior := priorSummary(record)
 	for limit := 16; limit > 0; limit-- {
 		clues := messageview.ContinuationSummary{
-			Facts:       prior.Facts[:min(limit, len(prior.Facts))],
-			Completed:   prior.Completed[:min(limit, len(prior.Completed))],
-			Pending:     prior.Pending[:min(limit, len(prior.Pending))],
-			Reacquire:   prior.Reacquire[:min(limit, len(prior.Reacquire))],
-			Constraints: prior.Constraints[:min(limit, len(prior.Constraints))],
+			Facts:     prior.Facts[:min(limit, len(prior.Facts))],
+			Completed: prior.Completed[:min(limit, len(prior.Completed))],
+			Reacquire: prior.Reacquire[:min(limit, len(prior.Reacquire))],
 		}
 		raw, _ := json.Marshal(clues) //nolint:errchkjson // Clues contain only strings.
 		if tokenest.FromUnitCount(len(raw), tokenest.DefaultDivisor) <= budget {

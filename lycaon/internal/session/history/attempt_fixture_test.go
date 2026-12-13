@@ -81,7 +81,7 @@ func (c *virtualClock) pending() []time.Duration {
 }
 
 func summaryAnswer(facts ...string) (string, error) {
-	raw, err := json.Marshal(map[string][]string{"facts": facts, "completed": {}, "pending": {}, "reacquire": {}, "constraints": {}})
+	raw, err := json.Marshal(map[string][]string{"facts": facts, "completed": {}, "reacquire": {}})
 	return string(raw), err
 }
 

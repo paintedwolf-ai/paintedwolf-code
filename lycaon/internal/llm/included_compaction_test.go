@@ -62,7 +62,7 @@ type captureCompactionSummarizer struct {
 
 func (c *captureCompactionSummarizer) Summarize(_ context.Context, _, userPrompt string, _ int) (string, error) {
 	c.prompts = append(c.prompts, userPrompt)
-	return `{"facts":["captured"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
+	return `{"facts":["captured"],"completed":[],"reacquire":[]}`, nil
 }
 
 func TestCompactionPromptPlacesCoveredSourceBeforeInstructions(t *testing.T) {

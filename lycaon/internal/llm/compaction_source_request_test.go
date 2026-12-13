@@ -20,7 +20,7 @@ import (
 
 func TestCompactionExternalProviderReceivesEvidenceWithoutLiveTools(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	external := &captureProvider{id: "external", response: `{"facts":["inspected unique-source.go"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`}
+	external := &captureProvider{id: "external", response: `{"facts":["inspected unique-source.go"],"completed":[],"reacquire":[]}`}
 	local := &captureProvider{id: IncludedProviderID}
 	registry := newTestRegistry()
 	testutil.FailErr(t, "register external", registry.Register(external))
@@ -107,7 +107,7 @@ func TestCompactionBudgetGuardReducesPagesOrRetainsReferences(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	for _, impossible := range []bool{false, true} {
 		t.Run(fmt.Sprint(impossible), func(t *testing.T) {
-			provider := &captureProvider{id: "bounded", response: `{"facts":["observed"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`}
+			provider := &captureProvider{id: "bounded", response: `{"facts":["observed"],"completed":[],"reacquire":[]}`}
 			registry := &Registry{}
 			registry.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 				Providers: map[string]modelcall.Provider{"bounded": provider},

@@ -2,7 +2,9 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,6 +34,23 @@ func TestRegistrySummarizerRequestsCompactionSchema(t *testing.T) {
 	}
 	if provider.last.ResponseFormat == nil || provider.last.ResponseFormat.Name != "compaction_summary" {
 		t.Fatalf("response format = %+v", provider.last.ResponseFormat)
+	}
+	var schema struct {
+		AdditionalProperties bool                       `json:"additionalProperties"`
+		Required             []string                   `json:"required"`
+		Properties           map[string]json.RawMessage `json:"properties"`
+	}
+	testutil.FailErr(t, "decode provider request schema", json.Unmarshal(provider.last.ResponseFormat.Schema, &schema))
+	wantFields := []string{"completed", "facts", "reacquire"}
+	gotRequired := append([]string(nil), schema.Required...)
+	slices.Sort(gotRequired)
+	gotProps := make([]string, 0, len(schema.Properties))
+	for name := range schema.Properties {
+		gotProps = append(gotProps, name)
+	}
+	slices.Sort(gotProps)
+	if schema.AdditionalProperties || !slices.Equal(gotRequired, wantFields) || !slices.Equal(gotProps, wantFields) {
+		t.Fatalf("schema additionalProperties=%t required=%v properties=%v, want exact %v", schema.AdditionalProperties, gotRequired, gotProps, wantFields)
 	}
 	if provider.last.MaxTokens != 321 {
 		t.Fatalf("MaxTokens = %d", provider.last.MaxTokens)

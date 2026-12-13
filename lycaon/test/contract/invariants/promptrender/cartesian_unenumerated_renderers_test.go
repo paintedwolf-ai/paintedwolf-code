@@ -420,7 +420,7 @@ type capturePromptSummarizer struct {
 
 func (c *capturePromptSummarizer) Summarize(_ context.Context, _, userPrompt string, _ int) (string, error) {
 	c.prompts = append(c.prompts, userPrompt)
-	return `{"facts":["observed"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
+	return `{"facts":["observed"],"completed":[],"reacquire":[]}`, nil
 }
 
 // GAP-21: compaction summary page preserves attachment provenance and distinguishes

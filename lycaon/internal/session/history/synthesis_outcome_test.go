@@ -178,6 +178,6 @@ func synthesisOutcomeModel(t *testing.T, mem *store.Repositories, sessionID stri
 		case "provider error":
 			return "", errors.New("fixture provider error")
 		}
-		return `{"facts":["Accepted observation"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
+		return `{"facts":["Accepted observation"],"completed":[],"reacquire":[]}`, nil
 	}}
 }
