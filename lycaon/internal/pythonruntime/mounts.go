@@ -14,14 +14,6 @@ var reservedGuestSubtrees = [...]string{
 	GuestControlBridgeMount,
 }
 
-// ReservedGuestSubtrees returns the complete guest subtrees reserved for the
-// verified Python runtime image, virtual devices, and host control bridge.
-func ReservedGuestSubtrees() []string {
-	out := make([]string, len(reservedGuestSubtrees))
-	copy(out, reservedGuestSubtrees[:])
-	return out
-}
-
 // IsReservedGuestPath reports whether guestPath equals or lies beneath a
 // reserved guest runtime, device, or control-bridge subtree.
 func IsReservedGuestPath(guestPath string) bool {

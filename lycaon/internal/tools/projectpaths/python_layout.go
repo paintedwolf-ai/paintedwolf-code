@@ -82,12 +82,6 @@ type PythonBoundTarget struct {
 	IsDir           bool
 }
 
-// IsPythonReservedPath reports whether guestPath equals or lies beneath a
-// reserved guest runtime, device, or bridge subtree.
-func IsPythonReservedPath(guestPath string) bool {
-	return pythonruntime.IsReservedGuestPath(guestPath)
-}
-
 // BuildPythonLayout constructs the caller's immutable Python invocation layout
 // from attached/draft roots and session scratch/output areas.
 func BuildPythonLayout(tc tools.ToolContext, readOnly bool) PythonLayout {
@@ -124,7 +118,7 @@ func BuildPythonLayout(tc tools.ToolContext, readOnly bool) PythonLayout {
 			Active:      root.ID == active.ID,
 			Usable:      true,
 		}
-		if IsPythonReservedPath(logical) {
+		if pythonruntime.IsReservedGuestPath(logical) {
 			entry.Usable = false
 			entry.BlockedReason = PythonMountBlockedReserved
 		}
@@ -146,7 +140,7 @@ func BuildPythonLayout(tc tools.ToolContext, readOnly bool) PythonLayout {
 			ReadOnly:    readOnly,
 			Usable:      true,
 		}
-		if IsPythonReservedPath(scratchDir) {
+		if pythonruntime.IsReservedGuestPath(scratchDir) {
 			entry.Usable = false
 			entry.BlockedReason = PythonMountBlockedReserved
 		}
@@ -165,7 +159,7 @@ func BuildPythonLayout(tc tools.ToolContext, readOnly bool) PythonLayout {
 			ReadOnly:    true,
 			Usable:      true,
 		}
-		if IsPythonReservedPath(outputDir) {
+		if pythonruntime.IsReservedGuestPath(outputDir) {
 			entry.Usable = false
 			entry.BlockedReason = PythonMountBlockedReserved
 		}
@@ -290,7 +284,7 @@ func (l PythonLayout) IsBlockedPath(guestPath string) bool {
 // outside every usable mount.
 func (l PythonLayout) MatchAbsolute(guestPath string) (PythonMountEntry, string, bool) {
 	cleaned := normalizeGuestPosix(guestPath)
-	if cleaned == "" || IsPythonReservedPath(cleaned) || l.IsBlockedPath(cleaned) {
+	if cleaned == "" || pythonruntime.IsReservedGuestPath(cleaned) || l.IsBlockedPath(cleaned) {
 		return PythonMountEntry{}, "", false
 	}
 	var (
@@ -549,7 +543,7 @@ func probeConfinedEntryIdentity(entry PythonMountEntry, rel string) (string, fs.
 
 func validatePythonDirTarget(submitted string, entry PythonMountEntry, rel string) (PythonBoundTarget, error) {
 	guestPath := joinGuestPosix(entry.LogicalDir, rel)
-	if IsPythonReservedPath(guestPath) {
+	if pythonruntime.IsReservedGuestPath(guestPath) {
 		return PythonBoundTarget{}, &toolrejection.ToolReject{
 			Code: "CWD_OUT_OF_SCOPE",
 			Data: map[string]any{"cwd": submitted, "tool": "python"},
@@ -579,7 +573,7 @@ func resolvePythonField(tc tools.ToolContext, layout PythonLayout, baseCWD *Pyth
 	// Leading "./" selects an ordinary literal filename relative to cwd even
 	// when its next component begins with "@" or "$".
 	if strings.HasPrefix(raw, "./") {
-		return resolveRelativePythonField(layout, baseCWD, strings.TrimPrefix(raw, "./"), raw, forScript)
+		return resolveRelativePythonField(layout, baseCWD, strings.TrimPrefix(raw, "./"))
 	}
 
 	// Variable expansion: $name[/sub] or ${name}[/sub].
@@ -595,7 +589,7 @@ func resolvePythonField(tc tools.ToolContext, layout PythonLayout, baseCWD *Pyth
 	// Absolute host path.
 	if strings.HasPrefix(raw, "/") {
 		cleaned := normalizeGuestPosix(raw)
-		if IsPythonReservedPath(cleaned) || layout.IsBlockedPath(cleaned) {
+		if pythonruntime.IsReservedGuestPath(cleaned) || layout.IsBlockedPath(cleaned) {
 			return PythonMountEntry{}, "", "unavailable", nil
 		}
 		entry, rel, ok := layout.MatchAbsolute(cleaned)
@@ -609,7 +603,7 @@ func resolvePythonField(tc tools.ToolContext, layout PythonLayout, baseCWD *Pyth
 	}
 
 	// Unqualified relative operand.
-	return resolveRelativePythonField(layout, baseCWD, raw, raw, forScript)
+	return resolveRelativePythonField(layout, baseCWD, raw)
 }
 
 func resolveVariablePythonField(tc tools.ToolContext, layout PythonLayout, raw string, forScript bool) (PythonMountEntry, string, string, error) {
@@ -623,7 +617,7 @@ func resolveVariablePythonField(tc tools.ToolContext, layout PythonLayout, raw s
 	// Check usable entries first (variables are case-sensitive).
 	for _, e := range layout.Usable {
 		if e.Variable == varName {
-			return bindRootedSubpath(layout, e, sub, raw, forScript)
+			return bindRootedSubpath(layout, e, sub)
 		}
 	}
 	// Check if the variable matched a blocked (reserved/ambiguous) entry.
@@ -650,7 +644,7 @@ func resolveLabelPythonField(layout PythonLayout, raw string, forScript bool) (P
 	label, sub, _ := strings.Cut(rest, "/")
 	for _, e := range layout.Usable {
 		if strings.EqualFold(e.Label, label) {
-			return bindRootedSubpath(layout, e, sub, raw, forScript)
+			return bindRootedSubpath(layout, e, sub)
 		}
 	}
 	for _, e := range layout.Entries {
@@ -664,16 +658,13 @@ func resolveLabelPythonField(layout PythonLayout, raw string, forScript bool) (P
 	return PythonMountEntry{}, "", "outside", nil
 }
 
-func bindRootedSubpath(layout PythonLayout, entry PythonMountEntry, sub, raw string, forScript bool) (PythonMountEntry, string, string, error) {
+func bindRootedSubpath(layout PythonLayout, entry PythonMountEntry, sub string) (PythonMountEntry, string, string, error) {
 	rel, ok := cleanConfinedSubpath(sub)
 	if !ok {
-		if forScript {
-			return PythonMountEntry{}, "", "outside", nil
-		}
 		return PythonMountEntry{}, "", "outside", nil
 	}
 	guestPath := joinGuestPosix(entry.LogicalDir, rel)
-	if IsPythonReservedPath(guestPath) || layout.IsBlockedPath(guestPath) {
+	if pythonruntime.IsReservedGuestPath(guestPath) || layout.IsBlockedPath(guestPath) {
 		return PythonMountEntry{}, "", "unavailable", nil
 	}
 	// If a more specific nested mount covers this subpath, select it so nested
@@ -684,7 +675,7 @@ func bindRootedSubpath(layout PythonLayout, entry PythonMountEntry, sub, raw str
 	return entry, rel, "", nil
 }
 
-func resolveRelativePythonField(layout PythonLayout, baseCWD *PythonBoundTarget, relRaw, raw string, forScript bool) (PythonMountEntry, string, string, error) {
+func resolveRelativePythonField(layout PythonLayout, baseCWD *PythonBoundTarget, relRaw string) (PythonMountEntry, string, string, error) {
 	var baseGuest string
 	if baseCWD != nil && baseCWD.GuestPath != "" {
 		baseGuest = baseCWD.GuestPath
@@ -694,7 +685,7 @@ func resolveRelativePythonField(layout PythonLayout, baseCWD *PythonBoundTarget,
 		return PythonMountEntry{}, "", "outside", nil
 	}
 	joined := normalizeGuestPosix(path.Join(baseGuest, relRaw))
-	if IsPythonReservedPath(joined) || layout.IsBlockedPath(joined) {
+	if pythonruntime.IsReservedGuestPath(joined) || layout.IsBlockedPath(joined) {
 		return PythonMountEntry{}, "", "unavailable", nil
 	}
 	entry, rel, ok := layout.MatchAbsolute(joined)

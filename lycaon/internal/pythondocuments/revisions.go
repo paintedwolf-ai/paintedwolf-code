@@ -73,11 +73,6 @@ type RevisionPinTable struct {
 	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey
 }
 
-// NewRevisionPinTable creates an empty RevisionPinTable.
-func NewRevisionPinTable(now func() time.Time) *RevisionPinTable {
-	return NewRevisionPinTableWithKeyFn(now, nil)
-}
-
 // NewRevisionPinTableWithKeyFn creates an empty RevisionPinTable using keyFn
 // to map targets to canonical keys (supporting per-root name folding).
 func NewRevisionPinTableWithKeyFn(now func() time.Time, keyFn func(pythonruntime.CanonicalTarget) CanonicalKey) *RevisionPinTable {

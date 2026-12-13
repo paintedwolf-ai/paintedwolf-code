@@ -357,23 +357,6 @@ func (h *nativeWASIHost) handlePathSymlink(mem []byte, args []uint64) uint32 {
 	return sysErrnoToWASI(dirEntry.fs.Symlink(string(oldBytes), newRel))
 }
 
-func resolveWasiTimes(clk Clock, atim, mtim int64, fstFlags uint32) (int64, int64) {
-	now := clk.Now().UnixNano()
-	outA := experimentalsys.UTIME_OMIT
-	outM := experimentalsys.UTIME_OMIT
-	if fstFlags&1 != 0 {
-		outA = atim
-	} else if fstFlags&2 != 0 {
-		outA = now
-	}
-	if fstFlags&4 != 0 {
-		outM = mtim
-	} else if fstFlags&8 != 0 {
-		outM = now
-	}
-	return outA, outM
-}
-
 func sysErrnoToWASI(e experimentalsys.Errno) uint32 {
 	switch e {
 	case 0:

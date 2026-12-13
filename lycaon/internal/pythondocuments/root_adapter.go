@@ -359,8 +359,8 @@ func relPathDepth(rel string) int {
 	return strings.Count(c, "/") + 1
 }
 
-func bestMountForSpelling(mountList []RootSpec, cleaned string) (best RootSpec, bestRel string, bestDepth int, found bool, conflict bool) {
-	bestDepth = -1
+func bestMountForSpelling(mountList []RootSpec, cleaned string) (best RootSpec, bestRel string, found bool, conflict bool) {
+	bestDepth := -1
 	for _, r := range mountList {
 		for _, base := range []string{r.GuestPath, r.PhysicalDir} {
 			bp := path.Clean(base)
@@ -383,7 +383,7 @@ func bestMountForSpelling(mountList []RootSpec, cleaned string) (best RootSpec, 
 			}
 		}
 	}
-	return best, bestRel, bestDepth, found, conflict
+	return best, bestRel, found, conflict
 }
 
 // matchAbsoluteGuestPath resolves an absolute host-spelled guest path against
@@ -398,7 +398,7 @@ func matchAbsoluteGuestPath(mountList []RootSpec, blockedPaths []string, sharedT
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
 	}
 
-	best, bestRel, _, found, conflict := bestMountForSpelling(mountList, cleaned)
+	best, bestRel, found, conflict := bestMountForSpelling(mountList, cleaned)
 	if conflict {
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
 	}
@@ -425,7 +425,7 @@ func matchAbsoluteGuestPath(mountList []RootSpec, blockedPaths []string, sharedT
 				continue
 			}
 			seen[cand] = struct{}{}
-			m2, rel2, _, found2, conflict2 := bestMountForSpelling(mountList, cand)
+			m2, rel2, found2, conflict2 := bestMountForSpelling(mountList, cand)
 			if conflict2 {
 				return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
 			}
