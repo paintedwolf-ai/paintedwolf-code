@@ -2,14 +2,17 @@ package native
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
@@ -106,4 +109,149 @@ func TestPythonMutationDoorSetTimesPreconditionsAndTwoActors(t *testing.T) {
 	if err != nil || !infoAfter.ModTime().UTC().Equal(winnerTime) {
 		t.Fatalf("winner mtime was clobbered: got %v, want %v", infoAfter.ModTime().UTC(), winnerTime)
 	}
+}
+
+type stubSetTimesEditor struct {
+	doc   tools.EditorDocumentText
+	found bool
+}
+
+func (s *stubSetTimesEditor) OpenDocument(_ context.Context, _, _, _, _ string) (tools.EditorDocumentText, bool, error) {
+	if !s.found {
+		return tools.EditorDocumentText{}, false, nil
+	}
+	return s.doc, true, nil
+}
+
+func (s *stubSetTimesEditor) ApplyAgentWrite(_ context.Context, _ tools.EditorWriteRequest) (tools.EditorWriteResult, error) {
+	return tools.EditorWriteResult{}, nil
+}
+
+func (s *stubSetTimesEditor) RecordAgentRead(_, _, _ string, _ documentcore.ReadBasis) {}
+func (s *stubSetTimesEditor) FreezeAgentReads(_, _ string) map[string]documentcore.ReadBasis {
+	return nil
+}
+func (s *stubSetTimesEditor) VisitUnsavedDocuments(_ context.Context, _, _, _, _ string, _ bool, fn func(tools.EditorDocumentState) error) error {
+	if s.found && (s.doc.Dirty || s.doc.Diverged) {
+		return fn(tools.EditorDocumentState{
+			ID:       s.doc.ID,
+			RootID:   s.doc.RootID,
+			Path:     s.doc.Path,
+			Revision: s.doc.Revision,
+			Dirty:    s.doc.Dirty,
+			Diverged: s.doc.Diverged,
+		})
+	}
+	return nil
+}
+
+func TestPythonMutationDoorSetTimesReplacedBackingFileAndEditorIdentity(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "doc.txt")
+	testutil.FailErr(t, "write doc.txt", os.WriteFile(filePath, []byte("same-bytes\n"), 0o644))
+	initialTime := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+	testutil.FailErr(t, "chtimes initial", os.Chtimes(filePath, initialTime, initialTime))
+
+	t.Run("unchanged bytes on replaced backing file conflicts", func(t *testing.T) {
+		tc := tools.ToolContext{
+			Source: tools.InvocationSource{
+				ActiveRootID: "r1",
+				Roots:        []projectroot.RootRef{{ID: "r1", Label: "app", Path: dir}},
+			},
+		}
+		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
+		door := NewPythonMutationDoor(tc, roots)
+		store, err := pythondocuments.NewHostDocumentStore(roots, nil, door)
+		testutil.FailErr(t, "new host store", err)
+		adapter := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+			ExecutionID: "exec-replaced-backing",
+			Store:       store,
+			Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "app", GuestPath: filepath.ToSlash(dir), Default: true}},
+		})
+		f, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: filepath.ToSlash(filePath), Flags: pythonruntime.OpenRead})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Open: %s", errno)
+		}
+		_ = f.Close()
+
+		tmpPath := filepath.Join(dir, "doc.txt.new")
+		testutil.FailErr(t, "write replacement", os.WriteFile(tmpPath, []byte("same-bytes\n"), 0o644))
+		testutil.FailErr(t, "chtimes replacement", os.Chtimes(tmpPath, initialTime, initialTime))
+		testutil.FailErr(t, "rename replacement", os.Rename(tmpPath, filePath))
+
+		wantTime := time.Date(2025, 4, 5, 6, 7, 8, 0, time.UTC)
+		if errno := adapter.Utimens(ctx, filepath.ToSlash(filePath), wantTime.UnixNano(), wantTime.UnixNano()); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Utimens: %s", errno)
+		}
+		if _, err := adapter.Settle(ctx, true); !errors.Is(err, pythondocuments.ErrRevisionConflict) {
+			t.Fatalf("expected ErrRevisionConflict on replaced backing inode, got %v", err)
+		}
+	})
+
+	t.Run("clean editor document and replacement editor ID with same revision conflict", func(t *testing.T) {
+		editor := &stubSetTimesEditor{
+			found: true,
+			doc: tools.EditorDocumentText{
+				ID:       "doc-v1",
+				RootID:   "r1",
+				Path:     "doc.txt",
+				Revision: 3,
+				Text:     "same-bytes\n",
+				Dirty:    false,
+			},
+		}
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{ProjectID: "proj-1"},
+			Source: tools.InvocationSource{
+				ActiveRootID:    "r1",
+				Roots:           []projectroot.RootRef{{ID: "r1", Label: "app", Path: dir}},
+				EditorDocuments: editor,
+			},
+		}
+		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
+		door := NewPythonMutationDoor(tc, roots)
+		target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "doc.txt"}
+		info, err := os.Stat(filePath)
+		testutil.FailErr(t, "stat doc.txt", err)
+		baseRev := pythondocuments.DocumentRevision{
+			RootID:          "r1",
+			DocumentID:      "doc-v1",
+			EditorRevision:  3,
+			ModTimeUnixNano: info.ModTime().UnixNano(),
+			HasModTime:      true,
+		}
+		wantTime := time.Date(2025, 6, 7, 8, 9, 10, 0, time.UTC)
+
+		if _, err := door.SetTimesPath(ctx, pythondocuments.PublishSetTimesRequest{
+			Target:       target,
+			BaseRevision: baseRev,
+			ModTime:      wantTime,
+			SetModTime:   true,
+		}); err != nil {
+			t.Fatalf("clean editor SetTimesPath failed: %v", err)
+		}
+
+		editor.doc.ID = "doc-v2"
+		if _, err := door.SetTimesPath(ctx, pythondocuments.PublishSetTimesRequest{
+			Target:       target,
+			BaseRevision: baseRev,
+			ModTime:      wantTime.Add(time.Hour),
+			SetModTime:   true,
+		}); !errors.Is(err, pythondocuments.ErrRevisionConflict) {
+			t.Fatalf("expected ErrRevisionConflict on replacement editor ID with same revision, got %v", err)
+		}
+
+		editor.doc.ID = "doc-v1"
+		editor.doc.Dirty = true
+		if _, err := door.SetTimesPath(ctx, pythondocuments.PublishSetTimesRequest{
+			Target:       target,
+			BaseRevision: baseRev,
+			ModTime:      wantTime.Add(2 * time.Hour),
+			SetModTime:   true,
+		}); !errors.Is(err, pythondocuments.ErrRevisionConflict) {
+			t.Fatalf("expected ErrRevisionConflict on dirty editor document, got %v", err)
+		}
+	})
 }

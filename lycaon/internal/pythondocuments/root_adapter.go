@@ -130,7 +130,7 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 		return pythonruntime.ErrnoEROFS
 	}
 
-	k := CanonicalKeyOf(target)
+	k := a.canonicalKey(target)
 	node, inOverlay := a.overlay[k]
 	if inOverlay && node.kind == nodeTombstone {
 		return pythonruntime.ErrnoENOENT

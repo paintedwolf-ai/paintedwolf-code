@@ -244,7 +244,11 @@ func CleanOrphanedScratchDirs(scratchRoot string) (int, error) {
 		if !strings.HasPrefix(name, "pw-py-scratch-") {
 			continue
 		}
-		if rmErr := os.RemoveAll(filepath.Join(scratchRoot, name)); rmErr != nil {
+		dirPath := filepath.Join(scratchRoot, name)
+		if isScratchDirLeaseHeld(dirPath) {
+			continue
+		}
+		if rmErr := os.RemoveAll(dirPath); rmErr != nil {
 			if firstErr == nil {
 				firstErr = rmErr
 			}

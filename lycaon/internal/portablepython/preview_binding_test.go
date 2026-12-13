@@ -1,0 +1,246 @@
+package portablepython_test
+
+import (
+	"context"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRevocation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := t.TempDir()
+	mainDir := filepath.Join(base, "main")
+	docsDir := filepath.Join(base, "docs-ghp_secretToken12345678901234567890")
+	siteDir := filepath.Join(docsDir, "site")
+	subEscapeDir := filepath.Join(siteDir, "sub_escape")
+	testutil.FailErr(t, "mkdir main", os.MkdirAll(mainDir, 0o755))
+	testutil.FailErr(t, "mkdir sub_escape", os.MkdirAll(subEscapeDir, 0o755))
+	testutil.FailErr(t, "write outside", os.WriteFile(filepath.Join(docsDir, "outside.txt"), []byte("OUTSIDE_READABLE\n"), 0o644))
+	testutil.FailErr(t, "write index", os.WriteFile(filepath.Join(siteDir, "index.html"), []byte("<h1>SITE_INDEX</h1>"), 0o644))
+	testutil.FailErr(t, "write a..b", os.WriteFile(filepath.Join(siteDir, "a..b"), []byte("DOTDOT_FILENAME_OK"), 0o644))
+	testutil.FailErr(t, "symlink escape", os.Symlink("../outside.txt", filepath.Join(siteDir, "escape.txt")))
+	testutil.FailErr(t, "symlink index escape", os.Symlink("../../outside.txt", filepath.Join(subEscapeDir, "index.html")))
+
+	var revoked atomic.Bool
+	store, err := pythondocuments.NewHostDocumentStore([]pythondocuments.HostRootConfig{
+		{ID: "root-main", Branch: "main-branch", Dir: mainDir},
+		{
+			ID:     "root-docs",
+			Branch: "docs-branch",
+			Dir:    docsDir,
+			AdmitPath: func(_ context.Context, _ string, _ bool, _ bool) error {
+				if revoked.Load() {
+					return fs.ErrPermission
+				}
+				return nil
+			},
+		},
+	}, nil, nil)
+	testutil.FailErr(t, "new host store", err)
+
+	specs := []pythondocuments.RootSpec{
+		{ID: "root-main", Label: "main", Branch: "main-branch", GuestPath: filepath.ToSlash(mainDir), Default: true},
+		{ID: "root-docs", Label: "docs", Branch: "docs-branch", GuestPath: filepath.ToSlash(docsDir)},
+	}
+
+	cases := []struct {
+		name string
+		cwd  string
+		dir  string
+	}{
+		{name: "cwd-relative sibling subdirectory", cwd: filepath.ToSlash(docsDir), dir: "site"},
+		{name: "absolute sibling subdirectory", cwd: filepath.ToSlash(mainDir), dir: filepath.ToSlash(siteDir)},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			revoked.Store(false)
+			overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+				ExecutionID: "exec-preview-bind",
+				Store:       store,
+				Roots:       specs,
+				CWD:         tc.cwd,
+			})
+			var (
+				mu       sync.Mutex
+				recorded []pythonruntime.ReachedOperation
+			)
+			obs := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
+				ExecutionID: "exec-preview-bind",
+				Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
+					mu.Lock()
+					recorded = append(recorded, op)
+					mu.Unlock()
+					return pythonadmission.PolicyDecision{Kind: pythonadmission.DecisionAllow}
+				},
+			})
+			jobs := pythonadmission.NewMemorySessionJobRegistry()
+			screener := pythonevidence.TestSecretScreener{}
+			pl, err := pythonadmission.StartPreviewListener(ctx, pythonadmission.PreviewConfig{
+				ExecutionID: "exec-preview-bind",
+				CallID:      "call-preview-bind",
+				CWD:         tc.cwd,
+				Args:        []string{"--directory", tc.dir, "0"},
+				Workspace:   overlay,
+				Observer:    obs,
+				JobRegistry: jobs,
+				ScreenDisplay: func(raw string) string {
+					return screener.ScreenText(raw).Text
+				},
+			})
+			testutil.FailErr(t, "StartPreviewListener", err)
+			defer func() { _ = pl.Stop(ctx) }()
+
+			// Display spelling is screened and separate from canonical targets.
+			rec := pl.Record()
+			if strings.Contains(rec.Directory, "ghp_secretToken") {
+				t.Fatalf("preview display directory leaked secret token: %q", rec.Directory)
+			}
+
+			// Valid index.html request.
+			respIdx, err := http.Get("http://" + pl.Address() + "/")
+			testutil.FailErr(t, "GET /", err)
+			bodyIdx, _ := io.ReadAll(respIdx.Body)
+			_ = respIdx.Body.Close()
+			if respIdx.StatusCode != http.StatusOK || string(bodyIdx) != "<h1>SITE_INDEX</h1>" {
+				t.Fatalf("GET / = %d %q, want 200 SITE_INDEX", respIdx.StatusCode, string(bodyIdx))
+			}
+
+			// Legitimate filename containing ".." (a..b) is served.
+			respDotDot, err := http.Get("http://" + pl.Address() + "/a..b")
+			testutil.FailErr(t, "GET /a..b", err)
+			bodyDotDot, _ := io.ReadAll(respDotDot.Body)
+			_ = respDotDot.Body.Close()
+			if respDotDot.StatusCode != http.StatusOK || string(bodyDotDot) != "DOTDOT_FILENAME_OK" {
+				t.Fatalf("GET /a..b = %d %q, want 200 DOTDOT_FILENAME_OK", respDotDot.StatusCode, string(bodyDotDot))
+			}
+
+			// Traversal component is rejected.
+			reqTrav, err := http.NewRequest(http.MethodGet, "http://"+pl.Address()+"/x", nil)
+			testutil.FailErr(t, "new traversal request", err)
+			reqTrav.URL.Path = "/../outside.txt"
+			respTrav, err := http.DefaultClient.Do(reqTrav)
+			testutil.FailErr(t, "GET traversal", err)
+			_ = respTrav.Body.Close()
+			if respTrav.StatusCode != http.StatusForbidden {
+				t.Fatalf("GET /../outside.txt status = %d, want 403", respTrav.StatusCode)
+			}
+
+			// Symlink to an otherwise readable file outside site/ is rejected.
+			respEsc, err := http.Get("http://" + pl.Address() + "/escape.txt")
+			testutil.FailErr(t, "GET /escape.txt", err)
+			_ = respEsc.Body.Close()
+			if respEsc.StatusCode != http.StatusForbidden {
+				t.Fatalf("GET /escape.txt status = %d, want 403", respEsc.StatusCode)
+			}
+
+			// Index symlink pointing outside site/ is rejected.
+			respIdxEsc, err := http.Get("http://" + pl.Address() + "/sub_escape/")
+			testutil.FailErr(t, "GET /sub_escape/", err)
+			_ = respIdxEsc.Body.Close()
+			if respIdxEsc.StatusCode != http.StatusForbidden {
+				t.Fatalf("GET /sub_escape/ status = %d, want 403", respIdxEsc.StatusCode)
+			}
+
+			// Verify recorded canonical targets for bind, index, and a..b.
+			mu.Lock()
+			ops := append([]pythonruntime.ReachedOperation(nil), recorded...)
+			mu.Unlock()
+			var sawBind, sawIndex, sawDotDot bool
+			for _, op := range ops {
+				if strings.HasPrefix(op.Target.RelPath, "/") {
+					t.Fatalf("recorded operation %s has absolute RelPath %q", op.Operation, op.Target.RelPath)
+				}
+				if op.Target.RootID != "root-docs" || op.Target.Branch != "docs-branch" {
+					t.Fatalf("recorded operation %s target = %+v, want root-docs/docs-branch", op.Operation, op.Target)
+				}
+				switch {
+				case op.Operation == "preview.bind" && op.Target.RelPath == "site":
+					sawBind = true
+				case op.Operation == "preview.read" && op.Target.RelPath == "site/index.html":
+					sawIndex = true
+				case op.Operation == "preview.read" && op.Target.RelPath == "site/a..b":
+					sawDotDot = true
+				}
+			}
+			if !sawBind || !sawIndex || !sawDotDot {
+				t.Fatalf("missing expected canonical targets: bind=%v index=%v a..b=%v ops=%+v", sawBind, sawIndex, sawDotDot, ops)
+			}
+
+			// Verify Den projection records the screened preview listener.
+			ledger := pythonevidence.NewExecutionLedger("exec-preview-bind", "sess-preview", "agent:coder")
+			testutil.FailErr(t, "RecordPreviewListener", ledger.RecordPreviewListener(rec, "op-preview-bind"))
+			proj := pythonevidence.ProjectDenExecution(ledger, pythonevidence.DenVisibilityContext{
+				ViewerActor:      "agent:coder",
+				ViewerIsOperator: true,
+			})
+			if len(proj.PreviewListeners) != 1 || proj.PreviewListeners[0].Directory != rec.Directory {
+				t.Fatalf("Den preview projection = %+v, want directory %q", proj.PreviewListeners, rec.Directory)
+			}
+
+			// Permission revocation denies subsequent reads.
+			revoked.Store(true)
+			respRev, err := http.Get("http://" + pl.Address() + "/a..b")
+			testutil.FailErr(t, "GET after revocation", err)
+			_ = respRev.Body.Close()
+			if respRev.StatusCode != http.StatusForbidden {
+				t.Fatalf("GET after revocation status = %d, want 403", respRev.StatusCode)
+			}
+			revoked.Store(false)
+		})
+	}
+
+	// Directory replacement denies subsequent reads on a live listener.
+	t.Run("directory replacement", func(t *testing.T) {
+		revoked.Store(false)
+		overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+			ExecutionID: "exec-preview-replace",
+			Store:       store,
+			Roots:       specs,
+			CWD:         filepath.ToSlash(docsDir),
+		})
+		obs := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
+			ExecutionID: "exec-preview-replace",
+			Policy: func(_ context.Context, _ pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
+				return pythonadmission.PolicyDecision{Kind: pythonadmission.DecisionAllow}
+			},
+		})
+		jobs := pythonadmission.NewMemorySessionJobRegistry()
+		pl, err := pythonadmission.StartPreviewListener(ctx, pythonadmission.PreviewConfig{
+			ExecutionID: "exec-preview-replace",
+			CWD:         filepath.ToSlash(docsDir),
+			Args:        []string{"--directory", "site", "0"},
+			Workspace:   overlay,
+			Observer:    obs,
+			JobRegistry: jobs,
+		})
+		testutil.FailErr(t, "StartPreviewListener for replacement", err)
+		defer func() { _ = pl.Stop(ctx) }()
+
+		oldSite := filepath.Join(docsDir, "site-old")
+		testutil.FailErr(t, "rename site", os.Rename(siteDir, oldSite))
+		testutil.FailErr(t, "recreate site", os.MkdirAll(siteDir, 0o755))
+		testutil.FailErr(t, "write swapped index", os.WriteFile(filepath.Join(siteDir, "index.html"), []byte("SWAPPED"), 0o644))
+
+		respSwapped, err := http.Get("http://" + pl.Address() + "/")
+		testutil.FailErr(t, "GET after directory replacement", err)
+		_ = respSwapped.Body.Close()
+		if respSwapped.StatusCode != http.StatusForbidden {
+			t.Fatalf("GET after directory replacement status = %d, want 403", respSwapped.StatusCode)
+		}
+	})
+}

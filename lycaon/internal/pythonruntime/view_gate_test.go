@@ -3,6 +3,8 @@ package pythonruntime
 import (
 	"context"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"testing"
 
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
@@ -162,4 +164,94 @@ func TestValidateInvocationMounts(t *testing.T) {
 	}
 	// Sanity check unused import.
 	_ = fs.ModeDir
+}
+
+func TestCleanupStaleScratchRespectsOSHeldLease(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	activeDir, err := os.MkdirTemp(root, "pw-py-scratch-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp active: %v", err)
+	}
+	orphanDir, err := os.MkdirTemp(root, "pw-py-scratch-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp orphan: %v", err)
+	}
+	lease, err := acquireScratchLease(activeDir)
+	if err != nil {
+		t.Fatalf("acquireScratchLease: %v", err)
+	}
+	defer lease.Release()
+
+	removed, err := CleanupStaleScratch(root)
+	if err != nil {
+		t.Fatalf("CleanupStaleScratch: %v", err)
+	}
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1 (orphan only)", removed)
+	}
+	if _, err := os.Stat(activeDir); err != nil {
+		t.Fatalf("active leased dir was unexpectedly removed: %v", err)
+	}
+	if _, err := os.Stat(orphanDir); !os.IsNotExist(err) {
+		t.Fatalf("orphan dir still exists: %v", err)
+	}
+}
+
+func TestConfinedTempFSRejectsHardLinkBeforeTruncateAndStaleHandles(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	tracked := filepath.Join(base, "tracked.txt")
+	if err := os.WriteFile(tracked, []byte("KEEP_ME"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tmpDir := filepath.Join(base, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(tracked, filepath.Join(tmpDir, "hardlink.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	stale := false
+	ctfs, err := NewConfinedTempFS(tmpDir, false, func() error {
+		if stale {
+			return os.ErrPermission
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ctfs.Close() }()
+
+	// Opening an existing hard link with O_WRONLY|O_TRUNC must fail WITHOUT truncating tracked.txt!
+	if f, errno := ctfs.OpenFile("hardlink.txt", experimentalsys.O_WRONLY|experimentalsys.O_TRUNC, 0o600); errno == 0 {
+		_ = f.Close()
+		t.Fatal("expected hard link open with O_TRUNC to be rejected")
+	}
+	got, err := os.ReadFile(tracked)
+	if err != nil || string(got) != "KEEP_ME" {
+		t.Fatalf("tracked.txt was modified/truncated via hard link: got %q err=%v", string(got), err)
+	}
+
+	// Open a normal temp file, then mark directory stale -> already-open handle writes/truncates/utimens must fail!
+	f, errno := ctfs.OpenFile("own.txt", experimentalsys.O_RDWR|experimentalsys.O_CREAT, 0o600)
+	if errno != 0 {
+		t.Fatalf("open own.txt: %v", errno)
+	}
+	defer func() { _ = f.Close() }()
+	if _, werr := f.Write([]byte("ok")); werr != 0 {
+		t.Fatalf("initial write: %v", werr)
+	}
+	stale = true
+	if _, werr := f.Write([]byte("more")); werr == 0 {
+		t.Fatal("expected write on stale handle to fail closed")
+	}
+	if terr := f.Truncate(0); terr == 0 {
+		t.Fatal("expected truncate on stale handle to fail closed")
+	}
+	if uerr := f.Utimens(1_000_000_000, 1_000_000_000); uerr == 0 {
+		t.Fatal("expected utimens on stale handle to fail closed")
+	}
 }

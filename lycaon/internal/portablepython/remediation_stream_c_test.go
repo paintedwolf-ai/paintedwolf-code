@@ -176,6 +176,7 @@ func checkPythonHTTPPolicyDefaults(t *testing.T, svc *portablepython.Service, st
 		PortablePython: svc,
 	})
 	testutil.FailErr(t, "construct toolhost runtime", err)
+	wsDir := t.TempDir()
 	raw, err := rt.Registry.Run(context.Background(), "python", map[string]any{
 		"code": `import requests, sys; requests.get(sys.argv[1])`,
 		"args": []any{tlsSrv.URL + "/no-egress-surface"},
@@ -187,6 +188,16 @@ func checkPythonHTTPPolicyDefaults(t *testing.T, svc *portablepython.Service, st
 		},
 		Turn: tools.InvocationTurn{
 			TurnSurfaceID: "orchestrate_plan",
+		},
+		Source: tools.InvocationSource{
+			ActiveRootID: "root-no-egress",
+			Roots: []projectroot.RootRef{{
+				ID:        "root-no-egress",
+				Label:     "main",
+				Variable:  "main",
+				Path:      wsDir,
+				IsPrimary: true,
+			}},
 		},
 	})
 	testutil.FailErr(t, "run python http on surface without network_egress", err)
@@ -290,9 +301,9 @@ func checkPythonEditorDraftAndAttachedRoot(t *testing.T, svc *portablepython.Ser
 	}
 
 	raw, err := rt.Registry.Run(context.Background(), "python", map[string]any{
-		"code": `print(open("notes.txt").read().strip() + "|" + open("@docs/guide.txt").read().strip())`,
+		"code": `import os; print(open("notes.txt").read().strip() + "|" + open(os.path.join(os.environ["docs"], "guide.txt")).read().strip())`,
 	}, tc)
-	testutil.FailErr(t, "run python reading live draft and @docs root", err)
+	testutil.FailErr(t, "run python reading live draft and docs root", err)
 
 	var resp portablepython.ToolResponse
 	testutil.FailErr(t, "decode live editor response", json.Unmarshal([]byte(raw), &resp))
