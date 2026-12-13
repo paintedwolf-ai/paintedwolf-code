@@ -7,8 +7,8 @@ import (
 
 // Title prepares the bounded subtitle while the original arguments are resident.
 func Title(tool string, args map[string]any) string {
-	tool = strings.ToLower(tool)
-	if need, ok := args["need"].(string); ok && (tool == "request_tools" || tool == "skills_read") && strings.HasPrefix(strings.TrimSpace(need), "discovery:") {
+	tool = PresentedName(strings.ToLower(strings.TrimSpace(tool)))
+	if need, ok := args["need"].(string); ok && IsDiscovery(tool) && strings.HasPrefix(strings.TrimSpace(need), "discovery:") {
 		return "Available catalog"
 	}
 	if tool == "page_act" {

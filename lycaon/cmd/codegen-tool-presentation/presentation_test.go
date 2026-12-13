@@ -12,28 +12,33 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func loadBundled(t *testing.T) (Config, *toolschema.Config) {
+func loadBundled(t *testing.T) (Config, *toolschema.Config, map[string]toolRetirement) {
 	t.Helper()
-	schemas, err := toolschema.LoadSchemaDirWithOperations(schemaDirPath(configlayout.FindModuleRoot()))
+	root := configlayout.FindModuleRoot()
+	schemas, err := toolschema.LoadSchemaDirWithOperations(schemaDirPath(root))
 	if err != nil {
 		testutil.FailErr(t, "load tools/schemas", err)
 	}
-	cfg, err := Load(configFilePath(configlayout.FindModuleRoot()))
+	retirements, err := loadToolRetirements(defaultRetirementsPath(root))
+	if err != nil {
+		testutil.FailErr(t, "load agent-public-retirements.json", err)
+	}
+	cfg, err := Load(configFilePath(root))
 	if err != nil {
 		testutil.FailErr(t, "load tool-presentation.yaml", err)
 	}
-	return cfg, schemas
+	return cfg, schemas, retirements
 }
 
 func TestBundledPresentationValidates(t *testing.T) {
-	cfg, schemas := loadBundled(t)
-	if err := cfg.Validate(schemas); err != nil {
+	cfg, schemas, retirements := loadBundled(t)
+	if err := cfg.Validate(schemas, retirements); err != nil {
 		testutil.FailErr(t, "validate bundled tool-presentation.yaml", err)
 	}
 }
 
 func TestBundledPresentationCoversEverySchemaTool(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, _ := loadBundled(t)
 	if len(cfg.Tools) != len(schemas.Tools) {
 		t.Fatalf("tool-presentation.yaml has %d tools, tools/schemas has %d — they must stay 1:1",
 			len(cfg.Tools), len(schemas.Tools))
@@ -41,10 +46,10 @@ func TestBundledPresentationCoversEverySchemaTool(t *testing.T) {
 }
 
 func TestValidateRejectsUnknownTool(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	cfg.Tools["not_a_real_tool"] = Entry{}
 
-	err := cfg.Validate(schemas)
+	err := cfg.Validate(schemas, retirements)
 	if err == nil {
 		t.Fatal("expected an entry with no tools/schemas unit to fail validation")
 	}
@@ -54,10 +59,10 @@ func TestValidateRejectsUnknownTool(t *testing.T) {
 }
 
 func TestValidateRejectsMissingEntry(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	delete(cfg.Tools, "read")
 
-	err := cfg.Validate(schemas)
+	err := cfg.Validate(schemas, retirements)
 	if err == nil {
 		t.Fatal("expected a schema tool with no presentation entry to fail validation")
 	}
@@ -67,10 +72,10 @@ func TestValidateRejectsMissingEntry(t *testing.T) {
 }
 
 func TestValidateRejectsTitleKeyThatIsNotAnArg(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	cfg.Tools["read"] = Entry{TitleKeys: []string{"nonexistent_arg"}}
 
-	err := cfg.Validate(schemas)
+	err := cfg.Validate(schemas, retirements)
 	if err == nil {
 		t.Fatal("expected a title key that is not a schema property to fail validation")
 	}
@@ -80,7 +85,7 @@ func TestValidateRejectsTitleKeyThatIsNotAnArg(t *testing.T) {
 }
 
 func TestValidateRejectsRemovedCanonicalTitleKey(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 
 	entry := schemas.Tools["grep"]
 	props, _ := entry.Schema["properties"].(map[string]any)
@@ -90,7 +95,7 @@ func TestValidateRejectsRemovedCanonicalTitleKey(t *testing.T) {
 	delete(props, "pattern")
 	schemas.Tools["grep"] = entry
 
-	err := cfg.Validate(schemas)
+	err := cfg.Validate(schemas, retirements)
 	if err == nil {
 		t.Fatal("expected a removed title key to fail validation")
 	}
@@ -100,12 +105,12 @@ func TestValidateRejectsRemovedCanonicalTitleKey(t *testing.T) {
 }
 
 func TestValidateRejectsUnknownKind(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	entry := cfg.Tools["read"]
 	entry.Kind = "reading"
 	cfg.Tools["read"] = entry
 
-	err := cfg.Validate(schemas)
+	err := cfg.Validate(schemas, retirements)
 	if err == nil {
 		t.Fatal("expected an unknown kind to fail validation")
 	}
@@ -120,7 +125,7 @@ func TestEveryActivityRoleHasATierAndEveryToolHasARole(t *testing.T) {
 			t.Fatalf("role %q has no tier", role)
 		}
 	}
-	cfg, _ := loadBundled(t)
+	cfg, _, _ := loadBundled(t)
 	for name, entry := range cfg.Tools {
 		if entry.Activity.Role == "" {
 			t.Fatalf("tool %q declares no activity.role, so its span would rank as nothing", name)
@@ -129,12 +134,12 @@ func TestEveryActivityRoleHasATierAndEveryToolHasARole(t *testing.T) {
 }
 
 func TestValidateRejectsUnknownActivityRole(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	entry := cfg.Tools["read"]
 	entry.Activity.Role = "reading"
 	cfg.Tools["read"] = entry
 
-	err := cfg.Validate(schemas)
+	err := cfg.Validate(schemas, retirements)
 	if err == nil {
 		t.Fatal("expected an unknown activity.role to fail validation")
 	}
@@ -144,31 +149,31 @@ func TestValidateRejectsUnknownActivityRole(t *testing.T) {
 }
 
 func TestValidateRejectsPathEntryWithoutPathArg(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	entry := cfg.Tools["git_commit"]
 	entry.PathEntry = api.NavigationEntryKindFile
 	cfg.Tools["git_commit"] = entry
 
-	err := cfg.Validate(schemas)
+	err := cfg.Validate(schemas, retirements)
 	if err == nil || !strings.Contains(err.Error(), "git_commit") {
 		t.Fatalf("path_entry on a tool without a path arg validated: %v", err)
 	}
 }
 
 func TestValidateRejectsUnknownPathEntry(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	entry := cfg.Tools["read"]
 	entry.PathEntry = "symlink"
 	cfg.Tools["read"] = entry
 
-	err := cfg.Validate(schemas)
+	err := cfg.Validate(schemas, retirements)
 	if err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf("unknown path_entry validated: %v", err)
 	}
 }
 
 func TestFileMutationToolsDeclareFilePathEntry(t *testing.T) {
-	cfg, _ := loadBundled(t)
+	cfg, _, _ := loadBundled(t)
 	entries := cfg.PathEntries()
 	for _, name := range cfg.ToolsWithKind(KindWrite) {
 		if entries[name] != api.NavigationEntryKindFile {
@@ -181,7 +186,7 @@ func TestFileMutationToolsDeclareFilePathEntry(t *testing.T) {
 }
 
 func TestSurveyToolsStayGenericKind(t *testing.T) {
-	cfg, _ := loadBundled(t)
+	cfg, _, _ := loadBundled(t)
 	kinds := cfg.Kinds()
 
 	for _, tool := range []string{"find", "list_dir", "stat", "wc", "jq", "task"} {
@@ -201,12 +206,12 @@ func TestSurveyToolsStayGenericKind(t *testing.T) {
 }
 
 func TestValidateRejectsUnknownVisibility(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	entry := cfg.Tools["read"]
 	entry.Visibility = "sometimes"
 	cfg.Tools["read"] = entry
 
-	err := cfg.Validate(schemas)
+	err := cfg.Validate(schemas, retirements)
 	if err == nil {
 		t.Fatal("expected an unknown visibility class to fail validation")
 	}
@@ -216,7 +221,7 @@ func TestValidateRejectsUnknownVisibility(t *testing.T) {
 }
 
 func TestVisibilityClassMembership(t *testing.T) {
-	cfg, _ := loadBundled(t)
+	cfg, _, _ := loadBundled(t)
 
 	for _, tc := range []struct {
 		vis  Visibility
@@ -233,7 +238,7 @@ func TestVisibilityClassMembership(t *testing.T) {
 }
 
 func TestUnsetVisibilityIsDefault(t *testing.T) {
-	cfg, _ := loadBundled(t)
+	cfg, _, _ := loadBundled(t)
 
 	named := map[string]bool{}
 	for _, vis := range []Visibility{
@@ -265,12 +270,12 @@ func TestValidateRejectsTitleKeyThatCannotProduceAString(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, schemas := loadBundled(t)
+			cfg, schemas, retirements := loadBundled(t)
 			entry := cfg.Tools[tc.tool]
 			entry.TitleKeys = []string{tc.key}
 			cfg.Tools[tc.tool] = entry
 
-			err := cfg.Validate(schemas)
+			err := cfg.Validate(schemas, retirements)
 			if err == nil {
 				t.Fatalf("title key %q on %q should fail validation", tc.key, tc.tool)
 			}
@@ -282,12 +287,12 @@ func TestValidateRejectsTitleKeyThatCannotProduceAString(t *testing.T) {
 }
 
 func TestValidateRejectsClosedEnumTitleKey(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	entry := cfg.Tools["render_view"]
 	entry.TitleKeys = []string{"mime"}
 	cfg.Tools["render_view"] = entry
 
-	err := cfg.Validate(schemas)
+	err := cfg.Validate(schemas, retirements)
 	if err == nil {
 		t.Fatal("a closed-enum title key should fail validation")
 	}
@@ -304,19 +309,19 @@ func TestValidateAcceptsPrintableTitleKeyShapes(t *testing.T) {
 		{"stat", "paths"},              // array of strings
 		{"read", "path"},               // plain string
 	} {
-		cfg, schemas := loadBundled(t)
+		cfg, schemas, retirements := loadBundled(t)
 		entry := cfg.Tools[tc.tool]
 		entry.TitleKeys = []string{tc.key}
 		cfg.Tools[tc.tool] = entry
 
-		if err := cfg.Validate(schemas); err != nil {
+		if err := cfg.Validate(schemas, retirements); err != nil {
 			t.Fatalf("title key %q on %q must stay legal: %v", tc.key, tc.tool, err)
 		}
 	}
 }
 
 func TestEveryToolDeclaresActivityPresentation(t *testing.T) {
-	cfg, _ := loadBundled(t)
+	cfg, _, _ := loadBundled(t)
 	for name, entry := range cfg.Tools {
 		if entry.Activity.Headline == "" || entry.Activity.Salience == "" {
 			t.Errorf("tool %q declares incomplete activity presentation", name)
@@ -325,12 +330,12 @@ func TestEveryToolDeclaresActivityPresentation(t *testing.T) {
 }
 
 func TestValidateRejectsMissingActivityHeadline(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	entry := cfg.Tools["read"]
 	entry.Activity.Headline = ""
 	cfg.Tools["read"] = entry
 
-	err := cfg.Validate(schemas)
+	err := cfg.Validate(schemas, retirements)
 	if err == nil {
 		t.Fatal("a tool with no activity headline should fail validation")
 	}
@@ -340,12 +345,12 @@ func TestValidateRejectsMissingActivityHeadline(t *testing.T) {
 }
 
 func TestValidateRejectsUnknownActivitySalience(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	entry := cfg.Tools["read"]
 	entry.Activity.Salience = "loud"
 	cfg.Tools["read"] = entry
 
-	err := cfg.Validate(schemas)
+	err := cfg.Validate(schemas, retirements)
 	if err == nil {
 		t.Fatal("an unknown activity salience should fail validation")
 	}
@@ -355,12 +360,12 @@ func TestValidateRejectsUnknownActivitySalience(t *testing.T) {
 }
 
 func TestValidateRejectsActivityHeadlineWhitespace(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	entry := cfg.Tools["read"]
 	entry.Activity.Headline = " investigating "
 	cfg.Tools["read"] = entry
 
-	err := cfg.Validate(schemas)
+	err := cfg.Validate(schemas, retirements)
 	if err == nil {
 		t.Fatal("an activity headline with surrounding whitespace should fail validation")
 	}
@@ -370,7 +375,7 @@ func TestValidateRejectsActivityHeadlineWhitespace(t *testing.T) {
 }
 
 func TestActivityPresentationWeights(t *testing.T) {
-	cfg, _ := loadBundled(t)
+	cfg, _, _ := loadBundled(t)
 	activities := cfg.ActivityPresentations()
 
 	for tool, want := range map[string]struct {
@@ -387,8 +392,8 @@ func TestActivityPresentationWeights(t *testing.T) {
 			t.Errorf("activity for %q = %+v (weight %d), want %+v", tool, activity, activity.Weight(), want)
 		}
 	}
-	if len(activities) != len(cfg.Tools) {
-		t.Errorf("activity presentations cover %d tools, want %d", len(activities), len(cfg.Tools))
+	if len(activities) != len(cfg.Tools)+len(cfg.RetiredTools) {
+		t.Errorf("activity presentations cover %d tools, want %d", len(activities), len(cfg.Tools)+len(cfg.RetiredTools))
 	}
 }
 
@@ -405,7 +410,7 @@ func TestLoadRejectsUnknownEntryField(t *testing.T) {
 }
 
 func TestValidateRequiresLabelsForEveryTool(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	read := cfg.Tools["read"]
 	read.Label = ""
 	cfg.Tools["read"] = read
@@ -413,7 +418,7 @@ func TestValidateRequiresLabelsForEveryTool(t *testing.T) {
 	task.Label = ""
 	cfg.Tools["task"] = task
 
-	err := cfg.Validate(schemas)
+	err := cfg.Validate(schemas, retirements)
 	if err == nil {
 		t.Fatal("expected missing labels to fail validation")
 	}
@@ -424,21 +429,83 @@ func TestValidateRequiresLabelsForEveryTool(t *testing.T) {
 	}
 }
 
-func TestValidateRequiresRecordedSoleSuccessorForRetiredPresentation(t *testing.T) {
-	cases := map[string]map[string]string{
-		"current tool":           {"read": "task"},
-		"never retired":          {"not_a_retired_tool": "task"},
-		"another successor":      {"delegate_dispatch": "instruct_worker"},
-		"successor not a tool":   {"delegate_dispatch": "not_a_real_tool"},
-		"one of many successors": {"delegate_decompose": "fanout_plan"},
-	}
-	for name, mapping := range cases {
-		t.Run(name, func(t *testing.T) {
-			cfg, schemas := loadBundled(t)
-			cfg.RetiredPresentedAs = mapping
-			if err := cfg.Validate(schemas); err == nil || !strings.Contains(err.Error(), "retired_presented_as") {
-				t.Fatalf("Validate(%v) = %v, want a retired_presented_as problem", mapping, err)
+func TestValidateRetirementsAndNewProperties(t *testing.T) {
+	t.Run("retired successors exclude live tools and resolve absent tools to first successor", func(t *testing.T) {
+		cfg, _, retirements := loadBundled(t)
+		successors := cfg.RetiredSuccessors(retirements)
+		for name, retirement := range retirements {
+			_, live := cfg.Tools[name]
+			got, mapped := successors[name]
+			switch {
+			case live:
+				if mapped {
+					t.Errorf("live tool %q should keep its own entry, not map to %q", name, got)
+				}
+			case len(retirement.Successors) > 0:
+				if !mapped || got != retirement.Successors[0] {
+					t.Errorf("retired tool %q mapped to %q (ok=%v), want %q", name, got, mapped, retirement.Successors[0])
+				}
+			default:
+				if mapped {
+					t.Errorf("successor-less retired tool %q should not map in RetiredSuccessors, got %q", name, got)
+				}
+				if _, declared := cfg.RetiredTools[name]; !declared {
+					t.Errorf("successor-less retired tool %q missing from retired_tools", name)
+				}
 			}
-		})
-	}
+		}
+	})
+
+	t.Run("rejects missing retired_tools entry for successor-less retired tool", func(t *testing.T) {
+		cfg, schemas, retirements := loadBundled(t)
+		delete(cfg.RetiredTools, "surface_note")
+		if err := cfg.Validate(schemas, retirements); err == nil || !strings.Contains(err.Error(), "surface_note") {
+			t.Fatalf("expected missing retired_tools entry to fail validation, got: %v", err)
+		}
+	})
+
+	t.Run("rejects retired_tools entry for live or successor-backed or unknown tool", func(t *testing.T) {
+		for name, key := range map[string]string{
+			"live tool":        "read",
+			"successor-backed": "delegate_dispatch",
+			"not retired":      "not_a_retired_tool",
+		} {
+			t.Run(name, func(t *testing.T) {
+				cfg, schemas, retirements := loadBundled(t)
+				cfg.RetiredTools[key] = cfg.RetiredTools["surface_note"]
+				if err := cfg.Validate(schemas, retirements); err == nil || !strings.Contains(err.Error(), "retired_tools") {
+					t.Fatalf("Validate with retired_tools[%q] = %v, want error", key, err)
+				}
+			})
+		}
+	})
+
+	t.Run("rejects invalid program_activity, watch_role, and title_format", func(t *testing.T) {
+		cfg, schemas, retirements := loadBundled(t)
+		cmd := cfg.Tools["command"]
+		cmd.ProgramActivity = "invalid"
+		cmd.WatchRole = "invalid"
+		cmd.TitleFormat = "invalid"
+		cfg.Tools["command"] = cmd
+		err := cfg.Validate(schemas, retirements)
+		if err == nil {
+			t.Fatal("expected invalid property values to fail validation")
+		}
+		for _, want := range []string{"program_activity", "watch_role", "title_format"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error should mention %q, got: %v", want, err)
+			}
+		}
+	})
+
+	t.Run("rejects pair title_format with fewer than 2 title_keys", func(t *testing.T) {
+		cfg, schemas, retirements := loadBundled(t)
+		entry := cfg.Tools["read"]
+		entry.TitleFormat = TitleFormatPair
+		entry.TitleKeys = []string{"path"}
+		cfg.Tools["read"] = entry
+		if err := cfg.Validate(schemas, retirements); err == nil || !strings.Contains(err.Error(), "at least 2 title_keys") {
+			t.Fatalf("expected pair title_format validation failure, got: %v", err)
+		}
+	})
 }

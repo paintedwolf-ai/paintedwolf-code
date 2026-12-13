@@ -1,5 +1,14 @@
 import type { ActivityEvent, TurnLoadTrigger } from "../../api/types.ts";
+import { presentedToolName } from "../tool/presented-tool-name.ts";
 import type { ToolPartView } from "../tool/tool-part-model.ts";
+import { WAIT_TOOLS } from "../tool/tool-presentation.generated.ts";
+import { isFormProgramTool } from "../tool/tool-transcript-visibility.ts";
+
+const WAIT_TOOL_SET = new Set<string>(WAIT_TOOLS);
+
+export function isWaitTool(toolName: string): boolean {
+  return WAIT_TOOL_SET.has(presentedToolName(toolName));
+}
 
 const TERMINAL_WAIT_DELIVERY_LABEL = "Command finished · waiting for result delivery";
 
@@ -54,10 +63,9 @@ export function isPendingWaitPart(
   part: Pick<ToolPartView, "tool" | "toolCallId" | "status" | "completion">,
   activities?: readonly ActivityEvent[],
 ): boolean {
-  const tool = part.tool.trim().toLowerCase();
-  if (tool === "wait" && part.status === "running") return true;
+  if (isWaitTool(part.tool) && part.status === "running") return true;
   if (part.completion?.state !== "parked") return false;
-  return (tool === "wait" || tool === "command") && !!waitLeaseForCall(activities, part.toolCallId);
+  return (isWaitTool(part.tool) || isFormProgramTool(part.tool)) && !!waitLeaseForCall(activities, part.toolCallId);
 }
 
 /** Active host phase blocking a session handoff, ranked highest-priority first. */

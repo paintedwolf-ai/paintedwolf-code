@@ -7,10 +7,8 @@ import {
   FALLBACK_CHICKLET_TITLE_KEYS,
   TOOL_CHICKLET_TITLE_KEYS,
   TOOL_TITLE_FALLBACKS,
+  TOOL_TITLE_FORMATS,
 } from "./tool-presentation.generated.ts";
-
-const RECALL_TOOL = "recall";
-const PAGE_ACT_TOOL = "page_act";
 
 /** Returns declared keys or the catalog fallback for runtime tools. */
 function chickletKeysForTool(tool: string): {
@@ -51,8 +49,6 @@ function recallToolChickletTitle(
   if (scope) return scope;
   return query ? truncateTitle(query) : undefined;
 }
-
-const WAIT_TOOL = "wait";
 
 const WAIT_CHICKLET_PRIORITY = [
   "process_done",
@@ -184,16 +180,17 @@ export function resolveChickletTitle(
 ): string | undefined {
   args ??= {};
   if (isDiscoveryRequest(tool, args)) return "Available catalog";
-  if (tool.toLowerCase() === RECALL_TOOL) {
+  const format = TOOL_TITLE_FORMATS[presentedToolName(tool)];
+  if (format === "recall") {
     return recallToolChickletTitle(args);
   }
-  if (tool.toLowerCase() === WAIT_TOOL) {
+  if (format === "wait") {
     return waitToolChickletTitle(args);
   }
-  if (tool.toLowerCase() === PAGE_ACT_TOOL) {
+  if (format === "page_act") {
     return pageActChickletTitle(args);
   }
-  const composite = compositeToolTitle(tool.toLowerCase(), args);
+  const composite = compositeToolTitle(tool, args);
   if (composite !== null) return composite ? truncateTitle(composite) : undefined;
   const { keys, declared } = chickletKeysForTool(tool);
   const primary = firstStringArg(args, keys);
