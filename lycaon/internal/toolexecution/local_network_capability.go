@@ -74,13 +74,13 @@ func (e *Capabilities) preflightLocalNetworkCapability(
 			approveCapabilitySecretPermission(ctx, tc, permission)
 		}
 		return &tools.LocalListenResult{
-			Authorized: true,
-			Ports:      spawnPortNarrowing(result.ListenPorts, capReq.LocalListen.Ports),
-		}, &tools.LoopbackConnectResult{
-			Authorized:            true,
-			RequiresOwnedListener: result.ConnectRequiresOwnedListener,
-			Ports:                 spawnPortNarrowing(result.ConnectPorts, capReq.LoopbackConnect.Ports),
-		}, nil
+				Authorized: true,
+				Ports:      spawnPortNarrowing(result.ListenPorts, capReq.LocalListen.Ports),
+			}, &tools.LoopbackConnectResult{
+				Authorized:            true,
+				RequiresOwnedListener: result.ConnectRequiresOwnedListener,
+				Ports:                 spawnPortNarrowing(result.ConnectPorts, capReq.LoopbackConnect.Ports),
+			}, nil
 	}
 	listen, err = e.preflightLocalListenCapability(ctx, tool, args, tc)
 	if err != nil {

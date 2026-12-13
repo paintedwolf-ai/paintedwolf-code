@@ -11,9 +11,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	lycexec "github.com/lycaon/lycaon/internal/exec"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
