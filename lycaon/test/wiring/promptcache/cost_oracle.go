@@ -788,7 +788,7 @@ func checkRequestSizeBounds(report *WorkloadCostReport, ref WorkloadStepSpec, ca
 		for idx, sz := range cand.LogicalToolResultBytes {
 			if sz > cand.MaxToolResultBytes {
 				report.Violations = append(report.Violations, AccountingViolation{
-					Invariant:    "I16",
+					Invariant:    "I17",
 					Cause:        "tool_result_limit_exceeded",
 					StepIndex:    cand.StepIndex,
 					ProducerKind: cand.ProducerKind,
