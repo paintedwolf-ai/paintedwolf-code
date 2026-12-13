@@ -1,0 +1,8 @@
+name: CommandProgramProgressState
+go_const_prefix: CommandProgramProgressState
+description: What a command program's progress envelope did to the checklist.
+values:
+  - id: unchanged
+  - id: committed
+  - id: rejected
+  - id: unknown

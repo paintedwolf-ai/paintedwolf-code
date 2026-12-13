@@ -1,0 +1,24 @@
+# ResolvedBy: what resolved an authorization request. Stored in
+# authz_events.resolved_by and checkpoints.resolved_by.
+name: ResolvedBy
+go_package: lycaon/internal/authzledger
+go_untyped: true
+go_const_prefix: ResolvedBy
+description: Who or what resolved an authorization request.
+groups:
+  person: A person answered or stopped the checkpoint, so the resolution names them.
+  nobody: Expiry, a host stop or policy resolved the checkpoint, so it names no person.
+  resolves_checkpoint: The resolution can close a checkpoint; a system denial only records an authorization event.
+values:
+  - id: human
+    groups: [person, resolves_checkpoint]
+  - id: expiry
+    groups: [nobody, resolves_checkpoint]
+  - id: system_deny
+  - id: user_stop
+    groups: [person, resolves_checkpoint]
+  - id: host_stop
+    comment: cancels a prompt because the session stopped without a person stopping it.
+    groups: [nobody, resolves_checkpoint]
+  - id: policy
+    groups: [nobody, resolves_checkpoint]

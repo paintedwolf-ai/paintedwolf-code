@@ -57,18 +57,11 @@ func OpenRepairSinceUserIntent(history []api.Message, verifyRepair bool) bool {
 	}
 	for _, env := range TerminalWorkerEnvelopesSince(history, since) {
 		leg := EnvelopeLegStatus(env)
-		if leg == "partial" || leg == "blocked" {
+		if leg == api.CompletionLegStatusPartial || leg == api.CompletionLegStatusBlocked {
 			return true
 		}
 	}
 	return verifyRepair
-}
-
-// Only resumable states keep a worker envelope open.
-var openWorkerEnvelopeStates = map[string]struct{}{
-	string(api.WorkerSummaryStatusOpen):          {},
-	string(api.WorkerSummaryStatusNeedsDecision): {},
-	string(api.WorkerSummaryStatusHeld):          {},
 }
 
 // OpenWorkerEnvelopeSince reports worker states that block wrap-up.
@@ -78,8 +71,8 @@ func OpenWorkerEnvelopeSince(history []api.Message, sinceIdx int) bool {
 		if !ok {
 			continue
 		}
-		state := strings.ToLower(strings.TrimSpace(env.State))
-		if _, open := openWorkerEnvelopeStates[state]; open {
+		// Only resumable states keep a worker envelope open.
+		if api.WorkerSummaryStatus(strings.ToLower(strings.TrimSpace(env.State))).IsResumable() {
 			return true
 		}
 	}
@@ -89,7 +82,7 @@ func OpenWorkerEnvelopeSince(history []api.Message, sinceIdx int) bool {
 func terminalEnvelopesLegCompleteSince(history []api.Message, sinceIdx int) bool {
 	for _, env := range TerminalWorkerEnvelopesSince(history, sinceIdx) {
 		leg := EnvelopeLegStatus(env)
-		if leg != "complete" {
+		if leg != api.CompletionLegStatusComplete {
 			return false
 		}
 	}
@@ -123,9 +116,9 @@ func ParseMessageWorkerEnvelope(msg api.Message) (workercompletion.WorkerComplet
 	return env, ok
 }
 
-func EnvelopeLegStatus(env workercompletion.WorkerCompletionEnvelope) string {
-	if leg := strings.ToLower(strings.TrimSpace(env.Report.LegStatus)); leg != "" {
-		return leg
+func EnvelopeLegStatus(env workercompletion.WorkerCompletionEnvelope) api.CompletionLegStatus {
+	if leg := strings.ToLower(strings.TrimSpace(string(env.Report.LegStatus))); leg != "" {
+		return api.CompletionLegStatus(leg)
 	}
-	return strings.ToLower(strings.TrimSpace(env.State))
+	return api.CompletionLegStatus(strings.ToLower(strings.TrimSpace(env.State)))
 }

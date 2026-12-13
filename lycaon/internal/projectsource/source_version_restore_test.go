@@ -181,7 +181,7 @@ func TestRestoreVersionLeavesMatchingAbsenceAbsent(t *testing.T) {
 	absentVersionID := walk.Files[0].Effects[0].AfterVersionID
 	selected, err := service.settlement.recorder.(*sourceledger.Store).History.ReadRestorableVersion(t.Context(), p.ID, absentVersionID)
 	testutil.FailErr(t, "read absent version", err)
-	if selected.State != string(api.SourceTipStateAbsent) {
+	if selected.State != api.SourceVersionStateAbsent {
 		t.Fatalf("selected state = %q", selected.State)
 	}
 
