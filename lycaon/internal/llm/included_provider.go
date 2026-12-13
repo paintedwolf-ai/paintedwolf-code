@@ -5,11 +5,12 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 )
 
 const IncludedProviderID = "nativegen"
-const IncludedProviderLabel = "Painted Wolf Code (included)"
+const IncludedProviderLabel = "Painted Wolf Code (local model)"
 
 var ErrCannotRemoveIncludedProvider = errors.New("included provider cannot be removed")
 
@@ -23,7 +24,7 @@ func IncludedProviderEntry() ProviderEntry {
 	return ProviderEntry{
 		ID: IncludedProviderID, Kind: IncludedProviderID, Label: IncludedProviderLabel,
 		EndpointStyle: EndpointStyleDerived, RequiresAPIKey: &requiresKey,
-		LocalFree: true, Platforms: []string{PlatformmacOS, PlatformLinux},
+		LocalFree: true, Platforms: []string{string(hostos.CatalogMacOS), string(hostos.CatalogLinux)},
 	}
 }
 

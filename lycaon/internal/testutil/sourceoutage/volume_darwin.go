@@ -158,9 +158,12 @@ func (v *Volume) Stop() { v.relay.stop() }
 // Restore forwards every held call and resumes ordinary relaying.
 func (v *Volume) Restore() { v.relay.restore() }
 
-// AwaitHeldCall returns once the kernel has sent an NFS call (not a ping)
-// that the outage holds.
-func (v *Volume) AwaitHeldCall() { <-v.relay.heldCall() }
+// HeldCall closes when the current outage holds its first non-ping NFS call.
+func (v *Volume) HeldCall() <-chan struct{} {
+	v.relay.mu.Lock()
+	defer v.relay.mu.Unlock()
+	return v.relay.call
+}
 
 func (v *Volume) serve(commands net.Listener) {
 	for {
@@ -368,12 +371,6 @@ func (r *relay) stop() {
 		_ = conn.Close()
 	}
 	r.open = nil
-}
-
-func (r *relay) heldCall() chan struct{} {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.call
 }
 
 func (r *relay) restore() {

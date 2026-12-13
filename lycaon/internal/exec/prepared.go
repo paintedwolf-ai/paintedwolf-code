@@ -22,6 +22,7 @@ type preparedLifecycle struct {
 	untrack         func()
 	record          func(pid int) error
 	executablePath  string
+	kind            LaunchKind
 	launchMark      sandboxmark.Launch
 }
 
@@ -176,7 +177,7 @@ func prepareNativeCommand(ctx context.Context, name string, args []string, opts 
 		_ = inputs.Close()
 		return nil, nil, err
 	}
-	state := &preparedLifecycle{record: opts.Launch.startRecorder(opts.Dir), executablePath: metadataPath, launchMark: mark}
+	state := &preparedLifecycle{record: opts.Launch.startRecorder(opts.Dir), executablePath: metadataPath, kind: opts.Launch.Kind, launchMark: mark}
 	state.cleanup = func() {
 		cancel()
 		release()

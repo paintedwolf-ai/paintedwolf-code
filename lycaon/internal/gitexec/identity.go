@@ -33,6 +33,10 @@ func ResolveIdentity(ctx context.Context, repoDir string) (Identity, bool) {
 	if err != nil {
 		return Identity{}, false
 	}
+	toolchain, err := toolchainEnv(bin)
+	if err != nil {
+		return Identity{}, false
+	}
 	prefix, err := e.neutralizeArgs(e.resolveSSHCommand(ctx))
 	if err != nil {
 		return Identity{}, false
@@ -64,8 +68,7 @@ func ResolveIdentity(ctx context.Context, repoDir string) (Identity, bool) {
 			"GIT_CONFIG_NOSYSTEM=1",
 			"GIT_TERMINAL_PROMPT=0",
 			"GIT_PAGER=cat",
-			"GIT_EXEC_PATH=" + gitExecPath(bin),
-		}, bundledRuntimeEnv(bin)...),
+		}, toolchain...),
 	})
 	if err != nil {
 		return Identity{}, false

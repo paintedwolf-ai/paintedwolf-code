@@ -33,6 +33,9 @@ type Round struct {
 	CheckpointID string `json:"checkpoint_id,omitempty"`
 	// ResultID is the round's immutable result once its job settled.
 	ResultID string `json:"result_id,omitempty"`
+	// Brief is the worker's standing brief when the round was admitted, after
+	// any change the admission made; empty when none was recorded.
+	Brief string `json:"brief,omitempty"`
 }
 
 func roundFromRow(r db.WorkerRounds) Round {
@@ -40,7 +43,7 @@ func roundFromRow(r db.WorkerRounds) Round {
 		WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID,
 		InstructionFirstSeq: r.InstructionFirstSeq.Int64, InstructionLastSeq: r.InstructionLastSeq.Int64,
 		ExecutionTarget: r.ExecutionTarget, ReviewSubject: r.ReviewSubjectJson,
-		CreatedAt: r.CreatedAt, SettledAt: r.SettledAt.String, CheckpointID: r.CheckpointID,
+		CreatedAt: r.CreatedAt, SettledAt: r.SettledAt.String, CheckpointID: r.CheckpointID, Brief: r.Brief,
 	}
 }
 
@@ -107,7 +110,7 @@ func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID str
 			WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID,
 			InstructionFirstSeq: nullInt(spec.InstructionFirstSeq), InstructionLastSeq: nullInt(spec.InstructionLastSeq),
 			ExecutionTarget: spec.ExecutionTarget, ReviewSubjectJson: string(spec.ReviewSubject),
-			OperationID: op.ID, CreatedAt: now,
+			OperationID: op.ID, CreatedAt: now, Brief: decodeCharter(w.CharterJson).Goal,
 		}); err != nil {
 			return RoundReceipt{}, err
 		}
@@ -133,7 +136,7 @@ func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Rou
 		round := roundFromRow(db.WorkerRounds{
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID,
+			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
 		})
 		round.ResultID = r.ResultID
 		out = append(out, round)
@@ -142,7 +145,8 @@ func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Rou
 }
 
 // RoundStart starts a stopped worker's next round on an enqueued job with the
-// instruction that starts it. A non-empty Brief replaces the standing brief;
+// instruction that starts it. A non-empty Goal replaces the worker's charter
+// with a charter of that goal;
 // a non-empty AgentType changes the worker's agent and scope mode, and the
 // child session's agent with them, so every reader of either sees the new
 // agent from the round's first call.
@@ -151,7 +155,7 @@ type RoundStart struct {
 	ExecutionTarget string          `json:"execution_target"`
 	ReviewSubject   json.RawMessage `json:"review_subject,omitempty"`
 	Instruction     string          `json:"instruction"`
-	Brief           string          `json:"brief,omitempty"`
+	Goal            string          `json:"goal,omitempty"`
 	AgentType       string          `json:"agent_type,omitempty"`
 	ScopeMode       string          `json:"scope_mode,omitempty"`
 }
@@ -163,12 +167,12 @@ type RoundStartReceipt struct {
 }
 
 // StartRound admits the round, records its starting instruction as the
-// round's instruction range, and applies any brief or agent change, in one
+// round's instruction range, and applies any goal or agent change, in one
 // transaction.
 func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID string, start RoundStart) (RoundStartReceipt, error) {
 	start.JobID = strings.TrimSpace(start.JobID)
 	start.Instruction = strings.TrimSpace(start.Instruction)
-	start.Brief = strings.TrimSpace(start.Brief)
+	start.Goal = strings.TrimSpace(start.Goal)
 	start.AgentType = strings.TrimSpace(start.AgentType)
 	if start.JobID == "" || start.Instruction == "" || !knownExecutionTarget(start.ExecutionTarget) ||
 		(len(start.ReviewSubject) > 0 && !json.Valid(start.ReviewSubject)) {
@@ -203,15 +207,19 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 			return RoundStartReceipt{}, err
 		}
 		now := s.stamp()
-		if start.Brief != "" || start.AgentType != "" {
-			agent, mode, brief := w.AgentType, w.ScopeMode, w.Brief
+		charterJSON := w.CharterJson
+		if start.Goal != "" || start.AgentType != "" {
+			agent, mode := w.AgentType, w.ScopeMode
 			if start.AgentType != "" {
 				agent, mode = start.AgentType, start.ScopeMode
 			}
-			if start.Brief != "" {
-				brief = start.Brief
+			if start.Goal != "" {
+				charterJSON, err = encodeCharter(api.WorkerTaskCharter{Goal: start.Goal})
+				if err != nil {
+					return RoundStartReceipt{}, err
+				}
 			}
-			if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: agent, ScopeMode: mode, Brief: brief, UpdatedAt: now, ID: w.ID}); err != nil {
+			if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: agent, ScopeMode: mode, CharterJson: charterJSON, UpdatedAt: now, ID: w.ID}); err != nil {
 				return RoundStartReceipt{}, err
 			}
 			if start.AgentType != "" && start.AgentType != w.AgentType {
@@ -238,7 +246,7 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 			WorkerID: w.ID, Ordinal: ordinal, JobID: start.JobID,
 			InstructionFirstSeq: nullInt(seq), InstructionLastSeq: nullInt(seq),
 			ExecutionTarget: start.ExecutionTarget, ReviewSubjectJson: string(start.ReviewSubject),
-			OperationID: op.ID, CreatedAt: now,
+			OperationID: op.ID, CreatedAt: now, Brief: decodeCharter(charterJSON).Goal,
 		}); err != nil {
 			return RoundStartReceipt{}, err
 		}
@@ -332,7 +340,7 @@ func (s *Store) RoundsBefore(ctx context.Context, actor Actor, workerID string, 
 		round := roundFromRow(db.WorkerRounds{
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID,
+			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
 		})
 		round.ResultID = r.ResultID
 		out = append(out, round)
@@ -363,7 +371,7 @@ func latestSettledResult(ctx context.Context, q *db.Queries, workerID string) (R
 	round := roundFromRow(db.WorkerRounds{
 		WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 		InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-		OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID,
+		OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
 	})
 	round.ResultID = r.ResultID
 	disp := Disposition{ResultID: r.ResultID, WorkerID: r.WorkerID, ChangeState: r.ChangeState, AccountedAt: r.AccountedAt}
@@ -427,7 +435,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 		round := roundFromRow(db.WorkerRounds{
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID,
+			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
 		})
 		round.ResultID = r.ResultID
 		out.LatestRound = &round

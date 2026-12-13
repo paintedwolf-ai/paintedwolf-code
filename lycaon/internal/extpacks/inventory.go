@@ -19,6 +19,17 @@ const NextStepsKindRoot = "host/next-steps"
 // NextStepsUnitID returns the catalog unit for a rule code.
 func NextStepsUnitID(code string) string { return NextStepsKindRoot + "/" + code }
 
+// Kind roots that other packages name directly.
+const (
+	WorkflowsKindRoot   = "workflows"
+	AgentsKindRoot      = "agents"
+	CommandsKindRoot    = ContributionRootPrefix + "commands"
+	KeybindingsKindRoot = ContributionRootPrefix + "keybindings"
+	ThemesKindRoot      = ContributionRootPrefix + "themes"
+)
+
+// ContributionRootPrefix namespaces the declarative contribution kind roots.
+const ContributionRootPrefix = "contributions/"
 // ProviderSeparator is excluded from pack ids, making scoped unit ids unambiguous.
 const ProviderSeparator = ":"
 
@@ -42,6 +53,28 @@ const (
 	ScopeDeviceOnly
 )
 
+// String returns the stable docs token for a project-scope class.
+func (c ProjectScopeClass) String() string {
+	switch c {
+	case ScopeShared:
+		return "shared"
+	case ScopeAdditive:
+		return "additive"
+	case ScopeDeviceOnly:
+		return "device_only"
+	default:
+		return ""
+	}
+}
+
+// UnitKindRoots returns the inventoried pack roots.
+func UnitKindRoots() []string {
+	roots := make([]string, 0, len(kindRoots))
+	for _, spec := range kindRoots {
+		roots = append(roots, spec.Root)
+	}
+	return roots
+}
 // ProjectScope returns the project-scope class for a kind root, or 0 if unknown.
 func ProjectScope(kindRoot string) ProjectScopeClass {
 	return kindRootByName[kindRoot].Scope
@@ -51,6 +84,11 @@ func ProjectScope(kindRoot string) ProjectScopeClass {
 func ProjectDisableAllowed(kindRoot string, deviceResolved bool) bool {
 	class := ProjectScope(kindRoot)
 	return class == ScopeShared || (class == ScopeAdditive && !deviceResolved)
+}
+
+// UnitKindRoots returns the inventoried pack roots.
+func UnitKindRoots() []string {
+	return append([]string(nil), inventoryKindRoots...)
 }
 
 // KindRootForUnitID returns the matching inventory root, or empty for unknown roots.
@@ -204,7 +242,7 @@ func isYAMLPath(rel string) bool {
 
 func packYAMLConsumed(packID, rel string) bool {
 	rel = filepath.ToSlash(strings.TrimSpace(rel))
-	if rel == config.PackManifestName || rel == filepath.ToSlash(filepath.Join("agents", "prompts", config.PersonaContractFile)) {
+	if rel == config.PackManifestName || rel == filepath.ToSlash(filepath.Join(AgentsKindRoot, "prompts", config.PersonaContractFile)) {
 		return true
 	}
 	if strings.HasPrefix(filepath.Base(rel), "_") {

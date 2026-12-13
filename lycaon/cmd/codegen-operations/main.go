@@ -23,6 +23,22 @@ type operationSpec struct {
 	RateLimit    string      `yaml:"x-rate-limit"`
 	ControlRead  string      `yaml:"x-control-read"`
 	Parameters   []yaml.Node `yaml:"parameters"`
+	Responses    map[string]struct {
+		Content map[string]yaml.Node `yaml:"content"`
+	} `yaml:"responses"`
+}
+
+// streams reports an operation whose success response is an event stream; it
+// stays open until the client leaves.
+func (o operationSpec) streams() bool {
+	for code, response := range o.Responses {
+		if strings.HasPrefix(code, "2") {
+			if _, ok := response.Content["text/event-stream"]; ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type document struct {
@@ -45,6 +61,8 @@ type operation struct {
 	RateLimit string
 	// BoundedControlRead is the operation's x-control-read: bounded declaration.
 	BoundedControlRead bool
+	// Streams marks an event-stream response.
+	Streams bool
 }
 
 // rateLimitClasses are the x-rate-limit values. Each names a host admission
@@ -96,14 +114,19 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
+	dtoIndex, err := renderGoDTOIndex(raw)
+	if err != nil {
+		fatal(err)
+	}
 	tsBody, err := renderTS(operations, contractVersion)
 	if err != nil {
 		fatal(err)
 	}
 	outputs := map[string][]byte{
-		filepath.Join(outRoot, "lycaon", "pkg", "api", "types.generated.go"):           dtoBody,
-		filepath.Join(outRoot, "lycaon", "internal", "api", "operations.generated.go"): goBody,
-		filepath.Join(outRoot, "lycaon-den", "src", "api", "operations.generated.ts"):  tsBody,
+		filepath.Join(outRoot, "lycaon", "pkg", "api", "types.generated.go"):            dtoBody,
+		filepath.Join(outRoot, "lycaon", "pkg", "api", "types_index.generated_test.go"): dtoIndex,
+		filepath.Join(outRoot, "lycaon", "internal", "api", "operations.generated.go"):  goBody,
+		filepath.Join(outRoot, "lycaon-den", "src", "api", "operations.generated.ts"):   tsBody,
 	}
 	for path, body := range outputs {
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
@@ -162,7 +185,7 @@ func loadOperations(spec document) ([]operation, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s %s (%s): %w", method, path, id, err)
 			}
-			out = append(out, operation{ID: id, Method: method, Path: path, Params: params, Query: query, RecordsPersonAction: records, RateLimit: rateLimit, BoundedControlRead: bounded})
+			out = append(out, operation{ID: id, Method: method, Path: path, Params: params, Query: query, RecordsPersonAction: records, RateLimit: rateLimit, BoundedControlRead: bounded, Streams: candidate.streams()})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -220,7 +243,8 @@ func renderGo(operations []operation, contractVersion string) ([]byte, error) {
 	b.WriteString("\t// Params are the path parameter names in template order.\n\tParams []string\n")
 	b.WriteString("\t// RecordsPersonAction records each completed call as a person action.\n\tRecordsPersonAction bool\n")
 	b.WriteString("\t// RateLimit is the declared admission class; empty takes the method default.\n\tRateLimit operationRateLimit\n")
-	b.WriteString("\t// BoundedControlRead may spend the provisional control slot.\n\tBoundedControlRead bool\n}\n\n")
+	b.WriteString("\t// BoundedControlRead may spend the provisional control slot.\n\tBoundedControlRead bool\n")
+	b.WriteString("\t// Streams marks an event-stream response that stays open until the client leaves.\n\tStreams bool\n}\n\n")
 	b.WriteString("// operationRateLimit is an OpenAPI x-rate-limit class.\ntype operationRateLimit string\n\n")
 	b.WriteString("// Declared x-rate-limit classes.\nconst (\n")
 	for _, class := range rateLimitClasses {
@@ -241,6 +265,9 @@ func renderGo(operations []operation, contractVersion string) ([]byte, error) {
 		}
 		if op.BoundedControlRead {
 			b.WriteString(", BoundedControlRead: true")
+		}
+		if op.Streams {
+			b.WriteString(", Streams: true")
 		}
 		b.WriteString("}\n")
 	}

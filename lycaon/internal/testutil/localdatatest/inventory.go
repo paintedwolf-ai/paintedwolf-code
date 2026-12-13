@@ -83,5 +83,6 @@ func Entries() []Entry {
 		{Name: "cli-projects.cache"},
 		{Name: "ssh", IsDir: true},
 		{Name: "locks", IsDir: true},
+		{Name: "engine-work.json"},
 	}
 }

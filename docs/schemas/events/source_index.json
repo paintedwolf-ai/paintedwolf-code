@@ -1,0 +1,6 @@
+{
+  "$id": "https://paintedwolf.dev/schemas/events/source_index.json",
+  "$ref": "../../openapi/components/schemas/project/source-index.yaml#/components/schemas/SourceIndexCoverageEvent",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SourceIndexCoverageEvent"
+}

@@ -9,6 +9,7 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -38,6 +39,9 @@ type rootDispatcher struct {
 	c *Service
 }
 
+// scanWork counts root dispatches that claimed due scan series.
+var scanWork = workcount.For("scan")
+
 // dispatchRoot gives due scanners one source generation and requeues failed claims.
 func (d rootDispatcher) dispatchRoot(ctx context.Context, canonical string) ([]*api.CodeScan, []dispatchFailure) {
 	claims := claimBook(d)
@@ -55,6 +59,7 @@ func (d rootDispatcher) dispatchRoot(ctx context.Context, canonical string) ([]*
 		return nil, nil
 	}
 	defer release()
+	scanWork.Inc("root_dispatches")
 	d.logDispatch(ctx, "claimed", canonical, claimed, nil,
 		"claim_token", claimed[0].DispatchToken, "series_count", len(claimed))
 

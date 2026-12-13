@@ -1,14 +1,13 @@
 package briefingadmin
 
 import (
-	"context"
-
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/filebriefing"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/workerworkspace"
 )
 
 type Dependencies struct {
@@ -17,7 +16,7 @@ type Dependencies struct {
 	ProjectRegistry  project.Registry
 	SessionStore     requestscope.Sessions
 	SourceLedger     *sourceledger.Store
-	WorkerBranchRoot func(context.Context, string, string) (string, func())
+	WorkerWorkspaces *workerworkspace.Service
 }
 type Handler struct {
 	EditorDocuments  *editordoc.Service
@@ -25,12 +24,12 @@ type Handler struct {
 	ProjectRegistry  project.Registry
 	SessionStore     requestscope.Sessions
 	SourceLedger     *sourceledger.Store
-	workerBranchRoot func(context.Context, string, string) (string, func())
+	WorkerWorkspaces *workerworkspace.Service
 	responses        *httpio.Responder
 	Engine           *EngineRoutes
 }
 
 func New(responses *httpio.Responder, deps Dependencies) *Handler {
-	return &Handler{EditorDocuments: deps.EditorDocuments, FileBriefings: deps.Briefings.Files, ProjectRegistry: deps.ProjectRegistry, SessionStore: deps.SessionStore, SourceLedger: deps.SourceLedger, workerBranchRoot: deps.WorkerBranchRoot, responses: responses,
+	return &Handler{EditorDocuments: deps.EditorDocuments, FileBriefings: deps.Briefings.Files, ProjectRegistry: deps.ProjectRegistry, SessionStore: deps.SessionStore, SourceLedger: deps.SourceLedger, WorkerWorkspaces: deps.WorkerWorkspaces, responses: responses,
 		Engine: &EngineRoutes{services: deps.Briefings, projects: deps.ProjectRegistry, sessions: deps.SessionStore, responses: responses}}
 }

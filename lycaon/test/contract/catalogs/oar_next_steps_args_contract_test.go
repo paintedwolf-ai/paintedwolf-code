@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -20,7 +21,7 @@ func TestOARNextStepsArgsSchemaCheckedAtLoad(t *testing.T) {
 	root := contractcheck.RepoRoot(t)
 	contractcheck.FailErr(t, "install catalog", anchorcatalog.InstallFile(filepath.Join(root,
 		"lycaon", "config", "packs", "painted-wolf", "platform", "host", "anchors", "catalog.yaml")))
-	eff := contractcheck.StockCatalog(t)
+	eff := extpackstest.StockCatalog(t)
 	schemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)
 	contractcheck.FailErr(t, "load tool schemas", err)
 	loader, err := oar.NewLoader(filepath.Join(root, "schemas"))

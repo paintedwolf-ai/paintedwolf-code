@@ -52,12 +52,12 @@ class CandidateInstalledInputsTests(unittest.TestCase):
                                                'source_commit':commit,'source_tree':'b'*40,
                                                'digest':content_digest(files),'files':files}))
 
-    def prepare(self, root, fixture, partial=False):
+    def prepare(self, root, fixture, partial=False, with_nix_source_build=False):
         payload,source,run,selection=fixture
         with patch.object(owner,'artifact_for_run',return_value=selection),patch.object(owner,'facts',return_value=source), \
                 patch.object(owner,'download',side_effect=lambda _,destination:shutil.copytree(payload,destination)):
             return owner.prepare(lambda _:run,'owner/repo',7,11,12,'c'*40,root/'source','a'*40,'b'*40,
-                                 'arm64',root/'prepared',partial=partial)
+                                 'arm64',root/'prepared',partial=partial,with_nix_source_build=with_nix_source_build)
 
     def test_complete_candidate_retains_exact_three_families_without_qualification_claim(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -73,6 +73,16 @@ class CandidateInstalledInputsTests(unittest.TestCase):
                 path=root/'prepared/packages'/row['id']
                 self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(),row['identity']['sha256'])
                 self.assertEqual(path.stat().st_mode & 0o777,0o600)
+
+    def test_complete_candidate_records_selected_nix_source_build_and_partial_never_does(self):
+        for partial in (False, True):
+            with self.subTest(partial=partial), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                proof = {"closure_digest": "sha256:" + "a" * 64}
+                with patch("linux_release.campaign.nix_source_build.select", return_value=proof) as select:
+                    report = self.prepare(root, self.fixture(root, partial), partial, with_nix_source_build=True)
+                self.assertEqual(select.call_count, 0 if partial else 1)
+                self.assertEqual(report.get("nix_source_build"), None if partial else proof)
 
     def test_partial_diagnostics_can_feed_functional_cases_but_remain_explicitly_partial(self):
         with tempfile.TemporaryDirectory() as temporary:

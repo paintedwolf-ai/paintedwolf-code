@@ -42,6 +42,8 @@ func screenWaitURLs(ctx context.Context, deps WaitToolDeps, tctx tools.ToolConte
 func validateConditionAuthority(conditions []awaitstore.Condition, tctx tools.ToolContext) error {
 	for _, condition := range conditions {
 		switch WaitTrigger(condition.Kind) {
+		case WaitTriggerTimer, WaitTriggerNextWorkerDone, WaitTriggerAllWorkersIdle, WaitTriggerOverlayPromote, WaitTriggerScanDone, WaitTriggerProcessDone, WaitTriggerWatchMatch, WaitTriggerProgramDone:
+			continue
 		case WaitTriggerPortReady:
 			if !tctx.Local.LoopbackConnectGranted || !portCovered(tctx.Local.LoopbackConnectPorts, condition.Port) {
 				return &toolrejection.ToolReject{Code: isolation.CodeTryLoopbackConnect, Data: map[string]any{"port": condition.Port}}

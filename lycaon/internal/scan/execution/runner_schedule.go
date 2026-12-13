@@ -55,7 +55,8 @@ func (r *Runner) nextWake(ctx context.Context) time.Duration {
 	return delay
 }
 
-func waitForWork(ctx context.Context, wake, settingsChanged <-chan struct{}, delay time.Duration) {
+// waitForWork reports whether the delay elapsed rather than a signal arriving.
+func waitForWork(ctx context.Context, wake, settingsChanged <-chan struct{}, delay time.Duration) bool {
 	timer := time.NewTimer(max(delay, 0))
 	defer timer.Stop()
 	select {
@@ -63,7 +64,9 @@ func waitForWork(ctx context.Context, wake, settingsChanged <-chan struct{}, del
 	case <-wake:
 	case <-settingsChanged:
 	case <-timer.C:
+		return true
 	}
+	return false
 }
 
 func sooner(delay time.Duration, deadline time.Time) time.Duration {

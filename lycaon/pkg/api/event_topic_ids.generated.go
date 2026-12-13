@@ -55,6 +55,10 @@ const (
 	// persisted transition or progress save publishes the operation as the
 	// operation list would return it.
 	EventTopicSourceOperation EventTopic = "source_operation"
+	// EventTopicSourceIndex Project-scoped file index coverage for one root.
+	// Published when a pass starts, its first readable or final generation
+	// publishes, or it fails; never per batch.
+	EventTopicSourceIndex EventTopic = "source_index"
 	// EventTopicFileBriefing Project file briefing progress.
 	EventTopicFileBriefing EventTopic = "file_briefing"
 	// EventTopicBriefing Step, activity and worker briefing snapshots, and resets
@@ -136,6 +140,7 @@ var allEventTopicValues = []EventTopic{
 	EventTopicCLIOpen,
 	EventTopicSourceChanged,
 	EventTopicSourceOperation,
+	EventTopicSourceIndex,
 	EventTopicFileBriefing,
 	EventTopicBriefing,
 	EventTopicArtifact,

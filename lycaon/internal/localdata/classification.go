@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/editoroutbox"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/enginework"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hostidentity"
 )
@@ -138,6 +139,7 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: clisocket.CompletionCacheName, IsDir: false, Class: ClassRuntime, Reason: "project names cache for CLI shell completion, rewritten as projects change"},
 	{Name: enginepaths.SSHDirName, IsDir: true, Class: ClassRuntime, Reason: "host-managed SSH mirror and per-project host keys"},
 	{Name: "locks", IsDir: true, Class: ClassRuntime, Reason: "advisory process file locks for extension installations"},
+	{Name: enginework.SnapshotName, IsDir: false, Class: ClassRuntime, Reason: "engine work counts kept while diagnostics.work_snapshot is on, rewritten as counts change"},
 }
 
 // LookupConfigRootEntry classifies name by its base name.

@@ -27,6 +27,15 @@ func (b commitFailBackend) Commit(ctx context.Context, projectDir string, opts g
 	return "", git.NewCommitFailed([]byte("pre-commit blocked\n"), 1)
 }
 
+type stubOperateBackend struct {
+	Backend
+	fn func(ctx context.Context, projectDir string, req git.OperationRequest) (git.OperationResult, error)
+}
+
+func (b stubOperateBackend) Operate(ctx context.Context, projectDir string, req git.OperationRequest) (git.OperationResult, error) {
+	return b.fn(ctx, projectDir, req)
+}
+
 func TestQ18SuppressesFsmonitorAndDiffDriversWithoutMutatingConfig(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -359,5 +368,92 @@ func TestSymlinkedWorkspaceRootResolvesRepoRelativeOperands(t *testing.T) {
 	}
 	if restore := h.exec("git", "restore", "--staged", "new.txt"); restore.err != nil || restore.result.Status != 0 {
 		t.Fatalf("git restore --staged through symlinked root: %+v %v %s", restore.result, restore.err, restore.stderr)
+	}
+}
+
+func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name         string
+		status       git.OperationStatus
+		diag         string
+		exitCode     int
+		wantErr      bool
+		wantStatus   int
+		wantEffect   toolcontract.EffectCertainty
+		wantStdout   string
+		wantStderr   string
+		wantPopDrops bool
+	}{
+		{
+			name: "completed_drop_prints_dropped", status: git.OperationCompleted,
+			wantStatus: 0, wantEffect: toolcontract.EffectCompleted, wantStdout: "Dropped stash@{0} (deadbeefcafe)", wantPopDrops: true,
+		},
+		{
+			name: "no_op", status: git.OperationNoOp, diag: "nothing to drop",
+			wantStatus: 0, wantEffect: toolcontract.NoEffect, wantStdout: "nothing to drop", wantPopDrops: true,
+		},
+		{
+			name: "conflicts", status: git.OperationConflicts, diag: "CONFLICT in a.txt", exitCode: 1,
+			wantStatus: 1, wantEffect: toolcontract.EffectCompleted, wantStderr: "CONFLICT in a.txt",
+		},
+		{
+			name: "failed", status: git.OperationFailed, diag: "stash failed", exitCode: 2,
+			wantStatus: 2, wantEffect: toolcontract.NoEffect, wantStderr: "stash failed",
+		},
+		{
+			name: "undeclared_status_fails_with_unknown_effect", status: git.OperationStatus("undeclared"),
+			wantErr: true, wantEffect: toolcontract.EffectUnknown,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			origGit := h.owners.Git
+			var actions []string
+			h.owners.Git = stubOperateBackend{
+				Backend: origGit,
+				fn: func(_ context.Context, _ string, req git.OperationRequest) (git.OperationResult, error) {
+					actions = append(actions, req.Action)
+					return git.OperationResult{
+						Available:   true,
+						Status:      tc.status,
+						Attempted:   true,
+						ExitCode:    tc.exitCode,
+						Diagnostics: tc.diag,
+						Before:      git.RepositoryState{Stash: "deadbeefcafe"},
+					}, nil
+				},
+			}
+
+			drop := h.exec("git", "stash", "drop")
+			if (drop.err != nil) != tc.wantErr {
+				t.Fatalf("drop err = %v, wantErr=%v", drop.err, tc.wantErr)
+			}
+			if drop.result.EffectCertainty != tc.wantEffect {
+				t.Fatalf("drop effect = %q, want %q", drop.result.EffectCertainty, tc.wantEffect)
+			}
+			if !tc.wantErr && drop.result.Status != tc.wantStatus {
+				t.Fatalf("drop status = %d, want %d", drop.result.Status, tc.wantStatus)
+			}
+			if tc.wantStdout != "" && !strings.Contains(drop.stdout, tc.wantStdout) {
+				t.Fatalf("drop stdout = %q, want substring %q", drop.stdout, tc.wantStdout)
+			}
+			if tc.wantStderr != "" && !strings.Contains(drop.stderr, tc.wantStderr) {
+				t.Fatalf("drop stderr = %q, want substring %q", drop.stderr, tc.wantStderr)
+			}
+
+			actions = nil
+			pop := h.exec("git", "stash", "pop")
+			if (pop.err != nil) != tc.wantErr {
+				t.Fatalf("pop err = %v, wantErr=%v", pop.err, tc.wantErr)
+			}
+			dropped := len(actions) == 2 && actions[0] == "apply" && actions[1] == "drop"
+			if dropped != tc.wantPopDrops {
+				t.Fatalf("pop actions = %v, wantPopDrops=%v", actions, tc.wantPopDrops)
+			}
+		})
 	}
 }

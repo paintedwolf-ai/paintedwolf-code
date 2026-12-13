@@ -14,7 +14,7 @@ describe("draft status groups", () => {
   it("treats only open drafts as streaming coordinator slots", () => {
     for (const status of declared) {
       expect(
-        isCoordinatorDraftWire({ role: "assistant", kind: "draft", draft_status: status, visibility: "internal" }),
+        isCoordinatorDraftWire({ role: "assistant", kind: "draft", draft_status: status }),
       ).toBe(isDraftStatusOpen(status));
     }
   });
@@ -33,7 +33,7 @@ describe("draft status groups", () => {
 
   it("refuses a status this build does not declare", () => {
     expect(
-      isCoordinatorDraftWire({ role: "assistant", kind: "draft", draft_status: unknownStatus, visibility: "internal" }),
+      isCoordinatorDraftWire({ role: "assistant", kind: "draft", draft_status: unknownStatus }),
     ).toBe(false);
     expect(
       isCoordinatorIntermediateStep({

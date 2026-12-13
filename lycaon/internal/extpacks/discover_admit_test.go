@@ -22,7 +22,7 @@ func TestLinkedPathChangeMarksNeedsReloadAndStillContributes(t *testing.T) {
 		0o600,
 	))
 
-	found, err := extpacks.DiscoverLockedContent(nil)
+	found, err := extpacks.DiscoverLockedContent(t.Context(), nil)
 	testutil.FailErr(t, "DiscoverLockedContent", err)
 	pc := findPack(t, found, "acme/shadow")
 	if !pc.NeedsReload {
@@ -55,7 +55,7 @@ func TestGitIntegrityFaultDoesNotHideSiblingPack(t *testing.T) {
 		0o600,
 	))
 
-	found, err := extpacks.DiscoverLockedContent(nil)
+	found, err := extpacks.DiscoverLockedContent(t.Context(), nil)
 	testutil.FailErr(t, "DiscoverLockedContent", err)
 	good := findPack(t, found, "acme/good")
 	if good.OmitReason != "" || len(good.Units) == 0 {

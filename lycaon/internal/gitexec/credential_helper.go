@@ -3,7 +3,6 @@ package gitexec
 import (
 	"context"
 	"fmt"
-	"runtime"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitcredential"
@@ -22,16 +21,16 @@ const (
 // command Git runs. The host serves its own helpers; any other value stays the
 // user's command.
 func (e execution) resolveCredentialHelper(helper string) (string, hostHelper, error) {
-	return e.resolveCredentialHelperFor(helper, runtime.GOOS)
+	return e.resolveCredentialHelperFor(helper, gitcredential.ServesUnconfigured())
 }
 
-func (e execution) resolveCredentialHelperFor(helper, goos string) (string, hostHelper, error) {
+func (e execution) resolveCredentialHelperFor(helper string, vaultServesUnconfigured bool) (string, hostHelper, error) {
 	helper = strings.TrimSpace(helper)
 	selected := hostHelperNone
 	switch {
 	case helper == "osxkeychain":
 		selected = hostHelperKeychain
-	case goos == "linux" && (helper == "" || helper == "store"):
+	case vaultServesUnconfigured && (helper == "" || helper == "store"):
 		// Unset means Git would prompt, which the host disables; `store` is a
 		// plaintext file the host never writes.
 		selected = hostHelperVault

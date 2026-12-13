@@ -14,8 +14,8 @@ type RemovalState struct {
 	Lock     extpacks.LockFile
 }
 
-func (o *Owner) RemovalState() (RemovalState, error) {
-	snap, err := takeStateSnapshot("")
+func (o *Owner) RemovalState(ctx context.Context) (RemovalState, error) {
+	snap, err := takeStateSnapshot(ctx, "")
 	if err != nil {
 		return RemovalState{}, err
 	}

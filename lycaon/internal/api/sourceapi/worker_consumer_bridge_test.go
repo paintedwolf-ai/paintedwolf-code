@@ -8,16 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer/consumertest"
-	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestSourceBranchScopeAndWorkerDivergenceUseLayeredConsumerEngine(t *testing.T) {
+func TestWorkerDivergenceUsesLayeredConsumerEngine(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	srcDir := filepath.Join(tmp, "source", "code")
@@ -89,18 +87,6 @@ func TestSourceBranchScopeAndWorkerDivergenceUseLayeredConsumerEngine(t *testing
 		t.Fatalf("NewEngine: %v", err)
 	}
 	t.Cleanup(func() { consumer.UnregisterEngine(eng) })
-
-	proj := &project.Project{
-		ID:    "p1",
-		Roots: []project.Root{{ID: "code", Path: srcDir, Label: "code", IsPrimary: true}},
-	}
-	scopedProj, err := requestscope.SourceProjectInBranch(proj, mountDir)
-	if err != nil {
-		t.Fatalf("SourceProjectInBranch: %v", err)
-	}
-	if len(scopedProj.Roots) != 1 || scopedProj.Roots[0].Path != mountDir {
-		t.Fatalf("expected scoped project root path %q, got %+v", mountDir, scopedProj.Roots)
-	}
 
 	ckptFiles := appendLayeredWorkerDivergenceChanges(ctx, mountDir, "ckpt-1", nil)
 	wantCkpt := []wire.WorkerJobChangedFile{{RootID: "code", Path: "app.go", Op: "modify"}}

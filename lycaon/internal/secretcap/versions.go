@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // ReplaceValueRequest names a capability and its next value.
@@ -270,6 +271,8 @@ func (s *Service) Reconcile(ctx context.Context) error {
 func (s *Service) RunMaintenance(ctx context.Context) error {
 	ticker := time.NewTicker(maintenanceInterval)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("secretcap.Service.RunMaintenance", maintenanceInterval)
+	defer tick.Stop()
 	for {
 		if err := s.Reconcile(ctx); err != nil {
 			return err
@@ -278,6 +281,7 @@ func (s *Service) RunMaintenance(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }

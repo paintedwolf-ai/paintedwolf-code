@@ -39,7 +39,7 @@ func TestPythonAndCurlResponseSize(t *testing.T) {
 	}))
 	defer server.Close()
 	port := uint16(server.Listener.Addr().(*net.TCPAddr).Port)
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "limits", "fixture", nil) {
+	if !grantLoopbackConnect(run.h, run.session, []uint16{port}, "limits") {
 		t.Fatal("loopback grant failed")
 	}
 	code := fmt.Sprintf("import requests\nurl=%q\n", server.URL) + `r=requests.get(url+'/stream',stream=True)
@@ -80,7 +80,7 @@ func TestPythonStreamThroughputLimitPlusOne(t *testing.T) {
 	}))
 	defer server.Close()
 	port := server.Listener.Addr().(*net.TCPAddr).AddrPort().Port()
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "stream limit", "fixture", nil) {
+	if !grantLoopbackConnect(run.h, run.session, []uint16{port}, "stream limit") {
 		t.Fatal("loopback grant failed")
 	}
 	code := fmt.Sprintf(`import requests

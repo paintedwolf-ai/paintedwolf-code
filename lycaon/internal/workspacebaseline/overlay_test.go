@@ -81,6 +81,9 @@ func TestOverlayCaptureRebuildsTheBranchExactly(t *testing.T) {
 	if len(report.Unavailable) != 0 || report.Deleted != 1 {
 		t.Fatalf("report = %+v", report)
 	}
+	if !equalStrings(report.Substituted, []string{"big-keep.bin"}) {
+		t.Fatalf("substituted = %v want [big-keep.bin]", report.Substituted)
+	}
 
 	assertBody(t, filepath.Join(branch, "keep.txt"), "keep\n")
 	assertBody(t, filepath.Join(branch, "edit.txt"), "after\n")

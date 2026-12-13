@@ -1,13 +1,22 @@
 package httpaction
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"os/exec"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -242,5 +251,66 @@ func TestReportLoopbackListenerWarnsForEveryOtherSessionHolder(t *testing.T) {
 				t.Errorf("kind %q on fact %v: warned %v, want %v", kind, onFact, got, want)
 			}
 		}
+	}
+}
+
+func runLoopbackFallbackHelper() int {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "listen: %v\n", err)
+		return 2
+	}
+	defer func() { _ = ln.Close() }()
+	_, _ = fmt.Fprintln(os.Stdout, ln.Addr().String())
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	return 0
+}
+
+func TestLoopbackFallbackHelperProcess(t *testing.T) {
+	if os.Getenv("PW_TEST_LOOPBACK_HELPER") != "1" {
+		return
+	}
+	os.Exit(runLoopbackFallbackHelper())
+}
+
+func TestObserveLoopbackEndpointFallbackClassifiesSessionHolderKinds(t *testing.T) {
+	if !lineage.Supported() {
+		return
+	}
+	lin, err := lineage.Open("httpaction-fallback-test", "session-owner")
+	testutil.FailErr(t, "open lineage", err)
+	t.Cleanup(func() { _ = lin.Close() })
+
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLoopbackFallbackHelperProcess$")
+	cmd.Env = append(os.Environ(), "PW_TEST_LOOPBACK_HELPER=1")
+	cmd.ExtraFiles = []*os.File{lin.ChildFile()}
+	stdin, err := cmd.StdinPipe()
+	testutil.FailErr(t, "helper stdin", err)
+	stdout, err := cmd.StdoutPipe()
+	testutil.FailErr(t, "helper stdout", err)
+	testutil.FailErr(t, "start helper", cmd.Start())
+	lin.Started()
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		_ = cmd.Wait()
+	})
+
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	testutil.FailErr(t, "read helper address", err)
+	addrPort, err := netip.ParseAddrPort(strings.TrimSpace(line))
+	testutil.FailErr(t, "parse helper address", err)
+
+	sameFact := observeLoopbackEndpointFallback(tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "session-owner"},
+	}, addrPort)
+	if sameFact == nil || sameFact.Kind != api.LoopbackHolderKindThisSession {
+		t.Fatalf("same-session fallback fact = %+v, want kind %q", sameFact, api.LoopbackHolderKindThisSession)
+	}
+
+	otherFact := observeLoopbackEndpointFallback(tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "session-caller"},
+	}, addrPort)
+	if otherFact == nil || otherFact.Kind != api.LoopbackHolderKindOtherSession {
+		t.Fatalf("other-session fallback fact = %+v, want kind %q", otherFact, api.LoopbackHolderKindOtherSession)
 	}
 }

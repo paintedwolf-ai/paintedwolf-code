@@ -8,8 +8,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 type findingLocationCount struct {
@@ -99,7 +99,7 @@ func refreshAssessmentRollup(ctx context.Context, q *db.Queries, id string) erro
 	if err != nil {
 		return err
 	}
-	raw, err := surveyjson.Marshal(merged)
+	raw, err := literaljson.Marshal(merged)
 	if err != nil {
 		return err
 	}

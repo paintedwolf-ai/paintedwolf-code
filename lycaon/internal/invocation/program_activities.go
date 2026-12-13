@@ -17,10 +17,8 @@ type activityInput struct {
 }
 
 func activityOutcome(state api.CommandActivityState, status *int) string {
-	if state == api.CommandActivityStateCompleted || state == api.CommandActivityStateFailed {
-		if status != nil && (state == api.CommandActivityStateCompleted || *status != 0) {
-			return fmt.Sprintf("Exited %d", *status)
-		}
+	if status != nil && (state == api.CommandActivityStateCompleted || (state == api.CommandActivityStateFailed && *status != 0)) {
+		return fmt.Sprintf("Exited %d", *status)
 	}
 	return activityStateOutcome(state)
 }

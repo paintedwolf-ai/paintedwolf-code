@@ -27,6 +27,7 @@ export const ACTION_RESULT_OUTCOME_GROUPS = {
   fail: ["unsuccessful"],
   captured: [],
   loaded: [],
+  cancellation_requested: [],
   canceled: [],
 } as const satisfies Record<ActionResultOutcome, readonly ActionResultOutcomeGroup[]>;
 

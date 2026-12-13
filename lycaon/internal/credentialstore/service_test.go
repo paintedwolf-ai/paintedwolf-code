@@ -35,7 +35,7 @@ func (p *readbackFailureProvider) custodyKey() providerCustodyKey { return p.inn
 func TestLoadOrInitInitializesOnceAndThenServesTheVerifiedCredential(t *testing.T) {
 	slot := Slot{Path: filepath.Join(t.TempDir(), VaultBasename), Namespace: "daemon-token", Context: "test"}
 	var verified []string
-	first, err := LoadOrInit(slot, "bearer", nil,
+	first, err := LoadOrInit(t.Context(), slot, "bearer", nil,
 		func() (string, error) { return "generated-token", nil },
 		func() error { verified = append(verified, "initialized"); return nil })
 	testutil.FailErr(t, "initialize credential", err)
@@ -43,7 +43,7 @@ func TestLoadOrInitInitializesOnceAndThenServesTheVerifiedCredential(t *testing.
 		t.Fatalf("first load = %q, verified = %v", first, verified)
 	}
 
-	second, err := LoadOrInit(slot, "bearer",
+	second, err := LoadOrInit(t.Context(), slot, "bearer",
 		func(secret string) error {
 			if secret != "generated-token" {
 				return errors.New("unexpected stored credential")
@@ -65,18 +65,18 @@ func TestLoadOrInitAndVerifyDurableRejectIncompleteSlots(t *testing.T) {
 		{Namespace: "ns", Context: "ctx"},
 		{Path: path, Context: "ctx"},
 	} {
-		if _, err := LoadOrInit(slot, "id", nil, init, nil); err == nil {
+		if _, err := LoadOrInit(t.Context(), slot, "id", nil, init, nil); err == nil {
 			t.Fatalf("LoadOrInit(%+v) accepted an incomplete slot", slot)
 		}
-		if err := VerifyDurable(slot, "id", "secret"); err == nil {
+		if err := VerifyDurable(t.Context(), slot, "id", "secret"); err == nil {
 			t.Fatalf("VerifyDurable(%+v) accepted an incomplete slot", slot)
 		}
 	}
 	slot := Slot{Path: path, Namespace: "ns", Context: "ctx"}
-	if _, err := LoadOrInit(slot, "   ", nil, init, nil); err == nil {
+	if _, err := LoadOrInit(t.Context(), slot, "   ", nil, init, nil); err == nil {
 		t.Fatal("LoadOrInit accepted a blank credential id")
 	}
-	if err := VerifyDurable(slot, "", "secret"); err == nil {
+	if err := VerifyDurable(t.Context(), slot, "", "secret"); err == nil {
 		t.Fatal("VerifyDurable accepted a blank credential id")
 	}
 }
@@ -85,28 +85,28 @@ func TestLoadOrInitPropagatesValidationAndCallbackFailures(t *testing.T) {
 	refusal := errors.New("refused")
 
 	fresh := Slot{Path: filepath.Join(t.TempDir(), VaultBasename), Namespace: "ns", Context: "ctx"}
-	if _, err := LoadOrInit(fresh, "id", nil, func() (string, error) { return "", refusal }, nil); !errors.Is(err, refusal) {
+	if _, err := LoadOrInit(t.Context(), fresh, "id", nil, func() (string, error) { return "", refusal }, nil); !errors.Is(err, refusal) {
 		t.Fatalf("init failure = %v", err)
 	}
-	if _, err := LoadOrInit(fresh, "id", func(string) error { return refusal },
+	if _, err := LoadOrInit(t.Context(), fresh, "id", func(string) error { return refusal },
 		func() (string, error) { return "secret", nil }, nil); !errors.Is(err, refusal) {
 		t.Fatalf("generated credential validation failure = %v", err)
 	}
-	if _, err := LoadOrInit(fresh, "id", nil, func() (string, error) { return "secret", nil },
+	if _, err := LoadOrInit(t.Context(), fresh, "id", nil, func() (string, error) { return "secret", nil },
 		func() error { return refusal }); !errors.Is(err, refusal) {
 		t.Fatalf("post-verification callback failure = %v", err)
 	}
 
 	stored := Slot{Path: filepath.Join(t.TempDir(), VaultBasename), Namespace: "ns", Context: "ctx"}
-	_, err := LoadOrInit(stored, "id", nil, func() (string, error) { return "stored-secret", nil }, nil)
+	_, err := LoadOrInit(t.Context(), stored, "id", nil, func() (string, error) { return "stored-secret", nil }, nil)
 	testutil.FailErr(t, "store credential", err)
-	if _, err := LoadOrInit(stored, "id", func(string) error { return refusal }, nil, nil); !errors.Is(err, refusal) {
+	if _, err := LoadOrInit(t.Context(), stored, "id", func(string) error { return refusal }, nil, nil); !errors.Is(err, refusal) {
 		t.Fatalf("stored credential validation failure = %v", err)
 	}
-	if _, err := LoadOrInit(stored, "id", nil, nil, func() error { return refusal }); !errors.Is(err, refusal) {
+	if _, err := LoadOrInit(t.Context(), stored, "id", nil, nil, func() error { return refusal }); !errors.Is(err, refusal) {
 		t.Fatalf("stored credential callback failure = %v", err)
 	}
-	if _, err := LoadOrInit(stored, "id", nil,
+	if _, err := LoadOrInit(t.Context(), stored, "id", nil,
 		func() (string, error) { return "", errors.New("init ran for a stored credential") }, nil); err != nil {
 		t.Fatalf("stored credential stopped serving after refused callbacks: %v", err)
 	}
@@ -114,22 +114,22 @@ func TestLoadOrInitPropagatesValidationAndCallbackFailures(t *testing.T) {
 
 func TestVerifyDurableDetectsMissingAndAlteredCredentials(t *testing.T) {
 	slot := Slot{Path: filepath.Join(t.TempDir(), VaultBasename), Namespace: "ns", Context: "ctx"}
-	if err := VerifyDurable(slot, "id", "secret"); err == nil {
+	if err := VerifyDurable(t.Context(), slot, "id", "secret"); err == nil {
 		t.Fatal("VerifyDurable accepted a credential from a missing vault")
 	}
-	_, err := LoadOrInit(slot, "id", nil, func() (string, error) { return "secret", nil }, nil)
+	_, err := LoadOrInit(t.Context(), slot, "id", nil, func() (string, error) { return "secret", nil }, nil)
 	testutil.FailErr(t, "store credential", err)
-	if err := VerifyDurable(slot, "id", "altered"); err == nil {
+	if err := VerifyDurable(t.Context(), slot, "id", "altered"); err == nil {
 		t.Fatal("VerifyDurable accepted an altered credential")
 	}
-	testutil.FailErr(t, "verify stored credential", VerifyDurable(slot, "id", "secret"))
+	testutil.FailErr(t, "verify stored credential", VerifyDurable(t.Context(), slot, "id", "secret"))
 }
 
 func TestLoadOrInitRefusesAVaultPathHeldByADirectory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), VaultBasename)
 	testutil.FailErr(t, "occupy the vault path with a directory", os.MkdirAll(path, 0o700))
 	slot := Slot{Path: path, Namespace: "ns", Context: "ctx"}
-	if _, err := LoadOrInit(slot, "id", nil, func() (string, error) { return "secret", nil }, nil); err == nil {
+	if _, err := LoadOrInit(t.Context(), slot, "id", nil, func() (string, error) { return "secret", nil }, nil); err == nil {
 		t.Fatal("LoadOrInit ignored a vault path held by a directory")
 	}
 }
@@ -150,7 +150,7 @@ func TestLoadOrInitReportsDurableFailuresWithoutMutatingTheVault(t *testing.T) {
 
 		provider := &readbackFailureProvider{inner: good}
 		vault := &vaultFile{path: path, provider: provider}
-		if _, err := vault.loadOrInit(provider, "ns", "id", nil,
+		if _, err := vault.loadOrInit(t.Context(), provider, "ns", "id", nil,
 			func() (string, error) { return "", errors.New("init ran for a stored credential") }, nil); err == nil ||
 			!strings.Contains(err.Error(), "durable readback") {
 			t.Fatalf("durable re-verification failure = %v", err)
@@ -166,7 +166,7 @@ func TestLoadOrInitReportsDurableFailuresWithoutMutatingTheVault(t *testing.T) {
 		path := filepath.Join(t.TempDir(), VaultBasename)
 		provider := unavailableIdentityProvider{refusal: ErrCustodianUnavailable}
 		vault := &vaultFile{path: path, provider: provider}
-		if _, err := vault.loadOrInit(provider, "ns", "id", nil,
+		if _, err := vault.loadOrInit(t.Context(), provider, "ns", "id", nil,
 			func() (string, error) { return "secret", nil }, nil); !errors.Is(err, ErrCustodianUnavailable) {
 			t.Fatalf("custodian failure = %v", err)
 		}
@@ -181,7 +181,7 @@ func TestLoadOrInitRollsBackWhenDurableReadbackFails(t *testing.T) {
 		path := filepath.Join(t.TempDir(), VaultBasename)
 		provider := &readbackFailureProvider{inner: newDevelopmentIdentityProvider(path)}
 		vault := &vaultFile{path: path, provider: provider}
-		_, err := vault.loadOrInit(provider, "ns", "id", nil,
+		_, err := vault.loadOrInit(t.Context(), provider, "ns", "id", nil,
 			func() (string, error) { return "secret", nil }, nil)
 		if err == nil || !strings.Contains(err.Error(), "durable readback") {
 			t.Fatalf("durable readback failure = %v", err)
@@ -202,7 +202,7 @@ func TestLoadOrInitRollsBackWhenDurableReadbackFails(t *testing.T) {
 
 		provider := &readbackFailureProvider{inner: good}
 		vault := &vaultFile{path: path, provider: provider}
-		if _, err := vault.loadOrInit(provider, "added", "id", nil,
+		if _, err := vault.loadOrInit(t.Context(), provider, "added", "id", nil,
 			func() (string, error) { return "secret", nil }, nil); err == nil {
 			t.Fatal("durable readback failure was ignored")
 		}
@@ -227,7 +227,7 @@ func TestLoadOrInitRollsBackWhenDurableReadbackFails(t *testing.T) {
 
 		provider := &readbackFailureProvider{inner: good}
 		vault := &vaultFile{path: path, provider: provider}
-		if _, err := vault.loadOrInit(provider, "shared", "id", nil,
+		if _, err := vault.loadOrInit(t.Context(), provider, "shared", "id", nil,
 			func() (string, error) { return "secret", nil }, nil); err == nil {
 			t.Fatal("durable readback failure was ignored")
 		}

@@ -48,7 +48,7 @@ func MigratePromptRecovery(ctx context.Context, database *db.Store, dir string) 
 						continue
 					}
 					if aead == nil {
-						aead, err = credentialstore.RecoveryCipher(dir, credentialstore.NamespacePromptRecovery)
+						aead, err = credentialstore.RecoveryCipher(ctx, dir, credentialstore.NamespacePromptRecovery)
 						if err != nil {
 							return false, err
 						}

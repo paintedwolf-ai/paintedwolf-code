@@ -89,8 +89,8 @@ func TestElevatedAccessSelectsOnlyApplicableLiveAuthority(t *testing.T) {
 		_, err := s.Access.Gate.ApplyGrant(grant)
 		testutil.FailErr(t, "install fixture", err)
 	}
-	s.Access.Gate.PutAskQuiet(hitl.AskQuiet{ID: "quiet_elevated", ChatSessionID: chat.ID, Key: "elevated", ElevatedEffects: []wire.ElevatedAccessEffect{wire.ElevatedAccessEffectDirectNetwork}}, 0)
-	s.Access.Gate.PutAskQuiet(hitl.AskQuiet{ID: "quiet_ordinary", ChatSessionID: chat.ID, Key: "ordinary"}, 0)
+	s.Access.Gate.PutAskQuiet(hitl.AskQuiet{ID: hitl.QuietRecordID(chat.ID, "elevated", 0), ChatSessionID: chat.ID, Key: "elevated", ElevatedEffects: []wire.ElevatedAccessEffect{wire.ElevatedAccessEffectDirectNetwork}}, 0)
+	s.Access.Gate.PutAskQuiet(hitl.AskQuiet{ID: hitl.QuietRecordID(chat.ID, "ordinary", 0), ChatSessionID: chat.ID, Key: "ordinary"}, 0)
 	if got := elevatedSummary(t, s, chat); got.Total != 2 {
 		t.Fatalf("selected = %+v", got)
 	}

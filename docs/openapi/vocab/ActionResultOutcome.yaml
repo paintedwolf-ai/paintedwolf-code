@@ -28,4 +28,5 @@ values:
     groups: [unsuccessful]
   - id: captured
   - id: loaded
+  - id: cancellation_requested
   - id: canceled

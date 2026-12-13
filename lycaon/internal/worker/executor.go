@@ -227,7 +227,7 @@ func (e *LocalWorkerExecutor) assignmentForReusedChild(ctx context.Context, chil
 		return "", fmt.Errorf("read worker assignment history: %w", err)
 	}
 	for _, message := range messages {
-		if message.Role == api.MessageRoleUser && message.Kind == "" {
+		if message.Kind == api.MessageKindWorkerAssignment {
 			return "", nil
 		}
 	}

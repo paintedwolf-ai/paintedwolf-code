@@ -49,6 +49,8 @@ func (s *Store) insertVersion(ctx context.Context, q *db.Queries, spec versionSp
 	}
 	captureState, captureReason := api.SourceCaptureStateNotApplicable, ""
 	switch state {
+	case api.SourceVersionStateAbsent, api.SourceVersionStateDirectory:
+		// These versions have no content to capture.
 	case api.SourceVersionStateContent, api.SourceVersionStateLink:
 		captureState = api.SourceCaptureStateMetadataOnly
 		captureReason = "content_not_captured"

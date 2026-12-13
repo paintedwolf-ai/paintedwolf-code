@@ -4,7 +4,6 @@ import type { AppStore } from "../../store/app-state-model.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ChatSpanBlock } from "../../chat/workflow/workflow-spans.ts";
 import { SessionTranscript, type TranscriptTailSlot } from "./SessionTranscript.tsx";
-import { TurnLoadIndexProvider } from "../tool/turn-load-context.tsx";
 import type { MessageRecoveryHandlers } from "./UserBubble.tsx";
 import type { ChatBlueprintState } from "../blueprint/chat-blueprint-state.ts";
 import {
@@ -99,32 +98,30 @@ export function ChatSpanBlocks(props: Props) {
       data-testid="conversation-log"
     >
       <div class="den-chat-transcript-visual" aria-live="off" ref={setTranscriptRoot}>
-        <TurnLoadIndexProvider messages={() => props.messages} turnLoads={() => props.turnLoads}>
-          <SessionTranscript
-            messages={props.messages}
-            sessionId={props.sessionId}
-            workers={props.workers}
-            workerTranscripts={props.workerTranscripts}
-            onOpenWorker={props.onOpenWorker}
-            transcriptSpans={props.blocks}
-            visibleTurnActive={props.visibleTurnActive}
-            checkpointClient={props.checkpointClient}
-            checkpointAppStore={props.checkpointAppStore}
-            projectDir={props.projectDir}
-            projectId={props.projectId}
-            rootRefs={props.rootRefs}
-            activeRootId={props.activeRootId}
-            onExploreInSearch={props.onExploreInSearch}
-            blueprint={props.blueprint}
-            onBlueprintRevise={props.onBlueprintRevise}
-            activePendingPhaseId={props.activePendingPhaseId}
-            recovery={props.recovery}
-            pendingSends={props.pendingSends}
-            turnClocks={props.turnClocks}
-            turnLoads={props.turnLoads}
-            tail={props.tail}
-          />
-        </TurnLoadIndexProvider>
+        <SessionTranscript
+          messages={props.messages}
+          sessionId={props.sessionId}
+          workers={props.workers}
+          workerTranscripts={props.workerTranscripts}
+          onOpenWorker={props.onOpenWorker}
+          transcriptSpans={props.blocks}
+          visibleTurnActive={props.visibleTurnActive}
+          checkpointClient={props.checkpointClient}
+          checkpointAppStore={props.checkpointAppStore}
+          projectDir={props.projectDir}
+          projectId={props.projectId}
+          rootRefs={props.rootRefs}
+          activeRootId={props.activeRootId}
+          onExploreInSearch={props.onExploreInSearch}
+          blueprint={props.blueprint}
+          onBlueprintRevise={props.onBlueprintRevise}
+          activePendingPhaseId={props.activePendingPhaseId}
+          recovery={props.recovery}
+          pendingSends={props.pendingSends}
+          turnClocks={props.turnClocks}
+          turnLoads={props.turnLoads}
+          tail={props.tail}
+        />
       </div>
       <span
         class="den-visually-hidden"

@@ -52,6 +52,7 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	if err != nil {
 		return err
 	}
+	m.advanceIncarnation(root)
 	return forgetPlacedBranch(ctx, m.stateRoot, root)
 }
 

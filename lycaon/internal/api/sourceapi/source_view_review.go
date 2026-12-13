@@ -31,16 +31,16 @@ func validateTreeReview(scope *wire.SourceTreeReviewScope) error {
 func treeReviewPreparing() error {
 	return &comparisonFailure{wire.ApiErrorCodeSourceViewPreparing, "The source review is being prepared."}
 }
-func (view *sourceView) changeTreeReview(scope *wire.SourceTreeReviewScope) *sourcetree.Filtered {
-	previous := view.changeTreeFilter(view.navigation.treeIntent.Filter)
+func (view *sourceView) changeTreeReview(scope *wire.SourceTreeReviewScope) {
 	view.navigation.treeIntent.Review = scope
 	view.reviewing.reviewGeneration = uuid.NewString()
+	view.projectionRevision = uuid.NewString()
 	view.reviewing.reviewDirty, view.reviewing.reviewPreparing = true, true
 	view.state = wire.SourceViewStatePreparing
+	view.failure = nil
 	if view.reviewing.reviewCancel != nil {
 		view.reviewing.reviewCancel()
 	}
-	return previous
 }
 
 func (s *Trees) refreshTreeReview(view *sourceView) {
@@ -122,16 +122,11 @@ func (s *Trees) prepareTreeReview(lifetime context.Context, view *sourceView) {
 			} else {
 				view.reviewing.reviewPreparing = false
 				view.failure = nil
-				if view.navigation.treeIntent.Filter == "" {
-					view.state = wire.SourceViewStateReady
-				}
+				view.state = wire.SourceViewStateReady
 			}
 		}
 		view.mu.Unlock()
 		if current {
-			if err == nil {
-				s.refreshTreeFilter(view)
-			}
 			view.notifier.Notify(true)
 		}
 	}

@@ -342,7 +342,7 @@ webE2e("approval resolution cannot leave the viewport below the transcript", asy
 webE2e("delayed transcript content cannot publish scroll space past its end", async ({
   page,
   request,
-}) => {
+}, testInfo) => {
   await bootstrapChatSession(page, request);
   const sessionId = await settledChatSessionId(page);
   await apiSeedSessionTranscript(
@@ -364,7 +364,7 @@ webE2e("delayed transcript content cannot publish scroll space past its end", as
 
   const stage = liveChatStage(page);
   const lastRow = stage.locator(".transcript-viewport-row[data-msg-id]").last();
-  await lastRow.evaluate((row) => {
+  const grow = () => lastRow.evaluate((row) => {
     const delayed = document.createElement("div");
     delayed.dataset.testDelayedGeometry = "";
     delayed.style.height = "720px";
@@ -373,20 +373,57 @@ webE2e("delayed transcript content cannot publish scroll space past its end", as
   const stream = stage
     .locator(".den-chat-stream")
     .first();
+  const contract = (phase: string) => lastRow.evaluate((row, phase) => {
+    const delayed = row.querySelector("[data-test-delayed-geometry]");
+    if (!delayed) throw new Error("Delayed row is missing");
+    const position = row.closest<HTMLElement>(".den-chat-stream")!.scrollTop;
+    Object.assign(window, { __denTailBoundaryPhase: phase });
+    delayed.remove();
+    return position;
+  }, phase);
+  await grow();
+  await scrollSettled(stream);
+  await contract("idle contraction");
+  await scrollSettled(stream);
+  await expectTranscriptTailBounded(page);
+  await setTailBoundaryTracePhase(page, "growth");
+  await grow();
   await scrollSettled(stream);
   const box = await stream.boundingBox();
   if (!box) throw new Error("chat viewport is missing");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, 2_400);
-  await lastRow.evaluate((row) => {
-    row.querySelector("[data-test-delayed-geometry]")?.remove();
-  });
+  const position = await contract("wheel contraction");
   await page.setViewportSize({ width: 760, height: 680 });
   await expectTranscriptTailBounded(page);
+  await scrollSettled(stream);
+  await setTailBoundaryTracePhase(page, "settled");
+  await scrollSettled(stream);
+  const final = await transcriptTailGap(page);
+  expect(final.heldExtent).toBe(0);
+  expect(final.gap).toBeLessThanOrEqual(final.clearance + 2);
 
   const trace = await stopTailBoundaryTrace(page);
-  expect(trace.overflow.length).toBeGreaterThan(2);
-  expect(Math.max(...trace.overflow)).toBeLessThanOrEqual(2);
+  await testInfo.attach("Delayed row geometry", {
+    body: JSON.stringify({ position, samples: trace.samples, final }),
+    contentType: "application/json",
+  });
+  for (const phase of ["idle contraction", "wheel contraction", "settled"]) {
+    expect(trace.samples.some((sample) => sample.phase === phase), phase).toBe(true);
+  }
+  // A gesture can hold the pre-contraction offset, but never acquire blank
+  // range beyond it or recover space already surrendered on the way back.
+  let ceiling = position;
+  let returned = false;
+  for (const sample of trace.samples) {
+    if (sample.phase !== "wheel contraction" || returned) {
+      expect(sample.overflow).toBeLessThanOrEqual(2);
+      continue;
+    }
+    expect(sample.overflow).toBeLessThanOrEqual(Math.max(0, ceiling - sample.paintedTail) + 2);
+    ceiling = Math.min(ceiling, sample.scrollTop);
+    if (sample.overflow <= 2) returned = true;
+  }
 });
 
 webE2e("split sidebar restoration stays inside the transcript tail", async ({

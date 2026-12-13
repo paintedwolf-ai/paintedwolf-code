@@ -9,15 +9,24 @@ import tempfile
 import unittest
 from snapshot import ROOT
 from application_environment import isolated_command
+from capture_storage import RETAINED_CONFIG_PATHS
+
+REQUIRED = [path for path, needed in RETAINED_CONFIG_PATHS.items() if needed]
 
 
 ENGINE = '''
+REQUIRED = ''' + repr(REQUIRED) + '''
 import http.server, json, os, pathlib, sys
 config = pathlib.Path(os.environ['LYCAON_CONFIG_DIR'])
 if sys.argv[1:] == ['decide', 'ensure']:
     (config.parent / 'decision-provisioned').touch()
     sys.exit(0)
 (config.parent / 'engine-rate-state.txt').write_text(os.environ.get('LYCAON_LLM_RATE_STATE_DIR', ''))
+ledger = pathlib.Path(sys.argv[sys.argv.index('--db') + 1])
+ledger.write_bytes(b'')
+for path in REQUIRED:
+    if ledger.parent / path != ledger:
+        (ledger.parent / path).mkdir(parents=True, exist_ok=True)
 (config.parent / 'engine-controls.json').write_text(json.dumps({k:v for k,v in os.environ.items() if k.startswith('LYCAON_')}))
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -89,7 +98,8 @@ class LauncherTests(unittest.TestCase):
                     failure = json.loads((capture / 'setup-failure.json').read_text())
                     self.assertEqual(failure['failure'], {'kind': 'harness', 'code': 'configuration_mismatch', 'retryable': False})
                     self.assertIn('catalog_sha256', failure['diagnostic'])
-                    self.assertFalse((capture / 'config/credential-vault.age').exists())
+                    self.assertEqual({entry.name for entry in (capture / 'config').iterdir()},
+                                     {pathlib.PurePath(path).parts[0] for path in REQUIRED})
                     return
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertTrue((capture / 'decision-provisioned').exists())
@@ -110,9 +120,8 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(controls['LYCAON_ENGINE_ROOT'], str(root.resolve() / 'lycaon-den/src-tauri/engine-root'))
                 for name in ('LYCAON_OPENGREP_CANDIDATE', 'LYCAON_BYPASS_APPROVALS', 'LYCAON_CONFIG_STAGED'):
                     self.assertNotIn(name, controls)
-                self.assertFalse((capture / 'config/providers.local.yaml').exists())
-                self.assertFalse((capture / 'config/credential-vault.age').exists())
-                self.assertFalse((capture / 'config/api.token').exists())
+                self.assertEqual({entry.name for entry in (capture / 'config').iterdir()},
+                                 {pathlib.PurePath(path).parts[0] for path in REQUIRED})
                 self.assertFalse((capture / 'engine').samefile(root / 'engine'))
                 return calls[0]['address']
 

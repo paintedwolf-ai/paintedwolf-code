@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+import type { Message, MessageKind } from "../../../api/types.ts";
+import { MESSAGE_KIND_MODEL_HISTORY } from "../../../api/message-kinds.generated.ts";
+import { messagesToTranscriptItems } from "./transcript-items.ts";
+
+const MESSAGE_KINDS = Object.keys(MESSAGE_KIND_MODEL_HISTORY) as MessageKind[];
+
+type ChromePayloads = Pick<Message,
+  "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" |
+  "workflow_explain" | "index_warming" | "blueprint">;
+
+const PAYLOADS: { [K in keyof ChromePayloads]-?: { kinds: MessageKind[]; value: NonNullable<ChromePayloads[K]> } } = {
+  workflow_boundary: { kinds: ["workflow_boundary"], value: { event: "started", workflow_id: "wf" } },
+  progress_complete: { kinds: ["progress_complete"], value: { steps: [] } },
+  progress_update: { kinds: ["progress_update"], value: { initial: true, steps: [] } },
+  workflow_feedback: {
+    kinds: ["workflow_feedback", "worker_decision_answer"],
+    value: { prompt: "Which one?", response_type: "single_choice", options: ["A", "B"] },
+  },
+  workflow_explain: { kinds: ["workflow_explain"], value: { phase_id: "p", summary: "Held", body: "Waiting" } },
+  index_warming: { kinds: ["index_warming"], value: { trigger: "startup" } },
+  blueprint: {
+    kinds: ["blueprint"],
+    value: {
+      blueprint_path: ".paintedwolf/blueprints/a.md", revision: 1, revision_key: "r1", status: "proposed", phase: "drafting",
+      phase_label: "Plan", blueprint_title: "A plan", can_approve: false, collapsed: false, show_actions: false,
+    },
+  },
+};
+
+function row(role: "user" | "assistant", kind: MessageKind | undefined, foreignPayloads: boolean): Message {
+  const message: Message = {
+    id: "m1", ord: 1, role, origin: role === "user" ? "user" : "model", authority: role === "user" ? "user" : "none",
+    trust_tier: "trusted", content: "Row text", created_at: "2026-12-07T10:00:00Z", ...(kind ? { kind } : {}),
+  };
+  if (!foreignPayloads) return message;
+  for (const [field, { kinds, value }] of Object.entries(PAYLOADS)) {
+    if (kind && kinds.includes(kind)) continue;
+    Object.assign(message, { [field]: value });
+  }
+  return message;
+}
+
+function itemKinds(message: Message): string[] {
+  return messagesToTranscriptItems([message], { verboseMode: true }).map((item) => item.kind);
+}
+
+describe("chrome selection", () => {
+  for (const kind of [undefined, ...MESSAGE_KINDS]) {
+    for (const role of ["user", "assistant"] as const) {
+      it(`selects a ${role} row of kind ${kind ?? "none"} by its kind alone`, () => {
+        expect(itemKinds(row(role, kind, true))).toEqual(itemKinds(row(role, kind, false)));
+      });
+    }
+  }
+
+});

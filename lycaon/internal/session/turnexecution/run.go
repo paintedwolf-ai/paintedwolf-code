@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -244,10 +243,6 @@ func (m *Service) executePromptRun(
 	finishPreparing func(),
 ) (promptRunExecution, error) {
 	var execution promptRunExecution
-	if m.llmSvc != nil {
-		ctx = m.llmSvc.WithCoordinatorPreparation(ctx, sess, m.Workspace.SettingsRoots(ctx, sess))
-	}
-	defer modelcall.ReleaseResidentPreparation(ctx)
 	if m.ToolResults != nil {
 		if err := m.ToolResults.ReconcileToolResults(ctx, sessionID); err != nil {
 			return execution, err
@@ -264,9 +259,7 @@ func (m *Service) executePromptRun(
 	}
 	finishPreparing()
 
-	var openingUserMessageID string
 	if !hostTurn && in.Recovery == nil && openingMessageID != "" && userPrompt != "" {
-		openingUserMessageID = openingMessageID
 		ctx = llm.WithOpeningUserScreen(ctx, sessionID, sess.ProjectID, api.Message{
 			ID: openingMessageID, Content: strings.TrimSpace(in.Text), ContentParts: in.ContentParts,
 		}, func(ctx context.Context, before, tracked api.Message) error {
@@ -275,19 +268,18 @@ func (m *Service) executePromptRun(
 	}
 
 	result, err := m.Coordinator.RunPrompt(ctx, promptloop.PromptRunInput{
-		OpeningUserMessageID: openingUserMessageID,
-		SessionID:            sessionID,
-		TurnID:               turn.Turn.ID,
-		AttemptID:            turn.Attempt.ID,
-		Session:              sess,
-		History:              assembly.History,
-		ProfileID:            assembly.ProfileID,
-		UserPrompt:           userPrompt,
-		HostTurn:             hostTurn,
-		HostSignalID:         in.HostSignalID(),
-		ProseFinish:          in.ProseFinish,
-		ToolCtx:              assembly.ToolCtx,
-		Machine:              assembly.Machine,
+		SessionID:    sessionID,
+		TurnID:       turn.Turn.ID,
+		AttemptID:    turn.Attempt.ID,
+		Session:      sess,
+		History:      assembly.History,
+		ProfileID:    assembly.ProfileID,
+		UserPrompt:   userPrompt,
+		HostTurn:     hostTurn,
+		HostSignalID: in.HostSignalID(),
+		ProseFinish:  in.ProseFinish,
+		ToolCtx:      assembly.ToolCtx,
+		Machine:      assembly.Machine,
 	})
 	if err != nil {
 		return execution, err
@@ -317,10 +309,9 @@ func (m *Service) executePromptRun(
 	if strings.TrimSpace(result.LastAssistantID) == "" {
 		if result.Outcome == promptresult.OutcomeOutputTruncated || result.Outcome == promptresult.OutcomeSpendLimit {
 			execution.Response = &promptresult.Result{
-				Outcome:             result.Outcome,
-				OutputTruncated:     result.OutputTruncated,
-				PortableReplacement: result.PortableReplacement,
-				Reach:               result.Reach,
+				Outcome:         result.Outcome,
+				OutputTruncated: result.OutputTruncated,
+				Reach:           result.Reach,
 			}
 		}
 		return execution, nil
@@ -340,11 +331,10 @@ func (m *Service) recordPromptOutcome(ctx context.Context, sessionID string, res
 		}
 	}
 	return &promptresult.Result{
-		MessageID:           result.LastAssistantID,
-		Reach:               result.Reach,
-		Outcome:             result.Outcome,
-		CloseoutBlocked:     result.CloseoutBlocked,
-		OutputTruncated:     result.OutputTruncated,
-		PortableReplacement: result.PortableReplacement,
+		MessageID:       result.LastAssistantID,
+		Reach:           result.Reach,
+		Outcome:         result.Outcome,
+		CloseoutBlocked: result.CloseoutBlocked,
+		OutputTruncated: result.OutputTruncated,
 	}
 }

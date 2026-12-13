@@ -17,7 +17,7 @@ describe("included local model settings", () => {
     />);
     await waitFor(() => expect(screen.getByTestId("providers-row-nativegen")).toBeTruthy());
     fireEvent.click(screen.getByTestId("providers-row-nativegen"));
-    expect((await screen.findByTestId("provider-name-nativegen")).textContent).toBe("Painted Wolf Code (included)");
+    expect((await screen.findByTestId("provider-name-nativegen")).textContent).toBe("Painted Wolf Code (local model)");
     expect(screen.getByTestId("provider-included-summary-nativegen").classList.contains("den-activity-span")).toBe(true);
     expect(screen.getByTestId("local-model-context").textContent).toContain((16384).toLocaleString());
     expect(screen.queryByTestId("provider-remove-nativegen")).toBeNull();

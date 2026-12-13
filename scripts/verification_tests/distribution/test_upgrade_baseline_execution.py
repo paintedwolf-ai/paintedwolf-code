@@ -47,7 +47,7 @@ class PublishedSourceTests(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for version in ("1.0.1", "1.0.2-rc7", "1.0.2-rc8", "1.0.2", "1.0.3-rc1"):
+        for version in ("1.0.1", "1.0.2-rc7", "1.0.2-rc8", "1.0.2", "1.0.3-rc1", "candidate"):
             (self.root / "lycaon/testdata/upgrade-corpus" / version).mkdir(parents=True)
         self.registry = {"signing_generation": 1, "generations": [{"generation": 1, "bridge_version": None}]}
         self.pointers = {"stable": "1.0.2", "preview": "1.0.2"}
@@ -81,10 +81,10 @@ class PublishedSourceTests(unittest.TestCase):
         self.assertEqual(sorted(case["id"] for case in result["cases"]), ["1.0.2-rc8-preview", "1.0.2-rc8-stable"])
 
     def test_a_sealed_but_unpublished_corpus_is_passed_over(self):
-        self.pointers["preview"] = "1.0.3-rc2"
-        (self.root / "lycaon/testdata/upgrade-corpus/1.0.3-rc2").mkdir()
+        self.pointers["preview"] = "1.0.4-rc1"
+        (self.root / "lycaon/testdata/upgrade-corpus/1.0.4-rc1").mkdir()
         result, reads = self.capture()
-        self.assertEqual(result["candidate"]["version"], "1.0.3-rc2")
+        self.assertEqual(result["candidate"]["version"], "1.0.4-rc1")
         self.assertEqual(reads, ["1.0.3-rc1", "1.0.2"])
         self.assertEqual([case["id"] for case in result["cases"]], ["1.0.2-preview"])
 
