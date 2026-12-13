@@ -18,12 +18,20 @@ ADMISSION_TESTS = live(phase="admission-tests")
 class NativeAdmissionTests(unittest.TestCase):
     def test_admission_runs_supervisor_with_script_coverage_in_its_own_lane(self):
         go = {ADMISSION: 'verification', LINT_ADMISSION: 'analysis', ADMISSION_TESTS: 'verification'}
+        ft_escapes = [
+            './task', 'test:digest', '--',
+            './internal/api/workflowadmin', './internal/bloblifecycle', './internal/blueprint',
+            './internal/coordinator/loopwake', './internal/detectionpack', './internal/fseffect',
+            './internal/git', './internal/projectsource', './internal/session/checkpoint',
+            '--named-tests', 'test:digest/c11-ft-escapes',
+        ]
         for scope, frontend in ((None, True), ({'full': True, 'paths': []}, True),
                                 ({'full': False, 'paths': ['lycaon-den/src-tauri/src/main.rs']}, True),
                                 ({'full': False, 'paths': ['lycaon/internal/decide/native/src/main.rs']}, False)):
             broad = scope is None or scope['full']
             expected = [['./task', 'test:confine:linux', '--', 'supervisor'],
-                        ['./task', 'release:rehearse:deb-metadata'], ['./task', 'release:rehearse:rpm-metadata']] if broad else []
+                        ['./task', 'release:rehearse:deb-metadata'], ['./task', 'release:rehearse:rpm-metadata'],
+                        ft_escapes] if broad else []
             self.assertEqual(native_admission.commands(scope), expected)
             rows = hosted_plan.matrix('fast', scope=scope)['include']
             setups = go.copy()
