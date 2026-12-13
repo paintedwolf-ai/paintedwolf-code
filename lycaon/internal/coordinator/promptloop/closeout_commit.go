@@ -132,6 +132,20 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 		return l.emitAssembledCloseout(ctx, sess, sessionID, surfaceID, draft, []string{code}, st, history)
 	}
 
+	return l.commitValidatedCloseoutReport(ctx, sess, sessionID, surfaceID, st, history, assistantMsg, draft, observation)
+}
+
+func (l *turnCloseout) commitValidatedCloseoutReport(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID, surfaceID string,
+	st *promptLoopTurnState,
+	history []api.Message,
+	assistantMsg api.Message,
+	draft guidance.CloseoutDraft,
+	observation closeoutReportObservation,
+) (closeoutCommitOutcome, error) {
+	var out closeoutCommitOutcome
 	presented := strings.TrimSpace(guidance.PresentCloseoutMarkdown(draft, observation.citations.Resolved))
 	report := draft.Report()
 	assistantMsg.Content = presented

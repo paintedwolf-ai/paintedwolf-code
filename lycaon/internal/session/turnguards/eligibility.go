@@ -3,6 +3,7 @@ package turnguards
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
@@ -110,14 +111,14 @@ func (m *Service) evaluateFinishEligibility(
 			inputs = workeroutcomes.EligibilityInputs{
 				ProjectID:            sess.ProjectID,
 				CoordinatorSessionID: sess.ID,
-				ProgressVersion:      int64(snap.DocumentVersion()),
+				ProgressVersion:      uint64ToInt64(snap.DocumentVersion()),
 				RunID:                runID,
 				IntentID:             intentID,
 				Known:                false,
 				Unknown:              unknownErr,
 			}
 		} else {
-			inputs = reading.EligibilityInputs(int64(snap.DocumentVersion()), runID, intentID)
+			inputs = reading.EligibilityInputs(uint64ToInt64(snap.DocumentVersion()), runID, intentID)
 		}
 		hasInputs = true
 	}
@@ -153,6 +154,13 @@ func (m *Service) evaluateFinishEligibility(
 	}
 	decision := workeroutcomes.EvaluateReportEligibility(req)
 	return decision, implState, snap
+}
+
+func uint64ToInt64(v uint64) int64 {
+	if v > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(v)
 }
 
 func currentIntentID(history []api.Message) string {
