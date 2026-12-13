@@ -129,8 +129,8 @@ func TestContextLengthRuntimeRegisteredProviderParityWithRequestBudget(t *testin
 			t.Fatalf("ContextLength(runtime-only, gpt-5.4) = %d, want 32768", got)
 		}
 		budget := reg.RequestBudget(t.Context(), "runtime-only", modelcall.CompletionRequest{Model: "gpt-5.4"})
-		if budget.Window != 32768 {
-			t.Fatalf("RequestBudget window = %d, want 32768 (must match ContextLength)", budget.Window)
+		if budget.Err != nil || budget.Window != 32768 {
+			t.Fatalf("RequestBudget = (window=%d err=%v), want (32768, nil)", budget.Window, budget.Err)
 		}
 	})
 
@@ -174,6 +174,10 @@ func TestContextLengthRuntimeRegisteredProviderParityWithRequestBudget(t *testin
 		}))
 		if got := reg.ContextLength("capped", "gpt-5.4"); got != 16384 {
 			t.Fatalf("configured lower catalog cap = %d, want 16384", got)
+		}
+		budget := reg.RequestBudget(t.Context(), "capped", modelcall.CompletionRequest{Model: "gpt-5.4"})
+		if budget.Err != nil || budget.Window != 16384 {
+			t.Fatalf("RequestBudget(capped) = (window=%d err=%v), want (16384, nil)", budget.Window, budget.Err)
 		}
 	})
 }

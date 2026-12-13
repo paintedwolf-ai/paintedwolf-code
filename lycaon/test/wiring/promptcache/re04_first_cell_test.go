@@ -357,9 +357,9 @@ func verifySessionAndPlannerBinding(t *testing.T, ctx context.Context, h *wiring
 		t.Fatalf("Registry.ContextLength(%q, %q) = %d, want declared physical window %d",
 			client.providerID, client.modelID, gotPhys, client.windowTokens)
 	}
-	if gotBudgetWin := reg.RequestBudget(ctx, client.providerID, modelcall.CompletionRequest{Model: client.modelID}).Window; gotBudgetWin != client.windowTokens {
-		t.Fatalf("Registry.RequestBudget(%q, %q).Window = %d, want declared physical window %d",
-			client.providerID, client.modelID, gotBudgetWin, client.windowTokens)
+	if gotBudget := reg.RequestBudget(ctx, client.providerID, modelcall.CompletionRequest{Model: client.modelID}); gotBudget.Err != nil || gotBudget.Window != client.windowTokens {
+		t.Fatalf("Registry.RequestBudget(%q, %q) = (window=%d err=%v), want (%d, nil)",
+			client.providerID, client.modelID, gotBudget.Window, gotBudget.Err, client.windowTokens)
 	}
 
 	persisted, err := h.Store.Sessions.Get(ctx, sessID)
