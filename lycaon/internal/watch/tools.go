@@ -124,6 +124,12 @@ func executeWatchTool(ctx context.Context, deps ToolDeps, args map[string]any, t
 		ExpiresAt:    expiresAt,
 		Standing:     standing,
 	}
+	if tctx.Source.WorkerBranchRoot != "" && hasStandingSourceCondition(conditions) {
+		request.Authority, err = request.Authority.WorkerBranch(tctx.Source.WorkerBranchRoot)
+		if err != nil {
+			return "", err
+		}
+	}
 	if err := bindAgentSources(&request); err != nil {
 		return "", mapToolReject(err)
 	}
