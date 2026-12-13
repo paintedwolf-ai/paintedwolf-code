@@ -437,7 +437,10 @@ type venvPauseApprovalGate struct {
 	hitl.ApprovalGate
 }
 
-func (*venvPauseApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+func (*venvPauseApprovalGate) Evaluate(_ context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+	if action.Tool != "external" {
+		return nil, nil
+	}
 	return &hitl.ApprovalResult{
 		Decision: &gate.Decision{
 			Primary: api.GateAuthorityMisuse,
@@ -476,6 +479,14 @@ type venvPauseCheckpointMgr struct {
 
 func (*venvPauseCheckpointMgr) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{CheckpointID: "cp-venv", Status: hitl.DecisionStatusPending}, nil
+}
+
+func (*venvPauseCheckpointMgr) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
+func (*venvPauseCheckpointMgr) SessionApprovalDenied(context.Context, string) (bool, error) {
+	return false, nil
 }
 
 func (m *venvPauseCheckpointMgr) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {

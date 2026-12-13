@@ -228,6 +228,14 @@ func (m *verifyPauseCheckpointMgr) RequestCheckpoint(_ context.Context, _ hitl.C
 	return &hitl.CheckpointResponse{CheckpointID: "cp-verify", Status: hitl.DecisionStatusPending}, nil
 }
 
+func (*verifyPauseCheckpointMgr) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
+func (*verifyPauseCheckpointMgr) SessionApprovalDenied(context.Context, string) (bool, error) {
+	return false, nil
+}
+
 func (m *verifyPauseCheckpointMgr) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
 	if m.onPause != nil {
 		m.once.Do(m.onPause)
