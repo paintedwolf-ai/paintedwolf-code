@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -17,20 +16,6 @@ type ReaderScalarKey[T any] struct {
 	Type string
 }
 
-// Read extracts a typed scalar value from a rendered Reader facts/vars map.
-func (k ReaderScalarKey[T]) Read(vars map[string]any) (T, bool) {
-	var zero T
-	if vars == nil {
-		return zero, false
-	}
-	raw, ok := conditions.DotPathGet(vars, k.Name)
-	if !ok {
-		return zero, false
-	}
-	v, ok := raw.(T)
-	return v, ok
-}
-
 // ReaderFamilyKey is a typed member accessor for one Reader family declared in reader-facts.yaml.
 type ReaderFamilyKey[T any] struct {
 	Pattern string
@@ -38,27 +23,6 @@ type ReaderFamilyKey[T any] struct {
 	Nested  bool
 	Over    string
 	Type    string
-}
-
-// ReadMember extracts a typed family member value from a rendered Reader facts/vars map.
-func (k ReaderFamilyKey[T]) ReadMember(vars map[string]any, member string) (T, bool) {
-	var zero T
-	if vars == nil || strings.TrimSpace(member) == "" {
-		return zero, false
-	}
-	if k.Nested {
-		if m, ok := vars[k.Prefix].(map[string]T); ok {
-			v, exists := m[member]
-			return v, exists
-		}
-		if m, ok := vars[k.Prefix].(map[string]any); ok {
-			v, exists := m[member].(T)
-			return v, exists
-		}
-		return zero, false
-	}
-	v, ok := vars[k.Prefix+member].(T)
-	return v, ok
 }
 
 // ReaderFactSourceKind classifies the underlying observation source for a Reader fact.

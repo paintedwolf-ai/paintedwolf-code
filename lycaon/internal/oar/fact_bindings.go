@@ -150,23 +150,6 @@ func NewFactKey[T any](name string, typ oarcore.FactType) FactKey[T] {
 	return FactKey[T]{Name: name, Type: typ}
 }
 
-// Read extracts a typed value from an activation map.
-func (k FactKey[T]) Read(activation map[string]any) (T, bool) {
-	var zero T
-	if activation == nil {
-		return zero, false
-	}
-	raw, ok := activation[k.Name]
-	if !ok {
-		return zero, false
-	}
-	v, ok := raw.(T)
-	if !ok {
-		return zero, false
-	}
-	return v, true
-}
-
 // FunctionKey is a typed identifier for one declared OAR observation function.
 type FunctionKey[Arg, Ret any] struct {
 	Name string
@@ -558,26 +541,5 @@ func normalizeFactValue(typ oarcore.FactType, value any) (any, bool) {
 		return out, true
 	default:
 		return nil, false
-	}
-}
-
-func zeroValueForOARType(typ oarcore.FactType) any {
-	switch typ {
-	case oarcore.TypeBool:
-		return false
-	case oarcore.TypeInt:
-		return int64(0)
-	case oarcore.TypeDouble:
-		return float64(0)
-	case oarcore.TypeString:
-		return ""
-	case oarcore.TypeListString:
-		return []string{}
-	case oarcore.TypeMap:
-		return map[string]any{}
-	case oarcore.TypeListMap:
-		return []map[string]any{}
-	default:
-		return nil
 	}
 }

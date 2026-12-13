@@ -388,8 +388,22 @@ func publishTypedReviewFactsOnPublisher(gc *GuardContext, pub *FactPublisher, re
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if err := pub.publishBoundValue(name, gc.ReviewObservation.values[name], srcPub.sourceSymbol); err != nil {
-			return fmt.Errorf("oar review binding: %w", err)
+		raw := gc.ReviewObservation.values[name]
+		var pubErr error
+		switch v := raw.(type) {
+		case string:
+			pubErr = PublishFact(srcPub, NewFactKey[string](name, oarcore.TypeString), v)
+		case int:
+			pubErr = PublishFact(srcPub, NewFactKey[int](name, oarcore.TypeInt), v)
+		case int64:
+			pubErr = PublishFact(srcPub, NewFactKey[int64](name, oarcore.TypeInt), v)
+		case []string:
+			pubErr = PublishFact(srcPub, NewFactKey[[]string](name, oarcore.TypeListString), v)
+		default:
+			pubErr = pub.publishBoundValue(name, raw, srcPub.sourceSymbol)
+		}
+		if pubErr != nil {
+			return fmt.Errorf("oar review binding: %w", pubErr)
 		}
 	}
 	_ = reserved

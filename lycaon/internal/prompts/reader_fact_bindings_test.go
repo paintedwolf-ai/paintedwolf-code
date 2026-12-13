@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
@@ -155,9 +156,9 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 		}
 		projected := map[string]any{}
 		coordPub.ApplyTo(projected)
-		got, ok := ReaderFamilyProfileHas.ReadMember(projected, "read_file")
+		got, ok := readReaderFamilyMember(projected, ReaderFamilyProfileHas, "read_file")
 		if !ok || !got {
-			t.Fatalf("ReadMember(read_file) = (%v, %v), want (true, true)", got, ok)
+			t.Fatalf("readReaderFamilyMember(read_file) = (%v, %v), want (true, true)", got, ok)
 		}
 	})
 }
@@ -346,7 +347,7 @@ func TestLiveReaderObservationBindingsCatchSameTypeSwapsAndSessionLeakage(t *tes
 	assertReaderScalar(t, varsB, ReaderFactMultiRoot, false)
 
 	// Verify profile_has family reacts to WebSearch gating through the typed family accessor.
-	if hasWebA, ok := ReaderFamilyProfileHas.ReadMember(varsA, "web_search"); !ok || hasWebA {
+	if hasWebA, ok := readReaderFamilyMember(varsA, ReaderFamilyProfileHas, "web_search"); !ok || hasWebA {
 		t.Fatalf("session A profile_has_web_search = (%v, %v), want (false, true)", hasWebA, ok)
 	}
 	if _, err := Vars(readerA, map[string]any{"web_search_enabled": true}); err == nil {
@@ -356,11 +357,32 @@ func TestLiveReaderObservationBindingsCatchSameTypeSwapsAndSessionLeakage(t *tes
 
 func assertReaderScalar[T comparable](t *testing.T, vars map[string]any, key ReaderScalarKey[T], want T) {
 	t.Helper()
-	got, ok := key.Read(vars)
+	raw, ok := conditions.DotPathGet(vars, key.Name)
 	if !ok {
-		t.Fatalf("scalar %s missing or wrong type in vars", key.Name)
+		t.Fatalf("scalar %s missing in vars", key.Name)
+	}
+	got, ok := raw.(T)
+	if !ok {
+		t.Fatalf("scalar %s has type %T, want %T", key.Name, raw, want)
 	}
 	if got != want {
 		t.Fatalf("scalar %s = %v, want %v", key.Name, got, want)
 	}
+}
+
+func readReaderFamilyMember[T any](vars map[string]any, fam ReaderFamilyKey[T], member string) (T, bool) {
+	var zero T
+	if fam.Nested {
+		if m, ok := vars[fam.Prefix].(map[string]T); ok {
+			v, exists := m[member]
+			return v, exists
+		}
+		if m, ok := vars[fam.Prefix].(map[string]any); ok {
+			v, exists := m[member].(T)
+			return v, exists
+		}
+		return zero, false
+	}
+	v, ok := vars[fam.Prefix+member].(T)
+	return v, ok
 }
