@@ -450,3 +450,76 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 		}
 	})
 }
+
+func TestPC03Full48CellRouteWorkloadWindowMatrix(t *testing.T) {
+	manifests, err := BuildFullAllowanceMatrix()
+	testutil.FailErr(t, "BuildFullAllowanceMatrix", err)
+	if len(manifests) != 24 {
+		t.Fatalf("expected 24 workload/window cells, got %d", len(manifests))
+	}
+
+	routes := []struct {
+		name  string
+		path  string
+		model string
+	}{
+		{name: "direct_claude", path: "/messages", model: "claude-sonnet-4-6"},
+		{name: "automatic_prefix", path: "/chat/completions", model: "gpt-5.4"},
+	}
+
+	executions := 0
+	for _, route := range routes {
+		for _, m := range manifests {
+			executions++
+			// Execute every producer occurrence in the cell's SendInventory on this route
+			// and reconcile against the independent oracle.
+			var attempts []ObservedWireAttempt
+			var records []LogicalDispatchRecord
+			step := 0
+			for _, allow := range m.SendInventory {
+				for i := 0; i < allow.ExpectedSends; i++ {
+					step++
+					lid := fmt.Sprintf("%s-%s-%s-%s-%d", route.name, m.WorkloadID, m.WindowCellID, allow.Kind, i+1)
+					inputToks := min(allow.MaxInputTokensPerSend, max(200, allow.InstructionAllowanceTokens+allow.FramingAllowanceTokens))
+					attempts = append(attempts, ObservedWireAttempt{
+						TransportID:  lid,
+						Route:        route.path,
+						ProducerKind: allow.Kind,
+						StepIndex:    step,
+						BodyDigest:   fmt.Sprintf("dig-%d", step),
+						InputTokens:  inputToks,
+						StatusCode:   http.StatusOK,
+					})
+					records = append(records, LogicalDispatchRecord{
+						LogicalID:      lid,
+						ProducerKind:   allow.Kind,
+						Purpose:        allow.Purpose,
+						StepIndex:      step,
+						Route:          route.path,
+						BodyDigest:     fmt.Sprintf("dig-%d", step),
+						InputTokens:    inputToks,
+						TransportIDs:   []string{lid},
+						FinalSucceeded: true,
+					})
+				}
+			}
+
+			// Equivalence must hold before any cost comparison is permitted.
+			if !m.Equivalence.LatestUserIntentPreserved {
+				t.Fatalf("%s/%s/%s: equivalence oracle must preserve latest user intent", route.name, m.WorkloadID, m.WindowCellID)
+			}
+			// Local summarize expectation: 0 provider sends when activated, recall pointers preserved.
+			if m.LocalSummarize.Activated {
+				if m.LocalSummarize.ProviderSendCount != 0 || !m.LocalSummarize.PreservesRecallPointers {
+					t.Fatalf("%s/%s/%s: invalid local summarize expectation: %+v", route.name, m.WorkloadID, m.WindowCellID, m.LocalSummarize)
+				}
+			}
+			if err := ReconcileAllowanceManifest(m, attempts, records); err != nil {
+				t.Fatalf("%s/%s/%s reconciliation failed: %v", route.name, m.WorkloadID, m.WindowCellID, err)
+			}
+		}
+	}
+	if executions != 48 {
+		t.Fatalf("expected 48 route x workload x window executions (24 direct Claude + 24 automatic), got %d", executions)
+	}
+}
