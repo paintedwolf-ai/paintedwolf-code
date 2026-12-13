@@ -3,6 +3,7 @@ package command_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -14,15 +15,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func callCommandArgs(t *testing.T, f *programFixture, ctx context.Context, args map[string]any) (string, error) {
@@ -284,10 +285,25 @@ func TestPythonVersionSingleLookupResolverCount(t *testing.T) {
 		t.Setenv("PATH", venvBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 		f := newProgramFixture(t)
+		approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+		testutil.FailErr(t, "create approval store", err)
+		testutil.FailErr(t, "save approval rule", approvalStore.PutGlobal(settings.ApprovalConfig{
+			Posture: approvalStore.Posture(),
+			Rules: []settings.ApprovalRule{{
+				Category: settings.ApprovalCategoryTool,
+				Pattern:  "external",
+				Effect:   settings.ApprovalEffectAsk,
+			}},
+		}))
+		approvalGate := settings.NewRuleApprovalGate(approvalStore, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+		testutil.FailErr(t, "register command entry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			return f.Runtime.Run(ctx, "command", args, tc)
+		}))
+
 		var once sync.Once
 		var mutErr error
-		gateImpl := &venvPauseApprovalGate{}
 		mgr := &venvPauseCheckpointMgr{
+			gate: approvalGate,
 			onPause: func() {
 				once.Do(func() {
 					// Replace the executable behind the unchanged symlink while paused at approval.
@@ -296,12 +312,12 @@ func TestPythonVersionSingleLookupResolverCount(t *testing.T) {
 			},
 		}
 		exec := toolexecution.NewExecutor(
-			toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Runtime.Boundary), gateImpl),
+			toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Runtime.Boundary), approvalGate),
 			f.Runtime.Registry,
 			"fixture",
 		)
 		exec.SetProgramEntry("command", nil)
-		exec.Approvals.SetCheckpointManager(t.Context(), mgr, gateImpl)
+		exec.Approvals.SetCheckpointManager(t.Context(), mgr, approvalGate)
 		f.Runtime.Executor = exec
 
 		raw, err := f.call(t, t.Context(), "python3 --version")
@@ -438,54 +454,30 @@ func TestPythonAutoRoutesProjectScriptAndModuleOnceOnlyToPath(t *testing.T) {
 	}
 }
 
-type venvPauseApprovalGate struct {
-	hitl.ApprovalGate
-}
-
-func (*venvPauseApprovalGate) Evaluate(_ context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
-	if action.Invocation.Tool != "external" {
-		return nil, nil
-	}
-	return &hitl.ApprovalResult{
-		Decision: &gate.Decision{
-			Primary: api.GateAuthorityMisuse,
-			Cited:   []gate.Fact{{Key: "detection.rule", Value: "venv-pause", Source: "detection_pack"}},
-		},
-		DetectionCitation: &hitl.DetectionMatch{
-			PackID: "test-pack", RuleID: "venv-pause", RuleTitle: "venv pause", Level: "critical",
-			External: true, Unrecoverable: true, Tagged: true,
-		},
-	}, nil
-}
-
-func (*venvPauseApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
-}
-func (*venvPauseApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
-}
-func (*venvPauseApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)                       { return false, nil }
-func (*venvPauseApprovalGate) GrantCovers(hitl.ProposedAction) bool                              { return false }
-func (*venvPauseApprovalGate) HostResourceLeaseCovers(hitl.ProposedAction) bool                  { return false }
-func (*venvPauseApprovalGate) RevokeGrant(string) (bool, error)                                  { return false, nil }
-func (*venvPauseApprovalGate) RevokeGrantInstalledBy(string, string) (bool, error)               { return false, nil }
-func (*venvPauseApprovalGate) ListGrants(string) []hitl.ApprovalGrant                            { return nil }
-func (*venvPauseApprovalGate) SecretFingerprintsCovered(string, string, string, string, []string) bool {
-	return false
-}
-func (*venvPauseApprovalGate) AskQuietLive(string, string) (hitl.AskQuiet, bool) {
-	return hitl.AskQuiet{}, false
-}
-
 type venvPauseCheckpointMgr struct {
 	hitl.CheckpointManager
+	mu          sync.Mutex
+	plans       []*hitl.ApprovalPlan
+	gate        *settings.RuleApprovalGate
 	checkpoints atomic.Int64
 	onPause     func()
 }
 
-func (m *venvPauseCheckpointMgr) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+func (m *venvPauseCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	plan := req.ApprovalPlan
+	if plan == nil {
+		compiled, err := hitl.CompileCheckpointApprovalPlan(req)
+		if err != nil {
+			return nil, err
+		}
+		plan = compiled
+	}
+	m.mu.Lock()
+	m.plans = append(m.plans, plan)
+	id := fmt.Sprintf("cp-venv-%d", len(m.plans))
+	m.mu.Unlock()
 	m.checkpoints.Add(1)
-	return &hitl.CheckpointResponse{CheckpointID: "cp-venv", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusPending}, nil
 }
 
 func (*venvPauseCheckpointMgr) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
@@ -500,10 +492,29 @@ func (m *venvPauseCheckpointMgr) PollCheckpoint(_ context.Context, id string) (*
 	if m.onPause != nil {
 		m.onPause()
 	}
+	m.mu.Lock()
+	plan := m.plans[len(m.plans)-1]
+	m.mu.Unlock()
+	var chosen hitl.ApprovalOption
+	found := false
+	for _, opt := range plan.Options {
+		if !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove {
+			chosen, found = opt, true
+			break
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("no affirmative option in plan %s", plan.ID)
+	}
+	for _, delta := range chosen.Authority {
+		if delta.Kind == hitl.AuthorityGrant && m.gate != nil && delta.Grant != nil {
+			_, _ = m.gate.ApplyGrant(*delta.Grant)
+		}
+	}
 	return &hitl.CheckpointResponse{
 		CheckpointID: id,
 		Status:       hitl.DecisionStatusApproved,
 		ResolvedBy:   "human",
-		Result:       &hitl.DecisionResult{Approved: true, OptionID: "approve_once"},
+		Result:       &hitl.DecisionResult{Approved: true, OptionID: chosen.ID},
 	}, nil
 }

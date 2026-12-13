@@ -3,6 +3,7 @@ package native_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -10,10 +11,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -183,52 +184,31 @@ func TestVerifyWholeProgramVerdictPreservesEarlierNonzeroExecution(t *testing.T)
 	}
 }
 
-type verifyPauseGate struct {
-	hitl.ApprovalGate
-}
-
-func (*verifyPauseGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
-	return &hitl.ApprovalResult{
-		Decision: &gate.Decision{
-			Primary: api.GateAuthorityMisuse,
-			Cited:   []gate.Fact{{Key: "detection.rule", Value: "verify-pause", Source: "detection_pack"}},
-		},
-		DetectionCitation: &hitl.DetectionMatch{
-			PackID: "test-pack", RuleID: "verify-pause", RuleTitle: "verify pause", Level: "critical",
-			External: true, Unrecoverable: true, Tagged: true,
-		},
-	}, nil
-}
-
-func (*verifyPauseGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
-}
-func (*verifyPauseGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
-}
-func (*verifyPauseGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)                       { return false, nil }
-func (*verifyPauseGate) GrantCovers(hitl.ProposedAction) bool                              { return false }
-func (*verifyPauseGate) HostResourceLeaseCovers(hitl.ProposedAction) bool                  { return false }
-func (*verifyPauseGate) RevokeGrant(string) (bool, error)                                  { return false, nil }
-func (*verifyPauseGate) RevokeGrantInstalledBy(string, string) (bool, error)               { return false, nil }
-func (*verifyPauseGate) ListGrants(string) []hitl.ApprovalGrant                            { return nil }
-func (*verifyPauseGate) SecretFingerprintsCovered(string, string, string, string, []string) bool {
-	return false
-}
-func (*verifyPauseGate) AskQuietLive(string, string) (hitl.AskQuiet, bool) {
-	return hitl.AskQuiet{}, false
-}
-
 type verifyPauseCheckpointMgr struct {
 	hitl.CheckpointManager
+	mu          sync.Mutex
+	plans       []*hitl.ApprovalPlan
+	gate        *settings.RuleApprovalGate
 	checkpoints atomic.Int64
 	once        sync.Once
 	onPause     func()
 }
 
-func (m *verifyPauseCheckpointMgr) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+func (m *verifyPauseCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	plan := req.ApprovalPlan
+	if plan == nil {
+		compiled, err := hitl.CompileCheckpointApprovalPlan(req)
+		if err != nil {
+			return nil, err
+		}
+		plan = compiled
+	}
+	m.mu.Lock()
+	m.plans = append(m.plans, plan)
+	id := fmt.Sprintf("cp-verify-%d", len(m.plans))
+	m.mu.Unlock()
 	m.checkpoints.Add(1)
-	return &hitl.CheckpointResponse{CheckpointID: "cp-verify", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusPending}, nil
 }
 
 func (*verifyPauseCheckpointMgr) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
@@ -243,21 +223,52 @@ func (m *verifyPauseCheckpointMgr) PollCheckpoint(_ context.Context, id string) 
 	if m.onPause != nil {
 		m.once.Do(m.onPause)
 	}
+	m.mu.Lock()
+	plan := m.plans[len(m.plans)-1]
+	m.mu.Unlock()
+	var chosen hitl.ApprovalOption
+	found := false
+	for _, opt := range plan.Options {
+		if !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove {
+			chosen, found = opt, true
+			break
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("no affirmative option in plan %s", plan.ID)
+	}
+	for _, delta := range chosen.Authority {
+		if delta.Kind == hitl.AuthorityGrant && m.gate != nil && delta.Grant != nil {
+			_, _ = m.gate.ApplyGrant(*delta.Grant)
+		}
+	}
 	return &hitl.CheckpointResponse{
 		CheckpointID: id,
 		Status:       hitl.DecisionStatusApproved,
 		ResolvedBy:   "human",
-		Result:       &hitl.DecisionResult{Approved: true, OptionID: "approve_once"},
+		Result:       &hitl.DecisionResult{Approved: true, OptionID: chosen.ID},
 	}, nil
 }
 
 func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
 	setupVerifyPause := func(t *testing.T, onPause func(projectDir, verifyPath string) error) (*programtest.Fixture, *native.VerifyTool, *verifyPauseCheckpointMgr, *error, string, string) {
 		t.Helper()
-		f := programtest.New(t, programtest.Options{Tools: []string{"verify"}})
+		f := programtest.New(t, programtest.Options{})
 		cfgDir := t.TempDir()
 		store, err := settings.NewVerifyStoreAt(filepath.Join(cfgDir, "verify.yaml"), filepath.Join(cfgDir, "detect.json"))
 		testutil.FailErr(t, "new verify store", err)
+
+		approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+		testutil.FailErr(t, "create approval store", err)
+		testutil.FailErr(t, "save approval rule", approvalStore.PutGlobal(settings.ApprovalConfig{
+			Posture: approvalStore.Posture(),
+			Rules: []settings.ApprovalRule{{
+				Category: settings.ApprovalCategoryTool,
+				Pattern:  "external",
+				Effect:   settings.ApprovalEffectAsk,
+			}},
+		}))
+		approvalGate := settings.NewRuleApprovalGate(approvalStore, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 
 		binDir := filepath.Join(t.TempDir(), "bin")
 		testutil.FailErr(t, "mkdir bin", os.MkdirAll(binDir, 0o755))
@@ -274,10 +285,16 @@ func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
 			PythonRuntime: command.PythonRuntimePath,
 		}))
 
+		tool := &native.VerifyTool{
+			Programs:       f.Runtime,
+			DeclaredRecipe: store.VerifyRecipe,
+		}
+		testutil.FailErr(t, "register real verify handler", f.Runtime.Registry.Register("verify", tool.Run))
+
 		verifyPath := filepath.Join(f.Dir, ".paintedwolf", "verify.yaml")
 		var mutErr error
-		gateImpl := &verifyPauseGate{}
 		mgr := &verifyPauseCheckpointMgr{
+			gate: approvalGate,
 			onPause: func() {
 				if onPause != nil {
 					mutErr = onPause(f.Dir, verifyPath)
@@ -285,18 +302,14 @@ func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
 			},
 		}
 		exec := toolexecution.NewExecutor(
-			toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Runtime.Boundary), gateImpl),
+			toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Runtime.Boundary), approvalGate),
 			f.Runtime.Registry,
 			"fixture",
 		)
 		exec.SetProgramEntry("verify", nil)
-		exec.Approvals.SetCheckpointManager(t.Context(), mgr, gateImpl)
+		exec.Approvals.SetCheckpointManager(t.Context(), mgr, approvalGate)
 		f.Runtime.Executor = exec
 
-		tool := &native.VerifyTool{
-			Programs:       f.Runtime,
-			DeclaredRecipe: store.VerifyRecipe,
-		}
 		return f, tool, mgr, &mutErr, recipeCmd, marker
 	}
 
