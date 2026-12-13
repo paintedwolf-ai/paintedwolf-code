@@ -79,15 +79,40 @@ func (l *modelTurn) buildTurnRequest(
 			st.history = append(st.history, feedback...)
 		}
 	}
-	for trimmed := false; ; trimmed = true {
-		assembled, retryFloor, err := l.assembleTurnRequest(
-			ctx, sess, sessionID, history, baseMessages, feedback, profileID, iterIndex, maxIter, hostTurn, frameValue, st, !trimmed,
+	activated := l.Context.activeDeferredTools(sess)
+	for bounded := false; ; bounded = true {
+		assembled, retryActivated, err := l.assembleTurnRequest(
+			ctx, sess, sessionID, history, baseMessages, feedback, profileID, iterIndex, maxIter, hostTurn, frameValue, st, activated, !bounded,
 		)
-		if retryFloor {
+		if retryActivated != nil || (err == nil && !bounded && assembled.Req.Messages == nil) {
+			activated = retryActivated
 			continue
 		}
 		return assembled, err
 	}
+}
+
+func sortedToolSetKeys(set map[string]bool) []string {
+	if len(set) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(set))
+	for name, ok := range set {
+		if ok {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func hasOptionalToolsBeyond(full, required map[string]bool) bool {
+	for name, ok := range full {
+		if ok && !required[name] {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *modelTurn) assembleTurnRequest(
@@ -100,13 +125,14 @@ func (l *modelTurn) assembleTurnRequest(
 	hostTurn bool,
 	frameValue inject.CoordinatorTurnFrame,
 	st *promptLoopTurnState,
-	allowDropOptional bool,
-) (coordinatorTurnRequest, bool, error) {
-	projection, err := l.Context.coordinatorToolsForTurn(
-		ctx, sess, profileID, history, iterIndex, maxIter, frameValue, st,
+	activated map[string]bool,
+	allowBoundedRetry bool,
+) (coordinatorTurnRequest, map[string]bool, error) {
+	projection, err := l.Context.coordinatorToolsForTurnWithLoaded(
+		ctx, sess, profileID, history, iterIndex, maxIter, frameValue, st, activated,
 	)
 	if err != nil {
-		return coordinatorTurnRequest{}, false, err
+		return coordinatorTurnRequest{}, nil, err
 	}
 	turnTools, toolPlan, surfaceID := projection.Metas, projection.Plan, projection.SurfaceID
 	if st != nil && l.Closeout.Deps.CloseoutStallState != nil {
@@ -133,13 +159,10 @@ func (l *modelTurn) assembleTurnRequest(
 	} else {
 		messages, err = l.Tools.appendToolProcedures(ctx, sess, reader, messages)
 		if err != nil {
-			return coordinatorTurnRequest{}, false, err
+			return coordinatorTurnRequest{}, nil, err
 		}
 	}
 	messages = l.appendCompletionCue(ctx, sess, sessionID, profileID, history, messages, callable, toolUse, st)
-	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentInput, oar.ContentObservation{Segments: oarContentSegments(messages)}, "", nil); blocked {
-		return coordinatorTurnRequest{}, false, reject
-	}
 	messages = append(messages, feedback...)
 	req := modelcall.CompletionRequest{
 		Messages: messages,
@@ -158,10 +181,11 @@ func (l *modelTurn) assembleTurnRequest(
 			WorkflowRevision:  frameValue.WorkflowRevision,
 			CommandGuidance:   l.buildCommandGuidanceDebug(ctx, sess, reader, frameValue),
 			ReaderFingerprint: reader.Fingerprint(),
+			LoadedTools:       sortedToolSetKeys(activated),
 		},
 	}
 	if err := validateTurnToolFunctionRoots(turnTools); err != nil {
-		return coordinatorTurnRequest{}, false, err
+		return coordinatorTurnRequest{}, nil, err
 	}
 	req.Tools = turnTools
 	req.ToolUse = toolUse
@@ -170,22 +194,30 @@ func (l *modelTurn) assembleTurnRequest(
 		var bindErr error
 		policyBinding, bindErr = l.Context.Deps.PrepareAgentPolicy(ctx, sess, req.Messages)
 		if bindErr != nil {
-			return coordinatorTurnRequest{}, false, bindErr
+			return coordinatorTurnRequest{}, nil, bindErr
 		}
 	}
 	if l.Deps.FitRequest != nil {
 		req, err = l.Deps.FitRequest(ctx, sess, history, req)
 		if err != nil {
 			var tooSmall *failure.ProviderContextTooSmallError
-			if allowDropOptional && errors.As(err, &tooSmall) && toolUse != modelcall.ToolUseForbidden &&
-				toolPlan.Immediate("request_tools") && l.Context.Deps.DropOptionalLoadedTools != nil &&
-				l.Context.Deps.DropOptionalLoadedTools(sessionID) {
-				slog.InfoContext(ctx, "optional preloaded tools exceeded context budget; retrying with floor surface",
-					"session_id", sessionID, "prompt_tokens", tooSmall.PromptTokens, "max_context", tooSmall.MaxContext)
-				return coordinatorTurnRequest{}, true, nil
+			if allowBoundedRetry && errors.As(err, &tooSmall) && toolUse != modelcall.ToolUseForbidden &&
+				toolPlan.Immediate("request_tools") && l.Context.Deps.RequiredLoadedTools != nil {
+				required := l.Context.requiredDeferredTools(sess)
+				if hasOptionalToolsBeyond(activated, required) {
+					slog.InfoContext(ctx, "optional preloaded tools exceeded context budget; retrying with required tool projection",
+						"session_id", sessionID, "prompt_tokens", tooSmall.PromptTokens, "max_context", tooSmall.MaxContext)
+					if required == nil {
+						required = map[string]bool{}
+					}
+					return coordinatorTurnRequest{}, required, nil
+				}
 			}
-			return coordinatorTurnRequest{}, false, err
+			return coordinatorTurnRequest{}, nil, err
 		}
+	}
+	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentInput, oar.ContentObservation{Segments: oarContentSegments(req.Messages)}, "", nil); blocked {
+		return coordinatorTurnRequest{}, nil, reject
 	}
 	if st != nil {
 		st.reader = reader
@@ -194,7 +226,7 @@ func (l *modelTurn) assembleTurnRequest(
 			st.output.policyCheck = policyBinding(req.Messages)
 		}
 	} else if policyBinding != nil {
-		return coordinatorTurnRequest{}, false, fmt.Errorf("model request policy requires turn state")
+		return coordinatorTurnRequest{}, nil, fmt.Errorf("model request policy requires turn state")
 	}
 	st.stampTurnToolSchemas(callable, projection.DeferredSchemas)
 	return coordinatorTurnRequest{
@@ -202,7 +234,7 @@ func (l *modelTurn) assembleTurnRequest(
 		SurfaceID:          surfaceID,
 		TranscriptEstimate: compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(req.Messages)),
 		ToolPlan:           toolPlan,
-	}, false, nil
+	}, nil, nil
 }
 
 func (st *promptLoopTurnState) stampTurnToolSchemas(callable []tools.ToolMeta, deferred map[string]map[string]any) {

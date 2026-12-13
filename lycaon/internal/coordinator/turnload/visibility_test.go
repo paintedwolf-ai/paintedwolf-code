@@ -91,28 +91,63 @@ func TestSelectionFailureIsTypedWithoutMatchingReason(t *testing.T) {
 	}
 }
 
-func TestLedgerDropOptionalLoadsKeepsRequestedAndDropsFallbackAndPredicted(t *testing.T) {
+func TestLedgerRequiredActivePreservesFamiliesAndDurableState(t *testing.T) {
+	for _, tc := range []struct {
+		src  Source
+		want bool
+	}{
+		{SourcePredicted, true},
+		{SourceFallback, true},
+		{SourceRequested, false},
+		{SourceCompanion, false},
+		{Source("future_non_speculative"), false},
+	} {
+		if got := tc.src.OptionalForBudget(); got != tc.want {
+			t.Fatalf("Source(%q).OptionalForBudget() = %v, want %v", tc.src, got, tc.want)
+		}
+	}
 	var nilLedger *Ledger
-	if nilLedger.DropOptionalLoads("s") {
-		t.Fatal("nil ledger reported dropped loads")
+	if nilLedger.RequiredActive("s") != nil {
+		t.Fatal("nil ledger reported required active loads")
 	}
 	ledger := NewLedger()
-	if ledger.DropOptionalLoads("s") {
-		t.Fatal("empty ledger reported dropped loads")
+	if ledger.RequiredActive("s") != nil {
+		t.Fatal("empty ledger reported required active loads")
 	}
+	loadable := []string{"page_open", "page_act", "page_close", "page_snapshot", "verify", "scan_pack"}
 	ledger.BeginTurn("s", TurnOpening{
 		OpeningMessageID: "u1",
-		Loadable:         []string{"task", "verify", "scan_pack"},
+		Loadable:         loadable,
 		Boundary:         Boundary{Cache: CacheCold, Reason: ColdFirstTurn},
 	}, Decision{Tools: map[string]float64{"verify": 0.9}, Failure: RankingUnavailable})
-	ledger.Activate("s", []string{"task"}, "explicit request")
-	if !ledger.DropOptionalLoads("s") {
-		t.Fatal("expected optional fallback/predicted loads to be dropped")
+	ledger.Activate("s", []string{"page_open"}, "inspect live page")
+
+	beforeStanding := ledger.Standing("s")
+	beforeActive := ledger.Active("s")
+	required := ledger.RequiredActive("s")
+	// Explicit request keeps page_open plus its loadable browser-family companions,
+	// while omitting unrelated fallback/predicted tools (verify, scan_pack).
+	if !required["page_open"] || !required["page_act"] || !required["page_close"] || !required["page_snapshot"] {
+		t.Fatalf("required active missing explicit tool or family companions: %+v", required)
 	}
-	if !reflect.DeepEqual(ledger.Active("s"), map[string]bool{"task": true}) {
-		t.Fatalf("remaining active loads = %+v, want only explicitly requested task", ledger.Active("s"))
+	if required["verify"] || required["scan_pack"] {
+		t.Fatalf("required active retained optional tools: %+v", required)
 	}
-	if ledger.DropOptionalLoads("s") {
-		t.Fatal("second drop should report false when only requested tools remain")
+	// Durable standing, fullCatalog, restoration, and next turn remain untouched.
+	if !ledger.FullCatalog("s") || !reflect.DeepEqual(ledger.Active("s"), beforeActive) || !reflect.DeepEqual(ledger.Standing("s"), beforeStanding) {
+		t.Fatalf("RequiredActive mutated durable ledger state: got %+v, want %+v", ledger.Standing("s"), beforeStanding)
+	}
+	restored := NewLedger()
+	restored.Restore("s", beforeStanding, nil)
+	if !restored.FullCatalog("s") || !reflect.DeepEqual(restored.Active("s"), beforeActive) {
+		t.Fatalf("restored state drifted: %+v", restored.Standing("s"))
+	}
+	restored.BeginTurn("s", TurnOpening{
+		OpeningMessageID: "u2",
+		Loadable:         loadable,
+		Boundary:         Boundary{Cache: CacheWarm},
+	}, Decision{})
+	if !restored.FullCatalog("s") || !reflect.DeepEqual(restored.Active("s"), beforeActive) {
+		t.Fatalf("next turn lost standing state: %+v", restored.Standing("s"))
 	}
 }

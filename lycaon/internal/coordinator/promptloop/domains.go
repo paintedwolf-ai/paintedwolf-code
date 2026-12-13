@@ -47,8 +47,8 @@ type ContextDeps struct {
 	// OrchestrateCounts resolves lightweight worker/result counts without enumerating overlay paths.
 	OrchestrateCounts  func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	RefreshToolContext func(ctx context.Context, sess *api.Session, machine inject.Machine) (tools.ToolContext, error)
-	LoadedTools             func(sessionID string) map[string]bool
-	DropOptionalLoadedTools func(sessionID string) bool
+	LoadedTools         func(sessionID string) map[string]bool
+	RequiredLoadedTools func(sessionID string) map[string]bool
 	LiveResources      func(ctx context.Context, sessionID string) toolcontract.ResourcePresence
 	ProjectRootCount   func(ctx context.Context, sess *api.Session) int
 	// HostFacts resolves the session facts every request Reader derives from.

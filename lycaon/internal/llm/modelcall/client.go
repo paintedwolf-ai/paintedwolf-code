@@ -36,6 +36,9 @@ type RequestDebug struct {
 	// ReaderFingerprint identifies the prompt Reader this request projects;
 	// empty when its host facts were unavailable.
 	ReaderFingerprint string
+	// LoadedTools lists the request-local loaded tools projected onto this
+	// request after any budget bounding, sorted by name.
+	LoadedTools []string
 	// HistoryCut records where fitted history starts for prefix-reuse attribution.
 	HistoryCut HistoryCutFacts
 }

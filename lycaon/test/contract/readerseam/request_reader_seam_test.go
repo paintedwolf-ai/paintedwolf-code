@@ -122,7 +122,7 @@ func TestCoordinatorRequestReaderMatchesOracle(t *testing.T) {
 		MCPState:              hoststate.MCPNone,
 		TurnProfile:           surface.TurnProfile{SurfaceID: req.Debug.Surface},
 		RunContext:            api.CoordinatorRunContext{AllowedAgents: obs.AllowedAgents},
-		Loaded:                h.Sessions.Manager.Coordinator.Loading.LoadedTools(sess.ID),
+		Loaded:                loadedToolSet(req.Debug.LoadedTools),
 	}
 	auth, err := hoststate.FreezeTurnAuthority(ctx, state)
 	contractcheck.FailErr(t, "freeze oracle turn", err)
@@ -171,8 +171,12 @@ func TestUnknownWindowAbsentDeciderFitsFloorAndMatchesOracle(t *testing.T) {
 	if !hasRequestTools {
 		t.Fatalf("fitted floor surface missing request_tools: %v", names)
 	}
-	if got := h.Sessions.Manager.Coordinator.Loading.LoadedTools(sess.ID); len(got) != 0 {
-		t.Fatalf("optional fallback tools remained loaded after budget trim: %v", got)
+	if len(req.Debug.LoadedTools) != 0 {
+		t.Fatalf("request-local bounded projection kept optional fallback tools: %v", req.Debug.LoadedTools)
+	}
+	if durable := h.Sessions.Manager.Coordinator.Loading.LoadedTools(sess.ID); len(durable) == 0 || !h.Sessions.Manager.Coordinator.Loading.FullCatalog(sess.ID) {
+		t.Fatalf("request-local bounded projection mutated durable standing: full=%v loaded=%d",
+			h.Sessions.Manager.Coordinator.Loading.FullCatalog(sess.ID), len(durable))
 	}
 	obs, err := h.Sessions.Manager.ReaderFacts.Observe(ctx, reloaded)
 	contractcheck.FailErr(t, "observe host facts", err)
@@ -197,7 +201,7 @@ func TestUnknownWindowAbsentDeciderFitsFloorAndMatchesOracle(t *testing.T) {
 		MCPState:              hoststate.MCPNone,
 		TurnProfile:           surface.TurnProfile{SurfaceID: req.Debug.Surface},
 		RunContext:            api.CoordinatorRunContext{AllowedAgents: obs.AllowedAgents},
-		Loaded:                h.Sessions.Manager.Coordinator.Loading.LoadedTools(sess.ID),
+		Loaded:                loadedToolSet(req.Debug.LoadedTools),
 	})
 	contractcheck.FailErr(t, "freeze oracle turn", err)
 	if got := visionFree(auth.Reader.Fingerprint()); got != req.Debug.ReaderFingerprint {
@@ -318,6 +322,17 @@ func toolNames(metas []tools.ToolMeta) []string {
 	out := make([]string, 0, len(metas))
 	for _, meta := range metas {
 		out = append(out, meta.Name)
+	}
+	return out
+}
+
+func loadedToolSet(names []string) map[string]bool {
+	if len(names) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(names))
+	for _, name := range names {
+		out[name] = true
 	}
 	return out
 }

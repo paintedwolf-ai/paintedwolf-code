@@ -23,6 +23,13 @@ const (
 	SourceCompanion Source = "companion"
 )
 
+// OptionalForBudget reports whether a load is speculative or a fallback
+// exposure that a tight context budget may omit when request_tools is offered.
+// Explicit requests, family companions, and any unknown source return false.
+func (s Source) OptionalForBudget() bool {
+	return s == SourcePredicted || s == SourceFallback
+}
+
 // Load is one tool in a chat's standing set and why it is there.
 type Load struct {
 	Tool   string  `json:"tool"`
@@ -119,26 +126,34 @@ func (l *Ledger) Active(sessionID string) map[string]bool {
 	return out
 }
 
-// DropOptionalLoads removes speculative and fallback preloaded tools from the
-// session's standing set while preserving explicitly requested tools.
-func (l *Ledger) DropOptionalLoads(sessionID string) bool {
+// RequiredActive returns the non-optional standing tool names for a session
+// plus any loadable family companions required by those retained tools,
+// without mutating durable standing state or fullCatalog visibility.
+func (l *Ledger) RequiredActive(sessionID string) map[string]bool {
 	if l == nil {
-		return false
+		return nil
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	l.mu.RLock()
+	defer l.mu.RUnlock()
 	s := l.sessions[strings.TrimSpace(sessionID)]
 	if s == nil || len(s.standing) == 0 {
-		return false
+		return nil
 	}
-	dropped := false
+	kept := make(map[string]Load, len(s.standing))
 	for name, load := range s.standing {
-		if load.Source != SourceRequested {
-			delete(s.standing, name)
-			dropped = true
+		if !load.Source.OptionalForBudget() && load.Source != SourceCompanion {
+			kept[name] = load
 		}
 	}
-	return dropped
+	completeFamilies(kept, s.loadable, s.openingMessageID)
+	if len(kept) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(kept))
+	for name := range kept {
+		out[name] = true
+	}
+	return out
 }
 
 // Activate records tools request_tools loaded for need; they stand while the
