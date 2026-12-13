@@ -23,7 +23,7 @@ hosts: [coordinator, worker]
 - **Path in hand is JSON or YAML and you need fields** → `jq '.field' file` or `yq` in `command`; print raw lines only for a verbatim anchor.
 {% endif %}
 {% if profile_has_scan_drilldown %}
-{% if profile_has_scan_summary and profile_has_scan_query %}- **Board shows `Scan: complete`** and the question is those findings → **`scan_summary`** then **`scan_query`**.{% if profile_has_scan_list %} Do not start a threat-model from `scan_list`.{% endif %}
-{% endif %}{% endif %}
+- **Board shows `Scan: complete`** and the question is those findings → **`recall`** (`scan.summary`, then `scan.findings`). Do not start a threat-model from `scan.list`.
+{% endif %}
 
 Cite what a numbered read or drill tool returned; a summary or digest orients only.

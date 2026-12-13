@@ -24,7 +24,7 @@ implement_routing:
   prose_finish: true
   publishes_mid_turn_text: true
   watch_management: true
-  floor: [recall, command, python, plan_from_blueprint, task, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, promote_overlay, shelve_overlay, pack_board, read_findings, read_review, web_search, fetch_url, wait, watch, scan_query, scan_summary, scan_list, scan_compare, ask_user, request_tools]
+  floor: [recall, command, python, plan_from_blueprint, task, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, promote_overlay, shelve_overlay, pack_board, read_findings, read_review, web_search, fetch_url, wait, watch, ask_user, request_tools]
   loadable: [command_output, command_stop]
 
 implement_dispatch:
@@ -50,7 +50,7 @@ implement_synthesis:
     rule: One user report from receipts in this chat.
   exit: report
   prose_finish: true
-  floor: [recall, command, python, command_output, command_stop, read_findings, scan_pack, web_search, fetch_url, render_view, view_image, view_video, update_progress, scan_query, scan_summary, scan_list, scan_compare, summarize, survey_repo]
+  floor: [recall, command, python, command_output, command_stop, read_findings, scan_pack, web_search, fetch_url, render_view, view_image, view_video, update_progress, summarize, survey_repo]
 
 orchestrate_plan:
   command_effects: [read_only]
@@ -58,7 +58,7 @@ orchestrate_plan:
   mode_ref: workflow-orchestrate
   exit: plan
   publishes_mid_turn_text: true
-  floor: [recall, command, python, web_search, fetch_url, scan_pack, scan_query, scan_summary, scan_list, scan_compare, fanout_plan, workflow_advance, ask_user, request_tools, summarize, survey_repo]
+  floor: [recall, command, python, web_search, fetch_url, scan_pack, fanout_plan, workflow_advance, ask_user, request_tools, summarize, survey_repo]
   loadable: [command_output, command_stop]
 
 # Reconcile chooses report or deeper investigation.
@@ -85,7 +85,7 @@ implement_overlay_promote:
   # skills_read resolves a described need and opens one procedure.
   # terminal_open stays beside command so a running program can be shown;
   # its session controls arrive once a terminal is open.
-  floor: [recall, promote_overlay, reject_overlay, shelve_overlay, preview_overlay, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, task, pack_board, read_review, skills_read, command, python, terminal_open, verify, wait, scan_query, scan_summary, scan_list, ask_user, request_tools, summarize, survey_repo]
+  floor: [recall, promote_overlay, reject_overlay, shelve_overlay, preview_overlay, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, task, pack_board, read_review, skills_read, command, python, terminal_open, verify, wait, ask_user, request_tools, summarize, survey_repo]
   # Web, visual, browser, terminal, and secret checks load when the landed
   # change needs them.
   loadable: [read_findings, web_search, fetch_url, command_output, command_stop, render_view, view_image, view_video, capture_page, measure_page, page_open, page_act, page_snapshot, page_close, terminal_send, terminal_read, terminal_snapshot, terminal_close, secret_generate, secret_list, secret_revoke]
@@ -163,10 +163,6 @@ implement_investigate:
     - fetch_url
     # scan
     - scan_pack
-    - scan_query
-    - scan_summary
-    - scan_list
-    - scan_compare
     # workers
     - task
     - pack_board
@@ -250,7 +246,7 @@ survey_execute:
   exit: none
   publishes_mid_turn_text: true
   watch_management: true
-  floor: [recall, command, python, command_output, command_stop, task, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, pack_board, read_findings, read_review, wait, watch, scan_query, scan_summary, scan_list, scan_compare, ask_user]
+  floor: [recall, command, python, command_output, command_stop, task, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, pack_board, read_findings, read_review, wait, watch, ask_user]
 
 # Review loop surface.
 review_adjudicate:
@@ -260,7 +256,7 @@ review_adjudicate:
   exit: verdict
   publishes_mid_turn_text: true
   watch_management: true
-  floor: [recall, command, python, command_output, command_stop, scan_query, scan_summary, scan_list, pack_board, read_findings, read_review, task, worker_cancel, answer_decision, instruct_worker, worker_history, wait, watch, submit_verdict, update_progress, ask_user, summarize, survey_repo]
+  floor: [recall, command, python, command_output, command_stop, pack_board, read_findings, read_review, task, worker_cancel, answer_decision, instruct_worker, worker_history, wait, watch, submit_verdict, update_progress, ask_user, summarize, survey_repo]
 
 # Decision review may write its blueprint.
 decision_adjudicate:
@@ -295,7 +291,7 @@ await_host:
     rule: Answer the person; the host moves the phase on.
   exit: none
   publishes_mid_turn_text: true
-  floor: [recall, command, python, command_output, command_stop, scan_query, scan_summary, scan_list, scan_compare, pack_board, read_findings, answer_decision, worker_history, ask_user]
+  floor: [recall, command, python, command_output, command_stop, pack_board, read_findings, answer_decision, worker_history, ask_user]
 
 plan_execute:
   requires_agent: true
@@ -338,10 +334,6 @@ observe_investigate:
     - request_tools
   loadable:
     - scan_pack
-    - scan_query
-    - scan_summary
-    - scan_list
-    - scan_compare
     - web_search
     - task
     - pack_board
@@ -358,7 +350,7 @@ observe_plan:
   mode_ref: workflow-orchestrate
   exit: plan
   publishes_mid_turn_text: true
-  floor: [recall, command, python, command_output, command_stop, web_search, scan_pack, scan_query, scan_summary, scan_list, scan_compare, fanout_plan, workflow_advance, ask_user, request_tools, summarize, survey_repo]
+  floor: [recall, command, python, command_output, command_stop, web_search, scan_pack, fanout_plan, workflow_advance, ask_user, request_tools, summarize, survey_repo]
 
 observe_synthesis:
   command_effects: [read_only]
@@ -369,7 +361,7 @@ observe_synthesis:
     rule: One user report from receipts in this chat.
   exit: report
   prose_finish: true
-  floor: [recall, command, python, command_output, command_stop, read_findings, scan_pack, web_search, view_image, view_video, update_progress, scan_query, scan_summary, scan_list, scan_compare, summarize, survey_repo]
+  floor: [recall, command, python, command_output, command_stop, read_findings, scan_pack, web_search, view_image, view_video, update_progress, summarize, survey_repo]
 
 # Rootless turns intersect this floor with their surface.
 no_folder_allowlist:

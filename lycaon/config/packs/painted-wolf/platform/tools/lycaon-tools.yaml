@@ -13,12 +13,8 @@ tools:
   - handoff_release
   - handoff_release_all
 
-  # scan_* host security scans and drill-down
+  # scan_pack host security scans (drill-down served via recall record views)
   - scan_pack
-  - scan_list
-  - scan_summary
-  - scan_query
-  - scan_compare
 
   # coordinator workflow surface
   - workflow_compose

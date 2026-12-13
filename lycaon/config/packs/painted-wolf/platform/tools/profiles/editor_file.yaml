@@ -13,8 +13,6 @@ tools:
   command_stop: sticky
   recall: sticky
   restore_version: sticky
-  scan_query: sticky
-  scan_list: sticky
   record_finding: sticky
   pack_board: sticky
   read_findings: sticky
@@ -30,6 +28,7 @@ tools:
   watch_control: true
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
 watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]
+recall_views: [scan.list, scan.findings]
 deny_tools:
   - web_search
   - fetch_url

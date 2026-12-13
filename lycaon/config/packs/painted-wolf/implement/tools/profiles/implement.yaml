@@ -8,10 +8,6 @@ tools:
   recall: sticky
   restore_version: sticky
   scan_pack: true
-  scan_list: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
   record_finding: sticky
   pack_board: sticky
   read_findings: sticky
@@ -58,3 +54,4 @@ deny_tools:
   - state_*
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
 watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]
+recall_views: [scan.list, scan.summary, scan.findings, scan.compare]

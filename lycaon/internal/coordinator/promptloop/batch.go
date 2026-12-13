@@ -172,6 +172,7 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 	refreshed.Turn.TurnToolPlan = base.Turn.TurnToolPlan
 	refreshed.Turn.TurnPrograms = base.Turn.TurnPrograms
 	refreshed.Turn.TurnOfferedToolNames = slices.Clone(base.Turn.TurnOfferedToolNames)
+	refreshed.Turn.TurnRecallViews = slices.Clone(base.Turn.TurnRecallViews)
 	refreshed.Turn.TurnOfferedToolSchemas = base.Turn.TurnOfferedToolSchemas
 	refreshed.Turn.Reader = base.Turn.Reader
 	refreshed.Source.ModelSourceContext = base.Source.ModelSourceContext

@@ -900,6 +900,18 @@
       "replace_lines": [
         "command"
       ],
+      "scan_compare": [
+        "recall"
+      ],
+      "scan_list": [
+        "recall"
+      ],
+      "scan_query": [
+        "recall"
+      ],
+      "scan_summary": [
+        "recall"
+      ],
       "stat": [
         "command"
       ],

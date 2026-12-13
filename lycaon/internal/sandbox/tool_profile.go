@@ -24,6 +24,7 @@ type ToolProfile struct {
 	WriteGlobs      []string
 	WaitConditions  []string
 	WatchConditions []string
+	RecallViews     []string
 	CommandEffects  toolcontract.CommandEffects
 }
 
@@ -117,6 +118,7 @@ type toolProfileFile struct {
 	WriteScopes     []string                          `yaml:"write_scopes"`
 	WaitConditions  []string                          `yaml:"wait_conditions"`
 	WatchConditions []string                          `yaml:"watch_conditions"`
+	RecallViews     []string                          `yaml:"recall_views"`
 	CommandEffects  []toolcontract.CommandEffectClass `yaml:"command_effects"`
 }
 
@@ -162,6 +164,9 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	if err := validateWatchConditions(raw.ID, tools, raw.WatchConditions); err != nil {
 		return ToolProfile{}, err
 	}
+	if err := validateRecallViews(raw.ID, tools, raw.RecallViews); err != nil {
+		return ToolProfile{}, err
+	}
 	// Deferred profiles require request_tools.
 	if len(deferred) > 0 && !tools["request_tools"] {
 		tools["request_tools"] = true
@@ -182,6 +187,7 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		WriteGlobs:      writeGlobs,
 		WaitConditions:  append([]string(nil), raw.WaitConditions...),
 		WatchConditions: append([]string(nil), raw.WatchConditions...),
+		RecallViews:     append([]string(nil), raw.RecallViews...),
 		CommandEffects:  effects,
 	}, nil
 }
@@ -231,6 +237,31 @@ func validateWatchConditions(profileID string, tools map[string]bool, conditions
 			return fmt.Errorf("profile %q repeats watch condition %q", profileID, condition)
 		}
 		seen[condition] = struct{}{}
+	}
+	return nil
+}
+
+var supportedRecallViews = map[string]struct{}{
+	"held.call": {}, "source.history": {}, "worker.history": {},
+	"shared.findings": {}, "workflow.review": {},
+	"job.output": {}, "terminal.output": {},
+	"scan.list": {}, "scan.summary": {}, "scan.findings": {}, "scan.compare": {},
+}
+
+func validateRecallViews(profileID string, tools map[string]bool, views []string) error {
+	if len(views) > 0 && !tools["recall"] {
+		return fmt.Errorf("profile %q declares recall_views without the recall tool", profileID)
+	}
+	seen := make(map[string]struct{}, len(views))
+	for _, view := range views {
+		view = strings.TrimSpace(view)
+		if _, ok := supportedRecallViews[view]; !ok {
+			return fmt.Errorf("profile %q has unknown recall view %q", profileID, view)
+		}
+		if _, duplicate := seen[view]; duplicate {
+			return fmt.Errorf("profile %q repeats recall view %q", profileID, view)
+		}
+		seen[view] = struct{}{}
 	}
 	return nil
 }

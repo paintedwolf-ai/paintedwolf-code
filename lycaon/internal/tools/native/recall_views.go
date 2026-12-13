@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recall"
@@ -57,9 +58,9 @@ func TurnReachRecordAuthorizer(reg *recall.RecordRegistry) recall.RecordAuthoriz
 		if !ok || op == "" {
 			return false
 		}
+		tctx, hasCtx := recallToolContextFrom(ctx)
 		reach := toolreach.FromContext(ctx)
 		if !reach.Known() {
-			tctx, hasCtx := recallToolContextFrom(ctx)
 			if !hasCtx {
 				return false
 			}
@@ -70,7 +71,13 @@ func TurnReachRecordAuthorizer(reg *recall.RecordRegistry) recall.RecordAuthoriz
 		if !reach.Known() {
 			return false
 		}
-		return reach.Status(op) == toolreach.Callable
+		if reach.Status(op) == toolreach.Callable {
+			return true
+		}
+		if reach.Status("recall") == toolreach.Callable && hasCtx && slices.Contains(tctx.Turn.TurnRecallViews, view) {
+			return true
+		}
+		return false
 	}
 }
 

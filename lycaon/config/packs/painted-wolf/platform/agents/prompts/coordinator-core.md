@@ -35,7 +35,7 @@
 {% if can_orient %}
 ## Board and scans
 
-A board line reading **`Scan: complete`** at the current head is already done — do not run it again; only `failed` or `stale` needs a fresh scan.{% if profile_has_scan_drilldown %} Read the finished one with `scan_summary`.{% endif %} **Findings are scan evidence — triage noise yourself; never ask the user to triage the scanner.**
+A board line reading **`Scan: complete`** at the current head is already done — do not run it again; only `failed` or `stale` needs a fresh scan.{% if profile_has_scan_drilldown %} Read the finished one with `recall` (`scan.summary`).{% endif %} **Findings are scan evidence — triage noise yourself; never ask the user to triage the scanner.**
 {% endif %}
 
 {% if execution_mode == "orchestrate" %}{% if has_workspace_roots %}{% include "partials/coordination-loop.md" %}

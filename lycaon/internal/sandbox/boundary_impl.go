@@ -309,6 +309,15 @@ func (b *Boundary) WatchConditions(profileID string) []string {
 	return append([]string(nil), prof.WatchConditions...)
 }
 
+// RecallViews returns the profile's authorized recall record views.
+func (b *Boundary) RecallViews(profileID string) []string {
+	prof, ok := b.lookupProfile(context.Background(), profileID)
+	if !ok {
+		return nil
+	}
+	return append([]string(nil), prof.RecallViews...)
+}
+
 // ExecMode returns subprocess policy for a profile, read from the
 // session-effective profile so an overlay that grants or removes `command`
 // is honored — consistent with the tool-allow and write-scope checks.

@@ -70,8 +70,8 @@ func orderedEnabledTools(order []string, enabled map[string]bool) []string {
 	return out
 }
 
-func profileHasScanDrilldownTools(enabled map[string]bool) bool {
-	return len(scanDrilldownToolsForCheck(enabled)) > 0
+func profileHasScanDrilldownTools(enabled map[string]bool, recallViews []string) bool {
+	return len(scanDrilldownToolsForCheck(enabled, recallViews)) > 0
 }
 
 var (
@@ -432,8 +432,16 @@ func verifyToolsForCheck(enabled map[string]bool, commandRuns bool) []string {
 	return out
 }
 
-func scanDrilldownToolsForCheck(enabled map[string]bool) []string {
+func scanDrilldownToolsForCheck(enabled map[string]bool, recallViews []string) []string {
 	var out []string
+	if enabled["recall"] {
+		for _, view := range recallViews {
+			if strings.HasPrefix(view, "scan.") {
+				out = append(out, "recall")
+				break
+			}
+		}
+	}
 	for _, name := range []string{"scan_list", "scan_summary", "scan_query"} {
 		if enabled[name] {
 			out = append(out, name)
