@@ -70,6 +70,7 @@ var topicTable = map[api.EventTopic]topicProperties{
 	api.EventTopicCLIOpen:            {debounce: DebounceImmediate},
 	api.EventTopicSourceChanged:      {debounce: DebounceSourceChanged},
 	api.EventTopicSourceOperation:    {debounce: DebounceImmediate},
+	api.EventTopicSourceIndex:        {debounce: DebounceImmediate},
 	api.EventTopicFileBriefing:       {debounce: DebounceImmediate},
 	api.EventTopicBriefing:           {debounce: DebounceImmediate},
 	api.EventTopicArtifact:           {debounce: DebounceImmediate},
