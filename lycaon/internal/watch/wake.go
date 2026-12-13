@@ -86,7 +86,9 @@ func TryScheduleAmbientWake(ctx context.Context, s *Store, sessionID string, gat
 		return true, err
 	}
 	if errors.Is(err, errWakeWithdrawn) {
-		err = nil
+		// Reconcile grants after rollback. A revocation during admission must
+		// close its source before the remaining demand is offered again.
+		_, err = authorizeWakeBatch(ctx, s, batch)
 	}
 	return false, errors.Join(err, releaseAmbientWakeBatch(context.WithoutCancel(ctx), s, sessionID, batch.DeliveryID))
 }

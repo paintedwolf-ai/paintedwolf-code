@@ -275,6 +275,7 @@ func (e *StandingEngine) MarkWaitingForOwnerByID(ctx context.Context, runID, ses
 	if err := commitStandingTx(e, tx); err != nil {
 		return err
 	}
+	e.notifyRunCapacity(run.ProjectID)
 	_ = dispatchStandingOrRetry(ctx, e, run.ProjectID)
 	return nil
 }
@@ -450,6 +451,7 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 	if err := commitStandingTx(e, tx); err != nil {
 		return err
 	}
+	e.notifyRunCapacity(run.ProjectID)
 	if pausedByFailures {
 		retireWatchRuntime(e.store, sw.WatchID)
 		emitStandingNotice(ctx, e, sw.ProjectID, sw.WatchID, sw.Name, NoticeStandingWatchPaused, "consecutive_failures", false)
@@ -717,7 +719,6 @@ func commitStandingTx(e *StandingEngine, tx *sql.Tx) error {
 	err := tx.Commit()
 	if err == nil && e != nil {
 		NotifyEvents(e.store)
-		e.notifyRunCapacity()
 	}
 	return err
 }

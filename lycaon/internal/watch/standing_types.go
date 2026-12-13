@@ -198,11 +198,11 @@ type StandingEngine struct {
 	store           *Store
 	mu              sync.RWMutex
 	cb              StandingCallbacks
-	capacityChanged chan struct{}
+	capacityChanged map[string]chan struct{}
 }
 
 func newStandingEngine(store *Store) *StandingEngine {
-	return &StandingEngine{store: store, capacityChanged: make(chan struct{})}
+	return &StandingEngine{store: store, capacityChanged: make(map[string]chan struct{})}
 }
 
 func (e *StandingEngine) SetCallbacks(cb StandingCallbacks) {

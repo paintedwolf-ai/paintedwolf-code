@@ -45,25 +45,32 @@ func finishExhaustedTx(ctx context.Context, tx *sql.Tx, sw StandingWatch, now ti
 	return err == nil, err
 }
 
-func (e *StandingEngine) notifyRunCapacity() {
+func (e *StandingEngine) notifyRunCapacity(projectID string) {
 	e.mu.Lock()
-	if e.capacityChanged != nil {
-		close(e.capacityChanged)
+	defer e.mu.Unlock()
+	if ch := e.capacityChanged[projectID]; ch != nil {
+		close(ch)
+		delete(e.capacityChanged, projectID)
 	}
-	e.capacityChanged = make(chan struct{})
-	e.mu.Unlock()
+}
+
+func (e *StandingEngine) capacitySignal(projectID string) <-chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.capacityChanged[projectID] == nil {
+		e.capacityChanged[projectID] = make(chan struct{})
+	}
+	return e.capacityChanged[projectID]
 }
 
 // AwaitResume gates the continuation itself. Subscribe before checking the
 // durable count so a concurrent release cannot be missed.
-func (e *StandingEngine) AwaitResume(ctx context.Context, runID, sessionID string) error {
+func (e *StandingEngine) AwaitResume(ctx context.Context, projectID, runID, sessionID string) error {
 	if e == nil || !e.store.Configured() {
 		return nil
 	}
 	for {
-		e.mu.RLock()
-		changed := e.capacityChanged
-		e.mu.RUnlock()
+		changed := e.capacitySignal(projectID)
 		err := e.resumeRun(ctx, runID, sessionID)
 		if !errors.Is(err, ErrStandingBusy) {
 			return err

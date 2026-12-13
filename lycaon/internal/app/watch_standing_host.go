@@ -27,8 +27,9 @@ import (
 )
 
 type standingDispatchTracker struct {
-	mu     sync.Mutex
-	active map[string]int
+	lifetime context.Context
+	mu       sync.Mutex
+	active   map[string]int
 }
 
 func (t *standingDispatchTracker) enter(sessionID string) {
@@ -92,7 +93,7 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 	}
 
 	var wg sync.WaitGroup
-	tracker := &standingDispatchTracker{}
+	tracker := &standingDispatchTracker{lifetime: b.startup.ctx}
 	engine.SetCallbacks(watch.StandingCallbacks{
 		ResolveExecution: func(ctx context.Context, sw watch.StandingWatch) (string, error) {
 			return resolveWatchExecution(ctx, b, sw)
@@ -141,7 +142,10 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 		}
 	}
 	if b.startup.resources != nil {
+		lifetime, stopHost := context.WithCancel(b.startup.ctx)
+		tracker.lifetime = lifetime
 		b.startup.resources.Track("standing-watch-events", 89, func(context.Context) error {
+			stopHost()
 			if stopCh != nil {
 				close(stopCh)
 			}
@@ -321,7 +325,16 @@ func dispatchStandingWatchRun(
 		if err := engine.MarkWaitingForOwnerByID(waitCtx, run.RunID, sessionID); err != nil {
 			return nil, err
 		}
-		return func(resumeCtx context.Context) error { return engine.AwaitResume(resumeCtx, run.RunID, sessionID) }, nil
+		return func(resumeCtx context.Context) error {
+			if tracker != nil && tracker.lifetime != nil {
+				var cancel context.CancelFunc
+				resumeCtx, cancel = context.WithCancel(resumeCtx)
+				defer cancel()
+				detach := context.AfterFunc(tracker.lifetime, cancel)
+				defer detach()
+			}
+			return engine.AwaitResume(resumeCtx, sw.ProjectID, run.RunID, sessionID)
+		}, nil
 	})
 	existingChat := sw.Target.Kind == "existing_chat"
 	tracker.enter(sessionID)
