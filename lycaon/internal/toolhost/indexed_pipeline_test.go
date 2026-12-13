@@ -512,6 +512,7 @@ func TestIndexedReadtagsPreloadLateInvalidationCrossingLimit(t *testing.T) {
 	var plansMu sync.Mutex
 	var plans []commandprogram.TypedPipePlan
 	var triggerOnce sync.Once
+	var mutateErr error
 	mutatedPath := filepath.Join(env.Dir, "pkg", "late_noncandidate.go")
 
 	ownerTools := pipeSemanticsOwnerTools(env.Fixture)
@@ -530,7 +531,7 @@ func TestIndexedReadtagsPreloadLateInvalidationCrossingLimit(t *testing.T) {
 			for i := range 30 {
 				fmt.Fprintf(&b, "func LateNonCandidateLongDeclaration%03d() int { return %d }\n", i, i)
 			}
-			_ = os.WriteFile(mutatedPath, []byte(b.String()), 0o644)
+			mutateErr = os.WriteFile(mutatedPath, []byte(b.String()), 0o644)
 			cat.InvalidateRoot(env.Dir, "pkg/late_noncandidate.go")
 		})
 	}
@@ -554,6 +555,7 @@ func TestIndexedReadtagsPreloadLateInvalidationCrossingLimit(t *testing.T) {
 	// late_noncandidate.go past the 512B budget; revalidation must decline and
 	// ordinary execution must reproduce the quota crossing refusal.
 	outOn, _ := env.Call(t, context.Background(), `readtags --project-tags -l -e -n | fzf --nth=1 -f '^SearchSource'`)
+	testutil.FailErr(t, "mutate late_noncandidate.go", mutateErr)
 	resOn := decodePipeOutcome(t, outOn)
 
 	ownerToolsOff := pipeSemanticsOwnerTools(env.Fixture)
@@ -566,12 +568,13 @@ func TestIndexedReadtagsPreloadLateInvalidationCrossingLimit(t *testing.T) {
 	outOff, _ := env.Call(t, context.Background(), `readtags --project-tags -l -e -n | fzf --nth=1 -f '^SearchSource'`)
 	resOff := decodePipeOutcome(t, outOff)
 
-	if resOn.Status != resOff.Status || (resOn.Refusal == nil) != (resOff.Refusal == nil) {
-		t.Fatalf("late invalidation quota parity mismatch: on=(status=%d refusal=%+v) off=(status=%d refusal=%+v)",
+	if resOn.Refusal == nil || resOff.Refusal == nil {
+		t.Fatalf("expected non-nil quota refusal on both controls after late invalidation: on=(status=%d refusal=%+v) off=(status=%d refusal=%+v)",
 			resOn.Status, resOn.Refusal, resOff.Status, resOff.Refusal)
 	}
-	if resOn.Refusal != nil && resOn.Refusal.Code != resOff.Refusal.Code {
-		t.Fatalf("late invalidation refusal code mismatch: on=%s off=%s", resOn.Refusal.Code, resOff.Refusal.Code)
+	if resOn.Status != resOff.Status || resOn.Refusal.Code != resOff.Refusal.Code {
+		t.Fatalf("late invalidation quota parity mismatch: on=(status=%d refusal=%+v) off=(status=%d refusal=%+v)",
+			resOn.Status, resOn.Refusal, resOff.Status, resOff.Refusal)
 	}
 	plansMu.Lock()
 	gotPlans := append([]commandprogram.TypedPipePlan(nil), plans...)

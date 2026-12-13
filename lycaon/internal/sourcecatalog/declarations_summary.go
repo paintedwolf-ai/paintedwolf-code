@@ -6,6 +6,55 @@ import (
 	"strings"
 )
 
+type declWarmSummaryKey struct {
+	parserVersion   string
+	revision        uint64
+	catalogInstance uint64
+	catalogRevision uint64
+	verifiedSeq     uint64
+	scopeMask       int
+	admitsCacheKey  string
+}
+
+type declWarmSummaryCache struct {
+	key          declWarmSummaryKey
+	admittedOK   bool
+	asciiSafe    bool
+	totalRows    int64
+	bytesPlain   int64
+	bytesExt     int64
+	bytesExtLine int64
+	maxPlain     int64
+	maxExt       int64
+	maxExtLine   int64
+}
+
+func (s *declarationStore) lookupWarmSummary(key declWarmSummaryKey) (declWarmSummaryCache, bool) {
+	s.summaryMu.Lock()
+	defer s.summaryMu.Unlock()
+	if s.cachedSummary == nil || s.cachedSummary.key != key {
+		return declWarmSummaryCache{}, false
+	}
+	return *s.cachedSummary, true
+}
+
+func (s *declarationStore) storeWarmSummary(entry declWarmSummaryCache) {
+	s.summaryMu.Lock()
+	cp := entry
+	s.cachedSummary = &cp
+	s.summaryMu.Unlock()
+}
+
+func (c declWarmSummaryCache) metricsFor(extFields, lineNumber bool) (logicalBytes, maxRecordBytes int64) {
+	if !extFields {
+		return c.bytesPlain, c.maxPlain
+	}
+	if lineNumber {
+		return c.bytesExtLine, c.maxExtLine
+	}
+	return c.bytesExt, c.maxExt
+}
+
 // WarmDeclarationPrefixResult holds a single-snapshot warm declaration
 // aggregate summary, the matching prefix rows from that same snapshot, and a
 // pre-Accept revalidation function that detects any concurrent catalog,
@@ -14,7 +63,6 @@ type WarmDeclarationPrefixResult struct {
 	TotalRows      int64
 	LogicalBytes   int64
 	MaxRecordBytes int64
-	BaseOrdinal    int64
 	Rows           []DeclarationRow
 	Revalidate     func(context.Context) bool
 	Close          func()
@@ -23,9 +71,10 @@ type WarmDeclarationPrefixResult struct {
 // QueryWarmDeclarationsWithSummary executes the metadata/coverage verification,
 // exact caller-admission proof, full-stream byte/record aggregate, and indexed
 // prefix row query inside ONE read-only SQLite snapshot transaction.
-// Returns (zero, false, nil) whenever any precondition (warmth, completeness,
-// admission parity, ASCII/no-escape safety, or memory budget) is unmet so the
-// caller falls back cleanly to full EnumerateDeclarations.
+// On repeated warm queries against an unchanged complete snapshot with a stable
+// AdmitsCacheKey, the verified admission and aggregate metrics are served in
+// O(1) from the snapshot-keyed summary cache, leaving only the B-tree prefix
+// range scan.
 func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 	ctx context.Context,
 	req DeclarationQuery,
@@ -107,19 +156,25 @@ func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 		return WarmDeclarationPrefixResult{}, false, nil
 	}
 
-	// Verify zero file errors/oversized files and exact admission parity across
-	// every indexed file inside the same snapshot transaction.
-	admittedOK, err := verifyDeclFilesAdmittedTx(ctx, tx, req.Scope, policy, req.Admits, req.AdmitsDir)
-	if err != nil || !admittedOK {
+	cacheKey := declWarmSummaryKey{
+		parserVersion:   parserVersion,
+		revision:        meta.revision,
+		catalogInstance: proof.Instance,
+		catalogRevision: proof.Revision,
+		verifiedSeq:     meta.verifiedSeq,
+		scopeMask:       reqScopeMask,
+		admitsCacheKey:  req.AdmitsCacheKey,
+	}
+	summary, err := loadOrComputeWarmSummaryTx(ctx, tx, store, cacheKey, req, policy)
+	if err != nil {
 		return WarmDeclarationPrefixResult{}, false, err
 	}
-
-	totalRows, logicalBytes, maxRecordBytes, asciiSafe, err := aggregateDeclRowsTx(ctx, tx, extFields, lineNumber)
-	if err != nil || !asciiSafe {
-		return WarmDeclarationPrefixResult{}, false, err
+	if !summary.admittedOK || !summary.asciiSafe {
+		return WarmDeclarationPrefixResult{}, false, nil
 	}
+	logicalBytes, maxRecordBytes := summary.metricsFor(extFields, lineNumber)
 
-	rows, baseOrdinal, err := queryDeclPrefixTx(ctx, tx, req)
+	rows, err := queryDeclPrefixTx(ctx, tx, req)
 	if err != nil {
 		return WarmDeclarationPrefixResult{}, false, err
 	}
@@ -153,14 +208,54 @@ func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 		_ = db.Close()
 	}
 	return WarmDeclarationPrefixResult{
-		TotalRows:      totalRows,
+		TotalRows:      summary.totalRows,
 		LogicalBytes:   logicalBytes,
 		MaxRecordBytes: maxRecordBytes,
-		BaseOrdinal:    baseOrdinal,
 		Rows:           rows,
 		Revalidate:     revalidate,
 		Close:          closeFn,
 	}, true, nil
+}
+
+func loadOrComputeWarmSummaryTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	store *declarationStore,
+	cacheKey declWarmSummaryKey,
+	req DeclarationQuery,
+	policy walkPolicy,
+) (declWarmSummaryCache, error) {
+	if req.AdmitsCacheKey != "" {
+		if cached, hit := store.lookupWarmSummary(cacheKey); hit {
+			return cached, nil
+		}
+	}
+	admittedOK, err := verifyDeclFilesAdmittedTx(ctx, tx, req.Scope, policy, req.Admits, req.AdmitsDir)
+	if err != nil {
+		return declWarmSummaryCache{}, err
+	}
+	summary := declWarmSummaryCache{
+		key:        cacheKey,
+		admittedOK: admittedOK,
+	}
+	if admittedOK {
+		agg, err := aggregateDeclRowsAllTx(ctx, tx)
+		if err != nil {
+			return declWarmSummaryCache{}, err
+		}
+		summary.asciiSafe = agg.asciiSafe
+		summary.totalRows = agg.totalRows
+		summary.bytesPlain = agg.bytesPlain
+		summary.bytesExt = agg.bytesExt
+		summary.bytesExtLine = agg.bytesExtLine
+		summary.maxPlain = agg.maxPlain
+		summary.maxExt = agg.maxExt
+		summary.maxExtLine = agg.maxExtLine
+	}
+	if req.AdmitsCacheKey != "" {
+		store.storeWarmSummary(summary)
+	}
+	return summary, nil
 }
 
 func readDeclMetaTx(ctx context.Context, tx *sql.Tx, parserVersion string) (declMetaRecord, bool, error) {
@@ -226,54 +321,56 @@ func verifyDeclFilesAdmittedTx(
 	return true, nil
 }
 
-func aggregateDeclRowsTx(ctx context.Context, tx *sql.Tx, extFields, lineNumber bool) (totalRows, logicalBytes, maxRecordBytes int64, asciiSafe bool, err error) {
-	extInt := 0
-	if extFields {
-		extInt = 1
-	}
-	lineInt := 0
-	if lineNumber {
-		lineInt = 1
-	}
+type declRowAggregate struct {
+	totalRows    int64
+	bytesPlain   int64
+	bytesExt     int64
+	bytesExtLine int64
+	maxPlain     int64
+	maxExt       int64
+	maxExtLine   int64
+	asciiSafe    bool
+}
+
+func aggregateDeclRowsAllTx(ctx context.Context, tx *sql.Tx) (declRowAggregate, error) {
 	const summarySQL = `
 SELECT
   COUNT(*),
-  COALESCE(SUM(
-    length(CAST(name AS BLOB)) + length(CAST(path AS BLOB)) + length(CAST(line AS TEXT)) + 3
-    + CASE WHEN ? = 1 THEN
-        2
-        + CASE WHEN kind != '' THEN 6 + length(CAST(kind AS BLOB)) ELSE 0 END
-        + CASE WHEN ? = 1 AND line > 0 THEN 6 + length(CAST(line AS TEXT)) ELSE 0 END
-      ELSE 0 END
-  ), 0),
-  COALESCE(MAX(
-    length(CAST(name AS BLOB)) + length(CAST(path AS BLOB)) + length(CAST(line AS TEXT)) + 2
-    + CASE WHEN ? = 1 THEN
-        2
-        + CASE WHEN kind != '' THEN 6 + length(CAST(kind AS BLOB)) ELSE 0 END
-        + CASE WHEN ? = 1 AND line > 0 THEN 6 + length(CAST(line AS TEXT)) ELSE 0 END
-      ELSE 0 END
-  ), 0),
-  COALESCE(SUM(
+  COALESCE(SUM(base_len + 1), 0),
+  COALESCE(SUM(base_len + 1 + ext_len), 0),
+  COALESCE(SUM(base_len + 1 + ext_len + line_len), 0),
+  COALESCE(MAX(base_len), 0),
+  COALESCE(MAX(base_len + ext_len), 0),
+  COALESCE(MAX(base_len + ext_len + line_len), 0),
+  COALESCE(SUM(special), 0)
+FROM (
+  SELECT
+    length(CAST(name AS BLOB)) + length(CAST(path AS BLOB)) + length(CAST(line AS TEXT)) + 2 AS base_len,
+    2 + CASE WHEN kind != '' THEN 6 + length(CAST(kind AS BLOB)) ELSE 0 END AS ext_len,
+    CASE WHEN line > 0 THEN 6 + length(CAST(line AS TEXT)) ELSE 0 END AS line_len,
     CASE WHEN name GLOB '*[^ -~]*' OR path GLOB '*[^ -~]*' OR kind GLOB '*[^ -~]*'
       OR instr(name, '\') > 0 OR instr(path, '\') > 0 OR instr(kind, '\') > 0
-    THEN 1 ELSE 0 END
-  ), 0)
-FROM decl_rows`
+    THEN 1 ELSE 0 END AS special
+  FROM decl_rows
+)`
+	var agg declRowAggregate
 	var specialCount int64
-	if err := tx.QueryRowContext(ctx, summarySQL, extInt, lineInt, extInt, lineInt).Scan(
-		&totalRows, &logicalBytes, &maxRecordBytes, &specialCount,
+	if err := tx.QueryRowContext(ctx, summarySQL).Scan(
+		&agg.totalRows,
+		&agg.bytesPlain, &agg.bytesExt, &agg.bytesExtLine,
+		&agg.maxPlain, &agg.maxExt, &agg.maxExtLine,
+		&specialCount,
 	); err != nil {
-		return 0, 0, 0, false, err
+		return declRowAggregate{}, err
 	}
-	return totalRows, logicalBytes, maxRecordBytes, specialCount == 0, nil
+	agg.asciiSafe = specialCount == 0
+	return agg, nil
 }
 
-func queryDeclPrefixTx(ctx context.Context, tx *sql.Tx, req DeclarationQuery) ([]DeclarationRow, int64, error) {
+func queryDeclPrefixTx(ctx context.Context, tx *sql.Tx, req DeclarationQuery) ([]DeclarationRow, error) {
 	var (
-		query       string
-		args        []any
-		baseOrdinal int64
+		query string
+		args  []any
 	)
 	if !req.FoldCase {
 		upper, hasUpper := prefixUpperBound(req.Prefix)
@@ -283,9 +380,6 @@ func queryDeclPrefixTx(ctx context.Context, tx *sql.Tx, req DeclarationQuery) ([
 		} else {
 			query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_name WHERE name>=? ORDER BY name, path, line, kind, ordinal"
 			args = []any{req.Prefix}
-		}
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM decl_rows INDEXED BY decl_by_name WHERE name<?", req.Prefix).Scan(&baseOrdinal); err != nil {
-			return nil, 0, err
 		}
 	} else {
 		folded := strings.ToLower(req.Prefix)
@@ -301,7 +395,7 @@ func queryDeclPrefixTx(ctx context.Context, tx *sql.Tx, req DeclarationQuery) ([
 
 	sqlRows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer func() { _ = sqlRows.Close() }()
 
@@ -309,17 +403,17 @@ func queryDeclPrefixTx(ctx context.Context, tx *sql.Tx, req DeclarationQuery) ([
 	for sqlRows.Next() {
 		var r DeclarationRow
 		if err := sqlRows.Scan(&r.Name, &r.FoldKey, &r.Kind, &r.Path, &r.Line, &r.Ordinal, &r.RevisionKey); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		if req.RowBudget != nil {
 			if err := req.RowBudget(int64(len(r.Name)+len(r.Path)+len(r.Kind)) + 64); err != nil {
-				return nil, 0, err
+				return nil, err
 			}
 		}
 		out = append(out, r)
 	}
 	if err := sqlRows.Err(); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	return out, baseOrdinal, nil
+	return out, nil
 }
