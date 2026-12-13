@@ -3,6 +3,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import type { StandingWatch, WatchRun } from "../../api/types.ts";
 import { viewerCalendarTimeFormat } from "../../time/calendar-time.ts";
 import { formatRelativeTime } from "../../time/time-copy.ts";
+import { compareRunTime } from "../../watches/run-window.ts";
 import { formatHostWatchError, formatWatchRunStatus } from "../../watches/watch-format.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 
@@ -77,8 +78,7 @@ export function StandingWatchRunHistory(props: Props) {
       if (!prev || run.sequence > prev.sequence) byId.set(run.run_id, run);
     }
     return [...byId.values()].sort((a, b) =>
-      Date.parse(b.created_at) - Date.parse(a.created_at) ||
-      b.created_at.replace(/Z$/, "").localeCompare(a.created_at.replace(/Z$/, "")) ||
+      compareRunTime(b.created_at, a.created_at) ||
       b.run_id.localeCompare(a.run_id),
     );
   });
