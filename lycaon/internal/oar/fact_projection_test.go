@@ -187,7 +187,7 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("EvaluateBlock(route=%q): %v", tc.route, err)
 			}
-			if res == nil || res.Decision == nil || res.Decision.RuleID != "PYTHON_PATH_OUTSIDE_FOLDERS" {
+			if res == nil || res.Decision == nil || res.Decision.Code != "PYTHON_PATH_OUTSIDE_FOLDERS" {
 				t.Fatalf("route=%q did not emit PYTHON_PATH_OUTSIDE_FOLDERS: res=%+v", tc.route, res)
 			}
 			fixes[tc.route] = res.Decision.Copy["fix"]
@@ -231,7 +231,7 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 				if err != nil {
 					t.Fatalf("EvaluateBlock: %v", err)
 				}
-				if res != nil && res.Decision != nil && res.Decision.RuleID == "PYTHON_PATH_OUTSIDE_FOLDERS" {
+				if res != nil && res.Decision != nil && res.Decision.Code == "PYTHON_PATH_OUTSIDE_FOLDERS" {
 					t.Fatalf("invalid/absent route=%v must not fire PYTHON_PATH_OUTSIDE_FOLDERS", tc.route)
 				}
 			})
