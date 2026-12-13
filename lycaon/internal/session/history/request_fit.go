@@ -268,7 +268,7 @@ func rowsFromCut(rows []api.Message, held int64) ([]api.Message, int64) {
 	for _, row := range rows {
 		lo := bounds.minOrd(row)
 		switch {
-		case row.ID == historyCoverageNoticeID:
+		case isHistoryCoverageNoticeID(row.ID):
 		case row.Ord > 0 && lo < held && !row.ContextPinned:
 			if firstDropped == 0 || lo < firstDropped {
 				firstDropped = lo
@@ -318,22 +318,22 @@ func withOmissionNotice(ctx context.Context, recall bool, kept []api.Message, om
 	if firstDropped == 0 && omission.firstDropped == 0 && !prior {
 		return kept, nil
 	}
-	at, from, through := omission.interval(kept, firstDropped, throughDropped)
+	_, from, through := omission.interval(kept, firstDropped, throughDropped)
 	if from > through {
 		return kept, nil
 	}
-	notice, err := omissionNoticeForRecall(ctx, recall, historyCoverageNoticeID, from, through)
-	if err != nil {
-		return nil, err
+	notices, err := omissionNoticesForRecallInRange(ctx, recall, from-1, through+1, kept)
+	if err != nil || len(notices) == 0 {
+		return kept, err
 	}
-	return slices.Insert(slices.Clone(kept), at, *notice), nil
+	return insertHistoryCoverageNotices(kept, notices, through+1), nil
 }
 
 func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, recall bool, history []api.Message, omission requestOmission, record *messageview.Continuation, cfg compaction.CompactionConfig, tokens int, shrinkTools bool) ([]api.Message, error) {
 	rows := make([]api.Message, 0, len(history))
 	prior := false
 	for i, row := range history {
-		if row.ID == historyCoverageNoticeID {
+		if isHistoryCoverageNoticeID(row.ID) {
 			prior = true
 			for _, after := range history[i+1:] {
 				if after.Ord > 0 {
@@ -415,7 +415,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 		}
 		kept := fitted[:0:0]
 		for _, row := range fitted {
-			if row.ID != historyCoverageNoticeID && row.ID != "host-context-trim-notice" {
+			if !isHistoryCoverageNoticeID(row.ID) && row.ID != "host-context-trim-notice" {
 				kept = append(kept, row)
 			}
 		}

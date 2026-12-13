@@ -49,10 +49,10 @@ func validateRequestIntent(source, messages []api.Message) error {
 }
 
 func restoreRequestOmissions(ctx context.Context, view *store.CompactionView, source, rows []api.Message, recall bool) ([]api.Message, error) {
-	if slices.ContainsFunc(rows, func(r api.Message) bool { return r.ID == historyCoverageNoticeID }) {
+	if slices.ContainsFunc(rows, func(r api.Message) bool { return isHistoryCoverageNoticeID(r.ID) }) {
 		updated := make([]api.Message, 0, len(rows))
 		for i, existing := range rows {
-			if existing.ID != historyCoverageNoticeID {
+			if !isHistoryCoverageNoticeID(existing.ID) {
 				updated = append(updated, existing)
 				continue
 			}
@@ -65,13 +65,13 @@ func restoreRequestOmissions(ctx context.Context, view *store.CompactionView, so
 				err    error
 			)
 			if ok {
-				notice, err = omissionNoticeForRecall(ctx, recall, historyCoverageNoticeID, from, through)
+				notice, err = omissionNoticeForRecall(ctx, recall, existing.ID, from, through)
 			} else {
 				var covered int64
 				if view != nil {
 					covered = view.CoveredThroughOrd
 				}
-				notice, err = omissionFallbackNoticeForRecall(ctx, recall, historyCoverageNoticeID, covered)
+				notice, err = omissionFallbackNoticeForRecall(ctx, recall, existing.ID, covered)
 			}
 			if err != nil {
 				return nil, err
@@ -119,7 +119,7 @@ func resolveExistingOmissionBounds(view *store.CompactionView, source, rows []ap
 		return trimmedFrom, trimmedThrough, valid, !valid
 	}
 	for _, src := range source {
-		if src.ID == historyCoverageNoticeID {
+		if src.ID == row.ID || (row.ID == historyCoverageNoticeID && isHistoryCoverageNoticeID(src.ID)) {
 			if from, through, ok := parseOmissionSignal(src.HostSignalID); ok {
 				trimmedFrom, trimmedThrough, valid := trimRetainedOmissionBounds(from, through, withoutNotice)
 				return trimmedFrom, trimmedThrough, valid, !valid

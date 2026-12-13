@@ -163,15 +163,18 @@ func (m *Service) loadViewHistory(ctx context.Context, sess *api.Session, view *
 		out = append(out, canonical)
 	}
 	if truncated {
-		notice, err := tailOmissionNotice(ctx, m.recallAvailable, sess, covered, oldest, tail)
+		retained := make([]api.Message, 0, len(out)+len(tail))
+		retained = append(retained, out...)
+		retained = append(retained, tail...)
+		notices, err := tailOmissionNotices(ctx, m.recallAvailable, sess, covered, oldest, retained)
 		if err != nil {
 			return nil, err
 		}
-		if notice != nil {
+		if len(notices) > 0 {
 			if refresh {
 				m.Schedule(ctx, sess)
 			}
-			out = append(out, *notice)
+			return append(out, insertHistoryCoverageNotices(tail, notices, oldest)...), nil
 		}
 	}
 	return append(out, tail...), nil
@@ -307,10 +310,14 @@ func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, h
 			within = append(within, msg)
 		}
 	}
-	var beforeIntent, tail, notice []api.Message
+	var beforeIntent, tail, notices []api.Message
+	seenNotice := make(map[string]bool)
 	for i, msg := range history {
-		if msg.ID == historyCoverageNoticeID {
-			notice = append(notice[:0], msg)
+		if isHistoryCoverageNoticeID(msg.ID) {
+			if !seenNotice[msg.ID] {
+				seenNotice[msg.ID] = true
+				notices = append(notices, msg)
+			}
 			continue
 		}
 		if i == splice.intentIdx || isCompactionHeadRow(msg, viewByID) {
@@ -338,7 +345,13 @@ func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, h
 			out = append(out, history[splice.intentIdx])
 		}
 	}
-	return api.FilterPromptHistory(append(append(append(out, within...), notice...), tail...))
+	combined := append(append(out, within...), tail...)
+	if len(notices) == 1 {
+		combined = append(append(append(out, within...), notices...), tail...)
+	} else if len(notices) > 1 {
+		combined = insertHistoryCoverageNotices(combined, notices, 0)
+	}
+	return api.FilterPromptHistory(combined)
 }
 
 // withCurrentRequest restores the active human opener when it predates the tail.

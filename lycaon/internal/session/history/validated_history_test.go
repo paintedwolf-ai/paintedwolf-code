@@ -1687,12 +1687,13 @@ func TestBoundedCanonicalCoverageNoticeFollowsOpenerOnBothPaths(t *testing.T) {
 		// Expected stable order: [ord 1, notice(2..4), ord 5, notice(6..19), ord 20, ord 21].
 		if len(assembled) != 6 ||
 			assembled[0].ID != "opener-1" ||
-			assembled[1].ID != historyCoverageNoticeID ||
+			!isHistoryCoverageNoticeID(assembled[1].ID) ||
 			assembled[2].ID != "intent-5" ||
-			assembled[3].ID != historyCoverageNoticeID ||
+			!isHistoryCoverageNoticeID(assembled[3].ID) ||
+			assembled[1].ID == assembled[3].ID ||
 			assembled[4].ID != "tail-20" ||
 			assembled[5].ID != "tail-21" {
-			t.Fatalf("unexpected assembled order: %+v", assembled)
+			t.Fatalf("unexpected assembled order or colliding notice IDs: %+v", assembled)
 		}
 		f1, t1, ok1 := parseOmissionSignal(assembled[1].HostSignalID)
 		f2, t2, ok2 := parseOmissionSignal(assembled[3].HostSignalID)
@@ -1702,14 +1703,14 @@ func TestBoundedCanonicalCoverageNoticeFollowsOpenerOnBothPaths(t *testing.T) {
 		}
 
 		// Reconcile through restoreRequestOmissions (request_intent.go) and verify both
-		// disjoint notices remain exact and strictly exclude retained rows ord 1 and ord 5.
+		// disjoint notices remain exact, distinct, and strictly exclude retained ord 1 and 5.
 		reconciled, err := restoreRequestOmissions(ctx, nil, assembled, assembled, true)
 		testutil.FailErr(t, "reconcile disjoint notices", err)
 		if len(reconciled) != 6 ||
 			reconciled[0].ID != "opener-1" ||
-			reconciled[1].ID != historyCoverageNoticeID ||
+			reconciled[1].ID != assembled[1].ID ||
 			reconciled[2].ID != "intent-5" ||
-			reconciled[3].ID != historyCoverageNoticeID ||
+			reconciled[3].ID != assembled[3].ID ||
 			reconciled[4].ID != "tail-20" {
 			t.Fatalf("unexpected reconciled order: %+v", reconciled)
 		}
@@ -1719,5 +1720,167 @@ func TestBoundedCanonicalCoverageNoticeFollowsOpenerOnBothPaths(t *testing.T) {
 			t.Fatalf("reconciled signals drifted: (%d..%d, %v) and (%d..%d, %v)",
 				rf1, rt1, rok1, rf2, rt2, rok2)
 		}
+
+		// Verify FitRequest + BreakLedger provenance has distinct SourceIDs for both notices.
+		reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, reconciled...)
+		reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+		fitted, err := svc.FitRequest(ctx, sess, reconciled, modelcall.CompletionRequest{
+			Model:      "claude-sonnet",
+			Messages:   reqMsgs,
+			Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "multi-notice-1"},
+		}, nil, nil)
+		testutil.FailErr(t, "fit multi-notice request", err)
+		seenSourceIDs := make(map[string]bool, len(fitted.Provenance.Sources))
+		noticeSources := 0
+		for _, src := range fitted.Provenance.Sources {
+			if seenSourceIDs[src.SourceID] {
+				t.Fatalf("duplicate SourceID %q in fitted provenance", src.SourceID)
+			}
+			seenSourceIDs[src.SourceID] = true
+			if src.RowKind == "omission_notice" {
+				noticeSources++
+			}
+		}
+		if noticeSources != 2 {
+			t.Fatalf("expected 2 distinct omission_notice provenance entries, got %d", noticeSources)
+		}
+		policy := providerprofile.PromptCachePolicy{
+			Mode:      providerprofile.PromptCacheExplicitBreakpoints,
+			ColdAfter: providerprofile.CacheDuration(5 * time.Minute),
+		}
+		t0 := time.Date(2026, 12, 13, 15, 0, 0, 0, time.UTC)
+		ledger := providerwire.NewPromptCacheLedger()
+		obs := ledger.Observe(
+			observability.PromptCacheScope{SessionID: sess.ID, AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"},
+			fitted, policy, modelcall.TokenUsage{Present: true, PromptTokens: 400, CacheCreationInputTokens: 400},
+			t0, t0.Add(time.Second), false,
+		)
+		testutil.FailErr(t, "validate multi-notice break ledger", providerwire.ValidateBreakLedger(obs))
 	})
+}
+
+func TestOmittedIntervalsInRangeLargeSparseOrdinals(t *testing.T) {
+	retained := []api.Message{
+		{ID: "r1", Ord: 1},
+		{ID: "r-mid", Ord: 500_000_000},
+		{ID: "r-dup", Ord: 500_000_000},
+	}
+	got := omittedIntervalsInRange(0, 1_000_000_000, retained)
+	if len(got) != 2 ||
+		got[0].From != 2 || got[0].Through != 499_999_999 ||
+		got[1].From != 500_000_001 || got[1].Through != 999_999_999 {
+		t.Fatalf("unexpected sparse intervals: %+v", got)
+	}
+}
+
+func TestTruncatedViewPathsExcludeRetainedEvidenceAndPreserveOrder(t *testing.T) {
+	ctx := t.Context()
+	tightCfg := compaction.DefaultCompactionConfig()
+	tightCfg.ModelContextWindow = 16384
+	tightCfg.HardCeilingTokens = 800
+	tightCfg.TargetTokens = 600
+
+	for _, mode := range []string{"snapshot", "fallback"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, st := newCompactionManager(t, tightCfg)
+			if mode == "fallback" {
+				svc.compactionStore = fallbackCompactionOnly{Compaction: st.Compaction}
+			}
+			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+
+			block := strings.Repeat("evidence ", 30)
+			seed := make([]api.Message, 0, 35)
+			// ord 1..5 covered by compaction view.
+			for i := 1; i <= 5; i++ {
+				role := api.MessageRoleAssistant
+				if i == 1 {
+					role = api.MessageRoleUser
+				}
+				seed = append(seed, api.Message{ID: fmt.Sprintf("cov-%d", i), Role: role, Content: fmt.Sprintf("covered %d", i)})
+			}
+			// ord 6..9 omitted gap 1; ord 10 is the active user turn opener retained outside tail.
+			for i := 6; i <= 9; i++ {
+				seed = append(seed, api.Message{ID: fmt.Sprintf("gap1-%d", i), Role: api.MessageRoleAssistant, Content: fmt.Sprintf("gap1 %d %s", i, block)})
+			}
+			seed = append(seed, api.Message{
+				ID:      "active-intent-10",
+				Role:    api.MessageRoleUser,
+				Origin:  api.MessageOriginUser,
+				Content: "active user intent at ord 10",
+			})
+			for i := 11; i <= 35; i++ {
+				seed = append(seed, api.Message{ID: fmt.Sprintf("post-%d", i), Role: api.MessageRoleAssistant, Content: fmt.Sprintf("post %d %s", i, block)})
+			}
+			all := appendAndReload(t, st, sess.ID, seed...)
+
+			testutil.FailErr(t, "put compaction view covering 1..5", st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+				Generation:        1,
+				CoveredThroughOrd: all[4].Ord,
+				CoveredThroughID:  all[4].ID,
+				SourceSeq:         all[len(all)-1].Seq,
+				Messages: []api.Message{{
+					ID:           "sum-1-5",
+					Role:         api.MessageRoleAssistant,
+					Content:      "Summary of 1..5",
+					ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "Summary of 1..5"}},
+				}},
+			}))
+			sess, err = st.Sessions.Get(ctx, sess.ID)
+			testutil.FailErr(t, "reload session", err)
+
+			proj, err := svc.Project(ctx, sess)
+			testutil.FailErr(t, "project truncated view", err)
+
+			// Verify both disjoint gaps [6..9] and [11..firstTailOrd-1] are represented
+			// with distinct notice IDs and NEVER overlap retained active-intent-10 (ord 10).
+			var sawGap1, sawGap2, sawIntent10 bool
+			seenIDs := make(map[string]bool, len(proj))
+			for _, m := range proj {
+				if m.ID != "" && seenIDs[m.ID] {
+					t.Fatalf("duplicate message ID %q in projected view", m.ID)
+				}
+				seenIDs[m.ID] = true
+				if m.ID == "active-intent-10" && m.Ord == 10 {
+					sawIntent10 = true
+				}
+				if isHistoryCoverageNoticeID(m.ID) {
+					from, through, ok := parseOmissionSignal(m.HostSignalID)
+					if !ok {
+						t.Fatalf("coverage notice missing valid signal: %+v", m)
+					}
+					if from <= 10 && through >= 10 {
+						t.Fatalf("omission notice [%d..%d] overlaps retained active-intent-10", from, through)
+					}
+					if from == 6 && through == 9 {
+						sawGap1 = true
+					}
+					if from == 11 && through > 11 {
+						sawGap2 = true
+					}
+				}
+			}
+			if !sawIntent10 || !sawGap1 || !sawGap2 {
+				t.Fatalf("expected active-intent-10 (%v) and disjoint gaps [6..9] (%v) and [11..*] (%v) in %+v",
+					sawIntent10, sawGap1, sawGap2, proj)
+			}
+
+			// Verify FitRequest preserves distinct provenance SourceIDs without collision.
+			reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, proj...)
+			reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+			fitted, err := svc.FitRequest(ctx, sess, proj, modelcall.CompletionRequest{
+				Model:      "claude-sonnet",
+				Messages:   reqMsgs,
+				Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "view-gaps-" + mode},
+			}, nil, nil)
+			testutil.FailErr(t, "fit truncated view request", err)
+			seenProv := make(map[string]bool, len(fitted.Provenance.Sources))
+			for _, src := range fitted.Provenance.Sources {
+				if seenProv[src.SourceID] {
+					t.Fatalf("duplicate provenance SourceID %q on %s path", src.SourceID, mode)
+				}
+				seenProv[src.SourceID] = true
+			}
+		})
+	}
 }
