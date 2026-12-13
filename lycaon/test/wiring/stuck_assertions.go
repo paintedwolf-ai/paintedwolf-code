@@ -87,11 +87,24 @@ func inspectSessionForwardProgress(ctx context.Context, h *Harness, sessionID st
 		if trigger, ok := h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Nudges.Pending(sessionID); ok {
 			st.pendingTrigger = string(trigger)
 		}
-		if sess, err := h.Store.Sessions.Get(ctx, sessionID); err == nil && sess != nil {
-			tasks, err := workeroutcomes.ParentSessionInFlightWorkers(ctx, h.Workers.Queue, sess.ProjectID, sessionID)
-			if err == nil {
-				st.inFlightWorkers = len(tasks)
+		sess, err := h.Store.Sessions.Get(ctx, sessionID)
+		if err != nil {
+			return st, err
+		}
+		if sess != nil {
+			reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
+				ProjectID:            sess.ProjectID,
+				CoordinatorSessionID: sessionID,
+				WorkerEnabled:        h.Workers.Queue != nil && !sess.IsWorkerChild(),
+				Ledger:               h.Workers.Queue,
+			})
+			if err != nil {
+				return st, err
 			}
+			if !reading.Known {
+				return st, reading.Unknown
+			}
+			st.inFlightWorkers = reading.Work().OutstandingCount
 		}
 	}
 	st.phase = strings.TrimSpace(st.phase)
