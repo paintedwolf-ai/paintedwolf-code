@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -383,6 +384,80 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 	}
 	if !foundPos {
 		t.Fatalf("positive control settlement missing expected child_receipt_id/assertion_satisfied: %+v", settlements)
+	}
+
+	// (c) Controlled interleaving test: terminal invocation_programs committed ->
+	// ReconcileTerminalObjectives runs in the gap (producing provisional non-running row) ->
+	// authoritative settleProgramVerification runs -> provisional row is REPLACED,
+	// exactly 1 row exists for prog-interleave, and progress + verification_summary agree!
+	seedMatchedChild("prog-interleave", "rec-interleave", "call-interleave", "child-interleave")
+	interleaveBinding := invocation.ProgramObjectiveBinding{
+		ProgramID: "prog-interleave", SessionID: "sess-1", RootSessionID: "sess-1",
+		ToolCallID: "call-interleave", ToolName: "command",
+		RunDisposition: "exact", DisplayName: checkerSrc,
+		Objective: liveObj, DeclaredAt: liveDeclared, AdmittedAt: liveDeclared.Add(time.Second),
+	}
+	testutil.FailErr(t, "record interleave binding", recorder.RecordProgramObjective(t.Context(), interleaveBinding))
+
+	// Gap: ReconcileTerminalObjectives runs BEFORE authoritative settleProgramVerification.
+	testutil.FailErr(t, "reconcile in gap", verification.ReconcileTerminalObjectives(t.Context(), "sess-1", recorder, store))
+	gapSettlements, err := recorder.ListVerificationSettlements(t.Context(), "sess-1")
+	testutil.FailErr(t, "list gap settlements", err)
+	var sawProvisional bool
+	for _, s := range gapSettlements {
+		if s.ProgramID == "prog-interleave" {
+			if s.TerminalOccurrenceID != "reconciled:prog-interleave" || s.ObservedVerdict != "unverifiable" || s.AssertionSatisfied != nil || s.ObjectiveDecision != "" {
+				t.Fatalf("provisional row should be honest unverifiable without copied decision: %+v", s)
+			}
+			sawProvisional = true
+		}
+	}
+	if !sawProvisional {
+		t.Fatalf("expected provisional reconciled row in gap, got %+v", gapSettlements)
+	}
+
+	// Authoritative settleProgramVerification runs after the gap -> MUST replace provisional row!
+	interleaveTC := posTC
+	interleaveTC.Identity.ToolCallID = "call-interleave"
+	interleaveTC.Effects.Out = &tools.ToolInvocationOut{
+		SourceRun: &tools.SourceRunCapture{
+			CheckID: "call-interleave", ProgramID: "prog-interleave", IsCheck: true,
+			Command: checkerSrc, ExitCode: 0, Verdict: api.SourceVerdictPassed,
+			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-1",
+		},
+	}
+	testutil.FailErr(t, "authoritative settle after gap", rt.settleProgramVerification(t.Context(), &programRun{
+		tool: "command", source: checkerSrc, objectiveBinding: &interleaveBinding, tc: interleaveTC,
+	}, ProgramOutcome{ProgramID: "prog-interleave", State: "completed", Status: 0}))
+
+	afterSettlements, err := recorder.ListVerificationSettlements(t.Context(), "sess-1")
+	testutil.FailErr(t, "list settlements after authoritative", err)
+	interleaveCount := 0
+	for _, s := range afterSettlements {
+		if s.ProgramID == "prog-interleave" {
+			interleaveCount++
+			if s.TerminalOccurrenceID != TerminalOccurrenceKey("prog-interleave") || s.ChildReceiptID != "child-interleave" || s.AssertionSatisfied == nil || !*s.AssertionSatisfied || s.ObjectiveDecision != "verified" {
+				t.Fatalf("authoritative settlement did not replace provisional row cleanly: %+v", s)
+			}
+		}
+	}
+	if interleaveCount != 1 {
+		t.Fatalf("expected exactly 1 settlement row for prog-interleave after replacement, got %d", interleaveCount)
+	}
+	snapAfter, err := store.Snapshot(t.Context(), "sess-1")
+	testutil.FailErr(t, "snapshot after interleave", err)
+	summary := verification.BuildVerificationSummary(verification.SummaryInput{
+		Objectives:        []progress.Row{snapAfter.Rows[1]},
+		Settlements:       afterSettlements,
+		CurrentRevision:   liveRev,
+		CurrentRootDigest: liveRoot,
+		CurrentTurnID:     "turn-1",
+	})
+	if summary == nil || summary.RequestedCheck == nil || summary.RequestedCheck.Decision != "verified" {
+		t.Fatalf("verification_summary disagrees with progress store: %+v", summary)
+	}
+	if summary.Attempts[0].CheckRef != "call-interleave" || summary.Attempts[0].ObjectiveDecision != "verified" {
+		t.Fatalf("expected authoritative call-interleave as latest exact attempt: %+v", summary.Attempts[0])
 	}
 }
 

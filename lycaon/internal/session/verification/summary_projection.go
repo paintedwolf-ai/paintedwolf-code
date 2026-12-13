@@ -2,6 +2,7 @@ package verification
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -230,7 +231,9 @@ func (m *Service) VerificationSummary(ctx context.Context, sess *api.Session, hi
 	var runningBindings []invocation.ProgramObjectiveBinding
 	if m.settlements != nil {
 		if reconciler, ok := m.settlements.(TerminalReconciler); ok {
-			_ = ReconcileTerminalObjectives(ctx, rootID, reconciler, m.progressStore)
+			if err := ReconcileTerminalObjectives(ctx, rootID, reconciler, m.progressStore); err != nil {
+				slog.WarnContext(ctx, "reconcile terminal verification objectives", "session_id", rootID, "error", err)
+			}
 		}
 		if loaded, err := m.settlements.ListVerificationSettlements(ctx, rootID); err == nil {
 			settlements = loaded

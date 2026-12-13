@@ -15,9 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
-func TestObjectiveDelayedSettlementRunningToTerminalAndReload(t *testing.T) {
-	program := programtest.NewWaitingProgram(programtest.NewManualClock(), programtest.SleepState(120*time.Second))
-	f := newParkFixture(t, program)
+func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
+	f := programtest.New(t, programtest.Options{Tools: []string{"command"}})
 	store := progress.NewSQLStore(f.Database)
 	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
 	rev, rootDigest := sourceledger.VerificationState(t.Context(), ledger.Inventory, f.Dir)
@@ -25,16 +24,19 @@ func TestObjectiveDelayedSettlementRunningToTerminalAndReload(t *testing.T) {
 		t.Fatal("fixture source identity unavailable")
 	}
 
-	const checkerCmd = "sleep 120"
+	// Real `&` background job: foreground launcher exits 0 immediately while
+	// the `&` job outlives finish()'s nonblocking select and settles later via
+	// Supervisor.AfterJobs.
+	const bgCmd = "(sleep 0.25; exit 7) &"
 	mutation, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Delayed check"}},
+		"add": []any{map[string]any{"label": "Delayed background job"}},
 		"objective": map[string]any{
 			"artifact":  map[string]any{"kind": "source_tree", "identity": rootDigest, "version": rev},
-			"predicate": map[string]any{"kind": "exit_status", "checker": checkerCmd, "selector": "sleep", "expected": "0"},
+			"predicate": map[string]any{"kind": "exit_status", "checker": bgCmd, "selector": "bg", "expected": "0"},
 		},
 	})
 	testutil.FailErr(t, "prepare objective", err)
-	added, err := store.Apply(t.Context(), f.Session, mutation, progress.ApplyOptions{TurnID: "turn-delayed"})
+	added, err := store.Apply(t.Context(), f.Session, mutation, progress.ApplyOptions{TurnID: "turn-bg"})
 	testutil.FailErr(t, "apply objective", err)
 	objID := added.AddedItemIDs[0]
 
@@ -44,26 +46,25 @@ func TestObjectiveDelayedSettlementRunningToTerminalAndReload(t *testing.T) {
 	f.Runtime.SourceRuns = runs
 
 	raw, err := f.Invoke(t, t.Context(), "command", map[string]any{
-		"command":      checkerCmd,
+		"command":      bgCmd,
 		"verification": true,
 		"objective_id": objID,
 	}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-		tc.Turn.UserIntentID = "turn-delayed"
+		tc.Turn.UserIntentID = "turn-bg"
 		tc.Source.Observations = ledger.Inventory
 		tc.Execution.VerificationCheck = true
 		return f.Runtime.Run(ctx, "command", args, tc)
 	})
-	testutil.FailErr(t, "park bound command", err)
-	var parked command.ParkedProgramResult
-	testutil.FailErr(t, "decode parked result", json.Unmarshal([]byte(raw), &parked))
-	recorded := <-f.parking.parked
+	testutil.FailErr(t, "launch & background bound command", err)
+	var outcome command.ProgramOutcome
+	testutil.FailErr(t, "decode immediate outcome", json.Unmarshal([]byte(raw), &outcome))
 
-	// Before terminal exit, the bound program MUST appear as execution_state: "running"
-	// with omitted observed_verdict.
+	// Immediately after attend() returns while the `&` job is still alive:
+	// bound program MUST be visible as execution_state: "running" with omitted verdict.
 	pending, err := f.Recorder.ListPendingProgramObjectives(t.Context(), f.Session)
-	testutil.FailErr(t, "list pending objectives while running", err)
-	if len(pending) != 1 || pending[0].ProgramID != parked.ProgramID || pending[0].RunDisposition != "exact" {
-		t.Fatalf("expected 1 running bound program, got %+v", pending)
+	testutil.FailErr(t, "list pending while & job running", err)
+	if len(pending) != 1 || pending[0].ProgramID != outcome.ProgramID {
+		t.Fatalf("expected 1 running bound program before AfterJobs fires, got %+v", pending)
 	}
 	snapRunning, err := store.Snapshot(t.Context(), f.Session)
 	testutil.FailErr(t, "snapshot while running", err)
@@ -72,32 +73,41 @@ func TestObjectiveDelayedSettlementRunningToTerminalAndReload(t *testing.T) {
 		RunningBindings:   pending,
 		CurrentRevision:   rev,
 		CurrentRootDigest: rootDigest,
-		CurrentTurnID:     "turn-delayed",
+		CurrentTurnID:     "turn-bg",
 	})
 	if runningSummary == nil || len(runningSummary.Attempts) != 1 || runningSummary.Attempts[0].ExecutionState != "running" || runningSummary.Attempts[0].ObservedVerdict != "" {
-		t.Fatalf("expected running attempt with omitted verdict before exit, got %+v", runningSummary)
+		t.Fatalf("expected running attempt with omitted verdict before AfterJobs exit, got %+v", runningSummary)
 	}
 
-	// Release wait -> program settles through real ProgramRuntime.
-	program.EndWait()
-	_ = f.settledProgram(t, recorded)
-
-	// After terminal settlement: no longer pending/running, and settled row is persisted.
+	// Wait for the `&` job to exit and trigger Supervisor.AfterJobs -> settleDelayedVerification.
+	deadline := time.Now().Add(5 * time.Second)
+	var settlements []struct{ ProgramID, ExecutionState string }
+	for time.Now().Before(deadline) {
+		rows, err := f.Recorder.ListVerificationSettlements(t.Context(), f.Session)
+		testutil.FailErr(t, "poll settlements after AfterJobs", err)
+		if len(rows) > 0 {
+			for _, r := range rows {
+				settlements = append(settlements, struct{ ProgramID, ExecutionState string }{r.ProgramID, r.ExecutionState})
+			}
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if len(settlements) != 1 || settlements[0].ProgramID != outcome.ProgramID || settlements[0].ExecutionState != "executed" {
+		t.Fatalf("expected AfterJobs to settle bound program to executed, got %+v", settlements)
+	}
 	pendingAfter, err := f.Recorder.ListPendingProgramObjectives(t.Context(), f.Session)
-	testutil.FailErr(t, "list pending after settlement", err)
+	testutil.FailErr(t, "list pending after AfterJobs", err)
 	if len(pendingAfter) != 0 {
-		t.Fatalf("terminal program still reported as pending/running: %+v", pendingAfter)
+		t.Fatalf("terminal program still listed as pending/running: %+v", pendingAfter)
 	}
-	settlements, err := f.Recorder.ListVerificationSettlements(t.Context(), f.Session)
-	testutil.FailErr(t, "list settlements after delayed exit", err)
-	if len(settlements) != 1 || settlements[0].ProgramID != parked.ProgramID || settlements[0].ExecutionState != "executed" {
-		t.Fatalf("expected 1 executed settlement after delayed exit, got %+v", settlements)
-	}
-	// Duplicate wake / idempotent replay must not double-count.
-	inserted, err := f.Recorder.RecordVerificationSettlement(t.Context(), settlements[0])
-	testutil.FailErr(t, "duplicate settlement replay", err)
-	if inserted {
-		t.Fatal("duplicate terminal settlement should not insert a second row")
+
+	// Re-running reconciliation / duplicate wake must keep exactly 1 attempt.
+	testutil.FailErr(t, "reconcile after AfterJobs", verification.ReconcileTerminalObjectives(t.Context(), f.Session, f.Recorder, store))
+	finalRows, err := f.Recorder.ListVerificationSettlements(t.Context(), f.Session)
+	testutil.FailErr(t, "list final settlements", err)
+	if len(finalRows) != 1 {
+		t.Fatalf("expected exactly 1 settlement after duplicate wake/reconcile, got %d", len(finalRows))
 	}
 }
 
@@ -112,10 +122,27 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 	f.Runtime.ProgressStore = store
 	f.Runtime.RootSession = func(_ context.Context, s string) string { return s }
 
-	for _, toolName := range []string{"command", "verify"} {
+	for i, toolName := range []string{"command", "verify"} {
 		t.Run(toolName, func(t *testing.T) {
-			const cmdSrc = "true"
+			const cmdSrc = "external -- /usr/bin/true"
 			turnID := "turn-" + toolName
+			asstID := "asst-" + toolName
+			now := time.Now().UTC().Format(time.RFC3339Nano)
+			ordBase := i*2 + 1
+			_, err := f.Database.ExecContext(t.Context(), `
+				INSERT INTO session_entries (id, session_id, ord, created_at)
+				VALUES (?, ?, ?, ?), (?, ?, ?, ?)`,
+				"entry-"+turnID, f.Session, ordBase, now,
+				"entry-"+asstID, f.Session, ordBase+1, now)
+			testutil.FailErr(t, "seed turn entries", err)
+			_, err = f.Database.ExecContext(t.Context(), `
+				INSERT INTO messages (id, entry_id, session_id, role, origin, authority, trust_tier, kind, content, seq, ord, ts)
+				VALUES (?, ?, ?, 'user', 'user', 'user', 'trusted', 'message', 'verify', ?, ?, ?),
+				       (?, ?, ?, 'assistant', 'model', 'none', 'untrusted', 'message', 'running', ?, ?, ?)`,
+				turnID, "entry-"+turnID, f.Session, ordBase, ordBase, now,
+				asstID, "entry-"+asstID, f.Session, ordBase+1, ordBase+1, now)
+			testutil.FailErr(t, "seed turn messages", err)
+
 			mut, err := progress.PrepareMutation(map[string]any{
 				"add": []any{map[string]any{"label": "Check via " + toolName}},
 				"objective": map[string]any{
@@ -133,6 +160,8 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 				args["verification"] = true
 			}
 			_, err = f.Invoke(t, t.Context(), toolName, args, func(ctx context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
+				_, updErr := f.Database.ExecContext(ctx, `UPDATE invocation_receipts SET assistant_message_id = ? WHERE id = ?`, asstID, tc.Invocation.ID)
+				testutil.FailErr(t, "bind receipt assistant message", updErr)
 				tc.Turn.UserIntentID = turnID
 				tc.Source.Observations = ledger.Inventory
 				tc.Execution.VerificationCheck = true
@@ -140,16 +169,28 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 			})
 			testutil.FailErr(t, "invoke "+toolName, err)
 
+			// Assert BOTH progress.Store Decision.Status == "verified" AND settlement row!
+			snap, err := store.Snapshot(t.Context(), f.Session)
+			testutil.FailErr(t, "snapshot after "+toolName, err)
+			var verified bool
+			for _, row := range snap.Rows {
+				if row.ID == objID && row.Verification != nil && row.Verification.Decision.Status == "verified" {
+					verified = true
+				}
+			}
+			if !verified {
+				t.Fatalf("expected progress objective %s to be verified via %s, got %+v", objID, toolName, snap.Rows)
+			}
 			settlements, err := f.Recorder.ListVerificationSettlements(t.Context(), f.Session)
 			testutil.FailErr(t, "list settlements", err)
 			var found bool
 			for _, s := range settlements {
-				if s.ObjectiveID == objID && s.RunDisposition == "exact" && s.ExecutionState == "executed" && s.ObservedVerdict == "passed" {
+				if s.ObjectiveID == objID && s.RunDisposition == "exact" && s.ExecutionState == "executed" && s.ObjectiveDecision == "verified" && s.AssertionSatisfied != nil && *s.AssertionSatisfied && s.ChildReceiptID != "" {
 					found = true
 				}
 			}
 			if !found {
-				t.Fatalf("expected exact executed settlement for %s (%s), got %+v", toolName, objID, settlements)
+				t.Fatalf("expected exact verified settlement for %s (%s), got %+v", toolName, objID, settlements)
 			}
 		})
 	}

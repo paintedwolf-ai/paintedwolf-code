@@ -197,7 +197,37 @@ func (r *SQLRecorder) RecordVerificationSettlement(ctx context.Context, s Verifi
 		}
 		assertionSatisfied = sql.NullInt64{Int64: v, Valid: true}
 	}
-	res, err := r.database.ExecContext(ctx, `
+	res, err := r.recordVerificationSettlementTx(ctx, s, rootID, exitCode, assertionSatisfied, settledAt)
+	if err != nil {
+		return false, err
+	}
+	return res, nil
+}
+
+func (r *SQLRecorder) recordVerificationSettlementTx(
+	ctx context.Context,
+	s VerificationSettlement,
+	rootID string,
+	exitCode, assertionSatisfied sql.NullInt64,
+	settledAt time.Time,
+) (bool, error) {
+	tx, err := r.database.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// An authoritative settlement supersedes any provisional reconciled row
+	// written during a crash/interleaving gap for the same program.
+	if !strings.HasPrefix(s.TerminalOccurrenceID, "reconciled:") && strings.TrimSpace(s.ProgramID) != "" {
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM verification_settlements
+			WHERE program_id = ? AND terminal_occurrence_id LIKE 'reconciled:%'`,
+			s.ProgramID,
+		); err != nil {
+			return false, err
+		}
+	}
+	res, err := tx.ExecContext(ctx, `
 		INSERT OR IGNORE INTO verification_settlements (
 			program_id, terminal_occurrence_id, session_id, root_session_id,
 			turn_id, objective_id, tool_call_id, child_receipt_id,
@@ -218,6 +248,9 @@ func (r *SQLRecorder) RecordVerificationSettlement(ctx context.Context, s Verifi
 	}
 	affected, err := res.RowsAffected()
 	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
 		return false, err
 	}
 	return affected > 0, nil
@@ -287,6 +320,7 @@ type UnsettledTerminalObjective struct {
 	DetailRef       string
 	SettledAt       time.Time
 	ExecutedChildNo int
+	ChildReceiptID  string
 }
 
 // ListUnsettledTerminalObjectives finds terminal bound programs that lack a
@@ -304,7 +338,10 @@ func (r *SQLRecorder) ListUnsettledTerminalObjectives(ctx context.Context, rootS
 		       o.display_name, o.declared_at, o.admitted_at,
 		       p.state, p.status_code, p.stop_code, p.detail_ref, COALESCE(p.settled_at, ''),
 		       (SELECT COUNT(*) FROM invocation_program_executions e
-		         WHERE e.program_id = o.program_id AND e.owner_invoked = 1 AND e.id <> p.root_execution_id)
+		         WHERE e.program_id = o.program_id AND e.owner_invoked = 1 AND e.id <> p.root_execution_id),
+		       COALESCE((SELECT e.id FROM invocation_program_executions e
+		         WHERE e.program_id = o.program_id AND e.owner_invoked = 1 AND e.id <> p.root_execution_id
+		         ORDER BY e.ordinal DESC LIMIT 1), '')
 		FROM invocation_program_objectives o
 		JOIN invocation_programs p ON p.id = o.program_id
 		WHERE (o.root_session_id = ? OR o.session_id = ?)
@@ -328,7 +365,7 @@ func (r *SQLRecorder) ListUnsettledTerminalObjectives(ctx context.Context, rootS
 			&u.Binding.Objective.Artifact.Kind, &u.Binding.Objective.Artifact.Identity, &u.Binding.Objective.Artifact.Version,
 			&u.Binding.Objective.Predicate.Kind, &u.Binding.Objective.Predicate.Checker, &u.Binding.Objective.Predicate.Selector, &u.Binding.Objective.Predicate.Expected,
 			&u.Binding.DisplayName, &declaredAt, &admittedAt,
-			&u.ProgramState, &statusCode, &u.StopCode, &u.DetailRef, &settledAt, &u.ExecutedChildNo,
+			&u.ProgramState, &statusCode, &u.StopCode, &u.DetailRef, &settledAt, &u.ExecutedChildNo, &u.ChildReceiptID,
 		); err != nil {
 			return nil, err
 		}

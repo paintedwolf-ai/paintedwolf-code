@@ -10,8 +10,9 @@ import (
 )
 
 // TerminalReconciler reads unsettled terminal bound programs and persists
-// idempotent verification_settlements rows on reopen/projection without
-// re-executing any command.
+// provisional verification_settlements rows on reopen/projection without
+// re-executing any command. An authoritative settlement later supersedes any
+// provisional "reconciled:" row for the same program.
 type TerminalReconciler interface {
 	ListUnsettledTerminalObjectives(ctx context.Context, rootSessionID string) ([]invocation.UnsettledTerminalObjective, error)
 	RecordVerificationSettlement(ctx context.Context, s invocation.VerificationSettlement) (bool, error)
@@ -19,8 +20,10 @@ type TerminalReconciler interface {
 
 // ReconcileTerminalObjectives durably reconciles any bound program that reached
 // a terminal state in invocation_programs without a verification_settlements
-// row (for example, after a crash or interrupted write). It never re-executes
-// commands and ensures terminal programs never appear as running.
+// row (for example, after a crash or during an interleaving gap). It writes a
+// provisional "reconciled:" row that never invents "passed" on exit 0, never
+// copies an unrelated attempt's objective_decision, and is cleanly replaced if
+// authoritative settlement runs afterward.
 func ReconcileTerminalObjectives(
 	ctx context.Context,
 	rootSessionID string,
@@ -44,7 +47,9 @@ func ReconcileTerminalObjectives(
 	}
 	for _, u := range unsettled {
 		b := u.Binding
-		occID := "program_settled:" + strings.TrimSpace(b.ProgramID)
+		// Provisional key so authoritative settlement ("program_settled:<id>")
+		// replaces this row cleanly if it runs after an interleaving gap.
+		occID := "reconciled:" + strings.TrimSpace(b.ProgramID)
 		execState := "executed"
 		observedVerdict := "unverifiable"
 		var exitCode *int
@@ -53,10 +58,6 @@ func ReconcileTerminalObjectives(
 		switch u.ProgramState {
 		case "rejected":
 			if u.ExecutedChildNo == 0 {
-				occID = "pre_spawn_refusal:" + strings.TrimSpace(b.ToolCallID)
-				if occID == "pre_spawn_refusal:" {
-					occID = "pre_spawn_refusal:" + strings.TrimSpace(b.ProgramID)
-				}
 				execState = "unstarted"
 				observedVerdict = ""
 			} else {
@@ -71,17 +72,22 @@ func ReconcileTerminalObjectives(
 			observedVerdict = "unverifiable"
 		default:
 			exitCode = u.StatusCode
-			if exitCode != nil && *exitCode == 0 {
-				observedVerdict = "passed"
-			} else {
+			// Never invent "passed" without source identity and predicate
+			// verification; nonzero exit is an honest failure, while exit 0
+			// stays "unverifiable" until authoritative settlement evaluates it.
+			if exitCode != nil && *exitCode != 0 {
 				observedVerdict = "failed"
+			} else {
+				observedVerdict = "unverifiable"
 			}
 		}
 
+		// Never copy an unrelated attempt's objective_decision: only carry
+		// a decision if progress already recorded this exact child receipt.
 		objDecision := ""
-		if hasSnap {
+		if hasSnap && u.ChildReceiptID != "" {
 			for _, row := range snap.Rows {
-				if row.ID == b.Objective.ItemID && row.Verification != nil {
+				if row.ID == b.Objective.ItemID && row.Verification != nil && row.Verification.Decision.ReceiptID == u.ChildReceiptID {
 					objDecision = row.Verification.Decision.Status
 					break
 				}
@@ -124,6 +130,7 @@ func ReconcileTerminalObjectives(
 			TurnID:               b.Objective.TurnID,
 			ObjectiveID:          b.Objective.ItemID,
 			ToolCallID:           b.ToolCallID,
+			ChildReceiptID:       u.ChildReceiptID,
 			RunDisposition:       b.RunDisposition,
 			ExecutionState:       execState,
 			ObservedVerdict:      observedVerdict,
