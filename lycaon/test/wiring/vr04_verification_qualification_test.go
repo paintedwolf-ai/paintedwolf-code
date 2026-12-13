@@ -251,16 +251,19 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 				},
 			},
 			{
-				// Pre-spawn confinement refusal: writing outside workspace hits the
-				// write floor before spawn -> recordPreSpawnObjectiveRefusal (0 executions!).
+				// Pre-spawn capability refusal: requesting an unavailable host resource
+				// on a rerun is refused during capability admission (admitProgramCall ->
+				// ReviewProgramCallCapabilities -> RecordToolReject) before any program
+				// or child owner starts (0 executions!).
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
 						ID:   nextCallID("refused"),
 						Name: "command",
 						Args: map[string]any{
-							"command":      "touch /etc/vr04-denied-probe",
-							"verification": true,
-							"objective_id": "p2",
+							"command":            "sh full_gate.sh",
+							"capability_request": map[string]any{"host_resources": []string{"docker"}},
+							"verification":       true,
+							"objective_id":       "p2",
 						},
 					}}
 				},
