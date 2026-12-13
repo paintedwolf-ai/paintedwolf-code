@@ -246,10 +246,11 @@ func TestToolhostFzfCancellationAndSpillFailure(t *testing.T) {
 		t.Fatalf("canceled running fzf err = %v, want context.Canceled", err)
 	}
 
-	// 2. Force spill at toolhost entry with tight ProgramMemory (160 KiB working:
-	// admits the 64 KiB reader buffer plus initial scored records, then overflows
-	// inside fzfSorter.add to trigger SpillStorage.Create), assert Create is reached,
-	// injected failure surfaces, and reserved memory is released cleanly.
+	// 2. Force spill at toolhost entry with tight ProgramMemory (384 KiB working:
+	// admits the ~208 KiB fzf slab + 64 KiB reader buffer plus initial scored
+	// records, then overflows inside fzfSorter.add to trigger SpillStorage.Create),
+	// assert Create is reached, injected failure surfaces, and reserved memory is
+	// released cleanly.
 	envSpill := newPipeSemanticsEnv(t)
 	var bigBuf bytes.Buffer
 	for i := range 3500 {
@@ -265,7 +266,7 @@ func TestToolhostFzfCancellationAndSpillFailure(t *testing.T) {
 	composed, err := ownerTools.compose(envSpill.Recorder)
 	testutil.FailErr(t, "compose failing spills", err)
 
-	tightMem, memErr := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 160 * 1024, State: 160 * 1024})
+	tightMem, memErr := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 384 * 1024, State: 384 * 1024})
 	testutil.FailErr(t, "create tight program memory", memErr)
 	envSpill.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, _ *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 		return composed(tc, paths, tightMem, admission)
