@@ -118,7 +118,8 @@ func TestAskNativeGitInspectionZeroFallbackAndUnchangedRepo(t *testing.T) {
 
 			wantStdout, wantStderr, wantStatus := runGitOracle(t, bin, f.Dir, stage.oracle...)
 			if out.Refusal != nil || out.Status != wantStatus {
-				t.Fatalf("%s: outcome status=%d refusal=%+v, want status=%d", stage.name, out.Status, out.Refusal, wantStatus)
+				t.Fatalf("%s: outcome status=%d state=%q stop_code=%q refusal=%+v stderr=%q nonzero=%+v, want status=%d",
+					stage.name, out.Status, out.State, out.StopCode, out.Refusal, out.Stderr, out.NonzeroExecutions, wantStatus)
 			}
 			if out.Stdout != wantStdout || out.Stderr != wantStderr {
 				t.Fatalf("%s:\nstdout=%q\nwant  =%q\nstderr=%q\nwant  =%q", stage.name, out.Stdout, wantStdout, out.Stderr, wantStderr)
