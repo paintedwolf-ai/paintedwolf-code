@@ -545,7 +545,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := anthropic.New("anthropic-live", srv.URL, "fixture-key", "claude-sonnet-4-6", providerprofile.Anthropic())
+	p := anthropic.New("anthropic-live", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(providerprofile.Anthropic().PromptCache)
 	t.Cleanup(p.CloseIdleConnections)
 
 	thinkOff := false
@@ -609,7 +609,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		t.Fatalf("peer worker with distinct SessionID must not inherit boundary: %+v", peerProj)
 	}
 	// Verify credential rotation on the SAME providerID/model/profile isolates the boundary!
-	pRotated := anthropic.New("anthropic-live", srv.URL, "rotated-fixture-key", "claude-sonnet-4-6", providerprofile.Anthropic())
+	pRotated := anthropic.New("anthropic-live", srv.URL, "rotated-fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(providerprofile.Anthropic().PromptCache)
 	t.Cleanup(pRotated.CloseIdleConnections)
 	reqRotated := req2
 	reqRotated.ControlCapture = &modelcall.RequestControlCapture{}
@@ -662,13 +662,17 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse body1: %v", err)
 	}
-	res1 := sim.Simulate(promptcachesim.SimRequest{
+	res1, err := sim.Simulate(promptcachesim.SimRequest{
 		Profile:   prof,
 		Namespace: promptcachesim.Namespace{RouteID: "anthropic-live", Model: "claude-sonnet-4-6"},
 		Parsed:    parsed1,
+		Counter:   counter,
 	})
-	if res1.Billing.TotalWrites() == 0 {
-		t.Fatalf("turn 1 expected cache write, got %+v", res1.Billing)
+	if err != nil {
+		t.Fatalf("simulate turn 1: %v", err)
+	}
+	if res1.Bins.TotalWrites() == 0 {
+		t.Fatalf("turn 1 expected cache write, got %+v", res1.Bins)
 	}
 
 	clk.Advance(10 * time.Second)
@@ -679,13 +683,17 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	if len(parsed2.Markers) < 3 {
 		t.Fatalf("turn 2 expected standing + bridge + current history markers (>=3), got %d", len(parsed2.Markers))
 	}
-	res2 := sim.Simulate(promptcachesim.SimRequest{
+	res2, err := sim.Simulate(promptcachesim.SimRequest{
 		Profile:   prof,
 		Namespace: promptcachesim.Namespace{RouteID: "anthropic-live", Model: "claude-sonnet-4-6"},
 		Parsed:    parsed2,
+		Counter:   counter,
 	})
-	if res2.Billing.Read < res1.Billing.TotalWrites() {
-		t.Fatalf("expected live bridge to read full Turn 1 prefix (%d tokens), got read=%d billing=%+v", res1.Billing.TotalWrites(), res2.Billing.Read, res2.Billing)
+	if err != nil {
+		t.Fatalf("simulate turn 2: %v", err)
+	}
+	if res2.Bins.Read < res1.Bins.TotalWrites() {
+		t.Fatalf("expected live bridge to read full Turn 1 prefix (%d tokens), got read=%d bins=%+v", res1.Bins.TotalWrites(), res2.Bins.Read, res2.Bins)
 	}
 
 	// Now verify 30 parallel tool calls collapse inside Claude's 20-block lookback and HIT WITHOUT needing a bridge!
@@ -723,11 +731,15 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		reqP.ControlCapture = &modelcall.RequestControlCapture{}
 
 		// Record turn 1 into simP first.
-		resP1 := simP.Simulate(promptcachesim.SimRequest{
+		resP1, err := simP.Simulate(promptcachesim.SimRequest{
 			Profile:   prof,
 			Namespace: promptcachesim.Namespace{RouteID: "anthropic-live", Model: "claude-sonnet-4-6"},
 			Parsed:    parsed1,
+			Counter:   counter,
 		})
+		if err != nil {
+			t.Fatalf("simulate parallel turn 1: %v", err)
+		}
 		clkP.Advance(5 * time.Second)
 
 		// Prepare reqP through real Anthropic adapter: because 30 parallel tool results collapse,
@@ -746,13 +758,17 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parse wireP: %v", err)
 		}
-		resP2 := simP.Simulate(promptcachesim.SimRequest{
+		resP2, err := simP.Simulate(promptcachesim.SimRequest{
 			Profile:   prof,
 			Namespace: promptcachesim.Namespace{RouteID: "anthropic-live", Model: "claude-sonnet-4-6"},
 			Parsed:    parsedP,
+			Counter:   counter,
 		})
-		if resP2.Billing.Read < resP1.Billing.TotalWrites() {
-			t.Fatalf("30 parallel tool calls expected full Turn 1 cache read (%d), got read=%d billing=%+v", resP1.Billing.TotalWrites(), resP2.Billing.Read, resP2.Billing)
+		if err != nil {
+			t.Fatalf("simulate parallel turn 2: %v", err)
+		}
+		if resP2.Bins.Read < resP1.Bins.TotalWrites() {
+			t.Fatalf("30 parallel tool calls expected full Turn 1 cache read (%d), got read=%d bins=%+v", resP1.Bins.TotalWrites(), resP2.Bins.Read, resP2.Bins)
 		}
 	})
 

@@ -149,7 +149,7 @@ func TestAnthropicControlCaptureRecordsActualMarkedSourceOnThinkingOnlyFallback(
 			{
 				ID:                    "a-thinking-only",
 				Role:                  api.MessageRoleAssistant,
-				ModelReasoning:        &api.ModelReasoning{Provider: "anthropic", Blocks: []api.ReasoningBlock{{Kind: api.ReasoningKindThinking, Text: "internal", Signature: "sig"}}},
+				ModelReasoning:        &api.ModelReasoning{ProviderID: "anthropic", Model: "claude-sonnet-4-6", Text: "internal", Details: []json.RawMessage{json.RawMessage(`{"type":"thinking","thinking":"internal","signature":"sig"}`)}},
 				PromptCacheBreakpoint: api.PromptCacheTierHistory,
 			},
 		},
