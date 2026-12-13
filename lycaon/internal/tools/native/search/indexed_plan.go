@@ -359,6 +359,24 @@ func analyzeGlob(pat string) globAnalysis {
 					j += 2
 					continue
 				}
+				if pat[j] == '[' && j+1 < len(pat) && (pat[j+1] == ':' || pat[j+1] == '=' || pat[j+1] == '.') {
+					delim := pat[j+1]
+					k := j + 2
+					nestedClosed := false
+					for k+1 < len(pat) {
+						if pat[k] == delim && pat[k+1] == ']' {
+							k += 2
+							nestedClosed = true
+							break
+						}
+						k++
+					}
+					if !nestedClosed {
+						return out
+					}
+					j = k
+					continue
+				}
 				if pat[j] == ']' {
 					j++
 					closed = true
@@ -547,18 +565,6 @@ func (r *grepRun) walkIndexedFileList(dir entry) (bool, error) {
 	if !measured {
 		return false, nil
 	}
-	if r.walker.maximum > 0 {
-		if r.walker.logicalVisited+logicalCount > r.walker.maximum {
-			return false, nil
-		}
-		// When multiple operands are present and ignore/hidden pruning may visit
-		// fewer entries than total indexed nodes, avoid overcharging a tight
-		// budget that could alter a subsequent operand's limit crossing.
-		hasPruning := !r.selection.hidden || (r.selection.unrestricted == 0 && !r.selection.noIgnore) || len(r.selection.excludeDirs) > 0 || len(r.selection.includeDirs) > 0
-		if len(r.operands) > 1 && hasPruning && r.walker.logicalVisited+logicalCount*int64(len(r.operands)) > r.walker.maximum {
-			return false, nil
-		}
-	}
 
 	filter, err := r.walker.filter(dir.bound)
 	if err != nil {
@@ -567,6 +573,29 @@ func (r *grepRun) walkIndexedFileList(dir entry) (bool, error) {
 	frontiers := it.Frontier()
 	if r.selection.hidden {
 		frontiers, _ = appendRootVCSFrontier(frontiers, catPath, catRel)
+	}
+
+	if r.walker.maximum > 0 {
+		if r.walker.logicalVisited+logicalCount > r.walker.maximum {
+			return false, nil
+		}
+		// For multi-operand rg --files, when pruning (ignore/hidden/dir-globs/
+		// read-filter) or live frontiers mean logicalCount is not an exact visit
+		// count, only admit indexed execution if even the entire root repeated
+		// across all operands cannot cross traversal_visits; otherwise use
+		// ordinary traversal so exact limit crossings and output are preserved.
+		hasNegGlob := slices.ContainsFunc(r.selection.globs, func(g rgGlob) bool { return g.exclude })
+		hasPruning := !r.selection.hidden || (r.selection.unrestricted == 0 && !r.selection.noIgnore) ||
+			len(r.selection.excludeDirs) > 0 || len(r.selection.includeDirs) > 0 || hasNegGlob || filter != nil
+		if len(r.operands) > 1 && (hasPruning || len(frontiers) > 0) {
+			rootCount, rootMeasured, rootErr := it.RootEntryCount(r.inv.ctx)
+			if rootErr != nil {
+				return false, rootErr
+			}
+			if !rootMeasured || r.walker.logicalVisited+rootCount*int64(len(r.operands)) > r.walker.maximum {
+				return false, nil
+			}
+		}
 	}
 
 	dirAdmit := map[string]bool{}

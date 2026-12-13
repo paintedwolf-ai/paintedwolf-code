@@ -696,3 +696,259 @@ func TestIndexedFindUnicodeCaseFoldParity(t *testing.T) {
 		})
 	}
 }
+
+func assertThreeWayParity(t *testing.T, h *harness, cat *sourcecatalog.Catalog, label string, argv ...string) (offRun, onRun, autoRun run) {
+	t.Helper()
+	h.owners.Catalog = cat
+	h.owners.PlanMode = PlanModeForceOff
+	offRun = h.exec("", argv...)
+
+	h.owners.PlanMode = PlanModeForceOn
+	onRun = h.exec("", argv...)
+
+	h.owners.PlanMode = PlanModeAuto
+	autoRun = h.exec("", argv...)
+
+	for _, pair := range []struct {
+		mode string
+		got  run
+	}{{"ForceOn", onRun}, {"Auto", autoRun}} {
+		if offRun.stdout != pair.got.stdout || offRun.stderr != pair.got.stderr || offRun.result != pair.got.result || fmt.Sprint(offRun.err) != fmt.Sprint(pair.got.err) {
+			t.Fatalf("%s (%s) parity mismatch for %v:\nOFF: status=%d err=%v stdout=%q stderr=%q\n%s:  status=%d err=%v stdout=%q stderr=%q",
+				label, pair.mode, argv,
+				offRun.result.Status, offRun.err, offRun.stdout, offRun.stderr,
+				pair.mode, pair.got.result.Status, pair.got.err, pair.got.stdout, pair.got.stderr)
+		}
+	}
+	return offRun, onRun, autoRun
+}
+
+func TestIndexedPOSIXGlobClassParity(t *testing.T) {
+	h := newHarness(t, map[string]string{
+		"1.go":          "digit\n",
+		"9.go":          "digit9\n",
+		"a.go":          "alpha\n",
+		"_.go":          "underscore\n",
+		"Z.go":          "upper\n",
+		"1a.go":         "digit-alpha\n",
+		"foo3bar.go":    "mixed\n",
+		"sub/2.go":      "sub-digit\n",
+		"sub/notes.txt": "noise\n",
+	})
+	cat := warmWatchedCatalog(t, h)
+	cases := [][]string{
+		{"find", ".", "-name", "[[:digit:]].go"},
+		{"find", ".", "-name", "[[:alpha:]_0-9].go"},
+		{"find", ".", "-name", "[!0-9].go"},
+		{"find", ".", "-name", "foo[[:digit:]]bar.go"},
+		{"find", ".", "-name", "[[:digit:]][[:alpha:]].go"},
+		{"find", ".", "-iname", "[[:digit:]][[:alpha:]].go"},
+		{"find", ".", "-path", "./sub/[[:digit:]].go"},
+		{"rg", "--files", "-g", "[[:digit:]].go"},
+		{"rg", "--files", "-g", "[[:alpha:]_0-9].go"},
+		{"rg", "--files", "-g", "[!0-9].go"},
+		{"rg", "--files", "-g", "foo[[:digit:]]bar.go"},
+		{"rg", "--files", "-g", "[[:digit:]][[:alpha:]].go"},
+		{"rg", "--files", "-g", "sub/[[:digit:]].go"},
+	}
+	for _, argv := range cases {
+		t.Run(strings.Join(argv, " "), func(t *testing.T) {
+			offRun, _, _ := assertThreeWayParity(t, h, cat, "posix-glob", argv...)
+			if offRun.stdout == "" {
+				t.Fatalf("expected non-empty matches for %v", argv)
+			}
+		})
+	}
+}
+
+func TestIndexedRgMultiOperandPrunedLimitAndResumedLimit(t *testing.T) {
+	// (a) Small first operand with a pruned ignored subtree (25 files) + larger
+	// second operand (40 visible files), tested at limits between actual (45)
+	// and inflated (70) visit totals.
+	files := map[string]string{
+		".gitignore":      "small/ignored/\n",
+		"small/keep_1.go": "package s1\n",
+		"small/keep_2.go": "package s2\n",
+	}
+	for i := range 25 {
+		files[fmt.Sprintf("small/ignored/drop_%02d.go", i)] = "ignored\n"
+	}
+	for i := range 40 {
+		files[fmt.Sprintf("large/file_%02d.go", i)] = "package l\n"
+	}
+	h := newHarness(t, files)
+	cat := warmWatchedCatalog(t, h)
+
+	for _, limit := range []int64{44, 45, 55, 60, 75} {
+		h.owners.overrides = map[string]int64{"traversal_visits": limit}
+		t.Run(fmt.Sprintf("pruned-multi-limit-%d", limit), func(t *testing.T) {
+			offRun, onRun, autoRun := assertThreeWayParity(t, h, cat, "pruned-multi-limit", "rg", "--files", "-g", "*.go", "small", "large")
+			if limit == 44 {
+				offRun.refused(t, "off over actual limit", "COMMAND_LIMIT_EXCEEDED")
+				onRun.refused(t, "on over actual limit", "COMMAND_LIMIT_EXCEEDED")
+				autoRun.refused(t, "auto over actual limit", "COMMAND_LIMIT_EXCEEDED")
+			} else if offRun.result.Status != 0 {
+				t.Fatalf("limit %d: expected success, got %+v err=%v", limit, offRun.result, offRun.err)
+			}
+		})
+	}
+
+	// (b) Resumed path (ErrCoverageInvalidated) under a tight traversal_visits
+	// limit: mid-iteration file additions push the resumed walk over the limit
+	// and must return COMMAND_LIMIT_EXCEEDED cleanly with no duplicates.
+	for _, tc := range []struct {
+		name string
+		argv []string
+	}{
+		{name: "resumed-limit-rg", argv: []string{"rg", "--files", "-g", "*.go"}},
+		{name: "resumed-limit-find", argv: []string{"find", ".", "-type", "f", "-name", "*.go"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rh := newHarness(t, map[string]string{
+				"a/f1.go": "a1\n",
+				"a/f2.go": "a2\n",
+				"b/f3.go": "b3\n",
+				"c/f4.go": "c4\n",
+				"d/f5.go": "d5\n",
+			})
+			rcat := warmWatchedCatalog(t, rh)
+			rh.owners.Catalog = rcat
+			rh.owners.PlanMode = PlanModeAuto
+			rh.owners.indexedPageSize = 2
+			// Initial tree has 10 entries (fits under 18); adding 20 files mid-run
+			// pushes the resumed walk over 18.
+			rh.owners.overrides = map[string]int64{"traversal_visits": 18}
+			triggered := false
+			rh.owners.onIndexedPage = func(pageNum int) {
+				if pageNum == 1 && !triggered {
+					triggered = true
+					for i := range 20 {
+						_ = os.WriteFile(filepath.Join(rh.root, fmt.Sprintf("d/extra_%02d.go", i)), []byte("x\n"), 0o644)
+					}
+					rcat.InvalidateRoot(rh.root, "d")
+				}
+			}
+			defer func() { rh.owners.onIndexedPage = nil }()
+
+			r := rh.exec("", tc.argv...)
+			if !triggered {
+				t.Fatal("expected mid-iteration invalidation hook to fire")
+			}
+			r.refused(t, "resumed tight limit", "COMMAND_LIMIT_EXCEEDED")
+			lines := strings.Split(strings.TrimSpace(r.stdout), "\n")
+			seen := map[string]bool{}
+			for _, line := range lines {
+				if line == "" {
+					continue
+				}
+				if seen[line] {
+					t.Fatalf("duplicate line %q in resumed prefix %v", line, lines)
+				}
+				seen[line] = true
+			}
+		})
+	}
+}
+
+func TestWarm100kBaselineVsIndexed(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping 100k tree test in -short mode")
+	}
+	root := t.TempDir()
+	resolved, err := filepath.EvalSymlinks(root)
+	testutil.FailErr(t, "resolve temp root", err)
+
+	// Build 200 dirs x 500 files = 100,000 files + 10 scattered targets.
+	for d := range 200 {
+		dirPath := filepath.Join(resolved, fmt.Sprintf("pkg%03d", d))
+		testutil.FailErr(t, "mkdir", os.MkdirAll(dirPath, 0o755))
+		for f := range 500 {
+			p := filepath.Join(dirPath, fmt.Sprintf("file_%04d.txt", f))
+			testutil.FailErr(t, "write file", os.WriteFile(p, nil, 0o644))
+		}
+		if d%20 == 0 {
+			p := filepath.Join(dirPath, "target_needle.go")
+			testutil.FailErr(t, "write target", os.WriteFile(p, []byte("package target\n"), 0o644))
+		}
+	}
+
+	h := newHarness(t, nil)
+	h.root = resolved
+	h.tc.Source.Roots[0].Path = resolved
+
+	repochangetest.Acquire(t)
+	repochangetest.Watch(t, h.root)
+	cat := discoveryCatalog(t)
+	catRoot := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
+	deadline := time.Now().Add(90 * time.Second)
+	for {
+		reader, status, err := cat.Trees.OpenIndex(t.Context(), h.tc.Identity.ProjectID, catRoot, 5*time.Second)
+		testutil.FailErr(t, "open warm 100k catalog", err)
+		if reader != nil {
+			testutil.FailErr(t, "close warm 100k reader", reader.Close())
+		}
+		if status.State == sourcecatalog.StateReady && status.Complete && !status.Refreshing {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("100k catalog did not settle: %+v", status)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	logs := discoveryCapture(t)
+	sha := func(s string) string {
+		sum := sha256.Sum256([]byte(s))
+		return hex.EncodeToString(sum[:])
+	}
+
+	for _, tc := range []struct {
+		name string
+		argv []string
+	}{
+		{name: "100k-rg-files-selective", argv: []string{"rg", "--files", "-g", "*target_needle*"}},
+		{name: "100k-find-selective", argv: []string{"find", ".", "-type", "f", "-name", "target_needle.go"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h.owners.Catalog = cat
+			h.owners.PlanMode = PlanModeForceOff
+			t0 := time.Now()
+			offRun := h.exec("", tc.argv...)
+			offDur := time.Since(t0)
+			if offRun.err != nil || offRun.result.Status != 0 {
+				t.Fatalf("baseline failed: err=%v res=%+v", offRun.err, offRun.result)
+			}
+
+			h.owners.PlanMode = PlanModeAuto
+			t1 := time.Now()
+			onRun := h.exec("", tc.argv...)
+			onDur := time.Since(t1)
+			if onRun.err != nil || onRun.result.Status != 0 {
+				t.Fatalf("indexed failed: err=%v res=%+v", onRun.err, onRun.result)
+			}
+
+			if sha(offRun.stdout) != sha(onRun.stdout) || offRun.result.Status != onRun.result.Status {
+				t.Fatalf("100k parity mismatch: off=%q on=%q", offRun.stdout, onRun.stdout)
+			}
+			offWork := logs.records[offRun.execution]
+			onWork := logs.records[onRun.execution]
+			if onWork["indexed_plans"] < 1 {
+				t.Fatalf("expected indexed_plans >= 1, got %v", onWork)
+			}
+			if onWork["entries"] > offWork["entries"]/10 {
+				t.Fatalf("failed >=90%% reduction: on=%d off=%d", onWork["entries"], offWork["entries"])
+			}
+			if onWork["directory_live_lists"] != 0 {
+				t.Fatalf("expected 0 directory_live_lists, got %d", onWork["directory_live_lists"])
+			}
+			t.Logf("%s: off=%v on=%v (%.1fx) | entries %d -> %d (%.3f%% reduction) | metadata_reads %d -> %d | dir_live_lists %d -> %d | dir_reuses %d -> %d | rows_examined=%d candidates=%d",
+				tc.name, offDur, onDur, float64(offDur)/float64(max(1, onDur)),
+				offWork["entries"], onWork["entries"],
+				100.0*(1.0-float64(onWork["entries"])/float64(offWork["entries"])),
+				offWork["entry_metadata_reads"], onWork["entry_metadata_reads"],
+				offWork["directory_live_lists"], onWork["directory_live_lists"],
+				offWork["directory_reuses"], onWork["directory_reuses"],
+				onWork["indexed_rows_examined"], onWork["indexed_candidates"])
+		})
+	}
+}

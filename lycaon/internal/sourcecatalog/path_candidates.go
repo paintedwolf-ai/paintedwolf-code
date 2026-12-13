@@ -606,6 +606,34 @@ func (it *PathCandidateIterator) SubtreeEntryCount(ctx context.Context) (int64, 
 	return count, true, nil
 }
 
+// RootEntryCount returns the total count of indexed descendant entries across
+// the entire root generation and whether the root is measured.
+func (it *PathCandidateIterator) RootEntryCount(ctx context.Context) (int64, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, false, err
+	}
+	if it == nil || it.reader == nil || it.proof.Retired || !it.proof.AncestorsValid {
+		return 0, false, nil
+	}
+	if it.status.State != StateReady || !it.status.Complete || it.status.Refreshing || it.status.Error != "" {
+		return 0, false, nil
+	}
+	cov, err := it.reader.Coverage(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	if !cov.DiscoveryComplete || cov.Refreshing || cov.Error != "" || cov.BoundedDirectories > 0 {
+		return 0, false, nil
+	}
+	var count int64
+	err = it.reader.tx.QueryRowContext(ctx, "SELECT count(*) FROM nodes WHERE indexed=1 AND path<>'.'").Scan(&count)
+	it.recordExamined(1)
+	if err != nil {
+		return 0, false, err
+	}
+	return count, true, nil
+}
+
 // RecordFrontierVisit records live traversal visits against the iterator and
 // root telemetry counters without affecting catalog pass counters.
 func (it *PathCandidateIterator) RecordFrontierVisit(n int64) {
