@@ -25,6 +25,7 @@ type Condition struct {
 	Code         string        `json:"code,omitempty"`
 	Handles      []string      `json:"handles,omitempty"`
 	Handle       string        `json:"handle,omitempty"`
+	IdleMS       int           `json:"idle_ms,omitempty"`
 	Cursor       *int64        `json:"cursor,omitempty"`
 	URL          string        `json:"url,omitempty"`
 	Method       string        `json:"method,omitempty"`

@@ -125,6 +125,25 @@ func (r *Registry) State(sessionID, handle string) (known, running bool) {
 	return true, proc.running
 }
 
+// OutputActivity reports session-scoped job or PTY liveness and latest
+// monotonic producer activity for wait(output_idle).
+func (r *Registry) OutputActivity(sessionID, handle string) (known, running, hasOutput bool, lastActivity time.Time) {
+	if r == nil {
+		return false, false, false, time.Time{}
+	}
+	r.jobs.mu.Lock()
+	proc := r.jobs.sessions[strings.TrimSpace(sessionID)][strings.TrimSpace(handle)]
+	if proc == nil {
+		r.jobs.mu.Unlock()
+		return false, false, false, time.Time{}
+	}
+	running = proc.running
+	buf := proc.buffer
+	r.jobs.mu.Unlock()
+	hasOutput, lastActivity = buf.Activity()
+	return true, running, hasOutput, lastActivity
+}
+
 // HasRunning includes awaited jobs as well as visible background jobs.
 func (r *Registry) HasRunning(sessionID string) bool {
 	return r.HasRunningHandles(sessionID, nil)

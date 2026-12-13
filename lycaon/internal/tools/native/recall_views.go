@@ -27,6 +27,8 @@ type DomainViewBindings struct {
 	WorkerHistory  DomainReaderFunc
 	SharedFindings DomainReaderFunc
 	WorkflowReview DomainReaderFunc
+	JobOutput      DomainReaderFunc
+	TerminalOutput DomainReaderFunc
 }
 
 // WithRecallToolContext attaches the invocation's ToolContext to ctx so bound
@@ -83,6 +85,8 @@ func BindRecallDomainViews(svc *recall.Service, bindings DomainViewBindings) err
 		"worker.history":  bindings.WorkerHistory,
 		"shared.findings": bindings.SharedFindings,
 		"workflow.review": bindings.WorkflowReview,
+		"job.output":      bindings.JobOutput,
+		"terminal.output": bindings.TerminalOutput,
 	}
 	for viewName, reader := range readers {
 		if reader == nil {
@@ -134,6 +138,8 @@ func BindRecallRecordViews(svc *recall.Service, reg *tools.DefaultRegistry) erro
 		WorkerHistory:  delegate("worker_history"),
 		SharedFindings: delegate("read_findings"),
 		WorkflowReview: delegate("read_review"),
+		JobOutput:      delegate("command_output"),
+		TerminalOutput: delegate("terminal_read"),
 	})
 }
 
@@ -186,6 +192,26 @@ func buildCanonicalNextRequests(reg *recall.RecordRegistry, view string, params 
 			if asg, ok := params["assignment_id"].(string); ok && strings.TrimSpace(asg) != "" {
 				nextParams["assignment_id"] = asg
 			}
+		}
+	case "job.output":
+		handle, _ := obj["handle"].(string)
+		if handle == "" {
+			handle, _ = params["handle"].(string)
+		}
+		running, _ := obj["running"].(bool)
+		nextCursor, hasNext := obj["next_cursor"].(string)
+		if strings.TrimSpace(handle) != "" && running && strings.TrimSpace(nextCursor) != "" && hasNext {
+			nextParams = map[string]any{"handle": handle, "cursor": nextCursor}
+		}
+	case "terminal.output":
+		id, _ := obj["id"].(string)
+		if id == "" {
+			id, _ = params["id"].(string)
+		}
+		running, _ := obj["running"].(bool)
+		pageCont, _ := obj["page_continuation"].(bool)
+		if strings.TrimSpace(id) != "" && (running || pageCont) {
+			nextParams = map[string]any{"id": id}
 		}
 	}
 	if nextParams == nil {

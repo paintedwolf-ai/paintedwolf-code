@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -20,6 +21,7 @@ type WaitSubscriptionsDeps struct {
 	ObserveProcess            func(sessionID, handle string)
 	ProcessRunning            func(sessionID string, handles []string) bool
 	ProcessState              func(sessionID, handle string) (known, running bool)
+	OutputActivity            func(sessionID, handle string) (known, running, hasOutput bool, lastActivity time.Time)
 	ProcessSubject            func(sessionID, handle string) string
 	ScanCycleOpen             func(ctx context.Context, sessionID string) bool
 	WorkerCycleIdle           WorkerCycleIdle

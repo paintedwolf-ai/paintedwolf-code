@@ -3,6 +3,7 @@ package bgprocess
 import (
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -21,12 +22,14 @@ type OutputChunk struct {
 
 // RingBuffer stores recent process output with a byte cap.
 type RingBuffer struct {
-	mu         sync.Mutex
-	chunks     []OutputChunk
-	nextCursor int64
-	totalBytes int
-	maxBytes   int
-	truncated  bool
+	mu           sync.Mutex
+	chunks       []OutputChunk
+	nextCursor   int64
+	totalBytes   int
+	maxBytes     int
+	truncated    bool
+	hasOutput    bool
+	lastActivity time.Time
 }
 
 func NewRingBuffer(maxBytes int) *RingBuffer {
@@ -60,7 +63,22 @@ func (b *RingBuffer) AppendWithOrigin(stream string, p []byte, hostOrigin bool) 
 		HostOrigin: hostOrigin,
 	})
 	b.totalBytes += len(text)
+	if !hostOrigin {
+		b.hasOutput = true
+		b.lastActivity = time.Now()
+	}
 	return start
+}
+
+// Activity reports whether producer bytes were ever appended and the monotonic
+// timestamp of the latest producer write (including evicted or suppressed bytes).
+func (b *RingBuffer) Activity() (hasOutput bool, lastActivity time.Time) {
+	if b == nil {
+		return false, time.Time{}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.hasOutput, b.lastActivity
 }
 
 // Head returns the cursor of the oldest retained byte.

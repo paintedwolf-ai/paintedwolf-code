@@ -128,6 +128,14 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 				return string(out), err
 			}
 		}
+		if winner, ready := loop.firstSatisfiedOutputIdle(tctx.Identity.SessionID, request.Conditions); ready {
+			retStatus = string(WaitTriggerOutputIdle)
+			if len(winner.Handles) > 0 {
+				retHandle = winner.Handles[0]
+			}
+			out, err := literaljson.Marshal(WaitToolResult{Status: string(WaitTriggerOutputIdle), Conditions: []awaitstore.Condition{winner}})
+			return string(out), err
+		}
 		resume := request.Resume
 		timeoutMS := request.TimeoutMS
 		reason := request.Reason
@@ -254,6 +262,9 @@ func prepareWaitRequest(ctx context.Context, loop *WaitSubscriptions, deps WaitT
 		return waitRequest{}, err
 	}
 	if err := validateConditionAuthority(request.Conditions, tctx); err != nil {
+		return waitRequest{}, err
+	}
+	if err := validateOutputIdleHandles(loop, tctx.Identity.SessionID, request.Conditions); err != nil {
 		return waitRequest{}, err
 	}
 	if request.UntilComplete {

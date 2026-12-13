@@ -63,10 +63,17 @@ func PruneWaitConditionSchema(schema map[string]any, allowed []string) map[strin
 	kind, _ := itemProperties["kind"].(map[string]any)
 	if kind != nil {
 		values := make([]any, 0, len(allowed))
+		allowOutputIdle := false
 		for _, value := range allowed {
 			values = append(values, value)
+			if value == "output_idle" {
+				allowOutputIdle = true
+			}
 		}
 		kind["enum"] = values
+		if !allowOutputIdle {
+			delete(itemProperties, "idle_ms")
+		}
 	}
 	return cloned
 }

@@ -35,7 +35,7 @@ schema:
         properties:
           kind:
             type: string
-            enum: [next_worker_done, all_workers_idle, overlay_promote_pending, scan_done, process_done, watch_match, http_ready, port_ready]
+            enum: [next_worker_done, all_workers_idle, overlay_promote_pending, scan_done, process_done, output_idle, watch_match, http_ready, port_ready]
             description: "Event or readiness probe."
           handles:
             type: array
@@ -43,8 +43,13 @@ schema:
             uniqueItems: true
             items: {type: string, minLength: 1}
             description: >-
-              process_done command handles, watch_match watch handles, or next_worker_done worker
-              names. Omit for any where allowed.
+              process_done command handles, output_idle (exactly 1 job or PTY handle), watch_match
+              watch handles, or next_worker_done worker names. Omit for any where allowed.
+          idle_ms:
+            type: integer
+            minimum: 1
+            maximum: 30000
+            description: "output_idle only; monotonic quiet window in milliseconds (1–30000)."
           url: {type: string, description: http_ready only; required absolute HTTP(S) health URL.}
           method: {type: string, enum: [GET, HEAD], default: GET, description: http_ready only; probe method.}
           status_min: {type: integer, minimum: 100, maximum: 599, default: 200, description: http_ready only; lowest satisfying status.}

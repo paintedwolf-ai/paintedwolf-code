@@ -1,7 +1,9 @@
 package loopwake
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"strconv"
@@ -110,6 +112,12 @@ func resolveConditions(raw any) (waitSubscription, error) {
 				return waitSubscription{}, err
 			}
 			condition = parsed
+		case WaitTriggerOutputIdle:
+			parsed, err := ParseOutputIdleCondition(obj)
+			if err != nil {
+				return waitSubscription{}, err
+			}
+			condition = parsed
 		case WaitTriggerTimer, WaitTriggerNextWorkerDone, WaitTriggerAllWorkersIdle, WaitTriggerOverlayPromote,
 			WaitTriggerScanDone, WaitTriggerProcessDone, WaitTriggerWatchMatch, WaitTriggerProgramDone:
 		}
@@ -131,6 +139,9 @@ func validateConditionShape(trigger WaitTrigger, obj map[string]any) error {
 	switch trigger {
 	case WaitTriggerProcessDone, WaitTriggerNextWorkerDone, WaitTriggerWatchMatch:
 		allowed["handles"] = true
+	case WaitTriggerOutputIdle:
+		allowed["handles"] = true
+		allowed["idle_ms"] = true
 	case WaitTriggerHTTPReady:
 		for _, field := range []string{"url", "method", "status_min", "status_max", "port"} {
 			allowed[field] = true
@@ -209,6 +220,61 @@ func ParsePortReadyCondition(obj map[string]any) (awaitstore.Condition, error) {
 	return awaitstore.Condition{Kind: "port_ready", Host: host, Port: uint16(port)}, nil
 }
 
+const (
+	minOutputIdleMS = 1
+	maxOutputIdleMS = 30000
+)
+
+// ParseOutputIdleCondition validates and normalizes an output_idle condition.
+func ParseOutputIdleCondition(obj map[string]any) (awaitstore.Condition, error) {
+	rawHandles, hasHandles := obj["handles"]
+	if !hasHandles {
+		return awaitstore.Condition{}, fmt.Errorf("output_idle requires handles with exactly 1 handle")
+	}
+	handles, err := ResolveProcessHandlesArgs(rawHandles)
+	if err != nil {
+		return awaitstore.Condition{}, fmt.Errorf("output_idle: %w", err)
+	}
+	if len(handles) != 1 {
+		return awaitstore.Condition{}, fmt.Errorf("output_idle requires handles with exactly 1 handle")
+	}
+	rawIdle, hasIdle := obj["idle_ms"]
+	if !hasIdle {
+		return awaitstore.Condition{}, fmt.Errorf("output_idle requires integer idle_ms in %d..%d", minOutputIdleMS, maxOutputIdleMS)
+	}
+	idleMS, ok := exactIntValue(rawIdle)
+	if !ok || idleMS < minOutputIdleMS || idleMS > maxOutputIdleMS {
+		return awaitstore.Condition{}, fmt.Errorf("output_idle idle_ms must be an integer in %d..%d", minOutputIdleMS, maxOutputIdleMS)
+	}
+	return awaitstore.Condition{
+		Kind:    string(WaitTriggerOutputIdle),
+		Handles: handles,
+		IdleMS:  idleMS,
+	}, nil
+}
+
+func exactIntValue(raw any) (int, bool) {
+	switch value := raw.(type) {
+	case int:
+		return value, true
+	case int64:
+		return int(value), true
+	case float64:
+		if math.IsNaN(value) || math.IsInf(value, 0) || math.Trunc(value) != value {
+			return 0, false
+		}
+		return int(value), true
+	case json.Number:
+		n, err := value.Int64()
+		if err != nil {
+			return 0, false
+		}
+		return int(n), true
+	default:
+		return 0, false
+	}
+}
+
 func intValue(raw any, fallback int) int {
 	switch value := raw.(type) {
 	case int:
@@ -235,7 +301,7 @@ func conditionsFromTriggers(triggers []WaitTrigger, processHandles, workerHandle
 		case WaitTriggerNextWorkerDone:
 			condition.Handles = append([]string(nil), workerHandles...)
 		case WaitTriggerTimer, WaitTriggerAllWorkersIdle, WaitTriggerOverlayPromote, WaitTriggerScanDone,
-			WaitTriggerWatchMatch, WaitTriggerHTTPReady, WaitTriggerPortReady, WaitTriggerProgramDone:
+			WaitTriggerOutputIdle, WaitTriggerWatchMatch, WaitTriggerHTTPReady, WaitTriggerPortReady, WaitTriggerProgramDone:
 		}
 		out = append(out, condition)
 	}
