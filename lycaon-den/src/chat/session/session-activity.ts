@@ -3,9 +3,12 @@ import { isWorkerStatusExecuting } from "../../api/vocab-groups.generated.ts";
 import type { AppStore, LlmTurnActivity, SessionActivity } from "../../store/app-state-model.ts";
 
 const ACTIVITY_LEASE_IS_LIVE = {
-  thinking: true,
-  tool: true,
+  preparing_context: true,
+  running_tool: true,
+  starting_workflow: true,
   awaiting_wake: false,
+  deciding: true,
+  indexing_credentials: true,
 } as const satisfies Record<ActivityEvent["kind"], boolean>;
 
 export function isWorkerTaskActive(

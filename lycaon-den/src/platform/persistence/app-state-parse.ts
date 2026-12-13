@@ -360,14 +360,14 @@ const SESSION_MODES = {
 const PROJECT_ROOT_KINDS = {
   draft: true,
   attached: true,
-} as const satisfies Record<Project["roots"][number]["kind"], true>;
+} as const satisfies Record<CachedProject["roots"][number]["kind"], true>;
 
 const PROMOTION_PHASES = {
   queued: true,
   staged: true,
   installed: true,
   committed: true,
-} as const satisfies Record<NonNullable<Project["promotion"]>["phase"], true>;
+} as const satisfies Record<NonNullable<CachedProject["promotion"]>["phase"], true>;
 
 function parseChat(value: unknown): DenChatPrefs | undefined {
   if (typeof value !== "object" || value === null) return undefined;

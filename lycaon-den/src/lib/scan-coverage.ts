@@ -1,7 +1,6 @@
 import { formatScanStatus, isTerminalScanStatus } from "./scan-display.ts";
 import type {
   CodeScan,
-  CodeScanStatus,
   ScanCoverageStatus,
   SecurityFinding,
   SecurityFullPass,

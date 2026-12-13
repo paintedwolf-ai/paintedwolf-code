@@ -595,7 +595,7 @@ export async function textToComposerAttachment(
 /** Unrecognized upload failures map to attachment_unavailable. */
 export function attachmentRejectCode(err: unknown): AttachmentRejectCode {
   const code = (err as { code?: string } | undefined)?.code;
-  if (isApiErrorCodeAttachmentRefusal(code) && Object.hasOwn(REJECT_MESSAGES, code)) {
+  if (code !== undefined && isApiErrorCodeAttachmentRefusal(code) && Object.hasOwn(REJECT_MESSAGES, code)) {
     return code as AttachmentRejectCode;
   }
   return "attachment_unavailable";
