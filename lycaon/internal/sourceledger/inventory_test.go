@@ -261,3 +261,47 @@ func TestEnsureInventoryReopensAfterEpochAdvance(t *testing.T) {
 		t.Fatalf("want complete after re-ensure, got %+v", state)
 	}
 }
+
+func TestEnsureInventorySkipsSupersededRootsGenerationAndDeletedProject(t *testing.T) {
+	st, ctx := openLedger(t)
+	detached := t.TempDir()
+	surviving := t.TempDir()
+	t.Cleanup(func() {
+		repochange.CloseRoot(detached)
+		repochange.CloseRoot(surviving)
+	})
+	_, err := st.sqlDB.ExecContext(ctx, `UPDATE projects SET roots_generation = 2 WHERE id = ?`, "p1")
+	testutil.FailErr(t, "advance roots_generation", err)
+
+	// A stale pre-detach request must not run or reopen a watcher on the departed root.
+	testutil.FailErr(t, "stale generation ensure", st.Inventory.EnsureInventory(ctx, InventoryRequest{
+		ProjectID:       "p1",
+		RootsGeneration: 1,
+		Roots:           []RootSpec{{ID: "detached", Path: detached}},
+	}))
+	if cov := repochange.Coverage(detached); cov.Watching {
+		t.Fatalf("stale inventory request reopened detached watcher: %+v", cov)
+	}
+
+	// A deleted project request must likewise be ignored without opening a watcher.
+	testutil.FailErr(t, "deleted project ensure", st.Inventory.EnsureInventory(ctx, InventoryRequest{
+		ProjectID:       "deleted-project",
+		RootsGeneration: 0,
+		Roots:           []RootSpec{{ID: "detached", Path: detached}},
+	}))
+	if cov := repochange.Coverage(detached); cov.Watching {
+		t.Fatalf("deleted project inventory request opened watcher: %+v", cov)
+	}
+
+	// Current generation still reconciles normally.
+	testutil.FailErr(t, "current generation ensure", st.Inventory.EnsureInventory(ctx, InventoryRequest{
+		ProjectID:       "p1",
+		RootsGeneration: 2,
+		Roots:           []RootSpec{{ID: "surviving", Path: surviving}},
+	}))
+	state, err := st.Inventory.InventoryState(ctx, "p1", "", 2)
+	testutil.FailErr(t, "state after current generation", err)
+	if !state.Complete || state.CompletedGeneration != 2 {
+		t.Fatalf("current generation state = %+v, want complete at gen 2", state)
+	}
+}

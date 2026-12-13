@@ -64,6 +64,7 @@ type credentialIndex struct {
 	stop     func()
 	onScan   func(rootPath, path string)
 
+	admitMu   sync.Mutex
 	mu        sync.Mutex
 	roots     map[string]*credentialRoot
 	forgotten map[string]struct{}
@@ -216,6 +217,8 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 
 // admit reconciles the project's attached roots and schedules each stale one.
 func (i *credentialIndex) admit(ctx context.Context, projectID string) ([]*credentialRoot, error) {
+	i.admitMu.Lock()
+	defer i.admitMu.Unlock()
 	rows, err := i.files.queries.ListProjectRoots(ctx, projectID)
 	if err != nil {
 		return nil, err
