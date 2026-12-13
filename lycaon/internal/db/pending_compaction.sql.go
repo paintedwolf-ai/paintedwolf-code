@@ -34,13 +34,13 @@ WHERE session_id = ?1
 `
 
 type DeletePendingCompactionEnrichmentCASParams struct {
-	SessionID               string         `json:"session_id"`
-	SourceGeneration        int64          `json:"source_generation"`
-	EpisodeID               string         `json:"episode_id"`
-	ChunkRevision           int64          `json:"chunk_revision"`
-	CoveredThroughOrd       int64          `json:"covered_through_ord"`
-	CoveredThroughMessageID sql.NullString `json:"covered_through_message_id"`
-	SourceSeq               int64          `json:"source_seq"`
+	SessionID               string      `json:"session_id"`
+	SourceGeneration        int64       `json:"source_generation"`
+	EpisodeID               string      `json:"episode_id"`
+	ChunkRevision           int64       `json:"chunk_revision"`
+	CoveredThroughOrd       int64       `json:"covered_through_ord"`
+	CoveredThroughMessageID interface{} `json:"covered_through_message_id"`
+	SourceSeq               int64       `json:"source_seq"`
 }
 
 func (q *Queries) DeletePendingCompactionEnrichmentCAS(ctx context.Context, arg DeletePendingCompactionEnrichmentCASParams) (int64, error) {
@@ -74,23 +74,9 @@ FROM pending_compaction_enrichments
 WHERE session_id = ?
 `
 
-type GetPendingCompactionEnrichmentRow struct {
-	SessionID               string         `json:"session_id"`
-	SourceGeneration        int64          `json:"source_generation"`
-	EpisodeID               string         `json:"episode_id"`
-	ChunkRevision           int64          `json:"chunk_revision"`
-	CoveredThroughOrd       int64          `json:"covered_through_ord"`
-	CoveredThroughMessageID sql.NullString `json:"covered_through_message_id"`
-	SourceSeq               int64          `json:"source_seq"`
-	ViewJson                string         `json:"view_json"`
-	TokensBefore            int64          `json:"tokens_before"`
-	TokensAfter             int64          `json:"tokens_after"`
-	CreatedAt               string         `json:"created_at"`
-}
-
-func (q *Queries) GetPendingCompactionEnrichment(ctx context.Context, sessionID string) (GetPendingCompactionEnrichmentRow, error) {
+func (q *Queries) GetPendingCompactionEnrichment(ctx context.Context, sessionID string) (PendingCompactionEnrichments, error) {
 	row := q.db.QueryRowContext(ctx, getPendingCompactionEnrichment, sessionID)
-	var i GetPendingCompactionEnrichmentRow
+	var i PendingCompactionEnrichments
 	err := row.Scan(
 		&i.SessionID,
 		&i.SourceGeneration,
@@ -149,6 +135,9 @@ func (q *Queries) ListSessionPendingCompactionSpillRefs(ctx context.Context, ses
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
