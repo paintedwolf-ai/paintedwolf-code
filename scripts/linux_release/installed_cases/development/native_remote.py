@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ...campaign.runtime import file_identity
 from ..app import InstalledApp
-from ..conversation_gui import _wait_session_idle
+from ..profile_observer import wait_session_idle
 from ..gui_host_approval import approve_gui_host_once
 from ..nix.remote import SCRIPT, select, successful
 from ..nix_workflows import witness
@@ -59,7 +59,7 @@ def run_phase(turn, provider, fixture, mode):
         raise CaseFailed('installed remote builder command did not complete')
     project_id = turn.observations['project_id']
     invocation = command_receipt(turn.app, project_id, turn.session_id, calls[0].get('tool_call_id'))
-    if not _wait_session_idle(turn.app, project_id, turn.session_id)[0]:
+    if not wait_session_idle(turn.app, project_id, turn.session_id)[0]:
         raise CaseFailed('installed remote builder session did not settle')
     return {'native': witness(turn, nonce), 'turn': turn.observations, 'invocation': invocation,
             'provider': provider.observations[start:]}

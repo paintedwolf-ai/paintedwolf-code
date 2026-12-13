@@ -220,6 +220,7 @@ def _probe_graphics_renderer(env: dict | None = None) -> dict:
     """Bind the host classification to the device of its active EGL display."""
     raw = _run_probe_command(
         [sys.executable, str(Path(__file__).resolve().parents[1] / "graphics_device.py")],
+        timeout=10,
         env=env,
     )
     row = json.loads(raw) if raw else {}

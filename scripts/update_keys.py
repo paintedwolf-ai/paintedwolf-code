@@ -143,13 +143,14 @@ def bundler_config(registry: dict) -> dict:
 
 
 if __name__ == "__main__":
-    print(json.dumps(bundler_config(load_registry())))
-
-if __name__ == "__main__":
     import argparse
-    parser = argparse.ArgumentParser(description="Print declared release feed keys")
-    parser.add_argument("generation", type=int)
-    parser.add_argument("channel", nargs="?", choices=release_channels())
-    args = parser.parse_args()
-    for name in [args.channel] if args.channel else release_channels():
-        print(feed_key(name, args.generation))
+    import sys
+    if len(sys.argv) == 1:
+        print(json.dumps(bundler_config(load_registry())))
+    else:
+        parser = argparse.ArgumentParser(description="Print declared release feed keys")
+        parser.add_argument("generation", type=int)
+        parser.add_argument("channel", nargs="?", choices=release_channels())
+        args = parser.parse_args()
+        for name in [args.channel] if args.channel else release_channels():
+            print(feed_key(name, args.generation))
