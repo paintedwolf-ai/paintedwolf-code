@@ -281,3 +281,44 @@ func TestCompactSpillBannerUsesStructuredReachabilityAndResolvesStoredPayload(t 
 		}
 	})
 }
+
+// TestTruncateToolResultForSessionStructuredJSONNeverByteCut verifies that the
+// upstream spill/truncation path:
+//  1. fits an already-fitting structured JSON preview cleanly under the compact
+//     banner budget without byte-cutting JSON, and
+//  2. emits an explicit TOOL_RESULT_TOO_LARGE refusal when a small positive body
+//     budget cannot fit the structured JSON object.
+func TestTruncateToolResultForSessionStructuredJSONNeverByteCut(t *testing.T) {
+	dataDir := t.TempDir()
+	loop := NewPromptLoopForTest(PromptLoopDeps{
+		Closeout: CloseoutDeps{HintConfig: loadCoordinatorTestHintConfig(t)},
+		Tools:    ToolsDeps{DataDir: dataDir},
+	})
+	sess := &api.Session{ID: "s-json-spill", ProjectID: "p-json-spill"}
+
+	// 1. Small positive body budget unable to fit structured JSON must fail closed
+	//    with TOOL_RESULT_TOO_LARGE rather than byte-cutting JSON into invalid syntax.
+	unshrinkable := `{"program_id":"00000000-0000-0000-0000-000000000001","state":"completed","status":0,"stdout":"` + strings.Repeat("x", 600) + `"}`
+	gotRefuse := loop.Tools.truncateToolResultForSession(t.Context(), "command", toolResultStorageProjection{content: unshrinkable}, unshrinkable, 240, 0, sess)
+	if gotRefuse.reject == nil || gotRefuse.reject.Code != tooloutput.ToolResultTooLargeCode {
+		t.Fatalf("small positive budget unable to fit JSON must reject with %s, got content=%q reject=%+v",
+			tooloutput.ToolResultTooLargeCode, gotRefuse.content, gotRefuse.reject)
+	}
+
+	// 2. Compact-banner budget where WireSpillToolOutput's fitted JSON already
+	//    fits under compactBudget must emit valid JSON + compact banner <= cap.
+	gotCompact := loop.Tools.truncateToolResultForSession(t.Context(), "command", toolResultStorageProjection{content: unshrinkable}, unshrinkable, 520, 0, sess)
+	if gotCompact.reject != nil {
+		t.Fatalf("unexpected reject at 520-byte cap: %+v", gotCompact.reject)
+	}
+	if len(gotCompact.content) > 520 {
+		t.Fatalf("len=%d exceeds 520 cap: %q", len(gotCompact.content), gotCompact.content)
+	}
+	if !strings.Contains(gotCompact.content, "Code: TOOL_OUTPUT_TRUNCATED") {
+		t.Fatalf("missing TOOL_OUTPUT_TRUNCATED banner: %q", gotCompact.content)
+	}
+	sep := strings.LastIndex(gotCompact.content, "\n\n")
+	if sep <= 0 || !tooloutput.IsStructuredToolJSON(gotCompact.content[:sep]) {
+		t.Fatalf("expected valid structured JSON before banner, got %q", gotCompact.content)
+	}
+}

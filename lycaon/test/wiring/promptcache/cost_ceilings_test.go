@@ -1055,8 +1055,6 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 		}))
 		defer srv.Close()
 
-		t.Setenv("LYCAON_LLM_MOCK", "0")
-
 		hostDir := t.TempDir()
 		wiring.CleanupBundledRuntime(t, filepath.Join(hostDir, "config"))
 		// Seed a fresh offline v2 LiteLLM pricing cache in the host pricing cache
@@ -1091,6 +1089,9 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 		// the loopback anthropic provider and bind global coordinator/lite policy
 		// to (routeID, modelID) BEFORE pre-send pricing lookup and session creation.
 		h := wiring.BuildForTestAt(t, hostDir, wiring.WithProductionCostPricer())
+		// Clear LYCAON_LLM_MOCK AFTER boot so RoutingClient routes through
+		// LLMService.Registry without triggering startup model-feed reloads.
+		t.Setenv("LYCAON_LLM_MOCK", "0")
 
 		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
 		defer cancel()

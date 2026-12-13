@@ -265,8 +265,15 @@ func (l *toolInvocations) truncateToolResultForSession(
 	if overlayPromote {
 		hintVars["overlay_id"] = toolOutputField(durableContent, "result_handle")
 		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, compaction.OverlayPromoteSpillCode, hintVars)
+		fitted := fitTruncatedToolOutputWithBanner(out.Preview, durableContent, compaction.OverlayPromoteSpillCode, hint, compactFacts, maxBytes)
+		if fitted == "" {
+			return toolResultProjection{reject: &toolrejection.ToolReject{
+				Code: tooloutput.ToolResultTooLargeCode,
+				Data: map[string]any{"bytes": out.OriginalBytes, "cap": maxBytes, "reason": "structured_json_cannot_fit_cap"},
+			}}
+		}
 		return toolResultProjection{
-			content: fitTruncatedToolOutputWithBanner(out.Preview, durableContent, compaction.OverlayPromoteSpillCode, hint, compactFacts, maxBytes),
+			content: fitted,
 			limit:   agentpresence.OutputLimit{Spilled: true},
 		}.withCode(compaction.OverlayPromoteSpillCode)
 	}
@@ -277,8 +284,15 @@ func (l *toolInvocations) truncateToolResultForSession(
 	}
 
 	hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, hintCode, hintVars)
+	fitted := fitTruncatedToolOutputWithBanner(out.Preview, durableContent, hintCode, hint, compactFacts, maxBytes)
+	if fitted == "" {
+		return toolResultProjection{reject: &toolrejection.ToolReject{
+			Code: tooloutput.ToolResultTooLargeCode,
+			Data: map[string]any{"bytes": out.OriginalBytes, "cap": maxBytes, "reason": "structured_json_cannot_fit_cap"},
+		}}
+	}
 	return toolResultProjection{
-		content: fitTruncatedToolOutputWithBanner(out.Preview, durableContent, hintCode, hint, compactFacts, maxBytes),
+		content: fitted,
 		limit:   agentpresence.OutputLimit{Spilled: true},
 	}.withCode(hintCode)
 }
@@ -320,6 +334,9 @@ func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint stri
 		jsonCandidate = structuredSource
 	}
 	if tooloutput.IsStructuredToolJSON(jsonCandidate) {
+		if len(jsonCandidate) <= bodyBudget && len(jsonCandidate)+2+len(banner) <= maxBytes {
+			return jsonCandidate + "\n\n" + banner
+		}
 		if fitted, ok := tooloutput.FitWireJSON(jsonCandidate, bodyBudget); ok && len(fitted)+2+len(banner) <= maxBytes {
 			return fitted + "\n\n" + banner
 		}
@@ -327,11 +344,16 @@ func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint stri
 		// use the compact structured spill banner so valid JSON and preview fit.
 		if compact := compactOutputBanner(code, facts); len(compact) < len(banner) {
 			if compactBudget := maxBytes - len(compact) - 2; compactBudget > 0 {
+				if len(jsonCandidate) <= compactBudget && len(jsonCandidate)+2+len(compact) <= maxBytes {
+					return jsonCandidate + "\n\n" + compact
+				}
 				if fitted, ok := tooloutput.FitWireJSON(jsonCandidate, compactBudget); ok && len(fitted)+2+len(compact) <= maxBytes {
 					return fitted + "\n\n" + compact
 				}
 			}
 		}
+		// Never byte-cut known structured JSON; signal caller to emit explicit refusal.
+		return ""
 	}
 	base := strings.TrimSuffix(preview, runeclamp.TruncatedSuffix)
 	const suffix = runeclamp.TruncatedSuffix
