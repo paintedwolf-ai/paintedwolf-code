@@ -35,7 +35,7 @@ func TestAgentCommandLaunchCarriesTheToolchainEnvironment(t *testing.T) {
 	if launch.Environment != lycexec.EnvironmentReduced {
 		t.Fatalf("expected EnvironmentReduced, got %q", launch.Environment)
 	}
-	roots, err := confine.WriteRootsForBoundary("", nil, nil, "")
+	roots, err := confine.WriteRootsForBoundary(nil, nil, "")
 	if err != nil || !slices.Contains(roots, fspath.CanonicalPath(cacheBase)) {
 		t.Fatalf("cache convention %s is not a default write root: %v %v", cacheBase, roots, err)
 	}
