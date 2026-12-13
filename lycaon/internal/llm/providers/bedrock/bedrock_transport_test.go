@@ -542,3 +542,43 @@ func TestBedrockCompleteDeliveryUncertaintyAccounting(t *testing.T) {
 		}
 	})
 }
+
+func TestBedrockPreSendExpiredBudgetReturnsTypedOverloadedError(t *testing.T) {
+	srv, calls, _ := converseServer(t, func(w http.ResponseWriter) bool {
+		w.WriteHeader(http.StatusOK)
+		return true
+	})
+
+	now := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	policy := providerretry.ProviderHTTPRetry{
+		Capacity: &providerretry.ProviderCapacityMapping{
+			Statuses: []int{http.StatusServiceUnavailable},
+		},
+	}.BindCapacitySchedule(providerretry.CapacityRetrySchedule{
+		WindowMs:         1000,
+		InitialBackoffMs: 100,
+		MaxBackoffMs:     500,
+	}).BindClockAndSleep(func() time.Time { return now }, nil, nil)
+
+	// Anchor budget in the past so the capacity window is already expired before the first send.
+	ctx := providerretry.WithDeliveryBudget(
+		t.Context(),
+		providerretry.WithBudgetClock(func() time.Time { return now }),
+		providerretry.WithCapacityWindow(time.Second),
+	)
+	providerretry.RequestDeliveryBudget(ctx, nil).Anchor(now.Add(-2 * time.Second))
+
+	p := transportProvider(t, srv.URL, policy, time.Minute)
+	_, err := p.Complete(ctx, converseRequest)
+
+	overloaded, ok := failure.AsProviderOverloaded(err)
+	if !ok {
+		t.Fatalf("err = %v, want ProviderOverloadedError", err)
+	}
+	if overloaded.Status != http.StatusServiceUnavailable || overloaded.Attempts != 0 || overloaded.Detail != "" {
+		t.Fatalf("overloaded = %+v, want status=503 attempts=0 empty detail", overloaded)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("server calls = %d, want 0 (must not send after pre-send capacity expiry)", calls.Load())
+	}
+}

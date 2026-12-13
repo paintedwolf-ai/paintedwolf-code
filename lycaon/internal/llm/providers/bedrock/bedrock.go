@@ -160,10 +160,17 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 			return nil, admitErr
 		}
 		if capExpired {
-			lastCapFault, lastCapRetryAfter, _ := budget.CapacityFaultState()
-			fault = lastCapFault
-			retryAfter = lastCapRetryAfter
-			break
+			lastCapFault, lastCapRetryAfter, ok := budget.CapacityFaultState()
+			if !ok {
+				lastCapFault = providerretry.Fault{Kind: providerretry.FaultCapacity, Status: http.StatusServiceUnavailable}
+			}
+			var detail error
+			if lastCapFault.Err != nil {
+				detail = fmt.Errorf("bedrock: converse: %w", lastCapFault.Err)
+			}
+			err := providerretry.ExhaustedHTTPError(p.id, model, lastCapFault.Status, budget.Attempts(), detail)
+			p.httpRetry.ApplyRetryAfter(err, lastCapFault, lastCapRetryAfter)
+			return nil, err
 		}
 		obsCtx, readObs := httpclient.Observe(ctx)
 		started := time.Now()
