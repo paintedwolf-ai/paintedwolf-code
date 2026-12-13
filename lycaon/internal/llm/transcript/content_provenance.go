@@ -155,7 +155,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 		}
 		msg = stripAssistantTransportMarkers(msg)
 		parts := msg.ContentParts
-		if len(parts) == 0 && msg.Authority == api.ContentAuthorityNone {
+		if len(parts) == 0 && !contentPartIsInstruction(msg.Authority) {
 			parts = api.MessageTextParts(msg)
 		}
 		parts = projectSourceText(msg, parts)
