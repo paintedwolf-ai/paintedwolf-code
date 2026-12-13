@@ -542,16 +542,7 @@ EOF`},
 		if string(otherDisk) != ct02EditorOtherFixture {
 			t.Fatalf("restricted sibling file on disk changed:\n%s", string(otherDisk))
 		}
-		reopenResp := e.httpJSON(t, http.MethodPost, "/v1/projects/"+e.sess.ProjectID+"/editor-documents", wire.OpenEditorDocumentRequest{
-			ClientID: "ct02-editor-window",
-			RootID:   e.rootID,
-			Path:     "src/other.go",
-		})
-		if reopenResp.Code != http.StatusOK {
-			t.Fatalf("reopen sibling draft: status=%d body=%s", reopenResp.Code, reopenResp.Body.String())
-		}
-		var reopened wire.EditorDocument
-		testutil.FailErr(t, "decode reopened sibling doc", json.Unmarshal(reopenResp.Body.Bytes(), &reopened))
+		reopened := e.openDoc(t, "src/other.go")
 		if reopened.Revision != siblingDoc.Revision || !reopened.Dirty {
 			t.Fatalf("restricted sibling draft state drifted: before=%+v after=%+v", siblingDoc, reopened)
 		}
