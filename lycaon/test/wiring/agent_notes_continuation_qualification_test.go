@@ -1317,7 +1317,11 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			Status *int   `json:"status"`
 			Stdout string `json:"stdout"`
 		}
-		testutil.FailErr(t, "unmarshal canonical command envelope "+msg.ID, json.Unmarshal([]byte(msg.ToolResult.Content), &env))
+		rawEnvelope := msg.ToolResult.Content
+		if idx := strings.IndexByte(rawEnvelope, '{'); idx > 0 {
+			rawEnvelope = rawEnvelope[idx:]
+		}
+		testutil.FailErr(t, "unmarshal canonical command envelope "+msg.ID, json.Unmarshal([]byte(rawEnvelope), &env))
 		exp := canonicalHandleExpectation{
 			Command: cmdByHostCallID[msg.ToolResult.ToolCallID],
 			Stdout:  strings.TrimRight(env.Stdout, "\n"),
