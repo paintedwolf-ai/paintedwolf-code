@@ -12,9 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -276,8 +279,11 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 				t.Fatalf("pending repair did not survive SQLite close+reopen: got %+v want token %q", pending, token)
 			}
 
-			_, err = h2.Sessions.Manager.Submissions.LoopWake(t.Context(), sessionID)
-			testutil.FailErr(t, "LoopWake same intent for pending repair", err)
+			_, err = h2.Sessions.Manager.Submissions.HostTurnWithAdmission(
+				t.Context(), sessionID, store.PromptSubmissionOriginGroundingRetry,
+				promptinput.Input{Text: surface.HostLoopWakeSentinel}, nil,
+			)
+			testutil.FailErr(t, "HostTurn same intent for pending repair", err)
 
 			rec, err := h2.Store.MidTurnNoteRepairs.GetMidTurnNoteRepairByToken(t.Context(), sessionID, token)
 			testutil.FailErr(t, "load published repair", err)
@@ -326,8 +332,11 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 			h3 := BuildForTestAt(t, stateDir, WithLLMClient(script))
 			AttachDefaultAmbient(t, h3, t.Context(), sessionID)
 
-			_, err := h3.Sessions.Manager.Submissions.LoopWake(t.Context(), sessionID)
-			testutil.FailErr(t, "LoopWake same intent for accepted duplicate replay after eviction", err)
+			_, err := h3.Sessions.Manager.Submissions.HostTurnWithAdmission(
+				t.Context(), sessionID, store.PromptSubmissionOriginGroundingRetry,
+				promptinput.Input{Text: surface.HostLoopWakeSentinel}, nil,
+			)
+			testutil.FailErr(t, "HostTurn same intent for accepted duplicate replay after eviction", err)
 
 			rec, err := h3.Store.MidTurnNoteRepairs.GetMidTurnNoteRepairByToken(t.Context(), sessionID, token)
 			testutil.FailErr(t, "load repair by token after reopen+eviction", err)
@@ -650,7 +659,7 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 			},
 			{
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-					return []wire.ToolCall{{ID: "a11w-bg", Name: "command", Args: map[string]any{"command": "sh gated_job.sh &"}}}
+					return []wire.ToolCall{{ID: "a11w-bg", Name: "command", Args: map[string]any{"command": `{ sh gated_job.sh; } & echo "pid=$!"`}}}
 				},
 			},
 			{

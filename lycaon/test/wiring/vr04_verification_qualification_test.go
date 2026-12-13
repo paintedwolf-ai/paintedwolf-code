@@ -253,7 +253,7 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 				},
 			},
 			{
-				// Pre-spawn capability refusal: write_roots outside workspace triggers
+				// Pre-spawn capability refusal: invalid capability_request rejected inside
 				// ReviewProgramCallCapabilities -> recordPreSpawnObjectiveRefusal (0 executions!).
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
@@ -263,7 +263,7 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 							"command":            "sh fresh_docker_unit.sh",
 							"verification":       true,
 							"objective_id":       "p2",
-							"capability_request": map[string]any{"write_roots": []any{"/etc"}},
+							"capability_request": map[string]any{"write_roots": []any{"relative/not-absolute"}},
 						},
 					}}
 				},
@@ -630,12 +630,12 @@ func TestVR04_A4_ProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *testing
 				},
 			},
 			{
-				// Launch a real background watched job to capture its live handle.
+				// Launch a real unjoined background watched job to capture its live handle.
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
 						ID:   "a4-bg",
 						Name: "command",
-						Args: map[string]any{"command": "sh watched_job.sh &"},
+						Args: map[string]any{"command": `{ sh watched_job.sh; } & echo "pid=$!"`},
 					}}
 				},
 			},
@@ -1047,7 +1047,7 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 				return []wire.ToolCall{{
 					ID:   "a12-bg",
 					Name: "command",
-					Args: map[string]any{"command": "sh silent_fail.sh &"},
+					Args: map[string]any{"command": `{ sh silent_fail.sh; } & echo "pid=$!"`},
 				}}
 			},
 		},
