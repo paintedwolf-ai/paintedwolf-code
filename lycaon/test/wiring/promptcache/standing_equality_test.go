@@ -43,21 +43,16 @@ func (f standingEqCoordFrame) BuildCoordinatorTurnFrame(_ context.Context, _ str
 	return inject.CoordinatorTurnFrame{RunContext: f.ctx}, nil
 }
 
-func standingEqModuleRoot(t *testing.T) string {
-	t.Helper()
-	root := configlayout.FindModuleRoot()
-	if root == "" {
-		t.Fatal("configlayout.FindModuleRoot returned empty")
-	}
-	return root
-}
-
 var standingEqAnchorOnce sync.Once
 
 func newStandingEqAssemblyEngine(t *testing.T, loaded func(string) map[string]bool) *assembly.AssemblyEngine {
 	t.Helper()
 	standingEqAnchorOnce.Do(setupanchor.Install)
-	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: standingEqModuleRoot(t)})
+	root := configlayout.FindModuleRoot()
+	if root == "" {
+		t.Fatal("configlayout.FindModuleRoot returned empty")
+	}
+	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	rootsFn := func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
 		if sess == nil || strings.TrimSpace(sess.WorkspacePath) == "" {
 			return nil, 0, "", 0
