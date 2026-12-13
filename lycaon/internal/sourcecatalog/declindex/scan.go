@@ -2,9 +2,7 @@ package declindex
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -23,7 +21,7 @@ const (
 	// maxDeclarationFileBytes bounds single-file reads during declaration scanning.
 	maxDeclarationFileBytes int64 = 4 << 20
 	// defaultDeclForegroundBatchSize bounds per-transaction batching on foreground scans.
-	defaultDeclForegroundBatchSize = 256
+	defaultDeclForegroundBatchSize = 512
 )
 
 // declRevisionMatches compares a stored revision_key (size:mtime:ctime:mode)
@@ -67,7 +65,7 @@ func scanBatches(
 	scanWorkers := 1
 	recheckWorkers := 1
 	if !backgroundWarm {
-		recheckWorkers = min(max(runtime.GOMAXPROCS(0), 1), 8)
+		recheckWorkers = min(max(runtime.GOMAXPROCS(0), 1), 16)
 		if ce, ok := extractor.(ConcurrentDeclarationExtractor); ok && ce.ConcurrentSafe() {
 			scanWorkers = recheckWorkers
 		}
@@ -128,7 +126,8 @@ func scanBatches(
 					store.writeMu.Unlock()
 					return scanned, lastRev, pubErrors, pubReasons, pagedview.ErrExpired
 				}
-				rev, published, commitErr := applyUpdates(commitCtx, db, parserVersion, scanGen, verified, nil)
+				fastInsert := existingEmpty && store.genSeq.Load() == scanGen
+				rev, published, commitErr := applyUpdates(commitCtx, db, parserVersion, scanGen, verified, nil, fastInsert)
 				store.writeMu.Unlock()
 				if commitErr != nil {
 					return scanned, lastRev, pubErrors, pubReasons, commitErr
@@ -417,8 +416,8 @@ func scanOneFile(
 	}
 
 	// Enforce read-time byte ceiling strictly on actual bytes read (guards against
-	// files growing after stat).
-	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	// files growing after stat) while pre-sizing from the opened stat size.
+	data, err := readFileBounded(file, openedInfo.Size(), maxBytes)
 	if err != nil {
 		return fileUpdate{
 			path:        f.Path,
@@ -440,9 +439,6 @@ func scanOneFile(
 		}
 	}
 
-	sum := sha256.Sum256(data)
-	contentSHA := hex.EncodeToString(sum[:])
-
 	ext := extractor.ExtractDeclarations(ctx, f.Path, data)
 	if ctx.Err() != nil {
 		return fileUpdate{}
@@ -453,50 +449,46 @@ func scanOneFile(
 			msg = ext.Err.Error()
 		}
 		return fileUpdate{
-			path:          f.Path,
-			revisionKey:   revKey,
-			contentSHA256: contentSHA,
-			state:         DeclarationStateError,
-			errorMsg:      msg,
-			verifiedSeq:   verifiedSeq,
-			writeGen:      writeGen,
+			path:        f.Path,
+			revisionKey: revKey,
+			state:       DeclarationStateError,
+			errorMsg:    msg,
+			verifiedSeq: verifiedSeq,
+			writeGen:    writeGen,
 		}
 	}
 	if !ext.Supported || len(ext.Declarations) == 0 {
 		return fileUpdate{
-			path:          f.Path,
-			revisionKey:   revKey,
-			contentSHA256: contentSHA,
-			state:         DeclarationStateEmpty,
-			verifiedSeq:   verifiedSeq,
-			writeGen:      writeGen,
-			openedInfo:    openedInfo,
-			readBytes:     int64(len(data)),
+			path:        f.Path,
+			revisionKey: revKey,
+			state:       DeclarationStateEmpty,
+			verifiedSeq: verifiedSeq,
+			writeGen:    writeGen,
+			openedInfo:  openedInfo,
+			readBytes:   int64(len(data)),
 		}
 	}
 	rows := buildExtractedRows(f.Path, revKey, ext.Declarations)
 	if len(rows) == 0 {
 		return fileUpdate{
-			path:          f.Path,
-			revisionKey:   revKey,
-			contentSHA256: contentSHA,
-			state:         DeclarationStateEmpty,
-			verifiedSeq:   verifiedSeq,
-			writeGen:      writeGen,
-			openedInfo:    openedInfo,
-			readBytes:     int64(len(data)),
+			path:        f.Path,
+			revisionKey: revKey,
+			state:       DeclarationStateEmpty,
+			verifiedSeq: verifiedSeq,
+			writeGen:    writeGen,
+			openedInfo:  openedInfo,
+			readBytes:   int64(len(data)),
 		}
 	}
 	return fileUpdate{
-		path:          f.Path,
-		revisionKey:   revKey,
-		contentSHA256: contentSHA,
-		state:         DeclarationStateComplete,
-		verifiedSeq:   verifiedSeq,
-		writeGen:      writeGen,
-		rows:          rows,
-		openedInfo:    openedInfo,
-		readBytes:     int64(len(data)),
+		path:        f.Path,
+		revisionKey: revKey,
+		state:       DeclarationStateComplete,
+		verifiedSeq: verifiedSeq,
+		writeGen:    writeGen,
+		rows:        rows,
+		openedInfo:  openedInfo,
+		readBytes:   int64(len(data)),
 	}
 }
 
@@ -521,4 +513,33 @@ func buildExtractedRows(relPath, revKey string, decls []ExtractedDeclaration) []
 		})
 	}
 	return rows
+}
+
+func readFileBounded(file *os.File, sizeHint, maxBytes int64) ([]byte, error) {
+	limit := maxBytes + 1
+	capHint := int64(512)
+	if sizeHint > 0 {
+		capHint = min(sizeHint+1, limit)
+	}
+	buf := make([]byte, 0, capHint)
+	r := io.LimitReader(file, limit)
+	for {
+		if len(buf) == cap(buf) {
+			if int64(len(buf)) >= limit {
+				return buf, nil
+			}
+			nextCap := min(int64(cap(buf))*2, limit)
+			grown := make([]byte, len(buf), nextCap)
+			copy(grown, buf)
+			buf = grown
+		}
+		n, err := r.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return buf, nil
+			}
+			return nil, err
+		}
+	}
 }

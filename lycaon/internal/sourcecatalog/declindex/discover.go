@@ -37,6 +37,7 @@ func discoverFilesFromRoot(
 	admitsDir func(string) bool,
 	pathAllowed func(string, Scope) bool,
 	stampOf func(os.FileInfo) FileStamp,
+	skipRegularLstat bool,
 ) ([]DiscoveredFile, []DeclarationFileError, bool, []string, error) {
 	startRel := "."
 	if subtree != "" && subtree != "." {
@@ -137,6 +138,13 @@ func discoverFilesFromRoot(
 				continue
 			}
 			if !callerAdmitsFileWithBoundaryCache(childRel, scope, boundary, admits, admitsDir, pathAllowed, boundaryCache) {
+				continue
+			}
+			// On a cold scan of an empty store, defer per-file Lstat to the parallel
+			// scanOneFile workers (which still enforce Lstat, non-symlink, Open, and
+			// SameFile checks) instead of performing N serial Lstats during discovery.
+			if skipRegularLstat && d.Type().IsRegular() {
+				out = append(out, DiscoveredFile{Path: childRel})
 				continue
 			}
 			fi, infoErr := osRoot.Lstat(filepath.FromSlash(childRel))
