@@ -182,7 +182,9 @@ func TestVerifyWholeProgramVerdictPreservesEarlierNonzeroExecution(t *testing.T)
 	}
 }
 
-type verifyPauseGate struct{}
+type verifyPauseGate struct {
+	hitl.ApprovalGate
+}
 
 func (*verifyPauseGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return &hitl.ApprovalResult{

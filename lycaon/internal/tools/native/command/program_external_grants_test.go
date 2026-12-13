@@ -433,7 +433,9 @@ func TestPythonAutoRoutesProjectScriptAndModuleOnceOnlyToPath(t *testing.T) {
 	}
 }
 
-type venvPauseApprovalGate struct{}
+type venvPauseApprovalGate struct {
+	hitl.ApprovalGate
+}
 
 func (*venvPauseApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return &hitl.ApprovalResult{
