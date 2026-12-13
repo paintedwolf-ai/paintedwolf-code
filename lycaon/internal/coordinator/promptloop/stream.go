@@ -379,16 +379,10 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	req = trainingcapture.Prepare(ctx, req, l.trainingCapturePolicy(ctx, sess, turnReader(st)))
 	req, sourceRequest := modelcall.CaptureSourceRequest(req)
 	if l.Deps.SessionAreasFor != nil {
-		responseAreas := l.Deps.SessionAreasFor(ctx, sessionID)
-		areasCache := map[string]projectroot.SessionAreas{sessionID: responseAreas}
-		sourceRequest.WithSessionAreas(responseAreas, func(id string) projectroot.SessionAreas {
-			if cached, ok := areasCache[id]; ok {
-				return cached
-			}
-			areas := l.Deps.SessionAreasFor(ctx, id)
-			areasCache[id] = areas
-			return areas
+		areasFor := projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
+			return l.Deps.SessionAreasFor(ctx, id)
 		})
+		sourceRequest.WithSessionAreas(areasFor(sessionID), areasFor)
 	}
 	if st != nil {
 		st.output.recoveryAdmitted = false

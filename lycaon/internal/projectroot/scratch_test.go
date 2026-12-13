@@ -145,3 +145,42 @@ func TestSessionAreasMappingRoundTrip(t *testing.T) {
 		t.Errorf("empty SessionAreas mapped to %q", got)
 	}
 }
+
+func TestMemoizeSessionAreas(t *testing.T) {
+	nilMemo := MemoizeSessionAreas(nil)
+	if got := nilMemo("s1"); got != (SessionAreas{}) {
+		t.Fatalf("nilMemo(s1) = %+v, want zero", got)
+	}
+
+	calls := map[string]int{}
+	byID := map[string]SessionAreas{
+		"parent": {Scratch: "/state/scratch/parent", Output: "/state/output/parent"},
+		"worker": {Scratch: "/state/scratch/worker", Output: "/state/output/worker"},
+	}
+	memo := MemoizeSessionAreas(func(id string) SessionAreas {
+		calls[id]++
+		return byID[id]
+	})
+
+	if got := memo("   "); got != (SessionAreas{}) {
+		t.Fatalf("blank id = %+v, want zero", got)
+	}
+	if got := memo("parent"); got != byID["parent"] {
+		t.Fatalf("memo(parent) = %+v, want %+v", got, byID["parent"])
+	}
+	if got := memo(" parent "); got != byID["parent"] {
+		t.Fatalf("memo(trimmed parent) = %+v, want %+v", got, byID["parent"])
+	}
+	if got := memo("worker"); got != byID["worker"] {
+		t.Fatalf("memo(worker) = %+v, want %+v", got, byID["worker"])
+	}
+	if got := memo("missing"); got != (SessionAreas{}) {
+		t.Fatalf("memo(missing) = %+v, want zero", got)
+	}
+	if got := memo("missing"); got != (SessionAreas{}) {
+		t.Fatalf("memo(missing cached) = %+v, want zero", got)
+	}
+	if calls["parent"] != 1 || calls["worker"] != 1 || calls["missing"] != 1 {
+		t.Fatalf("lookup call counts = %+v, want 1 per distinct session", calls)
+	}
+}
