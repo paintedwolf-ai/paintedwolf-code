@@ -26,6 +26,7 @@ type vertexExpressFunctionCall struct {
 	Name          string         `json:"name"`
 	Args          map[string]any `json:"args,omitempty"`
 	ArgsMalformed bool           `json:"-"`
+	ArgsRawBytes  int            `json:"-"`
 }
 
 func (c *vertexExpressFunctionCall) UnmarshalJSON(data []byte) error {
@@ -41,6 +42,7 @@ func (c *vertexExpressFunctionCall) UnmarshalJSON(data []byte) error {
 		args, malformed := providerwire.DecodeUniqueJSONObject(raw.Args)
 		c.Args = args
 		c.ArgsMalformed = malformed
+		c.ArgsRawBytes = len(raw.Args)
 	}
 	return nil
 }
@@ -306,12 +308,16 @@ func vertexExpressPartsToCompletion(parts []vertexExpressPart) (content, reasoni
 			if part.FunctionCall.ArgsMalformed {
 				args = nil
 			}
-			toolCalls = append(toolCalls, api.ToolCall{
+			tc := api.ToolCall{
 				ID:            providerwire.NewToolCallID(),
 				Name:          part.FunctionCall.Name,
 				Args:          args,
 				ArgsMalformed: part.FunctionCall.ArgsMalformed,
-			})
+			}
+			if part.FunctionCall.ArgsRawBytes > 0 {
+				tc.SetRawArgsBytes(part.FunctionCall.ArgsRawBytes)
+			}
+			toolCalls = append(toolCalls, tc)
 		case part.Thought:
 			thoughts.WriteString(part.Text)
 		default:

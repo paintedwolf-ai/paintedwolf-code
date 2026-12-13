@@ -496,6 +496,9 @@ func toolCallFromWireWithDiag(tc toolCallWire, lengthCapped bool) (api.ToolCall,
 	if truncated {
 		out.SetTruncatedArgsBytes(len(raw))
 	}
+	if len(raw) > 0 {
+		out.SetRawArgsBytes(len(raw))
+	}
 	diag := toolcontract.ToolCallArgsDiagnostic{
 		RawBytes:     len(raw),
 		ParseOutcome: outcome,

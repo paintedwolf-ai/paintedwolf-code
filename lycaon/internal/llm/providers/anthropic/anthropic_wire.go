@@ -48,6 +48,7 @@ type ContentBlock struct {
 	Name           string         `json:"name,omitempty"`
 	Input          map[string]any `json:"input,omitempty"`
 	InputMalformed bool           `json:"-"`
+	InputRawBytes  int            `json:"-"`
 	// tool_result
 	ToolUseID  string `json:"tool_use_id,omitempty"`
 	ResultText string `json:"content,omitempty"`
@@ -106,6 +107,7 @@ func (b *ContentBlock) UnmarshalJSON(data []byte) error {
 		args, malformed := providerwire.DecodeUniqueJSONObject(raw.Input)
 		b.Input = args
 		b.InputMalformed = malformed
+		b.InputRawBytes = len(raw.Input)
 	}
 	return nil
 }
@@ -371,13 +373,17 @@ func mapAnthropicResponse(resp *Response) (*modelcall.Completion, error) {
 			if block.InputMalformed {
 				args = nil
 			}
-			toolCalls = append(toolCalls, api.ToolCall{
+			tc := api.ToolCall{
 				ID:            providerwire.NewToolCallID(),
 				WireID:        block.ID,
 				Name:          block.Name,
 				Args:          args,
 				ArgsMalformed: block.InputMalformed,
-			})
+			}
+			if block.InputRawBytes > 0 {
+				tc.SetRawArgsBytes(block.InputRawBytes)
+			}
+			toolCalls = append(toolCalls, tc)
 		}
 	}
 	return &modelcall.Completion{

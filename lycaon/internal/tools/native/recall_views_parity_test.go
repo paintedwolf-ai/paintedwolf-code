@@ -440,3 +440,100 @@ func TestDecodeDomainPayloadPreservesTrailingTextFallback(t *testing.T) {
 		t.Fatalf("decodeDomainPayload dropped trailing text: got %T(%#v), want raw %q", got, got, raw)
 	}
 }
+
+func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
+	dir := t.TempDir()
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
+	sessionID := "coord-raw-bound-1"
+	testdbseed.InsertSessionWithRoot(t, sqlDB, sessionID, testdbseed.DefaultProjectID, dir)
+
+	dispatched := 0
+	svc := recall.NewService(sqlDB, dir)
+	testutil.FailErr(t, "bind worker.history", BindRecallDomainViews(svc, DomainViewBindings{
+		WorkerHistory: func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+			dispatched++
+			return `{"worker":"scout","messages":[],"rounds":[]}`, nil
+		},
+	}))
+	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	svc.SetRecordOperationGate(allowAllRecallGate)
+
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register recall", RegisterRecallTool(reg, svc))
+
+	// Both payloads exceed 16 KiB raw but shrink far below 16 KiB once normalized.
+	whitespaceRaw := `{"record":{"view":"worker.history","params":{` + strings.Repeat(" ", recall.MaxRecordPayloadBytes+128) + `"worker":"scout"}}}`
+	escapedRaw := `{"record":{"view":"worker.history","params":{"worker":"` + strings.Repeat(`\u0061`, 3000) + `"}}}`
+
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"whitespace-padded", whitespaceRaw},
+		{"json-escaped", escapedRaw},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			slot := &providerwire.StreamTool{ID: "call-raw-" + tc.name, Name: recall.ToolName}
+			slot.Args.WriteString(tc.raw)
+			calls := providerwire.CollectToolCalls(map[int]*providerwire.StreamTool{0: slot}, false, true)
+			if len(calls) != 1 || calls[0].ArgsMalformed {
+				t.Fatalf("streamed decode failed: %+v", calls)
+			}
+			// Confirm normalized form fits well under 16 KiB while raw exceeds 16 KiB.
+			normBytes, err := json.Marshal(calls[0].Args["record"])
+			testutil.FailErr(t, "marshal normalized", err)
+			if len(normBytes) > recall.MaxRecordPayloadBytes {
+				t.Fatalf("test fixture normalized size %d already exceeds cap", len(normBytes))
+			}
+			if calls[0].RawArgsBytes() <= recall.MaxRecordPayloadBytes {
+				t.Fatalf("RawArgsBytes = %d, want > %d", calls[0].RawArgsBytes(), recall.MaxRecordPayloadBytes)
+			}
+
+			tctx := tools.ToolContext{
+				Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: calls[0].ID},
+				Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}, RawArgsBytes: calls[0].RawArgsBytes()},
+				Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "worker_history"}},
+			}
+			_, err = reg.Run(t.Context(), recall.ToolName, calls[0].Args, tctx)
+			var rej *toolrejection.ToolReject
+			if !errors.As(err, &rej) || rej.Code != "RECALL_RECORD_INVALID" {
+				t.Fatalf("expected RECALL_RECORD_INVALID for %s, got %v", tc.name, err)
+			}
+		})
+	}
+	if dispatched != 0 {
+		t.Fatalf("oversized raw record invoked handler %d times", dispatched)
+	}
+
+	// Non-record recall query with >16 KiB raw whitespace is NOT blocked by the
+	// record-specific 16 KiB bound.
+	queryRaw := `{"query":` + strings.Repeat(" ", recall.MaxRecordPayloadBytes+64) + `"needle"}`
+	qSlot := &providerwire.StreamTool{ID: "call-raw-query", Name: recall.ToolName}
+	qSlot.Args.WriteString(queryRaw)
+	qCalls := providerwire.CollectToolCalls(map[int]*providerwire.StreamTool{0: qSlot}, false, true)
+	if len(qCalls) != 1 || qCalls[0].ArgsMalformed || qCalls[0].RawArgsBytes() <= recall.MaxRecordPayloadBytes {
+		t.Fatalf("unexpected query decode: %+v rawBytes=%d", qCalls, qCalls[0].RawArgsBytes())
+	}
+	qCtx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: qCalls[0].ID},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}, RawArgsBytes: qCalls[0].RawArgsBytes()},
+		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall"}},
+	}
+	if _, err := reg.Run(t.Context(), recall.ToolName, qCalls[0].Args, qCtx); err != nil {
+		t.Fatalf("non-record recall query blocked by record raw bound: %v", err)
+	}
+
+	// Already-decoded caller (RawArgsBytes == 0) still enforces normalized 16 KiB cap.
+	directCtx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-direct"},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "worker_history"}},
+	}
+	_, err := reg.Run(t.Context(), recall.ToolName, map[string]any{
+		"record": map[string]any{"view": "worker.history", "params": map[string]any{"worker": strings.Repeat("a", recall.MaxRecordPayloadBytes)}},
+	}, directCtx)
+	var rej *toolrejection.ToolReject
+	if !errors.As(err, &rej) || rej.Code != "RECALL_RECORD_INVALID" {
+		t.Fatalf("expected RECALL_RECORD_INVALID for already-decoded oversized record, got %v", err)
+	}
+}

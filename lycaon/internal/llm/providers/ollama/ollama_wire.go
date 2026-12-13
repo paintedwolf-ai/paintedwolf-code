@@ -62,6 +62,7 @@ type ollamaToolCallFunction struct {
 	Name               string         `json:"name"`
 	Arguments          map[string]any `json:"arguments"`
 	ArgumentsMalformed bool           `json:"-"`
+	ArgumentsRawBytes  int            `json:"-"`
 }
 
 func (f *ollamaToolCallFunction) UnmarshalJSON(data []byte) error {
@@ -77,6 +78,7 @@ func (f *ollamaToolCallFunction) UnmarshalJSON(data []byte) error {
 		args, malformed := providerwire.DecodeUniqueJSONObject(raw.Arguments)
 		f.Arguments = args
 		f.ArgumentsMalformed = malformed
+		f.ArgumentsRawBytes = len(raw.Arguments)
 	}
 	return nil
 }
@@ -191,12 +193,16 @@ func ollamaToolCallsToAPI(calls []ollamaToolCall) []api.ToolCall {
 		if tc.Function.ArgumentsMalformed {
 			args = nil
 		}
-		out = append(out, api.ToolCall{
+		call := api.ToolCall{
 			ID:            providerwire.NewToolCallID(),
 			Name:          tc.Function.Name,
 			Args:          args,
 			ArgsMalformed: tc.Function.ArgumentsMalformed,
-		})
+		}
+		if tc.Function.ArgumentsRawBytes > 0 {
+			call.SetRawArgsBytes(tc.Function.ArgumentsRawBytes)
+		}
+		out = append(out, call)
 	}
 	return out
 }
