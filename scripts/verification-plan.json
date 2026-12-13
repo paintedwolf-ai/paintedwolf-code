@@ -1938,6 +1938,16 @@
         "lycaon-den/src/chat/host-markers.generated.ts"
       ]
     },
+    "codegen:credential-names:check": {
+      "run": [
+        "codegen:credential-names:check"
+      ],
+      "generator": "./cmd/codegen-credential-names",
+      "inputs": [
+        "lycaon/config/packs/painted-wolf/security/host/credential-names.yaml",
+        "lycaon/internal/credentialname/*"
+      ]
+    },
     "codegen:detection-packs:check": {
       "run": [
         "codegen:detection-packs:check"
