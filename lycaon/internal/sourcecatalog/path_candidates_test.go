@@ -239,7 +239,8 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	reader := waitIndex(t, c, root)
 	defer func() { _ = reader.Close() }()
 
-	// Exact basename (ASCII case-insensitive).
+	// Exact basename (ASCII case-insensitive): retains ASCII match and non-ASCII
+	// Unicode case-fold residual ("docs/Älpha.SQL"), excluding unrelated ASCII files.
 	it, err := reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
 		Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
 		BasenameExact:         "alpha.go",
@@ -248,11 +249,11 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	testutil.FailErr(t, "basename exact", err)
 	got := candidatePaths(collectAllCandidates(t, t.Context(), it))
 	testutil.FailErr(t, "close exact", it.Close())
-	if !it.Proof().ProvenExclusion || !slices.Equal(got, []string{"src/Alpha.go"}) {
+	if !it.Proof().ProvenExclusion || !slices.Equal(got, []string{"docs/Älpha.SQL", "src/Alpha.go"}) {
 		t.Fatalf("basename exact: proven=%v got=%v", it.Proof().ProvenExclusion, got)
 	}
 
-	// Basename prefix + subtree + kind filter.
+	// Basename prefix + subtree + kind filter (all entries under src/ are ASCII).
 	it, err = reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
 		Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
 		SubtreePrefix:         "src",
@@ -267,7 +268,7 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 		t.Fatalf("basename prefix got=%v", got)
 	}
 
-	// Simple ASCII subsequence screening.
+	// Simple ASCII subsequence screening: retains match and non-ASCII residual.
 	it, err = reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
 		Scope:                    FileScope{Audience: HumanAudience, IncludeHidden: true},
 		Subsequence:              "snb",
@@ -276,7 +277,7 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	testutil.FailErr(t, "subsequence", err)
 	got = candidatePaths(collectAllCandidates(t, t.Context(), it))
 	testutil.FailErr(t, "close subsequence", it.Close())
-	if !it.Proof().ProvenExclusion || !slices.Equal(got, []string{"src/nested/beta.txt"}) {
+	if !it.Proof().ProvenExclusion || !slices.Equal(got, []string{"docs/Älpha.SQL", "src/nested/beta.txt"}) {
 		t.Fatalf("subsequence: proven=%v got=%v", it.Proof().ProvenExclusion, got)
 	}
 
@@ -342,6 +343,121 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	if !hasUnrep {
 		t.Fatalf("expected FrontierUnrepresentableQuery in %+v", it.Frontier())
 	}
+}
+
+func TestPathCandidatesUnicodeCaseFoldResidual(t *testing.T) {
+	const (
+		longSPath  = "pkg/\u017fample.go" // ſample.go (U+017F folds to 's')
+		kelvinPath = "pkg/\u212aelvin.go" // Kelvin.go (U+212A folds to 'k')
+	)
+	runSuite := func(t *testing.T, id string, broad bool) {
+		t.Helper()
+		c, root, startWatch := newTestCatalogWithWatch(t, id)
+		writeIndexFile(t, root.Path, longSPath, "package pkg\n")
+		writeIndexFile(t, root.Path, kelvinPath, "package pkg\n")
+		writeIndexFile(t, root.Path, "pkg/sample.go", "package pkg\n")
+		writeIndexFile(t, root.Path, "pkg/kelvin.go", "package pkg\n")
+		writeIndexFile(t, root.Path, "pkg/unrelated.txt", "x\n")
+		if broad {
+			// Exceed selectiveProbeWindow(4) == 64 to force DFS fallback + Go matchesSelective.
+			for i := range 80 {
+				writeIndexFile(t, root.Path, fmt.Sprintf("bulk/samp_%03d/sample.go", i), "package bulk\n")
+				writeIndexFile(t, root.Path, fmt.Sprintf("bulk/kelv_%03d/kelvin.go", i), "package bulk\n")
+			}
+		}
+		startWatch()
+		reader := waitIndex(t, c, root)
+		defer func() { _ = reader.Close() }()
+
+		scope := FileScope{Audience: HumanAudience, IncludeHidden: true}
+		cases := []struct {
+			name     string
+			query    PathCandidateQuery
+			mustHave []string
+			mustDrop []string
+		}{
+			{
+				name: "basename_exact_sample",
+				query: PathCandidateQuery{
+					Scope: scope, BasenameExact: "sample.go", BasenameCaseSensitive: false, PageSize: 4,
+				},
+				mustHave: []string{"pkg/sample.go", longSPath},
+				mustDrop: []string{"pkg/unrelated.txt", "pkg/kelvin.go"},
+			},
+			{
+				name: "basename_exact_kelvin",
+				query: PathCandidateQuery{
+					Scope: scope, BasenameExact: "kelvin.go", BasenameCaseSensitive: false, PageSize: 4,
+				},
+				mustHave: []string{"pkg/kelvin.go", kelvinPath},
+				mustDrop: []string{"pkg/unrelated.txt", "pkg/sample.go"},
+			},
+			{
+				name: "basename_prefix_samp",
+				query: PathCandidateQuery{
+					Scope: scope, BasenamePrefix: "samp", BasenameCaseSensitive: false, PageSize: 4,
+				},
+				mustHave: []string{"pkg/sample.go", longSPath},
+				mustDrop: []string{"pkg/unrelated.txt", "pkg/kelvin.go"},
+			},
+			{
+				name: "basename_prefix_kelv",
+				query: PathCandidateQuery{
+					Scope: scope, BasenamePrefix: "kelv", BasenameCaseSensitive: false, PageSize: 4,
+				},
+				mustHave: []string{"pkg/kelvin.go", kelvinPath},
+				mustDrop: []string{"pkg/unrelated.txt", "pkg/sample.go"},
+			},
+			{
+				name: "required_literal_ample",
+				query: PathCandidateQuery{
+					Scope: scope, RequiredLiterals: []string{"ample"}, LiteralsCaseSensitive: false, PageSize: 4,
+				},
+				mustHave: []string{"pkg/sample.go", longSPath},
+				mustDrop: []string{"pkg/unrelated.txt", "pkg/kelvin.go"},
+			},
+			{
+				name: "required_literal_kelvin",
+				query: PathCandidateQuery{
+					Scope: scope, RequiredLiterals: []string{"kelvin"}, LiteralsCaseSensitive: false, PageSize: 4,
+				},
+				mustHave: []string{"pkg/kelvin.go", kelvinPath},
+				mustDrop: []string{"pkg/unrelated.txt", "pkg/sample.go"},
+			},
+			{
+				name: "subsequence_smpl",
+				query: PathCandidateQuery{
+					Scope: scope, Subsequence: "smpl", SubsequenceCaseSensitive: false, PageSize: 4,
+				},
+				mustHave: []string{"pkg/sample.go", longSPath},
+				mustDrop: []string{"pkg/unrelated.txt", "pkg/kelvin.go"},
+			},
+		}
+
+		for _, tc := range cases {
+			it, err := reader.OpenPathCandidates(t.Context(), tc.query)
+			testutil.FailErr(t, tc.name+": open", err)
+			got := candidatePaths(collectAllCandidates(t, t.Context(), it))
+			testutil.FailErr(t, tc.name+": close", it.Close())
+			for _, want := range tc.mustHave {
+				if !slices.Contains(got, want) {
+					t.Errorf("%s (broad=%t): missing expected candidate %q in %v", tc.name, broad, want, got)
+				}
+			}
+			for _, drop := range tc.mustDrop {
+				if slices.Contains(got, drop) {
+					t.Errorf("%s (broad=%t): failed to exclude ASCII non-match %q", tc.name, broad, drop)
+				}
+			}
+		}
+	}
+
+	t.Run("narrow_selective_probe", func(t *testing.T) {
+		runSuite(t, "casefold-narrow", false)
+	})
+	t.Run("broad_dfs_fallback", func(t *testing.T) {
+		runSuite(t, "casefold-broad", true)
+	})
 }
 
 func TestPathCandidatesBoundedBroadSelectiveAndHonestAccounting(t *testing.T) {

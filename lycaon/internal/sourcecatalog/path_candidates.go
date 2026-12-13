@@ -241,7 +241,7 @@ func (c *compiledCandidateQuery) compileNamePredicates(q PathCandidateQuery) {
 			c.selective = true
 		} else if isASCII(q.BasenameExact) {
 			folded := strings.ToLower(q.BasenameExact)
-			c.predicateClauses = append(c.predicateClauses, "search_name=?")
+			c.predicateClauses = append(c.predicateClauses, "(search_name=? OR length(CAST(name AS BLOB))>length(name))")
 			c.predicateArgs = append(c.predicateArgs, folded)
 			c.basenameExact = folded
 			c.basenameExactFold = true
@@ -258,7 +258,7 @@ func (c *compiledCandidateQuery) compileNamePredicates(q PathCandidateQuery) {
 			c.selective = true
 		} else if isASCII(q.BasenamePrefix) {
 			folded := strings.ToLower(q.BasenamePrefix)
-			c.predicateClauses = append(c.predicateClauses, "search_name GLOB ?")
+			c.predicateClauses = append(c.predicateClauses, "(search_name GLOB ? OR length(CAST(name AS BLOB))>length(name))")
 			c.predicateArgs = append(c.predicateArgs, pathGlobLiteral(folded)+"*")
 			c.basenamePrefix = folded
 			c.basenamePrefixFold = true
@@ -282,7 +282,7 @@ func (c *compiledCandidateQuery) compileLiteralPredicates(q PathCandidateQuery) 
 			c.selective = true
 		} else if isASCII(lit) {
 			folded := strings.ToLower(lit)
-			c.predicateClauses = append(c.predicateClauses, "instr(search_path,?)>0")
+			c.predicateClauses = append(c.predicateClauses, "(instr(search_path,?)>0 OR length(CAST(path AS BLOB))>length(path))")
 			c.predicateArgs = append(c.predicateArgs, folded)
 			c.requiredLiterals = append(c.requiredLiterals, folded)
 			c.selective = true
@@ -301,10 +301,8 @@ func (c *compiledCandidateQuery) compileSubsequencePredicate(q PathCandidateQuer
 		return
 	}
 	sub := q.Subsequence
-	col := "path"
 	if !q.SubsequenceCaseSensitive {
 		sub = strings.ToLower(sub)
-		col = "search_path"
 	}
 	var pattern strings.Builder
 	pattern.Grow(len(sub)*3 + 1)
@@ -320,7 +318,11 @@ func (c *compiledCandidateQuery) compileSubsequencePredicate(q PathCandidateQuer
 		}
 		pattern.WriteByte('*')
 	}
-	c.predicateClauses = append(c.predicateClauses, col+" GLOB ?")
+	if q.SubsequenceCaseSensitive {
+		c.predicateClauses = append(c.predicateClauses, "path GLOB ?")
+	} else {
+		c.predicateClauses = append(c.predicateClauses, "(search_path GLOB ? OR length(CAST(path AS BLOB))>length(path))")
+	}
 	c.predicateArgs = append(c.predicateArgs, pattern.String())
 	c.subsequence = sub
 	c.subsequenceCaseSensitive = q.SubsequenceCaseSensitive
@@ -359,40 +361,47 @@ func (c compiledCandidateQuery) matchesCandidate(cand PathCandidate) bool {
 
 func (c compiledCandidateQuery) matchesSelective(cand PathCandidate) bool {
 	if c.basenameExact != "" {
-		name := cand.Name
 		if c.basenameExactFold {
-			name = strings.ToLower(name)
-		}
-		if name != c.basenameExact {
+			if isASCII(cand.Name) && strings.ToLower(cand.Name) != c.basenameExact {
+				return false
+			}
+		} else if cand.Name != c.basenameExact {
 			return false
 		}
 	}
 	if c.basenamePrefix != "" {
-		name := cand.Name
 		if c.basenamePrefixFold {
-			name = strings.ToLower(name)
-		}
-		if !strings.HasPrefix(name, c.basenamePrefix) {
+			if isASCII(cand.Name) && !strings.HasPrefix(strings.ToLower(cand.Name), c.basenamePrefix) {
+				return false
+			}
+		} else if !strings.HasPrefix(cand.Name, c.basenamePrefix) {
 			return false
 		}
 	}
 	if len(c.requiredLiterals) > 0 {
-		target := cand.Path
 		if c.literalsFold {
-			target = strings.ToLower(target)
-		}
-		for _, lit := range c.requiredLiterals {
-			if !strings.Contains(target, lit) {
-				return false
+			if isASCII(cand.Path) {
+				target := strings.ToLower(cand.Path)
+				for _, lit := range c.requiredLiterals {
+					if !strings.Contains(target, lit) {
+						return false
+					}
+				}
+			}
+		} else {
+			for _, lit := range c.requiredLiterals {
+				if !strings.Contains(cand.Path, lit) {
+					return false
+				}
 			}
 		}
 	}
 	if c.subsequence != "" {
-		target := cand.Path
 		if !c.subsequenceCaseSensitive {
-			target = strings.ToLower(target)
-		}
-		if !hasSubsequence(target, c.subsequence) {
+			if isASCII(cand.Path) && !hasSubsequence(strings.ToLower(cand.Path), c.subsequence) {
+				return false
+			}
+		} else if !hasSubsequence(cand.Path, c.subsequence) {
 			return false
 		}
 	}
