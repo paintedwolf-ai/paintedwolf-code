@@ -33,7 +33,7 @@ func TestPC08ZeroWriteExactReuseAcrossRestartAndExpiry(t *testing.T) {
 	sess.AgentType = orchestration.ProfileCoordinator
 	sess.WorkspacePath = workspaceDir
 
-	_, err = st.Transcript.AddMessage(ctx, sess.ID, api.Message{
+	err = st.Transcript.AppendMessages(ctx, sess.ID, api.Message{
 		ID:      "opener",
 		Role:    api.MessageRoleUser,
 		Content: "Run a bounded session to verify zero-write exact reuse after restart.",
@@ -124,7 +124,7 @@ func TestPC08TrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 		sess.AgentType = orchestration.ProfileCoordinator
 		sess.WorkspacePath = workspaceDir
 
-		_, err = st.Transcript.AddMessage(ctx, sess.ID, api.Message{
+		err = st.Transcript.AppendMessages(ctx, sess.ID, api.Message{
 			ID:      "opener",
 			Role:    api.MessageRoleUser,
 			Content: "Work through large tool outputs under fit and body limits.",
@@ -211,7 +211,7 @@ func TestPC08TrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 			}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create eviction session", derr)
 			dummy.AgentType = orchestration.ProfileCoordinator
-			_, merr := st.Transcript.AddMessage(ctx, dummy.ID, api.Message{
+			merr := st.Transcript.AppendMessages(ctx, dummy.ID, api.Message{
 				ID:      fmt.Sprintf("evict-msg-%d", i),
 				Role:    api.MessageRoleUser,
 				Content: "evict",
@@ -254,7 +254,7 @@ func TestPC08TrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 		sess.AgentType = orchestration.ProfileCoordinator
 		sess.WorkspacePath = workspaceDir
 
-		_, err = st.Transcript.AddMessage(ctx, sess.ID, api.Message{
+		err = st.Transcript.AppendMessages(ctx, sess.ID, api.Message{
 			ID:      "opener",
 			Role:    api.MessageRoleUser,
 			Content: "Verify concurrent mutation during restart.",
@@ -338,7 +338,7 @@ func TestPC08TrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 		sess.AgentType = orchestration.ProfileCoordinator
 		sess.WorkspacePath = workspaceDir
 
-		_, err = st.Transcript.AddMessage(ctx, sess.ID, api.Message{
+		err = st.Transcript.AppendMessages(ctx, sess.ID, api.Message{
 			ID:      "opener",
 			Role:    api.MessageRoleUser,
 			Content: "Continuous no-loss append-only control run.",

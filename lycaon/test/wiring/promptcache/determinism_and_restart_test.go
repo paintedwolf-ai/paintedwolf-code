@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
@@ -202,7 +203,7 @@ func newPC08DispatchEnv(t *testing.T, t0 time.Time, sessionID string) *pc08Dispa
 		},
 	}
 	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	ap := anthropic.New("anthropic", "http://127.0.0.1:1", "fixture-key", "claude-sonnet-4-6", providerprofile.Anthropic()).WithPromptCache(policy)
+	ap := anthropic.New("anthropic", "http://127.0.0.1:1", "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
 	t.Cleanup(ap.CloseIdleConnections)
 
 	scope := providerwire.PromptCacheScope("anthropic", "claude-sonnet-4-6", modelcall.RequestDebug{
@@ -380,7 +381,7 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 	sess.AgentType = orchestration.ProfileCoordinator
 	sess.WorkspacePath = workspaceDir
 
-	_, err = st.Transcript.AddMessage(ctx, sess.ID, api.Message{
+	err = st.Transcript.AppendMessages(ctx, sess.ID, api.Message{
 		ID:      "opener",
 		Role:    api.MessageRoleUser,
 		Content: "Inspect the repository and verify prompt cache determinism.",
@@ -422,7 +423,7 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 		testutil.FailErr(t, "create held session", herr)
 		sessHeld.AgentType = orchestration.ProfileCoordinator
 		sessHeld.WorkspacePath = workspaceDir
-		_, herr = stHeld.Transcript.AddMessage(ctx, sessHeld.ID, api.Message{
+		herr = stHeld.Transcript.AppendMessages(ctx, sessHeld.ID, api.Message{
 			ID:      "opener",
 			Role:    api.MessageRoleUser,
 			Content: "Establish non-zero held marks across two independent renderers.",
@@ -473,7 +474,7 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 			bctx := t.Context()
 			eng := pc08AssemblyEngine(t, workspaceDir, false, []string{"read", "grep", "edit"})
 			policy := providerprofile.Anthropic().PromptCache
-			ap := anthropic.New("anthropic", "http://127.0.0.1:1", "fixture-key", "claude-sonnet-4-6", providerprofile.Anthropic()).WithPromptCache(policy)
+			ap := anthropic.New("anthropic", "http://127.0.0.1:1", "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
 			t.Cleanup(ap.CloseIdleConnections)
 			ledger := providerwire.NewPromptCacheLedger()
 			scope := providerwire.PromptCacheScope("anthropic", "claude-sonnet-4-6", modelcall.RequestDebug{
