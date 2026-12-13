@@ -375,7 +375,7 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 		tempGuestPath   = strings.TrimSpace(inv.TempGuestPath)
 	)
 	if inv.TempHostFS == nil {
-		lease, leaseErr := createLeasedScratchDir(r.scratchRoot)
+		lease, leaseErr := createLeasedScratchDir(r.scratchRoot, r.entropy)
 		if leaseErr != nil {
 			return nil, leaseErr
 		}

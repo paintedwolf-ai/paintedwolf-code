@@ -12,7 +12,7 @@ type scratchLease struct {
 	dirPath string
 }
 
-func createLeasedScratchDir(scratchRoot string) (*scratchLease, error) {
+func createLeasedScratchDir(scratchRoot string, entropy Entropy) (*scratchLease, error) {
 	scratchRoot = strings.TrimSpace(scratchRoot)
 	if scratchRoot == "" {
 		scratchRoot = os.TempDir()
@@ -20,7 +20,7 @@ func createLeasedScratchDir(scratchRoot string) (*scratchLease, error) {
 	if err := os.MkdirAll(scratchRoot, 0o700); err != nil {
 		return nil, err
 	}
-	invScratch, err := createFixedWidthScratchDir(scratchRoot)
+	invScratch, err := createFixedWidthScratchDir(scratchRoot, entropy)
 	if err != nil {
 		return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
 	}

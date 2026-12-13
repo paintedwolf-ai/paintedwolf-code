@@ -169,7 +169,7 @@ func TestValidateInvocationMounts(t *testing.T) {
 func TestCleanupStaleScratchRespectsOSHeldLease(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	lease, err := createLeasedScratchDir(root)
+	lease, err := createLeasedScratchDir(root, nil)
 	if err != nil {
 		t.Fatalf("createLeasedScratchDir: %v", err)
 	}

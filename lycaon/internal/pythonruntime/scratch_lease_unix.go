@@ -56,7 +56,7 @@ func unlockScratchParent(f *os.File) {
 // createLeasedScratchDir atomically creates a per-invocation scratch directory
 // and acquires its sibling OS-held lease outside the guest-writable directory
 // while holding the common parent lock.
-func createLeasedScratchDir(scratchRoot string) (*scratchLease, error) {
+func createLeasedScratchDir(scratchRoot string, entropy Entropy) (*scratchLease, error) {
 	scratchRoot = strings.TrimSpace(scratchRoot)
 	if scratchRoot == "" {
 		scratchRoot = os.TempDir()
@@ -67,7 +67,7 @@ func createLeasedScratchDir(scratchRoot string) (*scratchLease, error) {
 	}
 	defer unlockScratchParent(parentLock)
 
-	invScratch, err := createFixedWidthScratchDir(scratchRoot)
+	invScratch, err := createFixedWidthScratchDir(scratchRoot, entropy)
 	if err != nil {
 		return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
 	}
