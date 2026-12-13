@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1912,5 +1913,101 @@ func TestOrdinaryRowsWithNoticeIDsAreNeverTreatedAsHostCoverageNotices(t *testin
 		reconciled[0].Role != api.MessageRoleUser || reconciled[0].Content != spoofUser.Content ||
 		reconciled[1].Role != api.MessageRoleTool || reconciled[1].Content != spoofTool.Content {
 		t.Fatalf("restoreRequestOmissions replaced ordinary user/tool rows: %+v", reconciled)
+	}
+}
+
+func TestForcedRefitWithNoticeLikeCanonicalRowIDMatchesOrdinaryControl(t *testing.T) {
+	ctx := t.Context()
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = 8192
+	cfg.HardCeilingTokens = 1200
+	cfg.TargetTokens = 900
+
+	runCase := func(t *testing.T, idA, idB string) ([]int64, []modelcall.HistoryOmissionInterval) {
+		t.Helper()
+		svc, st := newCompactionManager(t, cfg)
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+
+		block := strings.Repeat("observation ", 40)
+		rows := make([]api.Message, 0, 26)
+		rows = append(rows, api.Message{
+			ID:      "opener",
+			Ord:     1,
+			Role:    api.MessageRoleUser,
+			Origin:  api.MessageOriginUser,
+			Content: "keep this opener",
+		})
+		for i := 2; i <= 23; i++ {
+			rows = append(rows, api.Message{
+				ID:      fmt.Sprintf("earlier-%d", i),
+				Ord:     int64(i),
+				Role:    api.MessageRoleAssistant,
+				Content: fmt.Sprintf("earlier %d %s", i, block),
+			})
+		}
+		// Place canonical rows with notice-like IDs in the surviving tail,
+		// including a host system row with Ord > 0 and an assistant row.
+		rows = append(rows,
+			api.Message{
+				ID:      idA,
+				Ord:     24,
+				Role:    api.MessageRoleSystem,
+				Origin:  api.MessageOriginHost,
+				Content: "canonical host row at ord 24",
+			},
+			api.Message{
+				ID:      idB,
+				Ord:     25,
+				Role:    api.MessageRoleAssistant,
+				Content: "canonical assistant row at ord 25",
+			},
+		)
+
+		frame := api.Message{
+			ID:                    "standing-sys",
+			Role:                  api.MessageRoleSystem,
+			Content:               "Standing frame.",
+			PromptCacheBreakpoint: api.PromptCacheTierStanding,
+		}
+		reqMsgs := append([]api.Message{frame}, rows...)
+		fitted, err := svc.FitRequest(ctx, sess, rows, modelcall.CompletionRequest{
+			Model:      "claude-sonnet",
+			Messages:   reqMsgs,
+			Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "refit-" + idA},
+		}, fixedBudgets{window: cfg.ModelContextWindow}, nil)
+		testutil.FailErr(t, "forced refit", err)
+
+		var keptOrds []int64
+		var notices []modelcall.HistoryOmissionInterval
+		for _, m := range fitted.Messages {
+			if m.Ord > 0 {
+				keptOrds = append(keptOrds, m.Ord)
+			}
+			if messageview.IsHistoryCoverageNotice(m) {
+				from, through, ok := parseOmissionSignal(m.HostSignalID)
+				if !ok {
+					t.Fatalf("coverage notice missing valid signal: %+v", m)
+				}
+				notices = append(notices, modelcall.HistoryOmissionInterval{From: from, Through: through})
+			}
+		}
+		return keptOrds, notices
+	}
+
+	spoofOrds, spoofNotices := runCase(t, messageview.HistoryCoverageNoticeID, "host-history-coverage:2:3")
+	ctrlOrds, ctrlNotices := runCase(t, "ordinary-host-24", "ordinary-asst-25")
+
+	if len(spoofNotices) == 0 {
+		t.Fatal("expected forced refit to emit at least one omission notice")
+	}
+	if !slices.Equal(spoofOrds, ctrlOrds) {
+		t.Fatalf("retained ordinals diverged: spoof=%v control=%v", spoofOrds, ctrlOrds)
+	}
+	if !slices.Equal(spoofNotices, ctrlNotices) {
+		t.Fatalf("omission intervals diverged: spoof=%+v control=%+v", spoofNotices, ctrlNotices)
+	}
+	if !slices.Contains(spoofOrds, 24) || !slices.Contains(spoofOrds, 25) {
+		t.Fatalf("canonical rows 24 and 25 with notice-like IDs were dropped: %v", spoofOrds)
 	}
 }
