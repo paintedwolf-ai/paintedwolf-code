@@ -308,34 +308,103 @@ func extractThinkingBlocksFromRequest(t *testing.T, req qualAnthropicRequest) []
 	return blocks
 }
 
+func extractAnthropicMessageTextBlocks(t *testing.T, raw json.RawMessage) []string {
+	t.Helper()
+	var single string
+	if err := json.Unmarshal(raw, &single); err == nil {
+		return []string{single}
+	}
+	var parts []qualAnthropicContentBlock
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		return nil
+	}
+	var out []string
+	for _, p := range parts {
+		if p.Type == "text" {
+			out = append(out, p.Text)
+		}
+	}
+	return out
+}
+
+type qualSummaryEntry struct {
+	PageIdx   int
+	MessageID string
+	Ordinal   int
+	Part      int
+	More      bool
+	Payload   string
+}
+
+var qualSummaryHeaderRE = regexp.MustCompile(`^- message_id=(\S+) ordinal=(\d+) part=(\d+) more=(true|false)\b`)
+
+func parseSummaryPageEntries(t *testing.T, pageIdx int, input string) []qualSummaryEntry {
+	t.Helper()
+	lines := strings.Split(input, "\n")
+	var entries []qualSummaryEntry
+	inCovered := false
+	for _, line := range lines {
+		if strings.HasPrefix(line, "## ") {
+			if !inCovered {
+				inCovered = true
+				continue
+			}
+			if len(entries) > 0 {
+				entries[len(entries)-1].Payload = strings.TrimSuffix(entries[len(entries)-1].Payload, "\n")
+			}
+			break
+		}
+		if !inCovered {
+			continue
+		}
+		if m := qualSummaryHeaderRE.FindStringSubmatch(line); len(m) == 5 {
+			var ord, part int
+			_, err := fmt.Sscanf(m[2]+" "+m[3], "%d %d", &ord, &part)
+			testutil.FailErr(t, "parse summary entry header numbers", err)
+			entries = append(entries, qualSummaryEntry{
+				PageIdx:   pageIdx,
+				MessageID: m[1],
+				Ordinal:   ord,
+				Part:      part,
+				More:      m[4] == "true",
+			})
+			continue
+		}
+		if len(entries) > 0 {
+			cur := &entries[len(entries)-1]
+			if cur.Payload != "" {
+				cur.Payload += "\n"
+			}
+			cur.Payload += line
+		}
+	}
+	return entries
+}
+
 var (
 	qualRecallQueryRE   = regexp.MustCompile("`recall\\(query=\"([^\"]+)\"\\)`")
 	qualRecallHistoryRE = regexp.MustCompile("`recall\\(history=(\\{[^`]+\\})\\)`")
 )
 
-func parseQualRecallCall(t *testing.T, line string) map[string]any {
+func parseAllQualRecallCalls(t *testing.T, line string) []map[string]any {
 	t.Helper()
-	if m := qualRecallQueryRE.FindStringSubmatch(line); len(m) == 2 {
-		return map[string]any{"query": m[1]}
-	}
-	if m := qualRecallHistoryRE.FindStringSubmatch(line); len(m) == 2 {
-		var hist map[string]any
-		testutil.FailErr(t, "unmarshal recall history call", json.Unmarshal([]byte(m[1]), &hist))
-		return map[string]any{"history": hist}
-	}
-	t.Fatalf("no executable recall call on line: %s", line)
-	return nil
-}
-
-func findContinuationSourceLine(t *testing.T, rendered, needle string) string {
-	t.Helper()
-	for _, line := range strings.Split(rendered, "\n") {
-		if strings.HasPrefix(line, "- ") && strings.Contains(line, needle) {
-			return line
+	var calls []map[string]any
+	for _, m := range qualRecallQueryRE.FindAllStringSubmatch(line, -1) {
+		if len(m) == 2 {
+			calls = append(calls, map[string]any{"query": m[1]})
 		}
 	}
-	t.Fatalf("no continuation source line containing %q in:\n%s", needle, rendered)
-	return ""
+	for _, m := range qualRecallHistoryRE.FindAllStringSubmatch(line, -1) {
+		if len(m) == 2 {
+			var hist map[string]any
+			testutil.FailErr(t, "unmarshal recall history call", json.Unmarshal([]byte(m[1]), &hist))
+			calls = append(calls, map[string]any{"history": hist})
+		}
+	}
+	if len(calls) == 0 {
+		t.Fatalf("no executable recall call on line: %s", line)
+	}
+	return calls
 }
 
 func qualCaptureDigest(s string) string {
@@ -571,15 +640,32 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			t.Fatalf("missing canonical tool-call message for %s", callID)
 		}
 	}
-	var canonicalJSONToolPayload string
+	var canonicalJSONToolPayload, jsonToolMsgID, oversizedCallMsgID, afterOversizedCallMsgID string
 	for _, msg := range canonicalAfterT1 {
 		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.ToolCallID == hostCallIDs["call-01"] {
 			canonicalJSONToolPayload = msg.ToolResult.Content
-			break
+			jsonToolMsgID = msg.ID
+		}
+		if msg.Role == wire.MessageRoleAssistant {
+			for _, tc := range msg.ToolCalls {
+				wireID := tc.WireID
+				if wireID == "" {
+					wireID = tc.ID
+				}
+				switch wireID {
+				case "call-04":
+					oversizedCallMsgID = msg.ID
+				case "call-05":
+					afterOversizedCallMsgID = msg.ID
+				}
+			}
 		}
 	}
-	if canonicalJSONToolPayload == "" || !strings.Contains(canonicalJSONToolPayload, "inventory") {
-		t.Fatalf("missing canonical JSON tool output for call-01: %q", canonicalJSONToolPayload)
+	if canonicalJSONToolPayload == "" || !strings.Contains(canonicalJSONToolPayload, "inventory") || jsonToolMsgID == "" {
+		t.Fatalf("missing canonical JSON tool output for call-01: id=%q content=%q", jsonToolMsgID, canonicalJSONToolPayload)
+	}
+	if oversizedCallMsgID == "" || afterOversizedCallMsgID == "" {
+		t.Fatalf("missing canonical message IDs: oversized=%q afterOversized=%q", oversizedCallMsgID, afterOversizedCallMsgID)
 	}
 
 	// Verify replayed thinking blocks in the final Turn 1 request (index 12) are byte-identical
@@ -719,15 +805,18 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 
 	// Assert summariser page invariants:
 	// - multiple pages within ChunkMaxPerPass
-	// - each covered row's payload rendered unescaped (JSON tool output verbatim, not double-escaped)
+	// - structural per-row ordered coverage with no duplicate (message_id, part)
+	// - each covered row's payload rendered once-only, unescaped (no double-escaping)
 	// - zero supplied reasoning summaries leaked into any summariser input
-	// - oversized command row split across pages and rows after it consumed in order
+	// - oversized command row split across strictly increasing pages and reconstructed verbatim
+	// - rows after oversized command consumed in order after its final part
 	summCalls := acceptedSummarizer.Snapshot()
 	if len(summCalls) < 2 || len(summCalls) > qualCompactCfg.ChunkMaxPerPass {
 		t.Fatalf("summariser calls = %d, want in [2..%d]", len(summCalls), qualCompactCfg.ChunkMaxPerPass)
 	}
-	oversizedPart1Page, oversizedPart2Page, afterOversizedPage := -1, -1, -1
-	jsonUnescapedCount := 0
+	seenPartKey := map[string]bool{}
+	entriesByMsg := map[string][]qualSummaryEntry{}
+	prevOrd, prevPart := -1, -1
 	for i, call := range summCalls {
 		for callID, summary := range thinkingSummaries {
 			if strings.Contains(call.Input, summary) {
@@ -737,27 +826,76 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		if strings.Contains(call.Input, `\"state\":\"completed\"`) || strings.Contains(call.Input, `\\\"service\\\"`) {
 			t.Fatalf("summariser page %d double-escaped JSON tool output", i)
 		}
-		if strings.Contains(call.Input, canonicalJSONToolPayload) {
-			jsonUnescapedCount++
+		pageEntries := parseSummaryPageEntries(t, i, call.Input)
+		if len(pageEntries) == 0 {
+			t.Fatalf("summariser page %d contained zero structural covered entries", i)
 		}
-		if strings.Contains(call.Input, oversizedMark) && strings.Contains(call.Input, "part=1") && oversizedPart1Page < 0 {
-			oversizedPart1Page = i
-		}
-		if strings.Contains(call.Input, "oversized_program_segment_") && strings.Contains(call.Input, "part=2") && oversizedPart2Page < 0 {
-			oversizedPart2Page = i
-		}
-		if strings.Contains(call.Input, afterOversized) && afterOversizedPage < 0 {
-			afterOversizedPage = i
+		for _, entry := range pageEntries {
+			key := fmt.Sprintf("%s#%d", entry.MessageID, entry.Part)
+			if seenPartKey[key] {
+				t.Fatalf("duplicate summariser entry %s on page %d", key, i)
+			}
+			seenPartKey[key] = true
+			if entry.Ordinal < prevOrd || (entry.Ordinal == prevOrd && entry.Part <= prevPart) {
+				t.Fatalf("non-monotonic summariser entry order: prev=(%d,%d) got=(%d,%d) on page %d",
+					prevOrd, prevPart, entry.Ordinal, entry.Part, i)
+			}
+			prevOrd, prevPart = entry.Ordinal, entry.Part
+			entriesByMsg[entry.MessageID] = append(entriesByMsg[entry.MessageID], entry)
 		}
 	}
-	if jsonUnescapedCount != 1 {
-		t.Fatalf("unescaped JSON output occurrences across summariser pages = %d, want 1", jsonUnescapedCount)
+
+	// Verify JSON tool result row appears once-only and unescaped.
+	jsonEntries := entriesByMsg[jsonToolMsgID]
+	if len(jsonEntries) == 0 {
+		t.Fatalf("JSON tool result %s missing from summariser pages", jsonToolMsgID)
 	}
-	if oversizedPart1Page < 0 || oversizedPart2Page < 0 || oversizedPart2Page < oversizedPart1Page {
-		t.Fatalf("oversized command row was not split across parts/pages: part1Page=%d part2Page=%d", oversizedPart1Page, oversizedPart2Page)
+	var joinedJSON strings.Builder
+	for _, e := range jsonEntries {
+		joinedJSON.WriteString(e.Payload)
 	}
-	if afterOversizedPage < oversizedPart2Page {
-		t.Fatalf("row after oversized command was not consumed in order: afterPage=%d part2Page=%d", afterOversizedPage, oversizedPart2Page)
+	if got := strings.Count(joinedJSON.String(), canonicalJSONToolPayload); got != 1 {
+		t.Fatalf("unescaped JSON output occurrences for %s = %d, want 1", jsonToolMsgID, got)
+	}
+
+	// Verify oversized command row splits across strictly distinct, strictly increasing pages
+	// and concatenating its parts reconstructs the original fixture command verbatim.
+	oversizedParts := entriesByMsg[oversizedCallMsgID]
+	if len(oversizedParts) < 2 {
+		t.Fatalf("oversized command row %s parts = %d, want >= 2", oversizedCallMsgID, len(oversizedParts))
+	}
+	var rebuiltOversized strings.Builder
+	for idx, p := range oversizedParts {
+		if p.Part != idx+1 {
+			t.Fatalf("oversized command part %d has part=%d, want %d", idx, p.Part, idx+1)
+		}
+		if idx > 0 && p.PageIdx <= oversizedParts[idx-1].PageIdx {
+			t.Fatalf("oversized command parts did not span strictly increasing pages: part %d on page %d, part %d on page %d",
+				idx, oversizedParts[idx-1].PageIdx, idx+1, p.PageIdx)
+		}
+		wantMore := idx < len(oversizedParts)-1
+		if p.More != wantMore {
+			t.Fatalf("oversized command part %d more=%v, want %v", p.Part, p.More, wantMore)
+		}
+		rebuiltOversized.WriteString(p.Payload)
+	}
+	if got := strings.Count(rebuiltOversized.String(), oversizedProgram); got != 1 {
+		t.Fatalf("reconstructed oversized command payload occurrences of original program = %d, want 1", got)
+	}
+
+	// Verify row after oversized command appears strictly after its final part in order.
+	afterEntries := entriesByMsg[afterOversizedCallMsgID]
+	if len(afterEntries) == 0 {
+		t.Fatalf("post-oversized call %s missing from summariser pages", afterOversizedCallMsgID)
+	}
+	lastOversized := oversizedParts[len(oversizedParts)-1]
+	firstAfter := afterEntries[0]
+	if firstAfter.PageIdx < lastOversized.PageIdx || firstAfter.Ordinal <= lastOversized.Ordinal {
+		t.Fatalf("post-oversized row not consumed in order: lastOversized=(page %d ord %d) firstAfter=(page %d ord %d)",
+			lastOversized.PageIdx, lastOversized.Ordinal, firstAfter.PageIdx, firstAfter.Ordinal)
+	}
+	if !strings.Contains(firstAfter.Payload, afterOversized) {
+		t.Fatalf("post-oversized entry payload missing %q", afterOversized)
 	}
 
 	// Assert 3-array reply lines (including the copied user-request sentence) appear in the continuation record.
@@ -813,10 +951,124 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			t.Fatalf("turn 2 provider request %d thinking = %+v, want adaptive+summarized", i, allParsedReqs[i].Thinking)
 		}
 	}
-	// Verify the pinned original user request appears byte-identically in Turn 2's first request.
-	reqTurn2FirstRaw, _ := anthropicSrv.Snapshot()
-	if !bytes.Contains(reqTurn2FirstRaw[13], []byte(userRequest)) {
-		t.Fatal("turn 2 provider request lost byte-identical pinned user request")
+	// Verify the first post-compaction wire request separates the exact byte-identical
+	// pinned user instruction from the continuation record carrying the copied sentence.
+	firstPostCompactReq := allParsedReqs[13]
+	foundPinnedWireUser, foundContinuationWire := false, false
+	for _, msg := range firstPostCompactReq.Messages {
+		texts := extractAnthropicMessageTextBlocks(t, msg.Content)
+		for _, text := range texts {
+			if msg.Role == "user" && text == userRequest {
+				foundPinnedWireUser = true
+			}
+			if strings.Contains(text, acceptedCompleted) && strings.Contains(text, userSentence) && text != userRequest {
+				foundContinuationWire = true
+			}
+		}
+	}
+	if !foundPinnedWireUser || !foundContinuationWire {
+		t.Fatalf("first post-compaction wire request did not separate pinned user request from continuation data: pinned=%v continuation=%v",
+			foundPinnedWireUser, foundContinuationWire)
+	}
+
+	// Extend canonical ModelReasoning, signed-byte replay, and briefing purpose checks
+	// to Turn 2's tool exchanges (call-12 and call-13) on the compacted path.
+	canonicalAfterT2, err := h.Store.Transcript.GetMessages(ownerCtx, sess.ID)
+	testutil.FailErr(t, "get canonical messages after turn 2", err)
+	turn2ThinkingCallIDs := []string{"call-12", "call-13"}
+	for _, msg := range canonicalAfterT2 {
+		if msg.Role != wire.MessageRoleAssistant {
+			continue
+		}
+		for callID, summary := range thinkingSummaries {
+			if strings.Contains(msg.Content, summary) {
+				t.Fatalf("post-compaction assistant message %s leaked thinking summary %s into Content", msg.ID, callID)
+			}
+		}
+		for _, tc := range msg.ToolCalls {
+			wireID := tc.WireID
+			if wireID == "" {
+				wireID = tc.ID
+			}
+			if !slices.Contains(turn2ThinkingCallIDs, wireID) {
+				continue
+			}
+			wantSummary := thinkingSummaries[wireID]
+			if msg.Content != "" {
+				t.Fatalf("turn 2 tool-call message %s (%s) assistant text = %q, want empty", msg.ID, wireID, msg.Content)
+			}
+			if msg.ModelReasoning == nil || msg.ModelReasoning.Text != wantSummary {
+				t.Fatalf("turn 2 tool-call message %s (%s) reasoning text = %+v, want %q", msg.ID, wireID, msg.ModelReasoning, wantSummary)
+			}
+			if len(msg.ModelReasoning.Details) != 1 {
+				t.Fatalf("turn 2 tool-call message %s (%s) reasoning details len = %d, want 1", msg.ID, wireID, len(msg.ModelReasoning.Details))
+			}
+			storedDetails[wireID] = msg.ModelReasoning.Details[0]
+			hostCallIDs[wireID] = tc.ID
+		}
+	}
+	for _, callID := range turn2ThinkingCallIDs {
+		if len(storedDetails[callID]) == 0 {
+			t.Fatalf("missing canonical Turn 2 tool-call message for %s", callID)
+		}
+		hostID := hostCallIDs[callID]
+		cause, err := causalReader.ReadActionCause(ownerCtx, briefing.ActionRef{SessionID: sess.ID, ToolCallID: hostID})
+		testutil.FailErr(t, "read action cause for "+callID, err)
+		if !cause.Found {
+			t.Fatalf("action cause not found for %s (hostID=%s)", callID, hostID)
+		}
+		ev := briefing.ActionEvidence{
+			Action: briefing.ActionFacts{Tool: cause.Call.Name, CallRef: "tool_call:" + hostID, Session: sess.ID},
+		}
+		briefing.ApplyCause(&ev, cause)
+		section, err := briefing.PurposeSection(ownerCtx, ev)
+		testutil.FailErr(t, "build purpose section for "+callID, err)
+		if !slices.Contains(section.Quality, briefing.QualityReasoningIncluded) {
+			t.Fatalf("turn 2 purpose section for %s missing %q: quality=%v", callID, briefing.QualityReasoningIncluded, section.Quality)
+		}
+		var reasoningItem *briefing.Item
+		for i := range section.Manifest.Items {
+			if section.Manifest.Items[i].SourceKind == briefing.SourceReasoning {
+				reasoningItem = &section.Manifest.Items[i]
+				break
+			}
+		}
+		if reasoningItem == nil || reasoningItem.Text != tailRunes(thinkingSummaries[callID], 600) {
+			t.Fatalf("turn 2 purpose manifest reasoning item for %s mismatch: %+v", callID, reasoningItem)
+		}
+	}
+
+	// Verify replayed signed thinking blocks in Turn 2's final request (index 15):
+	// every retained Turn 1 block and both Turn 2 blocks (call-12, call-13) match their stored canonical bytes.
+	sigToCallID := map[string]string{}
+	for callID, sig := range thinkingSignatures {
+		sigToCallID[sig] = callID
+	}
+	replayedTurn2Blocks := extractThinkingBlocksFromRequest(t, allParsedReqs[len(allParsedReqs)-1])
+	call12Idx, call13Idx := -1, -1
+	for i, rawBlk := range replayedTurn2Blocks {
+		var blk qualAnthropicContentBlock
+		testutil.FailErr(t, "decode turn 2 replayed thinking block", json.Unmarshal(rawBlk, &blk))
+		callID, ok := sigToCallID[blk.Signature]
+		if !ok {
+			t.Fatalf("turn 2 replayed thinking block %d has unexpected signature %q", i, blk.Signature)
+		}
+		if !bytes.Equal(rawBlk, storedDetails[callID]) {
+			t.Fatalf("turn 2 replayed thinking block %d (%s) byte mismatch:\ngot:  %s\nwant: %s", i, callID, rawBlk, storedDetails[callID])
+		}
+		if blk.Thinking != thinkingSummaries[callID] {
+			t.Fatalf("turn 2 replayed thinking block %s text mismatch", callID)
+		}
+		if callID == "call-12" {
+			call12Idx = i
+		}
+		if callID == "call-13" {
+			call13Idx = i
+		}
+	}
+	if call12Idx < 0 || call13Idx < 0 || call13Idx <= call12Idx {
+		t.Fatalf("turn 2 final request missing ordered call-12/call-13 replayed thinking blocks: call12=%d call13=%d total=%d",
+			call12Idx, call13Idx, len(replayedTurn2Blocks))
 	}
 
 	// --- Phase 4: Full-summary eviction + evicted page sources marked `reference` ---
@@ -992,40 +1244,118 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		return nil
 	}
 
-	jsonLine := findContinuationSourceLine(t, renderedRecord, "cat payload.json")
-	if !strings.Contains(jsonLine, "exit 0") && !strings.Contains(jsonLine, "passed") {
-		t.Fatalf("payload.json line missing outcome on same line: %s", jsonLine)
+	// Reconcile EVERY advertised recoverable fixture source line in renderedRecord
+	// after SQLite reopen: command + outcome on one line, and every recall(...) call
+	// executed through the real recall tool against the stored body (with bounded
+	// evidence checked separately for long-output.txt).
+	expectedCommandStdout := map[string]string{
+		"cat README.md":                 strings.TrimRight(readmeBody, "\n"),
+		"cat payload.json":              jsonOutput,
+		"echo step-03 && cat notes.txt": "step-03\n" + strings.TrimRight(notesBody, "\n"),
+		"echo " + afterOversized:        afterOversized,
+		"echo step-06 && cat notes.txt": "step-06\n" + strings.TrimRight(notesBody, "\n"),
+		"echo step-07 && cat notes.txt": "step-07\n" + strings.TrimRight(notesBody, "\n"),
+		"echo step-08 && cat notes.txt": "step-08\n" + strings.TrimRight(notesBody, "\n"),
+		"echo step-09 && cat notes.txt": "step-09\n" + strings.TrimRight(notesBody, "\n"),
+		"echo step-10 && cat notes.txt": "step-10\n" + strings.TrimRight(notesBody, "\n"),
+		"echo step-11 && cat notes.txt": "step-11\n" + strings.TrimRight(notesBody, "\n"),
 	}
-	jsonRecallArgs := parseQualRecallCall(t, jsonLine)
-	rawJSONRecall, err := reopened.ToolRegistry.Run(recallCtx, recall.ToolName, jsonRecallArgs, recallToolCtx)
-	testutil.FailErr(t, "run recall for payload.json after reopen", err)
-	var jsonRecallRes recall.Result
-	testutil.FailErr(t, "decode payload.json recall result", json.Unmarshal([]byte(rawJSONRecall), &jsonRecallRes))
-	jsonBodyHit := findBodyHit(jsonRecallRes)
-	if jsonRecallRes.Resolution != recall.ResolutionMatched || len(jsonRecallRes.Hits) == 0 || jsonBodyHit == nil {
-		t.Fatalf("payload.json recall mismatch: %+v", jsonRecallRes)
+	expectedReadBody := map[string]string{
+		"cat README.md":                 strings.TrimRight(readmeBody, "\n"),
+		"cat payload.json":              jsonOutput,
+		"echo step-03 && cat notes.txt": strings.TrimRight(notesBody, "\n"),
+		"echo step-06 && cat notes.txt": strings.TrimRight(notesBody, "\n"),
+		"echo step-07 && cat notes.txt": strings.TrimRight(notesBody, "\n"),
+		"echo step-08 && cat notes.txt": strings.TrimRight(notesBody, "\n"),
+		"echo step-09 && cat notes.txt": strings.TrimRight(notesBody, "\n"),
+		"echo step-10 && cat notes.txt": strings.TrimRight(notesBody, "\n"),
+		"echo step-11 && cat notes.txt": strings.TrimRight(notesBody, "\n"),
 	}
-	if jsonBodyHit.BodyTruncated || !strings.Contains(strings.Join(jsonBodyHit.Body, "\n"), jsonOutput) {
-		t.Fatalf("payload.json full handle recall body mismatch: truncated=%v body=%v", jsonBodyHit.BodyTruncated, jsonBodyHit.Body)
-	}
+	cmdQuotedRE := regexp.MustCompile(`command: "([^"]+)"`)
+	msgIDRE := regexp.MustCompile("message `([^`]+)`")
 
-	// Bounded evidence check separately: long-output.txt returns BodyTruncated=true at recall.BodyMaxLines.
-	longLine := findContinuationSourceLine(t, renderedRecord, "cat long-output.txt")
-	longRecallArgs := parseQualRecallCall(t, longLine)
-	rawLongRecall, err := reopened.ToolRegistry.Run(recallCtx, recall.ToolName, longRecallArgs, recallToolCtx)
-	testutil.FailErr(t, "run recall for long-output.txt after reopen", err)
-	var longRecallRes recall.Result
-	testutil.FailErr(t, "decode long-output.txt recall result", json.Unmarshal([]byte(rawLongRecall), &longRecallRes))
-	longBodyHit := findBodyHit(longRecallRes)
-	if longRecallRes.Resolution != recall.ResolutionMatched || len(longRecallRes.Hits) == 0 || longBodyHit == nil {
-		t.Fatalf("long-output.txt recall mismatch: %+v", longRecallRes)
+	advertisedLines := 0
+	fullHandleChecks := 0
+	checkedPayloadJSON := false
+	checkedBoundedLong := false
+	for _, line := range strings.Split(renderedRecord, "\n") {
+		if !strings.HasPrefix(line, "- ") || !strings.Contains(line, "recall(") {
+			continue
+		}
+		advertisedLines++
+		calls := parseAllQualRecallCalls(t, line)
+		cmdMatch := cmdQuotedRE.FindStringSubmatch(line)
+		cmdName := ""
+		if len(cmdMatch) == 2 {
+			cmdName = cmdMatch[1]
+			if !strings.Contains(line, "exit 0") && !strings.Contains(line, "passed") {
+				t.Fatalf("advertised command line missing outcome on same line: %s", line)
+			}
+		}
+		for _, callArgs := range calls {
+			rawRecall, err := reopened.ToolRegistry.Run(recallCtx, recall.ToolName, callArgs, recallToolCtx)
+			testutil.FailErr(t, "run advertised recall call", err)
+			var res recall.Result
+			testutil.FailErr(t, "decode advertised recall result", json.Unmarshal([]byte(rawRecall), &res))
+			if res.Resolution != recall.ResolutionMatched {
+				t.Fatalf("advertised recall call %+v failed resolution: %+v", callArgs, res)
+			}
+			if q, ok := callArgs["query"].(string); ok {
+				bodyHit := findBodyHit(res)
+				if len(res.Hits) == 0 || bodyHit == nil {
+					t.Fatalf("advertised handle recall %q returned no body hit: %+v", q, res)
+				}
+				if cmdName == "cat long-output.txt" {
+					checkedBoundedLong = true
+					if !bodyHit.BodyTruncated || len(bodyHit.Body) != recall.BodyMaxLines {
+						t.Fatalf("long-output.txt bounded evidence mismatch: truncated=%v len=%d want=%d",
+							bodyHit.BodyTruncated, len(bodyHit.Body), recall.BodyMaxLines)
+					}
+					if !slices.Equal(bodyHit.Body, longLines[:recall.BodyMaxLines]) {
+						t.Fatalf("long-output.txt bounded prefix mismatch")
+					}
+					if bodyHit.Record == nil || bodyHit.Record.Format != "record" {
+						t.Fatalf("long-output.txt bounded evidence missing canonical record request: %+v", bodyHit.Record)
+					}
+					continue
+				}
+				if bodyHit.BodyTruncated {
+					t.Fatalf("full handle %q (%q) unexpectedly truncated", q, cmdName)
+				}
+				gotBody := strings.Join(bodyHit.Body, "\n")
+				switch {
+				case strings.HasPrefix(q, "handle:read#"):
+					if want, ok := expectedReadBody[cmdName]; ok && gotBody != want {
+						t.Fatalf("recalled read handle %q for %q body mismatch:\ngot:  %q\nwant: %q", q, cmdName, gotBody, want)
+					}
+				case strings.HasPrefix(q, "handle:command#"):
+					if want, ok := expectedCommandStdout[cmdName]; ok {
+						if !strings.Contains(gotBody, want) {
+							t.Fatalf("recalled command handle %q for %q missing expected stdout %q:\ngot: %q", q, cmdName, want, gotBody)
+						}
+					} else if strings.Contains(cmdName, oversizedMark) {
+						if !strings.Contains(gotBody, oversizedMark) {
+							t.Fatalf("recalled oversized command handle %q missing %q:\ngot: %q", q, oversizedMark, gotBody)
+						}
+					}
+				}
+				if cmdName == "cat payload.json" {
+					checkedPayloadJSON = true
+				}
+				fullHandleChecks++
+			} else if _, ok := callArgs["history"]; ok {
+				if res.History == nil || res.History.Format != "record" || len(res.History.Entries) != 1 {
+					t.Fatalf("advertised history recall %+v mismatch: %+v", callArgs, res)
+				}
+				if mm := msgIDRE.FindStringSubmatch(line); len(mm) == 2 && res.History.Entries[0].ID != mm[1] {
+					t.Fatalf("recalled history entry ID = %q, want %q", res.History.Entries[0].ID, mm[1])
+				}
+			}
+		}
 	}
-	if !longBodyHit.BodyTruncated || len(longBodyHit.Body) > recall.BodyMaxLines {
-		t.Fatalf("long-output.txt bounded evidence mismatch: truncated=%v len=%d max=%d",
-			longBodyHit.BodyTruncated, len(longBodyHit.Body), recall.BodyMaxLines)
-	}
-	if longBodyHit.Record == nil || longBodyHit.Record.Format != "record" {
-		t.Fatalf("long-output.txt bounded evidence missing canonical record request: %+v", longBodyHit.Record)
+	if advertisedLines < 4 || fullHandleChecks < 3 || !checkedPayloadJSON || !checkedBoundedLong {
+		t.Fatalf("incomplete reopened source reconciliation: lines=%d fullChecks=%d payloadJSON=%v boundedLong=%v",
+			advertisedLines, fullHandleChecks, checkedPayloadJSON, checkedBoundedLong)
 	}
 
 	// AN08 + AN09 combined interaction: at compact level (Window < 16384),
