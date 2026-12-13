@@ -238,11 +238,14 @@ func TestSeedRewrittenReadmeResumesInventoryWithoutSyntheticDrift(t *testing.T) 
 	walkAfterExternal, err := ledger.Walk.QueryWalk(t.Context(), p.ID,
 		sourceledger.Baseline{Kind: sourceledger.BaselinePresentation}, 10, 0, sourceledger.CommitLens{})
 	testutil.FailErr(t, "query walk after external edit", err)
-	if len(walkAfterExternal.Files) != 1 || len(walkAfterExternal.Files[0].Effects) != 4 {
-		t.Fatalf("effects after external edit = %+v, want 4", walkAfterExternal.Files)
+	if len(walkAfterExternal.Files) != 1 || len(walkAfterExternal.Files[0].Effects) != 2 {
+		t.Fatalf("unpresented effects after external edit = %+v, want 2 (external V4 and unread agent V3)", walkAfterExternal.Files)
 	}
 	if got := walkAfterExternal.Files[0].Effects[0].Origin; got != wire.SourceChangeOriginExternal {
 		t.Fatalf("newest effect origin = %q, want %q", got, wire.SourceChangeOriginExternal)
+	}
+	if got := walkAfterExternal.Files[0].Effects[1].Origin; got != wire.SourceChangeOriginAgent {
+		t.Fatalf("prior unread effect origin = %q, want %q", got, wire.SourceChangeOriginAgent)
 	}
 	code, reviewedAfterExternal := contractfixture.GetSourceComparison(t, srv, p.ID, reviewedQuery)
 	if code != http.StatusOK || reviewedAfterExternal.Before.Content != contractfixture.DiffReadmeV0 || reviewedAfterExternal.After.Content != contractfixture.DiffReadmeV2 {
