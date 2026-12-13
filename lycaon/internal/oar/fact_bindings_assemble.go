@@ -41,26 +41,6 @@ type BindingSet struct {
 	sources       map[string]bool
 }
 
-// ResolvedBindingEnvironment pairs a closed OAR environment with its validated binding set.
-type ResolvedBindingEnvironment struct {
-	Env      *oarcore.Environment
-	Bindings *BindingSet
-}
-
-// ResolveBindingEnvironment resolves d.Environment() and validates regs against it.
-// Custom conformance declarations can call this directly without touching InstalledEngineDeclaration.
-func (d *EngineDeclaration) ResolveBindingEnvironment(regs []BindingRegistration, opts AssemblyOptions) (*ResolvedBindingEnvironment, error) {
-	env, err := d.Environment()
-	if err != nil {
-		return nil, err
-	}
-	bindings, err := AssembleBindings(env, regs, opts)
-	if err != nil {
-		return nil, err
-	}
-	return &ResolvedBindingEnvironment{Env: env, Bindings: bindings}, nil
-}
-
 // AssembleBindings validates and indexes typed host-fact and observation-function bindings
 // against env. It never reads process-global installed declarations.
 func AssembleBindings(env *oarcore.Environment, regs []BindingRegistration, opts AssemblyOptions) (*BindingSet, error) {
@@ -89,22 +69,6 @@ func AssembleBindings(env *oarcore.Environment, regs []BindingRegistration, opts
 		return nil, err
 	}
 	return set, nil
-}
-
-// Environment returns the closed OAR environment this BindingSet was validated against.
-func (s *BindingSet) Environment() *oarcore.Environment {
-	if s == nil {
-		return nil
-	}
-	return s.env
-}
-
-// FactBindings returns a copy of the registered bindings for a declared fact name.
-func (s *BindingSet) FactBindings(name string) []BindingRegistration {
-	if s == nil {
-		return nil
-	}
-	return slices.Clone(s.facts[name])
 }
 
 // FunctionBindings returns a copy of the registered bindings for a declared function name.
