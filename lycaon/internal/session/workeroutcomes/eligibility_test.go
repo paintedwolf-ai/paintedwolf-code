@@ -230,6 +230,7 @@ func TestEvaluateReportEligibility_IndependentBlockersAndPriority(t *testing.T) 
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			d := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
 				Inputs:           tc.reading.EligibilityInputs(1, "run-1", "intent-1"),
 				HasInputs:        true,
