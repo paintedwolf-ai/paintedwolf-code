@@ -3734,6 +3734,3498 @@
       "status": 0
     },
     {
+      "id": "oracle-readtags-dsl-filter-PATTERN-db9686",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(#/Search.*/ $name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-PATTERN_i-698ddd",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(#/search.*/i $name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-access-604d27",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $access))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-and-620111",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(and #t #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-begin-e6f07d",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(begin #t #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-begin0-249faf",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(begin0 #t #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-concat-4d671f",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? (concat $name)))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-cond-0ab2dd",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(cond (#t #t))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-downcase-42cdb6",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(downcase $name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-end-942890",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $end))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-eq-126fc8",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(eq? 1 2)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-extras-b86f64",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $extras))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-false-fcbcf1",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? (false $name)))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-file-0a5904",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $file))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-if-935f68",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(if #t #t #f)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-inherits-ceab25",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $inherits))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-input-e2b7d9",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $input))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-kind-e4bc76",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $kind))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-language-e3bab4",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $language))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-length-0f82ac",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(length $name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-line-02da16",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-member-e31ab6",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(member \"SearchSource\" $extras)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "GOT ERROR in QUALIFYING: wrong-type-argument: member\n",
+      "status": 1
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-name-38a304",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $name))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-nil-5da3a4",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? (nil $name)))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-not-254bb9",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not #f)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-nth-9ee603",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $nth))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-null-10de71",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(null? #f)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-op-09fc96",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? ($ \"kind\")))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-op-3973e0",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(eq? (- 2 1) 1)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-op-62b67e",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(> 1 2)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-op-92a00d",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(>= 1 2)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-op-a318c2",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(eq? (+ 2 1) 1)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-op-b60080",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(<= 1 2)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-op-dabd3a",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(< 1 2)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-or-717551",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(or #t #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-pattern-63db38",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $pattern))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-prefix-4b49cd",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(prefix? $name \"Search\")",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-print-ce953a",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(print $name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "\"SearchSocket\"\n\"SearchSource\"\n",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-printX-9f9242",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? (printX $name)))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "$name\n",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-regexp_quote-ff1594",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(regexp-quote \"a.b\")",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-roles-43398c",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $roles))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-scope-22a85d",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $scope))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-scope_kind-bf9b0c",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $scope-kind))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-scope_name-b66739",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $scope-name))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-signature-d81307",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $signature))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-string_append-e38c58",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(string-append $name \":\")",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-string_regexp-844666",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "((string->regexp \"Search\") $name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-substr-54a5b2",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(substr? $name \"Search\")",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-suffix-7e216c",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(suffix? $name \"Search\")",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-tr-7817bb",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? (tr $name \"Ss\")))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-true-b5bea4",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? (true $name)))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-typeref-707464",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $typeref))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-typeref_kind-c756e2",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $typeref-kind))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-typeref_name-9cef87",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $typeref-name))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-upcase-ef469c",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(upcase $name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-filter-xpath-ea53c4",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(not (null? $xpath))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-PATTERN-db9686",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(#/Search.*/ $name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-PATTERN_i-698ddd",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(#/search.*/i $name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-access-604d27",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $access #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-and-620111",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (and #t #t) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a0a0a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "545c38b0922de19734fbffde62792c37c2aef6a3216cfa472449173165220f7d",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-begin-e6f07d",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (begin #t #t) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a0a0a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "545c38b0922de19734fbffde62792c37c2aef6a3216cfa472449173165220f7d",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-begin0-249faf",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (begin0 #t #t) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a0a0a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "545c38b0922de19734fbffde62792c37c2aef6a3216cfa472449173165220f7d",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-concat-4d671f",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (concat $name) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740a536561726368536f757263650a",
+      "stdout_full_len": 26,
+      "stdout_sha256": "244fa9ef26f9003332ebbfbcbdce6370efef36db48ab0dbd003c6a93993bd880",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-cond-0ab2dd",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (cond (#t #t)) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a0a0a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "545c38b0922de19734fbffde62792c37c2aef6a3216cfa472449173165220f7d",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-downcase-42cdb6",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (downcase $name) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "736561726368736f636b65740a736561726368736f757263650a",
+      "stdout_full_len": 26,
+      "stdout_sha256": "3df44b3227cb4ce60eb6bbd788b66dff8205a57852faa5699a90767ab2a4a582",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-end-942890",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $end #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-eq-126fc8",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (eq? 1 2) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-extras-b86f64",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $extras #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-false-fcbcf1",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (false $name) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-file-0a5904",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $file #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-if-935f68",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (if #t #t #f) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a0a0a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "545c38b0922de19734fbffde62792c37c2aef6a3216cfa472449173165220f7d",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-inherits-ceab25",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $inherits #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-input-e2b7d9",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $input #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "64656d6f2e630a64656d6f2e630a",
+      "stdout_full_len": 14,
+      "stdout_sha256": "52f665e18c428c11674f3500bfac749d028970ae21ac6c35b24455197e34b7e9",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-kind-e4bc76",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $kind #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "660a660a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "ecc3d4588d57d636694cf2eefdc1c5efd6afc09ea0699f3b705763552ab4de95",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-language-e3bab4",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $language #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-length-0f82ac",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (length $name) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "31320a31320a",
+      "stdout_full_len": 6,
+      "stdout_sha256": "d4093e4015e3d53304bbb03de8a2621bea9183219a97df872a2ebce8dd6eacd9",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-line-02da16",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $line #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "320a310a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "451d660bc5f37a981539cf07c4c6a182693a7d165b4589ecb1165a72555ff90a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-list-a33039",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $name #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740a536561726368536f757263650a",
+      "stdout_full_len": 26,
+      "stdout_sha256": "244fa9ef26f9003332ebbfbcbdce6370efef36db48ab0dbd003c6a93993bd880",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-member-e31ab6",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (member $name (list \"SearchSource\")) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a536561726368536f757263650a",
+      "stdout_full_len": 14,
+      "stdout_sha256": "c9e4d7bedd16ebb72f789a80010c31199a2af240f1621dbaa9aeab807aa75bab",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-name-38a304",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $name #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740a536561726368536f757263650a",
+      "stdout_full_len": 26,
+      "stdout_sha256": "244fa9ef26f9003332ebbfbcbdce6370efef36db48ab0dbd003c6a93993bd880",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-nil-5da3a4",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (nil $name) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-not-254bb9",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (not #f) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a0a0a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "545c38b0922de19734fbffde62792c37c2aef6a3216cfa472449173165220f7d",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-nth-9ee603",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $nth #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-null-10de71",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (null? #f) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-op-09fc96",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list ($ \"kind\") #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-op-3973e0",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (- 2 1) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "310a310a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "ad0fadf63cc7cd779ce475e345bf4063565b63a3c2efef1eebc89790aaa6acba",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-op-62b67e",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (> 1 2) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-op-92a00d",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (>= 1 2) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-op-a318c2",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (+ 2 1) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "330a330a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "9422b95a5e9325e99b4848aa8d911c6ddf0745dea8d00a54dc8915fa23de5d2f",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-op-b60080",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (<= 1 2) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a0a0a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "545c38b0922de19734fbffde62792c37c2aef6a3216cfa472449173165220f7d",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-op-dabd3a",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (< 1 2) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a0a0a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "545c38b0922de19734fbffde62792c37c2aef6a3216cfa472449173165220f7d",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-or-717551",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (or #t #t) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a0a0a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "545c38b0922de19734fbffde62792c37c2aef6a3216cfa472449173165220f7d",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-pattern-63db38",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $pattern #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "2f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f0a2f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f0a",
+      "stdout_full_len": 78,
+      "stdout_sha256": "d7c78eb9b41e8bc3279cb3cc3acea4513b636dae102fd95f3f715610eb92daa3",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-prefix-4b49cd",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (prefix? $name \"Search\") #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a0a0a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "545c38b0922de19734fbffde62792c37c2aef6a3216cfa472449173165220f7d",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-print-ce953a",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(print $name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b6574536561726368536f75726365",
+      "stdout_full_len": 24,
+      "stdout_sha256": "54f98e88eddc58b08504dc3a9082b1c50be78d00a31d1e8306c058e1bc81f7c5",
+      "stderr": "\"SearchSocket\"\n\"SearchSource\"\n",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-printX-9f9242",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (printX $name) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740a536561726368536f757263650a",
+      "stdout_full_len": 26,
+      "stdout_sha256": "244fa9ef26f9003332ebbfbcbdce6370efef36db48ab0dbd003c6a93993bd880",
+      "stderr": "$name\n",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-regexp_quote-ff1594",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (regexp-quote \"a.b\") #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "615c2e620a615c2e620a",
+      "stdout_full_len": 10,
+      "stdout_sha256": "8f498569e8b90ea92ddc11042acb51dbc579946cc797faa09c263b5ada995ff3",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-roles-43398c",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $roles #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-scope-22a85d",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $scope #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-scope_kind-bf9b0c",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $scope-kind #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-scope_name-b66739",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $scope-name #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-signature-d81307",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $signature #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-string_append-e38c58",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (string-append $name \":\") #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65743a0a536561726368536f757263653a0a",
+      "stdout_full_len": 28,
+      "stdout_sha256": "d7a88cb079ee9597daf61ace21184a13866cb92238ec321efb31461fd7ccb9ba",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-string_regexp-844666",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list ((string->regexp \"Search\") $name) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a0a0a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "545c38b0922de19734fbffde62792c37c2aef6a3216cfa472449173165220f7d",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-substr-54a5b2",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (substr? $name \"Search\") #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a0a0a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "545c38b0922de19734fbffde62792c37c2aef6a3216cfa472449173165220f7d",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-suffix-7e216c",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (suffix? $name \"Search\") #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-tr-7817bb",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (tr $name \"Ss\") #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "736561726368736f636b65740a736561726368736f757263650a",
+      "stdout_full_len": 26,
+      "stdout_sha256": "3df44b3227cb4ce60eb6bbd788b66dff8205a57852faa5699a90767ab2a4a582",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-true-b5bea4",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (true $name) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a0a0a",
+      "stdout_full_len": 4,
+      "stdout_sha256": "545c38b0922de19734fbffde62792c37c2aef6a3216cfa472449173165220f7d",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-typeref-707464",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $typeref #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-typeref_kind-c756e2",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $typeref-kind #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-typeref_name-9cef87",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $typeref-name #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-upcase-ef469c",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list (upcase $name) #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "534541524348534f434b45540a534541524348534f555243450a",
+      "stdout_full_len": 26,
+      "stdout_sha256": "4d6f7d27bc881bdfcd37432f91ce1a62769290dcd2a276537ce586dae744872e",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-formatter-xpath-ea53c4",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $xpath #t)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "0a0a",
+      "stdout_full_len": 2,
+      "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-PATTERN-db9686",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> (#/Search.*/ $name) (#/Search.*/ &name))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-PATTERN_i-698ddd",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> (#/search.*/i $name) (#/search.*/i &name))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-access-604d27",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $access $access)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-access-9972c5",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &access &access)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-and-620111",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (and #t #t) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-begin-e6f07d",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (begin #t #t) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-begin0-249faf",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (begin0 #t #t) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-concat-4d671f",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> (concat $name) (concat &name))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-cond-0ab2dd",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (cond (#t #t)) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-downcase-42cdb6",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (downcase $name) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-end-942890",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $end $end)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-end-d585ab",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &end &end)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-eq-126fc8",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (eq? 1 2) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-extras-b86f64",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $extras $extras)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-extras-da9545",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &extras &extras)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-false-fcbcf1",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> (false $name) (false &name))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-file-0a5904",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $file $file)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-file-177fb7",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &file &file)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-if-935f68",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (if #t #t #f) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-inherits-ceab25",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $inherits $inherits)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-inherits-db5cd0",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &inherits &inherits)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-input-16d8ef",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &input &input)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-input-e2b7d9",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $input $input)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-kind-4d0ebd",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &kind &kind)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-kind-e4bc76",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $kind $kind)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-language-429dd2",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &language &language)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-language-e3bab4",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $language $language)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-length-0f82ac",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (length $name) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-line-02da16",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $line $line)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-line-1cb446",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &line &line)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-member-e31ab6",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (member \"SearchSource\" $extras) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "GOT ERROR in SORTING: wrong-type-argument: member\n",
+      "status": 1
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-name-38a304",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $name $name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-name-ee9724",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &name &name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-nil-5da3a4",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin nil (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-not-254bb9",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (not #f) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-nth-1fe93d",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &nth &nth)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-nth-9ee603",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $nth $nth)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-null-10de71",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (null? #f) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-op-09fc96",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> ($ \"kind\") (& \"kind\"))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-op-24295a",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $line &line)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-op-3660c5",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(*- (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-op-3973e0",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (- 2 1) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-op-62b67e",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (> 1 2) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-op-92a00d",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (>= 1 2) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-op-951dce",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> ($ \"kind\") (& \"kind\"))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-op-a318c2",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (+ 2 1) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-op-b60080",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (<= 1 2) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-op-dabd3a",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (< 1 2) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-or-3c6a05",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<or> $line &line)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-or-717551",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (or #t #t) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-pattern-11a7c3",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &pattern &pattern)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-pattern-63db38",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $pattern $pattern)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-prefix-4b49cd",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (prefix? $name \"Search\") (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-print-ce953a",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (print $name) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "\"SearchSocket\"\n",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-printX-9f9242",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> (printX $name) (printX &name))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "$name\n&name\n",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-regexp_quote-ff1594",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (regexp-quote \"a.b\") (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-roles-43398c",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $roles $roles)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-roles-5016b2",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &roles &roles)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-scope-22a85d",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $scope $scope)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-scope-eef854",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &scope &scope)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-scope_kind-bf9b0c",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $scope-kind $scope-kind)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-scope_kind-df9f43",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &scope-kind &scope-kind)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-scope_name-75668e",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &scope-name &scope-name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-scope_name-b66739",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $scope-name $scope-name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-signature-d81307",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $signature $signature)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-signature-ff4e2d",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &signature &signature)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-string_append-e38c58",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (string-append $name \":\") (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-string_regexp-844666",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin ((string->regexp \"Search\") $name) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-substr-54a5b2",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (substr? $name \"Search\") (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-suffix-7e216c",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (suffix? $name \"Search\") (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-tr-7817bb",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (tr $name \"Ss\") (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-true-b5bea4",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> (true $name) (true &name))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-typeref-707464",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $typeref $typeref)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-typeref-af1483",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &typeref &typeref)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-typeref_kind-91b266",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &typeref-kind &typeref-kind)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-typeref_kind-c756e2",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $typeref-kind $typeref-kind)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-typeref_name-32001f",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &typeref-name &typeref-name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-typeref_name-9cef87",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $typeref-name $typeref-name)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-upcase-ef469c",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(begin (upcase $name) (<> $line &line))",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "43e131857ca47cc5ab5ca8217ad7f36eebe2f7dea132247b3a9d4346c88e26ee",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-xpath-17718e",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> &xpath &xpath)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-dsl-sorter-xpath-ea53c4",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-S",
+        "(<> $xpath $xpath)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a320a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a310a",
+      "stdout_full_len": 150,
+      "stdout_sha256": "c0a872d1a8a2d10ac2442d3000b55b470775fc1852eeff526325dbc8a992e14a",
+      "stderr": "",
+      "status": 0
+    },
+    {
       "id": "oracle-readtags-escape-output",
       "gate": "A06",
       "source": "upstream_oracle",
@@ -4215,5 +7707,6 @@
     "FZF_DEFAULT_OPTS": "",
     "FZF_DEFAULT_OPTS_FILE": "/dev/null"
   },
-  "reference_tags_file": "reference.tags"
+  "reference_tags_file": "reference.tags",
+  "replay_command": "cp reference.tags tags && LC_ALL=C FZF_DEFAULT_OPTS='' FZF_DEFAULT_OPTS_FILE=/dev/null <pinned_bin> <argv...>"
 }

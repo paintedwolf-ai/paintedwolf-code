@@ -550,8 +550,20 @@ func ValidateInventoryCoverage(fzf FzfInventory, rt ReadtagsInventory, oracles U
 	}
 	for kind, terms := range rt.DSLTerms {
 		for _, term := range terms {
-			if err := requireFixture("readtags-dsl:"+kind+":"+term.Term, term.FixtureID); err != nil {
-				return err
+			o, ok := oracleByID[term.FixtureID]
+			if !ok {
+				return fmt.Errorf("readtags-dsl:%s:%s must reference a pinned upstream oracle, got %q", kind, term.Term, term.FixtureID)
+			}
+			// Verify the oracle expression actually exercises the mapped DSL term.
+			joined := strings.Join(o.Argv, " ")
+			needle := term.Term
+			if needle == "#/PATTERN/" {
+				needle = "#/"
+			} else if needle == "#/PATTERN/i" {
+				needle = "/i"
+			}
+			if !strings.Contains(joined, needle) {
+				return fmt.Errorf("readtags-dsl:%s:%s oracle %s argv %v does not contain term %q", kind, term.Term, o.ID, o.Argv, needle)
 			}
 		}
 	}

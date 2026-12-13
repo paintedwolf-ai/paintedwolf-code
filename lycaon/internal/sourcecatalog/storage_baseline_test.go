@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -104,7 +105,7 @@ func measureRootStorage(t *testing.T, cfgDir, projectID string, root Root) (map[
 	}
 	targetWAL := store.file + "-wal"
 
-	var peakWAL, walSamples, walNonZero atomic.Int64
+	var peakWAL, peakTemp, walSamples, walNonZero atomic.Int64
 	var walStatErr atomic.Value
 	stopPoll := make(chan struct{})
 	pollDone := make(chan struct{})
@@ -117,6 +118,7 @@ func measureRootStorage(t *testing.T, cfgDir, projectID string, root Root) (map[
 	}
 	t.Cleanup(stopWAL)
 
+	storeDir := filepath.Dir(store.file)
 	go func() {
 		defer close(pollDone)
 		sample := func() {
@@ -136,6 +138,25 @@ func measureRootStorage(t *testing.T, cfgDir, projectID string, root Root) (map[
 			} else if !os.IsNotExist(serr) {
 				walStatErr.Store(serr)
 			}
+			// Measure non-DB, non-WAL temporary storage (e.g. -shm, -journal, staging .tmp) separately.
+			if entries, derr := os.ReadDir(storeDir); derr == nil {
+				var tempBytes int64
+				for _, e := range entries {
+					full := filepath.Join(storeDir, e.Name())
+					if full == store.file || full == targetWAL || full == store.structureFile {
+						continue
+					}
+					if fi, ierr := e.Info(); ierr == nil && !fi.IsDir() {
+						tempBytes += fi.Size()
+					}
+				}
+				for {
+					cur := peakTemp.Load()
+					if tempBytes <= cur || peakTemp.CompareAndSwap(cur, tempBytes) {
+						break
+					}
+				}
+			}
 		}
 		sample()
 		ticker := time.NewTicker(1 * time.Millisecond)
@@ -152,7 +173,7 @@ func measureRootStorage(t *testing.T, cfgDir, projectID string, root Root) (map[
 
 	beforeWalks := workcount.For("catalog_walks_completed").Count(root.ID)
 	beforeFull := workcount.For("catalog_walks_full").Count(root.ID)
-	cpuBefore := cpuTimeSeconds()
+	usageBefore := sampleProcessUsage()
 	coldStart := time.Now()
 
 	var reader *IndexReader
@@ -170,7 +191,8 @@ func measureRootStorage(t *testing.T, cfgDir, projectID string, root Root) (map[
 		time.Sleep(10 * time.Millisecond)
 	}
 	coldDur := time.Since(coldStart)
-	coldCPU := cpuTimeSeconds() - cpuBefore
+	usageAfter := sampleProcessUsage()
+	coldCPU := usageAfter.CPUSec - usageBefore.CPUSec
 	stopWAL()
 
 	if verr, ok := walStatErr.Load().(error); ok && verr != nil {
@@ -220,10 +242,15 @@ func measureRootStorage(t *testing.T, cfgDir, projectID string, root Root) (map[
 		"files":                 fileCount,
 		"cold_build_ms":         float64(coldDur.Microseconds()) / 1000.0,
 		"cold_cpu_s":            coldCPU,
+		"cold_io_in_blocks":     usageAfter.InBlocks - usageBefore.InBlocks,
+		"cold_io_out_blocks":    usageAfter.OutBlocks - usageBefore.OutBlocks,
+		"cold_io_read_bytes":    usageAfter.ReadBytes - usageBefore.ReadBytes,
+		"cold_io_write_bytes":   usageAfter.WriteBytes - usageBefore.WriteBytes,
 		"walks_completed_delta": walksDelta,
 		"walks_full_delta":      fullDelta,
 		"index_db_pre_bytes":    preInfo.Size(),
 		"peak_wal_bytes":        peakWAL.Load(),
+		"peak_temp_bytes":       peakTemp.Load(),
 		"wal_samples":           walSamples.Load(),
 		"wal_nonzero_samples":   walNonZero.Load(),
 		"schema_objects":        schemaObjs,
@@ -280,7 +307,7 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	incTarget := filepath.Join(rootDir, "d0000", "inc_added.go")
 	testutil.FailErr(t, "add file for incremental build", os.WriteFile(incTarget, []byte("package d0000\n\nfunc IncAdded() int { return 999 }\n"), 0o644))
 	incFullBefore := workcount.For("catalog_walks_full").Count(root.ID)
-	incCPUBefore := cpuTimeSeconds()
+	incUsageBefore := sampleProcessUsage()
 	incStart := time.Now()
 	catalog.InvalidateRootChange(rootDir, []string{"d0000/inc_added.go"}, repochange.StructuralPathSet{Paths: []string{"d0000/inc_added.go"}})
 	incAdvanced := false
@@ -297,7 +324,8 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	incDur := time.Since(incStart)
-	incCPU := cpuTimeSeconds() - incCPUBefore
+	incUsageAfter := sampleProcessUsage()
+	incCPU := incUsageAfter.CPUSec - incUsageBefore.CPUSec
 	incFullDelta := workcount.For("catalog_walks_full").Count(root.ID) - incFullBefore
 	if !incAdvanced {
 		t.Fatalf("incremental update did not advance revision from %d", status.Revision)
@@ -307,17 +335,61 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	}
 	metrics["incremental_ms"] = float64(incDur.Microseconds()) / 1000.0
 	metrics["incremental_cpu_s"] = incCPU
+	metrics["incremental_io_in_blocks"] = incUsageAfter.InBlocks - incUsageBefore.InBlocks
+	metrics["incremental_io_out_blocks"] = incUsageAfter.OutBlocks - incUsageBefore.OutBlocks
+	metrics["incremental_io_read_bytes"] = incUsageAfter.ReadBytes - incUsageBefore.ReadBytes
+	metrics["incremental_io_write_bytes"] = incUsageAfter.WriteBytes - incUsageBefore.WriteBytes
 	metrics["incremental_full_delta"] = incFullDelta
 	checkpointAfterDrain(t, catalog, store, metrics)
 
-	// Opt-in real clean linked Painted Wolf checkout measurement (zero source mutation).
+	// Opt-in real clean linked Painted Wolf checkout measurement (zero source mutation,
+	// including git worktree identity and named-path incremental invalidation).
 	if linkedPath := os.Getenv("PW_IS01_LINKED_CHECKOUT"); linkedPath != "" {
 		linkedCfg := t.TempDir()
 		t.Setenv("LYCAON_CONFIG_DIR", linkedCfg)
 		linkedRoot := Root{ID: "is01-linked-real", Path: linkedPath}
-		linkedMetrics, linkedCatalog, linkedStore, _ := measureRootStorage(t, linkedCfg, "is01-linked-real", linkedRoot)
+		linkedMetrics, linkedCatalog, linkedStore, linkedStatus := measureRootStorage(t, linkedCfg, "is01-linked-real", linkedRoot)
+
+		// Exercise named incremental invalidation on a tracked path without editing the checkout.
+		lIncFullBefore := workcount.For("catalog_walks_full").Count(linkedRoot.ID)
+		lIncUsageBefore := sampleProcessUsage()
+		lIncStart := time.Now()
+		linkedCatalog.InvalidateRootChange(linkedPath, []string{"README.md"}, repochange.StructuralPathSet{Paths: []string{"README.md"}})
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
+			r, st, err := linkedCatalog.Trees.OpenIndex(t.Context(), "is01-linked-real", linkedRoot, 200*time.Millisecond)
+			testutil.FailErr(t, "reopen linked checkout after named invalidation", err)
+			if r != nil {
+				_ = r.Close()
+				if st.Complete && st.Revision > linkedStatus.Revision {
+					break
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		lIncDur := time.Since(lIncStart)
+		lIncUsageAfter := sampleProcessUsage()
+		linkedMetrics["incremental_ms"] = float64(lIncDur.Microseconds()) / 1000.0
+		linkedMetrics["incremental_cpu_s"] = lIncUsageAfter.CPUSec - lIncUsageBefore.CPUSec
+		linkedMetrics["incremental_io_in_blocks"] = lIncUsageAfter.InBlocks - lIncUsageBefore.InBlocks
+		linkedMetrics["incremental_io_out_blocks"] = lIncUsageAfter.OutBlocks - lIncUsageBefore.OutBlocks
+		linkedMetrics["incremental_io_read_bytes"] = lIncUsageAfter.ReadBytes - lIncUsageBefore.ReadBytes
+		linkedMetrics["incremental_io_write_bytes"] = lIncUsageAfter.WriteBytes - lIncUsageBefore.WriteBytes
+		linkedMetrics["incremental_full_delta"] = workcount.For("catalog_walks_full").Count(linkedRoot.ID) - lIncFullBefore
+
 		checkpointAfterDrain(t, linkedCatalog, linkedStore, linkedMetrics)
 		linkedMetrics["checkout_path"] = linkedPath
+		if gi, gerr := os.Lstat(filepath.Join(linkedPath, ".git")); gerr == nil {
+			linkedMetrics["is_linked_worktree"] = !gi.IsDir()
+		}
+		if out, gerr := exec.Command("git", "-C", linkedPath, "rev-parse", "HEAD").Output(); gerr == nil {
+			linkedMetrics["git_head"] = strings.TrimSpace(string(out))
+		}
+		if out, gerr := exec.Command("git", "-C", linkedPath, "rev-parse", "HEAD^{tree}").Output(); gerr == nil {
+			linkedMetrics["git_tree"] = strings.TrimSpace(string(out))
+		}
+		if out, gerr := exec.Command("git", "-C", linkedPath, "status", "--porcelain").Output(); gerr == nil {
+			linkedMetrics["git_clean"] = len(strings.TrimSpace(string(out))) == 0
+		}
 		metrics["real_linked_checkout"] = linkedMetrics
 	}
 
