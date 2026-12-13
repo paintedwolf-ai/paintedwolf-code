@@ -56,7 +56,7 @@ func TestJobAndTerminalOutputRecallParityAndPolicyMigrationA7(t *testing.T) {
 	plan := toolsurface.Compile(offered, nil)
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
-		Turn: tools.TurnContext{
+		Turn: tools.InvocationTurn{
 			TurnOfferedToolNames: offered,
 			TurnToolPlan:         plan,
 		},
