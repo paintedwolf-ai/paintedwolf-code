@@ -318,7 +318,7 @@ func completeLeadingExchangeTx(ctx context.Context, qtx *db.Queries, sessionID s
 	for drop < len(canonical) && (canonical[drop].Role == api.MessageRoleTool || api.DraftRecoveryTarget(canonical[drop]) != "") {
 		drop++
 	}
-	if drop > 0 && drop < len(canonical) {
+	if drop > 0 {
 		return canonical[drop:], true, nil
 	}
 	return canonical, true, nil

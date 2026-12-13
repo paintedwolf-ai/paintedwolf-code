@@ -1325,3 +1325,93 @@ func TestDisjointEvictionsAroundRetainedIntentAndConcurrentGapEditOnBreakLedger(
 		t.Fatal("expected unattributed edit recorded for retained intent ord 3")
 	}
 }
+
+func TestAllResultsTailUnreachableOpenerOmitsOrphansAndPreservesIntent(t *testing.T) {
+	ctx := t.Context()
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = 65536
+	cfg.HardCeilingTokens = 32768
+	cfg.TargetTokens = 24000
+	svc, st := newCompactionManager(t, cfg)
+	reader := st.Compaction.(store.HistorySnapshotReader)
+
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	// Seed a user intent opener followed by a tail that exceeds MaxCompactionRows
+	// of tool results (or an all-results tail whose opener cannot be reached within
+	// the bounded scan): here we place the user intent at ord 1, then enough
+	// orphaned tool results that ReadHistorySnapshot(maxRows=4) sees ONLY tool
+	// results AND cannot reach any assistant opener.
+	// Note: ord 1 is Role=user (not Role=tool), so to hit drop==len(canonical)
+	// with unreachable opener, seed >MaxCompactionRows tool results OR test an
+	// all-results session with a recorded CurrentIntentRow.
+	// First verify ReadHistorySnapshot drops ALL orphaned tool results when
+	// every row in the bounded tail is a tool result with no assistant opener.
+	orphans := make([]api.Message, 0, messageview.MaxCompactionRows+6)
+	orphans = append(orphans, api.Message{
+		ID:      "all-res-intent",
+		Role:    api.MessageRoleUser,
+		Origin:  api.MessageOriginUser,
+		Content: "must preserve current intent",
+	})
+	for i := 1; i <= messageview.MaxCompactionRows+5; i++ {
+		orphans = append(orphans, api.Message{
+			ID:      fmt.Sprintf("all-res-tool-%d", i),
+			Role:    api.MessageRoleTool,
+			Content: fmt.Sprintf("orphan tool output %d", i),
+			ToolResult: &api.ToolResult{
+				Tool:       "read",
+				ToolCallID: fmt.Sprintf("missing-call-%d", i),
+				Content:    fmt.Sprintf("orphan tool output %d", i),
+			},
+		})
+	}
+	appendAndReload(t, st, sess.ID, orphans...)
+
+	// Snapshot with maxRows=8: all 8 tail rows are tool results and the scan of
+	// MaxCompactionRows cannot reach ord 1 -> drop == len(canonical) -> empty
+	// canonical slice + Truncated=true + CurrentIntentRow preserved!
+	snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, 8)
+	testutil.FailErr(t, "read all-results tail snapshot", err)
+	if len(snap.Canonical) != 0 {
+		t.Fatalf("expected all orphaned leading tool results omitted (len=0), got len=%d first=%+v", len(snap.Canonical), snap.Canonical[0])
+	}
+	if !snap.Truncated {
+		t.Fatal("expected Truncated=true when orphaned tail was omitted")
+	}
+	if snap.CurrentIntentRow == nil || snap.CurrentIntentRow.ID != "all-res-intent" {
+		t.Fatalf("expected CurrentIntentRow all-res-intent preserved in snapshot, got %+v", snap.CurrentIntentRow)
+	}
+
+	// Project through Service.Project and Service.FitRequest: current user intent
+	// MUST be preserved with ZERO orphaned tool results!
+	proj, err := svc.Project(ctx, sess)
+	testutil.FailErr(t, "project all-results tail", err)
+	var sawIntent bool
+	for _, m := range proj {
+		if m.Role == api.MessageRoleTool {
+			t.Fatalf("projected history leaked orphaned tool result: %+v", m)
+		}
+		if m.ID == "all-res-intent" && m.Content == "must preserve current intent" {
+			sawIntent = true
+		}
+	}
+	if !sawIntent {
+		t.Fatalf("expected projected history to preserve current user intent, got %+v", proj)
+	}
+
+	reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, proj...)
+	reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+	fitted, err := svc.FitRequest(ctx, sess, proj, modelcall.CompletionRequest{
+		Model:      "claude-sonnet",
+		Messages:   reqMsgs,
+		Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "all-res-1"},
+	}, nil, nil)
+	testutil.FailErr(t, "fit all-results tail", err)
+	for _, m := range fitted.Messages {
+		if m.Role == api.MessageRoleTool {
+			t.Fatalf("serialized request leaked orphaned tool result: %+v", m)
+		}
+	}
+}
