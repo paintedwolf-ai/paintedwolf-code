@@ -29,23 +29,24 @@ func TestRetiredOrientationHeldResultsAndSessionResume(t *testing.T) {
 	t.Cleanup(func() { _ = registry.Close(context.Background()) })
 
 	cases := []struct {
-		tool, callID, invID, progID, handleRef, payload string
+		tool, callID, invID, progID, handleRef, payload, wantKey, wantVal string
 	}{
 		{
 			tool: "summarize", callID: "call-hist-sum", invID: "inv-hist-sum", progID: "prog-hist-sum",
-			handleRef: "summarize#1",
-			payload:   `{"task":"explain Alpha","anchors":[{"path":"audit.go","line":4,"excerpt":"func Alpha(n int) int {"}]}`,
+			handleRef: "summarize#1", wantKey: "task", wantVal: "explain Alpha",
+			payload: `{"task":"explain Alpha","anchors":[{"path":"audit.go","line":4,"excerpt":"func Alpha(n int) int {"}]}`,
 		},
 		{
 			tool: "survey_repo", callID: "call-hist-survey", invID: "inv-hist-survey", progID: "prog-hist-survey",
-			handleRef: "survey#1",
-			payload:   `{"bundle":"layout_overview","digest":"internal/auth layout"}`,
+			handleRef: "survey#1", wantKey: "bundle", wantVal: "layout_overview",
+			payload: `{"bundle":"layout_overview","digest":"internal/auth layout"}`,
 		},
 	}
 
 	resultTool := &ResultTool{Registry: registry}
 	statusZero := 0
 	var persisted []api.Message
+	heldHandles := map[string]string{}
 
 	for i, tc := range cases {
 		release := make(chan struct{})
@@ -63,6 +64,7 @@ func TestRetiredOrientationHeldResultsAndSessionResume(t *testing.T) {
 		if outcome.Handle == "" {
 			t.Fatalf("%s was not held", tc.tool)
 		}
+		heldHandles[tc.tool] = outcome.Handle
 		close(release)
 
 		rawHeld, err := resultTool.Run(ctx, map[string]any{"handle": outcome.Handle, "wait_ms": 2000}, tools.ToolContext{
@@ -76,8 +78,9 @@ func TestRetiredOrientationHeldResultsAndSessionResume(t *testing.T) {
 		if decoded["state"] != "settled" || decoded["outcome"] != "completed" || decoded["tool"] != tc.tool || decoded["handle"] != outcome.Handle {
 			t.Fatalf("held_result(%s) = %v", tc.tool, decoded)
 		}
-		if _, ok := decoded["result"].(map[string]any); !ok {
-			t.Fatalf("held_result(%s) lost JSON payload: %v", tc.tool, decoded["result"])
+		resMap, ok := decoded["result"].(map[string]any)
+		if !ok || resMap[tc.wantKey] != tc.wantVal {
+			t.Fatalf("held_result(%s) result[%q] = %v, want %q", tc.tool, tc.wantKey, resMap[tc.wantKey], tc.wantVal)
 		}
 
 		// Record historical call, command-backed receipt, and held_result linkage
@@ -128,10 +131,11 @@ func TestRetiredOrientationHeldResultsAndSessionResume(t *testing.T) {
 	}
 
 	projected := transcript.Project(reloaded)
-	var projText strings.Builder
+	projByCallID := map[string]string{}
 	for _, m := range projected {
-		projText.WriteString(m.Content)
-		projText.WriteByte('\n')
+		if m.ToolCallID != "" {
+			projByCallID[m.ToolCallID] = m.Content
+		}
 	}
 
 	for _, tc := range cases {
@@ -148,8 +152,12 @@ func TestRetiredOrientationHeldResultsAndSessionResume(t *testing.T) {
 		if transcript.CommandProvenance(found.ToolResult) == nil {
 			t.Fatalf("resumed %s lost bound command provenance after retirement", tc.tool)
 		}
-		if !strings.Contains(projText.String(), tc.payload) {
-			t.Fatalf("provider projection dropped resumed %s payload", tc.tool)
+		if got := projByCallID[tc.callID]; !strings.Contains(got, tc.payload) || !strings.Contains(got, tc.handleRef) {
+			t.Fatalf("projected %s (call %s) missing payload/handle: %q", tc.tool, tc.callID, got)
+		}
+		heldCallID := "call-held-" + tc.tool
+		if got := projByCallID[heldCallID]; !strings.Contains(got, heldHandles[tc.tool]) || !strings.Contains(got, tc.wantVal) {
+			t.Fatalf("projected held_result (call %s) missing handle %q or value %q: %q", heldCallID, heldHandles[tc.tool], tc.wantVal, got)
 		}
 	}
 }
