@@ -74,10 +74,15 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 			if deps.WorkerState != nil {
 				return deps.WorkerState.WorkerCycleIdleByID(ctx, projectID, sessionID, completingJobID)
 			}
+			var bounded workeroutcomes.BoundedParentLedger
+			if deps.WorkerQueue != nil {
+				bounded = deps.WorkerQueue.ParentReads
+			}
 			reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
 				ProjectID:            projectID,
 				CoordinatorSessionID: sessionID,
 				Ledger:               deps.WorkerQueue,
+				BoundedLedger:        bounded,
 				Facts:                deps.WorkerFacts,
 			})
 			if err != nil {

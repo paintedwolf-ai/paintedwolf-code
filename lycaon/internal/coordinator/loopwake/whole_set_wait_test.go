@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -42,6 +41,7 @@ type wholeSetHarness struct {
 	readCount   int
 	resumes     []WaitDelivery
 	resumeCh    chan WaitDelivery
+	failureCh   chan RecoveredWaitFailure
 	promptCount atomic.Int32
 }
 
@@ -62,6 +62,7 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		projectID: testdbseed.DefaultProjectID,
 		reading:   workeroutcomes.ParentReading{ProjectID: testdbseed.DefaultProjectID, CoordinatorSessionID: sessionID, Known: true},
 		resumeCh:  make(chan WaitDelivery, 8),
+		failureCh: make(chan RecoveredWaitFailure, 8),
 	}
 	deps := loopDepsForTest()
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
@@ -93,6 +94,9 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		h.resumeCh <- delivery
 		return &promptresult.Result{}, nil
 	}
+	deps.OnRecoveredWaitFailure = func(_ context.Context, failure RecoveredWaitFailure) {
+		h.failureCh <- failure
+	}
 	deps.RunPrompt = func(_ context.Context, _ HostWakeActionableInput) (*promptresult.Result, error) {
 		h.promptCount.Add(1)
 		return &promptresult.Result{}, nil
@@ -123,12 +127,9 @@ func (h *wholeSetHarness) bumpGen() int64 {
 	tx, err := h.db.BeginTx(h.t.Context(), nil)
 	testutil.FailErr(h.t, "BeginTx", err)
 	defer func() { _ = tx.Rollback() }()
-	_, err = tx.ExecContext(h.t.Context(), `INSERT INTO worker_parent_generations (parent_session_id, generation)
-		VALUES (?, 1)
-		ON CONFLICT(parent_session_id) DO UPDATE SET generation = generation + 1`,
-		h.sessionID)
+	_, err = tx.ExecContext(h.t.Context(), `UPDATE sessions SET worker_generation = worker_generation + 1 WHERE id = ?`, h.sessionID)
 	testutil.FailErr(h.t, "bump generation", err)
-	gen, err := workerrecords.ParentGenerationFromTx(h.t.Context(), tx, h.sessionID)
+	gen, err := awaitstore.ParentGenerationFromTx(h.t.Context(), tx, h.sessionID)
 	testutil.FailErr(h.t, "ParentGenerationFromTx", err)
 	testutil.FailErr(h.t, "Commit", tx.Commit())
 	return gen
@@ -574,26 +575,6 @@ func TestRecoverWaitLeasesWholeSetTruthfulness(t *testing.T) {
 		}
 	})
 
-	t.Run("read_error_on_restart_never_settles_lease", func(t *testing.T) {
-		h := newWholeSetHarness(t, "parent-rec-err")
-		unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "db busy"}
-		h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
-		lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
-			SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
-			Deadline:   time.Now().UTC().Add(10 * time.Minute),
-			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
-			Reason:     "wait",
-		})
-		testutil.FailErr(t, "Arm", err)
-
-		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
-		active, ok, err := h.awaitDB.ForSession(t.Context(), h.sessionID)
-		testutil.FailErr(t, "ForSession", err)
-		if !ok || active.ID != lease.ID {
-			t.Fatalf("recovered lease must never settle on read error; active=%v", ok)
-		}
-	})
-
 	t.Run("finished_while_down_settles_recovered_lease_once", func(t *testing.T) {
 		h := newWholeSetHarness(t, "parent-rec-done")
 		gen := h.bumpGen()
@@ -617,6 +598,159 @@ func TestRecoverWaitLeasesWholeSetTruthfulness(t *testing.T) {
 			}
 		case <-time.After(2 * time.Second):
 			t.Fatal("timed out waiting for recovered whole-set delivery")
+		}
+	})
+}
+
+func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
+	t.Run("transient_unknown_then_settled_with_no_later_events", func(t *testing.T) {
+		h := newWholeSetHarness(t, "parent-rec-transient")
+		h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
+		gen := h.bumpGen()
+		unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "transient busy"}
+		h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
+		h.mu.Lock()
+		h.readCount = 0
+		h.onRead = func(attempt int) {
+			if attempt == 2 {
+				// Store recovers on second attempt with no subsequent worker events.
+				h.setReading(workeroutcomes.ParentReading{
+					ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
+					Workers: []workeroutcomes.WorkerReading{idleWorkerReading(h.sessionID, "rev-1", "job-1", "complete")},
+				}, nil)
+			}
+		}
+		h.mu.Unlock()
+		lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
+			SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
+			Deadline:   time.Now().UTC().Add(10 * time.Minute),
+			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+			Reason:     "wait",
+		})
+		testutil.FailErr(t, "Arm", err)
+
+		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+		select {
+		case delivery := <-h.resumeCh:
+			if delivery.LeaseID != lease.ID || delivery.Condition.Kind != "all_workers_idle" || delivery.Condition.Outcome != "satisfied" {
+				t.Fatalf("unexpected recovery delivery: %+v", delivery)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for bounded recheck to settle recovered all_workers_idle lease")
+		}
+	})
+
+	t.Run("persistent_unknown_exhausts_without_reporting_satisfaction", func(t *testing.T) {
+		h := newWholeSetHarness(t, "parent-rec-err")
+		h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
+		unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "db busy"}
+		h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
+		lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
+			SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
+			Deadline:   time.Now().UTC().Add(10 * time.Minute),
+			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+			Reason:     "wait",
+		})
+		testutil.FailErr(t, "Arm", err)
+
+		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+		select {
+		case failure := <-h.failureCh:
+			if failure.LeaseID != lease.ID {
+				t.Fatalf("leaseID = %q, want %q", failure.LeaseID, lease.ID)
+			}
+			if failure.Condition.Outcome == "satisfied" {
+				t.Fatalf("persistent unknown must NEVER report satisfied: %+v", failure.Condition)
+			}
+			if failure.Condition.Outcome != string(workeroutcomes.WaitInterruptUnknown) || failure.Condition.Code != workerStateUnknownCode {
+				t.Fatalf("unexpected exhaustion condition: %+v", failure.Condition)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for bounded recovery recheck exhaustion")
+		}
+		h.mu.Lock()
+		gotResumes := len(h.resumes)
+		h.mu.Unlock()
+		if gotResumes != 0 {
+			t.Fatalf("RunWaitResume calls = %d, want 0 (never launch a model on unknown exhaustion)", gotResumes)
+		}
+	})
+
+	t.Run("repeated_generation_conflicts_recheck_and_settle_cleanly", func(t *testing.T) {
+		h := newWholeSetHarness(t, "parent-rec-genconflict")
+		h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
+		gen := h.bumpGen()
+		h.setReading(workeroutcomes.ParentReading{
+			ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
+			Workers: []workeroutcomes.WorkerReading{idleWorkerReading(h.sessionID, "rev-1", "job-1", "complete")},
+		}, nil)
+		h.mu.Lock()
+		h.readCount = 0
+		h.onRead = func(attempt int) {
+			if attempt <= maxGenerationCommitAttempts {
+				// Bump DB generation on every initial recovery attempt so the
+				// synchronous loop exhausts and schedules bounded recheck.
+				nextGen := h.bumpGen()
+				h.mu.Lock()
+				h.reading.Generation = nextGen - 1 // stale by 1 during initial attempts
+				h.mu.Unlock()
+				return
+			}
+			// Stabilize on the first background recheck attempt with no later events.
+			tx, err := h.db.BeginTx(t.Context(), nil)
+			if err == nil {
+				cur, gErr := awaitstore.ParentGenerationFromTx(t.Context(), tx, h.sessionID)
+				_ = tx.Rollback()
+				if gErr == nil {
+					h.mu.Lock()
+					h.reading.Generation = cur
+					h.mu.Unlock()
+				}
+			}
+		}
+		h.mu.Unlock()
+		lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
+			SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
+			Deadline:   time.Now().UTC().Add(10 * time.Minute),
+			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+			Reason:     "wait",
+		})
+		testutil.FailErr(t, "Arm", err)
+
+		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+		select {
+		case delivery := <-h.resumeCh:
+			if delivery.LeaseID != lease.ID || delivery.Condition.Kind != "all_workers_idle" || delivery.Condition.Outcome != "satisfied" {
+				t.Fatalf("unexpected recovery delivery after generation conflicts: %+v", delivery)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for bounded recheck after generation conflicts")
+		}
+	})
+
+	t.Run("unrelated_lease_unaffected_during_recovery", func(t *testing.T) {
+		h := newWholeSetHarness(t, "parent-rec-unrelated")
+		unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "db busy"}
+		h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
+		lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
+			SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
+			Deadline:   time.Now().UTC().Add(10 * time.Minute),
+			Conditions: []awaitstore.Condition{{Kind: "timer"}},
+			Reason:     "pure timer wait",
+		})
+		testutil.FailErr(t, "Arm timer lease", err)
+
+		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+		active, ok, err := h.awaitDB.ForSession(t.Context(), h.sessionID)
+		testutil.FailErr(t, "ForSession timer lease", err)
+		if !ok || active.ID != lease.ID {
+			t.Fatalf("unrelated timer lease must stay armed; active=%v id=%q", ok, active.ID)
+		}
+		h.mu.Lock()
+		reads := h.readCount
+		h.mu.Unlock()
+		if reads != 0 {
+			t.Fatalf("WholeSetWait reads = %d, want 0 for unrelated timer lease", reads)
 		}
 	})
 }

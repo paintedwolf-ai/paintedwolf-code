@@ -1,0 +1,242 @@
+package loopwake
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func TestRecoveredWholeSetRecheckCancelDuringBlockedReadNeverSettlesOrDispatches(t *testing.T) {
+	h := newWholeSetHarness(t, "parent-rec-cancel")
+	h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
+	gen := h.bumpGen()
+	unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "transient"}
+	h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	h.mu.Lock()
+	h.readCount = 0
+	h.onRead = func(attempt int) {
+		if attempt == 2 {
+			close(entered)
+			<-release
+			h.setReading(workeroutcomes.ParentReading{
+				ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
+				Workers: []workeroutcomes.WorkerReading{idleWorkerReading(h.sessionID, "rev-1", "job-1", "complete")},
+			}, nil)
+		}
+	}
+	h.mu.Unlock()
+
+	lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
+		SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
+		Deadline:   time.Now().UTC().Add(10 * time.Minute),
+		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+		Reason:     "wait",
+	})
+	testutil.FailErr(t, "Arm", err)
+
+	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for recheck read to start")
+	}
+
+	// Shut down engine timers/work while read is blocked, then release read.
+	h.loop.Waits.StopSleepTimers()
+	close(release)
+	testutil.FailErr(t, "WaitSleepTimers", h.loop.Waits.WaitSleepTimers(t.Context()))
+
+	// Lease must remain armed; neither settlement nor failure dispatch may occur.
+	active, ok, err := h.awaitDB.ForSession(t.Context(), h.sessionID)
+	testutil.FailErr(t, "ForSession", err)
+	if !ok || active.ID != lease.ID {
+		t.Fatalf("lease must stay armed after shutdown during blocked read; active=%v id=%q", ok, active.ID)
+	}
+	h.mu.Lock()
+	gotResumes := len(h.resumes)
+	h.mu.Unlock()
+	if gotResumes != 0 || len(h.failureCh) != 0 {
+		t.Fatalf("resumes=%d failures=%d, want 0 after shutdown", gotResumes, len(h.failureCh))
+	}
+}
+
+func TestRecoveredWholeSetRecheckDeadlineCrossedDuringBlockedReadNeverSatisfies(t *testing.T) {
+	h := newWholeSetHarness(t, "parent-rec-deadline")
+	h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
+	gen := h.bumpGen()
+	unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "transient"}
+	h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
+
+	deadline := time.Now().UTC().Add(40 * time.Millisecond)
+	h.mu.Lock()
+	h.readCount = 0
+	h.onRead = func(attempt int) {
+		if attempt == 2 {
+			// Block until after the lease deadline has crossed.
+			for time.Now().UTC().Before(deadline.Add(15 * time.Millisecond)) {
+				time.Sleep(5 * time.Millisecond)
+			}
+			h.setReading(workeroutcomes.ParentReading{
+				ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
+				Workers: []workeroutcomes.WorkerReading{idleWorkerReading(h.sessionID, "rev-1", "job-1", "complete")},
+			}, nil)
+		}
+	}
+	h.mu.Unlock()
+
+	lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
+		SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
+		Deadline:   deadline,
+		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+		Reason:     "wait",
+	})
+	testutil.FailErr(t, "Arm", err)
+
+	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+	// Wait past deadline + blocked read completion.
+	time.Sleep(120 * time.Millisecond)
+	h.loop.Waits.StopSleepTimers()
+	testutil.FailErr(t, "WaitSleepTimers", h.loop.Waits.WaitSleepTimers(t.Context()))
+
+	// Verify no all_workers_idle satisfied winner was committed.
+	resumes, err := h.awaitDB.PendingAgentResumes(t.Context())
+	testutil.FailErr(t, "PendingAgentResumes", err)
+	for _, r := range resumes {
+		if r.ID == lease.ID && r.Winner.Kind == "all_workers_idle" && r.Winner.Outcome == "satisfied" {
+			t.Fatalf("expired lease must never settle as all_workers_idle satisfied: %+v", r.Winner)
+		}
+	}
+	h.mu.Lock()
+	for _, d := range h.resumes {
+		if d.LeaseID == lease.ID && d.Condition.Kind == "all_workers_idle" && d.Condition.Outcome == "satisfied" {
+			t.Fatalf("expired lease must never deliver all_workers_idle satisfied: %+v", d.Condition)
+		}
+	}
+	h.mu.Unlock()
+}
+
+func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
+	h := newWholeSetHarness(t, "parent-rec-otherwin")
+	h.loop.Subscriptions.recoveredRecheckBaseDelay = 25 * time.Millisecond
+	unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "transient"}
+	h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
+
+	lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
+		SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
+		Deadline:   time.Now().UTC().Add(10 * time.Minute),
+		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}, {Kind: "process_done", Handles: []string{"cmd-1"}}},
+		Reason:     "wait",
+	})
+	testutil.FailErr(t, "Arm", err)
+
+	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+
+	// Another winning condition settles the lease before recheck exhausts.
+	won, err := h.awaitDB.SettleLease(t.Context(), lease.ID, "resolved", awaitstore.Condition{
+		Kind: "process_done", Outcome: "satisfied", Handles: []string{"cmd-1"},
+	})
+	testutil.FailErr(t, "SettleLease process_done", err)
+	if !won {
+		t.Fatal("expected process_done to settle lease")
+	}
+
+	// Wait for recheck goroutine to observe settled lease and exit cleanly.
+	time.Sleep(80 * time.Millisecond)
+	h.loop.Waits.StopSleepTimers()
+	testutil.FailErr(t, "WaitSleepTimers", h.loop.Waits.WaitSleepTimers(t.Context()))
+
+	resumes, err := h.awaitDB.PendingAgentResumes(t.Context())
+	testutil.FailErr(t, "PendingAgentResumes", err)
+	if len(resumes) != 1 || resumes[0].Winner.Kind != "process_done" {
+		t.Fatalf("expected preserved process_done winner, got %+v", resumes)
+	}
+	if len(h.failureCh) != 0 {
+		t.Fatalf("unexpected host failure when another winner settled the lease")
+	}
+}
+
+func TestRecoveredWholeSetRecheckUnreadableStoreSurfacesHostFailureWithoutModel(t *testing.T) {
+	h := newWholeSetHarness(t, "parent-rec-closeddb")
+	h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
+	unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "transient"}
+	h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
+
+	lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
+		SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
+		Deadline:   time.Now().UTC().Add(10 * time.Minute),
+		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+		Reason:     "wait",
+	})
+	testutil.FailErr(t, "Arm", err)
+
+	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+	// Make the lease store unreadable and unwritable before exhaustion.
+	testutil.FailErr(t, "close db", h.db.Close())
+
+	select {
+	case failure := <-h.failureCh:
+		if failure.LeaseID != lease.ID || failure.Condition.Code != workerStateUnknownCode || failure.Err == nil {
+			t.Fatalf("unexpected failure for unreadable store: %+v", failure)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for host failure when lease store is unreadable")
+	}
+	h.mu.Lock()
+	gotResumes := len(h.resumes)
+	h.mu.Unlock()
+	if gotResumes != 0 {
+		t.Fatalf("RunWaitResume calls = %d, want 0 (never launch a model when store is unreadable)", gotResumes)
+	}
+}
+
+func TestUnknownWinnerReplaySurfacesHostFailureThroughProductionDelivery(t *testing.T) {
+	h := newWholeSetHarness(t, "parent-rec-replay-unk")
+	lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
+		SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
+		Deadline:   time.Now().UTC().Add(10 * time.Minute),
+		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+		Reason:     "wait",
+	})
+	testutil.FailErr(t, "Arm", err)
+
+	// Persist an undelivered unknown winner (simulating restart after settlement).
+	won, err := h.awaitDB.SettleLease(t.Context(), lease.ID, "resolved", awaitstore.Condition{
+		Kind:    string(WaitTriggerAllWorkersIdle),
+		Outcome: string(workeroutcomes.WaitInterruptUnknown),
+		Code:    workerStateUnknownCode,
+		Report:  workerStateUnknownRecoveryReport,
+	})
+	testutil.FailErr(t, "SettleLease unknown", err)
+	if !won {
+		t.Fatal("expected unknown settle to win")
+	}
+
+	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(context.Background(), h.loop.Subscriptions, h.awaitDB))
+	select {
+	case failure := <-h.failureCh:
+		if failure.LeaseID != lease.ID || failure.Condition.Outcome != string(workeroutcomes.WaitInterruptUnknown) || failure.Condition.Code != workerStateUnknownCode {
+			t.Fatalf("unexpected replayed unknown failure: %+v", failure)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for production delivery of replayed unknown winner")
+	}
+	h.loop.Turns.WaitForAsyncTurns(t.Context())
+	h.mu.Lock()
+	gotResumes := len(h.resumes)
+	h.mu.Unlock()
+	if gotResumes != 0 {
+		t.Fatalf("RunWaitResume calls = %d, want 0 (unknown winner must never launch a model)", gotResumes)
+	}
+	pending, err := h.awaitDB.PendingAgentResumes(t.Context())
+	testutil.FailErr(t, "PendingAgentResumes", err)
+	if len(pending) != 0 {
+		t.Fatalf("pending resumes = %d, want 0 after unknown winner delivery", len(pending))
+	}
+}

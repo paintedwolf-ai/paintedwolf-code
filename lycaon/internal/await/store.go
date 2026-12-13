@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
 // ErrGenerationMismatch reports that the parent session's durable worker
@@ -27,11 +26,21 @@ type ParentGenerationGuard struct {
 	Expected        int64
 }
 
+// ParentGenerationFromTx reads the durable monotonic worker generation for
+// parentSessionID inside an active SQLite transaction.
+func ParentGenerationFromTx(ctx context.Context, tx *sql.Tx, parentSessionID string) (int64, error) {
+	parentSessionID = strings.TrimSpace(parentSessionID)
+	if tx == nil || parentSessionID == "" {
+		return 0, nil
+	}
+	return db.New(tx).GetWorkerParentGeneration(ctx, parentSessionID)
+}
+
 func verifyParentGenerationTx(ctx context.Context, tx *sql.Tx, guard *ParentGenerationGuard) error {
 	if guard == nil || strings.TrimSpace(guard.ParentSessionID) == "" {
 		return nil
 	}
-	current, err := workerrecords.ParentGenerationFromTx(ctx, tx, guard.ParentSessionID)
+	current, err := ParentGenerationFromTx(ctx, tx, guard.ParentSessionID)
 	if err != nil {
 		return err
 	}

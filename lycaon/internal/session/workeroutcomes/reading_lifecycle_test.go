@@ -56,12 +56,12 @@ func (f *failingLedger) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTa
 }
 
 type lifecycleFixture struct {
-	db        *db.Store
-	queue     *worker.SQLQueue
-	records   *workerrecords.Store
-	decisions *stubChildDecisions
-	approvals map[string]bool
-	recovery  map[string]bool
+	db           *db.Store
+	queue        *worker.SQLQueue
+	records      *workerrecords.Store
+	decisions    *stubChildDecisions
+	approvals    map[string]bool
+	recovery     map[string]bool
 	projectID    string
 	parentID     string
 	workspaceDir string
@@ -218,6 +218,7 @@ func (f *lifecycleFixture) read(t *testing.T) workeroutcomes.ParentReading {
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
 		Ledger:               f.queue,
+		BoundedLedger:        f.queue.ParentReads,
 		Facts: workeroutcomes.WorkerFactsPort{
 			Records:   f.records,
 			Decisions: f.decisions,
@@ -233,10 +234,9 @@ func (f *lifecycleFixture) read(t *testing.T) workeroutcomes.ParentReading {
 	return reading
 }
 
-// TestParentReadingArchitectureMatrix covers every row of the architecture.md
-// worker lifecycle table and verifies Work, Capacity, WholeSetWait, and
-// Obligations projections agree on the same durable facts.
-func TestParentReadingArchitectureMatrix(t *testing.T) {
+// TestParentReadingExecutionAndAskingStates covers runnable, approval-wait,
+// parked-watch, and asking/held-decision rows of the architecture.md table.
+func TestParentReadingExecutionAndAskingStates(t *testing.T) {
 	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
 	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite}
 
@@ -308,6 +308,13 @@ func TestParentReadingArchitectureMatrix(t *testing.T) {
 			t.Fatalf("whole-set = %+v, want InterruptReason=decision_pending", ws)
 		}
 	})
+}
+
+// TestParentReadingPrerequisitesAndDeliveryExclusion covers prerequisite holds,
+// failed-producer actionability, and narrow terminal delivery exclusion.
+func TestParentReadingPrerequisitesAndDeliveryExclusion(t *testing.T) {
+	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
+	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite}
 
 	t.Run("held_on_prerequisite_vs_actionable_producer_failure", func(t *testing.T) {
 		f := newLifecycleFixture(t)
@@ -365,6 +372,13 @@ func TestParentReadingArchitectureMatrix(t *testing.T) {
 			t.Fatalf("non-terminal job %s must NOT be excluded", job2)
 		}
 	})
+}
+
+// TestParentReadingOverlaysAndTerminalDispositions covers older unresolved
+// overlays alongside new rounds, shelved separation, and idle dispositions.
+func TestParentReadingOverlaysAndTerminalDispositions(t *testing.T) {
+	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
+	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite}
 
 	t.Run("older_outstanding_overlay_alongside_new_round_and_shelved_separation", func(t *testing.T) {
 		f := newLifecycleFixture(t)
@@ -444,7 +458,12 @@ func TestParentReadingArchitectureMatrix(t *testing.T) {
 			}
 		}
 	})
+}
 
+// TestParentReadingUnknownAndNonWorkerBoundaries covers typed unknown returns
+// on missing dependencies, failed reads, and recovery, plus empty non-worker
+// sessions.
+func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 	t.Run("unknown_on_failed_read_missing_deps_recovery_and_empty_without_worker_support", func(t *testing.T) {
 		// Missing dependencies for worker-enabled session -> typed unknown.
 		r, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
@@ -528,7 +547,8 @@ func TestIncidentFixtureAllConsumersAgree(t *testing.T) {
 	f.enqueueAndAdmit(t, wParked, "job-parked", api.WorkerStatusWaiting, readScope, "", nil)
 
 	state := workeroutcomes.NewState(workeroutcomes.StatePorts{
-		Workers: f.queue,
+		Workers:       f.queue,
+		BoundedLedger: f.queue.ParentReads,
 		WorkerFacts: workeroutcomes.WorkerFactsPort{
 			Records: f.records,
 		},
@@ -592,10 +612,10 @@ func TestIncidentFixtureAllConsumersAgree(t *testing.T) {
 }
 
 // TestStaleReaderRacingNewOrdinalAndRollbackAtomicity proves:
-// 1. A stale reader's observed generation is strictly invalidated when a new
-//    ordinal starts while an older result is publishing.
-// 2. A rolled-back transaction leaves neither a changed fact, a bumped
-//    generation, nor a phantom delivery.
+//  1. A stale reader's observed generation is strictly invalidated when a new
+//     ordinal starts while an older result is publishing.
+//  2. A rolled-back transaction leaves neither a changed fact, a bumped
+//     generation, nor a phantom delivery.
 func TestStaleReaderRacingNewOrdinalAndRollbackAtomicity(t *testing.T) {
 	f := newLifecycleFixture(t)
 	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
@@ -636,8 +656,8 @@ func TestStaleReaderRacingNewOrdinalAndRollbackAtomicity(t *testing.T) {
 	_, err = tx.ExecContext(t.Context(),
 		`UPDATE worker_jobs SET status = 'complete', completed_at = ? WHERE id = ?`, now, job2)
 	testutil.FailErr(t, "update job2 in tx", err)
-	inTxGen, err := f.records.ParentGenerationTx(t.Context(), tx, f.parentID)
-	testutil.FailErr(t, "ParentGenerationTx in tx", err)
+	inTxGen, err := db.New(tx).GetWorkerParentGeneration(t.Context(), f.parentID)
+	testutil.FailErr(t, "GetWorkerParentGeneration in tx", err)
 	if inTxGen <= genPreRollback {
 		t.Fatalf("expected generation bump inside tx: pre=%d inTx=%d", genPreRollback, inTxGen)
 	}
@@ -708,6 +728,7 @@ func TestTornReadExhaustionReturnsTypedUnknownThenRecovers(t *testing.T) {
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
 		Ledger:               f.queue,
+		BoundedLedger:        f.queue.ParentReads,
 		Facts:                workeroutcomes.WorkerFactsPort{Records: f.records},
 		Generations:          mutator,
 	})
@@ -748,12 +769,12 @@ func (s *spyBoundedLedger) ListBySession(ctx context.Context, projectID, session
 
 func (s *spyBoundedLedger) ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
 	s.parentPendingCalls++
-	return s.SQLQueue.ListPendingOutcomesForParent(ctx, projectID, parentSessionID)
+	return s.ParentReads.ListPendingOutcomesForParent(ctx, projectID, parentSessionID)
 }
 
 func (s *spyBoundedLedger) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
 	s.parentOverlayCalls++
-	return s.SQLQueue.ListPendingOverlaysForParent(ctx, projectID, parentSessionID)
+	return s.ParentReads.ListPendingOverlaysForParent(ctx, projectID, parentSessionID)
 }
 
 // TestBoundedParentReadIgnoresHistoryAndUnrelatedParents proves that
@@ -797,6 +818,7 @@ func TestBoundedParentReadIgnoresHistoryAndUnrelatedParents(t *testing.T) {
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
 		Ledger:               spy,
+		BoundedLedger:        spy,
 		Facts:                workeroutcomes.WorkerFactsPort{Records: f.records},
 	})
 	testutil.FailErr(t, "ReadParent bounded", err)
