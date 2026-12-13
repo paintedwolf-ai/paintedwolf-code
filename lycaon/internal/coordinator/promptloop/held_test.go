@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -559,5 +561,111 @@ func assertRecoveredRejectedRecall(t *testing.T, msgs []api.Message, toolCallID,
 	}
 	if found != 1 {
 		t.Fatalf("recovered rejected rows for %q = %d, want 1", toolCallID, found)
+	}
+}
+
+func TestFinalizeToolRunPreservesRefusalFactsPartialOutputAndOrdinaryErrors(t *testing.T) {
+	ctx := t.Context()
+	sess := &api.Session{
+		ID: "s-finalize", ProjectID: testdbseed.DefaultProjectID,
+		Mode: api.SessionModeAgent, Posture: api.SessionPostureBuild,
+	}
+	var afterCalls int
+	loop := NewPromptLoopForTest(PromptLoopDeps{
+		Tools: ToolsDeps{
+			AfterToolRun: func(_ context.Context, _ *api.Session, _ string, _ map[string]any, content string, _ bool, _ *tools.ToolInvocationOut) string {
+				afterCalls++
+				return content + "\nafter-hook-enrichment"
+			},
+		},
+	})
+	recallContract, ok := toolcontract.Lookup("recall")
+	if !ok {
+		t.Fatal("recall contract not declared")
+	}
+	writeContract, ok := toolcontract.Lookup("write")
+	if !ok {
+		t.Fatal("write contract not declared")
+	}
+
+	// 1. Pre-effect refusal (recall) keeps BeforeEffect semantics and typed refusal code.
+	preOut := &tools.ToolInvocationOut{OwnerInvoked: false}
+	preRes := loop.Tools.finalizeToolRun(ctx, sess, completedToolRun{
+		sessionID: sess.ID, responseID: "asst-pre",
+		call:     api.ToolCall{ID: "call-pre", Name: "recall"},
+		toolCtx:  tools.ToolContext{Effects: tools.InvocationEffects{Out: preOut}},
+		receipt:  &api.InvocationReceipt{ID: "rcpt-pre", Tool: "recall"},
+		contract: recallContract,
+		runErr: &toolrejection.ToolReject{
+			Code: "RECALL_RECORD_FORBIDDEN", FailureClass: api.FailureClassPolicyRejection, BeforeEffect: true,
+		},
+		startedAt: time.Now(),
+	})
+	if preRes.reject == nil || preRes.reject.Code() != "RECALL_RECORD_FORBIDDEN" {
+		t.Fatalf("expected RECALL_RECORD_FORBIDDEN refusal, got reject=%+v", preRes.reject)
+	}
+	if preRes.invoked {
+		t.Fatalf("pre-effect refusal must remain uninvoked, got invoked=true")
+	}
+	if preRes.failure == nil || preRes.failure.Code != "RECALL_RECORD_FORBIDDEN" || preRes.failure.Class != api.FailureClassPolicyRejection {
+		t.Fatalf("pre-effect failure metadata lost: %+v", preRes.failure)
+	}
+
+	// 2. Non-recall partial-effect owner failure preserves output, AfterToolRun,
+	// captures, owner attribution, failure class, and delivery facts.
+	partialOut := &tools.ToolInvocationOut{
+		OwnerInvoked:   true,
+		OwnerRef:       "owner-write-1",
+		DisplaySubject: "plan.md",
+		Facts:          guidance.ToolResultFacts{}.WithCode("DELIVERY_DIAG"),
+	}
+	partialRes := loop.Tools.finalizeToolRun(ctx, sess, completedToolRun{
+		sessionID: sess.ID, responseID: "asst-partial",
+		call:     api.ToolCall{ID: "call-partial", Name: "write", Args: map[string]any{"path": "plan.md"}},
+		toolCtx:  tools.ToolContext{Effects: tools.InvocationEffects{Out: partialOut}},
+		receipt:  &api.InvocationReceipt{ID: "rcpt-partial", Tool: "write"},
+		contract: writeContract,
+		output:   "partial-screened-output",
+		runErr: &toolrejection.ToolReject{
+			Code: "OWNER_PARTIAL_FAIL", FailureClass: api.FailureClassOwnerError, BeforeEffect: false,
+		},
+		startedAt: time.Now(),
+	})
+	if !partialRes.invoked {
+		t.Fatalf("partial-effect owner failure must preserve invoked=true")
+	}
+	if !strings.Contains(partialRes.content, "partial-screened-output") || !strings.Contains(partialRes.content, "after-hook-enrichment") {
+		t.Fatalf("partial-effect output/AfterToolRun lost: %q (afterCalls=%d)", partialRes.content, afterCalls)
+	}
+	if partialRes.captures.ownerRef != "owner-write-1" || partialRes.captures.displaySubject != "plan.md" {
+		t.Fatalf("partial-effect captures lost: %+v", partialRes.captures)
+	}
+	if partialRes.failure == nil || partialRes.failure.Code != "OWNER_PARTIAL_FAIL" || partialRes.failure.Class != api.FailureClassOwnerError || partialRes.failure.OwnerRef != "owner-write-1" {
+		t.Fatalf("partial-effect failure ownership/class lost: %+v", partialRes.failure)
+	}
+	if !partialRes.facts.HasCode("DELIVERY_DIAG") {
+		t.Fatalf("partial-effect delivery facts lost: %+v", partialRes.facts)
+	}
+
+	// 3. Ordinary error control remains a non-refusal error with output and captures intact.
+	ordOut := &tools.ToolInvocationOut{OwnerInvoked: true, OwnerRef: "owner-err-1"}
+	ordRes := loop.Tools.finalizeToolRun(ctx, sess, completedToolRun{
+		sessionID: sess.ID, responseID: "asst-ord",
+		call:      api.ToolCall{ID: "call-ord", Name: "write", Args: map[string]any{"path": "plan.md"}},
+		toolCtx:   tools.ToolContext{Effects: tools.InvocationEffects{Out: ordOut}},
+		receipt:   &api.InvocationReceipt{ID: "rcpt-ord", Tool: "write"},
+		contract:  writeContract,
+		output:    "partial-err-output",
+		runErr:    errors.New("ordinary boom"),
+		startedAt: time.Now(),
+	})
+	if ordRes.reject != nil || ordRes.facts.Outcome != api.ToolResultOutcomeError || !ordRes.invoked {
+		t.Fatalf("ordinary error misclassified: reject=%+v outcome=%s invoked=%v", ordRes.reject, ordRes.facts.Outcome, ordRes.invoked)
+	}
+	if !strings.Contains(ordRes.content, "partial-err-output") || !strings.Contains(ordRes.content, "ordinary boom") {
+		t.Fatalf("ordinary error content lost: %q", ordRes.content)
+	}
+	if ordRes.captures.ownerRef != "owner-err-1" {
+		t.Fatalf("ordinary error captures lost: %+v", ordRes.captures)
 	}
 }

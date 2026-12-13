@@ -553,26 +553,29 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 				content = l.Deps.AfterToolRun(ctx, sess, run.call.Name, run.call.Args, content, false, run.toolCtx.Effects.Out)
 			}
 		}
-		// Typed refusals retain their structured facts.
-		if reject, ok := guidance.RefusalFromError(run.runErr); ok {
+		// Typed refusals retain their structured facts, composed output,
+		// AfterToolRun enrichment, captures, and failure ownership.
+		reject, hasRefusal := guidance.RefusalFromError(run.runErr)
+		typed := toolrejection.AsToolReject(run.runErr)
+		if !hasRefusal && typed != nil {
+			reject = l.rejectToolOccurrence(ctx, sess, run.call, run.toolCtx, typed.Code, typed.Data)
+			hasRefusal = true
+		}
+		if hasRefusal {
 			out := refusedInvocation(reject)
-			out.content = content
+			if strings.TrimSpace(run.output) != "" || reject.Message == "" {
+				out.content = content
+			}
 			out.invoked = ownerInvoked
 			out.captures = captures
 			out.receipt, out.contract = run.receipt, run.contract
-			if typed := toolrejection.AsToolReject(run.runErr); typed != nil {
+			if typed != nil {
 				out.invoked = ownerInvoked && !typed.BeforeEffect
 				out.failure = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures)
 				out.failure.Code = reject.Code()
 			} else {
 				out.failure = rejectionFailure(reject.Code(), "policy_rejection", invocationFailureOwner(run.contract, captures), reject.Facts.FeedbackFor(reject.Code()).Details)
 			}
-			return out
-		}
-		if typed := toolrejection.AsToolReject(run.runErr); typed != nil {
-			out := l.refuseToolReject(ctx, sess, run.call, run.toolCtx, typed, run.receipt, run.contract)
-			out.invoked = ownerInvoked && !typed.BeforeEffect
-			out.captures = captures
 			return out
 		}
 		out := failedInvocation(content, captures)
