@@ -736,7 +736,8 @@ var _ = api.CheckpointKindToolApproval
 // 1. Approval requests and previews for managed sed and yq retain managed
 //    references and contain zero resolved secret values or unescaped sentinel
 //    fragments.
-// 2. A declined checkpoint stops before resolution with zero lookups, zero
+// 2. A declined checkpoint stops at outbound screening with DeliveryWithheld
+//    recorded for every involved reference, zero handoffs to the sink, zero
 //    mutation, and zero leaked bytes.
 // 3. Durable secret-use receipts and screening custody survive service and
 //    executor reinitialization against the same SQLite DB and vault, with
@@ -828,20 +829,24 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 		t.Fatalf("decoded config.yaml password = %q, want %q", decodedYAML.Database.Password, h.newVal)
 	}
 
-	// 3. Declined checkpoint for managed sed: zero handoffs, zero writes.
-	countHandedOff := func() int {
+	// 3. Declined checkpoint for managed sed: DeliveryWithheld for OLD and NEW,
+	// zero handoffs to sink, zero writes.
+	countDeliveries := func(ref string) (handedOff, withheld int) {
 		t.Helper()
-		hist, histErr := h.sec.Service.Uses(t.Context(), "proj-a13", h.newRef, 0)
-		testutil.FailErr(t, "uses before decline", histErr)
-		n := 0
+		hist, histErr := h.sec.Service.Uses(t.Context(), "proj-a13", ref, 0)
+		testutil.FailErr(t, "uses for "+ref, histErr)
 		for _, item := range hist.Items {
-			if item.Delivery == secretcap.DeliveryHandedOff {
-				n++
+			switch item.Delivery {
+			case secretcap.DeliveryHandedOff:
+				handedOff++
+			case secretcap.DeliveryWithheld:
+				withheld++
 			}
 		}
-		return n
+		return handedOff, withheld
 	}
-	handedOffBeforeDecline := countHandedOff()
+	oldHandedBefore, oldWithheldBefore := countDeliveries(h.oldRef)
+	newHandedBefore, newWithheldBefore := countDeliveries(h.newRef)
 
 	h.checkpoints.reset(hitl.DecisionStatusRejected)
 	h.resolveCalls.Store(0)
@@ -853,8 +858,15 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	if h.resolveCalls.Load() != 1 || h.resolveOK.Load() != 0 {
 		t.Fatalf("declined sed calls=%d ok=%d, want calls=1 ok=0 (host screened & withheld)", h.resolveCalls.Load(), h.resolveOK.Load())
 	}
-	if got := countHandedOff(); got != handedOffBeforeDecline {
-		t.Fatalf("declined sed recorded DeliveryHandedOff (%d -> %d)", handedOffBeforeDecline, got)
+	oldHandedAfterSed, oldWithheldAfterSed := countDeliveries(h.oldRef)
+	newHandedAfterSed, newWithheldAfterSed := countDeliveries(h.newRef)
+	if oldHandedAfterSed != oldHandedBefore || oldWithheldAfterSed != oldWithheldBefore+1 {
+		t.Fatalf("declined sed OLD delivery counts: handed %d->%d withheld %d->%d",
+			oldHandedBefore, oldHandedAfterSed, oldWithheldBefore, oldWithheldAfterSed)
+	}
+	if newHandedAfterSed != newHandedBefore || newWithheldAfterSed != newWithheldBefore+1 {
+		t.Fatalf("declined sed NEW delivery counts: handed %d->%d withheld %d->%d",
+			newHandedBefore, newHandedAfterSed, newWithheldBefore, newWithheldAfterSed)
 	}
 	if len(h.checkpoints.reqs) == 0 {
 		t.Fatalf("expected approval checkpoint request for declined sed, got 0")
@@ -868,7 +880,8 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	testutil.FailErr(t, "marshal declined sed reqs", err)
 	h.assertNoSecretExposure(t, string(declinedSedReq)+"\n"+raw)
 
-	// 4. Declined checkpoint for managed yq: zero handoffs, zero writes.
+	// 4. Declined checkpoint for managed yq: DeliveryWithheld for NEW,
+	// zero handoffs to sink, zero writes.
 	h.checkpoints.reset(hitl.DecisionStatusRejected)
 	h.resolveCalls.Store(0)
 	h.resolveOK.Store(0)
@@ -879,8 +892,10 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	if h.resolveCalls.Load() != 1 || h.resolveOK.Load() != 0 {
 		t.Fatalf("declined yq calls=%d ok=%d, want calls=1 ok=0 (host screened & withheld)", h.resolveCalls.Load(), h.resolveOK.Load())
 	}
-	if got := countHandedOff(); got != handedOffBeforeDecline {
-		t.Fatalf("declined yq recorded DeliveryHandedOff (%d -> %d)", handedOffBeforeDecline, got)
+	newHandedAfterYQ, newWithheldAfterYQ := countDeliveries(h.newRef)
+	if newHandedAfterYQ != newHandedAfterSed || newWithheldAfterYQ != newWithheldAfterSed+1 {
+		t.Fatalf("declined yq NEW delivery counts: handed %d->%d withheld %d->%d",
+			newHandedAfterSed, newHandedAfterYQ, newWithheldAfterSed, newWithheldAfterYQ)
 	}
 	if len(h.checkpoints.reqs) == 0 {
 		t.Fatalf("expected approval checkpoint request for declined yq, got 0")
