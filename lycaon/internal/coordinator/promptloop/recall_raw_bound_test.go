@@ -89,6 +89,7 @@ func TestPromptLoopEnforcesRawRecordBoundAcrossCoordinatorAndWorker(t *testing.T
 
 			rec := newRecordingRecorder()
 			deps := promptloop.StoreDeps(sessionStore)
+			deps.Context.LoadedTools = workersLoaded
 			deps.Context.Tools, deps.Tools.Invocations = reg, rec
 			deps.Context.Limits = loopTestLimits(2)
 			deps.Model.LLM = &sequentialLLMClient{completions: []*modelcall.Completion{{ToolCalls: calls}, {Content: "Done"}}}
@@ -174,6 +175,7 @@ func TestPromptLoopRawRecordBoundIsInvocationLocalAcrossSameAndRewrittenIDs(t *t
 
 		rec := newRecordingRecorder()
 		deps := promptloop.StoreDeps(sessionStore)
+		deps.Context.LoadedTools = workersLoaded
 		deps.Context.Tools, deps.Tools.Invocations = reg, rec
 		deps.Context.Limits = loopTestLimits(2)
 		deps.Model.LLM = &sequentialLLMClient{completions: []*modelcall.Completion{{ToolCalls: []api.ToolCall{call}}, {Content: "Done"}}}
