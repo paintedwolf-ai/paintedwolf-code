@@ -28,7 +28,8 @@ import (
 func runPromptLoopRecallCall(
 	t *testing.T,
 	meta toolschema.Meta,
-	parentID, profileID string,
+	isWorker bool,
+	profileID string,
 	loadedTools func(string) map[string]bool,
 	call api.ToolCall,
 ) (api.InvocationStatus, *api.InvocationFailure, int) {
@@ -36,8 +37,19 @@ func runPromptLoopRecallCall(
 	dir := t.TempDir()
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
-	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
+	rootSess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create root session", err)
+	sess := rootSess
+	if isWorker {
+		child, childErr := sessionStore.Sessions.CreateChild(t.Context(), rootSess, api.SpawnChildRequest{AgentType: "repo-researcher"})
+		testutil.FailErr(t, "create child session", childErr)
+		reloaded, getErr := sessionStore.Sessions.Get(t.Context(), child.ID)
+		testutil.FailErr(t, "reload child session", getErr)
+		if !reloaded.IsWorkerChild() || reloaded.ParentSessionID != rootSess.ID {
+			t.Fatalf("expected persisted worker child session, got parent=%q isWorker=%v", reloaded.ParentSessionID, reloaded.IsWorkerChild())
+		}
+		sess = reloaded
+	}
 	testdbseed.InsertSessionWithRoot(t, sqlDB, sess.ID, testdbseed.DefaultProjectID, dir)
 
 	dispatched := 0
@@ -101,7 +113,7 @@ func runPromptLoopRecallCall(
 	_, err = promptloop.NewPromptLoopForTest(deps).Run(t.Context(), promptloop.PromptRunInput{
 		SessionID: sess.ID, Session: sess, History: userHistory("Inspect source history"), ProfileID: profileID,
 		ToolCtx: tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: parentID},
+			Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: sess.ParentSessionID},
 		},
 	})
 	testutil.FailErr(t, "run prompt loop", err)
@@ -138,21 +150,21 @@ func TestPromptLoopEnforcesRawRecordBoundAcrossCoordinatorAndWorker(t *testing.T
 
 	cases := []struct {
 		name       string
-		parentID   string
+		isWorker   bool
 		profileID  string
 		loaded     func(string) map[string]bool
 		rawArgs    string
 		wantCode   string
 		wantAccept bool
 	}{
-		{"coordinator/exact-16k", "", "coordinator", sourceHistoryLoaded, exact16k, "", true},
-		{"coordinator/outer-padded-valid", "", "coordinator", sourceHistoryLoaded, outerPaddedValid, "", true},
-		{"coordinator/16k-plus-1", "", "coordinator", sourceHistoryLoaded, over16kPlus1, "RECALL_RECORD_INVALID", false},
-		{"coordinator/whitespace-inside-record", "", "coordinator", sourceHistoryLoaded, overWhitespace, "RECALL_RECORD_INVALID", false},
-		{"coordinator/unloaded-sticky-denied", "", "coordinator", recallOnlyLoaded, outerPaddedValid, "RECALL_SCOPE_NOT_PERMITTED", false},
-		{"worker/exact-16k", "coord-parent", "worker_readonly", sourceHistoryLoaded, exact16k, "", true},
-		{"worker/whitespace-inside-record", "coord-parent", "worker_readonly", sourceHistoryLoaded, overWhitespace, "RECALL_RECORD_INVALID", false},
-		{"worker/ungranted-reader-denied", "coord-parent", "worker_readonly", sourceHistoryLoaded, ungrantedWorkerHist, "RECALL_SCOPE_NOT_PERMITTED", false},
+		{"coordinator/exact-16k", false, "coordinator", sourceHistoryLoaded, exact16k, "", true},
+		{"coordinator/outer-padded-valid", false, "coordinator", sourceHistoryLoaded, outerPaddedValid, "", true},
+		{"coordinator/16k-plus-1", false, "coordinator", sourceHistoryLoaded, over16kPlus1, "RECALL_RECORD_INVALID", false},
+		{"coordinator/whitespace-inside-record", false, "coordinator", sourceHistoryLoaded, overWhitespace, "RECALL_RECORD_INVALID", false},
+		{"coordinator/unloaded-sticky-denied", false, "coordinator", recallOnlyLoaded, outerPaddedValid, "RECALL_SCOPE_NOT_PERMITTED", false},
+		{"worker/exact-16k", true, "worker_readonly", sourceHistoryLoaded, exact16k, "", true},
+		{"worker/whitespace-inside-record", true, "worker_readonly", sourceHistoryLoaded, overWhitespace, "RECALL_RECORD_INVALID", false},
+		{"worker/ungranted-reader-denied", true, "worker_readonly", sourceHistoryLoaded, ungrantedWorkerHist, "RECALL_SCOPE_NOT_PERMITTED", false},
 	}
 
 	for _, tc := range cases {
@@ -164,7 +176,7 @@ func TestPromptLoopEnforcesRawRecordBoundAcrossCoordinatorAndWorker(t *testing.T
 				t.Fatalf("CollectToolCalls failed: %+v", calls)
 			}
 
-			status, failure, dispatched := runPromptLoopRecallCall(t, meta, tc.parentID, tc.profileID, tc.loaded, calls[0])
+			status, failure, dispatched := runPromptLoopRecallCall(t, meta, tc.isWorker, tc.profileID, tc.loaded, calls[0])
 			if tc.wantAccept {
 				if status != api.InvocationStatusCompleted || dispatched != 1 {
 					t.Fatalf("expected completion with 1 dispatch, got status=%s dispatched=%d failure=%+v",
@@ -207,9 +219,9 @@ func TestPromptLoopRawRecordBoundIsInvocationLocalAcrossSameAndRewrittenIDs(t *t
 		return calls[0]
 	}
 
-	assertOutcome := func(t *testing.T, parentID, profileID string, call api.ToolCall, wantAccept bool) {
+	assertOutcome := func(t *testing.T, isWorker bool, profileID string, call api.ToolCall, wantAccept bool) {
 		t.Helper()
-		status, failure, dispatched := runPromptLoopRecallCall(t, meta, parentID, profileID, sourceHistoryLoaded, call)
+		status, failure, dispatched := runPromptLoopRecallCall(t, meta, isWorker, profileID, sourceHistoryLoaded, call)
 		if wantAccept {
 			if status != api.InvocationStatusCompleted || dispatched != 1 {
 				t.Fatalf("expected completion with 1 dispatch, got status=%s dispatched=%d failure=%+v",
@@ -227,25 +239,25 @@ func TestPromptLoopRawRecordBoundIsInvocationLocalAcrossSameAndRewrittenIDs(t *t
 	t.Run("same-id/oversized-then-valid", func(t *testing.T) {
 		overCall := decodeCall("shared-call-id", overWhitespace)
 		validCall := decodeCall("shared-call-id", validSmall)
-		assertOutcome(t, "", "coordinator", overCall, false)
-		assertOutcome(t, "coord-parent", "worker_readonly", validCall, true)
+		assertOutcome(t, false, "coordinator", overCall, false)
+		assertOutcome(t, true, "worker_readonly", validCall, true)
 	})
 	t.Run("same-id/valid-then-oversized", func(t *testing.T) {
 		validCall := decodeCall("shared-call-id", validSmall)
 		overCall := decodeCall("shared-call-id", overWhitespace)
-		assertOutcome(t, "coord-parent", "worker_readonly", validCall, true)
-		assertOutcome(t, "", "coordinator", overCall, false)
+		assertOutcome(t, true, "worker_readonly", validCall, true)
+		assertOutcome(t, false, "coordinator", overCall, false)
 	})
 
 	// 2. Empty ID and rewritten/normalized ID after decode still enforce the raw bound.
 	t.Run("empty-id-oversized", func(t *testing.T) {
 		overCall := decodeCall("", overWhitespace)
 		overCall.ID = "assigned-later"
-		assertOutcome(t, "", "coordinator", overCall, false)
+		assertOutcome(t, false, "coordinator", overCall, false)
 	})
 	t.Run("rewritten-id-oversized", func(t *testing.T) {
 		overCall := decodeCall("  orig-id  ", overWhitespace)
 		overCall.ID = "normalized-id"
-		assertOutcome(t, "coord-parent", "worker_readonly", overCall, false)
+		assertOutcome(t, true, "worker_readonly", overCall, false)
 	})
 }
