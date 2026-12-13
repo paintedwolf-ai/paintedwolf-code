@@ -148,13 +148,13 @@ func TestOverlayReevaluatesMountAuthorityAcrossLinksPhysicalSpellingAndFolding(t
 		t.Fatalf("expected 0 staged overlay mutations after refused writes, got %+v", ev.OverlayEvents())
 	}
 	var sawSiblingRead bool
-	for _, r := range ev.DocumentReads() {
+	for _, r := range ev.Reads() {
 		if r.Target.RootID == "sibling" && r.Target.Branch == "sib-br" && r.Target.RelPath == "shared.txt" {
 			sawSiblingRead = true
 		}
 	}
 	if !sawSiblingRead {
-		t.Fatalf("expected sibling root/branch document read witness, got %+v", ev.DocumentReads())
+		t.Fatalf("expected sibling root/branch document read witness, got %+v", ev.Reads())
 	}
 
 	// 6. Misaligned child alias (GuestPath outside logical parent, PhysicalDir inside physical parent)
@@ -238,6 +238,30 @@ func TestOverlayReevaluatesMountAuthorityAcrossLinksPhysicalSpellingAndFolding(t
 
 		if len(ev2.OverlayEvents()) != 0 {
 			t.Fatalf("expected 0 staged mutations on misaligned/denied writes, got %+v", ev2.OverlayEvents())
+		}
+	})
+
+	t.Run("decomposed unicode parent does not outrank composed read-only child", func(t *testing.T) {
+		ev3 := NewEvidenceLog()
+		decomposedParent := "/e\u0301e\u0301e\u0301e\u0301"
+		composedChild := "/\u00e9\u00e9\u00e9\u00e9/x"
+		uni := NewOverlayAdapter(OverlayConfig{
+			ExecutionID: "exec-unicode-depth",
+			Store:       NewMemoryDocumentStore(),
+			Evidence:    ev3,
+			Roots: []RootSpec{
+				{ID: "parent", GuestPath: decomposedParent, Folding: layeredfs.NameFolding{Case: true, Unicode: true}, Default: true},
+				{ID: "child", GuestPath: composedChild, Folding: layeredfs.NameFolding{Case: true, Unicode: true}, ReadOnly: true},
+			},
+		})
+		if _, errno := uni.Open(ctx, pythonruntime.OpenRequest{
+			Path:  composedChild + "/out.txt",
+			Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate,
+		}); errno != pythonruntime.ErrnoEROFS {
+			t.Fatalf("write to composed read-only child = %s, want EROFS", errno)
+		}
+		if len(ev3.OverlayEvents()) != 0 {
+			t.Fatalf("expected 0 staged mutations, got %+v", ev3.OverlayEvents())
 		}
 	})
 }

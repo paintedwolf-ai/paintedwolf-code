@@ -340,8 +340,24 @@ func (a *OverlayAdapter) checkDeniedAbsPath(cleaned string, folding layeredfs.Na
 	return false
 }
 
-func (a *OverlayAdapter) bestMountForSpelling(cleaned string) (best RootSpec, bestRel string, bestLen int, found bool, conflict bool) {
-	bestLen = -1
+func absPathDepth(cleaned string) int {
+	trimmed := strings.TrimPrefix(path.Clean(cleaned), "/")
+	if trimmed == "" {
+		return 0
+	}
+	return strings.Count(trimmed, "/") + 1
+}
+
+func relPathDepth(rel string) int {
+	c := cleanRelPath(rel)
+	if c == "" {
+		return 0
+	}
+	return strings.Count(c, "/") + 1
+}
+
+func (a *OverlayAdapter) bestMountForSpelling(cleaned string) (best RootSpec, bestRel string, bestDepth int, found bool, conflict bool) {
+	bestDepth = -1
 	for _, r := range a.mountList {
 		for _, base := range []string{r.GuestPath, r.PhysicalDir} {
 			bp := path.Clean(base)
@@ -352,18 +368,19 @@ func (a *OverlayAdapter) bestMountForSpelling(cleaned string) (best RootSpec, be
 			if !ok {
 				continue
 			}
-			if len(bp) > bestLen {
+			depth := absPathDepth(bp)
+			if depth > bestDepth {
 				best = r
 				bestRel = rel
-				bestLen = len(bp)
+				bestDepth = depth
 				found = true
 				conflict = false
-			} else if len(bp) == bestLen && found && (r.ID != best.ID || r.Branch != best.Branch || r.ReadOnly != best.ReadOnly) {
+			} else if depth == bestDepth && found && (r.ID != best.ID || r.Branch != best.Branch || r.ReadOnly != best.ReadOnly) {
 				conflict = true
 			}
 		}
 	}
-	return best, bestRel, bestLen, found, conflict
+	return best, bestRel, bestDepth, found, conflict
 }
 
 // matchAbsoluteGuestPath resolves an absolute host-spelled guest path against
@@ -386,11 +403,8 @@ func (a *OverlayAdapter) matchAbsoluteGuestPath(absPath string) (pythonruntime.C
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, false, pythonruntime.ErrnoSuccess
 	}
 
-	// Re-check both equivalent spellings (logical GuestPath + suffix and
-	// physical PhysicalDir + suffix) using the matched mount's own folding so
-	// misaligned nested children and shared temp aliases cannot be bypassed.
-	seen := make(map[string]struct{}, 3)
-	for hop := 0; hop < 4; hop++ {
+	seen := make(map[string]struct{}, 4)
+	for {
 		equiv := []string{cleaned}
 		if lp := joinAbsPosix(best.GuestPath, bestRel); lp != "" {
 			equiv = append(equiv, lp)
@@ -399,6 +413,7 @@ func (a *OverlayAdapter) matchAbsoluteGuestPath(absPath string) (pythonruntime.C
 			equiv = append(equiv, pp)
 		}
 		reselected := false
+		bestRelDepth := relPathDepth(bestRel)
 		for _, cand := range equiv {
 			if a.checkDeniedAbsPath(cand, best.Folding) {
 				return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
@@ -412,14 +427,14 @@ func (a *OverlayAdapter) matchAbsoluteGuestPath(absPath string) (pythonruntime.C
 				return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
 			}
 			if found2 && (m2.ID != best.ID || m2.Branch != best.Branch) {
-				// Prefer the more specific nested mount (shorter remaining relative suffix).
-				if len(rel2) < len(bestRel) {
+				d2 := relPathDepth(rel2)
+				if d2 < bestRelDepth {
 					best = m2
 					bestRel = rel2
 					reselected = true
 					break
 				}
-				if len(rel2) == len(bestRel) {
+				if d2 == bestRelDepth {
 					return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
 				}
 			}
