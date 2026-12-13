@@ -80,3 +80,68 @@ func TestOutputNamespaceIsReservedAndPreservesNames(t *testing.T) {
 		t.Fatal("output could shadow a host namespace")
 	}
 }
+
+func TestSessionAddressDollarAndBracedForms(t *testing.T) {
+	cases := []struct {
+		raw      string
+		wantArea string
+		wantRel  string
+		wantOK   bool
+	}{
+		{raw: "$scratch", wantArea: "scratch", wantRel: "", wantOK: true},
+		{raw: "$scratch/", wantArea: "scratch", wantRel: "", wantOK: true},
+		{raw: "$scratch/dashboard.json", wantArea: "scratch", wantRel: "dashboard.json", wantOK: true},
+		{raw: "${scratch}", wantArea: "scratch", wantRel: "", wantOK: true},
+		{raw: "${scratch}/dashboard.json", wantArea: "scratch", wantRel: "dashboard.json", wantOK: true},
+		{raw: "$SCRATCH/a/b.txt ", wantArea: "scratch", wantRel: "a/b.txt ", wantOK: true},
+		{raw: "$output", wantArea: "output", wantRel: "", wantOK: true},
+		{raw: "$output/cmd.stdout", wantArea: "output", wantRel: "cmd.stdout", wantOK: true},
+		{raw: "${output}/cmd.stdout", wantArea: "output", wantRel: "cmd.stdout", wantOK: true},
+		{raw: "${Output}/cmd.stdout", wantArea: "output", wantRel: "cmd.stdout", wantOK: true},
+		{raw: "$HOME/foo", wantOK: false},
+		{raw: "${PATH}/bin", wantOK: false},
+		{raw: "$scratchpad/x", wantOK: false},
+		{raw: "${scratch}extra/x", wantOK: false},
+		{raw: " $scratch/x", wantOK: false},
+	}
+	for _, tc := range cases {
+		area, rel, ok := SessionAddress(tc.raw)
+		if ok != tc.wantOK || area != tc.wantArea || rel != tc.wantRel {
+			t.Errorf("SessionAddress(%q) = (%q, %q, %v), want (%q, %q, %v)", tc.raw, area, rel, ok, tc.wantArea, tc.wantRel, tc.wantOK)
+		}
+	}
+}
+
+func TestSessionAreasMappingRoundTrip(t *testing.T) {
+	areas := SessionAreas{
+		Scratch: "/Users/me/.config/paintedwolf-dev/scratch/u7jt4kczqq",
+		Output:  "/Users/me/.config/paintedwolf-dev/output/u7jt4kczqq",
+	}
+	for _, raw := range []string{"@scratch/dashboard.json", "$scratch/dashboard.json", "${scratch}/dashboard.json"} {
+		got, ok := areas.ToOutsideRel(raw)
+		want := "Users/me/.config/paintedwolf-dev/scratch/u7jt4kczqq/dashboard.json"
+		if !ok || got != want {
+			t.Errorf("ToOutsideRel(%q) = (%q, %v), want (%q, true)", raw, got, ok, want)
+		}
+		if disp, ok := areas.DisplayOutsideRel(got, "@"); !ok || disp != "@scratch/dashboard.json" {
+			t.Errorf("DisplayOutsideRel(%q, @) = (%q, %v)", got, disp, ok)
+		}
+		if disp, ok := areas.DisplayOutsideRel(got, "$"); !ok || disp != "$scratch/dashboard.json" {
+			t.Errorf("DisplayOutsideRel(%q, $) = (%q, %v)", got, disp, ok)
+		}
+	}
+	if got, ok := areas.ToOutsideRel("$scratch"); !ok || got != "Users/me/.config/paintedwolf-dev/scratch/u7jt4kczqq" {
+		t.Errorf("ToOutsideRel($scratch) = (%q, %v)", got, ok)
+	}
+	if got, ok := areas.ToOutsideRel("$output/prog.stdout"); !ok || got != "Users/me/.config/paintedwolf-dev/output/u7jt4kczqq/prog.stdout" {
+		t.Errorf("ToOutsideRel($output/prog.stdout) = (%q, %v)", got, ok)
+	}
+	for _, bad := range []string{"@scratch/../other", "$scratch/../other", "@scratch/\x00", "$HOME/foo"} {
+		if got, ok := areas.ToOutsideRel(bad); ok {
+			t.Errorf("ToOutsideRel(%q) = (%q, true), want false", bad, got)
+		}
+	}
+	if got, ok := (SessionAreas{}).ToOutsideRel("@scratch/x"); ok {
+		t.Errorf("empty SessionAreas mapped to %q", got)
+	}
+}

@@ -217,7 +217,7 @@ export function renderProsePathBlock(
 }
 
 // Maximal runs of path characters with an optional :line(-range) or #Lline tail.
-const TEXT_TOKEN_RE = /[-\p{L}\p{N}_@./\\]+(?::\d+(?:-\d+)?)?(?:#L?\d+(?:-L?\d+)?)?/gu;
+const TEXT_TOKEN_RE = /[-\p{L}\p{N}_@./\\${}]+(?::\d+(?:-\d+)?)?(?:#L?\d+(?:-L?\d+)?)?/gu;
 
 export function linkifyProsePathsInText(
   text: string,
@@ -230,8 +230,15 @@ export function linkifyProsePathsInText(
   let matched = false;
   for (let m = TEXT_TOKEN_RE.exec(text); m; m = TEXT_TOKEN_RE.exec(text)) {
     const token = m[0];
-    if (!token.includes(".") && !token.includes("/")) continue;
     const trimmed = token.replace(/\.+$/, "");
+    if (
+      !token.includes(".") &&
+      !token.includes("/") &&
+      !(
+        (trimmed.startsWith("@") || trimmed.startsWith("$")) &&
+        opts?.navigation?.mentions.has(trimmed)
+      )
+    ) continue;
     const occurrence = { ...opts, navigation: navigationOccurrence(trimmed, "text", opts?.navigation) };
     const ref = occurrence.navigation?.mentions.get(trimmed);
     const request = ref && (ref.explicit || (ref.candidates?.length ?? 0) > 0)

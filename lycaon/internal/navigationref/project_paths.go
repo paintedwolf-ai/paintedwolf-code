@@ -19,14 +19,24 @@ import (
 	"github.com/yuin/goldmark/text"
 )
 
-var pathTokenRE = regexp.MustCompile(`[-\p{L}\p{N}_@./\\]+(?::[0-9]+(?:-[0-9]+)?)?(?:#L?[0-9]+(?:-L?[0-9]+)?)?`)
+var pathTokenRE = regexp.MustCompile(`[-\p{L}\p{N}_@./\\${}]+(?::[0-9]+(?:-[0-9]+)?)?(?:#L?[0-9]+(?:-L?[0-9]+)?)?`)
+
+// BuildOptions configures host-supplied context for navigation reference
+// parsing without performing filesystem work.
+type BuildOptions struct {
+	SessionAreas projectroot.SessionAreas
+}
 
 // BuildProjectPathReferences binds mentions to supplied context without checking availability.
 // Bare anchored paths bind to the session folder: the root identified by activeRootID when
 // known, otherwise the primary root.
-func BuildProjectPathReferences(p *project.Project, prose string, context *api.SourceContext, activeRootID string) []api.NavigationReference {
+func BuildProjectPathReferences(p *project.Project, prose string, context *api.SourceContext, activeRootID string, opts ...BuildOptions) []api.NavigationReference {
 	if p == nil || p.ID == "" {
 		return []api.NavigationReference{}
+	}
+	var options BuildOptions
+	if len(opts) > 0 {
+		options = opts[0]
 	}
 	source := []byte(prose)
 	doc := goldmark.New(goldmark.WithExtensions(extension.Table)).Parser().Parse(text.NewReader(source))
@@ -36,10 +46,10 @@ func BuildProjectPathReferences(p *project.Project, prose string, context *api.S
 		if len(found) >= api.MaxMessageNavigationRefs {
 			return
 		}
-		if !explicit && !strings.ContainsAny(raw, "./\\:@") && (syntax == "text" || len(index[raw]) == 0) {
+		if !explicit && !strings.ContainsAny(raw, "./\\:@$") && (syntax == "text" || len(index[raw]) == 0) {
 			return
 		}
-		ref, ok := parseReference(p, raw, explicit, standalone, activeRootID)
+		ref, ok := parseReference(p, raw, explicit, standalone, activeRootID, options.SessionAreas)
 		if !ok {
 			return
 		}
@@ -99,7 +109,7 @@ func codeSpanText(node *ast.CodeSpan, source []byte) string {
 	return value.String()
 }
 
-func parseReference(p *project.Project, raw string, explicit, standalone bool, activeRootID string) (api.NavigationReference, bool) {
+func parseReference(p *project.Project, raw string, explicit, standalone bool, activeRootID string, areas projectroot.SessionAreas) (api.NavigationReference, bool) {
 	ref := api.NavigationReference{Mention: raw, ProjectID: p.ID, Status: api.NavigationPending, Explicit: explicit}
 	// A qualified form binds to the primary root when nothing names one.
 	anchored := explicit
@@ -173,8 +183,22 @@ func parseReference(p *project.Project, raw string, explicit, standalone bool, a
 		}
 		value = ref.Path
 	}
-	if !explicit && !standalone && !strings.ContainsAny(value, "./") {
+	_, _, isSessionAddr := projectroot.SessionAddress(value)
+	if !explicit && !standalone && !isSessionAddr && !strings.ContainsAny(value, "./") {
 		return ref, false
+	}
+	if isSessionAddr && ref.RootID == "" {
+		outsideRel, ok := areas.ToOutsideRel(value)
+		if !ok || p.Outside.ID == "" {
+			return ref, false
+		}
+		ref.RootID = p.Outside.ID
+		value = outsideRel
+		anchored = true
+	} else if !isSessionAddr && ref.RootID == "" {
+		if _, _, isVar := projectroot.ParseVariablePrefix(value); isVar {
+			return ref, false
+		}
 	}
 	if strings.HasPrefix(value, "@") && ref.RootID == "" {
 		label, rel, ok := strings.Cut(value[1:], "/")

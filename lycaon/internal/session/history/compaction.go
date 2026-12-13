@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -265,6 +266,23 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		WorkingSetStartOrd:   activeWorkingSetStart(originals, activeTurnAllocation(m.compactionConfig(ctx, sess)), m.cutoffs.heldWorkingSet(sess.ID)),
 	}
 	info.ProviderID, info.Model = m.Model(ctx, sess)
+	if m.scratch != nil {
+		if areas, err := m.scratch.SessionAreasFor(ctx, sess.ID); err == nil {
+			info.SessionAreas = areas
+		}
+		areasCache := map[string]projectroot.SessionAreas{sess.ID: info.SessionAreas}
+		info.AreasForSession = func(id string) projectroot.SessionAreas {
+			if cached, ok := areasCache[id]; ok {
+				return cached
+			}
+			areas, err := m.scratch.SessionAreasFor(ctx, id)
+			if err != nil {
+				areas = projectroot.SessionAreas{}
+			}
+			areasCache[id] = areas
+			return areas
+		}
+	}
 	if prior, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID); err == nil && ok {
 		current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq)
 		if err == nil && current {

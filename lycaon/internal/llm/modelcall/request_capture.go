@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -92,14 +93,31 @@ func (c *RequestControlCapture) Snapshot() []map[string]json.RawMessage {
 
 // SourceRequestCapture retains only the latest outbound provider request.
 type SourceRequestCapture struct {
-	mu       sync.Mutex
-	messages []api.Message
+	mu              sync.Mutex
+	messages        []api.Message
+	responseAreas   projectroot.SessionAreas
+	areasForSession func(string) projectroot.SessionAreas
 }
 
 func CaptureSourceRequest(req CompletionRequest) (CompletionRequest, *SourceRequestCapture) {
 	capture := &SourceRequestCapture{}
 	req.sourceCapture = capture
 	return req, capture
+}
+
+// WithSessionAreas configures session-area resolution for ForCompletion without
+// performing filesystem work inside sourceref.
+func (capture *SourceRequestCapture) WithSessionAreas(
+	responseAreas projectroot.SessionAreas,
+	areasForSession func(string) projectroot.SessionAreas,
+) {
+	if capture == nil {
+		return
+	}
+	capture.mu.Lock()
+	defer capture.mu.Unlock()
+	capture.responseAreas = responseAreas
+	capture.areasForSession = areasForSession
 }
 
 func (req CompletionRequest) CaptureSources() {
@@ -114,6 +132,8 @@ func (req CompletionRequest) CaptureSources() {
 func (capture *SourceRequestCapture) ForCompletion(completion *Completion) *api.SourceContext {
 	capture.mu.Lock()
 	messages := capture.messages
+	responseAreas := capture.responseAreas
+	areasForSession := capture.areasForSession
 	capture.mu.Unlock()
 	var represented strings.Builder
 	represented.WriteString(completion.Content)
@@ -125,5 +145,5 @@ func (capture *SourceRequestCapture) ForCompletion(completion *Completion) *api.
 		represented.WriteByte('\n')
 		represented.Write(args)
 	}
-	return sourceref.ForResponse(messages, represented.String())
+	return sourceref.ForResponseWithAreas(messages, represented.String(), responseAreas, areasForSession)
 }
