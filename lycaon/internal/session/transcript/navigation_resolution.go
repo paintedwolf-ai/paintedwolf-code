@@ -82,7 +82,13 @@ func (m *Service) ResolveNavigation(ctx context.Context, sessionID string, req a
 		resolved := resolve(ctx, &scoped, msg, pending)
 		refs = append([]api.NavigationReference{}, refs...)
 		for i, position := range positions {
-			refs[position] = resolved[i]
+			updated := resolved[i]
+			// Location-only references must stay unbound in stored metadata so a
+			// later rename reports missing rather than following a newly minted ID.
+			if refs[position].FileID == "" {
+				updated.FileID = ""
+			}
+			refs[position] = updated
 		}
 	}
 

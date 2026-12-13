@@ -37,7 +37,7 @@ func TestDeletedSourceNavigationAndReadPreferCurrentPath(t *testing.T) {
 	project, err := srv.Sources.Workspace.ProjectRegistry.Get(t.Context(), p.ID)
 	testutil.FailErr(t, "get project", err)
 	refs := []wire.NavigationReference{{ID: "r", ProjectID: p.ID, RootID: rootID, Path: "gone.go", Status: wire.NavigationResolved, EntryKind: "file"}}
-	resolved := srv.Sources.Workspace.ResolveNavigationPaths(t.Context(), project, sourcebranch.Trunk, refs)
+	resolved := srv.Sources.Workspace.ResolveNavigationPaths(t.Context(), project, sourcebranch.Trunk, "", refs)
 	if resolved[0].Status != wire.NavigationResolved || !resolved[0].Deleted {
 		t.Fatalf("deleted navigation = %+v", resolved)
 	}
@@ -68,7 +68,7 @@ func TestDeletedSourceNavigationAndReadPreferCurrentPath(t *testing.T) {
 	}
 	oldFileID := result.FileID
 	testutil.FailErr(t, "recreate path", os.WriteFile(filepath.Join(root, "gone.go"), []byte("current\n"), 0600))
-	resolved = srv.Sources.Workspace.ResolveNavigationPaths(t.Context(), project, sourcebranch.Trunk, resolved)
+	resolved = srv.Sources.Workspace.ResolveNavigationPaths(t.Context(), project, sourcebranch.Trunk, "", resolved)
 	if resolved[0].Status != wire.NavigationResolved || resolved[0].Deleted {
 		t.Fatalf("recreated navigation = %+v", resolved)
 	}

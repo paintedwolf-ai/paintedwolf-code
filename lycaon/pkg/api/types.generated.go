@@ -6543,7 +6543,9 @@ type NavigationReference struct {
 	RootID    string `json:"root_id,omitempty"`
 	Path      string `json:"path"`
 	// Host-recorded logical identity for a file outside the project folders.
-	FileID            string                      `json:"file_id,omitempty"`
+	FileID string `json:"file_id,omitempty"`
+	// Host-recorded visible chat location identifier that admitted an outside reference.
+	LocationID        string                      `json:"location_id,omitempty"`
 	EntryKind         NavigationEntryKind         `json:"entry_kind,omitempty"`
 	Status            NavigationStatus            `json:"status"`
 	UnavailableReason NavigationUnavailableReason `json:"unavailable_reason,omitempty"`

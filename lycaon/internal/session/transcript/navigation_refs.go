@@ -37,6 +37,12 @@ func (m *Service) NavigationRefs(ctx context.Context, sessionID string, msgs []a
 	if binding, bound, bindErr := m.Workspace.Binding(ctx, sess); bindErr == nil && bound {
 		aliases = append(aliases, project.SubstituteWorktreeRoots(aliases, binding)...)
 	}
+	var visibleLocations []navigationref.VisibleLocation
+	if m.visibleLocations != nil && p.Outside.ID != "" {
+		if locs, err := m.visibleLocations(ctx, sessionID); err == nil {
+			visibleLocations = locs
+		}
+	}
 	for i := range msgs {
 		if messageNeedsNavigationRefs(msgs[i]) {
 			contextProject := *p
@@ -48,7 +54,15 @@ func (m *Service) NavigationRefs(ctx context.Context, sessionID string, msgs []a
 					}
 				}
 			}
-			msgs[i].NavigationRefs = navigationref.BuildProjectPathReferences(&contextProject, msgs[i].Content, msgs[i].SourceContext, sess.WorkspaceRootID)
+			msgs[i].NavigationRefs = navigationref.BuildProjectPathReferencesWithOptions(
+				&contextProject,
+				msgs[i].Content,
+				msgs[i].SourceContext,
+				navigationref.BuildOptions{
+					ActiveRootID:     sess.WorkspaceRootID,
+					VisibleLocations: visibleLocations,
+				},
+			)
 		}
 	}
 }

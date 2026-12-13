@@ -21,10 +21,74 @@ import (
 
 var pathTokenRE = regexp.MustCompile(`[-\p{L}\p{N}_@./\\]+(?::[0-9]+(?:-[0-9]+)?)?(?:#L?[0-9]+(?:-L?[0-9]+)?)?`)
 
+// VisibleLocation describes a chat's visible outside anchor as pure path data.
+type VisibleLocation struct {
+	LocationID string
+	Anchor     string
+	ExactFile  bool
+	HideDirs   []string
+}
+
+// Covers reports whether the outside-namespace path rel lies at or under l
+// and is not excluded by l.HideDirs.
+func (l VisibleLocation) Covers(rel string) bool {
+	if l.Anchor == "" || rel == "" {
+		return false
+	}
+	if l.ExactFile {
+		return rel == l.Anchor
+	}
+	if rel == l.Anchor {
+		return true
+	}
+	if !strings.HasPrefix(rel, l.Anchor+"/") {
+		return false
+	}
+	if len(l.HideDirs) > 0 {
+		inside := strings.TrimPrefix(rel, l.Anchor+"/")
+		first, _, _ := strings.Cut(inside, "/")
+		for _, hidden := range l.HideDirs {
+			if hidden != "" && first == hidden {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// coveringVisibleLocation picks the most specific covering location:
+// exact-file beats folder, and among folders the longest anchor wins.
+func coveringVisibleLocation(locations []VisibleLocation, rel string) (VisibleLocation, bool) {
+	var best VisibleLocation
+	found := false
+	for _, loc := range locations {
+		if !loc.Covers(rel) {
+			continue
+		}
+		if !found || (loc.ExactFile && !best.ExactFile) || (loc.ExactFile == best.ExactFile && len(loc.Anchor) > len(best.Anchor)) {
+			best = loc
+			found = true
+		}
+	}
+	return best, found
+}
+
+// BuildOptions supplies session-scoped pure data for navigation parsing.
+type BuildOptions struct {
+	ActiveRootID     string
+	VisibleLocations []VisibleLocation
+}
+
 // BuildProjectPathReferences binds mentions to supplied context without checking availability.
 // Bare anchored paths bind to the session folder: the root identified by activeRootID when
 // known, otherwise the primary root.
 func BuildProjectPathReferences(p *project.Project, prose string, context *api.SourceContext, activeRootID string) []api.NavigationReference {
+	return BuildProjectPathReferencesWithOptions(p, prose, context, BuildOptions{ActiveRootID: activeRootID})
+}
+
+// BuildProjectPathReferencesWithOptions binds mentions to supplied context and
+// visible chat locations without performing any filesystem work.
+func BuildProjectPathReferencesWithOptions(p *project.Project, prose string, context *api.SourceContext, opts BuildOptions) []api.NavigationReference {
 	if p == nil || p.ID == "" {
 		return []api.NavigationReference{}
 	}
@@ -39,7 +103,7 @@ func BuildProjectPathReferences(p *project.Project, prose string, context *api.S
 		if !explicit && !strings.ContainsAny(raw, "./\\:@") && (syntax == "text" || len(index[raw]) == 0) {
 			return
 		}
-		ref, ok := parseReference(p, raw, explicit, standalone, activeRootID)
+		ref, ok := parseReference(p, raw, explicit, standalone, opts.ActiveRootID)
 		if !ok {
 			return
 		}
@@ -47,7 +111,21 @@ func BuildProjectPathReferences(p *project.Project, prose string, context *api.S
 		if !explicit || outside {
 			if bound, ok := index.bind(ref); ok {
 				ref = bound
-			} else if ref.RootID == "" || outside {
+				if outside && ref.LocationID == "" {
+					if loc, covered := coveringVisibleLocation(opts.VisibleLocations, ref.Path); covered {
+						ref.LocationID = loc.LocationID
+					}
+				}
+			} else if outside {
+				if loc, covered := coveringVisibleLocation(opts.VisibleLocations, ref.Path); covered {
+					ref.Status = api.NavigationPending
+					ref.LocationID = loc.LocationID
+				} else if explicit {
+					ref.Status = api.NavigationUnavailable
+				} else {
+					return
+				}
+			} else if ref.RootID == "" {
 				return
 			}
 		}

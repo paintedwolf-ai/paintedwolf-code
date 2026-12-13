@@ -116,7 +116,7 @@ func (s *Navigation) ResolveNavigationJob(
 	refs []wire.NavigationReference,
 ) []wire.NavigationReference {
 	if jobID == "" {
-		return s.sourceWorkspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, refs)
+		return s.sourceWorkspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, sessionID, refs)
 	}
 	unavailable := func(workspaceKey string, reason wire.NavigationUnavailableReason) []wire.NavigationReference {
 		out := append(make([]wire.NavigationReference, 0, len(refs)), refs...)
@@ -145,7 +145,7 @@ func (s *Navigation) ResolveNavigationJob(
 	}
 	// Shared-scope workers resolve against the project trunk.
 	if !task.EffectiveScope().IsWrite() {
-		out := s.sourceWorkspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, refs)
+		out := s.sourceWorkspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, sessionID, refs)
 		for i := range out {
 			out[i].WorkerID = ""
 			out[i].WorkspaceKey = ""
@@ -194,7 +194,7 @@ func (s *Navigation) ResolveNavigationJob(
 	if err != nil {
 		return unavailable(resolved.Descriptor.WorkspaceKey, "")
 	}
-	out := s.sourceWorkspace.ResolveNavigationPaths(ctx, scoped, branch, refs)
+	out := s.sourceWorkspace.ResolveNavigationPaths(ctx, scoped, branch, sessionID, refs)
 	for i := range out {
 		out[i].WorkerID = jobID
 		out[i].WorkspaceKey = resolved.Descriptor.WorkspaceKey
