@@ -81,31 +81,37 @@ func firstAtOrAfter(rows []api.Message, ord int64) int {
 }
 
 // advanceCutoff moves past floor toward the reserve target, preferring the
-// nearest canonical grid anchor where feasible without dropping extra history
-// beyond the policy reserve. Hard budgets are met by floor; the reserve is
-// best effort, and the latest exchange stays whole however little room that leaves.
+// nearest canonical grid anchor where feasible without erasing feasible reserve
+// or dropping extra history beyond the policy reserve. Hard budgets are met by
+// floor; the reserve is best effort, and the latest exchange stays whole
+// however little room that leaves.
 func advanceCutoff(rows []api.Message, alloc workingSetAllocation, floor int) int {
 	bounds := indexDraftExchanges(rows)
 	protected := latestExchangeStart(rows)
 	pick := max(floor, fittingStart(rows, alloc.lessReserve()))
+	pickStart := min(completeExchangeStart(rows, pick), protected)
 	if pick < len(rows) {
-		pickStart := min(completeExchangeStart(rows, pick), protected)
 		anchor := firstAtOrAfter(rows, (bounds.minOrd(rows[pick])+PrefixGridRowStep/2)/PrefixGridRowStep*PrefixGridRowStep)
 		if anchor <= floor && floor < len(rows) {
 			anchor = firstAtOrAfter(rows, (bounds.minOrd(rows[floor])/PrefixGridRowStep+1)*PrefixGridRowStep)
 		}
+		reserveSpan := pick - floor
 		maxOvershoot := PrefixGridRowStep / 2
 		if floor > 0 {
-			maxOvershoot = min(maxOvershoot, max(0, pick-floor))
+			maxOvershoot = min(maxOvershoot, max(0, reserveSpan))
 		}
 		if anchor > floor && anchor <= protected && anchor-pick <= maxOvershoot {
 			anchorStart := min(completeExchangeStart(rows, anchor), protected)
-			if anchorStart < protected || pickStart == protected {
-				pick = anchor
+			// Only snap below pick when the feasible reserve spans a full grid
+			// step; otherwise require the aligned anchor to preserve the full
+			// policy reserve (anchorStart >= pickStart).
+			preservesReserve := anchorStart >= pickStart || reserveSpan >= PrefixGridRowStep
+			if preservesReserve && (anchorStart < protected || pickStart == protected) {
+				return anchorStart
 			}
 		}
 	}
-	return min(completeExchangeStart(rows, pick), protected)
+	return pickStart
 }
 
 // selectCutoff keeps a held ordinal while the rows from it fit, and otherwise
