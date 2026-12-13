@@ -56,7 +56,7 @@ func hostResourceState(id string, access hostresources.Access) hostresources.Sta
 	}
 }
 
-func makeProfileReader(t *testing.T, eff *extpacks.EffectiveCatalog, id string, offered []string, cmdEffects toolcontract.CommandEffects) prompts.Reader {
+func makeProfileReader(t *testing.T, eff *extpacks.EffectiveCatalog, id string, offered []string, cmdEffects toolcontract.CommandEffects, bundledPython bool) prompts.Reader {
 	t.Helper()
 	toolsMap := make(map[string]bool, len(offered))
 	for _, name := range offered {
@@ -70,9 +70,10 @@ func makeProfileReader(t *testing.T, eff *extpacks.EffectiveCatalog, id string, 
 	schemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)
 	testutil.FailErr(t, "LoadEffectiveToolSchemas", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  []sandbox.ToolProfile{prof},
-		Schemas:   schemas,
-		RootCount: 1,
+		Profiles:       []sandbox.ToolProfile{prof},
+		Schemas:        schemas,
+		RootCount:      1,
+		PythonServices: toolcontract.PythonServices{Runtime: bundledPython},
 	}, prompts.TurnProjection{
 		ProfileID: id,
 		Offered:   offered,
@@ -86,6 +87,7 @@ type pdfSkillEligibilityCase struct {
 	name               string
 	offered            []string
 	cmdEffects         toolcontract.CommandEffects
+	bundledPython      bool
 	resources          []hostresources.State
 	wantWritePDF       bool
 	wantConvertDocs    bool
@@ -97,15 +99,18 @@ type pdfSkillEligibilityCase struct {
 func pdfSkillEligibilityCases(allCmdEffects, readOnlyEffects toolcontract.CommandEffects) []pdfSkillEligibilityCase {
 	return []pdfSkillEligibilityCase{
 		{
-			name:            "python-only",
-			offered:         []string{"python"},
+			name:            "command-with-bundled-python",
+			offered:         []string{"command"},
+			cmdEffects:      allCmdEffects,
+			bundledPython:   true,
 			wantWritePDF:    true,
 			wantConvertDocs: false,
 		},
 		{
-			name:               "pandoc-only",
+			name:               "pandoc-only-no-bundled-python",
 			offered:            []string{"command"},
 			cmdEffects:         allCmdEffects,
+			bundledPython:      false,
 			resources:          []hostresources.State{hostResourceState("pandoc", hostresources.AccessAllow)},
 			wantWritePDF:       false,
 			wantConvertDocs:    true,
@@ -113,9 +118,10 @@ func pdfSkillEligibilityCases(allCmdEffects, readOnlyEffects toolcontract.Comman
 			wantHeaderOmits:    []string{"`weasyprint`"},
 		},
 		{
-			name:               "weasyprint-only",
+			name:               "weasyprint-only-no-bundled-python",
 			offered:            []string{"command"},
 			cmdEffects:         allCmdEffects,
+			bundledPython:      false,
 			resources:          []hostresources.State{hostResourceState("weasyprint", hostresources.AccessAllow)},
 			wantWritePDF:       false,
 			wantConvertDocs:    true,
@@ -123,9 +129,10 @@ func pdfSkillEligibilityCases(allCmdEffects, readOnlyEffects toolcontract.Comman
 			wantHeaderOmits:    []string{"`pandoc`"},
 		},
 		{
-			name:       "both-converters",
-			offered:    []string{"command"},
-			cmdEffects: allCmdEffects,
+			name:          "both-converters-no-bundled-python",
+			offered:       []string{"command"},
+			cmdEffects:    allCmdEffects,
+			bundledPython: false,
 			resources: []hostresources.State{
 				hostResourceState("pandoc", hostresources.AccessAllow),
 				hostResourceState("weasyprint", hostresources.AccessAllow),
@@ -135,9 +142,10 @@ func pdfSkillEligibilityCases(allCmdEffects, readOnlyEffects toolcontract.Comman
 			wantHeaderContains: []string{"`pandoc`", "`weasyprint`"},
 		},
 		{
-			name:       "combined-python-and-command-both-converters",
-			offered:    []string{"python", "command"},
-			cmdEffects: allCmdEffects,
+			name:          "combined-bundled-python-and-command-both-converters",
+			offered:       []string{"command"},
+			cmdEffects:    allCmdEffects,
+			bundledPython: true,
 			resources: []hostresources.State{
 				hostResourceState("pandoc", hostresources.AccessAllow),
 				hostResourceState("weasyprint", hostresources.AccessAllow),
@@ -147,29 +155,33 @@ func pdfSkillEligibilityCases(allCmdEffects, readOnlyEffects toolcontract.Comman
 			wantHeaderContains: []string{"`pandoc`", "`weasyprint`"},
 		},
 		{
-			name:            "combined-python-and-command-no-converters",
-			offered:         []string{"python", "command"},
-			cmdEffects:      allCmdEffects,
-			wantWritePDF:    true,
-			wantConvertDocs: false,
-		},
-		{
-			name:            "read-only-python-and-command-no-converters",
-			offered:         []string{"python", "command"},
-			cmdEffects:      readOnlyEffects,
-			wantWritePDF:    true,
-			wantConvertDocs: false,
-		},
-		{
-			name:            "command-only-neither-converter",
+			name:            "combined-bundled-python-and-command-no-converters",
 			offered:         []string{"command"},
 			cmdEffects:      allCmdEffects,
+			bundledPython:   true,
+			wantWritePDF:    true,
+			wantConvertDocs: false,
+		},
+		{
+			name:            "read-only-bundled-python-and-command-no-converters",
+			offered:         []string{"command"},
+			cmdEffects:      readOnlyEffects,
+			bundledPython:   true,
+			wantWritePDF:    true,
+			wantConvertDocs: false,
+		},
+		{
+			name:            "command-only-unavailable-python-neither-converter",
+			offered:         []string{"command"},
+			cmdEffects:      allCmdEffects,
+			bundledPython:   false,
 			wantWritePDF:    false,
 			wantConvertDocs: false,
 		},
 		{
 			name:            "neither-tool",
 			offered:         []string{"summarize"},
+			bundledPython:   true,
 			wantWritePDF:    false,
 			wantConvertDocs: false,
 		},
@@ -240,7 +252,7 @@ func TestPDFSkillEligibilityAcrossProfilesAndHostResources(t *testing.T) {
 			t.Parallel()
 			snapshot := hostresources.Snapshot{Resources: tc.resources}
 			gated, diags := applySkillHostResources(context.Background(), bundled, nil, snapshot, reachExec)
-			reader := makeProfileReader(t, eff, tc.name, tc.offered, tc.cmdEffects)
+			reader := makeProfileReader(t, eff, tc.name, tc.offered, tc.cmdEffects, tc.bundledPython)
 
 			eligible := map[string]skills.Skill{}
 			for _, sk := range gated {

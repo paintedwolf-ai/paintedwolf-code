@@ -1304,3 +1304,55 @@ func TestPythonStageNeverDoubleWritesOnPartialWriteError(t *testing.T) {
 		})
 	}
 }
+
+func TestPC01BindPythonArgvAndRuntimeParsing(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		argv      []string
+		wantMode  pythonruntime.ExecutionMode
+		wantVer   bool
+		wantHelp  bool
+		wantUnsup bool
+		wantVal   string
+		wantArgs  []string
+	}{
+		{name: "inline code", argv: []string{"python3", "-c", "print(1)", "a"}, wantMode: pythonruntime.ModeCode, wantVal: "print(1)", wantArgs: []string{"a"}},
+		{name: "stdin dash", argv: []string{"python", "-", "x"}, wantMode: pythonruntime.ModeStdin, wantArgs: []string{"x"}},
+		{name: "bare stdin", argv: []string{"python3"}, wantMode: pythonruntime.ModeStdin},
+		{name: "module", argv: []string{"python3", "-m", "http.server", "8000"}, wantMode: pythonruntime.ModeModule, wantVal: "http.server", wantArgs: []string{"8000"}},
+		{name: "extensionless script after options", argv: []string{"python3", "-u", "-B", "bin/check", "--flag"}, wantMode: pythonruntime.ModeScript, wantVal: "bin/check", wantArgs: []string{"--flag"}},
+		{name: "script after CPython -W option", argv: []string{"python3", "-W", "ignore", "app.py", "arg"}, wantMode: pythonruntime.ModeScript, wantVal: "app.py", wantUnsup: true, wantArgs: []string{"arg"}},
+		{name: "module after CPython -X option", argv: []string{"python3", "-X", "utf8", "-m", "pkg.mod"}, wantMode: pythonruntime.ModeModule, wantVal: "pkg.mod", wantUnsup: true},
+		{name: "version short", argv: []string{"python3", "-V"}, wantVer: true},
+		{name: "version long", argv: []string{"python", "--version"}, wantVer: true},
+		{name: "version verbose", argv: []string{"python3", "-VV"}, wantVer: true},
+		{name: "help", argv: []string{"python3", "--help"}, wantHelp: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bound, err := command.BindPythonArgv(tc.argv)
+			testutil.FailErr(t, "BindPythonArgv", err)
+			if bound.Mode != tc.wantMode || bound.Version != tc.wantVer || bound.Help != tc.wantHelp || bound.HasUnsupportedBundledOption != tc.wantUnsup {
+				t.Fatalf("BindPythonArgv(%v) = %+v", tc.argv, bound)
+			}
+			gotVal := bound.Code + bound.Script + bound.Module
+			if gotVal != tc.wantVal {
+				t.Fatalf("operand = %q, want %q", gotVal, tc.wantVal)
+			}
+			if len(tc.wantArgs) > 0 && strings.Join(bound.Args, ",") != strings.Join(tc.wantArgs, ",") {
+				t.Fatalf("args = %v, want %v", bound.Args, tc.wantArgs)
+			}
+		})
+	}
+
+	for _, valid := range []string{"", "auto", "bundled", "path"} {
+		if _, err := command.ParsePythonRuntime(valid); err != nil {
+			t.Fatalf("ParsePythonRuntime(%q) unexpected error: %v", valid, err)
+		}
+	}
+	if _, err := command.ParsePythonRuntime("invalid"); err == nil {
+		t.Fatal("ParsePythonRuntime(invalid) expected error")
+	}
+}

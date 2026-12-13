@@ -506,3 +506,23 @@ func MarshalImageManifest(m ImageManifest) ([]byte, error) {
 	}
 	return append(data, '\n'), nil
 }
+
+func TestImageManifestPublicImportNames(t *testing.T) {
+	t.Parallel()
+	m := ImageManifest{
+		Distributions: []DistributionRecord{
+			{Name: "pkg-b", Public: true, Imports: []string{"yaml", "_private", "google.protobuf", "yaml"}},
+			{Name: "pkg-a", Public: true, Imports: []string{"fpdf", "pkg._internal", "dateutil.parser"}},
+			{Name: "pkg-hidden", Public: false, Imports: []string{"hidden_mod"}},
+		},
+	}
+	got := m.PublicImportNames()
+	want := []string{"dateutil.parser", "fpdf", "google.protobuf", "yaml"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("PublicImportNames() = %v, want %v", got, want)
+	}
+	empty := (ImageManifest{}).PublicImportNames()
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("empty manifest PublicImportNames() = %#v, want non-nil empty slice", empty)
+	}
+}

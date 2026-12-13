@@ -982,7 +982,8 @@ func (d *ProgramDispatcher) invokeExternalPython(ctx context.Context, request co
 		resolvedExec = route.MatchedVenv.ExecPath
 	}
 	result, err := d.invokeExternalWithHooks(ctx, request, streams, externalStageHooks{
-		resolvedExecutable: resolvedExec,
+		resolvedExecutable:  resolvedExec,
+		skipPreflightLookup: true,
 		preLaunchCheck: func() error {
 			if route.MatchedVenv != nil {
 				return route.MatchedVenv.verifyUnchanged(cmdName)

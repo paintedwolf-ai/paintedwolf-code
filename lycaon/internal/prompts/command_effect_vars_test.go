@@ -356,7 +356,7 @@ func TestPythonManagedSecretReaderMatrix(t *testing.T) {
 								"secret":        map[string]any{"type": "object"},
 							}}}
 							if offered {
-								names = append(names, "python")
+								names = append(names, "command")
 							}
 							effects := effectSet(t, toolcontract.CommandMutation, toolcontract.CommandReadOnly)
 							if network {
@@ -397,7 +397,7 @@ func TestPythonSecretCapabilityRequiresEachAuthority(t *testing.T) {
 		t.Run(missing, func(t *testing.T) {
 			names := []string{"recall"}
 			if missing != "offer" {
-				names = append(names, "python")
+				names = append(names, "command")
 			}
 			classes := []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly}
 			if missing != "mutation" {
@@ -427,6 +427,75 @@ func TestPythonSecretCapabilityRequiresEachAuthority(t *testing.T) {
 			testutil.FailErr(t, "render Python request guidance", err)
 			if strings.Contains(unit, `os.environ["NAME"]`) != want || reader.Facts()["python_resolves_secrets"] != want {
 				t.Fatal("Python request capability differs from the available authority")
+			}
+		})
+	}
+}
+
+func TestBundledPythonOfferViewReaderCaptureAndInterleaving(t *testing.T) {
+	effects := effectSet(t, toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec)
+	for _, profileID := range []string{prompts.CoordinatorProfileID, "implement"} {
+		t.Run(profileID, func(t *testing.T) {
+			names := []string{"command"}
+			profile := sandbox.ToolProfile{ID: profileID, Tools: toolSetMap(names), CommandEffects: effects}
+
+			// Interleave two request contexts with distinct image manifests.
+			rA, err := prompts.NewReader(prompts.HostFacts{
+				Profiles: []sandbox.ToolProfile{profile},
+				PythonServices: toolcontract.PythonServices{
+					Runtime:       true,
+					ImageID:       "img-a",
+					PublicImports: []string{"fpdf", "google.protobuf", "pypdf"},
+				},
+				RootCount: 1,
+			}, prompts.TurnProjection{ProfileID: profileID, Offered: names, Plan: toolsurface.Compile(names, nil)})
+			testutil.FailErr(t, "new reader A", err)
+
+			rB, err := prompts.NewReader(prompts.HostFacts{
+				Profiles: []sandbox.ToolProfile{profile},
+				PythonServices: toolcontract.PythonServices{
+					Runtime:       true,
+					ImageID:       "img-b",
+					PublicImports: []string{"openpyxl", "yaml"},
+				},
+				RootCount: 1,
+			}, prompts.TurnProjection{ProfileID: profileID, Offered: names, Plan: toolsurface.Compile(names, nil)})
+			testutil.FailErr(t, "new reader B", err)
+
+			rEmpty, err := prompts.NewReader(prompts.HostFacts{
+				Profiles: []sandbox.ToolProfile{profile},
+				PythonServices: toolcontract.PythonServices{
+					Runtime:       true,
+					ImageID:       "img-empty",
+					PublicImports: []string{},
+				},
+				RootCount: 1,
+			}, prompts.TurnProjection{ProfileID: profileID, Offered: names, Plan: toolsurface.Compile(names, nil)})
+			testutil.FailErr(t, "new reader empty", err)
+
+			rUnavailable, err := prompts.NewReader(prompts.HostFacts{
+				Profiles:       []sandbox.ToolProfile{profile},
+				PythonServices: toolcontract.PythonServices{Runtime: false},
+				RootCount:      1,
+			}, prompts.TurnProjection{ProfileID: profileID, Offered: names, Plan: toolsurface.Compile(names, nil)})
+			testutil.FailErr(t, "new reader unavailable", err)
+
+			offerA := rA.CommandPythonOffer()
+			offerB := rB.CommandPythonOffer()
+			offerEmpty := rEmpty.CommandPythonOffer()
+			offerUnavail := rUnavailable.CommandPythonOffer()
+
+			if !offerA.BundledAvailable || strings.Join(offerA.PublicImports, ",") != "fpdf,google.protobuf,pypdf" {
+				t.Fatalf("offerA = %+v", offerA)
+			}
+			if !offerB.BundledAvailable || strings.Join(offerB.PublicImports, ",") != "openpyxl,yaml" {
+				t.Fatalf("offerB = %+v", offerB)
+			}
+			if !offerEmpty.BundledAvailable || offerEmpty.PublicImports == nil || len(offerEmpty.PublicImports) != 0 {
+				t.Fatalf("offerEmpty must be available empty slice, got %+v", offerEmpty)
+			}
+			if offerUnavail.BundledAvailable || offerUnavail.PublicImports != nil {
+				t.Fatalf("offerUnavail must be absent (nil), got %+v", offerUnavail)
 			}
 		})
 	}

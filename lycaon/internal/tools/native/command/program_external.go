@@ -29,13 +29,14 @@ import (
 
 // ExternalStages launches literal argv under the admitted boundary.
 type ExternalStages struct {
-	ToolContext        tools.ToolContext
-	Cwd                projectpaths.Resolved
-	BaseEnvironment    []string
-	ObserveStage       func(tools.ToolContext, confine.StampedRefusal, []confine.EgressHost, bool)
-	ObserveExecutable  func(string)
-	ResolvedExecutable string
-	DeclareLaunch      func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
+	ToolContext         tools.ToolContext
+	Cwd                 projectpaths.Resolved
+	BaseEnvironment     []string
+	ObserveStage        func(tools.ToolContext, confine.StampedRefusal, []confine.EgressHost, bool)
+	ObserveExecutable   func(string)
+	ResolvedExecutable  string
+	SkipPreflightLookup bool
+	DeclareLaunch       func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
 	// window observes the source changes of the program this launch belongs to.
 	window *programWindow
 }
@@ -92,7 +93,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	if err != nil {
 		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": err.Error(), "expected": "an environment without host-reserved keys"})
 	}
-	if l.ResolvedExecutable == "" {
+	if l.ResolvedExecutable == "" && !l.SkipPreflightLookup {
 		if _, err := lycexec.LaunchLookup(argv[0], opts); confine.IsCommandNotFound(err) {
 			_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", argv[0])
 			return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
@@ -142,7 +143,11 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		}
 	}
 	opts.Started = func(pid int) { noteJobProcess(ctx, pid, launchArgv) }
-	async, err := lycexec.StartPipelineAsync(ctx, []lycexec.Stage{{Name: launchArgv[0], Args: launchArgv[1:]}}, opts, nonNilWriter(streams.Output), nonNilWriter(streams.Error))
+	stageName := launchArgv[0]
+	if l.ResolvedExecutable != "" {
+		stageName = l.ResolvedExecutable
+	}
+	async, err := lycexec.StartPipelineAsync(ctx, []lycexec.Stage{{Name: stageName, Args: launchArgv[1:]}}, opts, nonNilWriter(streams.Output), nonNilWriter(streams.Error))
 	if err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, errors.Join(ctx.Err(), err)

@@ -197,7 +197,7 @@ func buildReaderFacts(
 	offered, requestable []string,
 	commandOnFloor bool,
 	effects toolcontract.CommandEffects,
-) (map[string]any, map[string]map[string]any, error) {
+) (ReaderFacts, map[string]any, map[string]map[string]any, error) {
 	loadNativeToolFamilies()
 	profileID, surfaceID := turn.ProfileID, turn.SurfaceID
 	isCoordinator := surfaceID != "" || profileID == CoordinatorProfileID
@@ -344,18 +344,18 @@ func buildReaderFacts(
 
 	if isCoordinator {
 		if err := fillCoordinatorReaderFacts(host.Profiles, surfaceID, offered, requestable, offeredSet, command.mutation, command.externalExec, schemas, &f); err != nil {
-			return nil, nil, err
+			return ReaderFacts{}, nil, nil, err
 		}
 	} else {
 		if err := fillWorkerReaderFacts(profile, offered, requestable, command.externalExec, toolViews, schemas, catalog, &f); err != nil {
-			return nil, nil, err
+			return ReaderFacts{}, nil, nil, err
 		}
 	}
 
 	if err := populateReaderFamilyMaps(host.WebSearch, offeredSet, rawCanRequest, reachHeld, catalog, &f); err != nil {
-		return nil, nil, err
+		return ReaderFacts{}, nil, nil, err
 	}
-	return f.Map(), effectiveSchemas, nil
+	return f, f.Map(), effectiveSchemas, nil
 }
 
 func secretVariableReaderFacts(

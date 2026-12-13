@@ -154,21 +154,9 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 		}
 		effects := e.commandEffectsForFilter(ctx, filter)
 		meta = ProjectCommandMeta(meta, effects, e.externalHidden)
-		var offer toolcontract.CommandPythonOfferView
 		if filter.PythonOffer != nil {
-			offer = *filter.PythonOffer
-		} else {
-			pyServices := e.PythonServices()
-			if pyServices.Runtime {
-				authority := filter.PythonSession.RequestAuthority(true, pyServices, effects)
-				offer = toolcontract.CommandPythonOfferView{
-					BundledAvailable: true,
-					ResolvesSecrets:  authority.ResolvesSecrets,
-					PublicImports:    pyServices.PublicImports,
-				}
-			}
+			meta = ProjectCommandPythonMeta(meta, *filter.PythonOffer)
 		}
-		meta = ProjectCommandPythonMeta(meta, offer)
 		if !e.toolVisibleForFilter(ctx, filter, "update_progress") {
 			meta.ArgsSchema = toolschema.NarrowToolSchema("command", meta.ArgsSchema, toolschema.ProjectOptions{
 				CommandHideProgress: true,

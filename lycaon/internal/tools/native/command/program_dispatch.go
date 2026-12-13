@@ -300,9 +300,10 @@ func (d *ProgramDispatcher) invokeBuiltin(ctx context.Context, spec toolcontract
 // executor's existing approval, detection-pack and policy evaluation, over
 // the literal argv and directory it will run with, then launches it once.
 type externalStageHooks struct {
-	resolvedExecutable string
-	preLaunchCheck     func() error
-	onLaunched         func(executablePath string)
+	resolvedExecutable  string
+	skipPreflightLookup bool
+	preLaunchCheck      func() error
+	onLaunched          func(executablePath string)
 }
 
 func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
@@ -398,7 +399,7 @@ func (d *ProgramDispatcher) invokeExternalWithHooks(ctx context.Context, request
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
 						opTrackerFromContext(ctx).addNetworkRead(reachedNetworkURLs(hosts))
 					}
-					return ExternalStages{ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.baseEnv, ObserveStage: observe, ObserveExecutable: hooks.onLaunched, ResolvedExecutable: hooks.resolvedExecutable, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
+					return ExternalStages{ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.baseEnv, ObserveStage: observe, ObserveExecutable: hooks.onLaunched, ResolvedExecutable: hooks.resolvedExecutable, SkipPreflightLookup: hooks.skipPreflightLookup, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
 				})
 			}}, nil
 		},

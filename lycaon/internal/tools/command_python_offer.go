@@ -1,33 +1,36 @@
 package tools
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ProjectCommandPythonMeta appends bundled-Python secret-resolution guidance
-// and the manifest-backed public import inventory once to the offered command
-// description strictly from the request's resolved Reader view.
+// and the manifest-backed public import inventory once onto clean canonical
+// command metadata strictly from the request's resolved Reader view.
+// Never mutates the caller's DescriptionParts backing array.
 func ProjectCommandPythonMeta(meta ToolMeta, offer toolcontract.CommandPythonOfferView) ToolMeta {
-	meta = stripCommandPythonMeta(meta)
 	if !offer.BundledAvailable {
 		return meta
 	}
-	if offer.ResolvesSecrets {
+	parts := slices.Clone(meta.DescriptionParts)
+	if offer.ResolvesSecrets && !slices.Contains(parts, "python_resolves_secrets") {
 		if clause := strings.TrimSpace(meta.DescriptionEffects["python_resolves_secrets"]); clause != "" {
 			meta.Description = strings.TrimSpace(meta.Description + " " + clause)
-			meta.DescriptionParts = append(meta.DescriptionParts, "python_resolves_secrets")
+			parts = append(parts, "python_resolves_secrets")
 		}
 	}
-	if offer.PublicImports != nil {
+	if offer.PublicImports != nil && !slices.Contains(parts, "bundled_python_public_imports") {
 		inv := "Bundled Python imports: (none)."
 		if len(offer.PublicImports) > 0 {
 			inv = "Bundled Python imports: " + strings.Join(offer.PublicImports, ", ") + "."
 		}
 		meta.Description = strings.TrimSpace(meta.Description + " " + inv)
-		meta.DescriptionParts = append(meta.DescriptionParts, "bundled_python_public_imports")
+		parts = append(parts, "bundled_python_public_imports")
 	}
+	meta.DescriptionParts = parts
 	return meta
 }
 
@@ -45,30 +48,4 @@ func ApplyCommandPythonOffer(metas []ToolMeta, offer toolcontract.CommandPythonO
 		}
 	}
 	return out
-}
-
-func stripCommandPythonMeta(meta ToolMeta) ToolMeta {
-	if len(meta.DescriptionParts) == 0 {
-		return meta
-	}
-	filtered := make([]string, 0, len(meta.DescriptionParts))
-	removed := false
-	for _, part := range meta.DescriptionParts {
-		if part == "python_resolves_secrets" || part == "bundled_python_public_imports" {
-			removed = true
-			continue
-		}
-		filtered = append(filtered, part)
-	}
-	if !removed {
-		return meta
-	}
-	if idx := strings.Index(meta.Description, " Bundled Python imports:"); idx >= 0 {
-		meta.Description = strings.TrimSpace(meta.Description[:idx])
-	}
-	if clause := strings.TrimSpace(meta.DescriptionEffects["python_resolves_secrets"]); clause != "" {
-		meta.Description = strings.TrimSpace(strings.TrimSuffix(meta.Description, clause))
-	}
-	meta.DescriptionParts = filtered
-	return meta
 }
