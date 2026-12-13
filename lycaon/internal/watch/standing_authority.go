@@ -250,6 +250,9 @@ func suspendStandingTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw St
 	if err := commitStandingTx(e, tx); err != nil {
 		return err
 	}
+	if len(ids) > 0 {
+		e.notifyRunCapacity(sw.ProjectID)
+	}
 	retireWatchRuntime(e.store, sw.WatchID)
 	emitStandingNotice(ctx, e, sw.ProjectID, sw.WatchID, sw.Name, notice, reason, false)
 	return nil

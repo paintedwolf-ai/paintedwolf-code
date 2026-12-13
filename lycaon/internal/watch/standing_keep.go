@@ -304,6 +304,7 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	}
 	retireWatchRuntime(e.store, liveAgent.WatchID)
 	if replacesID != "" {
+		e.notifyRunCapacity(prepared.ProjectID)
 		retireWatchRuntime(e.store, replacesID)
 	}
 	if action == takeWatch {

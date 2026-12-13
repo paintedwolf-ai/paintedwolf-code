@@ -805,6 +805,17 @@ func TestStandingWatchLinkRunSessionFailureAbortsTurnLaunch(t *testing.T) {
 }
 
 func TestStandingWatchExistingChatBecomesBusyBetweenEligibilityAndAdmission(t *testing.T) {
+	for _, permanent := range []bool{false, true} {
+		name := "busy"
+		if permanent {
+			name = "archived"
+		}
+		t.Run(name, func(t *testing.T) { checkStandingTargetRace(t, permanent) })
+	}
+}
+
+func checkStandingTargetRace(t *testing.T, permanent bool) {
+	t.Helper()
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "watch_standing_existing_busy_race.db")
 	rootDir := t.TempDir()
@@ -867,7 +878,12 @@ func TestStandingWatchExistingChatBecomesBusyBetweenEligibilityAndAdmission(t *t
 	dispatchLock.Lock()
 	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
-	testutil.FailErr(t, "mark session busy before admission", repos.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
+	if permanent {
+		_, err = database.ExecContext(ctx, "UPDATE sessions SET archived_at=? WHERE id=?", clock.Now().Format(time.RFC3339Nano), sess.ID)
+		testutil.FailErr(t, "archive before admission", err)
+	} else {
+		testutil.FailErr(t, "mark session busy before admission", repos.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
+	}
 	dispatchLock.Unlock()
 	wg.Wait()
 
@@ -883,6 +899,14 @@ func TestStandingWatchExistingChatBecomesBusyBetweenEligibilityAndAdmission(t *t
 	var statusAfterBusy, startedAtAfterBusy string
 	testutil.FailErr(t, "query requeued run", database.QueryRowContext(ctx,
 		`SELECT status, COALESCE(started_at, '') FROM watch_runs WHERE run_id = ?`, run.RunID).Scan(&statusAfterBusy, &startedAtAfterBusy))
+	if permanent {
+		paused, err := engine.Get(ctx, sw.ProjectID, sw.WatchID)
+		testutil.FailErr(t, "read unavailable target", err)
+		if paused.State != watch.StatePaused || paused.StateReason != "target_unavailable" || watch.WatchRunStatus(statusAfterBusy) != watch.RunCanceled || startedAtAfterBusy != "" {
+			t.Fatalf("unavailable target left watch=%+v status=%s start=%s", paused, statusAfterBusy, startedAtAfterBusy)
+		}
+		return
+	}
 	if watch.WatchRunStatus(statusAfterBusy) != watch.RunPending || startedAtAfterBusy != "" {
 		t.Fatalf("after busy race: status=%q started_at=%q, want pending and empty started_at", statusAfterBusy, startedAtAfterBusy)
 	}

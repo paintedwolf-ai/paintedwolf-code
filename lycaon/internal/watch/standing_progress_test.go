@@ -58,7 +58,13 @@ func TestWW07PagedSleepAndRestart(t *testing.T) {
 				if restart && (processed == 0 || processed == standingTimerPageSize*2) {
 					reopenProgressStore(t, h)
 				} else {
+					capacity := h.engine.capacitySignal(h.projectID)
 					testutil.FailErr(t, "advance one page", h.store.AdvanceDue(ctx))
+					select {
+					case <-capacity:
+						t.Fatalf("timer page at %d produced a spurious resume", processed)
+					default:
+					}
 				}
 				processed = min(processed+standingTimerPageSize, total)
 				reg := progressRegistration(t, h, sw)
