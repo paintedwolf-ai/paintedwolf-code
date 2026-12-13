@@ -56,9 +56,6 @@ type sqlCore struct {
 	peopleStore      *peoplestore.Store
 	// artifacts binds minted evidence handles onto visual artifact rows.
 	artifacts *visual.Records
-	// prefixMutationRev tracks non-append transcript mutations per session in O(1).
-	prefixMutationMu  sync.Mutex
-	prefixMutationRev map[string]uint64
 	sqlSpillState
 	sqlEvidenceCaches
 }

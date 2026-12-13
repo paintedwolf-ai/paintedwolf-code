@@ -208,7 +208,6 @@ func commitRewindSQL(ctx context.Context, s *sqlCore, id, sessionID, anchorMessa
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	s.bumpPrefixMutation(sessionID)
 	reclaimUnreferencedSpills(ctx, s, spillRefs)
 	s.outbox.Notify()
 	return int(removed), nil

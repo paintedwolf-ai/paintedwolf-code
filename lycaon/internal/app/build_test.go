@@ -785,7 +785,7 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 	}
 
 	// Subcase F: Empty sessionID fails closed on store PrefixRevision proof.
-	if _, err := st.Transcript.PrefixRevision(t.Context(), "", 1); err == nil {
+	if _, err := st.Transcript.PrefixRevision(t.Context(), "", sessionstore.PrefixRevisionQuery{BoundOrd: 1}); err == nil {
 		t.Fatal("empty sessionID must fail closed on PrefixRevision proof")
 	}
 }

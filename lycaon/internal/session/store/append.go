@@ -119,16 +119,43 @@ func (s *sqlTranscript) PatchLiveProjection(ctx context.Context, sessionID, mess
 	if n == 0 {
 		return fmt.Errorf("%w: %s", ErrMessageNotFound, messageID)
 	}
+	// Advance messages.seq transactionally when patching a settled or non-tail
+	// row so durable prefix-revision checks observe the mutation atomically across
+	// any store instance on the same DB, while preserving live tail streaming
+	// draft semantics (draft_status='live' at max ord does not advance seq).
+	var patchedOrd int64
+	var draftStatus string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT ord, draft_status FROM messages WHERE session_id = ? AND id = ?`,
+		sessionID, messageID,
+	).Scan(&patchedOrd, &draftStatus); err != nil {
+		return err
+	}
+	var tailOrd int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT ord FROM messages WHERE session_id = ? ORDER BY ord DESC LIMIT 1`,
+		sessionID,
+	).Scan(&tailOrd); err != nil {
+		return err
+	}
+	if draftStatus != string(api.DraftStatusLive) || patchedOrd < tailOrd {
+		seq, err := nextTranscriptSeq(ctx, qtx, sessionID)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE messages SET seq = ? WHERE session_id = ? AND id = ?`,
+			seq, sessionID, messageID,
+		); err != nil {
+			return err
+		}
+	}
 	if err := qtx.InvalidateMessageCompactionView(ctx, db.InvalidateMessageCompactionViewParams{
 		SessionID: sessionID, MessageID: messageID,
 	}); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	core.bumpPrefixMutation(sessionID)
-	return nil
+	return tx.Commit()
 }
 
 // carryCheckpointDecision preserves a settled decision across stale row writes.

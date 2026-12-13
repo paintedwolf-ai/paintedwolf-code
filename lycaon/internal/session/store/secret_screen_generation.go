@@ -58,13 +58,9 @@ func (sg *sqlTranscript) StampMessageScreenGeneration(ctx context.Context, sessi
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := sg.core.queries.StampMessageScreenGeneration(ctx, db.StampMessageScreenGenerationParams{
+	return sg.core.queries.StampMessageScreenGeneration(ctx, db.StampMessageScreenGenerationParams{
 		SecretScreenGeneration: storedGeneration(generation),
 		SessionID:              sessionID,
 		ID:                     messageID,
-	}); err != nil {
-		return err
-	}
-	sg.core.bumpPrefixMutation(sessionID)
-	return nil
+	})
 }

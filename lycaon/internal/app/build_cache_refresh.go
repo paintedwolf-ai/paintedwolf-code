@@ -139,8 +139,10 @@ func (g *cacheRefreshHeadroomGuard) ReserveHeadroom(sessionID string, missNanoUS
 }
 
 type latchedPrefixBound struct {
-	captureSeq uint64
-	maxOrd     int64
+	captureSeq     uint64
+	maxOrd         int64
+	sinceSeq       int64
+	sinceScreenGen int64
 }
 
 func sessionPolicyDigest(svc *llm.Service, sess *wire.Session) string {
@@ -226,28 +228,43 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 			}
 			boundOrd, captureSeq, _ := svc.OriginPrefixBoundary(sessionID, agentID)
 			boundKey := sessionID + "|" + agentID
-			if boundOrd <= 0 {
-				boundMu.Lock()
-				if prev, ok := latchedBounds[boundKey]; ok && prev.captureSeq == captureSeq {
-					boundOrd = prev.maxOrd
+			boundMu.Lock()
+			prev, hasLatched := latchedBounds[boundKey]
+			boundMu.Unlock()
+			var q sessionstore.PrefixRevisionQuery
+			if hasLatched && prev.captureSeq == captureSeq {
+				q = sessionstore.PrefixRevisionQuery{
+					BoundOrd:       prev.maxOrd,
+					SinceSeq:       prev.sinceSeq,
+					SinceScreenGen: prev.sinceScreenGen,
+					VerifySince:    true,
 				}
-				boundMu.Unlock()
+			} else {
+				q = sessionstore.PrefixRevisionQuery{
+					BoundOrd:    boundOrd,
+					VerifySince: false,
+				}
 			}
-			proof, err := transcriptRepo.PrefixRevision(ctx, sessionID, boundOrd)
-			if err != nil || !proof.PrefixPresent {
+			proof, err := transcriptRepo.PrefixRevision(ctx, sessionID, q)
+			if err != nil || !proof.PrefixPresent || proof.OriginMutated {
 				return cacherefresh.ScopeFingerprint{}
 			}
-			if boundOrd <= 0 && proof.BoundOrd > 0 {
+			if !q.VerifySince {
 				boundMu.Lock()
 				if len(latchedBounds) >= 256 {
 					clear(latchedBounds)
 				}
-				latchedBounds[boundKey] = latchedPrefixBound{captureSeq: captureSeq, maxOrd: proof.BoundOrd}
+				latchedBounds[boundKey] = latchedPrefixBound{
+					captureSeq:     captureSeq,
+					maxOrd:         proof.BoundOrd,
+					sinceSeq:       proof.CaptureSeq,
+					sinceScreenGen: proof.CaptureScreenG,
+				}
 				boundMu.Unlock()
 			}
-			scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|ord:%d|min:%d|mr:%d",
+			scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|ord:%d|min:%d|br:%s",
 				sessionID, sess.CompactionGeneration, sess.CurrentTurn,
-				proof.BoundOrd, proof.MinOrd, proof.MutationRev)
+				proof.BoundOrd, proof.MinOrd, proof.BoundRowDigest)
 		}
 		return scope
 	}
