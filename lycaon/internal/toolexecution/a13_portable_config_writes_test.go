@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io/fs"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -734,6 +735,20 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 var _ = hitl.DecisionStatusApproved
 var _ = api.CheckpointKindToolApproval
 
+type a13RetentionResources struct{}
+
+func (a13RetentionResources) ReserveSpill(context.Context, int64) (func(), error) {
+	return func() {}, nil
+}
+
+func (a13RetentionResources) Reserve(context.Context, int64) (func(), error) {
+	return func() {}, nil
+}
+
+func (a13RetentionResources) ReserveProgramState(context.Context, int64) (func(), error) {
+	return func() {}, nil
+}
+
 // TestA13ApprovalPreviewDeclineAndReinitReceipts verifies that:
 //  1. Approval requests and previews for managed sed and yq retain managed
 //     references and contain zero resolved secret values or unescaped sentinel
@@ -991,7 +1006,7 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 
 	// Actual post-reinit secret reads through production capture screening:
 	// verify delivered stdout, advertised $output spill files, newly persisted
-	// SQL invocation receipts, and durable blob stream data contain zero
+	// SQL invocation receipts, and decoded retention stream bodies contain zero
 	// plaintext secret values or unescaped sentinel fragments.
 	for _, readCmd := range []string{
 		`sed -n '1p' app.env`,
@@ -1010,6 +1025,12 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 		}
 		h.assertNoSecretExposure(t, readRaw)
 
+		retention, retErr := invocation.NewProgramOutputRetention(
+			t.Context(), h.fixture.Recorder, h.fixture.Runtime.Blobs, h.fixture.Session, a13RetentionResources{},
+		)
+		testutil.FailErr(t, "open retention reader", retErr)
+		testutil.FailErr(t, "restore durable retention refs", retention.Restore(t.Context()))
+
 		stdoutFilesChecked := 0
 		for _, outDesc := range readOut.Outputs {
 			if outDesc.Stream != "stdout" {
@@ -1026,6 +1047,24 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 				t.Fatalf("retained stdout %s is empty", outDesc.OutputPath)
 			}
 			h.assertNoSecretExposure(t, string(spillBytes))
+
+			if outDesc.Ref == "" {
+				t.Fatalf("post-reinit read %q stdout descriptor missing retention ref", readCmd)
+			}
+			reader, openErr := retention.Open(t.Context(), h.fixture.Session, readOut.ProgramID, outDesc.Ref)
+			testutil.FailErr(t, "open decoded retention stream "+outDesc.Ref, openErr)
+			retainedBytes, readRetErr := io.ReadAll(reader.Reader)
+			closeErr := reader.Reader.Close()
+			testutil.FailErr(t, "read decoded retention stream "+outDesc.Ref, readRetErr)
+			testutil.FailErr(t, "close decoded retention stream "+outDesc.Ref, closeErr)
+			if len(retainedBytes) == 0 {
+				t.Fatalf("decoded retention stream %s is empty", outDesc.Ref)
+			}
+			if string(retainedBytes) != string(spillBytes) {
+				t.Fatalf("decoded retention stream %s diverged from screened stdout file (ret_len=%d file_len=%d)",
+					outDesc.Ref, len(retainedBytes), len(spillBytes))
+			}
+			h.assertNoSecretExposure(t, string(retainedBytes))
 			stdoutFilesChecked++
 		}
 		if stdoutFilesChecked == 0 {
@@ -1035,8 +1074,9 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 		// Inspect the newly persisted SQL invocation receipt and page for this read.
 		proj, projErr := h.fixture.Recorder.ProjectProgram(t.Context(), h.fixture.Session, readOut.ProgramID, 65536)
 		testutil.FailErr(t, "project persisted read program "+readOut.ProgramID, projErr)
-		if proj.Program.ProgramID != readOut.ProgramID || len(proj.Outputs) == 0 {
-			t.Fatalf("persisted program projection for %q incomplete: id=%q outputs=%d", readCmd, proj.Program.ProgramID, len(proj.Outputs))
+		if proj.Program.ProgramID != readOut.ProgramID || proj.ExecutedChildren < 1 {
+			t.Fatalf("persisted program projection for %q incomplete: id=%q children=%d",
+				readCmd, proj.Program.ProgramID, proj.ExecutedChildren)
 		}
 		projJSON, marshalErr := json.Marshal(proj)
 		testutil.FailErr(t, "marshal persisted projection", marshalErr)
@@ -1044,28 +1084,11 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 
 		page, pageErr := h.fixture.Recorder.ReadProgramPage(t.Context(), h.fixture.Session, readOut.ProgramID, "", 50)
 		testutil.FailErr(t, "read persisted program page "+readOut.ProgramID, pageErr)
+		if page.Program.ProgramID != readOut.ProgramID {
+			t.Fatalf("persisted program page id=%q want=%q", page.Program.ProgramID, readOut.ProgramID)
+		}
 		pageJSON, marshalErr := json.Marshal(page)
 		testutil.FailErr(t, "marshal persisted page", marshalErr)
 		h.assertNoSecretExposure(t, string(pageJSON))
-	}
-
-	// Verify all persisted stream blobs stored in Blobs.Root after the reads
-	// are present and contain zero plaintext secrets or sentinel fragments.
-	blobCount := 0
-	walkErr := filepath.WalkDir(h.fixture.Runtime.Blobs.Root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return readErr
-		}
-		blobCount++
-		h.assertNoSecretExposure(t, string(data))
-		return nil
-	})
-	testutil.FailErr(t, "walk persisted blobs", walkErr)
-	if blobCount == 0 {
-		t.Fatalf("expected >=1 persisted stream blob in Blobs.Root, got 0")
 	}
 }
