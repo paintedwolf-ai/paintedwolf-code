@@ -155,9 +155,15 @@ func mergePostToolFacts(raised, post guidance.ToolResultFacts) guidance.ToolResu
 	remainingPost := post
 	remainingPost.ReplacedFeedback = nil
 	remainingPost.Feedback = make([]api.ToolFeedback, 0, len(post.Feedback))
+	remainingPost.Codes = make([]string, 0, len(post.Codes))
+	seenRemaining := map[string]bool{}
 	for i, pf := range post.Feedback {
 		if !consumedPost[i] {
 			remainingPost.Feedback = append(remainingPost.Feedback, pf)
+			if !seenRemaining[pf.Code] {
+				remainingPost.Codes = append(remainingPost.Codes, pf.Code)
+				seenRemaining[pf.Code] = true
+			}
 		}
 	}
 	return base.Merge(remainingPost)
