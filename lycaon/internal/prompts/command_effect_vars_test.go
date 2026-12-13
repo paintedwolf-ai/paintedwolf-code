@@ -86,7 +86,7 @@ func TestReaderProjectsEachCommandEffect(t *testing.T) {
 	}
 }
 
-func TestPythonOnlyMutationGuidanceMatchesTheProfileAndRequest(t *testing.T) {
+func TestCommandMutationGuidanceMatchesProfileAndReach(t *testing.T) {
 	readOnly := effectSet(t, toolcontract.CommandReadOnly)
 	mutating := effectSet(t, toolcontract.CommandReadOnly, toolcontract.CommandMutation)
 	cases := []struct {
@@ -118,9 +118,9 @@ func TestPythonOnlyMutationGuidanceMatchesTheProfileAndRequest(t *testing.T) {
 		},
 		{
 			name:               "withheld_command",
-			profileTools:       map[string]bool{"command": true},
+			profileTools:       map[string]bool{"command": true, "read": true},
 			effects:            mutating,
-			offered:            nil,
+			offered:            []string{"read"},
 			wantProfileMutates: true,
 			wantRequestMutates: false,
 			wantHasWriteTools:  false,
