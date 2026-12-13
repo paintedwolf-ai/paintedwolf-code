@@ -174,28 +174,36 @@ type ServiceConfig struct {
 // constructs per-invocation document overlays, admission observers, host HTTP
 // transports, and preview listeners.
 type Service struct {
-	imageDir         string
-	ownedScratch     string
-	runtime          pythonruntime.Runtime
-	runtimeManifest  *pythonruntime.ImageManifest
-	catalogManifest  pythoncatalog.ImageManifest
-	clock            pythonruntime.Clock
-	jobRegistry      pythonadmission.SessionJobRegistry
-	screener         pythonevidence.SecretScreener
-	retainedStore    *pythonevidence.RetainedArtifactStore
-	streamPort       pythonevidence.RetainedStreamPort
-	receiptSink      pythonevidence.ReceiptSink
-	receiptStoreMu   sync.RWMutex
-	receiptStore     pythonevidence.ReceiptStore
-	inlineBudget     int
-	httpReadTimer    atomic.Pointer[outboundhttp.IdleTimerFactory]
-	defaultTLS       atomic.Pointer[outboundhttp.ClientTLS]
-	previewMu        sync.Mutex
-	activePreviews   map[string]*pythonadmission.PreviewListener
-	disposedSessions map[string]struct{}
+	imageDir        string
+	ownedScratch    string
+	runtime         pythonruntime.Runtime
+	runtimeManifest *pythonruntime.ImageManifest
+	catalogManifest pythoncatalog.ImageManifest
+	clock           pythonruntime.Clock
+	jobRegistry     pythonadmission.SessionJobRegistry
+	screener        pythonevidence.SecretScreener
+	retainedStore   *pythonevidence.RetainedArtifactStore
+	streamPort      pythonevidence.RetainedStreamPort
+	receiptSink     pythonevidence.ReceiptSink
+	receiptStoreMu  sync.RWMutex
+	receiptStore    pythonevidence.ReceiptStore
+	inlineBudget    int
+	httpReadTimer   atomic.Pointer[outboundhttp.IdleTimerFactory]
+	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
+	previewMu       sync.Mutex
+	activePreviews  map[string]*pythonadmission.PreviewListener
+	previewSessions map[string]*previewSessionState
 }
 
 // NewService discovers, loads, and verifies the Portable Python image, compiles
+
+type previewSessionState struct {
+	inflight int
+	closing  bool
+}
+
+const previewLateCleanupTimeout = 5 * time.Second
+
 // python.wasm once with EnforceImportAudit=true and UseTrustedBootstrap=true,
 // and returns a reusable Service.
 func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
@@ -302,21 +310,21 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 	}
 
 	svc := &Service{
-		imageDir:         absImageDir,
-		ownedScratch:     ownedScratch,
-		runtime:          rt,
-		runtimeManifest:  rtManifest,
-		catalogManifest:  catManifest,
-		clock:            clk,
-		jobRegistry:      jobReg,
-		screener:         screener,
-		retainedStore:    retained,
-		streamPort:       cfg.StreamPort,
-		receiptSink:      cfg.ReceiptSink,
-		receiptStore:     cfg.ReceiptStore,
-		inlineBudget:     inlineBudget,
-		activePreviews:   make(map[string]*pythonadmission.PreviewListener),
-		disposedSessions: make(map[string]struct{}),
+		imageDir:        absImageDir,
+		ownedScratch:    ownedScratch,
+		runtime:         rt,
+		runtimeManifest: rtManifest,
+		catalogManifest: catManifest,
+		clock:           clk,
+		jobRegistry:     jobReg,
+		screener:        screener,
+		retainedStore:   retained,
+		streamPort:      cfg.StreamPort,
+		receiptSink:     cfg.ReceiptSink,
+		receiptStore:    cfg.ReceiptStore,
+		inlineBudget:    inlineBudget,
+		activePreviews:  make(map[string]*pythonadmission.PreviewListener),
+		previewSessions: make(map[string]*previewSessionState),
 	}
 	svc.defaultTLS.Store(cfg.DefaultTLS)
 	return svc, nil
@@ -492,20 +500,21 @@ func (s *Service) StopPreviewJobForSession(ctx context.Context, sessionID, jobID
 	return pl.Stop(ctx)
 }
 
-// StopSessionPreviewJobs marks sessionID disposed and stops all active
-// supervised preview listeners owned by sessionID (used during session
-// disposal/teardown). Any preview start overlapping disposal is stopped
-// immediately and never survives teardown.
+// StopSessionPreviewJobs stops all active supervised preview listeners owned
+// by sessionID (used during session disposal/teardown) and marks any in-flight
+// preview registration for sessionID as closing so it stops immediately and
+// cleans up its tracking entry once drained.
 func (s *Service) StopSessionPreviewJobs(ctx context.Context, sessionID string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if s == nil || sessionID == "" {
 		return nil
 	}
 	s.previewMu.Lock()
-	if s.disposedSessions == nil {
-		s.disposedSessions = make(map[string]struct{})
+	if st := s.previewSessions[sessionID]; st != nil && st.inflight > 0 {
+		st.closing = true
+	} else {
+		delete(s.previewSessions, sessionID)
 	}
-	s.disposedSessions[sessionID] = struct{}{}
 	var owned []*pythonadmission.PreviewListener
 	for id, pl := range s.activePreviews {
 		if pl == nil || !pl.Active() {
@@ -931,6 +940,50 @@ func (st *invocationStreams) collect(guestStderr string) (string, string, int) {
 	return stdoutOut, stderrOut, redactedPre
 }
 
+func (s *Service) beginPreviewRegistration(sessionID string) bool {
+	if sessionID == "" {
+		return true
+	}
+	s.previewMu.Lock()
+	defer s.previewMu.Unlock()
+	if s.previewSessions == nil {
+		s.previewSessions = make(map[string]*previewSessionState)
+	}
+	st := s.previewSessions[sessionID]
+	if st != nil && st.closing {
+		return false
+	}
+	if st == nil {
+		st = &previewSessionState{}
+		s.previewSessions[sessionID] = st
+	}
+	st.inflight++
+	return true
+}
+
+func (s *Service) finishPreviewRegistration(sessionID string, pl *pythonadmission.PreviewListener) bool {
+	s.previewMu.Lock()
+	defer s.previewMu.Unlock()
+	closing := false
+	if sessionID != "" {
+		if st := s.previewSessions[sessionID]; st != nil {
+			closing = st.closing
+			st.inflight--
+			if st.inflight <= 0 {
+				delete(s.previewSessions, sessionID)
+			}
+		}
+	}
+	if closing || pl == nil {
+		return !closing
+	}
+	if s.activePreviews == nil {
+		s.activePreviews = make(map[string]*pythonadmission.PreviewListener)
+	}
+	s.activePreviews[pl.JobID()] = pl
+	return true
+}
+
 func (s *Service) executePreview(
 	ctx context.Context,
 	req ToolRequest,
@@ -943,21 +996,16 @@ func (s *Service) executePreview(
 	memDoc *pythondocuments.EvidenceLog,
 ) (*ToolResponse, error) {
 	sessionID := strings.TrimSpace(req.SessionID)
-	if sessionID != "" {
-		s.previewMu.Lock()
-		_, disposed := s.disposedSessions[sessionID]
-		s.previewMu.Unlock()
-		if disposed {
-			err := fmt.Errorf("session %q is disposed", sessionID)
-			return &ToolResponse{
-				ExecutionID:       execID,
-				ExitCode:          1,
-				CleanCompletion:   false,
-				Stderr:            err.Error() + "\n",
-				AdmissionEvidence: memAdm,
-				DocumentEvidence:  memDoc,
-			}, err
-		}
+	if !s.beginPreviewRegistration(sessionID) {
+		err := fmt.Errorf("session %q is closing", sessionID)
+		return &ToolResponse{
+			ExecutionID:       execID,
+			ExitCode:          1,
+			CleanCompletion:   false,
+			Stderr:            err.Error() + "\n",
+			AdmissionEvidence: memAdm,
+			DocumentEvidence:  memDoc,
+		}, err
 	}
 	jobReg := req.Admission.JobRegistry
 	if jobReg == nil {
@@ -977,6 +1025,7 @@ func (s *Service) executePreview(
 		Evidence:    admEvidence,
 	})
 	if err != nil {
+		_ = s.finishPreviewRegistration(sessionID, nil)
 		return &ToolResponse{
 			ExecutionID:       execID,
 			ExitCode:          1,
@@ -988,27 +1037,20 @@ func (s *Service) executePreview(
 		}, err
 	}
 	rec := pl.Record()
-	s.previewMu.Lock()
-	if sessionID != "" {
-		if _, disposed := s.disposedSessions[sessionID]; disposed {
-			s.previewMu.Unlock()
-			_ = pl.Stop(context.WithoutCancel(ctx))
-			err := fmt.Errorf("session %q disposed during preview startup", sessionID)
-			return &ToolResponse{
-				ExecutionID:       execID,
-				ExitCode:          1,
-				CleanCompletion:   false,
-				Stderr:            err.Error() + "\n",
-				AdmissionEvidence: memAdm,
-				DocumentEvidence:  memDoc,
-			}, err
-		}
+	if !s.finishPreviewRegistration(sessionID, pl) {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), previewLateCleanupTimeout)
+		_ = pl.Stop(stopCtx)
+		cancel()
+		err := fmt.Errorf("session %q disposed during preview startup", sessionID)
+		return &ToolResponse{
+			ExecutionID:       execID,
+			ExitCode:          1,
+			CleanCompletion:   false,
+			Stderr:            err.Error() + "\n",
+			AdmissionEvidence: memAdm,
+			DocumentEvidence:  memDoc,
+		}, err
 	}
-	if s.activePreviews == nil {
-		s.activePreviews = make(map[string]*pythonadmission.PreviewListener)
-	}
-	s.activePreviews[rec.JobID] = pl
-	s.previewMu.Unlock()
 	resp := &ToolResponse{
 		ExecutionID:       execID,
 		RuntimeImageID:    s.catalogManifest.ImageID,

@@ -11,15 +11,24 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
-	"github.com/lycaon/lycaon/internal/toolhost"
 )
+
+type servicePreviewAdapter struct {
+	svc *Service
+}
+
+func (a servicePreviewAdapter) ActivePythonPreviewJobsForSession(sessionID string) []pythonadmission.PreviewListenerRecord {
+	return a.svc.ActivePreviewJobsForSession(sessionID)
+}
+
+func (a servicePreviewAdapter) StopPythonPreviewJobForSession(ctx context.Context, sessionID, jobID string) error {
+	return a.svc.StopPreviewJobForSession(ctx, sessionID, jobID)
+}
 
 type blockingPreviewRegistry struct {
 	inner     *pythonadmission.MemorySessionJobRegistry
@@ -46,10 +55,10 @@ func (r *blockingPreviewRegistry) UnregisterPreviewJob(ctx context.Context, jobI
 func newPreviewOnlyTestService(t *testing.T) *Service {
 	t.Helper()
 	svc := &Service{
-		clock:            pythonruntime.NewSystemClock(),
-		jobRegistry:      pythonadmission.NewMemorySessionJobRegistry(),
-		activePreviews:   make(map[string]*pythonadmission.PreviewListener),
-		disposedSessions: make(map[string]struct{}),
+		clock:           pythonruntime.NewSystemClock(),
+		jobRegistry:     pythonadmission.NewMemorySessionJobRegistry(),
+		activePreviews:  make(map[string]*pythonadmission.PreviewListener),
+		previewSessions: make(map[string]*previewSessionState),
 	}
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 	return svc
@@ -86,17 +95,10 @@ func TestProductionServicePreviewSessionOwnershipAndDisposalOverlap(t *testing.T
 	client := &http.Client{Timeout: 2 * time.Second}
 
 	svc := newPreviewOnlyTestService(t)
-	hostRT, err := toolhost.NewRuntime(toolhost.RuntimeConfig{
-		ConfigRoot: configlayout.FindModuleRoot(),
-		Catalog:    extpackstest.StockCatalog(t),
-	})
-	testutil.FailErr(t, "new toolhost runtime", err)
-	hostRT.Commands.SetPortablePython(svc)
-
 	ctrl := processcontrol.New(nil, nil, nil, nil, nil)
-	ctrl.SetPythonPreviews(hostRT.Commands)
+	ctrl.SetPythonPreviews(servicePreviewAdapter{svc: svc})
 
-	// Start two previews on distinct sessions through real Service + CommandServices.
+	// Start two previews on distinct sessions through the production Service.
 	ownerResp, err := startServicePreview(t, svc, "sess-owner", wsDir, nil)
 	testutil.FailErr(t, "start owner preview", err)
 	keeperResp, err := startServicePreview(t, svc, "sess-keeper", wsDir, nil)
@@ -106,16 +108,16 @@ func TestProductionServicePreviewSessionOwnershipAndDisposalOverlap(t *testing.T
 	keeperJob, keeperAddr := keeperResp.PreviewRecord.JobID, keeperResp.PreviewRecord.Address
 
 	// Cross-session isolation and sentinel not-found on wrong session.
-	if err := hostRT.Commands.StopPythonPreviewJobForSession(t.Context(), "sess-keeper", ownerJob); !errors.Is(err, pythonadmission.ErrPreviewJobNotFound) {
+	if err := svc.StopPreviewJobForSession(t.Context(), "sess-keeper", ownerJob); !errors.Is(err, pythonadmission.ErrPreviewJobNotFound) {
 		t.Fatalf("wrong-session stop err = %v, want ErrPreviewJobNotFound", err)
 	}
 	if list := ctrl.ListBackgroundProcesses(t.Context(), "sess-owner"); len(list) != 1 || list[0].ProcessID != ownerJob {
 		t.Fatalf("owner list = %+v, want [%q]", list, ownerJob)
 	}
 
-	// CommandServices.DisposeProgramSession closes owner preview while keeper survives.
-	testutil.FailErr(t, "dispose owner session", hostRT.Commands.DisposeProgramSession(t.Context(), "sess-owner"))
-	if after := hostRT.Commands.ActivePythonPreviewJobsForSession("sess-owner"); len(after) != 0 {
+	// Session teardown closes owner preview while keeper survives.
+	testutil.FailErr(t, "dispose owner session", svc.StopSessionPreviewJobs(t.Context(), "sess-owner"))
+	if after := svc.ActivePreviewJobsForSession("sess-owner"); len(after) != 0 {
 		t.Fatalf("owner preview survived disposal: %+v", after)
 	}
 	if staleResp, getErr := client.Get("http://" + ownerAddr + "/index.html"); getErr == nil {
@@ -130,10 +132,10 @@ func TestProductionServicePreviewSessionOwnershipAndDisposalOverlap(t *testing.T
 	if keeperHTTP.StatusCode != http.StatusOK || string(body) != "<h1>prod-preview</h1>" {
 		t.Fatalf("keeper GET = (%d, %q)", keeperHTTP.StatusCode, string(body))
 	}
-	testutil.FailErr(t, "stop keeper preview", hostRT.Commands.StopPythonPreviewJobForSession(t.Context(), "sess-keeper", keeperJob))
+	testutil.FailErr(t, "stop keeper preview", svc.StopPreviewJobForSession(t.Context(), "sess-keeper", keeperJob))
 
 	// Deterministic overlap: in-flight preview start paused inside RegisterPreviewJob
-	// while DisposeProgramSession runs must never survive teardown.
+	// while StopSessionPreviewJobs runs must never survive teardown or leak tracking state.
 	blocker := &blockingPreviewRegistry{
 		inner:   pythonadmission.NewMemorySessionJobRegistry(),
 		entered: make(chan string, 1),
@@ -146,17 +148,23 @@ func TestProductionServicePreviewSessionOwnershipAndDisposalOverlap(t *testing.T
 	}()
 
 	raceAddr := <-blocker.entered
-	testutil.FailErr(t, "dispose sess-race during in-flight preview start", hostRT.Commands.DisposeProgramSession(t.Context(), "sess-race"))
+	testutil.FailErr(t, "dispose sess-race during in-flight preview start", svc.StopSessionPreviewJobs(t.Context(), "sess-race"))
 	close(blocker.release)
 
 	if startErr := <-done; startErr == nil {
 		t.Fatal("expected overlapping preview start to fail after session disposal")
 	}
-	if active := hostRT.Commands.ActivePythonPreviewJobsForSession("sess-race"); len(active) != 0 {
+	if active := svc.ActivePreviewJobsForSession("sess-race"); len(active) != 0 {
 		t.Fatalf("overlapping preview survived teardown: %+v", active)
 	}
 	if staleResp, getErr := client.Get("http://" + raceAddr + "/index.html"); getErr == nil {
 		_ = staleResp.Body.Close()
 		t.Fatalf("overlapping listener %s remained reachable after teardown", raceAddr)
+	}
+	svc.previewMu.Lock()
+	staleEntries := len(svc.previewSessions)
+	svc.previewMu.Unlock()
+	if staleEntries != 0 {
+		t.Fatalf("expected 0 stale preview session tracking entries after teardown, got %d", staleEntries)
 	}
 }
