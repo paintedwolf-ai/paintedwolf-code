@@ -49,12 +49,22 @@ func TestParseAndStripModelIDNamespace(t *testing.T) {
 	prev := ActiveModelIDNamespaces()
 	SetModelIDNamespaces([]ModelIDNamespace{ModelIDNamespaceNone, ModelIDNamespaceVendorSlash, ModelIDNamespaceVendorSlash})
 	t.Cleanup(func() { SetModelIDNamespaces(prev) })
-	if got := ActiveModelIDNamespaces(); !slices.Equal(got, []ModelIDNamespace{ModelIDNamespaceVendorSlash}) {
-		t.Fatalf("ActiveModelIDNamespaces = %v, want [vendor_slash]", got)
+	gotActive := ActiveModelIDNamespaces()
+	if !slices.Equal(gotActive, []ModelIDNamespace{ModelIDNamespaceVendorSlash}) {
+		t.Fatalf("ActiveModelIDNamespaces = %v, want [vendor_slash]", gotActive)
+	}
+	gotActive[0] = ModelIDNamespaceBedrockProfile
+	if after := ActiveModelIDNamespaces(); !slices.Equal(after, []ModelIDNamespace{ModelIDNamespaceVendorSlash}) {
+		t.Fatalf("ActiveModelIDNamespaces mutated backing slice = %v", after)
 	}
 	SetModelIDNamespaces(nil)
-	if got := ActiveModelIDNamespaces(); !slices.Equal(got, DeclaredModelIDNamespaces) {
-		t.Fatalf("ActiveModelIDNamespaces after reset = %v, want %v", got, DeclaredModelIDNamespaces)
+	wantDeclared := DeclaredModelIDNamespaces()
+	if got := ActiveModelIDNamespaces(); !slices.Equal(got, wantDeclared) {
+		t.Fatalf("ActiveModelIDNamespaces after reset = %v, want %v", got, wantDeclared)
+	}
+	wantDeclared[0] = ModelIDNamespaceNone
+	if got := DeclaredModelIDNamespaces(); got[0] != ModelIDNamespaceFireworksAccount {
+		t.Fatalf("DeclaredModelIDNamespaces mutated backing slice = %v", got)
 	}
 }
 

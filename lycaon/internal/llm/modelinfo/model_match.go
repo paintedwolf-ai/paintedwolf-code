@@ -25,13 +25,19 @@ const (
 	ModelIDNamespaceBedrockProfile ModelIDNamespace = "bedrock_profile"
 )
 
-// DeclaredModelIDNamespaces lists every non-empty namespace form supported by
+// declaredModelIDNamespaces lists every non-empty namespace form supported by
 // the provider kind catalog.
-var DeclaredModelIDNamespaces = []ModelIDNamespace{
+var declaredModelIDNamespaces = []ModelIDNamespace{
 	ModelIDNamespaceFireworksAccount,
 	ModelIDNamespaceCloudflareScoped,
 	ModelIDNamespaceVendorSlash,
 	ModelIDNamespaceBedrockProfile,
+}
+
+// DeclaredModelIDNamespaces returns a copy of every non-empty namespace form
+// supported by the provider kind catalog.
+func DeclaredModelIDNamespaces() []ModelIDNamespace {
+	return slices.Clone(declaredModelIDNamespaces)
 }
 
 // ParseModelIDNamespace parses a declared model_id_namespace value.
@@ -72,13 +78,14 @@ func SetModelIDNamespaces(namespaces []ModelIDNamespace) {
 	activeModelIDNamespaces.Store(&unique)
 }
 
-// ActiveModelIDNamespaces returns the active provider namespace forms,
-// defaulting to DeclaredModelIDNamespaces when no catalog has installed a set.
+// ActiveModelIDNamespaces returns a copy of the active provider namespace
+// forms, defaulting to DeclaredModelIDNamespaces when no catalog has installed
+// a set.
 func ActiveModelIDNamespaces() []ModelIDNamespace {
 	if p := activeModelIDNamespaces.Load(); p != nil {
-		return *p
+		return slices.Clone(*p)
 	}
-	return DeclaredModelIDNamespaces
+	return DeclaredModelIDNamespaces()
 }
 
 var bedrockGeoPrefixes = []string{

@@ -257,7 +257,7 @@ func TestShippedRuleTablesCartesianResolutionAndOrderIndependence(t *testing.T) 
 			tok[:max(1, len(tok)-1)],
 			"unrelated-" + tok,
 		}
-		for _, ns := range modelinfo.DeclaredModelIDNamespaces {
+		for _, ns := range modelinfo.DeclaredModelIDNamespaces() {
 			probes = append(probes, wrapWithNamespace(ns, tok))
 		}
 		for _, probe := range probes {
