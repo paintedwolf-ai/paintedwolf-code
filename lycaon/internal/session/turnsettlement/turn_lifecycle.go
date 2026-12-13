@@ -260,29 +260,22 @@ func (m *Service) SettlePending(ctx context.Context, sessionID string) error {
 	if m == nil || m.store == nil {
 		return nil
 	}
-	lock := m.prompt.Acquire(sessionID)
+	// Publish the settlement request before attempting acquisition so a concurrent
+	// lock holder that is about to unlock cannot miss a quiescence notification.
+	m.deferredTurnSettlement.markRetry(sessionID)
 	for {
+		lock := m.prompt.Acquire(sessionID)
 		if !lock.TryLock() {
-			// Record contended settlement (e.g. OnLoopQuiescent racing a lock holder
-			// that just observed a pending wake) so the lock holder rechecks before
-			// releasing without requiring another external Drain.
-			m.deferredTurnSettlement.markRetry(sessionID)
 			return nil
 		}
 		err, keepChecking := m.settlePendingLocked(ctx, sessionID)
-		if keepChecking && m.deferredTurnSettlement.consumeRetry(sessionID) {
-			lock.Unlock()
-			continue
-		}
 		lock.Unlock()
 		if err != nil {
 			return err
 		}
-		// Close the narrow window between consumeRetry and lock.Unlock().
-		if keepChecking && m.deferredTurnSettlement.consumeRetry(sessionID) {
-			continue
+		if !keepChecking || !m.deferredTurnSettlement.consumeRetry(sessionID) {
+			return nil
 		}
-		return nil
 	}
 }
 

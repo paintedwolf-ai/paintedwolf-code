@@ -553,33 +553,51 @@ func TestQuiescenceSettlement_ContendedOnLoopQuiescentDuringSettlePendingHandoff
 		t.Fatal("expected deferred entry to remain pending while wake genuinely pending")
 	}
 
-	// 2. Overlap: clear the wake and let SettlePending acquire the lock, observe a
-	// re-queued wake during OnTurnComplete (restoring entry), while OnLoopQuiescent
-	// contends on the prompt lock after quiescence. Require single settlement with
-	// NO extra external Drain call.
+	// 2. Overlap: clear the pending wake WITHOUT firing OnLoopQuiescent (using ClearPending
+	// while execution is still active), then verify Pending==true and Status==Busy before
+	// entering the single SettlePending call.
 	h.rt.CoordinatorLoop().Nudges.ClearPending(h.sess.ID, api.WakeReasonTurnSettled)
 	finishExec()
 	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
 
+	preSess, err := h.store.Sessions.Get(ctx, h.sess.ID)
+	testutil.FailErr(t, "read session before overlap", err)
+	if preSess.Status != api.SessionStatusBusy || !h.svc.Pending(h.sess.ID) {
+		t.Fatalf("pre-overlap invariant failed: status=%s pending=%t, want busy and pending=true", preSess.Status, h.svc.Pending(h.sess.ID))
+	}
+
+	// Pass 1 acquires a registered lock, calls Snapshot, queues a pending wake so
+	// OnTurnComplete observes it (returning UserTurnSettleOnQuiescence and restoring
+	// the entry), and a concurrent contender clears the wake and calls SettlePending
+	// while pass 1 still holds the lock. Pass 2 must acquire a fresh registered lock
+	// and settle to Idle once with NO extra external Drain.
 	var pass atomic.Int32
 	h.svc.SetProgress(hookProgressReader{
 		onSnapshot: func(sCtx context.Context, _ string) (progress.Snapshot, error) {
 			if pass.Add(1) == 1 {
-				// Queue a stale wake so pass 1's OnTurnComplete returns UserTurnSettleOnQuiescence
-				// and restores the deferred entry; synchronously invoke a contended SettlePending
-				// while m.prompt is held (hits !lock.TryLock() -> markRetry), then release execution
-				// so the stale wake drops and pass 2 settles without any extra external Drain.
+				// Queue a pending wake so OnTurnComplete returns UserTurnSettleOnQuiescence.
 				endTemp := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(sCtx, h.sess.ID)
 				_ = h.rt.CoordinatorLoop().Nudges.Nudge(sCtx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
-				_ = h.svc.SettlePending(sCtx, h.sess.ID)
 				endTemp()
+				// Synchronously simulate OnLoopQuiescent contending on the held prompt lock
+				// (publishes retry and fails TryLock cleanly).
+				_ = h.svc.SettlePending(sCtx, h.sess.ID)
 			}
 			return doneSnap, nil
 		},
 	})
-	// Single SettlePending call with NO extra external Drain must settle to Idle once.
 	testutil.FailErr(t, "single SettlePending with contended quiescence handoff", h.svc.SettlePending(ctx, h.sess.ID))
 	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
+
+	if got := pass.Load(); got < 2 {
+		t.Fatalf("expected hook to drive second registered-lock pass, got pass=%d", got)
+	}
+	// Verify registry lock is cleanly released after the second pass.
+	checkLock := h.promptMutex.Acquire(h.sess.ID)
+	if !checkLock.TryLock() {
+		t.Fatal("prompt lock remained held after SettlePending returned")
+	}
+	checkLock.Unlock()
 
 	updated, err := h.store.Sessions.Get(ctx, h.sess.ID)
 	testutil.FailErr(t, "read session after contended handoff", err)
