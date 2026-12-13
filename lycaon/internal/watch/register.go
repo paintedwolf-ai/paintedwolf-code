@@ -24,6 +24,9 @@ func (s *Store) Register(ctx context.Context, req RegisterRequest) (RegisterRece
 	if err != nil {
 		return RegisterReceipt{}, err
 	}
+	if err := bindAgentSources(s, ctx, &normalized); err != nil {
+		return RegisterReceipt{}, err
+	}
 	if isTreeStopping(s, normalized.Owner.SessionID) {
 		return RegisterReceipt{}, ErrSessionStopped
 	}
@@ -65,6 +68,9 @@ func (s *Store) Register(ctx context.Context, req RegisterRequest) (RegisterRece
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := verifyAgentCapture(s, ctx, normalized); err != nil {
+		return RegisterReceipt{}, err
+	}
 	if stopped, err := isStoppedTx(ctx, tx, normalized.Owner.SessionID); err != nil {
 		return RegisterReceipt{}, err
 	} else if stopped {

@@ -399,11 +399,11 @@ func TestSW06SamplerDeduplicationDomainIsolationOwnerTeardownAndRevocation(t *te
 	// Permission revocation redacts evidence on Inspect and Collect and terminates probing with source_lost.
 	var revoked atomic.Bool
 	revoked.Store(true)
-	store.SetAuthorityChecker(func(_ context.Context, reg Registration) (bool, string) {
+	store.SetAuthorityChecker(func(_ context.Context, reg Registration) (bool, string, error) {
 		if reg.Owner.SessionID == owner1.SessionID && revoked.Load() {
-			return false, "EGRESS_REVOKED"
+			return false, "EGRESS_REVOKED", nil
 		}
-		return true, ""
+		return true, "", nil
 	})
 	inspectedRevoked, err := store.Inspect(t.Context(), owner1, w1.Handle)
 	testutil.FailErr(t, "inspect after revocation", err)

@@ -108,10 +108,10 @@ func TestStandingWatchHostChecksAndDefaults(t *testing.T) {
 		t.Fatal("expected unpriced error to reject model")
 	}
 
-	if ok, err := standingPersonAccessCheck(b, t.Context(), testdbseed.DefaultProjectID, ownerPerson.ID); err != nil || !ok {
+	if ok, err := watch.PersonAccess(t.Context(), database, testdbseed.DefaultProjectID, ownerPerson.ID); err != nil || !ok {
 		t.Fatalf("owner access = (%v, %v), want (true, nil)", ok, err)
 	}
-	if ok, _ := standingPersonAccessCheck(b, t.Context(), testdbseed.DefaultProjectID, "missing-person"); ok {
+	if ok, _ := watch.PersonAccess(t.Context(), database, testdbseed.DefaultProjectID, "missing-person"); ok {
 		t.Fatal("missing person granted access")
 	}
 
@@ -122,7 +122,9 @@ func TestStandingWatchHostChecksAndDefaults(t *testing.T) {
 		t.Fatal("missing session reported existing")
 	}
 
-	profile, _, tz, auth := standingProjectDefaults(b, t.Context(), testdbseed.DefaultProjectID)
+	auth, err := watch.ProjectAuthority(t.Context(), database, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "project authority", err)
+	profile, _, tz := standingProjectDefaults(b, auth.RootPaths)
 	if profile != "default" || tz == "" || auth.ProjectDir != rootDir || len(auth.Roots) == 0 {
 		t.Fatalf("standingProjectDefaults = (%q, %q, %+v)", profile, tz, auth)
 	}
@@ -379,7 +381,7 @@ func assertStandingWatchBarrier(t *testing.T, tc standingBarrierCase) {
 	})
 	testutil.FailErr(t, "create standing watch", err)
 
-	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID)
+	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
 
 	mu.Lock()
@@ -470,7 +472,7 @@ func TestObserveStandingWatchEventIgnoresSessionCreatedIdle(t *testing.T) {
 		Target:     &watch.StandingTarget{Kind: "new_chat"},
 	})
 	testutil.FailErr(t, "create standing watch", err)
-	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID)
+	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run now", err)
 	if run.Status != watch.RunRunning {
 		t.Fatalf("initial run status = %q, want running", run.Status)
@@ -557,7 +559,7 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 	})
 	testutil.FailErr(t, "create standing watch", err)
 
-	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID)
+	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
 
 	mu.Lock()
@@ -638,7 +640,7 @@ func TestStandingWatchIdleEventDuringFailingTurnDoesNotMisSettleCompleted(t *tes
 	})
 	testutil.FailErr(t, "create standing watch", err)
 
-	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID)
+	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
 	if run.Status != watch.RunFailed {
 		t.Fatalf("run.Status = %q, want failed (idle event during in-flight failing turn must not mis-settle as completed)", run.Status)
@@ -715,7 +717,7 @@ func TestStandingWatchLinkRunSessionFailureAbortsTurnLaunch(t *testing.T) {
 	})
 	testutil.FailErr(t, "create standing watch", err)
 
-	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID)
+	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
 
 	mu.Lock()
@@ -796,7 +798,7 @@ func TestStandingWatchExistingChatBecomesBusyBetweenEligibilityAndAdmission(t *t
 	// then mark the session busy before the async goroutine can acquire LockDispatch and admit.
 	dispatchLock := subs.DispatchLock(sess.ID)
 	dispatchLock.Lock()
-	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID)
+	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
 	testutil.FailErr(t, "mark session busy before admission", repos.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
 	dispatchLock.Unlock()
@@ -952,7 +954,7 @@ func TestStandingWatchExistingChatIdleDuringBusyToPendingTransitionRetriesSameRu
 
 	dispatchLock := subs.DispatchLock(sess.ID)
 	dispatchLock.Lock()
-	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID)
+	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
 	testutil.FailErr(t, "mark session busy before admission", repos.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
 	dispatchLock.Unlock()

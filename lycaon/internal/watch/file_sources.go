@@ -111,9 +111,9 @@ func initFileAndGitBaselines(ctx context.Context, s *Store, req *RegisterRequest
 	for altIdx, cond := range req.Conditions {
 		switch cond.Kind {
 		case "git_ref":
-			grant, ok := resolveWatchRootGrant(req.Authority, cond.Root)
+			grant, ok := boundWatchRoot(req.Authority, cond.Root)
 			if !ok || grant.Path == "" {
-				continue
+				return nil, nil, false, invalidField(fmt.Sprintf("conditions.%d.root", altIdx), "watch root is unavailable")
 			}
 			oid, exists, err := git.ResolveFullRef(grant.Path, cond.Ref)
 			if err != nil {
@@ -131,9 +131,9 @@ func initFileAndGitBaselines(ctx context.Context, s *Store, req *RegisterRequest
 				}
 				return manifests, gap, true, nil
 			}
-			grant, ok := resolveWatchRootGrant(req.Authority, cond.Root)
+			grant, ok := boundWatchRoot(req.Authority, cond.Root)
 			if !ok || grant.Path == "" {
-				continue
+				return nil, nil, false, invalidField(fmt.Sprintf("conditions.%d.root", altIdx), "watch root is unavailable")
 			}
 			snap, exceeded, gapReason, err := scanBoundedManifest(grant.Path, cond.Path, cond.Glob)
 			if err != nil {
@@ -210,7 +210,7 @@ type ledgerEffectRow struct {
 }
 
 func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registration, altIdx int, cond awaitstore.Condition) (bool, error) {
-	grant, ok := resolveWatchRootGrant(reg.Authority, cond.Root)
+	grant, ok := boundWatchRoot(reg.Authority, cond.Root)
 	if !ok || grant.Path == "" {
 		return true, markSourceWatchUnavailable(s, ctx, reg)
 	}
@@ -227,6 +227,9 @@ func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registrat
 	curSnap, exceeded, gapReason, err := scanBoundedManifest(grant.Path, cond.Path, cond.Glob)
 	if err != nil {
 		return true, markSourceWatchUnavailable(s, ctx, reg)
+	}
+	if ok, err := authorizeSourceRead(ctx, s, reg); !ok || err != nil {
+		return true, err
 	}
 	if exceeded {
 		if reg.Owner.Kind != OwnerPerson {

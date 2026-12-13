@@ -102,15 +102,19 @@ func (e *StandingEngine) Get(ctx context.Context, projectID, watchID string) (St
 		return StandingWatch{}, &UnknownHandleError{Handle: watchID}
 	}
 	projectID, watchID = strings.TrimSpace(projectID), strings.TrimSpace(watchID)
-	sw, err := scanStandingWatch(e.store.db.QueryRowContext(ctx,
+	return getStandingWatch(ctx, e.store.db, projectID, watchID, e.store.clock.Now())
+}
+
+func getStandingWatch(ctx context.Context, q db.DBTX, projectID, watchID string, now time.Time) (StandingWatch, error) {
+	sw, err := scanStandingWatch(q.QueryRowContext(ctx,
 		`SELECT `+standingWatchColumns+`
 		 FROM watch_registrations wr
 		 JOIN standing_watch_settings sws ON sws.watch_id = wr.watch_id
 		 WHERE wr.watch_id = ? AND wr.project_id = ?`,
-		watchID, projectID), e.store.clock.Now())
+		watchID, projectID), now)
 	if errors.Is(err, sql.ErrNoRows) {
 		var ownerKind string
-		if qErr := e.store.db.QueryRowContext(ctx,
+		if qErr := q.QueryRowContext(ctx,
 			`SELECT owner_kind FROM watch_registrations WHERE watch_id = ? AND project_id = ?`,
 			watchID, projectID).Scan(&ownerKind); qErr == nil && ownerKind != string(OwnerPerson) {
 			return StandingWatch{}, &NotPersonOwnedError{WatchID: watchID}
@@ -157,13 +161,16 @@ func (e *StandingEngine) Create(ctx context.Context, actorPersonID string, in St
 	if actorPersonID == "" {
 		return StandingWatch{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "owner_person_id", Message: "person owner is required"}
 	}
+	if err := e.requireActor(ctx, e.store.db, strings.TrimSpace(in.ProjectID), actorPersonID, ""); err != nil {
+		return StandingWatch{}, err
+	}
 	now := e.store.clock.Now()
 	prepared, err := normalizeStandingInput(ctx, e, in, now)
 	if err != nil {
 		return StandingWatch{}, err
 	}
 	cursors := map[string]string{standingLastEvalCursorKey: now.UTC().Format(time.RFC3339Nano)}
-	initialManifests, gateBaselineJSON, err := initStandingBaselines(ctx, e, prepared, cursors)
+	initialManifests, gateBaselineJSON, err := initStandingBaselines(ctx, e, actorPersonID, prepared, cursors)
 	if err != nil {
 		return StandingWatch{}, err
 	}
@@ -172,6 +179,9 @@ func (e *StandingEngine) Create(ctx context.Context, actorPersonID string, in St
 		return StandingWatch{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := e.verifyCapture(ctx, tx, actorPersonID, prepared); err != nil {
+		return StandingWatch{}, err
+	}
 	watchID, err := insertStandingWatchTx(ctx, tx, actorPersonID, prepared, cursors, gateBaselineJSON, nil, now)
 	if err != nil {
 		return StandingWatch{}, err
@@ -204,13 +214,41 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 		return StandingWatch{}, CancelReceipt{}, err
 	}
 	now := e.store.clock.Now()
+	if in.ProjectID != "" && in.ProjectID != agentReg.Owner.ProjectID {
+		return StandingWatch{}, CancelReceipt{}, &UnknownHandleError{Handle: handle}
+	}
+	if err := e.requireActor(ctx, e.store.db, agentReg.Owner.ProjectID, actorPersonID, ""); err != nil {
+		return StandingWatch{}, CancelReceipt{}, err
+	}
+	if allowed, _, checkErr := checkWatchAuthority(e.store, ctx, agentReg); checkErr != nil {
+		return StandingWatch{}, CancelReceipt{}, checkErr
+	} else if !allowed {
+		return StandingWatch{}, CancelReceipt{}, &KeepUnavailableError{Handle: handle, Reason: "source access has changed"}
+	}
+	if len(in.Conditions) == 0 {
+		if err := verifyStandingRoots(ctx, e.store.db, agentReg.Owner.ProjectID, agentReg.Authority, agentReg.Conditions, nil); err != nil {
+			return StandingWatch{}, CancelReceipt{}, err
+		}
+	}
 	replacesID := populateKeepDefaults(ctx, e, agentReg, &in, now)
+	action := replaceWatch
+	if in.Enable != nil && *in.Enable {
+		if replacesID == "" {
+			return StandingWatch{}, CancelReceipt{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "enable", Message: "enable requires a disabled replacement"}
+		}
+		action = takeWatch
+	}
+	if replacesID != "" {
+		if _, err := e.reviewedWatch(ctx, e.store.db, actorPersonID, in.ProjectID, replacesID, baseRevision, action); err != nil {
+			return StandingWatch{}, CancelReceipt{}, err
+		}
+	}
 	prepared, err := normalizeStandingInput(ctx, e, in, now)
 	if err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
 	cursors := map[string]string{standingLastEvalCursorKey: now.UTC().Format(time.RFC3339Nano)}
-	initialManifests, gateBaselineJSON, err := initStandingBaselines(ctx, e, prepared, cursors)
+	initialManifests, gateBaselineJSON, err := initStandingBaselines(ctx, e, actorPersonID, prepared, cursors)
 	if err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
@@ -224,15 +262,26 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	if err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
-	if liveAgent.Lifecycle.State != StateLive {
+	if err := e.verifyCapture(ctx, tx, actorPersonID, prepared); err != nil {
+		return StandingWatch{}, CancelReceipt{}, err
+	}
+	allowed, _, err := checkWatchAuthority(e.store, ctx, liveAgent)
+	if err != nil {
+		return StandingWatch{}, CancelReceipt{}, err
+	}
+	if !allowed || liveAgent.Owner != agentReg.Owner || liveAgent.Lifecycle.State != StateLive {
 		return StandingWatch{}, CancelReceipt{}, &KeepUnavailableError{Handle: handle, Reason: "watch has already ended"}
 	}
 
 	var standingID string
 	standingRev := 1
 	if replacesID != "" {
+		basis, err := e.reviewedWatch(ctx, tx, actorPersonID, prepared.ProjectID, replacesID, baseRevision, action)
+		if err != nil {
+			return StandingWatch{}, CancelReceipt{}, err
+		}
 		standingID = replacesID
-		if standingRev, err = applyReplacesKeepTx(ctx, tx, actorPersonID, prepared, replacesID, baseRevision, cursors, gateBaselineJSON, now); err != nil {
+		if standingRev, err = applyReplacesKeepTx(ctx, tx, actorPersonID, prepared, basis, cursors, gateBaselineJSON, now); err != nil {
 			return StandingWatch{}, CancelReceipt{}, err
 		}
 	} else {
@@ -252,6 +301,12 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 		return StandingWatch{}, CancelReceipt{}, db.UniqueConflict(err)
 	}
 	retireWatchRuntime(e.store, liveAgent.WatchID)
+	if replacesID != "" {
+		retireWatchRuntime(e.store, replacesID)
+	}
+	if action == takeWatch {
+		emitStandingNotice(ctx, e, prepared.ProjectID, replacesID, prepared.Name, NoticeStandingWatchDisabled, "", true)
+	}
 	for _, w := range woke {
 		e.store.heap.Remove(KindWaitDeadline, w.lease.ID)
 		notifyLeaseWake(e.store, ctx, w.lease, w.winner)
@@ -292,9 +347,6 @@ func populateKeepDefaults(ctx context.Context, e *StandingEngine, agentReg Regis
 	if in.ProjectID == "" {
 		in.ProjectID = agentReg.Owner.ProjectID
 	}
-	if len(in.Authority.Roots) == 0 && len(agentReg.Authority.Roots) > 0 {
-		in.Authority = agentReg.Authority
-	}
 	if in.Name == "" && agentReg.Standing != nil {
 		in.Name = agentReg.Standing.Name
 	}
@@ -307,7 +359,7 @@ func populateKeepDefaults(ctx context.Context, e *StandingEngine, agentReg Regis
 			anchor = parsed.UTC()
 		}
 	}
-	_, _, defTZ, _ := lookupProjectDefaults(ctx, e, in.ProjectID)
+	_, _, defTZ := lookupProjectDefaults(ctx, e, nil)
 	tz := strings.TrimSpace(in.TimeZone)
 	if tz == "" {
 		tz = defTZ
@@ -439,19 +491,27 @@ func (e *StandingEngine) Update(ctx context.Context, actorPersonID, projectID, w
 		return StandingWatch{}, fmt.Errorf("watch store is not configured")
 	}
 	actorPersonID, projectID, watchID = strings.TrimSpace(actorPersonID), strings.TrimSpace(projectID), strings.TrimSpace(watchID)
-	current, err := e.Get(ctx, projectID, watchID)
+	action := editWatch
+	if patch.Enable {
+		action = takeWatch
+	}
+	current, err := e.reviewedWatch(ctx, e.store.db, actorPersonID, projectID, watchID, baseRevision, action)
 	if err != nil {
 		return StandingWatch{}, err
 	}
-	takeover := current.State == StateDisabled && patch.Enable
-	if current.OwnerPersonID != actorPersonID && !takeover {
-		return StandingWatch{}, &NotOwnerError{WatchID: watchID}
-	}
-	if baseRevision <= 0 || current.Revision != baseRevision {
-		return StandingWatch{}, &RevisionConflictError{WatchID: watchID, CurrentRevision: current.Revision}
-	}
-
+	takeover := action == takeWatch
 	merged, conditionsChanged, gateChanged, tzChanged := mergeStandingPatch(current, patch)
+	var inherited []awaitstore.Condition
+	if patch.Conditions == nil {
+		inherited = current.Conditions
+	}
+	var gate *awaitstore.Condition
+	if !patch.SetGate {
+		gate = current.Gate
+	}
+	if err := verifyStandingRoots(ctx, e.store.db, projectID, current.Authority, inherited, gate); err != nil {
+		return StandingWatch{}, err
+	}
 	now := e.store.clock.Now()
 	prepared, err := normalizeStandingInput(ctx, e, merged, now)
 	if err != nil {
@@ -461,17 +521,14 @@ func (e *StandingEngine) Update(ctx context.Context, actorPersonID, projectID, w
 	var newManifests map[int]map[string]string
 	var newGateBaseline string
 	cursors := map[string]string{}
-	if conditionsChanged || gateChanged {
-		if newManifests, newGateBaseline, err = initStandingBaselines(ctx, e, prepared, cursors); err != nil {
+	if conditionsChanged || gateChanged || takeover {
+		if newManifests, newGateBaseline, err = initStandingBaselines(ctx, e, actorPersonID, prepared, cursors); err != nil {
 			return StandingWatch{}, err
 		}
 	}
 
-	if err := commitStandingUpdate(ctx, e, current, prepared, actorPersonID, baseRevision, takeover, timerChanged, gateChanged, cursors, newGateBaseline, now); err != nil {
+	if err := commitStandingUpdate(ctx, e, current, prepared, actorPersonID, baseRevision, takeover, timerChanged, gateChanged || takeover, cursors, newGateBaseline, now); err != nil {
 		return StandingWatch{}, err
-	}
-	for altIdx, snap := range newManifests {
-		e.store.manifests.set(watchID, altIdx, snap)
 	}
 	if takeover {
 		emitStandingNotice(ctx, e, projectID, watchID, prepared.Name, NoticeStandingWatchDisabled, "", true)
@@ -481,6 +538,9 @@ func (e *StandingEngine) Update(ctx context.Context, actorPersonID, projectID, w
 		return StandingWatch{}, err
 	}
 	retireWatchRuntime(e.store, watchID)
+	for altIdx, snap := range newManifests {
+		e.store.manifests.set(watchID, altIdx, snap)
+	}
 	if sw.State == StateEnabled {
 		armStandingWatchRuntime(e, sw, now)
 	}
@@ -494,7 +554,7 @@ func mergeStandingPatch(current StandingWatch, patch StandingWatchPatch) (merged
 		MinGapMinutes: &current.MinGapMinutes, Target: &current.Target,
 		WorkflowID: current.WorkflowID, ModelID: current.ModelID,
 		RunSpendLimitUSD: &current.RunSpendLimitUSD, AllowUnpriced: &current.AllowUnpriced,
-		DailyRunCap: &current.DailyRunCap, TimeZone: current.TimeZone, Authority: current.Authority,
+		DailyRunCap: &current.DailyRunCap, TimeZone: current.TimeZone,
 	}
 	if patch.Name != nil {
 		merged.Name = *patch.Name
@@ -560,8 +620,15 @@ func commitStandingUpdate(
 	if err != nil {
 		return err
 	}
-	if reg.Lifecycle.Revision != baseRevision {
-		return &RevisionConflictError{WatchID: current.WatchID, CurrentRevision: reg.Lifecycle.Revision}
+	action := editWatch
+	if takeover {
+		action = takeWatch
+	}
+	if _, err := e.reviewedWatch(ctx, tx, actorPersonID, current.ProjectID, current.WatchID, baseRevision, action); err != nil {
+		return err
+	}
+	if err := e.verifyCapture(ctx, tx, actorPersonID, prepared); err != nil {
+		return err
 	}
 	if err := checkUniqueStandingNameTx(ctx, tx, current.ProjectID, prepared.Name, current.WatchID); err != nil {
 		return err
@@ -589,6 +656,10 @@ func commitStandingUpdate(
 			return err
 		}
 	}
+	authBytes, err := json.Marshal(prepared.Authority)
+	if err != nil {
+		return err
+	}
 	condBytes, err := json.Marshal(prepared.Conditions)
 	if err != nil {
 		return err
@@ -611,10 +682,10 @@ func commitStandingUpdate(
 	}
 	nextRev := reg.Lifecycle.Revision + 1
 	if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations
-		SET owner_person_id = ?, conditions_json = ?, cursors_json = ?, state = ?, state_reason = NULLIF(?, ''),
+		SET owner_person_id = ?, authority_json = ?, conditions_json = ?, cursors_json = ?, state = ?, state_reason = NULLIF(?, ''),
 		    revision = ?, updated_at = ?
 		WHERE watch_id = ?`,
-		newOwner, string(condBytes), string(cursorBytes), string(newState), newReason, nextRev, nowStr, current.WatchID); err != nil {
+		newOwner, string(authBytes), string(condBytes), string(cursorBytes), string(newState), newReason, nextRev, nowStr, current.WatchID); err != nil {
 		return err
 	}
 	if gateChanged || prepared.Gate == nil {

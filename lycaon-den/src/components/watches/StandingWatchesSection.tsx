@@ -100,7 +100,7 @@ export function StandingWatchesSection(props: Props) {
         testId: `standing-watch-run-now-${w.watch_id}`,
         onSelect: () =>
           void runRowAction(w.watch_id, (c) =>
-            runProjectStandingWatchNowAction(c, props.projectId, w.watch_id),
+            runProjectStandingWatchNowAction(c, props.projectId, w.watch_id, w.revision),
           ),
       });
     } else {
@@ -160,7 +160,7 @@ export function StandingWatchesSection(props: Props) {
       testId: `standing-watch-delete-${w.watch_id}`,
       onSelect: () =>
         void runRowAction(w.watch_id, async (c) => {
-          await deleteProjectStandingWatchAction(c, props.projectId, w.watch_id);
+          await deleteProjectStandingWatchAction(c, props.projectId, w.watch_id, w.revision);
           if (props.selectedWatchId === w.watch_id) {
             props.onSelectWatch(null);
             props.onOpenEditorSeed(null);

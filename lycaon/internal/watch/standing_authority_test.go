@@ -1,0 +1,146 @@
+package watch
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func TestWW07StandingMutationAuthority(t *testing.T) {
+	h := newWW07StandingHarness(t, time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
+	ctx := t.Context()
+	sw, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{ProjectID: h.projectID, Name: "Review", Prompt: "Check", Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}}})
+	testutil.FailErr(t, "create", err)
+	for _, state := range []State{StateEnabled, StatePaused, StateDisabled, StateCompleted} {
+		_, err = h.db.ExecContext(ctx, `UPDATE watch_registrations SET state=? WHERE watch_id=?`, state, sw.WatchID)
+		testutil.FailErr(t, "set basis", err)
+		for _, review := range []struct {
+			actor    string
+			revision int
+		}{{"other", sw.Revision}, {h.ownerID, 0}, {h.ownerID, sw.Revision + 1}, {h.ownerID, sw.Revision}} {
+			a, r := review.actor, review.revision
+			valid := a == h.ownerID && r == sw.Revision
+			reject := func(action string, err error) {
+				t.Helper()
+				if err == nil {
+					t.Fatalf("%s unexpectedly accepted, state=%s review=%+v", action, state, review)
+				}
+			}
+			if !valid || state != StateEnabled {
+				_, err = h.engine.Pause(ctx, a, h.projectID, sw.WatchID, r)
+				reject("pause", err)
+			}
+			if !valid || state != StatePaused {
+				_, err = h.engine.Resume(ctx, a, h.projectID, sw.WatchID, r)
+				reject("resume", err)
+			}
+			if !valid || state == StateDisabled || state == StateCompleted {
+				_, err = h.engine.RunNow(ctx, a, h.projectID, sw.WatchID, r)
+				reject("run", err)
+			}
+			if !valid || state == StateCompleted {
+				_, err = h.engine.Update(ctx, a, h.projectID, sw.WatchID, r, StandingWatchPatch{Prompt: ww07PtrStr("changed")})
+				reject("update", err)
+			}
+			if !valid || state != StateDisabled {
+				_, err = h.engine.Update(ctx, a, h.projectID, sw.WatchID, r, StandingWatchPatch{Enable: true})
+				reject("takeover", err)
+			}
+			if !valid {
+				reject("delete", h.engine.Delete(ctx, a, h.projectID, sw.WatchID, r))
+			}
+			got, err := h.engine.Get(ctx, h.projectID, sw.WatchID)
+			testutil.FailErr(t, "read back", err)
+			if got.State != state || got.Revision != sw.Revision || got.Prompt != sw.Prompt || len(h.dispatched) != 0 {
+				t.Fatalf("refusal changed state: %+v", got)
+			}
+		}
+	}
+	testutil.FailErr(t, "owner deletes completed", h.engine.Delete(ctx, h.ownerID, h.projectID, sw.WatchID, sw.Revision))
+}
+
+func TestWW07StandingRootIdentity(t *testing.T) {
+	h := newWW07StandingHarness(t, time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
+	ctx := t.Context()
+	input := StandingWatchInput{ProjectID: h.projectID, Name: "Review", Prompt: "Check", Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "@repo", Path: "watched.txt"}}}
+	sw, err := h.engine.Create(ctx, h.ownerID, input)
+	testutil.FailErr(t, "create by label", err)
+	if sw.Conditions[0].Root != h.rootID {
+		t.Fatalf("binding=%+v", sw.Conditions)
+	}
+	_, err = h.db.ExecContext(ctx, `UPDATE project_roots SET label='new-name' WHERE id=?`, h.rootID)
+	testutil.FailErr(t, "rename", err)
+	h.restartStore(ctx)
+	updated, err := h.engine.Update(ctx, h.ownerID, h.projectID, sw.WatchID, sw.Revision, StandingWatchPatch{Prompt: ww07PtrStr("new")})
+	testutil.FailErr(t, "reuse renamed root", err)
+	if updated.Conditions[0].Root != h.rootID {
+		t.Fatal("rename changed identity")
+	}
+	other := testdbseed.InsertProjectRootWithID(t, h.db, h.projectID, "other", t.TempDir())
+	_, err = h.db.ExecContext(ctx, `UPDATE project_roots SET label=? WHERE id=?`, h.rootID, other)
+	testutil.FailErr(t, "colliding label", err)
+	input.Name = "Collision"
+	input.Conditions[0].Root = h.rootID
+	var invalid *ValidationError
+	if _, err = h.engine.Create(ctx, h.ownerID, input); !errors.As(err, &invalid) {
+		t.Fatalf("ambiguous selector: %v", err)
+	}
+	_, err = h.db.ExecContext(ctx, `DELETE FROM project_roots WHERE id=?`, h.rootID)
+	testutil.FailErr(t, "detach", err)
+	testutil.FailErr(t, "invalidate", h.store.NotifyWorkspaceChange(ctx, h.projectID, ""))
+	got, err := h.engine.Get(ctx, h.projectID, sw.WatchID)
+	testutil.FailErr(t, "read paused", err)
+	if got.State != StatePaused || got.StateReason != "source_unavailable" || len(h.dispatched) != 0 || len(h.notices) != 1 || h.notices[0].Code != NoticeStandingWatchPaused {
+		t.Fatalf("lost source=%+v notices=%+v", got, h.notices)
+	}
+	if _, err = h.engine.Resume(ctx, h.ownerID, h.projectID, sw.WatchID, got.Revision); err == nil {
+		t.Fatal("resumed detached root")
+	}
+	if _, err = h.engine.Update(ctx, h.ownerID, h.projectID, sw.WatchID, got.Revision, StandingWatchPatch{Prompt: ww07PtrStr("rebound")}); err == nil {
+		t.Fatal("saved ID reused as label")
+	}
+	_, err = h.db.ExecContext(ctx, `DELETE FROM project_roots WHERE id=?`, other)
+	testutil.FailErr(t, "remove final folder", err)
+	if _, err = h.engine.Create(ctx, h.ownerID, input); !errors.As(err, &invalid) {
+		t.Fatalf("no roots: %v", err)
+	}
+}
+
+func TestWW07ReplacementRequiresReviewedDisabledBasis(t *testing.T) {
+	h := newWW07StandingHarness(t, time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
+	ctx := t.Context()
+	sw, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{ProjectID: h.projectID, Name: "Review", Prompt: "Check", Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}}})
+	testutil.FailErr(t, "create", err)
+	source, err := h.store.Register(ctx, RegisterRequest{Owner: Owner{ProjectID: h.projectID, SessionID: "chat-1"}, Standing: &StandingDraft{Name: "Replace", Prompt: "summarize", Replaces: sw.WatchID}, Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 60000}}})
+	testutil.FailErr(t, "proposal", err)
+	_, err = h.db.ExecContext(ctx, `UPDATE watch_registrations SET state='disabled' WHERE watch_id=?`, sw.WatchID)
+	testutil.FailErr(t, "disable", err)
+	yes, no := true, false
+	keep := func(enable *bool, rev int) (StandingWatch, error) {
+		got, _, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", source.Handle, StandingWatchInput{Enable: enable}, rev)
+		return got, err
+	}
+	for _, tc := range []struct {
+		enable *bool
+		rev    int
+	}{{nil, sw.Revision}, {&no, sw.Revision}, {&yes, 0}, {&yes, sw.Revision + 1}} {
+		if _, err = keep(tc.enable, tc.rev); err == nil {
+			t.Fatalf("invalid takeover accepted %+v", tc)
+		}
+		if _, err = loadAgentWatchForKeep(ctx, h.store, "chat-1", source.Handle); err != nil {
+			t.Fatalf("source consumed: %v", err)
+		}
+	}
+	result, err := keep(&yes, sw.Revision)
+	testutil.FailErr(t, "acknowledged takeover", err)
+	if result.State != StateEnabled || result.Revision != sw.Revision+1 || result.WatchID != sw.WatchID {
+		t.Fatalf("takeover=%+v", result)
+	}
+	if _, err = h.engine.Update(ctx, h.ownerID, h.projectID, sw.WatchID, result.Revision, StandingWatchPatch{Enable: true}); err == nil {
+		t.Fatal("duplicate takeover succeeded")
+	}
+}

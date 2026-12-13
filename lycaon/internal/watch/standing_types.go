@@ -113,7 +113,7 @@ type StandingWatchInput struct {
 	AllowUnpriced    *bool                  `json:"allow_unpriced,omitempty"`
 	DailyRunCap      *int                   `json:"daily_run_cap,omitempty"`
 	TimeZone         string                 `json:"time_zone,omitempty"`
-	Authority        Authority              `json:"-"`
+	Enable           *bool                  `json:"-"`
 }
 
 // StandingWatchPatch carries partial edits to an existing standing watch.
@@ -172,9 +172,8 @@ type StandingRunDispatchOutcome struct {
 }
 
 type ModelPriceCheck func(ctx context.Context, projectID, modelID string) (priced bool, err error)
-type PersonAccessCheck func(ctx context.Context, projectID, personID string) (allowed bool, err error)
 type SessionTargetCheck func(ctx context.Context, projectID, sessionID string) (exists bool, busy bool, err error)
-type ProjectDefaultsFunc func(ctx context.Context, projectID string) (workflowID, modelID, timeZone string, authority Authority)
+type ProjectDefaultsFunc func(ctx context.Context, roots []string) (workflowID, modelID, timeZone string)
 type StandingRunDispatcher func(ctx context.Context, sw StandingWatch, run WatchRun, promptText string) (StandingRunDispatchOutcome, error)
 type StandingNoticeEmitter func(ctx context.Context, projectID, watchID, watchName, code, reason string, clear bool)
 type WatchEventPublisher func(ctx context.Context, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int)
@@ -182,7 +181,6 @@ type WatchEventPublisher func(ctx context.Context, tx *sql.Tx, topic, projectID,
 // StandingCallbacks bundles host integration hooks for standing watches.
 type StandingCallbacks struct {
 	ModelPriceCheck    ModelPriceCheck
-	PersonAccessCheck  PersonAccessCheck
 	SessionTargetCheck SessionTargetCheck
 	ProjectDefaults    ProjectDefaultsFunc
 	RunDispatcher      StandingRunDispatcher
