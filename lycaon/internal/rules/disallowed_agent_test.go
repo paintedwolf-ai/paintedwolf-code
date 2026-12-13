@@ -18,12 +18,7 @@ func TestDisallowedAgentRule(t *testing.T) {
 			"tool_names_agent": true,
 			"disallowed_agent": true,
 		},
-		Then: map[string]any{
-			"deny": map[string]any{
-				"code":    "DISALLOWED_AGENT",
-				"message": "not allowed",
-			},
-		},
+		Then: RuleAction{Deny: RuleDenial{Code: "DISALLOWED_AGENT", Message: "not allowed"}},
 	}}
 	outcome, err := evaluateOrderedRules(reg, rules, EvalContext{EvalContext: conditions.EvalContext{ToolName: "task", ToolArgs: map[string]any{"agent_type": "sentinel"}, AllowedAgents: []string{
 		"plan-writer", "repo-researcher",
@@ -52,7 +47,7 @@ func TestDisallowedAgentCoversAgentChanges(t *testing.T) {
 	rules := []RuleEntry{{
 		ID:   "deny_bad_agent",
 		When: map[string]any{"tool_names_agent": true, "disallowed_agent": true},
-		Then: map[string]any{"deny": map[string]any{"code": "DISALLOWED_AGENT"}},
+		Then: RuleAction{Deny: RuleDenial{Code: "DISALLOWED_AGENT", Message: "not allowed"}},
 	}}
 	roster := []string{"repo-researcher"}
 	outcome, err := evaluateOrderedRules(reg, rules, EvalContext{EvalContext: conditions.EvalContext{ToolName: "instruct_worker", ToolArgs: map[string]any{"worker": "scout", "agent_type": "implementer"}, AllowedAgents: roster}})
@@ -74,9 +69,7 @@ func TestDisallowedAgentIgnoredWithoutAllowlist(t *testing.T) {
 			"tool_names_agent": true,
 			"disallowed_agent": true,
 		},
-		Then: map[string]any{
-			"deny": map[string]any{"code": "DISALLOWED_AGENT"},
-		},
+		Then: RuleAction{Deny: RuleDenial{Code: "DISALLOWED_AGENT", Message: "not allowed"}},
 	}}
 	outcome, err := evaluateOrderedRules(reg, rules, EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureOrchestrate, ToolName: "task", ToolArgs: map[string]any{"agent_type": "implementer"}}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
@@ -95,12 +88,7 @@ func TestDisallowedAgentEmptyEffectiveRosterDeniesAll(t *testing.T) {
 			"tool_names_agent": true,
 			"disallowed_agent": true,
 		},
-		Then: map[string]any{
-			"deny": map[string]any{
-				"code":    "DISALLOWED_AGENT",
-				"message": "not allowed",
-			},
-		},
+		Then: RuleAction{Deny: RuleDenial{Code: "DISALLOWED_AGENT", Message: "not allowed"}},
 	}}
 	outcome, err := evaluateOrderedRules(reg, rules, EvalContext{EvalContext: conditions.EvalContext{
 		ToolName: "task", ToolArgs: map[string]any{"agent_type": "implementer"},

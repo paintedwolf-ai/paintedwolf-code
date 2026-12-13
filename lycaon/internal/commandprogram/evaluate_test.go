@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestEvaluateStatusAndShortCircuitOrdering(t *testing.T) {
@@ -240,7 +241,7 @@ func TestEvaluateHereStringIsStdinInRedirectOrder(t *testing.T) {
 func TestEvaluateSettlementStates(t *testing.T) {
 	for _, c := range []struct {
 		stop  *HostStop
-		state string
+		state api.CommandProgramState
 	}{
 		{nil, "completed"},
 		{&HostStop{Kind: StopInterrupted}, "interrupted"},

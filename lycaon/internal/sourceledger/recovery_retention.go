@@ -8,6 +8,7 @@ import (
 )
 
 // Active receipts retain captures named by their ID before plan publication.
+//
 //go:embed recovery_claim.sql
 var recoveryClaimQuery string
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/pkg/api"
 	"os"
 	"strings"
 
@@ -95,7 +96,7 @@ func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx 
 		return "", err
 	}
 
-	if targetVer.State == "absent" {
+	if targetVer.State == api.SourceVersionStateAbsent {
 		return restoreAbsentVersion(ctx, tctx, resolved, targetVersionID)
 	}
 
@@ -126,7 +127,7 @@ func resolveRestorableVersion(
 		// A deleted file keeps its history under the deletion's head.
 		deleted, deletedErr := ledger.ResolveDeletedPath(ctx, projectID, branch, rootID, rel)
 		if deletedErr == nil {
-			head, err = sourceledger.BranchHead{FileID: deleted.FileID, VersionID: deleted.VersionID, RootID: rootID, Path: rel, State: "absent"}, nil
+			head, err = sourceledger.BranchHead{FileID: deleted.FileID, VersionID: deleted.VersionID, RootID: rootID, Path: rel, State: api.SourceVersionStateAbsent}, nil
 		} else if !errors.Is(deletedErr, sourceledger.ErrHistoryNotFound) {
 			err = deletedErr
 		}

@@ -1341,9 +1341,9 @@ const requestRunningWorkflowWorkerCancellation = `-- name: RequestRunningWorkflo
 UPDATE worker_jobs
 SET cancel_requested_at = COALESCE(cancel_requested_at, ?1)
 WHERE workflow_run_id = ?2 AND status IN (
-    -- codegen:WorkerStatus.executing:start
+    -- codegen:WorkerStatus.started_unsettled:start
     'running', 'waiting'
-    -- codegen:WorkerStatus.executing:end
+    -- codegen:WorkerStatus.started_unsettled:end
 )
 `
 

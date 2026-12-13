@@ -147,7 +147,7 @@ func (inv *Inventory) EnsureRegisteredCheckout(ctx context.Context, spec RepoSpe
 		Branch:           branch,
 		BaseBranch:       "",
 		CreatedAt:        nowText,
-		State:            "active",
+		State:            string(CheckoutActive),
 		Kind:             string(reg.Kind),
 		Available:        1,
 		Managed:          0,

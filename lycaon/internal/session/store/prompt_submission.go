@@ -24,6 +24,16 @@ var ErrPromptSubmissionAuthorship = errors.New("prompt submission authorship doe
 // ErrPromptAttachmentRetained reports an active history reference.
 var ErrPromptAttachmentRetained = errors.New("prompt attachment is retained")
 
+// AllPromptSubmissionStatuses returns every PromptSubmissionStatus.
+func AllPromptSubmissionStatuses() []PromptSubmissionStatus {
+	return AllPromptSubmissionStatusValues()
+}
+
+// Terminal reports whether no further receipt transition is valid.
+func (s PromptSubmissionStatus) Terminal() bool {
+	return s.IsTerminal()
+}
+
 // PromptSubmissionOrigin determines recovery behavior for an admitted turn.
 type PromptSubmissionOrigin string
 

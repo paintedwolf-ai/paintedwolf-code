@@ -1,8 +1,8 @@
 package invocation
 
 import (
-	_ "embed"
 	"context"
+	_ "embed"
 )
 
 const outputPublicationPageSize = 64

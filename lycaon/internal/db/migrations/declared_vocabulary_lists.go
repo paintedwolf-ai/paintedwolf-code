@@ -13,8 +13,22 @@ import (
 //go:embed declared_vocabulary_lists.go
 var declaredVocabularyListsImplementation []byte
 
+//go:embed declared_vocabulary_lists.sql
+var declaredVocabularyListsSQL []byte
+
 //go:embed declared_vocabulary_lists_rebuild.sql
 var declaredVocabularyListsRebuildSQL []byte
+
+// DeclaredVocabularyLists recreates views, indexes, and triggers with declared
+// vocabulary lists and rebuilds checkpoints with carries_guidance.
+func DeclaredVocabularyLists() Part {
+	return Part{
+		Source:        append(append(append(append([]byte{}, declaredVocabularyListsImplementation...), declaredVocabularyListsSQL...), declaredVocabularyListsRebuildSQL...), tableRebuildImplementation...),
+		RebuildTables: true,
+		Writes:        declaredVocabularyListsWrites,
+		Apply:         applyDeclaredVocabularyLists,
+	}
+}
 
 // The checkpoint statuses no published build wrote. A store holding one was
 // not written by this product, so the step refuses it unchanged.

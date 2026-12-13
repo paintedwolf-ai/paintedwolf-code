@@ -3,6 +3,7 @@ package gitcmd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -28,15 +29,15 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 		diagnostics = stderr
 	}
 	switch res.Status {
-	case "conflicts":
+	case git.OperationConflicts:
 		writeLine(stderr, diag)
 		code := max(res.ExitCode, 1)
 		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectCompleted}, nil
-	case "failed":
+	case git.OperationFailed:
 		writeLine(stderr, diag)
 		code := max(res.ExitCode, 1)
 		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
-	case "no_op":
+	case git.OperationNoOp:
 		if !quiet && diag != "" {
 			writeLine(diagnostics, diag)
 		}
@@ -44,7 +45,7 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 			return settleMutationError(out.err, toolcontract.EffectNone)
 		}
 		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
-	default:
+	case git.OperationCompleted:
 		if !quiet && diag != "" {
 			writeLine(diagnostics, diag)
 		}
@@ -52,6 +53,8 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 			return settleMutationError(out.err, toolcontract.EffectCompleted)
 		}
 		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted}, nil
+	default:
+		return settleMutationError(fmt.Errorf("git operation ended with undeclared status %q", res.Status), toolcontract.EffectUnknown)
 	}
 }
 

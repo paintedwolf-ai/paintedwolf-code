@@ -56,10 +56,10 @@ func TestVocabularyListsFailInEveryStatementSource(t *testing.T) {
 	const region = "status IN (\n  -- codegen:Status:start\n  'open', 'closed'\n  -- codegen:Status:end\n)"
 	files := func(extra map[string]string) map[string]string {
 		base := map[string]string{
-			invariants.SchemaPath: "CREATE TABLE notes (status TEXT NOT NULL CHECK (" + region + ")) STRICT;\n",
-			"lycaon/internal/db/migrations/step.sql":  "SELECT 1 FROM notes WHERE status IN ('open', 'closed');\n",
-			"lycaon/internal/notes/open.sql":           "SELECT 1 FROM notes WHERE " + region + ";\n",
-			"lycaon/internal/notes/notes.go":           "package notes\n\nconst bound = \"SELECT 1 FROM notes WHERE status IN (?, ?)\"\n",
+			invariants.SchemaPath:                    "CREATE TABLE notes (status TEXT NOT NULL CHECK (" + region + ")) STRICT;\n",
+			"lycaon/internal/db/migrations/step.sql": "SELECT 1 FROM notes WHERE status IN ('open', 'closed');\n",
+			"lycaon/internal/notes/open.sql":         "SELECT 1 FROM notes WHERE " + region + ";\n",
+			"lycaon/internal/notes/notes.go":         "package notes\n\nconst bound = \"SELECT 1 FROM notes WHERE status IN (?, ?)\"\n",
 		}
 		for rel, body := range extra {
 			base[rel] = body

@@ -4,7 +4,7 @@ components:
   schemas:
     InvocationStatus:
       type: string
-      description: The durable state of one registered tool call.
+      description: Durable state of one registered tool call.
       enum:
         - running
         - completed

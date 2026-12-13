@@ -2,16 +2,18 @@
 # invocation_receipts CHECK and recovery queries read its groups.
 name: InvocationStatus
 go_const_prefix: InvocationStatus
-description: The durable state of one registered tool call.
+description: Durable state of one registered tool call.
 groups:
+  terminal: The call has ended; its receipt records how.
   unsuccessful: The call settled without a result the model can use.
   settled_by_failure: The call stopped through an error or an interruption, so recovery may replay what it started.
 values:
   - id: running
   - id: completed
+    groups: [terminal]
   - id: rejected
-    groups: [unsuccessful]
+    groups: [terminal, unsuccessful]
   - id: error
-    groups: [unsuccessful, settled_by_failure]
+    groups: [terminal, unsuccessful, settled_by_failure]
   - id: interrupted
-    groups: [unsuccessful, settled_by_failure]
+    groups: [terminal, unsuccessful, settled_by_failure]

@@ -6,11 +6,14 @@ import (
 	"database/sql"
 	_ "embed"
 	"errors"
+	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 var ErrConflict = errors.New("file operation identity conflict")
@@ -33,7 +36,8 @@ type Request struct {
 	SessionID                                                               string
 	Turn                                                                    int
 	Body                                                                    []byte
-	State, Phase                                                            string
+	State                                                                   api.SourceOperationState
+	Phase                                                                   string
 	EntriesProcessed, BytesProcessed                                        int64
 	Cancelable                                                              bool
 	ResponseStatus                                                          int
@@ -46,7 +50,7 @@ type Request struct {
 }
 
 func (r Request) Terminal() bool {
-	return r.State == "completed" || r.State == "failed" || r.State == "canceled" || r.State == "interrupted"
+	return r.State.IsTerminal()
 }
 
 type Store struct {
@@ -85,6 +89,9 @@ func scanRequest(row interface{ Scan(...any) error }) (Request, error) {
 	}
 	if err != nil {
 		return r, err
+	}
+	if !slices.Contains(api.AllSourceOperationStateValues(), r.State) {
+		return r, fmt.Errorf("source file request %s has undeclared state %q", r.ID, r.State)
 	}
 	r.FirstAnswerKind = FirstAnswerKind(firstAnswer)
 	r.CreatedAt, err = time.Parse(time.RFC3339Nano, created)
@@ -254,7 +261,7 @@ func (s *Store) recoveryPage(ctx context.Context, after string) ([]Request, erro
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for _, r := range s.memory {
-			if r.ID > after && r.State != "completed" && r.State != "canceled" {
+			if r.ID > after && r.State.IsRecoverable() {
 				requests = append(requests, r)
 			}
 		}
@@ -284,9 +291,9 @@ func (s *Store) recoverRequest(ctx context.Context, r Request, reconcile func(co
 	if !applied && r.Terminal() {
 		return nil
 	}
-	r.State, r.Phase, r.Cancelable = "interrupted", "interrupted", false
+	r.State, r.Phase, r.Cancelable = api.SourceOperationStateInterrupted, "interrupted", false
 	if applied {
-		r.State, r.Phase = "completed", "completed"
+		r.State, r.Phase = api.SourceOperationStateCompleted, "completed"
 		r.ResponseStatus, r.ResponseBody = outcome.Status, outcome.Body
 	}
 	if r.CompletedAt == nil {

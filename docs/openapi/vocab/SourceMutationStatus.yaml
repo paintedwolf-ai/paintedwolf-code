@@ -2,7 +2,7 @@
 # source_mutations.status.
 name: SourceMutationStatus
 go_package: lycaon/internal/projectsource
-go_const_prefix: sourceMutation
+go_const_prefix: SourceMutation
 description: How far an agent source mutation reached.
 groups:
   holds_retarget: An editor retarget waits on the mutation, so the document keeps its source reserved.

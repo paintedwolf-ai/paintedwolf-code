@@ -1,6 +1,8 @@
 package surface
 
 import (
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"fmt"
 	"strings"
 
@@ -69,7 +71,7 @@ func ResolveRunStateOverlay(runCtx api.CoordinatorRunContext) RunStateOverlay {
 	if len(runCtx.FailedLeaves) > 0 {
 		return RunStateGates
 	}
-	if strings.TrimSpace(strings.ToLower(runCtx.RunStatus)) == "running" {
+	if api.WorkflowRunStatus(strings.TrimSpace(strings.ToLower(runCtx.RunStatus))) == api.WorkflowRunStatusRunning {
 		return RunStateRunning
 	}
 	return RunStateSteady
@@ -169,7 +171,7 @@ func idleLoopWakeAllowsInvestigate(history []api.Message) bool {
 
 func batchPhaseBlocksInvestigateSurface(phase string) bool {
 	switch strings.TrimSpace(strings.ToLower(phase)) {
-	case "", "pre_dispatch":
+	case "", batch.PhasePreDispatch:
 		return false
 	default:
 		return true

@@ -3,7 +3,9 @@ package approvalstate
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/settings"
 )
 
 // Matching calls join an open card; settled cards release the reservation.
@@ -106,7 +108,8 @@ func TestSessionlessAsksNeverShareAGrant(t *testing.T) {
 	for _, blank := range []string{"", " ", "\t"} {
 		paths := NewSandboxPathGrantRuntime()
 		ports := NewSandboxPortGrantRuntime()
-		directIP := NewDirectIPCapabilityRuntime()
+		store := settings.NewMemoryCapabilityGrantStore()
+		directIP := NewDirectIPCapabilityRuntime(store)
 		for _, gate := range []AskGate{paths, ports} {
 			for _, call := range []string{"call-1", "call-2"} {
 				if begin, existing := gate.Begin(blank, "/tmp/root", call); begin != SandboxAskNoChat || existing != "" {
@@ -119,28 +122,23 @@ func TestSessionlessAsksNeverShareAGrant(t *testing.T) {
 			}
 		}
 
-		if paths.GrantChat(blank, "/tmp/first", "grant-a", "cp-a", nil) {
-			t.Fatalf("path grant admitted for chat %q", blank)
+		if roots := paths.SessionWriteRoots(blank, "proj-1"); len(roots) != 0 {
+			t.Fatalf("sessionless ask sees write roots %v", roots)
 		}
-		paths.GrantSessionWriteRoot(blank, "/tmp/first-run")
-		if roots := paths.SessionWriteRoots(blank); len(roots) != 0 {
-			t.Fatalf("second sessionless ask sees roots %v", roots)
-		}
-		if ports.GrantChat(blank, []uint16{8000}, "grant-b", "cp-b", nil) {
-			t.Fatalf("port grant admitted for chat %q", blank)
-		}
-		if grants := ports.ListChatGrants(blank); len(grants) != 0 {
-			t.Fatalf("second sessionless ask sees port grants %v", grants)
+		if granted, listed := ports.SessionPortsForProject(blank, "proj-1"); granted || len(listed) != 0 {
+			t.Fatalf("sessionless ask sees port grants granted=%v ports=%v", granted, listed)
 		}
 		lease := testLease("action-a", "req-a", "conf-a")
-		if directIP.GrantChat(blank, lease, "grant-c", "cp-c", nil) {
+		if applyDirectIPChatGrant(store, blank, lease, "grant-c", "cp-c", nil) {
 			t.Fatalf("direct IP grant admitted for chat %q", blank)
 		}
 		if directIP.LeaseCovers(blank, lease) {
 			t.Fatalf("second sessionless ask is covered by a direct IP lease")
 		}
-		if all := paths.ListAllChatGrants(); len(all) != 0 {
-			t.Fatalf("sessionless grants stored under %v", all)
+		id := hitl.EffectPermitIdentity{SessionID: blank, ToolCallID: "tc-1"}
+		directIP.IssuePermit(id, "action-a", "req-a", "conf-a")
+		if directIP.Authorized(id, "action-a") {
+			t.Fatalf("sessionless direct IP permit was authorized for chat %q", blank)
 		}
 	}
 }

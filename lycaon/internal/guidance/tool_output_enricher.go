@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 
@@ -268,7 +269,7 @@ func askUserMidBatch(in EnrichInput) bool {
 	if phase == "" {
 		return false
 	}
-	return phase != "pre_dispatch"
+	return phase != batch.PhasePreDispatch
 }
 
 // AppendOutputBanner adds a >>> Tool feedback block with a registered hint code.

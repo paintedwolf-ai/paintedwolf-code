@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -119,7 +120,10 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 	if grantKey == "" {
 		grantKey = actionKey
 	}
-	chat := in.Action.ChatSession()
+	chat := strings.TrimSpace(in.Action.ChatSession())
+	if chat == "" {
+		return nil, approvalstate.ErrNoChatSession
+	}
 	toolCallID := strings.TrimSpace(in.ToolCallID)
 
 	// A quiet never answers for a person who must confirm a held release.
@@ -295,20 +299,6 @@ func (e *Approvals) compileToolApprovalPlanForPrepared(in toolApprovalRaise) (*h
 		return nil, false
 	}
 	return plan, true
-}
-
-// joinOpenCard registers this call on the open card for its subject and waits
-// for the answer; a card that already settled fails with ErrCheckpointNotPending.
-func (e *Approvals) joinOpenCard(ctx context.Context, in toolApprovalRaise, chat, grantKey, toolCallID, checkpointID string) (*hitl.CheckpointResponse, error) {
-	count := e.approvalCoalesce.NoteJoin(chat, grantKey, toolCallID)
-	ids := e.approvalCoalesce.JoinedToolCallIDs(chat, grantKey)
-	band, code := e.consequenceForToolApproval(in)
-	if err := e.checkpointMgr.PatchPendingToolApprovalJoined(ctx, checkpointID, count, ids, string(band), string(code)); err != nil {
-		return nil, err
-	}
-	e.recordAskSuppressed(ctx, in, authzledger.AskSuppressedCauseJoinedOpenCard)
-	defer tools.HoldForApproval(in.Presence, checkpointID)()
-	return hitl.WaitForCheckpoint(ctx, e.checkpointMgr, checkpointID)
 }
 
 func (e *Approvals) recordAskSuppressed(ctx context.Context, in toolApprovalRaise, cause string) {

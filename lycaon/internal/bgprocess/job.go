@@ -23,7 +23,7 @@ const (
 type TerminationReason string
 
 const (
-	TerminationExited          TerminationReason = "exited"
+	TerminationExited          TerminationReason = confine.TerminationExited
 	TerminationTimedOut        TerminationReason = "timed_out"
 	TerminationStoppedByAgent  TerminationReason = "stopped_by_agent"
 	TerminationStoppedByUser   TerminationReason = "stopped_by_user"

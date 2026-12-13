@@ -188,20 +188,19 @@ func TestPredicatesRenderEveryClauseInSQLAndGo(t *testing.T) {
 	e.GoConstPrefix = e.Name
 	p := PredicateDef{Name: "OpenMerge", Description: "A merge still open.", GoType: "Row", All: []PredicateClause{
 		{Column: "state", Field: "State", Vocabulary: e.Name, NotIn: []string{"merged"}},
-		{Column: "held", Field: "Held", Absent: absentFlag},
-		{Column: "payload_json", Field: "Payload", Absent: absentPayload},
+		{Column: "held", Field: "Held", Unset: true},
 	}}
 	testutil.FailErr(t, "valid predicate", p.validate("OpenMerge.yaml", map[string]EnumDef{e.Name: e}))
 	out, regions, err := renderSQLRegions(map[string]EnumDef{e.Name: e}, map[string]PredicateDef{p.Name: p},
 		[]byte("WHERE\n  -- codegen:OpenMerge@NEW:start\n  -- codegen:OpenMerge@NEW:end\n"))
 	testutil.FailErr(t, "render predicate region", err)
-	want := "NEW.state NOT IN ('merged') AND NEW.held = 0 AND COALESCE(NEW.payload_json, '') = ''"
+	want := "NEW.state NOT IN ('merged') AND NEW.held = 0"
 	if regions != 1 || !strings.Contains(string(out), want) {
 		t.Fatalf("predicate region = %q, want %q", out, want)
 	}
 	goSource, err := renderGoPredicates([]PredicateDef{p}, []EnumDef{e})
 	testutil.FailErr(t, "render Go predicate", err)
-	for _, term := range []string{"row.State != MergeStateMerged", "!row.Held", "row.Payload == nil"} {
+	for _, term := range []string{"row.State != MergeStateMerged", "!row.Held"} {
 		if !strings.Contains(string(goSource), term) {
 			t.Fatalf("Go predicate lacks %q:\n%s", term, goSource)
 		}

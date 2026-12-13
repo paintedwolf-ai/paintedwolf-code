@@ -35,6 +35,7 @@ const reportAttributionSQL = `WITH attributed AS MATERIALIZED (
  LEFT JOIN sessions p ON p.id = t.parent_session_id AND p.project_id = t.project_id AND p.parent_session_id IS NULL
  WHERE t.project_id = ?1
 )`
+
 var reportSessionTotalsSQL = reportAttributionSQL + reportSessionAmountsSQL
 
 func (t *SQLTracker) ProjectReport(ctx context.Context, projectID string, query ReportQuery) (api.ProjectCostReport, error) {

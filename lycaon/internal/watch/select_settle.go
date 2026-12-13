@@ -3,7 +3,6 @@ package watch
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -303,11 +302,8 @@ func armLeaseWithSelectionsTx(ctx context.Context, tx *sql.Tx, lease awaitstore.
 		return awaitstore.Lease{}, time.Time{}, err
 	}
 	nowStr := now.UTC().Format(time.RFC3339Nano)
-	if strings.TrimSpace(lease.WorkerJobID) == "" {
-		if _, err := tx.ExecContext(ctx, retireUndeliveredWakesSQL,
-			nowStr, nowStr, lease.SessionID); err != nil {
-			return awaitstore.Lease{}, time.Time{}, err
-		}
+	if err := awaitstore.RetirePriorCoordinatorWakes(ctx, tx, lease, nowStr); err != nil {
+		return awaitstore.Lease{}, time.Time{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE wait_leases SET status = 'canceled', updated_at = ?, resolved_at = ? WHERE session_id = ? AND status = 'armed'`,
@@ -431,10 +427,10 @@ type watchWinnerReport struct {
 func buildWatchWinner(matches []RecordedMatch, term *TerminalSelection, active []string, receiptID string, overflow *OverflowSummary) awaitstore.Condition {
 	handles := make([]string, 0, len(matches)+1)
 	seen := map[string]bool{}
-	outcome := "matched"
+	outcome := awaitstore.OutcomeMatched
 	if term != nil {
 		handles = append(handles, term.Handle)
-		outcome = string(term.Outcome)
+		outcome = awaitstore.Outcome(term.Outcome)
 	}
 	for _, m := range matches {
 		if m.Handle != "" && !seen[m.Handle] {
@@ -551,6 +547,3 @@ func latestDeliveryForWatchTx(ctx context.Context, tx *sql.Tx, watchID string) (
 	}
 	return id, err
 }
-
-//go:embed retire_undelivered_wakes.sql
-var retireUndeliveredWakesSQL string
