@@ -78,7 +78,7 @@ func (m *ToolResults) EnrichTool(
 		output, postFacts = m.Policy.AfterTool(
 			ctx, sess, tool, args, output, doomCompletionCountAfter, raised,
 		)
-		facts = facts.Merge(postFacts)
+		facts = mergePostToolFacts(facts, postFacts)
 	}
 	// A parked call still crosses post-tool policy, but its operation is unfinished.
 	if !facts.Succeeded() || m.Enricher == nil || loopwake.ParkedCompletionEndsCycle(completion) {
@@ -117,4 +117,28 @@ func (m *ToolResults) EnrichTool(
 		_ = m.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sess.ID, anchor.PhaseAdvanced, anchor.GateBlocked, "", anchor.Envelope{})
 	}
 	return enriched.Output, merged
+}
+
+// mergePostToolFacts merges post-tool policy facts into raised tool facts,
+// replacing any raw producer feedback entry whose code was bounded and screened
+// by optional post-invoke advisory delivery so callers observe the screened
+// details and overflow retention metadata.
+func mergePostToolFacts(raised, post guidance.ToolResultFacts) guidance.ToolResultFacts {
+	replaced := map[string]bool{}
+	for _, item := range post.Feedback {
+		if _, ok := item.Details["advisory_detail_complete"]; ok {
+			replaced[item.Code] = true
+		}
+	}
+	if len(replaced) == 0 {
+		return raised.Merge(post)
+	}
+	filtered := raised
+	filtered.Feedback = make([]api.ToolFeedback, 0, len(raised.Feedback))
+	for _, item := range raised.Feedback {
+		if !replaced[item.Code] {
+			filtered.Feedback = append(filtered.Feedback, item)
+		}
+	}
+	return filtered.Merge(post)
 }
