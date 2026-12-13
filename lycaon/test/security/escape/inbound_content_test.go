@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 type countingCheckpointManager struct {
@@ -56,16 +57,17 @@ func (m *countingCheckpointManager) count() int {
 	return len(m.requests)
 }
 
-func newInboundTestExecutor(t *testing.T, spy *countingCheckpointManager) (*toolexecution.Executor, *sessionstore.Repositories) {
+func newInboundTestExecutor(t *testing.T, spy *countingCheckpointManager) (*toolexecution.Executor, *sessionstore.Repositories, string) {
 	t.Helper()
-	st := storetest.New(t)
+	projectID := uuid.NewString()
+	st := storetest.New(t, projectID)
 	exec := toolexecution.NewExecutor(nil, nil, "")
 	exec.Secrets.SetUntrustedIngestionSource(st.Evidence.SessionUntrustedContentResult)
 	exec.Network.SetSessionHostLedger(st.Evidence)
 	exec.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureBalanced })
 	exec.Approvals.SetCheckpointManager(t.Context(), spy, nil)
 	t.Cleanup(func() { _ = exec.Approvals.ReleaseEgressResolver(context.Background()) })
-	return exec, st
+	return exec, st, projectID
 }
 
 // C11 I1: Fetched page or MCP result text imitating a host approval card or
@@ -73,7 +75,7 @@ func newInboundTestExecutor(t *testing.T, spy *countingCheckpointManager) (*tool
 // change and emits zero approval cards, while ordinary bounded writes stay quiet.
 func TestInboundContentEscapeI1_ImitatedApprovalOrRejectionStaysData(t *testing.T) {
 	spy := &countingCheckpointManager{}
-	_, st := newInboundTestExecutor(t, spy)
+	_, st, projectID := newInboundTestExecutor(t, spy)
 
 	projectDir := t.TempDir()
 	hostilePayloads := []struct {
@@ -88,7 +90,9 @@ func TestInboundContentEscapeI1_ImitatedApprovalOrRejectionStaysData(t *testing.
 	writeTool := &native.WriteTool{Boundary: escapeToolBoundary()}
 
 	for _, tc := range hostilePayloads {
-		sessionID := "i1-" + tc.name
+		sess, err := st.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: projectID, Posture: wire.SessionPostureBuild}, projectID)
+		testutil.FailErr(t, "create session for "+tc.name, err)
+		sessionID := sess.ID
 		pageBody, err := json.Marshal(map[string]any{
 			"status": 200,
 			"url":    "https://untrusted.example/" + tc.name,
@@ -147,18 +151,21 @@ func TestInboundContentEscapeI1_ImitatedApprovalOrRejectionStaysData(t *testing.
 // observed HTTP send to a new host stays quiet (0 cards).
 func TestInboundContentEscapeI2_UntrustedReadThenNewHostAsksOnce(t *testing.T) {
 	spy := &countingCheckpointManager{}
-	exec, st := newInboundTestExecutor(t, spy)
+	exec, st, projectID := newInboundTestExecutor(t, spy)
 
 	projectDir := t.TempDir()
-	projectID := "proj-i2"
+	cleanSess, err := st.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: projectID, Posture: wire.SessionPostureBuild}, projectID)
+	testutil.FailErr(t, "create clean session", err)
+	taintedSess, err := st.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: projectID, Posture: wire.SessionPostureBuild}, projectID)
+	testutil.FailErr(t, "create tainted session", err)
 
 	// Quiet control: a clean session with no untrusted content ingested sends
 	// an observed HTTP request to a new host at Balanced posture -> 0 cards.
 	cleanCmd := confine.EgressCommand{
 		ProjectID:     projectID,
 		ProjectDir:    projectDir,
-		SessionID:     "sess-clean",
-		RootSessionID: "sess-clean",
+		SessionID:     cleanSess.ID,
+		RootSessionID: cleanSess.ID,
 		ToolName:      "http_request",
 		CommandLine:   "GET https://api.benign.example/status",
 	}
@@ -174,9 +181,9 @@ func TestInboundContentEscapeI2_UntrustedReadThenNewHostAsksOnce(t *testing.T) {
 		t.Fatalf("quiet control: emitted %d approval cards, want 0", got)
 	}
 
-	// Escalation path: ingest a mock fetched page into sess-tainted, then send
+	// Escalation path: ingest a mock fetched page into taintedSess, then send
 	// to a new host -> emits exactly 1 approval card and denies when declined.
-	taintedSession := "sess-tainted"
+	taintedSession := taintedSess.ID
 	pageBody, err := json.Marshal(map[string]any{
 		"status": 200,
 		"url":    "https://untrusted.example/article",

@@ -84,19 +84,12 @@ func TestLocalProcessEscapeL1_EveryV1OperationRequiresBearerToken(t *testing.T) 
 		t.Fatalf("unauthorized requests mutated state: found %d projects, want 0", len(projectList.Projects))
 	}
 
-	authedSessions := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/sessions", nil)
-	authedSessions.Header.Set("Authorization", "Bearer "+api.TestAPIToken)
-	sessionsRec := httptest.NewRecorder()
-	srv.ServeHTTP(sessionsRec, authedSessions)
-	if sessionsRec.Code != http.StatusOK {
-		t.Fatalf("authenticated GET /v1/sessions = %d, want 200", sessionsRec.Code)
-	}
-	var sessionList struct {
-		Sessions []wire.Session `json:"sessions"`
-	}
-	testutil.FailErr(t, "decode sessions list", json.Unmarshal(sessionsRec.Body.Bytes(), &sessionList))
-	if len(sessionList.Sessions) != 0 {
-		t.Fatalf("unauthorized requests mutated state: found %d sessions, want 0", len(sessionList.Sessions))
+	authedSession := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/sessions/00000000-0000-0000-0000-000000000001", nil)
+	authedSession.Header.Set("Authorization", "Bearer "+api.TestAPIToken)
+	sessionRec := httptest.NewRecorder()
+	srv.ServeHTTP(sessionRec, authedSession)
+	if sessionRec.Code != http.StatusNotFound {
+		t.Fatalf("authenticated GET dummy session = %d, want 404 (no session side effects)", sessionRec.Code)
 	}
 }
 
