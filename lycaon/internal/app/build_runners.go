@@ -233,6 +233,9 @@ func runWatchScheduler(ctx context.Context, ws *watch.Store, maxIdle time.Durati
 	if maxIdle <= 0 {
 		maxIdle = time.Second
 	}
+	drained := make(chan struct{})
+	go func(workerCtx context.Context) { defer close(drained); ws.RunAmbientWakes(workerCtx) }(ctx)
+	defer func() { <-drained }()
 	wait := ws.NextDueWait(maxIdle)
 	timer := time.NewTimer(wait)
 	defer timer.Stop()

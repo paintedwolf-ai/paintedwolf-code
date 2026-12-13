@@ -180,8 +180,17 @@ func (l *WaitDeliveries) TakeEndedWaits(sessionID string) []awaitstore.Condition
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	l.endedMu.Lock()
-	defer l.endedMu.Unlock()
 	ended := l.endedWaits[sessionID]
 	delete(l.endedWaits, sessionID)
+	l.endedMu.Unlock()
+	for i, winner := range ended {
+		presented, err := l.Subscriptions.WatchStore().PresentWait(context.Background(), sessionID, "", winner)
+		if err != nil {
+			winner.Report = ""
+			ended[i] = winner
+			continue
+		}
+		ended[i] = presented
+	}
 	return ended
 }

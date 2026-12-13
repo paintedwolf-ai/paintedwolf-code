@@ -173,6 +173,9 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 		if ev.Action == api.SessionEventActionCreated {
 			return
 		}
+		if ev.Status == api.SessionStatusIdle {
+			b.watchStore().OfferAmbientWake(ev.ID)
+		}
 		if ev.Status == api.SessionStatusIdle && !tracker.isActive(ev.ID) && !sessionHasOpenCheckpoint(b, ctx, ev.ID) {
 			status := watch.RunCompleted
 			switch ev.IdleDisposition {
@@ -363,10 +366,10 @@ func dispatchStandingWatchRun(
 		var resp *promptresult.Result
 		dispatch := func(ctx context.Context) error {
 			var err error
-			resp, err = b.sessions.Manager.Submissions.HostTurnWithAdmission(ctx, sid, sessionstore.PromptSubmissionOriginLoopWake, in, func() error {
+			resp, err = b.sessions.Manager.Submissions.HostTurnWithAdmission(ctx, sid, sessionstore.PromptSubmissionOriginLoopWake, in, &sessionstore.SubmissionAdmission{AfterCommit: func() error {
 				admitted = true
 				return nil
-			})
+			}})
 			return err
 		}
 		var runErr error
