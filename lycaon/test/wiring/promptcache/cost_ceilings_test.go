@@ -1795,6 +1795,13 @@ func newGroupedFailureRetrySimServer(
 		observedAttempts  []observedGroupedAttempt
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Serve non-completion metadata probes (e.g. GET /v1/models) without
+		// recording them as model-completion attempts.
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/messages") {
+			w.Header().Set("content-type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[]}`))
+			return
+		}
 		raw, _ := io.ReadAll(r.Body)
 		callID, prod, stepIdx, gotRoute := extractRequestCorrelation(r)
 		_, rawCallID, hasSep := strings.Cut(callID, ":")
