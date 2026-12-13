@@ -138,41 +138,81 @@ func (g *cacheRefreshHeadroomGuard) ReserveHeadroom(sessionID string, missNanoUS
 	}, true
 }
 
-func transcriptLineageDigest(ctx context.Context, transcript sessionstore.TranscriptRepository, sessionID string) (int, string, bool) {
+type latchedPrefixBound struct {
+	captureSeq uint64
+	maxOrd     int64
+}
+
+// boundedPrefixLineageDigest stream-hashes canonical transcript rows with
+// Ord <= boundOrd directly into SHA-256 without copying the transcript.
+// Messages appended after boundOrd (such as a normal assistant tool-call row
+// persisted between foreground return and durable park) do not alter the
+// origin prefix digest, while any edit, redaction, or truncation within
+// Ord <= boundOrd invalidates it immediately.
+func boundedPrefixLineageDigest(ctx context.Context, transcript sessionstore.TranscriptRepository, sessionID string, boundOrd int64) (prefixCount int, resolvedBoundOrd int64, digest string, ok bool) {
 	if transcript == nil {
-		return 0, "", true
+		return 0, 0, "", true
 	}
 	msgs, err := transcript.GetMessages(ctx, sessionID)
 	if err != nil {
-		return 0, "", false
+		return 0, 0, "", false
 	}
-	type msgFingerprint struct {
-		ID         string               `json:"id"`
-		Ord        int                  `json:"ord"`
-		Role       wire.MessageRole     `json:"role"`
-		Content    string               `json:"content"`
-		ToolCalls  []wire.ToolCall      `json:"tool_calls,omitempty"`
-		ToolResult *wire.ToolResult     `json:"tool_result,omitempty"`
-		Breakpoint wire.PromptCacheTier `json:"bp,omitempty"`
-	}
-	rows := make([]msgFingerprint, len(msgs))
-	for i, m := range msgs {
-		rows[i] = msgFingerprint{
-			ID:         m.ID,
-			Ord:        m.Ord,
-			Role:       m.Role,
-			Content:    m.Content,
-			ToolCalls:  m.ToolCalls,
-			ToolResult: m.ToolResult,
-			Breakpoint: m.PromptCacheBreakpoint,
+	var observedMaxOrd int64
+	for i := range msgs {
+		if msgs[i].Ord > observedMaxOrd {
+			observedMaxOrd = msgs[i].Ord
 		}
 	}
-	raw, err := json.Marshal(rows)
-	if err != nil {
-		return 0, "", false
+	if boundOrd <= 0 {
+		boundOrd = observedMaxOrd
 	}
-	sum := sha256.Sum256(raw)
-	return len(msgs), fmt.Sprintf("%x", sum[:12]), true
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	type boundedRow struct {
+		ID                   string                        `json:"id"`
+		Ord                  int64                         `json:"ord"`
+		Seq                  int64                         `json:"seq,omitempty"`
+		Role                 wire.MessageRole              `json:"role"`
+		Origin               wire.MessageOrigin            `json:"origin,omitempty"`
+		Authority            wire.ContentAuthority         `json:"authority,omitempty"`
+		TrustTier            wire.ContentTrustTier         `json:"trust_tier,omitempty"`
+		Visibility           wire.MessageVisibility        `json:"visibility,omitempty"`
+		Content              string                        `json:"content"`
+		ContentParts         []wire.MessageContentPart     `json:"content_parts,omitempty"`
+		HostSecretRedaction  *wire.HostSecretRedactionMeta `json:"host_secret_redaction,omitempty"`
+		ToolCalls            []wire.ToolCall               `json:"tool_calls,omitempty"`
+		ToolResult           *wire.ToolResult              `json:"tool_result,omitempty"`
+		CompactionCheckpoint bool                          `json:"compaction_checkpoint,omitempty"`
+		Breakpoint           wire.PromptCacheTier          `json:"bp,omitempty"`
+	}
+	for i := range msgs {
+		m := &msgs[i]
+		if boundOrd > 0 && m.Ord > boundOrd {
+			continue
+		}
+		prefixCount++
+		if err := enc.Encode(boundedRow{
+			ID:                   m.ID,
+			Ord:                  m.Ord,
+			Seq:                  m.Seq,
+			Role:                 m.Role,
+			Origin:               m.Origin,
+			Authority:            m.Authority,
+			TrustTier:            m.TrustTier,
+			Visibility:           m.Visibility,
+			Content:              m.Content,
+			ContentParts:         m.ContentParts,
+			HostSecretRedaction:  m.HostSecretRedaction,
+			ToolCalls:            m.ToolCalls,
+			ToolResult:           m.ToolResult,
+			CompactionCheckpoint: m.CompactionCheckpoint,
+			Breakpoint:           m.PromptCacheBreakpoint,
+		}); err != nil {
+			return 0, 0, "", false
+		}
+	}
+	sum := h.Sum(nil)
+	return prefixCount, boundOrd, fmt.Sprintf("%x", sum[:12]), true
 }
 
 func sessionPolicyDigest(svc *llm.Service, sess *wire.Session) string {
@@ -229,6 +269,9 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 	}
 	headroom := newCacheRefreshHeadroomGuard(sessionReader, limitsReader, tracker)
 
+	var boundMu sync.Mutex
+	latchedBounds := make(map[string]latchedPrefixBound)
+
 	currentScope := func(sessionID, agentID string) cacherefresh.ScopeFingerprint {
 		ctx := context.Background()
 		var sess *wire.Session
@@ -250,12 +293,29 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 		}
 		if sess != nil {
 			scope.Policy = scope.Policy + "|" + sessionPolicyDigest(svc, sess)
-			msgCount, txDigest, ok := transcriptLineageDigest(ctx, transcriptRepo, sessionID)
+			boundOrd, captureSeq, _ := svc.OriginPrefixBoundary(sessionID, agentID)
+			boundKey := sessionID + "|" + agentID
+			if boundOrd <= 0 {
+				boundMu.Lock()
+				if prev, ok := latchedBounds[boundKey]; ok && prev.captureSeq == captureSeq {
+					boundOrd = prev.maxOrd
+				}
+				boundMu.Unlock()
+			}
+			prefixCount, resolvedBoundOrd, txDigest, ok := boundedPrefixLineageDigest(ctx, transcriptRepo, sessionID, boundOrd)
 			if !ok {
 				return cacherefresh.ScopeFingerprint{}
 			}
-			scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|n:%d|tx:%s",
-				sessionID, sess.CompactionGeneration, sess.CurrentTurn, msgCount, txDigest)
+			if boundOrd <= 0 && resolvedBoundOrd > 0 {
+				boundMu.Lock()
+				if len(latchedBounds) >= 256 {
+					clear(latchedBounds)
+				}
+				latchedBounds[boundKey] = latchedPrefixBound{captureSeq: captureSeq, maxOrd: resolvedBoundOrd}
+				boundMu.Unlock()
+			}
+			scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|ord:%d|n:%d|tx:%s",
+				sessionID, sess.CompactionGeneration, sess.CurrentTurn, resolvedBoundOrd, prefixCount, txDigest)
 		}
 		return scope
 	}

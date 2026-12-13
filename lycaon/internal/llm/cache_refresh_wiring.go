@@ -27,10 +27,27 @@ type standingSplitRecord struct {
 }
 
 type foregroundRouteRecord struct {
-	providerID string
-	model      string
-	cacheMode  string
-	controls   string
+	providerID         string
+	model              string
+	cacheMode          string
+	controls           string
+	originPrefixMaxOrd int64
+	captureSeq         uint64
+}
+
+// OriginPrefixBoundary returns the persisted transcript ordinal cutoff and
+// capture generation for the last foreground prefix recorded for (sessionID, agentID).
+func (s *Service) OriginPrefixBoundary(sessionID, agentID string) (maxOrd int64, captureSeq uint64, ok bool) {
+	if s == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(agentID) == "" {
+		return 0, 0, false
+	}
+	s.cacheRefreshMu.Lock()
+	rec, exists := s.cacheRefreshRoutes[sessionID+"|"+agentID]
+	s.cacheRefreshMu.Unlock()
+	if !exists {
+		return 0, 0, false
+	}
+	return rec.originPrefixMaxOrd, rec.captureSeq, true
 }
 
 type approvedRefreshBinding struct {
@@ -568,6 +585,20 @@ func (p *cacheRefreshForegroundProvider) recordForegroundCandidate(req modelcall
 	}
 	hist5M := usage.CacheCreationInputTokens - usage.CacheCreation1HInputTokens
 	agentID := foregroundAgentKey(req)
+	var originMaxOrd int64
+	lastHistoryIdx := -1
+	for i, m := range req.Messages {
+		if m.PromptCacheBreakpoint == api.PromptCacheTierHistory {
+			lastHistoryIdx = i
+		}
+	}
+	if lastHistoryIdx >= 0 {
+		for i := 0; i <= lastHistoryIdx; i++ {
+			if req.Messages[i].Ord > originMaxOrd {
+				originMaxOrd = req.Messages[i].Ord
+			}
+		}
+	}
 	p.service.cacheRefreshMu.Lock()
 	if p.service.cacheRefreshRoutes == nil {
 		p.service.cacheRefreshRoutes = make(map[string]foregroundRouteRecord)
@@ -575,11 +606,15 @@ func (p *cacheRefreshForegroundProvider) recordForegroundCandidate(req modelcall
 	if len(p.service.cacheRefreshRoutes) >= 256 {
 		clear(p.service.cacheRefreshRoutes)
 	}
-	p.service.cacheRefreshRoutes[req.Debug.SessionID+"|"+agentID] = foregroundRouteRecord{
-		providerID: p.inner.ID(),
-		model:      req.Model,
-		cacheMode:  string(policy.Mode),
-		controls:   foregroundControlsKey(req.ThinkingOverride),
+	routeKey := req.Debug.SessionID + "|" + agentID
+	nextSeq := p.service.cacheRefreshRoutes[routeKey].captureSeq + 1
+	p.service.cacheRefreshRoutes[routeKey] = foregroundRouteRecord{
+		providerID:         p.inner.ID(),
+		model:              req.Model,
+		cacheMode:          string(policy.Mode),
+		controls:           foregroundControlsKey(req.ThinkingOverride),
+		originPrefixMaxOrd: originMaxOrd,
+		captureSeq:         nextSeq,
 	}
 	p.service.cacheRefreshMu.Unlock()
 	var scope cacherefresh.ScopeFingerprint

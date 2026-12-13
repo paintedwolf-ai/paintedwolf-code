@@ -726,6 +726,43 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 	if !outB.Suppressed || outB.Reason != "scope_changed" || refreshSends.Load() != 0 {
 		t.Fatalf("transcript edit while parked must invalidate scope with 0 sends, got out=%+v sends=%d", outB, refreshSends.Load())
 	}
+
+	// Subcase C: Compaction generation increment while parked invalidates scope -> 0 sends.
+	if _, err := fg.Complete(t.Context(), req); err != nil {
+		t.Fatalf("foreground complete C: %v", err)
+	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-compaction",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected park transfer C")
+	}
+	testutil.FailErr(t, "bump compaction generation", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *wire.Session) {
+		s.CompactionGeneration++
+	}))
+	clk.Advance(4*time.Minute + 35*time.Second)
+	outC := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
+	if !outC.Suppressed || outC.Reason != "scope_changed" || refreshSends.Load() != 0 {
+		t.Fatalf("compaction generation change while parked must invalidate scope with 0 sends, got out=%+v sends=%d", outC, refreshSends.Load())
+	}
+
+	// Subcase D: Truncating origin prefix while parked invalidates scope -> 0 sends.
+	if _, err := fg.Complete(t.Context(), req); err != nil {
+		t.Fatalf("foreground complete D: %v", err)
+	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-truncate",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected park transfer D")
+	}
+	_, err = database.ExecContext(t.Context(), "DELETE FROM messages WHERE session_id = ? AND id = ?", sess.ID, "msg-1")
+	testutil.FailErr(t, "truncate origin prefix", err)
+	clk.Advance(4*time.Minute + 35*time.Second)
+	outD := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
+	if !outD.Suppressed || outD.Reason != "scope_changed" || refreshSends.Load() != 0 {
+		t.Fatalf("origin prefix truncation while parked must invalidate scope with 0 sends, got out=%+v sends=%d", outD, refreshSends.Load())
+	}
 }
 
 func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
@@ -838,13 +875,26 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 	thinkOff := false
 	standingText := strings.Repeat("standing policy block for app e2e test. ", 300)
 	historyText := strings.Repeat("history checkpoint block for app e2e test. ", 220)
+
+	// Persist the initial user turn message in the real SQLite transcript BEFORE turn 1
+	// so the origin prefix has a durable transcript ordinal (Ord=1).
+	testutil.FailErr(t, "append user prompt message", st.Transcript.AppendMessages(t.Context(), sess.ID, wire.Message{
+		ID: "h1", Role: wire.MessageRoleUser, Content: historyText,
+	}))
+	persisted, err := st.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "read persisted user message", err)
+	if len(persisted) != 1 || persisted[0].Ord <= 0 {
+		t.Fatalf("expected 1 persisted message with positive Ord, got %+v", persisted)
+	}
+	originOrd := persisted[0].Ord
+
 	req1 := modelcall.CompletionRequest{
 		Model:            "claude-sonnet-4-6",
 		ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
 		Debug:            modelcall.RequestDebug{SessionID: sess.ID, AgentType: "coordinator", Purpose: "turn"},
 		Messages: []wire.Message{
 			{ID: "sys", Role: wire.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: wire.PromptCacheTierStanding},
-			{ID: "h1", Role: wire.MessageRoleUser, Content: historyText, PromptCacheBreakpoint: wire.PromptCacheTierHistory},
+			{ID: "h1", Ord: originOrd, Role: wire.MessageRoleUser, Content: historyText, PromptCacheBreakpoint: wire.PromptCacheTierHistory},
 		},
 	}
 	c1, err := fg.Complete(t.Context(), req1)
@@ -852,6 +902,20 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 	if c1.Usage.CacheCreationInputTokens == 0 || c1.Usage.CacheCreation1HInputTokens == 0 {
 		t.Fatalf("expected 1h + 5m cache writes on turn 1, got %+v", c1.Usage)
 	}
+
+	// Simulate the real coordinator tool turn persisting the assistant tool-call
+	// message AFTER foreground turn 1 returns and BEFORE durable park. This is an
+	// authorized suffix append (Ord > originOrd) and MUST NOT invalidate the parked prefix.
+	testutil.FailErr(t, "append assistant tool-call message before park", st.Transcript.AppendMessages(t.Context(), sess.ID, wire.Message{
+		ID:      "a1",
+		Role:    wire.MessageRoleAssistant,
+		Content: c1.Content,
+		ToolCalls: []wire.ToolCall{{
+			ID:   "tc-e2e-1",
+			Name: "command",
+			Args: map[string]any{"cmd": "go test ./..."},
+		}},
+	}))
 
 	// Park via real loopwake ProgramParking (durable host-managed wait).
 	parking := loopwake.ProgramParking{Subscriptions: coordRT.CoordinatorLoop().Subscriptions}
