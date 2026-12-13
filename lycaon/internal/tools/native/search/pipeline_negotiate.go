@@ -8,6 +8,7 @@ import (
 
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
@@ -69,12 +70,16 @@ func extractFzfPushdownSpec(inv *invocation, opts *fzf.HostOptions, query string
 		}
 	}
 
-	// Select the longest provably necessary ASCII subsequence across AND-terms,
-	// retaining that specific term's case sensitivity.
+	// Select the longest provably necessary ASCII subsequence, prefix, and
+	// exact-substring constraints across AND-terms, keeping each constraint's
+	// own case-sensitivity flag independently so mixed smart-case queries like
+	// '^a FOO' never apply FOO's case-sensitivity to '^a'.
 	bestSubseq := ""
 	bestCaseInsensitive := true
 	bestExactPrefix := ""
+	bestExactPrefixCI := true
 	bestExactSubstr := ""
+	bestExactSubstrCI := true
 	for _, tok := range fields {
 		if tok == "" || strings.HasPrefix(tok, "!") {
 			continue
@@ -105,9 +110,11 @@ func extractFzfPushdownSpec(inv *invocation, opts *fzf.HostOptions, query string
 		}
 		if isPrefix && len(norm) > len(bestExactPrefix) {
 			bestExactPrefix = norm
+			bestExactPrefixCI = ci
 		}
 		if (isExact || isPrefix) && len(norm) > len(bestExactSubstr) {
 			bestExactSubstr = norm
+			bestExactSubstrCI = ci
 		}
 	}
 	spec.RequiredSubseq = bestSubseq
@@ -120,7 +127,9 @@ func extractFzfPushdownSpec(inv *invocation, opts *fzf.HostOptions, query string
 	if isProvableTagField1Only(inv, opts) {
 		spec.Field1Required = bestSubseq
 		spec.ExactField1Prefix = bestExactPrefix
+		spec.PrefixCaseInsensitive = bestExactPrefixCI
 		spec.ExactField1Substr = bestExactSubstr
+		spec.SubstrCaseInsensitive = bestExactSubstrCI
 	}
 	return spec
 }
@@ -286,10 +295,26 @@ func (r *grepRun) tryRgFilesTypedPipeline(dirEntry entry) (bool, error) {
 		return false, nil
 	}
 
-	candidates, plan, declineWhy := r.collectRgTypedCandidates(it, dirEntry, catPath, catRel, delim, filter, cons)
+	candLedger := newRTMemoryLedger(r.inv.ctx, r.inv.owners.Revisions.Memory)
+	defer candLedger.close()
+
+	candidates, plan, declineWhy := r.collectRgTypedCandidates(it, dirEntry, catPath, catRel, delim, filter, cons, candLedger)
 	if declineWhy != "" {
 		sender.Decline(declineWhy)
 		return false, nil
+	}
+	// Recheck catalog/watcher coverage right before accepting so newly
+	// invalidated coverage falls back to ordinary traversal.
+	if it.Proof().Retired {
+		sender.Decline("coverage_invalidated_before_accept")
+		return false, nil
+	}
+	if r.inv.owners.PlanMode == PlanModeAuto {
+		cov := repochange.Coverage(catPath)
+		if !cov.Complete || cov.Faulted {
+			sender.Decline("coverage_invalidated_before_accept")
+			return false, nil
+		}
 	}
 	if acceptErr := sender.Accept(plan); acceptErr != nil {
 		return false, nil
@@ -322,6 +347,7 @@ func (r *grepRun) collectRgTypedCandidates(
 	delim byte,
 	filter func(string, bool) bool,
 	cons commandprogram.TypedPipeConsumerSpec,
+	candLedger *rtMemoryLedger,
 ) ([]commandprogram.TypedPipeRecord, commandprogram.TypedPipePlan, string) {
 	dirAdmit := map[string]bool{}
 	admitAncestors := func(targetRel string) (bool, error) {
@@ -422,6 +448,9 @@ func (r *grepRun) collectRgTypedCandidates(
 			idx := int32(logicalRecords)
 			logicalRecords++
 			if asciiSubseqMatch(disp, cons.RequiredSubseq, cons.CaseInsensitive) {
+				if memErr := candLedger.reserveHeld(int64(len(disp)) + 32); memErr != nil {
+					return nil, commandprogram.TypedPipePlan{}, "memory_limit_crossing"
+				}
 				candidates = append(candidates, commandprogram.TypedPipeRecord{
 					Raw:   []byte(disp),
 					Index: idx,
@@ -469,6 +498,9 @@ func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []
 		return false, nil
 	}
 
+	candLedger := newRTMemoryLedger(inv.ctx, inv.owners.Revisions.Memory)
+	defer candLedger.close()
+
 	var logicalBytes, materializedBytes int64
 	var candidates []commandprogram.TypedPipeRecord
 	streamLimit := inv.owners.streamBytes()
@@ -479,6 +511,34 @@ func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []
 			sender.Decline("canceled")
 			return false, nil //nolint:nilerr // fall back to generic execution on cancellation
 		}
+		if field1Only {
+			recLen := exactTagLineLen(e, opts.extFields, opts.lineNumber, opts.escape)
+			logicalBytes += recLen
+			if streamLimit > 0 && logicalBytes > streamLimit {
+				sender.Decline("stream_bytes_crossing")
+				return false, nil
+			}
+			if cons.RecordMaxBytes > 0 && recLen-1 > cons.RecordMaxBytes {
+				sender.Decline("record_bytes_crossing")
+				return false, nil
+			}
+			if !matchesReadtagsField1(e.Name, cons) {
+				continue
+			}
+			if memErr := candLedger.reserveHeld(recLen + 32); memErr != nil {
+				sender.Decline("memory_limit_crossing")
+				return false, nil
+			}
+			line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape)
+			raw := strings.TrimSuffix(line, "\n")
+			candidates = append(candidates, commandprogram.TypedPipeRecord{
+				Raw:   []byte(raw),
+				Index: int32(i),
+			})
+			materializedBytes += int64(len(line))
+			continue
+		}
+
 		relLine, memErr := ledger.reserve(estimateTagLineBytes(e, opts.extFields, opts.lineNumber, opts.escape))
 		if memErr != nil {
 			sender.Decline("memory_limit_crossing")
@@ -499,7 +559,11 @@ func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []
 			sender.Decline("record_bytes_crossing")
 			return false, nil
 		}
-		if matchesReadtagsPushdown(e.Name, raw, cons, field1Only) {
+		if asciiSubseqMatch(raw, cons.RequiredSubseq, cons.CaseInsensitive) {
+			if memErr := candLedger.reserveHeld(int64(len(raw)) + 32); memErr != nil {
+				sender.Decline("memory_limit_crossing")
+				return false, nil
+			}
 			candidates = append(candidates, commandprogram.TypedPipeRecord{
 				Raw:   []byte(raw),
 				Index: int32(i),
@@ -538,28 +602,145 @@ func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []
 	return true, sendErr
 }
 
-func matchesReadtagsPushdown(name, fullLine string, cons commandprogram.TypedPipeConsumerSpec, field1Only bool) bool {
-	if field1Only {
-		// Preserve non-ASCII names in the residual set for Unicode normalization.
-		for i := 0; i < len(name); i++ {
-			if name[i] >= 0x80 {
-				return true
-			}
+func matchesReadtagsField1(name string, cons commandprogram.TypedPipeConsumerSpec) bool {
+	// Preserve non-ASCII names in the residual set for Unicode normalization.
+	for i := 0; i < len(name); i++ {
+		if name[i] >= 0x80 {
+			return true
 		}
-		target := name
-		if cons.CaseInsensitive {
-			target = strings.ToLower(name)
+	}
+	if cons.ExactField1Prefix != "" && !hasASCIIPrefix(name, cons.ExactField1Prefix, cons.PrefixCaseInsensitive) {
+		return false
+	}
+	if cons.ExactField1Substr != "" && !containsASCIISubstr(name, cons.ExactField1Substr, cons.SubstrCaseInsensitive) {
+		return false
+	}
+	if cons.Field1Required != "" && !asciiSubseqMatch(name, cons.Field1Required, cons.CaseInsensitive) {
+		return false
+	}
+	return true
+}
+
+func hasASCIIPrefix(s, prefix string, caseInsensitive bool) bool {
+	if len(s) < len(prefix) {
+		return false
+	}
+	for i := 0; i < len(prefix); i++ {
+		c := s[i]
+		if caseInsensitive && c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
 		}
-		if cons.ExactField1Prefix != "" && !strings.HasPrefix(target, cons.ExactField1Prefix) {
+		if c != prefix[i] {
 			return false
 		}
-		if cons.ExactField1Substr != "" && !strings.Contains(target, cons.ExactField1Substr) {
-			return false
-		}
-		if cons.Field1Required != "" && !asciiSubseqMatch(name, cons.Field1Required, cons.CaseInsensitive) {
-			return false
-		}
+	}
+	return true
+}
+
+func containsASCIISubstr(s, substr string, caseInsensitive bool) bool {
+	n := len(substr)
+	if n == 0 {
 		return true
 	}
-	return asciiSubseqMatch(fullLine, cons.RequiredSubseq, cons.CaseInsensitive)
+	if len(s) < n {
+		return false
+	}
+	if !caseInsensitive {
+		return strings.Contains(s, substr)
+	}
+	limit := len(s) - n
+	for i := 0; i <= limit; i++ {
+		match := true
+		for j := 0; j < n; j++ {
+			c := s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != substr[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
+func exactTagLineLen(e tagEntry, extFields, lineNumber, escape bool) int64 {
+	var n int64
+	if escape {
+		n += int64(escapedTagValueLen(e.Name))
+		n += int64(escapedTagFilePathLen(e.File))
+	} else {
+		n += int64(len(e.Name)) + int64(len(e.File))
+	}
+	n += 2 // two '\t'
+	if e.HasNumericAddress {
+		n += int64(decimalIntLen(e.AddressLine))
+	} else {
+		n += int64(len(e.AddressPattern))
+	}
+	if extFields {
+		n += 2 // ;"
+		if e.Kind != "" {
+			n += 6 // \tkind:
+			if escape {
+				n += int64(escapedTagValueLen(e.Kind))
+			} else {
+				n += int64(len(e.Kind))
+			}
+		}
+		if e.FileScope {
+			n += 6 // \tfile:
+		}
+		if lineNumber && e.AddressLine > 0 {
+			n += 6 + int64(decimalIntLen(e.AddressLine)) // \tline:<digits>
+		}
+		for _, f := range e.Fields {
+			n += 2 + int64(len(f.Key)) // \t<key>:
+			if escape {
+				n += int64(escapedTagValueLen(f.Value))
+			} else {
+				n += int64(len(f.Value))
+			}
+		}
+	}
+	n++ // '\n'
+	return n
+}
+
+func escapedTagValueLen(s string) int {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c == '\\' || c < 0x20 || c == 0x7f {
+			return len(escapeTagValue(s))
+		}
+	}
+	return len(s)
+}
+
+func escapedTagFilePathLen(s string) int {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c == '\\' || c < 0x20 || c == 0x7f {
+			return len(escapeTagFilePath(s))
+		}
+	}
+	return len(s)
+}
+
+func decimalIntLen(v int64) int {
+	if v == 0 {
+		return 1
+	}
+	n := 0
+	if v < 0 {
+		n = 1
+		v = -v
+	}
+	for v > 0 {
+		n++
+		v /= 10
+	}
+	return n
 }

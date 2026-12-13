@@ -27,11 +27,13 @@ type TypedPipeRecord struct {
 type TypedPipeConsumerSpec struct {
 	Consumer          string
 	Delimiter         byte
-	RequiredSubseq    string
-	Field1Required    string
-	CaseInsensitive   bool
-	ExactField1Prefix string
-	ExactField1Substr string
+	RequiredSubseq        string
+	Field1Required        string
+	CaseInsensitive       bool
+	ExactField1Prefix     string
+	PrefixCaseInsensitive bool
+	ExactField1Substr     string
+	SubstrCaseInsensitive bool
 	Tail              int
 	Ansi              bool
 	RecordMaxBytes    int64
@@ -245,24 +247,50 @@ func (s *TypedPipeSender) Accept(plan TypedPipePlan) error {
 	neg := s.neg
 	pipe := neg.pipe
 
-	// Verify budget before accepting so quota crossings are reproduced identically.
-	if plan.LogicalBytes > 0 {
-		if err := pipe.budget.Charge(plan.LogicalBytes); err != nil {
-			neg.decline("logical_budget_exceeded")
-			return err
-		}
-	}
-
-	pipe.mu.Lock()
-	pipe.completion.InputBytes += plan.LogicalBytes
-	pipe.completion.EmittedBytes += plan.LogicalBytes
-	pipe.mu.Unlock()
-
 	neg.mu.Lock()
 	if neg.decided {
 		neg.mu.Unlock()
 		return io.ErrClosedPipe
 	}
+
+	pipe.mu.Lock()
+	select {
+	case <-pipe.done:
+		pipe.mu.Unlock()
+		neg.decided = true
+		neg.accepted = false
+		neg.declineWhy = "pipe_closed"
+		planSink := neg.consSpec.PlanSink
+		close(neg.decisionCh)
+		neg.mu.Unlock()
+		if planSink != nil {
+			planSink(TypedPipePlan{Mode: "generic", Reason: "pipe_closed"})
+		}
+		return io.ErrClosedPipe
+	default:
+	}
+
+	// Charge budget only after verifying the pipe and negotiation are still open.
+	if plan.LogicalBytes > 0 {
+		if err := pipe.budget.Charge(plan.LogicalBytes); err != nil {
+			pipe.mu.Unlock()
+			neg.decided = true
+			neg.accepted = false
+			neg.declineWhy = "logical_budget_exceeded"
+			planSink := neg.consSpec.PlanSink
+			close(neg.decisionCh)
+			neg.mu.Unlock()
+			if planSink != nil {
+				planSink(TypedPipePlan{Mode: "generic", Reason: "logical_budget_exceeded"})
+			}
+			return err
+		}
+	}
+
+	pipe.completion.InputBytes += plan.LogicalBytes
+	pipe.completion.EmittedBytes += plan.LogicalBytes
+	pipe.mu.Unlock()
+
 	neg.decided = true
 	neg.accepted = true
 	neg.plan = plan

@@ -458,3 +458,41 @@ func TestIndexedPipelineAutoModeSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestIndexedPipelineMixedSmartCaseOrientationsAndOverrides(t *testing.T) {
+	envOn, catOn := newIndexedPipelineEnv(t, search.PlanModeForceOn, 0, nil)
+	envOff, _ := newIndexedPipelineEnv(t, search.PlanModeForceOff, 0, nil)
+
+	src := "package p\n\nfunc AFOO() int { return 1 }\nfunc aFOO() int { return 2 }\nfunc A_foo() int { return 3 }\nfunc a_foo() int { return 4 }\nfunc A_FOO() int { return 5 }\n"
+	for _, dir := range []string{envOn.Dir, envOff.Dir} {
+		testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(dir, "pkg"), 0o755))
+		testutil.FailErr(t, "write smartcase.go", os.WriteFile(filepath.Join(dir, "pkg", "smartcase.go"), []byte(src), 0o644))
+	}
+	warmCatalogForEnv(t, catOn, envOn)
+
+	for _, tc := range []struct {
+		name    string
+		cmd     string
+		wantHit string
+	}{
+		{name: "lower_prefix_upper_subseq", cmd: `readtags --project-tags -l -e -n | fzf -n 1 -f '^a FOO'`, wantHit: "AFOO"},
+		{name: "upper_prefix_lower_subseq", cmd: `readtags --project-tags -l -e -n | fzf -n 1 -f '^A foo'`, wantHit: "A_foo"},
+		{name: "explicit_ignore_case", cmd: `readtags --project-tags -l -e -n | fzf -n 1 -i -f '^a FOO'`, wantHit: "a_foo"},
+		{name: "explicit_respect_case", cmd: `readtags --project-tags -l -e -n | fzf -n 1 +i -f '^a FOO'`, wantHit: "aFOO"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outOn, errOn := envOn.Call(t, context.Background(), tc.cmd)
+			outOff, errOff := envOff.Call(t, context.Background(), tc.cmd)
+			testutil.FailErr(t, "on", errOn)
+			testutil.FailErr(t, "off", errOff)
+			resOn, resOff := decodePipeOutcome(t, outOn), decodePipeOutcome(t, outOff)
+			if resOn.Status != resOff.Status || resOn.Stdout != resOff.Stdout || resOn.Stderr != resOff.Stderr {
+				t.Fatalf("parity mismatch:\nON:  status=%d stdout=%q stderr=%q\nOFF: status=%d stdout=%q stderr=%q",
+					resOn.Status, resOn.Stdout, resOn.Stderr, resOff.Status, resOff.Stdout, resOff.Stderr)
+			}
+			if !strings.Contains(resOn.Stdout, tc.wantHit) {
+				t.Fatalf("missing %q in %q", tc.wantHit, resOn.Stdout)
+			}
+		})
+	}
+}
