@@ -142,6 +142,16 @@ func (d ApprovalAuthorityDelta) validateFields() error {
 			seen[entry.Path] = true
 		}
 	}
+	if len(d.CheckedPathIdentities) != 0 {
+		if d.Kind != AuthorityGrant || !d.hasGrant() || d.Grant.Predicate.Category != ApprovalGrantCategoryPath || d.Grant.Predicate.Path == nil {
+			return fmt.Errorf("checked path identities require a path grant predicate")
+		}
+		for path, identity := range d.CheckedPathIdentities {
+			if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.TrimSpace(identity) == "" {
+				return fmt.Errorf("checked path identity entry is invalid")
+			}
+		}
+	}
 	return nil
 }
 

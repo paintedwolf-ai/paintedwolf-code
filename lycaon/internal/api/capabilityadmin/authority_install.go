@@ -63,6 +63,7 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 			grant.TTLSeconds = delta.TTLSeconds
 		}
 		var undoEntries func()
+		ops := defaultPathAccessOps(s.pathOps)
 		if len(delta.CreateDirectories) > 0 {
 			if grant.Predicate.Path == nil || grant.Predicate.Path.Access != pathgrant.AccessWrite {
 				return nil, fmt.Errorf("creation requires a write path predicate")
@@ -75,13 +76,19 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 					return nil, nil
 				}
 			}
-			createdIDs, createdFiles, undo, err := realizeApprovedCreations(ctx, delta.CreateDirectories, []string{grant.Predicate.Path.Path})
+			createdIDs, createdFiles, undo, err := realizeApprovedCreations(ctx, delta.CreateDirectories, []string{grant.Predicate.Path.Path}, ops)
 			if err != nil {
 				return nil, err
 			}
 			undoEntries = undo
 			if id := createdIDs[grant.Predicate.Path.Path]; id != "" && !createdFiles[grant.Predicate.Path.Path] {
 				grant.DirectoryIdentity = id
+			}
+		} else if grant.Predicate.Path != nil && !hitl.RestoringChatGrant(ctx) {
+			if expectedID := delta.CheckedPathIdentities[grant.Predicate.Path.Path]; expectedID != "" {
+				if err := revalidateCheckedPath(grant.Predicate.Path.Path, grant.Predicate.Path.Tree, expectedID, ops); err != nil {
+					return nil, err
+				}
 			}
 		}
 		if !grant.Unavailable && len(grant.SocketTargets()) > 0 {

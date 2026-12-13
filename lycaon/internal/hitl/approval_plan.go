@@ -236,8 +236,9 @@ type ApprovalAuthorityDelta struct {
 	Kind  AuthorityDeltaKind `json:"kind"`
 	Grant *ApprovalGrant     `json:"grant,omitempty"`
 	// ChatSessionID is the chat that chat-lifetime authority belongs to.
-	ChatSessionID     string                      `json:"chat_session_id,omitempty"`
-	CreateDirectories []ApprovedWriteRootCreation `json:"create_directories,omitempty,omitzero"`
+	ChatSessionID         string                      `json:"chat_session_id,omitempty"`
+	CreateDirectories     []ApprovedWriteRootCreation `json:"create_directories,omitempty,omitzero"`
+	CheckedPathIdentities map[string]string           `json:"checked_path_identities,omitempty"`
 	// AskQuiet carries the quiet key/label installed by a quiet option.
 	AskQuiet *AskQuietDelta `json:"ask_quiet,omitempty"`
 	// TrustDestination carries the provider trust installed by a trust option.

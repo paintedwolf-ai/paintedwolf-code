@@ -93,6 +93,7 @@ type Installation struct {
 	Gate        hitl.ApprovalGate
 	LLMService  *llm.Service
 	authorityMu *sync.Mutex
+	pathOps     *pathAccessOps
 }
 
 type Inventory struct {

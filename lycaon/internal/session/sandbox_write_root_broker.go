@@ -187,9 +187,19 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	if len(pathSubject.Create) > 0 {
 		var createErr error
 		creations, createErr = hitl.ApprovedCreationsForSubject(pathSubject)
-		if createErr != nil && in.CreateDirectory {
+		if createErr != nil {
+			if in.AfterRefusal {
+				return out, nil
+			}
 			return out, createErr
 		}
+	}
+	identities, idErr := hitl.CapturePathIdentities(pathSubject)
+	if idErr != nil {
+		if in.AfterRefusal {
+			return out, nil
+		}
+		return out, idErr
 	}
 	// The posture decides whether declared authority needs a prompt.
 	target := &gate.FileTarget{
@@ -246,7 +256,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		}, nil
 	}
 
-	return b.raiseWriteRootCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, pathSubject, subject, decision, approvalMatches, creations)
+	return b.raiseWriteRootCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, pathSubject, subject, decision, approvalMatches, creations, identities)
 }
 
 // writeRootAskSubject builds the reviewed subject. ok is false when the
@@ -314,6 +324,7 @@ func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 	decision *gate.Decision,
 	approvalMatches []hitl.ApprovalRuleMatch,
 	creations []hitl.ApprovedWriteRootCreation,
+	identities map[string]string,
 ) (command.SandboxWriteRootResult, error) {
 	proposed := pathSubject.Path
 	reviewKey := proposed
@@ -330,7 +341,7 @@ func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 		ProjectID:     in.ProjectID, Tool: "write_root",
 		AskFamily: authzledger.AskFamilyWriteRoot, CheckpointLabel: "write-root",
 		BuildCard: func() (sandboxAskCard, error) {
-			return b.buildWriteRootCard(in, invokingSessionID, rootSessionID, projectDir, pathSubject, subject, decision, approvalMatches, creations)
+			return b.buildWriteRootCard(in, invokingSessionID, rootSessionID, projectDir, pathSubject, subject, decision, approvalMatches, creations, identities)
 		},
 	})
 	if err != nil || !resolved.Answered {
@@ -367,6 +378,7 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 	decision *gate.Decision,
 	approvalMatches []hitl.ApprovalRuleMatch,
 	creations []hitl.ApprovedWriteRootCreation,
+	identities map[string]string,
 ) (sandboxAskCard, error) {
 	proposed := pathSubject.Path
 	summary := sandboxAskCommandSummary(in.Command)
@@ -412,6 +424,7 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 		hitl.WithPathDecision(decision),
 		hitl.WithPathPresentation(toolName, summary, band, code, approvalMatches),
 		hitl.WithPathCreations(pathSubject.Path, creations),
+		hitl.WithPathIdentities(pathSubject.Path, identities),
 		hitl.WithPathQuietOptions(quietOptions),
 		hitl.WithPathAfterRefusal(in.AfterRefusal),
 	)

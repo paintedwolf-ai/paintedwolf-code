@@ -2,19 +2,65 @@ package capabilityadmin
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 )
+
+type pathAccessOps struct {
+	evalSymlinks       func(string) (string, error)
+	lstat              func(string) (os.FileInfo, error)
+	entryIdentity      func(string) (string, error)
+	openDir            func(string) (*os.File, error)
+	mkdirApproved      func(fseffect.Location, string) (string, func(), error)
+	createApprovedFile func(fseffect.Location, string, os.FileMode) (string, func(), error)
+}
+
+func defaultPathAccessOps(override *pathAccessOps) pathAccessOps {
+	ops := pathAccessOps{
+		evalSymlinks:       filepath.EvalSymlinks,
+		lstat:              os.Lstat,
+		entryIdentity:      fspath.EntryIdentity,
+		openDir:            os.Open,
+		mkdirApproved:      fseffect.MkdirApproved,
+		createApprovedFile: fseffect.CreateApprovedFile,
+	}
+	if override == nil {
+		return ops
+	}
+	if override.evalSymlinks != nil {
+		ops.evalSymlinks = override.evalSymlinks
+	}
+	if override.lstat != nil {
+		ops.lstat = override.lstat
+	}
+	if override.entryIdentity != nil {
+		ops.entryIdentity = override.entryIdentity
+	}
+	if override.openDir != nil {
+		ops.openDir = override.openDir
+	}
+	if override.mkdirApproved != nil {
+		ops.mkdirApproved = override.mkdirApproved
+	}
+	if override.createApprovedFile != nil {
+		ops.createApprovedFile = override.createApprovedFile
+	}
+	return ops
+}
 
 func realizeApprovedCreations(
 	ctx context.Context,
 	entries []hitl.ApprovedWriteRootCreation,
 	roots []string,
+	ops pathAccessOps,
 ) (map[string]string, map[string]bool, func(), error) {
 	createdIDs := make(map[string]string, len(entries))
 	createdFiles := make(map[string]bool, len(entries))
@@ -33,7 +79,7 @@ func realizeApprovedCreations(
 		if parentID == "" {
 			parentID = createdIDs[filepath.Dir(entry.Path)]
 		}
-		id, undo, err := realizeApprovedEntry(ctx, entry, parentID)
+		id, undo, err := realizeApprovedEntry(ctx, entry, parentID, ops)
 		if err != nil {
 			undoEntries()
 			return nil, nil, nil, err
@@ -60,7 +106,8 @@ func creationCoveredByRoots(entry hitl.ApprovedWriteRootCreation, roots []string
 	}
 	return false
 }
-func realizeApprovedEntry(ctx context.Context, entry hitl.ApprovedWriteRootCreation, parentID string) (string, func(), error) {
+
+func realizeApprovedEntry(ctx context.Context, entry hitl.ApprovedWriteRootCreation, parentID string, ops pathAccessOps) (string, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return "", nil, err
 	}
@@ -76,9 +123,32 @@ func realizeApprovedEntry(ctx context.Context, entry hitl.ApprovedWriteRootCreat
 			return "", nil, fmt.Errorf("approved directory no longer passes the write boundary")
 		}
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(entry.Path))
-	if err != nil || filepath.Join(parent, filepath.Base(entry.Path)) != entry.Path {
-		return "", nil, fmt.Errorf("approved creation parent changed")
+	parentDir := filepath.Dir(entry.Path)
+	parentInfo, lstatErr := ops.lstat(parentDir)
+	if lstatErr != nil {
+		return "", nil, classifyParentError(parentDir, lstatErr)
+	}
+	if parentInfo.Mode()&os.ModeSymlink != 0 {
+		return "", nil, &hitl.PathAccessRecoveryError{
+			Reason: hitl.PathRecoverySymlinkSubstituted,
+			Path:   parentDir,
+		}
+	}
+	if !parentInfo.IsDir() {
+		return "", nil, &hitl.PathAccessRecoveryError{
+			Reason: hitl.PathRecoveryParentReplaced,
+			Path:   parentDir,
+		}
+	}
+	parent, err := ops.evalSymlinks(parentDir)
+	if err != nil {
+		return "", nil, classifyParentError(parentDir, err)
+	}
+	if filepath.Join(parent, filepath.Base(entry.Path)) != entry.Path {
+		return "", nil, &hitl.PathAccessRecoveryError{
+			Reason: hitl.PathRecoverySymlinkSubstituted,
+			Path:   parentDir,
+		}
 	}
 	if hitl.RestoringChatGrant(ctx) {
 		return "", nil, fmt.Errorf("created entry authority requires fresh review after restart")
@@ -89,15 +159,115 @@ func realizeApprovedEntry(ctx context.Context, entry hitl.ApprovedWriteRootCreat
 		if confine.ClassifyBlockedWrite(entry.Path).Kind != confine.WriteSubjectOrdinary {
 			mode = 0o600
 		}
-		identity, undo, err := fseffect.CreateApprovedFile(loc, parentID, mode)
+		identity, undo, err := ops.createApprovedFile(loc, parentID, mode)
 		if err != nil {
-			return "", nil, fmt.Errorf("create approved file: %w", err)
+			return "", nil, classifyCreationError(entry.Path, err)
 		}
 		return identity, undo, nil
 	}
-	identity, undo, err := fseffect.MkdirApproved(loc, parentID)
+	identity, undo, err := ops.mkdirApproved(loc, parentID)
 	if err != nil {
-		return "", nil, fmt.Errorf("create approved directory: %w", err)
+		return "", nil, classifyCreationError(entry.Path, err)
 	}
 	return identity, undo, nil
+}
+
+// revalidateCheckedPath verifies that an existing path bound at offer time
+// still exists, is accessible, has not been replaced or substituted with a
+// symlink, and retains its checked filesystem identity before a grant persists.
+func revalidateCheckedPath(path string, tree bool, expectedID string, ops pathAccessOps) error {
+	if expectedID == "" {
+		return nil
+	}
+	info, err := ops.lstat(path)
+	if err != nil {
+		return classifyTargetError(path, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return &hitl.PathAccessRecoveryError{
+			Reason: hitl.PathRecoverySymlinkSubstituted,
+			Path:   path,
+		}
+	}
+	if tree && !info.IsDir() {
+		return &hitl.PathAccessRecoveryError{
+			Reason: hitl.PathRecoveryTargetReplaced,
+			Path:   path,
+		}
+	}
+	resolved, err := ops.evalSymlinks(path)
+	if err != nil {
+		return classifyTargetError(path, err)
+	}
+	if resolved != path {
+		return &hitl.PathAccessRecoveryError{
+			Reason: hitl.PathRecoverySymlinkSubstituted,
+			Path:   path,
+		}
+	}
+	actualID, err := ops.entryIdentity(path)
+	if err != nil {
+		return classifyTargetError(path, err)
+	}
+	if actualID != expectedID {
+		return &hitl.PathAccessRecoveryError{
+			Reason: hitl.PathRecoveryTargetReplaced,
+			Path:   path,
+		}
+	}
+	if tree {
+		f, openErr := ops.openDir(path)
+		if openErr != nil {
+			return classifyTargetError(path, openErr)
+		}
+		_ = f.Close()
+	}
+	return nil
+}
+
+func classifyParentError(parentPath string, err error) error {
+	switch {
+	case errors.Is(err, fseffect.ErrSymlink):
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoverySymlinkSubstituted, Path: parentPath, Err: err}
+	case errors.Is(err, fseffect.ErrPostcondition):
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoveryParentReplaced, Path: parentPath, Err: err}
+	case errors.Is(err, fs.ErrNotExist):
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoveryParentMissing, Path: parentPath, Err: err}
+	case errors.Is(err, fs.ErrPermission):
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoveryParentInaccessible, Path: parentPath, Err: err}
+	default:
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoveryUnavailable, Path: parentPath, Err: err}
+	}
+}
+
+func classifyCreationError(targetPath string, err error) error {
+	switch {
+	case errors.Is(err, fseffect.ErrSymlink):
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoverySymlinkSubstituted, Path: targetPath, Err: err}
+	case errors.Is(err, fseffect.ErrPostcondition):
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoveryParentReplaced, Path: targetPath, Err: err}
+	case errors.Is(err, fs.ErrNotExist):
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoveryParentMissing, Path: targetPath, Err: err}
+	case errors.Is(err, fs.ErrPermission):
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoveryParentInaccessible, Path: targetPath, Err: err}
+	case errors.Is(err, fs.ErrExist):
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoveryAlreadyExists, Path: targetPath, Err: err}
+	default:
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoveryCreateFailed, Path: targetPath, Err: err}
+	}
+}
+
+func classifyTargetError(targetPath string, err error) error {
+	switch {
+	case errors.Is(err, fseffect.ErrSymlink):
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoverySymlinkSubstituted, Path: targetPath, Err: err}
+	case errors.Is(err, fseffect.ErrPostcondition):
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoveryTargetReplaced, Path: targetPath, Err: err}
+	case errors.Is(err, fs.ErrNotExist):
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoveryTargetMissing, Path: targetPath, Err: err}
+	case errors.Is(err, fs.ErrPermission):
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoveryTargetInaccessible, Path: targetPath, Err: err}
+	default:
+		return &hitl.PathAccessRecoveryError{Reason: hitl.PathRecoveryUnavailable, Path: targetPath, Err: err}
+	}
 }
