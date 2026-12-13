@@ -1,4 +1,5 @@
 import type { WorkflowRun } from "../api/types.ts";
+import { WORKFLOW_RUN_STATUS } from "../api/vocab.generated.ts";
 
 export function runsByIdMap(runs: readonly WorkflowRun[]): Map<string, WorkflowRun> {
   return new Map(runs.map((r) => [r.id, r]));
@@ -32,7 +33,7 @@ export function resolveLeafRun(
   const liveAmbient = runs.find(
     (r) =>
       isSessionCreateAttachRun(r) &&
-      (r.status === "running" || r.status === "paused"),
+      (r.status === WORKFLOW_RUN_STATUS.RUNNING || r.status === WORKFLOW_RUN_STATUS.PAUSED),
   );
   if (liveAmbient) return liveAmbient;
 

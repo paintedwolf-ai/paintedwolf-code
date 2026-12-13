@@ -1,14 +1,15 @@
 import { LycaonApiError } from "../api/http.ts";
 import { ClientNoticeError } from "./client-notices.ts";
 import { BackendTransportError } from "../platform/connection/request-connectivity.ts";
+import { API_ERROR_CODE } from "../api/vocab.generated.ts";
 
 /** Connectivity belongs to the stop screen; admission refusals are the transport's to absorb. */
 export function shouldReportToNoticeRail(err: unknown): boolean {
   if (err instanceof LycaonApiError) {
     return (
-      err.code !== "rate_limited" &&
-      err.code !== "source_view_not_found" &&
-      err.code !== "source_workspace_mismatch"
+      err.code !== API_ERROR_CODE.RATE_LIMITED &&
+      err.code !== API_ERROR_CODE.SOURCE_VIEW_NOT_FOUND &&
+      err.code !== API_ERROR_CODE.SOURCE_WORKSPACE_MISMATCH
     );
   }
   if (err instanceof BackendTransportError) {

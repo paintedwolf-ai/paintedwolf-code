@@ -12,6 +12,7 @@ import { invokeCommand } from "../shortcuts/dispatcher.ts";
 import { isNativeUIHandlerId } from "./native-ui-handlers.generated.ts";
 import { evaluateCondition } from "./conditions.ts";
 import { liveShellFactLookup } from "./shell-facts.ts";
+import { CONTRIBUTION_EXECUTOR, CONTRIBUTION_INVOCATION_SCOPE } from "../api/vocab.generated.ts";
 
 export type UIEffectSink = {
   navigate: (destination: string) => void;
@@ -116,7 +117,7 @@ export async function dispatchContributionCommand(
     return { ok: false, reason: "input_required" };
   }
 
-  if (command.executor === "den") {
+  if (command.executor === CONTRIBUTION_EXECUTOR.DEN) {
     const handlerId = command.handler_id ?? "";
     if (!isNativeUIHandlerId(handlerId)) {
       return { ok: false, reason: "handler_missing" };
@@ -151,7 +152,7 @@ export async function dispatchContributionCommand(
   };
   try {
     let response;
-    if (command.invocation === "session") {
+    if (command.invocation === CONTRIBUTION_INVOCATION_SCOPE.SESSION) {
       if (!deps.sessionId) return { ok: false, reason: "no_session" };
       response = await deps.client.invokeSessionCommand(deps.sessionId, command.id, req);
     } else {

@@ -1,4 +1,5 @@
 import type { SearchIssue, SearchResponse, SourceIndexRootCoverage } from "../api/types.ts";
+import { SOURCE_INDEX_STATE } from "../api/vocab.generated.ts";
 
 /** Both search lanes share one coverage summary. */
 export function searchCoverageNote(
@@ -59,8 +60,8 @@ function sourceIndexIssues(roots: readonly SourceIndexRootCoverage[]): SearchIss
   const issues: SearchIssue[] = [];
   for (const root of roots) {
     const add = (reason: SearchIssue["reason"], count = 1) => issues.push({ executor: "code", reason, count });
-    if (root.error || root.state === "failed") add(root.state === "ready" ? "catalog_refresh_failed" : "executor_error");
-    else if (!root.discovery_complete) add(root.state === "ready" ? "catalog_incomplete" : "catalog_warming");
+    if (root.error || root.state === SOURCE_INDEX_STATE.FAILED) add(root.state === SOURCE_INDEX_STATE.READY ? "catalog_refresh_failed" : "executor_error");
+    else if (!root.discovery_complete) add(root.state === SOURCE_INDEX_STATE.READY ? "catalog_incomplete" : "catalog_warming");
     else if (root.refreshing) add("catalog_refreshing");
     if (root.bounded_directories) add("catalog_bounded", root.bounded_directories);
     if (root.failed_directories) add("catalog_failed", root.failed_directories);

@@ -14,6 +14,7 @@ import {
   type StartFailureRecovery,
 } from "./client-notices.generated.ts";
 import { formatBytes } from "../format/format-bytes.ts";
+import { NOTICE_TIER } from "../api/vocab.generated.ts";
 
 /** Start-failure recoveries are defined by the client-notice catalog; the rest by the stops below. */
 export type CriticalStopRecovery =
@@ -283,5 +284,5 @@ export function resolveCriticalStop(
 function firstCatastrophicProbe(
   report: PreflightReport | undefined,
 ): PreflightProbe | undefined {
-  return report?.probes.find((probe) => probe.tier === "catastrophic");
+  return report?.probes.find((probe) => probe.tier === NOTICE_TIER.CATASTROPHIC);
 }
