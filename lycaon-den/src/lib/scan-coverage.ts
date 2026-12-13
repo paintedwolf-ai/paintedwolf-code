@@ -1,4 +1,4 @@
-import { formatScanStatus } from "./scan-display.ts";
+import { formatScanStatus, isTerminalScanStatus } from "./scan-display.ts";
 import type {
   CodeScan,
   CodeScanStatus,
@@ -214,19 +214,11 @@ export function fullPassMemberMeasured(member: SecurityFullPassMember): boolean 
   return member.scan != null && (member.scan.progress != null || member.scan.status === "complete");
 }
 
-const TERMINAL_SCAN_STATUSES: ReadonlySet<CodeScanStatus> = new Set([
-  "complete",
-  "failed",
-  "timed_out",
-  "canceled",
-  "superseded",
-]);
-
 /** Members with no work left in the pass: a run that ended, or a scanner that left before it started. */
 export function fullPassDoneMembers(pass: SecurityFullPass): number {
   return pass.members.filter((member) =>
     member.phase === "not_started" ||
-    (member.scan != null && TERMINAL_SCAN_STATUSES.has(member.scan.status)),
+    (member.scan != null && isTerminalScanStatus(member.scan.status)),
   ).length;
 }
 

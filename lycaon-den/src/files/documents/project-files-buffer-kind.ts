@@ -6,9 +6,21 @@ import type {
 export const FILE_BUFFER_KINDS = ["text", "image", "info", "diff", "diffs", "walk", "trust", "chat", "briefing"] as const;
 export type FileBufferKind = typeof FILE_BUFFER_KINDS[number];
 
+const COMPOSED_BUFFER_KIND = {
+  text: false,
+  image: false,
+  info: false,
+  diff: true,
+  diffs: true,
+  walk: true,
+  trust: true,
+  chat: true,
+  briefing: true,
+} as const satisfies Record<FileBufferKind, boolean>;
+
 /** A pane the stage composes itself, with no file document behind it. */
 export function isComposedBufferKind(kind: FileBufferKind): kind is "diff" | "diffs" | "walk" | "trust" | "chat" | "briefing" {
-  return kind === "diff" || kind === "diffs" || kind === "walk" || kind === "trust" || kind === "chat" || kind === "briefing";
+  return COMPOSED_BUFFER_KIND[kind];
 }
 
 type WorkerFileAddress = { kind?: FileBufferKind; workspaceKey?: string | null; jobId?: string | null };

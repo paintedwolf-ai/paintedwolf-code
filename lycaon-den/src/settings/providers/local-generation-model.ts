@@ -1,4 +1,5 @@
 import type { LocalGenerationStatus, ProviderMeta } from "../../api/types.ts";
+import { isLocalRuntimeStateBusy } from "../../api/vocab-groups.generated.ts";
 
 const STATES = {
   downloading: { label: "Installing", detail: "The model is being installed on this device." },
@@ -34,7 +35,7 @@ export function localGenerationView(provider: Pick<ProviderMeta, "local_runtime"
     action,
     actionLabel: action === "repair" ? "Repair model" : state === "idle" ? "Load model" : "Try again",
     reinstall: action === "reinstall",
-    busy: state === "loading" || state === "repairing" || state === "downloading",
+    busy: isLocalRuntimeStateBusy(state),
   };
 }
 

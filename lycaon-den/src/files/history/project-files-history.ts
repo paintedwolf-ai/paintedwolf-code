@@ -2,6 +2,7 @@ import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeSourceHistoryConflict } from "../../api/vocab-groups.generated.ts";
 import type {
   SourceChange,
   SourceHistoryAction,
@@ -99,7 +100,7 @@ export async function retryProjectSourceHistory(
 
 export function sourceHistoryErrorMessage(error: unknown): string {
   if (error instanceof LycaonApiError) {
-    if (error.code === "source_history_changed" || error.code === "source_mutation_diverged") {
+    if (isApiErrorCodeSourceHistoryConflict(error.code)) {
       return "Files changed on disk. Review the current tree before trying again.";
     }
     if (error.message.trim()) return error.message.trim();

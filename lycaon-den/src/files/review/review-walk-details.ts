@@ -4,6 +4,7 @@ import type {
   SourceReaderEndpoint,
   SourceWalkEffect,
 } from "../../api/types.ts";
+import { isSourceContentAvailabilityRestorable } from "../../api/vocab-groups.generated.ts";
 import { countLabel } from "./review-model.ts";
 import {
   comparisonEndpoints,
@@ -33,7 +34,7 @@ type ReviewWalkFileProgress = {
 };
 
 function readable(side: SourceReaderEndpoint): boolean {
-  return side.availability === "available" || side.availability === "absent";
+  return isSourceContentAvailabilityRestorable(side.availability);
 }
 
 function areaLocation(start: number, end: number): string {
@@ -50,7 +51,7 @@ function availabilityNote(endpoints: { before: SourceReaderEndpoint; after: Sour
   ];
   if (availability.includes("binary")) return "This step changes a binary file.";
   if (availability.includes("directory")) return "This step changes a directory.";
-  if (availability.some((value) => value !== "available" && value !== "absent")) {
+  if (availability.some((value) => !isSourceContentAvailabilityRestorable(value))) {
     return "Line-level details are unavailable for this step.";
   }
   return null;

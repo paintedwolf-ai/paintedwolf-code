@@ -65,14 +65,16 @@ function promptActionsFor(scope: NoticeScope | undefined): SessionPromptActions 
   return stack?.[stack.length - 1] ?? null;
 }
 
+const NOTICE_ACTIONS = {
+  open_ai_providers: true,
+  retry_contribution_frame: true,
+  prompt_retry: true,
+  prompt_keep_going: true,
+  prompt_rewind_and_retry: true,
+} as const satisfies Record<NoticeAction, true>;
+
 function isNoticeAction(value: string): value is NoticeAction {
-  return (
-    value === "open_ai_providers" ||
-    value === "retry_contribution_frame" ||
-    value === "prompt_retry" ||
-    value === "prompt_keep_going" ||
-    value === "prompt_rewind_and_retry"
-  );
+  return Object.hasOwn(NOTICE_ACTIONS, value);
 }
 
 function actionFor(

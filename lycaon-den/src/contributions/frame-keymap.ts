@@ -16,15 +16,15 @@ import { contributionFrame } from "./contribution-store.ts";
 import { evaluateCondition } from "./conditions.ts";
 import { liveShellFactLookup } from "./shell-facts.ts";
 
-const SCOPES: readonly CommandScope[] = [
-  "global",
-  "files",
-  "composer",
-  "overlay",
-];
+const COMMAND_SCOPES = {
+  global: true,
+  files: true,
+  composer: true,
+  overlay: true,
+} as const satisfies Record<CommandScope, true>;
 
 function isScope(value: string): value is CommandScope {
-  return (SCOPES as readonly string[]).includes(value);
+  return Object.hasOwn(COMMAND_SCOPES, value);
 }
 
 /** Builds declaration-specific keymap input for one platform. */

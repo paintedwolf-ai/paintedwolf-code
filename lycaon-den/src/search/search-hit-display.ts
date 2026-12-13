@@ -1,6 +1,7 @@
 import type { SearchHit } from "../api/types.ts";
 import { formatSentenceCase } from "../format/format-sentence-case.ts";
 import { highlightIndexes } from "../files/tree/file-inventory.ts";
+import { SEARCH_HIT_KIND_META, normalizeSearchHitKind } from "./search-result-types.ts";
 
 export type SearchHitPreviewFormat = "prose" | "code" | "json";
 
@@ -44,57 +45,25 @@ function unescapeJsonish(text: string): string {
 }
 
 function kindDisplayLabel(hit: SearchHit): string {
-  const kind = hit.hit_kind.trim().toLowerCase();
-  switch (kind) {
-    case "symbol":
-      return hit.symbol_kind ? formatSentenceCase(hit.symbol_kind) : "Symbol";
-    case "finding":
-      return "Finding";
-    case "code":
-      return "Code";
-    case "file":
-      return "File";
-    case "message":
-      return "Message";
-    case "evidence":
-      return "Evidence";
-    case "claim":
-      return "Claim";
-    case "tool":
-      return "Tool";
-    case "web":
-      return "Web";
-    case "artifact":
-      return "Artifact";
-    case "outcome":
-      return "Outcome";
-    default:
-      return kind ? formatSentenceCase(kind) : "Hit";
+  const kind = normalizeSearchHitKind(hit.hit_kind);
+  if (kind === "symbol") {
+    return hit.symbol_kind ? formatSentenceCase(hit.symbol_kind) : SEARCH_HIT_KIND_META.symbol.label;
   }
+  if (kind) return SEARCH_HIT_KIND_META[kind].label;
+  const raw = hit.hit_kind.trim().toLowerCase();
+  return raw ? formatSentenceCase(raw) : "Hit";
 }
 
 function openLabelFor(hit: SearchHit): string {
-  const kind = hit.hit_kind.toLowerCase();
-  if (
-    kind === "code" ||
-    kind === "symbol" ||
-    kind === "file" ||
-    kind === "finding" ||
-    kind === "web" ||
-    kind === "artifact"
-  ) {
+  const kind = normalizeSearchHitKind(hit.hit_kind);
+  if (kind) {
+    if (SEARCH_HIT_KIND_META[kind].openTarget === "chat") return "Open in chat";
+    if (kind === "outcome" || kind === "network") {
+      return hit.session_id ? "Open in chat" : "Open";
+    }
     return "Open";
   }
-  if (
-    kind === "evidence" ||
-    kind === "claim" ||
-    kind === "message" ||
-    kind === "tool" ||
-    hit.session_id
-  ) {
-    return "Open in chat";
-  }
-  return "Open";
+  return hit.session_id ? "Open in chat" : "Open";
 }
 
 function previewFromText(
@@ -120,24 +89,20 @@ function previewFromText(
 
 function previewForHit(hit: SearchHit): SearchHitDisplay["preview"] {
   const snippet = (hit.snippet ?? "").trim();
-  switch (hit.hit_kind.toLowerCase()) {
-    case "file":
-      return undefined;
-    case "code":
-    case "symbol":
-      return previewFromText(snippet, "code");
-    case "tool": {
-      const detail = hit.context?.trim() || hit.path?.trim();
-      const lines = [
-        `${hit.source === "message" ? "Recorded input to" : "Recorded output from"} ${softTitle(hit.title)}.`,
-        detail ? softTitle(detail) : undefined,
-        hit.handle?.trim() ? `Evidence: ${hit.handle.trim()}` : undefined,
-      ];
-      return { format: "prose", text: lines.filter(Boolean).join("\n") };
-    }
-    default:
-      return previewFromText(snippet);
+  const kind = normalizeSearchHitKind(hit.hit_kind);
+  const previewKind = kind ? SEARCH_HIT_KIND_META[kind].preview : "prose";
+  if (previewKind === "none") return undefined;
+  if (previewKind === "code") return previewFromText(snippet, "code");
+  if (previewKind === "tool") {
+    const detail = hit.context?.trim() || hit.path?.trim();
+    const lines = [
+      `${hit.source === "message" ? "Recorded input to" : "Recorded output from"} ${softTitle(hit.title)}.`,
+      detail ? softTitle(detail) : undefined,
+      hit.handle?.trim() ? `Evidence: ${hit.handle.trim()}` : undefined,
+    ];
+    return { format: "prose", text: lines.filter(Boolean).join("\n") };
   }
+  return previewFromText(snippet);
 }
 
 export function searchHitDisplay(hit: SearchHit): SearchHitDisplay {

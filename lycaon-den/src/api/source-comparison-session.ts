@@ -4,6 +4,7 @@ import type {
   SourceComparisonSearchPage, SourceComparisonSelector, SourceComparisonView, SourceReaderRow,
   SourceComparisonSummary, SourceComparisonViewCreate,
 } from "./types.ts";
+import { isApiErrorCodeSourceViewReopen } from "./vocab-groups.generated.ts";
 import { clientIdentity } from "../platform/connection/client-identity.ts";
 import { SourceViewSession } from "../ui/paged-view/source-view-session.ts";
 
@@ -30,7 +31,7 @@ export class SourceComparisonSession extends SourceViewSession<"comparison"> {
     catch (error) {
       signal?.throwIfAborted();
       const code = (error as { code?: string }).code ?? this.state()?.failure?.code;
-      if ((code !== "expired" && code !== "source_view_not_found" && code !== "source_workspace_mismatch") || this.source.kind === "retained" && !this.resolveSource) throw error;
+      if ((code !== "expired" && !isApiErrorCodeSourceViewReopen(code)) || this.source.kind === "retained" && !this.resolveSource) throw error;
       this.recovering ??= this.retry().finally(() => { this.recovering = undefined; });
       await this.interested(this.recovering, signal);
       return super.ready(signal);

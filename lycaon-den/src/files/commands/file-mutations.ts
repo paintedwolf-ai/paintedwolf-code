@@ -1,5 +1,6 @@
 import type { LycaonClient } from "../../api/client.ts";
-import { isApiErrorCode } from "../../api/http.ts";
+import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeFileChanged } from "../../api/vocab-groups.generated.ts";
 import type {
   SourceCommitRestoreResponse,
   SourceEncoding,
@@ -7,24 +8,6 @@ import type {
   SourceVersionRestoreResponse,
 } from "../../api/types.ts";
 import { fileBasename } from "../review/review-model.ts";
-
-/** Refusals that mean the file changed or left since the caller read it. */
-const FILE_CHANGED_CODES = [
-  "source_mutation_diverged",
-  "source_write_conflict",
-  "source_version_changed",
-  "source_history_changed",
-  "source_workspace_mismatch",
-  "source_path_busy",
-  "source_already_exists",
-  "source_not_empty",
-  "editor_revision_conflict",
-  "source_not_found",
-  "source_file_not_found",
-  "source_version_not_found",
-  "source_history_not_found",
-  "path_not_found",
-] as const;
 
 export type FileVersionTarget = {
   versionId: string;
@@ -152,7 +135,7 @@ export function fileMutationError(
   err: unknown,
   fallback: string,
 ): FileMutationFailure {
-  if (isApiErrorCode(err, FILE_CHANGED_CODES)) return { ok: false, conflict: true };
+  if (err instanceof LycaonApiError && isApiErrorCodeFileChanged(err.code)) return { ok: false, conflict: true };
   return {
     ok: false,
     conflict: false,

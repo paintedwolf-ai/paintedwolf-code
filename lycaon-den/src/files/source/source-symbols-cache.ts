@@ -1,6 +1,7 @@
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceSymbol } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeSourceAnalysisDegraded } from "../../api/vocab-groups.generated.ts";
 
 const MAX_ENTRIES = 256;
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -101,8 +102,7 @@ export async function fetchCachedSourceSymbols(args: {
       retain(cache, key, symbols);
       return symbols;
     }).catch((error: unknown) => {
-      if (error instanceof LycaonApiError &&
-        (error.code === "source_analysis_incomplete" || error.code === "source_analysis_unavailable")) {
+      if (error instanceof LycaonApiError && isApiErrorCodeSourceAnalysisDegraded(error.code)) {
         cache.failures.set(key, { error, until: Date.now() + 30_000 });
         while (cache.failures.size > 64) {
           const oldest = cache.failures.keys().next().value;

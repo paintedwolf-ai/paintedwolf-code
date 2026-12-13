@@ -56,17 +56,30 @@ export function workflowExplainLegs(
   return (run?.ui?.topology_legs ?? []).filter((leg) => stages.has(leg.stage));
 }
 
-const LEG_SETTLED: ReadonlySet<LegStatus> = new Set(["complete", "failed", "canceled"]);
+export const LEG_STATUS_META = {
+  pending: { label: "Waiting", settled: false, doneForPhase: false },
+  dispatched: { label: "Starting", settled: false, doneForPhase: false },
+  running: { label: "Running", settled: false, doneForPhase: false },
+  retry_pending: { label: "Retrying", settled: false, doneForPhase: false },
+  held: { label: "Needs a decision", settled: false, doneForPhase: false },
+  complete: { label: "Complete", settled: true, doneForPhase: true },
+  failed: { label: "Failed", settled: true, doneForPhase: true },
+  canceled: { label: "Canceled", settled: true, doneForPhase: false },
+} as const satisfies Record<LegStatus, { label: string; settled: boolean; doneForPhase: boolean }>;
+
+const LEG_SETTLED: ReadonlySet<LegStatus> = new Set(
+  (Object.keys(LEG_STATUS_META) as LegStatus[]).filter((status) => LEG_STATUS_META[status].settled),
+);
 
 const LEG_STATUS: Record<LegStatus, string> = {
-  pending: "Waiting",
-  dispatched: "Starting",
-  running: "Running",
-  retry_pending: "Retrying",
-  held: "Needs a decision",
-  complete: "Complete",
-  failed: "Failed",
-  canceled: "Canceled",
+  pending: LEG_STATUS_META.pending.label,
+  dispatched: LEG_STATUS_META.dispatched.label,
+  running: LEG_STATUS_META.running.label,
+  retry_pending: LEG_STATUS_META.retry_pending.label,
+  held: LEG_STATUS_META.held.label,
+  complete: LEG_STATUS_META.complete.label,
+  failed: LEG_STATUS_META.failed.label,
+  canceled: LEG_STATUS_META.canceled.label,
 };
 
 const legList = new Intl.ListFormat("en", { style: "long", type: "conjunction" });

@@ -1,5 +1,9 @@
 import { traceSourceViewState } from "../../api/source-view-event-trace.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import {
+  isApiErrorCodeSourceViewReopen,
+  isApiErrorCodeSourceViewRetryable,
+} from "../../api/vocab-groups.generated.ts";
 import { withInterest, waitForRetry } from "./interest.ts";
 import { ViewportInterest } from "./viewport-interest.ts";
 import type { SourceViewsClient, SourceViewAnchor, SourceViewRowsQuery } from "../../api/source-views-client.ts";
@@ -33,7 +37,7 @@ function errorCode(error: unknown): string | undefined {
 /** The host no longer retains the handle; the same intent reopens it. */
 function reopens(error: unknown): boolean {
   const code = errorCode(error);
-  return code === "source_view_not_found" || code === "source_workspace_mismatch";
+  return isApiErrorCodeSourceViewReopen(code);
 }
 
 /** A deleted chat ends every view addressed by it. */
@@ -472,7 +476,7 @@ export class SourceViewSession<K extends Kind> {
           if (++recoveries > 2) throw error;
           this.releasePresentation(); await this.refresh(); continue;
         }
-        if (!foreground || (code !== "source_view_preparing" && code !== "source_view_revision_changed" &&
+        if (!foreground || (!isApiErrorCodeSourceViewRetryable(code) &&
           !(error instanceof DOMException && error.name === "AbortError"))) throw error;
         await this.revalidate(signal);
       }

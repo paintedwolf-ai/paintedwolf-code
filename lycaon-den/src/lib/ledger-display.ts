@@ -8,6 +8,7 @@ import type {
   SecurityOverview,
   SecurityScannerState,
 } from "../api/types.ts";
+import { isFindingLedgerStateAbsent } from "../api/vocab-groups.generated.ts";
 import { FINDING_LEDGER_STATE_LABELS } from "./finding-ledger-state.generated.ts";
 import { relativeTimeLabel } from "../time/time-copy.ts";
 
@@ -19,7 +20,7 @@ export function ledgerStateLabel(state: FindingLedgerState): string {
 
 /** Absence states read differently from presence and are dimmed as a group. */
 export function ledgerStateIsAbsent(state: FindingLedgerState): boolean {
-  return state === "fixed" || state === "not_observed" || state === "unverified";
+  return isFindingLedgerStateAbsent(state);
 }
 
 /** Literal class names, so the stylesheet contract can see each one. */

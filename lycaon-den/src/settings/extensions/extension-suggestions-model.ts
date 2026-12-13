@@ -3,12 +3,18 @@ import type {
   ExtensionSuggestionsResponse,
 } from "../../api/types.ts";
 
+const SUGGESTION_STATUS_INSTALLABLE = {
+  available: true,
+  version_mismatch: true,
+  installed: false,
+  declined: false,
+} as const satisfies Record<ExtensionSuggestion["status"], boolean>;
+
 export function installableExtensionSuggestions(
   response: ExtensionSuggestionsResponse | null | undefined,
 ): ExtensionSuggestion[] {
   return (response?.suggestions ?? []).filter(
-    (suggestion) =>
-      suggestion.status === "available" || suggestion.status === "version_mismatch",
+    (suggestion) => SUGGESTION_STATUS_INSTALLABLE[suggestion.status],
   );
 }
 

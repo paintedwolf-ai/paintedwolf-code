@@ -92,20 +92,34 @@ export function enabledWebResearchProviders(
   );
 }
 
+const WEB_RESEARCH_PROVIDER_KIND_META = {
+  keyless: { rank: 0, addGroup: "no_key", credentialRequired: false },
+  keyed: { rank: 1, addGroup: "api_key", credentialRequired: true },
+  keyed_extra: { rank: 2, addGroup: "api_key", credentialRequired: true },
+  keyless_endpoint: { rank: 3, addGroup: "endpoint", credentialRequired: false },
+} as const satisfies Record<
+  WebResearchProviderKind,
+  { rank: number; addGroup: "api_key" | "endpoint" | "no_key"; credentialRequired: boolean }
+>;
+
+const WEB_RESEARCH_KIND_ORDER = (
+  Object.keys(WEB_RESEARCH_PROVIDER_KIND_META) as WebResearchProviderKind[]
+).sort(
+  (a, b) => WEB_RESEARCH_PROVIDER_KIND_META[a].rank - WEB_RESEARCH_PROVIDER_KIND_META[b].rank,
+);
+
+export function webResearchKindRequiresCredential(kind: WebResearchProviderKind): boolean {
+  return WEB_RESEARCH_PROVIDER_KIND_META[kind].credentialRequired;
+}
+
 export function groupWebResearchProvidersByKind(
   providers: readonly WebResearchProviderMeta[],
   enabledIds: ReadonlySet<string>,
 ): WebResearchProviderGroup[] {
   const listed = enabledWebResearchProviders(providers, enabledIds);
-  const kinds = [...new Set(listed.map((p) => p.kind))];
-  const order: WebResearchProviderKind[] = [
-    "keyless",
-    "keyed",
-    "keyed_extra",
-    "keyless_endpoint",
-  ];
-  return order
-    .filter((kind) => kinds.includes(kind))
+  const kinds = new Set(listed.map((p) => p.kind));
+  return WEB_RESEARCH_KIND_ORDER
+    .filter((kind) => kinds.has(kind))
     .map((kind) => ({
       kind,
       label: KIND_LABELS[kind],
@@ -127,6 +141,15 @@ export function hasAddProviderCandidates(enabledIds: ReadonlySet<string>): boole
   return catalogProvidersAddable(enabledIds).length > 0;
 }
 
+const ADD_PROVIDER_GROUPS: readonly {
+  id: "api_key" | "endpoint" | "no_key";
+  label: string;
+}[] = [
+  { id: "api_key", label: WEB_RESEARCH_SETTINGS_COPY.addGroupRequiresApiKey },
+  { id: "endpoint", label: WEB_RESEARCH_SETTINGS_COPY.addGroupEndpoint },
+  { id: "no_key", label: WEB_RESEARCH_SETTINGS_COPY.addGroupNoKey },
+];
+
 export function groupAddProviderCandidates(
   enabledIds: ReadonlySet<string>,
   directLabel: string,
@@ -140,31 +163,17 @@ export function groupAddProviderCandidates(
     });
   }
   const candidates = catalogProvidersAddable(enabledIds);
-  const apiKey = candidates.filter(
-    (entry) => entry.kind === "keyed" || entry.kind === "keyed_extra",
-  );
-  if (apiKey.length > 0) {
-    groups.push({
-      id: "api_key",
-      label: WEB_RESEARCH_SETTINGS_COPY.addGroupRequiresApiKey,
-      options: apiKey.map((entry) => ({ id: entry.id, label: entry.label })),
-    });
-  }
-  const endpoint = candidates.filter((entry) => entry.kind === "keyless_endpoint");
-  if (endpoint.length > 0) {
-    groups.push({
-      id: "endpoint",
-      label: WEB_RESEARCH_SETTINGS_COPY.addGroupEndpoint,
-      options: endpoint.map((entry) => ({ id: entry.id, label: entry.label })),
-    });
-  }
-  const keyless = candidates.filter((entry) => entry.kind === "keyless");
-  if (keyless.length > 0) {
-    groups.push({
-      id: "no_key",
-      label: WEB_RESEARCH_SETTINGS_COPY.addGroupNoKey,
-      options: keyless.map((entry) => ({ id: entry.id, label: entry.label })),
-    });
+  for (const group of ADD_PROVIDER_GROUPS) {
+    const entries = candidates.filter(
+      (entry) => WEB_RESEARCH_PROVIDER_KIND_META[entry.kind].addGroup === group.id,
+    );
+    if (entries.length > 0) {
+      groups.push({
+        id: group.id,
+        label: group.label,
+        options: entries.map((entry) => ({ id: entry.id, label: entry.label })),
+      });
+    }
   }
   return groups;
 }

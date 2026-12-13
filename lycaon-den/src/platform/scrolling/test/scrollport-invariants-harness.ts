@@ -1,4 +1,5 @@
 import { vi } from "vitest";
+import { NON_APPLICATION_SOURCES } from "../scrollport-trace.ts";
 import { mockScrollerMotion } from "../../../test/scroll-mock.ts";
 import { scrollportFrameGeneration } from "../scrollport-frame.ts";
 import { bindScrollportMotion, unbindScrollportMotion } from "../scrollport-motion.ts";
@@ -118,12 +119,6 @@ type RowModel = {
   };
 };
 
-const NON_APPLICATION_SOURCES: ReadonlySet<ScrollportCommitSource> = new Set([
-  "thumb_drag",
-  "track_click",
-  "range_end_reseat",
-  "pointer_reseat",
-]);
 
 /** Deterministic xorshift32 PRNG so any failing seed replays identically. */
 export function createRng(seed: number): () => number {
