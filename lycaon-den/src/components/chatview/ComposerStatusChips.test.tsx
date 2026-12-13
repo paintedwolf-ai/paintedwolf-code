@@ -516,4 +516,29 @@ describe("ComposerStatusChips project trust state", () => {
     expect(screen.queryByTestId("status-chip-posture")).toBeNull();
   });
 
+  it("shows Approvals: off with the saved posture label when never_ask is enabled", async () => {
+    connection.client = readyClient({
+      getApprovalsSettings: vi.fn(async () => ({ ...approvalsDoc("balanced"), never_ask: true })),
+    });
+    mountChips();
+    const chip = screen.getByTestId("status-chip-posture");
+    await waitFor(() => expect(chip.textContent).toContain("Off"));
+    fireEvent.click(chip);
+    flush();
+    const popover = screen.getByTestId("status-popover-posture");
+    expect(popover.textContent).toContain("Approvals: off");
+    expect(popover.textContent).toContain("Balanced");
+  });
+
+  it("reports unavailable posture when approvals settings fail to load", async () => {
+    connection.client = readyClient({
+      getApprovalsSettings: vi.fn(async () => {
+        throw new Error("approvals offline");
+      }),
+    });
+    mountChips();
+    const chip = screen.getByTestId("status-chip-posture");
+    await waitFor(() => expect(chip.textContent).toContain("Unavailable"));
+  });
+
 });
