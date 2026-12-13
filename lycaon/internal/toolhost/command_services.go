@@ -224,6 +224,24 @@ func (r *CommandServices) SetVerifyDeclaredCommand(resolve command.DeclaredVerif
 	}
 }
 
+func (r *CommandServices) SetVerifyDeclaredRecipe(resolve command.DeclaredVerifyRecipe) {
+	if r == nil {
+		return
+	}
+	if r.verifyTool != nil {
+		r.verifyTool.DeclaredRecipe = resolve
+	}
+	if r.commandTool != nil {
+		r.commandTool.DeclaredCommand = func(projectDir string) string {
+			if resolve == nil {
+				return ""
+			}
+			cmd, _ := resolve(projectDir)
+			return cmd
+		}
+	}
+}
+
 func (r *CommandServices) backgroundCommandLine(sessionID, handle string) string {
 	if r == nil || r.bgRegistry == nil {
 		return ""

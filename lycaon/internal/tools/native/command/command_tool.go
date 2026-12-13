@@ -24,6 +24,11 @@ import (
 // DeclaredVerifyCommand resolves the project's verification command.
 type DeclaredVerifyCommand func(projectDir string) string
 
+// DeclaredVerifyRecipe resolves the project's verification command and its
+// effective python_runtime mode ("auto", "bundled", or "path") together from
+// the winning overlay.
+type DeclaredVerifyRecipe func(projectDir string) (command, pythonRuntime string)
+
 // CommandTool executes commands within the invocation's confinement boundary.
 type CommandTool struct {
 	DeclaredCommand DeclaredVerifyCommand

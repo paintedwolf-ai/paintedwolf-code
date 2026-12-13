@@ -1230,7 +1230,8 @@
     "zcat",
     "zip",
     "markdown-it",
-    "pytest"
+    "pytest",
+    "python3"
   ],
   "required_contracts": {
     "signatures": "file_signatures",

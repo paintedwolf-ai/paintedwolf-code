@@ -308,20 +308,26 @@ func recordCommandPythonRuntimeFact(out *tools.ToolInvocationOut, cmdReq command
 	if initiatingTool == "" {
 		initiatingTool = "command"
 	}
+	runtimeSource := strings.TrimSpace(cmdReq.RuntimeSource)
+	if runtimeSource == "" {
+		runtimeSource = "bundled_guest"
+	}
 	fact := guidance.PythonStageRuntimeFact{
-		Command:          cmdName,
-		InitiatingTool:   initiatingTool,
-		ProgramID:        cmdReq.ProgramID,
-		StageExecutionID: cmdReq.StageExecutionID,
-		RuntimeKind:      "bundled",
-		Backend:          string(resp.Backend),
-		EngineTag:        resp.EngineTag,
-		RuntimeImageID:   resp.RuntimeImageID,
-		ExecutionID:      resp.ExecutionID,
-		ReceiptID:        resp.ReceiptID,
-		ExitCode:         resp.ExitCode,
-		CleanCompletion:  resp.CleanCompletion,
-		StopCode:         stopCode,
+		Command:            cmdName,
+		InitiatingTool:     initiatingTool,
+		ProgramID:          cmdReq.ProgramID,
+		StageExecutionID:   cmdReq.StageExecutionID,
+		RequestedSelection: strings.TrimSpace(cmdReq.RequestedSelection),
+		RuntimeKind:        "bundled",
+		RuntimeSource:      runtimeSource,
+		Backend:            string(resp.Backend),
+		EngineTag:          resp.EngineTag,
+		RuntimeImageID:     resp.RuntimeImageID,
+		ExecutionID:        resp.ExecutionID,
+		ReceiptID:          resp.ReceiptID,
+		ExitCode:           resp.ExitCode,
+		CleanCompletion:    resp.CleanCompletion,
+		StopCode:           stopCode,
 	}
 	out.WithLock(func(o *tools.ToolInvocationOut) {
 		o.Facts = o.Facts.WithPythonStageRuntimes(fact)

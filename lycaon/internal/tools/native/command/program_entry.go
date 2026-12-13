@@ -127,6 +127,7 @@ type programRun struct {
 
 	externalHidden bool
 	pythonRunner   PythonRunner
+	pythonState    pythonRoutingState
 	// retainOutput keeps one child stream in the program output store.
 	retainOutput  func(ctx context.Context, executionID, stream string, data []byte, complete bool) error
 	executor      *toolexecution.Executor
@@ -226,7 +227,11 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
-	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
+	pythonRuntime, err := extractPythonRuntimeArg(args)
+	if err != nil {
+		return "", err
+	}
+	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock()), pythonState: newPythonRoutingState(pythonRuntime, tc)}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
 		return "", err
@@ -530,6 +535,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		"sleep":       sleepOperation(run.commands["sleep"]),
 		"pytest":      pytestNativeOperation(run.commands["pytest"], run.pythonRunner, run),
 		"markdown-it": markdownItNativeOperation(run.commands["markdown-it"], run.pythonRunner, run),
+		"python3":     NewPythonNativeOperation(run.commands["python3"], run.pythonRunner, run),
 	}
 	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: commandprogram.CatalogBinder{}, paths: paths, shared: &dispatchShared{}, redirections: owners.Redirections, declareLaunch: owners.DeclareLaunch}
 	builtins["timeout"] = timeoutBuiltin(run.commands["timeout"], dispatcher, r.clock())

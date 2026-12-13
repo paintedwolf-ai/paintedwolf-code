@@ -29,11 +29,12 @@ import (
 
 // ExternalStages launches literal argv under the admitted boundary.
 type ExternalStages struct {
-	ToolContext     tools.ToolContext
-	Cwd             projectpaths.Resolved
-	BaseEnvironment []string
-	ObserveStage    func(tools.ToolContext, confine.StampedRefusal, []confine.EgressHost, bool)
-	DeclareLaunch   func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
+	ToolContext       tools.ToolContext
+	Cwd               projectpaths.Resolved
+	BaseEnvironment   []string
+	ObserveStage      func(tools.ToolContext, confine.StampedRefusal, []confine.EgressHost, bool)
+	ObserveExecutable func(string)
+	DeclareLaunch     func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
 	// window observes the source changes of the program this launch belongs to.
 	window *programWindow
 }
@@ -150,6 +151,9 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		return externalLaunchFailure(err, toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}), err
 	}
 	logExternalLaunchProvenance(ctx, request.Invocation.Identity.ExecutionID, async.ExecutablePath())
+	if l.ObserveExecutable != nil {
+		l.ObserveExecutable(async.ExecutablePath())
+	}
 	if bound.directIPApplied {
 		tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleStarted)
 		defer tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleCompleted)
