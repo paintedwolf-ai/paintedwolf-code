@@ -99,19 +99,19 @@ func (c *continuityTracker) evaluate(
 // commit persists the evaluated snapshot and queues its scoped receipts only
 // after projection rendering succeeds and only if no newer revision has
 // committed in the meantime.
-func (c *continuityTracker) commit(sessionID string, eval continuityEvaluation) bool {
+func (c *continuityTracker) commit(sessionID string, eval continuityEvaluation) {
 	if eval.regressed {
-		return false
+		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	cur, hadCur := c.sessions.Load(sessionID)
 	if hadCur {
 		if isOlderSnapshotRevision(cur.prior, eval.nextSnap) {
-			return false
+			return
 		}
 		if sameSnapshotRevision(cur.prior, eval.nextSnap) {
-			return false
+			return
 		}
 	}
 	state := sessionContinuityState{
@@ -125,7 +125,6 @@ func (c *continuityTracker) commit(sessionID string, eval continuityEvaluation) 
 		state.pendingReceipts = slices.Clone(cur.pendingReceipts)
 	}
 	c.sessions.Store(sessionID, state)
-	return true
 }
 
 func (c *continuityTracker) takePendingReceipts(sessionID string) []modelcall.PromptChangeReceipt {
@@ -139,26 +138,6 @@ func (c *continuityTracker) takePendingReceipts(sessionID string) []modelcall.Pr
 	st.pendingReceipts = nil
 	c.sessions.Store(sessionID, st)
 	return out
-}
-
-func (c *continuityTracker) lastDecision(sessionID string) (HistoryContinuityDecision, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	st, ok := c.sessions.Load(sessionID)
-	if !ok || !st.hasDecision {
-		return HistoryContinuityDecision{}, false
-	}
-	return st.lastDecision, true
-}
-
-func (c *continuityTracker) priorSnapshot(sessionID string) (PriorHistorySnapshot, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	st, ok := c.sessions.Load(sessionID)
-	if !ok {
-		return PriorHistorySnapshot{}, false
-	}
-	return st.prior, true
 }
 
 func (c *continuityTracker) forget(sessionID string) {
@@ -225,9 +204,7 @@ func projectFromConsistentSnapshot(
 	}
 	// Background publication may advance the caller's session snapshot.
 	sess.CompactionGeneration = snap.View.Generation
-	if restored, ok, err := restoreCanonicalTailFromCanonical(ctx, m, sess, snap.View, snap.Canonical, snap.CurrentIntentRow, cfg); err != nil {
-		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
-	} else if ok {
+	if restored, ok := restoreCanonicalTailFromCanonical(snap.View, snap.Canonical, snap.CurrentIntentRow, cfg); ok {
 		return restored, snap, eval, true, nil
 	}
 	rows, err := loadViewHistoryFromSnapshot(ctx, m, sess, snap, cfg, refresh)
