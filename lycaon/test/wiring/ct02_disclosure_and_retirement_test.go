@@ -1,12 +1,14 @@
 package wiring
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
@@ -133,17 +135,22 @@ func runCT02RetiredCodeRewriteRefused(t *testing.T) {
 	})
 
 	t.Run("direct_call_rejects_retired_code_rewrite", func(t *testing.T) {
-		rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
-			Responses: []llm.MockResponseEntry{{
-				Pattern: "call retired code_rewrite",
-				ToolCalls: []llm.MockToolCall{{
-					ID:   "ct02-call-retired",
-					Name: "code_rewrite",
-					Args: map[string]any{"path": "a.go", "pattern": "1", "rewrite": "2"},
-				}},
-				FollowUpText: "Retired tool direct call complete.",
-			}},
-		}))
+		var calls atomic.Int32
+		scripted := llmtest.NewKickDrivenMock(llmtest.KickDrivenConfig{
+			Fallback: func(_ context.Context, _ llmtest.Snapshot) modelcall.Completion {
+				if calls.Add(1) == 1 {
+					return modelcall.Completion{
+						ToolCalls: []wire.ToolCall{{
+							ID:   "ct02-call-retired",
+							Name: "code_rewrite",
+							Args: map[string]any{"path": "a.go", "pattern": "1", "rewrite": "2"},
+						}},
+					}
+				}
+				return modelcall.Completion{Content: "Retired tool direct call complete."}
+			},
+		})
+		rec := llmtest.NewRecordingClient(scripted)
 		h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
 		h.Start(t)
 
@@ -154,8 +161,8 @@ func runCT02RetiredCodeRewriteRefused(t *testing.T) {
 
 		ct02PromptAndWait(t, h, sess.ID, "call retired code_rewrite")
 		reqs := conversationRequests(rec)
-		if len(reqs) < 1 {
-			t.Fatalf("expected >= 1 request, got %d", len(reqs))
+		if len(reqs) < 2 {
+			t.Fatalf("expected >= 2 requests, got %d", len(reqs))
 		}
 		for i, req := range reqs {
 			if slices.Contains(ct02OfferedNames(req), "code_rewrite") {
@@ -163,8 +170,8 @@ func runCT02RetiredCodeRewriteRefused(t *testing.T) {
 			}
 		}
 		outcome, code, body := ct02FindToolResult(t, h, sess.ID, reqs, "ct02-call-retired")
-		if outcome != string(wire.ToolResultOutcomeRejected) {
-			t.Fatalf("direct code_rewrite outcome=%q code=%q body=%q (reqs=%d), want rejected", outcome, code, body, len(reqs))
+		if outcome != string(wire.ToolResultOutcomeRejected) || code == "" {
+			t.Fatalf("direct code_rewrite outcome=%q code=%q body=%q (reqs=%d), want rejected with code", outcome, code, body, len(reqs))
 		}
 		t.Logf("direct_call_rejects_retired_code_rewrite: outcome=%s code=%s", outcome, code)
 	})
@@ -428,8 +435,8 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 	if slices.Contains(denyOffered, "recall") {
 		t.Fatalf("deny override did not take effect: recall still offered (%v)", denyOffered)
 	}
-	if denyOutcome != string(wire.ToolResultOutcomeRejected) || denyCode == "" {
-		t.Fatalf("expected denied write rejection with code, got outcome=%q code=%q body=%q", denyOutcome, denyCode, denyBody)
+	if denyOutcome != string(wire.ToolResultOutcomeRejected) || denyCode == "" || denyCode == "PROGRESS_MISSING" {
+		t.Fatalf("expected denied write rejection attributed to profile deny, got outcome=%q code=%q body=%q", denyOutcome, denyCode, denyBody)
 	}
 	if _, statErr := os.Stat(filepath.Join(denyDir, "legacy_denied.txt")); !os.IsNotExist(statErr) {
 		t.Fatalf("denied write created legacy_denied.txt: %v", statErr)
@@ -484,6 +491,7 @@ tools:
 	WriteTestProjectApprovalsAllowWrite(t, dir)
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session", err)
+	h.SeedProgress(t, t.Context(), sess.ID)
 	_, err = h.Workflows.Manager.Starts.StartHuman(h.OwnerCtx(t, t.Context()), sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID:      wfID,
 		WorkflowVersion: "1.0.0",
