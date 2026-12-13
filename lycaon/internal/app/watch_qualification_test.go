@@ -43,9 +43,10 @@ func (watchQualificationPrice) EstimateCost(string, string, cost.TokenUsage) (co
 func (watchQualificationPrice) NoCharge(string, string) bool { return false }
 
 type watchQualificationTurn struct {
-	db      *db.Store
-	arrived chan string
-	release chan struct{}
+	db               *db.Store
+	arrived          chan string
+	release          chan struct{}
+	chargeBeforeWait bool
 }
 
 func (q *watchQualificationTurn) PollCheckpoint(ctx context.Context, id string) (*hitl.CheckpointResponse, error) {
@@ -65,6 +66,11 @@ func (q *watchQualificationTurn) PollCheckpoint(ctx context.Context, id string) 
 func (q *watchQualificationTurn) execute(ctx context.Context, sid string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 	defer lock.Unlock()
 	project := testdbseed.DefaultProjectID
+	if q.chargeBeforeWait {
+		if _, err := q.charge(ctx, sid, in); err != nil {
+			return nil, err
+		}
+	}
 	checkpoint := uuid.NewString()
 	_, err := q.db.ExecContext(ctx, `INSERT INTO checkpoints(id,session_id,project_id,kind,status,created_at)
  VALUES(?,?,?,'tool_approval','pending',?)`, checkpoint, sid, project, time.Now().UTC().Format(time.RFC3339Nano))
@@ -75,10 +81,18 @@ func (q *watchQualificationTurn) execute(ctx context.Context, sid string, in pro
 	if _, err = hitl.WaitForCheckpoint(ctx, q, checkpoint); err != nil {
 		return nil, err
 	}
+	if q.chargeBeforeWait {
+		return &promptresult.Result{}, nil
+	}
+	return q.charge(ctx, sid, in)
+}
+
+func (q *watchQualificationTurn) charge(ctx context.Context, sid string, in promptinput.Input) (*promptresult.Result, error) {
+	project := testdbseed.DefaultProjectID
 	tracker := cost.NewSQLTracker(q.db, watchQualificationPrice{})
 	nanos := int64(1_000_000_000)
 	event := cost.UsageEvent{ID: uuid.NewString(), SessionID: sid, ProjectID: project, ProviderID: "mock", Model: "priced", Caller: cost.CallerCoordinator, PromptTokens: 1, EstimatedNanoUSD: &nanos}
-	if _, err = cost.OpenReceipt(ctx, tracker, event); err != nil {
+	if _, err := cost.OpenReceipt(ctx, tracker, event); err != nil {
 		return nil, err
 	}
 	completion, err := llm.NewMockProvider(nil).Complete(ctx, modelcall.CompletionRequest{Model: event.Model, Messages: []api.Message{{Role: api.MessageRoleUser, Content: in.Text}}})
@@ -135,7 +149,27 @@ func exerciseWatchTransitions(t *testing.T, ws *watch.Store, owner watch.Owner, 
 	}
 }
 
-func TestAC04StandingWatchAdmissionReopenAndDeletion(t *testing.T) {
+func qualificationHost(ctx context.Context, database *db.Store, engine *watch.StandingEngine) (*watchQualificationTurn, *sync.WaitGroup, watch.StandingCallbacks) {
+	repos := sessionstore.NewSQL(database)
+	q := &watchQualificationTurn{db: database, arrived: make(chan string, 1)}
+	subs := submissions.New(repos.Sessions, repos.Submissions, repos.People, queue.New(), lifecycle.New(repos.Sessions), nil, nil, nil,
+		&submissionstate.Service{}, &promptstate.MutexRegistry{}, q.execute, nil, nil, func(context.Context, string) bool { return false })
+	b := &serveBuilder{startup: startupBootstrap{ctx: ctx}, storage: persistence.Runtime{Database: database, Sessions: repos}, sessions: &sessions.Runtime{Manager: &session.Host{Submissions: subs}}}
+	wg := new(sync.WaitGroup)
+	tracker := &standingDispatchTracker{}
+	callbacks := watch.StandingCallbacks{
+		ProjectDefaults:    func(context.Context, []string) (string, string, string) { return "default", "mock:priced", "UTC" },
+		ModelPriceCheck:    func(context.Context, string, string) (bool, error) { return true, nil },
+		SessionTargetCheck: func(context.Context, string, string) (bool, bool, error) { return true, false, nil },
+		RunDispatcher: func(dCtx context.Context, sw watch.StandingWatch, run watch.WatchRun, text string) (watch.StandingRunDispatchOutcome, error) {
+			return dispatchStandingWatchRun(b, dCtx, wg, engine, tracker, sw, run, text)
+		},
+	}
+	engine.SetCallbacks(callbacks)
+	return q, wg, callbacks
+}
+
+func TestAC04StandingWatchAdmissionConcurrentReopenAndDeletion(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "qualification.db")
 	database := testdbfixture.OpenPath(t, path)
@@ -152,22 +186,7 @@ func TestAC04StandingWatchAdmissionReopenAndDeletion(t *testing.T) {
 	testutil.FailErr(t, "root grants", err)
 	exerciseWatchTransitions(t, ws, owner, auth, root)
 
-	repos := sessionstore.NewSQL(database)
-	q := &watchQualificationTurn{db: database, arrived: make(chan string, 1)}
-	subs := submissions.New(repos.Sessions, repos.Submissions, repos.People, queue.New(), lifecycle.New(repos.Sessions), nil, nil, nil,
-		&submissionstate.Service{}, &promptstate.MutexRegistry{}, q.execute, nil, nil, func(context.Context, string) bool { return false })
-	b := &serveBuilder{startup: startupBootstrap{ctx: ctx}, storage: persistence.Runtime{Database: database, Sessions: repos}, sessions: &sessions.Runtime{Manager: &session.Host{Submissions: subs}}}
-	var wg sync.WaitGroup
-	tracker := &standingDispatchTracker{}
-	callbacks := watch.StandingCallbacks{
-		ProjectDefaults:    func(context.Context, []string) (string, string, string) { return "default", "mock:priced", "UTC" },
-		ModelPriceCheck:    func(context.Context, string, string) (bool, error) { return true, nil },
-		SessionTargetCheck: func(context.Context, string, string) (bool, bool, error) { return true, false, nil },
-		RunDispatcher: func(dCtx context.Context, sw watch.StandingWatch, run watch.WatchRun, text string) (watch.StandingRunDispatchOutcome, error) {
-			return dispatchStandingWatchRun(b, dCtx, &wg, engine, tracker, sw, run, text)
-		},
-	}
-	engine.SetCallbacks(callbacks)
+	q, wg, callbacks := qualificationHost(ctx, database, engine)
 	proposal, err := ws.Register(ctx, watch.RegisterRequest{Owner: owner, Authority: auth, Repeat: true, Delivery: watch.DeliveryCollect, Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 3600000}}, Standing: &watch.StandingDraft{Name: "Reports", Prompt: "Summarize reports."}})
 	testutil.FailErr(t, "register proposal", err)
 	limit := 1.0
@@ -248,5 +267,65 @@ func TestAC04StandingWatchAdmissionReopenAndDeletion(t *testing.T) {
 			}
 			sw = next
 		}
+	}
+}
+
+// A host-initiated turn without a surviving executor cannot replay. Close the
+// database at the wait barrier so the old executor cannot persist a result.
+func TestAC04StandingWatchColdRestartAtCheckpoint(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "interrupted.db")
+	database := testdbfixture.OpenPath(t, path)
+	project := testdbseed.DefaultProjectID
+	testdbseed.InsertProjectRoot(t, database, project, t.TempDir())
+	actor := testdbseed.OwnerID(t, database)
+	clock := testutil.NewFakeClock(time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC))
+	engine := watch.NewStore(database, clock).Standing()
+	q, wg, callbacks := qualificationHost(ctx, database, engine)
+	q.chargeBeforeWait = true
+	q.release = make(chan struct{})
+	limit := 1.0
+	sw, err := engine.Create(ctx, actor, watch.StandingWatchInput{ProjectID: project, Name: "Cold restart", Prompt: "Check status.", Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 60}}, RunSpendLimitUSD: &limit})
+	testutil.FailErr(t, "create", err)
+	run, err := engine.RunNow(ctx, actor, project, sw.WatchID, sw.Revision)
+	testutil.FailErr(t, "dispatch", err)
+	finished := make(chan struct{})
+	go func() { wg.Wait(); close(finished) }()
+	retire := sync.OnceFunc(func() { close(q.release); <-finished })
+	defer retire()
+	var checkpoint string
+	select {
+	case checkpoint = <-q.arrived:
+	case <-finished:
+		t.Fatalf("execution stopped before checkpoint %+v", run)
+	}
+	testutil.FailErr(t, "close original", database.Close())
+	retire()
+	dispatches := 0
+	callbacks.RunDispatcher = func(context.Context, watch.StandingWatch, watch.WatchRun, string) (watch.StandingRunDispatchOutcome, error) {
+		dispatches++
+		return watch.StandingRunDispatchOutcome{}, errors.New("interrupted turn replayed")
+	}
+	for range 2 {
+		current := testdbfixture.OpenPath(t, path)
+		repos := sessionstore.NewSQL(current)
+		queued, err := repos.Submissions.RecoverPromptSubmissions(ctx)
+		if err != nil || len(queued) > 0 {
+			t.Fatalf("queued after restart %v: %v", queued, err)
+		}
+		resumed := watch.NewStore(current, clock)
+		resumed.Standing().SetCallbacks(callbacks)
+		testutil.FailErr(t, "recover standing", resumed.Recover(ctx))
+		var status, submission string
+		var count, spent, occupied int64
+		testutil.FailErr(t, "read interrupted execution", current.QueryRowContext(ctx, `SELECT r.status,p.status,COUNT(c.call_id),SUM(c.estimated_nano_usd),
+ (SELECT COUNT(*) FROM watch_runs WHERE project_id=? AND (reserved_at IS NOT NULL OR status IN ('running','waiting_for_owner')))
+ FROM watch_runs r JOIN prompt_submissions p ON p.id=r.run_id JOIN watch_run_charges c ON c.run_id=r.run_id
+ WHERE r.run_id=? AND r.session_id=? AND EXISTS(SELECT 1 FROM checkpoints WHERE id=? AND session_id=r.session_id)
+ GROUP BY r.run_id`, project, run.RunID, run.SessionID, checkpoint).Scan(&status, &submission, &count, &spent, &occupied))
+		if dispatches != 0 || status != string(watch.RunCanceled) || submission != "interrupted" || count != 1 || spent != 1_000_000_000 || occupied != 0 {
+			t.Fatalf("replay %d run %s submission %s charges %d cost %d occupied %d", dispatches, status, submission, count, spent, occupied)
+		}
+		testutil.FailErr(t, "close recovered store", current.Close())
 	}
 }
