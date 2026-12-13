@@ -17,14 +17,18 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/authzcontext"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -694,5 +698,110 @@ func TestPathAccessPostOfferCreateEntryAncestorBecomesInaccessible(t *testing.T)
 				t.Fatalf("persisted grant = %+v, want path=%q tree=true identity=%q", grants, base, baseID)
 			}
 		})
+	}
+}
+
+func TestPathAccessMixedValidAndMissingPostRefusalThroughRealInstall(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+	workspace := filepath.Join(base, "workspace")
+	testutil.FailErr(t, "mkdir workspace", os.Mkdir(workspace, 0o700))
+	writeDir := filepath.Join(base, "build-state")
+	testutil.FailErr(t, "mkdir controlled write dir", os.MkdirAll(writeDir, 0o700))
+	writeTarget := filepath.Join(writeDir, "report")
+	missingRead := filepath.Join(base, "missing-protected-config")
+
+	database := testdbfixture.Open(t, "mixed-post-refusal-install.db")
+	testdbseed.InsertSessionWithRoot(t, database, "sess-mixed", testdbseed.DefaultProjectID, workspace)
+	ctx := testdbseed.OwnerCaller(t, t.Context(), database)
+
+	g, _, writeRT := newPathGateFixture(t)
+	readRT := approvalstate.NewSandboxPathGrantRuntime()
+	readRT.SetPathGrantsSource(g.PathGrants, pathgrant.AccessRead)
+	inst := &Installation{Gate: g, authorityMu: &sync.Mutex{}}
+	store := hitl.NewSQLStore(database)
+	checkpoints := hitl.NewCheckpoints(
+		store,
+		&events.Publisher{Hub: events.NewMemoryHub()},
+		authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}},
+	)
+	checkpoints.Authority.SetApprovalAuthorityInstaller(inst)
+
+	broker := &session.WriteRootCheckpointBroker{
+		Checkpoints: checkpoints,
+		Runtime:     writeRT,
+		ReadRuntime: readRT,
+		Authority:   g,
+	}
+
+	broker.ReviewPathRefusals(ctx, command.PathRefusalReview{
+		SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+			SessionID:  "sess-mixed",
+			ProjectID:  testdbseed.DefaultProjectID,
+			ToolCallID: "call-mixed",
+			ProjectDir: workspace,
+			ToolName:   "command",
+			Command:    "build",
+		},
+		ActionID:      "action-mixed",
+		ReadDenyPaths: []string{missingRead},
+		Observation: confine.Observation{
+			Applied:           true,
+			TerminationReason: "exited",
+			FailedStages:      []string{"build"},
+			Refusals: confine.SandboxRefusals{
+				Witness: confine.WitnessKernel,
+				Refusals: []confine.SandboxRefusal{
+					{Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Target: writeTarget, Count: 1},
+					{Operation: "file-read-data", Layer: confine.FloorReadConfigured, Recovery: confine.RecoverReadPath, Target: missingRead, Count: 1},
+				},
+			},
+		},
+	})
+
+	pending, err := store.ListPending(ctx)
+	testutil.FailErr(t, "ListPending", err)
+	if len(pending) != 1 {
+		t.Fatalf("pending checkpoints = %d, want 1", len(pending))
+	}
+	if pending[0].SessionID != "sess-mixed" {
+		t.Fatalf("pending SessionID = %q, want sess-mixed", pending[0].SessionID)
+	}
+
+	// Submit the surviving option through the real checkpoint submission + capabilityadmin installation boundary.
+	resolved, err := checkpoints.Authority.ResolveApprovalOptionBy(
+		ctx,
+		"sess-mixed",
+		pending[0].ID,
+		"path_access_chat",
+		hitl.HumanApproval().WithPathRungs([]int{0}),
+	)
+	testutil.FailErr(t, "ResolveApprovalOptionBy surviving write option", err)
+	if resolved.Status != hitl.DecisionStatusApproved {
+		t.Fatalf("resolved status = %q, want approved", resolved.Status)
+	}
+
+	// Authorized creation materialized writeTarget and installed exactly one usable write grant.
+	if _, statErr := os.Lstat(writeTarget); statErr != nil {
+		t.Fatalf("authorized write target %q was not realized on disk: %v", writeTarget, statErr)
+	}
+	grants := g.ListGrants("sess-mixed")
+	if len(grants) != 1 || grants[0].Predicate.Path == nil || grants[0].Predicate.Path.Path != writeTarget || grants[0].Predicate.Path.Access != pathgrant.AccessWrite {
+		t.Fatalf("persisted grants = %+v, want exactly 1 write grant for %q", grants, writeTarget)
+	}
+	pathGrants := g.PathGrants("sess-mixed", testdbseed.DefaultProjectID)
+	if len(pathGrants) != 1 || !pathgrant.Covers(pathGrants[0], writeTarget, pathgrant.AccessWrite) {
+		t.Fatalf("gate path grants = %+v, want 1 grant covering write to %q", pathGrants, writeTarget)
+	}
+
+	// Even if the excluded missing read target appears later, it acquires zero grants.
+	testutil.FailErr(t, "create late missingRead", os.WriteFile(missingRead, []byte("late"), 0o600))
+	if readRoots := readRT.SessionWriteRoots("sess-mixed", testdbseed.DefaultProjectID); len(readRoots) != 0 {
+		t.Fatalf("late-appearing missing read target acquired read grants: %v", readRoots)
+	}
+	for _, pg := range g.PathGrants("sess-mixed", testdbseed.DefaultProjectID) {
+		if pg.Access == pathgrant.AccessRead || pathgrant.Covers(pg, missingRead, pathgrant.AccessRead) {
+			t.Fatalf("late-appearing missing read target acquired gate grant: %+v", pg)
+		}
 	}
 }
