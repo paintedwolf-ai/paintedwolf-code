@@ -22,18 +22,36 @@ def png(width, height):
 
 
 def python_case(turn, provider, label, code, tag, *, marker=None, stop=None):
-    facts, result = submit(turn, provider, "python", {"code": code})
-    stopped = result.get("stop") or {}
-    stop_code = stopped.get("code") if isinstance(stopped, dict) else None
+    delimiter = "DOCUMENT_INPUT"
+    while delimiter in code.splitlines():
+        delimiter += "_"
+    facts, result = submit(turn, provider, "command", {
+        "command": f"python3 - <<'{delimiter}'\n{code}\n{delimiter}",
+        "python_runtime": "bundled",
+        "progress_update": {"replace": [{"label": "Check document processing and recovery"}]},
+    })
+    stages = result.get("python_runtimes")
+    stage = (stages[0] if isinstance(stages, list) and len(stages) == 1 and isinstance(stages[0], dict)
+             else {})
+    installed = (stage.get("backend") == "native-aot" and stage.get("engine_tag") == tag
+                 and stage.get("initiating_tool") == "command" and stage.get("runtime_kind") == "bundled"
+                 and stage.get("requested_selection") == "bundled"
+                 and all(isinstance(stage.get(key), str) and stage[key].strip()
+                         for key in ("program_id", "stage_execution_id", "execution_id"))
+                 and stage["program_id"] == result.get("program_id") and stage["execution_id"] == stage.get("receipt_id"))
     stdout = result.get("stdout")
-    success = (marker is not None and isinstance(stdout, str) and stdout.strip() == marker and
-               result.get("exit_code") == 0 and result.get("clean_completion") is True and
-               result.get("backend") == "native-aot" and result.get("engine_tag") == tag and
-               facts["outcome"] == "completed")
-    refused = stop is not None and (stop == stop_code or stop in facts["codes"])
+    success = (installed and marker is not None and isinstance(stdout, str) and stdout.strip() == marker
+               and facts["outcome"] == "completed" and result.get("state") == "completed" and result.get("status") == 0
+               and not result.get("stop_code") and not result.get("refusal") and not stage.get("stop_code")
+               and stage.get("clean_completion") is True and stage.get("exit_code") == 0)
+    refusal = result.get("refusal")
+    refused = (installed and stop is not None and result.get("state") == "refused"
+               and isinstance(refusal, dict) and refusal.get("code") == stop == result.get("stop_code")
+               and stage.get("stop_code") == stop and stage.get("clean_completion") is False)
     return dict(facts, label=label, passed=facts["idle"] and (success or refused),
-                marker_matched=success, stop_code=stop_code, backend=result.get("backend"),
-                engine_tag=result.get("engine_tag"), exit_code=result.get("exit_code"))
+                marker_matched=success, stop_code=stage.get("stop_code"), backend=stage.get("backend"),
+                engine_tag=stage.get("engine_tag"), exit_code=stage.get("exit_code"),
+                program_id=stage.get("program_id"), receipt_id=stage.get("receipt_id"))
 
 
 def expect_png_rejection(turn, provider, name, code):
