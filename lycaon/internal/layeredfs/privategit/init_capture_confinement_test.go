@@ -2,8 +2,10 @@ package privategit
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -96,6 +98,43 @@ func TestCaptureMetadataRejectsSymlinksAndHookRace(t *testing.T) {
 		}
 		if _, statErr := os.Stat(stageDir); !os.IsNotExist(statErr) {
 			t.Fatalf("stage dir not cleaned up after race: %v", statErr)
+		}
+	})
+
+	t.Run("walkRootTree and readRegularFromRoot error branches", func(t *testing.T) {
+		base := t.TempDir()
+		testutil.FailErr(t, "write regular", os.WriteFile(filepath.Join(base, "file.txt"), []byte("ok"), 0o644))
+		testutil.FailErr(t, "symlink dir", os.Symlink(t.TempDir(), filepath.Join(base, "linkdir")))
+
+		root, err := os.OpenRoot(base)
+		testutil.FailErr(t, "open root", err)
+		defer func() { _ = root.Close() }()
+
+		noop := func(string, fs.DirEntry) error { return nil }
+		if err := walkRootTree(root, "missing", noop); !os.IsNotExist(err) {
+			t.Fatalf("walkRootTree(missing) = %v, want IsNotExist", err)
+		}
+		if err := walkRootTree(root, "linkdir", noop); !errors.Is(err, ErrUnauthorizedGitTarget) {
+			t.Fatalf("walkRootTree(linkdir) = %v, want ErrUnauthorizedGitTarget", err)
+		}
+		if err := walkRootTree(root, "file.txt", noop); !errors.Is(err, ErrUnauthorizedGitTarget) {
+			t.Fatalf("walkRootTree(file.txt) = %v, want ErrUnauthorizedGitTarget", err)
+		}
+
+		if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+			unreadable := filepath.Join(base, "unreadable.txt")
+			testutil.FailErr(t, "write unreadable", os.WriteFile(unreadable, []byte("x"), 0o000))
+			t.Cleanup(func() { _ = os.Chmod(unreadable, 0o600) })
+			if _, _, err := readBoundedRegularFromRoot(root, "unreadable.txt", maxGitMetadataBytes); err == nil {
+				t.Fatal("readBoundedRegularFromRoot succeeded on 0000 file")
+			}
+
+			lockedDir := filepath.Join(base, "lockeddir")
+			testutil.FailErr(t, "mkdir locked", os.Mkdir(lockedDir, 0o000))
+			t.Cleanup(func() { _ = os.Chmod(lockedDir, 0o700) })
+			if err := walkRootTree(root, "lockeddir", noop); err == nil {
+				t.Fatal("walkRootTree succeeded on 0000 dir")
+			}
 		}
 	})
 }
