@@ -112,7 +112,7 @@ func TestExplicitWaitToolStillSurvivesSleepBreakBeforeFinish(t *testing.T) {
 	h.loop.SetDeps(deps)
 
 	h.loop.Waits.MarkWaitCalled(h.sessionID)
-	h.loop.Waits.BreakSleep(ctx, h.sessionID, "interrupted before finish")
+	h.loop.Waits.BreakSleep(ctx, h.sessionID, "interrupted before finish", false)
 
 	// Turn is otherwise fully eligible to settle; only the preserved waitThisTurn
 	// marker from MarkWaitCalled keeps OnTurnComplete returning UserTurnContinues.
