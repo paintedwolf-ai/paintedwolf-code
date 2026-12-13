@@ -8,18 +8,20 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox/sessionipc"
 	"golang.org/x/sys/unix"
 )
 
-// networkTestHooks carries in-process synchronization seams; it is never
-// read from a plan or configuration and carries no authorization.
-type networkTestHooks struct {
-	beforeSocketConnect func()
-}
+var socketConnectPauseHook atomic.Pointer[func()]
 
-func (networkTestHooks) ensureInitialized() {}
+func loadSocketConnectPauseHook() func() {
+	if fn := socketConnectPauseHook.Load(); fn != nil {
+		return *fn
+	}
+	return nil
+}
 
 // OwnSocketReferences validates the outer helper's inherited destinations and
 // prevents their inheritance by the inner helper or target.
@@ -134,8 +136,8 @@ func (s *supervisor) connectUnix(socket, referenceID int) unix.Errno {
 		return unix.EACCES
 	}
 	defer func() { _ = reference.Close() }()
-	if s.network.beforeSocketConnect != nil {
-		s.network.beforeSocketConnect()
+	if s.beforeSocketConnect != nil {
+		s.beforeSocketConnect()
 	}
 	for _, grant := range s.network.SocketGrants {
 		if grant.FD == referenceID && grant.CredentialRead {

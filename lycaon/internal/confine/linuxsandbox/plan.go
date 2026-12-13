@@ -118,7 +118,6 @@ type Network struct {
 	// SocketGrants connect through retained descriptors owned by the outer helper.
 	SocketGrants         []SocketGrant                  `json:"socket_grants,omitempty"`
 	CredentialReadPolicy *linuxbus.CredentialReadPolicy `json:"credential_read_policy,omitempty"`
-	networkTestHooks
 	// Resolvers are the host's resolvers, in order, that direct IP reaches
 	// names through.
 	Resolvers []string `json:"resolvers,omitempty"`
@@ -268,7 +267,6 @@ func (p Plan) Validate() error {
 	if len(n.SocketGrants) > 8 {
 		return &Unsupported{Code: UnsupportedNetworkGrant, Detail: "too many socket references"}
 	}
-	n.networkTestHooks.ensureInitialized()
 	seenSockets := make(map[string]bool)
 	seenFDs := make(map[int]bool)
 	credentialRead := false
