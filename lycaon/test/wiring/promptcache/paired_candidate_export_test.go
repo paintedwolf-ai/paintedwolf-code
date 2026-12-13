@@ -1217,7 +1217,7 @@ func TestPC11PairedCandidateExportRoundTrip(t *testing.T) {
 	rec := newCandidatePairedRecorderWithGuard(outDir, guard, cellID, "implementation_long", winSpec, "direct_claude", routeID, modelID)
 	rec.BeginBoot1()
 
-	standing := strings.Repeat("standing ", 1100)
+	standing := strings.Repeat("standing ", 2200)
 	h1 := strings.Repeat("turn1 ", 120)
 	h2 := strings.Repeat("turn2 ", 120)
 	body1 := buildAnthropicWireJSONForModel(t, modelID, standing, []string{h1}, "tail1", false)
@@ -1419,7 +1419,7 @@ func TestPC11MixedCauseWriteSpansConserveTotalWrites(t *testing.T) {
 		return len(strings.Fields(s))
 	})
 
-	standing := strings.Repeat("standing ", 1100)
+	standing := strings.Repeat("standing ", 2200)
 	h1 := strings.Repeat("turn1 ", 120)
 	body := buildAnthropicWireJSONForModel(t, modelID, standing, []string{h1}, "tail1", false)
 
@@ -1527,7 +1527,7 @@ func makeValidReplayReceiptPair(
 	cellID := fmt.Sprintf("%s/%s/%s", workload, winSpec.ID, routeKind)
 	routeID := fmt.Sprintf("pc03-h48-%s-%s-%s", workload, winSpec.ID, routeKind)
 	modelID := "claude-sonnet-4-6"
-	standing := strings.Repeat("standing ", 1100)
+	standing := strings.Repeat("standing ", 2200)
 	h1 := strings.Repeat("turn1 ", 120)
 	baseBody := buildAnthropicWireJSONForModel(t, modelID, standing, []string{h1}, "tail1", true)
 	candBody := buildAnthropicWireJSONForModel(t, modelID, standing, []string{h1}, "tail1", false)
