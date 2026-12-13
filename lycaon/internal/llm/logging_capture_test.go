@@ -562,11 +562,8 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	standingText := strings.Repeat("standing policy section for prompt cache minimum threshold. ", 260)
 	historyText := strings.Repeat("initial fitted history context for bridge lookup verification. ", 120)
 
-	// Turn 1: real Complete through captureLLMComplete WITHOUT manual RecordCommittedHistoryBoundary
+	// Turn 1: real Complete through captureLLMComplete WITHOUT manual seeding
 	// and WITHOUT prepopulating test-only Provenance.CacheNamespace.
-	now := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
-	providerwire.SetPriorBoundaryClock(func() time.Time { return now })
-	t.Cleanup(func() { providerwire.SetPriorBoundaryClock(nil) })
 
 	req1 := modelcall.CompletionRequest{
 		Model:            "claude-sonnet-4-6",
@@ -685,60 +682,64 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		t.Fatalf("replay of req2 after Turn 2 advancement must emit 2 markers (no bridge when boundary coincides), got %d", len(parsedReplay2.Markers))
 	}
 
-	// 4. Clock expiry probe on a Turn-3 request 24 steps past Turn 2's committed boundary:
+	// 4. Real-clock TTL expiry probe using a short explicit history TTL on a dedicated session:
 	// positive control via real adapter Prepare before TTL expiry emits 3 markers (bridge active),
-	// then +6m expires cleanly and emits 2 markers (no bridge).
-	msgs3 := append([]api.Message(nil), msgs2...)
-	msgs3[len(msgs3)-1].PromptCacheBreakpoint = api.PromptCacheTierNone
-	for i := range 24 {
-		role := api.MessageRoleAssistant
-		if i%2 == 1 {
-			role = api.MessageRoleUser
-		}
-		msgs3 = append(msgs3, api.Message{
-			ID:      fmt.Sprintf("step3-%d", i),
-			Role:    role,
-			Content: fmt.Sprintf("turn 3 alternating step %d payload", i),
-		})
+	// then waiting past the TTL expires cleanly and emits 2 markers (no bridge).
+	shortProf := providerprofile.Anthropic()
+	shortProf.PromptCache = providerprofile.PromptCachePolicy{
+		Profile: "anthropic",
+		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(30 * time.Millisecond),
+		},
 	}
-	msgs3[len(msgs3)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
-	req3 := req2
-	req3.Messages = msgs3
-	req3.ControlCapture = &modelcall.RequestControlCapture{}
-	wirePreExp := p.Prepare(req3, false)
+	pShort := anthropic.New("anthropic-short-ttl", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(shortProf.PromptCache)
+	t.Cleanup(pShort.CloseIdleConnections)
+	shortReq1 := req1
+	shortReq1.Debug.SessionID = "sess-live-short-ttl"
+	shortReq1.ControlCapture = &modelcall.RequestControlCapture{}
+	if _, err := captureLLMComplete("anthropic-short-ttl", shortProf, shortReq1, func() (*modelcall.Completion, error) {
+		return pShort.Complete(context.Background(), shortReq1)
+	}); err != nil {
+		t.Fatalf("short-ttl turn 1 Complete: %v", err)
+	}
+	shortReq2 := req2
+	shortReq2.Debug.SessionID = "sess-live-short-ttl"
+	shortReq2.ControlCapture = &modelcall.RequestControlCapture{}
+	shortSimProf := promptcachesim.ResolveProfile(shortProf.PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	wirePreExp := pShort.Prepare(shortReq2, false)
 	rawPreExp, err := json.Marshal(wirePreExp)
 	if err != nil {
 		t.Fatalf("marshal wirePreExp: %v", err)
 	}
-	parsedPreExp, err := promptcachesim.ParseAnthropicRequest(rawPreExp, simProf, probeCounter, promptcachesim.ParseOptions{})
+	parsedPreExp, err := promptcachesim.ParseAnthropicRequest(rawPreExp, shortSimProf, probeCounter, promptcachesim.ParseOptions{})
 	if err != nil {
 		t.Fatalf("parse wirePreExp: %v", err)
 	}
 	if len(parsedPreExp.Markers) != 3 {
 		t.Fatalf("pre-expiry positive control expected 3 markers (standing+bridge+history), got %d", len(parsedPreExp.Markers))
 	}
-	now = now.Add(6 * time.Minute)
-	req3Exp := req3
-	req3Exp.ControlCapture = &modelcall.RequestControlCapture{}
-	wireExp := p.Prepare(req3Exp, false)
+	time.Sleep(50 * time.Millisecond)
+	shortReq2Exp := shortReq2
+	shortReq2Exp.ControlCapture = &modelcall.RequestControlCapture{}
+	wireExp := pShort.Prepare(shortReq2Exp, false)
 	rawExp, err := json.Marshal(wireExp)
 	if err != nil {
 		t.Fatalf("marshal wireExp: %v", err)
 	}
-	parsedExp, err := promptcachesim.ParseAnthropicRequest(rawExp, simProf, probeCounter, promptcachesim.ParseOptions{})
+	parsedExp, err := promptcachesim.ParseAnthropicRequest(rawExp, shortSimProf, probeCounter, promptcachesim.ParseOptions{})
 	if err != nil {
 		t.Fatalf("parse wireExp: %v", err)
 	}
 	if len(parsedExp.Markers) != 2 {
 		t.Fatalf("expired boundary must emit 2 markers (no bridge), got %d", len(parsedExp.Markers))
 	}
-	// Restore clock to active window for remaining subtests.
-	now = time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 
 	mu.Lock()
-	if len(bodies) != 2 {
+	if len(bodies) < 2 {
 		mu.Unlock()
-		t.Fatalf("expected 2 captured wire requests, got %d", len(bodies))
+		t.Fatalf("expected at least 2 captured wire requests (Turn 1 + Turn 2), got %d", len(bodies))
 	}
 	body1, body2 := bodies[0], bodies[1]
 	mu.Unlock()

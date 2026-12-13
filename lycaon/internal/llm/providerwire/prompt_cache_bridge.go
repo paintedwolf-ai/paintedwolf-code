@@ -43,27 +43,12 @@ type PriorBoundaryRecord struct {
 type priorBoundaryStore struct {
 	mu      sync.Mutex
 	records scopedstore.LRU[PriorBoundaryRecord]
-	nowFn   func() time.Time
 }
 
 var globalPriorBoundaryStore = &priorBoundaryStore{}
 
 func priorBoundaryNow() time.Time {
-	globalPriorBoundaryStore.mu.Lock()
-	fn := globalPriorBoundaryStore.nowFn
-	globalPriorBoundaryStore.mu.Unlock()
-	if fn != nil {
-		return fn().UTC()
-	}
 	return time.Now().UTC()
-}
-
-// SetPriorBoundaryClock injects a deterministic clock for prior-boundary TTL
-// checks (passing nil restores time.Now).
-func SetPriorBoundaryClock(fn func() time.Time) {
-	globalPriorBoundaryStore.mu.Lock()
-	globalPriorBoundaryStore.nowFn = fn
-	globalPriorBoundaryStore.mu.Unlock()
 }
 
 type explicitBridgeRules struct {
@@ -307,24 +292,8 @@ func recordCommittedHistoryBoundary(providerID string, req modelcall.CompletionR
 	globalPriorBoundaryStore.mu.Unlock()
 }
 
-// RecordCommittedHistoryBoundary records a confirmed history boundary for tests
-// that supply explicit usage evidence.
-func RecordCommittedHistoryBoundary(req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, usage modelcall.TokenUsage) {
-	recordCommittedHistoryBoundary("", req, policy, usage, priorBoundaryNow())
-}
-
-// ForgetCommittedHistoryBoundary removes the scoped prior history boundary.
-func ForgetCommittedHistoryBoundary(providerID string, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy) {
-	key := priorBoundaryScopeKey(providerID, req, policy.ForModel(req.Model))
-	if key == "" {
-		return
-	}
-	globalPriorBoundaryStore.mu.Lock()
-	globalPriorBoundaryStore.records.Delete(key)
-	globalPriorBoundaryStore.mu.Unlock()
-}
-
-// ClearCommittedHistoryBoundaries resets process-local prior boundary state (used in tests).
+// ClearCommittedHistoryBoundaries drops process-local prior boundary state when
+// provider/model planes reset.
 func ClearCommittedHistoryBoundaries() {
 	globalPriorBoundaryStore.mu.Lock()
 	globalPriorBoundaryStore.records.Clear()

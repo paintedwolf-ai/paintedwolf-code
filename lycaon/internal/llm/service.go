@@ -106,6 +106,7 @@ func (s *Service) ResetPlanes() {
 		}
 		s.Capacity.Reset()
 	}
+	providerwire.ClearCommittedHistoryBoundaries()
 }
 
 // PutProvider replaces one provider atomically.
