@@ -153,7 +153,7 @@ func extractAnthropicPathCorrelation(r *http.Request) (lid string, prod modelcal
 
 func TestPC03AnthropicPathCorrelationRoundTripWithSlashes(t *testing.T) {
 	wantLID := "review_short/32k_auto/direct_claude:call-1"
-	wantProd := modelcall.SessionProducerKindCoordinator
+	wantProd := modelcall.ProducerCoordinator
 	wantStep := 3
 	wantRoute := "pc03-48-review_short-32k_auto-direct_claude"
 	wantSess := "sess-abc-123"
