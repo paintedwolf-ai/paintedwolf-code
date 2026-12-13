@@ -65,7 +65,7 @@ func GenerateScaleCorpus(tb testing.TB, parentDir string, opts ScaleCorpusOption
 	}
 
 	rootDir := filepath.Join(parentDir, "checkout")
-	testutil.FailErr(tb, "mkdir checkout", os.MkdirAll(rootDir, 0o755))
+	testutil.FailErr(tb, "mkdir checkout", os.MkdirAll(rootDir, 0o750))
 
 	manifest := ScaleCorpusManifest{
 		Seed:    seed,
@@ -102,7 +102,7 @@ func GenerateScaleCorpus(tb testing.TB, parentDir string, opts ScaleCorpusOption
 	for d := 0; d < opts.Dirs; d++ {
 		dirRel := fmt.Sprintf("d%04d", d)
 		dirAbs := filepath.Join(rootDir, dirRel)
-		testutil.FailErr(tb, "mkdir scale dir", os.MkdirAll(dirAbs, 0o755))
+		testutil.FailErr(tb, "mkdir scale dir", os.MkdirAll(dirAbs, 0o750))
 
 		targetIdx, isTargetDir := targetDirs[d]
 		for f := 0; f < opts.FilesPerDir; f++ {
@@ -137,7 +137,7 @@ func GenerateScaleCorpus(tb testing.TB, parentDir string, opts ScaleCorpusOption
 				manifest.TargetPaths = append(manifest.TargetPaths, rel)
 			}
 			abs := filepath.Join(dirAbs, name)
-			testutil.FailErr(tb, "write scale file", os.WriteFile(abs, []byte(body), 0o644))
+			testutil.FailErr(tb, "write scale file", os.WriteFile(abs, []byte(body), 0o600))
 			_, _ = fmt.Fprintf(hasher, "%s\x00%s\x00", rel, body)
 			fileSeq++
 		}
@@ -149,8 +149,8 @@ func GenerateScaleCorpus(tb testing.TB, parentDir string, opts ScaleCorpusOption
 	if opts.IncludeDecoys && targetCount > 0 {
 		siblingDir := filepath.Join(parentDir, "sibling-checkout")
 		deniedDir := filepath.Join(parentDir, "denied-root")
-		testutil.FailErr(tb, "mkdir sibling", os.MkdirAll(siblingDir, 0o755))
-		testutil.FailErr(tb, "mkdir denied", os.MkdirAll(deniedDir, 0o755))
+		testutil.FailErr(tb, "mkdir sibling", os.MkdirAll(siblingDir, 0o750))
+		testutil.FailErr(tb, "mkdir denied", os.MkdirAll(deniedDir, 0o750))
 		manifest.SiblingDir = siblingDir
 		manifest.DeniedDir = deniedDir
 		half := max(1, targetCount/2)
@@ -161,7 +161,7 @@ func GenerateScaleCorpus(tb testing.TB, parentDir string, opts ScaleCorpusOption
 			if i >= half {
 				dest = deniedDir
 			}
-			testutil.FailErr(tb, "write decoy", os.WriteFile(filepath.Join(dest, name), []byte(body), 0o644))
+			testutil.FailErr(tb, "write decoy", os.WriteFile(filepath.Join(dest, name), []byte(body), 0o600))
 		}
 	}
 
@@ -183,7 +183,7 @@ type AdversarialCorpusManifest struct {
 // correctness fixtures and registers cleanup for permission-restricted directories.
 func GenerateAdversarialCorpus(tb testing.TB, rootDir string) AdversarialCorpusManifest {
 	tb.Helper()
-	testutil.FailErr(tb, "mkdir adversarial root", os.MkdirAll(rootDir, 0o755))
+	testutil.FailErr(tb, "mkdir adversarial root", os.MkdirAll(rootDir, 0o750))
 
 	m := AdversarialCorpusManifest{RootDir: rootDir}
 	files := map[string]string{
@@ -219,15 +219,15 @@ func GenerateAdversarialCorpus(tb testing.TB, rootDir string) AdversarialCorpusM
 	hasher := sha256.New()
 	for _, rel := range keys {
 		abs := filepath.Join(rootDir, filepath.FromSlash(rel))
-		testutil.FailErr(tb, "mkdir "+rel, os.MkdirAll(filepath.Dir(abs), 0o755))
-		testutil.FailErr(tb, "write "+rel, os.WriteFile(abs, []byte(files[rel]), 0o644))
+		testutil.FailErr(tb, "mkdir "+rel, os.MkdirAll(filepath.Dir(abs), 0o750))
+		testutil.FailErr(tb, "write "+rel, os.WriteFile(abs, []byte(files[rel]), 0o600))
 		_, _ = fmt.Fprintf(hasher, "%s\x00%s\n", rel, files[rel])
 	}
 
 	if runtime.GOOS != "windows" {
 		// LF-containing filename (POSIX only)
 		lfPath := filepath.Join(rootDir, "line\nbreak.txt")
-		if err := os.WriteFile(lfPath, []byte("lf file\n"), 0o644); err == nil {
+		if err := os.WriteFile(lfPath, []byte("lf file\n"), 0o600); err == nil {
 			m.HasLFName = true
 		}
 		// Symlinks: file link, dir link, broken link, loop link
@@ -240,11 +240,11 @@ func GenerateAdversarialCorpus(tb testing.TB, rootDir string) AdversarialCorpusM
 		// Denied directory (skip if running as root where chmod 0000 still allows read)
 		if os.Geteuid() != 0 {
 			denied := filepath.Join(rootDir, "denied_dir")
-			testutil.FailErr(tb, "mkdir denied_dir", os.MkdirAll(denied, 0o755))
-			testutil.FailErr(tb, "write denied_dir/hidden.go", os.WriteFile(filepath.Join(denied, "hidden.go"), []byte("package denied\n"), 0o644))
+			testutil.FailErr(tb, "mkdir denied_dir", os.MkdirAll(denied, 0o750))
+			testutil.FailErr(tb, "write denied_dir/hidden.go", os.WriteFile(filepath.Join(denied, "hidden.go"), []byte("package denied\n"), 0o600))
 			testutil.FailErr(tb, "chmod denied_dir 0000", os.Chmod(denied, 0o000))
 			m.DeniedDir = denied
-			tb.Cleanup(func() { _ = os.Chmod(denied, 0o755) })
+			tb.Cleanup(func() { _ = os.Chmod(denied, 0o700) }) // #nosec G302 -- restore directory traversal for test cleanup
 		} else {
 			m.PlatformNotes = append(m.PlatformNotes, "running as euid 0; chmod 0000 directory denial skipped")
 		}
@@ -566,40 +566,8 @@ func ValidateInventoryCoverage(fzf FzfInventory, rt ReadtagsInventory, oracles U
 			return fmt.Errorf("fzf:%s oracle %s argv %v does not exercise any spelling in %v", f.Canonical, o.ID, o.Argv, f.Spellings)
 		}
 	}
-	if len(fzf.Actions) < 168 {
-		return fmt.Errorf("expected complete fzf action inventory (parseSingleActionList + isExecuteAction), got %d", len(fzf.Actions))
-	}
-	actionSpellings := make(map[string]struct{}, 180)
-	for _, act := range fzf.Actions {
-		o, ok := oracleByID[act.FixtureID]
-		if !ok {
-			return fmt.Errorf("fzf-action:%s must reference a pinned upstream oracle, got %q", act.Canonical, act.FixtureID)
-		}
-		if o.ExerciseKind != "parse_only" {
-			return fmt.Errorf("fzf-action:%s oracle %s must be labeled exercise_kind=parse_only, got %q", act.Canonical, o.ID, o.ExerciseKind)
-		}
-		joined := strings.Join(o.Argv, " ")
-		for _, sp := range act.Spellings {
-			actionSpellings[sp] = struct{}{}
-			if !strings.Contains(joined, sp) {
-				return fmt.Errorf("fzf-action:%s oracle %s argv %v does not exercise spelling %q", act.Canonical, o.ID, o.Argv, sp)
-			}
-		}
-	}
-	if len(actionSpellings) != 176 {
-		return fmt.Errorf("expected 176 total fzf action spellings across parseSingleActionList and isExecuteAction, got %d", len(actionSpellings))
-	}
-	ptyInteractiveCount := 0
-	for _, o := range oracles.Oracles {
-		if o.ExerciseKind == "pty_interactive" {
-			if o.PtyKeysHex == "" {
-				return fmt.Errorf("pty_interactive oracle %s missing pty_keys_hex", o.ID)
-			}
-			ptyInteractiveCount++
-		}
-	}
-	if ptyInteractiveCount < 10 {
-		return fmt.Errorf("expected at least 10 pty_interactive fzf oracles, got %d", ptyInteractiveCount)
+	if err := validateFzfActionsAndPTY(fzf, oracles, oracleByID); err != nil {
+		return err
 	}
 	for _, p := range fzf.HostPolicyDifferences {
 		if err := requireAuthority("fzf-policy:"+p.ID+":allowed", p.AllowedFixture, "admit"); err != nil {
@@ -637,9 +605,10 @@ func ValidateInventoryCoverage(fzf FzfInventory, rt ReadtagsInventory, oracles U
 			// Verify the oracle expression actually exercises the mapped DSL term.
 			joined := strings.Join(o.Argv, " ")
 			needle := term.Term
-			if needle == "#/PATTERN/" {
+			switch needle {
+			case "#/PATTERN/":
 				needle = "#/"
-			} else if needle == "#/PATTERN/i" {
+			case "#/PATTERN/i":
 				needle = "/i"
 			}
 			if !strings.Contains(joined, needle) {
@@ -669,4 +638,43 @@ func LoadUpstreamOracles() (UpstreamOracleSuite, error) {
 		return UpstreamOracleSuite{}, err
 	}
 	return suite, nil
+}
+
+func validateFzfActionsAndPTY(fzf FzfInventory, oracles UpstreamOracleSuite, oracleByID map[string]UpstreamOracleCase) error {
+	if len(fzf.Actions) < 168 {
+		return fmt.Errorf("expected complete fzf action inventory (parseSingleActionList + isExecuteAction), got %d", len(fzf.Actions))
+	}
+	actionSpellings := make(map[string]struct{}, 180)
+	for _, act := range fzf.Actions {
+		o, ok := oracleByID[act.FixtureID]
+		if !ok {
+			return fmt.Errorf("fzf-action:%s must reference a pinned upstream oracle, got %q", act.Canonical, act.FixtureID)
+		}
+		if o.ExerciseKind != "parse_only" {
+			return fmt.Errorf("fzf-action:%s oracle %s must be labeled exercise_kind=parse_only, got %q", act.Canonical, o.ID, o.ExerciseKind)
+		}
+		joined := strings.Join(o.Argv, " ")
+		for _, sp := range act.Spellings {
+			actionSpellings[sp] = struct{}{}
+			if !strings.Contains(joined, sp) {
+				return fmt.Errorf("fzf-action:%s oracle %s argv %v does not exercise spelling %q", act.Canonical, o.ID, o.Argv, sp)
+			}
+		}
+	}
+	if len(actionSpellings) != 176 {
+		return fmt.Errorf("expected 176 total fzf action spellings across parseSingleActionList and isExecuteAction, got %d", len(actionSpellings))
+	}
+	ptyInteractiveCount := 0
+	for _, o := range oracles.Oracles {
+		if o.ExerciseKind == "pty_interactive" {
+			if o.PtyKeysHex == "" {
+				return fmt.Errorf("pty_interactive oracle %s missing pty_keys_hex", o.ID)
+			}
+			ptyInteractiveCount++
+		}
+	}
+	if ptyInteractiveCount < 10 {
+		return fmt.Errorf("expected at least 10 pty_interactive fzf oracles, got %d", ptyInteractiveCount)
+	}
+	return nil
 }

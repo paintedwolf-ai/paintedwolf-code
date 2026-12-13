@@ -168,14 +168,27 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 		})
 	}
 
-	// Prove lossless raw stdout byte capture directly from the command's own
-	// execution output (via OutputPublication redirection, bypassing JSON string
-	// projection), and on Linux exercise a search-produced filename containing
-	// invalid UTF-8 bytes.
+	verifyIS01LosslessRawCapture(t, f)
+	verifyIS01ScaleHalfAndDecoys(t)
+
+	if receiptDir := os.Getenv("PW_IS01_RECEIPT_DIR"); receiptDir != "" {
+		testutil.FailErr(t, "mkdir receiptDir", os.MkdirAll(receiptDir, 0o750))
+		payload, err := json.MarshalIndent(map[string]any{
+			"adversarial_hash": manifest.DeterministicHash,
+			"platform_notes":   manifest.PlatformNotes,
+			"records":          records,
+		}, "", "  ")
+		testutil.FailErr(t, "marshal base snapshot", err)
+		testutil.FailErr(t, "write base snapshot", os.WriteFile(filepath.Join(receiptDir, "base-behavior-snapshot.json"), payload, 0o600))
+	}
+}
+
+func verifyIS01LosslessRawCapture(t *testing.T, f *programtest.Fixture) {
+	t.Helper()
 	t.Run("lossless-invalid-utf8-raw-capture", func(t *testing.T) {
 		rawFile := filepath.Join(f.Dir, "invalid_utf8.bin")
 		wantBytes := []byte{0xff, 0xfe, 'a', 'b', 0x80, '\n'}
-		testutil.FailErr(t, "write invalid utf8 fixture", os.WriteFile(rawFile, wantBytes, 0o644))
+		testutil.FailErr(t, "write invalid utf8 fixture", os.WriteFile(rawFile, wantBytes, 0o600))
 		outPath := filepath.Join(f.Dir, "captured_raw.out")
 		_ = os.Remove(outPath)
 
@@ -192,12 +205,11 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 			t.Fatalf("execution raw output mismatch: got %x, want %x", gotBytes, wantBytes)
 		}
 
-		// On Linux (non-APFS), also verify a search-produced filename with invalid UTF-8 bytes.
 		if runtime.GOOS == "linux" {
 			badDir := filepath.Join(f.Dir, "bad_utf8_dir")
-			testutil.FailErr(t, "mkdir bad_utf8_dir", os.MkdirAll(badDir, 0o755))
+			testutil.FailErr(t, "mkdir bad_utf8_dir", os.MkdirAll(badDir, 0o750))
 			badName := string([]byte{'b', 'a', 'd', '_', 0xff, 0xfe, '.', 't', 'x', 't'})
-			testutil.FailErr(t, "write invalid utf8 filename", os.WriteFile(filepath.Join(badDir, badName), []byte("x\n"), 0o644))
+			testutil.FailErr(t, "write invalid utf8 filename", os.WriteFile(filepath.Join(badDir, badName), []byte("x\n"), 0o600))
 			searchOutPath := filepath.Join(f.Dir, "captured_search_raw.out")
 			_ = os.Remove(searchOutPath)
 			rawSearch, err := f.Call(t, context.Background(), "rg --files bad_utf8_dir > captured_search_raw.out")
@@ -215,9 +227,10 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 			}
 		}
 	})
+}
 
-	// Exercise scale-corpus exact 50%-match subset (without trusting generator counter)
-	// and sibling/denied decoy boundaries.
+func verifyIS01ScaleHalfAndDecoys(t *testing.T) {
+	t.Helper()
 	fScale := newPerfFixture(t, nil)
 	const scaleDirs, scaleFilesPerDir = 10, 20
 	scaleManifest := programtest.GenerateScaleCorpus(t, fScale.Dir, programtest.ScaleCorpusOptions{
@@ -246,17 +259,6 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 		if strings.Contains(line, "sibling-checkout") || strings.Contains(line, "denied-root") {
 			t.Fatalf("decoy leaked into checkout-scoped search: %s", line)
 		}
-	}
-
-	if receiptDir := os.Getenv("PW_IS01_RECEIPT_DIR"); receiptDir != "" {
-		testutil.FailErr(t, "mkdir receiptDir", os.MkdirAll(receiptDir, 0o755))
-		payload, err := json.MarshalIndent(map[string]any{
-			"adversarial_hash": manifest.DeterministicHash,
-			"platform_notes":   manifest.PlatformNotes,
-			"records":          records,
-		}, "", "  ")
-		testutil.FailErr(t, "marshal base snapshot", err)
-		testutil.FailErr(t, "write base snapshot", os.WriteFile(filepath.Join(receiptDir, "base-behavior-snapshot.json"), payload, 0o644))
 	}
 }
 

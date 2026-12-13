@@ -215,16 +215,7 @@ func measureRootStorage(t *testing.T, cfgDir, projectID string, root Root) (map[
 	fileCount, err := reader.FileCount(t.Context(), FileScope{Audience: AgentAudience, IncludeHidden: true})
 	testutil.FailErr(t, "indexed file count", err)
 
-	rows, err := reader.tx.QueryContext(t.Context(), `SELECT type || ':' || name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`)
-	testutil.FailErr(t, "query sqlite_master", err)
-	var schemaObjs []string
-	for rows.Next() {
-		var obj string
-		testutil.FailErr(t, "scan schema object", rows.Scan(&obj))
-		schemaObjs = append(schemaObjs, obj)
-	}
-	testutil.FailErr(t, "schema rows err", rows.Err())
-	testutil.FailErr(t, "close schema rows", rows.Close())
+	schemaObjs := readCatalogSchemaObjects(t, reader)
 	testutil.FailErr(t, "close index reader", reader.Close())
 
 	for _, obj := range schemaObjs {
@@ -256,6 +247,21 @@ func measureRootStorage(t *testing.T, cfgDir, projectID string, root Root) (map[
 		"schema_objects":        schemaObjs,
 	}
 	return metrics, catalog, store, status
+}
+
+func readCatalogSchemaObjects(t *testing.T, reader *IndexReader) []string {
+	t.Helper()
+	rows, err := reader.tx.QueryContext(t.Context(), `SELECT type || ':' || name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`)
+	testutil.FailErr(t, "query sqlite_master", err)
+	defer func() { testutil.FailErr(t, "close schema rows", rows.Close()) }()
+	var schemaObjs []string
+	for rows.Next() {
+		var obj string
+		testutil.FailErr(t, "scan schema object", rows.Scan(&obj))
+		schemaObjs = append(schemaObjs, obj)
+	}
+	testutil.FailErr(t, "schema rows err", rows.Err())
+	return schemaObjs
 }
 
 func checkpointAfterDrain(t *testing.T, catalog *Catalog, store *indexStore, metrics map[string]any) {
