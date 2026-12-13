@@ -331,6 +331,8 @@ func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excl
 		handles = watchHandlesFromWorkerKeys(proj.AskingWorkers)
 	case workeroutcomes.WaitInterruptPrerequisiteAction:
 		handles = watchHandlesFromWorkerKeys(proj.ActionableDependents)
+	case workeroutcomes.WaitInterruptNone, workeroutcomes.WaitInterruptUnknown:
+		// No interrupt handles to attach.
 	}
 	hasWorkers := len(proj.OutstandingWorkers) > 0 || len(proj.OutstandingDeliveryJobs) > 0 || len(proj.AskingWorkers) > 0 || len(proj.ActionableDependents) > 0
 	return coordinatorWatchLevelFacts{
