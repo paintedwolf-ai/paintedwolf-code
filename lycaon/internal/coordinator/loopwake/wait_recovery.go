@@ -109,12 +109,77 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 			watchHandles:   watchHandlesFromConditions(lease.Conditions),
 			refusalHandles: loop.watchedCommands(ctx, lease.SessionID, watchHandlesFromConditions(lease.Conditions)),
 			mover:          SleepMoverHost,
+			caller:         waitCaller{tool: "wait", toolCallID: lease.ToolCallID},
+			holdKind:       SleepHoldExplicitWait,
+			trigger:        "wait_recovery",
+			leaseID:        lease.ID,
 		})
 		startConditionMonitor(ctx, loop, store, lease)
 	}
 	for _, lease := range pending {
 		loop.Deliveries.rememberWaitWinner(ctx, lease.SessionID, lease.ID, lease.Winner)
 		_ = loop.Nudges.Nudge(ctx, lease.SessionID, anchor.LoopWake, anchor.LoopWake, lease.ID, anchor.Envelope{})
+	}
+	return nil
+}
+
+// RecoverOwedWorkerWakes inspects durable parent worker facts for sessionID
+// after a restart (including a crash after outcome commit before wake enqueue)
+// and re-enqueues deduplicated wakes for still-owed completions while
+// preserving genuine holds, explicit stops, and active durable leases.
+func RecoverOwedWorkerWakes(ctx context.Context, loop *WaitSubscriptions, sessionID string) error {
+	sessionID = strings.TrimSpace(sessionID)
+	if loop == nil || sessionID == "" {
+		return nil
+	}
+	if loop.Waits.isExplicitlyStopped(sessionID) {
+		return nil
+	}
+	if !loop.Cycles.hasParentWorkerReading() {
+		return nil
+	}
+	reading, _, err := loop.Cycles.ReadParent(ctx, sessionID)
+	if err != nil || !reading.Known {
+		return unknownReadError(err, reading.Unknown, sessionID, "worker state unknown during restart recovery")
+	}
+	ob := reading.Obligations()
+	jobIDs := make([]string, 0, len(ob.AskingJobIDs)+len(ob.PendingDeliveryJobs)+len(ob.UnaccountedJobIDs)+len(ob.PendingOverlayJobIDs)+len(ob.ActionableDependentJobIDs))
+	seen := make(map[string]struct{})
+	appendUnique := func(ids []string) {
+		for _, id := range ids {
+			id = strings.TrimSpace(id)
+			if id == "" {
+				continue
+			}
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			jobIDs = append(jobIDs, id)
+		}
+	}
+	appendUnique(ob.AskingJobIDs)
+	appendUnique(ob.PendingDeliveryJobs)
+	appendUnique(ob.UnaccountedJobIDs)
+	appendUnique(ob.PendingOverlayJobIDs)
+	appendUnique(ob.ActionableDependentJobIDs)
+	for _, jobID := range jobIDs {
+		owed, owedErr := loop.completionOwed(ctx, sessionID, jobID)
+		if owedErr != nil {
+			return owedErr
+		}
+		if !owed {
+			continue
+		}
+		_ = loop.Nudges.NudgeAfterWorkerJobTerminal(
+			ctx,
+			sessionID,
+			jobID,
+			anchor.WorkerTaskFinished,
+			anchor.WorkerTaskFinished,
+			"",
+			anchor.Envelope{},
+		)
 	}
 	return nil
 }

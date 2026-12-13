@@ -97,6 +97,21 @@ type Lease struct {
 
 type Store struct{ DB db.Handle }
 
+// VerifyParentGeneration checks inside a SQLite transaction that the parent
+// session's durable worker generation still matches guard.Expected, returning
+// ErrGenerationMismatch if a concurrent worker mutation committed.
+func (s *Store) VerifyParentGeneration(ctx context.Context, guard ParentGenerationGuard) error {
+	if s == nil || s.DB == nil || strings.TrimSpace(guard.ParentSessionID) == "" {
+		return nil
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return verifyParentGenerationTx(ctx, tx, &guard)
+}
+
 func (s *Store) Arm(ctx context.Context, lease Lease) (Lease, error) {
 	return s.armWithGuard(ctx, lease, nil)
 }

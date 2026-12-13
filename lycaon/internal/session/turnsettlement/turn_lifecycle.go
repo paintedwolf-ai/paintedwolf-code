@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -128,8 +130,9 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 		})
 		return nil
 	}
+	settlementFacts := m.buildTurnSettlementFacts(hostCtx, ctx, sessionID, hostTurn, closeoutID)
 	continuation := rt.CoordinatorLoop().Waits.OnTurnComplete(
-		hostCtx, sessionID, hostTurn,
+		hostCtx, sessionID, settlementFacts,
 	)
 	m.batch.Reconcile(hostCtx, sessionID)
 	m.batch.DisarmTerminal(hostCtx, sessionID)
@@ -284,6 +287,36 @@ func (m *Service) BeginShutdown() {
 		return
 	}
 	m.engineStopping.Store(true)
+}
+
+func (m *Service) buildTurnSettlementFacts(hostCtx, turnCtx context.Context, sessionID string, hostTurn bool, closeoutID string) loopwake.TurnSettlementFacts {
+	origin := loopwake.TurnOriginUser
+	if hostTurn {
+		origin = loopwake.TurnOriginHost
+	}
+	facts := loopwake.TurnSettlementFacts{
+		Origin:     origin,
+		TurnID:     actionoutcome.CurrentTurn(turnCtx).ID(),
+		CloseoutID: closeoutID,
+	}
+	if m == nil || m.progress == nil {
+		return facts
+	}
+	rootID := sessionID
+	if m.store != nil {
+		rootID = sessiontree.RootID(hostCtx, m.store, sessionID)
+	}
+	snap, err := m.progress.Snapshot(hostCtx, rootID)
+	if err != nil {
+		facts.ProgressReadUnknown = true
+		return facts
+	}
+	facts.ProgressVersion = int64(snap.DocumentVersion())
+	facts.OpenRequiredProgress = snap.HasOpenSteps()
+	if snap.RunID != "" {
+		facts.RunID = snap.RunID
+	}
+	return facts
 }
 
 func (m *Service) Disposition(promptFailed bool) api.SessionIdleDisposition {

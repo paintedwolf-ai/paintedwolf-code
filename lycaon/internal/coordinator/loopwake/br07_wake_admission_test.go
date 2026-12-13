@@ -121,7 +121,7 @@ func TestBR07Rows29To43StaleCompletionReplay(t *testing.T) {
 		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone, WaitTriggerAllWorkersIdle},
 		nil, SleepMoverHost)
 	f.loop.Waits.MarkWaitCalled("session")
-	if f.loop.Waits.OnTurnComplete(t.Context(), "session", false) != UserTurnContinues {
+	if f.loop.Waits.OnTurnComplete(t.Context(), "session", UserTurnFacts()) != UserTurnContinues {
 		t.Fatal("wait settled the visible turn")
 	}
 

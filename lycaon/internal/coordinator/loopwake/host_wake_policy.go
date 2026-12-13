@@ -113,9 +113,13 @@ func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActi
 	if phaseAdvancedWake(in) {
 		return reason, true
 	}
-	// Post-turn drain reuses the existing terminal fact.
+	// Post-turn drain without a live completing job reuses the existing terminal fact.
+	// An owed worker completion with a live job ID must not be swallowed by a racing closeout draft.
 	if in.PostTurnDrain && in.Wake == anchor.WorkerTaskFinished {
-		return reason, true
+		if strings.TrimSpace(in.CompletingJobID) == "" || reason == api.WakeReasonLookupFailed ||
+			reason == api.WakeReasonNoRequest || live.Phase == batch.PhaseClosed || l.workflowRunFinished(ctx, in.SessionID) {
+			return reason, true
+		}
 	}
 	if in.Wake == anchor.WaitTimerFired {
 		return "", false
