@@ -165,14 +165,16 @@ func (p *secretScreenedProvider) screenOnce(ctx context.Context, baseReq modelca
 // screenedDispatchLease releases a scarce UtilityPlane lane during retry
 // backoff and reacquires admission + screening freshness before the next send.
 type screenedDispatchLease struct {
-	provider *secretScreenedProvider
-	original modelcall.CompletionRequest
-	adm      *callAdmission
+	provider      *secretScreenedProvider
+	original      modelcall.CompletionRequest
+	adm           *callAdmission
+	rawCancel     context.CancelFunc
+	preemptCancel context.CancelFunc
 
-	mu       sync.Mutex
-	screened modelcall.CompletionRequest
-	basis    screenBasis
-	release  func()
+	mu          sync.Mutex
+	screened    modelcall.CompletionRequest
+	basis       screenBasis
+	laneRelease func()
 }
 
 func (l *screenedDispatchLease) Release() {
@@ -180,16 +182,30 @@ func (l *screenedDispatchLease) Release() {
 		return
 	}
 	l.mu.Lock()
-	rel := l.release
-	l.release = nil
+	rel := l.laneRelease
+	l.laneRelease = nil
+	cancel := l.rawCancel
+	l.rawCancel = nil
 	l.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	if rel != nil {
 		rel()
 	}
 }
 
 func (l *screenedDispatchLease) ReleaseForWait() {
-	l.Release()
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	rel := l.laneRelease
+	l.laneRelease = nil
+	l.mu.Unlock()
+	if rel != nil {
+		rel()
+	}
 }
 
 func (l *screenedDispatchLease) ReacquireAfterWait(ctx context.Context) error {
@@ -236,29 +252,15 @@ func (l *screenedDispatchLease) ReacquireAfterWait(ctx context.Context) error {
 			waitCtx, cancelOverlay = context.WithTimeout(ctx, l.adm.plane.lanes.overlayWaitOrDefault())
 			defer cancelOverlay()
 		}
-		var rawCancel context.CancelFunc
-		var preemptCancel context.CancelFunc
-		if !l.adm.foreground && l.adm.preemptable {
-			_, rawCancel = context.WithCancel(ctx)
-			preemptCancel = func() {
-				if ctx.Err() == nil {
-					l.adm.preempted.Store(true)
-				}
-				rawCancel()
-			}
-		}
 		laneRel, _, didRescreen, admitErr := l.adm.plane.lanes.admitWithRevalidate(
 			waitCtx,
 			l.adm.capacityKey,
 			l.adm.singleFlight,
-			laneRequest{foreground: l.adm.foreground, preempt: preemptCancel, waitForIdle: l.adm.preemptable && l.adm.class != UtilityClassOverlay},
+			laneRequest{foreground: l.adm.foreground, preempt: l.preemptCancel, waitForIdle: l.adm.preemptable && l.adm.class != UtilityClassOverlay},
 			checkFresh,
 			rescreen,
 		)
 		if admitErr != nil {
-			if rawCancel != nil {
-				rawCancel()
-			}
 			if ctx.Err() == nil && !l.adm.foreground && l.adm.class == UtilityClassOverlay && waitCtx.Err() != nil {
 				admitErr = ErrLiteBusy
 			}
@@ -268,12 +270,6 @@ func (l *screenedDispatchLease) ReacquireAfterWait(ctx context.Context) error {
 			rescreened = true
 		}
 		release = laneRel
-		if rawCancel != nil {
-			release = func() {
-				rawCancel()
-				laneRel()
-			}
-		}
 	} else {
 		// Uncontended / hosted providers still verify screening freshness before re-sending.
 		if checkFresh(true) != BasisUnchanged {
@@ -287,7 +283,7 @@ func (l *screenedDispatchLease) ReacquireAfterWait(ctx context.Context) error {
 	changed := rescreened && sha256SumJSON(screened.Messages) != sha256SumJSON(l.screened.Messages)
 	l.screened = screened
 	l.basis = basis
-	l.release = release
+	l.laneRelease = release
 	l.mu.Unlock()
 
 	if changed {
@@ -377,16 +373,11 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 	}
 	lifecycleFromContext(ctx).record(ctx, "admitted",
 		"queue_ms", time.Since(queueStart).Milliseconds(), "contended", waited, "rescreened", rescreened, "failed", false)
-	fullRelease := release
-	if rawCancel != nil {
-		fullRelease = func() {
-			rawCancel()
-			release()
-		}
-	}
 	lease.screened = screened
 	lease.basis = basis
-	lease.release = fullRelease
+	lease.rawCancel = rawCancel
+	lease.preemptCancel = preemptCancel
+	lease.laneRelease = release
 	return providerretry.WithDispatchLease(admittedCtx, lease), lease, adm, nil
 }
 

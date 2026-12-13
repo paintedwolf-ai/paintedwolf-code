@@ -94,10 +94,6 @@ func RequestDeliveryBudget(ctx context.Context, now func() time.Time) *DeliveryB
 	return &DeliveryBudget{now: now, start: now()}
 }
 
-func requestDeliveryBudget(ctx context.Context) *DeliveryBudget {
-	return RequestDeliveryBudget(ctx, time.Now)
-}
-
 // ObserveAttempt records one completed transport attempt and whether a request
 // write was observed on the wire.
 func (b *DeliveryBudget) ObserveAttempt(delivered bool) DeliveryProgress {

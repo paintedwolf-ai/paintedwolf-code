@@ -148,15 +148,41 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	var lastErr error
 	var fault providerretry.Fault
 	var retryAfter time.Duration
+	pendingCapRetry := false
 	retries := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		admission, admitErr := (providerretry.ProviderAttempt{ProviderID: p.id, Model: model, Policy: p.httpRetry}).Admission(ctx)
+		admitCtx := ctx
+		var cancelAdmit context.CancelFunc
+		var capDeadline time.Time
+		var hasCapDeadline bool
+		if pendingCapRetry {
+			now := time.Now()
+			capDeadline, hasCapDeadline = budget.EffectiveCapacityDeadline(ctx, p.httpRetry.CapacitySchedule().Window(), now)
+			if hasCapDeadline {
+				remaining := capDeadline.Sub(now)
+				if remaining <= 0 {
+					break
+				}
+				admitCtx, cancelAdmit = context.WithTimeout(ctx, remaining)
+			}
+		}
+		admission, admitErr := (providerretry.ProviderAttempt{ProviderID: p.id, Model: model, Policy: p.httpRetry}).Admission(admitCtx)
+		if cancelAdmit != nil {
+			cancelAdmit()
+		}
 		if admitErr != nil {
+			if pendingCapRetry && hasCapDeadline && ctx.Err() == nil && admitCtx.Err() != nil {
+				break
+			}
 			return nil, admitErr
 		}
+		if pendingCapRetry && hasCapDeadline && !time.Now().Before(capDeadline) {
+			break
+		}
+		pendingCapRetry = false
 		obsCtx, readObs := httpclient.Observe(ctx)
 		started := time.Now()
 		out, err := client.Converse(obsCtx, input)
@@ -221,6 +247,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 			if expired {
 				break
 			}
+			pendingCapRetry = true
 			continue
 		}
 		if !providerretry.ShouldRetryFault(p.httpRetry, retries, fault) {

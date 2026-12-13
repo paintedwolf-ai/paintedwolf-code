@@ -32,15 +32,43 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 	nowFn := a.Policy.now
 	budget := RequestDeliveryBudget(ctx, nowFn)
 	var lastBody []byte
+	var lastCapFault Fault
+	var lastCapRetryAfter time.Duration
+	pendingCapRetry := false
 	retries := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		admission, err := a.Admission(ctx)
+		admitCtx := ctx
+		var cancelAdmit context.CancelFunc
+		var capDeadline time.Time
+		var hasCapDeadline bool
+		if pendingCapRetry {
+			now := nowFn()
+			capDeadline, hasCapDeadline = budget.effectiveCapacityDeadline(ctx, a.Policy.CapacitySchedule().Window(), now)
+			if hasCapDeadline {
+				remaining := capDeadline.Sub(now)
+				if remaining <= 0 {
+					return nil, a.exhaustedWithRetryAfter(lastCapFault, lastBody, budget.Attempts(), lastCapRetryAfter)
+				}
+				admitCtx, cancelAdmit = context.WithTimeout(ctx, remaining)
+			}
+		}
+		admission, err := a.Admission(admitCtx)
+		if cancelAdmit != nil {
+			cancelAdmit()
+		}
 		if err != nil {
+			if pendingCapRetry && hasCapDeadline && ctx.Err() == nil && admitCtx.Err() != nil {
+				return nil, a.exhaustedWithRetryAfter(lastCapFault, lastBody, budget.Attempts(), lastCapRetryAfter)
+			}
 			return nil, err
 		}
+		if pendingCapRetry && hasCapDeadline && !nowFn().Before(capDeadline) {
+			return nil, a.exhaustedWithRetryAfter(lastCapFault, lastBody, budget.Attempts(), lastCapRetryAfter)
+		}
+		pendingCapRetry = false
 		obsCtx, readObs := httpclient.Observe(ctx)
 		started := nowFn()
 		resp, err := a.Send(obsCtx)
@@ -87,6 +115,9 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 			if expired {
 				return nil, a.exhaustedWithRetryAfter(fault, lastBody, budget.Attempts(), retryAfter)
 			}
+			lastCapFault = fault
+			lastCapRetryAfter = retryAfter
+			pendingCapRetry = true
 			continue
 		}
 		if !ShouldRetryFault(a.Policy, retries, fault) {
