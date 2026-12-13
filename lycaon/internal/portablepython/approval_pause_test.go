@@ -119,13 +119,17 @@ func (m *pythonPauseHITL) ApprovalReviewSuppressed(context.Context, string, stri
 }
 
 type testDynamicBranchWorkspace struct {
-	switched atomic.Bool
+	switched         atomic.Bool
+	validateCalls    atomic.Int32
+	validateRejected atomic.Int32
 }
 
 var errWorkerBranchSwitched = errors.New("worker branch switched during approval")
 
 func (w *testDynamicBranchWorkspace) ValidateMeta(_ context.Context) error {
+	w.validateCalls.Add(1)
 	if w.switched.Load() {
+		w.validateRejected.Add(1)
 		return errWorkerBranchSwitched
 	}
 	return nil
@@ -258,8 +262,8 @@ func TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange(t *testi
 		},
 	}
 	workerAppDir := projectpaths.FolderVariables(workerTC)["app"]
-	if workerAppDir == "" || filepath.Dir(workerAppDir) != branchRoot {
-		t.Fatalf("unexpected worker branch app dir %q (branchRoot=%q)", workerAppDir, branchRoot)
+	if workerAppDir != branchRoot {
+		t.Fatalf("unexpected worker branch app dir %q, want %q", workerAppDir, branchRoot)
 	}
 	testutil.FailErr(t, "mkdir worker tools", os.MkdirAll(filepath.Join(workerAppDir, "tools"), 0o755))
 	workerMarker := filepath.Join(workerAppDir, "tools", "branch_stale_marker.txt")
@@ -267,12 +271,23 @@ func TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange(t *testi
 	testutil.FailErr(t, "write worker script", os.WriteFile(workerScript, []byte("import os\nopen('tools/branch_stale_marker.txt', 'w').write('ran')\nprint('WORKER_BRANCH|' + os.getcwd() + '|' + os.environ['app'] + '|' + os.path.abspath(__file__))\n"), 0o644))
 
 	// 4a. Branch switches while paused for approval -> production ValidateMeta rejects with zero guest effects.
+	beforePause := pauseMgr.calls.Load()
+	beforeValidate := branchHook.validateCalls.Load()
+	beforeRejected := branchHook.validateRejected.Load()
 	pauseMgr.onPause = func() {
 		branchHook.switched.Store(true)
 	}
 	_, err = executor.Invoke(t.Context(), "python", map[string]any{"script": "$app/tools/which.py"}, workerTC)
-	if !errors.Is(err, errWorkerBranchSwitched) {
-		t.Fatalf("branch switch during approval err = %v, want %v", err, errWorkerBranchSwitched)
+	if pauseMgr.calls.Load() != beforePause+1 {
+		t.Fatalf("approval pause count = %d, want %d", pauseMgr.calls.Load(), beforePause+1)
+	}
+	if branchHook.validateCalls.Load() <= beforeValidate || branchHook.validateRejected.Load() != beforeRejected+1 {
+		t.Fatalf("ValidateMeta did not reject after pause: calls=%d->%d rejected=%d->%d",
+			beforeValidate, branchHook.validateCalls.Load(), beforeRejected, branchHook.validateRejected.Load())
+	}
+	var ownerReject *toolrejection.ToolReject
+	if !errors.As(err, &ownerReject) || ownerReject.Code != "TOOL_OWNER_FAILED" {
+		t.Fatalf("branch switch during approval err = %T (%v), want *toolrejection.ToolReject TOOL_OWNER_FAILED", err, err)
 	}
 	if _, statErr := os.Stat(workerMarker); !os.IsNotExist(statErr) {
 		t.Fatalf("worker script ran after branch switch during approval (marker err=%v)", statErr)
