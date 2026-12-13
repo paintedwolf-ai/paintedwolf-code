@@ -498,6 +498,15 @@ func (ev *rtEvaluator) evalCall(list []*rtExpr, left *tagEntry, right *tagEntry)
 
 func (ev *rtEvaluator) evalBuiltin(op string, vals []rtVal, left *tagEntry, right *tagEntry) (rtVal, error) {
 	switch op {
+	case "true":
+		return rtBool(true), nil
+
+	case "false":
+		return rtBool(false), nil
+
+	case "nil":
+		return rtList(nil, false), nil
+
 	case "not":
 		if len(vals) != 1 {
 			return rtVal{}, ev.errf("wrong-number-of-arguments: not")
@@ -772,6 +781,25 @@ func (ev *rtEvaluator) compareValues(a, b rtVal) (rtVal, error) {
 		case !a.Bool && b.Bool:
 			return rtInt(-1), nil
 		case a.Bool && !b.Bool:
+			return rtInt(1), nil
+		default:
+			return rtInt(0), nil
+		}
+	case rtValList:
+		n := min(len(a.List), len(b.List))
+		for i := 0; i < n; i++ {
+			c, err := ev.compareValues(a.List[i], b.List[i])
+			if err != nil {
+				return rtVal{}, err
+			}
+			if c.Int != 0 {
+				return c, nil
+			}
+		}
+		switch {
+		case len(a.List) < len(b.List):
+			return rtInt(-1), nil
+		case len(a.List) > len(b.List):
 			return rtInt(1), nil
 		default:
 			return rtInt(0), nil

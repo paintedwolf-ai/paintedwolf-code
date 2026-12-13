@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -49,6 +50,8 @@ func (d DeleteRemover) RemoveRecoverable(ctx context.Context, tc tools.ToolConte
 type Owners struct {
 	// Admission is the invoking program's existing session spill quota.
 	Admission tooloutput.SpillAdmission
+	// Spills provides managed private sort runs for spill-backed readtags sorting.
+	Spills    textutil.SpillStorage
 	Revisions native.ExecutionRevisions
 	Pins      PinRecorder
 	// Remover is required for find -delete; without it -delete refuses

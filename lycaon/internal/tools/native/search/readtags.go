@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/textsearch"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
@@ -98,11 +99,14 @@ func runReadtags(inv *invocation) error {
 		}
 	}
 
+	ledger := newRTMemoryLedger(inv.ctx, inv.owners.Revisions.Memory)
+	defer ledger.close()
+
 	var pf *parsedTagFile
 	if opts.projectTags {
-		pf, err = loadProjectTags(inv, opts)
+		pf, err = loadProjectTags(inv, opts, ledger)
 	} else {
-		pf, err = loadConcreteTags(inv, opts)
+		pf, err = loadConcreteTags(inv, opts, ledger)
 	}
 	if err != nil {
 		return err
@@ -124,16 +128,26 @@ func runReadtags(inv *invocation) error {
 		}
 	}
 
-	// Select candidate tags. Upstream readtags 6.2.0 uses the last NAME operand.
+	// Select candidate tags using upstream readtags sort-order semantics:
+	// binary search for (sorted && !icase) or (foldcase && icase), linear scan otherwise.
 	var selected []tagEntry
+	addSelected := func(e tagEntry) error {
+		if err := ledger.reserveHeld(tagEntryBytes(e)); err != nil {
+			return err
+		}
+		selected = append(selected, e)
+		return nil
+	}
 	if opts.list {
-		selected = append(selected, pf.Tags...)
+		for _, e := range pf.Tags {
+			if err := addSelected(e); err != nil {
+				return err
+			}
+		}
 	} else if len(opts.names) > 0 {
 		query := opts.names[len(opts.names)-1]
-		for _, e := range pf.Tags {
-			if matchTagName(e.Name, query, opts.prefix, opts.icase) {
-				selected = append(selected, e)
-			}
+		if err := lookupTagsByName(pf.Tags, pf.Sort, query, opts.prefix, opts.icase, addSelected); err != nil {
+			return err
 		}
 	}
 
@@ -165,10 +179,36 @@ func runReadtags(inv *invocation) error {
 		selected = filtered
 	}
 
-	// Apply -S sorter expression using a stable, error-propagating merge sort.
+	var fmtEval *rtEvaluator
+	if formatterAST != nil {
+		fmtEval = newRTEvaluator(inv.ctx, rtModeFormatter, limits, engine, inv.stderr)
+	}
+	emitEntry := func(e tagEntry) error {
+		if fmtEval != nil {
+			val, evalErr := fmtEval.eval(formatterAST, &e, nil)
+			if evalErr != nil {
+				return handleReadtagsEvalErr(inv, evalErr)
+			}
+			rendered, renderErr := renderFormatterVal(val)
+			if renderErr != nil {
+				return handleReadtagsEvalErr(inv, &rtEvalError{Mode: rtModeFormatter, Detail: renderErr.Error()})
+			}
+			relOut, memErr := ledger.reserve(int64(len(rendered)))
+			if memErr != nil {
+				return memErr
+			}
+			writeErr := inv.out.text(rendered)
+			relOut()
+			return writeErr
+		}
+		line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape)
+		return inv.out.text(line)
+	}
+
+	// Apply -S sorter expression using ProgramMemory-metered in-memory or spill-backed stable merge sort.
 	if sorterAST != nil && len(selected) > 1 {
 		ev := newRTEvaluator(inv.ctx, rtModeSorter, limits, engine, inv.stderr)
-		sorted, sortErr := stableSortTags(selected, func(a, b tagEntry) (int, error) {
+		sortErr := sortAndEmitTags(inv, ledger, selected, func(a, b tagEntry) (int, error) {
 			val, evalErr := ev.eval(sorterAST, &a, &b)
 			if evalErr != nil {
 				return 0, evalErr
@@ -184,34 +224,15 @@ func runReadtags(inv *invocation) error {
 			default:
 				return 0, nil
 			}
-		})
+		}, emitEntry)
 		if sortErr != nil {
 			return handleReadtagsEvalErr(inv, sortErr)
-		}
-		selected = sorted
-	}
-
-	// Emit formatted or standard output.
-	if formatterAST != nil {
-		ev := newRTEvaluator(inv.ctx, rtModeFormatter, limits, engine, inv.stderr)
-		for i := range selected {
-			val, evalErr := ev.eval(formatterAST, &selected[i], nil)
-			if evalErr != nil {
-				return handleReadtagsEvalErr(inv, evalErr)
-			}
-			rendered, renderErr := renderFormatterVal(val)
-			if renderErr != nil {
-				return handleReadtagsEvalErr(inv, &rtEvalError{Mode: rtModeFormatter, Detail: renderErr.Error()})
-			}
-			if err := inv.out.text(rendered); err != nil {
-				return err
-			}
 		}
 		return nil
 	}
 
 	for _, e := range selected {
-		if err := inv.out.text(formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape)); err != nil {
+		if err := emitEntry(e); err != nil {
 			return err
 		}
 	}
@@ -361,14 +382,14 @@ func handleReadtagsEvalErr(inv *invocation, err error) error {
 	return err
 }
 
-func loadConcreteTags(inv *invocation, opts readtagsOptions) (*parsedTagFile, error) {
+func loadConcreteTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedger) (*parsedTagFile, error) {
 	maxBytes := readtagsMaxInputBytes(inv)
 	tagPath := "tags"
 	if opts.hasTagFile {
 		tagPath = opts.tagFile
 	}
 	if tagPath == "-" {
-		pf, err := parseTagsReader(inv.ctx, inv.input, maxBytes)
+		pf, err := parseTagsReader(inv.ctx, inv.input, maxBytes, ledger.reserveHeld)
 		if err != nil {
 			if isReadtagsOrdinaryParseErr(err) {
 				inv.fail(false, "cannot parse tag file: %v: -", err)
@@ -398,7 +419,7 @@ func loadConcreteTags(inv *invocation, opts readtagsOptions) (*parsedTagFile, er
 	}
 	defer func() { _ = streamed.Reader.Close() }()
 
-	pf, err := parseTagsReader(inv.ctx, streamed.Reader, maxBytes)
+	pf, err := parseTagsReader(inv.ctx, streamed.Reader, maxBytes, ledger.reserveHeld)
 	if err != nil {
 		if isReadtagsOrdinaryParseErr(err) {
 			inv.fail(false, "cannot parse tag file: %v: %s", err, tagPath)
@@ -416,13 +437,17 @@ func isReadtagsOrdinaryParseErr(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	var memErr *toolcontract.ProgramMemoryLimitError
+	if errors.As(err, &memErr) {
+		return false
+	}
 	if toolrejection.AsToolReject(err) != nil {
 		return false
 	}
 	return true
 }
 
-func loadProjectTags(inv *invocation, opts readtagsOptions) (*parsedTagFile, error) {
+func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedger) (*parsedTagFile, error) {
 	cwd := inv.paths.Cwd()
 	if cwd.External || cwd.Root.Path == "" || cwd.Root.External {
 		inv.fail(false, "--project-tags is unavailable outside an attached project checkout")
@@ -533,13 +558,17 @@ func loadProjectTags(inv *invocation, opts readtagsOptions) (*parsedTagFile, err
 		if subtree != "" && strings.HasPrefix(relFile, subtree+"/") {
 			relFile = strings.TrimPrefix(relFile, subtree+"/")
 		}
-		pf.Tags = append(pf.Tags, tagEntry{
+		entry := tagEntry{
 			Name:              row.Name,
 			File:              relFile,
 			AddressLine:       int64(row.Line),
 			HasNumericAddress: true,
 			Kind:              row.Kind,
-		})
+		}
+		if err := ledger.reserveHeld(tagEntryBytes(entry)); err != nil {
+			return nil, err
+		}
+		pf.Tags = append(pf.Tags, entry)
 	}
 	return pf, nil
 }
