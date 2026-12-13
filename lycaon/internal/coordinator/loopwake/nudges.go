@@ -347,7 +347,7 @@ func (l *Nudges) ClearPending(sessionID string, reason api.WakeReason) {
 	if l == nil {
 		return
 	}
-	l.cancelReadRetry(sessionID)
+	l.cancelReadRetry(sessionID, reason)
 	l.resetSettlementContinuations(sessionID)
 	if value, ok := l.pendingQueues.LoadAndDelete(sessionID); ok {
 		value.(*sessionNudgeQueue).close(reason)
@@ -591,6 +591,7 @@ type completionRetryState struct {
 	exhaustedEpisode uint64
 	attempt          int
 	stopped          bool
+	cancelReason     api.WakeReason
 	lastErr          error
 	pending          []pendingLoopWake
 }
@@ -613,15 +614,25 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 		d.seq = l.nextSequence()
 	}
 	retryCtx := context.WithoutCancel(ctx)
-	val, _ := l.retryTimers.LoadOrStore(sessionID, &completionRetryState{})
-	st := val.(*completionRetryState)
+	var st *completionRetryState
+	if d.retryState != nil {
+		st = d.retryState
+	} else {
+		val, _ := l.retryTimers.LoadOrStore(sessionID, &completionRetryState{})
+		st = val.(*completionRetryState)
+		d.retryState = st
+	}
 	st.mu.Lock()
 	if causeErr != nil {
 		st.lastErr = causeErr
 	}
 	if st.stopped {
+		cancelReason := st.cancelReason
+		if cancelReason == "" {
+			cancelReason = api.WakeReasonTurnSettled
+		}
 		st.mu.Unlock()
-		d.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
+		d.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
 		return
 	}
 	if d.retryEpisode != 0 && d.retryEpisode <= st.exhaustedEpisode {
@@ -675,7 +686,7 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 		d.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", d.leaseID)
 		return
 	}
-	d.ticket.Record(api.WakeStateDeferred, api.WakeReasonLookupFailed, "", "")
+	d.ticket.Record(api.WakeStateDeferred, api.WakeReasonWorkerCycle, "", "")
 	st.pending = append(st.pending, d)
 	if st.armed {
 		st.mu.Unlock()
@@ -711,13 +722,29 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 		}
 		st.mu.Unlock()
 		if stopped {
+			cancelReason := st.cancelReason
+			if cancelReason == "" {
+				cancelReason = api.WakeReasonTurnSettled
+			}
 			for _, item := range batch {
-				item.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
+				item.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
 			}
 			return
 		}
 		for _, item := range batch {
-			if l.isRetryEpisodeExhausted(sessionID, item.retryEpisode) {
+			st.mu.Lock()
+			itemStopped := st.stopped
+			cancelReason := st.cancelReason
+			exhausted := item.retryEpisode != 0 && item.retryEpisode <= st.exhaustedEpisode
+			st.mu.Unlock()
+			if itemStopped {
+				if cancelReason == "" {
+					cancelReason = api.WakeReasonTurnSettled
+				}
+				item.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
+				continue
+			}
+			if exhausted {
 				item.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
 				continue
 			}
@@ -726,7 +753,7 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 		l.schedulePendingDrain(retryCtx, sessionID, false)
 		st.mu.Lock()
 		st.inFlight--
-		quiesceCheck := st.inFlight == 0 && !st.armed && len(st.pending) == 0
+		quiesceCheck := !st.stopped && st.inFlight == 0 && !st.armed && len(st.pending) == 0
 		st.mu.Unlock()
 		if quiesceCheck {
 			l.notifyLoopQuiescent(retryCtx, sessionID)
@@ -740,21 +767,6 @@ func (l *Nudges) effectiveMaxReadRetryAttempts() int {
 		return l.maxReadRetryAttempts
 	}
 	return defaultMaxReadRetryAttempts
-}
-
-func (l *Nudges) isRetryEpisodeExhausted(sessionID string, episode uint64) bool {
-	if l == nil || episode == 0 {
-		return false
-	}
-	val, ok := l.retryTimers.Load(strings.TrimSpace(sessionID))
-	if !ok {
-		return false
-	}
-	st := val.(*completionRetryState)
-	st.mu.Lock()
-	exhausted := episode <= st.exhaustedEpisode
-	st.mu.Unlock()
-	return exhausted
 }
 
 func (l *Nudges) hasReadRetryPending(sessionID string) bool {
@@ -804,15 +816,19 @@ func (l *Nudges) resetReadRetryAttempts(sessionID string) {
 	st.mu.Unlock()
 }
 
-func (l *Nudges) cancelReadRetry(sessionID string) {
+func (l *Nudges) cancelReadRetry(sessionID string, reason api.WakeReason) {
 	sessionID = strings.TrimSpace(sessionID)
 	if l == nil || sessionID == "" {
 		return
+	}
+	if reason == "" {
+		reason = api.WakeReasonTurnSettled
 	}
 	if val, ok := l.retryTimers.LoadAndDelete(sessionID); ok {
 		st := val.(*completionRetryState)
 		st.mu.Lock()
 		st.stopped = true
+		st.cancelReason = reason
 		st.armed = false
 		if st.timer != nil {
 			st.timer.Stop()
@@ -822,7 +838,7 @@ func (l *Nudges) cancelReadRetry(sessionID string) {
 		st.pending = nil
 		st.mu.Unlock()
 		for _, item := range dropped {
-			item.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
+			item.ticket.Record(api.WakeStateDropped, reason, "", "")
 		}
 	}
 }

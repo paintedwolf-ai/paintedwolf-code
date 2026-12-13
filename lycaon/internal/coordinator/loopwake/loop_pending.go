@@ -43,6 +43,7 @@ type pendingLoopWake struct {
 	postTurnDrain      bool
 	recoverOwedOnRetry bool
 	retryEpisode       uint64
+	retryState         *completionRetryState
 	dedupKey           wakeDedupKey
 }
 

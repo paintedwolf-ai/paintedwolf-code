@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func waitForRetryQuiescent(t *testing.T, ctx context.Context, h *wholeSetHarness) {
@@ -566,5 +567,117 @@ func TestWakeAdmissionPredicate_FreshWakeDuringBlockedExhaustionNotificationReco
 	wakeMu.Unlock()
 	if len(gotWakes) != 1 || gotWakes[0] != anchor.LoopWake {
 		t.Fatalf("delivered wakes = %v, want [%s] only (stale PhaseAdvanced sibling must not deliver)", gotWakes, anchor.LoopWake)
+	}
+}
+
+func TestWakeAdmissionPredicate_ClearPendingPropagatesReasonAndPreventsResurrection(t *testing.T) {
+	for _, reason := range []api.WakeReason{api.WakeReasonRewound, api.WakeReasonPromptInterrupted} {
+		t.Run("armed_"+string(reason), func(t *testing.T) {
+			ctx := t.Context()
+			h := newWholeSetHarness(t, "sess-admit-clear-armed-"+string(reason))
+			h.loop.Nudges.retryBaseDelay = 200 * time.Millisecond
+			h.loop.Nudges.maxReadRetryAttempts = 3
+
+			var exhausted atomic.Int32
+			deps := h.loop.Nudges.loopDeps()
+			deps.OnReadRecoveryExhausted = func(_ context.Context, _ string, _ error) {
+				exhausted.Add(1)
+			}
+			h.loop.Nudges.setDeps(deps)
+
+			h.setReading(workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, errors.New("transient"))
+			ticket := h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+			if !h.loop.Nudges.readRetryArmed(h.sessionID) {
+				t.Fatal("expected armed read retry before ClearPending")
+			}
+
+			h.loop.Nudges.ClearPending(h.sessionID, reason)
+
+			res, err := ticket.Await(ctx)
+			if err != nil || res.State != api.WakeStateDropped || res.Reason != reason {
+				t.Fatalf("armed retry ticket after ClearPending(%s) = (%+v, %v), want dropped/%s", reason, res, err, reason)
+			}
+			if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+				t.Fatal("HasPendingLoopWakes remained true after ClearPending")
+			}
+			if got := exhausted.Load(); got != 0 {
+				t.Fatalf("exhaustion calls after ClearPending = %d, want 0", got)
+			}
+		})
+
+		t.Run("blocked_read_"+string(reason), func(t *testing.T) {
+			ctx := t.Context()
+			h := newWholeSetHarness(t, "sess-admit-clear-blk-"+string(reason))
+			h.loop.Nudges.retryBaseDelay = 10 * time.Millisecond
+			h.loop.Nudges.maxReadRetryAttempts = 2
+
+			var exhausted atomic.Int32
+			deps := h.loop.Nudges.loopDeps()
+			deps.OnReadRecoveryExhausted = func(_ context.Context, _ string, _ error) {
+				exhausted.Add(1)
+			}
+			h.loop.Nudges.setDeps(deps)
+
+			// Initial delivery fails (read 1) and arms retry 1. Retry 1's callback blocks on
+			// read 2 until ClearPending runs, then returns an error (trying to re-enter deferForReadRetry).
+			read2Entered := make(chan struct{})
+			releaseRead2 := make(chan struct{})
+			var read2Once atomic.Bool
+			h.mu.Lock()
+			h.onRead = func(attempt int) {
+				if attempt == 1 {
+					h.setReading(workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, errors.New("initial outage"))
+					return
+				}
+				if attempt == 2 && read2Once.CompareAndSwap(false, true) {
+					close(read2Entered)
+					<-releaseRead2
+					h.setReading(workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, errors.New("post-cancel error"))
+					return
+				}
+				h.setReading(workeroutcomes.ParentReading{
+					ProjectID:            h.projectID,
+					CoordinatorSessionID: h.sessionID,
+					Known:                true,
+					Generation:           2,
+				}, nil)
+			}
+			h.mu.Unlock()
+
+			oldTicket := h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+			select {
+			case <-read2Entered:
+			case <-time.After(3 * time.Second):
+				t.Fatal("did not enter blocked retry read 2 within 3s")
+			}
+
+			// Cancel while retry callback is blocked in the read.
+			h.loop.Nudges.ClearPending(h.sessionID, reason)
+			close(releaseRead2)
+
+			res, err := oldTicket.Await(ctx)
+			if err != nil || res.State != api.WakeStateDropped || res.Reason != reason {
+				t.Fatalf("blocked retry ticket after ClearPending(%s) = (%+v, %v), want dropped/%s", reason, res, err, reason)
+			}
+			if h.loop.Nudges.readRetryArmed(h.sessionID) {
+				t.Fatal("canceled blocked retry resurrected a fresh retry timer")
+			}
+			if got := exhausted.Load(); got != 0 {
+				t.Fatalf("canceled blocked retry triggered OnReadRecoveryExhausted = %d, want 0", got)
+			}
+			if got := h.promptCount.Load(); got != 0 {
+				t.Fatalf("canceled blocked retry triggered prompt = %d, want 0", got)
+			}
+
+			// Fresh successor wake after ClearPending delivers normally.
+			_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+			testutil.WaitFor(t, "successor wake delivered normally after ClearPending", func() bool {
+				return h.promptCount.Load() == 1 && !h.loop.Nudges.HasPendingLoopWakes(h.sessionID)
+			})
+			h.loop.Turns.WaitForAsyncTurns(ctx)
+			if got := exhausted.Load(); got != 0 {
+				t.Fatalf("unexpected exhaustion against successor = %d, want 0", got)
+			}
+		})
 	}
 }

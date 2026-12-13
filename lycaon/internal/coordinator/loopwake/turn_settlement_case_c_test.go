@@ -184,7 +184,7 @@ func TestCaseC_IneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 				rec, _ := h.loop.Waits.ActiveSleepRecord(h.sessionID)
 				t.Fatalf("three-hour SleepMoverUser branch must be unreachable; got sleep %+v", rec)
 			}
-			h.loop.Nudges.cancelReadRetry(h.sessionID)
+			h.loop.Nudges.cancelReadRetry(h.sessionID, api.WakeReasonTurnSettled)
 		})
 	}
 }
