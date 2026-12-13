@@ -287,13 +287,15 @@ func (s *Store) confirm(ctx context.Context, req Request, c *rootCandidate) (int
 	if err := s.resurvey(ctx, req, c, SurveyPhaseConfirm, SurveyIncompleteWatcher); err != nil {
 		return 0, err
 	}
-	c.confirmed = true
 	after, err := c.manifest(ctx, s)
 	if err != nil {
 		return 0, err
 	}
 	if before.id != after.id {
 		return 1, nil
+	}
+	if c.baseline.reads == 0 {
+		c.confirmed = true
 	}
 	return c.baseline.reads, nil
 }

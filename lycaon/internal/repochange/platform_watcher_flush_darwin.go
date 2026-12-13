@@ -131,6 +131,7 @@ func (w *fseventsPlatformWatcher) enqueueBatch(batch []fsevents.Event) {
 			}
 			if event.Flags&(fsevents.MustScanSubDirs|fsevents.KernelDropped|fsevents.UserDropped|fsevents.EventIDsWrapped|fsevents.RootChanged) != 0 {
 				sawResync = true
+				w.enqueue(fseventsDelivery{resync: true})
 			}
 			continue
 		}

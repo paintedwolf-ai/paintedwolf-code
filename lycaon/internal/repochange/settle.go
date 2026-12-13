@@ -48,31 +48,15 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 	r.mu.Lock()
 	w := r.byDir[key]
 	r.mu.Unlock()
+	status := SettleQuiet
 	if w != nil {
 		// Expedite a freshly bound watcher's opening resync before flushing so
 		// its event loop starts immediately instead of waiting on DefaultDebounce.
 		if w.isStarting() {
 			r.debounce.expedite(key)
 		}
-		switch status := w.flushStatus(settleCtx); status {
-		case SettleQuiet:
-		case SettleBarrierTimedOut:
-			if ctx.Err() != nil {
-				return SettleUnsettled
-			}
-			if pending := r.debounce.expedite(key); len(pending) > 0 {
-				drainCtx, drainCancel := context.WithTimeout(ctx, DefaultDebounce)
-				defer drainCancel()
-				for _, done := range pending {
-					select {
-					case <-done:
-					case <-drainCtx.Done():
-						return SettleUnsettled
-					}
-				}
-			}
-			return SettleBarrierTimedOut
-		default:
+		status = w.flushStatus(settleCtx, maxWait)
+		if status != SettleQuiet && status != SettleBarrierTimedOut {
 			return status
 		}
 	}
@@ -83,24 +67,56 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 			return SettleUnsettled
 		}
 	}
+	if ctx.Err() != nil {
+		return SettleUnsettled
+	}
 	if w == nil {
 		return SettleUnwatched
 	}
-	return SettleQuiet
+	return status
+}
+
+// barrierContext reserves a small slice of maxWait inside the single settleCtx
+// deadline so a timed-out platform barrier still leaves budget to verify
+// w.syncCh, stream health, and expedited debouncer delivery without extending
+// maxWait.
+func barrierContext(settleCtx context.Context, maxWait time.Duration) (context.Context, context.CancelFunc) {
+	reserve := min(DefaultDebounce, maxWait/4)
+	if reserve <= 0 {
+		return settleCtx, func() {}
+	}
+	budget := maxWait - reserve
+	if deadline, ok := settleCtx.Deadline(); ok {
+		if remaining := time.Until(deadline) - reserve; remaining < budget {
+			budget = remaining
+		}
+	}
+	if budget <= 0 {
+		return settleCtx, func() {}
+	}
+	return context.WithTimeout(settleCtx, budget)
 }
 
 // flushStatus drains events up to "now" from the platform watcher through the
 // worktree loop into the debouncer.
-func (w *worktreeWatcher) flushStatus(ctx context.Context) SettleStatus {
+func (w *worktreeWatcher) flushStatus(ctx context.Context, maxWait time.Duration) SettleStatus {
 	if w == nil {
 		return SettleQuiet
 	}
 	w.mu.Lock()
 	errorsBefore := w.streamErrors
+	closed := w.closed
 	w.mu.Unlock()
+	if closed {
+		return SettleUnsettled
+	}
+	flushResult := SettleQuiet
 	if flusher, ok := w.watcher.(flushingPlatformWatcher); ok {
-		if status := flusher.Flush(ctx); status != SettleQuiet {
-			return status
+		barrierCtx, cancel := barrierContext(ctx, maxWait)
+		flushResult = flusher.Flush(barrierCtx)
+		cancel()
+		if flushResult != SettleQuiet && flushResult != SettleBarrierTimedOut {
+			return flushResult
 		}
 	}
 	ack := make(chan SettleStatus, 1)
@@ -117,12 +133,16 @@ func (w *worktreeWatcher) flushStatus(ctx context.Context) SettleStatus {
 			return status
 		}
 		w.mu.Lock()
+		closed := w.closed
 		interrupted := w.faulted || w.streamErrors != errorsBefore
 		w.mu.Unlock()
+		if closed {
+			return SettleUnsettled
+		}
 		if interrupted {
 			return SettleUnproven
 		}
-		return SettleQuiet
+		return flushResult
 	case <-w.done:
 		return SettleUnsettled
 	case <-ctx.Done():

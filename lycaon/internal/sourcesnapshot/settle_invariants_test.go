@@ -284,5 +284,41 @@ func TestUnprovableAndUnsettledBarrierBehaviour(t *testing.T) {
 		if got["a.go"] != want["a.go"] {
 			t.Fatalf("a.go hash = %q, want %q", got["a.go"], want["a.go"])
 		}
+
+		// The fallback must not promote an untrusted delta baseline: a subsequent
+		// quiet Ensure must resurvey rather than trusting incremental deltas.
+		store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+			return repochange.SettleQuiet
+		}
+		afterSurveys := surveyCount(t, store)
+		next, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
+		testutil.FailErr(t, "Ensure after barrier timeout", err)
+		if next.Quality != CaptureExact {
+			t.Fatalf("next quality = %q, want %q", next.Quality, CaptureExact)
+		}
+		if got := afterSurveys(); got == 0 {
+			t.Fatal("barrier timeout promoted an untrusted delta baseline")
+		}
+	})
+
+	t.Run("barrier timeout publishes observed quality on a continuously changing tree", func(t *testing.T) {
+		store := openSnapshotStore(t)
+		root := t.TempDir()
+		writeSource(t, root, "a.go", "package a // v0\n")
+		coverRoot(t, root)
+
+		store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+			return repochange.SettleBarrierTimedOut
+		}
+		var step atomic.Int64
+		store.onSurvey = func(string) {
+			n := step.Add(1)
+			writeSource(t, root, "a.go", fmt.Sprintf("package a // moving-%d\n", n))
+		}
+		snap, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
+		testutil.FailErr(t, "Ensure on changing tree under barrier timeout", err)
+		if snap.Quality != CaptureObserved {
+			t.Fatalf("changing tree quality = %q, want %q", snap.Quality, CaptureObserved)
+		}
 	})
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fsnotify/fsevents"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -69,5 +70,25 @@ func TestFSEventsCancelSentinelReportsPendingState(t *testing.T) {
 	}
 	if w.cancelSentinel("s-1") {
 		t.Fatal("cancelSentinel(already popped) = true, want false")
+	}
+}
+
+func TestFSEventsSentinelResyncEnqueuesResyncBeforeBarrier(t *testing.T) {
+	w := &fseventsPlatformWatcher{
+		sentinelResolved: "/tmp/sentinel",
+		sentinels:        map[string]chan struct{}{"s-1": make(chan struct{})},
+		wake:             make(chan struct{}, 1),
+	}
+	w.enqueueBatch([]fsevents.Event{{
+		Path:  "/tmp/sentinel",
+		Flags: fsevents.MustScanSubDirs,
+	}})
+	first, ok := w.nextDelivery()
+	if !ok || !first.resync {
+		t.Fatalf("first delivery = (%+v, %v), want resync before barrier", first, ok)
+	}
+	second, ok := w.nextDelivery()
+	if !ok || second.barrier == nil {
+		t.Fatalf("second delivery = (%+v, %v), want sentinel barrier after resync", second, ok)
 	}
 }
