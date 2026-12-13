@@ -56,7 +56,8 @@ func recentRunOrder(a, b WatchRun) int {
 
 // Stored instants use UTC RFC3339Nano. Strip Z to sort an exact second
 // before any positive fraction within that second.
-const runOrder = "rtrim(scheduled_for,'Z') DESC,rtrim(created_at,'Z') DESC,run_id DESC"
+// The delimiter sorts before decimal fractions. One indexed expression lets SQLite seek even across timestamp ties.
+const historyKey = "rtrim(scheduled_for,'Z') || '!' || rtrim(created_at,'Z') || '!' || run_id"
 
 func readWatchRun(ctx context.Context, q db.DBTX, id string) (WatchRun, error) {
 	return scanWatchRun(q.QueryRowContext(ctx, watchRunSelect+" WHERE run_id=?", strings.TrimSpace(id)))
