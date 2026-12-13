@@ -58,6 +58,8 @@ type CatalogEntry struct {
 	PromptCache providerprofile.PromptCachePolicy
 	// ToolCallRejections is the provider kind's parser rejection policy.
 	ToolCallRejections providerprofile.ToolCallRejectionPolicy
+	// ModelIDNamespace is the provider kind's declared model ID namespace form.
+	ModelIDNamespace modelinfo.ModelIDNamespace
 }
 
 // SecretDestinationID is the resolved transport identity outbound secret
@@ -102,12 +104,23 @@ type ProviderKindTemplate struct {
 
 // ProviderCatalog holds ship kind templates and local live instances.
 type ProviderCatalog struct {
-	mu         sync.RWMutex
-	mutationMu sync.Mutex
-	localPath  string
-	templates  *catalogruntime.Catalog[ProviderEntry]
-	entries    *catalogruntime.Catalog[CatalogEntry]
-	capacity   CapacityPolicy
+	mu          sync.RWMutex
+	mutationMu  sync.Mutex
+	localPath   string
+	templates   *catalogruntime.Catalog[ProviderEntry]
+	entries     *catalogruntime.Catalog[CatalogEntry]
+	capacity    CapacityPolicy
+	diagnostics []ProviderCatalogDiagnostic
+}
+
+// Diagnostics returns typed settings diagnostics recorded on the last Reload.
+func (c *ProviderCatalog) Diagnostics() []ProviderCatalogDiagnostic {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return append([]ProviderCatalogDiagnostic(nil), c.diagnostics...)
 }
 
 // NewProviderCatalogAt loads a catalog from an explicit local path.
@@ -182,10 +195,15 @@ func (c *ProviderCatalog) Reload() error {
 	if err != nil {
 		return fmt.Errorf("parse local providers: %w", err)
 	}
-	if err := modelinfo.ValidateThinkingRules(local.ModelThinking); err != nil {
+	var diagnostics []ProviderCatalogDiagnostic
+	localThinking, thinkingDiags := filterLocalThinkingRules(local.ModelThinking)
+	diagnostics = append(diagnostics, thinkingDiags...)
+	if err := modelinfo.ValidateThinkingRules(localThinking); err != nil {
 		return fmt.Errorf("local providers: %w", err)
 	}
-	if err := ValidateCutoffRules(local.ModelCutoff); err != nil {
+	localCutoff, cutoffDiags := filterLocalCutoffRules(local.ModelCutoff)
+	diagnostics = append(diagnostics, cutoffDiags...)
+	if err := ValidateCutoffRules(localCutoff); err != nil {
 		return fmt.Errorf("local providers: %w", err)
 	}
 	if len(local.PromptCacheProfiles) > 0 {
@@ -194,10 +212,12 @@ func (c *ProviderCatalog) Reload() error {
 	if len(local.ToolCallRejectionProfiles) > 0 {
 		return fmt.Errorf("local providers: tool_call_rejection_profiles belong to the provider kind catalog")
 	}
-	promptCacheRules := append(append([]providerprofile.PromptCacheRule(nil), local.ModelPromptCache...), ship.ModelPromptCache...)
-	if err := providerprofile.ValidatePromptCache(ship.PromptCacheProfiles, promptCacheRules); err != nil {
+	localPromptCache, cacheDiags := filterLocalPromptCacheRules(local.ModelPromptCache)
+	diagnostics = append(diagnostics, cacheDiags...)
+	if err := providerprofile.ValidatePromptCache(ship.PromptCacheProfiles, localPromptCache); err != nil {
 		return fmt.Errorf("local providers: %w", err)
 	}
+	promptCacheRules := append(append([]providerprofile.PromptCacheRule(nil), localPromptCache...), ship.ModelPromptCache...)
 
 	shipByKind := preferredProviderTemplates(templates)
 
@@ -235,9 +255,12 @@ func (c *ProviderCatalog) Reload() error {
 	if err != nil {
 		return err
 	}
-	thinkingRules = append(append([]modelinfo.ThinkingRule(nil), local.ModelThinking...), thinkingRules...)
-	cutoffRules = append(append([]CutoffRule(nil), local.ModelCutoff...), cutoffRules...)
+	thinkingRules = append(append([]modelinfo.ThinkingRule(nil), localThinking...), thinkingRules...)
+	cutoffRules = append(append([]CutoffRule(nil), localCutoff...), cutoffRules...)
 
+	if namespaces := collectProviderNamespaces(ship.Providers); len(namespaces) > 0 {
+		modelinfo.SetModelIDNamespaces(namespaces)
+	}
 	modelinfo.SetThinkingRules(thinkingRules)
 	SetModelCutoffRules(cutoffRules)
 	providerprofile.SetPromptCacheRules(promptCacheRules)
@@ -257,6 +280,7 @@ func (c *ProviderCatalog) Reload() error {
 	c.templates = templates
 	c.entries = entries
 	c.capacity = capacity
+	c.diagnostics = diagnostics
 	c.mu.Unlock()
 	return nil
 }
@@ -342,6 +366,7 @@ func resolveLocalEntry(p ProviderEntry, shipByKind map[string]ProviderEntry) (Ca
 			)
 		}
 		entry.ToolCallRejections = ship.ToolCallRejections
+		entry.ModelIDNamespace = ship.ModelIDNamespace
 	} else if profileName != "" {
 		return CatalogEntry{}, fmt.Errorf(
 			"local providers: %q: http_retry_profile %q has no provider kind template",
@@ -465,6 +490,7 @@ func catalogFromEntry(p ProviderEntry) CatalogEntry {
 		RejectionReasonsOverride:         len(p.RejectionReasons) > 0,
 		PromptCache:                      p.PromptCache,
 		ToolCallRejections:               p.ToolCallRejections,
+		ModelIDNamespace:                 p.ModelIDNamespace,
 	}
 }
 

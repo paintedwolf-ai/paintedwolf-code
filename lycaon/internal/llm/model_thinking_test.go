@@ -63,19 +63,25 @@ func TestParseThinkStyleCoversAllConstants(t *testing.T) {
 }
 
 func TestValidateThinkingRulesRejectsBadRules(t *testing.T) {
-	if err := modelinfo.ValidateThinkingRules([]modelinfo.ThinkingRule{{Match: []string{"x"}, Style: "bogus"}}); err == nil {
+	if err := modelinfo.ValidateThinkingRules([]modelinfo.ThinkingRule{{Prefixes: []string{"x"}, Style: "bogus"}}); err == nil {
 		t.Fatal("unknown style accepted")
 	}
 	if err := modelinfo.ValidateThinkingRules([]modelinfo.ThinkingRule{{Style: "none"}}); err == nil {
-		t.Fatal("empty match list accepted")
+		t.Fatal("empty models and prefixes accepted")
 	}
-	if err := modelinfo.ValidateThinkingRules([]modelinfo.ThinkingRule{{Match: []string{" "}, Style: "none"}}); err == nil {
-		t.Fatal("blank pattern accepted")
+	if err := modelinfo.ValidateThinkingRules([]modelinfo.ThinkingRule{{Prefixes: []string{" "}, Style: "none"}}); err == nil {
+		t.Fatal("blank prefix accepted")
 	}
-	if err := modelinfo.ValidateThinkingRules([]modelinfo.ThinkingRule{{Match: []string{"x"}, Style: "budget_tokens", DefaultOn: true}}); err == nil {
+	if err := modelinfo.ValidateThinkingRules([]modelinfo.ThinkingRule{{Models: []string{" "}, Style: "none"}}); err == nil {
+		t.Fatal("blank model accepted")
+	}
+	if err := modelinfo.ValidateThinkingRules([]modelinfo.ThinkingRule{{LegacyMatch: []string{"x"}, Style: "none"}}); err == nil {
+		t.Fatal("legacy match accepted")
+	}
+	if err := modelinfo.ValidateThinkingRules([]modelinfo.ThinkingRule{{Prefixes: []string{"x"}, Style: "budget_tokens", DefaultOn: true}}); err == nil {
 		t.Fatal("default_on accepted for a non-adaptive protocol")
 	}
-	if err := modelinfo.ValidateThinkingRules([]modelinfo.ThinkingRule{{Match: []string{"x"}, Style: "adaptive", ContinuationPolicy: "bogus"}}); err == nil {
+	if err := modelinfo.ValidateThinkingRules([]modelinfo.ThinkingRule{{Prefixes: []string{"x"}, Style: "adaptive", ContinuationPolicy: "bogus"}}); err == nil {
 		t.Fatal("unknown continuation_policy accepted")
 	}
 }
@@ -133,7 +139,7 @@ func TestResolveModelThinkingTransportConstraint(t *testing.T) {
 
 func TestResolveModelThinkingPrecedence(t *testing.T) {
 	withThinkingRules(t, []modelinfo.ThinkingRule{
-		{Match: []string{"mymodel"}, Style: "thinking_type", AlwaysOn: true},
+		{Prefixes: []string{"mymodel"}, Style: "thinking_type", AlwaysOn: true},
 	})
 	profile := providerprofile.OpenAI()
 
@@ -157,16 +163,23 @@ func TestResolveModelThinkingPrecedence(t *testing.T) {
 	}
 }
 
-func TestResolveModelThinkingFirstMatchWins(t *testing.T) {
+func TestResolveModelThinkingExactAndLongestPrefixWins(t *testing.T) {
 	withThinkingRules(t, []modelinfo.ThinkingRule{
-		{Match: []string{"special-model"}, Style: "none"},
-		{Match: []string{"model"}, Style: "thinking_type"},
+		{Prefixes: []string{"model"}, Style: "thinking_type"},
+		{Prefixes: []string{"model-special"}, Style: "none"},
+		{Models: []string{"model-special-exact"}, Style: "effort_levels"},
 	})
 	profile := providerprofile.OpenAI()
-	if mt := modelcall.ResolveModelThinking(profile, modelinfo.Entry{}, "special-model-1"); mt.Style != modelinfo.ThinkStyleNone {
-		t.Fatalf("specific rule lost: %+v", mt)
+	if mt := modelcall.ResolveModelThinking(profile, modelinfo.Entry{}, "model-special-exact"); mt.Style != modelinfo.ThinkStyleEffortLevels {
+		t.Fatalf("exact rule lost: %+v", mt)
 	}
-	if mt := modelcall.ResolveModelThinking(profile, modelinfo.Entry{}, "generic-model-1"); mt.Style != modelinfo.ThinkStyleThinkingType {
-		t.Fatalf("catch-all rule lost: %+v", mt)
+	if mt := modelcall.ResolveModelThinking(profile, modelinfo.Entry{}, "model-special-1"); mt.Style != modelinfo.ThinkStyleNone {
+		t.Fatalf("longest prefix rule lost: %+v", mt)
+	}
+	if mt := modelcall.ResolveModelThinking(profile, modelinfo.Entry{}, "model-generic-1"); mt.Style != modelinfo.ThinkStyleThinkingType {
+		t.Fatalf("shorter prefix rule lost: %+v", mt)
+	}
+	if mt := modelcall.ResolveModelThinking(profile, modelinfo.Entry{}, "other-model-1"); mt.Style != modelinfo.ThinkStyleEffortLevels {
+		t.Fatalf("substring must not match: %+v", mt)
 	}
 }

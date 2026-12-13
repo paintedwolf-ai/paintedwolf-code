@@ -91,7 +91,7 @@ func TestProjectPromptCacheAutomaticFollowsTheModelRule(t *testing.T) {
 	marker := providerprofile.PromptCacheMarkerCacheControl
 	requestMarker := true
 	providerprofile.SetPromptCacheRules([]providerprofile.PromptCacheRule{
-		{Profiles: []string{"router"}, Match: []string{"anthropic/"}, Marker: &marker, RequestMarker: &requestMarker},
+		{Profiles: []string{"router"}, Prefixes: []string{"anthropic/"}, Marker: &marker, RequestMarker: &requestMarker},
 	})
 	t.Cleanup(func() { providerprofile.SetPromptCacheRules(nil) })
 	req := modelcall.CompletionRequest{Model: "anthropic/claude-sonnet-5", Messages: tieredMessages(), Debug: modelcall.RequestDebug{SessionID: "sess-or"}}

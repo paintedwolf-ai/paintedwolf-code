@@ -7,7 +7,7 @@ import (
 )
 
 func TestOllamaThinkingMetadata(t *testing.T) {
-	modelinfo.SetThinkingRules([]modelinfo.ThinkingRule{{Match: []string{"levels"}, Style: "effort_levels",
+	modelinfo.SetThinkingRules([]modelinfo.ThinkingRule{{Prefixes: []string{"levels"}, Style: "effort_levels",
 		Controls: &modelinfo.ThinkingCapabilities{State: "supported", Efforts: []string{"low", "high"}},
 	}})
 	t.Cleanup(func() { modelinfo.SetThinkingRules(nil) })

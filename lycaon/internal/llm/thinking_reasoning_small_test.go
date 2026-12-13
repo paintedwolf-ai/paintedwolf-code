@@ -34,7 +34,7 @@ func TestReasoningBudgetCannotExceedExplicitOutputLimit(t *testing.T) {
 }
 
 func TestResolveControlsOmitsEffortForStructuredThinkOff(t *testing.T) {
-	modelinfo.SetThinkingRules([]modelinfo.ThinkingRule{{Match: []string{"gpt-oss"}, Style: string(modelinfo.ThinkStyleEffortLevels)}})
+	modelinfo.SetThinkingRules([]modelinfo.ThinkingRule{{Prefixes: []string{"gpt-oss"}, Style: string(modelinfo.ThinkStyleEffortLevels)}})
 	t.Cleanup(func() { modelinfo.SetThinkingRules(nil) })
 
 	provider := openaicompat.New("fireworks", "http://localhost", "key", []modelinfo.Entry{
@@ -90,7 +90,7 @@ func streamReasoningServer(t *testing.T, frames []string, sent *map[string]any) 
 func TestEffortLevelsYAMLAndProviderOverride(t *testing.T) {
 	cfg, err := decodeProviderConfig([]byte(`
 model_thinking:
-  - match: [example-model]
+  - prefixes: [example-model]
     style: effort_levels
     effort_levels: {low: low, medium: high, high: max}
 providers:
@@ -135,7 +135,7 @@ func TestEffortLevelsRejectPartialOrInvalidYAML(t *testing.T) {
 		if err == nil {
 			t.Fatalf("invalid model mapping accepted: %s", levels)
 		}
-		cfg, err := decodeProviderConfig([]byte("model_thinking:\n  - match: [model]\n    style: effort_levels\n    effort_levels: " + levels))
+		cfg, err := decodeProviderConfig([]byte("model_thinking:\n  - prefixes: [model]\n    style: effort_levels\n    effort_levels: " + levels))
 		if err == nil && modelinfo.ValidateThinkingRules(cfg.ModelThinking) == nil {
 			t.Fatalf("invalid family mapping accepted: %s", levels)
 		}

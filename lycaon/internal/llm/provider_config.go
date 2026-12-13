@@ -83,6 +83,9 @@ type ProviderEntry struct {
 	ToolCallRejectionProfile string `yaml:"tool_call_rejection_profile,omitempty"`
 	// ToolCallRejections is the resolved policy. It is never serialized.
 	ToolCallRejections providerprofile.ToolCallRejectionPolicy `yaml:"-"`
+	// ModelIDNamespace declares the provider's model ID prefix form, stripped
+	// before model rule lookup.
+	ModelIDNamespace modelinfo.ModelIDNamespace `yaml:"model_id_namespace,omitempty"`
 }
 
 // RequiresKey resolves the instance authentication mode.
@@ -184,7 +187,13 @@ func decodeProviderConfig(data []byte) (ProviderConfig, error) {
 	if err := decoder.Decode(&cfg); err != nil {
 		return ProviderConfig{}, err
 	}
-	for _, provider := range cfg.Providers {
+	for i := range cfg.Providers {
+		provider := &cfg.Providers[i]
+		ns, ok := modelinfo.ParseModelIDNamespace(string(provider.ModelIDNamespace))
+		if !ok {
+			return ProviderConfig{}, fmt.Errorf("provider %q: unknown model_id_namespace %q", provider.ID, provider.ModelIDNamespace)
+		}
+		provider.ModelIDNamespace = ns
 		if err := provider.validateThinkingControls(); err != nil {
 			return ProviderConfig{}, fmt.Errorf("provider %q: %w", provider.ID, err)
 		}

@@ -29,7 +29,7 @@ func TestAnthropicAdaptiveThinkingUsesEffortWithoutBudget(t *testing.T) {
 
 func TestAnthropicAdaptiveDefaultOnEmitsExplicitDisable(t *testing.T) {
 	withThinkingRules(t, []modelinfo.ThinkingRule{{
-		Match: []string{"claude-sonnet-5"}, Style: string(modelinfo.ThinkStyleAdaptive), DefaultOn: true,
+		Prefixes: []string{"claude-sonnet-5"}, Style: string(modelinfo.ThinkStyleAdaptive), DefaultOn: true,
 	}})
 	p := New("anthropic", "https://api.anthropic.com/v1", "k", []modelinfo.Entry{{ID: "claude-sonnet-5"}})
 	req := p.Prepare(modelcall.CompletionRequest{Model: "claude-sonnet-5", Think: modelcall.ThinkOff}, false)
@@ -43,7 +43,7 @@ func TestAnthropicAdaptiveDefaultOnEmitsExplicitDisable(t *testing.T) {
 
 func TestAnthropicAdaptiveAlwaysOnOmitsDisable(t *testing.T) {
 	withThinkingRules(t, []modelinfo.ThinkingRule{{
-		Match: []string{"claude-fable"}, Style: string(modelinfo.ThinkStyleAdaptive), AlwaysOn: true, DefaultOn: true,
+		Prefixes: []string{"claude-fable"}, Style: string(modelinfo.ThinkStyleAdaptive), AlwaysOn: true, DefaultOn: true,
 	}})
 	p := New("anthropic", "https://api.anthropic.com/v1", "k", []modelinfo.Entry{{ID: "claude-fable-5"}})
 	req := p.Prepare(modelcall.CompletionRequest{Model: "claude-fable-5", Think: modelcall.ThinkOff}, false)
@@ -97,7 +97,7 @@ func TestAnthropicReplayRequiresMatchingProviderAndModel(t *testing.T) {
 
 func TestAnthropicOmittedThinkingContinuationPreservesWireField(t *testing.T) {
 	withThinkingRules(t, []modelinfo.ThinkingRule{{
-		Match:              []string{"claude-opus-4-8"},
+		Prefixes:           []string{"claude-opus-4-8"},
 		Style:              string(modelinfo.ThinkStyleAdaptive),
 		ContinuationPolicy: string(modelinfo.ContinuationPolicyRequireFields),
 	}})
