@@ -691,17 +691,15 @@ func TestActivationFailurePropagatesAtActualConsumptionWithoutPartialEvaluation(
 
 func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *testing.T) {
 	decl := InstalledEngineDeclaration()
-	compileRule := func(id, expr string) *GuardPipeline {
+	loader, err := NewLoader("")
+	testutil.FailErr(t, "NewLoader", err)
+	compileRule := func(id, reqFact, expr string) *GuardPipeline {
 		t.Helper()
-		p, err := NewGuardPipeline(&RuleSet{Rules: []*Rule{{
-			ID:      id,
-			Anchor:  AnchorToolPreInvoke,
-			Effect:  oarcore.EffectBlock,
-			When:    expr,
-			OnError: OnErrorFailClosed,
-		}}})
-		testutil.FailErr(t, "compile "+id, err)
-		return p
+		raw := "spec_version: \"1.0\"\nid: " + id + "\non: tool.pre_invoke\nkind: policy\nselector: {}\neffect: block\non_error: fail_closed\nrequires_facts:\n  - " + reqFact + "\nwhen: >-\n  " + expr + "\nwhat: \"blocked\"\n"
+		rule := compileTestRuleYAML(t, loader, id, raw)
+		pipe := NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
+		pipe.EnableAnchor(AnchorToolPreInvoke)
+		return pipe
 	}
 
 	// 1. Explicit authoritative false, 0, and "" cannot be overwritten by fixture inputs.
@@ -718,14 +716,15 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	}
 
 	for _, tc := range []struct {
-		id   string
-		expr string
+		id      string
+		reqFact string
+		expr    string
 	}{
-		{"EXPLICIT_FALSE", "paintedwolf.workers_idle == false"},
-		{"EXPLICIT_ZERO", "paintedwolf.progress_open_items == 0"},
-		{"EXPLICIT_EMPTY", `paintedwolf.batch_phase == ""`},
+		{"EXPLICIT_FALSE", "paintedwolf.workers_idle", "paintedwolf.workers_idle == false"},
+		{"EXPLICIT_ZERO", "paintedwolf.progress_open_items", "paintedwolf.progress_open_items == 0"},
+		{"EXPLICIT_EMPTY", "paintedwolf.batch_phase", `paintedwolf.batch_phase == ""`},
 	} {
-		res, err := compileRule(tc.id, tc.expr).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcZero)
+		res, err := compileRule(tc.id, tc.reqFact, tc.expr).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcZero)
 		testutil.FailErr(t, tc.id, err)
 		if res.Decision == nil || res.Decision.Code != tc.id {
 			t.Fatalf("%s: fixture overwrote explicit authoritative zero value; decision=%+v", tc.id, res.Decision)
@@ -754,10 +753,10 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	}
 	pubAbsent, _, err := publishOccurrence(gcAbsentWithFixture, decl)
 	testutil.FailErr(t, "publishOccurrence absent with fixture", err)
-	if got := pubAbsent.sources["paintedwolf.command_form"]; got != "oar.conformance.fixture" {
+	if got := pubAbsent.writtenBy["paintedwolf.command_form"]; got != "oar.conformance.fixture" {
 		t.Fatalf("fixture source = %q, want oar.conformance.fixture (must not impersonate runtime source)", got)
 	}
-	resAbsent, err := compileRule("ABSENT_FILLED", `paintedwolf.command_form == "read_file"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcAbsentWithFixture)
+	resAbsent, err := compileRule("ABSENT_FILLED", "paintedwolf.command_form", `paintedwolf.command_form == "read_file"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcAbsentWithFixture)
 	testutil.FailErr(t, "absent filled by fixture", err)
 	if resAbsent.Decision == nil || resAbsent.Decision.Code != "ABSENT_FILLED" {
 		t.Fatalf("absent optional fact should accept valid fixture input, got %+v", resAbsent.Decision)
@@ -770,7 +769,7 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	gcPresentWithFixture.fixtureInputs = map[string]any{
 		"paintedwolf.command_form": "spoofed_form",
 	}
-	resPresent, err := compileRule("PRESENT_PROTECTED", `paintedwolf.command_form == "read_file"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcPresentWithFixture)
+	resPresent, err := compileRule("PRESENT_PROTECTED", "paintedwolf.command_form", `paintedwolf.command_form == "read_file"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcPresentWithFixture)
 	testutil.FailErr(t, "present protected from fixture", err)
 	if resPresent.Decision == nil || resPresent.Decision.Code != "PRESENT_PROTECTED" {
 		t.Fatalf("present authoritative optional fact must not be overwritten by fixture, got %+v", resPresent.Decision)
