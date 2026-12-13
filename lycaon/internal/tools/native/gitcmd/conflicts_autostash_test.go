@@ -2,11 +2,13 @@ package gitcmd
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -536,4 +538,58 @@ func TestMergeAutostashConflictContinueAndAbortDifferential(t *testing.T) {
 			t.Fatalf("unusable MERGE_AUTOSTASH (%q) should not emit git_autostash_oid: %+v", strings.TrimSpace(marker), reject.Data)
 		}
 	}
+}
+
+type stubOperateBackend struct {
+	Backend
+	fn func(ctx context.Context, root string, req git.OperationRequest) (git.OperationResult, error)
+}
+
+func (b stubOperateBackend) Operate(ctx context.Context, root string, req git.OperationRequest) (git.OperationResult, error) {
+	return b.fn(ctx, root, req)
+}
+
+func TestMergeAutostashPostEffectFailureCertainty(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	orig := h.owners.Git
+
+	// 1. Attempted merge whose observed state changed (e.g., MERGE_AUTOSTASH created) before
+	// post-apply verification failed must report EffectCompleted, never NoEffect.
+	h.owners.Git = stubOperateBackend{
+		Backend: orig,
+		fn: func(_ context.Context, _ string, _ git.OperationRequest) (git.OperationResult, error) {
+			return git.OperationResult{
+				Available:     true,
+				Status:        "failed",
+				Attempted:     true,
+				ExitCode:      0,
+				Before:        git.RepositoryState{Branch: "main", Head: strings.Repeat("1", 40)},
+				After:         git.RepositoryState{Branch: "main", Head: strings.Repeat("1", 40), MergeAutostashPresent: true, MergeAutostash: strings.Repeat("2", 40)},
+				AfterObserved: true,
+				Diagnostics:   "Git state differs from the reviewed result.",
+			}, nil
+		},
+	}
+	changed := h.exec("git", "merge", "--autostash", "topic")
+	if changed.err != nil || changed.result.Status == 0 || changed.result.EffectCertainty != toolcontract.EffectCompleted {
+		t.Fatalf("attempted merge with changed state = %+v err=%v, want non-zero with EffectCompleted", changed.result, changed.err)
+	}
+
+	// 2. Attempted merge whose final state could not be observed must report EffectUnknown, never NoEffect.
+	h.owners.Git = stubOperateBackend{
+		Backend: orig,
+		fn: func(_ context.Context, _ string, _ git.OperationRequest) (git.OperationResult, error) {
+			return git.OperationResult{
+				Available:     true,
+				Attempted:     true,
+				AfterObserved: false,
+			}, errors.New("effect attempted; final Git state unavailable")
+		},
+	}
+	unknown := h.exec("git", "merge", "--autostash", "topic")
+	if unknown.result.Status == 0 || unknown.result.EffectCertainty != toolcontract.EffectUnknown {
+		t.Fatalf("attempted merge with unknown final state = %+v err=%v, want non-zero with EffectUnknown", unknown.result, unknown.err)
+	}
+	h.owners.Git = orig
 }
