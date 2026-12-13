@@ -131,8 +131,6 @@ func (s *stubSetTimesEditor) VisitUnsavedDocuments(_ context.Context, _ string, 
 			RootID:   s.doc.RootID,
 			Path:     s.doc.Path,
 			Revision: s.doc.Revision,
-			Dirty:    s.doc.Dirty,
-			Diverged: s.doc.Diverged,
 		})
 	}
 	return nil
@@ -174,7 +172,7 @@ func TestPythonMutationDoorSetTimesReplacedBackingFileAndEditorIdentity(t *testi
 		testutil.FailErr(t, "rename replacement", os.Rename(tmpPath, filePath))
 
 		wantTime := time.Date(2025, 4, 5, 6, 7, 8, 0, time.UTC)
-		if errno := adapter.Utimens(ctx, filepath.ToSlash(filePath), wantTime.UnixNano(), wantTime.UnixNano()); errno != pythonruntime.ErrnoSuccess {
+		if errno := adapter.Utimens(ctx, filepath.ToSlash(filePath), wantTime.UnixNano(), wantTime.UnixNano(), true); errno != pythonruntime.ErrnoSuccess {
 			t.Fatalf("Utimens: %s", errno)
 		}
 		if _, err := adapter.Settle(ctx, true); !errors.Is(err, pythondocuments.ErrRevisionConflict) {
@@ -208,40 +206,39 @@ func TestPythonMutationDoorSetTimesReplacedBackingFileAndEditorIdentity(t *testi
 		info, err := os.Stat(filePath)
 		testutil.FailErr(t, "stat doc.txt", err)
 		baseRev := pythondocuments.DocumentRevision{
-			RootID:          "r1",
-			DocumentID:      "doc-v1",
-			EditorRevision:  3,
-			ModTimeUnixNano: info.ModTime().UnixNano(),
-			HasModTime:      true,
+			RootID:           "r1",
+			DocumentID:       "doc-v1",
+			DocumentRevision: "3",
+			ModTimeUnixNano:  info.ModTime().UnixNano(),
+			HasModTime:       true,
 		}
 		wantTime := time.Date(2025, 6, 7, 8, 9, 10, 0, time.UTC)
 
 		if _, err := door.SetTimesPath(ctx, pythondocuments.PublishSetTimesRequest{
 			Target:       target,
 			BaseRevision: baseRev,
-			ModTime:      wantTime,
-			SetModTime:   true,
+			Modify:       &wantTime,
 		}); err != nil {
 			t.Fatalf("clean editor SetTimesPath failed: %v", err)
 		}
 
 		editor.doc.ID = "doc-v2"
+		wantTime2 := wantTime.Add(time.Hour)
 		if _, err := door.SetTimesPath(ctx, pythondocuments.PublishSetTimesRequest{
 			Target:       target,
 			BaseRevision: baseRev,
-			ModTime:      wantTime.Add(time.Hour),
-			SetModTime:   true,
+			Modify:       &wantTime2,
 		}); !errors.Is(err, pythondocuments.ErrRevisionConflict) {
 			t.Fatalf("expected ErrRevisionConflict on replacement editor ID with same revision, got %v", err)
 		}
 
 		editor.doc.ID = "doc-v1"
 		editor.doc.Dirty = true
+		wantTime3 := wantTime.Add(2 * time.Hour)
 		if _, err := door.SetTimesPath(ctx, pythondocuments.PublishSetTimesRequest{
 			Target:       target,
 			BaseRevision: baseRev,
-			ModTime:      wantTime.Add(2 * time.Hour),
-			SetModTime:   true,
+			Modify:       &wantTime3,
 		}); !errors.Is(err, pythondocuments.ErrRevisionConflict) {
 			t.Fatalf("expected ErrRevisionConflict on dirty editor document, got %v", err)
 		}

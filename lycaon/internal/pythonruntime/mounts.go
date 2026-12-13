@@ -125,7 +125,7 @@ func buildDocumentSysMounts(
 		}
 		return out, nil
 	}
-	if inv.Workspace != nil {
+	if inv.Workspace != nil && fallbackMount != "" {
 		wsFS := NewWorkspaceSysFS(WorkspaceSysFSConfig{
 			Context:     execCtx,
 			ExecutionID: inv.ExecutionID,
@@ -145,13 +145,16 @@ func buildDocumentSysMounts(
 	return nil, nil
 }
 
-func resolveBootstrapCWD(fallbackMount, rawCWD string) string {
+func resolveBootstrapCWD(fallbackMount, tempGuestPath, rawCWD string) string {
 	// Preserve exact bytes (including leading/trailing whitespace in directory
 	// names) for absolute host-spelled paths.
 	if strings.HasPrefix(rawCWD, "/") {
 		return path.Clean(rawCWD)
 	}
-	return normalizeGuestCWD(fallbackMount, rawCWD)
+	if fallbackMount != "" {
+		return normalizeGuestCWD(fallbackMount, rawCWD)
+	}
+	return tempGuestPath
 }
 
 func hasSlashMount(docMounts []resolvedDocMount, extra map[string]experimentalsys.FS) bool {
