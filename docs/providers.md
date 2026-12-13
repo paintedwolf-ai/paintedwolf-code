@@ -74,6 +74,8 @@ Exactly two planes read a model-id pattern as trusted state, because their facts
 
 How each provider keeps a prompt prefix is catalog data. Prompt assembly marks the standing prefix and stable history, and each driver spells those marks in its own grammar; the same policy tells the host when a turn opens cold ([Decision engine](decision-engine.md#the-standing-surface-and-the-prompt-cache)). Cache warmth is an expectation. Only provider-reported read tokens establish reuse, and a zero counter does not prove a miss.
 
+Explicit checkpoints land only on legal standing and fitted-history boundaries; top-level or final request markers that would cover a volatile request tail are omitted on direct routes and marker-capable proxies alike. Coincident boundaries are deduplicated, preserving standing and current history checkpoints first. On a warm append whose prior surviving history boundary falls outside the provider's lookback window (distance ≥ 20 collapsed blocks on direct Claude, or any distance > 0 on exact-only routes without lookback), the host spends one available legal slot to bridge that prior surviving boundary with equal history lifetime and records a typed constraint when slot limits, prefix minimums, or position rules prevent a bridge.
+
 ## Tool calls in text
 
 Some hosts write a call into assistant text instead of the structured field. A driver profile declares the closed set of text grammars it may recover. This is protocol parsing, not intent classification ([No heuristics](../AGENTS.md#no-heuristics)): nothing is recovered without a declared grammar or when no callable tools were offered, and a recovered call must name an offered tool and validate against its schema, or the attempt fails as a structured error.

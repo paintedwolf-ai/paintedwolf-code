@@ -85,15 +85,24 @@ func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, strea
 	preparedMsgs := providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
 	projReq := *req
 	projReq.Messages = preparedMsgs
-	proj := providerwire.ProjectPromptCache(projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
+	projReq.Model = model
+	if req.ControlCapture != nil {
+		req.ControlCapture.RecordCredentialGeneration(nonsecretCredentialDigest(p.apiKey))
+	}
+	proj := providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
 	breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
 	var system []ContentBlock
 	var messages []anthropicMessage
-	if req.Provenance != nil {
+	if req.Provenance != nil || req.ControlCapture != nil {
 		var sysOrigins []int
 		var msgOrigins []anthropicBlockOrigin
 		system, messages, sysOrigins, msgOrigins = projectMessagesWithOrigins(preparedMsgs, breakpoints, vision, req.Debug.SessionID, p.id, model)
 		attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+		if req.ControlCapture != nil {
+			if actualIdx, markedCount, ok := lastMarkedMessageSourceIndex(messages, msgOrigins); ok && actualIdx >= 0 && actualIdx < len(preparedMsgs) {
+				req.ControlCapture.RecordEmittedHistoryBoundary(actualIdx, preparedMsgs[actualIdx].ID, markedCount)
+			}
+		}
 	} else {
 		system, messages = ProjectMessages(preparedMsgs, breakpoints, vision, req.Debug.SessionID, p.id, model)
 	}
