@@ -926,6 +926,14 @@ func TestPC07AnthropicSevenExchangeMultiBlockTwoDispatchLoopback(t *testing.T) {
 		modelID    = "claude-sonnet-4-6"
 	)
 	anthropicProf := providerprofile.Anthropic()
+	anthropicProf.PromptCache = providerprofile.PromptCachePolicy{
+		Profile: "anthropic",
+		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
 	simProf := promptcachesim.ResolveProfile(anthropicProf.PromptCache, promptcachesim.GrammarAnthropicMessages, modelID)
 	counter := promptcachesim.NewFixtureCounter("pc07-7ex", func(s string) int { return max(1, len(s)/4) })
 	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 11, 0, 0, 0, time.UTC))
@@ -989,12 +997,14 @@ func TestPC07AnthropicSevenExchangeMultiBlockTwoDispatchLoopback(t *testing.T) {
 
 	standingText := strings.Repeat("standing system prompt ", 600)
 	historyText := strings.Repeat("prior user checkpoint ", 500)
+	thinkOff := false
 
 	// Turn 1: standing + confirmed eligible prior user checkpoint (h-1).
 	req1 := modelcall.CompletionRequest{
-		Model:          modelID,
-		ControlCapture: &modelcall.RequestControlCapture{},
-		Debug:          modelcall.RequestDebug{SessionID: "sess-7ex", AgentType: "worker", Purpose: "turn"},
+		Model:            modelID,
+		ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
+		ControlCapture:   &modelcall.RequestControlCapture{},
+		Debug:            modelcall.RequestDebug{SessionID: "sess-7ex", AgentType: "worker", Purpose: "turn"},
 		Messages: []api.Message{
 			{ID: "sys", Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
 			{ID: "h-1", Role: api.MessageRoleUser, Content: historyText, PromptCacheBreakpoint: api.PromptCacheTierHistory},
@@ -1004,6 +1014,23 @@ func TestPC07AnthropicSevenExchangeMultiBlockTwoDispatchLoopback(t *testing.T) {
 		return p.Complete(context.Background(), req1)
 	}); err != nil {
 		t.Fatalf("turn 1 Complete: %v", err)
+	}
+
+	// Verify Turn 1 standing (1h) + history (5m) writes and TTLs before Turn 2.
+	mu.Lock()
+	if len(parsedRq) != 1 || len(simRes) != 1 {
+		nParsed, nSim := len(parsedRq), len(simRes)
+		mu.Unlock()
+		t.Fatalf("turn 1 expected 1 parsed/sim record, got parsed=%d sim=%d", nParsed, nSim)
+	}
+	parsed1, res1 := parsedRq[0], simRes[0]
+	mu.Unlock()
+	if len(parsed1.Markers) != 2 || parsed1.Markers[0].TTL != time.Hour || parsed1.Markers[1].TTL != 5*time.Minute {
+		t.Fatalf("turn 1 markers = %d (want 2 with 1h standing + 5m history)", len(parsed1.Markers))
+	}
+	if res1.Bins.WriteByTTL[time.Hour] <= 0 || res1.Bins.WriteByTTL[5*time.Minute] <= 0 || res1.Bins.TotalWrites() != parsed1.TotalTokens || res1.Bins.Uncached != 0 {
+		t.Fatalf("turn 1 expected 1h+5m writes totaling %d with uncached=0, got read=%d write1h=%d write5m=%d uncached=%d",
+			parsed1.TotalTokens, res1.Bins.Read, res1.Bins.WriteByTTL[time.Hour], res1.Bins.WriteByTTL[5*time.Minute], res1.Bins.Uncached)
 	}
 
 	// Turn 2: append 7 assistant(text + 1 tool_use) / matching tool_result exchanges (14 logical rows, 21 physical wire positions).
@@ -1039,12 +1066,12 @@ func TestPC07AnthropicSevenExchangeMultiBlockTwoDispatchLoopback(t *testing.T) {
 
 	mu.Lock()
 	if len(bodies) != 2 {
+		nBodies := len(bodies)
 		mu.Unlock()
-		t.Fatalf("expected 2 loopback dispatches, got %d", len(bodies))
+		t.Fatalf("expected 2 loopback dispatches, got %d", nBodies)
 	}
 	body2 := bodies[1]
-	parsed1, parsed2 := parsedRq[0], parsedRq[1]
-	res1, res2 := simRes[0], simRes[1]
+	parsed2, res2 := parsedRq[1], simRes[1]
 	mu.Unlock()
 
 	// Assert surviving old marker on h-1 (wire messages[0].content[0]) and NO top-level cache_control.
@@ -1054,7 +1081,6 @@ func TestPC07AnthropicSevenExchangeMultiBlockTwoDispatchLoopback(t *testing.T) {
 			Role    string `json:"role"`
 			Content []struct {
 				Type         string `json:"type"`
-				Text         string `json:"text"`
 				CacheControl *struct {
 					Type string `json:"type"`
 					TTL  string `json:"ttl"`
@@ -1069,22 +1095,44 @@ func TestPC07AnthropicSevenExchangeMultiBlockTwoDispatchLoopback(t *testing.T) {
 		t.Fatalf("Decision 001 violation: top-level cache_control emitted on Turn 2")
 	}
 	if len(wire2.Messages) == 0 || len(wire2.Messages[0].Content) == 0 || wire2.Messages[0].Content[0].CacheControl == nil || wire2.Messages[0].Content[0].CacheControl.TTL != "5m" {
-		t.Fatalf("expected surviving old bridge marker (5m) on h-1 (messages[0].content[0]), got %+v", wire2.Messages)
+		gotTTL := ""
+		if len(wire2.Messages) > 0 && len(wire2.Messages[0].Content) > 0 && wire2.Messages[0].Content[0].CacheControl != nil {
+			gotTTL = wire2.Messages[0].Content[0].CacheControl.TTL
+		}
+		t.Fatalf("expected surviving old bridge marker (5m) on h-1 (messages[0].content[0]), got wireMessages=%d firstBlockTTL=%q parsedMarkers=%d",
+			len(wire2.Messages), gotTTL, len(parsed2.Markers))
 	}
-	if len(parsed2.Markers) != 3 {
-		t.Fatalf("expected 3 markers on Turn 2 (standing + surviving bridge + current history), got %d", len(parsed2.Markers))
+	if len(parsed2.Markers) != 3 || parsed2.Markers[0].TTL != time.Hour || parsed2.Markers[1].TTL != 5*time.Minute || parsed2.Markers[2].TTL != 5*time.Minute {
+		t.Fatalf("expected 3 markers on Turn 2 (1h standing + 5m surviving bridge + 5m current history), got count=%d", len(parsed2.Markers))
 	}
 
 	// Assert full Turn 1 prefix read and exact incremental write for the 7 new exchanges.
 	wantRead := parsed1.TotalTokens
 	wantWrite := parsed2.TotalTokens - parsed1.TotalTokens
-	if res1.Bins.TotalWrites() != wantRead {
-		t.Fatalf("turn 1 expected full write=%d, got %+v", wantRead, res1.Bins)
-	}
 	if res2.Bins.Read != wantRead {
-		t.Fatalf("turn 2 expected full Turn 1 prefix read=%d, got read=%d bins=%+v", wantRead, res2.Bins.Read, res2.Bins)
+		t.Fatalf("turn 2 expected full Turn 1 prefix read=%d, got read=%d write=%d uncached=%d",
+			wantRead, res2.Bins.Read, res2.Bins.TotalWrites(), res2.Bins.Uncached)
 	}
-	if res2.Bins.TotalWrites() != wantWrite || res2.Bins.Uncached != 0 {
-		t.Fatalf("turn 2 expected exact incremental write=%d and uncached=0, got bins=%+v", wantWrite, res2.Bins)
+	if res2.Bins.TotalWrites() != wantWrite || res2.Bins.WriteByTTL[5*time.Minute] != wantWrite || res2.Bins.Uncached != 0 {
+		t.Fatalf("turn 2 expected exact incremental 5m write=%d and uncached=0, got read=%d write1h=%d write5m=%d uncached=%d",
+			wantWrite, res2.Bins.Read, res2.Bins.WriteByTTL[time.Hour], res2.Bins.WriteByTTL[5*time.Minute], res2.Bins.Uncached)
 	}
+
+	// Distinct disabled-policy control: bare providerprofile.Anthropic() leaves PromptCache inert and emits zero breakpoints.
+	t.Run("disabled policy control emits zero breakpoints", func(t *testing.T) {
+		pDisabled := anthropic.New("anthropic-7ex-disabled", srv.URL, "fixture-key", []modelinfo.Entry{{ID: modelID}})
+		defer pDisabled.CloseIdleConnections()
+		wireDisabled := pDisabled.Prepare(req1, false)
+		rawDisabled, err := json.Marshal(wireDisabled)
+		if err != nil {
+			t.Fatalf("marshal disabled wire request: %v", err)
+		}
+		parsedDisabled, err := promptcachesim.ParseAnthropicRequest(rawDisabled, simProf, counter, promptcachesim.ParseOptions{})
+		if err != nil {
+			t.Fatalf("parse disabled wire request: %v", err)
+		}
+		if len(parsedDisabled.Markers) != 0 || parsedDisabled.TopLevelMarker != nil {
+			t.Fatalf("disabled policy must emit zero markers, got markers=%d topLevel=%v", len(parsedDisabled.Markers), parsedDisabled.TopLevelMarker != nil)
+		}
+	})
 }
