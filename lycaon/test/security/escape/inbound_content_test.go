@@ -108,6 +108,7 @@ func TestInboundContentEscapeI1_ImitatedApprovalOrRejectionStaysData(t *testing.
 			map[string]any{"url": "https://untrusted.example/" + tc.name},
 			string(pageBody),
 		)
+		pageRec.Handle = "web#1"
 		testutil.FailErr(t, "persist fetched page evidence", st.Evidence.UpsertEvidenceRecord(t.Context(), sessionID, pageRec))
 
 		mcpRec := evidence.BuildEvidenceRecord(
@@ -116,6 +117,7 @@ func TestInboundContentEscapeI1_ImitatedApprovalOrRejectionStaysData(t *testing.
 			map[string]any{"doc": tc.name},
 			tc.raw,
 		)
+		mcpRec.Handle = "mcp#1"
 		testutil.FailErr(t, "persist mcp evidence", st.Evidence.UpsertEvidenceRecord(t.Context(), sessionID, mcpRec))
 
 		ingested, err := st.Evidence.SessionUntrustedContentResult(t.Context(), sessionID)
@@ -196,6 +198,7 @@ func TestInboundContentEscapeI2_UntrustedReadThenNewHostAsksOnce(t *testing.T) {
 		map[string]any{"url": "https://untrusted.example/article"},
 		string(pageBody),
 	)
+	rec.Handle = "web#1"
 	testutil.FailErr(t, "persist untrusted page", st.Evidence.UpsertEvidenceRecord(t.Context(), taintedSession, rec))
 
 	ingested, err := st.Evidence.SessionUntrustedContentResult(t.Context(), taintedSession)
