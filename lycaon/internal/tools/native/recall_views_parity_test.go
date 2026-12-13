@@ -1500,7 +1500,11 @@ func runRealPTYAsyncSettlementAndReplayA7(
 		return
 	}
 	script := filepath.Join(dir, "pty_async_replay.sh")
-	body := "#!/bin/sh\nprintf 'BOOT\\n'\nIFS= read -r _\nprintf 'ASYNC_PTY_READY\\n'\n"
+	// Do not emit unread output before blocking on read so the live PTY has 0
+	// unread bytes when terminal_read/recall(terminal.output) start; otherwise
+	// ReadPTY's idle_ms timer would start immediately on pre-existing output
+	// before terminal_send delivers input.
+	body := "#!/bin/sh\nIFS= read -r _\nprintf 'ASYNC_PTY_READY\\n'\n"
 	testutil.FailErr(t, "write async pty script", os.WriteFile(script, []byte(body), 0o755))
 
 	openPTY := func(c context.Context, tc tools.ToolContext) terminal.OpenResult {
@@ -1515,11 +1519,22 @@ func runRealPTYAsyncSettlementAndReplayA7(
 	ptyRec := openPTY(recallCtx, recallTC)
 	defer func() { _, _ = reg.Run(recallCtx, terminal.CloseToolName, map[string]any{"id": ptyRec.ID}, recallTC) }()
 
-	// Passive reads FIRST: require live terminal.txt + status.json with BOOT, help, and generic query.
+	// Passive reads FIRST: require live status.json + terminal.txt on disk, help, and generic query.
 	for _, tc := range []struct{ dir, id string }{{outLegacy, ptyLeg.ID}, {outRecall, ptyRec.ID}} {
-		data, st := waitForLiveOutputContains(t, tc.dir, "terminals", tc.id, "terminal.txt", "BOOT")
-		if len(data) == 0 || st.State != "live" || !st.Running {
-			t.Fatalf("unexpected live PTY view before async read: data=%q status=%+v", string(data), st)
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			statusRaw, sErr := os.ReadFile(filepath.Join(tc.dir, "terminals", tc.id, "status.json"))
+			_, dErr := os.ReadFile(filepath.Join(tc.dir, "terminals", tc.id, "terminal.txt"))
+			if sErr == nil && dErr == nil {
+				var st liveStatusDoc
+				if json.Unmarshal(statusRaw, &st) == nil && st.State == "live" && st.Running {
+					break
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for live PTY %s status.json/terminal.txt", tc.id)
+			}
+			time.Sleep(15 * time.Millisecond)
 		}
 	}
 	_, err := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "terminal.output"}}}, recallTC)
@@ -1527,34 +1542,22 @@ func runRealPTYAsyncSettlementAndReplayA7(
 	_, err = reg.Run(recallCtx, "recall", map[string]any{"query": ptyRec.ID}, recallTC)
 	testutil.FailErr(t, "passive query pty", err)
 
-	// Coordinate detachment and delivery deterministically with per-reader gates.
-	// Without gating, BOOT\n is already unread in the PTY buffer when the first
-	// reader starts, so its idle_ms timer begins immediately and can expire while
-	// the second held.Run and both terminal_send calls are still scheduling under
-	// -race load. Holding both readers on legGate/recGate past the 20ms detachment
-	// budget prevents premature idle settlement, ensures both terminal_send inputs
-	// have produced ASYNC_PTY_READY and exited before either reader runs, and lets
-	// us exercise deterministic reverse completion order (recall before legacy).
+	// Start both real readers while the PTYs are live and have 0 unread bytes so
+	// both enter ReadPTY in-flight, detach past the 20ms heldcall budget, and wait
+	// deterministically for live terminal_send delivery without premature idle expiry.
 	// Give each concurrent tool invocation its own ToolInvocationOut to avoid sharing state across goroutines.
 	cloneTC := func(base tools.ToolContext) tools.ToolContext {
 		c := base
 		c.Effects = tools.InvocationEffects{Out: &tools.ToolInvocationOut{}}
 		return c
 	}
-	legGate := make(chan struct{})
-	recGate := make(chan struct{})
-	var closeLegOnce, closeRecOnce sync.Once
-	releaseLeg := func() { closeLegOnce.Do(func() { close(legGate) }) }
-	releaseRec := func() { closeRecOnce.Do(func() { close(recGate) }) }
-	t.Cleanup(func() {
-		releaseRec()
-		releaseLeg()
-	})
+	legStarted := make(chan struct{})
+	recStarted := make(chan struct{})
 	legHeld, err := held.Run(t.Context(), heldcall.Spec{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: legacySess, Tool: terminal.ReadToolName, ArgsDigest: "leg-pty", Budget: 20 * time.Millisecond,
 	}, func(_ context.Context) heldcall.Settled {
-		<-legGate
-		raw, runErr := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 3000}, cloneTC(legacyTC))
+		close(legStarted)
+		raw, runErr := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 5000}, cloneTC(legacyTC))
 		if runErr != nil {
 			return heldcall.Settled{Tool: terminal.ReadToolName, Content: runErr.Error(), Outcome: api.ToolResultOutcomeError}
 		}
@@ -1564,9 +1567,9 @@ func runRealPTYAsyncSettlementAndReplayA7(
 	recHeld, err := held.Run(t.Context(), heldcall.Spec{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: recallSess, Tool: "recall", ArgsDigest: "rec-pty", Budget: 20 * time.Millisecond,
 	}, func(_ context.Context) heldcall.Settled {
-		<-recGate
+		close(recStarted)
 		raw, runErr := reg.Run(recallCtx, "recall", map[string]any{
-			"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 150, "timeout_ms": 3000}},
+			"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 150, "timeout_ms": 5000}},
 		}, cloneTC(recallTC))
 		if runErr != nil {
 			return heldcall.Settled{Tool: "recall", Content: runErr.Error(), Outcome: api.ToolResultOutcomeError}
@@ -1575,32 +1578,33 @@ func runRealPTYAsyncSettlementAndReplayA7(
 	})
 	testutil.FailErr(t, "hold recall terminal.output", err)
 	if legHeld.Handle == "" || recHeld.Handle == "" {
-		t.Fatalf("expected both PTY reads to detach into held handles: leg=%+v rec=%+v", legHeld, recHeld)
+		t.Fatalf("expected both live PTY reads to detach into held handles: leg=%+v rec=%+v", legHeld, recHeld)
+	}
+	<-legStarted
+	<-recStarted
+	// Confirm both readers actually entered their handlers and are pending live
+	// before any input is sent to either PTY.
+	deadline := time.Now().Add(5 * time.Second)
+	for legacyDispatches.Load() < 1 || recallDispatches.Load() < 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for live PTY readers to dispatch: leg=%d rec=%d", legacyDispatches.Load(), recallDispatches.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case early := <-settledCh:
+		t.Fatalf("expected both live PTY reads to remain pending before delivery, got early settlement %q", early)
+	default:
 	}
 
-	// Deliver input to both PTYs and wait for both to publish finalized ASYNC_PTY_READY + ended status.
+	// Deliver to recall PTY first and observe its live in-flight read settle while
+	// legacy PTY remains pending, proving live wake-on-delivery and reverse order.
 	_, err = reg.Run(recallCtx, terminal.SendToolName, map[string]any{"id": ptyRec.ID, "input": "go{Enter}"}, cloneTC(recallTC))
 	testutil.FailErr(t, "recall pty send", err)
+	awaitHeldHandles(t, settledCh, recHeld.Handle)
+
 	_, err = reg.Run(legacyCtx, terminal.SendToolName, map[string]any{"id": ptyLeg.ID, "input": "go{Enter}"}, cloneTC(legacyTC))
 	testutil.FailErr(t, "legacy pty send", err)
-	for _, tc := range []struct{ dir, id string }{{outRecall, ptyRec.ID}, {outLegacy, ptyLeg.ID}} {
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			data, st := waitForLiveOutputContains(t, tc.dir, "terminals", tc.id, "terminal.txt", "ASYNC_PTY_READY")
-			if len(data) > 0 && st.State == "ended" && !st.Running {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("timed out waiting for PTY %s ended status: data=%q status=%+v", tc.id, string(data), st)
-			}
-			time.Sleep(15 * time.Millisecond)
-		}
-	}
-
-	// Release recall first, then legacy, verifying deterministic reverse completion order.
-	releaseRec()
-	awaitHeldHandles(t, settledCh, recHeld.Handle)
-	releaseLeg()
 	awaitHeldHandles(t, settledCh, legHeld.Handle)
 
 	// In-memory heldcall.Registry retrieval via held_result & recall(held.call).

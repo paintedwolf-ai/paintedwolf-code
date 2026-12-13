@@ -74,44 +74,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	invocations.SetRoots(mgr.Workspace.DisplayRoots)
 	mgr.SetInvocationRecorder(invocations)
 	outcomes := invocation.NewOutcomeStore(deps.Storage.Database, deps.Storage.Directory)
-	outcomeAuth := func(c context.Context, tuple invocation.OutcomeTuple) error {
-		if deps.Storage.Sessions == nil || deps.Storage.Sessions.Sessions == nil ||
-			mgr.Coordinator == nil || mgr.Coordinator.Guards == nil || mgr.Coordinator.Guards.Policy() == nil {
-			return invocation.ErrOutcomeUnauthorized
-		}
-		sess, err := deps.Storage.Sessions.Sessions.Get(c, tuple.SessionID)
-		if err != nil || sess == nil || sess.ProjectID != tuple.ProjectID {
-			return invocation.ErrOutcomeUnauthorized
-		}
-		target := strings.TrimSpace(tuple.TargetHandle)
-		if target == "" {
-			return invocation.ErrOutcomeUnauthorized
-		}
-		op := ""
-		opArgs := map[string]any{}
-		recParams := map[string]any{}
-		switch tuple.ViewName {
-		case "job.output":
-			op = "command_output"
-			opArgs["handle"] = target
-			recParams["handle"] = target
-		case "terminal.output":
-			op = "terminal_read"
-			opArgs["id"] = target
-			recParams["id"] = target
-		default:
-			return invocation.ErrOutcomeUnauthorized
-		}
-		pol := mgr.Coordinator.Guards.Policy()
-		recArgs := map[string]any{"record": map[string]any{"view": tuple.ViewName, "params": recParams}}
-		if err := pol.EvaluateInvoke(c, sess, "recall", recArgs); err != nil {
-			return invocation.ErrOutcomeUnauthorized
-		}
-		if err := pol.EvaluateInvoke(c, sess, op, opArgs); err != nil {
-			return invocation.ErrOutcomeUnauthorized
-		}
-		return nil
-	}
+	outcomeAuth := newOutcomeAuthorizer(deps.Storage.Sessions, mgr)
 	mgr.SetInvocationOutcomes(outcomes)
 	mgr.SetInvocationOutcomeAuthorizer(outcomeAuth)
 
@@ -220,6 +183,54 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		Outcomes:     outcomes,
 		OutcomeAuth:  outcomeAuth,
 	}, nil
+}
+
+// newOutcomeAuthorizer builds the production target-aware authorization callback
+// for durable invocation outcomes, capturing one policy engine instance per check.
+func newOutcomeAuthorizer(sessionsStore *store.Repositories, mgr *session.Manager) invocation.OutcomeAuthorizer {
+	return func(c context.Context, tuple invocation.OutcomeTuple) error {
+		if sessionsStore == nil || sessionsStore.Sessions == nil ||
+			mgr == nil || mgr.Coordinator == nil || mgr.Coordinator.Guards == nil {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		pol := mgr.Coordinator.Guards.Policy()
+		if pol == nil {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		sess, err := sessionsStore.Sessions.Get(c, tuple.SessionID)
+		if err != nil || sess == nil || sess.ProjectID != tuple.ProjectID {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		target := strings.TrimSpace(tuple.TargetHandle)
+		if target == "" {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		op := ""
+		opArgs := map[string]any{}
+		recParams := map[string]any{}
+		switch tuple.ViewName {
+		case "job.output":
+			op = "command_output"
+			opArgs["handle"] = target
+			opArgs["cursor"] = "0"
+			recParams["handle"] = target
+			recParams["cursor"] = "0"
+		case "terminal.output":
+			op = "terminal_read"
+			opArgs["id"] = target
+			recParams["id"] = target
+		default:
+			return invocation.ErrOutcomeUnauthorized
+		}
+		recArgs := map[string]any{"record": map[string]any{"view": tuple.ViewName, "params": recParams}}
+		if err := pol.EvaluateInvoke(c, sess, "recall", recArgs); err != nil {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		if err := pol.EvaluateInvoke(c, sess, op, opArgs); err != nil {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		return nil
+	}
 }
 
 func wireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResources *hostresources.Service) {
