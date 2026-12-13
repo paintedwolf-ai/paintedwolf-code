@@ -2,6 +2,7 @@ package promptrender_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/promptattach/docformat"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -412,7 +414,16 @@ func TestPromptAttachRenderersCartesianWitness(t *testing.T) {
 	}
 }
 
-// GAP-21: BuildCompactionInput preserves attachment provenance and distinguishes
+type capturePromptSummarizer struct {
+	prompts []string
+}
+
+func (c *capturePromptSummarizer) Summarize(_ context.Context, _, userPrompt string, _ int) (string, error) {
+	c.prompts = append(c.prompts, userPrompt)
+	return `{"facts":["observed"],"completed":[],"reacquire":[]}`, nil
+}
+
+// GAP-21: compaction summary page preserves attachment provenance and distinguishes
 // host_secret_redaction vs host_secret_references across compaction transitions.
 func TestCompactionInputPreservationCartesianWitness(t *testing.T) {
 	t.Parallel()
@@ -491,30 +502,47 @@ func TestCompactionInputPreservationCartesianWitness(t *testing.T) {
 	}
 
 	currentReq := &api.Message{Role: api.MessageRoleUser, Content: "Continue verification."}
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.SummaryInputTokens = 8192
+	cfg.SummaryMessageTokens = 512
 	for _, tc := range cases {
-		input, err := compaction.BuildCompactionInput(t.Context(), compaction.SessionInfo{
+		capture := &capturePromptSummarizer{}
+		apiMsg := compaction.ContextMessageToAPI(tc.msg)
+		apiMsg.ID = "msg-" + tc.name
+		apiMsg.Ord = 1
+		_, err := compaction.NewSimpleCompactor(cfg, capture).EnrichContinuation(t.Context(), compaction.SessionInfo{
 			ID:             "sess-compact-cartesian",
 			CurrentRequest: currentReq,
-		}, []compaction.ContextMessage{tc.msg}, 8192, 512)
-		contractcheck.FailErr(t, "BuildCompactionInput "+tc.name, err)
-		if input.Consumed != 1 || len(input.Messages) != 1 {
-			t.Errorf("%s: consumed=%d messages=%d, want 1/1", tc.name, input.Consumed, len(input.Messages))
+		}, []api.Message{apiMsg}, &messageview.Continuation{ThroughOrd: 1}, nil)
+		contractcheck.FailErr(t, "EnrichContinuation "+tc.name, err)
+		if len(capture.prompts) != 1 {
+			t.Errorf("%s: captured prompts=%d, want 1", tc.name, len(capture.prompts))
+			continue
 		}
-		if got := strings.Contains(input.Text, "host_secret_redaction=true"); got != tc.wantRedaction {
+		prompt := capture.prompts[0]
+		if got := strings.Contains(prompt, "host_secret_redaction=true"); got != tc.wantRedaction {
 			t.Errorf("%s: host_secret_redaction=true present=%t, want %t", tc.name, got, tc.wantRedaction)
 		}
-		if got := strings.Contains(input.Text, "host_secret_references=true"); got != tc.wantReferences {
+		if got := strings.Contains(prompt, "host_secret_references=true"); got != tc.wantReferences {
 			t.Errorf("%s: host_secret_references=true present=%t, want %t", tc.name, got, tc.wantReferences)
 		}
 		for _, want := range tc.wantSubstrings {
-			if !strings.Contains(input.Text, want) {
-				t.Errorf("%s: missing %q in compaction input:\n%s", tc.name, want, input.Text)
+			if !strings.Contains(prompt, want) {
+				t.Errorf("%s: missing %q in compaction input:\n%s", tc.name, want, prompt)
 			}
 		}
 	}
 
 	// Non-positive token budget must fail closed.
-	if _, err := compaction.BuildCompactionInput(t.Context(), compaction.SessionInfo{ID: "s"}, nil, 0, 512); err == nil {
-		t.Errorf("BuildCompactionInput(maxTokens=0) succeeded, want error")
+	zeroCfg := cfg
+	zeroCfg.SummaryInputTokens = 0
+	if _, err := compaction.NewSimpleCompactor(zeroCfg, &capturePromptSummarizer{}).EnrichContinuation(
+		t.Context(),
+		compaction.SessionInfo{ID: "s"},
+		[]api.Message{{ID: "m1", Ord: 1, Role: api.MessageRoleUser, Content: "x"}},
+		&messageview.Continuation{ThroughOrd: 1},
+		nil,
+	); err == nil {
+		t.Errorf("EnrichContinuation(SummaryInputTokens=0) succeeded, want error")
 	}
 }

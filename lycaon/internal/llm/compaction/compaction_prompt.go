@@ -15,12 +15,6 @@ import (
 // to admit a part onto a summary page.
 const minSummarySliceRunes = tokenest.DefaultDivisor
 
-type CompactionInput struct {
-	Text     string
-	Messages []api.Message
-	Consumed int
-}
-
 type summarySourceRow struct {
 	msg          ContextMessage
 	origin       string
@@ -66,41 +60,10 @@ type compactionPage struct {
 	NextCursor summaryPageCursor
 }
 
-// BuildCompactionInput fits one summary page and its source provenance together.
-func BuildCompactionInput(
-	ctx context.Context,
-	info SessionInfo,
-	sliced []ContextMessage,
-	maxTokens int,
-	maxMessageTokens int,
-) (CompactionInput, error) {
-	rows, err := prepareSummaryRows(sliced)
-	if err != nil {
-		return CompactionInput{}, err
-	}
-	page, err := buildCompactionPage(ctx, info, rows, summaryPageCursor{partNumber: 1}, maxTokens, maxMessageTokens)
-	if err != nil {
-		return CompactionInput{}, err
-	}
-	return CompactionInput{Text: page.Text, Messages: page.Messages, Consumed: len(page.Parts)}, nil
-}
-
-func prepareSummaryRows(sliced []ContextMessage) ([]summarySourceRow, error) {
-	rows := make([]summarySourceRow, 0, len(sliced))
-	for _, msg := range sliced {
-		row, err := newSummarySourceRow(msg)
-		if err != nil {
-			return nil, err
-		}
-		rows = append(rows, row)
-	}
-	return rows, nil
-}
-
 func newSummarySourceRow(msg ContextMessage) (summarySourceRow, error) {
 	_, origin, authority, trustTier := projectCompactionMessage(msg)
-	headerTool, _ := sanitizeHeaderField(msg.ToolName, maxHeaderIdentRunes)
-	headerCallID, _ := sanitizeHeaderField(msg.ToolCallID, maxHeaderIdentRunes)
+	headerTool, _ := sanitizeHeaderField(msg.ToolName)
+	headerCallID, _ := sanitizeHeaderField(msg.ToolCallID)
 	payload, err := sourcePayload(msg)
 	if err != nil {
 		return summarySourceRow{}, err
