@@ -28,8 +28,8 @@ export async function captureActivity(stage: Locator, info: TestInfo, view: stri
   })).toEqual([]);
   await expect.poll(() => viewport.evaluate(box => box.scrollWidth - box.clientWidth)).toBe(0);
   const offsets = await stage.evaluate(pane => {
-    const leading = pane.querySelector(".den-stage-back, .activity-title")!.getBoundingClientRect().left;
-    const elements = pane.querySelectorAll(".activity-empty, .activity-group legend, [data-testid=standing-watch-name-input], [data-testid=activity-standing-watches-section] > h2");
+    const leading = pane.querySelector(".den-stage-back, .den-stage-activity-title")!.getBoundingClientRect().left;
+    const elements = pane.querySelectorAll(".den-stage-activity-empty, .den-stage-activity-group legend, [data-testid=standing-watch-name-input], [data-testid=activity-standing-watches-section] > h2");
     return Array.from(elements, el => el.getBoundingClientRect().left - leading);
   });
   expect(offsets.length).toBeGreaterThan(0);

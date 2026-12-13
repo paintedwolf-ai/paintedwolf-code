@@ -55,6 +55,7 @@ import { ChatTabRail } from "../nav/ChatTabRail.tsx";
 import { ChatTopChromeStack } from "../nav/ChatTopChromeStack.tsx";
 import { ProjectContextZone } from "../nav/ProjectContextZone.tsx";
 import { ProjectRunningView } from "../project/ProjectRunningView.tsx";
+import { createActivityActions } from "./activity-actions.ts";
 import { ActivityLiveSection } from "./ActivityLiveSection.tsx";
 import type { ConditionDraft } from "../../watches/watch-conditions.ts";
 import { StandingWatchEditor } from "./StandingWatchEditor.tsx";
@@ -135,6 +136,7 @@ describe("standing watch run history", () => {
       .mockResolvedValueOnce({ runs: [run(first, "first", "2026-11-10T13:00:00Z")], next_cursor: "first-cursor" })
       .mockReturnValueOnce(oldPage)
       .mockResolvedValueOnce({ runs: [run(second, "latest", "2026-11-09T13:00:00Z")], next_cursor: "second-cursor" })
+      .mockRejectedValueOnce(new Error("Page unavailable"))
       .mockReturnValueOnce(finalPage);
     const client = stubClient({ listWatchRuns });
     render(() => <StandingWatchRunHistory projectId={PROJ_ID} watch={watch()} client={() => client} onOpenSession={vi.fn()} />);
@@ -156,7 +158,12 @@ describe("standing watch run history", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Load older runs" }));
     expect(listWatchRuns).toHaveBeenLastCalledWith(PROJ_ID, second.watch_id, { cursor: "second-cursor", limit: 20 });
-    resolveFinalPage({ runs: [run(second, "older", "2026-11-07T13:00:00Z")] });
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(listWatchRuns).toHaveBeenCalledTimes(5);
+    expect(listWatchRuns).toHaveBeenLastCalledWith(PROJ_ID, second.watch_id, { cursor: "second-cursor", limit: 20 });
+    const older = run(second, "older", "2026-11-07T13:00:00Z");
+    resolveFinalPage({ runs: [older, older] });
     await screen.findByTestId("standing-watch-history-row-older");
     const rows = screen.getByTestId("standing-watch-history-list").querySelectorAll("li");
     expect([...rows].map(row => row.dataset.testid)).toEqual([
@@ -493,10 +500,10 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
 
     // Largest-unit wording on cards 1 & 2.
     expect(screen.getByTestId("watch-proposal-when-watch-1").textContent).toContain(
-      "Every 90 minutes · New chat each run · Up to $16 a day",
+      "Every 90 minutes · New chat each run · Estimated limit $16 a day",
     );
     expect(screen.getByTestId("watch-proposal-when-watch-2").textContent).toContain(
-      "Every week · New chat each run · Up to $16 a day",
+      "Every week · New chat each run · Estimated limit $16 a day",
     );
 
     // Hide overflow card -> hides only overflow card, proposals stay in store.
@@ -863,7 +870,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
 
     // Header spend line, queued run in Live, and run history with missed count + Open chat.
     expect(screen.getByTestId("activity-daily-spend-line").textContent).toBe(
-      "Up to $16 a day across 1 standing watch",
+      "Estimated limit $16 a day across 1 standing watch",
     );
     expect(
       screen.getByTestId(`activity-queued-run-${queuedRun.run_id}`).textContent,
@@ -1208,7 +1215,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     const onPrefill = vi.fn();
 
     render(() => (
-      <ActivityLiveSection
+      <ActivityLiveSection actions={createActivityActions(() => liveClient)}
         runningGroups={[
           {
             sessionId: SESS_ID,
