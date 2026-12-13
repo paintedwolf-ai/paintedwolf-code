@@ -235,9 +235,14 @@ func correlationTokenFromContext(ctx context.Context) (string, error) {
 }
 
 func extractRequestCorrelation(r *http.Request) (lid string, prod modelcall.SessionProducerKind, stepIdx int, routeID string) {
+	rawCorr := ""
 	if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(auth, "Bearer "+corrTokenPrefix) {
-		raw := strings.TrimPrefix(auth, "Bearer "+corrTokenPrefix)
-		parts := strings.SplitN(raw, "|", 4)
+		rawCorr = strings.TrimPrefix(auth, "Bearer "+corrTokenPrefix)
+	} else if apiKey := strings.TrimSpace(r.Header.Get("x-api-key")); strings.HasPrefix(apiKey, corrTokenPrefix) {
+		rawCorr = strings.TrimPrefix(apiKey, corrTokenPrefix)
+	}
+	if rawCorr != "" {
+		parts := strings.SplitN(rawCorr, "|", 4)
 		if len(parts) >= 3 {
 			lid = parts[0]
 			prod = modelcall.SessionProducerKind(parts[1])

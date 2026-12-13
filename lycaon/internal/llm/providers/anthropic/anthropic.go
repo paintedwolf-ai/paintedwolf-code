@@ -27,6 +27,7 @@ type Provider struct {
 	id                          string
 	baseURL                     string
 	apiKey                      string
+	tokenSource                 func(context.Context) (string, error)
 	profile                     providerprofile.Profile
 	client                      *http.Client
 	adaptiveOrchestrationEffort string
@@ -55,6 +56,12 @@ func (p *Provider) WithEffectiveModels(models []modelinfo.Entry) *Provider {
 // WithHTTPRetry sets the per-provider chat HTTP retry policy.
 func (p *Provider) WithHTTPRetry(policy providerretry.ProviderHTTPRetry) *Provider {
 	p.httpRetry = policy.Clone()
+	return p
+}
+
+// WithTokenSource configures a per-request credential source for x-api-key.
+func (p *Provider) WithTokenSource(src func(context.Context) (string, error)) *Provider {
+	p.tokenSource = src
 	return p
 }
 
@@ -136,7 +143,15 @@ func (p *Provider) newHTTPRequest(ctx context.Context, body []byte) (*http.Reque
 	if err != nil {
 		return nil, err
 	}
-	httpReq.Header.Set("x-api-key", p.apiKey)
+	apiKey := p.apiKey
+	if p.tokenSource != nil {
+		var tokenErr error
+		apiKey, tokenErr = p.tokenSource(ctx)
+		if tokenErr != nil {
+			return nil, tokenErr
+		}
+	}
+	httpReq.Header.Set("x-api-key", apiKey)
 	httpReq.Header.Set("anthropic-version", discovery.AnthropicVersion)
 	httpReq.Header.Set("content-type", "application/json")
 	httpReq.Header.Set("accept", "application/json")

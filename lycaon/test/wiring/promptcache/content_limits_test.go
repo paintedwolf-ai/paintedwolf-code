@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,89 +47,108 @@ type stubSettingsProvider struct {
 
 func (s stubSettingsProvider) SessionLimits(string) settings.SessionLimits { return s.lim }
 
+// pc10AnthropicLoopbackClient registers ONE stable per-cell direct-Anthropic
+// provider on the host llm.Registry once per boot with the cell's declared
+// physical context window, correlates each concurrent request via context-bound
+// x-api-key metadata without changing provider identity, establishes controls
+// before production screening, and lets Registry.Get perform outbound screening.
 type pc10AnthropicLoopbackClient struct {
 	loopbackURL  string
 	policy       providerprofile.PromptCachePolicy
 	providerID   string
 	modelID      string
 	windowTokens int
+	bootID       string
 	registryFn   func() *llm.Registry
 	seq          atomic.Int64
+
+	initOnce  sync.Once
+	initErr   error
+	decorated modelcall.Provider
+	rawProv   *anthropic.Provider
+}
+
+func (c *pc10AnthropicLoopbackClient) CloseIdleConnections() {
+	if c != nil && c.rawProv != nil {
+		c.rawProv.CloseIdleConnections()
+	}
+}
+
+func (c *pc10AnthropicLoopbackClient) resolveRoute() (modelcall.Provider, string, string, error) {
+	c.initOnce.Do(func() {
+		reg := c.registryFn()
+		if reg == nil {
+			c.initErr = fmt.Errorf("fail-closed: llm.Registry unavailable")
+			return
+		}
+		provID := strings.TrimSpace(c.providerID)
+		if provID == "" {
+			provID = "pc10-claude-route"
+		}
+		modelID := strings.TrimSpace(c.modelID)
+		if modelID == "" {
+			modelID = "claude-sonnet-4-6"
+		}
+		win := c.windowTokens
+		if win <= 0 {
+			win = 131072
+		}
+		ap := anthropic.New(provID, c.loopbackURL, "fixture-key", []modelinfo.Entry{{ID: modelID, ContextLength: win}}).
+			WithPromptCache(c.policy).
+			WithTokenSource(correlationTokenFromContext)
+		if err := reg.Register(ap); err != nil {
+			ap.CloseIdleConnections()
+			c.initErr = fmt.Errorf("register stable anthropic provider %s: %w", provID, err)
+			return
+		}
+		dec, err := reg.Get(provID)
+		if err != nil {
+			ap.CloseIdleConnections()
+			c.initErr = fmt.Errorf("resolve stable anthropic provider %s via Registry.Get: %w", provID, err)
+			return
+		}
+		c.providerID = provID
+		c.modelID = modelID
+		c.rawProv = ap
+		c.decorated = dec
+	})
+	return c.decorated, c.providerID, c.modelID, c.initErr
 }
 
 func (c *pc10AnthropicLoopbackClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	reg := c.registryFn()
-	if reg == nil {
-		return nil, fmt.Errorf("fail-closed: llm.Registry unavailable")
-	}
-	provID := strings.TrimSpace(c.providerID)
-	if provID == "" {
-		provID = "anthropic"
-	}
-	screened, err := reg.ScreenOutbound(ctx, llm.ScreenDestination{ID: provID, ProviderID: provID}, req)
+	decorated, routeID, modelID, err := c.resolveRoute()
 	if err != nil {
 		return nil, err
 	}
-	prodKind, err := resolveProductionProducerKind(ctx, screened)
+	prodKind, err := resolveProductionProducerKind(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	callID := strings.TrimSpace(screened.Debug.CallID)
+	callID := strings.TrimSpace(req.Debug.CallID)
 	if callID == "" {
 		return nil, fmt.Errorf("missing production dispatch CallID (producer=%s)", prodKind)
 	}
+	// Establish all controls (model, thinking) BEFORE production screening via Registry.Get.
+	if strings.TrimSpace(req.Model) == "" {
+		req.Model = modelID
+	}
+	if req.ThinkingOverride == nil {
+		thinkOff := false
+		req.ThinkingOverride = &modelcall.ThinkingOverride{Enabled: &thinkOff}
+	}
 	step := int(c.seq.Add(1))
-	fwd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, rErr := io.ReadAll(r.Body)
-		if rErr != nil {
-			http.Error(w, rErr.Error(), http.StatusInternalServerError)
-			return
-		}
-		outReq, nErr := http.NewRequestWithContext(r.Context(), r.Method, c.loopbackURL+r.URL.Path, strings.NewReader(string(body)))
-		if nErr != nil {
-			http.Error(w, nErr.Error(), http.StatusInternalServerError)
-			return
-		}
-		for k, vs := range r.Header {
-			for _, v := range vs {
-				outReq.Header.Add(k, v)
-			}
-		}
-		outReq.Header.Set(hdrLogicalID, callID)
-		outReq.Header.Set(hdrProducer, string(prodKind))
-		outReq.Header.Set(hdrStepIndex, strconv.Itoa(step))
-		resp, dErr := http.DefaultTransport.RoundTrip(outReq)
-		if dErr != nil {
-			http.Error(w, dErr.Error(), http.StatusBadGateway)
-			return
-		}
-		defer resp.Body.Close()
-		for k, vs := range resp.Header {
-			for _, v := range vs {
-				w.Header().Add(k, v)
-			}
-		}
-		w.WriteHeader(resp.StatusCode)
-		_, _ = io.Copy(w, resp.Body)
-	}))
-	defer fwd.Close()
-
-	modelID := strings.TrimSpace(c.modelID)
-	if modelID == "" {
-		modelID = "claude-sonnet-4-6"
+	bootPrefix := strings.TrimSpace(c.bootID)
+	if bootPrefix == "" {
+		bootPrefix = "boot1"
 	}
-	if screened.Model == "" {
-		screened.Model = modelID
-	}
-	thinkOff := false
-	screened.ThinkingOverride = &modelcall.ThinkingOverride{Enabled: &thinkOff}
-	win := c.windowTokens
-	if win <= 0 {
-		win = 131072
-	}
-	ap := anthropic.New(provID, fwd.URL, "fixture-key", []modelinfo.Entry{{ID: modelID, ContextLength: win}}).WithPromptCache(c.policy)
-	defer ap.CloseIdleConnections()
-	return ap.Complete(ctx, screened)
+	lid := bootPrefix + ":" + callID
+	ctx = withWireCorrelation(ctx, wireCorrelation{
+		logicalID: lid,
+		producer:  prodKind,
+		step:      step,
+		routeID:   routeID,
+	})
+	return decorated.Complete(ctx, req)
 }
 
 func (c *pc10AnthropicLoopbackClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
@@ -152,11 +170,13 @@ func (c *pc10AnthropicLoopbackClient) Stream(ctx context.Context, req modelcall.
 
 type capturedAnthropicSend struct {
 	CallID       string
+	RawCallID    string
 	AttemptIndex int
 	IsRetry      bool
 	ProducerKind modelcall.SessionProducerKind
 	StepIndex    int
-	Route        string
+	RouteID      string
+	EndpointPath string
 	Model        string
 	RawBody      []byte
 	Parsed       *promptcachesim.ParsedRequest
@@ -421,26 +441,22 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	attemptCounts := make(map[string]int)
 	var captured []capturedAnthropicSend
 
+	const utf8RouteID = "pc10-utf8-claude-route"
+	const utf8ModelID = "claude-sonnet-4-6"
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
+		callID, prod, stepIdx, routeID := extractRequestCorrelation(r)
 		parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
 		if pErr != nil {
 			http.Error(w, pErr.Error(), http.StatusBadRequest)
 			return
 		}
-		res, sErr := sim.Simulate(promptcachesim.SimRequest{
-			Profile:   claudeProf,
-			Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
-			Counter:   counter,
-			Parsed:    parsed,
-		})
+		res, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true}, routeID, utf8RouteID, utf8ModelID)
 		if sErr != nil {
-			http.Error(w, sErr.Error(), http.StatusInternalServerError)
+			http.Error(w, sErr.Error(), http.StatusBadRequest)
 			return
 		}
-		callID := r.Header.Get(hdrLogicalID)
-		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
-		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
 
 		mu.Lock()
 		attemptCounts[callID]++
@@ -450,14 +466,17 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 			coordCallNum++
 			n = coordCallNum
 		}
+		_, rawCallID, _ := strings.Cut(callID, ":")
 		// Retain EVERY physical send (never drop non-coordinator or retry traffic).
 		captured = append(captured, capturedAnthropicSend{
 			CallID:       callID,
+			RawCallID:    rawCallID,
 			AttemptIndex: attIdx,
 			IsRetry:      attIdx > 1,
 			ProducerKind: prod,
 			StepIndex:    stepIdx,
-			Route:        "anthropic",
+			RouteID:      routeID,
+			EndpointPath: r.URL.Path,
 			Model:        parsed.Model,
 			RawBody:      append([]byte(nil), raw...),
 			Parsed:       parsed,
@@ -505,9 +524,10 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	client := &pc10AnthropicLoopbackClient{
 		loopbackURL:  srv.URL,
 		policy:       claudePolicy,
-		providerID:   "anthropic",
-		modelID:      "claude-sonnet-4-6",
+		providerID:   utf8RouteID,
+		modelID:      utf8ModelID,
 		windowTokens: 131072,
+		bootID:       "pc10-utf8-boot1",
 		registryFn: func() *llm.Registry {
 			if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
 				return nil
@@ -515,6 +535,7 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 			return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 		},
 	}
+	t.Cleanup(client.CloseIdleConnections)
 	h = wiring.BuildForTestAt(t, hostDir, wiring.WithLLMClient(client))
 	lim := settings.DefaultSessionLimits()
 	lim.MaxToolResultBytes = capBytes
@@ -569,6 +590,9 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	for i, s := range sends {
 		if s.SimResult == nil || s.SimResult.Rejected || len(s.SimResult.Violations) != 0 {
 			t.Fatalf("captured send[%d] (%s) rejected or has wire violations: rejected=%v violations=%+v", i, s.CallID, s.SimResult.Rejected, s.SimResult.Violations)
+		}
+		if s.RouteID != utf8RouteID || s.EndpointPath != "/messages" || s.Model != utf8ModelID {
+			t.Fatalf("captured send[%d] unexpected route/endpoint/model: route=%q path=%q model=%q", i, s.RouteID, s.EndpointPath, s.Model)
 		}
 	}
 
@@ -740,26 +764,24 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	attemptCounts := make(map[string]int)
 	var captured []capturedAnthropicSend
 
+	const (
+		explicitRouteID = "pc10-explicit-1m-claude-route"
+		explicitModelID = "claude-sonnet-4-6"
+	)
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
+		callID, prod, stepIdx, routeID := extractRequestCorrelation(r)
 		parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
 		if pErr != nil {
 			http.Error(w, pErr.Error(), http.StatusBadRequest)
 			return
 		}
-		res, sErr := sim.Simulate(promptcachesim.SimRequest{
-			Profile:   claudeProf,
-			Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
-			Counter:   counter,
-			Parsed:    parsed,
-		})
+		res, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true}, routeID, explicitRouteID, explicitModelID)
 		if sErr != nil {
-			http.Error(w, sErr.Error(), http.StatusInternalServerError)
+			http.Error(w, sErr.Error(), http.StatusBadRequest)
 			return
 		}
-		callID := r.Header.Get(hdrLogicalID)
-		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
-		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
 
 		mu.Lock()
 		attemptCounts[callID]++
@@ -769,15 +791,18 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 			coordCallNum++
 			n = coordCallNum
 		}
+		_, rawCallID, _ := strings.Cut(callID, ":")
 		// Retain EVERY physical send (coordinator, helper, and retries) with real
-		// dispatch identity and physical attempt index.
+		// dispatch identity, route identity, endpoint path, and physical attempt index.
 		captured = append(captured, capturedAnthropicSend{
 			CallID:       callID,
+			RawCallID:    rawCallID,
 			AttemptIndex: attIdx,
 			IsRetry:      attIdx > 1,
 			ProducerKind: prod,
 			StepIndex:    stepIdx,
-			Route:        "anthropic",
+			RouteID:      routeID,
+			EndpointPath: r.URL.Path,
 			Model:        parsed.Model,
 			RawBody:      append([]byte(nil), raw...),
 			Parsed:       parsed,
@@ -825,9 +850,10 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	client := &pc10AnthropicLoopbackClient{
 		loopbackURL:  srv.URL,
 		policy:       claudePolicy,
-		providerID:   "anthropic",
-		modelID:      "claude-sonnet-4-6",
+		providerID:   explicitRouteID,
+		modelID:      explicitModelID,
 		windowTokens: explicitWindow,
+		bootID:       "pc10-explicit1m-boot1",
 		registryFn: func() *llm.Registry {
 			if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
 				return nil
@@ -835,13 +861,14 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 			return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 		},
 	}
+	t.Cleanup(client.CloseIdleConnections)
 	h = wiring.BuildForTestAt(t, hostDir, wiring.WithLLMClient(client))
 
 	// Configure explicit 1M window on the real host limits service.
 	explicitCfg := compaction.DefaultCompactionConfig()
 	explicitCfg.WindowSource = compaction.WindowSourceExplicit
 	explicitCfg.ModelContextWindow = explicitWindow
-	h.Sessions.Manager.Limits.SetModelSources(nil, stubContextLookup{{ProviderID: "anthropic", Model: "claude-sonnet-4-6"}: explicitWindow})
+	h.Sessions.Manager.Limits.SetModelSources(nil, stubContextLookup{{ProviderID: explicitRouteID, Model: explicitModelID}: explicitWindow})
 	h.Sessions.Manager.Limits.SetFallback(staticCompactionSource{cfg: explicitCfg})
 
 	// Create workspace with an oversized file (~720 KB > 524,288 bytes) in 12 long lines
@@ -894,8 +921,8 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	testutil.FailErr(t, "load shipped config budget snapshot", err)
 	sched := mustSyntheticTariff(t)
 	const (
-		expectedRoute      = "anthropic"
-		expectedModel      = "claude-sonnet-4-6"
+		expectedRoute      = explicitRouteID
+		expectedModel      = explicitModelID
 		priorHistoryTokens = 230000 // 10 seeded messages x 92,000 bytes / 4
 		minReadFloor       = 200000 // seeded prior history must remain cache-resident on send 2
 	)
@@ -984,6 +1011,9 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 		}
 		if s.CallID == "" {
 			t.Fatalf("captured send[%d] missing real dispatch CallID", i)
+		}
+		if s.RouteID != explicitRouteID || s.EndpointPath != "/messages" || s.Model != explicitModelID {
+			t.Fatalf("captured send[%d] unexpected route/endpoint/model: route=%q path=%q model=%q", i, s.RouteID, s.EndpointPath, s.Model)
 		}
 	}
 
@@ -1076,7 +1106,7 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 				StepIndex:              s.StepIndex,
 				CallID:                 s.CallID,
 				ProducerKind:           s.ProducerKind,
-				Route:                  s.Route,
+				Route:                  s.RouteID,
 				Model:                  s.Model,
 				Bins:                   s.SimResult.Bins,
 				TierHits:               tierHits,
@@ -1141,7 +1171,7 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 		}},
 		Debug: modelcall.RequestDebug{
 			ProducerKind: modelcall.ProducerCoordinator,
-			CallID:       send2.CallID, // same logical dispatch identity -> AttemptIndex 2!
+			CallID:       send2.RawCallID, // same logical dispatch identity -> AttemptIndex 2!
 		},
 	}
 	_, err = client.Complete(ctx, retryReq)
