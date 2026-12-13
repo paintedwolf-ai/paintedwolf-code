@@ -146,7 +146,7 @@ func recoverStandingWatches(ctx context.Context, e *StandingEngine, now time.Tim
 
 	for pid := range projects {
 		if _, err := e.store.db.ExecContext(ctx,
-			`UPDATE watch_runs SET status = 'pending', started_at = NULL WHERE project_id = ? AND status = 'running' AND (session_id IS NULL OR session_id = '')`, pid); err != nil {
+			`UPDATE watch_runs SET status='pending',reserved_at=NULL,execution_json=NULL WHERE project_id=? AND status='queued' AND reserved_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM prompt_submissions WHERE id=watch_runs.run_id)`, pid); err != nil {
 			return err
 		}
 		e.store.heap.Upsert(KindScheduleRun, standingRetryPrefix+pid, now)

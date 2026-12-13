@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -157,6 +158,9 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 		if json.Unmarshal(env.Data, &ev) != nil || strings.TrimSpace(ev.SessionID) == "" {
 			return
 		}
+		if tracker.isActive(ev.SessionID) {
+			return
+		}
 		if ev.Status == api.CheckpointStatusPending {
 			_ = engine.MarkWaitingForOwner(ctx, ev.SessionID)
 		} else {
@@ -228,10 +232,13 @@ func standingSessionTargetCheck(b *serveBuilder, ctx context.Context, projectID,
 		return false, false, nil
 	}
 	sess, getErr := b.storage.Sessions.Sessions.Get(ctx, strings.TrimSpace(sessionID))
+	if getErr != nil && !errors.Is(getErr, sessionstore.ErrSessionNotFound) {
+		return false, false, getErr
+	}
 	if getErr == nil && sess != nil && sess.ProjectID == strings.TrimSpace(projectID) && sess.ArchivedAt == nil && !sess.IsWorkerChild() {
 		if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Submissions != nil {
-			eligible, _ := b.sessions.Manager.Submissions.AmbientWakeEligible(ctx, sess.ID)
-			return true, !eligible, nil
+			eligible, retryable := b.sessions.Manager.Submissions.AmbientWakeEligible(ctx, sess.ID)
+			return eligible || retryable, !eligible && retryable, nil
 		}
 		return true, sess.Status != api.SessionStatusIdle, nil
 	}
@@ -268,7 +275,7 @@ func dispatchStandingWatchRun(
 	promptText string,
 ) (watch.StandingRunDispatchOutcome, error) {
 	if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Submissions == nil || b.storage.Sessions == nil {
-		return watch.StandingRunDispatchOutcome{}, nil
+		return watch.StandingRunDispatchOutcome{}, errors.New("standing watch host unavailable")
 	}
 	providerID, model := splitProviderModelID(sw.ModelID)
 	sessionID := strings.TrimSpace(run.SessionID)
@@ -304,7 +311,7 @@ func dispatchStandingWatchRun(
 			if retryable {
 				return watch.StandingRunDispatchOutcome{SessionID: sessionID, BusyRetry: true}, nil
 			}
-			return watch.StandingRunDispatchOutcome{SessionID: sessionID}, errors.New("target chat is not eligible for automatic admission")
+			return watch.StandingRunDispatchOutcome{SessionID: sessionID}, engine.TargetUnavailable(ctx, sw)
 		}
 	}
 	if b.workflows != nil && b.workflows.Manager != nil && b.workflows.Manager.Ambient != nil {
@@ -327,6 +334,12 @@ func dispatchStandingWatchRun(
 	}
 	runCtx := people.WithoutCaller(context.WithoutCancel(ctx))
 	runCtx, releaseOutcome := actionoutcome.Producer(runCtx)
+	runCtx = hitl.WithCheckpointExecution(runCtx, func(waitCtx context.Context) (func(context.Context) error, error) {
+		if err := engine.MarkWaitingForOwnerByID(waitCtx, run.RunID, sessionID); err != nil {
+			return nil, err
+		}
+		return func(resumeCtx context.Context) error { return engine.AwaitResume(resumeCtx, run.RunID, sessionID) }, nil
+	})
 	existingChat := sw.Target.Kind == "existing_chat"
 	tracker.enter(sessionID)
 	wg.Add(1)
@@ -360,7 +373,7 @@ func dispatchStandingWatchRun(
 				}
 				unlockDispatch()
 				slog.WarnContext(runCtx, "standing watch existing_chat target ineligible at admission", "run_id", runID, "session_id", sid)
-				_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunFailed)
+				_ = engine.TargetUnavailable(runCtx, sw)
 				return
 			}
 			defer unlockDispatch()
@@ -369,10 +382,10 @@ func dispatchStandingWatchRun(
 		var resp *promptresult.Result
 		dispatch := func(ctx context.Context) error {
 			var err error
-			resp, err = b.sessions.Manager.Submissions.HostTurnWithAdmission(ctx, sid, sessionstore.PromptSubmissionOriginLoopWake, in, &sessionstore.SubmissionAdmission{AfterCommit: func() error {
-				admitted = true
-				return nil
-			}})
+			if err := engine.ValidateRunExecution(ctx, sw); err != nil {
+				return err
+			}
+			resp, err = b.sessions.Manager.Submissions.HostTurnWithAdmission(ctx, sid, sessionstore.PromptSubmissionOriginLoopWake, in, engine.RunAdmission(runID, sid, func() { admitted = true }))
 			return err
 		}
 		var runErr error
@@ -381,7 +394,14 @@ func dispatchStandingWatchRun(
 		} else {
 			runErr = dispatch(turnCtx)
 		}
+		var daily *watch.DailyCapReachedError
 		switch {
+		case errors.Is(runErr, watch.ErrStandingBusy):
+			_ = engine.RequeueBusyRunByID(runCtx, runID)
+		case errors.As(runErr, &daily):
+			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunSkippedDailyCap)
+		case errors.Is(runErr, watch.ErrStandingWithdrawn) || errors.Is(runErr, watch.ErrSessionStopped):
+			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunCanceled)
 		case errors.Is(runErr, spendguard.ErrCeiling) || (resp != nil && resp.Outcome == promptresult.OutcomeSpendLimit):
 			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunFenced)
 		case errors.Is(runErr, lifecycle.ErrStopping):

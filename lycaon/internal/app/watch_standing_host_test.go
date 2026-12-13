@@ -462,6 +462,17 @@ func TestObserveStandingWatchEventIgnoresSessionCreatedIdle(t *testing.T) {
 	engine.SetCallbacks(watch.StandingCallbacks{
 		RunDispatcher: func(dCtx context.Context, _ watch.StandingWatch, run watch.WatchRun, _ string) (watch.StandingRunDispatchOutcome, error) {
 			_ = engine.LinkRunSession(dCtx, run.RunID, sess.ID)
+			tx, err := database.BeginTx(dCtx, nil)
+			if err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if err := engine.AdmitRunTx(dCtx, tx, run.RunID, sess.ID); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			if err := tx.Commit(); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
 			return watch.StandingRunDispatchOutcome{SessionID: sess.ID}, nil
 		},
 	})

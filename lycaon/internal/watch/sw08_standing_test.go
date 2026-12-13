@@ -134,6 +134,17 @@ func newStandingHarness(t *testing.T, start time.Time) *standingHarness {
 			} else if sw.Target.Kind == "existing_chat" {
 				sid = sw.Target.SessionID
 			}
+			tx, err := sqlDB.BeginTx(ctx, nil)
+			if err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if err := h.engine.AdmitRunTx(ctx, tx, run.RunID, sid); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			if err := tx.Commit(); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
 			h.mu.Lock()
 			h.dispatched = append(h.dispatched, dispatchedRunRecord{WatchID: sw.WatchID, RunID: run.RunID, SessionID: sid, Prompt: prompt})
 			h.mu.Unlock()

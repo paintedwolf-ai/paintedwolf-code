@@ -273,6 +273,9 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 		if err != nil {
 			return StandingWatch{}, CancelReceipt{}, err
 		}
+		if err := cancelOutstandingTx(ctx, e, tx, basis, now.UTC().Format(time.RFC3339Nano)); err != nil {
+			return StandingWatch{}, CancelReceipt{}, err
+		}
 		standingID = replacesID
 		if standingRev, err = applyReplacesKeepTx(ctx, tx, actorPersonID, prepared, basis, cursors, gateBaselineJSON, now); err != nil {
 			return StandingWatch{}, CancelReceipt{}, err

@@ -335,7 +335,7 @@ func TestWW07DispatchRetryIsIndependentOfTimer(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	sw := createProgressWatch(t, h, "Dispatch retry", nil)
-	_, err := h.db.ExecContext(ctx, `CREATE TRIGGER fail_dispatch BEFORE UPDATE OF status ON watch_runs WHEN NEW.status='running' BEGIN SELECT RAISE(ABORT,'injected'); END`)
+	_, err := h.db.ExecContext(ctx, `CREATE TRIGGER fail_dispatch BEFORE UPDATE OF status ON watch_runs WHEN NEW.reserved_at IS NOT NULL BEGIN SELECT RAISE(ABORT,'injected'); END`)
 	testutil.FailErr(t, "inject dispatch failure", err)
 	first := h.clock.Advance(15 * time.Minute)
 	for _, delay := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second} {

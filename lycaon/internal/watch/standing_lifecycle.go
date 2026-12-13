@@ -83,6 +83,9 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 		return StandingWatch{}, err
 	}
 	nextRev := current.Revision + 1
+	if _, err := tx.ExecContext(ctx, "UPDATE watch_runs SET config_generation=?,execution_json=CASE WHEN execution_json IS NULL THEN NULL ELSE json_set(execution_json,'$.revision',?) END WHERE watch_id=? AND config_generation=? AND status IN ('pending','queued') AND run_key LIKE 'manual:%'", nextRev, nextRev, watchID, current.Revision); err != nil {
+		return StandingWatch{}, err
+	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE watch_registrations SET state = 'enabled', state_reason = NULL,
 		 cursors_json = json_set(cursors_json, '$.standing:last_eval', ?, '$.standing:missed', '0'), revision = ?, updated_at = ? WHERE watch_id = ?`,
@@ -107,6 +110,7 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 		return StandingWatch{}, err
 	}
 	armStandingWatchRuntime(e, sw, now)
+	e.store.heap.Upsert(KindScheduleRun, standingRetryPrefix+projectID, now)
 	return sw, nil
 }
 
@@ -122,6 +126,9 @@ func (e *StandingEngine) Delete(ctx context.Context, actorPersonID, projectID, w
 	defer func() { _ = tx.Rollback() }()
 	current, err := e.reviewedWatch(ctx, tx, actorPersonID, projectID, watchID, baseRevision, deleteWatch)
 	if err != nil {
+		return err
+	}
+	if err := cancelOutstandingTx(ctx, e, tx, current, e.store.clock.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM watch_registrations WHERE watch_id = ? AND project_id = ? AND owner_kind = 'person'`, watchID, projectID)

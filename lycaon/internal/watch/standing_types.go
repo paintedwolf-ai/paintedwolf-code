@@ -193,13 +193,14 @@ type StandingCallbacks struct {
 
 // StandingEngine manages person-owned standing watches and their run lifecycle.
 type StandingEngine struct {
-	store *Store
-	mu    sync.RWMutex
-	cb    StandingCallbacks
+	store           *Store
+	mu              sync.RWMutex
+	cb              StandingCallbacks
+	capacityChanged chan struct{}
 }
 
 func newStandingEngine(store *Store) *StandingEngine {
-	return &StandingEngine{store: store}
+	return &StandingEngine{store: store, capacityChanged: make(chan struct{})}
 }
 
 func (e *StandingEngine) SetCallbacks(cb StandingCallbacks) {
