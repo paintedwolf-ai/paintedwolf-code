@@ -114,21 +114,30 @@ type br09PythonSurfaceCase struct {
 
 func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *testing.T) {
 	ctx := t.Context()
+	requireNative := os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1"
 	var svc *portablepython.Service
-	if imageDir, err := portablepython.DiscoverImageDir(); err == nil {
+	imageDir, discoverErr := portablepython.DiscoverImageDir()
+	if discoverErr != nil {
+		if requireNative {
+			t.Fatalf("PW_REQUIRE_NATIVE_QUAL=1 requires staged Portable Python image: %v", discoverErr)
+		}
+	} else {
 		cfg := portablepython.ServiceConfig{
 			ImageDir:    imageDir,
 			ScratchRoot: t.TempDir(),
 		}
-		if strings.TrimSpace(os.Getenv(pythonruntime.EnvEngineDir)) == "" {
+		if requireNative {
+			cfg.Backend = pythonruntime.BackendNativeAOT
+		} else if strings.TrimSpace(os.Getenv(pythonruntime.EnvEngineDir)) == "" && strings.TrimSpace(os.Getenv("LYCAON_ENGINE_ROOT")) == "" {
 			cfg.Backend = pythonruntime.BackendWazeroCompiler
 		}
+		var err error
 		svc, err = portablepython.NewService(ctx, cfg)
-		if err == nil {
-			t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(ctx)) })
-		} else if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			testutil.FailErr(t, "open portable Python service", err)
+		testutil.FailErr(t, "open portable Python service", err)
+		if requireNative && svc.RuntimeInfo().Backend != pythonruntime.BackendNativeAOT {
+			t.Fatalf("PW_REQUIRE_NATIVE_QUAL=1 backend = %q, want %q", svc.RuntimeInfo().Backend, pythonruntime.BackendNativeAOT)
 		}
+		t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(ctx)) })
 	}
 
 	rt, err := NewRuntime(RuntimeConfig{
@@ -137,6 +146,18 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 		PortablePython: svc,
 	})
 	testutil.FailErr(t, "construct toolhost runtime", err)
+	fixture := programtest.New(t, programtest.Options{})
+	original := fixture.Runtime
+	testutil.FailErr(t, "compose program services", rt.Commands.SetProgramServices(ProgramServices{
+		Recorder:       fixture.Recorder,
+		Blobs:          original.Blobs,
+		Projector:      original.Projector,
+		Progress:       original.Progress,
+		Sessions:       original.Sessions,
+		Provenance:     original.Provenance,
+		SourceObserver: original.SourceObserver,
+	}))
+	rt.Commands.SetBackgroundRegistry(fixture.Background)
 
 	surfCatalog, err := surfacecatalog.Load()
 	testutil.FailErr(t, "load surface catalog", err)
@@ -210,6 +231,7 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 
 	baseTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
+			ProjectID:  "proj-br09-py",
 			SessionID:  "sess-br09-py-" + sc.id,
 			Agent:      toolcontract.CoordinatorProfileID,
 			ToolCallID: "call-br09-py-" + sc.id,
