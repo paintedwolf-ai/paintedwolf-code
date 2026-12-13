@@ -49,7 +49,7 @@ func initWatchedTestRepo(t *testing.T) string {
 	dir := initTestRepo(t)
 	repochange.EnsureRoot(t.Context(), dir)
 	t.Cleanup(func() { repochange.CloseRoot(dir) })
-	repochange.WaitQuiet(t.Context(), dir, repochange.DefaultDebounce, 5*time.Second)
+	repochange.SettleRootStatus(t.Context(), dir, 5*time.Second)
 	return dir
 }
 

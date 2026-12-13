@@ -75,8 +75,8 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 	r.Ensure(ctx, root)
 	r.Seed(ctx, root, []WatchDirectory{{Path: root, EntryCount: 0}})
 	testutil.WaitFor(t, "watcher coverage complete", func() bool { return r.Coverage(root).Complete })
-	if !r.debounce.WaitQuiet(ctx, root, DefaultDebounce, 5*time.Second) {
-		t.Fatal("initial watcher setup did not reach quiet")
+	if got := r.SettleStatus(ctx, root, 5*time.Second); got != SettleQuiet {
+		t.Fatalf("initial watcher setup settle = %v, want SettleQuiet", got)
 	}
 
 	key, err := filepath.Abs(root)

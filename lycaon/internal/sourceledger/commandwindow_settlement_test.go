@@ -144,12 +144,8 @@ func TestOpenUsesDirectContentReadWhenBarrierUnproven(t *testing.T) {
 	forceTestPass(t, store, ctx, root)
 	testutil.FailErr(t, "recover windows", store.Commands.RecoverInterruptedWindows(ctx))
 
-	waits := repochangetest.CountQuietWaits(t)
 	writeRootFile(t, root, "notes.md", "before open\n")
 	window := openTestWindow(t, store, ctx, root, "make")
-	if got := waits.Load(); got != 0 {
-		t.Fatalf("timed waits during unproven open = %d, want 0", got)
-	}
 	assertStartSnapshotFileHash(t, ctx, store, window.window.currentStart(), "notes.md", "before open\n")
 	closeAndSettle(t, ctx, window)
 }

@@ -11,6 +11,7 @@ import (
 
 func TestRefreshDemandFollowsWatcherWhileCurrencyChecksDisk(t *testing.T) {
 	store := openSnapshotStore(t)
+	useControlledOrderedSettle(store)
 	root := t.TempDir()
 	coverRoot(t, root)
 	writeSource(t, root, "main.go", "package first\n")
@@ -59,6 +60,7 @@ func TestRefreshDemandVerifiesUncoveredRoot(t *testing.T) {
 
 func TestRefreshDemandIgnoresExcludedChurnAndRebuildsChangedScope(t *testing.T) {
 	store := openSnapshotStore(t)
+	useControlledOrderedSettle(store)
 	root := t.TempDir()
 	coverRoot(t, root)
 	store.SetScopes(scopeProvider{plane: sourcescope.Plane{IgnoreFiles: true}})

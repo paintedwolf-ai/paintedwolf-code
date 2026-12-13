@@ -15,6 +15,7 @@ import (
 
 func TestMilestoneSharedPhysicalBaseline(t *testing.T) {
 	store := openSnapshotStore(t)
+	useControlledOrderedSettle(store)
 	shared, a, b := t.TempDir(), t.TempDir(), t.TempDir()
 	for _, r := range []string{shared, a, b} {
 		writeSource(t, r, "main.go", "package a\n")
@@ -77,6 +78,7 @@ func TestMilestoneScopeControl(t *testing.T) {
 
 func TestMilestoneConcurrentRescope(t *testing.T) {
 	store := openSnapshotStore(t)
+	useControlledOrderedSettle(store)
 	shared, a, b := t.TempDir(), t.TempDir(), t.TempDir()
 	for _, r := range []string{shared, a, b} {
 		writeSource(t, r, "keep.go", "package keep\n")
@@ -153,6 +155,7 @@ func TestMilestoneConcurrentRescope(t *testing.T) {
 func TestDuplicateDemandDuringRepairIncompleteWatcherAndVerifyContent(t *testing.T) {
 	repochangetest.Acquire(t)
 	store := openSnapshotStore(t)
+	useControlledOrderedSettle(store)
 	var eventsMu sync.Mutex
 	var events []SurveyEvent
 	stopObserve := store.ObserveSurveys(func(ev SurveyEvent) {
@@ -254,6 +257,7 @@ func TestMultiScopeSeparationBothOrderingsAndPostWaitFreshness(t *testing.T) {
 	}
 	for idx, seq := range orderings {
 		s := openSnapshotStore(t)
+		useControlledOrderedSettle(s)
 		var surveys int
 		s.onSurvey = func(r string) {
 			if r == root {

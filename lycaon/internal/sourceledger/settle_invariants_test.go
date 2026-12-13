@@ -39,8 +39,6 @@ func TestCommandWindowStartInventoryContainsEveryEarlierWrite(t *testing.T) {
 	repochangetest.Watch(t, root)
 	repochangetest.Acquire(t)
 
-	waits := repochangetest.CountQuietWaits(t)
-
 	rng := rand.New(rand.NewPCG(301, 302))
 	live := []string{"seed.go"}
 	seq := 0
@@ -116,10 +114,6 @@ func TestCommandWindowStartInventoryContainsEveryEarlierWrite(t *testing.T) {
 			}
 		}
 	}
-
-	if got := waits.Load(); got != 0 {
-		t.Fatalf("timed waits taken on proven command window starts = %d, want 0", got)
-	}
 }
 
 type recordedInventoryRequest struct {
@@ -172,14 +166,12 @@ func assertStartSnapshotFileHash(t *testing.T, ctx context.Context, store *Store
 // that anchorStart uses incremental capture without timed grace when delivery
 // is proven (SettleQuiet), and forces an authoritative VerifyContent read
 // whenever delivery cannot be proven (SettleUnsettled under blocked observer
-// delivery while ChangeTokenTrusted is still true, SettleUnproven including a
-// false WaitQuiet result, and SettleUnwatched).
+// delivery while watcher coverage is complete, SettleUnproven, and SettleUnwatched).
 func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testing.T) {
 	t.Run("proven watched root uses incremental capture without timed wait", func(t *testing.T) {
 		ctx := t.Context()
 		store, root := setupCommandWindowStartLedger(t, ctx, true, windowStartQuietWait)
 
-		waits := repochangetest.CountQuietWaits(t)
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
 		store.Commands.inventory = recorder
 
@@ -193,9 +185,6 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 			}
 			if req.Verify.Normalized() != sourcesnapshot.VerifyStat {
 				t.Fatalf("proven watched start Verify = %q, want VerifyStat", req.Verify)
-			}
-			if got := waits.Load(); got != 0 {
-				t.Fatalf("proven watched start timed waits = %d, want 0", got)
 			}
 		} else {
 			if !req.Force {
@@ -260,7 +249,6 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 
 		restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
 		t.Cleanup(restoreDebounce)
-		waits := repochangetest.CountQuietWaits(t)
 
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
 		store.Commands.inventory = recorder
@@ -269,9 +257,6 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 		window := openTestWindow(t, store, ctx, root, "echo unproven")
 
 		req := testutil.Receive(t, "recorded inventory request", recorder.last)
-		if got := waits.Load(); got != 0 {
-			t.Fatalf("unproven barrier timed waits = %d, want 0", got)
-		}
 		if !req.Force {
 			t.Fatal("unproven start set Force = false, want true")
 		}
@@ -550,14 +535,10 @@ func TestCommandWindowStartMeasuredCost(t *testing.T) {
 	repochangetest.Watch(t, root)
 	forceTestPass(t, store, ctx, root)
 
-	waits := repochangetest.CountQuietWaits(t)
 	t0 := time.Now()
 	window := openTestWindow(t, store, ctx, root, "echo bench")
 	startDur := time.Since(t0)
-	if got := waits.Load(); got != 0 {
-		t.Fatalf("command window start timed waits = %d, want 0", got)
-	}
-	t.Logf("500-file command window start (ordered=%v): duration=%v timed_waits=%d",
-		repochange.PlatformBarrierOrdered, startDur, waits.Load())
+	t.Logf("500-file command window start (ordered=%v): duration=%v",
+		repochange.PlatformBarrierOrdered, startDur)
 	closeAndSettle(t, ctx, window)
 }

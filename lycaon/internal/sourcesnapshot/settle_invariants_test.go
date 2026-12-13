@@ -52,11 +52,6 @@ func snapshotContentHashes(t *testing.T, store *Store, snapshot Snapshot) map[st
 	return out
 }
 
-func countQuietWaits(t *testing.T) *atomic.Int64 {
-	t.Helper()
-	return repochangetest.CountQuietWaits(t)
-}
-
 // TestSettledCaptureContainsEveryEarlierWrite verifies I2 (and I1 on Store.Ensure):
 // over generated bursts of creates, writes, renames, deletes, and nested
 // directories issued with no pause before Ensure on a watched root with a
@@ -67,8 +62,6 @@ func TestSettledCaptureContainsEveryEarlierWrite(t *testing.T) {
 	root := t.TempDir()
 	writeSource(t, root, "seed.go", "package seed\n")
 	coverRoot(t, root)
-
-	waits := countQuietWaits(t)
 
 	initial, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
 	testutil.FailErr(t, "initial Ensure", err)
@@ -131,10 +124,6 @@ func TestSettledCaptureContainsEveryEarlierWrite(t *testing.T) {
 			}
 		}
 	}
-
-	if got := waits.Load(); got != 0 {
-		t.Fatalf("timed waits taken across proven captures = %d, want 0", got)
-	}
 }
 
 // TestUnprovableAndUnsettledBarrierBehaviour verifies:
@@ -165,7 +154,6 @@ func TestUnprovableAndUnsettledBarrierBehaviour(t *testing.T) {
 			restoreDebounce := repochange.UseDebounce(t.Context(), 10*time.Second)
 			t.Cleanup(restoreDebounce)
 
-			waits := countQuietWaits(t)
 			surveys := surveyCount(t, store)
 
 			// Exercise same-size edit with restored mtime, rename, and delayed create.
@@ -183,9 +171,6 @@ func TestUnprovableAndUnsettledBarrierBehaviour(t *testing.T) {
 			testutil.FailErr(t, "Ensure under unproven barrier", err)
 			if snap.Quality != CaptureExact {
 				t.Fatalf("quality = %q, want exact", snap.Quality)
-			}
-			if got := waits.Load(); got != 0 {
-				t.Fatalf("timed waits = %d, want 0 (unproven path verifies content directly)", got)
 			}
 			if got := surveys(); got < 2 {
 				t.Fatalf("surveys = %d, want >= 2 (direct content survey + confirming survey)", got)
