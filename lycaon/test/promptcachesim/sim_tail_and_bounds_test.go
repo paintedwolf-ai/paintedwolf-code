@@ -13,7 +13,7 @@ import (
 )
 
 func TestVolatileTailExplicitMarkerViolationsAcrossGrammars(t *testing.T) {
-	counter := sim.NewFixtureCounter("fixture-tokens", 1000)
+	counter := sim.NewFixtureCounter("fixture-tokens", func(string) int { return 1000 })
 
 	t.Run("claude marked tail vs legal marker before multi-position tail", func(t *testing.T) {
 		prof := anthropicProfile()
@@ -99,7 +99,7 @@ func TestClaudeTokenBoundsAliasParityUnknownAndThresholds(t *testing.T) {
 	}
 
 	// Threshold between 1024 and 4096 (2048 tokens): eligible on Sonnet 4 (1024 min), below-min on Opus 4.6 (4096 min).
-	counter := sim.NewFixtureCounter("fixture-2048", 2048)
+	counter := sim.NewFixtureCounter("fixture-2048", func(string) int { return 2048 })
 	eng := sim.NewSimulator(sim.NewFakeClock(time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC)))
 	sonnetProf := sim.ResolveProfile(pol, sim.GrammarAnthropicMessages, "claude-sonnet-4-5")
 	opusProf := sim.ResolveProfile(pol, sim.GrammarAnthropicMessages, "claude-opus-4.6")
