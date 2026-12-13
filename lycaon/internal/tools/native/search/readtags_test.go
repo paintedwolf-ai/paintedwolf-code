@@ -82,12 +82,12 @@ func TestReadtagsDifferentialConcreteAndDSL(t *testing.T) {
 	})
 
 	cases := []struct {
-		name      string
-		stdin     string
-		args      []string
-		wantOut   string
-		wantCode  int
-		skipOrcl  bool
+		name     string
+		stdin    string
+		args     []string
+		wantOut  string
+		wantCode int
+		skipOrcl bool
 	}{
 		{
 			name:     "default implicit tags list",

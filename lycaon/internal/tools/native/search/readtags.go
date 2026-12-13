@@ -18,29 +18,29 @@ import (
 const readtagsVersion = "6.2.0"
 
 type readtagsOptions struct {
-	help           bool
-	version        bool
-	helpExpr       string
-	list           bool
-	listPseudo     bool
-	withPseudo     bool
-	prefix         bool
-	icase          bool
-	extFields      bool
-	lineNumber     bool
-	escape         bool
-	debug          bool
-	tagFile        string
-	hasTagFile     bool
-	projectTags    bool
-	overrideSort   bool
-	sortMethod     tagSortType
-	canonicalize   bool
-	absoluteInput  bool
-	filterExpr     string
-	sorterExpr     string
-	formatterExpr  string
-	names          []string
+	help          bool
+	version       bool
+	helpExpr      string
+	list          bool
+	listPseudo    bool
+	withPseudo    bool
+	prefix        bool
+	icase         bool
+	extFields     bool
+	lineNumber    bool
+	escape        bool
+	debug         bool
+	tagFile       string
+	hasTagFile    bool
+	projectTags   bool
+	overrideSort  bool
+	sortMethod    tagSortType
+	canonicalize  bool
+	absoluteInput bool
+	filterExpr    string
+	sorterExpr    string
+	formatterExpr string
+	names         []string
 }
 
 func runReadtags(inv *invocation) error {
