@@ -7,13 +7,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/turnreadertest"
@@ -46,11 +45,11 @@ func (f standingEqCoordFrame) BuildCoordinatorTurnFrame(_ context.Context, _ str
 
 func standingEqModuleRoot(t *testing.T) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
+	root := configlayout.FindModuleRoot()
+	if root == "" {
+		t.Fatal("configlayout.FindModuleRoot returned empty")
 	}
-	return filepath.Join(filepath.Dir(file), "..", "..", "..")
+	return root
 }
 
 var standingEqAnchorOnce sync.Once
