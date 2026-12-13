@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/decide"
+	"github.com/lycaon/lycaon/internal/decide/decidetest"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
@@ -102,6 +103,7 @@ type ct02CaseSpec struct {
 	Rootless        bool
 	LiveResource    string
 	InstalledPacks  []string
+	DeciderAbsent   bool
 }
 
 func ct02MockResponses() []llm.MockResponseEntry {
@@ -177,10 +179,10 @@ id: %s
 name: CT02 Baseline Fixture
 version: 1.0.0
 compatibility:
-  extension_api: "^1.2.0"
+  extension_api: "^1.0.0"
 dependencies:
   %s:
-    version: "^1.2.0"
+    version: "^1.0.0"
 `, packID, depPack)
 	testutil.FailErr(t, "write extension.yaml", os.WriteFile(filepath.Join(dir, "extension.yaml"), []byte(extYAML), 0o600))
 	profDir := filepath.Join(dir, "tools", "profiles")
@@ -194,9 +196,13 @@ func ct02RunCase(t *testing.T, spec ct02CaseSpec) ct02BaselineRow {
 	ctx := t.Context()
 	cfg := &llm.MockConfig{Responses: ct02MockResponses()}
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(cfg))
+	var dec decide.Decider = &decidetest.Fake{}
+	if spec.DeciderAbsent {
+		dec = decide.Absent{}
+	}
 	opts := []Option{
 		WithLLMClient(rec),
-		WithDecider(decide.Absent{}),
+		WithDecider(dec),
 		WithoutCoordinatorLoop(),
 	}
 	if len(spec.InstalledPacks) > 0 {
@@ -235,10 +241,11 @@ func ct02RunCase(t *testing.T, spec ct02CaseSpec) ct02BaselineRow {
 
 	var sess *api.Session
 	var err error
+	var dir string
 	rootCount := 1
 	if spec.Rootless {
 		rootCount = 0
-		dir := t.TempDir()
+		dir = t.TempDir()
 		sess, err = h.CreateHarnessSession(t, createReq, dir)
 		testutil.FailErr(t, "create session before detaching root", err)
 		var rootID string
@@ -247,7 +254,7 @@ func ct02RunCase(t *testing.T, spec ct02CaseSpec) ct02BaselineRow {
 		_, err = h.DB.ExecContext(ctx, "DELETE FROM project_roots WHERE id = ?", rootID)
 		testutil.FailErr(t, "detach root for rootless case", err)
 	} else {
-		dir := t.TempDir()
+		dir = t.TempDir()
 		WriteTestProjectApprovalsAllowWrite(t, dir)
 		_ = WriteImplementFixture(t, dir)
 		sess, err = h.CreateHarnessSession(t, createReq, dir)
@@ -274,11 +281,15 @@ func ct02RunCase(t *testing.T, spec ct02CaseSpec) ct02BaselineRow {
 		targetSess = child
 	}
 
-	presence := ct02SeedLiveResource(t, h, targetSess, spec.LiveResource)
+	presence := ct02SeedLiveResource(t, h, targetSess, dir, spec.LiveResource)
 
 	in := promptinput.Input{Text: "baseline probe"}
 	if spec.ToolProfile != "" {
 		in.ToolProfile = spec.ToolProfile
+	}
+	if spec.WorkerAgent != "" {
+		in.WorkerJobID = "ct02-job-" + spec.WorkerAgent
+		in.WorkerAssignment = true
 	}
 	_, err = h.Sessions.Manager.Submissions.Input(ctx, targetSess.ID, in)
 	testutil.FailErr(t, "submit prompt "+spec.ID, err)
@@ -320,7 +331,7 @@ func ct02RunCase(t *testing.T, spec ct02CaseSpec) ct02BaselineRow {
 	}
 }
 
-func ct02SeedLiveResource(t *testing.T, h *Harness, sess *api.Session, kind string) toolcontract.ResourcePresence {
+func ct02SeedLiveResource(t *testing.T, h *Harness, sess *api.Session, projectDir, kind string) toolcontract.ResourcePresence {
 	t.Helper()
 	if kind == "" {
 		return toolcontract.ResourcePresence{}
@@ -332,8 +343,9 @@ func ct02SeedLiveResource(t *testing.T, h *Harness, sess *api.Session, kind stri
 
 	startJob := func(cmd string) string {
 		req := hostcmd.Request{
-			Launch: lycexec.HostLaunch("ct02 baseline job"),
-			Stages: []lycexec.Stage{{Name: "/bin/sh", Args: []string{"-c", cmd}}},
+			ProjectDir: projectDir,
+			Launch:     lycexec.HostLaunch("ct02 baseline job"),
+			Stages:     []lycexec.Stage{{Name: "/bin/sh", Args: []string{"-c", cmd}}},
 		}
 		handle, err := bg.StartPipeline(ctx, bgprocess.PipelineSpec{
 			SessionID: sess.ID,
@@ -348,8 +360,9 @@ func ct02SeedLiveResource(t *testing.T, h *Harness, sess *api.Session, kind stri
 	}
 	startPTY := func(cmd string) string {
 		req := hostcmd.Request{
-			Launch: lycexec.HostLaunch("ct02 baseline pty"),
-			Stages: []lycexec.Stage{{Name: "/bin/sh", Args: []string{"-c", cmd}}},
+			ProjectDir: projectDir,
+			Launch:     lycexec.HostLaunch("ct02 baseline pty"),
+			Stages:     []lycexec.Stage{{Name: "/bin/sh", Args: []string{"-c", cmd}}},
 		}
 		handle, err := bg.Terminal.StartPTY(ctx, sess.ID, sess.ID, sess.ProjectID, req, runner, lycexec.WinSize{}, confine.SpawnFacts{})
 		testutil.FailErr(t, "start pty", err)
@@ -638,8 +651,8 @@ func ct02ClassifyCommandForms(
 func ct02BaselineSpecs(t *testing.T) []ct02CaseSpec {
 	t.Helper()
 
-	coordDenyPack := ct02WriteOverridePack(t, "fixture/ct02-coord-deny", "painted-wolf/platform", "coordinator.yaml", `id: coordinator
-description: CT02 explicit deny coordinator fixture
+	coordDenyPack := ct02WriteOverridePack(t, "fixture/ct02-coord-deny", "painted-wolf/platform", "ct02_coord_deny.yaml", `id: ct02_coord_deny
+description: CT02 explicit deny coordinator-like fixture
 command_effects: [read_only, mutation, external_exec, network_egress]
 tools:
   code_rewrite: true
@@ -688,7 +701,7 @@ wait_conditions: [next_worker_done, all_workers_idle, overlay_promote_pending, s
 watch_conditions: [next_worker_done, all_workers_idle, overlay_promote_pending, worker_decision_needed, worker_failed, scan_done, process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]
 `)
 
-	workerDenyPack := ct02WriteOverridePack(t, "fixture/ct02-worker-deny", "painted-wolf/implement", "implement.yaml", `id: implement
+	workerDenyPack := ct02WriteOverridePack(t, "fixture/ct02-worker-deny", "painted-wolf/platform", "ct02_worker_deny.yaml", `id: ct02_worker_deny
 description: CT02 explicit deny worker fixture
 command_effects: [read_only, mutation, external_exec, network_egress]
 tools:
@@ -724,8 +737,9 @@ watch_conditions: [process_done, process_output, http_ready, port_ready, file_ch
 	docsWriterPack := examplePackDir(t, "docs-writer")
 
 	return []ct02CaseSpec{
-		// Core coordinator surfaces (including compact-native implement_investigate)
+		// Core coordinator surfaces (including compact-native implement_investigate and decider-absent fallback)
 		{ID: "coord:implement_investigate", Posture: api.SessionPostureBuild},
+		{ID: "coord:implement_investigate_decider_absent", Posture: api.SessionPostureBuild, DeciderAbsent: true},
 		{ID: "coord:observe_investigate", Posture: api.SessionPostureVet, CustomSurface: "observe_investigate"},
 		{ID: "coord:implement_routing", Posture: api.SessionPostureBuild, CustomSurface: "implement_routing"},
 		{ID: "coord:implement_dispatch", Posture: api.SessionPostureBuild, CustomSurface: "implement_dispatch"},
@@ -753,8 +767,8 @@ watch_conditions: [process_done, process_output, http_ready, port_ready, file_ch
 		{ID: "coord:await_host", Posture: api.SessionPostureBuild, CustomSurface: "await_host"},
 		// Ask mode (plain + workflow phase promotion) & rootless
 		{ID: "ask:plain", Posture: api.SessionPostureBuild, Mode: api.SessionModeAsk},
-		{ID: "ask:workflow_security", Posture: api.SessionPostureBuild, Mode: api.SessionModeAsk, WorkflowID: "security-survey", WorkflowVersion: "2.0.1"},
 		{ID: "ask:workflow_recon", Posture: api.SessionPostureBuild, Mode: api.SessionModeAsk, WorkflowID: "recon-pack", WorkflowVersion: "1.0.1"},
+		{ID: "ask:workflow_review_adjudicate", Posture: api.SessionPostureBuild, Mode: api.SessionModeAsk, CustomSurface: "review_adjudicate"},
 		{ID: "rootless:investigate", Posture: api.SessionPostureBuild, Rootless: true},
 		// Live-resource states on implement_investigate
 		{ID: "live:active_job", Posture: api.SessionPostureBuild, LiveResource: "active_job"},
@@ -772,8 +786,8 @@ watch_conditions: [process_done, process_output, http_ready, port_ready, file_ch
 		{ID: "worker:plan_write_only", Posture: api.SessionPostureBuild, WorkerAgent: "plan-writer"},
 		{ID: "worker:web_research", Posture: api.SessionPostureBuild, WorkerAgent: "web-researcher"},
 		// Explicit denies & project profile overrides
-		{ID: "override:coord_explicit_deny", Posture: api.SessionPostureBuild, LiveResource: "active_job_and_pty", InstalledPacks: []string{coordDenyPack}},
-		{ID: "override:worker_explicit_deny", Posture: api.SessionPostureBuild, WorkerAgent: orchestration.ProfileImplementer, InstalledPacks: []string{workerDenyPack}},
+		{ID: "override:coord_explicit_deny", Posture: api.SessionPostureBuild, ToolProfile: "ct02_coord_deny", LiveResource: "active_job_and_pty", InstalledPacks: []string{coordDenyPack}},
+		{ID: "override:worker_explicit_deny", Posture: api.SessionPostureBuild, ToolProfile: "ct02_worker_deny", InstalledPacks: []string{workerDenyPack}},
 		{ID: "override:project_custom_docs", Posture: api.SessionPostureBuild, ToolProfile: "example_docs_only", InstalledPacks: []string{docsWriterPack}},
 	}
 }
@@ -804,7 +818,7 @@ func TestCT02BaselineMatrix(t *testing.T) {
 		ctx := t.Context()
 		cfg := &llm.MockConfig{Responses: ct02MockResponses()}
 		rec := llmtest.NewRecordingClient(llm.NewMockProvider(cfg))
-		h := BuildForTest(t, WithLLMClient(rec), WithDecider(decide.Absent{}), WithoutCoordinatorLoop())
+		h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
 		h.Start(t)
 		dir := t.TempDir()
 		WriteTestProjectApprovalsAllowWrite(t, dir)
