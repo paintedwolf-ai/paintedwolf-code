@@ -202,13 +202,23 @@ func TestCapturePathIdentitiesAndPlanRejectOpenFailureWhenStatSucceeds(t *testin
 		t.Fatalf("precondition EntryIdentity failed: %v", err)
 	}
 
-	orig := inspectApprovedDirectory
-	t.Cleanup(func() { inspectApprovedDirectory = orig })
+	origDir := inspectApprovedDirectory
+	origParent := inspectApprovedCreationParent
+	t.Cleanup(func() {
+		inspectApprovedDirectory = origDir
+		inspectApprovedCreationParent = origParent
+	})
 	inspectApprovedDirectory = func(dir string) (string, error) {
 		if dir == unopenableParent || dir == unopenableExisting {
 			return "", fs.ErrPermission
 		}
 		return fseffect.InspectApprovedDirectory(dir)
+	}
+	inspectApprovedCreationParent = func(parent string) (string, error) {
+		if parent == unopenableParent {
+			return "", fs.ErrPermission
+		}
+		return fseffect.InspectApprovedCreationParent(parent)
 	}
 
 	// Missing leaf under unopenable parent must fail up-front before display.

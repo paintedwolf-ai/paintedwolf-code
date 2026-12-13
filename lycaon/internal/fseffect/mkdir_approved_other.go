@@ -39,3 +39,7 @@ func InspectApprovedDirectory(dir string) (string, error) {
 	}
 	return fspath.FileIdentity(f)
 }
+
+func InspectApprovedCreationParent(parent string) (string, error) {
+	return InspectApprovedDirectory(parent)
+}

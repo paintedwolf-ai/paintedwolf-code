@@ -937,3 +937,89 @@ func TestPathAccessUnopenableStatableParentExcludedBeforeDisplay(t *testing.T) {
 		}
 	})
 }
+
+func TestPathAccessReadOnlyExistingDirAllowedVsCreationParentExcluded(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+	workspace := filepath.Join(base, "workspace")
+	testutil.FailErr(t, "mkdir workspace", os.Mkdir(workspace, 0o700))
+
+	readOnlyDir := filepath.Join(base, "readonly-dir")
+	testutil.FailErr(t, "mkdir readOnlyDir", os.Mkdir(readOnlyDir, 0o700))
+	testutil.FailErr(t, "chmod 0400 readOnlyDir", os.Chmod(readOnlyDir, 0o400))
+	t.Cleanup(func() { _ = os.Chmod(readOnlyDir, 0o700) })
+
+	// 1. Existing 0400 directory (readable for listing, no +x search) succeeds
+	// up-front capture and real installation via held-fd FileIdentity.
+	readSubj, err := pathgrant.BoundaryRefusalSubject(readOnlyDir, pathgrant.AccessRead, true)
+	testutil.FailErr(t, "BoundaryRefusalSubject readOnlyDir", err)
+	identities, err := hitl.CapturePathIdentities(readSubj)
+	testutil.FailErr(t, "CapturePathIdentities on 0400 existing dir", err)
+	if identities[readOnlyDir] == "" {
+		t.Fatalf("0400 existing dir missing bound identity: %+v", identities)
+	}
+
+	database := testdbfixture.Open(t, "readonly-dir-check.db")
+	testdbseed.InsertSessionWithRoot(t, database, "sess-ro", testdbseed.DefaultProjectID, workspace)
+	ctx := testdbseed.OwnerCaller(t, t.Context(), database)
+
+	g, _, _ := newPathGateFixture(t)
+	inst := &Installation{Gate: g, authorityMu: &sync.Mutex{}}
+	store := hitl.NewSQLStore(database)
+	checkpoints := hitl.NewCheckpoints(
+		store,
+		&events.Publisher{Hub: events.NewMemoryHub()},
+		authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}},
+	)
+	checkpoints.Authority.SetApprovalAuthorityInstaller(inst)
+
+	action := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "read_path", Args: map[string]any{"path": readOnlyDir}},
+		Scope: hitl.ActionScope{
+			ProjectID: testdbseed.DefaultProjectID, ProjectDir: workspace,
+			SessionID: "sess-ro", RootSessionID: "sess-ro",
+		},
+	}
+	plan, err := hitl.PathAccessPlan(
+		[]pathgrant.Subject{readSubj},
+		action,
+		hitl.WithPathIdentities(readSubj.Path, identities),
+		hitl.WithPathAfterRefusal(true),
+	)
+	testutil.FailErr(t, "PathAccessPlan on 0400 existing dir", err)
+	pending, err := checkpoints.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+		SessionID: "sess-ro", Kind: wire.CheckpointKindToolApproval,
+		Title: plan.Subject.Title, ToolCallID: "call-ro", ProjectID: testdbseed.DefaultProjectID,
+		Type: hitl.DecisionTypeApprove, ProposedAction: &action, ApprovalPlan: plan,
+	})
+	testutil.FailErr(t, "RequestCheckpoint on 0400 existing dir", err)
+	resolved, err := checkpoints.Authority.ResolveApprovalOptionBy(
+		ctx, "sess-ro", pending.CheckpointID, "path_access_chat", hitl.HumanApproval().WithPathRungs([]int{0}),
+	)
+	testutil.FailErr(t, "ResolveApprovalOptionBy on 0400 existing dir", err)
+	if resolved.Status != hitl.DecisionStatusApproved {
+		t.Fatalf("resolved status = %q, want approved", resolved.Status)
+	}
+	grants := g.ListGrants("sess-ro")
+	if len(grants) != 1 || grants[0].DirectoryIdentity != identities[readOnlyDir] {
+		t.Fatalf("0400 existing dir grants = %+v, want DirectoryIdentity=%q", grants, identities[readOnlyDir])
+	}
+
+	// 2. Child creation under a 0400 parent (lacks +x search needed by Mkdirat/Openat)
+	// fails up-front via InspectApprovedCreationParent.
+	if _, err := fseffect.InspectApprovedCreationParent(readOnlyDir); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("InspectApprovedCreationParent(0400) err = %v, want permission error", err)
+	}
+	child := filepath.Join(readOnlyDir, "new-child")
+	childSubj := pathgrant.Subject{
+		Path:   child,
+		Access: pathgrant.AccessWrite,
+		Folder: true,
+		Create: []string{child},
+		Rungs:  []string{child, readOnlyDir, base},
+	}
+	var pathErr *hitl.PathAccessRecoveryError
+	if _, err := hitl.CapturePathIdentities(childSubj); !errors.As(err, &pathErr) || pathErr.Reason != hitl.PathRecoveryParentInaccessible {
+		t.Fatalf("CapturePathIdentities(child under 0400) err = %v, want PathRecoveryParentInaccessible", err)
+	}
+}

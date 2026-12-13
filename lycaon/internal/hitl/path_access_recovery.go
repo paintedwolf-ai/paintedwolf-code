@@ -12,10 +12,13 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
-// inspectApprovedDirectory is the operation-specific directory open/identity
-// check matching actual installation (MkdirApproved, CreateApprovedFile, and
-// revalidateCheckedPath). Swappable only within package tests.
-var inspectApprovedDirectory = fseffect.InspectApprovedDirectory
+// inspectApprovedDirectory and inspectApprovedCreationParent match actual
+// installation open/identity requirements (revalidateCheckedPath vs
+// MkdirApproved/CreateApprovedFile). Swappable only within package tests.
+var (
+	inspectApprovedDirectory      = fseffect.InspectApprovedDirectory
+	inspectApprovedCreationParent = fseffect.InspectApprovedCreationParent
+)
 
 // PathAccessRecoveryReason classifies why an approved file-access target could
 // not be revalidated or realized at submission time.
@@ -139,7 +142,7 @@ func CapturePathIdentities(s pathgrant.Subject) (map[string]string, error) {
 		if !info.IsDir() {
 			return nil, &PathAccessRecoveryError{Reason: PathRecoveryParentReplaced, Path: parentPath}
 		}
-		id, idErr := inspectApprovedDirectory(parentPath)
+		id, idErr := inspectApprovedCreationParent(parentPath)
 		if idErr != nil {
 			return nil, classifyDirectoryInspectError(parentPath, idErr, true)
 		}

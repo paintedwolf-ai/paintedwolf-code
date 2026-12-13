@@ -205,7 +205,7 @@ func ApprovedCreationsForSubject(s pathgrant.Subject) ([]ApprovedWriteRootCreati
 	if err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("missing existing parent directory for %s", shallowest)
 	}
-	parentID, err := inspectApprovedDirectory(parent)
+	parentID, err := inspectApprovedCreationParent(parent)
 	if err != nil {
 		return nil, fmt.Errorf("identify parent of %s: %w", shallowest, err)
 	}
