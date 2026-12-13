@@ -179,3 +179,53 @@ func TestHeldSocketParentBindParentChangeAndReplacement(t *testing.T) {
 		testutil.FailErr(t, "remove owned after chmod restore", held.RemoveOwned())
 	})
 }
+
+func TestHeldSocketParentDirectoryReplacementRaceRestore(t *testing.T) {
+	dir := shortSocketTestDir(t)
+	sockPath := filepath.Join(dir, "dirrace.sock")
+	unrelatedPath := filepath.Join(dir, "unrelated.txt")
+	unrelatedBody := []byte("preserve-unrelated-sibling")
+	testutil.FailErr(t, "write unrelated sibling", os.WriteFile(unrelatedPath, unrelatedBody, 0o600))
+
+	held, err := OpenSocketParent(sockPath)
+	testutil.FailErr(t, "open socket parent", err)
+	defer func() { _ = held.Close() }()
+
+	ln, err := held.ListenUnix(context.Background())
+	testutil.FailErr(t, "listen unix", err)
+	defer func() { _ = ln.Close() }()
+
+	nestedBody := []byte("directory-entry-must-survive-rename-noreplace-restore")
+	held.beforeQuarantine = func() {
+		// Replace the socket with a directory containing a file right after the
+		// fast pre-check and before RENAME_NOREPLACE moves it into quarantine.
+		testutil.FailErr(t, "remove owned socket before race", os.Remove(sockPath))
+		testutil.FailErr(t, "create replacement dir", os.Mkdir(sockPath, 0o700))
+		testutil.FailErr(t, "write nested file", os.WriteFile(filepath.Join(sockPath, "keep.txt"), nestedBody, 0o600))
+	}
+
+	testutil.FailErr(t, "RemoveOwned must restore directory replacement cleanly", held.RemoveOwned())
+
+	info, lstatErr := os.Lstat(sockPath)
+	testutil.FailErr(t, "lstat restored directory", lstatErr)
+	if !info.IsDir() {
+		t.Fatalf("expected restored directory at %s, got mode %v", sockPath, info.Mode())
+	}
+	gotNested, readErr := os.ReadFile(filepath.Join(sockPath, "keep.txt"))
+	testutil.FailErr(t, "read restored nested file", readErr)
+	if !bytes.Equal(gotNested, nestedBody) {
+		t.Fatalf("nested file altered: got %q, want %q", gotNested, nestedBody)
+	}
+	gotUnrelated, readErr := os.ReadFile(unrelatedPath)
+	testutil.FailErr(t, "read untouched unrelated sibling", readErr)
+	if !bytes.Equal(gotUnrelated, unrelatedBody) {
+		t.Fatalf("unrelated sibling altered: got %q, want %q", gotUnrelated, unrelatedBody)
+	}
+	entries, readDirErr := os.ReadDir(dir)
+	testutil.FailErr(t, "readdir after directory restore", readDirErr)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".s-") {
+			t.Fatalf("leaked quarantine dir %q after restore", e.Name())
+		}
+	}
+}

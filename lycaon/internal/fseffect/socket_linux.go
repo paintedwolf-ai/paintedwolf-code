@@ -34,15 +34,20 @@ type SocketBindHooks struct {
 // HeldSocketParent pins a Unix socket's parent directory descriptor across
 // pre-bind validation, protected 0700 staging bind via /proc/self/fd,
 // cryptographic identity proof, atomic no-overwrite linkat publication, and
-// TOCTOU-free quarantine removal.
+// protected-directory RENAME_NOREPLACE quarantine removal.
+//
+// Platform constraint: kernel-resolved held-parent Unix socket binding and
+// RENAME_NOREPLACE quarantine are Linux-specific; non-Linux hosts explicitly
+// decline Unix domain socket listeners while preserving TCP loopback listeners.
 type HeldSocketParent struct {
-	mu       sync.Mutex
-	parentFD int
-	name     string
-	owned    bool
-	ownedDev uint64
-	ownedIno uint64
-	closed   bool
+	mu               sync.Mutex
+	parentFD         int
+	name             string
+	owned            bool
+	ownedDev         uint64
+	ownedIno         uint64
+	closed           bool
+	beforeQuarantine func() // test-only synchronization hook for race coverage
 }
 
 // OpenSocketParent opens and holds the socket's real (non-symlink) parent
@@ -156,7 +161,7 @@ func (h *HeldSocketParent) ListenUnix(ctx context.Context, hooks ...SocketBindHo
 	ino := st.Ino
 
 	cleanupProvenStage := func() error {
-		unlinkErr := unlinkIfIdentityMatches(stageFD, stageEntry, dev, ino)
+		unlinkErr := unlinkIfIdentityMatches(stageFD, stageEntry, dev, ino, nil)
 		cErr := closeStageFD()
 		rmDirErr := unix.Unlinkat(parentFD, stageDirName, unix.AT_REMOVEDIR)
 		return errors.Join(unlinkErr, cErr, rmDirErr)
@@ -179,12 +184,12 @@ func (h *HeldSocketParent) ListenUnix(ctx context.Context, hooks ...SocketBindHo
 	// Remove the staging link and private staging dir, then fsync parentFD.
 	if err := cleanupProvenStage(); err != nil {
 		lnErr := ln.Close()
-		rbErr := unlinkIfIdentityMatches(parentFD, targetName, dev, ino)
+		rbErr := unlinkIfIdentityMatches(parentFD, targetName, dev, ino, nil)
 		return nil, errors.Join(fmt.Errorf("cleanup socket staging: %w", err), lnErr, rbErr)
 	}
 	if err := fsyncFD(parentFD); err != nil {
 		lnErr := ln.Close()
-		rbErr := unlinkIfIdentityMatches(parentFD, targetName, dev, ino)
+		rbErr := unlinkIfIdentityMatches(parentFD, targetName, dev, ino, nil)
 		return nil, errors.Join(fmt.Errorf("fsync socket parent: %w", err), lnErr, rbErr)
 	}
 
@@ -220,9 +225,9 @@ func createProtectedStageDir(parentFD int) (string, int, error) {
 			rmErr := unix.Unlinkat(parentFD, name, unix.AT_REMOVEDIR)
 			return "", -1, errors.Join(fmt.Errorf("stat socket stage dir: %w", err), cErr, rmErr)
 		}
-		if st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Mode&0o777 != 0o700 {
+		if st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Mode&0o777 != 0o700 || st.Uid != uint32(os.Geteuid()) { // #nosec G115 -- Geteuid is non-negative on Linux
 			cErr := unix.Close(fd)
-			return "", -1, errors.Join(errors.New("socket stage dir permissions unverified"), cErr)
+			return "", -1, errors.Join(errors.New("socket stage dir ownership or permissions unverified"), cErr)
 		}
 		return name, fd, nil
 	}
@@ -272,7 +277,7 @@ func verifyUnixListenerIdentity(ctx context.Context, ln net.Listener, bindPath s
 	return nil
 }
 
-func unlinkIfIdentityMatches(parentFD int, name string, dev, ino uint64) error {
+func unlinkIfIdentityMatches(parentFD int, name string, dev, ino uint64, beforeQuarantine func()) error {
 	var pre unix.Stat_t
 	if err := unix.Fstatat(parentFD, name, &pre, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		if errors.Is(err, unix.ENOENT) {
@@ -283,46 +288,70 @@ func unlinkIfIdentityMatches(parentFD int, name string, dev, ino uint64) error {
 	if pre.Mode&unix.S_IFMT != unix.S_IFSOCK || uint64(pre.Dev) != dev || pre.Ino != ino { // #nosec G115 -- device ID is non-negative
 		return nil
 	}
-	parent := &openedParent{fd: parentFD, name: name}
-	quarantine, err := unusedRemoveName(parent)
+	if beforeQuarantine != nil {
+		beforeQuarantine()
+	}
+
+	qDirName, qFD, err := createProtectedStageDir(parentFD)
 	if err != nil {
 		return err
 	}
-	if err := unix.Renameat(parentFD, name, parentFD, quarantine); err != nil {
-		if errors.Is(err, unix.ENOENT) {
-			return nil
+	closeQDir := func(removeDir bool) error {
+		cErr := unix.Close(qFD)
+		var rmErr error
+		if removeDir {
+			rmErr = unix.Unlinkat(parentFD, qDirName, unix.AT_REMOVEDIR)
 		}
-		return fmt.Errorf("quarantine socket: %w", err)
+		return errors.Join(cErr, rmErr)
 	}
+
+	const qEntry = "q"
+	// Move into the protected 0700 quarantine directory without overwriting any entry.
+	if err := unix.Renameat2(parentFD, name, qFD, qEntry, unix.RENAME_NOREPLACE); err != nil {
+		cleanupErr := closeQDir(true)
+		if errors.Is(err, unix.ENOENT) {
+			return cleanupErr
+		}
+		return errors.Join(fmt.Errorf("quarantine socket: %w", err), cleanupErr)
+	}
+
 	var st unix.Stat_t
-	if err := unix.Fstatat(parentFD, quarantine, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return err
+	if err := unix.Fstatat(qFD, qEntry, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		cErr := closeQDir(false)
+		return errors.Join(fmt.Errorf("stat quarantined socket: %w", err), cErr)
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFSOCK || uint64(st.Dev) != dev || st.Ino != ino { // #nosec G115 -- device ID is non-negative
-		if restoreErr := unix.Linkat(parentFD, quarantine, parentFD, name, 0); restoreErr != nil {
-			return fmt.Errorf("restore non-owned entry from %q: %w", quarantine, restoreErr)
+		// Replaced in the race window (including by a directory): restore without
+		// overwriting any newer occupant via RENAME_NOREPLACE.
+		if restoreErr := unix.Renameat2(qFD, qEntry, parentFD, name, unix.RENAME_NOREPLACE); restoreErr != nil {
+			cErr := closeQDir(false)
+			return errors.Join(fmt.Errorf("restore non-owned entry from %q: %w", qDirName, restoreErr), cErr)
 		}
-		if unlinkErr := unix.Unlinkat(parentFD, quarantine, 0); unlinkErr != nil {
-			return fmt.Errorf("finish non-owned entry restore: %w", unlinkErr)
-		}
-		return fsyncFD(parentFD)
+		cleanupErr := closeQDir(true)
+		syncErr := fsyncFD(parentFD)
+		return errors.Join(cleanupErr, syncErr)
 	}
-	if err := unix.Unlinkat(parentFD, quarantine, 0); err != nil {
-		return fmt.Errorf("unlink owned socket: %w", err)
+
+	unlinkErr := unix.Unlinkat(qFD, qEntry, 0)
+	cleanupErr := closeQDir(unlinkErr == nil)
+	syncErr := fsyncFD(parentFD)
+	if unlinkErr != nil {
+		return errors.Join(fmt.Errorf("unlink owned socket: %w", unlinkErr), cleanupErr, syncErr)
 	}
-	return fsyncFD(parentFD)
+	return errors.Join(cleanupErr, syncErr)
 }
 
 // RemoveOwned unlinks the socket only when it matches the pinned (dev, ino)
-// identity under the held parent fd. It quarantines via renameat and verifies
-// identity before unlinkat, restoring a raced replacement via linkat.
+// identity under the held parent fd. It moves the entry into a fresh protected
+// 0700 quarantine directory with RENAME_NOREPLACE, verifies identity there, and
+// restores any raced replacement (including directories) with RENAME_NOREPLACE.
 func (h *HeldSocketParent) RemoveOwned() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed || h.parentFD < 0 || !h.owned {
 		return nil
 	}
-	return unlinkIfIdentityMatches(h.parentFD, h.name, h.ownedDev, h.ownedIno)
+	return unlinkIfIdentityMatches(h.parentFD, h.name, h.ownedDev, h.ownedIno, h.beforeQuarantine)
 }
 
 // Close releases the held parent directory descriptor.
