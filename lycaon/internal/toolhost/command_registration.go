@@ -46,6 +46,25 @@ type portablePythonRunner struct {
 	secrets  *toolexecution.Secrets
 }
 
+// NewCommandPythonBridge constructs the production toolhost Python bridge for
+// staged-engine contract qualification tests.
+func NewCommandPythonBridge(
+	svc *portablepython.Service,
+	boundary *sandbox.Boundary,
+	secrets *toolexecution.Secrets,
+	httpAuth pythonhttp.HTTPAuthority,
+) interface {
+	command.PythonRunner
+	Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error)
+} {
+	return &portablePythonRunner{
+		service:  svc,
+		boundary: boundary,
+		http:     httpAuth,
+		secrets:  secrets,
+	}
+}
+
 func (p *portablePythonRunner) SetService(svc *portablepython.Service) {
 	if p == nil {
 		return
