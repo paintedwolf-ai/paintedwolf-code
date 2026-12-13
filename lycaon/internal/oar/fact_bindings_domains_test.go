@@ -727,7 +727,7 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	} {
 		res, err := compileRule(tc.id, tc.reqFact, tc.expr).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcZero)
 		testutil.FailErr(t, tc.id, err)
-		if res.Decision == nil || res.Decision.Code.String() != tc.id {
+		if res.Decision == nil || res.Decision.Rule != tc.id {
 			t.Fatalf("%s: fixture overwrote explicit authoritative zero value; decision=%+v", tc.id, res.Decision)
 		}
 	}
@@ -759,7 +759,7 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	}
 	resAbsent, err := compileRule("ABSENT_FILLED", "paintedwolf.command_form", `paintedwolf.command_form == "read_file"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcAbsentWithFixture)
 	testutil.FailErr(t, "absent filled by fixture", err)
-	if resAbsent.Decision == nil || resAbsent.Decision.Code.String() != "ABSENT_FILLED" {
+	if resAbsent.Decision == nil || resAbsent.Decision.Rule != "ABSENT_FILLED" {
 		t.Fatalf("absent optional fact should accept valid fixture input, got %+v", resAbsent.Decision)
 	}
 
@@ -772,7 +772,7 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	}
 	resPresent, err := compileRule("PRESENT_PROTECTED", "paintedwolf.command_form", `paintedwolf.command_form == "repo-map"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcPresentWithFixture)
 	testutil.FailErr(t, "present protected from fixture", err)
-	if resPresent.Decision == nil || resPresent.Decision.Code.String() != "PRESENT_PROTECTED" {
+	if resPresent.Decision == nil || resPresent.Decision.Rule != "PRESENT_PROTECTED" {
 		t.Fatalf("present authoritative optional fact must not be overwritten by fixture, got %+v", resPresent.Decision)
 	}
 }
