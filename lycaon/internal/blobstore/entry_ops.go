@@ -55,6 +55,9 @@ func (s Store) RemoveAtBefore(rel string, cutoff time.Time) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("blobstore: refusing to remove non-regular entry %q", rel)
+	}
 	if !cutoff.IsZero() && !info.ModTime().Before(cutoff) {
 		return false, nil
 	}
@@ -63,9 +66,7 @@ func (s Store) RemoveAtBefore(rel string, cutoff time.Time) (bool, error) {
 	}
 	req := fseffect.RemoveRequest{
 		Location: fseffect.Location{Root: s.Root, Rel: cleanRel},
-	}
-	if info.Mode().IsRegular() {
-		req.BeforeCommit = func(target fseffect.Target) error {
+		BeforeCommit: func(target fseffect.Target) error {
 			live, statErr := target.Lstat()
 			if statErr != nil {
 				return statErr
@@ -77,7 +78,7 @@ func (s Store) RemoveAtBefore(rel string, cutoff time.Time) (bool, error) {
 				return errRemoveIneligible
 			}
 			return nil
-		}
+		},
 	}
 	if err := fseffect.Remove(req); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
