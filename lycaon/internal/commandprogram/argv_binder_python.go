@@ -4,8 +4,18 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 )
+
+// PythonArgvError reports an invalid python/python3 argv form without pulling
+// higher-level rejection packages into commandprogram.
+type PythonArgvError struct {
+	Code    string
+	Command string
+	Option  string
+	Reason  string
+}
+
+func (e *PythonArgvError) Error() string { return e.Reason }
 
 // BoundPythonInvocation is the catalog-bound form of a `python` or `python3`
 // command stage before execution.
@@ -31,16 +41,11 @@ type BoundPythonInvocation struct {
 // verbatim in Args.
 func BindPythonArgv(argv []string) (BoundPythonInvocation, error) {
 	if len(argv) == 0 {
-		return BoundPythonInvocation{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
-			"reason": "python invocation requires a command name",
-		})
+		return BoundPythonInvocation{}, &PythonArgvError{Code: "COMMAND_OPERAND_INVALID", Reason: "python invocation requires a command name"}
 	}
 	cmd := argv[0]
 	if cmd != "python" && cmd != "python3" {
-		return BoundPythonInvocation{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
-			"command": cmd,
-			"reason":  "unsupported python interpreter spelling",
-		})
+		return BoundPythonInvocation{}, &PythonArgvError{Code: "COMMAND_OPERAND_INVALID", Command: cmd, Reason: "unsupported python interpreter spelling"}
 	}
 	out := BoundPythonInvocation{Command: cmd}
 	i := 1
@@ -71,11 +76,7 @@ func BindPythonArgv(argv []string) (BoundPythonInvocation, error) {
 				return out, nil
 			case word == "-c":
 				if i+1 >= len(argv) {
-					return BoundPythonInvocation{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
-						"command": cmd,
-						"option":  "-c",
-						"reason":  "-c requires a program string",
-					})
+					return BoundPythonInvocation{}, &PythonArgvError{Code: "COMMAND_OPERAND_INVALID", Command: cmd, Option: "-c", Reason: "-c requires a program string"}
 				}
 				out.Mode = pythonruntime.ModeCode
 				out.Code = argv[i+1]
@@ -88,11 +89,7 @@ func BindPythonArgv(argv []string) (BoundPythonInvocation, error) {
 				return out, nil
 			case word == "-m":
 				if i+1 >= len(argv) || strings.TrimSpace(argv[i+1]) == "" {
-					return BoundPythonInvocation{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
-						"command": cmd,
-						"option":  "-m",
-						"reason":  "-m requires a module name",
-					})
+					return BoundPythonInvocation{}, &PythonArgvError{Code: "COMMAND_OPERAND_INVALID", Command: cmd, Option: "-m", Reason: "-m requires a module name"}
 				}
 				out.Mode = pythonruntime.ModeModule
 				out.Module = argv[i+1]

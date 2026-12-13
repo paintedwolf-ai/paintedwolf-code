@@ -445,7 +445,22 @@ type BoundPythonInvocation = commandprogram.BoundPythonInvocation
 
 // BindPythonArgv binds a `python` or `python3` argv via commandprogram.BindPythonArgv.
 func BindPythonArgv(argv []string) (BoundPythonInvocation, error) {
-	return commandprogram.BindPythonArgv(argv)
+	bound, err := commandprogram.BindPythonArgv(argv)
+	if err != nil {
+		var pyErr *commandprogram.PythonArgvError
+		if errors.As(err, &pyErr) {
+			data := map[string]any{"reason": pyErr.Reason}
+			if pyErr.Command != "" {
+				data["command"] = pyErr.Command
+			}
+			if pyErr.Option != "" {
+				data["option"] = pyErr.Option
+			}
+			return BoundPythonInvocation{}, toolrejection.RejectInvalidArguments(pyErr.Code, data)
+		}
+		return BoundPythonInvocation{}, err
+	}
+	return bound, nil
 }
 
 // NewPythonNativeOperation binds a `python` or `python3` command stage to
