@@ -459,6 +459,64 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 	if summary.Attempts[0].CheckRef != "call-interleave" || summary.Attempts[0].ObjectiveDecision != "verified" {
 		t.Fatalf("expected authoritative call-interleave as latest exact attempt: %+v", summary.Attempts[0])
 	}
+
+	// (d) Reverse ordering (authoritative THEN late provisional reconciler):
+	// late provisional write MUST be a no-op; authoritative row stays the sole winner.
+	lateProvisional := invocation.VerificationSettlement{
+		ProgramID: "prog-interleave", TerminalOccurrenceID: "reconciled:prog-interleave",
+		SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1",
+		ObjectiveID: liveObj.ItemID, ToolCallID: "call-interleave",
+		RunDisposition: "exact", ExecutionState: "executed", ObservedVerdict: "unverifiable",
+		DisplayName: checkerSrc, SettledAt: time.Now().UTC(),
+	}
+	inserted, err := recorder.RecordVerificationSettlement(t.Context(), lateProvisional)
+	testutil.FailErr(t, "late provisional write after authoritative", err)
+	if inserted {
+		t.Fatal("late provisional reconciled row must be a no-op when authoritative row already exists")
+	}
+	reverseRows, err := recorder.ListVerificationSettlements(t.Context(), "sess-1")
+	testutil.FailErr(t, "list settlements after reverse ordering", err)
+	reverseCount := 0
+	for _, s := range reverseRows {
+		if s.ProgramID == "prog-interleave" {
+			reverseCount++
+			if s.TerminalOccurrenceID != TerminalOccurrenceKey("prog-interleave") || s.ObjectiveDecision != "verified" {
+				t.Fatalf("authoritative winner corrupted by late provisional write: %+v", s)
+			}
+		}
+	}
+	if reverseCount != 1 {
+		t.Fatalf("expected exactly 1 row after authoritative-then-provisional, got %d", reverseCount)
+	}
+
+	// (e) Competing reconcilers for the same unsettled program: second reconciler is a no-op.
+	reconciler1 := invocation.VerificationSettlement{
+		ProgramID: "prog-compete", TerminalOccurrenceID: "reconciled:prog-compete",
+		SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1",
+		ObjectiveID: liveObj.ItemID, ToolCallID: "call-compete",
+		RunDisposition: "exact", ExecutionState: "executed", ObservedVerdict: "unverifiable",
+		DisplayName: checkerSrc, SettledAt: time.Now().UTC(),
+	}
+	reconciler2 := reconciler1
+	reconciler2.TerminalOccurrenceID = "reconciled:prog-compete-second"
+	ins1, err := recorder.RecordVerificationSettlement(t.Context(), reconciler1)
+	testutil.FailErr(t, "first reconciler write", err)
+	ins2, err := recorder.RecordVerificationSettlement(t.Context(), reconciler2)
+	testutil.FailErr(t, "second competing reconciler write", err)
+	if !ins1 || ins2 {
+		t.Fatalf("competing reconcilers: want ins1=true, ins2=false, got ins1=%v ins2=%v", ins1, ins2)
+	}
+	competeRows, err := recorder.ListVerificationSettlements(t.Context(), "sess-1")
+	testutil.FailErr(t, "list settlements after competing reconcilers", err)
+	competeCount := 0
+	for _, s := range competeRows {
+		if s.ProgramID == "prog-compete" {
+			competeCount++
+		}
+	}
+	if competeCount != 1 {
+		t.Fatalf("expected exactly 1 row after competing reconcilers, got %d", competeCount)
+	}
 }
 
 type failOnceProgressStore struct {

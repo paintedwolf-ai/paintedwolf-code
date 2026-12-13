@@ -216,9 +216,42 @@ func (r *SQLRecorder) recordVerificationSettlementTx(
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Provisional reconciled rows are strictly lower priority than any existing
+	// row (authoritative or another competing reconciler) for the same program.
+	if strings.HasPrefix(s.TerminalOccurrenceID, "reconciled:") {
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO verification_settlements (
+				program_id, terminal_occurrence_id, session_id, root_session_id,
+				turn_id, objective_id, tool_call_id, child_receipt_id,
+				run_disposition, execution_state, observed_verdict, objective_decision,
+				exit_code, assertion_satisfied,
+				source_revision, source_root_digest, subject, detail_ref, refusal_code, display_name,
+				settled_at
+			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			WHERE NOT EXISTS (SELECT 1 FROM verification_settlements WHERE program_id = ?)`,
+			s.ProgramID, s.TerminalOccurrenceID, s.SessionID, rootID,
+			s.TurnID, s.ObjectiveID, s.ToolCallID, s.ChildReceiptID,
+			s.RunDisposition, s.ExecutionState, s.ObservedVerdict, s.ObjectiveDecision,
+			exitCode, assertionSatisfied,
+			s.SourceRevision, s.SourceRootDigest, s.Subject, s.DetailRef, s.RefusalCode, s.DisplayName,
+			settledAt.UTC().Format(time.RFC3339Nano),
+			s.ProgramID,
+		)
+		if err != nil {
+			return false, err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return false, err
+		}
+		if err := tx.Commit(); err != nil {
+			return false, err
+		}
+		return affected > 0, nil
+	}
 	// An authoritative settlement supersedes any provisional reconciled row
 	// written during a crash/interleaving gap for the same program.
-	if !strings.HasPrefix(s.TerminalOccurrenceID, "reconciled:") && strings.TrimSpace(s.ProgramID) != "" {
+	if strings.TrimSpace(s.ProgramID) != "" {
 		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM verification_settlements
 			WHERE program_id = ? AND terminal_occurrence_id LIKE 'reconciled:%'`,

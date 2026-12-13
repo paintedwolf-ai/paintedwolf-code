@@ -3,6 +3,9 @@ package command_test
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -24,10 +27,11 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 		t.Fatal("fixture source identity unavailable")
 	}
 
-	// Real `&` background job: foreground launcher exits 0 immediately while
-	// the `&` job outlives finish()'s nonblocking select and settles later via
-	// Supervisor.AfterJobs.
-	const bgCmd = "(sleep 0.25; exit 7) &"
+	// Deterministic gate-controlled `&` background job: foreground launcher
+	// exits 0 immediately while the `&` job blocks on release.gate until the
+	// test explicitly creates it, then exits 7 (child failure vs launcher exit 0).
+	const bgCmd = "(while [ ! -f release.gate ]; do sleep 0.02; done; exit 7) &"
+	gatePath := filepath.Join(f.Dir, "release.gate")
 	mutation, err := progress.PrepareMutation(map[string]any{
 		"add": []any{map[string]any{"label": "Delayed background job"}},
 		"objective": map[string]any{
@@ -59,12 +63,12 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	var outcome command.ProgramOutcome
 	testutil.FailErr(t, "decode immediate outcome", json.Unmarshal([]byte(raw), &outcome))
 
-	// Immediately after attend() returns while the `&` job is still alive:
+	// While release.gate does not exist, the `&` job is guaranteed still running:
 	// bound program MUST be visible as execution_state: "running" with omitted verdict.
 	pending, err := f.Recorder.ListPendingProgramObjectives(t.Context(), f.Session)
-	testutil.FailErr(t, "list pending while & job running", err)
+	testutil.FailErr(t, "list pending while gate closed", err)
 	if len(pending) != 1 || pending[0].ProgramID != outcome.ProgramID {
-		t.Fatalf("expected 1 running bound program before AfterJobs fires, got %+v", pending)
+		t.Fatalf("expected 1 running bound program before gate release, got %+v", pending)
 	}
 	snapRunning, err := store.Snapshot(t.Context(), f.Session)
 	testutil.FailErr(t, "snapshot while running", err)
@@ -76,23 +80,23 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 		CurrentTurnID:     "turn-bg",
 	})
 	if runningSummary == nil || len(runningSummary.Attempts) != 1 || runningSummary.Attempts[0].ExecutionState != "running" || runningSummary.Attempts[0].ObservedVerdict != "" {
-		t.Fatalf("expected running attempt with omitted verdict before AfterJobs exit, got %+v", runningSummary)
+		t.Fatalf("expected running attempt with omitted verdict before gate release, got %+v", runningSummary)
 	}
 
-	// Wait for the `&` job to exit and trigger Supervisor.AfterJobs -> settleDelayedVerification.
+	// Release the gate file so the `&` job exits 7 and triggers Supervisor.AfterJobs.
+	testutil.FailErr(t, "create release gate", os.WriteFile(gatePath, []byte("go\n"), 0o600))
+
 	deadline := time.Now().Add(5 * time.Second)
-	var settlements []struct{ ProgramID, ExecutionState string }
 	for time.Now().Before(deadline) {
 		rows, err := f.Recorder.ListVerificationSettlements(t.Context(), f.Session)
-		testutil.FailErr(t, "poll settlements after AfterJobs", err)
+		testutil.FailErr(t, "poll settlements after gate release", err)
 		if len(rows) > 0 {
-			for _, r := range rows {
-				settlements = append(settlements, struct{ ProgramID, ExecutionState string }{r.ProgramID, r.ExecutionState})
-			}
 			break
 		}
-		time.Sleep(25 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
+	settlements, err := f.Recorder.ListVerificationSettlements(t.Context(), f.Session)
+	testutil.FailErr(t, "list settlements after AfterJobs", err)
 	if len(settlements) != 1 || settlements[0].ProgramID != outcome.ProgramID || settlements[0].ExecutionState != "executed" {
 		t.Fatalf("expected AfterJobs to settle bound program to executed, got %+v", settlements)
 	}
@@ -102,16 +106,40 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 		t.Fatalf("terminal program still listed as pending/running: %+v", pendingAfter)
 	}
 
-	// Re-running reconciliation / duplicate wake must keep exactly 1 attempt.
-	testutil.FailErr(t, "reconcile after AfterJobs", verification.ReconcileTerminalObjectives(t.Context(), f.Session, f.Recorder, store))
-	finalRows, err := f.Recorder.ListVerificationSettlements(t.Context(), f.Session)
-	testutil.FailErr(t, "list final settlements", err)
-	if len(finalRows) != 1 {
-		t.Fatalf("expected exactly 1 settlement after duplicate wake/reconcile, got %d", len(finalRows))
+	// Launcher exit 0 MUST NOT certify the objective when the `&` child exited 7:
+	// progress.Store and verification_summary must remain consistent and unverified/failed (never verified).
+	snapFinal, err := store.Snapshot(t.Context(), f.Session)
+	testutil.FailErr(t, "snapshot after AfterJobs", err)
+	if snapFinal.Rows[0].Verification.Decision.Status == "verified" {
+		t.Fatalf("launcher exit 0 erroneously certified objective despite & child exit 7: %+v", snapFinal.Rows[0].Verification)
+	}
+	finalSummary := verification.BuildVerificationSummary(verification.SummaryInput{
+		Objectives:        snapFinal.Rows,
+		Settlements:       settlements,
+		CurrentRevision:   rev,
+		CurrentRootDigest: rootDigest,
+		CurrentTurnID:     "turn-bg",
+	})
+	if finalSummary == nil || finalSummary.RequestedCheck == nil || finalSummary.RequestedCheck.Decision == "verified" {
+		t.Fatalf("verification_summary should not show verified for & child exit 7: %+v", finalSummary)
+	}
+	if len(finalSummary.Attempts) != 1 || finalSummary.Attempts[0].ExecutionState != "executed" {
+		t.Fatalf("expected 1 executed attempt in verification_summary, got %+v", finalSummary.Attempts)
+	}
+
+	// Re-running settlement idempotently keeps exactly 1 attempt.
+	inserted, err := f.Recorder.RecordVerificationSettlement(t.Context(), settlements[0])
+	testutil.FailErr(t, "idempotent settlement replay", err)
+	if inserted {
+		t.Fatal("replayed authoritative settlement must be a no-op")
 	}
 }
 
 func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
+	trueBin, err := exec.LookPath("true")
+	testutil.FailErr(t, "locate true binary", err)
+	cmdSrc := "external -- " + trueBin
+
 	f := programtest.New(t, programtest.Options{Tools: []string{"command", "verify"}})
 	store := progress.NewSQLStore(f.Database)
 	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
@@ -124,7 +152,6 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 
 	for i, toolName := range []string{"command", "verify"} {
 		t.Run(toolName, func(t *testing.T) {
-			const cmdSrc = "external -- /usr/bin/true"
 			turnID := "turn-" + toolName
 			asstID := "asst-" + toolName
 			now := time.Now().UTC().Format(time.RFC3339Nano)
