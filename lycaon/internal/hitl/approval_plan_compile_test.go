@@ -128,7 +128,7 @@ func TestCompileCheckpointApprovalPlanExecutionCapabilities(t *testing.T) {
 			req := CheckpointRequest{
 				SessionID:  "session-1",
 				ToolCallID: "call-1",
-				Action: ProposedAction{
+				ProposedAction: &ProposedAction{
 					Invocation:   ActionInvocation{Tool: "command"},
 					Presentation: ActionPresentation{Command: "git status"},
 					Scope:        ActionScope{SessionID: "session-1"},

@@ -64,14 +64,14 @@ func TestValidateTypedGrantPredicateControlPlaneActionSet(t *testing.T) {
 	}
 	readPred := ApprovalGrantPredicate{
 		Category: ApprovalGrantCategoryControlPlane,
-		ControlPlane: &ApprovalControlPlaneGrant{
-			Binding: confine.ControlPlaneGrantBinding{Access: confine.AccessRead},
+		ControlPlane: &ApprovalControlPlaneAccess{
+			Binding: confine.ControlPlaneAccessBinding{Access: confine.AccessRead},
 		},
 	}
 	writePred := ApprovalGrantPredicate{
 		Category: ApprovalGrantCategoryControlPlane,
-		ControlPlane: &ApprovalControlPlaneGrant{
-			Binding: confine.ControlPlaneGrantBinding{Access: confine.AccessWrite},
+		ControlPlane: &ApprovalControlPlaneAccess{
+			Binding: confine.ControlPlaneAccessBinding{Access: confine.AccessWrite},
 		},
 	}
 	if err := readPlan.validateTypedGrantPredicate(readPred); err != nil {

@@ -32,8 +32,8 @@ func (n *recordingGuidanceNudger) QueueNudge(_ context.Context, _ string, code s
 func TestGroundingServiceAuditFindingModesAndCircuitBreaker(t *testing.T) {
 	ctx := context.Background()
 	tctx := tools.ToolContext{
-		Identity: tools.Identity{SessionID: "session-grounding"},
-		Source:   tools.Source{ProjectDir: t.TempDir()},
+		Identity: tools.InvocationIdentity{SessionID: "session-grounding"},
+		Source:   tools.InvocationSource{ProjectDir: t.TempDir()},
 	}
 	const ungroundedSummary = "Checked src/unobserved.go and confirmed the handler returns 200."
 	const ungroundedRef = "src/unobserved.go"
