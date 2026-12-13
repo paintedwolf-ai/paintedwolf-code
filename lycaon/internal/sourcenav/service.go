@@ -52,10 +52,12 @@ type PendingNote struct {
 	Note           Note
 	sessionID      string
 	turnID         string
-	sessionEpoch   uint64
-	turnEpoch      uint64
+	sessionGen     uint64
+	turnGen        uint64
 	readUnit       *turnUnitKey
+	readToken      uint64
 	areaKey        *sessionAreaKey
+	areaToken      uint64
 	deliveredReads []deliveredReadRecord
 }
 
@@ -66,21 +68,22 @@ func (p PendingNote) HasNote() bool {
 
 // Service evaluates CT04 source navigation policies deterministically with
 // bounded foreground work, lock-free parsing/reach/publication, monotonic
-// session/turn epoch fencing, per-turn read deduplication, and serialized
-// per-session first-area claims.
+// global generation fencing (zero closed-session retention), per-turn read
+// deduplication, and serialized per-session first-area claims.
 type Service struct {
 	mu            sync.Mutex
 	captures      *navcapture.CaptureIndex
 	manifests     ManifestProvider
 	publisher     ReachPublisher
-	sessionEpoch  map[string]uint64
-	turnEpoch     map[string]uint64
+	nextGen       uint64
+	sessionGen    map[string]uint64
+	turnGen       map[string]uint64
 	activeTurn    map[string]string
 	delivered     map[turnReadKey]lineSet
 	emittedReads  map[turnUnitKey]struct{}
-	inFlightReads map[turnUnitKey]struct{}
+	inFlightReads map[turnUnitKey]uint64
 	emittedAreas  map[sessionAreaKey]struct{}
-	inFlightAreas map[sessionAreaKey]struct{}
+	inFlightAreas map[sessionAreaKey]uint64
 }
 
 // NewService constructs a Service bound to optional catalog captures, manifest
@@ -90,14 +93,14 @@ func NewService(captures *navcapture.CaptureIndex, manifests ManifestProvider, p
 		captures:      captures,
 		manifests:     manifests,
 		publisher:     publisher,
-		sessionEpoch:  make(map[string]uint64),
-		turnEpoch:     make(map[string]uint64),
+		sessionGen:    make(map[string]uint64),
+		turnGen:       make(map[string]uint64),
 		activeTurn:    make(map[string]string),
 		delivered:     make(map[turnReadKey]lineSet),
 		emittedReads:  make(map[turnUnitKey]struct{}),
-		inFlightReads: make(map[turnUnitKey]struct{}),
+		inFlightReads: make(map[turnUnitKey]uint64),
 		emittedAreas:  make(map[sessionAreaKey]struct{}),
-		inFlightAreas: make(map[sessionAreaKey]struct{}),
+		inFlightAreas: make(map[sessionAreaKey]uint64),
 	}
 }
 
@@ -118,14 +121,14 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 
 	deliveredReads := collectDeliveredReads(in)
 
-	// Snapshot read/area dedup state and epochs briefly; release mutex before I/O or parsing.
-	sessEpoch, turnEpoch, priorDelivered, claimedReads, claimedAreas := s.snapshotState(in)
+	// Snapshot read/area dedup state and generations briefly; release mutex before I/O or parsing.
+	sessGen, tGen, priorDelivered, claimedReads, claimedAreas := s.snapshotState(in)
 
 	pending := PendingNote{
 		sessionID:      in.SessionID,
 		turnID:         in.TurnID,
-		sessionEpoch:   sessEpoch,
-		turnEpoch:      turnEpoch,
+		sessionGen:     sessGen,
+		turnGen:        tGen,
 		deliveredReads: deliveredReads,
 	}
 
@@ -140,7 +143,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	// Priority 2: SOURCE_READ_CONTEXT (missing enclosing name > missing boundary).
 	if !in.DisabledPolicies[PolicyReadContext] && len(in.Observation.Reads) > 0 {
 		if cand, ok := evaluateReadContext(evalCtx, in, priorDelivered, claimedReads); ok {
-			if s.reserveRead(in.SessionID, sessEpoch, turnEpoch, cand.unitKey) {
+			if tok, reserved := s.reserveRead(in.SessionID, sessGen, tGen, cand.unitKey); reserved {
 				unitCopy := cand.unitKey
 				pending.Note = Note{
 					Policy:   PolicyReadContext,
@@ -150,6 +153,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 					DedupKey: fmt.Sprintf("%s|%s|%s|%s|%d-%d", cand.rootID, cand.viewID, cand.path, cand.revision, cand.unit.FirstLine, cand.unit.LastLine),
 				}
 				pending.readUnit = &unitCopy
+				pending.readToken = tok
 				return pending, true
 			}
 		}
@@ -158,10 +162,11 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	// Priority 3: SOURCE_AREA_CONTEXT (first read in an authorized directory per session).
 	if !in.DisabledPolicies[PolicyAreaContext] && len(in.Observation.AreaReads) > 0 {
 		if note, areaKey, ok := evaluateAreaContext(evalCtx, in, claimedAreas, s.captures, s.manifests, s.publisher); ok {
-			if s.reserveArea(in.SessionID, sessEpoch, areaKey) {
+			if tok, reserved := s.reserveArea(in.SessionID, sessGen, areaKey); reserved {
 				areaCopy := areaKey
 				pending.Note = note
 				pending.areaKey = &areaCopy
+				pending.areaToken = tok
 				return pending, true
 			}
 		}
@@ -174,11 +179,10 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 }
 
 // Settle finalizes a prepared candidate after OAR selection and delivery.
-// linesDelivered reports whether the actual source lines reached the caller
-// (false when output was replaced or failed); noteDelivered reports whether the
-// prepared navigation note itself was rendered and delivered.
-// Stale settlements from a cleared session or superseded turn never evict the
-// active turn or recreate closed session state.
+// Session ownership is verified before touching area reservations, and both
+// session and turn ownership are verified before touching read reservations
+// or per-turn state. Stale settlements cannot disturb active reservations,
+// evict the active turn, or recreate closed session state.
 func (s *Service) Settle(pending PendingNote, linesDelivered, noteDelivered bool) {
 	if s == nil {
 		return
@@ -186,25 +190,25 @@ func (s *Service) Settle(pending PendingNote, linesDelivered, noteDelivered bool
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if pending.readUnit != nil {
-		delete(s.inFlightReads, *pending.readUnit)
-	}
-	if pending.areaKey != nil {
-		delete(s.inFlightAreas, *pending.areaKey)
-	}
-
-	// Fence against ClearSession: closed session state must never be repopulated.
-	if s.sessionEpoch[pending.sessionID] != pending.sessionEpoch {
+	// Verify session ownership BEFORE touching any reservation or state.
+	curSessGen, active := s.sessionGen[pending.sessionID]
+	if !active || curSessGen != pending.sessionGen {
 		return
 	}
 
-	// Session-wide area claims remain valid across turn advances within the same session epoch.
-	if pending.areaKey != nil && noteDelivered {
-		s.emittedAreas[*pending.areaKey] = struct{}{}
+	// Session-wide area claims remain valid across turn advances within the same session generation.
+	if pending.areaKey != nil {
+		if owner, ok := s.inFlightAreas[*pending.areaKey]; ok && owner == pending.areaToken {
+			delete(s.inFlightAreas, *pending.areaKey)
+			if noteDelivered {
+				s.emittedAreas[*pending.areaKey] = struct{}{}
+			}
+		}
 	}
 
-	// Fence per-turn state against late settlement from a superseded turn.
-	if s.turnEpoch[pending.sessionID] != pending.turnEpoch {
+	// Verify turn ownership BEFORE touching read reservations or per-turn state.
+	curTurnGen, turnActive := s.turnGen[pending.sessionID]
+	if !turnActive || curTurnGen != pending.turnGen {
 		return
 	}
 
@@ -213,22 +217,27 @@ func (s *Service) Settle(pending PendingNote, linesDelivered, noteDelivered bool
 			s.delivered[rec.key] = s.delivered[rec.key].withRange(rec.firstLine, rec.lastLine)
 		}
 	}
-	if pending.readUnit != nil && noteDelivered {
-		s.emittedReads[*pending.readUnit] = struct{}{}
+	if pending.readUnit != nil {
+		if owner, ok := s.inFlightReads[*pending.readUnit]; ok && owner == pending.readToken {
+			delete(s.inFlightReads, *pending.readUnit)
+			if noteDelivered {
+				s.emittedReads[*pending.readUnit] = struct{}{}
+			}
+		}
 	}
 }
 
-// ClearSession removes all per-session and per-turn navigation state and
-// advances the session epoch so any in-flight late settlement cannot repopulate
-// closed state.
+// ClearSession drops all state for sessionID without retaining any per-session
+// history. Any reopened session receives a strictly newer global generation, so
+// stale settlements are ignored cleanly.
 func (s *Service) ClearSession(sessionID string) {
 	if s == nil || sessionID == "" {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sessionEpoch[sessionID]++
-	s.turnEpoch[sessionID]++
+	delete(s.sessionGen, sessionID)
+	delete(s.turnGen, sessionID)
 	delete(s.activeTurn, sessionID)
 	s.evictSessionTurnDataLocked(sessionID, "")
 	for k := range s.emittedAreas {
@@ -243,6 +252,11 @@ func (s *Service) ClearSession(sessionID string) {
 	}
 }
 
+func (s *Service) nextGenerationLocked() uint64 {
+	s.nextGen++
+	return s.nextGen
+}
+
 func (s *Service) snapshotState(in EvaluateInput) (
 	uint64,
 	uint64,
@@ -253,9 +267,14 @@ func (s *Service) snapshotState(in EvaluateInput) (
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	sessGen, ok := s.sessionGen[in.SessionID]
+	if !ok {
+		sessGen = s.nextGenerationLocked()
+		s.sessionGen[in.SessionID] = sessGen
+		s.turnGen[in.SessionID] = s.nextGenerationLocked()
+	}
 	s.advanceTurnLocked(in.SessionID, in.TurnID)
-	sessEpoch := s.sessionEpoch[in.SessionID]
-	tEpoch := s.turnEpoch[in.SessionID]
+	tGen := s.turnGen[in.SessionID]
 
 	prior := make(map[turnReadKey]lineSet)
 	for k, v := range s.delivered {
@@ -285,39 +304,44 @@ func (s *Service) snapshotState(in EvaluateInput) (
 			areas[k] = struct{}{}
 		}
 	}
-	return sessEpoch, tEpoch, prior, reads, areas
+	return sessGen, tGen, prior, reads, areas
 }
 
-func (s *Service) reserveRead(sessionID string, sessEpoch, turnEpoch uint64, k turnUnitKey) bool {
+func (s *Service) reserveRead(sessionID string, sessGen, tGen uint64, k turnUnitKey) (uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.sessionEpoch[sessionID] != sessEpoch || s.turnEpoch[sessionID] != turnEpoch {
-		return false
+	if curSess, ok := s.sessionGen[sessionID]; !ok || curSess != sessGen {
+		return 0, false
+	}
+	if curTurn, ok := s.turnGen[sessionID]; !ok || curTurn != tGen {
+		return 0, false
 	}
 	if _, done := s.emittedReads[k]; done {
-		return false
+		return 0, false
 	}
 	if _, busy := s.inFlightReads[k]; busy {
-		return false
+		return 0, false
 	}
-	s.inFlightReads[k] = struct{}{}
-	return true
+	tok := s.nextGenerationLocked()
+	s.inFlightReads[k] = tok
+	return tok, true
 }
 
-func (s *Service) reserveArea(sessionID string, sessEpoch uint64, k sessionAreaKey) bool {
+func (s *Service) reserveArea(sessionID string, sessGen uint64, k sessionAreaKey) (uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.sessionEpoch[sessionID] != sessEpoch {
-		return false
+	if curSess, ok := s.sessionGen[sessionID]; !ok || curSess != sessGen {
+		return 0, false
 	}
 	if _, done := s.emittedAreas[k]; done {
-		return false
+		return 0, false
 	}
 	if _, busy := s.inFlightAreas[k]; busy {
-		return false
+		return 0, false
 	}
-	s.inFlightAreas[k] = struct{}{}
-	return true
+	tok := s.nextGenerationLocked()
+	s.inFlightAreas[k] = tok
+	return tok, true
 }
 
 // advanceTurnLocked evicts completed turn state when Prepare observes a new TurnID.
@@ -327,7 +351,7 @@ func (s *Service) advanceTurnLocked(sessionID, turnID string) {
 	}
 	prev, ok := s.activeTurn[sessionID]
 	if ok && prev != "" && prev != turnID {
-		s.turnEpoch[sessionID]++
+		s.turnGen[sessionID] = s.nextGenerationLocked()
 		s.evictSessionTurnDataLocked(sessionID, turnID)
 	}
 	s.activeTurn[sessionID] = turnID

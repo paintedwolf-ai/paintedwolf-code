@@ -589,6 +589,35 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 	if freshArea, ok := evalAndCommit(t, svc, areaA); !ok || freshArea.Policy != sourcenav.PolicyAreaContext {
 		t.Fatalf("ClearSession must allow fresh area claim: ok=%v note=%+v", ok, freshArea)
 	}
+
+	// 5. Reopen with a live reservation: prepare area A -> ClearSession -> prepare
+	// same area after reopening -> settle old A -> prepare third request before
+	// new reservation settles. Stale settlement MUST NOT clear the live reservation!
+	areaReopen := areaA
+	areaReopen.SessionID = "s-reopen"
+	oldPend, okOld := svc.Prepare(t.Context(), areaReopen)
+	if !okOld || !oldPend.HasNote() {
+		t.Fatal("expected initial area reservation before ClearSession")
+	}
+	svc.ClearSession("s-reopen")
+
+	newPend, okNew := svc.Prepare(t.Context(), areaReopen)
+	if !okNew || !newPend.HasNote() {
+		t.Fatal("expected fresh area reservation after ClearSession reopen")
+	}
+
+	// Stale settle of oldPend must NOT remove newPend's live reservation!
+	svc.Settle(oldPend, true, false)
+
+	if thirdPend, okThird := svc.Prepare(t.Context(), areaReopen); okThird && thirdPend.HasNote() {
+		t.Fatalf("stale settlement cleared live reopened reservation and allowed duplicate: %+v", thirdPend.Note)
+	}
+
+	// Settling newPend with noteDelivered=true commits the single winner cleanly.
+	svc.Settle(newPend, true, true)
+	if afterCommit, okAfter := svc.Prepare(t.Context(), areaReopen); okAfter && afterCommit.HasNote() {
+		t.Fatalf("committed reopened area claim must remain deduplicated: %+v", afterCommit.Note)
+	}
 }
 
 func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
