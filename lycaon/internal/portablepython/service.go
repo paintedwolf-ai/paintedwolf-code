@@ -795,7 +795,8 @@ func (s *Service) executePreview(
 	var screenDisplay func(string) string
 	if s.screener != nil {
 		screenDisplay = func(raw string) string {
-			return s.screener.ScreenText(raw).Text
+			screened, _ := s.screener.ScreenText(raw)
+			return screened
 		}
 	}
 	pl, err := pythonadmission.StartPreviewListener(ctx, pythonadmission.PreviewConfig{

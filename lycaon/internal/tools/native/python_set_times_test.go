@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
@@ -112,26 +112,19 @@ func TestPythonMutationDoorSetTimesPreconditionsAndTwoActors(t *testing.T) {
 }
 
 type stubSetTimesEditor struct {
+	tools.EditorDocuments
 	doc   tools.EditorDocumentText
 	found bool
 }
 
-func (s *stubSetTimesEditor) OpenDocument(_ context.Context, _, _, _, _ string) (tools.EditorDocumentText, bool, error) {
+func (s *stubSetTimesEditor) OpenDocument(_ context.Context, _ string, _ sourcebranch.ID, _, _ string) (tools.EditorDocumentText, bool, error) {
 	if !s.found {
 		return tools.EditorDocumentText{}, false, nil
 	}
 	return s.doc, true, nil
 }
 
-func (s *stubSetTimesEditor) ApplyAgentWrite(_ context.Context, _ tools.EditorWriteRequest) (tools.EditorWriteResult, error) {
-	return tools.EditorWriteResult{}, nil
-}
-
-func (s *stubSetTimesEditor) RecordAgentRead(_, _, _ string, _ documentcore.ReadBasis) {}
-func (s *stubSetTimesEditor) FreezeAgentReads(_, _ string) map[string]documentcore.ReadBasis {
-	return nil
-}
-func (s *stubSetTimesEditor) VisitUnsavedDocuments(_ context.Context, _, _, _, _ string, _ bool, fn func(tools.EditorDocumentState) error) error {
+func (s *stubSetTimesEditor) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, _, _ string, _ bool, fn func(tools.EditorDocumentState) error) error {
 	if s.found && (s.doc.Dirty || s.doc.Diverged) {
 		return fn(tools.EditorDocumentState{
 			ID:       s.doc.ID,
@@ -163,8 +156,7 @@ func TestPythonMutationDoorSetTimesReplacedBackingFileAndEditorIdentity(t *testi
 		}
 		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
 		door := NewPythonMutationDoor(tc, roots)
-		store, err := pythondocuments.NewHostDocumentStore(roots, nil, door)
-		testutil.FailErr(t, "new host store", err)
+		store := pythondocuments.NewHostDocumentStore(roots, nil, door)
 		adapter := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 			ExecutionID: "exec-replaced-backing",
 			Store:       store,

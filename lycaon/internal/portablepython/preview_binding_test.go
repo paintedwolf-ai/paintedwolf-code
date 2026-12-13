@@ -36,7 +36,7 @@ func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRe
 	testutil.FailErr(t, "symlink index escape", os.Symlink("../../outside.txt", filepath.Join(subEscapeDir, "index.html")))
 
 	var revoked atomic.Bool
-	store, err := pythondocuments.NewHostDocumentStore([]pythondocuments.HostRootConfig{
+	store := pythondocuments.NewHostDocumentStore([]pythondocuments.HostRootConfig{
 		{ID: "root-main", Branch: "main-branch", Dir: mainDir},
 		{
 			ID:     "root-docs",
@@ -50,7 +50,6 @@ func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRe
 			},
 		},
 	}, nil, nil)
-	testutil.FailErr(t, "new host store", err)
 
 	specs := []pythondocuments.RootSpec{
 		{ID: "root-main", Label: "main", Branch: "main-branch", GuestPath: filepath.ToSlash(mainDir), Default: true},
@@ -99,7 +98,8 @@ func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRe
 				Observer:    obs,
 				JobRegistry: jobs,
 				ScreenDisplay: func(raw string) string {
-					return screener.ScreenText(raw).Text
+					screened, _ := screener.ScreenText(raw)
+					return screened
 				},
 			})
 			testutil.FailErr(t, "StartPreviewListener", err)

@@ -166,10 +166,8 @@ print("host-paths-ok")
 			})
 
 			t.Run("admitted /tmp and slash mounts independent of disposable private temp and concurrent lease", func(t *testing.T) {
-				tmpWS := newMemWorkspace()
-				tmpWS.files["admitted.txt"] = []byte("from-admitted-tmp")
-				slashWS := newMemWorkspace()
-				slashWS.files["root_marker.txt"] = []byte("from-slash-root")
+				tmpWS := newMemWorkspaceAdapter(map[string][]byte{"admitted.txt": []byte("from-admitted-tmp")})
+				slashWS := newMemWorkspaceAdapter(map[string][]byte{"root_marker.txt": []byte("from-slash-root")})
 
 				runOne := func(id string) error {
 					var out, errBuf bytes.Buffer
