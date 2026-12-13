@@ -41,8 +41,8 @@ type durableExecution struct {
 
 func (e *StandingEngine) reconcileExecutions(ctx context.Context, sessionID string) error {
 	startup := sessionID == ""
-	rows, err := e.store.db.QueryContext(ctx, `SELECT r.run_id,COALESCE(r.session_id,''),r.status,COALESCE(p.status,''),COALESCE(t.status,''),
- EXISTS(SELECT 1 FROM checkpoints c WHERE c.session_id=r.session_id AND c.status='pending'),
+	rows, err := e.store.db.QueryContext(ctx, `SELECT r.run_id,COALESCE(r.session_id,''),r.status,COALESCE(p.status,''),CASE WHEN t.status IN ('running','recovering') AND NOT EXISTS(SELECT 1 FROM turn_attempts a WHERE a.id=t.active_attempt_id AND a.turn_id=t.id AND a.status='running') THEN '' ELSE COALESCE(t.status,'') END,
+ EXISTS(SELECT 1 FROM checkpoints c WHERE c.id=r.checkpoint_id AND c.session_id=r.session_id AND c.status='pending'),
  r.created_session_id IS NOT NULL AND r.session_id IS NULL,
  r.started_at IS NULL AND r.billing_start_ns IS NULL AND NOT EXISTS(SELECT 1 FROM prompt_submissions p2 WHERE p2.id=r.run_id)
  FROM watch_runs r
@@ -86,13 +86,13 @@ func (r durableExecution) reconcile(ctx context.Context, e *StandingEngine, star
 		return e.RequeueBusyRunByID(ctx, r.id)
 	case r.status == RunQueued:
 		// A provisional row with a submission is ambiguous and cannot be replayed.
-	case r.pending && r.submission != "":
-		return e.MarkWaitingForOwnerByID(ctx, r.id, r.session)
 	case r.submission == "canceled" || r.submission == "interrupted" || r.turn == "interrupted":
 		status = RunCanceled
 	case r.submission == "failed" || r.turn == "failed":
-	case r.submission == "complete" && (r.turn == "" || r.turn == "complete"):
+	case r.submission == "complete" || r.turn == "complete":
 		status = RunCompleted
+	case r.pending && r.submission == "running" && r.status == RunWaitingForOwner:
+		return nil
 	case r.submission == "running" && (r.turn == "running" || r.turn == "recovering"):
 		if r.status != RunWaitingForOwner {
 			return nil
@@ -123,8 +123,6 @@ func (e *StandingEngine) applyDispatchOutcome(ctx context.Context, id, sid strin
 	switch status {
 	case RunPending:
 		return e.RequeueBusyRunByID(ctx, id)
-	case RunWaitingForOwner:
-		return e.MarkWaitingForOwnerByID(ctx, id, sid)
 	default:
 		return e.SettleRunByID(ctx, id, sid, status)
 	}

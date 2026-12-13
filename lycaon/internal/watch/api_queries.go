@@ -243,10 +243,10 @@ func LoadWatchRunEventRecordTx(ctx context.Context, tx *sql.Tx, runID string) (W
 	}
 	var name string
 	var rev int
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(sws.name, ''), COALESCE(wr.revision, 1)
-		FROM watch_registrations wr
-		LEFT JOIN standing_watch_settings sws ON sws.watch_id = wr.watch_id
-		WHERE wr.watch_id = ?`, run.WatchID).Scan(&name, &rev); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(sws.name,json_extract(r.execution_json,'$.name'),''), COALESCE(wr.revision,r.config_generation)
+ FROM watch_runs r LEFT JOIN watch_registrations wr ON wr.watch_id=r.watch_id
+ LEFT JOIN standing_watch_settings sws ON sws.watch_id=r.watch_id
+ WHERE r.run_id=?`, run.RunID).Scan(&name, &rev); err != nil {
 		return WatchRun{}, "", 0, err
 	}
 	if rev <= 0 {

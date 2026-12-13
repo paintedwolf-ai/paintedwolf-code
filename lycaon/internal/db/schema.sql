@@ -5233,6 +5233,7 @@ CREATE TABLE watch_runs (
     watch_id TEXT NOT NULL,
     billing_start_ns INTEGER,
     created_session_id TEXT,
+    checkpoint_id TEXT,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     run_key TEXT NOT NULL UNIQUE CHECK (run_key != ''),
     status TEXT NOT NULL CHECK (status IN (
@@ -5287,9 +5288,7 @@ CREATE VIEW watch_billable_sessions AS
 SELECT s.id AS session_id, r.run_id
 FROM sessions s JOIN watch_runs r ON s.root_session_id = r.session_id
 WHERE r.status IN ('running','waiting_for_owner') AND (
-    s.id = r.session_id OR NOT EXISTS (
-        SELECT 1 FROM worker_jobs j WHERE j.child_session_id = s.id AND j.status IN ('running','waiting')
-    ) OR EXISTS (
+    s.id = r.session_id OR EXISTS (
         SELECT 1 FROM worker_jobs j JOIN watch_run_workers w ON j.id = w.job_id
         WHERE j.child_session_id = s.id AND j.status IN ('running','waiting') AND w.run_id = r.run_id
     )

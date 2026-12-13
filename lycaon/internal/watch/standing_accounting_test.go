@@ -59,7 +59,7 @@ func TestWH07IndependentRunSpendAndDurableWorkerReceipts(t *testing.T) {
 	worker := call("worker", 1)
 	worker.SessionID, worker.ParentSessionID = "child", root.ID
 	testutil.FailErr(t, "start worker", tracker.BeginCall(ctx, worker))
-	testutil.FailErr(t, "checkpoint", h.engine.MarkWaitingForOwnerByID(ctx, run.RunID, root.ID))
+	testutil.FailErr(t, "checkpoint", h.engine.MarkWaitingForOwnerByID(ctx, run.RunID, root.ID, ""))
 	testutil.FailErr(t, "in-flight usage", guard.Check(ctx, root.ID, root))
 	testutil.FailErr(t, "report worker", tracker.RecordUsage(ctx, worker))
 	testutil.FailErr(t, "duplicate worker", tracker.RecordUsage(ctx, worker))
