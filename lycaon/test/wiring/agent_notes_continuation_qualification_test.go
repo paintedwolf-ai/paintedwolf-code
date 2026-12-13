@@ -1347,8 +1347,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 				if res.History == nil || res.History.Format != "record" || len(res.History.Entries) != 1 {
 					t.Fatalf("advertised history recall %+v mismatch: %+v", callArgs, res)
 				}
-				if mm := msgIDRE.FindStringSubmatch(line); len(mm) == 2 && res.History.Entries[0].ID != mm[1] {
-					t.Fatalf("recalled history entry ID = %q, want %q", res.History.Entries[0].ID, mm[1])
+				if mm := msgIDRE.FindStringSubmatch(line); len(mm) == 2 && res.History.Entries[0].MessageID != mm[1] {
+					t.Fatalf("recalled history entry MessageID = %q, want %q", res.History.Entries[0].MessageID, mm[1])
 				}
 			}
 		}
