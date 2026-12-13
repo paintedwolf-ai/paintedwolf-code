@@ -1,18 +1,25 @@
 package toolhost
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
@@ -294,4 +301,87 @@ func TestCommandPythonSettlementBridgeDistinguishesSuccessFailureAndConflict(t *
 			t.Fatalf("conflict response = %+v", got)
 		}
 	})
+}
+
+func TestBindPythonRootPolicyPublishWriteImplementInvestigate(t *testing.T) {
+	t.Parallel()
+	profiles, err := sandbox.LoadToolProfiles()
+	if err != nil {
+		t.Fatalf("LoadToolProfiles: %v", err)
+	}
+	scopes, err := sandbox.LoadPathScopes()
+	if err != nil {
+		t.Fatalf("LoadPathScopes: %v", err)
+	}
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
+	boundary.SetPathScopes(scopes)
+
+	wsDir := t.TempDir()
+	var baseTC tools.ToolContext
+	baseTC.Identity.SessionID = "sess-write"
+	baseTC.Identity.ProfileID = toolcontract.CoordinatorProfileID
+	baseTC.Source.ActiveRootID = "ws"
+	baseTC.Source.Roots = []projectroot.RootRef{{ID: "ws", Label: "ws", Path: wsDir}}
+	baseTC.Turn.TurnSurfaceID = toolcontract.SurfaceImplementInvestigate
+
+	// 1. Authorized implement_investigate create & replace materialize bytes on disk.
+	roots, _ := buildPythonRoots(t.Context(), boundary, baseTC, "command", false)
+	store := pythondocuments.NewHostDocumentStore(roots, nil, native.NewPythonMutationDoor(baseTC, roots))
+	target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "ws", RelPath: "standalone.txt"}
+	res, err := store.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+		Target: target, BaseRevision: pythondocuments.DocumentRevision{Absent: true}, Bytes: []byte("hello-wasi"), Create: true,
+	})
+	if err != nil {
+		t.Fatalf("implement_investigate create standalone.txt failed: %v", err)
+	}
+	gotBytes, err := os.ReadFile(filepath.Join(wsDir, "standalone.txt"))
+	if err != nil || string(gotBytes) != "hello-wasi" {
+		t.Fatalf("standalone.txt = (%q, %v), want hello-wasi", string(gotBytes), err)
+	}
+	if _, err := store.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+		Target: target, BaseRevision: res.CommittedRevision, Bytes: []byte("updated-wasi"),
+	}); err != nil {
+		t.Fatalf("implement_investigate replace standalone.txt failed: %v", err)
+	}
+	gotBytes, err = os.ReadFile(filepath.Join(wsDir, "standalone.txt"))
+	if err != nil || string(gotBytes) != "updated-wasi" {
+		t.Fatalf("replaced standalone.txt = (%q, %v), want updated-wasi", string(gotBytes), err)
+	}
+
+	// 2. Missing progress prerequisite fails PublishWrite with PROGRESS_MISSING and bridge surfaces it.
+	noProgressTC := baseTC
+	noProgressTC.Effects.CheckMutationProgress = func(context.Context, string, string) error {
+		return &toolrejection.ToolReject{Code: "PROGRESS_MISSING"}
+	}
+	npRoots, _ := buildPythonRoots(t.Context(), boundary, noProgressTC, "command", false)
+	npStore := pythondocuments.NewHostDocumentStore(npRoots, nil, native.NewPythonMutationDoor(noProgressTC, npRoots))
+	_, npErr := npStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+		Target:       pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "ws", RelPath: "report.xlsx"},
+		BaseRevision: pythondocuments.DocumentRevision{Absent: true}, Bytes: []byte("xlsx-bytes"), Create: true,
+	})
+	if reject := toolrejection.AsToolReject(npErr); reject == nil || reject.Code != "PROGRESS_MISSING" {
+		t.Fatalf("missing-progress PublishWrite err = %v, want PROGRESS_MISSING", npErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(wsDir, "report.xlsx")); !os.IsNotExist(statErr) {
+		t.Fatalf("report.xlsx should not exist when PROGRESS_MISSING rejected write: %v", statErr)
+	}
+	bridged := commandPythonResponseFromTool(&portablepython.ToolResponse{
+		ExecutionID: "exec-np", ReceiptID: "rcpt-np", ExitCode: 0, CleanCompletion: false,
+		Settlement: &pythonruntime.SettlementReport{CleanCompletion: false, PartialFailure: npErr, PartialFailureError: npErr.Error()},
+	})
+	if bridged.StopCode != "PROGRESS_MISSING" || bridged.EffectCertainty != toolcontract.EffectUnknown {
+		t.Fatalf("bridged PROGRESS_MISSING response = %+v", bridged)
+	}
+
+	// 3. Denied surface (implement_dispatch) preserves write-scope refusal.
+	dispatchTC := baseTC
+	dispatchTC.Turn.TurnSurfaceID = toolcontract.SurfaceImplementDispatch
+	dispRoots, _ := buildPythonRoots(t.Context(), boundary, dispatchTC, "verify", false)
+	dispStore := pythondocuments.NewHostDocumentStore(dispRoots, nil, native.NewPythonMutationDoor(dispatchTC, dispRoots))
+	if _, dispErr := dispStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+		Target:       pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "ws", RelPath: "denied.txt"},
+		BaseRevision: pythondocuments.DocumentRevision{Absent: true}, Bytes: []byte("nope"), Create: true,
+	}); dispErr == nil {
+		t.Fatal("expected implement_dispatch product write to be denied")
+	}
 }
