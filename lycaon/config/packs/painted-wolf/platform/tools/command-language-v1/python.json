@@ -278,6 +278,76 @@
         },
         {
           "spellings": [
+            "-B"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-B",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-I"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-I",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-E"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-E",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-s"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-s",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-S"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-S",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-O"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-O",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-q"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-q",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
             "-V",
             "--version"
           ],
@@ -363,6 +433,13 @@
         "python3-option-c",
         "python3-option-m",
         "python3-option-u",
+        "python3-option-B",
+        "python3-option-I",
+        "python3-option-E",
+        "python3-option-s",
+        "python3-option-S",
+        "python3-option-O",
+        "python3-option-q",
         "python3-option-version",
         "python3-option-help"
       ]
