@@ -88,7 +88,13 @@ func (m *Service) boundOptionalPostInvokeWarn(
 	if ceiling <= 0 {
 		return boundedWarnOutcome{details: details, omitted: true, overflow: true, retention: ret}
 	}
-	rendered, ok := renderBoundedAdvisory(ctx, decision, ceiling, toolreach.FromContext(ctx), ret)
+	var screenInline func(string) (string, error)
+	if m != nil && m.retention.ScreenText != nil {
+		screenInline = func(text string) (string, error) {
+			return m.retention.ScreenText(ctx, meta.SessionID, text)
+		}
+	}
+	rendered, ok := renderBoundedAdvisory(ctx, decision, ceiling, toolreach.FromContext(ctx), ret, screenInline)
 	if !ok {
 		return boundedWarnOutcome{details: details, omitted: true, overflow: true, retention: ret}
 	}
@@ -304,11 +310,22 @@ func renderBoundedAdvisory(
 	ceiling int,
 	reach toolreach.Request,
 	ret advisoryRetentionResult,
+	screenInline func(string) (string, error),
 ) (string, bool) {
 	longPtr, shortPtr := buildAdvisoryPointers(reach, ret)
 	renderCopy := func(copyMap map[string]string) (string, bool) {
 		rendered, err := guidance.RenderPolicyCopy(ctx, decision.Code, string(decision.Effect), copyMap, decision.Data)
-		if err != nil || rendered == "" || len(rendered) > ceiling || !utf8.ValidString(rendered) {
+		if err != nil || rendered == "" {
+			return "", false
+		}
+		if screenInline != nil {
+			screened, screenErr := screenInline(rendered)
+			if screenErr != nil {
+				return "", false
+			}
+			rendered = screened
+		}
+		if len(rendered) > ceiling || !utf8.ValidString(rendered) {
 			return "", false
 		}
 		return rendered, true
@@ -326,7 +343,8 @@ func renderBoundedAdvisory(
 		{"instead", "why", "fix"},
 		{"instead", "why", "fix", "cause"},
 	}
-	for _, ptr := range uniqueNonEmpty(longPtr, shortPtr, "") {
+	ptrCandidates := append(uniqueNonEmpty(longPtr, shortPtr), "")
+	for _, ptr := range ptrCandidates {
 		for _, drops := range dropOrder {
 			candidate := maps.Clone(base)
 			for _, k := range drops {
@@ -345,7 +363,7 @@ func renderBoundedAdvisory(
 	// splitting a name, never fabricating a total) + full template re-render.
 	list, complete := extractAdvisoryList(decision.Code, decision.Data)
 	if len(list.items) > 0 {
-		for _, ptr := range uniqueNonEmpty(longPtr, shortPtr, "") {
+		for _, ptr := range ptrCandidates {
 			for _, k := range []int{8, 4, 2, 1, 0} {
 				if k > len(list.items) {
 					continue
@@ -372,6 +390,12 @@ func renderBoundedAdvisory(
 
 	// Stage 4: Self-contained bounded summary without pointer (last resort before omission).
 	if rendered, ok := renderCopy(map[string]string{"what": shortWhat}); ok {
+		return rendered, true
+	}
+	// If screening failed on every richer template, still emit a minimal
+	// self-contained code summary (no raw user/producer strings) if it fits.
+	if rendered, err := guidance.RenderPolicyCopy(ctx, decision.Code, string(decision.Effect), map[string]string{"what": shortWhat}, nil); err == nil &&
+		rendered != "" && len(rendered) <= ceiling && utf8.ValidString(rendered) && screenInline == nil {
 		return rendered, true
 	}
 	return "", false

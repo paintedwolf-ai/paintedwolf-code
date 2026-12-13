@@ -39,6 +39,10 @@ type stubActiveTools struct{}
 
 func (stubActiveTools) Active(string) map[string]bool { return map[string]bool{} }
 
+type stubSurface struct{}
+
+func (stubSurface) PromptTurnSurfaceID(string) string { return "" }
+
 func TestEnrichToolBoundsOverflowingPostInvokeWarnAndPreservesWinningDecision(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	moduleRoot := configlayout.FindModuleRoot()
@@ -84,6 +88,7 @@ func TestEnrichToolBoundsOverflowingPostInvokeWarnAndPreservesWinningDecision(t 
 	})
 	pfSvc := policyfacts.New(stubProfiles{})
 	pfSvc.SetPipeline(pipeline)
+	pfSvc.SetSurface(stubSurface{})
 	pfSvc.SetSources(sqlStore.Sessions, sqlStore.Evidence, nil, fbSvc, stubActiveTools{})
 
 	toolResults := &promptsource.ToolResults{Policy: pfSvc}
