@@ -236,7 +236,6 @@ type FactPublisher struct {
 	set       *BindingSet
 	evalCtx   EvaluationContext
 	values    map[string]any
-	present   map[string]bool
 	authority map[string]FactAuthority
 	writtenBy map[string]string
 }
@@ -273,6 +272,7 @@ func (s *BindingSet) NewPublisher(evalCtx EvaluationContext) (*FactPublisher, er
 	if role != "" && !hostfact.ValidRole(role) {
 		return nil, fmt.Errorf("oar binding publisher: unknown session role %q", evalCtx.SessionRole)
 	}
+	capHint := len(s.facts)
 	return &FactPublisher{
 		set: s,
 		evalCtx: EvaluationContext{
@@ -282,10 +282,9 @@ func (s *BindingSet) NewPublisher(evalCtx EvaluationContext) (*FactPublisher, er
 			Guard:         evalCtx.Guard,
 			CounterReader: evalCtx.CounterReader,
 		},
-		values:    make(map[string]any),
-		present:   make(map[string]bool),
-		authority: make(map[string]FactAuthority),
-		writtenBy: make(map[string]string),
+		values:    make(map[string]any, capHint),
+		authority: make(map[string]FactAuthority, capHint),
+		writtenBy: make(map[string]string, capHint),
 	}, nil
 }
 
@@ -301,6 +300,7 @@ func (s *BindingSet) NewContextFreePublisher(sessionRole string, guard *GuardCon
 	if role != "" && !hostfact.ValidRole(role) {
 		return nil, fmt.Errorf("oar binding publisher: unknown session role %q", sessionRole)
 	}
+	capHint := len(s.facts)
 	return &FactPublisher{
 		set: s,
 		evalCtx: EvaluationContext{
@@ -308,10 +308,9 @@ func (s *BindingSet) NewContextFreePublisher(sessionRole string, guard *GuardCon
 			SessionRole: role,
 			Guard:       guard,
 		},
-		values:    make(map[string]any),
-		present:   make(map[string]bool),
-		authority: make(map[string]FactAuthority),
-		writtenBy: make(map[string]string),
+		values:    make(map[string]any, capHint),
+		authority: make(map[string]FactAuthority, capHint),
+		writtenBy: make(map[string]string, capHint),
 	}, nil
 }
 
@@ -403,7 +402,6 @@ func (p *FactPublisher) recordWrite(name string, value any, authority FactAuthor
 		}
 	}
 	p.values[name] = value
-	p.present[name] = true
 	p.authority[name] = authority
 	p.writtenBy[name] = sourceSymbol
 	return nil
@@ -412,7 +410,7 @@ func (p *FactPublisher) recordWrite(name string, value any, authority FactAuthor
 // Present reports whether name was explicitly published in this occurrence,
 // distinguishing explicit zero from absence.
 func (p *FactPublisher) Present(name string) bool {
-	return p != nil && p.present[name]
+	return p != nil && p.authority[name] != 0
 }
 
 // AuthorityOf reports the winning authority for name, or 0 if unpublished.
@@ -425,10 +423,10 @@ func (p *FactPublisher) AuthorityOf(name string) FactAuthority {
 
 // ValidateRequired checks that every required binding applicable to this context was published.
 func (p *FactPublisher) ValidateRequired() error {
-	if p == nil || p.set == nil {
+	if p == nil || p.set == nil || len(p.set.requiredFacts) == 0 {
 		return nil
 	}
-	for _, name := range p.set.sortedFactNames() {
+	for _, name := range p.set.requiredFacts {
 		reg, err := p.set.selectFactBinding(name, p.evalCtx)
 		if err != nil {
 			continue
