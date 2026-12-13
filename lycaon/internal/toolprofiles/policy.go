@@ -114,6 +114,14 @@ func (p *ProfilePolicyEngine) Evaluate(ctx context.Context, eval platform.Policy
 	}, nil
 }
 
+// runtimeDenied reports a host-level exclusion and its reject code.
+func (p *ProfilePolicyEngine) runtimeDenied(toolName string) (bool, string) {
+	if p != nil && p.runtimeToolDeny != nil && p.runtimeToolDeny(toolName) {
+		return true, "WEB_SEARCH_DISABLED"
+	}
+	return false, ""
+}
+
 func (p *ProfilePolicyEngine) evaluateRecallInvocation(ctx context.Context, profileID string, eval platform.PolicyContext) (*platform.PolicyDecision, error) {
 	viewOps := sandbox.KnownRecallViewOperations()
 	pol := p.RecallViewPolicy(ctx, profileID, viewOps)
@@ -180,6 +188,14 @@ func (p *ProfilePolicyEngine) evaluateRecallInvocation(ctx context.Context, prof
 	}, nil
 }
 
+// runtimeDenied reports a host-level exclusion and its reject code.
+func (p *ProfilePolicyEngine) runtimeDenied(toolName string) (bool, string) {
+	if p != nil && p.runtimeToolDeny != nil && p.runtimeToolDeny(toolName) {
+		return true, "WEB_SEARCH_DISABLED"
+	}
+	return false, ""
+}
+
 func recordViewFromPolicyArgs(args map[string]any) (string, bool) {
 	if args == nil {
 		return "", false
@@ -227,4 +243,12 @@ func (p *ProfilePolicyEngine) EvaluateForList(ctx context.Context, eval platform
 		Allowed:  true,
 		Deferred: p.boundary.ToolDeferred(profileID, eval.ToolName, eval.ToolAccess),
 	}, nil
+}
+
+// runtimeDenied reports a host-level exclusion and its reject code.
+func (p *ProfilePolicyEngine) runtimeDenied(toolName string) (bool, string) {
+	if p != nil && p.runtimeToolDeny != nil && p.runtimeToolDeny(toolName) {
+		return true, "WEB_SEARCH_DISABLED"
+	}
+	return false, ""
 }
