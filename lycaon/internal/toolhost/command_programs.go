@@ -126,6 +126,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		if t.spills != nil {
 			spills = t.spills(spills)
 		}
+		searchProgram.Spills = spills
 		owners := command.ProgramOwners{
 			PublishDocument: mutationOwners.Operations.Write.PublishAccepted,
 			DeclareLaunch:   mutationOwners.DeclareLaunchInputs,
@@ -203,12 +204,12 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			tool, _ := searchOwners.Operation(name)
 			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return searchOwners.SelectMode(argv)
-			}, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				prepared, err := searchOwners.Prepare(frame, dispatch, request)
+			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+				prepared, err := searchOwners.Prepare(ctx, frame, dispatch, request)
 				if err != nil {
 					return command.NativePrepared{}, err
 				}
-				return command.NativePrepared{Mode: search.EffectMode(prepared.Argv), Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+				return command.NativePrepared{Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 			}}
 		}
 		for _, name := range mutationOwners.Commands() {

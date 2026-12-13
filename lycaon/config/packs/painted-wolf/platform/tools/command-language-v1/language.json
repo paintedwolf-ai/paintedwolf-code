@@ -1091,6 +1091,7 @@
     "file",
     "find",
     "fold",
+    "fzf",
     "git",
     "git init",
     "git apply",
