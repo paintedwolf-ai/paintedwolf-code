@@ -12,6 +12,16 @@ pub(super) enum Phase {
     StartupConfirmed,
     Failed,
 }
+
+impl Phase {
+    pub(super) const ALL: [Self; 5] = [
+        Self::Prepared,
+        Self::Committed,
+        Self::Activated,
+        Self::StartupConfirmed,
+        Self::Failed,
+    ];
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Transaction {

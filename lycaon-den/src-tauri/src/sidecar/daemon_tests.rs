@@ -68,9 +68,11 @@ fn external_daemon_token_print_handles_success_failure_timeout_and_never_leaks_s
     ]);
     let err = run_token_print_command(fail_cmd, NO_DEADLINE)
         .expect_err("non-zero exit must fail");
+    assert_eq!(err, TokenPrintError::NonZeroExit { code: Some(7) });
+    let rendered = err.to_string();
     assert!(
-        err.contains("exit 7") && !err.contains(stderr_canary) && !err.contains(stdout_canary),
-        "unexpected error message: {err}"
+        !rendered.contains(stderr_canary) && !rendered.contains(stdout_canary),
+        "error message must not leak helper output: {rendered}"
     );
 
     let mut empty_cmd = Command::new("sh");
@@ -81,10 +83,7 @@ fn external_daemon_token_print_handles_success_failure_timeout_and_never_leaks_s
     slow_cmd.args(["-c", "exec sleep 1000000"]);
     let timeout_err = run_token_print_command(slow_cmd, Duration::from_millis(50))
         .expect_err("hanging command must time out");
-    assert!(
-        timeout_err.contains("timed out"),
-        "unexpected timeout error: {timeout_err}"
-    );
+    assert_eq!(timeout_err, TokenPrintError::TimedOut);
 
     let mut fallback_ok = Command::new("sh");
     fallback_ok.args(["-c", "printf 'fallback-token-xyz\\n'"]);
@@ -95,10 +94,10 @@ fn external_daemon_token_print_handles_success_failure_timeout_and_never_leaks_s
     );
     let mut fallback_slow = Command::new("sh");
     fallback_slow.args(["-c", "exec sleep 1000000"]);
-    assert!(
+    assert_eq!(
         run_token_print_command_bounded_fallback(fallback_slow, Duration::from_millis(50))
-            .expect_err("non-unix bounded fallback timeout")
-            .contains("timed out")
+            .expect_err("non-unix bounded fallback timeout"),
+        TokenPrintError::TimedOut
     );
 }
 
@@ -160,7 +159,7 @@ fn external_daemon_token_print_pipe_inheriting_descendant_does_not_hang_and_pres
     ]);
     let err = run_token_print_command(timeout_cmd, Duration::from_millis(120))
         .expect_err("hanging helper with inherited pipe must time out");
-    assert!(err.contains("timed out"), "unexpected error: {err}");
+    assert_eq!(err, TokenPrintError::TimedOut);
     let timeout_bg_pid: i32 = fs::read_to_string(&timeout_bg_pid_file)
         .expect("read timeout bg pid")
         .trim()
@@ -183,7 +182,7 @@ fn external_daemon_token_print_nonblocking_and_read_errors_clean_up_process_grou
 
     let bad_fd_err = set_fd_nonblocking(-1).expect_err("invalid fd must fail fcntl");
     assert!(
-        bad_fd_err.contains("fcntl F_GETFL"),
+        matches!(bad_fd_err, TokenPrintError::FcntlGetFlagsFailed(_)),
         "unexpected error for invalid fd: {bad_fd_err}"
     );
 
@@ -205,12 +204,17 @@ fn external_daemon_token_print_nonblocking_and_read_errors_clean_up_process_grou
         NO_DEADLINE,
         |_stdout| {
             wait_for_pid_file(&setup_pid_file);
-            Err("injected nonblocking setup failure".to_string())
+            Err(TokenPrintError::SetupFailed(
+                "injected nonblocking setup failure".to_string(),
+            ))
         },
         drain_nonblocking_stdout,
     )
     .expect_err("nonblocking setup error must abort");
-    assert!(setup_err.contains("injected nonblocking setup failure"));
+    assert_eq!(
+        setup_err,
+        TokenPrintError::SetupFailed("injected nonblocking setup failure".to_string())
+    );
     let setup_bg_pid: i32 = fs::read_to_string(&setup_pid_file)
         .expect("read setup bg pid")
         .trim()
@@ -247,7 +251,7 @@ fn external_daemon_token_print_nonblocking_and_read_errors_clean_up_process_grou
     )
     .expect_err("stdout read failure must abort");
     assert!(
-        read_err.contains("read daemon token print stdout"),
+        matches!(read_err, TokenPrintError::ReadStdoutFailed(_)),
         "unexpected read error: {read_err}"
     );
     let read_bg_pid: i32 = fs::read_to_string(&read_pid_file)
@@ -261,7 +265,7 @@ fn external_daemon_token_print_nonblocking_and_read_errors_clean_up_process_grou
 #[cfg(unix)]
 fn set_fd_nonblocking_and_wait_for_pid(
     pid_file: &Path,
-) -> impl FnOnce(&std::process::ChildStdout) -> Result<(), String> + '_ {
+) -> impl FnOnce(&std::process::ChildStdout) -> Result<(), TokenPrintError> + '_ {
     use std::os::fd::AsRawFd;
     move |stdout| {
         set_fd_nonblocking(stdout.as_raw_fd())?;

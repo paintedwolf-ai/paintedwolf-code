@@ -61,21 +61,70 @@ impl Drop for HelperProcessGuard {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum TokenPrintError {
+    SpawnFailed(String),
+    StdoutUnavailable,
+    #[cfg(unix)]
+    FcntlGetFlagsFailed(String),
+    #[cfg(unix)]
+    FcntlSetFlagsFailed(String),
+    #[cfg(unix)]
+    SetupFailed(String),
+    ReadStdoutFailed(String),
+    WaitFailed(String),
+    TimedOut,
+    NonZeroExit { code: Option<i32> },
+    NonUtf8,
+    EmptyToken,
+    InvalidToken,
+}
+
+impl std::fmt::Display for TokenPrintError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SpawnFailed(msg) => write!(f, "run daemon token print: {msg}"),
+            Self::StdoutUnavailable => f.write_str("daemon token print stdout unavailable"),
+            #[cfg(unix)]
+            Self::FcntlGetFlagsFailed(msg) => {
+                write!(f, "fcntl F_GETFL on daemon token print stdout failed: {msg}")
+            }
+            #[cfg(unix)]
+            Self::FcntlSetFlagsFailed(msg) => write!(
+                f,
+                "fcntl F_SETFL O_NONBLOCK on daemon token print stdout failed: {msg}"
+            ),
+            #[cfg(unix)]
+            Self::SetupFailed(msg) => f.write_str(msg),
+            Self::ReadStdoutFailed(msg) => write!(f, "read daemon token print stdout: {msg}"),
+            Self::WaitFailed(msg) => write!(f, "wait daemon token print: {msg}"),
+            Self::TimedOut => f.write_str("daemon token print timed out"),
+            Self::NonZeroExit { code: Some(code) } => {
+                write!(f, "daemon token print failed (exit {code})")
+            }
+            Self::NonZeroExit { code: None } => {
+                f.write_str("daemon token print terminated by signal")
+            }
+            Self::NonUtf8 => f.write_str("daemon token print returned non-UTF-8 output"),
+            Self::EmptyToken => f.write_str("empty daemon token from token print"),
+            Self::InvalidToken => f.write_str("invalid daemon token from token print"),
+        }
+    }
+}
+
 #[cfg(unix)]
-pub(super) fn set_fd_nonblocking(fd: std::os::fd::RawFd) -> Result<(), String> {
+pub(super) fn set_fd_nonblocking(fd: std::os::fd::RawFd) -> Result<(), TokenPrintError> {
     // SAFETY: fcntl F_GETFL/F_SETFL on an integer fd returns -1 on error.
     unsafe {
         let flags = libc::fcntl(fd, libc::F_GETFL);
         if flags < 0 {
-            return Err(format!(
-                "fcntl F_GETFL on daemon token print stdout failed: {}",
-                std::io::Error::last_os_error()
+            return Err(TokenPrintError::FcntlGetFlagsFailed(
+                std::io::Error::last_os_error().to_string(),
             ));
         }
         if libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
-            return Err(format!(
-                "fcntl F_SETFL O_NONBLOCK on daemon token print stdout failed: {}",
-                std::io::Error::last_os_error()
+            return Err(TokenPrintError::FcntlSetFlagsFailed(
+                std::io::Error::last_os_error().to_string(),
             ));
         }
     }
@@ -87,7 +136,7 @@ fn drain_nonblocking_stdout(
     stdout: &mut std::process::ChildStdout,
     buf: &mut Vec<u8>,
     max_bytes: usize,
-) -> Result<bool, String> {
+) -> Result<bool, TokenPrintError> {
     let mut chunk = [0u8; 256];
     loop {
         let remaining = max_bytes.saturating_sub(buf.len());
@@ -100,7 +149,7 @@ fn drain_nonblocking_stdout(
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(false),
-            Err(e) => return Err(format!("read daemon token print stdout: {e}")),
+            Err(e) => return Err(TokenPrintError::ReadStdoutFailed(e.to_string())),
         }
     }
 }
@@ -108,7 +157,7 @@ fn drain_nonblocking_stdout(
 pub(super) fn run_token_print_command(
     command: Command,
     timeout: Duration,
-) -> Result<String, String> {
+) -> Result<String, TokenPrintError> {
     #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
@@ -129,7 +178,7 @@ pub(super) fn run_token_print_command(
 pub(super) fn run_token_print_command_bounded_fallback(
     mut command: Command,
     timeout: Duration,
-) -> Result<String, String> {
+) -> Result<String, TokenPrintError> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -137,13 +186,13 @@ pub(super) fn run_token_print_command_bounded_fallback(
     let mut guard = HelperProcessGuard(
         command
             .spawn()
-            .map_err(|e| format!("run daemon token print: {e}"))?,
+            .map_err(|e| TokenPrintError::SpawnFailed(e.to_string()))?,
     );
     let stdout = guard
         .0
         .stdout
         .take()
-        .ok_or_else(|| "daemon token print stdout unavailable".to_string())?;
+        .ok_or(TokenPrintError::StdoutUnavailable)?;
     let max_capture = (API_TOKEN_MAX_BYTES + 64) as u64;
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
@@ -158,11 +207,11 @@ pub(super) fn run_token_print_command_bounded_fallback(
             Ok(Some(status)) => break status,
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    return Err("daemon token print timed out".to_string());
+                    return Err(TokenPrintError::TimedOut);
                 }
                 std::thread::sleep(GRACEFUL_STOP_POLL);
             }
-            Err(e) => return Err(format!("wait daemon token print: {e}")),
+            Err(e) => return Err(TokenPrintError::WaitFailed(e.to_string())),
         }
     };
     let rem = deadline
@@ -170,8 +219,8 @@ pub(super) fn run_token_print_command_bounded_fallback(
         .max(Duration::from_millis(50));
     let stdout_bytes = rx
         .recv_timeout(rem)
-        .map_err(|_| "daemon token print timed out".to_string())?
-        .map_err(|e| format!("read daemon token print stdout: {e}"))?;
+        .map_err(|_| TokenPrintError::TimedOut)?
+        .map_err(|e| TokenPrintError::ReadStdoutFailed(e.to_string()))?;
     drop(guard);
     validate_printed_token(status, stdout_bytes)
 }
@@ -182,10 +231,10 @@ pub(super) fn run_token_print_command_with<S, D>(
     timeout: Duration,
     setup_nonblocking: S,
     mut drain_stdout: D,
-) -> Result<String, String>
+) -> Result<String, TokenPrintError>
 where
-    S: FnOnce(&std::process::ChildStdout) -> Result<(), String>,
-    D: FnMut(&mut std::process::ChildStdout, &mut Vec<u8>, usize) -> Result<bool, String>,
+    S: FnOnce(&std::process::ChildStdout) -> Result<(), TokenPrintError>,
+    D: FnMut(&mut std::process::ChildStdout, &mut Vec<u8>, usize) -> Result<bool, TokenPrintError>,
 {
     use std::os::unix::process::CommandExt;
     command
@@ -196,13 +245,13 @@ where
     let mut guard = HelperProcessGuard(
         command
             .spawn()
-            .map_err(|e| format!("run daemon token print: {e}"))?,
+            .map_err(|e| TokenPrintError::SpawnFailed(e.to_string()))?,
     );
     let mut stdout = guard
         .0
         .stdout
         .take()
-        .ok_or_else(|| "daemon token print stdout unavailable".to_string())?;
+        .ok_or(TokenPrintError::StdoutUnavailable)?;
     setup_nonblocking(&stdout)?;
 
     let max_capture = API_TOKEN_MAX_BYTES + 64;
@@ -217,12 +266,12 @@ where
             }
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    return Err("daemon token print timed out".to_string());
+                    return Err(TokenPrintError::TimedOut);
                 }
                 std::thread::sleep(GRACEFUL_STOP_POLL);
             }
             Err(e) => {
-                return Err(format!("wait daemon token print: {e}"));
+                return Err(TokenPrintError::WaitFailed(e.to_string()));
             }
         }
     };
@@ -234,21 +283,19 @@ where
 fn validate_printed_token(
     status: std::process::ExitStatus,
     stdout_bytes: Vec<u8>,
-) -> Result<String, String> {
+) -> Result<String, TokenPrintError> {
     if !status.success() {
-        return Err(match status.code() {
-            Some(code) => format!("daemon token print failed (exit {code})"),
-            None => "daemon token print terminated by signal".to_string(),
+        return Err(TokenPrintError::NonZeroExit {
+            code: status.code(),
         });
     }
-    let raw = String::from_utf8(stdout_bytes)
-        .map_err(|_| "daemon token print returned non-UTF-8 output".to_string())?;
+    let raw = String::from_utf8(stdout_bytes).map_err(|_| TokenPrintError::NonUtf8)?;
     let token = raw.trim().to_string();
     if token.is_empty() {
-        return Err("empty daemon token from token print".into());
+        return Err(TokenPrintError::EmptyToken);
     }
     if token.len() > API_TOKEN_MAX_BYTES || token.chars().any(char::is_whitespace) {
-        return Err("invalid daemon token from token print".into());
+        return Err(TokenPrintError::InvalidToken);
     }
     Ok(token)
 }
@@ -275,7 +322,7 @@ pub(super) fn resolve_external_daemon_token(dir: &Path) -> Result<String, String
         let bin = resolve_lycaon_binary()?;
         let image = crate::linux_generation::capture_helper(&bin)?;
         let command = token_print_command(&image.path, dir);
-        run_token_print_command(command, TOKEN_PRINT_TIMEOUT)
+        run_token_print_command(command, TOKEN_PRINT_TIMEOUT).map_err(|e| e.to_string())
     })
 }
 

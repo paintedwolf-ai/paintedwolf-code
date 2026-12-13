@@ -45,7 +45,7 @@ pub async fn open_in_editor(
                 let tmpl = editor_template(&file_template, &folder_template, path.is_dir())?;
                 spawn_custom_editor(tmpl, &path_str, &line_str)
             }
-            other => spawn_preset_editor(other, &path_str, &line_str),
+            other => spawn_preset_editor(other, &path_str, &line_str).map_err(|e| e.to_string()),
         }
     })
     .await
@@ -152,12 +152,36 @@ fn spawn_argv_owned(program: &str, args: &[String]) -> Result<(), String> {
     spawn_argv(program, &refs)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PresetEditorError {
+    UnknownPreset(String),
+    LaunchFailed(String),
+}
+
+impl std::fmt::Display for PresetEditorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownPreset(preset) => write!(f, "unknown editor preset: {preset}"),
+            Self::LaunchFailed(msg) => f.write_str(msg),
+        }
+    }
+}
+
 /// Editor discovery and launch share a catalog entry.
-fn spawn_preset_editor(preset: &str, path: &str, line: &str) -> Result<(), String> {
+fn spawn_preset_editor(preset: &str, path: &str, line: &str) -> Result<(), PresetEditorError> {
     let entry = crate::detect_editors::catalog::catalog()
         .iter()
         .find(|e| e.id == preset)
-        .ok_or_else(|| format!("unknown editor preset: {preset}"))?;
+        .ok_or_else(|| PresetEditorError::UnknownPreset(preset.to_string()))?;
+    spawn_preset_editor_entry(entry, preset, path, line).map_err(PresetEditorError::LaunchFailed)
+}
+
+fn spawn_preset_editor_entry(
+    entry: &crate::detect_editors::catalog::EditorCatalogEntry,
+    preset: &str,
+    path: &str,
+    line: &str,
+) -> Result<(), String> {
     #[cfg(not(target_os = "linux"))]
     let folder = Path::new(path).is_dir();
     #[cfg(not(target_os = "linux"))]
@@ -405,10 +429,9 @@ mod tests {
     #[test]
     fn spawn_preset_editor_rejects_unknown_preset() {
         let result = spawn_preset_editor("nope", "/proj/a.ts", "12");
-        assert!(result.is_err());
-        assert!(
-            result.unwrap_err().contains("unknown editor preset"),
-            "rejects unknown preset"
+        assert_eq!(
+            result,
+            Err(PresetEditorError::UnknownPreset("nope".to_string()))
         );
     }
 

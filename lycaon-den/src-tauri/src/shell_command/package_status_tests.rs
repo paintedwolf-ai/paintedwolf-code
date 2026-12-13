@@ -88,7 +88,10 @@ fn directories_nonexecutables_foreign_links_and_missing_helpers_are_not_installe
         let status = status_with(&location, Err("no bundle".into()));
         assert!(!status.installed, "{condition}");
         assert!(status.managed_by_package);
-        assert!(status.unavailable_reason.as_deref().unwrap().contains("package manager"));
+        assert_eq!(
+            status.unavailable_reason.as_deref(),
+            Some(PACKAGE_MANAGED_REASON)
+        );
         assert_eq!(fs::symlink_metadata(&path).unwrap().file_type(), before);
     }
 }
