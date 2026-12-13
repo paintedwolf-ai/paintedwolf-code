@@ -364,7 +364,14 @@ func TestLiveReaderObservationBindingsCatchSameTypeSwapsAndSessionLeakage(t *tes
 
 func TestOfferedExtraToolAdmittedOnlyForProfileHas(t *testing.T) {
 	t.Parallel()
-	vocab := testReaderVocab(t)
+	eff, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		t.Fatalf("CatalogForConsumers: %v", err)
+	}
+	vocab, err := BuildReaderFactVocabulary(eff)
+	if err != nil {
+		t.Fatalf("BuildReaderFactVocabulary: %v", err)
+	}
 	if vocab.Tools["edit"] {
 		t.Fatal("test fixture precondition: edit must be outside stock vocab.Tools")
 	}
