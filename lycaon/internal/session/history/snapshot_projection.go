@@ -335,5 +335,5 @@ func loadBoundedCanonicalFromSlice(
 	if err != nil || notice == nil {
 		return history, err
 	}
-	return append([]api.Message{*notice}, history...), nil
+	return insertHistoryCoverageNotice(history, notice, firstTailOrd), nil
 }

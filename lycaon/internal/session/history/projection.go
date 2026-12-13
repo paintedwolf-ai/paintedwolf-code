@@ -179,7 +179,7 @@ func (m *Service) loadBoundedCanonicalPromptHistory(ctx context.Context, sess *a
 	if err != nil || notice == nil {
 		return history, err
 	}
-	return append([]api.Message{*notice}, history...), nil
+	return insertHistoryCoverageNotice(history, notice, firstTailOrd), nil
 }
 
 // Fit assembles prompt history and schedules durable compaction.
