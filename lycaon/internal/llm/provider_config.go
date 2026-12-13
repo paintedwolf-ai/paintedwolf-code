@@ -159,6 +159,7 @@ func resolveProviderPromptCacheProfiles(cfg *ProviderConfig) error {
 			return fmt.Errorf("provider %q references unknown prompt_cache_profile %q", entry.ID, name)
 		}
 		policy.Profile = name
+		policy.ModelIDNamespace = entry.ModelIDNamespace
 		entry.PromptCacheProfile = name
 		entry.PromptCache = policy
 	}

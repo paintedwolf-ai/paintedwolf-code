@@ -101,27 +101,49 @@ func ValidateModelContextWindows(rules []ModelContextWindowRule) error {
 	return nil
 }
 
-// Lookup returns the resolved rule's context_window for modelID (exact ID,
-// else longest declared prefix).
-func (w ModelContextWindows) Lookup(modelID string) (int, bool) {
-	rule, ok := w.matchRule(modelID)
+// LookupFor returns the resolved rule's context_window for modelID under a
+// known provider namespace (exact ID, else longest declared prefix).
+func (w ModelContextWindows) LookupFor(ns ModelIDNamespace, modelID string) (int, bool) {
+	rule, ok := MatchModelRuleFor(ns, modelID, w.Windows, func(r ModelContextWindowRule) ([]string, []string, bool) {
+		return r.Models, r.Prefixes, true
+	})
 	if !ok {
 		return 0, false
 	}
 	return rule.ContextWindow, true
 }
 
-// TextEncoding returns a declared ordinary-text encoding, or an empty estimate fallback.
-func (w ModelContextWindows) TextEncoding(modelID string) string {
-	rule, ok := w.matchRule(modelID)
+// Lookup is the model-only fallback when no provider namespace is known.
+func (w ModelContextWindows) Lookup(modelID string) (int, bool) {
+	rule, ok := MatchModelRule(modelID, w.Windows, func(r ModelContextWindowRule) ([]string, []string, bool) {
+		return r.Models, r.Prefixes, true
+	})
+	if !ok {
+		return 0, false
+	}
+	return rule.ContextWindow, true
+}
+
+// TextEncodingFor returns a declared ordinary-text encoding under a known
+// provider namespace, or an empty estimate fallback.
+func (w ModelContextWindows) TextEncodingFor(ns ModelIDNamespace, modelID string) string {
+	rule, ok := MatchModelRuleFor(ns, modelID, w.Windows, func(r ModelContextWindowRule) ([]string, []string, bool) {
+		return r.Models, r.Prefixes, true
+	})
 	if !ok {
 		return ""
 	}
 	return rule.TextEncoding
 }
 
-func (w ModelContextWindows) matchRule(modelID string, namespaces ...ModelIDNamespace) (ModelContextWindowRule, bool) {
-	return MatchModelRule(modelID, w.Windows, func(r ModelContextWindowRule) ([]string, []string, bool) {
+// TextEncoding is the model-only fallback when no provider namespace is known
+// (for example, compaction paths that receive only SessionInfo).
+func (w ModelContextWindows) TextEncoding(modelID string) string {
+	rule, ok := MatchModelRule(modelID, w.Windows, func(r ModelContextWindowRule) ([]string, []string, bool) {
 		return r.Models, r.Prefixes, true
-	}, namespaces...)
+	})
+	if !ok {
+		return ""
+	}
+	return rule.TextEncoding
 }

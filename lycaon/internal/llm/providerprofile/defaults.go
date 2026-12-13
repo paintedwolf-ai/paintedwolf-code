@@ -71,6 +71,7 @@ func Fireworks() Profile {
 	profile := OpenAI()
 	profile.ReasoningEffortOff = OpenAIReasoningEffortOff
 	profile.Discovery = DiscoveryFireworks
+	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceFireworksAccount
 	// Fireworks tool messages accept image parts.
 	profile.ToolResultImages = ToolResultImagesInline
 	profile.OmitToolsWhenNotCallable = true
@@ -81,6 +82,7 @@ func DeepInfra() Profile {
 	profile := OpenAI()
 	profile.ReasoningEffortOff = OpenAIReasoningEffortOff
 	profile.ReasoningWire = ReasoningWireContent
+	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceVendorSlash
 	return profile
 }
 
@@ -88,6 +90,7 @@ func Together() Profile {
 	profile := OpenAI()
 	profile.SystemPreambleOnly = true
 	profile.DiscoveryProfile = discovery.TogetherProfile()
+	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceVendorSlash
 	// Hybrid models use an on/off object; effort-based models keep their levels.
 	profile.Thinking = modelinfo.ThinkStyleReasoningToggle
 	profile.ThinkingStyles = []modelinfo.ThinkStyle{modelinfo.ThinkStyleEffortLevels}
@@ -106,6 +109,7 @@ func Gemini() Profile {
 func CloudflareWorkersAI() Profile {
 	profile := OpenAI()
 	profile.Discovery = DiscoveryCloudflareWorkersAI
+	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceCloudflareScoped
 	return profile
 }
 
@@ -124,12 +128,15 @@ func Mistral() Profile {
 }
 
 func Doubleword() Profile {
-	return OpenAIVendor()
+	profile := OpenAIVendor()
+	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceVendorSlash
+	return profile
 }
 
 func Openrouter() Profile {
 	profile := OpenAI()
 	profile.DiscoveryProfile = discovery.OpenRouterProfile()
+	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceVendorSlash
 	profile.Thinking = modelinfo.ThinkStyleReasoningObject
 	profile.ThinkingStyles = nil
 	profile.RequireProviderParameters = true
@@ -180,6 +187,7 @@ func Omlx() Profile {
 func Litellm() Profile {
 	profile := OpenAI()
 	profile.Discovery = DiscoveryLiteLLM
+	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceVendorSlash
 	return LocalInference(profile)
 }
 

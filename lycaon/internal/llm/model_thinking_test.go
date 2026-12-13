@@ -103,13 +103,13 @@ func TestResolveModelThinkingFamilyRuleOnAggregator(t *testing.T) {
 	}
 
 	// The instruct line has no reasoning mode at all.
-	mt = modelcall.ResolveModelThinking(profile, modelinfo.Entry{}, "moonshotai/Kimi-K2-Instruct")
+	mt = modelcall.ResolveModelThinking(providerprofile.Together(), modelinfo.Entry{}, "moonshotai/Kimi-K2-Instruct")
 	if mt.Style != modelinfo.ThinkStyleNone {
 		t.Fatalf("kimi instruct = %+v want none", mt)
 	}
 
 	// gpt-oss keeps the effort vocabulary.
-	mt = modelcall.ResolveModelThinking(profile, modelinfo.Entry{}, "@cf/openai/gpt-oss-120b")
+	mt = modelcall.ResolveModelThinking(providerprofile.CloudflareWorkersAI(), modelinfo.Entry{}, "@cf/openai/gpt-oss-120b")
 	if mt.Style != modelinfo.ThinkStyleEffortLevels {
 		t.Fatalf("gpt-oss = %+v want effort_levels", mt)
 	}

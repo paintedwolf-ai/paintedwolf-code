@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -38,7 +40,8 @@ func TestShippedRuleTablesCartesianResolutionAndOrderIndependence(t *testing.T) 
 	revThinking := slices.Clone(cfg.ModelThinking)
 	slices.Reverse(revThinking)
 	thinkingOracle := func(probe string) (modelinfo.ThinkingRule, bool) {
-		for _, cand := range modelinfo.NamespaceLookupCandidates(probe) {
+		cands := modelinfo.NamespaceLookupCandidatesAny(probe)
+		for _, cand := range cands {
 			for _, r := range cfg.ModelThinking {
 				for _, m := range r.Models {
 					if cand == strings.ToLower(strings.TrimSpace(m)) {
@@ -46,8 +49,10 @@ func TestShippedRuleTablesCartesianResolutionAndOrderIndependence(t *testing.T) 
 					}
 				}
 			}
-			bestLen := 0
-			var best modelinfo.ThinkingRule
+		}
+		bestLen := 0
+		var best modelinfo.ThinkingRule
+		for _, cand := range cands {
 			for _, r := range cfg.ModelThinking {
 				for _, p := range r.Prefixes {
 					p = strings.ToLower(strings.TrimSpace(p))
@@ -57,9 +62,9 @@ func TestShippedRuleTablesCartesianResolutionAndOrderIndependence(t *testing.T) 
 					}
 				}
 			}
-			if bestLen > 0 {
-				return best, true
-			}
+		}
+		if bestLen > 0 {
+			return best, true
 		}
 		return modelinfo.ThinkingRule{}, false
 	}
@@ -95,11 +100,18 @@ func TestShippedRuleTablesCartesianResolutionAndOrderIndependence(t *testing.T) 
 	// 2. model_prompt_cache: exact, else longest prefix, else profile default; order-independent.
 	revCache := slices.Clone(cfg.ModelPromptCache)
 	slices.Reverse(revCache)
+	profileNamespace := make(map[string]modelinfo.ModelIDNamespace)
+	for _, p := range cfg.Providers {
+		if p.PromptCacheProfile != "" && p.ModelIDNamespace != modelinfo.ModelIDNamespaceNone {
+			profileNamespace[p.PromptCacheProfile] = p.ModelIDNamespace
+		}
+	}
 	for _, rule := range cfg.ModelPromptCache {
 		tokens := append(slices.Clone(rule.Models), rule.Prefixes...)
 		for _, profileName := range rule.Profiles {
 			base := cfg.PromptCacheProfiles[profileName]
 			base.Profile = profileName
+			base.ModelIDNamespace = profileNamespace[profileName]
 			for _, tok := range tokens {
 				probes := []string{tok, tok + "-suffix", tok[:max(1, len(tok)-1)], "unrelated-" + tok}
 				if profileName == "bedrock" {
@@ -150,23 +162,95 @@ func TestProviderKindModelIDNamespacesResolveIdenticallyToBareIDs(t *testing.T) 
 	for _, p := range cfg.Providers {
 		for _, bare := range catalogIDs {
 			namespaced := wrapWithNamespace(p.ModelIDNamespace, bare)
-			bareThink, bareThinkOK := modelinfo.MatchThinkingRule(bare)
-			nsThink, nsThinkOK := modelinfo.MatchThinkingRule(namespaced)
+			bareThink, bareThinkOK := modelinfo.MatchThinkingRuleFor(p.ModelIDNamespace, bare)
+			nsThink, nsThinkOK := modelinfo.MatchThinkingRuleFor(p.ModelIDNamespace, namespaced)
 			if bareThinkOK != nsThinkOK || bareThink.Style != nsThink.Style || bareThink.AlwaysOn != nsThink.AlwaysOn {
 				t.Fatalf("kind %q ns %q model %q -> %q thinking mismatch: (%+v,%v) vs (%+v,%v)",
 					p.Kind, p.ModelIDNamespace, bare, namespaced, nsThink, nsThinkOK, bareThink, bareThinkOK)
 			}
-			bareWin, bareWinOK := windows.Lookup(bare)
-			nsWin, nsWinOK := windows.Lookup(namespaced)
+			bareWin, bareWinOK := windows.LookupFor(p.ModelIDNamespace, bare)
+			nsWin, nsWinOK := windows.LookupFor(p.ModelIDNamespace, namespaced)
 			if bareWinOK != nsWinOK || bareWin != nsWin {
 				t.Fatalf("kind %q ns %q model %q -> %q window mismatch: (%d,%v) vs (%d,%v)",
 					p.Kind, p.ModelIDNamespace, bare, namespaced, nsWin, nsWinOK, bareWin, bareWinOK)
 			}
-			if bareCut, nsCut := ResolveModelCutoff(bare), ResolveModelCutoff(namespaced); bareCut != nsCut {
+			if bareCut, nsCut := ResolveModelCutoffFor(p.ModelIDNamespace, bare), ResolveModelCutoffFor(p.ModelIDNamespace, namespaced); bareCut != nsCut {
 				t.Fatalf("kind %q ns %q model %q -> %q cutoff mismatch: %q vs %q",
 					p.Kind, p.ModelIDNamespace, bare, namespaced, nsCut, bareCut)
 			}
 		}
+	}
+}
+
+func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
+	cfg, err := LoadProviderConfig()
+	testutil.FailErr(t, "load bundled provider config", err)
+	windows, err := modelinfo.LoadModelContextWindows()
+	testutil.FailErr(t, "load bundled context windows", err)
+	withThinkingRules(t, cfg.ModelThinking)
+	setCutoffRules(t, []CutoffRule{{Prefixes: []string{"claude-sonnet-4"}, Cutoff: "2025-09"}})
+	providerprofile.SetPromptCacheRules(cfg.ModelPromptCache)
+	t.Cleanup(func() { providerprofile.SetPromptCacheRules(nil) })
+
+	foreignIDs := []string{
+		"accounts/fireworks/models/kimi-k2p7-code",
+		"@cf/openai/gpt-oss-120b",
+		"anthropic/claude-sonnet-4-6",
+		"us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+	}
+
+	// 1. Thinking: provider with ModelIDNamespaceNone (OpenAI) does not strip foreign namespaces.
+	openaiProfile := providerprofile.OpenAIVendor()
+	for _, id := range foreignIDs {
+		if _, ok := modelinfo.MatchThinkingRuleFor(openaiProfile.ModelIDNamespace, id); ok {
+			t.Fatalf("none namespace matched thinking rule for foreign ID %q", id)
+		}
+		if mt := modelcall.ResolveModelThinking(openaiProfile, modelinfo.Entry{}, id); mt.AlwaysOn || mt.Style != openaiProfile.Thinking {
+			t.Fatalf("OpenAI profile inherited foreign thinking rule for %q: %+v", id, mt)
+		}
+	}
+
+	// 2. Prompt cache: OpenAI policy (ModelIDNamespaceNone) does not strip vendor/ for gpt-5.6-sol.
+	openaiCache := cfg.PromptCacheProfiles["openai"]
+	openaiCache.Profile = "openai"
+	openaiCache.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
+	if got := openaiCache.ForModel("openai/gpt-5.6-sol"); got.Marker != providerprofile.PromptCacheMarkerNone {
+		t.Fatalf("OpenAI prompt cache stripped foreign vendor prefix: %+v", got)
+	}
+
+	// 3. Cutoff: ModelIDNamespaceNone does not strip foreign namespaces.
+	for _, id := range foreignIDs {
+		if got := ResolveModelCutoffFor(modelinfo.ModelIDNamespaceNone, id); got != "" {
+			t.Fatalf("none namespace matched cutoff %q for foreign ID %q", got, id)
+		}
+	}
+
+	// 4. Context window via ResolveTrueWindow with a known Registry provider declaring none.
+	reg := newTestRegistry()
+	reg.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
+		Entries: map[string]CatalogEntry{
+			"openai-direct": {ID: "openai-direct", Kind: "openai", ModelIDNamespace: modelinfo.ModelIDNamespaceNone},
+			"fireworks-1":   {ID: "fireworks-1", Kind: "fireworks", ModelIDNamespace: modelinfo.ModelIDNamespaceFireworksAccount},
+		},
+	}))
+	win, src := ResolveTrueWindow(ModelPolicy{Coordinator: ModelRef{ProviderID: "openai-direct", Model: "accounts/fireworks/models/kimi-k2p7-code"}}, reg, windows, compaction.DefaultCompactionConfig())
+	if src != WindowResolveFallback || win != windows.FallbackTrueWindow {
+		t.Fatalf("openai-direct resolved foreign fireworks ID to (%d, %q), want fallback", win, src)
+	}
+	fwWin, fwSrc := ResolveTrueWindow(ModelPolicy{Coordinator: ModelRef{ProviderID: "fireworks-1", Model: "accounts/fireworks/models/kimi-k2p7-code"}}, reg, windows, compaction.DefaultCompactionConfig())
+	if fwSrc != WindowResolveMatchTable || fwWin != 262144 {
+		t.Fatalf("fireworks-1 resolved own namespaced ID to (%d, %q), want (262144, match_table)", fwWin, fwSrc)
+	}
+
+	// 5. Model-only fallback APIs still strip declared provider namespaces when no provider is known.
+	if _, ok := modelinfo.MatchThinkingRule("accounts/fireworks/models/kimi-k2p7-code"); !ok {
+		t.Fatal("model-only thinking fallback failed to strip declared fireworks namespace")
+	}
+	if got := ResolveModelCutoff("anthropic/claude-sonnet-4-6"); got != "2025-09" {
+		t.Fatalf("model-only cutoff fallback = %q, want 2025-09", got)
+	}
+	if n, ok := windows.Lookup("accounts/fireworks/models/kimi-k2p7-code"); !ok || n != 262144 {
+		t.Fatalf("model-only window fallback = (%d, %v), want (262144, true)", n, ok)
 	}
 }
 

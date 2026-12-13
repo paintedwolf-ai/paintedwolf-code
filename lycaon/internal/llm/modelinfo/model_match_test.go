@@ -156,9 +156,11 @@ func TestModelContextWindowsCartesianResolution(t *testing.T) {
 	reversed.Windows = slices.Clone(doc.Windows)
 	slices.Reverse(reversed.Windows)
 
-	// Reference oracle: exact ID wins, else longest matching prefix, else none.
+	// Reference oracle: exact ID across all eligible forms wins, else longest
+	// matching prefix across all eligible forms, else none.
 	oracle := func(probe string) (int, string, bool) {
-		for _, cand := range NamespaceLookupCandidates(probe) {
+		cands := NamespaceLookupCandidatesAny(probe)
+		for _, cand := range cands {
 			for _, r := range doc.Windows {
 				for _, m := range r.Models {
 					if cand == strings.ToLower(strings.TrimSpace(m)) {
@@ -166,8 +168,10 @@ func TestModelContextWindowsCartesianResolution(t *testing.T) {
 					}
 				}
 			}
-			bestLen := 0
-			var best ModelContextWindowRule
+		}
+		bestLen := 0
+		var best ModelContextWindowRule
+		for _, cand := range cands {
 			for _, r := range doc.Windows {
 				for _, p := range r.Prefixes {
 					p = strings.ToLower(strings.TrimSpace(p))
@@ -177,9 +181,9 @@ func TestModelContextWindowsCartesianResolution(t *testing.T) {
 					}
 				}
 			}
-			if bestLen > 0 {
-				return best.ContextWindow, best.TextEncoding, true
-			}
+		}
+		if bestLen > 0 {
+			return best.ContextWindow, best.TextEncoding, true
 		}
 		return 0, "", false
 	}
@@ -215,5 +219,127 @@ func TestModelContextWindowsCartesianResolution(t *testing.T) {
 	}
 	if _, ok := doc.Lookup("unrelated-claude-wrapper"); ok {
 		t.Fatal("substring probe matched context window")
+	}
+}
+
+func TestMatchModelRulePrecedencePermutationsAndCollisions(t *testing.T) {
+	type rule struct {
+		name     string
+		models   []string
+		prefixes []string
+	}
+	spec := func(r rule) ([]string, []string, bool) { return r.models, r.prefixes, true }
+	allPerms := func(in []rule) [][]rule {
+		var out [][]rule
+		var gen func(int, []rule)
+		gen = func(k int, cur []rule) {
+			if k == 1 {
+				out = append(out, slices.Clone(cur))
+				return
+			}
+			gen(k-1, cur)
+			for i := 0; i < k-1; i++ {
+				if k%2 == 0 {
+					cur[i], cur[k-1] = cur[k-1], cur[i]
+				} else {
+					cur[0], cur[k-1] = cur[k-1], cur[0]
+				}
+				gen(k-1, cur)
+			}
+		}
+		gen(len(in), slices.Clone(in))
+		return out
+	}
+
+	cases := []struct {
+		name  string
+		ns    ModelIDNamespace
+		probe string
+		rules []rule
+		want  string
+	}{
+		{
+			name:  "stripped exact beats raw prefix",
+			ns:    ModelIDNamespaceVendorSlash,
+			probe: "vendor/model-x",
+			rules: []rule{
+				{name: "raw-prefix", prefixes: []string{"vendor/"}},
+				{name: "stripped-exact", models: []string{"model-x"}},
+				{name: "stripped-prefix", prefixes: []string{"model-"}},
+			},
+			want: "stripped-exact",
+		},
+		{
+			name:  "full exact beats stripped exact and prefixes",
+			ns:    ModelIDNamespaceVendorSlash,
+			probe: "vendor/model-x",
+			rules: []rule{
+				{name: "raw-prefix", prefixes: []string{"vendor/"}},
+				{name: "stripped-exact", models: []string{"model-x"}},
+				{name: "full-exact", models: []string{"vendor/model-x"}},
+			},
+			want: "full-exact",
+		},
+		{
+			name:  "equal-length cross-form prefix prefers less-stripped form deterministically",
+			ns:    ModelIDNamespaceVendorSlash,
+			probe: "ab/cde",
+			rules: []rule{
+				{name: "raw-prefix-3", prefixes: []string{"ab/"}},
+				{name: "stripped-prefix-3", prefixes: []string{"cde"}},
+			},
+			want: "raw-prefix-3",
+		},
+		{
+			name:  "strictly longer stripped prefix beats shorter raw prefix",
+			ns:    ModelIDNamespaceVendorSlash,
+			probe: "ab/cdef-1",
+			rules: []rule{
+				{name: "raw-prefix-3", prefixes: []string{"ab/"}},
+				{name: "stripped-prefix-4", prefixes: []string{"cdef"}},
+			},
+			want: "stripped-prefix-4",
+		},
+		{
+			name:  "none namespace never strips foreign vendor slash",
+			ns:    ModelIDNamespaceNone,
+			probe: "vendor/model-x",
+			rules: []rule{
+				{name: "bare-exact", models: []string{"model-x"}},
+				{name: "bare-prefix", prefixes: []string{"model-"}},
+			},
+			want: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for pIdx, perm := range allPerms(tc.rules) {
+				got, ok := MatchModelRuleFor(tc.ns, tc.probe, perm, spec)
+				if tc.want == "" {
+					if ok {
+						t.Fatalf("perm %d: matched %q, want no match", pIdx, got.name)
+					}
+					continue
+				}
+				if !ok || got.name != tc.want {
+					t.Fatalf("perm %d: got (%q, %v), want %q", pIdx, got.name, ok, tc.want)
+				}
+			}
+		})
+	}
+
+	// Local layer prepended before shipped layer wins on same exact ID or same prefix.
+	layered := []rule{
+		{name: "local-exact", models: []string{"model-x"}},
+		{name: "local-prefix", prefixes: []string{"model-"}},
+		{name: "shipped-exact", models: []string{"model-x"}},
+		{name: "shipped-prefix", prefixes: []string{"model-"}},
+	}
+	if got, ok := MatchModelRuleFor(ModelIDNamespaceVendorSlash, "vendor/model-x", layered, spec); !ok || got.name != "local-exact" {
+		t.Fatalf("local exact override = (%q, %v), want local-exact", got.name, ok)
+	}
+	if got, ok := MatchModelRuleFor(ModelIDNamespaceVendorSlash, "vendor/model-other", layered, spec); !ok || got.name != "local-prefix" {
+		t.Fatalf("local prefix override = (%q, %v), want local-prefix", got.name, ok)
 	}
 }

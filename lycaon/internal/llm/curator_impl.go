@@ -110,7 +110,7 @@ func (r *RegistrySummarizer) Curate(ctx context.Context, snapshot evidence.Ledge
 
 func (r *RegistrySummarizer) curateComplete(ctx context.Context, p modelcall.Provider, model, systemPrompt, userPrompt string) (string, error) {
 	format := CurateResponseFormat()
-	today, err := guidance.RenderTodayLine(ctx, time.Now(), ResolveModelCutoff(model))
+	today, err := guidance.RenderTodayLine(ctx, time.Now(), ResolveModelCutoffFor(p.Profile().ModelIDNamespace, model))
 	if err != nil {
 		return "", err
 	}

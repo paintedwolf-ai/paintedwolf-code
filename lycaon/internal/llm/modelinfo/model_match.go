@@ -153,20 +153,34 @@ func StripModelIDNamespace(ns ModelIDNamespace, modelID string) []string {
 	}
 }
 
-// NamespaceLookupCandidates returns the normalized lookup forms for modelID:
-// the raw normalized ID followed by any forms stripped by the given namespaces
-// (or ActiveModelIDNamespaces when none are supplied).
-func NamespaceLookupCandidates(modelID string, namespaces ...ModelIDNamespace) []string {
+// NamespaceLookupCandidatesFor returns the normalized lookup forms for modelID
+// under one known provider namespace: the raw normalized ID followed by any
+// forms stripped by ns. ModelIDNamespaceNone returns only the raw normalized ID
+// and never strips another provider's namespace.
+func NamespaceLookupCandidatesFor(ns ModelIDNamespace, modelID string) []string {
 	id := strings.ToLower(strings.TrimSpace(modelID))
 	if id == "" {
 		return nil
 	}
-	active := namespaces
-	if len(active) == 0 {
-		active = ActiveModelIDNamespaces()
+	candidates := []string{id}
+	for _, stripped := range StripModelIDNamespace(ns, id) {
+		if !slices.Contains(candidates, stripped) {
+			candidates = append(candidates, stripped)
+		}
+	}
+	return candidates
+}
+
+// NamespaceLookupCandidatesAny returns the normalized lookup forms for a
+// model-only caller that has no provider identity: the raw normalized ID
+// followed by forms stripped by ActiveModelIDNamespaces.
+func NamespaceLookupCandidatesAny(modelID string) []string {
+	id := strings.ToLower(strings.TrimSpace(modelID))
+	if id == "" {
+		return nil
 	}
 	candidates := []string{id}
-	for _, ns := range active {
+	for _, ns := range ActiveModelIDNamespaces() {
 		for _, stripped := range StripModelIDNamespace(ns, id) {
 			if !slices.Contains(candidates, stripped) {
 				candidates = append(candidates, stripped)
@@ -232,17 +246,38 @@ func ValidateModelRuleSet(tableName string, specs []ModelIDRuleSpec) error {
 	return nil
 }
 
-// MatchModelRule resolves modelID against rules using exact-ID precedence, then
-// longest matching prefix. Earlier rules break exact or equal-length-prefix
-// ties so a local layer prepended before the shipped layer overrides it.
+// MatchModelRuleFor resolves modelID under a known provider namespace (where
+// ModelIDNamespaceNone never strips another provider's namespace).
+func MatchModelRuleFor[T any](
+	ns ModelIDNamespace,
+	modelID string,
+	rules []T,
+	specOf func(T) (models, prefixes []string, eligible bool),
+) (T, bool) {
+	return matchModelRuleCandidates(NamespaceLookupCandidatesFor(ns, modelID), rules, specOf)
+}
+
+// MatchModelRule resolves modelID for genuinely model-only callers without a
+// known provider namespace, using ActiveModelIDNamespaces as fallback.
 func MatchModelRule[T any](
 	modelID string,
 	rules []T,
 	specOf func(T) (models, prefixes []string, eligible bool),
-	namespaces ...ModelIDNamespace,
+) (T, bool) {
+	return matchModelRuleCandidates(NamespaceLookupCandidatesAny(modelID), rules, specOf)
+}
+
+// matchModelRuleCandidates enforces exact-ID precedence across all eligible
+// candidates (full raw ID first, then stripped forms) before any prefix match,
+// then deterministic longest matching prefix across all eligible candidates.
+// Within the same candidate and key, earlier rules break ties so a local layer
+// prepended before the shipped layer overrides it.
+func matchModelRuleCandidates[T any](
+	candidates []string,
+	rules []T,
+	specOf func(T) (models, prefixes []string, eligible bool),
 ) (T, bool) {
 	var zero T
-	candidates := NamespaceLookupCandidates(modelID, namespaces...)
 	if len(candidates) == 0 {
 		return zero, false
 	}
@@ -258,8 +293,10 @@ func MatchModelRule[T any](
 				}
 			}
 		}
-		var best T
-		bestLen := 0
+	}
+	var best T
+	bestLen := 0
+	for _, cand := range candidates {
 		for _, rule := range rules {
 			_, prefixes, eligible := specOf(rule)
 			if !eligible {
@@ -273,9 +310,9 @@ func MatchModelRule[T any](
 				}
 			}
 		}
-		if bestLen > 0 {
-			return best, true
-		}
+	}
+	if bestLen > 0 {
+		return best, true
 	}
 	return zero, false
 }

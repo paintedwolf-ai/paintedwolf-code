@@ -134,8 +134,11 @@ func (l PromptCacheLifetime) For(tier api.PromptCacheTier) time.Duration {
 // what a request sends to help it, and how long an idle prefix survives.
 type PromptCachePolicy struct {
 	// Profile names the prompt_cache_profiles entry the policy came from.
-	Profile string           `yaml:"-"`
-	Mode    PromptCacheStyle `yaml:"mode"`
+	Profile string `yaml:"-"`
+	// ModelIDNamespace is the provider kind's declared model ID prefix form,
+	// stamped on load so ForModel strips only this provider's namespace.
+	ModelIDNamespace modelinfo.ModelIDNamespace `yaml:"-"`
+	Mode             PromptCacheStyle           `yaml:"mode"`
 	// SessionKey sends the session id as prompt_cache_key.
 	SessionKey bool `yaml:"session_key,omitempty"`
 	// AffinityHeader carries the session id so requests reach the replica
@@ -255,7 +258,7 @@ func (r PromptCacheRule) apply(p PromptCachePolicy) PromptCachePolicy {
 	if r.Mode != nil && *r.Mode != p.Mode {
 		// A new mode keeps none of the fields the profile set for its old one;
 		// the rule's own fields below must fit the new mode.
-		p = PromptCachePolicy{Profile: p.Profile, Mode: *r.Mode}
+		p = PromptCachePolicy{Profile: p.Profile, ModelIDNamespace: p.ModelIDNamespace, Mode: *r.Mode}
 	}
 	if r.Marker != nil {
 		p.Marker = *r.Marker
@@ -332,12 +335,13 @@ func SetPromptCacheRules(rules []PromptCacheRule) {
 }
 
 // ForModel returns the policy one model gets: an exact model ID wins, else
-// the longest matching prefix for this profile refines it.
+// the longest matching prefix for this profile refines it. Only this policy's
+// declared ModelIDNamespace is stripped.
 func (p PromptCachePolicy) ForModel(model string) PromptCachePolicy {
 	promptCacheRules.mu.RLock()
 	rules := promptCacheRules.rules
 	promptCacheRules.mu.RUnlock()
-	if rule, ok := modelinfo.MatchModelRule(model, rules, func(r PromptCacheRule) ([]string, []string, bool) {
+	if rule, ok := modelinfo.MatchModelRuleFor(p.ModelIDNamespace, model, rules, func(r PromptCacheRule) ([]string, []string, bool) {
 		return r.Models, r.Prefixes, slices.Contains(r.Profiles, p.Profile)
 	}); ok {
 		return rule.apply(p)

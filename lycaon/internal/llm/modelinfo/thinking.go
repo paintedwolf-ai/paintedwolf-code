@@ -172,8 +172,17 @@ type ReasoningMarkers struct {
 // reaches the transcript.
 var DefaultReasoningMarkers = ReasoningMarkers{Open: "<think>", Close: "</think>"}
 
-// ReasoningMarkersFor returns the tags to read from model's content channel:
-// the matching rule's own when it declares some, otherwise the default.
+// ReasoningMarkersForNamespace returns the tags to read from model's content
+// channel under a known provider namespace.
+func ReasoningMarkersForNamespace(ns ModelIDNamespace, model string) ReasoningMarkers {
+	if rule, ok := MatchThinkingRuleFor(ns, model); ok && rule.ReasoningMarkers != nil {
+		return *rule.ReasoningMarkers
+	}
+	return DefaultReasoningMarkers
+}
+
+// ReasoningMarkersFor is the model-only fallback when no provider namespace is
+// known; prefer ReasoningMarkersForNamespace whenever a provider is available.
 func ReasoningMarkersFor(model string) ReasoningMarkers {
 	if rule, ok := MatchThinkingRule(model); ok && rule.ReasoningMarkers != nil {
 		return *rule.ReasoningMarkers
@@ -276,6 +285,19 @@ func ParseContinuationPolicy(s string) (ContinuationPolicy, bool) {
 	}
 }
 
+// ResolveContinuationPolicyFor resolves the continuation policy under a known
+// provider namespace.
+func ResolveContinuationPolicyFor(ns ModelIDNamespace, model string) ContinuationPolicy {
+	if rule, ok := MatchThinkingRuleFor(ns, model); ok {
+		if policy, ok := ParseContinuationPolicy(rule.ContinuationPolicy); ok {
+			return policy
+		}
+	}
+	return ContinuationPolicyDefault
+}
+
+// ResolveContinuationPolicy is the model-only fallback for callers without
+// provider identity (such as wire replay projection).
 func ResolveContinuationPolicy(model string) ContinuationPolicy {
 	if rule, ok := MatchThinkingRule(model); ok {
 		if policy, ok := ParseContinuationPolicy(rule.ContinuationPolicy); ok {
@@ -308,14 +330,30 @@ func ParseThinkStyle(s string) (ThinkStyle, bool) {
 	}
 }
 
+// MatchThinkingRuleFor resolves model against active thinking rules under a
+// known provider namespace.
+func MatchThinkingRuleFor(ns ModelIDNamespace, model string) (ThinkingRule, bool) {
+	return MatchThinkingRuleInFor(ns, model, ActiveThinkingRules())
+}
+
+// MatchThinkingRuleInFor resolves model against rules under a known provider
+// namespace using exact-ID then longest-prefix matching.
+func MatchThinkingRuleInFor(ns ModelIDNamespace, model string, rules []ThinkingRule) (ThinkingRule, bool) {
+	return MatchModelRuleFor(ns, model, rules, func(r ThinkingRule) ([]string, []string, bool) {
+		return r.Models, r.Prefixes, true
+	})
+}
+
+// MatchThinkingRule is the model-only fallback when no provider namespace is
+// known; prefer MatchThinkingRuleFor whenever a provider or profile is known.
 func MatchThinkingRule(model string) (ThinkingRule, bool) {
 	return MatchThinkingRuleIn(model, ActiveThinkingRules())
 }
 
-// MatchThinkingRuleIn resolves model against rules using exact-ID then
-// longest-prefix matching, stripping declared provider namespaces.
-func MatchThinkingRuleIn(model string, rules []ThinkingRule, namespaces ...ModelIDNamespace) (ThinkingRule, bool) {
+// MatchThinkingRuleIn resolves model against rules using model-only fallback
+// namespace stripping.
+func MatchThinkingRuleIn(model string, rules []ThinkingRule) (ThinkingRule, bool) {
 	return MatchModelRule(model, rules, func(r ThinkingRule) ([]string, []string, bool) {
 		return r.Models, r.Prefixes, true
-	}, namespaces...)
+	})
 }

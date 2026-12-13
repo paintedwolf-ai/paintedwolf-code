@@ -86,8 +86,21 @@ func ValidateCutoffRules(rules []CutoffRule) error {
 	return nil
 }
 
-// ResolveModelCutoff returns the knowledge-cutoff month ("YYYY-MM") for a
-// model id (exact ID, else longest declared prefix), or "" when no rule matches.
+// ResolveModelCutoffFor returns the knowledge-cutoff month ("YYYY-MM") for a
+// model id under a known provider namespace (exact ID, else longest declared
+// prefix), or "" when no rule matches.
+func ResolveModelCutoffFor(ns modelinfo.ModelIDNamespace, model string) string {
+	rule, ok := modelinfo.MatchModelRuleFor(ns, model, activeModelCutoffRules(), func(r CutoffRule) ([]string, []string, bool) {
+		return r.Models, r.Prefixes, true
+	})
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(rule.Cutoff)
+}
+
+// ResolveModelCutoff is the model-only fallback when no provider namespace is
+// known; prefer ResolveModelCutoffFor whenever a provider or profile is known.
 func ResolveModelCutoff(model string) string {
 	rule, ok := modelinfo.MatchModelRule(model, activeModelCutoffRules(), func(r CutoffRule) ([]string, []string, bool) {
 		return r.Models, r.Prefixes, true
