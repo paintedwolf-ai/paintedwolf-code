@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -343,6 +344,97 @@ func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
 	}
 }
 
+func TestFzfHistoryFailClosedConcurrentAndPostFailReceipt(t *testing.T) {
+	t.Setenv("PATH", "")
+	dir := t.TempDir()
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
+		{ID: "coordinator", Tools: map[string]bool{"read": true, "write": true, "command": true, "terminal_open": true}},
+	})
+	searchOwners, err := search.NewOwners(native.ExecutionRevisions{Boundary: boundary}, nil, nil)
+	testutil.FailErr(t, "new search owners", err)
+	searchOwners.FzfEffect = &search.HostFzfEffectPort{}
+
+	rwCtx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-hist-safe", ProjectID: "proj-hist-safe", Agent: "coordinator"},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
+	}
+	rwPaths, err := projectpaths.NewProgramPaths(context.Background(), boundary, rwCtx, dir)
+	testutil.FailErr(t, "rw program paths", err)
+	testutil.FailErr(t, "seed hist.txt", os.WriteFile(filepath.Join(dir, "hist.txt"), []byte("previous\n"), 0o600))
+
+	// Denied read with write access fails closed and leaves existing history untouched.
+	writeOnlyBoundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
+		{ID: "writeonly", Tools: map[string]bool{"write": true, "command": true}},
+	})
+	woCtx := rwCtx
+	woCtx.Identity.Agent = "writeonly"
+	woPaths, err := projectpaths.NewProgramPaths(context.Background(), writeOnlyBoundary, woCtx, dir)
+	testutil.FailErr(t, "write-only program paths", err)
+	woAuth := fzfhost.NewHostAuthority(fzfhost.HostAuthorityConfig{
+		ToolContext: woCtx,
+		Paths:       woPaths,
+		AllowedRoot: dir,
+	})
+	if created, woErr := woAuth.EnsureHistoryFile(context.Background(), "hist.txt"); woErr == nil || created {
+		t.Fatalf("EnsureHistoryFile with denied read = (%v, %v), want refused", created, woErr)
+	}
+	histData, err := os.ReadFile(filepath.Join(dir, "hist.txt"))
+	testutil.FailErr(t, "read hist.txt after denied read", err)
+	if string(histData) != "previous\n" {
+		t.Fatalf("hist.txt after denied-read refusal = %q, want unchanged %q", string(histData), "previous\n")
+	}
+
+	// Concurrent creation before commit does not overwrite the occupant.
+	raceHist := filepath.Join(dir, "race.hist")
+	raceAuth := fzfhost.NewHostAuthority(fzfhost.HostAuthorityConfig{
+		ToolContext: rwCtx,
+		Paths:       rwPaths,
+		AllowedRoot: dir,
+		BeforeHistoryCreate: func() {
+			_ = os.WriteFile(raceHist, []byte("concurrent-occupant\n"), 0o600)
+		},
+	})
+	created, raceErr := raceAuth.EnsureHistoryFile(context.Background(), "race.hist")
+	testutil.FailErr(t, "EnsureHistoryFile concurrent creation", raceErr)
+	if created {
+		t.Fatal("EnsureHistoryFile reported created=true when concurrent occupant won")
+	}
+	raceData, err := os.ReadFile(raceHist)
+	testutil.FailErr(t, "read race.hist", err)
+	if string(raceData) != "concurrent-occupant\n" {
+		t.Fatalf("race.hist = %q, want preserved %q", string(raceData), "concurrent-occupant\n")
+	}
+
+	// Forced post-creation filter failure preserves EffectCompleted in the receipt
+	// alongside the created file on disk.
+	postFailPrep, err := searchOwners.Prepare(rwPaths, nil, commandprogram.OperationRequest{
+		OperationID: "fzf",
+		Argv:        commandprogram.Fields{{Value: "fzf"}, {Value: "--history"}, {Value: "postfail.hist"}, {Value: "-f"}, {Value: "src"}},
+		Environment: []string{},
+	})
+	testutil.FailErr(t, "prepare post-creation failure", err)
+	postFailRes, postFailErr := postFailPrep.InvokeOwner(context.Background(), rwCtx, commandprogram.Streams{
+		Input:  failingReadCloser{err: errors.New("injected stream read failure")},
+		Output: &strings.Builder{},
+		Error:  &strings.Builder{},
+	})
+	if postFailErr == nil {
+		t.Fatal("expected injected stream read failure from InvokeOwner")
+	}
+	if postFailRes.EffectCertainty != toolcontract.EffectCompleted {
+		t.Fatalf("post-creation failure EffectCertainty = %q, want %q", postFailRes.EffectCertainty, toolcontract.EffectCompleted)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "postfail.hist")); statErr != nil {
+		t.Fatalf("expected postfail.hist created on disk before filter failure: %v", statErr)
+	}
+}
+
+type failingReadCloser struct{ err error }
+
+func (f failingReadCloser) Read([]byte) (int, error) { return 0, f.err }
+func (f failingReadCloser) Close() error             { return nil }
+
 func TestHostAuthorityMidSessionRevocationAndChildReceipts(t *testing.T) {
 	dir := t.TempDir()
 	testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello\n"), 0o600))
@@ -373,12 +465,31 @@ func TestHostAuthorityMidSessionRevocationAndChildReceipts(t *testing.T) {
 		return nil
 	}
 
-	hostAuth := fzfhost.NewHostAuthority(fzfhost.HostAuthorityConfig{
+	// Verify fail-closed refusal when no confinement owner is present.
+	unconfinedAuth := fzfhost.NewHostAuthority(fzfhost.HostAuthorityConfig{
+		ToolContext: tctx,
+		Paths:       paths,
+		AllowedRoot: dir,
+	})
+	if _, _, _, unconfErr := unconfinedAuth.ExecCommand(context.Background(), "preview", "echo blocked", nil); unconfErr == nil {
+		t.Fatal("expected FZF_EXEC_REFUSED when confinement owner is absent")
+	}
+
+	authCfg := fzfhost.HostAuthorityConfig{
 		ToolContext: tctx,
 		Paths:       paths,
 		Launch:      launch,
 		AllowedRoot: dir,
-	})
+	}
+	if confinement == nil {
+		// Ephemeral Linux hosts with AppArmor userns restriction cannot build a
+		// kernel userns confinement; inject a confined test runner so live
+		// revocation, listener closure, and child receipts still execute.
+		authCfg.ExecRunner = func(_ context.Context, _, cmd string, _ map[string]string) ([]byte, int, error) {
+			return []byte("child_receipt_ok:" + cmd + "\n"), 0, nil
+		}
+	}
+	hostAuth := fzfhost.NewHostAuthority(authCfg)
 
 	// Start interactive session with live --listen and confined child execution.
 	pty, err := fzfhost.StartSession(context.Background(), fzfhost.SessionConfig{

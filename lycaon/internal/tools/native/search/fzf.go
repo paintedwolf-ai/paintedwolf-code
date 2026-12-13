@@ -215,13 +215,15 @@ func runFzfEffect(inv *invocation, classified FzfClassification) error {
 }
 
 func applyFzfPortResult(inv *invocation, res toolcontract.ProducerResult, err error) error {
+	if res.EffectCertainty != "" {
+		inv.effects = res.EffectCertainty
+	}
 	if err != nil {
 		return err
 	}
 	if res.Status >= 0 {
 		inv.status = res.Status
 	}
-	inv.effects = res.EffectCertainty
 	if res.PublicationBasis == toolcontract.NativeComparisonPublication {
 		inv.noMatchPublishes = true
 	}

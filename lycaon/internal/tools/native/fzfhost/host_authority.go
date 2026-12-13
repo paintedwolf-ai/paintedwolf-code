@@ -62,6 +62,8 @@ type HostAuthorityConfig struct {
 	AllowClipboard       bool
 	ClipboardSink        func(ctx context.Context, text string) error
 	AllowPopup           bool
+	BeforeHistoryCreate  func()
+	ExecRunner           func(ctx context.Context, cwd, command string, env map[string]string) ([]byte, int, error)
 }
 
 // HostAuthority enforces live host permissions, root attachment, held-path
@@ -240,7 +242,7 @@ func (h *HostAuthority) AuthorizeCommand(ctx context.Context, kind string, comma
 	}
 	// Never infer execution authority merely from Launch.Kind != ""; require a
 	// real confinement owner AND non-read-only execution posture.
-	if h.cfg.Launch.Confinement == nil {
+	if h.cfg.Launch.Confinement == nil && h.cfg.ExecRunner == nil {
 		h.recordReceipt(ChildReceipt{Kind: kind, Command: trimmed, Refused: true, Reason: "confinement_missing"})
 		return &RefusalError{
 			Code:   "FZF_EXEC_REFUSED",
@@ -272,11 +274,20 @@ func (h *HostAuthority) ExecCommand(ctx context.Context, kind string, command st
 	if h.cfg.Paths != nil {
 		cwd = h.cfg.Paths.Cwd().Abs
 	}
-	out, code, err := lycexec.Run(ctx, "sh", []string{"-c", command}, lycexec.ExecOpts{
-		Dir:       cwd,
-		InlineEnv: env,
-		Launch:    h.cfg.Launch,
-	})
+	var (
+		out  []byte
+		code int
+		err  error
+	)
+	if h.cfg.ExecRunner != nil {
+		out, code, err = h.cfg.ExecRunner(ctx, cwd, command, env)
+	} else {
+		out, code, err = lycexec.Run(ctx, "sh", []string{"-c", command}, lycexec.ExecOpts{
+			Dir:       cwd,
+			InlineEnv: env,
+			Launch:    h.cfg.Launch,
+		})
+	}
 	if int64(len(out)) > h.cfg.MaxChildOutputBytes {
 		out = out[:h.cfg.MaxChildOutputBytes]
 	}
@@ -369,30 +380,55 @@ func (h *HostAuthority) ReadHistoryLines(ctx context.Context, path string) ([]st
 	return strings.Split(trimmed, "\n"), nil
 }
 
+var errHistoryAlreadyExists = errors.New("history file already exists")
+
 // EnsureHistoryFile implements fzf filter-mode --history setup through the
-// held-path owner: authorizes write access, leaves an existing history file
-// unchanged, and creates an empty (0-byte) history file if missing — matching
-// pinned fzf v0.73.1 behavior.
+// held-path owner: authorizes both read and write access, fails closed on
+// denied/unknown reads, leaves an existing history file unchanged, and uses a
+// held create-if-absent publication that rechecks live authority under the
+// destination lock and cannot overwrite a concurrent occupant.
 func (h *HostAuthority) EnsureHistoryFile(ctx context.Context, path string) (created bool, err error) {
+	if _, err := h.AuthorizeHistory(ctx, path, false); err != nil {
+		return false, err
+	}
 	if _, err := h.AuthorizeHistory(ctx, path, true); err != nil {
 		return false, err
+	}
+	boundRead, rErr := h.cfg.Paths.Bind(ctx, path, false)
+	if rErr != nil {
+		return false, &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "history_read_refused", Detail: rErr.Error()}
+	}
+	if _, readErr := readBoundFileLimited(boundRead, h.cfg.MaxHistoryBytes); readErr == nil {
+		return false, nil
+	} else if !errors.Is(readErr, os.ErrNotExist) {
+		return false, readErr
 	}
 	boundWrite, err := h.cfg.Paths.Bind(ctx, path, true)
 	if err != nil {
 		return false, &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "history_write_refused", Detail: err.Error()}
 	}
-	if boundRead, rErr := h.cfg.Paths.Bind(ctx, path, false); rErr == nil {
-		if _, readErr := readBoundFileLimited(boundRead, h.cfg.MaxHistoryBytes); readErr == nil {
-			return false, nil
-		} else if !errors.Is(readErr, os.ErrNotExist) {
-			return false, readErr
-		}
+	if h.cfg.BeforeHistoryCreate != nil {
+		h.cfg.BeforeHistoryCreate()
 	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.Location{Root: boundWrite.Resolved.Root.Path, Rel: boundWrite.Resolved.ScopeRel},
 		Source:   bytes.NewReader(nil),
 		Mode:     0o600,
+		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
+			if authErr := h.CheckCurrentAuthority(ctx); authErr != nil {
+				return authErr
+			}
+			if _, lstatErr := target.Lstat(); lstatErr == nil {
+				return errHistoryAlreadyExists
+			} else if !errors.Is(lstatErr, os.ErrNotExist) {
+				return lstatErr
+			}
+			return nil
+		},
 	})
+	if errors.Is(err, errHistoryAlreadyExists) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -405,20 +441,27 @@ func (h *HostAuthority) AppendHistoryLine(ctx context.Context, path string, entr
 	if entry == "" {
 		return nil
 	}
+	if _, err := h.AuthorizeHistory(ctx, path, false); err != nil {
+		return err
+	}
 	if _, err := h.AuthorizeHistory(ctx, path, true); err != nil {
 		return err
+	}
+	boundRead, rErr := h.cfg.Paths.Bind(ctx, path, false)
+	if rErr != nil {
+		return &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "history_read_refused", Detail: rErr.Error()}
+	}
+	var existing []string
+	if data, readErr := readBoundFileLimited(boundRead, h.cfg.MaxHistoryBytes); readErr == nil {
+		if trimmed := strings.Trim(string(data), "\n"); trimmed != "" {
+			existing = strings.Split(trimmed, "\n")
+		}
+	} else if !errors.Is(readErr, os.ErrNotExist) {
+		return readErr
 	}
 	boundWrite, err := h.cfg.Paths.Bind(ctx, path, true)
 	if err != nil {
 		return &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "history_write_refused", Detail: err.Error()}
-	}
-	var existing []string
-	if boundRead, rErr := h.cfg.Paths.Bind(ctx, path, false); rErr == nil {
-		if data, readErr := readBoundFileLimited(boundRead, h.cfg.MaxHistoryBytes); readErr == nil {
-			if trimmed := strings.Trim(string(data), "\n"); trimmed != "" {
-				existing = strings.Split(trimmed, "\n")
-			}
-		}
 	}
 	existing = append(existing, entry)
 	if maxSize > 0 && len(existing) > maxSize {
@@ -436,6 +479,9 @@ func (h *HostAuthority) AppendHistoryLine(ctx context.Context, path string, entr
 		Location: fseffect.Location{Root: boundWrite.Resolved.Root.Path, Rel: boundWrite.Resolved.ScopeRel},
 		Source:   bytes.NewReader([]byte(content)),
 		Mode:     0o600,
+		BeforeCommit: func(_ fseffect.Target, _ fseffect.Result) error {
+			return h.CheckCurrentAuthority(ctx)
+		},
 	})
 	return err
 }
