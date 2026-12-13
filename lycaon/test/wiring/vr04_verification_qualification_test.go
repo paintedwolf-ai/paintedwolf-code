@@ -999,7 +999,7 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 				sawLauncherZero = true
 			}
 		case "a12-status":
-			if strings.Contains(m.Content, `"state":"failed"`) && strings.Contains(m.Content, "font_missing") {
+			if strings.Contains(m.Content, "r-42") && strings.Contains(m.Content, "failed") && strings.Contains(m.Content, "font_missing") {
 				sawTerminalRenderFail = true
 			}
 		}
@@ -1011,7 +1011,7 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	lastReq := reqs[len(reqs)-1]
 	modelSawRenderFailure := false
 	for _, m := range lastReq.Messages {
-		if strings.Contains(m.Content, `"state":"failed"`) && strings.Contains(m.Content, "font_missing") {
+		if strings.Contains(m.Content, "r-42") && strings.Contains(m.Content, "failed") && strings.Contains(m.Content, "font_missing") {
 			modelSawRenderFailure = true
 		}
 	}
