@@ -57,13 +57,13 @@ type ResolvedProducerBudget struct {
 // SessionProducerSpec declares the durable observability purpose and budget
 // resolution rule for one registered session producer kind.
 type SessionProducerSpec struct {
-	Kind               SessionProducerKind
-	Purpose            string
-	BudgetSource       string
-	DefaultInputCap    int
-	DefaultOutputCap   int
-	HasConfigInputCap  bool
-	IsForeground       bool
+	Kind              SessionProducerKind
+	Purpose           string
+	BudgetSource      string
+	DefaultInputCap   int
+	DefaultOutputCap  int
+	HasConfigInputCap bool
+	IsForeground      bool
 }
 
 // ResolveBudget computes the effective pre-send input budget for this producer.
