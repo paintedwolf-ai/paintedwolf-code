@@ -24,30 +24,32 @@ type NudgesDeps struct {
 	HasQueuedKick           func(sessionID, kickID string) bool
 	OnLoopQuiescent         func(ctx context.Context, sessionID string)
 	OnReadRecoveryExhausted func(ctx context.Context, sessionID string, err error)
+	OnSettlementBlocked     func(ctx context.Context, sessionID, reason string)
 	QueueInform             func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope)
 }
 type Nudges struct {
-	lifetimes     wakeLifetimes
-	outcomes      *actionoutcome.Sessions
-	depsMu        sync.RWMutex
-	deps          NudgesDeps
-	pendingDrain  sync.Map
-	pendingQueues sync.Map
+	lifetimes               wakeLifetimes
+	outcomes                *actionoutcome.Sessions
+	depsMu                  sync.RWMutex
+	deps                    NudgesDeps
+	pendingDrain            sync.Map
+	pendingQueues           sync.Map
+	settlementContinuations sync.Map // sessionID -> *settlementContinuationState
 
 	kickDedup            sync.Map
 	retryTimers          sync.Map // sessionID -> *completionRetryState
 	retryBaseDelay       time.Duration
 	maxReadRetryAttempts int
 	nudgeSeq             atomic.Uint64
-	Admission      *Admission
-	Turns          *HostTurns
-	Policy         *HostWakePolicy
-	Observations   *PromptObservations
-	Facts          *SessionFacts
-	Deliveries     *WaitDeliveries
-	Subscriptions  *WaitSubscriptions
-	Waits          *Waits
-	Cycles         *WorkerCycles
+	Admission            *Admission
+	Turns                *HostTurns
+	Policy               *HostWakePolicy
+	Observations         *PromptObservations
+	Facts                *SessionFacts
+	Deliveries           *WaitDeliveries
+	Subscriptions        *WaitSubscriptions
+	Waits                *Waits
+	Cycles               *WorkerCycles
 }
 
 func (l *Nudges) setDeps(deps NudgesDeps) { l.depsMu.Lock(); l.deps = deps; l.depsMu.Unlock() }
@@ -201,16 +203,26 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	blocked := l.Turns.hostTurnBlocked(ctx, sessionID)
 	// A wake about a running worker is actionable while its job runs.
 	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.AboutRunningWorker(wake)
-	if !l.Cycles.workerCycleIdle(ctx, sessionID, completingJobID) && !perJobWake {
-		l.deferNudge(ctx, sessionID, pending)
-		return
+	if !perJobWake {
+		if proj, _, readErr := l.Cycles.WholeSetWait(ctx, sessionID, completingJobID); readErr != nil || !proj.Known {
+			l.deferForReadRetry(ctx, sessionID, pending, readErr)
+			return
+		} else if !proj.Satisfied && proj.InterruptReason != workeroutcomes.WaitInterruptDecision && proj.InterruptReason != workeroutcomes.WaitInterruptPrerequisiteAction {
+			l.deferNudge(ctx, sessionID, pending)
+			return
+		}
 	}
 	runID := l.Facts.activeRunID(ctx, sessionID)
 	state, reason, _ := l.Admission.decision(ctx, sessionID)
 	busy := state == api.WakeStateDeferred
-	if !l.Cycles.workerCycleIdle(ctx, sessionID, "") && !perJobWake {
-		l.deferNudge(ctx, sessionID, pending)
-		return
+	if !perJobWake {
+		if proj, _, readErr := l.Cycles.WholeSetWait(ctx, sessionID, ""); readErr != nil || !proj.Known {
+			l.deferForReadRetry(ctx, sessionID, pending, readErr)
+			return
+		} else if !proj.Satisfied && proj.InterruptReason != workeroutcomes.WaitInterruptDecision && proj.InterruptReason != workeroutcomes.WaitInterruptPrerequisiteAction {
+			l.deferNudge(ctx, sessionID, pending)
+			return
+		}
 	}
 	skipIn := HostWakeActionableInput{
 		SessionID:       sessionID,
@@ -328,6 +340,7 @@ func (l *Nudges) ClearPending(sessionID string, reason api.WakeReason) {
 		return
 	}
 	l.cancelReadRetry(sessionID)
+	l.resetSettlementContinuations(sessionID)
 	if value, ok := l.pendingQueues.LoadAndDelete(sessionID); ok {
 		value.(*sessionNudgeQueue).close(reason)
 	}
@@ -369,6 +382,11 @@ func (l *Nudges) releaseHeldIfClear(ctx context.Context, sessionID string) {
 	}
 	held := q.drainHeld()
 	for _, item := range held {
+		seq := l.nextSequence()
+		item.seq = seq
+		if l.outcomes != nil {
+			item.ticket = l.outcomes.For(sessionID).Receive(ctx, sessionID, seq, string(item.wake))
+		}
 		l.deliverNudge(ctx, sessionID, item)
 	}
 }
@@ -699,6 +717,113 @@ func (l *Nudges) flushDeferredWhenWorkerCycleIdle(ctx context.Context, sessionID
 		return
 	}
 	l.flushDeferredNudges(ctx, sessionID)
+}
+
+const defaultMaxUnchangedContinuations = 2
+
+type settlementContinuationKey struct {
+	runID                string
+	intentID             string
+	workerGen            int64
+	progressVersion      int64
+	openRequiredProgress bool
+	unaccounted          bool
+	unresolvedOverlays   bool
+	askingDecisions      bool
+	actionablePrereqs    bool
+}
+
+type settlementContinuationState struct {
+	mu    sync.Mutex
+	key   settlementContinuationKey
+	count int
+}
+
+func (l *Nudges) canAdmitHostContinuation(_ context.Context, sessionID string) bool {
+	if l == nil || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	if l.Waits.isExplicitlyStopped(sessionID) {
+		return false
+	}
+	return l.Turns != nil && l.Turns.loopDeps().RunPrompt != nil
+}
+
+func (l *Nudges) resetSettlementContinuations(sessionID string) {
+	if l == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	l.settlementContinuations.Delete(strings.TrimSpace(sessionID))
+}
+
+// scheduleSettlementContinuation schedules a bounded tool-capable continuation
+// turn when a turn is ineligible to settle and no live worker/lease/hold owns
+// the next wake. After two consecutive continuations on the exact same
+// unchanged state, it surfaces bounded honest blockage instead of looping.
+func (l *Nudges) scheduleSettlementContinuation(
+	ctx context.Context,
+	sessionID string,
+	facts TurnSettlementFacts,
+	elig workeroutcomes.EligibilityInputs,
+) bool {
+	sessionID = strings.TrimSpace(sessionID)
+	if l == nil || sessionID == "" {
+		return false
+	}
+	key := settlementContinuationKey{
+		runID:                strings.TrimSpace(facts.RunID),
+		intentID:             strings.TrimSpace(facts.IntentID),
+		workerGen:            elig.WorkerGeneration,
+		progressVersion:      facts.ProgressVersion,
+		openRequiredProgress: facts.OpenRequiredProgress,
+		unaccounted:          elig.Obligations.HasUnaccountedResults,
+		unresolvedOverlays:   elig.Obligations.HasUnresolvedOverlays,
+		askingDecisions:      elig.Obligations.HasAskingDecisions,
+		actionablePrereqs:    elig.Obligations.HasActionablePrerequisites,
+	}
+	val, _ := l.settlementContinuations.LoadOrStore(sessionID, &settlementContinuationState{})
+	st := val.(*settlementContinuationState)
+	st.mu.Lock()
+	if st.key != key {
+		st.key = key
+		st.count = 0
+	}
+	if st.count >= defaultMaxUnchangedContinuations {
+		st.mu.Unlock()
+		slog.WarnContext(ctx, "settlement continuation allowance exhausted; surfacing honest blockage",
+			"component", loopLogComponent,
+			"session_id", sessionID,
+			"run_id", key.runID,
+			"worker_generation", key.workerGen,
+			"progress_version", key.progressVersion,
+		)
+		if onBlocked := l.loopDeps().OnSettlementBlocked; onBlocked != nil {
+			onBlocked(ctx, sessionID, "bounded_continuation_exhausted")
+		}
+		return false
+	}
+	st.count++
+	st.mu.Unlock()
+
+	q := l.sessionPendingQueue(sessionID)
+	seq := l.nextSequence()
+	var ticket *actionoutcome.Ticket
+	if l.outcomes != nil {
+		ticket = l.outcomes.For(sessionID).Receive(ctx, sessionID, seq, string(anchor.LoopWake))
+	}
+	pending := pendingLoopWake{
+		queue:         q,
+		ticket:        ticket,
+		wake:          anchor.LoopWake,
+		inform:        anchor.LoopWake,
+		runID:         key.runID,
+		seq:           seq,
+		raisedAt:      l.Waits.nowUTC(),
+		postTurnDrain: true,
+	}
+	l.enqueuePending(sessionID, pending)
+	l.schedulePendingDrain(context.WithoutCancel(ctx), sessionID, true)
+	return true
 }
 
 func (l *Nudges) nextSequence() uint64 { return l.nudgeSeq.Add(1) }

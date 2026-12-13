@@ -19,12 +19,28 @@ import (
 // generation changed before a wait lease arm or settlement could commit.
 var ErrGenerationMismatch = errors.New("parent worker generation changed before lease commit")
 
+// ErrProgressVersionMismatch reports that the session's durable progress
+// document version changed before ordinary idle settlement could commit.
+var ErrProgressVersionMismatch = errors.New("session progress document version changed before idle settlement")
+
 // ParentGenerationGuard constrains a lease arm or winner settlement inside the
 // SQLite writer transaction to the parent worker generation observed during
 // state evaluation.
 type ParentGenerationGuard struct {
 	ParentSessionID string
 	Expected        int64
+}
+
+// IdleSettlementGuard constrains ordinary idle-sleep installation inside a
+// SQLite transaction to both the observed parent worker generation and the
+// observed session progress document version.
+type IdleSettlementGuard struct {
+	ParentSessionID         string
+	ExpectedWorkerGen       int64
+	CheckWorkerGen          bool
+	ProgressSessionID       string
+	ExpectedProgressVersion int64
+	CheckProgressVersion    bool
 }
 
 func verifyParentGenerationTx(ctx context.Context, tx *sql.Tx, guard *ParentGenerationGuard) error {
@@ -101,7 +117,21 @@ type Store struct{ DB db.Handle }
 // session's durable worker generation still matches guard.Expected, returning
 // ErrGenerationMismatch if a concurrent worker mutation committed.
 func (s *Store) VerifyParentGeneration(ctx context.Context, guard ParentGenerationGuard) error {
-	if s == nil || s.DB == nil || strings.TrimSpace(guard.ParentSessionID) == "" {
+	return s.VerifyIdleSettlement(ctx, IdleSettlementGuard{
+		ParentSessionID:   guard.ParentSessionID,
+		ExpectedWorkerGen: guard.Expected,
+		CheckWorkerGen:    strings.TrimSpace(guard.ParentSessionID) != "",
+	})
+}
+
+// VerifyIdleSettlement checks inside a single SQLite transaction that both the
+// parent session's durable worker generation and the session's durable progress
+// document version still match the observed values.
+func (s *Store) VerifyIdleSettlement(ctx context.Context, guard IdleSettlementGuard) error {
+	if s == nil || s.DB == nil {
+		return nil
+	}
+	if !guard.CheckWorkerGen && !guard.CheckProgressVersion {
 		return nil
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -109,7 +139,29 @@ func (s *Store) VerifyParentGeneration(ctx context.Context, guard ParentGenerati
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	return verifyParentGenerationTx(ctx, tx, &guard)
+	if guard.CheckWorkerGen && strings.TrimSpace(guard.ParentSessionID) != "" {
+		if err := verifyParentGenerationTx(ctx, tx, &ParentGenerationGuard{
+			ParentSessionID: guard.ParentSessionID,
+			Expected:        guard.ExpectedWorkerGen,
+		}); err != nil {
+			return err
+		}
+	}
+	if guard.CheckProgressVersion && strings.TrimSpace(guard.ProgressSessionID) != "" {
+		var current int64
+		err := tx.QueryRowContext(ctx, `SELECT document_version FROM session_progress WHERE session_id = ?`,
+			strings.TrimSpace(guard.ProgressSessionID)).Scan(&current)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			current = 0
+		}
+		if current != guard.ExpectedProgressVersion {
+			return ErrProgressVersionMismatch
+		}
+	}
+	return nil
 }
 
 func (s *Store) Arm(ctx context.Context, lease Lease) (Lease, error) {

@@ -165,6 +165,9 @@ func (q *sessionNudgeQueue) holdForRelease(d pendingLoopWake, holdReason api.Wak
 			}
 		}
 	}
+	// The initial ticket reached its terminal Held state; clear it so a later
+	// hold release mints a fresh ticket and close() never double-terminates it.
+	d.ticket = nil
 	d.queue = q
 	q.held = append(q.held, d)
 }

@@ -311,7 +311,9 @@ func (m *Service) buildTurnSettlementFacts(hostCtx, turnCtx context.Context, ses
 		facts.ProgressReadUnknown = true
 		return facts
 	}
+	facts.ProgressSessionID = rootID
 	facts.ProgressVersion = int64(snap.DocumentVersion())
+	facts.HasProgressVersion = true
 	facts.OpenRequiredProgress = snap.HasOpenSteps()
 	if snap.RunID != "" {
 		facts.RunID = snap.RunID
