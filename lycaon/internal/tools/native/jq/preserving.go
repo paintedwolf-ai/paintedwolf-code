@@ -70,11 +70,42 @@ func (d *PreservingDocument) OrderedKeys(path []string, m map[string]any) []stri
 	for _, seg := range path {
 		if seg == "[]" {
 			pos = elemPos(pos)
+		} else if len(seg) >= 3 && seg[0] == '[' && seg[len(seg)-1] == ']' {
+			pos = pos + "\x1f" + seg
 		} else {
 			pos = childPos(pos, seg)
 		}
 	}
 	return order.ordered(pos, m)
+}
+
+// EncodeWithIndent re-encodes transformed JSON values with an explicit
+// indentation unit while preserving exact numeric literals and key order.
+func (d *PreservingDocument) EncodeWithIndent(query string, values []any, indent string) (string, error) {
+	je, ok := d.doc.(*jsonEdit)
+	if !ok {
+		return d.Encode(query, values)
+	}
+	if len(values) == 0 {
+		return "", safecmd.Reject("JQ_EDIT_EMPTY", map[string]any{"path": d.path, "query": query})
+	}
+	inputs := d.doc.inputs()
+	if len(inputs) == 1 && len(values) > 1 {
+		return "", safecmd.Reject("JQ_EDIT_RESULT_COUNT", map[string]any{"path": d.path, "count": len(values)})
+	}
+	results := make([]editValue, len(values))
+	for i, v := range values {
+		inputIdx := i
+		if inputIdx >= len(inputs) {
+			inputIdx = len(inputs) - 1
+		}
+		results[i] = editValue{value: v, input: inputIdx}
+	}
+	out, err := je.encodeWithIndent(results, indent)
+	if err != nil {
+		return "", editEncodeReject(d.path, d.format, err)
+	}
+	return out, nil
 }
 
 // Encode re-encodes transformed document values using the source's format,

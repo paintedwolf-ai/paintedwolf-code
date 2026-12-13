@@ -74,27 +74,58 @@ func (r *yqRun) inPlacePreserving(displayPath string, src *source, destination t
 	if err != nil {
 		return true, err
 	}
+	if doc.Format() == "json" && len(r.files) == 1 && !r.inv.flag("-0") {
+		// Always evaluate single-file JSON through the exact UseNumber
+		// CandidateNode tree (including under -I, -P, -N, and eval-all) so
+		// whitespace/formatting switches never round high-precision decimals.
+		nodes, err := r.evaluatePreservingJSON(doc, src.label)
+		if err != nil {
+			return true, r.fail(err)
+		}
+		values := make([]any, 0, len(nodes))
+		for _, node := range nodes {
+			v, err := candidateNodeToValue(node)
+			if err != nil {
+				return true, r.fail(err)
+			}
+			values = append(values, v)
+		}
+		var encoded string
+		if indentText, hasIndent := r.inv.value("-I"); hasIndent {
+			n, convErr := strconv.Atoi(strings.TrimPrefix(indentText, "="))
+			if convErr != nil || n < 0 {
+				return true, r.fail(errors.New("indent must not be negative"))
+			}
+			encoded, err = doc.EncodeWithIndent(r.expression, values, strings.Repeat(" ", n))
+		} else if r.inv.flag("-P") {
+			encoded, err = doc.EncodeWithIndent(r.expression, values, "  ")
+		} else {
+			encoded, err = doc.Encode(r.expression, values)
+		}
+		if err != nil {
+			return true, err
+		}
+		if encoded == src.text {
+			return true, nil
+		}
+		work := &queryWorking{inv: r.inv}
+		defer work.Close()
+		if err := work.resize(int64(len(encoded))); err != nil {
+			return true, err
+		}
+		return true, r.inv.publishText(src, destination, encoded, work)
+	}
 	if !r.usePreservingEncoder() {
 		// Loss checks passed; allow explicit formatting flags (-P/-I/-N/-0) or
 		// multi-file eval-all to render with the requested yqlib printer.
 		return false, nil
 	}
-	var nodes []*yqlib.CandidateNode
-	if doc.Format() == "json" {
-		// Build CandidateNodes directly from the exact UseNumber JSON parse in
-		// source key order so yqlib's JSON decoder never rounds decimals or
-		// reorders keys.
-		nodes, err = r.evaluatePreservingJSON(doc, src.label)
-	} else {
-		collector := &candidateCollector{}
-		err = r.evaluate(collector)
-		nodes = collector.nodes
-	}
-	if err != nil {
+	collector := &candidateCollector{}
+	if err := r.evaluate(collector); err != nil {
 		return true, r.fail(err)
 	}
-	values := make([]any, 0, len(nodes))
-	for _, node := range nodes {
+	values := make([]any, 0, len(collector.nodes))
+	for _, node := range collector.nodes {
 		v, err := candidateNodeToValue(node)
 		if err != nil {
 			return true, r.fail(err)
@@ -166,9 +197,8 @@ func valueToCandidateNode(doc *nativejq.PreservingDocument, path []string, v any
 		return n
 	case []any:
 		n := &yqlib.CandidateNode{Kind: yqlib.SequenceNode, Tag: "!!seq"}
-		elemPath := append(path, "[]")
-		for _, elem := range t {
-			n.AddChild(valueToCandidateNode(doc, elemPath, elem))
+		for i, elem := range t {
+			n.AddChild(valueToCandidateNode(doc, append(path, "["+strconv.Itoa(i)+"]"), elem))
 		}
 		return n
 	default:

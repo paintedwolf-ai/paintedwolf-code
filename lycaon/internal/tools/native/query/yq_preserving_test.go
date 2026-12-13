@@ -139,4 +139,35 @@ func TestYqInPlaceJSONNumberFidelityAndDuplicateKeyRefusal(t *testing.T) {
 	if got := h2.disk("ordered.json"); got != "{\"z\":1,\"a\":2,\"first\":\"z\"}\n" {
 		t.Fatalf("order-sensitive yq -i = %q, want first key \"z\"", got)
 	}
+
+	// High-precision decimals survive EXACTLY under -I 4 and eval-all.
+	h3 := newHarness(t, map[string]string{
+		"nums_indent.json": numJSON,
+		"nums_ea.json":     numJSON,
+		"rows.json":        "{\"rows\":[{\"z\":1,\"a\":2},{\"a\":3,\"z\":4}]}\n",
+	})
+	h3.exec("", "yq", "-i", "-I", "4", ".flag = true", "nums_indent.json").expect(t, "yq -i -I 4", "", 0)
+	gotIndent := h3.disk("nums_indent.json")
+	for _, literal := range []string{"0.10", "1e2", "1.0e-3", "12345678901234567890.123456789"} {
+		if !strings.Contains(gotIndent, literal) {
+			t.Fatalf("-I 4 lost exact literal %q in %q", literal, gotIndent)
+		}
+	}
+	if !strings.Contains(gotIndent, "\n    \"flag\": true") {
+		t.Fatalf("-I 4 did not apply 4-space indent: %q", gotIndent)
+	}
+
+	h3.exec("", "yq", "eval-all", "-i", ".flag = true", "nums_ea.json").expect(t, "yq eval-all -i", "", 0)
+	if got := h3.disk("nums_ea.json"); got != want {
+		t.Fatalf("eval-all -i lost exact literals:\n got: %q\nwant: %q", got, want)
+	}
+
+	// Per-object key order inside arrays matches ordinary reader and survives write.
+	readRow1 := h3.exec("", "yq", "(.rows[1] | keys | .[0])", "rows.json")
+	readRow1.expect(t, "read rows[1] first key", "a\n", 0)
+	h3.exec("", "yq", "-i", `.picked = (.rows[1] | keys | .[0])`, "rows.json").expect(t, "yq -i rows[1] key order", "", 0)
+	wantRows := "{\"rows\":[{\"z\":1,\"a\":2},{\"a\":3,\"z\":4}],\"picked\":\"a\"}\n"
+	if got := h3.disk("rows.json"); got != wantRows {
+		t.Fatalf("per-object array key order changed:\n got: %q\nwant: %q", got, wantRows)
+	}
 }

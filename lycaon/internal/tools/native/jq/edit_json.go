@@ -94,7 +94,7 @@ func parseJSONToken(dec *json.Decoder, tok json.Token, pos string, depth int, or
 			if err != nil {
 				return nil, err
 			}
-			v, err := parseJSONToken(dec, token, elemPos(pos), depth+1, order)
+			v, err := parseJSONToken(dec, token, indexPos(pos, len(arr)), depth+1, order)
 			if err != nil {
 				return nil, err
 			}
@@ -130,6 +130,10 @@ func (d *jsonEdit) encode(results []editValue) (string, error) {
 	if d.lines {
 		indent = ""
 	}
+	return d.encodeWithIndent(results, indent)
+}
+
+func (d *jsonEdit) encodeWithIndent(results []editValue, indent string) (string, error) {
 	var b strings.Builder
 	for i, r := range results {
 		if i > 0 {
@@ -196,7 +200,7 @@ func (d *jsonEdit) write(b *strings.Builder, v, orig any, pos, indent string, le
 			if origArr != nil && i < len(origArr) {
 				elemOrig = origArr[i]
 			}
-			if err := d.write(b, e, elemOrig, elemPos(pos), indent, level+1); err != nil {
+			if err := d.write(b, e, elemOrig, indexPos(pos, i), indent, level+1); err != nil {
 				return err
 			}
 		}
