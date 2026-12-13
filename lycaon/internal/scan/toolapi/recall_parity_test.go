@@ -137,7 +137,6 @@ func TestA11ScanViewsParityTwoProjectsBaselinesAndPacks(t *testing.T) {
 	testutil.FailErr(t, "canonA", err)
 	scaScanID := "scan-sca-pack-1"
 	scaFinding := findingstest.Finding("CVE-2026-0001", wire.FindingLevelHigh, "", "go.mod", 1)
-	scaFinding.Kind = wire.FindingKindSCA
 	testutil.FailErr(t, "insert sca scan", store.Runs.Insert(ctx, wire.CodeScan{
 		ID:              scaScanID,
 		CanonicalPath:   canonA,
