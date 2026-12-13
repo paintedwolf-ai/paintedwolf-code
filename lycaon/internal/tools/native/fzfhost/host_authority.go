@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -277,8 +276,10 @@ func (h *HostAuthority) ExecCommand(ctx context.Context, kind string, command st
 		Dir:       cwd,
 		InlineEnv: env,
 		Launch:    h.cfg.Launch,
-		MaxOutput: int(h.cfg.MaxChildOutputBytes),
 	})
+	if int64(len(out)) > h.cfg.MaxChildOutputBytes {
+		out = out[:h.cfg.MaxChildOutputBytes]
+	}
 	rec := ChildReceipt{
 		Kind:        kind,
 		Command:     command,
@@ -402,7 +403,7 @@ func (h *HostAuthority) AppendHistoryLine(ctx context.Context, path string, entr
 		}
 	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: boundWrite.Resolved.RootPath, Rel: boundWrite.Resolved.ScopeRel},
+		Location: fseffect.Location{Root: boundWrite.Resolved.Root.Path, Rel: boundWrite.Resolved.ScopeRel},
 		Source:   bytes.NewReader([]byte(content)),
 		Mode:     0o600,
 	})
@@ -552,13 +553,13 @@ func (h *HostAuthority) WalkFiles(ctx context.Context, roots []string, skip []st
 			if statErr != nil {
 				continue
 			}
-			if stat.Symlink && !wopts.Follow {
+			if stat.Mode&os.ModeSymlink != 0 && !wopts.Follow {
 				continue
 			}
 			if protectedpath.IsCredentialFile(child.Resolved.ScopeRel) {
 				continue
 			}
-			if stat.Dir {
+			if stat.Mode.IsDir() {
 				if _, skipped := skipSet[name]; skipped {
 					continue
 				}
