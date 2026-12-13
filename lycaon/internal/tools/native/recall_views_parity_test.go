@@ -662,10 +662,10 @@ func TestJobAndTerminalOutputRecallParityAndPolicyMigrationA7(t *testing.T) {
 	if jobReads != 0 || ptyCursor != 0 {
 		t.Fatalf("help must be side-effect-free: jobReads=%d ptyCursor=%d", jobReads, ptyCursor)
 	}
-	var helpRes recall.RecordResult
-	testutil.FailErr(t, "decode help result", json.Unmarshal([]byte(helpRaw), &helpRes))
-	if helpRes.View != "help" {
-		t.Fatalf("help view = %q, want help", helpRes.View)
+	var helpWrap recall.Result
+	testutil.FailErr(t, "decode help result", json.Unmarshal([]byte(helpRaw), &helpWrap))
+	if helpWrap.Record == nil || helpWrap.Record.View != "help" {
+		t.Fatalf("help record = %+v, want view=help", helpWrap.Record)
 	}
 
 	// 2. Side-by-side parity: job.output with numeric 0 and string "0" cursors.
@@ -677,9 +677,10 @@ func TestJobAndTerminalOutputRecallParityAndPolicyMigrationA7(t *testing.T) {
 			"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "job-1", "cursor": cursorArg}},
 		}, tctx)
 		testutil.FailErr(t, "recall job.output", err)
-		var recRes recall.RecordResult
-		testutil.FailErr(t, "decode job.output result", json.Unmarshal([]byte(recRaw), &recRes))
-		if recRes.View != "job.output" || recRes.Status != "ok" {
+		var recWrap recall.Result
+		testutil.FailErr(t, "decode job.output result", json.Unmarshal([]byte(recRaw), &recWrap))
+		recRes := recWrap.Record
+		if recRes == nil || recRes.View != "job.output" || recRes.Status != "ok" {
 			t.Fatalf("unexpected job.output record result: %+v", recRes)
 		}
 		var legacyMap any
@@ -712,10 +713,11 @@ func TestJobAndTerminalOutputRecallParityAndPolicyMigrationA7(t *testing.T) {
 	if ptyCursor != 5 {
 		t.Fatalf("expected terminal.output to dispatch once and advance cursor to 5, got %d", ptyCursor)
 	}
-	var recTermRes recall.RecordResult
-	testutil.FailErr(t, "decode terminal.output", json.Unmarshal([]byte(recTermRaw), &recTermRes))
-	if recTermRes.NextRequest == nil || recTermRes.NextRequest.Record.View != "terminal.output" || recTermRes.NextRequest.Record.Params["id"] != "pty-1" {
-		t.Fatalf("expected canonical terminal.output next_request, got %+v", recTermRes.NextRequest)
+	var recTermWrap recall.Result
+	testutil.FailErr(t, "decode terminal.output", json.Unmarshal([]byte(recTermRaw), &recTermWrap))
+	recTermRes := recTermWrap.Record
+	if recTermRes == nil || recTermRes.NextRequest == nil || recTermRes.NextRequest.Record.View != "terminal.output" || recTermRes.NextRequest.Record.Params["id"] != "pty-1" {
+		t.Fatalf("expected canonical terminal.output next_request, got %+v", recTermRes)
 	}
 
 	// 4. Policy migration: explicit deny on command_output blocks job.output even when recall is allowed.
@@ -794,9 +796,9 @@ func TestRealJobAndTerminalOutputPreRemovalParityA7(t *testing.T) {
 	legacySess := "a7-real-legacy"
 	recallSess := "a7-real-recall"
 	workerSess := "a7-real-worker"
-	for _, sid := range []string{legacySess, recallSess, workerSess} {
-		testdbseed.InsertSessionWithRoot(t, sqlDB, sid, testdbseed.DefaultProjectID, dir)
-	}
+	testdbseed.InsertSessionWithRoot(t, sqlDB, legacySess, testdbseed.DefaultProjectID, dir)
+	testdbseed.InsertSession(t, sqlDB, recallSess, testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, sqlDB, workerSess, testdbseed.DefaultProjectID)
 
 	outLegacy := t.TempDir()
 	outRecall := t.TempDir()
