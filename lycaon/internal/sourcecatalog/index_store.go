@@ -341,6 +341,16 @@ func (c *TreeStores) IndexStatus(ctx context.Context, projectID string, root Roo
 	return openStore(ctx, s, 0, c.broker)
 }
 
+// IndexStoragePaths resolves the backing SQLite index database and structural
+// checkpoint paths for a root without starting a background discovery pass.
+func (c *TreeStores) IndexStoragePaths(ctx context.Context, projectID string, root Root) (indexDB, structureFile string, err error) {
+	s, err := c.indexStore(ctx, projectID, root)
+	if err != nil {
+		return "", "", err
+	}
+	return s.file, s.structureFile, nil
+}
+
 // RootFiles is what a root's index knows about its file population.
 type RootFiles struct {
 	// Count is the regular files the published generation holds.

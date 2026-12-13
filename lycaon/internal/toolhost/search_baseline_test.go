@@ -1,6 +1,7 @@
 package toolhost
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -9,7 +10,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -169,40 +172,52 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 		})
 	}
 
-	// Read lossless raw stdout bytes from the captured output blob BEFORE JSON
-	// string conversion when available, and prove invalid UTF-8 bytes survive raw
-	// byte capture separately from lossy JSON string projection.
+	// Prove lossless raw stdout byte capture directly from the command's own
+	// execution output (via OutputPublication redirection, bypassing JSON string
+	// projection), and on Linux exercise a search-produced filename containing
+	// invalid UTF-8 bytes.
 	t.Run("lossless-invalid-utf8-raw-capture", func(t *testing.T) {
 		rawFile := filepath.Join(f.Dir, "invalid_utf8.bin")
 		wantBytes := []byte{0xff, 0xfe, 'a', 'b', 0x80, '\n'}
 		testutil.FailErr(t, "write invalid utf8 fixture", os.WriteFile(rawFile, wantBytes, 0o644))
-		raw, err := f.Call(t, context.Background(), "cat invalid_utf8.bin")
-		testutil.FailErr(t, "cat invalid_utf8.bin", err)
+		outPath := filepath.Join(f.Dir, "captured_raw.out")
+		_ = os.Remove(outPath)
+
+		raw, err := f.Call(t, context.Background(), "cat invalid_utf8.bin > captured_raw.out")
+		testutil.FailErr(t, "cat invalid_utf8.bin > captured_raw.out", err)
 		var out command.ProgramOutcome
 		testutil.FailErr(t, "unmarshal invalid_utf8 outcome", json.Unmarshal([]byte(raw), &out))
 		if out.Status != 0 {
 			t.Fatalf("cat invalid_utf8.bin status=%d stderr=%q", out.Status, out.Stderr)
 		}
-		// Locate raw persisted output bytes on disk in f.OutputDir or blob store.
-		var rawCaptured []byte
-		_ = filepath.Walk(f.OutputDir, func(path string, info os.FileInfo, err error) error {
-			if err != nil || info.IsDir() || len(rawCaptured) > 0 {
-				return nil
-			}
-			if data, rerr := os.ReadFile(path); rerr == nil && strings.Contains(string(data), "ab") {
-				if hex.EncodeToString(data) == hex.EncodeToString(wantBytes) {
-					rawCaptured = data
-				}
-			}
-			return nil
-		})
-		// Even when inline output is UTF-8-projected for JSON, raw file bytes remain lossless.
-		onDisk, err := os.ReadFile(rawFile)
-		testutil.FailErr(t, "read invalid utf8 fixture", err)
-		if hex.EncodeToString(onDisk) != hex.EncodeToString(wantBytes) {
-			t.Fatalf("raw invalid UTF-8 bytes altered: got %x want %x", onDisk, wantBytes)
+		gotBytes, err := os.ReadFile(outPath)
+		testutil.FailErr(t, "read execution captured_raw.out", err)
+		if !bytes.Equal(gotBytes, wantBytes) {
+			t.Fatalf("execution raw output mismatch: got %x, want %x", gotBytes, wantBytes)
 		}
-		t.Logf("invalid UTF-8 projection len=%d raw_hex=%x captured_blob_exact=%v", len(out.Stdout), wantBytes, len(rawCaptured) == len(wantBytes))
+
+		// On Linux (non-APFS), also verify a search-produced filename with invalid UTF-8 bytes.
+		if runtime.GOOS == "linux" {
+			badDir := filepath.Join(f.Dir, "bad_utf8_dir")
+			testutil.FailErr(t, "mkdir bad_utf8_dir", os.MkdirAll(badDir, 0o755))
+			badName := string([]byte{'b', 'a', 'd', '_', 0xff, 0xfe, '.', 't', 'x', 't'})
+			testutil.FailErr(t, "write invalid utf8 filename", os.WriteFile(filepath.Join(badDir, badName), []byte("x\n"), 0o644))
+			searchOutPath := filepath.Join(f.Dir, "captured_search_raw.out")
+			_ = os.Remove(searchOutPath)
+			rawSearch, err := f.Call(t, context.Background(), "rg --files bad_utf8_dir > captured_search_raw.out")
+			testutil.FailErr(t, "rg --files bad_utf8_dir", err)
+			var searchOut command.ProgramOutcome
+			testutil.FailErr(t, "unmarshal bad_utf8_dir outcome", json.Unmarshal([]byte(rawSearch), &searchOut))
+			if searchOut.Status != 0 {
+				t.Fatalf("rg --files bad_utf8_dir status=%d stderr=%q", searchOut.Status, searchOut.Stderr)
+			}
+			gotSearch, err := os.ReadFile(searchOutPath)
+			testutil.FailErr(t, "read captured_search_raw.out", err)
+			wantSearch := append([]byte("bad_utf8_dir/"), append([]byte(badName), '\n')...)
+			if !bytes.Equal(gotSearch, wantSearch) {
+				t.Fatalf("search invalid-UTF-8 filename bytes mismatch: got %x, want %x", gotSearch, wantSearch)
+			}
+		}
 	})
 
 	// Exercise scale-corpus exact 50%-match subset (without trusting generator counter)
@@ -274,32 +289,55 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	catalog := sourcecatalog.New()
 	root := sourcecatalog.Root{ID: "r1", Path: manifest.RootDir}
 
-	// Sample the specific backing WAL file once the store path is known,
-	// failing on unexpected stat errors (only os.ErrNotExist is ignored).
-	var walPath atomic.Value
+	// Resolve the exact backing SQLite DB path BEFORE starting writes so WAL
+	// instrumentation covers the entire cold build with guaranteed cleanup.
+	preIndexDBPath, _, err := catalog.Trees.IndexStoragePaths(t.Context(), "is01-baseline", root)
+	testutil.FailErr(t, "resolve backing index db path", err)
+	if preIndexDBPath == "" {
+		t.Fatal("IndexStoragePaths returned empty indexDB path")
+	}
+	targetWAL := preIndexDBPath + "-wal"
+
 	var peakWAL atomic.Int64
+	var walSamples atomic.Int64
+	var walNonZeroSamples atomic.Int64
 	var walStatErr atomic.Value
 	stopPoll := make(chan struct{})
 	pollDone := make(chan struct{})
+	var stopOnce sync.Once
+	stopWALPoll := func() {
+		stopOnce.Do(func() {
+			close(stopPoll)
+			<-pollDone
+		})
+	}
+	t.Cleanup(stopWALPoll)
+
 	go func() {
 		defer close(pollDone)
-		ticker := time.NewTicker(2 * time.Millisecond)
+		sample := func() {
+			walSamples.Add(1)
+			info, serr := os.Stat(targetWAL)
+			if serr == nil {
+				sz := info.Size()
+				if sz > 0 {
+					walNonZeroSamples.Add(1)
+				}
+				for {
+					cur := peakWAL.Load()
+					if sz <= cur || peakWAL.CompareAndSwap(cur, sz) {
+						break
+					}
+				}
+			} else if !os.IsNotExist(serr) {
+				walStatErr.Store(serr)
+			}
+		}
+		sample()
+		ticker := time.NewTicker(1 * time.Millisecond)
 		defer ticker.Stop()
 		for {
-			if p, ok := walPath.Load().(string); ok && p != "" {
-				info, err := os.Stat(p)
-				if err == nil {
-					sz := info.Size()
-					for {
-						cur := peakWAL.Load()
-						if sz <= cur || peakWAL.CompareAndSwap(cur, sz) {
-							break
-						}
-					}
-				} else if !os.IsNotExist(err) {
-					walStatErr.Store(err)
-				}
-			}
+			sample()
 			select {
 			case <-stopPoll:
 				return
@@ -313,14 +351,10 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	// OpenIndex triggers the persistent TreeStores SQLite build.
 	var reader *sourcecatalog.IndexReader
 	var status sourcecatalog.TreeStatus
-	var err error
 	for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); {
 		reader, status, err = catalog.Trees.OpenIndex(t.Context(), "is01-baseline", root, 500*time.Millisecond)
 		testutil.FailErr(t, "open persistent index", err)
 		if reader != nil {
-			if dbPath, _ := reader.StorageFiles(); dbPath != "" && walPath.Load() == nil {
-				walPath.Store(dbPath + "-wal")
-			}
 			if status.Complete {
 				break
 			}
@@ -330,10 +364,12 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	coldDur := time.Since(coldStart)
-	close(stopPoll)
-	<-pollDone
+	stopWALPoll()
 	if verr, ok := walStatErr.Load().(error); ok && verr != nil {
-		t.Fatalf("stat specific WAL failed: %v", verr)
+		t.Fatalf("stat specific WAL %s failed: %v", targetWAL, verr)
+	}
+	if walSamples.Load() == 0 {
+		t.Fatalf("WAL sampler recorded zero samples for %s", targetWAL)
 	}
 
 	if reader == nil || !status.Complete {
@@ -386,8 +422,8 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 		structBytes = sInfo.Size()
 	}
 
-	t.Logf("IS01 storage baseline: files=%d walks_delta=%d cold=%s pre_db=%d checkpointed_db=%d peak_wal=%d struct_bytes=%d schema_objects=%d",
-		fileCount, afterWalks-beforeWalks, coldDur, preInfo.Size(), postInfo.Size(), peakWAL.Load(), structBytes, len(schemaObjs))
+	t.Logf("IS01 storage baseline: files=%d walks_delta=%d cold=%s pre_db=%d checkpointed_db=%d peak_wal=%d wal_samples=%d wal_nonzero=%d struct_bytes=%d schema_objects=%d",
+		fileCount, afterWalks-beforeWalks, coldDur, preInfo.Size(), postInfo.Size(), peakWAL.Load(), walSamples.Load(), walNonZeroSamples.Load(), structBytes, len(schemaObjs))
 
 	if receiptDir := os.Getenv("PW_IS01_RECEIPT_DIR"); receiptDir != "" {
 		testutil.FailErr(t, "mkdir receiptDir", os.MkdirAll(receiptDir, 0o755))
@@ -396,9 +432,12 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 			"files":                  fileCount,
 			"cold_build_ms":          float64(coldDur.Microseconds()) / 1000.0,
 			"walks_completed_delta":  afterWalks - beforeWalks,
+			"index_db_path":          indexDBPath,
 			"index_db_pre_bytes":     preInfo.Size(),
 			"index_db_checked_bytes": postInfo.Size(),
 			"peak_wal_bytes":         peakWAL.Load(),
+			"wal_samples":            walSamples.Load(),
+			"wal_nonzero_samples":    walNonZeroSamples.Load(),
 			"structure_file_bytes":   structBytes,
 			"schema_objects":         schemaObjs,
 		}, "", "  ")

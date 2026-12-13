@@ -16,7 +16,7 @@ from ..seeds import ReplaySelector, seed_rng
 from .cf07_harness import AgentToolSession, CapturedToolCall, D1SidecarProcess
 from .is01_oracle_cases import cf07_indexed_search_commands
 
-G01_COMMANDS = ("find", "grep", "wc", "summarize")
+G01_COMMANDS = ("find", "rg_files", "grep", "wc", "summarize")
 G01_INDEXED_SEARCH_COMMANDS = cf07_indexed_search_commands()
 
 
