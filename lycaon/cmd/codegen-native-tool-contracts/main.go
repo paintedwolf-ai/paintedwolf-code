@@ -412,6 +412,8 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 // multiRootIdent maps a capability id to its Go constant suffix.
 func multiRootIdent(capability string) (string, error) {
 	switch capability {
+	case "none":
+		return "None", nil
 	case "path":
 		return "PathConsume", nil
 	case "discovery":
