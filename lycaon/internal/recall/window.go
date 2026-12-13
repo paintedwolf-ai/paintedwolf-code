@@ -462,84 +462,8 @@ func buildWindowPage(lines []string, target windowTarget, bodyDigest string, cap
 		return page, nil
 	}
 
-	// Emit segments bounded by WindowMaxLines and WindowMaxBytes.
-	linesEmitted := 0
-	bytesEmitted := 0
-	hitsInPage := 0
-	firstLine := true
-
-	var nextLine int
-	var nextRune int
-	hasMore := false
-
-	for _, iv := range intervals {
-		var segLines []WindowLine
-		for ln := iv.start; ln <= iv.end; ln++ {
-			if linesEmitted >= WindowMaxLines {
-				nextLine = ln
-				nextRune = 0
-				hasMore = true
-				break
-			}
-
-			runeOffset := 0
-			if firstLine && ln == startLine && w.StartRune > 0 {
-				runeOffset = w.StartRune
-			}
-			firstLine = false
-
-			rawLine := lines[ln-1]
-			isMatch := matchSet[ln]
-			remainingBytes := WindowMaxBytes - bytesEmitted
-
-			sliceText, endRune, partial, fitsWhole := sliceLineForBudget(rawLine, runeOffset, remainingBytes)
-			if !fitsWhole && linesEmitted > 0 {
-				// Current line does not fit in remaining budget; push it to next page.
-				nextLine = ln
-				nextRune = runeOffset
-				hasMore = true
-				break
-			}
-
-			wl := WindowLine{
-				Line:  ln,
-				Text:  sliceText,
-				Match: isMatch,
-			}
-			if runeOffset > 0 || partial {
-				wl.StartRune = runeOffset
-				wl.EndRune = endRune
-				wl.Partial = true
-			}
-
-			segLines = append(segLines, wl)
-			linesEmitted++
-			bytesEmitted += serializedWindowLineBytes(wl)
-			if isMatch {
-				hitsInPage++
-			}
-
-			if partial {
-				// Line was split on a UTF-8 rune boundary; continue on the same line.
-				nextLine = ln
-				nextRune = endRune
-				hasMore = true
-				break
-			}
-		}
-
-		if len(segLines) > 0 {
-			page.Segments = append(page.Segments, WindowSegment{
-				StartLine: segLines[0].Line,
-				EndLine:   segLines[len(segLines)-1].Line,
-				Lines:     segLines,
-			})
-		}
-		if hasMore {
-			break
-		}
-	}
-
+	segments, hitsInPage, nextLine, nextRune, hasMore := emitWindowSegments(lines, intervals, matchSet, startLine, w.StartRune)
+	page.Segments = segments
 	page.HitsInPage = hitsInPage
 
 	if hasMore {
@@ -563,6 +487,80 @@ func buildWindowPage(lines []string, target windowTarget, bodyDigest string, cap
 	}
 
 	return page, nil
+}
+
+func emitWindowSegments(
+	lines []string,
+	intervals []lineInterval,
+	matchSet map[int]bool,
+	startLine, startRune int,
+) (segments []WindowSegment, hitsInPage, nextLine, nextRune int, hasMore bool) {
+	linesEmitted := 0
+	bytesEmitted := 0
+	firstLine := true
+
+	for _, iv := range intervals {
+		var segLines []WindowLine
+		for ln := iv.start; ln <= iv.end; ln++ {
+			if linesEmitted >= WindowMaxLines {
+				nextLine = ln
+				nextRune = 0
+				hasMore = true
+				break
+			}
+
+			runeOffset := 0
+			if firstLine && ln == startLine && startRune > 0 {
+				runeOffset = startRune
+			}
+			firstLine = false
+
+			rawLine := lines[ln-1]
+			isMatch := matchSet[ln]
+			remainingBytes := WindowMaxBytes - bytesEmitted
+
+			sliceText, endRune, partial, fitsWhole := sliceLineForBudget(rawLine, runeOffset, remainingBytes)
+			if !fitsWhole && linesEmitted > 0 {
+				nextLine = ln
+				nextRune = runeOffset
+				hasMore = true
+				break
+			}
+
+			wl := WindowLine{Line: ln, Text: sliceText, Match: isMatch}
+			if runeOffset > 0 || partial {
+				wl.StartRune = runeOffset
+				wl.EndRune = endRune
+				wl.Partial = true
+			}
+
+			segLines = append(segLines, wl)
+			linesEmitted++
+			bytesEmitted += serializedWindowLineBytes(wl)
+			if isMatch {
+				hitsInPage++
+			}
+
+			if partial {
+				nextLine = ln
+				nextRune = endRune
+				hasMore = true
+				break
+			}
+		}
+
+		if len(segLines) > 0 {
+			segments = append(segments, WindowSegment{
+				StartLine: segLines[0].Line,
+				EndLine:   segLines[len(segLines)-1].Line,
+				Lines:     segLines,
+			})
+		}
+		if hasMore {
+			break
+		}
+	}
+	return segments, hitsInPage, nextLine, nextRune, hasMore
 }
 
 func lineMatchesAllTerms(line string, terms []string) bool {
