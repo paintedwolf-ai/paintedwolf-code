@@ -17,8 +17,10 @@ const (
 	readerSourceProfileCanRequest = "github.com/lycaon/lycaon/internal/prompts.publishProfileCanRequestFamily"
 	readerSourceMints             = "github.com/lycaon/lycaon/internal/prompts.publishMintsFamily"
 	readerSourceReceiptKind       = "github.com/lycaon/lycaon/internal/prompts.publishReceiptKindFamily"
-	readerSourceAgentHasSkill     = "github.com/lycaon/lycaon/internal/prompts.publishAgentHasSkillFamily"
-	readerSourceCanRun            = "github.com/lycaon/lycaon/internal/prompts.publishCanRunFamily"
+	readerSourceAgentHasSkill        = "github.com/lycaon/lycaon/internal/prompts.publishAgentHasSkillFamily"
+	readerSourceCanRun               = "github.com/lycaon/lycaon/internal/prompts.publishCanRunFamily"
+	readerConsumerCommandPythonOffer = "github.com/lycaon/lycaon/internal/prompts.Reader.CommandPythonOffer"
+	readerAdapterCommandPythonMeta   = "github.com/lycaon/lycaon/internal/tools.ProjectCommandPythonMeta"
 )
 
 var readerBindingSetCache pathCache[*ReaderBindingSet]
@@ -47,7 +49,22 @@ func HostReaderBindings(eff *extpacks.EffectiveCatalog) (*ReaderBindingSet, erro
 func assembleHostReaderBindings(vocab ReaderFactVocabulary, regs []ReaderBindingRegistration) (*ReaderBindingSet, error) {
 	return AssembleReaderBindings(vocab, regs, ReaderAssemblyOptions{
 		RequireComplete: true,
+		HostConsumers:   wiredHostReaderConsumers(),
 	})
+}
+
+func wiredHostReaderConsumers() []ReaderHostConsumer {
+	return []ReaderHostConsumer{
+		{
+			Symbol:      readerConsumerCommandPythonOffer,
+			Adapter:     readerAdapterCommandPythonMeta,
+			Facts:       []string{ReaderFactBundledPythonAvailable.Name, ReaderFactBundledPythonPublicImports.Name, ReaderFactPythonResolvesSecrets.Name},
+			Description: "Projects bundled Python availability, secret resolution, and public import inventory onto the provider-facing command tool description.",
+			Project: func(r Reader) any {
+				return r.CommandPythonOffer()
+			},
+		},
+	}
 }
 
 func wiredHostReaderRegistrations() []ReaderBindingRegistration {

@@ -611,6 +611,68 @@ func TestBundledPythonTypedReaderBindingsCaptureReloadAndAbsence(t *testing.T) {
 			}
 		})
 	}
+
+	consumers := bindings.HostConsumers()
+	if len(consumers) == 0 {
+		t.Fatal("HostReaderBindings must register at least one structural host consumer")
+	}
+	importConsumers := bindings.HostConsumersForScalar(ReaderFactBundledPythonPublicImports.Name)
+	if len(importConsumers) != 1 || importConsumers[0].Symbol != readerConsumerCommandPythonOffer || importConsumers[0].Adapter != readerAdapterCommandPythonMeta {
+		t.Fatalf("unexpected host consumers for %s: %+v", ReaderFactBundledPythonPublicImports.Name, importConsumers)
+	}
+}
+
+func TestReaderHostConsumerValidation(t *testing.T) {
+	t.Parallel()
+	vocab := testReaderVocab(t)
+	regs := completeTestReaderRegs()
+	noop := func(r Reader) any { return r.WebSearch() }
+
+	cases := []struct {
+		name      string
+		consumers []ReaderHostConsumer
+		wantErr   string
+	}{
+		{
+			name:      "empty_symbol",
+			consumers: []ReaderHostConsumer{{Facts: []string{"web_search_enabled"}, Project: noop}},
+			wantErr:   "symbol is required",
+		},
+		{
+			name:      "nil_project",
+			consumers: []ReaderHostConsumer{{Symbol: "test.consumer", Facts: []string{"web_search_enabled"}}},
+			wantErr:   "project function is required",
+		},
+		{
+			name:      "empty_facts",
+			consumers: []ReaderHostConsumer{{Symbol: "test.consumer", Project: noop}},
+			wantErr:   "at least one declared scalar fact",
+		},
+		{
+			name:      "undeclared_fact",
+			consumers: []ReaderHostConsumer{{Symbol: "test.consumer", Facts: []string{"no_such_fact"}, Project: noop}},
+			wantErr:   "undeclared scalar fact",
+		},
+		{
+			name: "duplicate_symbol",
+			consumers: []ReaderHostConsumer{
+				{Symbol: "test.dup", Facts: []string{"web_search_enabled"}, Project: noop},
+				{Symbol: "test.dup", Facts: []string{"has_git"}, Project: noop},
+			},
+			wantErr: "duplicate consumer symbol",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := AssembleReaderBindings(vocab, regs, ReaderAssemblyOptions{
+				RequireComplete: true,
+				HostConsumers:   tc.consumers,
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+			}
+		})
+	}
 }
 
 func assertReaderScalar[T comparable](t *testing.T, vars map[string]any, key ReaderScalarKey[T], want T) {
