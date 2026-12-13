@@ -6,10 +6,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerhttp"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 )
 
 func (c *RoutingClient) openWithCapacity(ctx context.Context, sel *ModelSelection, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, *ModelSelection, error) {
+	ctx = providerhttp.WithResponseHeaderTimeout(ctx, providerhttp.InteractiveResponseHeaderTimeout)
 	var budgetOpts []providerretry.DeliveryBudgetOption
 	if c.capacity != nil {
 		if c.capacity.now != nil {

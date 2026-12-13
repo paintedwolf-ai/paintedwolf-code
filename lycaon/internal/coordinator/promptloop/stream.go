@@ -575,13 +575,22 @@ func (l *modelTurn) collectPromptStream(
 	}
 	streamCtx, cancelStall := context.WithCancelCause(streamCtx)
 	defer cancelStall(nil)
+	streamCtx = providerretry.WithDeliveryBudget(streamCtx)
 
 	ch, err := client.Stream(streamCtx, req)
 	if ctx.Err() != nil {
 		err = context.Cause(ctx)
 	}
 	if err != nil {
-		l.voidCostReceipt(context.WithoutCancel(ctx), callID)
+		// Never claim zero cost when a request was written on the wire with an
+		// uncertain outcome (header timeout or cancellation after write).
+		silent, isSilent := failure.AsProviderSilent(err)
+		writes := providerretry.RequestDeliveryBudget(streamCtx, nil).Snapshot(time.Time{}).Writes
+		if (isSilent && silent.Uncertain()) || writes > 0 {
+			l.markCostReceiptUnknown(context.WithoutCancel(ctx), callID)
+		} else {
+			l.voidCostReceipt(context.WithoutCancel(ctx), callID)
+		}
 		return result, err
 	}
 	ch = modelcall.GuardStreamStall(streamCtx, ch, stall, func() { cancelStall(modelcall.ErrStreamStall) })

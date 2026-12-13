@@ -1,0 +1,273 @@
+package providerhttp
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/llm/providerretry"
+)
+
+func TestStreamingHeaderWaitDelayedHeadersSucceedOnSingleWrite(t *testing.T) {
+	var writes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writes.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		time.Sleep(90 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok-after-delayed-headers"))
+	}))
+	defer srv.Close()
+
+	// Base default is short (30ms), while caller resolves a longer 300ms header wait.
+	client := NewStreamingClient(30 * time.Millisecond)
+	ctx := WithResponseHeaderTimeout(t.Context(), 300*time.Millisecond)
+	resp, err := providerretry.RunProviderAttempts(ctx, providerretry.ProviderAttempt{
+		ProviderID: "fixture",
+		Model:      "opaque-model",
+		Policy: providerretry.ProviderHTTPRetry{
+			Statuses: []int{429},
+			Capacity: &providerretry.ProviderCapacityMapping{Statuses: []int{503}},
+		},
+		Send: func(sendCtx context.Context) (*http.Response, error) {
+			req, err := http.NewRequestWithContext(sendCtx, http.MethodPost, srv.URL, strings.NewReader(`{"hello":"world"}`))
+			if err != nil {
+				return nil, err
+			}
+			return client.Do(req)
+		},
+	})
+	if err != nil {
+		t.Fatalf("delayed headers within caller bound failed: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if string(body) != "ok-after-delayed-headers" {
+		t.Fatalf("body = %q", string(body))
+	}
+	if writes.Load() != 1 {
+		t.Fatalf("writes = %d, want 1", writes.Load())
+	}
+}
+
+func TestStreamingHeaderExpiryTerminatesWithUncertainDeliveryAndZeroReplay(t *testing.T) {
+	var writes atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writes.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer func() {
+		close(release)
+		srv.Close()
+	}()
+
+	client := NewStreamingClient(time.Minute)
+	ctx := WithResponseHeaderTimeout(t.Context(), 60*time.Millisecond)
+	_, err := providerretry.RunProviderAttempts(ctx, providerretry.ProviderAttempt{
+		ProviderID: "fixture",
+		Model:      "opaque-model",
+		Policy: providerretry.ProviderHTTPRetry{
+			Statuses: []int{429},
+			Capacity: &providerretry.ProviderCapacityMapping{Statuses: []int{503}},
+			// Even with transport retries enabled, written-but-unanswered silence must NOT replay.
+			Transport: &providerretry.ProviderTransportRetry{
+				MaxRetries: 2,
+				MaxWaitMs:  50,
+				BackoffMs:  []int{1, 1},
+			},
+		},
+		Send: func(sendCtx context.Context) (*http.Response, error) {
+			req, err := http.NewRequestWithContext(sendCtx, http.MethodPost, srv.URL, strings.NewReader(`{"hello":"world"}`))
+			if err != nil {
+				return nil, err
+			}
+			return client.Do(req)
+		},
+	})
+	silent, ok := failure.AsProviderSilent(err)
+	if !ok {
+		t.Fatalf("err = %v, want ProviderSilentError", err)
+	}
+	if !silent.Uncertain() || !silent.UncertainDelivery {
+		t.Fatalf("silent error must mark uncertain delivery: %+v", silent)
+	}
+	if !errors.Is(err, ErrResponseHeaderTimeout) {
+		t.Fatalf("err = %v, want wrapped ErrResponseHeaderTimeout", err)
+	}
+	if writes.Load() != 1 || silent.Writes != 1 || silent.Attempts != 1 {
+		t.Fatalf("writes=%d silent.Writes=%d silent.Attempts=%d, want 1/1/1 (zero automated replay)", writes.Load(), silent.Writes, silent.Attempts)
+	}
+}
+
+func TestStreamingHeaderWaitCancellationShorterParentPreWriteAndSilentBody(t *testing.T) {
+	t.Run("caller cancellation stops header wait promptly", func(t *testing.T) {
+		release := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}))
+		defer func() {
+			close(release)
+			srv.Close()
+		}()
+
+		client := NewStreamingClient(time.Minute)
+		ctx, cancel := context.WithCancel(WithResponseHeaderTimeout(t.Context(), 5*time.Minute))
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			cancel()
+		}()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("hi"))
+		_, err := client.Do(req)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+	})
+
+	t.Run("shorter parent deadline beats longer header timeout", func(t *testing.T) {
+		release := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}))
+		defer func() {
+			close(release)
+			srv.Close()
+		}()
+
+		client := NewStreamingClient(time.Minute)
+		ctx, cancel := context.WithTimeout(WithResponseHeaderTimeout(t.Context(), 5*time.Minute), 40*time.Millisecond)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("hi"))
+		_, err := client.Do(req)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+		}
+	})
+
+	t.Run("pre-write refused endpoint is unreachable not silent", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		url := srv.URL
+		srv.Close()
+
+		client := NewStreamingClient(50 * time.Millisecond)
+		_, err := providerretry.RunProviderAttempts(WithResponseHeaderTimeout(t.Context(), 5*time.Minute), providerretry.ProviderAttempt{
+			ProviderID: "fixture",
+			Model:      "m",
+			Policy: providerretry.ProviderHTTPRetry{
+				Statuses:  []int{429},
+				Transport: &providerretry.ProviderTransportRetry{MaxRetries: 0},
+			},
+			Send: func(sendCtx context.Context) (*http.Response, error) {
+				req, _ := http.NewRequestWithContext(sendCtx, http.MethodPost, url, strings.NewReader("hi"))
+				return client.Do(req)
+			},
+		})
+		if _, ok := failure.AsProviderUnreachable(err); !ok {
+			t.Fatalf("err = %v, want ProviderUnreachableError", err)
+		}
+		if _, ok := failure.AsProviderSilent(err); ok {
+			t.Fatalf("pre-write failure must not be classified as ProviderSilentError: %v", err)
+		}
+	})
+
+	t.Run("timely headers followed by slow body are not killed by header timeout", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			// Wait longer than the 50ms header timeout before sending body bytes.
+			time.Sleep(110 * time.Millisecond)
+			_, _ = w.Write([]byte("stream-body-after-headers"))
+		}))
+		defer srv.Close()
+
+		client := NewStreamingClient(50 * time.Millisecond)
+		req, _ := http.NewRequestWithContext(WithResponseHeaderTimeout(t.Context(), 50*time.Millisecond), http.MethodPost, srv.URL, strings.NewReader("hi"))
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("timely headers failed: %v", err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("body read killed by header timer: %v", err)
+		}
+		if string(body) != "stream-body-after-headers" {
+			t.Fatalf("body = %q", string(body))
+		}
+	})
+}
+
+func TestSharedStreamingTransportSupportsSimultaneousShortAndLongCallers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-time.After(110 * time.Millisecond):
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("served"))
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+
+	// One shared client/transport pool used concurrently by a short caller (35ms) and a long caller (300ms).
+	shared := NewStreamingClient(time.Minute)
+
+	var wg sync.WaitGroup
+	var shortErr, longErr error
+	var longBody string
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		ctx := WithResponseHeaderTimeout(t.Context(), 35*time.Millisecond)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("short"))
+		resp, err := shared.Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		shortErr = err
+	}()
+	go func() {
+		defer wg.Done()
+		ctx := WithResponseHeaderTimeout(t.Context(), 300*time.Millisecond)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("long"))
+		resp, err := shared.Do(req)
+		if err != nil {
+			longErr = err
+			return
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		longBody = string(b)
+	}()
+	wg.Wait()
+
+	if !errors.Is(shortErr, ErrResponseHeaderTimeout) {
+		t.Fatalf("short caller err = %v, want ErrResponseHeaderTimeout", shortErr)
+	}
+	if longErr != nil || longBody != "served" {
+		t.Fatalf("long caller err=%v body=%q, want nil/served", longErr, longBody)
+	}
+}

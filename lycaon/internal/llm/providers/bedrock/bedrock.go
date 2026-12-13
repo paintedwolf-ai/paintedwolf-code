@@ -132,7 +132,7 @@ func (p *Provider) ensureClient(ctx context.Context) (*bedrockruntime.Client, er
 // observed request.
 func (p *Provider) runtimeOptions() []func(*bedrockruntime.Options) {
 	return append(providerauth.BedrockRuntimeOptions(p.apiKey), func(o *bedrockruntime.Options) {
-		o.HTTPClient = providerhttp.NewStreamingClient(p.profile.CompleteResponseHeaderTimeout)
+		o.HTTPClient = providerhttp.NewCompleteClient(p.profile.CompleteResponseHeaderTimeout)
 		o.Retryer = aws.NopRetryer{}
 	})
 }
