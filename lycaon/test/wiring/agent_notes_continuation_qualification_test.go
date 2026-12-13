@@ -961,8 +961,12 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	recallCtx := toolreach.WithRequest(reopenCtx, promptstest.StockToolReach(t, recall.ToolName))
 	detailedRec := *reopenedView.Continuation
 	detailedRec.Window = 32768
+	detailedRec.RenderTokens = 0
 	renderedRecord, err := compaction.RenderContinuation(recallCtx, &detailedRec, true, 0)
 	testutil.FailErr(t, "render continuation record after reopen", err)
+	if detailedRec.Level != "detailed" {
+		t.Fatalf("detailed continuation level = %q, want detailed", detailedRec.Level)
+	}
 
 	// Unavailable CT05/CT09 routes must never be advertised.
 	for _, forbidden := range []string{"result_file", "output_view", "read_result"} {
