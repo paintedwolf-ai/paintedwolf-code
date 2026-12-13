@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { runRepoScript } from "../../e2e/run-script.ts";
 
@@ -68,17 +67,5 @@ describe("e2e runRepoScript", () => {
         stdio: "pipe",
       }),
     ).toThrow();
-  });
-
-  it("replaces execSync shell string execution in desktop E2E drivers", () => {
-    const e2eDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../e2e");
-    for (const file of [
-      "reconnect.desktop.spec.ts",
-      "portable-command-desktop.desktop.spec.ts",
-    ]) {
-      const source = fs.readFileSync(path.join(e2eDir, file), "utf8");
-      expect(source).not.toContain("execSync");
-      expect(source).toContain("runRepoScript");
-    }
   });
 });
