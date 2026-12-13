@@ -1,17 +1,12 @@
 package anthropic
 
 import (
-	"strings"
-
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/llm/providerwire"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// attachWireProvenance records how req.Messages and req.Tools project onto
-// Anthropic's system blocks and coalesced role-alternating message content
-// blocks (including 1:N splits, N:1 merges, and provider-inserted blocks).
-func attachWireProvenance(req *modelcall.CompletionRequest) {
+// attachWireProvenanceFromOrigins records WireBlocks directly from the exact
+// system[] and messages[].content[] blocks emitted by projectMessagesWithOrigins.
+func attachWireProvenanceFromOrigins(req *modelcall.CompletionRequest, sysOrigins []int, msgOrigins []anthropicBlockOrigin) {
 	if req == nil || req.Provenance == nil {
 		return
 	}
@@ -31,88 +26,36 @@ func attachWireProvenance(req *modelcall.CompletionRequest) {
 		}
 	}
 
-	preambleEnd := providerwire.SystemPreambleEnd(req.Messages)
-	sysBlockIdx := 0
-	msgIdx := -1
-	blockIdx := 0
-	lastRole := ""
+	for sysIdx, srcIdx := range sysOrigins {
+		blocks = append(blocks, modelcall.WireBlockProvenance{
+			Section:      modelcall.ModelInputSystem,
+			MessageIndex: -1,
+			BlockIndex:   sysIdx,
+			Sources:      prov.SpansForMessageIndices(srcIdx),
+		})
+	}
 
-	addMsgBlock := func(role string, origIdx int, partIdx, partCount int) {
-		if msgIdx < 0 || lastRole != role {
-			msgIdx++
-			blockIdx = 0
-			lastRole = role
-		}
-		spans := prov.SpansForMessageIndices(origIdx)
+	partCounts := make(map[int]int, len(msgOrigins))
+	for _, o := range msgOrigins {
+		partCounts[o.SourceIndex]++
+	}
+	partSeen := make(map[int]int, len(msgOrigins))
+	for _, o := range msgOrigins {
+		spans := prov.SpansForMessageIndices(o.SourceIndex)
+		partIdx := partSeen[o.SourceIndex]
+		partSeen[o.SourceIndex]++
+		partCount := partCounts[o.SourceIndex]
 		for i := range spans {
 			spans[i].PartIndex = partIdx
 			spans[i].PartCount = partCount
 		}
 		blocks = append(blocks, modelcall.WireBlockProvenance{
 			Section:      modelcall.ModelInputMessage,
-			MessageIndex: msgIdx,
-			BlockIndex:   blockIdx,
+			Role:         o.Role,
+			MessageIndex: o.MsgIndex,
+			BlockIndex:   o.BlockIndex,
 			Sources:      spans,
 		})
-		blockIdx++
-	}
-
-	for i, m := range req.Messages {
-		switch m.Role {
-		case api.MessageRoleSystem:
-			if strings.TrimSpace(m.Content) == "" {
-				continue
-			}
-			if i < preambleEnd {
-				blocks = append(blocks, modelcall.WireBlockProvenance{
-					Section:      modelcall.ModelInputSystem,
-					MessageIndex: -1,
-					BlockIndex:   sysBlockIdx,
-					Sources:      prov.SpansForMessageIndices(i),
-				})
-				sysBlockIdx++
-			} else {
-				addMsgBlock("user", i, 0, 1)
-			}
-		case api.MessageRoleAssistant:
-			parts := 0
-			if m.Content != "" {
-				parts++
-			}
-			parts += len(m.ToolCalls)
-			if parts == 0 {
-				continue
-			}
-			p := 0
-			if m.Content != "" {
-				addMsgBlock("assistant", i, p, parts)
-				p++
-			}
-			for range m.ToolCalls {
-				addMsgBlock("assistant", i, p, parts)
-				p++
-			}
-		case api.MessageRoleTool:
-			addMsgBlock("user", i, 0, 1)
-		default:
-			parts := 0
-			if m.Content != "" {
-				parts++
-			}
-			parts += len(m.ArtifactIDs)
-			if parts == 0 {
-				continue
-			}
-			p := 0
-			if m.Content != "" {
-				addMsgBlock("user", i, p, parts)
-				p++
-			}
-			for range m.ArtifactIDs {
-				addMsgBlock("user", i, p, parts)
-				p++
-			}
-		}
 	}
 
 	prov.WireBlocks = blocks

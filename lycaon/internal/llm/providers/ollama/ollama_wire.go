@@ -81,9 +81,15 @@ type MessageProjection struct {
 }
 
 func ProjectMessages(msgs []api.Message, projection MessageProjection) []ollamaChatMessage {
+	out, _ := projectMessagesWithOrigins(msgs, projection)
+	return out
+}
+
+func projectMessagesWithOrigins(msgs []api.Message, projection MessageProjection) ([]ollamaChatMessage, []providerwire.SequentialWireMessage) {
 	msgs = providerwire.ProjectReasoning(msgs, projection.ProviderID, projection.Model, providerwire.ReasoningReplayCurrentToolLoop)
-	msgs = providerwire.SystemPreamble(msgs)
-	out := make([]ollamaChatMessage, 0, len(msgs))
+	merged, preOrigins := providerwire.SystemPreambleWithProvenance(msgs)
+	out := make([]ollamaChatMessage, 0, len(merged))
+	entries := make([]providerwire.SequentialWireMessage, 0, len(merged))
 	// Model templates render images on user turns, so a run of tool results
 	// is followed by one user message carrying their images.
 	var toolImages ollamaChatMessage
@@ -91,10 +97,14 @@ func ProjectMessages(msgs []api.Message, projection MessageProjection) []ollamaC
 		if len(toolImages.Images) > 0 {
 			toolImages.Role = "user"
 			out = append(out, toolImages)
+			entries = append(entries, providerwire.SequentialWireMessage{
+				PartCount:        1,
+				ProviderInserted: true,
+			})
 		}
 		toolImages = ollamaChatMessage{}
 	}
-	for _, m := range msgs {
+	for i, m := range merged {
 		// Replaying a note's UI echo as assistant text invites a continuation.
 		if api.IsAgentNoteMessage(m) {
 			continue
@@ -102,6 +112,7 @@ func ProjectMessages(msgs []api.Message, projection MessageProjection) []ollamaC
 		if m.Role != api.MessageRoleTool {
 			flushToolImages()
 		}
+		orig := preOrigins[i]
 		switch m.Role {
 		case api.MessageRoleAssistant:
 			wMsg := ollamaChatMessage{Role: "assistant", Content: m.Content}
@@ -114,6 +125,7 @@ func ProjectMessages(msgs []api.Message, projection MessageProjection) []ollamaC
 				})
 			}
 			out = append(out, wMsg)
+			entries = append(entries, providerwire.SequentialWireMessage{OriginIndices: orig, PartCount: 1})
 		case api.MessageRoleTool:
 			content := m.Content
 			toolName := ""
@@ -124,12 +136,31 @@ func ProjectMessages(msgs []api.Message, projection MessageProjection) []ollamaC
 				content = m.ToolResult.Content
 			}
 			out = append(out, ollamaChatMessage{Role: "tool", Content: content, ToolName: toolName})
+			entry := providerwire.SequentialWireMessage{OriginIndices: orig, PartCount: 1}
+			if len(orig) > 1 {
+				expected := ollamaChatMessage{
+					Role:     "tool",
+					Content:  providerwire.MergedMessageText(msgs, orig),
+					ToolName: toolName,
+				}
+				entry.ExpectedMergedDigest = modelcall.CanonicalMessageDigest(expected)
+			}
+			entries = append(entries, entry)
 			if image, ok := providerwire.ToolResultImage(m); ok {
 				toolImages.Content = strings.TrimSpace(toolImages.Content + "\n\n" + providerwire.ToolImageCaption(m, ""))
 				toolImages.Images = append(toolImages.Images, image.Base64)
 			}
 		case api.MessageRoleSystem:
 			out = append(out, ollamaChatMessage{Role: "system", Content: m.Content})
+			entry := providerwire.SequentialWireMessage{OriginIndices: orig, PartCount: 1}
+			if len(orig) > 1 {
+				expected := ollamaChatMessage{
+					Role:    "system",
+					Content: providerwire.MergedMessageText(msgs, orig),
+				}
+				entry.ExpectedMergedDigest = modelcall.CanonicalMessageDigest(expected)
+			}
+			entries = append(entries, entry)
 		default:
 			wire := ollamaChatMessage{Role: "user", Content: m.Content}
 			if projection.Vision {
@@ -141,10 +172,11 @@ func ProjectMessages(msgs []api.Message, projection MessageProjection) []ollamaC
 				}
 			}
 			out = append(out, wire)
+			entries = append(entries, providerwire.SequentialWireMessage{OriginIndices: orig, PartCount: 1})
 		}
 	}
 	flushToolImages()
-	return out
+	return out, entries
 }
 
 func toolsToOllama(toolMetas []tools.ToolMeta) []ollamaTool {

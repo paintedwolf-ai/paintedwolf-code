@@ -146,8 +146,9 @@ func TestBedrockMergedSystemStampsPerSourceFragmentDigests(t *testing.T) {
 	req2.Messages[0].Content = "core-v2\n"
 	req2.Provenance = req1.Provenance.Clone()
 
-	attachBedrockWireProvenance(&req1)
-	attachBedrockWireProvenance(&req2)
+	p := New("bedrock-merge", "us-east-1", "", []modelinfo.Entry{{ID: "anthropic.claude-sonnet-4-6-v1:0"}})
+	p.buildConverseInputWithProvenance(&req1, "anthropic.claude-sonnet-4-6-v1:0")
+	p.buildConverseInputWithProvenance(&req2, "anthropic.claude-sonnet-4-6-v1:0")
 
 	// Verify ExpectedMergedDigest matches exact Bedrock wire JSON (preserving trailing newlines).
 	cap1 := &modelcall.RequestControlCapture{}

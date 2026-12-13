@@ -74,15 +74,22 @@ func (p *Provider) Profile() providerprofile.Profile { return p.profile }
 
 // Prepare projects a completion onto the block-structured wire.
 func (p *Provider) Prepare(req modelcall.CompletionRequest, stream bool) Request {
-	model := p.ResolveModel(req)
+	return p.prepareWithProvenance(&req, stream)
+}
+
+func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, stream bool) Request {
+	model := p.ResolveModel(*req)
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
-	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	proj := providerwire.ProjectPromptCache(req, p.profile.PromptCache, entry.EffectiveCapabilities())
+	preparedMsgs := providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
+	projReq := *req
+	projReq.Messages = preparedMsgs
+	proj := providerwire.ProjectPromptCache(projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
 	breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
-	system, messages := ProjectMessages(req.Messages, breakpoints, vision, req.Debug.SessionID, p.id, model)
+	system, messages, sysOrigins, msgOrigins := projectMessagesWithOrigins(preparedMsgs, breakpoints, vision, req.Debug.SessionID, p.id, model)
+	attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
 
-	out := p.resolveRequestControls(req, model)
+	out := p.resolveRequestControls(projReq, model)
 	out.System = system
 	out.Messages = messages
 	out.Stream = stream
@@ -112,8 +119,7 @@ func (p *Provider) newHTTPRequest(ctx context.Context, body []byte) (*http.Reque
 }
 
 func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	attachWireProvenance(&req)
-	body, err := literaljson.Marshal(p.Prepare(req, false))
+	body, err := literaljson.Marshal(p.prepareWithProvenance(&req, false))
 	if err != nil {
 		return nil, err
 	}
@@ -151,8 +157,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 }
 
 func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	attachWireProvenance(&req)
-	body, err := literaljson.Marshal(p.Prepare(req, true))
+	body, err := literaljson.Marshal(p.prepareWithProvenance(&req, true))
 	if err != nil {
 		return nil, err
 	}

@@ -46,6 +46,23 @@ type promptCacheHitTracker struct {
 
 var globalPromptCacheHitTracker promptCacheHitTracker
 
+// PromptCacheLedger provides an isolated per-caller prompt-cache break ledger
+// backed by the same tracker semantics as production telemetry.
+type PromptCacheLedger struct {
+	tracker promptCacheHitTracker
+}
+
+// NewPromptCacheLedger returns a fresh isolated prompt-cache break ledger.
+func NewPromptCacheLedger() *PromptCacheLedger {
+	return &PromptCacheLedger{}
+}
+
+// Observe records one request dispatch against this ledger and returns its
+// typed semantic-change and physical-write observation.
+func (l *PromptCacheLedger) Observe(scope observability.PromptCacheScope, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, usage modelcall.TokenUsage, started, finished time.Time, failed bool) observability.PromptCacheObservation {
+	return l.tracker.note(scope, req, policy, usage, started, finished, failed)
+}
+
 func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, usage modelcall.TokenUsage, started, finished time.Time, failed bool) observability.PromptCacheObservation {
 	identity := cacheRequestIdentity(req, policy)
 	if req.Provenance != nil {

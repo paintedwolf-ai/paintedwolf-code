@@ -244,3 +244,39 @@ func canonicalizeJSON(raw []byte) ([]byte, bool) {
 	}
 	return out, true
 }
+
+// CanonicalMessageDigest returns the SHA-256 digest of a serialized wire
+// message using the same JSON canonicalization as populateWireBlockDigests.
+func CanonicalMessageDigest(msg any) [sha256.Size]byte {
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		return [sha256.Size]byte{}
+	}
+	norm, ok := canonicalizeJSON(raw)
+	if !ok {
+		return [sha256.Size]byte{}
+	}
+	return sha256.Sum256(norm)
+}
+
+// CanonicalPartDigest returns the SHA-256 digest of a single content part
+// wrapped with its message envelope using the same framing and canonicalization
+// as populateWireBlockDigests.
+func CanonicalPartDigest(envelope map[string]any, part any) [sha256.Size]byte {
+	partRaw, err := json.Marshal(part)
+	if err != nil {
+		return [sha256.Size]byte{}
+	}
+	partNorm, ok := canonicalizeJSON(partRaw)
+	if !ok {
+		return [sha256.Size]byte{}
+	}
+	envRaw := make(map[string]json.RawMessage, len(envelope))
+	for k, v := range envelope {
+		if b, err := json.Marshal(v); err == nil {
+			envRaw[k] = json.RawMessage(b)
+		}
+	}
+	framed := wrapPartWithEnvelope(envRaw, partNorm)
+	return sha256.Sum256(framed)
+}

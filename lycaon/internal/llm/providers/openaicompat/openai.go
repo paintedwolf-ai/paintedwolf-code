@@ -146,8 +146,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 }
 
 func (p *Provider) completeWithGuards(ctx context.Context, req modelcall.CompletionRequest, opts controlOpts) (*modelcall.Completion, error) {
-	attachWireProvenance(&req)
-	body, err := encodeChatCompletionRequest(req, p, false, opts)
+	body, err := encodeChatCompletionRequestWithProvenance(&req, p, false, opts)
 	if err != nil {
 		return nil, err
 	}

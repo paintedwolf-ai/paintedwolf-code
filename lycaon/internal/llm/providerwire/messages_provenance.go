@@ -2,6 +2,7 @@ package providerwire
 
 import (
 	"context"
+	"crypto/sha256"
 	"net/http"
 	"strings"
 	"time"
@@ -92,19 +93,65 @@ func RecordHTTPAttempt(
 	return resp, seq, err
 }
 
+// SequentialWireMessage describes one emitted message in a sequential chat
+// dialect (OpenAI-compatible or Ollama) for exact wire-block provenance.
+type SequentialWireMessage struct {
+	OriginIndices        []int
+	PartCount            int
+	ProviderInserted     bool
+	ExpectedMergedDigest [sha256.Size]byte
+}
+
+// MergedMessageText reconstructs the exact merged text that
+// SystemPreambleWithProvenance produces for origIndices from rawMsgs.
+func MergedMessageText(rawMsgs []api.Message, origIndices []int) string {
+	if len(origIndices) == 0 {
+		return ""
+	}
+	firstIdx := origIndices[0]
+	if firstIdx < 0 || firstIdx >= len(rawMsgs) {
+		return ""
+	}
+	first := rawMsgs[firstIdx]
+	if first.Role == api.MessageRoleSystem {
+		parts := make([]string, 0, len(origIndices))
+		for _, idx := range origIndices {
+			if idx >= 0 && idx < len(rawMsgs) {
+				parts = append(parts, rawMsgs[idx].Content)
+			}
+		}
+		return strings.Join(parts, "\n\n")
+	}
+	text := messageFragmentText(first)
+	for _, idx := range origIndices[1:] {
+		if idx >= 0 && idx < len(rawMsgs) {
+			text = joinContent(text, rawMsgs[idx].Content)
+		}
+	}
+	return text
+}
+
+func messageFragmentText(m api.Message) string {
+	if m.Role == api.MessageRoleTool && m.Content == "" && m.ToolResult != nil {
+		return m.ToolResult.Content
+	}
+	return m.Content
+}
+
 // BuildSequentialWireBlocks builds WireBlockProvenance entries for an adapter
-// whose wire messages map via origins[wireIdx] -> original message indices,
-// plus optional tool entries.
+// whose emitted wire messages map via entries[wireIdx], preserving N:1 merges
+// (with per-source FragmentDigest and ExpectedMergedDigest), 1:N multi-part
+// messages (BlockIndex 0..PartCount-1), and ProviderInserted messages.
 func BuildSequentialWireBlocks(
 	prov *modelcall.PromptProvenance,
+	rawMsgs []api.Message,
 	toolCount int,
-	origins [][]int,
-	providerInserted map[int]bool,
+	entries []SequentialWireMessage,
 ) []modelcall.WireBlockProvenance {
 	if prov == nil {
 		return nil
 	}
-	blocks := make([]modelcall.WireBlockProvenance, 0, toolCount+len(origins))
+	blocks := make([]modelcall.WireBlockProvenance, 0, toolCount+len(entries))
 	toolSources := make([]modelcall.PromptSourceEntry, 0, toolCount)
 	for _, src := range prov.Sources {
 		if src.Tier == modelcall.PromptSourceTierTools {
@@ -127,22 +174,52 @@ func BuildSequentialWireBlocks(
 			Sources:      spans,
 		})
 	}
-	for msgIdx, origIndices := range origins {
-		if providerInserted[msgIdx] || len(origIndices) == 0 {
-			blocks = append(blocks, modelcall.WireBlockProvenance{
-				Section:          modelcall.ModelInputMessage,
-				MessageIndex:     msgIdx,
-				BlockIndex:       0,
-				ProviderInserted: true,
-			})
+	for msgIdx, entry := range entries {
+		partCount := entry.PartCount
+		if partCount < 1 {
+			partCount = 1
+		}
+		if entry.ProviderInserted || len(entry.OriginIndices) == 0 {
+			for p := range partCount {
+				blocks = append(blocks, modelcall.WireBlockProvenance{
+					Section:          modelcall.ModelInputMessage,
+					MessageIndex:     msgIdx,
+					BlockIndex:       p,
+					ProviderInserted: true,
+				})
+			}
 			continue
 		}
-		blocks = append(blocks, modelcall.WireBlockProvenance{
-			Section:      modelcall.ModelInputMessage,
-			MessageIndex: msgIdx,
-			BlockIndex:   0,
-			Sources:      prov.SpansForMessageIndices(origIndices...),
-		})
+		for p := range partCount {
+			origForPart := entry.OriginIndices
+			// In a folded tool+system message with an inline image part,
+			// only BlockIndex 0 carries the merged text; later parts belong
+			// solely to the primary tool message.
+			if p > 0 && len(origForPart) > 1 {
+				origForPart = origForPart[:1]
+			}
+			spans := prov.SpansForMessageIndices(origForPart...)
+			for i := range spans {
+				spans[i].PartIndex = p
+				spans[i].PartCount = partCount
+				if len(spans) > 1 {
+					if idx := spans[i].MessageIndex; idx >= 0 && idx < len(rawMsgs) {
+						spans[i].FragmentDigest = sha256.Sum256([]byte(messageFragmentText(rawMsgs[idx])))
+					}
+				}
+			}
+			var expectedMerged [sha256.Size]byte
+			if p == 0 && len(spans) > 1 {
+				expectedMerged = entry.ExpectedMergedDigest
+			}
+			blocks = append(blocks, modelcall.WireBlockProvenance{
+				Section:              modelcall.ModelInputMessage,
+				MessageIndex:         msgIdx,
+				BlockIndex:           p,
+				Sources:              spans,
+				ExpectedMergedDigest: expectedMerged,
+			})
+		}
 	}
 	return blocks
 }

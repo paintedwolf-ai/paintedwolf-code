@@ -6,38 +6,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// attachWireProvenance maps req.Messages through SystemPreambleWithProvenance
-// (preserving N:1 merges and tool-system folds) and records any synthetic
-// tool-image user messages as ProviderInserted.
-func attachWireProvenance(req *modelcall.CompletionRequest) {
+// attachWireProvenanceFromOrigins builds WireBlocks directly from the exact
+// messages emitted by projectMessagesWithOrigins (including prepared tool-result
+// image turns, N:1 preamble merges, and tool-system folds with fragment digests).
+func attachWireProvenanceFromOrigins(req *modelcall.CompletionRequest, preparedMsgs []api.Message, entries []providerwire.SequentialWireMessage) {
 	if req == nil || req.Provenance == nil {
 		return
 	}
 	prov := req.Provenance.Clone()
-	merged, origins := providerwire.SystemPreambleWithProvenance(req.Messages)
-	var finalOrigins [][]int
-	inserted := make(map[int]bool)
-	hasToolImages := false
-	flushImages := func() {
-		if hasToolImages {
-			inserted[len(finalOrigins)] = true
-			finalOrigins = append(finalOrigins, nil)
-			hasToolImages = false
-		}
-	}
-	for i, m := range merged {
-		if api.IsAgentNoteMessage(m) {
-			continue
-		}
-		if m.Role != api.MessageRoleTool {
-			flushImages()
-		}
-		finalOrigins = append(finalOrigins, origins[i])
-		if m.Role == api.MessageRoleTool && m.ToolResult != nil && m.ToolResult.Visual != nil && m.ToolResult.Visual.Perceive {
-			hasToolImages = true
-		}
-	}
-	flushImages()
-	prov.WireBlocks = providerwire.BuildSequentialWireBlocks(prov, len(req.Tools), finalOrigins, inserted)
+	prov.WireBlocks = providerwire.BuildSequentialWireBlocks(prov, preparedMsgs, len(req.Tools), entries)
 	req.Provenance = prov
 }

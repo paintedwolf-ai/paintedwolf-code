@@ -3,16 +3,18 @@ package openaicompat
 import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// attachWireProvenance projects req.Messages through SystemPreambleWithProvenance
-// (preserving N:1 preamble merges and tool-system folds) onto WireBlocks.
-func attachWireProvenance(req *modelcall.CompletionRequest) {
+// attachWireProvenanceFromOrigins records WireBlocks directly from the exact
+// messages and content parts emitted by projectMessagesWithOrigins (including
+// N:1 preamble merges, tool-system folds with fragment digests, multi-part
+// content arrays, and provider-inserted tool-image user turns).
+func attachWireProvenanceFromOrigins(req *modelcall.CompletionRequest, rawMsgs []api.Message, entries []providerwire.SequentialWireMessage) {
 	if req == nil || req.Provenance == nil {
 		return
 	}
 	prov := req.Provenance.Clone()
-	_, origins := providerwire.SystemPreambleWithProvenance(req.Messages)
-	prov.WireBlocks = providerwire.BuildSequentialWireBlocks(prov, len(req.Tools), origins, nil)
+	prov.WireBlocks = providerwire.BuildSequentialWireBlocks(prov, rawMsgs, len(req.Tools), entries)
 	req.Provenance = prov
 }

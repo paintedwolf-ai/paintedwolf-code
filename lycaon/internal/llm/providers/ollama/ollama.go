@@ -195,7 +195,11 @@ type ollamaSizing struct {
 // Prepare validates context fit, assembles the native payload, and prefers the
 // context of a runner already loaded for the model.
 func (p *Provider) Prepare(ctx context.Context, req modelcall.CompletionRequest, stream bool) (Request, int, error) {
-	body, sizing, err := p.assemble(ctx, req, stream)
+	return p.prepareWithProvenance(ctx, &req, stream)
+}
+
+func (p *Provider) prepareWithProvenance(ctx context.Context, req *modelcall.CompletionRequest, stream bool) (Request, int, error) {
+	body, sizing, err := p.assembleWithProvenance(ctx, req, stream)
 	if err != nil {
 		return Request{}, sizing.promptTokens, err
 	}
@@ -230,13 +234,20 @@ func (p *Provider) RenderRequest(ctx context.Context, req modelcall.CompletionRe
 // assemble builds the native payload and validates context fit. It contacts
 // the server only when the model declares no context window.
 func (p *Provider) assemble(ctx context.Context, req modelcall.CompletionRequest, stream bool) (Request, ollamaSizing, error) {
-	model := p.ResolveModel(req)
+	return p.assembleWithProvenance(ctx, &req, stream)
+}
+
+func (p *Provider) assembleWithProvenance(ctx context.Context, req *modelcall.CompletionRequest, stream bool) (Request, ollamaSizing, error) {
+	model := p.ResolveModel(*req)
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
-	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	temperature, numPredict := p.resolveControls(req, model)
-	messages := ProjectMessages(req.Messages, MessageProjection{Vision: vision, SessionID: req.Debug.SessionID, ProviderID: p.id, Model: model})
-	callableTools := ollamaCallableTools(req)
+	preparedMsgs := providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
+	projReq := *req
+	projReq.Messages = preparedMsgs
+	temperature, numPredict := p.resolveControls(projReq, model)
+	messages, wireEntries := projectMessagesWithOrigins(preparedMsgs, MessageProjection{Vision: vision, SessionID: req.Debug.SessionID, ProviderID: p.id, Model: model})
+	attachWireProvenanceFromOrigins(req, preparedMsgs, wireEntries)
+	callableTools := ollamaCallableTools(projReq)
 	promptTokens := estimatePromptTokens(messages, callableTools)
 	projectedPromptTokens := p.projectPromptTokens(model, promptTokens)
 	maxContext := p.ContextLimit(ctx, model)
@@ -272,7 +283,7 @@ func (p *Provider) assemble(ctx context.Context, req modelcall.CompletionRequest
 		Messages:  messages,
 		Tools:     callableTools,
 		Stream:    stream,
-		KeepAlive: providerwire.ProjectPromptCache(req, p.profile.PromptCache, modelinfo.ModelCapabilities{}).KeepAlive,
+		KeepAlive: providerwire.ProjectPromptCache(projReq, p.profile.PromptCache, modelinfo.ModelCapabilities{}).KeepAlive,
 		Options: ollamaOptions{
 			NumCtx:      numCtx,
 			NumPredict:  numPredict,
@@ -280,7 +291,7 @@ func (p *Provider) assemble(ctx context.Context, req modelcall.CompletionRequest
 		},
 		Format: modelcall.ResponseFormatToOllama(req.ResponseFormat),
 	}
-	body.Think = p.resolveThink(req, model)
+	body.Think = p.resolveThink(projReq, model)
 	return body, sizing, nil
 }
 
@@ -322,8 +333,7 @@ func (p *Provider) postWithHTTPRetry(ctx context.Context, client *http.Client, p
 }
 
 func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	attachWireProvenance(&req)
-	payload, promptEst, err := p.Prepare(ctx, req, false)
+	payload, promptEst, err := p.prepareWithProvenance(ctx, &req, false)
 	if err != nil {
 		return nil, err
 	}
@@ -374,8 +384,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 }
 
 func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	attachWireProvenance(&req)
-	payload, promptEst, err := p.Prepare(ctx, req, true)
+	payload, promptEst, err := p.prepareWithProvenance(ctx, &req, true)
 	if err != nil {
 		return nil, err
 	}

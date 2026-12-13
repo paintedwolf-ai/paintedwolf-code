@@ -9,7 +9,7 @@ import (
 )
 
 func (p *Provider) streamAttempt(ctx context.Context, req modelcall.CompletionRequest, opts controlOpts) (<-chan modelcall.StreamChunk, error) {
-	body, err := encodeChatCompletionRequest(req, p, true, opts)
+	body, err := encodeChatCompletionRequestWithProvenance(&req, p, true, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -18,7 +18,6 @@ func (p *Provider) streamAttempt(ctx context.Context, req modelcall.CompletionRe
 }
 
 func (p *Provider) openStreamBody(ctx context.Context, req modelcall.CompletionRequest, body []byte, opts controlOpts) (<-chan modelcall.StreamChunk, error) {
-	attachWireProvenance(&req)
 	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectOpenAICompat, body)
 	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
 	ctx, attemptSlot := modelcall.WithAttemptSeqSlot(ctx)

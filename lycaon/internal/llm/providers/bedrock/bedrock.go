@@ -143,7 +143,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		return nil, err
 	}
 	model := p.ResolveModel(req)
-	input := p.buildConverseInput(req, model)
+	input := p.buildConverseInputWithProvenance(&req, model)
 	ctx, captureBinding := withBedrockCaptureBinding(ctx, req)
 	var lastErr error
 	var fault providerretry.Fault
@@ -318,14 +318,21 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 }
 
 func (p *Provider) buildConverseInput(req modelcall.CompletionRequest, model string) *bedrockruntime.ConverseInput {
+	return p.buildConverseInputWithProvenance(&req, model)
+}
+
+func (p *Provider) buildConverseInputWithProvenance(req *modelcall.CompletionRequest, model string) *bedrockruntime.ConverseInput {
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
-	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
+	preparedMsgs := providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
 	// The model family's policy decides whether checkpoints are sent.
-	req.Model = model
-	proj := providerwire.ProjectPromptCache(req, p.profile.PromptCache, entry.EffectiveCapabilities())
+	projReq := *req
+	projReq.Messages = preparedMsgs
+	projReq.Model = model
+	proj := providerwire.ProjectPromptCache(projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
 	checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
-	system, messages := ProjectMessages(req.Messages, checkpoints, vision, req.Debug.SessionID)
+	system, messages, sysOrigins, msgOrigins := projectMessagesWithOrigins(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
+	attachBedrockWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
 
 	var temperature *float32
 	if entry.ID != "" {
@@ -334,7 +341,7 @@ func (p *Provider) buildConverseInput(req modelcall.CompletionRequest, model str
 			temperature = &t
 		}
 	}
-	maxTokens := modelcall.CompletionTokenLimit(req, entry.MaxTokens, providerprofile.DefaultAnthropicMaxTokens, modelcall.ThinkOff, false)
+	maxTokens := modelcall.CompletionTokenLimit(projReq, entry.MaxTokens, providerprofile.DefaultAnthropicMaxTokens, modelcall.ThinkOff, false)
 	req.RecordBudget(maxTokens, nil, nil)
 
 	input := &bedrockruntime.ConverseInput{
