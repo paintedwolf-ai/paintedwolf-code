@@ -303,7 +303,7 @@ func (c *Catalog) Names() []string { return slices.Clone(c.names) }
 // ModelIDNamespaces returns the unique non-empty model_id_namespace values
 // declared across all kinds in deterministic order.
 func (c *Catalog) ModelIDNamespaces() []ModelIDNamespace {
-	var out []ModelIDNamespace
+	out := make([]ModelIDNamespace, 0)
 	for _, name := range c.names {
 		ns := c.kinds[name].ModelIDNamespace
 		if ns != ModelIDNamespaceNone && !slices.Contains(out, ns) {

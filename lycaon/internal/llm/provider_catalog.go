@@ -291,13 +291,6 @@ func (c *ProviderCatalog) Reload() error {
 	thinkingRules = append(append([]modelinfo.ThinkingRule(nil), localThinking...), thinkingRules...)
 	cutoffRules = append(append([]CutoffRule(nil), localCutoff...), cutoffRules...)
 
-	if namespaces := kinds.ModelIDNamespaces(); len(namespaces) > 0 {
-		modelinfo.SetModelIDNamespaces(namespaces)
-	}
-	modelinfo.SetThinkingRules(thinkingRules)
-	SetModelCutoffRules(cutoffRules)
-	providerprofile.SetPromptCacheRules(promptCacheRules)
-
 	capacity, err := ship.Capacity.Policy()
 	if err != nil {
 		return fmt.Errorf("provider kind catalog: %w", err)
@@ -310,6 +303,9 @@ func (c *ProviderCatalog) Reload() error {
 	}
 
 	c.mu.Lock()
+	modelinfo.SetCatalogRules(kinds.ModelIDNamespaces(), thinkingRules)
+	SetModelCutoffRules(cutoffRules)
+	providerprofile.SetPromptCacheRules(promptCacheRules)
 	c.templates = templates
 	c.entries = entries
 	c.capacity = capacity

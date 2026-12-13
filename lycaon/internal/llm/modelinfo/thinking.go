@@ -2,10 +2,10 @@ package modelinfo
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"slices"
 	"strings"
-	"sync/atomic"
+
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 )
 
 // ThinkingCapabilities declares native controls independently of host policy.
@@ -201,24 +201,24 @@ func (m *ReasoningMarkers) Validate() error {
 	return nil
 }
 
-var modelThinkingRules atomic.Pointer[[]ThinkingRule]
-
 // SetThinkingRules installs the active rule set (local rules first, then
 // shipped — local overrides shipped on the same exact ID or prefix).
 func SetThinkingRules(rules []ThinkingRule) {
-	own := append([]ThinkingRule(nil), rules...)
-	for i := range own {
-		own[i].Models = append([]string(nil), own[i].Models...)
-		own[i].Prefixes = append([]string(nil), own[i].Prefixes...)
-		own[i].LegacyMatch = append([]string(nil), own[i].LegacyMatch...)
-		own[i].Controls = own[i].Controls.Clone()
+	own := cloneThinkingRules(rules)
+	modelRulesWriteMu.Lock()
+	prev := activeModelRules.Load()
+	next := &modelRulesSnapshot{thinking: own}
+	if prev != nil {
+		next.namespacesExplicit = prev.namespacesExplicit
+		next.namespaces = prev.namespaces
 	}
-	modelThinkingRules.Store(&own)
+	activeModelRules.Store(next)
+	modelRulesWriteMu.Unlock()
 }
 
 func ActiveThinkingRules() []ThinkingRule {
-	if p := modelThinkingRules.Load(); p != nil {
-		return *p
+	if snap := activeModelRules.Load(); snap != nil {
+		return snap.thinking
 	}
 	return nil
 }
@@ -340,7 +340,13 @@ func MatchThinkingRuleInFor(ns providerkind.ModelIDNamespace, model string, rule
 // MatchThinkingRule is the model-only fallback when no provider namespace is
 // known; prefer MatchThinkingRuleFor whenever a provider or profile is known.
 func MatchThinkingRule(model string) (ThinkingRule, bool) {
-	return MatchThinkingRuleIn(model, ActiveThinkingRules())
+	snap := activeModelRules.Load()
+	if snap == nil {
+		return ThinkingRule{}, false
+	}
+	return matchModelRuleWithNamespaces(snap.activeNamespaces(), model, snap.thinking, func(r ThinkingRule) ([]string, []string, bool) {
+		return r.Models, r.Prefixes, true
+	})
 }
 
 // MatchThinkingRuleIn resolves model against rules using model-only fallback

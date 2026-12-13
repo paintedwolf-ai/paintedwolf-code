@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
@@ -20,34 +21,91 @@ func DeclaredModelIDNamespaces() []providerkind.ModelIDNamespace {
 	}
 }
 
-var activeModelIDNamespaces atomic.Pointer[[]providerkind.ModelIDNamespace]
+type modelRulesSnapshot struct {
+	namespacesExplicit bool
+	namespaces         []providerkind.ModelIDNamespace
+	thinking           []ThinkingRule
+}
 
-// SetModelIDNamespaces installs the unique non-empty namespace forms declared
-// by the active provider kind catalog. An empty list resets to the declared
-// default set.
-func SetModelIDNamespaces(namespaces []providerkind.ModelIDNamespace) {
-	var unique []providerkind.ModelIDNamespace
+func (s *modelRulesSnapshot) activeNamespaces() []providerkind.ModelIDNamespace {
+	if s != nil && s.namespacesExplicit {
+		return slices.Clone(s.namespaces)
+	}
+	return DeclaredModelIDNamespaces()
+}
+
+var (
+	modelRulesWriteMu sync.Mutex
+	activeModelRules  atomic.Pointer[modelRulesSnapshot]
+)
+
+func cloneNamespaces(namespaces []providerkind.ModelIDNamespace) (explicit bool, unique []providerkind.ModelIDNamespace) {
+	if namespaces == nil {
+		return false, nil
+	}
+	unique = make([]providerkind.ModelIDNamespace, 0, len(namespaces))
 	for _, ns := range namespaces {
 		if ns == providerkind.ModelIDNamespaceNone || slices.Contains(unique, ns) {
 			continue
 		}
 		unique = append(unique, ns)
 	}
-	if len(unique) == 0 {
-		activeModelIDNamespaces.Store(nil)
-		return
+	return true, unique
+}
+
+func cloneThinkingRules(rules []ThinkingRule) []ThinkingRule {
+	if len(rules) == 0 {
+		return nil
 	}
-	activeModelIDNamespaces.Store(&unique)
+	own := append([]ThinkingRule(nil), rules...)
+	for i := range own {
+		own[i].Models = append([]string(nil), own[i].Models...)
+		own[i].Prefixes = append([]string(nil), own[i].Prefixes...)
+		own[i].LegacyMatch = append([]string(nil), own[i].LegacyMatch...)
+		own[i].Controls = own[i].Controls.Clone()
+	}
+	return own
+}
+
+// SetCatalogRules atomically replaces both the active provider namespace set
+// and the active thinking rule table from one validated catalog generation.
+// A non-nil empty namespaces slice installs an empty active namespace set.
+func SetCatalogRules(namespaces []providerkind.ModelIDNamespace, thinking []ThinkingRule) {
+	explicit, unique := cloneNamespaces(namespaces)
+	snap := &modelRulesSnapshot{
+		namespacesExplicit: explicit,
+		namespaces:         unique,
+		thinking:           cloneThinkingRules(thinking),
+	}
+	modelRulesWriteMu.Lock()
+	activeModelRules.Store(snap)
+	modelRulesWriteMu.Unlock()
+}
+
+// SetModelIDNamespaces installs the unique non-empty namespace forms declared
+// by the active provider kind catalog. A nil slice resets to the declared
+// default set; a non-nil empty slice installs an empty active namespace set.
+func SetModelIDNamespaces(namespaces []providerkind.ModelIDNamespace) {
+	explicit, unique := cloneNamespaces(namespaces)
+	modelRulesWriteMu.Lock()
+	prev := activeModelRules.Load()
+	var thinking []ThinkingRule
+	if prev != nil {
+		thinking = prev.thinking
+	}
+	activeModelRules.Store(&modelRulesSnapshot{
+		namespacesExplicit: explicit,
+		namespaces:         unique,
+		thinking:           thinking,
+	})
+	modelRulesWriteMu.Unlock()
 }
 
 // ActiveModelIDNamespaces returns a copy of the active provider namespace
 // forms, defaulting to DeclaredModelIDNamespaces when no catalog has installed
 // a set.
 func ActiveModelIDNamespaces() []providerkind.ModelIDNamespace {
-	if p := activeModelIDNamespaces.Load(); p != nil {
-		return slices.Clone(*p)
-	}
-	return DeclaredModelIDNamespaces()
+	return activeModelRules.Load().activeNamespaces()
 }
 
 var bedrockGeoPrefixes = []string{
@@ -144,12 +202,16 @@ func NamespaceLookupCandidatesFor(ns providerkind.ModelIDNamespace, modelID stri
 // model-only caller that has no provider identity: the raw normalized ID
 // followed by forms stripped by ActiveModelIDNamespaces.
 func NamespaceLookupCandidatesAny(modelID string) []string {
+	return namespaceLookupCandidatesWith(ActiveModelIDNamespaces(), modelID)
+}
+
+func namespaceLookupCandidatesWith(namespaces []providerkind.ModelIDNamespace, modelID string) []string {
 	id := strings.ToLower(strings.TrimSpace(modelID))
 	if id == "" {
 		return nil
 	}
 	candidates := []string{id}
-	for _, ns := range ActiveModelIDNamespaces() {
+	for _, ns := range namespaces {
 		for _, stripped := range StripModelIDNamespace(ns, id) {
 			if !slices.Contains(candidates, stripped) {
 				candidates = append(candidates, stripped)
@@ -234,6 +296,15 @@ func MatchModelRule[T any](
 	specOf func(T) (models, prefixes []string, eligible bool),
 ) (T, bool) {
 	return matchModelRuleCandidates(NamespaceLookupCandidatesAny(modelID), rules, specOf)
+}
+
+func matchModelRuleWithNamespaces[T any](
+	namespaces []providerkind.ModelIDNamespace,
+	modelID string,
+	rules []T,
+	specOf func(T) (models, prefixes []string, eligible bool),
+) (T, bool) {
+	return matchModelRuleCandidates(namespaceLookupCandidatesWith(namespaces, modelID), rules, specOf)
 }
 
 // matchModelRuleCandidates enforces exact-ID precedence across all eligible
