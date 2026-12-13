@@ -54,6 +54,7 @@ type qualAnthropicTurn struct {
 type qualAnthropicRequest struct {
 	Model    string            `json:"model"`
 	Stream   bool              `json:"stream"`
+	System   json.RawMessage   `json:"system"`
 	Tools    []json.RawMessage `json:"tools"`
 	Thinking *struct {
 		Type    string `json:"type"`
@@ -754,8 +755,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	// --- Phase 2: Forced compaction — refusal of `pending` array, then controlled 3-array acceptance ---
 	qualCompactCfg := compaction.DefaultCompactionConfig()
 	qualCompactCfg.WindowSource = compaction.WindowSourceExplicit
-	qualCompactCfg.ModelContextWindow = 8192
-	qualCompactCfg.HardCeilingTokens = 6144
+	qualCompactCfg.ModelContextWindow = 4096
+	qualCompactCfg.HardCeilingTokens = 3072
 	qualCompactCfg.TargetTokens = 512
 	qualCompactCfg.TargetTokensPct = 0
 	qualCompactCfg.KeepRecentMessages = 1
@@ -1035,23 +1036,35 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		}
 	}
 	// Verify the first post-compaction wire request separates the exact byte-identical
-	// pinned user instruction from the continuation record carrying the copied sentence.
+	// pinned user instruction from the injected continuation record (checking both
+	// messages and structured system blocks).
+	expectedWireRec := *viewAccepted.Continuation
+	expectedWireContinuation, err := messageview.RenderContinuation(expectedWireRec)
+	testutil.FailErr(t, "render expected wire continuation", err)
+	if expectedWireContinuation == "" {
+		t.Fatal("expected non-empty rendered continuation for wire request")
+	}
 	firstPostCompactReq := allParsedReqs[13]
 	foundPinnedWireUser, foundContinuationWire := false, false
+	for _, sysText := range extractAnthropicMessageTextBlocks(t, firstPostCompactReq.System) {
+		if strings.Contains(sysText, expectedWireContinuation) && sysText != userRequest {
+			foundContinuationWire = true
+		}
+	}
 	for _, msg := range firstPostCompactReq.Messages {
 		texts := extractAnthropicMessageTextBlocks(t, msg.Content)
 		for _, text := range texts {
 			if msg.Role == "user" && text == userRequest {
 				foundPinnedWireUser = true
 			}
-			if strings.Contains(text, acceptedCompleted) && strings.Contains(text, userSentence) && text != userRequest {
+			if strings.Contains(text, expectedWireContinuation) && text != userRequest {
 				foundContinuationWire = true
 			}
 		}
 	}
 	if !foundPinnedWireUser || !foundContinuationWire {
-		t.Fatalf("first post-compaction wire request did not separate pinned user request from continuation data: pinned=%v continuation=%v",
-			foundPinnedWireUser, foundContinuationWire)
+		t.Fatalf("first post-compaction wire request did not separate pinned user request from continuation data: pinned=%v continuation=%v expectedLevel=%q",
+			foundPinnedWireUser, foundContinuationWire, expectedWireRec.Level)
 	}
 
 	// Extend canonical ModelReasoning, signed-byte replay, and briefing purpose checks
