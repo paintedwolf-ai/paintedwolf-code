@@ -520,6 +520,9 @@ func (p *cacheRefreshForegroundProvider) Models() []modelcall.ModelInfo {
 func (p *cacheRefreshForegroundProvider) Profile() providerprofile.Profile {
 	return p.inner.Profile()
 }
+func (p *cacheRefreshForegroundProvider) CapacityGroup() *modelcall.CapacityGroup {
+	return modelcall.ProviderCapacity(p.inner)
+}
 func (p *cacheRefreshForegroundProvider) CloseIdleConnections() {
 	closeProviderIdleConnections(p.inner)
 }

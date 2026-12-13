@@ -432,6 +432,7 @@ func TestServiceCacheRefreshHostComposedScheduledFlow(t *testing.T) {
 		Tools:            []tools.ToolMeta{{Name: "read", Description: "read", ArgsSchema: map[string]any{"type": "object", "properties": schemaProps}}},
 		Messages: []api.Message{
 			{ID: "sys", Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{ID: "u1", Role: api.MessageRoleUser, Content: "read original.go"},
 			{ID: "a1", Role: api.MessageRoleAssistant, Content: "calling read", ToolCalls: []api.ToolCall{{ID: "tc1", Name: "read", Args: toolArgs}}},
 			{ID: "t1", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
 				Tool: "read", ToolCallID: "tc1", Content: historyText,
@@ -500,6 +501,7 @@ func TestServiceCacheRefreshHostComposedScheduledFlow(t *testing.T) {
 	req2 := req1
 	req2.Messages = []api.Message{
 		{ID: "sys", Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
+		{ID: "u1", Role: api.MessageRoleUser, Content: "read original.go"},
 		{ID: "a1", Role: api.MessageRoleAssistant, Content: "calling read", ToolCalls: []api.ToolCall{{ID: "tc1", Name: "read", Args: map[string]any{"path": "original.go"}}}},
 		{ID: "t1", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
 			Tool: "read", ToolCallID: "tc1", Content: historyText,
@@ -528,7 +530,7 @@ func (transformingSecretScreen) Screen(_ context.Context, _ ScreenDestination, r
 
 type stubRefreshProvider struct {
 	id         string
-	capKey     string
+	capGroup   *modelcall.CapacityGroup
 	policy     providerprofile.PromptCachePolicy
 	completeFn func(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error)
 }
@@ -538,7 +540,7 @@ func (p *stubRefreshProvider) Models() []modelcall.ModelInfo { return nil }
 func (p *stubRefreshProvider) Profile() providerprofile.Profile {
 	return providerprofile.Profile{PromptCache: p.policy}
 }
-func (p *stubRefreshProvider) CapacityKey() string { return p.capKey }
+func (p *stubRefreshProvider) CapacityGroup() *modelcall.CapacityGroup { return p.capGroup }
 func (p *stubRefreshProvider) PreparedWireBytes(modelcall.CompletionRequest) (int, error) {
 	return 1024, nil
 }
@@ -762,12 +764,15 @@ func TestServiceCacheRefreshContentionUnderSharedCapacityKey(t *testing.T) {
 
 	fgEntered := make(chan struct{})
 	fgRelease := make(chan struct{})
-	var refreshSends atomic.Int32
+	var refreshSendsB, refreshSendsC atomic.Int32
+
+	sharedGroup := modelcall.NewCapacityGroup()
+	independentGroup := modelcall.NewCapacityGroup()
 
 	provA := &stubRefreshProvider{
-		id:     "anthropic-a",
-		capKey: "shared-capacity-pool",
-		policy: testAnthropicDualTTLPolicy(),
+		id:       "anthropic-a",
+		capGroup: sharedGroup,
+		policy:   testAnthropicDualTTLPolicy(),
 		completeFn: func(_ context.Context, _ modelcall.CompletionRequest) (*modelcall.Completion, error) {
 			close(fgEntered)
 			<-fgRelease
@@ -775,12 +780,32 @@ func TestServiceCacheRefreshContentionUnderSharedCapacityKey(t *testing.T) {
 		},
 	}
 	provB := &stubRefreshProvider{
-		id:     "anthropic-b",
-		capKey: "shared-capacity-pool",
-		policy: testAnthropicDualTTLPolicy(),
+		id:       "anthropic-b",
+		capGroup: sharedGroup,
+		policy:   testAnthropicDualTTLPolicy(),
 		completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
 			if req.IsCacheRefresh() {
-				refreshSends.Add(1)
+				refreshSendsB.Add(1)
+				return &modelcall.Completion{
+					Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10000, CacheReadInputTokens: 10000},
+				}, nil
+			}
+			return &modelcall.Completion{
+				Content: "ok",
+				Usage: modelcall.TokenUsage{
+					Present: true, PromptTokens: 10000,
+					CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
+				},
+			}, nil
+		},
+	}
+	provC := &stubRefreshProvider{
+		id:       "anthropic-c",
+		capGroup: independentGroup,
+		policy:   testAnthropicDualTTLPolicy(),
+		completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+			if req.IsCacheRefresh() {
+				refreshSendsC.Add(1)
 				return &modelcall.Completion{
 					Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10000, CacheReadInputTokens: 10000},
 				}, nil
@@ -795,9 +820,20 @@ func TestServiceCacheRefreshContentionUnderSharedCapacityKey(t *testing.T) {
 		},
 	}
 
+	// Assert runtime CapacityKey identity BEFORE exercising the gate.
+	if modelcall.CapacityKey(provA) != modelcall.CapacityKey(provB) {
+		t.Fatalf("alias providers must share CapacityKey: A=%q B=%q", modelcall.CapacityKey(provA), modelcall.CapacityKey(provB))
+	}
+	if modelcall.CapacityKey(provA) == modelcall.CapacityKey(provC) {
+		t.Fatalf("independent provider must have distinct CapacityKey: A=%q C=%q", modelcall.CapacityKey(provA), modelcall.CapacityKey(provC))
+	}
+
 	tracker := &hostRefreshLedgerTracker{}
 	scopeB := cacherefresh.ScopeFingerprint{
 		ProviderID: "anthropic-b", Model: "claude-sonnet-4-6", CacheNamespace: "ns-b",
+	}
+	scopeC := cacherefresh.ScopeFingerprint{
+		ProviderID: "anthropic-c", Model: "claude-sonnet-4-6", CacheNamespace: "ns-c",
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -813,13 +849,22 @@ func TestServiceCacheRefreshContentionUnderSharedCapacityKey(t *testing.T) {
 		Tracker:         tracker,
 		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
 		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
-		CurrentScope:    func(string, string) cacherefresh.ScopeFingerprint { return scopeB },
-		RatesFor:        func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
-		ProviderLookup: func(id string) (modelcall.Provider, error) {
-			if id == "anthropic-a" {
-				return provA, nil
+		CurrentScope: func(sessionID, _ string) cacherefresh.ScopeFingerprint {
+			if sessionID == "sess-c" {
+				return scopeC
 			}
-			return provB, nil
+			return scopeB
+		},
+		RatesFor: func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+		ProviderLookup: func(id string) (modelcall.Provider, error) {
+			switch id {
+			case "anthropic-a":
+				return provA, nil
+			case "anthropic-c":
+				return provC, nil
+			default:
+				return provB, nil
+			}
 		},
 		Screen: func(context.Context, modelcall.CompletionRequest) error { return nil },
 	})
@@ -827,9 +872,17 @@ func TestServiceCacheRefreshContentionUnderSharedCapacityKey(t *testing.T) {
 
 	fgA := svc.WrapForegroundProvider(provA)
 	fgB := svc.WrapForegroundProvider(provB)
+	fgC := svc.WrapForegroundProvider(provC)
+	// Verify production foreground decorator preserves runtime CapacityGroup identity.
+	if modelcall.CapacityKey(fgA) != modelcall.CapacityKey(provA) {
+		t.Fatalf("WrapForegroundProvider lost CapacityGroup identity: wrapped=%q raw=%q", modelcall.CapacityKey(fgA), modelcall.CapacityKey(provA))
+	}
 
 	if _, err := fgB.Complete(ctx, makeDualTTLRefreshRequest("sess-b", "coord", "claude-sonnet-4-6", "standing", "history")); err != nil {
 		t.Fatalf("foreground B: %v", err)
+	}
+	if _, err := fgC.Complete(ctx, makeDualTTLRefreshRequest("sess-c", "coord", "claude-sonnet-4-6", "standing", "history")); err != nil {
+		t.Fatalf("foreground C: %v", err)
 	}
 	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
 		SessionID: "sess-b", AgentID: "coord", LeaseID: "L-b",
@@ -837,8 +890,14 @@ func TestServiceCacheRefreshContentionUnderSharedCapacityKey(t *testing.T) {
 	}) {
 		t.Fatal("expected park transfer for B")
 	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: "sess-c", AgentID: "coord", LeaseID: "L-c",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected park transfer for C")
+	}
 
-	// Start a foreground call on provA holding the shared CapacityKey.
+	// Start a foreground call on provA holding the shared CapacityGroup.
 	fgDone := make(chan struct{})
 	go func() {
 		defer close(fgDone)
@@ -847,21 +906,27 @@ func TestServiceCacheRefreshContentionUnderSharedCapacityKey(t *testing.T) {
 	<-fgEntered
 
 	clk.Advance(4*time.Minute + 35*time.Second)
-	out := svc.CacheRefresh.Step(ctx, "sess-b", "coord")
-	if !out.Suppressed || out.Reason != "no_spare_capacity" || out.EndedForPark {
-		t.Fatalf("expected non-blocking no_spare_capacity suppression under shared CapacityKey, got %+v", out)
+	outB := svc.CacheRefresh.Step(ctx, "sess-b", "coord")
+	if !outB.Suppressed || outB.Reason != "no_spare_capacity" || outB.EndedForPark {
+		t.Fatalf("expected non-blocking no_spare_capacity suppression under shared CapacityGroup, got %+v", outB)
 	}
-	if refreshSends.Load() != 0 {
-		t.Fatalf("expected 0 refresh sends while foreground holds shared CapacityKey, got %d", refreshSends.Load())
+	if refreshSendsB.Load() != 0 {
+		t.Fatalf("expected 0 refresh sends while foreground holds shared CapacityGroup, got %d", refreshSendsB.Load())
 	}
 
-	// Release foreground call -> next Step acquires spare slot and succeeds.
+	// Independent-group control: provC MUST NOT be blocked by provA's shared group!
+	outC := svc.CacheRefresh.Step(ctx, "sess-c", "coord")
+	if !outC.Succeeded || refreshSendsC.Load() != 1 {
+		t.Fatalf("independent CapacityGroup must refresh normally while shared group is busy, got out=%+v sends=%d", outC, refreshSendsC.Load())
+	}
+
+	// Release foreground call -> next Step on provB acquires spare slot and succeeds.
 	close(fgRelease)
 	<-fgDone
 
-	out2 := svc.CacheRefresh.Step(ctx, "sess-b", "coord")
-	if !out2.Succeeded || refreshSends.Load() != 1 {
-		t.Fatalf("expected refresh to succeed after shared CapacityKey released, got out=%+v sends=%d", out2, refreshSends.Load())
+	outB2 := svc.CacheRefresh.Step(ctx, "sess-b", "coord")
+	if !outB2.Succeeded || refreshSendsB.Load() != 1 {
+		t.Fatalf("expected refresh to succeed after shared CapacityGroup released, got out=%+v sends=%d", outB2, refreshSendsB.Load())
 	}
 }
 

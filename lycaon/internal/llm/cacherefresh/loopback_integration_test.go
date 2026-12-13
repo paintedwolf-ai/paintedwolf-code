@@ -131,9 +131,11 @@ func TestCacheRefreshHostToLoopbackWarmResumeProof(t *testing.T) {
 
 	// 2. Hand off to cacherefresh.Manager and park on eligible local process lease.
 	ledger := &fakeLedgerTracker{}
+	var lastDispatchErr error
 	hooks := completeHooks(ledger, func(ctx context.Context, req modelcall.CompletionRequest) DispatchResult {
 		comp, err := ap.Complete(ctx, req)
 		if err != nil {
+			lastDispatchErr = err
 			return DispatchResult{Accepted: true, Err: err}
 		}
 		return DispatchResult{Accepted: true, Usage: comp.Usage}
@@ -183,7 +185,8 @@ func TestCacheRefreshHostToLoopbackWarmResumeProof(t *testing.T) {
 		t.Fatalf("unexpected scheduled loopback refresh wire: seen=%d max_tokens=%d hasTail=%v", refreshSeen.Load(), refreshMaxTokens, refreshHasTail)
 	}
 	if len(ledger.recorded) != 1 || ledger.recorded[0].CompletionTokens != 0 {
-		t.Fatalf("expected 1 zero-output refresh cost receipt, got %+v", ledger.recorded)
+		t.Fatalf("expected 1 zero-output refresh cost receipt, got recorded=%+v unknown=%+v voided=%+v dispatchErr=%v",
+			ledger.recorded, ledger.unknown, ledger.voided, lastDispatchErr)
 	}
 
 	// 4. Advance to 6m00s (past original 5m TTL!) and dispatch foreground Turn 2:

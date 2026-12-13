@@ -718,9 +718,10 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 	}) {
 		t.Fatal("expected park transfer B")
 	}
-	testutil.FailErr(t, "edit transcript message", st.Transcript.UpdateMessage(t.Context(), sess.ID, "msg-1", wire.Message{
+	_, err = st.Transcript.UpdateMessage(t.Context(), sess.ID, "msg-1", wire.Message{
 		ID: "msg-1", Role: wire.MessageRoleUser, Content: "EDITED prompt while parked",
-	}))
+	})
+	testutil.FailErr(t, "edit transcript message", err)
 	clk.Advance(4*time.Minute + 35*time.Second)
 	outB := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
 	if !outB.Suppressed || outB.Reason != "scope_changed" || refreshSends.Load() != 0 {

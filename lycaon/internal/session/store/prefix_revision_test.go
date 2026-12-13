@@ -15,6 +15,7 @@ import (
 
 func TestPrefixRevisionCompactionContinuityOnUnchangedRescreenAndChangedRedaction(t *testing.T) {
 	database := testdbfixture.Open(t, "prefix-compaction-continuity.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	st := NewSQL(database)
 	ctx := context.Background()
 
@@ -90,6 +91,7 @@ func TestPrefixRevisionCompactionContinuityOnUnchangedRescreenAndChangedRedactio
 
 func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing.T) {
 	database := testdbfixture.Open(t, "prefix-revision.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	st1 := NewSQL(database)
 	st2 := NewSQL(database) // Independent sqlCore on the same SQLite DB.
 	ctx := context.Background()
