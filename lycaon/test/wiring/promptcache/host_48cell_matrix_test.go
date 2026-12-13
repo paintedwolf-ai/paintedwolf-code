@@ -818,7 +818,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		modelID = "claude-sonnet-4-6"
 		allowedPath = "/messages"
 	}
-	pairedRec := newCandidatePairedRecorder(cellID, workload, winSpec, routeKind, routeID, modelID)
+	pairedRec := newCandidatePairedRecorder(t, cellID, workload, winSpec, routeKind, routeID, modelID)
 
 	t0 := time.Date(2026, 12, 13, 19, 0, 0, 0, time.UTC)
 	clk := promptcachesim.NewFakeClock(t0)
@@ -1017,6 +1017,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			wiring.WithDecider(&decidetest.Fake{}),
 		)
 		client := registerHost48Route(t, h, routeKind, srv.URL, routeID, modelID, "h48-"+cellID, winSpec, totalCalls+10)
+		pairedRec.BeginBoot1()
 
 		workspaceDir := t.TempDir()
 		testutil.FailErr(t, "write root AGENTS.md", os.WriteFile(filepath.Join(workspaceDir, "AGENTS.md"), []byte(strings.Repeat("Review policy rule. ", 200)), 0o600))
@@ -1088,6 +1089,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		testutil.FailErr(t, "submit prompt", submitErr)
 
 		msgs := waitForAssistantTextWithProgress(t, ctx, h, sess.ID, fmt.Sprintf("H48 %s/%s complete", workload, winSpec.ID), maxWait, 30*time.Second, progressFn)
+		pairedRec.EndBoot1()
 
 		mu.Lock()
 		observed := append([]ObservedWireAttempt(nil), attempts...)
@@ -1350,6 +1352,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		)
 		client := registerHost48Route(t, h, routeKind, srv.URL, routeID, modelID, "h48-"+cellID, winSpec, 30)
 		h.Start(t)
+		pairedRec.BeginBoot1()
 
 		workspaceDir := t.TempDir()
 		testutil.FailErr(t, "write worker_a.go", os.WriteFile(filepath.Join(workspaceDir, "worker_a.go"), []byte("package wf\n\nfunc WorkerAnchorA() string { return \"HIDDEN_WORKER_A_9101\" }\n"), 0o600))
@@ -1392,6 +1395,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			testutil.FailErr(t, fmt.Sprintf("DrainPendingWorkerJobs[%d]", i), dErr)
 		}
 		waitForAssistantText(t, ctx, h, sess.ID, "H48 worker fanout complete", 30*time.Second)
+		pairedRec.EndBoot1()
 
 		mu.Lock()
 		observed := append([]ObservedWireAttempt(nil), captured...)
@@ -1597,6 +1601,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				wiring.WithDecider(&decidetest.Fake{}),
 			)
 			c1 := registerHost48Route(t, h1, routeKind, srv.URL, routeID, modelID, "h48-"+cellID+"-b1", winSpec, totalCalls+10)
+			pairedRec.BeginBoot1()
+			defer pairedRec.EndBoot1()
 			askMode := api.SessionModeAsk
 			sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: c1.providerID, Model: c1.modelID}, workspaceDir)
 			testutil.FailErr(t, "create session", err)
@@ -1625,6 +1631,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			wiring.WithDecider(&decidetest.Fake{}),
 		)
 		c2 := registerHost48Route(t, h2, routeKind, srv.URL, routeID, modelID, "h48-"+cellID+"-b2", winSpec, totalCalls+10)
+		pairedRec.BeginBoot2()
 		ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 4*time.Minute)
 		defer cancel()
 		verifySessionAndPlannerBinding(t, ctx, h2, sessID, c2, winSpec.WindowSource)
@@ -1632,6 +1639,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			"Continue after restart at call 150, inspect pkg/mod151.go through pkg/mod297.go, and recover H48RestartAnchor001.",
 			30*time.Second, progressFn)
 		msgs := waitForAssistantTextWithProgress(t, ctx, h2, sessID, "H48 post-restart 300-call session complete", 3*time.Minute, 30*time.Second, progressFn)
+		pairedRec.EndBoot2()
 		bootsCompleted++
 
 		mu.Lock()

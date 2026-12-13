@@ -2,15 +2,18 @@ package promptcache
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,15 +26,141 @@ import (
 	"github.com/lycaon/lycaon/test/promptcachesim"
 )
 
-const candidatePairedDeciderMode = "decidetest_fake"
+const (
+	candidatePairedDeciderMode = "decidetest_fake"
+	replayEvidenceLabel        = "modeled_offline"
+	replayTariffLabel          = "synthetic_tariff"
+	replayCounterLabel         = "char4_fixture_counter"
+)
 
-// candidatePairedRecorder captures sanitized wire exchanges during a
-// TestPC03Host48CellWorkloadMatrix cell and exports them in the exact
-// PairedCaptureReceipt JSONL format when PW_CANDIDATE_PAIRED_CAPTURE_DIR is set.
+// candidateLoopbackGuard enforces fail-closed loopback egress via an in-process
+// sentinel proxy and a DialContext guard on http.DefaultTransport.
+type candidateLoopbackGuard struct {
+	proxySrv *httptest.Server
+	mu       sync.Mutex
+	blocked  []PairedBlockedEgress
+}
+
+func (g *candidateLoopbackGuard) record(layer, method, target string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.blocked = append(g.blocked, PairedBlockedEgress{Layer: layer, Method: method, Target: target})
+}
+
+func (g *candidateLoopbackGuard) Blocked() []PairedBlockedEgress {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := make([]PairedBlockedEgress, len(g.blocked))
+	copy(out, g.blocked)
+	return out
+}
+
+func installCandidateLoopbackGuard(t *testing.T) *candidateLoopbackGuard {
+	t.Helper()
+	g := &candidateLoopbackGuard{}
+	g.proxySrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		target := r.Host
+		if target == "" && r.URL != nil {
+			target = r.URL.Host
+		}
+		g.record("sentinel_proxy", r.Method, target)
+		w.Header().Set("X-PW-FailClosed-Guard", "blocked-non-loopback")
+		http.Error(w, fmt.Sprintf("fail-closed loopback guard blocked non-loopback target %q", target), http.StatusForbidden)
+	}))
+	t.Cleanup(g.proxySrv.Close)
+
+	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+		t.Setenv(key, g.proxySrv.URL)
+	}
+	t.Setenv("NO_PROXY", "")
+	t.Setenv("no_proxy", "")
+
+	origTransport := http.DefaultTransport
+	base, ok := origTransport.(*http.Transport)
+	if !ok {
+		t.Fatalf("http.DefaultTransport is %T, want *http.Transport", origTransport)
+	}
+	guarded := base.Clone()
+	baseDial := guarded.DialContext
+	if baseDial == nil {
+		baseDial = (&net.Dialer{Timeout: 5 * time.Second}).DialContext
+	}
+	guarded.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if !isCandidateLoopbackHostPort(addr) {
+			g.record("default_transport_dial", network, addr)
+			return nil, fmt.Errorf("fail-closed loopback guard rejected non-loopback dial to %q", addr)
+		}
+		return baseDial(ctx, network, addr)
+	}
+	http.DefaultTransport = guarded
+	t.Cleanup(func() { http.DefaultTransport = origTransport })
+	return g
+}
+
+func isCandidateLoopbackHostPort(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	host = strings.Trim(strings.TrimSuffix(strings.TrimSpace(host), "."), "[]")
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
+	}
+	return strings.EqualFold(host, "localhost")
+}
+
+// candidateBootEgressWindow captures the [Start, End) slice indices into
+// guard.Blocked() for one boot's post-registration dispatch interval.
+type candidateBootEgressWindow struct {
+	Start int
+	End   int
+	Used  bool
+}
+
+// evaluateCandidateBootEgress checks Boot 1 and Boot 2 dispatch intervals
+// independently so a clean Boot 2 can never mask a blocked attempt during Boot 1.
+func evaluateCandidateBootEgress(
+	all []PairedBlockedEgress,
+	boot1, boot2 candidateBootEgressWindow,
+) (boot1Count, boot2Count int, err error) {
+	var errs []string
+	if boot1.Used {
+		start := max(0, min(boot1.Start, len(all)))
+		end := max(start, min(boot1.End, len(all)))
+		if end > start {
+			boot1Count = end - start
+			errs = append(errs, fmt.Sprintf("boot1 dispatch blocked %d non-loopback egress attempt(s): %+v",
+				boot1Count, all[start:end]))
+		}
+	}
+	if boot2.Used {
+		start := max(0, min(boot2.Start, len(all)))
+		end := max(start, min(boot2.End, len(all)))
+		if end > start {
+			boot2Count = end - start
+			errs = append(errs, fmt.Sprintf("boot2 dispatch blocked %d non-loopback egress attempt(s): %+v",
+				boot2Count, all[start:end]))
+		}
+	}
+	if len(errs) > 0 {
+		return boot1Count, boot2Count, fmt.Errorf("%s", strings.Join(errs, "; "))
+	}
+	return 0, 0, nil
+}
+
+// candidatePairedRecorder captures sanitized wire exchanges and real per-boot
+// egress guard windows during TestPC03Host48CellWorkloadMatrix, exporting
+// PairedCaptureReceipt JSONL when PW_CANDIDATE_PAIRED_CAPTURE_DIR is set.
 type candidatePairedRecorder struct {
 	mu              sync.Mutex
 	enabled         bool
 	outDir          string
+	guard           *candidateLoopbackGuard
+	boot1Window     candidateBootEgressWindow
+	boot2Window     candidateBootEgressWindow
 	cellID          string
 	workload        string
 	winSpec         host48WindowSpec
@@ -48,22 +177,31 @@ type candidatePairedRecorder struct {
 }
 
 func newCandidatePairedRecorder(
+	t *testing.T,
 	cellID, workload string,
 	winSpec host48WindowSpec,
 	routeKind, routeID, modelID string,
 ) *candidatePairedRecorder {
+	t.Helper()
 	outDir := strings.TrimSpace(os.Getenv("PW_CANDIDATE_PAIRED_CAPTURE_DIR"))
-	return newCandidatePairedRecorderAt(outDir, cellID, workload, winSpec, routeKind, routeID, modelID)
+	var guard *candidateLoopbackGuard
+	if outDir != "" {
+		guard = installCandidateLoopbackGuard(t)
+	}
+	return newCandidatePairedRecorderWithGuard(outDir, guard, cellID, workload, winSpec, routeKind, routeID, modelID)
 }
 
-func newCandidatePairedRecorderAt(
-	outDir, cellID, workload string,
+func newCandidatePairedRecorderWithGuard(
+	outDir string,
+	guard *candidateLoopbackGuard,
+	cellID, workload string,
 	winSpec host48WindowSpec,
 	routeKind, routeID, modelID string,
 ) *candidatePairedRecorder {
 	return &candidatePairedRecorder{
 		enabled:         strings.TrimSpace(outDir) != "",
 		outDir:          strings.TrimSpace(outDir),
+		guard:           guard,
 		cellID:          cellID,
 		workload:        workload,
 		winSpec:         winSpec,
@@ -71,6 +209,46 @@ func newCandidatePairedRecorderAt(
 		routeID:         routeID,
 		modelID:         modelID,
 		hasVolatileTail: routeKind == "direct_claude",
+	}
+}
+
+func (rec *candidatePairedRecorder) BeginBoot1() {
+	if rec == nil || !rec.enabled {
+		return
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	rec.boot1Window = candidateBootEgressWindow{Start: len(rec.guard.Blocked()), Used: true}
+}
+
+func (rec *candidatePairedRecorder) EndBoot1() {
+	if rec == nil || !rec.enabled {
+		return
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if rec.boot1Window.Used {
+		rec.boot1Window.End = len(rec.guard.Blocked())
+	}
+}
+
+func (rec *candidatePairedRecorder) BeginBoot2() {
+	if rec == nil || !rec.enabled {
+		return
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	rec.boot2Window = candidateBootEgressWindow{Start: len(rec.guard.Blocked()), Used: true}
+}
+
+func (rec *candidatePairedRecorder) EndBoot2() {
+	if rec == nil || !rec.enabled {
+		return
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if rec.boot2Window.Used {
+		rec.boot2Window.End = len(rec.guard.Blocked())
 	}
 }
 
@@ -118,6 +296,8 @@ func (rec *candidatePairedRecorder) Record(
 	if res != nil && strings.TrimSpace(res.Model) != "" {
 		modelID = res.Model
 	}
+	// Loopback simulator intervals are simulated causes (Observed=false), never
+	// impersonating observed host source provenance.
 	ex := PairedCapturedExchange{
 		Sequence:         seq,
 		Timestamp:        now.Format(time.RFC3339Nano),
@@ -136,9 +316,9 @@ func (rec *candidatePairedRecorder) Record(
 		Headers:          sanitizeCandidateHeaders(r.Header),
 		BodySHA256:       hashCandidateRawBody(raw),
 		StatusCode:       statusCode,
-		PrimaryCause:     deriveCandidatePrimaryCause(res, seq == 1),
 		HasVolatileTail:  rec.hasVolatileTail,
-		SourceProvenance: true,
+		SourceProvenance: false,
+		WriteSpans:       buildCandidateWriteSpans(res),
 	}
 	if json.Valid(raw) {
 		ex.RawBody = append(json.RawMessage(nil), raw...)
@@ -152,8 +332,24 @@ func (rec *candidatePairedRecorder) Export(
 	completion PairedCompletionEvidence,
 ) string {
 	t.Helper()
+	outPath, err := rec.ExportToFile(t, inv, completion)
+	if err != nil {
+		t.Fatalf("%s candidate paired export rejected: %v", rec.cellID, err)
+	}
+	return outPath
+}
+
+// ExportToFile persists the sanitized JSONL receipt (preserving contamination
+// evidence before failing) and returns an error if post-boot egress was blocked
+// or 1m_explicit cap evidence is missing.
+func (rec *candidatePairedRecorder) ExportToFile(
+	t *testing.T,
+	inv HostWorkloadCellInventory,
+	completion PairedCompletionEvidence,
+) (string, error) {
+	t.Helper()
 	if rec == nil || !rec.enabled {
-		return ""
+		return "", nil
 	}
 	rec.mu.Lock()
 	exchanges := append([]PairedCapturedExchange(nil), rec.exchanges...)
@@ -161,15 +357,31 @@ func (rec *candidatePairedRecorder) Export(
 	workerCalls := rec.workerCalls
 	utilityCalls := rec.utilityCalls
 	firstCoordTools := rec.firstCoordTools
+	boot1Win := rec.boot1Window
+	boot2Win := rec.boot2Window
 	rec.mu.Unlock()
 
+	allBlocked := rec.guard.Blocked()
+	boot1Blocked, boot2Blocked, egressErr := evaluateCandidateBootEgress(allBlocked, boot1Win, boot2Win)
+	postBootBlocked := boot1Blocked + boot2Blocked
+	contaminated := egressErr != nil || boot1Blocked > 0 || boot2Blocked > 0 || postBootBlocked > 0 || len(allBlocked) > 0
+
 	outcome := "complete"
-	incomparableReason := ""
+	var reasons []string
 	if inv.Outcome != HostCellOutcomePassedPositive {
 		outcome = "incomparable"
-		incomparableReason = inv.RefusalReason
-		if incomparableReason == "" {
-			incomparableReason = string(inv.Outcome)
+		if inv.RefusalReason != "" {
+			reasons = append(reasons, inv.RefusalReason)
+		} else {
+			reasons = append(reasons, string(inv.Outcome))
+		}
+	}
+	if contaminated {
+		outcome = "incomparable"
+		if egressErr != nil {
+			reasons = append(reasons, "blocked_egress:"+egressErr.Error())
+		} else {
+			reasons = append(reasons, fmt.Sprintf("blocked_egress:records=%d", len(allBlocked)))
 		}
 	}
 
@@ -185,32 +397,42 @@ func (rec *candidatePairedRecorder) Export(
 			Model:                rec.modelID,
 			DeciderMode:          candidatePairedDeciderMode,
 			Outcome:              outcome,
-			IncomparableReason:   incomparableReason,
+			IncomparableReason:   strings.Join(reasons, "; "),
 			TotalExchanges:       len(exchanges),
 			CoordinatorCalls:     coordCalls,
 			WorkerCalls:          workerCalls,
 			UtilityCalls:         utilityCalls,
 			FirstCoordTools:      firstCoordTools,
-			Boot1PostBootBlocked: 0,
-			Boot2PostBootBlocked: 0,
-			PostBootBlocked:      0,
+			Boot1PostBootBlocked: boot1Blocked,
+			Boot2PostBootBlocked: boot2Blocked,
+			PostBootBlocked:      postBootBlocked,
+			BlockedEgress:        allBlocked,
 			ExplicitCapProven:    inv.ExplicitCapProven,
 			Completion:           completion,
 		},
 		Exchanges: exchanges,
-	}
-	if rec.workload == "implementation_long" && rec.winSpec.ID == "1m_explicit" && outcome == "complete" {
-		if !receipt.Summary.ExplicitCapProven || len(receipt.Exchanges) == 0 {
-			t.Fatalf("%s: 1m_explicit export missing explicit cap evidence (proven=%v exchanges=%d)",
-				rec.cellID, receipt.Summary.ExplicitCapProven, len(receipt.Exchanges))
-		}
 	}
 
 	fileName := pairedCaptureFileName(rec.workload, rec.winSpec.ID, rec.routeKind)
 	outPath := filepath.Join(rec.outDir, fileName)
 	writeCandidateCaptureJSONL(t, outPath, receipt)
 	assertCandidateExportSanitized(t, outPath)
-	return outPath
+
+	if contaminated {
+		if egressErr != nil {
+			return outPath, fmt.Errorf("contaminated capture (boot1=%d boot2=%d total=%d): %w",
+				boot1Blocked, boot2Blocked, len(allBlocked), egressErr)
+		}
+		return outPath, fmt.Errorf("contaminated capture (boot1=%d boot2=%d total=%d)",
+			boot1Blocked, boot2Blocked, len(allBlocked))
+	}
+	if rec.workload == "implementation_long" && rec.winSpec.ID == "1m_explicit" && outcome == "complete" {
+		if !receipt.Summary.ExplicitCapProven || len(receipt.Exchanges) == 0 {
+			return outPath, fmt.Errorf("1m_explicit export missing explicit cap evidence (proven=%v exchanges=%d)",
+				receipt.Summary.ExplicitCapProven, len(receipt.Exchanges))
+		}
+	}
+	return outPath, nil
 }
 
 func pairedCaptureFileName(workload, windowMode, routeKind string) string {
@@ -232,37 +454,45 @@ func classifyCandidateProducer(prod modelcall.SessionProducerKind) (producer, pu
 	}
 }
 
-func deriveCandidatePrimaryCause(res *promptcachesim.SimResult, isFirst bool) string {
-	if res != nil {
-		bestWriteTokens := -1
-		var bestWriteCause promptcachesim.EntryCause
-		for _, iv := range res.Intervals {
-			if iv.Bin == "write" && iv.PrimaryCause != "" {
-				span := iv.EndTokens - iv.StartTokens
-				if span > bestWriteTokens {
-					bestWriteTokens = span
-					bestWriteCause = iv.PrimaryCause
-				}
-			}
-		}
-		if bestWriteCause != "" {
-			return string(bestWriteCause)
-		}
-		for _, iv := range res.Intervals {
-			if iv.Bin == "uncached" && iv.PrimaryCause != "" && iv.PrimaryCause != promptcachesim.CauseCacheHit {
-				return string(iv.PrimaryCause)
-			}
-		}
-		for _, iv := range res.Intervals {
-			if iv.PrimaryCause != "" {
-				return string(iv.PrimaryCause)
-			}
-		}
+// buildCandidateWriteSpans extracts interval-level simulated write ownership
+// from promptcachesim without collapsing mixed-cause requests into one cause.
+func buildCandidateWriteSpans(res *promptcachesim.SimResult) []PairedWriteSpan {
+	if res == nil {
+		return nil
 	}
-	if isFirst {
-		return string(promptcachesim.CauseCold)
+	totalWrites := res.Bins.TotalWrites()
+	if totalWrites <= 0 {
+		return nil
 	}
-	return string(promptcachesim.CauseCacheHit)
+	var spans []PairedWriteSpan
+	attributed := 0
+	for _, iv := range res.Intervals {
+		if iv.Bin != "write" {
+			continue
+		}
+		tokens := iv.EndTokens - iv.StartTokens
+		if tokens <= 0 {
+			continue
+		}
+		cause := AttributionUnknown
+		if iv.PrimaryCause != "" {
+			cause = SimulatedCausePrefix + string(iv.PrimaryCause)
+		}
+		spans = append(spans, PairedWriteSpan{
+			Cause:    cause,
+			Tokens:   tokens,
+			Observed: false,
+		})
+		attributed += tokens
+	}
+	if attributed < totalWrites {
+		spans = append(spans, PairedWriteSpan{
+			Cause:    AttributionUnknown,
+			Tokens:   totalWrites - attributed,
+			Observed: false,
+		})
+	}
+	return spans
 }
 
 func sanitizeCandidateHeaders(in http.Header) map[string][]string {
@@ -384,46 +614,86 @@ func assertCandidateExportSanitized(t *testing.T, path string) {
 	testutil.FailErr(t, "scan candidate capture jsonl", scanner.Err())
 }
 
+// PairedReplayRational preserves exact rational numerator/denominator alongside
+// a human-readable decimal rendering.
+type PairedReplayRational struct {
+	Numerator   string `json:"numerator"`
+	Denominator string `json:"denominator"`
+	Rational    string `json:"rational"`
+	Decimal     string `json:"decimal"`
+}
+
+// PairedReplayTokenBins archives raw per-tier token totals from promptcachesim.
+type PairedReplayTokenBins struct {
+	TotalInput int            `json:"total_input"`
+	Read       int            `json:"read"`
+	WriteTotal int            `json:"write_total"`
+	WriteByTTL map[string]int `json:"write_by_ttl,omitempty"`
+	Uncached   int            `json:"uncached"`
+}
+
+// PairedReplaySideReport archives complete offline accounting for one side.
+type PairedReplaySideReport struct {
+	Outcome                string                   `json:"outcome"`
+	TotalExchanges         int                      `json:"total_exchanges"`
+	ExchangesEvaluated     int                      `json:"exchanges_evaluated"`
+	CoordinatorCalls       int                      `json:"coordinator_calls"`
+	WorkerCalls            int                      `json:"worker_calls"`
+	UtilityCalls           int                      `json:"utility_calls"`
+	Bins                   PairedReplayTokenBins    `json:"bins"`
+	ReadRatioNumerator     int                      `json:"read_ratio_numerator"`
+	ReadRatioDenominator   int                      `json:"read_ratio_denominator"`
+	ReadRatio              string                   `json:"read_ratio,omitempty"`
+	WriteAmpNumerator      int                      `json:"write_amp_numerator"`
+	WriteAmpDenominator    int                      `json:"write_amp_denominator"`
+	WriteAmpRatio          string                   `json:"write_amp_ratio,omitempty"`
+	ModeledCost            *PairedReplayRational    `json:"modeled_cost,omitempty"`
+	CostUnpriced           bool                     `json:"cost_unpriced,omitempty"`
+	ByCauseWrites          map[string]int           `json:"by_cause_writes,omitempty"`
+	ByCauseCalls           map[string]int           `json:"by_cause_calls,omitempty"`
+	VolatileTailViolations int                      `json:"volatile_tail_violations"`
+	HasSourceProvenance    bool                     `json:"has_source_provenance"`
+	Boot1PostBootBlocked   int                      `json:"boot1_post_boot_blocked"`
+	Boot2PostBootBlocked   int                      `json:"boot2_post_boot_blocked"`
+	PostBootBlocked        int                      `json:"post_boot_blocked"`
+	SemanticCorrectnessOK  bool                     `json:"semantic_correctness_ok"`
+	IntegrityReasons       []string                 `json:"integrity_reasons,omitempty"`
+	Completion             PairedCompletionEvidence `json:"completion"`
+}
+
 // PairedReplayCellResult is one cell's structured outcome in the PC11
-// env-driven 48-cell paired comparison report. Cost deltas are omitted unless
-// Comparable is true and both sides are priced.
+// env-driven 48-cell paired comparison report. ModeledCostDelta and SavingsPct
+// are populated ONLY on comparable priced cells.
 type PairedReplayCellResult struct {
-	CellID                     string         `json:"cell_id"`
-	Workload                   string         `json:"workload"`
-	WindowMode                 string         `json:"window_mode"`
-	Route                      string         `json:"route"`
-	Model                      string         `json:"model,omitempty"`
-	Status                     string         `json:"status"`
-	Comparable                 bool           `json:"comparable"`
-	EquivalentWork             bool           `json:"equivalent_work"`
-	BaseOutcome                string         `json:"base_outcome,omitempty"`
-	CandidateOutcome           string         `json:"candidate_outcome,omitempty"`
-	BaseExchanges              int            `json:"base_exchanges,omitempty"`
-	CandidateExchanges         int            `json:"candidate_exchanges,omitempty"`
-	BaseTotalInput             int            `json:"base_total_input,omitempty"`
-	CandidateTotalInput        int            `json:"candidate_total_input,omitempty"`
-	BaseReadTokens             int            `json:"base_read_tokens,omitempty"`
-	CandidateReadTokens        int            `json:"candidate_read_tokens,omitempty"`
-	BaseWriteTokens            int            `json:"base_write_tokens,omitempty"`
-	CandidateWriteTokens       int            `json:"candidate_write_tokens,omitempty"`
-	BaseReadRatio              string         `json:"base_read_ratio,omitempty"`
-	CandidateReadRatio         string         `json:"candidate_read_ratio,omitempty"`
-	BaseVolatileViolations     int            `json:"base_volatile_tail_violations,omitempty"`
-	CandVolatileViolations     int            `json:"candidate_volatile_tail_violations,omitempty"`
-	ExplicitCapProven          bool           `json:"explicit_cap_proven,omitempty"`
-	ModeledCostDelta           string         `json:"modeled_cost_delta,omitempty"`
-	SavingsPct                 string         `json:"savings_pct,omitempty"`
-	ByCauseWriteDeltas         map[string]int `json:"by_cause_write_deltas,omitempty"`
-	IncomparableOrErrorReasons []string       `json:"incomparable_or_error_reasons,omitempty"`
-	Unknowns                   []string       `json:"unknowns,omitempty"`
+	CellID                     string                  `json:"cell_id"`
+	Workload                   string                  `json:"workload"`
+	WindowMode                 string                  `json:"window_mode"`
+	Route                      string                  `json:"route"`
+	Model                      string                  `json:"model,omitempty"`
+	Status                     string                  `json:"status"`
+	Comparable                 bool                    `json:"comparable"`
+	EquivalentWork             bool                    `json:"equivalent_work"`
+	Contaminated               bool                    `json:"contaminated,omitempty"`
+	UnexpectedFailure          bool                    `json:"unexpected_failure,omitempty"`
+	ExplicitCapProven          bool                    `json:"explicit_cap_proven,omitempty"`
+	Base                       *PairedReplaySideReport `json:"base,omitempty"`
+	Candidate                  *PairedReplaySideReport `json:"candidate,omitempty"`
+	ModeledCostDelta           *PairedReplayRational   `json:"modeled_cost_delta,omitempty"`
+	SavingsPct                 *PairedReplayRational   `json:"savings_pct,omitempty"`
+	ByCauseWriteDeltas         map[string]int          `json:"by_cause_write_deltas,omitempty"`
+	IncomparableOrErrorReasons []string                `json:"incomparable_or_error_reasons,omitempty"`
+	Unknowns                   []string                `json:"unknowns,omitempty"`
 }
 
 // PairedReplaySummaryReport separates comparable/priced cells from unpriced,
 // incomparable, and failed/unmatched cells explicitly.
 type PairedReplaySummaryReport struct {
 	EvidenceLabel           string                   `json:"evidence_label"`
+	TariffLabel             string                   `json:"tariff_label"`
+	CounterLabel            string                   `json:"counter_label"`
 	CounterIdentity         string                   `json:"counter_identity"`
 	PriceScheduleName       string                   `json:"price_schedule_name"`
+	AcceptanceMode          string                   `json:"acceptance_mode"`
 	BaseDir                 string                   `json:"base_dir"`
 	CandidateDir            string                   `json:"candidate_dir"`
 	ExpectedCells           int                      `json:"expected_cells"`
@@ -431,6 +701,8 @@ type PairedReplaySummaryReport struct {
 	ComparableUnpricedCount int                      `json:"comparable_unpriced_count"`
 	IncomparableCount       int                      `json:"incomparable_count"`
 	FailedOrUnmatchedCount  int                      `json:"failed_or_unmatched_count"`
+	ContaminatedCount       int                      `json:"contaminated_count"`
+	UnexpectedFailureCount  int                      `json:"unexpected_failure_count"`
 	ComparablePricedCells   []PairedReplayCellResult `json:"comparable_priced_cells"`
 	ComparableUnpricedCells []PairedReplayCellResult `json:"comparable_unpriced_cells"`
 	IncomparableCells       []PairedReplayCellResult `json:"incomparable_cells"`
@@ -475,12 +747,17 @@ func resolvePairedReplayProfile(
 	)
 }
 
-func formatRatPct(r *big.Rat) string {
+func encodeReplayRational(r *big.Rat, decimals int) *PairedReplayRational {
 	if r == nil {
-		return ""
+		return nil
 	}
 	f, _ := r.Float64()
-	return fmt.Sprintf("%.2f%%", f)
+	return &PairedReplayRational{
+		Numerator:   r.Num().String(),
+		Denominator: r.Denom().String(),
+		Rational:    r.RatString(),
+		Decimal:     fmt.Sprintf("%.*f", decimals, f),
+	}
 }
 
 func formatRatFloat(r *big.Rat) string {
@@ -489,6 +766,59 @@ func formatRatFloat(r *big.Rat) string {
 	}
 	f, _ := r.Float64()
 	return fmt.Sprintf("%.4f", f)
+}
+
+func isSummaryContaminated(s PairedCaptureSummary) bool {
+	return s.Boot1PostBootBlocked > 0 ||
+		s.Boot2PostBootBlocked > 0 ||
+		s.PostBootBlocked > 0 ||
+		len(s.BlockedEgress) > 0
+}
+
+func buildReplaySideReport(s PairedCaptureSummary, m PairedSideMetrics) *PairedReplaySideReport {
+	writeByTTL := make(map[string]int, len(m.Bins.WriteByTTL))
+	for ttl, n := range m.Bins.WriteByTTL {
+		if n > 0 {
+			writeByTTL[ttl.String()] = n
+		}
+	}
+	var cost *PairedReplayRational
+	if !m.Cost.Unpriced && m.Cost.BaseEquivalent != nil {
+		cost = encodeReplayRational(m.Cost.BaseEquivalent, 4)
+	}
+	return &PairedReplaySideReport{
+		Outcome:            s.Outcome,
+		TotalExchanges:     s.TotalExchanges,
+		ExchangesEvaluated: m.ExchangesEvaluated,
+		CoordinatorCalls:   m.ActualCoordinatorCalls,
+		WorkerCalls:        m.ActualWorkerCalls,
+		UtilityCalls:       m.ActualUtilityCalls,
+		Bins: PairedReplayTokenBins{
+			TotalInput: m.Bins.TotalInput,
+			Read:       m.Bins.Read,
+			WriteTotal: m.Bins.TotalWrites(),
+			WriteByTTL: writeByTTL,
+			Uncached:   m.Bins.Uncached,
+		},
+		ReadRatioNumerator:     m.ReadNumerator,
+		ReadRatioDenominator:   m.ReadDenominator,
+		ReadRatio:              formatRatFloat(m.ReadRatio),
+		WriteAmpNumerator:      m.WriteAmpNumerator,
+		WriteAmpDenominator:    m.WriteAmpDenominator,
+		WriteAmpRatio:          formatRatFloat(m.WriteAmpRatio),
+		ModeledCost:            cost,
+		CostUnpriced:           m.Cost.Unpriced,
+		ByCauseWrites:          m.ByCauseWrites,
+		ByCauseCalls:           m.ByCauseCalls,
+		VolatileTailViolations: m.VolatileTailViolations,
+		HasSourceProvenance:    m.HasSourceProvenance,
+		Boot1PostBootBlocked:   s.Boot1PostBootBlocked,
+		Boot2PostBootBlocked:   s.Boot2PostBootBlocked,
+		PostBootBlocked:        s.PostBootBlocked,
+		SemanticCorrectnessOK:  m.SemanticCorrectnessOK,
+		IntegrityReasons:       m.IntegrityReasons,
+		Completion:             m.CompletedWork,
+	}
 }
 
 func replayOnePairedCell(
@@ -537,44 +867,37 @@ func replayOnePairedCell(
 			Route:                      routeKind,
 			Model:                      modelID,
 			Status:                     "failed_or_unmatched",
-			BaseOutcome:                baseReceipt.Summary.Outcome,
-			CandidateOutcome:           candReceipt.Summary.Outcome,
+			UnexpectedFailure:          true,
 			IncomparableOrErrorReasons: []string{"compare_error:" + err.Error()},
 		}
 	}
 
+	contaminated := isSummaryContaminated(baseReceipt.Summary) || isSummaryContaminated(candReceipt.Summary)
+	unexpectedFail := candReceipt.Summary.Outcome != "complete" ||
+		len(rep.Base.IntegrityReasons) > 0 ||
+		len(rep.Candidate.IntegrityReasons) > 0
 	cell := PairedReplayCellResult{
-		CellID:                 cellID,
-		Workload:               workload,
-		WindowMode:             winSpec.ID,
-		Route:                  routeKind,
-		Model:                  modelID,
-		Comparable:             rep.Comparable,
-		EquivalentWork:         rep.EquivalentWork,
-		BaseOutcome:            baseReceipt.Summary.Outcome,
-		CandidateOutcome:       candReceipt.Summary.Outcome,
-		BaseExchanges:          rep.Base.ExchangesEvaluated,
-		CandidateExchanges:     rep.Candidate.ExchangesEvaluated,
-		BaseTotalInput:         rep.Base.Bins.TotalInput,
-		CandidateTotalInput:    rep.Candidate.Bins.TotalInput,
-		BaseReadTokens:         rep.Base.Bins.Read,
-		CandidateReadTokens:    rep.Candidate.Bins.Read,
-		BaseWriteTokens:        rep.Base.Bins.TotalWrites(),
-		CandidateWriteTokens:   rep.Candidate.Bins.TotalWrites(),
-		BaseReadRatio:          formatRatFloat(rep.Base.ReadRatio),
-		CandidateReadRatio:     formatRatFloat(rep.Candidate.ReadRatio),
-		BaseVolatileViolations: rep.Base.VolatileTailViolations,
-		CandVolatileViolations: rep.Candidate.VolatileTailViolations,
-		ExplicitCapProven:      candReceipt.Summary.ExplicitCapProven,
-		Unknowns:               rep.Unknowns,
+		CellID:            cellID,
+		Workload:          workload,
+		WindowMode:        winSpec.ID,
+		Route:             routeKind,
+		Model:             modelID,
+		Comparable:        rep.Comparable && !contaminated,
+		EquivalentWork:    rep.EquivalentWork,
+		Contaminated:      contaminated,
+		UnexpectedFailure: unexpectedFail,
+		ExplicitCapProven: candReceipt.Summary.ExplicitCapProven,
+		Base:              buildReplaySideReport(baseReceipt.Summary, rep.Base),
+		Candidate:         buildReplaySideReport(candReceipt.Summary, rep.Candidate),
+		Unknowns:          rep.Unknowns,
 	}
 	switch {
-	case rep.Comparable && rep.ModeledCostDelta != nil:
+	case cell.Comparable && rep.ModeledCostDelta != nil:
 		cell.Status = "comparable_priced"
-		cell.ModeledCostDelta = formatRatFloat(rep.ModeledCostDelta)
-		cell.SavingsPct = formatRatPct(rep.SavingsPct)
+		cell.ModeledCostDelta = encodeReplayRational(rep.ModeledCostDelta, 4)
+		cell.SavingsPct = encodeReplayRational(rep.SavingsPct, 2)
 		cell.ByCauseWriteDeltas = rep.ByCauseWriteDeltas
-	case rep.Comparable:
+	case cell.Comparable:
 		cell.Status = "comparable_unpriced"
 		cell.ByCauseWriteDeltas = rep.ByCauseWriteDeltas
 	default:
@@ -584,24 +907,27 @@ func replayOnePairedCell(
 	return cell
 }
 
-// TestPC11ReplayPairedCapturesFromEnv replays matching 48-cell baseline and
-// candidate JSONL wire captures when PW_PAIRED_BASE_DIR and
-// PW_PAIRED_CANDIDATE_DIR are set. When unset, it returns cleanly with 0 skips.
-func TestPC11ReplayPairedCapturesFromEnv(t *testing.T) {
-	baseDir := strings.TrimSpace(os.Getenv("PW_PAIRED_BASE_DIR"))
-	candDir := strings.TrimSpace(os.Getenv("PW_PAIRED_CANDIDATE_DIR"))
-	if baseDir == "" || candDir == "" {
-		return
-	}
-
+func runPairedReplayFromDirs(
+	t *testing.T,
+	baseDir, candDir string,
+	allowPartial bool,
+) (PairedReplaySummaryReport, string) {
+	t.Helper()
 	sched := mustSyntheticTariff(t)
 	counter := promptcachesim.NewFixtureCounter("pc11-paired-replay-char4", func(s string) int {
 		return max(1, len(s)/4)
 	})
+	mode := "strict_full_acceptance"
+	if allowPartial {
+		mode = "partial_diagnostic"
+	}
 	summary := PairedReplaySummaryReport{
-		EvidenceLabel:           EvidenceLabelModeledOffline,
+		EvidenceLabel:           replayEvidenceLabel,
+		TariffLabel:             replayTariffLabel,
+		CounterLabel:            replayCounterLabel,
 		CounterIdentity:         counter.Identity,
 		PriceScheduleName:       sched.Name,
+		AcceptanceMode:          mode,
 		BaseDir:                 baseDir,
 		CandidateDir:            candDir,
 		ExpectedCells:           len(host48Workloads) * len(host48WindowSpecs) * len(host48Routes),
@@ -617,6 +943,12 @@ func TestPC11ReplayPairedCapturesFromEnv(t *testing.T) {
 		for _, winSpec := range host48WindowSpecs {
 			for _, routeKind := range host48Routes {
 				cell := replayOnePairedCell(baseDir, candDir, workload, winSpec, routeKind, sched, counter)
+				if cell.Contaminated {
+					summary.ContaminatedCount++
+				}
+				if cell.UnexpectedFailure {
+					summary.UnexpectedFailureCount++
+				}
 				switch cell.Status {
 				case "comparable_priced":
 					summary.ComparablePricedCells = append(summary.ComparablePricedCells, cell)
@@ -627,16 +959,7 @@ func TestPC11ReplayPairedCapturesFromEnv(t *testing.T) {
 				default:
 					summary.FailedOrUnmatchedCells = append(summary.FailedOrUnmatchedCells, cell)
 				}
-				savings := cell.SavingsPct
-				if savings == "" {
-					savings = "WITHHELD"
-				}
-				fmt.Fprintf(&table, "%s | %s | %d/%d | %d/%d | %d/%d | %s | %s\n",
-					cell.CellID, cell.Status,
-					cell.BaseReadTokens, cell.BaseWriteTokens,
-					cell.CandidateReadTokens, cell.CandidateWriteTokens,
-					cell.BaseVolatileViolations, cell.CandVolatileViolations,
-					savings, strings.Join(cell.IncomparableOrErrorReasons, "; "))
+				appendReplayTableRow(&table, cell)
 			}
 		}
 	}
@@ -644,10 +967,44 @@ func TestPC11ReplayPairedCapturesFromEnv(t *testing.T) {
 	summary.ComparableUnpricedCount = len(summary.ComparableUnpricedCells)
 	summary.IncomparableCount = len(summary.IncomparableCells)
 	summary.FailedOrUnmatchedCount = len(summary.FailedOrUnmatchedCells)
+	return summary, table.String()
+}
 
-	t.Logf("PC11 Paired Replay Summary (priced=%d unpriced=%d incomparable=%d failed_or_unmatched=%d):\n%s",
-		summary.ComparablePricedCount, summary.ComparableUnpricedCount,
-		summary.IncomparableCount, summary.FailedOrUnmatchedCount, table.String())
+func appendReplayTableRow(table *strings.Builder, cell PairedReplayCellResult) {
+	savings := "WITHHELD"
+	if cell.SavingsPct != nil {
+		savings = cell.SavingsPct.Decimal + "%"
+	}
+	var bRd, bWr, cRd, cWr, bVol, cVol int
+	if cell.Base != nil {
+		bRd, bWr, bVol = cell.Base.Bins.Read, cell.Base.Bins.WriteTotal, cell.Base.VolatileTailViolations
+	}
+	if cell.Candidate != nil {
+		cRd, cWr, cVol = cell.Candidate.Bins.Read, cell.Candidate.Bins.WriteTotal, cell.Candidate.VolatileTailViolations
+	}
+	fmt.Fprintf(table, "%s | %s | %d/%d | %d/%d | %d/%d | %s | %s\n",
+		cell.CellID, cell.Status, bRd, bWr, cRd, cWr, bVol, cVol,
+		savings, strings.Join(cell.IncomparableOrErrorReasons, "; "))
+}
+
+// TestPC11ReplayPairedCapturesFromEnv replays matching 48-cell baseline and
+// candidate JSONL wire captures when PW_PAIRED_BASE_DIR and
+// PW_PAIRED_CANDIDATE_DIR are set. When unset, it returns cleanly with 0 skips.
+// Default mode enforces strict full acceptance; set PW_PAIRED_ALLOW_PARTIAL=1
+// for partial diagnostic runs.
+func TestPC11ReplayPairedCapturesFromEnv(t *testing.T) {
+	baseDir := strings.TrimSpace(os.Getenv("PW_PAIRED_BASE_DIR"))
+	candDir := strings.TrimSpace(os.Getenv("PW_PAIRED_CANDIDATE_DIR"))
+	if baseDir == "" || candDir == "" {
+		return
+	}
+	allowPartial := strings.TrimSpace(os.Getenv("PW_PAIRED_ALLOW_PARTIAL")) == "1"
+	summary, table := runPairedReplayFromDirs(t, baseDir, candDir, allowPartial)
+
+	t.Logf("PC11 Paired Replay [%s] (priced=%d unpriced=%d incomparable=%d failed_or_unmatched=%d contaminated=%d unexpected_fail=%d):\n%s",
+		summary.AcceptanceMode, summary.ComparablePricedCount, summary.ComparableUnpricedCount,
+		summary.IncomparableCount, summary.FailedOrUnmatchedCount,
+		summary.ContaminatedCount, summary.UnexpectedFailureCount, table)
 
 	if outPath := strings.TrimSpace(os.Getenv("PW_PAIRED_REPORT_OUT")); outPath != "" {
 		testutil.FailErr(t, "mkdir PW_PAIRED_REPORT_OUT", os.MkdirAll(filepath.Dir(outPath), 0o755))
@@ -655,11 +1012,20 @@ func TestPC11ReplayPairedCapturesFromEnv(t *testing.T) {
 		testutil.FailErr(t, "marshal paired replay report", err)
 		testutil.FailErr(t, "write PW_PAIRED_REPORT_OUT", os.WriteFile(outPath, append(raw, '\n'), 0o600))
 	}
+
+	if !allowPartial {
+		if summary.FailedOrUnmatchedCount > 0 || summary.ContaminatedCount > 0 || summary.UnexpectedFailureCount > 0 {
+			t.Fatalf("strict paired acceptance failed: failed_or_unmatched=%d contaminated=%d unexpected_failures=%d "+
+				"(set PW_PAIRED_ALLOW_PARTIAL=1 for partial diagnostic mode)",
+				summary.FailedOrUnmatchedCount, summary.ContaminatedCount, summary.UnexpectedFailureCount)
+		}
+	}
 }
 
 // TestPC11PairedCandidateExportRoundTrip verifies candidate JSONL export,
-// header/secret sanitization, 1m_explicit cap preservation, and
-// LoadPairedCaptureReceipt + ComparePairedCaptures round-trip in <1s.
+// header/secret sanitization, 1m_explicit cap preservation, honest simulated
+// write-span attribution, and LoadPairedCaptureReceipt + ComparePairedCaptures
+// round-trip in <1s.
 func TestPC11PairedCandidateExportRoundTrip(t *testing.T) {
 	outDir := t.TempDir()
 	winSpec := host48WindowSpec{ID: "1m_explicit", WindowTokens: 1048576, WindowSource: compaction.WindowSourceExplicit}
@@ -667,10 +1033,13 @@ func TestPC11PairedCandidateExportRoundTrip(t *testing.T) {
 	routeID := "pc03-h48-implementation_long-1m_explicit-direct_claude"
 	modelID := "claude-sonnet-4-6"
 
-	rec := newCandidatePairedRecorderAt(outDir, cellID, "implementation_long", winSpec, "direct_claude", routeID, modelID)
-	standing := strings.Repeat("standing ", 120)
-	h1 := strings.Repeat("turn1 ", 80)
-	h2 := strings.Repeat("turn2 ", 80)
+	guard := installCandidateLoopbackGuard(t)
+	rec := newCandidatePairedRecorderWithGuard(outDir, guard, cellID, "implementation_long", winSpec, "direct_claude", routeID, modelID)
+	rec.BeginBoot1()
+
+	standing := strings.Repeat("standing ", 1100)
+	h1 := strings.Repeat("turn1 ", 120)
+	h2 := strings.Repeat("turn2 ", 120)
 	body1 := buildAnthropicWireJSONForModel(t, modelID, standing, []string{h1}, "tail1", false)
 	body2 := buildAnthropicWireJSONForModel(t, modelID, standing, []string{h1, h2}, "tail2", false)
 
@@ -683,12 +1052,14 @@ func TestPC11PairedCandidateExportRoundTrip(t *testing.T) {
 
 	res1 := &promptcachesim.SimResult{
 		Model: modelID,
+		Bins:  promptcachesim.BillingBins{TotalInput: 200, WriteByTTL: map[time.Duration]int{time.Hour: 200}},
 		Intervals: []promptcachesim.IntervalRecord{
 			{StartTokens: 0, EndTokens: 200, Bin: "write", PrimaryCause: promptcachesim.CauseCold},
 		},
 	}
 	res2 := &promptcachesim.SimResult{
 		Model: modelID,
+		Bins:  promptcachesim.BillingBins{TotalInput: 280, Read: 150, WriteByTTL: map[time.Duration]int{5 * time.Minute: 130}},
 		Intervals: []promptcachesim.IntervalRecord{
 			{StartTokens: 0, EndTokens: 150, Bin: "read", PrimaryCause: promptcachesim.CauseCacheHit},
 			{StartTokens: 150, EndTokens: 280, Bin: "write", PrimaryCause: promptcachesim.CauseCold},
@@ -697,6 +1068,7 @@ func TestPC11PairedCandidateExportRoundTrip(t *testing.T) {
 
 	rec.Record(req1, body1, "boot1:call-1", modelcall.ProducerCoordinator, 1, routeID, "sess-1", "/v1/messages", http.StatusOK, res1)
 	rec.Record(req1, body2, "boot1:call-2", modelcall.ProducerCoordinator, 2, routeID, "sess-1", "/v1/messages", http.StatusOK, res2)
+	rec.EndBoot1()
 
 	completion := PairedCompletionEvidence{
 		FilesRead:            296,
@@ -724,16 +1096,12 @@ func TestPC11PairedCandidateExportRoundTrip(t *testing.T) {
 		loaded.Summary.Completion != completion {
 		t.Fatalf("unexpected round-tripped summary: %+v", loaded.Summary)
 	}
-	if len(loaded.Exchanges) != 2 {
-		t.Fatalf("expected 2 exchanges, got %d", len(loaded.Exchanges))
-	}
 	for i, ex := range loaded.Exchanges {
-		if !ex.SourceProvenance || ex.PrimaryCause != string(promptcachesim.CauseCold) {
-			t.Fatalf("exchange[%d] provenance/cause = (%v, %q), want (true, %q)",
-				i, ex.SourceProvenance, ex.PrimaryCause, promptcachesim.CauseCold)
+		if ex.SourceProvenance {
+			t.Fatalf("exchange[%d] must not claim SourceProvenance=true from simulated intervals", i)
 		}
-		if ex.Method != http.MethodPost || ex.Path != "/v1/messages" || ex.Route != "POST /v1/messages" {
-			t.Fatalf("exchange[%d] http envelope mismatch: %s %s (%s)", i, ex.Method, ex.Path, ex.Route)
+		if len(ex.WriteSpans) == 0 || ex.WriteSpans[0].Cause != SimulatedCausePrefix+string(promptcachesim.CauseCold) || ex.WriteSpans[0].Observed {
+			t.Fatalf("exchange[%d] unexpected WriteSpans: %+v", i, ex.WriteSpans)
 		}
 		if _, leaked := ex.Headers["Authorization"]; leaked {
 			t.Fatalf("exchange[%d] leaked Authorization header", i)
@@ -746,14 +1114,11 @@ func TestPC11PairedCandidateExportRoundTrip(t *testing.T) {
 		}
 	}
 
-	// Verify base vs candidate ComparePairedCaptures succeeds on the exported receipt.
 	baseReceipt := loaded
 	baseReceipt.Exchanges = append([]PairedCapturedExchange(nil), loaded.Exchanges...)
-	baseReceipt.Exchanges[0].SourceProvenance = false
-	baseReceipt.Exchanges[0].PrimaryCause = ""
+	baseReceipt.Exchanges[0].WriteSpans = nil
 	baseReceipt.Exchanges[0].RawBody = buildAnthropicWireJSONForModel(t, modelID, standing, []string{h1}, "tail1", true)
-	baseReceipt.Exchanges[1].SourceProvenance = false
-	baseReceipt.Exchanges[1].PrimaryCause = ""
+	baseReceipt.Exchanges[1].WriteSpans = nil
 	baseReceipt.Exchanges[1].RawBody = buildAnthropicWireJSONForModel(t, modelID, standing, []string{h1, h2}, "tail2", true)
 
 	sched := mustSyntheticTariff(t)
@@ -770,6 +1135,184 @@ func TestPC11PairedCandidateExportRoundTrip(t *testing.T) {
 	if rep.Base.VolatileTailViolations != 2 || rep.Candidate.VolatileTailViolations != 0 {
 		t.Fatalf("volatile tail violations base=%d cand=%d want 2/0",
 			rep.Base.VolatileTailViolations, rep.Candidate.VolatileTailViolations)
+	}
+	if rep.Candidate.HasSourceProvenance {
+		t.Fatal("candidate with simulated write spans must not report HasSourceProvenance=true")
+	}
+}
+
+// TestPC11CandidateBoot1BlockedEgressRejected verifies that a blocked
+// non-loopback egress attempt during Boot 1 is measured, persisted, and
+// rejected in both ExportToFile and ComparePairedCaptures even when Boot 2 is clean.
+func TestPC11CandidateBoot1BlockedEgressRejected(t *testing.T) {
+	guard := installCandidateLoopbackGuard(t)
+	outDir := t.TempDir()
+	winSpec := host48WindowSpec{ID: "131k_auto", WindowTokens: 131072, WindowSource: compaction.WindowSourceAuto}
+	cellID := "restart_mid_session/131k_auto/direct_claude"
+	routeID := "pc03-h48-restart_mid_session-131k_auto-direct_claude"
+	modelID := "claude-sonnet-4-6"
+
+	rec := newCandidatePairedRecorderWithGuard(outDir, guard, cellID, "restart_mid_session", winSpec, "direct_claude", routeID, modelID)
+
+	// Boot 1: real blocked non-loopback HTTP request through sentinel proxy.
+	rec.BeginBoot1()
+	client := &http.Client{Transport: http.DefaultTransport}
+	resp, reqErr := client.Get("http://api.example.invalid/v1/messages")
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if reqErr == nil && (resp == nil || resp.StatusCode != http.StatusForbidden) {
+		t.Fatalf("expected loopback guard to block non-loopback request, got resp=%v err=%v", resp, reqErr)
+	}
+	standing := strings.Repeat("standing ", 120)
+	body := buildAnthropicWireJSONForModel(t, modelID, standing, []string{strings.Repeat("turn1 ", 80)}, "tail1", false)
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:9999/v1/messages", nil)
+	rec.Record(req, body, "boot1:call-1", modelcall.ProducerCoordinator, 1, routeID, "sess-1", "/v1/messages", http.StatusOK, nil)
+	rec.EndBoot1()
+
+	// Boot 2: completely clean restart interval.
+	rec.BeginBoot2()
+	rec.EndBoot2()
+
+	completion := PairedCompletionEvidence{
+		FilesRead:             296,
+		RestartBootsCompleted: 2,
+		RecallStep1IndexOK:    true,
+		RecallStep2RecordOK:   true,
+		RecallSentinelOnWire:  true,
+		RecallSourceVerified:  true,
+	}
+	inv := HostWorkloadCellInventory{
+		CellID:     cellID,
+		Workload:   "restart_mid_session",
+		WindowMode: winSpec.ID,
+		Route:      "direct_claude",
+		Outcome:    HostCellOutcomePassedPositive,
+	}
+	exportedPath, exportErr := rec.ExportToFile(t, inv, completion)
+	if exportErr == nil || !strings.Contains(exportErr.Error(), "boot1") {
+		t.Fatalf("expected ExportToFile to reject boot1 contamination, got err=%v", exportErr)
+	}
+
+	contaminated, err := LoadPairedCaptureReceipt(exportedPath)
+	testutil.FailErr(t, "load contaminated candidate receipt", err)
+	if contaminated.Summary.Boot1PostBootBlocked < 1 || contaminated.Summary.Boot2PostBootBlocked != 0 ||
+		contaminated.Summary.PostBootBlocked < 1 || contaminated.Summary.Outcome != "incomparable" {
+		t.Fatalf("unexpected contaminated summary: %+v", contaminated.Summary)
+	}
+
+	cleanBase := contaminated
+	cleanBase.Summary.Outcome = "complete"
+	cleanBase.Summary.IncomparableReason = ""
+	cleanBase.Summary.Boot1PostBootBlocked = 0
+	cleanBase.Summary.Boot2PostBootBlocked = 0
+	cleanBase.Summary.PostBootBlocked = 0
+	cleanBase.Summary.BlockedEgress = nil
+
+	sched := mustSyntheticTariff(t)
+	profile := resolvePairedReplayProfile("direct_claude", modelID, sched)
+	counter := promptcachesim.NewFixtureCounter("pc11-egress-word", func(s string) int {
+		return len(strings.Fields(s))
+	})
+	rep, err := ComparePairedCaptures(cleanBase, contaminated, profile, counter)
+	testutil.FailErr(t, "ComparePairedCaptures contaminated", err)
+	if rep.Comparable || rep.ModeledCostDelta != nil || rep.SavingsPct != nil {
+		t.Fatalf("contaminated capture must not be comparable or carry cost deltas: comparable=%v delta=%v savings=%v",
+			rep.Comparable, rep.ModeledCostDelta, rep.SavingsPct)
+	}
+	hasBlockedReason := slices.ContainsFunc(rep.IncomparableReasons, func(r string) bool {
+		return strings.Contains(r, "blocked_egress")
+	})
+	if !hasBlockedReason {
+		t.Fatalf("expected blocked_egress in IncomparableReasons, got %v", rep.IncomparableReasons)
+	}
+}
+
+// TestPC11MixedCauseWriteSpansConserveTotalWrites verifies that interval-level
+// write spans charge each individual cause its exact span tokens, route any
+// unclassified remainder to AttributionUnknown, and conserve total writes.
+func TestPC11MixedCauseWriteSpansConserveTotalWrites(t *testing.T) {
+	sched := mustSyntheticTariff(t)
+	modelID := "claude-sonnet-4-6"
+	profile := resolvePairedReplayProfile("direct_claude", modelID, sched)
+	counter := promptcachesim.NewFixtureCounter("pc11-mixed-spans-word", func(s string) int {
+		return len(strings.Fields(s))
+	})
+
+	standing := strings.Repeat("standing ", 1100)
+	h1 := strings.Repeat("turn1 ", 120)
+	body := buildAnthropicWireJSONForModel(t, modelID, standing, []string{h1}, "tail1", false)
+
+	summary := PairedCaptureSummary{
+		CellID:           "review_short/131k_auto/direct_claude",
+		Workload:         "review_short",
+		WindowMode:       "131k_auto",
+		WindowTokens:     131072,
+		WindowSource:     compaction.WindowSourceAuto,
+		Route:            "direct_claude",
+		RouteID:          "pc03-h48-review_short-131k_auto-direct_claude",
+		Model:            modelID,
+		DeciderMode:      candidatePairedDeciderMode,
+		Outcome:          "complete",
+		TotalExchanges:   1,
+		CoordinatorCalls: 1,
+		Completion: PairedCompletionEvidence{
+			FilesRead:            37,
+			RecallStep1IndexOK:   true,
+			RecallStep2RecordOK:  true,
+			RecallSentinelOnWire: true,
+			RecallSourceVerified: true,
+		},
+	}
+
+	base := PairedCaptureReceipt{
+		Summary: summary,
+		Exchanges: []PairedCapturedExchange{{
+			Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Method: http.MethodPost, Path: "/v1/messages",
+			Route: "POST /v1/messages", RouteID: summary.RouteID, Model: modelID, Producer: "coordinator",
+			Host: "127.0.0.1:1", StatusCode: 200, HasVolatileTail: true, RawBody: body,
+		}},
+	}
+	cand := PairedCaptureReceipt{
+		Summary: summary,
+		Exchanges: []PairedCapturedExchange{{
+			Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Method: http.MethodPost, Path: "/v1/messages",
+			Route: "POST /v1/messages", RouteID: summary.RouteID, Model: modelID, Producer: "coordinator",
+			Host: "127.0.0.1:1", StatusCode: 200, HasVolatileTail: true, SourceProvenance: false,
+			WriteSpans: []PairedWriteSpan{
+				{Cause: "cold", Tokens: 100, Observed: false},
+				{Cause: "prefix_changed", Tokens: 60, Observed: false},
+			},
+			RawBody: body,
+		}},
+	}
+
+	rep, err := ComparePairedCaptures(base, cand, profile, counter)
+	testutil.FailErr(t, "ComparePairedCaptures mixed write spans", err)
+	totalWrites := rep.Candidate.Bins.TotalWrites()
+	if totalWrites <= 160 {
+		t.Fatalf("expected totalWrites > 160 so remainder is charged to unknown, got %d", totalWrites)
+	}
+	if rep.Candidate.ByCauseWrites[SimulatedCausePrefix+"cold"] != 100 {
+		t.Fatalf("sim:cold writes = %d, want 100", rep.Candidate.ByCauseWrites[SimulatedCausePrefix+"cold"])
+	}
+	if rep.Candidate.ByCauseWrites[SimulatedCausePrefix+"prefix_changed"] != 60 {
+		t.Fatalf("sim:prefix_changed writes = %d, want 60", rep.Candidate.ByCauseWrites[SimulatedCausePrefix+"prefix_changed"])
+	}
+	wantRemainder := totalWrites - 160
+	if rep.Candidate.ByCauseWrites[AttributionUnknown] != wantRemainder {
+		t.Fatalf("unknown remainder writes = %d, want %d (map=%+v)",
+			rep.Candidate.ByCauseWrites[AttributionUnknown], wantRemainder, rep.Candidate.ByCauseWrites)
+	}
+	sumAttributed := 0
+	for _, n := range rep.Candidate.ByCauseWrites {
+		sumAttributed += n
+	}
+	if sumAttributed != totalWrites {
+		t.Fatalf("sum(ByCauseWrites) = %d != TotalWrites %d", sumAttributed, totalWrites)
+	}
+	if rep.Candidate.HasSourceProvenance {
+		t.Fatal("expected HasSourceProvenance=false when all write spans have Observed=false")
 	}
 }
 

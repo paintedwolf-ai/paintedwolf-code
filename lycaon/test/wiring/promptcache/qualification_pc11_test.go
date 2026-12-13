@@ -27,6 +27,10 @@ const (
 	// absent on the baseline branch (PC11 requirement).
 	AttributionUnknown = "unknown"
 
+	// SimulatedCausePrefix distinguishes simulator-derived interval causes from
+	// observed host source provenance.
+	SimulatedCausePrefix = "sim:"
+
 	// EvidenceLabelModeledOffline and EvidenceLabelHistoricalSample keep
 	// deterministic modeled numbers distinct from historical live samples
 	// (Decision 005).
@@ -88,6 +92,14 @@ type PairedCompletionEvidence struct {
 	RecallSourceVerified   bool `json:"recall_source_verified"`
 }
 
+// PairedWriteSpan records interval-level write token ownership for one
+// exchange without collapsing mixed-cause requests into a single cause.
+type PairedWriteSpan struct {
+	Cause    string `json:"cause"`
+	Tokens   int    `json:"tokens"`
+	Observed bool   `json:"observed"`
+}
+
 // PairedCapturedExchange mirrors one wire exchange captured by
 // test/prompt-cache-base-paired, plus optional provenance fields present on
 // candidate captures.
@@ -113,9 +125,10 @@ type PairedCapturedExchange struct {
 	StatusCode      int                 `json:"status_code"`
 
 	// Optional candidate-side provenance fields; absent on baseline captures.
-	PrimaryCause     string `json:"primary_cause,omitempty"`
-	HasVolatileTail  bool   `json:"has_volatile_tail,omitempty"`
-	SourceProvenance bool   `json:"source_provenance,omitempty"`
+	PrimaryCause     string            `json:"primary_cause,omitempty"`
+	HasVolatileTail  bool              `json:"has_volatile_tail,omitempty"`
+	SourceProvenance bool              `json:"source_provenance,omitempty"`
+	WriteSpans       []PairedWriteSpan `json:"write_spans,omitempty"`
 }
 
 // PairedCaptureSummary mirrors the summary header persisted by
@@ -431,7 +444,7 @@ func evaluatePairedSide(
 				fmt.Sprintf("exchange[%d]: empty_raw_body", i))
 			continue
 		}
-		if ex.SourceProvenance || ex.PrimaryCause != "" {
+		if ex.SourceProvenance || hasObservedWriteSpan(ex.WriteSpans) {
 			metrics.HasSourceProvenance = true
 		}
 		parsed, err := parsePairedExchangeWire(ex, profile, counter)
@@ -510,12 +523,7 @@ func evaluatePairedSide(
 		}
 		prevTotalInput = simRes.Bins.TotalInput
 
-		cause := AttributionUnknown
-		if ex.SourceProvenance && ex.PrimaryCause != "" {
-			cause = ex.PrimaryCause
-		}
-		metrics.ByCauseCalls[cause]++
-		metrics.ByCauseWrites[cause] += simRes.Bins.TotalWrites()
+		attributeExchangeWrites(ex, simRes.Bins.TotalWrites(), metrics.ByCauseCalls, metrics.ByCauseWrites)
 		clock.Advance(2 * time.Second)
 	}
 
@@ -531,6 +539,67 @@ func evaluatePairedSide(
 	}
 	metrics.SemanticCorrectnessOK, metrics.CompletionReasons = validatePairedSideCompletion(receipt, metrics)
 	return metrics, nil
+}
+
+func hasObservedWriteSpan(spans []PairedWriteSpan) bool {
+	for _, s := range spans {
+		if s.Observed {
+			return true
+		}
+	}
+	return false
+}
+
+func attributeExchangeWrites(
+	ex PairedCapturedExchange,
+	totalWrites int,
+	byCauseCalls map[string]int,
+	byCauseWrites map[string]int,
+) {
+	if len(ex.WriteSpans) == 0 {
+		cause := AttributionUnknown
+		if ex.SourceProvenance && ex.PrimaryCause != "" {
+			cause = ex.PrimaryCause
+		}
+		byCauseCalls[cause]++
+		byCauseWrites[cause] += totalWrites
+		return
+	}
+	seenCauses := make(map[string]bool)
+	attributed := 0
+	for _, span := range ex.WriteSpans {
+		if span.Tokens <= 0 {
+			continue
+		}
+		cause := strings.TrimSpace(span.Cause)
+		switch {
+		case cause == "":
+			cause = AttributionUnknown
+		case !span.Observed && cause != AttributionUnknown && !strings.HasPrefix(cause, SimulatedCausePrefix):
+			cause = SimulatedCausePrefix + cause
+		}
+		take := min(span.Tokens, max(0, totalWrites-attributed))
+		if take > 0 {
+			byCauseWrites[cause] += take
+			attributed += take
+			seenCauses[cause] = true
+		}
+	}
+	if rem := totalWrites - attributed; rem > 0 {
+		byCauseWrites[AttributionUnknown] += rem
+		seenCauses[AttributionUnknown] = true
+	}
+	if len(seenCauses) == 0 {
+		fallback := AttributionUnknown
+		if ex.SourceProvenance && ex.PrimaryCause != "" {
+			fallback = ex.PrimaryCause
+		}
+		byCauseCalls[fallback]++
+		return
+	}
+	for cause := range seenCauses {
+		byCauseCalls[cause]++
+	}
 }
 
 func logicalRouteAdapterMapping(logicalRoute string) (promptcachesim.Grammar, []string, bool) {
