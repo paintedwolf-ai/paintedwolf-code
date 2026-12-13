@@ -133,7 +133,7 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 	if !ok {
 		return nil
 	}
-	workerFinishedActionRendered := false
+	seenWorkerActionGroups := map[string]bool{}
 	for range kick.MaxQueuedGuidance + 1 {
 		var observed workeroutcomes.CompletionObservation
 		var observedSubject string
@@ -168,14 +168,18 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		}
 		itemRenderCtx := renderCtx
 		isWorkerFinished := anchor.SameInform(kickID, anchor.WorkerTaskFinished)
+		actionGroup := ""
 		if isWorkerFinished {
-			itemRenderCtx.SuppressGroupAction = workerFinishedActionRendered
 			subject := strings.TrimSpace(kicks.StagedSubject(sessionID))
 			if subject != "" && subject == observedSubject {
 				itemRenderCtx.DecisionPending = observed.Facts.DecisionPending
 				if observed.HasNotice {
 					itemRenderCtx.CompletedResult = observed.Notice
 				}
+			}
+			actionGroup = workerFinishedActionGroup(itemRenderCtx)
+			if actionGroup != "" && seenWorkerActionGroups[actionGroup] {
+				itemRenderCtx.SuppressGroupAction = true
 			}
 		}
 		rendered, lease, ok, err := kicks.RenderPendingNudgeParts(ctx, sessionID, itemRenderCtx)
@@ -185,8 +189,8 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		if !ok {
 			continue
 		}
-		if isWorkerFinished {
-			workerFinishedActionRendered = true
+		if isWorkerFinished && actionGroup != "" {
+			seenWorkerActionGroups[actionGroup] = true
 		}
 		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, rendered.Text, rendered.Parts...)
 		if err != nil {
@@ -198,6 +202,23 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		}
 	}
 	return nil
+}
+
+// workerFinishedActionGroup classifies one worker-finished kick so mixed wakes
+// preserve distinct required actions (unresolved decisions, pending overlays,
+// and ordinary results) in any order while avoiding duplicate group wrappers.
+func workerFinishedActionGroup(rc kick.CoordinatorKickRenderContext) string {
+	if rc.DecisionPending {
+		// Unresolved decisions are never suppressed by sibling kicks.
+		return ""
+	}
+	if disp, _ := rc.CompletedResult["disposition"].(string); strings.TrimSpace(disp) == "pending" {
+		if handle, _ := rc.CompletedResult["result_handle"].(string); strings.TrimSpace(handle) != "" {
+			return "overlay:" + strings.TrimSpace(handle)
+		}
+		return "overlay"
+	}
+	return "ordinary"
 }
 
 func (m *Service) appendHostKickMessage(

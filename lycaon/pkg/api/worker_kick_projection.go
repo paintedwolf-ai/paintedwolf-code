@@ -61,6 +61,11 @@ func lastHistoricalSignalBoundary(messages []Message) int {
 func needsHistoricalSignalProjection(msg Message) bool {
 	switch msg.Kind {
 	case MessageKindHostKick:
+		if len(msg.ContentParts) == 0 {
+			// Legacy or restored untagged host kicks must not retain trusted
+			// directive authority on later requests.
+			return strings.TrimSpace(msg.Content) != ""
+		}
 		for _, part := range msg.ContentParts {
 			if part.Source == ContentSourceKickInstruction {
 				return true
@@ -82,6 +87,24 @@ func needsHistoricalSignalProjection(msg Message) bool {
 func projectHistoricalHostSignal(msg Message) (Message, bool) {
 	switch msg.Kind {
 	case MessageKindHostKick:
+		if len(msg.ContentParts) == 0 {
+			content := strings.TrimSpace(msg.Content)
+			if content == "" {
+				return Message{}, false
+			}
+			projected := msg
+			projected.Origin = MessageOriginHost
+			projected.Authority = ContentAuthorityNone
+			projected.TrustTier = ContentTrustTierTrusted
+			projected.ContentParts = []MessageContentPart{{
+				Content:   content,
+				Origin:    MessageOriginHost,
+				Authority: ContentAuthorityNone,
+				TrustTier: ContentTrustTierTrusted,
+				Source:    ContentSourceWorkerResultData,
+			}}
+			return projected, true
+		}
 		retained := make([]MessageContentPart, 0, len(msg.ContentParts))
 		bodies := make([]string, 0, len(msg.ContentParts))
 		for _, part := range msg.ContentParts {

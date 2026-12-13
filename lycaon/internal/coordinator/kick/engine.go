@@ -293,7 +293,27 @@ func (k *KickEngine) RenderPendingNudgeParts(
 	}
 	if !item.deferred || item.eager || strings.TrimSpace(item.kickID) != "coordinator-worker-task-finished" || !live.Reader.Valid() {
 		text, lease, ok, err := k.RenderPendingNudge(ctx, sessionID, live)
-		return RenderedKick{Text: text}, lease, ok, err
+		if !ok || err != nil {
+			return RenderedKick{}, lease, ok, err
+		}
+		// Tag fallback/non-split kicks as typed parts so historical projection
+		// never retains stale trusted directives or promotes worker evidence.
+		source := api.ContentSourceKickInstruction
+		authority := api.ContentAuthoritySystem
+		if strings.TrimSpace(item.kickID) == "coordinator-worker-task-finished" {
+			source = api.ContentSourceWorkerResultData
+			authority = api.ContentAuthorityNone
+		}
+		return RenderedKick{
+			Text: text,
+			Parts: []api.MessageContentPart{{
+				Content:   text,
+				Origin:    api.MessageOriginHost,
+				Authority: authority,
+				TrustTier: api.ContentTrustTierTrusted,
+				Source:    source,
+			}},
+		}, lease, true, nil
 	}
 	if item.observed() {
 		queue.dropStaged(item)
@@ -316,7 +336,18 @@ func (k *KickEngine) RenderPendingNudgeParts(
 		if trimmed == "" {
 			return RenderedKick{}, 0, false, fmt.Errorf("kick %q rendered empty", item.kickID)
 		}
-		return RenderedKick{Text: trimmed}, item.lease, true, nil
+		// Without the split delimiter, project as attributed host data rather
+		// than an untagged trusted directive so worker evidence is never promoted.
+		return RenderedKick{
+			Text: trimmed,
+			Parts: []api.MessageContentPart{{
+				Content:   trimmed,
+				Origin:    api.MessageOriginHost,
+				Authority: api.ContentAuthorityNone,
+				TrustTier: api.ContentTrustTierTrusted,
+				Source:    api.ContentSourceWorkerResultData,
+			}},
+		}, item.lease, true, nil
 	}
 	var parts []api.MessageContentPart
 	var sections []string
