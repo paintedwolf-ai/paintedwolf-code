@@ -11,6 +11,7 @@ import (
 
 	fzfassets "github.com/junegunn/fzf"
 	fzf "github.com/junegunn/fzf/src"
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -24,7 +25,7 @@ const fzfReadBufferBytes = 64 << 10
 
 // fzfPreparedPlan is the immutable per-invocation plan frozen during Prepare.
 type fzfPreparedPlan struct {
-	classified      FzfClassification
+	classified      commandmode.FzfClassification
 	optionFilePath  string
 	boundOptionPath projectpaths.BoundPath
 	hasBoundOption  bool
@@ -77,7 +78,7 @@ func (o *Owners) prepareFzf(ctx context.Context, paths *projectpaths.ProgramPath
 		}
 	}
 
-	classified, err := ClassifyFzfInvocation(rawArgs, env, optFileBytes, optionFileKnown)
+	classified, err := commandmode.ClassifyFzfInvocation(rawArgs, env, optFileBytes, optionFileKnown)
 	if err != nil {
 		word := ""
 		var span toolcontract.SourceSpan
@@ -97,7 +98,7 @@ func (o *Owners) prepareFzf(ctx context.Context, paths *projectpaths.ProgramPath
 		review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: classified.Options.HistoryPath, Write: true})
 	}
 
-	mode := string(FzfModeEffect)
+	mode := string(commandmode.FzfModeEffect)
 	if classified.Known {
 		mode = string(classified.Mode)
 	}
@@ -162,11 +163,11 @@ func runFzf(inv *invocation) error {
 	}
 
 	switch plan.classified.Mode {
-	case FzfModeInteractive:
+	case commandmode.FzfModeInteractive:
 		return runFzfInteractive(inv, plan.classified)
-	case FzfModeEffect:
+	case commandmode.FzfModeEffect:
 		return runFzfEffect(inv, plan.classified)
-	case FzfModeReadOnly:
+	case commandmode.FzfModeReadOnly:
 	}
 
 	if opts.Filter == nil {
@@ -175,7 +176,7 @@ func runFzf(inv *invocation) error {
 	return runFzfFilter(inv, opts)
 }
 
-func runFzfInteractive(inv *invocation, classified FzfClassification) error {
+func runFzfInteractive(inv *invocation, classified commandmode.FzfClassification) error {
 	if inv.owners.FzfTerminal == nil {
 		return nativeutility.Unsupported(inv.spec, inv.request.Argv[0], "interactive fzf requires an admitted terminal port (use -f/--filter for non-interactive filtering)")
 	}
@@ -192,7 +193,7 @@ func runFzfInteractive(inv *invocation, classified FzfClassification) error {
 	return applyFzfPortResult(inv, res, err)
 }
 
-func runFzfEffect(inv *invocation, classified FzfClassification) error {
+func runFzfEffect(inv *invocation, classified commandmode.FzfClassification) error {
 	if inv.owners.FzfEffect == nil {
 		return nativeutility.Unsupported(inv.spec, inv.request.Argv[0], "effect-capable fzf requires an admitted effect port")
 	}
