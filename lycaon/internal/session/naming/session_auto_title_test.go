@@ -74,6 +74,7 @@ func TestExistingTitleSkipsInferenceFromStaleSession(t *testing.T) {
 }
 
 func TestSessionFromPromptPreservesOwnerIdentityInCurationContext(t *testing.T) {
+	t.Setenv("LYCAON_LLM_MOCK", "")
 	sess := &api.Session{
 		ID:            "sess-owner-title",
 		OwnerPersonID: "person-owner-42",
