@@ -160,7 +160,7 @@ func newFailClosedLoopbackServer(
 				return
 			}
 			res, err = f.sim.Simulate(promptcachesim.SimRequest{
-				Namespace: promptcachesim.Namespace{Provider: "anthropic", Model: parsed.Model, ControlsDigest: parsed.ControlsDigest},
+				Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model, ControlsDigest: parsed.ControlsDigest},
 				Profile:   f.anthropicProfile,
 				Counter:   f.counter,
 				Parsed:    parsed,
@@ -172,7 +172,7 @@ func newFailClosedLoopbackServer(
 				return
 			}
 			res, err = f.sim.Simulate(promptcachesim.SimRequest{
-				Namespace: promptcachesim.Namespace{Provider: "openai", Model: parsed.Model, ControlsDigest: parsed.ControlsDigest},
+				Namespace: promptcachesim.Namespace{RouteID: "openai", Model: parsed.Model, ControlsDigest: parsed.ControlsDigest},
 				Profile:   f.openaiProfile,
 				Counter:   f.counter,
 				Parsed:    parsed,
@@ -242,8 +242,8 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 		},
 	}
 	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
-	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropic, "claude-sonnet-4-6")
-	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAI, "gpt-5.4")
+	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4")
 
 	t.Run("two byte-identical concurrent logical calls on one route with one retry reconcile via real HTTP", func(t *testing.T) {
 		sim := promptcachesim.NewSimulator(clk)
