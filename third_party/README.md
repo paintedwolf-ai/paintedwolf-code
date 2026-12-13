@@ -419,6 +419,11 @@ Upstream module checksum: `h1:Ni9jaVMxsehcx9IwJ4ZAL/sr2c4dOEg1DHIAwPUVlyo=`.
 The upstream `LICENSE`, `src/LICENSE`, and source notices remain in the module
 directory. `fzf/UPSTREAM-MANIFEST.json` records every file in the pinned
 upstream commit, its SHA-256 digest, and whether it is included.
+Resolved module dependencies pinned in `lycaon/go.mod` for this runtime include
+`github.com/rivo/uniseg` v0.4.7 (MIT, Unicode grapheme/width data),
+`github.com/charlievieth/fastwalk` v1.0.14 (MIT), and Windows terminal packages
+`github.com/gdamore/tcell/v2` v2.9.0 and `github.com/gdamore/encoding` v1.0.1
+(Apache-2.0).
 
 [fzf.patch](fzf/fzf.patch) records the host isolation changes:
 

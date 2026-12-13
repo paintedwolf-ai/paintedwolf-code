@@ -49,6 +49,8 @@ A `command` call is an ordinary bash program (pipes, loops, functions, substitut
 
 [`command-language-v1/`](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) defines the syntax subset, each utility's grammar, effect modes and limits, and the disposition of every stock operation. `./task codegen:tool-command-equivalence` compiles it into the generated `toolcontract` catalog that help, parsing and admission read. Catalog facts carry no authority. The evaluator is [`internal/commandprogram`](../lycaon/internal/commandprogram/doc.go).
 
+Native search utilities (`rg`, `find`, `fzf`, and `readtags`) run in-process over the root-bound source catalog without host binaries on `PATH`. For file discovery, `rg --files -0 | fzf --read0 -f 'fragment'` preserves LF-containing filenames while filtering and prints results for display; scripts passing matched paths onward add `--print0` and pipe into a NUL-aware consumer (such as `xargs -0`). For project declarations, `readtags --project-tags -p -ne - Name` queries generated declarations for the bound checkout alongside concrete `tags` files and stdin (`-t -`).
+
 ### HTTP actions
 
 HTTP runs as `curl` in a program, served by the native HTTP owner that every first-party HTTP operation shares: pinned-hop transport, egress approval, loopback and socket authority, and the outbound-secret boundary. TLS verification has no off switch, HTTP is never replayed, and an unsupported flag refuses rather than reaching an installed curl. `wait` handles readiness checks so an agent does not build polling loops.

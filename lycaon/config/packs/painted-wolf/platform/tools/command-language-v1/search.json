@@ -2492,7 +2492,7 @@
         "kind": "documented-output-example; setup defined by fixture corpus; metadata/job identities synthetic",
         "setup": {}
       },
-      "notes": "Native fzf 0.73.1 filter runtime with isolated per-invocation scoring schemes, tiebreak criteria, field transforms (--delimiter, --nth, --with-nth, --accept-nth), ANSI parsing, NUL framing, metered spill-merge sorting, and typed terminal/effect ports for interactive and effect-capable modes.",
+      "notes": "Native fzf 0.73.1 filter runtime with isolated per-invocation scoring schemes, tiebreak criteria, field transforms (--delimiter, --nth, --with-nth, --accept-nth), ANSI parsing, NUL framing, metered spill-merge sorting, and typed terminal/effect ports for interactive and effect-capable modes. Example: rg --files -0 | fzf --read0 -f 'fragment' preserves LF-containing filenames while filtering and prints results for display; scripts passing those paths onward also use --print0 and a NUL-aware consumer (such as xargs -0).",
       "reuse": {
         "implementation": "lycaon/internal/tools/native/search/fzf.go",
         "tests": [
