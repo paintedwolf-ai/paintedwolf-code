@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolvocab"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -152,12 +154,17 @@ func runCT02RetiredCodeRewriteRefused(t *testing.T) {
 
 		ct02PromptAndWait(t, h, sess.ID, "call retired code_rewrite")
 		reqs := conversationRequests(rec)
-		if len(reqs) < 2 {
-			t.Fatalf("expected >= 2 requests, got %d", len(reqs))
+		if len(reqs) < 1 {
+			t.Fatalf("expected >= 1 request, got %d", len(reqs))
+		}
+		for i, req := range reqs {
+			if slices.Contains(ct02OfferedNames(req), "code_rewrite") {
+				t.Fatalf("request %d unexpectedly offered retired code_rewrite", i)
+			}
 		}
 		outcome, code, body := ct02FindToolResult(t, h, sess.ID, reqs, "ct02-call-retired")
 		if outcome != string(wire.ToolResultOutcomeRejected) {
-			t.Fatalf("direct code_rewrite outcome=%q code=%q body=%q, want rejected", outcome, code, body)
+			t.Fatalf("direct code_rewrite outcome=%q code=%q body=%q (reqs=%d), want rejected", outcome, code, body, len(reqs))
 		}
 		t.Logf("direct_call_rejects_retired_code_rewrite: outcome=%s code=%s", outcome, code)
 	})
@@ -345,54 +352,107 @@ func ct02FindToolResult(t *testing.T, h *Harness, sessionID string, reqs []model
 }
 
 func runCT02LegacyDenyToolsCompat(t *testing.T) {
-	// 1. Runtime ToolProfile accepts legacy retired deny_tools entries without error
-	// and blocks both legacy retired names and active write operations.
-	allEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
-	testutil.FailErr(t, "command effects", err)
-	legacyProfile := sandbox.ToolProfile{
-		ID:             "ct02_legacy_runtime",
-		CommandEffects: allEffects,
-		Tools:          map[string]bool{"command": true, "wait": true, "write": true},
-		DenyTools:      []string{"write", "edit", "replace_lines", "code_rewrite", "jq_edit"},
-	}
-	for _, denied := range []string{"write", "edit", "replace_lines", "code_rewrite", "jq_edit"} {
-		if !legacyProfile.ToolDenied(denied) || legacyProfile.ToolAllowed(denied) {
-			t.Fatalf("legacy deny_tools failed to deny %q", denied)
-		}
-	}
-	if !legacyProfile.ToolAllowed("command") || !legacyProfile.ToolAllowed("wait") {
-		t.Fatal("legacy deny_tools unexpectedly blocked allowed command/wait")
-	}
-
-	// 2. Installed-pack profile override denying an active stock tool (recall) and write
-	// proves the override takes effect in live turn assembly and blocks command writes.
-	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
-		Responses: []llm.MockResponseEntry{{
-			Pattern: "check legacy deny_tools",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "ct02-legacy-write-probe",
-				Name: "command",
-				Args: map[string]any{"command": "printf 'blocked\\n' > legacy_denied.txt"},
-			}},
-			FollowUpText: "Legacy deny profile loaded.",
-		}},
-	}))
-	overridePack := ct02WriteProfileOverridePack(t, "fixture/ct02-deny-write", "ct02_deny_write.yaml", `id: ct02_deny_write
-description: CT02 active deny_tools override
-command_effects: [read_only, mutation, external_exec, network_egress]
+	// 1. Parse legacy YAML through the real profile loader (sandbox.ParseToolProfile)
+	// and validate through toolvocab.RetiredNames (used by extensionstate.InstallOp):
+	// ParseToolProfile preserves deny_tools entries for runtime enforcement, while
+	// RetiredNames rejects authored retired edit-family names with successor "command"
+	// and accepts live operation name "write".
+	legacyYAML := []byte(`id: ct02_legacy_parsed
+description: Legacy profile YAML naming retired edit-family tools
+command_effects: [read_only, mutation]
 tools:
   command: sticky
   wait: sticky
 deny_tools:
-  - recall
   - write
+  - edit
+  - replace_lines
+  - code_rewrite
+  - jq_edit
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
 `)
-	wfID := "ct02-deny-write-wf"
+	parsed, err := sandbox.ParseToolProfile(legacyYAML, nil)
+	testutil.FailErr(t, "parse legacy profile YAML", err)
+	for _, denied := range []string{"write", "edit", "replace_lines", "code_rewrite", "jq_edit"} {
+		if !parsed.ToolDenied(denied) || parsed.ToolAllowed(denied) {
+			t.Fatalf("parsed legacy profile failed to deny %q", denied)
+		}
+	}
+	if !parsed.ToolAllowed("command") || !parsed.ToolAllowed("wait") {
+		t.Fatal("parsed legacy profile unexpectedly blocked allowed command/wait")
+	}
+	vocabErr := toolvocab.RetiredNames([]sandbox.ToolProfile{parsed}, nil, nil)
+	if vocabErr == nil {
+		t.Fatal("expected toolvocab.RetiredNames to refuse authored retired edit-family names")
+	}
+	for _, retired := range []string{"code_rewrite", "edit", "jq_edit", "replace_lines"} {
+		if !strings.Contains(vocabErr.Error(), `names retired tool "`+retired+`"`) {
+			t.Fatalf("RetiredNames error missing %q: %v", retired, vocabErr)
+		}
+	}
+	if strings.Contains(vocabErr.Error(), `names retired tool "write"`) {
+		t.Fatalf("RetiredNames unexpectedly treated live operation write as retired: %v", vocabErr)
+	}
+
+	// 2. Paired live control vs deny_tools: [recall, write] installed-pack override:
+	// proves the override took effect (recall suppressed vs control) and attributes
+	// the write rejection to deny_tools: [write] rather than generic shell failure.
+	ctrlOffered, ctrlOutcome, ctrlCode, ctrlBody, ctrlDir := ct02RunWriteDenyProbe(
+		t, "fixture/ct02-allow-write", "ct02_allow_write", "", "control_allowed.txt",
+	)
+	if !slices.Contains(ctrlOffered, "recall") {
+		t.Fatalf("control profile missing recall: %v", ctrlOffered)
+	}
+	if ctrlOutcome != string(wire.ToolResultOutcomeCompleted) {
+		t.Fatalf("allowed write control failed: outcome=%q code=%q body=%q", ctrlOutcome, ctrlCode, ctrlBody)
+	}
+	if _, statErr := os.Stat(filepath.Join(ctrlDir, "control_allowed.txt")); statErr != nil {
+		t.Fatalf("allowed write control did not create control_allowed.txt: %v", statErr)
+	}
+
+	denyOffered, denyOutcome, denyCode, denyBody, denyDir := ct02RunWriteDenyProbe(
+		t, "fixture/ct02-deny-write", "ct02_deny_write", "deny_tools:\n  - recall\n  - write\n", "legacy_denied.txt",
+	)
+	if slices.Contains(denyOffered, "recall") {
+		t.Fatalf("deny override did not take effect: recall still offered (%v)", denyOffered)
+	}
+	if denyOutcome != string(wire.ToolResultOutcomeRejected) || denyCode == "" {
+		t.Fatalf("expected denied write rejection with code, got outcome=%q code=%q body=%q", denyOutcome, denyCode, denyBody)
+	}
+	if _, statErr := os.Stat(filepath.Join(denyDir, "legacy_denied.txt")); !os.IsNotExist(statErr) {
+		t.Fatalf("denied write created legacy_denied.txt: %v", statErr)
+	}
+	t.Logf("legacy_deny_tools_compatibility: control=%s denied=%s/%s", ctrlOutcome, denyOutcome, denyCode)
+}
+
+func ct02RunWriteDenyProbe(t *testing.T, packID, profID, denyBlock, targetFile string) (offered []string, outcome, code, body, dir string) {
+	t.Helper()
+	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
+		Responses: []llm.MockResponseEntry{{
+			Pattern: "check write deny control",
+			ToolCalls: []llm.MockToolCall{{
+				ID:   "ct02-write-probe",
+				Name: "command",
+				Args: map[string]any{"command": "printf 'probe\\n' > " + targetFile},
+			}},
+			FollowUpText: "Write probe complete.",
+		}},
+	}))
+	packYAML := fmt.Sprintf(`id: %s
+description: CT02 write deny test profile
+command_effects: [read_only, mutation, external_exec, network_egress]
+tools:
+  command: sticky
+  recall: sticky
+  wait: sticky
+%swait_conditions: [process_done, watch_match, http_ready, port_ready]
+`, profID, denyBlock)
+	packDir := ct02WriteProfileOverridePack(t, packID, profID+".yaml", packYAML)
+	wfID := profID + "-wf"
 	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
 		ID:                 wfID,
 		Version:            "1.0.0",
-		CoordinatorProfile: "ct02_deny_write",
+		CoordinatorProfile: profID,
 		PhaseDefs: []workflowdef.PhaseDef{{
 			ID:                 "probe",
 			CoordinatorSurface: "implement_investigate",
@@ -403,38 +463,29 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 		WithLLMClient(rec),
 		WithDecider(&decidetest.Fake{}),
 		WithoutCoordinatorLoop(),
-		WithInstalledPack(overridePack),
+		WithInstalledPack(packDir),
 		WithManifestRegistry(map[string]workflowdef.Manifest{wfID + "@1.0.0": manifest}),
 	)
 	h.Start(t)
 
-	dir := t.TempDir()
+	dir = t.TempDir()
 	WriteTestProjectApprovalsAllowWrite(t, dir)
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session", err)
 	_, err = h.Workflows.Manager.Starts.StartHuman(h.OwnerCtx(t, t.Context()), sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID:      wfID,
 		WorkflowVersion: "1.0.0",
-		Request:         "ct02 deny write probe",
+		Request:         "ct02 write probe",
 	})
 	testutil.FailErr(t, "start workflow "+wfID, err)
-	ct02PromptAndWait(t, h, sess.ID, "check legacy deny_tools")
+	ct02PromptAndWait(t, h, sess.ID, "check write deny control")
 
 	reqs := conversationRequests(rec)
 	if len(reqs) == 0 {
-		t.Fatal("expected model request with deny_tools override")
+		t.Fatal("expected model request")
 	}
-	offered := ct02OfferedNames(reqs[0])
-	if slices.Contains(offered, "recall") {
-		t.Fatalf("override pack did not take effect: stock tool recall still offered (%v)", offered)
-	}
-	outcome, code, body := ct02FindToolResult(t, h, sess.ID, reqs, "ct02-legacy-write-probe")
-	if outcome != string(wire.ToolResultOutcomeRejected) {
-		t.Fatalf("expected denied write via command to be rejected, got outcome=%q code=%q body=%q", outcome, code, body)
-	}
-	if _, statErr := os.Stat(filepath.Join(dir, "legacy_denied.txt")); !os.IsNotExist(statErr) {
-		t.Fatalf("denied write created legacy_denied.txt: %v", statErr)
-	}
+	outcome, code, body = ct02FindToolResult(t, h, sess.ID, reqs, "ct02-write-probe")
+	return ct02OfferedNames(reqs[0]), outcome, code, body, dir
 }
 
 func runCT02WorkerIsolation(t *testing.T) {
