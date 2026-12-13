@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -29,6 +30,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -37,15 +40,16 @@ import (
 const syntheticTestSecret = "ghp_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8"
 
 type advisoryFixture struct {
-	dataDir   string
-	sqlDB     *db.Store
-	sessions  *store.Repositories
-	views     *outputviews.Manager
-	recallSvc *recall.Service
-	projectID string
-	sessionID string
-	outputDir string
-	svc       *policyfeedback.Service
+	dataDir    string
+	sqlDB      *db.Store
+	sessions   *store.Repositories
+	views      *outputviews.Manager
+	recallSvc  *recall.Service
+	projectID  string
+	sessionID  string
+	outputDir  string
+	scratchDir string
+	svc        *policyfeedback.Service
 }
 
 func newAdvisoryFixture(t *testing.T, maxSessionBytes int64) *advisoryFixture {
@@ -82,15 +86,16 @@ func newAdvisoryFixture(t *testing.T, maxSessionBytes int64) *advisoryFixture {
 		},
 	})
 	return &advisoryFixture{
-		dataDir:   dataDir,
-		sqlDB:     sqlDB,
-		sessions:  sqlStore,
-		views:     views,
-		recallSvc: recallSvc,
-		projectID: projectID,
-		sessionID: sess.ID,
-		outputDir: dirs.Output,
-		svc:       svc,
+		dataDir:    dataDir,
+		sqlDB:      sqlDB,
+		sessions:   sqlStore,
+		views:      views,
+		recallSvc:  recallSvc,
+		projectID:  projectID,
+		sessionID:  sess.ID,
+		outputDir:  dirs.Output,
+		scratchDir: dirs.Scratch,
+		svc:        svc,
 	}
 }
 
@@ -572,7 +577,53 @@ func TestOverflowRetentionProductionScreeningRestartAndSameSessionGrantLoss(t *t
 		t.Fatalf("recall window unavailable after restart: %+v", winAfterRestart.Window)
 	}
 
-	// Same-session grant loss: revoke session output views and file reader access in the SAME session.
+	// Same-session grant loss WHILE the retained record and derived file STILL exist:
+	// change actual reader authorization (output authority removed) and check access
+	// through native ResolveRead (including after restart), keeping @scratch as a
+	// permitted control.
+	testutil.FailErr(t, "write scratch control file", os.WriteFile(filepath.Join(f.scratchDir, "control.txt"), []byte("control-ok\n"), 0o600))
+	mkReaderTC := func(withOutput bool, mgr *outputviews.Manager) tools.ToolContext {
+		outDir := ""
+		if withOutput {
+			outDir = f.outputDir
+		}
+		return tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: f.sessionID, ProjectID: f.projectID, Agent: "coordinator"},
+			Source: tools.InvocationSource{
+				Roots:        []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.dataDir, IsPrimary: true}},
+				ActiveRootID: "r1",
+			},
+			Host: tools.InvocationHost{
+				SessionScratchDir:  f.scratchDir,
+				SessionOutputDir:   outDir,
+				SessionOutputViews: mgr,
+			},
+		}
+	}
+	if _, err := projectpaths.ResolveRead(t.Context(), nil, mkReaderTC(true, restartedViews), outPath); err != nil {
+		t.Fatalf("authorized reader failed to resolve sibling advisory view %s: %v", outPath, err)
+	}
+	if _, err := projectpaths.ResolveRead(t.Context(), nil, mkReaderTC(true, restartedViews), "@scratch/control.txt"); err != nil {
+		t.Fatalf("authorized reader failed to resolve scratch control: %v", err)
+	}
+	// Revoke output authority on the SAME session while the retained view and file remain intact.
+	if _, err := projectpaths.ResolveRead(t.Context(), nil, mkReaderTC(false, restartedViews), outPath); err == nil {
+		t.Fatalf("expected native ResolveRead to refuse %s after same-session output grant loss", outPath)
+	}
+	if _, err := projectpaths.ResolveRead(t.Context(), nil, mkReaderTC(false, restartedViews), "@scratch/control.txt"); err != nil {
+		t.Fatalf("permitted scratch control failed after same-session output grant loss: %v", err)
+	}
+	// Verify grant loss holds across restart (fresh Manager) while derived file still exists on disk.
+	postGrantLossViews := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	if _, err := projectpaths.ResolveRead(t.Context(), nil, mkReaderTC(false, postGrantLossViews), outPath); err == nil {
+		t.Fatalf("expected native ResolveRead after restart to still refuse %s without output grant", outPath)
+	}
+	if _, err := os.Stat(filepath.Join(f.outputDir, filepath.FromSlash(rel))); err != nil {
+		t.Fatalf("derived view file should remain intact on disk during authorization check: %v", err)
+	}
+
+	// Same-session eviction + fallback: after evicting views, VerifyAndRepairView refuses
+	// and a subsequent advisory in the SAME session falls back cleanly to recall window.
 	testutil.FailErr(t, "evict same-session views on grant loss", restartedViews.EvictSession(t.Context(), f.sessionID, f.outputDir))
 	if err := restartedViews.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, rel); !errors.Is(err, outputviews.ErrOutputViewNotFound) {
 		t.Fatalf("same-session view after grant loss err = %v, want ErrOutputViewNotFound", err)
