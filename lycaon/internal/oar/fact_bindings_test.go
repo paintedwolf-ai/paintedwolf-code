@@ -884,9 +884,9 @@ func TestReviewPublicationExercisesDeclaredTypedKey(t *testing.T) {
 			authenticated: true,
 		},
 	}
-	out := map[string]any{}
-	if err := publishTypedReviewFacts(gc, decl, reservedReviewFactNames(decl), out); err != nil {
-		t.Fatalf("publishTypedReviewFacts: %v", err)
+	out, err := activationWithDeclaration(gc, decl)
+	if err != nil {
+		t.Fatalf("activationWithDeclaration: %v", err)
 	}
 	if got := out["paintedwolf.review_reason"]; got != "uncited_reviewers" {
 		t.Fatalf("review_reason = %#v, want uncited_reviewers", got)
@@ -896,7 +896,7 @@ func TestReviewPublicationExercisesDeclaredTypedKey(t *testing.T) {
 	}
 
 	gc.ReviewObservation.values["paintedwolf.review_reason"] = 42
-	if err := publishTypedReviewFacts(gc, decl, reservedReviewFactNames(decl), out); err == nil || !strings.Contains(err.Error(), "paintedwolf.review_reason") {
-		t.Fatalf("publishTypedReviewFacts must reject wrong-typed value for typed review key, got %v", err)
+	if _, err := activationWithDeclaration(gc, decl); err == nil || !strings.Contains(err.Error(), "paintedwolf.review_reason") {
+		t.Fatalf("activationWithDeclaration must reject wrong-typed value for typed review key, got %v", err)
 	}
 }
