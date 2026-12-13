@@ -53,7 +53,20 @@ func TestProjectSourceHeldRootReadWriteAndRecoveryArea(t *testing.T) {
 		BaseSHA256: res.SHA256,
 	})
 	testutil.FailErr(t, "plan source write", err)
-	testutil.FailErr(t, "apply source write", applyProjectSourceWrite(plan))
+	testutil.FailErr(t, "apply source write", applySourceMutation(t.Context(), &sourceMutationPlan{
+		sourceMutationContent: sourceMutationContent{
+			BaseSHA256: plan.BaseSHA256,
+			AfterSHA:   plan.Result.SHA256,
+			Before:     plan.Result.Before,
+			After:      plan.Result.After,
+		},
+		Kind:     "write",
+		RootID:   plan.Result.RootID,
+		RootPath: plan.RootPath,
+		Path:     plan.Result.Path,
+		AbsPath:  plan.Result.AbsPath,
+		Changed:  plan.Result.Changed,
+	}))
 	got, err := os.ReadFile(goodFile)
 	testutil.FailErr(t, "read updated file", err)
 	if string(got) != "updated\n" {
