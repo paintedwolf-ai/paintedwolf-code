@@ -156,14 +156,29 @@ func assertInterleavedSessionObservations(t *testing.T, coordVarsA, workerVarsB 
 
 func assertAllSixFamiliesPopulated(t *testing.T, coordVars, workerVars map[string]any) {
 	t.Helper()
-	if _, ok := prompts.ReaderFamilyProfileHas.ReadMember(coordVars, "read"); !ok {
-		t.Fatal("profile_has_read missing from coordinator vars")
+	eff, err := extpacks.CatalogForConsumers()
+	contractcheck.FailErr(t, "CatalogForConsumers", err)
+	vocab, err := prompts.BuildReaderFactVocabulary(eff)
+	contractcheck.FailErr(t, "BuildReaderFactVocabulary", err)
+	scalars := prompts.DeclaredReaderFactScalars()
+	sampleTool := ""
+	for name := range vocab.Tools {
+		if _, isScalar := scalars["profile_has_"+name]; !isScalar {
+			sampleTool = name
+			break
+		}
 	}
-	if _, ok := prompts.ReaderFamilyProfileCanRequest.ReadMember(coordVars, "read"); !ok {
-		t.Fatal("profile_can_request.read missing from coordinator vars")
+	if sampleTool == "" {
+		t.Fatal("no non-scalar tool found in vocab.Tools")
 	}
-	if _, ok := prompts.ReaderFamilyReceiptKind.ReadMember(coordVars, "read"); !ok {
-		t.Fatal("receipt_kind.read missing from coordinator vars")
+	if _, ok := prompts.ReaderFamilyProfileHas.ReadMember(coordVars, sampleTool); !ok {
+		t.Fatalf("profile_has_%s missing from coordinator vars", sampleTool)
+	}
+	if _, ok := prompts.ReaderFamilyProfileCanRequest.ReadMember(coordVars, sampleTool); !ok {
+		t.Fatalf("profile_can_request.%s missing from coordinator vars", sampleTool)
+	}
+	if _, ok := prompts.ReaderFamilyReceiptKind.ReadMember(coordVars, sampleTool); !ok {
+		t.Fatalf("receipt_kind.%s missing from coordinator vars", sampleTool)
 	}
 	if webHasB, ok := prompts.ReaderFamilyProfileHas.ReadMember(workerVars, "web_search"); !ok || webHasB {
 		t.Fatalf("worker B with WebSearch=false has profile_has_web_search=(%v,%v), want (false,true)", webHasB, ok)
@@ -175,10 +190,6 @@ func assertAllSixFamiliesPopulated(t *testing.T, coordVars, workerVars map[strin
 	if _, ok := prompts.ReaderFamilyCanRun.ReadMember(coordVars, programs[0]); !ok {
 		t.Fatalf("can_run.%s missing from coordinator vars", programs[0])
 	}
-	eff, err := extpacks.CatalogForConsumers()
-	contractcheck.FailErr(t, "CatalogForConsumers", err)
-	vocab, err := prompts.BuildReaderFactVocabulary(eff)
-	contractcheck.FailErr(t, "BuildReaderFactVocabulary", err)
 	for kind := range vocab.EvidenceKinds {
 		if _, ok := prompts.ReaderFamilyMints.ReadMember(coordVars, kind); !ok {
 			t.Fatalf("mints.%s missing from coordinator vars", kind)
