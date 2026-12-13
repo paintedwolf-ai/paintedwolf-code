@@ -832,7 +832,7 @@ func TestOverlaySetTimesFdNoFollowAndPostContentFailure(t *testing.T) {
 
 func TestOverlayDirectoryModTimeAdvancesOnChildMutations(t *testing.T) {
 	dir := t.TempDir()
-	store := NewHostDocumentStore([]HostRootConfig{{ID: "ws", Dir: dir}})
+	store := NewHostDocumentStore([]HostRootConfig{{ID: "ws", Dir: dir}}, nil, nil)
 	fixedNow := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	adapter := NewOverlayAdapter(OverlayConfig{
 		ExecutionID: "dir-mtime-advances",
