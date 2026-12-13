@@ -254,7 +254,22 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		out.RedirectSecretReferences = resp.Stop.RedirectSecretReferences
 		out.SecretRequestPosition = resp.Stop.SecretRequestPosition
 		if resp.Settlement != nil {
-			if reject := toolrejection.AsToolReject(resp.Settlement.PartialFailure); reject != nil && reject.Code == string(resp.Stop.Code) {
+			if resp.Stop.Code == pythonruntime.StopRevisionConflict && len(resp.Settlement.Conflicts) > 0 {
+				conflict := resp.Settlement.Conflicts[0]
+				out.StopReject = &toolrejection.ToolReject{
+					Code: string(pythonruntime.StopRevisionConflict),
+					Data: map[string]any{
+						"tool":                     "command",
+						"python_guest":             true,
+						"stopped_operation":        "workspace publication",
+						"path":                     conflict.Target.RelPath,
+						"expected_revision":        conflict.ExpectedRevision,
+						"observed_revision":        conflict.ActualRevision,
+						"revision_change_observed": true,
+						"prior_completed_effects":  len(resp.Settlement.Published),
+					},
+				}
+			} else if reject := toolrejection.AsToolReject(resp.Settlement.PartialFailure); reject != nil && reject.Code == string(resp.Stop.Code) {
 				out.StopReject = cloneSettlementRejectForCommand(resp, reject)
 			}
 		}
