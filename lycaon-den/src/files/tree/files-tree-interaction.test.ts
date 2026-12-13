@@ -232,7 +232,7 @@ it("cancels a pending outside reveal when a select_chat refresh fails without re
 
   createRoot((dispose) => {
     disposers.push(dispose);
-    createFilesTreeSource(
+    const source = createFilesTreeSource(
       {
         projectId: f.projectId,
         workspaceId: "ws-failed-refresh",
@@ -240,6 +240,7 @@ it("cancels a pending outside reveal when a select_chat refresh fails without re
         client: treeFixture.client,
         chatId: "chat-A",
         activeFile: null,
+        onSelectEntry: vi.fn(),
       },
       {
         navElement: () => undefined,
@@ -256,14 +257,17 @@ it("cancels a pending outside reveal when a select_chat refresh fails without re
         revealTreePath: vi.fn().mockResolvedValue(true),
       },
     );
+    source.observeSession();
   });
+  flush();
 
   await vi.waitFor(() => {
     expect(chatLocationsStatus(f.projectId, "chat-A")).toBe("ready");
     expect(chatLocation(f.projectId, "loc-A")?.id).toBe("loc-A");
   });
 
-  // Invalidate locations and fail the select_chat refresh while a reveal for the previously matching path is pending.
+  // Invalidate locations and fail select_chat while a reveal for the
+  // previously matching path is pending.
   failSelectChat = true;
   refreshChatLocations(f.projectId);
   f.interaction.revealInTree(rootId, path, false);
