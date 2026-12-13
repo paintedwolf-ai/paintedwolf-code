@@ -133,22 +133,15 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 		d.Core.Projects = project.NewSQLRegistry(database)
 		d.Workflow.Workers = queue
 	})
-<<<<<<< HEAD
 	workspaces := workerworkspace.New(workerworkspace.Dependencies{
-=======
-	srv.Admin.SessionAdmin.Navigation.WorkerWorkspaces = workerworkspace.New(workerworkspace.Dependencies{
->>>>>>> origin/main
 		Database: database,
 		Sessions: srv.Admin.SessionAdmin.Navigation.SessionStore,
 		Workers:  queue,
 		Branches: branchCounter,
 		Projects: srv.Sources.Workspace.ProjectRegistry,
 	})
-<<<<<<< HEAD
 	srv.Admin.SessionAdmin.Navigation.WorkerWorkspaces = workspaces
 	srv.Admin.SessionAdmin.WorkerWorkspaces.Workspaces = workspaces
-=======
->>>>>>> origin/main
 
 	proj := contractfixture.CreateProjectForTest(t, srv, primary)
 	rootID := proj.Roots[0].ID
@@ -170,11 +163,7 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	})
 	testutil.FailErr(t, "enqueue write worker", err)
 	workertest.BindBranch(t, database, jobID, branch)
-<<<<<<< HEAD
-	expectedKey := workerworkspace.Key(proj.ID, "", jobID)
-=======
 	expectedKey := workeridentity.WorkspaceKey(proj.ID, "", jobID)
->>>>>>> origin/main
 
 	goneJobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
 		Prompt: "g", Brief: "g", ProjectID: proj.ID, ParentSessionID: sess.ID,
