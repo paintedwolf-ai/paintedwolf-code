@@ -17,24 +17,26 @@ import (
 )
 
 type ledgerInterceptDBTX struct {
-	base    DBTX
-	onQuery func(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	base        DBTX
+	intercepted bool
+	onQuery     func(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-func (d ledgerInterceptDBTX) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+func (d *ledgerInterceptDBTX) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	return d.base.ExecContext(ctx, query, args...)
 }
 
-func (d ledgerInterceptDBTX) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error) {
+func (d *ledgerInterceptDBTX) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error) {
 	return d.base.PrepareContext(ctx, query)
 }
 
-func (d ledgerInterceptDBTX) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+func (d *ledgerInterceptDBTX) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	return d.base.QueryRowContext(ctx, query, args...)
 }
 
-func (d ledgerInterceptDBTX) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	if strings.Contains(query, "schema_migrations") && d.onQuery != nil {
+func (d *ledgerInterceptDBTX) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if strings.Contains(query, "FROM schema_migrations") && d.onQuery != nil {
+		d.intercepted = true
 		return d.onQuery(ctx, query, args...)
 	}
 	return d.base.QueryContext(ctx, query, args...)
@@ -96,7 +98,7 @@ func TestPlanUpgradePreservesLedgerCancellationAndOperationalFailures(t *testing
 
 	t.Run("query_canceled", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
-		wrapper := ledgerInterceptDBTX{
+		wrapper := &ledgerInterceptDBTX{
 			base: reader,
 			onQuery: func(qctx context.Context, query string, args ...any) (*sql.Rows, error) {
 				cancel()
@@ -104,6 +106,9 @@ func TestPlanUpgradePreservesLedgerCancellationAndOperationalFailures(t *testing
 			},
 		}
 		_, err := planUpgrade(ctx, wrapper, registry)
+		if !wrapper.intercepted {
+			t.Fatal("ledger query was not intercepted")
+		}
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("planUpgrade canceled ledger error = %v, want context.Canceled", err)
 		}
@@ -113,13 +118,16 @@ func TestPlanUpgradePreservesLedgerCancellationAndOperationalFailures(t *testing
 	})
 
 	t.Run("query_deadline_exceeded", func(t *testing.T) {
-		wrapper := ledgerInterceptDBTX{
+		wrapper := &ledgerInterceptDBTX{
 			base: reader,
 			onQuery: func(context.Context, string, ...any) (*sql.Rows, error) {
 				return nil, context.DeadlineExceeded
 			},
 		}
 		_, err := planUpgrade(t.Context(), wrapper, registry)
+		if !wrapper.intercepted {
+			t.Fatal("ledger query was not intercepted")
+		}
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("planUpgrade deadline ledger error = %v, want context.DeadlineExceeded", err)
 		}
@@ -131,13 +139,16 @@ func TestPlanUpgradePreservesLedgerCancellationAndOperationalFailures(t *testing
 	t.Run("rows_err_deadline_exceeded", func(t *testing.T) {
 		errDB := sql.OpenDB(ledgerRowsErrConnector{nextErr: context.DeadlineExceeded})
 		defer func() { _ = errDB.Close() }()
-		wrapper := ledgerInterceptDBTX{
+		wrapper := &ledgerInterceptDBTX{
 			base: reader,
 			onQuery: func(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 				return errDB.QueryContext(ctx, query, args...)
 			},
 		}
 		_, err := planUpgrade(t.Context(), wrapper, registry)
+		if !wrapper.intercepted {
+			t.Fatal("ledger query was not intercepted")
+		}
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("planUpgrade rows.Err deadline error = %v, want context.DeadlineExceeded", err)
 		}
@@ -147,13 +158,16 @@ func TestPlanUpgradePreservesLedgerCancellationAndOperationalFailures(t *testing
 	})
 
 	t.Run("transient_conn_done", func(t *testing.T) {
-		wrapper := ledgerInterceptDBTX{
+		wrapper := &ledgerInterceptDBTX{
 			base: reader,
 			onQuery: func(context.Context, string, ...any) (*sql.Rows, error) {
 				return nil, sql.ErrConnDone
 			},
 		}
 		_, err := planUpgrade(t.Context(), wrapper, registry)
+		if !wrapper.intercepted {
+			t.Fatal("ledger query was not intercepted")
+		}
 		if !errors.Is(err, sql.ErrConnDone) {
 			t.Fatalf("planUpgrade sql.ErrConnDone = %v, want sql.ErrConnDone", err)
 		}
@@ -171,13 +185,16 @@ func TestPlanUpgradePreservesLedgerCancellationAndOperationalFailures(t *testing
 		{"no_space", syscall.ENOSPC, RecoveryReasonInsufficientSpace},
 	} {
 		t.Run("storage_"+tc.name, func(t *testing.T) {
-			wrapper := ledgerInterceptDBTX{
+			wrapper := &ledgerInterceptDBTX{
 				base: reader,
 				onQuery: func(context.Context, string, ...any) (*sql.Rows, error) {
 					return nil, tc.cause
 				},
 			}
 			_, err := planUpgrade(t.Context(), wrapper, registry)
+			if !wrapper.intercepted {
+				t.Fatal("ledger query was not intercepted")
+			}
 			var failure *StoreIncompatibleError
 			if !errors.As(err, &failure) {
 				t.Fatalf("planUpgrade %s = %v, want StoreIncompatibleError", tc.name, err)
