@@ -73,19 +73,19 @@ type WholeSetProjection struct {
 // ObligationsProjection summarizes unresolved coordinator obligations derived
 // from the same ParentReading.
 type ObligationsProjection struct {
-	Known                     bool
-	Generation                int64
-	HasPendingDeliveries      bool
-	HasUnaccountedResults     bool
-	HasUnresolvedOverlays     bool
-	HasAskingDecisions        bool
+	Known                      bool
+	Generation                 int64
+	HasPendingDeliveries       bool
+	HasUnaccountedResults      bool
+	HasUnresolvedOverlays      bool
+	HasAskingDecisions         bool
 	HasActionablePrerequisites bool
-	HasActiveWork             bool
-	PendingDeliveryJobs       []string
-	UnaccountedJobIDs         []string
-	PendingOverlayJobIDs      []string
-	AskingJobIDs              []string
-	ActionableDependentJobIDs []string
+	HasActiveWork              bool
+	PendingDeliveryJobs        []string
+	UnaccountedJobIDs          []string
+	PendingOverlayJobIDs       []string
+	AskingJobIDs               []string
+	ActionableDependentJobIDs  []string
 }
 
 // WorkerOutcomeFact captures the latest effective outcome per worker while
