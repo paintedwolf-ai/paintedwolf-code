@@ -2,6 +2,7 @@ package portablepython
 
 import (
 	"context"
+	"path"
 	"slices"
 	"testing"
 	"time"
@@ -17,6 +18,14 @@ func TestModuleOperandsReachGuestVerbatim(t *testing.T) {
 			t.Parallel()
 			args := []string{"--option", "$HOME", "a b", ""}
 			rt := &fakeRuntime{onExecute: func(_ context.Context, inv pythonruntime.Invocation) (*pythonruntime.ExecutionResult, error) {
+				mount := inv.ExtraSysMounts[path.Dir(inv.HTTPBridgePath)]
+				if mount == nil {
+					t.Fatalf("missing bridge mount for %q", inv.HTTPBridgePath)
+				}
+				stat, errno := mount.Stat(path.Base(inv.HTTPBridgePath))
+				if errno != 0 || !stat.Mode.IsRegular() {
+					t.Fatalf("bridge device %q is not a mounted file: %v", inv.HTTPBridgePath, errno)
+				}
 				if inv.Mode != pythonruntime.ModeModule || inv.Module != module || !slices.Equal(inv.Args, args) {
 					t.Fatalf("unexpected guest invocation %q %q %q", inv.Mode, inv.Module, inv.Args)
 				}
