@@ -133,8 +133,8 @@ func TestRetiredOrientationHeldResultsAndSessionResume(t *testing.T) {
 	projected := transcript.Project(reloaded)
 	projByCallID := map[string]string{}
 	for _, m := range projected {
-		if m.ToolCallID != "" {
-			projByCallID[m.ToolCallID] = m.Content
+		if m.ToolResult != nil && m.ToolResult.ToolCallID != "" {
+			projByCallID[m.ToolResult.ToolCallID] = m.Content
 		}
 	}
 
