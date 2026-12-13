@@ -229,14 +229,23 @@ func TestNativeGenPrefillVsBeginRuntimeParity(t *testing.T) {
 				t.Fatalf("stream CacheReadInputTokens = %d, want prepared %d", usage.CacheReadInputTokens, len(prepReq.PromptTokens))
 			}
 			if sc.wantPartial {
-				// Live request had more known-prefix tokens than prepared because of partial-chunk rounding.
+				// Independently measure the full known prefix and assert exact maximal
+				// PrefillChunk-aligned count with positive history and 0 < remainder < chunk.
 				fullKnown, err := prepareRender(knownReq)
 				testutil.FailErr(t, "measure full known", err)
 				fullKnown.CheckpointMessages = fullKnown.KnownPrefixMessages
 				measured, err := rt.measure(t.Context(), fullKnown)
 				testutil.FailErr(t, "rt.measure full known", err)
-				if len(prepReq.PromptTokens) >= measured.CheckpointTokens {
-					t.Fatalf("expected partial-chunk rounding: prepared=%d measured_known=%d", len(prepReq.PromptTokens), measured.CheckpointTokens)
+				historyTokens := measured.CheckpointTokens - prepReq.CheckpointTokens
+				rem := historyTokens % sc.prefillChunk
+				if historyTokens <= sc.prefillChunk || rem <= 0 || rem >= sc.prefillChunk {
+					t.Fatalf("partial-chunk fixture must have positive history > chunk and 0 < rem < %d: history=%d rem=%d",
+						sc.prefillChunk, historyTokens, rem)
+				}
+				wantPrepared := prepReq.CheckpointTokens + (historyTokens - rem)
+				if len(prepReq.PromptTokens) != wantPrepared {
+					t.Fatalf("prepared=%d, want exact maximal aligned %d (standing=%d history=%d chunk=%d)",
+						len(prepReq.PromptTokens), wantPrepared, prepReq.CheckpointTokens, historyTokens, sc.prefillChunk)
 				}
 			}
 		})
