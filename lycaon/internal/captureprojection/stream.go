@@ -67,6 +67,16 @@ func (p *Projector) ScreenStream(ctx context.Context, scope Scope, label string,
 	return metadata, err
 }
 
+// UncertainSuffixBytes returns the longest trailing byte suffix of text that
+// could still complete a registered/harvested secret in scope on a live stream.
+func (p *Projector) UncertainSuffixBytes(ctx context.Context, scope Scope, text string) int {
+	if p == nil || p.matcher == nil || len(text) == 0 {
+		return 0
+	}
+	ctx = scopeContext(ctx, scope)
+	return p.matcher.UncertainSuffixBytes(ctx, text)
+}
+
 type streamHashWriter struct {
 	writer io.Writer
 	hash   hash.Hash

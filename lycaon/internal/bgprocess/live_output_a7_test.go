@@ -88,6 +88,34 @@ func TestVTStripperChunkBoundariesAndMultibyte(t *testing.T) {
 	}
 }
 
+func testProjectorWithLiterals(literals ...string) *captureprojection.Projector {
+	matcher := &secretmatch.Matcher{}
+	if len(literals) > 0 {
+		matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+			vals := make([]secretmatch.HarvestedValue, 0, len(literals))
+			for _, lit := range literals {
+				vals = append(vals, secretmatch.HarvestedValue{
+					Secret:         lit,
+					RuleID:         secretmatch.ManagedRuleID,
+					Title:          secretmatch.ManagedRuleTitle,
+					Source:         secretmatch.SourceRememberedMatch,
+					NonDisclosable: true,
+					Reference:      commandEchoReference,
+				})
+			}
+			return vals
+		})
+	}
+	return captureprojection.New(matcher, nil)
+}
+
+func newTestLiveReg(ringBytes int, sink LiveOutputSink, projector *captureprojection.Projector) *Registry {
+	reg := NewRegistry(Config{RingBufferBytes: ringBytes}, Hooks{})
+	reg.Output.SetCaptureProjector(projector)
+	reg.SetLiveOutputSink(sink)
+	return reg
+}
+
 func TestLiveOutputJobLifecycleAndScreening(t *testing.T) {
 	ctx := t.Context()
 	outDir := t.TempDir()
@@ -98,11 +126,7 @@ func TestLiveOutputJobLifecycleAndScreening(t *testing.T) {
 
 	// Synthetic secret sentinel split across two chunks.
 	sentinel := "sk-live-a7test99887766554433221100"
-	matcher := secretmatch.NewWithLiterals([]string{sentinel})
-	projector := captureprojection.New(matcher, nil)
-
-	reg := NewRegistry(Config{RingBufferBytes: 1024}, Hooks{Projector: projector})
-	reg.SetLiveOutputSink(sink)
+	reg := newTestLiveReg(1024, sink, testProjectorWithLiterals(sentinel))
 
 	proc := &Process{
 		Handle:        "job-a7-1",
@@ -199,8 +223,7 @@ func TestLiveOutputScreeningUnavailablePublishesNoRawBytes(t *testing.T) {
 	sink := &testLiveOutputSink{dirs: map[string]string{"sess-noscreen": outDir}}
 
 	// Nil projector simulates unavailable screening.
-	reg := NewRegistry(Config{RingBufferBytes: 1024}, Hooks{Projector: nil})
-	reg.SetLiveOutputSink(sink)
+	reg := newTestLiveReg(1024, sink, nil)
 
 	proc := &Process{
 		Handle:    "job-noscreen",
@@ -236,9 +259,7 @@ func TestLiveOutputRingEvictionExposesLatestSuffixAndCapPreservesDiagnostics(t *
 		dirs:     map[string]string{"sess-evict": outDir},
 		maxBytes: 128, // tight cap to verify newest diagnostics survive
 	}
-	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
-	reg := NewRegistry(Config{RingBufferBytes: 256}, Hooks{Projector: projector})
-	reg.SetLiveOutputSink(sink)
+	reg := newTestLiveReg(256, sink, testProjectorWithLiterals())
 
 	proc := &Process{
 		Handle:    "job-evict",
@@ -300,9 +321,7 @@ func TestLiveOutputConcurrentPublishAndRemovalRace(t *testing.T) {
 	ctx := t.Context()
 	outDir := t.TempDir()
 	sink := &testLiveOutputSink{dirs: map[string]string{"sess-race": outDir}, maxBytes: 1 << 20}
-	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
-	reg := NewRegistry(Config{RingBufferBytes: 1024}, Hooks{Projector: projector})
-	reg.SetLiveOutputSink(sink)
+	reg := newTestLiveReg(1024, sink, testProjectorWithLiterals())
 
 	for i := 0; i < 16; i++ {
 		handle := "job-race-" + string(rune('a'+i))
@@ -349,9 +368,7 @@ func TestLiveOutputFinalizationDeferAndFailureDiagnostics(t *testing.T) {
 	ctx := t.Context()
 	outDir := t.TempDir()
 	sink := &testLiveOutputSink{dirs: map[string]string{"sess-fin": outDir}, maxBytes: 1 << 20}
-	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
-	reg := NewRegistry(Config{RingBufferBytes: 1024}, Hooks{Projector: projector})
-	reg.SetLiveOutputSink(sink)
+	reg := newTestLiveReg(1024, sink, testProjectorWithLiterals())
 
 	proc := &Process{
 		Handle:    "job-fin-1",
@@ -432,9 +449,7 @@ func TestLiveOutputAggregateSessionBudgetAndValidJSONL(t *testing.T) {
 	ctx := t.Context()
 	outDir := t.TempDir()
 	sink := &testLiveOutputSink{dirs: map[string]string{"sess-cap": outDir}, maxBytes: 220}
-	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
-	reg := NewRegistry(Config{RingBufferBytes: 4096}, Hooks{Projector: projector})
-	reg.SetLiveOutputSink(sink)
+	reg := newTestLiveReg(4096, sink, testProjectorWithLiterals())
 
 	proc1 := &Process{
 		Handle:              "job-cap-1",
@@ -501,9 +516,7 @@ func TestLiveOutputVTCrossingEvictionAndSplitSecretTicks(t *testing.T) {
 	outDir := t.TempDir()
 	sink := &testLiveOutputSink{dirs: map[string]string{"sess-vt": outDir}, maxBytes: 1 << 20}
 	sentinel := "sk-live-a7tick99887766554433221100"
-	projector := captureprojection.New(secretmatch.NewWithLiterals([]string{sentinel}), nil)
-	reg := NewRegistry(Config{RingBufferBytes: 64}, Hooks{Projector: projector})
-	reg.SetLiveOutputSink(sink)
+	reg := newTestLiveReg(64, sink, testProjectorWithLiterals(sentinel))
 
 	// 1. PTY with OSC and DCS openers evicted before their payloads finish.
 	ptyProc := &Process{
@@ -530,44 +543,90 @@ func TestLiveOutputVTCrossingEvictionAndSplitSecretTicks(t *testing.T) {
 		t.Fatalf("expected visible text after OSC terminator, got %q", string(termBytes))
 	}
 
-	// 2. Split synthetic secret across two distinct publication ticks.
-	jobProc := &Process{
-		Handle:              "job-split-tick",
-		SessionID:           "sess-vt",
-		ProjectID:           "proj-1",
-		running:             true,
-		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
-		processIOState:      processIOState{buffer: NewRingBuffer(1024)},
-	}
-	jobOutPath := filepath.Join(outDir, "jobs", jobProc.Handle, "output.txt")
-	jobStatusPath := filepath.Join(outDir, "jobs", jobProc.Handle, "status.json")
+	// 2. Split synthetic secret across distinct publication ticks for BOTH job and PTY,
+	// including near-complete split, benign neighbors, nonmatching prefix resolution,
+	// and ring eviction across the split so tick1 + tick2 cannot reconstruct the secret.
+	for _, tc := range []struct {
+		name   string
+		kind   string
+		subdir string
+		leaf   string
+	}{
+		{"job", processKindPipeline, "jobs", "output.txt"},
+		{"pty", processKindPTY, "terminals", "terminal.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proc := &Process{
+				Handle:              tc.name + "-split-tick",
+				SessionID:           "sess-vt",
+				ProjectID:           "proj-1",
+				kind:                tc.kind,
+				running:             true,
+				processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+				processIOState:      processIOState{buffer: NewRingBuffer(48), originTool: "command"},
+			}
+			dataPath := filepath.Join(outDir, tc.subdir, proc.Handle, tc.leaf)
+			statusPath := filepath.Join(outDir, tc.subdir, proc.Handle, "status.json")
 
-	// Tick 1: first half of sentinel.
-	jobProc.buffer.Append("stdout", []byte("prefix "+sentinel[:14]))
-	testutil.FailErr(t, "tick 1", reg.Output.publishLiveOutput(ctx, jobProc, false))
-	gen1Bytes, err := os.ReadFile(jobOutPath)
-	testutil.FailErr(t, "read gen 1", err)
-	if strings.Contains(string(gen1Bytes), sentinel) {
-		t.Fatalf("gen 1 leaked full sentinel: %q", string(gen1Bytes))
-	}
-	stGen1 := readStatusJSON(t, jobStatusPath)
+			// Tick 0: benign neighbor + nonmatching prefix resolve safely and arrive.
+			nonMatching := sentinel[:10] + "SAFE_OK\n"
+			nearComplete := sentinel[:len(sentinel)-1]
+			proc.buffer.Append("stdout", []byte("benign-before\n"+nonMatching))
+			testutil.FailErr(t, "tick 0 benign+nonmatch", reg.Output.publishLiveOutput(ctx, proc, false))
+			gen0Bytes, err := os.ReadFile(dataPath)
+			testutil.FailErr(t, "read gen 0", err)
+			if !strings.Contains(string(gen0Bytes), "benign-before\n") || !strings.Contains(string(gen0Bytes), nonMatching) {
+				t.Fatalf("benign neighbor or nonmatching prefix missing in gen 0: %q", string(gen0Bytes))
+			}
 
-	// Tick 2: second half completes sentinel; gen 2 must mask the full sentinel.
-	jobProc.buffer.Append("stdout", []byte(sentinel[14:]+" suffix\n"))
-	testutil.FailErr(t, "tick 2", reg.Output.publishLiveOutput(ctx, jobProc, false))
-	gen2Bytes, err := os.ReadFile(jobOutPath)
-	testutil.FailErr(t, "read gen 2", err)
-	if strings.Contains(string(gen2Bytes), sentinel) {
-		t.Fatalf("gen 2 leaked full sentinel: %q", string(gen2Bytes))
+			// Tick 1: append near-complete sensitive fragment; tick 1 MUST withhold the fragment itself!
+			proc.buffer.Append("stdout", []byte(nearComplete))
+			testutil.FailErr(t, "tick 1 near-complete split", reg.Output.publishLiveOutput(ctx, proc, false))
+			gen1Bytes, err := os.ReadFile(dataPath)
+			testutil.FailErr(t, "read gen 1", err)
+			if strings.Contains(string(gen1Bytes), nearComplete) || strings.Contains(string(gen1Bytes), sentinel[:14]) {
+				t.Fatalf("tick 1 leaked sensitive fragment %q in %q", nearComplete, string(gen1Bytes))
+			}
+			stGen1 := readStatusJSON(t, statusPath)
+
+			// Force ring eviction across the split before tick 2 writes the final byte + benign suffix.
+			proc.buffer.Append("stdout", []byte(strings.Repeat("pad-", 16)+"\n"))
+			proc.buffer.Append("stdout", []byte(sentinel[len(sentinel)-1:]+" benign-after\n"))
+			testutil.FailErr(t, "tick 2 after eviction", reg.Output.publishLiveOutput(ctx, proc, false))
+			gen2Bytes, err := os.ReadFile(dataPath)
+			testutil.FailErr(t, "read gen 2", err)
+			combined := string(gen1Bytes) + string(gen2Bytes)
+			if strings.Contains(combined, sentinel) || strings.Contains(combined, nearComplete) {
+				t.Fatalf("tick 1 + tick 2 snapshots reconstructed secret fragment: %q", combined)
+			}
+			if !strings.Contains(string(gen2Bytes), "benign-after\n") {
+				t.Fatalf("tick 2 lost benign neighbor: %q", string(gen2Bytes))
+			}
+			stGen2 := readStatusJSON(t, statusPath)
+			if stGen2.Generation <= stGen1.Generation {
+				t.Fatalf("expected generation to advance: %d <= %d", stGen2.Generation, stGen1.Generation)
+			}
+			verifyFileDigest(t, dataPath, stGen2.Files[tc.leaf], stGen2.Generation)
+
+			// Finalize and verify retained representation also never contains the secret.
+			reg.jobs.mu.Lock()
+			proc.running = false
+			proc.hasExit = true
+			proc.exitCode = 0
+			proc.reason = TerminationExited
+			proc.finishedAt = time.Now().UTC()
+			reg.jobs.mu.Unlock()
+			testutil.FailErr(t, "finalize split proc", reg.Output.finalizeLiveOutput(ctx, proc))
+			sink.mu.Lock()
+			lastRetained := sink.retained[len(sink.retained)-1]
+			sink.mu.Unlock()
+			for _, rf := range lastRetained.Files {
+				if strings.Contains(string(rf.Content), sentinel) || strings.Contains(string(rf.Content), nearComplete) {
+					t.Fatalf("retained %s leaked secret: %q", rf.Leaf, string(rf.Content))
+				}
+			}
+		})
 	}
-	if !strings.Contains(string(gen2Bytes), "prefix ") || !strings.Contains(string(gen2Bytes), " suffix\n") {
-		t.Fatalf("gen 2 lost surrounding text: %q", string(gen2Bytes))
-	}
-	stGen2 := readStatusJSON(t, jobStatusPath)
-	if stGen2.Generation <= stGen1.Generation {
-		t.Fatalf("expected generation to advance: %d <= %d", stGen2.Generation, stGen1.Generation)
-	}
-	verifyFileDigest(t, jobOutPath, stGen2.Files["output.txt"], stGen2.Generation)
 }
 
 func TestLiveOutputOverlappingBudgetReservation(t *testing.T) {
@@ -575,9 +634,7 @@ func TestLiveOutputOverlappingBudgetReservation(t *testing.T) {
 	outDir := t.TempDir()
 	const sessionCap int64 = 160
 	sink := &testLiveOutputSink{dirs: map[string]string{"sess-overlap": outDir}, maxBytes: sessionCap}
-	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
-	reg := NewRegistry(Config{RingBufferBytes: 4096}, Hooks{Projector: projector})
-	reg.SetLiveOutputSink(sink)
+	reg := newTestLiveReg(4096, sink, testProjectorWithLiterals())
 
 	proc1 := &Process{
 		Handle:              "job-ov-1",
@@ -632,9 +689,7 @@ func TestLiveOutputMidPublicationDisposalFencesWritesAndBudget(t *testing.T) {
 	ctx := t.Context()
 	outDir := t.TempDir()
 	sink := &testLiveOutputSink{dirs: map[string]string{"sess-disp": outDir}, maxBytes: 1024}
-	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
-	reg := NewRegistry(Config{RingBufferBytes: 1024}, Hooks{Projector: projector})
-	reg.SetLiveOutputSink(sink)
+	reg := newTestLiveReg(1024, sink, testProjectorWithLiterals())
 
 	proc := &Process{
 		Handle:              "job-mid-disp",
@@ -698,9 +753,7 @@ func TestLiveOutputDisposeSessionJoinsPublisherAndBudget(t *testing.T) {
 	ctx := t.Context()
 	outDir := t.TempDir()
 	sink := &testLiveOutputSink{dirs: map[string]string{"sess-dispose": outDir}, maxBytes: 1024}
-	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
-	reg := NewRegistry(Config{RingBufferBytes: 1024}, Hooks{Projector: projector})
-	reg.SetLiveOutputSink(sink)
+	reg := newTestLiveReg(1024, sink, testProjectorWithLiterals())
 
 	done := make(chan struct{})
 	close(done) // proc.done already closed; DisposeSession must still drain in-flight pubMu!
@@ -764,9 +817,7 @@ func TestLiveOutputMixedGenerationFailureAndOverlappingBudget(t *testing.T) {
 	outDir := t.TempDir()
 	const sessionCap int64 = 240
 	sink := &testLiveOutputSink{dirs: map[string]string{"sess-mix": outDir}, maxBytes: sessionCap}
-	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
-	reg := NewRegistry(Config{RingBufferBytes: 4096}, Hooks{Projector: projector})
-	reg.SetLiveOutputSink(sink)
+	reg := newTestLiveReg(4096, sink, testProjectorWithLiterals())
 
 	var netMu sync.Mutex
 	hosts := []confine.EgressHost{

@@ -46,23 +46,22 @@ func TestJobAndTerminalOutputRecallParityAndPolicyMigrationA7(t *testing.T) {
 		return `{"id":"pty-1","text":"abcde","bytes_returned":5,"truncated":false,"page_continuation":true,"evicted_bytes":0,"running":true,"start_cursor":` + jsonInt(start) + `,"next_cursor":` + jsonInt(ptyCursor) + `,"available_through_cursor":10}`, nil
 	}))
 
-	svc := recall.NewService(sqlDB, nil)
+	svc := recall.NewService(sqlDB, "")
 	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
 	svc.SetRecordOperationGate(allowAllRecallGate)
 	testutil.FailErr(t, "BindRecallRecordViews", BindRecallRecordViews(svc, reg))
 	testutil.FailErr(t, "RegisterRecallTool", RegisterRecallTool(reg, svc))
 
-	plan := toolsurface.Compile(toolsurface.Input{
-		Offered: []string{"recall", "command_output", "terminal_read"},
-	})
+	offered := []string{"recall", "command_output", "terminal_read"}
+	plan := toolsurface.Compile(offered, nil)
 	tctx := tools.ToolContext{
-		Identity: tools.Identity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
-		Turn: tools.Turn{
-			TurnOfferedToolNames: []string{"recall", "command_output", "terminal_read"},
+		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
+		Turn: tools.TurnContext{
+			TurnOfferedToolNames: offered,
 			TurnToolPlan:         plan,
 		},
 	}
-	callCtx := toolreach.WithReach(ctx, tools.TurnReach(tctx))
+	callCtx := toolreach.WithRequest(ctx, tools.TurnReach(tctx))
 
 	// 1. Help is side-effect-free (must NOT invoke readers or advance PTY cursor).
 	helpRaw, err := reg.Run(callCtx, "recall", map[string]any{

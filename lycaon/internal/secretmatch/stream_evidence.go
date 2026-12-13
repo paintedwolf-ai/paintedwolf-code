@@ -72,6 +72,48 @@ func (m *Matcher) streamEvidence(ctx context.Context, memory *streamMemory) ([]s
 	return out, nil
 }
 
+// UncertainSuffixBytes returns the longest trailing byte suffix of text that
+// matches a non-empty proper prefix of any registered/harvested secret needle
+// in ctx. Live snapshot publishers withhold this uncertain tail until either
+// more bytes resolve it (masking a full match or proving a non-match) or the
+// producer ends.
+func (m *Matcher) UncertainSuffixBytes(ctx context.Context, text string) int {
+	if m == nil || len(text) == 0 {
+		return 0
+	}
+	local, _ := ctx.Value(screeningValuesKey{}).([]Remembered)
+	var source []HarvestedValue
+	if m.harvestSource != nil {
+		source = m.harvestSource(ctx)
+	}
+	longest := 0
+	checkSecret := func(secret string, nonDisclosable bool) {
+		if secret == "" || len(secret) > MaxSecretBytes {
+			return
+		}
+		for _, n := range harvestNeedles(secret, MinNeedleRunes(nonDisclosable)) {
+			needle := n.text
+			if len(needle) < 2 {
+				continue
+			}
+			maxK := min(len(text), len(needle)-1)
+			for k := maxK; k > longest; k-- {
+				if text[len(text)-k:] == needle[:k] {
+					longest = k
+					break
+				}
+			}
+		}
+	}
+	for _, v := range source {
+		checkSecret(v.Secret, v.NonDisclosable)
+	}
+	for _, v := range local {
+		checkSecret(v.Secret, v.NonDisclosable)
+	}
+	return longest
+}
+
 func (m *Matcher) streamHarvest(ctx context.Context, text string, base, until int64, eof bool, needles []streamNeedle, hits *streamHits) error {
 	for i := range needles {
 		if err := ctx.Err(); err != nil {

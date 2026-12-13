@@ -523,6 +523,10 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	}
 
 	screeningUnavailable := !projection.Screened && !projection.Empty
+	r.jobs.mu.Lock()
+	projector := r.projector
+	r.jobs.mu.Unlock()
+	scope := processCaptureScope(proc)
 	var dataFiles []LiveEndedFile
 	subdir := scratch.JobOutputsSubdir
 	kindName := "job"
@@ -542,6 +546,11 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 			} else {
 				termBytes = []byte(stripped)
 			}
+			if !finalize && !screeningUnavailable && projector != nil && len(termBytes) > 0 {
+				if hold := projector.UncertainSuffixBytes(ctx, scope, string(termBytes)); hold > 0 && hold <= len(termBytes) {
+					termBytes = termBytes[:len(termBytes)-hold]
+				}
+			}
 		}
 		dataFiles = append(dataFiles, LiveEndedFile{
 			Leaf:           "terminal.txt",
@@ -554,6 +563,11 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		var outBytes []byte
 		if !screeningUnavailable && !projection.Empty {
 			outBytes = []byte(joinOutputChunks(projection.Chunks))
+			if !finalize && projector != nil && len(outBytes) > 0 {
+				if hold := projector.UncertainSuffixBytes(ctx, scope, string(outBytes)); hold > 0 && hold <= len(outBytes) {
+					outBytes = outBytes[:len(outBytes)-hold]
+				}
+			}
 		}
 		netBytes := encodeNetworkJSONL(confinement.Network())
 		dataFiles = append(dataFiles,

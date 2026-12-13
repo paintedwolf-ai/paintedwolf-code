@@ -80,7 +80,7 @@ func TestOutputIdleConditionValidationAndSchemaProjection(t *testing.T) {
 
 func TestWaitOutputIdleSemanticsAndProfileEnforcement(t *testing.T) {
 	ctx := t.Context()
-	loop := NewLoopEngine(nil)
+	loop := NewLoopEngine()
 
 	var mu sync.Mutex
 	type handleState struct {
@@ -117,10 +117,10 @@ func TestWaitOutputIdleSemanticsAndProfileEnforcement(t *testing.T) {
 		WorkerKnown: func(context.Context, string, string) bool { return false },
 	}))
 
-	tctx := tools.ToolContext{Identity: tools.Identity{SessionID: "sess-1", Agent: "implement"}}
+	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1", Agent: "implement"}}
 
 	// 1. Disallowed profile rejects with WAIT_CONDITION_NOT_ALLOWED.
-	deniedCtx := tools.ToolContext{Identity: tools.Identity{SessionID: "sess-1", Agent: "web_research"}}
+	deniedCtx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1", Agent: "web_research"}}
 	_, err := reg.Run(ctx, "wait", map[string]any{
 		"conditions": []any{map[string]any{"kind": "output_idle", "handles": []any{"job-idle"}, "idle_ms": 100}},
 	}, deniedCtx)

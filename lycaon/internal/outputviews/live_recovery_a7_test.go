@@ -9,17 +9,22 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestLiveEndedRetentionRepairAndInterruptedRestartRecovery(t *testing.T) {
 	ctx := t.Context()
-	database, dataDir, outputDir := newTestEnv(t)
+	dataDir := t.TempDir()
+	outputDir := t.TempDir()
+	database := testdbfixture.OpenPath(t, filepath.Join(dataDir, "store.db"))
 	mgr := New(database, dataDir, DefaultMaxSessionOutputBytes)
 
-	sessA := testdbseed.SeedSession(t, database, testdbseed.DefaultProjectID, "live-a7-a")
-	sessB := testdbseed.SeedSession(t, database, testdbseed.DefaultProjectID, "live-a7-b")
+	sessA := "live-a7-a"
+	sessB := "live-a7-b"
+	testdbseed.InsertSession(t, database, sessA, testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, database, sessB, testdbseed.DefaultProjectID)
 
 	// 1. Retain an ended job's files durably via RetainLiveEnded.
 	endedOutput := []byte("final screened output\n")
