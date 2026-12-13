@@ -1123,19 +1123,44 @@ func runRealPTYPreRemovalParity(
 		t.Fatalf("PTY quiet timeout parity mismatch: leg=%+v rec=%+v", ttLeg, ttRec)
 	}
 
-	// Send input -> verify ECHO + explicit exit delivery parity.
+	// Send input -> wait for ended status, then verify ECHO + explicit exit delivery parity.
 	_, err = reg.Run(legacyCtx, terminal.SendToolName, map[string]any{"id": ptyLeg.ID, "input": "bye{Enter}"}, legacyTC)
 	testutil.FailErr(t, "legacy send", err)
 	_, err = reg.Run(recallCtx, terminal.SendToolName, map[string]any{"id": ptyRec.ID, "input": "bye{Enter}"}, recallTC)
 	testutil.FailErr(t, "recall send", err)
 
-	rawTExitLeg, err := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 2000}, legacyTC)
-	testutil.FailErr(t, "legacy exit read", err)
-	rawTExitRec, err := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 150, "timeout_ms": 2000}}}, recallTC)
-	testutil.FailErr(t, "recall exit read", err)
-	var tExitLeg terminal.TerminalReadResult
-	testutil.FailErr(t, "decode tExitLeg", json.Unmarshal([]byte(rawTExitLeg), &tExitLeg))
-	tExitRec, _ := decodeTerminalReadRecord(t, rawTExitRec)
+	readUntilExit := func(read func() (terminal.TerminalReadResult, error)) terminal.TerminalReadResult {
+		var combined strings.Builder
+		var last terminal.TerminalReadResult
+		for range 10 {
+			res, rErr := read()
+			testutil.FailErr(t, "pty exit read", rErr)
+			combined.WriteString(res.Text)
+			last = res
+			if !res.Running {
+				last.Text = combined.String()
+				return last
+			}
+		}
+		last.Text = combined.String()
+		return last
+	}
+	tExitLeg := readUntilExit(func() (terminal.TerminalReadResult, error) {
+		raw, rErr := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 2000}, legacyTC)
+		if rErr != nil {
+			return terminal.TerminalReadResult{}, rErr
+		}
+		var res terminal.TerminalReadResult
+		return res, json.Unmarshal([]byte(raw), &res)
+	})
+	tExitRec := readUntilExit(func() (terminal.TerminalReadResult, error) {
+		raw, rErr := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 150, "timeout_ms": 2000}}}, recallTC)
+		if rErr != nil {
+			return terminal.TerminalReadResult{}, rErr
+		}
+		res, _ := decodeTerminalReadRecord(t, raw)
+		return res, nil
+	})
 	if tExitLeg.Running || tExitRec.Running || tExitLeg.ExitCode == nil || tExitRec.ExitCode == nil || *tExitLeg.ExitCode != 0 || *tExitRec.ExitCode != 0 {
 		t.Fatalf("PTY exit status parity mismatch: leg=%+v rec=%+v", tExitLeg, tExitRec)
 	}
@@ -1317,6 +1342,9 @@ func runRealJobAsyncSettlementAndClaimsA7(
 			CommandLine: "refusal-exit-job",
 			OriginTool:  "command",
 			ToolCallID:  "call-ref-" + sid,
+			History: bgprocess.ProgramHistory{
+				Report: confine.Report{Confined: true},
+			},
 			Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
 				_, _ = io.WriteString(stdout, "job-refusal-body\n")
 				return bgprocess.ProgramJobResult{
@@ -1500,10 +1528,16 @@ func runRealPTYAsyncSettlementAndReplayA7(
 	testutil.FailErr(t, "passive query pty", err)
 
 	// Hold both PTY readers past budget (idle_ms=150 > 20ms budget) so they settle asynchronously.
+	// Give each concurrent tool invocation its own ToolInvocationOut to avoid sharing state across goroutines.
+	cloneTC := func(base tools.ToolContext) tools.ToolContext {
+		c := base
+		c.Effects = tools.InvocationEffects{Out: &tools.ToolInvocationOut{}}
+		return c
+	}
 	legHeld, err := held.Run(t.Context(), heldcall.Spec{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: legacySess, Tool: terminal.ReadToolName, ArgsDigest: "leg-pty", Budget: 20 * time.Millisecond,
 	}, func(_ context.Context) heldcall.Settled {
-		raw, runErr := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 3000}, legacyTC)
+		raw, runErr := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 300, "timeout_ms": 3000}, cloneTC(legacyTC))
 		if runErr != nil {
 			return heldcall.Settled{Tool: terminal.ReadToolName, Content: runErr.Error(), Outcome: api.ToolResultOutcomeError}
 		}
@@ -1514,8 +1548,8 @@ func runRealPTYAsyncSettlementAndReplayA7(
 		ProjectID: testdbseed.DefaultProjectID, SessionID: recallSess, Tool: "recall", ArgsDigest: "rec-pty", Budget: 20 * time.Millisecond,
 	}, func(_ context.Context) heldcall.Settled {
 		raw, runErr := reg.Run(recallCtx, "recall", map[string]any{
-			"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 150, "timeout_ms": 3000}},
-		}, recallTC)
+			"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 300, "timeout_ms": 3000}},
+		}, cloneTC(recallTC))
 		if runErr != nil {
 			return heldcall.Settled{Tool: "recall", Content: runErr.Error(), Outcome: api.ToolResultOutcomeError}
 		}
@@ -1527,9 +1561,9 @@ func runRealPTYAsyncSettlementAndReplayA7(
 	}
 
 	// Trigger recall PTY first, then legacy PTY, and await both in either order under one deadline.
-	_, err = reg.Run(recallCtx, terminal.SendToolName, map[string]any{"id": ptyRec.ID, "input": "go{Enter}"}, recallTC)
+	_, err = reg.Run(recallCtx, terminal.SendToolName, map[string]any{"id": ptyRec.ID, "input": "go{Enter}"}, cloneTC(recallTC))
 	testutil.FailErr(t, "recall pty send", err)
-	_, err = reg.Run(legacyCtx, terminal.SendToolName, map[string]any{"id": ptyLeg.ID, "input": "go{Enter}"}, legacyTC)
+	_, err = reg.Run(legacyCtx, terminal.SendToolName, map[string]any{"id": ptyLeg.ID, "input": "go{Enter}"}, cloneTC(legacyTC))
 	testutil.FailErr(t, "legacy pty send", err)
 
 	awaitHeldHandles(t, settledCh, legHeld.Handle, recHeld.Handle)

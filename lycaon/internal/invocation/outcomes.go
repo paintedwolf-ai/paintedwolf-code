@@ -1,7 +1,6 @@
 package invocation
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -18,9 +17,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
-	"github.com/lycaon/lycaon/internal/blobstore"
-	"github.com/lycaon/lycaon/internal/bytebound"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -909,13 +907,18 @@ func (s *OutcomeStore) writePrivateBlobLocked(ctx context.Context, projectID str
 	if strings.TrimSpace(s.dataDir) == "" {
 		return "", "", 0, fmt.Errorf("outcome store data directory is not configured")
 	}
+	if err := ctx.Err(); err != nil {
+		return "", "", 0, err
+	}
 	sum := sha256.Sum256(data)
 	shaHex = hex.EncodeToString(sum[:])
 	relPath = outcomeBlobPrefix + "/" + shaHex[:2] + "/" + shaHex + ".bin"
 
-	store := blobstore.Store{Root: project.HostDataDir(s.dataDir, projectID)}
-	bound := bytebound.Materialization(s.maxRecordBytes)
-	if _, err := store.PutAt(ctx, relPath, bytes.NewReader(data), bound); err != nil {
+	dst := filepath.Join(project.HostDataDir(s.dataDir, projectID), filepath.FromSlash(relPath))
+	if err := fseffect.Replace(dst, data, fseffect.ReplaceOptions{
+		FileMode: 0o600,
+		DirMode:  0o700,
+	}); err != nil {
 		return "", "", 0, err
 	}
 	return relPath, shaHex, int64(len(data)), nil

@@ -362,7 +362,7 @@ func runJobOutputSettlementRecoveryA7(
 		TurnToolPlan:         toolsurface.Compile([]string{"recall"}, nil),
 	}
 	revokedOut := loop.Batch.executeOneToolCall(ctx, sess, sessionID, "recall job.output revoked", nil,
-		tc, revokedTC, nil, "asst-job-rec", api.CoordinatorRunContext{})
+		tc, revokedTC, nil, "asst-job-rec", api.CoordinatorRunContext{}, false)
 	if revokedOut.endTurn != nil {
 		t.Fatalf("revoked replay caused unexpected endTurn/settlement fault: %+v", revokedOut.endTurn)
 	}

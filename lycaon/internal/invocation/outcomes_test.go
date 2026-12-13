@@ -4,18 +4,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -25,16 +24,14 @@ import (
 
 func allowOutcomeAuth(context.Context, invocation.OutcomeTuple) error { return nil }
 
-func seedAssistantToolCall(t *testing.T, database db.Handle, sessionID, msgID, toolCallID, toolName string, ord int, args map[string]any) {
+func seedAssistantToolCall(t *testing.T, database db.Handle, sessionID, msgID, toolCallID, toolName string, _ int, args map[string]any) {
 	t.Helper()
-	rawCalls, err := json.Marshal([]api.ToolCall{{ID: toolCallID, Name: toolName, Args: args}})
-	testutil.FailErr(t, "marshal tool calls", err)
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err = database.ExecContext(t.Context(), `
-		INSERT INTO messages (id, session_id, ord, role, content, tool_calls_json, created_at)
-		VALUES (?, ?, ?, 'assistant', '', ?, ?)
-	`, msgID, sessionID, ord, string(rawCalls), now)
-	testutil.FailErr(t, "insert assistant message "+msgID, err)
+	st := store.NewSQL(database)
+	testutil.FailErr(t, "append assistant message "+msgID, st.Transcript.AppendMessages(t.Context(), sessionID, api.Message{
+		ID:        msgID,
+		Role:      api.MessageRoleAssistant,
+		ToolCalls: []api.ToolCall{{ID: toolCallID, Name: toolName, Args: args}},
+	}))
 }
 
 func TestOutcomeStoreTupleIdentityAuthorityHeldExportAndIntegrity(t *testing.T) {
