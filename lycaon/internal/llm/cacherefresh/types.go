@@ -86,13 +86,14 @@ type ScopeFingerprint struct {
 	Lineage        string
 }
 
-// RateSpec holds known per-token nano-USD rates for break-even and full-miss
-// headroom calculations. All rates must be known (Known == true) to arm refresh.
+// RateSpec holds known per-token nano-USD rates with separate 1h standing and
+// 5m history cache write rates for exact full-miss headroom and break-even math.
 type RateSpec struct {
-	Known                  bool
-	BaseInputNanoPerToken  int64
-	CacheReadNanoPerToken  int64
-	CacheWriteNanoPerToken int64
+	Known                    bool
+	BaseInputNanoPerToken    int64
+	CacheReadNanoPerToken    int64
+	CacheWrite5MNanoPerToken int64
+	CacheWrite1HNanoPerToken int64
 }
 
 // SpendSettings reflects user spend-ceiling enforcement settings.
@@ -102,19 +103,28 @@ type SpendSettings struct {
 }
 
 // CandidatePrefix holds the bounded transient prefix captured from the last
-// eligible successful foreground dispatch. It is never persisted or logged.
+// eligible successful foreground dispatch. StandingCheckpointTokens (1h warm
+// tier) and HistoryDeltaTokens (5m history tier beyond standing) are tracked
+// separately so foreground savings exclude already-warm standing tokens.
 type CandidatePrefix struct {
-	SessionID               string
-	AgentID                 string
-	OriginStartedAt         time.Time
-	HistoryTTL              time.Duration
-	HistoryCheckpointTokens int
-	FramingUncachedTokens   int
-	RequestByteSize         int
-	Request                 modelcall.CompletionRequest
-	Scope                   ScopeFingerprint
-	OriginUsage             modelcall.TokenUsage
-	Rates                   RateSpec
+	SessionID                string
+	AgentID                  string
+	OriginStartedAt          time.Time
+	HistoryTTL               time.Duration
+	StandingCheckpointTokens int
+	HistoryDeltaTokens       int
+	FramingUncachedTokens    int
+	RequestByteSize          int
+	Request                  modelcall.CompletionRequest
+	Scope                    ScopeFingerprint
+	OriginUsage              modelcall.TokenUsage
+	Rates                    RateSpec
+}
+
+// TotalCheckpointTokens returns the cumulative token coverage through the
+// history checkpoint (standing + history delta).
+func (p CandidatePrefix) TotalCheckpointTokens() int {
+	return p.StandingCheckpointTokens + p.HistoryDeltaTokens
 }
 
 // Clock abstracts time for deterministic ManualClock tests.
@@ -132,6 +142,7 @@ type DispatchResult struct {
 
 // Hooks connects the refresh manager to existing host eligibility, screening,
 // spare-capacity try-admission, spend headroom, and cost accounting boundaries.
+// All hooks are required; Step fails closed if any critical hook is nil.
 type Hooks struct {
 	MaxRequestBytes int
 	HandoffTTL      time.Duration

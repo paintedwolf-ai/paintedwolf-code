@@ -2,6 +2,7 @@ package cacherefresh
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type agentKey struct {
@@ -19,6 +22,7 @@ type agentKey struct {
 type handoffEntry struct {
 	prefix    CandidatePrefix
 	expiresAt time.Time
+	timer     *time.Timer
 }
 
 type parkState struct {
@@ -72,42 +76,98 @@ func (m *Manager) now() time.Time {
 	return time.Now().UTC()
 }
 
-// RecordForegroundSuccess retains the last eligible foreground prefix in
-// bounded transient memory during the request-to-tool handoff window.
+// RecordForegroundSuccess retains an immutable deep copy of the last eligible
+// foreground prefix truncated through its history checkpoint (never retaining
+// volatile tail, captures, or mutable slices) during the handoff window.
 func (m *Manager) RecordForegroundSuccess(prefix CandidatePrefix) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.sweepExpiredHandoffsLocked()
 	if m.stopped {
 		return false
 	}
 	key := agentKey{sessionID: prefix.SessionID, agentID: prefix.AgentID}
-	// Starting a new foreground result supersedes any prior park or handoff.
 	m.cancelParkLocked(key)
-	delete(m.handoff, key)
+	m.dropHandoffLocked(key)
 
-	if prefix.SessionID == "" || prefix.AgentID == "" || prefix.HistoryTTL <= 0 || prefix.HistoryCheckpointTokens <= 0 {
-		return false
-	}
-	if m.hooks.MaxRequestBytes > 0 && prefix.RequestByteSize > m.hooks.MaxRequestBytes {
+	totalCheckpoint := prefix.TotalCheckpointTokens()
+	if prefix.SessionID == "" || prefix.AgentID == "" || prefix.HistoryTTL <= 0 || prefix.HistoryDeltaTokens <= 0 || totalCheckpoint <= 0 {
 		return false
 	}
 	// Require provider usage confirming an eligible cache read/write reaching
-	// the history checkpoint.
+	// the cumulative history checkpoint.
 	if !prefix.OriginUsage.Reported() || prefix.OriginUsage.Incomplete {
 		return false
 	}
 	covered := prefix.OriginUsage.CacheReadInputTokens + prefix.OriginUsage.CacheCreationInputTokens
-	if covered < prefix.HistoryCheckpointTokens {
+	if covered < totalCheckpoint {
 		return false
 	}
-	if !prefix.Rates.Known {
+	if !prefix.Rates.Known || prefix.Rates.CacheWrite5MNanoPerToken <= 0 || prefix.Rates.CacheWrite1HNanoPerToken <= 0 {
 		return false
 	}
-	m.handoff[key] = &handoffEntry{
+
+	clonedReq, actualBytes, ok := cloneImmutableCheckpointPrefix(prefix.Request)
+	if !ok {
+		return false
+	}
+	if prefix.RequestByteSize > actualBytes {
+		actualBytes = prefix.RequestByteSize
+	}
+	if m.hooks.MaxRequestBytes > 0 && actualBytes > m.hooks.MaxRequestBytes {
+		return false
+	}
+	prefix.Request = clonedReq
+	prefix.RequestByteSize = actualBytes
+
+	expiresAt := m.now().Add(m.hooks.HandoffTTL)
+	entry := &handoffEntry{
 		prefix:    prefix,
-		expiresAt: m.now().Add(m.hooks.HandoffTTL),
+		expiresAt: expiresAt,
 	}
+	// Proactively release expired handoffs even if no subsequent Step/Transfer arrives.
+	if m.clock == nil {
+		entry.timer = time.AfterFunc(m.hooks.HandoffTTL, func() {
+			m.mu.Lock()
+			if cur, exists := m.handoff[key]; exists && cur == entry {
+				delete(m.handoff, key)
+			}
+			m.mu.Unlock()
+		})
+	}
+	m.handoff[key] = entry
 	return true
+}
+
+// SweepExpiredHandoffs proactively releases any handoff entries past their TTL.
+func (m *Manager) SweepExpiredHandoffs() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sweepExpiredHandoffsLocked()
+}
+
+func (m *Manager) sweepExpiredHandoffsLocked() int {
+	now := m.now()
+	removed := 0
+	for key, entry := range m.handoff {
+		if now.After(entry.expiresAt) {
+			if entry.timer != nil {
+				entry.timer.Stop()
+			}
+			delete(m.handoff, key)
+			removed++
+		}
+	}
+	return removed
+}
+
+func (m *Manager) dropHandoffLocked(key agentKey) {
+	if entry, ok := m.handoff[key]; ok {
+		if entry.timer != nil {
+			entry.timer.Stop()
+		}
+		delete(m.handoff, key)
+	}
 }
 
 // DropHandoff drops any unparked transient prefix (for example when a tool
@@ -115,7 +175,7 @@ func (m *Manager) RecordForegroundSuccess(prefix CandidatePrefix) bool {
 func (m *Manager) DropHandoff(sessionID, agentID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.handoff, agentKey{sessionID: sessionID, agentID: agentID})
+	m.dropHandoffLocked(agentKey{sessionID: sessionID, agentID: agentID})
 }
 
 // TransferToPark transfers ownership of a live handoff prefix to an eligible
@@ -124,12 +184,13 @@ func (m *Manager) DropHandoff(sessionID, agentID string) {
 func (m *Manager) TransferToPark(lease Lease) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.sweepExpiredHandoffsLocked()
 	if m.stopped {
 		return false
 	}
 	key := agentKey{sessionID: lease.SessionID, agentID: lease.AgentID}
 	entry, ok := m.handoff[key]
-	delete(m.handoff, key)
+	m.dropHandoffLocked(key)
 	if !ok || m.now().After(entry.expiresAt) || !lease.IsEligible() {
 		return false
 	}
@@ -148,7 +209,7 @@ func (m *Manager) CancelForForeground(sessionID, agentID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := agentKey{sessionID: sessionID, agentID: agentID}
-	delete(m.handoff, key)
+	m.dropHandoffLocked(key)
 	m.cancelParkLocked(key)
 }
 
@@ -168,7 +229,9 @@ func (m *Manager) Stop() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.stopped = true
-	clear(m.handoff)
+	for key := range m.handoff {
+		m.dropHandoffLocked(key)
+	}
 	for key := range m.parks {
 		m.cancelParkLocked(key)
 	}
@@ -212,7 +275,6 @@ func (m *Manager) NextDeadline(sessionID, agentID string) (due time.Time, immedi
 		return time.Time{}, false, false
 	}
 	if !now.Before(due) {
-		// Already due but still strictly before expiry: attempt once immediately.
 		if !now.Before(horizon) {
 			return time.Time{}, false, false
 		}
@@ -235,15 +297,46 @@ func (m *Manager) HasActivePark(sessionID, agentID string) bool {
 func (m *Manager) HasHandoff(sessionID, agentID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	entry, ok := m.handoff[agentKey{sessionID: sessionID, agentID: agentID}]
-	return ok && !m.now().After(entry.expiresAt)
+	m.sweepExpiredHandoffsLocked()
+	_, ok := m.handoff[agentKey{sessionID: sessionID, agentID: agentID}]
+	return ok
+}
+
+func (m *Manager) missingCriticalHook() string {
+	switch {
+	case m.hooks.CheckEligibility == nil:
+		return "missing_hook:check_eligibility"
+	case m.hooks.CurrentScope == nil:
+		return "missing_hook:current_scope"
+	case m.hooks.Screen == nil:
+		return "missing_hook:screen"
+	case m.hooks.TryAdmit == nil:
+		return "missing_hook:try_admit"
+	case m.hooks.SpendSettings == nil:
+		return "missing_hook:spend_settings"
+	case m.hooks.ReserveHeadroom == nil:
+		return "missing_hook:reserve_headroom"
+	case m.hooks.Ledger == nil:
+		return "missing_hook:ledger"
+	case m.hooks.Tracker == nil:
+		return "missing_hook:tracker"
+	case m.hooks.Dispatch == nil:
+		return "missing_hook:dispatch"
+	default:
+		return ""
+	}
 }
 
 // Step attempts one refresh for (sessionID, agentID) at the current clock time
 // if due, eligible, within break-even & spend limits, and spare capacity is
-// available.
+// available. Fails closed if any critical prerequisite hook is absent.
 func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOutcome {
+	if missing := m.missingCriticalHook(); missing != "" {
+		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: missing}
+	}
+
 	m.mu.Lock()
+	m.sweepExpiredHandoffsLocked()
 	if m.stopped {
 		m.mu.Unlock()
 		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "manager_stopped"}
@@ -281,7 +374,6 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		return RefreshOutcome{Suppressed: true, Reason: "not_due_yet"}
 	}
 
-	// Snapshot immutable state for lock-free checks and dispatch.
 	lease := st.lease
 	prefix := st.prefix
 	cumSpend := st.cumulativeSpendNano
@@ -306,17 +398,14 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		}
 	}
 
-	// 1. Re-verify lease & scope identity.
+	// 1. Re-verify lease, scope, and rates.
 	if !lease.IsEligible() {
 		cleanupFlight(true)
 		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "lease_ineligible"}
 	}
-	if m.hooks.CurrentScope != nil {
-		live := m.hooks.CurrentScope(sessionID, agentID)
-		if live != prefix.Scope {
-			cleanupFlight(true)
-			return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "scope_changed"}
-		}
+	if m.hooks.CurrentScope(sessionID, agentID) != prefix.Scope {
+		cleanupFlight(true)
+		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "scope_changed"}
 	}
 	if !prefix.Rates.Known {
 		cleanupFlight(true)
@@ -324,110 +413,120 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 	}
 
 	// 2. Build non-generating refresh request without downgrading controls.
-	req := prefix.Request
+	req, _, ok := cloneImmutableCheckpointPrefix(prefix.Request)
+	if !ok {
+		cleanupFlight(true)
+		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "invalid_checkpoint_prefix"}
+	}
 	req.MaxTokens = 0
 	req.Debug.Purpose = modelcall.DispatchPurposeRefresh
 	req.Debug.SessionID = sessionID
-	if m.hooks.CheckEligibility != nil {
-		if eligible, reason := m.hooks.CheckEligibility(req); !eligible {
-			cleanupFlight(true)
-			return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: reason}
-		}
+	if eligible, reason := m.hooks.CheckEligibility(req); !eligible {
+		cleanupFlight(true)
+		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: reason}
 	}
 
 	// 3. Break-even check (always applies even when spend-ceiling enforcement is disabled).
-	hitCost := int64(prefix.HistoryCheckpointTokens)*prefix.Rates.CacheReadNanoPerToken +
+	// Next foreground savings strictly exclude already-warm standing tokens:
+	// only HistoryDeltaTokens would be rewritten at the 5m rate instead of read.
+	hitCost := int64(prefix.TotalCheckpointTokens())*prefix.Rates.CacheReadNanoPerToken +
 		int64(prefix.FramingUncachedTokens)*prefix.Rates.BaseInputNanoPerToken
-	fgSavings := int64(prefix.HistoryCheckpointTokens) * (prefix.Rates.CacheWriteNanoPerToken - prefix.Rates.CacheReadNanoPerToken)
+	fgSavings := int64(prefix.HistoryDeltaTokens) * (prefix.Rates.CacheWrite5MNanoPerToken - prefix.Rates.CacheReadNanoPerToken)
 	if fgSavings <= 0 || cumSpend+hitCost >= fgSavings {
 		cleanupFlight(true)
 		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "break_even_exceeded"}
 	}
 
 	// 4. Outbound secret screening before admission.
-	if m.hooks.Screen != nil {
-		if err := m.hooks.Screen(reqCtx, req); err != nil {
-			cleanupFlight(true)
-			return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "screening_failed"}
-		}
+	if err := m.hooks.Screen(reqCtx, req); err != nil {
+		cleanupFlight(true)
+		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "screening_failed"}
 	}
 
-	// 5. Full-miss headroom reservation (respects user spend-ceiling enforcement setting).
-	missCost := int64(prefix.HistoryCheckpointTokens)*prefix.Rates.CacheWriteNanoPerToken +
+	// 5. Full-miss headroom reservation using separate 1h standing + 5m history rates + framing.
+	missCost := int64(prefix.StandingCheckpointTokens)*prefix.Rates.CacheWrite1HNanoPerToken +
+		int64(prefix.HistoryDeltaTokens)*prefix.Rates.CacheWrite5MNanoPerToken +
 		int64(prefix.FramingUncachedTokens)*prefix.Rates.BaseInputNanoPerToken
-	var releaseHeadroom func()
-	if m.hooks.SpendSettings != nil {
-		settings, currentSpend := m.hooks.SpendSettings(sessionID)
-		if settings.EnforceCeiling && settings.CeilingNanoUSD > 0 && currentSpend+missCost > settings.CeilingNanoUSD {
-			cleanupFlight(true)
-			return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "insufficient_spend_headroom"}
-		}
+	settings, currentSpend := m.hooks.SpendSettings(sessionID)
+	if settings.EnforceCeiling && settings.CeilingNanoUSD > 0 && currentSpend+missCost > settings.CeilingNanoUSD {
+		cleanupFlight(true)
+		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "insufficient_spend_headroom"}
 	}
-	if m.hooks.ReserveHeadroom != nil {
-		rel, ok := m.hooks.ReserveHeadroom(sessionID, missCost)
-		if !ok {
+	if settings.EnforceCeiling {
+		rel, reserved := m.hooks.ReserveHeadroom(sessionID, missCost)
+		if !reserved {
 			cleanupFlight(true)
 			return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "headroom_reservation_refused"}
 		}
-		releaseHeadroom = rel
-		defer func() {
-			if releaseHeadroom != nil {
-				releaseHeadroom()
-			}
-		}()
+		if rel != nil {
+			defer rel()
+		}
 	}
 
 	// 6. Spare-capacity non-blocking try-admission.
-	if m.hooks.TryAdmit != nil {
-		releaseSlot, admitted := m.hooks.TryAdmit(reqCtx, prefix.Scope.ProviderID)
-		if !admitted {
-			cleanupFlight(false)
-			return RefreshOutcome{Suppressed: true, Reason: "no_spare_capacity"}
-		}
+	releaseSlot, admitted := m.hooks.TryAdmit(reqCtx, prefix.Scope.ProviderID)
+	if !admitted {
+		cleanupFlight(false)
+		return RefreshOutcome{Suppressed: true, Reason: "no_spare_capacity"}
+	}
+	if releaseSlot != nil {
 		defer releaseSlot()
 	}
 
-	// 7. Recheck lease ownership AFTER nonblocking admission (Decision 004).
+	// 7. Full post-admission re-verification immediately before send (Decision 004):
+	// lease ownership, live scope (credential/route/policy/controls/lineage),
+	// eligibility, cancellation, TTL expiry, and 1h horizon.
 	if !m.stillOwnsFlight(key, lease.LeaseID, gen) || reqCtx.Err() != nil {
 		cleanupFlight(false)
 		return RefreshOutcome{Suppressed: true, Reason: "superseded_before_send"}
 	}
+	postAdmitNow := m.now()
+	if !postAdmitNow.Before(expiry) {
+		cleanupFlight(true)
+		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "prefix_expired_after_admission"}
+	}
+	if !postAdmitNow.Before(horizon) {
+		cleanupFlight(true)
+		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "horizon_reached_after_admission"}
+	}
+	if m.hooks.CurrentScope(sessionID, agentID) != prefix.Scope {
+		cleanupFlight(true)
+		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "scope_changed_after_admission"}
+	}
+	if eligible, reason := m.hooks.CheckEligibility(req); !eligible {
+		cleanupFlight(true)
+		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: reason}
+	}
 
-	// 8. Begin ledger entry before sending so accepted sends are accounted once.
+	// 8. Begin ledger entry before sending; fail closed if accounting cannot start.
 	callID := fmt.Sprintf("refresh-%s-%d", lease.LeaseID, m.callSeq.Add(1))
 	req.Debug.CallID = callID
-	startedAt := m.now()
-	if m.hooks.Ledger != nil {
-		_ = m.hooks.Ledger.BeginCall(context.Background(), cost.UsageEvent{
-			ID:         callID,
-			SessionID:  sessionID,
-			ProviderID: prefix.Scope.ProviderID,
-			Model:      prefix.Scope.Model,
-			Caller:     modelcall.DispatchPurposeRefresh,
-			StartedAt:  startedAt,
-		})
+	startedAt := postAdmitNow
+	if err := m.hooks.Ledger.BeginCall(context.Background(), cost.UsageEvent{
+		ID:         callID,
+		SessionID:  sessionID,
+		ProviderID: prefix.Scope.ProviderID,
+		Model:      prefix.Scope.Model,
+		Caller:     modelcall.DispatchPurposeRefresh,
+		StartedAt:  startedAt,
+	}); err != nil {
+		cleanupFlight(true)
+		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "ledger_begin_failed"}
 	}
 
-	res := DispatchResult{Err: fmt.Errorf("refresh dispatch hook unset")}
-	if m.hooks.Dispatch != nil {
-		res = m.hooks.Dispatch(reqCtx, req)
-	}
+	res := m.hooks.Dispatch(reqCtx, req)
 
-	// 9. Accounting runs on background context even if canceled mid-flight so
-	// an accepted provider call is still accounted once.
+	// 9. Settlement ALWAYS runs on context.Background() so an accepted call
+	// never loses cost accounting on foreground cancellation.
 	actualCostNano := computeActualCostNano(res.Usage, prefix.Rates)
 	if !res.Accepted {
-		if m.hooks.Ledger != nil {
-			_ = m.hooks.Ledger.VoidCall(context.Background(), callID)
-		}
+		_ = m.hooks.Ledger.VoidCall(context.Background(), callID)
 		cleanupFlight(true)
 		return RefreshOutcome{Attempted: true, EndedForPark: true, Reason: "dispatch_not_accepted", CallID: callID}
 	}
 
 	if res.Err != nil || !res.Usage.Reported() || res.Usage.Incomplete {
-		if m.hooks.Ledger != nil {
-			_ = m.hooks.Ledger.MarkCallUnknown(context.Background(), callID)
-		}
+		_ = m.hooks.Ledger.MarkCallUnknown(context.Background(), callID)
 		cleanupFlight(true)
 		reason := "dispatch_error"
 		if res.Err == nil {
@@ -436,28 +535,26 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		return RefreshOutcome{Attempted: true, EndedForPark: true, Reason: reason, CallID: callID, Usage: res.Usage}
 	}
 
-	if m.hooks.Tracker != nil {
-		costCopy := actualCostNano
-		_ = m.hooks.Tracker.RecordUsage(context.Background(), cost.UsageEvent{
-			ID:                         callID,
-			CallCount:                  1,
-			SessionID:                  sessionID,
-			ProviderID:                 prefix.Scope.ProviderID,
-			Model:                      prefix.Scope.Model,
-			PromptTokens:               res.Usage.PromptTokens,
-			CompletionTokens:           res.Usage.CompletionTokens,
-			CacheReadInputTokens:       res.Usage.CacheReadInputTokens,
-			CacheCreationInputTokens:   res.Usage.CacheCreationInputTokens,
-			CacheCreation1HInputTokens: res.Usage.CacheCreation1HInputTokens,
-			EstimatedNanoUSD:           &costCopy,
-			Caller:                     modelcall.DispatchPurposeRefresh,
-			StartedAt:                  startedAt,
-			UsageSource:                cost.UsageFromProvider,
-		})
-	}
+	costCopy := actualCostNano
+	_ = m.hooks.Tracker.RecordUsage(context.Background(), cost.UsageEvent{
+		ID:                         callID,
+		CallCount:                  1,
+		SessionID:                  sessionID,
+		ProviderID:                 prefix.Scope.ProviderID,
+		Model:                      prefix.Scope.Model,
+		PromptTokens:               res.Usage.PromptTokens,
+		CompletionTokens:           res.Usage.CompletionTokens,
+		CacheReadInputTokens:       res.Usage.CacheReadInputTokens,
+		CacheCreationInputTokens:   res.Usage.CacheCreationInputTokens,
+		CacheCreation1HInputTokens: res.Usage.CacheCreation1HInputTokens,
+		EstimatedNanoUSD:           &costCopy,
+		Caller:                     modelcall.DispatchPurposeRefresh,
+		StartedAt:                  startedAt,
+		UsageSource:                cost.UsageFromProvider,
+	})
 
-	// Provider miss (cache read failed to cover history checkpoint) ends refresh for this park.
-	if res.Usage.CacheReadInputTokens < prefix.HistoryCheckpointTokens {
+	// Provider miss (cache read failed to cover cumulative history checkpoint) ends refresh for this park.
+	if res.Usage.CacheReadInputTokens < prefix.TotalCheckpointTokens() {
 		cleanupFlight(true)
 		return RefreshOutcome{
 			Attempted:    true,
@@ -505,8 +602,69 @@ func computeActualCostNano(u modelcall.TokenUsage, r RateSpec) int64 {
 	if !r.Known || !u.Reported() {
 		return 0
 	}
+	write1H := min(max(0, u.CacheCreation1HInputTokens), max(0, u.CacheCreationInputTokens))
+	write5M := max(0, u.CacheCreationInputTokens-write1H)
 	uncached := max(0, u.PromptTokens-u.CacheReadInputTokens-u.CacheCreationInputTokens)
 	return int64(u.CacheReadInputTokens)*r.CacheReadNanoPerToken +
-		int64(u.CacheCreationInputTokens)*r.CacheWriteNanoPerToken +
+		int64(write1H)*r.CacheWrite1HNanoPerToken +
+		int64(write5M)*r.CacheWrite5MNanoPerToken +
 		int64(uncached)*r.BaseInputNanoPerToken
+}
+
+// cloneImmutableCheckpointPrefix deep-copies req through its last history
+// checkpoint, stripping any trailing volatile tail, captures, and mutable hooks.
+func cloneImmutableCheckpointPrefix(req modelcall.CompletionRequest) (modelcall.CompletionRequest, int, bool) {
+	lastHistoryIdx := -1
+	for i, msg := range req.Messages {
+		if msg.PromptCacheBreakpoint == api.PromptCacheTierHistory {
+			lastHistoryIdx = i
+		}
+	}
+	if lastHistoryIdx < 0 {
+		return modelcall.CompletionRequest{}, 0, false
+	}
+	out := req
+	out.ControlCapture = nil
+	out.AttemptBudget = nil
+	out.EmptyResponseRecovery = nil
+	out.Provenance = nil
+	out.Messages = make([]api.Message, lastHistoryIdx+1)
+	for i := 0; i <= lastHistoryIdx; i++ {
+		msg := req.Messages[i]
+		if len(msg.ArtifactIDs) > 0 {
+			msg.ArtifactIDs = append([]string(nil), msg.ArtifactIDs...)
+		}
+		if len(msg.ToolCalls) > 0 {
+			msg.ToolCalls = append([]api.ToolCall(nil), msg.ToolCalls...)
+		}
+		if msg.ToolResult != nil {
+			tr := *msg.ToolResult
+			msg.ToolResult = &tr
+		}
+		out.Messages[i] = msg
+	}
+	if len(req.Tools) > 0 {
+		out.Tools = make([]tools.ToolMeta, len(req.Tools))
+		copy(out.Tools, req.Tools)
+	}
+	if req.ThinkingOverride != nil {
+		ov := *req.ThinkingOverride
+		if ov.Enabled != nil {
+			b := *ov.Enabled
+			ov.Enabled = &b
+		}
+		if ov.BudgetTokens != nil {
+			bt := *ov.BudgetTokens
+			ov.BudgetTokens = &bt
+		}
+		out.ThinkingOverride = &ov
+	}
+	raw, err := json.Marshal(struct {
+		Messages []api.Message    `json:"messages"`
+		Tools    []tools.ToolMeta `json:"tools,omitempty"`
+	}{Messages: out.Messages, Tools: out.Tools})
+	if err != nil {
+		return modelcall.CompletionRequest{}, 0, false
+	}
+	return out, len(raw), true
 }

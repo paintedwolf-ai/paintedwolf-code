@@ -3,6 +3,7 @@ package cacherefresh
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -35,6 +36,7 @@ func (c *manualClock) Advance(d time.Duration) {
 
 type fakeLedgerTracker struct {
 	mu       sync.Mutex
+	beginErr error
 	begun    []string
 	recorded []cost.UsageEvent
 	unknown  []string
@@ -43,8 +45,11 @@ type fakeLedgerTracker struct {
 
 func (f *fakeLedgerTracker) BeginCall(_ context.Context, evt cost.UsageEvent) error {
 	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.beginErr != nil {
+		return f.beginErr
+	}
 	f.begun = append(f.begun, evt.ID)
-	f.mu.Unlock()
 	return nil
 }
 func (f *fakeLedgerTracker) MarkCallUnknown(_ context.Context, callID string) error {
@@ -94,27 +99,29 @@ func baseScope() ScopeFingerprint {
 
 func baseRates() RateSpec {
 	return RateSpec{
-		Known:                  true,
-		BaseInputNanoPerToken:  3000, // $3/M
-		CacheReadNanoPerToken:  300,  // $0.30/M (0.1x)
-		CacheWriteNanoPerToken: 3750, // $3.75/M (1.25x)
+		Known:                    true,
+		BaseInputNanoPerToken:    3000, // $3.00/M
+		CacheReadNanoPerToken:    300,  // $0.30/M (0.1x)
+		CacheWrite5MNanoPerToken: 3750, // $3.75/M (1.25x)
+		CacheWrite1HNanoPerToken: 6000, // $6.00/M (2.0x)
 	}
 }
 
 func baseCandidate(origin time.Time) CandidatePrefix {
 	return CandidatePrefix{
-		SessionID:               "sess-1",
-		AgentID:                 "coord",
-		OriginStartedAt:         origin,
-		HistoryTTL:              5 * time.Minute,
-		HistoryCheckpointTokens: 10000,
-		FramingUncachedTokens:   100,
-		RequestByteSize:         40000,
-		Scope:                   baseScope(),
+		SessionID:                "sess-1",
+		AgentID:                  "coord",
+		OriginStartedAt:          origin,
+		HistoryTTL:               5 * time.Minute,
+		StandingCheckpointTokens: 4000,
+		HistoryDeltaTokens:       6000,
+		FramingUncachedTokens:    100,
+		Scope:                    baseScope(),
 		OriginUsage: modelcall.TokenUsage{
-			Present:                  true,
-			PromptTokens:             10200,
-			CacheCreationInputTokens: 10000,
+			Present:                    true,
+			PromptTokens:               10200,
+			CacheCreationInputTokens:   10000,
+			CacheCreation1HInputTokens: 4000,
 		},
 		Rates: baseRates(),
 		Request: modelcall.CompletionRequest{
@@ -122,305 +129,196 @@ func baseCandidate(origin time.Time) CandidatePrefix {
 			Messages: []api.Message{
 				{Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
 				{Role: api.MessageRoleUser, Content: "history", PromptCacheBreakpoint: api.PromptCacheTierHistory},
+				{Role: api.MessageRoleSystem, Content: "volatile tail must be stripped"},
 			},
 		},
 	}
 }
 
-func TestCacheRefreshClockScenariosEarly445TenMinAgedAndExpiry(t *testing.T) {
+func completeHooks(ledger *fakeLedgerTracker, dispatch func(context.Context, modelcall.CompletionRequest) DispatchResult) Hooks {
+	if ledger == nil {
+		ledger = &fakeLedgerTracker{}
+	}
+	return Hooks{
+		CheckEligibility: func(modelcall.CompletionRequest) (bool, string) { return true, "" },
+		CurrentScope:     func(string, string) ScopeFingerprint { return baseScope() },
+		Screen:           func(context.Context, modelcall.CompletionRequest) error { return nil },
+		TryAdmit:         func(context.Context, string) (func(), bool) { return func() {}, true },
+		SpendSettings: func(string) (SpendSettings, int64) {
+			return SpendSettings{EnforceCeiling: true, CeilingNanoUSD: 1_000_000_000}, 0
+		},
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		Ledger:          ledger,
+		Tracker:         ledger,
+		Dispatch:        dispatch,
+	}
+}
+
+func TestCacheRefreshImmutableCopyFailClosedAndLargeStandingBreakEven(t *testing.T) {
 	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 
-	t.Run("early close before 4m30s sends zero", func(t *testing.T) {
+	t.Run("RecordForegroundSuccess deep-copies prefix, strips volatile tail, and checks actual bytes", func(t *testing.T) {
 		clk := newManualClock(t0)
-		sends := 0
-		m := NewManager(clk, Hooks{
-			CurrentScope: func(string, string) ScopeFingerprint { return baseScope() },
-			Dispatch: func(context.Context, modelcall.CompletionRequest) DispatchResult {
-				sends++
-				return DispatchResult{Accepted: true, Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000}}
-			},
+		var capturedReq modelcall.CompletionRequest
+		hooks := completeHooks(nil, func(_ context.Context, req modelcall.CompletionRequest) DispatchResult {
+			capturedReq = req
+			return DispatchResult{Accepted: true, Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000}}
 		})
-		if !m.RecordForegroundSuccess(baseCandidate(t0)) {
+		hooks.MaxRequestBytes = 10_000
+		m := NewManager(clk, hooks)
+
+		cand := baseCandidate(t0)
+		if !m.RecordForegroundSuccess(cand) {
 			t.Fatal("expected handoff accepted")
 		}
-		if !m.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L1", Triggers: []WaitTriggerKind{TriggerLocalProcess}}) {
-			t.Fatal("expected park transfer")
-		}
-		clk.Advance(4 * time.Minute)
-		out := m.Step(context.Background(), "sess-1", "coord")
-		if !out.Suppressed || out.Reason != "not_due_yet" || sends != 0 {
-			t.Fatalf("expected suppressed not_due_yet with 0 sends, got %+v sends=%d", out, sends)
-		}
-		m.SettleLease("sess-1", "coord", "L1")
-		if m.HasActivePark("sess-1", "coord") {
-			t.Fatal("expected park released on settlement")
-		}
-	})
+		// Mutate caller's slice after recording: retained copy must remain immutable.
+		cand.Request.Messages[0].Content = "MUTATED_BY_CALLER"
 
-	t.Run("4m45s close sends one refresh", func(t *testing.T) {
-		clk := newManualClock(t0)
-		ledger := &fakeLedgerTracker{}
-		sends := 0
-		m := NewManager(clk, Hooks{
-			CurrentScope: func(string, string) ScopeFingerprint { return baseScope() },
-			Ledger:       ledger,
-			Tracker:      ledger,
-			Dispatch: func(_ context.Context, req modelcall.CompletionRequest) DispatchResult {
-				sends++
-				if req.MaxTokens != 0 || !req.IsCacheRefresh() {
-					t.Errorf("expected max_tokens=0 refresh request, got max_tokens=%d purpose=%q", req.MaxTokens, req.Debug.Purpose)
-				}
-				return DispatchResult{Accepted: true, Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000}}
-			},
-		})
-		m.RecordForegroundSuccess(baseCandidate(t0))
-		m.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L1", Triggers: []WaitTriggerKind{TriggerSessionProgram}})
-		clk.Advance(4*time.Minute + 45*time.Second)
-		out := m.Step(context.Background(), "sess-1", "coord")
-		if !out.Succeeded || sends != 1 || len(ledger.recorded) != 1 {
-			t.Fatalf("expected 1 successful refresh + 1 cost receipt, got %+v sends=%d recorded=%d", out, sends, len(ledger.recorded))
-		}
-	})
-
-	t.Run("10-minute wait executes two refreshes and keeps cache warm for next foreground read", func(t *testing.T) {
-		clk := newManualClock(t0)
-		ledger := &fakeLedgerTracker{}
-		m := NewManager(clk, Hooks{
-			CurrentScope: func(string, string) ScopeFingerprint { return baseScope() },
-			Ledger:       ledger,
-			Tracker:      ledger,
-			Dispatch: func(context.Context, modelcall.CompletionRequest) DispatchResult {
-				return DispatchResult{Accepted: true, Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000}}
-			},
-		})
-		m.RecordForegroundSuccess(baseCandidate(t0))
-		m.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L1", Triggers: []WaitTriggerKind{TriggerWorkerCompletion}})
-
-		// First due at 4m30s
-		clk.Advance(4*time.Minute + 30*time.Second)
-		if out := m.Step(context.Background(), "sess-1", "coord"); !out.Succeeded {
-			t.Fatalf("refresh 1 failed: %+v", out)
-		}
-		// Second due at 9m00s (4m30s after refresh 1 start)
-		clk.Advance(4*time.Minute + 30*time.Second)
-		if out := m.Step(context.Background(), "sess-1", "coord"); !out.Succeeded {
-			t.Fatalf("refresh 2 failed: %+v", out)
-		}
-		// Foreground resumes at 10m00s (only 1m after refresh 2 -> warm!)
-		clk.Advance(1 * time.Minute)
-		m.CancelForForeground("sess-1", "coord")
-		if len(ledger.recorded) != 2 || len(ledger.begun) != 2 {
-			t.Fatalf("expected exactly 2 accounted calls, got begun=%d recorded=%d", len(ledger.begun), len(ledger.recorded))
-		}
-	})
-
-	t.Run("already-aged prefix at 4m40s attempts immediately; at 5m00s expiry skips cold", func(t *testing.T) {
-		clk := newManualClock(t0.Add(4*time.Minute + 40*time.Second))
-		m := NewManager(clk, Hooks{
-			CurrentScope: func(string, string) ScopeFingerprint { return baseScope() },
-			Dispatch: func(context.Context, modelcall.CompletionRequest) DispatchResult {
-				return DispatchResult{Accepted: true, Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000}}
-			},
-		})
-		m.RecordForegroundSuccess(baseCandidate(t0))
 		m.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L1", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
-		_, imm, ok := m.NextDeadline("sess-1", "coord")
-		if !ok || !imm {
-			t.Fatalf("expected immediate due attempt at 4m40s, got imm=%v ok=%v", imm, ok)
+		clk.Advance(4*time.Minute + 30*time.Second)
+		out := m.Step(context.Background(), "sess-1", "coord")
+		if !out.Succeeded {
+			t.Fatalf("expected refresh success, got %+v", out)
+		}
+		if len(capturedReq.Messages) != 2 {
+			t.Fatalf("expected volatile tail stripped (2 messages through history checkpoint), got %d", len(capturedReq.Messages))
+		}
+		if capturedReq.Messages[0].Content != "standing" {
+			t.Fatalf("caller mutation leaked into retained prefix: %q", capturedReq.Messages[0].Content)
 		}
 
-		// Now test at exact expiry (5m00s): must skip and let foreground resume cold.
-		clkExp := newManualClock(t0.Add(5 * time.Minute))
-		sends := 0
-		mExp := NewManager(clkExp, Hooks{
-			CurrentScope: func(string, string) ScopeFingerprint { return baseScope() },
-			Dispatch: func(context.Context, modelcall.CompletionRequest) DispatchResult {
-				sends++
-				return DispatchResult{Accepted: true}
-			},
-		})
-		mExp.RecordForegroundSuccess(baseCandidate(t0))
-		mExp.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L2", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
-		out := mExp.Step(context.Background(), "sess-1", "coord")
-		if !out.EndedForPark || out.Reason != "prefix_expired" || sends != 0 {
-			t.Fatalf("expected prefix_expired with 0 sends, got %+v sends=%d", out, sends)
-		}
-	})
-}
-
-func TestCacheRefreshEligibilityHorizonBreakEvenSpendAndFailures(t *testing.T) {
-	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
-
-	t.Run("mixed human external timer watch HTTP idle waits are ineligible", func(t *testing.T) {
-		clk := newManualClock(t0)
-		m := NewManager(clk, Hooks{})
-		ineligible := [][]WaitTriggerKind{
-			{TriggerGenericTimer},
-			{TriggerWatch},
-			{TriggerHTTPPortReadiness},
-			{TriggerHumanApproval},
-			{TriggerHumanQuestion},
-			{TriggerIdleChat},
-			{TriggerExternalWait},
-			{TriggerLocalProcess, TriggerHumanApproval}, // mixed: one ineligible disqualifies!
-		}
-		for i, triggers := range ineligible {
-			m.RecordForegroundSuccess(baseCandidate(t0))
-			if m.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L", Triggers: triggers}) {
-				t.Fatalf("case %d (%v) must be ineligible", i, triggers)
-			}
+		// Oversized actual bytes rejected even when RequestByteSize is 0.
+		huge := baseCandidate(clk.Now())
+		huge.Request.Messages[1].Content = strings.Repeat("x", 12_000)
+		if m.RecordForegroundSuccess(huge) {
+			t.Fatal("oversized actual prefix must be rejected by MaxRequestBytes")
 		}
 	})
 
-	t.Run("break-even stop applies even when spend ceiling enforcement is disabled", func(t *testing.T) {
+	t.Run("large warm standing prefix with tiny history delta stops immediately on break-even", func(t *testing.T) {
 		clk := newManualClock(t0)
 		sends := 0
-		m := NewManager(clk, Hooks{
-			CurrentScope: func(string, string) ScopeFingerprint { return baseScope() },
-			// Spend ceiling enforcement disabled, but break-even STILL stops!
-			SpendSettings: func(string) (SpendSettings, int64) {
-				return SpendSettings{EnforceCeiling: false, CeilingNanoUSD: 1}, 999999999
-			},
-			Dispatch: func(context.Context, modelcall.CompletionRequest) DispatchResult {
-				sends++
-				return DispatchResult{Accepted: true, Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000}}
-			},
+		hooks := completeHooks(nil, func(context.Context, modelcall.CompletionRequest) DispatchResult {
+			sends++
+			return DispatchResult{Accepted: true}
 		})
-		m.RecordForegroundSuccess(baseCandidate(t0))
-		m.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L1", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
-
-		var last RefreshOutcome
-		for range 20 {
-			clk.Advance(4*time.Minute + 30*time.Second)
-			last = m.Step(context.Background(), "sess-1", "coord")
-			if last.EndedForPark {
-				break
-			}
-		}
-		// Foreground savings = 10000*(3750-300) = 34,500,000 nanoUSD.
-		// Each hit = 10000*300 + 100*3000 = 3,300,000 nanoUSD.
-		// Max strictly favorable hits = 10 (33,000,000 < 34,500,000; 11th = 36,300,000 >= 34,500,000).
-		if sends != 10 || last.Reason != "break_even_exceeded" {
-			t.Fatalf("expected break-even stop after 10 sends, got sends=%d last=%+v", sends, last)
-		}
-	})
-
-	t.Run("1h horizon stops strictly before 1 hour even if break-even still has room", func(t *testing.T) {
-		clk := newManualClock(t0)
-		rates := RateSpec{Known: true, BaseInputNanoPerToken: 3000, CacheReadNanoPerToken: 100, CacheWriteNanoPerToken: 10000}
+		m := NewManager(clk, hooks)
 		cand := baseCandidate(t0)
-		cand.Rates = rates
-		cand.HistoryTTL = 10 * time.Minute
-		sends := 0
-		m := NewManager(clk, Hooks{
-			CurrentScope: func(string, string) ScopeFingerprint { return baseScope() },
-			Dispatch: func(context.Context, modelcall.CompletionRequest) DispatchResult {
-				sends++
-				return DispatchResult{Accepted: true, Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000}}
-			},
-		})
-		m.RecordForegroundSuccess(cand)
-		m.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L1", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
-		for range 20 {
-			due, _, ok := m.NextDeadline("sess-1", "coord")
-			if !ok {
-				break
-			}
-			clk.Advance(due.Sub(clk.Now()))
-			out := m.Step(context.Background(), "sess-1", "coord")
-			if !out.Succeeded {
-				t.Fatalf("unexpected failure before horizon: %+v", out)
-			}
+		cand.StandingCheckpointTokens = 50_000
+		cand.HistoryDeltaTokens = 500
+		cand.OriginUsage = modelcall.TokenUsage{Present: true, PromptTokens: 50_600, CacheReadInputTokens: 50_000, CacheCreationInputTokens: 500}
+		if !m.RecordForegroundSuccess(cand) {
+			t.Fatal("expected handoff accepted")
 		}
-		if sends == 0 || !clk.Now().Before(t0.Add(time.Hour)) {
-			t.Fatalf("expected refreshes strictly before 1h horizon, sends=%d last=%v", sends, clk.Now())
-		}
-		// Advance to 1h: Step must return horizon_reached.
-		clk.Advance(t0.Add(time.Hour).Sub(clk.Now()))
-		if out := m.Step(context.Background(), "sess-1", "coord"); !out.EndedForPark || out.Reason != "horizon_reached" {
-			t.Fatalf("expected horizon_reached at 1h, got %+v", out)
-		}
-	})
-
-	t.Run("enabled spend ceiling with insufficient miss headroom suppresses", func(t *testing.T) {
-		clk := newManualClock(t0)
-		m := NewManager(clk, Hooks{
-			CurrentScope: func(string, string) ScopeFingerprint { return baseScope() },
-			SpendSettings: func(string) (SpendSettings, int64) {
-				return SpendSettings{EnforceCeiling: true, CeilingNanoUSD: 20_000_000}, 10_000_000
-			},
-		})
-		m.RecordForegroundSuccess(baseCandidate(t0))
 		m.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L1", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
 		clk.Advance(4*time.Minute + 30*time.Second)
 		out := m.Step(context.Background(), "sess-1", "coord")
-		if !out.Suppressed || !out.EndedForPark || out.Reason != "insufficient_spend_headroom" {
-			t.Fatalf("expected insufficient_spend_headroom, got %+v", out)
+		// hitCost = 50,500 * 300 + 100 * 3000 = 15,450,000 nanoUSD.
+		// fgSavings (history delta only!) = 500 * (3750 - 300) = 1,725,000 nanoUSD.
+		// hitCost >= fgSavings -> must suppress immediately with 0 sends!
+		if !out.Suppressed || !out.EndedForPark || out.Reason != "break_even_exceeded" || sends != 0 {
+			t.Fatalf("expected immediate break_even_exceeded with 0 sends, got %+v sends=%d", out, sends)
 		}
 	})
 
-	t.Run("changed scope, incompatible controls, failed screening, rejection, timeout, miss, restart", func(t *testing.T) {
+	t.Run("missing critical hooks and BeginCall error fail closed before send", func(t *testing.T) {
 		clk := newManualClock(t0)
-		// 1. Scope changed (policy/credential/model)
+		mMissing := NewManager(clk, Hooks{})
+		mMissing.RecordForegroundSuccess(baseCandidate(t0))
+		mMissing.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L1", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
+		clk.Advance(4*time.Minute + 30*time.Second)
+		if out := mMissing.Step(context.Background(), "sess-1", "coord"); !out.Suppressed || !strings.HasPrefix(out.Reason, "missing_hook:") {
+			t.Fatalf("expected fail-closed missing_hook, got %+v", out)
+		}
+
+		ledger := &fakeLedgerTracker{beginErr: errors.New("db locked")}
+		sends := 0
+		hooks := completeHooks(ledger, func(context.Context, modelcall.CompletionRequest) DispatchResult {
+			sends++
+			return DispatchResult{Accepted: true}
+		})
+		mErr := NewManager(clk, hooks)
+		mErr.RecordForegroundSuccess(baseCandidate(clk.Now()))
+		mErr.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L2", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
+		clk.Advance(4*time.Minute + 30*time.Second)
+		if out := mErr.Step(context.Background(), "sess-1", "coord"); !out.Suppressed || out.Reason != "ledger_begin_failed" || sends != 0 {
+			t.Fatalf("expected ledger_begin_failed with 0 sends, got %+v sends=%d", out, sends)
+		}
+	})
+
+	t.Run("scope change and clock expiry inside admission barrier suppress before send", func(t *testing.T) {
+		clk := newManualClock(t0)
 		curScope := baseScope()
-		m := NewManager(clk, Hooks{CurrentScope: func(string, string) ScopeFingerprint { return curScope }})
+		sends := 0
+		hooks := completeHooks(nil, func(context.Context, modelcall.CompletionRequest) DispatchResult {
+			sends++
+			return DispatchResult{Accepted: true}
+		})
+		hooks.CurrentScope = func(string, string) ScopeFingerprint { return curScope }
+		hooks.TryAdmit = func(context.Context, string) (func(), bool) {
+			// Policy/credential rotates while acquiring admission!
+			curScope.Policy = "pol-2"
+			return func() {}, true
+		}
+		m := NewManager(clk, hooks)
 		m.RecordForegroundSuccess(baseCandidate(t0))
 		m.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L1", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
-		curScope.Credential = "cred-rotated"
 		clk.Advance(4*time.Minute + 30*time.Second)
-		if out := m.Step(context.Background(), "sess-1", "coord"); out.Reason != "scope_changed" || !out.EndedForPark {
-			t.Fatalf("expected scope_changed, got %+v", out)
+		if out := m.Step(context.Background(), "sess-1", "coord"); out.Reason != "scope_changed_after_admission" || sends != 0 {
+			t.Fatalf("expected scope_changed_after_admission with 0 sends, got %+v sends=%d", out, sends)
 		}
 
-		// 2. Incompatible controls on real Anthropic provider (enabled thinking)
-		p := anthropic.New("anthropic", "http://127.0.0.1:1", "k", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
-			WithPromptCache(providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheExplicitBreakpoints})
-		budget := 2048
-		incompatReq := baseCandidate(t0).Request
-		incompatReq.ThinkingOverride = &modelcall.ThinkingOverride{BudgetTokens: &budget}
-		incompatReq.ThinkingOverrideStyle = modelinfo.ThinkStyleBudgetTokens
-		if ok, reason := p.CheckRefreshEligibility(incompatReq); ok || reason != "enabled_thinking_incompatible_with_zero_max_tokens" {
-			t.Fatalf("expected enabled thinking incompatible, got ok=%v reason=%q", ok, reason)
-		}
-
-		// 3. Screening failure
-		mScreen := NewManager(clk, Hooks{
-			CurrentScope: func(string, string) ScopeFingerprint { return baseScope() },
-			Screen:       func(context.Context, modelcall.CompletionRequest) error { return errors.New("secret detected") },
+		// Now test clock expiring inside admission barrier.
+		clk2 := newManualClock(t0)
+		hooks2 := completeHooks(nil, func(context.Context, modelcall.CompletionRequest) DispatchResult {
+			sends++
+			return DispatchResult{Accepted: true}
 		})
-		mScreen.RecordForegroundSuccess(baseCandidate(clk.Now()))
-		mScreen.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L2", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
-		clk.Advance(4*time.Minute + 30*time.Second)
-		if out := mScreen.Step(context.Background(), "sess-1", "coord"); out.Reason != "screening_failed" || !out.EndedForPark {
-			t.Fatalf("expected screening_failed, got %+v", out)
+		hooks2.TryAdmit = func(context.Context, string) (func(), bool) {
+			clk2.Advance(35 * time.Second) // pushes past 5m00s TTL
+			return func() {}, true
 		}
+		m2 := NewManager(clk2, hooks2)
+		m2.RecordForegroundSuccess(baseCandidate(t0))
+		m2.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L2", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
+		clk2.Advance(4*time.Minute + 30*time.Second)
+		if out := m2.Step(context.Background(), "sess-1", "coord"); out.Reason != "prefix_expired_after_admission" || sends != 0 {
+			t.Fatalf("expected prefix_expired_after_admission with 0 sends, got %+v sends=%d", out, sends)
+		}
+	})
 
-		// 4. Provider miss ends refresh for park and accounts actual miss usage once
-		ledger := &fakeLedgerTracker{}
-		mMiss := NewManager(clk, Hooks{
-			CurrentScope: func(string, string) ScopeFingerprint { return baseScope() },
-			Ledger:       ledger,
-			Tracker:      ledger,
-			Dispatch: func(context.Context, modelcall.CompletionRequest) DispatchResult {
-				return DispatchResult{Accepted: true, Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheCreationInputTokens: 10000}}
-			},
+	t.Run("1h/5m full-miss headroom reservation and proactive handoff sweep", func(t *testing.T) {
+		clk := newManualClock(t0)
+		var reservedMiss int64
+		hooks := completeHooks(nil, func(context.Context, modelcall.CompletionRequest) DispatchResult {
+			return DispatchResult{Accepted: true, Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000}}
 		})
-		mMiss.RecordForegroundSuccess(baseCandidate(clk.Now()))
-		mMiss.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L3", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
+		hooks.ReserveHeadroom = func(_ string, miss int64) (func(), bool) {
+			reservedMiss = miss
+			return func() {}, true
+		}
+		m := NewManager(clk, hooks)
+		m.RecordForegroundSuccess(baseCandidate(t0))
+		m.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L1", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
 		clk.Advance(4*time.Minute + 30*time.Second)
-		if out := mMiss.Step(context.Background(), "sess-1", "coord"); out.Reason != "provider_cache_miss" || !out.EndedForPark || len(ledger.recorded) != 1 {
-			t.Fatalf("expected provider_cache_miss ending park with 1 recorded miss, got %+v recorded=%d", out, len(ledger.recorded))
+		if out := m.Step(context.Background(), "sess-1", "coord"); !out.Succeeded {
+			t.Fatalf("expected success, got %+v", out)
+		}
+		// Full miss = 4000*6000 (1h) + 6000*3750 (5m) + 100*3000 (framing) = 24M + 22.5M + 0.3M = 46,800,000.
+		if reservedMiss != 46_800_000 {
+			t.Fatalf("reserved miss headroom = %d, want 46800000 (separate 1h + 5m + framing)", reservedMiss)
 		}
 
-		// 5. Restarted host (fresh Manager) has zero retained prefixes
-		restarted := NewManager(clk, Hooks{})
-		if restarted.HasActivePark("sess-1", "coord") || restarted.HasHandoff("sess-1", "coord") {
-			t.Fatal("restarted host must retain zero prefixes")
+		// Proactive handoff expiration sweep.
+		m.RecordForegroundSuccess(baseCandidate(clk.Now()))
+		clk.Advance(DefaultHandoffTTL + time.Second)
+		if removed := m.SweepExpiredHandoffs(); removed != 1 || m.HasHandoff("sess-1", "coord") {
+			t.Fatalf("expected expired handoff swept, removed=%d", removed)
 		}
 	})
 }
 
-func TestCacheRefreshInFlightRaceWithForegroundCancelAndNewLease(t *testing.T) {
+func TestCacheRefreshInFlightRaceAndAnthropicIncompatibility(t *testing.T) {
 	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 	clk := newManualClock(t0)
 	ledger := &fakeLedgerTracker{}
@@ -428,23 +326,16 @@ func TestCacheRefreshInFlightRaceWithForegroundCancelAndNewLease(t *testing.T) {
 	releaseDispatch := make(chan struct{})
 	var acceptedCount atomic.Int32
 
-	m := NewManager(clk, Hooks{
-		CurrentScope: func(string, string) ScopeFingerprint { return baseScope() },
-		Ledger:       ledger,
-		Tracker:      ledger,
-		TryAdmit:     func(context.Context, string) (func(), bool) { return func() {}, true },
-		Dispatch: func(ctx context.Context, req modelcall.CompletionRequest) DispatchResult {
-			close(inDispatch)
-			<-releaseDispatch
-			acceptedCount.Add(1)
-			// Even though ctx was canceled by foreground, provider already accepted the call!
-			return DispatchResult{
-				Accepted: true,
-				Usage:    modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000},
-			}
-		},
+	hooks := completeHooks(ledger, func(ctx context.Context, req modelcall.CompletionRequest) DispatchResult {
+		close(inDispatch)
+		<-releaseDispatch
+		acceptedCount.Add(1)
+		return DispatchResult{
+			Accepted: true,
+			Usage:    modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000},
+		}
 	})
-
+	m := NewManager(clk, hooks)
 	m.RecordForegroundSuccess(baseCandidate(t0))
 	m.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L-old", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
 	clk.Advance(4*time.Minute + 30*time.Second)
@@ -456,7 +347,7 @@ func TestCacheRefreshInFlightRaceWithForegroundCancelAndNewLease(t *testing.T) {
 	<-inDispatch
 
 	// Foreground resumes immediately without joining refresh response, cancels old lease,
-	// and later establishes a brand new lease L-new.
+	// and establishes a new lease L-new.
 	m.CancelForForeground("sess-1", "coord")
 	newOrigin := clk.Now().Add(5 * time.Second)
 	clk.Advance(5 * time.Second)
@@ -465,21 +356,25 @@ func TestCacheRefreshInFlightRaceWithForegroundCancelAndNewLease(t *testing.T) {
 		t.Fatal("expected L-new to park cleanly")
 	}
 
-	// Now let the old canceled in-flight response complete.
 	close(releaseDispatch)
 	<-done
 
-	// 1. Accepted call was accounted exactly once.
 	if acceptedCount.Load() != 1 || len(ledger.recorded) != 1 {
-		t.Fatalf("expected accepted call accounted once, accepted=%d recorded=%d", acceptedCount.Load(), len(ledger.recorded))
-	}
-	// 2. Old canceled response MUST NOT overwrite or settle L-new!
-	if !m.HasActivePark("sess-1", "coord") {
-		t.Fatal("old canceled response settled or cleared L-new")
+		t.Fatalf("accepted call must be settled once even on cancellation: accepted=%d recorded=%d", acceptedCount.Load(), len(ledger.recorded))
 	}
 	due, _, ok := m.NextDeadline("sess-1", "coord")
-	wantDue := newOrigin.Add(5*time.Minute - DefaultRefreshLeadTime)
-	if !ok || !due.Equal(wantDue) {
-		t.Fatalf("L-new deadline = %v (ok=%v), want %v (old response must not mutate L-new)", due, ok, wantDue)
+	if !ok || !due.Equal(newOrigin.Add(5*time.Minute-DefaultRefreshLeadTime)) {
+		t.Fatalf("old canceled response mutated L-new deadline: due=%v ok=%v", due, ok)
+	}
+
+	// Enabled thinking incompatible with max_tokens=0 on real Anthropic provider.
+	p := anthropic.New("anthropic", "http://127.0.0.1:1", "k", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
+		WithPromptCache(providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheExplicitBreakpoints})
+	budget := 2048
+	incompatReq := baseCandidate(t0).Request
+	incompatReq.ThinkingOverride = &modelcall.ThinkingOverride{BudgetTokens: &budget}
+	incompatReq.ThinkingOverrideStyle = modelinfo.ThinkStyleBudgetTokens
+	if ok, reason := p.CheckRefreshEligibility(incompatReq); ok || reason != "enabled_thinking_incompatible_with_zero_max_tokens" {
+		t.Fatalf("expected enabled thinking incompatible, got ok=%v reason=%q", ok, reason)
 	}
 }

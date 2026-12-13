@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	providercredentials "github.com/lycaon/lycaon/internal/llm/credentials"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
@@ -28,6 +29,8 @@ type Service struct {
 	Mock                   modelcall.LLMClient
 	// Utility shares slot health, single-flight, and service budgets.
 	Utility *UtilityPlane
+	// CacheRefresh coordinates bounded proactive prompt-cache refresh during eligible host waits.
+	CacheRefresh *cacherefresh.Manager
 	// Capacity is the coordinator/worker overload plane.
 	Capacity *CapacityGate
 	// Refusals records pairs a host declined to serve.
