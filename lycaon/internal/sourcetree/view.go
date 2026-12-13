@@ -35,34 +35,37 @@ type View struct {
 	rules          Rules
 	review         *ReviewSet
 
-	ctx           context.Context
-	cancel        context.CancelFunc
-	workers       sync.WaitGroup
-	notify        func()
-	closed        bool
-	loading       map[Address]chan struct{}
-	prepareDone   chan struct{}
-	prepareCancel context.CancelFunc
-	prepareError  error
+	ctx                  context.Context
+	cancel               context.CancelFunc
+	workers              sync.WaitGroup
+	notify               func()
+	closed               bool
+	loading              map[Address]chan struct{}
+	workerLoadingPending map[Address]workerLoadRequest
+	observeWorkerDir     func(ctx context.Context, projectID string, surrogate sourcecatalog.Root, dir string, read sourcecatalog.DirectoryRead) (sourcecatalog.DirectoryObservation, error)
+	prepareDone          chan struct{}
+	prepareCancel        context.CancelFunc
+	prepareError         error
 }
 
 // New follows the host lifetime.
 func New(ctx context.Context, scope pagedview.Scope, roots []Root, catalog *sourcecatalog.Catalog, notify func()) *View {
 	lifetime, cancel := context.WithCancel(ctx)
 	view := &View{
-		instanceID:     uuid.NewString(),
-		scope:          scope,
-		roots:          make(map[string]Root),
-		catalog:        catalog,
-		ctx:            lifetime,
-		cancel:         cancel,
-		notify:         notify,
-		rootOrder:      append([]Root(nil), roots...),
-		revision:       uuid.NewString(),
-		loading:        make(map[Address]chan struct{}),
-		demandReleases: make(map[string]func()),
-		workersByKey:   make(map[string]WorkerWorkspace),
-		workerMounts:   make(map[string]*workerMount),
+		instanceID:           uuid.NewString(),
+		scope:                scope,
+		roots:                make(map[string]Root),
+		catalog:              catalog,
+		ctx:                  lifetime,
+		cancel:               cancel,
+		notify:               notify,
+		rootOrder:            append([]Root(nil), roots...),
+		revision:             uuid.NewString(),
+		loading:              make(map[Address]chan struct{}),
+		workerLoadingPending: make(map[Address]workerLoadRequest),
+		demandReleases:       make(map[string]func()),
+		workersByKey:         make(map[string]WorkerWorkspace),
+		workerMounts:         make(map[string]*workerMount),
 	}
 	for _, root := range roots {
 		view.roots[root.ID] = root
@@ -241,14 +244,14 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 				singleRoot := len(mount.roots) == 1
 				if change.Address.Root == change.Address.WorkspaceKey {
 					if singleRoot && v.rules.At(change.Address).Open {
-						v.loadWorkerLocked(change.Address.WorkspaceKey, mount.roots[0].captured.ID, mount.roots[0].surrogate, ".")
+						v.loadWorkerLocked(mount, mount.roots[0].captured.ID, mount.roots[0].surrogate, ".")
 					}
 					continue
 				}
 				if v.rules.At(change.Address).Open {
 					for _, mr := range mount.roots {
 						if mr.captured.ID == change.Address.Root {
-							v.loadWorkerLocked(change.Address.WorkspaceKey, mr.captured.ID, mr.surrogate, change.Address.Path)
+							v.loadWorkerLocked(mount, mr.captured.ID, mr.surrogate, change.Address.Path)
 							break
 						}
 					}

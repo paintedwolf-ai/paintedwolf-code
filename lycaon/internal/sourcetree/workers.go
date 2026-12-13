@@ -71,11 +71,21 @@ type workerMount struct {
 	releaseLease func()
 	coalescer    *workerworkspace.ChangeCoalescer
 	marks        *workerworkspace.ChangeMarks
+	ctx          context.Context
+	cancel       context.CancelFunc
+}
+
+type workerLoadRequest struct {
+	mount     *workerMount
+	surrogate sourcecatalog.Root
 }
 
 func (m *workerMount) close() {
 	if m == nil {
 		return
+	}
+	if m.cancel != nil {
+		m.cancel()
 	}
 	if m.coalescer != nil {
 		m.coalescer.Close()
@@ -227,7 +237,7 @@ func (v *View) RefreshWorkerWorkspace(workspaceKey string, rootID string, dirs [
 				continue
 			}
 			if v.isWorkerDirOpenLocked(workspaceKey, mr.captured.ID, dir, singleRoot) {
-				v.loadWorkerLocked(workspaceKey, mr.captured.ID, mr.surrogate, dir)
+				v.loadWorkerLocked(mount, mr.captured.ID, mr.surrogate, dir)
 			}
 		}
 	}
@@ -271,25 +281,55 @@ func (v *View) openWorkerDirsLocked(workspaceKey, capturedRootID string, singleR
 	return out
 }
 
-func (v *View) loadWorkerLocked(workspaceKey, capturedRootID string, surrogate sourcecatalog.Root, dir string) {
-	address := Address{WorkspaceKey: workspaceKey, Root: capturedRootID, Path: dir}
-	if existing := v.loading[address]; existing != nil {
+func (v *View) loadWorkerLocked(mount *workerMount, capturedRootID string, surrogate sourcecatalog.Root, dir string) {
+	if mount == nil || v.closed || v.ctx.Err() != nil {
+		return
+	}
+	address := Address{WorkspaceKey: mount.workspaceKey, Root: capturedRootID, Path: dir}
+	if v.loading[address] != nil {
+		v.workerLoadingPending[address] = workerLoadRequest{mount: mount, surrogate: surrogate}
 		return
 	}
 	done := make(chan struct{})
 	v.loading[address] = done
+	observe := v.observeWorkerDir
+	if observe == nil {
+		observe = v.catalog.Directories.ObserveDirectory
+	}
 	v.workers.Add(1)
-	go func() {
+	go func(currentMount *workerMount, currentSurrogate sourcecatalog.Root) {
 		defer v.workers.Done()
 		defer close(done)
-		_, _ = v.catalog.Directories.ObserveDirectory(v.ctx, v.scope.Project, surrogate, dir, sourcecatalog.DirectoryRead{Priority: 0})
-		v.mu.Lock()
-		delete(v.loading, address)
-		v.mu.Unlock()
-		if v.notify != nil {
-			v.notify()
+		for {
+			obsCtx := currentMount.ctx
+			if obsCtx == nil {
+				obsCtx = v.ctx
+			}
+			_, _ = observe(obsCtx, v.scope.Project, currentSurrogate, dir, sourcecatalog.DirectoryRead{Priority: 0})
+			v.mu.Lock()
+			pending, hasPending := v.workerLoadingPending[address]
+			delete(v.workerLoadingPending, address)
+			runNext := hasPending && !v.closed && v.ctx.Err() == nil &&
+				pending.mount != nil &&
+				v.workerMounts[address.WorkspaceKey] == pending.mount &&
+				(pending.mount.ctx == nil || pending.mount.ctx.Err() == nil) &&
+				v.isWorkerDirOpenLocked(address.WorkspaceKey, capturedRootID, dir, len(pending.mount.roots) == 1)
+			if !runNext {
+				delete(v.loading, address)
+			}
+			notify := v.notify
+			closed := v.closed
+			v.mu.Unlock()
+			if notify != nil && !closed {
+				notify()
+			}
+			if !runNext {
+				return
+			}
+			currentMount = pending.mount
+			currentSurrogate = pending.surrogate
 		}
-	}()
+	}(mount, surrogate)
 }
 
 // ensureWorkerMount acquires a live lease, surrogate catalog roots, and change
@@ -335,11 +375,14 @@ func (v *View) ensureWorkerMount(ctx context.Context, workspaceKey string) error
 	if inc == "" {
 		inc = ws.Incarnation
 	}
+	mCtx, mCancel := context.WithCancel(v.ctx)
 	m := &workerMount{
 		workspaceKey: workspaceKey,
 		incarnation:  inc,
 		branchRoot:   mounted.BranchRoot,
 		releaseLease: mounted.Release,
+		ctx:          mCtx,
+		cancel:       mCancel,
 	}
 
 	// Register view-private surrogate catalog roots.
