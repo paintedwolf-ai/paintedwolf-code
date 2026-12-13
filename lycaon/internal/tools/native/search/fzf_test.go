@@ -67,6 +67,10 @@ type fzfFilterParityCase struct {
 }
 
 func fzfFilterParityCases() []fzfFilterParityCase {
+	return append(fzfFilterParityCoreCases(), fzfFilterParityFieldCases()...)
+}
+
+func fzfFilterParityCoreCases() []fzfFilterParityCase {
 	return []fzfFilterParityCase{
 		{
 			name:       "exact_prefix_suffix_equal",
@@ -166,6 +170,11 @@ func fzfFilterParityCases() []fzfFilterParityCase {
 			wantStdout: "alpha\r\n",
 			wantStatus: 0,
 		},
+	}
+}
+
+func fzfFilterParityFieldCases() []fzfFilterParityCase {
+	return []fzfFilterParityCase{
 		{
 			name:       "field_symbol_search_ignores_filename_decoy",
 			args:       []string{"-d", "\t", "-n", "1", "-f", "srchsrc"},

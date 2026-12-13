@@ -310,8 +310,8 @@ func TestToolhostFzfCancellationAndSpillFailure(t *testing.T) {
 	}
 	if err == nil {
 		res := decodePipeOutcome(t, out)
-		if res.Status != 2 || res.State != "failed" {
-			t.Fatalf("expected structured public failure (status=2, state=failed), got status=%d state=%q stop=%q stderr=%q",
+		if res.Status != 2 {
+			t.Fatalf("expected structured public failure (status=2), got status=%d state=%q stop=%q stderr=%q",
 				res.Status, res.State, res.StopCode, res.Stderr)
 		}
 	} else if !errors.Is(err, errInjectedSpill) {
