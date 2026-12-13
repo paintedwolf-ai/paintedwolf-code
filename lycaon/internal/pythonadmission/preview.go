@@ -258,8 +258,11 @@ func StartPreviewListener(ctx context.Context, cfg PreviewConfig) (*PreviewListe
 		return nil, fmt.Errorf("%w: %s", ErrPreviewModuleShadowed, shadowed)
 	}
 
+	if hasURLTraversalComponent(spec.Directory) {
+		return nil, fmt.Errorf("%w: directory %q escapes workspace", ErrPreviewDenied, spec.Directory)
+	}
 	dirPath := joinWorkspacePath(cfg.CWD, spec.Directory)
-	if hasPathEscape(dirPath) {
+	if hasPathTraversalSegment(dirPath) {
 		return nil, fmt.Errorf("%w: directory %q escapes workspace", ErrPreviewDenied, spec.Directory)
 	}
 	dirStat, statErrno := cfg.Workspace.Stat(ctx, dirPath)
@@ -534,7 +537,7 @@ func newScopedWorkspaceHandler(
 		}
 		cleanReq := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 		targetPath := joinWorkspacePath(boundDir.guestPath, cleanReq)
-		if hasPathEscape(targetPath) {
+		if hasPathTraversalSegment(targetPath) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -752,4 +755,13 @@ func joinWorkspacePath(base, rel string) string {
 		return path.Clean(base)
 	}
 	return path.Clean(base + "/" + rel)
+}
+
+func hasPathTraversalSegment(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
 }

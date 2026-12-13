@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
@@ -21,6 +22,7 @@ func TestManagedPytestAndMarkdownItFromSiblingAfterCD(t *testing.T) {
 	stockCatalog := extpackstest.StockCatalog(t)
 	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{
 		Catalog:        stockCatalog,
+		Runner:         hostcmd.NewRunner(),
 		PortablePython: svc,
 	})
 	testutil.FailErr(t, "construct toolhost runtime", err)

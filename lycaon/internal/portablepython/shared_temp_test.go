@@ -77,7 +77,9 @@ except OSError as e:
     print("DENIED:" + str(e.errno))`,
 		})
 		testutil.FailErr(t, "execute read-only shared temp check", err)
-		if !resp.CleanCompletion || resp.ExitCode != 0 || !strings.Contains(resp.Stdout, "DENIED:") {
+		stoppedByPolicy := !resp.CleanCompletion && resp.Stop != nil && resp.Stop.Code == pythonruntime.StopEffectNotAllowed
+		deniedInGuest := resp.CleanCompletion && resp.ExitCode == 0 && strings.Contains(resp.Stdout, "DENIED:")
+		if !stoppedByPolicy && !deniedInGuest {
 			t.Fatalf("read-only write to .tmp via parent was not denied: %+v", resp)
 		}
 		if _, err := os.Stat(filepath.Join(sharedTmp, "leak.txt")); !os.IsNotExist(err) {

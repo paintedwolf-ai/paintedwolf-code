@@ -98,7 +98,7 @@ func checkReadOnlyPythonSurface(t *testing.T, svc *portablepython.Service, stock
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
 			SessionID:  "sess-ro-surface",
-			Agent:      "agent:planner",
+			Agent:      "implement",
 			ToolCallID: "call-ro-surface",
 		},
 		Turn: tools.InvocationTurn{
@@ -183,7 +183,7 @@ func checkPythonHTTPPolicyDefaults(t *testing.T, svc *portablepython.Service, st
 	}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{
 			SessionID:  "sess-no-egress",
-			Agent:      "agent:planner",
+			Agent:      "implement",
 			ToolCallID: "call-no-egress",
 		},
 		Turn: tools.InvocationTurn{
@@ -294,8 +294,8 @@ func checkPythonEditorDraftAndAttachedRoot(t *testing.T, svc *portablepython.Ser
 			ActiveRootID:        "root-main",
 			EditorDocuments:     liveEditor,
 			Roots: []projectroot.RootRef{
-				{ID: "root-main", Label: "main", Path: mainDir},
-				{ID: "root-docs", Label: "docs", Path: docsDir},
+				{ID: "root-main", Label: "main", Variable: "main", Path: mainDir, IsPrimary: true},
+				{ID: "root-docs", Label: "docs", Variable: "docs", Path: docsDir},
 			},
 		},
 	}

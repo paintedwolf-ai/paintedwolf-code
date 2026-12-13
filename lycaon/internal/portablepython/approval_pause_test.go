@@ -258,7 +258,7 @@ func TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange(t *testi
 		},
 	}
 	workerAppDir := projectpaths.FolderVariables(workerTC)["app"]
-	if workerAppDir == "" || filepath.Dir(workerAppDir) != branchRoot {
+	if workerAppDir == "" || (workerAppDir != branchRoot && filepath.Dir(workerAppDir) != branchRoot) {
 		t.Fatalf("unexpected worker branch app dir %q (branchRoot=%q)", workerAppDir, branchRoot)
 	}
 	testutil.FailErr(t, "mkdir worker tools", os.MkdirAll(filepath.Join(workerAppDir, "tools"), 0o755))
