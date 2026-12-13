@@ -79,6 +79,9 @@ func publishOccurrence(gc *GuardContext, decl *EngineDeclaration) (*FactPublishe
 	if err := publishTypedReviewFactsOnPublisher(gc, pub, reservedReview); err != nil {
 		return nil, nil, err
 	}
+	if err := pub.ValidateRequired(); err != nil {
+		return nil, nil, fmt.Errorf("oar activation: %w", err)
+	}
 	return pub, pub.Project(), nil
 }
 

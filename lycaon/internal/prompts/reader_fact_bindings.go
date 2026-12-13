@@ -40,14 +40,6 @@ type ReaderFamilyKey[T any] struct {
 	Type    string
 }
 
-// MemberKey returns the public template variable name for member.
-func (k ReaderFamilyKey[T]) MemberKey(member string) string {
-	if k.Nested {
-		return k.Prefix + "." + member
-	}
-	return k.Prefix + member
-}
-
 // ReadMember extracts a typed family member value from a rendered Reader facts/vars map.
 func (k ReaderFamilyKey[T]) ReadMember(vars map[string]any, member string) (T, bool) {
 	var zero T
@@ -641,11 +633,6 @@ func (s *ReaderBindingSet) memberInDomain(spec ReaderFactFamilySpec, member stri
 	}
 }
 
-// Present reports whether scalar name was explicitly published in this request.
-func (p *ReaderPublisher) Present(name string) bool {
-	return p != nil && p.scalarPresent[name]
-}
-
 // ApplyTo projects all published scalar and family facts onto out.
 func (p *ReaderPublisher) ApplyTo(out map[string]any) {
 	if p == nil || out == nil {
@@ -677,13 +664,6 @@ func (p *ReaderPublisher) ApplyTo(out map[string]any) {
 			out[spec.Prefix+k] = cloneReaderValue(v)
 		}
 	}
-}
-
-// Project returns a new map containing all published scalar and family facts.
-func (p *ReaderPublisher) Project() map[string]any {
-	out := make(map[string]any, len(p.scalars))
-	p.ApplyTo(out)
-	return out
 }
 
 func matchesReaderType(typ string, value any) bool {

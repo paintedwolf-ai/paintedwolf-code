@@ -84,7 +84,7 @@ func completeCustomBindings(env *oarcore.Environment) []BindingRegistration {
 	return regs
 }
 
-func TestBindingAssemblyRejectsMissingDuplicateWrongContextAndExtra(t *testing.T) {
+func TestBindingAssemblyRejectsMissingAndUncoveredContexts(t *testing.T) {
 	t.Parallel()
 	decl := customConformanceDeclaration(t)
 	env, err := decl.Environment()
@@ -93,11 +93,11 @@ func TestBindingAssemblyRejectsMissingDuplicateWrongContextAndExtra(t *testing.T
 	}
 
 	t.Run("closed_contract_accepts_complete_custom_environment", func(t *testing.T) {
-		resolved, err := decl.ResolveBindingEnvironment(completeCustomBindings(env), AssemblyOptions{RequireComplete: true})
+		bindings, err := AssembleBindings(env, completeCustomBindings(env), AssemblyOptions{RequireComplete: true})
 		if err != nil {
 			t.Fatalf("complete custom binding assembly failed: %v", err)
 		}
-		got, err := resolved.Bindings.CallFunction("acme.lookup", EvaluationContext{Anchor: "acme.pre"}, "hello")
+		got, err := bindings.CallFunction("acme.lookup", EvaluationContext{Anchor: "acme.pre"}, "hello")
 		if err != nil || got != int64(5) {
 			t.Fatalf("CallFunction(acme.lookup) = (%v, %v), want (5, nil)", got, err)
 		}
@@ -159,6 +159,15 @@ func TestBindingAssemblyRejectsMissingDuplicateWrongContextAndExtra(t *testing.T
 			t.Fatalf("expected uncovered role/anchor error, got %v", err)
 		}
 	})
+}
+
+func TestBindingAssemblyRejectsOverlapExtraAndTypeMismatches(t *testing.T) {
+	t.Parallel()
+	decl := customConformanceDeclaration(t)
+	env, err := decl.Environment()
+	if err != nil {
+		t.Fatalf("resolve custom env: %v", err)
+	}
 
 	t.Run("rejects_duplicate_and_overlapping_bindings", func(t *testing.T) {
 		key := NewFactKey[string]("acme.note", oarcore.TypeString)
@@ -305,7 +314,7 @@ func TestFactPublisherSourceImpersonationAuthorityPresenceAndWrongContext(t *tes
 		t.Fatal("acme.flag should be marked present after explicit false write")
 	}
 
-	// Authority precedence: diagnostic cannot write engine facts and cannot override authoritative.
+	// Authority precedence: lower-authority write cannot override authoritative; conflicting same-authority fails.
 	pubRej, err := set.NewPublisher(EvaluationContext{Anchor: "acme.rejected"})
 	if err != nil {
 		t.Fatalf("NewPublisher(acme.rejected): %v", err)
@@ -313,15 +322,8 @@ func TestFactPublisherSourceImpersonationAuthorityPresenceAndWrongContext(t *tes
 	if err := pubRej.ValidateRequired(); err == nil || !strings.Contains(err.Error(), "required fact absent") {
 		t.Fatalf("expected required fact error before write, got %v", err)
 	}
-	diagPub, err := pubRej.Diagnostic("diag.metadata")
-	if err != nil {
-		t.Fatalf("Diagnostic: %v", err)
-	}
-	if err := PublishDiagnosticFact(diagPub, counterKey, int64(99)); err == nil || !strings.Contains(err.Error(), "engine-authority") {
-		t.Fatalf("expected diagnostic write to engine fact to be rejected, got %v", err)
-	}
-	if err := PublishDiagnosticFact(diagPub, noteKey, "diag-low"); err != nil {
-		t.Fatalf("diagnostic write failed: %v", err)
+	if err := pubRej.recordWrite(noteKey.Name, "diag-low", AuthorityDiagnostic, "diag.metadata"); err != nil {
+		t.Fatalf("diagnostic recordWrite failed: %v", err)
 	}
 	noteSrcRej, err := pubRej.ForSource("acme.note_src")
 	if err != nil {
@@ -330,12 +332,15 @@ func TestFactPublisherSourceImpersonationAuthorityPresenceAndWrongContext(t *tes
 	if err := PublishFact(noteSrcRej, noteKey, "auth-real"); err != nil {
 		t.Fatalf("authoritative override failed: %v", err)
 	}
-	if err := PublishDiagnosticFact(diagPub, noteKey, "diag-spoof"); err != nil {
-		t.Fatalf("lower-authority diagnostic write should be ignored without error, got %v", err)
+	if err := pubRej.recordWrite(noteKey.Name, "diag-spoof", AuthorityDiagnostic, "diag.spoof"); err != nil {
+		t.Fatalf("lower-authority write should be ignored without error, got %v", err)
 	}
 	got, ok := noteKey.Read(pubRej.Project())
 	if !ok || got != "auth-real" {
 		t.Fatalf("authoritative value was overwritten: got %q, want %q", got, "auth-real")
+	}
+	if err := pubRej.recordWrite(noteKey.Name, "conflict", AuthorityAuthoritative, "other.src"); err == nil || !strings.Contains(err.Error(), "conflicting") {
+		t.Fatalf("expected conflicting same-authority write error, got %v", err)
 	}
 }
 
@@ -466,14 +471,8 @@ func TestInstalledHostBindingsRealCallablesAndOmissionFailures(t *testing.T) {
 	}
 }
 
-// TestReviewFactRuleEvaluationIsolationDiagnosticsAndCapturedDeclaration proves through
-// real compiled OAR rule evaluation that:
-//   - conflicting Published and ObservationData cannot leak or override review facts,
-//   - missing details at the correct anchor leave explicit absence (no stale values),
-//   - malformed details, unauthenticated carriers, or spoofed source symbols surface through OAR's error contract,
-//   - fixture review details route through the typed fixture adapter with type and anchor validation,
-//   - an evaluation uses its captured EngineDeclaration rather than re-reading InstalledEngineDeclaration.
-func TestReviewFactRuleEvaluationIsolationDiagnosticsAndCapturedDeclaration(t *testing.T) {
+func compileReviewContractPipeline(t *testing.T) (*EngineDeclaration, *GuardPipeline) {
+	t.Helper()
 	installed := InstalledEngineDeclaration()
 	if installed == nil {
 		t.Fatal("InstalledEngineDeclaration returned nil")
@@ -518,6 +517,11 @@ cause: "{{ paintedwolf.review_reason }}"
 	rs := NewRuleSet([]*Rule{rule})
 	pipeline := NewGuardPipeline(rs, nil, NewCounterStore())
 	pipeline.EnableAnchor(AnchorToolRejected)
+	return installed, pipeline
+}
+
+func TestReviewFactRuleEvaluationIsolationAndDiagnostics(t *testing.T) {
+	_, pipeline := compileReviewContractPipeline(t)
 
 	t.Run("conflicting_published_and_observation_data_cannot_trigger_or_override", func(t *testing.T) {
 		gc := NewGuardContext()
@@ -585,6 +589,10 @@ cause: "{{ paintedwolf.review_reason }}"
 			})
 		}
 	})
+}
+
+func TestReviewFactFixtureAdapterAndCapturedDeclaration(t *testing.T) {
+	installed, pipeline := compileReviewContractPipeline(t)
 
 	t.Run("fixture_adapter_validates_type_and_anchor_context", func(t *testing.T) {
 		// Valid fixture at tool.rejected fires the compiled rule.

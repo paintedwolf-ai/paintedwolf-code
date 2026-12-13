@@ -264,9 +264,8 @@ func CallableBinding[Arg, Ret any](
 }
 
 // FactPublisher holds the occurrence-scoped publication state for one anchor evaluation.
-// Producers write through a narrow SourcePublisher (bound to one declared source symbol)
-// or DiagnosticPublisher (hard-coded to AuthorityDiagnostic), never with arbitrary string
-// keys or caller-supplied authority.
+// Producers write through a narrow SourcePublisher (bound to one declared source symbol),
+// never with arbitrary string keys or caller-supplied authority.
 type FactPublisher struct {
 	set       *BindingSet
 	evalCtx   EvaluationContext
@@ -387,14 +386,6 @@ func PublishFact[T any](sp *SourcePublisher, key FactKey[T], value T) error {
 	return sp.pub.publishBoundValue(key.Name, value, sp.sourceSymbol)
 }
 
-// PublishDiagnosticFact writes a typed diagnostic observation at AuthorityDiagnostic.
-func PublishDiagnosticFact[T any](dp *DiagnosticPublisher, key FactKey[T], value T) error {
-	if dp == nil || dp.pub == nil {
-		return fmt.Errorf("oar binding publisher: nil diagnostic publisher for %s", key.Name)
-	}
-	return dp.pub.publishDiagnosticValue(key.Name, value, dp.sourceSymbol)
-}
-
 func (p *FactPublisher) publishBoundValue(name string, value any, sourceSymbol string) error {
 	reg, err := p.set.selectFactBinding(name, p.evalCtx)
 	if err != nil {
@@ -426,7 +417,7 @@ func (p *FactPublisher) publishDiagnosticValue(name string, value any, sourceSym
 }
 
 func (p *FactPublisher) recordWrite(name string, value any, authority FactAuthority, sourceSymbol string) error {
-	if prevAuth, existed := p.authority[name]; existed {
+	if prevAuth := p.AuthorityOf(name); prevAuth != 0 {
 		if authority < prevAuth {
 			return nil
 		}
@@ -465,7 +456,7 @@ func (p *FactPublisher) ValidateRequired() error {
 		if err != nil {
 			continue
 		}
-		if reg.Absence == AbsenceRequired && !p.present[name] {
+		if reg.Absence == AbsenceRequired && !p.Present(name) {
 			return fmt.Errorf("oar binding %s: required fact absent at anchor %s", name, p.evalCtx.Anchor)
 		}
 	}
@@ -478,26 +469,6 @@ func (p *FactPublisher) Project() map[string]any {
 		return map[string]any{}
 	}
 	return maps.Clone(p.values)
-}
-
-// ProjectWithDefaults returns a flat activation map containing published facts plus
-// spec-defined zero defaults for applicable zero-default bindings not yet published.
-func (p *FactPublisher) ProjectWithDefaults() (map[string]any, error) {
-	if err := p.ValidateRequired(); err != nil {
-		return nil, err
-	}
-	out := maps.Clone(p.values)
-	for _, name := range p.set.sortedFactNames() {
-		if p.present[name] {
-			continue
-		}
-		reg, err := p.set.selectFactBinding(name, p.evalCtx)
-		if err != nil {
-			continue
-		}
-		out[name] = zeroValueForOARType(reg.FactType)
-	}
-	return out, nil
 }
 
 func matchesGoType(typ oarcore.FactType, sample any) bool {
