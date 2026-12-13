@@ -992,19 +992,43 @@ func TestPC03StrictTopLevelMarkerRejection(t *testing.T) {
 		}
 	})
 
-	t.Run("real anthropic adapter emitting top-level marker fails strictly without waiver", func(t *testing.T) {
+	t.Run("post-PC07 real anthropic adapter emits no top-level marker and passes strict simulation", func(t *testing.T) {
 		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 14, 5, 0, 0, time.UTC))
 		sim := promptcachesim.NewSimulator(clk)
-		var capturedErr string
+		var sawTopLevelMarker bool
+		var simViolationErr error
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
-			_, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
+			parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
+			if pErr != nil {
+				simViolationErr = pErr
+				http.Error(w, pErr.Error(), http.StatusBadRequest)
+				return
+			}
+			if parsed.TopLevelMarker != nil {
+				sawTopLevelMarker = true
+			}
+			res, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
 			if sErr != nil {
-				capturedErr = sErr.Error()
+				simViolationErr = sErr
 				http.Error(w, sErr.Error(), http.StatusBadRequest)
 				return
 			}
-			http.Error(w, "unexpected pass", http.StatusInternalServerError)
+			w.Header().Set("content-type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":          "msg_post_pc07_strict",
+				"type":        "message",
+				"role":        "assistant",
+				"model":       "claude-sonnet-4-6",
+				"content":     []map[string]any{{"type": "text", "text": "ok"}},
+				"stop_reason": "end_turn",
+				"usage": map[string]any{
+					"input_tokens":                res.Bins.Uncached,
+					"output_tokens":               8,
+					"cache_read_input_tokens":     res.Bins.Read,
+					"cache_creation_input_tokens": res.Bins.TotalWrites(),
+				},
+			})
 		}))
 		t.Cleanup(srv.Close)
 
@@ -1026,15 +1050,14 @@ func TestPC03StrictTopLevelMarkerRejection(t *testing.T) {
 				{Role: api.MessageRoleUser, Content: "volatile tail state injection"},
 			},
 		})
-		if err == nil {
-			t.Fatal("expected real anthropic adapter emitting top-level cache_control over volatile tail to be rejected strictly")
+		if err != nil {
+			t.Fatalf("post-PC07 real anthropic adapter must pass strict simulation: err=%v simErr=%v", err, simViolationErr)
 		}
-		if !strings.Contains(capturedErr, "top_level_marker_covers_volatile_tail@pos=") && !strings.Contains(capturedErr, "duplicate_marker@pos=") {
-			t.Fatalf("expected sanitized top-level/duplicate marker violation, got %q (client err=%v)", capturedErr, err)
+		if sawTopLevelMarker {
+			t.Fatal("post-PC07 real anthropic adapter must not emit a top-level cache_control marker")
 		}
-		ns := promptcachesim.Namespace{RouteID: "anthropic", Model: "claude-sonnet-4-6"}
-		if evicted := sim.EvictInFlightAt(clk.Now(), ns); evicted != 0 {
-			t.Fatalf("strict rejection must write 0 simulator cache entries, found %d", evicted)
+		if simViolationErr != nil {
+			t.Fatalf("unexpected strict simulator error: %v", simViolationErr)
 		}
 	})
 }
