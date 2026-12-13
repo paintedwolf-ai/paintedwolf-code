@@ -30,9 +30,9 @@ func TestPC04AskModeRgIglobNativeZeroExternal(t *testing.T) {
 	roClasses, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	testutil.FailErr(t, "compile readonly effects", err)
 	roBoundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true},
-		[]sandbox.ToolProfile{{ID: "ask", Tools: map[string]bool{"command": true}, CommandEffects: roClasses}})
+		[]sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true}, CommandEffects: roClasses}})
 	f.Runtime.Boundary = roBoundary
-	f.Runtime.Executor = toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(roBoundary), f.Runtime.Registry, "ask")
+	f.Runtime.Executor = toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(roBoundary), f.Runtime.Registry, "fixture")
 
 	for _, tc := range []struct {
 		name   string
