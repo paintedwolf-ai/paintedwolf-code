@@ -76,17 +76,52 @@ func loadPersistedToolResults(t *testing.T, h *wiring.Harness, ctx context.Conte
 	return out
 }
 
-func writeProfileOverridePack(t *testing.T, id string, profiles map[string]string) string {
+type profileOverridePack struct {
+	id       string
+	dir      string
+	profiles []string
+}
+
+func writeProfileOverridePack(t *testing.T, id string, profiles map[string]string) *profileOverridePack {
 	t.Helper()
 	packDir := t.TempDir()
 	manifest := "manifest_version: 1\nid: fixture/" + id + "\nname: " + id + "\nversion: 1.0.0\ncompatibility:\n  extension_api: \"^1.2.0\"\ndependencies:\n  painted-wolf/platform:\n    version: \"^1.2.0\"\n"
 	testutil.FailErr(t, "write extension.yaml", os.WriteFile(filepath.Join(packDir, "extension.yaml"), []byte(manifest), 0o644))
 	profDir := filepath.Join(packDir, "tools", "profiles")
 	testutil.FailErr(t, "mkdir tools/profiles", os.MkdirAll(profDir, 0o755))
+	names := make([]string, 0, len(profiles))
 	for name, body := range profiles {
 		testutil.FailErr(t, "write profile "+name, os.WriteFile(filepath.Join(profDir, name+".yaml"), []byte(body), 0o644))
+		names = append(names, name)
 	}
-	return packDir
+	slices.Sort(names)
+	return &profileOverridePack{id: "fixture/" + id, dir: packDir, profiles: names}
+}
+
+func buildHarnessWithProfilePack(t *testing.T, pack *profileOverridePack, mock modelcall.LLMClient) *wiring.Harness {
+	t.Helper()
+	if pack == nil {
+		return wiring.BuildForTest(t, wiring.WithLLMClient(mock))
+	}
+	testDir := t.TempDir()
+	configDir := filepath.Join(testDir, "config")
+	testutil.FailErr(t, "mkdir config", os.MkdirAll(configDir, 0o700))
+	var b strings.Builder
+	b.WriteString("format: 1\npacks:\n  - id: ")
+	b.WriteString(pack.id)
+	b.WriteString("\n    source: path:")
+	b.WriteString(pack.dir)
+	b.WriteString("\n    development: true\nown:\n")
+	for _, name := range pack.profiles {
+		b.WriteString("  tools/profiles/")
+		b.WriteString(name)
+		b.WriteString(": ")
+		b.WriteString(pack.id)
+		b.WriteString("\n")
+	}
+	testutil.FailErr(t, "write extensions.yaml", os.WriteFile(filepath.Join(configDir, "extensions.yaml"), []byte(b.String()), 0o600))
+	wiring.CleanupBundledRuntime(t, configDir)
+	return wiring.BuildForTestAt(t, testDir, wiring.WithLLMClient(mock))
 }
 
 func seedCompleteScanWithFinding(t *testing.T, h *wiring.Harness, sess *api.Session, dir string) string {
@@ -185,14 +220,10 @@ func assertRecallRejectedWithCode(t *testing.T, results map[string]api.ToolResul
 	}
 }
 
-func runProductionCoordinatorScanScript(t *testing.T, packDir string, buildCalls func(scanID string) []api.ToolCall) ([]tools.ToolMeta, map[string]api.ToolResult, string) {
+func runProductionCoordinatorScanScript(t *testing.T, pack *profileOverridePack, buildCalls func(scanID string) []api.ToolCall) ([]tools.ToolMeta, map[string]api.ToolResult, string) {
 	t.Helper()
 	mock := &recallAuthorityScriptMock{}
-	opts := []wiring.Option{wiring.WithLLMClient(mock)}
-	if packDir != "" {
-		opts = append(opts, wiring.WithInstalledPack(packDir))
-	}
-	h := wiring.BuildForTest(t, opts...)
+	h := buildHarnessWithProfilePack(t, pack, mock)
 	ctx := context.Background()
 	dir := t.TempDir()
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, dir)
@@ -209,14 +240,10 @@ func runProductionCoordinatorScanScript(t *testing.T, packDir string, buildCalls
 	return offered, results, scanID
 }
 
-func runProductionWorkerScanScript(t *testing.T, packDir string, buildCalls func(scanID string) []api.ToolCall) ([]tools.ToolMeta, map[string]api.ToolResult, string) {
+func runProductionWorkerScanScript(t *testing.T, pack *profileOverridePack, buildCalls func(scanID string) []api.ToolCall) ([]tools.ToolMeta, map[string]api.ToolResult, string) {
 	t.Helper()
 	mock := &recallAuthorityScriptMock{workerOnly: true}
-	opts := []wiring.Option{wiring.WithLLMClient(mock)}
-	if packDir != "" {
-		opts = append(opts, wiring.WithInstalledPack(packDir))
-	}
-	h := wiring.BuildForTest(t, opts...)
+	h := buildHarnessWithProfilePack(t, pack, mock)
 	ctx := context.Background()
 	dir := t.TempDir()
 	parent, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, dir)
@@ -312,13 +339,13 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 	historyCall := api.ToolCall{
 		ID:   "call-history",
 		Name: "recall",
-		Args: map[string]any{"history": map[string]any{"search": "rule-authz"}},
+		Args: map[string]any{"history": map[string]any{"through_ord": 1}},
 	}
 
 	// Unrestricted baseline proves the seeded scan, finding, generic query, and
 	// history requests all succeed so denials below reflect authority, not bad fixtures.
 	t.Run("authorized_baseline_valid_targets", func(t *testing.T) {
-		offered, results, scanID := runProductionCoordinatorScanScript(t, "", func(scanID string) []api.ToolCall {
+		offered, results, scanID := runProductionCoordinatorScanScript(t, nil, func(scanID string) []api.ToolCall {
 			return []api.ToolCall{
 				scanSummaryCall("call-summary", scanID),
 				scanFindingsCall("call-findings", scanID),
@@ -347,7 +374,7 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 		})
 		for _, tc := range []struct {
 			name string
-			run  func(*testing.T, string, func(string) []api.ToolCall) ([]tools.ToolMeta, map[string]api.ToolResult, string)
+			run  func(*testing.T, *profileOverridePack, func(string) []api.ToolCall) ([]tools.ToolMeta, map[string]api.ToolResult, string)
 		}{
 			{"coordinator", runProductionCoordinatorScanScript},
 			{"worker", runProductionWorkerScanScript},
@@ -383,7 +410,7 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 		})
 		for _, tc := range []struct {
 			name string
-			run  func(*testing.T, string, func(string) []api.ToolCall) ([]tools.ToolMeta, map[string]api.ToolResult, string)
+			run  func(*testing.T, *profileOverridePack, func(string) []api.ToolCall) ([]tools.ToolMeta, map[string]api.ToolResult, string)
 		}{
 			{"coordinator", runProductionCoordinatorScanScript},
 			{"worker", runProductionWorkerScanScript},
@@ -432,8 +459,8 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 				}
 				assertRecordOnlySchemaAgreement(t, meta, []string{"scan.summary"})
 				assertRecallRecordCompleted(t, results, "call-summary", "scan.summary", scanID)
-				assertRecallRejectedWithCode(t, results, genericQueryCall.ID, "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "INVALID_TOOL_ARGS")
-				assertRecallRejectedWithCode(t, results, historyCall.ID, "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "INVALID_TOOL_ARGS")
+				assertRecallRejectedWithCode(t, results, genericQueryCall.ID, "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "TOOL_ARGS_INVALID")
+				assertRecallRejectedWithCode(t, results, historyCall.ID, "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "TOOL_ARGS_INVALID")
 				assertRecallRejectedWithCode(t, results, "call-findings", "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED")
 			})
 		}
