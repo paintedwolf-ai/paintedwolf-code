@@ -48,7 +48,7 @@ func TestRgIglobAndGlobCaseInsensitive(t *testing.T) {
 	cs := caseSensitiveDir(t, h.root)
 	h = newHarness(t, rgIglobFixtureTree(cs))
 
-	wantSorted := func(name string, got result, wantLines []string, wantStatus int) {
+	wantSorted := func(name string, got run, wantLines []string, wantStatus int) {
 		t.Helper()
 		if got.err != nil {
 			t.Fatalf("%s: unexpected error %v", name, got.err)
