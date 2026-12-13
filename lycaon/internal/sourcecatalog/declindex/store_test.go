@@ -2,7 +2,9 @@ package declindex
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -230,7 +232,7 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 		rows: []DeclarationRow{{
 			Name: "NewGen", FoldKey: "newgen", Kind: "function", Path: "race.go", Line: 1, Ordinal: 0, RevisionKey: "rev-2",
 		}},
-	}}, nil)
+	}}, nil, false)
 	testutil.FailErr(t, "publish gen2", err)
 
 	_, published, err := applyUpdates(ctx, db, "test-v1", gen1, []fileUpdate{{
@@ -242,7 +244,7 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 		rows: []DeclarationRow{{
 			Name: "OldGen", FoldKey: "oldgen", Kind: "function", Path: "race.go", Line: 1, Ordinal: 0, RevisionKey: "rev-1",
 		}},
-	}}, nil)
+	}}, nil, false)
 	testutil.FailErr(t, "publish gen1", err)
 	if len(published) != 0 {
 		t.Fatalf("older scan gen=%d should not have published over gen=%d, published=%v", gen1, gen2, published)
@@ -305,5 +307,213 @@ func TestCallerAdmitsFileBoundaryCacheOrderingAndSiblingRevocation(t *testing.T)
 		if cRes != uRes {
 			t.Fatalf("sibling %s mismatch: cached=%v uncached=%v", rel, cRes, uRes)
 		}
+	}
+}
+
+func TestApplyUpdatesFastInsertMultiBatchAndReadFileBounded(t *testing.T) {
+	ctx := t.Context()
+	rootDir := t.TempDir()
+	mgr := newTestManager(t)
+	store, err := mgr.StoreFor("k", "p", "r", rootDir)
+	testutil.FailErr(t, "StoreFor", err)
+	db, err := openDB(ctx, store.file)
+	testutil.FailErr(t, "openDB", err)
+	defer func() { _ = db.Close() }()
+	_, _, err = ensureParserVersion(ctx, db, "test-v1")
+	testutil.FailErr(t, "ensureParserVersion", err)
+
+	gen := store.nextGeneration()
+	const n = declFileInsertBatchSize + 9
+	updates := make([]fileUpdate, n)
+	for i := range n {
+		rel := fmt.Sprintf("pkg/f%03d.go", i)
+		name := fmt.Sprintf("Sym%03d", i)
+		updates[i] = fileUpdate{
+			path:        rel,
+			revisionKey: "rev-1",
+			state:       DeclarationStateComplete,
+			verifiedSeq: 1,
+			writeGen:    gen,
+			rows: []DeclarationRow{{
+				Name: name, FoldKey: strings.ToLower(name), Kind: "function", Path: rel, Line: 1, Ordinal: 0, RevisionKey: "rev-1",
+			}},
+		}
+	}
+	_, published, err := applyUpdates(ctx, db, "test-v1", gen, updates, nil, true)
+	testutil.FailErr(t, "applyUpdates fastInsert", err)
+	if len(published) != n {
+		t.Fatalf("published = %d, want %d", len(published), n)
+	}
+	rows, _, err := queryPersisted(ctx, db, Query{}, nil, ".", nil)
+	testutil.FailErr(t, "queryPersisted", err)
+	if len(rows) != n {
+		t.Fatalf("rows = %d, want %d", len(rows), n)
+	}
+
+	// Verify readFileBounded handles growth past initial hint and caps at maxBytes+1.
+	tmpPath := filepath.Join(rootDir, "bounded.txt")
+	payload := strings.Repeat("a", 2048)
+	testutil.FailErr(t, "write bounded.txt", os.WriteFile(tmpPath, []byte(payload), 0o644))
+	f, err := os.Open(tmpPath)
+	testutil.FailErr(t, "open bounded.txt", err)
+	got, err := readFileBounded(f, 0, 2048)
+	_ = f.Close()
+	testutil.FailErr(t, "readFileBounded exact", err)
+	if len(got) != 2048 {
+		t.Fatalf("readFileBounded exact len = %d, want 2048", len(got))
+	}
+	f2, err := os.Open(tmpPath)
+	testutil.FailErr(t, "open bounded.txt 2", err)
+	got2, err := readFileBounded(f2, 16, 100)
+	_ = f2.Close()
+	testutil.FailErr(t, "readFileBounded capped", err)
+	if len(got2) != 101 {
+		t.Fatalf("readFileBounded capped len = %d, want 101", len(got2))
+	}
+}
+
+func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
+	ctx := t.Context()
+
+	makeStore := func() (*Store, *sql.DB) {
+		mgr := newTestManager(t)
+		store, err := mgr.StoreFor("k", "p", "r", t.TempDir())
+		testutil.FailErr(t, "StoreFor", err)
+		db, err := openDB(ctx, store.file)
+		testutil.FailErr(t, "openDB", err)
+		t.Cleanup(func() { _ = db.Close() })
+		_, _, err = ensureParserVersion(ctx, db, "test-v1")
+		testutil.FailErr(t, "ensureParserVersion", err)
+		return store, db
+	}
+
+	makeUpdate := func(path, rev, name string, gen uint64) fileUpdate {
+		return fileUpdate{
+			path:        path,
+			revisionKey: rev,
+			state:       DeclarationStateComplete,
+			verifiedSeq: gen,
+			writeGen:    gen,
+			rows: []DeclarationRow{{
+				Name: name, FoldKey: strings.ToLower(name), Kind: "function", Path: path, Line: 1, Ordinal: 0, RevisionKey: rev,
+			}},
+		}
+	}
+
+	// Order 1: older scan (gen1) commits first on empty DB, then newer scan (gen2)
+	// arrives claiming fastInsert=true (having snapshotted empty DB earlier).
+	// Transaction-level EXISTS check must fall back to guarded upsert with no PK error or duplicates.
+	store1, db1 := makeStore()
+	g1 := store1.nextGeneration()
+	g2 := store1.nextGeneration()
+	_, pub1, err := applyUpdates(ctx, db1, "test-v1", g1, []fileUpdate{makeUpdate("a.go", "rev-1", "OldSym", g1)}, nil, true)
+	testutil.FailErr(t, "order1 gen1", err)
+	if len(pub1) != 1 {
+		t.Fatalf("order1 gen1 published = %d, want 1", len(pub1))
+	}
+	_, pub2, err := applyUpdates(ctx, db1, "test-v1", g2, []fileUpdate{makeUpdate("a.go", "rev-2", "NewSym", g2)}, nil, true)
+	testutil.FailErr(t, "order1 gen2 fastInsert fallback", err)
+	if len(pub2) != 1 {
+		t.Fatalf("order1 gen2 published = %d, want 1", len(pub2))
+	}
+	rows1, _, err := queryPersisted(ctx, db1, Query{}, nil, ".", nil)
+	testutil.FailErr(t, "order1 query", err)
+	if len(rows1) != 1 || rows1[0].Name != "NewSym" {
+		t.Fatalf("order1 rows = %+v, want single [NewSym]", rows1)
+	}
+
+	// Order 2: newer scan (gen2) commits first with fastInsert=true, then older scan (gen1)
+	// arrives claiming fastInsert=true. Older scan must be rejected without overwriting or duplicating.
+	store2, db2 := makeStore()
+	h1 := store2.nextGeneration()
+	h2 := store2.nextGeneration()
+	_, _, err = applyUpdates(ctx, db2, "test-v1", h2, []fileUpdate{makeUpdate("a.go", "rev-2", "NewSym", h2)}, nil, true)
+	testutil.FailErr(t, "order2 gen2", err)
+	_, pubOld, err := applyUpdates(ctx, db2, "test-v1", h1, []fileUpdate{makeUpdate("a.go", "rev-1", "OldSym", h1)}, nil, true)
+	testutil.FailErr(t, "order2 gen1 rejected", err)
+	if len(pubOld) != 0 {
+		t.Fatalf("order2 older gen1 published = %v, want empty", pubOld)
+	}
+	rows2, _, err := queryPersisted(ctx, db2, Query{}, nil, ".", nil)
+	testutil.FailErr(t, "order2 query", err)
+	if len(rows2) != 1 || rows2[0].Name != "NewSym" {
+		t.Fatalf("order2 rows = %+v, want single [NewSym]", rows2)
+	}
+
+	// Cancellation mid-transaction must roll back cleanly without leaving partial rows.
+	store3, db3 := makeStore()
+	cGen := store3.nextGeneration()
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	_, _, cancelErr := applyUpdates(cancelCtx, db3, "test-v1", cGen, []fileUpdate{makeUpdate("c.go", "rev-c", "CancelSym", cGen)}, nil, true)
+	if cancelErr == nil {
+		t.Fatal("expected error for canceled context")
+	}
+	rows3, _, err := queryPersisted(ctx, db3, Query{}, nil, ".", nil)
+	testutil.FailErr(t, "cancel query", err)
+	if len(rows3) != 0 {
+		t.Fatalf("canceled scan left rows = %+v, want empty", rows3)
+	}
+}
+
+func TestFinalizeResultReportsUncoveredOnConcurrentRemovalAndExtraDrafts(t *testing.T) {
+	ctx := t.Context()
+	rootDir := t.TempDir()
+	testutil.FailErr(t, "write a.go", os.WriteFile(filepath.Join(rootDir, "a.go"), []byte("DECL Alpha\n"), 0o644))
+	testutil.FailErr(t, "write b.go", os.WriteFile(filepath.Join(rootDir, "b.go"), []byte("DECL Beta\n"), 0o644))
+
+	mgr := newTestManager(t)
+	store, err := mgr.StoreFor("k-cov", "p", "r", rootDir)
+	testutil.FailErr(t, "StoreFor", err)
+	db, err := openDB(ctx, store.file)
+	testutil.FailErr(t, "openDB", err)
+	defer func() { _ = db.Close() }()
+	_, _, err = ensureParserVersion(ctx, db, "v1")
+	testutil.FailErr(t, "ensureParserVersion", err)
+
+	// Publish only a.go; simulate b.go missing due to concurrent tombstone/removal.
+	// Also pass two extra drafts outside admittedSet so len(draftPaths) cannot mask missing b.go.
+	gen := store.nextGeneration()
+	rev, _, err := applyUpdates(ctx, db, "v1", gen, []fileUpdate{{
+		path:        "a.go",
+		revisionKey: "rev-a",
+		state:       DeclarationStateComplete,
+		verifiedSeq: 1,
+		writeGen:    gen,
+		rows: []DeclarationRow{{
+			Name: "Alpha", FoldKey: "alpha", Kind: "function", Path: "a.go", Line: 1, Ordinal: 0, RevisionKey: "rev-a",
+		}},
+	}}, nil, false)
+	testutil.FailErr(t, "publish a.go", err)
+
+	admittedSet := map[string]struct{}{"a.go": {}, "b.go": {}}
+	extraDrafts := map[string][]byte{
+		"outside/d1.go": []byte("DECL D1\n"),
+		"outside/d2.go": []byte("DECL D2\n"),
+	}
+	draftPaths := map[string]struct{}{
+		"outside/d1.go": {},
+		"outside/d2.go": {},
+	}
+	res, err := finalizeResult(
+		ctx, db, store,
+		Query{Extractor: &testVersionedExtractor{version: "v1"}},
+		&testVersionedExtractor{version: "v1"},
+		"v1", rev, 2, ".", extraDrafts, draftPaths, admittedSet,
+		nil, false, nil, 1, 0, false, nil,
+	)
+	testutil.FailErr(t, "finalizeResult", err)
+	if !res.Incomplete {
+		t.Fatalf("expected Incomplete=true when b.go is missing from decl_files despite extra drafts outside admittedSet, got %+v", res)
+	}
+	foundUncovered := false
+	for _, reason := range res.IncompleteReasons {
+		if reason == "uncovered_file" {
+			foundUncovered = true
+			break
+		}
+	}
+	if !foundUncovered {
+		t.Fatalf("IncompleteReasons = %v, want uncovered_file", res.IncompleteReasons)
 	}
 }

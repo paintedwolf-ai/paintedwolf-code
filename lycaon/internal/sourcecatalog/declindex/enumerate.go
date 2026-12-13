@@ -210,8 +210,9 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 		}
 	} else {
 		treeWalks = 1
+		skipRegularLstat := meta.totalFiles == 0 && !req.WarmOnly
 		broadFiles, discoveryErrors, discoveryIncomplete, incompleteReasons, err = discoverFilesFromRoot(
-			ctx, osRoot, req.Boundary, subtree, req.Scope, req.Admits, req.AdmitsDir, m.pathAllowed, m.stampOf,
+			ctx, osRoot, req.Boundary, subtree, req.Scope, req.Admits, req.AdmitsDir, m.pathAllowed, m.stampOf, skipRegularLstat,
 		)
 		if err != nil {
 			return DeclarationResult{}, err
@@ -310,7 +311,7 @@ func (m *Manager) reconcileStore(
 			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, pagedview.ErrExpired
 		}
 		store.writeMu.Lock()
-		rev, published, tErr := applyUpdates(ctx, db, parserVersion, scanGen, nil, tombstones)
+		rev, published, tErr := applyUpdates(ctx, db, parserVersion, scanGen, nil, tombstones, false)
 		store.writeMu.Unlock()
 		if tErr != nil {
 			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, tErr
@@ -393,6 +394,7 @@ func partitionStaleFiles(
 		rec, ok := existing[f.Path]
 		reqSeq := dirty.requiredSeq(f.Path)
 		if ok &&
+			f.RevisionKey != "" &&
 			rec.parserVersion == parserVersion &&
 			rec.verifiedSeq >= reqSeq &&
 			declRevisionMatches(rec.revisionKey, f) {
