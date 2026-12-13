@@ -5,6 +5,7 @@ import {
 
 for (const outcome of ["success", "failure"] as const) {
   webE2e(`workspace remains usable while trust inventory waits for ${outcome}`, async ({ page, request }) => {
+    await gotoShell(page);
     const project = await apiCreateProjectWithRoot(request, e2eTempDir(request, "trust-loading"));
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
@@ -19,8 +20,8 @@ for (const outcome of ["success", "failure"] as const) {
       }
     });
     try {
-      await gotoShell(page);
-      await activateProject(page, project.id);
+      const inventory = page.waitForRequest(req => new URL(req.url()).pathname === `/v1/projects/${project.id}/trust`);
+      await Promise.all([inventory, activateProject(page, project.id)]);
       await expect(page.getByTestId("shell-workspace-veil")).toHaveAttribute("aria-hidden", "true", { timeout: 15_000 });
       const chip = page.getByTestId("status-chip-trust");
       await expect(chip).toHaveText("Checking trust…");
