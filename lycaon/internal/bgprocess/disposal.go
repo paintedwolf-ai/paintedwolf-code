@@ -27,9 +27,13 @@ func (r *processTable) beginDrainLocked(sessionID string) *sessionDrain {
 		r.unindexProjectProcessLocked(proc)
 		delete(r.workDirs, handle)
 		proc.discarded = true
+		go proc.liveOut.stop()
 		if fn := r.onHandleEvicted; fn != nil {
 			go fn(sessionID, handle)
 		}
+	}
+	if fn := r.onLiveBudgetRelease; fn != nil {
+		go fn(sessionID, "")
 	}
 	drain := &sessionDrain{procs: procs, done: make(chan struct{})}
 	if r.drains == nil {

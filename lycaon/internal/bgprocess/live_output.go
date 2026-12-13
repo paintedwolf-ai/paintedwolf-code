@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -32,32 +34,34 @@ type LiveOutputFileMeta struct {
 // LiveOutputStatus is written atomically last to status.json in
 // @output/jobs/<host-id>/ or @output/terminals/<host-id>/.
 type LiveOutputStatus struct {
-	SchemaVersion        int                           `json:"schema_version"`
-	Kind                 string                        `json:"kind"`
-	Handle               string                        `json:"handle"`
-	SessionID            string                        `json:"session_id"`
-	Generation           uint64                        `json:"generation"`
-	State                string                        `json:"state"`
-	Running              bool                          `json:"running"`
-	Interrupted          bool                          `json:"interrupted,omitempty"`
-	AwaitingApproval     bool                          `json:"awaiting_approval,omitempty"`
-	ExitCode             *int                          `json:"exit_code,omitempty"`
-	TerminationReason    string                        `json:"termination_reason,omitempty"`
-	ExecFailure          *hostcmd.ExecFailure          `json:"exec_failure,omitempty"`
-	ProgramStopCode      string                        `json:"program_stop_code,omitempty"`
-	BoundaryRefusal      string                        `json:"boundary_refusal,omitempty"`
-	SandboxRefusalCount  int                           `json:"sandbox_refusal_count,omitempty"`
-	Truncated            bool                          `json:"truncated,omitempty"`
-	EvictedBytes         int64                         `json:"evicted_bytes,omitempty"`
-	ScreeningUnavailable bool                          `json:"screening_unavailable,omitempty"`
-	Capped               bool                          `json:"capped,omitempty"`
-	CursorStart          int64                         `json:"cursor_start"`
-	CursorEnd            int64                         `json:"cursor_end"`
-	HasOutput            bool                          `json:"has_output"`
-	LastActivityAt       string                        `json:"last_activity_at,omitempty"`
-	StartedAt            string                        `json:"started_at,omitempty"`
-	FinishedAt           string                        `json:"finished_at,omitempty"`
-	Files                map[string]LiveOutputFileMeta `json:"files"`
+	SchemaVersion          int                           `json:"schema_version"`
+	Kind                   string                        `json:"kind"`
+	Handle                 string                        `json:"handle"`
+	SessionID              string                        `json:"session_id"`
+	Generation             uint64                        `json:"generation"`
+	State                  string                        `json:"state"`
+	Running                bool                          `json:"running"`
+	Interrupted            bool                          `json:"interrupted,omitempty"`
+	FinalizationIncomplete bool                          `json:"finalization_incomplete,omitempty"`
+	RetentionError         string                        `json:"retention_error,omitempty"`
+	AwaitingApproval       bool                          `json:"awaiting_approval,omitempty"`
+	ExitCode               *int                          `json:"exit_code,omitempty"`
+	TerminationReason      string                        `json:"termination_reason,omitempty"`
+	ExecFailure            *hostcmd.ExecFailure          `json:"exec_failure,omitempty"`
+	ProgramStopCode        string                        `json:"program_stop_code,omitempty"`
+	BoundaryRefusal        string                        `json:"boundary_refusal,omitempty"`
+	SandboxRefusalCount    int                           `json:"sandbox_refusal_count,omitempty"`
+	Truncated              bool                          `json:"truncated,omitempty"`
+	EvictedBytes           int64                         `json:"evicted_bytes,omitempty"`
+	ScreeningUnavailable   bool                          `json:"screening_unavailable,omitempty"`
+	Capped                 bool                          `json:"capped,omitempty"`
+	CursorStart            int64                         `json:"cursor_start"`
+	CursorEnd              int64                         `json:"cursor_end"`
+	HasOutput              bool                          `json:"has_output"`
+	LastActivityAt         string                        `json:"last_activity_at,omitempty"`
+	StartedAt              string                        `json:"started_at,omitempty"`
+	FinishedAt             string                        `json:"finished_at,omitempty"`
+	Files                  map[string]LiveOutputFileMeta `json:"files"`
 }
 
 // LiveEndedFile carries one finalized screened file for durable retention.
@@ -90,30 +94,36 @@ type LiveOutputSink interface {
 	MaxSessionBytes() int64
 }
 
+// liveOutputState coordinates coalesced publication without ever inverting
+// lock order with processTable.mu:
+//   - closed / finalized are lock-free atomics used to fence writes after disposal.
+//   - timerMu ONLY guards timer and dirty and is NEVER held while calling into
+//     jobs.mu, publishMu, or pubMu.
+//   - pubMu serializes publications per handle and is NEVER acquired by stop().
 type liveOutputState struct {
-	mu           sync.Mutex
-	generation   uint64
-	timer        *time.Timer
-	dirty        bool
-	finalized    bool
-	closed       bool
-	lastOutput   int64
-	lastNetwork  int64
-	lastTerminal int64
+	closed    atomic.Bool
+	finalized atomic.Bool
+
+	timerMu sync.Mutex
+	timer   *time.Timer
+	dirty   bool
+
+	pubMu      sync.Mutex
+	generation uint64
 }
 
 func (s *liveOutputState) stop() {
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	s.closed = true
+	s.closed.Store(true)
+	s.timerMu.Lock()
 	if s.timer != nil {
 		s.timer.Stop()
 		s.timer = nil
 	}
 	s.dirty = false
-	s.mu.Unlock()
+	s.timerMu.Unlock()
 }
 
 // SetLiveOutputSink attaches the live output file sink for @output/jobs and
@@ -125,6 +135,65 @@ func (r *Registry) SetLiveOutputSink(sink LiveOutputSink) {
 	r.jobs.mu.Lock()
 	r.Output.liveSink = sink
 	r.jobs.mu.Unlock()
+}
+
+// ReleaseLiveOutputBudget releases aggregate session byte accounting for one
+// handle or, when handle is empty, for an entire closed session.
+func (r *Registry) ReleaseLiveOutputBudget(sessionID, handle string) {
+	if r == nil || r.Output == nil {
+		return
+	}
+	r.Output.releaseLiveBudget(sessionID, handle)
+}
+
+func (r *Output) releaseLiveBudget(sessionID, handle string) {
+	sessionID = strings.TrimSpace(sessionID)
+	handle = strings.TrimSpace(handle)
+	r.liveBudgetMu.Lock()
+	defer r.liveBudgetMu.Unlock()
+	if r.liveBudget == nil {
+		return
+	}
+	if handle == "" {
+		delete(r.liveBudget, sessionID)
+		return
+	}
+	if handles := r.liveBudget[sessionID]; handles != nil {
+		delete(handles, handle)
+		if len(handles) == 0 {
+			delete(r.liveBudget, sessionID)
+		}
+	}
+}
+
+func (r *Output) availableLiveBudget(sessionID, handle string, maxSessionBytes int64) int64 {
+	if maxSessionBytes <= 0 {
+		return 0
+	}
+	r.liveBudgetMu.Lock()
+	defer r.liveBudgetMu.Unlock()
+	var otherUsed int64
+	for h, n := range r.liveBudget[sessionID] {
+		if h != handle {
+			otherUsed += n
+		}
+	}
+	if otherUsed >= maxSessionBytes {
+		return 0
+	}
+	return maxSessionBytes - otherUsed
+}
+
+func (r *Output) recordLiveBudget(sessionID, handle string, used int64) {
+	r.liveBudgetMu.Lock()
+	defer r.liveBudgetMu.Unlock()
+	if r.liveBudget == nil {
+		r.liveBudget = make(map[string]map[string]int64)
+	}
+	if r.liveBudget[sessionID] == nil {
+		r.liveBudget[sessionID] = make(map[string]int64)
+	}
+	r.liveBudget[sessionID][handle] = used
 }
 
 // OutputPathForHandle returns the stable @output/jobs/<host-id>/ or
@@ -157,18 +226,22 @@ func (r *Output) scheduleLiveOutput(ctx context.Context, proc *Process, immediat
 	r.jobs.mu.Lock()
 	sink := r.liveSink
 	silent := proc.silent
+	discarded := proc.discarded
 	r.jobs.mu.Unlock()
-	if sink == nil || silent {
+	if sink == nil || silent || discarded {
 		return
 	}
 	if immediate {
-		r.publishLiveOutput(ctx, proc, false)
+		_ = r.publishLiveOutput(ctx, proc, false)
 		return
 	}
 	st := &proc.liveOut
-	st.mu.Lock()
-	if st.closed || st.finalized {
-		st.mu.Unlock()
+	if st.closed.Load() || st.finalized.Load() {
+		return
+	}
+	st.timerMu.Lock()
+	if st.closed.Load() || st.finalized.Load() {
+		st.timerMu.Unlock()
 		return
 	}
 	st.dirty = true
@@ -178,71 +251,77 @@ func (r *Output) scheduleLiveOutput(ctx context.Context, proc *Process, immediat
 			r.flushCoalescedLiveOutput(detached, proc)
 		})
 	}
-	st.mu.Unlock()
+	st.timerMu.Unlock()
 }
 
 func (r *Output) flushCoalescedLiveOutput(ctx context.Context, proc *Process) {
 	st := &proc.liveOut
-	st.mu.Lock()
+	st.timerMu.Lock()
 	st.timer = nil
-	if st.closed || st.finalized || !st.dirty {
-		st.mu.Unlock()
+	if st.closed.Load() || st.finalized.Load() || !st.dirty {
+		st.timerMu.Unlock()
 		return
 	}
 	st.dirty = false
-	st.mu.Unlock()
-	r.publishLiveOutput(ctx, proc, false)
+	st.timerMu.Unlock()
+	_ = r.publishLiveOutput(ctx, proc, false)
 }
 
-// FinalizeLiveOutput synchronously writes the final screened data files,
+// finalizeLiveOutput synchronously writes the final screened data files,
 // retains them durably through LiveOutputSink, and publishes ended status.json last.
-func (r *Output) finalizeLiveOutput(ctx context.Context, proc *Process) {
+func (r *Output) finalizeLiveOutput(ctx context.Context, proc *Process) error {
 	if r == nil || proc == nil {
-		return
+		return nil
 	}
 	r.jobs.mu.Lock()
 	sink := r.liveSink
 	silent := proc.silent
 	r.jobs.mu.Unlock()
 	if sink == nil || silent {
-		return
+		return nil
 	}
-	r.publishLiveOutput(ctx, proc, true)
+	return r.publishLiveOutput(ctx, proc, true)
 }
 
-func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize bool) {
+func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize bool) error {
 	r.jobs.mu.Lock()
 	sink := r.liveSink
 	r.jobs.mu.Unlock()
 	if sink == nil {
-		return
+		return nil
 	}
 	outputDir, ok := sink.SessionOutputDir(proc.SessionID)
 	if !ok || strings.TrimSpace(outputDir) == "" {
-		return
+		return nil
 	}
 
 	st := &proc.liveOut
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.closed || (st.finalized && !finalize) {
-		return
+	st.pubMu.Lock()
+	defer st.pubMu.Unlock()
+	if st.closed.Load() || (st.finalized.Load() && !finalize) {
+		return nil
 	}
-	if finalize && st.timer != nil {
-		st.timer.Stop()
-		st.timer = nil
+	if finalize {
+		st.timerMu.Lock()
+		if st.timer != nil {
+			st.timer.Stop()
+			st.timer = nil
+		}
 		st.dirty = false
+		st.timerMu.Unlock()
 	}
 
 	// Screen the full retained window under publishMu so secrets spanning chunks
 	// are always caught before any byte touches disk.
 	proc.publishMu.Lock()
 	projection := r.projectWindow(ctx, proc, 0)
+	entryVT := proc.buffer.VTStateAt(projection.Head)
 	proc.publishMu.Unlock()
 
 	r.jobs.mu.Lock()
+	discarded := proc.discarded
 	isPTY := proc.kind == processKindPTY
-	running := proc.running && !finalize
+	running := proc.running
 	hasExit := proc.hasExit
 	exitCode := proc.exitCode
 	reason := proc.reason
@@ -257,6 +336,17 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	hasOutput, lastActivity := proc.buffer.Activity()
 	r.jobs.mu.Unlock()
 
+	if discarded || st.closed.Load() {
+		r.releaseLiveBudget(proc.SessionID, proc.Handle)
+		return nil
+	}
+	// Only finalizeLiveOutput may publish ended status; a coalesced live tick
+	// that raced with process exit defers to finalizeLiveOutput so ended status
+	// is never published before final data and durable retention.
+	if !finalize && (!running || hasExit) {
+		return nil
+	}
+
 	screeningUnavailable := !projection.Screened && !projection.Empty
 	var dataFiles []LiveEndedFile
 	subdir := scratch.JobOutputsSubdir
@@ -266,9 +356,8 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		kindName = "terminal"
 		var termBytes []byte
 		if !screeningUnavailable && !projection.Empty {
-			stripped, strippedAny := StripVT(projection.Text, !running)
+			stripped, strippedAny := StripVTFrom(entryVT, projection.Text, finalize)
 			if strippedAny {
-				// Re-screen after VT stripping so secrets split across escape sequences are masked.
 				rescreened, err := r.ProjectCapturedText(ctx, proc.ProjectID, proc.RootSessionID, proc.SessionID, "capture.terminal", stripped)
 				if err != nil {
 					screeningUnavailable = true
@@ -310,36 +399,37 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		)
 	}
 
-	// Enforce per-session byte cap on data files; preserve diagnostics in status.json on cap.
+	// Enforce aggregate per-session byte cap across competing handles; clip
+	// network.jsonl on whole-line JSONL boundaries and preserve newest diagnostics.
 	capped := false
 	if maxBytes := sink.MaxSessionBytes(); maxBytes > 0 {
+		avail := r.availableLiveBudget(proc.SessionID, proc.Handle, maxBytes)
 		var total int64
 		for _, f := range dataFiles {
 			total += int64(len(f.Content))
 		}
-		if total > maxBytes {
+		if total > avail {
 			capped = true
-			for i := range dataFiles {
-				if len(dataFiles[i].Content) > 0 {
-					cut := CutTail(string(dataFiles[i].Content), int(maxBytes/int64(len(dataFiles))))
-					dataFiles[i].Content = []byte(cut)
-					dataFiles[i].SHA256 = sha256Hex(dataFiles[i].Content)
-					dataFiles[i].Complete = false
-				}
-			}
+			clipDataFilesToBudget(dataFiles, avail)
 		}
 	}
 
 	st.generation++
 	gen := st.generation
 
-	// 1. Atomically replace each data file first.
+	// 1. Atomically replace each data file first (fenced against concurrent disposal).
 	fileMetas := make(map[string]LiveOutputFileMeta, len(dataFiles))
+	var publishedBytes int64
 	for _, f := range dataFiles {
+		if st.closed.Load() {
+			r.releaseLiveBudget(proc.SessionID, proc.Handle)
+			return nil
+		}
 		liveFile := scratch.LiveOutputFile{Subdir: subdir, HostID: proc.Handle, Leaf: f.Leaf}
 		if err := scratch.PublishLiveOutputFile(outputDir, liveFile, bytes.NewReader(f.Content)); err != nil {
-			return
+			return fmt.Errorf("publish live %s: %w", f.Leaf, err)
 		}
+		publishedBytes += int64(len(f.Content))
 		rel, _ := liveFile.Path()
 		fileMetas[f.Leaf] = LiveOutputFileMeta{
 			Path:       "@output/" + rel,
@@ -351,8 +441,10 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 
 	// 2. Build trustworthy host status.json separately from untrusted payload.
 	stateStr := "live"
-	if !running {
+	effectiveRunning := true
+	if finalize {
 		stateStr = "ended"
+		effectiveRunning = false
 	}
 	refusals := confinement.Refusals()
 	boundaryRefusal := confinement.Report.BoundaryRefusal
@@ -366,7 +458,7 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		SessionID:            proc.SessionID,
 		Generation:           gen,
 		State:                stateStr,
-		Running:              running,
+		Running:              effectiveRunning,
 		AwaitingApproval:     awaiting,
 		TerminationReason:    string(reason),
 		ExecFailure:          failure,
@@ -382,7 +474,7 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		HasOutput:            hasOutput,
 		Files:                fileMetas,
 	}
-	if hasExit {
+	if finalize && hasExit {
 		code := exitCode
 		status.ExitCode = &code
 	}
@@ -392,17 +484,19 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	if !startedAt.IsZero() {
 		status.StartedAt = startedAt.UTC().Format(time.RFC3339Nano)
 	}
-	if !finishedAt.IsZero() {
+	if finalize && !finishedAt.IsZero() {
 		status.FinishedAt = finishedAt.UTC().Format(time.RFC3339Nano)
 	}
 	statusBytes, err := json.MarshalIndent(status, "", "  ")
 	if err != nil {
-		return
+		return err
 	}
 	statusBytes = append(statusBytes, '\n')
 
-	// 3. On finalization, retain final screened files + status durably before
-	// publishing ended status.json so restart recovery has authoritative blobs.
+	// 3. On finalization, retain final screened files + status durably BEFORE
+	// publishing ended status.json. On retention error, record honest failure
+	// diagnostics in status.json and do not mark finalized.
+	var retainErr error
 	if finalize {
 		allFiles := append(append([]LiveEndedFile(nil), dataFiles...), LiveEndedFile{
 			Leaf:           "status.json",
@@ -411,7 +505,7 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 			SHA256:         sha256Hex(statusBytes),
 			Complete:       true,
 		})
-		_ = sink.RetainEndedFiles(ctx, LiveEndedRetention{
+		if err := sink.RetainEndedFiles(ctx, LiveEndedRetention{
 			SessionID: proc.SessionID,
 			ProjectID: proc.ProjectID,
 			Subdir:    subdir,
@@ -420,13 +514,96 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 			ToolCall:  toolCallID,
 			OutputDir: outputDir,
 			Files:     allFiles,
-		})
-		st.finalized = true
+		}); err != nil {
+			retainErr = err
+			status.FinalizationIncomplete = true
+			status.RetentionError = err.Error()
+			if reEncoded, mErr := json.MarshalIndent(status, "", "  "); mErr == nil {
+				statusBytes = append(reEncoded, '\n')
+			}
+		}
+	}
+
+	if st.closed.Load() {
+		r.releaseLiveBudget(proc.SessionID, proc.Handle)
+		return nil
 	}
 
 	// 4. Atomically replace status.json LAST.
 	statusFile := scratch.LiveOutputFile{Subdir: subdir, HostID: proc.Handle, Leaf: "status.json"}
-	_ = scratch.PublishLiveOutputFile(outputDir, statusFile, bytes.NewReader(statusBytes))
+	if err := scratch.PublishLiveOutputFile(outputDir, statusFile, bytes.NewReader(statusBytes)); err != nil {
+		return fmt.Errorf("publish live status.json: %w", err)
+	}
+	r.recordLiveBudget(proc.SessionID, proc.Handle, publishedBytes)
+	if finalize && retainErr == nil {
+		st.finalized.Store(true)
+	}
+	return retainErr
+}
+
+func clipDataFilesToBudget(files []LiveEndedFile, budget int64) {
+	if budget <= 0 {
+		for i := range files {
+			files[i].Content = nil
+			files[i].SHA256 = sha256Hex(nil)
+			files[i].Complete = false
+		}
+		return
+	}
+	nonEmpty := 0
+	for _, f := range files {
+		if len(f.Content) > 0 {
+			nonEmpty++
+		}
+	}
+	if nonEmpty == 0 {
+		return
+	}
+	share := int(budget / int64(nonEmpty))
+	for i := range files {
+		if len(files[i].Content) <= share {
+			continue
+		}
+		if files[i].Leaf == "network.jsonl" {
+			files[i].Content = cutTailJSONL(files[i].Content, share)
+		} else {
+			files[i].Content = []byte(CutTail(string(files[i].Content), share))
+		}
+		files[i].SHA256 = sha256Hex(files[i].Content)
+		files[i].Complete = false
+	}
+}
+
+// cutTailJSONL retains the newest complete newline-terminated JSONL records
+// whose total byte length does not exceed maxBytes.
+func cutTailJSONL(data []byte, maxBytes int) []byte {
+	if maxBytes <= 0 || len(data) == 0 {
+		return nil
+	}
+	if len(data) <= maxBytes {
+		return data
+	}
+	lines := bytes.Split(bytes.TrimRight(data, "\n"), []byte("\n"))
+	start := len(lines)
+	used := 0
+	for start > 0 {
+		lineLen := len(lines[start-1]) + 1 // include trailing '\n'
+		if used+lineLen > maxBytes {
+			break
+		}
+		used += lineLen
+		start--
+	}
+	if start == len(lines) {
+		return nil
+	}
+	var out bytes.Buffer
+	out.Grow(used)
+	for i := start; i < len(lines); i++ {
+		out.Write(lines[i])
+		out.WriteByte('\n')
+	}
+	return out.Bytes()
 }
 
 func encodeNetworkJSONL(hosts []confine.EgressHost) []byte {

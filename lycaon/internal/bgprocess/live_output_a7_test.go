@@ -1,10 +1,12 @@
 package bgprocess
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,15 +15,17 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type testLiveOutputSink struct {
-	mu       sync.Mutex
-	dirs     map[string]string
-	retained []LiveEndedRetention
-	maxBytes int64
+	mu        sync.Mutex
+	dirs      map[string]string
+	retained  []LiveEndedRetention
+	retainErr error
+	maxBytes  int64
 }
 
 func (s *testLiveOutputSink) SessionOutputDir(sessionID string) (string, bool) {
@@ -34,6 +38,9 @@ func (s *testLiveOutputSink) SessionOutputDir(sessionID string) (string, bool) {
 func (s *testLiveOutputSink) RetainEndedFiles(_ context.Context, req LiveEndedRetention) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.retainErr != nil {
+		return s.retainErr
+	}
 	s.retained = append(s.retained, req)
 	return nil
 }
@@ -287,4 +294,273 @@ func verifyFileDigest(t *testing.T, path string, meta LiveOutputFileMeta, gen ui
 	if meta.Generation != gen {
 		t.Fatalf("generation mismatch for %s: meta=%d status=%d", path, meta.Generation, gen)
 	}
+}
+
+func TestLiveOutputConcurrentPublishAndRemovalRace(t *testing.T) {
+	ctx := t.Context()
+	outDir := t.TempDir()
+	sink := &testLiveOutputSink{dirs: map[string]string{"sess-race": outDir}, maxBytes: 1 << 20}
+	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
+	reg := NewRegistry(Config{RingBufferBytes: 1024}, Hooks{Projector: projector})
+	reg.SetLiveOutputSink(sink)
+
+	for i := 0; i < 16; i++ {
+		handle := "job-race-" + string(rune('a'+i))
+		proc := &Process{
+			Handle:    handle,
+			SessionID: "sess-race",
+			ProjectID: "proj-1",
+			running:   true,
+			processRuntimeState: processRuntimeState{
+				startedAt: time.Now().UTC(),
+				done:      make(chan struct{}),
+			},
+			processIOState: processIOState{buffer: NewRingBuffer(1024)},
+		}
+		reg.jobs.mu.Lock()
+		if reg.jobs.sessions["sess-race"] == nil {
+			reg.jobs.sessions["sess-race"] = make(map[string]*Process)
+		}
+		reg.jobs.sessions["sess-race"][handle] = proc
+		reg.jobs.mu.Unlock()
+
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			for j := 0; j < 10; j++ {
+				proc.buffer.Append("stdout", []byte("chunk\n"))
+				_ = reg.Output.publishLiveOutput(ctx, proc, false)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			reg.jobs.remove("sess-race", handle)
+		}()
+		close(start)
+		wg.Wait()
+	}
+}
+
+func TestLiveOutputFinalizationDeferAndFailureDiagnostics(t *testing.T) {
+	ctx := t.Context()
+	outDir := t.TempDir()
+	sink := &testLiveOutputSink{dirs: map[string]string{"sess-fin": outDir}, maxBytes: 1 << 20}
+	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
+	reg := NewRegistry(Config{RingBufferBytes: 1024}, Hooks{Projector: projector})
+	reg.SetLiveOutputSink(sink)
+
+	proc := &Process{
+		Handle:    "job-fin-1",
+		SessionID: "sess-fin",
+		ProjectID: "proj-1",
+		running:   true,
+		processRuntimeState: processRuntimeState{
+			startedAt: time.Now().UTC(),
+			done:      make(chan struct{}),
+		},
+		processIOState: processIOState{buffer: NewRingBuffer(1024)},
+	}
+	reg.jobs.mu.Lock()
+	reg.jobs.sessions["sess-fin"] = map[string]*Process{proc.Handle: proc}
+	reg.jobs.mu.Unlock()
+
+	// Initial live publication.
+	testutil.FailErr(t, "initial live publish", reg.Output.publishLiveOutput(ctx, proc, false))
+	statusPath := filepath.Join(outDir, "jobs", proc.Handle, "status.json")
+	st1 := readStatusJSON(t, statusPath)
+	if st1.State != "live" || !st1.Running {
+		t.Fatalf("expected live status, got %+v", st1)
+	}
+
+	// Simulate process exit BEFORE finalizeLiveOutput runs: a coalesced live publish
+	// must NOT expose state="ended".
+	reg.jobs.mu.Lock()
+	proc.running = false
+	proc.hasExit = true
+	proc.exitCode = 0
+	proc.reason = TerminationExited
+	proc.finishedAt = time.Now().UTC()
+	reg.jobs.mu.Unlock()
+	proc.buffer.Append("stdout", []byte("delayed final chunk\n"))
+
+	testutil.FailErr(t, "coalesced publish after exit", reg.Output.publishLiveOutput(ctx, proc, false))
+	stStillLive := readStatusJSON(t, statusPath)
+	if stStillLive.State != "live" || stStillLive.Generation != st1.Generation {
+		t.Fatalf("non-finalizing publish must not publish ended status: %+v", stStillLive)
+	}
+
+	// Inject retention failure: finalizeLiveOutput must return error, record honest
+	// failure diagnostics in status.json, and NOT mark finalized=true.
+	sink.mu.Lock()
+	sink.retainErr = errors.New("injected blobstore failure")
+	sink.mu.Unlock()
+	if err := reg.Output.finalizeLiveOutput(ctx, proc); err == nil {
+		t.Fatal("expected error from finalizeLiveOutput on retention failure")
+	}
+	if proc.liveOut.finalized.Load() {
+		t.Fatal("finalized must remain false after retention failure")
+	}
+	stFail := readStatusJSON(t, statusPath)
+	if !stFail.FinalizationIncomplete || !strings.Contains(stFail.RetentionError, "injected blobstore failure") {
+		t.Fatalf("expected honest failure diagnostics in status.json, got %+v", stFail)
+	}
+
+	// Clear retention failure and retry finalization: succeeds cleanly.
+	sink.mu.Lock()
+	sink.retainErr = nil
+	sink.mu.Unlock()
+	testutil.FailErr(t, "retry finalize", reg.Output.finalizeLiveOutput(ctx, proc))
+	if !proc.liveOut.finalized.Load() {
+		t.Fatal("expected finalized=true after successful retry")
+	}
+	stDone := readStatusJSON(t, statusPath)
+	if stDone.State != "ended" || stDone.FinalizationIncomplete || stDone.RetentionError != "" {
+		t.Fatalf("expected clean ended status after retry, got %+v", stDone)
+	}
+}
+
+func TestLiveOutputAggregateSessionBudgetAndValidJSONL(t *testing.T) {
+	ctx := t.Context()
+	outDir := t.TempDir()
+	sink := &testLiveOutputSink{dirs: map[string]string{"sess-cap": outDir}, maxBytes: 220}
+	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
+	reg := NewRegistry(Config{RingBufferBytes: 4096}, Hooks{Projector: projector})
+	reg.SetLiveOutputSink(sink)
+
+	proc1 := &Process{
+		Handle:    "job-cap-1",
+		SessionID: "sess-cap",
+		ProjectID: "proj-1",
+		running:   true,
+		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+		processIOState:      processIOState{buffer: NewRingBuffer(4096)},
+	}
+	proc2 := &Process{
+		Handle:    "job-cap-2",
+		SessionID: "sess-cap",
+		ProjectID: "proj-1",
+		running:   true,
+		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+		processIOState:      processIOState{buffer: NewRingBuffer(4096)},
+	}
+	reg.jobs.mu.Lock()
+	reg.jobs.sessions["sess-cap"] = map[string]*Process{proc1.Handle: proc1, proc2.Handle: proc2}
+	reg.jobs.mu.Unlock()
+
+	// proc1 consumes 120 bytes of the 220-byte session budget.
+	proc1.buffer.Append("stdout", []byte(strings.Repeat("A", 120)))
+	testutil.FailErr(t, "publish proc1", reg.Output.publishLiveOutput(ctx, proc1, false))
+
+	// proc2 has 100 bytes remaining across both output.txt and network.jsonl.
+	proc2.buffer.Append("stdout", []byte(strings.Repeat("B", 120)))
+	// Verify cutTailJSONL keeps only complete valid JSON lines.
+	hosts := []confine.EgressHost{
+		{Host: "one.example.com", Allowed: true},
+		{Host: "two.example.com", Allowed: true},
+		{Host: "three.example.com", Allowed: false},
+	}
+	fullJSONL := encodeNetworkJSONL(hosts)
+	clippedJSONL := cutTailJSONL(fullJSONL, 65)
+	if len(clippedJSONL) > 65 {
+		t.Fatalf("clipped JSONL exceeded budget: %d > 65", len(clippedJSONL))
+	}
+	for _, line := range bytes.Split(bytes.TrimRight(clippedJSONL, "\n"), []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var h confine.EgressHost
+		testutil.FailErr(t, "parse clipped JSONL line", json.Unmarshal(line, &h))
+	}
+
+	testutil.FailErr(t, "publish proc2 under aggregate budget", reg.Output.publishLiveOutput(ctx, proc2, false))
+	st2 := readStatusJSON(t, filepath.Join(outDir, "jobs", proc2.Handle, "status.json"))
+	if !st2.Capped || st2.Files["output.txt"].Bytes > 100 {
+		t.Fatalf("expected proc2 capped to remaining <=100 bytes, got %+v", st2)
+	}
+
+	// Removing proc1 releases its budget so proc2 can publish uncapped.
+	reg.jobs.remove("sess-cap", proc1.Handle)
+	testutil.FailErr(t, "republish proc2 after proc1 removal", reg.Output.publishLiveOutput(ctx, proc2, false))
+	st2After := readStatusJSON(t, filepath.Join(outDir, "jobs", proc2.Handle, "status.json"))
+	if st2After.Capped || st2After.Files["output.txt"].Bytes != 120 {
+		t.Fatalf("expected proc2 uncapped after proc1 budget released, got %+v", st2After)
+	}
+}
+
+func TestLiveOutputVTCrossingEvictionAndSplitSecretTicks(t *testing.T) {
+	ctx := t.Context()
+	outDir := t.TempDir()
+	sink := &testLiveOutputSink{dirs: map[string]string{"sess-vt": outDir}, maxBytes: 1 << 20}
+	sentinel := "sk-live-a7tick99887766554433221100"
+	projector := captureprojection.New(secretmatch.NewWithLiterals([]string{sentinel}), nil)
+	reg := NewRegistry(Config{RingBufferBytes: 64}, Hooks{Projector: projector})
+	reg.SetLiveOutputSink(sink)
+
+	// 1. PTY with OSC and DCS openers evicted before their payloads finish.
+	ptyProc := &Process{
+		Handle:    "pty-evict-vt",
+		SessionID: "sess-vt",
+		ProjectID: "proj-1",
+		kind:      processKindPTY,
+		running:   true,
+		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+		processIOState:      processIOState{buffer: NewRingBuffer(48)},
+	}
+	// Chunk 1 opens an OSC string (30 bytes); Chunk 2 continues OSC and closes with BEL + visible text.
+	ptyProc.buffer.Append("stdout", []byte(strings.Repeat("x", 24)+"\x1b]0;osc-"))
+	ptyProc.buffer.Append("stdout", []byte("hidden-payload-part1-"))
+	ptyProc.buffer.Append("stdout", []byte("part2\x07VISIBLE_AFTER_OSC\n"))
+	testutil.FailErr(t, "publish pty after OSC eviction", reg.Output.publishLiveOutput(ctx, ptyProc, false))
+
+	termBytes, err := os.ReadFile(filepath.Join(outDir, "terminals", ptyProc.Handle, "terminal.txt"))
+	testutil.FailErr(t, "read terminal.txt", err)
+	if strings.Contains(string(termBytes), "hidden-payload") || strings.Contains(string(termBytes), "part2") {
+		t.Fatalf("evicted OSC opener leaked payload into terminal.txt: %q", string(termBytes))
+	}
+	if !strings.Contains(string(termBytes), "VISIBLE_AFTER_OSC") {
+		t.Fatalf("expected visible text after OSC terminator, got %q", string(termBytes))
+	}
+
+	// 2. Split synthetic secret across two distinct publication ticks.
+	jobProc := &Process{
+		Handle:    "job-split-tick",
+		SessionID: "sess-vt",
+		ProjectID: "proj-1",
+		running:   true,
+		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+		processIOState:      processIOState{buffer: NewRingBuffer(1024)},
+	}
+	jobOutPath := filepath.Join(outDir, "jobs", jobProc.Handle, "output.txt")
+	jobStatusPath := filepath.Join(outDir, "jobs", jobProc.Handle, "status.json")
+
+	// Tick 1: first half of sentinel.
+	jobProc.buffer.Append("stdout", []byte("prefix "+sentinel[:14]))
+	testutil.FailErr(t, "tick 1", reg.Output.publishLiveOutput(ctx, jobProc, false))
+	gen1Bytes, err := os.ReadFile(jobOutPath)
+	testutil.FailErr(t, "read gen 1", err)
+	if strings.Contains(string(gen1Bytes), sentinel) {
+		t.Fatalf("gen 1 leaked full sentinel: %q", string(gen1Bytes))
+	}
+	stGen1 := readStatusJSON(t, jobStatusPath)
+
+	// Tick 2: second half completes sentinel; gen 2 must mask the full sentinel.
+	jobProc.buffer.Append("stdout", []byte(sentinel[14:]+" suffix\n"))
+	testutil.FailErr(t, "tick 2", reg.Output.publishLiveOutput(ctx, jobProc, false))
+	gen2Bytes, err := os.ReadFile(jobOutPath)
+	testutil.FailErr(t, "read gen 2", err)
+	if strings.Contains(string(gen2Bytes), sentinel) {
+		t.Fatalf("gen 2 leaked full sentinel: %q", string(gen2Bytes))
+	}
+	if !strings.Contains(string(gen2Bytes), "prefix ") || !strings.Contains(string(gen2Bytes), " suffix\n") {
+		t.Fatalf("gen 2 lost surrounding text: %q", string(gen2Bytes))
+	}
+	stGen2 := readStatusJSON(t, jobStatusPath)
+	if stGen2.Generation <= stGen1.Generation {
+		t.Fatalf("expected generation to advance: %d <= %d", stGen2.Generation, stGen1.Generation)
+	}
+	verifyFileDigest(t, jobOutPath, stGen2.Files["output.txt"], stGen2.Generation)
 }

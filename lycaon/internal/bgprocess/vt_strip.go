@@ -18,6 +18,13 @@ const (
 	vtStringEsc // saw ESC inside DCS/SOS/PM/APC
 )
 
+// VTSnapshot captures the parser state at a stream offset so VT stripping
+// stays accurate even after earlier bytes are evicted from the ring buffer.
+type VTSnapshot struct {
+	state     vtState
+	pendingCR bool
+}
+
 // VTStripper strips ANSI/VT control sequences statefully across arbitrary chunk
 // boundaries while preserving split multibyte UTF-8 sequences.
 type VTStripper struct {
@@ -26,6 +33,20 @@ type VTStripper struct {
 	utf8Buf     [utf8.UTFMax]byte
 	utf8Len     int
 	strippedAny bool
+}
+
+// NewVTStripperFrom creates a VTStripper initialized at a previously captured
+// stream-boundary state (for example, at the head of an evicted ring buffer).
+func NewVTStripperFrom(snap VTSnapshot) *VTStripper {
+	return &VTStripper{
+		state:     snap.state,
+		pendingCR: snap.pendingCR,
+	}
+}
+
+// Snapshot returns the current parser state for recording at chunk boundaries.
+func (s *VTStripper) Snapshot() VTSnapshot {
+	return VTSnapshot{state: s.state, pendingCR: s.pendingCR}
 }
 
 // Write feeds a chunk of PTY bytes and returns the stripped UTF-8 text emitted
@@ -61,11 +82,19 @@ func (s *VTStripper) StrippedAny() bool {
 	return s.strippedAny
 }
 
-// StripVT strips VT control sequences from text in one pass. When eof is false,
-// an incomplete trailing escape sequence or partial UTF-8 rune is held back
-// rather than emitted partially.
+// StripVT strips VT control sequences from text starting in ground state.
 func StripVT(text string, eof bool) (string, bool) {
-	var st VTStripper
+	return StripVTFrom(VTSnapshot{}, text, eof)
+}
+
+// StripVTFrom strips VT control sequences from text starting from snap. When
+// eof is false, an incomplete trailing escape sequence or partial UTF-8 rune
+// is held back rather than emitted partially.
+func StripVTFrom(snap VTSnapshot, text string, eof bool) (string, bool) {
+	st := NewVTStripperFrom(snap)
+	if snap.state != vtGround || snap.pendingCR {
+		st.strippedAny = true
+	}
 	out := st.Write([]byte(text))
 	if eof {
 		out += st.Flush()
