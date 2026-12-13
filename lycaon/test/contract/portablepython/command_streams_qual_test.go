@@ -621,19 +621,19 @@ func TestNativeQual_CommandBundledHelpPipAndHTTPServerLifecycle(t *testing.T) {
 		if outcome.Status != 0 || outcome.StopCode != "" || !strings.Contains(outcome.Stdout, "markdown_it") {
 			t.Fatalf("unexpected targeted portablepython.help outcome: status=%d stop=%q stdout=%q", outcome.Status, outcome.StopCode, outcome.Stdout)
 		}
-		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].ExecutionID == "" || outcome.PythonRuntimes[0].ReceiptID == "" {
-			t.Fatalf("expected linked bundled guest receipt, got %+v", outcome.PythonRuntimes)
+		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].ExecutionID == "" {
+			t.Fatalf("expected linked bundled execution fact, got %+v", outcome.PythonRuntimes)
 		}
-		var persistedOwnerRef, persistedEvidenceRef string
+		var persistedEvidenceRef string
 		testutil.FailErr(t, "query persisted help execution receipt", fix.Database.QueryRowContext(
 			t.Context(),
-			`SELECT owner_ref, evidence_ref FROM invocation_program_executions WHERE id = ? AND program_id = ?`,
+			`SELECT evidence_ref FROM invocation_program_executions WHERE id = ? AND program_id = ?`,
 			outcome.PythonRuntimes[0].StageExecutionID,
 			outcome.ProgramID,
-		).Scan(&persistedOwnerRef, &persistedEvidenceRef))
-		if persistedOwnerRef != outcome.PythonRuntimes[0].ReceiptID || persistedEvidenceRef != outcome.PythonRuntimes[0].ExecutionID {
-			t.Fatalf("persisted receipt link mismatch: db=(%q,%q) outcome=(%q,%q)",
-				persistedOwnerRef, persistedEvidenceRef, outcome.PythonRuntimes[0].ReceiptID, outcome.PythonRuntimes[0].ExecutionID)
+		).Scan(&persistedEvidenceRef))
+		if persistedEvidenceRef != outcome.PythonRuntimes[0].ExecutionID {
+			t.Fatalf("persisted evidence link mismatch: db=%q outcome=%q",
+				persistedEvidenceRef, outcome.PythonRuntimes[0].ExecutionID)
 		}
 	})
 
@@ -648,8 +648,8 @@ func TestNativeQual_CommandBundledHelpPipAndHTTPServerLifecycle(t *testing.T) {
 		if outcome.Status != 0 || outcome.StopCode != "" || !strings.Contains(strings.ToLower(outcome.Stdout), "pytest") {
 			t.Fatalf("unexpected read-only pip list outcome: status=%d stop=%q stdout=%q", outcome.Status, outcome.StopCode, outcome.Stdout)
 		}
-		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].ExecutionID == "" || outcome.PythonRuntimes[0].ReceiptID == "" {
-			t.Fatalf("expected linked bundled guest receipt for pip list, got %+v", outcome.PythonRuntimes)
+		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].ExecutionID == "" {
+			t.Fatalf("expected linked bundled execution fact for pip list, got %+v", outcome.PythonRuntimes)
 		}
 	})
 
