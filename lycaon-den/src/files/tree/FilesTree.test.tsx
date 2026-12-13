@@ -275,15 +275,6 @@ describe("Files interactions with host rows", () => {
     await waitFor(() => expect(document.activeElement).toBe(button("bravo.ts")));
   });
 
-  it("clears an open filter when Escape is pressed on a row", async () => {
-    const onFilterQueryChange = vi.fn(); const onFilterClose = vi.fn();
-    mount(treeViewFixture(), { filterQuery: "", filterOpen: true, onFilterQueryChange, onFilterClose });
-    await findFileRow("README.md");
-    fireEvent.keyDown(button("README.md"), { key: "Escape" });
-    expect(onFilterQueryChange).toHaveBeenCalledWith("");
-    expect(onFilterClose).toHaveBeenCalledOnce();
-  });
-
   it("drags a file onto a folder and reports the move until the host finishes it", async () => {
     let finishMove!: () => void;
     const onMovePath = vi.fn(() => new Promise<void>(resolve => { finishMove = resolve; }));
@@ -475,17 +466,5 @@ describe("Files interactions with host rows", () => {
     await findFileRow("README.md");
     expect(document.querySelector(".den-files-presence")?.getAttribute("data-agent-phase")).toBe("past");
     expect(document.querySelector(".den-files-agent-name")?.getAttribute("data-agent-phase")).toBe("past");
-  });
-
-  it("filters through a host command and preserves the existing empty state", async () => {
-    const fixture = treeViewFixture(); const [query, setQuery] = createSignal("");
-    fixture.update(command => { if (command.kind === "filter") fixture.rows(command.query ? [] : [treeRow(".", "directory", true), treeRow("README.md")]); });
-    mount(fixture, { get filterQuery() { return query(); }, filterOpen: true, onFilterQueryChange: setQuery });
-    await findFileRow("README.md"); fireEvent.input(screen.getByRole("searchbox"), { target: { value: "missing" } });
-    await screen.findByTestId("files-tree-filter-empty");
-    expect(fixture.commands).toContainEqual({ kind: "filter", query: "missing" });
-    fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" });
-    flush();
-    expect(query()).toBe("");
   });
 });

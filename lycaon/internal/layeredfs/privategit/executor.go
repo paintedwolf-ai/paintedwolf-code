@@ -13,21 +13,16 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
-// GitExecutor executes write-leg repository operations against a view's private Git state
-// while enforcing egress/remote policy and syncing working-tree mutations.
+// GitExecutor executes host repository operations against a view's private Git state and syncs
+// working-tree mutations. It never reaches a remote: Git refuses every transport it runs.
 type GitExecutor struct {
 	mgr    *Manager
 	viewID string
-	policy RemotePolicy
 }
 
-// NewGitExecutor constructs a GitExecutor for viewID with the given RemotePolicy.
-func NewGitExecutor(mgr *Manager, viewID string, policy RemotePolicy) *GitExecutor {
-	return &GitExecutor{
-		mgr:    mgr,
-		viewID: viewID,
-		policy: policy,
-	}
+// NewGitExecutor constructs a GitExecutor for viewID.
+func NewGitExecutor(mgr *Manager, viewID string) *GitExecutor {
+	return &GitExecutor{mgr: mgr, viewID: viewID}
 }
 
 // Run executes a Git command in repoRel ("." for primary repo or submodule path) within the view.
@@ -75,11 +70,6 @@ func executeViewGitCommand(
 		privGitDir = filepath.Join(targetWT, ".git")
 	}
 
-	normalizedArgs, err := prepareAndAuthorizeGitArgs(ctx, view, targetWT, privGitDir, e.policy, args)
-	if err != nil {
-		return "", err
-	}
-
 	if err := syncViewGitOverlay(view); err != nil {
 		return "", err
 	}
@@ -88,26 +78,26 @@ func executeViewGitCommand(
 	}
 	beforeTree := captureWorktreeMutationBaseline(view, targetWT)
 	execDir := targetWT
-	execArgs := normalizedArgs
+	execArgs := args
 	if privGitDir != filepath.Join(targetWT, ".git") {
 		execDir = filepath.Dir(privGitDir)
 		_, _, _ = gitexec.Run(ctx, execDir, []string{"-C", targetWT, "--git-dir=" + privGitDir, "--work-tree=" + targetWT, "update-index", "-q", "--refresh"}, gitexec.Opts{
 			Profile: gitexec.ProfileHermetic,
 		})
-		execArgs = append([]string{"-C", targetWT, "--git-dir=" + privGitDir, "--work-tree=" + targetWT}, normalizedArgs...)
+		execArgs = append([]string{"-C", targetWT, "--git-dir=" + privGitDir, "--work-tree=" + targetWT}, args...)
 	}
 	privObjDir := filepath.Join(privGitDir, "objects")
 	beforeObjBytes := measureDirBytes(privObjDir)
 
 	out, code, runErr := gitexec.Run(ctx, execDir, execArgs, gitexec.Opts{
 		Profile: gitexec.ProfileHermetic,
+		Offline: true,
 		Identity: &gitexec.Identity{
 			Name:      "Painted Wolf Worker",
 			Email:     "worker@paintedwolf.dev",
 			Timestamp: time.Now(),
 		},
 		ExtraConfig: []string{
-			"protocol.file.allow=always",
 			"repack.writeBitmaps=false",
 			"gc.auto=0",
 		},
@@ -119,7 +109,7 @@ func executeViewGitCommand(
 	}
 
 	if runErr != nil || code != 0 {
-		return string(out), fmt.Errorf("git %v failed (exit %d): %w: %s", normalizedArgs, code, runErr, strings.TrimSpace(string(out)))
+		return string(out), fmt.Errorf("git %v failed (exit %d): %w: %s", args, code, runErr, strings.TrimSpace(string(out)))
 	}
 
 	syncErr := syncWorktreeMutationsToCore(view, repoRel, beforeTree)

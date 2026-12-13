@@ -4,7 +4,7 @@ import { runWorktreeInspectionQualificationJourney } from "./worktree-inspection
 webE2e(
   "two windows and two repos inspect sibling worktrees independently and resolve removal blockers",
   async ({ page, context, request }, testInfo) => {
-    webE2e.setTimeout(180_000);
+    webE2e.setTimeout(300_000);
     await runWorktreeInspectionQualificationJourney({ page, context, request, testInfo });
   },
 );

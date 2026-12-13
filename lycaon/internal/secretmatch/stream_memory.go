@@ -63,6 +63,12 @@ type StreamSpan struct{ InputStart, InputEnd, OutputStart, OutputEnd int64 }
 // Source-owned evidence and static catalog storage remain owned by their source.
 type StreamBounds struct{ InputBytes, OutputBytes, MemoryBytes, DetectorWork int64 }
 
+// Production stream screening grants every caller this working memory and per-pass detector work.
+const (
+	StreamMemoryBytes  int64 = 32 << 20
+	StreamDetectorWork int64 = 1 << 30
+)
+
 // StreamResult describes exact transferred bytes, including partial terminal work.
 type StreamResult struct {
 	InputBytes, OutputBytes int64

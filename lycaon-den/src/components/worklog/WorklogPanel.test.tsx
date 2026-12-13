@@ -165,6 +165,7 @@ describe("WorklogPanel", () => {
         board={board}
         workers={[
           {
+            label: "implementer",
             id: "job-a",
             child_session_id: "child-a",
             parent_session_id: "parent-a",

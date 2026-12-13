@@ -3,6 +3,8 @@ package detectionpack
 import (
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/egressproxy"
 )
 
 // Structured consequence / presence vocabularies projected onto tool_exec events.
@@ -49,9 +51,14 @@ var allowedPresence = map[string]struct{}{
 	PresenceTrue: {}, PresenceFalse: {}, PresenceUnknown: {},
 }
 
-var allowedEgressTransport = map[string]struct{}{
-	"http_request": {}, "http_connect": {}, "socks_tcp": {},
-}
+var allowedEgressTransport = func() map[string]struct{} {
+	transports := egressproxy.AllTransports()
+	m := make(map[string]struct{}, len(transports))
+	for _, t := range transports {
+		m[string(t)] = struct{}{}
+	}
+	return m
+}()
 
 var allowedEgressOrigin = map[string]struct{}{
 	"confined_proxy": {}, "attributed_host": {},

@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import select
 import signal
+import socket
 import sys
 import tempfile
 import time
@@ -43,14 +44,14 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
     cannot delay the outcome.
     """
     output_read, output_write = os.pipe()
-    ready_read, ready_write = os.pipe()
+    launch, child_launch = socket.socketpair()
     pid = os.fork()
     if pid == 0:
         try:
             os.close(output_read)
-            os.close(ready_write)
+            launch.close()
             # Fork events are watched from before the binary's first instruction.
-            os.read(ready_read, 1)
+            child_launch.recv(1)
             os.dup2(output_write, 1)
             os.dup2(output_write, 2)
             # An inherited file identifies descendants even after they leave the group.
@@ -59,7 +60,7 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
         finally:
             os._exit(127)
     os.close(output_write)
-    os.close(ready_read)
+    child_launch.close()
     watch = None
     if observe_forks:
         watch = select.kqueue()
@@ -67,7 +68,7 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
                                      flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
                                      fflags=select.KQ_NOTE_FORK)], 0, 0)
     running = True
-    monitor = Monitor(pid, resource_limit) if resource_limit and Path("/proc").is_dir() else None
+    monitor = None
 
     def forward(number, _frame):
         if running:
@@ -75,8 +76,7 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
 
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGQUIT, signal.SIGHUP, signal.SIGUSR1):
         signal.signal(signum, forward)
-    os.write(ready_write, b"x")
-    os.close(ready_write)
+    launch.sendall(b"x")
     captured, forked, status, open_output = bytearray(), False, None, True
 
     def drain_forks():
@@ -97,12 +97,19 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
 
     while status is None:
         sources = [output_read] if open_output else []
+        if launch.fileno() >= 0:
+            sources.append(launch)
         if watch is not None:
             sources.append(watch.fileno())
         try:
             readable, _, _ = select.select(sources, [], [], 0.2)
         except InterruptedError:
             readable = []
+        if launch in readable:
+            # The non-inheritable child endpoint closes when exec replaces the wrapper image.
+            launch.close()
+            if resource_limit and Path("/proc").is_dir():
+                monitor = Monitor(pid, resource_limit)
         if watch is not None and watch.fileno() in readable:
             drain_forks()
         if open_output and output_read in readable:
@@ -122,6 +129,7 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
     while open_output and select.select([output_read], [], [], 0)[0]:
         read_output()
     os.close(output_read)
+    launch.close()
     memory = monitor.finalize() if monitor else None
     return status, bytes(captured), observed, monitor.violation if monitor else None, leaked, memory
 

@@ -2,6 +2,7 @@ package secretcap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -42,10 +43,10 @@ func isJarOrigin(origin string) bool {
 	return origin == OriginCookieJar || origin == OriginTokenJar
 }
 
-func (s *repository) scopeVariables(ctx context.Context, projectID, scope, chatSessionID string) (map[string]string, error) {
+func scopeVariables(ctx context.Context, q *db.Queries, projectID, scope, chatSessionID string) (map[string]string, error) {
 	occupied := map[string]string{}
 	if scope == ScopeProject {
-		rows, err := s.queries.ListProjectScopeSecretVariables(ctx, projectID)
+		rows, err := q.ListProjectScopeSecretVariables(ctx, projectID)
 		if err != nil {
 			return nil, err
 		}
@@ -54,7 +55,7 @@ func (s *repository) scopeVariables(ctx context.Context, projectID, scope, chatS
 		}
 		return occupied, nil
 	}
-	rows, err := s.queries.ListChatScopeSecretVariables(ctx, db.ListChatScopeSecretVariablesParams{
+	rows, err := q.ListChatScopeSecretVariables(ctx, db.ListChatScopeSecretVariablesParams{
 		ProjectID:     projectID,
 		ChatSessionID: nullable(chatSessionID),
 	})
@@ -80,7 +81,7 @@ func (s *repository) resolveVariableForCreate(ctx context.Context, req PutReques
 	if isJarOrigin(req.Origin) {
 		return "", nil
 	}
-	occupied, err := s.scopeVariables(ctx, req.ProjectID, req.Scope, req.ChatSessionID)
+	occupied, err := scopeVariables(ctx, s.queries, req.ProjectID, req.Scope, req.ChatSessionID)
 	if err != nil {
 		return "", err
 	}
@@ -121,7 +122,7 @@ func (s *Service) CheckVariableAvailable(ctx context.Context, projectID, chatSes
 	if scope == "" {
 		scope = ScopeChat
 	}
-	occupied, err := s.repository.scopeVariables(ctx, strings.TrimSpace(projectID), scope, strings.TrimSpace(chatSessionID))
+	occupied, err := scopeVariables(ctx, s.repository.queries, strings.TrimSpace(projectID), scope, strings.TrimSpace(chatSessionID))
 	if err != nil {
 		return err
 	}
@@ -210,18 +211,31 @@ func (s *Service) RevokeByVariable(ctx context.Context, projectID, chatSessionID
 	return s.RevokeByAgent(ctx, projectID, chatSessionID, binding.Reference)
 }
 
-func isVariableUniqueConstraintError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "UNIQUE constraint failed") && strings.Contains(msg, "managed_secrets.variable")
-}
+// errVariableHeld and errOperationHeld report a unique key another record
+// already holds, read inside the insert's transaction.
+var (
+	errVariableHeld  = errors.New("variable is already held in this scope")
+	errOperationHeld = errors.New("operation id is already recorded")
+)
 
-func isOperationIDUniqueConstraintError(err error) bool {
-	if err == nil {
-		return false
+// claimUniqueKeys refuses an insert whose variable or operation id is held.
+// The unique indexes stay as the backstop.
+func claimUniqueKeys(ctx context.Context, q *db.Queries, req PutRequest) error {
+	if req.Variable != "" {
+		occupied, err := scopeVariables(ctx, q, req.ProjectID, req.Scope, req.ChatSessionID)
+		if err != nil {
+			return err
+		}
+		if _, held := occupied[req.Variable]; held {
+			return errVariableHeld
+		}
 	}
-	msg := err.Error()
-	return strings.Contains(msg, "UNIQUE constraint failed") && strings.Contains(msg, "managed_secrets.operation_id")
+	if req.OperationID != "" {
+		if _, held, err := operationRow(ctx, q, req); err != nil {
+			return err
+		} else if held {
+			return errOperationHeld
+		}
+	}
+	return nil
 }

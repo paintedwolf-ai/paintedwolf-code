@@ -9,6 +9,7 @@ import { ContextDrawerHost } from "../shell/ContextDrawer.tsx";
 const worker = {
   id: "job-1",
   parent_session_id: "sess-1",
+  label: "implementer",
   agent_type: "implementer",
   status: "running" as const,
   brief: "Build the adventure game",

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -25,14 +26,14 @@ func TestBuildPublishesDeclaredOAREventThroughAcquiredStream(t *testing.T) {
 	stream, unsubscribe, err := app.Events.Subscribe(t.Context(), events.Subscription{Project: testdbseed.DefaultProjectID, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe host stream", err)
 	defer unsubscribe()
-	rule := &oar.Rule{SpecVersion: "1.0", Namespace: "bootstrap.test", ID: "PUBLISH_EVENT", Kind: oar.KindPolicy, Anchor: oar.AnchorCoordinatorPostTurn, When: "true", Effect: oar.EffectWarn, Enforcement: "enforce", OnError: "fail_closed", OnFire: []oar.OnFireAction{oar.OnFirePublishEvent}}
+	rule := &oar.Rule{SpecVersion: "1.0", Namespace: "bootstrap.test", ID: "PUBLISH_EVENT", Kind: oar.KindPolicy, Anchor: oar.AnchorCoordinatorPostTurn, When: "true", Effect: oarcore.EffectWarn, Enforcement: "enforce", OnError: "fail_closed", OnFire: []oar.OnFireAction{oar.OnFirePublishEvent}}
 	pipeline := app.Sessions.Manager.ToolPolicy.Pipeline
 	pipeline.SetRuleSetFor(func(_ context.Context, _ string) *oar.RuleSet { return oar.NewRuleSet([]*oar.Rule{rule}) })
 	facts := oar.NewGuardContext()
 	facts.Session.SessionID = session.ID
 	result, err := pipeline.Evaluate(t.Context(), oar.StagePostTurn, facts)
 	testutil.FailErr(t, "fire declared host event", err)
-	if len(result.PublishedEvents) != 1 || result.Decision == nil || result.Decision.Code != rule.ID || result.Decision.Rule != rule.Qualified() || result.Decision.Effect != oar.EffectWarn {
+	if len(result.PublishedEvents) != 1 || result.Decision == nil || result.Decision.Code != rule.ID || result.Decision.Rule != rule.Qualified() || result.Decision.Effect != oarcore.EffectWarn {
 		t.Fatalf("declared event was not applied: %#v", result)
 	}
 	for {

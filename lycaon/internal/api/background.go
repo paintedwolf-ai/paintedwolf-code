@@ -28,6 +28,9 @@ func (s *Server) StopBackground(ctx context.Context) {
 		s.repoProvider.Stop()
 	}
 	s.Sources.Watch.Stop(ctx)
+	if s.releaseCatalogAttachments != nil {
+		s.releaseCatalogAttachments()
+	}
 }
 
 // WaitForBackground drains every host background participant until a pass

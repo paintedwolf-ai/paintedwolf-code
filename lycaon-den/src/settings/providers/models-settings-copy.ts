@@ -84,7 +84,7 @@ export const MODELS_SETTINGS_COPY = {
     "This endpoint is on this machine, though a local proxy can still forward requests elsewhere.",
   secretScreenTrustRemoteNote: "This endpoint is not on this machine.",
   removeProvider: "Remove AI provider",
-  includedProviderBadge: "Included",
+  includedProviderBadge: "Local",
   includedProviderHint:
     "Runs on this device. No per-token charges.",
   instanceCount: (n: number) => `${n} instance${n === 1 ? "" : "s"}`,
@@ -165,7 +165,7 @@ export const MODELS_SETTINGS_COPY = {
   liteSlotLabel: "Summarizer",
   /** Wraps the unset label: the hint names it as the picker shows it. */
   summarizerModelHintLead: "Optional override for compaction, context diet, and web search seeding.",
-  summarizerModelHintTail: "uses the included model when available, otherwise your default model.",
+  summarizerModelHintTail: "uses the local model when available, otherwise your default model.",
   modelPolicyEmpty:
     "Configure at least one provider in Settings → AI providers, then choose models here.",
   workerSectionTitle: "Workers",

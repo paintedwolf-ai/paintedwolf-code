@@ -81,7 +81,14 @@ type Request struct {
 	// GrantedWriteRoots are reviewed write-root leases for this action. They
 	// expand the write profile without becoming attached jail identity.
 	GrantedWriteRoots []string
-	ReadRoots         []string
+	// GrantedWriteFiles are reviewed ordinary literal file write grants.
+	GrantedWriteFiles []string
+	// GrantedReadRoots are reviewed tree read grants; unlike ReadRoots they do
+	// not add a write denial over writable ancestors.
+	GrantedReadRoots []string
+	// GrantedReadFiles are reviewed ordinary literal file read grants.
+	GrantedReadFiles []string
+	ReadRoots        []string
 	// ReadDenyPaths are host-resolved per-action exclusions.
 	ReadDenyPaths []string
 	// View is a host fact about the live views, not reviewed authority, so a view starting between
@@ -127,6 +134,9 @@ type preparedRequest struct {
 	SessionScratchRoot string
 	// Validate every granted write root at the confinement boundary.
 	GrantedWriteRoots     []string
+	GrantedWriteFiles     []string
+	GrantedReadRoots      []string
+	GrantedReadFiles      []string
 	ReadRoots             []string
 	ReadDenyPaths         []string
 	View                  ViewBoundary
@@ -190,6 +200,12 @@ func prepareRequest(req Request) (preparedRequest, error) {
 	if err := ValidateGrantedWriteRoots(grantedWriteRoots); err != nil {
 		return preparedRequest{}, err
 	}
+	grantedWriteFiles := normalizePathList(req.GrantedWriteFiles)
+	if err := ValidateGrantedWriteRoots(grantedWriteFiles); err != nil {
+		return preparedRequest{}, err
+	}
+	grantedReadRoots := normalizePathList(req.GrantedReadRoots)
+	grantedReadFiles := normalizePathList(req.GrantedReadFiles)
 	readRoots := normalizePathList(append(append([]string(nil), req.ReadRoots...), req.SessionOutputRoot))
 	readDenyPaths := normalizePathList(req.ReadDenyPaths)
 	serviceGrants, servicePaths := hostServiceAdmissions(req.HostServices)
@@ -237,6 +253,9 @@ func prepareRequest(req Request) (preparedRequest, error) {
 		Roots:                 roots,
 		SessionScratchRoot:    sessionScratchRoot,
 		GrantedWriteRoots:     grantedWriteRoots,
+		GrantedWriteFiles:     grantedWriteFiles,
+		GrantedReadRoots:      grantedReadRoots,
+		GrantedReadFiles:      grantedReadFiles,
 		ReadRoots:             readRoots,
 		ReadDenyPaths:         readDenyPaths,
 		View:                  req.View.normalized(),

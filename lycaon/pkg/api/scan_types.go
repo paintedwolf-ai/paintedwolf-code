@@ -120,24 +120,6 @@ func FindingLevelAtOrAbove(level, floor FindingLevel) bool {
 	return FindingLevelRank(level) <= FindingLevelRank(floor)
 }
 
-// ParseFindingLevel normalizes gate args to the wire enum.
-func ParseFindingLevel(raw string) FindingLevel {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "critical", "crit":
-		return FindingLevelCritical
-	case "high":
-		return FindingLevelHigh
-	case "medium", "med", "warning", "warn":
-		return FindingLevelMedium
-	case "low":
-		return FindingLevelLow
-	case "info":
-		return FindingLevelInfo
-	default:
-		return FindingLevelHigh
-	}
-}
-
 // DefaultFindingLevelBucketKeys returns histogram keys for compare response maps.
 // Levels, including unknown, come from the wire enum.
 func DefaultFindingLevelBucketKeys() []string {

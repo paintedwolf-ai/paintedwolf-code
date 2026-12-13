@@ -62,7 +62,7 @@ function FindRoot(props: { children: JSX.Element }) {
 describe("tool body find + collapsed reveal", () => {
   it("matches collapsed body text and reports collapsed count without expanding", async () => {
     render(() => (
-      <ToolPartShell part={part()} layout="chat" sessionId="s1">
+      <ToolPartShell part={part()} sessionId="s1">
         <p>TOOL_BODY_FIND_NEEDLE content</p>
       </ToolPartShell>
     ));
@@ -80,7 +80,7 @@ describe("tool body find + collapsed reveal", () => {
 
   it("expands on first next, restores on close", async () => {
     render(() => (
-      <ToolPartShell part={part()} layout="chat" sessionId="s1">
+      <ToolPartShell part={part()} sessionId="s1">
         <p>TOOL_BODY_FIND_NEEDLE content</p>
       </ToolPartShell>
     ));
@@ -151,11 +151,10 @@ describe("tool body find + collapsed reveal", () => {
         <ActivitySpanCard
           label="read"
           entries={entries}
-          layout="chat"
           sessionId="s1"
           entryKey="r1"
           renderToolEntry={(toolPart) => (
-            <ToolPartCard part={toolPart()} layout="chat" sessionId="s1" />
+            <ToolPartCard part={toolPart()} sessionId="s1" />
           )}
         />
       </FindRoot>
@@ -193,7 +192,7 @@ describe("tool body find + collapsed reveal", () => {
   it("opens linked inline output from a collapsed action card", async () => {
     const sink = vi.fn();
     registerOpenFilesSurfaceSink(sink);
-    render(() => <FindRoot><ToolPartCard part={part()} layout="chat" sessionId="s1" projectId="project" /></FindRoot>);
+    render(() => <FindRoot><ToolPartCard part={part()} sessionId="s1" projectId="project" /></FindRoot>);
     openFind();
     setFindQuery("TOOL_BODY_FIND_NEEDLE");
     expect(findController.collapsedCount()).toBeGreaterThan(0);
@@ -259,11 +258,10 @@ describe("tool body find + collapsed reveal", () => {
           <ActivitySpanCard
             label="read"
             entries={entries}
-            layout={layout}
             sessionId="s-fold"
             entryKey={`fold-${layout}`}
             renderToolEntry={(toolPart) => (
-              <ToolPartCard part={toolPart()} layout={layout} sessionId="s-fold" projectId="proj-1" />
+              <ToolPartCard part={toolPart()} sessionId="s-fold" projectId="proj-1" />
             )}
           />
         </FindRoot>
@@ -351,7 +349,6 @@ describe("tool body find + collapsed reveal", () => {
       <FindRoot>
         <ToolPartCard
           part={directPart}
-          layout="chat"
           sessionId="s-direct"
           projectId="proj-1"
           client={client}
@@ -446,7 +443,6 @@ describe("tool body find + collapsed reveal", () => {
       <FindRoot>
         <ToolPartCard
           part={cmdPart}
-          layout="chat"
           sessionId="s-cmd"
           projectId="proj-1"
           client={client}

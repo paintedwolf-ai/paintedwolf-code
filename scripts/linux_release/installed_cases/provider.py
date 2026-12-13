@@ -20,6 +20,22 @@ def gui_endpoint(port: int) -> str:
     return f'http://127.0.0.1:{port}/v1'
 
 
+def _request_shape(request) -> dict | None:
+    if not isinstance(request, dict):
+        return None
+    messages, tools = request.get('messages'), request.get('tools')
+    return {
+        'model_matches': request.get('model') == MODEL,
+        'stream': bool(request.get('stream', False)),
+        'roles': [row.get('role') for row in messages if isinstance(row, dict)][:64]
+        if isinstance(messages, list) else None,
+        'tools': sorted(row['function']['name'] for row in tools
+                        if isinstance(row, dict) and isinstance(row.get('function'), dict)
+                        and isinstance(row['function'].get('name'), str))[:64]
+        if isinstance(tools, list) else None,
+    }
+
+
 class ProviderFixture:
     def __init__(self, calls: list[dict]):
         if not calls or len(calls) > 16:
@@ -32,6 +48,11 @@ class ProviderFixture:
         self.observations = []
         self.discovery_observations = []
         self.errors = []
+        # Shape of each refused completion request: its tools, message roles and streaming mode.
+        self.refusals = []
+        # When set, a request that offers no tools (a utility call such as a session title) is answered
+        # and recorded with utility=True instead of refused.
+        self.answers_utility = False
         self.lock = threading.Lock()
         self.server = None
         self.thread = None
@@ -57,6 +78,16 @@ class ProviderFixture:
                      if isinstance(row, dict) and row.get('type') == 'function'
                      and isinstance(row.get('function'), dict)
                      and isinstance(row['function'].get('name'), str)}
+        if not available and self.answers_utility:
+            with self.lock:
+                if len(self.observations) >= 64:
+                    raise ValueError('fixture request bound exceeded')
+                self.observations.append({'model': MODEL, 'roles': [row['role'] for row in messages],
+                                          'tools': [], 'completed': False, 'utility': True})
+            return {'id': 'qualification-utility', 'object': 'chat.completion', 'created': 1, 'model': MODEL,
+                    'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': 'Fixture session'},
+                                 'finish_reason': 'stop'}],
+                    'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}}
         def _is_trailing_visual_projection(idx: int) -> bool:
             if idx != len(messages) - 1 or idx < 1 or messages[idx]['role'] != 'user':
                 return False
@@ -140,7 +171,12 @@ class ProviderFixture:
         matched_ids = candidate_matches[0] if len(candidate_matches) == 1 else []
         finished = bool(matched_ids)
         message = {'role': 'assistant', 'content': 'Fixture complete.' if finished else None}
-        if not finished:
+        # The installed GUI also issues text-only utility requests for names. They never settle tool calls.
+        text_only = self.gui_purpose and not tools and all(
+            row['role'] in {'system', 'developer', 'user'} and not row.get('tool_calls') for row in messages)
+        if text_only:
+            message['content'] = 'Installed qualification'
+        if not finished and not text_only:
             if not all(call['name'] in available for call in self.calls):
                 raise ValueError('required fixture tools were not offered by the installed host')
             message['tool_calls'] = [
@@ -151,13 +187,19 @@ class ProviderFixture:
             if len(self.observations) >= 64:
                 raise ValueError('fixture request bound exceeded')
             self.observations.append({'model': MODEL, 'roles': [row['role'] for row in messages],
-                                      'tools': sorted(available), 'completed': finished,
+                                      'tools': sorted(available), 'completed': finished, 'text_only': text_only,
                                       'matched_tool_call_ids': matched_ids,
                                       'matched_tool_names': expected_names if finished else []})
         return {'id': 'qualification-completion', 'object': 'chat.completion', 'created': 1,
                 'model': MODEL, 'choices': [{'index': 0, 'message': message,
-                'finish_reason': 'stop' if finished else 'tool_calls'}],
+                'finish_reason': 'tool_calls' if 'tool_calls' in message else 'stop'}],
                 'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}}
+
+    def stream_choices(self, choice):
+        delta = choice['message'].copy()
+        if 'tool_calls' in delta:
+            delta['tool_calls'] = [dict(row, index=i) for i, row in enumerate(delta['tool_calls'])]
+        yield {'index': 0, 'delta': delta, 'finish_reason': choice['finish_reason']}
 
     def __enter__(self):
         fixture = self
@@ -194,6 +236,7 @@ class ProviderFixture:
 
             def do_POST(self):
                 self.connection.settimeout(10)
+                request = None
                 try:
                     length = int(self.headers.get('Content-Length', '0'))
                     if self.path != '/v1/chat/completions' or not 0 < length <= LIMIT:
@@ -207,22 +250,24 @@ class ProviderFixture:
                     completion = fixture.completion(request)
                     if not request.get('stream', False):
                         return self.respond(200, completion)
-                    choice = completion['choices'][0]
-                    delta = choice['message'].copy()
-                    if 'tool_calls' in delta:
-                        delta['tool_calls'] = [dict(row, index=i) for i, row in enumerate(delta['tool_calls'])]
-                    chunk = {**completion, 'object': 'chat.completion.chunk',
-                             'choices': [{'index': 0, 'delta': delta, 'finish_reason': choice['finish_reason']}]}
-                    raw = ('data: ' + json.dumps(chunk) + '\n\ndata: [DONE]\n\n').encode()
                     self.send_response(200)
                     self.send_header('Content-Type', 'text/event-stream')
-                    self.send_header('Content-Length', str(len(raw)))
                     self.end_headers()
-                    self.wfile.write(raw)
-                except (ValueError, TypeError, OSError) as exc:
+                    for choice in fixture.stream_choices(completion['choices'][0]):
+                        chunk = {**completion, 'object': 'chat.completion.chunk', 'choices': [choice]}
+                        self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
+                        self.wfile.flush()
+                    self.wfile.write(b'data: [DONE]\n\n')
+                except (ValueError, TypeError, OSError) as error:
+                    allowed = {'fixture request boundary refused', 'fixture request was truncated',
+                               'required fixture tools were not offered by the installed host',
+                               'fixture received a foreign model request', 'fixture request bound exceeded',
+                               'fixture requires structured chat messages and tools', 'fixture received malformed chat messages'}
+                    reason = str(error) if str(error) in allowed else type(error).__name__
                     with fixture.lock:
                         if len(fixture.errors) < 16:
-                            fixture.errors.append(type(exc).__name__)
+                            fixture.errors.append(reason)
+                            fixture.refusals.append(_request_shape(request))
                     self.respond(400, {'error': 'fixture-request-refused'})
 
         # The kernel picks a free loopback port; the GUI case types the bound

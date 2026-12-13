@@ -65,6 +65,7 @@ func (s *indexStore) restoreStructure(ctx context.Context) (bool, []string) {
 		return false, nil
 	}
 	defer releasePublication()
+	var releases deferredCloses
 	s.mu.Lock()
 	if !s.pins.drained && s.structure.id < headGeneration-1 && s.structure.directories.Len() == 0 {
 		generation.id = s.structure.id + 1
@@ -72,11 +73,12 @@ func (s *indexStore) restoreStructure(ctx context.Context) (bool, []string) {
 			generation.verifiedEpoch = verifyEpoch
 		}
 		if err := s.copySpace.ReserveCopy(generation.copyPlan, defaultTreeStorePolicy().maxBytes); err == nil {
-			s.installStructureLocked(generation)
+			releases = s.installStructureLocked(generation)
 			retained = true
 		}
 	}
 	s.mu.Unlock()
+	releases.run()
 	if !retained {
 		return false, nil
 	}

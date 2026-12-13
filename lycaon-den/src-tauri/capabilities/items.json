@@ -16,6 +16,7 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-set-fullscreen",
     "dialog:default",
+    "allow-record-files-transport-failure",
     "allow-read-app-state",
     "allow-patch-app-state",
     "allow-document-outbox",
@@ -54,6 +55,8 @@
     "allow-linux-window-frame",
     "allow-accessibility-preferred-text-size",
     "allow-den-web-engine",
+    "allow-host-conditions",
+    "allow-spinner-rotation",
     "allow-den-announce",
     "allow-system-appearance",
     "allow-shell-command-status"

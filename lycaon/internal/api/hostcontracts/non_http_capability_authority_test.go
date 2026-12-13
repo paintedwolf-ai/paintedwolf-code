@@ -72,7 +72,7 @@ func TestCreateSocketGrantRequiresOneAbsoluteSocketAndProjectID(t *testing.T) {
 		t.Fatalf("project socket grant status %d body %s, want 201", resp.StatusCode, raw)
 	}
 	grants := capabilityAuthorityGrants(t, base)
-	if len(grants) != 1 || grants[0].ProjectID != "proj-unfoldered" || grants[0].ProjectDir != "" || grants[0].ApprovedPath != sock {
+	if len(grants) != 1 || grants[0].ProjectID != "proj-unfoldered" || grants[0].ProjectDir != "" || grants[0].Subject.Title != sock {
 		t.Fatalf("saved project socket grant = %+v, want one grant for proj-unfoldered at %s", grants, sock)
 	}
 }

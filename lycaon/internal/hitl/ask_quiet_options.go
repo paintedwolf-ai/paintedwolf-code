@@ -8,6 +8,19 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 )
 
+func checkpointQuietOptions(action ProposedAction, req CheckpointRequest) []ApprovalOption {
+	skipQuiet := map[string]struct{}{}
+	for _, key := range req.QuietSkipKeys {
+		if key = strings.TrimSpace(key); key != "" {
+			skipQuiet[key] = struct{}{}
+		}
+	}
+	return QuietOptions(action, req.Decision, req.SecretScreen, func(key string) bool {
+		_, ok := skipQuiet[key]
+		return ok
+	})
+}
+
 // QuietOptions suppresses uncovered subjects for this chat; the plan attaches matching authority.
 func QuietOptions(action ProposedAction, decision *gate.Decision, secret *SecretScreen, alreadyQuiet func(key string) bool) []ApprovalOption {
 	if decision == nil {

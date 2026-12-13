@@ -82,7 +82,8 @@ func preparedApprovalKey(action *ProposedAction, plan *ApprovalPlan) string {
 		Action, Session, Call string
 		Subject               ApprovalSubject
 		Reasons               []api.ApprovalGate
-	}{key, action.Scope.SessionID, action.Invocation.ActionID, plan.Subject, plan.Reasons})
+		ApprovalRules         []ApprovalRuleMatch
+	}{key, action.Scope.SessionID, action.Invocation.ActionID, plan.Subject, plan.Reasons, plan.Presentation.ApprovalRules})
 	if err != nil {
 		return ""
 	}

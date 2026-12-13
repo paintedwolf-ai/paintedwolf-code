@@ -30,6 +30,7 @@ var beforeSupervisorSignals = func() {}
 
 type supervisorLaunchResult struct {
 	Errno int `json:"errno"`
+	PID   int `json:"pid,omitempty"`
 }
 
 // supervisorStart is the parent's view of one supervisor's startup report.
@@ -38,22 +39,25 @@ type supervisorStart struct {
 	target      string
 }
 
-func supervisorStartupError(cmd *exec.Cmd) error {
+// supervisorLaunch reads a supervised start's report: the supervisor's PID in
+// its execution namespace, or the target's launch failure. An unsupervised
+// command reports neither.
+func supervisorLaunch(cmd *exec.Cmd) (int, error) {
 	value, ok := supervisorStarts.LoadAndDelete(cmd)
 	if !ok {
-		return nil
+		return 0, nil
 	}
 	start := value.(supervisorStart)
 	defer func() { _ = start.read.Close() }()
 	_ = start.write.Close()
 	var result supervisorLaunchResult
 	if err := json.NewDecoder(start.read).Decode(&result); err != nil {
-		return fmt.Errorf("command supervisor startup: %w", err)
+		return 0, fmt.Errorf("command supervisor startup: %w", err)
 	}
 	if result.Errno != 0 {
-		return &os.PathError{Op: "fork/exec", Path: start.target, Err: syscall.Errno(result.Errno)}
+		return 0, &os.PathError{Op: "fork/exec", Path: start.target, Err: syscall.Errno(result.Errno)}
 	}
-	return nil
+	return max(result.PID, 0), nil
 }
 
 func init() {
@@ -194,9 +198,10 @@ func launchFailure(err error) supervisorLaunchResult {
 	return supervisorLaunchResult{Errno: int(syscall.EIO)}
 }
 
-// reportLaunch answers supervisorStartupError with the target's launch errno.
+// reportLaunch answers supervisorLaunch with the target's launch errno
+// and the supervisor's own PID in its execution namespace.
 func reportLaunch(status io.WriteCloser, started error) error {
-	launch := supervisorLaunchResult{}
+	launch := supervisorLaunchResult{PID: os.Getpid()}
 	if started != nil {
 		launch = launchFailure(started)
 	}
@@ -332,4 +337,17 @@ func startSupervisorTarget(cmd *exec.Cmd, priority ProcessPriority) error {
 		}
 	}
 	return cmd.Start()
+}
+
+// launchTarget names the program a started command runs; a supervised
+// command records its target before the supervisor replaces cmd.Path, and a
+// relayed command carries its target after the relay layout.
+func launchTarget(cmd *exec.Cmd) string {
+	if value, ok := supervisorStarts.Load(cmd); ok {
+		return value.(supervisorStart).target
+	}
+	if relayedCommand(cmd) && len(cmd.Args) > 3 {
+		return cmd.Args[3]
+	}
+	return cmd.Path
 }

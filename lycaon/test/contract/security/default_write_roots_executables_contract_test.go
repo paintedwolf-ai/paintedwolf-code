@@ -71,7 +71,7 @@ func TestDefaultWriteRootsHoldNoExecutableInstallDirectory(t *testing.T) {
 	}
 
 	underHome := 0
-	writeRoots, err := confine.WriteRootsForBoundary("", nil, nil, "")
+	writeRoots, err := confine.WriteRootsForBoundary(nil, nil, "")
 	contractcheck.FailErr(t, "admit standard write roots", err)
 	for _, root := range writeRoots {
 		if !within(root, canonHome) {

@@ -85,7 +85,7 @@ func postTurnFeedback(t *testing.T, msgs []wire.Message) []int {
 	var out []int
 	for i, msg := range msgs {
 		for _, part := range msg.ContentParts {
-			if part.Source != "policy_feedback" {
+			if part.Source != wire.ContentSourcePolicyFeedback {
 				continue
 			}
 			var entry guidance.PolicyFeedback

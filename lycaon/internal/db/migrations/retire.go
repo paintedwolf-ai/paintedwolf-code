@@ -31,6 +31,7 @@ var retirements = map[string][]Retirement{
 		delegationRetirement,
 		sourceWorktreeRetirement,
 		sessionProgressContentRetirement,
+		sessionEntryResourceRetirement,
 	},
 }
 

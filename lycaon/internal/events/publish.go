@@ -44,7 +44,14 @@ type UserTurnSource interface {
 
 // SessionStateSource reads a session's status and prompt_pending.
 type SessionStateSource interface {
-	SessionState(ctx context.Context, sessionID string) (api.SessionStatus, bool, error)
+	SessionState(ctx context.Context, sessionID string) (SessionState, error)
+}
+
+// SessionState is the stored session snapshot every session event states.
+type SessionState struct {
+	Status        api.SessionStatus
+	PromptPending bool
+	Title         string
 }
 
 // ActivityObserver receives host activity edges.
@@ -137,7 +144,8 @@ func (p *Publisher) sessionKey(ctx context.Context, sessionID string) PublishKey
 }
 
 // sessionEventFields stamps the revision before reads so late results retain
-// their build order. An event without a status takes the one read here.
+// their build order. An event without a status takes the one read here, and
+// every event states the stored title so a newer revision never drops it.
 func (p *Publisher) sessionEventFields(ctx context.Context, ev *api.SessionEvent) (revision uint64) {
 	revision = p.NextSessionRevision()
 	if p.UserTurns != nil {
@@ -146,10 +154,11 @@ func (p *Publisher) sessionEventFields(ctx context.Context, ev *api.SessionEvent
 		}
 	}
 	if p.SessionState != nil {
-		if status, pending, err := p.SessionState.SessionState(ctx, ev.ID); err == nil {
-			ev.PromptPending = pending
+		if state, err := p.SessionState.SessionState(ctx, ev.ID); err == nil {
+			ev.PromptPending = state.PromptPending
+			ev.Title = state.Title
 			if ev.Status == "" {
-				ev.Status = status
+				ev.Status = state.Status
 			}
 		}
 	}

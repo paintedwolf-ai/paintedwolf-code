@@ -138,12 +138,12 @@ func TestHandlerPostCommitFinalizationDeferredReportsSuccessAtAPIBoundary(t *tes
 		GlobalOverridePath: filepath.Join(stateDir, "mcp.yaml"),
 		OAuthStore:         mcptest.OpenOAuthStore(t, filepath.Join(stateDir, "mcp-oauth.vault")),
 		Connector:          &mcptest.Connector{},
-		VerifyStaticCredentialWrite: func(slot credentialstore.Slot, key, want string) error {
+		VerifyStaticCredentialWrite: func(ctx context.Context, slot credentialstore.Slot, key, want string) error {
 			if !failedFinalizationOnce && strings.Contains(want, `"tok-v2"`) && !strings.Contains(want, `"pending_commit"`) {
 				failedFinalizationOnce = true
 				return errors.New("injected post-commit finalization verification failure")
 			}
-			return credentialstore.VerifyDurable(slot, key, want)
+			return credentialstore.VerifyDurable(ctx, slot, key, want)
 		},
 	})
 	testutil.FailErr(t, "mcp registry", err)

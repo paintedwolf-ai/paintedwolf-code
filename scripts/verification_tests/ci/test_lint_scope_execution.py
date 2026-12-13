@@ -11,11 +11,11 @@ class LintScopeTests(unittest.TestCase):
         self.assertEqual(commands, [['/tool/golangci-lint', 'run', '--show-stats', './internal/launchguard']])
 
     def test_default_and_fast_modes_keep_their_original_obligations(self):
-        commands = lint_scope.commands('fast', 'golangci-lint', [])
-        self.assertEqual(commands[0], ['go', 'vet', './...'])
-        self.assertIn('--fast-only', commands[1])
-        self.assertEqual(commands[1][-1], './...')
-        self.assertEqual(len(commands), 2)
+        commands = lint_scope.commands('fast', 'golangci-lint', ['--show-stats'])
+        self.assertEqual(commands, [
+            ['golangci-lint', 'run', '--enable-only', 'govet', '--show-stats', './...'],
+            ['golangci-lint', 'run', '--fast-only', '--show-stats', './...'],
+        ])
         for scope in ('../outside', './internal/no_such_package'):
             with self.assertRaises(ValueError):
                 lint_scope.commands('full', 'golangci-lint', ['--scope', scope])

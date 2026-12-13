@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -169,8 +170,9 @@ func normalizedBlobIDs(ids []string) []string {
 	return out
 }
 
-func (s *sqlCore) promptSubmissionFromRow(row db.GetPromptSubmissionRow) (*PromptSubmission, error) {
+func (s *sqlCore) promptSubmissionFromRow(ctx context.Context, row db.GetPromptSubmissionRow) (*PromptSubmission, error) {
 	return s.promptSubmissionFromValues(
+		ctx,
 		row.ID, row.SessionID, row.AdmissionSeq, row.ProjectID, row.InputDigest, row.InputJson, row.Status,
 		row.ClaimToken, row.ResultJson, PromptSubmissionFailure{Message: row.Error, Code: row.ErrorCode},
 		row.CreatedAt, row.StartedAt, row.CompletedAt, row.Origin, row.SubmittedBy,
@@ -178,6 +180,7 @@ func (s *sqlCore) promptSubmissionFromRow(row db.GetPromptSubmissionRow) (*Promp
 }
 
 func (s *sqlCore) promptSubmissionFromValues(
+	ctx context.Context,
 	id, sessionID string,
 	admissionSeq int64,
 	projectID, inputDigest, inputJSON, status, claimToken, resultJSON string,
@@ -186,7 +189,7 @@ func (s *sqlCore) promptSubmissionFromValues(
 	startedAt, completedAt sql.NullString,
 	origin, submittedBy string,
 ) (*PromptSubmission, error) {
-	opened, err := s.openJournal("submission", id, projectID, sessionID, inputJSON)
+	opened, err := s.openJournal(ctx, "submission", id, projectID, sessionID, inputJSON)
 	if err != nil {
 		return nil, err
 	}

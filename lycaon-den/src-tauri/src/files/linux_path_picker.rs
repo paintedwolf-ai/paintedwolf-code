@@ -6,24 +6,23 @@ use gtk::{prelude::*, ResponseType};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use super::linux_portal_picker::{self, PortalManyOutcome, PortalOutcome};
-use super::pick_path::{valid_selection, PickFilter, PickOptions, PickTarget};
+use super::pick_path::{valid_selection, PathPickError, PickFilter, PickOptions, PickTarget, PortalNotice};
 type Selection = Option<PathBuf>;
 
 /// Runs the desktop-owned portal chooser first; falls back to in-process GTK3
 /// only when outside `pw-launch`'s Landlock domain and no portal is available.
-pub(super) fn pick(window: &tauri::WebviewWindow, options: PickOptions) -> Result<Selection, String> {
+pub(super) fn pick(window: &tauri::WebviewWindow, options: PickOptions) -> Result<Selection, PathPickError> {
     match linux_portal_picker::pick(window, &options) {
         PortalOutcome::Selected(path) => return Ok(path),
-        PortalOutcome::Error(message) => return Err(message),
-        PortalOutcome::Unavailable(reason) => {
+        PortalOutcome::Error(message) => return Err(message.into()),
+        PortalOutcome::Denied => return Err(PathPickError::Portal { code: PortalNotice::FileChooserDenied }),
+        PortalOutcome::Unavailable => {
             if crate::protected_launch::broker().is_some() {
-                return Err(format!(
-                    "The desktop file chooser portal is unavailable ({reason}). Ensure xdg-desktop-portal and a desktop portal backend are running."
-                ));
+                return Err(PathPickError::Portal { code: PortalNotice::FileChooserUnavailable });
             }
         }
     }
-    pick_in_process(window, options)
+    pick_in_process(window, options).map_err(PathPickError::from)
 }
 
 /// Multi-file variant of `pick`: prefers the desktop-owned portal chooser with

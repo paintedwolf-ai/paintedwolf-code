@@ -57,7 +57,7 @@ func collectChildNameIndex(
 	idx := newStructureIndex(structure)
 	var needOutline []int // indices into children, in fanout order (caps nameIndexMax)
 	for i, c := range children {
-		if c == nil || strings.HasPrefix(c.Path, "+") {
+		if c == nil || c.Rollup {
 			continue
 		}
 		scoped := idx.forNode(c)

@@ -3,38 +3,36 @@ package configlayout
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 // SiblingExecutable locates an executable shipped beside the host: the outer
-// app's Contents/MacOS in the macOS bundle, the host's own directory elsewhere.
-// It is "" when none is installed there.
+// app's Contents/MacOS in an app bundle install, the host's own directory
+// otherwise. It is "" when none is installed there.
 func SiblingExecutable(name string) string {
 	host, err := os.Executable()
 	if err != nil {
 		return ""
 	}
-	return siblingExecutable(host, name, runtime.GOOS)
+	return siblingExecutable(host, name, HostInstall(), hostos.Host{}.Conventions())
 }
 
-func siblingExecutable(host, name, goos string) string {
+func siblingExecutable(host, name string, install Install, conventions hostos.Conventions) string {
 	real, err := filepath.EvalSymlinks(host)
 	if err != nil {
 		real = host
 	}
-	if goos == "windows" {
-		name += ".exe"
-	}
 	dir := filepath.Dir(real)
-	if goos == "darwin" {
+	if install.AppBundle {
 		if contents := MacOSAppContents(real); contents != "" {
 			dir = filepath.Join(contents, "MacOS")
 		}
 	}
-	path := filepath.Join(dir, name)
+	path := filepath.Join(dir, conventions.ExecutableName(name))
 	st, err := os.Stat(path)
-	if err != nil || st.IsDir() || (goos != "windows" && st.Mode()&0o111 == 0) {
+	if err != nil || st.IsDir() || !conventions.Executable(st.Mode()) {
 		return ""
 	}
 	return path
@@ -61,14 +59,14 @@ const LinuxInstallRoot = "/opt/painted-wolf-code"
 // LinuxEngineRootDirName is the payload directory under the install root.
 const LinuxEngineRootDirName = "engine-root"
 
-func engineRootForExecutable(executable, goos string) string {
-	switch goos {
-	case "darwin":
+func engineRootForExecutable(executable string, install Install) string {
+	if install.AppBundle {
 		if contents := MacOSAppContents(executable); contents != "" {
 			return filepath.Join(contents, "Resources", "engine-root")
 		}
-	case "linux":
-		return linuxEngineRootForExecutable(executable, LinuxInstallRoot)
+	}
+	if install.PackageRoot != "" {
+		return linuxEngineRootForExecutable(executable, install.PackageRoot)
 	}
 	return ""
 }

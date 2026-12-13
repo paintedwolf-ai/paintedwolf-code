@@ -154,7 +154,7 @@ export async function lycaonFetch(
   if (response.status === 502 || response.status === 503 || response.status === 504) {
     const reachability = await confirmBackendReachability(probe);
     if (reachability === "unreachable") {
-      throw new BackendTransportError(await apiErrorFromResponse(response), reachability);
+      throw new BackendTransportError(await apiErrorFromResponse(response), reachability, response.status);
     }
   } else {
     noteBackendReachable();
@@ -279,7 +279,21 @@ export async function lycaonDownload(
   };
 }
 
-async function fetchJson<T>(
+async function fetchJson<T>(connection: BackendConnection, path: string, init: RequestInit): Promise<T> {
+  if (!/^\/v1\/projects\/[^/?]+\/source\/views(?:[/?]|$)/.test(path)) return readJson<T>(connection, path, init);
+  const { method, path: route } = assertOperationRequest(path, init.method ?? "GET");
+  const request = { requestId: crypto.randomUUID(), method, route, startedAt: Date.now() };
+  const headers = new Headers(init.headers);
+  headers.set("X-Request-ID", request.requestId);
+  try {
+    return await readJson<T>(connection, path, { ...init, headers });
+  } catch (error) {
+    if (error instanceof BackendTransportError) error.request = request;
+    throw error;
+  }
+}
+
+async function readJson<T>(
   connection: BackendConnection,
   path: string,
   init: RequestInit,
@@ -299,7 +313,7 @@ async function fetchJson<T>(
     if (init.signal?.aborted) throw init.signal.reason ?? error;
     if (error instanceof TypeError) {
       const reachability = await confirmBackendReachability((signal) => probeHealth(connection.baseUrl, signal));
-      throw new BackendTransportError(error, reachability);
+      throw new BackendTransportError(error, reachability, res.status);
     }
     throw error;
   }

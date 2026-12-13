@@ -9,10 +9,10 @@ import unittest
 from unittest.mock import patch
 
 from scripts.linux_release.installed_cases import packages
-from scripts.linux_release.installed_cases.package_native import (
+from scripts.linux_release.installed_cases.native_package.native import (
     command, conffiles_command, current_package, operations, purge_operation,
 )
-from scripts.linux_release.installed_cases.package_payload import Entry
+from scripts.linux_release.installed_cases.native_package.payload import Entry
 from scripts.linux_release.installed_cases.records import CaseUnavailable
 
 

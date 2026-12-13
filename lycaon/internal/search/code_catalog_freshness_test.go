@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/decide"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
@@ -45,11 +46,20 @@ func TestCompleteCodeSearchSeesImmediateAtomicCreate(t *testing.T) {
 			staged := filepath.Join(t.TempDir(), "rename-source")
 			testutil.FailErr(t, "stage new source", os.WriteFile(staged, []byte("created-only-needle\n"), 0o600))
 			testutil.FailErr(t, "atomically publish new source", os.Rename(staged, target))
+			published := repochange.CurrentEpoch(path)
 			report, err := executor.Run(ctx, leg)
 			testutil.FailErr(t, "search immediately after rename", err)
-			if len(report.Hits) != 1 || report.Hits[0].Path != "created.txt" || report.Hits[0].Line != 1 ||
-				len(report.CoverageIssues(ExecutorCode)) != 0 {
-				t.Fatalf("complete search did not discover the atomically published file: hits=%+v issues=%+v", report.Hits, report.CoverageIssues(ExecutorCode))
+			issues := report.CoverageIssues(ExecutorCode)
+			if len(report.Hits) != 1 || report.Hits[0].Path != "created.txt" || report.Hits[0].Line != 1 {
+				t.Fatalf("complete search did not discover the atomically published file: hits=%+v issues=%+v", report.Hits, issues)
+			}
+			// Without the barrier nothing orders the watcher's own delivery of
+			// the rename before the search. A delivery published while the
+			// search runs leaves the catalog refreshing, which the report must
+			// declare; any other gap is a defect.
+			concurrent := disableBarrier && !repochange.EpochCurrent(path, published)
+			if len(issues) != 0 && (!concurrent || len(issues) != 1 || issues[0].Reason != IssueCatalogRefreshing) {
+				t.Fatalf("complete search reported a gap (delivery during search %v): %+v", concurrent, issues)
 			}
 		})
 	}
