@@ -2,6 +2,7 @@ package packboard
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,10 +23,9 @@ func CountWorkerOutcomes(tasks []api.WorkerTask) WorkerOutcomeCounts {
 			continue
 		}
 		status := api.WorkerTaskLegStatus(task)
-		switch status {
-		case "complete", "partial", "blocked", "failed", "canceled":
-		default:
-			status = "unreported"
+		// A grade this build does not declare is not a report it can read.
+		if !slices.Contains(api.WorkerLegOutcomes(), status) {
+			status = api.WorkerLegUnreported
 		}
 		counts[status]++
 	}
@@ -42,7 +42,7 @@ func (counts WorkerOutcomeCounts) Total() int {
 
 func (counts WorkerOutcomeCounts) Labels() []string {
 	var labels []string
-	for _, status := range []string{"complete", "partial", "blocked", "failed", "canceled", "unreported"} {
+	for _, status := range api.WorkerLegOutcomes() {
 		if count := counts[status]; count > 0 {
 			labels = append(labels, fmt.Sprintf("%d %s", count, status))
 		}
@@ -66,7 +66,7 @@ func FormatNamedWorkerLineWithSummary(w api.BoardWorker, summary *workercompleti
 		state += ":" + r
 	}
 	parts := []string{"Worker: " + name, agent, state}
-	if ws := strings.TrimSpace(w.WorkspaceState); ws != "" {
+	if ws := strings.TrimSpace(string(w.WorkspaceState)); ws != "" {
 		parts = append(parts, ws)
 	}
 	if h := strings.TrimSpace(w.ResultHandle); h != "" {

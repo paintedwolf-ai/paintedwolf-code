@@ -28,7 +28,8 @@ func AllDraftStatusValues() []DraftStatus {
 }
 
 // IsDiscarded reports whether the value is in the discarded group: The draft
-// did not become the reply, so its tool calls settle without a result.
+// did not become the reply, so its tool calls settle without a result and it
+// stays only as version history.
 func (v DraftStatus) IsDiscarded() bool {
 	switch v {
 	case DraftStatusWithdrawn, DraftStatusRejected:
@@ -40,6 +41,21 @@ func (v DraftStatus) IsDiscarded() bool {
 // DraftStatusDiscardedValues returns the discarded group in vocab order.
 func DraftStatusDiscardedValues() []DraftStatus {
 	return []DraftStatus{DraftStatusWithdrawn, DraftStatusRejected}
+}
+
+// IsOpen reports whether the value is in the open group: The draft is still
+// streaming and has not settled.
+func (v DraftStatus) IsOpen() bool {
+	switch v {
+	case DraftStatusLive:
+		return true
+	}
+	return false
+}
+
+// DraftStatusOpenValues returns the open group in vocab order.
+func DraftStatusOpenValues() []DraftStatus {
+	return []DraftStatus{DraftStatusLive}
 }
 
 // IsSettled reports whether the value is in the settled group: The draft

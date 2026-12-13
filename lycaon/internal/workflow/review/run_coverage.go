@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancoverage "github.com/lycaon/lycaon/internal/scan/coverage"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
@@ -116,7 +117,7 @@ func BuildCoverageFacts(manifest workflowdef.Manifest, vars map[string]any, task
 						subj += " · host check: " + guidance.HintCodeUILabel(lastTask.Result.HintCode)
 					}
 				}
-				facts.Obligations = append(facts.Obligations, reviewcoverage.Fact{Blocking: leg.Status != "complete" && leg.Status != "partial", ID: phase.ID + "/" + leg.ID, Kind: "planned_area", Subject: subj, Question: plan.Legs[i].Prompt, Scope: plan.Legs[i].Scope, Tasks: leg.Attempts, Evidence: legEvidence(leg.Attempts, taskByID)})
+				facts.Obligations = append(facts.Obligations, reviewcoverage.Fact{Blocking: leg.Status != string(api.CompletionLegStatusComplete) && leg.Status != string(api.CompletionLegStatusPartial), ID: phase.ID + "/" + leg.ID, Kind: "planned_area", Subject: subj, Question: plan.Legs[i].Prompt, Scope: plan.Legs[i].Scope, Tasks: leg.Attempts, Evidence: legEvidence(leg.Attempts, taskByID)})
 			}
 		} else if workflowdef.PhaseHasGate(phase, "worker_cycle_ready") {
 			facts.Obligations = append(facts.Obligations, reviewcoverage.Fact{ID: phase.ID + "/plan", Kind: "planned_area", Subject: "The planned review is unavailable", Blocking: true})
@@ -214,7 +215,7 @@ func scanCoverageFacts(scans []api.CodeScan) []reviewcoverage.Fact {
 		gaps = append(gaps, fact)
 	}
 	for _, s := range scans {
-		if s.SourceCaptureQuality == "observed" || s.CoverageStatus == api.ScanCoverageBounded || (s.CoverageStatus == api.ScanCoveragePartial && len(s.Warnings) == 0) {
+		if s.SourceCaptureQuality == string(sourcesnapshot.CaptureObserved) || s.CoverageStatus == api.ScanCoverageBounded || (s.CoverageStatus == api.ScanCoveragePartial && len(s.Warnings) == 0) {
 			gaps = append(gaps, coverageGap("source_scope", s.ScannerID, nil, []string{s.ID}, struct{ Quality, Admission, Coverage string }{s.SourceCaptureQuality, s.SourceAdmissionMode, string(s.CoverageStatus)}))
 		}
 		byKind := map[string][]api.ScanWarning{}
@@ -255,7 +256,7 @@ func workerCoverageFacts(tasks []api.WorkerTask) []reviewcoverage.Fact {
 		if task.WorkflowWorkID != "" {
 			continue
 		}
-		if api.WorkerTaskLegStatus(task) == "complete" {
+		if api.WorkerTaskLegStatus(task) == string(api.CompletionLegStatusComplete) {
 			continue
 		}
 		fact := coverageGap("supporting_work", task.AgentType, nil, nil, task)
@@ -306,7 +307,7 @@ func (m *Coverage) ValidateReview(ctx context.Context, run *api.WorkflowRun, def
 	if err := reviewcoverage.Validate(facts, *review); err != nil {
 		return coverageReject(def, err), nil
 	}
-	if len(def.CoverageReviewers) == 0 && def.AssignmentBinding != "explicit" {
+	if len(def.CoverageReviewers) == 0 && def.AssignmentBinding != workflowdef.AssignmentBindingExplicit {
 		return nil, nil
 	}
 	// Independent reviewers assess the sealed assignment, not the raw facts.

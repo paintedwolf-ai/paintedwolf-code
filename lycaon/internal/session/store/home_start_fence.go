@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/homestart"
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
@@ -29,17 +30,17 @@ func fenceHomeStartOperation(ctx context.Context, q *db.Queries, in PromptSubmis
 	if err != nil {
 		return err
 	}
-	if op.State != "current" {
+	if homestart.OperationState(op.State) != homestart.OperationCurrent {
 		return ErrHomeStartOperationClosed
 	}
 	start, err := q.GetHomeStart(ctx, op.LaunchID)
 	if err != nil {
 		return err
 	}
-	if start.Disposition != "active" {
+	if homestart.Disposition(start.Disposition) != homestart.DispositionActive {
 		return ErrHomeStartOperationClosed
 	}
-	if in.Origin != PromptSubmissionOriginUser || start.Progress != "session_bound" ||
+	if in.Origin != PromptSubmissionOriginUser || homestart.Progress(start.Progress) != homestart.ProgressSessionBound ||
 		start.SessionID != in.SessionID || start.PersonID != in.SubmittedBy {
 		return ErrHomeStartOperationMismatch
 	}

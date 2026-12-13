@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,7 +22,7 @@ func (l *modelTurn) emptyResponseRecovery(sess *api.Session, req modelcall.Compl
 		if !blocked || reject == nil {
 			return "", nil
 		}
-		if reject.Code() != "MODEL_RESPONSE_EMPTY" {
+		if reject.Code() != toolrejection.ModelResponseEmptyCode {
 			return "", reject
 		}
 		return reject.Body, nil

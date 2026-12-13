@@ -24,7 +24,7 @@ func applySynthesisResult(record *messageview.Continuation, summary compactionSu
 	enriched := messageview.CloneContinuation(record)
 	dispositions := make(map[string]string)
 	for _, source := range sources {
-		if source.Disposition != "reference" {
+		if source.Disposition != messageview.ContinuationSourceReference {
 			dispositions[source.MessageID] = source.Disposition
 			enriched.SummaryThroughOrd = max(enriched.SummaryThroughOrd, source.Ord)
 		}

@@ -1,0 +1,11 @@
+# ExtensionPackageChangeKind — how an update changes one installed package.
+name: ExtensionPackageChangeKind
+description: How an update changes one installed package.
+go_const_prefix: ExtensionPackageChangeKind
+values:
+  - id: added
+  - id: removed
+  - id: upgraded
+  - id: downgraded
+  - id: revised
+  - id: unchanged

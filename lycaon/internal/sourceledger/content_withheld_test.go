@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // A withheld path keeps its identity in history with content not
@@ -35,7 +36,7 @@ func TestWithheldContentIsNeverRetained(t *testing.T) {
 	}
 	side, err := store.Comparisons.comparisonSide(ctx, "p1", secret.VersionID)
 	testutil.FailErr(t, "comparison side", err)
-	if side.Availability != ContentNotCaptured || side.Content != "" {
+	if side.Availability != api.SourceContentAvailabilityNotCaptured || side.Content != "" {
 		t.Fatalf("withheld side = %+v, want content not captured", side)
 	}
 	if _, err := store.Content.GetSHA(sha("private key\n")); err == nil {

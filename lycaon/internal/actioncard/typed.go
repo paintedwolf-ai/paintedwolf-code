@@ -15,7 +15,7 @@ func typedFacts(result api.ToolResult) []api.ActionFact {
 	var facts []api.ActionFact
 	// A terminal verdict satisfied the review gate; any other sends the work round again.
 	if verdict := result.Verdict; verdict != nil {
-		facts = append(facts, resultFact(map[bool]string{true: "pass", false: "fail"}[verdict.Terminal]))
+		facts = append(facts, resultFact(map[bool]api.ActionResultOutcome{true: api.ActionResultOutcomePass, false: api.ActionResultOutcomeFail}[verdict.Terminal]))
 	}
 	omitted := result.FileEditsOmitted
 	if result.OverlayPromotion != nil {

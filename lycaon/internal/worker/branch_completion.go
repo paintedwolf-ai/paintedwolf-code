@@ -25,7 +25,7 @@ func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, claime
 	}
 	layeredDiverges, layeredHandled := hasLayeredOverlayDivergence(ctx, task)
 	switch {
-	case strings.TrimSpace(result.Status) == "needs_decision":
+	case api.WorkerSummaryStatus(strings.TrimSpace(result.Status)) == api.WorkerSummaryStatusNeedsDecision:
 		return task, "", false
 	case layeredHandled && layeredDiverges:
 		return task, api.WorkerMergeStatusPending, false

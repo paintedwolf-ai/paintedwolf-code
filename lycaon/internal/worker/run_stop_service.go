@@ -149,7 +149,7 @@ func (s *RunStopService) withdrawPlannedRunWorkers(ctx context.Context, runID st
 			continue
 		}
 		op := workerrecords.Op{ID: "run_stop:" + runID + ":withdraw:" + w.ID}
-		if _, cErr := s.Records.Close(ctx, actor, op, w.ID, "withdrawn"); cErr != nil {
+		if _, cErr := s.Records.Close(ctx, actor, op, w.ID, workerrecords.CloseWithdrawn); cErr != nil {
 			errs = append(errs, cErr)
 		}
 	}

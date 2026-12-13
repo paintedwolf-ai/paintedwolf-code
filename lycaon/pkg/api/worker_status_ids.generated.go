@@ -47,10 +47,10 @@ func WorkerStatusContendsValues() []WorkerStatus {
 }
 
 // IsExecuting reports whether the value is in the executing group: The worker
-// has started and not settled, so stopping its workflow asks it to cancel.
+// is queued for or running its leg, so the host stays awake for it.
 func (v WorkerStatus) IsExecuting() bool {
 	switch v {
-	case WorkerStatusRunning, WorkerStatusWaiting:
+	case WorkerStatusPending, WorkerStatusRunning:
 		return true
 	}
 	return false
@@ -58,6 +58,22 @@ func (v WorkerStatus) IsExecuting() bool {
 
 // WorkerStatusExecutingValues returns the executing group in vocab order.
 func WorkerStatusExecutingValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusPending, WorkerStatusRunning}
+}
+
+// IsStartedUnsettled reports whether the value is in the started_unsettled
+// group: The worker has started and not settled, so stopping its workflow asks
+// it to cancel.
+func (v WorkerStatus) IsStartedUnsettled() bool {
+	switch v {
+	case WorkerStatusRunning, WorkerStatusWaiting:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusStartedUnsettledValues returns the started_unsettled group in vocab order.
+func WorkerStatusStartedUnsettledValues() []WorkerStatus {
 	return []WorkerStatus{WorkerStatusRunning, WorkerStatusWaiting}
 }
 

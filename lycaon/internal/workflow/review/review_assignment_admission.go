@@ -104,7 +104,7 @@ func applicableReview(base assessedAssignment, updates []assessedAssignment, cur
 
 func (r Assignments) validate(ctx context.Context, run *api.WorkflowRun, def workflowdef.ReviewLoopDef, current reviewcoverage.Assignment, tasks []api.WorkerTask) (*toolrejection.ToolReject, error) {
 	agents := def.CoverageReviewers
-	if def.AssignmentBinding == "explicit" {
+	if def.AssignmentBinding == workflowdef.AssignmentBindingExplicit {
 		vars, err := r.Runs.GetScaffoldVars(ctx, run.ID)
 		if err != nil {
 			return nil, err

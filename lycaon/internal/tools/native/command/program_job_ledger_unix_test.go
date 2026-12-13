@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // exitedLedgerJob waits for the session's one & job to end and returns its
@@ -58,7 +59,8 @@ func TestBackgroundActivityPreservesClassifiedComparisonStatus(t *testing.T) {
 		})}
 	}
 	for _, tc := range []struct {
-		name, source, state string
+		name, source string
+		state        api.CommandActivityState
 	}{
 		{"native no-match", "grep missing file.txt &", "completed"},
 		{"ordinary nonzero", "external -- /bin/sh -c 'exit 1' &", "failed"},

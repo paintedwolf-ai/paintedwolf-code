@@ -275,9 +275,9 @@ CREATE TABLE IF NOT EXISTS briefing_targets (
         -- codegen:BriefingInvocationClass:end
     )),
     attempt_status TEXT NOT NULL DEFAULT 'idle' CHECK (attempt_status IN (
-        -- codegen:BriefingAttemptStatus:start
+        -- codegen:BriefingTargetAttemptStatus:start
         'idle', 'pending', 'complete', 'failed', 'cancelled'
-        -- codegen:BriefingAttemptStatus:end
+        -- codegen:BriefingTargetAttemptStatus:end
     )),
     attempt_started_at TEXT,
     error_code TEXT NOT NULL DEFAULT '',

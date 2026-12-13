@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // thinkingPolicyProvider resolves once outside retries and the outbound screen.
@@ -64,7 +65,7 @@ func (p *thinkingPolicyProvider) prepare(ctx context.Context, req modelcall.Comp
 		if override.ProviderID != p.ID() || override.Model != model {
 			continue
 		}
-		if override.Mode == "application" {
+		if override.Mode == api.ThinkingModeApplication {
 			return req, nil
 		}
 		// Offline rendering uses only the configured serving model and never discovery.
@@ -125,7 +126,7 @@ func validateThinkingRequest(profile providerprofile.Profile, entry modelinfo.En
 
 func (s *Service) validateThinkingPolicy(ctx context.Context, overrides, previous []modelcall.ThinkingOverride) error {
 	for _, override := range overrides {
-		if override.Mode == "application" {
+		if override.Mode == api.ThinkingModeApplication {
 			continue
 		}
 		// Allow repairing one stale entry without requiring every other saved
@@ -160,10 +161,10 @@ func (s *Service) validateThinkingPolicy(ctx context.Context, overrides, previou
 }
 
 func acceptsThinkingCapabilities(c modelinfo.ThinkingCapabilities, o modelcall.ThinkingOverride) error {
-	if o.Mode == "application" {
+	if o.Mode == api.ThinkingModeApplication {
 		return nil
 	}
-	if c.State != "supported" {
+	if c.State != api.ThinkingCapabilityStateSupported {
 		return fmt.Errorf("supported thinking settings are %s", c.State)
 	}
 	switch {

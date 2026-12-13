@@ -1,6 +1,10 @@
 package report
 
-import "github.com/johnfercher/maroto/v2/pkg/props"
+import (
+	"github.com/johnfercher/maroto/v2/pkg/props"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // Design tokens for the printed report. The PDF is not a themed surface, so
 // the Daylight palette is resolved here once, for white paper.
@@ -172,16 +176,16 @@ func briefTone(tone string) chipTone {
 // the neutral chip: the renderer does not guess what a word it has never seen
 // means.
 func severityTone(level string) chipTone {
-	switch SeverityRank(level) {
-	case 0:
+	switch scanfindings.NormalizeVendorSeverity(level) {
+	case api.FindingLevelCritical:
 		return toneCritical
-	case 1:
+	case api.FindingLevelHigh:
 		return toneHigh
-	case 2:
+	case api.FindingLevelMedium:
 		return toneMedium
-	case 3:
+	case api.FindingLevelLow:
 		return toneLow
-	case 4:
+	case api.FindingLevelInfo:
 		return toneInfo
 	default:
 		return toneNeutral

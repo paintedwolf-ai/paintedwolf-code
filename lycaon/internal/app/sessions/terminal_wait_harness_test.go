@@ -208,7 +208,7 @@ func (h *terminalWaitHarness) newLoopEngine() *loopwake.LoopEngine {
 			awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 				SessionID: sessionID, LeaseID: delivery.LeaseID,
 				Handle: firstHandle(delivery.Condition.Handles), Tool: "wait",
-				Phase: "transcript_result_commit", Outcome: delivery.Condition.Outcome,
+				Phase: "transcript_result_commit", Outcome: string(delivery.Condition.Outcome),
 			})
 			h.resumeDone <- delivery.Condition
 			return &promptresult.Result{}, nil

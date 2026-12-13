@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -115,7 +116,7 @@ func isProgramObservationTool(tool string) bool {
 }
 
 func formatProgramObservation(receipt *api.CommandProgramReceipt, content string) string {
-	header := programIDField + receipt.ID + "\n" + programStateField + receipt.State
+	header := programIDField + receipt.ID + "\n" + programStateField + string(receipt.State)
 	if receipt.StatusCode != nil {
 		header += "\n" + programStatusField + strconv.Itoa(*receipt.StatusCode)
 	}
@@ -131,10 +132,10 @@ func parseProgramObservation(stored string) (api.CommandProgramReceipt, string, 
 	}
 	stateLine, statusLine, hasStatus := strings.Cut(fields, "\n")
 	state, ok := strings.CutPrefix(stateLine, programStateField)
-	if !ok {
+	if !ok || !slices.Contains(api.AllCommandProgramStateValues(), api.CommandProgramState(state)) {
 		return api.CommandProgramReceipt{}, "", false
 	}
-	receipt := api.CommandProgramReceipt{ID: id, State: state}
+	receipt := api.CommandProgramReceipt{ID: id, State: api.CommandProgramState(state)}
 	if hasStatus {
 		status, ok := strings.CutPrefix(statusLine, programStatusField)
 		exit, err := strconv.Atoi(status)

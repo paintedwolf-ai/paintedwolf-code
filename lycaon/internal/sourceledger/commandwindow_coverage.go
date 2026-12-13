@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
@@ -63,7 +64,7 @@ func gapReason(err error, expired, otherwise api.SourceWindowGapReason) api.Sour
 func observedCoverage(rootID, path, folder string, boundaries []sourcesnapshot.Boundary) FolderCoverage {
 	out := FolderCoverage{RootID: rootID, Path: path, Folder: folder, State: api.SourceWindowCoverageComplete}
 	for _, boundary := range boundaries {
-		if boundary.Reason == "scope" && boundary.Detail == sourcescope.ReasonOmitted {
+		if boundary.Reason == sandbox.BoundaryScope && boundary.Detail == sourcescope.ReasonOmitted {
 			continue
 		}
 		out.State = api.SourceWindowCoveragePartial

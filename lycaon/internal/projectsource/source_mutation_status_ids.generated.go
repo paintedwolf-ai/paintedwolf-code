@@ -7,19 +7,19 @@ package projectsource
 type SourceMutationStatus string
 
 const (
-	sourceMutationPrepared    SourceMutationStatus = "prepared"
-	sourceMutationFileApplied SourceMutationStatus = "file_applied"
-	sourceMutationCommitted   SourceMutationStatus = "committed"
-	sourceMutationFailed      SourceMutationStatus = "failed"
-	sourceMutationDiverged    SourceMutationStatus = "diverged"
+	SourceMutationPrepared    SourceMutationStatus = "prepared"
+	SourceMutationFileApplied SourceMutationStatus = "file_applied"
+	SourceMutationCommitted   SourceMutationStatus = "committed"
+	SourceMutationFailed      SourceMutationStatus = "failed"
+	SourceMutationDiverged    SourceMutationStatus = "diverged"
 )
 
 var allSourceMutationStatusValues = []SourceMutationStatus{
-	sourceMutationPrepared,
-	sourceMutationFileApplied,
-	sourceMutationCommitted,
-	sourceMutationFailed,
-	sourceMutationDiverged,
+	SourceMutationPrepared,
+	SourceMutationFileApplied,
+	SourceMutationCommitted,
+	SourceMutationFailed,
+	SourceMutationDiverged,
 }
 
 // AllSourceMutationStatusValues returns every SourceMutationStatus in vocab order.
@@ -31,7 +31,7 @@ func AllSourceMutationStatusValues() []SourceMutationStatus {
 // mutation has not settled, so its project stays busy.
 func (v SourceMutationStatus) IsHoldsProject() bool {
 	switch v {
-	case sourceMutationPrepared, sourceMutationFileApplied, sourceMutationDiverged:
+	case SourceMutationPrepared, SourceMutationFileApplied, SourceMutationDiverged:
 		return true
 	}
 	return false
@@ -39,7 +39,7 @@ func (v SourceMutationStatus) IsHoldsProject() bool {
 
 // SourceMutationStatusHoldsProjectValues returns the holds_project group in vocab order.
 func SourceMutationStatusHoldsProjectValues() []SourceMutationStatus {
-	return []SourceMutationStatus{sourceMutationPrepared, sourceMutationFileApplied, sourceMutationDiverged}
+	return []SourceMutationStatus{SourceMutationPrepared, SourceMutationFileApplied, SourceMutationDiverged}
 }
 
 // IsHoldsRetarget reports whether the value is in the holds_retarget group: An
@@ -47,7 +47,7 @@ func SourceMutationStatusHoldsProjectValues() []SourceMutationStatus {
 // reserved.
 func (v SourceMutationStatus) IsHoldsRetarget() bool {
 	switch v {
-	case sourceMutationPrepared, sourceMutationFileApplied, sourceMutationCommitted:
+	case SourceMutationPrepared, SourceMutationFileApplied, SourceMutationCommitted:
 		return true
 	}
 	return false
@@ -55,14 +55,14 @@ func (v SourceMutationStatus) IsHoldsRetarget() bool {
 
 // SourceMutationStatusHoldsRetargetValues returns the holds_retarget group in vocab order.
 func SourceMutationStatusHoldsRetargetValues() []SourceMutationStatus {
-	return []SourceMutationStatus{sourceMutationPrepared, sourceMutationFileApplied, sourceMutationCommitted}
+	return []SourceMutationStatus{SourceMutationPrepared, SourceMutationFileApplied, SourceMutationCommitted}
 }
 
 // IsInFlight reports whether the value is in the in_flight group: The mutation
 // may still reach disk, so recovery finishes it.
 func (v SourceMutationStatus) IsInFlight() bool {
 	switch v {
-	case sourceMutationPrepared, sourceMutationFileApplied:
+	case SourceMutationPrepared, SourceMutationFileApplied:
 		return true
 	}
 	return false
@@ -70,14 +70,14 @@ func (v SourceMutationStatus) IsInFlight() bool {
 
 // SourceMutationStatusInFlightValues returns the in_flight group in vocab order.
 func SourceMutationStatusInFlightValues() []SourceMutationStatus {
-	return []SourceMutationStatus{sourceMutationPrepared, sourceMutationFileApplied}
+	return []SourceMutationStatus{SourceMutationPrepared, SourceMutationFileApplied}
 }
 
 // IsPurgeable reports whether the value is in the purgeable group: Retention
 // may delete the mutation journal.
 func (v SourceMutationStatus) IsPurgeable() bool {
 	switch v {
-	case sourceMutationCommitted, sourceMutationFailed, sourceMutationDiverged:
+	case SourceMutationCommitted, SourceMutationFailed, SourceMutationDiverged:
 		return true
 	}
 	return false
@@ -85,14 +85,14 @@ func (v SourceMutationStatus) IsPurgeable() bool {
 
 // SourceMutationStatusPurgeableValues returns the purgeable group in vocab order.
 func SourceMutationStatusPurgeableValues() []SourceMutationStatus {
-	return []SourceMutationStatus{sourceMutationCommitted, sourceMutationFailed, sourceMutationDiverged}
+	return []SourceMutationStatus{SourceMutationCommitted, SourceMutationFailed, SourceMutationDiverged}
 }
 
 // IsRecoveryClaim reports whether the value is in the recovery_claim group:
 // Recovery may still claim the mutation's manifest.
 func (v SourceMutationStatus) IsRecoveryClaim() bool {
 	switch v {
-	case sourceMutationPrepared, sourceMutationFileApplied, sourceMutationFailed, sourceMutationDiverged:
+	case SourceMutationPrepared, SourceMutationFileApplied, SourceMutationFailed, SourceMutationDiverged:
 		return true
 	}
 	return false
@@ -100,5 +100,5 @@ func (v SourceMutationStatus) IsRecoveryClaim() bool {
 
 // SourceMutationStatusRecoveryClaimValues returns the recovery_claim group in vocab order.
 func SourceMutationStatusRecoveryClaimValues() []SourceMutationStatus {
-	return []SourceMutationStatus{sourceMutationPrepared, sourceMutationFileApplied, sourceMutationFailed, sourceMutationDiverged}
+	return []SourceMutationStatus{SourceMutationPrepared, SourceMutationFileApplied, SourceMutationFailed, SourceMutationDiverged}
 }

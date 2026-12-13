@@ -38,8 +38,7 @@ components:
         content_sha256: { x-go-name: "ContentSha256", type: string}
         size_bytes: {type: integer, format: int64, minimum: 0}
         capture_state:
-          type: string
-          enum: [stored, metadata_only, not_applicable]
+          $ref: ../source-capture-state.generated.yaml#/components/schemas/SourceCaptureState
         capture_reason: {type: string}
         capture_quality:
           type: string

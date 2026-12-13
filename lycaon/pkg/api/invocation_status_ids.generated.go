@@ -3,7 +3,7 @@
 
 package api
 
-// InvocationStatus — The durable state of one registered tool call.
+// InvocationStatus — Durable state of one registered tool call.
 type InvocationStatus string
 
 const (
@@ -41,6 +41,21 @@ func (v InvocationStatus) IsSettledByFailure() bool {
 // InvocationStatusSettledByFailureValues returns the settled_by_failure group in vocab order.
 func InvocationStatusSettledByFailureValues() []InvocationStatus {
 	return []InvocationStatus{InvocationStatusError, InvocationStatusInterrupted}
+}
+
+// IsTerminal reports whether the value is in the terminal group: The call has
+// ended; its receipt records how.
+func (v InvocationStatus) IsTerminal() bool {
+	switch v {
+	case InvocationStatusCompleted, InvocationStatusRejected, InvocationStatusError, InvocationStatusInterrupted:
+		return true
+	}
+	return false
+}
+
+// InvocationStatusTerminalValues returns the terminal group in vocab order.
+func InvocationStatusTerminalValues() []InvocationStatus {
+	return []InvocationStatus{InvocationStatusCompleted, InvocationStatusRejected, InvocationStatusError, InvocationStatusInterrupted}
 }
 
 // IsUnsuccessful reports whether the value is in the unsuccessful group: The
