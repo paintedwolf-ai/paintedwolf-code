@@ -1469,3 +1469,109 @@ func TestAllResultsTailUnreachableOpenerOmitsOrphansAndPreservesIntent(t *testin
 		assertOrphansOmittedAndIntentPreserved(t, sess, "wrong-id-intent", "intent before mismatched assistant call", 8)
 	})
 }
+
+func TestLeadingExchangePairCompletenessAndLivePendingCall(t *testing.T) {
+	ctx := t.Context()
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = 65536
+	cfg.HardCeilingTokens = 32768
+	cfg.TargetTokens = 24000
+	svc, st := newCompactionManager(t, cfg)
+	reader := st.Compaction.(store.HistorySnapshotReader)
+
+	fitAndVerify := func(t *testing.T, sess *api.Session, rows []api.Message, attemptID string) []api.Message {
+		t.Helper()
+		reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, rows...)
+		reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+		fitted, err := svc.FitRequest(ctx, sess, rows, modelcall.CompletionRequest{
+			Model:      "claude-sonnet",
+			Messages:   reqMsgs,
+			Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: attemptID},
+		}, nil, nil)
+		testutil.FailErr(t, "fit request", err)
+		return fitted.Messages
+	}
+
+	t.Run("duplicate tool results for one ToolCallID drops malformed leading exchange", func(t *testing.T) {
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		appendAndReload(t, st, sess.ID,
+			api.Message{ID: "dup-u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "start"},
+			api.Message{ID: "dup-call", Role: api.MessageRoleAssistant, Content: "calling read", ToolCalls: []api.ToolCall{{ID: "call-dup", Name: "read"}}},
+			api.Message{ID: "dup-r1", Role: api.MessageRoleTool, Content: "res 1", ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "call-dup", AssistantMessageID: "dup-call", Content: "res 1"}},
+			api.Message{ID: "dup-r2", Role: api.MessageRoleTool, Content: "res 2 duplicate", ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "call-dup", AssistantMessageID: "dup-call", Content: "res 2 duplicate"}},
+			api.Message{ID: "dup-u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "next clean turn"},
+			api.Message{ID: "dup-a2", Role: api.MessageRoleAssistant, Content: "clean reply"},
+		)
+
+		// maxRows=3 cuts inside the duplicate-result exchange (starts at dup-r2).
+		snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, 3)
+		testutil.FailErr(t, "read duplicate-result snapshot", err)
+		if len(snap.Canonical) != 2 || snap.Canonical[0].ID != "dup-u2" || snap.Canonical[1].ID != "dup-a2" {
+			t.Fatalf("expected duplicate-result leading exchange dropped leaving [dup-u2, dup-a2], got %+v", snap.Canonical)
+		}
+		serialized := fitAndVerify(t, sess, snap.Canonical, "dup-1")
+		for _, m := range serialized {
+			if m.Role == api.MessageRoleTool {
+				t.Fatalf("serialized wire leaked duplicate tool result: %+v", m)
+			}
+		}
+	})
+
+	t.Run("missing sibling tool result in closed exchange drops incomplete leading exchange", func(t *testing.T) {
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		appendAndReload(t, st, sess.ID,
+			api.Message{ID: "sib-u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "read two files"},
+			api.Message{ID: "sib-call", Role: api.MessageRoleAssistant, Content: "calling A and B", ToolCalls: []api.ToolCall{{ID: "call-A", Name: "read"}, {ID: "call-B", Name: "read"}}},
+			// Only call-A has a result; call-B is missing before the subsequent closed turn!
+			api.Message{ID: "sib-rA", Role: api.MessageRoleTool, Content: "res A", ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "call-A", AssistantMessageID: "sib-call", Content: "res A"}},
+			api.Message{ID: "sib-u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "subsequent turn"},
+			api.Message{ID: "sib-a2", Role: api.MessageRoleAssistant, Content: "subsequent reply"},
+		)
+
+		// maxRows=3 cuts inside the incomplete exchange (starts at sib-rA).
+		snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, 3)
+		testutil.FailErr(t, "read missing-sibling snapshot", err)
+		if len(snap.Canonical) != 2 || snap.Canonical[0].ID != "sib-u2" || snap.Canonical[1].ID != "sib-a2" {
+			t.Fatalf("expected incomplete closed exchange dropped leaving [sib-u2, sib-a2], got %+v", snap.Canonical)
+		}
+		serialized := fitAndVerify(t, sess, snap.Canonical, "sib-1")
+		for _, m := range serialized {
+			if m.Role == api.MessageRoleTool {
+				t.Fatalf("serialized wire leaked incomplete sibling tool result: %+v", m)
+			}
+		}
+	})
+
+	t.Run("legal pending sibling call in live tail history is preserved intact", func(t *testing.T) {
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		appendAndReload(t, st, sess.ID,
+			api.Message{ID: "pend-u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "read two files live"},
+			api.Message{ID: "pend-call", Role: api.MessageRoleAssistant, Content: "calling A and B", ToolCalls: []api.ToolCall{{ID: "live-A", Name: "read"}, {ID: "live-B", Name: "read"}}},
+			// Only live-A has arrived so far; live-B is still pending at the live tail!
+			api.Message{ID: "pend-rA", Role: api.MessageRoleTool, Content: "live res A", ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "live-A", AssistantMessageID: "pend-call", Content: "live res A"}},
+		)
+
+		// maxRows=1 cuts right before pend-rA (live tail, exchangeClosed == false).
+		snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, 1)
+		testutil.FailErr(t, "read live-pending snapshot", err)
+		if len(snap.Canonical) != 2 || snap.Canonical[0].ID != "pend-call" || snap.Canonical[1].ID != "pend-rA" {
+			t.Fatalf("expected legal live pending call preserved [pend-call, pend-rA], got %+v", snap.Canonical)
+		}
+		serialized := fitAndVerify(t, sess, append([]api.Message{*snap.CurrentIntentRow}, snap.Canonical...), "pend-1")
+		var sawCall, sawResA bool
+		for _, m := range serialized {
+			if m.ID == "pend-call" && len(m.ToolCalls) == 2 {
+				sawCall = true
+			}
+			if m.ID == "pend-rA" && m.ToolResult != nil && m.ToolResult.ToolCallID == "live-A" {
+				sawResA = true
+			}
+		}
+		if !sawCall || !sawResA {
+			t.Fatalf("expected live pending exchange preserved through serialization (call=%v resA=%v)", sawCall, sawResA)
+		}
+	})
+}
