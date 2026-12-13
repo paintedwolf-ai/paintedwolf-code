@@ -284,7 +284,7 @@ func loadRealRuntimesForOutsideTests(t *testing.T) []struct {
 	}{name: "wazero", rt: wRT})
 
 	if engineDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_ENGINE_DIR")); engineDir != "" {
-		nRT, err := NewRuntime(context.Background(), RuntimeConfig{
+		nRT, err := NewVerifiedRuntime(context.Background(), RuntimeConfig{
 			Backend:             BackendNativeAOT,
 			EngineDir:           engineDir,
 			WasmBytes:           wasmBytes,
@@ -312,10 +312,10 @@ type denyPathObserver struct {
 	admitted int
 }
 
-func (o *denyPathObserver) Admit(_ context.Context, op ReachedOperation) (AdmissionDecision, error) {
+func (o *denyPathObserver) Admit(_ context.Context, op ReachedOperation) (OperationDecision, error) {
 	o.admitted++
 	if o.stopRel != "" && op.Target.RelPath == o.stopRel {
-		return AdmissionDecision{
+		return OperationDecision{
 			Kind:   DecisionStop,
 			Reason: "stopped by test policy",
 			Stop: &TerminalStop{
@@ -325,9 +325,9 @@ func (o *denyPathObserver) Admit(_ context.Context, op ReachedOperation) (Admiss
 		}, nil
 	}
 	if o.denyRel != "" && op.Target.RelPath == o.denyRel {
-		return AdmissionDecision{Kind: DecisionDeny, Errno: ErrnoEACCES, Reason: "in-root denial"}, nil
+		return OperationDecision{Kind: DecisionDeny, Errno: ErrnoEACCES, Reason: "in-root denial"}, nil
 	}
-	return AdmissionDecision{Kind: DecisionAllow}, nil
+	return OperationDecision{Kind: DecisionAllow}, nil
 }
 
 func (o *denyPathObserver) RecordOutcome(_ context.Context, _ string, _ OperationOutcome) {}
