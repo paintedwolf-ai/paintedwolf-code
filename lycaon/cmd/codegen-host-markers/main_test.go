@@ -79,13 +79,18 @@ func TestRunWritesAndChecksTSWithOverlayYAML(t *testing.T) {
 }
 
 func TestRunErrorCases(t *testing.T) {
+	dir := t.TempDir()
+	helpOut := filepath.Join(dir, "should-not-write.ts")
+	testutil.FailErr(t, "help flag exits cleanly", run([]string{"--help", "--out-ts", helpOut}))
+	if _, err := os.Stat(helpOut); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("--help should not write outputs, stat err = %v", err)
+	}
 	if err := run([]string{}); err == nil || !strings.Contains(err.Error(), "--out-ts is required") {
 		t.Fatalf("expected missing --out-ts error, got %v", err)
 	}
 	if err := run([]string{"--unknown-flag"}); err == nil {
 		t.Fatal("expected flag parse error for unknown flag")
 	}
-	dir := t.TempDir()
 	if err := run([]string{"--out-ts", dir}); err == nil {
 		t.Fatal("expected write error when --out-ts points to a directory")
 	}

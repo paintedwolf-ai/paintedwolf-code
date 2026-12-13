@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -25,6 +26,9 @@ func run(args []string) error {
 	outOverlayDir := fs.String("out-overlay-dir", "", "optional output path for overlay-dir.generated.yaml")
 	check := fs.Bool("check", false, "exit 1 if the output is stale")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 
