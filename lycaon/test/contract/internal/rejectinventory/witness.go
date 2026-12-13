@@ -114,12 +114,20 @@ func UnwitnessedDecisions(inv Inventory, witnesses []Witness) []Finding {
 	return out
 }
 
+// IsApprovalOutcomeCode reports whether code is one of the declared
+// approval-outcome codes (denied, expired, or canceled).
+func IsApprovalOutcomeCode(code string) bool {
+	return code == approvaloutcome.CodeApprovalDenied ||
+		code == approvaloutcome.CodeApprovalExpired ||
+		code == approvaloutcome.CodeApprovalCanceled
+}
+
 func isOutOfScopeHumanDecline(w Witness) bool {
 	if w.Decision != "" || len(w.Sources) != 0 {
 		return false
 	}
 	return isolation.Disposition(w.Disposition) == isolation.DispositionHumanDecision ||
-		approvaloutcome.IsOutcomeCode(w.Code)
+		IsApprovalOutcomeCode(w.Code)
 }
 
 func (site Site) hasDecision(decision string) bool {
