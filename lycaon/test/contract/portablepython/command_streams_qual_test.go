@@ -543,7 +543,7 @@ func TestNativeQual_CommandPythonInterpreterFlags(t *testing.T) {
 			var outcome command.ProgramOutcome
 			testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(raw), &outcome))
 			if outcome.Status != 0 || outcome.StopCode != "" {
-				t.Fatalf("unexpected outcome: %+v", outcome)
+				t.Fatalf("unexpected outcome: %+v refusal=%+v", outcome, outcome.Refusal)
 			}
 			if outcome.Stdout != tc.wantStdout {
 				t.Fatalf("stdout = %q, want %q", outcome.Stdout, tc.wantStdout)
