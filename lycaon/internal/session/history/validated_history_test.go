@@ -199,7 +199,7 @@ func TestValidatedHistoryFullyCoveredAppendStructuredEditAndDisjointReceipts(t *
 
 	// Mutate ord 3 via ContentParts ONLY (identical Content!) and ord 5 via Visibility ONLY; leave ord 4 untouched.
 	mut5 := append([]api.Message(nil), canon5...)
-	mut5[2].ContentParts = []api.ContentPart{{Kind: "text", Text: "structured-change"}}
+	mut5[2].ContentParts = []api.MessageContentPart{{Type: "text", Text: "structured-change"}}
 	mut5[4].Visibility = api.MessageVisibilityHidden
 	decDisjoint, err := ValidateHistoryContinuity(ctx, st.Compaction, sess.ID, &prior5, view, mut5, "recall=true", t0.Add(time.Minute), 5*time.Minute)
 	testutil.FailErr(t, "validate disjoint", err)

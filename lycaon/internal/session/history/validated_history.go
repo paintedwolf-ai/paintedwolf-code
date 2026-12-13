@@ -64,15 +64,15 @@ func CanonicalRowDigest(m api.Message) ([sha256.Size]byte, error) {
 		Ord                  int64
 		Role                 api.MessageRole
 		Content              string
-		ContentParts         []api.ContentPart
-		Authority            api.MessageAuthority
+		ContentParts         []api.MessageContentPart
+		Authority            api.ContentAuthority
 		Visibility           api.MessageVisibility
 		ToolCalls            []api.ToolCall
 		ToolResult           *api.ToolResult
 		Artifacts            []string
 		Reasoning            *api.ModelReasoning
 		CompactionCheckpoint bool
-		CompactedChunk       *api.CompactedChunk
+		CompactedChunk       *api.CompactedChunkMeta
 	}{
 		ID:                   m.ID,
 		Ord:                  m.Ord,
