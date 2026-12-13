@@ -137,7 +137,7 @@ func TestAskNativeGitInspectionZeroFallbackAndUnchangedRepo(t *testing.T) {
 			if conf == nil {
 				t.Fatalf("%s: launch missing confinement", stage.name)
 			}
-			if conf.Network != confine.NetworkProxyOnly || len(conf.DirectIPPermits) != 0 || conf.SocksProxyEnv {
+			if conf.Network != confine.NetworkDeny || len(conf.DirectIPPermits) != 0 || conf.SocksProxyEnv {
 				t.Fatalf("%s: unexpected network confinement: network=%v directIP=%v socks=%t", stage.name, conf.Network, conf.DirectIPPermits, conf.SocksProxyEnv)
 			}
 			if len(conf.GrantedWriteRoots) != 0 || len(conf.Roots) != 0 || fspath.CanonicalPath(conf.Workspaces.SessionScratch) != wantScratch {
