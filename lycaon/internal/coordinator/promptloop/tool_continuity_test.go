@@ -69,7 +69,7 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 	})
 	sess := &api.Session{ID: "s1", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/repo", Posture: api.SessionPostureBuild}
 
-	// Session never called request_tools, yet gets instruct_worker (with worker+instructions schema), worker_history, wait on investigate.
+	// Session never called request_tools, yet gets derived worker tools on investigate.
 	turn, err := loop.Context.coordinatorToolsForTurn(t.Context(), sess, prompts.CoordinatorProfileID, nil, 0, 8, inject.CoordinatorTurnFrame{}, nil)
 	testutil.FailErr(t, "investigate turn tools", err)
 	for _, name := range derived.Tools {
@@ -80,7 +80,7 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 	if !turn.WorkerRoster.Known || turn.WorkerRoster.Rounds["rev-a"] != 1 {
 		t.Fatalf("observed worker roster = %+v, want Known=true rev-a=1", turn.WorkerRoster)
 	}
-	// Verify instruct_worker serialized schema preserves required worker and instructions arguments (no extra required model fields).
+	// Verify instruct_worker schema preserves required worker and instructions arguments.
 	var instMeta tools.ToolMeta
 	for _, meta := range turn.Metas {
 		if meta.Name == "instruct_worker" {
@@ -124,7 +124,7 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 		t.Fatalf("restricted phase promoted instruct_worker: plan=%v metas=%v", restricted.Plan.AddressableNames(), namesOf(restricted.Metas))
 	}
 
-	// Observe/vet surface (observe_investigate): promotes permitted worker controls, never promotes mutating promote_overlay or secret_generate.
+	// Observe/vet surface promotes permitted worker controls and never mutating tools.
 	derived = WorkerToolAffordances{Tools: []string{"instruct_worker", "promote_overlay", "secret_generate", "wait", "worker_history"}, Roster: tools.TurnWorkerRoster{Known: true}}
 	obsSess := &api.Session{ID: "s-obs", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/repo", Posture: api.SessionPostureVet}
 	obsTurn, err := loop.Context.coordinatorToolsForTurn(t.Context(), obsSess, prompts.CoordinatorProfileID, nil, 0, 8, inject.CoordinatorTurnFrame{}, nil)
@@ -297,7 +297,7 @@ func TestOneResponseBatchPropagatesObservedRosterAndEnforcesExactlyOnce(t *testi
 	if dispatchedJobs["w6"] != 0 {
 		t.Fatalf("closed w6 dispatched %d times, want 0", dispatchedJobs["w6"])
 	}
-	// Verify rejected sibling, closed w6, and stale w1 each recorded non-completed results without rolling back admitted siblings.
+	// Verify rejected sibling, closed w6, and stale w1 failed without rolling back admitted siblings.
 	byCall := map[string]*api.ToolResult{}
 	for _, msg := range outcome.history {
 		if msg.ToolResult != nil {
@@ -313,8 +313,31 @@ func TestOneResponseBatchPropagatesObservedRosterAndEnforcesExactlyOnce(t *testi
 	if byCall["call-stale"] == nil || !strings.Contains(byCall["call-stale"].Content, "round_changed") {
 		t.Fatalf("stale w1 result = %+v", byCall["call-stale"])
 	}
+}
 
-	// 3. Failed affordance read with standing instruct_worker activation must NOT target an unobserved round.
+func TestFailedAffordanceReadBlocksStandingInstructWorkerInBatch(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dispatched := 0
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register instruct_worker", reg.RegisterDefinition(tools.Definition{
+		Meta:     instructWorkerTestMeta(),
+		Contract: toolcontract.Contract{Owner: "worker"},
+		Handler: func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+			if tctx.Turn.TurnWorkerRoster.Unreadable {
+				return "", errors.New("roster_unreadable")
+			}
+			dispatched++
+			return `{"outcome":"started"}`, nil
+		},
+	}))
+	allMetas := []tools.ToolMeta{
+		{Name: "command", ReadOnlyHint: true},
+		{Name: "request_tools", ReadOnlyHint: true},
+		instructWorkerTestMeta(),
+		{Name: "worker_history", ReadOnlyHint: true, ArgsSchema: map[string]any{"type": "object"}},
+	}
+	sess := &api.Session{ID: "s-unreadable", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/repo", Posture: api.SessionPostureBuild}
 	standingLedger := turnload.NewLedger()
 	standingLedger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
@@ -348,12 +371,15 @@ func TestOneResponseBatchPropagatesObservedRosterAndEnforcesExactlyOnce(t *testi
 	}
 	stUnreadable.turnToolPlan = reqUnreadable.ToolPlan
 	stUnreadable.turnWorkerRoster = reqUnreadable.WorkerRoster
+	baseToolCtx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: prompts.CoordinatorProfileID},
+	}
 	unreadableOutcome, err := unreadableLoop.Batch.executeToolCallsInTurn(ctx, sess, sess.ID, []api.ToolCall{
 		{ID: "call-unreadable", Name: "instruct_worker", Args: map[string]any{"worker": "w2", "instructions": "blind steer"}},
 	}, baseToolCtx, nil, "continue", "asst-2", reqUnreadable.SurfaceID, stUnreadable)
 	testutil.FailErr(t, "executeToolCallsInTurn unreadable", err)
-	if dispatchedJobs["w2"] != 1 {
-		t.Fatalf("failed affordance read dispatched an unobserved round on w2: dispatched=%d", dispatchedJobs["w2"])
+	if dispatched != 0 {
+		t.Fatalf("failed affordance read dispatched an unobserved round: %d", dispatched)
 	}
 	foundUnreadableErr := false
 	for _, msg := range unreadableOutcome.history {
@@ -385,7 +411,7 @@ func TestRestorationBeforeReconciliationAndRevokedPermissionBlockExecution(t *te
 		},
 	}))
 
-	// 1. Before any fresh reconciliation, restoration MUST NOT confer active authority even if policy allows instruct_worker.
+	// 1. Before fresh reconciliation, restore must not confer active authority.
 	allowingLoop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
 			Tools:       reg,
@@ -400,7 +426,7 @@ func TestRestorationBeforeReconciliationAndRevokedPermissionBlockExecution(t *te
 		t.Fatalf("unreconciled restore conferred immediate authority: metas=%v immediate=%v", namesOf(preReconcileTurn.Metas), preReconcileTurn.Plan.ImmediateNames())
 	}
 
-	// 2. After fresh reconciliation where policy revoked instruct_worker, it is omitted from Metas and Plan AND actual execution is refused.
+	// 2. After fresh reconciliation revokes instruct_worker, schema and execution are refused.
 	ledger.ReconcileCatalog("s1", turnload.Surface{
 		Immediate:  []string{"command", "request_tools"},
 		Loadable:   nil,

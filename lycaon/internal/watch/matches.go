@@ -195,6 +195,9 @@ func recordAlreadyAdmittedMatch(s *Store, ctx context.Context, watchID string, i
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := verifyWatchParentGenerationTx(ctx, tx, input.ParentGenerationGuard); err != nil {
+		return false, err
+	}
 
 	recorded, inserted, err := insertMatchTx(ctx, tx, watchID, input, cursorUpdates, now)
 	if err != nil || !inserted {

@@ -60,7 +60,7 @@ type ContextDeps struct {
 	// WorkerAffordances derives transient worker-control tools and observed
 	// worker round ordinals from the coordinator session's current workers.
 	WorkerAffordances func(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances
-	ProjectRootCount   func(ctx context.Context, sess *api.Session) int
+	ProjectRootCount  func(ctx context.Context, sess *api.Session) int
 	// HostFacts resolves the session facts every request Reader derives from.
 	HostFacts func(ctx context.Context, sess *api.Session) (prompts.HostFacts, error)
 
@@ -162,6 +162,7 @@ type ProjectionDeps struct {
 	OnToolReject                func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts)
 	AnnouncePendingToolAsk      func(ctx context.Context, sessionID string)
 	UpdateMessage               func(ctx context.Context, sessionID, messageID string, msg api.Message) error
+	PromoteMessageIfCurrent     func(ctx context.Context, sessionID, messageID string, msg api.Message, guard store.PromotionVersionGuard) error
 	AdmitModelResponse          func(ctx context.Context, sessionID, attemptID string) error
 	SettledModelOutputIteration func(ctx context.Context, attemptID string) (int, error)
 	SettleModelOutput           func(ctx context.Context, out store.ModelOutput) (store.ModelOutput, error)

@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
 // SelectRequest asks to either claim ready matches/terminal states in-turn or install an armed wait lease.
@@ -105,7 +104,7 @@ func (s *Store) SelectOrPark(ctx context.Context, req SelectRequest) (SelectResu
 		return immediate, nil
 	}
 	if req.ParentGenerationGuard != nil && strings.TrimSpace(req.ParentGenerationGuard.ParentSessionID) != "" {
-		current, gErr := workerrecords.ParentGenerationFromTx(ctx, tx, req.ParentGenerationGuard.ParentSessionID)
+		current, gErr := awaitstore.ParentGenerationFromTx(ctx, tx, req.ParentGenerationGuard.ParentSessionID)
 		if gErr != nil {
 			return SelectResult{}, gErr
 		}

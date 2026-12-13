@@ -2,6 +2,7 @@ package workeroutcomes
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -115,7 +116,7 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 		Inputs:               req.Inputs,
 	}
 	if d.ProgressVersion == 0 {
-		d.ProgressVersion = int64(req.Progress.DocumentVersion())
+		d.ProgressVersion = uint64ToInt64(req.Progress.DocumentVersion())
 	}
 	if d.RunID == "" {
 		d.RunID = strings.TrimSpace(req.Progress.RunID)
@@ -284,6 +285,13 @@ func (d ReportEligibilityDecision) StaleAgainst(current ReportEligibilityDecisio
 		d.IntentID != current.IntentID ||
 		d.Status != current.Status ||
 		d.SubstantiveKey != current.SubstantiveKey
+}
+
+func uint64ToInt64(v uint64) int64 {
+	if v > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(v)
 }
 
 func progressEligibilityFacts(snap progress.Snapshot) (pendingIDs []string, terminalWithNA bool) {

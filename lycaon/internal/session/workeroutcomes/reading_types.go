@@ -205,6 +205,7 @@ type ReadParentRequest struct {
 	// session without worker support (which yields an empty Known reading).
 	WorkerEnabled bool
 	Ledger        CycleLedger
+	BoundedLedger BoundedParentLedger
 	Facts         WorkerFactsPort
 	Generations   ParentGenerationReader
 }

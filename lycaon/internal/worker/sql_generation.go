@@ -8,6 +8,22 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// ParentReadStore serves bounded, parent-scoped worker generation and
+// unresolved outcome/overlay reads.
+type ParentReadStore struct {
+	store *SQLStore
+}
+
+// BoundedParentReads exposes the queue's parent-scoped bounded read store so
+// ledger-only callers (workeroutcomes, workeradmission, observation) resolve
+// bounded queries and parent generation fencing without silent global fallback.
+func (q *SQLQueue) BoundedParentReads() any {
+	if q == nil {
+		return nil
+	}
+	return q.ParentReads
+}
+
 // ParentGeneration returns the durable monotonic worker-state generation for
 // parentSessionID. Existing parents with no recorded mutations return 0.
 func (s *SQLStore) ParentGeneration(ctx context.Context, parentSessionID string) (int64, error) {
@@ -23,17 +39,17 @@ func (s *SQLStore) ParentGeneration(ctx context.Context, parentSessionID string)
 
 // ParentGeneration returns the durable monotonic worker-state generation for
 // parentSessionID.
-func (q *SQLQueue) ParentGeneration(ctx context.Context, parentSessionID string) (int64, error) {
-	if q == nil || q.store == nil {
+func (p *ParentReadStore) ParentGeneration(ctx context.Context, parentSessionID string) (int64, error) {
+	if p == nil || p.store == nil {
 		return 0, nil
 	}
-	return q.store.ParentGeneration(ctx, parentSessionID)
+	return p.store.ParentGeneration(ctx, parentSessionID)
 }
 
 // ListPendingOutcomesForParent returns only this parent session's terminal or
 // decision-held jobs whose outcome delivery is still pending.
-func (q *SQLQueue) ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
-	if q == nil || q.store == nil {
+func (p *ParentReadStore) ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	if p == nil || p.store == nil {
 		return nil, nil
 	}
 	projectID = strings.TrimSpace(projectID)
@@ -41,20 +57,20 @@ func (q *SQLQueue) ListPendingOutcomesForParent(ctx context.Context, projectID, 
 	if projectID == "" || parentSessionID == "" {
 		return nil, nil
 	}
-	ids, err := q.store.queries.ListPendingWorkerOutcomeIDsByParent(ctx, db.ListPendingWorkerOutcomeIDsByParentParams{
+	ids, err := p.store.queries.ListPendingWorkerOutcomeIDsByParent(ctx, db.ListPendingWorkerOutcomeIDsByParentParams{
 		ProjectID:       projectID,
 		ParentSessionID: db.NullString(parentSessionID),
 	})
 	if err != nil {
 		return nil, err
 	}
-	return q.hydrateJobIDs(ctx, ids)
+	return p.hydrateJobIDs(ctx, ids)
 }
 
 // ListPendingOverlaysForParent returns only this parent session's completed
 // write jobs whose isolated overlay still awaits a merge decision.
-func (q *SQLQueue) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
-	if q == nil || q.store == nil {
+func (p *ParentReadStore) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	if p == nil || p.store == nil {
 		return nil, nil
 	}
 	projectID = strings.TrimSpace(projectID)
@@ -62,23 +78,23 @@ func (q *SQLQueue) ListPendingOverlaysForParent(ctx context.Context, projectID, 
 	if projectID == "" || parentSessionID == "" {
 		return nil, nil
 	}
-	ids, err := q.store.queries.ListPendingWorkerOverlayIDsByParent(ctx, db.ListPendingWorkerOverlayIDsByParentParams{
+	ids, err := p.store.queries.ListPendingWorkerOverlayIDsByParent(ctx, db.ListPendingWorkerOverlayIDsByParentParams{
 		ProjectID:       projectID,
 		ParentSessionID: db.NullString(parentSessionID),
 	})
 	if err != nil {
 		return nil, err
 	}
-	return q.hydrateJobIDs(ctx, ids)
+	return p.hydrateJobIDs(ctx, ids)
 }
 
-func (q *SQLQueue) hydrateJobIDs(ctx context.Context, ids []string) ([]api.WorkerTask, error) {
+func (p *ParentReadStore) hydrateJobIDs(ctx context.Context, ids []string) ([]api.WorkerTask, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	out := make([]api.WorkerTask, 0, len(ids))
 	for _, id := range ids {
-		task, found, err := q.store.readTask(ctx, id)
+		task, found, err := p.store.readTask(ctx, id)
 		if err != nil {
 			return nil, err
 		}

@@ -3,11 +3,33 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// ErrStalePromotionVersion is returned when durable transcript promotion
+// observes a newer worker parent generation or progress document version inside
+// the immediate SQLite writer transaction.
+var ErrStalePromotionVersion = errors.New("stale worker generation or progress version at promotion")
+
+// PromotionVersionGuard binds the expected durable worker parent generation and
+// progress document version checked atomically inside the transcript promotion
+// write transaction.
+type PromotionVersionGuard struct {
+	WorkerGeneration int64
+	ProgressVersion  int64
+	ProgressRootID   string
+}
+
+// GuardedMessagePromoter promotes a provisional message to the transcript only
+// if the observed worker parent generation and progress document version still
+// match inside the same immediate SQLite write transaction.
+type GuardedMessagePromoter interface {
+	PromoteMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message, guard PromotionVersionGuard) (api.Message, error)
+}
 
 // TranscriptRepository persists canonical messages and their durable presentation metadata.
 type TranscriptRepository interface {

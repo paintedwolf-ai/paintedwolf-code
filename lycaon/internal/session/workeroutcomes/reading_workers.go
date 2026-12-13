@@ -326,6 +326,7 @@ func resolveOverlayDisposition(
 			return OverlayLanded
 		case api.WorkerMergeStatusRejected:
 			return OverlayRejected
+		case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusAborted:
 		}
 	}
 	if facts.ShelvedChanges {

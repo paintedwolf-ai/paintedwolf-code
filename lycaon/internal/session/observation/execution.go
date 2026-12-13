@@ -105,11 +105,11 @@ func (m *Service) executionBlockers(ctx context.Context, s store.ExecutionSessio
 	if admission.PromptExecutionActive(s.ID) || (nudges.HasPendingLoopWakes(s.ID) && !m.turns.HostTurnBlocked(ctx, s.ID)) {
 		add("continuation", s.ID)
 	}
-	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, m.workers, s.ProjectID, s.ID, "")
+	occupied, err := workeroutcomes.ParentSessionRuntimeOccupied(ctx, m.workers, s.ProjectID, s.ID)
 	if err != nil {
 		return nil, err
 	}
-	if !idle {
+	if occupied {
 		add("worker_cycle", s.ID)
 	}
 	if m.checkpoints != nil {
