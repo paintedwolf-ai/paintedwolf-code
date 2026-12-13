@@ -30,6 +30,7 @@ const (
 
 // ContributionRootPrefix namespaces the declarative contribution kind roots.
 const ContributionRootPrefix = "contributions/"
+
 // ProviderSeparator is excluded from pack ids, making scoped unit ids unambiguous.
 const ProviderSeparator = ":"
 
