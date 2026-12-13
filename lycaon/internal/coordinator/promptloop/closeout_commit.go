@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -184,8 +185,21 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 		}
 		return nil
 	}
-	committed, err := l.Projection.commitGuardedAssistantTurnWithCheck(ctx, sess, sessionID, history, surfaceID, assistantMsg, false, beforePromote)
-	if errors.Is(err, errEligibilityChangedAtPromotion) {
+	var promoGuard *store.PromotionVersionGuard
+	if admittedForCommit != nil {
+		promoGuard = &store.PromotionVersionGuard{
+			WorkerGeneration: admittedForCommit.WorkerGeneration,
+			ProgressVersion:  admittedForCommit.ProgressVersion,
+			ProgressRootID:   sessionID,
+		}
+	}
+	committed, err := l.Projection.commitGuardedAssistantTurnWithCheck(ctx, sess, sessionID, history, surfaceID, assistantMsg, false, beforePromote, promoGuard)
+	if errors.Is(err, errEligibilityChangedAtPromotion) || errors.Is(err, store.ErrStalePromotionVersion) {
+		if errors.Is(err, store.ErrStalePromotionVersion) {
+			if latest := l.checkReportEligibility(ctx, sess, history, surfaceID, st); latest != nil && st != nil {
+				st.eligibility = latest
+			}
+		}
 		var current *promptresult.EligibilityDisposition
 		if st != nil {
 			current = st.eligibility

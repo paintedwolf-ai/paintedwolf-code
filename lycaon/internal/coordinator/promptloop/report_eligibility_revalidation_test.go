@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/jsonshape"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -430,5 +431,78 @@ func TestProcessPromptLoopAssistantTurn_SideReplyPromotesAsDraftWithoutCompletio
 	}
 	if !st.eligibility.IsSideReply() {
 		t.Fatalf("expected st.eligibility preserved as side_reply, got %+v", st.eligibility)
+	}
+}
+
+func TestHandleAcceptedCloseoutReport_WriterStaleVersionAbortsPromotion(t *testing.T) {
+	resumeCalled := 0
+	var seenGuard store.PromotionVersionGuard
+	promoteCalls := 0
+
+	loop := &PromptLoop{
+		Closeout: &turnCloseout{
+			Deps: CloseoutDeps{
+				EvaluateCloseoutBlock: func(context.Context, *api.Session, *oar.GuardContext) (*oar.Decision, error) {
+					return nil, nil
+				},
+				CloseoutTrackingDeps: CloseoutTrackingDeps{
+					CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string, bool) *promptresult.EligibilityDisposition {
+						return &promptresult.EligibilityDisposition{
+							Status:           promptresult.EligibilityStatusEligible,
+							WorkerGeneration: 40,
+							ProgressVersion:  9,
+							RunID:            "run-1",
+							IntentID:         "intent-1",
+						}
+					},
+					ResumeCloseoutWork: func(context.Context, string) { resumeCalled++ },
+				},
+			},
+			Projection: &turnProjection{
+				Deps: ProjectionDeps{
+					PromoteMessageIfCurrent: func(_ context.Context, _ string, _ string, _ api.Message, guard store.PromotionVersionGuard) error {
+						promoteCalls++
+						seenGuard = guard
+						// Simulate a second writer committing a new worker ordinal or
+						// required progress row inside the SQLite transaction boundary.
+						return store.ErrStalePromotionVersion
+					},
+				},
+				Nudges: &turnNudges{},
+			},
+			Nudges: &turnNudges{},
+		},
+	}
+	loop.Closeout.Projection.Closeout = loop.Closeout
+	loop.Closeout.Projection.Nudges.Projection = loop.Closeout.Projection
+
+	st := &promptLoopTurnState{}
+	draft := guidance.ParseCloseoutDraft("All verified.", citationmd.Options{})
+	msg := api.Message{
+		ID:          "a-writer-race",
+		Role:        api.MessageRoleAssistant,
+		Content:     draft.Synthesis,
+		DraftStatus: api.DraftStatusLive,
+	}
+	history := []api.Message{msg}
+	out, err := loop.Closeout.handleAcceptedCloseoutReport(
+		t.Context(),
+		&api.Session{ID: "coord-1", ProjectID: "proj-1"},
+		"coord-1",
+		"implement_investigate",
+		st,
+		history,
+		msg,
+		guidance.CloseoutRead{Draft: draft},
+	)
+	testutil.FailErr(t, "handleAcceptedCloseoutReport", err)
+	if out.committed || !out.retry {
+		t.Fatalf("stale SQLite writer version must abort publication and retry: out=%+v", out)
+	}
+	if promoteCalls != 1 || seenGuard.WorkerGeneration != 40 || seenGuard.ProgressVersion != 9 {
+		t.Fatalf("PromoteMessageIfCurrent calls=%d guard=%+v, want 1 call with gen=40 progress=9", promoteCalls, seenGuard)
+	}
+	if resumeCalled != 1 {
+		t.Fatalf("expected obsolete repair state retired once, got %d", resumeCalled)
 	}
 }
