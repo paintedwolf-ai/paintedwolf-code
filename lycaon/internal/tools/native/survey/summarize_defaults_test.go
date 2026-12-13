@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tsparse"
@@ -96,7 +96,7 @@ func TestSummarizeParseFeedbackCountsEveryFailureAndBoundsItsExamples(t *testing
 				t.Fatalf("%d failures emitted %d feedback entries", count, len(out.Facts.Feedback))
 			}
 			f := out.Facts.Feedback[0]
-			if f.Code != toolrejection.SourceAnalysisUnavailableCode || f.Subject == nil || f.Subject.ID != paths[0] ||
+			if f.Code != policycode.SourceAnalysisUnavailable || f.Subject == nil || f.Subject.ID != paths[0] ||
 				f.Details["parse_failure_count"] != count || !reflect.DeepEqual(f.Details["parse_paths"], paths) {
 				t.Fatalf("%d parse failures projected as %+v", count, f)
 			}
