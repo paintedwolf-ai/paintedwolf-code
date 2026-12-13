@@ -230,7 +230,7 @@ admit:
 			if existing.err != nil {
 				return existing.snapshot, existing.err
 			}
-			if alreadyReading && (req.Verify == VerifyContent || req.Settle) {
+			if alreadyReading && (!existing.exact || req.Verify == VerifyContent || req.Settle) {
 				goto admit
 			}
 			if !jobResultFresh(ctx, s, req, scopeKey, existing) {

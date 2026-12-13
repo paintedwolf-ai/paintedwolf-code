@@ -10,6 +10,10 @@ import (
 	"strings"
 )
 
+// PlatformBarrierOrdered is true on inotify/fsnotify platforms where the
+// kernel queues sentinel events in strict FIFO order after earlier writes.
+const PlatformBarrierOrdered = true
+
 // Flush emits a filtered sentinel event on the shared inotify stream and waits
 // until fsnotifyMux.dispatch has routed all prior kernel events into w.events.
 // All roots on Linux share one kernel inotify fd; if the sentinel dir cannot be

@@ -15,6 +15,7 @@ import (
 // re-reads that directory and nothing else.
 func TestNestedIgnoreFileChangeRereadsOnlyItsDirectory(t *testing.T) {
 	store := openSnapshotStore(t)
+	useControlledOrderedSettle(store)
 	root := t.TempDir()
 	coverRoot(t, root)
 	for _, name := range []string{"pkg/keep.go", "pkg/gen/out.go", "other/a.go", "other/b.go", "other/c.go"} {
@@ -62,6 +63,7 @@ func TestNestedIgnoreFileChangeRereadsOnlyItsDirectory(t *testing.T) {
 // contain it and still publishes as a delta.
 func TestWideBurstFoldsIntoItsDirectories(t *testing.T) {
 	store := openSnapshotStore(t)
+	useControlledOrderedSettle(store)
 	store.deltas.pathLimit = 8
 	root := t.TempDir()
 	coverRoot(t, root)
@@ -101,6 +103,7 @@ func TestWideBurstFoldsIntoItsDirectories(t *testing.T) {
 // a survey.
 func TestBurstFoldingToTheRootSurveys(t *testing.T) {
 	store := openSnapshotStore(t)
+	useControlledOrderedSettle(store)
 	store.deltas.pathLimit = 2
 	root := t.TempDir()
 	coverRoot(t, root)

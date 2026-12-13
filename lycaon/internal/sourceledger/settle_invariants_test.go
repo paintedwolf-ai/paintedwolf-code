@@ -189,14 +189,23 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 		window := openTestWindow(t, store, ctx, root, "echo proven")
 
 		req := testutil.Receive(t, "recorded inventory request", recorder.last)
-		if req.Force {
-			t.Fatal("proven watched start set Force = true, want false")
-		}
-		if req.Verify.Normalized() != sourcesnapshot.VerifyStat {
-			t.Fatalf("proven watched start Verify = %q, want VerifyStat", req.Verify)
-		}
-		if got := waits.Load(); got != 0 {
-			t.Fatalf("proven watched start timed waits = %d, want 0", got)
+		if repochange.PlatformBarrierOrdered {
+			if req.Force {
+				t.Fatal("proven watched start set Force = true, want false")
+			}
+			if req.Verify.Normalized() != sourcesnapshot.VerifyStat {
+				t.Fatalf("proven watched start Verify = %q, want VerifyStat", req.Verify)
+			}
+			if got := waits.Load(); got != 0 {
+				t.Fatalf("proven watched start timed waits = %d, want 0", got)
+			}
+		} else {
+			if !req.Force {
+				t.Fatal("unproven platform watched start set Force = false, want true")
+			}
+			if req.Verify != sourcesnapshot.VerifyContent {
+				t.Fatalf("unproven platform watched start Verify = %q, want VerifyContent", req.Verify)
+			}
 		}
 		assertStartSnapshotFileHash(t, ctx, store, window.window.currentStart(), "proven.go", "package proven\n")
 		closeAndSettle(t, ctx, window)
@@ -215,11 +224,13 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 			t.Fatal("expected ChangeTokenTrusted to be true for watched root")
 		}
 
-		release := repochangetest.HoldDelivery(t, root)
+		entered, release := repochangetest.HoldDeliverySynced(t, root)
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
 		store.Commands.inventory = recorder
 
 		writeRootFile(t, root, "blocked_before_open.go", "package blocked\n")
+		repochange.NotifyWorktreeDebounced(ctx, root, []string{"blocked_before_open.go"}, repochange.SourceWatcher)
+		<-entered
 		window := openTestWindow(t, store, ctx, root, "echo blocked")
 		if !sourcesnapshot.ChangeTokenTrusted([]sourcesnapshot.Root{{Path: root}}) {
 			t.Fatal("expected ChangeTokenTrusted to remain true while delivery is blocked")

@@ -4,10 +4,8 @@ package repochange
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -41,70 +39,19 @@ func sameFilesystemDevice(a, b string) bool {
 	return sa.Dev == sb.Dev
 }
 
-// Flush waits until macOS fseventsd has delivered all events up to "now" into
-// EventChannel/ResyncChannel. FSEventStreamFlushSync alone only flushes events
-// fseventsd has already ingested from /dev/fsevents, so we require a filtered
-// sentinel event in our private same-volume temp dir on the root's stream.
-// When no sentinel covers every stream (cross-volume root or additional
-// secondary streams), Flush reports SettleUnproven so authoritative callers
-// fall back to direct content verification rather than trusting an unproven flush.
-func (w *fseventsPlatformWatcher) Flush(ctx context.Context) SettleStatus {
+// Flush reports SettleUnproven on Darwin because macOS fseventsd does not
+// guarantee causal FIFO ordering across batches under load, even when a
+// sentinel echoes. worktreeWatcher.flushStatus still synchronizes through
+// w.syncCh and SettleStatus still expedites in-process debouncer delivery so
+// blocked observers, shutdown, stream errors, and cancellation fail closed.
+func (w *fseventsPlatformWatcher) Flush(_ context.Context) SettleStatus {
 	w.mu.Lock()
-	if w.closed {
-		w.mu.Unlock()
-		return SettleUnsettled
-	}
-	pumps := slices.Clone(w.pumps)
+	closed := w.closed
 	w.mu.Unlock()
-
-	if w.sentinelResolved == "" || len(pumps) != 1 {
-		return SettleUnproven
-	}
-	return w.flushViaSentinel(ctx, pumps[0])
-}
-
-func (w *fseventsPlatformWatcher) flushViaSentinel(ctx context.Context, sp fseventsStreamPump) SettleStatus {
-	w.mu.Lock()
-	if w.closed {
-		w.mu.Unlock()
+	if closed {
 		return SettleUnsettled
 	}
-	w.sentinelSeq++
-	token := fmt.Sprintf("s-%d", w.sentinelSeq)
-	barrier := make(chan struct{})
-	w.sentinels[token] = barrier
-	w.mu.Unlock()
-
-	sentinelPath := filepath.Join(w.sentinelDir, token)
-	if err := os.Mkdir(sentinelPath, 0o700); err != nil {
-		w.cancelSentinel(token)
-		return SettleUnproven
-	}
-	_ = os.Remove(sentinelPath)
-
-	// Non-blocking flush nudges fseventsd without waiting for fseventsLatency.
-	sp.stream.Flush(false)
-
-	select {
-	case <-barrier:
-		return SettleQuiet
-	case <-w.done:
-		w.cancelSentinel(token)
-		return SettleUnsettled
-	case <-ctx.Done():
-		if w.cancelSentinel(token) {
-			return SettleBarrierTimedOut
-		}
-		return SettleUnsettled
-	}
-}
-
-func (w *fseventsPlatformWatcher) cancelSentinel(token string) bool {
-	w.mu.Lock()
-	_, pending := w.sentinels[token]
-	delete(w.sentinels, token)
-	w.mu.Unlock()
-	return pending
+	return SettleUnproven
 }
 
 func (w *fseventsPlatformWatcher) drainStream(stream *fsevents.EventStream) bool {
@@ -126,7 +73,7 @@ func (w *fseventsPlatformWatcher) enqueueBatch(batch []fsevents.Event) {
 	sawResync := false
 	for _, event := range batch {
 		if token, isSentinel := w.matchSentinelPath(event.Path); isSentinel {
-			if token != "" {
+			if token != "" && event.Flags&fsevents.ItemCreated != 0 {
 				matched = append(matched, token)
 			}
 			if event.Flags&(fsevents.MustScanSubDirs|fsevents.KernelDropped|fsevents.UserDropped|fsevents.EventIDsWrapped|fsevents.RootChanged) != 0 {

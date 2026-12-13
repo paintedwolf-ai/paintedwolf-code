@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -41,9 +42,11 @@ func TestCompleteLegSettleToolResultFailsClosedOnWatcherLag(t *testing.T) {
 	}
 	msg := api.Message{ID: "msg-complete-leg"}
 
-	release := repochangetest.HoldDelivery(t, root)
+	entered, release := repochangetest.HoldDeliverySynced(t, root)
 
 	testutil.FailErr(t, "external edit gate.go", os.WriteFile(gatePath, []byte("package gate\n\nfunc V() bool { return false }\n"), 0o600))
+	repochange.NotifyWorktreeDebounced(ctx, root, []string{"gate.go"}, repochange.SourceWatcher)
+	<-entered
 
 	settledLag, err := batch.settleToolResult(ctx, tc, toolCtx, msg, toolInvocation{invoked: true})
 	testutil.FailErr(t, "settleToolResult during lag", err)

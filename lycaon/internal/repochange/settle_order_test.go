@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -18,6 +20,52 @@ import (
 // immediately before w.flushStatus(ctx) must all be present in the debouncer the
 // instant the barrier acknowledges, with no sentinel path leaking through.
 func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.T) {
+	if !PlatformBarrierOrdered {
+		// macOS fseventsd does not guarantee ordered barriers; exercise the
+		// flushStatus -> debouncer ordering contract with a controlled ordered
+		// platform watcher on Darwin.
+		ctx := t.Context()
+		root := t.TempDir()
+		key, err := filepath.Abs(root)
+		testutil.FailErr(t, "abs root", err)
+		r := newWatcherRegistry()
+		t.Cleanup(r.CloseAll)
+		r.debounce.mu.Lock()
+		r.debounce.delay = 5 * time.Second
+		r.debounce.mu.Unlock()
+		fw := &stubBarrierWatcher{
+			events: make(chan fsnotify.Event, 32),
+			resync: make(chan struct{}, 4),
+			errs:   make(chan error, 4),
+			flush:  func(context.Context) SettleStatus { return SettleQuiet },
+		}
+		w := &worktreeWatcher{
+			root: key, scope: sourcescope.New(key, sourcescope.Options{}), watcher: fw, done: make(chan struct{}),
+			watched: map[string]int{key: 0}, syncCh: make(chan chan SettleStatus), debounce: r.debounce,
+		}
+		go w.loop(ctx)
+		t.Cleanup(func() { w.close() })
+		for i := range 20 {
+			fw.events <- fsnotify.Event{Name: filepath.Join(key, fmt.Sprintf("burst-%02d.go", i)), Op: fsnotify.Create}
+		}
+		flushCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if got := w.flushStatus(flushCtx); got != SettleQuiet {
+			t.Fatalf("flushStatus = %v, want SettleQuiet", got)
+		}
+		debounceKey := physicalDir(root)
+		r.debounce.mu.Lock()
+		ent := r.debounce.pending[debounceKey]
+		gotCount := 0
+		if ent != nil {
+			gotCount = len(ent.changes)
+		}
+		r.debounce.mu.Unlock()
+		if gotCount != 20 {
+			t.Fatalf("debouncer pending changes = %d, want 20", gotCount)
+		}
+		return
+	}
 	ctx := t.Context()
 	root := t.TempDir()
 
@@ -59,7 +107,7 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 	// No sleep between the burst writes and the flush barrier.
 	flushCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if got := w.flushStatus(flushCtx, 2*time.Second); got != SettleQuiet {
+	if got := w.flushStatus(flushCtx); got != SettleQuiet {
 		t.Fatalf("flushStatus = %v, want SettleQuiet", got)
 	}
 
@@ -129,29 +177,30 @@ func TestSettleStatusExpeditesStartingWatcherLoop(t *testing.T) {
 	r.debounce.mu.Unlock()
 
 	r.Ensure(ctx, root)
-	if got := r.SettleStatus(ctx, root, 2*time.Second); got != SettleQuiet {
-		t.Fatalf("SettleStatus immediately after Ensure = %v, want SettleQuiet", got)
+	want := SettleQuiet
+	if !PlatformBarrierOrdered {
+		want = SettleUnproven
+	}
+	if got := r.SettleStatus(ctx, root, 2*time.Second); got != want {
+		t.Fatalf("SettleStatus immediately after Ensure = %v, want %v", got, want)
 	}
 	if !r.Coverage(root).Complete {
 		t.Fatal("watcher coverage still incomplete after SettleStatus expedited startup")
 	}
 }
 
-func TestSettleStatusDistinguishesBarrierTimeoutFromBlockedDelivery(t *testing.T) {
+func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	key, err := filepath.Abs(root)
 	testutil.FailErr(t, "abs root", err)
 
-	newStubWatcher := func(r *watcherRegistry, startLoop bool) (*worktreeWatcher, *stubBarrierWatcher) {
+	newStubWatcher := func(r *watcherRegistry, flushStatus SettleStatus, startLoop bool) (*worktreeWatcher, *stubBarrierWatcher) {
 		fw := &stubBarrierWatcher{
 			events: make(chan fsnotify.Event, 4),
 			resync: make(chan struct{}, 4),
 			errs:   make(chan error, 4),
-			flush: func(flushCtx context.Context) SettleStatus {
-				<-flushCtx.Done()
-				return SettleBarrierTimedOut
-			},
+			flush:  func(context.Context) SettleStatus { return flushStatus },
 		}
 		w := &worktreeWatcher{
 			root:     key,
@@ -168,28 +217,31 @@ func TestSettleStatusDistinguishesBarrierTimeoutFromBlockedDelivery(t *testing.T
 		return w, fw
 	}
 
-	t.Run("healthy loop and debouncer preserve single maxWait budget", func(t *testing.T) {
+	t.Run("healthy ordered stream reports quiet", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, _ := newStubWatcher(r, true)
+		w, _ := newStubWatcher(r, SettleQuiet, true)
 		r.byDir[key] = w
-
-		const maxWait = 120 * time.Millisecond
-		started := time.Now()
-		if got := r.SettleStatus(ctx, root, maxWait); got != SettleBarrierTimedOut {
-			t.Fatalf("SettleStatus = %v, want SettleBarrierTimedOut", got)
-		}
-		if elapsed := time.Since(started); elapsed > maxWait+DefaultDebounce/2 {
-			t.Fatalf("SettleStatus elapsed %v exceeded single maxWait budget %v", elapsed, maxWait)
+		if got := r.SettleStatus(ctx, root, 120*time.Millisecond); got != SettleQuiet {
+			t.Fatalf("SettleStatus = %v, want SettleQuiet", got)
 		}
 	})
 
-	t.Run("unresponsive loop fails closed", func(t *testing.T) {
+	t.Run("healthy unproven stream drains syncCh and debouncer", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, _ := newStubWatcher(r, false)
+		w, _ := newStubWatcher(r, SettleUnproven, true)
 		r.byDir[key] = w
+		if got := r.SettleStatus(ctx, root, 120*time.Millisecond); got != SettleUnproven {
+			t.Fatalf("SettleStatus = %v, want SettleUnproven", got)
+		}
+	})
 
+	t.Run("unresponsive loop fails closed even on unproven stream", func(t *testing.T) {
+		r := newWatcherRegistry()
+		t.Cleanup(r.CloseAll)
+		w, _ := newStubWatcher(r, SettleUnproven, false)
+		r.byDir[key] = w
 		if got := r.SettleStatus(ctx, root, 40*time.Millisecond); got != SettleUnsettled {
 			t.Fatalf("SettleStatus without live loop = %v, want SettleUnsettled", got)
 		}
@@ -198,10 +250,9 @@ func TestSettleStatusDistinguishesBarrierTimeoutFromBlockedDelivery(t *testing.T
 	t.Run("closed watcher fails closed", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, _ := newStubWatcher(r, true)
+		w, _ := newStubWatcher(r, SettleUnproven, true)
 		r.byDir[key] = w
 		w.close()
-
 		if got := r.SettleStatus(ctx, root, 40*time.Millisecond); got != SettleUnsettled {
 			t.Fatalf("SettleStatus on closed watcher = %v, want SettleUnsettled", got)
 		}
@@ -210,10 +261,9 @@ func TestSettleStatusDistinguishesBarrierTimeoutFromBlockedDelivery(t *testing.T
 	t.Run("stream error reports unproven", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, fw := newStubWatcher(r, true)
+		w, fw := newStubWatcher(r, SettleQuiet, true)
 		r.byDir[key] = w
 		fw.errs <- fmt.Errorf("stream fault")
-
 		if got := r.SettleStatus(ctx, root, 80*time.Millisecond); got != SettleUnproven {
 			t.Fatalf("SettleStatus after stream error = %v, want SettleUnproven", got)
 		}
@@ -222,9 +272,8 @@ func TestSettleStatusDistinguishesBarrierTimeoutFromBlockedDelivery(t *testing.T
 	t.Run("caller cancellation fails closed", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, _ := newStubWatcher(r, true)
+		w, _ := newStubWatcher(r, SettleUnproven, true)
 		r.byDir[key] = w
-
 		canceled, cancel := context.WithCancel(ctx)
 		cancel()
 		if got := r.SettleStatus(canceled, root, 40*time.Millisecond); got != SettleUnsettled {
@@ -232,17 +281,20 @@ func TestSettleStatusDistinguishesBarrierTimeoutFromBlockedDelivery(t *testing.T
 		}
 	})
 
-	t.Run("blocked observer delivery fails closed within single budget", func(t *testing.T) {
+	t.Run("blocked observer delivery fails closed within single maxWait budget", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, _ := newStubWatcher(r, true)
+		w, _ := newStubWatcher(r, SettleUnproven, true)
 		r.byDir[key] = w
 
+		entered := make(chan struct{})
 		release := make(chan struct{})
+		var once sync.Once
 		unregister := RegisterObserver(func(_ context.Context, ev Event) {
 			if filepath.Clean(ev.ProjectDir) != filepath.Clean(key) {
 				return
 			}
+			once.Do(func() { close(entered) })
 			<-release
 		})
 		t.Cleanup(func() {
@@ -250,6 +302,9 @@ func TestSettleStatusDistinguishesBarrierTimeoutFromBlockedDelivery(t *testing.T
 			unregister()
 		})
 		r.debounce.NotifyWorktreeChanges(ctx, key, []WorktreeChange{{Path: "a.go", Kind: WorktreeChangeContent}}, SourceWatcher)
+		r.debounce.expedite(key)
+		<-entered
+
 		const maxWait = 120 * time.Millisecond
 		started := time.Now()
 		if got := r.SettleStatus(ctx, root, maxWait); got != SettleUnsettled {

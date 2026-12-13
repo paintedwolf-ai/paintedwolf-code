@@ -1,17 +1,34 @@
 package sourcesnapshot
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+// useControlledOrderedSettle exercises incremental delta paths with a proven
+// ordered settle result on platforms where the native watcher is unproven.
+func useControlledOrderedSettle(store *Store) {
+	if repochange.PlatformBarrierOrdered {
+		return
+	}
+	store.settleRoot = func(ctx context.Context, root string, maxWait time.Duration) repochange.SettleStatus {
+		if status := repochange.SettleRootStatus(ctx, root, maxWait); status != repochange.SettleUnproven {
+			return status
+		}
+		return repochange.SettleQuiet
+	}
+}
 
 func openSnapshotStore(t *testing.T) *Store {
 	t.Helper()

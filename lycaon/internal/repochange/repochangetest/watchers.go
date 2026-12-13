@@ -99,15 +99,26 @@ func CountQuietWaits(t testing.TB) *atomic.Int64 {
 // HoldDelivery blocks observer delivery for root until release is called (or
 // test cleanup runs), so tests can exercise fail-closed unsettled behavior.
 func HoldDelivery(t testing.TB, root string) (release func()) {
+	_, release = HoldDeliverySynced(t, root)
+	return release
+}
+
+// HoldDeliverySynced blocks observer delivery for root and returns a channel
+// that closes once an observer callback has actually entered the blocked gate.
+func HoldDeliverySynced(t testing.TB, root string) (entered <-chan struct{}, release func()) {
 	t.Helper()
 	clean := filepath.Clean(root)
+	started := make(chan struct{})
 	gate := make(chan struct{})
 	var closeOnce, blockOnce sync.Once
 	unregister := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
 		if filepath.Clean(ev.ProjectDir) != clean {
 			return
 		}
-		blockOnce.Do(func() { <-gate })
+		blockOnce.Do(func() {
+			close(started)
+			<-gate
+		})
 	})
 	release = func() {
 		closeOnce.Do(func() {
@@ -116,5 +127,5 @@ func HoldDelivery(t testing.TB, root string) (release func()) {
 		})
 	}
 	t.Cleanup(release)
-	return release
+	return started, release
 }

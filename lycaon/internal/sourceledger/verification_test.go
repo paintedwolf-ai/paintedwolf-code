@@ -56,9 +56,11 @@ func TestVerificationStateFailsClosedOnUnsettledWatcher(t *testing.T) {
 		t.Fatalf("initial SettledVerificationState empty: rev=%q root=%q", before, identity)
 	}
 
-	release := repochangetest.HoldDelivery(t, root)
+	entered, release := repochangetest.HoldDeliverySynced(t, root)
 
 	testutil.FailErr(t, "external edit", os.WriteFile(path, []byte("package gate // changed\n"), 0o600))
+	repochange.NotifyWorktreeDebounced(ctx, root, []string{"gate.go"}, repochange.SourceWatcher)
+	<-entered
 
 	if rev, dig := SettledVerificationState(ctx, ledger.Inventory, root); rev != "" || dig != "" {
 		t.Fatalf("SettledVerificationState returned stale revision during watcher lag: rev=%q root=%q", rev, dig)

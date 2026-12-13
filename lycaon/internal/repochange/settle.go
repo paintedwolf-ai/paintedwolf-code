@@ -55,9 +55,9 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 		if w.isStarting() {
 			r.debounce.expedite(key)
 		}
-		status = w.flushStatus(settleCtx, maxWait)
-		if status != SettleQuiet && status != SettleBarrierTimedOut {
-			return status
+		status = w.flushStatus(settleCtx)
+		if status == SettleUnsettled {
+			return SettleUnsettled
 		}
 	}
 	for _, done := range r.debounce.expedite(key) {
@@ -76,30 +76,11 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 	return status
 }
 
-// barrierContext reserves a small slice of maxWait inside the single settleCtx
-// deadline so a timed-out platform barrier still leaves budget to verify
-// w.syncCh, stream health, and expedited debouncer delivery without extending
-// maxWait.
-func barrierContext(settleCtx context.Context, maxWait time.Duration) (context.Context, context.CancelFunc) {
-	reserve := min(DefaultDebounce, maxWait/4)
-	if reserve <= 0 {
-		return settleCtx, func() {}
-	}
-	budget := maxWait - reserve
-	if deadline, ok := settleCtx.Deadline(); ok {
-		if remaining := time.Until(deadline) - reserve; remaining < budget {
-			budget = remaining
-		}
-	}
-	if budget <= 0 {
-		return settleCtx, func() {}
-	}
-	return context.WithTimeout(settleCtx, budget)
-}
-
 // flushStatus drains events up to "now" from the platform watcher through the
-// worktree loop into the debouncer.
-func (w *worktreeWatcher) flushStatus(ctx context.Context, maxWait time.Duration) SettleStatus {
+// worktree loop into the debouncer. Even when the platform barrier reports
+// SettleUnproven, syncCh and stream-error checks still run within ctx so
+// blocked loops, shutdown, and cancellation fail closed.
+func (w *worktreeWatcher) flushStatus(ctx context.Context) SettleStatus {
 	if w == nil {
 		return SettleQuiet
 	}
@@ -112,11 +93,9 @@ func (w *worktreeWatcher) flushStatus(ctx context.Context, maxWait time.Duration
 	}
 	flushResult := SettleQuiet
 	if flusher, ok := w.watcher.(flushingPlatformWatcher); ok {
-		barrierCtx, cancel := barrierContext(ctx, maxWait)
-		flushResult = flusher.Flush(barrierCtx)
-		cancel()
-		if flushResult != SettleQuiet && flushResult != SettleBarrierTimedOut {
-			return flushResult
+		flushResult = flusher.Flush(ctx)
+		if flushResult == SettleUnsettled {
+			return SettleUnsettled
 		}
 	}
 	ack := make(chan SettleStatus, 1)

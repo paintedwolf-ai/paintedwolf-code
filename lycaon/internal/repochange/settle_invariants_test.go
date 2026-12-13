@@ -39,8 +39,12 @@ func TestSettleProvenNeverWaitsOnClock(t *testing.T) {
 	r.Seed(ctx, root, []WatchDirectory{{Path: root, EntryCount: 0}})
 	testutil.WaitFor(t, "watcher coverage complete", func() bool { return r.Coverage(root).Complete })
 
-	if got := r.SettleStatus(ctx, root, 5*time.Second); got != SettleQuiet {
-		t.Fatalf("initial SettleStatus = %v, want SettleQuiet", got)
+	wantStatus := SettleQuiet
+	if !PlatformBarrierOrdered {
+		wantStatus = SettleUnproven
+	}
+	if got := r.SettleStatus(ctx, root, 5*time.Second); got != wantStatus {
+		t.Fatalf("initial SettleStatus = %v, want %v", got, wantStatus)
 	}
 
 	rng := rand.New(rand.NewPCG(101, 202))
@@ -78,8 +82,8 @@ func TestSettleProvenNeverWaitsOnClock(t *testing.T) {
 				live = append(live[:idx], live[idx+1:]...)
 			}
 		}
-		if got := r.SettleStatus(ctx, root, 5*time.Second); got != SettleQuiet {
-			t.Fatalf("step %d: SettleStatus = %v, want SettleQuiet", step, got)
+		if got := r.SettleStatus(ctx, root, 5*time.Second); got != wantStatus {
+			t.Fatalf("step %d: SettleStatus = %v, want %v", step, got, wantStatus)
 		}
 	}
 	if got := waits.Load(); got != 0 {
@@ -232,8 +236,12 @@ func TestSettleSlowObserverCannotHoldCanceledSettle(t *testing.T) {
 				r.Ensure(ctx, root)
 				r.Seed(ctx, root, []WatchDirectory{{Path: root, EntryCount: 0}})
 				testutil.WaitFor(t, "watcher coverage complete", func() bool { return r.Coverage(root).Complete })
-				if got := r.SettleStatus(ctx, root, 5*time.Second); got != SettleQuiet {
-					t.Fatalf("initial settle = %v, want SettleQuiet", got)
+				wantInitial := SettleQuiet
+				if !PlatformBarrierOrdered {
+					wantInitial = SettleUnproven
+				}
+				if got := r.SettleStatus(ctx, root, 5*time.Second); got != wantInitial {
+					t.Fatalf("initial settle = %v, want %v", got, wantInitial)
 				}
 			}
 

@@ -70,22 +70,9 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 			case repochange.SettleQuiet, repochange.SettleUnwatched:
 				plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
 			case repochange.SettleUnproven:
-				if req.Settle {
-					// No sentinel barrier covers every stream for this root: verify
-					// admitted content directly instead of trusting the watcher.
-					rootReq.Verify = VerifyContent
-					plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyIncompleteWatcher}
-				} else {
-					if !repochange.WaitQuiet(ctx, root.Path, deltaQuietGrace, deltaQuietWait) {
-						unsettledWait = true
-					}
-					plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
-				}
-			case repochange.SettleBarrierTimedOut:
-				// The platform watcher daemon did not echo its sentinel before
-				// deltaQuietWait while in-process delivery is healthy: verify
-				// admitted content directly and confirm stability instead of
-				// trusting incremental deltas.
+				// The watcher cannot prove causal filesystem order: do not rely
+				// on a timed quiet wait or incremental deltas. Verify admitted
+				// content directly and require a confirming survey.
 				rootReq.Verify = VerifyContent
 				plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyIncompleteWatcher}
 				confirmRequired = true
@@ -112,9 +99,13 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 			case c.unstableFiles():
 				moved = true
 			case req.Unwatched || capture.confirmRequired || !repochange.Coverage(root.Path).Complete:
-				// Incomplete watcher coverage or a timed-out barrier requires a confirming survey.
+				// Incomplete watcher coverage or an unproven barrier requires a confirming survey.
 				if c.surveyed && !c.confirmed {
-					reads, err := s.confirm(ctx, req, c)
+					confirmReq := req
+					if capture.confirmRequired {
+						confirmReq.Verify = VerifyContent
+					}
+					reads, err := s.confirm(ctx, confirmReq, c)
 					if err != nil {
 						return Snapshot{}, 0, false, err
 					}
@@ -293,6 +284,10 @@ func (s *Store) confirm(ctx context.Context, req Request, c *rootCandidate) (int
 	}
 	if before.id != after.id {
 		return 1, nil
+	}
+	if req.Verify == VerifyContent {
+		c.confirmed = true
+		return 0, nil
 	}
 	if c.baseline.reads == 0 {
 		c.confirmed = true

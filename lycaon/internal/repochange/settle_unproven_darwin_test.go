@@ -59,17 +59,26 @@ func TestFSEventsNoSentinelAndMultiPumpReportSettleUnproven(t *testing.T) {
 	})
 }
 
-func TestFSEventsCancelSentinelReportsPendingState(t *testing.T) {
+func TestFSEventsRemovalOnlySentinelDoesNotReleaseEarly(t *testing.T) {
 	w := &fseventsPlatformWatcher{
-		sentinels: map[string]chan struct{}{
-			"s-1": make(chan struct{}),
-		},
+		sentinelResolved: "/tmp/sentinel",
+		sentinels:        map[string]chan struct{}{"s-1": make(chan struct{})},
+		wake:             make(chan struct{}, 1),
 	}
-	if !w.cancelSentinel("s-1") {
-		t.Fatal("cancelSentinel(pending) = false, want true")
+	w.enqueueBatch([]fsevents.Event{{
+		Path:  "/tmp/sentinel/s-1",
+		Flags: fsevents.ItemIsDir | fsevents.ItemRemoved,
+	}})
+	if d, ok := w.nextDelivery(); ok {
+		t.Fatalf("removal-only sentinel released early: %+v", d)
 	}
-	if w.cancelSentinel("s-1") {
-		t.Fatal("cancelSentinel(already popped) = true, want false")
+	w.enqueueBatch([]fsevents.Event{{
+		Path:  "/tmp/sentinel/s-1",
+		Flags: fsevents.ItemIsDir | fsevents.ItemCreated | fsevents.ItemRemoved,
+	}})
+	d, ok := w.nextDelivery()
+	if !ok || d.barrier == nil {
+		t.Fatalf("created+removed sentinel delivery = (%+v, %v), want barrier", d, ok)
 	}
 }
 

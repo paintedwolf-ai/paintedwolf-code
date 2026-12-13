@@ -19,6 +19,9 @@ import (
 const (
 	fseventsLatency    = 25 * time.Millisecond
 	fseventsQueueLimit = 4096
+	// PlatformBarrierOrdered is false on Darwin because macOS fseventsd can
+	// reorder batches across paths and sentinels under load.
+	PlatformBarrierOrdered = false
 )
 
 type fseventsWatchRoot struct {
@@ -60,7 +63,6 @@ type fseventsPlatformWatcher struct {
 	queue        []fseventsDelivery
 	barriers     []chan struct{}
 	sentinels    map[string]chan struct{}
-	sentinelSeq  uint64
 	collapsed    bool
 	closed       bool
 }

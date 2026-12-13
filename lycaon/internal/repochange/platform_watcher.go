@@ -31,19 +31,15 @@ const (
 	// event can be in flight and none can be proven delivered; any locally
 	// notified bursts for the root were still expedited and delivered.
 	SettleUnwatched
-	// SettleUnproven means a watcher exists for the root, but no sentinel
-	// barrier covers every stream (e.g. a cross-volume root, secondary
-	// FSEvents stream, or faulted stream). Authoritative callers must verify
-	// admitted content directly; ordinary callers may fall back to WaitQuiet.
+	// SettleUnproven means a watcher exists for the root and in-process
+	// delivery succeeded, but the platform stream cannot prove causal
+	// filesystem order (e.g. macOS FSEvents, cross-volume root, secondary
+	// stream, or faulted stream). Callers requiring exactness must verify
+	// admitted content directly rather than trusting incremental deltas.
 	SettleUnproven
 	// SettleUnsettled means the barrier or expedited delivery wait timed out
 	// or was canceled before settling; authoritative callers must fail closed.
 	SettleUnsettled
-	// SettleBarrierTimedOut means the platform watcher daemon did not echo its
-	// sentinel before the settle deadline while the caller context remained
-	// live and in-process observer delivery was not blocked. Callers must not
-	// trust incremental deltas and should verify admitted content directly.
-	SettleBarrierTimedOut
 )
 
 // flushingPlatformWatcher is implemented by platform watchers that can flush

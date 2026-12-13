@@ -32,6 +32,7 @@ func notifyChange(root string, paths ...string) {
 
 func TestSecondGenerationCostsOnlyWhatChanged(t *testing.T) {
 	store := openSnapshotStore(t)
+	useControlledOrderedSettle(store)
 	root := t.TempDir()
 	for _, name := range []string{"a.go", "b.go", "deep/c.go"} {
 		writeSource(t, root, name, "package x // "+name+"\n")
@@ -97,6 +98,7 @@ func TestDeltaAddsNewDirectoriesAndDropsVanishedOnes(t *testing.T) {
 
 func TestRootIgnoreFileChangeForcesASurvey(t *testing.T) {
 	store := openSnapshotStore(t)
+	useControlledOrderedSettle(store)
 	root := t.TempDir()
 	coverRoot(t, root)
 	writeSource(t, root, "src/a.go", "package a\n")
@@ -174,6 +176,7 @@ func TestChangesDuringACaptureArePickedUpBeforePublishing(t *testing.T) {
 
 func TestIgnoredChurnDoesNotMoveTheGeneration(t *testing.T) {
 	store := openSnapshotStore(t)
+	useControlledOrderedSettle(store)
 	root := t.TempDir()
 	writeSource(t, root, ".gitignore", "build/\n")
 	writeSource(t, root, "src/a.go", "package a\n")
@@ -205,6 +208,7 @@ func TestIgnoredChurnDoesNotMoveTheGeneration(t *testing.T) {
 // Changes during publication patch the surveyed candidate.
 func TestChangesAfterASurveyAreAppliedAsADelta(t *testing.T) {
 	store := openSnapshotStore(t)
+	useControlledOrderedSettle(store)
 	root := t.TempDir()
 	coverRoot(t, root)
 	writeSource(t, root, "a.go", "package a\n")
@@ -247,6 +251,7 @@ func TestUnreadableBoundaryCannotPublishExactCoverage(t *testing.T) {
 
 func TestMultiRootCaptureKeepsDeltasIndependent(t *testing.T) {
 	store := openSnapshotStore(t)
+	useControlledOrderedSettle(store)
 	roots := []Root{{Path: t.TempDir()}, {Path: t.TempDir()}}
 	coverRoot(t, roots[0].Path)
 	repochangetest.Watch(t, roots[1].Path)

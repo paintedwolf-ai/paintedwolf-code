@@ -233,7 +233,7 @@ func (s *Commands) anchorStart(ctx context.Context, projectID string, roots []Ro
 		case repochange.SettleUnproven:
 			deliveryProven = false
 			repochange.WaitQuiet(ctx, root.Path, s.startUnprovenGrace, s.startQuietWait)
-		case repochange.SettleUnsettled, repochange.SettleUnwatched, repochange.SettleBarrierTimedOut:
+		case repochange.SettleUnsettled, repochange.SettleUnwatched:
 			deliveryProven = false
 		}
 	}
@@ -440,7 +440,7 @@ func (s *Commands) settleWindowObservations(ctx context.Context, w *openCommandW
 		if err != nil {
 			passErr = err
 		} else {
-			req.Force, req.Wait = incomplete || !sourcesnapshot.ChangeTokenTrusted(snapshotRoots(w.roots)), true
+			req.Force, req.Wait = incomplete || !repochange.PlatformBarrierOrdered || !sourcesnapshot.ChangeTokenTrusted(snapshotRoots(w.roots)), true
 			passErr = s.inventory.EnsureInventory(ctx, req)
 		}
 	}
