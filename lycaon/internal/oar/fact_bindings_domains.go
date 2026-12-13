@@ -206,8 +206,8 @@ func sessionDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Session.PendingUserInput }),
 		bindScalar("paintedwolf.stub_valid", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Session.StubValid }),
-		bindScalar("paintedwolf.worker_leg", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Session.WorkerLeg }),
+		bindOptionalScalar("paintedwolf.worker_leg", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AuthorityAuthoritative,
+			func(gc *GuardContext) (bool, bool) { return true, gc.Session.WorkerLeg }),
 		bindScalar("paintedwolf.phase", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Session.Phase }),
 	}

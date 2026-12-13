@@ -76,14 +76,18 @@ func TestRecoveryFactsAreLazyAndKeepTheirRequestSnapshot(t *testing.T) {
 		t.Fatal("recovery facts materialized before a rule referenced them")
 	}
 	testutil.FailErr(t, "publish selected recovery fact", gc.Ensure("paintedwolf.can_list_dir"))
-	if gc.ObservationData["can_list_dir"] != true {
+	act, err := oar.ProjectActivation(gc)
+	testutil.FailErr(t, "ProjectActivation can_list_dir", err)
+	if act["paintedwolf.can_list_dir"] != true {
 		t.Fatal("recovery used a later tool list")
 	}
 	testutil.FailErr(t, "publish offered inventory", gc.Ensure("paintedwolf.offered_tools"))
-	if got, _ := gc.ObservationData["offered_tools"].([]string); !slices.Equal(got, []string{"read", "list_dir"}) {
+	act, err = oar.ProjectActivation(gc)
+	testutil.FailErr(t, "ProjectActivation offered_tools", err)
+	if got, _ := act["paintedwolf.offered_tools"].([]string); !slices.Equal(got, []string{"read", "list_dir"}) {
 		t.Fatalf("offered inventory lost frozen names: %v", got)
 	}
-	if _, exists := gc.ObservationData["can_read"]; exists {
+	if _, exists := act["paintedwolf.can_read"]; exists {
 		t.Fatal("unreferenced recovery fact was materialized")
 	}
 }
@@ -271,8 +275,10 @@ func TestRecoveryAvailabilityFactsMatchFrozenSchemas(t *testing.T) {
 				gc.ObservationData = map[string]any{key: !offered}
 				tools.RegisterRecoveryFacts(ctx, gc)
 				testutil.FailErr(t, "publish availability", gc.Ensure(fact.Name))
-				if gc.ObservationData[key] != offered {
-					t.Fatalf("%s did not follow its frozen schema membership", fact.Name)
+				act, err := oar.ProjectActivation(gc)
+				testutil.FailErr(t, "ProjectActivation", err)
+				if act[fact.Name] != offered {
+					t.Fatalf("%s did not follow its frozen schema membership (got %v, want %v)", fact.Name, act[fact.Name], offered)
 				}
 				if len(gc.ObservationData) != 1 {
 					t.Fatal("unrequested recovery facts were materialized")
