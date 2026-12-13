@@ -88,7 +88,7 @@ export type OpenSourceProjectLookup = (
   projectId: string,
 ) => (ResolveProjectFileInput & { outsideRootId?: string }) | undefined;
 
-export type OpenSourceRejectedKind = "worker_outside_tree" | "lookup_failed";
+type OpenSourceRejectedKind = "worker_outside_tree" | "lookup_failed";
 
 export type OpenSourceLocationResult =
   | { status: "opened-in-app" }
