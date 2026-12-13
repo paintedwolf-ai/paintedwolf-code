@@ -1,0 +1,385 @@
+package toolexecution_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/testsecret"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/exposure"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/mutation"
+	"github.com/lycaon/lycaon/internal/tools/native/query"
+	"github.com/lycaon/lycaon/internal/tools/native/textutil"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type a13Harness struct {
+	t            *testing.T
+	fixture      *programtest.Fixture
+	sec          *testsecret.Fixture
+	matcher      *secretmatch.Matcher
+	resolveCalls atomic.Int64
+	resolveOK    atomic.Int64
+	oldRef       string
+	newRef       string
+	otherSessRef string
+	oldVal       string
+	newVal       string
+}
+
+func newA13Harness(t *testing.T, profile sandbox.ToolProfile) *a13Harness {
+	t.Helper()
+	h := &a13Harness{
+		t:      t,
+		oldVal: `synthetic-old-val-^$.*+?[](){}|&/\"'`,
+		newVal: `synthetic-new-val-/\|&"'$1🔐`,
+	}
+	f := programtest.New(t, programtest.Options{
+		Session: "sess-a13",
+		Tools:   []string{"jq", "write"},
+	})
+	h.fixture = f
+	if profile.ID != "" {
+		f.Boundary.SetProfiles([]sandbox.ToolProfile{profile})
+	}
+	f.Configure = func(tc *tools.ToolContext) {
+		tc.Identity.ProjectID = "proj-a13"
+		tc.Identity.SessionID = "sess-a13"
+		tc.Identity.ParentSessionID = "sess-a13"
+		if profile.ID != "" {
+			tc.Identity.Agent = profile.ID
+		}
+	}
+
+	h.sec = testsecret.New(t, "proj-a13", "sess-a13", "sess-a13")
+	h.oldRef = h.sec.Put(t, "OLD_KEY", h.oldVal, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+	h.newRef = h.sec.Put(t, "NEW_KEY", h.newVal, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+	otherSec := testsecret.New(t, "proj-a13", "other-chat", "other-chat")
+	h.otherSessRef = otherSec.Put(t, "OTHER_KEY", "other-session-secret-val", secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+
+	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	testutil.FailErr(t, "BuildMatcher", err)
+	fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{0x3c}, 32))
+	testutil.FailErr(t, "fingerprinter", err)
+	m.SetFingerprinter(fp)
+	m.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{
+			{
+				Name: "OLD_KEY", Container: "managed secret", Secret: h.oldVal,
+				RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle,
+				Source: secretmatch.SourceRememberedMatch, Retired: true, NonDisclosable: true,
+			},
+			{
+				Name: "NEW_KEY", Container: "managed secret", Secret: h.newVal,
+				RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle,
+				Source: secretmatch.SourceRememberedMatch, Reference: h.newRef, NonDisclosable: true,
+			},
+		}
+	})
+	h.matcher = m
+
+	profileID := "fixture"
+	if profile.ID != "" {
+		profileID = profile.ID
+	}
+	executor := toolexecution.NewExecutor(
+		toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), nil),
+		f.Runtime.Registry,
+		profileID,
+	)
+	executor.Secrets.SetSecretMatcher(m)
+	executor.Secrets.SetSecretResolver(h.sec.Service)
+	executor.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureBalanced })
+	f.Runtime.Executor = executor
+
+	writeTool := &native.WriteTool{Boundary: f.Boundary}
+	queryOwners, err := query.NewOwners(native.ExecutionRevisions{Boundary: f.Boundary}, f.Recorder, writeTool)
+	testutil.FailErr(t, "query owners", err)
+	textOwners, err := textutil.NewOwners(native.ExecutionRevisions{Boundary: f.Boundary}, f.Recorder)
+	testutil.FailErr(t, "text owners", err)
+	textOwners.Write = writeTool
+	mutOwners, err := mutation.NewOwners(native.ExecutionRevisions{Boundary: f.Boundary}, f.Recorder, mutation.Operations{
+		Write: writeTool, Delete: &native.DeleteTool{Boundary: f.Boundary}, Move: &native.MoveTool{Boundary: f.Boundary},
+		Copy: &native.CopyTool{Boundary: f.Boundary}, Mkdir: &native.MkdirTool{Boundary: f.Boundary},
+		Chmod: &native.ChmodTool{Boundary: f.Boundary}, Chown: &native.ChownTool{Boundary: f.Boundary},
+		Times: &native.TimesTool{Boundary: f.Boundary}, Extract: &native.ExtractArchiveTool{Boundary: f.Boundary},
+	})
+	testutil.FailErr(t, "mutation owners", err)
+
+	f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		qScoped := *queryOwners
+		qScoped.Revisions.Memory = memory
+		tScoped := *textOwners
+		tScoped.Revisions.Memory = memory
+		mScoped := *mutOwners
+		mScoped.Revisions.Memory, mScoped.Admission = memory, admission
+		pub := &mutation.Publication{Owners: &mScoped, Program: mutation.Program{Paths: paths}, Tools: tc}
+		return command.ProgramOwners{
+			Input: pub,
+			Publication: func(admit tools.CommandOutputAdmission) commandprogram.OutputPublication {
+				cp := *pub
+				cp.Admission = admit
+				return &cp
+			},
+			Natives: map[string]command.NativeOperation{
+				"sed": {
+					Tool: "sed", ClosedForms: true,
+					SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
+						return tScoped.SelectMode(ctx, memory, argv)
+					},
+					Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+						req.Invocation.Scope.Directory = frame.Cwd().DisplayPath
+						ports := textutil.Ports{ToolContext: frame.ToolContext(), Memory: memory, Admission: admission, Publication: pub}
+						prepared, err := tScoped.PrepareNative(ctx, frame, ports, req)
+						if err != nil {
+							return command.NativePrepared{}, err
+						}
+						return command.NativePrepared{
+							Mode: prepared.Mode, Review: prepared.Review, Release: prepared.Close,
+							ManagedWrite: prepared.ManagedWrite.ToToolRequest(),
+							Invoke: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+								ports.ToolContext = admitted
+								if admitted.Effects.ResolveFileSecretWrite != nil {
+									orig := admitted.Effects.ResolveFileSecretWrite
+									admitted.Effects.ResolveFileSecretWrite = func(ctx context.Context, tc tools.ToolContext, rr tools.FileSecretWriteRequest) (*secretcap.Resolution, error) {
+										h.resolveCalls.Add(1)
+										res, err := orig(ctx, tc, rr)
+										if err == nil {
+											h.resolveOK.Add(1)
+										}
+										return res, err
+									}
+									ports.ToolContext = admitted
+								}
+								return prepared.InvokeOwner(ctx, ports, streams)
+							},
+						}, nil
+					},
+				},
+				"yq": {
+					Tool: "jq",
+					SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
+						return qScoped.SelectMode(argv)
+					},
+					Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+						prepared, err := qScoped.Prepare(query.Program{Paths: frame}, req)
+						if err != nil {
+							return command.NativePrepared{}, err
+						}
+						return command.NativePrepared{
+							Mode: prepared.Mode, Review: prepared.Review,
+							ManagedWrite: prepared.ManagedWrite.ToToolRequest(),
+							Invoke: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+								if admitted.Effects.ResolveFileSecretWrite != nil {
+									orig := admitted.Effects.ResolveFileSecretWrite
+									admitted.Effects.ResolveFileSecretWrite = func(ctx context.Context, tc tools.ToolContext, rr tools.FileSecretWriteRequest) (*secretcap.Resolution, error) {
+										h.resolveCalls.Add(1)
+										res, err := orig(ctx, tc, rr)
+										if err == nil {
+											h.resolveOK.Add(1)
+										}
+										return res, err
+									}
+								}
+								return prepared.InvokeOwner(ctx, admitted, streams)
+							},
+						}, nil
+					},
+				},
+			},
+		}, nil
+	}
+	return h
+}
+
+func (h *a13Harness) run(ctx context.Context, script string) (command.ProgramOutcome, string, error) {
+	ctx = toolexecution.WithSecretBindings(ctx, map[string]string{
+		"OLD":   h.oldRef,
+		"NEW":   h.newRef,
+		"OTHER": h.otherSessRef,
+	})
+	raw, err := h.fixture.Call(h.t, ctx, script)
+	var out command.ProgramOutcome
+	if raw != "" {
+		_ = json.Unmarshal([]byte(raw), &out)
+	}
+	return out, raw, err
+}
+
+// TestA13PortableConfigWritesEndToEnd exercises sed and yq guarded rotations,
+// instrumented zero-resolution invariants on denied syntax/targets/cross-session
+// refs, masked rereads, custody, and legacy profile denial enforcement.
+func TestA13PortableConfigWritesEndToEnd(t *testing.T) {
+	allEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
+	testutil.FailErr(t, "effects", err)
+	h := newA13Harness(t, sandbox.ToolProfile{ID: "implement", CommandEffects: allEffects})
+
+	// Seed files.
+	envFile := filepath.Join(h.fixture.Dir, "app.env")
+	yamlFile := filepath.Join(h.fixture.Dir, "config.yaml")
+	commentedTOML := filepath.Join(h.fixture.Dir, "commented.toml")
+	testutil.FailErr(t, "seed app.env", os.WriteFile(envFile, []byte("API_KEY="+h.oldVal+"\nOTHER=1\n"), 0o600))
+	escapedOld := strings.ReplaceAll(strings.ReplaceAll(h.oldVal, `\`, `\\`), `"`, `\"`)
+	testutil.FailErr(t, "seed config.yaml", os.WriteFile(yamlFile, []byte("# db\ndatabase:\n  password: \""+escapedOld+"\"\n"), 0o600))
+	testutil.FailErr(t, "seed commented.toml", os.WriteFile(commentedTOML, []byte("[db]\n# keep\npassword = \"old\"\n"), 0o600))
+
+	// 1. Denied syntax and denied targets produce ZERO resolutions and ZERO writes.
+	deniedCommands := []string{
+		`sed "s/^API_KEY=$OLD$/API_KEY=$NEW/" app.env`,
+		`sed -i.bak "s/^API_KEY=$OLD$/API_KEY=$NEW/" app.env`,
+		`sed -n -i "s/^API_KEY=$OLD$/API_KEY=$NEW/p" app.env`,
+		`sed -i "s/^API_KEY=$OLD$/API_KEY=$NEW/" /etc/hosts`,
+		`yq --arg v "$NEW" '.database.password = $v' config.yaml`,
+		`yq -i --arg v "$NEW" '.database.password = "x-\($v)"' config.yaml`,
+		`yq -i --arg v "$NEW" '.db.password = $v' commented.toml`,
+		`yq -i --arg v "$NEW" '.database.password = $v' /etc/hosts`,
+	}
+	for _, cmd := range deniedCommands {
+		callsBefore := h.resolveCalls.Load()
+		out, raw, runErr := h.run(t.Context(), cmd)
+		if runErr == nil && out.Status == 0 {
+			t.Fatalf("denied command %q unexpectedly succeeded: %s", cmd, raw)
+		}
+		if h.resolveCalls.Load() != callsBefore {
+			t.Fatalf("denied command %q triggered %d resolution(s), want 0", cmd, h.resolveCalls.Load()-callsBefore)
+		}
+		exposure.Absent(t, raw, h.oldVal)
+		exposure.Absent(t, raw, h.newVal)
+	}
+
+	// 2. Cross-session reference produces ZERO successful resolutions and ZERO writes.
+	okBefore := h.resolveOK.Load()
+	out, raw, _ := h.run(t.Context(), `yq -i --arg v "$OTHER" '.database.password = $v' config.yaml`)
+	if out.Status == 0 {
+		t.Fatalf("cross-session yq unexpectedly succeeded: %s", raw)
+	}
+	if h.resolveOK.Load() != okBefore {
+		t.Fatalf("cross-session ref produced %d successful resolutions, want 0", h.resolveOK.Load()-okBefore)
+	}
+
+	// 3. Successful guarded rotation via sed spelling.
+	out, raw, err = h.run(t.Context(), `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`)
+	testutil.FailErr(t, "sed guarded rotation", err)
+	if out.Status != 0 {
+		t.Fatalf("sed guarded rotation failed: status=%d raw=%s", out.Status, raw)
+	}
+	exposure.Absent(t, raw, h.oldVal)
+	exposure.Absent(t, raw, h.newVal)
+	envAfter, err := os.ReadFile(envFile)
+	testutil.FailErr(t, "read app.env", err)
+	if string(envAfter) != "API_KEY="+h.newVal+"\nOTHER=1\n" {
+		t.Fatalf("app.env after sed = %q", string(envAfter))
+	}
+	// Verify masked reread masks new secret to reference token.
+	projected, _ := h.matcher.ProjectLabeledWhere(t.Context(), "", string(envAfter), func(secretmatch.Match) bool { return true })
+	if projected != "API_KEY="+h.newRef+"\nOTHER=1\n" {
+		t.Fatalf("masked reread of app.env = %q, want %q", projected, "API_KEY="+h.newRef+"\nOTHER=1\n")
+	}
+
+	// 4. Successful guarded rotation via yq spelling.
+	out, raw, err = h.run(t.Context(), `yq -i --arg old "$OLD" --arg v "$NEW" 'select(.database.password == $old) | .database.password = $v' config.yaml`)
+	testutil.FailErr(t, "yq guarded rotation", err)
+	if out.Status != 0 {
+		t.Fatalf("yq guarded rotation failed: status=%d raw=%s", out.Status, raw)
+	}
+	exposure.Absent(t, raw, h.oldVal)
+	exposure.Absent(t, raw, h.newVal)
+	yamlAfter, err := os.ReadFile(yamlFile)
+	testutil.FailErr(t, "read config.yaml", err)
+	if !strings.Contains(string(yamlAfter), "# db") || !strings.Contains(string(yamlAfter), "synthetic-new-val") {
+		t.Fatalf("config.yaml after yq = %q", string(yamlAfter))
+	}
+
+	// 5. Verify use history recorded DeliveryHandedOff for both rotations.
+	history, err := h.sec.Service.Uses(t.Context(), "proj-a13", h.newRef, 0)
+	testutil.FailErr(t, "read uses", err)
+	if len(history.Items) < 2 {
+		t.Fatalf("expected at least 2 uses for newRef, got %d", len(history.Items))
+	}
+	for i, item := range history.Items {
+		if item.Delivery != secretcap.DeliveryHandedOff {
+			t.Fatalf("use[%d].Delivery = %v, want DeliveryHandedOff", i, item.Delivery)
+		}
+	}
+}
+
+// TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks verifies that
+// explicit profile denies (write, edit, jq_edit) and read-only profiles block
+// portable secret writes with zero secret resolutions.
+func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
+	allEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
+	testutil.FailErr(t, "all effects", err)
+	readOnlyEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	testutil.FailErr(t, "readonly effects", err)
+
+	cases := []struct {
+		name    string
+		profile sandbox.ToolProfile
+		cmd     string
+	}{
+		{
+			name:    "readonly_profile_blocks_sed",
+			profile: sandbox.ToolProfile{ID: "readonly", CommandEffects: readOnlyEffects},
+			cmd:     `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
+		},
+		{
+			name:    "readonly_profile_blocks_yq",
+			profile: sandbox.ToolProfile{ID: "readonly", CommandEffects: readOnlyEffects},
+			cmd:     `yq -i --arg v "$NEW" '.database.password = $v' config.yaml`,
+		},
+		{
+			name:    "deny_write_blocks_sed",
+			profile: sandbox.ToolProfile{ID: "deny-write", CommandEffects: allEffects, DeniedTools: []string{"write"}},
+			cmd:     `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
+		},
+		{
+			name:    "deny_edit_blocks_sed",
+			profile: sandbox.ToolProfile{ID: "deny-edit", CommandEffects: allEffects, DeniedTools: []string{"edit"}},
+			cmd:     `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
+		},
+		{
+			name:    "deny_jq_edit_blocks_yq",
+			profile: sandbox.ToolProfile{ID: "deny-jq-edit", CommandEffects: allEffects, DeniedTools: []string{"jq_edit"}},
+			cmd:     `yq -i --arg v "$NEW" '.database.password = $v' config.yaml`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newA13Harness(t, tc.profile)
+			testutil.FailErr(t, "seed app.env", os.WriteFile(filepath.Join(h.fixture.Dir, "app.env"), []byte("API_KEY="+h.oldVal+"\n"), 0o600))
+			testutil.FailErr(t, "seed config.yaml", os.WriteFile(filepath.Join(h.fixture.Dir, "config.yaml"), []byte("database:\n  password: old\n"), 0o600))
+			out, raw, runErr := h.run(t.Context(), tc.cmd)
+			if runErr == nil && out.Status == 0 {
+				t.Fatalf("expected denial for %s, got success: %s", tc.name, raw)
+			}
+			if h.resolveCalls.Load() != 0 {
+				t.Fatalf("%s triggered %d secret resolution(s), want 0", tc.name, h.resolveCalls.Load())
+			}
+		})
+	}
+}
+
+var _ = hitl.DecisionStatusApproved
+var _ = api.CheckpointKindToolApproval

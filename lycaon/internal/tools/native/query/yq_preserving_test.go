@@ -1,0 +1,68 @@
+package query
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
+
+// TestYqInPlacePreservesJSONYAMLAndTOMLAndRefusesLossy reuses jq-edit's format
+// fixtures (including commented TOML and YAML custom tag refusals) for ordinary
+// nonsecret yq -i writes while preserving explicit format-conversion semantics.
+func TestYqInPlacePreservesJSONYAMLAndTOMLAndRefusesLossy(t *testing.T) {
+	yamlSource := "# service settings\nname: api # the service\nversion: 1.0\nport: 8080\n"
+	tomlSource := "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nratio = 1.0\n"
+	h := newHarness(t, map[string]string{
+		"settings.json":  "{\"enabled\":false,\"n\":1.50}\n",
+		"svc.yaml":       yamlSource,
+		"Cargo.toml":     tomlSource,
+		"tagged.yaml":    "ref: !Ref bucket\n",
+		"anchored.yaml":  "base: &b\n  x: 1\nchild: *b\n",
+		"commented.toml": "[a]\n# keep\nb = 1\n",
+		"convert.yaml":   "port: 8080\n",
+	})
+
+	// Same-format JSON preserves compact layout and exact number literals (1.50).
+	r := h.exec("", "yq", "-i", ".enabled = true", "settings.json")
+	r.expect(t, "yq -i json", "", 0)
+	if got := h.disk("settings.json"); got != "{\"enabled\":true,\"n\":1.50}\n" {
+		t.Fatalf("json literals or layout changed: %q", got)
+	}
+	if r.result.EffectCertainty != toolcontract.EffectCompleted {
+		t.Fatalf("expected EffectCompleted, got %+v", r.result)
+	}
+
+	// Same-format YAML preserves comments and literals.
+	h.exec("", "yq", "-i", ".port = 9090", "svc.yaml").expect(t, "yq -i yaml", "", 0)
+	if got := h.disk("svc.yaml"); got != strings.Replace(yamlSource, "8080", "9090", 1) {
+		t.Fatalf("yaml comments or literals lost: %q", got)
+	}
+
+	// Same-format TOML preserves structure and literals.
+	h.exec("", "yq", "-i", `.package.version = "0.2.0"`, "Cargo.toml").expect(t, "yq -i toml", "", 0)
+	if got := h.disk("Cargo.toml"); got != strings.Replace(tomlSource, "0.1.0", "0.2.0", 1) {
+		t.Fatalf("toml literals changed: %q", got)
+	}
+
+	// Lossy constructs refuse BEFORE any mutation.
+	for _, c := range []struct {
+		path, expr, code string
+	}{
+		{"tagged.yaml", `.ref = "other"`, "JQ_EDIT_LOSSY"},
+		{"anchored.yaml", ".base.x = 2", "JQ_EDIT_LOSSY"},
+		{"commented.toml", ".a.b = 2", "JQ_EDIT_LOSSY"},
+	} {
+		before := h.disk(c.path)
+		h.exec("", "yq", "-i", c.expr, c.path).refused(t, c.path+" "+c.expr, c.code)
+		if h.disk(c.path) != before {
+			t.Fatalf("%s mutated despite %s refusal", c.path, c.code)
+		}
+	}
+
+	// Explicit format conversion for nonsecret invocations keeps existing semantics.
+	h.exec("", "yq", "-i", "-o", "json", ".port = 9090", "convert.yaml").expect(t, "yq -i -o json", "", 0)
+	if got := h.disk("convert.yaml"); !strings.Contains(got, `"port": 9090`) {
+		t.Fatalf("explicit -o json conversion = %q", got)
+	}
+}
