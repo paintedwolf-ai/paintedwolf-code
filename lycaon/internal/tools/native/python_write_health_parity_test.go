@@ -412,7 +412,7 @@ func TestCT11OverlayCollapseAndGuestErrorDiscard(t *testing.T) {
 	})
 }
 
-func TestCT11ModifiedAndUnchangedMovesDeletesAndScratch(t *testing.T) {
+func TestCT11ModifiedAndUnchangedMoves(t *testing.T) {
 	t.Run("modified-bytes move to broken new destination leaves source intact", func(t *testing.T) {
 		dir := t.TempDir()
 		testutil.FailErr(t, "seed src.go", os.WriteFile(filepath.Join(dir, "src.go"), []byte(cleanGoFixture), 0o644))
@@ -508,7 +508,9 @@ func TestCT11ModifiedAndUnchangedMovesDeletesAndScratch(t *testing.T) {
 			t.Fatalf("moved bytes = %q, want %q", got, broken)
 		}
 	})
+}
 
+func TestCT11DeletesScratchAndNonEditableBypass(t *testing.T) {
 	t.Run("delete of broken file retains existing semantics", func(t *testing.T) {
 		dir := t.TempDir()
 		testutil.FailErr(t, "seed broken.go", os.WriteFile(filepath.Join(dir, "broken.go"), []byte("package p\nfunc Broken( {\n"), 0o644))
