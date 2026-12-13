@@ -30,8 +30,8 @@ func newComposedProgramFixture(t *testing.T) *programtest.Fixture {
 	owners, err := (programOwnerTools{
 		boundary: b,
 		catalog:  catalog,
-		git:       git.NewManager(),
-		registry:  f.Runtime.Registry,
+		git:      git.NewManager(),
+		registry: f.Runtime.Registry,
 		operations: mutation.Operations{
 			Write:   &native.WriteTool{Boundary: b},
 			Delete:  &native.DeleteTool{Boundary: b},
