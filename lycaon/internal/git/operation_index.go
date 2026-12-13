@@ -110,10 +110,28 @@ func readOperationIndexFast(dir string) (operationIndex, bool) {
 	if shared, err := filepath.Glob(filepath.Join(repo.GitDir, "sharedindex.*")); err != nil || len(shared) > 0 {
 		return nil, false
 	}
-	raw, err := os.ReadFile(filepath.Join(repo.GitDir, "index"))
+	gitRoot, err := os.OpenRoot(repo.GitDir)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = gitRoot.Close() }()
+	linfo, err := gitRoot.Lstat("index")
 	if os.IsNotExist(err) {
 		return operationIndex{}, true
 	}
+	if err != nil || linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
+		return nil, false
+	}
+	f, err := gitRoot.Open("index")
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = f.Close() }()
+	openedInfo, err := f.Stat()
+	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(linfo, openedInfo) {
+		return nil, false
+	}
+	raw, err := io.ReadAll(f)
 	if err != nil || len(raw) < 32 || string(raw[:4]) != "DIRC" {
 		return nil, false
 	}
@@ -169,8 +187,30 @@ func readLooseGitObject(dir, oid string) (string, []byte, bool) {
 	if !ok || repo.CommonDir == "" {
 		return "", nil, false
 	}
-	f, err := os.DirFS(filepath.Join(repo.CommonDir, "objects")).Open(oid[:2] + "/" + oid[2:])
+	commonRoot, err := os.OpenRoot(repo.CommonDir)
 	if err != nil {
+		return "", nil, false
+	}
+	defer func() { _ = commonRoot.Close() }()
+	shardRel := filepath.Join("objects", oid[:2])
+	for _, dirRel := range []string{"objects", shardRel} {
+		dirInfo, dErr := commonRoot.Lstat(dirRel)
+		if dErr != nil || dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
+			return "", nil, false
+		}
+	}
+	objRel := filepath.Join(shardRel, oid[2:])
+	leafInfo, err := commonRoot.Lstat(objRel)
+	if err != nil || leafInfo.Mode()&os.ModeSymlink != 0 || !leafInfo.Mode().IsRegular() {
+		return "", nil, false
+	}
+	f, err := commonRoot.Open(objRel)
+	if err != nil {
+		return "", nil, false
+	}
+	openedInfo, err := f.Stat()
+	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(leafInfo, openedInfo) {
+		_ = f.Close()
 		return "", nil, false
 	}
 	zr, err := zlib.NewReader(f)

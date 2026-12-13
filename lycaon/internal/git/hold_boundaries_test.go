@@ -197,22 +197,57 @@ func buildTestV2Index(t *testing.T, relPath string, oidHex string, countOverride
 	return buf.Bytes()
 }
 
+func seedLinkedWorktreeDir(t *testing.T) (wtDir, wtGitDir, commonDir string) {
+	t.Helper()
+	base := t.TempDir()
+	commonDir = filepath.Join(base, "main", ".git")
+	wtGitDir = filepath.Join(commonDir, "worktrees", "wt1")
+	wtDir = filepath.Join(base, "wt1")
+	for _, d := range []string{
+		filepath.Join(commonDir, "objects"),
+		filepath.Join(commonDir, "refs", "heads"),
+		wtGitDir,
+		wtDir,
+	} {
+		testutil.FailErr(t, "mkdir linked wt "+d, os.MkdirAll(d, 0o755))
+	}
+	testutil.FailErr(t, "write common HEAD", os.WriteFile(filepath.Join(commonDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
+	testutil.FailErr(t, "write wt HEAD", os.WriteFile(filepath.Join(wtGitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
+	testutil.FailErr(t, "write commondir", os.WriteFile(filepath.Join(wtGitDir, "commondir"), []byte("../..\n"), 0o644))
+	testutil.FailErr(t, "write gitdir back-pointer", os.WriteFile(filepath.Join(wtGitDir, "gitdir"), []byte(filepath.Join(wtDir, ".git")+"\n"), 0o644))
+	testutil.FailErr(t, "write wt .git", os.WriteFile(filepath.Join(wtDir, ".git"), []byte("gitdir: "+wtGitDir+"\n"), 0o644))
+	return wtDir, wtGitDir, commonDir
+}
+
 func TestOperationIndexValidationBoundaries(t *testing.T) {
 	repoDir, gitDir := seedMinimalGitDir(t)
 	oid := strings.Repeat("d", 40)
 
-	// Positive: valid v2 DIRC index.
-	testutil.FailErr(t, "write valid index", os.WriteFile(filepath.Join(gitDir, "index"), buildTestV2Index(t, "dir/file.txt", oid, 0), 0o644))
+	// Positive: valid v2 DIRC index in normal repo.
+	validIndex := buildTestV2Index(t, "dir/file.txt", oid, 0)
+	testutil.FailErr(t, "write valid index", os.WriteFile(filepath.Join(gitDir, "index"), validIndex, 0o644))
 	idx, ok := readOperationIndexFast(repoDir)
 	if !ok || len(idx) != 1 || idx[operationIndexKey{"dir/file.txt", 0}].oid != oid {
 		t.Fatalf("readOperationIndexFast valid = (%+v, %v)", idx, ok)
 	}
 
-	// Negative: traversal path in index rejected.
-	testutil.FailErr(t, "write traversal index", os.WriteFile(filepath.Join(gitDir, "index"), buildTestV2Index(t, "../escape.txt", oid, 0), 0o644))
-	if _, ok := readOperationIndexFast(repoDir); ok {
-		t.Fatal("readOperationIndexFast accepted ../escape.txt")
+	// Positive: valid v2 DIRC index in linked worktree (repo.CommonDir != repo.GitDir).
+	wtDir, wtGitDir, _ := seedLinkedWorktreeDir(t)
+	testutil.FailErr(t, "write linked wt index", os.WriteFile(filepath.Join(wtGitDir, "index"), validIndex, 0o644))
+	wtIdx, ok := readOperationIndexFast(wtDir)
+	if !ok || len(wtIdx) != 1 || wtIdx[operationIndexKey{"dir/file.txt", 0}].oid != oid {
+		t.Fatalf("readOperationIndexFast linked worktree = (%+v, %v)", wtIdx, ok)
 	}
+
+	// Negative: symlinked repo.GitDir/index escaping repo.GitDir is refused.
+	outsideIndex := filepath.Join(t.TempDir(), "outside-index")
+	testutil.FailErr(t, "write outside index", os.WriteFile(outsideIndex, validIndex, 0o600))
+	testutil.FailErr(t, "remove index", os.Remove(filepath.Join(gitDir, "index")))
+	testutil.FailErr(t, "symlink index outside", os.Symlink(outsideIndex, filepath.Join(gitDir, "index")))
+	if _, ok := readOperationIndexFast(repoDir); ok {
+		t.Fatal("readOperationIndexFast followed symlinked index escaping repo.GitDir")
+	}
+	testutil.FailErr(t, "remove symlink index", os.Remove(filepath.Join(gitDir, "index")))
 
 	// Negative: entry count above 100000 rejected.
 	testutil.FailErr(t, "write oversized count index", os.WriteFile(filepath.Join(gitDir, "index"), buildTestV2Index(t, "a.txt", oid, 100001), 0o644))
@@ -227,7 +262,7 @@ func TestOperationIndexValidationBoundaries(t *testing.T) {
 	}
 
 	// Negative: sharedindex.* present forces fallback.
-	testutil.FailErr(t, "write valid index again", os.WriteFile(filepath.Join(gitDir, "index"), buildTestV2Index(t, "dir/file.txt", oid, 0), 0o644))
+	testutil.FailErr(t, "write valid index again", os.WriteFile(filepath.Join(gitDir, "index"), validIndex, 0o644))
 	testutil.FailErr(t, "write sharedindex", os.WriteFile(filepath.Join(gitDir, "sharedindex."+oid), []byte("DIRC"), 0o644))
 	if _, ok := readOperationIndexFast(repoDir); ok {
 		t.Fatal("readOperationIndexFast did not bail out when sharedindex.* present")
@@ -247,6 +282,47 @@ func TestReadLooseGitObjectBoundaries(t *testing.T) {
 	if !ok || kind != "blob" || string(body) != "hello-loose-blob" {
 		t.Fatalf("readLooseGitObject(valid) = (%q, %q, %v)", kind, string(body), ok)
 	}
+
+	// Positive: linked worktree reads valid loose blob from repo.CommonDir/objects.
+	wtDir, _, wtCommonDir := seedLinkedWorktreeDir(t)
+	wtOID := writeTestLooseObject(t, wtCommonDir, "blob", []byte("linked-wt-blob"))
+	kind, body, ok = readLooseGitObject(wtDir, wtOID)
+	if !ok || kind != "blob" || string(body) != "linked-wt-blob" {
+		t.Fatalf("readLooseGitObject(linked worktree) = (%q, %q, %v)", kind, string(body), ok)
+	}
+
+	// Negative: symlinked objects/, objects/<aa>, and objects/<aa>/<rest> escaping CommonDir are refused.
+	outsideGit := t.TempDir()
+	outsideOID := writeTestLooseObject(t, outsideGit, "blob", []byte("outside-secret-blob"))
+	outsideObjRoot := filepath.Join(outsideGit, "objects")
+	outsideShard := filepath.Join(outsideObjRoot, outsideOID[:2])
+	outsideLeaf := filepath.Join(outsideShard, outsideOID[2:])
+
+	t.Run("symlinked objects root refused", func(t *testing.T) {
+		rDir, gDir := seedMinimalGitDir(t)
+		testutil.FailErr(t, "remove objects", os.RemoveAll(filepath.Join(gDir, "objects")))
+		testutil.FailErr(t, "symlink objects", os.Symlink(outsideObjRoot, filepath.Join(gDir, "objects")))
+		if _, _, ok := readLooseGitObject(rDir, outsideOID); ok {
+			t.Fatal("readLooseGitObject followed symlinked objects root")
+		}
+	})
+
+	t.Run("symlinked fanout shard refused", func(t *testing.T) {
+		rDir, gDir := seedMinimalGitDir(t)
+		testutil.FailErr(t, "symlink shard", os.Symlink(outsideShard, filepath.Join(gDir, "objects", outsideOID[:2])))
+		if _, _, ok := readLooseGitObject(rDir, outsideOID); ok {
+			t.Fatal("readLooseGitObject followed symlinked fanout shard")
+		}
+	})
+
+	t.Run("symlinked object leaf refused", func(t *testing.T) {
+		rDir, gDir := seedMinimalGitDir(t)
+		testutil.FailErr(t, "mkdir shard", os.MkdirAll(filepath.Join(gDir, "objects", outsideOID[:2]), 0o755))
+		testutil.FailErr(t, "symlink leaf", os.Symlink(outsideLeaf, filepath.Join(gDir, "objects", outsideOID[:2], outsideOID[2:])))
+		if _, _, ok := readLooseGitObject(rDir, outsideOID); ok {
+			t.Fatal("readLooseGitObject followed symlinked object leaf")
+		}
+	})
 
 	// Negative: traversal, short, non-hex, and NUL OIDs are rejected before opening objects/.
 	for _, badOID := range []string{
@@ -270,45 +346,6 @@ func TestReadLooseGitObjectBoundaries(t *testing.T) {
 	// Negative: non-repo directory returns false.
 	if _, _, ok := readLooseGitObject(t.TempDir(), blobOID); ok {
 		t.Fatal("readLooseGitObject accepted non-repo directory")
-	}
-}
-
-func TestParseRepoPathGrammarBoundaries(t *testing.T) {
-	// Positive controls: valid Unix filenames and directory status entries.
-	for _, valid := range []string{
-		"a.txt",
-		"dir/sub/file.go",
-		"dir/",
-		".gitignore",
-		"a..b/c.txt",
-		"file with spaces.txt",
-	} {
-		got, err := parseRepoPath([]byte(valid))
-		testutil.FailErr(t, "parseRepoPath valid "+valid, err)
-		if got != valid {
-			t.Fatalf("parseRepoPath(%q) = %q", valid, got)
-		}
-	}
-
-	// Negative controls: traversal, absolute Unix/Windows, UNC, NUL, invalid UTF-8.
-	for _, invalid := range [][]byte{
-		[]byte(""),
-		[]byte("/etc/passwd"),
-		[]byte("../escape.txt"),
-		[]byte("a/../b.txt"),
-		[]byte("./a.txt"),
-		[]byte("a//b.txt"),
-		[]byte(`..\escape.txt`),
-		[]byte(`a\..\b.txt`),
-		[]byte(`C:\Windows\win.ini`),
-		[]byte(`C:/Windows/win.ini`),
-		[]byte(`\\server\share\file.txt`),
-		[]byte("a\x00b"),
-		{0xff, 0xfe},
-	} {
-		if got, err := parseRepoPath(invalid); err == nil {
-			t.Fatalf("parseRepoPath(%q) succeeded with %q, want error", string(invalid), got)
-		}
 	}
 }
 

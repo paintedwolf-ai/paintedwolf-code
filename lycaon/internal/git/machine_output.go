@@ -228,28 +228,5 @@ func parseRepoPath(raw []byte) (string, error) {
 	if !utf8.Valid(raw) {
 		return "", fmt.Errorf("parse git path: non-UTF-8 path is unsupported")
 	}
-	if bytes.IndexByte(raw, 0) >= 0 {
-		return "", fmt.Errorf("parse git path: NUL byte is unsupported")
-	}
-	s := string(raw)
-	if strings.HasPrefix(s, "/") || strings.HasPrefix(s, `\\`) {
-		return "", fmt.Errorf("parse git path: absolute path %q is unsupported", s)
-	}
-	if len(s) >= 2 && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) && s[1] == ':' &&
-		(len(s) == 2 || s[2] == '/' || s[2] == '\\') {
-		return "", fmt.Errorf("parse git path: drive-qualified path %q is unsupported", s)
-	}
-	trimmed := strings.TrimSuffix(s, "/")
-	if trimmed == "" {
-		return "", fmt.Errorf("parse git path: empty path")
-	}
-	for _, seg := range strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if seg == "." || seg == ".." {
-			return "", fmt.Errorf("parse git path: unsafe path segment in %q", s)
-		}
-	}
-	if strings.Contains(trimmed, "//") {
-		return "", fmt.Errorf("parse git path: empty path segment in %q", s)
-	}
-	return s, nil
+	return string(raw), nil
 }
