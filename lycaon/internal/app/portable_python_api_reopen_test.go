@@ -19,10 +19,12 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -93,7 +95,7 @@ func TestPortablePythonDenFilesAndRetainedOutputAPIReopen(t *testing.T) {
 	testutil.FailErr(t, "create worker B sibling child session", err)
 
 	// 2. Execute Python read + workspace write + >65536B overflow stdout, and a
-	// denied protected write through the real registered `python` tool.
+	// denied protected write through the real registered command tool.
 	rootID := proj.Roots[0].ID
 	mkTCFor := func(appInst *ServeApp, session *wire.Session, rootSessionID, callID string) tools.ToolContext {
 		return tools.ToolContext{
@@ -117,36 +119,33 @@ func TestPortablePythonDenFilesAndRetainedOutputAPIReopen(t *testing.T) {
 		}
 	}
 
-	writeResp := runPythonToolHTTPTest(t, app1, map[string]any{
-		"code": `txt = open("input.txt").read().strip(); open("out.txt", "w").write(txt + "-published\n"); print("R" * 80000)`,
-	}, mkTCFor(app1, &ownerSess, ownerSess.ID, "call-api-write"))
-	if !writeResp.CleanCompletion || !writeResp.StdoutTruncated || writeResp.RetainedStdoutArtifactID == "" {
-		t.Fatalf("write+overflow run failed: exit=%d clean=%v truncated=%v stop=%+v diagnostics=%v", writeResp.ExitCode, writeResp.CleanCompletion, writeResp.StdoutTruncated, writeResp.Stop, writeResp.RuntimeDiagnostics)
+	for _, session := range []string{ownerSess.ID, workerA.ID} {
+		seedPythonProgress(t, app1, session)
+	}
+	writeResp := runPythonCommand(t, app1, `txt = open("input.txt").read().strip(); open("out.txt", "w").write(txt + "-published\n"); print("R" * 80000)`, mkTCFor(app1, &ownerSess, ownerSess.ID, "call-api-write"))
+	if !writeResp.clean || writeResp.artifactID == "" {
+		t.Fatalf("missing completed stage or retained stdout: %+v", writeResp)
 	}
 
-	denyResp := runPythonToolHTTPTest(t, app1, map[string]any{
-		"code": `open(".git/config", "w").write("bad")`,
-	}, mkTCFor(app1, &ownerSess, ownerSess.ID, "call-api-deny"))
-	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	denyResp := runPythonCommand(t, app1, `open(".git/config", "w").write("bad")`, mkTCFor(app1, &ownerSess, ownerSess.ID, "call-api-deny"))
+	if denyResp.clean || denyResp.stopCode != string(pythonruntime.StopEffectNotAllowed) {
 		t.Fatalf("expected protected write refusal, got %+v", denyResp)
 	}
 
 	// Execute a Python call as Worker A (same AgentType "implement" as sibling Worker B).
-	workerAResp := runPythonToolHTTPTest(t, app1, map[string]any{
-		"code": `open("worker_a.txt", "w").write("from-worker-a\n"); print("W" * 80000)`,
-	}, mkTCFor(app1, workerA, ownerSess.ID, "call-worker-a"))
-	if !workerAResp.CleanCompletion || !workerAResp.StdoutTruncated || workerAResp.RetainedStdoutArtifactID == "" {
-		t.Fatalf("worker A run failed: exit=%d clean=%v truncated=%v stop=%+v diagnostics=%v", workerAResp.ExitCode, workerAResp.CleanCompletion, workerAResp.StdoutTruncated, workerAResp.Stop, workerAResp.RuntimeDiagnostics)
+	workerAResp := runPythonCommand(t, app1, `open("worker_a.txt", "w").write("from-worker-a\n"); print("W" * 80000)`, mkTCFor(app1, workerA, ownerSess.ID, "call-worker-a"))
+	if !workerAResp.clean || workerAResp.artifactID == "" {
+		t.Fatalf("missing completed stage or retained stdout: %+v", workerAResp)
 	}
 
 	// 3. Verify live HTTP/API access before reopen:
 	// - Owner coordinator sees its activity/retained/file; unrelated session & workers are denied.
 	// - Worker A sees its OWN activity/retained; sibling Worker B (same AgentType, same root) is denied!
 	verifyAuthorizedPythonAPI(t, ts1.URL, proj.ID, ownerSess.ID, writeResp, denyResp, "out.txt", "hello-api-published", "R")
-	verifyForbiddenPythonAPI(t, ts1.URL, otherSess.ID, writeResp.ExecutionID, writeResp.RetainedStdoutArtifactID)
-	verifyForbiddenPythonAPI(t, ts1.URL, workerB.ID, writeResp.ExecutionID, writeResp.RetainedStdoutArtifactID)
+	verifyForbiddenPythonAPI(t, ts1.URL, otherSess.ID, writeResp.executionID, writeResp.artifactID)
+	verifyForbiddenPythonAPI(t, ts1.URL, workerB.ID, writeResp.executionID, writeResp.artifactID)
 	verifySingleAuthorizedActivity(t, ts1.URL, workerA.ID, workerAResp, "worker_a.txt", "W")
-	verifyForbiddenPythonAPI(t, ts1.URL, workerB.ID, workerAResp.ExecutionID, workerAResp.RetainedStdoutArtifactID)
+	verifyForbiddenPythonAPI(t, ts1.URL, workerB.ID, workerAResp.executionID, workerAResp.artifactID)
 
 	// 4. Close the server/app completely and reopen a fresh app.Build instance
 	// against the exact same on-disk cfgDir and dbPath.
@@ -162,22 +161,20 @@ func TestPortablePythonDenFilesAndRetainedOutputAPIReopen(t *testing.T) {
 	// activities: assert durable unique ExecutionIDs (no py-exec-1 collision!)
 	// and verify BOTH call #1 and call #2 read back with their distinct diffs
 	// and retained outputs.
-	writeResp2 := runPythonToolHTTPTest(t, app2, map[string]any{
-		"code": `open("out2.txt", "w").write("reopened-call-2\n"); print("S" * 80000)`,
-	}, mkTCFor(app2, &ownerSess, ownerSess.ID, "call-api-write-2"))
-	if !writeResp2.CleanCompletion || !writeResp2.StdoutTruncated || writeResp2.RetainedStdoutArtifactID == "" {
-		t.Fatalf("post-reopen write+overflow run #2 failed: exit=%d clean=%v truncated=%v stop=%+v diagnostics=%v", writeResp2.ExitCode, writeResp2.CleanCompletion, writeResp2.StdoutTruncated, writeResp2.Stop, writeResp2.RuntimeDiagnostics)
+	writeResp2 := runPythonCommand(t, app2, `open("out2.txt", "w").write("reopened-call-2\n"); print("S" * 80000)`, mkTCFor(app2, &ownerSess, ownerSess.ID, "call-api-write-2"))
+	if !writeResp2.clean || writeResp2.artifactID == "" {
+		t.Fatalf("missing completed stage or retained stdout: %+v", writeResp2)
 	}
-	if writeResp2.ExecutionID == writeResp.ExecutionID {
-		t.Fatalf("post-reopen ExecutionID collided with pre-reopen ExecutionID %q", writeResp.ExecutionID)
+	if writeResp2.executionID == writeResp.executionID {
+		t.Fatalf("post-reopen ExecutionID collided with pre-reopen ExecutionID %q", writeResp.executionID)
 	}
 
 	verifyAuthorizedPythonAPI(t, ts2.URL, proj.ID, ownerSess.ID, writeResp, denyResp, "out.txt", "hello-api-published", "R")
 	verifySingleAuthorizedActivity(t, ts2.URL, ownerSess.ID, writeResp2, "out2.txt", "S")
 	verifySingleAuthorizedActivity(t, ts2.URL, workerA.ID, workerAResp, "worker_a.txt", "W")
-	verifyForbiddenPythonAPI(t, ts2.URL, otherSess.ID, writeResp.ExecutionID, writeResp.RetainedStdoutArtifactID)
-	verifyForbiddenPythonAPI(t, ts2.URL, otherSess.ID, writeResp2.ExecutionID, writeResp2.RetainedStdoutArtifactID)
-	verifyForbiddenPythonAPI(t, ts2.URL, workerB.ID, workerAResp.ExecutionID, workerAResp.RetainedStdoutArtifactID)
+	verifyForbiddenPythonAPI(t, ts2.URL, otherSess.ID, writeResp.executionID, writeResp.artifactID)
+	verifyForbiddenPythonAPI(t, ts2.URL, otherSess.ID, writeResp2.executionID, writeResp2.artifactID)
+	verifyForbiddenPythonAPI(t, ts2.URL, workerB.ID, workerAResp.executionID, workerAResp.artifactID)
 
 	// 6. Admission-store corruption must propagate as 500 Internal Server Error
 	// (NEVER silently returning an incomplete 200 OK receipt).
@@ -188,7 +185,7 @@ func TestPortablePythonDenFilesAndRetainedOutputAPIReopen(t *testing.T) {
 	testutil.FailErr(t, "append corrupt admission line", wErr)
 	testutil.FailErr(t, "close corrupted admissions.jsonl", f.Close())
 
-	corruptStatus, corruptBody := doAuthedHTTP(t, http.MethodGet, ts2.URL+"/v1/sessions/"+ownerSess.ID+"/program-receipts/"+writeResp.ExecutionID, nil)
+	corruptStatus, corruptBody := doAuthedHTTP(t, http.MethodGet, ts2.URL+"/v1/sessions/"+ownerSess.ID+"/program-receipts/"+writeResp.executionID, nil)
 	if corruptStatus != http.StatusInternalServerError {
 		t.Fatalf("corrupted admissions.jsonl status = %d, want 500 (body=%s)", corruptStatus, string(corruptBody))
 	}
@@ -197,17 +194,17 @@ func TestPortablePythonDenFilesAndRetainedOutputAPIReopen(t *testing.T) {
 func verifySingleAuthorizedActivity(
 	t *testing.T,
 	baseURL, sessionID string,
-	resp portablepython.ToolResponse,
+	resp pythonActivity,
 	expectedFile, expectedChar string,
 ) {
 	t.Helper()
-	status, body := doAuthedHTTP(t, http.MethodGet, baseURL+"/v1/sessions/"+sessionID+"/program-receipts/"+resp.ExecutionID, nil)
+	status, body := doAuthedHTTP(t, http.MethodGet, baseURL+"/v1/sessions/"+sessionID+"/program-receipts/"+resp.executionID, nil)
 	if status != http.StatusOK {
-		t.Fatalf("GET python activity %s for session %s status = %d, want 200 (body=%s)", resp.ExecutionID, sessionID, status, string(body))
+		t.Fatalf("GET python activity %s for session %s status = %d, want 200 (body=%s)", resp.executionID, sessionID, status, string(body))
 	}
 	var page wire.CommandProgramReceiptPage
 	testutil.FailErr(t, "decode program receipt page", json.Unmarshal(body, &page))
-	if page.Program.ID != resp.ExecutionID || page.Program.State != "completed" {
+	if page.Program.ID != resp.executionID || page.Program.State != "completed" {
 		t.Fatalf("unexpected program header: %+v", page.Program)
 	}
 	sawPub := false
@@ -220,12 +217,12 @@ func verifySingleAuthorizedActivity(
 		t.Fatalf("expected workspace_write publication activity for %s, got %+v", expectedFile, page.Activities)
 	}
 	if len(page.Executions) == 0 {
-		t.Fatalf("expected persisted admission executions on activity page %s", resp.ExecutionID)
+		t.Fatalf("expected persisted admission executions on activity page %s", resp.executionID)
 	}
 
-	status, retained := doAuthedHTTP(t, http.MethodGet, baseURL+"/v1/sessions/"+sessionID+"/artifacts/"+resp.RetainedStdoutArtifactID, nil)
+	status, retained := doAuthedHTTP(t, http.MethodGet, baseURL+"/v1/sessions/"+sessionID+"/artifacts/"+resp.artifactID, nil)
 	if status != http.StatusOK {
-		t.Fatalf("GET retained artifact %s for session %s status = %d, want 200 (body=%s)", resp.RetainedStdoutArtifactID, sessionID, status, string(retained))
+		t.Fatalf("GET retained artifact %s for session %s status = %d, want 200 (body=%s)", resp.artifactID, sessionID, status, string(retained))
 	}
 	if len(retained) < 80000 || !strings.Contains(string(retained), strings.Repeat(expectedChar, 1024)) {
 		t.Fatalf("retained artifact bytes = %d, want >= 80000 %s's", len(retained), expectedChar)
@@ -235,14 +232,14 @@ func verifySingleAuthorizedActivity(
 func verifyAuthorizedPythonAPI(
 	t *testing.T,
 	baseURL, projectID, sessionID string,
-	writeResp, denyResp portablepython.ToolResponse,
+	writeResp, denyResp pythonActivity,
 	expectedFile, expectedContent, expectedChar string,
 ) {
 	t.Helper()
 	verifySingleAuthorizedActivity(t, baseURL, sessionID, writeResp, expectedFile, expectedChar)
 
 	// Den activity receipt for denied execution: RefusedChildren.
-	status, body := doAuthedHTTP(t, http.MethodGet, baseURL+"/v1/sessions/"+sessionID+"/program-receipts/"+denyResp.ExecutionID, nil)
+	status, body := doAuthedHTTP(t, http.MethodGet, baseURL+"/v1/sessions/"+sessionID+"/program-receipts/"+denyResp.executionID, nil)
 	if status != http.StatusOK {
 		t.Fatalf("GET deny python activity status = %d, want 200 (body=%s)", status, string(body))
 	}
@@ -288,13 +285,36 @@ func verifyForbiddenPythonAPI(t *testing.T, baseURL, foreignSessionID, execution
 	}
 }
 
-func runPythonToolHTTPTest(t *testing.T, appInst *ServeApp, args map[string]any, tc tools.ToolContext) portablepython.ToolResponse {
+type pythonActivity struct {
+	executionID, artifactID, stopCode string
+	clean                             bool
+}
+
+func seedPythonProgress(t *testing.T, app *ServeApp, session string) {
 	t.Helper()
-	raw, err := appInst.ToolRegistry.Run(t.Context(), "python", args, tc)
-	testutil.FailErr(t, "run registered python tool", err)
-	var resp portablepython.ToolResponse
-	testutil.FailErr(t, "decode ToolResponse", json.Unmarshal([]byte(raw), &resp))
-	return resp
+	_, err := app.Boards.Progress.Apply(t.Context(), session, progress.Mutation{Replace: []progress.RowSpec{{Label: "Publish the Python fixture", State: progress.ProgressStatePending}}}, progress.ApplyOptions{})
+	testutil.FailErr(t, "create progress for command publication", err)
+}
+
+func runPythonCommand(t *testing.T, app *ServeApp, code string, tc tools.ToolContext) pythonActivity {
+	t.Helper()
+	out := pycommandfixture.RunCode(t, app.ToolRegistry, app.Sessions.Invocations, code, tc)
+	stage := out.PythonRuntimes[0]
+	if stage.ReceiptID == "" || stage.ReceiptID != stage.ExecutionID {
+		t.Fatalf("missing guest receipt for %s", stage.ExecutionID)
+	}
+	role := pythonevidence.RoleCoordinator
+	if tc.Identity.RootSessionID != tc.Identity.SessionID {
+		role = pythonevidence.RoleWorker
+	}
+	scope := pythonevidence.ViewerScope{Role: role, SessionID: tc.Identity.SessionID, Actor: tc.Identity.Agent, View: string(tc.Source.SourceWorkspaceKind)}
+	artifacts, err := app.Commands.PortablePython().RetainedStore().ListByExecution(scope, stage.ExecutionID)
+	testutil.FailErr(t, "list retained execution output", err)
+	result := pythonActivity{executionID: stage.ExecutionID, clean: stage.CleanCompletion, stopCode: stage.StopCode}
+	if len(artifacts) == 1 {
+		result.artifactID = artifacts[0].ArtifactID
+	}
+	return result
 }
 
 func mustCreateProjectHTTP(t *testing.T, baseURL, wsDir string) wire.Project {

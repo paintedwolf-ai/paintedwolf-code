@@ -3,6 +3,9 @@ package pycommandfixture
 
 import (
 	"context"
+	"encoding/json"
+	"testing"
+
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -10,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"testing"
 )
 
 // Bind supplies program services for a toolhost fixture without an application server.
@@ -42,4 +44,22 @@ func Run(t testing.TB, ctx context.Context, registry *tools.DefaultRegistry, rec
 		tc.Effects.Out = &tools.ToolInvocationOut{}
 	}
 	return registry.Run(ctx, "command", args, tc)
+}
+
+// RunCode executes one bundled Python stage and requires the runtime identity
+// to refer to this command's program and child execution.
+func RunCode(t testing.TB, registry *tools.DefaultRegistry, recorder invocation.Recorder, code string, tc tools.ToolContext) command.ProgramOutcome {
+	t.Helper()
+	raw, err := Run(t, t.Context(), registry, recorder, "python3 - <<'PY'\n"+code+"\nPY", tc)
+	testutil.FailErr(t, "run bundled Python command", err)
+	var out command.ProgramOutcome
+	testutil.FailErr(t, "decode Python command outcome", json.Unmarshal([]byte(raw), &out))
+	if len(out.PythonRuntimes) != 1 {
+		t.Fatalf("expected one Python stage, got %d (state=%s stop=%s)", len(out.PythonRuntimes), out.State, out.StopCode)
+	}
+	stage := out.PythonRuntimes[0]
+	if stage.RuntimeKind != "bundled" || stage.InitiatingTool != "command" || stage.ProgramID == "" || stage.ProgramID != out.ProgramID || stage.StageExecutionID == "" || stage.ExecutionID == "" {
+		t.Fatalf("missing Python program or execution identity: %+v", stage)
+	}
+	return out
 }
