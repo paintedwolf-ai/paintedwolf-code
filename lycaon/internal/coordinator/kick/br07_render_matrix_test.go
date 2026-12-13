@@ -134,25 +134,26 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 			// or promise direct work while workers, pending overlays, an open
 			// decision, or unacknowledged result remain outstanding.
 			if !row.genuinelyClear {
-				if strings.Contains(out, "every result is settled") {
+				if strings.Contains(out, "Workers and results are settled") {
 					t.Fatalf("%s: contradictory settlement claim while action is outstanding:\n%s", row.name, out)
 				}
-				if strings.Contains(out, "The remaining work is yours") {
+				if strings.Contains(out, "Remaining work is yours") {
 					t.Fatalf("%s: contradictory direct-work promise while action is outstanding:\n%s", row.name, out)
 				}
 			} else {
-				if !strings.Contains(out, "every result is settled") {
+				if !strings.Contains(out, "Workers and results are settled") {
 					t.Fatalf("%s: genuinely clear state missing settlement line:\n%s", row.name, out)
 				}
-				if row.directReturns && !strings.Contains(out, "The remaining work is yours") {
+				if row.directReturns && !strings.Contains(out, "Remaining work is yours") {
 					t.Fatalf("%s: direct_work_returns=true missing direct-work line:\n%s", row.name, out)
 				}
-				if !row.directReturns && strings.Contains(out, "The remaining work is yours") {
+				if !row.directReturns && strings.Contains(out, "Remaining work is yours") {
 					t.Fatalf("%s: direct_work_returns=false must not promise direct work:\n%s", row.name, out)
 				}
 			}
-			if row.siblings == 0 && !row.genuinelyClear && !strings.Contains(out, "No worker is running.") {
-				t.Fatalf("%s: zero-worker state must preserve zero-worker count:\n%s", row.name, out)
+			if row.siblings == 0 && !row.genuinelyClear &&
+				(strings.Contains(out, "Active worker rounds remain") || strings.Contains(out, "Wait for needed results")) {
+				t.Fatalf("%s: zero-worker state must not claim active rounds remain:\n%s", row.name, out)
 			}
 			t.Logf("\n--- ROW: %s ---\n%s\n", row.name, out)
 		})
@@ -215,7 +216,7 @@ func TestBR07KickExplicitNoneAndLegacyDispositionRender(t *testing.T) {
 		if strings.Contains(out, "changed no files") {
 			t.Fatalf("explicit disposition=none with changed sample must not claim no files changed:\n%s", out)
 		}
-		if !strings.Contains(out, "There is no pending overlay to land or reject") {
+		if !strings.Contains(out, "No pending overlay to land") {
 			t.Fatalf("explicit disposition=none with changed sample missing accurate no-overlay copy:\n%s", out)
 		}
 		if !strings.Contains(out, `update_progress(acknowledge_results=["result-1"])`) {
@@ -233,7 +234,7 @@ func TestBR07KickExplicitNoneAndLegacyDispositionRender(t *testing.T) {
 			"changed":       []string{"src/app.go"},
 			"not_applied":   []string(nil),
 		})
-		if !strings.Contains(out, "promote_overlay") || !strings.Contains(out, "then land it") {
+		if !strings.Contains(out, "promote_overlay") || !strings.Contains(out, "land coherent work") {
 			t.Fatalf("legacy omitted disposition with changed sample must keep landing fallback:\n%s", out)
 		}
 		t.Logf("\n--- legacy omitted disposition with changed ---\n%s\n", out)

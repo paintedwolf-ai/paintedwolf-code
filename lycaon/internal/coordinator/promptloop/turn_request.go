@@ -119,6 +119,9 @@ func (l *modelTurn) buildTurnRequest(
 		if err != nil {
 			return coordinatorTurnRequest{}, err
 		}
+		if len(feedback) > 0 {
+			messages = suppressCompletionCueForRemedy(messages, st)
+		}
 		messages = append(messages, feedback...)
 		if st != nil {
 			st.history = append(st.history, feedback...)
