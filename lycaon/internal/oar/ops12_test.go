@@ -12,9 +12,7 @@ func TestLoaderRejectsUnresolvableDetectorRef(t *testing.T) {
 	ensureCatalog(t)
 	p, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
 	testutil.FailErr(t, "load profile", err)
-	prev := InstalledEngineDeclaration()
-	InstallEngineDeclaration(p)
-	t.Cleanup(func() { InstallEngineDeclaration(prev) })
+	installTestDeclaration(t, p)
 
 	l, err := NewLoader("")
 	testutil.FailErr(t, "loader", err)
