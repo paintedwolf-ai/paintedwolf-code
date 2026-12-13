@@ -85,7 +85,7 @@ func TestAnthropicCacheControlOnLastMessageBreakpoint(t *testing.T) {
 	}
 }
 
-// Only the boundaries nearest the tail survive the transport's slot count.
+// Only the boundaries nearest the tail survive the transport's 4-slot explicit limit.
 func TestAnthropicMarksEveryBoundaryUpToTheLimit(t *testing.T) {
 	bp := func(i int) providerwire.PromptCacheBreakpoint {
 		return providerwire.PromptCacheBreakpoint{Index: i, Tier: api.PromptCacheTierHistory}
@@ -98,12 +98,14 @@ func TestAnthropicMarksEveryBoundaryUpToTheLimit(t *testing.T) {
 		{Role: api.MessageRoleUser, Content: "two"},
 		{Role: api.MessageRoleAssistant, Content: "b"},
 		{Role: api.MessageRoleUser, Content: "three"},
+		{Role: api.MessageRoleAssistant, Content: "c"},
+		{Role: api.MessageRoleUser, Content: "four"},
 		{Role: api.MessageRoleSystem, Content: "volatile"},
 	}
-	all := []providerwire.PromptCacheBreakpoint{bp(1), bp(2), bp(4), bp(6)}
+	all := []providerwire.PromptCacheBreakpoint{bp(1), bp(2), bp(4), bp(6), bp(8)}
 	system, out := ProjectMessages(msgs, providerwire.TrailingPromptCacheBreakpoints(all, providerwire.AnthropicExplicitBreakpointLimit), false, "", "anthropic", "claude-sonnet-5")
 	if system[1].CacheControl != nil {
-		t.Fatal("the prefix marker must yield to the three history markers")
+		t.Fatal("the fifth overflowing prefix marker must yield to the four trailing history markers")
 	}
 	var marked []string
 	for _, m := range out {
@@ -113,8 +115,8 @@ func TestAnthropicMarksEveryBoundaryUpToTheLimit(t *testing.T) {
 			}
 		}
 	}
-	if len(marked) != 3 || marked[0] != "one" || marked[1] != "two" || marked[2] != "three" {
-		t.Fatalf("marked = %v, want the three history boundaries", marked)
+	if len(marked) != 4 || marked[0] != "one" || marked[1] != "two" || marked[2] != "three" || marked[3] != "four" {
+		t.Fatalf("marked = %v, want the four retained history boundaries", marked)
 	}
 }
 

@@ -545,7 +545,17 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := anthropic.New("anthropic-live", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(providerprofile.Anthropic().PromptCache)
+	anthropicProf := providerprofile.Anthropic()
+	anthropicProf.PromptCache = providerprofile.PromptCachePolicy{
+		Profile: "anthropic",
+		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
+
+	p := anthropic.New("anthropic-live", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(anthropicProf.PromptCache)
 	t.Cleanup(p.CloseIdleConnections)
 
 	thinkOff := false
@@ -568,7 +578,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 			{ID: "h-1", Role: api.MessageRoleUser, Content: historyText, PromptCacheBreakpoint: api.PromptCacheTierHistory},
 		},
 	}
-	if _, err := captureLLMComplete("anthropic-live", providerprofile.Anthropic(), req1, func() (*modelcall.Completion, error) {
+	if _, err := captureLLMComplete("anthropic-live", anthropicProf, req1, func() (*modelcall.Completion, error) {
 		return p.Complete(context.Background(), req1)
 	}); err != nil {
 		t.Fatalf("turn 1 Complete: %v", err)
@@ -595,21 +605,41 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	req2 := req1
 	req2.Messages = msgs2
 	req2.ControlCapture = &modelcall.RequestControlCapture{}
-	if _, err := captureLLMComplete("anthropic-live", providerprofile.Anthropic(), req2, func() (*modelcall.Completion, error) {
+	if _, err := captureLLMComplete("anthropic-live", anthropicProf, req2, func() (*modelcall.Completion, error) {
 		return p.Complete(context.Background(), req2)
 	}); err != nil {
 		t.Fatalf("turn 2 Complete: %v", err)
 	}
 
+	// Same-session positive control with active explicit profile before testing peer/rotation/expiry isolation.
+	sameProj := providerwire.ProjectPromptCacheForRoute("anthropic-live", req2, anthropicProf.PromptCache, modelinfo.ModelCapabilities{})
+	if sameProj.BridgeIndex < 0 {
+		t.Fatalf("same-session positive control expected active bridge index >= 0, got %+v", sameProj)
+	}
+
 	// Verify production peer-worker isolation (same AgentType "worker", distinct SessionID)
-	// and unseeded TTL expiry transition using the injected clock!
+	// with both projection and fresh wire capture on the same route!
 	peerReq := req2
 	peerReq.Debug.SessionID = "sess-live-peer-worker-2"
-	if peerProj := providerwire.ProjectPromptCacheForRoute("anthropic-live", peerReq, providerprofile.Anthropic().PromptCache, modelinfo.ModelCapabilities{}); peerProj.BridgeIndex != -1 {
-		t.Fatalf("peer worker with distinct SessionID must not inherit boundary: %+v", peerProj)
+	peerReq.ControlCapture = &modelcall.RequestControlCapture{}
+	if peerProj := providerwire.ProjectPromptCacheForRoute("anthropic-live", peerReq, anthropicProf.PromptCache, modelinfo.ModelCapabilities{}); peerProj.BridgeIndex != -1 || len(peerProj.Breakpoints) != 2 {
+		t.Fatalf("peer worker with distinct SessionID must not inherit boundary (want BridgeIndex=-1, 2 breakpoints): %+v", peerProj)
 	}
+	wirePeer := p.Prepare(peerReq, false)
+	rawPeer, err := json.Marshal(wirePeer)
+	if err != nil {
+		t.Fatalf("marshal wirePeer: %v", err)
+	}
+	parsedPeer, err := promptcachesim.ParseAnthropicRequest(rawPeer, promptcachesim.ResolveProfile(anthropicProf.PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6"), promptcachesim.NewFixtureCounter("peer", func(s string) int { return max(1, len(s)/4) }), promptcachesim.ParseOptions{})
+	if err != nil {
+		t.Fatalf("parse wirePeer: %v", err)
+	}
+	if len(parsedPeer.Markers) != 2 {
+		t.Fatalf("peer worker on same route must emit 2 markers (no inherited bridge), got %d", len(parsedPeer.Markers))
+	}
+
 	// Verify credential rotation on the SAME providerID/model/profile isolates the boundary!
-	pRotated := anthropic.New("anthropic-live", srv.URL, "rotated-fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(providerprofile.Anthropic().PromptCache)
+	pRotated := anthropic.New("anthropic-live", srv.URL, "rotated-fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(anthropicProf.PromptCache)
 	t.Cleanup(pRotated.CloseIdleConnections)
 	reqRotated := req2
 	reqRotated.ControlCapture = &modelcall.RequestControlCapture{}
@@ -618,7 +648,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal wireRotated: %v", err)
 	}
-	parsedRotated, err := promptcachesim.ParseAnthropicRequest(rawRotated, promptcachesim.ResolveProfile(providerprofile.Anthropic().PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6"), promptcachesim.NewFixtureCounter("rot", func(s string) int { return max(1, len(s)/4) }), promptcachesim.ParseOptions{})
+	parsedRotated, err := promptcachesim.ParseAnthropicRequest(rawRotated, promptcachesim.ResolveProfile(anthropicProf.PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6"), promptcachesim.NewFixtureCounter("rot", func(s string) int { return max(1, len(s)/4) }), promptcachesim.ParseOptions{})
 	if err != nil {
 		t.Fatalf("parse wireRotated: %v", err)
 	}
@@ -628,7 +658,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 
 	// Advance clock past 5m history TTL -> unseeded boundary must expire cleanly!
 	now = now.Add(6 * time.Minute)
-	if expProj := providerwire.ProjectPromptCacheForRoute("anthropic-live", req2, providerprofile.Anthropic().PromptCache, modelinfo.ModelCapabilities{}); expProj.BridgeIndex != -1 {
+	if expProj := providerwire.ProjectPromptCacheForRoute("anthropic-live", req2, anthropicProf.PromptCache, modelinfo.ModelCapabilities{}); expProj.BridgeIndex != -1 {
 		t.Fatalf("boundary past 5m TTL must expire via injected clock, got %+v", expProj)
 	}
 	// Restore clock to active window for remaining subtests.
@@ -655,7 +685,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	// Simulate Turn 1 -> Turn 2 with promptcachesim to prove the live-emitted bridge converts a miss into a cache READ!
 	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC))
 	sim := promptcachesim.NewSimulator(clk)
-	prof := promptcachesim.ResolveProfile(providerprofile.Anthropic().PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	prof := promptcachesim.ResolveProfile(anthropicProf.PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 	counter := promptcachesim.NewFixtureCounter("pc07-live", func(s string) int { return max(1, len(s)/4) })
 
 	parsed1, err := promptcachesim.ParseAnthropicRequest(body1, prof, counter, promptcachesim.ParseOptions{})
@@ -721,7 +751,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		reqP1 := req1
 		reqP1.Debug.SessionID = "sess-parallel-30"
 		reqP1.ControlCapture = &modelcall.RequestControlCapture{}
-		if _, err := captureLLMComplete("anthropic-live", providerprofile.Anthropic(), reqP1, func() (*modelcall.Completion, error) {
+		if _, err := captureLLMComplete("anthropic-live", anthropicProf, reqP1, func() (*modelcall.Completion, error) {
 			return p.Complete(context.Background(), reqP1)
 		}); err != nil {
 			t.Fatalf("parallel turn 1 Complete: %v", err)
@@ -745,7 +775,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		// Prepare reqP through real Anthropic adapter: because 30 parallel tool results collapse,
 		// ProjectPromptCacheForRoute must NOT spend a bridge slot, yet simP must still READ Turn 1's full prefix!
 		reqP.ControlCapture = reqP1.ControlCapture
-		projP := providerwire.ProjectPromptCacheForRoute("anthropic-live", reqP, providerprofile.Anthropic().PromptCache, modelinfo.ModelCapabilities{})
+		projP := providerwire.ProjectPromptCacheForRoute("anthropic-live", reqP, anthropicProf.PromptCache, modelinfo.ModelCapabilities{})
 		if projP.BridgeConstraint != providerwire.BridgeWithinLookback || projP.BridgeIndex != -1 {
 			t.Fatalf("30 parallel tool calls must stay within lookback without bridge, got %+v", projP)
 		}
@@ -780,7 +810,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		reqStream.ControlCapture = ccStream
 
 		// Failed stream must NOT seed boundary.
-		chFail, err := captureLLMStream(context.Background(), "anthropic-live", providerprofile.Anthropic(), reqStream, func() (<-chan modelcall.StreamChunk, error) {
+		chFail, err := captureLLMStream(context.Background(), "anthropic-live", anthropicProf, reqStream, func() (<-chan modelcall.StreamChunk, error) {
 			ch := make(chan modelcall.StreamChunk, 1)
 			ch <- modelcall.StreamChunk{Err: fmt.Errorf("stream interrupted")}
 			close(ch)
@@ -794,12 +824,12 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		reqNext := req2
 		reqNext.Debug.SessionID = "sess-stream-bridge"
 		reqNext.ControlCapture = &modelcall.RequestControlCapture{}
-		if proj := providerwire.ProjectPromptCacheForRoute("anthropic-live", reqNext, providerprofile.Anthropic().PromptCache, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+		if proj := providerwire.ProjectPromptCacheForRoute("anthropic-live", reqNext, anthropicProf.PromptCache, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
 			t.Fatalf("failed stream must not seed prior boundary, got %+v", proj)
 		}
 
 		// Successful stream terminal path MUST seed boundary for next send.
-		chOK, err := captureLLMStream(context.Background(), "anthropic-live", providerprofile.Anthropic(), reqStream, func() (<-chan modelcall.StreamChunk, error) {
+		chOK, err := captureLLMStream(context.Background(), "anthropic-live", anthropicProf, reqStream, func() (<-chan modelcall.StreamChunk, error) {
 			ch := make(chan modelcall.StreamChunk, 2)
 			ch <- modelcall.StreamChunk{Content: "done", Usage: modelcall.TokenUsage{PromptTokens: 7000, CacheCreationInputTokens: 7000, Present: true}}
 			close(ch)
@@ -810,7 +840,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		}
 		for range chOK {
 		}
-		projOK := providerwire.ProjectPromptCacheForRoute("anthropic-live", reqNext, providerprofile.Anthropic().PromptCache, modelinfo.ModelCapabilities{})
+		projOK := providerwire.ProjectPromptCacheForRoute("anthropic-live", reqNext, anthropicProf.PromptCache, modelinfo.ModelCapabilities{})
 		if projOK.BridgeConstraint != providerwire.BridgeApplied || projOK.BridgeIndex != 1 {
 			t.Fatalf("successful stream terminal path must seed bridge at 1, got %+v", projOK)
 		}
