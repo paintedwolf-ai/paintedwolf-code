@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
@@ -180,24 +179,6 @@ func (p *operationPlan) restorePaths() error {
 	}
 	p.args = append([]string{"--literal-pathspecs", "restore", "--" + r.ConflictSide, "--worktree", "--"}, r.Paths...)
 	return nil
-}
-
-// runMergeAutostashAbort recovers an interrupted merge that recorded
-// MERGE_AUTOSTASH before MERGE_HEAD existed, applying the saved stash once
-// and removing MERGE_AUTOSTASH on clean recovery without touching refs/stash.
-func (p *operationPlan) runMergeAutostashAbort(ctx context.Context, dir string) ([]byte, int, error) {
-	out, code, err := gitexec.Run(ctx, dir, []string{"stash", "apply", "--quiet", p.mergeAutostash}, p.opts)
-	if err != nil || code != 0 {
-		return out, code, err
-	}
-	repo, ok := gitrepo.Discover(dir)
-	if !ok {
-		return out, 1, ErrNotRepository
-	}
-	if rmErr := os.Remove(filepath.Join(repo.GitDir, "MERGE_AUTOSTASH")); rmErr != nil && !os.IsNotExist(rmErr) {
-		return out, 1, rmErr
-	}
-	return out, 0, nil
 }
 
 // detach checks out a pinned commit with HEAD detached.

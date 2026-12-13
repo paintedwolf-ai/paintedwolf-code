@@ -103,17 +103,14 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 	r := p.request
 	if r.Kind == "merge" {
 		continuing := r.Action == "continue" || r.Action == "abort"
-		if r.Action == "continue" && state.MergeHead == "" {
-			return operationRefusal("no_merge_in_progress")
+		if state.MergeHead == "" && state.MergeAutostash != "" {
+			return operationRefusal("merge_autostash_in_progress", state.MergeAutostash)
 		}
-		if r.Action == "abort" && state.MergeHead == "" && state.MergeAutostash == "" {
+		if continuing && state.MergeHead == "" {
 			return operationRefusal("no_merge_in_progress")
 		}
 		if !continuing && state.MergeHead != "" {
 			return operationRefusal("merge_in_progress")
-		}
-		if !continuing && state.MergeAutostash != "" {
-			return operationRefusal("merge_autostash_in_progress")
 		}
 	}
 	_, sequenceKind := sequenceKinds[r.Kind]

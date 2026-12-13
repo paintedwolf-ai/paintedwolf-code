@@ -457,8 +457,10 @@ func TestMergeAutostashConflictContinueAndAbortDifferential(t *testing.T) {
 	}
 
 	// 3. Interrupted merge with MERGE_AUTOSTASH present before MERGE_HEAD exists:
-	// pre-existing regular stash survives, next merge cannot overwrite MERGE_AUTOSTASH, and abort recovers once.
+	// compare with bundled git merge --abort, prove repeated merge/abort attempts preserve MERGE_AUTOSTASH
+	// and pre-existing refs/stash, and verify the precondition reports the exact recovery OID.
 	h.git("reset", "--hard", "HEAD~1")
+	_, _ = runBundledGit(t, oracle, "reset", "--hard", "HEAD~1")
 	h.write("stash-keep.txt", "surviving-regular-stash\n")
 	h.git("stash", "push", "-u", "-m", "regular-stash")
 	preStashOID := strings.TrimSpace(h.git("rev-parse", "refs/stash"))
@@ -467,19 +469,31 @@ func TestMergeAutostashConflictContinueAndAbortDifferential(t *testing.T) {
 	h.git("checkout", "--", "local.txt")
 	testutil.FailErr(t, "write MERGE_AUTOSTASH", os.WriteFile(filepath.Join(h.root, ".git", "MERGE_AUTOSTASH"), []byte(autoStashOID+"\n"), 0o644))
 
-	blockedMerge := h.exec("git", "merge", "--autostash", "feature")
-	reject = toolrejection.AsToolReject(blockedMerge.err)
-	if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" || reject.Data["reason"] != "merge_autostash_in_progress" {
-		t.Fatalf("expected merge_autostash_in_progress refusal, got %+v err=%v", blockedMerge.result, blockedMerge.err)
+	writeBoth(t, h, oracle, "local.txt", "interrupted-cli-work\n")
+	h.git("checkout", "--", "local.txt")
+	_, oracleAutoOut := runBundledGit(t, oracle, "stash", "create", "autostash")
+	oracleAutoOID := strings.TrimSpace(oracleAutoOut)
+	_, _ = runBundledGit(t, oracle, "checkout", "--", "local.txt")
+	testutil.FailErr(t, "write oracle MERGE_AUTOSTASH", os.WriteFile(filepath.Join(oracle, ".git", "MERGE_AUTOSTASH"), []byte(oracleAutoOID+"\n"), 0o644))
+
+	oracleCode, oracleOut := runBundledGit(t, oracle, "merge", "--abort")
+	if oracleCode == 0 || !strings.Contains(oracleOut, "MERGE_HEAD") {
+		t.Fatalf("bundled merge --abort without MERGE_HEAD = code %d out %q", oracleCode, oracleOut)
+	}
+	for _, argv := range [][]string{
+		{"git", "merge", "--autostash", "feature"},
+		{"git", "merge", "feature"},
+		{"git", "merge", "--abort"},
+		{"git", "merge", "--abort"},
+	} {
+		res := h.exec(argv...)
+		reject = toolrejection.AsToolReject(res.err)
+		if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" || reject.Data["reason"] != "merge_autostash_in_progress" || reject.Data["path"] != autoStashOID {
+			t.Fatalf("%v: expected merge_autostash_in_progress (%s), got %+v err=%v", argv, autoStashOID, res.result, res.err)
+		}
 	}
 	if raw, err := os.ReadFile(filepath.Join(h.root, ".git", "MERGE_AUTOSTASH")); err != nil || strings.TrimSpace(string(raw)) != autoStashOID {
-		t.Fatalf("MERGE_AUTOSTASH changed after refused merge: %q err=%v", strings.TrimSpace(string(raw)), err)
-	}
-	if rec := h.exec("git", "merge", "--abort"); rec.err != nil || rec.result.Status != 0 {
-		t.Fatalf("recover interrupted MERGE_AUTOSTASH via merge --abort: %+v %v %s", rec.result, rec.err, rec.stderr)
-	}
-	if raw, err := os.ReadFile(filepath.Join(h.root, "local.txt")); err != nil || string(raw) != "interrupted-cli-work\n" {
-		t.Fatalf("recovered local.txt = %q err=%v", raw, err)
+		t.Fatalf("MERGE_AUTOSTASH changed after refused commands: %q err=%v", strings.TrimSpace(string(raw)), err)
 	}
 	if gotPre := strings.TrimSpace(h.git("rev-parse", "refs/stash")); gotPre != preStashOID {
 		t.Fatalf("pre-existing regular stash = %q, want %q", gotPre, preStashOID)
@@ -487,10 +501,17 @@ func TestMergeAutostashConflictContinueAndAbortDifferential(t *testing.T) {
 	if gotBody := h.git("show", preStashOID+"^3:stash-keep.txt"); gotBody != "surviving-regular-stash\n" {
 		t.Fatalf("pre-existing stash content = %q", gotBody)
 	}
-	// Retrying abort after recovery is refused so recovery never applies twice.
-	retryAbort := h.exec("git", "merge", "--abort")
-	reject = toolrejection.AsToolReject(retryAbort.err)
-	if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" || reject.Data["reason"] != "no_merge_in_progress" {
-		t.Fatalf("expected no_merge_in_progress on second abort, got %+v err=%v", retryAbort.result, retryAbort.err)
+	// Caller can inspect the reported recovery OID and explicitly apply it without touching refs/stash.
+	if show := h.exec("git", "show", autoStashOID+":local.txt"); show.err != nil || show.result.Status != 0 || show.stdout != "interrupted-cli-work\n" {
+		t.Fatalf("inspect MERGE_AUTOSTASH via git show: %+v err=%v out=%q", show.result, show.err, show.stdout)
+	}
+	if apply := h.exec("git", "stash", "apply", autoStashOID); apply.err != nil || apply.result.Status != 0 {
+		t.Fatalf("apply MERGE_AUTOSTASH OID: %+v err=%v stderr=%q", apply.result, apply.err, apply.stderr)
+	}
+	if raw, err := os.ReadFile(filepath.Join(h.root, "local.txt")); err != nil || string(raw) != "interrupted-cli-work\n" {
+		t.Fatalf("recovered local.txt = %q err=%v", raw, err)
+	}
+	if gotPre := strings.TrimSpace(h.git("rev-parse", "refs/stash")); gotPre != preStashOID {
+		t.Fatalf("pre-existing regular stash after apply = %q, want %q", gotPre, preStashOID)
 	}
 }
