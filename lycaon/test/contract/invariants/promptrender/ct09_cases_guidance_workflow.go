@@ -247,8 +247,8 @@ func securityPhaseKickCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 			render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 				cr := reps[knobValue[int](knobs, set, "rep")]
 				data := maps.Clone(phaseKickVariants()[0])
-				if !cr.auth.Reader.Mints()["read"] {
-					delete(data, "evidence_digest")
+				if _, has := data["evidence_digest"]; has && !cr.auth.Reader.Mints()["read"] {
+					data["evidence_digest"] = restrictedConsumerEvidenceDigest
 				}
 				delete(data, "review_verdict")
 				switch verdicts[knobValue[int](knobs, set, "verdicts")] {
