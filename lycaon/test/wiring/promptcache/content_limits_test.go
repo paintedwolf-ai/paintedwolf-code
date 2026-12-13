@@ -613,7 +613,8 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 		sb.WriteString(strings.Repeat("狼🐺界", 40) + "\n") // 400 bytes per line * 10 = 4000+ bytes
 	}
 	sb.WriteString(endSentinel + "\n")
-	testutil.FailErr(t, "write utf8.txt", os.WriteFile(filepath.Join(workspaceDir, "utf8.txt"), []byte(sb.String()), 0o600))
+	expectedContent := sb.String()
+	testutil.FailErr(t, "write utf8.txt", os.WriteFile(filepath.Join(workspaceDir, "utf8.txt"), []byte(expectedContent), 0o600))
 
 	askMode := api.SessionModeAsk
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: utf8RouteID, Model: utf8ModelID}, workspaceDir)
@@ -705,7 +706,14 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	testutil.FailErr(t, "read utf8 spill artifact", err)
 	recovered, err := zstdcodec.Decompress(rawSpill)
 	testutil.FailErr(t, "decompress utf8 spill artifact", err)
-	if !strings.Contains(string(recovered), startSentinel) || !strings.Contains(string(recovered), endSentinel) {
+	var recoveredCmd struct {
+		Stdout string `json:"stdout"`
+	}
+	testutil.FailErr(t, "unmarshal recovered 1536-byte command spill JSON", json.Unmarshal(recovered, &recoveredCmd))
+	if recoveredCmd.Stdout != expectedContent {
+		t.Fatalf("1536-byte recalled spill stdout mismatch: got %d bytes, want exact %d bytes of utf8.txt", len(recoveredCmd.Stdout), len(expectedContent))
+	}
+	if !strings.Contains(recoveredCmd.Stdout, startSentinel) || !strings.Contains(recoveredCmd.Stdout, endSentinel) {
 		t.Fatalf("recalled spill missing full start/end sentinels (recovered len=%d)", len(recovered))
 	}
 
@@ -787,7 +795,14 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 		testutil.FailErr(t, "read 1024-byte spill artifact", rErr)
 		tightRecovered, dErr := zstdcodec.Decompress(tightRawSpill)
 		testutil.FailErr(t, "decompress 1024-byte spill artifact", dErr)
-		if !strings.Contains(string(tightRecovered), startSentinel) || !strings.Contains(string(tightRecovered), endSentinel) {
+		var tightRecoveredCmd struct {
+			Stdout string `json:"stdout"`
+		}
+		testutil.FailErr(t, "unmarshal recovered 1024-byte command spill JSON", json.Unmarshal(tightRecovered, &tightRecoveredCmd))
+		if tightRecoveredCmd.Stdout != expectedContent {
+			t.Fatalf("1024-byte recalled spill stdout mismatch: got %d bytes, want exact %d bytes of utf8.txt", len(tightRecoveredCmd.Stdout), len(expectedContent))
+		}
+		if !strings.Contains(tightRecoveredCmd.Stdout, startSentinel) || !strings.Contains(tightRecoveredCmd.Stdout, endSentinel) {
 			t.Fatalf("1024-byte recalled spill missing full start/end sentinels (len=%d)", len(tightRecovered))
 		}
 	})

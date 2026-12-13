@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
@@ -351,7 +352,7 @@ func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint stri
 		// If the verbose banner leaves too little room for valid structured JSON,
 		// try progressively shorter structured spill banners while preserving both
 		// the truncation code and the durable spill locator.
-		tryStructuredBanner := func(candidateBanner string, requireSpillInBody bool) (string, bool) {
+		tryStructuredBanner := func(candidateBanner string, requireDeclaredLocator bool) (string, bool) {
 			if len(candidateBanner) >= len(banner) {
 				return "", false
 			}
@@ -360,12 +361,12 @@ func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint stri
 				return "", false
 			}
 			if len(jsonCandidate) <= budget && len(jsonCandidate)+2+len(candidateBanner) <= maxBytes {
-				if !requireSpillInBody || facts.spillPath == "" || strings.Contains(jsonCandidate, facts.spillPath) {
+				if !requireDeclaredLocator || structuredJSONCarriesSpillLocator(jsonCandidate, facts) {
 					return jsonCandidate + "\n\n" + candidateBanner, true
 				}
 			}
 			if fitted, ok := tooloutput.FitWireJSON(jsonCandidate, budget); ok && len(fitted)+2+len(candidateBanner) <= maxBytes {
-				if !requireSpillInBody || facts.spillPath == "" || strings.Contains(fitted, facts.spillPath) {
+				if !requireDeclaredLocator || structuredJSONCarriesSpillLocator(fitted, facts) {
 					return fitted + "\n\n" + candidateBanner, true
 				}
 			}
@@ -400,6 +401,31 @@ func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint stri
 		return banner
 	}
 	return cut + "\n\n" + banner
+}
+
+// structuredJSONCarriesSpillLocator reports whether content's top-level tool
+// JSON object explicitly declares wire_spill_path equal to facts.spillPath
+// (never matching incidental occurrences inside preview text or other fields).
+// When facts.spillCapped is true, capped-spill semantics must remain explicit
+// in the banner, so the code-only banner does not qualify.
+func structuredJSONCarriesSpillLocator(content string, facts compactSpillFacts) bool {
+	if facts.spillCapped {
+		return false
+	}
+	spillPath := strings.TrimSpace(facts.spillPath)
+	if spillPath == "" {
+		return true
+	}
+	_, body, _, ok := hostmarker.SplitToolJSONBody(content)
+	if !ok {
+		return false
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(body), &obj); err != nil {
+		return false
+	}
+	declared, ok := obj["wire_spill_path"].(string)
+	return ok && strings.TrimSpace(declared) == spillPath
 }
 
 // compactOutputBanner renders a compact notice strictly from structured spill

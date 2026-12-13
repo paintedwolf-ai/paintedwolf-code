@@ -513,4 +513,92 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("code_only_banner_requires_declared_structured_spill_locator", func(t *testing.T) {
+		const spillPath = "tool-output/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.txt"
+		const verboseHint = "Full output spilled to `" + spillPath + "`; inspect slices with sed or read instead of replaying."
+		facts := compactSpillFacts{
+			spillPath:        spillPath,
+			spillCapped:      false,
+			commandReachable: true,
+		}
+		codeBanner := "Code: TOOL_OUTPUT_TRUNCATED"
+		pathOnlyBanner := compactOutputBanner("TOOL_OUTPUT_TRUNCATED", compactSpillFacts{spillPath: spillPath})
+
+		// minFitJSON finds the smallest JSON size FitWireJSON can produce for payload.
+		minFitJSON := func(payload string) string {
+			cur := payload
+			for {
+				next, ok := tooloutput.FitWireJSON(payload, len(cur)-1)
+				if !ok || len(next) >= len(cur) {
+					return cur
+				}
+				cur = next
+			}
+		}
+
+		// Case 1: Incidental occurrence of spillPath inside a non-locator field
+		// (e.g. preview note) without a top-level declared wire_spill_path field
+		// MUST NOT qualify for the code-only banner; when neither verbose nor
+		// path-only banners fit, fitTruncatedToolOutputWithBanner must fail closed.
+		incidentalPayload, err := json.Marshal(map[string]any{
+			"program_id": "prog-incidental-locator",
+			"state":      "completed",
+			"status":     0,
+			"note":       "incidental text " + spillPath,
+			"stdout":     strings.Repeat("x", 300),
+		})
+		testutil.FailErr(t, "marshal incidental payload", err)
+		minIncidental := minFitJSON(string(incidentalPayload))
+		if !strings.Contains(minIncidental, spillPath) {
+			t.Fatalf("test setup: expected incidental spillPath substring to survive compaction in note: %q", minIncidental)
+		}
+		tightIncidentalCap := len(minIncidental) + 2 + len(codeBanner) + 4
+		if len(minIncidental)+2+len(pathOnlyBanner) <= tightIncidentalCap {
+			t.Fatalf("test setup: pathOnlyBanner unexpectedly fits (%d <= %d)", len(minIncidental)+2+len(pathOnlyBanner), tightIncidentalCap)
+		}
+		if got := fitTruncatedToolOutputWithBanner(string(incidentalPayload), string(incidentalPayload), "TOOL_OUTPUT_TRUNCATED", verboseHint, facts, tightIncidentalCap); got != "" {
+			t.Fatalf("incidental text containing spillPath must not qualify for code-only banner, got %q", got)
+		}
+
+		// Case 2: Valid declared top-level wire_spill_path surviving FitWireJSON
+		// under a tight budget MUST qualify for the code-only banner and stay bounded.
+		declaredBase, err := json.Marshal(map[string]any{
+			"program_id": "prog-declared-locator",
+			"state":      "completed",
+			"status":     0,
+			"stdout":     strings.Repeat("y", 400),
+		})
+		testutil.FailErr(t, "marshal declared payload", err)
+		declaredWithLocator := tooloutput.InjectWireSpillPath(string(declaredBase), spillPath)
+		minDeclared := minFitJSON(declaredWithLocator)
+		tightDeclaredCap := len(minDeclared) + 2 + len(codeBanner) + 4
+		if len(minDeclared)+2+len(pathOnlyBanner) <= tightDeclaredCap {
+			t.Fatalf("test setup: pathOnlyBanner unexpectedly fits declared payload (%d <= %d)", len(minDeclared)+2+len(pathOnlyBanner), tightDeclaredCap)
+		}
+		got := fitTruncatedToolOutputWithBanner(declaredWithLocator, declaredWithLocator, "TOOL_OUTPUT_TRUNCATED", verboseHint, facts, tightDeclaredCap)
+		if got == "" {
+			t.Fatalf("declared wire_spill_path should qualify for code-only banner under cap=%d", tightDeclaredCap)
+		}
+		if len(got) > tightDeclaredCap {
+			t.Fatalf("fitted output len=%d exceeds cap=%d", len(got), tightDeclaredCap)
+		}
+		if !strings.HasSuffix(got, "\n\n"+codeBanner) {
+			t.Fatalf("expected code-only banner suffix %q, got %q", codeBanner, got)
+		}
+		if !structuredJSONCarriesSpillLocator(got, facts) {
+			t.Fatalf("fitted output lost declared wire_spill_path=%q: %q", spillPath, got)
+		}
+
+		// Case 3: Capped spill semantics must NOT downgrade to code-only banner
+		// even when wire_spill_path is declared.
+		cappedFacts := compactSpillFacts{
+			spillPath:        spillPath,
+			spillCapped:      true,
+			commandReachable: true,
+		}
+		if gotCapped := fitTruncatedToolOutputWithBanner(declaredWithLocator, declaredWithLocator, "TOOL_OUTPUT_SPILL_CAPPED", verboseHint, cappedFacts, tightDeclaredCap); gotCapped != "" {
+			t.Fatalf("capped spill must not downgrade to code-only banner, got %q", gotCapped)
+		}
+	})
 }
