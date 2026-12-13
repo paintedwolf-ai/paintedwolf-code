@@ -83,8 +83,17 @@ var scopeContainerKinds = map[string]bool{
 	"function_item":         true,
 }
 
+type callableBoundary struct {
+	headerRoot  *gotreesitter.Node
+	prefixNodes []*gotreesitter.Node
+	bodyRoot    *gotreesitter.Node
+	bodyStart   int
+	bodyEnd     int
+	scopeNode   *gotreesitter.Node
+}
+
 // extractCallableFacts builds header and body CST fingerprints for every
-// unambiguous callable declaration in tree.
+// unambiguous callable declaration in tree, including named expression bodies.
 func extractCallableFacts(
 	langName string,
 	lang *gotreesitter.Language,
@@ -92,11 +101,17 @@ func extractCallableFacts(
 	src []byte,
 	defs []DefinitionSpan,
 ) []CallableFact {
-	if !filekind.IsCallableLanguage(langName) || tree == nil || lang == nil || tree.RootNode() == nil || len(defs) == 0 {
+	if !filekind.IsCallableLanguage(langName) || tree == nil || lang == nil || tree.RootNode() == nil {
 		return nil
 	}
 	root := tree.RootNode()
 	var out []CallableFact
+	type spanKey struct {
+		start int
+		end   int
+	}
+	seen := make(map[spanKey]struct{})
+
 	for _, def := range defs {
 		if !callableDefinitionKinds[def.Kind] || strings.TrimSpace(def.Name) == "" {
 			continue
@@ -105,43 +120,29 @@ func extractCallableFacts(
 		if node == nil || node.HasError() {
 			continue
 		}
-		declNode, extraPrefixNodes, bodyStart, bodyEnd, ok := resolveCallableBoundary(langName, lang, node)
-		if !ok || declNode == nil || declNode.HasError() {
+		b, ok := resolveCallableBoundary(langName, lang, node)
+		if !ok {
 			continue
 		}
-		if bodyEnd <= bodyStart || bodyStart < int(declNode.StartByte()) || bodyEnd > int(declNode.EndByte()) {
+		fact, ok := buildCallableFact(lang, src, def.Kind, def.Name, def.NameLine, b)
+		if !ok {
 			continue
 		}
-		headerHash := hashTokensExcludingRange(lang, src, declNode, extraPrefixNodes, bodyStart, bodyEnd)
-		bodyHash := hashTokensInRange(lang, src, declNode, bodyStart, bodyEnd)
-		if headerHash == "" || bodyHash == "" {
-			continue
-		}
-		startByte := int(declNode.StartByte())
-		startRow := int(declNode.StartPoint().Row)
-		for _, pre := range extraPrefixNodes {
-			if int(pre.StartByte()) < startByte {
-				startByte = int(pre.StartByte())
-				startRow = int(pre.StartPoint().Row)
-			}
-		}
-		endByte := int(declNode.EndByte())
-		endPt := declNode.EndPoint()
-		firstLine, lastLine := InclusiveLineSpan(startByte, endByte, startRow, int(endPt.Row), int(endPt.Column))
-
-		out = append(out, CallableFact{
-			Kind:       def.Kind,
-			Name:       def.Name,
-			Scope:      enclosingLexicalScope(lang, declNode, src),
-			NameLine:   def.NameLine,
-			FirstLine:  firstLine,
-			LastLine:   lastLine,
-			StartByte:  startByte,
-			EndByte:    endByte,
-			HeaderHash: headerHash,
-			BodyHash:   bodyHash,
-		})
+		seen[spanKey{start: fact.StartByte, end: fact.EndByte}] = struct{}{}
+		out = append(out, fact)
 	}
+
+	// Capture named expression-body callables (e.g. JS/TS/TSX named arrows and
+	// Python named lambdas) without changing published outline identities.
+	for _, fact := range extractNamedExprCallables(langName, lang, root, src) {
+		k := spanKey{start: fact.StartByte, end: fact.EndByte}
+		if _, dup := seen[k]; dup {
+			continue
+		}
+		seen[k] = struct{}{}
+		out = append(out, fact)
+	}
+
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].StartByte != out[j].StartByte {
 			return out[i].StartByte < out[j].StartByte
@@ -152,6 +153,68 @@ func extractCallableFacts(
 		return out[i].Name < out[j].Name
 	})
 	return out
+}
+
+func buildCallableFact(
+	lang *gotreesitter.Language,
+	src []byte,
+	kind, name string,
+	nameLine int,
+	b callableBoundary,
+) (CallableFact, bool) {
+	if b.headerRoot == nil || b.headerRoot.HasError() || b.bodyEnd <= b.bodyStart {
+		return CallableFact{}, false
+	}
+	if b.bodyRoot != nil {
+		if b.bodyRoot.HasError() {
+			return CallableFact{}, false
+		}
+	} else if b.bodyStart < int(b.headerRoot.StartByte()) || b.bodyEnd > int(b.headerRoot.EndByte()) {
+		return CallableFact{}, false
+	}
+
+	headerHash := hashTokensExcludingRange(lang, src, b.headerRoot, b.prefixNodes, b.bodyStart, b.bodyEnd)
+	bodyTarget := b.headerRoot
+	if b.bodyRoot != nil {
+		bodyTarget = b.bodyRoot
+	}
+	bodyHash := hashTokensInRange(lang, src, bodyTarget, b.bodyStart, b.bodyEnd)
+	if headerHash == "" || bodyHash == "" {
+		return CallableFact{}, false
+	}
+
+	startByte := int(b.headerRoot.StartByte())
+	startRow := int(b.headerRoot.StartPoint().Row)
+	for _, pre := range b.prefixNodes {
+		if int(pre.StartByte()) < startByte {
+			startByte = int(pre.StartByte())
+			startRow = int(pre.StartPoint().Row)
+		}
+	}
+	endNode := b.headerRoot
+	if b.bodyRoot != nil && int(b.bodyRoot.EndByte()) > int(endNode.EndByte()) {
+		endNode = b.bodyRoot
+	}
+	endByte := int(endNode.EndByte())
+	endPt := endNode.EndPoint()
+	firstLine, lastLine := InclusiveLineSpan(startByte, endByte, startRow, int(endPt.Row), int(endPt.Column))
+
+	scopeNode := b.scopeNode
+	if scopeNode == nil {
+		scopeNode = b.headerRoot
+	}
+	return CallableFact{
+		Kind:       kind,
+		Name:       name,
+		Scope:      enclosingLexicalScope(lang, scopeNode, src),
+		NameLine:   nameLine,
+		FirstLine:  firstLine,
+		LastLine:   lastLine,
+		StartByte:  startByte,
+		EndByte:    endByte,
+		HeaderHash: headerHash,
+		BodyHash:   bodyHash,
+	}, true
 }
 
 func findNodeByByteSpan(root *gotreesitter.Node, startByte, endByte uint32) *gotreesitter.Node {
@@ -175,47 +238,58 @@ func resolveCallableBoundary(
 	langName string,
 	lang *gotreesitter.Language,
 	node *gotreesitter.Node,
-) (declNode *gotreesitter.Node, prefixNodes []*gotreesitter.Node, bodyStart, bodyEnd int, ok bool) {
-	declNode = node
+) (callableBoundary, bool) {
+	declNode := node
+	var prefixNodes []*gotreesitter.Node
+
 	// Wrap Python / TypeScript / JavaScript decorated definitions so semantic
 	// decorators are part of the header identity.
 	if parent := declNode.Parent(); parent != nil {
 		pt := parent.Type(lang)
-		if pt == "decorated_definition" || pt == "export_statement" {
-			// For export_statement, only adopt if it wraps this single declaration.
-			if pt == "decorated_definition" {
-				declNode = parent
-			} else if pt == "export_statement" {
-				prefixNodes = append(prefixNodes, collectLeadingDecorators(lang, parent, declNode)...)
-			}
+		if pt == "decorated_definition" {
+			declNode = parent
+		} else if pt == "export_statement" {
+			prefixNodes = append(prefixNodes, collectLeadingDecorators(lang, parent, declNode)...)
 		}
 	}
 	// Collect contiguous preceding Rust attribute_item siblings.
 	if langName == "rust" {
-		prefixNodes = append(prefixNodes, collectPrecedingRustAttributes(lang, declNode)...)
+		prefixNodes = append(prefixNodes, collectPrecedingSiblingsOfKinds(lang, declNode, "attribute_item")...)
 	}
 
 	// Dart: function_signature / getter_signature / constructor_signature is
-	// immediately followed by a sibling function_body in its parent.
+	// paired with its immediately following sibling function_body (bounded
+	// strictly to preceding annotations + signature + that function_body).
 	if langName == "dart" {
 		nt := node.Type(lang)
 		if nt == "function_signature" || nt == "getter_signature" || nt == "constructor_signature" {
-			if body := nextNamedSiblingOfKind(lang, node, "function_body"); body != nil {
-				parent := node.Parent()
-				if parent != nil {
-					return parent, prefixNodes, int(body.StartByte()), int(body.EndByte()), true
-				}
+			body := nextNamedSiblingOfKind(lang, node, "function_body")
+			if body == nil || body.HasError() {
+				return callableBoundary{}, false
 			}
-			return nil, nil, 0, 0, false
+			prefixNodes = append(prefixNodes, collectPrecedingSiblingsOfKinds(lang, node, "annotation", "metadata")...)
+			return callableBoundary{
+				headerRoot:  node,
+				prefixNodes: prefixNodes,
+				bodyRoot:    body,
+				bodyStart:   int(body.StartByte()),
+				bodyEnd:     int(body.EndByte()),
+				scopeNode:   node,
+			}, true
 		}
 	}
 
-	// Find the body on the underlying function/method node.
-	bodyStart, bodyEnd, ok = findBodySpan(langName, lang, node)
+	bodyStart, bodyEnd, ok := findBodySpan(langName, lang, node)
 	if !ok {
-		return nil, nil, 0, 0, false
+		return callableBoundary{}, false
 	}
-	return declNode, prefixNodes, bodyStart, bodyEnd, true
+	return callableBoundary{
+		headerRoot:  declNode,
+		prefixNodes: prefixNodes,
+		bodyStart:   bodyStart,
+		bodyEnd:     bodyEnd,
+		scopeNode:   declNode,
+	}, true
 }
 
 func collectLeadingDecorators(lang *gotreesitter.Language, parent, decl *gotreesitter.Node) []*gotreesitter.Node {
@@ -232,7 +306,7 @@ func collectLeadingDecorators(lang *gotreesitter.Language, parent, decl *gotrees
 	return out
 }
 
-func collectPrecedingRustAttributes(lang *gotreesitter.Language, decl *gotreesitter.Node) []*gotreesitter.Node {
+func collectPrecedingSiblingsOfKinds(lang *gotreesitter.Language, decl *gotreesitter.Node, kinds ...string) []*gotreesitter.Node {
 	parent := decl.Parent()
 	if parent == nil {
 		return nil
@@ -247,10 +321,14 @@ func collectPrecedingRustAttributes(lang *gotreesitter.Language, decl *gotreesit
 	if idx <= 0 {
 		return nil
 	}
+	want := make(map[string]bool, len(kinds))
+	for _, k := range kinds {
+		want[k] = true
+	}
 	var rev []*gotreesitter.Node
 	for i := idx - 1; i >= 0; i-- {
 		sib := parent.NamedChild(i)
-		if sib.Type(lang) == "attribute_item" {
+		if want[sib.Type(lang)] {
 			rev = append(rev, sib)
 		} else {
 			break
@@ -260,6 +338,95 @@ func collectPrecedingRustAttributes(lang *gotreesitter.Language, decl *gotreesit
 		rev[i], rev[j] = rev[j], rev[i]
 	}
 	return rev
+}
+
+// extractNamedExprCallables captures named expression-bodied callables such as
+// JS/TS/TSX variable- or field-bound arrow functions and Python named lambdas.
+func extractNamedExprCallables(
+	langName string,
+	lang *gotreesitter.Language,
+	root *gotreesitter.Node,
+	src []byte,
+) []CallableFact {
+	var out []CallableFact
+	switch langName {
+	case "javascript", "typescript", "tsx":
+		var walk func(n *gotreesitter.Node)
+		walk = func(n *gotreesitter.Node) {
+			if n == nil || !n.IsNamed() || n.HasError() && n.IsError() {
+				return
+			}
+			nt := n.Type(lang)
+			if nt == "variable_declarator" || nt == "public_field_definition" || nt == "field_definition" {
+				nameNode := n.ChildByFieldName("name", lang)
+				valNode := n.ChildByFieldName("value", lang)
+				if nameNode != nil && valNode != nil {
+					vt := valNode.Type(lang)
+					if vt == "arrow_function" || vt == "function_expression" {
+						if body := valNode.ChildByFieldName("body", lang); body != nil {
+							name := strings.TrimSpace(nameNode.Text(src))
+							if name != "" {
+								headerRoot := n
+								if nt == "variable_declarator" {
+									if p := n.Parent(); p != nil && (p.Type(lang) == "lexical_declaration" || p.Type(lang) == "variable_declaration") && p.NamedChildCount() == 1 {
+										headerRoot = p
+									}
+								}
+								kind := "function"
+								if nt != "variable_declarator" {
+									kind = "method"
+								}
+								b := callableBoundary{
+									headerRoot: headerRoot,
+									bodyStart:  int(body.StartByte()),
+									bodyEnd:    int(body.EndByte()),
+									scopeNode:  headerRoot,
+								}
+								if fact, ok := buildCallableFact(lang, src, kind, name, int(nameNode.StartPoint().Row)+1, b); ok {
+									out = append(out, fact)
+								}
+							}
+						}
+					}
+				}
+			}
+			for i := 0; i < int(n.NamedChildCount()); i++ {
+				walk(n.NamedChild(i))
+			}
+		}
+		walk(root)
+	case "python":
+		var walk func(n *gotreesitter.Node)
+		walk = func(n *gotreesitter.Node) {
+			if n == nil || !n.IsNamed() || n.HasError() && n.IsError() {
+				return
+			}
+			if n.Type(lang) == "assignment" {
+				left := n.ChildByFieldName("left", lang)
+				right := n.ChildByFieldName("right", lang)
+				if left != nil && left.Type(lang) == "identifier" && right != nil && right.Type(lang) == "lambda" {
+					if body := right.ChildByFieldName("body", lang); body != nil {
+						if name := strings.TrimSpace(left.Text(src)); name != "" {
+							b := callableBoundary{
+								headerRoot: n,
+								bodyStart:  int(body.StartByte()),
+								bodyEnd:    int(body.EndByte()),
+								scopeNode:  n,
+							}
+							if fact, ok := buildCallableFact(lang, src, "function", name, int(left.StartPoint().Row)+1, b); ok {
+								out = append(out, fact)
+							}
+						}
+					}
+				}
+			}
+			for i := 0; i < int(n.NamedChildCount()); i++ {
+				walk(n.NamedChild(i))
+			}
+		}
+		walk(root)
+	}
+	return out
 }
 
 func nextNamedSiblingOfKind(lang *gotreesitter.Language, node *gotreesitter.Node, want string) *gotreesitter.Node {
