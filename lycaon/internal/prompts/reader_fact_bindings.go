@@ -40,14 +40,6 @@ type ReaderFamilyKey[T any] struct {
 	Type    string
 }
 
-// MemberKey returns the public template variable name for member.
-func (k ReaderFamilyKey[T]) MemberKey(member string) string {
-	if k.Nested {
-		return k.Prefix + "." + member
-	}
-	return k.Prefix + member
-}
-
 // ReadMember extracts a typed family member value from a rendered Reader facts/vars map.
 func (k ReaderFamilyKey[T]) ReadMember(vars map[string]any, member string) (T, bool) {
 	var zero T
@@ -655,11 +647,6 @@ func (s *ReaderBindingSet) memberInDomain(spec ReaderFactFamilySpec, member stri
 	default:
 		return false
 	}
-}
-
-// Present reports whether scalar name was explicitly published in this request.
-func (p *ReaderPublisher) Present(name string) bool {
-	return p != nil && p.scalarPresent[name]
 }
 
 // ApplyTo projects all published scalar and family facts onto out.

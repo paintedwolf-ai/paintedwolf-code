@@ -402,6 +402,9 @@ func publishTypedReviewFacts(gc *GuardContext, decl *EngineDeclaration, reserved
 			return fmt.Errorf("oar review binding: %w", err)
 		}
 	}
+	if err := pub.ValidateRequired(); err != nil {
+		return fmt.Errorf("oar review binding: %w", err)
+	}
 	for name, val := range pub.Project() {
 		out[name] = val
 	}
