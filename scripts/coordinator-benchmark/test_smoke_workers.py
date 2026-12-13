@@ -551,9 +551,9 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
             with patch.object(smoke_workers, 'invoke', return_value={}), \
                     patch.object(smoke_workers, 'respond', return_value=[{'dispatch': {'job_id': 'job-1'}}]), \
                     patch.object(smoke_workers, 'settled', return_value={'status': 'complete', 'merge_status': '', 'child_session_id': 'child-1', 'error': ''}):
-                observed, findings = smoke_workers.intended_dispatches(app, 'sess-1', project, dispatches, existing=True)
+                observed, _ = smoke_workers.intended_dispatches(app, 'sess-1', project, dispatches, existing=True)
             self.assertEqual([o['label'] for o in observed], ['Survey'])
-            self.assertEqual(len(findings), 1)
+            self.assertEqual([f['path'] for f in observed[0]['findings']], ['app.py'])
 
 
 if __name__ == '__main__':
