@@ -59,33 +59,3 @@ func (v PromptSubmissionStatus) IsTerminal() bool {
 func PromptSubmissionStatusTerminalValues() []PromptSubmissionStatus {
 	return []PromptSubmissionStatus{PromptSubmissionComplete, PromptSubmissionFailed, PromptSubmissionInterrupted, PromptSubmissionCanceled}
 }
-
-// IsPending reports whether the value is in the pending group: The submission
-// still holds its place in the session's queue.
-func (v PromptSubmissionStatus) IsPending() bool {
-	switch v {
-	case PromptSubmissionQueued, PromptSubmissionRunning:
-		return true
-	}
-	return false
-}
-
-// PromptSubmissionStatusPendingValues returns the pending group in vocab order.
-func PromptSubmissionStatusPendingValues() []PromptSubmissionStatus {
-	return []PromptSubmissionStatus{PromptSubmissionQueued, PromptSubmissionRunning}
-}
-
-// IsTerminal reports whether the value is in the terminal group: No further
-// receipt transition is valid.
-func (v PromptSubmissionStatus) IsTerminal() bool {
-	switch v {
-	case PromptSubmissionComplete, PromptSubmissionFailed, PromptSubmissionInterrupted, PromptSubmissionCanceled:
-		return true
-	}
-	return false
-}
-
-// PromptSubmissionStatusTerminalValues returns the terminal group in vocab order.
-func PromptSubmissionStatusTerminalValues() []PromptSubmissionStatus {
-	return []PromptSubmissionStatus{PromptSubmissionComplete, PromptSubmissionFailed, PromptSubmissionInterrupted, PromptSubmissionCanceled}
-}

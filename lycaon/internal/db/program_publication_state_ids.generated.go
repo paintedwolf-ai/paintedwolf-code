@@ -37,18 +37,3 @@ func (v ProgramPublicationState) IsWritten() bool {
 func ProgramPublicationStateWrittenValues() []ProgramPublicationState {
 	return []ProgramPublicationState{ProgramPublicationStateStaged, ProgramPublicationStateCommitted}
 }
-
-// IsWritten reports whether the value is in the written group: The publication
-// wrote its staged output.
-func (v ProgramPublicationState) IsWritten() bool {
-	switch v {
-	case ProgramPublicationStateStaged, ProgramPublicationStateCommitted:
-		return true
-	}
-	return false
-}
-
-// ProgramPublicationStateWrittenValues returns the written group in vocab order.
-func ProgramPublicationStateWrittenValues() []ProgramPublicationState {
-	return []ProgramPublicationState{ProgramPublicationStateStaged, ProgramPublicationStateCommitted}
-}

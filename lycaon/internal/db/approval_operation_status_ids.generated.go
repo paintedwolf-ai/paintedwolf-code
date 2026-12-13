@@ -37,18 +37,3 @@ func (v ApprovalOperationStatus) IsPurgeable() bool {
 func ApprovalOperationStatusPurgeableValues() []ApprovalOperationStatus {
 	return []ApprovalOperationStatus{ApprovalOperationStatusCommitted, ApprovalOperationStatusRolledBack}
 }
-
-// IsPurgeable reports whether the value is in the purgeable group: Retention
-// may delete the approval journal.
-func (v ApprovalOperationStatus) IsPurgeable() bool {
-	switch v {
-	case ApprovalOperationStatusCommitted, ApprovalOperationStatusRolledBack:
-		return true
-	}
-	return false
-}
-
-// ApprovalOperationStatusPurgeableValues returns the purgeable group in vocab order.
-func ApprovalOperationStatusPurgeableValues() []ApprovalOperationStatus {
-	return []ApprovalOperationStatus{ApprovalOperationStatusCommitted, ApprovalOperationStatusRolledBack}
-}

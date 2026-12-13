@@ -37,18 +37,3 @@ func (v CompletionLegStatus) IsUnfinished() bool {
 func CompletionLegStatusUnfinishedValues() []CompletionLegStatus {
 	return []CompletionLegStatus{CompletionLegStatusPartial, CompletionLegStatusBlocked}
 }
-
-// IsUnfinished reports whether the value is in the unfinished group: The leg
-// ended with work left undone.
-func (v CompletionLegStatus) IsUnfinished() bool {
-	switch v {
-	case CompletionLegStatusPartial, CompletionLegStatusBlocked:
-		return true
-	}
-	return false
-}
-
-// CompletionLegStatusUnfinishedValues returns the unfinished group in vocab order.
-func CompletionLegStatusUnfinishedValues() []CompletionLegStatus {
-	return []CompletionLegStatus{CompletionLegStatusPartial, CompletionLegStatusBlocked}
-}

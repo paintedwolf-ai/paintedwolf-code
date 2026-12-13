@@ -60,33 +60,3 @@ func (v CommandExecutionState) IsUnadmitted() bool {
 func CommandExecutionStateUnadmittedValues() []CommandExecutionState {
 	return []CommandExecutionState{CommandExecutionStatePrepared, CommandExecutionStateRefused}
 }
-
-// IsTerminal reports whether the value is in the terminal group: The execution
-// has ended; its owner will not run or report it again.
-func (v CommandExecutionState) IsTerminal() bool {
-	switch v {
-	case CommandExecutionStateCompleted, CommandExecutionStateRefused, CommandExecutionStateFailed, CommandExecutionStateInterrupted:
-		return true
-	}
-	return false
-}
-
-// CommandExecutionStateTerminalValues returns the terminal group in vocab order.
-func CommandExecutionStateTerminalValues() []CommandExecutionState {
-	return []CommandExecutionState{CommandExecutionStateCompleted, CommandExecutionStateRefused, CommandExecutionStateFailed, CommandExecutionStateInterrupted}
-}
-
-// IsUnadmitted reports whether the value is in the unadmitted group: The
-// execution record holds only preparation or a refusal before its owner ran.
-func (v CommandExecutionState) IsUnadmitted() bool {
-	switch v {
-	case CommandExecutionStatePrepared, CommandExecutionStateRefused:
-		return true
-	}
-	return false
-}
-
-// CommandExecutionStateUnadmittedValues returns the unadmitted group in vocab order.
-func CommandExecutionStateUnadmittedValues() []CommandExecutionState {
-	return []CommandExecutionState{CommandExecutionStatePrepared, CommandExecutionStateRefused}
-}

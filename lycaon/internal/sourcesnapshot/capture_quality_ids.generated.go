@@ -40,18 +40,3 @@ func (v CaptureQuality) IsSnapshot() bool {
 func CaptureQualitySnapshotValues() []CaptureQuality {
 	return []CaptureQuality{CaptureExact, CaptureObserved}
 }
-
-// IsSnapshot reports whether the value is in the snapshot group: A snapshot
-// pass captured the tree itself; reconciliation only infers changes.
-func (v CaptureQuality) IsSnapshot() bool {
-	switch v {
-	case CaptureExact, CaptureObserved:
-		return true
-	}
-	return false
-}
-
-// CaptureQualitySnapshotValues returns the snapshot group in vocab order.
-func CaptureQualitySnapshotValues() []CaptureQuality {
-	return []CaptureQuality{CaptureExact, CaptureObserved}
-}

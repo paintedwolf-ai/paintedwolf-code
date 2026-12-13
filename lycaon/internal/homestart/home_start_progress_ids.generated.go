@@ -37,18 +37,3 @@ func (v Progress) IsResumable() bool {
 func ProgressResumableValues() []Progress {
 	return []Progress{ProgressReserved, ProgressProjectCreated}
 }
-
-// IsResumable reports whether the value is in the resumable group: The start
-// has not bound its chat, so startup resumes it.
-func (v Progress) IsResumable() bool {
-	switch v {
-	case ProgressReserved, ProgressProjectCreated:
-		return true
-	}
-	return false
-}
-
-// ProgressResumableValues returns the resumable group in vocab order.
-func ProgressResumableValues() []Progress {
-	return []Progress{ProgressReserved, ProgressProjectCreated}
-}

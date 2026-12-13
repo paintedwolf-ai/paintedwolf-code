@@ -53,34 +53,3 @@ func (v Source) IsReplacesPlaceholder() bool {
 func SourceReplacesPlaceholderValues() []Source {
 	return []Source{SourceSummarizer}
 }
-
-// IsReplaceable reports whether the value is in the replaceable group:
-// Placeholder text that summarizer text for the same manifest replaces.
-func (v Source) IsReplaceable() bool {
-	switch v {
-	case SourceFallback:
-		return true
-	}
-	return false
-}
-
-// SourceReplaceableValues returns the replaceable group in vocab order.
-func SourceReplaceableValues() []Source {
-	return []Source{SourceFallback}
-}
-
-// IsReplacesPlaceholder reports whether the value is in the
-// replaces_placeholder group: Text that replaces a stored placeholder for the
-// same manifest.
-func (v Source) IsReplacesPlaceholder() bool {
-	switch v {
-	case SourceSummarizer:
-		return true
-	}
-	return false
-}
-
-// SourceReplacesPlaceholderValues returns the replaces_placeholder group in vocab order.
-func SourceReplacesPlaceholderValues() []Source {
-	return []Source{SourceSummarizer}
-}

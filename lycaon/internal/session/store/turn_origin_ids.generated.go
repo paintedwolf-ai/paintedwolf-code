@@ -42,19 +42,3 @@ func (v TurnOrigin) IsResumable() bool {
 func TurnOriginResumableValues() []TurnOrigin {
 	return []TurnOrigin{TurnOriginUser, TurnOriginWorker}
 }
-
-// IsResumable reports whether the value is in the resumable group: A person or
-// a worker waits on the turn, so a host stop leaves it recovering instead of
-// interrupted.
-func (v TurnOrigin) IsResumable() bool {
-	switch v {
-	case TurnOriginUser, TurnOriginWorker:
-		return true
-	}
-	return false
-}
-
-// TurnOriginResumableValues returns the resumable group in vocab order.
-func TurnOriginResumableValues() []TurnOrigin {
-	return []TurnOrigin{TurnOriginUser, TurnOriginWorker}
-}
