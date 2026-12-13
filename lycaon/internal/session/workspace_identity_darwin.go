@@ -25,7 +25,3 @@ func capturePathIdentity(info fs.FileInfo) (workspacePathIdentity, bool) {
 		BirthtimeNS: st.Birthtimespec.Sec*1e9 + st.Birthtimespec.Nsec,
 	}, true
 }
-
-func darwinDeviceID(dev int32) uint64 {
-	return uint64((dev>>31)&1)<<31 | uint64(dev&0x7fffffff)
-}

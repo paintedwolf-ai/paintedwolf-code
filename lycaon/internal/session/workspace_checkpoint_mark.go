@@ -391,3 +391,12 @@ func validateCheckpointBranchRoots(task *api.WorkerTask, roots []projectroot.Roo
 	}
 	return nil
 }
+
+// darwinDeviceID preserves the exact sign-extended uint64(int32(dev)) bit
+// pattern for Darwin stat_t.Dev without signed-to-unsigned overflow.
+func darwinDeviceID(dev int32) uint64 {
+	if dev < 0 {
+		return ^uint64((^dev) & 0x7fffffff)
+	}
+	return uint64(dev)
+}
