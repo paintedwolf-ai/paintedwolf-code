@@ -31,7 +31,7 @@ func TestCacheRefreshHostToLoopbackWarmResumeProof(t *testing.T) {
 			History:  providerprofile.CacheDuration(5 * time.Minute),
 		},
 	}
-	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropic, "claude-sonnet-4-6")
+	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 	sim := promptcachesim.NewSimulator(clk)
 
 	var refreshSeen atomic.Int32
@@ -62,7 +62,7 @@ func TestCacheRefreshHostToLoopbackWarmResumeProof(t *testing.T) {
 		}
 		res, err := sim.Simulate(promptcachesim.SimRequest{
 			Namespace: promptcachesim.Namespace{
-				Provider:       "anthropic",
+				RouteID:        "anthropic",
 				Model:          "claude-sonnet-4-6",
 				ControlsDigest: parsed.ControlsDigest,
 			},
@@ -108,10 +108,12 @@ func TestCacheRefreshHostToLoopbackWarmResumeProof(t *testing.T) {
 	historyText := strings.Repeat("history checkpoint block ", 240)
 	tailText := "VOLATILE_TAIL_MARKER turn_state"
 
+	thinkOff := false
 	// 1. Foreground Turn 1 writes 1h standing + 5m history checkpoints to simulator.
 	fgReq1 := modelcall.CompletionRequest{
-		Model: "claude-sonnet-4-6",
-		Debug: modelcall.RequestDebug{SessionID: "sess-loopback", AgentType: "coord", Purpose: "turn"},
+		Model:            "claude-sonnet-4-6",
+		ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
+		Debug:            modelcall.RequestDebug{SessionID: "sess-loopback", AgentType: "coord", Purpose: "turn"},
 		Messages: []api.Message{
 			{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
 			{Role: api.MessageRoleUser, Content: historyText, PromptCacheBreakpoint: api.PromptCacheTierHistory},
@@ -159,14 +161,20 @@ func TestCacheRefreshHostToLoopbackWarmResumeProof(t *testing.T) {
 		t.Fatal("expected park transfer")
 	}
 
-	// 3. Advance to 4m30s and execute real loopback max_tokens=0 refresh.
+	// 3. Drive refresh through StartScheduler + tickCh (WITHOUT calling Step from the test!).
+	schedCtx, schedCancel := context.WithCancel(context.Background())
+	tickCh := make(chan time.Time, 1)
+	schedDone := mgr.StartScheduler(schedCtx, tickCh)
 	clk.Advance(4*time.Minute + 30*time.Second)
-	out := mgr.Step(context.Background(), "sess-loopback", "coord")
-	if !out.Succeeded {
-		t.Fatalf("loopback refresh failed: %+v", out)
+	tickCh <- clk.Now()
+	deadline := time.Now().Add(3 * time.Second)
+	for refreshSeen.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
 	}
+	schedCancel()
+	<-schedDone
 	if refreshSeen.Load() != 1 || refreshMaxTokens != 0 || refreshHasTail {
-		t.Fatalf("unexpected loopback refresh wire: seen=%d max_tokens=%d hasTail=%v", refreshSeen.Load(), refreshMaxTokens, refreshHasTail)
+		t.Fatalf("unexpected scheduled loopback refresh wire: seen=%d max_tokens=%d hasTail=%v", refreshSeen.Load(), refreshMaxTokens, refreshHasTail)
 	}
 	if len(ledger.recorded) != 1 || ledger.recorded[0].CompletionTokens != 0 {
 		t.Fatalf("expected 1 zero-output refresh cost receipt, got %+v", ledger.recorded)
@@ -178,8 +186,9 @@ func TestCacheRefreshHostToLoopbackWarmResumeProof(t *testing.T) {
 	mgr.CancelForForeground("sess-loopback", "coord")
 
 	fgReq2 := modelcall.CompletionRequest{
-		Model: "claude-sonnet-4-6",
-		Debug: modelcall.RequestDebug{SessionID: "sess-loopback", AgentType: "coord", Purpose: "turn"},
+		Model:            "claude-sonnet-4-6",
+		ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
+		Debug:            modelcall.RequestDebug{SessionID: "sess-loopback", AgentType: "coord", Purpose: "turn"},
 		Messages: []api.Message{
 			{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
 			{Role: api.MessageRoleUser, Content: historyText},

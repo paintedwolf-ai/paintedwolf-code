@@ -35,12 +35,13 @@ func (c *manualClock) Advance(d time.Duration) {
 }
 
 type fakeLedgerTracker struct {
-	mu       sync.Mutex
-	beginErr error
-	begun    []string
-	recorded []cost.UsageEvent
-	unknown  []string
-	voided   []string
+	mu        sync.Mutex
+	beginErr  error
+	recordErr error
+	begun     []string
+	recorded  []cost.UsageEvent
+	unknown   []string
+	voided    []string
 }
 
 func (f *fakeLedgerTracker) BeginCall(_ context.Context, evt cost.UsageEvent) error {
@@ -66,8 +67,11 @@ func (f *fakeLedgerTracker) VoidCall(_ context.Context, callID string) error {
 }
 func (f *fakeLedgerTracker) RecordUsage(_ context.Context, evt cost.UsageEvent) error {
 	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.recordErr != nil {
+		return f.recordErr
+	}
 	f.recorded = append(f.recorded, evt)
-	f.mu.Unlock()
 	return nil
 }
 func (f *fakeLedgerTracker) Estimate(context.Context, string, string, cost.TokenUsage) (cost.CostEstimate, error) {
@@ -376,5 +380,21 @@ func TestCacheRefreshInFlightRaceAndAnthropicIncompatibility(t *testing.T) {
 	incompatReq.ThinkingOverrideStyle = modelinfo.ThinkStyleBudgetTokens
 	if ok, reason := p.CheckRefreshEligibility(incompatReq); ok || reason != "enabled_thinking_incompatible_with_zero_max_tokens" {
 		t.Fatalf("expected enabled thinking incompatible, got ok=%v reason=%q", ok, reason)
+	}
+
+	// Failed RecordUsage must mark uncertain settlement via MarkCallUnknown and
+	// end refreshes for the park without retrying an accepted send.
+	failLedger := &fakeLedgerTracker{recordErr: errors.New("cost db write failed")}
+	failSends := 0
+	mFail := NewManager(clk, completeHooks(failLedger, func(context.Context, modelcall.CompletionRequest) DispatchResult {
+		failSends++
+		return DispatchResult{Accepted: true, Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000}}
+	}))
+	mFail.RecordForegroundSuccess(baseCandidate(clk.Now()))
+	mFail.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L-acct", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
+	clk.Advance(4*time.Minute + 30*time.Second)
+	outFail := mFail.Step(context.Background(), "sess-1", "coord")
+	if outFail.Succeeded || !outFail.EndedForPark || outFail.Reason != "accounting_failed" || failSends != 1 || len(failLedger.unknown) != 1 {
+		t.Fatalf("RecordUsage failure must mark unknown and end park without retry: out=%+v sends=%d unknown=%v", outFail, failSends, failLedger.unknown)
 	}
 }

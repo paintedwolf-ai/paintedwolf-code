@@ -536,7 +536,7 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 	}
 
 	costCopy := actualCostNano
-	_ = m.hooks.Tracker.RecordUsage(context.Background(), cost.UsageEvent{
+	if err := m.hooks.Tracker.RecordUsage(context.Background(), cost.UsageEvent{
 		ID:                         callID,
 		CallCount:                  1,
 		SessionID:                  sessionID,
@@ -551,7 +551,21 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		Caller:                     modelcall.DispatchPurposeRefresh,
 		StartedAt:                  startedAt,
 		UsageSource:                cost.UsageFromProvider,
-	})
+	}); err != nil {
+		// Honor accounting failure: preserve uncertain settlement via MarkCallUnknown
+		// and end refreshes for this park without retrying an accepted send.
+		_ = m.hooks.Ledger.MarkCallUnknown(context.Background(), callID)
+		cleanupFlight(true)
+		return RefreshOutcome{
+			Attempted:    true,
+			Succeeded:    false,
+			EndedForPark: true,
+			Reason:       "accounting_failed",
+			CallID:       callID,
+			Usage:        res.Usage,
+			CostNanoUSD:  actualCostNano,
+		}
+	}
 
 	// Provider miss (cache read failed to cover cumulative history checkpoint) ends refresh for this park.
 	if res.Usage.CacheReadInputTokens < prefix.TotalCheckpointTokens() {
@@ -628,24 +642,28 @@ func cloneImmutableCheckpointPrefix(req modelcall.CompletionRequest) (modelcall.
 	out.AttemptBudget = nil
 	out.EmptyResponseRecovery = nil
 	out.Provenance = nil
-	out.Messages = make([]api.Message, lastHistoryIdx+1)
-	for i := 0; i <= lastHistoryIdx; i++ {
-		msg := req.Messages[i]
-		if len(msg.ArtifactIDs) > 0 {
-			msg.ArtifactIDs = append([]string(nil), msg.ArtifactIDs...)
-		}
-		if len(msg.ToolCalls) > 0 {
-			msg.ToolCalls = append([]api.ToolCall(nil), msg.ToolCalls...)
-		}
-		if msg.ToolResult != nil {
-			tr := *msg.ToolResult
-			msg.ToolResult = &tr
-		}
-		out.Messages[i] = msg
+	// Deep-copy messages and tools through JSON round-trip so nested maps/slices
+	// (ToolCall.Args, ToolMeta.ArgsSchema, ToolResult.Visual, ContentParts)
+	// cannot alias caller-owned mutable memory.
+	rawMsgs, err := json.Marshal(req.Messages[:lastHistoryIdx+1])
+	if err != nil {
+		return modelcall.CompletionRequest{}, 0, false
 	}
+	var clonedMsgs []api.Message
+	if err := json.Unmarshal(rawMsgs, &clonedMsgs); err != nil {
+		return modelcall.CompletionRequest{}, 0, false
+	}
+	out.Messages = clonedMsgs
 	if len(req.Tools) > 0 {
-		out.Tools = make([]tools.ToolMeta, len(req.Tools))
-		copy(out.Tools, req.Tools)
+		rawTools, err := json.Marshal(req.Tools)
+		if err != nil {
+			return modelcall.CompletionRequest{}, 0, false
+		}
+		var clonedTools []tools.ToolMeta
+		if err := json.Unmarshal(rawTools, &clonedTools); err != nil {
+			return modelcall.CompletionRequest{}, 0, false
+		}
+		out.Tools = clonedTools
 	}
 	if req.ThinkingOverride != nil {
 		ov := *req.ThinkingOverride
