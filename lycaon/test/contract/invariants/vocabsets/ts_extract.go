@@ -51,12 +51,16 @@ func walkTSNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 			})
 		}
 	case "object":
-		if members, ok := tsObjectStringKeyMembers(node, lang, src); ok {
+		if members, exhaustive, ok := tsObjectStringKeyMembers(node, lang, src); ok {
+			shape := "record"
+			if exhaustive {
+				shape = "typed-record"
+			}
 			*out = append(*out, LiteralSet{
 				File:    rel,
 				Line:    int(node.StartPoint().Row) + 1,
 				Lang:    "ts",
-				Shape:   "record",
+				Shape:   shape,
 				Members: members,
 			})
 		}
@@ -91,12 +95,12 @@ func tsArrayStringMembers(node *gotreesitter.Node, lang *gotreesitter.Language, 
 	return members, true
 }
 
-func tsObjectStringKeyMembers(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) ([]string, bool) {
+func tsObjectStringKeyMembers(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) ([]string, bool, bool) {
 	count := node.NamedChildCount()
 	if count < 2 {
-		return nil, false
+		return nil, false, false
 	}
-	isRecord := isRecordTypedObject(node, lang, src)
+	isRecord, isPartial := classifyRecordTypedObject(node, lang, src)
 	raw := make([]string, 0, count)
 	for i := 0; i < count; i++ {
 		child := node.NamedChild(i)
@@ -104,11 +108,11 @@ func tsObjectStringKeyMembers(node *gotreesitter.Node, lang *gotreesitter.Langua
 			continue
 		}
 		if child.Type(lang) != "pair" {
-			return nil, false
+			return nil, false, false
 		}
 		key := child.ChildByFieldName("key", lang)
 		if key == nil {
-			return nil, false
+			return nil, false, false
 		}
 		if s, ok := tsStringLiteral(key, lang, src); ok {
 			raw = append(raw, s)
@@ -118,28 +122,37 @@ func tsObjectStringKeyMembers(node *gotreesitter.Node, lang *gotreesitter.Langua
 			raw = append(raw, key.Text(src))
 			continue
 		}
-		return nil, false
+		return nil, false, false
 	}
 	members := invariants.SortedMembers(raw)
 	if len(members) < 2 {
-		return nil, false
+		return nil, false, false
 	}
-	return members, true
+	return members, isRecord && !isPartial, true
 }
 
-func isRecordTypedObject(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+func classifyRecordTypedObject(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (isRecord, isPartial bool) {
 	parent := node.Parent()
 	if parent == nil {
-		return false
+		return false, false
 	}
-	if parent.Type(lang) == "satisfies_expression" || parent.Type(lang) == "as_expression" {
-		return strings.Contains(parent.Text(src), "Record<")
-	}
-	if parent.Type(lang) == "variable_declarator" {
+	var text string
+	switch parent.Type(lang) {
+	case "satisfies_expression", "as_expression":
+		text = parent.Text(src)
+	case "variable_declarator":
 		typeNode := parent.ChildByFieldName("type", lang)
-		return typeNode != nil && strings.Contains(typeNode.Text(src), "Record<")
+		if typeNode == nil {
+			return false, false
+		}
+		text = typeNode.Text(src)
+	default:
+		return false, false
 	}
-	return false
+	if !strings.Contains(text, "Record<") {
+		return false, false
+	}
+	return true, strings.Contains(text, "Partial<")
 }
 
 func tsStringLiteral(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (string, bool) {

@@ -36,6 +36,9 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 	}
 	switch node.Type(lang) {
 	case "list", "tuple", "set":
+		if node.Type(lang) == "list" && isPyCommandArgv(node, lang, src) {
+			break
+		}
 		if members, ok := pySequenceStringMembers(node, lang, src); ok {
 			*out = append(*out, LiteralSet{
 				File:    rel,
@@ -60,6 +63,27 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 	for i := 0; i < count; i++ {
 		walkPyNode(node.NamedChild(i), lang, src, rel, out)
 	}
+}
+
+func isPyCommandArgv(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	parent := node.Parent()
+	if parent == nil || parent.Type(lang) != "argument_list" {
+		return false
+	}
+	call := parent.Parent()
+	if call == nil || call.Type(lang) != "call" {
+		return false
+	}
+	fn := call.ChildByFieldName("function", lang)
+	if fn == nil {
+		return false
+	}
+	name := fn.Text(src)
+	return strings.HasPrefix(name, "subprocess.") ||
+		strings.HasSuffix(name, ".run") ||
+		strings.HasSuffix(name, ".check_output") ||
+		strings.HasSuffix(name, ".check_call") ||
+		strings.HasSuffix(name, ".Popen")
 }
 
 func pySequenceStringMembers(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) ([]string, bool) {

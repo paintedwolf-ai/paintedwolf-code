@@ -79,6 +79,12 @@ func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 			if v.IsAuthoritative(s.File) {
 				continue
 			}
+			// An exhaustive TypeScript Record<Vocab, T> covering every active
+			// member of a wire vocabulary is compiler-enforced by tsc rather
+			// than a hand-copied subset.
+			if s.Shape == "typed-record" && len(s.Members) == len(v.Values) {
+				continue
+			}
 			key := s.File + ":" + v.Name + ":" + joined
 			if seen[key] {
 				continue

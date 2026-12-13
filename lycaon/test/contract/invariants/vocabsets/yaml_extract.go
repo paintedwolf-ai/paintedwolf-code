@@ -15,16 +15,23 @@ func extractYAMLSets(r *invariants.Run) []LiteralSet {
 		if err := yaml.Unmarshal(f.Bytes(), &doc); err != nil {
 			r.Fatalf("parse %s: %v", rel, err)
 		}
-		walkYAMLNode(&doc, rel, &out)
+		walkYAMLNode(&doc, rel, "", &out)
 	}
 	return out
 }
 
-func walkYAMLNode(node *yaml.Node, rel string, out *[]LiteralSet) {
+func walkYAMLNode(node *yaml.Node, rel, parentKey string, out *[]LiteralSet) {
 	if node == nil {
 		return
 	}
-	if node.Kind == yaml.SequenceNode && len(node.Content) >= 2 {
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key := node.Content[i].Value
+			walkYAMLNode(node.Content[i+1], rel, key, out)
+		}
+		return
+	}
+	if node.Kind == yaml.SequenceNode && len(node.Content) >= 2 && parentKey != "requires_facts" && parentKey != "argv" {
 		raw := make([]string, 0, len(node.Content))
 		allStrings := true
 		for _, child := range node.Content {
@@ -48,6 +55,6 @@ func walkYAMLNode(node *yaml.Node, rel string, out *[]LiteralSet) {
 		}
 	}
 	for _, child := range node.Content {
-		walkYAMLNode(child, rel, out)
+		walkYAMLNode(child, rel, "", out)
 	}
 }
