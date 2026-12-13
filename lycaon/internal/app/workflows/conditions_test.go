@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -49,7 +50,10 @@ func buildWorkerCycleConditionRuntime(
 	}
 	rt, err := Build(t.Context(), deps, nil)
 	testutil.FailErr(t, "build workflow runtime", err)
-	condDeps := ConditionDependencies{WorkerQueue: queue}
+	condDeps := ConditionDependencies{
+		Checkpoints: hitl.NewCheckpoints(hitl.NewSQLStore(database), nil, deps.AuthzRecorder),
+		WorkerQueue: queue,
+	}
 	if withWorkerState && queue != nil {
 		st := &workeroutcomes.State{}
 		st.SetWorkers(queue)
