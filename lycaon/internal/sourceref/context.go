@@ -167,12 +167,6 @@ func MentionedWithAreas(context *api.SourceContext, content string, areas projec
 	return identify(content, areas).retain(context, areas)
 }
 
-// ForResponse selects identities present in both the response and fitted request
-// before applying the location limit.
-func ForResponse(messages []api.Message, response string) *api.SourceContext {
-	return ForResponseWithAreas(messages, response, projectroot.SessionAreas{}, nil)
-}
-
 // ForResponseWithAreas selects identities present in both the response and fitted
 // request, mapping session-area addresses against responseAreas for the response
 // and each message's owning session area (child session for delivered worker
