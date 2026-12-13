@@ -49,6 +49,21 @@ func TestGuestEnvironmentRunnerEntries(t *testing.T) {
 	services.SetPortablePython(svc)
 	services.setProgramExecutor(f.Runtime.Executor)
 	f.Runtime.PortablePython = runner
+	for _, script := range []struct{ name, result string }{{"probe.py", "plain"}, {" probe.py ", "literal"}} {
+		probe := "import os\nprint(" + strconv.Quote(script.result) + ", os.getenv('BOUND_NAME'), os.getenv('LOCAL_NAME'))\n"
+		testutil.FailErr(t, "seed distinct scripts", os.WriteFile(filepath.Join(f.Dir, script.name), []byte(probe), 0o600))
+	}
+	rawScript, err := f.CallArgs(t, t.Context(), map[string]any{
+		"command":        "LOCAL_NAME=private; export BOUND_NAME='as supplied'; python3 ' probe.py '",
+		"python_runtime": command.PythonRuntimeBundled,
+	})
+	testutil.FailErr(t, "invoke quoted script", err)
+	var scriptOutcome command.ProgramOutcome
+	testutil.FailErr(t, "decode script result", json.Unmarshal([]byte(rawScript), &scriptOutcome))
+	if scriptOutcome.State != "completed" || scriptOutcome.Status != 0 || strings.TrimSpace(scriptOutcome.Stdout) != "literal as supplied None" {
+		t.Fatalf("literal script and exported environment: %+v", scriptOutcome)
+	}
+
 	values := credentialstoretest.Open(t, credentialstore.Slot{
 		Path: filepath.Join(t.TempDir(), credentialstore.VaultBasename), Namespace: credentialstore.NamespaceManagedSecrets, Context: "Python entry qualification",
 	}, func(string) bool { return true })
