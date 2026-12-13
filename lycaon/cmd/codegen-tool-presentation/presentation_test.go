@@ -191,7 +191,7 @@ func TestSurveyToolsStayGenericKind(t *testing.T) {
 	}
 	for tool, want := range map[string]Kind{
 		"read": KindRead, "grep": KindRead,
-		"write": KindWrite,
+		"write":   KindWrite,
 		"command": KindCommand,
 	} {
 		if kinds[tool] != want {
