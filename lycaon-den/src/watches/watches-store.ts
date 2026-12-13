@@ -20,6 +20,14 @@ import {
   getAppStateSnapshot,
 } from "../store/app-state-snapshot.ts";
 
+export function needsPauseNotice(w: StandingWatch): boolean {
+  return w.state === "paused" && (
+    w.state_reason === "consecutive_failures" ||
+    w.state_reason === "target_unavailable" ||
+    w.state_reason === "source_unavailable"
+  );
+}
+
 type ProjectWatchesView = {
   readonly projectId: string;
   readonly hydrated: boolean;
@@ -185,9 +193,7 @@ function buildProjectView(
   const needsAttention = standingWatches.some(
     (w) =>
       w.state === "disabled" ||
-      (w.state === "paused" &&
-        (w.state_reason === "consecutive_failures" ||
-          w.state_reason === "target_unavailable")) ||
+      needsPauseNotice(w) ||
       w.active_run?.status === "waiting_for_owner",
   );
 

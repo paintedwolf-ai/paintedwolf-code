@@ -21,7 +21,7 @@ const (
 	DefaultRunSpendLimitUSD     = 2.00
 	MinRunSpendLimitUSD         = 0.10
 	MaxRunSpendLimitUSD         = 100.00
-	DefaultDailyRunCap          = 24
+	DefaultDailyRunCap          = 8
 	MinDailyRunCap              = 1
 	MaxDailyRunCap              = 96
 	MinEveryMinutes             = 15
@@ -108,12 +108,13 @@ type StandingWatchInput struct {
 	MinGapMinutes    *int                   `json:"min_gap_minutes,omitempty"`
 	Target           *StandingTarget        `json:"target,omitempty"`
 	WorkflowID       string                 `json:"workflow_id,omitempty"`
-	ModelID          string                 `json:"model_id,omitempty"`
+	ModelID          *string                `json:"model_id,omitempty"`
 	RunSpendLimitUSD *float64               `json:"run_spend_limit_usd,omitempty"`
 	AllowUnpriced    *bool                  `json:"allow_unpriced,omitempty"`
 	DailyRunCap      *int                   `json:"daily_run_cap,omitempty"`
 	TimeZone         string                 `json:"time_zone,omitempty"`
-	Authority        Authority              `json:"-"`
+	Enable           *bool                  `json:"enable,omitempty"`
+	ClearGate        bool                   `json:"clear_gate,omitempty"`
 }
 
 // StandingWatchPatch carries partial edits to an existing standing watch.
@@ -172,17 +173,16 @@ type StandingRunDispatchOutcome struct {
 }
 
 type ModelPriceCheck func(ctx context.Context, projectID, modelID string) (priced bool, err error)
-type PersonAccessCheck func(ctx context.Context, projectID, personID string) (allowed bool, err error)
 type SessionTargetCheck func(ctx context.Context, projectID, sessionID string) (exists bool, busy bool, err error)
-type ProjectDefaultsFunc func(ctx context.Context, projectID string) (workflowID, modelID, timeZone string, authority Authority)
+type ProjectDefaultsFunc func(ctx context.Context, roots []string) (workflowID, modelID, timeZone string)
 type StandingRunDispatcher func(ctx context.Context, sw StandingWatch, run WatchRun, promptText string) (StandingRunDispatchOutcome, error)
 type StandingNoticeEmitter func(ctx context.Context, projectID, watchID, watchName, code, reason string, clear bool)
 type WatchEventPublisher func(ctx context.Context, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int)
 
 // StandingCallbacks bundles host integration hooks for standing watches.
 type StandingCallbacks struct {
+	ResolveExecution   func(context.Context, StandingWatch) (string, error)
 	ModelPriceCheck    ModelPriceCheck
-	PersonAccessCheck  PersonAccessCheck
 	SessionTargetCheck SessionTargetCheck
 	ProjectDefaults    ProjectDefaultsFunc
 	RunDispatcher      StandingRunDispatcher

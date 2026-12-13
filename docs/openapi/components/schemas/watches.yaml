@@ -71,7 +71,11 @@ components:
           type: integer
           minimum: 1
           maximum: 65535
+        time_zone:
+          type: string
+          minLength: 1
         delay_ms:
+          x-go-pointer: true
           type: integer
           format: int64
           minimum: 1
@@ -79,6 +83,7 @@ components:
           type: string
           pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$'
         every_minutes:
+          x-go-pointer: true
           type: integer
           format: int64
           minimum: 15
@@ -495,6 +500,7 @@ components:
           - person
           - consecutive_failures
           - target_unavailable
+          - source_unavailable
           - owner_access_revoked
           - null
         kept_from:
@@ -631,6 +637,7 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/WatchGate'
         min_gap_minutes:
+          x-go-pointer: true
           type: integer
           minimum: 15
           maximum: 1440
@@ -641,9 +648,11 @@ components:
           type: string
           pattern: '^[A-Za-z0-9@._/-]{1,128}$'
         model_id:
+          x-go-pointer: true
           type: string
-          pattern: '^[A-Za-z0-9:._/-]{1,160}$'
+          pattern: '^[A-Za-z0-9:._/-]{0,160}$'
         run_spend_limit_nano_usd:
+          x-go-pointer: true
           type: integer
           format: int64
           minimum: 100000000
@@ -651,6 +660,7 @@ components:
         allow_unpriced:
           type: boolean
         daily_run_cap:
+          x-go-pointer: true
           type: integer
           minimum: 1
           maximum: 96
@@ -703,7 +713,7 @@ components:
         model_id:
           x-go-pointer: true
           type: string
-          pattern: '^[A-Za-z0-9:._/-]{1,160}$'
+          pattern: '^[A-Za-z0-9:._/-]{0,160}$'
         run_spend_limit_nano_usd:
           x-go-pointer: true
           type: integer
@@ -727,7 +737,6 @@ components:
           type: string
           enum:
           - enabled
-          - paused
     StandingWatchRevisionRequest:
       x-go-generate: true
       type: object
@@ -769,10 +778,14 @@ components:
           maxItems: 8
           items:
             $ref: '#/components/schemas/WatchCondition'
+        clear_gate:
+          type: boolean
+          description: Clear the replacement gate. Do not send a gate with this option.
         gate:
           x-go-pointer: true
           $ref: '#/components/schemas/WatchGate'
         min_gap_minutes:
+          x-go-pointer: true
           type: integer
           minimum: 15
           maximum: 1440
@@ -783,16 +796,20 @@ components:
           type: string
           pattern: '^[A-Za-z0-9@._/-]{1,128}$'
         model_id:
+          x-go-pointer: true
           type: string
-          pattern: '^[A-Za-z0-9:._/-]{1,160}$'
+          pattern: '^[A-Za-z0-9:._/-]{0,160}$'
         run_spend_limit_nano_usd:
+          x-go-pointer: true
           type: integer
           format: int64
           minimum: 100000000
           maximum: 100000000000
         allow_unpriced:
+          x-go-pointer: true
           type: boolean
         daily_run_cap:
+          x-go-pointer: true
           type: integer
           minimum: 1
           maximum: 96
@@ -800,8 +817,13 @@ components:
           type: string
           minLength: 1
         revision:
+          description: Required when replacing a standing watch. Use the revision reviewed by the person.
           type: integer
           minimum: 1
+        enable:
+          description: Explicitly enable and take ownership of a disabled replacement. Only valid for a disabled watch.
+          type: boolean
+          x-go-pointer: true
     KeepWatchResponse:
       x-go-generate: true
       type: object

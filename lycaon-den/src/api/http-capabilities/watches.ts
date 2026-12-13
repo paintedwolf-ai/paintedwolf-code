@@ -31,7 +31,7 @@ export interface WatchesClient {
     watchId: string,
     req: UpdateStandingWatchRequest,
   ): Promise<StandingWatch>;
-  deleteStandingWatch(projectId: string, watchId: string): Promise<void>;
+  deleteStandingWatch(projectId: string, watchId: string, revision: number): Promise<void>;
   pauseStandingWatch(
     projectId: string,
     watchId: string,
@@ -42,7 +42,7 @@ export interface WatchesClient {
     watchId: string,
     req: StandingWatchRevisionRequest,
   ): Promise<StandingWatch>;
-  runStandingWatchNow(projectId: string, watchId: string): Promise<WatchRun>;
+  runStandingWatchNow(projectId: string, watchId: string, req: StandingWatchRevisionRequest): Promise<WatchRun>;
   listWatchRuns(
     projectId: string,
     watchId: string,
@@ -88,9 +88,9 @@ export function createWatchesClient(j: JsonRequester): WatchesClient {
         `/v1/projects/${encodeURIComponent(projectId)}/watches/${encodeURIComponent(watchId)}`,
         jsonRequest("PATCH", req),
       ),
-    deleteStandingWatch: (projectId, watchId) =>
+    deleteStandingWatch: (projectId, watchId, revision) =>
       j(
-        `/v1/projects/${encodeURIComponent(projectId)}/watches/${encodeURIComponent(watchId)}`,
+        `/v1/projects/${encodeURIComponent(projectId)}/watches/${encodeURIComponent(watchId)}${formatQuery({ revision })}`,
         { method: "DELETE" },
       ),
     pauseStandingWatch: (projectId, watchId, req) =>
@@ -103,10 +103,10 @@ export function createWatchesClient(j: JsonRequester): WatchesClient {
         `/v1/projects/${encodeURIComponent(projectId)}/watches/${encodeURIComponent(watchId)}/resume`,
         jsonRequest("POST", req),
       ),
-    runStandingWatchNow: (projectId, watchId) =>
+    runStandingWatchNow: (projectId, watchId, req) =>
       j(
         `/v1/projects/${encodeURIComponent(projectId)}/watches/${encodeURIComponent(watchId)}/run`,
-        { method: "POST" },
+        jsonRequest("POST", req),
       ),
     listWatchRuns: (projectId, watchId, opts) =>
       j(

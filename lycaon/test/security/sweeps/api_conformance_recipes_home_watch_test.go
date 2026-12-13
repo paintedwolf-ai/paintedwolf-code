@@ -75,7 +75,7 @@ func homeReissue(ctx context.Context, s *conformanceSweep, op *conformanceOp) (s
 func watchCreate(_ context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
 	return sessionJSON(map[string]string{"id": s.fixture.project.ID}, wire.CreateStandingWatchRequest{
 		Name: "Conformance timer " + uuid.NewString()[:8], Prompt: "Summarize fixture progress.", TimeZone: "UTC",
-		Conditions:    []wire.WatchCondition{{Kind: "timer", EveryMinutes: 1440}},
+		Conditions:    []wire.WatchCondition{{Kind: "timer", EveryMinutes: new(int64(1440))}},
 		AllowUnpriced: true,
 	}), nil
 }
@@ -175,7 +175,7 @@ func watchAgent(purpose string) func(context.Context, *conformanceSweep, *confor
 		}
 		switch purpose {
 		case "keep":
-			return sessionJSON(params, wire.KeepWatchRequest{AllowUnpriced: true}), nil
+			return sessionJSON(params, wire.KeepWatchRequest{AllowUnpriced: new(true)}), nil
 		case "delivery":
 			return sessionJSON(params, wire.UpdateWatchDeliveryRequest{Delivery: "wake"}), nil
 		default:

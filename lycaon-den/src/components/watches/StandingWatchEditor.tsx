@@ -68,7 +68,7 @@ export function StandingWatchEditor(props: Props) {
   const [allowUnpriced, setAllowUnpriced] = createSignal(seed.allowUnpriced);
   const [dailyRunCap, setDailyRunCap] = createSignal(seed.dailyRunCap);
   const [timeZone, setTimeZone] = createSignal(seed.timeZone);
-  const [enableWatch, setEnableWatch] = createSignal(Boolean(seed.enableDisabledTakeover));
+  const [enableWatch, setEnableWatch] = createSignal(seed.mode !== "keep" && Boolean(seed.enableDisabledTakeover));
   const [saving, setSaving] = createSignal(false);
   const [conflict, setConflict] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
@@ -147,6 +147,10 @@ export function StandingWatchEditor(props: Props) {
     try {
       let saved: StandingWatch;
       if (props.seed.mode === "keep" && props.seed.keepSource) {
+        if (props.seed.enableDisabledTakeover && !enableWatch()) {
+          setError("Confirm that you want to enable this watch and take ownership.");
+          return;
+        }
         const res = await keepSessionWatchAction(
           client,
           props.seed.keepSource.sessionId,
@@ -164,6 +168,7 @@ export function StandingWatchEditor(props: Props) {
             allow_unpriced: allowUnpriced(),
             daily_run_cap: dailyRunCap(),
             time_zone: tz,
+            ...(props.seed.enableDisabledTakeover ? { enable: true } : {}),
             ...(props.seed.revision !== undefined
               ? { revision: props.seed.revision }
               : {}),
@@ -171,7 +176,11 @@ export function StandingWatchEditor(props: Props) {
         );
         saved = res.standing_watch;
       } else if (props.seed.mode === "edit" && props.seed.watchId) {
-        const rev = props.seed.revision!;
+        const rev = props.seed.revision;
+        if (!rev) {
+          setError("Reopen the watch to review the current revision.");
+          return;
+        }
         saved = await updateProjectStandingWatchAction(
           client,
           props.projectId,
@@ -435,7 +444,7 @@ export function StandingWatchEditor(props: Props) {
           Allow unpriced models
         </DenCheckbox>
 
-        <Show when={props.existingWatch?.state === "disabled"}>
+        <Show when={props.seed.enableDisabledTakeover || props.existingWatch?.state === "disabled"}>
           <DenCheckbox
             class="py-den-1 text-den-caption"
             data-testid="standing-watch-enable-takeover"

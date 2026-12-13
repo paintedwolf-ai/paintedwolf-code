@@ -11530,6 +11530,7 @@ export interface components {
             url?: string;
             host?: string;
             port?: number;
+            time_zone?: string;
             /** Format: int64 */
             delay_ms?: number;
             at?: string;
@@ -11681,7 +11682,7 @@ export interface components {
             /** @enum {string} */
             state: "enabled" | "paused" | "disabled" | "completed";
             /** @enum {string|null} */
-            state_reason?: "person" | "consecutive_failures" | "target_unavailable" | "owner_access_revoked" | null;
+            state_reason?: "person" | "consecutive_failures" | "target_unavailable" | "source_unavailable" | "owner_access_revoked" | null;
             kept_from?: components["schemas"]["StandingWatchOrigin"];
             /** Format: date-time */
             next_run_at?: string | null;
@@ -11754,7 +11755,7 @@ export interface components {
             daily_run_cap?: number;
             time_zone?: string;
             /** @enum {string} */
-            state?: "enabled" | "paused";
+            state?: "enabled";
         };
         StandingWatchRevisionRequest: {
             revision: number;
@@ -11767,6 +11768,8 @@ export interface components {
             name?: string;
             prompt?: string;
             conditions?: components["schemas"]["WatchCondition"][];
+            /** @description Clear the replacement gate. Do not send a gate with this option. */
+            clear_gate?: boolean;
             gate?: components["schemas"]["WatchGate"];
             min_gap_minutes?: number;
             target?: components["schemas"]["StandingWatchTarget"];
@@ -11777,7 +11780,10 @@ export interface components {
             allow_unpriced?: boolean;
             daily_run_cap?: number;
             time_zone?: string;
+            /** @description Required when replacing a standing watch. Use the revision reviewed by the person. */
             revision?: number;
+            /** @description Explicitly enable and take ownership of a disabled replacement. Only valid for a disabled watch. */
+            enable?: boolean;
         };
         KeepWatchResponse: {
             standing_watch: components["schemas"]["StandingWatch"];
@@ -33631,7 +33637,9 @@ export interface operations {
     };
     deleteStandingWatch: {
         parameters: {
-            query?: never;
+            query: {
+                revision: number;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ProjectId"];
@@ -33782,7 +33790,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StandingWatchRevisionRequest"];
+            };
+        };
         responses: {
             /** @description Created and dispatched standing-watch run */
             200: {
@@ -33798,6 +33810,8 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
             default: components["responses"]["Error"];
         };

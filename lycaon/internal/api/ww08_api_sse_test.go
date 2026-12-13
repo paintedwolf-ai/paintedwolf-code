@@ -67,12 +67,12 @@ func TestWW08_C28_ProjectSessionInventoryRevisionAndParity(t *testing.T) {
 	createRec := env.doJSON(t, http.MethodPost, "/v1/projects/"+proj.ID+"/watches", wire.CreateStandingWatchRequest{
 		Name:                 "WW08 C28 API check",
 		Prompt:               "Check main branch status.",
-		RunSpendLimitNanoUsd: 1_500_000_000,
-		DailyRunCap:          4,
+		RunSpendLimitNanoUsd: new(int64(1_500_000_000)),
+		DailyRunCap:          new(4),
 		TimeZone:             "UTC",
 		Conditions: []wire.WatchCondition{{
 			Kind:         "timer",
-			EveryMinutes: 60,
+			EveryMinutes: new(int64(60)),
 		}},
 	})
 	if createRec.Code != http.StatusCreated {

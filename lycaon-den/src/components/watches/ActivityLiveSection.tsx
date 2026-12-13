@@ -113,10 +113,9 @@ export function ActivityLiveSection(props: Props) {
     const busy = () => busyWatchKey() === key || props.isDisconnected;
     const errText = () => watchErrors().get(key) ?? null;
     const draft = w.standing_draft;
-    const replacedRev = () =>
-      draft?.replaces
-        ? props.standingById.get(draft.replaces)?.revision
-        : undefined;
+    const replacement = () =>
+      draft?.replaces ? props.standingById.get(draft.replaces) : undefined;
+    const replacedRev = () => replacement()?.revision;
 
     return (
       <li
@@ -174,7 +173,7 @@ export function ActivityLiveSection(props: Props) {
               <DenButton
                 variant="primary"
                 compact
-                disabled={busy()}
+                disabled={busy() || Boolean(draft?.replaces && (!replacedRev() || replacement()?.state === "disabled"))}
                 data-testid={`activity-proposal-keep-${w.handle}`}
                 onClick={() =>
                   void runWatchAction(key, (c) =>

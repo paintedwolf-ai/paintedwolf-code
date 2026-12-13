@@ -157,8 +157,12 @@ function WatchProposalStack(props: Props) {
     setCardError(watch.handle, null);
     try {
       const rev = draft.replaces
-        ? (renderedRevisions.get(watch.handle) ?? replaced?.revision ?? 1)
+        ? (renderedRevisions.get(watch.handle) ?? replaced?.revision)
         : undefined;
+      if (draft.replaces && (!replaced || !rev || replaced.state === "disabled")) {
+        markConflict(watch.handle);
+        return;
+      }
       await keepSessionWatchAction(
         client,
         props.sessionId,
@@ -257,7 +261,7 @@ function WatchProposalStack(props: Props) {
               dismissTestId={`watch-proposal-dismiss-${watch.handle}`}
               onDismiss={() => void handleDismiss(watch)}
               primaryAction={
-                hasConflict()
+                hasConflict() || replaced()?.state === "disabled"
                   ? {
                       label: "Review changes",
                       disabled: isBusy(),

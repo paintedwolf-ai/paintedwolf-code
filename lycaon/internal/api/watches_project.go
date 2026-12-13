@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -117,7 +118,12 @@ func (h *Watches) handleCreateStandingWatch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	caller := requestscope.Caller(r)
-	sw, err := h.watches.Standing().Create(r.Context(), caller.ID, watch.CreateRequestToInput(proj.ID, req))
+	in, err := watch.CreateRequestToInput(proj.ID, req)
+	if err != nil {
+		h.failMutationWatchError(w, r, err)
+		return
+	}
+	sw, err := h.watches.Standing().Create(r.Context(), caller.ID, in)
 	if err != nil {
 		h.failMutationWatchError(w, r, err)
 		return
@@ -197,8 +203,17 @@ func (h *Watches) handleUpdateStandingWatch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	caller := requestscope.Caller(r)
-	patch, baseRev := watch.UpdateRequestToPatch(req)
-	sw, err := h.watches.Standing().Update(r.Context(), caller.ID, proj.ID, watchID, baseRev, patch)
+	if req.State != nil && *req.State != "enabled" {
+		h.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "only disabled watches can be enabled here")
+		return
+	}
+	patch, err := watch.UpdateRequestToPatch(req)
+	if err != nil {
+		h.failMutationWatchError(w, r, err)
+		return
+	}
+
+	sw, err := h.watches.Standing().Update(r.Context(), caller.ID, proj.ID, watchID, req.Revision, patch)
 	if err != nil {
 		h.failMutationWatchError(w, r, err)
 		return
@@ -220,7 +235,17 @@ func (h *Watches) handleDeleteStandingWatch(w http.ResponseWriter, r *http.Reque
 		h.responses.Fail(w, wire.ApiErrorCodeWatchNotFound, "watch not found")
 		return
 	}
-	if err := h.watches.Standing().Delete(r.Context(), proj.ID, watchID); err != nil {
+	revs := r.URL.Query()["revision"]
+	if len(revs) != 1 {
+		h.responses.Fail(w, wire.ApiErrorCodeInvalidQuery, "one revision is required")
+		return
+	}
+	revision, err := strconv.Atoi(revs[0])
+	if err != nil || revision <= 0 {
+		h.responses.Fail(w, wire.ApiErrorCodeInvalidQuery, "revision must be a positive integer")
+		return
+	}
+	if err := h.watches.Standing().Delete(r.Context(), requestscope.Caller(r).ID, proj.ID, watchID, revision); err != nil {
 		h.failActionWatchError(w, r, err)
 		return
 	}
@@ -249,7 +274,7 @@ func (h *Watches) handlePauseStandingWatch(w http.ResponseWriter, r *http.Reques
 		h.responses.Fail(w, wire.ApiErrorCodeWatchNotFound, "watch not found")
 		return
 	}
-	sw, err := h.watches.Standing().Pause(r.Context(), proj.ID, watchID, req.Revision)
+	sw, err := h.watches.Standing().Pause(r.Context(), requestscope.Caller(r).ID, proj.ID, watchID, req.Revision)
 	if err != nil {
 		h.failActionWatchError(w, r, err)
 		return
@@ -303,13 +328,22 @@ func (h *Watches) handleRunStandingWatchNow(w http.ResponseWriter, r *http.Reque
 		h.responses.Fail(w, wire.ApiErrorCodeWatchNotFound, "watch not found")
 		return
 	}
+	var req wire.StandingWatchRevisionRequest
+	if err := httpio.DecodeJSON(w, r, &req); err != nil {
+		h.responses.DecodeError(w, r, err)
+		return
+	}
+	if req.Revision <= 0 {
+		h.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "revision is required")
+		return
+	}
 	caller := requestscope.Caller(r)
 	sw, err := h.watches.Standing().Get(r.Context(), proj.ID, watchID)
 	if err != nil {
 		h.failActionWatchError(w, r, err)
 		return
 	}
-	run, err := h.watches.Standing().RunNow(r.Context(), caller.ID, proj.ID, watchID)
+	run, err := h.watches.Standing().RunNow(r.Context(), caller.ID, proj.ID, watchID, req.Revision)
 	if err != nil {
 		h.failActionWatchError(w, r, err)
 		return

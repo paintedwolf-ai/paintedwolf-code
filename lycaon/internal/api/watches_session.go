@@ -152,8 +152,13 @@ func (h *Watches) handleKeepWatch(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	caller := requestscope.Caller(r)
-	in, baseRev := watch.KeepRequestToInput(sess.ProjectID, req)
-	sw, rec, err := h.watches.Standing().KeepAgentWatch(ctx, caller.ID, sess.ID, handle, in, baseRev)
+	in, err := watch.KeepRequestToInput(sess.ProjectID, req)
+	if err != nil {
+		h.failMutationWatchError(w, r, err)
+		return
+	}
+
+	sw, rec, err := h.watches.Standing().KeepAgentWatch(ctx, caller.ID, sess.ID, handle, in, req.Revision)
 	if err != nil {
 		h.failMutationWatchError(w, r, err)
 		return
