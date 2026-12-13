@@ -31,7 +31,7 @@ func TestReadMountedOrCoreConfinesSymlinksAndBoundsReads(t *testing.T) {
 
 	eng := &Engine{
 		viewID:       "test-view",
-		rootsByID:    map[string]layeredfs.RootSpec{"r1": {ID: "r1", MountPath: mntRoot}},
+		rootsByID:    map[string]layeredfs.RootSpec{"r1": {ID: "r1"}},
 		mountedPaths: map[string]string{"r1": mntRoot},
 	}
 
