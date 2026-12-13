@@ -259,7 +259,11 @@ def _watch_capacity_code(result: dict[str, Any] | None) -> str:
     codes = result.get("codes")
     if not isinstance(codes, list):
         return ""
-    return next((code for code in codes if isinstance(code, str) and code.startswith("WATCH_")), "")
+    if str(pathlib.Path(__file__).resolve().parents[2]) not in sys.path:
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+    import vocab_catalog
+    declared_watch_codes = vocab_catalog.guidance_codes_with_prefix("WATCH_")
+    return next((code for code in codes if isinstance(code, str) and code in declared_watch_codes), "")
 
 
 def _confirmed_cold_restart(restart_info: dict[str, Any]) -> bool:

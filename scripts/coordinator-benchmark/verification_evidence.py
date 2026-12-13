@@ -7,6 +7,7 @@ import shlex
 import ledger
 from ledger import instant
 from episode_evidence import read, member
+from grounding.delivery_log import GROUNDED_VERDICTS
 
 RETRY_SUBJECTS = {'SANDBOX_TRY_LOOPBACK_CONNECT': 'loopback_connect'}
 
@@ -84,7 +85,7 @@ def matches(facts, record, session_id, lineage):
 
 
 def citation_matches(actual, required):
-    return (actual.get('verdict') in {'matched', 'traced'}
+    return (actual.get('verdict') in GROUNDED_VERDICTS
             and actual.get('path') == required['path']
             and (not actual.get('line') or 'line' not in required or actual['line'] == required['line']))
 

@@ -10,9 +10,14 @@ import time
 import urllib.error
 from progress import save
 from grading_identity import report_lease, select_report
-from snapshot import file_hash
+from snapshot import ROOT, file_hash
+
+if str(ROOT / 'scripts') not in sys.path:
+    sys.path.insert(0, str(ROOT / 'scripts'))
+import vocab_catalog
 
 MAX_INFRASTRUCTURE_ATTEMPTS = 8
+AVAILABILITY_ERROR_CODES = vocab_catalog.provider_transient_error_codes()
 
 
 def recovery_delay(attempt):
@@ -20,9 +25,7 @@ def recovery_delay(attempt):
 
 
 def availability_failure(failure):
-    return failure.get('kind') == 'provider' and failure.get('code') in {
-        'provider_rate_limited', 'provider_overloaded', 'provider_server_error',
-        'provider_silent', 'provider_unreachable'}
+    return failure.get('kind') == 'provider' and failure.get('code') in AVAILABILITY_ERROR_CODES
 
 
 def infrastructure_recovery(root, through=None):

@@ -480,8 +480,19 @@ def _confirm_parked_lease(
             return {"source": "storage", "lease": armed[-1]}
         if sse_path.is_file():
             for line in sse_path.read_text(encoding="utf-8", errors="replace").splitlines():
-                if "wait_lease" in line and '"active":true' in line.replace(" ", ""):
-                    return {"source": "sse", "frame": line}
+                raw = line.strip()
+                if not raw:
+                    continue
+                try:
+                    frame = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(frame, dict):
+                    continue
+                topic = str(frame.get("topic") or frame.get("event") or "")
+                data = frame.get("data") if isinstance(frame.get("data"), dict) else frame
+                if "wait_lease" in topic and data.get("active") is True:
+                    return {"source": "sse", "frame": frame}
         return None
 
     return guard.poll(check_parked, detail="armed wait_lease not observed in storage or SSE")

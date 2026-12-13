@@ -11,7 +11,8 @@ from checkpoint import atomic_json
 from contracts import check
 
 
-ALLOWED_SOURCES = {"synthetic", "permitted_repository", "factory_capture", "factory_review"}
+ALLOWED_SOURCES = frozenset({"synthetic", "permitted_repository", "factory_capture", "factory_review"})
+DERIVED_SOURCES = frozenset({"factory_capture", "factory_review"})
 
 
 def key_bytes(path=None):
@@ -41,7 +42,7 @@ def check_ancestry(sources, identifiers):
         if source["source_class"] == "permitted_repository" and not source.get("permission_sha256"):
             raise ValueError("repository source has no permission receipt")
         parents = source.get("parents", [])
-        if source["source_class"].startswith("factory_") and not parents:
+        if source["source_class"] in DERIVED_SOURCES and not parents:
             raise ValueError("derived source has no registered parent")
         visiting.add(identifier)
         for parent in parents:

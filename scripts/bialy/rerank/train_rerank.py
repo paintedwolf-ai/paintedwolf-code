@@ -73,7 +73,8 @@ def labelled_examples(rows, rng):
         if target is None or len(cands) < 2:
             continue
         task = row["task"]
-        if all("label" in c for c in cands):
+        row_source = row.get("source")
+        if row_source == "synthetic" or (row_source is None and all("label" in c for c in cands)):
             # Synthetic site rows carry explicit rubric levels.
             picked = [c for c in cands if c["label"] > 0]
             zeros = [c for c in cands if c["label"] == 0]

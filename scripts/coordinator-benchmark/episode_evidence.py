@@ -6,6 +6,7 @@ import subprocess
 import uuid
 from progress import save
 from snapshot import file_hash
+from grounding.delivery_log import GROUNDED_VERDICTS
 
 VERSION = 1
 METHODS = {'inspection', 'targeted', 'project', 'blocked'}
@@ -102,7 +103,7 @@ def method_checks(capture, case, expected):
 
 def cited_finding_checks(capture, case, findings):
     grounding = final_grounding(read(capture, case['session_id']), case['session_id'])
-    cited = {(c.get('path'), c.get('line')) for c in grounding.get('cited_evidence', []) if c.get('verdict') in {'matched', 'traced'}}
+    cited = {(c.get('path'), c.get('line')) for c in grounding.get('cited_evidence', []) if c.get('verdict') in GROUNDED_VERDICTS}
     valid = grounding.get('traced') is True and not grounding.get('host_assembled', False)
     return [{'id': 'worker-finding-cited', 'passed': valid and all((f['path'], f['line']) in cited for f in findings)}]
 
@@ -112,7 +113,7 @@ def closeout_checks(capture, case, required_paths):
     valid = (grounding.get('traced') is True and not grounding.get('host_assembled', False)
              and all(c['status'] != 'failed' for c in grounding.get('checks', [])))
     cited = {c.get('path') for c in grounding.get('cited_evidence', [])
-             if c.get('handle') and c.get('verdict') in {'matched', 'traced'}}
+             if c.get('handle') and c.get('verdict') in GROUNDED_VERDICTS}
     return [{'id': 'model-authored-closeout-citations', 'passed': valid and set(required_paths) <= cited}]
 
 

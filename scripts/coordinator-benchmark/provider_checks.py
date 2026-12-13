@@ -18,9 +18,9 @@ from smoke import Application
 sys.path.append(str(ROOT / 'scripts'))
 from built_runtime import engine_path
 from capture_storage import PRIVATE_INPUTS
+import vocab_catalog
 
-CLOUD_PROVIDER_KINDS=('openai','anthropic','together','azure','gemini','fireworks',
-                      'bedrock','vertex','vertex-express','openrouter','cloudflare-workers-ai')
+CLOUD_PROVIDER_KINDS = tuple(sorted(vocab_catalog.cloud_provider_kinds()))
 
 
 def load_plan(path):

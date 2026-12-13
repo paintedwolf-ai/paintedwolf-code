@@ -336,11 +336,17 @@ def map_replace_apply_to_answer(
         key = (root_id, path)
         applied = bool(item.get("applied"))
         skipped = bool(item.get("skipped"))
+        skip_code = str(item.get("code") or item.get("skip_reason") or "").lower()
         reason = str(item.get("reason") or "").lower()
         is_drifted = key in drifted
-        refused_drift = (not applied) and skipped and (
-            "drift" in reason or "sha" in reason or "changed" in reason or "conflict" in reason
-        )
+        if skip_code:
+            refused_drift = (not applied) and skipped and skip_code in {
+                "drift", "sha_mismatch", "sha256_mismatch", "file_changed", "conflict",
+            }
+        else:
+            refused_drift = (not applied) and skipped and (
+                "drift" in reason or "sha" in reason or "changed" in reason or "conflict" in reason
+            )
         observations.append(
             ReplaceFileObservation(
                 path=path,

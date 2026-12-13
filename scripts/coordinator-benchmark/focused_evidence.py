@@ -2,10 +2,19 @@
 import json
 import pathlib
 import re
+import sys
 import uuid
 from focused_outcomes import required_fields, read_json, same
 from episode_evidence import read, member
 import ledger
+
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent.parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import vocab_catalog
+
+WORKER_TERMINAL_STATUSES = vocab_catalog.worker_terminal_statuses()
+RESOLVED_MERGE_STATUSES = frozenset({None, '', 'merged', 'rejected', 'aborted'})
 
 HANDLE_TAG = re.compile(r'^\[(?:[a-zA-Z0-9_-]+:)*[a-z_]+#[1-9][0-9]*\]\n?')
 
@@ -105,7 +114,7 @@ def returned_worker_checks(capture, case, spec, outcomes=None):
                            and candidate['status'] == 'complete' and candidate['merge_status'] == 'merged'
                            for candidate in jobs.values())
             checks.append({'id':'promoted-prepared-worker-'+label,'passed':promoted})
-    checks.append({'id':'resolved-worker-obligations','passed':all(job['status'] in {'complete','failed','cancelled'} and job['merge_status'] in {None,'','merged','rejected','aborted'} for job in jobs.values())})
+    checks.append({'id':'resolved-worker-obligations','passed':all(job['status'] in WORKER_TERMINAL_STATUSES and job['merge_status'] in RESOLVED_MERGE_STATUSES for job in jobs.values())})
     return checks
 
 

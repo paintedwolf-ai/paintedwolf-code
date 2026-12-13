@@ -28,6 +28,15 @@ import subprocess
 import sys
 import tempfile
 import threading
+
+sys.path.insert(0, str(os.path.dirname(os.path.abspath(__file__))))
+from qual_wire import (
+    ApiRequestError,
+    SESSION_ACTIVE_STATUSES,
+    SESSION_PREPARING_CODE,
+    SESSION_SETTLED_STATUSES,
+    parse_python_tool_result,
+)
 import time
 import urllib.error
 import urllib.request
@@ -192,7 +201,7 @@ class PwClient:
         except urllib.error.HTTPError as e:
             with e:
                 err_body = e.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"{method} {path} -> HTTP {e.code}: {err_body}") from e
+            raise ApiRequestError(method, path, e.code, err_body) from e
 
 
 def wait_for_http(url: str, timeout_s: float = 60.0) -> None:
@@ -311,8 +320,8 @@ def main():
                         "text": "Run py09_witness.py with the python tool to create py09-den-witness.txt and retained stdout.",
                     })
                     break
-                except RuntimeError as exc:
-                    if "session_preparing" in str(exc) and time.time() < prep_deadline:
+                except ApiRequestError as exc:
+                    if exc.error_code == SESSION_PREPARING_CODE and time.time() < prep_deadline:
                         time.sleep(0.5)
                         continue
                     raise
@@ -323,13 +332,10 @@ def main():
             while time.time() < deadline:
                 time.sleep(1.0)
                 _, detail = c1.req("GET", f"/v1/sessions/{sess_id}")
-                status = str((detail or {}).get("status") or (detail or {}).get("state") or (detail or {}).get("run_state") or "").lower()
-                is_running = (detail or {}).get("is_running")
-                if status in ("running", "busy", "streaming", "in_progress") or is_running is True:
+                status = str((detail or {}).get("status") or "").lower()
+                if status in SESSION_ACTIVE_STATUSES:
                     seen_started = True
-                elif (seen_started or (time.time() - t0 > 4.0)) and (
-                    is_running is False or status in ("idle", "completed", "ready", "stopped", "error", "failed")
-                ):
+                elif (seen_started or (time.time() - t0 > 4.0)) and status in SESSION_SETTLED_STATUSES:
                     break
         finally:
             stop_proc(pw1, pw1_fh)
@@ -342,12 +348,10 @@ def main():
         shutil.copy2(witness_file, out_dir / "py09-den-witness.txt")
 
         tool_text = (out_dir / "run1-tool-result.txt").read_text(encoding="utf-8")
-        tool_json = None
-        for line in tool_text.splitlines():
-            s = line.strip()
-            if s.startswith("{") and '"execution_id"' in s:
-                tool_json = json.loads(s)
-                break
+        try:
+            tool_json = parse_python_tool_result(tool_text)
+        except ValueError:
+            tool_json = None
         if not isinstance(tool_json, dict) or tool_json.get("backend") != "native-aot" or not tool_json.get("clean_completion"):
             raise AssertionError(f"Run #1 tool response invalid: {tool_text[:500]}")
 

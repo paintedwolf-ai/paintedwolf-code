@@ -294,14 +294,11 @@ def extract_declared_facts(
                 facts.add(reason)
 
     state = str(api_response.get("state") or "")
-    if state == "warming":
-        facts.add("catalog_warming")
-    elif state == "preparing":
-        facts.add("catalog_warming")
-    elif state == "failed":
-        facts.add("executor_error")
-    elif state == "limited":
-        facts.add("limited_preview")
+    if state not in _API_STATE_TO_GAP:
+        raise ValueError(f"undeclared API coverage state: {state!r}")
+    mapped_gap = _API_STATE_TO_GAP[state]
+    if mapped_gap is not None:
+        facts.add(mapped_gap)
 
     if api_response.get("refreshing") is True:
         facts.add("catalog_refreshing")
@@ -326,6 +323,18 @@ def extract_declared_facts(
 
     return tuple(sorted(facts))
 
+
+_API_STATE_TO_GAP: dict[str, str | None] = {
+    "": None,
+    "ready": None,
+    "ok": None,
+    "complete": None,
+    "completed": None,
+    "warming": "catalog_warming",
+    "preparing": "catalog_warming",
+    "failed": "executor_error",
+    "limited": "limited_preview",
+}
 
 DECLARED_TO_NOTICE_CATEGORIES: dict[str, frozenset[str]] = {
     "catalog_failed": frozenset({"catalog_failed"}),

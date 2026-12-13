@@ -190,5 +190,5 @@ class ReceiptTests(EvidenceCase):
         self.assertEqual(scripted_execution_errors(self.root, {'session_id':'root','prepared_overlays':{'overlays':[{'job_id':'seed'}]}}, {'setup':{'policy':'scripted'}}),[])
 
     def test_cancellation_before_execution_is_a_model_outcome(self):
-        self.job('cancelled','child','write',['report.py'],status='cancelled')
+        self.job('canceled','child','write',['report.py'],status='canceled')
         self.assertEqual(scripted_execution_errors(self.root, {'session_id':'root'}, {'setup':{'policy':'scripted'}}),[])

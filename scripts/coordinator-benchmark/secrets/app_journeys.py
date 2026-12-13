@@ -5,9 +5,19 @@ from __future__ import annotations
 from contextlib import ExitStack, contextmanager, suppress
 from hashlib import sha256
 import json
+from pathlib import Path
+import sys
 import time
 import urllib.request
 from uuid import uuid4
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[2])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import vocab_catalog
+
+SESSION_STATUSES = vocab_catalog.load_wire_enum_set("SessionStatus")
+FAILED_SESSION_STATUSES = vocab_catalog.session_settled_statuses() - frozenset({"idle"})
 
 from checker import Delivery, Grade, grade_delivery
 from model import expect_protect, mint
@@ -95,7 +105,7 @@ def _idle(app, session):
         state = _api(app, f"/v1/sessions/{session}", (200,))
         if state.get("status") == "idle":
             return
-        if state.get("status") in ("error", "failed"):
+        if state.get("status") in FAILED_SESSION_STATUSES or state.get("status") not in SESSION_STATUSES:
             break
         time.sleep(0.1)
     raise WitnessUnavailable("session_idle")
@@ -127,7 +137,7 @@ def _deliver(app, session, providers, text, marker_index, *, protect, captured_r
         state = _api(app, f"/v1/sessions/{session}", (200,))
         primary = providers[0].chat_records_since(offsets[0])
         delivered = any(record["public_marker_matches"][marker_index] for record in primary)
-        if state.get("status") in ("error", "failed"):
+        if state.get("status") in FAILED_SESSION_STATUSES or state.get("status") not in SESSION_STATUSES:
             break
         if state.get("status") == "idle" and delivered:
             complete = True
