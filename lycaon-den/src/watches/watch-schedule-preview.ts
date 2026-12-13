@@ -2,7 +2,7 @@ import type { AgentWatch, StandingWatch, WatchCondition, WatchGate } from "../ap
 import {
   DEFAULT_DAILY_RUN_CAP, DEFAULT_MIN_GAP_MINUTES, DEFAULT_RUN_SPEND_LIMIT_NANO_USD, isValidTimeZone, viewerTimeZone,
 } from "./watch-format.ts";
-import { formatLocalDateTimeInput, getLocalParts, resolveLocalMinuteInZone, resolveWatchInstant } from "./watch-instant.ts";
+import { getLocalParts, resolveLocalMinuteInZone, resolveWatchInstant } from "./watch-instant.ts";
 import { scheduleKey } from "./watch-schedule-key.ts";
 
 const WEEKDAY_ORDER = [
@@ -141,7 +141,7 @@ export type StandingWatchEditorSeed = {
 
 function convertAgentConditionForStanding(
   cond: WatchCondition,
-  opts: { repeat: boolean; baseMs: number; nowMs: number; timeZone: string },
+  opts: { repeat: boolean; baseMs: number; nowMs: number },
 ): WatchCondition {
   if (cond.kind !== "timer") return { ...cond };
   if (cond.delay_ms != null && cond.delay_ms > 0) {
@@ -149,12 +149,10 @@ function convertAgentConditionForStanding(
       const mins = Math.min(10_080, Math.max(15, Math.ceil(cond.delay_ms / 60_000)));
       return { kind: "timer", every_minutes: mins };
     }
-    return {
-      kind: "timer",
-      at: formatLocalDateTimeInput(
-        Math.ceil(Math.max(opts.baseMs + cond.delay_ms, opts.nowMs + 60_000) / 60_000) * 60_000, opts.timeZone,
-      ),
-    };
+    const dueMs = Math.max(opts.baseMs + cond.delay_ms, opts.nowMs + 60_000);
+    // A wall minute in the later half of a fall-back fold would lose an hour.
+    const at = new Date(Math.ceil(dueMs / 60_000) * 60_000).toISOString().replace(".000Z", "Z");
+    return { kind: "timer", at };
   }
   return {
     ...cond,
@@ -241,7 +239,7 @@ export function buildEditorSeedFromAgentWatch(
   const created = Date.parse(watch.created_at);
   const baseMs = Number.isNaN(created) ? nowMs : created;
   const conditions = watch.conditions.map(c =>
-    convertAgentConditionForStanding(c, { repeat: watch.repeat, baseMs, nowMs, timeZone: timeZone || c.time_zone || seed.timeZone }),
+    convertAgentConditionForStanding(c, { repeat: watch.repeat, baseMs, nowMs }),
   );
   return {
     ...seed, mode: "keep",

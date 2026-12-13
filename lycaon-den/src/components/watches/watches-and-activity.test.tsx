@@ -29,6 +29,7 @@ import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts
 import { createAppStore } from "../../store/app-state.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { seedFromExistingStandingWatch, buildEditorSeedFromAgentWatch } from "../../watches/watch-schedule-preview.ts";
+import { draftFromSeed, normalizeDraft } from "../../watches/watch-draft.ts";
 import { viewerTimeZone } from "../../watches/watch-format.ts";
 import { mountStandingWatchNotices } from "../../watches/mount-standing-watch-notices.ts";
 import {
@@ -259,6 +260,43 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     expect(updateStandingWatch).toHaveBeenCalledWith(PROJ_ID, existing.watch_id, {
       revision: 7, clear_gate: true, allow_unpriced: false, model_id: "",
     });
+  });
+
+  it("preserves the later fold instant on sibling edits and requires review for mixed zones", async () => {
+    const now = Date.parse("2027-11-07T09:28:35Z");
+    const source = makeAgentWatch({
+      repeat: false, created_at: new Date(now).toISOString(),
+      expires_at: new Date(Date.now() + 86400000).toISOString(),
+      standing_draft: { name: "Review", prompt: "Prepare a report" },
+      conditions: [
+        { kind: "timer", time_zone: "America/Los_Angeles", delay_ms: 60000 },
+        { kind: "timer", time_zone: "Europe/London", every_minutes: 30 },
+      ],
+    });
+    const seed = buildEditorSeedFromAgentWatch(source, undefined, now);
+    expect(seed.timeZone).toBe("");
+    expect(seed.conditions[0]?.at).toBe("2027-11-07T09:30:00Z");
+    const draft = draftFromSeed(seed);
+    draft.timeZone = "America/Los_Angeles";
+    draft.conditions[1]!.every_minutes = "45";
+    expect(normalizeDraft(draft, [], ["default"], now)).toMatchObject({
+      conditions: [{ at: "2027-11-07T09:30:00Z" }, { every_minutes: 45 }],
+    });
+    const keepWatch = vi.fn();
+    const client = stubClient({ keepWatch, listWatches: async () => ({ watches: [source] }),
+      listProjectWatches: async () => ({ watches: [] }) });
+    await refreshSessionWatches(client, SESS_ID);
+    const opened = vi.fn();
+    const unregister = registerOpenRunningStageSink(opened);
+    render(() => createWatchProposalSlot({ client: () => client, projectId: () => PROJ_ID,
+      sessionId: () => SESS_ID, announceLive: () => false }).children());
+    expect(screen.queryByTestId("watch-proposal-keep-watch-1")).toBeNull();
+    fireEvent.click(screen.getByTestId("watch-proposal-review-watch-1"));
+    expect(opened).toHaveBeenCalledWith(expect.objectContaining({
+      prefillFromWatch: expect.objectContaining({ handle: source.handle, reviewChanges: true }),
+    }));
+    expect(keepWatch).not.toHaveBeenCalled();
+    unregister();
   });
 
   it("requires disabled replacement ownership and keeps the reviewed revision and explicit clears", async () => {
