@@ -46,7 +46,11 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode, cwd st
 		}
 	case "git checkout":
 		if mode == "paths" {
-			for _, path := range parsed.afterDash {
+			paths := parsed.afterDash
+			if len(paths) == 0 {
+				paths = parsed.beforeDash
+			}
+			for _, path := range paths {
 				addOperand(path, true)
 			}
 		}
