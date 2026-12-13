@@ -75,7 +75,7 @@ func TestWW07DualDispatchExcludesWaitingTarget(t *testing.T) {
 	if len(h.dispatched) != 2 || h.dispatched[1].RunID != second.RunID {
 		t.Fatalf("target release %v", h.dispatched)
 	}
-	if err := h.engine.AwaitResume(ctx, first.RunID, "chat-1"); !errors.Is(err, ErrStandingWithdrawn) {
+	if err := h.engine.AwaitResume(ctx, h.projectID, first.RunID, "chat-1"); !errors.Is(err, ErrStandingWithdrawn) {
 		t.Fatalf("stale continuation %v", err)
 	}
 }
@@ -99,13 +99,19 @@ func TestWW07ApprovalMustAcquireExecutingSlot(t *testing.T) {
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := h.engine.AwaitResume(canceled, held.RunID, held.SessionID); !errors.Is(err, context.Canceled) {
+	if err := h.engine.AwaitResume(canceled, h.projectID, held.RunID, held.SessionID); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled approval: %v", err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- h.engine.AwaitResume(ctx, held.RunID, held.SessionID) }()
+	go func() { done <- h.engine.AwaitResume(ctx, h.projectID, held.RunID, held.SessionID) }()
+	other := h.engine.capacitySignal("unrelated")
 	testutil.FailErr(t, "release different run", h.engine.SettleRunByID(ctx, runs[1].RunID, runs[1].SessionID, RunCompleted))
 	testutil.FailErr(t, "resume", <-done)
+	select {
+	case <-other:
+		t.Fatal("release woke another project")
+	default:
+	}
 	var running, waiting int
 	testutil.FailErr(t, "count admitted work", h.db.QueryRowContext(ctx, `SELECT SUM(status='running'),SUM(status='waiting_for_owner') FROM watch_runs`).Scan(&running, &waiting))
 	if running != MaxConcurrentProjectRuns || waiting != 0 {

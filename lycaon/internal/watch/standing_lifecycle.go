@@ -50,6 +50,7 @@ func (e *StandingEngine) Pause(ctx context.Context, actorPersonID, projectID, wa
 	if err := commitStandingTx(e, tx); err != nil {
 		return StandingWatch{}, err
 	}
+	e.notifyRunCapacity(projectID)
 	retireWatchRuntime(e.store, watchID)
 	return e.Get(ctx, projectID, watchID)
 }
@@ -144,6 +145,7 @@ func (e *StandingEngine) Delete(ctx context.Context, actorPersonID, projectID, w
 	if err := commitStandingTx(e, tx); err != nil {
 		return err
 	}
+	e.notifyRunCapacity(projectID)
 	retireWatchRuntime(e.store, watchID)
 	emitStandingNotice(ctx, e, projectID, watchID, current.Name, NoticeStandingWatchPaused, "", true)
 	emitStandingNotice(ctx, e, projectID, watchID, current.Name, NoticeStandingWatchDisabled, "", true)

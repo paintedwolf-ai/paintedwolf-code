@@ -526,5 +526,9 @@ func commitStandingUpdate(
 	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", current.ProjectID, "", current.WatchID, "", nextRev); err != nil {
 		return err
 	}
-	return db.UniqueConflict(commitStandingTx(e, tx))
+	if err := commitStandingTx(e, tx); err != nil {
+		return db.UniqueConflict(err)
+	}
+	e.notifyRunCapacity(current.ProjectID)
+	return nil
 }

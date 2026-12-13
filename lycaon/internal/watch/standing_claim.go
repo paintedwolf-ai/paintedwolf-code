@@ -197,6 +197,7 @@ func (e *StandingEngine) RequeueBusyRunByID(ctx context.Context, runID string) e
 	if err := commitStandingTx(e, tx); err != nil {
 		return err
 	}
+	e.notifyRunCapacity(projectID)
 	return nil
 }
 
