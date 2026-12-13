@@ -4,8 +4,10 @@ package pycommandfixture
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -40,6 +42,14 @@ func Run(t testing.TB, ctx context.Context, registry *tools.DefaultRegistry, rec
 	parent, err := recorder.Begin(ctx, invocation.Start{ProjectID: tc.Identity.ProjectID, SessionID: tc.Identity.SessionID, ToolCallID: tc.Identity.ToolCallID, ToolName: "command", Args: args, Contract: contract})
 	testutil.FailErr(t, "begin Python command receipt", err)
 	tc.Invocation.ID = parent.ID
+	// Direct registry fixtures bypass the session host's directory setup.
+	if tc.Host.SessionOutputDir == "" {
+		tc.Host.SessionOutputDir = t.TempDir()
+	}
+	if tc.Host.SessionScratchDir == "" {
+		tc.Host.SessionScratchDir = t.TempDir()
+		testutil.FailErr(t, "prepare command temp", os.Mkdir(enginepaths.ProgramTempUnder(tc.Host.SessionScratchDir), 0o700))
+	}
 	if tc.Effects.Out == nil {
 		tc.Effects.Out = &tools.ToolInvocationOut{}
 	}
