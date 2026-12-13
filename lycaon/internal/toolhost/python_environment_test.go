@@ -44,7 +44,7 @@ func TestGuestEnvironmentRunnerEntries(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(t.Context())) })
 
 	f := programtest.New(t, programtest.Options{})
-	runner := &portablePythonRunner{boundary: f.Boundary}
+	runner := &PortablePythonRunner{boundary: f.Boundary}
 	services := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
 	services.SetPortablePython(svc)
 	services.setProgramExecutor(f.Runtime.Executor)

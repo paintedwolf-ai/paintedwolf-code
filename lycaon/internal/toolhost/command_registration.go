@@ -36,9 +36,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// portablePythonRunner holds an optional live portablepython.Service for the
-// direct `python` tool handler.
-type portablePythonRunner struct {
+// PortablePythonRunner holds an optional live portablepython.Service for the
+// direct `python` tool handler and command-stage Python execution.
+type PortablePythonRunner struct {
 	mu       sync.RWMutex
 	service  *portablepython.Service
 	boundary *sandbox.Boundary
@@ -46,13 +46,15 @@ type portablePythonRunner struct {
 	secrets  *toolexecution.Secrets
 }
 
-func newPortablePythonRunner(
+// NewPortablePythonRunner constructs the production toolhost Python runner used
+// by command registration and staged-engine contract qualification.
+func NewPortablePythonRunner(
 	svc *portablepython.Service,
 	boundary *sandbox.Boundary,
 	secrets *toolexecution.Secrets,
 	httpAuth pythonhttp.HTTPAuthority,
-) *portablePythonRunner {
-	return &portablePythonRunner{
+) *PortablePythonRunner {
+	return &PortablePythonRunner{
 		service:  svc,
 		boundary: boundary,
 		http:     httpAuth,
@@ -60,21 +62,7 @@ func newPortablePythonRunner(
 	}
 }
 
-// NewCommandPythonBridge constructs the production toolhost Python bridge for
-// staged-engine contract qualification tests.
-func NewCommandPythonBridge(
-	svc *portablepython.Service,
-	boundary *sandbox.Boundary,
-	secrets *toolexecution.Secrets,
-	httpAuth pythonhttp.HTTPAuthority,
-) interface {
-	command.PythonRunner
-	Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error)
-} {
-	return newPortablePythonRunner(svc, boundary, secrets, httpAuth)
-}
-
-func (p *portablePythonRunner) SetService(svc *portablepython.Service) {
+func (p *PortablePythonRunner) SetService(svc *portablepython.Service) {
 	if p == nil {
 		return
 	}
@@ -83,7 +71,7 @@ func (p *portablePythonRunner) SetService(svc *portablepython.Service) {
 	p.mu.Unlock()
 }
 
-func (p *portablePythonRunner) registerHTTP(deps httpaction.Deps) error {
+func (p *PortablePythonRunner) registerHTTP(deps httpaction.Deps) error {
 	catalog, err := toolcontract.LanguageV1()
 	if err != nil {
 		return err
@@ -107,7 +95,7 @@ func (p *portablePythonRunner) registerHTTP(deps httpaction.Deps) error {
 	return nil
 }
 
-func (p *portablePythonRunner) Service() *portablepython.Service {
+func (p *PortablePythonRunner) Service() *portablepython.Service {
 	if p == nil {
 		return nil
 	}
@@ -116,7 +104,7 @@ func (p *portablePythonRunner) Service() *portablepython.Service {
 	return p.service
 }
 
-func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+func (p *PortablePythonRunner) Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 	validated, err := pythoncatalog.ValidateDirectToolArgs(args)
 	if err != nil {
 		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
@@ -217,7 +205,7 @@ func statePythonCardFactsWithCode(out *tools.ToolInvocationOut, resp *portablepy
 // session/call identity, profile command_effects, live editor bridge, host
 // mutation door, and egress/approval policy while recording "command" as the
 // initiating tool separately from Surface.
-func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
+func (p *PortablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
 	svc, boundary, http, secrets := p.snapshot()
 	if svc == nil {
 		return command.PythonExecutionResponse{}, errors.New("portable python runtime is not configured")
@@ -441,7 +429,7 @@ func executePortablePython(ctx context.Context, svc *portablepython.Service, tc 
 	return svc.ExecuteTool(ctx, req)
 }
 
-func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Boundary, pythonhttp.HTTPAuthority, *toolexecution.Secrets) {
+func (p *PortablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Boundary, pythonhttp.HTTPAuthority, *toolexecution.Secrets) {
 	if p == nil {
 		return nil, nil, pythonhttp.HTTPAuthority{}, nil
 	}
@@ -611,7 +599,7 @@ func registerCommandToolsWithPython(
 	verifyTool **native.VerifyTool,
 	commandOutputTool **command.CommandOutputTool,
 	commandStopTool **command.CommandStopTool,
-	pythonRunner **portablePythonRunner,
+	pythonRunner **PortablePythonRunner,
 ) error {
 	service, err := hostprocess.New()
 	if err != nil {
@@ -623,7 +611,7 @@ func registerCommandToolsWithPython(
 	if err != nil {
 		return err
 	}
-	pyHandler := newPortablePythonRunner(pythonSvc, boundary, nil, pythonhttp.HTTPAuthority{})
+	pyHandler := NewPortablePythonRunner(pythonSvc, boundary, nil, pythonhttp.HTTPAuthority{})
 	if pythonRunner != nil {
 		*pythonRunner = pyHandler
 	}

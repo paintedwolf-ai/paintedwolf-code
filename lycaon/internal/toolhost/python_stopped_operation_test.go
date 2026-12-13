@@ -83,7 +83,7 @@ func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
 				tc.Source.ReadOnly = true
 				tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { direct = stop }
 			}})
-			runner := &portablePythonRunner{service: svc, boundary: f.Boundary}
+			runner := &PortablePythonRunner{service: svc, boundary: f.Boundary}
 			f.Runtime.PortablePython = runner
 			const read = "with open('input.txt') as source: assert source.read() == 'fixture'"
 			testutil.FailErr(t, "seed readable file", os.WriteFile(filepath.Join(f.Dir, "input.txt"), []byte("fixture"), 0o600))
