@@ -13,26 +13,33 @@ ts_labels:
   type_import: ../api/types.ts
   doc: >-
     Chip labels for the ledger's state vocabulary.
+groups:
+  open: The finding is currently active and needs attention.
+  absent: The finding is no longer reported by the latest observation.
 values:
   - id: open
     comment: >-
       the scanner's authoritative set still reports the finding.
     label: Open
+    groups: [open]
   - id: reopened
     comment: >-
       the series recorded the finding as fixed and then observed it again.
     label: Reopened
+    groups: [open]
   - id: fixed
     comment: >-
       the finding left under complete coverage and an unchanged scanner
       execution identity. Engine evidence of a change, never proof of
       correctness.
     label: Fixed
+    groups: [absent]
   - id: not_observed
     comment: >-
       the finding left under bounded or partial coverage, so its absence
       establishes nothing.
     label: Not observed
+    groups: [absent]
   - id: ignored
     comment: >-
       an entry in the project's ignore file matches the finding and has not
@@ -44,3 +51,4 @@ values:
       the pass behind its absence no longer applies. The next full pass
       restores authority.
     label: Unverified
+    groups: [absent]

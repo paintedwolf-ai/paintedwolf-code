@@ -1,11 +1,22 @@
 name: WorkflowRunStatus
 go_const_prefix: WorkflowRunStatus
+groups:
+  active: The workflow run is still open and has not settled.
+  controllable: The workflow run can be paused, resumed, or shown as the foreground run.
+  terminal: The workflow run has settled and will not transition again.
 values:
   - id: running
+    groups: [active, controllable]
   - id: paused
+    groups: [active, controllable]
   - id: paused_on_child
+    groups: [active]
   - id: complete
+    groups: [terminal]
   - id: failed
+    groups: [terminal]
   - id: canceled
+    groups: [terminal]
   - id: interrupted
     comment: "closes orphaned catalog or child runs. Session-ambient roots persist across idle gaps."
+    groups: [terminal]

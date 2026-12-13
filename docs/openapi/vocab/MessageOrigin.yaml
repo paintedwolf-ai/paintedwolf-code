@@ -4,13 +4,18 @@ go_const_prefix: MessageOrigin
 sql_check:
   path: lycaon/internal/db/schema.sql
   column: origin
+groups:
+  externally_authored: The content originated outside this local session and carries external provenance.
 values:
   - id: host
   - id: user
   - id: model
   - id: tool
   - id: peer_agent
+    groups: [externally_authored]
   - id: project
   - id: attachment
+    groups: [externally_authored]
   - id: retrieval
+    groups: [externally_authored]
   - id: unknown
