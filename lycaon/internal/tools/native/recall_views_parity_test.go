@@ -681,36 +681,40 @@ func TestTurnReachRecordAuthorizerStrictIntersection(t *testing.T) {
 
 	// 2. Deferred/unloaded restriction + paired positive controls.
 	liveDeferred := tools.InvocationTurn{
-		TurnToolPlan:       toolsurface.Compile([]string{"recall"}, []string{"source_history"}),
-		RecallViewGrants:   map[string]bool{"source.history": true},
-		TurnRootCount:      1,
-		TurnRootCountKnown: true,
+		TurnOfferedToolNames: []string{"recall"},
+		TurnToolPlan:         toolsurface.Compile([]string{"recall"}, []string{"source_history"}),
+		RecallViewGrants:     map[string]bool{"source.history": true},
+		TurnRootCount:        1,
+		TurnRootCountKnown:   true,
 	}
 	assertDenied(t, "live_deferred_unloaded", liveDeferred, "source.history")
 	liveCallable := tools.InvocationTurn{
-		TurnToolPlan:       toolsurface.Compile([]string{"recall", "source_history"}, nil),
-		RecallViewGrants:   map[string]bool{"source.history": true},
-		TurnRootCount:      1,
-		TurnRootCountKnown: true,
+		TurnOfferedToolNames: []string{"recall", "source_history"},
+		TurnToolPlan:         toolsurface.Compile([]string{"recall", "source_history"}, nil),
+		RecallViewGrants:     map[string]bool{"source.history": true},
+		TurnRootCount:        1,
+		TurnRootCountKnown:   true,
 	}
 	if _, err := callView(liveCallable, "source.history"); err != nil {
 		t.Fatalf("live_callable positive failed: %v", err)
 	}
 
 	retiredDeferred := tools.InvocationTurn{
-		TurnToolPlan:       toolsurface.Compile([]string{"request_tools"}, []string{"recall"}),
-		RecallViewGrants:   map[string]bool{"retired.reader": true},
-		RecallRecordOnly:   true,
-		TurnRootCount:      1,
-		TurnRootCountKnown: true,
+		TurnOfferedToolNames: []string{"request_tools"},
+		TurnToolPlan:         toolsurface.Compile([]string{"request_tools"}, []string{"recall"}),
+		RecallViewGrants:     map[string]bool{"retired.reader": true},
+		RecallRecordOnly:     true,
+		TurnRootCount:        1,
+		TurnRootCountKnown:   true,
 	}
 	assertDenied(t, "retired_recall_deferred", retiredDeferred, "retired.reader")
 	retiredCallable := tools.InvocationTurn{
-		TurnToolPlan:       toolsurface.Compile([]string{"recall"}, nil),
-		RecallViewGrants:   map[string]bool{"retired.reader": true},
-		RecallRecordOnly:   true,
-		TurnRootCount:      1,
-		TurnRootCountKnown: true,
+		TurnOfferedToolNames: []string{"recall"},
+		TurnToolPlan:         toolsurface.Compile([]string{"recall"}, nil),
+		RecallViewGrants:     map[string]bool{"retired.reader": true},
+		RecallRecordOnly:     true,
+		TurnRootCount:        1,
+		TurnRootCountKnown:   true,
 	}
 	if _, err := callView(retiredCallable, "retired.reader"); err != nil {
 		t.Fatalf("retired_callable positive failed: %v", err)

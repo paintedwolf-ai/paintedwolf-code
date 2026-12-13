@@ -196,6 +196,13 @@ func assertRecallScopeDenied(t *testing.T, label string, st api.InvocationStatus
 	}
 }
 
+func assertRecordOnlySchemaRejected(t *testing.T, label string, st api.InvocationStatus, fail *api.InvocationFailure) {
+	t.Helper()
+	if st != api.InvocationStatusRejected || fail == nil || fail.Class != "host_rejection" || fail.Code != "TOOL_ARGS_INVALID" {
+		t.Fatalf("%s: expected rejected/host_rejection/TOOL_ARGS_INVALID, got status=%s fail=%+v", label, st, fail)
+	}
+}
+
 func newChildSession(t *testing.T, st *store.Repositories) *api.Session {
 	t.Helper()
 	rootSess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
@@ -269,7 +276,7 @@ func TestSyntheticRetiredProfileEffectiveReachAndForcedCalls(t *testing.T) {
 		st, fail, _, _ := h.runWorkerCall(t, sess, "legacy_scan_reader", api.ToolCall{
 			ID: "call-" + tc.name, Name: recall.ToolName, Args: tc.args,
 		})
-		assertRecallScopeDenied(t, tc.name, st, fail)
+		assertRecordOnlySchemaRejected(t, tc.name, st, fail)
 	}
 
 	// 3. Help listing exposes only authorized retired.summary; help detail for denied
@@ -299,7 +306,7 @@ func TestSyntheticRetiredProfileEffectiveReachAndForcedCalls(t *testing.T) {
 		st, fail, _, _ := h.runWorkerCall(t, sess, "legacy_scan_reader", api.ToolCall{
 			ID: "call-" + tc.name, Name: recall.ToolName, Args: tc.args,
 		})
-		assertRecallScopeDenied(t, tc.name, st, fail)
+		assertRecordOnlySchemaRejected(t, tc.name, st, fail)
 	}
 	if h.scanFindingCalls != 0 {
 		t.Fatalf("denied retired.findings must never invoke handler, got %d", h.scanFindingCalls)
@@ -375,7 +382,7 @@ func TestSyntheticTwoSessionsSameProfileIDIsolatedThroughPromptLoop(t *testing.T
 		ID: "call-a-query", Name: recall.ToolName,
 		Args: map[string]any{"query": "handle:read#1"},
 	})
-	assertRecallScopeDenied(t, "sessionA_forced_query", stAQ, failAQ)
+	assertRecordOnlySchemaRejected(t, "sessionA_forced_query", stAQ, failAQ)
 
 	// Session B (same profileID): full recall schema, retired.summary denied, retired.findings allowed.
 	stBDen, failBDen, _, offeredB := h.runWorkerCall(t, sessB, "worker_readonly", api.ToolCall{

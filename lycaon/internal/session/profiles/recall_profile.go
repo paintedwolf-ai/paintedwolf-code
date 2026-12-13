@@ -3,7 +3,6 @@ package profiles
 import (
 	"context"
 
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
