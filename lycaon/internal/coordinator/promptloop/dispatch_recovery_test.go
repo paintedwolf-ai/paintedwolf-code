@@ -79,7 +79,7 @@ func TestLoopParallelCappedInOneTurn(t *testing.T) {
 			SessionID: sess.ID,
 			Session:   sess,
 			History:   userHistory("research"),
-			ProfileID: "explore_readonly",
+			ProfileID: "web_research",
 		})
 		testutil.FailErr(t, "loop.Run", err)
 		peakConcurrent := atomic.LoadInt32(&peak)
