@@ -82,4 +82,13 @@ func TestRemoveTreeRejectsSymlinkParentAndToleratesMissing(t *testing.T) {
 	}
 
 	testutil.FailErr(t, "remove missing path", RemoveTree(root, filepath.Join(root, "does-not-exist")))
+
+	missingRoot := filepath.Join(t.TempDir(), "missing-root")
+	testutil.FailErr(t, "remove under missing data root", RemoveTree(missingRoot, filepath.Join(missingRoot, "child")))
+
+	notDirRoot := filepath.Join(t.TempDir(), "not-a-dir")
+	testutil.FailErr(t, "write file root", os.WriteFile(notDirRoot, []byte("x"), 0o600))
+	if err := RemoveTree(notDirRoot, filepath.Join(notDirRoot, "child")); err == nil {
+		t.Fatal("RemoveTree accepted regular file as data root")
+	}
 }
