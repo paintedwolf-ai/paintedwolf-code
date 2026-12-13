@@ -107,14 +107,12 @@ func TestIndexedRgFileListParityA01(t *testing.T) {
 		testutil.FailErr(t, "write denied child", os.WriteFile(filepath.Join(deniedDir, "secret.txt"), []byte("x"), 0o644))
 	}
 
-	repochangetest.Acquire(t)
-	repochangetest.Watch(t, h.root)
 	if os.Geteuid() != 0 {
 		testutil.FailErr(t, "chmod denied", os.Chmod(deniedDir, 0o000))
 		t.Cleanup(func() { _ = os.Chmod(deniedDir, 0o755) })
-		// Allow fsnotify chmod event to advance repochange epoch before warming catalog.
-		time.Sleep(150 * time.Millisecond)
 	}
+	repochangetest.Acquire(t)
+	repochangetest.Watch(t, h.root)
 	cat := discoveryCatalog(t)
 	root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
 	deadline := time.Now().Add(15 * time.Second)
@@ -489,13 +487,12 @@ func TestIndexedMidIterationInvalidation(t *testing.T) {
 				testutil.FailErr(t, "mkdir 0_denied", os.MkdirAll(deniedDir, 0o755))
 				testutil.FailErr(t, "write 0_denied/x.txt", os.WriteFile(filepath.Join(deniedDir, "x.txt"), []byte("x"), 0o644))
 			}
-			repochangetest.Acquire(t)
-			repochangetest.Watch(t, h.root)
 			if os.Geteuid() != 0 {
 				testutil.FailErr(t, "chmod 0_denied", os.Chmod(deniedDir, 0o000))
 				t.Cleanup(func() { _ = os.Chmod(deniedDir, 0o755) })
-				time.Sleep(150 * time.Millisecond)
 			}
+			repochangetest.Acquire(t)
+			repochangetest.Watch(t, h.root)
 			cat := discoveryCatalog(t)
 			root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
 			deadline := time.Now().Add(15 * time.Second)
@@ -575,13 +572,12 @@ func TestIndexedDeniedSubtreeWithoutHits(t *testing.T) {
 	denied2 := filepath.Join(h.root, "denied2")
 
 	repochangetest.Acquire(t)
-	repochangetest.Watch(t, h.root)
 	testutil.FailErr(t, "chmod denied before warm", os.Chmod(denied, 0o000))
 	t.Cleanup(func() {
 		_ = os.Chmod(denied, 0o755)
 		_ = os.Chmod(denied2, 0o755)
 	})
-	time.Sleep(150 * time.Millisecond)
+	repochangetest.Watch(t, h.root)
 
 	cat := discoveryCatalog(t)
 	root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
