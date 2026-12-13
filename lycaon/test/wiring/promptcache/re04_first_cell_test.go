@@ -380,8 +380,9 @@ func (c *re04ScreenedLoopbackClient) RegisterEager(t *testing.T, h *wiring.Harne
 	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "")
 	t.Setenv("LYCAON_LLM_MANUAL", "")
-	prevUtility := h.Sessions.Manager.Coordinator.Model.LLMService.SetUtilityCallsPolicy(llm.UtilityCallsDisabled)
-	t.Cleanup(func() { h.Sessions.Manager.Coordinator.Model.LLMService.SetUtilityCallsPolicy(prevUtility) })
+	if h.Sessions.Manager.Coordinator.Model.LLMService.UtilityCallsEnabled() {
+		t.Fatal("fail-closed: RE04 host must be booted with wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled)")
+	}
 
 	reg := c.registryFn()
 	if reg == nil {
@@ -599,7 +600,7 @@ func TestPC03StrictProductionProducerKindRejection(t *testing.T) {
 			return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 		},
 	}
-	h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
+	h = wiring.BuildForTest(t, wiring.WithLLMClient(client), wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 	client.RegisterEager(t, h, compaction.WindowSourceAuto, 20)
 
 	if _, err := client.Complete(context.Background(), droppedReq); err == nil || !strings.Contains(err.Error(), "missing production SessionProducerKind") {
@@ -1117,7 +1118,7 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
-		h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
+		h = wiring.BuildForTest(t, wiring.WithLLMClient(client), wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 		client.RegisterEager(t, h, compaction.WindowSourceAuto, 20)
 
 		workspaceDir := t.TempDir()
@@ -1387,7 +1388,7 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 			return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 		},
 	}
-	h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
+	h = wiring.BuildForTest(t, wiring.WithLLMClient(client), wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 	client.RegisterEager(t, h, compaction.WindowSourceExplicit, cell.ExpectedCoordinatorSends+5)
 
 	// Populate review workspace with 4 KB root guidance, nested docs/AGENTS.md,
@@ -1589,7 +1590,7 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 				return h1.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
-		h1 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client1))
+		h1 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client1), wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 		client1.RegisterEager(t, h1, compaction.WindowSourceAuto, 20)
 
 		askMode := api.SessionModeAsk
@@ -1644,7 +1645,7 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 			return h2.Sessions.Manager.Coordinator.Model.LLMService.Registry
 		},
 	}
-	h2 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client2))
+	h2 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client2), wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 	client2.RegisterEager(t, h2, compaction.WindowSourceAuto, 20)
 
 	ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 30*time.Second)
@@ -2019,7 +2020,7 @@ func TestPC03CrossRouteIsolationAndSameRouteRebootReuse(t *testing.T) {
 					return h1.Sessions.Manager.Coordinator.Model.LLMService.Registry
 				},
 			}
-			h1 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(c1))
+			h1 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(c1), wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 			c1.RegisterEager(t, h1, compaction.WindowSourceAuto, 20)
 			askMode := api.SessionModeAsk
 			sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: c1.providerID, Model: c1.modelID}, workspaceDir)
@@ -2052,7 +2053,7 @@ func TestPC03CrossRouteIsolationAndSameRouteRebootReuse(t *testing.T) {
 				return h2.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
-		h2 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(c2))
+		h2 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(c2), wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 		c2.RegisterEager(t, h2, compaction.WindowSourceAuto, 20)
 		ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 30*time.Second)
 		defer cancel()

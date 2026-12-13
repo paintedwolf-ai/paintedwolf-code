@@ -92,6 +92,7 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	startup := NewServeStartup()
 	cfg := configuration.Config{
 		Startup:                 startup,
+		UtilityCalls:            o.utilityCallsPolicy,
 		WebResearchExchange:     o.webResearchExchange,
 		TestChangeDebounce:      o.changeDebounce,
 		TestFileOperationHold:   o.fileOperationHold,
