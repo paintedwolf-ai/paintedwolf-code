@@ -29,14 +29,16 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/native/nativefixture"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -826,12 +828,17 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 		if doc, ok, err := h.service.OpenText(ctx, h.projectID, sourcebranch.Trunk, h.rootID, "bad.txt"); err != nil || ok || doc != nil {
 			t.Fatalf("invalid UTF-8 file should not open as editable text: doc=%v ok=%v err=%v", doc, ok, err)
 		}
-		if _, err := (&native.WriteTool{Boundary: nativefixture.Boundary(t)}).Run(ctx, map[string]any{
+		writeTool := &native.WriteTool{Boundary: tb05WriteBoundary()}
+		writeCtx := tb05WriteContext(h.rootDir)
+		if _, err := writeTool.Run(ctx, map[string]any{
 			"path": "bin.txt", "content": "bad\x00nul",
-		}, nativefixture.Context(h.rootDir)); err == nil {
+		}, writeCtx); err == nil {
 			t.Fatalf("expected WRITE_BINARY_DENIED on NUL byte")
 		} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "WRITE_BINARY_DENIED" {
 			t.Fatalf("unexpected error code for NUL byte: %v", err)
+		}
+		if _, statErr := os.Stat(filepath.Join(h.rootDir, "bin.txt")); !os.IsNotExist(statErr) {
+			t.Fatalf("rejected NUL write created or modified bin.txt: %v", statErr)
 		}
 		if h.diskSHA("bin.dat") != sha256Hex(binRaw) || h.diskSHA("bad.txt") != sha256Hex(badUTF8) {
 			t.Fatalf("binary/invalid-UTF-8 refusal mutated disk")
@@ -870,12 +877,29 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 		if _, _, err := textfile.Open(over, limits); err == nil {
 			t.Fatalf("D17 over 8 MiB MUST be refused")
 		}
-		// Mutation ceiling: 4 MiB + 1 refused by WriteTool guard.
+		// Mutation ceiling: paired valid control on the same boundary, then 4 MiB + 1 refused with EDIT_FILE_TOO_LARGE.
+		writeTool := &native.WriteTool{Boundary: tb05WriteBoundary()}
+		writeCtx := tb05WriteContext(h.rootDir)
+		if _, err := writeTool.Run(ctx, map[string]any{
+			"path": "ok.txt", "content": "within budget\n",
+		}, writeCtx); err != nil {
+			t.Fatalf("valid write control on same boundary failed: %v", err)
+		}
+		if string(h.readDisk("ok.txt")) != "within budget\n" {
+			t.Fatalf("valid write control content mismatch: %q", string(h.readDisk("ok.txt")))
+		}
 		overMut := strings.Repeat("b", readcaps.MaxMutationBytes+1)
-		if _, err := (&native.WriteTool{Boundary: nativefixture.Boundary(t)}).Run(ctx, map[string]any{
+		if _, err := writeTool.Run(ctx, map[string]any{
 			"path": "big.txt", "content": overMut,
-		}, nativefixture.Context(h.rootDir)); err == nil {
+		}, writeCtx); err == nil {
 			t.Fatalf("mutation over MaxMutationBytes (4 MiB) MUST be refused")
+		} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "EDIT_FILE_TOO_LARGE" {
+			t.Fatalf("unexpected error for over-budget write: %v, want EDIT_FILE_TOO_LARGE", err)
+		} else if got, _ := rej.Data["max_file_bytes"].(int64); got != readcaps.MaxMutationBytes {
+			t.Fatalf("max_file_bytes = %v, want %d", rej.Data["max_file_bytes"], readcaps.MaxMutationBytes)
+		}
+		if _, statErr := os.Stat(filepath.Join(h.rootDir, "big.txt")); !os.IsNotExist(statErr) {
+			t.Fatalf("rejected over-budget write created big.txt: %v", statErr)
 		}
 	})
 
@@ -1157,6 +1181,30 @@ func TestWEATB05_E10_RestartDurabilityAcrossCommitPoints(t *testing.T) {
 			t.Fatalf("expected exactly 2 effects (1 pre-restart + 1 post-restart), got %d", effects)
 		}
 	})
+}
+
+func tb05WriteBoundary() *sandbox.Boundary {
+	return sandbox.NewBoundary(sandbox.Config{
+		ProjectRootRequired: true,
+		RejectSymlinkEscape: true,
+	}, []sandbox.ToolProfile{{
+		ID:    toolprofiles.DefaultToolProfileID,
+		Tools: map[string]bool{"write": true},
+	}})
+}
+
+func tb05WriteContext(dir string) tools.ToolContext {
+	return tools.ToolContext{
+		Source: tools.InvocationSource{
+			Roots:               []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}},
+			ActiveRootID:        "r1",
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+		},
+		Identity: tools.InvocationIdentity{
+			Agent:     toolprofiles.DefaultToolProfileID,
+			SessionID: "tb05-write-session",
+		},
+	}
 }
 
 // Keep unused import check satisfied if api constants are referenced in ledger checks.
