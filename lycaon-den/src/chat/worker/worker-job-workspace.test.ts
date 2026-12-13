@@ -2,31 +2,51 @@ import { describe, expect, it, vi } from "vitest";
 import { createRoot, createSignal, flush } from "solid-js";
 import { LycaonApiError } from "../../api/http.ts";
 import type { WorkerWorkspaceDescriptor } from "../../api/types.ts";
-import { createWorkerJobWorkspace, loadWorkerJobWorkspace } from "./worker-job-workspace.ts";
+import { createWorkerJobWorkspace } from "./worker-job-workspace.ts";
 
 const descriptor = (incarnation?: string): WorkerWorkspaceDescriptor => ({
   workspace_key: "key-1", label: "worker-1", binding_job_id: "job-1", state: "ready", roots: [],
   ...(incarnation ? { incarnation } : {}),
 });
 
-describe("loadWorkerJobWorkspace", () => {
-  it("selects the host's workspace and incarnation for the job", async () => {
+describe("createWorkerJobWorkspace", () => {
+  it("selects the host's workspace and optional incarnation for the job", async () => {
     for (const incarnation of ["inc-1", undefined]) {
       const getWorkerJobWorkspace = vi.fn().mockResolvedValue(descriptor(incarnation));
-      const signal = new AbortController().signal;
-      await expect(loadWorkerJobWorkspace({ getWorkerJobWorkspace }, "session-1", "job-1", signal))
-        .resolves.toEqual(incarnation ? { workspaceKey: "key-1", expectedIncarnation: incarnation } : { workspaceKey: "key-1" });
-      expect(getWorkerJobWorkspace).toHaveBeenCalledWith("session-1", "job-1", signal);
+      let workspace!: () => unknown;
+      const dispose = createRoot((d) => {
+        workspace = createWorkerJobWorkspace(() => ({ getWorkerJobWorkspace }), () => "session-1", "job-1");
+        return d;
+      });
+      flush();
+      await vi.waitFor(() => {
+        flush();
+        expect(workspace()).toEqual(
+          incarnation ? { workspaceKey: "key-1", expectedIncarnation: incarnation } : { workspaceKey: "key-1" },
+        );
+      });
+      expect(getWorkerJobWorkspace).toHaveBeenCalledWith("session-1", "job-1", expect.any(AbortSignal));
+      dispose();
     }
   });
 
   it("names no workspace when the host refuses, so the job's links refuse as reads do", async () => {
     const getWorkerJobWorkspace = vi.fn().mockRejectedValue(new LycaonApiError("none", 404, "worker_workspace_not_found"));
-    await expect(loadWorkerJobWorkspace({ getWorkerJobWorkspace }, "session-1", "job-1")).resolves.toBeUndefined();
+    let workspace!: () => unknown;
+    const dispose = createRoot((d) => {
+      workspace = createWorkerJobWorkspace(() => ({ getWorkerJobWorkspace }), () => "session-1", "job-1");
+      return d;
+    });
+    flush();
+    await vi.waitFor(() => {
+      expect(getWorkerJobWorkspace).toHaveBeenCalledWith("session-1", "job-1", expect.any(AbortSignal));
+    });
+    await Promise.resolve();
+    flush();
+    expect(workspace()).toBeUndefined();
+    dispose();
   });
-});
 
-describe("createWorkerJobWorkspace", () => {
   it("asks again when the family session changes and drops an answer for the old one", async () => {
     let answer: (value: WorkerWorkspaceDescriptor) => void = () => {};
     const getWorkerJobWorkspace = vi.fn(() => new Promise<WorkerWorkspaceDescriptor>((resolve) => { answer = resolve; }));

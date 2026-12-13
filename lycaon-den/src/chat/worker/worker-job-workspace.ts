@@ -9,7 +9,7 @@ export type WorkerJobWorkspace = { workspaceKey: string; expectedIncarnation?: s
  * gives no workspace (shared scope, review, or one it cannot name now) has
  * none, so its links refuse exactly as their reads would.
  */
-export async function loadWorkerJobWorkspace(
+async function loadWorkerJobWorkspace(
   client: Pick<LycaonClient, "getWorkerJobWorkspace">,
   sessionId: string,
   jobId: string,
