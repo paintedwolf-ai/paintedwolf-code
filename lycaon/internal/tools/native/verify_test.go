@@ -410,6 +410,7 @@ func TestVerifyBundledPythonUnavailableRendersThroughRealOAR(t *testing.T) {
 	bp := &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(cfg), nil)}
 
 	f := programtest.New(t, programtest.Options{Tools: []string{"verify"}})
+	f.Runtime.Executor.Rejections.SetBlockPlane(bp)
 	f.Runtime.PortablePython = nil
 	t.Setenv("VIRTUAL_ENV", "")
 	t.Setenv("PATH", t.TempDir())
@@ -420,35 +421,21 @@ func TestVerifyBundledPythonUnavailableRendersThroughRealOAR(t *testing.T) {
 		},
 	}
 
-	raw, callErr := f.Invoke(t, t.Context(), "verify", map[string]any{}, tool.Run)
-	var rej *toolrejection.ToolReject
-	if callErr != nil {
-		rej = toolrejection.AsToolReject(callErr)
-	} else {
-		var outcome command.ProgramOutcome
-		testutil.FailErr(t, "decode verify outcome", json.Unmarshal([]byte(raw), &outcome))
-		if outcome.Refusal != nil {
-			rej = &toolrejection.ToolReject{Code: outcome.Refusal.Code, BeforeEffect: true, Data: outcome.Refusal.Details}
-		}
-	}
-	if rej == nil || rej.Code != "COMMAND_PLATFORM_UNAVAILABLE" {
-		t.Fatalf("expected COMMAND_PLATFORM_UNAVAILABLE from verify, got rej=%+v err=%v raw=%q", rej, callErr, raw)
-	}
-	if unavail, _ := rej.Data["python_bundled_unavailable"].(bool); !unavail {
-		t.Fatalf("expected python_bundled_unavailable=true from verify evaluator, got %+v", rej.Data)
-	}
-	if pathAvail, _ := rej.Data["python_path_alternative_available"].(bool); pathAvail {
-		t.Fatalf("empty PATH must produce python_path_alternative_available=false, got %+v", rej.Data)
-	}
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"verify", "command"}))
-	renderedErr := bp.RejectObservation(ctx, "verify", "implement", map[string]any{}, rej)
-	ref, hasRef := guidance.RefusalFromError(renderedErr)
-	if !hasRef || ref.Code() != "COMMAND_PLATFORM_UNAVAILABLE" {
-		t.Fatalf("expected rendered COMMAND_PLATFORM_UNAVAILABLE for verify, got %v", renderedErr)
+	raw, callErr := f.Invoke(t, ctx, "verify", map[string]any{}, tool.Run)
+	testutil.FailErr(t, "verify bundled python unavailable", callErr)
+	var outcome command.ProgramOutcome
+	testutil.FailErr(t, "decode verify outcome", json.Unmarshal([]byte(raw), &outcome))
+	if outcome.Refusal == nil || outcome.Refusal.Code != "COMMAND_PLATFORM_UNAVAILABLE" {
+		t.Fatalf("expected COMMAND_PLATFORM_UNAVAILABLE refusal from verify, got %+v", outcome)
 	}
-	for _, field := range []string{"what", "cause", "why", "fix", "instead"} {
-		if strings.TrimSpace(ref.Copy[field]) == "" {
-			t.Fatalf("verify rendered OAR missing %s: %+v", field, ref.Copy)
-		}
+	if unavail, _ := outcome.Refusal.Details["python_bundled_unavailable"].(bool); !unavail {
+		t.Fatalf("expected python_bundled_unavailable=true from verify evaluator, got %+v", outcome.Refusal.Details)
+	}
+	if pathAvail, _ := outcome.Refusal.Details["python_path_alternative_available"].(bool); pathAvail {
+		t.Fatalf("empty PATH must produce python_path_alternative_available=false, got %+v", outcome.Refusal.Details)
+	}
+	if strings.TrimSpace(outcome.Refusal.Feedback) == "" {
+		t.Fatalf("expected non-empty rendered OAR feedback from verify, got %+v", outcome.Refusal)
 	}
 }

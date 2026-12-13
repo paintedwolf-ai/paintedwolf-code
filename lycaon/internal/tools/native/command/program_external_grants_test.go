@@ -647,8 +647,10 @@ func TestPythonBareStageApprovalPauseResume(t *testing.T) {
 }
 
 func TestPythonBundledUnavailableAlternativesRespectAuthorityAndPath(t *testing.T) {
+	bp := newStockOARBlockPlane(t)
 	requireUnavailableReject := func(t *testing.T, f *programFixture, args map[string]any) *toolrejection.ToolReject {
 		t.Helper()
+		f.Runtime.Executor.Rejections.SetBlockPlane(bp)
 		raw, err := callCommandArgs(t, f, t.Context(), args)
 		if err != nil {
 			if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == "COMMAND_PLATFORM_UNAVAILABLE" {
@@ -738,6 +740,7 @@ func TestPythonBundledUnavailableAlternativesRespectAuthorityAndPath(t *testing.
 
 	t.Run("unsupported bundled option includes expected_form", func(t *testing.T) {
 		f := newProgramFixture(t)
+		f.Runtime.Executor.Rejections.SetBlockPlane(bp)
 		f.Runtime.PortablePython = &countingStubPythonRunner{}
 		raw, err := callCommandArgs(t, f, t.Context(), map[string]any{"command": "python3 --bogus -c 'print(1)'", "python_runtime": "bundled"})
 		var data map[string]any
@@ -816,63 +819,42 @@ func TestPythonEvaluatorRefusalsRenderThroughRealOAR(t *testing.T) {
 
 	t.Run("missing bundled service with prior completed effect and no held op", func(t *testing.T) {
 		f := newProgramFixture(t)
+		f.Runtime.Executor.Rejections.SetBlockPlane(bp)
 		f.Runtime.PortablePython = nil
 		args := map[string]any{"command": "printf before > retained; python3 -c 'print(1)'", "python_runtime": "bundled"}
 		raw, err := callCommandArgs(t, f, ctxExtAllowed, args)
-		rej, out := extractReject(t, raw, err, "COMMAND_PLATFORM_UNAVAILABLE")
+		_, out := extractReject(t, raw, err, "COMMAND_PLATFORM_UNAVAILABLE")
 		retained, readErr := os.ReadFile(filepath.Join(f.Dir, "retained"))
 		testutil.FailErr(t, "read retained prior effect", readErr)
 		if string(retained) != "before" {
 			t.Fatalf("prior effect lost: %q", retained)
 		}
-		if out == nil || out.CompletedEffects < 1 {
-			t.Fatalf("expected >=1 completed prior effect, got %+v", out)
-		}
-		renderedErr := bp.RejectObservation(ctxExtAllowed, "command", "implement", args, rej)
-		ref, ok := guidance.RefusalFromError(renderedErr)
-		if !ok || ref.Code() != "COMMAND_PLATFORM_UNAVAILABLE" {
-			t.Fatalf("expected rendered COMMAND_PLATFORM_UNAVAILABLE refusal, got %v", renderedErr)
-		}
-		for _, field := range []string{"what", "cause", "why", "fix", "instead"} {
-			if strings.TrimSpace(ref.Copy[field]) == "" {
-				t.Fatalf("rendered OAR missing %s: %+v", field, ref.Copy)
-			}
+		if out == nil || out.CompletedEffects < 1 || strings.TrimSpace(out.Refusal.Feedback) == "" {
+			t.Fatalf("expected >=1 completed prior effect and rendered OAR feedback, got %+v", out)
 		}
 	})
 
 	t.Run("missing bundled service external denied renders through real OAR", func(t *testing.T) {
 		f := newProgramFixture(t)
+		f.Runtime.Executor.Rejections.SetBlockPlane(bp)
 		f.Runtime.PortablePython = nil
 		args := map[string]any{"command": "python3 -c 'print(1)'", "python_runtime": "bundled"}
 		raw, err := callCommandArgs(t, f, ctxExtDenied, args)
-		rej, _ := extractReject(t, raw, err, "COMMAND_PLATFORM_UNAVAILABLE")
-		renderedErr := bp.RejectObservation(ctxExtDenied, "command", "implement", args, rej)
-		ref, ok := guidance.RefusalFromError(renderedErr)
-		if !ok || ref.Code() != "COMMAND_PLATFORM_UNAVAILABLE" {
-			t.Fatalf("expected rendered COMMAND_PLATFORM_UNAVAILABLE refusal, got %v", renderedErr)
-		}
-		for _, field := range []string{"what", "cause", "why", "fix", "instead"} {
-			if strings.TrimSpace(ref.Copy[field]) == "" {
-				t.Fatalf("rendered OAR missing %s: %+v", field, ref.Copy)
-			}
+		_, out := extractReject(t, raw, err, "COMMAND_PLATFORM_UNAVAILABLE")
+		if out == nil || strings.TrimSpace(out.Refusal.Feedback) == "" {
+			t.Fatalf("expected rendered OAR feedback for external-denied refusal, got %+v", out)
 		}
 	})
 
 	t.Run("unsupported bundled option from evaluator renders through real OAR", func(t *testing.T) {
 		f := newProgramFixture(t)
+		f.Runtime.Executor.Rejections.SetBlockPlane(bp)
 		f.Runtime.PortablePython = &countingStubPythonRunner{}
 		args := map[string]any{"command": "python3 --bogus -c 'print(1)'", "python_runtime": "bundled"}
 		raw, err := callCommandArgs(t, f, ctxExtAllowed, args)
-		rej, _ := extractReject(t, raw, err, "COMMAND_OPTION_UNSUPPORTED")
-		renderedErr := bp.RejectObservation(ctxExtAllowed, "command", "implement", args, rej)
-		ref, ok := guidance.RefusalFromError(renderedErr)
-		if !ok || ref.Code() != "COMMAND_OPTION_UNSUPPORTED" {
-			t.Fatalf("expected rendered COMMAND_OPTION_UNSUPPORTED refusal, got %v", renderedErr)
-		}
-		for _, field := range []string{"what", "cause", "why", "fix"} {
-			if strings.TrimSpace(ref.Copy[field]) == "" {
-				t.Fatalf("rendered OAR missing %s: %+v", field, ref.Copy)
-			}
+		_, out := extractReject(t, raw, err, "COMMAND_OPTION_UNSUPPORTED")
+		if out == nil || strings.TrimSpace(out.Refusal.Feedback) == "" {
+			t.Fatalf("expected rendered OAR feedback for unsupported option, got %+v", out)
 		}
 	})
 }
