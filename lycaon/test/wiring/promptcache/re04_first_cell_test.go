@@ -357,6 +357,10 @@ func verifySessionAndPlannerBinding(t *testing.T, ctx context.Context, h *wiring
 		t.Fatalf("Registry.ContextLength(%q, %q) = %d, want declared physical window %d",
 			client.providerID, client.modelID, gotPhys, client.windowTokens)
 	}
+	if gotBudgetWin := reg.RequestBudget(ctx, client.providerID, modelcall.CompletionRequest{Model: client.modelID}).Window; gotBudgetWin != client.windowTokens {
+		t.Fatalf("Registry.RequestBudget(%q, %q).Window = %d, want declared physical window %d",
+			client.providerID, client.modelID, gotBudgetWin, client.windowTokens)
+	}
 
 	persisted, err := h.Store.Sessions.Get(ctx, sessID)
 	testutil.FailErr(t, "load persisted session", err)
