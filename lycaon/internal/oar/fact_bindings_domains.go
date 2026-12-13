@@ -59,7 +59,11 @@ func (b domainFactBinding) appliesToEnv(env *oarcore.Environment, paintedWolfHos
 		return env.Profiles[b.profile]
 	}
 	if b.hostOnly {
-		return paintedWolfHost
+		if !paintedWolfHost {
+			return false
+		}
+		_, declared := env.Facts[b.registration.Name]
+		return declared
 	}
 	return true
 }

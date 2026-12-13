@@ -20,6 +20,8 @@ func factsToContext(facts map[string]any) *GuardContext {
 	}
 	if v, ok := facts["native_operation"].(string); ok {
 		gc.Invocation.NativeOperation = v
+	} else if v, ok := facts["operation"].(string); ok && v != gc.Invocation.Tool {
+		gc.Invocation.NativeOperation = v
 	}
 	if v, ok := facts["session_posture"].(string); ok {
 		gc.Session.SessionPosture = v

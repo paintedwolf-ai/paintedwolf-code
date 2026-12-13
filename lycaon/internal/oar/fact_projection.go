@@ -82,7 +82,8 @@ func publishOccurrence(gc *GuardContext, decl *EngineDeclaration) (*FactPublishe
 	if err := pub.ValidateRequired(); err != nil {
 		return nil, nil, fmt.Errorf("oar activation: %w", err)
 	}
-	return pub, pub.Project(), nil
+	projected := pub.Project()
+	return pub, projected, nil
 }
 
 func narrowCapabilityRecoveryByProjectedSchema(out map[string]any, reach toolreach.Request, tool string) {
