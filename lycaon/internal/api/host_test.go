@@ -21,7 +21,7 @@ func hostRequest(remoteAddr string) *http.Request {
 }
 
 func TestHostIdentifiesHostContractAndCaller(t *testing.T) {
-	identity, err := hostidentity.LoadOrCreate(t.TempDir())
+	identity, err := hostidentity.LoadOrCreate(t.Context(), t.TempDir())
 	testutil.FailErr(t, "create host identity", err)
 	srv := newTestServer(t, func(d *Dependencies) { d.Host.HostIdentity = identity })
 	owner, err := srv.peopleStore.HostOwner(t.Context())
@@ -49,7 +49,7 @@ func TestHostIdentifiesHostContractAndCaller(t *testing.T) {
 }
 
 func TestHostOffersSharedDeviceOnlyToLoopbackPeers(t *testing.T) {
-	identity, err := hostidentity.LoadOrCreate(t.TempDir())
+	identity, err := hostidentity.LoadOrCreate(t.Context(), t.TempDir())
 	testutil.FailErr(t, "create host identity", err)
 	srv := newTestServer(t, func(d *Dependencies) { d.Host.HostIdentity = identity })
 	for remote, shared := range map[string]bool{

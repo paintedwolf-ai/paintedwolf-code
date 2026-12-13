@@ -45,6 +45,18 @@ describe("project files jump bridge", () => {
     });
   });
 
+  it("leaves jumps into a worker copy at their own path after a project rename", () => {
+    const rootId = "root";
+    for (const scope of [{ workspaceKey: "worker" }, { jobId: "job" }]) {
+      const key = fileBufferKey(rootId, "a.ts", scope.jobId, undefined, undefined, scope.workspaceKey);
+      const entry = { rootId, path: "a.ts", bufferKey: key, ...scope, line: 2 };
+      pushProjectJump("project", entry);
+      pushProjectJump("project", { rootId, path: "b.ts", bufferKey: fileBufferKey(rootId, "b.ts"), line: 1 });
+      retargetProjectJumpHistory("project", rootId, "a.ts", "moved.ts");
+      expect(navigateProjectJumpBack("project")).toEqual(entry);
+    }
+  });
+
   it("retains and retargets the address for a closed stable-id jump", () => {
     const projectId = "project-1";
     const rootId = "root-1";

@@ -24,6 +24,10 @@ type executionPermit struct {
 	arguments                                      string
 	processControl, credentialStore, hostExecution bool
 	consumed                                       bool
+	// stage marks a program stage's permit: the call's card reviewed the
+	// program that reaches the stage, so the permit binds the stage's own
+	// invocation and the reviewed boundary rather than the call's arguments.
+	stage bool
 }
 
 type currentActionReview struct {
@@ -57,7 +61,12 @@ func (p *executionPermit) matchesLocked(tc ToolContext, args map[string]any, req
 	if p == nil || p.consumed {
 		return false
 	}
-	if !invocationMatchesReview(tc, args, req, p.session, p.call, p.action, p.boundary, p.arguments) {
+	if p.stage {
+		if p.session != tc.Identity.SessionID || p.call != tc.Identity.ToolCallID ||
+			p.action != tc.Invocation.ID || p.boundary != ExecutionBoundaryDigest(req) {
+			return false
+		}
+	} else if !invocationMatchesReview(tc, args, req, p.session, p.call, p.action, p.boundary, p.arguments) {
 		return false
 	}
 	return p.hostExecution == req.HostExecution &&

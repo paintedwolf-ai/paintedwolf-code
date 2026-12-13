@@ -224,7 +224,7 @@ func TestLockedReleaseRefusesTamperedContent(t *testing.T) {
 	testutil.FailErr(t, "tamper cached body", os.WriteFile(
 		filepath.Join(result.PackageRoot, "policy", "ACME_HELLO.yaml"), []byte("id: CHANGED\n"), 0o600,
 	))
-	found, err := extpacks.DiscoverLockedContent(nil)
+	found, err := extpacks.DiscoverLockedContent(t.Context(), nil)
 	testutil.FailErr(t, "DiscoverLockedContent", err)
 	tampered := findPack(t, found, "acme/tamper")
 	if tampered.OmitReason != extpacks.BlockedIntegrity {
@@ -260,7 +260,7 @@ func TestImmutableRevisionBodyIsReusableAcrossGitMirrors(t *testing.T) {
 	if string(after) != string(before) {
 		t.Fatalf("reusing immutable body rewrote metadata\nbefore: %s\nafter: %s", before, after)
 	}
-	if _, err := extpacks.DiscoverLockedContent(nil); err != nil {
+	if _, err := extpacks.DiscoverLockedContent(t.Context(), nil); err != nil {
 		t.Fatalf("discover mirrored lock against reused body: %v", err)
 	}
 }
@@ -277,7 +277,7 @@ func TestCachedBodyMetadataRejectsUnknownFields(t *testing.T) {
 	testutil.FailErr(t, "read metadata", err)
 	data = []byte(strings.TrimSuffix(strings.TrimSpace(string(data)), "}") + ",\n  \"unexpected\": true\n}\n")
 	testutil.FailErr(t, "write unknown metadata field", os.WriteFile(metaPath, data, 0o600))
-	found, err := extpacks.DiscoverLockedContent(nil)
+	found, err := extpacks.DiscoverLockedContent(t.Context(), nil)
 	testutil.FailErr(t, "DiscoverLockedContent", err)
 	corrupt := findPack(t, found, "acme/metadata")
 	if corrupt.OmitReason != extpacks.BlockedIntegrity {
@@ -344,7 +344,7 @@ func TestLockedReleaseRejectsStaleIntent(t *testing.T) {
 	row.Version = "^2.0.0"
 	desired.Packs = []extpacks.DesiredPack{row}
 	writeDesiredForTest(t, desiredPath, desired)
-	if _, err := extpacks.DiscoverLockedContent(nil); err == nil || !strings.Contains(err.Error(), "does not admit locked version") {
+	if _, err := extpacks.DiscoverLockedContent(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "does not admit locked version") {
 		t.Fatalf("stale desired/lock error = %v", err)
 	}
 }

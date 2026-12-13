@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/workcount"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -85,6 +86,8 @@ func (s *Activity) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	heartbeat := time.NewTicker(interval)
 	defer heartbeat.Stop()
+	tick := workcount.StartPeriodic("api.Activity.handleEvents", interval)
+	defer tick.Stop()
 	burst := events.NewBurstEnd()
 	defer burst.Stop()
 
@@ -114,6 +117,7 @@ func (s *Activity) handleEvents(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 			burst.Ended()
 		case <-heartbeat.C:
+			tick.Wake()
 			if _, err := fmt.Fprintf(w, ": ping\n\n"); err != nil {
 				return
 			}

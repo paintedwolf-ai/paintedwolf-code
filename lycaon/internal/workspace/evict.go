@@ -104,6 +104,7 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err := markSnapshotComplete(enginepaths.MetaDirForBranchRoot(binding.Root)); err != nil {
 		return SandboxLayout{}, err
 	}
+	m.advanceIncarnation(binding.Root)
 	TouchBranchUse(binding.Root)
 	return layout, nil
 }

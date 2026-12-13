@@ -100,12 +100,6 @@
     visibility 0s linear var(--den-stage-fade-duration);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .den-shell-workspace-veil,
-  .den-shell-workspace-veil--hidden {
-    transition: none;
-  }
-}
 
 .den-shell-stage-host .den-shell-stage {
   position: relative;

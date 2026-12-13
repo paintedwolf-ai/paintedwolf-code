@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { flushScrollportFrameForTests } from "./scrollport-frame.ts";
 import {
   bindScrollportNativeInput,
+  setScrollportTailPolicy,
   unbindScrollportMotion,
 } from "./scrollport-motion.ts";
 import {
@@ -46,6 +47,27 @@ describe("ScrollportMotion layout reads under direct input", () => {
     flush(4, 0);
 
     expect(fixture.scrollHeightReads()).toBe(0);
+  });
+
+  it.each([
+    { premeasured: false, nativeClamp: false },
+    { premeasured: true, nativeClamp: false },
+    { premeasured: false, nativeClamp: true },
+    { premeasured: true, nativeClamp: true },
+  ])("bounds a growing transcript on its first wheel resize, %j", ({ premeasured, nativeClamp }) => {
+    stubAnimationFrames();
+    const { host, motion, viewport } = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
+    setScrollportTailPolicy(host, { resolveTail: (natural) => natural });
+    if (premeasured) expect(motion.extent.tailOffsetY()).toBe(1325);
+    motion.input.noteNativeInput("wheel");
+    for (const height of [700, 775, 875]) {
+      Object.defineProperty(viewport, "clientHeight", { value: height, configurable: true });
+      if (nativeClamp) viewport.scrollTop = 2000 - height;
+      motion.notifyLayoutMutated();
+      expect(viewport.scrollTop).toBe(2000 - height);
+      expect(extentHoldPx(viewport)).toBe(0);
+    }
+    unbindScrollportMotion(host);
   });
 
   it("keeps one settle timer and one quiet timer through a wheel stream", () => {

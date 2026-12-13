@@ -1,4 +1,4 @@
-"""Real installed-product drivers for input/app-menu-and-shortcuts and notifications/delivery-and-replacement."""
+"""Real installed-product drivers for input/app-menu-and-shortcuts."""
 from __future__ import annotations
 
 import os
@@ -14,7 +14,6 @@ from .x11 import ownership as _x11_ownership
 
 MENU_AND_NOTIFICATION_CASES = frozenset({
     ("input", "app-menu-and-shortcuts"),
-    ("notifications", "delivery-and-replacement"),
 })
 
 _MENU_TRIGGER_NAMES = ("App menu", "Application menu", "Menu")
@@ -443,32 +442,6 @@ def _is_session_locked(env: dict[str, str], session: dict) -> bool:
     return False
 
 
-def _check_notification_bus_owner(env: dict[str, str], gdbus_bin: str) -> bool:
-    result = subprocess.run(
-        [
-            gdbus_bin,
-            "call",
-            "--session",
-            "--dest",
-            "org.freedesktop.DBus",
-            "--object-path",
-            "/org/freedesktop/DBus",
-            "--method",
-            "org.freedesktop.DBus.NameHasOwner",
-            "org.freedesktop.Notifications",
-        ],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=env,
-        timeout=5,
-        check=False,
-    )
-    if result.returncode != 0:
-        return False
-    return "true" in result.stdout.decode("utf-8", errors="replace").lower()
-
-
 def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
     """Exercise the real installed app's App menu open and Escape dismissal via AT-SPI."""
     xdotool_bin = shutil.which("xdotool")
@@ -655,83 +628,7 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
     )
 
 
-def execute_notification_delivery_and_replacement(binding: dict, root: Path) -> dict:
-    """Observe org.freedesktop.Notifications alongside the real installed app.
-
-    Per Decisions 080/083:
-    - Never emits a test-originated gdbus Notify proxy.
-    - Launches the real InstalledApp, checks /health == 200, probes session D-Bus
-      ownership of org.freedesktop.Notifications, and honestly returns 'unverified'
-      until a real installed-app notification trigger is wired (while failing closed
-      on unhealthy app or incomplete capture).
-    """
-    observations: dict = {
-        "sub_assertions": {
-            "installed_app_launch_and_health": "not_run",
-            "notification_bus_service_present": "unverified",
-            "installed_app_notification_delivery_and_replacement": "unverified",
-        }
-    }
-    app = InstalledApp(binding)
-    status = "failed"
-    try:
-        with app:
-            observations["interactive_window"] = interactive_window(app)
-            health = app.request("GET", "/health")
-            observations["engine_health"] = health["status"]
-            if health["status"] != 200:
-                observations["sub_assertions"]["installed_app_launch_and_health"] = "failed"
-                raise CaseFailed(f"installed app engine /health returned {health['status']}")
-            observations["sub_assertions"]["installed_app_launch_and_health"] = "passed"
-
-            env = dict(os.environ)
-            env.update(session_environment(app.observations.get("session", {})))
-            env["LC_ALL"] = "C"
-
-            gdbus_bin = shutil.which("gdbus")
-            has_owner = _check_notification_bus_owner(env, gdbus_bin) if gdbus_bin else False
-            observations["notification_service_present"] = has_owner
-            observations["sub_assertions"]["notification_bus_service_present"] = (
-                "passed" if has_owner else "unverified: freedesktop-notifications-service-absent"
-            )
-
-        observations["reason"] = "installed-app-notification-trigger-not-yet-wired"
-        observations["sub_assertions"]["installed_app_notification_delivery_and_replacement"] = (
-            "unverified: installed-app-notification-trigger-not-yet-wired"
-        )
-        status = "unverified"
-    except CaseUnavailable as error:
-        observations["error_type"], observations["reason"] = type(error).__name__, str(error)
-        observations["failure_observations"] = getattr(error, "observations", {})
-        status = "unverified"
-    except (CaseFailed, OSError, ValueError) as error:
-        observations["error_type"], observations["reason"] = type(error).__name__, str(error)
-        observations["failure_observations"] = getattr(error, "observations", {})
-        status = "failed"
-    finally:
-        app.stop()
-        observations["desktop"] = app.observations
-
-    if status != "failed" and (
-        not app.observations.get("capture_complete") or app.observations.get("output_limit")
-    ):
-        status = "failed"
-        observations["reason"] = "installed-app-capture-incomplete-or-output-limit"
-
-    return retain(
-        binding,
-        "notifications",
-        "delivery-and-replacement",
-        root,
-        status,
-        observations,
-        app.streams(),
-    )
-
-
 def execute_menu_or_notification_case(binding: dict, capability: str, case: str, root: Path) -> dict:
     if (capability, case) == ("input", "app-menu-and-shortcuts"):
         return execute_app_menu_and_shortcuts(binding, root)
-    if (capability, case) == ("notifications", "delivery-and-replacement"):
-        return execute_notification_delivery_and_replacement(binding, root)
     return retain(binding, capability, case, root, "unverified", {"reason": "unknown-menu-or-notification-case"})

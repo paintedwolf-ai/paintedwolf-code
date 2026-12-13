@@ -100,11 +100,8 @@ type Config struct {
 	RetiredToContentContract map[string]string `yaml:"retired_to_content_contract"`
 	// HostProducedTools lists rule-plane tools without model schemas.
 	HostProducedTools []string `yaml:"host_produced_tools"`
-	// CommandActivity presents executions of operations that are not
-	// command language catalog commands in command activity rows.
-	CommandActivity map[string][]ActivityEntry `yaml:"command_activity"`
-	// CommandActivityDefaults presents executions no entry presents.
-	CommandActivityDefaults map[string]ActivityEntry `yaml:"command_activity_defaults"`
+	// CommandActivity presents executions in command activity rows.
+	CommandActivity CommandActivity `yaml:"command_activity"`
 	// RuntimeRegisteredPrefixes identify tools registered after boot.
 	RuntimeRegisteredPrefixes []string `yaml:"runtime_registered_prefixes"`
 }
@@ -152,6 +149,14 @@ func (c *Config) absorb(part Config) error {
 					return fmt.Errorf("%s declared in both manifests", key)
 				}
 			}
+		case reflect.Struct:
+			if src.IsZero() {
+				continue
+			}
+			if !dst.IsZero() {
+				return fmt.Errorf("%s declared in both manifests", into.Type().Field(i).Name)
+			}
+			dst.Set(src)
 		default:
 			return fmt.Errorf("unsupported manifest field kind %s", dst.Kind())
 		}

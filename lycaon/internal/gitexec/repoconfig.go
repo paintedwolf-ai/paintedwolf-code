@@ -141,19 +141,36 @@ func repoAuditCacheKey(repo gitrepo.Repo) (string, bool) {
 	return hex.EncodeToString(sum.Sum(nil)), needsAudit
 }
 
+// mayContainUnsafeRepoConfig is false only when the audit cannot refuse raw: every key the audit
+// refuses spells its section and variable names in the file, as config text never escapes them.
 func mayContainUnsafeRepoConfig(raw []byte) bool {
 	lower := strings.ToLower(string(raw))
-	return strings.Contains(lower, "gitproxy") ||
-		strings.Contains(lower, "filter") ||
-		(strings.Contains(lower, "merge") && strings.Contains(lower, "driver")) ||
-		strings.Contains(lower, "customtransfer") ||
-		strings.Contains(lower, "extension") ||
-		strings.Contains(lower, "include")
+	for _, key := range refusedFixedKeys {
+		section, variable, _ := strings.Cut(strings.ToLower(key), ".")
+		if strings.Contains(lower, section) && strings.Contains(lower, variable) {
+			return true
+		}
+	}
+	for _, family := range executableSubsectionFamilies {
+		if !strings.Contains(lower, strings.ToLower(family.Section)) {
+			continue
+		}
+		for _, variable := range family.Variables {
+			if strings.Contains(lower, strings.ToLower(variable)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // unsafeRepoConfigKeys reads repository-local key names.
 func (e execution) unsafeRepoConfigKeys(ctx context.Context, dir string) ([]string, error) {
 	bin, err := e.binaryPath()
+	if err != nil {
+		return nil, err
+	}
+	toolchain, err := toolchainEnv(bin)
 	if err != nil {
 		return nil, err
 	}
@@ -171,8 +188,7 @@ func (e execution) unsafeRepoConfigKeys(ctx context.Context, dir string) ([]stri
 			"GIT_CONFIG_NOSYSTEM=1",
 			"GIT_TERMINAL_PROMPT=0",
 			"GIT_PAGER=cat",
-			"GIT_EXEC_PATH=" + gitExecPath(bin),
-		}, bundledRuntimeEnv(bin)...),
+		}, toolchain...),
 	})
 	if err != nil {
 		return nil, err

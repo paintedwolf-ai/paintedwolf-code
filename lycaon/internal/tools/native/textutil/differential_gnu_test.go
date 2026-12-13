@@ -20,7 +20,8 @@ import (
 // macOS, the system utility on Linux. It must identify itself as GNU.
 func gnuTool(t *testing.T, name string) string {
 	t.Helper()
-	for _, candidate := range []string{"/opt/homebrew/bin/g" + name, "/usr/local/bin/g" + name, "/usr/bin/" + name, "/bin/" + name} {
+	// Ubuntu installs GNU coreutils beside uutils as /usr/bin/gnu<name>.
+	for _, candidate := range []string{"/opt/homebrew/bin/g" + name, "/usr/local/bin/g" + name, "/usr/bin/gnu" + name, "/usr/bin/" + name, "/bin/" + name} {
 		path, err := exec.LookPath(candidate)
 		if err != nil {
 			continue
@@ -30,7 +31,7 @@ func gnuTool(t *testing.T, name string) string {
 			return path
 		}
 	}
-	t.Fatalf("GNU %s is not installed (g%s on macOS, %s on Linux)", name, name, name)
+	t.Fatalf("GNU %s is not installed (g%s on macOS, %s or gnu%s on Linux)", name, name, name, name)
 	return ""
 }
 

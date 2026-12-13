@@ -7,23 +7,23 @@ import {
   messageLiveFieldsEqual,
 } from "../transcript/projection/messages-equal.ts";
 
-/** Pending rows per worker, keyed by row id. */
-const pendingByWorker = new Map<string, Map<string, Message>>();
+/** Pending rows per worker child session, keyed by row id. */
+const pendingBySession = new Map<string, Map<string, Message>>();
 let flushScheduled = false;
 let flushTarget: AppStore | undefined;
 let flushGeneration = 0;
 
 export function queueWorkerTranscriptPatch(
   appStore: AppStore,
-  workerId: string,
+  childSessionId: string,
   row: Message,
 ): boolean {
   const id = row.id?.trim();
   if (!id) return false;
-  let pending = pendingByWorker.get(workerId);
+  let pending = pendingBySession.get(childSessionId);
   if (!pending) {
     pending = new Map<string, Message>();
-    pendingByWorker.set(workerId, pending);
+    pendingBySession.set(childSessionId, pending);
   }
   const queued = pending.get(id);
   if (queued) {
@@ -32,7 +32,7 @@ export function queueWorkerTranscriptPatch(
     if (kept === queued || messageLiveFieldsEqual(queued, kept)) return false;
     pending.set(id, kept);
   } else {
-    const settled = appStore.state.workerTranscripts[workerId]?.rows.find(
+    const settled = appStore.state.workerTranscripts[childSessionId]?.rows.find(
       (m) => m.id === id,
     );
     if (settled) {
@@ -56,14 +56,14 @@ export function queueWorkerTranscriptPatch(
  */
 export function workerTranscriptRowsForDisplay(
   appStore: AppStore,
-  workerId: string,
+  childSessionId: string,
 ): readonly Message[] | undefined {
-  const id = workerId.trim();
+  const id = childSessionId.trim();
   if (!id) return undefined;
   const entry = appStore.state.workerTranscripts[id];
   if (entry?.window.hasTailGap) return contiguousWindowRows(entry.window);
   const settled = entry?.rows;
-  const pending = pendingByWorker.get(id);
+  const pending = pendingBySession.get(id);
   if (!pending?.size) return settled;
   const resident = new Set(settled?.map((row) => row.id));
   // Pending rows overlay the store without mutating it.
@@ -79,22 +79,22 @@ export function flushWorkerTranscriptCoalesce(appStore?: AppStore): void {
   flushGeneration += 1;
   flushScheduled = false;
   const store = appStore ?? flushTarget;
-  if (!store || pendingByWorker.size === 0) {
-    pendingByWorker.clear();
+  if (!store || pendingBySession.size === 0) {
+    pendingBySession.clear();
     flushTarget = undefined;
     return;
   }
-  for (const [workerId, rows] of pendingByWorker) {
-    store.actions.applyWorkerTranscriptRows(workerId, [...rows.values()]);
+  for (const [childSessionId, rows] of pendingBySession) {
+    store.actions.applyWorkerTranscriptRows(childSessionId, [...rows.values()]);
   }
-  pendingByWorker.clear();
+  pendingBySession.clear();
   flushTarget = undefined;
 }
 
 export function cancelWorkerTranscriptCoalesce(): void {
   flushGeneration += 1;
   flushScheduled = false;
-  pendingByWorker.clear();
+  pendingBySession.clear();
   flushTarget = undefined;
 }
 

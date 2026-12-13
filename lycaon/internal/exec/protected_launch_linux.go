@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/githelper"
 	"github.com/lycaon/lycaon/internal/launchbroker"
 	"github.com/lycaon/lycaon/internal/lineage"
 )
@@ -64,6 +65,12 @@ func init() {
 	lineage.SetPeerResolver(func(local, remote netip.AddrPort, handles []uint64) (int, uint64, bool) {
 		return resolveProtectedPeer(protectedState(), local, remote, handles)
 	})
+	// Git helper Unix peer verification inspects brokered descendants in the
+	// initial user namespace through the trusted launch broker when the engine
+	// runs inside the protected user namespace.
+	githelper.SetPeerIdentityVerifier(func(peer int, helper, gitBinary string, served githelper.ServedProcess) error {
+		return verifyProtectedGitHelper(protectedState(), peer, helper, gitBinary, served)
+	})
 }
 
 func resolveProtectedPeer(state protectedLaunch, local, remote netip.AddrPort, handles []uint64) (int, uint64, bool) {
@@ -84,6 +91,26 @@ func resolveProtectedPeer(state protectedLaunch, local, remote netip.AddrPort, h
 		}
 	}
 	return 0, 0, false
+}
+
+func verifyProtectedGitHelper(state protectedLaunch, peer int, helper, gitBinary string, served githelper.ServedProcess) error {
+	if !state.protected || state.err != nil || state.broker == nil {
+		return errors.New("git helper peer verification requires an active protected launch broker")
+	}
+	verified, err := launchbroker.VerifyGitHelper(state.broker, launchbroker.GitHelperQuery{
+		PeerPID:     peer,
+		ServedPID:   served.PID,
+		ServedStart: served.Start,
+		HelperPath:  helper,
+		GitBinary:   gitBinary,
+	})
+	if err != nil {
+		return err
+	}
+	if !verified {
+		return errors.New("git helper peer failed broker identity verification")
+	}
+	return nil
 }
 
 var protectedState = sync.OnceValue(func() protectedLaunch {

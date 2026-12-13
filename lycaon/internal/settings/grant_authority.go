@@ -1,10 +1,12 @@
 package settings
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostscope"
@@ -49,6 +51,11 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 		offers := withinReuse(g.packageCoordinateOffers(action, reuse, ownsCard, group), reuse)
 		return append(offers, g.hostResourceGroupOffers(action, false)...)
 	}
+	predicate := GrantPredicateForAction(action)
+	if action.Invocation.Tool == "write_root" && predicate.Pattern != "" {
+		offers := withinReuse(g.writeRootOffers(action, predicate.Pattern, ownsCard, reuse, group), reuse)
+		return append(offers, g.hostResourceGroupOffers(action, false)...)
+	}
 	// Exact-action reuse takes precedence over family ladders.
 	if reuse.Shape == gate.ReuseExactAction {
 		offers := withinReuse(exactActionGrantOffers(action, reuse, ownsCard, group), reuse)
@@ -59,13 +66,8 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 		offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
 		return append(offers, g.hostResourceGroupOffers(action, false)...)
 	}
-	predicate := GrantPredicateForAction(action)
 	if action.Invocation.Tool == "network" && opaqueEgressAction(action.Invocation.Args) && predicate.Pattern != "" {
 		offers := withinReuse(g.opaqueEgressOffers(action, predicate, ownsCard, reuse, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
-	}
-	if predicate.Category == ApprovalCategoryWriteRoot && predicate.Pattern != "" {
-		offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
 		return append(offers, g.hostResourceGroupOffers(action, false)...)
 	}
 	if gate.IsFilesystem(result.Decision.Primary) {
@@ -163,7 +165,7 @@ func (g *RuleApprovalGate) opaqueEgressOffers(action hitl.ProposedAction, family
 func deviceRungCategory(cat ApprovalCategory) bool {
 	switch cat {
 	case ApprovalCategoryHost, ApprovalCategoryMCP, ApprovalCategoryPath,
-		ApprovalCategoryWriteRoot, ApprovalCategoryHostResource:
+		ApprovalCategoryHostResource:
 		return true
 	default:
 		return false
@@ -209,9 +211,16 @@ func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule Appro
 	now := time.Now().UTC()
 	coverage := coverageForRule(rule)
 	idChat, idProject, idWitness, reaskWhen := bindPredicateOfferIdentity(action, rule, scope, witness)
+	predicate := hitl.ApprovalGrantPredicate{Category: string(rule.Category), Pattern: rule.Pattern}
+	if rule.Category == ApprovalCategoryHost {
+		hostSubj := hitl.HostSubjectFromPattern(rule.Pattern)
+		if hostSubj.Valid() {
+			predicate.Host = &hostSubj
+		}
+	}
 	grant := hitl.ApprovalGrant{
 		Scope:         scope,
-		Predicate:     hitl.ApprovalGrantPredicate{Category: string(rule.Category), Pattern: rule.Pattern},
+		Predicate:     predicate,
 		ChatSessionID: action.Scope.ChatSession(),
 		ProjectID:     action.Scope.ProjectID,
 		ProjectDir:    action.Scope.ProjectDir,
@@ -222,6 +231,8 @@ func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule Appro
 	}
 	var rung hitl.ApprovalOptionRung
 	switch scope {
+	case hitl.ApprovalGrantScopeOnce:
+		// Single-use permits are minted per call, never offered as a lease.
 	case hitl.ApprovalGrantScopeChat:
 		rung = hitl.ApprovalRungChat
 		grant.Title = hitl.TitleAllowForThisChat
@@ -253,9 +264,83 @@ func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule Appro
 }
 
 // deviceSpatialCategory is a machine-local subject: device scope matches the
-// named path or catalog ids on any project.
+// named catalog ids on any project.
 func deviceSpatialCategory(cat ApprovalCategory) bool {
-	return cat == ApprovalCategoryHostResource || cat == ApprovalCategoryWriteRoot
+	return cat == ApprovalCategoryHostResource
+}
+
+func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot string, mintsTimeRung bool, reuse gate.Reuse, group string) []hitl.ApprovalGrantOffer {
+	root := pathgrant.Canonical(rawRoot)
+	if root == "" {
+		root = strings.TrimSpace(rawRoot)
+	}
+	if root == "" {
+		return nil
+	}
+	subject := gate.ReusePredicate
+	if reuse.Shape == gate.ReuseExactAction {
+		subject = gate.ReuseExactAction
+	}
+	witness := hitl.BoundaryWitness(action.Execution.Contained)
+	makeOffer := func(scope hitl.ApprovalGrantScope) hitl.ApprovalGrantOffer {
+		now := time.Now().UTC()
+		idChat, idProject, idWitness := action.Scope.ChatSession(), action.Scope.ProjectID, witness
+		reaskWhen := "the destination, project, tool definition, or confinement changes"
+		if scope == hitl.ApprovalGrantScopeDevice {
+			idWitness = hitl.ApprovalGrantWitness{}
+			idChat, idProject = "", ""
+			reaskWhen = "a different write root is named"
+		}
+		pathPred := &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}
+		coverage := "writes within `" + root + "`"
+		grant := hitl.ApprovalGrant{
+			Scope:         scope,
+			Predicate:     hitl.ApprovalGrantPredicate{Category: string(ApprovalCategoryPath), Pattern: root, Path: pathPred},
+			ChatSessionID: action.Scope.ChatSession(),
+			ProjectID:     action.Scope.ProjectID,
+			ProjectDir:    action.Scope.ProjectDir,
+			Coverage:      coverage,
+			GrantedAt:     now,
+			Witness:       idWitness,
+			ReaskWhen:     reaskWhen,
+		}
+		var rung hitl.ApprovalOptionRung
+		switch scope {
+		case hitl.ApprovalGrantScopeOnce:
+			// Single-use permits are minted per call, never offered as a lease.
+		case hitl.ApprovalGrantScopeChat:
+			rung = hitl.ApprovalRungChat
+			grant.Title = hitl.TitleAllowForThisChat
+			grant.ExpiresWhen = hitl.ExpiresWhenChatDeleted
+		case hitl.ApprovalGrantScopeProject:
+			rung = hitl.ApprovalRungProject
+			expires := now.Add(hitl.ProjectLeaseDuration)
+			grant.Title = hitl.TitleAllowForThisProject
+			grant.ExpiresAt = &expires
+			grant.ExpiresWhen = hitl.ExpiresIn7DaysOrRevoked
+		case hitl.ApprovalGrantScopeDevice:
+			rung = hitl.ApprovalRungDevice
+			expires := now.Add(hitl.DeviceLeaseDuration)
+			grant.Title = hitl.TitleAllowOnThisDevice
+			grant.ExpiresAt = &expires
+			grant.ExpiresWhen = hitl.ExpiresIn30DaysOrRevoked
+			grant.ChatSessionID = ""
+		}
+		grant.ID = hitl.ApprovalGrantID(scope, string(ApprovalCategoryPath), root, idChat, idProject, idWitness, nil)
+		return hitl.ApprovalGrantOffer{
+			ID: grant.ID, Rung: rung, Scope: scope, Group: group, Title: grant.Title, Coverage: coverage,
+			ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Subject: subject, Grant: grant,
+		}
+	}
+	offers := make([]hitl.ApprovalGrantOffer, 0, 3)
+	if mintsTimeRung {
+		day := hitl.DayRung(makeOffer(dayCarrierScope(reuse, action)))
+		day.Group = group
+		offers = append(offers, day)
+	}
+	offers = append(offers, makeOffer(hitl.ApprovalGrantScopeChat))
+	durable := makeOffer(durableSlotScope(ApprovalCategoryPath, reuse))
+	return append(offers, durableSlotOffer(durable, action, reuse))
 }
 
 // bindPredicateOfferIdentity sets grant-id bindings for one predicate offer.
@@ -280,18 +365,12 @@ func bindPredicateOfferIdentity(
 		default:
 			reaskWhen = "a different host resource is named or the chat is deleted"
 		}
-	case ApprovalCategoryWriteRoot:
-		if scope == hitl.ApprovalGrantScopeDevice {
-			idWitness = hitl.ApprovalGrantWitness{}
-			idChat, idProject = "", ""
-			reaskWhen = "a different write root is named"
-		}
 	case ApprovalCategoryAgentPolicy:
 		idWitness = hitl.ApprovalGrantWitness{}
 		reaskWhen = "a change reaches agent-policy files outside this approval or the chat is deleted"
 	case ApprovalCategoryTool, ApprovalCategoryCommand, ApprovalCategoryMCP, ApprovalCategoryPath,
 		ApprovalCategoryHost, ApprovalCategorySocketPath, ApprovalCategorySecret, ApprovalCategorySecretRedact,
-		ApprovalCategoryActionSet, ApprovalCategoryPackageCoordinate:
+		ApprovalCategoryActionSet, ApprovalCategoryPackageCoordinate, ApprovalCategoryLocalPort, legacyCategoryWriteRoot:
 	}
 	return idChat, idProject, idWitness, reaskWhen
 }
@@ -306,8 +385,6 @@ func coverageForRule(rule ApprovalRule) string {
 		return "operations on the exact path `" + rule.Pattern + "`"
 	case ApprovalCategoryMCP:
 		return "the `" + rule.Pattern + "` MCP action"
-	case ApprovalCategoryWriteRoot:
-		return "writes within `" + rule.Pattern + "`"
 	case ApprovalCategoryAgentPolicy:
 		return agentPolicyCoverage(rule.Pattern)
 	case ApprovalCategoryHostResource:
@@ -331,22 +408,63 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 			return false, err
 		}
 	}
-	// Boundary capabilities store leases in their dedicated runtimes.
-	if grant.Predicate.Category == hitl.ApprovalGrantCategorySocketCapability ||
-		grant.Predicate.Category == hitl.ApprovalGrantCategoryDirectIP {
-		return false, nil
+	if grant.Predicate.Category == hitl.ApprovalGrantCategoryLocalPort {
+		if grant.Predicate.LocalPort == nil || !grant.Predicate.LocalPort.Valid() {
+			return false, fmt.Errorf("local_port grant requires a valid local_port predicate")
+		}
+	}
+	if grant.Predicate.Category == hitl.ApprovalGrantCategorySocketPath || grant.Predicate.Category == hitl.ApprovalGrantCategorySocketCapability {
+		for _, target := range grant.SocketTargets() {
+			if err := target.Binding.ValidateShape(); err != nil {
+				return false, err
+			}
+			if !grant.Unavailable && grant.Scope != hitl.ApprovalGrantScopeOnce {
+				if err := confine.RevalidateSocketGrant(confine.SocketGrant{
+					ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding,
+				}); err != nil {
+					return false, err
+				}
+			}
+		}
+	}
+	if grant.Predicate.Category == hitl.ApprovalGrantCategoryDirectIP {
+		// Direct-IP grants never reach the durable approvals.yaml store.
+		if grant.Scope != hitl.ApprovalGrantScopeChat && grant.Scope != hitl.ApprovalGrantScopeOnce {
+			return false, nil
+		}
+		if grant.Predicate.DirectIP == nil || !grant.Predicate.DirectIP.Valid() {
+			return false, fmt.Errorf("direct_ip grant requires a valid direct_ip predicate")
+		}
+	}
+	if grant.Predicate.Category == hitl.ApprovalGrantCategoryControlPlane {
+		if grant.Scope != hitl.ApprovalGrantScopeOnce || grant.Predicate.ControlPlane == nil || !grant.Predicate.ControlPlane.Valid() {
+			return false, fmt.Errorf("control_plane grant must be a valid once grant")
+		}
+	}
+	if grant.Predicate.Category == hitl.ApprovalGrantCategoryHost && grant.Predicate.Host == nil && strings.TrimSpace(grant.Predicate.Pattern) != "" {
+		hostSubj := hitl.HostSubjectFromPattern(grant.Predicate.Pattern)
+		if hostSubj.Valid() {
+			grant.Predicate.Host = &hostSubj
+		}
+	}
+	if grant.Scope == hitl.ApprovalGrantScopeOnce {
+		return g.grants.putOnce(grant)
 	}
 	grant = canonicalizePathGrant(grant)
 	grant.ExpiresAt = grant.ResolveExpiry(time.Now())
 	if grant.Scope == hitl.ApprovalGrantScopeChat {
 		return g.grants.put(grant), nil
 	}
+	if g.store == nil {
+		return false, fmt.Errorf("durable approval store is not configured")
+	}
 	persisted := ApprovalGrant{
 		ID: grant.ID, Scope: grant.Scope, Category: ApprovalCategory(grant.Predicate.Category),
 		Pattern: grant.Predicate.Pattern, ProjectID: grant.ProjectID, ProjectDir: grant.ProjectDir, Title: grant.Title,
 		Coverage: grant.Coverage, GrantedAt: grant.GrantedAt, ExpiresAt: grant.ExpiresAt,
 		ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Witness: grant.Witness,
-		GrantedPath:  grant.GrantedPath,
+		Path:         clonePathPredicate(grant.Predicate.Path),
+		LocalPort:    grant.Predicate.LocalPort.Clone(),
 		ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding, Unavailable: grant.Unavailable, Source: grant.Source,
 		OwnerOperationID:    grant.OwnerOperationID,
 		GrantedByPersonID:   grant.GrantedByPersonID,
@@ -362,21 +480,102 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 }
 
 func canonicalizePathGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
-	if grant.GrantedPath != nil && strings.TrimSpace(grant.GrantedPath.Path) != "" {
-		cp := *grant.GrantedPath
+	if grant.Predicate.Path != nil && strings.TrimSpace(grant.Predicate.Path.Path) != "" {
+		cp := *grant.Predicate.Path
 		if canonical := pathgrant.Canonical(cp.Path); canonical != "" {
 			cp.Path = canonical
-		}
-		grant.GrantedPath = &cp
-	}
-	switch ApprovalCategory(grant.Predicate.Category) {
-	case ApprovalCategoryWriteRoot, ApprovalCategoryPath:
-		if canonical := resolveGrantPath(grant.Predicate.Pattern, grant.ProjectDir); canonical != "" {
 			grant.Predicate.Pattern = canonical
 		}
-	default:
+		grant.Predicate.Path = &cp
+		return grant
+	}
+	if ApprovalCategory(grant.Predicate.Category) == ApprovalCategoryPath {
+		if canonical := resolveGrantPath(grant.Predicate.Pattern, grant.ProjectDir); canonical != "" {
+			grant.Predicate.Pattern = canonical
+			grant.Predicate.Path = &pathgrant.Path{Path: canonical, Access: pathgrant.AccessWrite, Tree: false}
+		}
 	}
 	return grant
+}
+
+// PathGrants returns every active path grant visible to session and project,
+// combining chat leases from sessionGrants with durable leases from approvals.yaml.
+func (g *RuleApprovalGate) PathGrants(session, project string) []pathgrant.Path {
+	if g == nil {
+		return nil
+	}
+	session = strings.TrimSpace(session)
+	project = strings.TrimSpace(project)
+	var out []pathgrant.Path
+	if g.grants != nil && session != "" {
+		for _, grant := range g.grants.live(session) {
+			if grant.Predicate.Category != string(ApprovalCategoryPath) || grant.Predicate.Path == nil || grant.Predicate.Path.Path == "" {
+				continue
+			}
+			if project != "" && grant.ProjectID != "" && grant.ProjectID != project {
+				continue
+			}
+			out = append(out, *grant.Predicate.Path)
+		}
+	}
+	if g.store != nil {
+		for _, grant := range g.store.GlobalGrants() {
+			if grant.Category != ApprovalCategoryPath || grant.Path == nil || grant.Path.Path == "" {
+				continue
+			}
+			switch grant.Scope {
+			case hitl.ApprovalGrantScopeDevice:
+				out = append(out, *grant.Path)
+			case hitl.ApprovalGrantScopeProject:
+				if project != "" && grant.ProjectID == project {
+					out = append(out, *grant.Path)
+				}
+			case hitl.ApprovalGrantScopeOnce, hitl.ApprovalGrantScopeChat:
+				// Single-use and chat grants are read from the session store.
+			}
+		}
+	}
+	return out
+}
+
+// PortGrants returns every active local_port grant visible to session and project,
+// combining chat leases from sessionGrants with durable leases from approvals.yaml.
+func (g *RuleApprovalGate) PortGrants(session, project string) []hitl.LocalPort {
+	if g == nil {
+		return nil
+	}
+	session = strings.TrimSpace(session)
+	project = strings.TrimSpace(project)
+	var out []hitl.LocalPort
+	if g.grants != nil && session != "" {
+		for _, grant := range g.grants.live(session) {
+			if grant.Predicate.Category != string(ApprovalCategoryLocalPort) || grant.Predicate.LocalPort == nil || !grant.Predicate.LocalPort.Valid() {
+				continue
+			}
+			if project != "" && grant.ProjectID != "" && grant.ProjectID != project {
+				continue
+			}
+			out = append(out, *grant.Predicate.LocalPort)
+		}
+	}
+	if g.store != nil {
+		for _, grant := range g.store.GlobalGrants() {
+			if grant.Category != ApprovalCategoryLocalPort || grant.LocalPort == nil || !grant.LocalPort.Valid() {
+				continue
+			}
+			switch grant.Scope {
+			case hitl.ApprovalGrantScopeDevice:
+				out = append(out, *grant.LocalPort)
+			case hitl.ApprovalGrantScopeProject:
+				if project != "" && grant.ProjectID == project {
+					out = append(out, *grant.LocalPort)
+				}
+			case hitl.ApprovalGrantScopeOnce, hitl.ApprovalGrantScopeChat:
+				// Single-use and chat grants are read from the session store.
+			}
+		}
+	}
+	return out
 }
 
 // approvalScopeRef resolves the settings layer an action is evaluated against.
@@ -408,40 +607,158 @@ func (g *RuleApprovalGate) HostResourceLeaseCovers(action hitl.ProposedAction) b
 }
 
 func (g *RuleApprovalGate) RevokeGrant(id string) (bool, error) {
+	revokedOnce := g.grants != nil && g.grants.revokeOnceByID(id, "")
 	if g.grants != nil && g.grants.revoke(id) {
 		return true, nil
 	}
-	return g.store.RevokeGlobalGrant(id)
+	if g.store == nil {
+		return revokedOnce, nil
+	}
+	revokedDurable, err := g.store.RevokeGlobalGrant(id)
+	return revokedOnce || revokedDurable, err
 }
 
 func (g *RuleApprovalGate) RevokeGrantInstalledBy(id, operationID string) (bool, error) {
+	revokedOnce := g.grants != nil && g.grants.revokeOnceByID(id, operationID)
 	if g.grants != nil && g.grants.revokeInstalledBy(id, operationID) {
 		return true, nil
 	}
-	return g.store.RevokeGlobalGrantInstalledBy(id, operationID)
+	if g.store == nil {
+		return revokedOnce, nil
+	}
+	revokedDurable, err := g.store.RevokeGlobalGrantInstalledBy(id, operationID)
+	return revokedOnce || revokedDurable, err
 }
 
 // ListGrants returns chat and durable leases visible to a chat.
 func (g *RuleApprovalGate) ListGrants(chatSessionID string) []hitl.ApprovalGrant {
 	var out []hitl.ApprovalGrant
-	if chatSessionID == "" {
-		out = g.grants.liveAll()
-	} else {
-		out = g.grants.live(chatSessionID)
+	if g.grants != nil {
+		if chatSessionID == "" {
+			out = g.grants.liveAll()
+		} else {
+			out = g.grants.live(chatSessionID)
+		}
 	}
-	for _, grant := range g.store.GlobalGrants() {
-		out = append(out, grant.ToDomain())
+	if g.store != nil {
+		for _, grant := range g.store.GlobalGrants() {
+			out = append(out, grant.ToDomain())
+		}
 	}
 	return out
 }
 
+// FindGrantByID locates an active chat or durable grant by id.
+func (g *RuleApprovalGate) FindGrantByID(id string) (hitl.ApprovalGrant, bool) {
+	if g == nil || strings.TrimSpace(id) == "" {
+		return hitl.ApprovalGrant{}, false
+	}
+	if g.grants != nil {
+		if grant, ok := g.grants.findByID(id); ok {
+			return grant, true
+		}
+	}
+	if g.store != nil {
+		for _, grant := range g.store.GlobalGrants() {
+			if grant.ID == id {
+				return grant.ToDomain(), true
+			}
+		}
+	}
+	return hitl.ApprovalGrant{}, false
+}
+
+func (g *RuleApprovalGate) RestoreUnavailableSocketGrant(grant hitl.ApprovalGrant) bool {
+	if g == nil || g.grants == nil {
+		return false
+	}
+	return g.grants.restoreUnavailableSocketGrant(grant)
+}
+
+func (g *RuleApprovalGate) RetireSocketGrant(chatSessionID, grantID, bindingKey string) {
+	if g == nil || g.grants == nil {
+		return
+	}
+	g.grants.retireSocketGrant(chatSessionID, grantID, bindingKey)
+}
+
+func (g *RuleApprovalGate) HasOnceGrant(key string) bool {
+	if g == nil || g.grants == nil {
+		return false
+	}
+	return g.grants.hasOnce(key)
+}
+
+func (g *RuleApprovalGate) ConsumeOnceGrant(key string, check func(hitl.ApprovalGrant) error) (hitl.ApprovalGrant, bool, error) {
+	if g == nil || g.grants == nil {
+		return hitl.ApprovalGrant{}, false, nil
+	}
+	return g.grants.consumeOnce(key, check)
+}
+
+func (g *RuleApprovalGate) RevokeOnceGrantByKey(key string) bool {
+	if g == nil || g.grants == nil {
+		return false
+	}
+	return g.grants.revokeOnceByKey(key)
+}
+
+func (g *RuleApprovalGate) ControlPlanePermit(identity confine.ControlPlaneInvocation, binding confine.ControlPlaneAccessBinding, actionDigest string) *confine.ControlPlanePermit {
+	if g == nil || g.grants == nil {
+		return nil
+	}
+	return g.grants.controlPlanePermit(identity, binding, actionDigest)
+}
+
+func (g *RuleApprovalGate) ReleaseRun(chatSessionID string) {
+	if g == nil || g.grants == nil {
+		return
+	}
+	g.grants.releaseOnce(chatSessionID, "")
+}
+
+func (g *RuleApprovalGate) ReleaseOnceCategory(chatSessionID, category string) {
+	if g == nil || g.grants == nil {
+		return
+	}
+	g.grants.releaseOnce(chatSessionID, category)
+}
+
+func (g *RuleApprovalGate) Close() {
+	if g == nil || g.grants == nil {
+		return
+	}
+	g.grants.close()
+}
+
+var _ hitl.CapabilityGrantStore = (*RuleApprovalGate)(nil)
+
 func (grant ApprovalGrant) ToDomain() hitl.ApprovalGrant {
+	predicate := hitl.ApprovalGrantPredicate{
+		Category:  string(grant.Category),
+		Pattern:   grant.Pattern,
+		Path:      clonePathPredicate(grant.Path),
+		LocalPort: grant.LocalPort.Clone(),
+	}
+	if grant.Category == ApprovalCategoryHost && strings.TrimSpace(grant.Pattern) != "" {
+		hs := hitl.HostSubjectFromPattern(grant.Pattern)
+		if hs.Valid() {
+			predicate.Host = &hs
+		}
+	}
+	if grant.Category == ApprovalCategorySocketPath && strings.TrimSpace(grant.ApprovedPath) != "" && strings.TrimSpace(grant.ResolvedPath) != "" {
+		predicate.Socket = &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{
+			ApprovedPath: strings.TrimSpace(grant.ApprovedPath),
+			ResolvedPath: strings.TrimSpace(grant.ResolvedPath),
+			Binding:      grant.Binding,
+		}}}
+	}
 	return hitl.ApprovalGrant{
 		ID: grant.ID, Scope: grant.Scope,
-		Predicate: hitl.ApprovalGrantPredicate{Category: string(grant.Category), Pattern: grant.Pattern},
+		Predicate: predicate,
 		ProjectID: grant.ProjectID, ProjectDir: grant.ProjectDir, Title: grant.Title, Coverage: grant.Coverage,
 		GrantedAt: grant.GrantedAt, ExpiresAt: grant.ExpiresAt, ExpiresWhen: grant.ExpiresWhen,
-		ReaskWhen: grant.ReaskWhen, Witness: grant.Witness, GrantedPath: grant.GrantedPath,
+		ReaskWhen: grant.ReaskWhen, Witness: grant.Witness,
 		ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding, Unavailable: grant.Unavailable, Source: grant.Source,
 		OwnerOperationID:    grant.OwnerOperationID,
 		GrantedByPersonID:   grant.GrantedByPersonID,

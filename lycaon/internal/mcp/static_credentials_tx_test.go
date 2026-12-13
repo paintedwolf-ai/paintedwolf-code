@@ -29,7 +29,7 @@ func TestPreflightValidationRejectsCorruptRecordBeforeMutatingValidPendingRecord
 	store, err := NewStaticCredentialStoreForDir(stateDir)
 	testutil.FailErr(t, "open static store", err)
 	prevSnap := StaticCredentialSnapshot{Token: "alpha-prior-token"}
-	testutil.FailErr(t, "seed valid pending alpha", store.PutVerified("alpha", StaticCredentialRecord{
+	testutil.FailErr(t, "seed valid pending alpha", store.PutVerified(t.Context(), "alpha", StaticCredentialRecord{
 		Token:    "alpha-uncommitted-token",
 		Migrated: true,
 		PendingCommit: &PendingCredentialCommit{
@@ -172,7 +172,7 @@ func TestCommittedButVerificationFailedBoundaryForCreateUpdateDelete(t *testing.
 		if openErr != nil {
 			return nil, openErr
 		}
-		s.verifyDurable = func(credentialstore.Slot, string, string) error {
+		s.verifyDurable = func(context.Context, credentialstore.Slot, string, string) error {
 			return errors.New("injected durable verification failure")
 		}
 		return s, nil
@@ -330,12 +330,12 @@ func faultyStaticStore(failSetCall, failVerifyCall int) func(string) (*StaticCre
 			}
 			return s.store.Set(key, val)
 		}
-		s.verifyDurable = func(slot credentialstore.Slot, key, want string) error {
+		s.verifyDurable = func(ctx context.Context, slot credentialstore.Slot, key, want string) error {
 			verifyCalls++
 			if verifyCalls == failVerifyCall {
 				return errors.New("injected durable verification failure")
 			}
-			return credentialstore.VerifyDurable(slot, key, want)
+			return credentialstore.VerifyDurable(ctx, slot, key, want)
 		}
 		return s, nil
 	}
@@ -672,12 +672,12 @@ func TestSubprocessCrashAtPersistentPrefixBoundaries(t *testing.T) {
 					}
 					return s.store.Set(key, val)
 				}
-				s.verifyDurable = func(slot credentialstore.Slot, key, want string) error {
+				s.verifyDurable = func(ctx context.Context, slot credentialstore.Slot, key, want string) error {
 					verifyCalls++
 					if verifyCalls == failVerify {
 						return errors.New("subprocess verify failure")
 					}
-					return credentialstore.VerifyDurable(slot, key, want)
+					return credentialstore.VerifyDurable(ctx, slot, key, want)
 				}
 				return s, nil
 			}

@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/drivers/library"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/secretmatch"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Request is one scanner invocation carried over stdin.
@@ -110,7 +110,7 @@ func readRequestLine(ctx context.Context, lines *bufio.Reader) ([]byte, error) {
 }
 
 func writeResponse(output io.Writer, response Response) error {
-	payload, err := surveyjson.Marshal(response)
+	payload, err := literaljson.Marshal(response)
 	if err != nil {
 		return fmt.Errorf("encode scan worker response: %w", err)
 	}

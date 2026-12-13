@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -89,6 +90,13 @@ func TestDetachRootRemovesDetachedWatcherAndKeepsSurvivorLive(t *testing.T) {
 	}
 	if cov := repochange.Coverage(surviving); !cov.Watching || !cov.Complete {
 		t.Fatalf("surviving root coverage disrupted after peer detach: %+v", cov)
+	}
+
+	// Work scheduled with the project's roots before the detach, such as a
+	// structure warm, reaches the catalog after it with the departed root.
+	_ = sourcecatalog.Process().Directories.WarmNavigation(t.Context(), p.ID, sourcecatalog.Root{ID: detachedID, Path: detached})
+	if cov := repochange.Coverage(detached); cov.Watching {
+		t.Fatalf("catalog call holding the detached root reopened its watch: %+v", cov)
 	}
 
 	wsReq := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/source/workspace", nil)

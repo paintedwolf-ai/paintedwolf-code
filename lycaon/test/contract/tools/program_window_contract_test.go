@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -101,7 +102,10 @@ func TestSourceHistoryOverviewACCW02ProgramEffectsListSettled(t *testing.T) {
 
 	repochangetest.Acquire(t)
 	f := toolfixture.NewProgramFixture(t)
-	ledger := f.Seed.AttachLedger(t, sourceledger.Timing{})
+	// The settle period after the program exits ends on the test's signal, not
+	// on a real clock racing the read's settle budget.
+	settlePeriod := make(chan time.Time)
+	ledger := f.Seed.AttachLedger(t, sourceledger.Timing{After: func(time.Duration) <-chan time.Time { return settlePeriod }})
 	dir := f.Seed.Dir
 	gittest.Init(t, dir)
 	contractcheck.FailErr(t, "write tracked file", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o644))
@@ -122,13 +126,17 @@ func TestSourceHistoryOverviewACCW02ProgramEffectsListSettled(t *testing.T) {
 	if out.Status != 0 || out.SourceWindow == nil {
 		t.Fatalf("generator outcome = %+v", out)
 	}
-	for _, window := range ledger.Commands.OpenSessionWindows(tc.Identity.ProjectID, tc.Identity.SessionID) {
+	windows := ledger.Commands.OpenSessionWindows(tc.Identity.ProjectID, tc.Identity.SessionID)
+	for _, window := range windows {
 		if !window.Closing {
 			t.Fatalf("window %s still running after the program returned", window.ID)
 		}
-		testutil.AwaitClosed(t, "the program's window settles", window.Settled)
 	}
-	tool :=&survey.SourceHistoryTool{Boundary: f.Seed.Boundary}
+	close(settlePeriod)
+	for _, window := range windows {
+		testutil.AwaitClosed(t, "program window "+window.ID+" settles", window.Settled)
+	}
+	tool := &survey.SourceHistoryTool{Boundary: f.Seed.Boundary}
 	raw, err := tool.Run(t.Context(), map[string]any{}, tc)
 	contractcheck.FailErr(t, "source_history()", err)
 	var overview struct {

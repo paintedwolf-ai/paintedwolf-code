@@ -4,13 +4,16 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
@@ -209,8 +212,25 @@ func TestPolicyAdvisoryPersistenceUsesScreenedBytesAndAcknowledgesOnce(t *testin
 	}
 	messages, err := mgr.Coordinator.Guidance.TakePolicy(t.Context(), sess.ID)
 	testutil.FailErr(t, "take feedback", err)
-	if len(messages) != 1 || strings.Contains(messages[0].Content, "private-fixture") || !strings.Contains(messages[0].Content, "second") {
-		t.Fatalf("delivery lost screening or subjects: %#v", messages)
+	if len(messages) != 1 || strings.Contains(messages[0].Content, "private-fixture") {
+		t.Fatalf("delivery lost screening: %#v", messages)
+	}
+	var subjects []string
+	for _, part := range messages[0].ContentParts {
+		if strings.Contains(part.Content, "private-fixture") {
+			t.Fatalf("part %q kept unscreened bytes: %q", part.Source, part.Content)
+		}
+		if part.Source != api.ContentSourcePolicyFeedback {
+			continue
+		}
+		var entry guidance.PolicyFeedback
+		testutil.FailErr(t, "decode policy feedback entry", json.Unmarshal([]byte(part.Content), &entry))
+		if entry.Subject != nil {
+			subjects = append(subjects, entry.Subject.ID)
+		}
+	}
+	if !slices.Equal(subjects, []string{"first", "second"}) {
+		t.Fatalf("policy feedback entries carry subjects %q, want first and second", subjects)
 	}
 	stored, err := sessionStore.Transcript.GetMessage(t.Context(), sess.ID, messages[0].ID)
 	testutil.FailErr(t, "read stored feedback", err)

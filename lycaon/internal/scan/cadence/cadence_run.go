@@ -8,6 +8,7 @@ import (
 	"time"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // The broker bounds IO within each capture; these slots let another root make
@@ -21,6 +22,12 @@ func (c *Service) Run(ctx context.Context) error {
 	}
 	completed := make(chan string, cadenceDispatchConcurrency)
 	active := make(map[string]bool)
+	tick := workcount.StartPeriodic("scan/cadence.Service.Run", cadenceCfg(c).ReconcileInterval())
+	defer tick.Stop()
+	ctx = tick.Context(ctx)
+	// An idle reconcile reads active and due series, the next due time and the
+	// oldest dispatch heartbeat.
+	tick.DeclareStatements(4)
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	planner := seriesPlanner{c: c}
@@ -46,7 +53,8 @@ func (c *Service) Run(ctx context.Context) error {
 				}
 			}
 		}
-		delay := cadenceCfg(c).ReconcileInterval()
+		interval := cadenceCfg(c).ReconcileInterval()
+		delay := interval
 		if securityOn(c) {
 			delay = dispatcher.nextWake(ctx, delay)
 		}
@@ -58,6 +66,7 @@ func (c *Service) Run(ctx context.Context) error {
 		case <-seriesChanged:
 		case <-changed:
 		case <-timer.C:
+			tick.WakeAfter(delay, interval)
 		}
 		timer.Stop()
 	}

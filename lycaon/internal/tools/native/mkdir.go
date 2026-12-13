@@ -11,7 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // MkdirTool creates directories within write scope.
@@ -58,7 +58,7 @@ func (t *MkdirTool) Run(ctx context.Context, args map[string]any, tctx tools.Too
 		}
 		return "", err
 	}
-	raw, err := surveyjson.Marshal(resp)
+	raw, err := literaljson.Marshal(resp)
 	if err != nil {
 		return "", err
 	}

@@ -17,11 +17,24 @@
 #   read    — file content.
 #   write   — file mutation.
 #   command — command output.
-#   task    — worker dispatch.
 #   skill   — host-stamped skill projection.
 #
-# path_entry names what the tool's `path` argument addresses (file or
-# folder), so Den opens the right kind of entry from the argument fact.
+# path_entry names what the tool's `path` argument addresses. This file is
+# the source of each tool's value; its values come from
+# docs/openapi/vocab/NavigationEntryKind.yaml. Den's TOOL_PATH_ENTRY_KINDS is
+# generated from here, and a tool with no path_entry leaves its path's kind
+# to the host listing.
+#
+# chat_item marks a coordination tool that reaches the coordinator, and how
+# its call reads in the chat:
+#   note     — the sender keeps working.
+#   question — the sender stops until it is answered.
+# This field is the only definition of which tools reach the coordinator.
+# Codegen carries it to toolpresentation.ChatItems (Go); the coordinator's
+# spawn roster (SpawnAgentView.CheckIns, rendered by
+# implement-spawn) and the worker's worker_check_ins reader fact (rendered by
+# worker-task-assignment) look it up against each agent's resolved tools.
+# A new tool of this kind needs only its entry here.
 #
 # Visible calls form activity spans. activity weights each span's headline:
 #   incidental — bookkeeping that should not rename substantive work.
@@ -30,6 +43,10 @@
 #   defining   — consequential work that should readily headline a span.
 #
 # Result visibility remains dynamic on the wire.
+#
+# retired_presented_as maps a retired tool that saved transcripts still carry
+# to the successor whose presentation its calls use. The successor must be the
+# one schemas/agent-public-retirements.json records for it.
 
 # Ordered arg keys tried when a tool has no entry-specific title_keys match.
 fallback_title_keys:
@@ -49,6 +66,9 @@ fallback_title_keys:
   - tools
   - paths
   - refs
+
+retired_presented_as:
+  delegate_dispatch: task
 
 tools:
   instruct_worker:
@@ -394,10 +414,12 @@ tools:
   message_coordinator:
     label: "Message coordinator"
     title_keys: [text]
+    chat_item: note
     activity: {headline: "messaging the coordinator", salience: supporting, role: coordination}
   request_decision:
     label: "Decision"
     title_keys: [question]
+    chat_item: question
     activity: {headline: "resolving decisions", salience: defining, role: coordination}
   request_tools:
     label: "Request tools"
@@ -457,8 +479,11 @@ tools:
     running_label: "Recalling…"
     activity: {headline: "recalling context", salience: supporting, role: investigation}
   task:
-    kind: task
+    label: "Start worker"
+    title_keys: [name]
+    title_fallback: "Worker"
     running_label: "Spawning worker…"
+    visibility: long_running
     activity: {headline: "delegating work", salience: defining, role: coordination}
   terminal_close:
     label: "Terminal session"

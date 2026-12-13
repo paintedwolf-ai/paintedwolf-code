@@ -83,22 +83,7 @@ func CanonicalCommandKey(tctx tools.ToolContext, args map[string]any) string {
 
 // commandEgressIdentity supplies the shared subject for posture, leases, and attribution.
 func commandEgressIdentity(tctx tools.ToolContext, toolName, commandLine string) confine.EgressCommand {
-	identity := confine.EgressCommand{
-		OwnedLoopbackPorts: append([]uint16(nil), tctx.Local.OwnedLoopbackPorts...),
-		SessionID:          tctx.Identity.SessionID,
-		RootSessionID:      tctx.ChatSessionID(),
-		ProjectID:          tctx.Identity.ProjectID,
-		ProjectDir:         tctx.ActiveRootPath(),
-		ToolCallID:         tctx.Identity.ToolCallID,
-		ActionID:           tctx.EffectActionID(),
-		ToolName:           toolName,
-		CommandLine:        commandLine,
-	}
-	if tctx.Files.PackageExecution != nil {
-		identity.DeclaredHosts = append([]string(nil), tctx.Files.PackageExecution.AllowedHosts...)
-		identity.ReducedPackageExecution = true
-	}
-	return identity
+	return tools.CommandEgressIdentity(tctx, toolName, commandLine)
 }
 
 // commandNetworkPosture is the ask-line in force for this dispatch.

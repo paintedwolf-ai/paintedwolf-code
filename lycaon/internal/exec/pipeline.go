@@ -137,13 +137,14 @@ func processEnvironment(opts ExecOpts, stageEnv map[string]string) ([]string, er
 			env = append(env, e)
 		}
 	}
+	var service []string
 	for _, e := range opts.ServiceEnv {
 		name, _, ok := strings.Cut(e, "=")
 		if _, exported := inline[name]; ok && !exported {
-			env = append(env, e)
+			service = append(service, e)
 		}
 	}
-	return env, nil
+	return overlayProcessEnv(env, service), nil
 }
 
 func configureStageCmdEnv(cmd *exec.Cmd, opts ExecOpts, stageEnv map[string]string) error {
@@ -437,7 +438,11 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 			return err
 		}
 		if started != nil {
-			started(wired[i].cmd.Process.Pid)
+			pid := wired[i].guard.servedPID()
+			if pid <= 0 {
+				pid = wired[i].cmd.Process.Pid
+			}
+			started(pid)
 		}
 	}
 	// Parent pipe handles must close after every stage starts.

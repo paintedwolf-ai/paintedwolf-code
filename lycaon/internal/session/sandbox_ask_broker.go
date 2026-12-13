@@ -84,7 +84,7 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 			return out, err
 		}
 		if final, ok := hitl.PreparedApprovalAnswer(ctx, &card.Action, card.Plan); ok {
-			if card.Plan.Subject.Kind == hitl.ApprovalSubjectReadPathSet || card.Plan.Subject.Kind == hitl.ApprovalSubjectWriteRootSet {
+			if card.Plan.Subject.Kind == hitl.ApprovalSubjectPathAccess && !preparedAnswerIsCurrentAction(final) {
 				return out, &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable, Data: map[string]any{"reason": "approval did not install authority"}}
 			}
 			return sandboxAskAnswer(final), nil
@@ -115,12 +115,25 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 		reservationID = req.ToolCallID
 	}
 	// Cards offering a single-use ("Allow once") rung are scoped to one action
-	// and must never be shared across invocations, while still preserving the
-	// same-invocation duplicate-tool-call guard via Begin(..., "", reservationID).
+	// and must never be registered as shared pending checkpoints for other
+	// invocations, while still joining an already-pending non-single-use review
+	// (such as a post-refusal review) and preserving duplicate-tool-call guards.
 	if planOffersSingleUse(card.Plan) {
-		begin, _ := req.Gate.Begin(req.InvokingSessionID, "", reservationID)
-		if begin == approvalstate.SandboxAskSkipToolCall {
+		unlock := req.Gate.LockPublish(req.InvokingSessionID, req.Key)
+		begin, existing := req.Gate.Begin(req.InvokingSessionID, req.Key, reservationID)
+		if begin == approvalstate.SandboxAskJoin && checkpointTerminal(ctx, req.Checkpoints, existing) {
+			req.Gate.FinishCheckpoint(req.InvokingSessionID, req.Key, existing)
+			begin, existing = req.Gate.Begin(req.InvokingSessionID, req.Key, reservationID)
+		}
+		unlock()
+		switch begin {
+		case approvalstate.SandboxAskSkipToolCall:
 			recordSandboxAskSuppressed(ctx, req, authzledger.AskSuppressedCauseDuplicateToolCall)
+			return out, nil
+		case approvalstate.SandboxAskJoin:
+			return settleSandboxAsk(ctx, req, existing, false)
+		case approvalstate.SandboxAskMint:
+		default:
 			return out, nil
 		}
 		if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {
@@ -183,6 +196,17 @@ func (req sandboxAskRequest) checkpoint(card sandboxAskCard) hitl.CheckpointRequ
 
 // planOffersSingleUse reports whether plan offers an "Allow once" option scoped
 // to a single invocation. Such cards must never be shared across invocations.
+func preparedAnswerIsCurrentAction(final *hitl.CheckpointResponse) bool {
+	if final == nil || final.Result == nil {
+		return false
+	}
+	switch strings.TrimSpace(final.Result.OptionID) {
+	case "path_access_once", "capabilities_once", "approve_once":
+		return true
+	}
+	return false
+}
+
 func planOffersSingleUse(plan *hitl.ApprovalPlan) bool {
 	if plan == nil {
 		return false

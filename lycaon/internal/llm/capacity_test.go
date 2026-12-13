@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
-	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 )
 
@@ -161,12 +160,8 @@ func TestCapacityGateCooldown(t *testing.T) {
 		t.Fatalf("429 must not open a cooldown: %v", err)
 	}
 
-	preparing := modelcall.WithResidentPreparation(t.Context(), func() {})
 	var seen []providerretry.RetryAttempt
-	ctx := providerretry.WithRetryObserver(preparing, func(a providerretry.RetryAttempt) {
-		if modelcall.HasResidentPreparation(preparing) {
-			t.Fatal("held resident during capacity wait")
-		}
+	ctx := providerretry.WithRetryObserver(t.Context(), func(a providerretry.RetryAttempt) {
 		seen = append(seen, a)
 	})
 	g.NoteFailure("together", "gpt-oss", &failure.ProviderOverloadedError{Status: 503})

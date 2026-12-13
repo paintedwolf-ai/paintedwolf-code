@@ -31,7 +31,7 @@ func Validate(
 	if eff == nil {
 		return nil, fmt.Errorf("extpacks: validate requires a resolved catalog")
 	}
-	content, err := DiscoverAllContent([]string{projectDir})
+	content, err := DiscoverAllContent(ctx, []string{projectDir})
 	if err != nil {
 		return nil, err
 	}

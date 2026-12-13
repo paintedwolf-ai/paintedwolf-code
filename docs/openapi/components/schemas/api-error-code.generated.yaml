@@ -200,6 +200,11 @@ components:
         - source_inventory_pending
         - source_trash_failed
         - source_unavailable
+        - worker_workspace_not_found
+        - worker_workspace_replaced
+        - worker_workspace_cleared
+        - worker_workspace_gone
+        - worker_workspace_volume_unavailable
         - provider_not_found
         - provider_in_use
         - provider_not_configured

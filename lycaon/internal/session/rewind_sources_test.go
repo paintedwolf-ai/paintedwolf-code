@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -357,19 +358,35 @@ func TestListenLeaseCovers(t *testing.T) {
 
 func TestLoopbackRuntimeIsIndependentFromListenRuntime(t *testing.T) {
 	t.Parallel()
+	approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "NewApprovalStoreAt", err)
+	gateStore := settings.NewRuleApprovalGate(approvalStore, settings.Sources{}).(*settings.RuleApprovalGate)
 	listen := approvalstate.NewSandboxPortGrantRuntime()
+	listen.SetPortGrantsSource(gateStore.PortGrants, approvalstate.PortDirectionListen)
 	connect := approvalstate.NewSandboxPortGrantRuntime()
-	listen.GrantChat("chat", []uint16{8123}, "listen", "cp1", nil)
+	connect.SetPortGrantsSource(gateStore.PortGrants, approvalstate.PortDirectionConnect)
+
+	_, err = gateStore.ApplyGrant(hitl.ApprovalGrant{
+		ID: "grant_listen", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8123 (listen)", LocalPort: &hitl.LocalPort{Port: 8123, Listen: true}},
+		Title:     hitl.TitleAllowForThisChat, Coverage: "listening on local port 8123",
+	})
+	testutil.FailErr(t, "ApplyGrant listen", err)
 	if granted, _ := connect.SessionPorts("chat"); granted {
 		t.Fatal("listener authority leaked into local client authority")
 	}
-	connect.GrantChat("chat", []uint16{8123}, "connect", "cp2", nil)
+	_, err = gateStore.ApplyGrant(hitl.ApprovalGrant{
+		ID: "grant_connect", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8123 (connect)", LocalPort: &hitl.LocalPort{Port: 8123, Connect: true}},
+		Title:     hitl.TitleAllowForThisChat, Coverage: "connecting to local port 8123",
+	})
+	testutil.FailErr(t, "ApplyGrant connect", err)
 	granted, ports := connect.SessionPorts("chat")
 	if !granted || len(ports) != 1 || ports[0] != 8123 {
 		t.Fatalf("loopback lease: granted=%v ports=%v", granted, ports)
 	}
-	if _, ok := connect.RevokeByID("connect"); !ok {
-		t.Fatal("loopback revoke failed")
+	if ok, err := gateStore.RevokeGrant("grant_connect"); err != nil || !ok {
+		t.Fatalf("loopback revoke failed: ok=%v err=%v", ok, err)
 	}
 	if granted, _ := listen.SessionPorts("chat"); !granted {
 		t.Fatal("connection revocation removed listener authority")

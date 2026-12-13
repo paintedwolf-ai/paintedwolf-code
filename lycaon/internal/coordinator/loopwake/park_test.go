@@ -405,3 +405,61 @@ func TestParkedPromotionSerializesAnInterruptionOrProgramEnd(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoveryKeepsUnacknowledgedProgramDelivery(t *testing.T) {
+	f := newParkFixture(t)
+	const other = "other-session"
+	testdbseed.InsertSession(t, f.database, other, testdbseed.DefaultProjectID)
+	for _, id := range []string{parkSession, other} {
+		_, err := f.store.Arm(t.Context(), awaitstore.Lease{
+			SessionID: id, ProjectID: testdbseed.DefaultProjectID,
+			Conditions: []awaitstore.Condition{{Kind: string(WaitTriggerProgramDone), ProgramID: id}},
+		})
+		testutil.FailErr(t, "arm parked program", err)
+	}
+	after := newParkFixtureOn(t, f.database)
+	t.Cleanup(func() { after.loop.ForgetSession(context.Background(), other) })
+	started := make(chan WaitDelivery, 2)
+	release := make(chan struct{})
+	acknowledge := sync.OnceFunc(func() { close(release) })
+	defer acknowledge()
+	deps := loopDepsForTest()
+	deps.RunWaitResume = func(ctx context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
+		started <- delivery
+		select {
+		case <-release:
+			return &promptresult.Result{}, delivery.Admitted()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	after.loop.SetDeps(deps)
+	// Hold the first admission open as recovery proceeds to the second program.
+	var programs int
+	var first WaitDelivery
+	after.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string) (string, error) {
+		programs++
+		if programs == 2 {
+			first = testutil.Receive(t, "first parked program's admission", started)
+		}
+		return "", nil
+	})
+	testutil.FailErr(t, "recover programs", RecoverWaitLeases(t.Context(), after.loop.Subscriptions, after.store))
+	if first.Pending == nil || !first.Pending() {
+		t.Fatalf("recovery replaced the first unacknowledged admission: %q", first.LeaseID)
+	}
+	second := testutil.Receive(t, "second parked program's admission", started)
+	if !second.Pending() || first.LeaseID == second.LeaseID {
+		t.Fatalf("recovery replaced a pending admission: %q, %q", first.LeaseID, second.LeaseID)
+	}
+	acknowledge()
+	after.loop.Turns.WaitForAsyncTurns(t.Context())
+	if len(started) != 0 {
+		t.Fatal("recovery started an extra admission")
+	}
+	pending, err := after.store.PendingAgentResumes(t.Context())
+	testutil.FailErr(t, "read pending admissions", err)
+	if len(pending) != 0 {
+		t.Fatalf("acknowledged admissions remain pending: %+v", pending)
+	}
+}

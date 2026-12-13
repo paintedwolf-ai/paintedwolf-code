@@ -714,11 +714,18 @@ func reserveExistingChatHourlyBudgetTx(ctx context.Context, tx *sql.Tx, sessionI
 	return err == nil, time.Time{}, err
 }
 
+// foldStandingName is the one definition of standing_watch_settings.name_folded,
+// the key of its (project_id, name_folded) unique index. Every write and the
+// uniqueness read derive the column from it.
+func foldStandingName(name string) string {
+	return strings.ToLower(strings.TrimSpace(name))
+}
+
 func checkUniqueStandingNameTx(ctx context.Context, tx *sql.Tx, projectID, name, excludeWatchID string) error {
 	var existingID string
 	err := tx.QueryRowContext(ctx,
 		`SELECT watch_id FROM standing_watch_settings WHERE project_id = ? AND name_folded = ? AND watch_id != ? LIMIT 1`,
-		projectID, strings.ToLower(strings.TrimSpace(name)), excludeWatchID).Scan(&existingID)
+		projectID, foldStandingName(name), excludeWatchID).Scan(&existingID)
 	if err == nil && existingID != "" {
 		return &NameTakenError{Name: name}
 	}
@@ -751,13 +758,6 @@ func cancelPendingAndQueuedRunsTx(ctx context.Context, tx *sql.Tx, watchID, nowS
 		}
 	}
 	return ids, nil
-}
-
-func mapStandingSQLiteErr(err error, name string) error {
-	if err != nil && strings.Contains(err.Error(), "standing_watch_settings.project_id, standing_watch_settings.name_folded") {
-		return &NameTakenError{Name: name}
-	}
-	return err
 }
 
 func sameOptionalCondition(a, b *awaitstore.Condition) bool {

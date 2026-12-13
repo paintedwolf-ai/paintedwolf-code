@@ -15,8 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/contactsheet"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/visual"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Recording is a drive recorded as a timeline: what the drive did, the archive a reader
@@ -271,7 +271,7 @@ func bracketingMask(samples []regionSample, masks []captureprojection.RasterMask
 // screenManifest screens every text the manifest carries: labels, URLs, console output,
 // error messages, and the names of elements that shifted.
 func screenManifest(ctx context.Context, h *HeldPage, m timelinearchive.Manifest) (timelinearchive.Manifest, error) {
-	raw, err := surveyjson.Marshal(m)
+	raw, err := literaljson.Marshal(m)
 	if err != nil {
 		return m, err
 	}

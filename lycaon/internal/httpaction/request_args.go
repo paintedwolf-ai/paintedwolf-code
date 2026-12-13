@@ -275,32 +275,3 @@ func durationArg(raw any) time.Duration {
 		return outboundhttp.DefaultTimeout
 	}
 }
-
-// parseUnixSocket validates the stated socket; the executor reviews it as
-// exact socket authority before the handler runs.
-func parseUnixSocket(raw any) (string, error) {
-	if raw == nil {
-		return "", nil
-	}
-	p, ok := raw.(string)
-	if !ok {
-		return "", fmt.Errorf("unix_socket must be a string")
-	}
-	p = strings.TrimSpace(p)
-	if p == "" {
-		return "", fmt.Errorf("unix_socket must name a socket path")
-	}
-	return p, nil
-}
-
-func parseHostHeader(raw any) (string, error) {
-	if raw == nil {
-		return "", nil
-	}
-	h, ok := raw.(string)
-	if !ok {
-		return "", fmt.Errorf("host_header must be a string")
-	}
-	h = strings.TrimSpace(h)
-	return h, nil
-}

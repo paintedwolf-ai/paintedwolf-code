@@ -10,12 +10,7 @@ import {
 } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Scrollport } from "./primitives/Scrollport.tsx";
-import type {
-  GitBranchEntry,
-  GitWorktreeEntry,
-  GitWorktreesView,
-  GitWorktreeView,
-} from "../api/types.ts";
+import type { GitBranchEntry, GitWorktreeView } from "../api/types.ts";
 import type { GitWorkspaceStatus } from "../chat/actions/git-workspace-status.ts";
 import type { WorktreeLandOutcome } from "../chat/actions/git-actions.ts";
 import type { AppStore } from "../store/app-state-model.ts";
@@ -44,9 +39,8 @@ export type GitCheckoutActions = {
   ) => Promise<GitWorktreeView>;
   onLandWorktree?: () => Promise<WorktreeLandOutcome>;
   onUnbindWorktree?: () => Promise<void>;
-  onListWorktrees?: (repoId: string) => Promise<GitWorktreesView | undefined>;
-  onSelectWorktree?: (repoId: string, entry: GitWorktreeEntry) => void | Promise<void>;
-  onClearWorktreePin?: (repoId: string, nextWorktreeId?: string) => void | Promise<void>;
+  /** Loads a repository's worktrees into the window's inventory. */
+  onLoadWorktrees?: (repoId: string) => Promise<void>;
   onOpenInFiles?: () => void;
 };
 
@@ -62,7 +56,6 @@ type Props = GitCheckoutActions & {
   menuOpen: boolean;
   onMenuOpenChange: (open: boolean) => void;
   onSelectWorktreeRepo: (repoId: string) => void;
-  onInspectionUnavailableChange?: (unavailable: boolean) => void;
   onInspectedTargetChange?: (
     target: { branchLabel: string; shortDir: string; isProjectCheckout: boolean } | undefined,
   ) => void;
@@ -126,28 +119,24 @@ export function GitCheckout(props: Props) {
   const inspection = useGitCheckoutWorktrees({
     get appStore() { return props.appStore; },
     projectId: () => props.projectId,
-    sessionId: () => props.sessionId,
     repoId: () => props.repoId,
     status: () => props.status,
     scopedWorktree,
     boundBranch,
     menuOpen: () => props.menuOpen,
-    get onListWorktrees() { return props.onListWorktrees; },
-    get onSelectWorktree() { return props.onSelectWorktree; },
-    get onClearWorktreePin() { return props.onClearWorktreePin; },
-    get onInspectionUnavailableChange() { return props.onInspectionUnavailableChange; },
+    get onLoadWorktrees() { return props.onLoadWorktrees; },
     get onInspectedTargetChange() { return props.onInspectedTargetChange; },
   });
   // Inspection stays available during running turns while mutations stay gated by busy().
   const triggerUnavailable = () =>
     (inspection.enabled() ? pending() : busy()) || !checkoutKnown() || !!loadError();
   const inspectedLinked = () => {
-    const row = inspection.inspectedRow();
+    const row = inspection.shownRow();
     return Boolean(row && !row.entry.is_project_checkout);
   };
-  const inspectingOtherCheckout = () => {
+  const showingOtherWorktree = () => {
     const wid = worktree()?.worktree_id?.trim();
-    const row = inspection.inspectedRow();
+    const row = inspection.shownRow();
     if (!scopedWorktree() || !row) return false;
     return wid ? row.entry.worktree_id !== wid : !row.entry.bound_to_session;
   };
@@ -156,7 +145,6 @@ export function GitCheckout(props: Props) {
   const canChangeBranch = () =>
     !busy() &&
     !bound() &&
-    !inspection.selection().unavailable &&
     checkoutKnown() &&
     !loadError() &&
     props.status?.available === true;
@@ -467,15 +455,15 @@ export function GitCheckout(props: Props) {
             }
           >
             <p data-testid="git-worktree-bound-summary">
-              <Show when={inspectingOtherCheckout()}>
+              <Show when={showingOtherWorktree()}>
                 Chat bound to <strong>{boundBranch()}</strong> ·{" "}
               </Show>
               Based on <strong>{worktree()?.base_branch}</strong> ·{" "}
               {commitLabel()} ahead · {worktree()?.behind_base ?? 0} behind
             </p>
             <p>
-              {inspectingOtherCheckout()
-                ? "Inspecting another checkout above leaves this chat's bound worktree unchanged."
+              {showingOtherWorktree()
+                ? "Showing another worktree above leaves this chat's worktree unchanged."
                 : "Changes and commits here belong to this chat's worktree."}
             </p>
           </Show>
@@ -533,14 +521,13 @@ export function GitCheckout(props: Props) {
           <Show when={inspection.enabled()}>
             <GitWorktreeSelector
               worktrees={inspection.worktrees()}
-              inspectedWorktreeId={inspection.selection().inspectedWorktreeId}
-              pinned={inspection.selection().pinned}
-              unavailable={inspection.selection().unavailable}
-              preservedSummary={inspection.selection().summary}
+              shownWorktreeId={inspection.choice().shownWorktreeId}
+              picked={inspection.choice().picked}
+              showDefaultLabel={inspection.showDefaultLabel()}
               loading={inspection.loading()}
               error={inspection.error()}
               onSelectWorktree={(entry) => inspection.selectWorktree(entry)}
-              onClearPin={() => inspection.clearPin()}
+              onShowDefault={() => inspection.showDefault()}
               onRetry={() => void inspection.refreshList()}
               onOpenInFiles={
                 props.onOpenInFiles

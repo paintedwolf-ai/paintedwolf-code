@@ -85,6 +85,7 @@ func (g *windowsGuard) wait(cmd *exec.Cmd) error {
 }
 
 func (g *windowsGuard) settledProcesses() int { return 0 }
+func (g *windowsGuard) servedPID() int        { return 0 }
 
 func (g *windowsGuard) kill(cmd *exec.Cmd) {
 	if g != nil && g.job != 0 {

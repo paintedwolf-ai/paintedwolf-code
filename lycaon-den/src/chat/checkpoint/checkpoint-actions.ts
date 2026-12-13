@@ -23,6 +23,7 @@ export async function resolveToolApproval(
   action: "approve" | "reject",
   options?: {
     optionId?: string;
+    pathRungs?: number[];
     guidance?: string;
     secrets?: PromptSecretReferencePart[];
   },
@@ -34,7 +35,12 @@ export async function resolveToolApproval(
       await resolveCheckpointWithPresence(checkpoint.sessionId, checkpoint.checkpointId, options.optionId);
       return;
     }
-    body = { kind: "tool_approval", action, option_id: options.optionId };
+    body = {
+      kind: "tool_approval",
+      action,
+      option_id: options.optionId,
+      ...(options.pathRungs?.length ? { path_rungs: options.pathRungs } : {}),
+    };
     try {
       await client.resolveCheckpoint(checkpoint.sessionId, checkpoint.checkpointId, body);
     } catch (error) {

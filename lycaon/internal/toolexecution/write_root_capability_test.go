@@ -3,8 +3,10 @@ package toolexecution
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -82,9 +84,64 @@ func TestRedirectReviewRefreshesAnExistingNarrowGrant(t *testing.T) {
 		t.Fatal("redirect asked for a broader root")
 		return PathPreflightResult{}, nil
 	})
-	tc, err := e.Boundary.ReviewRedirectRoot(t.Context(), tools.ToolContext{}, "redirect-effect", ">", target, parent)
+	subject, err := pathgrant.OutputRedirectSubject(target)
+	testutil.FailErr(t, "redirect subject", err)
+	tc, err := e.Boundary.ReviewRedirectRoot(t.Context(), tools.ToolContext{}, "redirect-effect", ">", subject)
 	testutil.FailErr(t, "refresh grant", err)
 	if len(tc.Files.GrantedWriteRoots) != 1 || tc.Files.GrantedWriteRoots[0] != target {
 		t.Fatalf("refreshed grants = %v", tc.Files.GrantedWriteRoots)
+	}
+}
+
+func TestRedirectReviewKeepsExactWriteGrantThroughSpawn(t *testing.T) {
+	parent := pathgrant.Canonical(t.TempDir())
+	target := filepath.Join(parent, "result")
+	e := NewExecutor(nil, nil, "")
+	e.Boundary.SetPathGrantsSource(func(string, string) []pathgrant.Path {
+		return []pathgrant.Path{{Path: target, Access: pathgrant.AccessWrite}}
+	})
+	calls := 0
+	e.Boundary.SetWriteRootPreflight(func(context.Context, string, map[string]any, tools.ToolContext, string) (PathPreflightResult, error) {
+		calls++
+		return PathPreflightResult{}, nil
+	})
+	write := func(path string) pathgrant.Subject {
+		return pathgrant.Subject{Path: path, Access: pathgrant.AccessWrite}
+	}
+	tc, err := e.Boundary.ReviewRedirectRoot(t.Context(), tools.ToolContext{}, "redirect-effect", ">", write(target))
+	testutil.FailErr(t, "review exact grant", err)
+	req, reject := tools.ConfineRequestForSpawn(t.Context(), tc, nil)
+	if reject != nil || len(req.GrantedWriteRoots) != 0 || !slices.Equal(req.GrantedWriteFiles, []string{target}) {
+		t.Fatalf("spawn scope roots=%v files=%v reject=%+v", req.GrantedWriteRoots, req.GrantedWriteFiles, reject)
+	}
+	if calls != 0 {
+		t.Fatal("exact target unexpectedly asked for broader authority")
+	}
+	_, _ = e.Boundary.ReviewRedirectRoot(t.Context(), tc, "other-effect", ">", write(filepath.Join(parent, "sibling")))
+	if calls != 1 {
+		t.Fatal("sibling must request independent authority")
+	}
+}
+
+func TestRedirectReviewCarriesSingleUseApprovalIntoSpawn(t *testing.T) {
+	parent := pathgrant.Canonical(t.TempDir())
+	target := filepath.Join(parent, "result")
+	e := NewExecutor(nil, nil, "")
+	e.Boundary.SetPathGrantsSource(func(string, string) []pathgrant.Path { return nil })
+	e.Boundary.SetWriteRootPreflight(func(context.Context, string, map[string]any, tools.ToolContext, string) (PathPreflightResult, error) {
+		return PathPreflightResult{
+			Authorized: true,
+			FileAccess: []pathgrant.Path{{Path: target, Access: pathgrant.AccessWrite}},
+		}, nil
+	})
+	tc, err := e.Boundary.ReviewRedirectRoot(t.Context(), tools.ToolContext{}, "redirect-effect", ">", pathgrant.Subject{Path: target, Access: pathgrant.AccessWrite})
+	testutil.FailErr(t, "review single-use write", err)
+	req, reject := tools.ConfineRequestForSpawn(t.Context(), tc, nil)
+	if reject != nil || !slices.Equal(req.GrantedWriteFiles, []string{target}) {
+		t.Fatalf("spawn files=%v reject=%+v", req.GrantedWriteFiles, reject)
+	}
+	tc.BeginInvocation()
+	if req, _ := tools.ConfineRequestForSpawn(t.Context(), tc, nil); len(req.GrantedWriteFiles) != 0 {
+		t.Fatalf("next call inherited single-use write: %v", req.GrantedWriteFiles)
 	}
 }

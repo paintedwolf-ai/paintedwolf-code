@@ -138,6 +138,8 @@ func approvalRecordInput(row StoredCheckpoint, status DecisionStatus) authzledge
 		rec.SelectedOptionID = row.Result.OptionID
 		rec.GrantIDs = append([]string(nil), row.Result.GrantIDs...)
 		switch row.Result.GrantScope {
+		case ApprovalGrantScopeOnce:
+			rec.GrantScope = authzledger.GrantScopeOnce
 		case ApprovalGrantScopeChat:
 			rec.GrantScope = authzledger.GrantScopeSession
 		case ApprovalGrantScopeProject, ApprovalGrantScopeDevice:

@@ -139,8 +139,7 @@
     "lycaon-den/src/components/blueprint/chat-blueprint-state.ts",
     "lycaon-den/src/components/chatview/chat-workflow-state.ts",
     "lycaon-den/src/chat/tool/tool-part-model.ts",
-    "lycaon-den/src/chat/worker/workers-model.ts",
-    "lycaon-den/src/chat/task/task-card-model.ts"
+    "lycaon-den/src/chat/worker/workers-model.ts"
   ],
   "display_only_files": [
     "lycaon-den/src/chat/markdown/markdown-output.ts"

@@ -6,14 +6,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// RedirectRootReview asks for a write root covering an output redirect.
-type RedirectRootReview func(ctx context.Context, tc tools.ToolContext, executionID, operator, path, root string) (tools.ToolContext, error)
+// RedirectRootReview asks for write authority covering an output redirect subject.
+type RedirectRootReview func(ctx context.Context, tc tools.ToolContext, executionID, operator string, subject pathgrant.Subject) (tools.ToolContext, error)
 
 // RedirectReadReview asks for read access to an input redirect or sourced script.
 type RedirectReadReview func(ctx context.Context, tc tools.ToolContext, operator, path string) (tools.ToolContext, error)
@@ -23,40 +24,48 @@ func (p *Publication) bindOutput(ctx context.Context, destination commandprogram
 	path := destination.Target.Value
 	tc := p.Tools
 	bound, err := p.Program.Paths.Bind(ctx, path, true)
-	if p.ReviewRoot == nil || !p.reviewable(err, path, true) {
-		return bound, tc, err
+	if err != nil && filepath.IsAbs(path) {
+		subject, subErr := pathgrant.OutputRedirectSubject(path)
+		if pathgrant.IsPathTooLong(subErr) {
+			return bound, tc, &toolrejection.ToolReject{
+				Code: isolation.CodePathTooLong,
+				Data: map[string]any{"path": path, "operator": destination.Redirect.Operator},
+			}
+		}
+		if p.ReviewRoot == nil || !p.reviewable(err, path, true) || subErr != nil {
+			return bound, tc, err
+		}
+		tc, err = p.ReviewRoot(ctx, tc, destination.Invocation.Identity.ExecutionID, destination.Redirect.Operator, subject)
+		if err != nil {
+			return bound, tc, err
+		}
+		return p.rebind(ctx, tc, subject.Path, true)
 	}
-	canonical := pathgrant.Canonical(path)
-	if canonical == "" {
-		return bound, tc, err
-	}
-	root, ok := redirectWriteRoot(canonical, destination.RequestedWriteRoots...)
-	if !ok {
-		return bound, tc, err
-	}
-	tc, err = p.ReviewRoot(ctx, tc, destination.Invocation.Identity.ExecutionID, destination.Redirect.Operator, canonical, root)
-	if err != nil {
-		return bound, tc, err
-	}
-	return p.rebind(ctx, tc, canonical, true)
+	return bound, tc, err
 }
 
 // bindInput carries reviewed read access into both the binding and the stream open.
 func (p *Publication) bindInput(ctx context.Context, operator, path string) (projectpaths.BoundPath, tools.ToolContext, error) {
 	tc := p.Tools
 	bound, err := p.Program.Paths.Bind(ctx, path, false)
-	if p.ReviewRead == nil || !p.reviewable(err, path, false) {
-		return bound, tc, err
+	if err != nil && filepath.IsAbs(path) {
+		subject, subErr := pathgrant.InputRedirectSubject(path)
+		if pathgrant.IsPathTooLong(subErr) {
+			return bound, tc, &toolrejection.ToolReject{
+				Code: isolation.CodePathTooLong,
+				Data: map[string]any{"path": path, "operator": operator},
+			}
+		}
+		if p.ReviewRead == nil || !p.reviewable(err, path, false) || subErr != nil {
+			return bound, tc, err
+		}
+		tc, err = p.ReviewRead(ctx, tc, operator, subject.Path)
+		if err != nil {
+			return bound, tc, err
+		}
+		return p.rebind(ctx, tc, subject.Path, false)
 	}
-	canonical := pathgrant.Canonical(path)
-	if canonical == "" {
-		return bound, tc, err
-	}
-	tc, err = p.ReviewRead(ctx, tc, operator, canonical)
-	if err != nil {
-		return bound, tc, err
-	}
-	return p.rebind(ctx, tc, canonical, false)
+	return bound, tc, err
 }
 
 // reviewable reports a refused absolute path outside the attached folders that
@@ -78,38 +87,4 @@ func (p *Publication) rebind(ctx context.Context, tc tools.ToolContext, path str
 	}
 	bound, err := frame.Bind(ctx, path, write)
 	return bound, tc, err
-}
-
-// redirectWriteRoot uses a valid declared root or the exact output path.
-func redirectWriteRoot(path string, requested ...string) (string, bool) {
-	subject := confine.ClassifyBlockedWrite(path)
-	switch subject.Kind {
-	case confine.WriteSubjectCredentialStore:
-		return subject.GrantPath, true
-	case confine.WriteSubjectKeyMaterial:
-		return path, true
-	case confine.WriteSubjectOrdinary:
-	default:
-		return "", false
-	}
-	var narrowest string
-	for _, root := range requested {
-		canonRoot := pathgrant.Canonical(root)
-		if canonRoot == "" || !pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: canonRoot, Access: pathgrant.AccessWrite, Tree: true}, path, pathgrant.AccessWrite) {
-			continue
-		}
-		if grantable(canonRoot) &&
-			(narrowest == "" || pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: narrowest, Access: pathgrant.AccessWrite, Tree: true}, canonRoot, pathgrant.AccessWrite)) {
-			narrowest = canonRoot
-		}
-	}
-	if narrowest != "" {
-		return narrowest, true
-	}
-	return path, grantable(path)
-}
-
-func grantable(root string) bool {
-	refused, _ := confine.GrantedWriteRootRefused(root)
-	return !refused
 }

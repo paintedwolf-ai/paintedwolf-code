@@ -558,6 +558,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "composite-layers"
+version = "0.1.0"
+dependencies = [
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-quartz-core",
+ "objc2-web-kit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1798,6 +1812,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "host-conditions"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "html5ever"
 version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2910,6 +2938,7 @@ dependencies = [
  "base64 0.23.1",
  "block2",
  "cc",
+ "composite-layers",
  "desktop-settings-observer",
  "ed25519-dalek",
  "flate2",
@@ -2918,6 +2947,7 @@ dependencies = [
  "gdkx11",
  "gtk",
  "hex",
+ "host-conditions",
  "libc",
  "minisign",
  "minisign-verify",
@@ -5308,6 +5338,8 @@ name = "webkit-harness"
 version = "0.1.0"
 dependencies = [
  "block2",
+ "composite-layers",
+ "host-conditions",
  "libc",
  "objc2",
  "objc2-app-kit",

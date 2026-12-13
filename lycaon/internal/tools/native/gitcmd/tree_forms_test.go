@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
@@ -70,9 +71,7 @@ func sortedForms[V any](forms map[string]V) []string {
 // drafts.
 func TestEveryGitFormSaysWhetherItReadsTheTree(t *testing.T) {
 	owners, err := NewOwners(&blobFeedbackBackend{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "NewOwners failed", err)
 	for _, name := range sortedForms(owners.specs) {
 		if _, runnable := formInvocations[name]; !runnable {
 			t.Errorf("%s has no invocation in formInvocations", name)

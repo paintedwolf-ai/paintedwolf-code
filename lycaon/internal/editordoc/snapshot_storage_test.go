@@ -69,7 +69,7 @@ func TestSnapshotPayloadCompressesAndPreservesMetadata(t *testing.T) {
 		t.Fatalf("snapshot compression: stored=%d logical=%d", len(payload), logical)
 	}
 	var compressed []byte
-	cell := f.store.bytes(&d.ID, &d.Revision, "snapshot_payload", &compressed)
+	cell := f.store.bytes(t.Context(), &d.ID, &d.Revision, "snapshot_payload", &compressed)
 	testutil.FailErr(t, "open compressed snapshot", cell.Scan(payload))
 	decoded, err := decodeSnapshot(compressed)
 	testutil.FailErr(t, "decode stored snapshot", err)

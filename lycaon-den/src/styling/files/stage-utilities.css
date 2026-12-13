@@ -69,9 +69,56 @@
   white-space: nowrap;
 }
 
+@utility den-files-tree__label--workspace {
+  overflow: hidden;
+}
+
+/* Worker names keep priority; inline status/count links yield first without overlap. */
+@utility den-files-tree__name--workspace {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@utility den-files-tree__workers-unavailable {
+  box-sizing: border-box;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 0 4px;
+}
+
+@utility den-files-tree__worker-action--flush {
+  margin-left: 0;
+}
+
 @utility den-files-tree__drag-ghost-title {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+@utility den-files-tree__twisty-spacer {
+  flex: 0 0 16px;
+  height: 26px;
+}
+
+@utility den-files-editor__worker-banner-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+@utility den-files-editor__worker-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
 }
 
 @utility den-move-source-dialog__crumbs {

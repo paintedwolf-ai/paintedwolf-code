@@ -1,4 +1,5 @@
 import { indexTranscriptToolCallRows, updateTranscriptToolCallRows } from "../chat/session/transcript-tool-call-rows.ts";
+import { notifyWorkerRoundCompleted } from "../files/source/worker-workspaces.ts";
 import { applyActionContinuation, applyContinuationNotice } from "../notices/continuation-notices.ts";
 import { mergeSessionMode, replaceSessionWithMode, sessionReceivesMode } from "../chat/session/session-mode-projection.ts";
 import { settleSessionModeIntent } from "../chat/session/session-mode-state.ts";
@@ -8,7 +9,7 @@ import { isEnterableSessionStatus } from "../api/session-status.generated.ts";
 import { replayBufferedChildMessageEvents } from "../chat/transcript/projection/worker-child-message-buffer.ts";
 import { replayForegroundBufferedMessages } from "../chat/transcript/projection/message-events.ts";
 import type { CodeScanEvent, Message, Project, QueueDraft, WorkerTask } from "../api/types.ts";
-import { WorkerTranscriptRetention } from "../chat/worker/worker-transcript.ts";
+import { dropWorkerTranscripts, WorkerTranscriptRetention } from "../chat/worker/worker-transcript.ts";
 import { loadFailed, loaded, unloaded, valueOf } from "./load-state.ts";
 import { reconcilePendingOnQueueDraft } from "../chat/send/pending-sends.ts";
 import { pendingFromEvent } from "../chat/checkpoint/checkpoint-model.ts";
@@ -33,7 +34,7 @@ import { messagesEqual } from "../chat/transcript/projection/messages-equal.ts";
 import { mergeTurnClocks } from "../chat/session/turn-clock.ts";
 import { mergeTurnLoads } from "../chat/session/turn-load.ts";
 import { latestMessageSnapshot, messageLiveFieldsEqual } from "../chat/transcript/projection/messages-equal.ts";
-import { familySessionIds, mergedWorkerProgressFromEvent, reconcileSessionWorkersFromList, workerStoreFingerprint, workerTasksSliceEqual } from "../chat/worker/workers-model.ts";
+import { mergedWorkerProgressFromEvent, reconcileSessionWorkersFromList, workerStoreFingerprint, workerTasksSliceEqual, workersForSession } from "../chat/worker/workers-model.ts";
 import { createSessionActivityActions, mutateSessionActivity } from "./session-activity-actions.ts";
 import { createSessionCoordinationActions } from "./session-coordination-actions.ts";
 import { createGitCacheActions } from "./git-cache-actions.ts";
@@ -170,8 +171,8 @@ export function createAppStore(
     return () => { scanListeners.delete(receive); };
   };
   const workerRetention = new WorkerTranscriptRetention();
-  const trimWorkerTranscripts = (workerId: string) => {
-    const evicted = workerRetention.evictions(state.workerTranscripts, workerId);
+  const trimWorkerTranscripts = (childSessionId: string) => {
+    const evicted = workerRetention.evictions(state.workerTranscripts, childSessionId);
     if (evicted.length) setState((draft) => {
       for (const id of evicted) delete draft.workerTranscripts[id];
     });
@@ -214,23 +215,12 @@ export function createAppStore(
             : undefined;
           if (session.status !== "busy") entry.llmTurn = undefined;
         });
-        const replacedWorkerIds = new Set(
-          draft.workers
-            .filter((worker) => worker.parent_session_id?.trim() === sid)
-            .map((worker) => worker.id),
-        );
+        const replaced = draft.workers.filter((worker) => worker.parent_session_id?.trim() === sid);
         const otherWorkers = draft.workers.filter(
           (worker) => worker.parent_session_id?.trim() !== sid,
         );
         draft.workers = [...otherWorkers, ...bootstrap.workers];
-        const keptWorkerIds = new Set(
-          bootstrap.workers.map((worker) => worker.id),
-        );
-        for (const workerId of replacedWorkerIds) {
-          if (!keptWorkerIds.has(workerId)) {
-            delete draft.workerTranscripts[workerId];
-          }
-        }
+        dropWorkerTranscripts(draft.workerTranscripts, replaced, bootstrap.workers);
         draft.pendingCheckpoints = bootstrap.checkpoints.map(pendingFromEvent);
       });
       reconcilePendingOnQueueDraft({ state, actions }, sid, queue);
@@ -249,35 +239,25 @@ export function createAppStore(
         }
         draft.workerEventEpochs[sid] = expectedEventEpoch + 1;
         applied = true;
-        const existingFamily = familySessionIds(draft.workers, sid);
-        const existingSlice = draft.workers.filter((w) =>
-          existingFamily.has(w.parent_session_id?.trim() ?? ""),
-        );
+        const existingSlice = workersForSession(draft.workers, sid);
         const merged = reconcileSessionWorkersFromList(existingSlice, workers);
         if (workerTasksSliceEqual(existingSlice, merged)) return;
         const dropped = existingSlice.map((w) => w.id);
-        const rest = draft.workers.filter(
-          (w) => !existingFamily.has(w.parent_session_id?.trim() ?? ""),
-        );
+        const rest = draft.workers.filter((w) => !dropped.includes(w.id));
         draft.workers = [...rest, ...merged];
-        const kept = new Set(workers.map((w) => w.id));
-        for (const id of dropped) {
-          if (!kept.has(id)) {
-            delete draft.workerTranscripts[id];
-          }
-        }
+        dropWorkerTranscripts(draft.workerTranscripts, existingSlice, workers);
       });
       return applied;
     },
-    applyWorkerTranscriptRows(workerId, rows) {
-      if (!workerId || rows.length === 0) return;
+    applyWorkerTranscriptRows(childSessionId, rows) {
+      if (!childSessionId || rows.length === 0) return;
       setState((draft) => {
         const cache = draft.workerTranscripts;
-        const entry = cache[workerId];
+        const entry = cache[childSessionId];
         if (!entry) {
           let window = emptyTranscriptWindow();
           for (const row of rows) window = appendToTail(window, row);
-          cache[workerId] = { window, rows: materializeTranscriptWindow(window), hydrated: false };
+          cache[childSessionId] = { window, rows: materializeTranscriptWindow(window), hydrated: false };
           return;
         }
         const positions = new Map(entry.rows.map((row, index) => [row.id, index]));
@@ -304,34 +284,34 @@ export function createAppStore(
         entry.window = window;
         entry.rows = materializeTranscriptWindow(window);
       });
-      trimWorkerTranscripts(workerId);
+      trimWorkerTranscripts(childSessionId);
     },
-    installWorkerTranscriptTail(workerId, page) {
+    installWorkerTranscriptTail(childSessionId, page) {
       // An empty page leaves the run eligible for another hydration.
-      if (!workerId || (page.messages?.length ?? 0) === 0) return;
+      if (!childSessionId || (page.messages?.length ?? 0) === 0) return;
       setState((draft) => {
         const cache = draft.workerTranscripts;
-        const window = refreshTailWindow(cache[workerId]?.window ?? emptyTranscriptWindow(), transcriptWindowPage(page));
-        cache[workerId] = { window, rows: materializeTranscriptWindow(window), hydrated: true };
+        const window = refreshTailWindow(cache[childSessionId]?.window ?? emptyTranscriptWindow(), transcriptWindowPage(page));
+        cache[childSessionId] = { window, rows: materializeTranscriptWindow(window), hydrated: true };
       });
-      trimWorkerTranscripts(workerId);
+      trimWorkerTranscripts(childSessionId);
     },
-    loadWorkerTranscriptPage(workerId, request, page) {
+    loadWorkerTranscriptPage(childSessionId, request, page) {
       let applied = false;
       setState((draft) => {
         const cache = draft.workerTranscripts;
-        const entry = cache[workerId];
+        const entry = cache[childSessionId];
         const window = entry && applyTranscriptPage(entry.window, request, transcriptWindowPage(page));
         if (!entry || !window) return;
         entry.window = window;
         entry.rows = materializeTranscriptWindow(window);
         applied = true;
       });
-      if (applied) trimWorkerTranscripts(workerId);
+      if (applied) trimWorkerTranscripts(childSessionId);
       return applied;
     },
-    retainWorkerTranscript(workerId) {
-      return workerRetention.retain(workerId);
+    retainWorkerTranscript(childSessionId) {
+      return workerRetention.retain(childSessionId);
     },
     invalidateSessionViewRequests() {
       freshQueueSessions.clear();
@@ -491,13 +471,7 @@ export function createAppStore(
           const existing = draft.messages[idx]!;
           // Events are full-row snapshots; the newest seq is the row.
           if (latestMessageSnapshot(existing, message) === existing) return;
-          if (messageLiveFieldsEqual(existing, message)) {
-            // Sequence and ordinal changes do not invalidate rendered content.
-            patchRowInWindow(draft.transcript, message);
-            updateTranscriptToolCallRows(draft.transcriptToolCallRows, message, existing);
-            draft.messages[idx] = message;
-            return;
-          }
+          if (messageLiveFieldsEqual(existing, message)) return;
           if (!patchRowInWindow(draft.transcript, message)) {
             // Missing sparse rows cannot be appended at the live tip.
             observedRevisions.note(draft.transcriptSessionId, message);
@@ -768,6 +742,9 @@ export function createAppStore(
         (event as unknown as { task_id?: string }).task_id
       )?.trim();
       if (!taskId) return;
+      if (event.status === "complete" || event.status === "failed" || event.status === "canceled") {
+        notifyWorkerRoundCompleted(taskId);
+      }
       let boundChildSessionId: string | undefined;
       setState((draft) => {
         const idx = draft.workers.findIndex((w) => w.id === taskId);
@@ -791,6 +768,7 @@ export function createAppStore(
           }
           const next: WorkerTask = {
             ...row,
+            label: event.label,
             status: event.status,
             worker_record_id:
               event.worker_record_id?.trim() || row.worker_record_id,
@@ -835,6 +813,7 @@ export function createAppStore(
         if (child) boundChildSessionId = child;
         draft.workers.push({
           id: taskId,
+          label: event.label,
           worker_record_id: event.worker_record_id?.trim() || undefined,
           worker_name: event.worker_name?.trim() || undefined,
           round: event.round,
@@ -910,12 +889,7 @@ export function createAppStore(
           (w) => w.parent_session_id?.trim() !== sessionId,
         );
         draft.workers = [...rest, ...snapshot.workers];
-        for (const id of Object.keys(draft.workerTranscripts)) {
-          const worker = draft.workers.find((w) => w.id === id);
-          if (worker?.parent_session_id?.trim() === sessionId) {
-            delete draft.workerTranscripts[id];
-          }
-        }
+        dropWorkerTranscripts(draft.workerTranscripts, draft.workers.filter((w) => w.parent_session_id?.trim() === sessionId), []);
         // Restored runs hydrate again; the snapshot may predate their newest rows.
         for (const [id, entry] of Object.entries(snapshot.workerTranscripts)) {
           const window = copyTranscriptWindow(entry.window);

@@ -4,7 +4,6 @@ package configlayout
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
@@ -39,7 +38,7 @@ func EngineRoot() string {
 	if err != nil {
 		return ""
 	}
-	return engineRootForExecutable(executable, runtime.GOOS)
+	return engineRootForExecutable(executable, HostInstall())
 }
 
 // BundledOnlyRoot marks a build without a module root on disk.

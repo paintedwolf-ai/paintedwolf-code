@@ -1,0 +1,80 @@
+use objc2::rc::Retained;
+use objc2_quartz_core::CALayer;
+use objc2_web_kit::WKWebView;
+
+use crate::judge::{judge, AnimatedLayer, Layers};
+use crate::{PageRect, Previous, SpinnerRotation};
+
+/// The composited rotation at `rect` in `web`'s page, against the `previous`
+/// angle the caller saw there. Runs on the main thread, which owns the web view.
+pub fn rotation_at(web: &WKWebView, rect: PageRect, previous: Option<Previous>) -> SpinnerRotation {
+    judge(&read(web), &rect, previous)
+}
+
+fn read(web: &WKWebView) -> Layers {
+    let Some(root) = web.layer() else {
+        return Layers::InProcess(Vec::new());
+    };
+    let mut walk = Walk { root: &root, layers: Vec::new(), hosted: false };
+    walk.visit(&root);
+    if walk.hosted && walk.layers.is_empty() {
+        return Layers::OutOfProcess;
+    }
+    Layers::InProcess(walk.layers)
+}
+
+struct Walk<'a> {
+    root: &'a CALayer,
+    layers: Vec<AnimatedLayer>,
+    hosted: bool,
+}
+
+impl Walk<'_> {
+    fn visit(&mut self, layer: &CALayer) {
+        if layer.class().name().to_bytes() == b"CALayerHost" {
+            self.hosted = true;
+        }
+        if layer.animationKeys().is_some_and(|keys| keys.count() > 0) {
+            self.layers.push(AnimatedLayer {
+                frame: self.page_frame(layer),
+                rotation_degrees: presented_rotation(layer),
+            });
+        }
+        // SAFETY: the sublayer array holds CALayer instances.
+        let sublayers: Option<Retained<_>> = unsafe { layer.sublayers() };
+        for sublayer in sublayers.iter().flat_map(|array| array.iter()) {
+            self.visit(&sublayer);
+        }
+    }
+
+    /// The layer's bounds centred on its anchor in the root's space, from the
+    /// top left. The anchor is the CSS transform origin, which a rotation leaves
+    /// in place; WebKit may pad the bounds unevenly, so their own centre is not.
+    fn page_frame(&self, layer: &CALayer) -> PageRect {
+        let bounds = layer.bounds();
+        let center = match layer.superlayer() {
+            Some(parent) => parent.convertPoint_toLayer(layer.position(), Some(self.root)),
+            None => layer.position(),
+        };
+        let root = self.root.bounds();
+        let x = center.x - root.origin.x;
+        let y = if self.root.isGeometryFlipped() {
+            center.y - root.origin.y
+        } else {
+            root.origin.y + root.size.height - center.y
+        };
+        PageRect {
+            x: x - bounds.size.width / 2.0,
+            y: y - bounds.size.height / 2.0,
+            width: bounds.size.width,
+            height: bounds.size.height,
+        }
+    }
+}
+
+fn presented_rotation(layer: &CALayer) -> Option<f64> {
+    // SAFETY: the presentation copy is a CALayer read on the main thread.
+    let presented = unsafe { layer.presentationLayer() }?;
+    let transform = presented.transform();
+    Some(transform.m12.atan2(transform.m11).to_degrees())
+}

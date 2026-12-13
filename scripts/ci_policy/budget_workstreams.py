@@ -8,7 +8,7 @@ import zlib
 from urllib.parse import quote
 
 from .budget_issues import END, START as LEGACY_START, expected, legacy, tracked
-from .budget_review import retained, unchanged
+from .budget_review import RENEWED, retained, unchanged
 from .budget_snapshot import key, relative
 
 START = '<!-- paintedwolf-maintainability:v2 -->'
@@ -112,12 +112,12 @@ def block(identity, rows, observation):
              '| --- | ---: | ---: | ---: |']
     ranked = sorted(modules.items(), key=lambda item: (
         -sum(past_hard_limit(r, 'effective_cap') for r in item[1]),
-        -sum(r.get('review', {}).get('state') in {'boundary_changed', 'shape_changed', 'ceiling_exceeded'} for r in item[1]),
+        -sum(r.get('review', {}).get('state') in RENEWED for r in item[1]),
         -len(item[1]), item[0]))
     visible = []
     for name, findings in ranked:
         hard = sum(past_hard_limit(r, 'limit') for r in findings)
-        renewed = sum(r.get('review', {}).get('state') in {'boundary_changed', 'shape_changed', 'ceiling_exceeded'} for r in findings)
+        renewed = sum(r.get('review', {}).get('state') in RENEWED for r in findings)
         summary = f"| `{html.escape(name)}` | {len(findings)} | {hard} | {renewed} |"
         if len('\n'.join(lines).encode()) + len(summary.encode()) > 40000:
             lines += ['', f'{len(modules) - len(visible)} additional modules are listed in the complete nightly report.']
@@ -218,7 +218,7 @@ def plan(issues, artifacts, observation, backfill=False, intake_keys=None, held=
         if retained(row) or legacy_dismissal or (prior and prior[0]['number'] in dismissed_areas):
             suppressed += 1
             continue
-        renewed = row.get('review', {}).get('state') in {'boundary_changed', 'shape_changed', 'ceiling_exceeded'}
+        renewed = row.get('review', {}).get('state') in RENEWED
         if not prior and not backfill and identity not in intake_keys and not renewed:
             continue
         active.setdefault(workstream(row), []).append(row)

@@ -75,16 +75,16 @@ func ParseNonCode(ctx context.Context, language string, source []byte) (*NonCode
 		if node == nil {
 			return
 		}
-		switch node.Type(grammar) {
-		case "comment", "line_comment", "block_comment", "pod":
+		switch tsparse.NodeTextKind(node.Type(grammar)) {
+		case tsparse.TextComment:
 			mark(node, true)
 			return
-		}
-		switch node.Type(grammar) {
-		case "string", "string_literal", "raw_string_literal", "interpreted_string_literal", "verbatim_string_characters", "expandable_string_literal", "expandable_here_string_literal", "single_quoted_string", "double_quoted_string":
+		case tsparse.TextLiteral:
 			mark(node, true)
-		case "interpolation", "interpolated_expression", "sub_expression", "string_interpolation":
+		case tsparse.TextInterpolation:
 			mark(node, false)
+		case tsparse.TextCode:
+			// Code is unmarked; its children may still hold comments or literals.
 		}
 		for i := 0; i < node.ChildCount(); i++ {
 			walk(node.Child(i))

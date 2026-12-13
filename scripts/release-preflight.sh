@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/artifact-paths.sh
 source "${ROOT}/scripts/artifact-paths.sh"
 MODE=""
-REUSE_SIDECAR=0
+SIDECAR=""
 BASELINE_REF=""
 SOURCE_ROOT=""
 PUBLISHED_VERSIONS="[]"
@@ -14,15 +14,17 @@ PUBLISHED_VERSIONS="[]"
 usage() {
   cat >&2 <<'EOF'
 Usage: release-preflight.sh --static
-       release-preflight.sh --require-corpus [--reuse-sidecar]
+       release-preflight.sh --source-corpus [--reuse-sidecar | --sidecar PATH]
+       release-preflight.sh --require-corpus [--reuse-sidecar | --sidecar PATH]
        release-preflight.sh --compatibility-only --source-root DIR --baseline-ref COMMIT
                             [--published-versions JSON]
 
   --static              Check version projections, the changelog section, update
                         keys, the platform catalog, product URLs and recovery
                         metadata. Reads source only and builds nothing.
-  --require-corpus      Build the development engine and verify
-                        lycaon/testdata/upgrade-corpus/<VERSION>/ against it:
+  --source-corpus       Verify the editable candidate when present, otherwise the exact VERSION.
+  --require-corpus      Verify the exact versioned release fixture in
+                        lycaon/testdata/upgrade-corpus/<VERSION>/ with the selected engine:
                         version, schema, stores and archive integrity.
   --compatibility-only  Check DIR against the published stable release at COMMIT
                         from a separate controller checkout.
@@ -38,8 +40,10 @@ select_mode() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --static) select_mode static; shift ;;
-    --require-corpus) select_mode corpus; shift ;;
-    --reuse-sidecar) REUSE_SIDECAR=1; shift ;;
+    --source-corpus) select_mode source; shift ;;
+    --require-corpus) select_mode release; shift ;;
+    --reuse-sidecar) [[ -z "${SIDECAR}" ]] || usage; SIDECAR="${PW_BUILD_DIR}/lycaon-dev"; shift ;;
+    --sidecar) [[ -z "${SIDECAR}" && $# -ge 2 && -n "$2" ]] || usage; SIDECAR="$2"; shift 2 ;;
     --compatibility-only) select_mode compatibility; shift ;;
     --baseline-ref) [[ $# -ge 2 && -n "$2" ]] || usage; BASELINE_REF="$2"; shift 2 ;;
     --published-versions) [[ $# -ge 2 && -n "$2" ]] || usage; PUBLISHED_VERSIONS="$2"; shift 2 ;;
@@ -74,8 +78,7 @@ check_compatibility() {
     go run ./cmd/release-contracts --check-all --baseline "${BASELINE_REF}" --repo-root "${SOURCE_ROOT}" --published-versions "${PUBLISHED_VERSIONS}")
   local candidate_version
   candidate_version="$(tr -d '[:space:]' < "${SOURCE_ROOT}/VERSION")"
-  python3 "${ROOT}/scripts/upgrade-fixture-files.py" candidate-static \
-    "${SOURCE_ROOT}/lycaon/testdata/upgrade-corpus/${candidate_version}" \
+  python3 "${ROOT}/scripts/upgrade-fixture-files.py" release-static \
     --schema-lock "${SOURCE_ROOT}/lycaon/internal/db/schema_version_lock.json" --version "${candidate_version}" \
     --inventory-root "${SOURCE_ROOT}/lycaon/testdata/upgrade-corpus" --published-versions "${PUBLISHED_VERSIONS}"
 }
@@ -164,31 +167,25 @@ validate_release_catalog(Path(sys.argv[1]).read_bytes())' "${ROOT}/scripts" "${R
 check_corpus() {
   require_tools python3
   eval "$(python3 "${ROOT}/scripts/release-metadata.py" --root "${ROOT}" --format shell)"
-  local version="${PRODUCT_VERSION}" corpus
-  corpus="${ROOT}/lycaon/testdata/upgrade-corpus/${version}"
-  if [[ ! -d "${corpus}" ]]; then
-    echo "error: versioned upgrade corpus missing: ${corpus}" >&2
-    echo "       Run ./task upgrade:corpus:prepare after the version is final." >&2
-    fail=1
-  elif [[ ! -f "${corpus}/MANIFEST.json" ]]; then
-    echo "error: ${corpus}/MANIFEST.json missing" >&2
-    fail=1
-  else
-    if ((REUSE_SIDECAR == 0)); then
-      "${ROOT}/task" build:lycaon-dev
-    fi
-    python3 "${ROOT}/scripts/upgrade-fixture-files.py" candidate "${corpus}" \
-      --sidecar "${PW_BUILD_DIR}/lycaon-dev" --version "${version}" \
-      --inventory-root "${ROOT}/lycaon/testdata/upgrade-corpus" || fail=1
+  local root="${ROOT}/lycaon/testdata/upgrade-corpus"
+  if [[ "${MODE}" == release && ! -f "${root}/${PRODUCT_VERSION}/MANIFEST.json" ]]; then
+    echo "error: versioned upgrade corpus missing for ${PRODUCT_VERSION}. Run ./task upgrade:corpus:prepare after finalizing VERSION." >&2
+    exit 1
   fi
+  if [[ -z "${SIDECAR}" ]]; then
+    "${ROOT}/task" build:lycaon-dev
+    SIDECAR="${PW_BUILD_DIR}/lycaon-dev"
+  fi
+  python3 "${ROOT}/scripts/upgrade-fixture-files.py" "${MODE}" \
+    --sidecar "${SIDECAR}" --version "${PRODUCT_VERSION}" --inventory-root "${root}"
 }
 
 [[ "${MODE}" == compatibility || -z "${SOURCE_ROOT}${BASELINE_REF}" ]] || usage
-[[ "${MODE}" == corpus || "${REUSE_SIDECAR}" == 0 ]] || usage
+[[ "${MODE}" == source || "${MODE}" == release || -z "${SIDECAR}" ]] || usage
 case "${MODE}" in
   compatibility) check_compatibility ;;
   static) check_static ;;
-  corpus) check_corpus ;;
+  source|release) check_corpus ;;
   *) usage ;;
 esac
 [[ "${fail}" -eq 0 ]] || exit 1

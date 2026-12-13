@@ -1,6 +1,7 @@
 package extpacks
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -48,20 +49,18 @@ func (t *metaRootTransaction) bind(desiredPath, lockPath string, desired, lock [
 	return nil
 }
 
-func (t *metaRootTransaction) publish() error {
+func (t *metaRootTransaction) publish(ctx context.Context) error {
 	if t == nil {
 		return nil
 	}
 	if !t.bound {
 		return fmt.Errorf("meta-pack cache transaction is not bound to state")
 	}
-	unlock := lockExtensionPath(t.Target)
-	defer unlock()
-	releaseFile, err := lockExtensionPathAcrossProcesses(t.Target)
+	release, err := lockExtensionPath(ctx, t.Target)
 	if err != nil {
 		return err
 	}
-	defer releaseFile()
+	defer release()
 
 	if _, err := os.Stat(t.Target); err == nil {
 		if err := os.Rename(t.Target, t.Backup); err != nil {
@@ -95,17 +94,15 @@ func (t *metaRootTransaction) writeMarker() error {
 	return writeCacheMetadataFile(filepath.Join(t.Directory, metaTransactionMarker), append(data, '\n'))
 }
 
-func (t *metaRootTransaction) rollback() error {
+func (t *metaRootTransaction) rollback(ctx context.Context) error {
 	if t == nil {
 		return nil
 	}
-	unlock := lockExtensionPath(t.Target)
-	defer unlock()
-	releaseFile, err := lockExtensionPathAcrossProcesses(t.Target)
+	release, err := lockExtensionPath(ctx, t.Target)
 	if err != nil {
 		return err
 	}
-	defer releaseFile()
+	defer release()
 	return restoreMetaRoot(t)
 }
 
@@ -161,7 +158,7 @@ func (t *metaRootTransaction) closeUnbound() {
 }
 
 // RecoverMetaPackTransactions settles interrupted cache publications before discovery.
-func RecoverMetaPackTransactions() error {
+func RecoverMetaPackTransactions(ctx context.Context) error {
 	root, err := MetaPackCacheRoot()
 	if err != nil {
 		return err
@@ -188,14 +185,14 @@ func RecoverMetaPackTransactions() error {
 		if !strings.HasPrefix(entry.Name(), metaTransactionPrefix) {
 			continue
 		}
-		if err := recoverMetaPackTransaction(root, dir); err != nil {
+		if err := recoverMetaPackTransaction(ctx, root, dir); err != nil {
 			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("recover %s: %w", entry.Name(), err))
 		}
 	}
 	return recoveryErr
 }
 
-func recoverMetaPackTransaction(root, dir string) error {
+func recoverMetaPackTransaction(ctx context.Context, root, dir string) error {
 	marker := filepath.Join(dir, metaTransactionMarker)
 	data, err := os.ReadFile(marker)
 	if os.IsNotExist(err) {
@@ -218,7 +215,7 @@ func recoverMetaPackTransaction(root, dir string) error {
 	if transaction.Published && published {
 		return transaction.finalize()
 	}
-	return transaction.rollback()
+	return transaction.rollback(ctx)
 }
 
 func validateMetaTransactionPaths(root, dir string, transaction metaRootTransaction) error {

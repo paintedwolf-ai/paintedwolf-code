@@ -52,7 +52,7 @@ func (op RemoveOp) prepare(_ context.Context, _ *Owner, _ Scope) (*prepared, err
 }
 
 func (op RemoveMetaOp) prepare(context.Context, *Owner, Scope) (*prepared, error) {
-	return &prepared{cacheOnly: func() error { return extpacks.RemoveMetaPack(op.MetaPackID) }}, nil
+	return &prepared{cacheOnly: func(ctx context.Context) error { return extpacks.RemoveMetaPack(ctx, op.MetaPackID) }}, nil
 }
 
 func (op UpdateOp) prepare(ctx context.Context, _ *Owner, _ Scope) (*prepared, error) {
@@ -130,8 +130,8 @@ func (op ApplyProfileOp) prepare(_ context.Context, _ *Owner, _ Scope) (*prepare
 	}, nil
 }
 
-func (op ApplyMetaOp) prepare(_ context.Context, _ *Owner, _ Scope) (*prepared, error) {
-	mutation, err := extpacks.PrepareMetaMemberMutation(op.MetaPackID, op.Enable)
+func (op ApplyMetaOp) prepare(ctx context.Context, _ *Owner, _ Scope) (*prepared, error) {
+	mutation, err := extpacks.PrepareMetaMemberMutation(ctx, op.MetaPackID, op.Enable)
 	if err != nil {
 		return nil, err
 	}

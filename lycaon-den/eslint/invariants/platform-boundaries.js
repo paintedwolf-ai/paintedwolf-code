@@ -41,7 +41,7 @@ export default [
       "Literal[value=/open -R|\\/select,|xdg-open|explorer.exe|cmd \\/c/]",
       "TemplateElement[value.raw=/open -R|\\/select,|xdg-open|explorer.exe|cmd \\/c/]",
     ],
-    seed: { file: "src/components/TaskCard.tsx", code: `export const reveal = ["xdg-open", "."];` },
+    seed: { file: "src/components/tool/ToolPartCard.tsx", code: `export const reveal = ["xdg-open", "."];` },
   },
   {
     name: "clipboard-goes-through-the-bridge",
@@ -49,7 +49,7 @@ export default [
     files: [SRC],
     ignores: ["src/utils/clipboard.ts"],
     syntax: ["MemberExpression[property.name='clipboard']", "MemberExpression[property.value='clipboard']"],
-    seed: { file: "src/components/TaskCard.tsx", code: `export const copy = (text: string) => navigator.clipboard.writeText(text);` },
+    seed: { file: "src/components/tool/ToolPartCard.tsx", code: `export const copy = (text: string) => navigator.clipboard.writeText(text);` },
   },
   {
     name: "composition-is-read-through-the-helper",
@@ -157,7 +157,6 @@ export default [
       "src/chat/composer/add-to-chat.ts",
       "src/platform/navigation/open-files-surface.ts",
       "src/platform/navigation/open-source.ts",
-      "src/components/TaskCard.tsx",
       "src/components/source/SourcePathLink.tsx",
       "src/components/scan/fix-findings-with-agent.ts",
       "src/components/search/SearchHitDetail.tsx",

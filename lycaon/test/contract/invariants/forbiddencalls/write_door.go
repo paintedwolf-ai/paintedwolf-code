@@ -155,6 +155,7 @@ var doorExemptions = []invariants.Exemption{
 	// Maintenance commands write generated checkout artifacts.
 	{Key: "internal/approvalregistry/registry.go", Reason: "generated registry artifact written by ./task codegen:approval-explanations"},
 	{Key: "internal/oar/integrity.go", Reason: "generated guidance registry written by ./task codegen:guidance-registry"},
+	{Key: "internal/website/output.go", Reason: "generated site data written into the website checkout by its sync script"},
 
 	// CLI output failures are returned to the operator.
 	{Key: "cmd/lycaon-debug/eval_tool_usage.go", Reason: "operator-selected report path"},

@@ -9,7 +9,12 @@ import (
 	"github.com/lycaon/lycaon/internal/verification"
 )
 
-var handleKind = regexp.MustCompile(`^[a-z_]+$`)
+var (
+	handleKind = regexp.MustCompile(`^[a-z_]+$`)
+	// hostIdentifier is the snake_case shape the host gives its kinds and tools.
+	// Prose references such as `pr#123` or `section#intro` never take it.
+	hostIdentifier = regexp.MustCompile(`^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$`)
+)
 
 const (
 	// MaxInlineProtocolNodeBytes bounds one custom node, delimiters included.
@@ -50,7 +55,13 @@ type Options struct {
 
 func (o Options) known(name string) bool { return o.KnownPath != nil && o.KnownPath(name) }
 
-func (o Options) knownKind(kind string) bool {
+// claimsHandle reports whether the name before `#` claims the handle namespace:
+// a registered kind, or any name in the host's identifier shape, so that an
+// invented tag such as `[pack_board#compact]` is a citation attempt.
+func (o Options) claimsHandle(kind string) bool {
+	if hostIdentifier.MatchString(kind) {
+		return true
+	}
 	return handleKind.MatchString(kind) && (o.KnownHandleKind == nil || o.KnownHandleKind(kind))
 }
 

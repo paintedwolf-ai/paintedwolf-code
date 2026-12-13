@@ -33,6 +33,7 @@ components:
       - $ref: '#/components/schemas/EventEnvelopeCliOpen'
       - $ref: '#/components/schemas/EventEnvelopeSourceChanged'
       - $ref: '#/components/schemas/EventEnvelopeSourceOperation'
+      - $ref: '#/components/schemas/EventEnvelopeSourceIndex'
       - $ref: '#/components/schemas/EventEnvelopeFileBriefing'
       - $ref: '#/components/schemas/EventEnvelopeBriefing'
       - $ref: '#/components/schemas/EventEnvelopeArtifact'
@@ -76,6 +77,7 @@ components:
           cli_open: '#/components/schemas/EventEnvelopeCliOpen'
           source_changed: '#/components/schemas/EventEnvelopeSourceChanged'
           source_operation: '#/components/schemas/EventEnvelopeSourceOperation'
+          source_index: '#/components/schemas/EventEnvelopeSourceIndex'
           file_briefing: '#/components/schemas/EventEnvelopeFileBriefing'
           briefing: '#/components/schemas/EventEnvelopeBriefing'
           artifact: '#/components/schemas/EventEnvelopeArtifact'
@@ -424,6 +426,18 @@ components:
             const: source_operation
           data:
             $ref: 'project/source-operations.yaml#/components/schemas/SourceOperationEvent'
+    EventEnvelopeSourceIndex:
+      allOf:
+      - $ref: 'events.yaml#/components/schemas/EventEnvelopeBase'
+      - type: object
+        required:
+        - topic
+        - data
+        properties:
+          topic:
+            const: source_index
+          data:
+            $ref: 'project/source-index.yaml#/components/schemas/SourceIndexCoverageEvent'
     EventEnvelopeFileBriefing:
       allOf:
       - $ref: 'events.yaml#/components/schemas/EventEnvelopeBase'

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/pricing"
+	"github.com/lycaon/lycaon/internal/workcount"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -67,11 +68,14 @@ func (h *PricingHost) StartAutoRefresh(ctx context.Context) {
 		defer h.refreshWg.Done()
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
+		tick := workcount.StartPeriodic("settings.PricingHost.StartAutoRefresh", interval)
+		defer tick.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				tick.Wake()
 				_ = h.SyncFromStore(ctx)
 			}
 		}

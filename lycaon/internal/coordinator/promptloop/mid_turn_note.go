@@ -45,7 +45,7 @@ func (l *toolBatch) publishMidTurnText(
 	audit := l.auditCarrier(ctx, sess, sessionID, history, carrierID, surfaceID)
 	if audit.Outcome == guidance.MidTurnPublish {
 		note := api.Message{
-			ID: api.MidTurnNoteID(carrierID), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote,
+			ID: api.MidTurnNoteID(carrierID), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, NoteCarrierID: carrierID,
 			Visibility: api.MessageVisibilityTranscript, Content: audit.Content,
 			Grounding: audit.Grounding, ArtifactIDs: audit.ArtifactIDs,
 			SourceContext: sourceref.Mentioned(modelSourceContext(st), audit.Content),
@@ -131,7 +131,7 @@ func (l *toolBatch) settleExhaustedVisibility(ctx context.Context, sess *api.Ses
 	}
 	if body != "" {
 		note := api.Message{
-			ID: hostProgressNoteID(carrierID), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote,
+			ID: hostProgressNoteID(carrierID), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, NoteCarrierID: carrierID,
 			Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
 			Visibility: api.MessageVisibilityTranscript, Content: body,
 			// Structured worker facts in the host's words: nothing to trace or cite.

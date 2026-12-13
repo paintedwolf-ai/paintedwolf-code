@@ -276,6 +276,8 @@ func (f *frontier) hasProbeableMemory(keys map[string]struct{}, scorer *querySco
 	if len(keys) == 0 {
 		return false
 	}
+	// Seed workers admit candidates while the search loop asks this.
+	f.mu.Lock()
 	scorer.weighTerms(f.candidates)
 	mem := make([]indexCandidate, 0)
 	for _, c := range f.candidates {
@@ -288,6 +290,7 @@ func (f *frontier) hasProbeableMemory(keys map[string]struct{}, scorer *querySco
 		}
 		mem = append(mem, c)
 	}
+	f.mu.Unlock()
 	return len(probeWorthy(mem, scorer)) > 0
 }
 

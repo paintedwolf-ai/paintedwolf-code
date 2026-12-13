@@ -13,9 +13,10 @@ import (
 // launchBrowserProcess keeps URL readiness separate from the native group owner.
 // Both explicit unconfined policy and strict boundary use the same launch door;
 // newHeadlessLauncher selects Chromium's own sandbox flags before this point.
-func launchBrowserProcess(ctx context.Context, l *launcher.Launcher, chromePath string, boundary *confine.Confinement) (string, func(), error) {
+func launchBrowserProcess(ctx context.Context, l *launcher.Launcher, chromePath string, boundary *confine.Confinement, tempDir string) (string, func(), error) {
 	l = l.Delete(flags.Leakless)
-	plan := execpkg.AgentLaunch(execpkg.LaunchManagedBrowser, "chrome", boundary).WithReducedEnvironment()
+	plan := execpkg.AgentLaunch(execpkg.LaunchManagedBrowser, "chrome", boundary).WithReducedEnvironment().
+		WithExtraEnv("TMPDIR="+tempDir, "TMP="+tempDir, "TEMP="+tempDir)
 	plan.CurrentAuthority = func(context.Context) error { return ctx.Err() }
 	cmd, cleanup, err := execpkg.PrepareCommand(context.WithoutCancel(ctx), chromePath, l.FormatArgs(), execpkg.ExecOpts{
 		Launch: plan,

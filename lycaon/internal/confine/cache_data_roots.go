@@ -7,12 +7,15 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
-// standardCacheDataRoots composes platform conventions and shared write authority.
+// standardCacheDataRoots composes platform conventions, the toolchain
+// catalog's residual state and shared write authority.
 func standardCacheDataRoots() []string {
 	home, _ := os.UserHomeDir()
 	candidates := platformCacheDataRoots(home)
+	candidates = append(candidates, toolchain.ResidualRoots()...)
 	candidates = append(candidates, environmentWriteRoots()...)
 	roots := []string{}
 	for _, candidate := range candidates {
@@ -21,6 +24,36 @@ func standardCacheDataRoots() []string {
 		}
 	}
 	return roots
+}
+
+// cacheConventionRoots is the OS cache convention: XDG_CACHE_HOME, then
+// ~/.cache. Every platform makes both default write roots.
+func cacheConventionRoots(home string) []string {
+	return []string{os.Getenv("XDG_CACHE_HOME"), homePath(home, ".cache")}
+}
+
+// CacheConventionDir is the cache directory toolchain caches are pointed
+// below: the first cache convention root that exists outside shared temp, or
+// "" when none does. A missing root grants nothing and shared temp closes
+// cache writes, so a cache pointed there could not be created; the toolchain
+// keeps its own default instead.
+func CacheConventionDir() string {
+	home, _ := os.UserHomeDir()
+	for _, root := range cacheConventionRoots(home) {
+		if !filepath.IsAbs(root) {
+			continue
+		}
+		if info, err := os.Stat(root); err != nil || !info.IsDir() {
+			continue
+		}
+		resolved := fspath.CanonicalPath(root)
+		if !slices.ContainsFunc(HostTemporaryLocations(), func(location string) bool {
+			return PathAtOrUnder(resolved, location) || PathAtOrUnder(location, resolved)
+		}) {
+			return root
+		}
+	}
+	return ""
 }
 
 func homePath(home, relative string) string {
@@ -47,7 +80,7 @@ func HostTemporaryLocations() []string {
 
 // A cache grant can overlap shared temp in either direction.
 func (r *FilesystemRules) closeTemporaryCacheOverlap(c Confinement, roots []string) {
-	explicit := resolveEach(slices.Concat(c.Roots, c.GrantedWriteRoots, grantedWriteRoots(c.ProjectID), environmentWriteRoots(), c.privateWorkRoots()))
+	explicit := resolveEach(slices.Concat(c.Roots, c.GrantedWriteRoots, environmentWriteRoots(), c.privateWorkRoots()))
 	for _, location := range HostTemporaryLocations() {
 		if underAny(location, explicit) {
 			continue

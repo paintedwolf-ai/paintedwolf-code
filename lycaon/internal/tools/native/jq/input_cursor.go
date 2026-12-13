@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+
+	"github.com/itchyny/gojq"
 )
 
 // DecodeLimits bound JSON nesting and one encoded scalar.
@@ -120,7 +122,7 @@ func (s *jsonCursor) space() (byte, error) {
 		if err != nil {
 			return 0, err
 		}
-		if b != ' ' && b != '\n' && b != '\r' && b != '\t' {
+		if !gojq.IsWhitespace(b) {
 			return b, nil
 		}
 		_, _ = s.read()

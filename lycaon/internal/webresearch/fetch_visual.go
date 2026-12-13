@@ -8,9 +8,9 @@ import (
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // handleFetchVisual screens image bytes before publishing a visual capture.
@@ -82,7 +82,7 @@ func handleFetchVisual(ctx context.Context, a fetchURLToolArgs, live fetchRespon
 			Projected: true,
 		}
 	}
-	raw, _ := surveyjson.Marshal(receipt)
+	raw, _ := literaljson.Marshal(receipt)
 	noteRetrievedFrom(a.Tctx, live.URL)
 	return string(raw), nil, nil
 }

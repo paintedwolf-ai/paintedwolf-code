@@ -35,6 +35,7 @@ function assistantWithTool(
 
 function worker(partial: Partial<WorkerTask> & Pick<WorkerTask, "id">): WorkerTask {
   return {
+    label: "explore",
     agent_type: "explore",
     status: "running",
     created_at: "2026-01-01T00:00:00Z",

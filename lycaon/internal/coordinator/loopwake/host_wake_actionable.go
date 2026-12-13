@@ -3,6 +3,7 @@ package loopwake
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -110,6 +111,20 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 		// A turn without a request takes no load decision and has nothing to answer.
 		if deps.HasRequest != nil && !deps.HasRequest(ctx, in.SessionID, msgs) {
 			return api.WakeReasonNoRequest
+		}
+		// A completed answer in the preceding phase cannot settle the new phase's explicit request.
+		if prompt := in.Env.PhaseEntryPrompt; in.Wake == anchor.PhaseAdvanced && prompt != nil {
+			if deps.ActiveRun == nil {
+				return api.WakeReasonLookupFailed
+			}
+			run, err := deps.ActiveRun(ctx, in.SessionID)
+			if err != nil {
+				return api.WakeReasonLookupFailed
+			}
+			if run == nil || run.Status != api.WorkflowRunStatusRunning || run.ID != prompt.RunID || run.CurrentPhase != prompt.PhaseID || run.Revision != prompt.Revision {
+				return api.WakeReasonNonActionable
+			}
+			return ""
 		}
 		if deps.WorkflowObligationsOpen != nil && deps.WorkflowObligationsOpen(ctx, in.SessionID) {
 			return ""

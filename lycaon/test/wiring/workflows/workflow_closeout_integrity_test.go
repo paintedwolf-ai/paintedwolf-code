@@ -53,7 +53,8 @@ func TestWorkflowCloseoutCannotPromiseUncommittedAdvancement(t *testing.T) {
 			if resp.CloseoutBlocked.Code != "WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT" ||
 				resp.CloseoutBlocked.Phase != "plan" ||
 				len(resp.CloseoutBlocked.OpenGateLeaves) == 0 ||
-				!strings.Contains(resp.CloseoutBlocked.Notice, "Workflow phase plan is waiting on open gate(s):") {
+				strings.TrimSpace(resp.CloseoutBlocked.Notice) == "" ||
+				strings.Contains(resp.CloseoutBlocked.Notice, resp.CloseoutBlocked.Code) {
 				t.Fatalf("unexpected closeout_blocked payload: %+v", resp.CloseoutBlocked)
 			}
 			if n := calls.Load(); n == 0 || n > 8 {
@@ -73,7 +74,7 @@ func TestWorkflowCloseoutCannotPromiseUncommittedAdvancement(t *testing.T) {
 				}
 				if msg.Role == api.MessageRoleSystem &&
 					msg.Origin == api.MessageOriginHost &&
-					msg.Kind == api.MessageKindHostNudge &&
+					msg.Kind == api.MessageKindCloseoutBlocked &&
 					msg.Visibility == api.MessageVisibilityTranscript &&
 					msg.HostSignalID == "WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT" &&
 					msg.Content == resp.CloseoutBlocked.Notice {

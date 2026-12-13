@@ -44,7 +44,7 @@ func chatLocationRoot(dto wire.SourceChatLocation, identity string) sourcetree.R
 	if dto.Kind == string(sourceledger.ChatLocationFile) {
 		root.Path, root.Only = filepath.Dir(dto.Path), filepath.Base(dto.Path)
 	}
-	return sourcetree.Root{Root: root, Label: dto.Label}
+	return sourcetree.Root{Root: root, Label: dto.Label, Unavailable: !dto.Available}
 }
 
 type chatLocationProjection struct {

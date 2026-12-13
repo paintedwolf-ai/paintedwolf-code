@@ -213,21 +213,3 @@
   user-select: none;
 }
 
-.den-files-tree__filter {
-  flex: 1;
-  min-width: 0;
-  height: 1.7143rem;
-  border: 1px solid var(--den-line);
-  border-radius: var(--den-radius-sm);
-  background: var(--den-background);
-  color: var(--den-text);
-  font: inherit;
-  font-size: var(--text-den-hint);
-  padding: 0 8px;
-}
-
-.den-files-tree__filter:focus-visible {
-  outline: 1.5px solid var(--den-accent-signal);
-  outline-offset: -1.5px;
-}
-

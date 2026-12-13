@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -240,11 +241,11 @@ func (l *toolInvocations) truncateToolResultForSession(
 	hintVars := spillHintVars(out)
 	if overlayPromote {
 		hintVars["overlay_id"] = toolOutputField(durableContent, "result_handle")
-		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, "OVERLAY_PROMOTE_SPILL", hintVars)
+		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, compaction.OverlayPromoteSpillCode, hintVars)
 		return toolResultProjection{
-			content: guidance.AppendOutputBanner(out.Preview, "OVERLAY_PROMOTE_SPILL", hint),
+			content: guidance.AppendOutputBanner(out.Preview, compaction.OverlayPromoteSpillCode, hint),
 			limit:   agentpresence.OutputLimit{Spilled: true},
-		}.withCode("OVERLAY_PROMOTE_SPILL")
+		}.withCode(compaction.OverlayPromoteSpillCode)
 	}
 	hintCode := "TOOL_OUTPUT_TRUNCATED"
 	if out.SpillCapped {

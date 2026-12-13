@@ -53,7 +53,7 @@ func (p *ProfilePolicyEngine) CommandOperationAllowed(ctx context.Context, profi
 	}
 	if command != "" {
 		if ids, err := toolcontract.CommandPolicyIdentities(command); err == nil {
-			for _, candidate := range ids {
+			for candidate := range ids.All {
 				if denied, _ := p.runtimeDenied(candidate); denied {
 					return false, nil
 				}

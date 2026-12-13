@@ -276,10 +276,10 @@ jobs:
         timeout-minutes: 10
         run: bun install --frozen-lockfile
 
-      - name: Verify the candidate corpus with the built sidecar
+      - name: Verify the source corpus with the built sidecar
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         timeout-minutes: 10
-        run: ./task release:preflight -- --require-corpus --reuse-sidecar
+        run: ./task release:preflight -- --source-corpus --reuse-sidecar
 
       - name: Rehearse the prior-release upgrade with the built sidecar
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}

@@ -36,7 +36,7 @@ func DiscoverName(ctx context.Context, bus *dbus.Conn, name string) (NameState, 
 		return NameState{Owner: owner}, nil
 	}
 	var remote dbus.Error
-	if !errors.As(err, &remote) || remote.Name != "org.freedesktop.DBus.Error.NameHasNoOwner" {
+	if !errors.As(err, &remote) || remote.Name != ErrorNameHasNoOwner {
 		return NameState{}, err
 	}
 	var activatable []string

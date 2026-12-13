@@ -219,7 +219,7 @@ func (w semanticRewinder) semanticRewindUndos(ctx context.Context, d *Document, 
 	for rows.Next() {
 		var u semanticRewindUndo
 		var revision int64
-		if err := rows.Scan(&revision, &u.epoch, s.store.bytes(&d.ID, &revision, "undo_bytes", &u.bytes), &u.reverted); err != nil {
+		if err := rows.Scan(&revision, &u.epoch, s.store.bytes(ctx, &d.ID, &revision, "undo_bytes", &u.bytes), &u.reverted); err != nil {
 			return nil, err
 		}
 		if revision == 0 || u.epoch != epoch || (u.reverted == "" && len(u.bytes) == 0) {

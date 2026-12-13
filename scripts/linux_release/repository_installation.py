@@ -14,6 +14,19 @@ import threading
 from .openpgp import selection
 
 
+class RepositoryTLSServer(ThreadingHTTPServer):
+    def shutdown_request(self, request):
+        # Strict package managers distinguish close_notify from a truncated TLS response.
+        try:
+            request.settimeout(2)
+            request = request.unwrap()
+        except OSError:
+            # A disconnected client cannot acknowledge the shutdown.
+            pass
+        finally:
+            super().shutdown_request(request)
+
+
 @contextmanager
 def serve(work: Path):
     directory = work / "origin"
@@ -25,7 +38,7 @@ def serve(work: Path):
                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(certificate, private)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(directory)))
+    server = RepositoryTLSServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(directory)))
     server.socket = context.wrap_socket(server.socket, server_side=True)
     thread = threading.Thread(target=server.serve_forever)
     thread.start()

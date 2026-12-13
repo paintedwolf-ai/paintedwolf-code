@@ -1,4 +1,5 @@
 import { outsideFileId } from "../source/outside-namespace.ts";
+import { WORKER_WORKSPACE_UNAVAILABLE } from "../source/worker-workspace-unavailable.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { createPresentationWaiting } from "../../ui/presentation.ts";
 import { observeSurfaceFailure } from "../../notices/surface-failure.ts";
@@ -32,6 +33,8 @@ import { formatSourceBytes } from "../../components/source/editor/source-editor-
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { absolutePathForBuffer } from "../components/project-files-model.ts";
 import { FilesPathCrumbs } from "./FilesPathCrumbs.tsx";
+import { WorkerDocumentBanner } from "./WorkerDocumentBanner.tsx";
+import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 
 type Props = {
   projectId: string;
@@ -41,6 +44,9 @@ type Props = {
   client?: LycaonClient | null;
   onInnerLayerChange: (open: boolean) => void;
   onRevealSegment: (rootId: string, path: string, isDir: boolean) => void;
+  onOpenProjectFile?: () => void;
+  onOpenWorker?: (workerId: string) => void;
+  onReload?: () => void;
 };
 
 type ZoomMode = "fit" | "actual";
@@ -113,32 +119,46 @@ export function FilesImageViewer(props: Props) {
     // A successful source refresh can replace bytes at the same path.
     void buf.editRevision;
     const projectId = props.projectId;
-    const fileId = outsideFileId(projectId, buf);
-    const worktreeId = buf.jobId || fileId
+    if (buf.jobId && !buf.workspaceKey) {
+      return { unavailable: true as const };
+    }
+    const isWorker = Boolean(buf.workspaceKey);
+    const fileId = isWorker ? undefined : outsideFileId(projectId, buf);
+    const worktreeId = isWorker || fileId
       ? undefined
       : bufferCheckoutWorktreeId(projectId, buf) ?? activeProjectWorktreeIds(projectId);
     return {
+      unavailable: false as const,
       client: c, projectId, path: buf.path,
-      rootId: buf.rootId || undefined, fileId, worktreeId, jobId: buf.jobId, sessionId: props.sessionId,
+      rootId: buf.rootId || undefined, fileId, worktreeId,
+      workspaceKey: buf.workspaceKey, expectedIncarnation: buf.incarnation,
+      sessionId: props.sessionId,
     };
   });
   let loadedSource: ReturnType<typeof source> | undefined;
 
   createEffect(() => live() ? source() : null, (request) => {
     if (!request || request === loadedSource) return;
+    if (request.unavailable) {
+      loadedSource = request;
+      setLoadingRaw(false);
+      setLoadError(WORKER_WORKSPACE_UNAVAILABLE);
+      return;
+    }
     let cancelled = false;
     let candidateUrl: string | undefined;
     const abort = new AbortController();
     setLoadingRaw(true);
     setLoadError(null);
-    void request.client.getProjectSourceRaw(request.projectId, request.path, {
-      rootId: request.rootId,
-      ...(request.fileId ? { fileId: request.fileId } : {}),
-      ...(request.worktreeId ? { worktreeId: request.worktreeId } : {}),
-      workerId: request.jobId,
-      sessionId: request.sessionId,
-      signal: abort.signal,
-    })
+    void recoverPickRefusal("read", { projectId: request.projectId, worktreeIds: request.worktreeId }, (wt) =>
+      request.client.getProjectSourceRaw(request.projectId, request.path, {
+        rootId: request.rootId,
+        ...(request.fileId ? { fileId: request.fileId } : {}),
+        ...(wt ? { worktreeId: wt } : {}),
+        ...(request.workspaceKey ? { workspaceKey: request.workspaceKey, ...(request.expectedIncarnation ? { expectedIncarnation: request.expectedIncarnation } : {}) } : {}),
+        sessionId: request.sessionId,
+        signal: abort.signal,
+      }))
       .then((blob) => {
         if (cancelled) return;
         const url = URL.createObjectURL(blob);
@@ -320,6 +340,7 @@ export function FilesImageViewer(props: Props) {
           rootId={props.buffer.rootId}
           rootLabel={props.buffer.rootLabel}
           path={props.buffer.path}
+          workerLabel={props.buffer.workspaceKey ? (props.buffer.workerLabel?.trim() || "Worker") : undefined}
           onRevealSegment={props.onRevealSegment}
         />
         <span class="den-files-editor__toolbar-actions">
@@ -351,6 +372,16 @@ export function FilesImageViewer(props: Props) {
           </button>
         </span>
       </div>
+      <WorkerDocumentBanner
+        projectId={props.projectId}
+        sessionId={props.sessionId}
+        client={props.client}
+        buffer={props.buffer}
+        roots={props.roots}
+        onOpenProjectFile={props.onOpenProjectFile}
+        onOpenWorker={props.onOpenWorker}
+        onReload={props.onReload}
+      />
       <Show when={showLoading()}>
         <p class="den-files-editor__notice" data-testid="files-image-loading">
           Loading…

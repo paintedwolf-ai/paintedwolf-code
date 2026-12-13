@@ -45,7 +45,6 @@ export function reservationsFor(
   return paths.filter((path) => path.trim());
 }
 
-/** Label for a peer note's author job: its worker's name, else agent type, else a short job id. */
 export function findingAgentLabel(
   workers: readonly WorkerTask[] | undefined,
   agent: string | undefined,
@@ -53,7 +52,5 @@ export function findingAgentLabel(
   const id = agent?.trim() ?? "";
   if (!id) return "";
   const row = workers?.find((w) => w.id === id);
-  const label = row?.worker_name?.trim() || row?.agent_type?.trim();
-  if (label) return label;
-  return id.length > 8 ? id.slice(0, 8) : id;
+  return row?.label ?? "";
 }

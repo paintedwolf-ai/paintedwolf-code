@@ -110,7 +110,7 @@ export interface AppState {
   workers: WorkerTask[];
   /** Authoritative worker mutations observed per coordinator session. */
   workerEventEpochs: Record<string, number>;
-  /** Cached child-session transcripts keyed by worker job id. */
+  /** Cached worker child-session transcripts keyed by child session ID. */
   workerTranscripts: Record<string, WorkerTranscript>;
   pendingCheckpoints: PendingCheckpoint[];
   checkpointEventEpoch: number;
@@ -132,9 +132,9 @@ export interface AppState {
   gitActiveRepoId?: string;
   /** Session-only Git scope pin. */
   gitScopePin?: GitScope | null;
-  /** Window-local selected checkout id per `${projectId}\u0000${repoId}` (never persisted). */
+  /** Window-local picks keyed by `gitWorktreeTargetKey`. A repository without a pick shows its default. */
   gitWorktreeTargets: Record<string, string>;
-  /** Monotonic generation incremented when a window checkout target changes. */
+  /** Monotonic generation incremented when a window worktree pick changes. */
   gitWorktreeEpoch: number;
   queueDraft?: QueueDraft;
   latestCodeScan?: CodeScanEvent;
@@ -174,18 +174,18 @@ export type AppStoreActions = {
     workers: WorkerTask[],
     expectedEventEpoch: number,
   ) => boolean;
-  /** Merge SSE rows into one worker's transcript in place, row by row. */
-  applyWorkerTranscriptRows: (workerId: string, rows: Message[]) => void;
-  /** Refresh a worker's live tail from its newest durable page. */
-  installWorkerTranscriptTail: (workerId: string, page: SessionTranscriptPage) => void;
-  /** Extend a worker's resident range; false when the request is stale. */
+  /** Merge SSE rows into one worker child session's transcript in place, row by row. */
+  applyWorkerTranscriptRows: (childSessionId: string, rows: Message[]) => void;
+  /** Refresh a worker child session's live tail from its newest durable page. */
+  installWorkerTranscriptTail: (childSessionId: string, page: SessionTranscriptPage) => void;
+  /** Extend a worker child session's resident range; false when the request is stale. */
   loadWorkerTranscriptPage: (
-    workerId: string,
+    childSessionId: string,
     request: TranscriptPageRequest,
     page: SessionTranscriptPage,
   ) => boolean;
-  /** Keep a worker transcript resident while a reader shows it. */
-  retainWorkerTranscript: (workerId: string) => () => void;
+  /** Keep a worker child session's transcript resident while a reader shows it. */
+  retainWorkerTranscript: (childSessionId: string) => () => void;
   setCurrentSession: (session?: Session) => void;
   invalidateSessionViewRequests: () => void;
   /** Install one authoritative session and all bootstrap-supplied chrome in one commit. */
@@ -279,8 +279,8 @@ export type AppStoreActions = {
   setGitRepos: (repos: GitRepoEntry[], activeRepoId: string) => void;
   setGitScopePin: (pin: GitScope | null) => void;
   clearGitScopePin: () => void;
-  setGitWorktreeTarget: (projectId: string, repoId: string, worktreeId: string | null) => void;
-  clearGitWorktreeTargets: (projectId?: string) => void;
+  setGitWorktreeTarget: (projectId: string, chatId: string, repoId: string, worktreeId: string | null) => void;
+  clearGitWorktreeTargets: (projectId: string, chatId: string) => void;
   setQueueDraft: (sessionId: string, epoch: number, draft: QueueDraft) => boolean;
   bumpVerifyDetectRevision: () => void;
   bumpExtensionsRevision: () => void;

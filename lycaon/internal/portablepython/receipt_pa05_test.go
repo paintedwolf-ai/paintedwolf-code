@@ -170,12 +170,12 @@ func TestExecuteToolA22ReceiptStoreFailureLeavesOutcomeUnchangedAndRunsOnce(t *t
 	}
 	// Verify the resulting ActionDescriptor has no Receipt link.
 	zero := 0
-	card := actioncard.ForResult(api.ToolResult{
+	card := actioncard.ForResult(actioncard.ResultInput{Result: api.ToolResult{
 		Tool:            "python",
 		ToolArgs:        map[string]any{"code": "print('script-output')"},
 		CardFacts:       []api.ActionFact{{Kind: api.ActionFactResult, Outcome: "passed", ExitCode: &zero}},
 		PythonReceiptID: resp.ReceiptID,
-	}, nil)
+	}})
 	if card == nil {
 		t.Fatal("expected action card for settled python result")
 	}

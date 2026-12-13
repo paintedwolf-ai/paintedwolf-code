@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
@@ -193,7 +194,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	}
 
 	msgStore := sessionstore.NewSQL(sqlDB)
-	msgStore.SetEventOutbox(outbox)
+	msgStore.SetEventOutbox(outbox, &events.Publisher{})
 	shown := &shownOnce{taken: map[string]bool{}, hidden: map[string]bool{}}
 	answer := &AnswerDecisionService{
 		Queue: queue, Decisions: decisions, Resolver: NewSQLDecisionResolver(msgStore, queue),

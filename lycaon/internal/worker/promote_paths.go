@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
@@ -326,6 +327,8 @@ func acquirePromoteFileLock(ctx context.Context, dataDir string) (*promoteFileLo
 	}
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
+	tick := workcount.StartPoll(ctx, "worker.acquirePromoteFileLock", 10*time.Millisecond)
+	defer tick.Stop()
 	for {
 		held, lockErr := filelock.TryExclusive(file)
 		if lockErr != nil {
@@ -340,6 +343,7 @@ func acquirePromoteFileLock(ctx context.Context, dataDir string) (*promoteFileLo
 			_ = file.Close()
 			return nil, ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }

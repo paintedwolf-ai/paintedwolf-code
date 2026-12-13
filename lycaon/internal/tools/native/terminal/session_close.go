@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 type terminalCloseArgs struct {
@@ -38,7 +38,7 @@ func CloseHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", mapTerminalLifecycleReject(err, in.ID)
 		}
-		out, _ := surveyjson.Marshal(terminalCloseResult{
+		out, _ := literaljson.Marshal(terminalCloseResult{
 			ID: in.ID, ExitCode: res.ExitCode, Closed: true,
 			Report: stampBoundary(tctx, CloseToolName, closeObservation(res)),
 		})

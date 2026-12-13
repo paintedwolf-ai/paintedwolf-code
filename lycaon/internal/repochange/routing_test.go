@@ -28,10 +28,12 @@ func TestDebouncerCoalescesSymlinkAliasesAndPreservesResync(t *testing.T) {
 
 	var count atomic.Int32
 	var delivered Event
+	var burst []Event
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
 		if physicalDir(ev.ProjectDir) == physicalDir(realDir) {
 			count.Add(1)
 			delivered = ev
+			burst = append(burst, ev)
 		}
 	}))
 
@@ -66,14 +68,15 @@ func TestDebouncerCoalescesSymlinkAliasesAndPreservesResync(t *testing.T) {
 		t.Fatal("private watcher path advanced public worktree epoch")
 	}
 
-	// Whole-root resync in a coalesced burst must survive subsequent path additions.
+	// A whole-root resync subsumes earlier paths; later paths follow it.
+	burst = nil
 	d.NotifyWorktree(context.Background(), realDir, []string{"before.go"}, SourceMutation)
 	d.NotifyWorktreeChanges(context.Background(), aliasDir, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceMutation)
 	d.NotifyWorktree(context.Background(), realDir, []string{"after.go"}, SourceMutation)
 	d.FlushForTest(t.Context())
 
-	if !StructuralPaths(delivered).Full {
-		t.Fatalf("coalesced resync lost full-tree classification: %+v", delivered)
+	if len(burst) != 2 || !StructuralPaths(burst[0]).Full || !slices.Equal(burst[1].Paths, []string{"after.go"}) {
+		t.Fatalf("coalesced resync burst = %+v, want the resync then its later path", burst)
 	}
 }
 

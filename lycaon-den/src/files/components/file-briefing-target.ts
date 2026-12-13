@@ -10,7 +10,8 @@ import { retainedDeletion } from "../history/last-deletion.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { sourceContentNotice, type ContentSide } from "../source/source-content-availability.ts";
 
-export type FileBriefingTarget = Omit<FileBriefingRequest, "trigger">;
+/** One briefing address: the request fields plus the session that scopes the source read. */
+export type FileBriefingTarget = Omit<FileBriefingRequest, "trigger"> & { session_id?: string };
 type FileBriefingSelectionBase = {
   displayPath: string | null;
   contextLabel: string | null;
@@ -35,6 +36,7 @@ type UnavailableSelection = FileBriefingSelectionBase & {
 export function briefingSelectionForBuffer(
   buffer: FileBuffer | null,
   version: FileVersionView | null,
+  sessionId: string | undefined,
   now = Date.now(),
 ): FileBriefingSelection {
   if (!buffer) {
@@ -54,12 +56,13 @@ export function briefingSelectionForBuffer(
       buffer.path,
     );
   }
-  if (version) return versionSelection(version, now);
+  const session = sessionId?.trim() ? { session_id: sessionId.trim() } : {};
+  if (version) return versionSelection(version, session, now);
   const deletion = retainedDeletion(buffer);
   if (deletion) {
-    return { ...versionSelection(deletion.version, now, versionBeforeSide(deletion.version)), contextLabel: "Before deletion" };
+    return { ...versionSelection(deletion.version, session, now, versionBeforeSide(deletion.version)), contextLabel: "Before deletion" };
   }
-  const base = { root_id: buffer.rootId, path: buffer.path };
+  const base = { ...session, root_id: buffer.rootId, path: buffer.path };
   if (buffer.dirty && buffer.documentId && buffer.documentRevision) {
     return available({
       ...base,
@@ -68,11 +71,14 @@ export function briefingSelectionForBuffer(
       document_revision: buffer.documentRevision,
     });
   }
-  if (buffer.jobId?.trim()) {
+  const workspaceKey = buffer.workspaceKey?.trim();
+  if (workspaceKey) {
+    const incarnation = buffer.incarnation?.trim();
     return available({
       ...base,
       presentation: "current",
-      worker_id: buffer.jobId.trim(),
+      workspace_key: workspaceKey,
+      ...(incarnation ? { expected_incarnation: incarnation } : {}),
     });
   }
   return available({ ...base, presentation: "current" });
@@ -80,6 +86,7 @@ export function briefingSelectionForBuffer(
 
 function versionSelection(
   version: FileVersionView,
+  session: Pick<FileBriefingTarget, "session_id">,
   now: number,
   side: ContentSide = versionAfterSide(version),
 ): FileBriefingSelection {
@@ -113,6 +120,7 @@ function versionSelection(
   return {
     availability: "ready",
     target: {
+      ...session,
       root_id: version.rootId,
       path: version.path,
       presentation: "version",
@@ -161,7 +169,9 @@ export function briefingTargetIdentity(target: FileBriefingTarget): string {
     target.root_id.trim(),
     target.path.trim(),
     target.presentation,
-    target.worker_id?.trim() ?? "",
+    target.session_id?.trim() ?? "",
+    target.workspace_key?.trim() ?? "",
+    target.expected_incarnation?.trim() ?? "",
     target.document_id?.trim() ?? "",
     target.document_revision ?? 0,
     target.version_id?.trim() ?? "",

@@ -67,7 +67,7 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 					port = other.Listener.Addr().(*net.TCPAddr).Port
 					fallthrough
 				case "exact":
-					if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{uint16(port)}, "review", "fixture", nil) {
+					if !grantLoopbackConnect(run.h, run.session, []uint16{uint16(port)}, "review") {
 						t.Fatal("grant failed")
 					}
 				}
@@ -84,7 +84,7 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 				s := &commandProgramSession{h: run.h, dir: run.dir, session: run.session}
 				var opts []string
 				if grant == "approve once" {
-					opts = []string{"approve_loopback_connect_once"}
+					opts = []string{"approve_local_port_once"}
 				} else if grant != "exact" {
 					opts = []string{"decline"}
 				}
@@ -97,7 +97,7 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 					if frontend == "python" && plan.Presentation.Tool != "python" {
 						t.Fatalf("Python approval names tool %q", plan.Presentation.Tool)
 					}
-					if len(plan.Subject.Targets) != 1 || fmt.Sprint(plan.Subject.Targets[0].Details["connect_ports"]) != fmt.Sprintf("[%d]", port) {
+					if len(plan.Subject.Targets) != 1 || fmt.Sprint(plan.Subject.Targets[0].Details["port"]) != fmt.Sprint(port) {
 						t.Fatal("approved port differs from receiver")
 					}
 				}
@@ -112,11 +112,11 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 						}
 					}
 				} else {
-					if got != 0 || len(cards) != 1 || cards[0].ToolApproval.Plan.Subject.Kind != wire.ApprovalSubjectKindLoopbackConnect {
+					if got != 0 || len(cards) != 1 || cards[0].ToolApproval.Plan.Subject.Kind != wire.ApprovalSubjectKindLocalPort {
 						t.Fatalf("hits=%d cards=%d", got, len(cards))
 					}
 					targets := cards[0].ToolApproval.Plan.Subject.Targets
-					if len(targets) != 1 || fmt.Sprint(targets[0].Details["connect_ports"]) != fmt.Sprintf("[%d]", receiver.Listener.Addr().(*net.TCPAddr).Port) {
+					if len(targets) != 1 || fmt.Sprint(targets[0].Details["port"]) != fmt.Sprint(receiver.Listener.Addr().(*net.TCPAddr).Port) {
 						t.Fatal("card targeted a different listener")
 					}
 					if frontend != "python" {
@@ -195,7 +195,7 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 				from.Start()
 				defer from.Close()
 				ports := []uint16{uint16(from.Listener.Addr().(*net.TCPAddr).Port), uint16(to.Listener.Addr().(*net.TCPAddr).Port)}
-				if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, ports, "redirect", "fixture", nil) {
+				if !grantLoopbackConnect(run.h, run.session, ports, "redirect") {
 					t.Fatal("grant failed")
 				}
 				code := fmt.Sprintf("import requests\nr=requests.post(%q,headers={'X-Api-Key':'fixture'},data='payload',allow_redirects=%s)\nprint(r.status_code,len(r.history))", from.URL, map[bool]string{true: "True", false: "False"}[follow])
@@ -297,7 +297,7 @@ func TestPythonAndCurlReplaySameOrigin307(t *testing.T) {
 	}))
 	defer receiver.Close()
 	port := uint16(receiver.Listener.Addr().(*net.TCPAddr).Port)
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "replay", "fixture", nil) {
+	if !grantLoopbackConnect(run.h, run.session, []uint16{port}, "replay") {
 		t.Fatal("grant failed")
 	}
 	url := receiver.URL + "/start"

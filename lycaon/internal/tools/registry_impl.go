@@ -212,6 +212,34 @@ func (r *DefaultRegistry) Operation(name string) (Definition, bool) {
 	return def, ok
 }
 
+// ProgramStageOperation returns the registered operation tool, when it is
+// offered for command; a program stage bound to tool runs as it.
+func (r *DefaultRegistry) ProgramStageOperation(tool, command string) (Definition, bool) {
+	if r == nil || tool == "" {
+		return Definition{}, false
+	}
+	def, ok := r.Operation(tool)
+	if !ok {
+		return Definition{}, false
+	}
+	for _, form := range def.Operation.ReadOnlyFacts().Commands {
+		if form.Name == command {
+			return def, true
+		}
+	}
+	return Definition{}, false
+}
+
+// ProgramStageTool is the identity a program stage for command is admitted
+// under: tool when the registry offers it for command, and otherwise the
+// command itself.
+func (r *DefaultRegistry) ProgramStageTool(tool, command string) string {
+	if _, ok := r.ProgramStageOperation(tool, command); ok {
+		return tool
+	}
+	return command
+}
+
 // Definition returns one immutable registry snapshot.
 func (r *DefaultRegistry) Definition(name string) (Definition, bool) {
 	r.mu.RLock()

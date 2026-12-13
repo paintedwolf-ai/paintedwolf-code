@@ -47,17 +47,3 @@ export function workerToolCallsAriaLabel(worker: WorkerTask): string | undefined
     ? `${total}, ${batch.done} of ${batch.total} in this round`
     : total;
 }
-
-export type WorkerCardProgress = {
-  /** The running round's tool batch. */
-  batch: { done: number; total: number; ratio: number };
-};
-
-/** A running round's batch progress, counted in tool calls. */
-export function workerCardProgress(
-  worker: WorkerTask | undefined,
-): WorkerCardProgress | undefined {
-  if (!worker) return undefined;
-  const batch = toolBatch(worker);
-  return batch ? { batch } : undefined;
-}

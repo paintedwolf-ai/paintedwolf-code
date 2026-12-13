@@ -50,7 +50,7 @@ func (b *Boundary) CommandOperationAllowed(ctx context.Context, profileID, ident
 	if err != nil {
 		return false, err
 	}
-	for _, candidate := range identities {
+	for candidate := range identities.All {
 		if profile.ToolDenied(candidate) {
 			return false, nil
 		}

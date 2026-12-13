@@ -17,6 +17,10 @@ func TestSelfEmbed(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), analyzers.SelfEmbed, "split")
 }
 
+func TestMarshalEmbed(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), analyzers.MarshalEmbed, "marshalembed")
+}
+
 func TestCopyDrop(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), analyzers.CopyDrop, "copies")
 }

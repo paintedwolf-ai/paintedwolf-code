@@ -5,22 +5,21 @@ import type {
 } from "../../api/types.ts";
 import type { Message } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
-import type { ToolPartView } from "../tool/tool-part-model.ts";
 import {
-  taskJobIdFromPart,
+  isWorkerDispatchTool,
   taskJobIdFromToolMessage,
 } from "../task/task-result-model.ts";
-import type { TranscriptItem } from "../transcript/projection/transcript-item-model.ts";
-import { isTaskToolName } from "../tool/tool-part-model.ts";
 import { workerOverlayOpen } from "./worker-branch-model.ts";
 import {
   collapseWorkersByIdentity,
   findSessionWorker,
+  workerJobRef,
 } from "./worker-identity.ts";
 
 export {
   collapseWorkersByIdentity,
   findSessionWorker,
+  workerJobRef,
 };
 
 export type WorkerRowStatus =
@@ -36,12 +35,13 @@ export type WorkerRowStatus =
 export type OpenWorkerOptions = {
   scrollTo?: "evidence" | "history";
   messageSeq?: number;
-  roundOrdinal?: number;
+  /** The round's job ID. */
+  roundJobId?: string;
 };
 
 export type WorkerDrawerFocus =
   | "evidence"
-  | { section: "history"; messageSeq?: number; roundOrdinal?: number }
+  | { section: "history"; messageSeq?: number; roundJobId?: string }
   | null;
 
 function workerResultSummaryStatus(worker: WorkerTask): string | undefined {
@@ -89,22 +89,10 @@ export function workerRowStatus(worker: WorkerTask): WorkerRowStatus {
   }
 }
 
-export function workerAgentLabel(worker: WorkerTask): string {
-  return worker.agent_type?.trim() || "worker";
-}
-
 /** Heading for a Workers tab row; nested workers show "<name> · started by <parent>". */
 export function workerRowAgentHeading(worker: WorkerTask): string {
-  const name = worker.worker_name?.trim();
-  const agent = workerAgentLabel(worker);
   const parent = worker.parent_worker_name?.trim();
-  if (parent) {
-    return `${name || agent} · started by ${parent}`;
-  }
-  if (name && name !== agent) {
-    return `${name} · ${agent}`;
-  }
-  return agent;
+  return parent ? `${worker.label} · started by ${parent}` : worker.label;
 }
 
 /** First non-empty line of text, for card titles and drawer rows. */
@@ -117,7 +105,7 @@ export function workerBriefTitleLine(
 }
 
 export function workerRowTitle(worker: WorkerTask): string {
-  return workerBriefTitleLine(worker.brief) ?? workerAgentLabel(worker);
+  return workerBriefTitleLine(worker.brief) ?? worker.label;
 }
 
 /** Disambiguate duplicate briefs in the workers drawer. */
@@ -128,15 +116,14 @@ export function workerRowTitleDisambiguated(
   const title = workerRowTitle(worker);
   const dupes = peers.filter((w) => workerRowTitle(w) === title);
   if (dupes.length <= 1) return title;
-  const id = worker.id?.trim();
-  if (id && id.length >= 8) return `${title} · ${id.slice(0, 8)}`;
-  return title;
+  return title === worker.label ? title : `${title} · ${worker.label}`;
 }
 
 /** Stable comparison for store writes — skip when SSE/HTTP payloads are unchanged. */
 export function workerStoreFingerprint(worker: WorkerTask): string {
   return [
     worker.id,
+    worker.label,
     worker.status,
     worker.worker_record_id ?? "",
     worker.worker_name ?? "",
@@ -455,14 +442,6 @@ function forEachStructuredToolResult(
   }
 }
 
-function dispatchWorkerNameFromArgs(args?: Record<string, unknown>): string {
-  if (!args) return "";
-  if (typeof args.name === "string" && args.name.trim()) {
-    return args.name.trim();
-  }
-  return "";
-}
-
 /** Parent transcript call that enqueued this worker. */
 export function taskDispatchCallForWorker(
   messages: readonly Message[],
@@ -472,25 +451,17 @@ export function taskDispatchCallForWorker(
   const id = workerId.trim();
   if (!id) return null;
   const childId = worker?.child_session_id?.trim() || "";
-  const workerName = worker?.worker_name?.trim() || "";
   let matched: WorkerTaskDispatchCall | null = null;
   let fallback: WorkerTaskDispatchCall | null = null;
   forEachStructuredToolResult(messages, ({ call, result }) => {
-    if (!call.name?.trim() || !isTaskToolName(call.name)) return;
+    if (!call.name?.trim() || !isWorkerDispatchTool(call.name)) return;
     const jobId = taskJobIdFromToolMessage(result);
     if (jobId === id) {
       matched = { tool: call.name, args: call.args ?? {} };
       return true;
     }
-    if (!fallback) {
-      const dispatchChild = result.tool_result?.dispatch?.child_session_id?.trim();
-      const callName = dispatchWorkerNameFromArgs(call.args);
-      if (
-        (childId && dispatchChild === childId) ||
-        (workerName && callName === workerName)
-      ) {
-        fallback = { tool: call.name, args: call.args ?? {} };
-      }
+    if (!fallback && childId && result.tool_result?.dispatch?.child_session_id?.trim() === childId) {
+      fallback = { tool: call.name, args: call.args ?? {} };
     }
   });
   return matched ?? fallback;
@@ -504,11 +475,6 @@ function taskDispatchCallForToolMessage(
   const jobId = taskJobIdFromToolMessage(toolMessage);
   if (!jobId) return null;
   return taskDispatchCallForWorker(messages, jobId);
-}
-
-/** Worker assignment title for the panel. */
-export function workerDispatchBrief(worker: WorkerTask): string {
-  return worker.brief?.trim() ?? "";
 }
 
 export type WorkerDispatchParamRow = { label: string; value: string };
@@ -556,14 +522,16 @@ export function workerEventFromTaskToolMessage(
 ): WorkerEvent | null {
   if (toolMessage.role !== "tool") return null;
   const jobId = taskJobIdFromToolMessage(toolMessage);
-  if (!jobId) return null;
+  const label = toolMessage.tool_result?.dispatch?.label;
+  if (!jobId || !label) return null;
   const call = taskDispatchCallForWorker(messages, jobId);
   const brief = dispatchBriefFromArgs(call?.args);
   const agentFromArgs = dispatchAgentTypeFromArgs(call?.args);
-  const nameFromArgs = dispatchWorkerNameFromArgs(call?.args);
+  const nameFromArgs = typeof call?.args?.name === "string" ? call.args.name.trim() : "";
   const summary = toolMessage.worker_summary;
   return {
     worker_id: jobId,
+    label,
     worker_record_id: summary?.worker_record_id?.trim() || undefined,
     worker_name:
       summary?.worker_name?.trim() || nameFromArgs || undefined,
@@ -638,6 +606,7 @@ export function syncWorkerFromTaskToolMessage(
   }
   appStore.actions.updateWorker({
     worker_id: ev.worker_id,
+    label: existing.label,
     worker_record_id: workerRecordId,
     worker_name: workerName,
     round,
@@ -653,94 +622,6 @@ export function syncWorkerFromTaskToolMessage(
     failure: existing.failure,
     error: existing.error,
   });
-}
-
-export type MatchWorkerForTaskOptions = {
-  sessionId?: string;
-  /** Job ids already bound to an earlier task card in the transcript. */
-  excludeIds?: ReadonlySet<string>;
-};
-
-export function matchWorkerForTask(
-  part: ToolPartView,
-  workers: readonly WorkerTask[],
-  options?: MatchWorkerForTaskOptions,
-): WorkerTask | undefined {
-  let pool: readonly WorkerTask[] = workers;
-  const sessionId = options?.sessionId?.trim();
-  if (sessionId) {
-    pool = workersForSession(pool, sessionId);
-  }
-  if (pool.length === 0) return undefined;
-
-  const exclude = options?.excludeIds ?? new Set<string>();
-  const available = pool.filter((w) => !exclude.has(w.id));
-
-  const jobId = taskJobIdFromPart(part);
-  if (jobId) {
-    const byJob = available.find((w) => w.id === jobId);
-    if (byJob) return byJob;
-  }
-  const recordId = part.workerSummary?.worker_record_id?.trim();
-  if (recordId) {
-    const byRecord = available.find(
-      (w) => w.worker_record_id?.trim() === recordId,
-    );
-    if (byRecord) return byRecord;
-  }
-  const childSessionId = part.childSessionId?.trim();
-  if (childSessionId) {
-    const byChild = available.find(
-      (w) => w.child_session_id?.trim() === childSessionId,
-    );
-    if (byChild) return byChild;
-  }
-  const workerName =
-    part.workerSummary?.worker_name?.trim() ||
-    dispatchWorkerNameFromArgs(part.args);
-  if (workerName) {
-    const byName = available.find(
-      (w) => w.worker_name?.trim() === workerName,
-    );
-    if (byName) return byName;
-  }
-
-  return undefined;
-}
-
-/** Bind task tool cards to distinct workers (newest-first when job_id is absent). */
-export function taskWorkerMatchesForTranscript(
-  items: readonly TranscriptItem[],
-  workers: readonly WorkerTask[],
-  sessionId: string,
-): ReadonlyMap<string, WorkerTask> {
-	const matches = new Map<string, WorkerTask>();
-	const assigned = new Set<string>();
-	for (const item of items) {
-		const rows =
-			item.kind === "tool"
-				? [{ key: item.key, part: item.part }]
-				: item.kind === "worker_group"
-					? item.parts.map((part) => ({ key: part.id, part }))
-				: item.kind === "activity_span" || item.kind === "activity_group"
-					? item.entries.flatMap((entry) =>
-							entry.kind === "tool"
-								? [{ key: entry.part.id, part: entry.part }]
-								: [],
-						)
-					: [];
-		for (const { key, part } of rows) {
-			if (!isTaskToolName(part.tool)) continue;
-			const worker = matchWorkerForTask(part, workers, {
-				sessionId,
-				excludeIds: assigned,
-			});
-			if (!worker) continue;
-			matches.set(key, worker);
-			assigned.add(worker.id);
-		}
-	}
-  return matches;
 }
 
 export function canCancelWorker(worker: WorkerTask): boolean {

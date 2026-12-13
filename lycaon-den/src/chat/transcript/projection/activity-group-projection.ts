@@ -1,8 +1,8 @@
 import { fileEditStepsFromPart, foldIntervalFileEdits, type FileEditStep } from "../../file-edit/file-edit-fold.ts";
 import {
-  activityCandidate, activityHeadline, activitySpanEntryKey, emitWorkerRun, runHasWork, type ActivityCandidate,
+  activityCandidate, activityHeadline, activitySpanEntryKey, runHasWork, type ActivityCandidate,
 } from "../../tool/activity-span-model.ts";
-import { isTaskToolName, toolPartStableId } from "../../tool/tool-part-model.ts";
+import { toolPartStableId } from "../../tool/tool-part-model.ts";
 import {
   TIER, UNORDERED, callOrd, compareTranscriptOrdSortKeys, transcriptItemOrdKey,
   type TranscriptOrdSortKey, type TranscriptOrder,
@@ -12,7 +12,6 @@ import type {
 } from "./transcript-item-model.ts";
 
 type ActivityGroupProjectionOptions = {
-  verboseMode?: boolean;
   order: TranscriptOrder;
 };
 
@@ -175,39 +174,23 @@ function buildGroupFromSlice(
 /** Project canonically ordered chat items into interval-scoped activity groups. */
 export function projectActivityGroups(
   items: readonly RawTranscriptItem[],
-  { order, verboseMode = false }: ActivityGroupProjectionOptions,
+  { order }: ActivityGroupProjectionOptions,
 ): DisplayTranscriptItem[] {
   const deduped = coalesceCarrierNotes(items, order);
 
   const slices: IntervalSlice[] = [emptySlice()];
   const boundaries: PlacedBoundary[] = [];
   const deferredFileTools: { sliceIndex: number; item: Extract<RawTranscriptItem, { kind: "tool" }> }[] = [];
-  let workerRun: Extract<RawTranscriptItem, { kind: "tool" }>[] = [];
   let stepSequence = 0;
 
   const pushBoundary = (item: DisplayTranscriptItem, key: TranscriptOrdSortKey) => {
     boundaries.push({ item, key });
     slices.push(emptySlice());
   };
-  const flushWorkerRun = () => {
-    if (workerRun.length === 0) return;
-    const key = transcriptItemOrdKey(workerRun[0]!, order);
-    for (const group of emitWorkerRun(workerRun)) pushBoundary(group, key);
-    workerRun = [];
-  };
 
   for (const item of deduped) {
     if (item.kind === "progress_update" && !isRenderableProgressUpdate(item)) continue;
     if (item.kind === "checkpoint" && item.childSession) continue;
-    if (item.kind === "tool" && isTaskToolName(item.part.tool)) {
-      workerRun.push(item);
-      continue;
-    }
-    flushWorkerRun();
-    if (item.kind === "tool" && item.part.tool === "instruct_worker") {
-      pushBoundary(item, transcriptItemOrdKey(item, order));
-      continue;
-    }
     if (item.kind === "checkpoint") {
       const { kind, key, parentMessageId, call, meta } = item;
       slices[slices.length - 1]!.approvals.push({ kind, key, parentMessageId, call, toolCallId: item.toolCallId, meta });
@@ -215,7 +198,7 @@ export function projectActivityGroups(
     }
     if (item.kind === "tool" || item.kind === "index_warming" || item.kind === "turn_load") {
       const sliceIndex = slices.length - 1;
-      slices[sliceIndex]!.candidates.push(activityCandidate(item, { layout: "chat", verboseMode }));
+      slices[sliceIndex]!.candidates.push(activityCandidate(item));
       if (item.kind === "tool" && ((item.part.fileEdits?.length ?? 0) > 0 || (item.part.fileEditsOmitted ?? 0) > 0)) {
         deferredFileTools.push({ sliceIndex, item });
       }
@@ -223,7 +206,6 @@ export function projectActivityGroups(
     }
     pushBoundary(item, transcriptItemOrdKey(item, order));
   }
-  flushWorkerRun();
 
   for (const { sliceIndex, item: { part } } of deferredFileTools) {
     const resultOrd = order.ordById.get(part.messageId) ?? UNORDERED;

@@ -12,7 +12,7 @@ export function retainFileDocument(projectId: string, buffer: FileBuffer, reserv
   // Reader frames, editor text and preparation can coexist during a page change.
   const bytes = replica?.estimatedBytes ?? (buffer.overLimit ? DEFAULT_FRAME_LIMITS.bytes * 4 : Math.max(65536, buffer.sizeBytes * (buffer.kind === "image" ? 8 : 6)));
   reservation.identify(documentResourceKey(projectId, buffer));
-  reservation.retain(bytes, () => suspendFileDocument(projectId, buffer.rootId, buffer.path, buffer.documentId ?? undefined, buffer.jobId));
+  reservation.retain(bytes, () => suspendFileDocument(projectId, buffer.rootId, buffer.path, buffer.documentId ?? undefined, buffer.jobId, buffer.workspaceKey));
 }
 
 /** Both the displayed payload and its preparing replacement stay resident. */

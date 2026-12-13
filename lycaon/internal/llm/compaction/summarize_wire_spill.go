@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const summarizeWireSpillStrategy = "spill_summarize"
@@ -92,7 +92,7 @@ func summarizeSpillPointer(content, spillRel string) (string, error) {
 			ptr["gather"] = orient
 		}
 	}
-	out, err := surveyjson.Marshal(ptr)
+	out, err := literaljson.Marshal(ptr)
 	if err != nil {
 		return "", err
 	}

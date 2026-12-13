@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
@@ -49,16 +50,25 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 		before := len(reviews)
 		switch refusal.Recovery {
 		case confine.RecoverReadPath:
+			subject, subErr := pathgrant.BoundaryRefusalSubject(path, pathgrant.AccessRead, false)
+			if subErr != nil {
+				continue
+			}
 			_, _ = b.authorizeReadPath(ctx, command.SandboxReadPathAsk{
 				AfterRefusal: true, SessionID: in.SessionID, ParentSessionID: in.ParentSessionID, ProjectID: in.ProjectID,
 				ToolCallID: in.ToolCallID, ProjectDir: in.ProjectDir, ToolName: in.ToolName, Command: in.Command,
 				SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
-				ProposedReadPath: path, ReadDenyPaths: in.ReadDenyPaths,
+				ProposedReadPath: subject.Path, Subject: &subject, ReadDenyPaths: in.ReadDenyPaths,
 			}, reviews.prepare)
 		case confine.RecoverWriteRoot:
+			subject, subErr := pathgrant.BoundaryRefusalSubject(path, pathgrant.AccessWrite, refusal.ReviewsDirectoryCreation())
+			if subErr != nil {
+				continue
+			}
 			ask := in.SandboxWriteRootAsk
 			ask.AfterRefusal = true
-			ask.ProposedWriteRoot = path
+			ask.ProposedWriteRoot = subject.Path
+			ask.Subject = &subject
 			ask.CreateDirectory = refusal.ReviewsDirectoryCreation()
 			_, _ = b.authorizeWriteRoot(ctx, ask, reviews.prepare)
 		case confine.RecoverCredentialStore, confine.RecoverSocketPath, confine.RecoverLocalListen,
@@ -91,6 +101,7 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 		return
 	}
 	req.Title = "Review file access for a later command"
+	action = hitl.ComposedApprovalAction(action, approvals)
 	req.ProposedAction, req.ApprovalPlan, req.Decision = &action, plan, decision
 	req.ApprovalMatches = plan.Presentation.ApprovalRules
 	req.ReviewKeys = hitl.PreparedReviewKeys(approvals)
@@ -105,6 +116,10 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 		singleReview = &reviews[0]
 		unlock := singleReview.gate.LockPublish(singleReview.invokingSessionID, singleReview.key)
 		defer unlock()
+		if b.hasActiveAsk(singleReview.invokingSessionID, singleReview.key) {
+			published = true
+			return
+		}
 		if begin, existing := singleReview.gate.Begin(singleReview.invokingSessionID, singleReview.key, ""); begin == approvalstate.SandboxAskJoin {
 			if !checkpointTerminal(ctx, b.Checkpoints, existing) {
 				published = true

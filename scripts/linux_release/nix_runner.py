@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 from pathlib import Path
 import platform
-import re
-import shlex
 import subprocess
 import sys
 import tarfile
@@ -16,13 +13,9 @@ import tempfile
 import threading
 import urllib.request
 
-ROOT = Path(__file__).resolve().parents[2]
-SYSTEMS = {"x86_64": "x86_64-linux", "aarch64": "aarch64-linux"}
+from .build_environment import allowlisted
+
 NIX = ["nix", "--extra-experimental-features", "nix-command flakes"]
-CREDENTIALS = ("GH_TOKEN", "GITHUB_TOKEN", "LINUX_PACKAGE_SIGNING_KEY", "FEED_SIGNING_KEYS_JSON",
-               "TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD")
-FIELDS = ("bash", "coreutils", "stdenv")
-STORE_TOOL = re.compile(r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[^\s]+\Z")
 VERSION = "2.35.3"
 INSTALLERS = {
     "x86_64": "6ce3ce3703fdc241b560cba401c5d338042122fe5b1a81e07bf1a623f259eba0",
@@ -67,7 +60,7 @@ def install(environment=os.environ, fetch=urllib.request.urlretrieve, run=subpro
         with tarfile.open(archive) as source:
             source.extractall(directory, filter="tar")
         (directory / "nix.conf").write_text(DAEMON_CONFIGURATION)
-        run(install_command(directory, machine), check=True)
+        run(install_command(directory, machine), check=True, env=allowlisted(environment))
     if environment.get("GITHUB_PATH"):
         with open(environment["GITHUB_PATH"], "a", encoding="utf-8") as path:
             path.write(f"{PROFILE}\n")
@@ -82,7 +75,8 @@ def prefetch_commands(nix: list[str], root: Path) -> list[list[str]]:
 
 
 def prepare(nix: list[str], root: Path, environment: dict, run=subprocess.run, installer=install) -> int:
-    profile = installer(environment)
+    """Fetch inputs with ``environment``; the installer reads this runner's own environment."""
+    profile = installer()
     environment = {**environment, "PATH": f"{profile}{os.pathsep}{environment.get('PATH', '')}"}
     for command in prefetch_commands(nix, root):
         result = run(command, cwd=root, env=environment, stdout=subprocess.DEVNULL)
@@ -91,36 +85,9 @@ def prepare(nix: list[str], root: Path, environment: dict, run=subprocess.run, i
     return 0
 
 
-def environment_from(fixture: dict) -> dict:
-    if fixture.get("schema") != 1 or set(fixture) != {"schema", *FIELDS}:
-        raise ValueError("invalid locked Nix workflow fixture")
-    values = {}
-    for field in FIELDS:
-        value = fixture[field]
-        if not isinstance(value, str) or not STORE_TOOL.fullmatch(value):
-            raise ValueError("invalid locked Nix workflow path")
-        values["PW_NIX_FIXTURE_" + field.upper()] = value
-    return values
-
-
-def build(root: Path = ROOT, run=subprocess.run) -> dict:
-    """Realize the fixture from this checkout's lock and return the suites' environment."""
-    if platform.system() != "Linux" or platform.machine() not in SYSTEMS:
-        raise ValueError("the Nix workflow fixture builds on native Linux amd64 or arm64")
-    target = f"git+file://{root}#packages.{SYSTEMS[platform.machine()]}.nix-workflow-fixture"
-    environment = {name: value for name, value in os.environ.items() if name not in CREDENTIALS}
-    result = run(NIX + ["build", "--json", "--no-link", "--no-write-lock-file", target],
-                 cwd=root, env=environment, text=True, stdout=subprocess.PIPE)
-    if result.returncode != 0:
-        raise ValueError("the locked Nix workflow fixture did not build")
-    outputs = [path for item in json.loads(result.stdout) for path in item["outputs"].values()]
-    if len(outputs) != 1:
-        raise ValueError("the Nix workflow fixture has exactly one output")
-    return environment_from(json.loads(Path(outputs[0]).read_text()))
-
-
 def run(command, *, cwd, env):
-    destination = env.get("PW_TEST_STAGE_PROGRESS")
+    # The progress destination directs this process; it is not a build input.
+    destination = os.environ.get("PW_TEST_STAGE_PROGRESS")
     if not destination:
         return subprocess.run(command, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE)
     # Nix's stdout remains its machine-readable result; stderr is the build log.
@@ -150,18 +117,3 @@ def run(command, *, cwd, env):
             if errors:
                 raise errors[0]
     return subprocess.CompletedProcess(command, status, output.decode("utf-8"))
-
-
-def main() -> int:
-    try:
-        values = build()
-    except (OSError, ValueError, KeyError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-    for name, value in values.items():
-        print(f"export {name}={shlex.quote(value)}")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

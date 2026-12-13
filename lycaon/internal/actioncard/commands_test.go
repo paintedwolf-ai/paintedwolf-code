@@ -250,7 +250,7 @@ func TestCommandWithoutAProgramStatesItsRefusal(t *testing.T) {
 	result := commandCall("rm -rf /")
 	result.Outcome = api.ToolResultOutcomeRejected
 	result.Codes = []string{"COMMAND_DESTRUCTIVE"}
-	d := ForResult(result, nil)
+	d := ForResult(ResultInput{Result: result})
 	if d == nil || d.Label != "Run command" || d.Status != statusError || d.Ran.Text != "rm -rf /" {
 		t.Fatalf("refused call %+v", d)
 	}
@@ -258,7 +258,7 @@ func TestCommandWithoutAProgramStatesItsRefusal(t *testing.T) {
 		t.Fatalf("stopped by %+v", stopped)
 	}
 	result.CommandProgram = &api.CommandProgramReceipt{ID: "prog", Activities: []api.CommandActivity{{ID: "a"}}}
-	if ForResult(result, nil) != nil {
+	if ForResult(ResultInput{Result: result}) != nil {
 		t.Fatal("a program's result was described instead of its activities")
 	}
 }
@@ -268,7 +268,7 @@ func TestProgramWithoutActivitiesUsesItsOwnState(t *testing.T) {
 	settled := time.Unix(105, 0)
 	result := commandCall("exit 3")
 	result.CommandProgram = &api.CommandProgramReceipt{ID: "prog", State: "completed", StatusCode: intPtr(3), StartedAt: time.Unix(100, 0), SettledAt: &settled}
-	d := ForResult(result, nil)
+	d := ForResult(ResultInput{Result: result})
 	if d == nil || d.Status != statusDone {
 		t.Fatalf("program card %+v", d)
 	}
@@ -283,19 +283,19 @@ func TestProgramWithoutActivitiesUsesItsOwnState(t *testing.T) {
 	}
 	// Completed program without a recorded code reports completed, not passed.
 	result.CommandProgram = &api.CommandProgramReceipt{ID: "prog", State: "completed", StartedAt: time.Unix(100, 0), SettledAt: &settled}
-	d = ForResult(result, nil)
+	d = ForResult(ResultInput{Result: result})
 	if got, _ := fact(d.Facts, api.ActionFactResult); d.Status != statusDone || got.Outcome != "completed" || got.ExitCode != nil {
 		t.Fatalf("completed without code %+v", got)
 	}
 	// Completed program with exit 0 reports passed + exit 0.
 	result.CommandProgram = &api.CommandProgramReceipt{ID: "prog", State: "completed", StatusCode: intPtr(0), StartedAt: time.Unix(100, 0), SettledAt: &settled}
-	d = ForResult(result, nil)
+	d = ForResult(ResultInput{Result: result})
 	if got, _ := fact(d.Facts, api.ActionFactResult); d.Status != statusDone || got.Outcome != "passed" || got.ExitCode == nil || *got.ExitCode != 0 {
 		t.Fatalf("completed exit 0 %+v", got)
 	}
 	result.Outcome = api.ToolResultOutcomeRejected
 	result.CommandProgram = &api.CommandProgramReceipt{ID: "prog", State: "failed", StatusCode: intPtr(1), StopCode: "HTTP_REQUEST_FAILED", StartedAt: time.Unix(100, 0)}
-	d = ForResult(result, nil)
+	d = ForResult(ResultInput{Result: result})
 	if d.Status != statusError || !reflect.DeepEqual(kinds(d.Facts), []api.ActionFactKind{api.ActionFactResult, api.ActionFactStoppedBy}) {
 		t.Fatalf("failed program card %+v", d)
 	}
@@ -314,7 +314,7 @@ func TestCoverageGapAppearsOnCommandCardAndActivity(t *testing.T) {
 	}}
 	activity := api.CommandActivity{ID: "a", State: "completed", StatusCode: intPtr(0)}
 	for name, card := range map[string]api.ActionDescriptor{
-		"result":   *ForResult(result, nil),
+		"result":   *ForResult(ResultInput{Result: result}),
 		"activity": ForActivity(program(time.Now(), nil, activity), activity, result, nil),
 	} {
 		t.Run(name, func(t *testing.T) {

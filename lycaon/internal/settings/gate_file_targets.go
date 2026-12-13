@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 )
@@ -134,7 +136,8 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 					probe = path
 				}
 				if probe != "" {
-					_, exists, _ := probeTargetFolder(probe)
+					_, err := os.Lstat(pathgrant.Canonical(probe))
+					exists := err == nil
 					target.Exists = &exists
 				}
 			}
@@ -169,19 +172,20 @@ func pathWithinFileAuthority(action hitl.ProposedAction, roots []string, path st
 	if !write && confine.PathWithinRoots(path, c.ReadRoots) {
 		return true
 	}
-	root, err := confine.NativeFilesystemRootForPath(action.Scope.ProjectID, roots, action.Scope.GrantedWriteRoots, action.Scope.SessionScratchRoot, path, write)
+	root, err := confine.NativeFilesystemRootForPath(roots, action.Scope.GrantedWriteRoots, action.Scope.SessionScratchRoot, path, write)
 	return err == nil && root != ""
 }
 
 type exactControlPlaneReadsKey struct{}
 
-// WithExactControlPlaneReads carries the host's exact reads into rule evaluation.
-// Explicit deny rules still see the full set of paths.
+// WithExactControlPlaneReads adds the host's exact reads to those ctx carries
+// into rule evaluation. Explicit deny rules still see the full set of paths.
 func WithExactControlPlaneReads(ctx context.Context, paths []string) context.Context {
 	if len(paths) == 0 {
 		return ctx
 	}
-	return context.WithValue(ctx, exactControlPlaneReadsKey{}, slices.Clone(paths))
+	prior, _ := ctx.Value(exactControlPlaneReadsKey{}).([]string)
+	return context.WithValue(ctx, exactControlPlaneReadsKey{}, append(slices.Clone(prior), paths...))
 }
 
 func exactControlPlaneRead(ctx context.Context, path string) bool {

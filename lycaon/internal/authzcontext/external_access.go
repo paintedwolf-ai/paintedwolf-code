@@ -325,38 +325,17 @@ func redactDeclaredDestination(raw string) string {
 	if raw == "" {
 		return ""
 	}
+	// Query and fragment values cannot be classified safely, so none are kept.
 	if u, err := url.Parse(raw); err == nil && u.Scheme != "" && u.Host != "" {
 		u.User = nil
-		q := u.Query()
-		changed := false
-		for key := range q {
-			if queryKeyLooksSensitive(key) {
-				q.Set(key, "REDACTED")
-				changed = true
-			}
-		}
-		if changed {
-			u.RawQuery = q.Encode()
-		} else if u.RawQuery != "" {
-			// Strip opaque query tokens when we cannot classify keys safely.
-			u.RawQuery = ""
-		}
+		u.RawQuery, u.ForceQuery = "", false
+		u.Fragment, u.RawFragment = "", ""
 		return u.String()
 	}
-	if i := strings.IndexByte(raw, '?'); i >= 0 {
+	if i := strings.IndexAny(raw, "?#"); i >= 0 {
 		return raw[:i]
 	}
 	return raw
-}
-
-func queryKeyLooksSensitive(key string) bool {
-	lower := strings.ToLower(strings.TrimSpace(key))
-	for _, frag := range []string{"token", "key", "secret", "password", "passwd", "pwd", "auth", "credential", "signature", "sig", "otp", "session", "sid"} {
-		if strings.Contains(lower, frag) {
-			return true
-		}
-	}
-	return false
 }
 
 func redactPathForDetail(raw string) string {

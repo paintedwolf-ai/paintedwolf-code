@@ -175,6 +175,7 @@ func (m *Service) settleEntry(ctx context.Context, sessionID string, entry defer
 		return fmt.Errorf("mark user turn idle: %w", err)
 	}
 	m.deferredTurnSettlement.remove(sessionID)
+	m.Clocks.SessionIdle(ctx, sessionID)
 	messageOverride := ""
 	if entry.closeoutBlocked != nil {
 		messageOverride = entry.closeoutBlocked.Notice

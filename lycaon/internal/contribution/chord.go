@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 // Leader sequences store a symbolic prefix and one bare key.
@@ -92,7 +94,10 @@ func validateKey(key string) error {
 	return fmt.Errorf("unknown key %q", key)
 }
 
-// Ctrl emits Mod off macOS; macOS has no distinct Super chord.
+// modKey is the chord token for the key a platform's Mod already presses.
+var modKey = map[hostos.Modifier]string{hostos.ModifierControl: "Ctrl", hostos.ModifierMeta: "Super"}
+
+// A chord cannot hold Mod's own key a second time under its separate name.
 func bindingProducible(platform, binding string) bool {
 	parts := strings.Fields(binding)
 	if len(parts) == 2 && parts[0] == "Leader" {
@@ -106,10 +111,7 @@ func bindingProducible(platform, binding string) bool {
 	for _, token := range tokens[:len(tokens)-1] {
 		held[token] = true
 	}
-	if platform == "macos" {
-		return !held["Super"]
-	}
-	return !held["Ctrl"]
+	return !held[modKey[hostos.CatalogPlatform(platform).Conventions().ShortcutModifier]]
 }
 
 // Conflict identity sorts modifiers and preserves key case.

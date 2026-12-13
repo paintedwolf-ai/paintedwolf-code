@@ -40,7 +40,7 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 	records := workerrecords.New(h.DB)
 	coord := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 	w, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-parser"}, workerrecords.WorkerSpec{
-		Name: "parser", AgentType: "implementer", ScopeMode: "write", Brief: "fixture", ChildSessionID: child.ID,
+		Name: "parser", AgentType: "implementer", ScopeMode: "write", Charter: wire.WorkerTaskCharter{Goal: "fixture"}, ChildSessionID: child.ID,
 	})
 	testutil.FailErr(t, "create worker", err)
 	_, err = records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-parser"}, w.WorkerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})

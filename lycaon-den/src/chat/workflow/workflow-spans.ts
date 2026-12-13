@@ -33,7 +33,6 @@ function transcriptItemsForMessages(
 ): RawTranscriptItem[] {
   return messagesToTranscriptItems(messages, {
     verboseMode: options?.verboseMode ?? false,
-    layout: "chat",
     sessionId: options?.sessionId,
     turnLoads: options?.turnLoads,
   });
@@ -272,7 +271,7 @@ function injectCheckpointItemsIntoSpanBlocks(
     if (additions.length === 0) return block;
     return {
       ...block,
-      items: sortTranscriptItemsByOrd([...block.items, ...additions], messages, { verboseMode, layout: "chat" }),
+      items: sortTranscriptItemsByOrd([...block.items, ...additions], messages, { verboseMode }),
     };
   });
 }

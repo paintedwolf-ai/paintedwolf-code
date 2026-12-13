@@ -34,11 +34,13 @@ async function grantIDForPattern(
   });
   if (!res.ok()) return "";
   const body = (await res.json()) as {
-    grants: Array<{ id: string; pattern: string; chat_session_id?: string }>;
+    grants: Array<{ id: string; subject?: { title?: string; targets?: Array<{ label?: string }> }; chat_session_id?: string }>;
   };
   return body.grants.find(
     (grant) =>
-      grant.pattern === pattern && grant.chat_session_id === sessionId,
+      (grant.subject?.title === pattern ||
+        (grant.subject?.targets ?? []).some((t) => t.label === pattern)) &&
+      grant.chat_session_id === sessionId,
   )?.id ?? "";
 }
 

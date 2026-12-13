@@ -10,8 +10,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 type terminalSendArgs struct {
@@ -82,7 +82,7 @@ func SendHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		switch in.Observe {
 		case terminalObserveAck:
 		case terminalObserveDelta:
-			delta, err := readTerminal(bg, tctx, SendToolName, in.ID, 0, 0, defaultTerminalReadBytes, true)
+			delta, err := readTerminal(ctx, bg, tctx, SendToolName, in.ID, 0, 0, defaultTerminalReadBytes, true)
 			if err != nil {
 				return "", err
 			}
@@ -96,7 +96,7 @@ func SendHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			}
 			attachSnapshotToSend(&outPayload, snap)
 		}
-		out, _ := surveyjson.Marshal(outPayload)
+		out, _ := literaljson.Marshal(outPayload)
 		return string(out), nil
 	}
 }

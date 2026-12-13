@@ -22,6 +22,17 @@ describe("file tab names", () => {
     expect(names.get("worker")?.qualifier).toContain("Worker job-one");
   });
 
+  it("distinguishes a comparison from its working file and private copy", () => {
+    const file = { name: "a", path: "a", rootId: "root", rootLabel: "repo" };
+    const names = filesTabNames([
+      { ...file, key: "project", kind: "text" },
+      { ...file, key: "private", kind: "text", workspaceKey: "ws", workerLabel: "Reviewer" },
+      { ...file, key: "comparison", kind: "diff", jobId: "trust:change" },
+    ]);
+    expect(new Set([...names.values()].map(row => row.qualifier)).size).toBe(3);
+    expect(names.get("private")?.qualifier).toContain("Reviewer");
+  });
+
   it("names outside files by their host folders and path", () => {
     const outside = (rootId: string) => rootId === "outside";
     const names = filesTabNames([

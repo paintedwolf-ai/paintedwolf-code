@@ -82,10 +82,10 @@ func besideChatSlot(offers []hitl.ApprovalGrantOffer, wider hitl.ApprovalGrantOf
 	return out
 }
 
-// raiseEgressCard raises the single-endpoint card.
-func (e *Network) raiseEgressCard(ctx context.Context, raise egressRaise) *hitl.CheckpointResponse {
+// egressToolApprovalRaise builds the toolApprovalRaise payload for one egress ask.
+func (e *Network) egressToolApprovalRaise(raise egressRaise) toolApprovalRaise {
 	offers := e.egressOffers(raise)
-	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, toolApprovalRaise{
+	return toolApprovalRaise{
 		Action:                 raise.action,
 		Title:                  raise.subject.Title,
 		ToolCallID:             raise.cmd.ToolCallID,
@@ -102,7 +102,12 @@ func (e *Network) raiseEgressCard(ctx context.Context, raise egressRaise) *hitl.
 			Host: raise.ep.Host, Port: raise.ep.Port, Transport: string(raise.ep.Transport), Allowed: true, Attempts: 1,
 		}},
 		CoalesceKey: raise.subject.ApprovalKey,
-	})
+	}
+}
+
+// raiseEgressCard raises the single-endpoint card.
+func (e *Network) raiseEgressCard(ctx context.Context, raise egressRaise) *hitl.CheckpointResponse {
+	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, e.egressToolApprovalRaise(raise))
 	if err != nil {
 		return nil
 	}

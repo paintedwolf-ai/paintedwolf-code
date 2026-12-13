@@ -4,19 +4,20 @@ import { blueprintCardViewFromMeta } from "../../../blueprint/blueprint-card-vie
 import { hasLiveCommandActivities } from "../../tool/command-activity-live.ts";
 import { noteToolCallShownInFlight, PROGRAM_ACTIVITY_TOOLS, shouldOmitToolPartFromTranscript, wasToolCallShownInFlight } from "../../tool/tool-transcript-visibility.ts";
 import { foldFileEdits } from "../../file-edit/file-edit-fold.ts";
-import { omitIndexWarmingFromTranscript, projectActivitySpans } from "../../tool/activity-span-model.ts";
+import { omitIndexWarmingFromTranscript } from "../../tool/activity-span-model.ts";
 import { projectActivityGroups } from "./activity-group-projection.ts";
 import { buildTranscriptOrder, sortItemsInOrder } from "./transcript-item-order.ts";
 import { shouldShowIndexWarmingInTranscript } from "./index-warming-copy.ts";
-import type { TranscriptLayout } from "../layout/transcript-layout.ts";
 import { toolPartFromCall, toolPartStableId } from "../../tool/tool-part-model.ts";
+import { TOOL_CHAT_ITEMS, TOOL_CHICKLET_TITLE_KEYS } from "../../tool/tool-presentation.generated.ts";
 import { isCoordinatorDraftWire } from "./draft-model.ts";
-import { isDenTranscriptMessage, isInternalTranscriptUserMessage, isWorkflowBoundaryMessage } from "./message-transcript.ts";
+import { isDenTranscriptMessage, isInternalTranscriptUserMessage } from "./message-transcript.ts";
 import { workflowBoundaryLabel } from "../../workflow/workflow-boundary-label.ts";
 import { coordinatorSlotItem } from "./coordinator-slot.ts";
 import { turnLoadRows } from "../../turnload/turn-load-rows.ts";
 import { projectUserMessageParts } from "../content/user-message-parts.ts";
 import { type TranscriptItem, type RawTranscriptItem, type DisplayTranscriptItem, type TranscriptBuildOptions } from "./transcript-item-model.ts";
+import { messagePresentation } from "./message-presentation.ts";
 
 function fallbackTranscriptItem(msg: Message): Extract<TranscriptItem, { kind: "fallback" }> {
   return {
@@ -30,9 +31,17 @@ function fallbackTranscriptItem(msg: Message): Extract<TranscriptItem, { kind: "
 
 type TranscriptToolBuildOpts = {
   verboseMode: boolean;
-  layout: TranscriptLayout;
   sessionId?: string;
 };
+
+function toolChatItem(toolName: string) {
+  return TOOL_CHAT_ITEMS[toolName.trim().toLowerCase()];
+}
+
+/** The check-in's own words: the argument its catalog entry titles the call with. */
+function checkInTextKey(toolName: string): string | undefined {
+  return TOOL_CHICKLET_TITLE_KEYS[toolName.trim().toLowerCase()]?.[0];
+}
 
 type ToolMessageIndex = {
   messages: Map<string, Message>;
@@ -75,8 +84,10 @@ function appendRunningToolsForAssistant(
     const hasResult = index.results.get(msg.id.trim())?.has(wireId);
     if (hasResult) continue;
     if (!call.name?.trim()) continue;
+    // A check-in note is drawn once the host records it.
+    if (toolChatItem(call.name) === "note") continue;
     const sessionId = opts.sessionId;
-    const shownInFlight = sessionId !== undefined && opts.layout === "chat" && !opts.verboseMode &&
+    const shownInFlight = sessionId !== undefined && !opts.verboseMode &&
       PROGRAM_ACTIVITY_TOOLS.has(call.name.toLowerCase()) &&
       (wasToolCallShownInFlight(sessionId, stableId) || hasLiveCommandActivities(sessionId, wireId));
     if (shouldOmitToolPartFromTranscript(undefined, call.name, { ...opts, shownInFlight })) {
@@ -124,6 +135,39 @@ function appendToolResultRow(
   const stableId = toolPartStableId(assistantMessageId, call);
   if (renderedToolKeys.has(stableId)) return;
   const decision = msg.tool_result?.checkpoint_decision;
+  // A refused check-in reached no one; it stays the call it was.
+  if (toolChatItem(toolName) === "note" && msg.tool_result?.outcome === "completed") {
+    const recorded = assistant && callIndex >= 0 ? assistant.tool_calls![callIndex] : undefined;
+    const args = recorded?.args ?? call.args;
+    const textKey = checkInTextKey(toolName);
+    const text = textKey ? args[textKey] : undefined;
+    const reference = recorded?.args_ref ?? msg.tool_result?.tool_args_ref;
+    renderedToolKeys.add(stableId);
+    items.push({
+      kind: "assistant",
+      key: msg.id,
+      text: typeof text === "string" ? text.trim() : "",
+      note: {
+        needsReply: args.needs_reply === true,
+        ...(reference && textKey
+          ? { retainedArgs: { reference, messageId: recorded?.args_ref ? assistantMessageId : msg.id, textKey } }
+          : {}),
+      },
+    });
+    return;
+  }
+  const report = msg.tool_result?.worker_report;
+  if (report) {
+    // The host accepted this close-out: it is the round's answer, not an activity.
+    renderedToolKeys.add(stableId);
+    items.push({
+      kind: "assistant",
+      key: msg.id,
+      text: report.report.brief?.trim() ?? "",
+      grounding: report.grounding,
+    });
+    return;
+  }
   const shownInFlight = opts.sessionId !== undefined && wasToolCallShownInFlight(opts.sessionId, stableId);
   if (!shouldOmitToolPartFromTranscript(msg, call.name, { ...opts, shownInFlight })) {
     const part = toolPartFromCall(
@@ -162,25 +206,21 @@ function applyVerboseTranscriptVisibility(
   if (!shouldShowIndexWarmingInTranscript(opts.verboseMode)) {
     visible = omitIndexWarmingFromTranscript(visible);
   }
-  if (opts.layout !== "worker" && opts.verboseMode !== true) {
+  if (opts.verboseMode !== true) {
     visible = visible.filter((item) => item.kind !== "draft");
   }
   return visible;
 }
 
-/** Apply visibility, then project raw activity into chat groups or worker spans. */
+/** Apply visibility, then project raw activity into interval activity groups. */
 export function finalizeTranscriptItems(
   items: readonly RawTranscriptItem[],
   opts?: TranscriptBuildOptions,
 ): DisplayTranscriptItem[] {
-  const layout = opts?.layout ?? "chat";
   let visible = applyVerboseTranscriptVisibility(items, opts ?? {});
-  if (layout === "worker") {
-    return projectActivitySpans(visible, { layout, verboseMode: opts?.verboseMode });
-  }
-  const order = opts?.order ?? buildTranscriptOrder(opts?.messages ?? [], { layout, verboseMode: opts?.verboseMode });
+  const order = opts?.order ?? buildTranscriptOrder(opts?.messages ?? [], { verboseMode: opts?.verboseMode });
   if (!opts?.order && opts?.messages) visible = sortItemsInOrder(visible, order);
-  return projectActivityGroups(visible, { verboseMode: opts?.verboseMode, order });
+  return projectActivityGroups(visible, { order });
 }
 
 /** Pair tool results with assistant calls by durable parent and call identity. */
@@ -190,12 +230,10 @@ export function messagesToTranscriptItems(
   opts?: TranscriptBuildOptions,
 ): RawTranscriptItem[] {
   const verboseMode = opts?.verboseMode ?? false;
-  const layout = opts?.layout ?? "chat";
   const items: RawTranscriptItem[] = [];
   const renderedToolKeys = new Set<string>();
   const toolOpts: TranscriptToolBuildOpts = {
     verboseMode,
-    layout,
     sessionId: opts?.sessionId,
   };
   const orderedMessages = [...messages].sort(
@@ -208,8 +246,11 @@ export function messagesToTranscriptItems(
   const toolIndex = indexToolMessages(orderedMessages);
   for (let i = 0; i < orderedMessages.length; i++) {
     const msg = orderedMessages[i]!;
+    // Each row draws what its kind declares in MessageKind.yaml.
+    const presentation = messagePresentation(msg);
+    if (presentation === "hidden") continue;
 
-    if (msg.role === "tool") {
+    if (presentation === "tool") {
       const promotion = msg.tool_result?.promotion_previews;
       if (promotion?.length) {
         items.push({
@@ -238,7 +279,7 @@ export function messagesToTranscriptItems(
     }
 
     // Boundaries precede draft classification and retain transcript visibility.
-    if (isWorkflowBoundaryMessage(msg)) {
+    if (presentation === "workflow_boundary") {
       if (!isDenTranscriptMessage(msg)) continue;
       items.push({
         kind: "workflow_boundary",
@@ -249,16 +290,15 @@ export function messagesToTranscriptItems(
     }
 
     const internalCoordinatorRow =
-      layout === "chat" &&
       msg.role === "assistant" &&
       msg.visibility === "internal" &&
-      (isCoordinatorDraftWire(msg) || (msg.tool_calls?.length ?? 0) > 0);
+      isCoordinatorDraftWire(msg);
 
     if (!isDenTranscriptMessage(msg) && !internalCoordinatorRow) {
       continue;
     }
 
-    if (msg.kind === "blueprint" || msg.blueprint) {
+    if (presentation === "blueprint_card") {
       const meta = msg.blueprint;
       if (meta) {
         items.push({
@@ -274,7 +314,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (msg.kind === "progress_complete" || msg.progress_complete) {
+    if (presentation === "progress_complete") {
       items.push({
         kind: "progress_complete",
         key: msg.id,
@@ -283,7 +323,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (msg.kind === "progress_update" || msg.progress_update) {
+    if (presentation === "progress_update") {
       items.push({
         kind: "progress_update",
         key: msg.id,
@@ -295,14 +335,13 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (msg.kind === "workflow_feedback") {
+    if (presentation === "workflow_feedback") {
       const meta = msg.workflow_feedback;
-      const prompt = (meta?.prompt ?? msg.content).trim();
-      if (prompt) {
+      if (meta?.prompt.trim()) {
         items.push({
           kind: "workflow_feedback",
           key: msg.id,
-          meta: meta ?? { phase_id: "", prompt, response_type: "text" },
+          meta,
           runId: msg.workflow_run_id,
         });
       } else {
@@ -311,7 +350,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (msg.kind === "workflow_explain" || msg.workflow_explain) {
+    if (presentation === "workflow_explain") {
       const meta = msg.workflow_explain;
       if (meta) {
         items.push({ kind: "workflow_explain", key: msg.id, meta, runId: msg.workflow_run_id });
@@ -322,7 +361,7 @@ export function messagesToTranscriptItems(
     }
 
     // Index warming renders only through activity spans.
-    if (msg.kind === "index_warming") {
+    if (presentation === "index_warming") {
       if (!msg.index_warming) continue;
       if (
         !shouldShowIndexWarmingInTranscript(verboseMode)
@@ -338,8 +377,13 @@ export function messagesToTranscriptItems(
       continue;
     }
 
+    if (presentation === "host_notice") {
+      items.push({ kind: "host_notice", key: msg.id, code: msg.host_signal_id?.trim() ?? "", text: msg.content });
+      continue;
+    }
+
     if (
-      msg.role === "user" &&
+      presentation === "user" &&
       (msg.content.trim() || (msg.artifact_ids?.length ?? 0) > 0 ||
         projectUserMessageParts(msg.content, msg.content_parts).copyText.trim())
     ) {
@@ -351,14 +395,13 @@ export function messagesToTranscriptItems(
         text: msg.content,
         contentParts: msg.content_parts,
         artifactIds: artifactIds.length > 0 ? artifactIds : undefined,
+        ...(msg.kind === "worker_assignment" ? { from: "coordinator" as const } : {}),
       });
       continue;
     }
 
-    if (msg.role === "assistant") {
-      const slotItem = coordinatorSlotItem(msg, {
-        layout,
-      });
+    if (presentation === "assistant") {
+      const slotItem = coordinatorSlotItem(msg);
       if (slotItem) {
         items.push(slotItem);
         appendRunningToolsForAssistant(

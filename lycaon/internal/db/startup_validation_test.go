@@ -3,10 +3,8 @@ package db
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -86,8 +84,7 @@ func TestMigrationActivationDefersSecondaryAuditWithoutLosingItsObligation(t *te
 	testutil.FailErr(t, "open unaudited activation source", err)
 	defer database.Close()
 	testutil.FailErr(t, "admit readable primary rows", validateStoreStructure(t.Context(), database))
-	sum := sha256.Sum256([]byte(statement))
-	step := migrations.Step{ID: "preserve-history", Source: []byte(statement), Checksum: hex.EncodeToString(sum[:]), From: first, To: second,
+	step := migrations.Step{ID: "preserve-history", Source: []byte(statement), Revision: second.Revision,
 		Apply: func(ctx context.Context, tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, statement)
 			return err
@@ -99,7 +96,7 @@ func TestMigrationActivationDefersSecondaryAuditWithoutLosingItsObligation(t *te
 			}
 			return err
 		}}
-	registry, err := migrations.New(second, []migrations.Baseline{first}, []migrations.Step{step})
+	registry, err := migrations.New(second, []migrations.Released{{Baseline: first}}, []migrations.Step{step})
 	testutil.FailErr(t, "register activation route", err)
 	plan, err := registry.Plan(first)
 	testutil.FailErr(t, "plan activation route", err)

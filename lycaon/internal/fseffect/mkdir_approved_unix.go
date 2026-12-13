@@ -52,27 +52,65 @@ func MkdirApproved(loc Location, expectedParent string) (string, func(), error) 
 	return identity, undo, nil
 }
 
-// CreateApprovedFile publishes a private empty file at one reviewed absent
-// name. It never replaces a file published after the review.
-func CreateApprovedFile(loc Location, expectedParent string) (string, error) {
+// CreateApprovedFile publishes an empty file at one reviewed absent name with
+// the requested mode (subject to the process umask). It never replaces a file
+// published after the review. The returned undo removes the file only if its
+// parent and entry identity still match and it remains empty.
+func CreateApprovedFile(loc Location, expectedParent string, mode os.FileMode) (string, func(), error) {
 	if expectedParent == "" {
-		return "", ErrInvalidPath
+		return "", nil, ErrInvalidPath
+	}
+	if mode == 0 {
+		mode = 0o600
 	}
 	parent, err := openReplacementParent(ReplaceRequest{Location: loc, ExpectedParentIdentity: expectedParent})
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer parent.close()
 	if err := verifyReviewedParent(loc, parent); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	fd, err := unix.Openat(parent.fd, parent.name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	fd, err := unix.Openat(parent.fd, parent.name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(mode.Perm()))
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	file := os.NewFile(uintptr(fd), parent.name)
-	defer func() { _ = file.Close() }()
-	return fspath.FileIdentity(file)
+	identity, idErr := fspath.FileIdentity(file)
+	closeErr := file.Close()
+	if idErr != nil {
+		return "", nil, idErr
+	}
+	if closeErr != nil {
+		return "", nil, closeErr
+	}
+	undo := func() {
+		live, err := openParent(loc, false, 0)
+		if err != nil {
+			return
+		}
+		defer live.close()
+		parentID, err := parentDirectoryIdentity(live)
+		if err != nil || parentID != expectedParent {
+			return
+		}
+		checkFD, err := unix.Openat(live.fd, live.name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return
+		}
+		checkFile := os.NewFile(uintptr(checkFD), live.name)
+		info, statErr := checkFile.Stat()
+		liveID, liveIDErr := fspath.FileIdentity(checkFile)
+		_ = checkFile.Close()
+		if statErr == nil && liveIDErr == nil && info.Mode().IsRegular() && liveID == identity && info.Size() == 0 {
+			_ = unix.Unlinkat(live.fd, live.name, 0)
+		}
+	}
+	if err := fsyncFD(parent.fd); err != nil {
+		undo()
+		return "", nil, err
+	}
+	return identity, undo, nil
 }
 
 // OpenApprovedFileRead returns the reviewed regular inode before delivering

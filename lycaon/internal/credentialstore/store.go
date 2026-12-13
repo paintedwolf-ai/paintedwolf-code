@@ -2,6 +2,7 @@
 package credentialstore
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -153,12 +154,12 @@ func (s *Store) Delete(id string) error {
 }
 
 // PurgeVault removes the encrypted vault and its identity.
-func PurgeVault(path string) error {
+func PurgeVault(ctx context.Context, path string) error {
 	vault, err := selectVault(path)
 	if err != nil {
 		return err
 	}
-	return vault.purge()
+	return vault.purge(ctx)
 }
 
 // DescribeSlot names the storage protecting a slot without loading it.
@@ -171,7 +172,7 @@ func DescribeSlot(slot Slot) (string, error) {
 }
 
 // VerifyDurable bypasses vault and identity caches to confirm durable storage.
-func VerifyDurable(slot Slot, id, want string) error {
+func VerifyDurable(ctx context.Context, slot Slot, id, want string) error {
 	path := strings.TrimSpace(slot.Path)
 	namespace := strings.TrimSpace(slot.Namespace)
 	if path == "" {
@@ -186,13 +187,14 @@ func VerifyDurable(slot Slot, id, want string) error {
 	}
 	provider := selectIdentityProvider(path, isolatedProcess(), releaseBuild())
 	vault := sharedVault(path, provider)
-	return vault.verifyDurable(provider, namespace, id, want)
+	return vault.verifyDurable(ctx, provider, namespace, id, want)
 }
 
 // LoadOrInit atomically loads id from slot's namespace or initializes it via
 // init under the vault's exclusive lock, verifying durable custody readback
 // before running afterVerified.
 func LoadOrInit(
+	ctx context.Context,
 	slot Slot,
 	id string,
 	validate func(string) error,
@@ -213,7 +215,7 @@ func LoadOrInit(
 	}
 	provider := selectIdentityProvider(path, isolatedProcess(), releaseBuild())
 	vault := sharedVault(path, provider)
-	secret, err := vault.loadOrInit(provider, namespace, id, validate, init, afterVerified)
+	secret, err := vault.loadOrInit(ctx, provider, namespace, id, validate, init, afterVerified)
 	if err != nil {
 		return "", err
 	}

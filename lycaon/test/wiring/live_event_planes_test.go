@@ -33,7 +33,7 @@ func TestParentOnlyProjectSubscriberCannotSeeWorkerLiveBodies(t *testing.T) {
 	t.Cleanup(func() { _ = outbox.Close() })
 
 	st := store.NewSQL(sqlDB)
-	st.SetEventOutbox(outbox)
+	st.SetEventOutbox(outbox, &events.Publisher{})
 	mgr := session.NewHost(st, session.Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 	mgr.SetEventPublisher(&events.Publisher{Hub: hub})
 

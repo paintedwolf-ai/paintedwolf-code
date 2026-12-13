@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -231,39 +232,71 @@ func TestWazeroRuntimeFreshInstantiationAndSettle(t *testing.T) {
 func TestWazeroRuntimeMemoryLimit(t *testing.T) {
 	ctx := context.Background()
 
-	// Static memory section exceeding DefaultMemoryLimitPages is rejected at compile time.
+	// Static memory section exceeding DefaultMemoryLimitPages is rejected before compiling.
 	if _, err := NewWazeroRuntime(ctx, RuntimeConfig{
-		WasmBytes:               wasmExceedMemoryModule(8),
+		WasmBytes:               wasmStartModule(8, nil),
 		DefaultMemoryLimitPages: 4,
-	}); err == nil || !strings.Contains(err.Error(), "over limit") {
-		t.Fatalf("expected compile-time memory limit rejection, got %v", err)
+	}); !errors.Is(err, ErrStaticMemoryOverLimit) {
+		t.Fatalf("expected static memory limit rejection, got %v", err)
 	}
 
-	// Runtime memory.grow beyond DefaultMemoryLimitPages fails and out-of-bounds access latches StopMemoryLimitExceeded.
-	rt, err := NewWazeroRuntime(ctx, RuntimeConfig{
-		WasmBytes:               wasmMemoryGrowAndOOBModule(),
-		DefaultMemoryLimitPages: 4,
-	})
-	testutil.FailErr(t, "new wazero runtime with memory limit", err)
-	defer rt.Close(ctx)
+	// Only growth past the limit stops with StopMemoryLimitExceeded; a trap or
+	// growth inside the limit is decided without reading error text.
+	growOne := []byte{0x41, 0x01, 0x40, 0x00, 0x1a} // i32.const 1; memory.grow; drop
+	oobLoad := []byte{0x41, 0x80, 0x80, 0x14, 0x28, 0x02, 0x00, 0x1a}
+	for _, tc := range []struct {
+		name       string
+		module     []byte
+		memoryStop bool
+		clean      bool
+	}{
+		{"growth past the limit", wasmStartModule(1, slices.Concat([]byte{0x41, 0x08, 0x40, 0x00, 0x1a}, oobLoad)), true, false},
+		{"out of bounds trap", wasmStartModule(1, oobLoad), false, false},
+		{"growth inside the limit", wasmStartModule(1, slices.Concat(growOne, growOne, growOne)), false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt, err := NewWazeroRuntime(ctx, RuntimeConfig{WasmBytes: tc.module, DefaultMemoryLimitPages: 4})
+			testutil.FailErr(t, "new wazero runtime with memory limit", err)
+			defer rt.Close(ctx)
+			ws := &stubWorkspaceAdapter{}
+			res, err := rt.Execute(ctx, Invocation{ExecutionID: "memory-check", Mode: ModeCode, Code: "pass", Workspace: ws})
+			testutil.FailErr(t, "execute memory fixture", err)
+			if res.CleanCompletion != tc.clean || ws.settledClean != tc.clean {
+				t.Fatalf("clean=%v workspace clean=%v, want %v (diag=%v)", res.CleanCompletion, ws.settledClean, tc.clean, res.Diagnostics)
+			}
+			if gotStop := res.Stop != nil && res.Stop.Code == StopMemoryLimitExceeded; gotStop != tc.memoryStop {
+				t.Fatalf("stop = %+v, want memory stop %v (diag=%v)", res.Stop, tc.memoryStop, res.Diagnostics)
+			}
+		})
+	}
 
-	ws := &stubWorkspaceAdapter{}
-	res, err := rt.Execute(ctx, Invocation{
-		ExecutionID: "oom-check",
-		Mode:        ModeCode,
-		Code:        "pass",
-		Workspace:   ws,
-	})
-	testutil.FailErr(t, "execute over-memory module", err)
-	if res.CleanCompletion {
-		t.Fatal("expected CleanCompletion=false when memory limit is exceeded")
+	// A run error whose text mentions memory is a generic failure.
+	var res ExecutionResult
+	latch := NewStopLatch(func() {})
+	new(WazeroRuntime).classifyOutcome(ctx, latch, errors.New("guest ran out of memory: out of bounds"), &res)
+	if res.Stop != nil || res.ExitCode != 1 || res.CleanCompletion {
+		t.Fatalf("text-only memory error = %+v, want a generic failure", res)
 	}
-	if res.Stop == nil || res.Stop.Code != StopMemoryLimitExceeded {
-		t.Fatalf("expected StopMemoryLimitExceeded, got %+v (diag=%v)", res.Stop, res.Diagnostics)
-	}
-	if !ws.settled || ws.settledClean {
-		t.Fatalf("expected WorkspaceAdapter.Settle(false), got settled=%v clean=%v", ws.settled, ws.settledClean)
-	}
+}
+
+// wasmStartModule is a module with an exported, growable memory of minPages
+// pages whose _start runs body.
+func wasmStartModule(minPages byte, body []byte) []byte {
+	mod := []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}
+	mod = append(mod, wasmSection(1, []byte{0x01, 0x60, 0x00, 0x00})...)
+	mod = append(mod, wasmSection(3, []byte{0x01, 0x00})...)
+	mod = append(mod, wasmSection(5, []byte{0x01, 0x00, minPages})...)
+	exp := []byte{0x02}
+	exp = append(exp, wasmString("memory")...)
+	exp = append(exp, 0x02, 0x00)
+	exp = append(exp, wasmString("_start")...)
+	exp = append(exp, 0x00, 0x00)
+	mod = append(mod, wasmSection(7, exp)...)
+	fn := slices.Concat([]byte{0x00}, body, []byte{0x0b})
+	code := []byte{0x01}
+	code = append(code, encodeULEB128(uint32(len(fn)))...)
+	code = append(code, fn...)
+	return append(mod, wasmSection(10, code)...)
 }
 
 func TestWazeroRuntimeContextCancellation(t *testing.T) {
@@ -461,53 +494,6 @@ func wasmInfiniteLoopModule() []byte {
 		0x0c, 0x00, // br 0
 		0x0b, // end loop
 		0x0b, // end func
-	}
-	code := []byte{0x01}
-	code = append(code, encodeULEB128(uint32(len(body)))...)
-	code = append(code, body...)
-	mod = append(mod, wasmSection(10, code)...)
-	return mod
-}
-
-func wasmExceedMemoryModule(minPages byte) []byte {
-	mod := []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}
-	mod = append(mod, wasmSection(1, []byte{0x01, 0x60, 0x00, 0x00})...)
-	mod = append(mod, wasmSection(3, []byte{0x01, 0x00})...)
-	mod = append(mod, wasmSection(5, []byte{0x01, 0x00, minPages})...)
-	exp := []byte{0x02}
-	exp = append(exp, wasmString("memory")...)
-	exp = append(exp, 0x02, 0x00)
-	exp = append(exp, wasmString("_start")...)
-	exp = append(exp, 0x00, 0x00)
-	mod = append(mod, wasmSection(7, exp)...)
-	body := []byte{0x00, 0x0b}
-	code := []byte{0x01}
-	code = append(code, encodeULEB128(uint32(len(body)))...)
-	code = append(code, body...)
-	mod = append(mod, wasmSection(10, code)...)
-	return mod
-}
-
-func wasmMemoryGrowAndOOBModule() []byte {
-	mod := []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}
-	mod = append(mod, wasmSection(1, []byte{0x01, 0x60, 0x00, 0x00})...)
-	mod = append(mod, wasmSection(3, []byte{0x01, 0x00})...)
-	mod = append(mod, wasmSection(5, []byte{0x01, 0x00, 0x01})...)
-	exp := []byte{0x02}
-	exp = append(exp, wasmString("memory")...)
-	exp = append(exp, 0x02, 0x00)
-	exp = append(exp, wasmString("_start")...)
-	exp = append(exp, 0x00, 0x00)
-	mod = append(mod, wasmSection(7, exp)...)
-	body := []byte{
-		0x00,       // 0 locals
-		0x41, 0x08, // i32.const 8
-		0x40, 0x00, // memory.grow 0 (fails against 4-page limit -> returns -1)
-		0x1a,                   // drop
-		0x41, 0x80, 0x80, 0x14, // i32.const 327680 (5 * 64 KiB)
-		0x28, 0x02, 0x00, // i32.load -> traps out of bounds
-		0x1a, // drop
-		0x0b, // end
 	}
 	code := []byte{0x01}
 	code = append(code, encodeULEB128(uint32(len(body)))...)

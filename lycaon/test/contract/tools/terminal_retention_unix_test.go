@@ -36,7 +36,7 @@ func TestTerminalPTYRetainsConfiguredBound(t *testing.T) {
 	}
 	// Request more than the configured retention to distinguish the storage
 	// bound from the caller's read-page bound.
-	out, err := bg.Terminal.ReadPTY("session", handle, bgprocess.PTYReadOpts{MaxBytes: written})
+	out, err := bg.Terminal.ReadPTY(t.Context(), "session", handle, bgprocess.PTYReadOpts{MaxBytes: written})
 	contractcheck.FailErr(t, "read PTY", err)
 	// Screening retains one final pump chunk before the next eviction.
 	if out.BytesReturned == 0 || out.BytesReturned > retained+4096 || out.Text != strings.Repeat("0", out.BytesReturned-1)+"1" {

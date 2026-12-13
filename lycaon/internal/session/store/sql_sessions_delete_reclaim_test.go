@@ -60,7 +60,7 @@ func seedStoreOutsideFile(t *testing.T, database db.ReadHandle, projectID, outsi
 func TestSessionDeletePreCommitFailureLeavesLiveSessionAndChatFilesIntact(t *testing.T) {
 	repository := newSQLTestStore(t)
 	ctx := t.Context()
-	repository.SetEventOutbox(eventoutbox.New(repository.core.db, events.NewMemoryHub()))
+	repository.SetEventOutbox(eventoutbox.New(repository.core.db, events.NewMemoryHub()), &events.Publisher{})
 
 	sess, err := repository.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
@@ -99,7 +99,7 @@ func TestSessionDeleteAtomicWithDescendantsSharedFilesAndPostCommitRecovery(t *t
 	repository := newSQLTestStore(t)
 	ctx := t.Context()
 	outbox := eventoutbox.New(repository.core.db, events.NewMemoryHub())
-	repository.SetEventOutbox(outbox)
+	repository.SetEventOutbox(outbox, &events.Publisher{})
 
 	parent, err := repository.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
@@ -169,7 +169,7 @@ func TestSessionDeleteAtomicWithDescendantsSharedFilesAndPostCommitRecovery(t *t
 func TestSessionDeleteWithoutChatFilesReclaimsOrphanedOutsideFileAndKeepsReferenced(t *testing.T) {
 	repository := newSQLTestStore(t)
 	ctx := t.Context()
-	repository.SetEventOutbox(eventoutbox.New(repository.core.db, events.NewMemoryHub()))
+	repository.SetEventOutbox(eventoutbox.New(repository.core.db, events.NewMemoryHub()), &events.Publisher{})
 
 	ownerSess, err := repository.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create owner session", err)

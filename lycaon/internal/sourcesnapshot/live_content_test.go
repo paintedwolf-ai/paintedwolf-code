@@ -100,7 +100,8 @@ func TestLiveVerificationRetainsIdentityAndFileBoundaries(t *testing.T) {
 }
 
 // A hashed file's bytes come from a digest-checked read; Git is the fallback
-// once the file moved on, and the source for a file only Git identified.
+// once the file moved on inside a repository, and the source for a file only
+// Git identified. Outside a repository no read launches Git.
 func TestBytesAsksGitOnlyWhenTheFileCannotAnswer(t *testing.T) {
 	store := openSnapshotStore(t)
 	root := t.TempDir()
@@ -122,6 +123,15 @@ func TestBytesAsksGitOnlyWhenTheFileCannotAnswer(t *testing.T) {
 		t.Fatalf("hashed read = %q with %d Git reads", raw, gitReads)
 	}
 	writeSource(t, root, "main.go", "package next\n")
+	for range 3 {
+		if _, err := store.Bytes(t.Context(), entry); !errors.Is(err, ErrContentUnavailable) {
+			t.Fatalf("moved read outside a repository = %v", err)
+		}
+	}
+	if gitReads != 0 {
+		t.Fatalf("moved reads outside a repository launched %d Git reads", gitReads)
+	}
+	testutil.FailErr(t, "enter a repository", os.Mkdir(filepath.Join(root, ".git"), 0o700))
 	raw, err = store.Bytes(t.Context(), entry)
 	testutil.FailErr(t, "read moved file", err)
 	if string(raw) != "from git" || gitReads != 1 {

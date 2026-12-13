@@ -50,17 +50,8 @@ export type ChatTabGitBinding = {
     import("../../chat/actions/git-actions.ts").WorktreeLandOutcome
   >;
   onUnbindWorktree: () => Promise<void>;
-  onListWorktrees?: (
-    repoId: string,
-  ) => Promise<import("../../api/types.ts").GitWorktreesView | undefined>;
-  onSelectWorktree?: (
-    repoId: string,
-    entry: import("../../api/types.ts").GitWorktreeEntry,
-  ) => Promise<void>;
-  onClearWorktreePin?: (
-    repoId: string,
-    nextWorktreeId?: string,
-  ) => Promise<void>;
+  /** Loads a repository's worktrees into the window's inventory. */
+  onLoadWorktrees?: (repoId: string) => Promise<void>;
   onOpenInFiles?: () => void;
 };
 

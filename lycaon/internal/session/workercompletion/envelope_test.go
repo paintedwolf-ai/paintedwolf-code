@@ -86,25 +86,6 @@ func TestFormatWorkerCompletionEnvelopeStateSummaries(t *testing.T) {
 	}
 }
 
-func TestNormalizeWorkerCompletionStateUsesClosedVocabulary(t *testing.T) {
-	for input, want := range map[string]string{
-		"complete":       "complete",
-		"partial":        "partial",
-		"open":           "open",
-		"needs_decision": "needs_decision",
-		"held":           "held",
-		"canceled":       "canceled",
-		"failed":         "failed",
-		"completed":      "",
-		"error":          "",
-		"unknown":        "",
-	} {
-		if got := workercompletion.NormalizeWorkerCompletionState(input); got != want {
-			t.Fatalf("state %q = %q want %q", input, got, want)
-		}
-	}
-}
-
 func TestFormatWorkerCompletionEnvelopeRejectsInvalidState(t *testing.T) {
 	out := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		JobID: "job-3", ChildSessionID: "child-3", AgentType: "implementer", State: "completed",

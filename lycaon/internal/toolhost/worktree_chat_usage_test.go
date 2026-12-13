@@ -6,17 +6,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/project/worktrees"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func runFixtureGit(t *testing.T, dir string, args ...string) {
@@ -44,13 +43,6 @@ func TestCommandWorktreeCreationUsageAndUnauthorizedRefusal(t *testing.T) {
 	externalWT := filepath.Join(allowedParent, "wt-external")
 	deniedWT := filepath.Join(deniedParent, "wt-denied")
 
-	t.Cleanup(projectpaths.SetGrantedAccessSource(func(_, _, abs string, _ bool) (projectpaths.Access, bool) {
-		if abs == allowedParent || strings.HasPrefix(abs, allowedParent+string(filepath.Separator)) {
-			return projectpaths.Access{Path: allowedParent, Tree: true}, true
-		}
-		return projectpaths.Access{}, false
-	}))
-
 	rootSession := fixture.Session
 	testdbseed.InsertChildSession(t, fixture.Database, "worker-sess-a", rootSession)
 	testdbseed.InsertChildSession(t, fixture.Database, "worker-sess-b", rootSession)
@@ -67,6 +59,7 @@ func TestCommandWorktreeCreationUsageAndUnauthorizedRefusal(t *testing.T) {
 			tc.Identity.HandoffAgentID = activeHandoffAgent
 		}
 		tc.Files.GrantedWriteRoots = []string{allowedParent}
+		tc.Files.PathGrants = []pathgrant.Path{{Path: allowedParent, Access: pathgrant.AccessWrite, Tree: true}}
 	}
 
 	// 1. Unauthorized sibling path fails before creating a registration or chat association.

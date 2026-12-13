@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { WorkerHistoryResponse, WorkerTask } from "../../api/types.ts";
 import {
   BRIEFING_DEBOUNCE_MS,
@@ -9,6 +9,11 @@ import {
   setBriefingClockForTests,
 } from "../../briefing/briefing-live.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
+import {
+  bindScrollportMotion,
+  scrollportMotionContaining,
+  unbindScrollportMotion,
+} from "../../platform/scrolling/scrollport-motion.ts";
 import { WorkerHistorySection, type WorkerHistoryFocusTarget } from "./WorkerHistorySection.tsx";
 
 vi.mock("../../settings/editor/file-summary-settings.ts", () => ({
@@ -17,6 +22,7 @@ vi.mock("../../settings/editor/file-summary-settings.ts", () => ({
 }));
 
 const activeWorker: WorkerTask = {
+  label: "reviewer-alpha",
   id: "job-2",
   worker_record_id: "rec-1",
   worker_name: "reviewer-alpha",
@@ -253,5 +259,47 @@ describe("WorkerHistorySection", () => {
       }),
     );
     expect(await screen.findByText(/Checked round 1 auth invariants\./)).toBeTruthy();
+  });
+
+  it("opens at a round by its job ID, just below the pinned titles", async () => {
+    const round = (ordinal: number, jobId: string) => ({
+      ordinal, worker_id: jobId, status: "complete" as const, created_at: "2026-11-15T01:01:00Z",
+    });
+    setLycaonClientForTest({
+      getWorkerHistory: vi.fn().mockResolvedValue({
+        worker_id: "rec-1", name: "reviewer-alpha", agent_type: "reviewer", state: "delivered", messages: [],
+        // Rounds arrive out of order; the focus follows the job, not the position.
+        rounds: [round(2, "job-2"), round(1, "job-1")],
+      } satisfies WorkerHistoryResponse),
+    } as never);
+    const [focus, setFocus] = createSignal<WorkerHistoryFocusTarget | null>(null);
+    const onFocusHandled = vi.fn();
+    const pane = document.createElement("div");
+    document.body.appendChild(pane);
+    Object.defineProperty(pane, "scrollTop", { value: 0, writable: true });
+    Object.defineProperty(pane, "scrollHeight", { value: 5000 });
+    Object.defineProperty(pane, "clientHeight", { value: 400 });
+    bindScrollportMotion(pane, pane, pane);
+    onTestFinished(() => {
+      unbindScrollportMotion(pane);
+      pane.remove();
+    });
+    render(() => (
+      <WorkerHistorySection worker={() => activeWorker} focusTarget={focus} onFocusHandled={onFocusHandled} onSelect={vi.fn()} />
+    ), { container: pane });
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-round")).toHaveLength(2));
+    const summary = pane.querySelector<HTMLElement>(".den-worker-transcript-section-summary")!;
+    summary.style.top = "62px";
+    Object.defineProperty(summary, "offsetHeight", { value: 32 });
+    const target = pane.querySelector<HTMLElement>('[data-round-job-id="job-1"]')!;
+    const rect = (top: number) => ({ top, bottom: top + 40, left: 0, right: 0, width: 0, height: 40, x: 0, y: top, toJSON: () => ({}) });
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(rect(0));
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue(rect(700));
+    const reveal = vi.spyOn(scrollportMotionContaining(pane)!, "revealOffset");
+
+    setFocus({ roundJobId: "job-1" });
+    await waitFor(() => expect(onFocusHandled).toHaveBeenCalled());
+    expect(reveal).toHaveBeenCalledWith(700 - (62 + 32));
+    expect(target.classList.contains("den-worker-history-item--highlight")).toBe(true);
   });
 });

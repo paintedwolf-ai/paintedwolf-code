@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -232,7 +231,6 @@ type i7TurnShape struct {
 	iteration        int
 	surfaceMoved     bool
 	framePresent     bool
-	portableMode     int // 0=none, 1=prose, 2=action
 	boardWrites      int
 	verifyCommand    string
 	workersInFlight  int
@@ -423,20 +421,6 @@ func newI7TurnState(t *testing.T, f *i7Fixture, shape i7TurnShape) *promptLoopTu
 		st.coordinatorFrame = initialFrame
 		st.coordinatorFrameReady = true
 	}
-	switch shape.portableMode {
-	case 1:
-		st.output.portable = &portableRecovery{
-			failure:     &failure.ProviderOutputTruncatedError{ToolName: "command"},
-			instruction: api.Message{Role: api.MessageRoleSystem, Content: "recover-prose"},
-		}
-	case 2:
-		basis := api.Message{Role: api.MessageRoleAssistant, Content: "plan-basis"}
-		st.output.portable = &portableRecovery{
-			failure:     &failure.ProviderOutputTruncatedError{ToolName: "command"},
-			instruction: api.Message{Role: api.MessageRoleSystem, Content: "recover-action"},
-			actionBasis: &basis,
-		}
-	}
 	return st
 }
 
@@ -536,12 +520,10 @@ func TestBuildTurnRequestBoundsStateAndTranscriptReadings(t *testing.T) {
 
 	shapes := []i7TurnShape{
 		// Explicit boundary coverage: 2000 messages + 2 board writes, frame absent + 1 write,
-		// surface move on iteration 1 + 1 write, and portable recovery (prose and action).
+		// and surface move on iteration 1 + 1 write.
 		{transcriptLen: 2000, surfaceID: "implement_investigate", iteration: 0, framePresent: true, boardWrites: 2, verifyCommand: "verify-before-write"},
 		{transcriptLen: 199, surfaceID: "implement_routing", iteration: 0, framePresent: false, boardWrites: 1, verifyCommand: "verify-before-write"},
 		{transcriptLen: 50, surfaceID: surface.SurfaceImplementPark, iteration: 1, surfaceMoved: true, framePresent: true, boardWrites: 1, verifyCommand: "verify-before-write"},
-		{transcriptLen: 25, surfaceID: "implement_investigate", iteration: 0, framePresent: true, portableMode: 1, boardWrites: 0, verifyCommand: "verify-before-write"},
-		{transcriptLen: 25, surfaceID: "implement_investigate", iteration: 0, framePresent: true, portableMode: 2, boardWrites: 0, verifyCommand: "verify-before-write"},
 	}
 	for i := 0; i < 20; i++ {
 		iter := rng.IntN(2)
@@ -549,17 +531,12 @@ func TestBuildTurnRequestBoundsStateAndTranscriptReadings(t *testing.T) {
 		framePresent := rng.IntN(2) == 1
 		workersInFlight := rng.IntN(2)
 		boardWrites := rng.IntN(3)
-		portable := 0
-		if surf == "implement_investigate" && framePresent && workersInFlight == 0 && boardWrites == 0 {
-			portable = rng.IntN(3)
-		}
 		shapes = append(shapes, i7TurnShape{
 			transcriptLen:    transcriptLengths[rng.IntN(len(transcriptLengths))],
 			surfaceID:        surf,
 			iteration:        iter,
 			surfaceMoved:     iter > 0 && rng.IntN(2) == 1,
 			framePresent:     framePresent,
-			portableMode:     portable,
 			boardWrites:      boardWrites,
 			verifyCommand:    []string{"", "verify-before-write"}[rng.IntN(2)],
 			workersInFlight:  workersInFlight,
@@ -581,7 +558,7 @@ func TestBuildTurnRequestBoundsStateAndTranscriptReadings(t *testing.T) {
 		}
 
 		maxStateReadings := 1 + w
-		if !shape.framePresent && shape.portableMode == 0 {
+		if !shape.framePresent {
 			maxStateReadings = 2 + w
 		}
 		if got.stateReadings > maxStateReadings {
@@ -619,8 +596,8 @@ func TestBuildTurnRequestBoundsStateAndTranscriptReadings(t *testing.T) {
 			}
 		}
 
-		// When a frame was passed in (or portable recovery passed a frame), the
-		// frame written back must carry a reading taken after the last write.
+		// When a frame was passed in, the frame written back must carry a
+		// reading taken after the last write.
 		if got.writeBackFrame != nil {
 			if got.writeBackFrame.SessionState == nil {
 				t.Fatalf("shape %d: write-back frame has nil SessionState", idx)

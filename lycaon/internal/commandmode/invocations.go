@@ -52,8 +52,10 @@ var backtickedSpan = regexp.MustCompile("`([^`\n]+)`")
 // MutatingMixedModeInvocationsIn scans backticked command invocations in
 // corpus and returns the canonical names of commands with several effect
 // modes whose concrete words select a mutating mode on a surface without
-// mutation, sorted.
-func MutatingMixedModeInvocationsIn(ctx context.Context, corpus string) []string {
+// mutation, sorted. The answer describes the text alone, so caller
+// cancellation must not shorten it.
+func MutatingMixedModeInvocationsIn(corpus string) []string {
+	ctx := context.Background()
 	seen := map[string]bool{}
 	var out []string
 	for _, m := range backtickedSpan.FindAllStringSubmatch(corpus, -1) {

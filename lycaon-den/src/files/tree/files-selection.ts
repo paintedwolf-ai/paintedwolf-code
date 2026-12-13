@@ -4,12 +4,10 @@ import { hasFilesTreeAddress } from "./files-tree-reveal.ts";
 import type { FilesTreeEntrySelection } from "./files-tree-context.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 
-type FilesSelectionOptions = Pick<FilesScope, "filesRoots" | "state"> & {
-  setFilterQuery: (query: string) => unknown;
-};
+type FilesSelectionOptions = Pick<FilesScope, "filesRoots" | "state">;
 
 export function createFilesSelection(options: FilesSelectionOptions) {
-  const { filesRoots, state, setFilterQuery } = options;
+  const { filesRoots, state } = options;
   const [selectedEntry, setSelectedEntry] =
     createSignal<FilesTreeEntrySelection | null>(null);
   let initialRootSelectionEstablished = false;
@@ -51,7 +49,6 @@ export function createFilesSelection(options: FilesSelectionOptions) {
     if (aim.revision === selectedAimRevision) return;
     selectedAimRevision = aim.revision;
     if (!aim.address) return;
-    setFilterQuery("");
     setSelectedEntry({ ...aim.address, kind: "file" });
   });
   return { selectedEntry, setSelectedEntry, selectedProjectRoot, selectedFolder };

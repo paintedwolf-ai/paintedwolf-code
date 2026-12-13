@@ -166,23 +166,23 @@ func TestFilesystemRefusalsFollowTheRenderedRules(t *testing.T) {
 			}
 		}
 	}
-	if got := routeRefusal(rules, "file-write-create", "/opt/example-tool/cache/state.json", false); got.Recovery != RecoverWriteRoot || got.Grant != "/opt/example-tool/cache" {
+	if got := routeRefusal(rules, "file-write-create", "/opt/example-tool/cache/state.json", false); got.Recovery != RecoverWriteRoot || got.Grant != "/opt/example-tool/cache/state.json" {
 		t.Fatalf("outside write roots routed to %+v", got)
 	}
 }
 
-// Creating a skill asks once for the tree it lands in; editing one asks for
-// the file.
-func TestRefusedAgentPolicyNamesTheLoaderTreeGrant(t *testing.T) {
+// Refused agent-policy paths report the refused path itself (D22).
+func TestRefusedAgentPolicyNamesTheRefusedPath(t *testing.T) {
 	rules, project := projectRules(t)
 	skills := filepath.Join(project, ".agents", "skills")
 	existing := filepath.Join(skills, "review", "SKILL.md")
 	testutil.FailErr(t, "create skill", os.MkdirAll(filepath.Dir(existing), 0o755))
+	newSkill := filepath.Join(skills, "ship", "SKILL.md")
 	for _, tc := range []struct {
 		name, target, grant string
 	}{
 		{"edit an existing skill", existing, existing},
-		{"create a skill", filepath.Join(skills, "ship", "SKILL.md"), skills},
+		{"create a skill", newSkill, newSkill},
 		{"instructions", filepath.Join(project, "docs", "AGENTS.md"), filepath.Join(project, "docs", "AGENTS.md")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -205,9 +205,17 @@ func TestNetworkAndProcessRefusalsRouteToTheirCapability(t *testing.T) {
 		{"network-outbound", "/run/user/1000/bus", RecoverCredentialStore, "/run/user/1000/bus", ""},
 		{"network-outbound", "/var/run/mDNSResponder", RecoverNone, "", ""},
 		{"network-outbound", "/private/var/run/mDNSResponder", RecoverNone, "", ""},
+		{"network-outbound", "/run/nscd/socket", RecoverNone, "", ""},
+		{"network-outbound", "/var/run/nscd/socket", RecoverNone, "", ""},
 		{"network-outbound", "/Users/p/repo/.git/fsmonitor--daemon.ipc", RecoverNone, "", ""},
 		{"network-outbound", "/Users/p/repo/.git/worktrees/w1/fsmonitor--daemon.ipc", RecoverNone, "", ""},
 		{"network-outbound", "fsmonitor--daemon.ipc", RecoverNone, "", ""},
+		{"file-write-create", "/proc/12/coredump_filter", RecoverNone, "", ""},
+		{"file-write-create", "/tmp/hsperfdata_runner/12", RecoverNone, "", ""},
+		{"file-write-create", "/tmp/hsperfdata_runner", RecoverNone, "", ""},
+		{"file-write-create", "/proc/12/mem", RecoverWriteRoot, "/proc/12/mem", ""},
+		{"file-write-create", "/tmp/hsperfdata_runner/escape/file", RecoverWriteRoot, "/tmp/hsperfdata_runner/escape/file", ""},
+		{"file-write-create", "/tmp/pw-temp-location-1", RecoverWriteRoot, "/tmp/pw-temp-location-1", ""},
 		{"network-outbound", "remote:*:5432", RecoverOutboundPort, "", "5432"},
 		{"network-bind", "local:*:8080", RecoverLocalListen, "", "8080"},
 		{"network-bind", "/Users/p/.colima/_lima/_networks/user-v2/user-v2_fd.sock", RecoverHostExecution, "", ""},

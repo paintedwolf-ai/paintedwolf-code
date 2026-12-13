@@ -105,7 +105,7 @@ func TestPythonRequestEvidenceContainsOnlyOriginAndPath(t *testing.T) {
 		testutil.FailErr(t, "parse receiver", err)
 		p, err := strconv.ParseUint(u.Port(), 10, 16)
 		testutil.FailErr(t, "parse receiver port", err)
-		if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{uint16(p)}, uuid.NewString(), "fixture", nil) {
+		if !grantLoopbackConnect(run.h, run.session, []uint16{uint16(p)}, uuid.NewString()) {
 			t.Fatal("port grant failed")
 		}
 	}

@@ -21,7 +21,7 @@ func TestSQLPatchLiveProjectionPersistsContentAndToolCalls(t *testing.T) {
 	outbox.Start(t.Context())
 	t.Cleanup(func() { _ = outbox.Close() })
 	st := NewSQL(database)
-	st.SetEventOutbox(outbox)
+	st.SetEventOutbox(outbox, &events.Publisher{})
 
 	ctx := context.Background()
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)

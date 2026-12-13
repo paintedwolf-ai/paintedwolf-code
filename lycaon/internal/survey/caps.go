@@ -1,6 +1,6 @@
 package survey
 
-// Synthesis evidence curate thresholds (docs/tools.md § Synthesis evidence curate).
+// Synthesis evidence curate thresholds.
 const (
 	SynthesisEvidenceBudget      = 24_000
 	SynthesisEvidenceMin         = 8_000
@@ -9,7 +9,7 @@ const (
 	SynthesisTopologyTailBytes   = 4_000
 )
 
-// Caps are probe and candidate limits from docs/tools.md § Probe and candidate caps.
+// Caps are probe and candidate limits.
 type Caps struct {
 	MaxProbeBatch      int
 	MaxRetainedRecords int

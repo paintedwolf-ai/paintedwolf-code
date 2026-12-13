@@ -115,7 +115,7 @@ func (d *ProgramDispatcher) BeginExecution(ctx context.Context, invocation toolc
 		err        error
 	)
 	if native {
-		definition, err = catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
+		definition, err = toolcontract.CatalogCommandOperation(spec, d.run.catalog.Language.Limits)
 	} else {
 		definition, err = d.structuralDefinition(command)
 	}
@@ -289,15 +289,6 @@ func (m markingWriter) Write(p []byte) (int, error) {
 		m.tracker.wrote = true
 	}
 	return m.w.Write(p)
-}
-
-func definitionHasCommand(definition toolcontract.OperationDefinition, name string) bool {
-	for _, cmd := range definition.ReadOnlyFacts().Commands {
-		if cmd.Name == name {
-			return true
-		}
-	}
-	return false
 }
 
 // selectEffectMode is the declared mode an owner requested, or the command's

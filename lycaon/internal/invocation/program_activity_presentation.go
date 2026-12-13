@@ -20,10 +20,6 @@ type activityRule struct {
 	process                            bool
 }
 
-func makeActivityRule(role, group, label, phase string) activityRule {
-	return activityRule{role: role, group: group, label: label, phase: phase}
-}
-
 func ruleOf(entry nativemanifest.ActivityEntry) activityRule {
 	return activityRule{role: entry.RowRole(), group: entry.Group, label: entry.Label, phase: entry.Phase, subject: entry.Subject, process: entry.Process}
 }
@@ -49,7 +45,7 @@ var loadActivityDeclarations = sync.OnceValues(func() (activityDeclarations, err
 	if err != nil {
 		return activityDeclarations{}, err
 	}
-	out := activityDeclarations{commands: map[string][]nativemanifest.ActivityEntry{}, operations: manifest.CommandActivity, owners: manifest.Owner, defaults: manifest.CommandActivityDefaults}
+	out := activityDeclarations{commands: map[string][]nativemanifest.ActivityEntry{}, operations: manifest.CommandActivity.Operations, owners: manifest.Owner, defaults: manifest.CommandActivity.Defaults}
 	for _, spec := range catalog.Commands {
 		if len(spec.Activity) == 0 {
 			continue

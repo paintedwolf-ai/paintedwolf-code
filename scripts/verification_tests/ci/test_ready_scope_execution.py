@@ -84,7 +84,8 @@ class ReadyScopeTests(unittest.TestCase):
 
     def test_cross_platform_build_runs_only_when_go_can_compile_differently(self):
         targets = ['build', 'build:cross', 'budgets']
-        with patch('ci_policy.native_admission.commands', return_value=[]):
+        with patch('ci_policy.native_admission.commands', return_value=[]), \
+                patch.object(ready_scope, 'drift_runs', return_value=[]):
             for scope in (None, {'full': True, 'paths': []}, {'full': False, 'paths': ['lycaon/internal/a/a.go']},
                           {'full': True, 'paths': ['lycaon/go.sum']}):
                 with self.subTest(scope=scope):
@@ -94,6 +95,85 @@ class ReadyScopeTests(unittest.TestCase):
                 with self.subTest(paths=paths):
                     self.assertEqual(ready_scope.check_phases(targets, {'full': False, 'paths': paths}),
                                      [['./task', 'build', 'budgets']])
+
+
+DRIFT = {
+    'registry': {'run': ['codegen:registry:check'], 'generator': './cmd/codegen-registry',
+                 'inputs': ['lycaon/config/packs/*', 'schemas/registry.json']},
+    'bindings': {'run': ['codegen:bindings:check'], 'generator': './cmd/codegen-bindings',
+                 'inputs': ['lycaon-den/src/bindings.generated.ts']},
+    'corpus': {'run': ['test:digest', '--', './test/contract/release', '--named-tests', 'test:digest/corpus'],
+               'inputs': ['lycaon/internal/db/*']},
+}
+CORPUS = ['./task', *DRIFT['corpus']['run']]
+
+
+class ReadyDriftTests(unittest.TestCase):
+    def runs(self, paths, reached=(), full=False):
+        with patch.object(ready_scope, 'catalog', return_value={'ready_drift': DRIFT}), \
+                patch('ci_policy.impact.go_scope', return_value=reached) as graph:
+            return ready_scope.drift_runs({'full': full, 'paths': paths}), graph
+
+    def test_an_input_glob_selects_its_check_without_the_go_graph(self):
+        runs, graph = self.runs(['lycaon-den/src/bindings.generated.ts'])
+        self.assertEqual(runs, [['codegen:bindings:check']])
+        graph.assert_not_called()
+
+    def test_a_reached_generator_selects_its_check(self):
+        runs, _ = self.runs(['lycaon/internal/copy/copy.go'], ['./internal/copy', './cmd/codegen-bindings'])
+        self.assertEqual(runs, [['codegen:bindings:check']])
+
+    def test_globs_and_the_go_graph_select_together_in_plan_order(self):
+        runs, _ = self.runs(['lycaon/internal/db/schema.sql', 'lycaon/config/packs/a/policy/hint.yaml'],
+                            ['./internal/db', './cmd/codegen-bindings'])
+        self.assertEqual(runs, [['codegen:registry:check'], ['codegen:bindings:check'], DRIFT['corpus']['run']])
+
+    def test_an_unresolved_go_graph_selects_every_generator(self):
+        runs, _ = self.runs(['lycaon/internal/copy/copy.go'], None)
+        self.assertEqual(runs, [['codegen:registry:check'], ['codegen:bindings:check']])
+
+    def test_an_unreached_change_selects_nothing(self):
+        runs, _ = self.runs(['lycaon/internal/copy/copy.go'], ['./internal/copy'])
+        self.assertEqual(runs, [])
+        self.assertEqual(self.runs(['lycaon-den/src/ui.ts'])[0], [])
+
+    def test_a_scope_without_a_base_runs_every_check(self):
+        for full in (True, None):
+            with self.subTest(full=full), patch.object(ready_scope, 'catalog', return_value={'ready_drift': DRIFT}):
+                scope = None if full is None else {'full': True, 'paths': []}
+                self.assertEqual(len(ready_scope.drift_runs(scope)), len(DRIFT))
+
+    def test_check_phases_join_single_stages_and_run_arguments_after(self):
+        runs = [['codegen:registry:check'], DRIFT['corpus']['run']]
+        with patch('ci_policy.native_admission.commands', return_value=[]), \
+                patch.object(ready_scope, 'drift_runs', return_value=runs):
+            self.assertEqual(ready_scope.check_phases(['build'], {'full': False, 'paths': ['lycaon/internal/db/a.go']}),
+                             [['./task', 'build', 'codegen:registry:check'], CORPUS])
+
+    def test_live_plan_selects_both_drift_classes_from_their_sources(self):
+        corpus = ['./task', 'test:digest', '--', './test/contract/release',
+                  '--named-tests', 'test:digest/release-candidate-corpus']
+        with patch('ci_policy.impact.go_scope', return_value=[]), \
+                patch('ci_policy.native_admission.commands', return_value=[]):
+            for path in ('lycaon/internal/db/schema.sql', 'lycaon/internal/db/migrations/v9.go'):
+                with self.subTest(path=path):
+                    self.assertIn(corpus, ready_scope.check_phases(['build'], {'full': False, 'paths': [path]}))
+            pack = {'full': False, 'paths': ['lycaon/config/packs/painted-wolf/policy/hint.yaml']}
+            self.assertIn('codegen:guidance-registry:check', ready_scope.check_phases(['build'], pack)[0])
+
+    def test_catalog_refuses_incomplete_drift_declarations(self):
+        from verification_tests.ci.fixture_plan import plan
+
+        def drop(name):
+            return lambda data: data['ready_drift'].pop(name)
+
+        def replace(**fields):
+            return lambda data: data['ready_drift']['release-candidate-corpus'].update(fields)
+        for mutate in (drop('codegen:guidance-registry:check'), replace(run=['unknown:stage']), replace(inputs=[]),
+                       replace(generator='cmd/x'), replace(extra=True),
+                       lambda data: data['ready_drift'].update(bad=[])):
+            with self.subTest(mutate=mutate), plan(mutate=mutate), self.assertRaises(ValueError):
+                verification_plan.catalog()
 
 
 if __name__ == '__main__':

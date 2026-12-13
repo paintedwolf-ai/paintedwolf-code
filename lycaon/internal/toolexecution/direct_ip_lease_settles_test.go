@@ -125,7 +125,7 @@ func TestQuietedDirectIPAskIssuesTheOncePermit(t *testing.T) {
 	executor := NewExecutor(nil, nil, "implement")
 	executor.Approvals.checkpointMgr = cards
 	executor.Approvals.approvalGate = quietedDirectIPGate{decisionGate{decision: &gate.Decision{
-		Primary: api.GateUnobservedChannel, Cited: []gate.Fact{directFact}, ReasonKey: string(api.GateUnobservedChannel) + ":unconfined",
+		Primary: api.GateUnobservedChannel, Cited: []gate.Fact{directFact}, ReasonKey: string(api.GateUnobservedChannel) + ":" + gate.EgressDirectIP,
 	}}}
 	executor.Capabilities.SetDirectIPCapabilityRuntime(runtime)
 	toolCtx := tools.ToolContext{

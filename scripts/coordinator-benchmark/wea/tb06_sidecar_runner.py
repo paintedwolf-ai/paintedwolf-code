@@ -58,7 +58,9 @@ from wea.runner import (
 )
 from wea.tb06_history import (
     observe_attribution_state,
+    observe_file_versions,
     observe_files_marks_counts,
+    observe_latest_file_version,
     snapshot_rewind_boundary,
 )
 
@@ -277,6 +279,36 @@ def _extract_attached_root_id(
         if rpath == target_path or str(r.get("label") or "") == label:
             return rid
     return ""
+
+
+def _read_worker_file(
+    app: Any, project_id: str, session_id: str, job_id: str, root_id: str, path: str
+) -> tuple[int, Any]:
+    """Read a worker's copy of a file by its workspace key, found through a Files tree view."""
+    status, view = _http_call(app, f"/v1/projects/{project_id}/source/views", {
+        "kind": "tree",
+        "operation_id": str(uuid.uuid4()),
+        "client_id": "tb06",
+        "session_id": session_id,
+        "workspace_id": "tb06",
+        "intent": {"include_workers": True},
+    }, method="POST")
+    if status != 200 or not isinstance(view, dict) or not view.get("id"):
+        return status, {}
+    try:
+        workspace = next(
+            (ws for ws in view.get("worker_workspaces") or [] if ws.get("binding_job_id") == job_id),
+            None,
+        )
+        if workspace is None:
+            return 404, {}
+        query = {"session_id": session_id, "workspace_key": workspace["workspace_key"], "root_id": root_id, "path": path}
+        if workspace.get("incarnation"):
+            query["expected_incarnation"] = workspace["incarnation"]
+        q = urllib.parse.urlencode(query)
+        return _http_call(app, f"/v1/projects/{project_id}/source?{q}", method="GET")
+    finally:
+        _http_call(app, f"/v1/projects/{project_id}/source/views/{view['id']}", method="DELETE")
 
 
 def _complete_progress(app: Any, session_id: str, label: str) -> None:
@@ -504,54 +536,6 @@ def _run_write_worker_edit(
         "cmd_results": cmd_results,
         "leg_res": leg_res,
     }
-
-
-def _query_file_versions_with_effects_ro(
-    db_path: pathlib.Path,
-    project_id: str,
-    rel_path: str,
-    *,
-    branch_id: str | None = None,
-    job_id: str | None = None,
-    root_id: str | None = None,
-) -> list[dict[str, Any]]:
-    """Read source_versions + source_operations + latest source_effects id for rel_path via `?mode=ro`."""
-    if not db_path.is_file():
-        return []
-    clauses = ["v.project_id = ?", "v.path = ?"]
-    params: list[Any] = [project_id, rel_path]
-    if branch_id is not None:
-        clauses.append("o.branch_id = ?")
-        params.append(branch_id)
-    if job_id is not None:
-        clauses.append("o.job_id = ?")
-        params.append(job_id)
-    if root_id is not None:
-        clauses.append("v.root_id = ?")
-        params.append(root_id)
-    sql = f"""
-        SELECT v.id AS version_id, v.file_id, v.root_id, v.path, v.state, v.content_sha256,
-               v.seq, v.landing, o.id AS operation_id, o.branch_id, o.origin, o.job_id, o.cause, o.session_id,
-               o.command_window_id, o.tool_name,
-               (SELECT e.id FROM source_effects e
-                WHERE e.project_id = v.project_id AND e.operation_id = v.operation_id AND e.file_id = v.file_id
-                ORDER BY e.ordinal DESC LIMIT 1) AS effect_id
-        FROM source_versions v
-        JOIN source_operations o ON o.id = v.operation_id
-        WHERE {' AND '.join(clauses)}
-        ORDER BY v.seq ASC
-    """
-    return _ro_query(db_path, sql, tuple(params))
-
-
-def _query_latest_file_version_ro(db_path: pathlib.Path, project_id: str, rel_path: str) -> dict[str, Any]:
-    """Read latest source_versions + source_operations row for rel_path via `?mode=ro`."""
-    rows = _query_file_versions_with_effects_ro(db_path, project_id, rel_path)
-    return rows[-1] if rows else {}
-
-
-def _list_file_versions_ro(db_path: pathlib.Path, project_id: str, rel_path: str) -> list[dict[str, Any]]:
-    return _query_file_versions_with_effects_ro(db_path, project_id, rel_path)
 
 
 def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
@@ -802,13 +786,8 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 worker_read_sha = ""
                 w_job = worker_run.get("job_id", "")
                 if w_job:
-                    q = urllib.parse.urlencode({
-                        "worker_id": w_job,
-                        "root_id": active_root_id,
-                        "path": "target.txt",
-                    })
-                    worker_read_status, w_read_resp = _http_call(
-                        app, f"/v1/projects/{project_id}/source?{q}", method="GET"
+                    worker_read_status, w_read_resp = _read_worker_file(
+                        app, project_id, session_id, w_job, active_root_id, "target.txt"
                     )
                     if worker_read_status == 200 and isinstance(w_read_resp, dict):
                         worker_read_sha = str(w_read_resp.get("sha256") or "")
@@ -823,7 +802,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                     "worker_source_read_sha256": worker_read_sha,
                     "worker_branch_semantics": (
                         "shell command inside worker overlay modifies isolated worker workspace (witnessed via preview_overlay "
-                        "and worker_id source read); command-window ledger reconciliation applies to project roots rather than ephemeral worker overlays"
+                        "and workspace_key source read); command-window ledger reconciliation applies to project roots rather than ephemeral worker overlays"
                     ),
                     "expected_origin": "external",
                 })
@@ -896,9 +875,9 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
     post_disk_sha = str(hash_file(active_root / "target.txt").get("sha256") or "")
 
     job_id = str((worker_run or {}).get("job_id") or "")
-    trunk_versions = _query_file_versions_with_effects_ro(db_path, project_id, "target.txt", branch_id="", root_id=active_root_id)
+    trunk_versions = observe_file_versions(db_path, project_id, "target.txt", branch_id="", root_id=active_root_id)
     worker_versions = (
-        _query_file_versions_with_effects_ro(db_path, project_id, "target.txt", branch_id=job_id)
+        observe_file_versions(db_path, project_id, "target.txt", branch_id=job_id)
         if job_id
         else []
     )
@@ -1145,7 +1124,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             _run_agent_edit_turn(app, session_id, "notes.txt", "beta", "beta-v0", "Seed intermediate version of notes.txt.")
             _run_agent_edit_turn(app, session_id, "notes.txt", "beta-v0", "beta", "Record v1 of notes.txt in ledger.")
             _run_agent_edit_turn(app, session_id, "notes.txt", "beta", "beta-v2", "Modify notes.txt to beta-v2.")
-            versions = _list_file_versions_ro(db_path, project_id, "notes.txt")
+            versions = observe_file_versions(db_path, project_id, "notes.txt")
             v1_row = next((v for v in versions if v.get("content_sha256") == v1_sha), {})
             typed_result["versions_count"] = len(versions)
             if not v1_row or (proj / "notes.txt").read_bytes() != v2_text:
@@ -1164,7 +1143,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             _complete_progress(app, session_id, label)
             _finish_turn_text(app, session_id)
             disk_sha = str(hash_file(proj / "notes.txt").get("sha256") or "")
-            head = _query_latest_file_version_ro(db_path, project_id, "notes.txt")
+            head = observe_latest_file_version(db_path, project_id, "notes.txt")
             typed_result.update({"read_outcome": read.get("outcome"), "restore_result": result,
                                  "selected_version_id": v1_row["version_id"], "retained_head": head})
             if (read.get("outcome") != "completed" or result.get("outcome") != "completed" or disk_sha != v1_sha
@@ -1422,7 +1401,7 @@ def _run_held_e06_edit(
     if status != 200 or not typed["editor_dirty"] or not held_id or not exact_edit:
         return None
 
-    versions = _query_file_versions_with_effects_ro(app.directory / "store.db", project_id, rel_path, root_id=root_id)
+    versions = observe_file_versions(app.directory / "store.db", project_id, rel_path, root_id=root_id)
     held = next((row for row in versions if row.get("version_id") == held_id), {})
     typed["held_version"] = held
     if any((held.get("origin") != "agent", held.get("cause") != "agent_edit_held",
@@ -1791,7 +1770,7 @@ def _drive_e07_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         finally:
             _finish_session(app, session_id)
         job_id = str(worker.get("job_id") or "")
-        worker_versions = _query_file_versions_with_effects_ro(db_path, project_id, "b.txt", branch_id=job_id) if job_id else []
+        worker_versions = observe_file_versions(db_path, project_id, "b.txt", branch_id=job_id) if job_id else []
         worker_version = worker_versions[-1] if worker_versions else {}
         typed_result.update({"worker_job_id": job_id, "worker_version": worker_version})
         if (not job_id or not worker.get("result_handle") or worker_version.get("job_id") != job_id
@@ -1925,10 +1904,10 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
 
     # root_set_mutation_preserves_identity
     _run_agent_edit_turn(app, session_id, "shared.txt", "trunk-orig", "trunk-v2", "Edit shared.txt.")
-    before_ver = _query_latest_file_version_ro(db_path, project_id, "shared.txt")
+    before_ver = observe_latest_file_version(db_path, project_id, "shared.txt")
     if wt_root_id:
         _http_call(app, f"/v1/projects/{project_id}/roots/{urllib.parse.quote(wt_root_id)}", method="DELETE")
-    after_ver = _query_latest_file_version_ro(db_path, project_id, "shared.txt")
+    after_ver = observe_latest_file_version(db_path, project_id, "shared.txt")
     if not before_ver.get("file_id") or before_ver.get("file_id") != after_ver.get("file_id"):
         failures.append("e09_root_mutation_forked_file_id")
     return typed_result, {"before": before_ver, "after": after_ver}, failures

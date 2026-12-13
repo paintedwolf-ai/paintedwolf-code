@@ -109,8 +109,7 @@
 .den-files-tree__twisty,
 .den-files-tree__label,
 .den-files-tree__add,
-.den-files-tree__more,
-.den-files-tree__filter {
+.den-files-tree__more {
   user-select: none;
 }
 

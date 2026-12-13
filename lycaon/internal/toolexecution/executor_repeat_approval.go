@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func approvalRepeatSubject(plan *hitl.ApprovalPlan) string {
@@ -71,6 +72,9 @@ func (e *Approvals) decisionQuieted(chat string, in toolApprovalRaise) bool {
 	if e == nil || e.approvalGate == nil || in.Decision == nil {
 		return false
 	}
+	if !capabilitiesAreReasons(in) {
+		return false
+	}
 	if in.SecretScreenHit && in.SecretScreen == nil {
 		return false
 	}
@@ -103,4 +107,29 @@ func (e *Approvals) quietSkipKeys(chat string, in toolApprovalRaise) []string {
 		}
 	}
 	return out
+}
+
+// capabilitiesAreReasons reports whether every socket set and direct network
+// request on the card is itself one of the decision's reasons. Only then can a
+// quiet stand for that capability; a reason such as an unconfined run grants
+// none.
+func capabilitiesAreReasons(in toolApprovalRaise) bool {
+	sockets, direct := in.SocketCapability != nil, in.DirectIPCapability != nil
+	if in.Plan != nil {
+		for _, target := range in.Plan.Subject.Targets {
+			sockets = sockets || target.Kind == "socket"
+			direct = direct || target.Kind == "direct_ip"
+		}
+	}
+	channel := string(api.GateUnobservedChannel) + ":"
+	socketReason, directReason := false, false
+	for _, segment := range in.Decision.ReasonSegments() {
+		subject, ok := strings.CutPrefix(segment, channel)
+		if !ok {
+			continue
+		}
+		socketReason = socketReason || strings.HasPrefix(subject, gate.UnobservedSocketsPrefix)
+		directReason = directReason || subject == gate.EgressDirectIP
+	}
+	return (!sockets || socketReason) && (!direct || directReason)
 }

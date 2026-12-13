@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -173,6 +174,12 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("worker.LocalWorkerPoller.Run", interval)
+	defer tick.Stop()
+	ctx = tick.Context(ctx)
+	// An idle round runs queue maintenance and one claim attempt: nine reads
+	// and the wait-lease expiry.
+	tick.DeclareStatements(9)
 	var runnable <-chan struct{}
 	if source, ok := p.Queue.(RunnableWakeSource); ok {
 		runnable = source.RunnableWake()
@@ -188,6 +195,7 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 		case <-p.capacityWake:
 			p.claimAvailable(ctx)
 		case <-ticker.C:
+			tick.Wake()
 			if err := p.maintain(ctx); err != nil {
 				workerPollerLog.Warn("worker queue maintenance failed", "error", err)
 			}
@@ -588,11 +596,14 @@ func (p *LocalWorkerPoller) workerClaimContext(parent context.Context, task *api
 		defer close(done)
 		ticker := time.NewTicker(workerClaimLease / 3)
 		defer ticker.Stop()
+		tick := workcount.StartPeriodic("worker.LocalWorkerPoller.workerClaimContext", workerClaimLease/3)
+		defer tick.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				tick.Wake()
 				renewed, err := p.Queue.RenewClaim(ctx, task.ID, task.ClaimToken)
 				if err != nil || !renewed {
 					if p.isCancellationRequested(ctx, task) {

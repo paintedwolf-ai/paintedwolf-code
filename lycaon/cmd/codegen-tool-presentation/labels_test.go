@@ -20,13 +20,12 @@ func TestValidateRejectsLabelWithSurroundingWhitespace(t *testing.T) {
 	}
 }
 
-func TestLabelsCoverEveryToolExceptWorkerCards(t *testing.T) {
+func TestLabelsCoverEveryTool(t *testing.T) {
 	cfg, _ := loadBundled(t)
 	labels := cfg.Labels()
-	for name, entry := range cfg.Tools {
-		_, labeled := labels[name]
-		if worker := entry.Kind == KindTask; worker == labeled {
-			t.Fatalf("tool %q: worker=%v labeled=%v", name, worker, labeled)
+	for name := range cfg.Tools {
+		if _, labeled := labels[name]; !labeled {
+			t.Fatalf("tool %q has no label", name)
 		}
 	}
 }

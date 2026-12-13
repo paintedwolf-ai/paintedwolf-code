@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -146,24 +147,33 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 			declared, _ := capabilityrequest.ParseCapabilityRequest(args)
 			inputs := tools.ActionConfineInputsForContext(tc, nil)
 			executionID, scope := controlPlaneReviewScope(tc, inputs)
+			var subjectPtr *pathgrant.Subject
+			if s, ok := toolexecution.RedirectReviewSubject(ctx); ok {
+				subjectPtr = &s
+			}
 			result, err := writeRoot.Authorize(ctx, command.SandboxWriteRootAsk{
 				SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 				ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(),
 				ToolName: tool, Command: commandsurface.PrimaryCommandLine(args, nil), ProposedWriteRoot: root,
+				Subject:           subjectPtr,
 				CreateDirectory:   declared != nil && slices.Contains(declared.DirectoryWriteRoots, root),
 				ReviewExecutionID: toolexecution.RedirectReviewExecution(ctx),
 				ExecutionID:       executionID, ControlPlaneScope: scope,
 				SessionScratchRoot: tc.Host.SessionScratchDir,
 				SessionOutputRoot:  tc.Host.SessionOutputDir,
 			})
-			return toolexecution.PathPreflightResult{
+			out := toolexecution.PathPreflightResult{
 				Authorized:         result.Authorized,
 				DenialCause:        result.DenialCause,
 				ApprovalResolvedBy: result.ApprovalResolvedBy,
 				DeniedRules:        result.DeniedRules,
 				UserGuidance:       result.UserGuidance,
 				ControlPlanePermit: result.ControlPlanePermit,
-			}, err
+			}
+			if result.Access != nil {
+				out.FileAccess = []pathgrant.Path{*result.Access}
+			}
+			return out, err
 		})
 		r.paths.SetSessionReadPathOverlay(writeRoot.SessionReadPaths)
 		r.paths.SetReadPathPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, path string) (toolexecution.PathPreflightResult, error) {

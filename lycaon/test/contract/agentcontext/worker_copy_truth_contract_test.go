@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -42,10 +43,10 @@ func TestWorkerCopyInterpolationSensitivity(t *testing.T) {
 	}
 
 	r1 := inject.RenderWorkerRoundBlock(context.Background(), renderer, "c1", inject.WorkerRoundFrame{
-		Ordinal: 2, Brief: "brief-one", Workspace: "refreshed", EarlierResults: []string{"res-old-1"},
+		Ordinal: 2, Charter: api.WorkerTaskCharter{Goal: "brief-one"}, Workspace: "refreshed", EarlierResults: []string{"res-old-1"},
 	})
 	r2 := inject.RenderWorkerRoundBlock(context.Background(), renderer, "c2", inject.WorkerRoundFrame{
-		Ordinal: 5, Brief: "brief-two", Workspace: "reset", EarlierResults: []string{"res-old-9"},
+		Ordinal: 5, Charter: api.WorkerTaskCharter{Goal: "brief-two"}, Workspace: "reset", EarlierResults: []string{"res-old-9"},
 	})
 	if r1.Header == r2.Header || !strings.Contains(r1.Header, "res-old-1") || strings.Contains(r1.Header, "res-old-9") {
 		t.Fatalf("worker-round interpolation failed:\nr1=%+v\nr2=%+v", r1, r2)

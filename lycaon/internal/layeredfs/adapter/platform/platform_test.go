@@ -159,7 +159,7 @@ func TestEngineStartersEnterAMountUnderForcedGC(t *testing.T) {
 	sub := filepath.Join(mount, "sub", "deep")
 	testutil.FailErr(t, "mkdir on mount", os.MkdirAll(sub, 0o755))
 	testutil.FailErr(t, "write tool on mount", os.WriteFile(filepath.Join(mount, "tool"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
-	executor := privategit.NewGitExecutor(mgr, view.ViewID, privategit.RemotePolicy{})
+	executor := privategit.NewGitExecutor(mgr, view.ViewID)
 	_, err = executor.Run(t.Context(), ".", "status")
 	testutil.FailErr(t, "initialize private Git", err)
 

@@ -18,7 +18,8 @@ import (
 var corpusRoot = filepath.Join("testdata", "upgrade-corpus")
 
 // newestReleasedCorpus is the last released version's corpus: the store an
-// upgrade starts from. Release candidates carry a hyphen and are skipped.
+// upgrade starts from. Release candidates carry a hyphen and are skipped, as
+// is the unversioned candidate fixture.
 func newestReleasedCorpus(root string) (string, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -27,7 +28,7 @@ func newestReleasedCorpus(root string) (string, error) {
 	newest := ""
 	for _, entry := range entries {
 		name := entry.Name()
-		if !entry.IsDir() || strings.Contains(name, "-") {
+		if !entry.IsDir() || strings.Contains(name, "-") || name == "candidate" {
 			continue
 		}
 		if newest == "" {

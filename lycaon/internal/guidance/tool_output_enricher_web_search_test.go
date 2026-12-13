@@ -7,23 +7,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestEnricher_WebSearchRepeatCached(t *testing.T) {
-	e := NewToolOutputEnricher(&HintConfig{
-		HintCodes: map[string]HintEntry{
-			"WEB_SEARCH_DUPLICATE_QUERY": {Message: "duplicate query — fetch_url instead"},
-		},
-	}, nil, nil)
-	out := e.Enrich(t.Context(), EnrichInput{
-		Session: &api.Session{},
-		Tool:    "web_search",
-		Output:  `{"ok":true,"query":"widget","repeat_search":true,"results":[]}`,
-	}).Output
-	if !strings.Contains(out, "Code: WEB_SEARCH_DUPLICATE_QUERY") {
-		t.Fatalf("out = %q want duplicate-query banner", out)
-	}
-}
-
-// The seam writes a marker; the registry defines the words.
 func TestEnricher_WebSearchPeriodHintRendersRegistryCopy(t *testing.T) {
 	e := NewToolOutputEnricher(&HintConfig{
 		HintCodes: map[string]HintEntry{

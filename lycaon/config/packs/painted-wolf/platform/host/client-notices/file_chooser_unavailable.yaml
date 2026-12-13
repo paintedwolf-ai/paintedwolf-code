@@ -1,0 +1,4 @@
+scope: app
+title: Desktop file chooser unavailable
+message: The desktop file chooser service could not be reached.
+suggested_action: Start the desktop portal and its file chooser backend, then try again.

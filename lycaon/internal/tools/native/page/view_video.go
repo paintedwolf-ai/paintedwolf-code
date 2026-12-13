@@ -18,10 +18,10 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
@@ -167,7 +167,7 @@ func renderVideoView(ctx context.Context, deps ViewVideoDeps, tctx tools.ToolCon
 			}
 		}
 	}
-	raw, _ := surveyjson.Marshal(res)
+	raw, _ := literaljson.Marshal(res)
 	return string(raw), nil
 }
 
@@ -217,7 +217,7 @@ func videoReject(err error, modelPath string) error {
 }
 
 func parseViewVideoArgs(args map[string]any) (viewVideoArgs, error) {
-	raw, err := surveyjson.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return viewVideoArgs{}, err
 	}

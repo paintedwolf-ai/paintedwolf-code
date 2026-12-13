@@ -15,9 +15,6 @@ import (
 
 // CoordinatorTurnFrame is one revision-consistent workflow snapshot.
 type CoordinatorTurnFrame struct {
-	// RequestTools limits model-facing guidance to these currently offered tools.
-	// An empty slice is a tools-disabled request; nil uses the ordinary offer.
-	RequestTools     []string
 	WorkflowRevision int64
 	RunContext       api.CoordinatorRunContext
 	Runtime          WorkflowRuntimeSnapshot

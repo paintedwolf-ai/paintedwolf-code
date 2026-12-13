@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/datetext"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // each runs op for every operand, reporting ordinary failures and continuing;
@@ -89,7 +91,7 @@ func runRmdir(inv *invocation) error {
 			return 0, err
 		}
 		if info, err := os.Lstat(bound.Resolved.Abs); err == nil && !info.IsDir() {
-			inv.fail(operand, "Not a directory")
+			inv.fail(operand, projectpaths.UtilityMessage(syscall.ENOTDIR))
 			return 0, nil
 		}
 		if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, bound.Resolved.Abs, true); err != nil {
@@ -197,11 +199,11 @@ func runMkdir(inv *invocation) error {
 		}
 		if !parents {
 			if _, err := os.Lstat(bound.Resolved.Abs); err == nil {
-				inv.fail(operand, "File exists")
+				inv.fail(operand, projectpaths.UtilityMessage(syscall.EEXIST))
 				return 0, nil
 			}
 			if info, err := os.Stat(filepath.Dir(bound.Resolved.Abs)); err != nil || !info.IsDir() {
-				inv.fail(operand, "No such file or directory")
+				inv.fail(operand, projectpaths.UtilityMessage(syscall.ENOENT))
 				return 0, nil //nolint:nilerr // A missing parent settles mkdir as an ordinary command failure before entering the write door.
 			}
 		}

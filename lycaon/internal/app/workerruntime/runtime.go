@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 
+	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/branchretention"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
@@ -28,6 +29,7 @@ type Runtime struct {
 	Executor        *worker.LocalWorkerExecutor
 	Cancel          *worker.CancelService
 	Workspace       *workspace.Manager
+	Incarnations    *branchgen.Registry
 	Recovery        *recovery.Coordinator
 	InjectRenderer  *prompts.InjectRenderer
 	PlaybookMatcher *prompts.PlaybookMatcher

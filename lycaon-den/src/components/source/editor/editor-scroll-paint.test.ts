@@ -5,10 +5,37 @@ import {
   bindScrollportMotion,
   unbindScrollportMotion,
 } from "../../../platform/scrolling/scrollport-motion.ts";
+import { preserveScrollAnchor } from "./editor-settled-scroll.ts";
 import { bindEditorScrollPaint } from "./editor-scroll-paint.ts";
 import { editorScrollPosition, readEditorScrollPosition } from "./editor-scroll-position.ts";
 
 describe("editor scroll paint", () => {
+  it("hands a reflow to the editor without carrying a reveal or its old pixel range into the new layout", async () => {
+    const view = new EditorView({ doc: "long layout" });
+    let height = 1_000;
+    Object.defineProperties(view.scrollDOM, {
+      clientHeight: { value: 100 },
+      scrollHeight: { get: () => height },
+    });
+    const motion = bindScrollportMotion(view.dom, view.scrollDOM, view.scrollDOM);
+    try {
+      motion.commit(800, "jump");
+      motion.tail.holdUndeclaredContraction(800);
+      const reveal = motion.revealOffset(600);
+      preserveScrollAnchor(view, () => {
+        expect(motion.extent.hasActiveLease("undeclared_contraction")).toBe(false);
+        height = 300;
+      });
+      expect(await reveal).toBe(false);
+      expect(motion.extent.tailOffsetY()).toBe(200);
+      motion.tail.noteLayoutContraction(true);
+      expect(motion.extent.hasActiveLease("undeclared_contraction")).toBe(false);
+    } finally {
+      unbindScrollportMotion(view.dom);
+      view.destroy();
+    }
+  });
+
   it("measures at each input offset before the frame paints and releases the subscription", () => {
     const view = new EditorView({ doc: "one\ntwo\n", extensions: editorScrollPosition });
     Object.defineProperties(view.scrollDOM, {

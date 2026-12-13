@@ -7,6 +7,10 @@ import re
 WORKFLOW = ".github/workflows/release.yml"
 
 
+class MissingArtifact(ValueError):
+    """The producer has no artifact for the requested role."""
+
+
 def local_controller_context(commit: str, repository_id: int, host: str) -> dict:
     """Bind local execution to the checkout and native qualification host."""
     if (not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit)
@@ -109,6 +113,8 @@ def artifact_for_run(api, repository: str, repository_id: int, run_id: int,
         if page >= 100:
             raise ValueError("controller artifact inventory exceeds its bound")
         page += 1
+    if not matches:
+        raise MissingArtifact("select exactly one retained final campaign artifact")
     if len(matches) != 1:
         raise ValueError("select exactly one retained final campaign artifact")
     artifact = matches[0]

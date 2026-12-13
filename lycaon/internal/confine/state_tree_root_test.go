@@ -16,7 +16,7 @@ import (
 
 func TestStateTreeAncestorStillDeniesRelocation(t *testing.T) {
 	self := requireLiveBoundary(t)
-	for _, lane := range []string{"attached", "reviewed", "scratch", "durable"} {
+	for _, lane := range []string{"attached", "reviewed", "scratch"} {
 		t.Run(lane, func(t *testing.T) {
 			base := t.TempDir()
 			parent := filepath.Join(base, "parent")
@@ -31,9 +31,6 @@ func TestStateTreeAncestorStillDeniesRelocation(t *testing.T) {
 				c.GrantedWriteRoots = []string{base}
 			case "scratch":
 				c.Workspaces.SessionScratch = base
-			case "durable":
-				confine.SetGrantedWriteRootsSource(func(string) []string { return []string{base} })
-				t.Cleanup(func() { confine.SetGrantedWriteRootsSource(nil) })
 			}
 			moved := filepath.Join(base, "moved")
 			ordinary := filepath.Join(base, "ordinary")
@@ -75,7 +72,7 @@ func TestStateTreeAncestorsExcludedFromDefaultRoots(t *testing.T) {
 			}
 			state := filepath.Join(base, "state")
 			t.Setenv(configdir.EnvConfigDir, state)
-			roots, err := confine.WriteRootsForBoundary("", []string{t.TempDir()}, nil, "")
+			roots, err := confine.WriteRootsForBoundary([]string{t.TempDir()}, nil, "")
 			testutil.FailErr(t, "admit roots without unsafe defaults", err)
 			if confine.PathWithinRoots(state, roots) {
 				t.Fatalf("default root still covers state: %v", roots)

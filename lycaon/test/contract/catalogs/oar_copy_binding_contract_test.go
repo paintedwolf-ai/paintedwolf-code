@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -37,7 +38,7 @@ func TestGroundingRepairCopyDeclaresCanRecall(t *testing.T) {
 		"lycaon", "config", "packs", "painted-wolf", "platform", "host", "anchors", "catalog.yaml")))
 	loader, err := oar.NewLoader(filepath.Join(root, "schemas"))
 	contractcheck.FailErr(t, "oar loader", err)
-	rules, err := loader.LoadEffectivePolicyWithCatalog(contractcheck.StockCatalog(t))
+	rules, err := loader.LoadEffectivePolicyWithCatalog(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "load stock policy", err)
 	canRecall := oarcopy.HostFactNamespace + ".can_" + recallTool
 	var callers int

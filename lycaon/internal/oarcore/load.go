@@ -229,8 +229,8 @@ func loadRule(obj map[string]any, env *Environment) (*Rule, error) {
 	}
 	rule.Kind = kind
 	effect, ok := obj["effect"].(string)
-	if !ok || !slices.Contains(effects, Effect(effect)) {
-		return nil, loadErr("[OAR-DOC-8] field \"effect\" is %v, not one of %s", obj["effect"], joinEffects(effects))
+	if !ok || !slices.Contains(Effects(), Effect(effect)) {
+		return nil, loadErr("[OAR-DOC-8] field \"effect\" is %v, not one of %s", obj["effect"], joinEffects(Effects()))
 	}
 	rule.Effect = Effect(effect)
 

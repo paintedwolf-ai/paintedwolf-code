@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"strings"
 )
 
@@ -134,7 +134,7 @@ func (m *Snapshots) Project(
 		if plan, found := runstate.FanoutPlanForPhase(vars, def); found {
 			snap.FanoutPlan = runstate.FormatFanoutPlan(plan)
 			if coverage, ok := vars["fanout_coverage"]; ok {
-				if data, err := surveyjson.Marshal(coverage); err == nil {
+				if data, err := literaljson.Marshal(coverage); err == nil {
 					snap.FanoutPlan += "\n" + string(data)
 				}
 			}

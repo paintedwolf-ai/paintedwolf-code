@@ -88,7 +88,7 @@ func (m *Messages) StampAndAppendMessages(ctx context.Context, sessionID string,
 		return err
 	}
 	for i := range msgs {
-		if msgs[i].WorkflowBoundary != nil || msgs[i].Kind == api.MessageKindWorkflowBoundary {
+		if msgs[i].Kind == api.MessageKindWorkflowBoundary {
 			continue
 		}
 		if active != nil && strings.TrimSpace(msgs[i].WorkflowRunID) == "" {

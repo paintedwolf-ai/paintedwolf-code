@@ -16,21 +16,27 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
-// refusalsOf collects kernel reports for one confined action.
-func refusalsOf(t *testing.T, self string, roots []string, name string, args ...string) (confine.SandboxRefusals, string) {
+// refusalsOfWithConfinement collects kernel reports for one confined action.
+func refusalsOfWithConfinement(t *testing.T, self string, c confine.Confinement, name string, args ...string) (confine.SandboxRefusals, string) {
 	t.Helper()
-	c := &confine.Confinement{Roots: liveBoundaryRoots(roots...), Network: confine.NetworkDeny}
-	lease, err := confine.BindAction(c, confine.EgressCommand{SessionID: "refusal-live", ToolName: "command", CommandLine: name})
+	lease, err := confine.BindAction(&c, confine.EgressCommand{SessionID: "refusal-live", ToolName: "command", CommandLine: name})
 	testutil.FailErr(t, "bind action", err)
-	cmd, cleanup, err := confinetest.Command(context.Background(), self, name, args, *c)
+	cmd, cleanup, err := confinetest.Command(context.Background(), self, name, args, c)
 	testutil.FailErr(t, "build confined command", err)
 	out, _ := cmd.CombinedOutput()
 	cleanup()
 	refusals := lease.SettledRefusals(t.Context())
 	lease.Close(t.Context())
 	return refusals, string(out)
+}
+
+// refusalsOf collects kernel reports for one confined action.
+func refusalsOf(t *testing.T, self string, roots []string, name string, args ...string) (confine.SandboxRefusals, string) {
+	t.Helper()
+	return refusalsOfWithConfinement(t, self, confine.Confinement{Roots: liveBoundaryRoots(roots...), Network: confine.NetworkDeny}, name, args...)
 }
 
 func findRefusal(refusals confine.SandboxRefusals, operation, target string) (confine.SandboxRefusal, bool) {
@@ -49,7 +55,8 @@ func TestKernelRefusalOfAWriteReachesItsAction(t *testing.T) {
 	testutil.FailErr(t, "resolve outside dir", err)
 	target := filepath.Join(outside, "escape")
 
-	refusals, out := refusalsOf(t, self, []string{t.TempDir()}, "/usr/bin/touch", target)
+	project := t.TempDir()
+	refusals, out := refusalsOf(t, self, []string{project}, "/usr/bin/touch", target)
 	if refusals.Witness != liveRefusalWitness {
 		t.Fatalf("witness = %s, want %s", refusals.Witness, liveRefusalWitness)
 	}
@@ -60,8 +67,28 @@ func TestKernelRefusalOfAWriteReachesItsAction(t *testing.T) {
 	if !ok {
 		t.Fatalf("the kernel's refusal of %s did not reach the action: %+v\noutput: %s", target, refusals.Refusals, out)
 	}
-	if refused.Recovery != confine.RecoverWriteRoot || refused.Grant != outside || refused.Process != "touch" {
-		t.Fatalf("refusal = %+v, want write_root %s from touch", refused, outside)
+	if refused.Layer != confine.FloorOutsideWriteRoots || refused.Recovery != confine.RecoverWriteRoot || refused.Grant != target || refused.CreatesDirectory || refused.Process != "touch" {
+		t.Fatalf("refusal = %+v, want an exact file grant for %s from touch", refused, target)
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatalf("refused file exists or could not be inspected: %v", err)
+	}
+
+	recovered := confine.Confinement{Roots: []string{project}, GrantedWriteRoots: []string{refused.Grant}, Network: confine.NetworkDeny}
+	if code, output := confinedRun(t, self, recovered, "/usr/bin/touch", target); code != 0 {
+		t.Fatalf("touch approved file: exit=%d, output=%s", code, output)
+	}
+	info, err := os.Lstat(target)
+	testutil.FailErr(t, "inspect approved file", err)
+	if !info.Mode().IsRegular() {
+		t.Fatalf("approved path has mode %v", info.Mode())
+	}
+	sibling := filepath.Join(outside, "sibling")
+	if code, output := confinedRun(t, self, recovered, "/usr/bin/touch", sibling); code == 0 {
+		t.Fatalf("touch unapproved sibling succeeded: %s", output)
+	}
+	if _, err := os.Lstat(sibling); !os.IsNotExist(err) {
+		t.Fatalf("unapproved sibling exists or could not be inspected: %v", err)
 	}
 }
 
@@ -114,44 +141,86 @@ func TestDiskSpaceQueriesAreNotRefused(t *testing.T) {
 	}
 }
 
+// Every catalog toolchain's version probe, run with the environment every
+// agent command gets (including the session scratch temporary directory),
+// starts without refusals; toolchains that declare startup_writes_home keep
+// their home closed and surface only write-root refusals.
 func TestOrdinaryToolchainsStartWithoutRefusals(t *testing.T) {
 	self := requireLiveBoundary(t)
 	confinefixture.RequireRefusalReports(t)
 	project, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve project", err)
+	scratch, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve session scratch", err)
+	scratchTmp := filepath.Join(scratch, ".tmp")
+	testutil.FailErr(t, "initialize session scratch temp", os.MkdirAll(scratchTmp, 0o700))
+	t.Setenv("TMPDIR", scratchTmp)
+	t.Setenv("TMP", scratchTmp)
+	t.Setenv("TEMP", scratchTmp)
 	config := outsideTemporaryWriteRoots(t)
 	t.Setenv("HOME", config)
 	t.Setenv("XDG_CONFIG_HOME", config)
-	userCfg, err := os.UserConfigDir()
-	testutil.FailErr(t, "resolve user config dir", err)
-	testutil.FailErr(t, "initialize toolchain state", os.MkdirAll(filepath.Join(userCfg, "go", "telemetry"), 0700))
-	probes := [][]string{
-		{"/bin/sh", "-c", "true"},
-		{"/usr/bin/env", "true"},
-		{"git", "--version"},
-		{"python3", "-c", "pass"},
-		{"node", "-e", "0"},
-		{"go", "version"},
+	cache := filepath.Join(config, "cache")
+	t.Setenv("XDG_CACHE_HOME", cache)
+	testutil.FailErr(t, "initialize the cache convention", os.MkdirAll(cache, 0700))
+	for _, root := range toolchain.ResidualRoots() {
+		testutil.FailErr(t, "initialize residual toolchain state", os.MkdirAll(root, 0700))
+	}
+	for _, entry := range toolchain.Environment(confine.CacheConventionDir()) {
+		name, value, _ := strings.Cut(entry, "=")
+		t.Setenv(name, value)
+	}
+	type probeCase struct {
+		argv              []string
+		startupWritesHome bool
+	}
+	probes := []probeCase{
+		{argv: []string{"/bin/sh", "-c", "true"}},
+		{argv: []string{"/usr/bin/env", "true"}},
+		{argv: []string{"git", "--version"}},
+	}
+	for _, tc := range toolchain.All() {
+		probes = append(probes, probeCase{
+			argv:              append([]string{tc.VersionProbe.Executable}, tc.VersionProbe.Args...),
+			startupWritesHome: tc.StartupWritesHome,
+		})
+	}
+	c := confine.Confinement{
+		Roots:      liveBoundaryRoots(project),
+		Workspaces: confine.WorkspaceRoots{SessionScratch: scratch},
+		Network:    confine.NetworkDeny,
 	}
 	for _, probe := range probes {
-		name, err := exec.LookPath(probe[0])
+		name, err := exec.LookPath(probe.argv[0])
 		if err != nil {
 			continue
 		}
 		// Warm system shims (such as macOS xcrun wrappers) outside the sandbox first.
-		_, _ = exec.Command(name, probe[1:]...).CombinedOutput()
-		refusals, out := refusalsOf(t, self, []string{project}, name, probe[1:]...)
+		_, _ = exec.Command(name, probe.argv[1:]...).CombinedOutput()
+		refusals, out := refusalsOfWithConfinement(t, self, c, name, probe.argv[1:]...)
+		if probe.startupWritesHome {
+			if len(refusals.Refusals) == 0 {
+				t.Errorf("%s declared startup_writes_home but started with no write-root refusal\noutput: %s", strings.Join(probe.argv, " "), out)
+				continue
+			}
+			for _, r := range refusals.Refusals {
+				if r.Recovery != confine.RecoverWriteRoot {
+					t.Errorf("%s emitted non-write-root refusal %s (recovery=%s)\noutput: %s", strings.Join(probe.argv, " "), r.Display(), r.Recovery, out)
+				}
+			}
+			continue
+		}
 		if len(refusals.Refusals) > 0 {
 			var lines []string
 			for _, r := range refusals.Refusals {
 				lines = append(lines, r.Display())
 			}
-			t.Errorf("%s started with refusals:\n%s\noutput: %s", strings.Join(probe, " "), strings.Join(lines, "\n"), out)
+			t.Errorf("%s started with refusals:\n%s\noutput: %s", strings.Join(probe.argv, " "), strings.Join(lines, "\n"), out)
 		}
 	}
 }
 
-func TestTemporaryWriteRefusalNamesItsContainingDirectory(t *testing.T) {
+func TestTemporaryWriteRefusalNamesTheRefusedPath(t *testing.T) {
 	self := requireLiveBoundary(t)
 	confinefixture.RequireRefusalReports(t)
 	project, custom := t.TempDir(), outsideTemporaryWriteRoots(t)
@@ -165,7 +234,7 @@ func TestTemporaryWriteRefusalNamesItsContainingDirectory(t *testing.T) {
 			target := fspath.CanonicalPath(file.Name())
 			refusals, out := refusalsOf(t, self, []string{project}, "/bin/sh", "-c", `printf x > "$1"`, "sh", target)
 			for _, refused := range refusals.Refusals {
-				if refused.Target == target && refused.Layer == confine.FloorOutsideWriteRoots && refused.Recovery == confine.RecoverWriteRoot && refused.Grant == fspath.CanonicalPath(location) {
+				if refused.Target == target && refused.Layer == confine.FloorOutsideWriteRoots && refused.Recovery == confine.RecoverWriteRoot && refused.Grant == target {
 					info, err := os.Stat(target)
 					testutil.FailErr(t, "inspect sentinel", err)
 					if info.Size() != 0 {

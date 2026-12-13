@@ -148,9 +148,7 @@ func (p *PresenceService) closePresence() {
 	s.presenceClosed = true
 	for _, participants := range s.participants {
 		for _, participant := range participants {
-			if participant.expiry != nil {
-				participant.expiry.Stop()
-			}
+			participant.stopExpiry()
 		}
 	}
 	clear(s.participants)

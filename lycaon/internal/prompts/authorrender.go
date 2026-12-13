@@ -523,7 +523,7 @@ func skillUnreachableNames(text string, declared, reachable map[string]bool) []s
 		seen[name] = true
 	}
 	if !reachable[toolcontract.ReachCommandMutation] {
-		for _, name := range commandmode.MutatingMixedModeInvocationsIn(context.Background(), text) {
+		for _, name := range commandmode.MutatingMixedModeInvocationsIn(text) {
 			seen[name] = true
 		}
 	}

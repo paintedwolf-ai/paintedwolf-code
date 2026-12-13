@@ -116,6 +116,9 @@ func (r *AuthorityServices) ReleaseSessionRun(sessionID string) {
 	if r == nil {
 		return
 	}
+	if store, ok := r.approvalGate.(hitl.CapabilityGrantStore); ok {
+		store.ReleaseRun(sessionID)
+	}
 	confine.ForgetEgressSession(sessionID)
 }
 

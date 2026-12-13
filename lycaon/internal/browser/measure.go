@@ -10,7 +10,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // MaxMeasureSelectors bounds how many CSS selectors one measure_page call may request.
@@ -413,7 +413,7 @@ func MarshalMeasureReport(r MeasureResult) ([]byte, error) {
 		Caption   string            `json:"caption,omitempty"`
 		Annotated bool              `json:"annotated,omitempty"`
 	}
-	return surveyjson.MarshalIndent(wire{
+	return literaljson.MarshalIndent(wire{
 		Units: r.Units, Viewport: r.Viewport, Elements: r.Elements,
 		Relations: r.Relations, PageID: r.PageID, FinalURL: r.FinalURL, Caption: r.Caption, Annotated: r.Annotated,
 	}, "", "  ")

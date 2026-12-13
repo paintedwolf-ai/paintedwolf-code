@@ -13,7 +13,7 @@ import (
 // SourceLocationAccess projects live saved approvals for Files.
 func (s *Inventory) SourceLocationAccess(chat, project, anchor string, exact bool) *wire.SourceLocationAccess {
 	now := time.Now()
-	grants := append(s.Gate.ListGrants(chat), s.writeRootGrantsForList(chat)...)
+	grants := s.Gate.ListGrants(chat)
 	var access []wire.SourceLocationAccess
 	for _, grant := range grants {
 		if grant.Unavailable || grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
@@ -23,19 +23,13 @@ func (s *Inventory) SourceLocationAccess(chat, project, anchor string, exact boo
 			grant.Scope == hitl.ApprovalGrantScopeChat && grant.ChatSessionID != chat {
 			continue
 		}
-		path := grant.GrantedPath
-		if path == nil && grant.Predicate.Category == hitl.ApprovalGrantCategoryWriteRoot {
-			path = &hitl.GrantedPathDelta{Path: grant.Predicate.Pattern, Write: true, Tree: true}
-		}
+		path := grant.Predicate.Path
 		if path == nil ||
 			!pathgrant.Covers(pathgrant.Path{Path: path.Path, Access: pathgrant.AccessRead, Tree: path.Tree}, anchor, pathgrant.AccessRead) &&
 				(exact || !pathgrant.Covers(pathgrant.Path{Path: anchor, Access: pathgrant.AccessRead, Tree: true}, path.Path, pathgrant.AccessRead)) {
 			continue
 		}
-		mode := "read"
-		if path.Write {
-			mode = "write"
-		}
+		mode := string(path.Access)
 		access = append(access, wire.SourceLocationAccess{Path: path.Path, Mode: mode, Tree: path.Tree, Scope: string(grant.Scope), ExpiresAt: grant.ExpiresAt})
 	}
 	if len(access) == 0 {

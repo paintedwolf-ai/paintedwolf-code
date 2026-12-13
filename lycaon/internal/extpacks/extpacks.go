@@ -2,6 +2,7 @@
 package extpacks
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -83,7 +84,7 @@ func DiscoverEffective(catalog *EffectiveCatalog) ([]Pack, error) {
 	if err != nil {
 		return nil, err
 	}
-	locked, err := DiscoverLockedContent(nil)
+	locked, err := DiscoverLockedContent(context.Background(), nil)
 	if err != nil {
 		return nil, err
 	}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // compute binds, captures and applies every section before anything lands.
@@ -97,7 +99,7 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 		s.target, s.before = target, target.Before
 		switch {
 		case !file.IsNew && !target.Exists:
-			return "No such file or directory", nil
+			return projectpaths.UtilityMessage(syscall.ENOENT), nil
 		case (file.IsNew || file.IsRename || file.IsCopy) && target.NewExists:
 			return "already exists in working directory", nil
 		}

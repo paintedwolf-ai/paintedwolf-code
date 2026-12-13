@@ -156,10 +156,55 @@ describe("file acquisition", () => {
     expect(result.document).toBeUndefined();
     expect(getProjectSource).toHaveBeenCalledWith("p1", "wide.txt", { rootId: "r1", sessionId: "s1", includeDeleted: true });
   });
-  it("keeps worker files on the read-only source path", async () => {
+  it("refuses to read the project for a worker buffer with jobId alone (no workspaceKey)", async () => {
     const getProjectSource = vi.fn().mockResolvedValue(source());
-    (await openFileBufferSource(stubClient({ getProjectSource }), "p1", { ...buffer, jobId: "job1" })).reservation?.release();
+    const openEditorDocument = vi.fn();
+    await expect(
+      readFileBufferSource(stubClient({ getProjectSource }), "p1", { ...buffer, jobId: "job1" }, "s1"),
+    ).rejects.toMatchObject({ code: "worker_workspace_not_found" });
+    await expect(
+      openFileBufferSource(stubClient({ getProjectSource, openEditorDocument }), "p1", { ...buffer, jobId: "job1" }, "s1"),
+    ).rejects.toMatchObject({ code: "worker_workspace_not_found" });
+    expect(getProjectSource).not.toHaveBeenCalled();
+    expect(openEditorDocument).not.toHaveBeenCalled();
+  });
+  it("keeps worker files on the read-only source path with workspaceKey and expectedIncarnation", async () => {
+    const getProjectSource = vi.fn().mockResolvedValue(source());
+    (await openFileBufferSource(
+      stubClient({ getProjectSource }),
+      "p1",
+      { ...buffer, workspaceKey: "ws-key-1", incarnation: "inc-1" },
+      "s1",
+    )).reservation?.release();
     expect(getProjectSource).toHaveBeenCalledOnce();
+    expect(getProjectSource).toHaveBeenCalledWith("p1", "wide.txt", {
+      workspaceKey: "ws-key-1",
+      expectedIncarnation: "inc-1",
+      rootId: "r1",
+      fileId: undefined,
+      sessionId: "s1",
+      decodeAs: undefined,
+      includeDeleted: false,
+    });
+  });
+  it.each(["utf-16le", "utf-16be"] as const)("joins the %s document on explicit open and remembered binary reopen", async encoding => {
+    const fixture = new DocumentFixture("wide", { project_id: "p1", root_id: "r1", path: "wide.txt", encoding });
+    const openEditorDocument = vi.fn()
+      .mockResolvedValueOnce(fixture.snapshot())
+      .mockRejectedValueOnce(new LycaonApiError("Binary", 415, "source_binary"))
+      .mockResolvedValueOnce(fixture.snapshot());
+    const getProjectSource = vi.fn().mockResolvedValue(source({ binary: true, content: "", encoding: undefined }));
+    const client = stubClient({ openEditorDocument, getProjectSource });
+    const opened = await openFileBufferSource(client, "p1", { ...buffer, encoding: null }, "s1", "foreground", () => true, encoding);
+    opened.reservation?.release();
+    expect(opened.document).toMatchObject({ id: fixture.wire.id, encoding });
+    expect(getProjectSource).not.toHaveBeenCalled();
+    const reopened = await openFileBufferSource(client, "p1", { ...buffer, encoding, documentId: fixture.wire.id });
+    reopened.reservation?.release();
+    expect(reopened.document).toMatchObject({ id: fixture.wire.id, encoding });
+    expect(openEditorDocument.mock.calls.map(([, request]) => request.decode_as)).toEqual([encoding, undefined, encoding]);
+    expect(getProjectSource).toHaveBeenCalledOnce();
+    expect(getProjectSource.mock.calls[0]?.[2].decodeAs).toBeUndefined();
   });
   it("retries unsupported bytes with the remembered explicit encoding", async () => {
     const fixture = new DocumentFixture("wide", { project_id: "p1", root_id: "r1", path: "wide.txt" });

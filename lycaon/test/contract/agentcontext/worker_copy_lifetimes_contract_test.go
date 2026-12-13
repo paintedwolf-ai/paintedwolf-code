@@ -32,7 +32,7 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 					inst = []inject.WorkerMessageLine{{Seq: 1, Body: "check"}}
 				}
 				block := inject.RenderWorkerRoundBlock(context.Background(), renderer, "s-br", inject.WorkerRoundFrame{
-					Ordinal: 2, Brief: "goal", Instructions: inst, Workspace: ws, PriorChange: prior,
+					Ordinal: 2, Charter: api.WorkerTaskCharter{Goal: "goal"}, Instructions: inst, Workspace: ws, PriorChange: prior,
 					EarlierResults: []string{"res-1"},
 				})
 				if block.Header == "" {

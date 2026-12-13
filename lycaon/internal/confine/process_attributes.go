@@ -3,7 +3,6 @@ package confine
 import (
 	"errors"
 	"fmt"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -64,12 +63,16 @@ func limitResourceIndex(resource string) (int, bool) {
 	return index, index >= 0
 }
 
-// arguments renders the attributes as helper flags. Windows launches without
-// the helper and has neither resource limits nor SIGHUP.
+// arguments renders the attributes as helper flags where launches pass
+// through the helper.
 func (a ProcessAttributes) arguments() []string {
-	if runtime.GOOS == "windows" {
+	if !helperLaunch {
 		return nil
 	}
+	return a.helperFlags()
+}
+
+func (a ProcessAttributes) helperFlags() []string {
 	var out []string
 	for _, limit := range a.Limits {
 		out = append(out, resourceLimitFlag, limit.Resource+"="+strconv.FormatUint(limit.Soft, 10)+":"+strconv.FormatUint(limit.Hard, 10))

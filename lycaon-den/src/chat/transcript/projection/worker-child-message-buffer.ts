@@ -55,7 +55,7 @@ export function replayBufferedChildMessageEvents(
       unresolved.set(row.id, event);
       continue;
     }
-    queueWorkerTranscriptPatch(appStore, worker.id, row);
+    queueWorkerTranscriptPatch(appStore, sid, row);
   }
   if (unresolved.size > 0) pendingByChildSession.set(sid, unresolved);
 }

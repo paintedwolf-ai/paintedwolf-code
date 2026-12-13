@@ -2,6 +2,10 @@ package api
 
 import "strings"
 
+// ContentSourceAuthorityNotice is the Source of the content part that carries
+// the host's instruction and data authority notice.
+const ContentSourceAuthorityNotice = "content_authority_notice"
+
 // NormalizeMessageProvenance fills absent provenance from structured message
 // state. It never inspects prose. Callers with mixed or elevated content stamp
 // explicit values or ContentParts before this function runs.

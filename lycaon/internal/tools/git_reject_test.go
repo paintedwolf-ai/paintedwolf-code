@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/gitexec"
 )
@@ -22,10 +21,7 @@ func TestGitSerializedFailuresKeepPolicyIdentity(t *testing.T) {
 		{&gitexec.SigningUnsupportedError{Detail: "signer unavailable"}, "GIT_SIGNING_UNSUPPORTED"},
 		{&gitengine.UnavailableError{Reason: "missing"}, "GIT_ENGINE_UNAVAILABLE"},
 	} {
-		out, err := git.MarshalToolFailure(fmt.Errorf("git operation: %w", tc.cause))
-		if out == "" || !errors.Is(err, tc.cause) {
-			t.Fatalf("failure became successful or lost diagnostics: %q %v", out, err)
-		}
+		err := fmt.Errorf("git operation: %w", tc.cause)
 		reject := toolrejection.GitFailureObservation(err)
 		if reject == nil || reject.Code != tc.code {
 			t.Fatalf("typed failure lost its OAR identity: %#v", reject)

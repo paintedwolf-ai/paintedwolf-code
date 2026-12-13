@@ -11,18 +11,9 @@ import (
 )
 
 type Sessions interface {
-	SessionEventsOutboxed() bool
 	Get(ctx context.Context, id string) (*api.Session, error)
 	UpdateSession(ctx context.Context, id string, fn func(*api.Session)) error
 	UpdateTitleIfUnset(ctx context.Context, id, title string) (bool, error)
-}
-
-type Transcript interface {
-	LastTurnMessageContent(ctx context.Context, sessionID string) (string, error)
-}
-
-type Evidence interface {
-	SessionUntrustedContent(sessionID string) bool
 }
 
 type Projects interface {
@@ -42,27 +33,18 @@ type Presence interface {
 }
 
 type Service struct {
-	sessionStore    Sessions
-	transcriptStore Transcript
-	evidenceStore   Evidence
-	roots           Roots
-	projects        Projects
-	namers          Namers
-	cost            cost.CostTracker
-	publisher       *events.Publisher
-	presence        Presence
+	sessionStore Sessions
+	roots        Roots
+	projects     Projects
+	namers       Namers
+	cost         cost.CostTracker
+	publisher    *events.Publisher
+	presence     Presence
 }
 
-func New(sessionStore Sessions, transcriptStore Transcript, evidenceStore Evidence, roots Roots, namers Namers, tracker cost.CostTracker) *Service {
-	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, evidenceStore: evidenceStore, roots: roots, namers: namers, cost: tracker}
+func New(sessionStore Sessions, roots Roots, namers Namers, tracker cost.CostTracker) *Service {
+	return &Service{sessionStore: sessionStore, roots: roots, namers: namers, cost: tracker}
 }
 func (s *Service) SetProjects(projects Projects)            { s.projects = projects }
 func (s *Service) SetPublisher(publisher *events.Publisher) { s.publisher = publisher }
 func (s *Service) SetPresence(presence Presence)            { s.presence = presence }
-func (s *Service) lastMessage(ctx context.Context, sessionID string) string {
-	content, err := s.transcriptStore.LastTurnMessageContent(ctx, sessionID)
-	if err != nil {
-		return ""
-	}
-	return content
-}

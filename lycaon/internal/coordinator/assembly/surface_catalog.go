@@ -126,6 +126,11 @@ func (e *promptSurface) renderSystemPromptWithEngine(
 			}
 			out, renderErr := prompts.RenderPersona(ctx, fe, agentType, reader, workerVars)
 			if renderErr == nil {
+				if turn != nil {
+					if turn.ProcessSteps, err = prompts.PersonaProcessSteps(fe, agentType, reader); err != nil {
+						return "", err
+					}
+				}
 				return out, nil
 			}
 			if !errors.Is(renderErr, prompts.ErrUnknownAgent) {

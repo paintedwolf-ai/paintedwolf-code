@@ -72,6 +72,7 @@ export function createFilesTabCommands(options: FilesTabCommandsOptions) {
         rootLabel: existing.rootLabel,
         path: existing.path,
         jobId: existing.jobId,
+        workspaceKey: existing.workspaceKey,
         intent: "transient",
         revealLine: entry.line,
       });
@@ -82,6 +83,7 @@ export function createFilesTabCommands(options: FilesTabCommandsOptions) {
       rootLabel: rootLabelFor(entry.rootId),
       path: entry.path,
       jobId: entry.jobId,
+      workspaceKey: entry.workspaceKey,
       intent: "transient",
       revealLine: entry.line,
     });

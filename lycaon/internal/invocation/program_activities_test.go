@@ -11,6 +11,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func makeActivityRule(role, group, label, phase string) activityRule {
+	return activityRule{role: role, group: group, label: label, phase: phase}
+}
+
 func activityFixture(id, parent, operation, command string, start int) activityInput {
 	zero := 0
 	return activityInput{operation: operation, pipeline: parent != "root", arguments: map[string]any{}, receipt: api.CommandExecutionReceipt{ID: id, NodeID: id, ParentExecutionID: parent, NativeCommand: command, Command: command, Owner: fixtureOwner(operation, command), State: "completed", StatusCode: &zero, Lifecycle: "read_only", EffectClasses: []string{"read_only"}}, span: api.CommandActivitySpan{SourceRef: "source", StartByte: start, EndByte: start + 3}}

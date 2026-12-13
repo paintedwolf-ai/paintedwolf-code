@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { FilesScope } from "../components/files-scope.ts";
 import { emptyFileVersionHistory, type FileVersionHistory } from "./file-version.ts";
-import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { type FileBuffer } from "../documents/files-buffer-state.ts";
 import { type FileBufferKey } from "../components/project-files-model.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
@@ -84,7 +84,7 @@ export function createFilesVersionHistory({ projectId, client, sourceSessionId, 
     const readScope = scope();
     applyScope(readScope);
     const c = readScope.client;
-    if (isComposedBufferKind(buffer.kind) || buffer.jobId || !buffer.fileId || !c) return;
+    if (isComposedBufferKind(buffer.kind) || isWorkerFileBuffer(buffer) || !buffer.fileId || !c) return;
     const fileId = buffer.fileId;
     const key = buffer.key;
     const held = untrack(fileVersionHistories).get(key) ??

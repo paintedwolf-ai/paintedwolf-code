@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
@@ -62,7 +63,7 @@ func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext,
 
 // reviewOutsideRead evaluates one outside file read through the action gate
 // and returns the exact access an approval installs for this invocation.
-func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, args map[string]any, path string) ([]hitl.GrantedPathDelta, error) {
+func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, args map[string]any, path string) ([]pathgrant.Path, error) {
 	if e.Approvals.approvalGate == nil {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, "command", tc.Identity.Agent, args, &toolrejection.ToolReject{
 			Code: isolation.CodeApprovalUnavailable, Data: map[string]any{"reason": "file approval is not configured"},
@@ -79,7 +80,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 			Files:              []string{path},
 			ResolvedFiles:      []string{fspath.CanonicalPath(path)},
 			NativePathTargets:  []hitl.NativePathTarget{{Path: path}},
-			ApprovedFileAccess: append([]hitl.GrantedPathDelta(nil), tc.Files.ApprovedFileAccess...),
+			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
 		},
 		Scope: hitl.ActionScope{
@@ -146,7 +147,7 @@ func (e *Boundary) preflightNativeControlPlaneReads(ctx context.Context, tool st
 	if len(named) == 0 {
 		return nil
 	}
-	for _, target := range nativePathTargetsFromArgs(args) {
+	for _, target := range nativePathTargetsFromArgs(tool, args) {
 		path := target.Path
 		if target.Write || !named[path] ||
 			!confine.ControlPlanePathDenied(path, false, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
@@ -175,6 +176,27 @@ func exactNativeReadOperands(ctx context.Context, tc tools.ToolContext) []string
 		}
 	}
 	return paths
+}
+
+// withPreparedNativeControlPlaneReads lets the rest of a pre-run review judge
+// the exact native reads the card grants once as granted; the run reads them
+// only through the permits that answer installs.
+func withPreparedNativeControlPlaneReads(ctx context.Context, review *hitl.PreparedApproval) context.Context {
+	if review == nil || review.Request.ApprovalPlan == nil {
+		return ctx
+	}
+	var paths []string
+	for _, option := range review.Request.ApprovalPlan.Options {
+		for _, delta := range option.Authority {
+			if delta.Grant == nil || delta.Grant.Predicate.ControlPlane == nil {
+				continue
+			}
+			if access := delta.Grant.Predicate.ControlPlane; access.NativeRead && access.Binding.Access == confine.AccessRead {
+				paths = append(paths, access.Binding.Path)
+			}
+		}
+	}
+	return settings.WithExactControlPlaneReads(ctx, paths)
 }
 
 func withReviewedNativeControlPlaneReads(ctx context.Context, tc tools.ToolContext) context.Context {

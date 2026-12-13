@@ -91,7 +91,7 @@ func (v *View) runLive() {
 			if len(v.loading) >= 8 {
 				break
 			}
-			v.loadLocked(v.roots[address.Root], address.Path)
+			v.loadLocked(v.roots[address.Root].Root, address.Path)
 			delete(v.live.dirty, address)
 		}
 		if len(v.live.dirty) > 0 {

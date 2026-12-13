@@ -2,9 +2,11 @@ package summarize
 
 import (
 	"context"
+	"math/rand"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/quick"
 )
 
 func TestMaterialPrefersDefsThenFiles(t *testing.T) {
@@ -187,4 +189,53 @@ func TestAllocateSmallTargetParityEngine(t *testing.T) {
 	if len(res.Pack.Skeleton) == 0 {
 		t.Fatal("expected assembled pack skeleton from allocate parity path")
 	}
+}
+
+// Every field of a subtree node, whatever its type, survives a clone.
+func TestCloneSubtreePreservesEveryField(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	child := filledSubtreeNode(t, rng, nil)
+	parent := filledSubtreeNode(t, rng, []*SubtreeNode{child})
+
+	clone := CloneSubtree(parent)
+	if !reflect.DeepEqual(clone, parent) {
+		t.Fatalf("clone differs from source:\n got %+v\nwant %+v", clone, parent)
+	}
+	if clone.Children[0] == child {
+		t.Fatal("clone shares a child node with its source")
+	}
+}
+
+// filledSubtreeNode sets every comparable field to a non-empty value. Function
+// fields stay nil because reflect.DeepEqual never equates non-nil functions.
+func filledSubtreeNode(t *testing.T, rng *rand.Rand, children []*SubtreeNode) *SubtreeNode {
+	t.Helper()
+	node := &SubtreeNode{}
+	v := reflect.ValueOf(node).Elem()
+	childrenType := reflect.TypeOf(children)
+	for i := 0; i < v.NumField(); i++ {
+		field := v.Field(i)
+		if field.Kind() == reflect.Func {
+			continue
+		}
+		if field.Type() == childrenType {
+			field.Set(reflect.ValueOf(children))
+			continue
+		}
+		for attempt := 0; isEmpty(field); attempt++ {
+			if attempt == 64 {
+				t.Fatalf("no non-zero value generated for %s", v.Type().Field(i).Name)
+			}
+			value, ok := quick.Value(field.Type(), rng)
+			if !ok {
+				t.Fatalf("cannot generate a value for %s", v.Type().Field(i).Name)
+			}
+			field.Set(value)
+		}
+	}
+	return node
+}
+
+func isEmpty(v reflect.Value) bool {
+	return v.IsZero() || (v.Kind() == reflect.Slice && v.Len() == 0)
 }

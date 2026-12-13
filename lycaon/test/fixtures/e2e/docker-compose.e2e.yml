@@ -96,10 +96,12 @@ services:
     # Match the module's pinned toolchain on a Debian release whose C library
     # satisfies the engine's Linux runtime floor (internal/platformfloor), plus
     # the runtime libraries required by the managed headless browser.
-    image: paintedwolf-e2e-sidecar:go1.27.4-trixie-browser
+    image: ${LYCAON_E2E_SIDECAR_IMAGE:?}
     build:
       context: .
       dockerfile: Dockerfile.sidecar
+      args:
+        GO_VERSION: ${LYCAON_E2E_GO_VERSION:?}
     network_mode: ${LYCAON_E2E_NETWORK_MODE:-}
     # Confinement creates user namespaces and mounts /proc inside each command sandbox.
     security_opt:

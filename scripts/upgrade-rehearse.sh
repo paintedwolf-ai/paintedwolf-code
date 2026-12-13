@@ -104,7 +104,7 @@ fetch_prior_engine() {
 
 # The parent shell owns the engine PID while health is written to $4.
 boot_engine() {
-  local engine="$1" config_dir="$2" log="$3" output="$4" fixture="${5:-}" archive="${6:-}"
+  local engine="$1" config_dir="$2" log="$3" output="$4" reader="$5" fixture="${6:-}" archive="${7:-}"
   local port addr token pid base body deadline status
   upgrade_install_child_cleanup
   port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
@@ -155,7 +155,7 @@ boot_engine() {
   fi
 
   if [[ -n "${fixture}" ]]; then
-    python3 "${ROOT}/scripts/upgrade-corpus-semantics.py" verify --base "${base}" \
+    python3 "${ROOT}/scripts/upgrade-corpus-semantics.py" "${reader}" --base "${base}" \
       --token-file "${config_dir}/api.token" --fixture "${fixture}" --config-dir "${config_dir}" || return 1
   fi
   if [[ -n "${archive}" ]]; then
@@ -205,7 +205,7 @@ rehearse() {
 
   echo "→ booting prior release ${tag}" >&2
   local prior_health prior_schema=""
-  if BOOT_HOME="${home}" boot_engine "${prior_engine}" "${config_dir}" "${tmp}/prior.log" "${tmp}/prior-health.json" "${fixture}"; then
+  if BOOT_HOME="${home}" boot_engine "${prior_engine}" "${config_dir}" "${tmp}/prior.log" "${tmp}/prior-health.json" verify-published "${fixture}"; then
     prior_health="$(cat "${tmp}/prior-health.json")"
     if ! jq -e --arg version "${tag#v}" '(.status == "ok" or .status == "degraded") and .version == $version' <<<"${prior_health}" >/dev/null; then
       echo "error: ${tag} did not serve its exact-version fixture: ${prior_health}" >&2
@@ -234,7 +234,7 @@ rehearse() {
 
   echo "→ booting HEAD against the same store" >&2
   local head_health
-  if ! boot_engine "${HEAD_SIDECAR}" "${config_dir}" "${tmp}/head.log" "${tmp}/head-health.json" "${fixture}"; then
+  if ! boot_engine "${HEAD_SIDECAR}" "${config_dir}" "${tmp}/head.log" "${tmp}/head-health.json" verify "${fixture}"; then
     echo "error: HEAD did not report store health for ${tag}" >&2
     return 1
   fi
@@ -258,13 +258,13 @@ rehearse() {
     echo "error: upgraded store revision ${stored_revision}; expected ${want_schema}" >&2
     return 1
   }
-  boot_engine "${HEAD_SIDECAR}" "${config_dir}" "${tmp}/restart.log" "${tmp}/restart-health.json" "${fixture}" || return 1
+  boot_engine "${HEAD_SIDECAR}" "${config_dir}" "${tmp}/restart.log" "${tmp}/restart-health.json" verify "${fixture}" || return 1
 
   local restored_dir="${tmp}/restored-config"
   mkdir -p "${restored_dir}"
-  boot_engine "${HEAD_SIDECAR}" "${restored_dir}" "${tmp}/restore.log" "${tmp}/restore-health.json" "" "${fixture}/backup.zip" || return 1
+  boot_engine "${HEAD_SIDECAR}" "${restored_dir}" "${tmp}/restore.log" "${tmp}/restore-health.json" verify "" "${fixture}/backup.zip" || return 1
   # Startup installs the staged archive before fixture paths can be relocated.
-  boot_engine "${HEAD_SIDECAR}" "${restored_dir}" "${tmp}/install.log" "${tmp}/install-health.json" "" || return 1
+  boot_engine "${HEAD_SIDECAR}" "${restored_dir}" "${tmp}/install.log" "${tmp}/install-health.json" verify "" || return 1
   local restored_project="${tmp}/restored-project" project_id
   cp -a "${fixture}/project-root" "${restored_project}"
   mv "${restored_project}/${OVERLAY_FIXTURE_DIR}" "${restored_project}/$(lycaon_overlay_dir)"
@@ -272,7 +272,7 @@ rehearse() {
   project_id="$(jq -r '.project_id' "${fixture}/MANIFEST.json")"
   sqlite3 "${restored_dir}/store.db" \
     "UPDATE project_roots SET path = '${restored_project//\'/\'\'}' WHERE project_id = '${project_id//\'/\'\'}' AND is_primary = 1;"
-  boot_engine "${HEAD_SIDECAR}" "${restored_dir}" "${tmp}/restored.log" "${tmp}/restored-health.json" "${fixture}" || return 1
+  boot_engine "${HEAD_SIDECAR}" "${restored_dir}" "${tmp}/restored.log" "${tmp}/restored-health.json" verify "${fixture}" || return 1
 
   echo "upgrade:rehearse — ${tag} (schema ${prior_schema}) → HEAD (schema ${head_schema}): ok" >&2
   return 0

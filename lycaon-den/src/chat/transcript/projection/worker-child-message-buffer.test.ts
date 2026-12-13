@@ -30,6 +30,7 @@ describe("worker-child-message-buffer", () => {
       },
       workers: [
         {
+          label: "implementer",
           id: "job-1",
           status: "running",
           agent_type: "implementer",
@@ -53,6 +54,7 @@ describe("worker-child-message-buffer", () => {
     });
 
     appStore.actions.updateWorker({
+      label: "Worker",
       worker_id: "job-1",
       status: "running",
       child_session_id: "child-1",
@@ -60,7 +62,7 @@ describe("worker-child-message-buffer", () => {
     });
     flushWorkerTranscriptCoalesce(appStore);
 
-    expect(appStore.state.workerTranscripts["job-1"]?.rows?.map((m) => m.id)).toEqual([
+    expect(appStore.state.workerTranscripts["child-1"]?.rows?.map((m) => m.id)).toEqual([
       "m1",
     ]);
 
@@ -79,7 +81,7 @@ describe("worker-child-message-buffer", () => {
       }),
     ).toBe(true);
     flushWorkerTranscriptCoalesce(appStore);
-    expect(appStore.state.workerTranscripts["job-1"]?.rows?.map((m) => m.id)).toEqual([
+    expect(appStore.state.workerTranscripts["child-1"]?.rows?.map((m) => m.id)).toEqual([
       "m1",
       "m2",
     ]);

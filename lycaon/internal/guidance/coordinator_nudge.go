@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // FormatCoordinatorNudge renders a structured coordinator nudge.
@@ -22,6 +24,6 @@ func FormatCoordinatorNudge(ctx context.Context, f *StaticRejectFormatter, code 
 	if err := entryCoversTool(code, entry, data); err != nil {
 		return "", err
 	}
-	entry.Effect = "nudge"
+	entry.Effect = string(oarcore.EffectNudge)
 	return RenderUnifiedRejectBlock(ctx, code, entry, data)
 }

@@ -500,7 +500,6 @@ test("CF09 native Den coverage presentation across 4 surfaces x 4 states", async
       ? await rootSummary.getByTestId("retry-file-index").first().isVisible({ timeout: 500 }).catch(() => false)
       : false;
     const treeNoticeVisible = treeNoticeTestId.length > 0 && treeNoticeText.length > 0;
-    const treeFilterEmpty = await page.getByTestId("files-tree-filter-empty").isVisible().catch(() => false);
     const filesShot = path.join(outDir, `linux_files_tree_${state}.png`);
     await page.screenshot({ path: filesShot });
     observations.push({
@@ -519,7 +518,7 @@ test("CF09 native Den coverage presentation across 4 surfaces x 4 states", async
       coverage_note_visible: treeNoticeVisible,
       coverage_note_testid: treeNoticeTestId,
       results_visible_count: treeVisible ? 1 : 0,
-      empty_final_shown: treeFilterEmpty,
+      empty_final_shown: false,
       screenshot_path: path.basename(filesShot),
       notes: retryVisible ? `${treeNoticeText} [retry-file-index]` : treeNoticeText,
     });

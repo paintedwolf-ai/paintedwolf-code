@@ -119,8 +119,8 @@ func TestBuildWorkerTaskAssignmentDataBoundsModelAuthoredLists(t *testing.T) {
 	if len(data.ScopePaths) != MaxScopePaths {
 		t.Fatalf("ScopePaths = %d, want %d", len(data.ScopePaths), MaxScopePaths)
 	}
-	if len(data.KnownFacts) != MaxCharterItems {
-		t.Fatalf("KnownFacts = %d, want %d", len(data.KnownFacts), MaxCharterItems)
+	if len(data.Charter.KnownFacts) != MaxCharterItems {
+		t.Fatalf("KnownFacts = %d, want %d", len(data.Charter.KnownFacts), MaxCharterItems)
 	}
 	if len(data.Elisions) != 2 {
 		t.Fatalf("Elisions = %v, want one note per shortened list", data.Elisions)

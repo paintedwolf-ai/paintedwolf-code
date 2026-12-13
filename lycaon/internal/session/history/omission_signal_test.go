@@ -21,8 +21,8 @@ func TestOmissionSignalRoundTrip(t *testing.T) {
 			if ok != valid || (valid && (gotFrom != from || gotThrough != through)) {
 				t.Fatalf("%q parsed to (%d, %d, %v)", signal, gotFrom, gotThrough, ok)
 			}
-			if parsed := api.ParseHostSignal(signal); valid && (parsed.Repair != nil || parsed.DraftTarget != "") {
-				t.Fatalf("%q reads as recovery guidance: %+v", signal, parsed)
+			if target, _, repair := api.ParseHostSignal(signal); valid && (repair != nil || target != "") {
+				t.Fatalf("%q reads as recovery guidance: draft %q, repair %+v", signal, target, repair)
 			}
 		}
 	}

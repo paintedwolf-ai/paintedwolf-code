@@ -47,7 +47,7 @@ type Backend interface {
 // readForms are the catalog read commands and their operand rules.
 var readForms = map[string]operandRule{
 	"git status": anyOperands, "git diff": anyOperands, "git log": anyOperands, "git show": anyOperands,
-	"git blame": blameOperands, "git branch": branchOperands, "git tag": tagOperands, "git rev-parse": anyOperands,
+	"git blame": blameOperands, "git branch": anyOperands, "git tag": tagOperands, "git rev-parse": anyOperands,
 	"git rev-list": revListOperands, "git merge-base": mergeBaseOperands, "git remote": remoteOperands,
 	"git config": configOperands, "git stash list": noOperands, "git worktree list": noOperands, "git ls-files": anyOperands,
 	"git grep": grepOperands, "git describe": anyOperands, "git reflog": reflogOperands, "git shortlog": anyOperands,

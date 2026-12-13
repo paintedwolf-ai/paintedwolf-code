@@ -717,7 +717,7 @@ values:
   - id: source_not_found
     status: 404
     comment: >-
-      file not found under project roots
+      file not found under project or worker workspace roots
   - id: source_binary_denied
     status: 415
     comment: >-
@@ -725,7 +725,7 @@ values:
   - id: source_read_only
     status: 403
     comment: >-
-      editor document admission requires a writable source file
+      source mutations and editor document admission require a writable project file; worker workspaces are read-only
   - id: source_binary
     status: 415
     comment: >-
@@ -799,6 +799,26 @@ values:
     status: 503
     comment: >-
       a source root cannot be read right now
+  - id: worker_workspace_not_found
+    status: 404
+    comment: >-
+      unknown worker workspace key, or outside the session family or project
+  - id: worker_workspace_replaced
+    status: 409
+    comment: >-
+      worker workspace incarnation changed since the view or document was issued
+  - id: worker_workspace_cleared
+    status: 410
+    comment: >-
+      worker workspace tree was cleared by retention and can be restored
+  - id: worker_workspace_gone
+    status: 410
+    comment: >-
+      worker workspace tree is gone and cannot be restored
+  - id: worker_workspace_volume_unavailable
+    status: 503
+    comment: >-
+      backing volume for the worker workspace is not connected
   - id: provider_not_found
     status: 404
     recovery: provider_setup

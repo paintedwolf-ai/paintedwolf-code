@@ -116,7 +116,7 @@ func buildRichTestLedger(t *testing.T) *ExecutionLedger {
 	}, "op-sys-preview")
 	testutil.FailErr(t, "RecordPreviewListener", err)
 
-	ledger.RecordScreenedModelOutput("processed 5 files with token=ghp_abcdef1234567890")
+	ledger.RecordScreenedModelOutput("processed 5 files with token=ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3")
 	ledger.RecordCompletion(false, 1, &pythonruntime.TerminalStop{
 		Code:        pythonruntime.StopRevisionConflict,
 		OperationID: "op-pub-conflict",
@@ -175,7 +175,7 @@ func TestDenProjectionDiffsConflictsRefusalsAndUncertainExternals(t *testing.T) 
 	if strings.Contains(strings.Join(proj.UncertainExternals[0].Argv, " "), "topsecret99") {
 		t.Fatalf("secret leaked in Den subprocess projection: %v", proj.UncertainExternals[0].Argv)
 	}
-	if len(proj.ScreenedOutputs) != 1 || strings.Contains(proj.ScreenedOutputs[0].ScreenedText, "ghp_abcdef1234567890") {
+	if len(proj.ScreenedOutputs) != 1 || strings.Contains(proj.ScreenedOutputs[0].ScreenedText, "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3") {
 		t.Fatalf("secret leaked in Den screened output projection: %+v", proj.ScreenedOutputs)
 	}
 }
