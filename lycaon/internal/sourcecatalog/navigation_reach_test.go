@@ -2,6 +2,8 @@ package sourcecatalog_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -723,4 +725,153 @@ func TestCaptureIndexLargeRepoMeasurements(t *testing.T) {
 	t.Logf("CT03_BENCH files=%d cold_prep=%s warm_lookup=%s parses=%d cache_entries=%d peak_total_bytes=%d peak_cache_bytes=%d peak_active_build_bytes=%d post_release_bytes=%d hits=%d",
 		fileCount, coldPrepDur, warmDur, warmStats.Parses, warmStats.Entries,
 		peakPrepStats.Bytes, peakPrepStats.CacheBytes, peakPrepStats.ActiveBuildBytes, postReleaseStats.Bytes, warmStats.Hits)
+}
+
+func TestEmptyOverlayTruncationAndRestoration(t *testing.T) {
+	root := t.TempDir()
+	diskSrc := "package p\nfunc F() { Ping() }\n"
+	writeTestFile(t, root, "app.go", diskSrc)
+
+	cat := sourcecatalog.New()
+	diskFile := pinDiskFile(t, "r1", root, "app.go")
+
+	// Warm disk bloom and capture cache.
+	if read := cat.Literals.BeginRead(root, diskFile.Entry, diskFile.Version); read != nil {
+		r := read.Wrap(t.Context(), strings.NewReader(diskSrc))
+		buf := make([]byte, len(diskSrc)+16)
+		for {
+			if _, err := r.Read(buf); err != nil {
+				break
+			}
+		}
+		read.Commit()
+		read.Close()
+	}
+	warmManifest := sourcecatalog.CaptureManifest{
+		ScopeID: "ov-scope", ViewID: "v-disk", Revision: 1, Enumerated: true,
+		Files: []sourcecatalog.PinnedFile{diskFile},
+	}
+	warmRes := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: warmManifest, Language: "go", TargetNames: []string{"Ping"}, AllowPrefilter: true, Analyzer: outlineCaptureAnalyzer,
+	})
+	if !warmRes.Coverage.Complete || warmRes.DistinctSites != 1 {
+		t.Fatalf("warm disk lookup = %+v (sites=%d), want complete with 1 site", warmRes.Coverage, warmRes.DistinctSites)
+	}
+
+	// Truncate to empty via non-nil empty OverlayBytes ([]byte{}) while keeping disk Version populated.
+	emptyOverlayFile := diskFile
+	emptyOverlayFile.OverlayBytes = []byte{}
+	emptyManifest := sourcecatalog.CaptureManifest{
+		ScopeID: "ov-scope", ViewID: "v-empty", Revision: 2, Enumerated: true,
+		Files: []sourcecatalog.PinnedFile{emptyOverlayFile},
+	}
+
+	fgEmpty := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: emptyManifest, Language: "go", TargetNames: []string{"Ping"}, AllowPrefilter: true, Analyzer: outlineCaptureAnalyzer,
+	})
+	if !fgEmpty.Coverage.Complete || fgEmpty.DistinctSites != 0 || fgEmpty.Coverage.PrefilterDischarged != 0 {
+		t.Fatalf("foreground empty overlay reused disk state: cov=%+v sites=%d", fgEmpty.Coverage, fgEmpty.DistinctSites)
+	}
+
+	bgEmptyPrep := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: emptyManifest, Language: "go", TargetNames: []string{"Ping"}, Analyzer: outlineCaptureAnalyzer,
+	})
+	defer bgEmptyPrep.Unsubscribe()
+	<-bgEmptyPrep.Done()
+	bgEmpty := bgEmptyPrep.Snapshot()
+	if !bgEmpty.Coverage.Complete || bgEmpty.DistinctSites != 0 {
+		t.Fatalf("background empty overlay reused disk state: cov=%+v sites=%d", bgEmpty.Coverage, bgEmpty.DistinctSites)
+	}
+
+	// Restore disk file (OverlayBytes == nil): both foreground and background see Ping() again.
+	restoredManifest := sourcecatalog.CaptureManifest{
+		ScopeID: "ov-scope", ViewID: "v-restored", Revision: 3, Enumerated: true,
+		Files: []sourcecatalog.PinnedFile{diskFile},
+	}
+	fgRestored := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: restoredManifest, Language: "go", TargetNames: []string{"Ping"}, AllowPrefilter: true, Analyzer: outlineCaptureAnalyzer,
+	})
+	if !fgRestored.Coverage.Complete || fgRestored.DistinctSites != 1 {
+		t.Fatalf("foreground restored = %+v (sites=%d), want 1 site", fgRestored.Coverage, fgRestored.DistinctSites)
+	}
+	bgRestoredPrep := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: restoredManifest, Language: "go", TargetNames: []string{"Ping"}, Analyzer: outlineCaptureAnalyzer,
+	})
+	defer bgRestoredPrep.Unsubscribe()
+	<-bgRestoredPrep.Done()
+	bgRestored := bgRestoredPrep.Snapshot()
+	if !bgRestored.Coverage.Complete || bgRestored.DistinctSites != 1 {
+		t.Fatalf("background restored = %+v (sites=%d), want 1 site", bgRestored.Coverage, bgRestored.DistinctSites)
+	}
+}
+
+func TestAuthoritativePinsMissingAndStaleDigest(t *testing.T) {
+	cat := sourcecatalog.New()
+
+	// 1. Missing authoritative pin (no OverlayBytes, no ContentDigest, !Version.Known).
+	unpinnedManifest := sourcecatalog.CaptureManifest{
+		ScopeID: "pin-scope", ViewID: "v1", Revision: 1, Enumerated: true,
+		Files: []sourcecatalog.PinnedFile{
+			{
+				RootID:   "r1",
+				RootPath: t.TempDir(),
+				Path:     "unpinned.go",
+				Size:     32,
+				ReadBytes: func(context.Context) ([]byte, error) {
+					return []byte("package p\nfunc F() { Ping() }\n"), nil
+				},
+			},
+		},
+	}
+	unpinnedRes := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: unpinnedManifest, Language: "go", TargetNames: []string{"Ping"}, Analyzer: outlineCaptureAnalyzer,
+	})
+	if unpinnedRes.Coverage.Complete || unpinnedRes.Coverage.SkippedFiles != 1 || unpinnedRes.Coverage.PartialReason != "missing_pin" {
+		t.Fatalf("unpinned file must report partial missing_pin: %+v", unpinnedRes.Coverage)
+	}
+	if cat.Captures.Stats().Entries != 0 {
+		t.Fatalf("unpinned file must not populate cache, got %d entries", cat.Captures.Stats().Entries)
+	}
+
+	// 2. Stale digest with exact same-length changed content.
+	oldContent := []byte("package p\nfunc F() { OldCall() }\n")
+	newContent := []byte("package p\nfunc F() { NewCall() }\n")
+	if len(oldContent) != len(newContent) {
+		t.Fatalf("fixture length mismatch: %d vs %d", len(oldContent), len(newContent))
+	}
+	oldSum := sha256.Sum256(oldContent)
+	staleManifest := sourcecatalog.CaptureManifest{
+		ScopeID: "pin-scope", ViewID: "v2", Revision: 2, Enumerated: true,
+		Files: []sourcecatalog.PinnedFile{
+			{
+				RootID:        "r1",
+				RootPath:      t.TempDir(),
+				Path:          "stale.go",
+				Size:          int64(len(oldContent)),
+				ContentDigest: hex.EncodeToString(oldSum[:]),
+				ReadBytes: func(context.Context) ([]byte, error) {
+					return newContent, nil
+				},
+			},
+		},
+	}
+	fgStale := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: staleManifest, Language: "go", TargetNames: []string{"NewCall", "OldCall"}, Analyzer: outlineCaptureAnalyzer,
+	})
+	if fgStale.Coverage.Complete || fgStale.Coverage.SkippedFiles != 1 || fgStale.Coverage.PartialReason != "stale_pin" || len(fgStale.Rows) != 0 {
+		t.Fatalf("foreground stale digest must report partial stale_pin with 0 rows: cov=%+v rows=%+v", fgStale.Coverage, fgStale.Rows)
+	}
+	if cat.Captures.Stats().Entries != 0 {
+		t.Fatalf("stale reader must not populate cache for prior digest, got %d entries", cat.Captures.Stats().Entries)
+	}
+
+	bgStalePrep := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: staleManifest, Language: "go", TargetNames: []string{"NewCall", "OldCall"}, Analyzer: outlineCaptureAnalyzer,
+	})
+	defer bgStalePrep.Unsubscribe()
+	<-bgStalePrep.Done()
+	bgStale := bgStalePrep.Snapshot()
+	if bgStale.Coverage.Complete || bgStale.Coverage.SkippedFiles != 1 || bgStale.Coverage.PartialReason != "stale_pin" || len(bgStale.Rows) != 0 {
+		t.Fatalf("background stale digest must report partial stale_pin with 0 rows: cov=%+v rows=%+v", bgStale.Coverage, bgStale.Rows)
+	}
 }

@@ -18,7 +18,11 @@ import (
 
 // ErrScopeInvalidated reports that a capture lookup was fenced by scope
 // invalidation before its result could be cached or delivered.
-var ErrScopeInvalidated = errors.New("sourcecatalog: scope invalidated")
+var (
+	ErrScopeInvalidated = errors.New("sourcecatalog: scope invalidated")
+	ErrStalePin         = errors.New("sourcecatalog: pinned content changed")
+	ErrSizeCapExceeded  = errors.New("sourcecatalog: file exceeds size cap")
+)
 
 const (
 	defaultCaptureCacheEntries = 4096
@@ -411,18 +415,82 @@ func (idx *CaptureIndex) storeLocked(key captureCacheKey, cap FileCapture, weigh
 	}
 }
 
-func pinnedContentIdentity(f PinnedFile) string {
-	if d := strings.TrimSpace(f.ContentDigest); d != "" {
-		return "digest:" + d
-	}
-	if len(f.OverlayBytes) > 0 {
+func pinnedContentIdentity(f PinnedFile) (string, bool) {
+	if f.OverlayBytes != nil {
 		sum := sha256.Sum256(f.OverlayBytes)
-		return "overlay:" + hex.EncodeToString(sum[:16])
+		hexSum := hex.EncodeToString(sum[:])
+		if d := normalizeDigest(f.ContentDigest); d != "" && d != hexSum {
+			return "", false
+		}
+		return "overlay:" + hexSum, true
 	}
-	if f.Version.Known {
-		return fmt.Sprintf("obs:%d:%d:%d:%d:%d", f.Version.Size, f.Version.Changed, f.Version.Links, f.Version.Identity.Device, f.Version.Identity.Inode)
+	if d := normalizeDigest(f.ContentDigest); d != "" {
+		return "digest:" + d, true
 	}
-	return fmt.Sprintf("meta:%d:%d", f.Size, f.Entry.Modified.UnixNano())
+	if f.Version.Known && f.Version.Links > 0 {
+		return fmt.Sprintf("obs:%d:%d:%d:%d:%d", f.Version.Size, f.Version.Changed, f.Version.Links, f.Version.Identity.Device, f.Version.Identity.Inode), true
+	}
+	return "", false
+}
+
+func normalizeDigest(raw string) string {
+	d := strings.ToLower(strings.TrimSpace(raw))
+	d = strings.TrimPrefix(d, "sha256:")
+	return d
+}
+
+// verifiedPinnedReader wraps a PinnedFile's reader to verify actual bytes
+// against the authoritative pin (ContentDigest or FileObservation) and
+// maxFileBytes BEFORE parsing or caching.
+func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64) (func(context.Context) ([]byte, error), bool) {
+	if file.OverlayBytes != nil {
+		if int64(len(file.OverlayBytes)) > maxFileBytes {
+			return func(context.Context) ([]byte, error) { return nil, ErrSizeCapExceeded }, true
+		}
+		if want := normalizeDigest(file.ContentDigest); want != "" {
+			sum := sha256.Sum256(file.OverlayBytes)
+			if hex.EncodeToString(sum[:]) != want {
+				return func(context.Context) ([]byte, error) { return nil, ErrStalePin }, true
+			}
+		}
+		pinned := append([]byte(nil), file.OverlayBytes...)
+		return func(context.Context) ([]byte, error) { return pinned, nil }, true
+	}
+	if file.ReadBytes == nil {
+		return nil, false
+	}
+	wantDigest := normalizeDigest(file.ContentDigest)
+	obs := file.Version
+	rootPath := cleanAbs(file.RootPath)
+	return func(ctx context.Context) ([]byte, error) {
+		src, err := file.ReadBytes(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(src)) > maxFileBytes {
+			return nil, ErrSizeCapExceeded
+		}
+		if wantDigest != "" {
+			sum := sha256.Sum256(src)
+			if hex.EncodeToString(sum[:]) != wantDigest {
+				return nil, ErrStalePin
+			}
+			return src, nil
+		}
+		if obs.Known {
+			if int64(len(src)) != obs.Size {
+				return nil, ErrStalePin
+			}
+			if rootPath != "" && rel != "" {
+				after, statErr := fspath.ObserveFile(filepath.Join(rootPath, filepath.FromSlash(rel)))
+				if statErr != nil || after != obs {
+					return nil, ErrStalePin
+				}
+			}
+			return src, nil
+		}
+		return nil, ErrStalePin
+	}, true
 }
 
 func fileCaptureBytes(key captureCacheKey, c FileCapture) int64 {

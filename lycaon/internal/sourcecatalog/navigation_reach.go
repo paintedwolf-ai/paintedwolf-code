@@ -233,7 +233,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 		}
 
 		size := file.Size
-		if size <= 0 && len(file.OverlayBytes) > 0 {
+		if file.OverlayBytes != nil {
 			size = int64(len(file.OverlayBytes))
 		}
 		if size > maxFileBytes {
@@ -244,9 +244,19 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 			continue
 		}
 
-		// Sound negative prefilter: only discharge when exact pinned revision
-		// and all requested names are covered by LiteralSearch's bloom.
-		if req.AllowPrefilter && idx != nil && idx.literals != nil && len(file.OverlayBytes) == 0 && !prefilterReq.Empty() && hasObservation(file.Version) {
+		contentID, hasPin := pinnedContentIdentity(file)
+		if !hasPin {
+			res.Coverage.SkippedFiles++
+			if partialReason == "" {
+				partialReason = "missing_pin"
+			}
+			continue
+		}
+
+		// Sound negative prefilter: only discharge when exact pinned disk
+		// revision (never an overlay, including an empty []byte{} overlay) and
+		// all requested names are covered by LiteralSearch's bloom.
+		if req.AllowPrefilter && idx != nil && idx.literals != nil && file.OverlayBytes == nil && !prefilterReq.Empty() && hasObservation(file.Version) {
 			idx.prefilterChecked.Add(1)
 			entry := file.Entry
 			if entry.Path == "" {
@@ -278,13 +288,8 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 			continue
 		}
 
-		contentID := pinnedContentIdentity(file)
-		reader := file.ReadBytes
-		if file.OverlayBytes != nil {
-			pinned := append([]byte(nil), file.OverlayBytes...)
-			reader = func(context.Context) ([]byte, error) { return pinned, nil }
-		}
-		if reader == nil {
+		reader, ok := verifiedPinnedReader(file, rel, maxFileBytes)
+		if !ok {
 			res.Coverage.SkippedFiles++
 			if partialReason == "" {
 				partialReason = "missing_pin"
@@ -332,7 +337,14 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 			}
 			res.Coverage.SkippedFiles++
 			if partialReason == "" {
-				partialReason = "missing_pin"
+				switch err {
+				case ErrStalePin:
+					partialReason = "stale_pin"
+				case ErrSizeCapExceeded:
+					partialReason = "size_cap"
+				default:
+					partialReason = "missing_pin"
+				}
 			}
 			continue
 		}

@@ -485,13 +485,12 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 	analyzer CaptureAnalyzer,
 ) (outcome snapshotFileOutcome, fenced, canceled bool) {
 	outcome = snapshotFileOutcome{
-		file:      file,
-		rel:       rel,
-		lang:      lang,
-		contentID: pinnedContentIdentity(file),
+		file: file,
+		rel:  rel,
+		lang: lang,
 	}
 	size := file.Size
-	if size <= 0 && len(file.OverlayBytes) > 0 {
+	if file.OverlayBytes != nil {
 		size = int64(len(file.OverlayBytes))
 	}
 	if size > maxFileBytes {
@@ -499,17 +498,20 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 		outcome.skipWhy = "size_cap"
 		return outcome, false, false
 	}
+	contentID, hasPin := pinnedContentIdentity(file)
+	if !hasPin {
+		outcome.skipped = true
+		outcome.skipWhy = "missing_pin"
+		return outcome, false, false
+	}
+	outcome.contentID = contentID
 	if analyzer == nil {
 		outcome.skipped = true
 		outcome.skipWhy = "analyzer_unavailable"
 		return outcome, false, false
 	}
-	reader := file.ReadBytes
-	if file.OverlayBytes != nil {
-		pinned := append([]byte(nil), file.OverlayBytes...)
-		reader = func(context.Context) ([]byte, error) { return pinned, nil }
-	}
-	if reader == nil {
+	reader, ok := verifiedPinnedReader(file, rel, maxFileBytes)
+	if !ok {
 		outcome.skipped = true
 		outcome.skipWhy = "missing_pin"
 		return outcome, false, false
@@ -529,7 +531,14 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 			return outcome, false, true
 		}
 		outcome.skipped = true
-		outcome.skipWhy = "missing_pin"
+		switch parseErr {
+		case ErrStalePin:
+			outcome.skipWhy = "stale_pin"
+		case ErrSizeCapExceeded:
+			outcome.skipWhy = "size_cap"
+		default:
+			outcome.skipWhy = "missing_pin"
+		}
 		return outcome, false, false
 	}
 	if captured.ParseIncomplete || captured.ParseFailed {
