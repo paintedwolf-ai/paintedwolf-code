@@ -169,7 +169,7 @@ func TestReadProgramPreservesSupportedReleaseV1ReceiptIdentities(t *testing.T) {
 		Complete:            true,
 		PublicationEligible: true,
 		EffectCertainty:     toolcontract.NoEffect,
-		Evidence:            toolcontract.OperationEvidence{Owner: "external", Kind: "process", OwnerRef: "proc:v1-1"},
+		Evidence:            toolcontract.OperationEvidence{Owner: "filesystem", Kind: "result", OwnerRef: "fs:v1-1"},
 	}
 	testutil.FailErr(t, "settle v1 child", f.recorder.SettleChild(t.Context(), child.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{
 		Result:            v1Outcome,
@@ -188,7 +188,7 @@ func TestReadProgramPreservesSupportedReleaseV1ReceiptIdentities(t *testing.T) {
 	if page.Program.LanguageVersion != 1 || page.Program.CatalogDigest != v1Digest {
 		t.Fatalf("v1 receipt language/catalog identity rewritten: version=%d digest=%q", page.Program.LanguageVersion, page.Program.CatalogDigest)
 	}
-	if len(page.Executions) != 1 || page.Executions[0].Owner != "external" || page.Executions[0].DetailRef != "output:v1-stdout" {
+	if len(page.Executions) != 1 || page.Executions[0].Owner != "filesystem" || page.Executions[0].DetailRef != "output:v1-stdout" {
 		t.Fatalf("v1 receipt owner/output identity rewritten: %+v", page.Executions)
 	}
 }
