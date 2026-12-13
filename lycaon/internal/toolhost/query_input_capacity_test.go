@@ -2,6 +2,8 @@ package toolhost
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +12,76 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/guidancetest"
 )
+
+func TestCommandWholeFileQueryEditsUseDeclaredCapacity(t *testing.T) {
+	env := newPipeSemanticsEnv(t)
+	memory := observedProgramMemory(t, env)
+	chunk := bytes.Repeat([]byte{' '}, 1<<20)
+	body := "{\"x\":1}\n"
+	for _, size := range []int{31, 32} {
+		path := filepath.Join(env.Dir, "near.json")
+		file, err := os.Create(path)
+		testutil.FailErr(t, "os.Create failed", err)
+		for range size - 1 {
+			if _, err = file.Write(chunk); err != nil {
+				testutil.FailErr(t, "file.Write failed", err)
+			}
+		}
+		if _, err = file.Write(chunk[:len(chunk)-len(body)]); err != nil {
+			testutil.FailErr(t, "file.Write failed", err)
+		}
+		if _, err = io.WriteString(file, body); err != nil {
+			testutil.FailErr(t, "io.WriteString failed", err)
+		}
+		if err = file.Close(); err != nil {
+			testutil.FailErr(t, "file.Close failed", err)
+		}
+		info, err := os.Stat(path)
+		if err != nil || info.Size() != int64(size)<<20 {
+			t.Fatalf("fixture size %v %v", info, err)
+		}
+		out, err := env.Call(t, t.Context(), `yq -i -p json -o json '.x = 2' near.json`)
+		testutil.FailErr(t, "env.Call failed", err)
+		result := decodePipeOutcome(t, out)
+		if result.State != "completed" || result.Status != 0 {
+			t.Fatalf("%d MiB query %+v refusal %+v", size, result, result.Refusal)
+		}
+		actual, err := os.ReadFile(path)
+		testutil.FailErr(t, "read published json", err)
+		var decoded map[string]int
+		if err := json.Unmarshal(actual, &decoded); err != nil || decoded["x"] != 2 {
+			t.Fatalf("query publication %q err %v", actual, err)
+		}
+		if held := memory().InUse(); held.Working != 0 || held.State > 64<<10 {
+			t.Fatalf("query leases remain %+v", held)
+		}
+		t.Logf("exact %d MiB query admitted peak %+v", size, memory().Peak())
+	}
+	path := filepath.Join(env.Dir, "over.json")
+	file, err := os.Create(path)
+	testutil.FailErr(t, "os.Create failed", err)
+	for range 32 {
+		if _, err = file.Write(chunk); err != nil {
+			testutil.FailErr(t, "file.Write failed", err)
+		}
+	}
+	if _, err = file.Write([]byte{'0'}); err != nil {
+		testutil.FailErr(t, "file.Write failed", err)
+	}
+	if err = file.Close(); err != nil {
+		testutil.FailErr(t, "file.Close failed", err)
+	}
+	out, err := env.Call(t, t.Context(), `yq -i -p json -o json '.x = 2' over.json`)
+	testutil.FailErr(t, "env.Call failed", err)
+	result := decodePipeOutcome(t, out)
+	if result.Refusal == nil || result.Refusal.Code != "COMMAND_LIMIT_EXCEEDED" || result.CompletedEffects != 0 {
+		t.Fatalf("over-cap query %+v", result)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Size() != (32<<20)+1 {
+		t.Fatalf("over-cap source changed %v %v", info, err)
+	}
+}
 
 func TestCommandQueryStreamsBeyondCapturedInputCapacity(t *testing.T) {
 	env := newPipeSemanticsEnv(t)
