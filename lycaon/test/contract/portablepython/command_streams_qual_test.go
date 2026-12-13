@@ -1,4 +1,4 @@
-package portablepython_test
+package portablepython
 
 import (
 	"bufio"
