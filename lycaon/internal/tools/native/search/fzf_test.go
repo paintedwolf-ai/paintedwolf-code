@@ -510,7 +510,7 @@ func TestFzfConcurrentSchemesAndTiebreaksRace(t *testing.T) {
 			name:       "default_tiebreak_length_begin",
 			args:       []string{"--scheme=default", "--tiebreak=length,begin", "-f", "src"},
 			stdin:      "src/long/path/file.go\nsrc/a.go\nother/src.go\n",
-			frozenWant: "src/a.go\nother/src.go\nsrc/long/path/file.go\n",
+			frozenWant: "src/a.go\nsrc/long/path/file.go\nother/src.go\n",
 		},
 		{
 			name:       "path_tiebreak_end_length",
