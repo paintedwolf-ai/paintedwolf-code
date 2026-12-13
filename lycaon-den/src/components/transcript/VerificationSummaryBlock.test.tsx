@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@solidjs/testing-library";
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import type {
   CompletionReportVerificationSummary,
   SearchHit,
@@ -7,17 +7,28 @@ import type {
 import {
   lintSearchQuery,
   queryFilterOccurrences,
-  searchQueryFreeText,
 } from "../../search/search-query-model.ts";
 import { openSearchHit } from "../../search/search-hit-open.ts";
 import {
+  createTranscriptViewportController,
+  registerTranscriptViewport,
+} from "../../chat/stream/transcript-viewport.tsx";
+import { pinnedRevealTool } from "../../chat/transcript/presentation/transcript-reveal.ts";
+import {
   VerificationSummaryBlock,
-  resolveVerificationDetailQuery,
+  resolveVerificationArtifactQuery,
 } from "./VerificationSummaryBlock.tsx";
 
+function registerTestViewport(sessionId: string) {
+  const controller = createTranscriptViewportController({ sessionId: () => sessionId });
+  const release = registerTranscriptViewport(controller);
+  const revealAnchor = vi.spyOn(controller, "revealAnchor").mockResolvedValue(true);
+  const ensureVisible = vi.spyOn(controller, "ensureVisible").mockImplementation(() => {});
+  return { controller, revealAnchor, ensureVisible, release };
+}
+
 describe("VerificationSummaryBlock", () => {
-  it("renders mixed outcomes (A1): failed requested check first, blocked rerun separately without verdict, then scoped pass", () => {
-    const onExplore = vi.fn();
+  it("renders mixed outcomes (A1): failed requested check first, blocked rerun separately without verdict, then scoped pass", async () => {
     const summary: CompletionReportVerificationSummary = {
       requested_check: {
         objective_id: "obj-ci",
@@ -29,6 +40,7 @@ describe("VerificationSummaryBlock", () => {
       attempts: [
         {
           check_ref: "call-full-1",
+          tool_call_id: "call-full-1",
           display_name: "./task check",
           objective_id: "obj-ci",
           observed_version: "abc1234",
@@ -42,7 +54,7 @@ describe("VerificationSummaryBlock", () => {
           detail_ref: "output:program:full-1",
         },
         {
-          check_ref: "call-rerun-2",
+          check_ref: "prog-rerun-2",
           display_name: "docker unit rerun",
           objective_id: "obj-ci",
           run_disposition: "exact",
@@ -54,6 +66,7 @@ describe("VerificationSummaryBlock", () => {
         },
         {
           check_ref: "call-scoped-3",
+          tool_call_id: "call-scoped-3",
           display_name: "two-file unit rerun",
           objective_id: "obj-ci",
           run_disposition: "related",
@@ -69,56 +82,81 @@ describe("VerificationSummaryBlock", () => {
       omitted_count: 0,
     };
 
-    render(() => (
-      <VerificationSummaryBlock summary={summary} onExplore={onExplore} />
-    ));
+    const vp = registerTestViewport("sess-a1");
+    try {
+      const { container } = render(() => (
+        <div class="den-chat-stream" data-session-id="sess-a1">
+          <div data-tool-call-id="call-full-1">{"x".repeat(4500)}</div>
+          <div data-tool-call-id="call-scoped-3">scoped output</div>
+          <VerificationSummaryBlock
+            summary={summary}
+            sessionId="sess-a1"
+            revealSessionId="sess-a1"
+          />
+        </div>
+      ));
+      vp.controller.attachStream(container.querySelector<HTMLElement>(".den-chat-stream")!);
 
-    expect(screen.getByTestId("verification-summary-heading").textContent).toBe("Verification");
-    expect(screen.getByTestId("verification-summary-decision").textContent).toBe("Failed");
+      expect(screen.getByTestId("verification-summary-heading").textContent).toBe("Verification");
+      expect(screen.getByTestId("verification-summary-decision").textContent).toBe("Failed");
 
-    const requested = screen.getByTestId("verification-requested-check");
-    const blockedGroup = screen.getByTestId("verification-blocked-or-running");
-    const relatedGroup = screen.getByTestId("verification-related-checks");
+      const requested = screen.getByTestId("verification-requested-check");
+      const blockedGroup = screen.getByTestId("verification-blocked-or-running");
+      const relatedGroup = screen.getByTestId("verification-related-checks");
 
-    // Ordering: requested + primary executed -> blocked/running -> related
-    expect(
-      Boolean(requested.compareDocumentPosition(blockedGroup) & Node.DOCUMENT_POSITION_FOLLOWING),
-    ).toBe(true);
-    expect(
-      Boolean(blockedGroup.compareDocumentPosition(relatedGroup) & Node.DOCUMENT_POSITION_FOLLOWING),
-    ).toBe(true);
-    expect(blockedGroup.textContent).toContain("Blocked or running");
-    expect(blockedGroup.textContent).not.toContain("Later attempts");
+      // Ordering: requested + primary executed -> blocked/running -> related
+      expect(
+        Boolean(requested.compareDocumentPosition(blockedGroup) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ).toBe(true);
+      expect(
+        Boolean(blockedGroup.compareDocumentPosition(relatedGroup) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ).toBe(true);
+      expect(blockedGroup.textContent).toContain("Blocked or running");
+      expect(blockedGroup.textContent).not.toContain("Later attempts");
 
-    // Primary executed attempt
-    const primary = within(requested).getByTestId("verification-primary-attempt");
-    expect(within(primary).getByTestId("verification-attempt-status").textContent).toBe("Failed");
-    expect(primary.textContent).toContain("Exit 255");
-    expect(primary.textContent).toContain("Assertion not satisfied");
+      // Primary executed attempt with tool_call_id reveals the real tool card (even with >4000-char output)
+      const primary = within(requested).getByTestId("verification-primary-attempt");
+      expect(within(primary).getByTestId("verification-attempt-status").textContent).toBe("Failed");
+      expect(primary.textContent).toContain("Exit 255");
+      expect(primary.textContent).toContain("Assertion not satisfied");
 
-    // Blocked pre-spawn rerun must not display an executed verdict
-    const blockedRow = within(blockedGroup).getByTestId("verification-attempt");
-    expect(blockedRow.getAttribute("data-execution-state")).toBe("unstarted");
-    expect(blockedRow.hasAttribute("data-verdict")).toBe(false);
-    expect(within(blockedRow).getByTestId("verification-attempt-status").textContent).toBe("Blocked");
-    expect(blockedRow.textContent).toContain("Refusal: SANDBOX_DENIED");
-    expect(blockedRow.textContent).not.toContain("Passed");
-    expect(blockedRow.textContent).not.toContain("Failed");
+      fireEvent.click(within(primary).getByTestId("verification-attempt-reveal"));
+      await waitFor(() => {
+        expect(pinnedRevealTool()).toEqual({
+          sessionId: "sess-a1",
+          toolCallId: "call-full-1",
+        });
+        expect(vp.revealAnchor).toHaveBeenCalledWith(
+          { chicklet: "tool", anchorId: "call-full-1", persistExpansion: true },
+          { align: "start" },
+        );
+      });
 
-    // Scoped pass stays in related checks
-    const relatedRow = within(relatedGroup).getByTestId("verification-attempt");
-    expect(within(relatedRow).getByTestId("verification-attempt-status").textContent).toBe("Passed");
-    expect(relatedRow.textContent).toContain("Scoped");
+      // Blocked pre-spawn rerun with no tool_call_id has no verdict and no broken reveal/detail link
+      const blockedRow = within(blockedGroup).getByTestId("verification-attempt");
+      expect(blockedRow.getAttribute("data-execution-state")).toBe("unstarted");
+      expect(blockedRow.hasAttribute("data-verdict")).toBe(false);
+      expect(within(blockedRow).getByTestId("verification-attempt-status").textContent).toBe("Blocked");
+      expect(blockedRow.textContent).toContain("Refusal: SANDBOX_DENIED");
+      expect(blockedRow.textContent).not.toContain("Passed");
+      expect(blockedRow.textContent).not.toContain("Failed");
+      expect(within(blockedRow).queryByTestId("verification-attempt-reveal")).toBeNull();
+      expect(within(blockedRow).queryByTestId("verification-attempt-detail")).toBeNull();
 
-    // Opening detail_ref resolves host-supplied output:/receipt:/tool-output/ via kind:tool phrase query
-    fireEvent.click(within(primary).getByTestId("verification-attempt-detail"));
-    expect(onExplore).toHaveBeenCalledWith('kind:tool "output:program:full-1"');
-
-    fireEvent.click(within(blockedRow).getByTestId("verification-attempt-detail"));
-    expect(onExplore).toHaveBeenCalledWith('kind:tool "receipt:refused-2"');
-
-    fireEvent.click(within(relatedRow).getByTestId("verification-attempt-detail"));
-    expect(onExplore).toHaveBeenCalledWith('kind:tool "tool-output/scoped-3.log"');
+      // Scoped pass stays in related checks and reveals its tool card
+      const relatedRow = within(relatedGroup).getByTestId("verification-attempt");
+      expect(within(relatedRow).getByTestId("verification-attempt-status").textContent).toBe("Passed");
+      expect(relatedRow.textContent).toContain("Scoped");
+      fireEvent.click(within(relatedRow).getByTestId("verification-attempt-reveal"));
+      await waitFor(() => {
+        expect(pinnedRevealTool()).toEqual({
+          sessionId: "sess-a1",
+          toolCallId: "call-scoped-3",
+        });
+      });
+    } finally {
+      vp.release();
+    }
   });
 
   it("keeps primary empty for subset-only passes (no exact run) and preserves Scoped disposition", () => {
@@ -263,7 +301,8 @@ describe("VerificationSummaryBlock", () => {
     expect(blockedGroup.textContent).toContain("initial blocked attempt");
     expect(blockedGroup.textContent).toContain("Refusal: APPROVAL_REQUIRED");
 
-    // Blocked attempt has no detail_ref, so no detail link is rendered for it
+    // Blocked attempt has no tool_call_id and no artifact detail_ref, so no link is rendered
+    expect(within(blockedGroup).queryByTestId("verification-attempt-reveal")).toBeNull();
     expect(within(blockedGroup).queryByTestId("verification-attempt-detail")).toBeNull();
 
     // Artifact detail_ref resolves to kind:artifact ref:<id>
@@ -320,76 +359,64 @@ describe("VerificationSummaryBlock", () => {
     expect(related.textContent).toContain("Version rev:2");
   });
 
-  it("enforces requested_check.receipt_id when present so a different receipt cannot win primary", () => {
-    const summary = {
+  it("hides all links when tool_call_id is absent and detail_ref is not an artifact ref", () => {
+    const onExplore = vi.fn();
+    const summary: CompletionReportVerificationSummary = {
       requested_check: {
-        objective_id: "obj-ci",
-        subject: "Full CI gate",
-        version: "rev:1",
-        receipt_id: "call-expected",
-        decision: "failed" as const,
+        objective_id: "obj-check",
+        subject: "Unit suite",
+        decision: "verified",
       },
       attempts: [
         {
-          check_ref: "call-other",
-          display_name: "other receipt",
-          objective_id: "obj-ci",
-          observed_version: "rev:1",
-          run_disposition: "exact" as const,
-          execution_state: "executed" as const,
-          observed_verdict: "passed" as const,
+          check_ref: "child-program-id-99",
+          display_name: "child program without tool_call_id",
+          objective_id: "obj-check",
+          run_disposition: "exact",
+          execution_state: "executed",
+          observed_verdict: "passed",
           exit_code: 0,
-          source_match: "current" as const,
-          coverage: "declared_objective" as const,
+          source_match: "current",
+          coverage: "declared_objective",
+          detail_ref: "output:program-source:469f5b0c",
+        },
+        {
+          check_ref: "child-program-id-100",
+          display_name: "run with tool-output ref only",
+          objective_id: "obj-check",
+          run_disposition: "related",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          source_match: "current",
+          coverage: "related_attempt",
+          detail_ref: "tool-output/scoped-3.log",
         },
       ],
       omitted_count: 0,
-    } as CompletionReportVerificationSummary;
-
-    render(() => <VerificationSummaryBlock summary={summary} />);
-
-    expect(screen.queryByTestId("verification-primary-attempt")).toBeNull();
-    expect(screen.getByTestId("verification-related-checks").textContent).toContain(
-      "other receipt",
-    );
-  });
-
-  it("produces Search DSL queries that pass Den Search linting and resolve persisted tool and artifact hits", () => {
-    const detailRef = "output:program-source:469f5b0c-96e8-49e8-a200-b6e511d855e6";
-    const toolQuery = resolveVerificationDetailQuery(detailRef, "sess-1");
-    expect(toolQuery).toBe(`session:sess-1 kind:tool "${detailRef}"`);
-    expect(lintSearchQuery(toolQuery!)).toBeNull();
-
-    const toolFilters = queryFilterOccurrences(toolQuery!);
-    expect(toolFilters.map((f) => `${f.field}:${f.value}`)).toEqual([
-      "session:sess-1",
-      "kind:tool",
-    ]);
-    expect(searchQueryFreeText(toolQuery!)).toBe(detailRef);
-
-    // Persisted tool hit indexed by ProjectToolMessage contains detail_ref in snippet
-    const persistedToolHit: SearchHit = {
-      hit_id: "hit-tool-1",
-      title: "command",
-      project_id: "proj-1",
-      hit_kind: "tool",
-      source: "tool",
-      session_id: "sess-1",
-      source_ref: "call-1",
-      snippet: `{"program_id":"469f5b0c-96e8-49e8-a200-b6e511d855e6","detail_ref":"${detailRef}"}`,
-      created_at: "2026-12-12T00:00:00Z",
     };
 
-    // Verify the parsed Search query matches the persisted tool hit and openSearchHit navigates to it
-    expect(persistedToolHit.session_id).toBe("sess-1");
-    expect(persistedToolHit.hit_kind).toBe("tool");
-    expect(persistedToolHit.snippet).toContain(searchQueryFreeText(toolQuery!));
-    const navigated: SearchHit[] = [];
-    openSearchHit(persistedToolHit, (hit) => navigated.push(hit));
-    expect(navigated).toEqual([persistedToolHit]);
+    render(() => (
+      <div class="den-chat-stream" data-session-id="sess-1">
+        <VerificationSummaryBlock
+          summary={summary}
+          sessionId="sess-1"
+          revealSessionId="sess-1"
+          onExplore={onExplore}
+        />
+      </div>
+    ));
 
-    // Persisted artifact hit indexed by ProjectArtifact stores artifact ID in source_ref
-    const artifactQuery = resolveVerificationDetailQuery("artifact:art-42", "sess-1");
+    expect(screen.queryByTestId("verification-attempt-reveal")).toBeNull();
+    expect(screen.queryByTestId("verification-attempt-detail")).toBeNull();
+    expect(resolveVerificationArtifactQuery(undefined)).toBeUndefined();
+    expect(resolveVerificationArtifactQuery("output:program:1")).toBeUndefined();
+    expect(resolveVerificationArtifactQuery("tool-output/a.log")).toBeUndefined();
+    expect(resolveVerificationArtifactQuery("artifact:")).toBeUndefined();
+  });
+
+  it("resolves artifact detail_ref through Den Search DSL linting and openSearchHit", () => {
+    const artifactQuery = resolveVerificationArtifactQuery("artifact:art-42", "sess-1");
     expect(artifactQuery).toBe("session:sess-1 kind:artifact ref:art-42");
     expect(lintSearchQuery(artifactQuery!)).toBeNull();
     const artifactFilters = queryFilterOccurrences(artifactQuery!);
@@ -413,52 +440,6 @@ describe("VerificationSummaryBlock", () => {
     const artifactNav: SearchHit[] = [];
     openSearchHit(persistedArtifactHit, (hit) => artifactNav.push(hit));
     expect(artifactNav).toEqual([persistedArtifactHit]);
-  });
-
-  it("hides detail links when detail_ref is absent or unsupported even if check_ref is set", () => {
-    const onExplore = vi.fn();
-    const summary: CompletionReportVerificationSummary = {
-      requested_check: {
-        objective_id: "obj-check",
-        subject: "Unit suite",
-        decision: "verified",
-      },
-      attempts: [
-        {
-          check_ref: "child-program-id-99",
-          display_name: "run without detail_ref",
-          objective_id: "obj-check",
-          run_disposition: "exact",
-          execution_state: "executed",
-          observed_verdict: "passed",
-          exit_code: 0,
-          source_match: "current",
-          coverage: "declared_objective",
-        },
-        {
-          check_ref: "child-program-id-100",
-          display_name: "run with unsupported detail_ref",
-          objective_id: "obj-check",
-          run_disposition: "related",
-          execution_state: "executed",
-          observed_verdict: "passed",
-          exit_code: 0,
-          source_match: "current",
-          coverage: "related_attempt",
-          detail_ref: "unknown-scheme:abc",
-        },
-      ],
-      omitted_count: 0,
-    };
-
-    render(() => <VerificationSummaryBlock summary={summary} onExplore={onExplore} />);
-
-    expect(screen.queryByTestId("verification-attempt-detail")).toBeNull();
-    expect(resolveVerificationDetailQuery(undefined)).toBeUndefined();
-    expect(resolveVerificationDetailQuery("unknown-scheme:abc")).toBeUndefined();
-    expect(resolveVerificationDetailQuery("output:")).toBeUndefined();
-    expect(resolveVerificationDetailQuery("artifact:")).toBeUndefined();
-    expect(resolveVerificationDetailQuery("tool-output/")).toBeUndefined();
   });
 
   it("distinguishes exit_code 0 from unsatisfied assertion, running attempts, and omitted_count", () => {

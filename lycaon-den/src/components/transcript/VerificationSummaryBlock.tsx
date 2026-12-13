@@ -5,10 +5,13 @@ import type {
   CompletionReportVerificationSummary,
 } from "../../api/types.ts";
 import { exploreDslField } from "../../search/search-query-model.ts";
+import { revealChicklet } from "../../chat/transcript/presentation/transcript-reveal.ts";
+import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 
 type Props = {
   summary: CompletionReportVerificationSummary;
   sessionId?: string | null;
+  revealSessionId?: string;
   onExplore?: (query: string) => void;
 };
 
@@ -71,41 +74,23 @@ function formatStaleReason(reason: string): string {
   return reason.trim().replaceAll("_", " ");
 }
 
-/** Quote a literal detail_ref for exact FTS phrase matching in Search. */
-function quoteSearchPhrase(value: string): string {
-  return `"${value.replace(/(["\\])/g, "\\$1")}"`;
-}
-
 /**
- * Resolve only host-supplied detail_ref values into Search DSL queries that
- * match the real indexed columns:
- * - artifact:<id> -> kind:artifact ref:<id> (ProjectArtifact stores id in source_ref)
- * - output:... / tool-output/... / receipt:... -> kind:tool "<detail_ref>"
- *   (ProjectToolMessage indexes tool result payloads containing detail_ref in FTS snippet)
+ * Resolve host-supplied artifact:<id> detail_ref values into exact Search DSL
+ * queries (`kind:artifact ref:<id>`), matching ProjectArtifact's source_ref.
  */
-export function resolveVerificationDetailQuery(
+export function resolveVerificationArtifactQuery(
   detailRef?: string,
   sessionId?: string | null,
 ): string | undefined {
   const ref = detailRef?.trim();
-  if (!ref || /[\s]/.test(ref)) return undefined;
+  if (!ref || /[\s]/.test(ref) || !ref.startsWith("artifact:")) return undefined;
+  const id = ref.slice("artifact:".length);
+  if (!id) return undefined;
   const sessionToken = sessionId?.trim()
     ? exploreDslField("session", sessionId.trim())
     : "";
   const prefix = sessionToken ? `${sessionToken} ` : "";
-  if (ref.startsWith("artifact:")) {
-    const id = ref.slice("artifact:".length);
-    return id ? `${prefix}${exploreDslField("kind", "artifact")} ${exploreDslField("ref", id)}` : undefined;
-  }
-  if (ref.startsWith("tool-output/")) {
-    const rest = ref.slice("tool-output/".length);
-    return rest ? `${prefix}${exploreDslField("kind", "tool")} ${quoteSearchPhrase(ref)}` : undefined;
-  }
-  if (ref.startsWith("output:") || ref.startsWith("receipt:")) {
-    const rest = ref.slice(ref.indexOf(":") + 1);
-    return rest ? `${prefix}${exploreDslField("kind", "tool")} ${quoteSearchPhrase(ref)}` : undefined;
-  }
-  return undefined;
+  return `${prefix}${exploreDslField("kind", "artifact")} ${exploreDslField("ref", id)}`;
 }
 
 function isAuthorizedPrimaryAttempt(
@@ -119,13 +104,6 @@ function isAuthorizedPrimaryAttempt(
     attempt.source_match !== "current" ||
     attempt.prior_user_intent === true
   ) {
-    return false;
-  }
-  const requestedReceiptId =
-    "receipt_id" in requested && typeof requested.receipt_id === "string"
-      ? requested.receipt_id.trim()
-      : "";
-  if (requestedReceiptId && attempt.check_ref.trim() !== requestedReceiptId) {
     return false;
   }
   const requestedVersion = requested.version?.trim();
@@ -235,6 +213,7 @@ function AttemptRow(props: {
   requested?: CompletionReportRequestedCheck;
   primary?: boolean;
   sessionId?: string | null;
+  revealSessionId?: string;
   onExplore?: (query: string) => void;
 }) {
   const attempt = () => props.attempt;
@@ -242,8 +221,26 @@ function AttemptRow(props: {
   const statusLabel = () => attemptStatusLabel(attempt());
   const disposition = () => dispositionLabel(attempt());
   const chips = createMemo(() => attemptDetailChips(attempt(), props.requested));
-  const detailQuery = () =>
-    resolveVerificationDetailQuery(attempt().detail_ref, props.sessionId);
+
+  const revealTarget = (): TranscriptRevealTarget | undefined => {
+    const sessionId = (props.revealSessionId ?? props.sessionId)?.trim();
+    const toolCallId = attempt().tool_call_id?.trim();
+    if (!sessionId || !toolCallId) return undefined;
+    return {
+      sessionId,
+      anchor: {
+        chicklet: "tool",
+        anchorId: toolCallId,
+        persistExpansion: true,
+      },
+    };
+  };
+
+  const artifactQuery = () =>
+    resolveVerificationArtifactQuery(attempt().detail_ref, props.sessionId);
+
+  const hasActions = () =>
+    Boolean(revealTarget()) || Boolean(props.onExplore && artifactQuery());
 
   return (
     <li
@@ -274,20 +271,40 @@ function AttemptRow(props: {
             <span class="den-verification-tag">{label()}</span>
           )}
         </Show>
-        <Show when={props.onExplore && detailQuery()}>
-          {(query) => (
-            <div class="den-verification-attempt-actions">
-              <button
-                type="button"
-                class="den-verification-action"
-                data-testid="verification-attempt-detail"
-                aria-label={`Open detail for ${attempt().display_name}`}
-                onClick={() => props.onExplore?.(query())}
-              >
-                Open detail
-              </button>
-            </div>
-          )}
+        <Show when={hasActions()}>
+          <div class="den-verification-attempt-actions">
+            <Show when={revealTarget()}>
+              {(target) => (
+                <button
+                  type="button"
+                  class="den-verification-action"
+                  data-testid="verification-attempt-reveal"
+                  aria-label={`Show ${attempt().display_name} in chat`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const stream = e.currentTarget.closest<HTMLElement>(".den-chat-stream");
+                    if (!stream) return;
+                    void revealChicklet(stream, target());
+                  }}
+                >
+                  Show in chat
+                </button>
+              )}
+            </Show>
+            <Show when={props.onExplore && artifactQuery()}>
+              {(query) => (
+                <button
+                  type="button"
+                  class="den-verification-action"
+                  data-testid="verification-attempt-detail"
+                  aria-label={`Open detail for ${attempt().display_name}`}
+                  onClick={() => props.onExplore?.(query())}
+                >
+                  Open detail
+                </button>
+              )}
+            </Show>
+          </div>
         </Show>
       </div>
       <Show when={chips().length > 0}>
@@ -368,6 +385,7 @@ export function VerificationSummaryBlock(props: Props) {
                       requested={req}
                       primary
                       sessionId={props.sessionId}
+                      revealSessionId={props.revealSessionId}
                       onExplore={props.onExplore}
                     />
                   </ul>
@@ -387,6 +405,7 @@ export function VerificationSummaryBlock(props: Props) {
                     attempt={attempt}
                     requested={requested()}
                     sessionId={props.sessionId}
+                    revealSessionId={props.revealSessionId}
                     onExplore={props.onExplore}
                   />
                 )}
@@ -407,6 +426,7 @@ export function VerificationSummaryBlock(props: Props) {
                     attempt={attempt}
                     requested={requested()}
                     sessionId={props.sessionId}
+                    revealSessionId={props.revealSessionId}
                     onExplore={props.onExplore}
                   />
                 )}

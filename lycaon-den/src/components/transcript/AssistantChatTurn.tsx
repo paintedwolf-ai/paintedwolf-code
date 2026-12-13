@@ -166,6 +166,7 @@ export function AssistantChatTurn(props: Props) {
             <VerificationSummaryBlock
               summary={summary}
               sessionId={props.sessionId}
+              revealSessionId={props.revealSessionId}
               onExplore={props.onExploreInSearch}
             />
           )}
