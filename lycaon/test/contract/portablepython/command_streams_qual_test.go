@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/extpacks/extpackstest"
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -588,11 +589,12 @@ func TestNativeQual_CommandBundledHelpPipAndHTTPServerLifecycle(t *testing.T) {
 	svc := newNativeQualService(t, t.TempDir())
 	boundary := newCommandStreamsBoundary(t)
 	runner := toolhost.NewPortablePythonRunner(svc, boundary, new(toolexecution.Secrets), pythonhttp.HTTPAuthority{})
-	hostRT, err := toolhost.NewRuntime(toolhost.Config{
-		Catalog:        extpackstest.StockCatalog(t),
-		PortablePython: svc,
+	hostRT, err := toolhost.NewRuntime(toolhost.RuntimeConfig{
+		ConfigRoot: configlayout.FindModuleRoot(),
+		Catalog:    extpackstest.StockCatalog(t),
 	})
 	testutil.FailErr(t, "build production toolhost runtime", err)
+	hostRT.Commands.SetPortablePython(svc)
 	cmdServices := hostRT.Commands
 	t.Setenv("VIRTUAL_ENV", "")
 
