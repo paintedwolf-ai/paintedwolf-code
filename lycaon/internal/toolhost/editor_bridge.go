@@ -19,13 +19,14 @@ import (
 // service onto pythondocuments.EditorBridge so Portable Python guests read
 // unsaved editor drafts and publish revision-checked edits through the editor.
 type editorDocumentsBridge struct {
-	tc        tools.ToolContext
-	docs      tools.EditorDocuments
-	projectID string
-	sessionID string
-	turn      int
-	callID    string
-	operation string
+	tc          tools.ToolContext
+	docs        tools.EditorDocuments
+	projectID   string
+	sessionID   string
+	turn        int
+	callID      string
+	operation   string
+	beforeApply func() // optional test hook between syntax validation and ApplyAgentEdit
 }
 
 var _ pythondocuments.EditorBridge = (*editorDocumentsBridge)(nil)
@@ -109,23 +110,28 @@ func (b *editorDocumentsBridge) PublishDraft(
 		}
 	}
 
-	// Only evaluate syntax health against doc.Text when the live editor
-	// document still matches the pinned base revision; otherwise let conflict
-	// detection below report COMMAND_REVISION_CONFLICT.
-	revMatches := (!hasNumericBase || expectedRev == doc.Revision) &&
-		(baseRev.DocumentID == "" || baseRev.DocumentID == doc.ID) &&
-		(!doc.Dirty || baseRev.UnsavedDraft) &&
-		(baseRev.DiskSHA256 == "" || doc.BaseSHA256 == "" || baseRev.UnsavedDraft || doc.BaseSHA256 == baseRev.DiskSHA256)
-	if revMatches && rootID != projectroot.VirtualScratchLabel {
-		beforeAbsent := baseRev.Absent || doc.Absent
+	if !editorBaseMatchesLiveDoc(baseRev, doc, expectedRev, hasNumericBase) {
+		return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
+			Conflict: editorRevisionConflict(rootID, branch, relPath, baseRev, doc),
+		}
+	}
+
+	if rootID != projectroot.VirtualScratchLabel {
+		// An unsaved draft with prior text is existing prior content even when
+		// the path is still absent on disk.
+		beforeAbsent := (baseRev.Absent || doc.Absent) && !doc.Dirty && doc.Text == ""
 		if err := native.ValidateSourcePublicationSyntax(ctx, b.operationName(), relPath, beforeAbsent, []byte(doc.Text), true, data); err != nil {
 			return pythondocuments.DocumentRevision{}, true, err
 		}
 	}
+	if b.beforeApply != nil {
+		b.beforeApply()
+	}
 
 	edit := tools.EditorDocumentEdit{
 		DocumentID:       doc.ID,
-		ExpectedRevision: expectedRev,
+		ExpectedRevision: doc.Revision,
+		ReviewedRevision: doc.Revision,
 		Content:          string(data),
 		OperationID:      uuid.NewString(),
 		SessionID:        b.sessionID,
@@ -133,7 +139,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 		ToolCallID:       b.callID,
 		ToolName:         b.operationName(),
 		Pin: &tools.EditorDocumentPin{
-			Revision:   expectedRev,
+			Revision:   doc.Revision,
 			BaseSHA256: baseRev.DiskSHA256,
 			Absent:     baseRev.Absent,
 		},
@@ -143,17 +149,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 		var fileChanged *tools.EditorFileChanged
 		if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) || errors.As(err, &fileChanged) {
 			return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
-				Conflict: pythonruntime.RevisionConflict{
-					Target: pythonruntime.CanonicalTarget{
-						Namespace:  pythonruntime.NamespaceWorkspace,
-						RootID:     rootID,
-						Branch:     branch,
-						DocumentID: doc.ID,
-						RelPath:    relPath,
-					},
-					ExpectedRevision: baseRev.Identity(),
-					ActualRevision:   strconv.FormatInt(doc.Revision, 10),
-				},
+				Conflict: editorRevisionConflict(rootID, branch, relPath, baseRev, doc),
 			}
 		}
 		return pythondocuments.DocumentRevision{}, true, err
@@ -179,4 +175,53 @@ func (b *editorDocumentsBridge) PublishDraft(
 		DiskSHA256:       pythondocuments.SHA256Hex(data),
 		UnsavedDraft:     !res.Saved,
 	}, true, nil
+}
+
+func editorBaseMatchesLiveDoc(baseRev pythondocuments.DocumentRevision, doc tools.EditorDocumentText, expectedRev int64, hasNumericBase bool) bool {
+	if baseRev.DocumentID != "" && baseRev.DocumentID != doc.ID {
+		return false
+	}
+	if hasNumericBase {
+		if expectedRev != doc.Revision {
+			return false
+		}
+		if doc.Dirty != baseRev.UnsavedDraft {
+			return false
+		}
+		if !baseRev.UnsavedDraft && baseRev.DiskSHA256 != "" && doc.BaseSHA256 != "" && doc.BaseSHA256 != baseRev.DiskSHA256 {
+			return false
+		}
+		return true
+	}
+	if baseRev.Absent {
+		return doc.Absent && !doc.Dirty && doc.Text == ""
+	}
+	if doc.Absent || doc.Dirty {
+		return false
+	}
+	if baseRev.DiskSHA256 != "" {
+		if doc.BaseSHA256 != "" {
+			return doc.BaseSHA256 == baseRev.DiskSHA256
+		}
+		return pythondocuments.SHA256Hex([]byte(doc.Text)) == baseRev.DiskSHA256
+	}
+	return true
+}
+
+func editorRevisionConflict(rootID, branch, relPath string, baseRev pythondocuments.DocumentRevision, doc tools.EditorDocumentText) pythonruntime.RevisionConflict {
+	actualRev := strconv.FormatInt(doc.Revision, 10)
+	if doc.ID != "" {
+		actualRev = "doc=" + doc.ID + "|rev=" + actualRev
+	}
+	return pythonruntime.RevisionConflict{
+		Target: pythonruntime.CanonicalTarget{
+			Namespace:  pythonruntime.NamespaceWorkspace,
+			RootID:     rootID,
+			Branch:     branch,
+			DocumentID: doc.ID,
+			RelPath:    relPath,
+		},
+		ExpectedRevision: baseRev.Identity(),
+		ActualRevision:   actualRev,
+	}
 }

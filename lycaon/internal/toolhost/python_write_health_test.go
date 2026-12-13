@@ -171,6 +171,270 @@ func TestCT11EditorDraftRoutingSyntaxHealthAndConflicts(t *testing.T) {
 			t.Fatalf("conflicting edit should not apply, applied=%d", docs.applied)
 		}
 	})
+
+	t.Run("rebase-capable editor blocks disjoint human change before validation, between validation and commit, and replaced DocumentID", func(t *testing.T) {
+		humanEdited := strings.Replace(cleanGo, "return 2", "return 202", 1)
+
+		t.Run("disjoint human edit before validation", func(t *testing.T) {
+			dir := t.TempDir()
+			testutil.FailErr(t, "seed clean disk", os.WriteFile(filepath.Join(dir, "main.go"), []byte(cleanGo), 0o644))
+			docs := newRebaseCapableEditorStub()
+			docs.docs["r1/main.go"] = &tools.EditorDocumentText{
+				ID:         "doc-main",
+				Revision:   3,
+				Text:       cleanGo,
+				BaseSHA256: pythondocuments.SHA256Hex([]byte(cleanGo)),
+				Dirty:      false,
+			}
+			overlay, tc, _ := newRebaseOverlay(t, dir, docs, "python")
+
+			f, errno := overlay.Open(context.Background(), pythonruntime.OpenRequest{
+				Path:  "main.go",
+				Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
+			})
+			if errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("open main.go: %v", errno)
+			}
+			_, _ = f.Write([]byte(brokenTwo))
+			_ = f.Close()
+
+			// Disjoint human edit arrives before validation (rev 3 -> 4).
+			docs.docs["r1/main.go"].Revision = 4
+			docs.docs["r1/main.go"].Text = humanEdited
+			docs.docs["r1/main.go"].Dirty = true
+
+			report, err := overlay.Settle(context.Background(), true)
+			var conflictErr *pythondocuments.RevisionConflictError
+			if !errors.As(err, &conflictErr) || len(report.Conflicts) != 1 {
+				t.Fatalf("expected RevisionConflictError, got err=%v report=%+v", err, report)
+			}
+			if docs.applied != 0 || len(report.Published) != 0 || len(tc.Effects.Out.FileEdits) != 0 {
+				t.Fatalf("stale draft must not publish: applied=%d report=%+v edits=%+v", docs.applied, report, tc.Effects.Out.FileEdits)
+			}
+			if got := docs.docs["r1/main.go"].Text; got != humanEdited {
+				t.Fatalf("human edit lost: got %q want %q", got, humanEdited)
+			}
+		})
+
+		t.Run("disjoint human edit between validation and commit", func(t *testing.T) {
+			dir := t.TempDir()
+			testutil.FailErr(t, "seed clean disk", os.WriteFile(filepath.Join(dir, "main.go"), []byte(cleanGo), 0o644))
+			docs := newRebaseCapableEditorStub()
+			docs.docs["r1/main.go"] = &tools.EditorDocumentText{
+				ID:         "doc-main",
+				Revision:   3,
+				Text:       cleanGo,
+				BaseSHA256: pythondocuments.SHA256Hex([]byte(cleanGo)),
+				Dirty:      false,
+			}
+			overlay, tc, bridge := newRebaseOverlay(t, dir, docs, "python")
+
+			// Inject a disjoint human edit right after syntax validation and before ApplyAgentEdit.
+			bridge.beforeApply = func() {
+				docs.mu.Lock()
+				docs.docs["r1/main.go"].Revision = 4
+				docs.docs["r1/main.go"].Text = humanEdited
+				docs.docs["r1/main.go"].Dirty = true
+				docs.mu.Unlock()
+			}
+
+			f, errno := overlay.Open(context.Background(), pythonruntime.OpenRequest{
+				Path:  "main.go",
+				Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
+			})
+			if errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("open main.go: %v", errno)
+			}
+			_, _ = f.Write([]byte(strings.Replace(cleanGo, "return 1", "return 101", 1)))
+			_ = f.Close()
+
+			report, err := overlay.Settle(context.Background(), true)
+			var conflictErr *pythondocuments.RevisionConflictError
+			if !errors.As(err, &conflictErr) || len(report.Conflicts) != 1 {
+				t.Fatalf("expected RevisionConflictError when human edited between validation and commit, got err=%v report=%+v", err, report)
+			}
+			if docs.applied != 0 || len(report.Published) != 0 || len(tc.Effects.Out.FileEdits) != 0 {
+				t.Fatalf("raced draft must not publish: applied=%d report=%+v edits=%+v", docs.applied, report, tc.Effects.Out.FileEdits)
+			}
+			if got := docs.docs["r1/main.go"].Text; got != humanEdited {
+				t.Fatalf("human edit lost: got %q want %q", got, humanEdited)
+			}
+		})
+
+		t.Run("same revision number with replaced DocumentID", func(t *testing.T) {
+			dir := t.TempDir()
+			testutil.FailErr(t, "seed clean disk", os.WriteFile(filepath.Join(dir, "main.go"), []byte(cleanGo), 0o644))
+			docs := newRebaseCapableEditorStub()
+			docs.docs["r1/main.go"] = &tools.EditorDocumentText{
+				ID:         "doc-old",
+				Revision:   3,
+				Text:       cleanGo,
+				BaseSHA256: pythondocuments.SHA256Hex([]byte(cleanGo)),
+				Dirty:      false,
+			}
+			overlay, tc, _ := newRebaseOverlay(t, dir, docs, "python")
+
+			f, errno := overlay.Open(context.Background(), pythonruntime.OpenRequest{
+				Path:  "main.go",
+				Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
+			})
+			if errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("open main.go: %v", errno)
+			}
+			_, _ = f.Write([]byte(brokenTwo))
+			_ = f.Close()
+
+			// Replace DocumentID while keeping the exact same revision number (3).
+			docs.docs["r1/main.go"] = &tools.EditorDocumentText{
+				ID:         "doc-new",
+				Revision:   3,
+				Text:       humanEdited,
+				BaseSHA256: pythondocuments.SHA256Hex([]byte(cleanGo)),
+				Dirty:      false,
+			}
+
+			report, err := overlay.Settle(context.Background(), true)
+			var conflictErr *pythondocuments.RevisionConflictError
+			if !errors.As(err, &conflictErr) || len(report.Conflicts) != 1 {
+				t.Fatalf("expected RevisionConflictError for replaced DocumentID, got err=%v report=%+v", err, report)
+			}
+			if docs.applied != 0 || len(report.Published) != 0 || len(tc.Effects.Out.FileEdits) != 0 {
+				t.Fatalf("replaced doc must not publish: applied=%d report=%+v edits=%+v", docs.applied, report, tc.Effects.Out.FileEdits)
+			}
+			if got := docs.docs["r1/main.go"].Text; got != humanEdited {
+				t.Fatalf("new document text lost: got %q want %q", got, humanEdited)
+			}
+		})
+
+		t.Run("improving and non-improving edits on unsaved draft absent on disk", func(t *testing.T) {
+			// Subcase A: Improving repair on dirty unsaved draft absent on disk succeeds.
+			dir := t.TempDir()
+			docs := newRebaseCapableEditorStub()
+			docs.docs["r1/unsaved.go"] = &tools.EditorDocumentText{
+				ID:       "doc-unsaved",
+				Revision: 2,
+				Text:     brokenTwo,
+				Dirty:    true,
+				Absent:   true,
+			}
+			overlay, tc, _ := newRebaseOverlay(t, dir, docs, "python")
+
+			f, errno := overlay.Open(context.Background(), pythonruntime.OpenRequest{
+				Path:  "unsaved.go",
+				Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
+			})
+			if errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("open unsaved.go: %v", errno)
+			}
+			_, _ = f.Write([]byte(brokenOne))
+			_ = f.Close()
+
+			report, err := overlay.Settle(context.Background(), true)
+			testutil.FailErr(t, "improving repair on unsaved absent-on-disk draft should succeed", err)
+			if docs.applied != 1 || len(report.Published) != 1 || len(tc.Effects.Out.FileEdits) != 1 {
+				t.Fatalf("expected 1 applied edit: applied=%d report=%+v edits=%+v", docs.applied, report, tc.Effects.Out.FileEdits)
+			}
+			if got := docs.docs["r1/unsaved.go"].Text; got != brokenOne {
+				t.Fatalf("unsaved draft = %q, want %q", got, brokenOne)
+			}
+
+			// Subcase B: Non-improving repair on dirty unsaved draft absent on disk rejects with MUTATION_REPAIR_NOT_IMPROVED and mutation_new_path=false.
+			docs2 := newRebaseCapableEditorStub()
+			docs2.docs["r1/unsaved.go"] = &tools.EditorDocumentText{
+				ID:       "doc-unsaved-2",
+				Revision: 2,
+				Text:     brokenTwo,
+				Dirty:    true,
+				Absent:   true,
+			}
+			overlay2, tc2, _ := newRebaseOverlay(t, dir, docs2, "python")
+
+			f2, errno := overlay2.Open(context.Background(), pythonruntime.OpenRequest{
+				Path:  "unsaved.go",
+				Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
+			})
+			if errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("open unsaved.go (2): %v", errno)
+			}
+			_, _ = f2.Write([]byte(brokenOther))
+			_ = f2.Close()
+
+			report2, err2 := overlay2.Settle(context.Background(), true)
+			var reject *toolrejection.ToolReject
+			if !errors.As(err2, &reject) || reject.Code != "MUTATION_REPAIR_NOT_IMPROVED" {
+				t.Fatalf("err = %v, want MUTATION_REPAIR_NOT_IMPROVED", err2)
+			}
+			if reject.Data["mutation_new_path"] != false {
+				t.Fatalf("unsaved draft with prior text misclassified as new: %+v", reject.Data)
+			}
+			if docs2.applied != 0 || len(report2.Published) != 0 || len(tc2.Effects.Out.FileEdits) != 0 {
+				t.Fatalf("rejected repair mutated state: applied=%d report=%+v edits=%+v", docs2.applied, report2, tc2.Effects.Out.FileEdits)
+			}
+			if got := docs2.docs["r1/unsaved.go"].Text; got != brokenTwo {
+				t.Fatalf("unsaved draft changed on reject: %q", got)
+			}
+		})
+	})
+}
+
+// rebaseCapableEditorStub models editordoc's real execution_pin.go + agent_batch.go
+// semantics: Pin.Revision <= doc.Revision is admitted and rebased unless
+// ReviewedRevision != 0 && ReviewedRevision != doc.Revision (which returns
+// ErrEditorDocumentMoved, matching editordoc.ErrRevisionConflict).
+type rebaseCapableEditorStub struct {
+	*pythonEditorDocsStub
+}
+
+func newRebaseCapableEditorStub() *rebaseCapableEditorStub {
+	return &rebaseCapableEditorStub{pythonEditorDocsStub: newPythonEditorDocsStub()}
+}
+
+func (s *rebaseCapableEditorStub) ApplyAgentEdit(_ context.Context, _ string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, doc := range s.docs {
+		if doc.ID != edit.DocumentID {
+			continue
+		}
+		if edit.Pin != nil && doc.Revision < edit.Pin.Revision {
+			return tools.EditorDocumentApplied{}, tools.ErrEditorExecutionConflict
+		}
+		if edit.ReviewedRevision != 0 && edit.ReviewedRevision != doc.Revision {
+			return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
+		}
+		// Without ReviewedRevision matching, rebase-capable editordoc would
+		// merge/apply onto the newer revision.
+		doc.Revision++
+		doc.Text = edit.Content
+		doc.Dirty = !s.saved
+		s.applied++
+		return tools.EditorDocumentApplied{Document: *doc, Saved: s.saved}, nil
+	}
+	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
+}
+
+func newRebaseOverlay(t *testing.T, dir string, docs *rebaseCapableEditorStub, op string) (*pythondocuments.OverlayAdapter, tools.ToolContext, *editorDocumentsBridge) {
+	t.Helper()
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: "call-1"},
+		Source: tools.InvocationSource{
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+			ActiveRootID:        "r1",
+			Roots:               []projectroot.RootRef{{ID: "r1", Label: "workspace", Path: dir}},
+			EditorDocuments:     docs,
+		},
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	}
+	roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
+	door := native.NewPythonMutationDoor(tc, roots).WithOperation(op)
+	bridge := newEditorDocumentsBridgeForOperation(tc, op).(*editorDocumentsBridge)
+	store := pythondocuments.NewHostDocumentStore(roots, bridge, door)
+	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+		ExecutionID: "exec-editor-rebase-ct11",
+		Store:       store,
+		Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "workspace", Default: true}},
+	})
+	return overlay, tc, bridge
 }
 
 func TestCT11StopPathPreservesPartialEffectsAndFactsForDirectAndCommand(t *testing.T) {
