@@ -248,9 +248,8 @@ func publishDerivedMap(pub *FactPublisher, sourceSymbol string, m map[string]any
 // publishFixtureObservations routes conformance/scenario fixture inputs through the
 // validated FactPublisher rather than overlaying raw gc.Published maps onto the output.
 // Unknown keys are ignored, wrong types and inapplicable contexts fail with an error,
-// engine-authority facts cannot be overridden (derived from BindingRegistration.Authority
-// without a hand-maintained exclusion list), and non-zero authoritative domain writes
-// are never overwritten.
+// engine-authority facts cannot be overridden, and precedence is derived strictly from
+// presence and authority alone (never zero-value inspection or runtime-source impersonation).
 func publishFixtureObservations(pub *FactPublisher, gc *GuardContext, decl *EngineDeclaration, reservedReview map[string]bool) error {
 	if gc == nil || len(gc.fixtureInputs) == 0 {
 		return nil
@@ -292,10 +291,10 @@ func publishFixtureObservations(pub *FactPublisher, gc *GuardContext, decl *Engi
 		if reg.Authority == AuthorityEngine {
 			continue
 		}
-		if pub.Present(name) && pub.authority[name] >= AuthorityAuthoritative && !isZeroOARValue(factDecl.Type, pub.values[name]) {
+		if pub.Present(name) && pub.authority[name] >= AuthorityAuthoritative {
 			continue
 		}
-		if err := pub.recordWrite(name, normalized, reg.Authority, reg.Source.Symbol); err != nil {
+		if err := pub.recordWrite(name, normalized, reg.Authority, "oar.conformance.fixture"); err != nil {
 			return fmt.Errorf("oar fixture binding %s: %w", name, err)
 		}
 	}
@@ -341,32 +340,4 @@ func decodeFixtureFactValue(typ oarcore.FactType, raw any) any {
 		}
 	}
 	return raw
-}
-
-func isZeroOARValue(typ oarcore.FactType, value any) bool {
-	switch typ {
-	case oarcore.TypeBool:
-		v, _ := value.(bool)
-		return !v
-	case oarcore.TypeInt:
-		v, _ := value.(int64)
-		return v == 0
-	case oarcore.TypeDouble:
-		v, _ := value.(float64)
-		return v == 0
-	case oarcore.TypeString:
-		v, _ := value.(string)
-		return v == ""
-	case oarcore.TypeListString:
-		v, _ := value.([]string)
-		return len(v) == 0
-	case oarcore.TypeMap:
-		v, _ := value.(map[string]any)
-		return len(v) == 0
-	case oarcore.TypeListMap:
-		v, _ := value.([]map[string]any)
-		return len(v) == 0
-	default:
-		return value == nil
-	}
 }

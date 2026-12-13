@@ -42,6 +42,9 @@ func factsToContext(facts map[string]any) *GuardContext {
 	if v, ok := facts["phase"].(string); ok {
 		gc.Session.Phase = v
 	}
+	if v, ok := facts["batch_phase"].(string); ok {
+		gc.Workflow.BatchPhase = v
+	}
 	if v, ok := facts["session_id"].(string); ok {
 		gc.Session.SessionID = v
 	}

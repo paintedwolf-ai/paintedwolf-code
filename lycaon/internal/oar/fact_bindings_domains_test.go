@@ -688,3 +688,91 @@ func TestActivationFailurePropagatesAtActualConsumptionWithoutPartialEvaluation(
 		t.Fatalf("ResolveNextSteps must not render text on activation failure, got %q", steps.Text)
 	}
 }
+
+func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *testing.T) {
+	decl := InstalledEngineDeclaration()
+	compileRule := func(id, expr string) *GuardPipeline {
+		t.Helper()
+		p, err := NewGuardPipeline(&RuleSet{Rules: []*Rule{{
+			ID:      id,
+			Anchor:  AnchorToolPreInvoke,
+			Effect:  oarcore.EffectBlock,
+			When:    expr,
+			OnError: OnErrorFailClosed,
+		}}})
+		testutil.FailErr(t, "compile "+id, err)
+		return p
+	}
+
+	// 1. Explicit authoritative false, 0, and "" cannot be overwritten by fixture inputs.
+	gcZero := NewGuardContext()
+	gcZero.Anchor = AnchorToolPreInvoke
+	gcZero.FromScenario = true
+	gcZero.Workers.WorkersIdle = false
+	gcZero.Progress.ProgressOpenItems = 0
+	gcZero.Workflow.BatchPhase = ""
+	gcZero.fixtureInputs = map[string]any{
+		"paintedwolf.workers_idle":        true,
+		"paintedwolf.progress_open_items": int64(7),
+		"paintedwolf.batch_phase":         batch.PhaseDispatch,
+	}
+
+	for _, tc := range []struct {
+		id   string
+		expr string
+	}{
+		{"EXPLICIT_FALSE", "paintedwolf.workers_idle == false"},
+		{"EXPLICIT_ZERO", "paintedwolf.progress_open_items == 0"},
+		{"EXPLICIT_EMPTY", `paintedwolf.batch_phase == ""`},
+	} {
+		res, err := compileRule(tc.id, tc.expr).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcZero)
+		testutil.FailErr(t, tc.id, err)
+		if res.Decision == nil || res.Decision.Code != tc.id {
+			t.Fatalf("%s: fixture overwrote explicit authoritative zero value; decision=%+v", tc.id, res.Decision)
+		}
+	}
+
+	// 2. Absent optional facts (!Present) remain absent without fixture input,
+	// accept typed fixture input under the fixture source when absent, and are
+	// protected once the real producer publishes them.
+	gcAbsent := NewGuardContext()
+	gcAbsent.Anchor = AnchorToolPreInvoke
+	actAbsent, err := activationWithDeclaration(gcAbsent, decl)
+	testutil.FailErr(t, "absent activation", err)
+	if _, present := actAbsent["paintedwolf.command_form"]; present {
+		t.Fatal("command_form must be absent when producer leaves it unset")
+	}
+	if _, present := actAbsent["paintedwolf.mode_denied"]; present {
+		t.Fatal("mode_denied must be absent when producer leaves it unset")
+	}
+
+	gcAbsentWithFixture := NewGuardContext()
+	gcAbsentWithFixture.Anchor = AnchorToolPreInvoke
+	gcAbsentWithFixture.FromScenario = true
+	gcAbsentWithFixture.fixtureInputs = map[string]any{
+		"paintedwolf.command_form": "read_file",
+	}
+	pubAbsent, _, err := publishOccurrence(gcAbsentWithFixture, decl)
+	testutil.FailErr(t, "publishOccurrence absent with fixture", err)
+	if got := pubAbsent.sources["paintedwolf.command_form"]; got != "oar.conformance.fixture" {
+		t.Fatalf("fixture source = %q, want oar.conformance.fixture (must not impersonate runtime source)", got)
+	}
+	resAbsent, err := compileRule("ABSENT_FILLED", `paintedwolf.command_form == "read_file"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcAbsentWithFixture)
+	testutil.FailErr(t, "absent filled by fixture", err)
+	if resAbsent.Decision == nil || resAbsent.Decision.Code != "ABSENT_FILLED" {
+		t.Fatalf("absent optional fact should accept valid fixture input, got %+v", resAbsent.Decision)
+	}
+
+	gcPresentWithFixture := NewGuardContext()
+	gcPresentWithFixture.Anchor = AnchorToolPreInvoke
+	gcPresentWithFixture.FromScenario = true
+	gcPresentWithFixture.Invocation.NativeOperation = "read_file"
+	gcPresentWithFixture.fixtureInputs = map[string]any{
+		"paintedwolf.command_form": "spoofed_form",
+	}
+	resPresent, err := compileRule("PRESENT_PROTECTED", `paintedwolf.command_form == "read_file"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcPresentWithFixture)
+	testutil.FailErr(t, "present protected from fixture", err)
+	if resPresent.Decision == nil || resPresent.Decision.Code != "PRESENT_PROTECTED" {
+		t.Fatalf("present authoritative optional fact must not be overwritten by fixture, got %+v", resPresent.Decision)
+	}
+}
