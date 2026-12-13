@@ -46,14 +46,34 @@ func TestOracleReconcileFaultsAndIdenticalConcurrentCalls(t *testing.T) {
 			}
 		}
 
-		// Excess retries on same logical call at allowed step 2
-		rep2 := ReconcileObservedAttempts(m, []ObservedWireAttempt{
+		// Excess retries / duplicate retry at one step even when multiple distinct steps are authorized
+		multiStepManifest := m
+		multiStepManifest.SendInventory = append([]ProducerOccurrenceAllowance(nil), m.SendInventory...)
+		for i := range multiStepManifest.SendInventory {
+			if multiStepManifest.SendInventory[i].Kind == modelcall.ProducerCoordinator {
+				multiStepManifest.SendInventory[i].AllowedRetrySteps = []int{2, 9}
+			}
+		}
+		rep2 := ReconcileObservedAttempts(multiStepManifest, []ObservedWireAttempt{
 			{TransportID: "c1", Route: "/messages", ProducerKind: modelcall.ProducerCoordinator, StepIndex: 2, BodyDigest: "d1", InputTokens: 100, StatusCode: 429},
 			{TransportID: "c1", Route: "/messages", ProducerKind: modelcall.ProducerCoordinator, StepIndex: 2, BodyDigest: "d1", InputTokens: 100, StatusCode: 429, IsRetry: true},
 			{TransportID: "c1", Route: "/messages", ProducerKind: modelcall.ProducerCoordinator, StepIndex: 2, BodyDigest: "d1", InputTokens: 100, StatusCode: 200, IsRetry: true},
 		}, ReconcileOptions{AllowedRoutes: []string{"/messages"}})
-		if !strings.Contains(strings.Join(rep2.Violations, "\n"), "excess retries") {
-			t.Fatalf("expected excess retries violation, got %v", rep2.Violations)
+		if !strings.Contains(strings.Join(rep2.Violations, "\n"), "duplicate retry at step 2") {
+			t.Fatalf("expected duplicate retry at step 2 violation, got %v", rep2.Violations)
+		}
+
+		// Retry after 200, wrong step on retry, wrong route on retry, and missing producer on retry
+		rep3 := ReconcileObservedAttempts(m, []ObservedWireAttempt{
+			{TransportID: "c2", Route: "/messages", ProducerKind: modelcall.ProducerCoordinator, StepIndex: 2, BodyDigest: "d2", InputTokens: 100, StatusCode: 200},
+			{TransportID: "c2", Route: "/chat/completions", ProducerKind: modelcall.ProducerCoordinator, StepIndex: 3, BodyDigest: "d2", InputTokens: 100, StatusCode: 200},
+			{TransportID: "c2", Route: "/messages", ProducerKind: "", StepIndex: 2, BodyDigest: "d2", InputTokens: 100, StatusCode: 200},
+		}, ReconcileOptions{AllowedRoutes: []string{"/messages", "/chat/completions"}})
+		joined3 := strings.Join(rep3.Violations, "\n")
+		for _, want := range []string{"retry after successful HTTP 200", "route changed on retry", "step changed on retry", "missing producer kind"} {
+			if !strings.Contains(joined3, want) {
+				t.Fatalf("expected %q violation, got:\n%s", want, joined3)
+			}
 		}
 	})
 

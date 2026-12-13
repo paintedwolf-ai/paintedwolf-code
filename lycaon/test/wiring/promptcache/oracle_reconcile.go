@@ -10,9 +10,9 @@ import (
 // ObservedWireAttempt represents one physical HTTP attempt recorded by the
 // fail-closed loopback fake endpoint (never trusting candidate telemetry alone).
 type ObservedWireAttempt struct {
-	// TransportID is an independent test-only correlation identity (such as a
-	// per-logical-call transport handle) that never alters paid JSON bytes.
-	// Empty means attribution is ambiguous on byte-identical concurrent sends.
+	// TransportID is an independent test-only correlation identity that never
+	// alters paid JSON bytes. Empty means attribution is ambiguous on
+	// byte-identical concurrent sends.
 	TransportID  string
 	Route        string
 	ProducerKind modelcall.SessionProducerKind
@@ -36,8 +36,18 @@ type ReconcileOptions struct {
 type ReconcileReport struct {
 	LogicalCallsByProducer map[modelcall.SessionProducerKind]int
 	RetriesByProducer      map[modelcall.SessionProducerKind][]int
+	StatusByTransport      map[string][]int
+	StepsByTransport       map[string][]int
 	AmbiguousConcurrent    int
 	Violations             []string
+}
+
+type priorAttemptState struct {
+	producer   modelcall.SessionProducerKind
+	route      string
+	stepIndex  int
+	bodyDigest string
+	lastStatus int
 }
 
 // ReconcileObservedAttempts reconciles physical HTTP attempts captured at the
@@ -47,17 +57,29 @@ func ReconcileObservedAttempts(manifest AllowanceManifest, attempts []ObservedWi
 	report := ReconcileReport{
 		LogicalCallsByProducer: make(map[modelcall.SessionProducerKind]int),
 		RetriesByProducer:      make(map[modelcall.SessionProducerKind][]int),
+		StatusByTransport:      make(map[string][]int),
+		StepsByTransport:       make(map[string][]int),
 	}
 	allowByKind := make(map[modelcall.SessionProducerKind]ProducerOccurrenceAllowance, len(manifest.SendInventory))
+	allowedStepQuota := make(map[modelcall.SessionProducerKind]map[int]int, len(manifest.SendInventory))
 	for _, item := range manifest.SendInventory {
 		allowByKind[item.Kind] = item
+		quotas := make(map[int]int, len(item.AllowedRetrySteps))
+		for _, step := range item.AllowedRetrySteps {
+			quotas[step]++
+		}
+		allowedStepQuota[item.Kind] = quotas
 	}
 
-	seenTransport := make(map[string]ObservedWireAttempt)
-	retriesPerTransport := make(map[string]int)
+	seenTransport := make(map[string]*priorAttemptState)
+	retriesByProducerStep := make(map[modelcall.SessionProducerKind]map[int]int)
 	unidentifiedByRouteDigest := make(map[string]int)
 
 	for i, att := range attempts {
+		if att.ProducerKind == "" {
+			report.Violations = append(report.Violations, fmt.Sprintf("attempt[%d]: missing producer kind", i))
+			continue
+		}
 		if len(opts.AllowedRoutes) > 0 && !slices.Contains(opts.AllowedRoutes, att.Route) {
 			report.Violations = append(report.Violations, fmt.Sprintf("attempt[%d]: wrong route %q (allowed %v)", i, att.Route, opts.AllowedRoutes))
 		}
@@ -87,36 +109,67 @@ func ReconcileObservedAttempts(manifest AllowanceManifest, attempts []ObservedWi
 			continue
 		}
 
-		if first, exists := seenTransport[att.TransportID]; exists {
-			if first.ProducerKind != att.ProducerKind {
+		report.StatusByTransport[att.TransportID] = append(report.StatusByTransport[att.TransportID], att.StatusCode)
+		report.StepsByTransport[att.TransportID] = append(report.StepsByTransport[att.TransportID], att.StepIndex)
+
+		if prev, exists := seenTransport[att.TransportID]; exists {
+			if prev.lastStatus >= 200 && prev.lastStatus < 300 {
+				report.Violations = append(report.Violations, fmt.Sprintf(
+					"attempt[%d] (transport %q): retry after successful HTTP %d",
+					i, att.TransportID, prev.lastStatus,
+				))
+			}
+			if prev.producer != att.ProducerKind {
 				report.Violations = append(report.Violations, fmt.Sprintf(
 					"attempt[%d] (transport %q): producer changed on retry (%s -> %s)",
-					i, att.TransportID, first.ProducerKind, att.ProducerKind,
+					i, att.TransportID, prev.producer, att.ProducerKind,
 				))
 			}
-			if first.BodyDigest != att.BodyDigest {
+			if prev.route != att.Route {
+				report.Violations = append(report.Violations, fmt.Sprintf(
+					"attempt[%d] (transport %q): route changed on retry (%s -> %s)",
+					i, att.TransportID, prev.route, att.Route,
+				))
+			}
+			if prev.stepIndex != att.StepIndex {
+				report.Violations = append(report.Violations, fmt.Sprintf(
+					"attempt[%d] (transport %q): step changed on retry (%d -> %d)",
+					i, att.TransportID, prev.stepIndex, att.StepIndex,
+				))
+			}
+			if prev.bodyDigest != att.BodyDigest {
 				report.Violations = append(report.Violations, fmt.Sprintf(
 					"attempt[%d] (%s transport %q): retry body digest changed (%s -> %s)",
-					i, att.ProducerKind, att.TransportID, first.BodyDigest, att.BodyDigest,
+					i, att.ProducerKind, att.TransportID, prev.bodyDigest, att.BodyDigest,
 				))
 			}
-			retriesPerTransport[att.TransportID]++
+			prev.lastStatus = att.StatusCode
 			report.RetriesByProducer[att.ProducerKind] = append(report.RetriesByProducer[att.ProducerKind], att.StepIndex)
-			if !slices.Contains(allow.AllowedRetrySteps, att.StepIndex) {
+			if retriesByProducerStep[att.ProducerKind] == nil {
+				retriesByProducerStep[att.ProducerKind] = make(map[int]int)
+			}
+			retriesByProducerStep[att.ProducerKind][att.StepIndex]++
+			quota := allowedStepQuota[att.ProducerKind][att.StepIndex]
+			if quota == 0 {
 				report.Violations = append(report.Violations, fmt.Sprintf(
 					"attempt[%d] (%s): retry at step %d not in allowed_retry_steps %v",
 					i, att.ProducerKind, att.StepIndex, allow.AllowedRetrySteps,
 				))
-			}
-			if retriesPerTransport[att.TransportID] > len(allow.AllowedRetrySteps) {
+			} else if retriesByProducerStep[att.ProducerKind][att.StepIndex] > quota {
 				report.Violations = append(report.Violations, fmt.Sprintf(
-					"attempt[%d] (%s transport %q): excess retries %d > allowed %d",
-					i, att.ProducerKind, att.TransportID, retriesPerTransport[att.TransportID], len(allow.AllowedRetrySteps),
+					"attempt[%d] (%s): duplicate retry at step %d (%d > allowed %d)",
+					i, att.ProducerKind, att.StepIndex, retriesByProducerStep[att.ProducerKind][att.StepIndex], quota,
 				))
 			}
 			continue
 		}
-		seenTransport[att.TransportID] = att
+		seenTransport[att.TransportID] = &priorAttemptState{
+			producer:   att.ProducerKind,
+			route:      att.Route,
+			stepIndex:  att.StepIndex,
+			bodyDigest: att.BodyDigest,
+			lastStatus: att.StatusCode,
+		}
 		report.LogicalCallsByProducer[att.ProducerKind]++
 	}
 

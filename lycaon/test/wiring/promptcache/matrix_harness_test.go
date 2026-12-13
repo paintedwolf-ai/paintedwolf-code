@@ -65,6 +65,8 @@ type failClosedLoopbackServer struct {
 	attempts         []ObservedWireAttempt
 	failOnceLogical  string
 	failedLogical    bool
+	onFirst429       func()
+	waitBefore429Ret func()
 	sim              *promptcachesim.Simulator
 	clock            *promptcachesim.FakeClock
 	counter          promptcachesim.UnitCounter
@@ -97,27 +99,22 @@ func newFailClosedLoopbackServer(
 			return
 		}
 		path := r.URL.Path
-		logicalID := r.Header.Get(hdrLogicalID)
-		producer := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
-		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
-		if strings.HasPrefix(path, "/logical/") {
-			parts := strings.Split(strings.TrimPrefix(path, "/logical/"), "/")
-			if len(parts) >= 4 {
-				logicalID = parts[0]
-				producer = modelcall.SessionProducerKind(parts[1])
-				stepIdx, _ = strconv.Atoi(parts[2])
-				path = "/" + strings.Join(parts[3:], "/")
-			}
-		}
 		if path != "/messages" && path != "/chat/completions" {
 			http.Error(w, "fail-closed: unexpected route "+r.URL.Path, http.StatusForbidden)
 			return
 		}
+		// Extract test-only transport correlation from x-api-key ("<logicalID>|<producer>|<step>")
+		// so concurrent calls hit the exact same endpoint URL with byte-identical JSON bodies.
+		logicalID := r.Header.Get(hdrLogicalID)
+		producer := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
+		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
+		if parts := strings.Split(r.Header.Get("x-api-key"), "|"); len(parts) == 3 {
+			logicalID = parts[0]
+			producer = modelcall.SessionProducerKind(parts[1])
+			stepIdx, _ = strconv.Atoi(parts[2])
+		}
 		sum := sha256.Sum256(body)
 		digest := hex.EncodeToString(sum[:8])
-		if producer == "" {
-			producer = modelcall.ProducerCoordinator
-		}
 		seq := int(f.callSeq.Add(1))
 
 		f.mu.Lock()
@@ -141,6 +138,12 @@ func newFailClosedLoopbackServer(
 		f.mu.Unlock()
 
 		if shouldFail {
+			if f.onFirst429 != nil {
+				f.onFirst429()
+			}
+			if f.waitBefore429Ret != nil {
+				f.waitBefore429Ret()
+			}
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"rate_limit_error","message":"injected_429"}}`))
 			return
@@ -245,9 +248,13 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4")
 
-	t.Run("two byte-identical concurrent logical calls on one route with one retry reconcile via real HTTP", func(t *testing.T) {
+	t.Run("two byte-identical concurrent logical calls on same endpoint with overlap barrier and one retry", func(t *testing.T) {
 		sim := promptcachesim.NewSimulator(clk)
 		loop := newFailClosedLoopbackServer(t, sim, clk, counter, claudeProf, oaiProf, "logical-A")
+		aEntered429 := make(chan struct{})
+		bDone := make(chan struct{})
+		loop.onFirst429 = func() { close(aEntered429) }
+		loop.waitBefore429Ret = func() { <-bDone }
 
 		standingText := strings.Repeat("standing policy rule block ", 220)
 		historyText := strings.Repeat("identical concurrent payload ", 200)
@@ -263,24 +270,25 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 			}
 		}
 
+		// Both concurrent calls hit the EXACT SAME endpoint URL (loop.server.URL + "/messages").
 		retryPolicy := providerretry.ProviderHTTPRetry{MaxRetries: 2, BaseDelay: time.Millisecond, MaxDelay: 2 * time.Millisecond}
-		pA := anthropic.New("anthropic", loop.server.URL+"/logical/logical-A/coordinator/2", "k", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
+		pA := anthropic.New("anthropic", loop.server.URL, "logical-A|coordinator|2", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
 			WithPromptCache(claudePolicy).WithHTTPRetry(retryPolicy)
-		pB := anthropic.New("anthropic", loop.server.URL+"/logical/logical-B/coordinator/2", "k", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
+		pB := anthropic.New("anthropic", loop.server.URL, "logical-B|coordinator|2", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
 			WithPromptCache(claudePolicy).WithHTTPRetry(retryPolicy)
 
-		var wg sync.WaitGroup
 		var errA, errB error
-		wg.Add(2)
+		doneA := make(chan struct{})
 		go func() {
-			defer wg.Done()
+			defer close(doneA)
 			_, errA = pA.Complete(context.Background(), makeReq())
 		}()
-		go func() {
-			defer wg.Done()
-			_, errB = pB.Complete(context.Background(), makeReq())
-		}()
-		wg.Wait()
+		// Overlap barrier: B runs while A is in-flight on its failed 429 first attempt!
+		<-aEntered429
+		_, errB = pB.Complete(context.Background(), makeReq())
+		close(bDone)
+		<-doneA
+
 		testutil.FailErr(t, "call A (429 then 200)", errA)
 		testutil.FailErr(t, "call B (200)", errB)
 
@@ -290,7 +298,6 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 		if len(observed) != 3 {
 			t.Fatalf("expected 3 physical attempts (A:429, B:200, A:200), got %d: %+v", len(observed), observed)
 		}
-		// Verify all 3 physical attempts carried byte-identical paid wire bodies!
 		if observed[0].BodyDigest != observed[1].BodyDigest || observed[1].BodyDigest != observed[2].BodyDigest {
 			t.Fatalf("expected identical paid body digests across concurrent calls, got %+v", observed)
 		}
@@ -298,11 +305,18 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 		if len(rep.Violations) != 0 {
 			t.Fatalf("unexpected reconciliation violations: %v", rep.Violations)
 		}
-		if rep.LogicalCallsByProducer[modelcall.ProducerCoordinator] != 2 {
-			t.Fatalf("logical calls = %d, want 2 (must not conflate identical concurrent calls as retries)", rep.LogicalCallsByProducer[modelcall.ProducerCoordinator])
+		if rep.LogicalCallsByProducer[modelcall.ProducerCoordinator] != 2 || len(rep.RetriesByProducer[modelcall.ProducerCoordinator]) != 1 {
+			t.Fatalf("logical=%d retries=%d, want 2 and 1", rep.LogicalCallsByProducer[modelcall.ProducerCoordinator], len(rep.RetriesByProducer[modelcall.ProducerCoordinator]))
 		}
-		if len(rep.RetriesByProducer[modelcall.ProducerCoordinator]) != 1 {
-			t.Fatalf("retries = %d, want 1", len(rep.RetriesByProducer[modelcall.ProducerCoordinator]))
+		// Verify exact per-ID status and step sequences!
+		if gotA := rep.StatusByTransport["logical-A"]; len(gotA) != 2 || gotA[0] != 429 || gotA[1] != 200 {
+			t.Fatalf("logical-A status sequence = %v, want [429 200]", gotA)
+		}
+		if gotB := rep.StatusByTransport["logical-B"]; len(gotB) != 1 || gotB[0] != 200 {
+			t.Fatalf("logical-B status sequence = %v, want [200]", gotB)
+		}
+		if stepsA := rep.StepsByTransport["logical-A"]; len(stepsA) != 2 || stepsA[0] != 2 || stepsA[1] != 2 {
+			t.Fatalf("logical-A step sequence = %v, want [2 2]", stepsA)
 		}
 	})
 
@@ -310,7 +324,7 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 		sim := promptcachesim.NewSimulator(clk)
 		loop := newFailClosedLoopbackServer(t, sim, clk, counter, claudeProf, oaiProf, "")
 
-		ap := anthropic.New("anthropic", loop.server.URL+"/logical/claude-1/coordinator/1", "k", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
+		ap := anthropic.New("anthropic", loop.server.URL, "claude-1|coordinator|1", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
 			WithPromptCache(claudePolicy)
 
 		standingText := strings.Repeat("standing policy rule block ", 220)
