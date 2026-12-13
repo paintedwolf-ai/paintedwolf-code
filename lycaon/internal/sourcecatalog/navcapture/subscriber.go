@@ -229,14 +229,8 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 		if remaining < 0 {
 			remaining = 0
 		}
-		if finished && !catchingUp && skipReason != "" && skipReason != "indexing" {
-			// Terminal partial build (e.g. quota_cap or canceled).
-			res.Coverage.EligibleFiles = totalForSub
-			res.Coverage.PendingFiles = remaining
-		} else {
-			res.Coverage.EligibleFiles = totalForSub
-			res.Coverage.PendingFiles = remaining
-		}
+		res.Coverage.EligibleFiles = totalForSub
+		res.Coverage.PendingFiles = remaining
 	} else {
 		res.Coverage.EligibleFiles = processedEligible
 	}

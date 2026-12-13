@@ -3,6 +3,7 @@ package repomap
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"sort"
 	"strings"
 
@@ -114,6 +115,9 @@ func extractCallableFacts(
 
 	for _, def := range defs {
 		if !callableDefinitionKinds[def.Kind] || strings.TrimSpace(def.Name) == "" {
+			continue
+		}
+		if def.StartByte < 0 || def.EndByte <= def.StartByte || def.EndByte > math.MaxUint32 {
 			continue
 		}
 		node := findNodeByByteSpan(root, uint32(def.StartByte), uint32(def.EndByte))
@@ -245,10 +249,10 @@ func resolveCallableBoundary(
 	// Wrap Python / TypeScript / JavaScript decorated definitions so semantic
 	// decorators are part of the header identity.
 	if parent := declNode.Parent(); parent != nil {
-		pt := parent.Type(lang)
-		if pt == "decorated_definition" {
+		switch parent.Type(lang) {
+		case "decorated_definition":
 			declNode = parent
-		} else if pt == "export_statement" {
+		case "export_statement":
 			prefixNodes = append(prefixNodes, collectLeadingDecorators(lang, parent, declNode)...)
 		}
 	}
@@ -520,7 +524,7 @@ func findBodySpan(langName string, lang *gotreesitter.Language, node *gotreesitt
 			}
 		}
 	case "julia":
-		// assignment: f(x) = expr
+		// Short-form assignment definitions bind the body as the final child.
 		if node.Type(lang) == "assignment" && node.NamedChildCount() >= 2 {
 			body := node.NamedChild(int(node.NamedChildCount()) - 1)
 			return int(body.StartByte()), int(body.EndByte()), true

@@ -2,6 +2,7 @@ package navcapture
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -522,17 +523,17 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 	}
 	captured, parseErr := idx.lookupOrParse(ctx, key, reader, analyzer)
 	if parseErr != nil {
-		if parseErr == ErrScopeInvalidated || idx.scopeEpoch(build.scopeID) != build.epoch {
+		if errors.Is(parseErr, ErrScopeInvalidated) || idx.scopeEpoch(build.scopeID) != build.epoch {
 			return outcome, true, false
 		}
 		if ctx.Err() != nil {
 			return outcome, false, true
 		}
 		outcome.skipped = true
-		switch parseErr {
-		case ErrStalePin:
+		switch {
+		case errors.Is(parseErr, ErrStalePin):
 			outcome.skipWhy = "stale_pin"
-		case ErrSizeCapExceeded:
+		case errors.Is(parseErr, ErrSizeCapExceeded):
 			outcome.skipWhy = "size_cap"
 		default:
 			outcome.skipWhy = "missing_pin"

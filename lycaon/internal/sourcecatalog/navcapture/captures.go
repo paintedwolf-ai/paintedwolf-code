@@ -351,7 +351,7 @@ func (idx *CaptureIndex) lookupOrParse(
 				if fenced {
 					return FileCapture{}, ErrScopeInvalidated
 				}
-				if active.err != nil && ctx.Err() == nil && active.err == context.Canceled {
+				if active.err != nil && ctx.Err() == nil && errors.Is(active.err, context.Canceled) {
 					continue
 				}
 				return cloneFileCapture(active.capture), active.err

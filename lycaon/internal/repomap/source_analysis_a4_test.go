@@ -671,11 +671,9 @@ func TestA4SupportedLanguageMatrix(t *testing.T) {
 				if ch := repomap.DiffCallables(fx.lang, out.Callables, outSig.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableSignatureChanged || ch[0].Name != fx.wantCallableName {
 					t.Errorf("%s sig edit diff = %+v, want single signature_changed %q", fx.lang, ch, fx.wantCallableName)
 				}
-			} else {
+			} else if fx.lang != "html" && fx.lang != "vue" && len(out.Calls) > 0 {
 				// Declarative formats (excluding embedded script blocks in HTML/Vue) must not invent call rows.
-				if fx.lang != "html" && fx.lang != "vue" && len(out.Calls) > 0 {
-					t.Errorf("declarative format %s produced unexpected calls: %+v", fx.lang, out.Calls)
-				}
+				t.Errorf("declarative format %s produced unexpected calls: %+v", fx.lang, out.Calls)
 			}
 		})
 	}

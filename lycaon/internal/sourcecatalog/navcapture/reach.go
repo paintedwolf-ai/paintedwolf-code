@@ -2,6 +2,7 @@ package navcapture
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 
@@ -167,17 +168,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 	}
 	prefilterReq := buildPrefilterRequirement(req.Language, req.TargetNames)
 
-	type rowDedupKey struct {
-		rootID    string
-		path      string
-		contentID string
-		startByte int
-		endByte   int
-		name      string
-	}
-	seenRows := make(map[rowDedupKey]struct{})
-	seenFiles := make(map[string]struct{})
-	visibleDecls := make(map[string]int, len(normTargets))
+	acc := newReachAccumulator(role, normTargets)
 	parsedCount := 0
 	var partialReason string
 
@@ -312,7 +303,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 			}
 		}
 		if err != nil {
-			if err == ErrScopeInvalidated {
+			if errors.Is(err, ErrScopeInvalidated) {
 				res.Rows = nil
 				res.DistinctFiles = 0
 				res.DistinctSites = 0
@@ -332,10 +323,10 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 			}
 			res.Coverage.SkippedFiles++
 			if partialReason == "" {
-				switch err {
-				case ErrStalePin:
+				switch {
+				case errors.Is(err, ErrStalePin):
 					partialReason = "stale_pin"
-				case ErrSizeCapExceeded:
+				case errors.Is(err, ErrSizeCapExceeded):
 					partialReason = "size_cap"
 				default:
 					partialReason = "missing_pin"
@@ -358,90 +349,14 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 		if effectiveLang == "" {
 			effectiveLang = lang
 		}
-
-		// Track visible declarations in the same language family for ambiguity.
-		for _, def := range captured.Definitions {
-			normDef := filekind.NormalizeIdentifier(effectiveLang, def.Name)
-			if _, wanted := normTargets[normDef]; wanted {
-				visibleDecls[normDef]++
-			}
-		}
-
-		// Collect matching rows for the requested role.
-		switch role {
-		case ReachRoleCall:
-			for _, call := range captured.Calls {
-				normCall := filekind.NormalizeIdentifier(effectiveLang, call.Name)
-				matched, wanted := normTargets[normCall]
-				if !wanted {
-					continue
-				}
-				dk := rowDedupKey{
-					rootID:    file.RootID,
-					path:      rel,
-					contentID: contentID,
-					startByte: call.StartByte,
-					endByte:   call.EndByte,
-					name:      call.Name,
-				}
-				if _, dup := seenRows[dk]; dup {
-					continue
-				}
-				seenRows[dk] = struct{}{}
-				seenFiles[file.RootID+"\x00"+rel] = struct{}{}
-				res.Rows = append(res.Rows, ReachRow{
-					RootID:      file.RootID,
-					Path:        rel,
-					Line:        call.Line,
-					StartByte:   call.StartByte,
-					EndByte:     call.EndByte,
-					Name:        call.Name,
-					Language:    effectiveLang,
-					MatchedName: matched,
-				})
-			}
-		case ReachRoleDefinition:
-			for _, def := range captured.Definitions {
-				normDef := filekind.NormalizeIdentifier(effectiveLang, def.Name)
-				matched, wanted := normTargets[normDef]
-				if !wanted {
-					continue
-				}
-				dk := rowDedupKey{
-					rootID:    file.RootID,
-					path:      rel,
-					contentID: contentID,
-					startByte: def.StartByte,
-					endByte:   def.EndByte,
-					name:      def.Name,
-				}
-				if _, dup := seenRows[dk]; dup {
-					continue
-				}
-				seenRows[dk] = struct{}{}
-				seenFiles[file.RootID+"\x00"+rel] = struct{}{}
-				line := def.NameLine
-				if line <= 0 {
-					line = def.FirstLine
-				}
-				res.Rows = append(res.Rows, ReachRow{
-					RootID:      file.RootID,
-					Path:        rel,
-					Line:        line,
-					StartByte:   def.StartByte,
-					EndByte:     def.EndByte,
-					Name:        def.Name,
-					Language:    effectiveLang,
-					MatchedName: matched,
-				})
-			}
-		}
+		acc.foldCapture(file.RootID, rel, contentID, effectiveLang, captured)
 	}
 
+	res.Rows = acc.rows
 	sortReachRows(res.Rows)
-	res.DistinctFiles = len(seenFiles)
+	res.DistinctFiles = len(acc.seenFiles)
 	res.DistinctSites = len(res.Rows)
-	res.Ambiguity = computeAmbiguity(visibleDecls, normTargets)
+	res.Ambiguity = computeAmbiguity(acc.visibleDecls, normTargets)
 
 	complete := req.Manifest.Enumerated && res.Coverage.PendingFiles == 0 && res.Coverage.SkippedFiles == 0 && partialReason == ""
 	res.Coverage.Complete = complete
@@ -453,6 +368,75 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 		res.Coverage.PartialReason = defaultPartialReason(partialReason, "indexing")
 	}
 	return res
+}
+
+type reachAccumulator struct {
+	role         ReachRole
+	normTargets  map[string]string
+	seenRows     map[rowDedupKey]struct{}
+	seenFiles    map[string]struct{}
+	visibleDecls map[string]int
+	rows         []ReachRow
+}
+
+func newReachAccumulator(role ReachRole, normTargets map[string]string) *reachAccumulator {
+	return &reachAccumulator{
+		role:         role,
+		normTargets:  normTargets,
+		seenRows:     make(map[rowDedupKey]struct{}),
+		seenFiles:    make(map[string]struct{}),
+		visibleDecls: make(map[string]int, len(normTargets)),
+	}
+}
+
+func (a *reachAccumulator) foldCapture(rootID, rel, contentID, lang string, captured FileCapture) {
+	for _, def := range captured.Definitions {
+		normDef := filekind.NormalizeIdentifier(lang, def.Name)
+		if _, wanted := a.normTargets[normDef]; wanted {
+			a.visibleDecls[normDef]++
+		}
+	}
+	switch a.role {
+	case ReachRoleCall:
+		for _, call := range captured.Calls {
+			normCall := filekind.NormalizeIdentifier(lang, call.Name)
+			matched, wanted := a.normTargets[normCall]
+			if !wanted {
+				continue
+			}
+			a.addRow(rootID, rel, contentID, lang, matched, call.Name, call.Line, call.StartByte, call.EndByte)
+		}
+	case ReachRoleDefinition:
+		for _, def := range captured.Definitions {
+			normDef := filekind.NormalizeIdentifier(lang, def.Name)
+			matched, wanted := a.normTargets[normDef]
+			if !wanted {
+				continue
+			}
+			line := def.NameLine
+			if line <= 0 {
+				line = def.FirstLine
+			}
+			a.addRow(rootID, rel, contentID, lang, matched, def.Name, line, def.StartByte, def.EndByte)
+		}
+	}
+}
+
+func (a *reachAccumulator) addRow(rootID, rel, contentID, lang, matched, name string, line, startByte, endByte int) {
+	dk := rowDedupKey{
+		rootID: rootID, path: rel, contentID: contentID,
+		startByte: startByte, endByte: endByte, name: name,
+	}
+	if _, dup := a.seenRows[dk]; dup {
+		return
+	}
+	a.seenRows[dk] = struct{}{}
+	a.seenFiles[rootID+"\x00"+rel] = struct{}{}
+	a.rows = append(a.rows, ReachRow{
+		RootID: rootID, Path: rel, Line: line,
+		StartByte: startByte, EndByte: endByte,
+		Name: name, Language: lang, MatchedName: matched,
+	})
 }
 
 func countRemainingEligible(files []PinnedFile, family, excludeRootID, excludePath, excludeSubtree string) int {
