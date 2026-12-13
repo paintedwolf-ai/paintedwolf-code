@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
@@ -250,8 +251,13 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		t.Fatalf("resolve project root: %v", err)
 	}
 	pubTC := baseTC
+	pubTC.Identity.Agent = toolprofiles.DefaultToolProfileID
 	pubTC.Source.Roots = []projectroot.RootRef{{ID: "root", Label: "root", Path: resolvedProjectRoot, IsPrimary: true}}
-	progPaths, err := projectpaths.NewProgramPaths(ctx, sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, nil), pubTC, "")
+	pubBoundary := sandbox.NewBoundary(
+		sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true},
+		[]sandbox.ToolProfile{{ID: toolprofiles.DefaultToolProfileID, Tools: map[string]bool{"read": true, "write": true}}},
+	)
+	progPaths, err := projectpaths.NewProgramPaths(ctx, pubBoundary, pubTC, "")
 	if err != nil {
 		t.Fatalf("NewProgramPaths: %v", err)
 	}
