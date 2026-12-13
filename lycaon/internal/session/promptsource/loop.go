@@ -146,9 +146,10 @@ func (m *Loop) Build() loopwake.LoopDeps {
 			},
 		}),
 		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
-			HostTurnBlocked:  m.Turns.HostTurnBlocked,
-			IsEscalated:      m.Escalated,
-			CoordinatorFrame: m.Frame,
+			HostTurnBlocked:       m.Turns.HostTurnBlocked,
+			HostTurnBlockedStatus: m.Turns.HostTurnBlockedStatus,
+			IsEscalated:           m.Escalated,
+			CoordinatorFrame:      m.Frame,
 			BoardWillForceInject: func(ctx context.Context, sess *api.Session, run api.CoordinatorRunContext) bool {
 				return m.Runtime.Board().BoardWillForceInject(ctx, sess, run)
 			},

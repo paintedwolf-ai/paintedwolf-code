@@ -46,6 +46,7 @@ type LoopDeps struct {
 
 type LoopWakeSignalDeps struct {
 	HostTurnBlocked           func(context.Context, string) bool
+	HostTurnBlockedStatus     func(context.Context, string) (bool, error)
 	IsEscalated               func(sessionID string) bool
 	CoordinatorFrame          inject.CoordinatorTurnFrameSource
 	BoardWillForceInject      func(ctx context.Context, sess *api.Session, run api.CoordinatorRunContext) bool

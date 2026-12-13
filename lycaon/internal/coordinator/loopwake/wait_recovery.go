@@ -175,11 +175,23 @@ func recoverOwedWorkerWakes(ctx context.Context, loop *WaitSubscriptions, sessio
 	if loop.Waits.isExplicitlyStopped(sessionID) {
 		return nil
 	}
-	if loop.Nudges != nil && loop.Nudges.Turns != nil && loop.Nudges.Turns.hostTurnBlocked(ctx, sessionID) {
-		return nil
+	if loop.Nudges != nil && loop.Nudges.Turns != nil {
+		blocked, err := loop.Nudges.Turns.hostTurnBlockedStatus(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		if blocked {
+			return nil
+		}
 	}
-	if loop.Policy != nil && loop.Policy.coordinatorBatchState(ctx, sessionID).Phase == batch.PhaseClosed {
-		return nil
+	if loop.Policy != nil {
+		liveBatch, err := loop.Policy.coordinatorBatchStateStrict(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		if liveBatch.Phase == batch.PhaseClosed {
+			return nil
+		}
 	}
 	if !loop.Cycles.hasParentWorkerReading() {
 		return nil

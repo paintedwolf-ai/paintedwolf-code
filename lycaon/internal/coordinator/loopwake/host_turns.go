@@ -18,9 +18,10 @@ import (
 )
 
 type HostTurnsDeps struct {
-	DetachDispatch  func(context.Context) context.Context
-	HostTurnBlocked func(context.Context, string) bool
-	RunPrompt       func(ctx context.Context, in HostWakeActionableInput) (*promptresult.Result, error)
+	DetachDispatch        func(context.Context) context.Context
+	HostTurnBlocked       func(context.Context, string) bool
+	HostTurnBlockedStatus func(context.Context, string) (bool, error)
+	RunPrompt             func(ctx context.Context, in HostWakeActionableInput) (*promptresult.Result, error)
 }
 type HostTurns struct {
 	depsMu              sync.RWMutex
@@ -291,6 +292,16 @@ func (l *HostTurns) Active(sessionID string) bool {
 func (l *HostTurns) hostTurnBlocked(ctx context.Context, sessionID string) bool {
 	blocked := l.loopDeps().HostTurnBlocked
 	return blocked != nil && blocked(ctx, sessionID)
+}
+func (l *HostTurns) hostTurnBlockedStatus(ctx context.Context, sessionID string) (bool, error) {
+	deps := l.loopDeps()
+	if deps.HostTurnBlockedStatus != nil {
+		return deps.HostTurnBlockedStatus(ctx, sessionID)
+	}
+	if deps.HostTurnBlocked != nil {
+		return deps.HostTurnBlocked(ctx, sessionID), nil
+	}
+	return false, nil
 }
 
 type asyncTurnWork struct {
