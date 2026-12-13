@@ -155,6 +155,9 @@ type PairedCaptureReceipt struct {
 // (baseline or candidate) under a shared simulator, counter, and price table.
 type PairedSideMetrics struct {
 	ExchangesEvaluated     int
+	ActualCoordinatorCalls int
+	ActualWorkerCalls      int
+	ActualUtilityCalls     int
 	Bins                   promptcachesim.BillingBins
 	Cost                   promptcachesim.CostReport
 	ReadNumerator          int
@@ -169,6 +172,7 @@ type PairedSideMetrics struct {
 	HasSourceProvenance    bool
 	CompletedWork          PairedCompletionEvidence
 	SemanticCorrectnessOK  bool
+	IntegrityReasons       []string
 	CompletionReasons      []string
 }
 
@@ -411,10 +415,19 @@ func evaluatePairedSide(
 	}
 
 	var costs []promptcachesim.CostReport
+	var prevTS time.Time
 	prevTotalInput := 0
 
 	for i, ex := range receipt.Exchanges {
-		if len(ex.RawBody) == 0 {
+		reqTime, envReasons := validateExchangeEnvelope(i, ex, receipt.Summary, prevTS, clock.Now())
+		metrics.IntegrityReasons = append(metrics.IntegrityReasons, envReasons...)
+		if !reqTime.IsZero() && (prevTS.IsZero() || !reqTime.Before(prevTS)) && len(envReasons) == 0 {
+			prevTS = reqTime
+		}
+
+		if len(strings.TrimSpace(string(ex.RawBody))) == 0 {
+			metrics.IntegrityReasons = append(metrics.IntegrityReasons,
+				fmt.Sprintf("exchange[%d]: empty_raw_body", i))
 			continue
 		}
 		if ex.SourceProvenance || ex.PrimaryCause != "" {
@@ -422,7 +435,17 @@ func evaluatePairedSide(
 		}
 		parsed, err := parsePairedExchangeWire(ex, profile, counter)
 		if err != nil {
-			return PairedSideMetrics{}, fmt.Errorf("%s exchange[%d]: %w", sideTag, i, err)
+			metrics.IntegrityReasons = append(metrics.IntegrityReasons,
+				fmt.Sprintf("exchange[%d]: wire_parse_error(%v)", i, err))
+			continue
+		}
+		if parsed.Model != receipt.Summary.Model {
+			metrics.IntegrityReasons = append(metrics.IntegrityReasons,
+				fmt.Sprintf("exchange[%d]: wire_model_mismatch(got=%q,want=%q)", i, parsed.Model, receipt.Summary.Model))
+		}
+		if profile.Model != "" && parsed.Model != profile.Model {
+			metrics.IntegrityReasons = append(metrics.IntegrityReasons,
+				fmt.Sprintf("exchange[%d]: profile_model_mismatch(wire=%q,profile=%q)", i, parsed.Model, profile.Model))
 		}
 		for _, v := range parsed.Violations {
 			if v.Code == "marker_covers_volatile_tail" {
@@ -430,12 +453,6 @@ func evaluatePairedSide(
 			}
 		}
 
-		reqTime := clock.Now()
-		if ex.Timestamp != "" {
-			if parsedTS, parseErr := time.Parse(time.RFC3339Nano, ex.Timestamp); parseErr == nil {
-				reqTime = parsedTS
-			}
-		}
 		ns := promptcachesim.Namespace{
 			RouteID:        ex.RouteID,
 			Endpoint:       ex.Host,
@@ -457,13 +474,23 @@ func evaluatePairedSide(
 			},
 		})
 		if err != nil {
-			return PairedSideMetrics{}, fmt.Errorf("%s exchange[%d] simulate: %w", sideTag, i, err)
+			metrics.IntegrityReasons = append(metrics.IntegrityReasons,
+				fmt.Sprintf("exchange[%d]: simulate_error(%v)", i, err))
+			continue
 		}
 		if err := simRes.Bins.VerifyConservation(); err != nil {
 			return PairedSideMetrics{}, fmt.Errorf("%s exchange[%d] conservation: %w", sideTag, i, err)
 		}
 
 		metrics.ExchangesEvaluated++
+		switch ex.Producer {
+		case string(modelcall.ProducerCoordinator):
+			metrics.ActualCoordinatorCalls++
+		case string(modelcall.ProducerWorker):
+			metrics.ActualWorkerCalls++
+		default:
+			metrics.ActualUtilityCalls++
+		}
 		metrics.Bins.TotalInput += simRes.Bins.TotalInput
 		metrics.Bins.Read += simRes.Bins.Read
 		metrics.Bins.Uncached += simRes.Bins.Uncached
@@ -502,8 +529,46 @@ func evaluatePairedSide(
 	if metrics.WriteAmpDenominator > 0 {
 		metrics.WriteAmpRatio = big.NewRat(int64(metrics.WriteAmpNumerator), int64(metrics.WriteAmpDenominator))
 	}
-	metrics.SemanticCorrectnessOK, metrics.CompletionReasons = validatePairedSideCompletion(receipt, metrics.ExchangesEvaluated)
+	metrics.SemanticCorrectnessOK, metrics.CompletionReasons = validatePairedSideCompletion(receipt, metrics)
 	return metrics, nil
+}
+
+func validateExchangeEnvelope(
+	idx int,
+	ex PairedCapturedExchange,
+	summary PairedCaptureSummary,
+	prevTS, fallback time.Time,
+) (time.Time, []string) {
+	var reasons []string
+	if ex.Sequence != idx+1 {
+		reasons = append(reasons, fmt.Sprintf("exchange[%d]: sequence_mismatch(got=%d,want=%d)", idx, ex.Sequence, idx+1))
+	}
+	if ex.Route == "" || ex.Route != summary.Route {
+		reasons = append(reasons, fmt.Sprintf("exchange[%d]: route_mismatch(got=%q,want=%q)", idx, ex.Route, summary.Route))
+	}
+	if ex.Model == "" || ex.Model != summary.Model {
+		reasons = append(reasons, fmt.Sprintf("exchange[%d]: envelope_model_mismatch(got=%q,want=%q)", idx, ex.Model, summary.Model))
+	}
+	reqTime, tsOK := parseMonotonicReplayTime(ex.Timestamp, prevTS)
+	if !tsOK {
+		reasons = append(reasons, fmt.Sprintf("exchange[%d]: invalid_or_regressed_timestamp(%q)", idx, ex.Timestamp))
+		return fallback, reasons
+	}
+	return reqTime, reasons
+}
+
+func parseMonotonicReplayTime(raw string, prev time.Time) (time.Time, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return time.Time{}, false
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, false
+	}
+	if !prev.IsZero() && parsed.Before(prev) {
+		return time.Time{}, false
+	}
+	return parsed, true
 }
 
 func parsePairedExchangeWire(
@@ -521,10 +586,11 @@ func parsePairedExchangeWire(
 }
 
 // validatePairedSideCompletion enforces workload-specific completion,
-// consistent exchange counts, and zero blocked egress on one side independently.
-func validatePairedSideCompletion(receipt PairedCaptureReceipt, evaluated int) (bool, []string) {
+// full exchange-by-exchange reconciliation, and zero blocked egress on one side.
+func validatePairedSideCompletion(receipt PairedCaptureReceipt, m PairedSideMetrics) (bool, []string) {
 	s := receipt.Summary
 	var reasons []string
+	reasons = append(reasons, m.IntegrityReasons...)
 	if s.Outcome != "complete" {
 		detail := s.Outcome
 		if s.IncomparableReason != "" {
@@ -536,15 +602,19 @@ func validatePairedSideCompletion(receipt PairedCaptureReceipt, evaluated int) (
 		reasons = append(reasons, fmt.Sprintf("blocked_egress(post=%d,boot1=%d,boot2=%d,records=%d)",
 			s.PostBootBlocked, s.Boot1PostBootBlocked, s.Boot2PostBootBlocked, len(s.BlockedEgress)))
 	}
-	if len(receipt.Exchanges) == 0 || evaluated == 0 {
+	if len(receipt.Exchanges) == 0 || m.ExchangesEvaluated == 0 {
 		reasons = append(reasons, "no_captured_exchanges")
 	}
-	if s.TotalExchanges != len(receipt.Exchanges) {
-		reasons = append(reasons, fmt.Sprintf("exchange_count_mismatch(summary=%d,actual=%d)", s.TotalExchanges, len(receipt.Exchanges)))
+	if s.TotalExchanges != len(receipt.Exchanges) || m.ExchangesEvaluated != len(receipt.Exchanges) {
+		reasons = append(reasons, fmt.Sprintf("exchange_count_mismatch(summary=%d,actual=%d,evaluated=%d)",
+			s.TotalExchanges, len(receipt.Exchanges), m.ExchangesEvaluated))
 	}
-	roleSum := s.CoordinatorCalls + s.WorkerCalls + s.UtilityCalls
-	if roleSum > 0 && roleSum != s.TotalExchanges {
-		reasons = append(reasons, fmt.Sprintf("role_call_count_mismatch(sum=%d,total=%d)", roleSum, s.TotalExchanges))
+	if m.ActualCoordinatorCalls != s.CoordinatorCalls ||
+		m.ActualWorkerCalls != s.WorkerCalls ||
+		m.ActualUtilityCalls != s.UtilityCalls {
+		reasons = append(reasons, fmt.Sprintf("producer_count_mismatch(got=%d/%d/%d,want=%d/%d/%d)",
+			m.ActualCoordinatorCalls, m.ActualWorkerCalls, m.ActualUtilityCalls,
+			s.CoordinatorCalls, s.WorkerCalls, s.UtilityCalls))
 	}
 
 	c := s.Completion
@@ -839,6 +909,82 @@ func TestPC11PairedComparabilityNegativeControls(t *testing.T) {
 	t.Run("IdenticalIncompleteEvidenceOnBothSides", testPC11NegIdenticalIncompleteEvidence)
 	t.Run("BlockedSideWithPricedSends", testPC11NegBlockedSidePreservesObservations)
 	t.Run("UnpricedRouteWithholdsCostDeltas", testPC11NegUnpricedWithholdsCostDeltas)
+	t.Run("SingleExchangeIntegrityFaults", testPC11NegSingleExchangeIntegrityFaults)
+}
+
+func testPC11NegSingleExchangeIntegrityFaults(t *testing.T) {
+	sched := mustSyntheticTariff(t)
+	profile := mustDirectClaudeProfile(t, sched)
+	counter := promptcachesim.NewFixtureCounter("pc11-word-counter", func(s string) int {
+		return len(strings.Fields(s))
+	})
+
+	cases := []struct {
+		name       string
+		wantSubstr string
+		mutate     func(*PairedCaptureReceipt)
+	}{
+		{
+			name:       "cleared_single_exchange_raw_body",
+			wantSubstr: "empty_raw_body",
+			mutate: func(r *PairedCaptureReceipt) {
+				r.Exchanges[2].RawBody = nil
+			},
+		},
+		{
+			name:       "tampered_single_exchange_wire_model_and_route",
+			wantSubstr: "wire_model_mismatch",
+			mutate: func(r *PairedCaptureReceipt) {
+				r.Exchanges[1].Route = "openrouter"
+				r.Exchanges[1].RawBody = json.RawMessage(strings.Replace(
+					string(r.Exchanges[1].RawBody), `"claude-opus-4-6"`, `"claude-haiku-4-5"`, 1))
+			},
+		},
+		{
+			name:       "broken_sequence_and_producer_counts",
+			wantSubstr: "sequence_mismatch",
+			mutate: func(r *PairedCaptureReceipt) {
+				r.Exchanges[1].Sequence = 9
+				r.Exchanges[1].Producer = string(modelcall.ProducerWorker)
+			},
+		},
+		{
+			name:       "missing_replay_timestamp",
+			wantSubstr: "invalid_or_regressed_timestamp",
+			mutate: func(r *PairedCaptureReceipt) {
+				r.Exchanges[1].Timestamp = ""
+			},
+		},
+		{
+			name:       "regressed_replay_timestamp",
+			wantSubstr: "invalid_or_regressed_timestamp",
+			mutate: func(r *PairedCaptureReceipt) {
+				r.Exchanges[2].Timestamp = "2026-12-13T11:59:59Z"
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			base, cand := buildValidPairedFixturePair(t)
+			// Mutate ONE exchange on candidate while keeping summary headers and
+			// completion records identical to base.
+			tc.mutate(&cand)
+			report, err := ComparePairedCaptures(base, cand, profile, counter)
+			testutil.FailErr(t, "compare mutated single exchange", err)
+			if report.Comparable {
+				t.Fatalf("expected Comparable=false for %s, got %+v", tc.name, report)
+			}
+			if report.ModeledCostDelta != nil || report.SavingsPct != nil || report.ByCauseWriteDeltas != nil {
+				t.Fatalf("expected comparative deltas withheld for %s, got delta=%v pct=%v causes=%v",
+					tc.name, report.ModeledCostDelta, report.SavingsPct, report.ByCauseWriteDeltas)
+			}
+			joined := strings.Join(report.IncomparableReasons, "; ")
+			if !strings.Contains(joined, tc.wantSubstr) {
+				t.Fatalf("expected IncomparableReasons to contain %q, got %v", tc.wantSubstr, report.IncomparableReasons)
+			}
+		})
+	}
 }
 
 func testPC11NegMismatchedInputs(t *testing.T) {
@@ -997,7 +1143,6 @@ func TestPC11AcceptancePlanFaultDetection(t *testing.T) {
 	t.Run("ColdRefreshConservedFalseReadStoppedLeaseAndSkip", testPC11FaultRefreshAccountingAndSkip)
 	t.Run("OmitBackgroundSendOrBypassPayloadCeiling", testPC11FaultBackgroundSendAndCeiling)
 	t.Run("ExplicitWindowContentLimitsBothFaults", testPC11FaultExplicitWindowLimits)
-	t.Run("AcceptancePlanFaultMatrixMapping", testPC11AcceptancePlanFaultMatrixMapping)
 }
 
 func testPC11FaultStandingAndRootGuidance(t *testing.T) {
@@ -1173,47 +1318,184 @@ func testPC11FaultMarkerTailAndOmittedBridge(t *testing.T) {
 	}
 }
 
-// checkCutoffCadenceI5 enforces the I5 reserve-qualified cadence bound:
-// across N uniform two-row appends with 32-row reserve, cutoff advances must
-// stay <= ceil(N/16) and never occur gratuitously when feasible.
-func checkCutoffCadenceI5(appends, advances int, gratuitousAdvance bool) error {
-	if gratuitousAdvance {
-		return fmt.Errorf("I5: feasible held cutoff advanced gratuitously")
+// ObservedCutoffStep records one observed turn's cutoff decision from a real
+// or simulated append sequence so I5 verifies observed traces, not hard-coded counts.
+type ObservedCutoffStep struct {
+	Step              int
+	AppendedRows      int
+	CutoffRow         int
+	FeasibleHold      bool
+	BindingConstraint string
+}
+
+// VerifyCutoffTraceI5 inspects an observed cutoff trace for I5 compliance:
+// feasible held cutoffs never move gratuitously, every advance names its
+// binding constraint, and uniform 2-row appends on a 32-row reserve advance at
+// most ceil(appends/16) times.
+func VerifyCutoffTraceI5(trace []ObservedCutoffStep) error {
+	if len(trace) == 0 {
+		return fmt.Errorf("I5: empty cutoff trace")
 	}
+	advances := 0
+	for i := 1; i < len(trace); i++ {
+		prev, cur := trace[i-1], trace[i]
+		if cur.CutoffRow != prev.CutoffRow {
+			if cur.FeasibleHold {
+				return fmt.Errorf("I5: step %d advanced feasible held cutoff (%d -> %d) gratuitously",
+					cur.Step, prev.CutoffRow, cur.CutoffRow)
+			}
+			if strings.TrimSpace(cur.BindingConstraint) == "" {
+				return fmt.Errorf("I5: step %d cutoff advance (%d -> %d) missing binding constraint",
+					cur.Step, prev.CutoffRow, cur.CutoffRow)
+			}
+			advances++
+		}
+	}
+	appends := len(trace) - 1
 	maxAllowed := (appends + 15) / 16
-	if advances > maxAllowed {
-		return fmt.Errorf("I5: reserve-qualified cutoff advanced %d times over %d appends (max %d)", advances, appends, maxAllowed)
+	if appends > 0 && advances > maxAllowed {
+		return fmt.Errorf("I5: reserve-qualified cutoff advanced %d times over %d appends (max %d)",
+			advances, appends, maxAllowed)
 	}
 	return nil
 }
 
-// checkTrackerLossRebuildBoundI8 enforces I8: after tracker loss, at most one
-// charged scoped history rebuild is permitted; subsequent feasible appends must
-// reuse the rebuilt boundary.
-func checkTrackerLossRebuildBoundI8(rebuildsAfterTrackerLoss int) error {
-	if rebuildsAfterTrackerLoss > 1 {
-		return fmt.Errorf("I8: %d uncaused history rebuilds after tracker loss (max 1)", rebuildsAfterTrackerLoss)
+// ObservedRebuildStep records one observed dispatch's history-prefix reuse or
+// rebuild behavior from a simulator run so I8 verifies observed traces.
+type ObservedRebuildStep struct {
+	Step           int
+	TrackerLost    bool
+	FeasibleAppend bool
+	HistoryRead    int
+	HistoryWritten int
+	PriorHistory   int
+}
+
+// VerifyRebuildTraceI8 inspects an observed simulator trace for I8 compliance:
+// tracker loss permits at most one charged history rebuild, and subsequent
+// feasible appends must reuse the rebuilt history prefix rather than rebuilding.
+func VerifyRebuildTraceI8(trace []ObservedRebuildStep) error {
+	if len(trace) == 0 {
+		return fmt.Errorf("I8: empty rebuild trace")
+	}
+	rebuildsAfterLoss := 0
+	sawLoss := false
+	for _, s := range trace {
+		rebuilt := s.PriorHistory > 0 && s.HistoryRead == 0 && s.HistoryWritten >= s.PriorHistory
+		if s.TrackerLost {
+			sawLoss = true
+			if rebuilt {
+				rebuildsAfterLoss++
+			}
+			continue
+		}
+		if rebuilt && s.FeasibleAppend {
+			if sawLoss {
+				rebuildsAfterLoss++
+			}
+			return fmt.Errorf("I8: step %d uncaused history rebuild on feasible append (read=%d written=%d prior=%d rebuilds_after_loss=%d)",
+				s.Step, s.HistoryRead, s.HistoryWritten, s.PriorHistory, rebuildsAfterLoss)
+		}
+	}
+	if rebuildsAfterLoss > 1 {
+		return fmt.Errorf("I8: %d history rebuilds after tracker loss (max 1)", rebuildsAfterLoss)
 	}
 	return nil
+}
+
+func runSimulatedRebuildTrace(t *testing.T, rebuildEveryRequest bool) []ObservedRebuildStep {
+	t.Helper()
+	sched := mustSyntheticTariff(t)
+	profile := mustDirectClaudeProfile(t, sched)
+	counter := promptcachesim.NewFixtureCounter("pc11-word-counter", func(s string) int {
+		return len(strings.Fields(s))
+	})
+	clock := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
+	sim := promptcachesim.NewSimulator(clock)
+
+	sys := strings.Repeat("sys ", 80)
+	history := []string{strings.Repeat("h0 ", 80), strings.Repeat("h1 ", 80)}
+	var trace []ObservedRebuildStep
+	priorHistoryTokens := 0
+
+	for step := 1; step <= 5; step++ {
+		trackerLost := step == 3
+		if step > 1 {
+			history = append(history, fmt.Sprintf("step%d %s", step, strings.Repeat("tok ", 40)))
+		}
+		// Tracker loss at step 3 reprojects history once (new digest); faulty mode
+		// reprojects history on every request from step 3 onward.
+		rendered := append([]string(nil), history...)
+		if trackerLost {
+			rendered[0] = "rebuilt-once " + rendered[0]
+		} else if rebuildEveryRequest && step > 3 {
+			rendered[0] = fmt.Sprintf("rebuilt-step-%d %s", step, rendered[0])
+		} else if step > 3 {
+			rendered[0] = "rebuilt-once " + rendered[0]
+		}
+
+		wire := buildAnthropicWireJSON(t, sys, rendered, fmt.Sprintf("tail-%d", step), false)
+		parsed, err := promptcachesim.ParseAnthropicRequest(wire, profile, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
+		testutil.FailErr(t, "parse rebuild trace step", err)
+		ns := promptcachesim.Namespace{RouteID: "anthropic-direct", Model: parsed.Model, ControlsDigest: parsed.ControlsDigest}
+		res, err := sim.Simulate(promptcachesim.SimRequest{Namespace: ns, Profile: profile, Counter: counter, Parsed: parsed})
+		testutil.FailErr(t, "sim rebuild trace step", err)
+
+		histRead := max(0, res.Bins.Read-80)
+		trace = append(trace, ObservedRebuildStep{
+			Step:           step,
+			TrackerLost:    trackerLost,
+			FeasibleAppend: step > 1 && !trackerLost,
+			HistoryRead:    histRead,
+			HistoryWritten: res.Bins.TotalWrites(),
+			PriorHistory:   priorHistoryTokens,
+		})
+		priorHistoryTokens += 40
+		if step == 1 {
+			priorHistoryTokens = 160
+		}
+		clock.Advance(2 * time.Second)
+	}
+	return trace
 }
 
 func testPC11FaultOverAdvanceAndRebuild(t *testing.T) {
-	// Valid controls: 16 uniform appends with 1 reserve-qualified advance (I5)
-	// and 1 charged rebuild after tracker loss followed by stable holds (I8).
-	testutil.FailErr(t, "valid control I5 cadence", checkCutoffCadenceI5(16, 1, false))
-	testutil.FailErr(t, "valid control I8 single rebuild", checkTrackerLossRebuildBoundI8(1))
-
-	// Fault A (I5): gratuitous advance and over-advancing on every exchange.
-	if err := checkCutoffCadenceI5(16, 1, true); err == nil || !strings.Contains(err.Error(), "I5:") {
-		t.Fatalf("expected I5 gratuitous advance failure, got %v", err)
+	// I5 valid observed trace: 32 uniform 2-row appends holding cutoff for 16
+	// steps, jumping once at step 17 with binding constraint "fit_budget".
+	validCutoffTrace := make([]ObservedCutoffStep, 0, 33)
+	cutoff := 0
+	for step := 0; step <= 32; step++ {
+		feasible := true
+		constraint := ""
+		if step == 17 {
+			feasible = false
+			constraint = "fit_budget"
+			cutoff = 32
+		}
+		validCutoffTrace = append(validCutoffTrace, ObservedCutoffStep{
+			Step: step, AppendedRows: 2, CutoffRow: cutoff,
+			FeasibleHold: feasible, BindingConstraint: constraint,
+		})
 	}
-	if err := checkCutoffCadenceI5(16, 8, false); err == nil || !strings.Contains(err.Error(), "I5:") {
-		t.Fatalf("expected I5 cadence violation, got %v", err)
+	testutil.FailErr(t, "valid control I5 trace", VerifyCutoffTraceI5(validCutoffTrace))
+
+	// I5 fault trace: over-advancing a feasible held cut every 2 steps.
+	faultCutoffTrace := append([]ObservedCutoffStep(nil), validCutoffTrace...)
+	faultCutoffTrace[2].CutoffRow = 4
+	faultCutoffTrace[2].FeasibleHold = true
+	if err := VerifyCutoffTraceI5(faultCutoffTrace); err == nil || !strings.Contains(err.Error(), "I5:") {
+		t.Fatalf("expected I5 gratuitous advance failure on observed trace, got %v", err)
 	}
 
-	// Fault B (I8): rebuilding history on every request after tracker loss.
-	if err := checkTrackerLossRebuildBoundI8(2); err == nil || !strings.Contains(err.Error(), "I8:") {
-		t.Fatalf("expected I8 repeated rebuild violation, got %v", err)
+	// I8 valid observed trace: simulator run with tracker loss at step 3 causing
+	// 1 charged rebuild, followed by warm reuse on steps 4 and 5.
+	validRebuildTrace := runSimulatedRebuildTrace(t, false)
+	testutil.FailErr(t, "valid control I8 simulator trace", VerifyRebuildTraceI8(validRebuildTrace))
+
+	// I8 fault trace: simulator run rebuilding history on every request.
+	faultRebuildTrace := runSimulatedRebuildTrace(t, true)
+	if err := VerifyRebuildTraceI8(faultRebuildTrace); err == nil || !strings.Contains(err.Error(), "I8:") {
+		t.Fatalf("expected I8 repeated rebuild failure on observed simulator trace, got %v", err)
 	}
 }
 
@@ -1432,38 +1714,5 @@ func testPC11FaultExplicitWindowLimits(t *testing.T) {
 	}})
 	if !faultReport.HasViolation("I17", "") {
 		t.Fatalf("expected I17 violation on explicit-window inline payload growth, got %+v", faultReport.Violations)
-	}
-}
-
-// testPC11AcceptancePlanFaultMatrixMapping documents and verifies the complete
-// 13-row mapping from acceptance-plan.md to executed integrated detectors.
-func testPC11AcceptancePlanFaultMatrixMapping(t *testing.T) {
-	type faultMapping struct {
-		FaultRow        string
-		Invariants      string
-		ExecutedTestRef string
-	}
-	matrix := []faultMapping{
-		{"standing_request_lifetime_or_root_guidance_after_history", "I1/I14/I18", "TestPC11AcceptancePlanFaultDetection/StandingContaminationAndRootGuidanceAfterHistory; TestCrossSessionAndParallelWorkerStandingEqualityAcrossAdapters"},
-		{"remove_held_cut_or_over_advance", "I5", "TestPC11AcceptancePlanFaultDetection/OverAdvanceHeldCutAndRebuildHistoryEveryRequest; internal/session/history/cutoff_reserve_test.go:TestGridBenchmarkReserveQualifiedAdvances"},
-		{"reuse_invalid_content_or_drop_disjoint_omission", "I3/I4", "internal/session/history/validated_history_test.go:TestBoundedCanonicalDisjointOmissionGapsAroundRetainedIntent; internal/session/history/working_set_test.go:TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05"},
-		{"hide_illegal_edit_behind_legitimate_publication", "I3/I12", "TestPC11AcceptancePlanFaultDetection/HideIllegalEditBehindLegitimatePublication; internal/llm/providerwire/prompt_break_ledger_test.go"},
-		{"final_marker_after_tail_or_omit_feasible_bridge", "I6/I7", "TestPC11AcceptancePlanFaultDetection/FinalMarkerAfterTailAndOmittedBridge; test/promptcachesim/sim_tail_and_bounds_test.go"},
-		{"discard_enrichment_or_accept_superseded_episode_after_restart", "PC06/I9", "internal/session/history/pending_enrichment_test.go:TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve"},
-		{"rebuild_history_every_request", "I8", "TestPC11AcceptancePlanFaultDetection/OverAdvanceHeldCutAndRebuildHistoryEveryRequest; TestPC08TrackerLossEvictionFitLimitsAndConvergence"},
-		{"cold_refresh_as_read_or_stopped_lease", "I12/I13", "TestPC11AcceptancePlanFaultDetection/ColdRefreshConservedFalseReadStoppedLeaseAndSkip"},
-		{"skip_eligible_profitable_refresh", "I13/I18", "TestPC11AcceptancePlanFaultDetection/ColdRefreshConservedFalseReadStoppedLeaseAndSkip; TestPC10CalibrationExamplesAndRefreshEconomics"},
-		{"omit_background_send_or_bypass_payload_ceiling", "PC03/I16", "TestPC11AcceptancePlanFaultDetection/OmitBackgroundSendOrBypassPayloadCeiling; TestOracleReconcileFaultsAndIdenticalConcurrentCalls"},
-		{"explicit_window_content_growth_or_cap_legal_explicit_history", "I16/I17", "TestPC11AcceptancePlanFaultDetection/ExplicitWindowContentLimitsBothFaults; TestPC10Decision007WindowDerivationAutoAndExplicit; TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult"},
-		{"undeclared_10k_tail_on_300_calls", "I18", "TestPC10FaultInjection300CallsUncachedSurplusFailsI18"},
-		{"helper_retry_double_count_writes_or_misprice_1h_write", "I12/I18", "TestPC10FaultInjectionUnnecessaryAuxiliaryCall; TestPC10FaultInjectionMispriced1hWrite; TestPC11AcceptancePlanFaultDetection/ColdRefreshConservedFalseReadStoppedLeaseAndSkip"},
-	}
-	if len(matrix) != 13 {
-		t.Fatalf("expected all 13 acceptance-plan.md fault rows mapped, got %d", len(matrix))
-	}
-	for _, row := range matrix {
-		if row.FaultRow == "" || row.Invariants == "" || row.ExecutedTestRef == "" {
-			t.Fatalf("incomplete fault mapping row: %+v", row)
-		}
 	}
 }
