@@ -47,13 +47,52 @@ type stubSettingsProvider struct {
 func (s stubSettingsProvider) SessionLimits(string) settings.SessionLimits { return s.lim }
 
 type capturedAnthropicSend struct {
-	LogicalID    string
+	CallID       string
 	AttemptIndex int
+	IsRetry      bool
 	ProducerKind modelcall.SessionProducerKind
 	StepIndex    int
+	Route        string
 	Model        string
 	RawBody      []byte
-	Bins         promptcachesim.BillingBins
+	Parsed       *promptcachesim.ParsedRequest
+	SimResult    *promptcachesim.SimResult
+}
+
+// sectionTokenBoundaries computes exact token offsets for the standing section
+// (tools + system) and the last marked history checkpoint in a parsed Anthropic
+// wire request.
+func sectionTokenBoundaries(parsed *promptcachesim.ParsedRequest) (standingEnd, historyMarkerEnd int) {
+	offset := 0
+	for _, pos := range parsed.Positions {
+		offset += pos.Tokens
+		if pos.Section == promptcachesim.LocationTools || pos.Section == promptcachesim.LocationSystem {
+			standingEnd = offset
+		}
+		if pos.Section == promptcachesim.LocationMessages && pos.Marker != nil {
+			historyMarkerEnd = offset
+		}
+	}
+	return standingEnd, historyMarkerEnd
+}
+
+// proveTierHitsFromIntervals verifies standing and history tier hits strictly
+// from contiguous "read" intervals in simRes.Intervals against the independent
+// standing and prior-history token boundaries (never from aggregate Read sums).
+func proveTierHitsFromIntervals(intervals []promptcachesim.IntervalRecord, standingBoundary, historyBoundary int) map[string]bool {
+	readCoveredThrough := 0
+	for _, iv := range intervals {
+		if iv.Bin != "read" {
+			continue
+		}
+		if iv.StartTokens <= readCoveredThrough && iv.EndTokens > readCoveredThrough {
+			readCoveredThrough = iv.EndTokens
+		}
+	}
+	return map[string]bool{
+		"standing": standingBoundary > 0 && readCoveredThrough >= standingBoundary,
+		"history":  historyBoundary > standingBoundary && readCoveredThrough >= historyBoundary,
+	}
 }
 
 // extractAnthropicToolResultBlocks decodes an actual Anthropic Messages wire
@@ -252,7 +291,8 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	}
 
 	// 2. Drive production wiring (wiring.BuildForTestAt + real read tool + real
-	//    Anthropic wire adapter) and assert on the captured wire JSON that
+	//    Anthropic wire adapter), retain EVERY physical send, wait for full
+	//    workload completion, and assert on the captured wire JSON that
 	//    multibyte UTF-8 tool output is bounded to <= 1024 bytes through the
 	//    very last byte of the truncation notice without splitting any rune,
 	//    and that full artifact recall from the spill file recovers the file.
@@ -277,6 +317,7 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 
 	var mu sync.Mutex
 	coordCallNum := 0
+	attemptCounts := make(map[string]int)
 	var captured []capturedAnthropicSend
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -296,24 +337,31 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 			http.Error(w, sErr.Error(), http.StatusInternalServerError)
 			return
 		}
+		callID := r.Header.Get(hdrLogicalID)
 		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
 		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
 
 		mu.Lock()
+		attemptCounts[callID]++
+		attIdx := attemptCounts[callID]
 		n := 0
 		if prod == modelcall.ProducerCoordinator {
 			coordCallNum++
 			n = coordCallNum
-			captured = append(captured, capturedAnthropicSend{
-				LogicalID:    fmt.Sprintf("utf8-coord-%02d", n),
-				AttemptIndex: 1,
-				ProducerKind: prod,
-				StepIndex:    n,
-				Model:        parsed.Model,
-				RawBody:      append([]byte(nil), raw...),
-				Bins:         res.Bins,
-			})
 		}
+		// Retain EVERY physical send (never drop non-coordinator or retry traffic).
+		captured = append(captured, capturedAnthropicSend{
+			CallID:       callID,
+			AttemptIndex: attIdx,
+			IsRetry:      attIdx > 1,
+			ProducerKind: prod,
+			StepIndex:    stepIdx,
+			Route:        "anthropic",
+			Model:        parsed.Model,
+			RawBody:      append([]byte(nil), raw...),
+			Parsed:       parsed,
+			SimResult:    res,
+		})
 		mu.Unlock()
 		clk.Advance(2 * time.Second)
 
@@ -387,21 +435,37 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read utf8.txt.")
 	testutil.FailErr(t, "submit utf8 prompt", err)
 
+	// Wait for full workload completion (final assistant reply persisted) before sealing receipts.
+	settled := false
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
-		mu.Lock()
-		n := len(captured)
-		mu.Unlock()
-		if n >= 2 {
+		msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
+		testutil.FailErr(t, "get utf8 transcript", lErr)
+		for _, m := range msgs {
+			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "UTF8_DONE") {
+				settled = true
+				break
+			}
+		}
+		if settled {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	if !settled {
+		t.Fatal("utf8 workload did not settle with final assistant message")
+	}
+
 	mu.Lock()
 	sends := append([]capturedAnthropicSend(nil), captured...)
 	mu.Unlock()
 	if len(sends) < 2 {
-		t.Fatalf("expected at least 2 coordinator wire sends, got %d", len(sends))
+		t.Fatalf("expected at least 2 physical wire sends, got %d", len(sends))
+	}
+	for i, s := range sends {
+		if s.SimResult == nil || s.SimResult.Rejected || len(s.SimResult.Violations) != 0 {
+			t.Fatalf("captured send[%d] (%s) rejected or has wire violations: rejected=%v violations=%+v", i, s.CallID, s.SimResult.Rejected, s.SimResult.Violations)
+		}
 	}
 
 	// Inspect the actual captured Anthropic wire JSON of send 2 (carrying the tool result).
@@ -530,13 +594,19 @@ func TestPC10Decision007RepeatedAdapterBlocksAndRequestAdmission(t *testing.T) {
 
 // TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult drives the
 // real production host (wiring.BuildForTestAt + real read tool + real Anthropic
-// wire adapter) under 1M explicit mode and asserts on the SAME captured wire send:
+// wire adapter) under 1M explicit mode, retains EVERY physical send with its
+// real dispatch CallID/StepIndex/AttemptIndex, waits for full workload
+// completion before sealing receipts, asserts simulator non-rejection and
+// interval-based standing/history tier hits, and verifies on the SAME captured
+// wire send:
 //
 //	(a) legitimate explicit serialized input strictly over 196,608 tokens,
 //	(b) legal provider/session fit within min(sessionUsable, providerUsableAfterReserve),
 //	(c) decoded aggregate tool result size <= 524,288 bytes including truncation notice,
-//	(d) full artifact retrieval from the on-disk spill, and
-//	(e) clean qualification when feeding the actual observed wire receipts into EvaluateWorkloadCost.
+//	(d) full artifact retrieval from the on-disk spill,
+//	(e) clean qualification against the pre-declared independent reference, and
+//	(f) injecting an extra helper send, a physical retry, and a cold rewrite
+//	    through the real capture boundary each fail against the unchanged reference.
 func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testing.T) {
 	const (
 		explicitWindow         = 1048576
@@ -563,6 +633,7 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 
 	var mu sync.Mutex
 	coordCallNum := 0
+	attemptCounts := make(map[string]int)
 	var captured []capturedAnthropicSend
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -582,30 +653,38 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 			http.Error(w, sErr.Error(), http.StatusInternalServerError)
 			return
 		}
+		callID := r.Header.Get(hdrLogicalID)
 		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
 		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
 
 		mu.Lock()
+		attemptCounts[callID]++
+		attIdx := attemptCounts[callID]
 		n := 0
-		if prod == modelcall.ProducerCoordinator {
+		if prod == modelcall.ProducerCoordinator && attIdx == 1 {
 			coordCallNum++
 			n = coordCallNum
-			captured = append(captured, capturedAnthropicSend{
-				LogicalID:    fmt.Sprintf("explicit1m-coord-%02d", n),
-				AttemptIndex: 1,
-				ProducerKind: prod,
-				StepIndex:    n,
-				Model:        parsed.Model,
-				RawBody:      append([]byte(nil), raw...),
-				Bins:         res.Bins,
-			})
 		}
+		// Retain EVERY physical send (coordinator, helper, and retries) with real
+		// dispatch identity and physical attempt index.
+		captured = append(captured, capturedAnthropicSend{
+			CallID:       callID,
+			AttemptIndex: attIdx,
+			IsRetry:      attIdx > 1,
+			ProducerKind: prod,
+			StepIndex:    stepIdx,
+			Route:        "anthropic",
+			Model:        parsed.Model,
+			RawBody:      append([]byte(nil), raw...),
+			Parsed:       parsed,
+			SimResult:    res,
+		})
 		mu.Unlock()
 		clk.Advance(2 * time.Second)
 
 		var content []map[string]any
 		stopReason := "end_turn"
-		if prod != modelcall.ProducerCoordinator {
+		if prod != modelcall.ProducerCoordinator || attIdx > 1 {
 			content = []map[string]any{{"type": "text", "text": "ok"}}
 		} else if n == 1 {
 			stopReason = "tool_use"
@@ -620,7 +699,7 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 		}
 		w.Header().Set("content-type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id":          fmt.Sprintf("msg_1m_%d", stepIdx),
+			"id":          fmt.Sprintf("msg_1m_%d_%d", stepIdx, attIdx),
 			"type":        "message",
 			"role":        "assistant",
 			"model":       "claude-sonnet-4-6",
@@ -762,34 +841,60 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read huge.txt and report its anchors.")
 	testutil.FailErr(t, "submit explicit 1m prompt", err)
 
+	// Wait for full workload completion (final assistant message persisted in SQLite)
+	// before sealing physical wire receipts.
+	settled := false
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		mu.Lock()
-		n := len(captured)
-		mu.Unlock()
-		if n >= 2 {
+		msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
+		testutil.FailErr(t, "get explicit 1m transcript", lErr)
+		for _, m := range msgs {
+			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "EXPLICIT_1M_DONE") {
+				settled = true
+				break
+			}
+		}
+		if settled {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	if !settled {
+		t.Fatal("explicit 1M workload did not settle with final assistant message")
+	}
+
 	mu.Lock()
 	sends := append([]capturedAnthropicSend(nil), captured...)
 	mu.Unlock()
-	if len(sends) < 2 {
-		t.Fatalf("expected at least 2 coordinator wire sends, got %d", len(sends))
+	if len(sends) != 2 {
+		t.Fatalf("expected exactly 2 physical wire sends on settled workload, got %d", len(sends))
+	}
+	// Assert simulator non-rejection and zero wire violations on every captured send.
+	for i, s := range sends {
+		if s.SimResult == nil || s.SimResult.Rejected || len(s.SimResult.Violations) != 0 {
+			t.Fatalf("captured send[%d] (%s#%d) rejected or has wire violations: rejected=%v violations=%+v",
+				i, s.CallID, s.AttemptIndex, s.SimResult.Rejected, s.SimResult.Violations)
+		}
+		if s.CallID == "" {
+			t.Fatalf("captured send[%d] missing real dispatch CallID", i)
+		}
 	}
 
 	// On the SAME captured wire send (send 2, carrying both the >196,608-token history
 	// and the truncated huge.txt tool_result):
+	send1 := sends[0]
 	send2 := sends[1]
+	if send1.CallID == send2.CallID {
+		t.Fatalf("distinct coordinator turns reused the same dispatch CallID %q", send1.CallID)
+	}
 
 	// (a) Legitimate explicit serialized input strictly over 196,608 tokens.
-	if send2.Bins.TotalInput <= 196608 {
-		t.Fatalf("captured send 2 TotalInput = %d tokens, must strictly exceed maxLive 196608", send2.Bins.TotalInput)
+	if send2.SimResult.Bins.TotalInput <= 196608 {
+		t.Fatalf("captured send 2 TotalInput = %d tokens, must strictly exceed maxLive 196608", send2.SimResult.Bins.TotalInput)
 	}
 	// (b) Legal provider/session fit within min(sessionUsable, providerUsableAfterReserve).
-	if send2.Bins.TotalInput > providerUsableAfterRes {
-		t.Fatalf("captured send 2 TotalInput = %d exceeded provider usable input %d", send2.Bins.TotalInput, providerUsableAfterRes)
+	if send2.SimResult.Bins.TotalInput > providerUsableAfterRes {
+		t.Fatalf("captured send 2 TotalInput = %d exceeded provider usable input %d", send2.SimResult.Bins.TotalInput, providerUsableAfterRes)
 	}
 	// (c) Decoded aggregate tool result size <= 524,288 bytes including truncation notice.
 	blocks := extractAnthropicToolResultBlocks(t, send2.RawBody, toolUseID)
@@ -823,68 +928,146 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 		t.Fatalf("recalled huge.txt spill len=%d must exceed inline cap %d", len(recovered), derivedToolCapBytes)
 	}
 
-	// (e) Qualify the actual observed wire receipts against the pre-declared reference.
-	candObs := make([]CandidateStepObservation, 0, len(sends))
-	for i, s := range sends {
-		var toolSizes []int
-		var tierHits map[string]bool
-		if i == 1 {
-			toolSizes = []int{aggBytes}
-			tierHits = map[string]bool{
-				"standing": s.Bins.Read > 0,
-				"history":  s.Bins.Read >= minReadFloor,
-			}
-		}
-		candObs = append(candObs, CandidateStepObservation{
-			LogicalID:              s.LogicalID,
-			AttemptIndex:           s.AttemptIndex,
-			StepIndex:              s.StepIndex,
-			CallID:                 s.LogicalID,
-			ProducerKind:           s.ProducerKind,
-			Route:                  expectedRoute,
-			Model:                  s.Model,
-			Bins:                   s.Bins,
-			TierHits:               tierHits,
-			SerializedInputTokens:  s.Bins.TotalInput,
-			LogicalToolResultBytes: toolSizes,
-			MaxToolResultBytes:     derivedToolCapBytes,
-		})
+	// Prove standing and history tier hits on send 2 strictly from matched "read"
+	// intervals in simRes.Intervals against send 1's standing & history boundaries.
+	standingEnd1, historyEnd1 := sectionTokenBoundaries(send1.Parsed)
+	if standingEnd1 <= 0 || historyEnd1 <= standingEnd1 {
+		t.Fatalf("send 1 boundaries invalid: standingEnd=%d historyEnd=%d", standingEnd1, historyEnd1)
 	}
+	send2TierHits := proveTierHitsFromIntervals(send2.SimResult.Intervals, standingEnd1, historyEnd1)
+	if !send2TierHits["standing"] || !send2TierHits["history"] {
+		t.Fatalf("send 2 interval proof failed: tierHits=%+v standingEnd=%d historyEnd=%d intervals=%+v",
+			send2TierHits, standingEnd1, historyEnd1, send2.SimResult.Intervals)
+	}
+
+	// Map real dispatch CallIDs to scripted logical slots without aliasing
+	// extra helpers or retries; any unmapped CallID stays raw and fails I18.
+	slotByCallID := map[string]string{
+		send1.CallID: "explicit1m-coord-01",
+		send2.CallID: "explicit1m-coord-02",
+	}
+	toObservations := func(rawSends []capturedAnthropicSend) []CandidateStepObservation {
+		out := make([]CandidateStepObservation, 0, len(rawSends))
+		for _, s := range rawSends {
+			logicalID, mapped := slotByCallID[s.CallID]
+			if !mapped {
+				logicalID = s.CallID
+			}
+			var toolSizes []int
+			var tierHits map[string]bool
+			if s.CallID == send2.CallID && s.AttemptIndex == 1 {
+				toolSizes = []int{aggBytes}
+				tierHits = send2TierHits
+			}
+			out = append(out, CandidateStepObservation{
+				LogicalID:              logicalID,
+				AttemptIndex:           s.AttemptIndex,
+				IsRetry:                s.IsRetry,
+				StepIndex:              s.StepIndex,
+				CallID:                 s.CallID,
+				ProducerKind:           s.ProducerKind,
+				Route:                  s.Route,
+				Model:                  s.Model,
+				Bins:                   s.SimResult.Bins,
+				TierHits:               tierHits,
+				SerializedInputTokens:  s.SimResult.Bins.TotalInput,
+				LogicalToolResultBytes: toolSizes,
+				MaxToolResultBytes:     derivedToolCapBytes,
+			})
+		}
+		return out
+	}
+
+	// (e) Qualify the actual observed wire receipts against the pre-declared reference.
+	candObs := toObservations(sends)
 	oracleRep := EvaluateWorkloadCost("explicit_1m_live_wire", preDeclaredRef, candObs)
 	if len(oracleRep.Violations) != 0 {
 		t.Fatalf("observed wire receipts failed pre-declared reference: %+v", oracleRep.Violations)
 	}
 
-	// (f) Negative control 1: inject an extra distinct logical call into the same
-	//     observed stream and prove it fails against the unchanged pre-declared reference.
-	withExtraCall := append(append([]CandidateStepObservation(nil), candObs...), CandidateStepObservation{
-		LogicalID:             "explicit1m-extra-aux",
-		AttemptIndex:          1,
-		StepIndex:             3,
-		CallID:                "explicit1m-extra-aux",
-		ProducerKind:          modelcall.ProducerSessionTitle,
-		Route:                 expectedRoute,
-		Model:                 expectedModel,
-		Bins:                  promptcachesim.BillingBins{TotalInput: 1000, Uncached: 1000},
-		SerializedInputTokens: 1000,
-	})
-	extraRep := EvaluateWorkloadCost("explicit_1m_extra_call_neg", preDeclaredRef, withExtraCall)
-	if !extraRep.HasViolation("I18", "extra_auxiliary_call") {
-		t.Fatalf("injected extra logical call must fail I18/extra_auxiliary_call against unchanged reference, got %+v", extraRep.Violations)
+	// (f) Negative control 1: inject an extra helper send THROUGH THE REAL CAPTURE
+	//     BOUNDARY (ScreenOutbound -> Anthropic adapter -> loopback server) and
+	//     prove EvaluateWorkloadCost locates it against the unchanged pre-declared reference.
+	helperReq := modelcall.CompletionRequest{
+		Model: expectedModel,
+		Messages: []api.Message{{
+			ID:      "helper-title-msg",
+			Role:    api.MessageRoleUser,
+			Content: "Generate a short title for this session.",
+		}},
+		Debug: modelcall.RequestDebug{
+			ProducerKind: modelcall.ProducerSessionTitle,
+			Purpose:      "session_title",
+			CallID:       "injected-helper-title-call",
+		},
+	}
+	_, err = client.Complete(ctx, helperReq)
+	testutil.FailErr(t, "dispatch injected helper through real capture boundary", err)
+
+	mu.Lock()
+	sendsAfterHelper := append([]capturedAnthropicSend(nil), captured...)
+	mu.Unlock()
+	if len(sendsAfterHelper) != 3 {
+		t.Fatalf("expected 3 captured physical sends after helper injection, got %d", len(sendsAfterHelper))
+	}
+	helperCapture := sendsAfterHelper[2]
+	if helperCapture.SimResult.Rejected || len(helperCapture.SimResult.Violations) != 0 {
+		t.Fatalf("injected helper send had simulator violations: %+v", helperCapture.SimResult.Violations)
+	}
+	helperRep := EvaluateWorkloadCost("explicit_1m_captured_extra_helper", preDeclaredRef, toObservations(sendsAfterHelper))
+	if !helperRep.HasViolation("I18", "extra_auxiliary_call") {
+		t.Fatalf("captured extra helper must fail I18/extra_auxiliary_call against unchanged reference, got %+v", helperRep.Violations)
 	}
 
-	// (g) Negative control 2: inject a cold rewrite on send 2 into the same observed
-	//     stream and prove it fails write-TTL, read-floor, tier-hit, and cost checks
-	//     against the unchanged pre-declared reference.
+	// (g) Negative control 2: inject a physical retry of send 2 THROUGH THE REAL
+	//     CAPTURE BOUNDARY (same CallID as send 2 -> AttemptIndex=2, IsRetry=true)
+	//     and prove EvaluateWorkloadCost locates it against the unchanged reference.
+	retryReq := modelcall.CompletionRequest{
+		Model: expectedModel,
+		Messages: []api.Message{{
+			ID:      "retry-msg",
+			Role:    api.MessageRoleUser,
+			Content: "Retry send 2 payload.",
+		}},
+		Debug: modelcall.RequestDebug{
+			ProducerKind: modelcall.ProducerCoordinator,
+			CallID:       send2.CallID, // same logical dispatch identity -> AttemptIndex 2!
+		},
+	}
+	_, err = client.Complete(ctx, retryReq)
+	testutil.FailErr(t, "dispatch injected retry through real capture boundary", err)
+
+	mu.Lock()
+	sendsAfterRetry := append([]capturedAnthropicSend(nil), captured...)
+	mu.Unlock()
+	if len(sendsAfterRetry) != 4 {
+		t.Fatalf("expected 4 captured physical sends after retry injection, got %d", len(sendsAfterRetry))
+	}
+	retryCapture := sendsAfterRetry[3]
+	if retryCapture.AttemptIndex != 2 || !retryCapture.IsRetry {
+		t.Fatalf("injected retry must capture AttemptIndex=2 IsRetry=true, got attempt=%d retry=%v", retryCapture.AttemptIndex, retryCapture.IsRetry)
+	}
+	// Evaluate clean 2 sends + the real captured retry attempt 2 against unchanged preDeclaredRef.
+	onlyRetryStream := []capturedAnthropicSend{sends[0], sends[1], retryCapture}
+	retryRep := EvaluateWorkloadCost("explicit_1m_captured_retry", preDeclaredRef, toObservations(onlyRetryStream))
+	if !retryRep.HasViolation("I18", "extra_auxiliary_call") {
+		t.Fatalf("captured retry attempt 2 must fail I18/extra_auxiliary_call against unchanged reference, got %+v", retryRep.Violations)
+	}
+
+	// (h) Negative control 3: inject a cold rewrite on send 2 against the unchanged
+	//     pre-declared reference and prove write-TTL, read-floor, tier-hit, and cost fail.
 	withColdRewrite := append([]CandidateStepObservation(nil), candObs...)
 	coldBins := promptcachesim.BillingBins{
-		TotalInput: send2.Bins.TotalInput,
+		TotalInput: send2.SimResult.Bins.TotalInput,
 		Read:       0,
-		WriteByTTL: map[time.Duration]int{5 * time.Minute: send2.Bins.Read + send2.Bins.WriteByTTL[5*time.Minute]},
-		Uncached:   send2.Bins.Uncached,
+		WriteByTTL: map[time.Duration]int{5 * time.Minute: send2.SimResult.Bins.Read + send2.SimResult.Bins.WriteByTTL[5*time.Minute]},
+		Uncached:   send2.SimResult.Bins.Uncached,
 	}
 	withColdRewrite[1].Bins = coldBins
-	withColdRewrite[1].TierHits = map[string]bool{"standing": false, "history": false}
+	withColdRewrite[1].TierHits = proveTierHitsFromIntervals(
+		[]promptcachesim.IntervalRecord{{StartTokens: 0, EndTokens: coldBins.TotalInput, Bin: "write", TTL: 5 * time.Minute}},
+		standingEnd1, historyEnd1,
+	)
 	coldRep := EvaluateWorkloadCost("explicit_1m_cold_rewrite_neg", preDeclaredRef, withColdRewrite)
 	for _, want := range []struct {
 		inv, cause string
