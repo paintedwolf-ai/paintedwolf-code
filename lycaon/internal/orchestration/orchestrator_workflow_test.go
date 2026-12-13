@@ -182,7 +182,7 @@ func TestOrchestratorFailureSettlesWorkflowRun(t *testing.T) {
 	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
 
 	_, err := orch.Run(ctx, orchestration.RunRequest{
-		SessionID: sess.ID, WorkflowID: "bugbash", WorkflowVersion: "1.1.0",
+		SessionID: sess.ID, WorkflowID: "bugbash", WorkflowVersion: "1.1.1",
 		Input: map[string]any{"project_dir": dir, "project_id": testdbseed.DefaultProjectID},
 	})
 	if err == nil {
