@@ -713,14 +713,14 @@ func TestOverlaySetTimesFdNoFollowAndPostContentFailure(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(sub, "ren_src.txt"), []byte("123456"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		store := NewHostDocumentStore([]RootSpec{{RootID: "root-main", Label: "repo", HostRoot: sub, Writable: true}})
+		door := &testMutationDoor{rootDir: sub}
+		store := NewHostDocumentStore([]HostRootConfig{{ID: "r1", Dir: sub}}, nil, door)
 		overlay := NewOverlayAdapter(OverlayConfig{
 			ExecutionID: "exec-cow-snapshot",
 			Store:       store,
-			Roots:       []RootSpec{{RootID: "root-main", Label: "repo", HostRoot: sub, Writable: true}},
-			CWD:         sub,
+			Roots:       []RootSpec{{ID: "r1", Label: "r1", GuestPath: filepath.ToSlash(sub), Default: true}},
 		})
-		adapter := NewRootedOverlayAdapter(overlay, "root-main", sub)
+		adapter := overlay.ForRoot("r1", "")
 		ctx := pythonruntime.WithParentOperationID(context.Background(), "op-cow")
 
 		// Case 1: Utimens promotion followed by non-truncating in-place write within existing length.
