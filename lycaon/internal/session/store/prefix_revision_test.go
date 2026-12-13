@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
+
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -184,72 +186,11 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 
 	// 5. Verify EXPLAIN QUERY PLAN on actual production schema with NONZERO parameters
 	// uses indexed SEARCH without SCAN messages and without USE TEMP B-TREE FOR ORDER BY!
-	plans := []struct {
-		name  string
-		query string
-		args  []any
-	}{
-		{"minOrd", prefixMinOrdSQL, []any{sessMany.ID}},
-		{"maxOrd", prefixMaxOrdSQL, []any{sessMany.ID}},
-		{"boundRow", prefixBoundRowSQL, []any{sessMany.ID, int64(50)}},
-		{"maxSeq", prefixMaxSeqSQL, []any{sessMany.ID}},
-		{"sinceSeqRows", prefixSinceSeqRowsSQL, []any{sessMany.ID, int64(100)}},
-	}
-	for _, tc := range plans {
-		rows, err := database.QueryContext(ctx, "EXPLAIN QUERY PLAN "+tc.query, tc.args...)
-		testutil.FailErr(t, "explain "+tc.name, err)
-		var details []string
-		for rows.Next() {
-			var id, parent, notused int
-			var detail string
-			testutil.FailErr(t, "scan plan "+tc.name, rows.Scan(&id, &parent, &notused, &detail))
-			details = append(details, detail)
-		}
-		_ = rows.Close()
-		joined := strings.Join(details, " | ")
-		if strings.Contains(joined, "SCAN messages") {
-			t.Fatalf("query %s must use indexed SEARCH, not table SCAN: %s", tc.name, joined)
-		}
-		if strings.Contains(joined, "USE TEMP B-TREE FOR ORDER BY") {
-			t.Fatalf("query %s must not use TEMP B-TREE for ORDER BY: %s", tc.name, joined)
-		}
-		if !strings.Contains(joined, "SEARCH messages USING") {
-			t.Fatalf("query %s did not report indexed SEARCH on messages: %s", tc.name, joined)
-		}
-	}
+	assertIndexedPrefixQueryPlans(t, ctx, database, sessMany.ID)
 
 	// 6. Measured scaling check at 100 vs 10,000 rows: verify both return clean O(log N) proofs.
-	seedBulk := func(n int) string {
-		s, err := st1.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-		testutil.FailErr(t, fmt.Sprintf("create %d-row session", n), err)
-		tx, err := database.BeginTx(ctx, nil)
-		testutil.FailErr(t, "begin bulk tx", err)
-		ts := now.Format(time.RFC3339Nano)
-		for i := 1; i <= n; i++ {
-			eid := fmt.Sprintf("e-%s-%d", s.ID, i)
-			mid := fmt.Sprintf("m-%s-%d", s.ID, i)
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO session_entries (id, session_id, ord, created_at) VALUES (?, ?, ?, ?)`,
-				eid, s.ID, i, ts,
-			); err != nil {
-				_ = tx.Rollback()
-				t.Fatalf("insert entry %d: %v", i, err)
-			}
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, seq, ord, ts)
-				 VALUES (?, ?, ?, 'user', 'x', 'user', 'user', 'trusted', ?, ?, ?)`,
-				mid, eid, s.ID, i, i, ts,
-			); err != nil {
-				_ = tx.Rollback()
-				t.Fatalf("insert message %d: %v", i, err)
-			}
-		}
-		testutil.FailErr(t, "commit bulk tx", tx.Commit())
-		return s.ID
-	}
-
-	s100 := seedBulk(100)
-	s10k := seedBulk(10000)
+	s100 := seedBulkPrefixSession(t, ctx, database, st1, now, 100)
+	s10k := seedBulkPrefixSession(t, ctx, database, st1, now, 10000)
 	for _, tc := range []struct {
 		id   string
 		want int64
@@ -269,4 +210,77 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 			t.Fatalf("unexpected %d-row verify proof: %+v", tc.want, v)
 		}
 	}
+}
+
+func assertIndexedPrefixQueryPlans(t *testing.T, ctx context.Context, database *db.Store, sessID string) {
+	t.Helper()
+	plans := []struct {
+		name  string
+		query string
+		args  []any
+	}{
+		{"minOrd", prefixMinOrdSQL, []any{sessID}},
+		{"maxOrd", prefixMaxOrdSQL, []any{sessID}},
+		{"boundRow", prefixBoundRowSQL, []any{sessID, int64(50)}},
+		{"maxSeq", prefixMaxSeqSQL, []any{sessID}},
+		{"sinceSeqRows", prefixSinceSeqRowsSQL, []any{sessID, int64(100)}},
+	}
+	for _, tc := range plans {
+		assertSingleIndexedPlan(t, ctx, database, tc.name, tc.query, tc.args...)
+	}
+}
+
+func assertSingleIndexedPlan(t *testing.T, ctx context.Context, database *db.Store, name, query string, args ...any) {
+	t.Helper()
+	rows, err := database.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
+	testutil.FailErr(t, "explain "+name, err)
+	defer func() { _ = rows.Close() }()
+	var details []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		testutil.FailErr(t, "scan plan "+name, rows.Scan(&id, &parent, &notused, &detail))
+		details = append(details, detail)
+	}
+	testutil.FailErr(t, "rows err "+name, rows.Err())
+	joined := strings.Join(details, " | ")
+	if strings.Contains(joined, "SCAN messages") {
+		t.Fatalf("query %s must use indexed SEARCH, not table SCAN: %s", name, joined)
+	}
+	if strings.Contains(joined, "USE TEMP B-TREE FOR ORDER BY") {
+		t.Fatalf("query %s must not use TEMP B-TREE for ORDER BY: %s", name, joined)
+	}
+	if !strings.Contains(joined, "SEARCH messages USING") {
+		t.Fatalf("query %s did not report indexed SEARCH on messages: %s", name, joined)
+	}
+}
+
+func seedBulkPrefixSession(t *testing.T, ctx context.Context, database *db.Store, st *Repositories, now time.Time, n int) string {
+	t.Helper()
+	s, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, fmt.Sprintf("create %d-row session", n), err)
+	tx, err := database.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin bulk tx", err)
+	ts := now.Format(time.RFC3339Nano)
+	for i := 1; i <= n; i++ {
+		eid := fmt.Sprintf("e-%s-%d", s.ID, i)
+		mid := fmt.Sprintf("m-%s-%d", s.ID, i)
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO session_entries (id, session_id, ord, created_at) VALUES (?, ?, ?, ?)`,
+			eid, s.ID, i, ts,
+		); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("insert entry %d: %v", i, err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, seq, ord, ts)
+			 VALUES (?, ?, ?, 'user', 'x', 'user', 'user', 'trusted', ?, ?, ?)`,
+			mid, eid, s.ID, i, i, ts,
+		); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("insert message %d: %v", i, err)
+		}
+	}
+	testutil.FailErr(t, "commit bulk tx", tx.Commit())
+	return s.ID
 }

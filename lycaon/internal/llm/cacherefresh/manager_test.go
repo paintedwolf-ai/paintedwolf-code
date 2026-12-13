@@ -464,10 +464,11 @@ func TestCacheRefreshPreservesExactInt64AndReasoningAndConcurrentSchedulerStop(t
 		bDone := make(chan struct{})
 
 		hooks := completeHooks(nil, func(_ context.Context, req modelcall.CompletionRequest) DispatchResult {
-			if req.Debug.SessionID == "sess-A" {
+			switch req.Debug.SessionID {
+			case "sess-A":
 				close(aBlocked)
 				<-releaseA
-			} else if req.Debug.SessionID == "sess-B" {
+			case "sess-B":
 				close(bDone)
 			}
 			return DispatchResult{Accepted: true, Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000}}

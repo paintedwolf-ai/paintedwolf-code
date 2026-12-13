@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -617,6 +618,35 @@ func TestCacheRefreshHeadroomGuardConcurrencyAndFailClosed(t *testing.T) {
 	}
 }
 
+func assertScopeInvalidationSubcase(
+	t *testing.T,
+	clk *promptcachesim.FakeClock,
+	fg modelcall.Provider,
+	svc *llm.Service,
+	sessID, leaseID string,
+	req modelcall.CompletionRequest,
+	refreshSends *atomic.Int32,
+	label string,
+	mutate func(),
+) {
+	t.Helper()
+	if _, err := fg.Complete(t.Context(), req); err != nil {
+		t.Fatalf("foreground complete (%s): %v", label, err)
+	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: sessID, AgentID: "coordinator", LeaseID: leaseID,
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatalf("expected park transfer (%s)", label)
+	}
+	mutate()
+	clk.Advance(4*time.Minute + 35*time.Second)
+	out := svc.CacheRefresh.Step(t.Context(), sessID, "coordinator")
+	if !out.Suppressed || out.Reason != "scope_changed" || refreshSends.Load() != 0 {
+		t.Fatalf("%s must invalidate parked scope with 0 sends, got out=%+v sends=%d", label, out, refreshSends.Load())
+	}
+}
+
 func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	database := testdbfixture.Open(t, "scope-live-state.db")
@@ -704,125 +734,39 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 		},
 	}
 
-	// Subcase A: Same-session model switch while parked invalidates scope -> 0 sends.
-	if _, err := fg.Complete(t.Context(), req); err != nil {
-		t.Fatalf("foreground complete A: %v", err)
-	}
-	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-model-switch",
-		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
-	}) {
-		t.Fatal("expected park transfer A")
-	}
-	testutil.FailErr(t, "switch session model", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *wire.Session) {
-		s.Model = "claude-opus-4-6"
-	}))
-	clk.Advance(4*time.Minute + 35*time.Second)
-	outA := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
-	if !outA.Suppressed || outA.Reason != "scope_changed" || refreshSends.Load() != 0 {
-		t.Fatalf("same-session model switch must invalidate parked scope with 0 sends, got out=%+v sends=%d", outA, refreshSends.Load())
-	}
-
-	// Subcase B: Transcript edit while parked invalidates scope -> 0 sends.
+	assertScopeInvalidationSubcase(t, clk, fg, svc, sess.ID, "L-model-switch", req, &refreshSends, "same-session model switch", func() {
+		testutil.FailErr(t, "switch session model", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *wire.Session) {
+			s.Model = "claude-opus-4-6"
+		}))
+	})
 	testutil.FailErr(t, "restore session model", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *wire.Session) {
 		s.Model = "claude-sonnet-4-6"
 	}))
-	if _, err := fg.Complete(t.Context(), req); err != nil {
-		t.Fatalf("foreground complete B: %v", err)
-	}
-	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-tx-edit",
-		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
-	}) {
-		t.Fatal("expected park transfer B")
-	}
-	_, err = st.Transcript.UpdateMessage(t.Context(), sess.ID, "msg-1", wire.Message{
-		ID: "msg-1", Role: wire.MessageRoleUser, Content: "EDITED prompt while parked",
+	assertScopeInvalidationSubcase(t, clk, fg, svc, sess.ID, "L-tx-edit", req, &refreshSends, "transcript edit while parked", func() {
+		_, uErr := st.Transcript.UpdateMessage(t.Context(), sess.ID, "msg-1", wire.Message{
+			ID: "msg-1", Role: wire.MessageRoleUser, Content: "EDITED prompt while parked",
+		})
+		testutil.FailErr(t, "edit transcript message", uErr)
 	})
-	testutil.FailErr(t, "edit transcript message", err)
-	clk.Advance(4*time.Minute + 35*time.Second)
-	outB := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
-	if !outB.Suppressed || outB.Reason != "scope_changed" || refreshSends.Load() != 0 {
-		t.Fatalf("transcript edit while parked must invalidate scope with 0 sends, got out=%+v sends=%d", outB, refreshSends.Load())
-	}
+	assertScopeInvalidationSubcase(t, clk, fg, svc, sess.ID, "L-patch-live", req, &refreshSends, "PatchLiveProjection while parked (no compaction view)", func() {
+		testutil.FailErr(t, "patch live projection with no compaction view", st.Transcript.PatchLiveProjection(
+			t.Context(), sess.ID, "msg-1", "PATCHED live projection while parked", nil,
+		))
+	})
+	assertScopeInvalidationSubcase(t, clk, fg, svc, sess.ID, "L-compaction", req, &refreshSends, "compaction generation change while parked", func() {
+		testutil.FailErr(t, "bump compaction generation", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *wire.Session) {
+			s.CompactionGeneration++
+		}))
+	})
+	assertScopeInvalidationSubcase(t, clk, fg, svc, sess.ID, "L-truncate", req, &refreshSends, "origin prefix truncation while parked", func() {
+		_, dErr := database.ExecContext(t.Context(), "DELETE FROM messages WHERE session_id = ? AND id = ?", sess.ID, "msg-1")
+		testutil.FailErr(t, "truncate origin prefix", dErr)
+	})
+	assertScopeInvalidationSubcase(t, clk, fg, svc, sess.ID, "L-screen-policy", req, &refreshSends, "screening policy revision change while parked", func() {
+		svc.Registry.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
+	})
 
-	// Subcase C: PatchLiveProjection on an origin row while parked with NO active
-	// compaction view MUST invalidate scope with 0 sends (even though seq is unchanged).
-	if _, err := fg.Complete(t.Context(), req); err != nil {
-		t.Fatalf("foreground complete C-patch: %v", err)
-	}
-	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-patch-live",
-		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
-	}) {
-		t.Fatal("expected park transfer C-patch")
-	}
-	testutil.FailErr(t, "patch live projection with no compaction view", st.Transcript.PatchLiveProjection(
-		t.Context(), sess.ID, "msg-1", "PATCHED live projection while parked", nil,
-	))
-	clk.Advance(4*time.Minute + 35*time.Second)
-	outPatch := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
-	if !outPatch.Suppressed || outPatch.Reason != "scope_changed" || refreshSends.Load() != 0 {
-		t.Fatalf("PatchLiveProjection while parked (no compaction view) must invalidate scope with 0 sends, got out=%+v sends=%d", outPatch, refreshSends.Load())
-	}
-
-	// Subcase D: Compaction generation increment while parked invalidates scope -> 0 sends.
-	if _, err := fg.Complete(t.Context(), req); err != nil {
-		t.Fatalf("foreground complete C: %v", err)
-	}
-	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-compaction",
-		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
-	}) {
-		t.Fatal("expected park transfer C")
-	}
-	testutil.FailErr(t, "bump compaction generation", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *wire.Session) {
-		s.CompactionGeneration++
-	}))
-	clk.Advance(4*time.Minute + 35*time.Second)
-	outC := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
-	if !outC.Suppressed || outC.Reason != "scope_changed" || refreshSends.Load() != 0 {
-		t.Fatalf("compaction generation change while parked must invalidate scope with 0 sends, got out=%+v sends=%d", outC, refreshSends.Load())
-	}
-
-	// Subcase E: Truncating origin prefix while parked invalidates scope -> 0 sends.
-	if _, err := fg.Complete(t.Context(), req); err != nil {
-		t.Fatalf("foreground complete D: %v", err)
-	}
-	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-truncate",
-		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
-	}) {
-		t.Fatal("expected park transfer D")
-	}
-	_, err = database.ExecContext(t.Context(), "DELETE FROM messages WHERE session_id = ? AND id = ?", sess.ID, "msg-1")
-	testutil.FailErr(t, "truncate origin prefix", err)
-	clk.Advance(4*time.Minute + 35*time.Second)
-	outD := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
-	if !outD.Suppressed || outD.Reason != "scope_changed" || refreshSends.Load() != 0 {
-		t.Fatalf("origin prefix truncation while parked must invalidate scope with 0 sends, got out=%+v sends=%d", outD, refreshSends.Load())
-	}
-
-	// Subcase F: Screening policy revision change (SetOutboundSecretScreen WITHOUT
-	// ResetPlanes) MUST invalidate parked scope via Scope.Policy srev with 0 sends.
-	if _, err := fg.Complete(t.Context(), req); err != nil {
-		t.Fatalf("foreground complete F-screen: %v", err)
-	}
-	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-screen-policy",
-		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
-	}) {
-		t.Fatal("expected park transfer F-screen")
-	}
-	svc.Registry.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
-	clk.Advance(4*time.Minute + 35*time.Second)
-	outScreenPolicy := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
-	if !outScreenPolicy.Suppressed || outScreenPolicy.Reason != "scope_changed" || refreshSends.Load() != 0 {
-		t.Fatalf("screening policy revision change while parked must invalidate scope with 0 sends, got out=%+v sends=%d", outScreenPolicy, refreshSends.Load())
-	}
-
-	// Subcase G: Policy/route reset (ResetPlanes) while parked fails closed with 0 sends
-	// and never rebaselines.
+	// Subcase G: Policy/route reset (ResetPlanes) while parked fails closed with 0 sends.
 	if _, err := fg.Complete(t.Context(), req); err != nil {
 		t.Fatalf("foreground complete G: %v", err)
 	}
@@ -847,6 +791,142 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 	if _, err := st.Transcript.PrefixRevision(t.Context(), "", sessionstore.PrefixRevisionQuery{BoundOrd: 1}); err == nil {
 		t.Fatal("empty sessionID must fail closed on PrefixRevision proof")
 	}
+}
+
+type e2eSimRecorder struct {
+	refreshHits   atomic.Int32
+	lastServerErr atomic.Value
+	reqDiagMu     sync.Mutex
+	reqDiags      []string
+}
+
+func newE2EAnthropicSimServer(
+	clk *promptcachesim.FakeClock,
+	sim *promptcachesim.Simulator,
+	prof promptcachesim.ResolvedProfile,
+	counter promptcachesim.UnitCounter,
+) (*httptest.Server, *e2eSimRecorder) {
+	rec := &e2eSimRecorder{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var raw struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		_ = json.Unmarshal(body, &raw)
+		isRefresh := raw.MaxTokens == 0
+		if isRefresh {
+			rec.refreshHits.Add(1)
+		}
+		parsed, err := promptcachesim.ParseAnthropicRequest(body, prof, counter, promptcachesim.ParseOptions{})
+		if err != nil {
+			rec.lastServerErr.Store("parse: " + err.Error())
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		res, err := sim.Simulate(promptcachesim.SimRequest{
+			Profile:   prof,
+			Namespace: promptcachesim.Namespace{RouteID: "anthropic-e2e", Model: "claude-sonnet-4-6"},
+			Counter:   counter,
+			Parsed:    parsed,
+			IsRefresh: isRefresh,
+		})
+		if err != nil {
+			rec.lastServerErr.Store("sim: " + err.Error())
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		rec.reqDiagMu.Lock()
+		rec.reqDiags = append(rec.reqDiags, fmt.Sprintf("refresh=%v now=%s ctrl=%s pos=%d markers=%d read=%d write=%d intervals=%+v",
+			isRefresh, clk.Now().Format(time.RFC3339), parsed.ControlsDigest[:8], len(parsed.Positions), len(parsed.Markers),
+			res.Bins.Read, res.Bins.TotalWrites(), res.Intervals))
+		rec.reqDiagMu.Unlock()
+		write1H := res.Bins.WriteByTTL[time.Hour]
+		writeTotal := res.Bins.TotalWrites()
+		content := []map[string]any{{"type": "text", "text": "ok"}}
+		if isRefresh {
+			content = nil
+		}
+		w.Header().Set("content-type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "msg_e2e", "type": "message", "role": "assistant", "model": "claude-sonnet-4-6",
+			"content": content, "stop_reason": "end_turn",
+			"usage": map[string]any{
+				"input_tokens":                res.Bins.Uncached,
+				"output_tokens":               0,
+				"cache_read_input_tokens":     res.Bins.Read,
+				"cache_creation_input_tokens": writeTotal,
+				"cache_creation": map[string]any{
+					"ephemeral_1h_input_tokens": write1H,
+					"ephemeral_5m_input_tokens": writeTotal - write1H,
+				},
+			},
+		})
+	}))
+	return srv, rec
+}
+
+func formatLLMCallsDiag(ctx context.Context, database interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, sessID string) string {
+	var rowDesc strings.Builder
+	rows, qErr := database.QueryContext(ctx,
+		`SELECT id, caller, status, prompt_tokens, cache_read_tokens, estimated_nano_usd, unpriced, unpriced_cache_tokens FROM llm_calls WHERE session_id = ?`,
+		sessID,
+	)
+	if qErr != nil {
+		return fmt.Sprintf("queryErr=%v", qErr)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, caller, status string
+		var pt, cr, unp, unpc int
+		var nano *int64
+		_ = rows.Scan(&id, &caller, &status, &pt, &cr, &nano, &unp, &unpc)
+		fmt.Fprintf(&rowDesc, "[id=%s caller=%s status=%s pt=%d cr=%d nano=%v unp=%d unpc=%d] ", id, caller, status, pt, cr, nano, unp, unpc)
+	}
+	if rErr := rows.Err(); rErr != nil {
+		fmt.Fprintf(&rowDesc, "rowsErr=%v ", rErr)
+	}
+	return rowDesc.String()
+}
+
+func setupAppCacheRefreshStack(
+	t *testing.T,
+	database *db.Store,
+	st *sessionstore.Repositories,
+	clk *promptcachesim.FakeClock,
+	tickCh chan time.Time,
+	providerID, srvURL string,
+	policy providerprofile.PromptCachePolicy,
+	pricer cost.Pricer,
+	lim settings.SessionLimits,
+) (*llm.Service, *cost.SQLTracker, *coordinator.Runtime) {
+	t.Helper()
+	svc, err := llm.NewService(t.Context(), nil, nil)
+	testutil.FailErr(t, "new llm service", err)
+	t.Cleanup(func() { closeServiceBounded(t, svc) })
+	testutil.FailErr(t, "put catalog entry", svc.Catalog.Put(llm.ProviderEntry{
+		ID: providerID, Kind: "anthropic", BaseURL: srvURL,
+	}))
+	testutil.FailErr(t, "reload catalog", svc.Catalog.Reload())
+	ap := anthropic.New(providerID, srvURL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
+	t.Cleanup(ap.CloseIdleConnections)
+	testutil.FailErr(t, "register "+providerID, svc.Registry.Register(ap))
+	svc.Registry.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
+
+	tracker := cost.NewSQLTracker(database, pricer)
+	sessMgr := session.NewHost(st, session.Models{Provider: svc, Limits: lim, Cost: tracker}, nil)
+	coordRT := &coordinator.Runtime{}
+	coordRT.CoordinatorLoop().Subscriptions.SetWaitStore(&awaitstore.Store{DB: database})
+	b := &serveBuilder{
+		startup:   startupBootstrap{ctx: t.Context()},
+		storage:   persistence.Runtime{Database: database, Sessions: st},
+		providers: providers.Runtime{Service: svc, Costs: tracker},
+		sessions:  &sessions.Runtime{Manager: sessMgr},
+		server:    server.Runtime{Coordinator: coordRT},
+	}
+	b.wireCacheRefreshWithClock(clk, tickCh)
+	return svc, tracker, coordRT
 }
 
 func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
@@ -876,96 +956,14 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 	counter := promptcachesim.NewFixtureCounter("pc12-e2e", func(s string) int { return max(1, len(s)/4) })
 
-	var refreshHits atomic.Int32
-	var lastServerErr atomic.Value
-	var reqDiagMu sync.Mutex
-	var reqDiags []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		var raw struct {
-			MaxTokens int `json:"max_tokens"`
-		}
-		_ = json.Unmarshal(body, &raw)
-		isRefresh := raw.MaxTokens == 0
-		if isRefresh {
-			refreshHits.Add(1)
-		}
-		parsed, err := promptcachesim.ParseAnthropicRequest(body, prof, counter, promptcachesim.ParseOptions{})
-		if err != nil {
-			lastServerErr.Store("parse: " + err.Error())
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		res, err := sim.Simulate(promptcachesim.SimRequest{
-			Profile:   prof,
-			Namespace: promptcachesim.Namespace{RouteID: "anthropic-e2e", Model: "claude-sonnet-4-6"},
-			Counter:   counter,
-			Parsed:    parsed,
-			IsRefresh: isRefresh,
-		})
-		if err != nil {
-			lastServerErr.Store("sim: " + err.Error())
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		reqDiagMu.Lock()
-		reqDiags = append(reqDiags, fmt.Sprintf("refresh=%v now=%s ctrl=%s pos=%d markers=%d read=%d write=%d intervals=%+v",
-			isRefresh, clk.Now().Format(time.RFC3339), parsed.ControlsDigest[:8], len(parsed.Positions), len(parsed.Markers),
-			res.Bins.Read, res.Bins.TotalWrites(), res.Intervals))
-		reqDiagMu.Unlock()
-		write1H := res.Bins.WriteByTTL[time.Hour]
-		writeTotal := res.Bins.TotalWrites()
-		content := []map[string]any{{"type": "text", "text": "ok"}}
-		if isRefresh {
-			content = nil
-		}
-		w.Header().Set("content-type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id": "msg_e2e", "type": "message", "role": "assistant", "model": "claude-sonnet-4-6",
-			"content": content, "stop_reason": "end_turn",
-			"usage": map[string]any{
-				"input_tokens":                res.Bins.Uncached,
-				"output_tokens":               0,
-				"cache_read_input_tokens":     res.Bins.Read,
-				"cache_creation_input_tokens": writeTotal,
-				"cache_creation": map[string]any{
-					"ephemeral_1h_input_tokens": write1H,
-					"ephemeral_5m_input_tokens": writeTotal - write1H,
-				},
-			},
-		})
-	}))
+	srv, rec := newE2EAnthropicSimServer(clk, sim, prof, counter)
 	defer srv.Close()
 
-	svc, err := llm.NewService(t.Context(), nil, nil)
-	testutil.FailErr(t, "new llm service", err)
-	t.Cleanup(func() { closeServiceBounded(t, svc) })
-	testutil.FailErr(t, "put catalog entry", svc.Catalog.Put(llm.ProviderEntry{
-		ID: "anthropic-e2e", Kind: "anthropic", BaseURL: srv.URL,
-	}))
-	testutil.FailErr(t, "reload catalog", svc.Catalog.Reload())
-	ap := anthropic.New("anthropic-e2e", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
-	t.Cleanup(ap.CloseIdleConnections)
-	testutil.FailErr(t, "register anthropic-e2e", svc.Registry.Register(ap))
-	svc.Registry.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
-
-	tracker := cost.NewSQLTracker(database, fixedTestPricer{})
 	lim := settings.DefaultSessionLimits()
 	lim.SpendCeilingEnabled = true
 	lim.SessionSpendCeilingUSD = 10.00
-	sessMgr := session.NewHost(st, session.Models{Provider: svc, Limits: lim, Cost: tracker}, nil)
-	coordRT := &coordinator.Runtime{}
-	coordRT.CoordinatorLoop().Subscriptions.SetWaitStore(&awaitstore.Store{DB: database})
-
 	tickCh := make(chan time.Time, 2)
-	b := &serveBuilder{
-		startup:   startupBootstrap{ctx: t.Context()},
-		storage:   persistence.Runtime{Database: database, Sessions: st},
-		providers: providers.Runtime{Service: svc, Costs: tracker},
-		sessions:  &sessions.Runtime{Manager: sessMgr},
-		server:    server.Runtime{Coordinator: coordRT},
-	}
-	b.wireCacheRefreshWithClock(clk, tickCh)
+	svc, tracker, coordRT := setupAppCacheRefreshStack(t, database, st, clk, tickCh, "anthropic-e2e", srv.URL, policy, fixedTestPricer{}, lim)
 
 	fg, err := svc.Registry.Get("anthropic-e2e")
 	testutil.FailErr(t, "get foreground decorated provider from registry", err)
@@ -974,8 +972,6 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 	standingText := strings.Repeat("standing policy block for app e2e test. ", 300)
 	historyText := strings.Repeat("history checkpoint block for app e2e test. ", 220)
 
-	// Persist the initial user turn message in the real SQLite transcript BEFORE turn 1
-	// so the origin prefix has a durable transcript ordinal (Ord=1).
 	testutil.FailErr(t, "append user prompt message", st.Transcript.AppendMessages(t.Context(), sess.ID, wire.Message{
 		ID: "h1", Role: wire.MessageRoleUser, Content: historyText,
 	}))
@@ -1001,9 +997,6 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 		t.Fatalf("expected 1h + 5m cache writes on turn 1, got %+v", c1.Usage)
 	}
 
-	// Simulate the real coordinator tool turn persisting the assistant tool-call
-	// message AFTER foreground turn 1 returns and BEFORE durable park. This is an
-	// authorized suffix append (Ord > originOrd) and MUST NOT invalidate the parked prefix.
 	testutil.FailErr(t, "append assistant tool-call message before park", st.Transcript.AppendMessages(t.Context(), sess.ID, wire.Message{
 		ID:      "a1",
 		Role:    wire.MessageRoleAssistant,
@@ -1015,7 +1008,6 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 		}},
 	}))
 
-	// Park via real loopwake ProgramParking (durable host-managed wait).
 	parking := loopwake.ProgramParking{Subscriptions: coordRT.CoordinatorLoop().Subscriptions}
 	parked, err := parking.ParkProgram(t.Context(), tools.ToolContext{
 		Identity: tools.InvocationIdentity{
@@ -1032,13 +1024,11 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 		t.Fatal("expected app-wired loopwake park to arm CacheRefresh active park")
 	}
 
-	// Advance clock to due window and trigger background scheduler tick.
 	clk.Advance(4*time.Minute + 35*time.Second)
 	tickCh <- clk.Now()
 	waitForBounded(t, 10*time.Second, "scheduled app-wired refresh completes", func() bool {
-		return refreshHits.Load() == 1
+		return rec.refreshHits.Load() == 1
 	})
-	// Wait briefly for SQLite ledger settlement to commit.
 	var settledSum wire.CostSummary
 	waitForBounded(t, 10*time.Second, "SQLite ledger records refresh receipt", func() bool {
 		sum, sumErr := tracker.Summary(t.Context(), wire.CostScopeSession, sess.ID, "")
@@ -1049,24 +1039,11 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 		return false
 	}, func() string {
 		sum, sumErr := tracker.Summary(t.Context(), wire.CostScopeSession, sess.ID, "")
-		var rowDesc strings.Builder
-		if rows, qErr := database.QueryContext(t.Context(),
-			`SELECT id, caller, status, prompt_tokens, cache_read_tokens, estimated_nano_usd, unpriced, unpriced_cache_tokens FROM llm_calls WHERE session_id = ?`,
-			sess.ID,
-		); qErr == nil {
-			defer func() { _ = rows.Close() }()
-			for rows.Next() {
-				var id, caller, status string
-				var pt, cr, unp, unpc int
-				var nano *int64
-				_ = rows.Scan(&id, &caller, &status, &pt, &cr, &nano, &unp, &unpc)
-				fmt.Fprintf(&rowDesc, "[id=%s caller=%s status=%s pt=%d cr=%d nano=%v unp=%d unpc=%d] ", id, caller, status, pt, cr, nano, unp, unpc)
-			}
-		}
-		reqDiagMu.Lock()
-		diags := strings.Join(reqDiags, " || ")
-		reqDiagMu.Unlock()
-		return fmt.Sprintf("serverErr=%v sumErr=%v sum=%+v llm_calls=%s reqs=[%s]", lastServerErr.Load(), sumErr, sum, rowDesc.String(), diags)
+		rec.reqDiagMu.Lock()
+		diags := strings.Join(rec.reqDiags, " || ")
+		rec.reqDiagMu.Unlock()
+		return fmt.Sprintf("serverErr=%v sumErr=%v sum=%+v llm_calls=%s reqs=[%s]",
+			rec.lastServerErr.Load(), sumErr, sum, formatLLMCallsDiag(t.Context(), database, sess.ID), diags)
 	})
 	if settledSum.CacheRefresh == nil || settledSum.CacheRefresh.EstimatedNanoUsd <= 0 ||
 		settledSum.CacheRefresh.TokenTotals.CacheRead <= 0 || settledSum.Summarizer.EstimatedNanoUsd != 0 ||
@@ -1074,7 +1051,6 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 		t.Fatalf("expected complete priced cache_refresh breakdown with 0 summarizer, got %+v", settledSum)
 	}
 
-	// Advance past original 5m TTL (total 7m35s) and settle park + run foreground turn 2.
 	clk.Advance(3 * time.Minute)
 	parked.Settle(t.Context(), "done", nil)
 
@@ -1092,41 +1068,47 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 	}
 }
 
-func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
-	t.Setenv(configdir.EnvConfigDir, t.TempDir())
-	t.Setenv("LYCAON_LLM_MOCK", "")
-	t.Setenv("LYCAON_LLM_MANUAL", "")
-	database := testdbfixture.Open(t, "coord-parked-resume.db")
-	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
-	st := sessionstore.NewSQL(database)
-	sess, err := st.Sessions.Create(t.Context(), wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
+type coordParkedSimState struct {
+	wireMu         sync.Mutex
+	fgBodies       [][]byte
+	fgReads        []int
+	fgWrites       []int
+	fgWrites5M     []int
+	fgMarkerCounts []int
+	fgDiag         []string
+	refreshHits    atomic.Int32
+	fgTurnSeq      atomic.Int32
+	turn3Done      chan struct{}
+}
 
-	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
-	clk := promptcachesim.NewFakeClock(t0)
-	sim := promptcachesim.NewSimulator(clk)
-	policy := providerprofile.PromptCachePolicy{
-		Mode: providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(5 * time.Minute),
-		},
-	}
-	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	counter := promptcachesim.NewFixtureCounter("pc12-coord-resume", func(s string) int { return max(1, len(s)) })
-
-	var wireMu sync.Mutex
-	var fgBodies [][]byte
-	var fgReads []int
-	var fgWrites []int
-	var fgWrites5M []int
-	var fgMarkerCounts []int
-	var fgDiag []string
-	var refreshHits atomic.Int32
-	var fgTurnSeq atomic.Int32
-	turn3Done := make(chan struct{})
-
+func newCoordinatorParkedSimServer(
+	sim *promptcachesim.Simulator,
+	prof promptcachesim.ResolvedProfile,
+	counter promptcachesim.UnitCounter,
+) (*httptest.Server, *coordParkedSimState) {
+	st := &coordParkedSimState{turn3Done: make(chan struct{})}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models") {
+			w.Header().Set("content-type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{{
+					"id":               "claude-sonnet-4-6",
+					"display_name":     "Claude Sonnet 4.6",
+					"max_tokens":       16384,
+					"max_input_tokens": 200000,
+					"capabilities": map[string]any{
+						"thinking": map[string]any{
+							"supported": true,
+							"types": map[string]any{
+								"adaptive": map[string]any{"supported": true},
+								"enabled":  map[string]any{"supported": true},
+							},
+						},
+					},
+				}},
+			})
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		var raw struct {
 			MaxTokens int  `json:"max_tokens"`
@@ -1153,7 +1135,7 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 		write1H := res.Bins.WriteByTTL[time.Hour]
 		writeTotal := res.Bins.TotalWrites()
 		if isRefresh {
-			refreshHits.Add(1)
+			st.refreshHits.Add(1)
 			w.Header().Set("content-type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id": "msg_refresh", "type": "message", "role": "assistant", "model": "claude-sonnet-4-6",
@@ -1171,10 +1153,7 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 			})
 			return
 		}
-
 		if !raw.Stream {
-			// Utility calls (e.g. session_title) are non-streaming; answer cleanly
-			// without consuming the coordinator's foreground turn sequence.
 			w.Header().Set("content-type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id": "msg_util", "type": "message", "role": "assistant", "model": "claude-sonnet-4-6",
@@ -1187,17 +1166,16 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 			})
 			return
 		}
-
-		turnNum := fgTurnSeq.Add(1)
-		wireMu.Lock()
-		fgBodies = append(fgBodies, append([]byte(nil), body...))
-		fgReads = append(fgReads, res.Bins.Read)
-		fgWrites = append(fgWrites, writeTotal)
-		fgWrites5M = append(fgWrites5M, writeTotal-write1H)
-		fgMarkerCounts = append(fgMarkerCounts, len(parsed.Markers))
-		fgDiag = append(fgDiag, fmt.Sprintf("turn=%d stream=%v w1h=%d w5m=%d uncached=%d read=%d markers=%d intervals=%+v",
+		turnNum := st.fgTurnSeq.Add(1)
+		st.wireMu.Lock()
+		st.fgBodies = append(st.fgBodies, append([]byte(nil), body...))
+		st.fgReads = append(st.fgReads, res.Bins.Read)
+		st.fgWrites = append(st.fgWrites, writeTotal)
+		st.fgWrites5M = append(st.fgWrites5M, writeTotal-write1H)
+		st.fgMarkerCounts = append(st.fgMarkerCounts, len(parsed.Markers))
+		st.fgDiag = append(st.fgDiag, fmt.Sprintf("turn=%d stream=%v w1h=%d w5m=%d uncached=%d read=%d markers=%d intervals=%+v",
 			turnNum, raw.Stream, write1H, writeTotal-write1H, res.Bins.Uncached, res.Bins.Read, len(parsed.Markers), res.Intervals))
-		wireMu.Unlock()
+		st.wireMu.Unlock()
 
 		usageObj := map[string]any{
 			"input_tokens":                res.Bins.Uncached,
@@ -1209,221 +1187,55 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 				"ephemeral_5m_input_tokens": writeTotal - write1H,
 			},
 		}
-		if raw.Stream {
-			w.Header().Set("content-type", "text/event-stream")
-			msgStart, _ := json.Marshal(map[string]any{
-				"type": "message_start",
-				"message": map[string]any{
-					"id": fmt.Sprintf("msg_fg_%d", turnNum), "type": "message", "role": "assistant",
-					"model": "claude-sonnet-4-6", "usage": usageObj,
-				},
-			})
-			_, _ = fmt.Fprintf(w, "event: message_start\ndata: %s\n\n", msgStart)
-			switch turnNum {
-			case 1:
-				// Turn 1: real completed foreground history turn before the parked tool turn.
-				replyText := "Repository layout reviewed. " + strings.Repeat("completed history context ", 140)
-				deltaJSON, _ := json.Marshal(map[string]any{
-					"type": "content_block_delta", "index": 0,
-					"delta": map[string]any{"type": "text_delta", "text": replyText},
-				})
-				_, _ = fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n")
-				_, _ = fmt.Fprintf(w, "event: content_block_delta\ndata: %s\n\n", deltaJSON)
-				_, _ = fmt.Fprint(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
-				_, _ = fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":20}}\n\n")
-			case 2:
-				// Turn 2: emits contracted command tool call that parks via ProgramParking.
-				_, _ = fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tc-park-1\",\"name\":\"command\",\"input\":{}}}\n\n")
-				_, _ = fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"command\\\":\\\"go test ./...\\\"}\"}}\n\n")
-				_, _ = fmt.Fprint(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
-				_, _ = fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":12}}\n\n")
-			default:
-				// Turn 3: automatic resumed turn after background refresh and parked tool settlement.
-				_, _ = fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n")
-				_, _ = fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"All 42 tests passed.\"}}\n\n")
-				_, _ = fmt.Fprint(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
-				_, _ = fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":8}}\n\n")
-			}
-			_, _ = fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
-		}
+		writeCoordParkedStreamResponse(w, turnNum, usageObj)
 		if turnNum == 3 {
 			select {
-			case <-turn3Done:
+			case <-st.turn3Done:
 			default:
-				close(turn3Done)
+				close(st.turn3Done)
 			}
 		}
 	}))
-	defer srv.Close()
+	return srv, st
+}
 
-	svc, err := llm.NewService(t.Context(), nil, nil)
-	testutil.FailErr(t, "new llm service", err)
-	t.Cleanup(func() { closeServiceBounded(t, svc) })
-	testutil.FailErr(t, "put provider entry", svc.PutProvider(t.Context(), llm.ProviderEntry{
-		ID:      "anthropic-coord",
-		Kind:    "anthropic",
-		BaseURL: srv.URL,
-		Models:  []modelinfo.Entry{{ID: "claude-sonnet-4-6"}},
-	}))
-	testutil.FailErr(t, "set provider credential", svc.SetProviderCredential(t.Context(), "anthropic-coord", "fixture-key"))
-	ap := anthropic.New("anthropic-coord", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
-	t.Cleanup(ap.CloseIdleConnections)
-	testutil.FailErr(t, "register anthropic-coord", svc.Registry.Register(ap))
-	svc.Registry.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
-	thinkOff := false
-	testutil.FailErr(t, "put global policy", svc.Policy.PutGlobal(llm.ModelPolicy{
-		Coordinator: llm.ModelRef{ProviderID: "anthropic-coord", Model: "claude-sonnet-4-6"},
-		ThinkingOverrides: []modelcall.ThinkingOverride{{
-			ProviderID: "anthropic-coord", Model: "claude-sonnet-4-6", Mode: "fixed", Enabled: &thinkOff,
-		}},
-	}))
-
-	tracker := cost.NewSQLTracker(database, fixedTestPricer{})
-	lim := settings.DefaultSessionLimits()
-	lim.SpendCeilingEnabled = true
-	lim.SessionSpendCeilingUSD = 10.00
-
-	toolReg := tools.NewDefaultRegistry()
-	var parkedMu sync.Mutex
-	var parkedHandle tools.ParkedProgram
-	var loopRef *loopwake.LoopEngine
-	testutil.FailErr(t, "register contracted command tool", toolReg.Register("command", func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
-		p, parkErr := loopwake.ProgramParking{Subscriptions: loopRef.Subscriptions}.ParkProgram(ctx, tc, tools.ProgramPark{
-			ProgramID: "prog-slow-build",
-			Reason:    "running build suite",
-			Claim:     func() bool { return true },
-			Interrupt: func(context.Context) string { return "interrupted" },
-		})
-		if parkErr != nil {
-			return "", parkErr
-		}
-		parkedMu.Lock()
-		parkedHandle = p
-		parkedMu.Unlock()
-		parkedJSON, marshalErr := json.Marshal(map[string]any{
-			"program_id": "prog-slow-build",
-			"state":      "parked",
-			"reason":     "running build suite",
-			"lease_id":   p.LeaseID(),
-		})
-		if marshalErr != nil {
-			return "", marshalErr
-		}
-		return string(parkedJSON), nil
-	}))
-
-	sessMgr := session.NewHost(st, session.Models{Provider: svc, Limits: lim, Cost: tracker}, toolReg)
-	sessMgr.SetDataDir(t.TempDir())
-	sessMgr.SetProjectRegistry(project.NewSQLRegistry(database))
-	sessMgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}))
-	testutil.FailErr(t, "install anchor registry", sessMgr.Coordinator.Guidance.InstallAnchorRegistry())
-	oartest.InstallCloseoutPolicy(t, sessMgr)
-	postures, err := profiles.LoadPostureRegistry()
-	testutil.FailErr(t, "load posture registry", err)
-	sessMgr.Profiles.SetPostureRegistry(postures)
-	sessMgr.Coordinator.Guards.SetToolMetadata(testtool.RegistryInvoker{Registry: toolReg})
-	loopRef = sessMgr.Coordinator.Runtime.CoordinatorLoop()
-	loopRef.Subscriptions.SetWaitStore(&awaitstore.Store{DB: database})
-	t.Cleanup(func() { loopRef.ForgetSession(context.Background(), sess.ID) })
-
-	tickCh := make(chan time.Time, 2)
-	b := &serveBuilder{
-		startup:   startupBootstrap{ctx: t.Context()},
-		storage:   persistence.Runtime{Database: database, Sessions: st},
-		providers: providers.Runtime{Service: svc, Costs: tracker},
-		sessions:  &sessions.Runtime{Manager: sessMgr},
-		server:    server.Runtime{Coordinator: sessMgr.Coordinator.Runtime},
-	}
-	b.wireCacheRefreshWithClock(clk, tickCh)
-
-	// 0. Real completed foreground history turn establishing a 1h standing + 5m history baseline.
-	priorPrompt := "Review the repository layout before running tests. " + strings.Repeat("initial context ", 150)
-	_, err = sessMgr.Submissions.Prompt(t.Context(), sess.ID, priorPrompt)
-	testutil.FailErr(t, "coordinator turn 1 (history baseline) submission", err)
-
-	// 1. Real coordinator submission: Turn 2 has completed foreground history AND emits
-	// tool_use command -> parks on ProgramParking.
-	userPrompt := "Please run the full build suite. " + strings.Repeat("context detail ", 180)
-	_, err = sessMgr.Submissions.Prompt(t.Context(), sess.ID, userPrompt)
-	testutil.FailErr(t, "coordinator turn 2 (parked tool) submission", err)
-
-	parkedMu.Lock()
-	parked := parkedHandle
-	parkedMu.Unlock()
-	if parked == nil {
-		msgs, _ := st.Transcript.GetMessages(t.Context(), sess.ID)
-		t.Fatalf("expected command tool to park via ProgramParking; transcript=%+v", msgs)
-	}
-
-	// Verify final foreground marker positions and active park BEFORE the scheduler tick.
-	wireMu.Lock()
-	diagBeforeTick := strings.Join(fgDiag, " || ")
-	parkTurnIdx := len(fgMarkerCounts) - 1
-	var parkMarkers, parkWrite5M int
-	if parkTurnIdx >= 0 {
-		parkMarkers = fgMarkerCounts[parkTurnIdx]
-		parkWrite5M = fgWrites5M[parkTurnIdx]
-	}
-	wireMu.Unlock()
-	if parkMarkers < 2 || parkWrite5M <= 0 {
-		t.Fatalf("expected parked foreground turn to emit >=2 cache markers with 5m history write > 0, got markers=%d w5m=%d fgDiag=[%s]",
-			parkMarkers, parkWrite5M, diagBeforeTick)
-	}
-	if !svc.CacheRefresh.HasActivePark(sess.ID, "coordinator") {
-		t.Fatalf("expected active cache-refresh park immediately after ProgramParking; fgDiag=[%s]", diagBeforeTick)
-	}
-
-	// 2. While parked past 4m35s, trigger background cache refresh via scheduler tick
-	// (observing the real scheduler outcome without calling Step directly).
-	clk.Advance(4*time.Minute + 35*time.Second)
-	tickCh <- clk.Now()
-	waitForBounded(t, 10*time.Second, "background cache refresh fires while parked", func() bool {
-		return refreshHits.Load() == 1
-	}, func() string {
-		wireMu.Lock()
-		nFg, reads, writes, diagStr := len(fgBodies), append([]int(nil), fgReads...), append([]int(nil), fgWrites...), strings.Join(fgDiag, " || ")
-		wireMu.Unlock()
-		return fmt.Sprintf("hasPark=%v nFg=%d reads=%v writes=%v refreshHits=%d fgDiag=[%s]",
-			svc.CacheRefresh.HasActivePark(sess.ID, "coordinator"), nFg, reads, writes, refreshHits.Load(), diagStr)
+func writeCoordParkedStreamResponse(w http.ResponseWriter, turnNum int32, usageObj map[string]any) {
+	w.Header().Set("content-type", "text/event-stream")
+	msgStart, _ := json.Marshal(map[string]any{
+		"type": "message_start",
+		"message": map[string]any{
+			"id": fmt.Sprintf("msg_fg_%d", turnNum), "type": "message", "role": "assistant",
+			"model": "claude-sonnet-4-6", "usage": usageObj,
+		},
 	})
-	waitForBounded(t, 10*time.Second, "SQLite llm_calls records cache_refresh receipt", func() bool {
-		var cnt int
-		_ = database.QueryRowContext(t.Context(),
-			`SELECT COUNT(*) FROM llm_calls WHERE session_id = ? AND caller = ? AND completion_tokens = 0 AND estimated_nano_usd > 0`,
-			sess.ID, cost.CallerCacheRefresh,
-		).Scan(&cnt)
-		return cnt == 1
-	})
-
-	// 3. Advance clock another 3m (total 7m35s > original 5m TTL!) and settle parked tool.
-	// Coordinator MUST automatically resume and assemble Turn 3 from persisted session history.
-	clk.Advance(3 * time.Minute)
-	parked.Settle(t.Context(), "build passed: 42 tests green", nil)
-	select {
-	case <-turn3Done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for automatic coordinator resume after parked tool settlement")
+	_, _ = fmt.Fprintf(w, "event: message_start\ndata: %s\n\n", msgStart)
+	switch turnNum {
+	case 1:
+		replyText := "Repository layout reviewed. " + strings.Repeat("completed history context ", 140)
+		deltaJSON, _ := json.Marshal(map[string]any{
+			"type": "content_block_delta", "index": 0,
+			"delta": map[string]any{"type": "text_delta", "text": replyText},
+		})
+		_, _ = fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n")
+		_, _ = fmt.Fprintf(w, "event: content_block_delta\ndata: %s\n\n", deltaJSON)
+		_, _ = fmt.Fprint(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
+		_, _ = fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":20}}\n\n")
+	case 2:
+		_, _ = fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tc-park-1\",\"name\":\"command\",\"input\":{}}}\n\n")
+		_, _ = fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"command\\\":\\\"go test ./...\\\"}\"}}\n\n")
+		_, _ = fmt.Fprint(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
+		_, _ = fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":12}}\n\n")
+	default:
+		_, _ = fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n")
+		_, _ = fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"All 42 tests passed.\"}}\n\n")
+		_, _ = fmt.Fprint(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
+		_, _ = fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":8}}\n\n")
 	}
-	waitCtx, cancelWait := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancelWait()
-	loopRef.Turns.WaitForAsyncTurns(waitCtx)
-	if waitCtx.Err() != nil {
-		buf := make([]byte, 64*1024)
-		n := runtime.Stack(buf, true)
-		t.Fatalf("WaitForAsyncTurns required forced cancellation (%v); stacks:\n%s", waitCtx.Err(), buf[:n])
-	}
+	_, _ = fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+}
 
-	// 4a. Inspect actual resumed Turn 3 wire payload: paired tool_use + tool_result, no extra assistant turn.
-	wireMu.Lock()
-	if len(fgBodies) != 3 {
-		wireMu.Unlock()
-		t.Fatalf("expected 3 foreground wire sends (history turn + parked tool turn + resumed turn), got %d", len(fgBodies))
-	}
-	parkTurnCoverage := fgReads[1] + fgWrites[1]
-	turn3Body := fgBodies[2]
-	turn3Read := fgReads[2]
-	wireMu.Unlock()
-
+func assertResumedTurn3WirePayload(t *testing.T, turn3Body []byte) {
+	t.Helper()
 	var wirePayload struct {
 		Messages []struct {
 			Role    string `json:"role"`
@@ -1459,50 +1271,10 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	if wireAssistantCount != 2 {
 		t.Fatalf("resumed turn 3 wire payload should have exactly 2 prior assistant messages (turn 1 + turn 2 tool_use, no refresh turn), got %d", wireAssistantCount)
 	}
+}
 
-	// 4b. Inspect persisted SQLite session history: exact 3 assistant turns (no extra refresh assistant turn)
-	// and persisted settlement payload present (not an immediate empty normal completion).
-	persistedMsgs, err := st.Transcript.GetMessages(t.Context(), sess.ID)
-	testutil.FailErr(t, "read persisted session history", err)
-	persistedAssistantCount := 0
-	foundPersistedSettlement := false
-	for _, m := range persistedMsgs {
-		if m.Role == wire.MessageRoleAssistant {
-			persistedAssistantCount++
-		}
-		if strings.Contains(m.Content, "build passed: 42 tests green") ||
-			(m.ToolResult != nil && strings.Contains(m.ToolResult.Content, "build passed: 42 tests green")) {
-			foundPersistedSettlement = true
-		}
-	}
-	if persistedAssistantCount != 3 {
-		t.Fatalf("expected exactly 3 persisted assistant messages (turn 1 + turn 2 tool_use + turn 3 final reply), got %d", persistedAssistantCount)
-	}
-	if !foundPersistedSettlement {
-		t.Fatalf("expected persisted session history to contain settlement payload, got %+v", persistedMsgs)
-	}
-
-	// 4c. Cost ledger attribution: exactly 1 cache_refresh charge distinguished from foreground charges.
-	var refreshChargeCount, fgChargeCount int
-	testutil.FailErr(t, "count refresh charges", database.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM llm_calls WHERE session_id = ? AND caller = ? AND completion_tokens = 0`,
-		sess.ID, cost.CallerCacheRefresh,
-	).Scan(&refreshChargeCount))
-	testutil.FailErr(t, "count foreground charges", database.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM llm_calls WHERE session_id = ? AND caller != ?`,
-		sess.ID, cost.CallerCacheRefresh,
-	).Scan(&fgChargeCount))
-	if refreshChargeCount != 1 || fgChargeCount < 3 {
-		t.Fatalf("unexpected ledger attribution: refreshCharges=%d (want 1) fgCharges=%d (want >=3)", refreshChargeCount, fgChargeCount)
-	}
-
-	// 4d. Warm history read past original 5m TTL (at 7m35s!).
-	if parkTurnCoverage <= 0 || turn3Read < parkTurnCoverage {
-		t.Fatalf("expected warm resumed history read >= parked turn cached coverage (%d) past original 5m TTL, got turn3Read=%d", parkTurnCoverage, turn3Read)
-	}
-
-	// 5. Standing-only negative control: a parked session with ONLY a 1h standing
-	// checkpoint (w5m == 0) must NOT arm an active cache-refresh park or send refreshes.
+func assertStandingOnlyNegativeControl(t *testing.T, st *sessionstore.Repositories, svc *llm.Service) {
+	t.Helper()
 	standingOnlySess, err := st.Sessions.Create(t.Context(), wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create standing-only session", err)
 	fgDirect, err := svc.Registry.Get("anthropic-coord")
@@ -1525,6 +1297,248 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	if svc.CacheRefresh.HasActivePark(standingOnlySess.ID, "coordinator") {
 		t.Fatal("standing-only session must not have an active cache-refresh park")
 	}
+}
+
+func setupCoordParkedHost(
+	t *testing.T,
+	database *db.Store,
+	st *sessionstore.Repositories,
+	svc *llm.Service,
+	tracker *cost.SQLTracker,
+	lim settings.SessionLimits,
+	sessID string,
+) (*session.Host, *loopwake.LoopEngine, func() tools.ParkedProgram) {
+	t.Helper()
+	toolReg := tools.NewDefaultRegistry()
+	var parkedMu sync.Mutex
+	var parkedHandle tools.ParkedProgram
+	var loopRef *loopwake.LoopEngine
+	testutil.FailErr(t, "register contracted command tool", toolReg.Register("command", func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+		p, parkErr := loopwake.ProgramParking{Subscriptions: loopRef.Subscriptions}.ParkProgram(ctx, tc, tools.ProgramPark{
+			ProgramID: "prog-slow-build", Reason: "running build suite",
+			Claim: func() bool { return true }, Interrupt: func(context.Context) string { return "interrupted" },
+		})
+		if parkErr != nil {
+			return "", parkErr
+		}
+		parkedMu.Lock()
+		parkedHandle = p
+		parkedMu.Unlock()
+		parkedJSON, marshalErr := json.Marshal(map[string]any{
+			"program_id": "prog-slow-build", "state": "parked", "reason": "running build suite", "lease_id": p.LeaseID(),
+		})
+		if marshalErr != nil {
+			return "", marshalErr
+		}
+		return string(parkedJSON), nil
+	}))
+
+	sessMgr := session.NewHost(st, session.Models{Provider: svc, Limits: lim, Cost: tracker}, toolReg)
+	sessMgr.SetDataDir(t.TempDir())
+	sessMgr.SetProjectRegistry(project.NewSQLRegistry(database))
+	sessMgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}))
+	testutil.FailErr(t, "install anchor registry", sessMgr.Coordinator.Guidance.InstallAnchorRegistry())
+	oartest.InstallCloseoutPolicy(t, sessMgr)
+	postures, err := profiles.LoadPostureRegistry()
+	testutil.FailErr(t, "load posture registry", err)
+	sessMgr.Profiles.SetPostureRegistry(postures)
+	sessMgr.Coordinator.Guards.SetToolMetadata(testtool.RegistryInvoker{Registry: toolReg})
+	loopRef = sessMgr.Coordinator.Runtime.CoordinatorLoop()
+	loopRef.Subscriptions.SetWaitStore(&awaitstore.Store{DB: database})
+	t.Cleanup(func() { loopRef.ForgetSession(context.Background(), sessID) })
+	getParked := func() tools.ParkedProgram {
+		parkedMu.Lock()
+		defer parkedMu.Unlock()
+		return parkedHandle
+	}
+	return sessMgr, loopRef, getParked
+}
+
+func assertCoordParkedPersistedAndLedger(
+	t *testing.T,
+	database *db.Store,
+	st *sessionstore.Repositories,
+	sessID string,
+	parkTurnCoverage, turn3Read int,
+) {
+	t.Helper()
+	persistedMsgs, err := st.Transcript.GetMessages(t.Context(), sessID)
+	testutil.FailErr(t, "read persisted session history", err)
+	persistedAssistantCount := 0
+	foundPersistedSettlement := false
+	for _, m := range persistedMsgs {
+		if m.Role == wire.MessageRoleAssistant {
+			persistedAssistantCount++
+		}
+		if strings.Contains(m.Content, "build passed: 42 tests green") ||
+			(m.ToolResult != nil && strings.Contains(m.ToolResult.Content, "build passed: 42 tests green")) {
+			foundPersistedSettlement = true
+		}
+	}
+	if persistedAssistantCount != 3 || !foundPersistedSettlement {
+		t.Fatalf("expected 3 persisted assistant messages with settlement payload, got count=%d found=%v", persistedAssistantCount, foundPersistedSettlement)
+	}
+	var refreshChargeCount, fgChargeCount int
+	testutil.FailErr(t, "count refresh charges", database.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM llm_calls WHERE session_id = ? AND caller = ? AND completion_tokens = 0`,
+		sessID, cost.CallerCacheRefresh,
+	).Scan(&refreshChargeCount))
+	testutil.FailErr(t, "count foreground charges", database.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM llm_calls WHERE session_id = ? AND caller != ?`,
+		sessID, cost.CallerCacheRefresh,
+	).Scan(&fgChargeCount))
+	if refreshChargeCount != 1 || fgChargeCount < 3 {
+		t.Fatalf("unexpected ledger attribution: refreshCharges=%d (want 1) fgCharges=%d (want >=3)", refreshChargeCount, fgChargeCount)
+	}
+	if parkTurnCoverage <= 0 || turn3Read < parkTurnCoverage {
+		t.Fatalf("expected warm resumed history read >= parked turn cached coverage (%d) past original 5m TTL, got turn3Read=%d", parkTurnCoverage, turn3Read)
+	}
+}
+
+func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	t.Setenv("LYCAON_LLM_MOCK", "")
+	t.Setenv("LYCAON_LLM_MANUAL", "")
+	database := testdbfixture.Open(t, "coord-parked-resume.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	st := sessionstore.NewSQL(database)
+	sess, err := st.Sessions.Create(t.Context(), wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+	sim := promptcachesim.NewSimulator(clk)
+	policy := providerprofile.PromptCachePolicy{
+		Mode: providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
+	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	counter := promptcachesim.NewFixtureCounter("pc12-coord-resume", func(s string) int { return max(1, len(s)) })
+
+	srv, simState := newCoordinatorParkedSimServer(sim, prof, counter)
+	defer srv.Close()
+
+	svc, err := llm.NewService(t.Context(), nil, nil)
+	testutil.FailErr(t, "new llm service", err)
+	t.Cleanup(func() { closeServiceBounded(t, svc) })
+	testutil.FailErr(t, "put provider entry", svc.PutProvider(t.Context(), llm.ProviderEntry{
+		ID:      "anthropic-coord",
+		Kind:    "anthropic",
+		BaseURL: srv.URL,
+		Models:  []modelinfo.Entry{{ID: "claude-sonnet-4-6"}},
+	}))
+	testutil.FailErr(t, "set provider credential", svc.SetProviderCredential(t.Context(), "anthropic-coord", "fixture-key"))
+	ap := anthropic.New("anthropic-coord", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
+	t.Cleanup(ap.CloseIdleConnections)
+	testutil.FailErr(t, "register anthropic-coord", svc.Registry.Register(ap))
+	svc.Registry.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
+	thinkOff := false
+	testutil.FailErr(t, "put global policy", svc.Policy.PutGlobal(llm.ModelPolicy{
+		Coordinator: llm.ModelRef{ProviderID: "anthropic-coord", Model: "claude-sonnet-4-6"},
+		ThinkingOverrides: []modelcall.ThinkingOverride{{
+			ProviderID: "anthropic-coord", Model: "claude-sonnet-4-6", Mode: "fixed", Enabled: &thinkOff,
+		}},
+	}))
+
+	tracker := cost.NewSQLTracker(database, fixedTestPricer{})
+	lim := settings.DefaultSessionLimits()
+	lim.SpendCeilingEnabled = true
+	lim.SessionSpendCeilingUSD = 10.00
+	sessMgr, loopRef, getParked := setupCoordParkedHost(t, database, st, svc, tracker, lim, sess.ID)
+
+	tickCh := make(chan time.Time, 2)
+	b := &serveBuilder{
+		startup:   startupBootstrap{ctx: t.Context()},
+		storage:   persistence.Runtime{Database: database, Sessions: st},
+		providers: providers.Runtime{Service: svc, Costs: tracker},
+		sessions:  &sessions.Runtime{Manager: sessMgr},
+		server:    server.Runtime{Coordinator: sessMgr.Coordinator.Runtime},
+	}
+	b.wireCacheRefreshWithClock(clk, tickCh)
+
+	priorPrompt := "Review the repository layout before running tests. " + strings.Repeat("initial context ", 150)
+	_, err = sessMgr.Submissions.Prompt(t.Context(), sess.ID, priorPrompt)
+	testutil.FailErr(t, "coordinator turn 1 (history baseline) submission", err)
+
+	userPrompt := "Please run the full build suite. " + strings.Repeat("context detail ", 180)
+	_, err = sessMgr.Submissions.Prompt(t.Context(), sess.ID, userPrompt)
+	testutil.FailErr(t, "coordinator turn 2 (parked tool) submission", err)
+
+	parked := getParked()
+	if parked == nil {
+		msgs, _ := st.Transcript.GetMessages(t.Context(), sess.ID)
+		t.Fatalf("expected command tool to park via ProgramParking; transcript=%+v", msgs)
+	}
+
+	simState.wireMu.Lock()
+	diagBeforeTick := strings.Join(simState.fgDiag, " || ")
+	parkTurnIdx := len(simState.fgMarkerCounts) - 1
+	var parkMarkers, parkWrite5M int
+	if parkTurnIdx >= 0 {
+		parkMarkers = simState.fgMarkerCounts[parkTurnIdx]
+		parkWrite5M = simState.fgWrites5M[parkTurnIdx]
+	}
+	simState.wireMu.Unlock()
+	if parkMarkers < 2 || parkWrite5M <= 0 {
+		t.Fatalf("expected parked foreground turn to emit >=2 cache markers with 5m history write > 0, got markers=%d w5m=%d fgDiag=[%s]",
+			parkMarkers, parkWrite5M, diagBeforeTick)
+	}
+	if !svc.CacheRefresh.HasActivePark(sess.ID, "coordinator") {
+		t.Fatalf("expected active cache-refresh park immediately after ProgramParking; fgDiag=[%s]", diagBeforeTick)
+	}
+
+	clk.Advance(4*time.Minute + 35*time.Second)
+	tickCh <- clk.Now()
+	waitForBounded(t, 10*time.Second, "background cache refresh fires while parked", func() bool {
+		return simState.refreshHits.Load() == 1
+	}, func() string {
+		simState.wireMu.Lock()
+		nFg, reads, writes, diagStr := len(simState.fgBodies), append([]int(nil), simState.fgReads...), append([]int(nil), simState.fgWrites...), strings.Join(simState.fgDiag, " || ")
+		simState.wireMu.Unlock()
+		return fmt.Sprintf("hasPark=%v nFg=%d reads=%v writes=%v refreshHits=%d fgDiag=[%s]",
+			svc.CacheRefresh.HasActivePark(sess.ID, "coordinator"), nFg, reads, writes, simState.refreshHits.Load(), diagStr)
+	})
+	waitForBounded(t, 10*time.Second, "SQLite llm_calls records cache_refresh receipt", func() bool {
+		var cnt int
+		_ = database.QueryRowContext(t.Context(),
+			`SELECT COUNT(*) FROM llm_calls WHERE session_id = ? AND caller = ? AND completion_tokens = 0 AND estimated_nano_usd > 0`,
+			sess.ID, cost.CallerCacheRefresh,
+		).Scan(&cnt)
+		return cnt == 1
+	})
+
+	clk.Advance(3 * time.Minute)
+	parked.Settle(t.Context(), "build passed: 42 tests green", nil)
+	select {
+	case <-simState.turn3Done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for automatic coordinator resume after parked tool settlement")
+	}
+	waitCtx, cancelWait := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancelWait()
+	loopRef.Turns.WaitForAsyncTurns(waitCtx)
+	if waitCtx.Err() != nil {
+		buf := make([]byte, 64*1024)
+		n := runtime.Stack(buf, true)
+		t.Fatalf("WaitForAsyncTurns required forced cancellation (%v); stacks:\n%s", waitCtx.Err(), buf[:n])
+	}
+
+	simState.wireMu.Lock()
+	if len(simState.fgBodies) != 3 {
+		simState.wireMu.Unlock()
+		t.Fatalf("expected 3 foreground wire sends (history turn + parked tool turn + resumed turn), got %d", len(simState.fgBodies))
+	}
+	parkTurnCoverage := simState.fgReads[1] + simState.fgWrites[1]
+	turn3Body := simState.fgBodies[2]
+	turn3Read := simState.fgReads[2]
+	simState.wireMu.Unlock()
+
+	assertResumedTurn3WirePayload(t, turn3Body)
+	assertCoordParkedPersistedAndLedger(t, database, st, sess.ID, parkTurnCoverage, turn3Read)
+	assertStandingOnlyNegativeControl(t, st, svc)
 }
 
 func closeServiceBounded(t *testing.T, svc *llm.Service) {
@@ -1558,6 +1572,39 @@ func waitForBounded(t *testing.T, timeout time.Duration, desc string, cond func(
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func newChildAttributionSimServer(failNextRefresh *atomic.Bool) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var raw struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		_ = json.Unmarshal(body, &raw)
+		isRefresh := raw.MaxTokens == 0
+		if isRefresh && failNextRefresh.Load() {
+			http.Error(w, "upstream transient failure", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("content-type", "application/json")
+		usage := map[string]any{
+			"input_tokens": 0, "output_tokens": 0,
+			"cache_read_input_tokens": 0, "cache_creation_input_tokens": 10000,
+			"cache_creation": map[string]any{"ephemeral_1h_input_tokens": 4000, "ephemeral_5m_input_tokens": 6000},
+		}
+		if isRefresh {
+			usage = map[string]any{
+				"input_tokens": 0, "output_tokens": 0,
+				"cache_read_input_tokens": 10000, "cache_creation_input_tokens": 0,
+				"cache_creation": map[string]any{"ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 0},
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "msg_child", "type": "message", "role": "assistant", "model": "claude-sonnet-4-6",
+			"content": []map[string]any{{"type": "text", "text": "ok"}}, "stop_reason": "end_turn",
+			"usage": usage,
+		})
+	}))
 }
 
 func TestAppCacheRefreshChildAttributionProjectReportAndUnknown(t *testing.T) {
@@ -1594,36 +1641,7 @@ func TestAppCacheRefreshChildAttributionProjectReportAndUnknown(t *testing.T) {
 	}
 
 	var failNextRefresh atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		var raw struct {
-			MaxTokens int `json:"max_tokens"`
-		}
-		_ = json.Unmarshal(body, &raw)
-		isRefresh := raw.MaxTokens == 0
-		if isRefresh && failNextRefresh.Load() {
-			http.Error(w, "upstream transient failure", http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("content-type", "application/json")
-		usage := map[string]any{
-			"input_tokens": 0, "output_tokens": 0,
-			"cache_read_input_tokens": 0, "cache_creation_input_tokens": 10000,
-			"cache_creation": map[string]any{"ephemeral_1h_input_tokens": 4000, "ephemeral_5m_input_tokens": 6000},
-		}
-		if isRefresh {
-			usage = map[string]any{
-				"input_tokens": 0, "output_tokens": 0,
-				"cache_read_input_tokens": 10000, "cache_creation_input_tokens": 0,
-				"cache_creation": map[string]any{"ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 0},
-			}
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id": "msg_child", "type": "message", "role": "assistant", "model": "claude-sonnet-4-6",
-			"content": []map[string]any{{"type": "text", "text": "ok"}}, "stop_reason": "end_turn",
-			"usage": usage,
-		})
-	}))
+	srv := newChildAttributionSimServer(&failNextRefresh)
 	defer srv.Close()
 
 	svc, err := llm.NewService(t.Context(), nil, nil)
@@ -1784,6 +1802,55 @@ func (p *switchableTestPricer) EstimateCost(_, _ string, usage cost.TokenUsage) 
 
 func (p *switchableTestPricer) NoCharge(string, string) bool { return false }
 
+func newPricingBasisSimServer(pricer *switchableTestPricer, mode, refreshCount *atomic.Int32) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var raw struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		_ = json.Unmarshal(body, &raw)
+		isRefresh := raw.MaxTokens == 0
+		usage := map[string]any{
+			"input_tokens": 0, "output_tokens": 0,
+			"cache_read_input_tokens": 0, "cache_creation_input_tokens": 10000,
+			"cache_creation": map[string]any{"ephemeral_1h_input_tokens": 4000, "ephemeral_5m_input_tokens": 6000},
+		}
+		if isRefresh {
+			refreshCount.Add(1)
+			switch mode.Load() {
+			case 1:
+				pricer.mu.Lock()
+				pricer.read1K = 0.003
+				pricer.source = "changed-tariff"
+				pricer.mu.Unlock()
+			case 2:
+				pricer.mu.Lock()
+				pricer.failErr = errors.New("pricing feed unavailable")
+				pricer.mu.Unlock()
+			case 3:
+				usage = map[string]any{
+					"input_tokens": 0, "output_tokens": 0,
+					"cache_read_input_tokens": 0, "cache_creation_input_tokens": 10000,
+					"cache_creation": map[string]any{"ephemeral_1h_input_tokens": 4000, "ephemeral_5m_input_tokens": 6000},
+				}
+			}
+			if mode.Load() != 3 {
+				usage = map[string]any{
+					"input_tokens": 0, "output_tokens": 10,
+					"cache_read_input_tokens": 10000, "cache_creation_input_tokens": 300,
+					"cache_creation": map[string]any{"ephemeral_1h_input_tokens": 100, "ephemeral_5m_input_tokens": 200},
+				}
+			}
+		}
+		w.Header().Set("content-type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "msg_rate", "type": "message", "role": "assistant", "model": "claude-sonnet-4-6",
+			"content": []map[string]any{{"type": "text", "text": "ok"}}, "stop_reason": "end_turn",
+			"usage": usage,
+		})
+	}))
+}
+
 func TestAppCacheRefreshAdmissionPricingBasisInvariants(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	t.Setenv("LYCAON_LLM_MOCK", "")
@@ -1812,56 +1879,7 @@ func TestAppCacheRefreshAdmissionPricingBasisInvariants(t *testing.T) {
 
 	var mode atomic.Int32 // 1=mutate tariff in-flight, 2=fail pricer in-flight
 	var refreshCount atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		var raw struct {
-			MaxTokens int `json:"max_tokens"`
-		}
-		_ = json.Unmarshal(body, &raw)
-		isRefresh := raw.MaxTokens == 0
-		usage := map[string]any{
-			"input_tokens": 0, "output_tokens": 0,
-			"cache_read_input_tokens": 0, "cache_creation_input_tokens": 10000,
-			"cache_creation": map[string]any{"ephemeral_1h_input_tokens": 4000, "ephemeral_5m_input_tokens": 6000},
-		}
-		if isRefresh {
-			refreshCount.Add(1)
-			switch mode.Load() {
-			case 1:
-				// Tariff changes mid-dispatch: settlement MUST keep the admission basis.
-				pricer.mu.Lock()
-				pricer.read1K = 0.003
-				pricer.source = "changed-tariff"
-				pricer.mu.Unlock()
-			case 2:
-				// Pricing lookup fails mid-dispatch: settlement MUST still keep admission snapshot.
-				pricer.mu.Lock()
-				pricer.failErr = errors.New("pricing feed unavailable")
-				pricer.mu.Unlock()
-			case 3:
-				// Full provider cache miss: 0 read, 10000 cache write (negative cache savings!).
-				usage = map[string]any{
-					"input_tokens": 0, "output_tokens": 0,
-					"cache_read_input_tokens": 0, "cache_creation_input_tokens": 10000,
-					"cache_creation": map[string]any{"ephemeral_1h_input_tokens": 4000, "ephemeral_5m_input_tokens": 6000},
-				}
-			}
-			if mode.Load() != 3 {
-				// Report actual usage including output tokens and mixed 5m/1h write bins.
-				usage = map[string]any{
-					"input_tokens": 0, "output_tokens": 10,
-					"cache_read_input_tokens": 10000, "cache_creation_input_tokens": 300,
-					"cache_creation": map[string]any{"ephemeral_1h_input_tokens": 100, "ephemeral_5m_input_tokens": 200},
-				}
-			}
-		}
-		w.Header().Set("content-type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id": "msg_rate", "type": "message", "role": "assistant", "model": "claude-sonnet-4-6",
-			"content": []map[string]any{{"type": "text", "text": "ok"}}, "stop_reason": "end_turn",
-			"usage": usage,
-		})
-	}))
+	srv := newPricingBasisSimServer(pricer, &mode, &refreshCount)
 	defer srv.Close()
 
 	policy := providerprofile.PromptCachePolicy{
@@ -1871,31 +1889,10 @@ func TestAppCacheRefreshAdmissionPricingBasisInvariants(t *testing.T) {
 			History:  providerprofile.CacheDuration(5 * time.Minute),
 		},
 	}
-	svc, err := llm.NewService(t.Context(), nil, nil)
-	testutil.FailErr(t, "new llm service", err)
-	t.Cleanup(func() { closeServiceBounded(t, svc) })
-	testutil.FailErr(t, "put catalog entry", svc.Catalog.Put(llm.ProviderEntry{
-		ID: "anthropic-rate", Kind: "anthropic", BaseURL: srv.URL,
-	}))
-	testutil.FailErr(t, "reload catalog", svc.Catalog.Reload())
-	ap := anthropic.New("anthropic-rate", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
-	t.Cleanup(ap.CloseIdleConnections)
-	testutil.FailErr(t, "register anthropic-rate", svc.Registry.Register(ap))
-	svc.Registry.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
-
-	tracker := cost.NewSQLTracker(database, pricer)
 	lim := settings.DefaultSessionLimits()
 	lim.SpendCeilingEnabled = true
 	lim.SessionSpendCeilingUSD = 0.10 // $0.10 ceiling (100M nano)
-	sessMgr := session.NewHost(st, session.Models{Provider: svc, Limits: lim, Cost: tracker}, nil)
-	b := &serveBuilder{
-		startup:   startupBootstrap{ctx: t.Context()},
-		storage:   persistence.Runtime{Database: database, Sessions: st},
-		providers: providers.Runtime{Service: svc, Costs: tracker},
-		sessions:  &sessions.Runtime{Manager: sessMgr},
-		server:    server.Runtime{Coordinator: &coordinator.Runtime{}},
-	}
-	b.wireCacheRefreshWithClock(clk, make(chan time.Time))
+	svc, _, _ := setupAppCacheRefreshStack(t, database, st, clk, make(chan time.Time), "anthropic-rate", srv.URL, policy, pricer, lim)
 
 	fg, err := svc.Registry.Get("anthropic-rate")
 	testutil.FailErr(t, "get foreground provider", err)
@@ -1910,20 +1907,34 @@ func TestAppCacheRefreshAdmissionPricingBasisInvariants(t *testing.T) {
 		},
 	}
 
-	// Subcase 1: Tariff changes mid-dispatch -> settles at admission basis ($0.30/M read,
-	// $15/M output, $6/M 1h, $3.75/M 5m) and stores actual output + TTL bins durably.
-	// Expected: 10000*300 + 10*15000 + 100*6000 + 200*3750 = 3_000_000 + 150_000 + 600_000 + 750_000 = 4_500_000.
+	assertPricingBasisMidDispatchSubcases(t, database, clk, fg, svc, sess.ID, req, pricer, &mode, &refreshCount)
+	assertPricingBasisPreDispatchAndMissSubcases(t, database, clk, fg, svc, sess.ID, req, pricer, &mode, &refreshCount)
+}
+
+func assertPricingBasisMidDispatchSubcases(
+	t *testing.T,
+	database *db.Store,
+	clk *promptcachesim.FakeClock,
+	fg modelcall.Provider,
+	svc *llm.Service,
+	sessID string,
+	req modelcall.CompletionRequest,
+	pricer *switchableTestPricer,
+	mode, refreshCount *atomic.Int32,
+) {
+	t.Helper()
+	// Subcase 1: Tariff changes mid-dispatch -> settles at admission basis.
 	mode.Store(1)
-	_, err = fg.Complete(t.Context(), req)
+	_, err := fg.Complete(t.Context(), req)
 	testutil.FailErr(t, "fg 1", err)
 	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-rate-1",
+		SessionID: sessID, AgentID: "coordinator", LeaseID: "L-rate-1",
 		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
 	}) {
 		t.Fatal("expected park transfer 1")
 	}
 	clk.Advance(4*time.Minute + 35*time.Second)
-	out1 := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
+	out1 := svc.CacheRefresh.Step(t.Context(), sessID, "coordinator")
 	if !out1.Succeeded || out1.CostNanoUSD != 4_500_000 {
 		t.Fatalf("expected admission-basis settlement 4_500_000, got %+v", out1)
 	}
@@ -1951,26 +1962,37 @@ func TestAppCacheRefreshAdmissionPricingBasisInvariants(t *testing.T) {
 	_, err = fg.Complete(t.Context(), req)
 	testutil.FailErr(t, "fg 2", err)
 	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-rate-2",
+		SessionID: sessID, AgentID: "coordinator", LeaseID: "L-rate-2",
 		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
 	}) {
 		t.Fatal("expected park transfer 2")
 	}
 	clk.Advance(4*time.Minute + 35*time.Second)
-	out2 := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
+	out2 := svc.CacheRefresh.Step(t.Context(), sessID, "coordinator")
 	if !out2.Succeeded || out2.CostNanoUSD != 4_500_000 {
 		t.Fatalf("mid-dispatch pricer error must not drop admission basis, got %+v", out2)
 	}
 	sendsBefore := refreshCount.Load()
 	clk.Advance(4*time.Minute + 35*time.Second)
-	out3 := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
+	out3 := svc.CacheRefresh.Step(t.Context(), sessID, "coordinator")
 	if !out3.Suppressed || !out3.EndedForPark || out3.Reason != "pricing_unavailable" || refreshCount.Load() != sendsBefore {
 		t.Fatalf("unavailable pricing at admission must fail closed with 0 sends, got out=%+v sends=%d/%d", out3, refreshCount.Load(), sendsBefore)
 	}
+}
 
-	// Subcase 3: Pre-dispatch tariff rise across the spend ceiling (after lease creation,
-	// before admission) MUST be rejected before send using the live admission basis,
-	// never authorized using stale prefix.Rates!
+func assertPricingBasisPreDispatchAndMissSubcases(
+	t *testing.T,
+	database *db.Store,
+	clk *promptcachesim.FakeClock,
+	fg modelcall.Provider,
+	svc *llm.Service,
+	sessID string,
+	req modelcall.CompletionRequest,
+	pricer *switchableTestPricer,
+	mode, refreshCount *atomic.Int32,
+) {
+	t.Helper()
+	// Subcase 3: Pre-dispatch tariff rise across the spend ceiling blocks send.
 	pricer.mu.Lock()
 	pricer.read1K = 0.0003
 	pricer.w5m1K = 0.00375
@@ -1979,29 +2001,27 @@ func TestAppCacheRefreshAdmissionPricingBasisInvariants(t *testing.T) {
 	pricer.failErr = nil
 	pricer.mu.Unlock()
 	mode.Store(0)
-	_, err = fg.Complete(t.Context(), req)
+	_, err := fg.Complete(t.Context(), req)
 	testutil.FailErr(t, "fg 3", err)
 	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-rate-3",
+		SessionID: sessID, AgentID: "coordinator", LeaseID: "L-rate-3",
 		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
 	}) {
 		t.Fatal("expected park transfer 3")
 	}
-	// Raise 1h/5m write tariffs so missCost ($0.20+) exceeds the $0.10 ceiling.
 	pricer.mu.Lock()
 	pricer.w5m1K = 0.020
 	pricer.w1h1K = 0.030
 	pricer.mu.Unlock()
 	sendsBeforeRise := refreshCount.Load()
 	clk.Advance(4*time.Minute + 35*time.Second)
-	out4 := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
+	out4 := svc.CacheRefresh.Step(t.Context(), sessID, "coordinator")
 	if !out4.Suppressed || !out4.EndedForPark || out4.Reason != "insufficient_spend_headroom" || refreshCount.Load() != sendsBeforeRise {
 		t.Fatalf("pre-dispatch tariff rise across ceiling must fail closed with 0 sends, got out=%+v sends=%d/%d",
 			out4, refreshCount.Load(), sendsBeforeRise)
 	}
 
-	// Subcase 4: Tier boundary selection — 10,000-token prefix crosses AboveTokens=8000;
-	// ONLY the lower tier fits the $0.10 ceiling, so selecting the real upper tier blocks send!
+	// Subcase 4: Tier boundary selection — upper tier over ceiling blocks send.
 	hiIn, hiOut, hiRead, hi5m, hi1h := 0.012, 0.030, 0.0012, 0.015, 0.024
 	pricer.mu.Lock()
 	pricer.read1K = 0.0003
@@ -2010,11 +2030,8 @@ func TestAppCacheRefreshAdmissionPricingBasisInvariants(t *testing.T) {
 	pricer.tiers = []pricing.PromptTier{{
 		AboveTokens: 8000,
 		Rate: pricing.Rate{
-			InputPer1K:        &hiIn,
-			OutputPer1K:       &hiOut,
-			CacheReadPer1K:    &hiRead,
-			CacheWritePer1K:   &hi5m,
-			CacheWrite1HPer1K: &hi1h,
+			InputPer1K: &hiIn, OutputPer1K: &hiOut, CacheReadPer1K: &hiRead,
+			CacheWritePer1K: &hi5m, CacheWrite1HPer1K: &hi1h,
 		},
 	}}
 	pricer.source = "tiered-feed"
@@ -2024,20 +2041,20 @@ func TestAppCacheRefreshAdmissionPricingBasisInvariants(t *testing.T) {
 	_, err = fg.Complete(t.Context(), req)
 	testutil.FailErr(t, "fg 4", err)
 	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-rate-tier",
+		SessionID: sessID, AgentID: "coordinator", LeaseID: "L-rate-tier",
 		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
 	}) {
 		t.Fatal("expected park transfer 4")
 	}
 	sendsBeforeTier := refreshCount.Load()
 	clk.Advance(4*time.Minute + 35*time.Second)
-	outTier := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
+	outTier := svc.CacheRefresh.Step(t.Context(), sessID, "coordinator")
 	if !outTier.Suppressed || !outTier.EndedForPark || outTier.Reason != "insufficient_spend_headroom" || refreshCount.Load() != sendsBeforeTier {
 		t.Fatalf("upper tier over ceiling must block refresh with 0 sends, got out=%+v sends=%d/%d",
 			outTier, refreshCount.Load(), sendsBeforeTier)
 	}
 
-	// Subcase 5: Persisted miss row preserves negative cache_savings_nano_usd via NanoUSD().
+	// Subcase 5: Persisted miss row preserves negative cache_savings_nano_usd.
 	pricer.mu.Lock()
 	pricer.tiers = nil
 	pricer.source = "miss-feed"
@@ -2046,13 +2063,13 @@ func TestAppCacheRefreshAdmissionPricingBasisInvariants(t *testing.T) {
 	_, err = fg.Complete(t.Context(), req)
 	testutil.FailErr(t, "fg 5", err)
 	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-rate-miss",
+		SessionID: sessID, AgentID: "coordinator", LeaseID: "L-rate-miss",
 		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
 	}) {
 		t.Fatal("expected park transfer 5")
 	}
 	clk.Advance(4*time.Minute + 35*time.Second)
-	outMiss := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
+	outMiss := svc.CacheRefresh.Step(t.Context(), sessID, "coordinator")
 	if !outMiss.Attempted || outMiss.Succeeded || !outMiss.EndedForPark || outMiss.Reason != "provider_cache_miss" {
 		t.Fatalf("expected provider_cache_miss ending park, got %+v", outMiss)
 	}

@@ -356,6 +356,27 @@ func (q *Queries) GetCompactionView(ctx context.Context, sessionID string) (GetC
 	return i, err
 }
 
+const getMessageOrdAndDraftStatus = `-- name: GetMessageOrdAndDraftStatus :one
+SELECT ord, draft_status FROM messages WHERE session_id = ? AND id = ?
+`
+
+type GetMessageOrdAndDraftStatusParams struct {
+	SessionID string `json:"session_id"`
+	ID        string `json:"id"`
+}
+
+type GetMessageOrdAndDraftStatusRow struct {
+	Ord         int64  `json:"ord"`
+	DraftStatus string `json:"draft_status"`
+}
+
+func (q *Queries) GetMessageOrdAndDraftStatus(ctx context.Context, arg GetMessageOrdAndDraftStatusParams) (GetMessageOrdAndDraftStatusRow, error) {
+	row := q.db.QueryRowContext(ctx, getMessageOrdAndDraftStatus, arg.SessionID, arg.ID)
+	var i GetMessageOrdAndDraftStatusRow
+	err := row.Scan(&i.Ord, &i.DraftStatus)
+	return i, err
+}
+
 const getMessageOrdAndTS = `-- name: GetMessageOrdAndTS :one
 SELECT ord, ts, worker_job_id, tool_result_json, author_person_id, seq FROM messages WHERE session_id = ? AND id = ?
 `
@@ -688,6 +709,17 @@ func (q *Queries) GetSessionProjectID(ctx context.Context, id string) (string, e
 	var project_id string
 	err := row.Scan(&project_id)
 	return project_id, err
+}
+
+const getSessionTailMessageOrd = `-- name: GetSessionTailMessageOrd :one
+SELECT ord FROM messages WHERE session_id = ? ORDER BY ord DESC LIMIT 1
+`
+
+func (q *Queries) GetSessionTailMessageOrd(ctx context.Context, sessionID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getSessionTailMessageOrd, sessionID)
+	var ord int64
+	err := row.Scan(&ord)
+	return ord, err
 }
 
 const getSessionTranscriptOrd = `-- name: GetSessionTranscriptOrd :one
@@ -3474,6 +3506,21 @@ func (q *Queries) SessionSeenCrossesLatestFinish(ctx context.Context, arg Sessio
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const setMessageSeq = `-- name: SetMessageSeq :exec
+UPDATE messages SET seq = ? WHERE session_id = ? AND id = ?
+`
+
+type SetMessageSeqParams struct {
+	Seq       int64  `json:"seq"`
+	SessionID string `json:"session_id"`
+	ID        string `json:"id"`
+}
+
+func (q *Queries) SetMessageSeq(ctx context.Context, arg SetMessageSeqParams) error {
+	_, err := q.db.ExecContext(ctx, setMessageSeq, arg.Seq, arg.SessionID, arg.ID)
+	return err
 }
 
 const setRewindOperationPhase = `-- name: SetRewindOperationPhase :execrows

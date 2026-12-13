@@ -348,6 +348,15 @@ UPDATE messages SET navigation_refs_json = ?, seq = ? WHERE session_id = ? AND i
 UPDATE messages SET content = ?, tool_calls_json = COALESCE(?, tool_calls_json)
 WHERE session_id = ? AND id = ?;
 
+-- name: GetMessageOrdAndDraftStatus :one
+SELECT ord, draft_status FROM messages WHERE session_id = ? AND id = ?;
+
+-- name: GetSessionTailMessageOrd :one
+SELECT ord FROM messages WHERE session_id = ? ORDER BY ord DESC LIMIT 1;
+
+-- name: SetMessageSeq :exec
+UPDATE messages SET seq = ? WHERE session_id = ? AND id = ?;
+
 -- GetMessageOrdAndTS also returns tool_result_json so an update can carry
 -- forward a settled checkpoint decision the updating producer never saw.
 -- name: GetMessageOrdAndTS :one

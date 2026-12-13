@@ -19,25 +19,18 @@ import (
 	"github.com/lycaon/lycaon/test/promptcachesim"
 )
 
-func TestCacheRefreshHostToLoopbackWarmResumeProof(t *testing.T) {
-	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
-	clk := promptcachesim.NewFakeClock(t0)
-	counter := promptcachesim.NewFixtureCounter("pc12-fixture", func(s string) int { return max(1, len(s)/4) })
+type loopbackRefreshStats struct {
+	refreshSeen      atomic.Int32
+	refreshMaxTokens int
+	refreshHasTail   bool
+}
 
-	policy := providerprofile.PromptCachePolicy{
-		Mode: providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(5 * time.Minute),
-		},
-	}
-	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	sim := promptcachesim.NewSimulator(clk)
-
-	var refreshSeen atomic.Int32
-	var refreshMaxTokens int
-	var refreshHasTail bool
-
+func newLoopbackAnthropicSimServer(
+	sim *promptcachesim.Simulator,
+	prof promptcachesim.ResolvedProfile,
+	counter promptcachesim.UnitCounter,
+) (*httptest.Server, *loopbackRefreshStats) {
+	stats := &loopbackRefreshStats{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -51,9 +44,9 @@ func TestCacheRefreshHostToLoopbackWarmResumeProof(t *testing.T) {
 		_ = json.Unmarshal(body, &raw)
 		isRefresh := raw.MaxTokens == 0
 		if isRefresh {
-			refreshSeen.Add(1)
-			refreshMaxTokens = raw.MaxTokens
-			refreshHasTail = strings.Contains(string(body), "VOLATILE_TAIL_MARKER")
+			stats.refreshSeen.Add(1)
+			stats.refreshMaxTokens = raw.MaxTokens
+			stats.refreshHasTail = strings.Contains(string(body), "VOLATILE_TAIL_MARKER")
 		}
 		parsed, err := promptcachesim.ParseAnthropicRequest(body, prof, counter, promptcachesim.ParseOptions{})
 		if err != nil {
@@ -98,6 +91,25 @@ func TestCacheRefreshHostToLoopbackWarmResumeProof(t *testing.T) {
 			},
 		})
 	}))
+	return srv, stats
+}
+
+func TestCacheRefreshHostToLoopbackWarmResumeProof(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+	counter := promptcachesim.NewFixtureCounter("pc12-fixture", func(s string) int { return max(1, len(s)/4) })
+
+	policy := providerprofile.PromptCachePolicy{
+		Mode: providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
+	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	sim := promptcachesim.NewSimulator(clk)
+
+	srv, stats := newLoopbackAnthropicSimServer(sim, prof, counter)
 	defer srv.Close()
 
 	ap := anthropic.New("anthropic", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
@@ -181,8 +193,8 @@ func TestCacheRefreshHostToLoopbackWarmResumeProof(t *testing.T) {
 	}
 	schedCancel()
 	<-schedDone
-	if refreshSeen.Load() != 1 || refreshMaxTokens != 0 || refreshHasTail {
-		t.Fatalf("unexpected scheduled loopback refresh wire: seen=%d max_tokens=%d hasTail=%v", refreshSeen.Load(), refreshMaxTokens, refreshHasTail)
+	if stats.refreshSeen.Load() != 1 || stats.refreshMaxTokens != 0 || stats.refreshHasTail {
+		t.Fatalf("unexpected scheduled loopback refresh wire: seen=%d max_tokens=%d hasTail=%v", stats.refreshSeen.Load(), stats.refreshMaxTokens, stats.refreshHasTail)
 	}
 	if len(ledger.recorded) != 1 || ledger.recorded[0].CompletionTokens != 0 {
 		t.Fatalf("expected 1 zero-output refresh cost receipt, got recorded=%+v unknown=%+v voided=%+v dispatchErr=%v",

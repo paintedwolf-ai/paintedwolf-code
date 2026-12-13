@@ -123,30 +123,27 @@ func (s *sqlTranscript) PatchLiveProjection(ctx context.Context, sessionID, mess
 	// row so durable prefix-revision checks observe the mutation atomically across
 	// any store instance on the same DB, while preserving live tail streaming
 	// draft semantics (draft_status='live' at max ord does not advance seq).
-	var patchedOrd int64
-	var draftStatus string
-	if err := tx.QueryRowContext(ctx,
-		`SELECT ord, draft_status FROM messages WHERE session_id = ? AND id = ?`,
-		sessionID, messageID,
-	).Scan(&patchedOrd, &draftStatus); err != nil {
+	patchedMeta, err := qtx.GetMessageOrdAndDraftStatus(ctx, db.GetMessageOrdAndDraftStatusParams{
+		SessionID: sessionID,
+		ID:        messageID,
+	})
+	if err != nil {
 		return err
 	}
-	var tailOrd int64
-	if err := tx.QueryRowContext(ctx,
-		`SELECT ord FROM messages WHERE session_id = ? ORDER BY ord DESC LIMIT 1`,
-		sessionID,
-	).Scan(&tailOrd); err != nil {
+	tailOrd, err := qtx.GetSessionTailMessageOrd(ctx, sessionID)
+	if err != nil {
 		return err
 	}
-	if draftStatus != string(api.DraftStatusLive) || patchedOrd < tailOrd {
+	if patchedMeta.DraftStatus != string(api.DraftStatusLive) || patchedMeta.Ord < tailOrd {
 		seq, err := nextTranscriptSeq(ctx, qtx, sessionID)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE messages SET seq = ? WHERE session_id = ? AND id = ?`,
-			seq, sessionID, messageID,
-		); err != nil {
+		if err := qtx.SetMessageSeq(ctx, db.SetMessageSeqParams{
+			Seq:       seq,
+			SessionID: sessionID,
+			ID:        messageID,
+		}); err != nil {
 			return err
 		}
 	}

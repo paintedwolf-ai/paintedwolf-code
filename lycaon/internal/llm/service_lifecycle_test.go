@@ -327,14 +327,11 @@ func testRefreshRates() cacherefresh.RateSpec {
 	}
 }
 
-func TestServiceCacheRefreshHostComposedScheduledFlow(t *testing.T) {
-	t0 := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
-	clk := promptcachesim.NewFakeClock(t0)
-	sim := promptcachesim.NewSimulator(clk)
-	policy := testAnthropicDualTTLPolicy()
-	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	counter := promptcachesim.NewFixtureCounter("pc12-host", func(s string) int { return max(1, len(s)/4) })
-
+func newHostComposedAnthropicSimServer(
+	sim *promptcachesim.Simulator,
+	prof promptcachesim.ResolvedProfile,
+	counter promptcachesim.UnitCounter,
+) (*httptest.Server, *sync.Mutex, *[][]byte) {
 	var mu sync.Mutex
 	var capturedBodies [][]byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -390,6 +387,18 @@ func TestServiceCacheRefreshHostComposedScheduledFlow(t *testing.T) {
 		w.Header().Set("content-type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	}))
+	return srv, &mu, &capturedBodies
+}
+
+func TestServiceCacheRefreshHostComposedScheduledFlow(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+	sim := promptcachesim.NewSimulator(clk)
+	policy := testAnthropicDualTTLPolicy()
+	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	counter := promptcachesim.NewFixtureCounter("pc12-host", func(s string) int { return max(1, len(s)/4) })
+
+	srv, mu, capturedBodies := newHostComposedAnthropicSimServer(sim, prof, counter)
 	defer srv.Close()
 
 	rawProvider := anthropic.New("anthropic-host", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
@@ -497,11 +506,11 @@ func TestServiceCacheRefreshHostComposedScheduledFlow(t *testing.T) {
 		t.Fatalf("expected exactly 1 refresh RecordUsage event (no double-recording), got %d", recCount)
 	}
 	mu.Lock()
-	if len(capturedBodies) != 2 {
+	if len(*capturedBodies) != 2 {
 		mu.Unlock()
-		t.Fatalf("expected 2 wire requests (turn 1 + scheduled refresh), got %d", len(capturedBodies))
+		t.Fatalf("expected 2 wire requests (turn 1 + scheduled refresh), got %d", len(*capturedBodies))
 	}
-	refreshWire := string(capturedBodies[1])
+	refreshWire := string((*capturedBodies)[1])
 	mu.Unlock()
 	if strings.Contains(refreshWire, "MUTATED.go") {
 		t.Fatal("caller mutation leaked into captured refresh snapshot")
@@ -772,6 +781,29 @@ func TestServiceCacheRefreshModelSpecificCooldown(t *testing.T) {
 	}
 }
 
+func newContentionStubProvider(id string, group *modelcall.CapacityGroup, refreshSends *atomic.Int32) *stubRefreshProvider {
+	return &stubRefreshProvider{
+		id:       id,
+		capGroup: group,
+		policy:   testAnthropicDualTTLPolicy(),
+		completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+			if req.IsCacheRefresh() {
+				refreshSends.Add(1)
+				return &modelcall.Completion{
+					Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10000, CacheReadInputTokens: 10000},
+				}, nil
+			}
+			return &modelcall.Completion{
+				Content: "ok",
+				Usage: modelcall.TokenUsage{
+					Present: true, PromptTokens: 10000,
+					CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
+				},
+			}, nil
+		},
+	}
+}
+
 func TestServiceCacheRefreshContentionUnderSharedCapacityKey(t *testing.T) {
 	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 	clk := promptcachesim.NewFakeClock(t0)
@@ -793,46 +825,8 @@ func TestServiceCacheRefreshContentionUnderSharedCapacityKey(t *testing.T) {
 			return &modelcall.Completion{Content: "fg-done"}, nil
 		},
 	}
-	provB := &stubRefreshProvider{
-		id:       "anthropic-b",
-		capGroup: sharedGroup,
-		policy:   testAnthropicDualTTLPolicy(),
-		completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-			if req.IsCacheRefresh() {
-				refreshSendsB.Add(1)
-				return &modelcall.Completion{
-					Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10000, CacheReadInputTokens: 10000},
-				}, nil
-			}
-			return &modelcall.Completion{
-				Content: "ok",
-				Usage: modelcall.TokenUsage{
-					Present: true, PromptTokens: 10000,
-					CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
-				},
-			}, nil
-		},
-	}
-	provC := &stubRefreshProvider{
-		id:       "anthropic-c",
-		capGroup: independentGroup,
-		policy:   testAnthropicDualTTLPolicy(),
-		completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-			if req.IsCacheRefresh() {
-				refreshSendsC.Add(1)
-				return &modelcall.Completion{
-					Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10000, CacheReadInputTokens: 10000},
-				}, nil
-			}
-			return &modelcall.Completion{
-				Content: "ok",
-				Usage: modelcall.TokenUsage{
-					Present: true, PromptTokens: 10000,
-					CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
-				},
-			}, nil
-		},
-	}
+	provB := newContentionStubProvider("anthropic-b", sharedGroup, &refreshSendsB)
+	provC := newContentionStubProvider("anthropic-c", independentGroup, &refreshSendsC)
 
 	// Assert runtime CapacityKey identity BEFORE exercising the gate.
 	if modelcall.CapacityKey(provA) != modelcall.CapacityKey(provB) {
@@ -1200,257 +1194,510 @@ func TestServiceCacheRefreshFlightBindingCancellationAndSupersession(t *testing.
 	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 
 	t.Run("cancellation during screening sends zero and releases flight binding", func(t *testing.T) {
-		clk := promptcachesim.NewFakeClock(t0)
-		var sends atomic.Int32
-		raw := &stubRefreshProvider{
-			id:     "anthropic-cancel-screen",
-			policy: testAnthropicDualTTLPolicy(),
-			completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-				if req.IsCacheRefresh() {
-					sends.Add(1)
-				}
-				return &modelcall.Completion{
-					Content: "ok",
-					Usage: modelcall.TokenUsage{
-						Present: true, PromptTokens: 10000,
-						CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
-					},
-				}, nil
-			},
-		}
-
-		screenEntered := make(chan *cacherefresh.FlightBinding, 1)
-		tracker := &hostRefreshLedgerTracker{}
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		svc := &Service{
-			Capacity: NewCapacityGate(CapacityPolicy{}),
-			Refusals: providerretry.NewModelRefusalGate(),
-		}
-		svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
-			Clock:           clk,
-			TickCh:          make(chan time.Time),
-			Ledger:          tracker,
-			Tracker:         tracker,
-			SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
-			ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
-			CurrentScope: func(string, string) cacherefresh.ScopeFingerprint {
-				return cacherefresh.ScopeFingerprint{ProviderID: "anthropic-cancel-screen", Model: "claude-sonnet-4-6"}
-			},
-			RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
-			ProviderLookup: func(string) (modelcall.Provider, error) { return raw, nil },
-			Screen: func(sctx context.Context, _ modelcall.CompletionRequest) error {
-				screenEntered <- cacherefresh.FlightFromContext(sctx)
-				<-sctx.Done()
-				return sctx.Err()
-			},
-		})
-		defer func() { _ = svc.Close(context.Background()) }()
-
-		fg := svc.WrapForegroundProvider(raw)
-		_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-cs", "coord", "claude-sonnet-4-6", "standing", "history"))
-		if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-			SessionID: "sess-cs", AgentID: "coord", LeaseID: "L-cs",
-			Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
-		}) {
-			t.Fatal("expected park transfer")
-		}
-		clk.Advance(4*time.Minute + 35*time.Second)
-
-		stepDone := make(chan cacherefresh.RefreshOutcome, 1)
-		go func() {
-			stepDone <- svc.CacheRefresh.Step(ctx, "sess-cs", "coord")
-		}()
-		flight := <-screenEntered
-		svc.CacheRefresh.CancelForForeground("sess-cs", "coord")
-		out := <-stepDone
-		if !out.Suppressed || sends.Load() != 0 {
-			t.Fatalf("expected suppressed 0 sends on cancel during screening, got out=%+v sends=%d", out, sends.Load())
-		}
-		if _, stillHeld := flight.Approved(); stillHeld {
-			t.Fatal("flight binding must be released after cancellation during screening")
-		}
+		testCancelDuringScreening(t, t0)
 	})
-
 	t.Run("cancellation after screening before admission sends zero and releases flight binding", func(t *testing.T) {
-		clk := promptcachesim.NewFakeClock(t0)
-		var sends atomic.Int32
-		raw := &stubRefreshProvider{
-			id:     "anthropic-cancel-postscreen",
-			policy: testAnthropicDualTTLPolicy(),
-			completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-				if req.IsCacheRefresh() {
-					sends.Add(1)
-				}
-				return &modelcall.Completion{
-					Content: "ok",
-					Usage: modelcall.TokenUsage{
-						Present: true, PromptTokens: 10000,
-						CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
-					},
-				}, nil
-			},
-		}
-
-		var capturedFlight *cacherefresh.FlightBinding
-		tracker := &hostRefreshLedgerTracker{}
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		svc := &Service{
-			Capacity: NewCapacityGate(CapacityPolicy{}),
-			Refusals: providerretry.NewModelRefusalGate(),
-		}
-		svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
-			Clock:           clk,
-			TickCh:          make(chan time.Time),
-			Ledger:          tracker,
-			Tracker:         tracker,
-			SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
-			ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
-			CurrentScope: func(string, string) cacherefresh.ScopeFingerprint {
-				return cacherefresh.ScopeFingerprint{ProviderID: "anthropic-cancel-postscreen", Model: "claude-sonnet-4-6"}
-			},
-			RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
-			ProviderLookup: func(string) (modelcall.Provider, error) { return raw, nil },
-			Screen: func(sctx context.Context, _ modelcall.CompletionRequest) error {
-				capturedFlight = cacherefresh.FlightFromContext(sctx)
-				// Cancel right as screening completes, before admission/dispatch.
-				svc.CacheRefresh.CancelForForeground("sess-cp", "coord")
-				return nil
-			},
-		})
-		defer func() { _ = svc.Close(context.Background()) }()
-
-		fg := svc.WrapForegroundProvider(raw)
-		_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-cp", "coord", "claude-sonnet-4-6", "standing", "history"))
-		if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-			SessionID: "sess-cp", AgentID: "coord", LeaseID: "L-cp",
-			Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
-		}) {
-			t.Fatal("expected park transfer")
-		}
-		clk.Advance(4*time.Minute + 35*time.Second)
-
-		out := svc.CacheRefresh.Step(ctx, "sess-cp", "coord")
-		if !out.Suppressed || sends.Load() != 0 {
-			t.Fatalf("expected suppressed 0 sends on cancel after screening, got out=%+v sends=%d", out, sends.Load())
-		}
-		if capturedFlight == nil {
-			t.Fatal("expected flight binding captured during screening")
-		}
-		if _, stillHeld := capturedFlight.Approved(); stillHeld {
-			t.Fatal("flight binding must be released after post-screen cancellation")
-		}
+		testCancelAfterScreeningBeforeAdmission(t, t0)
 	})
-
 	t.Run("superseded flight and replacement for same agent have isolated flight bindings", func(t *testing.T) {
-		clk := promptcachesim.NewFakeClock(t0)
-		oldScreenBlocked := make(chan *cacherefresh.FlightBinding, 1)
-		releaseOldScreen := make(chan struct{})
-		var screenCount atomic.Int32
-		var refreshSends atomic.Int32
-		var newFlight *cacherefresh.FlightBinding
+		testSupersededFlightAndReplacementIsolated(t, t0)
+	})
+}
 
-		raw := &stubRefreshProvider{
-			id:     "anthropic-supersede",
+func testCancelDuringScreening(t *testing.T, t0 time.Time) {
+	t.Helper()
+	clk := promptcachesim.NewFakeClock(t0)
+	var sends atomic.Int32
+	raw := newContentionStubProvider("anthropic-cancel-screen", nil, &sends)
+
+	screenEntered := make(chan *cacherefresh.FlightBinding, 1)
+	tracker := &hostRefreshLedgerTracker{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := &Service{
+		Capacity: NewCapacityGate(CapacityPolicy{}),
+		Refusals: providerretry.NewModelRefusalGate(),
+	}
+	svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+		Clock:           clk,
+		TickCh:          make(chan time.Time),
+		Ledger:          tracker,
+		Tracker:         tracker,
+		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		CurrentScope: func(string, string) cacherefresh.ScopeFingerprint {
+			return cacherefresh.ScopeFingerprint{ProviderID: "anthropic-cancel-screen", Model: "claude-sonnet-4-6"}
+		},
+		RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+		ProviderLookup: func(string) (modelcall.Provider, error) { return raw, nil },
+		Screen: func(sctx context.Context, _ modelcall.CompletionRequest) error {
+			screenEntered <- cacherefresh.FlightFromContext(sctx)
+			<-sctx.Done()
+			return sctx.Err()
+		},
+	})
+	defer func() { _ = svc.Close(context.Background()) }()
+
+	fg := svc.WrapForegroundProvider(raw)
+	_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-cs", "coord", "claude-sonnet-4-6", "standing", "history"))
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: "sess-cs", AgentID: "coord", LeaseID: "L-cs",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected park transfer")
+	}
+	clk.Advance(4*time.Minute + 35*time.Second)
+
+	stepDone := make(chan cacherefresh.RefreshOutcome, 1)
+	go func() {
+		stepDone <- svc.CacheRefresh.Step(ctx, "sess-cs", "coord")
+	}()
+	flight := <-screenEntered
+	svc.CacheRefresh.CancelForForeground("sess-cs", "coord")
+	out := <-stepDone
+	if !out.Suppressed || sends.Load() != 0 {
+		t.Fatalf("expected suppressed 0 sends on cancel during screening, got out=%+v sends=%d", out, sends.Load())
+	}
+	if _, stillHeld := flight.Approved(); stillHeld {
+		t.Fatal("flight binding must be released after cancellation during screening")
+	}
+}
+
+func testCancelAfterScreeningBeforeAdmission(t *testing.T, t0 time.Time) {
+	t.Helper()
+	clk := promptcachesim.NewFakeClock(t0)
+	var sends atomic.Int32
+	raw := newContentionStubProvider("anthropic-cancel-postscreen", nil, &sends)
+
+	var capturedFlight *cacherefresh.FlightBinding
+	tracker := &hostRefreshLedgerTracker{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := &Service{
+		Capacity: NewCapacityGate(CapacityPolicy{}),
+		Refusals: providerretry.NewModelRefusalGate(),
+	}
+	svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+		Clock:           clk,
+		TickCh:          make(chan time.Time),
+		Ledger:          tracker,
+		Tracker:         tracker,
+		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		CurrentScope: func(string, string) cacherefresh.ScopeFingerprint {
+			return cacherefresh.ScopeFingerprint{ProviderID: "anthropic-cancel-postscreen", Model: "claude-sonnet-4-6"}
+		},
+		RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+		ProviderLookup: func(string) (modelcall.Provider, error) { return raw, nil },
+		Screen: func(sctx context.Context, _ modelcall.CompletionRequest) error {
+			capturedFlight = cacherefresh.FlightFromContext(sctx)
+			// Cancel right as screening completes, before admission/dispatch.
+			svc.CacheRefresh.CancelForForeground("sess-cp", "coord")
+			return nil
+		},
+	})
+	defer func() { _ = svc.Close(context.Background()) }()
+
+	fg := svc.WrapForegroundProvider(raw)
+	_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-cp", "coord", "claude-sonnet-4-6", "standing", "history"))
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: "sess-cp", AgentID: "coord", LeaseID: "L-cp",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected park transfer")
+	}
+	clk.Advance(4*time.Minute + 35*time.Second)
+
+	out := svc.CacheRefresh.Step(ctx, "sess-cp", "coord")
+	if !out.Suppressed || sends.Load() != 0 {
+		t.Fatalf("expected suppressed 0 sends on cancel after screening, got out=%+v sends=%d", out, sends.Load())
+	}
+	if capturedFlight == nil {
+		t.Fatal("expected flight binding captured during screening")
+	}
+	if _, stillHeld := capturedFlight.Approved(); stillHeld {
+		t.Fatal("flight binding must be released after post-screen cancellation")
+	}
+}
+
+func testSupersededFlightAndReplacementIsolated(t *testing.T, t0 time.Time) {
+	t.Helper()
+	clk := promptcachesim.NewFakeClock(t0)
+	oldScreenBlocked := make(chan *cacherefresh.FlightBinding, 1)
+	releaseOldScreen := make(chan struct{})
+	var screenCount atomic.Int32
+	var refreshSends atomic.Int32
+	var newFlight *cacherefresh.FlightBinding
+
+	raw := newContentionStubProvider("anthropic-supersede", nil, &refreshSends)
+	tracker := &hostRefreshLedgerTracker{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := &Service{
+		Capacity: NewCapacityGate(CapacityPolicy{}),
+		Refusals: providerretry.NewModelRefusalGate(),
+	}
+	svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+		Clock:           clk,
+		TickCh:          make(chan time.Time),
+		Ledger:          tracker,
+		Tracker:         tracker,
+		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		CurrentScope: func(string, string) cacherefresh.ScopeFingerprint {
+			return cacherefresh.ScopeFingerprint{ProviderID: "anthropic-supersede", Model: "claude-sonnet-4-6"}
+		},
+		RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+		ProviderLookup: func(string) (modelcall.Provider, error) { return raw, nil },
+		Screen: func(sctx context.Context, _ modelcall.CompletionRequest) error {
+			n := screenCount.Add(1)
+			f := cacherefresh.FlightFromContext(sctx)
+			if n == 1 {
+				oldScreenBlocked <- f
+				<-releaseOldScreen
+				return nil
+			}
+			newFlight = f
+			return nil
+		},
+	})
+	defer func() { _ = svc.Close(context.Background()) }()
+
+	fg := svc.WrapForegroundProvider(raw)
+	_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-sup", "coord", "claude-sonnet-4-6", "standing", "history-1"))
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: "sess-sup", AgentID: "coord", LeaseID: "L-old",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected old park transfer")
+	}
+	clk.Advance(4*time.Minute + 35*time.Second)
+
+	oldDone := make(chan cacherefresh.RefreshOutcome, 1)
+	go func() {
+		oldDone <- svc.CacheRefresh.Step(ctx, "sess-sup", "coord")
+	}()
+	oldFlight := <-oldScreenBlocked
+
+	// Supersede old flight with a new foreground turn + new park lease for the SAME agent
+	// while the old flight is still blocked in screening!
+	_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-sup", "coord", "claude-sonnet-4-6", "standing", "history-2"))
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: "sess-sup", AgentID: "coord", LeaseID: "L-new",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected replacement park transfer")
+	}
+	clk.Advance(4*time.Minute + 35*time.Second)
+
+	// Replacement flight runs and succeeds with its own isolated FlightBinding.
+	newOut := svc.CacheRefresh.Step(ctx, "sess-sup", "coord")
+	if !newOut.Succeeded || refreshSends.Load() != 1 {
+		t.Fatalf("expected replacement flight to succeed cleanly, got out=%+v sends=%d", newOut, refreshSends.Load())
+	}
+
+	// Now unblock the superseded old flight: it MUST NOT send or disturb the replacement!
+	close(releaseOldScreen)
+	oldOut := <-oldDone
+	if oldOut.Succeeded || refreshSends.Load() != 1 {
+		t.Fatalf("superseded flight must not send or succeed, got oldOut=%+v sends=%d", oldOut, refreshSends.Load())
+	}
+	if oldFlight == newFlight || oldFlight.Gen == newFlight.Gen {
+		t.Fatal("superseded and replacement flights must have distinct FlightBindings")
+	}
+	if _, held := oldFlight.Approved(); held {
+		t.Fatal("old flight binding must be released")
+	}
+	if _, held := newFlight.Approved(); held {
+		t.Fatal("new flight binding must be released")
+	}
+}
+
+type blockingTailStreamProvider struct {
+	*stubRefreshProvider
+	releaseClose chan struct{}
+}
+
+func (p *blockingTailStreamProvider) Stream(_ context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	ch := make(chan modelcall.StreamChunk, 2)
+	go func() {
+		defer close(ch)
+		ch <- modelcall.StreamChunk{
+			Content: "calling tool",
+			Done:    true,
+			Usage: modelcall.TokenUsage{
+				Present:                    true,
+				PromptTokens:               30000,
+				CompletionTokens:           50,
+				CacheCreationInputTokens:   30000,
+				CacheCreation1HInputTokens: 20000,
+			},
+		}
+		<-p.releaseClose
+	}()
+	return ch, nil
+}
+
+func TestForegroundStreamRecordsCandidateBeforeTerminalChunk(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
+	releaseClose := make(chan struct{})
+	defer close(releaseClose)
+
+	stub := &blockingTailStreamProvider{
+		stubRefreshProvider: &stubRefreshProvider{
+			id:     "anthropic-stream-order",
 			policy: testAnthropicDualTTLPolicy(),
-			completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-				if req.IsCacheRefresh() {
-					refreshSends.Add(1)
-					return &modelcall.Completion{
-						Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10000, CacheReadInputTokens: 10000},
-					}, nil
-				}
+		},
+		releaseClose: releaseClose,
+	}
+	tracker := &hostRefreshLedgerTracker{}
+	svc := &Service{
+		Capacity: NewCapacityGate(CapacityPolicy{}),
+		Refusals: providerretry.NewModelRefusalGate(),
+	}
+	svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+		Clock:           clk,
+		TickCh:          make(chan time.Time),
+		Ledger:          tracker,
+		Tracker:         tracker,
+		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		CurrentScope: func(string, string) cacherefresh.ScopeFingerprint {
+			return cacherefresh.ScopeFingerprint{ProviderID: "anthropic-stream-order", Model: "claude-sonnet-4-6"}
+		},
+		RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+		ProviderLookup: func(string) (modelcall.Provider, error) { return stub, nil },
+		Screen:         func(context.Context, modelcall.CompletionRequest) error { return nil },
+	})
+	defer func() { _ = svc.Close(context.Background()) }()
+
+	fg := svc.WrapForegroundProvider(stub)
+	stream, err := fg.Stream(ctx, makeDualTTLRefreshRequest("sess-stream-order", "coord", "claude-sonnet-4-6", "standing", "history"))
+	if err != nil {
+		t.Fatalf("Stream: %v", err)
+	}
+	var gotDone bool
+	for chunk := range stream {
+		if chunk.Done {
+			gotDone = true
+			// Inner provider channel is still open; TransferToPark MUST succeed
+			// immediately on the terminal chunk without racing channel close.
+			if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+				SessionID: "sess-stream-order",
+				AgentID:   "coord",
+				LeaseID:   "L-stream-order",
+				Triggers:  []cacherefresh.WaitTriggerKind{cacherefresh.TriggerSessionProgram},
+			}) {
+				t.Fatal("TransferToPark returned false on terminal chunk before inner stream closed")
+			}
+			break
+		}
+	}
+	if !gotDone {
+		t.Fatal("expected terminal chunk")
+	}
+	if !svc.CacheRefresh.HasActivePark("sess-stream-order", "coord") {
+		t.Fatal("expected active park after terminal-chunk TransferToPark")
+	}
+}
+
+func defaultStandingSplitScope() cacherefresh.ScopeFingerprint {
+	return cacherefresh.ScopeFingerprint{
+		ProviderID:     "anthropic-split",
+		Model:          "claude-sonnet-4-6",
+		CacheNamespace: "anthropic-split|claude-sonnet-4-6|explicit_breakpoints",
+		Route:          "https://api.anthropic.com",
+		Credential:     "gen:1|trust:remote",
+		Policy:         "rev:1|srev:1",
+		Controls:       "thinking:off",
+		Lineage:        "ord:1|seq:1",
+	}
+}
+
+func newStandingSplitStubProvider(mu *sync.Mutex, turnIdx *int, refreshSends *atomic.Int32) *stubRefreshProvider {
+	return &stubRefreshProvider{
+		id:     "anthropic-split",
+		policy: testAnthropicDualTTLPolicy(),
+		completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+			if req.IsCacheRefresh() {
+				refreshSends.Add(1)
 				return &modelcall.Completion{
-					Content: "ok",
+					Usage: modelcall.TokenUsage{Present: true, PromptTokens: 30000, CacheReadInputTokens: 30000},
+				}, nil
+			}
+			mu.Lock()
+			*turnIdx++
+			n := *turnIdx
+			mu.Unlock()
+			if n == 1 {
+				return &modelcall.Completion{
+					Content: "turn1",
 					Usage: modelcall.TokenUsage{
-						Present: true, PromptTokens: 10000,
-						CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
+						Present:                    true,
+						PromptTokens:               24000,
+						CompletionTokens:           40,
+						CacheCreationInputTokens:   24000,
+						CacheCreation1HInputTokens: 20000,
 					},
 				}, nil
-			},
-		}
+			}
+			return &modelcall.Completion{
+				Content: "turn2",
+				Usage: modelcall.TokenUsage{
+					Present:                  true,
+					PromptTokens:             30000,
+					CompletionTokens:         40,
+					CacheReadInputTokens:     24000,
+					CacheCreationInputTokens: 6000,
+				},
+			}, nil
+		},
+	}
+}
 
-		tracker := &hostRefreshLedgerTracker{}
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		svc := &Service{
-			Capacity: NewCapacityGate(CapacityPolicy{}),
-			Refusals: providerretry.NewModelRefusalGate(),
-		}
-		svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
-			Clock:           clk,
-			TickCh:          make(chan time.Time),
-			Ledger:          tracker,
-			Tracker:         tracker,
-			SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
-			ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
-			CurrentScope: func(string, string) cacherefresh.ScopeFingerprint {
-				return cacherefresh.ScopeFingerprint{ProviderID: "anthropic-supersede", Model: "claude-sonnet-4-6"}
-			},
-			RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
-			ProviderLookup: func(string) (modelcall.Provider, error) { return raw, nil },
-			Screen: func(sctx context.Context, _ modelcall.CompletionRequest) error {
-				n := screenCount.Add(1)
-				f := cacherefresh.FlightFromContext(sctx)
-				if n == 1 {
-					oldScreenBlocked <- f
-					<-releaseOldScreen
-					return nil
-				}
-				newFlight = f
-				return nil
-			},
-		})
-		defer func() { _ = svc.Close(context.Background()) }()
+func TestStandingSplitReuseInvalidationAndLineageBinding(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
 
-		fg := svc.WrapForegroundProvider(raw)
-		_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-sup", "coord", "claude-sonnet-4-6", "standing", "history-1"))
-		if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-			SessionID: "sess-sup", AgentID: "coord", LeaseID: "L-old",
-			Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
-		}) {
-			t.Fatal("expected old park transfer")
-		}
-		clk.Advance(4*time.Minute + 35*time.Second)
+	var mu sync.Mutex
+	curScope := defaultStandingSplitScope()
+	var turnIdx int
+	var refreshSends atomic.Int32
+	stub := newStandingSplitStubProvider(&mu, &turnIdx, &refreshSends)
 
-		oldDone := make(chan cacherefresh.RefreshOutcome, 1)
-		go func() {
-			oldDone <- svc.CacheRefresh.Step(ctx, "sess-sup", "coord")
-		}()
-		oldFlight := <-oldScreenBlocked
-
-		// Supersede old flight with a new foreground turn + new park lease for the SAME agent
-		// while the old flight is still blocked in screening!
-		_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-sup", "coord", "claude-sonnet-4-6", "standing", "history-2"))
-		if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-			SessionID: "sess-sup", AgentID: "coord", LeaseID: "L-new",
-			Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
-		}) {
-			t.Fatal("expected replacement park transfer")
-		}
-		clk.Advance(4*time.Minute + 35*time.Second)
-
-		// Replacement flight runs and succeeds with its own isolated FlightBinding.
-		newOut := svc.CacheRefresh.Step(ctx, "sess-sup", "coord")
-		if !newOut.Succeeded || refreshSends.Load() != 1 {
-			t.Fatalf("expected replacement flight to succeed cleanly, got out=%+v sends=%d", newOut, refreshSends.Load())
-		}
-
-		// Now unblock the superseded old flight: it MUST NOT send or disturb the replacement!
-		close(releaseOldScreen)
-		oldOut := <-oldDone
-		if oldOut.Succeeded || refreshSends.Load() != 1 {
-			t.Fatalf("superseded flight must not send or succeed, got oldOut=%+v sends=%d", oldOut, refreshSends.Load())
-		}
-		if oldFlight == newFlight || oldFlight.Gen == newFlight.Gen {
-			t.Fatal("superseded and replacement flights must have distinct FlightBindings")
-		}
-		if _, held := oldFlight.Approved(); held {
-			t.Fatal("old flight binding must be released")
-		}
-		if _, held := newFlight.Approved(); held {
-			t.Fatal("new flight binding must be released")
-		}
+	tracker := &hostRefreshLedgerTracker{}
+	svc := &Service{
+		Capacity: NewCapacityGate(CapacityPolicy{}),
+		Refusals: providerretry.NewModelRefusalGate(),
+	}
+	svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+		Clock:           clk,
+		TickCh:          make(chan time.Time),
+		Ledger:          tracker,
+		Tracker:         tracker,
+		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		CurrentScope: func(string, string) cacherefresh.ScopeFingerprint {
+			mu.Lock()
+			defer mu.Unlock()
+			return curScope
+		},
+		RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+		ProviderLookup: func(string) (modelcall.Provider, error) { return stub, nil },
+		Screen:         func(context.Context, modelcall.CompletionRequest) error { return nil },
 	})
+	defer func() { _ = svc.Close(context.Background()) }()
+
+	fg := svc.WrapForegroundProvider(stub)
+	baseTool := []tools.ToolMeta{{Name: "read_file", Description: "read"}}
+
+	seedCold := func(sessID string, baseScope cacherefresh.ScopeFingerprint) {
+		mu.Lock()
+		turnIdx = 0
+		curScope = baseScope
+		mu.Unlock()
+		req := makeDualTTLRefreshRequest(sessID, "coord", "claude-sonnet-4-6", "standing-v1", "history-1")
+		req.Tools = baseTool
+		if _, err := fg.Complete(ctx, req); err != nil {
+			t.Fatalf("cold turn (%s): %v", sessID, err)
+		}
+	}
+
+	// 1. Advancing transcript Lineage reuses standing split AND keeps parked
+	// CandidatePrefix strictly Lineage-bound.
+	seedCold("sess-lineage", curScope)
+	mu.Lock()
+	curScope.Lineage = "ord:3|seq:3"
+	mu.Unlock()
+	warmReq := makeDualTTLRefreshRequest("sess-lineage", "coord", "claude-sonnet-4-6", "standing-v1", "history-2")
+	warmReq.Tools = baseTool
+	if _, err := fg.Complete(ctx, warmReq); err != nil {
+		t.Fatalf("warm turn: %v", err)
+	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: "sess-lineage", AgentID: "coord", LeaseID: "L-lin",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected standing split reuse across advancing transcript lineage")
+	}
+	// Mutating Lineage while parked MUST suppress refresh with 0 sends.
+	mu.Lock()
+	curScope.Lineage = "ord:3|seq:99"
+	mu.Unlock()
+	clk.Advance(4*time.Minute + 35*time.Second)
+	out := svc.CacheRefresh.Step(ctx, "sess-lineage", "coord")
+	if !out.Suppressed || out.Reason != "scope_changed" || refreshSends.Load() != 0 {
+		t.Fatalf("expected parked candidate to remain lineage-bound (scope_changed, 0 sends), got out=%+v sends=%d", out, refreshSends.Load())
+	}
+
+	// 2. Credential, Policy, standing content, and Tools changes MUST each
+	// invalidate standing split reuse immediately.
+	cases := []struct {
+		name   string
+		mutate func(s *cacherefresh.ScopeFingerprint, req *modelcall.CompletionRequest)
+	}{
+		{
+			name: "credential_change",
+			mutate: func(s *cacherefresh.ScopeFingerprint, _ *modelcall.CompletionRequest) {
+				s.Credential = "gen:2|trust:remote"
+			},
+		},
+		{
+			name: "policy_change",
+			mutate: func(s *cacherefresh.ScopeFingerprint, _ *modelcall.CompletionRequest) {
+				s.Policy = "rev:2|srev:1"
+			},
+		},
+		{
+			name: "standing_content_change",
+			mutate: func(_ *cacherefresh.ScopeFingerprint, req *modelcall.CompletionRequest) {
+				req.Messages[0].Content = "standing-v2"
+			},
+		},
+		{
+			name: "tools_change",
+			mutate: func(_ *cacherefresh.ScopeFingerprint, req *modelcall.CompletionRequest) {
+				req.Tools = []tools.ToolMeta{{Name: "read_file", Description: "read"}, {Name: "write_file", Description: "write"}}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sessID := "sess-" + tc.name
+			base := cacherefresh.ScopeFingerprint{
+				ProviderID:     "anthropic-split",
+				Model:          "claude-sonnet-4-6",
+				CacheNamespace: "anthropic-split|claude-sonnet-4-6|explicit_breakpoints",
+				Route:          "https://api.anthropic.com",
+				Credential:     "gen:1|trust:remote",
+				Policy:         "rev:1|srev:1",
+				Controls:       "thinking:off",
+				Lineage:        "ord:1|seq:1",
+			}
+			seedCold(sessID, base)
+			// Consume turn 1 handoff so only a valid turn 2 candidate can arm park.
+			svc.CacheRefresh.DropHandoff(sessID, "coord")
+
+			nextScope := base
+			nextScope.Lineage = "ord:3|seq:3"
+			nextReq := makeDualTTLRefreshRequest(sessID, "coord", "claude-sonnet-4-6", "standing-v1", "history-2")
+			nextReq.Tools = baseTool
+			tc.mutate(&nextScope, &nextReq)
+			mu.Lock()
+			curScope = nextScope
+			mu.Unlock()
+			if _, err := fg.Complete(ctx, nextReq); err != nil {
+				t.Fatalf("warm turn (%s): %v", tc.name, err)
+			}
+			if svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+				SessionID: sessID, AgentID: "coord", LeaseID: "L-" + tc.name,
+				Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+			}) {
+				t.Fatalf("expected standing split invalidation on %s (TransferToPark must return false)", tc.name)
+			}
+		})
+	}
 }
