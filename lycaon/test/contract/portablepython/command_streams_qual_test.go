@@ -493,14 +493,14 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 		})
 		testutil.FailErr(t, "ExecuteCommand with broken HTTP response", err)
 		if got := hits.Load(); got != 1 {
-			t.Fatalf("server hit count = %d, want 1 (must not replay); exit=%d stopCode=%q stopMsg=%q stdout=%q stderr=%q",
-				got, resp.ExitCode, resp.StopCode, resp.StopMsg, outBuf.String(), errBuf.String())
+			t.Fatalf("server hit count = %d, want 1 (must not replay); exit=%d stop=%v stdout=%q stderr=%q",
+				got, resp.ExitCode, resp.StopReject, outBuf.String(), errBuf.String())
 		}
 		if resp.EffectCertainty != toolcontract.EffectUnknown {
-			t.Fatalf("expected EffectUnknown after broken HTTP response, got %q (exit=%d stopCode=%q stdout=%q stderr=%q)",
-				resp.EffectCertainty, resp.ExitCode, resp.StopCode, outBuf.String(), errBuf.String())
+			t.Fatalf("expected EffectUnknown after broken HTTP response, got %q (exit=%d stop=%v stdout=%q stderr=%q)",
+				resp.EffectCertainty, resp.ExitCode, resp.StopReject, outBuf.String(), errBuf.String())
 		}
-		if resp.BeforeEffect {
+		if resp.StopReject != nil && resp.StopReject.BeforeEffect {
 			t.Fatal("expected BeforeEffect=false after HTTP request reached server")
 		}
 	})

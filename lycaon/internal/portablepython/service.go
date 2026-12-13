@@ -667,7 +667,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	inv.Limits, inv.Workspace = limits, overlay
 	inv.Observer, inv.StopLatch = observer, stopLatch
 	inv.ExtraSysMounts = map[string]experimentalsys.FS{GuestHTTPBridgeMount: httpBridgeFS}
-	inv.HTTPBridgePath = GuestHTTPBridgeMount
+	inv.HTTPBridgePath = GuestHTTPBridgePath
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
