@@ -35,14 +35,6 @@ const (
 	EgressDirectIP
 )
 
-// SocketGrant is one host-approved exact AF_UNIX connect literal.
-type SocketGrant struct {
-	ApprovedPath string
-	ResolvedPath string
-	Binding      socketref.Binding `json:"socket_binding,omitempty,omitzero"`
-	socketGrantPlatform
-}
-
 // SocketGrantDropReason is a stable machine reason a grant was not applied.
 type SocketGrantDropReason string
 

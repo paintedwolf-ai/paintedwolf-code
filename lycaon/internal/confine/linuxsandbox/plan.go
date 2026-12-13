@@ -268,6 +268,7 @@ func (p Plan) Validate() error {
 	if len(n.SocketGrants) > 8 {
 		return &Unsupported{Code: UnsupportedNetworkGrant, Detail: "too many socket references"}
 	}
+	n.networkTestHooks.ensureInitialized()
 	seenSockets := make(map[string]bool)
 	seenFDs := make(map[int]bool)
 	credentialRead := false

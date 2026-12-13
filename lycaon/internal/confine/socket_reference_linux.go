@@ -17,7 +17,11 @@ import (
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
-type socketGrantPlatform struct {
+// SocketGrant is one host-approved exact AF_UNIX connect literal.
+type SocketGrant struct {
+	ApprovedPath   string
+	ResolvedPath   string
+	Binding        socketref.Binding `json:"socket_binding,omitempty,omitzero"`
 	credentialRead bool
 }
 
@@ -44,7 +48,7 @@ func prepareCredentialSocket(c Confinement) (Confinement, func(), error) {
 		}
 	}
 	if !found {
-		c.SocketGrants = append(c.SocketGrants, SocketGrant{ApprovedPath: path, ResolvedPath: path, Binding: lease.Binding(), socketGrantPlatform: socketGrantPlatform{credentialRead: true}})
+		c.SocketGrants = append(c.SocketGrants, SocketGrant{ApprovedPath: path, ResolvedPath: path, Binding: lease.Binding(), credentialRead: true})
 	}
 	if len(c.SocketGrants) > MaxSocketGrants {
 		lease.Close()

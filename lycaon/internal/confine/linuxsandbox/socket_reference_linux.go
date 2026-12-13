@@ -19,6 +19,8 @@ type networkTestHooks struct {
 	beforeSocketConnect func()
 }
 
+func (networkTestHooks) ensureInitialized() {}
+
 // OwnSocketReferences validates the outer helper's inherited destinations and
 // prevents their inheritance by the inner helper or target.
 func OwnSocketReferences(plan Plan) (func(), error) {

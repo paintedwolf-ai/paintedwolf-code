@@ -5,6 +5,7 @@ package pythonnative
 import (
 	"bytes"
 	"context"
+	"errors"
 	"time"
 
 	execpkg "github.com/lycaon/lycaon/internal/exec"
@@ -16,7 +17,7 @@ const codesignTimeout = 30 * time.Second
 // and returns combined stdout/stderr output.
 func RunCodesign(ctx context.Context, args ...string) ([]byte, error) {
 	if ctx == nil {
-		ctx = context.Background()
+		return nil, errors.New("codesign verification requires a non-nil context")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

@@ -3,3 +3,5 @@
 package linuxsandbox
 
 type networkTestHooks struct{}
+
+func (networkTestHooks) ensureInitialized() {}
