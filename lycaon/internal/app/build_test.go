@@ -478,7 +478,7 @@ func TestWireCacheRefreshProductionStartup(t *testing.T) {
 	database := testdbfixture.Open(t, "wire-cache-refresh.db")
 	svc, err := llm.NewService(t.Context(), nil, nil)
 	testutil.FailErr(t, "new llm service", err)
-	t.Cleanup(func() { _ = svc.Close(context.Background()) })
+	t.Cleanup(func() { closeServiceBounded(t, svc) })
 
 	tracker := cost.NewSQLTracker(database, cost.NoopPricer{})
 	coordRT := &coordinator.Runtime{}
@@ -574,6 +574,12 @@ func TestCacheRefreshHeadroomGuardConcurrencyAndFailClosed(t *testing.T) {
 	if _, okB := guard.ReserveHeadroom(childB.ID, 600_000_000); okB {
 		t.Fatal("expected post-settlement reservation ($0.50 settled + $0.60 > $1.00) to be refused")
 	}
+	rootSum, err := tracker.Summary(t.Context(), wire.CostScopeSession, rootSess.ID, "")
+	testutil.FailErr(t, "root spend summary after refresh settlement", err)
+	if rootSum.EstimatedNanoUsd != settledCost || rootSum.Workers.TaskCount != 0 ||
+		rootSum.Coordinator.EstimatedNanoUsd+rootSum.Workers.EstimatedNanoUsd+rootSum.Summarizer.EstimatedNanoUsd != rootSum.EstimatedNanoUsd {
+		t.Fatalf("unexpected root summary after child refresh settlement: %+v", rootSum)
+	}
 	// Smaller reservation ($0.40) fits ($0.50 + $0.40 <= $1.00).
 	relB, okB := guard.ReserveHeadroom(childB.ID, 400_000_000)
 	if !okB {
@@ -655,11 +661,7 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 
 	svc, err := llm.NewService(t.Context(), nil, nil)
 	testutil.FailErr(t, "new llm service", err)
-	t.Cleanup(func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = svc.Close(closeCtx)
-	})
+	t.Cleanup(func() { closeServiceBounded(t, svc) })
 	testutil.FailErr(t, "put catalog entry", svc.Catalog.Put(llm.ProviderEntry{
 		ID: "anthropic-live", Kind: "anthropic", BaseURL: srv.URL,
 	}))
@@ -919,11 +921,7 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 
 	svc, err := llm.NewService(t.Context(), nil, nil)
 	testutil.FailErr(t, "new llm service", err)
-	t.Cleanup(func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = svc.Close(closeCtx)
-	})
+	t.Cleanup(func() { closeServiceBounded(t, svc) })
 	testutil.FailErr(t, "put catalog entry", svc.Catalog.Put(llm.ProviderEntry{
 		ID: "anthropic-e2e", Kind: "anthropic", BaseURL: srv.URL,
 	}))
@@ -1188,11 +1186,7 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 
 	svc, err := llm.NewService(t.Context(), nil, nil)
 	testutil.FailErr(t, "new llm service", err)
-	t.Cleanup(func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = svc.Close(closeCtx)
-	})
+	t.Cleanup(func() { closeServiceBounded(t, svc) })
 	testutil.FailErr(t, "put catalog entry", svc.Catalog.Put(llm.ProviderEntry{
 		ID: "anthropic-coord", Kind: "anthropic", BaseURL: srv.URL,
 	}))
@@ -1299,6 +1293,11 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	waitCtx, cancelWait := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancelWait()
 	loopRef.Turns.WaitForAsyncTurns(waitCtx)
+	if waitCtx.Err() != nil {
+		buf := make([]byte, 64*1024)
+		n := runtime.Stack(buf, true)
+		t.Fatalf("WaitForAsyncTurns required forced cancellation (%v); stacks:\n%s", waitCtx.Err(), buf[:n])
+	}
 
 	// 4a. Inspect actual resumed Turn 2 wire payload: paired tool_use + tool_result, no extra assistant turn.
 	wireMu.Lock()
@@ -1389,6 +1388,17 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	}
 }
 
+func closeServiceBounded(t *testing.T, svc *llm.Service) {
+	t.Helper()
+	closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := svc.Close(closeCtx); err != nil {
+		buf := make([]byte, 64*1024)
+		n := runtime.Stack(buf, true)
+		t.Errorf("svc.Close failed: %v\nstacks:\n%s", err, buf[:n])
+	}
+}
+
 func waitForBounded(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -1397,7 +1407,9 @@ func waitForBounded(t *testing.T, timeout time.Duration, desc string, cond func(
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %v waiting for %s", timeout, desc)
+			buf := make([]byte, 64*1024)
+			n := runtime.Stack(buf, true)
+			t.Fatalf("timed out after %v waiting for %s\nstacks:\n%s", timeout, desc, buf[:n])
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

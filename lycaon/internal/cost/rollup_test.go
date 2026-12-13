@@ -300,3 +300,150 @@ func TestProjectReportPartitionsCurrentUtilitiesAndRetiredSessions(t *testing.T)
 		t.Fatalf("project total %v does not reconcile with lanes %v", report.Summary.EstimatedNanoUsd, parts)
 	}
 }
+
+func assertCostSummaryReconciles(t *testing.T, label string, s api.CostSummary) {
+	t.Helper()
+	wantNano := s.Coordinator.EstimatedNanoUsd + s.Workers.EstimatedNanoUsd + s.Summarizer.EstimatedNanoUsd
+	if s.EstimatedNanoUsd != wantNano {
+		t.Fatalf("%s: total nano %d != coordinator+workers+summarizer %d", label, s.EstimatedNanoUsd, wantNano)
+	}
+	wantPrompt := s.Coordinator.TokenTotals.Prompt + s.Workers.TokenTotals.Prompt + s.Summarizer.TokenTotals.Prompt
+	wantCompletion := s.Coordinator.TokenTotals.Completion + s.Workers.TokenTotals.Completion + s.Summarizer.TokenTotals.Completion
+	wantCacheRead := s.Coordinator.TokenTotals.CacheRead + s.Workers.TokenTotals.CacheRead + s.Summarizer.TokenTotals.CacheRead
+	wantCacheWrite := s.Coordinator.TokenTotals.CacheWrite + s.Workers.TokenTotals.CacheWrite + s.Summarizer.TokenTotals.CacheWrite
+	if s.TokenTotals.Prompt != wantPrompt || s.TokenTotals.Completion != wantCompletion ||
+		s.TokenTotals.CacheRead != wantCacheRead || s.TokenTotals.CacheWrite != wantCacheWrite {
+		t.Fatalf("%s: token totals %+v do not reconcile with buckets", label, s.TokenTotals)
+	}
+}
+
+func TestCostSummaryAndProjectReportCacheRefreshMixedCallers(t *testing.T) {
+	tracker, sqlDB := newTestTracker(t, nil)
+	ctx := context.Background()
+	projectID := "project-refresh"
+	rootID := "root-sess"
+	childID := "child-sess"
+	testdbseed.InsertSession(t, sqlDB, rootID, projectID)
+	testdbseed.InsertSession(t, sqlDB, childID, projectID)
+	_, err := sqlDB.ExecContext(ctx, `UPDATE sessions SET parent_session_id = ? WHERE id = ?`, rootID, childID)
+	testutil.FailErr(t, "link child session", err)
+
+	for _, evt := range []UsageEvent{
+		{
+			SessionID: rootID, ProjectID: projectID, Caller: CallerCoordinator,
+			PromptTokens: 1000, CompletionTokens: 100, EstimatedNanoUSD: usd(0.40),
+		},
+		{
+			SessionID: childID, ParentSessionID: rootID, ProjectID: projectID, Caller: CallerWorker,
+			PromptTokens: 500, CompletionTokens: 50, EstimatedNanoUSD: usd(0.10),
+		},
+		{
+			SessionID: rootID, ProjectID: projectID, Caller: CallerSummarizer,
+			PromptTokens: 200, CompletionTokens: 20, EstimatedNanoUSD: usd(0.02),
+		},
+		{
+			SessionID: rootID, ProjectID: projectID, Caller: CallerCacheRefresh,
+			CacheReadInputTokens: 4000, CacheSavingsNanoUSD: 1_000_000, EstimatedNanoUSD: usd(0.03),
+		},
+		{
+			SessionID: childID, ParentSessionID: rootID, ProjectID: projectID, Caller: CallerCacheRefresh,
+			CacheReadInputTokens: 6000, CacheSavingsNanoUSD: 2_000_000, EstimatedNanoUSD: usd(0.05),
+		},
+	} {
+		testutil.FailErr(t, "RecordUsage", tracker.RecordUsage(ctx, evt))
+	}
+
+	// Root session summary: every priced refresh contributes once without inflating worker task count.
+	rootSummary, err := tracker.Summary(ctx, api.CostScopeSession, rootID, "")
+	testutil.FailErr(t, "root session summary", err)
+	assertCostSummaryReconciles(t, "root session", rootSummary)
+	if rootSummary.EstimatedNanoUsd != 600_000_000 {
+		t.Fatalf("root total = %d want 600_000_000", rootSummary.EstimatedNanoUsd)
+	}
+	if rootSummary.Coordinator.EstimatedNanoUsd != 400_000_000 ||
+		rootSummary.Workers.EstimatedNanoUsd != 100_000_000 ||
+		rootSummary.Summarizer.EstimatedNanoUsd != 100_000_000 {
+		t.Fatalf("unexpected root buckets: coord=%d workers=%d util=%d",
+			rootSummary.Coordinator.EstimatedNanoUsd, rootSummary.Workers.EstimatedNanoUsd, rootSummary.Summarizer.EstimatedNanoUsd)
+	}
+	if rootSummary.Workers.TaskCount != 1 {
+		t.Fatalf("worker task_count = %d want 1 (cache_refresh must not inflate worker count)", rootSummary.Workers.TaskCount)
+	}
+	if rootSummary.TokenTotals.CacheRead != 10000 {
+		t.Fatalf("root cache_read = %d want 10000", rootSummary.TokenTotals.CacheRead)
+	}
+	if rootSummary.EstimateCoverage != api.CostEstimateComplete {
+		t.Fatalf("root coverage = %s want complete", rootSummary.EstimateCoverage)
+	}
+
+	// Child session summary: child refresh contributes once and reconciles cleanly.
+	childSummary, err := tracker.Summary(ctx, api.CostScopeSession, childID, "")
+	testutil.FailErr(t, "child session summary", err)
+	assertCostSummaryReconciles(t, "child session", childSummary)
+	if childSummary.EstimatedNanoUsd != 50_000_000 || childSummary.Workers.TaskCount != 0 {
+		t.Fatalf("child summary = %+v want 50_000_000 and 0 worker tasks", childSummary)
+	}
+
+	// Project report: root session and project total include each refresh exactly once.
+	report, err := tracker.ProjectReport(ctx, projectID, ReportQuery{})
+	testutil.FailErr(t, "ProjectReport", err)
+	assertCostSummaryReconciles(t, "project summary", report.Summary)
+	if report.Summary.EstimatedNanoUsd != 600_000_000 {
+		t.Fatalf("project total = %d want 600_000_000", report.Summary.EstimatedNanoUsd)
+	}
+	if len(report.Sessions) != 1 || report.Sessions[0].Cost.EstimatedNanoUsd != 600_000_000 {
+		t.Fatalf("project sessions = %+v want single root at 600_000_000", report.Sessions)
+	}
+	assertCostSummaryReconciles(t, "project session row", report.Sessions[0].Cost)
+	if report.Sessions[0].Cost.Workers.TaskCount != 1 {
+		t.Fatalf("project session worker task_count = %d want 1", report.Sessions[0].Cost.Workers.TaskCount)
+	}
+}
+
+func TestCostSummaryCacheRefreshUnpricedAndUnknown(t *testing.T) {
+	tracker, _ := newTestTracker(t, nil)
+	ctx := context.Background()
+
+	// Case A: Unpriced cache_refresh alone is reported as unpriced (not $0 priced).
+	sessUnpriced := "sess-refresh-unpriced"
+	testutil.FailErr(t, "record unpriced refresh", tracker.RecordUsage(ctx, UsageEvent{
+		SessionID: sessUnpriced, Caller: CallerCacheRefresh,
+		PromptTokens: 200, CompletionTokens: 0, Unpriced: true,
+	}))
+	sumA, err := tracker.Summary(ctx, api.CostScopeSession, sessUnpriced, "")
+	testutil.FailErr(t, "summary unpriced", err)
+	assertCostSummaryReconciles(t, "unpriced refresh", sumA)
+	if sumA.EstimateCoverage != api.CostEstimateUnpriced || sumA.Priced() || sumA.UnpricedTokens != 200 || sumA.EstimatedNanoUsd != 0 {
+		t.Fatalf("unpriced refresh summary = %+v want unpriced with 200 unpriced tokens", sumA)
+	}
+
+	// Case B: Priced coordinator + unpriced cache_refresh reports lower_bound without corrupting priced USD.
+	testutil.FailErr(t, "record priced coord", tracker.RecordUsage(ctx, UsageEvent{
+		SessionID: sessUnpriced, Caller: CallerCoordinator,
+		PromptTokens: 100, CompletionTokens: 20, EstimatedNanoUSD: usd(0.25),
+	}))
+	sumB, err := tracker.Summary(ctx, api.CostScopeSession, sessUnpriced, "")
+	testutil.FailErr(t, "summary mixed", err)
+	assertCostSummaryReconciles(t, "mixed refresh", sumB)
+	if sumB.EstimateCoverage != api.CostEstimateLowerBound || sumB.EstimatedNanoUsd != 250_000_000 || sumB.UnpricedTokens != 200 {
+		t.Fatalf("mixed refresh summary = %+v want lower_bound $0.25 + 200 unpriced", sumB)
+	}
+
+	// Case C: Unknown charged cache_refresh call surfaces in unknown counts and lower_bound coverage.
+	sessUnknown := "sess-refresh-unknown"
+	testutil.FailErr(t, "record priced coord", tracker.RecordUsage(ctx, UsageEvent{
+		SessionID: sessUnknown, Caller: CallerCoordinator,
+		PromptTokens: 100, EstimatedNanoUSD: usd(0.10),
+	}))
+	testutil.FailErr(t, "begin unknown refresh", tracker.BeginCall(ctx, UsageEvent{
+		ID: "call-refresh-unknown", SessionID: sessUnknown,
+		ProviderID: "anthropic", Model: "claude-sonnet-4-6", Caller: CallerCacheRefresh,
+	}))
+	testutil.FailErr(t, "mark unknown refresh", tracker.MarkCallUnknown(ctx, "call-refresh-unknown"))
+	sumC, err := tracker.Summary(ctx, api.CostScopeSession, sessUnknown, "")
+	testutil.FailErr(t, "summary unknown", err)
+	assertCostSummaryReconciles(t, "unknown refresh", sumC)
+	if sumC.EstimateCoverage != api.CostEstimateLowerBound || sumC.UnknownCalls != 1 || sumC.UnknownChargedCalls != 1 || sumC.EstimatedNanoUsd != 100_000_000 {
+		t.Fatalf("unknown refresh summary = %+v want lower_bound with 1 unknown charged call and $0.10", sumC)
+	}
+}

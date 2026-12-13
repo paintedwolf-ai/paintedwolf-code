@@ -17,24 +17,21 @@ type UnknownCalls struct {
 
 // buildCostSummary totals rows already attributed by the query.
 func buildCostSummary(evts []UsageEvent, unknown UnknownCalls) api.CostSummary {
-	var coordEvents, workerEvents, summarizerEvents, refreshEvents []UsageEvent
+	var coordEvents, workerEvents, summarizerEvents []UsageEvent
 	for _, evt := range evts {
 		switch normalizeCaller(evt.Caller) {
 		case CallerCoordinator:
 			coordEvents = append(coordEvents, evt)
-		case CallerSummarizer:
+		case CallerSummarizer, CallerCacheRefresh:
 			summarizerEvents = append(summarizerEvents, evt)
 		case CallerWorker:
 			workerEvents = append(workerEvents, evt)
-		case CallerCacheRefresh:
-			refreshEvents = append(refreshEvents, evt)
 		}
 	}
 	coordinator := breakdownFromEvents(coordEvents)
 	workers := breakdownFromEvents(workerEvents)
 	summarizer := breakdownFromEvents(summarizerEvents)
-	refresh := breakdownFromEvents(refreshEvents)
-	total := mergeBreakdowns(coordinator, workers, summarizer, refresh)
+	total := mergeBreakdowns(coordinator, workers, summarizer)
 
 	out := api.CostSummary{
 		EstimatedNanoUsd: total.EstimatedNanoUsd,
@@ -44,7 +41,7 @@ func buildCostSummary(evts []UsageEvent, unknown UnknownCalls) api.CostSummary {
 		Summarizer:       summarizer,
 		CacheSavings:     total.CacheSavings,
 	}
-	allEvents := append(append(append(append([]UsageEvent{}, coordEvents...), workerEvents...), summarizerEvents...), refreshEvents...)
+	allEvents := append(append(append([]UsageEvent{}, coordEvents...), workerEvents...), summarizerEvents...)
 	applyPricingProvenance(&out, allEvents)
 	out.UnpricedTokens = unpricedTokens(allEvents)
 	out.UnknownCalls = unknown.Total
