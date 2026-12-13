@@ -2,7 +2,6 @@ package gitcmd
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -295,10 +294,10 @@ func TestMergeAutostashAuthorizationAndStashPopPrecondition(t *testing.T) {
 	_, _ = runBundledGit(t, oracle, "stash", "push", "-u", "-m", "regular-stash")
 
 	writeBoth(t, h, oracle, "local.txt", "dirty-local\n")
-	denied := errors.New("review denied")
+	denied := &toolrejection.ToolReject{Code: "FILE_CHANGE_DENIED", Data: map[string]any{"reason": "review_denied"}}
 	h.tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return denied }
 	blocked := h.exec("git", "merge", "--autostash", "--no-ff", "-m", "Merge feature", "feature")
-	if !errors.Is(blocked.err, denied) || blocked.result.EffectCertainty != toolcontract.NoEffect {
+	if reject := toolrejection.AsToolReject(blocked.err); reject == nil || reject.Code != "FILE_CHANGE_DENIED" || blocked.result.EffectCertainty != toolcontract.NoEffect {
 		t.Fatalf("expected review denial with NoEffect, got %+v err=%v", blocked.result, blocked.err)
 	}
 	h.tc.Files.FileChangeReview = nil

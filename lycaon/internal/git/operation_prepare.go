@@ -216,6 +216,12 @@ func (p *preparedOperation) prepareScratch(ctx context.Context, repo gitrepo.Rep
 				return err
 			}
 		}
+	} else if p.result.Before.Head != "" {
+		if err := writeScratchRef(scratch, "HEAD", p.result.Before.Head); err != nil {
+			if _, err := restoreGit(ctx, scratch, p.opts, "update-ref", "--no-deref", "HEAD", p.result.Before.Head); err != nil {
+				return err
+			}
+		}
 	}
 	for ref, oid := range p.refs {
 		if strings.HasPrefix(ref, "refs/heads/") && oid != "" {
