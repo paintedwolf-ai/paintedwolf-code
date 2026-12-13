@@ -38,8 +38,7 @@ func TestVertexSystemToolsAndCoalescedMessagesProvenanceIsolation(t *testing.T) 
 			},
 		}
 		attachWireProvenance(&req)
-		sys, contents, err := ProjectMessages(req.Messages, nil)
-		testutil.FailErr(t, "ProjectMessages", err)
+		sys, contents := ProjectMessages(req.Messages, false, "")
 		wire := Request{
 			SystemInstruction: sys,
 			Contents:          contents,
