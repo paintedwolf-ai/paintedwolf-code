@@ -24,18 +24,9 @@ and the scripts it names; this page explains why they are shaped that way.
 | Performance | `cmd/lycaon-perf`, Go benchmarks | Resource stability, recovery and bounded work at scale; latency is reported, not gated |
 | Coordinator benchmark | `scripts/coordinator-benchmark/` | Opt-in paid runs of candidate models, graded on environment outcomes ([coordinator benchmark](coordinator-benchmark.md)) |
 
-A test belongs in the cheapest layer that can prove its promise. A repository
-scan must not stand in for behavior, and an end-to-end journey must not prove a
-parser branch: the first passes while the behavior is broken, the second makes
-every edit wait on a slow tier and fails far from the cause.
+A test belongs in the cheapest layer that can prove its promise. Do not use a repository scan in place of behavior or an end-to-end journey for a parser branch.
 
-The OpenAPI tree under `docs/openapi/**` is the hand-edited wire source. Contract
-tests check it against generated Go and TypeScript in both directions: every
-JSON-tagged `pkg/api` struct tri-syncs with a spec schema and a `types.ts`
-schema or claims a reasoned exemption, and every spec object schema has a Go
-wire type. Every spec definition must also be reachable from `root.yaml`,
-because unreferenced source never enters the bundle, so bundle drift,
-`codegen:den-types` and the tri-sync would all be blind to it.
+The OpenAPI tree under `docs/openapi/**` is the hand-edited wire source. Contract tests verify bidirectional tri-sync between spec schemas, generated Go `pkg/api` structs and `types.ts` (or a reasoned exemption), and require every spec definition to be reachable from `root.yaml` so unreferenced sources cannot hide drift.
 
 ```mermaid
 flowchart LR
@@ -81,11 +72,15 @@ flowchart LR
 - **Fix causes.** No test is parked, retried or labelled flaky; a deterministic
   failure is fixed in the product or the test.
 
+### Prompt-cache qualification
+
+Prompt-cache contracts are qualified offline on deterministic serialized wire captures, an independent workload oracle and a sourced provider cache simulator (`lycaon/test/promptcachesim`, `lycaon/test/wiring/promptcache`), never by live-model spend gates. Source correctness, physical reuse and exact rational input pricing are asserted independently; missing rates stay unpriced rather than zeroed, and modeled input cost is reported separately from observed billed usage and output cost. Retained unit and contract coverage (standing-key reflection, adapter grammar and legal-boundary examples, provider preparation failure paths, constrained-window mechanics and replay behavior) stays enforced alongside fault-injection and paired baseline-vs-candidate comparisons.
+
 ### Engine work counts
 
-Performance cases judge countable work, not elapsed time or rates. The engine counts the work it starts in named monotonic families (process launches, store statements, source change batches, scans, catalog walks, API requests, waited admissions, startup tasks, model discovery), served at `GET /v1/diagnostics/work` and, for a profile that sets `diagnostics.work_snapshot: true`, written to an owner-only `engine-work.json` once per batch of counted changes. Fixed-period loops count their wakes and declare their period and statements per wake, so idle store work must equal the declared loops' wakes times their declared statements, and nothing else counts.
+Performance cases judge countable work, not elapsed time or rates. The engine counts started work in named monotonic families (process launches, store statements, source change batches, scans, catalog walks, API requests, waited admissions, startup tasks, model discovery) at `GET /v1/diagnostics/work` and, when `diagnostics.work_snapshot: true`, writes `engine-work.json` per batch. Fixed-period loops declare their period and statements per wake so idle store work equals wakes times declared statements.
 
-Blocking waits and poll iterations count against the API operation, startup, or session turn that waits. Detached catalog refreshes and model discovery count their own work. The `blocking_waits` family counts a lease, lock, catalog build, watcher drain, or listing that blocked the caller. The `poll_iterations` family counts each recheck after a sleep. The `declared_waits` gauge bounds designed waits per operation, and performance cases require zero polls.
+Blocking waits (`blocking_waits`) and polls (`poll_iterations`) count against the waiting API operation, startup or turn; detached catalog refreshes and model discovery count their own work. `declared_waits` bounds designed waits per operation, and performance cases require zero polls.
 
 ## Shared test infrastructure
 
