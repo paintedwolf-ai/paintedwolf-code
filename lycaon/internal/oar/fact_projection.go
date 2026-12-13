@@ -53,7 +53,7 @@ func activationWithDeclaration(gc *GuardContext, decl *EngineDeclaration) (map[s
 			out[name] = value
 		}
 		for name, value := range gc.Published {
-			if reservedReview[name] {
+			if reservedReview[name] || name == SessionRoleFactName {
 				continue
 			}
 			out[name] = value
@@ -84,8 +84,11 @@ func activationWithDeclaration(gc *GuardContext, decl *EngineDeclaration) (map[s
 		if len(gc.Refusals.RefusedOwnSocketPaths) > 0 || len(gc.Refusals.OwnSocketReferences) > 0 {
 			oarcopy.PublishOwnSocketReferences(out, gc.Refusals.RefusedOwnSocketPaths, gc.Refusals.OwnSocketReferences)
 		}
-		// Migrated typed review refusal facts run after all generic/diagnostic projection stages
+		// Migrated typed bindings run after all generic/diagnostic projection stages
 		// so subsequent projection cannot overwrite reserved migrated names.
+		if err := publishTypedSessionRoleFact(gc, decl, out); err != nil {
+			return out, err
+		}
 		if err := publishTypedReviewFacts(gc, decl, reservedReview, out); err != nil {
 			return out, err
 		}
@@ -144,7 +147,6 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"session_mode":                        gc.Session.SessionMode,
 		"ask_worker_writes":                   gc.Workers.AskWorkerWrites,
 		"surface":                             gc.Session.Surface,
-		"session_role":                        gc.Session.Role,
 		"scratch_available":                   gc.Session.ScratchAvailable,
 		"workers_idle":                        gc.Workers.WorkersIdle,
 		"worker_spawn_blocked":                gc.Workers.WorkerSpawnBlocked,

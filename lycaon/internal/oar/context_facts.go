@@ -26,22 +26,6 @@ type InvocationFacts struct {
 	HTTPRequestLoopbackOtherSession bool
 }
 
-// Session roles published as the session_role fact. A session with a parent
-// session is a worker leg; every other identified session is a coordinator.
-const (
-	SessionRoleCoordinator = "coordinator"
-	SessionRoleWorker      = "worker"
-)
-
-// SessionRoleFor is the role of an identified session, decided by its parent
-// link alone.
-func SessionRoleFor(workerLeg bool) string {
-	if workerLeg {
-		return SessionRoleWorker
-	}
-	return SessionRoleCoordinator
-}
-
 type SessionFacts struct {
 	// UnpublishedToolTextPending holds a carrier's text with no later note this intent.
 	UnpublishedToolTextPending bool
@@ -59,7 +43,6 @@ type SessionFacts struct {
 	SessionPosture           string
 	SessionMode              string
 	Surface                  string
-	Role                     string
 	Phase                    string
 	WorkerLeg                bool
 	SurfaceMayFinish         bool

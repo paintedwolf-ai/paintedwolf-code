@@ -83,6 +83,7 @@ func buildHostBindingRegistrations(
 ) ([]BindingRegistration, error) {
 	var regs []BindingRegistration
 	regs = append(regs, engineIdentityRegistrations(env)...)
+	regs = append(regs, SessionRoleBindingRegistrations(env)...)
 	reviewRegs, err := reviewDetailRegistrations(decl, env)
 	if err != nil {
 		return nil, err
@@ -105,7 +106,6 @@ func engineIdentityRegistrations(env *oarcore.Environment) []BindingRegistration
 		{"same_call_run", SourceEngineCounter, "github.com/lycaon/lycaon/internal/oar.CounterStore", CaptureEngineCounter},
 		{"paintedwolf.anchor", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.publishOccurrenceAnchor", CaptureOccurrence},
 		{"paintedwolf.rejection_code", SourceTypedEvent, "github.com/lycaon/lycaon/internal/toolfeedback.ApplyToolRejectObservations", CaptureOccurrence},
-		{"paintedwolf.session_role", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.GuardContext", CaptureOccurrence},
 		{"paintedwolf.tool_profile", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.GuardContext", CaptureOccurrence},
 		{"paintedwolf.session_posture", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.GuardContext", CaptureOccurrence},
 		{"paintedwolf.principal", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.GuardContext", CaptureOccurrence},
@@ -311,7 +311,7 @@ func publishTypedReviewFacts(gc *GuardContext, decl *EngineDeclaration, reserved
 	}
 	pub, err := bindings.NewPublisher(EvaluationContext{
 		Anchor:      gc.Anchor,
-		SessionRole: gc.Session.Role,
+		SessionRole: gc.SessionRole(),
 		Guard:       gc,
 	})
 	if err != nil {

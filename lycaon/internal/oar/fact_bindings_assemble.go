@@ -276,7 +276,7 @@ func normalizeSessionRoles(name string, roles []string) ([]string, error) {
 	out := make([]string, 0, len(roles))
 	for _, raw := range roles {
 		role := strings.TrimSpace(raw)
-		if !validSessionRoles[role] {
+		if !IsValidSessionRole(role) {
 			return nil, fmt.Errorf("oar binding %s: invalid session role %q", name, raw)
 		}
 		if !seen[role] {

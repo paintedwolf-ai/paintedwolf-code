@@ -88,7 +88,10 @@ type GuardContext struct {
 	// ReviewObservation carries authoritative review refusal facts projected by the
 	// review producer, isolated from generic ObservationData and Published maps.
 	ReviewObservation *ReviewObservation
-	capturedDecl      *EngineDeclaration
+	// SessionRoleObservation carries the authoritative session role projected by
+	// the session-role producer, isolated from generic ObservationData and Published maps.
+	SessionRoleObservation *SessionRoleObservation
+	capturedDecl           *EngineDeclaration
 }
 
 // ReviewObservation is a sealed carrier of authoritative review refusal facts bound to
@@ -322,6 +325,6 @@ func (gc *GuardContext) DeriveToolClassFacts() {
 		gc.Invocation.ToolPayloadChunkable = false
 	}
 	if gc.Session.PermissionProfile == "" {
-		gc.Session.PermissionProfile = gc.Session.Role
+		gc.Session.PermissionProfile = gc.SessionRole()
 	}
 }

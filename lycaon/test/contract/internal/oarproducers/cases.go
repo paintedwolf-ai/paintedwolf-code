@@ -857,7 +857,7 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 	case entryBlock:
 		_, _, _ = h.Policy.Block(cctx, o.rule.Anchor, sess, o.tool, nil, func(gc *oar.GuardContext) error {
 			if o.rule.Anchor == oar.AnchorWorkerReportCheck && o.recipient == RecipientWorker {
-				gc.Session.Role, gc.Session.WorkerLeg = RecipientWorker, true
+				gc.ObserveWorkerSessionRole()
 			}
 			for _, fv := range o.fields {
 				if fv.f != nil {

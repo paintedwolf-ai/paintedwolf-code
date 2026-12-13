@@ -130,9 +130,9 @@ func rejectDataFor(gc *GuardContext, code string) map[string]any {
 	if _, ok := out["tool"]; !ok && gc.Invocation.Tool != "" {
 		out["tool"] = gc.Invocation.Tool
 	}
-	if gc.Session.Role != "" {
+	if role := gc.SessionRole(); role != "" {
 		if _, ok := out["profile"]; !ok {
-			out["profile"] = gc.Session.Role
+			out["profile"] = role
 		}
 	}
 	out["worker_leg"] = gc.Session.WorkerLeg
