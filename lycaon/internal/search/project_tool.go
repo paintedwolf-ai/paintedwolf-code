@@ -78,7 +78,7 @@ func rawToolResultRows(projectID, sessionID string, msg api.Message, toolName, r
 		path = toolCallPath(msg.ToolResult.ToolArgs)
 	}
 	defaultSnippet := truncateSnippet(content, 2000)
-	specs := extractToolHandleSpecs(msg.EvidenceHandles, path, defaultSnippet, content, !toolcontract.ProgramResultTool(toolName))
+	specs := extractToolHandleSpecs(msg.EvidenceHandles, path, defaultSnippet, content, !toolcontract.IsClass(toolName, toolcontract.ClassProgramExecution))
 	rows := make([]IndexRow, 0, len(specs))
 	for _, spec := range specs {
 		suffix := "result"
