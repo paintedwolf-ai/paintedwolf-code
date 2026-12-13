@@ -39,7 +39,6 @@ type ww07DispatchedRun struct {
 }
 
 type ww07StandingHarness struct {
-	dbPath    string
 	t         *testing.T
 	store     *Store
 	engine    *StandingEngine
@@ -62,8 +61,7 @@ type ww07StandingHarness struct {
 
 func newWW07StandingHarness(t *testing.T, start time.Time) *ww07StandingHarness {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "ww07-standing.db")
-	sqlDB := testdbfixture.OpenPath(t, dbPath)
+	sqlDB := testdbfixture.Open(t, "ww07-standing.db")
 	projectID := testdbseed.DefaultProjectID
 	testdbseed.InsertSession(t, sqlDB, "chat-1", projectID)
 	ownerID := testdbseed.OwnerID(t, sqlDB)
@@ -81,7 +79,6 @@ func newWW07StandingHarness(t *testing.T, start time.Time) *ww07StandingHarness 
 	clock := newWW02ManualClock(start)
 
 	h := &ww07StandingHarness{
-		dbPath:        dbPath,
 		t:             t,
 		db:            sqlDB,
 		clock:         clock,
