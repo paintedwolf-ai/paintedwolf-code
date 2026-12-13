@@ -26,11 +26,14 @@ type RecordContinuation struct {
 }
 
 // RecordResult carries a dispatched record view response or help payload.
+// Views with multiple independent cursors (such as worker.history before and
+// before_round) also populate NextRequests keyed by cursor dimension.
 type RecordResult struct {
-	View        string              `json:"view"`
-	Status      string              `json:"status,omitempty"`
-	Data        any                 `json:"data,omitempty"`
-	NextRequest *RecordContinuation `json:"next_request,omitempty"`
+	View         string                         `json:"view"`
+	Status       string                         `json:"status,omitempty"`
+	Data         any                            `json:"data,omitempty"`
+	NextRequest  *RecordContinuation            `json:"next_request,omitempty"`
+	NextRequests map[string]*RecordContinuation `json:"next_requests,omitempty"`
 }
 
 // RecordAuthorizer decides whether caller may discover or invoke a record view.
@@ -289,10 +292,11 @@ func (r *RecordRegistry) DispatchWithGate(ctx context.Context, caller Caller, au
 	if params == nil {
 		params = map[string]any{}
 	}
-	if gate != nil {
-		if err := gate(ctx, caller, view, entry.spec.Operation, params); err != nil {
-			return nil, err
-		}
+	if gate == nil {
+		return nil, &ErrRecordDenied{View: view, Reason: "operation admission gate is not configured"}
+	}
+	if err := gate(ctx, caller, view, entry.spec.Operation, params); err != nil {
+		return nil, err
 	}
 	handler := entry.spec.Handler
 	if handler == nil {

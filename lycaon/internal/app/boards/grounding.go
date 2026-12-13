@@ -118,15 +118,49 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 	if err := native.RegisterCompleteLegTool(r.deps.Execution.Host.Registry, r.deps.DecodeCompleteLeg); err != nil {
 		return fmt.Errorf("complete_leg tool: %w", err)
 	}
+	if err := r.wireRecallTool(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (r *Runtime) wireRecallTool() error {
 	recallSvc := recall.NewService(r.deps.Storage.Database, r.deps.Storage.Directory)
 	if err := native.BindRecallRecordViews(recallSvc, r.deps.Execution.Host.Registry); err != nil {
 		return fmt.Errorf("recall record views: %w", err)
 	}
-	recallSvc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry()))
+	turnAuth := native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry())
+	recallSvc.SetRecordAuthorizer(func(ctx context.Context, caller recall.Caller, view string) bool {
+		if !turnAuth(ctx, caller, view) {
+			return false
+		}
+		op, ok := recallSvc.RecordRegistry().OperationForView(view)
+		if !ok || op == "" {
+			return false
+		}
+		return r.evaluateRecallOperationAdmission(ctx, caller, op, nil) == nil
+	})
+	recallSvc.SetRecordOperationGate(func(ctx context.Context, caller recall.Caller, view, op string, params map[string]any) error {
+		if op == "" {
+			return &recall.ErrRecordDenied{View: view, Reason: "view has no mapped host operation"}
+		}
+		return r.evaluateRecallOperationAdmission(ctx, caller, op, params)
+	})
 	if err := native.RegisterRecallTool(r.deps.Execution.Host.Registry, recallSvc); err != nil {
 		return fmt.Errorf("recall tool: %w", err)
 	}
 	return nil
+}
+
+func (r *Runtime) evaluateRecallOperationAdmission(ctx context.Context, caller recall.Caller, op string, params map[string]any) error {
+	if r == nil || r.deps.Storage.Sessions == nil || r.deps.Sessions == nil || r.deps.Sessions.Manager == nil || r.deps.Sessions.Manager.Coordinator.Guards == nil {
+		return &recall.ErrRecordDenied{View: op, Reason: "host admission policy is unavailable"}
+	}
+	sess, err := r.deps.Storage.Sessions.Sessions.Get(ctx, caller.SessionID)
+	if err != nil || sess == nil {
+		return &recall.ErrRecordDenied{View: op, Reason: "caller session is unavailable"}
+	}
+	return r.deps.Sessions.Manager.Coordinator.Guards.Policy().EvaluateInvoke(ctx, sess, op, params)
 }
 
 func (r *Runtime) wireVisualAndRenderTools(ctx context.Context) error {

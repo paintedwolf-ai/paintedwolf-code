@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -19,6 +20,10 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
+func allowAllRecallGate(context.Context, recall.Caller, string, string, map[string]any) error {
+	return nil
+}
+
 func TestRecallRecordViewsSideBySideParityAndCanonicalNextRequests(t *testing.T) {
 	dir := t.TempDir()
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
@@ -29,13 +34,13 @@ func TestRecallRecordViewsSideBySideParityAndCanonicalNextRequests(t *testing.T)
 
 	// Register all 5 legacy standalone readers with deterministic domain payloads
 	// and structured errors to verify exact side-by-side parity through recall.
-	testutil.FailErr(t, "register held_result", reg.Register("held_result", func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register held_result", reg.Register("held_result", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
 		if args["handle"] == "missing-handle" {
 			return "", &toolrejection.ToolReject{Code: "HELD_CALL_NOT_FOUND", Retryable: false, Data: map[string]any{"handle": "missing-handle"}}
 		}
 		return `{"handle":"h-1","tool":"command","state":"settled","elapsed_ms":42,"outcome":"completed","result":{"ok":true}}`, nil
 	}))
-	testutil.FailErr(t, "register source_history", reg.Register("source_history", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register source_history", reg.Register("source_history", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		return `{"mode":"effects","path":"server.go","effects":[{"ordinal":12,"op":"write"}],"next_before_ordinal":12}`, nil
 	}))
 	testutil.FailErr(t, "register worker_history", reg.Register("worker_history", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
@@ -60,15 +65,17 @@ func TestRecallRecordViewsSideBySideParityAndCanonicalNextRequests(t *testing.T)
 	svc := recall.NewService(sqlDB, dir)
 	testutil.FailErr(t, "bind views", BindRecallRecordViews(svc, reg))
 	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	svc.SetRecordOperationGate(allowAllRecallGate)
 	testutil.FailErr(t, "register recall", RegisterRecallTool(reg, svc))
 
-	// Turn offering all 5 operations (mix of Callable and Loadable via request_tools).
-	plan := toolsurface.NewPlan([]string{"recall", "held_result", "source_history", "request_tools"}, []string{"worker_history", "read_findings", "read_review"})
+	// All 5 operations are Callable on this turn.
+	offered := []string{"recall", "held_result", "source_history", "worker_history", "read_findings", "read_review"}
+	plan := toolsurface.NewPlan(offered, nil)
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		Turn: tools.InvocationTurn{
-			TurnOfferedToolNames: []string{"recall", "held_result", "source_history", "request_tools"},
+			TurnOfferedToolNames: offered,
 			TurnToolPlan:         plan,
 		},
 	}
@@ -173,7 +180,101 @@ func TestRecallRecordViewsSideBySideParityAndCanonicalNextRequests(t *testing.T)
 	}
 }
 
-func TestTurnReachRecordAuthorizerHonorsRootlessAndExplicitDenies(t *testing.T) {
+func TestWorkerHistoryIndependentBeforeAndBeforeRoundPagination(t *testing.T) {
+	dir := t.TempDir()
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
+	sessionID := "coord-worker-page-1"
+	testdbseed.InsertSessionWithRoot(t, sqlDB, sessionID, testdbseed.DefaultProjectID, dir)
+
+	// Simulate 4 messages (seqs 40,30,20,10) and 4 rounds (ordinals 4,3,2,1), page size 2.
+	reg := tools.NewDefaultRegistry()
+	svc := recall.NewService(sqlDB, dir)
+	testutil.FailErr(t, "bind domain worker.history", BindRecallDomainViews(svc, DomainViewBindings{
+		WorkerHistory: func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+			before, hasBefore := strictIntArg(args["before"])
+			beforeRound, hasBeforeRound := strictIntArg(args["before_round"])
+			msgSeqs := []int{40, 30}
+			nextBefore := 30
+			if hasBefore && before <= 30 {
+				msgSeqs = []int{20, 10}
+				nextBefore = 0
+			}
+			roundOrds := []int{4, 3}
+			nextBeforeRound := 3
+			if hasBeforeRound && beforeRound <= 3 {
+				roundOrds = []int{2, 1}
+				nextBeforeRound = 0
+			}
+			payload := map[string]any{
+				"worker":   args["worker"],
+				"messages": msgSeqs,
+				"rounds":   roundOrds,
+			}
+			if nextBefore > 0 {
+				payload["before"] = nextBefore
+			}
+			if nextBeforeRound > 0 {
+				payload["before_round"] = nextBeforeRound
+			}
+			b, err := json.Marshal(payload)
+			return string(b), err
+		},
+	}))
+	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	svc.SetRecordOperationGate(allowAllRecallGate)
+	testutil.FailErr(t, "register recall", RegisterRecallTool(reg, svc))
+
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: []string{"recall", "worker_history"},
+		},
+	}
+
+	// First page returns BOTH independent continuations in NextRequests.
+	raw, err := reg.Run(t.Context(), recall.ToolName, map[string]any{
+		"record": map[string]any{"view": "worker.history", "params": map[string]any{"worker": "scout", "limit": 2}},
+	}, tctx)
+	testutil.FailErr(t, "first page", err)
+	var first recall.Result
+	testutil.FailErr(t, "decode first page", json.Unmarshal([]byte(raw), &first))
+	if first.Record == nil || len(first.Record.NextRequests) != 2 {
+		t.Fatalf("expected both messages and rounds continuations, got %+v", first.Record)
+	}
+	msgNext := first.Record.NextRequests["messages"]
+	roundNext := first.Record.NextRequests["rounds"]
+	if msgNext == nil || roundNext == nil {
+		t.Fatalf("missing independent continuations: %+v", first.Record.NextRequests)
+	}
+
+	// Follow messages continuation independently and verify no repeats.
+	msgBytes, err := json.Marshal(msgNext)
+	testutil.FailErr(t, "marshal msgNext", err)
+	var msgArgs map[string]any
+	testutil.FailErr(t, "unmarshal msgNext", json.Unmarshal(msgBytes, &msgArgs))
+	rawMsg2, err := reg.Run(t.Context(), recall.ToolName, msgArgs, tctx)
+	testutil.FailErr(t, "messages page 2", err)
+	if !strings.Contains(rawMsg2, "[20,10]") {
+		t.Fatalf("messages page 2 missing older messages: %s", rawMsg2)
+	}
+
+	// Follow rounds continuation independently and verify worker + limit preserved and no repeats.
+	if roundNext.Record.Params["worker"] != "scout" || fmt.Sprint(roundNext.Record.Params["limit"]) != "2" {
+		t.Fatalf("rounds continuation lost worker/limit: %+v", roundNext.Record.Params)
+	}
+	roundBytes, err := json.Marshal(roundNext)
+	testutil.FailErr(t, "marshal roundNext", err)
+	var roundArgs map[string]any
+	testutil.FailErr(t, "unmarshal roundNext", json.Unmarshal(roundBytes, &roundArgs))
+	rawRound2, err := reg.Run(t.Context(), recall.ToolName, roundArgs, tctx)
+	testutil.FailErr(t, "rounds page 2", err)
+	if !strings.Contains(rawRound2, "[2,1]") {
+		t.Fatalf("rounds page 2 missing older rounds: %s", rawRound2)
+	}
+}
+
+func TestTurnReachRecordAuthorizerRequiresCallableAndHonorsDenies(t *testing.T) {
 	dir := t.TempDir()
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
 	sessionID := "coord-rootless-1"
@@ -181,77 +282,60 @@ func TestTurnReachRecordAuthorizerHonorsRootlessAndExplicitDenies(t *testing.T) 
 
 	reg := tools.NewDefaultRegistry()
 	called := 0
-	for _, op := range []string{"held_result", "source_history", "worker_history", "read_findings", "read_review"} {
-		testutil.FailErr(t, "register "+op, reg.Register(op, func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-			called++
-			return `{"ok":true}`, nil
-		}))
+	// Bind directly via BindRecallDomainViews without registering legacy standalone tools!
+	reader := func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+		called++
+		return `{"ok":true}`, nil
 	}
-
 	svc := recall.NewService(sqlDB, dir)
-	testutil.FailErr(t, "bind views", BindRecallRecordViews(svc, reg))
+	testutil.FailErr(t, "bind domain views", BindRecallDomainViews(svc, DomainViewBindings{
+		HeldCall:       reader,
+		SourceHistory:  reader,
+		WorkerHistory:  reader,
+		SharedFindings: reader,
+		WorkflowReview: reader,
+	}))
 	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	svc.SetRecordOperationGate(allowAllRecallGate)
 	testutil.FailErr(t, "register recall", RegisterRecallTool(reg, svc))
 
-	// Rootless surface per CT02 observed reach: recall is offered, request_tools is
-	// NOT offered, worker_history/read_findings are deferred without loader -> Absent.
-	rootlessPlan := toolsurface.NewPlan([]string{"recall"}, []string{"worker_history", "read_findings"})
-	rootlessCtx := tools.ToolContext{
+	// Deferred-but-Loadable (request_tools offered) is NOT admitted as Callable.
+	loadablePlan := toolsurface.NewPlan([]string{"recall", "request_tools"}, []string{"worker_history", "read_findings"})
+	loadableCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		Turn: tools.InvocationTurn{
-			TurnOfferedToolNames: []string{"recall"},
-			TurnToolPlan:         rootlessPlan,
+			TurnOfferedToolNames: []string{"recall", "request_tools"},
+			TurnToolPlan:         loadablePlan,
 		},
 	}
-
-	// Help listing on rootless must expose zero views.
-	helpOut, err := reg.Run(t.Context(), recall.ToolName, map[string]any{"record": map[string]any{"view": "help"}}, rootlessCtx)
-	testutil.FailErr(t, "rootless help", err)
+	helpOut, err := reg.Run(t.Context(), recall.ToolName, map[string]any{"record": map[string]any{"view": "help"}}, loadableCtx)
+	testutil.FailErr(t, "loadable help", err)
 	if !strings.Contains(helpOut, `"views":[]`) {
-		t.Fatalf("rootless help leaked views: %s", helpOut)
+		t.Fatalf("unloaded Loadable views leaked into help: %s", helpOut)
 	}
-
-	// Direct call to deferred-without-loader worker.history or denied source.history fails closed.
-	for _, tc := range []struct {
-		view   string
-		params map[string]any
-	}{
-		{"worker.history", map[string]any{"worker": "scout"}},
-		{"shared.findings", map[string]any{"findings_after": 0}},
-		{"source.history", map[string]any{"mode": "overview"}},
-		{"held.call", map[string]any{"handle": "guessed-handle"}},
-	} {
-		_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
-			"record": map[string]any{"view": tc.view, "params": tc.params},
-		}, rootlessCtx)
-		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != recallScopeNotPermitted {
-			t.Fatalf("rootless %s: expected %s, got %v", tc.view, recallScopeNotPermitted, err)
-		}
-		_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
-			"record": map[string]any{"view": "help", "params": map[string]any{"view": tc.view}},
-		}, rootlessCtx)
-		if !errors.As(err, &rej) || rej.Code != recallScopeNotPermitted {
-			t.Fatalf("rootless help %s: expected %s, got %v", tc.view, recallScopeNotPermitted, err)
-		}
+	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
+		"record": map[string]any{"view": "worker.history", "params": map[string]any{"worker": "scout"}},
+	}, loadableCtx)
+	var rej *toolrejection.ToolReject
+	if !errors.As(err, &rej) || rej.Code != recallScopeNotPermitted {
+		t.Fatalf("unloaded Loadable view must deny with %s, got %v", recallScopeNotPermitted, err)
 	}
 	if called != 0 {
-		t.Fatalf("denied rootless calls invoked %d handlers", called)
+		t.Fatalf("unloaded Loadable call invoked %d handlers", called)
 	}
 
-	// Context with frozen toolreach denying source_history while allowing read_findings.
+	// Context with frozen toolreach allowing only read_findings as Callable.
 	overrideCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"recall", "read_findings"}))
 	_, err = reg.Run(overrideCtx, recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "overview"}},
-	}, rootlessCtx)
-	var rej *toolrejection.ToolReject
+	}, loadableCtx)
 	if !errors.As(err, &rej) || rej.Code != recallScopeNotPermitted {
 		t.Fatalf("explicitly denied source.history: expected %s, got %v", recallScopeNotPermitted, err)
 	}
 	out, err := reg.Run(overrideCtx, recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "shared.findings", "params": map[string]any{"findings_after": 0}},
-	}, rootlessCtx)
+	}, loadableCtx)
 	testutil.FailErr(t, "authorized shared.findings", err)
 	if !strings.Contains(out, `"shared.findings"`) || called != 1 {
 		t.Fatalf("unexpected authorized output: %s (called=%d)", out, called)

@@ -37,13 +37,14 @@ func TestRecordSelectorNegativeMatrix(t *testing.T) {
 	}
 
 	allowAll := func(context.Context, recall.Caller, string) bool { return true }
+	allowGate := func(context.Context, recall.Caller, string, string, map[string]any) error { return nil }
 	for _, tc := range rawInvalidCases {
 		t.Run("raw/"+tc.name, func(t *testing.T) {
 			args, err := recall.DecodeRawRecallJSON([]byte(tc.raw))
 			if err == nil {
 				req, parseErr := recall.ParseAndValidateRecordArgs(args)
 				if parseErr == nil {
-					_, dispatchErr := reg.Dispatch(t.Context(), coordinator(), allowAll, *req)
+					_, dispatchErr := reg.DispatchWithGate(t.Context(), coordinator(), allowAll, allowGate, *req)
 					if dispatchErr == nil {
 						t.Fatalf("expected raw invalid case %q to fail", tc.name)
 					}
@@ -108,7 +109,7 @@ func TestRecordSelectorNegativeMatrix(t *testing.T) {
 		t.Run("args/"+tc.name, func(t *testing.T) {
 			req, err := recall.ParseAndValidateRecordArgs(tc.args)
 			if err == nil && req != nil {
-				_, err = reg.Dispatch(t.Context(), coordinator(), allowAll, *req)
+				_, err = reg.DispatchWithGate(t.Context(), coordinator(), allowAll, allowGate, *req)
 			}
 			if err == nil {
 				t.Fatalf("expected invalid case %q to fail", tc.name)
@@ -117,6 +118,38 @@ func TestRecordSelectorNegativeMatrix(t *testing.T) {
 				t.Fatalf("handler was dispatched for invalid case %q", tc.name)
 			}
 		})
+	}
+}
+
+func TestRecordFailClosedWhenOperationGateNil(t *testing.T) {
+	reg := recall.NewStockRecordRegistry()
+	invocations := 0
+	testutil.FailErr(t, "bind source.history", reg.BindHandler("source.history", func(_ context.Context, _ recall.Caller, _ map[string]any) (*recall.RecordResult, error) {
+		invocations++
+		return &recall.RecordResult{View: "source.history", Status: "ok"}, nil
+	}))
+	allowAll := func(context.Context, recall.Caller, string) bool { return true }
+
+	// Nil gate fails closed on direct dispatch with zero handler invocations.
+	res, err := reg.DispatchWithGate(t.Context(), coordinator(), allowAll, nil, recall.RecordRequest{
+		View:   "source.history",
+		Params: map[string]any{"mode": "overview"},
+	})
+	var denied *recall.ErrRecordDenied
+	if !errors.As(err, &denied) || res != nil {
+		t.Fatalf("nil operation gate must fail closed: res=%+v err=%v", res, err)
+	}
+	if invocations != 0 {
+		t.Fatalf("nil operation gate invoked handler %d times", invocations)
+	}
+
+	// Side-effect-free help remains available when auth permits.
+	helpRes, err := reg.DispatchWithGate(t.Context(), coordinator(), allowAll, nil, recall.RecordRequest{
+		View: recall.RecordViewHelp,
+	})
+	testutil.FailErr(t, "help with nil gate", err)
+	if helpRes == nil || helpRes.View != recall.RecordViewHelp {
+		t.Fatalf("unexpected help result: %+v", helpRes)
 	}
 }
 
@@ -228,13 +261,14 @@ func TestRecordRegistryConcurrentBindDispatchAndReentrantAuth(t *testing.T) {
 		}(g)
 	}
 
+	allowGate := func(context.Context, recall.Caller, string, string, map[string]any) error { return nil }
 	// Concurrent dispatchers exercising direct dispatch and help listing/detail.
 	for range 6 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for range 60 {
-				res, err := reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{
+				res, err := reg.DispatchWithGate(t.Context(), coordinator(), auth, allowGate, recall.RecordRequest{
 					View:   "source.history",
 					Params: map[string]any{"mode": "overview"},
 				})

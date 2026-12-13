@@ -14,6 +14,20 @@ import (
 
 type recallToolContextKey struct{}
 
+// DomainReaderFunc is the domain-service reader signature independent of
+// executable legacy tool registrations.
+type DomainReaderFunc func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error)
+
+// DomainViewBindings binds recall record views directly to domain-service
+// readers without depending on executable legacy tool names.
+type DomainViewBindings struct {
+	HeldCall       DomainReaderFunc
+	SourceHistory  DomainReaderFunc
+	WorkerHistory  DomainReaderFunc
+	SharedFindings DomainReaderFunc
+	WorkflowReview DomainReaderFunc
+}
+
 // WithRecallToolContext attaches the invocation's ToolContext to ctx so bound
 // record view handlers and TurnReachRecordAuthorizer observe the exact turn.
 func WithRecallToolContext(ctx context.Context, tctx tools.ToolContext) context.Context {
@@ -26,9 +40,9 @@ func recallToolContextFrom(ctx context.Context) (tools.ToolContext, bool) {
 }
 
 // TurnReachRecordAuthorizer derives fail-closed per-view authorization from
-// the turn's frozen tool reach (Callable or Loadable on the mapped operation).
-// Absent, rootless-denied, profile-denied, and loader-less deferred operations
-// remain denied; generic recall permission alone never grants a record view.
+// the turn's frozen tool reach. Only operations currently Callable on the turn
+// are admitted; Absent, rootless-denied, profile-denied, and unloaded Loadable
+// operations remain denied. Generic recall permission never widens view reach.
 func TurnReachRecordAuthorizer(reg *recall.RecordRegistry) recall.RecordAuthorizer {
 	return func(ctx context.Context, _ recall.Caller, view string) bool {
 		if reg == nil {
@@ -51,51 +65,75 @@ func TurnReachRecordAuthorizer(reg *recall.RecordRegistry) recall.RecordAuthoriz
 		if !reach.Known() {
 			return false
 		}
-		status := reach.Status(op)
-		return status == toolreach.Callable || status == toolreach.Loadable
+		return reach.Status(op) == toolreach.Callable
 	}
 }
 
-// BindRecallRecordViews non-destructively binds the five CT09 stock record
-// views to their underlying domain readers registered on reg. Legacy standalone
-// reader registrations remain intact for side-by-side parity and CT02 gating.
-func BindRecallRecordViews(svc *recall.Service, reg *tools.DefaultRegistry) error {
+// BindRecallDomainViews binds recall record views directly to domain-service
+// readers independent of legacy standalone tool registrations.
+func BindRecallDomainViews(svc *recall.Service, bindings DomainViewBindings) error {
 	if svc == nil {
 		return fmt.Errorf("recall service required")
 	}
-	if reg == nil {
-		return fmt.Errorf("tool registry required")
-	}
 	recordReg := svc.RecordRegistry()
-	for view, op := range recordReg.RegisteredViewOperations() {
-		if op == "" {
+	readers := map[string]DomainReaderFunc{
+		"held.call":       bindings.HeldCall,
+		"source.history":  bindings.SourceHistory,
+		"worker.history":  bindings.WorkerHistory,
+		"shared.findings": bindings.SharedFindings,
+		"workflow.review": bindings.WorkflowReview,
+	}
+	for viewName, reader := range readers {
+		if reader == nil {
 			continue
 		}
-		viewName := view
-		opName := op
+		view := viewName
+		fn := reader
 		handler := func(ctx context.Context, _ recall.Caller, params map[string]any) (*recall.RecordResult, error) {
 			tctx, ok := recallToolContextFrom(ctx)
 			if !ok {
-				return nil, &recall.ErrRecordUnavailable{View: viewName, Reason: "invocation context is unavailable"}
+				return nil, &recall.ErrRecordUnavailable{View: view, Reason: "invocation context is unavailable"}
 			}
-			raw, err := reg.Run(ctx, opName, maps.Clone(params), tctx)
+			raw, err := fn(ctx, maps.Clone(params), tctx)
 			if err != nil {
 				return nil, err
 			}
 			data := decodeDomainPayload(raw)
-			nextReq := buildCanonicalNextRequest(recordReg, viewName, params, data)
+			nextReq, nextReqs := buildCanonicalNextRequests(recordReg, view, params, data)
 			return &recall.RecordResult{
-				View:        viewName,
-				Status:      "ok",
-				Data:        data,
-				NextRequest: nextReq,
+				View:         view,
+				Status:       "ok",
+				Data:         data,
+				NextRequest:  nextReq,
+				NextRequests: nextReqs,
 			}, nil
 		}
-		if err := recordReg.BindHandler(viewName, handler); err != nil {
+		if err := recordReg.BindHandler(view, handler); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// BindRecallRecordViews temporarily delegates the five CT09 stock record views
+// through reg while legacy standalone readers remain registered for CT02
+// gating and A10 side-by-side parity.
+func BindRecallRecordViews(svc *recall.Service, reg *tools.DefaultRegistry) error {
+	if reg == nil {
+		return fmt.Errorf("tool registry required")
+	}
+	delegate := func(op string) DomainReaderFunc {
+		return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+			return reg.Run(ctx, op, args, tctx)
+		}
+	}
+	return BindRecallDomainViews(svc, DomainViewBindings{
+		HeldCall:       delegate("held_result"),
+		SourceHistory:  delegate("source_history"),
+		WorkerHistory:  delegate("worker_history"),
+		SharedFindings: delegate("read_findings"),
+		WorkflowReview: delegate("read_review"),
+	})
 }
 
 func decodeDomainPayload(raw string) any {
@@ -110,10 +148,13 @@ func decodeDomainPayload(raw string) any {
 	return decoded
 }
 
-func buildCanonicalNextRequest(reg *recall.RecordRegistry, view string, params map[string]any, data any) *recall.RecordContinuation {
+func buildCanonicalNextRequests(reg *recall.RecordRegistry, view string, params map[string]any, data any) (*recall.RecordContinuation, map[string]*recall.RecordContinuation) {
 	obj, ok := data.(map[string]any)
 	if !ok || len(obj) == 0 {
-		return nil
+		return nil, nil
+	}
+	if view == "worker.history" {
+		return buildWorkerHistoryContinuations(reg, params, obj)
 	}
 	var nextParams map[string]any
 	switch view {
@@ -124,21 +165,6 @@ func buildCanonicalNextRequest(reg *recall.RecordRegistry, view string, params m
 				nextParams = map[string]any{}
 			}
 			nextParams["before_ordinal"] = ord
-		}
-	case "worker.history":
-		worker, _ := params["worker"].(string)
-		if worker == "" {
-			break
-		}
-		if before, ok := positiveIntField(obj, "before"); ok {
-			nextParams = map[string]any{"worker": worker, "before": before}
-		} else if beforeRound, ok := positiveIntField(obj, "before_round"); ok {
-			nextParams = map[string]any{"worker": worker, "before_round": beforeRound}
-		}
-		if nextParams != nil {
-			if limit, ok := positiveIntField(params, "limit"); ok {
-				nextParams["limit"] = limit
-			}
 		}
 	case "shared.findings":
 		hasMore, _ := obj["has_more"].(bool)
@@ -157,13 +183,62 @@ func buildCanonicalNextRequest(reg *recall.RecordRegistry, view string, params m
 		}
 	}
 	if nextParams == nil {
-		return nil
+		return nil, nil
 	}
 	cont, err := reg.CanonicalNextRequest(view, nextParams)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	return cont
+	return cont, nil
+}
+
+// buildWorkerHistoryContinuations preserves independent before (messages) and
+// before_round (rounds) cursors so callers can traverse both dimensions without
+// discarding either cursor or repeating rows.
+func buildWorkerHistoryContinuations(reg *recall.RecordRegistry, params, obj map[string]any) (*recall.RecordContinuation, map[string]*recall.RecordContinuation) {
+	worker, _ := params["worker"].(string)
+	if strings.TrimSpace(worker) == "" {
+		return nil, nil
+	}
+	limit, hasLimit := positiveIntField(params, "limit")
+	makeCont := func(cursorKey string, cursorVal int) *recall.RecordContinuation {
+		p := map[string]any{"worker": worker, cursorKey: cursorVal}
+		if hasLimit {
+			p["limit"] = limit
+		}
+		cont, err := reg.CanonicalNextRequest("worker.history", p)
+		if err != nil {
+			return nil
+		}
+		return cont
+	}
+
+	var msgCont, roundCont *recall.RecordContinuation
+	if before, ok := positiveIntField(obj, "before"); ok {
+		msgCont = makeCont("before", before)
+	}
+	if beforeRound, ok := positiveIntField(obj, "before_round"); ok {
+		roundCont = makeCont("before_round", beforeRound)
+	}
+	if msgCont == nil && roundCont == nil {
+		return nil, nil
+	}
+	if msgCont != nil && roundCont != nil {
+		both := map[string]*recall.RecordContinuation{
+			"messages": msgCont,
+			"rounds":   roundCont,
+		}
+		if _, requestedRound := params["before_round"]; requestedRound {
+			if _, requestedMsg := params["before"]; !requestedMsg {
+				return roundCont, both
+			}
+		}
+		return msgCont, both
+	}
+	if msgCont != nil {
+		return msgCont, nil
+	}
+	return roundCont, nil
 }
 
 func positiveIntField(m map[string]any, key string) (int, bool) {
