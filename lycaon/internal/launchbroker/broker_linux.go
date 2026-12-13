@@ -70,6 +70,7 @@ type GitHelperQuery struct {
 	HelperPath  string `json:"helper_path"`
 	GitBinary   string `json:"git_binary"`
 }
+
 // ControlSpace is the ancillary buffer a receiver needs for one request.
 func ControlSpace() int {
 	return unix.CmsgSpace((RequiredFiles+MaxExtraFiles)*4) + controlSlack
