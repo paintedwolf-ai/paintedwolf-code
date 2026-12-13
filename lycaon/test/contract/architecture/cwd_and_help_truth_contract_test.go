@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -92,7 +93,7 @@ func TestCwdRefusalPoliciesMatchRealProducers(t *testing.T) {
 	// command route via real CommandTool.Run
 	cmdFixture := programtest.New(t, programtest.Options{Tools: []string{"command"}})
 	contractcheck.FailErr(t, "write command README.md", os.WriteFile(filepath.Join(cmdFixture.Dir, "README.md"), []byte("ok\n"), 0o644))
-	cmdTool := &command.CommandTool{Programs: cmdFixture.Runtime}
+	cmdTool := &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: cmdFixture.Boundary, Programs: cmdFixture.Runtime}
 	for _, tc := range cases {
 		t.Run("command/"+tc.name, func(t *testing.T) {
 			args := map[string]any{"command": "pwd", "cwd": tc.cwdInput}
