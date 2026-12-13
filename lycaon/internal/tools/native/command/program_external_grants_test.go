@@ -821,12 +821,12 @@ func TestPythonEvaluatorRefusalsRenderThroughRealOAR(t *testing.T) {
 		f := newProgramFixture(t)
 		f.Runtime.Executor.Rejections.SetBlockPlane(bp)
 		f.Runtime.PortablePython = nil
-		args := map[string]any{"command": "printf before > retained; python3 -c 'print(1)'", "python_runtime": "bundled"}
+		args := map[string]any{"command": "tee retained <<< before; python3 -c 'print(1)'", "python_runtime": "bundled"}
 		raw, err := callCommandArgs(t, f, ctxExtAllowed, args)
 		_, out := extractReject(t, raw, err, "COMMAND_PLATFORM_UNAVAILABLE")
 		retained, readErr := os.ReadFile(filepath.Join(f.Dir, "retained"))
 		testutil.FailErr(t, "read retained prior effect", readErr)
-		if string(retained) != "before" {
+		if strings.TrimSpace(string(retained)) != "before" {
 			t.Fatalf("prior effect lost: %q", retained)
 		}
 		if out == nil || out.CompletedEffects < 1 || strings.TrimSpace(out.Refusal.Feedback) == "" {
