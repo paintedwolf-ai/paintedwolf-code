@@ -41,15 +41,15 @@ func publishTypedDomainBindings(pub *FactPublisher, gc *GuardContext, decl *Engi
 }
 
 var (
-	keyCommandOperationReachable     = NewFactKey[bool]("paintedwolf.command_operation_reachable", oarcore.TypeBool)
-	keyCommandExternalReachable      = NewFactKey[bool]("paintedwolf.command_external_reachable", oarcore.TypeBool)
-	keyAdmittedProcessCapFields      = NewFactKey[[]string]("paintedwolf.admitted_process_capability_fields", oarcore.TypeListString)
-	keyCommandLoadableWithoutSchema  = NewFactKey[bool]("paintedwolf.command_loadable_without_schema", oarcore.TypeBool)
-	keyAdmittedCommandForms          = NewFactKey[[]string]("paintedwolf.admitted_command_forms", oarcore.TypeListString)
-	keyAskUserSecretAllowed          = NewFactKey[bool]("paintedwolf.ask_user_secret_allowed", oarcore.TypeBool)
-	keyAskUserLoadableWithoutSchema  = NewFactKey[bool]("paintedwolf.ask_user_loadable_without_schema", oarcore.TypeBool)
-	keyTaskCallable                  = NewFactKey[bool]("paintedwolf.task_callable", oarcore.TypeBool)
-	keySurfaceSnapshotHandles        = NewFactKey[[]string]("paintedwolf.surface_snapshot_handles", oarcore.TypeListString)
+	keyCommandOperationReachable    = NewFactKey[bool]("paintedwolf.command_operation_reachable", oarcore.TypeBool)
+	keyCommandExternalReachable     = NewFactKey[bool]("paintedwolf.command_external_reachable", oarcore.TypeBool)
+	keyAdmittedProcessCapFields     = NewFactKey[[]string]("paintedwolf.admitted_process_capability_fields", oarcore.TypeListString)
+	keyCommandLoadableWithoutSchema = NewFactKey[bool]("paintedwolf.command_loadable_without_schema", oarcore.TypeBool)
+	keyAdmittedCommandForms         = NewFactKey[[]string]("paintedwolf.admitted_command_forms", oarcore.TypeListString)
+	keyAskUserSecretAllowed         = NewFactKey[bool]("paintedwolf.ask_user_secret_allowed", oarcore.TypeBool)
+	keyAskUserLoadableWithoutSchema = NewFactKey[bool]("paintedwolf.ask_user_loadable_without_schema", oarcore.TypeBool)
+	keyTaskCallable                 = NewFactKey[bool]("paintedwolf.task_callable", oarcore.TypeBool)
+	keySurfaceSnapshotHandles       = NewFactKey[[]string]("paintedwolf.surface_snapshot_handles", oarcore.TypeListString)
 )
 
 func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, decl *EngineDeclaration) error {

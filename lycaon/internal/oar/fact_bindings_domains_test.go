@@ -150,8 +150,64 @@ func TestExplicitPresenceAndAnchorApplicabilitySemantics(t *testing.T) {
 	}
 }
 
+const domainBindingVerifyRuleYAML = `spec_version: "1.0"
+id: DOMAIN_BINDING_VERIFY
+on: tool.pre_invoke
+kind: policy
+selector: {}
+effect: block
+requires_facts:
+  - paintedwolf.operation
+  - paintedwolf.batch_phase
+  - paintedwolf.scope_mode
+  - paintedwolf.network_mode
+  - paintedwolf.progress_open_items
+  - paintedwolf.synthesis_delay_count
+  - paintedwolf.active_worker_count
+  - paintedwolf.settled_processes
+  - paintedwolf.reproduced_source_lines
+  - paintedwolf.workers_idle
+  - paintedwolf.worker_spawn_blocked
+  - paintedwolf.confine_applied
+  - paintedwolf.tool_is_program
+  - mcp_server_id
+  - mcp_tool_name
+  - mcp_call_ok
+when: >-
+  tool == "command"
+  && paintedwolf.operation == "survey_repo"
+  && paintedwolf.batch_phase == "dispatch"
+  && paintedwolf.scope_mode == "write"
+  && paintedwolf.network_mode == "isolated"
+  && paintedwolf.progress_open_items == 3
+  && paintedwolf.synthesis_delay_count == 1
+  && paintedwolf.active_worker_count == 2
+  && paintedwolf.settled_processes == 4
+  && paintedwolf.reproduced_source_lines == 19
+  && !paintedwolf.workers_idle
+  && paintedwolf.worker_spawn_blocked
+  && paintedwolf.confine_applied
+  && paintedwolf.tool_is_program
+  && mcp_server_id == "srv-alpha"
+  && mcp_tool_name == "tool-alpha"
+  && mcp_call_ok
+what: "domain binding verified"
+cause: "phase={{ paintedwolf.batch_phase }} op={{ paintedwolf.operation }} mcp={{ mcp_server_id }}"
+`
+
+func newDomainBindingVerifyPipeline(t *testing.T) *GuardPipeline {
+	t.Helper()
+	loader, err := NewLoader("")
+	testutil.FailErr(t, "NewLoader", err)
+	rule := compileTestRuleYAML(t, loader, "DOMAIN_BINDING_VERIFY", domainBindingVerifyRuleYAML)
+	pipe := NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
+	pipe.EnableAnchor(AnchorToolPreInvoke)
+	return pipe
+}
+
 func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 	decl := InstalledEngineDeclaration()
+	pipe := newDomainBindingVerifyPipeline(t)
 
 	type runCase struct {
 		name               string
@@ -229,56 +285,6 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 		},
 	}
 
-	ruleYAML := `spec_version: "1.0"
-id: DOMAIN_BINDING_VERIFY
-on: tool.pre_invoke
-kind: policy
-selector: {}
-effect: block
-requires_facts:
-  - paintedwolf.operation
-  - paintedwolf.batch_phase
-  - paintedwolf.scope_mode
-  - paintedwolf.network_mode
-  - paintedwolf.progress_open_items
-  - paintedwolf.synthesis_delay_count
-  - paintedwolf.active_worker_count
-  - paintedwolf.settled_processes
-  - paintedwolf.reproduced_source_lines
-  - paintedwolf.workers_idle
-  - paintedwolf.worker_spawn_blocked
-  - paintedwolf.confine_applied
-  - paintedwolf.tool_is_program
-  - mcp_server_id
-  - mcp_tool_name
-  - mcp_call_ok
-when: >-
-  tool == "command"
-  && paintedwolf.operation == "survey_repo"
-  && paintedwolf.batch_phase == "dispatch"
-  && paintedwolf.scope_mode == "write"
-  && paintedwolf.network_mode == "isolated"
-  && paintedwolf.progress_open_items == 3
-  && paintedwolf.synthesis_delay_count == 1
-  && paintedwolf.active_worker_count == 2
-  && paintedwolf.settled_processes == 4
-  && paintedwolf.reproduced_source_lines == 19
-  && !paintedwolf.workers_idle
-  && paintedwolf.worker_spawn_blocked
-  && paintedwolf.confine_applied
-  && paintedwolf.tool_is_program
-  && mcp_server_id == "srv-alpha"
-  && mcp_tool_name == "tool-alpha"
-  && mcp_call_ok
-what: "domain binding verified"
-cause: "phase={{ paintedwolf.batch_phase }} op={{ paintedwolf.operation }} mcp={{ mcp_server_id }}"
-`
-	loader, err := NewLoader("")
-	testutil.FailErr(t, "NewLoader", err)
-	rule := compileTestRuleYAML(t, loader, "DOMAIN_BINDING_VERIFY", ruleYAML)
-	pipe := NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
-	pipe.EnableAnchor(AnchorToolPreInvoke)
-
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			gc := NewGuardContext()
@@ -310,24 +316,18 @@ cause: "phase={{ paintedwolf.batch_phase }} op={{ paintedwolf.operation }} mcp={
 			act, err := activationWithDeclaration(gc, decl)
 			testutil.FailErr(t, "activationWithDeclaration", err)
 
-			// Independent expectations for sibling same-type fields.
-			if act["paintedwolf.progress_open_items"] != tc.progressOpen {
-				t.Fatalf("progress_open_items = %v, want %d", act["paintedwolf.progress_open_items"], tc.progressOpen)
+			if act["paintedwolf.progress_open_items"] != tc.progressOpen ||
+				act["paintedwolf.synthesis_delay_count"] != tc.synthesisDelay ||
+				act["paintedwolf.active_worker_count"] != tc.activeWorkers ||
+				act["paintedwolf.settled_processes"] != tc.settledProcs {
+				t.Fatalf("sibling int fields mismatched: open=%v synth=%v active=%v settled=%v",
+					act["paintedwolf.progress_open_items"], act["paintedwolf.synthesis_delay_count"],
+					act["paintedwolf.active_worker_count"], act["paintedwolf.settled_processes"])
 			}
-			if act["paintedwolf.synthesis_delay_count"] != tc.synthesisDelay {
-				t.Fatalf("synthesis_delay_count = %v, want %d", act["paintedwolf.synthesis_delay_count"], tc.synthesisDelay)
-			}
-			if act["paintedwolf.active_worker_count"] != tc.activeWorkers {
-				t.Fatalf("active_worker_count = %v, want %d", act["paintedwolf.active_worker_count"], tc.activeWorkers)
-			}
-			if act["paintedwolf.settled_processes"] != tc.settledProcs {
-				t.Fatalf("settled_processes = %v, want %d", act["paintedwolf.settled_processes"], tc.settledProcs)
-			}
-			if act["paintedwolf.progress_has_one_open_item"] != (tc.progressOpen == 1) {
-				t.Fatalf("progress_has_one_open_item = %v, want %v", act["paintedwolf.progress_has_one_open_item"], tc.progressOpen == 1)
-			}
-			if act["paintedwolf.receiving_tool_summarize"] != (tc.tool == "summarize") {
-				t.Fatalf("receiving_tool_summarize = %v, want %v", act["paintedwolf.receiving_tool_summarize"], tc.tool == "summarize")
+			if act["paintedwolf.progress_has_one_open_item"] != (tc.progressOpen == 1) ||
+				act["paintedwolf.receiving_tool_summarize"] != (tc.tool == "summarize") {
+				t.Fatalf("derived bool fields mismatched: one_open=%v summarize=%v",
+					act["paintedwolf.progress_has_one_open_item"], act["paintedwolf.receiving_tool_summarize"])
 			}
 
 			res, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gc)
@@ -341,9 +341,10 @@ cause: "phase={{ paintedwolf.batch_phase }} op={{ paintedwolf.operation }} mcp={
 			}
 		})
 	}
+}
 
-	// Prove swapping two same-type sibling fields (ProgressOpenItems <-> SynthesisDelayCount)
-	// flips the compiled rule evaluation from fire to non-fire.
+func TestSiblingSameTypeFieldSwapBreaksCompiledRule(t *testing.T) {
+	pipe := newDomainBindingVerifyPipeline(t)
 	gcSwapped := NewGuardContext()
 	gcSwapped.Anchor = AnchorToolPreInvoke
 	gcSwapped.Session.SessionID = "sess-swapped"
