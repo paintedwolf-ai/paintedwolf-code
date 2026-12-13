@@ -229,6 +229,9 @@ func (m *Service) VerificationSummary(ctx context.Context, sess *api.Session, hi
 	var settlements []invocation.VerificationSettlement
 	var runningBindings []invocation.ProgramObjectiveBinding
 	if m.settlements != nil {
+		if reconciler, ok := m.settlements.(TerminalReconciler); ok {
+			_ = ReconcileTerminalObjectives(ctx, rootID, reconciler, m.progressStore)
+		}
 		if loaded, err := m.settlements.ListVerificationSettlements(ctx, rootID); err == nil {
 			settlements = loaded
 		}

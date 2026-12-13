@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -251,16 +252,137 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 		t.Fatalf("cross-intent delivery mutated target objective: %+v", snap.Rows[0].Verification)
 	}
 
-	// Missing current source identity (nil tc.Source.Observations) must fail closed
-	// even when captured sourceRun had matching rev-1 / root-digest.
-	actual := progress.VerificationArtifact{Kind: "source_tree", Identity: "", Version: ""}
-	obs := progress.VerificationObservation{
-		ReceiptID: "child-1", Objective: obj, Method: "child_exit",
-		Selector: "full", Observed: "0", Executed: true,
+	// Real matched-child settlement test:
+	// (a) Missing current source identity (nil tc.Source.Observations) MUST fail closed
+	//     even when captured sourceRun has matching rev/root-digest and child exited 0.
+	// (b) Positive control with live matching sourceledger.Inventory certifies verified.
+	workspace := t.TempDir()
+	ledger := sourceledger.New(db, t.TempDir(), sourceledger.Timing{})
+	liveRev, liveRoot := sourceledger.VerificationState(t.Context(), ledger.Inventory, workspace)
+	if liveRev == "" || liveRoot == "" {
+		t.Fatal("expected live source identity from workspace")
 	}
-	dec := obj.Evaluate(actual, obs)
-	if dec.Status != "unverified" || dec.Reason != "unavailable_or_stale_subject" {
-		t.Fatalf("missing current source identity did not fail closed: %+v", dec)
+
+	const checkerSrc = "tox -e full"
+	mut2, err := progress.PrepareMutation(map[string]any{
+		"add": []any{map[string]any{"label": "Run live full gate"}},
+		"objective": map[string]any{
+			"artifact":  map[string]any{"kind": "source_tree", "identity": liveRoot, "version": liveRev},
+			"predicate": map[string]any{"kind": "exit_status", "checker": checkerSrc, "selector": "full", "expected": "0"},
+		},
+	})
+	testutil.FailErr(t, "prepare live objective", err)
+	added2, err := store.Apply(t.Context(), "sess-1", mut2, progress.ApplyOptions{TurnID: "turn-1"})
+	testutil.FailErr(t, "apply live objective", err)
+	liveObj := added2.Snapshot.Rows[1].Verification.Objective
+	liveDeclared := added2.Snapshot.Rows[1].Verification.DeclaredAt
+
+	seedMatchedChild := func(programID, receiptID, toolCallID, childID string) {
+		now := liveDeclared.Add(time.Second).UTC().Format(time.RFC3339Nano)
+		srcHash := textfile.StringSHA256(checkerSrc)
+		_, err := db.ExecContext(t.Context(), `
+			INSERT OR IGNORE INTO session_entries (id, session_id, ord, created_at)
+			VALUES ('entry-turn-1', 'sess-1', 1, ?), ('entry-asst-1', 'sess-1', 2, ?)`, now, now)
+		testutil.FailErr(t, "seed entries", err)
+		_, err = db.ExecContext(t.Context(), `
+			INSERT OR IGNORE INTO messages (id, entry_id, session_id, role, origin, authority, trust_tier, kind, content, seq, ord, ts)
+			VALUES ('turn-1', 'entry-turn-1', 'sess-1', 'user', 'user', 'user', 'trusted', 'message', 'verify', 1, 1, ?),
+			       ('asst-1', 'entry-asst-1', 'sess-1', 'assistant', 'model', 'none', 'untrusted', 'message', 'running', 2, 2, ?)`, now, now)
+		testutil.FailErr(t, "seed messages", err)
+		_, err = db.ExecContext(t.Context(), `
+			INSERT INTO invocation_receipts (id, project_id, session_id, assistant_message_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, invoked, started_at)
+			VALUES (?, ?, 'sess-1', 'asst-1', ?, 'command', 'cd', 'ad', 'processes', 'durable_job', 'recoverable', 'job', 'owner', 'completed', 1, ?)`,
+			receiptID, testdbseed.DefaultProjectID, toolCallID, now)
+		testutil.FailErr(t, "seed receipt", err)
+		_, err = db.ExecContext(t.Context(), `
+			INSERT INTO invocation_programs (id, parent_receipt_id, root_execution_id, language_version, catalog_digest, source_unit_id, source_digest, source_ref, source_exact, plan_ref, syntax_validated, state, status_code, started_at, settled_at)
+			VALUES (?, ?, ?, 1, 'cat', 'submitted', ?, 'output:src', 1, 'output:src', 1, 'completed', 0, ?, ?)`,
+			programID, receiptID, "root-"+programID, srcHash, now, now)
+		testutil.FailErr(t, "seed program", err)
+		_, err = db.ExecContext(t.Context(), `
+			INSERT INTO invocation_program_sources (program_id, source_unit_id, source_id, revision, representation, sha256, start_byte, end_byte, detail_ref)
+			VALUES (?, 'submitted', 'submitted', ?, 'utf8-no-bom', ?, 0, ?, 'output:src')`,
+			programID, srcHash, srcHash, len(checkerSrc))
+		testutil.FailErr(t, "seed source", err)
+		_, err = db.ExecContext(t.Context(), `
+			INSERT INTO invocation_program_nodes (program_id, node_id, source_unit_id, start_byte, end_byte, line, column_number, state)
+			VALUES (?, 'node-1', 'submitted', 0, ?, 1, 1, 'reached')`,
+			programID, len(checkerSrc))
+		testutil.FailErr(t, "seed node", err)
+		_, err = db.ExecContext(t.Context(), `
+			INSERT INTO invocation_program_definitions (program_id, definition_digest, operation_id, owner, lifecycle, definition_json)
+			VALUES (?, 'def-1', 'command', 'processes', 'durable_job', '{}')`, programID)
+		testutil.FailErr(t, "seed definition", err)
+		_, err = db.ExecContext(t.Context(), `
+			INSERT INTO invocation_program_executions (id, program_id, node_id, ordinal, parent_execution_id, actor_id, scope_json, operation_id, definition_digest, arguments_representation, arguments_digest, arguments_ref, canonical, state, owner, lifecycle, owner_invoked, status_code, complete, publication_eligible, effect_certainty, started_at, settled_at)
+			VALUES (?, ?, 'node-1', 1, ?, 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-1', 'ref-1', ?, 'completed', 'processes', 'durable_job', 1, 0, 1, 1, 'completed', ?, ?)`,
+			childID, programID, "root-"+programID, checkerSrc, now, now)
+		testutil.FailErr(t, "seed matched child execution", err)
+	}
+
+	// (a) Fail closed when current source identity is unavailable (tc.Source.Observations == nil).
+	seedMatchedChild("prog-failclosed", "rec-fc", "call-fc", "child-fc")
+	fcBinding := invocation.ProgramObjectiveBinding{
+		ProgramID: "prog-failclosed", SessionID: "sess-1", RootSessionID: "sess-1",
+		ToolCallID: "call-fc", ToolName: "command",
+		RunDisposition: "exact", Objective: liveObj, DeclaredAt: liveDeclared,
+	}
+	var fcTC tools.ToolContext
+	fcTC.Identity.SessionID = "sess-1"
+	fcTC.Identity.ToolCallID = "call-fc"
+	fcTC.Turn.UserIntentID = "turn-1"
+	fcTC.Source.WorkerBranchRoot = workspace
+	fcTC.Effects.Out = &tools.ToolInvocationOut{
+		SourceRun: &tools.SourceRunCapture{
+			CheckID: "call-fc", ProgramID: "prog-failclosed", IsCheck: true,
+			Command: checkerSrc, ExitCode: 0, Verdict: api.SourceVerdictPassed,
+			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-1",
+		},
+	}
+	testutil.FailErr(t, "settle fail-closed run", rt.settleProgramVerification(t.Context(), &programRun{
+		tool: "command", source: checkerSrc, objectiveBinding: &fcBinding, tc: fcTC,
+	}, ProgramOutcome{ProgramID: "prog-failclosed", State: "completed", Status: 0}))
+	snapFC, err := store.Snapshot(t.Context(), "sess-1")
+	testutil.FailErr(t, "reload progress after fail-closed", err)
+	if snapFC.Rows[1].Verification.Decision.Status != "unverified" || snapFC.Rows[1].Verification.Decision.Reason != "unavailable_or_stale_subject" {
+		t.Fatalf("missing current source identity did not fail closed through settleProgramVerification: %+v", snapFC.Rows[1].Verification.Decision)
+	}
+
+	// (b) Positive control: when live current source identity matches, settleProgramVerification certifies verified.
+	seedMatchedChild("prog-pos", "rec-pos", "call-pos", "child-pos")
+	posBinding := invocation.ProgramObjectiveBinding{
+		ProgramID: "prog-pos", SessionID: "sess-1", RootSessionID: "sess-1",
+		ToolCallID: "call-pos", ToolName: "command",
+		RunDisposition: "exact", Objective: liveObj, DeclaredAt: liveDeclared,
+	}
+	posTC := fcTC
+	posTC.Identity.ToolCallID = "call-pos"
+	posTC.Source.Observations = ledger.Inventory
+	posTC.Effects.Out = &tools.ToolInvocationOut{
+		SourceRun: &tools.SourceRunCapture{
+			CheckID: "call-pos", ProgramID: "prog-pos", IsCheck: true,
+			Command: checkerSrc, ExitCode: 0, Verdict: api.SourceVerdictPassed,
+			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-1",
+		},
+	}
+	testutil.FailErr(t, "settle positive control run", rt.settleProgramVerification(t.Context(), &programRun{
+		tool: "command", source: checkerSrc, objectiveBinding: &posBinding, tc: posTC,
+	}, ProgramOutcome{ProgramID: "prog-pos", State: "completed", Status: 0}))
+	snapPos, err := store.Snapshot(t.Context(), "sess-1")
+	testutil.FailErr(t, "reload progress after positive control", err)
+	if snapPos.Rows[1].Verification.Decision.Status != "verified" || snapPos.Rows[1].Verification.Decision.ReceiptID != "child-pos" {
+		t.Fatalf("positive control failed to certify verified: %+v", snapPos.Rows[1].Verification.Decision)
+	}
+	settlements, err := recorder.ListVerificationSettlements(t.Context(), "sess-1")
+	testutil.FailErr(t, "list settlements after positive control", err)
+	var foundPos bool
+	for _, s := range settlements {
+		if s.ProgramID == "prog-pos" && s.ChildReceiptID == "child-pos" && s.AssertionSatisfied != nil && *s.AssertionSatisfied && s.ObjectiveDecision == "verified" {
+			foundPos = true
+		}
+	}
+	if !foundPos {
+		t.Fatalf("positive control settlement missing expected child_receipt_id/assertion_satisfied: %+v", settlements)
 	}
 }
 

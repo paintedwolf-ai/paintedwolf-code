@@ -275,3 +275,80 @@ func (r *SQLRecorder) ListVerificationSettlements(ctx context.Context, rootSessi
 	}
 	return out, rows.Err()
 }
+
+// UnsettledTerminalObjective is a bound program that reached a terminal state
+// in invocation_programs without a matching verification_settlements row
+// (for example, after an interrupted write).
+type UnsettledTerminalObjective struct {
+	Binding         ProgramObjectiveBinding
+	ProgramState    string
+	StatusCode      *int
+	StopCode        string
+	DetailRef       string
+	SettledAt       time.Time
+	ExecutedChildNo int
+}
+
+// ListUnsettledTerminalObjectives finds terminal bound programs that lack a
+// verification_settlements row so reopen/projection can durably reconcile them
+// without re-executing anything.
+func (r *SQLRecorder) ListUnsettledTerminalObjectives(ctx context.Context, rootSessionID string) ([]UnsettledTerminalObjective, error) {
+	if r == nil || r.database == nil || strings.TrimSpace(rootSessionID) == "" {
+		return nil, nil
+	}
+	rows, err := r.database.QueryContext(ctx, `
+		SELECT o.program_id, o.session_id, o.root_session_id, o.turn_id, o.objective_id,
+		       o.tool_call_id, o.tool_name, o.run_disposition,
+		       o.artifact_kind, o.artifact_identity, o.artifact_version,
+		       o.predicate_kind, o.predicate_checker, o.predicate_selector, o.predicate_expected,
+		       o.display_name, o.declared_at, o.admitted_at,
+		       p.state, p.status_code, p.stop_code, p.detail_ref, COALESCE(p.settled_at, ''),
+		       (SELECT COUNT(*) FROM invocation_program_executions e
+		         WHERE e.program_id = o.program_id AND e.owner_invoked = 1 AND e.id <> p.root_execution_id)
+		FROM invocation_program_objectives o
+		JOIN invocation_programs p ON p.id = o.program_id
+		WHERE (o.root_session_id = ? OR o.session_id = ?)
+		  AND p.state NOT IN ('running', 'waiting')
+		  AND NOT EXISTS (SELECT 1 FROM verification_settlements s WHERE s.program_id = o.program_id)
+		ORDER BY COALESCE(p.settled_at, o.admitted_at) ASC, o.program_id ASC`,
+		rootSessionID, rootSessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []UnsettledTerminalObjective
+	for rows.Next() {
+		var u UnsettledTerminalObjective
+		var declaredAt, admittedAt, settledAt string
+		var statusCode sql.NullInt64
+		if err := rows.Scan(
+			&u.Binding.ProgramID, &u.Binding.SessionID, &u.Binding.RootSessionID, &u.Binding.Objective.TurnID, &u.Binding.Objective.ItemID,
+			&u.Binding.ToolCallID, &u.Binding.ToolName, &u.Binding.RunDisposition,
+			&u.Binding.Objective.Artifact.Kind, &u.Binding.Objective.Artifact.Identity, &u.Binding.Objective.Artifact.Version,
+			&u.Binding.Objective.Predicate.Kind, &u.Binding.Objective.Predicate.Checker, &u.Binding.Objective.Predicate.Selector, &u.Binding.Objective.Predicate.Expected,
+			&u.Binding.DisplayName, &declaredAt, &admittedAt,
+			&u.ProgramState, &statusCode, &u.StopCode, &u.DetailRef, &settledAt, &u.ExecutedChildNo,
+		); err != nil {
+			return nil, err
+		}
+		u.Binding.Objective.SessionID = u.Binding.RootSessionID
+		if statusCode.Valid {
+			v := int(statusCode.Int64)
+			u.StatusCode = &v
+		}
+		if parsed, parseErr := time.Parse(time.RFC3339Nano, declaredAt); parseErr == nil {
+			u.Binding.DeclaredAt = parsed
+		}
+		if parsed, parseErr := time.Parse(time.RFC3339Nano, admittedAt); parseErr == nil {
+			u.Binding.AdmittedAt = parsed
+		}
+		if parsed, parseErr := time.Parse(time.RFC3339Nano, settledAt); parseErr == nil {
+			u.SettledAt = parsed
+		} else {
+			u.SettledAt = u.Binding.AdmittedAt
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}

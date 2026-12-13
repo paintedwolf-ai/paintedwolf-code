@@ -249,7 +249,9 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		if pendingBinding != nil {
 			if reject := toolrejection.AsToolReject(err); reject != nil {
-				_ = r.recordPreSpawnObjectiveRefusal(ctx, *pendingBinding, source, tc, reject.Code)
+				if refErr := r.recordPreSpawnObjectiveRefusal(ctx, *pendingBinding, source, tc, reject.Code); refErr != nil {
+					return "", errors.Join(err, refErr)
+				}
 			}
 		}
 		return "", err
