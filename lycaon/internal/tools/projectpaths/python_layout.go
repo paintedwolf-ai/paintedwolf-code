@@ -407,7 +407,7 @@ func BindPythonScript(ctx context.Context, tc tools.ToolContext, layout PythonLa
 			if branch, berr := tc.SourceBranch(entry.RootID); berr == nil {
 				_ = tc.Source.EditorDocuments.VisitUnsavedDocuments(ctx, tc.Identity.ProjectID, branch, entry.RootID, rel, false, func(st tools.EditorDocumentState) error {
 					hasDraft = true
-					backingID = "editor:" + st.DocumentID + ":" + strconv.FormatInt(st.Revision, 10)
+					backingID = "editor:" + st.ID + ":" + strconv.FormatInt(st.Revision, 10)
 					return nil
 				})
 			}
@@ -483,7 +483,7 @@ func RevalidatePythonBoundTarget(ctx context.Context, tc tools.ToolContext, layo
 		}
 		curID := ""
 		_ = tc.Source.EditorDocuments.VisitUnsavedDocuments(ctx, tc.Identity.ProjectID, branch, entry.RootID, rel, false, func(st tools.EditorDocumentState) error {
-			curID = "editor:" + st.DocumentID + ":" + strconv.FormatInt(st.Revision, 10)
+			curID = "editor:" + st.ID + ":" + strconv.FormatInt(st.Revision, 10)
 			return nil
 		})
 		if curID == "" || curID != bound.BackingIdentity {
@@ -522,12 +522,12 @@ func probeConfinedEntryIdentity(entry PythonMountEntry, rel string) (string, boo
 	if err != nil {
 		return "", false, err
 	}
-	dev, ino, ok := fspath.StatDevIno(info)
-	if !ok {
-		return "", info.IsDir(), nil
+	isDir := info.Mode.IsDir()
+	if !info.POSIX && info.Inode == 0 {
+		return "", isDir, nil
 	}
-	id := strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
-	return id, info.IsDir(), nil
+	id := strconv.FormatUint(info.Device, 10) + ":" + strconv.FormatUint(info.Inode, 10)
+	return id, isDir, nil
 }
 
 func validatePythonDirTarget(submitted string, entry PythonMountEntry, rel string) (PythonBoundTarget, error) {
