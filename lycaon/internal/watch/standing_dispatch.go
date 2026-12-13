@@ -188,7 +188,7 @@ func (e *StandingEngine) LinkRunSession(ctx context.Context, runID, sessionID st
 		return nil
 	}
 	_, err := e.store.db.ExecContext(ctx,
-		`UPDATE watch_runs SET session_id = ? WHERE run_id = ? AND COALESCE(session_id, '') = ''`,
+		`UPDATE watch_runs SET session_id = ? WHERE run_id = ? AND status='queued' AND reserved_at IS NOT NULL AND COALESCE(session_id, '') = ''`,
 		strings.TrimSpace(sessionID), strings.TrimSpace(runID))
 	return err
 }

@@ -115,7 +115,10 @@ func (m *Service) AmbientWakeEligible(ctx context.Context, id string) (eligible 
 		return false, false
 	}
 	sess, err := m.sessionStore.Get(ctx, id)
-	if err != nil || sess == nil || sess.IsWorkerChild() {
+	if err != nil {
+		return false, !errors.Is(err, store.ErrSessionNotFound)
+	}
+	if sess == nil || sess.ArchivedAt != nil || sess.IsWorkerChild() {
 		return false, false
 	}
 	if sess.Status != api.SessionStatusIdle {
