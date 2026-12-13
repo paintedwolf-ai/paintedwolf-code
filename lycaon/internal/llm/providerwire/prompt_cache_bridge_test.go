@@ -678,4 +678,28 @@ func TestPlanCheckpointsWithBridgeProjectedWirePositions(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("OpenAI preserves 3-slot limit separately from Claude and Bedrock 4-slot limits", func(t *testing.T) {
+		if OpenAIExplicitBreakpointLimit != 3 {
+			t.Fatalf("OpenAIExplicitBreakpointLimit = %d, want 3", OpenAIExplicitBreakpointLimit)
+		}
+		if AnthropicExplicitBreakpointLimit != 4 || BedrockCacheCheckpointLimit != 4 {
+			t.Fatalf("Anthropic=%d Bedrock=%d, want 4", AnthropicExplicitBreakpointLimit, BedrockCacheCheckpointLimit)
+		}
+		openAIRules := explicitProfileBridgeRules(providerprofile.PromptCachePolicy{
+			Profile: "openai",
+			Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+			Marker:  providerprofile.PromptCacheMarkerBreakpoint,
+		}, "gpt-5.6")
+		if openAIRules.MaxSlots != 3 || openAIRules.LookbackLimit != 0 {
+			t.Fatalf("openAI rules = %+v, want MaxSlots=3 LookbackLimit=0", openAIRules)
+		}
+		claudeRules := explicitProfileBridgeRules(providerprofile.PromptCachePolicy{
+			Profile: "anthropic",
+			Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		}, "claude-sonnet-4-6")
+		if claudeRules.MaxSlots != 4 || claudeRules.LookbackLimit != 20 {
+			t.Fatalf("claude rules = %+v, want MaxSlots=4 LookbackLimit=20", claudeRules)
+		}
+	})
 }

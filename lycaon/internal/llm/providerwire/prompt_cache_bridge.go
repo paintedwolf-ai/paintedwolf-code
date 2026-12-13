@@ -77,6 +77,12 @@ func explicitProfileBridgeRules(policy providerprofile.PromptCachePolicy, model 
 			CollapseLikeToolRuns: true,
 			MinPrefixTokens:      claudeMinEligibleTokens(model),
 		}
+	case policy.Profile == "openai" || policy.Marker == providerprofile.PromptCacheMarkerBreakpoint:
+		return explicitBridgeRules{
+			MaxSlots:             OpenAIExplicitBreakpointLimit,
+			LookbackLimit:        0,
+			CollapseLikeToolRuns: false,
+		}
 	default:
 		return explicitBridgeRules{
 			MaxSlots:             AnthropicExplicitBreakpointLimit,
