@@ -144,70 +144,23 @@ func staticLiteralWord(w *syntax.Word) (string, bool) {
 }
 
 func callArgsMayInvokeBarePython(args []*syntax.Word) bool {
-	for i := 0; i < len(args); {
-		word, static := staticLiteralWord(args[i])
-		if !static {
-			return true
-		}
-		if word == "python" || word == "python3" {
-			return true
-		}
-		switch word {
-		case "command", "builtin", "exec", "nohup":
-			i++
-			for i < len(args) {
-				opt, ok := staticLiteralWord(args[i])
-				if !ok {
-					return true
-				}
-				if opt == "--" {
-					i++
-					break
-				}
-				if !strings.HasPrefix(opt, "-") || opt == "-" {
-					break
-				}
-				i++
+	if len(args) == 0 {
+		return false
+	}
+	word, static := staticLiteralWord(args[0])
+	if !static || word == "python" || word == "python3" {
+		return true
+	}
+	switch word {
+	case "command", "builtin", "exec", "nohup", "env", "timeout", "nice", "xargs":
+		// Conservative uncertainty for prefix commands without re-implementing
+		// each prefix's option grammar: if any remaining word is dynamic or
+		// bare python/python3, require python_runtime agreement.
+		for _, arg := range args[1:] {
+			tok, ok := staticLiteralWord(arg)
+			if !ok || tok == "python" || tok == "python3" {
+				return true
 			}
-		case "env":
-			i++
-			for i < len(args) {
-				tok, ok := staticLiteralWord(args[i])
-				if !ok {
-					return true
-				}
-				if tok == "--" {
-					i++
-					break
-				}
-				if strings.HasPrefix(tok, "-") || strings.Contains(tok, "=") {
-					i++
-					continue
-				}
-				break
-			}
-		case "timeout", "nice":
-			i++
-			for i < len(args) {
-				tok, ok := staticLiteralWord(args[i])
-				if !ok {
-					return true
-				}
-				if tok == "--" {
-					i++
-					break
-				}
-				if strings.HasPrefix(tok, "-") {
-					i++
-					continue
-				}
-				if word == "timeout" {
-					i++
-				}
-				break
-			}
-		default:
-			return false
 		}
 	}
 	return false

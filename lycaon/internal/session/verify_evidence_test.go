@@ -14,6 +14,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/verification"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -307,6 +308,71 @@ func TestCommandCompletionRecordsPromotedCommandEvidence(t *testing.T) {
 	}
 	if got, _ := records[0].Artifacts["producer"].(string); got != verification.ProducerCommand {
 		t.Fatalf("producer = %q", got)
+	}
+}
+
+func TestVerifyEvidenceRoundTripGateAndWorkerPythonRuntimeAgreement(t *testing.T) {
+	pyDeclared := "python3 -c 'print(1)'"
+	mgr, sess, history, _ := verifyGateHarness(t, pyDeclared)
+	rev, root := invocation.SourceRevisionForRoot(sess.WorkspacePath)
+
+	// 1. Ad-hoc bundled run of identical command must NOT satisfy unmarked declared (path) recipe
+	// in either GateState or WorkerSourceRuns -> SourceEvidenceView.
+	bundledRun := tools.SourceRunCapture{
+		CheckID: "chk-bundled", Command: pyDeclared, PythonRuntime: "bundled", PythonStageObserved: true,
+		ExitCode: 0, Verdict: api.SourceVerdictPassed, IsCheck: false, Cwd: ".",
+		SourceRevision: rev, SourceRootDigest: root,
+	}
+	mgr.Verification.RecordSourceRunEvidence(t.Context(), sess.ID, sess, verification.ProducerCommand, bundledRun)
+
+	if passed, _, _ := mgr.Verification.GateState(t.Context(), sess, history); passed {
+		t.Fatal("GateState wrongly credited bundled run for unmarked declared path recipe")
+	}
+	runs, err := mgr.Verification.WorkerSourceRuns(t.Context(), sess.ID)
+	testutil.FailErr(t, "WorkerSourceRuns", err)
+	if len(runs) != 1 || runs[0].PythonRuntime != "bundled" || !runs[0].PythonStageObserved {
+		t.Fatalf("stored round-trip lost python runtime metadata: %+v", runs)
+	}
+	workerProof := workercompletion.WorkerCompletionProof{
+		ChangedPaths:          []string{"a.py"},
+		SourceRevision:        rev,
+		SourceRootDigest:      root,
+		DeclaredCommand:       &pyDeclared,
+		DeclaredPythonRuntime: "path",
+		InvocationReceipts:    runs,
+	}
+	if status, _, _ := workercompletion.SourceEvidenceView(workerProof); status != workercompletion.EvidenceStatusUnmet {
+		t.Fatalf("worker SourceEvidenceView wrongly credited bundled run: status=%q", status)
+	}
+
+	// 2. Matching path run satisfies BOTH GateState and WorkerSourceRuns -> SourceEvidenceView.
+	pathRun := tools.SourceRunCapture{
+		CheckID: "chk-path", Command: pyDeclared, PythonRuntime: "path", PythonStageObserved: true,
+		ExitCode: 0, Verdict: api.SourceVerdictPassed, IsCheck: true, Cwd: ".",
+		SourceRevision: rev, SourceRootDigest: root,
+	}
+	mgr.Verification.RecordSourceRunEvidence(t.Context(), sess.ID, sess, verification.ProducerVerify, pathRun)
+	if passed, _, _ := mgr.Verification.GateState(t.Context(), sess, history); !passed {
+		t.Fatal("GateState should accept matching path run for unmarked declared recipe")
+	}
+	runs2, err := mgr.Verification.WorkerSourceRuns(t.Context(), sess.ID)
+	testutil.FailErr(t, "WorkerSourceRuns after path run", err)
+	workerProof.InvocationReceipts = runs2
+	if status, _, _ := workercompletion.SourceEvidenceView(workerProof); status != workercompletion.EvidenceStatusSatisfied {
+		t.Fatalf("worker SourceEvidenceView should accept matching path run: status=%q", status)
+	}
+
+	// 3. Helper stages like pytest/markdown-it (PythonStageObserved=false) are NOT selector-sensitive.
+	pytestCmd := "pytest -q"
+	mgr2, sess2, history2, _ := verifyGateHarness(t, pytestCmd)
+	rev2, root2 := invocation.SourceRevisionForRoot(sess2.WorkspacePath)
+	mgr2.Verification.RecordSourceRunEvidence(t.Context(), sess2.ID, sess2, verification.ProducerCommand, tools.SourceRunCapture{
+		CheckID: "chk-pytest", Command: pytestCmd, PythonRuntime: "auto", PythonStageObserved: false,
+		ExitCode: 0, Verdict: api.SourceVerdictPassed, IsCheck: false, Cwd: ".",
+		SourceRevision: rev2, SourceRootDigest: root2,
+	})
+	if passed, _, _ := mgr2.Verification.GateState(t.Context(), sess2, history2); !passed {
+		t.Fatal("GateState should not treat pytest helper stage as python_runtime-sensitive")
 	}
 }
 

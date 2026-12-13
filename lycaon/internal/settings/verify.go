@@ -134,11 +134,7 @@ func (s *VerifyStore) VerifyRecipe(projectDir string) (string, string) {
 	}
 	s.mu.RUnlock()
 	if projectDir != "" {
-		proj, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameVerify, loadVerifyFile)
-		if rejected != nil {
-			return "", ""
-		}
-		if ok {
+		if proj, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameVerify, loadVerifyFile); ok && rejected == nil {
 			cfg = mergeVerifyConfig(cfg, proj)
 		}
 	}
