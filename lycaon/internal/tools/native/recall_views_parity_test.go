@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recall"
@@ -27,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -1150,11 +1152,13 @@ func runRealPTYPreRemovalParity(
 	}
 }
 
-// TestRealOutputReadersAsyncSettlementReplayAndClaimsA7 verifies persisted
-// invocation replay across asynchronous settlement (heldcall.Registry ->
-// held_result / recall(held.call)), proving one dispatch and one claim per
-// invocation for both real job refusal/exit claims and consuming PTY reads
-// after passive @output/ file reads, help, and generic recall queries.
+// TestRealOutputReadersAsyncSettlementReplayAndClaimsA7 verifies both:
+// (1) in-memory heldcall.Registry retrieval across async settlement
+// (held_result / recall(held.call)), and (2) durable production invocation
+// receipt persistence and replay by invocation identity via
+// invocation.SQLRecorder (SQLite invocation_receipts), proving one dispatch
+// and one claim per invocation for real job refusal/exit claims and consuming
+// PTY reads after passive @output/ file reads, help, and generic queries.
 func TestRealOutputReadersAsyncSettlementReplayAndClaimsA7(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -1163,6 +1167,8 @@ func TestRealOutputReadersAsyncSettlementReplayAndClaimsA7(t *testing.T) {
 	recallSess := "a7-async-recall"
 	testdbseed.InsertSessionWithRoot(t, sqlDB, legacySess, testdbseed.DefaultProjectID, dir)
 	testdbseed.InsertSession(t, sqlDB, recallSess, testdbseed.DefaultProjectID)
+	recorder := invocation.NewSQLRecorder(sqlDB)
+	freshRecorder := invocation.NewSQLRecorder(sqlDB)
 
 	outLegacy := t.TempDir()
 	outRecall := t.TempDir()
@@ -1239,29 +1245,90 @@ func TestRealOutputReadersAsyncSettlementReplayAndClaimsA7(t *testing.T) {
 	recallCtx, recallTC := makeCtx(recallSess)
 
 	t.Run("job_async_settlement_and_refusal_exit_claims", func(t *testing.T) {
-		runRealJobAsyncSettlementAndClaimsA7(t, ctx, bg, reg, held, settledCh, completedCh, &obsMu, exitObs,
+		runRealJobAsyncSettlementAndClaimsA7(t, ctx, bg, reg, held, recorder, freshRecorder, settledCh, completedCh, &obsMu, exitObs,
 			outLegacy, outRecall, legacySess, recallSess, legacyCtx, legacyTC, recallCtx, recallTC,
 			&legacyJobDispatches, &recallJobDispatches)
 	})
 	t.Run("pty_async_settlement_and_one_consumption_replay", func(t *testing.T) {
-		runRealPTYAsyncSettlementAndReplayA7(t, dir, reg, held, settledCh, outLegacy, outRecall,
+		runRealPTYAsyncSettlementAndReplayA7(t, dir, reg, held, recorder, freshRecorder, settledCh, outLegacy, outRecall,
 			legacySess, recallSess, legacyCtx, legacyTC, recallCtx, recallTC,
 			&legacyPTYDispatches, &recallPTYDispatches)
 	})
 }
 
-func awaitHeldHandleSettle(t *testing.T, settledCh <-chan string, want string) {
+func awaitHeldHandles(t *testing.T, settledCh <-chan string, want ...string) []string {
 	t.Helper()
+	remaining := make(map[string]bool, len(want))
+	for _, h := range want {
+		remaining[h] = true
+	}
+	order := make([]string, 0, len(want))
 	deadline := time.After(5 * time.Second)
-	for {
+	for len(remaining) > 0 {
 		select {
 		case got := <-settledCh:
-			if got == want {
-				return
+			if remaining[got] {
+				delete(remaining, got)
+				order = append(order, got)
 			}
 		case <-deadline:
-			t.Fatalf("timed out waiting for held handle %q to settle", want)
+			t.Fatalf("timed out waiting for held handles %v (remaining=%v)", want, remaining)
 		}
+	}
+	return order
+}
+
+func verifyDurableInvocationReceiptReplay(
+	t *testing.T,
+	ctx context.Context,
+	recorder, freshRecorder *invocation.SQLRecorder,
+	sessionID, assistantMsgID, toolCallID, toolName, ownerRef string,
+	args map[string]any,
+) {
+	t.Helper()
+	contract, ok := toolcontract.Lookup(toolName)
+	if !ok {
+		t.Fatalf("missing tool contract for %q", toolName)
+	}
+	receipt, err := recorder.Begin(ctx, invocation.Start{
+		ProjectID:          testdbseed.DefaultProjectID,
+		SessionID:          sessionID,
+		AssistantMessageID: assistantMsgID,
+		ToolCallID:         toolCallID,
+		ToolName:           toolName,
+		Args:               args,
+		Contract:           contract,
+	})
+	testutil.FailErr(t, "begin durable receipt "+toolCallID, err)
+	settled, err := recorder.Settle(ctx, receipt.ID, invocation.Settlement{
+		Status:       api.InvocationStatusCompleted,
+		Invoked:      true,
+		EvidenceKind: string(contract.Evidence()),
+		EvidenceRef:  "msg-" + toolCallID,
+		OwnerRef:     ownerRef,
+	})
+	testutil.FailErr(t, "settle durable receipt "+toolCallID, err)
+	if settled.Status != api.InvocationStatusCompleted || settled.Evidence.OwnerRef != ownerRef {
+		t.Fatalf("unexpected settled receipt: %+v", settled)
+	}
+	// Single-settlement guarantee: a second settlement for the same receipt ID must fail.
+	if _, dupErr := recorder.Settle(ctx, receipt.ID, invocation.Settlement{
+		Status: api.InvocationStatusError, EvidenceKind: "error",
+	}); dupErr == nil {
+		t.Fatalf("duplicate settlement succeeded for receipt %q", receipt.ID)
+	}
+	// Replay lookup via a fresh SQLRecorder reading SQLite by invocation identity.
+	unanswered, err := freshRecorder.ListSettledWithoutResultForSession(ctx, sessionID)
+	testutil.FailErr(t, "list settled unanswered "+toolCallID, err)
+	matched := false
+	for _, item := range unanswered {
+		if item.Receipt.ID == receipt.ID && item.Receipt.ToolCallID == toolCallID && item.AssistantMessageID == assistantMsgID && item.Receipt.Evidence.OwnerRef == ownerRef {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		t.Fatalf("fresh SQLRecorder did not replay settled receipt %q (call=%q, owner=%q): %+v", receipt.ID, toolCallID, ownerRef, unanswered)
 	}
 }
 
@@ -1294,6 +1361,7 @@ func runRealJobAsyncSettlementAndClaimsA7(
 	bg *bgprocess.Registry,
 	reg *tools.DefaultRegistry,
 	held *heldcall.Registry,
+	recorder, freshRecorder *invocation.SQLRecorder,
 	settledCh, completedCh <-chan string,
 	obsMu *sync.Mutex,
 	exitObs map[string]*bgprocess.ExitObservation,
@@ -1373,12 +1441,17 @@ func runRealJobAsyncSettlementAndClaimsA7(
 		t.Fatalf("passive reads claimed pending exit: leg=%v rec=%v", legObs.Observed(), recObs.Observed())
 	}
 
-	// Hold both reader invocations past budget so they settle asynchronously.
-	gate := make(chan struct{})
+	// Hold both reader invocations past budget with separate cleanup-safe gates
+	// so we exercise deterministic reverse completion (recall settles before legacy).
+	legGate, recGate := make(chan struct{}), make(chan struct{})
+	closeLeg := sync.OnceFunc(func() { close(legGate) })
+	closeRec := sync.OnceFunc(func() { close(recGate) })
+	t.Cleanup(func() { closeLeg(); closeRec() })
+
 	legHeld, err := held.Run(ctx, heldcall.Spec{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: legacySess, Tool: "command_output", ArgsDigest: "leg-job", Budget: 15 * time.Millisecond,
-	}, func(runCtx context.Context) heldcall.Settled {
-		<-gate
+	}, func(_ context.Context) heldcall.Settled {
+		<-legGate
 		raw, runErr := reg.Run(legacyCtx, "command_output", map[string]any{"handle": hLegacy, "cursor": 0}, legacyTC)
 		if runErr != nil {
 			return heldcall.Settled{Tool: "command_output", Content: runErr.Error(), Outcome: api.ToolResultOutcomeError}
@@ -1388,8 +1461,8 @@ func runRealJobAsyncSettlementAndClaimsA7(
 	testutil.FailErr(t, "hold legacy command_output", err)
 	recHeld, err := held.Run(ctx, heldcall.Spec{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: recallSess, Tool: "recall", ArgsDigest: "rec-job", Budget: 15 * time.Millisecond,
-	}, func(runCtx context.Context) heldcall.Settled {
-		<-gate
+	}, func(_ context.Context) heldcall.Settled {
+		<-recGate
 		raw, runErr := reg.Run(recallCtx, "recall", map[string]any{
 			"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": hRecall, "cursor": "0"}},
 		}, recallTC)
@@ -1403,18 +1476,23 @@ func runRealJobAsyncSettlementAndClaimsA7(
 		t.Fatalf("expected both calls to detach into held handles: leg=%+v rec=%+v", legHeld, recHeld)
 	}
 
-	close(gate)
-	awaitHeldHandleSettle(t, settledCh, legHeld.Handle)
-	awaitHeldHandleSettle(t, settledCh, recHeld.Handle)
+	// Deterministic reverse completion: recall settles first, then legacy.
+	closeRec()
+	firstOrder := awaitHeldHandles(t, settledCh, recHeld.Handle)
+	closeLeg()
+	secondOrder := awaitHeldHandles(t, settledCh, legHeld.Handle)
+	if len(firstOrder) != 1 || firstOrder[0] != recHeld.Handle || len(secondOrder) != 1 || secondOrder[0] != legHeld.Handle {
+		t.Fatalf("unexpected reverse settlement order: first=%v second=%v", firstOrder, secondOrder)
+	}
 
-	// Replay each persisted settled outcome multiple times via held_result & recall(held.call).
+	// In-memory heldcall.Registry retrieval via held_result & recall(held.call).
 	legR1 := replayHeldResultMap(t, legacyCtx, reg, legacyTC, legHeld.Handle, false)
 	legR2 := replayHeldResultMap(t, legacyCtx, reg, legacyTC, legHeld.Handle, true)
 	recR1 := replayHeldResultMap(t, recallCtx, reg, recallTC, recHeld.Handle, true)
 	recR2 := replayHeldResultMap(t, recallCtx, reg, recallTC, recHeld.Handle, false)
 
 	if !reflect.DeepEqual(legR1, legR2) || !reflect.DeepEqual(recR1, recR2) {
-		t.Fatalf("persisted async replay diverged:\nleg1=%#v\nleg2=%#v\nrec1=%#v\nrec2=%#v", legR1, legR2, recR1, recR2)
+		t.Fatalf("in-memory heldcall retrieval diverged:\nleg1=%#v\nleg2=%#v\nrec1=%#v\nrec2=%#v", legR1, legR2, recR1, recR2)
 	}
 	if legR1["state"] != "settled" || recR1["state"] != "settled" || legR1["outcome"] != "completed" || recR1["outcome"] != "completed" {
 		t.Fatalf("unexpected settled states: leg=%#v rec=%#v", legR1, recR1)
@@ -1424,9 +1502,13 @@ func runRealJobAsyncSettlementAndClaimsA7(
 	recResultJSON, err := json.Marshal(recR1["result"])
 	testutil.FailErr(t, "marshal rec job replay result", err)
 	if !strings.Contains(string(legResultJSON), "network-bind") || !strings.Contains(string(recResultJSON), "network-bind") {
-		t.Fatalf("persisted job replay missing refusal payload:\nleg=%s\nrec=%s", legResultJSON, recResultJSON)
+		t.Fatalf("held job result missing refusal payload:\nleg=%s\nrec=%s", legResultJSON, recResultJSON)
 	}
-	// Prove ONE dispatch and ONE claim per invocation.
+	// Durable SQLite invocation receipt persistence & replay by invocation identity.
+	verifyDurableInvocationReceiptReplay(t, ctx, recorder, freshRecorder, legacySess, "asst-leg-job", "call-leg-job", "command_output", hLegacy, map[string]any{"handle": hLegacy, "cursor": 0})
+	verifyDurableInvocationReceiptReplay(t, ctx, recorder, freshRecorder, recallSess, "asst-rec-job", "call-rec-job", "recall", hRecall, map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": hRecall, "cursor": "0"}}})
+
+	// Prove ONE dispatch and ONE claim per invocation across both in-memory & durable replay.
 	if legacyDispatches.Load() != 1 || recallDispatches.Load() != 1 {
 		t.Fatalf("expected exactly 1 dispatch per invocation: leg=%d rec=%d", legacyDispatches.Load(), recallDispatches.Load())
 	}
@@ -1444,6 +1526,7 @@ func runRealPTYAsyncSettlementAndReplayA7(
 	dir string,
 	reg *tools.DefaultRegistry,
 	held *heldcall.Registry,
+	recorder, freshRecorder *invocation.SQLRecorder,
 	settledCh <-chan string,
 	outLegacy, outRecall, legacySess, recallSess string,
 	legacyCtx context.Context, legacyTC tools.ToolContext,
@@ -1509,23 +1592,25 @@ func runRealPTYAsyncSettlementAndReplayA7(
 		t.Fatalf("expected both PTY reads to detach into held handles: leg=%+v rec=%+v", legHeld, recHeld)
 	}
 
-	// Trigger producer completion while held reads are waiting.
-	_, err = reg.Run(legacyCtx, terminal.SendToolName, map[string]any{"id": ptyLeg.ID, "input": "go{Enter}"}, legacyTC)
-	testutil.FailErr(t, "legacy pty send", err)
+	// Trigger recall PTY first, then legacy PTY, and await both in either order under one deadline.
 	_, err = reg.Run(recallCtx, terminal.SendToolName, map[string]any{"id": ptyRec.ID, "input": "go{Enter}"}, recallTC)
 	testutil.FailErr(t, "recall pty send", err)
+	_, err = reg.Run(legacyCtx, terminal.SendToolName, map[string]any{"id": ptyLeg.ID, "input": "go{Enter}"}, legacyTC)
+	testutil.FailErr(t, "legacy pty send", err)
 
-	awaitHeldHandleSettle(t, settledCh, legHeld.Handle)
-	awaitHeldHandleSettle(t, settledCh, recHeld.Handle)
+	awaitHeldHandles(t, settledCh, legHeld.Handle, recHeld.Handle)
 
-	// Replay each persisted settled PTY outcome multiple times via held_result & recall(held.call).
+	// In-memory heldcall.Registry retrieval via held_result & recall(held.call).
 	legR1 := replayHeldResultMap(t, legacyCtx, reg, legacyTC, legHeld.Handle, false)
 	legR2 := replayHeldResultMap(t, legacyCtx, reg, legacyTC, legHeld.Handle, true)
 	recR1 := replayHeldResultMap(t, recallCtx, reg, recallTC, recHeld.Handle, true)
 	recR2 := replayHeldResultMap(t, recallCtx, reg, recallTC, recHeld.Handle, false)
 	if !reflect.DeepEqual(legR1, legR2) || !reflect.DeepEqual(recR1, recR2) {
-		t.Fatalf("persisted async PTY replay diverged:\nleg1=%#v\nleg2=%#v\nrec1=%#v\nrec2=%#v", legR1, legR2, recR1, recR2)
+		t.Fatalf("in-memory heldcall PTY retrieval diverged:\nleg1=%#v\nleg2=%#v\nrec1=%#v\nrec2=%#v", legR1, legR2, recR1, recR2)
 	}
+	// Durable SQLite invocation receipt persistence & replay by invocation identity.
+	verifyDurableInvocationReceiptReplay(t, t.Context(), recorder, freshRecorder, legacySess, "asst-leg-pty", "call-leg-pty", terminal.ReadToolName, ptyLeg.ID, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 3000})
+	verifyDurableInvocationReceiptReplay(t, t.Context(), recorder, freshRecorder, recallSess, "asst-rec-pty", "call-rec-pty", "recall", ptyRec.ID, map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 150, "timeout_ms": 3000}}})
 	if legacyDispatches.Load() != 1 || recallDispatches.Load() != 1 {
 		t.Fatalf("expected exactly 1 PTY dispatch before follow-up read: leg=%d rec=%d", legacyDispatches.Load(), recallDispatches.Load())
 	}
