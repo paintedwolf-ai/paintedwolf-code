@@ -58,11 +58,11 @@ func requirePythonStop(t *testing.T, fixture *programtest.Fixture, raw string) c
 	t.Helper()
 	var outcome command.ProgramOutcome
 	testutil.FailErr(t, "decode stopped command", json.Unmarshal([]byte(raw), &outcome))
-	if outcome.Refusal == nil || outcome.Refusal.Code != outcome.StopCode || len(outcome.PythonRuntimes) != 1 {
+	if outcome.State != "rejected" || outcome.Refusal == nil || outcome.Refusal.Code != outcome.StopCode || len(outcome.PythonRuntimes) != 1 {
 		t.Fatalf("lost terminal decision: %+v", outcome)
 	}
 	stage := outcome.PythonRuntimes[0]
-	if stage.StopCode != outcome.StopCode || stage.ExecutionID == "" || outcome.Refusal.Details["execution_id"] != stage.ExecutionID || stage.ReceiptID == "" || outcome.Refusal.Details["receipt_id"] != stage.ReceiptID {
+	if stage.StopCode != outcome.StopCode || stage.ExecutionID == "" || outcome.Refusal.Details["execution_id"] != stage.StageExecutionID || stage.ReceiptID == "" || outcome.Refusal.Details["receipt_id"] != stage.ReceiptID {
 		t.Fatalf("lost stage receipt: %+v", outcome)
 	}
 	receipt, _, err := pythonevidence.NewSQLReceiptStore(fixture.Database).LoadPythonReceipt(t.Context(), stage.ReceiptID)
