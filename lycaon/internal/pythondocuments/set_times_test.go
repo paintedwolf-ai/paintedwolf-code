@@ -970,4 +970,75 @@ func TestOverlayDirectoryModTimeAdvancesOnChildMutations(t *testing.T) {
 	if newStAfter.Inode == oldSt.Inode {
 		t.Fatalf("recreated ephemeral dir reused old inode %d", oldSt.Inode)
 	}
+
+	// Host subdirectory with no open handle: create+unlink child, rename to fresh
+	// dest AND rename over a previously touched empty directory; effective mtime
+	// must move with the renamed directory and agree between path stat and fd stat.
+	if err := os.MkdirAll(filepath.Join(dir, "ren_src"), 0o755); err != nil {
+		t.Fatalf("mkdir ren_src: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "ren_dst"), 0o755); err != nil {
+		t.Fatalf("mkdir ren_dst: %v", err)
+	}
+	for _, p := range []string{"ren_src/tmp.txt", "ren_dst/tmp.txt"} {
+		fh, serr := adapter.Open(ctx, pythonruntime.OpenRequest{
+			Path:  p,
+			Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+		})
+		if serr != pythonruntime.ErrnoSuccess {
+			t.Fatalf("create %s: %v", p, serr)
+		}
+		_ = fh.Close()
+		if uerr := adapter.Unlink(ctx, p); uerr != pythonruntime.ErrnoSuccess {
+			t.Fatalf("unlink %s: %v", p, uerr)
+		}
+	}
+	// Extra create+unlink in ren_dst so ren_dst has a distinct effective mtime from ren_src.
+	fhDst, serr := adapter.Open(ctx, pythonruntime.OpenRequest{
+		Path:  "ren_dst/extra.txt",
+		Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+	})
+	if serr != pythonruntime.ErrnoSuccess {
+		t.Fatalf("create ren_dst/extra.txt: %v", serr)
+	}
+	_ = fhDst.Close()
+	if uerr := adapter.Unlink(ctx, "ren_dst/extra.txt"); uerr != pythonruntime.ErrnoSuccess {
+		t.Fatalf("unlink ren_dst/extra.txt: %v", uerr)
+	}
+	stSrcBefore, _ := adapter.Stat(ctx, "ren_src")
+	stDstBefore, _ := adapter.Stat(ctx, "ren_dst")
+	if stSrcBefore.ModTime.Equal(stDstBefore.ModTime) {
+		t.Fatalf("expected distinct mtimes for ren_src and ren_dst, both %v", stSrcBefore.ModTime)
+	}
+	if rerr := adapter.Rename(ctx, "ren_src", "ren_moved"); rerr != pythonruntime.ErrnoSuccess {
+		t.Fatalf("rename ren_src -> ren_moved: %v", rerr)
+	}
+	stMoved, _ := adapter.Stat(ctx, "ren_moved")
+	if !stMoved.ModTime.Equal(stSrcBefore.ModTime) {
+		t.Fatalf("Stat(ren_moved) mtime = %v, want %v", stMoved.ModTime, stSrcBefore.ModTime)
+	}
+	movedFD, oerr := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "ren_moved", Flags: pythonruntime.OpenRead | pythonruntime.OpenDirectory})
+	if oerr != pythonruntime.ErrnoSuccess {
+		t.Fatalf("open ren_moved fd: %v", oerr)
+	}
+	if fdSt, ferr := movedFD.Stat(); ferr != pythonruntime.ErrnoSuccess || !fdSt.ModTime.Equal(stSrcBefore.ModTime) {
+		t.Fatalf("ren_moved fd.Stat() mtime = %v (err=%v), want %v", fdSt.ModTime, ferr, stSrcBefore.ModTime)
+	}
+	_ = movedFD.Close()
+	// Now replace the previously touched empty directory ren_dst with ren_moved.
+	if rerr := adapter.Rename(ctx, "ren_moved", "ren_dst"); rerr != pythonruntime.ErrnoSuccess {
+		t.Fatalf("rename ren_moved -> ren_dst: %v", rerr)
+	}
+	stReplaced, _ := adapter.Stat(ctx, "ren_dst")
+	if !stReplaced.ModTime.Equal(stSrcBefore.ModTime) {
+		t.Fatalf("Stat(ren_dst) after replace = %v, want moved source mtime %v (not stale %v)", stReplaced.ModTime, stSrcBefore.ModTime, stDstBefore.ModTime)
+	}
+	replacedFD, oerr := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "ren_dst", Flags: pythonruntime.OpenRead | pythonruntime.OpenDirectory})
+	if oerr != pythonruntime.ErrnoSuccess {
+		t.Fatalf("open ren_dst fd: %v", oerr)
+	}
+	if fdSt, ferr := replacedFD.Stat(); ferr != pythonruntime.ErrnoSuccess || !fdSt.ModTime.Equal(stSrcBefore.ModTime) {
+		t.Fatalf("ren_dst fd.Stat() after replace = %v (err=%v), want %v", fdSt.ModTime, ferr, stSrcBefore.ModTime)
+	}
+	_ = replacedFD.Close()
 }

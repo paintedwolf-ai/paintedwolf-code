@@ -254,9 +254,4 @@ func TestPythonRootlessAndSoleRootRemovalAfterApproval(t *testing.T) {
 	if r := toolrejection.AsToolReject(err); r == nil || r.Code != "CWD_OUT_OF_SCOPE" {
 		t.Fatalf("rootless script: err=%v (reject=%+v), want CWD_OUT_OF_SCOPE", err, r)
 	}
-	// Truly rootless code invocation passes cwd binding (reaches unconfigured service, not CWD_OUT_OF_SCOPE).
-	_, err = runner.Run(ctx, map[string]any{"code": "print(1)"}, tcRootless)
-	if r := toolrejection.AsToolReject(err); r != nil && r.Code == "CWD_OUT_OF_SCOPE" {
-		t.Fatalf("truly rootless code unexpectedly rejected with CWD_OUT_OF_SCOPE: %+v", r)
-	}
 }

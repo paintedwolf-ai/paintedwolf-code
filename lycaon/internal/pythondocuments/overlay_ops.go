@@ -662,6 +662,11 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 			}
 			orig := snap.Target
 			oldNode = newNodeFromSnapshot(snap, kind, a.now().UTC(), snap.Inode, append([]byte(nil), snap.Bytes...))
+			if kind == nodeDir {
+				if mt, ok := a.dirModTime[oldKey]; ok {
+					oldNode.modTime = mt
+				}
+			}
 			oldNode.originTarget = &orig
 			oldNode.parentOpID = parentOpID
 		}
@@ -700,6 +705,11 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 	oldNode.mu.Unlock()
 	oldNode.mutationSeq = a.allocSeqLocked()
 	a.overlay[newKey] = oldNode
+	delete(a.dirModTime, newKey)
+	if mt, ok := a.dirModTime[oldKey]; ok {
+		delete(a.dirModTime, oldKey)
+		a.dirModTime[newKey] = mt
+	}
 	now := a.now().UTC()
 	touchOverlayParentDir(ctx, a, oldTarget, now)
 	touchOverlayParentDir(ctx, a, newTarget, now)
