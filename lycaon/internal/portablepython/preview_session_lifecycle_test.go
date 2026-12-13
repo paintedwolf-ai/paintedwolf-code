@@ -85,7 +85,7 @@ func startServicePreview(t *testing.T, svc *Service, sessionID, dir string, reg 
 		Args:      []string{"--bind", "127.0.0.1", "0"},
 		Admission: AdmissionOptions{JobRegistry: reg},
 	}
-	return svc.executePreview(t.Context(), req, "exec-"+sessionID, overlay, obs, pythonruntime.NewStopLatch(), memAdm, memAdm, memDoc)
+	return svc.executePreview(t.Context(), req, "exec-"+sessionID, overlay, obs, pythonruntime.NewStopLatch(func() {}), memAdm, memAdm, memDoc)
 }
 
 func TestProductionServicePreviewSessionOwnershipAndDisposalOverlap(t *testing.T) {
