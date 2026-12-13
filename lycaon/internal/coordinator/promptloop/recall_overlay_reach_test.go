@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/catalogview"
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -211,7 +213,10 @@ func newChildSession(t *testing.T, st *storetest.Fixture) *api.Session {
 	return reloaded
 }
 
-func TestLegacyInstalledOverlayEffectiveReachAndForcedCalls(t *testing.T) {
+// TestSyntheticRetiredProfileEffectiveReachAndForcedCalls exercises the
+// post-retirement record-only and denied-view gates using synthetic operations
+// absent from live toolcontract and pretranslated sandbox.ToolProfile fixtures.
+func TestSyntheticRetiredProfileEffectiveReachAndForcedCalls(t *testing.T) {
 	h := newOverlayRecallHarness(t, map[string]string{
 		"tools/profiles/legacy_overlay_base.yaml": "id: legacy_overlay_base\ntools:\n  recall: sticky\n",
 	})
@@ -326,7 +331,9 @@ func TestLegacyInstalledOverlayEffectiveReachAndForcedCalls(t *testing.T) {
 	}
 }
 
-func TestTwoProjectsSameProfileIDIsolatedThroughPromptLoop(t *testing.T) {
+// TestSyntheticTwoSessionsSameProfileIDIsolatedThroughPromptLoop verifies
+// per-session profile isolation for synthetic pretranslated profiles.
+func TestSyntheticTwoSessionsSameProfileIDIsolatedThroughPromptLoop(t *testing.T) {
 	h := newOverlayRecallHarness(t, map[string]string{
 		"tools/profiles/legacy_overlay_base.yaml": "id: legacy_overlay_base\ntools:\n  recall: sticky\n",
 	})
@@ -404,5 +411,215 @@ func TestTwoProjectsSameProfileIDIsolatedThroughPromptLoop(t *testing.T) {
 	})
 	if stBAllow != api.InvocationStatusCompleted || failBAllow != nil {
 		t.Fatalf("project B retired.findings failed: status=%s fail=%+v", stBAllow, failBAllow)
+	}
+}
+
+func buildOverlayCatalogView(t *testing.T, packID string, packYAML map[string]string) (*extpacks.EffectiveCatalog, *catalogview.View) {
+	t.Helper()
+	dir := t.TempDir()
+	stock, err := extpacks.DiscoverStockContent()
+	testutil.FailErr(t, "DiscoverStockContent", err)
+
+	packRoot := filepath.Join(dir, "overlay")
+	testutil.FailErr(t, "mkdir pack", os.MkdirAll(packRoot, 0o755))
+	man := "manifest_version: 1\nid: " + packID + "\nname: " + packID + "\nversion: 1.0.0\ncompatibility:\n  extension_api: \"^1.0.0\"\n"
+	testutil.FailErr(t, "write manifest", os.WriteFile(filepath.Join(packRoot, "extension.yaml"), []byte(man), 0o644))
+	for rel, body := range packYAML {
+		p := filepath.Join(packRoot, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir rel", os.MkdirAll(filepath.Dir(p), 0o755))
+		testutil.FailErr(t, "write rel", os.WriteFile(p, []byte(body), 0o644))
+	}
+	loadedMan, err := extpacks.LoadManifest(packRoot)
+	testutil.FailErr(t, "LoadManifest", err)
+	pc, err := extpacks.InventoryPack(extpacks.Pack{ID: packID, Root: extpacks.OnDisk(packRoot)}, loadedMan)
+	testutil.FailErr(t, "InventoryPack", err)
+	pc.Kind = extpacks.PackKindPath
+
+	desired := extpacks.EmptyDesired()
+	desired.Packs = []extpacks.DesiredPack{{ID: packID}}
+	eff := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
+		Packs:   append(append([]extpacks.PackContent(nil), stock...), pc),
+		Desired: desired,
+	})
+	view, err := catalogview.Build(t.Context(), configlayout.FindModuleRoot(), eff)
+	testutil.FailErr(t, "catalogview.Build "+packID, err)
+	return eff, view
+}
+
+// TestDistinctProjectsSameProfileIDProductionCatalogOverlayIsolation exercises
+// two distinct project IDs sharing the same profile ID with different installed
+// overlay packs resolved through catalogview.Build and session-store lookup.
+func TestDistinctProjectsSameProfileIDProductionCatalogOverlayIsolation(t *testing.T) {
+	const (
+		projectA  = "proj-alpha"
+		projectB  = "proj-beta"
+		profileID = "shared_overlay_profile"
+	)
+
+	effA, viewA := buildOverlayCatalogView(t, "acme/proj-a-overlay", map[string]string{
+		"tools/profiles/shared_overlay_profile.yaml": strings.Join([]string{
+			"id: " + profileID,
+			"tools:",
+			"  recall: sticky",
+			"  source_history: sticky",
+			"deny_tools:",
+			"  - worker_history",
+		}, "\n") + "\n",
+	})
+	_, viewB := buildOverlayCatalogView(t, "acme/proj-b-overlay", map[string]string{
+		"tools/profiles/shared_overlay_profile.yaml": strings.Join([]string{
+			"id: " + profileID,
+			"tools:",
+			"  recall: sticky",
+			"  worker_history: sticky",
+			"deny_tools:",
+			"  - source_history",
+		}, "\n") + "\n",
+	})
+
+	dir := t.TempDir()
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
+	store := storetest.New(t, projectA)
+	rootA, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, projectA)
+	testutil.FailErr(t, "create rootA", err)
+	rootB, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, projectB)
+	testutil.FailErr(t, "create rootB", err)
+	sessA, err := store.Sessions.Get(t.Context(), rootA.ID)
+	testutil.FailErr(t, "reload sessA", err)
+	sessB, err := store.Sessions.Get(t.Context(), rootB.ID)
+	testutil.FailErr(t, "reload sessB", err)
+	if sessA.ProjectID != projectA || sessB.ProjectID != projectB || sessA.ProjectID == sessB.ProjectID {
+		t.Fatalf("expected distinct projects, got A=%q B=%q", sessA.ProjectID, sessB.ProjectID)
+	}
+	testdbseed.InsertSessionWithRoot(t, sqlDB, sessA.ID, projectA, dir)
+	testdbseed.InsertSessionWithRoot(t, sqlDB, sessB.ID, projectB, dir)
+
+	sourceCalls, workerCalls := 0, 0
+	svc := recall.NewService(sqlDB, dir)
+	testutil.FailErr(t, "bind domain views", native.BindRecallDomainViews(svc, native.DomainViewBindings{
+		SourceHistory: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			sourceCalls++
+			return `{"mode":"lines","rows":[]}`, nil
+		},
+		WorkerHistory: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			workerCalls++
+			return `{"worker":"scout","messages":[],"rounds":[]}`, nil
+		},
+	}))
+	svc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	svc.SetRecordOperationGate(func(context.Context, recall.Caller, string, string, map[string]any) error { return nil })
+
+	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{
+		ConfigRoot: filepath.Join("..", "..", ".."),
+		Catalog:    effA,
+	})
+	testutil.FailErr(t, "toolhost.NewRuntime", err)
+	schemas, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
+	testutil.FailErr(t, "load schemas", err)
+	testutil.FailErr(t, "register recall", native.RegisterRecallTool(rt.Registry, svc))
+	testutil.FailErr(t, "register source_history", rt.Registry.Register("source_history", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		return `{}`, nil
+	}))
+	testutil.FailErr(t, "register worker_history", rt.Registry.Register("worker_history", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		return `{}`, nil
+	}))
+	rt.Executor.Metadata.SetToolSchemas(schemas)
+
+	// Production-shaped profile resolver: sessionID -> session store -> project catalog view.
+	viewsByProject := map[string]*catalogview.View{projectA: viewA, projectB: viewB}
+	rt.Boundary.SetProfileSource(func(ctx context.Context, sessionID string) []sandbox.ToolProfile {
+		s, getErr := store.Sessions.Get(ctx, sessionID)
+		if getErr != nil || s == nil {
+			return nil
+		}
+		if v := viewsByProject[s.ProjectID]; v != nil {
+			return v.ToolProfiles
+		}
+		return nil
+	})
+	rt.Executor.Metadata.SetListingProfile(rt.Boundary.WithListingProfile)
+
+	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
+		ToolLister:       rt.Executor.Metadata,
+		ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+		ProjectChat:      func(context.Context, *api.Session) bool { return true },
+	})
+
+	runCall := func(sess *api.Session, call api.ToolCall) (api.InvocationStatus, *api.InvocationFailure, []modelcall.ToolSpec) {
+		rec := newRecordingRecorder()
+		llmClient := &sequentialLLMClient{
+			completions: []*modelcall.Completion{{ToolCalls: []api.ToolCall{call}}, {Content: "Done"}},
+		}
+		deps := promptloop.StoreDeps(store)
+		deps.Context.Policy = policy
+		deps.Context.ProjectRootCount = func(context.Context, *api.Session) int { return 1 }
+		deps.Context.HostFacts = func(_ context.Context, s *api.Session) (prompts.HostFacts, error) {
+			return prompts.HostFacts{SessionMode: string(api.SessionModeAgent), Profiles: viewsByProject[s.ProjectID].ToolProfiles, RootCount: 1}, nil
+		}
+		deps.Context.Tools, deps.Tools.Invocations = rt.Registry, rec
+		deps.Context.Limits = loopTestLimits(2)
+		deps.Model.LLM = llmClient
+		_, runErr := promptloop.NewPromptLoopForTest(deps).Run(t.Context(), promptloop.PromptRunInput{
+			SessionID: sess.ID, Session: sess, History: userHistory("Inspect project records"), ProfileID: profileID,
+			ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: sess.ProjectID}},
+		})
+		testutil.FailErr(t, "run prompt loop", runErr)
+		_, settlement := rec.only(t)
+		var offered []modelcall.ToolSpec
+		if len(llmClient.requests) > 0 {
+			offered = llmClient.requests[0].Tools
+		}
+		return settlement.Status, settlement.Failure, offered
+	}
+
+	// Project A allows source.history and denies worker.history.
+	stA, failA, offeredA := runCall(sessA, api.ToolCall{
+		ID: "call-a-source", Name: recall.ToolName,
+		Arguments: map[string]any{"record": map[string]any{"view": "source.history"}},
+	})
+	if stA != api.InvocationStatusCompleted || failA != nil {
+		t.Fatalf("projectA source.history failed: status=%s fail=%+v", stA, failA)
+	}
+	if _, live := toolcontract.Lookup("source_history"); !live {
+		if _, offered := findOfferedTool(offeredA, "source_history"); offered {
+			t.Fatal("retired source_history must never reappear as a callable tool")
+		}
+	}
+	if _, offered := findOfferedTool(offeredA, "worker_history"); offered {
+		t.Fatal("projectA must not offer denied worker_history")
+	}
+	stAF, failAF, _ := runCall(sessA, api.ToolCall{
+		ID: "call-a-worker-forced", Name: recall.ToolName,
+		Arguments: map[string]any{"record": map[string]any{"view": "worker.history"}},
+	})
+	if stAF != api.InvocationStatusFailed || failAF == nil || failAF.Code != "RECALL_SCOPE_NOT_PERMITTED" {
+		t.Fatalf("projectA forced worker.history expected RECALL_SCOPE_NOT_PERMITTED, got status=%s fail=%+v", stAF, failAF)
+	}
+
+	// Project B (same profileID) allows worker.history and denies source.history.
+	stB, failB, offeredB := runCall(sessB, api.ToolCall{
+		ID: "call-b-worker", Name: recall.ToolName,
+		Arguments: map[string]any{"record": map[string]any{"view": "worker.history", "params": map[string]any{"worker": "scout"}}},
+	})
+	if stB != api.InvocationStatusCompleted || failB != nil {
+		t.Fatalf("projectB worker.history failed: status=%s fail=%+v", stB, failB)
+	}
+	if _, live := toolcontract.Lookup("worker_history"); !live {
+		if _, offered := findOfferedTool(offeredB, "worker_history"); offered {
+			t.Fatal("retired worker_history must never reappear as a callable tool")
+		}
+	}
+	if _, offered := findOfferedTool(offeredB, "source_history"); offered {
+		t.Fatal("projectB must not offer denied source_history")
+	}
+	stBF, failBF, _ := runCall(sessB, api.ToolCall{
+		ID: "call-b-source-forced", Name: recall.ToolName,
+		Arguments: map[string]any{"record": map[string]any{"view": "source.history"}},
+	})
+	if stBF != api.InvocationStatusFailed || failBF == nil || failBF.Code != "RECALL_SCOPE_NOT_PERMITTED" {
+		t.Fatalf("projectB forced source.history expected RECALL_SCOPE_NOT_PERMITTED, got status=%s fail=%+v", stBF, failBF)
+	}
+	if sourceCalls != 1 || workerCalls != 1 {
+		t.Fatalf("unexpected handler counts: sourceCalls=%d (want 1) workerCalls=%d (want 1)", sourceCalls, workerCalls)
 	}
 }
