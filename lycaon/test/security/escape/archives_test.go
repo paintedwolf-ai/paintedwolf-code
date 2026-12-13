@@ -31,7 +31,7 @@ func buildArchiveWithDraftSymlink(t *testing.T, linkRel, linkTarget string) (arc
 	testutil.FailErr(t, "create symlink", os.Symlink(linkTarget, linkAbs))
 
 	archiveFile = filepath.Join(t.TempDir(), "backup.zip")
-	_, err = backup.Create(ctx, backup.CreateOpts{
+	_, err := backup.Create(ctx, backup.CreateOpts{
 		ConfigDir:         configDir,
 		SQLDB:             sqlDB,
 		DBPath:            dbPath,
