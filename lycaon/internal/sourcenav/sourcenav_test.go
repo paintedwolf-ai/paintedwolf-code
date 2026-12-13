@@ -470,8 +470,13 @@ func TestForeground25msCapAndCancellationAcrossAllPolicies(t *testing.T) {
 	v2 := "package pkg\nfunc Work(x int) int { return x + 2 }\n"
 	caller := "package use\nfunc Run() { Work(1) }\n"
 
-	// 1. Slow manifest provider (>60 ms) with caller requesting 5 s MUST be hard-capped at 25 ms,
-	// leaving no note, no reservation, and no publication.
+	// 1. Slow manifest provider with caller requesting 5 s MUST receive a clamped
+	// <=25 ms ctx.Deadline(), observe cancellation, and leave no note, reservation,
+	// or publication.
+	var providerCalls atomic.Int32
+	var deadlineViolations atomic.Int32
+	var missingDeadlines atomic.Int32
+	var observedCancels atomic.Int32
 	slowManifests := stubManifests{
 		manifest: navcapture.CaptureManifest{
 			ScopeID: "scope-slow", ViewID: "v1", Revision: 1, Enumerated: true,
@@ -482,9 +487,18 @@ func TestForeground25msCapAndCancellationAcrossAllPolicies(t *testing.T) {
 		},
 		ok: true,
 		onCall: func(ctx context.Context) {
-			select {
-			case <-ctx.Done():
-			case <-time.After(80 * time.Millisecond):
+			providerCalls.Add(1)
+			dl, hasDL := ctx.Deadline()
+			if !hasDL {
+				missingDeadlines.Add(1)
+				return
+			}
+			if time.Until(dl) > sourcenav.DefaultForegroundBudget {
+				deadlineViolations.Add(1)
+			}
+			<-ctx.Done()
+			if ctx.Err() != nil {
+				observedCancels.Add(1)
 			}
 		},
 	}
@@ -492,7 +506,6 @@ func TestForeground25msCapAndCancellationAcrossAllPolicies(t *testing.T) {
 	captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
 	svc := sourcenav.NewService(captures, slowManifests, pub)
 
-	start := time.Now()
 	pWrite, okWrite := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
 		SessionID:        "s-cap",
 		TurnID:           "t1",
@@ -506,18 +519,21 @@ func TestForeground25msCapAndCancellationAcrossAllPolicies(t *testing.T) {
 			}},
 		},
 	})
-	elapsed := time.Since(start)
 	if okWrite && pWrite.HasNote() {
 		t.Fatalf("expired write provider must not emit note: %+v", pWrite.Note)
 	}
-	if elapsed > 70*time.Millisecond {
-		t.Fatalf("foreground cap exceeded 25 ms ceiling: elapsed=%v", elapsed)
+	if providerCalls.Load() != 1 || observedCancels.Load() != 1 {
+		t.Fatalf("write provider calls=%d cancels=%d, want 1/1", providerCalls.Load(), observedCancels.Load())
+	}
+	if missingDeadlines.Load() != 0 || deadlineViolations.Load() != 0 {
+		t.Fatalf("deadline violations: missing=%d over_budget=%d", missingDeadlines.Load(), deadlineViolations.Load())
 	}
 	if len(pub.bodies) != 0 {
 		t.Fatalf("expired foreground write must not publish reach list, got %d", len(pub.bodies))
 	}
 
-	// Slow area provider also expires cleanly without claiming the first-area slot.
+	// Slow area provider also receives clamped <=25 ms deadline, observes cancellation,
+	// and expires without claiming the first-area slot or publishing.
 	areaIn := sourcenav.EvaluateInput{
 		SessionID:        "s-cap",
 		TurnID:           "t1",
@@ -533,8 +549,31 @@ func TestForeground25msCapAndCancellationAcrossAllPolicies(t *testing.T) {
 	if pArea, okArea := svc.Prepare(t.Context(), areaIn); okArea && pArea.HasNote() {
 		t.Fatalf("expired area provider must not emit note: %+v", pArea.Note)
 	}
+	if providerCalls.Load() != 2 || observedCancels.Load() != 2 {
+		t.Fatalf("area provider calls=%d cancels=%d, want 2/2", providerCalls.Load(), observedCancels.Load())
+	}
+	if missingDeadlines.Load() != 0 || deadlineViolations.Load() != 0 {
+		t.Fatalf("area deadline violations: missing=%d over_budget=%d", missingDeadlines.Load(), deadlineViolations.Load())
+	}
 	if len(pub.bodies) != 0 {
 		t.Fatalf("expired foreground area must not publish reach list, got %d", len(pub.bodies))
+	}
+
+	// Verify expired area left no stale claim by issuing a fast area call for the same dir.
+	fastSvc := sourcenav.NewService(nil, nil, nil)
+	if pFast, okFast := fastSvc.Prepare(t.Context(), areaIn); !okFast || !pFast.HasNote() {
+		t.Fatalf("expected fast area note, got ok=%v note=%+v", okFast, pFast.Note)
+	}
+	// On the same svc, an area read without external reach (or with fast manifest) must still claim "pkg".
+	noReachArea := areaIn
+	noReachArea.Observation.AreaReads = []sourcenav.AreaRead{{
+		RootID: "r1", ViewID: "v1", Dir: "pkg",
+		ObservedLines: 10, DirectFiles: 2,
+	}}
+	if pAfterExp, okAfterExp := svc.Prepare(t.Context(), noReachArea); !okAfterExp || !pAfterExp.HasNote() {
+		t.Fatalf("expired area call left stale claim on svc: ok=%v note=%+v", okAfterExp, pAfterExp.Note)
+	} else {
+		svc.Settle(pAfterExp, true, true)
 	}
 
 	// 2. Pre-canceled context across all three policies emits no note and makes no claim,

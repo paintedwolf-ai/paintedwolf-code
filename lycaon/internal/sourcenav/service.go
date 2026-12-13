@@ -113,8 +113,8 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		return PendingNote{}, false
 	}
 	budget := in.ForegroundBudget
-	if budget <= 0 || budget > MaxForegroundBudget {
-		budget = MaxForegroundBudget
+	if budget <= 0 || budget > DefaultForegroundBudget {
+		budget = DefaultForegroundBudget
 	}
 	evalCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()

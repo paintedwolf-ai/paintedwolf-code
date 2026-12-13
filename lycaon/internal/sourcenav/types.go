@@ -29,7 +29,6 @@ const (
 	MaxReadWindowLines      = 40
 	MaxRevisionBytes        = 128 * 1024
 	DefaultForegroundBudget = 25 * time.Millisecond
-	MaxForegroundBudget     = 25 * time.Millisecond
 )
 
 // Observation aliases the pure guidance carrier so tool execution, settlement,
