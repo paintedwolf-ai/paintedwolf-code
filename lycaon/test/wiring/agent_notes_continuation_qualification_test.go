@@ -640,6 +640,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	qualCompactCfg.ChunkTokenThreshold = 100_000
 
 	histSvc := h.Sessions.Manager.Runner.History
+	histSvc.Limits = nil
 
 	// 2a. Controlled reply with a `pending` array is refused and deterministic baseline is published.
 	pendingSummarizer := &controlledQualSummarizer{
@@ -1052,6 +1053,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			return `{"facts":["Rebuilt continuation in current format."],"completed":[],"reacquire":[]}`, nil
 		},
 	}
+	reopenFmt1.Sessions.Manager.Runner.History.Limits = nil
 	reopenFmt1.Sessions.Manager.Runner.History.SetCompactor(compaction.NewSimpleCompactor(qualCompactCfg, rebuildSummarizer))
 	_ = forceCompactSettled(t, ctx, reopenFmt1, sess.ID)
 	rebuiltView, ok, err := reopenFmt1.Store.Compaction.GetCompactionView(reopenFmt1Ctx, sess.ID)
