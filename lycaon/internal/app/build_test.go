@@ -526,6 +526,7 @@ func (m *mutableTestLimits) Effective(context.Context, *wire.Session) settings.S
 
 func TestCacheRefreshHeadroomGuardConcurrencyAndFailClosed(t *testing.T) {
 	database := testdbfixture.Open(t, "headroom-guard.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	st := sessionstore.NewSQL(database)
 	rootSess, err := st.Sessions.Create(t.Context(), wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create root session", err)
@@ -604,6 +605,7 @@ func TestCacheRefreshHeadroomGuardConcurrencyAndFailClosed(t *testing.T) {
 func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	database := testdbfixture.Open(t, "scope-live-state.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	st := sessionstore.NewSQL(database)
 	sess, err := st.Sessions.Create(t.Context(), wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
@@ -834,6 +836,7 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	database := testdbfixture.Open(t, "app-e2e-refresh.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	st := sessionstore.NewSQL(database)
 	sess, err := st.Sessions.Create(t.Context(), wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)

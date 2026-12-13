@@ -229,8 +229,8 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 			eid := fmt.Sprintf("e-%s-%d", s.ID, i)
 			mid := fmt.Sprintf("m-%s-%d", s.ID, i)
 			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO session_entries (id, session_id, kind, created_at) VALUES (?, ?, 'message', ?)`,
-				eid, s.ID, ts,
+				`INSERT INTO session_entries (id, session_id, ord, created_at) VALUES (?, ?, ?, ?)`,
+				eid, s.ID, i, ts,
 			); err != nil {
 				_ = tx.Rollback()
 				t.Fatalf("insert entry %d: %v", i, err)
