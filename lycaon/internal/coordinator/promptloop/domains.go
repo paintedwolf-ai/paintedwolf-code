@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -131,6 +132,7 @@ type CloseoutTrackingDeps struct {
 	TurnCloseoutNudge                   TurnCloseoutNudge
 	IterationRunwayNudge                IterationRunwayNudge
 	BeforeFinishNoToolTurn              func(ctx context.Context, sess *api.Session, history []api.Message, lastAssistant string, draft guidance.CloseoutDraft, surfaceID string, workersIdle bool, turnTools []string, invokeAllowed bool) (reject *guidance.Refusal, block bool)
+	CheckReportEligibility              func(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string, turnTools []string, invokeAllowed bool) *promptresult.EligibilityDisposition
 	CitationRoots                       func(ctx context.Context, sess *api.Session) evidence.CitationRoots
 	OnGroundedSynthesisAccepted         func(ctx context.Context, sess *api.Session, sessionID string)
 	MaxCloseoutCitationGroundingRetries int

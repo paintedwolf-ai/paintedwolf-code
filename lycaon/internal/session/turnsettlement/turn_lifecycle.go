@@ -13,12 +13,31 @@ import (
 type deferredTurnSettlement struct {
 	disposition     api.SessionIdleDisposition
 	closeoutBlocked *promptresult.CloseoutBlocked
+	eligibility     *promptresult.EligibilityDisposition
 }
 
 type deferredTurnSettlementStore struct {
 	mu              sync.Mutex
 	bySession       map[string]deferredTurnSettlement
 	closeoutBlocked map[string]*promptresult.CloseoutBlocked
+	eligibility     map[string]*promptresult.EligibilityDisposition
+}
+
+func (s *deferredTurnSettlementStore) noteEligibility(sessionID string, disp *promptresult.EligibilityDisposition) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.eligibility == nil {
+		s.eligibility = make(map[string]*promptresult.EligibilityDisposition)
+	}
+	s.eligibility[sessionID] = disp
+}
+
+func (s *deferredTurnSettlementStore) takeEligibility(sessionID string) *promptresult.EligibilityDisposition {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	disp := s.eligibility[sessionID]
+	delete(s.eligibility, sessionID)
+	return disp
 }
 
 func (s *deferredTurnSettlementStore) noteCloseoutBlocked(sessionID string, blocked *promptresult.CloseoutBlocked) {
@@ -64,6 +83,32 @@ func (s *deferredTurnSettlementStore) remove(sessionID string) {
 	defer s.mu.Unlock()
 	delete(s.bySession, sessionID)
 	delete(s.closeoutBlocked, sessionID)
+	delete(s.eligibility, sessionID)
+}
+
+// NoteEligibility records the turn's shared report eligibility disposition so
+// Finish and SettlePending (DC03) receive the exact same decision without
+// reconstructing booleans.
+func (m *Service) NoteEligibility(sessionID string, disposition *promptresult.EligibilityDisposition) {
+	if m != nil && disposition != nil {
+		m.deferredTurnSettlement.noteEligibility(sessionID, disposition)
+	}
+}
+
+// Eligibility returns the recorded eligibility disposition for sessionID, if any.
+func (m *Service) Eligibility(sessionID string) *promptresult.EligibilityDisposition {
+	if m == nil {
+		return nil
+	}
+	m.deferredTurnSettlement.mu.Lock()
+	defer m.deferredTurnSettlement.mu.Unlock()
+	if disp := m.deferredTurnSettlement.eligibility[sessionID]; disp != nil {
+		return disp
+	}
+	if entry, ok := m.deferredTurnSettlement.bySession[sessionID]; ok {
+		return entry.eligibility
+	}
+	return nil
 }
 
 // NoteCloseoutBlocked records that the active turn settled as closeout_blocked
@@ -77,6 +122,7 @@ func (m *Service) NoteCloseoutBlocked(sessionID string, blocked *promptresult.Cl
 func (m *Service) Begin(sessionID string, pendingKickIDs ...string) {
 	if m != nil {
 		m.deferredTurnSettlement.takeCloseoutBlocked(sessionID)
+		m.deferredTurnSettlement.takeEligibility(sessionID)
 		m.batch.BeginTurn(sessionID)
 		m.runtime.BeginPromptTurn(sessionID, pendingKickIDs...)
 	}
@@ -98,6 +144,7 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 	rt := m.runtime
 	m.End(sessionID)
 	closeoutBlocked := m.deferredTurnSettlement.takeCloseoutBlocked(sessionID)
+	eligibility := m.deferredTurnSettlement.takeEligibility(sessionID)
 	if m.gate.InProgress(hostCtx, sessionID) {
 		m.deferredTurnSettlement.remove(sessionID)
 		rt.CoordinatorLoop().Nudges.ClearPending(sessionID, api.WakeReasonTurnSettled)
@@ -125,6 +172,7 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 		m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
 			disposition:     api.SessionIdleDispositionCompleted,
 			closeoutBlocked: closeoutBlocked,
+			eligibility:     eligibility,
 		})
 		return nil
 	}
@@ -148,7 +196,10 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 			return m.Failure(sessionID, err)
 		}
 	}
-	m.deferredTurnSettlement.put(sessionID, api.SessionIdleDispositionCompleted)
+	m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
+		disposition: api.SessionIdleDispositionCompleted,
+		eligibility: eligibility,
+	})
 	return nil
 }
 

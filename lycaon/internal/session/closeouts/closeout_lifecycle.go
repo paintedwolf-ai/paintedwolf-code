@@ -2,6 +2,7 @@ package closeouts
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -20,11 +21,10 @@ type Store interface {
 	Get(context.Context, string) (*api.Session, error)
 }
 type Service struct {
-	store          Store
-	mu             sync.Mutex
-	prompts        scopedstore.LRU[closeoutPromptState]
-	cycles         scopedstore.LRU[closeoutCycleState]
-	waivedProgress scopedstore.LRU[uint64]
+	store   Store
+	mu      sync.Mutex
+	prompts scopedstore.LRU[closeoutPromptState]
+	cycles  scopedstore.LRU[closeoutCycleState]
 }
 
 type closeoutPromptState struct {
@@ -36,6 +36,7 @@ type closeoutPromptState struct {
 type closeoutCycleState struct {
 	groundingRejects int
 	stall            guidance.RetainedCloseout
+	stateDelays      map[string]int
 }
 
 type DelayKind int
@@ -84,35 +85,11 @@ func (c *Service) Forget(sessionID string) {
 func (c *Service) forgetLocked(sessionID string) {
 	c.prompts.Delete(sessionID)
 	c.cycles.Delete(sessionID)
-	c.waivedProgress.Delete(sessionID)
 	for id, prompt := range c.prompts.Snapshot() {
 		if prompt.rootID == sessionID {
 			c.prompts.Delete(id)
 		}
 	}
-}
-
-// ProgressWaived reports whether rootID already waived the current open
-// progress document version after exhausting its per-prompt delay cap.
-func (c *Service) ProgressWaived(rootID string, version uint64) bool {
-	if c == nil || rootID == "" || version == 0 {
-		return false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	waived, ok := c.waivedProgress.Load(rootID)
-	return ok && waived == version
-}
-
-// WaiveProgress records a waived progress document version for rootID until the
-// plan version advances or the session is rewound or forgotten.
-func (c *Service) WaiveProgress(rootID string, version uint64) {
-	if c == nil || rootID == "" || version == 0 {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.waivedProgress.Store(rootID, version)
 }
 
 func (c *Service) Rewind(sessionID, rootID string) {
@@ -124,7 +101,7 @@ func (c *Service) Rewind(sessionID, rootID string) {
 	}
 }
 
-// delay returns the pre-attempt count and charges only the named obligation.
+// Delay returns the pre-attempt count and charges only the named obligation.
 func (c *Service) Delay(sessionID, rootID string, kind DelayKind, eligible bool, limit int) (count int, delayed bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -133,6 +110,42 @@ func (c *Service) Delay(sessionID, rootID string, kind DelayKind, eligible bool,
 	if !eligible || count >= limit {
 		return count, false
 	}
+	prompt.rootID = rootID
+	prompt.delays[kind]++
+	c.recordFrictionLocked(sessionID, rootID, prompt)
+	return count, true
+}
+
+// DelayForState bounds corrective decisions per unchanged blocked substantive
+// state (keyed to owner, run, intent, and substantive outstanding facts) while
+// preserving per-turn and per-cycle global friction limits. A no-op call, label
+// rewrite, citation edit, or retry preserves stateKey and cannot reset the cap.
+func (c *Service) DelayForState(sessionID, rootID string, kind DelayKind, stateKey string, eligible bool, limit int) (count int, delayed bool) {
+	if c == nil {
+		return 0, false
+	}
+	stateKey = strings.TrimSpace(stateKey)
+	if stateKey == "" {
+		return c.Delay(sessionID, rootID, kind, eligible, limit)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cycle, _ := c.cycles.Load(rootID)
+	key := fmt.Sprintf("%d:%s", kind, stateKey)
+	count = cycle.stateDelays[key]
+	if !eligible || count >= limit {
+		return count, false
+	}
+	prompt, _ := c.prompts.Load(sessionID)
+	if prompt.groundingRejects >= limits.DefaultGroundingRejectsPerTurn ||
+		cycle.groundingRejects >= limits.DefaultGroundingRejectsPerCycle {
+		return count, false
+	}
+	if cycle.stateDelays == nil {
+		cycle.stateDelays = make(map[string]int, 4)
+	}
+	cycle.stateDelays[key] = count + 1
+	c.cycles.Store(rootID, cycle)
 	prompt.rootID = rootID
 	prompt.delays[kind]++
 	c.recordFrictionLocked(sessionID, rootID, prompt)

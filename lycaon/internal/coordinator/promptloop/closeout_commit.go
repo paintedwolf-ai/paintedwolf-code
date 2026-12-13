@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/jsonshape"
 	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -28,6 +29,9 @@ type closeoutRetryState struct {
 	codes           []string
 	// noFurtherTurn marks the response being settled as the run's last.
 	noFurtherTurn bool
+	// admittedEligibility records the eligibility version when citation repair opened
+	// so late worker outcomes or generation changes invalidate obsolete repair.
+	admittedEligibility *promptresult.EligibilityDisposition
 }
 
 type closeoutCommitOutcome struct {
@@ -63,6 +67,17 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 		return out, fmt.Errorf("closeout grounding not configured")
 	}
 	draft := read.Draft
+	if current := l.checkReportEligibility(ctx, sess, history, surfaceID, st); current != nil {
+		if st != nil {
+			if !current.AllowsOrdinaryCompletion() || (st.closeoutRetry.admittedEligibility != nil && st.closeoutRetry.admittedEligibility.StaleAgainst(current)) {
+				st.eligibility = current
+				return l.invalidateCloseoutRepair(ctx, sessionID, st, history, assistantMsg.ID, current)
+			}
+			st.eligibility = current
+		} else if !current.AllowsOrdinaryCompletion() {
+			return l.invalidateCloseoutRepair(ctx, sessionID, st, history, assistantMsg.ID, current)
+		}
+	}
 	if l.Deps.CloseoutStallState != nil && !l.Deps.CloseoutStallState(ctx, sessionID).Active {
 		st.closeoutRetry.prevKey = ""
 		st.closeoutRetry.codes = nil
@@ -134,6 +149,17 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 			history[i].ArtifactIDs = append([]string(nil), assistantMsg.ArtifactIDs...)
 			history[i].CompletionReport = assistantMsg.CompletionReport
 			break
+		}
+	}
+	if rechecked := l.checkReportEligibility(ctx, sess, history, surfaceID, st); rechecked != nil {
+		if st != nil {
+			if !rechecked.AllowsOrdinaryCompletion() || (st.eligibility != nil && st.eligibility.StaleAgainst(rechecked)) {
+				st.eligibility = rechecked
+				return l.invalidateCloseoutRepair(ctx, sessionID, st, history, assistantMsg.ID, rechecked)
+			}
+			st.eligibility = rechecked
+		} else if !rechecked.AllowsOrdinaryCompletion() {
+			return l.invalidateCloseoutRepair(ctx, sessionID, st, history, assistantMsg.ID, rechecked)
 		}
 	}
 	if st != nil && !toolreach.FromContext(ctx).Known() {
@@ -238,9 +264,75 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 		out.history = history
 		return out, nil
 	}
+	if st != nil && st.eligibility != nil {
+		st.closeoutRetry.admittedEligibility = st.eligibility
+	}
 	out.retry = true
 	out.history = history
 	return out, nil
+}
+
+func (l *turnCloseout) checkReportEligibility(
+	ctx context.Context,
+	sess *api.Session,
+	history []api.Message,
+	surfaceID string,
+	st *promptLoopTurnState,
+) *promptresult.EligibilityDisposition {
+	if l == nil || l.Deps.CheckReportEligibility == nil || sess == nil || sess.IsWorkerChild() {
+		return nil
+	}
+	var turnTools []string
+	invokeAllowed := true
+	if st != nil {
+		turnTools = st.turnTools
+		invokeAllowed = !st.proseFinish
+	}
+	return l.Deps.CheckReportEligibility(ctx, sess, history, surfaceID, turnTools, invokeAllowed)
+}
+
+// invalidateCloseoutRepair retires obsolete citation repair directives when
+// report eligibility fails or the observed reading generation changed, keeping
+// useful evidence and returning the coordinator to work.
+func (l *turnCloseout) invalidateCloseoutRepair(
+	ctx context.Context,
+	sessionID string,
+	st *promptLoopTurnState,
+	history []api.Message,
+	assistantMessageID string,
+	current *promptresult.EligibilityDisposition,
+) (closeoutCommitOutcome, error) {
+	l.resumeWork(ctx, sessionID, st)
+	if st != nil {
+		st.closeoutRetry.admittedEligibility = nil
+		st.lastAssistantID = ""
+		st.lastAssistantContent = ""
+	}
+	remedyCode := ""
+	if current != nil {
+		remedyCode = strings.TrimSpace(current.RemedyCode)
+	}
+	if remedyCode == "" {
+		remedyCode = guard.CoordinatorHostTurnRequiresWaitCode
+	}
+	if assistantMessageID != "" {
+		if l.Tools != nil && l.Projection != nil && l.Projection.Deps.AppendDraftVersion != nil {
+			refusal := l.Tools.toolReject(remedyCode, nil)
+			var err error
+			history, err = l.Tools.retractRejectedAssistantTurn(ctx, sessionID, history, assistantMessageID, closeoutDraftSlotID(st, assistantMessageID), refusal)
+			if err != nil {
+				return closeoutCommitOutcome{}, err
+			}
+		} else {
+			for i := len(history) - 1; i >= 0; i-- {
+				if history[i].ID == assistantMessageID {
+					history = append(append([]api.Message(nil), history[:i]...), history[i+1:]...)
+					break
+				}
+			}
+		}
+	}
+	return closeoutCommitOutcome{retry: true, history: history}, nil
 }
 
 // Rendering failures retain the host marker for the requested kick.

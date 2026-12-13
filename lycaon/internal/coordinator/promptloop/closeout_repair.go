@@ -130,6 +130,7 @@ func (l *turnCloseout) settleCloseoutBlocked(
 		TasksDispatchedCount: st.tasksDispatchedCount,
 		Outcome:              promptresult.OutcomeCloseoutBlocked,
 		CloseoutBlocked:      blocked,
+		Eligibility:          st.eligibility,
 	}, nil
 }
 
@@ -158,10 +159,22 @@ func buildCloseoutBlocked(refusal *guidance.Refusal, frame inject.CoordinatorTur
 	if len(openLeaves) == 0 {
 		openLeaves = parseCloseoutGateLeaves(strings.Join(frame.RunContext.FailedLeaves, ","))
 	}
+	var pendingRows []string
+	switch raw := details["pending_rows"].(type) {
+	case []string:
+		pendingRows = append([]string(nil), raw...)
+	case []any:
+		for _, item := range raw {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				pendingRows = append(pendingRows, strings.TrimSpace(s))
+			}
+		}
+	}
 	return &promptresult.CloseoutBlocked{
 		Code:           code,
 		Phase:          phase,
 		OpenGateLeaves: openLeaves,
+		PendingRows:    pendingRows,
 		Notice:         closeoutBlockedNoticeCopy(refusal),
 	}
 }
