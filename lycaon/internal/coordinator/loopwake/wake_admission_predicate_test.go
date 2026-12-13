@@ -680,7 +680,11 @@ func TestWakeAdmissionPredicate_ClearPendingPropagatesReasonAndPreventsResurrect
 				t.Fatalf("unexpected exhaustion against successor = %d, want 0", got)
 			}
 		})
+	}
+}
 
+func TestWakeAdmissionPredicate_ClearPendingDuringBlockedRead1NeverEnrollsRetry(t *testing.T) {
+	for _, reason := range []api.WakeReason{api.WakeReasonRewound, api.WakeReasonPromptInterrupted} {
 		t.Run("blocked_read1_persistent_error_"+string(reason), func(t *testing.T) {
 			ctx := t.Context()
 			h := newWholeSetHarness(t, "sess-admit-clear-r1-"+string(reason))

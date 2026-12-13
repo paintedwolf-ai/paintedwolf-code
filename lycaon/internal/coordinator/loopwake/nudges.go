@@ -811,33 +811,6 @@ func (l *Nudges) resetReadRetryAttempts(sessionID string) {
 	}
 	st.mu.Unlock()
 }
-
-func (l *Nudges) cancelReadRetry(sessionID string, reason api.WakeReason) {
-	sessionID = strings.TrimSpace(sessionID)
-	if l == nil || sessionID == "" {
-		return
-	}
-	if reason == "" {
-		reason = api.WakeReasonTurnSettled
-	}
-	if val, ok := l.pendingQueues.Load(sessionID); ok {
-		st := &val.(*sessionNudgeQueue).retry
-		st.mu.Lock()
-		st.stopped = true
-		st.cancelReason = reason
-		st.armed = false
-		if st.timer != nil {
-			st.timer.Stop()
-			st.timer = nil
-		}
-		dropped := st.pending
-		st.pending = nil
-		st.mu.Unlock()
-		for _, item := range dropped {
-			item.ticket.Record(api.WakeStateDropped, reason, "", "")
-		}
-	}
-}
 func (l *Nudges) flushDeferredNudges(ctx context.Context, sessionID string) {
 	if l == nil {
 		return
