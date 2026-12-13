@@ -295,10 +295,14 @@ func syntaxOverrideDetails(raised guidance.ToolResultFacts) map[string]any {
 	}
 	var paths []string
 	seen := map[string]bool{}
+	total := 0
 	add := func(path string) {
 		if path != "" && !seen[path] {
-			paths = append(paths, path)
 			seen[path] = true
+			total++
+			if len(paths) < guidance.MaxAdvisoryProducerListItems {
+				paths = append(paths, path)
+			}
 		}
 	}
 	for _, item := range raised.Feedback {
@@ -319,6 +323,10 @@ func syntaxOverrideDetails(raised guidance.ToolResultFacts) map[string]any {
 		}
 	}
 	details["paths"] = paths
+	if len(paths) < total {
+		details["paths_total"] = total
+		details["paths_complete"] = false
+	}
 	return details
 }
 

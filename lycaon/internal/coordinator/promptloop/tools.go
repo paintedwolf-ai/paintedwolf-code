@@ -372,7 +372,25 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 		// Every returned result, including failures, crosses policy before logging or delivery.
 		if ownerInvoked || run.runErr == nil {
 			if l.Deps.EnrichToolOutput != nil {
-				content, facts := l.Deps.EnrichToolOutput(ctx, sess, run.call.Name, run.call.Args,
+				occKey := run.call.ID
+				if run.receipt != nil && strings.TrimSpace(run.receipt.ID) != "" {
+					occKey = run.receipt.ID
+				}
+				projectID := ""
+				if sess != nil {
+					projectID = sess.ProjectID
+				}
+				enrichCtx := guidance.WithAdvisoryDeliveryMeta(ctx, guidance.AdvisoryDeliveryMeta{
+					SessionID:        run.sessionID,
+					ProjectID:        projectID,
+					ToolName:         run.call.Name,
+					ToolCallID:       run.call.ID,
+					OccurrenceKey:    occKey,
+					Revision:         result.sourceRevision,
+					SessionOutputDir: run.toolCtx.Host.SessionOutputDir,
+					Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+				})
+				content, facts := l.Deps.EnrichToolOutput(enrichCtx, sess, run.call.Name, run.call.Args,
 					result.content, result.facts, captures.completion, run.doomPreCount+1)
 				result.content, result.facts = content, facts
 			}

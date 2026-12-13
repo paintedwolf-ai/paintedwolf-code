@@ -11,6 +11,7 @@ import (
 // EvidenceRepository persists evidence publication and its trust and custody state.
 type EvidenceRepository interface {
 	BeginProgramPublication(ctx context.Context, sessionID, programID string) error
+	CommitAdvisoryDetail(ctx context.Context, sessionID, projectID, sourceTool, detail string, truncated bool) (string, error)
 	CommitDeliveredSource(ctx context.Context, sessionID string, observation evidence.DeliveredSourceObservation) (string, error)
 	CommitEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string) (string, string, error)
 	CommitProgramHTTPProvenance(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error)

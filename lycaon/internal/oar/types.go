@@ -137,15 +137,18 @@ type Rule struct {
 	Scenarios []guidance.ScenarioEntry
 
 	// Emit is the provenance channel the rendering uses.
-	Emit   string
-	Tier   Tier   // provenance: builtin | project | pack
-	Source string // path or pack name
+	Emit     string
+	Category string
+	Tier     Tier   // provenance: builtin | project | pack
+	Source   string // path or pack name
 }
 
 // Decision is the engine outcome for one occurrence ([OAR-EVAL-6]).
 type Decision struct {
 	Effect oarcore.Effect
 	Code   string
+	// Category records x-paintedwolf-category from the rule document (informational, advisory, recoverable, etc.).
+	Category string
 	// Rule is the qualified identifier ([OAR-DOC-22]): namespace/id, or the
 	// bare id when the document has no namespace.
 	Rule   string

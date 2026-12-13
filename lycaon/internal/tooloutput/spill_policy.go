@@ -197,6 +197,22 @@ func DiskPath(hostDataDir, wireRel string) string {
 	return filepath.Join(strings.TrimSpace(hostDataDir), filepath.FromSlash(strings.TrimSpace(wireRel)))
 }
 
+// WriteAdvisoryDetailBlob writes screened advisory overflow detail to the
+// project's content-addressed spill blobstore and returns its relative path
+// and lowercase SHA-256 hex digest for CT05 outputviews publication.
+func WriteAdvisoryDetailBlob(ctx context.Context, hostDataDir string, content ScreenedOutput) (relPath, sha256Hex string, err error) {
+	payload := content.String()
+	sum := sha256.Sum256([]byte(payload))
+	sha256Hex = hex.EncodeToString(sum[:])
+	relPath = ToolOutputSpillRelPath(payload)
+	store := blobstore.Store{Root: strings.TrimSpace(hostDataDir)}
+	bound := bytebound.Materialization(EffectiveMaxSpillFileBytes(0))
+	if _, err := store.PutAt(ctx, relPath, strings.NewReader(payload), bound); err != nil {
+		return "", "", err
+	}
+	return relPath, sha256Hex, nil
+}
+
 // RemoveSpillBefore reclaims a settled tool-output body.
 func RemoveSpillBefore(hostDataDir, wireRel string, cutoff time.Time) (bool, error) {
 	wireRel = filepath.ToSlash(strings.TrimSpace(wireRel))

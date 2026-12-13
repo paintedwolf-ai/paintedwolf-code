@@ -75,10 +75,28 @@ func reportEditorConfigMismatch(tctx tools.ToolContext, m editorConfigMismatch) 
 	paths, _ := previous.Details["path"].(string)
 	rules, _ := previous.Details["editorconfig_rules"].([]string)
 	lines, _ := previous.Details["editorconfig_lines"].(string)
+	prevTotal, _ := previous.Details["editorconfig_files_total"].(int)
+	if prevTotal == 0 && paths != "" {
+		prevTotal = strings.Count(paths, ", ") + 1
+	}
+	newTotal := prevTotal + 1
+	nextPaths := paths
+	nextLines := lines
+	capped := false
+	if newTotal <= guidance.MaxAdvisoryProducerListItems {
+		nextPaths = joinDetail(paths, ", ", m.path)
+		nextLines = joinDetail(lines, "; ", editorConfigLines(m))
+	} else {
+		capped = true
+	}
 	details := map[string]any{
-		"path":               joinDetail(paths, ", ", m.path),
+		"path":               nextPaths,
 		"editorconfig_rules": mergeRules(rules, m.violations),
-		"editorconfig_lines": joinDetail(lines, "; ", editorConfigLines(m)),
+		"editorconfig_lines": nextLines,
+	}
+	if capped {
+		details["editorconfig_files_total"] = newTotal
+		details["editorconfig_lines_complete"] = false
 	}
 	subject := previous.Subject
 	if subject == nil {

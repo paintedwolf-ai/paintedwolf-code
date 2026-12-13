@@ -214,9 +214,13 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		oar.ObserveMCPStructuralPost(gc, tool, m.MCP, raised.Succeeded(), raised.ProviderErrorCode, output)
 	}
 	ObserveConfine(gc, raised.Confine)
-	if paths := m.optionalReads.observe(sess.ID, raised); len(paths) > 0 {
+	if paths, complete := m.optionalReads.observe(sess.ID, raised); len(paths) > 0 {
 		gc.Refusals.OptionalReadPaths = paths
-		gc.PutRejectData(optionalReadNoticeCode, map[string]any{"paths": paths})
+		data := map[string]any{"paths": paths}
+		if !complete {
+			data["optional_read_paths_complete"] = false
+		}
+		gc.PutRejectData(optionalReadNoticeCode, data)
 		defer func() {
 			if !facts.HasCode(optionalReadNoticeCode) {
 				m.optionalReads.release(sess.ID, paths)

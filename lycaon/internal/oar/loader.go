@@ -356,6 +356,7 @@ func materialize(doc *oarcore.Rule, entry guidance.HintEntry, fields oarFields) 
 		RequiresFacts: append([]string(nil), doc.RequiresFacts...),
 		Severity:      doc.Severity,
 		Emit:          entry.Emit,
+		Category:      strings.TrimSpace(entry.Category),
 		Audience:      append([]string(nil), entry.XAudience...),
 		Scenarios:     append([]guidance.ScenarioEntry(nil), entry.Scenarios...),
 		References:    fields.References,
