@@ -17,21 +17,16 @@ import (
 func TestCaptureResponseWriterBoundsAndRedaction(t *testing.T) {
 	t.Run("negative: withheld, streaming, oversized, and secret-bearing responses do not leak", func(t *testing.T) {
 		logPath := filepath.Join(t.TempDir(), "http-debug.jsonl")
-		prevLog := httpDebug
-		logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-		testutil.FailErr(t, "open debug log", err)
-		httpDebug = &jsonlDebugLog{file: logFile, path: logPath}
-		httpDebugOnce.Do(func() {})
-		t.Cleanup(func() {
-			_ = logFile.Close()
-			httpDebug = prevLog
-		})
+		t.Setenv("LYCAON_HTTP_DEBUG", "1")
+		t.Setenv("LYCAON_HTTP_DEBUG_FILE", logPath)
+		CloseHTTPDebug()
+		t.Cleanup(CloseHTTPDebug)
 
 		// 1. Withheld credential route: client receives body, debug writer buffers zero bytes and logs placeholder.
 		recWithheld := httptest.NewRecorder()
 		crwWithheld := newCaptureResponseWriter(recWithheld, 1024, false, true)
 		secretPayload := `{"access_token":"secret-bearer-token-999"}`
-		_, err = crwWithheld.Write([]byte(secretPayload))
+		_, err := crwWithheld.Write([]byte(secretPayload))
 		testutil.FailErr(t, "write withheld", err)
 		if recWithheld.Body.String() != secretPayload {
 			t.Fatalf("client body = %q, want %q", recWithheld.Body.String(), secretPayload)
@@ -102,17 +97,11 @@ func TestCaptureResponseWriterBoundsAndRedaction(t *testing.T) {
 
 func TestPerformanceResponseWriterBodyFreeAndOutcomeBounds(t *testing.T) {
 	t.Run("negative: middleware records body-free metrics without leaking response/query secrets", func(t *testing.T) {
-		dir := t.TempDir()
-		prevPerf := perfLog
-		logPath := filepath.Join(dir, "perf.jsonl")
-		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-		testutil.FailErr(t, "open perf log", err)
-		perfLog = &jsonlDebugLog{file: f, path: logPath}
-		perfOnce.Do(func() {})
-		t.Cleanup(func() {
-			_ = f.Close()
-			perfLog = prevPerf
-		})
+		logPath := filepath.Join(t.TempDir(), "perf.jsonl")
+		t.Setenv("LYCAON_PERF_DEBUG", "1")
+		t.Setenv("LYCAON_PERF_DEBUG_FILE", logPath)
+		closePerformance()
+		t.Cleanup(closePerformance)
 
 		router := chi.NewRouter()
 		router.Use(PerformanceHTTPMiddleware())
@@ -129,6 +118,7 @@ func TestPerformanceResponseWriterBodyFreeAndOutcomeBounds(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d, want 401", rec.Code)
 		}
+		closePerformance()
 		raw, err := os.ReadFile(logPath)
 		testutil.FailErr(t, "read perf log", err)
 		text := string(raw)
