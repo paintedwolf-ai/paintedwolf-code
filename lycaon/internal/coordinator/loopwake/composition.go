@@ -86,8 +86,8 @@ func (l *LoopEngine) SetDeps(deps LoopDeps) {
 	l.Policy.setDeps(HostWakePolicyDeps{DropPendingKicksBeforeBatchSeq: deps.DropPendingKicksBeforeBatchSeq, DropPendingKicksForBatchSeq: deps.DropPendingKicksForBatchSeq, HostWakeActionable: deps.HostWakeActionable, WorkflowSource: deps.WorkflowSource})
 	l.Facts.setDeps(SessionFactsDeps{GetSession: deps.GetSession, Limits: deps.Limits, WorkflowObligationsOpen: deps.WorkflowObligationsOpen, WorkflowSource: deps.WorkflowSource})
 	l.Cycles.setDeps(WorkerCyclesDeps{GetSession: deps.GetSession, ParentWorkerReading: deps.ParentWorkerReading, WorkerCycleIdle: deps.WorkerCycleIdle})
-	l.Turns.setDeps(HostTurnsDeps{DetachDispatch: deps.DetachDispatch, HostTurnBlocked: deps.HostTurnBlocked, RunPrompt: deps.RunPrompt})
+	l.Turns.setDeps(HostTurnsDeps{DetachDispatch: deps.DetachDispatch, HostTurnBlocked: deps.HostTurnBlocked, HostTurnBlockedStatus: deps.HostTurnBlockedStatus, RunPrompt: deps.RunPrompt})
 	l.Waits.setDeps(WaitsDeps{PublishWaitLease: deps.PublishWaitLease})
-	l.Nudges.setDeps(NudgesDeps{BoardWillForceInject: deps.BoardWillForceInject, CoordinatorFrame: deps.CoordinatorFrame, GetSession: deps.GetSession, HasQueuedKick: deps.HasQueuedKick, OnLoopQuiescent: deps.OnLoopQuiescent, QueueInform: deps.QueueInform})
+	l.Nudges.setDeps(NudgesDeps{BoardWillForceInject: deps.BoardWillForceInject, CoordinatorFrame: deps.CoordinatorFrame, GetSession: deps.GetSession, HasQueuedKick: deps.HasQueuedKick, OnLoopQuiescent: deps.OnLoopQuiescent, OnReadRecoveryExhausted: deps.OnReadRecoveryExhausted, OnSettlementBlocked: deps.OnSettlementBlocked, QueueInform: deps.QueueInform})
 	l.Admission.setDeps(AdmissionDeps{GetSession: deps.GetSession, IsCoordinatorSession: deps.IsCoordinatorSession, IsEscalated: deps.IsEscalated, Limits: deps.Limits})
 }

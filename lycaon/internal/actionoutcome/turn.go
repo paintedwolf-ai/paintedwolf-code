@@ -39,6 +39,14 @@ type Turn struct {
 	history       *History[TurnRecord]
 }
 
+// ID returns the turn identifier, or empty when t is nil.
+func (t *Turn) ID() string {
+	if t == nil {
+		return ""
+	}
+	return t.id
+}
+
 func BeginTurn(ctx context.Context, history *History[TurnRecord], sessionID, turnID string) (context.Context, *Turn) {
 	lease, _ := ctx.Value(leaseKey{}).(leaseWitness)
 	history.Open(turnID, TurnRecord{LeaseID: lease.id, TurnID: turnID, SessionID: sessionID, AdmittedAt: time.Now().UTC()})
