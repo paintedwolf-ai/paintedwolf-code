@@ -285,9 +285,22 @@ func newSW11RestartedStandingStore(t *testing.T, h *standingHarness) (*watch.Sto
 		RunDispatcher: func(rCtx context.Context, sw watch.StandingWatch, run watch.WatchRun, prompt string) (watch.StandingRunDispatchOutcome, error) {
 			sid := "catchup-chat-" + run.RunID[:8]
 			testdbseed.InsertSession(t, h.db, sid, sw.ProjectID)
-			_ = restartedEngine.RecordChatProvenance(rCtx, watch.StandingChatProvenance{
-				SessionID: sid, ProjectID: sw.ProjectID, WatchID: sw.WatchID, WatchName: sw.Name, RunID: run.RunID,
-			})
+			tx, err := h.db.BeginTx(rCtx, nil)
+			if err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if sw.Target.Kind == "new_chat" && run.SessionID == "" {
+				if err := restartedEngine.LinkRunSessionTx(rCtx, tx, run.RunID, sid); err != nil {
+					return watch.StandingRunDispatchOutcome{}, err
+				}
+			}
+			if err := restartedEngine.AdmitRunTx(rCtx, tx, run.RunID, sid); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			if err := tx.Commit(); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
 			h.mu.Lock()
 			h.dispatched = append(h.dispatched, dispatchedRunRecord{WatchID: sw.WatchID, RunID: run.RunID, SessionID: sid, Prompt: prompt})
 			h.mu.Unlock()

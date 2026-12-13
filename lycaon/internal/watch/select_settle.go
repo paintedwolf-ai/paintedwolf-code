@@ -59,6 +59,11 @@ func (s *Store) SelectOrPark(ctx context.Context, req SelectRequest) (SelectResu
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if stopped, err := isStoppedTx(ctx, tx, req.Owner.SessionID); err != nil {
+		return SelectResult{}, err
+	} else if stopped || isTreeStopping(s, req.Owner.SessionID) {
+		return SelectResult{}, ErrSessionStopped
+	}
 	regs, err := resolveSelectedHandlesTx(ctx, tx, req.Owner, req.Handles)
 	if err != nil {
 		return SelectResult{}, err
@@ -90,14 +95,6 @@ func (s *Store) SelectOrPark(ctx context.Context, req SelectRequest) (SelectResu
 		for _, reg := range regs {
 			if reg.Lifecycle.State == StateTerminal {
 				retireWatchRuntime(s, reg.WatchID)
-			}
-			if allowed, reason, _ := checkWatchAuthority(s, ctx, reg); !allowed {
-				for idx := range immediate.Matches {
-					if immediate.Matches[idx].WatchID == reg.WatchID {
-						immediate.Matches[idx] = redactRecordedMatch(immediate.Matches[idx], reg.WatchID, reason)
-					}
-				}
-				immediate.Winner = buildWatchWinner(immediate.Matches, immediate.Terminal, immediate.ActiveHandles, immediate.DeliveryID, immediate.OverflowNotice)
 			}
 		}
 		return immediate, nil
@@ -173,7 +170,15 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 	if len(regs) == 0 {
 		return SelectResult{}, false, nil
 	}
-	if existing, ok, err := findCommittedDeliveryTx(ctx, tx, owner.SessionID, destKind, destID); err != nil || ok {
+	if existing, ok, err := findCommittedDeliveryTx(ctx, tx, owner, destKind, destID); err != nil || ok {
+		if ok {
+			if hidden, filterErr := filterDeliveryTx(ctx, s, tx, owner, existing.Matches, nil); filterErr != nil {
+				return SelectResult{}, false, filterErr
+			} else if hidden {
+				existing.OverflowNotice = nil
+				existing.Winner = buildWatchWinner(existing.Matches, existing.Terminal, existing.ActiveHandles, existing.DeliveryID, nil)
+			}
+		}
 		return existing, ok, err
 	}
 
@@ -216,6 +221,11 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 		if projectID == "" && len(regs) > 0 {
 			projectID = regs[0].Owner.ProjectID
 		}
+		if hidden, err := filterDeliveryTx(ctx, s, tx, owner, claimed, nil); err != nil {
+			return SelectResult{}, false, err
+		} else if hidden {
+			overflow = nil
+		}
 		if err := mintMatchReceiptsTx(ctx, s, tx, owner.SessionID, projectID, claimed); err != nil {
 			return SelectResult{}, false, err
 		}
@@ -229,7 +239,7 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 			}
 		}
 		for i := range regs {
-			if err := releaseCompletedOneShotSlotTx(ctx, tx, &regs[i], nowStr); err != nil {
+			if err := releaseTerminalSlotTx(ctx, tx, &regs[i], nowStr); err != nil {
 				return SelectResult{}, false, err
 			}
 		}
@@ -484,8 +494,8 @@ func loadPendingMatchesTx(ctx context.Context, tx *sql.Tx, watchID string) ([]Re
 	return out, rows.Err()
 }
 
-func releaseCompletedOneShotSlotTx(ctx context.Context, tx *sql.Tx, reg *Registration, nowStr string) error {
-	if reg.Lifecycle.State != StateTerminal || reg.Lifecycle.Outcome != OutcomeCompleted || reg.Lifecycle.SlotReleased {
+func releaseTerminalSlotTx(ctx context.Context, tx *sql.Tx, reg *Registration, nowStr string) error {
+	if reg.Lifecycle.State != StateTerminal || reg.Lifecycle.SlotReleased {
 		return nil
 	}
 	pending, err := countPendingMatchesTx(ctx, tx, reg.WatchID)
@@ -501,11 +511,11 @@ func releaseCompletedOneShotSlotTx(ctx context.Context, tx *sql.Tx, reg *Registr
 	return nil
 }
 
-func findCommittedDeliveryTx(ctx context.Context, tx *sql.Tx, sessionID string, destKind DestinationKind, destID string) (SelectResult, bool, error) {
+func findCommittedDeliveryTx(ctx context.Context, tx *sql.Tx, owner Owner, destKind DestinationKind, destID string) (SelectResult, bool, error) {
 	var payload string
 	err := tx.QueryRowContext(ctx,
-		`SELECT payload_json FROM watch_deliveries WHERE session_id = ? AND destination_kind = ? AND destination_id = ? AND state = 'committed'`,
-		sessionID, string(destKind), destID).Scan(&payload)
+		`SELECT payload_json FROM watch_deliveries WHERE session_id = ? AND destination_kind = ? AND destination_id = ? AND state = 'committed' AND COALESCE(worker_job_id,'')=?`,
+		owner.SessionID, string(destKind), destID, owner.WorkerJobID).Scan(&payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SelectResult{}, false, nil
 	}

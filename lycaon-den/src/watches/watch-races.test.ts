@@ -25,7 +25,7 @@ const watch: StandingWatch = {
 
 function list(...rows: StandingWatch[]): ProjectWatchListResponse {
   return {
-    watches: rows.map(standing_watch => ({
+    sequence: 0, runs: [], watches: rows.map(standing_watch => ({
       watch_id: standing_watch.watch_id, owner_kind: "person", project_id: "project",
       revision: standing_watch.revision, standing_watch,
     })),
@@ -46,7 +46,7 @@ it("coalesces intervening creation, deletion and run events without publishing a
   removeStandingWatchFromStore("project", deleted.watch_id);
   upsertStandingWatchInStore(watch);
   const run: WatchRun = {
-    run_id: "run", watch_id: watch.watch_id, watch_name: watch.name, project_id: "project",
+    sequence: 5, watch_state: "enabled", run_id: "run", watch_id: watch.watch_id, watch_name: watch.name, project_id: "project",
     scheduled_at: now, status: "completed", ended_at: now, created_at: now, missed_count: 0,
     spend_limit_nano_usd: 2e9, allow_unpriced: false, session_id: "session",
   };
@@ -102,7 +102,7 @@ it("orders explicit reads independently from write invalidation and recovers fro
   await refreshProjectWatches(client, "project");
   slow.resolve(list());
   await superseded;
-  expect(view().standingById.get(watch.watch_id)).toEqual(watch);
+  expect(view().standingById.get(watch.watch_id)).toMatchObject(watch);
   await refreshProjectWatches(client, "project");
   expect(view()).toMatchObject({ loading: false, error: "Disconnected" });
   expect(view().standingWatches).toHaveLength(1);
@@ -113,28 +113,29 @@ it("orders explicit reads independently from write invalidation and recovers fro
 
 it("distinguishes requeue of the active run from a separate queued run and retains terminal evidence", () => {
   upsertStandingWatchInStore(watch);
-  const publish = (run_id: string, status: WatchRun["status"]) => {
+  let sequence = 0;
+  const publish = (run_id: string, status: WatchRun["status"], version = ++sequence) => {
     const run: WatchRun = {
-      run_id, status, watch_id: watch.watch_id, watch_name: watch.name, project_id: "project",
+      sequence: version, watch_state: "enabled", run_id, status, watch_id: watch.watch_id, watch_name: watch.name, project_id: "project",
       scheduled_at: now, created_at: now, missed_count: 0, session_id: "chat",
       spend_limit_nano_usd: 2e9, allow_unpriced: false,
       ...(status === "completed" ? { ended_at: now } : {}),
     };
-    applyWatchRunUpdatedEvent({ ...run, revision: 42, run });
+    applyWatchRunUpdatedEvent({ ...run, revision: version, run });
   };
   const view = () => projectWatchesFor("project");
   publish("active", "running");
   publish("other", "queued");
-  expect(view().activeRunBySession.get("chat")?.run.run_id).toBe("active");
+  expect(view().outstandingRuns.find(run => run.status === "running")?.run_id).toBe("active");
   publish("active", "queued");
-  expect(view().activeRunBySession.size).toBe(0);
-  expect(view().queuedRuns.map(run => run.run_id)).toEqual(["other", "active"]);
+  expect(view().outstandingRuns.filter(run => run.status === "running").length).toBe(0);
+  expect(view().outstandingRuns.filter(run => run.status === "queued").map(run => run.run_id)).toEqual(["active", "other"]);
   publish("active", "running");
   publish("active", "completed");
-  publish("active", "running");
-  expect(view().activeRunBySession.size).toBe(0);
+  publish("active", "running", 4);
+  expect(view().outstandingRuns.filter(run => run.status === "running").length).toBe(0);
   expect(view().recentlyEndedRuns.map(run => run.run_id)).toEqual(["active"]);
-  expect(view().queuedRuns.map(run => run.run_id)).toEqual(["other"]);
+  expect(view().outstandingRuns.filter(run => run.status === "queued").map(run => run.run_id)).toEqual(["other"]);
   expect(view().standingById.get(watch.watch_id)?.revision).toBe(watch.revision);
 });
 

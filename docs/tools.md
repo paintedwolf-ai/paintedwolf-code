@@ -86,13 +86,11 @@ Calls in one response run together only as their `batch_policy` allows: `serial`
 
 ## Long-running work
 
-No one can predict how long a program or repository walk takes, and neither may hold the coordinator. Each gets a bounded foreground wait, then a handle.
+Programs and repository walks return handles after a bounded foreground wait.
 
-- **Command jobs.** A program that has not settled after its foreground wait returns `running` with a handle and keeps running in order; nothing starts early or is replayed. `command_output` reads retained output and `command_stop` stops the program and its jobs. A stop is a request, not proof: `stop_requested` is reported apart from `running`. The host stops only processes it launched.
-- **Held calls.** Read-only tools listed under `detach_after_budget` (`summarize`, `survey_repo`) return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}` when they outlive the wait. `held_result` reads the outcome and `held_stop` cancels. Only read-only tools may be held, because an effect must settle in the turn that recorded it; a restart ends a held call.
-- **Waits and watches.** `wait` parks the agent without holding a worker slot until a named handle, worker, watch match, HTTP status or port settles it, or its backstop expires. A program blocked only on `sleep` or `wait` parks on the same durable lease, delivered idempotently; after a restart the program settles as interrupted, never replayed. `watch` registers alternatives while work continues; each delivered match mints a citable `watch_match#N` receipt.
-
-A file or Git watch binds a selected project folder to its stable ID. Renaming a folder label preserves the binding. Removing the folder or changing its path or branch ends the agent watch and pauses a standing watch until its owner reviews the source. Loss of owner access disables a standing watch. An eligible person can explicitly take ownership by enabling it or acknowledging a replacement. Review the current revision before editing, pausing, resuming, running, replacing or deleting a standing watch.
+- **Command jobs.** A `running` program continues in order without replay. `command_output` reads retained output. `command_stop` requests cancellation of the program and its jobs, limited to host-launched processes. Check `running` separately from `stop_requested`.
+- **Held calls.** Only read-only `detach_after_budget` tools (`summarize`, `survey_repo`) can return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}`. Effects settle within their turn. `held_result` reads outcomes. `held_stop` or restart ends the call.
+- **Waits and watches.** `wait` parks without occupying a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked solely on `sleep` or `wait` share this durable, idempotent lease. Restart interrupts them without replay. `watch` registers alternatives while work continues. Delivered matches earn citable `watch_match#N` receipts. One-shot timers select the earliest alternative. Delays must end before expiry. Local timers use the first repeated minute or first valid minute after a gap. After sleep or restart, agent timers group missed ticks. Standing timers record each miss and consider only the newest instant for catch-up within one period or 24 hours, whichever is shorter.
 
 ### Interactive exec (PTY)
 

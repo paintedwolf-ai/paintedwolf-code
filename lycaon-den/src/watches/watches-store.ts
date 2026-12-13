@@ -1,5 +1,5 @@
 import { invalidateWatchRead, readWatchSnapshot, type WatchSnapshotState } from "./watch-snapshot.ts";
-import { applyRun, isEndedRunStatus, reconcileRuns } from "./watch-runs.ts";
+import { RunWindow } from "./run-window.ts";
 import { createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../api/client.ts";
 import type {
@@ -36,11 +36,7 @@ type ProjectWatchesView = {
   readonly standingWatches: readonly StandingWatch[];
   readonly standingById: ReadonlyMap<string, StandingWatch>;
   readonly liveAgentWatches: readonly AgentWatch[];
-  readonly queuedRuns: readonly WatchRun[];
-  readonly activeRunBySession: ReadonlyMap<
-    string,
-    { watch: StandingWatch; run: WatchRun }
-  >;
+  readonly outstandingRuns: readonly WatchRun[];
   readonly recentlyEndedRuns: readonly WatchRun[];
   readonly hasUnpricedStandingWatch: boolean;
   readonly needsAttention: boolean;
@@ -58,7 +54,12 @@ type SessionWatchesView = {
 };
 
 type ProjectState = WatchSnapshotState & {
+  runs: RunWindow;
   deleted: Set<string>;
+  changes: Map<string, number>;
+  sequence: number;
+  snapshot: number;
+  resync: boolean;
   standing: Map<string, StandingWatch>;
   agent: Map<string, AgentWatch>;
   revisions: Map<string, number>;
@@ -71,7 +72,6 @@ type SessionState = WatchSnapshotState & {
   revisions: Map<string, number>;
 };
 
-const ENDED_WINDOW_MS = 24 * 3_600_000;
 const projectStates = new Map<string, ProjectState>();
 const sessionStates = new Map<string, SessionState>();
 
@@ -105,8 +105,13 @@ function getProjectState(projectId: string): ProjectState {
   let s = projectStates.get(projectId);
   if (!s) {
     s = {
-      standing: new Map(),
+      runs: new RunWindow(),
       deleted: new Set(),
+      changes: new Map(),
+      sequence: 0,
+      snapshot: -1,
+      resync: false,
+      standing: new Map(),
       agent: new Map(),
       revisions: new Map(),
       hasUnpriced: false,
@@ -139,7 +144,10 @@ function buildProjectView(
   projectId: string,
   s: ProjectState,
 ): ProjectWatchesView {
-  const allStanding = [...s.standing.values()].sort((a, b) => {
+  const { standing, outstandingRuns, recentlyEndedRuns } = s.runs.project(
+    [...s.standing.values()], s.deleted, () => publishProjectWatches(projectId),
+  );
+  const allStanding = standing.sort((a, b) => {
     const byCreated = a.created_at.localeCompare(b.created_at);
     return byCreated !== 0 ? byCreated : a.watch_id.localeCompare(b.watch_id);
   });
@@ -151,44 +159,6 @@ function buildProjectView(
       const c = a.created_at.localeCompare(b.created_at);
       return c !== 0 ? c : a.handle.localeCompare(b.handle);
     });
-
-  const queuedRuns: WatchRun[] = [];
-  const activeRunBySession = new Map<
-    string,
-    { watch: StandingWatch; run: WatchRun }
-  >();
-  const endedRuns: WatchRun[] = [];
-  const cutoffMs = Date.now() - ENDED_WINDOW_MS;
-
-  for (const sw of allStanding) {
-    const seenRunIds = new Set<string>();
-    const runs = [
-      ...(sw.active_run ? [sw.active_run] : []),
-      ...(sw.recent_runs ?? []),
-    ];
-    for (const run of runs) {
-      if (seenRunIds.has(run.run_id)) continue;
-      seenRunIds.add(run.run_id);
-      if (run.status === "queued") {
-        queuedRuns.push(run);
-      } else if (
-        (run.status === "running" || run.status === "waiting_for_owner") &&
-        run.session_id
-      ) {
-        activeRunBySession.set(run.session_id, { watch: sw, run });
-      } else if (isEndedRunStatus(run.status) && run.ended_at) {
-        const endedMs = Date.parse(run.ended_at);
-        if (Number.isNaN(endedMs) || endedMs >= cutoffMs) {
-          endedRuns.push(run);
-        }
-      }
-    }
-  }
-
-  queuedRuns.sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at));
-  endedRuns.sort((a, b) =>
-    (b.ended_at ?? b.created_at).localeCompare(a.ended_at ?? a.created_at),
-  );
 
   const needsAttention = standingWatches.some(
     (w) =>
@@ -205,9 +175,8 @@ function buildProjectView(
     standingWatches,
     standingById,
     liveAgentWatches,
-    queuedRuns,
-    activeRunBySession,
-    recentlyEndedRuns: endedRuns,
+    outstandingRuns,
+    recentlyEndedRuns,
     hasUnpricedStandingWatch: s.hasUnpriced,
     needsAttention,
   };
@@ -263,8 +232,7 @@ const EMPTY_PROJECT_VIEW = (projectId: string): ProjectWatchesView => ({
   standingWatches: [],
   standingById: new Map(),
   liveAgentWatches: [],
-  queuedRuns: [],
-  activeRunBySession: new Map(),
+  outstandingRuns: [],
   recentlyEndedRuns: [],
   hasUnpricedStandingWatch: false,
   needsAttention: false,
@@ -305,24 +273,25 @@ export function sessionWatchesFor(sessionId: string): SessionWatchesView {
 }
 
 function applyProjectWatchesSnapshot(s: ProjectState, snap: ProjectWatchListResponse, changed: ReadonlySet<string>) {
+  if (snap.sequence < s.snapshot) return;
+  s.snapshot = snap.sequence;
+  s.sequence = Math.max(s.sequence, snap.sequence);
+  s.runs.replace(snap.runs, snap.sequence);
   const standing = new Map<string, StandingWatch>();
   const agent = new Map<string, AgentWatch>();
-  for (const id of changed) {
-    const sw = s.standing.get(id);
-    if (sw) standing.set(id, sw);
-    const live = s.agent.get(id);
-    if (live) agent.set(id, live);
-  }
+  const preserve = (id: string) => changed.has(id) || (s.changes.get(id) ?? 0) > snap.sequence;
+  for (const [id, sw] of s.standing) if (preserve(id)) standing.set(id, sw);
+  for (const [id, w] of s.agent) if (preserve(id)) agent.set(id, w);
   for (const item of snap.watches) {
     const id = item.watch_id;
-    if (s.deleted.has(id) || changed.has(id)) continue;
+    if (s.deleted.has(id) || preserve(id)) continue;
     const previous = s.standing.get(id);
     if (item.standing_watch && item.owner_kind === "person") {
       const incoming = item.standing_watch;
-      const next = previous && incoming.revision < previous.revision
-        ? previous : reconcileRuns(previous, incoming, true);
+      const next = previous && incoming.revision < previous.revision ? previous : incoming;
       standing.set(id, next);
       s.revisions.set(id, next.revision);
+      s.runs.mergeStanding(next);
     } else if (item.agent_watch) {
       const watch = upsertSessionWatchInternal(item.agent_watch);
       if (!watch || watch.state !== "live") continue;
@@ -332,7 +301,7 @@ function applyProjectWatchesSnapshot(s: ProjectState, snap: ProjectWatchListResp
   }
   s.standing = standing;
   s.agent = agent;
-  s.hasUnpriced = changed.size ? [...standing.values()].some(w => w.state === "enabled" && w.allow_unpriced)
+  s.hasUnpriced = changed.size || s.sequence > snap.sequence ? [...standing.values()].some(w => w.state === "enabled" && w.allow_unpriced)
     : snap.has_unpriced_standing_watch;
 }
 
@@ -380,7 +349,8 @@ export function upsertStandingWatchInStore(sw: StandingWatch): void {
   if (s.deleted.has(sw.watch_id) || sw.revision < prevRev) return;
   invalidateWatchRead(s, sw.watch_id);
   s.revisions.set(sw.watch_id, sw.revision);
-  s.standing.set(sw.watch_id, reconcileRuns(s.standing.get(sw.watch_id), sw, false));
+  s.runs.mergeStanding(sw);
+  s.standing.set(sw.watch_id, sw);
   s.hasUnpriced = [...s.standing.values()].some(
     (w) => w.state === "enabled" && w.allow_unpriced,
   );
@@ -398,6 +368,7 @@ export function removeStandingWatchFromStore(
   invalidateWatchRead(s, watchId);
   s.deleted.add(watchId);
   s.standing.delete(watchId);
+  s.agent.delete(watchId);
   s.hasUnpriced = [...s.standing.values()].some(
     (w) => w.state === "enabled" && w.allow_unpriced,
   );
@@ -430,9 +401,13 @@ export async function refreshProjectWatches(
   const pid = projectId.trim();
   if (!client || !pid) return;
   const s = getProjectState(pid);
-  return readWatchSnapshot(s, () => projectStates.get(pid) === s,
-    () => client.listProjectWatches(pid, { owner: "all" }),
+  await readWatchSnapshot(s, () => projectStates.get(pid) === s,
+    () => {
+      s.resync = false;
+      return client.listProjectWatches(pid, { owner: "all" });
+    },
     (snapshot, changed) => applyProjectWatchesSnapshot(s, snapshot, changed), () => publishProjectWatches(pid));
+  if (!s.loading && s.resync && projectStates.get(pid) === s) void refreshProjectWatches(client, pid);
 }
 
 export function ensureProjectWatchesHydrated(
@@ -477,12 +452,24 @@ function applyProjectedWatch(pw: ProjectWatch): void {
   }
 }
 
+function observeSequence(pid: string, s: ProjectState, sequence: number, client?: LycaonClient | null) {
+  const gap = sequence > s.sequence + 1;
+  s.sequence = Math.max(s.sequence, sequence);
+  if (!gap || !client) return;
+  if (s.loading) s.resync = true;
+  else void refreshProjectWatches(client, pid);
+}
+
 export function applyWatchUpdatedEvent(
   ev: WatchEvent,
   client?: LycaonClient | null,
 ): void {
   const pid = ev.project_id.trim();
-  const project = projectStates.get(pid);
+  if (!pid) return;
+  const state = getProjectState(pid);
+  if (ev.sequence <= state.snapshot || ev.sequence <= (state.changes.get(ev.watch_id) ?? -1)) return;
+  state.changes.set(ev.watch_id, ev.sequence);
+  observeSequence(pid, state, ev.sequence, client);
   const session = ev.session_id && sessionStates.get(ev.session_id);
   if (ev.action === "deleted" && ev.owner_kind === "person") {
     removeStandingWatchFromStore(pid, ev.watch_id);
@@ -492,8 +479,8 @@ export function applyWatchUpdatedEvent(
     applyProjectedWatch(ev.watch);
     return;
   }
-  if (project?.request) invalidateWatchRead(project, ev.watch_id);
-  else if (client && project) void refreshProjectWatches(client, pid);
+  if (state.request) invalidateWatchRead(state, ev.watch_id);
+  else if (client) void refreshProjectWatches(client, pid);
   if (session && session.request) invalidateWatchRead(session, ev.watch_id);
   else if (client && session && ev.session_id) void refreshSessionWatches(client, ev.session_id);
 }
@@ -503,15 +490,12 @@ export function applyWatchRunUpdatedEvent(
   client?: LycaonClient | null,
 ): void {
   const pid = ev.project_id.trim();
-  const s = projectStates.get(pid);
-  if (!s) return;
-  const sw = s.standing.get(ev.watch_id);
-  if (sw) {
-    s.standing.set(ev.watch_id, applyRun(sw, ev.run));
-    publishProjectWatches(pid);
-  }
-  if (s.request) invalidateWatchRead(s, ev.watch_id);
-  else if (client) void refreshProjectWatches(client, pid);
+  if (!pid) return;
+  const s = getProjectState(pid);
+  if (ev.run.sequence <= s.snapshot) return;
+  observeSequence(pid, s, ev.run.sequence, client);
+  s.runs.merge(ev.run);
+  publishProjectWatches(pid);
 }
 
 export function invalidateWatchesForReconnect(
@@ -579,6 +563,7 @@ export function hideProposalOverflow(
 export function retainProjectWatchesProject(projectId: string | null): void {
   const keep = projectId?.trim() ?? "";
   if (!keep) {
+    for (const state of projectStates.values()) state.runs.dispose();
     projectStates.clear();
     sessionStates.clear();
     setPublishedProjects(new Map());
@@ -589,6 +574,7 @@ export function retainProjectWatchesProject(projectId: string | null): void {
   let changed = false;
   for (const id of [...projectStates.keys()]) {
     if (id === keep) continue;
+    projectStates.get(id)?.runs.dispose();
     projectStates.delete(id);
     changed = true;
   }

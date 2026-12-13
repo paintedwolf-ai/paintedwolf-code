@@ -28,7 +28,7 @@ import (
 type standingHarness struct {
 	store     *watch.Store
 	engine    *watch.StandingEngine
-	db        db.Handle
+	db        db.ReadHandle
 	clock     *testutil.FakeClock
 	toolsReg  *tools.DefaultRegistry
 	rootDir   string
@@ -128,11 +128,24 @@ func newStandingHarness(t *testing.T, start time.Time) *standingHarness {
 				sid = "run-chat-" + run.RunID[:8]
 				testdbseed.InsertSession(t, sqlDB, sid, sw.ProjectID)
 				_, _ = sqlDB.ExecContext(ctx, `UPDATE sessions SET seen_at = ? WHERE id = ?`, start.Format(time.RFC3339Nano), sid)
-				_ = h.engine.RecordChatProvenance(ctx, watch.StandingChatProvenance{
-					SessionID: sid, ProjectID: sw.ProjectID, WatchID: sw.WatchID, WatchName: sw.Name, RunID: run.RunID,
-				})
 			} else if sw.Target.Kind == "existing_chat" {
 				sid = sw.Target.SessionID
+			}
+			tx, err := sqlDB.BeginTx(ctx, nil)
+			if err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if sw.Target.Kind == "new_chat" && run.SessionID == "" {
+				if err := h.engine.LinkRunSessionTx(ctx, tx, run.RunID, sid); err != nil {
+					return watch.StandingRunDispatchOutcome{}, err
+				}
+			}
+			if err := h.engine.AdmitRunTx(ctx, tx, run.RunID, sid); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			if err := tx.Commit(); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
 			}
 			h.mu.Lock()
 			h.dispatched = append(h.dispatched, dispatchedRunRecord{WatchID: sw.WatchID, RunID: run.RunID, SessionID: sid, Prompt: prompt})
@@ -465,7 +478,7 @@ func TestSW08ConcurrencyApprovalHoldAndOverlap(t *testing.T) {
 	}
 
 	sw1, _ := h.engine.Get(ctx, h.projectID, fiveIDs[0])
-	_, err := h.engine.Update(ctx, h.ownerID, h.projectID, sw1.WatchID, sw1.Revision, watch.StandingWatchPatch{
+	sw1, err := h.engine.Update(ctx, h.ownerID, h.projectID, sw1.WatchID, sw1.Revision, watch.StandingWatchPatch{
 		Prompt: ptrStr("Updated Prompt 1"),
 	})
 	testutil.FailErr(t, "edit during active run", err)
@@ -681,17 +694,18 @@ func TestSW08WalkthroughKeepGateCatchupDeleteAndOwnRunExclusion(t *testing.T) {
 		t.Fatalf("expected user edit to start fileSW run 1, got %+v", fRuns1)
 	}
 	runChatID := fRuns1[0].SessionID
+	bindSourceCalls(t, h, fRuns1[0])
 
 	// Run 1 writes via write-door and formatter, then completes; advancing past min_gap does not retrigger.
 	testutil.FailErr(t, "run write-door v3", os.WriteFile(filepath.Join(h.rootDir, "watched.txt"), []byte("v3\n"), 0o644))
 	testutil.FailErr(t, "ledger own agent edit", ledger.Record(ctx, sourceledger.RecordInput{
 		ProjectID: h.projectID, RecordLocation: sourceledger.RecordLocation{RootID: h.rootID, Path: "watched.txt"},
-		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent, SessionID: runChatID, Turn: 1, Cause: "agent_edit", CaptureQuality: "exact", Before: []byte("v2\n"), After: []byte("v3\n"),
+		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent, SessionID: runChatID, ToolCallID: "write", Turn: 1, Cause: "agent_edit", CaptureQuality: "exact", Before: []byte("v2\n"), After: []byte("v3\n"),
 	}))
 	testutil.FailErr(t, "run formatter v4", os.WriteFile(filepath.Join(h.rootDir, "watched.txt"), []byte("v4-formatted\n"), 0o644))
 	testutil.FailErr(t, "ledger own formatter drift", ledger.Record(ctx, sourceledger.RecordInput{
 		ProjectID: h.projectID, RecordLocation: sourceledger.RecordLocation{RootID: h.rootID, Path: "watched.txt"},
-		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal, SessionID: runChatID, Cause: sourceledger.CauseCommandWindow, CaptureQuality: "observed", Before: []byte("v3\n"), After: []byte("v4-formatted\n"),
+		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal, SessionID: runChatID, ToolCallID: "format", Cause: sourceledger.CauseCommandWindow, CaptureQuality: "observed", Before: []byte("v3\n"), After: []byte("v4-formatted\n"),
 	}))
 	testutil.FailErr(t, "settle fileSW run 1", h.engine.SettleRun(ctx, runChatID, watch.RunCompleted))
 	h.clock.Advance(20 * time.Minute)
