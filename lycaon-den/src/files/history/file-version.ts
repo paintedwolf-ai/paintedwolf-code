@@ -11,6 +11,11 @@ import type {
   SourceTip,
   SourceWalkEffect,
 } from "../../api/types.ts";
+import {
+  SOURCE_CHANGE_OP,
+  SOURCE_CHANGE_ORIGIN,
+  SOURCE_WORKSPACE_KIND,
+} from "../../api/vocab.generated.ts";
 import type { DenEditorVersionComparison } from "../../../shared/app-state-types.ts";
 import { normalizeEolForEditor } from "../../components/source/editor/eol.ts";
 import { sourceContributorLabel } from "../../components/source/annotations/source-contributor-label.ts";
@@ -171,12 +176,12 @@ export function fileVersionActor(version: SourceFileVersion): string {
   const explicit = version.actor_label?.trim();
   if (explicit) return explicit;
   switch (version.origin) {
-    case "agent":
+    case SOURCE_CHANGE_ORIGIN.AGENT:
       return "AI";
-    case "user":
+    case SOURCE_CHANGE_ORIGIN.USER:
       // Caller attribution requires a recorded contributor.
       return "A person";
-    case "external":
+    case SOURCE_CHANGE_ORIGIN.EXTERNAL:
       return "External change";
     case undefined:
       return "";
@@ -186,13 +191,13 @@ export function fileVersionActor(version: SourceFileVersion): string {
 /** What happened to reach this state; undefined means no recorded effect. */
 export function fileVersionAction(op: SourceChangeOp | undefined): string {
   switch (op) {
-    case "create":
+    case SOURCE_CHANGE_OP.CREATE:
       return "Created";
-    case "delete":
+    case SOURCE_CHANGE_OP.DELETE:
       return "Deleted";
-    case "rename":
+    case SOURCE_CHANGE_OP.RENAME:
       return "Renamed";
-    case "write":
+    case SOURCE_CHANGE_OP.WRITE:
       return "Edited";
     case undefined:
       return "Earlier state";
@@ -222,7 +227,7 @@ export function isFileVersionRestoreCause(cause: string | undefined): boolean {
 export function fileVersionBranchLabel(
   version: SourceFileVersion,
 ): string | null {
-  return version.workspace_kind === "worker" ? "Worker branch" : null;
+  return version.workspace_kind === SOURCE_WORKSPACE_KIND.WORKER ? "Worker branch" : null;
 }
 
 /** Names a state whose bytes never reached the working file. */

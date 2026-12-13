@@ -1,6 +1,7 @@
 import { DocumentChangeHistory, type DocumentHistorySource } from "./DocumentChangeHistory.tsx";
 import { For, Show, createMemo, createSignal } from "solid-js";
 import type { SourceFileVersion } from "../../api/types.ts";
+import { SOURCE_CHANGE_ORIGIN } from "../../api/vocab.generated.ts";
 import { relativeTimeLabel } from "../../time/time-copy.ts";
 import { createPresentationWaiting } from "../../ui/presentation.ts";
 import { ThemeIcon } from "../../components/primitives/ThemeIcon.tsx";
@@ -69,9 +70,9 @@ function versionGlyphVariant(
   row: Extract<FileHistoryRow, { kind: "version" }>,
 ): "ai" | "you" | "muted" {
   switch (row.version.origin) {
-    case "agent":
+    case SOURCE_CHANGE_ORIGIN.AGENT:
       return "ai";
-    case "user":
+    case SOURCE_CHANGE_ORIGIN.USER:
       return "you";
     default:
       return "muted";

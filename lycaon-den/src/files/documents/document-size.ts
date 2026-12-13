@@ -1,5 +1,6 @@
 import type { ChangeSet, Text } from "@codemirror/state";
 import type { SourceEncoding } from "../../api/types.ts";
+import { SOURCE_ENCODING } from "../../api/vocab.generated.ts";
 import type { EolKind } from "../../components/source/editor/eol.ts";
 
 /** The host refuses a document whose saved file would exceed this; the window refuses the edit first. */
@@ -27,10 +28,10 @@ export function utf8ByteLength(text: string): number {
 export function encodedByteLength(units: number, utf8: number, lines: number, format: DocumentByteFormat): number {
   const newlines = format.eol === "crlf" ? Math.max(0, lines - 1) : 0;
   switch (format.encoding) {
-    case "utf-16le":
-    case "utf-16be":
+    case SOURCE_ENCODING.UTF_16LE:
+    case SOURCE_ENCODING.UTF_16BE:
       return 2 * (units + newlines) + 2;
-    case "utf-8-bom":
+    case SOURCE_ENCODING.UTF_8_BOM:
       return utf8 + newlines + 3;
     default:
       return utf8 + newlines;

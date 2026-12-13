@@ -1,4 +1,5 @@
 import type { EditorDocument } from "../../api/types.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { documentResidency, documentResourceKey, documentOpeningReservation } from "./document-residency.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
@@ -90,7 +91,7 @@ export async function relayDocumentOutbox(projectId: string | undefined, client:
       attempt.retryAt = 0;
     } catch (error) {
       if (stopped()) return;
-      if (error instanceof LycaonApiError && error.code === "editor_document_not_found") {
+      if (error instanceof LycaonApiError && error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) {
         // The host has no such document; its records leave the outbox.
         await outbox.commit([], await readReservedRecovery(outbox, item.documentId, reservation)).catch(() => undefined);
         state.delete(item.documentId);
