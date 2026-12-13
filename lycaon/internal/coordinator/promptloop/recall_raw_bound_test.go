@@ -129,14 +129,18 @@ func TestPromptLoopEnforcesRawRecordBoundAcrossCoordinatorAndWorker(t *testing.T
 		t.Fatal("recall schema missing")
 	}
 
-	// Both coordinator and worker_readonly declare recall: sticky and
-	// source_history: sticky in their real profile configs, while worker_readonly
-	// never grants worker_history.
+	// Coordinator's implement_investigate surface places recall and source_history
+	// on floor (immediately offered) and worker_history in loadable (offered only
+	// when loaded). worker_readonly places source_history in sticky and never
+	// grants worker_history.
 	recallOnlyLoaded := func(string) map[string]bool {
 		return map[string]bool{"recall": true}
 	}
 	sourceHistoryLoaded := func(string) map[string]bool {
 		return map[string]bool{"recall": true, "source_history": true}
+	}
+	workerHistoryLoaded := func(string) map[string]bool {
+		return map[string]bool{"recall": true, "worker_history": true}
 	}
 
 	const exactPrefix = `{"view":"source.history","params":{"mode":"lines","path":"`
@@ -162,6 +166,7 @@ func TestPromptLoopEnforcesRawRecordBoundAcrossCoordinatorAndWorker(t *testing.T
 		{"coordinator/16k-plus-1", false, "coordinator", sourceHistoryLoaded, over16kPlus1, "RECALL_RECORD_INVALID", false},
 		{"coordinator/whitespace-inside-record", false, "coordinator", sourceHistoryLoaded, overWhitespace, "RECALL_RECORD_INVALID", false},
 		{"coordinator/unloaded-sticky-denied", false, "coordinator", recallOnlyLoaded, ungrantedWorkerHist, "RECALL_SCOPE_NOT_PERMITTED", false},
+		{"coordinator/loaded-sticky-worker-history", false, "coordinator", workerHistoryLoaded, ungrantedWorkerHist, "", true},
 		{"worker/exact-16k", true, "worker_readonly", sourceHistoryLoaded, exact16k, "", true},
 		{"worker/whitespace-inside-record", true, "worker_readonly", sourceHistoryLoaded, overWhitespace, "RECALL_RECORD_INVALID", false},
 		{"worker/ungranted-reader-denied", true, "worker_readonly", sourceHistoryLoaded, ungrantedWorkerHist, "RECALL_SCOPE_NOT_PERMITTED", false},
