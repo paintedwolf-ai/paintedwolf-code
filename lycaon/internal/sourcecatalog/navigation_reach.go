@@ -3,12 +3,8 @@ package sourcecatalog
 import (
 	"context"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
-	"sync"
 
-	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/litprefilter"
@@ -316,6 +312,15 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 			}
 		}
 		if err != nil {
+			if err == ErrScopeInvalidated {
+				res.Rows = nil
+				res.DistinctFiles = 0
+				res.DistinctSites = 0
+				res.Coverage.Complete = false
+				res.Coverage.State = "partial"
+				res.Coverage.PartialReason = "scope_invalidated"
+				return res
+			}
 			if ctx.Err() != nil {
 				if req.Manifest.Enumerated {
 					res.Coverage.PendingFiles += countRemainingEligible(req.Manifest.Files[i:], family, req.ExcludeRootID, excludePath, excludeSubtree)
@@ -426,37 +431,10 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 		}
 	}
 
-	sort.Slice(res.Rows, func(i, j int) bool {
-		a, b := res.Rows[i], res.Rows[j]
-		if a.RootID != b.RootID {
-			return a.RootID < b.RootID
-		}
-		if a.Path != b.Path {
-			return a.Path < b.Path
-		}
-		if a.Line != b.Line {
-			return a.Line < b.Line
-		}
-		if a.StartByte != b.StartByte {
-			return a.StartByte < b.StartByte
-		}
-		return a.Name < b.Name
-	})
-
+	sortReachRows(res.Rows)
 	res.DistinctFiles = len(seenFiles)
 	res.DistinctSites = len(res.Rows)
-
-	res.Ambiguity.VisibleDeclarations = visibleDecls
-	for normName, count := range visibleDecls {
-		if count > 1 {
-			res.Ambiguity.AmbiguousNames = append(res.Ambiguity.AmbiguousNames, normTargets[normName])
-		}
-	}
-	sort.Strings(res.Ambiguity.AmbiguousNames)
-	if len(res.Ambiguity.AmbiguousNames) > 0 {
-		res.Ambiguity.Ambiguous = true
-		res.Ambiguity.MatchCriterion = "same_name_call_sites_across_possible_declarations"
-	}
+	res.Ambiguity = computeAmbiguity(visibleDecls, normTargets)
 
 	complete := req.Manifest.Enumerated && res.Coverage.PendingFiles == 0 && res.Coverage.SkippedFiles == 0 && partialReason == ""
 	res.Coverage.Complete = complete
@@ -544,159 +522,3 @@ func defaultPartialReason(reason, fallback string) string {
 	return fallback
 }
 
-// ReachPreparation coordinates one shared bounded background reach build per
-// snapshot revision and cancels automatically when all subscribers leave.
-type ReachPreparation struct {
-	mu          sync.Mutex
-	key         string
-	scopeID     string
-	index       *CaptureIndex
-	subscribers int
-	latest      ReachResult
-	done        chan struct{}
-	cancel      context.CancelFunc
-	closed      bool
-}
-
-// StartPreparation starts or joins a shared bounded background reach build for
-// req's pinned snapshot revision. Callers must call Unsubscribe when done.
-func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest) *ReachPreparation {
-	key := preparationKey(req)
-	idx.mu.Lock()
-	if existing := idx.preps[key]; existing != nil {
-		existing.mu.Lock()
-		if !existing.closed {
-			existing.subscribers++
-			existing.mu.Unlock()
-			idx.mu.Unlock()
-			return existing
-		}
-		existing.mu.Unlock()
-	}
-
-	buildCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	prep := &ReachPreparation{
-		key:         key,
-		scopeID:     req.Manifest.ScopeID,
-		index:       idx,
-		subscribers: 1,
-		done:        make(chan struct{}),
-		cancel:      cancel,
-		latest: ReachResult{
-			Generation: 0,
-			ScopeID:    req.Manifest.ScopeID,
-			ViewID:     req.Manifest.ViewID,
-			Revision:   req.Manifest.Revision,
-			Coverage: ReachCoverage{
-				State:              "partial",
-				ManifestEnumerated: req.Manifest.Enumerated,
-				PartialReason:      "indexing",
-				LanguageFamily:     filekind.LanguageFamily(req.Language),
-				Role:               req.Role,
-			},
-		},
-	}
-	idx.preps[key] = prep
-	idx.backgroundBuilds.Add(1)
-	idx.mu.Unlock()
-
-	go func() {
-		defer close(prep.done)
-		defer cancel()
-		lane := req.Manifest.ScopeID
-		if lane == "" {
-			lane = "navigation"
-		}
-		release, err := idx.broker.Acquire(buildCtx, backgroundwork.Request{
-			Key:       "nav:" + key,
-			Lane:      lane,
-			Priority:  backgroundwork.PriorityProactive,
-			Resources: []backgroundwork.Resource{backgroundwork.ResourceCPU, backgroundwork.ResourceIO},
-		})
-		if err != nil {
-			prep.mu.Lock()
-			prep.latest.Generation++
-			prep.latest.Coverage.PartialReason = "canceled"
-			prep.mu.Unlock()
-			return
-		}
-		defer release()
-
-		result := idx.LookupReach(buildCtx, req)
-		prep.mu.Lock()
-		result.Generation = prep.latest.Generation + 1
-		prep.latest = result
-		prep.mu.Unlock()
-	}()
-	return prep
-}
-
-// Snapshot returns the latest atomic generation published by this preparation.
-func (p *ReachPreparation) Snapshot() ReachResult {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	out := p.latest
-	if len(out.Rows) > 0 {
-		out.Rows = append([]ReachRow(nil), out.Rows...)
-	}
-	if len(out.Ambiguity.VisibleDeclarations) > 0 {
-		m := make(map[string]int, len(out.Ambiguity.VisibleDeclarations))
-		for k, v := range out.Ambiguity.VisibleDeclarations {
-			m[k] = v
-		}
-		out.Ambiguity.VisibleDeclarations = m
-	}
-	if len(out.Ambiguity.AmbiguousNames) > 0 {
-		out.Ambiguity.AmbiguousNames = append([]string(nil), out.Ambiguity.AmbiguousNames...)
-	}
-	return out
-}
-
-// Done closes when the shared preparation finishes or is canceled.
-func (p *ReachPreparation) Done() <-chan struct{} { return p.done }
-
-// Unsubscribe detaches one subscriber and cancels the preparation when no
-// subscribers remain.
-func (p *ReachPreparation) Unsubscribe() {
-	p.mu.Lock()
-	if p.subscribers > 0 {
-		p.subscribers--
-	}
-	shouldCancel := p.subscribers == 0 && !p.closed
-	if shouldCancel {
-		p.closed = true
-	}
-	p.mu.Unlock()
-
-	if shouldCancel {
-		p.cancel()
-		if p.index != nil {
-			p.index.mu.Lock()
-			if p.index.preps[p.key] == p {
-				delete(p.index.preps, p.key)
-			}
-			p.index.mu.Unlock()
-		}
-	}
-}
-
-func preparationKey(req ReachRequest) string {
-	names := make([]string, 0, len(req.TargetNames))
-	for _, n := range req.TargetNames {
-		if norm := filekind.NormalizeIdentifier(req.Language, n); norm != "" {
-			names = append(names, norm)
-		}
-	}
-	sort.Strings(names)
-	return strings.Join([]string{
-		req.Manifest.ScopeID,
-		req.Manifest.ViewID,
-		strconv.FormatUint(req.Manifest.Revision, 10),
-		string(req.Role),
-		filekind.LanguageFamily(req.Language),
-		req.ExcludeRootID,
-		req.ExcludePath,
-		req.ExcludeSubtree,
-		strings.Join(names, ","),
-	}, "\x00")
-}

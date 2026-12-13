@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,10 @@ import (
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/fspath"
 )
+
+// ErrScopeInvalidated reports that a capture lookup was fenced by scope
+// invalidation before its result could be cached or delivered.
+var ErrScopeInvalidated = errors.New("sourcecatalog: scope invalidated")
 
 const (
 	defaultCaptureCacheEntries = 4096
@@ -84,26 +89,29 @@ type captureCacheEntry struct {
 }
 
 type captureFlight struct {
-	done    chan struct{}
-	capture FileCapture
-	err     error
+	done        chan struct{}
+	epoch       uint64
+	invalidated bool
+	capture     FileCapture
+	err         error
 }
 
 // CaptureIndex owns the bounded per-scope/per-revision capture cache and shared
 // background preparation flights for source navigation.
 type CaptureIndex struct {
-	mu         sync.Mutex
-	entries    map[captureCacheKey]*list.Element
-	order      *list.List
-	flights    map[captureCacheKey]*captureFlight
-	preps      map[string]*ReachPreparation
-	maxEntries int
-	maxBytes   int64
-	bytes      int64
-	hits       int64
-	misses     int64
-	joins      int64
-	evictions  int64
+	mu          sync.Mutex
+	entries     map[captureCacheKey]*list.Element
+	order       *list.List
+	flights     map[captureCacheKey]*captureFlight
+	scopeEpochs map[string]uint64
+	builds      map[string]*snapshotBuild
+	maxEntries  int
+	maxBytes    int64
+	bytes       int64
+	hits        int64
+	misses      int64
+	joins       int64
+	evictions   int64
 
 	parses           atomic.Int64
 	prefilterChecked atomic.Int64
@@ -127,14 +135,15 @@ func NewCaptureIndex(literals *LiteralSearch, broker *backgroundwork.Broker, max
 		broker = backgroundwork.Process()
 	}
 	return &CaptureIndex{
-		entries:    make(map[captureCacheKey]*list.Element),
-		order:      list.New(),
-		flights:    make(map[captureCacheKey]*captureFlight),
-		preps:      make(map[string]*ReachPreparation),
-		maxEntries: maxEntries,
-		maxBytes:   maxBytes,
-		literals:   literals,
-		broker:     broker,
+		entries:     make(map[captureCacheKey]*list.Element),
+		order:       list.New(),
+		flights:     make(map[captureCacheKey]*captureFlight),
+		scopeEpochs: make(map[string]uint64),
+		builds:      make(map[string]*snapshotBuild),
+		maxEntries:  maxEntries,
+		maxBytes:    maxBytes,
+		literals:    literals,
+		broker:      broker,
 	}
 }
 
@@ -198,13 +207,16 @@ func (idx *CaptureIndex) InvalidateRoot(rootPath string, paths ...string) {
 	}
 }
 
-// InvalidateScope drops all cached captures and cancels active preparations for
-// scopeID (for example when a session or grant is revoked).
+// InvalidateScope atomically fences scopeID by advancing its scope epoch,
+// dropping cached entries, marking in-flight parses invalidated so they cannot
+// repopulate the cache or satisfy waiters, and canceling active snapshot builds
+// for scopeID while leaving unaffected scopes untouched.
 func (idx *CaptureIndex) InvalidateScope(scopeID string) {
 	if idx == nil || strings.TrimSpace(scopeID) == "" {
 		return
 	}
 	idx.mu.Lock()
+	idx.scopeEpochs[scopeID]++
 	for k, elem := range idx.entries {
 		if k.scopeID != scopeID {
 			continue
@@ -214,21 +226,33 @@ func (idx *CaptureIndex) InvalidateScope(scopeID string) {
 		idx.order.Remove(elem)
 		idx.bytes -= ent.bytes
 	}
-	var toCancel []*ReachPreparation
-	for key, prep := range idx.preps {
-		if prep.scopeID == scopeID {
-			toCancel = append(toCancel, prep)
-			delete(idx.preps, key)
+	for k, fl := range idx.flights {
+		if k.scopeID == scopeID {
+			fl.invalidated = true
+			delete(idx.flights, k)
+		}
+	}
+	var toCancel []*snapshotBuild
+	for key, b := range idx.builds {
+		if b.scopeID == scopeID {
+			toCancel = append(toCancel, b)
+			delete(idx.builds, key)
 		}
 	}
 	idx.mu.Unlock()
-	for _, prep := range toCancel {
-		prep.cancel()
+	for _, b := range toCancel {
+		b.invalidate()
 	}
 }
 
+func (idx *CaptureIndex) scopeEpoch(scopeID string) uint64 {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	return idx.scopeEpochs[scopeID]
+}
+
 // lookupOrParse returns cached captures for key or runs analyzer once under
-// single-flight coalescing.
+// single-flight coalescing, fenced against concurrent InvalidateScope calls.
 func (idx *CaptureIndex) lookupOrParse(
 	ctx context.Context,
 	key captureCacheKey,
@@ -238,12 +262,16 @@ func (idx *CaptureIndex) lookupOrParse(
 	if ctx.Err() != nil {
 		return FileCapture{}, ctx.Err()
 	}
-	var flight *captureFlight
+	var (
+		flight *captureFlight
+		epoch  uint64
+	)
 	for {
 		if ctx.Err() != nil {
 			return FileCapture{}, ctx.Err()
 		}
 		idx.mu.Lock()
+		epoch = idx.scopeEpochs[key.scopeID]
 		if elem := idx.entries[key]; elem != nil {
 			idx.hits++
 			idx.order.MoveToFront(elem)
@@ -251,20 +279,26 @@ func (idx *CaptureIndex) lookupOrParse(
 			idx.mu.Unlock()
 			return capCopy, nil
 		}
-		if active := idx.flights[key]; active != nil {
+		if active := idx.flights[key]; active != nil && active.epoch == epoch && !active.invalidated {
 			idx.joins++
 			idx.mu.Unlock()
 			select {
 			case <-ctx.Done():
 				return FileCapture{}, ctx.Err()
 			case <-active.done:
+				idx.mu.Lock()
+				fenced := idx.scopeEpochs[key.scopeID] != epoch || active.invalidated
+				idx.mu.Unlock()
+				if fenced {
+					return FileCapture{}, ErrScopeInvalidated
+				}
 				if active.err != nil && ctx.Err() == nil && active.err == context.Canceled {
 					continue
 				}
 				return cloneFileCapture(active.capture), active.err
 			}
 		}
-		flight = &captureFlight{done: make(chan struct{})}
+		flight = &captureFlight{done: make(chan struct{}), epoch: epoch}
 		idx.flights[key] = flight
 		idx.misses++
 		idx.mu.Unlock()
@@ -286,12 +320,25 @@ func (idx *CaptureIndex) lookupOrParse(
 	weight := fileCaptureBytes(key, retained)
 
 	idx.mu.Lock()
+	fenced := idx.scopeEpochs[key.scopeID] != epoch || flight.invalidated
+	if fenced {
+		flight.capture = FileCapture{}
+		flight.err = ErrScopeInvalidated
+		if idx.flights[key] == flight {
+			delete(idx.flights, key)
+		}
+		close(flight.done)
+		idx.mu.Unlock()
+		return FileCapture{}, ErrScopeInvalidated
+	}
 	flight.capture = retained
 	flight.err = err
 	if err == nil && ctx.Err() == nil && !retained.ParseIncomplete && !retained.ParseFailed && weight <= idx.maxBytes/4 {
 		idx.storeLocked(key, retained, weight)
 	}
-	delete(idx.flights, key)
+	if idx.flights[key] == flight {
+		delete(idx.flights, key)
+	}
 	close(flight.done)
 	idx.mu.Unlock()
 	return cloneFileCapture(retained), err

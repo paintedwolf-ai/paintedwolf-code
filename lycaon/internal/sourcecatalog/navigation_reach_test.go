@@ -293,16 +293,18 @@ func TestReachScopeIsolationInvalidationAndSharedPreparation(t *testing.T) {
 		t.Fatalf("expected 2 separate parses across distinct policy scopes, got %d", parseCount.Load())
 	}
 
-	// Shared preparation: two subscribers share one background build.
+	// Shared preparation: two subscribers share one background snapshot build.
 	req := sourcecatalog.ReachRequest{
 		Manifest: m1, Language: "go", TargetNames: []string{"Ping"}, Analyzer: countingAnalyzer,
 	}
+	buildsBefore := cat.Captures.Stats().BackgroundBuilds
 	p1 := cat.Captures.StartPreparation(t.Context(), req)
 	p2 := cat.Captures.StartPreparation(t.Context(), req)
-	if p1 != p2 {
-		t.Fatal("expected two subscribers for the same snapshot revision to share one preparation")
-	}
 	<-p1.Done()
+	<-p2.Done()
+	if got := cat.Captures.Stats().BackgroundBuilds - buildsBefore; got != 1 {
+		t.Fatalf("expected 1 shared background build for two subscribers, got %d", got)
+	}
 	snap := p1.Snapshot()
 	if !snap.Coverage.Complete || snap.DistinctSites != 1 {
 		t.Fatalf("shared preparation snapshot = %+v", snap)
@@ -317,6 +319,173 @@ func TestReachScopeIsolationInvalidationAndSharedPreparation(t *testing.T) {
 	})
 	if parseCount.Load() != 3 {
 		t.Fatalf("expected re-parse after InvalidateRoot, got %d", parseCount.Load())
+	}
+}
+
+func TestSharedPreparationProgressiveGenerationsDifferentTargets(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, "a.go", "package p\nfunc CallA() { Alpha() }\n")
+	writeTestFile(t, root, "b.go", "package p\nfunc CallB() { Beta() }\n")
+	writeTestFile(t, root, "c.go", "package p\nfunc CallC() { Alpha(); Beta() }\n")
+
+	cat := sourcecatalog.New()
+	enteredC := make(chan struct{})
+	releaseC := make(chan struct{})
+	var parseCount atomic.Int64
+
+	gatedAnalyzer := func(ctx context.Context, path string, src []byte) (sourcecatalog.FileCapture, error) {
+		if path == "c.go" {
+			close(enteredC)
+			select {
+			case <-releaseC:
+			case <-ctx.Done():
+				return sourcecatalog.FileCapture{}, ctx.Err()
+			}
+		}
+		parseCount.Add(1)
+		return outlineCaptureAnalyzer(ctx, path, src)
+	}
+
+	// Pin files (with overlay bytes on a.go to verify pinned identity across later edits).
+	fileA := pinDiskFile(t, "r1", root, "a.go")
+	fileA.OverlayBytes = []byte("package p\nfunc CallA() { Alpha() }\n")
+	manifest := sourcecatalog.CaptureManifest{
+		ScopeID:    "prog-scope",
+		ViewID:     "prog-view",
+		Revision:   7,
+		Enumerated: true,
+		Files: []sourcecatalog.PinnedFile{
+			fileA,
+			pinDiskFile(t, "r1", root, "b.go"),
+			pinDiskFile(t, "r1", root, "c.go"),
+		},
+	}
+
+	// Two different target sets on the same cold view share ONE snapshot build.
+	prepAlpha := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: manifest, Language: "go", TargetNames: []string{"Alpha"}, Analyzer: gatedAnalyzer,
+	})
+	defer prepAlpha.Unsubscribe()
+	prepBeta := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: manifest, Language: "go", TargetNames: []string{"Beta"}, Analyzer: gatedAnalyzer,
+	})
+	defer prepBeta.Unsubscribe()
+
+	// Wait until c.go starts parsing — a.go and b.go have already published intermediate generations.
+	select {
+	case <-enteredC:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for blocked final file c.go")
+	}
+
+	// Mutate a.go on disk while build is in progress; pinned overlay identity must hold.
+	writeTestFile(t, root, "a.go", "package p\nfunc CallA() { DiskMutated() }\n")
+
+	alphaPartial := prepAlpha.Snapshot()
+	betaPartial := prepBeta.Snapshot()
+	if alphaPartial.Coverage.Complete || alphaPartial.Coverage.State != "partial" || alphaPartial.Coverage.AnalyzedFiles != 2 || alphaPartial.Coverage.PendingFiles != 1 {
+		t.Fatalf("alpha partial generation = %+v, want partial analyzed=2 pending=1", alphaPartial.Coverage)
+	}
+	if alphaPartial.DistinctSites != 1 || alphaPartial.Rows[0].Path != "a.go" || alphaPartial.Rows[0].Name != "Alpha" {
+		t.Fatalf("alpha partial rows = %+v, want nonempty partial match in a.go", alphaPartial.Rows)
+	}
+	if betaPartial.Coverage.Complete || betaPartial.Coverage.AnalyzedFiles != 2 || betaPartial.Coverage.PendingFiles != 1 {
+		t.Fatalf("beta partial generation = %+v, want partial analyzed=2 pending=1", betaPartial.Coverage)
+	}
+	if betaPartial.DistinctSites != 1 || betaPartial.Rows[0].Path != "b.go" || betaPartial.Rows[0].Name != "Beta" {
+		t.Fatalf("beta partial rows = %+v, want nonempty partial match in b.go", betaPartial.Rows)
+	}
+
+	// Release blocked final file and wait for completion.
+	close(releaseC)
+	<-prepAlpha.Done()
+	<-prepBeta.Done()
+
+	alphaFinal := prepAlpha.Snapshot()
+	betaFinal := prepBeta.Snapshot()
+	if !alphaFinal.Coverage.Complete || alphaFinal.Coverage.PendingFiles != 0 || alphaFinal.DistinctSites != 2 {
+		t.Fatalf("alpha final = %+v (sites=%d), want complete with 2 sites", alphaFinal.Coverage, alphaFinal.DistinctSites)
+	}
+	if !betaFinal.Coverage.Complete || betaFinal.Coverage.PendingFiles != 0 || betaFinal.DistinctSites != 2 {
+		t.Fatalf("beta final = %+v (sites=%d), want complete with 2 sites", betaFinal.Coverage, betaFinal.DistinctSites)
+	}
+	if got := cat.Captures.Stats().BackgroundBuilds; got != 1 {
+		t.Fatalf("expected exactly 1 shared background build across both target sets, got %d", got)
+	}
+	if parseCount.Load() != 3 {
+		t.Fatalf("expected 3 total file parses (zero duplicate work), got %d", parseCount.Load())
+	}
+}
+
+func TestInvalidateScopeFencesBlockedParseAndPreservesOtherScopes(t *testing.T) {
+	rootRevoked := t.TempDir()
+	rootAlive := t.TempDir()
+	writeTestFile(t, rootRevoked, "rev.go", "package p\nfunc F() { SecretCall() }\n")
+	writeTestFile(t, rootAlive, "ok.go", "package p\nfunc G() { AliveCall() }\n")
+
+	cat := sourcecatalog.New()
+	enteredBlocked := make(chan struct{})
+	releaseBlocked := make(chan struct{})
+
+	// Analyzer that ignores ctx on rev.go to simulate an in-flight parse that
+	// finishes *after* InvalidateScope has already returned.
+	blockingAnalyzer := func(ctx context.Context, path string, src []byte) (sourcecatalog.FileCapture, error) {
+		if path == "rev.go" {
+			close(enteredBlocked)
+			<-releaseBlocked
+			return outlineCaptureAnalyzer(context.Background(), path, src)
+		}
+		return outlineCaptureAnalyzer(ctx, path, src)
+	}
+
+	revManifest := sourcecatalog.CaptureManifest{
+		ScopeID: "scope-revoked", ViewID: "v1", Revision: 1, Enumerated: true,
+		Files: []sourcecatalog.PinnedFile{pinDiskFile(t, "r-rev", rootRevoked, "rev.go")},
+	}
+	aliveManifest := sourcecatalog.CaptureManifest{
+		ScopeID: "scope-alive", ViewID: "v1", Revision: 1, Enumerated: true,
+		Files: []sourcecatalog.PinnedFile{pinDiskFile(t, "r-ok", rootAlive, "ok.go")},
+	}
+
+	revPrep := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: revManifest, Language: "go", TargetNames: []string{"SecretCall"}, Analyzer: blockingAnalyzer,
+	})
+	defer revPrep.Unsubscribe()
+
+	alivePrep := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: aliveManifest, Language: "go", TargetNames: []string{"AliveCall"}, Analyzer: blockingAnalyzer,
+	})
+	defer alivePrep.Unsubscribe()
+
+	// Wait until rev.go is blocked inside the analyzer.
+	select {
+	case <-enteredBlocked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for rev.go parse to block")
+	}
+
+	// Revoke scope-revoked while its parse is blocked.
+	cat.Captures.InvalidateScope("scope-revoked")
+
+	// Release the blocked parse; it MUST NOT repopulate the cache or deliver rows.
+	close(releaseBlocked)
+	<-revPrep.Done()
+	<-alivePrep.Done()
+
+	revSnap := revPrep.Snapshot()
+	if revSnap.Coverage.Complete || revSnap.Coverage.PartialReason != "scope_invalidated" || len(revSnap.Rows) != 0 {
+		t.Fatalf("revoked scope leaked data after invalidation: %+v", revSnap)
+	}
+
+	// Unaffected scope-alive must complete normally.
+	aliveSnap := alivePrep.Snapshot()
+	if !aliveSnap.Coverage.Complete || aliveSnap.DistinctSites != 1 || aliveSnap.Rows[0].Name != "AliveCall" {
+		t.Fatalf("unaffected scope-alive failed: %+v", aliveSnap)
+	}
+
+	// Cache must contain ONLY scope-alive's entry (revoked parse did not repopulate).
+	if got := cat.Captures.Stats().Entries; got != 1 {
+		t.Fatalf("expected 1 cached entry (scope-alive only), got %d", got)
 	}
 }
 
