@@ -19,16 +19,16 @@ func (s stubSessions) SessionTreeIDs(context.Context, string) ([]string, error) 
 	return []string{s.sess.ID}, nil
 }
 
-type stubProjects struct{ p *project.Project }
+type admissionStubProjects struct{ p *project.Project }
 
-func (s stubProjects) Get(context.Context, string) (*project.Project, error) { return s.p, nil }
+func (s admissionStubProjects) Get(context.Context, string) (*project.Project, error) { return s.p, nil }
 
-type stubWorkspace struct{}
+type admissionStubWorkspace struct{}
 
-func (stubWorkspace) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
+func (admissionStubWorkspace) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 	return nil, nil
 }
-func (stubWorkspace) Binding(context.Context, *api.Session) (project.Binding, bool, error) {
+func (admissionStubWorkspace) Binding(context.Context, *api.Session) (project.Binding, bool, error) {
 	return project.Binding{}, false, nil
 }
 
@@ -63,9 +63,9 @@ func TestResolveNavigationPreservesUnboundFileIDOnVisibilityCheck(t *testing.T) 
 	}
 	svc := New(
 		stubSessions{sess: &api.Session{ID: "chat-1", ProjectID: "p1"}},
-		st, nil, nil, stubWorkspace{},
+		st, nil, nil, admissionStubWorkspace{},
 	)
-	svc.SetProjects(stubProjects{p: &project.Project{ID: "p1", Outside: project.Root{ID: "outside"}}})
+	svc.SetProjects(admissionStubProjects{p: &project.Project{ID: "p1", Outside: project.Root{ID: "outside"}}})
 
 	resolver := func(_ context.Context, _ *project.Project, _ api.Message, refs []api.NavigationReference) []api.NavigationReference {
 		out := append([]api.NavigationReference{}, refs...)
@@ -121,8 +121,8 @@ func TestNavigationRefsUsesVisibleLocationProvider(t *testing.T) {
 		transcriptStore: &stubTranscript{},
 		turnStore:       struct{ Turns }{},
 		people:          struct{ People }{},
-		projects:        stubProjects{p: &project.Project{ID: "p1", Outside: project.Root{ID: "outside"}}},
-		Workspace:       stubWorkspace{},
+		projects:        admissionStubProjects{p: &project.Project{ID: "p1", Outside: project.Root{ID: "outside"}}},
+		Workspace:       admissionStubWorkspace{},
 	}
 	svc.SetVisibleLocations(func(_ context.Context, sessionID string) ([]navigationref.VisibleLocation, error) {
 		if sessionID != "chat-1" {
@@ -170,9 +170,9 @@ func TestResolveNavigationReverifiesOutsideRefsOnVisibilityAndPropagatesCandidat
 	}
 	svc := New(
 		stubSessions{sess: &api.Session{ID: "chat-1", ProjectID: "p1"}},
-		st, nil, nil, stubWorkspace{},
+		st, nil, nil, admissionStubWorkspace{},
 	)
-	svc.SetProjects(stubProjects{p: &project.Project{ID: "p1", Outside: project.Root{ID: "outside"}}})
+	svc.SetProjects(admissionStubProjects{p: &project.Project{ID: "p1", Outside: project.Root{ID: "outside"}}})
 
 	hidden := true
 	seenIDs := []string{}
@@ -236,8 +236,8 @@ func TestNavigationRefsFailsClosedOnVisibleLocationLookupError(t *testing.T) {
 		transcriptStore: &stubTranscript{},
 		turnStore:       struct{ Turns }{},
 		people:          struct{ People }{},
-		projects:        stubProjects{p: &project.Project{ID: "p1", Outside: project.Root{ID: "outside"}}},
-		Workspace:       stubWorkspace{},
+		projects:        admissionStubProjects{p: &project.Project{ID: "p1", Outside: project.Root{ID: "outside"}}},
+		Workspace:       admissionStubWorkspace{},
 	}
 	svc.SetVisibleLocations(func(context.Context, string) ([]navigationref.VisibleLocation, error) {
 		return nil, errors.New("db unavailable")
