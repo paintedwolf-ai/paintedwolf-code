@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
 func seedMinimalGitDir(t *testing.T) (repoDir, gitDir string) {
@@ -220,13 +221,15 @@ func seedLinkedWorktreeDir(t *testing.T) (wtDir, wtGitDir, commonDir string) {
 }
 
 func TestOperationIndexValidationBoundaries(t *testing.T) {
+	ctx := context.Background()
 	repoDir, gitDir := seedMinimalGitDir(t)
 	oid := strings.Repeat("d", 40)
 
 	// Positive: valid v2 DIRC index in normal repo.
 	validIndex := buildTestV2Index(t, "dir/file.txt", oid, 0)
 	testutil.FailErr(t, "write valid index", os.WriteFile(filepath.Join(gitDir, "index"), validIndex, 0o644))
-	idx, ok := readOperationIndexFast(repoDir)
+	idx, ok, err := readOperationIndexFast(repoDir)
+	testutil.FailErr(t, "readOperationIndexFast valid", err)
 	if !ok || len(idx) != 1 || idx[operationIndexKey{"dir/file.txt", 0}].oid != oid {
 		t.Fatalf("readOperationIndexFast valid = (%+v, %v)", idx, ok)
 	}
@@ -234,51 +237,93 @@ func TestOperationIndexValidationBoundaries(t *testing.T) {
 	// Positive: valid v2 DIRC index in linked worktree (repo.CommonDir != repo.GitDir).
 	wtDir, wtGitDir, _ := seedLinkedWorktreeDir(t)
 	testutil.FailErr(t, "write linked wt index", os.WriteFile(filepath.Join(wtGitDir, "index"), validIndex, 0o644))
-	wtIdx, ok := readOperationIndexFast(wtDir)
+	wtIdx, ok, err := readOperationIndexFast(wtDir)
+	testutil.FailErr(t, "readOperationIndexFast linked worktree", err)
 	if !ok || len(wtIdx) != 1 || wtIdx[operationIndexKey{"dir/file.txt", 0}].oid != oid {
 		t.Fatalf("readOperationIndexFast linked worktree = (%+v, %v)", wtIdx, ok)
 	}
 
-	// Negative: symlinked repo.GitDir/index escaping repo.GitDir is refused.
+	// Ordinary fast-path miss: over-budget index declines fast path (ok=false, err=nil).
+	if _, ok, err := readOperationIndexFastWithLimit(repoDir, 16); err != nil || ok {
+		t.Fatalf("over-budget index = (ok=%v, err=%v), want (false, nil)", ok, err)
+	}
+
+	// Safety refusal: symlinked repo.GitDir/index escaping repo.GitDir returns ErrUnsafeGitStorage.
 	outsideIndex := filepath.Join(t.TempDir(), "outside-index")
 	testutil.FailErr(t, "write outside index", os.WriteFile(outsideIndex, validIndex, 0o600))
 	testutil.FailErr(t, "remove index", os.Remove(filepath.Join(gitDir, "index")))
 	testutil.FailErr(t, "symlink index outside", os.Symlink(outsideIndex, filepath.Join(gitDir, "index")))
-	if _, ok := readOperationIndexFast(repoDir); ok {
-		t.Fatal("readOperationIndexFast followed symlinked index escaping repo.GitDir")
+	if _, ok, err := readOperationIndexFast(repoDir); ok || !errors.Is(err, ErrUnsafeGitStorage) {
+		t.Fatalf("symlinked index = (ok=%v, err=%v), want (false, ErrUnsafeGitStorage)", ok, err)
 	}
 	testutil.FailErr(t, "remove symlink index", os.Remove(filepath.Join(gitDir, "index")))
 
-	// Negative: entry count above 100000 rejected.
+	// Ordinary fast-path misses: count > 100000, bad header, sharedindex.*, non-repo.
 	testutil.FailErr(t, "write oversized count index", os.WriteFile(filepath.Join(gitDir, "index"), buildTestV2Index(t, "a.txt", oid, 100001), 0o644))
-	if _, ok := readOperationIndexFast(repoDir); ok {
-		t.Fatal("readOperationIndexFast accepted count > 100000")
+	if _, ok, err := readOperationIndexFast(repoDir); err != nil || ok {
+		t.Fatalf("count > 100000 = (ok=%v, err=%v), want (false, nil)", ok, err)
 	}
-
-	// Negative: bad header rejected.
 	testutil.FailErr(t, "write corrupt index", os.WriteFile(filepath.Join(gitDir, "index"), []byte("NOT_DIRC_HEADER_DATA_PADDING_123456"), 0o644))
-	if _, ok := readOperationIndexFast(repoDir); ok {
-		t.Fatal("readOperationIndexFast accepted non-DIRC header")
+	if _, ok, err := readOperationIndexFast(repoDir); err != nil || ok {
+		t.Fatalf("non-DIRC header = (ok=%v, err=%v), want (false, nil)", ok, err)
 	}
-
-	// Negative: sharedindex.* present forces fallback.
 	testutil.FailErr(t, "write valid index again", os.WriteFile(filepath.Join(gitDir, "index"), validIndex, 0o644))
 	testutil.FailErr(t, "write sharedindex", os.WriteFile(filepath.Join(gitDir, "sharedindex."+oid), []byte("DIRC"), 0o644))
-	if _, ok := readOperationIndexFast(repoDir); ok {
-		t.Fatal("readOperationIndexFast did not bail out when sharedindex.* present")
+	if _, ok, err := readOperationIndexFast(repoDir); err != nil || ok {
+		t.Fatalf("sharedindex.* = (ok=%v, err=%v), want (false, nil)", ok, err)
 	}
-	// Negative: non-repo directory returns false.
-	if _, ok := readOperationIndexFast(t.TempDir()); ok {
-		t.Fatal("readOperationIndexFast accepted non-repo directory")
+	if _, ok, err := readOperationIndexFast(t.TempDir()); err != nil || ok {
+		t.Fatalf("non-repo = (ok=%v, err=%v), want (false, nil)", ok, err)
+	}
+
+	// Caller-level verification with bundled Git: ordinary fast-path miss falls back cleanly,
+	// whereas symlinked index fails closed through both unfiltered and path-filtered callers.
+	realRepo := t.TempDir()
+	gittest.Init(t, realRepo)
+	testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(realRepo, "a.txt"), []byte("hello\n"), 0o644))
+	gittest.CommitAll(t, realRepo, "initial")
+
+	origLimit := maxFastOperationIndexBytes
+	maxFastOperationIndexBytes = 16
+	t.Cleanup(func() { maxFastOperationIndexBytes = origLimit })
+
+	fallbackEntries, err := readOperationIndex(ctx, realRepo, hermeticOpts(0))
+	testutil.FailErr(t, "over-budget readOperationIndex fallback", err)
+	wantOID := fallbackEntries[operationIndexKey{"a.txt", 0}].oid
+	if !validObjectID(wantOID) {
+		t.Fatalf("fallback readOperationIndex missing a.txt OID: %+v", fallbackEntries)
+	}
+	gotOID, err := (&Manager{}).IndexBlobOID(ctx, realRepo, "a.txt")
+	testutil.FailErr(t, "over-budget IndexBlobOID fallback", err)
+	if gotOID != wantOID {
+		t.Fatalf("IndexBlobOID = %q, want %q", gotOID, wantOID)
+	}
+
+	// Swap realRepo/.git/index with a symlink to a valid index outside the repo.
+	realIndexPath := filepath.Join(realRepo, ".git", "index")
+	rawRealIndex, err := os.ReadFile(realIndexPath)
+	testutil.FailErr(t, "read real index", err)
+	outsideRealIndex := filepath.Join(t.TempDir(), "escaped.index")
+	testutil.FailErr(t, "write outside real index", os.WriteFile(outsideRealIndex, rawRealIndex, 0o600))
+	testutil.FailErr(t, "remove real index", os.Remove(realIndexPath))
+	testutil.FailErr(t, "symlink real index outside", os.Symlink(outsideRealIndex, realIndexPath))
+
+	if _, err := readOperationIndex(ctx, realRepo, hermeticOpts(0)); !errors.Is(err, ErrUnsafeGitStorage) {
+		t.Fatalf("unfiltered readOperationIndex on symlinked index err = %v, want ErrUnsafeGitStorage", err)
+	}
+	if _, err := (&Manager{}).IndexBlobOID(ctx, realRepo, "a.txt"); !errors.Is(err, ErrUnsafeGitStorage) {
+		t.Fatalf("path-filtered IndexBlobOID on symlinked index err = %v, want ErrUnsafeGitStorage", err)
 	}
 }
 
 func TestReadLooseGitObjectBoundaries(t *testing.T) {
+	ctx := context.Background()
 	repoDir, gitDir := seedMinimalGitDir(t)
 
 	// Positive: reads valid loose blob confined under repo.CommonDir/objects.
 	blobOID := writeTestLooseObject(t, gitDir, "blob", []byte("hello-loose-blob"))
-	kind, body, ok := readLooseGitObject(repoDir, blobOID)
+	kind, body, ok, err := readLooseGitObject(repoDir, blobOID)
+	testutil.FailErr(t, "readLooseGitObject valid", err)
 	if !ok || kind != "blob" || string(body) != "hello-loose-blob" {
 		t.Fatalf("readLooseGitObject(valid) = (%q, %q, %v)", kind, string(body), ok)
 	}
@@ -286,12 +331,13 @@ func TestReadLooseGitObjectBoundaries(t *testing.T) {
 	// Positive: linked worktree reads valid loose blob from repo.CommonDir/objects.
 	wtDir, _, wtCommonDir := seedLinkedWorktreeDir(t)
 	wtOID := writeTestLooseObject(t, wtCommonDir, "blob", []byte("linked-wt-blob"))
-	kind, body, ok = readLooseGitObject(wtDir, wtOID)
+	kind, body, ok, err = readLooseGitObject(wtDir, wtOID)
+	testutil.FailErr(t, "readLooseGitObject linked worktree", err)
 	if !ok || kind != "blob" || string(body) != "linked-wt-blob" {
 		t.Fatalf("readLooseGitObject(linked worktree) = (%q, %q, %v)", kind, string(body), ok)
 	}
 
-	// Negative: symlinked objects/, objects/<aa>, and objects/<aa>/<rest> escaping CommonDir are refused.
+	// Safety refusal: symlinked objects/, objects/<aa>, and objects/<aa>/<rest> return ErrUnsafeGitStorage.
 	outsideGit := t.TempDir()
 	outsideOID := writeTestLooseObject(t, outsideGit, "blob", []byte("outside-secret-blob"))
 	outsideObjRoot := filepath.Join(outsideGit, "objects")
@@ -302,16 +348,25 @@ func TestReadLooseGitObjectBoundaries(t *testing.T) {
 		rDir, gDir := seedMinimalGitDir(t)
 		testutil.FailErr(t, "remove objects", os.RemoveAll(filepath.Join(gDir, "objects")))
 		testutil.FailErr(t, "symlink objects", os.Symlink(outsideObjRoot, filepath.Join(gDir, "objects")))
-		if _, _, ok := readLooseGitObject(rDir, outsideOID); ok {
-			t.Fatal("readLooseGitObject followed symlinked objects root")
+		if _, _, ok, err := readLooseGitObject(rDir, outsideOID); ok || !errors.Is(err, ErrUnsafeGitStorage) {
+			t.Fatalf("symlinked objects root = (ok=%v, err=%v), want (false, ErrUnsafeGitStorage)", ok, err)
+		}
+		if _, err := readOperationBlob(ctx, rDir, operationIndexEntry{oid: outsideOID, mode: 0o644}); !errors.Is(err, ErrUnsafeGitStorage) {
+			t.Fatalf("readOperationBlob on symlinked objects root err = %v, want ErrUnsafeGitStorage", err)
+		}
+		if _, err := ResolveOptionalObject(ctx, rDir, outsideOID); !errors.Is(err, ErrUnsafeGitStorage) {
+			t.Fatalf("ResolveOptionalObject on symlinked objects root err = %v, want ErrUnsafeGitStorage", err)
 		}
 	})
 
 	t.Run("symlinked fanout shard refused", func(t *testing.T) {
 		rDir, gDir := seedMinimalGitDir(t)
 		testutil.FailErr(t, "symlink shard", os.Symlink(outsideShard, filepath.Join(gDir, "objects", outsideOID[:2])))
-		if _, _, ok := readLooseGitObject(rDir, outsideOID); ok {
-			t.Fatal("readLooseGitObject followed symlinked fanout shard")
+		if _, _, ok, err := readLooseGitObject(rDir, outsideOID); ok || !errors.Is(err, ErrUnsafeGitStorage) {
+			t.Fatalf("symlinked fanout shard = (ok=%v, err=%v), want (false, ErrUnsafeGitStorage)", ok, err)
+		}
+		if _, err := readOperationBlob(ctx, rDir, operationIndexEntry{oid: outsideOID, mode: 0o644}); !errors.Is(err, ErrUnsafeGitStorage) {
+			t.Fatalf("readOperationBlob on symlinked shard err = %v, want ErrUnsafeGitStorage", err)
 		}
 	})
 
@@ -319,12 +374,15 @@ func TestReadLooseGitObjectBoundaries(t *testing.T) {
 		rDir, gDir := seedMinimalGitDir(t)
 		testutil.FailErr(t, "mkdir shard", os.MkdirAll(filepath.Join(gDir, "objects", outsideOID[:2]), 0o755))
 		testutil.FailErr(t, "symlink leaf", os.Symlink(outsideLeaf, filepath.Join(gDir, "objects", outsideOID[:2], outsideOID[2:])))
-		if _, _, ok := readLooseGitObject(rDir, outsideOID); ok {
-			t.Fatal("readLooseGitObject followed symlinked object leaf")
+		if _, _, ok, err := readLooseGitObject(rDir, outsideOID); ok || !errors.Is(err, ErrUnsafeGitStorage) {
+			t.Fatalf("symlinked object leaf = (ok=%v, err=%v), want (false, ErrUnsafeGitStorage)", ok, err)
+		}
+		if _, err := readOperationBlob(ctx, rDir, operationIndexEntry{oid: outsideOID, mode: 0o644}); !errors.Is(err, ErrUnsafeGitStorage) {
+			t.Fatalf("readOperationBlob on symlinked leaf err = %v, want ErrUnsafeGitStorage", err)
 		}
 	})
 
-	// Negative: traversal, short, non-hex, and NUL OIDs are rejected before opening objects/.
+	// Ordinary misses: invalid OIDs, oversized loose object, non-repo directory.
 	for _, badOID := range []string{
 		"../../etc/passwd",
 		"../" + strings.Repeat("a", 37),
@@ -332,20 +390,40 @@ func TestReadLooseGitObjectBoundaries(t *testing.T) {
 		"short",
 		strings.Repeat("a", 20) + "\x00" + strings.Repeat("b", 19),
 	} {
-		if _, _, ok := readLooseGitObject(repoDir, badOID); ok {
-			t.Fatalf("readLooseGitObject accepted invalid OID %q", badOID)
+		if _, _, ok, err := readLooseGitObject(repoDir, badOID); err != nil || ok {
+			t.Fatalf("invalid OID %q = (ok=%v, err=%v), want (false, nil)", badOID, ok, err)
 		}
 	}
-
-	// Negative: oversized loose object (> MaxRevisionContentBytes+512) is rejected by LimitReader.
 	bigOID := writeTestLooseObject(t, gitDir, "blob", bytes.Repeat([]byte("z"), sourceblob.MaxRevisionContentBytes+1024))
-	if _, _, ok := readLooseGitObject(repoDir, bigOID); ok {
-		t.Fatal("readLooseGitObject accepted oversized loose object")
+	if _, _, ok, err := readLooseGitObject(repoDir, bigOID); err != nil || ok {
+		t.Fatalf("oversized loose object = (ok=%v, err=%v), want (false, nil)", ok, err)
+	}
+	if _, _, ok, err := readLooseGitObject(t.TempDir(), blobOID); err != nil || ok {
+		t.Fatalf("non-repo = (ok=%v, err=%v), want (false, nil)", ok, err)
 	}
 
-	// Negative: non-repo directory returns false.
-	if _, _, ok := readLooseGitObject(t.TempDir(), blobOID); ok {
-		t.Fatal("readLooseGitObject accepted non-repo directory")
+	// Caller-level ordinary miss with bundled Git: packed objects (absent as loose files)
+	// fall back cleanly through readOperationBlob and ResolveOptionalObject.
+	packedRepo := t.TempDir()
+	gittest.Init(t, packedRepo)
+	testutil.FailErr(t, "write packed.txt", os.WriteFile(filepath.Join(packedRepo, "packed.txt"), []byte("packed-body\n"), 0o644))
+	gittest.CommitAll(t, packedRepo, "pack me")
+	gittest.Run(t, packedRepo, "repack", "-a", "-d")
+
+	packedBlobOID, err := (&Manager{}).IndexBlobOID(ctx, packedRepo, "packed.txt")
+	testutil.FailErr(t, "IndexBlobOID packed.txt", err)
+	if _, _, ok, err := readLooseGitObject(packedRepo, packedBlobOID); err != nil || ok {
+		t.Fatalf("packed blob should be ordinary loose miss, got (ok=%v, err=%v)", ok, err)
+	}
+	gotBlob, err := readOperationBlob(ctx, packedRepo, operationIndexEntry{oid: packedBlobOID, mode: 0o644})
+	testutil.FailErr(t, "readOperationBlob packed fallback", err)
+	if string(gotBlob.Bytes) != "packed-body\n" {
+		t.Fatalf("packed blob content = %q, want %q", string(gotBlob.Bytes), "packed-body\n")
+	}
+	headOID, err := ResolveOptionalObject(ctx, packedRepo, "HEAD")
+	testutil.FailErr(t, "ResolveOptionalObject packed HEAD", err)
+	if !validObjectID(headOID) {
+		t.Fatalf("ResolveOptionalObject packed HEAD = %q, want valid OID", headOID)
 	}
 }
 
