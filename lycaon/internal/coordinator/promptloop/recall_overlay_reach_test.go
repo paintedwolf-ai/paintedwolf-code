@@ -18,12 +18,18 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
+)
+
+const (
+	testRetiredSummaryOp  = "retired_summary_op"
+	testRetiredFindingsOp = "retired_findings_op"
 )
 
 type overlayRecallHarness struct {
@@ -38,6 +44,13 @@ type overlayRecallHarness struct {
 
 func newOverlayRecallHarness(t *testing.T, packYAML map[string]string) *overlayRecallHarness {
 	t.Helper()
+	if _, live := toolcontract.Lookup(testRetiredSummaryOp); live {
+		t.Fatalf("premise failed: %s must be absent from live toolcontract", testRetiredSummaryOp)
+	}
+	if _, live := toolcontract.Lookup(testRetiredFindingsOp); live {
+		t.Fatalf("premise failed: %s must be absent from live toolcontract", testRetiredFindingsOp)
+	}
+
 	dir := t.TempDir()
 	stock, err := extpacks.DiscoverStockContent()
 	testutil.FailErr(t, "DiscoverStockContent", err)
@@ -74,10 +87,10 @@ func newOverlayRecallHarness(t *testing.T, packYAML map[string]string) *overlayR
 	svc := recall.NewService(sqlDB, dir)
 	h.svc = svc
 	reg := svc.RecordRegistry()
-	testutil.FailErr(t, "register scan.summary", reg.Register(recall.ViewSpec{
-		Name:        "scan.summary",
-		Operation:   "scan_summary",
-		Description: "Read scan summary.",
+	testutil.FailErr(t, "register retired.summary", reg.Register(recall.ViewSpec{
+		Name:        "retired.summary",
+		Operation:   testRetiredSummaryOp,
+		Description: "Read retired summary.",
 		ParamsSchema: map[string]any{
 			"type":                 "object",
 			"properties":           map[string]any{"cursor": map[string]any{"type": "string"}},
@@ -86,19 +99,19 @@ func newOverlayRecallHarness(t *testing.T, packYAML map[string]string) *overlayR
 		Handler: func(_ context.Context, _ recall.Caller, params map[string]any) (*recall.RecordResult, error) {
 			h.scanSummaryCalls++
 			return &recall.RecordResult{
-				View:   "scan.summary",
+				View:   "retired.summary",
 				Status: "ok",
 				Data:   map[string]any{"summary": "clean", "cursor": params["cursor"]},
 				NextRequest: &recall.RecordContinuation{
-					Record: recall.RecordRequest{View: "scan.summary", Params: map[string]any{"cursor": "p2"}},
+					Record: recall.RecordRequest{View: "retired.summary", Params: map[string]any{"cursor": "p2"}},
 				},
 			}, nil
 		},
 	}))
-	testutil.FailErr(t, "register scan.findings", reg.Register(recall.ViewSpec{
-		Name:        "scan.findings",
-		Operation:   "scan_query",
-		Description: "Read scan findings.",
+	testutil.FailErr(t, "register retired.findings", reg.Register(recall.ViewSpec{
+		Name:        "retired.findings",
+		Operation:   testRetiredFindingsOp,
+		Description: "Read retired findings.",
 		ParamsSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -109,7 +122,7 @@ func newOverlayRecallHarness(t *testing.T, packYAML map[string]string) *overlayR
 		},
 		Handler: func(_ context.Context, _ recall.Caller, _ map[string]any) (*recall.RecordResult, error) {
 			h.scanFindingCalls++
-			return &recall.RecordResult{View: "scan.findings", Status: "ok", Data: map[string]any{"findings": []any{}}}, nil
+			return &recall.RecordResult{View: "retired.findings", Status: "ok", Data: map[string]any{"findings": []any{}}}, nil
 		},
 	}))
 	svc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(reg))
@@ -162,7 +175,7 @@ func (h *overlayRecallHarness) runWorkerCall(
 	deps.Model.LLM = llmClient
 
 	_, err := promptloop.NewPromptLoopForTest(deps).Run(t.Context(), promptloop.PromptRunInput{
-		SessionID: sess.ID, Session: sess, History: userHistory("Inspect scan records"), ProfileID: profileID,
+		SessionID: sess.ID, Session: sess, History: userHistory("Inspect retired records"), ProfileID: profileID,
 		ToolCtx: tools.ToolContext{
 			Identity: tools.InvocationIdentity{
 				SessionID: sess.ID, ProjectID: sess.ProjectID, ParentSessionID: sess.ParentSessionID,
@@ -200,34 +213,41 @@ func newChildSession(t *testing.T, st *storetest.Fixture) *api.Session {
 
 func TestLegacyInstalledOverlayEffectiveReachAndForcedCalls(t *testing.T) {
 	h := newOverlayRecallHarness(t, map[string]string{
-		"tools/profiles/legacy_scan_reader.yaml": strings.Join([]string{
-			"id: legacy_scan_reader",
-			"tools:",
-			"  scan_summary: sticky",
-			"  scan_query: sticky",
-			"deny_tools:",
-			"  - scan_query",
-		}, "\n") + "\n",
-		"tools/profiles/legacy_recall_denied.yaml": strings.Join([]string{
-			"id: legacy_recall_denied",
-			"tools:",
-			"  scan_summary: sticky",
-			"deny_tools:",
-			"  - recall",
-		}, "\n") + "\n",
+		"tools/profiles/legacy_overlay_base.yaml": "id: legacy_overlay_base\ntools:\n  recall: sticky\n",
 	})
 	sess := newChildSession(t, h.store)
 
-	// 1. Allowed view succeeds and offered schema is projected to record-only.
+	recordOnlyProf := sandbox.ToolProfile{
+		ID:               "legacy_scan_reader",
+		Tools:            map[string]bool{"recall": true},
+		StickyTools:      map[string]bool{"recall": true},
+		RecallViewGrants: map[string]bool{"retired.summary": true},
+		RecallViewDenies: map[string]bool{"retired.findings": true},
+		RecallRecordOnly: true,
+	}
+	wholeDeniedProf := sandbox.ToolProfile{
+		ID:               "legacy_recall_denied",
+		Tools:            map[string]bool{},
+		DenyTools:        []string{"recall"},
+		RecallViewGrants: map[string]bool{"retired.summary": true},
+	}
+	h.rt.Boundary.SetProfileSource(func(_ context.Context, sessionID string) []sandbox.ToolProfile {
+		if sessionID == sess.ID {
+			return []sandbox.ToolProfile{recordOnlyProf, wholeDeniedProf}
+		}
+		return nil
+	})
+
+	// 1. Allowed retired view succeeds and offered schema is projected to record-only.
 	status, failure, output, offered := h.runWorkerCall(t, sess, "legacy_scan_reader", api.ToolCall{
 		ID: "call-allow", Name: recall.ToolName,
-		Arguments: map[string]any{"record": map[string]any{"view": "scan.summary"}},
+		Arguments: map[string]any{"record": map[string]any{"view": "retired.summary"}},
 	})
 	if status != api.InvocationStatusCompleted || failure != nil {
-		t.Fatalf("allowed scan.summary failed: status=%s failure=%+v", status, failure)
+		t.Fatalf("allowed retired.summary failed: status=%s failure=%+v", status, failure)
 	}
 	if h.scanSummaryCalls != 1 || !strings.Contains(output, `"summary":"clean"`) {
-		t.Fatalf("expected scan.summary execution, calls=%d output=%s", h.scanSummaryCalls, output)
+		t.Fatalf("expected retired.summary execution, calls=%d output=%s", h.scanSummaryCalls, output)
 	}
 	recallSpec, ok := findOfferedTool(offered, recall.ToolName)
 	if !ok {
@@ -255,8 +275,8 @@ func TestLegacyInstalledOverlayEffectiveReachAndForcedCalls(t *testing.T) {
 		}
 	}
 
-	// 3. Help listing exposes only authorized scan.summary; help detail for denied
-	// scan.findings, direct dispatch, replay continuation, and save_as are denied.
+	// 3. Help listing exposes only authorized retired.summary; help detail for denied
+	// retired.findings, direct dispatch, replay continuation, and save_as are denied.
 	stHelp, failHelp, outHelp, _ := h.runWorkerCall(t, sess, "legacy_scan_reader", api.ToolCall{
 		ID: "call-help", Name: recall.ToolName,
 		Arguments: map[string]any{"record": map[string]any{"view": "help"}},
@@ -266,18 +286,18 @@ func TestLegacyInstalledOverlayEffectiveReachAndForcedCalls(t *testing.T) {
 	}
 	var helpParsed map[string]any
 	testutil.FailErr(t, "unmarshal help", json.Unmarshal([]byte(outHelp), &helpParsed))
-	if !strings.Contains(outHelp, "scan.summary") || strings.Contains(outHelp, "scan.findings") {
-		t.Fatalf("help must list scan.summary and omit denied scan.findings: %s", outHelp)
+	if !strings.Contains(outHelp, "retired.summary") || strings.Contains(outHelp, "retired.findings") {
+		t.Fatalf("help must list retired.summary and omit denied retired.findings: %s", outHelp)
 	}
 
 	for _, tc := range []struct {
 		name string
 		args map[string]any
 	}{
-		{"help_detail_denied", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "scan.findings"}}}},
-		{"direct_denied", map[string]any{"record": map[string]any{"view": "scan.findings"}}},
-		{"replay_continuation_denied", map[string]any{"record": map[string]any{"view": "scan.findings", "params": map[string]any{"cursor": "p2"}}}},
-		{"export_save_as_denied", map[string]any{"record": map[string]any{"view": "scan.findings", "params": map[string]any{"save_as": "out.json"}}}},
+		{"help_detail_denied", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "retired.findings"}}}},
+		{"direct_denied", map[string]any{"record": map[string]any{"view": "retired.findings"}}},
+		{"replay_continuation_denied", map[string]any{"record": map[string]any{"view": "retired.findings", "params": map[string]any{"cursor": "p2"}}}},
+		{"export_save_as_denied", map[string]any{"record": map[string]any{"view": "retired.findings", "params": map[string]any{"save_as": "out.json"}}}},
 	} {
 		st, fail, _, _ := h.runWorkerCall(t, sess, "legacy_scan_reader", api.ToolCall{
 			ID: "call-" + tc.name, Name: recall.ToolName, Arguments: tc.args,
@@ -287,13 +307,13 @@ func TestLegacyInstalledOverlayEffectiveReachAndForcedCalls(t *testing.T) {
 		}
 	}
 	if h.scanFindingCalls != 0 {
-		t.Fatalf("denied scan.findings must never invoke handler, got %d", h.scanFindingCalls)
+		t.Fatalf("denied retired.findings must never invoke handler, got %d", h.scanFindingCalls)
 	}
 
 	// 4. Whole-successor denial omits recall and blocks forced record/help/query calls.
 	stDen, failDen, _, offeredDen := h.runWorkerCall(t, sess, "legacy_recall_denied", api.ToolCall{
 		ID: "call-whole-deny", Name: recall.ToolName,
-		Arguments: map[string]any{"record": map[string]any{"view": "scan.summary"}},
+		Arguments: map[string]any{"record": map[string]any{"view": "retired.summary"}},
 	})
 	if _, hasRecall := findOfferedTool(offeredDen, recall.ToolName); hasRecall {
 		t.Fatal("whole-successor deny must not offer recall")
@@ -302,27 +322,29 @@ func TestLegacyInstalledOverlayEffectiveReachAndForcedCalls(t *testing.T) {
 		t.Fatalf("forced call under whole-successor deny must fail, got status=%s fail=%+v", stDen, failDen)
 	}
 	if h.scanSummaryCalls != 1 {
-		t.Fatalf("whole-successor deny must not invoke scan.summary, calls=%d", h.scanSummaryCalls)
+		t.Fatalf("whole-successor deny must not invoke retired.summary, calls=%d", h.scanSummaryCalls)
 	}
 }
 
 func TestTwoProjectsSameProfileIDIsolatedThroughPromptLoop(t *testing.T) {
 	h := newOverlayRecallHarness(t, map[string]string{
-		"tools/profiles/project_a_override.yaml": "id: worker_readonly\ntools:\n  scan_summary: sticky\n",
-		"tools/profiles/project_b_override.yaml": strings.Join([]string{
-			"id: worker_readonly",
-			"tools:",
-			"  recall: sticky",
-			"  scan_summary: sticky",
-			"  scan_query: sticky",
-			"deny_tools:",
-			"  - scan_summary",
-		}, "\n") + "\n",
+		"tools/profiles/legacy_overlay_base.yaml": "id: legacy_overlay_base\ntools:\n  recall: sticky\n",
 	})
-	projA, err := sandbox.ParseToolProfile([]byte("id: worker_readonly\ntools:\n  scan_summary: sticky\n"), sandbox.PathScopeRegistry{})
-	testutil.FailErr(t, "parse projA", err)
-	projB, err := sandbox.ParseToolProfile([]byte("id: worker_readonly\ntools:\n  recall: sticky\n  scan_summary: sticky\n  scan_query: sticky\ndeny_tools:\n  - scan_summary\n"), sandbox.PathScopeRegistry{})
-	testutil.FailErr(t, "parse projB", err)
+	projA := sandbox.ToolProfile{
+		ID:               "worker_readonly",
+		Tools:            map[string]bool{"recall": true},
+		StickyTools:      map[string]bool{"recall": true},
+		RecallViewGrants: map[string]bool{"retired.summary": true},
+		RecallRecordOnly: true,
+	}
+	projB := sandbox.ToolProfile{
+		ID:               "worker_readonly",
+		Tools:            map[string]bool{"recall": true},
+		StickyTools:      map[string]bool{"recall": true},
+		RecallViewGrants: map[string]bool{"retired.findings": true},
+		RecallViewDenies: map[string]bool{"retired.summary": true},
+		RecallRecordOnly: false,
+	}
 
 	sessA := newChildSession(t, h.store)
 	sessB := newChildSession(t, h.store)
@@ -337,13 +359,13 @@ func TestTwoProjectsSameProfileIDIsolatedThroughPromptLoop(t *testing.T) {
 		}
 	})
 
-	// Project A (same profileID "worker_readonly"): record-only scan.summary, forced query denied.
+	// Project A (same profileID "worker_readonly"): record-only retired.summary, forced query denied.
 	stA, failA, _, offeredA := h.runWorkerCall(t, sessA, "worker_readonly", api.ToolCall{
 		ID: "call-a-allow", Name: recall.ToolName,
-		Arguments: map[string]any{"record": map[string]any{"view": "scan.summary"}},
+		Arguments: map[string]any{"record": map[string]any{"view": "retired.summary"}},
 	})
 	if stA != api.InvocationStatusCompleted || failA != nil {
-		t.Fatalf("project A scan.summary failed: status=%s fail=%+v", stA, failA)
+		t.Fatalf("project A retired.summary failed: status=%s fail=%+v", stA, failA)
 	}
 	specA, ok := findOfferedTool(offeredA, recall.ToolName)
 	if !ok {
@@ -360,13 +382,13 @@ func TestTwoProjectsSameProfileIDIsolatedThroughPromptLoop(t *testing.T) {
 		t.Fatalf("project A forced query must fail with RECALL_SCOPE_NOT_PERMITTED, got status=%s fail=%+v", stAQ, failAQ)
 	}
 
-	// Project B (same profileID "worker_readonly"): full recall schema, scan.summary denied, scan.findings allowed.
+	// Project B (same profileID "worker_readonly"): full recall schema, retired.summary denied, retired.findings allowed.
 	stBDen, failBDen, _, offeredB := h.runWorkerCall(t, sessB, "worker_readonly", api.ToolCall{
 		ID: "call-b-deny", Name: recall.ToolName,
-		Arguments: map[string]any{"record": map[string]any{"view": "scan.summary"}},
+		Arguments: map[string]any{"record": map[string]any{"view": "retired.summary"}},
 	})
 	if stBDen != api.InvocationStatusFailed || failBDen == nil || failBDen.Code != "RECALL_SCOPE_NOT_PERMITTED" {
-		t.Fatalf("project B scan.summary must fail with RECALL_SCOPE_NOT_PERMITTED, got status=%s fail=%+v", stBDen, failBDen)
+		t.Fatalf("project B retired.summary must fail with RECALL_SCOPE_NOT_PERMITTED, got status=%s fail=%+v", stBDen, failBDen)
 	}
 	specB, ok := findOfferedTool(offeredB, recall.ToolName)
 	if !ok {
@@ -378,9 +400,9 @@ func TestTwoProjectsSameProfileIDIsolatedThroughPromptLoop(t *testing.T) {
 	}
 	stBAllow, failBAllow, _, _ := h.runWorkerCall(t, sessB, "worker_readonly", api.ToolCall{
 		ID: "call-b-allow", Name: recall.ToolName,
-		Arguments: map[string]any{"record": map[string]any{"view": "scan.findings"}},
+		Arguments: map[string]any{"record": map[string]any{"view": "retired.findings"}},
 	})
 	if stBAllow != api.InvocationStatusCompleted || failBAllow != nil {
-		t.Fatalf("project B scan.findings failed: status=%s fail=%+v", stBAllow, failBAllow)
+		t.Fatalf("project B retired.findings failed: status=%s fail=%+v", stBAllow, failBAllow)
 	}
 }

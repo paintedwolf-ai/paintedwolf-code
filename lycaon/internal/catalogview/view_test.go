@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func deviceCatalog(t *testing.T) (*extpacks.EffectiveCatalog, string) {
@@ -517,12 +518,20 @@ func TestLegacyRecallOverlayPassesCatalogViewBuild(t *testing.T) {
 	if found == nil {
 		t.Fatal("expected legacy_scan_reader profile in built catalog view")
 	}
-	if found.ToolAllowed("scan_summary") || found.ToolAllowed("scan_query") {
-		t.Fatalf("retired scan names must not remain callable: tools=%v", found.Tools)
-	}
-	if !found.RecallRecordOnlyProjection() || !found.RecallViewAllowed("scan.summary") || found.RecallViewAllowed("scan.findings") {
-		t.Fatalf("unexpected translated view reach: recordOnly=%v grants=%v denies=%v",
-			found.RecallRecordOnlyProjection(), found.RecallViewGrants, found.RecallViewDenies)
+	if _, live := toolcontract.Lookup("scan_summary"); live {
+		// Pre-CT10 base: scan_summary is still live, so ParseToolProfile preserves it as live.
+		if !found.ToolAllowed("scan_summary") {
+			t.Fatalf("pre-CT10 live scan_summary should remain allowed: tools=%v", found.Tools)
+		}
+	} else {
+		// Post-CT10: retired scan names translate to record-only recall view policy.
+		if found.ToolAllowed("scan_summary") || found.ToolAllowed("scan_query") {
+			t.Fatalf("retired scan names must not remain callable: tools=%v", found.Tools)
+		}
+		if !found.RecallRecordOnlyProjection() || !found.RecallViewAllowed("scan.summary") || found.RecallViewAllowed("scan.findings") {
+			t.Fatalf("unexpected translated view reach: recordOnly=%v grants=%v denies=%v",
+				found.RecallRecordOnlyProjection(), found.RecallViewGrants, found.RecallViewDenies)
+		}
 	}
 
 	// Non-recall retired names (like handoff_health) remain rejected by catalogview.Build.

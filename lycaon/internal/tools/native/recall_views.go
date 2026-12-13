@@ -97,6 +97,11 @@ func TurnReachRecordAuthorizer(reg *recall.RecordRegistry) recall.RecordAuthoriz
 		if !hasCtx || reach.Status(recall.ToolName) != toolreach.Callable {
 			return false
 		}
+		// Retired views that require project roots fail closed on both missing
+		// root authority (TurnRootCountKnown == false) and known zero roots.
+		if toolscope.RequiresProjectRoots(op) && (!tctx.Turn.TurnRootCountKnown || tctx.Turn.TurnRootCount <= 0) {
+			return false
+		}
 		decision := recall.ResolveRecordSurface(reg, recall.RecordPolicyInput{
 			RecallAllowed:          !tctx.Turn.RecallRecordOnly && reach.Status(recall.ToolName) == toolreach.Callable,
 			RecallExplicitlyDenied: tctx.Turn.RecallExplicitlyDenied,
