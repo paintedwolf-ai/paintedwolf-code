@@ -349,7 +349,7 @@ func initProgramRun(
 	}, nil
 }
 
-func composeProgramNatives(run *programRun, jobs *sessionJobs, listeners listenerInspection) map[string]NativeOperation {
+func composeProgramNatives(run *programRun, jobs *SessionJobs, listeners listenerInspection) map[string]NativeOperation {
 	return map[string]NativeOperation{
 		"kill":        killOperation(jobs, run.commands["kill"]),
 		"lsof":        listeners.operation(run.commands["lsof"]),
