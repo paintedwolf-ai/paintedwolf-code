@@ -12,13 +12,10 @@ var (
 	visualShowHeldTerminalTools = []string{"terminal_open", "terminal_snapshot"}
 )
 
-// fillVisualShowFacts sets visual capture availability and requestable flags
+// publishVisualShowFacts publishes visual capture availability and requestable flags
 // from offered and requestable tool sets. Requestable flags require request_tools
 // and a mutation-capable agent.
-func fillVisualShowFacts(offered, requestable []string, f *ReaderFacts) {
-	if f == nil {
-		return
-	}
+func publishVisualShowFacts(visPub *ReaderSourcePublisher, offered, requestable []string) error {
 	set := toolNameSet(offered)
 	loadable := toolNameSet(requestable)
 	page := anyPresent(visualShowPageTools, set)
@@ -26,11 +23,13 @@ func fillVisualShowFacts(offered, requestable []string, f *ReaderFacts) {
 	canRequest := set["request_tools"] && (hasMutationRole(set) || hasMutationRole(loadable))
 	needsRequest := !page && canRequest && anyPresent(visualShowPageTools, loadable)
 	terminalNeedsRequest := canRequest && !set["terminal_open"] && allPresent(visualShowHeldTerminalTools, loadable)
-	f.VisualShowPage = page
-	f.VisualShowTerminal = terminal
-	f.VisualShowNeedsRequest = needsRequest
-	f.VisualShowTerminalNeedsRequest = terminalNeedsRequest
-	f.VisualShowAvailable = page || terminal || needsRequest || terminalNeedsRequest
+	return firstErr(
+		PublishReaderScalar(visPub, ReaderFactVisualShowPage, page),
+		PublishReaderScalar(visPub, ReaderFactVisualShowTerminal, terminal),
+		PublishReaderScalar(visPub, ReaderFactVisualShowNeedsRequest, needsRequest),
+		PublishReaderScalar(visPub, ReaderFactVisualShowTerminalNeedsRequest, terminalNeedsRequest),
+		PublishReaderScalar(visPub, ReaderFactVisualShowAvailable, page || terminal || needsRequest || terminalNeedsRequest),
+	)
 }
 
 func allPresent(names []string, set map[string]bool) bool {

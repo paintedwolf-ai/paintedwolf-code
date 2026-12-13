@@ -311,9 +311,7 @@ func TestNoDeclaredReaderFactAssignedOutsideReaderAndGeneratedFile(t *testing.T)
 				return err
 			}
 			rel = filepath.ToSlash(rel)
-			if rel == "internal/prompts/reader.go" ||
-				rel == "internal/prompts/reader_facts.go" ||
-				rel == "internal/prompts/reader_facts.generated.go" ||
+			if rel == "internal/prompts/reader_facts.generated.go" ||
 				strings.HasPrefix(rel, "internal/oar/") ||
 				rel == "internal/commandsurface/reject_vars.go" {
 				return nil

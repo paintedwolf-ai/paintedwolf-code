@@ -21,6 +21,11 @@ var occurrenceIdentityFacts = map[string]bool{
 }
 
 func activation(gc *GuardContext) map[string]any {
+	out, _ := activationWithDeclaration(gc, gc.effectiveDeclaration())
+	return out
+}
+
+func activationWithDeclaration(gc *GuardContext, decl *EngineDeclaration) (map[string]any, error) {
 	bare := bareActivation(gc)
 	tiers := bareFactTiers
 	out := make(map[string]any, len(bare))
@@ -28,9 +33,11 @@ func activation(gc *GuardContext) map[string]any {
 		out[publishedName(name, tiers[name])] = value
 	}
 	if gc != nil {
+		reservedReview := reservedReviewFactNames(decl)
 		for name, value := range oarcopy.FactsFromData(gc.ObservationData) {
-			// Rejection presentation metadata cannot replace canonical protocol observations.
-			if !strings.HasPrefix(name, "paintedwolf.") || occurrenceIdentityFacts[name] {
+			// Rejection presentation metadata cannot replace canonical protocol observations
+			// or bypass migrated typed review bindings.
+			if !strings.HasPrefix(name, "paintedwolf.") || occurrenceIdentityFacts[name] || reservedReview[name] {
 				continue
 			}
 			// Host presentation fields are declared strings; serialize structured values at the boundary.
@@ -46,6 +53,9 @@ func activation(gc *GuardContext) map[string]any {
 			out[name] = value
 		}
 		for name, value := range gc.Published {
+			if reservedReview[name] {
+				continue
+			}
 			out[name] = value
 		}
 		// The operation is the reached native operation beneath command, otherwise
@@ -74,13 +84,18 @@ func activation(gc *GuardContext) map[string]any {
 		if len(gc.Refusals.RefusedOwnSocketPaths) > 0 || len(gc.Refusals.OwnSocketReferences) > 0 {
 			oarcopy.PublishOwnSocketReferences(out, gc.Refusals.RefusedOwnSocketPaths, gc.Refusals.OwnSocketReferences)
 		}
+		// Migrated typed review refusal facts run after all generic/diagnostic projection stages
+		// so subsequent projection cannot overwrite reserved migrated names.
+		if err := publishTypedReviewFacts(gc, decl, reservedReview, out); err != nil {
+			return out, err
+		}
 
 		// Occurrence data never replaces the counts the engine maintains.
 		out["fire_count"], out["breaker_count"], out["paintedwolf.anchor"] = gc.Counters.FireCount, gc.Counters.BreakerCount, gc.Anchor
 		out["same_code_reject_run"], out["same_call_run"] = gc.Counters.SameCodeRejectRun, gc.Counters.SameCallRun
 		out["paintedwolf.credential_decisions"] = gc.Counters.CredentialDecisions
 	}
-	return out
+	return out, nil
 }
 
 func narrowCapabilityRecoveryByProjectedSchema(out map[string]any, reach toolreach.Request, tool string) {
