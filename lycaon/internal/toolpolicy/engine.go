@@ -125,9 +125,40 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 		if err != nil || (outcome != nil && !outcome.Allowed) {
 			continue
 		}
+		if meta.Name == "recall" && len(meta.RecallViews) > 0 {
+			viewOps := sandbox.KnownRecallViewOperations()
+			filteredViews := make([]string, 0, len(meta.RecallViews))
+			for _, view := range meta.RecallViews {
+				if op := viewOps[view]; op != "" {
+					_, opOutcome, opErr := e.checkInvocation(ctx, sess, op, nil, facts)
+					if opErr != nil || (opOutcome != nil && !opOutcome.Allowed) {
+						continue
+					}
+				}
+				filteredViews = append(filteredViews, view)
+			}
+			meta.RecallViews = filteredViews
+			if len(filteredViews) == 0 && isRecordOnlyRecallSchema(meta.ArgsSchema) {
+				continue
+			}
+		}
 		out = append(out, meta)
 	}
 	return out
+}
+
+func isRecordOnlyRecallSchema(schema map[string]any) bool {
+	if schema == nil {
+		return false
+	}
+	props, ok := schema["properties"].(map[string]any)
+	if !ok {
+		return false
+	}
+	_, hasRecord := props["record"]
+	_, hasQuery := props["query"]
+	_, hasHistory := props["history"]
+	return hasRecord && !hasQuery && !hasHistory
 }
 
 func (e *engine) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
