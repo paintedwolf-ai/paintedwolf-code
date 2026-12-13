@@ -35,7 +35,6 @@ function makeBootstrap(
     active_llm_call_epoch: extra?.active_llm_call_epoch,
     transcript: {
       messages: [],
-      has_more: false,
       turn_clocks: {},
       turn_loads: {},
     },
