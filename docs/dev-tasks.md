@@ -25,19 +25,22 @@ and updates are in [Release](operations/release.md) and
   `decide-heads/` directory or selected with `BIALY_HEADS_DIR`
   ([decision model](dependencies.md#decision-model)). Without them the
   development engine build cannot complete.
-- On Linux hosts where `kernel.apparmor_restrict_unprivileged_userns = 1`,
-  installed packages carry the `painted-wolf-code` AppArmor profile for the
-  installed engine binary ([security](security.md)), whereas compiled `go test`
-  binaries under `/tmp/paintedwolf-test-runs-*/**/*.test` and development
-  sidecars need the verification AppArmor profile loaded (see
-  [`.github/actions/setup-verification/apparmor-verification-userns`](../.github/actions/setup-verification/apparmor-verification-userns)
-  and [`.github/actions/setup-verification/action.yml`](../.github/actions/setup-verification/action.yml))
-  so confined external-command tests can create user namespaces without
-  disabling the host sysctl.
 
 `./task setup-dev` checks each of these. Native Python engine selection and
 qualification are in [`scripts/portable-python/README.md`](../scripts/portable-python/README.md).
 The Nix flake also provides Linux development shells (`nix develop`). Nix builds and admitted release rehearsal children, including the candidate executable, receive only variables in the [release build allowlist](../scripts/linux_release/build_environment.py).
+
+On Linux hosts where `kernel.apparmor_restrict_unprivileged_userns = 1`,
+`./task setup-dev` does not check or install AppArmor profiles. Installed
+packages carry the `painted-wolf-code` AppArmor profile for the installed
+engine binary ([security](security.md)). For confined Go tests and smoke runs,
+the static verification profile in
+[`.github/actions/setup-verification/apparmor-verification-userns`](../.github/actions/setup-verification/apparmor-verification-userns)
+grants `userns` to `/tmp/paintedwolf-test-runs-*/**/*.test`,
+`/tmp/paintedwolf-test-runs-*/**/lycaon-smoke-bin-*/lycaon`, and `/tmp/lycaon`;
+[`.github/actions/setup-verification/action.yml`](../.github/actions/setup-verification/action.yml)
+additionally generates per-workspace rules for the built `lycaon-dev` and WEA
+sidecars, keeping `kernel.apparmor_restrict_unprivileged_userns = 1` intact.
 
 ## First-time setup
 
