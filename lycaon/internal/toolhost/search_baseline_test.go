@@ -29,64 +29,86 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 	f := newPerfFixture(t, nil)
 	manifest := programtest.GenerateAdversarialCorpus(t, f.Dir)
 
+	rgDeniedStatus := 0
+	findDeniedStatus := 0
+	var deniedStderr []string
+	if manifest.DeniedDir != "" {
+		rgDeniedStatus = 2
+		findDeniedStatus = 1
+		deniedStderr = []string{"denied_dir"}
+	}
+
 	cases := []struct {
 		name           string
 		program        string
 		wantStatus     int
 		mustContain    []string
 		mustNotContain []string
+		wantStderr     []string
 		wantEmpty      bool
 	}{
 		{
 			name:           "rg-files-all",
 			program:        "rg --files",
-			wantStatus:     0,
+			wantStatus:     rgDeniedStatus,
 			mustContain:    []string{"kept.go", "a-b/x.go", "dir.go/nested.go", "demo.c"},
 			mustNotContain: []string{"ignored.go", ".hidden.go", "build_ignored/skip.go"},
+			wantStderr:     deniedStderr,
 		},
 		{
 			name:           "rg-files-glob-go",
 			program:        "rg --files -g '*.go'",
-			wantStatus:     0,
+			wantStatus:     rgDeniedStatus,
 			mustContain:    []string{"kept.go", "a-b/x.go", "a.b/x.go", "a_b/x.go", "dir.go/nested.go"},
 			mustNotContain: []string{"demo.c", "ignored.go", ".hidden.go"},
+			wantStderr:     deniedStderr,
+		},
+		{
+			name:        "rg-files-subdir-clean",
+			program:     "rg --files -g '*.go' a-b",
+			wantStatus:  0,
+			mustContain: []string{"a-b/x.go"},
 		},
 		{
 			name:       "rg-files-nomatch",
-			program:    "rg --files -g '*zzz_nomatch*'",
+			program:    "rg --files -g '*zzz_nomatch*' a-b",
 			wantStatus: 1,
 			wantEmpty:  true,
 		},
 		{
 			name:           "rg-files-neg-glob",
 			program:        "rg --files -g '!*.c'",
-			wantStatus:     0,
+			wantStatus:     rgDeniedStatus,
 			mustContain:    []string{"kept.go", "demo.py"},
 			mustNotContain: []string{"demo.c"},
+			wantStderr:     deniedStderr,
 		},
 		{
 			name:        "find-all",
 			program:     "find .",
-			wantStatus:  0,
+			wantStatus:  findDeniedStatus,
 			mustContain: []string{".", "./kept.go", "./.hidden.go", "./ignored.go", "./dir.go"},
+			wantStderr:  deniedStderr,
 		},
 		{
 			name:           "find-type-f",
 			program:        "find . -type f",
-			wantStatus:     0,
+			wantStatus:     findDeniedStatus,
 			mustContain:    []string{"./kept.go", "./dir.go/nested.go", "./demo.c"},
 			mustNotContain: []string{"./link_to_demo.c\n"},
+			wantStderr:     deniedStderr,
 		},
 		{
 			name:           "find-type-d",
 			program:        "find . -type d",
-			wantStatus:     0,
+			wantStatus:     findDeniedStatus,
 			mustContain:    []string{".", "./dir.go", "./a-b"},
 			mustNotContain: []string{"./kept.go"},
+			wantStderr:     deniedStderr,
 		},
 		{
 			name:       "find-nomatch",
-			program:    "find . -name '*zzz_nomatch*'",
+			program:    "find a-b -name '*zzz_nomatch*'",
 			wantStatus: 0,
 			wantEmpty:  true,
 		},
@@ -124,6 +146,11 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 		for _, forbid := range tc.mustNotContain {
 			if strings.Contains(out.Stdout, forbid) {
 				t.Fatalf("%s: stdout unexpectedly contained %q\nstdout=%q", tc.name, forbid, out.Stdout)
+			}
+		}
+		for _, wantErr := range tc.wantStderr {
+			if !strings.Contains(out.Stderr, wantErr) {
+				t.Fatalf("%s: stderr missing expected %q\nstderr=%q", tc.name, wantErr, out.Stderr)
 			}
 		}
 		rawBytes := []byte(out.Stdout)
@@ -237,7 +264,7 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 		}
 	}()
 
-	beforeWalks := workcount.For("catalog_walks_completed").Count(root.Path)
+	beforeWalks := workcount.For("catalog_walks_completed").Count(root.ID)
 	coldStart := time.Now()
 	// OpenIndex triggers the persistent TreeStores SQLite build.
 	var reader *sourcecatalog.IndexReader
@@ -262,7 +289,10 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	if reader == nil || !status.Complete {
 		t.Fatalf("persistent index did not reach Complete state: status=%+v", status)
 	}
-	afterWalks := workcount.For("catalog_walks_completed").Count(root.Path)
+	afterWalks := workcount.For("catalog_walks_completed").Count(root.ID)
+	if afterWalks-beforeWalks < 1 {
+		t.Fatalf("expected at least 1 completed catalog walk for root %s, got delta=%d", root.ID, afterWalks-beforeWalks)
+	}
 
 	indexDBPath, structureFile := reader.StorageFiles()
 	if indexDBPath == "" {
