@@ -326,11 +326,11 @@ func TestHostAuthorityMidSessionRevocationAndChildReceipts(t *testing.T) {
 	testutil.FailErr(t, "program paths", err)
 
 	var revoked atomic.Bool
-	confinement, _ := confine.DefaultConfinement(confine.Request{
-		ProjectDir: dir,
-		WriteRoots: []string{dir},
-		ReadRoots:  []string{dir},
-	})
+	confReq, reject := tools.ConfineRequestForSpawn(context.Background(), tctx, nil)
+	if reject != nil {
+		t.Fatalf("ConfineRequestForSpawn: %v", reject)
+	}
+	confinement, _ := confine.DefaultConfinement(confReq)
 	launch := lycexec.AgentLaunch(lycexec.LaunchAgentCommand, "terminal_open", confinement)
 	launch.CurrentAuthority = func(context.Context) error {
 		if revoked.Load() {
