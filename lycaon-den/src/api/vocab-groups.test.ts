@@ -1,4 +1,7 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 import * as vocab from "./vocab-groups.generated.ts";
 import { isProjectedAttachmentKind, isReferenceKind, type ComposerPendingKind } from "../chat/composer/composer-attachments.ts";
 import { isTerminalProgressStep } from "../chat/progress/progress-model.ts";
@@ -16,220 +19,132 @@ import { isStandingWatchAlertPaused } from "../watches/watches-store.ts";
 import { LEG_STATUS_META } from "../workflow/workflow-explain-model.ts";
 import { isTerminalWorkflowRunStatus } from "../workflow/workflows-drawer-model.ts";
 
-type GroupSpec = {
+type DeclaredVocabYaml = {
   readonly name: string;
-  readonly table: Readonly<Record<string, readonly string[]>>;
-  readonly isMember: (value: string | undefined) => boolean;
-  readonly predicates: Readonly<Record<string, (value: string | undefined) => boolean>>;
+  readonly groups?: Readonly<Record<string, string>>;
+  readonly values: readonly {
+    readonly id: string;
+    readonly groups?: readonly string[];
+  }[];
 };
 
-const GENERATED_VOCAB_SPECS: readonly GroupSpec[] = [
-  {
-    name: "ActionResultOutcome",
-    table: vocab.ACTION_RESULT_OUTCOME_GROUPS,
-    isMember: vocab.isActionResultOutcome,
-    predicates: { unsuccessful: vocab.isActionResultOutcomeUnsuccessful },
-  },
-  {
-    name: "ApiErrorCode",
-    table: vocab.API_ERROR_CODE_GROUPS,
-    isMember: vocab.isApiErrorCode,
-    predicates: {
-      attachment_refusal: vocab.isApiErrorCodeAttachmentRefusal,
-      document_too_large: vocab.isApiErrorCodeDocumentTooLarge,
-      document_update_refusal: vocab.isApiErrorCodeDocumentUpdateRefusal,
-      file_changed: vocab.isApiErrorCodeFileChanged,
-      mode_upgrade_refusal: vocab.isApiErrorCodeModeUpgradeRefusal,
-      notice_rail_suppressed: vocab.isApiErrorCodeNoticeRailSuppressed,
-      search_query_lint: vocab.isApiErrorCodeSearchQueryLint,
-      source_analysis_degraded: vocab.isApiErrorCodeSourceAnalysisDegraded,
-      source_history_conflict: vocab.isApiErrorCodeSourceHistoryConflict,
-      source_only_document: vocab.isApiErrorCodeSourceOnlyDocument,
-      source_presentation_history_stale: vocab.isApiErrorCodeSourcePresentationHistoryStale,
-      source_presentation_stale: vocab.isApiErrorCodeSourcePresentationStale,
-      source_view_moved: vocab.isApiErrorCodeSourceViewMoved,
-      source_view_reopen: vocab.isApiErrorCodeSourceViewReopen,
-      source_view_retryable: vocab.isApiErrorCodeSourceViewRetryable,
-      source_write_conflict: vocab.isApiErrorCodeSourceWriteConflict,
-      stale_review: vocab.isApiErrorCodeStaleReview,
-      workflow_changed: vocab.isApiErrorCodeWorkflowChanged,
-      workflow_exit_stale: vocab.isApiErrorCodeWorkflowExitStale,
-      worktree_missing: vocab.isApiErrorCodeWorktreeMissing,
-    },
-  },
-  {
-    name: "CommandActivityState",
-    table: vocab.COMMAND_ACTIVITY_STATE_GROUPS,
-    isMember: vocab.isCommandActivityState,
-    predicates: {
-      active: vocab.isCommandActivityStateActive,
-      settled: vocab.isCommandActivityStateSettled,
-      unsuccessful: vocab.isCommandActivityStateUnsuccessful,
-    },
-  },
-  {
-    name: "CommandExecutionState",
-    table: vocab.COMMAND_EXECUTION_STATE_GROUPS,
-    isMember: vocab.isCommandExecutionState,
-    predicates: {
-      terminal: vocab.isCommandExecutionStateTerminal,
-      unadmitted: vocab.isCommandExecutionStateUnadmitted,
-    },
-  },
-  {
-    name: "CommandProgramState",
-    table: vocab.COMMAND_PROGRAM_STATE_GROUPS,
-    isMember: vocab.isCommandProgramState,
-    predicates: {
-      active: vocab.isCommandProgramStateActive,
-      terminal: vocab.isCommandProgramStateTerminal,
-      unsuccessful: vocab.isCommandProgramStateUnsuccessful,
-    },
-  },
-  {
-    name: "CompletionLegStatus",
-    table: vocab.COMPLETION_LEG_STATUS_GROUPS,
-    isMember: vocab.isCompletionLegStatus,
-    predicates: { unfinished: vocab.isCompletionLegStatusUnfinished },
-  },
-  {
-    name: "DraftStatus",
-    table: vocab.DRAFT_STATUS_GROUPS,
-    isMember: vocab.isDraftStatus,
-    predicates: {
-      discarded: vocab.isDraftStatusDiscarded,
-      open: vocab.isDraftStatusOpen,
-      settled: vocab.isDraftStatusSettled,
-    },
-  },
-  {
-    name: "FindingLedgerState",
-    table: vocab.FINDING_LEDGER_STATE_GROUPS,
-    isMember: vocab.isFindingLedgerState,
-    predicates: {
-      absent: vocab.isFindingLedgerStateAbsent,
-      open: vocab.isFindingLedgerStateOpen,
-    },
-  },
-  {
-    name: "InvocationStatus",
-    table: vocab.INVOCATION_STATUS_GROUPS,
-    isMember: vocab.isInvocationStatus,
-    predicates: {
-      terminal: vocab.isInvocationStatusTerminal,
-      unsuccessful: vocab.isInvocationStatusUnsuccessful,
-    },
-  },
-  {
-    name: "LocalRuntimeState",
-    table: vocab.LOCAL_RUNTIME_STATE_GROUPS,
-    isMember: vocab.isLocalRuntimeState,
-    predicates: {
-      busy: vocab.isLocalRuntimeStateBusy,
-      usable: vocab.isLocalRuntimeStateUsable,
-    },
-  },
-  {
-    name: "MessageOrigin",
-    table: vocab.MESSAGE_ORIGIN_GROUPS,
-    isMember: vocab.isMessageOrigin,
-    predicates: { externally_authored: vocab.isMessageOriginExternallyAuthored },
-  },
-  {
-    name: "ProgressState",
-    table: vocab.PROGRESS_STATE_GROUPS,
-    isMember: vocab.isProgressState,
-    predicates: { terminal: vocab.isProgressStateTerminal },
-  },
-  {
-    name: "SessionStatus",
-    table: vocab.SESSION_STATUS_GROUPS,
-    isMember: vocab.isSessionStatus,
-    predicates: { working: vocab.isSessionStatusWorking },
-  },
-  {
-    name: "SourceContentAvailability",
-    table: vocab.SOURCE_CONTENT_AVAILABILITY_GROUPS,
-    isMember: vocab.isSourceContentAvailability,
-    predicates: {
-      readable: vocab.isSourceContentAvailabilityReadable,
-      restorable: vocab.isSourceContentAvailabilityRestorable,
-    },
-  },
-  {
-    name: "SearchHitKind",
-    table: vocab.SEARCH_HIT_KIND_GROUPS,
-    isMember: vocab.isSearchHitKind,
-    predicates: {
-      code_leg: vocab.isSearchHitKindCodeLeg,
-    },
-  },
-  {
-    name: "SourceOperationState",
-    table: vocab.SOURCE_OPERATION_STATE_GROUPS,
-    isMember: vocab.isSourceOperationState,
-    predicates: {
-      recoverable: vocab.isSourceOperationStateRecoverable,
-      stopped: vocab.isSourceOperationStateStopped,
-      terminal: vocab.isSourceOperationStateTerminal,
-    },
-  },
-  {
-    name: "WorkerStatus",
-    table: vocab.WORKER_STATUS_GROUPS,
-    isMember: vocab.isWorkerStatus,
-    predicates: {
-      executing: vocab.isWorkerStatusExecuting,
-      in_progress: vocab.isWorkerStatusInProgress,
-      terminal: vocab.isWorkerStatusTerminal,
-      unsuccessful: vocab.isWorkerStatusUnsuccessful,
-    },
-  },
-  {
-    name: "WorkerSummaryStatus",
-    table: vocab.WORKER_SUMMARY_STATUS_GROUPS,
-    isMember: vocab.isWorkerSummaryStatus,
-    predicates: {
-      finished: vocab.isWorkerSummaryStatusFinished,
-      reactable: vocab.isWorkerSummaryStatusReactable,
-      resumable: vocab.isWorkerSummaryStatusResumable,
-      succeeded: vocab.isWorkerSummaryStatusSucceeded,
-      unfinished: vocab.isWorkerSummaryStatusUnfinished,
-    },
-  },
-  {
-    name: "WorkflowRunStatus",
-    table: vocab.WORKFLOW_RUN_STATUS_GROUPS,
-    isMember: vocab.isWorkflowRunStatus,
-    predicates: {
-      active: vocab.isWorkflowRunStatusActive,
-      controllable: vocab.isWorkflowRunStatusControllable,
-      terminal: vocab.isWorkflowRunStatusTerminal,
-    },
-  },
-];
+type DeclaredGroupedVocab = {
+  readonly name: string;
+  readonly tableExport: string;
+  readonly memberExport: string;
+  readonly groups: readonly string[];
+  readonly predicateExports: Readonly<Record<string, string>>;
+  readonly values: Readonly<Record<string, readonly string[]>>;
+};
+
+const VOCAB_DIR = path.resolve(import.meta.dirname, "../../../docs/openapi/vocab");
+const VOCAB_EXPORTS = vocab as Readonly<Record<string, unknown>>;
+
+function toScreamingSnake(pascal: string): string {
+  return pascal.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase();
+}
+
+function toPascal(identifier: string): string {
+  return identifier
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(Boolean)
+    .map((segment) => segment[0]!.toUpperCase() + segment.slice(1))
+    .join("");
+}
+
+function loadDeclaredGroupedVocabs(): readonly DeclaredGroupedVocab[] {
+  const files = fs
+    .readdirSync(VOCAB_DIR)
+    .filter((file) => file.endsWith(".yaml"))
+    .sort();
+  expect(files.length, "docs/openapi/vocab should contain vocabulary YAML files").toBeGreaterThan(0);
+
+  const declared: DeclaredGroupedVocab[] = [];
+  for (const file of files) {
+    const raw = fs.readFileSync(path.join(VOCAB_DIR, file), "utf8");
+    const doc = parseYaml(raw) as DeclaredVocabYaml;
+    const groupNames = Object.keys(doc.groups ?? {}).sort();
+    if (groupNames.length === 0) continue;
+
+    const predicateExports: Record<string, string> = {};
+    for (const group of groupNames) {
+      predicateExports[group] = `is${doc.name}${toPascal(group)}`;
+    }
+    const values: Record<string, readonly string[]> = {};
+    for (const entry of doc.values) {
+      values[entry.id] = [...(entry.groups ?? [])].sort();
+    }
+    declared.push({
+      name: doc.name,
+      tableExport: `${toScreamingSnake(doc.name)}_GROUPS`,
+      memberExport: `is${doc.name}`,
+      groups: groupNames,
+      predicateExports,
+      values,
+    });
+  }
+  return declared;
+}
 
 describe("generated vocabulary groupings", () => {
-  it("covers every generated vocab value and agrees with every declared group predicate", () => {
-    for (const spec of GENERATED_VOCAB_SPECS) {
-      const values = Object.keys(spec.table);
-      expect(values.length, `${spec.name} should declare values`).toBeGreaterThan(0);
+  it("derives all grouped vocabularies from docs/openapi/vocab and verifies bidirectional membership", () => {
+    const declared = loadDeclaredGroupedVocabs();
+    expect(declared.length, "at least one grouped vocabulary should be declared").toBeGreaterThan(0);
 
-      for (const value of values) {
-        expect(spec.isMember(value), `${spec.name}: ${value} isMember`).toBe(true);
-        const declaredGroups = spec.table[value]!;
-        for (const [group, predicate] of Object.entries(spec.predicates)) {
-          expect(
-            predicate(value),
-            `${spec.name}.${group}(${value})`,
-          ).toBe(declaredGroups.includes(group));
+    // Bidirectional parity between declared grouped vocabularies and generated exports.
+    const expectedTableExports = declared.map((item) => item.tableExport).sort();
+    const actualTableExports = Object.keys(VOCAB_EXPORTS)
+      .filter((key) => key.endsWith("_GROUPS"))
+      .sort();
+    expect(actualTableExports).toEqual(expectedTableExports);
+
+    const expectedFunctionExports = declared
+      .flatMap((item) => [item.memberExport, ...Object.values(item.predicateExports)])
+      .sort();
+    const actualFunctionExports = Object.keys(VOCAB_EXPORTS)
+      .filter((key) => typeof VOCAB_EXPORTS[key] === "function")
+      .sort();
+    expect(actualFunctionExports).toEqual(expectedFunctionExports);
+
+    for (const item of declared) {
+      const table = VOCAB_EXPORTS[item.tableExport] as Readonly<Record<string, readonly string[]>>;
+      const isMember = VOCAB_EXPORTS[item.memberExport] as (value: string | undefined) => boolean;
+
+      const declaredIds = Object.keys(item.values).sort();
+      const generatedIds = Object.keys(table).sort();
+      expect(generatedIds, `${item.name} generated value keys`).toEqual(declaredIds);
+      expect(declaredIds.length, `${item.name} should declare values`).toBeGreaterThan(0);
+
+      for (const value of declaredIds) {
+        expect(isMember(value), `${item.name}: ${value} isMember`).toBe(true);
+        const expectedGroups = item.values[value]!;
+        const actualGroups = [...table[value]!].sort();
+        expect(actualGroups, `${item.name}.${value} groups`).toEqual(expectedGroups);
+
+        for (const group of item.groups) {
+          const predicate = VOCAB_EXPORTS[item.predicateExports[group]!] as (
+            value: string | undefined,
+          ) => boolean;
+          expect(predicate(value), `${item.name}.${group}(${value})`).toBe(
+            expectedGroups.includes(group),
+          );
         }
       }
 
-      for (const unknown of [undefined, "", "__undeclared_vocab_value__"]) {
-        expect(spec.isMember(unknown), `${spec.name}: unknown ${String(unknown)}`).toBe(false);
-        for (const [group, predicate] of Object.entries(spec.predicates)) {
-          expect(predicate(unknown), `${spec.name}.${group}(${String(unknown)})`).toBe(false);
+      for (const unknown of [
+        undefined,
+        "",
+        "__undeclared_vocab_value__",
+        "toString",
+        "constructor",
+        "__proto__",
+      ]) {
+        expect(isMember(unknown), `${item.name}: unknown ${String(unknown)}`).toBe(false);
+        for (const group of item.groups) {
+          const predicate = VOCAB_EXPORTS[item.predicateExports[group]!] as (
+            value: string | undefined,
+          ) => boolean;
+          expect(predicate(unknown), `${item.name}.${group}(${String(unknown)})`).toBe(false);
         }
       }
     }
