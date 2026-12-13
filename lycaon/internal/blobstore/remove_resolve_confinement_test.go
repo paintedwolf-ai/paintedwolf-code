@@ -73,6 +73,49 @@ func TestRemoveAtBeforeRejectsRaceReplacementAndParentRebinding(t *testing.T) {
 			t.Fatalf("outside victim modified: %q", string(got))
 		}
 	})
+
+	t.Run("non-regular entries declined without unlinking fresh replacements", func(t *testing.T) {
+		outside := filepath.Join(t.TempDir(), "target.txt")
+		testutil.FailErr(t, "seed target", os.WriteFile(outside, []byte("keep"), 0o600))
+
+		store := Store{Root: t.TempDir()}
+		dir := filepath.Join(store.Root, "tool-output")
+		testutil.FailErr(t, "mkdir parent", os.MkdirAll(dir, 0o700))
+
+		// Symlink entry is declined before reaching fseffect.Remove.
+		linkPath := filepath.Join(dir, "link.txt")
+		testutil.FailErr(t, "create symlink", os.Symlink(outside, linkPath))
+		hookCalled := false
+		prev := beforeRemoveAtBeforeCommit
+		t.Cleanup(func() { beforeRemoveAtBeforeCommit = prev })
+		beforeRemoveAtBeforeCommit = func() {
+			hookCalled = true
+			_ = os.Remove(linkPath)
+			_ = os.WriteFile(linkPath, []byte("fresh-regular"), 0o600)
+		}
+
+		removed, err := store.RemoveAtBefore("tool-output/link.txt", time.Time{})
+		if err == nil || removed {
+			t.Fatalf("RemoveAtBefore(symlink) = (%v, %v), want error", removed, err)
+		}
+		if hookCalled {
+			t.Fatal("RemoveAtBefore proceeded past non-regular rejection")
+		}
+		if _, lerr := os.Lstat(linkPath); lerr != nil {
+			t.Fatalf("symlink entry was removed: %v", lerr)
+		}
+
+		// Directory entry is also declined.
+		subDir := filepath.Join(dir, "subdir")
+		testutil.FailErr(t, "mkdir subdir", os.MkdirAll(subDir, 0o700))
+		removed, err = store.RemoveAtBefore("tool-output/subdir", time.Time{})
+		if err == nil || removed {
+			t.Fatalf("RemoveAtBefore(dir) = (%v, %v), want error", removed, err)
+		}
+		if _, serr := os.Stat(subDir); serr != nil {
+			t.Fatalf("directory entry was removed: %v", serr)
+		}
+	})
 }
 
 func TestResolveRejectsSymlinkEntries(t *testing.T) {
