@@ -94,73 +94,73 @@ func runCT02RetiredFormsCatalog(t *testing.T) {
 }
 
 func runCT02RetiredCodeRewriteRefused(t *testing.T) {
-	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
-		Responses: []llm.MockResponseEntry{{
-			Pattern: "probe retired code_rewrite",
-			ToolCalls: []llm.MockToolCall{
-				{
+	t.Run("request_tools_rejects_retired_code_rewrite", func(t *testing.T) {
+		rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
+			Responses: []llm.MockResponseEntry{{
+				Pattern: "request retired code_rewrite",
+				ToolCalls: []llm.MockToolCall{{
 					ID:   "ct02-req-retired",
 					Name: "request_tools",
 					Args: map[string]any{"need": "code_rewrite"},
-				},
-				{
+				}},
+				FollowUpText: "Retired tool request complete.",
+			}},
+		}))
+		h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
+		h.Start(t)
+
+		dir := t.TempDir()
+		WriteTestProjectApprovalsAllowWrite(t, dir)
+		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
+		testutil.FailErr(t, "create session", err)
+
+		ct02PromptAndWait(t, h, sess.ID, "request retired code_rewrite")
+		reqs := conversationRequests(rec)
+		if len(reqs) < 2 {
+			t.Fatalf("expected >= 2 requests, got %d", len(reqs))
+		}
+		for i, req := range reqs {
+			if slices.Contains(ct02OfferedNames(req), "code_rewrite") {
+				t.Fatalf("request %d unexpectedly offered retired code_rewrite", i)
+			}
+		}
+		outcome, code, body := ct02FindToolResult(t, h, sess.ID, reqs, "ct02-req-retired")
+		if outcome != string(wire.ToolResultOutcomeRejected) || code != "TOOL_REQUEST_UNMATCHED" {
+			t.Fatalf("request_tools(code_rewrite) outcome=%q code=%q body=%q, want rejected/TOOL_REQUEST_UNMATCHED", outcome, code, body)
+		}
+	})
+
+	t.Run("direct_call_rejects_retired_code_rewrite", func(t *testing.T) {
+		rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
+			Responses: []llm.MockResponseEntry{{
+				Pattern: "call retired code_rewrite",
+				ToolCalls: []llm.MockToolCall{{
 					ID:   "ct02-call-retired",
 					Name: "code_rewrite",
 					Args: map[string]any{"path": "a.go", "pattern": "1", "rewrite": "2"},
-				},
-			},
-			FollowUpText: "Retired tool probe complete.",
-		}},
-	}))
-	h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
-	h.Start(t)
+				}},
+				FollowUpText: "Retired tool direct call complete.",
+			}},
+		}))
+		h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
+		h.Start(t)
 
-	dir := t.TempDir()
-	WriteTestProjectApprovalsAllowWrite(t, dir)
-	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
-	testutil.FailErr(t, "create session", err)
+		dir := t.TempDir()
+		WriteTestProjectApprovalsAllowWrite(t, dir)
+		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
+		testutil.FailErr(t, "create session", err)
 
-	ct02PromptAndWait(t, h, sess.ID, "probe retired code_rewrite")
-	reqs := conversationRequests(rec)
-	if len(reqs) == 0 {
-		t.Fatal("expected at least one model request")
-	}
-	for i, req := range reqs {
-		if slices.Contains(ct02OfferedNames(req), "code_rewrite") {
-			t.Fatalf("request %d unexpectedly offered retired code_rewrite", i)
+		ct02PromptAndWait(t, h, sess.ID, "call retired code_rewrite")
+		reqs := conversationRequests(rec)
+		if len(reqs) < 2 {
+			t.Fatalf("expected >= 2 requests, got %d", len(reqs))
 		}
-	}
-
-	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
-	testutil.FailErr(t, "get transcript messages", err)
-	assertRejectedCall := func(callID string) string {
-		for i := len(reqs) - 1; i >= 0; i-- {
-			for _, m := range reqs[i].Messages {
-				if m.Role == wire.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == callID {
-					if m.ToolResult.Outcome != wire.ToolResultOutcomeRejected {
-						t.Fatalf("call %s outcome=%q, want rejected (body=%q)", callID, m.ToolResult.Outcome, m.Content)
-					}
-					return ct02ParseRejectCode(m.Content)
-				}
-			}
+		outcome, code, body := ct02FindToolResult(t, h, sess.ID, reqs, "ct02-call-retired")
+		if outcome != string(wire.ToolResultOutcomeRejected) {
+			t.Fatalf("direct code_rewrite outcome=%q code=%q body=%q, want rejected", outcome, code, body)
 		}
-		for _, m := range msgs {
-			if m.Role == wire.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == callID {
-				if m.ToolResult.Outcome != wire.ToolResultOutcomeRejected {
-					t.Fatalf("call %s outcome=%q, want rejected (body=%q)", callID, m.ToolResult.Outcome, m.Content)
-				}
-				return ct02ParseRejectCode(m.Content)
-			}
-		}
-		t.Fatalf("missing tool result for %s", callID)
-		return ""
-	}
-	reqCode := assertRejectedCall("ct02-req-retired")
-	callCode := assertRejectedCall("ct02-call-retired")
-	if reqCode != "TOOL_REQUEST_UNMATCHED" {
-		t.Fatalf("request_tools(code_rewrite) code=%q, want TOOL_REQUEST_UNMATCHED", reqCode)
-	}
-	t.Logf("retired_code_rewrite_absent_and_refused: request_code=%s direct_code=%s", reqCode, callCode)
+		t.Logf("direct_call_rejects_retired_code_rewrite: outcome=%s code=%s", outcome, code)
+	})
 }
 
 func runCT02CoordinatorDisclosureNarrowed(t *testing.T) {
@@ -345,6 +345,27 @@ func ct02FindToolResult(t *testing.T, h *Harness, sessionID string, reqs []model
 }
 
 func runCT02LegacyDenyToolsCompat(t *testing.T) {
+	// 1. Runtime ToolProfile accepts legacy retired deny_tools entries without error
+	// and blocks both legacy retired names and active write operations.
+	allEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
+	testutil.FailErr(t, "command effects", err)
+	legacyProfile := sandbox.ToolProfile{
+		ID:             "ct02_legacy_runtime",
+		CommandEffects: allEffects,
+		Tools:          map[string]bool{"command": true, "wait": true, "write": true},
+		DenyTools:      []string{"write", "edit", "replace_lines", "code_rewrite", "jq_edit"},
+	}
+	for _, denied := range []string{"write", "edit", "replace_lines", "code_rewrite", "jq_edit"} {
+		if !legacyProfile.ToolDenied(denied) || legacyProfile.ToolAllowed(denied) {
+			t.Fatalf("legacy deny_tools failed to deny %q", denied)
+		}
+	}
+	if !legacyProfile.ToolAllowed("command") || !legacyProfile.ToolAllowed("wait") {
+		t.Fatal("legacy deny_tools unexpectedly blocked allowed command/wait")
+	}
+
+	// 2. Installed-pack profile override denying an active stock tool (recall) and write
+	// proves the override takes effect in live turn assembly and blocks command writes.
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
 		Responses: []llm.MockResponseEntry{{
 			Pattern: "check legacy deny_tools",
@@ -356,8 +377,8 @@ func runCT02LegacyDenyToolsCompat(t *testing.T) {
 			FollowUpText: "Legacy deny profile loaded.",
 		}},
 	}))
-	legacyPack := ct02WriteProfileOverridePack(t, "fixture/ct02-legacy-deny", "ct02_legacy_deny.yaml", `id: ct02_legacy_deny
-description: CT02 legacy deny_tools override
+	overridePack := ct02WriteProfileOverridePack(t, "fixture/ct02-deny-write", "ct02_deny_write.yaml", `id: ct02_deny_write
+description: CT02 active deny_tools override
 command_effects: [read_only, mutation, external_exec, network_egress]
 tools:
   command: sticky
@@ -365,17 +386,13 @@ tools:
 deny_tools:
   - recall
   - write
-  - edit
-  - replace_lines
-  - code_rewrite
-  - jq_edit
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
 `)
-	wfID := "ct02-legacy-deny-wf"
+	wfID := "ct02-deny-write-wf"
 	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
 		ID:                 wfID,
 		Version:            "1.0.0",
-		CoordinatorProfile: "ct02_legacy_deny",
+		CoordinatorProfile: "ct02_deny_write",
 		PhaseDefs: []workflowdef.PhaseDef{{
 			ID:                 "probe",
 			CoordinatorSurface: "implement_investigate",
@@ -386,7 +403,7 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 		WithLLMClient(rec),
 		WithDecider(&decidetest.Fake{}),
 		WithoutCoordinatorLoop(),
-		WithInstalledPack(legacyPack),
+		WithInstalledPack(overridePack),
 		WithManifestRegistry(map[string]workflowdef.Manifest{wfID + "@1.0.0": manifest}),
 	)
 	h.Start(t)
@@ -398,25 +415,18 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 	_, err = h.Workflows.Manager.Starts.StartHuman(h.OwnerCtx(t, t.Context()), sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID:      wfID,
 		WorkflowVersion: "1.0.0",
-		Request:         "ct02 legacy deny probe",
+		Request:         "ct02 deny write probe",
 	})
 	testutil.FailErr(t, "start workflow "+wfID, err)
 	ct02PromptAndWait(t, h, sess.ID, "check legacy deny_tools")
 
 	reqs := conversationRequests(rec)
 	if len(reqs) == 0 {
-		t.Fatal("expected model request with legacy deny_tools overlay")
+		t.Fatal("expected model request with deny_tools override")
 	}
 	offered := ct02OfferedNames(reqs[0])
-	// Prove override took effect via an active stock coordinator tool (recall)
-	// in addition to legacy retired names.
 	if slices.Contains(offered, "recall") {
 		t.Fatalf("override pack did not take effect: stock tool recall still offered (%v)", offered)
-	}
-	for _, denied := range []string{"write", "edit", "replace_lines", "code_rewrite", "jq_edit"} {
-		if slices.Contains(offered, denied) {
-			t.Fatalf("legacy denied tool %q appeared in offer: %v", denied, offered)
-		}
 	}
 	outcome, code, body := ct02FindToolResult(t, h, sess.ID, reqs, "ct02-legacy-write-probe")
 	if outcome != string(wire.ToolResultOutcomeRejected) {
