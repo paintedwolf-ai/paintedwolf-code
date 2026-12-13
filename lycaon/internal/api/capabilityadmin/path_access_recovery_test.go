@@ -269,6 +269,10 @@ func TestPathAccessRecoveryRealOSFixtures(t *testing.T) {
 			t.Fatalf("replaced target persisted grant: %v", roots)
 		}
 	})
+}
+
+func TestPathAccessRecoveryPinnedAndUncheckedIdentities(t *testing.T) {
+	actions := loadTestCheckpointActions(t)
 
 	t.Run("failed identity lookup followed by accessible replacement cannot install unchecked grant", func(t *testing.T) {
 		base, err := filepath.EvalSymlinks(t.TempDir())

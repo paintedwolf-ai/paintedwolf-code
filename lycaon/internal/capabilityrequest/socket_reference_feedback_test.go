@@ -132,17 +132,15 @@ func TestSocketReferenceInSocketPathsYieldsTypedReasonAndDecision(t *testing.T) 
 	}
 }
 
-func TestRealWorkingAndRefusedAbsoluteSocketsThroughResolver(t *testing.T) {
+func TestSocketResolverRealAndRefused(t *testing.T) {
 	hints, formatter := setupSocketGuidanceFormatter(t)
 	if _, ok := hints.HintCodes[isolation.CodeSocketPathRefused]; !ok {
 		t.Fatalf("missing %s in stock guidance catalog", isolation.CodeSocketPathRefused)
 	}
 
 	// 1. Real working absolute Unix domain socket resolves cleanly through production resolver.
-	workDir, err := os.MkdirTemp("/tmp", "pw-sock-ok-*")
-	testutil.FailErr(t, "create short unix socket dir", err)
-	t.Cleanup(func() { _ = os.RemoveAll(workDir) })
-	workSockPath := filepath.Join(workDir, "svc.sock")
+	workDir := t.TempDir()
+	workSockPath := filepath.Join(workDir, "s")
 	workLn, err := net.Listen("unix", workSockPath)
 	testutil.FailErr(t, "listen working unix socket", err)
 	t.Cleanup(func() { _ = workLn.Close() })
@@ -159,13 +157,8 @@ func TestRealWorkingAndRefusedAbsoluteSocketsThroughResolver(t *testing.T) {
 
 	// 2. Actual refused absolute socket target (controlled permission denial on parent dir)
 	// resolves to SocketResolveRefused through the real confine.ResolveSocketRequest resolver.
-	refusedDir, err := os.MkdirTemp("/tmp", "pw-sock-ref-*")
-	testutil.FailErr(t, "create refused unix socket dir", err)
-	t.Cleanup(func() {
-		_ = os.Chmod(refusedDir, 0o700)
-		_ = os.RemoveAll(refusedDir)
-	})
-	refusedSockPath := filepath.Join(refusedDir, "svc.sock")
+	refusedDir := t.TempDir()
+	refusedSockPath := filepath.Join(refusedDir, "s")
 	refusedLn, err := net.Listen("unix", refusedSockPath)
 	testutil.FailErr(t, "listen refused unix socket", err)
 	t.Cleanup(func() {

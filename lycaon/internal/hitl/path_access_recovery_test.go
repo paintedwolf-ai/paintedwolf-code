@@ -119,6 +119,20 @@ func TestAfterRefusalPathAccessAllowsExplicitAncestorSelectionAndCancellation(t 
 			t.Fatalf("canceled checkpoint installed %d grants, want 0", len(installer.installed))
 		}
 	})
+}
+
+func TestPathAccessOfferEligibilityAndNonRefusalCreationRetention(t *testing.T) {
+	base := pathgrant.Canonical(t.TempDir())
+	tempParent := filepath.Join(base, "TemporaryItems")
+	testutil.FailErr(t, "mkdir tempParent", os.Mkdir(tempParent, 0o700))
+	leaf := filepath.Join(tempParent, "xcode-leaf")
+
+	subj, err := pathgrant.BoundaryRefusalSubject(leaf, pathgrant.AccessWrite, true)
+	testutil.FailErr(t, "BoundaryRefusalSubject", err)
+	creations, err := hitl.ApprovedCreationsForSubject(subj)
+	testutil.FailErr(t, "ApprovedCreationsForSubject", err)
+	identities, err := hitl.CapturePathIdentities(subj)
+	testutil.FailErr(t, "CapturePathIdentities", err)
 
 	t.Run("disabled Once option without AfterRefusal does not drop CreateDirectories", func(t *testing.T) {
 		sqlDB, mgr, sessionID := newTestManager(t)
