@@ -337,6 +337,8 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 	})
 }
 
+var vr04ToolCallIDPatternRE = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
+
 func assertA1ThreeFacts(t *testing.T, phase string, vs *wire.CompletionReportVerificationSummary) {
 	t.Helper()
 	if vs.RequestedCheck == nil || vs.RequestedCheck.Decision != "failed" {
@@ -344,6 +346,11 @@ func assertA1ThreeFacts(t *testing.T, phase string, vs *wire.CompletionReportVer
 	}
 	if len(vs.Attempts) != 3 {
 		t.Fatalf("A1(%s) expected exactly 3 distinct attempts, got %d: %+v", phase, len(vs.Attempts), vs.Attempts)
+	}
+	for _, a := range vs.Attempts {
+		if a.ToolCallID != "" && !vr04ToolCallIDPatternRE.MatchString(a.ToolCallID) {
+			t.Fatalf("A1(%s) attempt tool_call_id %q violates OpenAPI pattern ^[A-Za-z0-9_.:-]+$", phase, a.ToolCallID)
+		}
 	}
 	first := vs.Attempts[0]
 	if first.RunDisposition != "exact" || first.ExecutionState != "executed" || first.ObservedVerdict != "failed" || first.ToolCallID == "" {
@@ -747,7 +754,7 @@ func TestVR04_A4_ProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *testing
 		// Verify duplicate settlement is idempotent on the durable SQLite store.
 		t.Run("idempotent_settlement_reopen", func(t *testing.T) {
 			rawDB := testdbfixture.OpenPath(t, filepath.Join(stateDir, "wiring-test.db"))
-			rec := invocation.NewSQLRecorder(rawDB)
+			rec := invocation.NewVerificationBindingStore(rawDB)
 			dupSettlement.SettledAt = time.Now().UTC()
 			inserted, err := rec.RecordVerificationSettlement(t.Context(), dupSettlement)
 			testutil.FailErr(t, "record duplicate settlement", err)
