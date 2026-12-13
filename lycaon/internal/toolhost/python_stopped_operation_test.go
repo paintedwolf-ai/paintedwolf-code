@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -179,7 +180,7 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 
 	for _, sc := range surfaces {
 		t.Run(sc.id, func(t *testing.T) {
-			assertBR09PythonSurfaceReadOnlyAndRefusal(t, rt, surfCatalog, svc != nil, sc, &receipt)
+			assertBR09PythonSurfaceReadOnlyAndRefusal(t, rt, surfCatalog, fixture.Session, svc != nil, sc, &receipt)
 		})
 	}
 
@@ -193,6 +194,7 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 	t *testing.T,
 	rt *Runtime,
 	surfCatalog surfacecatalog.Catalog,
+	sessionID string,
 	livePython bool,
 	sc br09PythonSurfaceCase,
 	receipt *strings.Builder,
@@ -232,8 +234,8 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 
 	baseTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
-			ProjectID:  "proj-br09-py",
-			SessionID:  "sess-br09-py-" + sc.id,
+			ProjectID:  testdbseed.DefaultProjectID,
+			SessionID:  sessionID,
 			Agent:      toolcontract.CoordinatorProfileID,
 			ToolCallID: "call-br09-py-" + sc.id,
 		},
