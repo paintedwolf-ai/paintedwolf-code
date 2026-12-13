@@ -22,9 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/testdbseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -674,9 +672,7 @@ func TestQuiescenceSettlement_CompletedWorkflowWithArmedLeaseDoesNotSpin(t *test
 		Approvals:   completedNoActiveRunWorkflow{},
 		Obligations: completedNoActiveRunWorkflow{},
 	})
-	database := testdbfixture.Open(t, "turnsettlement_lease.db")
-	testdbseed.InsertSession(t, database, h.sess.ID, h.sess.ProjectID)
-	awaitDB := &awaitstore.Store{DB: database}
+	awaitDB := &awaitstore.Store{DB: h.store.DB()}
 	h.rt.CoordinatorLoop().Subscriptions.SetWaitStore(awaitDB)
 	deadline := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 	armedLease, err := awaitDB.Arm(ctx, awaitstore.Lease{
