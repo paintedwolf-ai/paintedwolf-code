@@ -128,6 +128,50 @@ func waitForAssistantText(t *testing.T, ctx context.Context, h *wiring.Harness, 
 	return nil
 }
 
+func waitForAssistantTextWithProgress(
+	t *testing.T,
+	ctx context.Context,
+	h *wiring.Harness,
+	sessID, substr string,
+	maxTotal, stallLimit time.Duration,
+	progressFn func() int,
+) []api.Message {
+	t.Helper()
+	start := time.Now()
+	deadline := start.Add(maxTotal)
+	lastProgress := -1
+	lastProgressAt := start
+	for time.Now().Before(deadline) {
+		msgs, err := h.Store.Transcript.GetMessages(ctx, sessID)
+		testutil.FailErr(t, "get transcript", err)
+		for _, m := range msgs {
+			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, substr) {
+				return msgs
+			}
+		}
+		if progressFn != nil {
+			cur := progressFn()
+			if cur != lastProgress {
+				lastProgress = cur
+				lastProgressAt = time.Now()
+			} else if stallLimit > 0 && time.Since(lastProgressAt) > stallLimit {
+				t.Fatalf("no-progress stall waiting for %q in session %s: progress=%d stalled_for=%s elapsed=%s messages=%d lastRecall={%s}",
+					substr, sessID, cur, time.Since(lastProgressAt).Round(time.Millisecond),
+					time.Since(start).Round(time.Millisecond), len(msgs), lastRecallDiagnostic(msgs))
+			}
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	msgs, _ := h.Store.Transcript.GetMessages(ctx, sessID)
+	cur := -1
+	if progressFn != nil {
+		cur = progressFn()
+	}
+	t.Fatalf("timed out waiting for assistant text %q in session %s (progress=%d elapsed=%s messages=%d)",
+		substr, sessID, cur, time.Since(start).Round(time.Millisecond), len(msgs))
+	return nil
+}
+
 // hasCompletedRecallWithHiddenValue requires an explicitly Completed recall
 // tool result containing BOTH a hidden sentinel (present only in the original
 // file read, never in prompts/queries/checkpoints) AND its source file hint.
@@ -214,6 +258,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		totalCacheReads := 0
 		sawHiddenInActiveTurn2 := false
 		sawHiddenEvictedBeforeRecall := false
+		var finalTurnWire []byte
 		var attempts []ObservedWireAttempt
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -230,6 +275,9 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			if prod == modelcall.ProducerCoordinator {
 				coordCalls++
 				totalCacheReads += res.Bins.Read
+				if coordCalls == totalCalls {
+					finalTurnWire = append([]byte(nil), raw...)
+				}
 			}
 			n := coordCalls
 			if prod == modelcall.ProducerCoordinator && n == 2 && strings.Contains(string(raw), hiddenSentinel) {
@@ -275,8 +323,13 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 					},
 				}}, "")
 			case n == totalCalls-1:
-				// Step 2 of recall: fetch full recorded tool body by matched message_id.
-				msgID := extractRecallToolMessageID(raw)
+				// Step 2 of recall: fetch full recorded tool body using returned
+				// message_id and source_seq (without search).
+				msgID, sourceSeq, tErr := extractRecallToolTarget(raw)
+				if tErr != nil {
+					http.Error(w, tErr.Error(), http.StatusBadRequest)
+					return
+				}
 				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, []openAIToolCallSpec{{
 					ID:   fmt.Sprintf("call_impl_recall_rec_%03d", n),
 					Name: "recall",
@@ -284,6 +337,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 						"history": map[string]any{
 							"through_ord": 900,
 							"message_id":  msgID,
+							"source_seq":  sourceSeq,
 							"format":      "record",
 							"body_runes":  2000,
 						},
@@ -340,13 +394,18 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Run the 300-call sustained implementation inspection and recall ImplAnchor001.")
 		testutil.FailErr(t, "submit prompt", err)
 
-		msgs := waitForAssistantText(t, ctx, h, sess.ID, "Implementation 300-call sweep complete", 5*time.Minute)
+		msgs := waitForAssistantTextWithProgress(t, ctx, h, sess.ID, "Implementation 300-call sweep complete", 5*time.Minute, 30*time.Second, func() int {
+			mu.Lock()
+			defer mu.Unlock()
+			return coordCalls
+		})
 
 		mu.Lock()
 		observed := append([]ObservedWireAttempt(nil), attempts...)
 		reads := totalCacheReads
 		inTurn2 := sawHiddenInActiveTurn2
 		evicted := sawHiddenEvictedBeforeRecall
+		wireFinal := append([]byte(nil), finalTurnWire...)
 		mu.Unlock()
 
 		if !inTurn2 {
@@ -357,6 +416,10 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		}
 		if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "mod001.go") {
 			t.Fatalf("implementation_long expected Completed recall tool result recovering hidden sentinel %q with source mod001.go (lastRecall={%s})",
+				hiddenSentinel, lastRecallDiagnostic(msgs))
+		}
+		if _, ok := verifyOpenAIWireToolPairing(wireFinal, "recall", hiddenSentinel); !ok {
+			t.Fatalf("implementation_long final coordinator wire request did not carry paired recall result with %q (lastRecall={%s})",
 				hiddenSentinel, lastRecallDiagnostic(msgs))
 		}
 		if reads == 0 {
@@ -398,10 +461,10 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 	})
 
 	t.Run("implementation_long/1m_explicit/supplemental_in_workload_above_auto_cap", func(t *testing.T) {
-		// Supplemental 39-send explicit 1M window proof: drives real workspace reads
+		// Supplemental 38-send explicit 1M window proof: drives real workspace reads
 		// inside a host session until the real host-assembled transcript crosses
 		// cfg.MaxLiveBudgetTokens (196608) DURING the workload itself.
-		const readTurns = 36
+		const readTurns = 35
 		const totalCalls = readTurns + 3
 		const hiddenSentinel = "HIDDEN_SENTINEL_1M_5519"
 		t0 := time.Date(2026, 12, 13, 15, 30, 0, 0, time.UTC)
@@ -414,6 +477,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		var mu sync.Mutex
 		coordCalls := 0
 		totalCacheReads := 0
+		var finalTurnWire []byte
 		var attempts []ObservedWireAttempt
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -430,6 +494,9 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			if prod == modelcall.ProducerCoordinator {
 				coordCalls++
 				totalCacheReads += res.Bins.Read
+				if coordCalls == totalCalls {
+					finalTurnWire = append([]byte(nil), raw...)
+				}
 			}
 			n := coordCalls
 			attempts = append(attempts, ObservedWireAttempt{
@@ -468,7 +535,11 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 					},
 				}}, "")
 			case n == readTurns+2:
-				msgID := extractRecallToolMessageID(raw)
+				msgID, sourceSeq, tErr := extractRecallToolTarget(raw)
+				if tErr != nil {
+					http.Error(w, tErr.Error(), http.StatusBadRequest)
+					return
+				}
 				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, []openAIToolCallSpec{{
 					ID:   fmt.Sprintf("call_1m_recall_rec_%02d", n),
 					Name: "recall",
@@ -476,6 +547,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 						"history": map[string]any{
 							"through_ord": 200,
 							"message_id":  msgID,
+							"source_seq":  sourceSeq,
 							"format":      "record",
 							"body_runes":  2000,
 						},
@@ -510,7 +582,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		workspaceDir := t.TempDir()
 		testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(workspaceDir, "pkg"), 0o700))
 		fillerLine := "// sustained explicit-window verification evidence line for host transcript accumulation\n"
-		filler := strings.Repeat(fillerLine, 290)
+		filler := strings.Repeat(fillerLine, 310)
 		for i := 1; i <= readTurns; i++ {
 			hiddenLine := ""
 			if i == 1 {
@@ -540,7 +612,12 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		mu.Lock()
 		observed := append([]ObservedWireAttempt(nil), attempts...)
 		reads := totalCacheReads
+		wireFinal := append([]byte(nil), finalTurnWire...)
 		mu.Unlock()
+		if _, ok := verifyOpenAIWireToolPairing(wireFinal, "recall", hiddenSentinel); !ok {
+			t.Fatalf("1m_explicit final coordinator wire request did not carry paired recall result with %q (lastRecall={%s})",
+				hiddenSentinel, lastRecallDiagnostic(msgs))
+		}
 		if reads == 0 {
 			t.Fatal("1m_explicit expected warm prompt-cache reads")
 		}
@@ -749,10 +826,16 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 			switch prod {
 			case modelcall.ProducerCoordinator:
 				if n == 1 {
+					taskA := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_a.go and report WorkerAnchorA.")
+					taskA["name"] = "worker-a"
+					taskB := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_b.go and report WorkerAnchorB.")
+					taskB["name"] = "worker-b"
+					taskC := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_c.go and report WorkerAnchorC.")
+					taskC["name"] = "worker-c"
 					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, []openAIToolCallSpec{
-						{ID: "call_wf_a", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_a.go and report WorkerAnchorA.")},
-						{ID: "call_wf_b", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_b.go and report WorkerAnchorB.")},
-						{ID: "call_wf_c", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_c.go and report WorkerAnchorC.")},
+						{ID: "call_wf_a", Name: "task", Args: taskA},
+						{ID: "call_wf_b", Name: "task", Args: taskB},
+						{ID: "call_wf_c", Name: "task", Args: taskC},
 					}, "")
 				} else {
 					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, nil, "Worker fanout complete across 3 distinct researcher workers.")
@@ -828,7 +911,11 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		testutil.FailErr(t, "write worker_c.go", os.WriteFile(filepath.Join(workspaceDir, "worker_c.go"), []byte("package wf\n\nfunc WorkerAnchorC() string { return \"HIDDEN_WORKER_C_9303\" }\n"), 0o600))
 		testutil.FailErr(t, "write worker_extra.go", os.WriteFile(filepath.Join(workspaceDir, "worker_extra.go"), []byte("package wf\n\nfunc WorkerExtra() string { return \"extra\" }\n"), 0o600))
 
+		// Use explicit Agent mode + Build posture because Ask mode omits the
+		// `task` tool from the coordinator surface (causing peak=0 fanout).
+		agentMode := api.SessionModeAgent
 		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{
+			Mode:       &agentMode,
 			Posture:    api.SessionPostureBuild,
 			ProviderID: client.providerID,
 			Model:      client.modelID,
@@ -874,7 +961,11 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 			select {
 			case <-overlapAchieved:
 			default:
-				t.Fatalf("worker_fanout overlap barrier was never closed by a second distinct worker (peak=%d)", peak)
+				var workerRows, jobRows int
+				_ = h.DB.QueryRowContext(ctx, "SELECT count(*) FROM workers WHERE session_id = ?", sess.ID).Scan(&workerRows)
+				_ = h.DB.QueryRowContext(ctx, "SELECT count(*) FROM worker_jobs WHERE parent_session_id = ?", sess.ID).Scan(&jobRows)
+				t.Fatalf("worker_fanout overlap barrier was never closed by a second distinct worker (peak=%d workers=%d worker_jobs=%d attempts=%d)",
+					peak, workerRows, jobRows, len(observed))
 			}
 		}
 		return observed, reads, gotJobSends, gotJobPayloads, peak
@@ -956,6 +1047,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 	var mu sync.Mutex
 	coordCalls := 0
 	firstPostRestartRead := 0
+	var finalTurnWire []byte
 	var attempts []ObservedWireAttempt
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -971,6 +1063,9 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 		mu.Lock()
 		if prod == modelcall.ProducerCoordinator {
 			coordCalls++
+			if coordCalls == totalCalls {
+				finalTurnWire = append([]byte(nil), raw...)
+			}
 		}
 		n := coordCalls
 		if prod == modelcall.ProducerCoordinator && n == restartCall+1 {
@@ -1021,7 +1116,11 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 				},
 			}}, "")
 		case n == totalCalls-1:
-			msgID := extractRecallToolMessageID(raw)
+			msgID, sourceSeq, tErr := extractRecallToolTarget(raw)
+			if tErr != nil {
+				http.Error(w, tErr.Error(), http.StatusBadRequest)
+				return
+			}
 			writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
 				ID:   fmt.Sprintf("call_r150_recall_rec_%03d", n),
 				Name: "recall",
@@ -1029,6 +1128,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 					"history": map[string]any{
 						"through_ord": 900,
 						"message_id":  msgID,
+						"source_seq":  sourceSeq,
 						"format":      "record",
 						"body_runes":  2000,
 					},
@@ -1087,7 +1187,11 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 		_, err = h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Inspect modules 001..149 and checkpoint at call 150.")
 		testutil.FailErr(t, "submit boot 1 prompt", err)
 
-		waitForAssistantText(t, ctx, h1, sessID, "Pre-restart checkpoint at call 150", 3*time.Minute)
+		waitForAssistantTextWithProgress(t, ctx, h1, sessID, "Pre-restart checkpoint at call 150", 3*time.Minute, 30*time.Second, func() int {
+			mu.Lock()
+			defer mu.Unlock()
+			return coordCalls
+		})
 		mu.Lock()
 		gotBoot1 := coordCalls
 		mu.Unlock()
@@ -1130,7 +1234,11 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 	_, err := h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Continue after restart at call 150, inspect modules 151..298, and recall RestartAnchor001.")
 	testutil.FailErr(t, "submit boot 2 prompt", err)
 
-	msgs := waitForAssistantText(t, ctx, h2, sessID, "Post-restart 300-call session complete", 3*time.Minute)
+	msgs := waitForAssistantTextWithProgress(t, ctx, h2, sessID, "Post-restart 300-call session complete", 3*time.Minute, 30*time.Second, func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return coordCalls
+	})
 	if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "mod001.go") {
 		t.Fatalf("restart_mid_session expected Completed post-restart recall recovering Boot 1 hidden sentinel %q with source mod001.go (lastRecall={%s})",
 			hiddenSentinel, lastRecallDiagnostic(msgs))
@@ -1139,7 +1247,12 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 	mu.Lock()
 	observed := append([]ObservedWireAttempt(nil), attempts...)
 	firstReadAfterRestart := firstPostRestartRead
+	wireFinal := append([]byte(nil), finalTurnWire...)
 	mu.Unlock()
+	if _, ok := verifyOpenAIWireToolPairing(wireFinal, "recall", hiddenSentinel); !ok {
+		t.Fatalf("restart_mid_session final coordinator wire request did not carry paired recall result with %q (lastRecall={%s})",
+			hiddenSentinel, lastRecallDiagnostic(msgs))
+	}
 
 	if firstReadAfterRestart == 0 {
 		t.Fatal("restart_mid_session expected the VERY FIRST post-boot dispatch (call 151) to hit the retained warm provider cache prefix")

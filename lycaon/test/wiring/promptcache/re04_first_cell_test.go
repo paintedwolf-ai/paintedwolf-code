@@ -680,59 +680,97 @@ func verifyOpenAIWireToolPairing(raw []byte, expectedToolName, expectedAnchor st
 	return "", false
 }
 
-// extractRecallToolMessageID decodes the latest role="tool" recall index
-// response from an outbound OpenAI-compat request and returns the matched
-// tool message_id for step-2 record recovery.
-func extractRecallToolMessageID(raw []byte) string {
+// extractRecallToolTarget locates the latest assistant `recall` tool call in
+// an outbound OpenAI-compat request, reads its exact paired role="tool" index
+// response, and extracts the unambiguous tool entry's record_request
+// (message_id, source_seq). Absent or ambiguous coordinates fail explicitly.
+func extractRecallToolTarget(raw []byte) (string, int64, error) {
 	var wire struct {
 		Messages []struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
+			Role       string          `json:"role"`
+			Content    json.RawMessage `json:"content"`
+			ToolCallID string          `json:"tool_call_id"`
+			ToolCalls  []struct {
+				ID       string `json:"id"`
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			} `json:"tool_calls"`
 		} `json:"messages"`
 	}
 	if err := json.Unmarshal(raw, &wire); err != nil {
-		return ""
+		return "", 0, fmt.Errorf("decode recall wire request: %w", err)
 	}
+	var recallCallID string
 	for i := len(wire.Messages) - 1; i >= 0; i-- {
-		if wire.Messages[i].Role != "tool" {
+		if wire.Messages[i].Role != "assistant" {
 			continue
 		}
-		var text string
-		if err := json.Unmarshal(wire.Messages[i].Content, &text); err != nil {
-			text = string(wire.Messages[i].Content)
-		}
-		start := strings.Index(text, "{")
-		if start < 0 {
-			continue
-		}
-		var payload struct {
-			History *struct {
-				Entries []struct {
-					MessageID string `json:"message_id"`
-					Role      string `json:"role"`
-				} `json:"entries"`
-			} `json:"history"`
-		}
-		if err := json.Unmarshal([]byte(text[start:]), &payload); err != nil || payload.History == nil {
-			continue
-		}
-		fallback := ""
-		for _, e := range payload.History.Entries {
-			if e.MessageID == "" {
-				continue
-			}
-			if e.Role == "tool" {
-				return e.MessageID
-			}
-			if fallback == "" {
-				fallback = e.MessageID
+		for _, tc := range wire.Messages[i].ToolCalls {
+			if tc.Function.Name == "recall" && tc.ID != "" {
+				recallCallID = tc.ID
+				break
 			}
 		}
-		if fallback != "" {
-			return fallback
+		if recallCallID != "" {
+			break
 		}
 	}
-	return ""
+	if recallCallID == "" {
+		return "", 0, fmt.Errorf("no prior assistant recall tool call found on wire")
+	}
+	var pairedContent string
+	foundPaired := false
+	for i := len(wire.Messages) - 1; i >= 0; i-- {
+		m := wire.Messages[i]
+		if m.Role != "tool" || m.ToolCallID != recallCallID {
+			continue
+		}
+		if err := json.Unmarshal(m.Content, &pairedContent); err != nil {
+			pairedContent = string(m.Content)
+		}
+		foundPaired = true
+		break
+	}
+	if !foundPaired {
+		return "", 0, fmt.Errorf("no paired role=tool result for recall call_id %q", recallCallID)
+	}
+	start := strings.Index(pairedContent, "{")
+	if start < 0 {
+		return "", 0, fmt.Errorf("paired recall result for %q has no JSON payload", recallCallID)
+	}
+	var payload struct {
+		History *struct {
+			Entries []struct {
+				Role   string `json:"role"`
+				Record *struct {
+					MessageID string `json:"message_id"`
+					SourceSeq int64  `json:"source_seq"`
+				} `json:"record_request"`
+			} `json:"entries"`
+		} `json:"history"`
+	}
+	if err := json.Unmarshal([]byte(pairedContent[start:]), &payload); err != nil || payload.History == nil {
+		return "", 0, fmt.Errorf("decode paired recall history payload for %q: %v", recallCallID, err)
+	}
+	type coord struct {
+		id  string
+		seq int64
+	}
+	var matches []coord
+	for _, e := range payload.History.Entries {
+		if e.Role != "tool" || e.Record == nil || e.Record.MessageID == "" || e.Record.SourceSeq <= 0 {
+			continue
+		}
+		matches = append(matches, coord{id: e.Record.MessageID, seq: e.Record.SourceSeq})
+	}
+	if len(matches) == 0 {
+		return "", 0, fmt.Errorf("absent tool record_request coordinates in recall index result (%d entries)", len(payload.History.Entries))
+	}
+	if len(matches) > 1 {
+		return "", 0, fmt.Errorf("ambiguous tool record_request coordinates in recall index result (%d matching tool entries)", len(matches))
+	}
+	return matches[0].id, matches[0].seq, nil
 }
 
 // TestPC03RE04HostSmokeAndNegativeControl boots the real RE04 ServeApp host via
@@ -1000,6 +1038,7 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 	var mu sync.Mutex
 	coordCallNum := 0
 	totalCacheReads := 0
+	var finalTurnWire []byte
 	var attempts []ObservedWireAttempt
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1016,6 +1055,9 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 		if prod == modelcall.ProducerCoordinator {
 			coordCallNum++
 			totalCacheReads += res.Bins.Read
+			if coordCallNum == cell.ExpectedCoordinatorSends {
+				finalTurnWire = append([]byte(nil), raw...)
+			}
 		}
 		n := coordCallNum
 		attempts = append(attempts, ObservedWireAttempt{
@@ -1046,12 +1088,18 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 				},
 			}, "")
 		} else if n == cell.ExpectedCoordinatorSends-1 {
-			// Step 2 of offered `recall` recovery: fetch full recorded tool body by message_id.
-			msgID := extractRecallToolMessageID(raw)
+			// Step 2 of offered `recall` recovery: fetch full recorded tool body
+			// using returned message_id and source_seq (without search).
+			msgID, sourceSeq, tErr := extractRecallToolTarget(raw)
+			if tErr != nil {
+				http.Error(w, tErr.Error(), http.StatusBadRequest)
+				return
+			}
 			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, fmt.Sprintf("call_re04_40_recall_rec_%02d", n), "recall", map[string]any{
 				"history": map[string]any{
 					"through_ord": 200,
 					"message_id":  msgID,
+					"source_seq":  sourceSeq,
 					"format":      "record",
 					"body_runes":  2000,
 				},
@@ -1157,7 +1205,12 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 	mu.Lock()
 	observed := append([]ObservedWireAttempt(nil), attempts...)
 	reads := totalCacheReads
+	wireFinal := append([]byte(nil), finalTurnWire...)
 	mu.Unlock()
+
+	if _, ok := verifyOpenAIWireToolPairing(wireFinal, "recall", "HIDDEN_SENTINEL_REV_6183"); !ok {
+		t.Fatalf("re04-40call final coordinator wire request did not carry paired recall result with HIDDEN_SENTINEL_REV_6183 (lastRecall={%s})", lastRecallDiag)
+	}
 
 	if reads < cell.MinCacheReadTokens {
 		t.Fatalf("re04-40call expected warm prompt-cache reads >= %d, got %d", cell.MinCacheReadTokens, reads)
