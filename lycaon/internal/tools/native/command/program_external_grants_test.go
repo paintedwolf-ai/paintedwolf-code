@@ -569,7 +569,7 @@ func (m *venvPauseCheckpointMgr) PollCheckpoint(_ context.Context, id string) (*
 	}, nil
 }
 
-func runBarePythonVenvApprovalCase(t *testing.T, mutateOnPause bool) (command.ProgramOutcome, error, int64, int) {
+func runBarePythonVenvApprovalCase(t *testing.T, mutateOnPause bool) (command.ProgramOutcome, int64, int, error) {
 	t.Helper()
 	f := newProgramFixture(t)
 	baseDir := t.TempDir()
@@ -616,12 +616,12 @@ func runBarePythonVenvApprovalCase(t *testing.T, mutateOnPause bool) (command.Pr
 	if callErr == nil {
 		outcome = decodeOutcome(t, raw)
 	}
-	return outcome, callErr, mgr.checkpoints.Load(), countLinesFile(t, countFile)
+	return outcome, mgr.checkpoints.Load(), countLinesFile(t, countFile), callErr
 }
 
 func TestPythonBareStageApprovalPauseResume(t *testing.T) {
 	t.Run("unchanged positive control resumes and executes once", func(t *testing.T) {
-		outcome, err, checkpoints, launches := runBarePythonVenvApprovalCase(t, false)
+		outcome, checkpoints, launches, err := runBarePythonVenvApprovalCase(t, false)
 		testutil.FailErr(t, "unchanged bare python approval resume", err)
 		if checkpoints < 1 || outcome.Status != 0 || strings.TrimSpace(outcome.Stdout) != "Python 3.13.99" || launches != 1 {
 			t.Fatalf("positive control failed: checkpoints=%d launches=%d outcome=%+v", checkpoints, launches, outcome)
@@ -629,7 +629,7 @@ func TestPythonBareStageApprovalPauseResume(t *testing.T) {
 	})
 
 	t.Run("changed admission during approval pause leaves zero effects", func(t *testing.T) {
-		outcome, err, checkpoints, launches := runBarePythonVenvApprovalCase(t, true)
+		outcome, checkpoints, launches, err := runBarePythonVenvApprovalCase(t, true)
 		if checkpoints < 1 {
 			t.Fatal("expected real approval checkpoint for bare python stage")
 		}

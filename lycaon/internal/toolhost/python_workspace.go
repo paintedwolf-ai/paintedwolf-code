@@ -21,7 +21,7 @@ import (
 
 // buildPythonRoots preserves logical root IDs and labels while addressing the
 // same physical view as command. Worker writes go to the worker branch.
-func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, readOnly bool) ([]pythondocuments.HostRootConfig, []pythondocuments.RootSpec) {
+func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, toolName string, readOnly bool) ([]pythondocuments.HostRootConfig, []pythondocuments.RootSpec) {
 	roots := make([]pythondocuments.HostRootConfig, 0, len(tc.Source.Roots))
 	specs := make([]pythondocuments.RootSpec, 0, len(tc.Source.Roots))
 	active, _ := projectroot.ActiveRoot(tc.Source.Roots, tc.Source.ActiveRootID)
@@ -41,7 +41,7 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 		if label == "" {
 			label = root.ID
 		}
-		roots = append(roots, bindPythonRootPolicy(ctx, boundary, tc, pythondocuments.HostRootConfig{
+		roots = append(roots, bindPythonRootPolicy(ctx, boundary, tc, toolName, pythondocuments.HostRootConfig{
 			ID: root.ID, Branch: branch.String(), Dir: dir, ReadOnly: readOnly,
 		}))
 		specs = append(specs, pythondocuments.RootSpec{
@@ -110,7 +110,7 @@ func resolvePythonGuestPath(tc tools.ToolContext, raw string, forScript bool) (s
 	if matched {
 		if err != nil {
 			if forScript {
-				return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
+				return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "command"})
 			}
 			return "", &toolrejection.ToolReject{Code: "CWD_OUT_OF_SCOPE", Data: map[string]any{"cwd": raw}}
 		}
@@ -225,7 +225,10 @@ func formatGuestRootPath(label, rel string, forScript bool) string {
 }
 
 // bindPythonRootPolicy applies the same profile and project boundary as Command.
-func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, config pythondocuments.HostRootConfig) pythondocuments.HostRootConfig {
+func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, toolName string, config pythondocuments.HostRootConfig) pythondocuments.HostRootConfig {
+	if strings.TrimSpace(toolName) == "" {
+		toolName = "command"
+	}
 	root := config.Dir
 	profile := tc.ProfileID()
 	canonicalRoot := fspath.CanonicalPath(root)
@@ -278,7 +281,7 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 		scopeRel := filepath.ToSlash(filepath.Join(scopePrefix, rootRel))
 		if write {
 			if boundary != nil {
-				if err := native.AssertToolWriteScope(authorityCtx, boundary, tc, scopeRoot, scopeRel, scopeRel, "python"); err != nil {
+				if err := native.AssertToolWriteScope(authorityCtx, boundary, tc, scopeRoot, scopeRel, scopeRel, toolName); err != nil {
 					return err
 				}
 			}

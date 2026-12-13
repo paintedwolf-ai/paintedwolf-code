@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/platform"
-	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -362,51 +361,81 @@ func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
 	testutil.FailErr(t, "load schema", err)
 	registry, err := tools.NewCatalogRegistry(schemas)
 	testutil.FailErr(t, "create registry", err)
-	err = registry.Register("python", func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil })
-	testutil.FailErr(t, "register Python", err)
-	const secrets = "In os.environ, secret references resolve in requests calls."
-	base := schemas.Tools["python"].Description
-	if strings.Contains(base, secrets) {
-		t.Fatal("base Python schema exposes managed secret guidance")
+	err = registry.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil })
+	testutil.FailErr(t, "register command", err)
+	secretsClause := strings.TrimSpace(schemas.Tools["command"].DescriptionEffects["python_resolves_secrets"])
+	if secretsClause == "" {
+		t.Fatal("command schema missing python_resolves_secrets description effect")
 	}
-	for _, missing := range []string{"none", "offer", "runtime", "resolver", "project", "ask", "mutation", "network", "read-only", "read-scope-with-branch", "worker-without-branch", "write-worker"} {
-		t.Run(missing, func(t *testing.T) {
-			classes := []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly}
-			if missing != "mutation" {
-				classes = append(classes, toolcontract.CommandMutation)
+	if strings.Contains(schemas.Tools["command"].Description, secretsClause) {
+		t.Fatal("base command schema exposes managed secret guidance")
+	}
+	cases := []struct {
+		name            string
+		offered         bool
+		offer           *toolcontract.CommandPythonOfferView
+		wantSecretPart  bool
+		wantImportsPart bool
+	}{
+		{
+			name:    "unoffered",
+			offered: false,
+		},
+		{
+			name:    "no_python_offer",
+			offered: true,
+		},
+		{
+			name:    "bundled_without_secrets",
+			offered: true,
+			offer: &toolcontract.CommandPythonOfferView{
+				BundledAvailable: true,
+				PublicImports:    []string{"json", "requests"},
+			},
+			wantImportsPart: true,
+		},
+		{
+			name:    "bundled_with_secrets",
+			offered: true,
+			offer: &toolcontract.CommandPythonOfferView{
+				BundledAvailable: true,
+				ResolvesSecrets:  true,
+				PublicImports:    []string{"json", "requests"},
+			},
+			wantSecretPart:  true,
+			wantImportsPart: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			classes := []toolcontract.CommandEffectClass{
+				toolcontract.CommandReadOnly,
+				toolcontract.CommandMutation,
+				toolcontract.CommandNetworkEgress,
 			}
-			if missing != "network" {
-				classes = append(classes, toolcontract.CommandNetworkEgress)
-			}
-			policy := pythonOfferPolicy{fixedEffectsPolicy: fixedEffectsPolicy{effects: effectsOf(t, classes...)}, offered: missing != "offer"}
+			policy := pythonOfferPolicy{fixedEffectsPolicy: fixedEffectsPolicy{effects: effectsOf(t, classes...)}, offered: tc.offered}
 			exec := toolexecution.NewExecutor(policy, registry, "implement")
-			exec.Metadata.SetPythonAvailability(func() bool { return missing != "runtime" })
-			if missing != "resolver" {
-				exec.Secrets.SetSecretResolver(new(secretcap.Service))
-			}
-			source := toolcontract.PythonSource{
-				ReadOnly: missing == "read-only" || missing == "read-scope-with-branch",
-				Worker:   missing == "read-scope-with-branch" || missing == "worker-without-branch" || missing == "write-worker",
-				OnBranch: missing == "read-scope-with-branch" || missing == "write-worker",
-			}
-			session := toolcontract.PythonSession{HasProject: missing != "project", AskMode: missing == "ask", Source: source}
-			metas, err := exec.Metadata.List(t.Context(), platform.ToolFilter{ProfileID: "implement", PythonSession: session})
+			metas, err := exec.Metadata.List(t.Context(), platform.ToolFilter{
+				ProfileID:   "implement",
+				PythonOffer: tc.offer,
+			})
 			testutil.FailErr(t, "list tool schema", err)
-			if missing == "offer" {
+			if !tc.offered {
 				if len(metas) != 0 {
-					t.Fatal("unoffered Python schema published")
+					t.Fatal("unoffered command schema published")
 				}
 				return
 			}
-			if len(metas) != 1 || metas[0].Name != "python" {
-				t.Fatal("expected Python schema")
+			if len(metas) != 1 || metas[0].Name != "command" {
+				t.Fatalf("expected command schema, got %+v", metas)
 			}
-			wantDescription := base
-			if missing == "none" || missing == "write-worker" {
-				wantDescription += " " + secrets
+			hasSecret := slices.Contains(metas[0].DescriptionParts, "python_resolves_secrets")
+			if hasSecret != tc.wantSecretPart {
+				t.Fatalf("python_resolves_secrets part = %t, want %t (parts=%v)", hasSecret, tc.wantSecretPart, metas[0].DescriptionParts)
 			}
-			if metas[0].Description != wantDescription {
-				t.Fatalf("Python description = %q, want %q", metas[0].Description, wantDescription)
+			hasImports := slices.Contains(metas[0].DescriptionParts, "bundled_python_public_imports")
+			if hasImports != tc.wantImportsPart {
+				t.Fatalf("bundled_python_public_imports part = %t, want %t (parts=%v)", hasImports, tc.wantImportsPart, metas[0].DescriptionParts)
 			}
 		})
 	}

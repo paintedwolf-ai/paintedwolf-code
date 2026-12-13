@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"sync"
 	"time"
@@ -259,7 +260,7 @@ func (p *PortablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 			rootID = "default"
 		}
 		root := pythondocuments.HostRootConfig{ID: rootID, Dir: cmdReq.RootPath, ReadOnly: req.ReadOnly}
-		req.Roots = []pythondocuments.HostRootConfig{bindPythonRootPolicy(ctx, boundary, cmdReq.ToolCtx, root)}
+		req.Roots = []pythondocuments.HostRootConfig{bindPythonRootPolicy(ctx, boundary, cmdReq.ToolCtx, initiatingTool, root)}
 		req.RootSpecs = []pythondocuments.RootSpec{{
 			ID:       rootID,
 			Label:    rootID,
@@ -275,12 +276,9 @@ func (p *PortablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	}
 	recordCommandPythonPlaces(cmdReq.ToolCtx.Effects.Out, resp)
 	recordCommandPythonRuntimeFact(cmdReq.ToolCtx.Effects.Out, cmdReq, resp)
-	stopCode := ""
-	if resp.Stop != nil {
-		stopCode = string(resp.Stop.Code)
-	}
-	statePythonCardFactsWithCode(cmdReq.ToolCtx.Effects.Out, resp, stopCode)
-	return commandPythonResponseFromTool(resp), nil
+	out := commandPythonResponseFromTool(resp)
+	statePythonCardFactsWithCode(cmdReq.ToolCtx.Effects.Out, resp, out.StopCode)
+	return out, nil
 }
 
 func recordCommandPythonRuntimeFact(out *tools.ToolInvocationOut, cmdReq command.PythonExecutionRequest, resp *portablepython.ToolResponse) {
@@ -390,8 +388,59 @@ func commandPythonResponseFromTool(resp *portablepython.ToolResponse) command.Py
 		out.Redirects = resp.Stop.Redirects
 		out.RedirectSecretReferences = resp.Stop.RedirectSecretReferences
 		out.SecretRequestPosition = resp.Stop.SecretRequestPosition
+	} else if code, msg := commandPythonSettlementStop(resp); code != "" {
+		out.StopCode = code
+		out.StopMsg = msg
+		out.BeforeEffect = false
+		if resp.Settlement != nil {
+			out.SettlementPublishedCount = len(resp.Settlement.Published)
+		}
 	}
 	return out
+}
+
+func commandPythonSettlementStop(resp *portablepython.ToolResponse) (string, string) {
+	if resp == nil || resp.Stop != nil {
+		return "", ""
+	}
+	hasSettlementFailure := resp.Settlement != nil && (resp.Settlement.PartialFailure != nil ||
+		strings.TrimSpace(resp.Settlement.PartialFailureError) != "" ||
+		len(resp.Settlement.Conflicts) > 0)
+	if !hasSettlementFailure && !(resp.ExitCode == 0 && !resp.CleanCompletion) {
+		return "", ""
+	}
+	reason := ""
+	if resp.Settlement != nil {
+		reason = strings.TrimSpace(resp.Settlement.PartialFailureError)
+		if len(resp.Settlement.Conflicts) > 0 {
+			if reason == "" {
+				reason = "staged workspace write conflicted with concurrent file modification"
+			}
+			return "COMMAND_REVISION_CONFLICT", reason
+		}
+		if resp.Settlement.PartialFailure != nil {
+			if reject := toolrejection.AsToolReject(resp.Settlement.PartialFailure); reject != nil && reject.Code != "" {
+				if reason == "" {
+					reason = reject.Error()
+				}
+				return reject.Code, reason
+			}
+			if errors.Is(resp.Settlement.PartialFailure, fs.ErrPermission) || errors.Is(resp.Settlement.PartialFailure, pythonruntime.ErrnoEROFS) {
+				if reason == "" {
+					reason = resp.Settlement.PartialFailure.Error()
+				}
+				return "WRITE_PATH_DENIED", reason
+			}
+			if reason == "" {
+				reason = resp.Settlement.PartialFailure.Error()
+			}
+			return "TOOL_OWNER_FAILED", reason
+		}
+	}
+	if reason == "" {
+		reason = "python workspace settlement did not complete cleanly"
+	}
+	return "TOOL_OWNER_FAILED", reason
 }
 
 func recordDirectPythonPlaces(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse) {
@@ -465,7 +514,7 @@ func buildPortablePythonRequest(
 		AllowNetworkEgress: allowedEffects.Allows(pyEffectNetwork),
 		AllowExternalExec:  allowedEffects.Allows(pyEffectExternalExec),
 	}
-	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, readOnly)
+	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, initiatingTool, readOnly)
 
 	var mutationDoor pythondocuments.MutationDoor
 	if len(roots) > 0 {
@@ -630,7 +679,15 @@ func registerCommandToolsWithPython(
 	*commandTool = &command.CommandTool{Runner: runner, Boundary: boundary, FailureTracker: ft, Programs: programs}
 	*verifyTool = &native.VerifyTool{Programs: programs, Inputs: native.ExecutionRevisions{Boundary: boundary}}
 	*commandOutputTool = &command.CommandOutputTool{}
-	*commandStopTool = &command.CommandStopTool{}
+	*commandStopTool = &command.CommandStopTool{
+		StopPythonPreview: func(ctx context.Context, sessionID, handle string) error {
+			svc, _, _, _ := pyHandler.snapshot()
+			if svc == nil {
+				return fmt.Errorf("%w: portable python service is not configured", pythonadmission.ErrPreviewJobNotFound)
+			}
+			return svc.StopPreviewJobForSession(ctx, sessionID, handle)
+		},
+	}
 	if err := reg.Register("command", (*commandTool).Run); err != nil {
 		return err
 	}

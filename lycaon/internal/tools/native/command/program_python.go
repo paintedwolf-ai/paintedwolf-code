@@ -125,6 +125,7 @@ type PythonExecutionResponse struct {
 	StopMsg                  string
 	RedirectSecretReferences []string
 	SecretRequestPosition    string
+	SettlementPublishedCount int
 }
 
 // PythonIncompleteStreamError reports that a Portable Python stage's stdout or
@@ -387,6 +388,9 @@ func pythonStopRejection(
 	if resp.SecretRequestPosition != "" {
 		facts["secret_request_position"] = resp.SecretRequestPosition
 	}
+	if resp.SettlementPublishedCount > 0 {
+		facts["published_count"] = resp.SettlementPublishedCount
+	}
 	result := refusedResult(resp.StopCode)
 	result.EffectCertainty = effectCertainty
 	result.Evidence = evidence
@@ -460,11 +464,8 @@ func stageWriteFailureResult(werr error, effectCertainty toolcontract.EffectCert
 	}
 }
 
-// BoundPythonInvocation aliases commandprogram.BoundPythonInvocation.
-type BoundPythonInvocation = commandprogram.BoundPythonInvocation
-
 // BindPythonArgv binds a `python` or `python3` argv via commandprogram.BindPythonArgv.
-func BindPythonArgv(argv []string) (BoundPythonInvocation, error) {
+func BindPythonArgv(argv []string) (commandprogram.BoundPythonInvocation, error) {
 	bound, err := commandprogram.BindPythonArgv(argv)
 	if err != nil {
 		var pyErr *commandprogram.PythonArgvError
@@ -476,9 +477,9 @@ func BindPythonArgv(argv []string) (BoundPythonInvocation, error) {
 			if pyErr.Option != "" {
 				data["option"] = pyErr.Option
 			}
-			return BoundPythonInvocation{}, toolrejection.RejectInvalidArguments(pyErr.Code, data)
+			return commandprogram.BoundPythonInvocation{}, toolrejection.RejectInvalidArguments(pyErr.Code, data)
 		}
-		return BoundPythonInvocation{}, err
+		return commandprogram.BoundPythonInvocation{}, err
 	}
 	return bound, nil
 }
@@ -568,7 +569,7 @@ type pythonRoutingState struct {
 	runner       PythonRunner
 	launchLookup func(string, lycexec.ExecOpts) (string, error)
 	runtime      string
-	activeVenv   *activePythonVenv
+	activeVenv   *commandprogram.ActivePythonVenv
 }
 
 func newPythonRoutingState(runner PythonRunner, launchLookup func(string, lycexec.ExecOpts) (string, error), runtime string, tc tools.ToolContext) pythonRoutingState {
@@ -580,10 +581,7 @@ func newPythonRoutingState(runner PythonRunner, launchLookup func(string, lycexe
 	}
 }
 
-type activePythonVenv = commandprogram.ActivePythonVenv
-type matchedActiveVenv = commandprogram.MatchedActiveVenv
-
-func captureActivePythonVenv(lookupEnv func(string) (string, bool), tc tools.ToolContext) *activePythonVenv {
+func captureActivePythonVenv(lookupEnv func(string) (string, bool), tc tools.ToolContext) *commandprogram.ActivePythonVenv {
 	roots := make([]string, 0, len(tc.Source.Roots))
 	for _, r := range tc.Source.Roots {
 		roots = append(roots, r.Path)
@@ -619,20 +617,20 @@ func (r pythonStageRouter) lookupExternalExecutable(cmdName string, requestEnv [
 	return lookup(cmdName, opts)
 }
 
-func (r pythonStageRouter) matchActivePythonVenv(cmdName string, requestEnv []string) (lookupPath string, lookupErr error, lookedUp bool, matched *matchedActiveVenv) {
+func (r pythonStageRouter) matchActivePythonVenv(cmdName string, requestEnv []string) (lookupPath string, lookedUp bool, matched *commandprogram.MatchedActiveVenv, lookupErr error) {
 	if r.d == nil || r.d.run == nil || r.d.run.pythonState.activeVenv == nil {
-		return "", nil, false, nil
+		return "", false, nil, nil
 	}
 	lookupPath, lookupErr = r.lookupExternalExecutable(cmdName, requestEnv)
 	lookedUp = true
 	if lookupErr != nil || lookupPath == "" {
-		return lookupPath, lookupErr, lookedUp, nil
+		return lookupPath, lookedUp, nil, lookupErr
 	}
 	matched, _ = r.d.run.pythonState.activeVenv.MatchLookup(lookupPath)
-	return lookupPath, nil, lookedUp, matched
+	return lookupPath, lookedUp, matched, nil
 }
 
-func verifyActiveVenvUnchanged(m *matchedActiveVenv, cmdName string) error {
+func verifyActiveVenvUnchanged(m *commandprogram.MatchedActiveVenv, cmdName string) error {
 	if m == nil {
 		return nil
 	}
@@ -649,7 +647,7 @@ func verifyActiveVenvUnchanged(m *matchedActiveVenv, cmdName string) error {
 type pythonExternalRoute struct {
 	RequestedSelection string
 	RuntimeSource      string
-	MatchedVenv        *matchedActiveVenv
+	MatchedVenv        *commandprogram.MatchedActiveVenv
 	ResolvedExec       string
 	LookupErr          error
 	LookedUp           bool
@@ -677,7 +675,7 @@ func (r pythonStageRouter) invokePythonStage(ctx context.Context, spec toolcontr
 	switch requested {
 	case PythonRuntimePath:
 		routeToPath = true
-		lookupPath, lookupErr, lookedUp, matched := r.matchActivePythonVenv(cmdName, request.Environment)
+		lookupPath, lookedUp, matched, lookupErr := r.matchActivePythonVenv(cmdName, request.Environment)
 		route.LookedUp = lookedUp
 		route.LookupErr = lookupErr
 		if matched != nil {
@@ -690,7 +688,7 @@ func (r pythonStageRouter) invokePythonStage(ctx context.Context, spec toolcontr
 	case PythonRuntimeBundled:
 		routeToPath = false
 	default: // PythonRuntimeAuto
-		lookupPath, lookupErr, lookedUp, matched := r.matchActivePythonVenv(cmdName, request.Environment)
+		lookupPath, lookedUp, matched, lookupErr := r.matchActivePythonVenv(cmdName, request.Environment)
 		route.LookedUp = lookedUp
 		route.LookupErr = lookupErr
 		if matched != nil {
@@ -860,7 +858,7 @@ func (r pythonStageRouter) bindingInfo(name string, requestEnv []string) (mode s
 	if requested == "" {
 		requested = PythonRuntimeAuto
 	}
-	if _, _, _, matched := r.matchActivePythonVenv(name, requestEnv); matched != nil && requested != PythonRuntimeBundled {
+	if _, _, matched, _ := r.matchActivePythonVenv(name, requestEnv); matched != nil && requested != PythonRuntimeBundled {
 		return "active_venv", false, matched.ExecPath
 	}
 	if requested == PythonRuntimePath || d.run.pythonState.runner == nil {
