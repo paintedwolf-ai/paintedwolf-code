@@ -510,8 +510,8 @@ func TestBedrockPreSendExpiredBudgetReturnsTypedOverloadedError(t *testing.T) {
 	if !ok {
 		t.Fatalf("err = %v, want ProviderOverloadedError", err)
 	}
-	if overloaded.Status != http.StatusServiceUnavailable || overloaded.Attempts != 0 || overloaded.Detail != "" {
-		t.Fatalf("overloaded = %+v, want status=503 attempts=0 empty detail", overloaded)
+	if overloaded.Status != http.StatusServiceUnavailable || overloaded.Attempts != 0 || overloaded.Detail != providerretry.ErrCapacityWindowExpired.Error() {
+		t.Fatalf("overloaded = %+v, want status=503 attempts=0 detail=%q", overloaded, providerretry.ErrCapacityWindowExpired.Error())
 	}
 	if calls.Load() != 0 {
 		t.Fatalf("server calls = %d, want 0 (must not send after pre-send capacity expiry)", calls.Load())

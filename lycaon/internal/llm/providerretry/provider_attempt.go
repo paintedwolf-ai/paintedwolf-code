@@ -45,7 +45,7 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 		if capExpired {
 			lastCapFault, lastCapRetryAfter, hadCapFault := budget.CapacityFaultState()
 			if !hadCapFault {
-				lastCapFault = Fault{Kind: FaultCapacity, Status: http.StatusServiceUnavailable}
+				return nil, ExhaustedHTTPError(a.ProviderID, a.Model, http.StatusServiceUnavailable, budget.Attempts(), ErrCapacityWindowExpired)
 			}
 			return nil, a.exhaustedWithRetryAfter(lastCapFault, lastBody, budget.Attempts(), lastCapRetryAfter)
 		}

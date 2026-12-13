@@ -162,7 +162,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		if capExpired {
 			lastCapFault, lastCapRetryAfter, ok := budget.CapacityFaultState()
 			if !ok {
-				lastCapFault = providerretry.Fault{Kind: providerretry.FaultCapacity, Status: http.StatusServiceUnavailable}
+				return nil, providerretry.ExhaustedHTTPError(p.id, model, http.StatusServiceUnavailable, budget.Attempts(), providerretry.ErrCapacityWindowExpired)
 			}
 			var detail error
 			if lastCapFault.Err != nil {
