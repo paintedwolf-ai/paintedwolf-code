@@ -1005,3 +1005,108 @@ func TestServiceCacheRefreshStandingSplitAndPartialCoverage(t *testing.T) {
 		t.Fatal("namespace change must invalidate standingSplitRecord")
 	}
 }
+
+type barrierLedgerTracker struct {
+	hostRefreshLedgerTracker
+	onBegin func()
+}
+
+func (b *barrierLedgerTracker) BeginCall(ctx context.Context, ev cost.UsageEvent) error {
+	if err := b.hostRefreshLedgerTracker.BeginCall(ctx, ev); err != nil {
+		return err
+	}
+	if b.onBegin != nil {
+		b.onBegin()
+	}
+	return nil
+}
+
+func TestServiceCacheRefreshProviderRotationAtLedgerBarrierSendsZero(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+
+	var oldSends, newSends atomic.Int32
+	oldProv := &stubRefreshProvider{
+		id:     "anthropic-rot",
+		policy: testAnthropicDualTTLPolicy(),
+		completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+			if req.IsCacheRefresh() {
+				oldSends.Add(1)
+			}
+			return &modelcall.Completion{
+				Content: "ok",
+				Usage: modelcall.TokenUsage{
+					Present: true, PromptTokens: 10000,
+					CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
+				},
+			}, nil
+		},
+	}
+	newProv := &stubRefreshProvider{
+		id:     "anthropic-rot",
+		policy: testAnthropicDualTTLPolicy(),
+		completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+			if req.IsCacheRefresh() {
+				newSends.Add(1)
+			}
+			return &modelcall.Completion{Content: "rotated"}, nil
+		},
+	}
+
+	reg := newTestRegistry()
+	reg.Register(oldProv)
+	reg.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
+
+	tracker := &barrierLedgerTracker{
+		onBegin: func() {
+			// Rotate provider in Registry right at the Ledger.BeginCall barrier
+			// (after post-admission scope check, immediately before Dispatch).
+			reg.Register(newProv)
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := &Service{
+		Registry: reg,
+		Capacity: NewCapacityGate(CapacityPolicy{}),
+		Refusals: providerretry.NewModelRefusalGate(),
+	}
+	svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+		Clock:           clk,
+		TickCh:          make(chan time.Time),
+		Ledger:          tracker,
+		Tracker:         tracker,
+		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		RatesFor:        func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+		// Use live Registry (ProviderLookup=nil, Screen=nil, CurrentScope=nil) to bind generation through dispatch.
+	})
+	defer func() { _ = svc.Close(context.Background()) }()
+
+	fg := svc.WrapForegroundProvider(oldProv)
+	if _, err := fg.Complete(ctx, makeDualTTLRefreshRequest("sess-rot", "coord", "claude-sonnet-4-6", "standing", "history")); err != nil {
+		t.Fatalf("foreground turn 1: %v", err)
+	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: "sess-rot", AgentID: "coord", LeaseID: "L-rot",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected park transfer")
+	}
+
+	clk.Advance(4*time.Minute + 35*time.Second)
+	out := svc.CacheRefresh.Step(ctx, "sess-rot", "coord")
+	if out.Succeeded || out.Reason != "dispatch_not_accepted" {
+		t.Fatalf("expected dispatch_not_accepted on provider rotation at ledger barrier, got %+v", out)
+	}
+	if oldSends.Load() != 0 || newSends.Load() != 0 {
+		t.Fatalf("provider rotation at ledger barrier must cause 0 physical sends, got old=%d new=%d", oldSends.Load(), newSends.Load())
+	}
+	tracker.mu.Lock()
+	voided := len(tracker.voided)
+	tracker.mu.Unlock()
+	if voided != 1 {
+		t.Fatalf("expected rotated pre-send call voided in ledger, got voided=%d", voided)
+	}
+}

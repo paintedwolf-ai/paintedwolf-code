@@ -495,3 +495,47 @@ func TestCacheRefreshPreservesExactInt64AndReasoningAndConcurrentSchedulerStop(t
 		}
 	})
 }
+
+func TestCacheRefreshCeilingLoweredAtAdmissionBarrierSendsZero(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	clk := newManualClock(t0)
+
+	var sends atomic.Int32
+	var mu sync.Mutex
+	ceilingNano := int64(1_000_000_000) // $1.00 initially (enough for full miss)
+
+	ledger := &fakeLedgerTracker{}
+	hooks := completeHooks(ledger, func(_ context.Context, _ modelcall.CompletionRequest) DispatchResult {
+		sends.Add(1)
+		return DispatchResult{Accepted: true, Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000}}
+	})
+	hooks.SpendSettings = func(string) (SpendSettings, int64) {
+		mu.Lock()
+		defer mu.Unlock()
+		return SpendSettings{EnforceCeiling: true, CeilingNanoUSD: ceilingNano}, 0
+	}
+	hooks.TryAdmit = func(context.Context, string, string) (func(), bool) {
+		// Lower the ceiling while waiting at admission below full-miss cost.
+		mu.Lock()
+		ceilingNano = 100
+		mu.Unlock()
+		return func() {}, true
+	}
+
+	m := NewManager(clk, hooks)
+	if !m.RecordForegroundSuccess(baseCandidate(t0)) {
+		t.Fatal("expected foreground handoff accepted")
+	}
+	if !m.TransferToPark(Lease{SessionID: "sess-1", AgentID: "coord", LeaseID: "L-ceil", Triggers: []WaitTriggerKind{TriggerLocalProcess}}) {
+		t.Fatal("expected park transfer")
+	}
+
+	clk.Advance(4*time.Minute + 35*time.Second)
+	out := m.Step(context.Background(), "sess-1", "coord")
+	if !out.Suppressed || !out.EndedForPark || out.Reason != "insufficient_spend_headroom_after_admission" {
+		t.Fatalf("expected insufficient_spend_headroom_after_admission, got %+v", out)
+	}
+	if sends.Load() != 0 || len(ledger.begun) != 0 {
+		t.Fatalf("expected 0 sends and 0 ledger begins when ceiling lowered at admission, got sends=%d begun=%d", sends.Load(), len(ledger.begun))
+	}
+}

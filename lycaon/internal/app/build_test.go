@@ -2,10 +2,16 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"weak"
@@ -20,7 +26,9 @@ import (
 	"github.com/lycaon/lycaon/internal/app/providers"
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/app/server"
+	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workflows"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator"
@@ -29,7 +37,13 @@ import (
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
+	"github.com/lycaon/lycaon/internal/pricing"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session"
@@ -47,6 +61,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	wire "github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/promptcachesim"
 )
 
 func testBuildConfig(t *testing.T, configRoot string) configuration.Config {
@@ -476,4 +491,411 @@ func TestWireCacheRefreshProductionStartup(t *testing.T) {
 	}
 	// Verify shutdown drains cleanly.
 	testutil.FailErr(t, "close llm service with cache refresh", svc.Close(context.Background()))
+}
+
+type fixedTestPricer struct{}
+
+func (fixedTestPricer) EstimateCost(_, _ string, usage cost.TokenUsage) (cost.CostEstimate, error) {
+	in := 0.003    // $3/M -> 3000 nano/tok
+	out := 0.015   // $15/M
+	read := 0.0003 // $0.30/M -> 300 nano/tok
+	w5m := 0.00375 // $3.75/M -> 3750 nano/tok
+	w1h := 0.006   // $6.00/M -> 6000 nano/tok
+	rate := pricing.Rate{
+		InputPer1K:        &in,
+		OutputPer1K:       &out,
+		CacheReadPer1K:    &read,
+		CacheWritePer1K:   &w5m,
+		CacheWrite1HPer1K: &w1h,
+	}
+	return cost.ApplyRate(rate, usage), nil
+}
+
+func (fixedTestPricer) NoCharge(string, string) bool { return false }
+
+type mutableTestLimits struct {
+	mu  sync.Mutex
+	lim settings.SessionLimits
+}
+
+func (m *mutableTestLimits) Effective(context.Context, *wire.Session) settings.SessionLimits {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.lim
+}
+
+func TestCacheRefreshHeadroomGuardConcurrencyAndFailClosed(t *testing.T) {
+	database := testdbfixture.Open(t, "headroom-guard.db")
+	st := sessionstore.NewSQL(database)
+	rootSess, err := st.Sessions.Create(t.Context(), wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create root session", err)
+	childA, err := st.Sessions.CreateChild(t.Context(), rootSess, wire.SpawnChildRequest{AgentType: "worker"})
+	testutil.FailErr(t, "create child A", err)
+	childB, err := st.Sessions.CreateChild(t.Context(), rootSess, wire.SpawnChildRequest{AgentType: "worker"})
+	testutil.FailErr(t, "create child B", err)
+
+	tracker := cost.NewSQLTracker(database, fixedTestPricer{})
+	lim := &mutableTestLimits{lim: settings.SessionLimits{
+		SpendCeilingEnabled:    true,
+		SessionSpendCeilingUSD: 1.00, // 1_000_000_000 nano-USD
+	}}
+	guard := newCacheRefreshHeadroomGuard(st.Sessions, lim, tracker)
+
+	// 1. Concurrent sibling leases at a shared root: $0.60 + $0.60 > $1.00.
+	relA, okA := guard.ReserveHeadroom(childA.ID, 600_000_000)
+	if !okA {
+		t.Fatal("expected first sibling reservation ($0.60 <= $1.00) to succeed")
+	}
+	if _, okB := guard.ReserveHeadroom(childB.ID, 600_000_000); okB {
+		t.Fatal("expected concurrent sibling reservation at shared root ($1.20 > $1.00) to be refused")
+	}
+
+	// 2. Settlement between read and reservation: record $0.50 settled spend on childA
+	// (rolled up to shared root) BEFORE releasing relA, then childB tries $0.60.
+	// Serialized under guard.mu, childB sees $0.50 settled spend and is refused ($1.10 > $1.00).
+	settledCost := int64(500_000_000)
+	testutil.FailErr(t, "record settled usage", tracker.RecordUsage(t.Context(), cost.UsageEvent{
+		ID:               "call-settle-1",
+		CallCount:        1,
+		SessionID:        childA.ID,
+		ParentSessionID:  rootSess.ID,
+		ProviderID:       "anthropic",
+		Model:            "claude-sonnet-4-6",
+		PromptTokens:     1000,
+		EstimatedNanoUSD: &settledCost,
+		Caller:           modelcall.DispatchPurposeRefresh,
+		UsageSource:      cost.UsageFromProvider,
+	}))
+	relA()
+	if _, okB := guard.ReserveHeadroom(childB.ID, 600_000_000); okB {
+		t.Fatal("expected post-settlement reservation ($0.50 settled + $0.60 > $1.00) to be refused")
+	}
+	// Smaller reservation ($0.40) fits ($0.50 + $0.40 <= $1.00).
+	relB, okB := guard.ReserveHeadroom(childB.ID, 400_000_000)
+	if !okB {
+		t.Fatal("expected $0.40 reservation within remaining $0.50 headroom to succeed")
+	}
+	relB()
+
+	// 3. Lowering the ceiling while waiting refuses further reservations.
+	lim.mu.Lock()
+	lim.lim.SessionSpendCeilingUSD = 0.50
+	lim.mu.Unlock()
+	if _, okLower := guard.ReserveHeadroom(childB.ID, 100_000_000); okLower {
+		t.Fatal("expected lowered ceiling ($0.50 already spent) to refuse reservation")
+	}
+
+	// 4. Missing session / root / limits evidence fails closed when ceiling is configured.
+	if _, okMissing := guard.ReserveHeadroom("nonexistent-session", 1); okMissing {
+		t.Fatal("missing session evidence must fail closed")
+	}
+	nilLimitsGuard := newCacheRefreshHeadroomGuard(st.Sessions, nil, tracker)
+	if _, okNilLim := nilLimitsGuard.ReserveHeadroom(childA.ID, 1); okNilLim {
+		t.Fatal("missing limits evidence must fail closed")
+	}
+	lim.mu.Lock()
+	lim.lim.SessionSpendCeilingUSD = 0
+	lim.mu.Unlock()
+	if _, okZeroCeil := guard.ReserveHeadroom(childA.ID, 1); okZeroCeil {
+		t.Fatal("enabled ceiling with zero USD limit must fail closed")
+	}
+}
+
+func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	database := testdbfixture.Open(t, "scope-live-state.db")
+	st := sessionstore.NewSQL(database)
+	sess, err := st.Sessions.Create(t.Context(), wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testutil.FailErr(t, "set initial model", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *wire.Session) {
+		s.ProviderID = "anthropic-live"
+		s.Model = "claude-sonnet-4-6"
+	}))
+	testutil.FailErr(t, "append initial message", st.Transcript.AppendMessages(t.Context(), sess.ID, wire.Message{
+		ID: "msg-1", Role: wire.MessageRoleUser, Content: "initial prompt",
+	}))
+
+	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+	policy := providerprofile.PromptCachePolicy{
+		Mode: providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
+
+	var refreshSends atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var raw struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		_ = json.Unmarshal(body, &raw)
+		if raw.MaxTokens == 0 {
+			refreshSends.Add(1)
+		}
+		w.Header().Set("content-type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "msg_live", "type": "message", "role": "assistant", "model": "claude-sonnet-4-6",
+			"content": []map[string]any{{"type": "text", "text": "ok"}}, "stop_reason": "end_turn",
+			"usage": map[string]any{
+				"input_tokens": 0, "output_tokens": 0,
+				"cache_read_input_tokens": 0, "cache_creation_input_tokens": 10000,
+				"cache_creation": map[string]any{"ephemeral_1h_input_tokens": 4000, "ephemeral_5m_input_tokens": 6000},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	svc, err := llm.NewService(t.Context(), nil, nil)
+	testutil.FailErr(t, "new llm service", err)
+	t.Cleanup(func() { _ = svc.Close(context.Background()) })
+	testutil.FailErr(t, "put catalog entry", svc.Catalog.Put(llm.ProviderEntry{
+		ID: "anthropic-live", Kind: "anthropic", BaseURL: srv.URL,
+	}))
+	ap := anthropic.New("anthropic-live", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
+	t.Cleanup(ap.CloseIdleConnections)
+	svc.Registry.Register(ap)
+	svc.Registry.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
+
+	tracker := cost.NewSQLTracker(database, fixedTestPricer{})
+	lim := settings.DefaultSessionLimits()
+	lim.SpendCeilingEnabled = false
+	sessMgr := session.NewHost(st, session.Models{Provider: svc, Limits: lim, Cost: tracker}, nil)
+	coordRT := &coordinator.Runtime{}
+
+	b := &serveBuilder{
+		startup:   startupBootstrap{ctx: t.Context()},
+		storage:   persistence.Runtime{Database: database, Sessions: st},
+		providers: providers.Runtime{Service: svc, Costs: tracker},
+		sessions:  &sessions.Runtime{Manager: sessMgr},
+		server:    server.Runtime{Coordinator: coordRT},
+	}
+	b.wireCacheRefreshWithClock(clk, make(chan time.Time))
+
+	fg := svc.WrapForegroundProvider(ap)
+	thinkOff := false
+	req := modelcall.CompletionRequest{
+		Model:            "claude-sonnet-4-6",
+		ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
+		Debug:            modelcall.RequestDebug{SessionID: sess.ID, AgentType: "coordinator", Purpose: "turn"},
+		Messages: []wire.Message{
+			{ID: "sys", Role: wire.MessageRoleSystem, Content: strings.Repeat("standing ", 600), PromptCacheBreakpoint: wire.PromptCacheTierStanding},
+			{ID: "h1", Role: wire.MessageRoleUser, Content: strings.Repeat("history ", 400), PromptCacheBreakpoint: wire.PromptCacheTierHistory},
+		},
+	}
+
+	// Subcase A: Same-session model switch while parked invalidates scope -> 0 sends.
+	if _, err := fg.Complete(t.Context(), req); err != nil {
+		t.Fatalf("foreground complete A: %v", err)
+	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-model-switch",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected park transfer A")
+	}
+	testutil.FailErr(t, "switch session model", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *wire.Session) {
+		s.Model = "claude-opus-4-6"
+	}))
+	clk.Advance(4*time.Minute + 35*time.Second)
+	outA := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
+	if !outA.Suppressed || outA.Reason != "scope_changed" || refreshSends.Load() != 0 {
+		t.Fatalf("same-session model switch must invalidate parked scope with 0 sends, got out=%+v sends=%d", outA, refreshSends.Load())
+	}
+
+	// Subcase B: Transcript edit while parked invalidates scope -> 0 sends.
+	testutil.FailErr(t, "restore session model", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *wire.Session) {
+		s.Model = "claude-sonnet-4-6"
+	}))
+	if _, err := fg.Complete(t.Context(), req); err != nil {
+		t.Fatalf("foreground complete B: %v", err)
+	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-tx-edit",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected park transfer B")
+	}
+	testutil.FailErr(t, "edit transcript message", st.Transcript.UpdateMessage(t.Context(), sess.ID, "msg-1", wire.Message{
+		ID: "msg-1", Role: wire.MessageRoleUser, Content: "EDITED prompt while parked",
+	}))
+	clk.Advance(4*time.Minute + 35*time.Second)
+	outB := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
+	if !outB.Suppressed || outB.Reason != "scope_changed" || refreshSends.Load() != 0 {
+		t.Fatalf("transcript edit while parked must invalidate scope with 0 sends, got out=%+v sends=%d", outB, refreshSends.Load())
+	}
+}
+
+func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	database := testdbfixture.Open(t, "app-e2e-refresh.db")
+	st := sessionstore.NewSQL(database)
+	sess, err := st.Sessions.Create(t.Context(), wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testutil.FailErr(t, "bind session model", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *wire.Session) {
+		s.ProviderID = "anthropic-e2e"
+		s.Model = "claude-sonnet-4-6"
+	}))
+
+	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+	sim := promptcachesim.NewSimulator(clk)
+	policy := providerprofile.PromptCachePolicy{
+		Mode: providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
+	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	counter := promptcachesim.NewFixtureCounter("pc12-e2e", func(s string) int { return max(1, len(s)/4) })
+
+	var refreshHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var raw struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		_ = json.Unmarshal(body, &raw)
+		isRefresh := raw.MaxTokens == 0
+		if isRefresh {
+			refreshHits.Add(1)
+		}
+		parsed, err := promptcachesim.ParseAnthropicRequest(body, prof, counter, promptcachesim.ParseOptions{})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		res, err := sim.Simulate(promptcachesim.SimRequest{
+			Profile:   prof,
+			Namespace: promptcachesim.Namespace{RouteID: "anthropic-e2e", Model: "claude-sonnet-4-6"},
+			Counter:   counter,
+			Parsed:    parsed,
+			IsRefresh: isRefresh,
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		write1H := res.Bins.WriteByTTL[time.Hour]
+		writeTotal := res.Bins.TotalWrites()
+		content := []map[string]any{{"type": "text", "text": "ok"}}
+		if isRefresh {
+			content = nil
+		}
+		w.Header().Set("content-type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "msg_e2e", "type": "message", "role": "assistant", "model": "claude-sonnet-4-6",
+			"content": content, "stop_reason": "end_turn",
+			"usage": map[string]any{
+				"input_tokens":                res.Bins.Uncached,
+				"output_tokens":               0,
+				"cache_read_input_tokens":     res.Bins.Read,
+				"cache_creation_input_tokens": writeTotal,
+				"cache_creation": map[string]any{
+					"ephemeral_1h_input_tokens": write1H,
+					"ephemeral_5m_input_tokens": writeTotal - write1H,
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	svc, err := llm.NewService(t.Context(), nil, nil)
+	testutil.FailErr(t, "new llm service", err)
+	t.Cleanup(func() { _ = svc.Close(context.Background()) })
+	testutil.FailErr(t, "put catalog entry", svc.Catalog.Put(llm.ProviderEntry{
+		ID: "anthropic-e2e", Kind: "anthropic", BaseURL: srv.URL,
+	}))
+	ap := anthropic.New("anthropic-e2e", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
+	t.Cleanup(ap.CloseIdleConnections)
+	svc.Registry.Register(ap)
+	svc.Registry.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
+
+	tracker := cost.NewSQLTracker(database, fixedTestPricer{})
+	lim := settings.DefaultSessionLimits()
+	lim.SpendCeilingEnabled = true
+	lim.SessionSpendCeilingUSD = 10.00
+	sessMgr := session.NewHost(st, session.Models{Provider: svc, Limits: lim, Cost: tracker}, nil)
+	coordRT := &coordinator.Runtime{}
+	coordRT.CoordinatorLoop().Subscriptions.SetWaitStore(&awaitstore.Store{DB: database})
+
+	tickCh := make(chan time.Time, 2)
+	b := &serveBuilder{
+		startup:   startupBootstrap{ctx: t.Context()},
+		storage:   persistence.Runtime{Database: database, Sessions: st},
+		providers: providers.Runtime{Service: svc, Costs: tracker},
+		sessions:  &sessions.Runtime{Manager: sessMgr},
+		server:    server.Runtime{Coordinator: coordRT},
+	}
+	b.wireCacheRefreshWithClock(clk, tickCh)
+
+	fg, err := svc.Registry.Get("anthropic-e2e")
+	testutil.FailErr(t, "get foreground decorated provider from registry", err)
+
+	thinkOff := false
+	standingText := strings.Repeat("standing policy block for app e2e test. ", 300)
+	historyText := strings.Repeat("history checkpoint block for app e2e test. ", 220)
+	req1 := modelcall.CompletionRequest{
+		Model:            "claude-sonnet-4-6",
+		ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
+		Debug:            modelcall.RequestDebug{SessionID: sess.ID, AgentType: "coordinator", Purpose: "turn"},
+		Messages: []wire.Message{
+			{ID: "sys", Role: wire.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: wire.PromptCacheTierStanding},
+			{ID: "h1", Role: wire.MessageRoleUser, Content: historyText, PromptCacheBreakpoint: wire.PromptCacheTierHistory},
+		},
+	}
+	c1, err := fg.Complete(t.Context(), req1)
+	testutil.FailErr(t, "foreground turn 1", err)
+	if c1.Usage.CacheCreationInputTokens == 0 || c1.Usage.CacheCreation1HInputTokens == 0 {
+		t.Fatalf("expected 1h + 5m cache writes on turn 1, got %+v", c1.Usage)
+	}
+
+	// Park via real loopwake ProgramParking (durable host-managed wait).
+	parking := loopwake.ProgramParking{Subscriptions: coordRT.CoordinatorLoop().Subscriptions}
+	parked, err := parking.ParkProgram(t.Context(), tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
+			ToolCallID: "tc-e2e-1", Agent: "coordinator",
+		},
+	}, tools.ProgramPark{
+		ProgramID: "prog-e2e", Reason: "running long test suite",
+		Claim:     func() bool { return true },
+		Interrupt: func(context.Context) string { return "interrupted" },
+	})
+	testutil.FailErr(t, "park program", err)
+	if !svc.CacheRefresh.HasActivePark(sess.ID, "coordinator") {
+		t.Fatal("expected app-wired loopwake park to arm CacheRefresh active park")
+	}
+
+	// Advance clock to due window and trigger background scheduler tick.
+	clk.Advance(4*time.Minute + 35*time.Second)
+	tickCh <- clk.Now()
+	testutil.WaitFor(t, "scheduled app-wired refresh completes", func() bool {
+		return refreshHits.Load() == 1
+	})
+	// Wait briefly for SQLite ledger settlement to commit.
+	testutil.WaitFor(t, "SQLite ledger records refresh receipt", func() bool {
+		sum, sumErr := tracker.Summary(t.Context(), wire.CostScopeSession, sess.ID, "")
+		return sumErr == nil && sum.EstimatedNanoUsd > 0 && sum.TokenTotals.CacheRead > 0
+	})
+
+	// Advance past original 5m TTL (total 7m35s) and settle park + run foreground turn 2.
+	clk.Advance(3 * time.Minute)
+	parked.Settle(t.Context(), "done", nil)
+
+	req2 := req1
+	req2.Messages = []wire.Message{
+		{ID: "sys", Role: wire.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: wire.PromptCacheTierStanding},
+		{ID: "h1", Role: wire.MessageRoleUser, Content: historyText},
+		{ID: "a1", Role: wire.MessageRoleAssistant, Content: c1.Content},
+		{ID: "u2", Role: wire.MessageRoleUser, Content: "resumed after park", PromptCacheBreakpoint: wire.PromptCacheTierHistory},
+	}
+	c2, err := fg.Complete(t.Context(), req2)
+	testutil.FailErr(t, "foreground warm resume", err)
+	if c2.Usage.CacheReadInputTokens < c1.Usage.CacheCreationInputTokens {
+		t.Fatalf("expected warm foreground cache read >= %d after app-driven refresh, got %+v", c1.Usage.CacheCreationInputTokens, c2.Usage)
+	}
 }

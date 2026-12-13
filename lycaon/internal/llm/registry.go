@@ -357,21 +357,28 @@ func (r *Registry) ProviderGeneration(id string) (uint64, bool) {
 // rawProvider returns the underlying undecorated provider for id (package-internal
 // helper for cache refresh after outbound screening and eligibility have passed).
 func (r *Registry) rawProvider(id string) (modelcall.Provider, error) {
+	p, _, err := r.rawProviderWithGeneration(id)
+	return p, err
+}
+
+// rawProviderWithGeneration atomically reads the underlying undecorated provider
+// and its snapshot generation from one registry snapshot.
+func (r *Registry) rawProviderWithGeneration(id string) (modelcall.Provider, uint64, error) {
 	if r == nil {
-		return nil, context.Canceled
+		return nil, 0, context.Canceled
 	}
 	snap := r.snapshot.Load()
 	if snap == nil {
-		return nil, context.Canceled
+		return nil, 0, context.Canceled
 	}
 	p, ok := snap.providers[id]
 	if !ok || p == nil {
-		return nil, context.Canceled
+		return nil, 0, context.Canceled
 	}
 	if lp, ok := p.(*loggingProvider); ok {
-		return lp.inner, nil
+		p = lp.inner
 	}
-	return p, nil
+	return p, snap.generations[id], nil
 }
 
 // Catalog exposes the underlying catalog.

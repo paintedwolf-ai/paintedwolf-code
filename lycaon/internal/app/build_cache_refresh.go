@@ -2,22 +2,210 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+type cacheRefreshLimitsReader interface {
+	Effective(ctx context.Context, sess *wire.Session) settings.SessionLimits
+}
+
+// cacheRefreshHeadroomGuard serializes spend reads and headroom reservations
+// per root session under one mutex so concurrent sibling leases and concurrent
+// settlements cannot grant over-ceiling reservations from stale spend.
+type cacheRefreshHeadroomGuard struct {
+	mu             sync.Mutex
+	reservedByRoot map[string]int64
+	sessions       tree.Reader
+	limits         cacheRefreshLimitsReader
+	tracker        cost.CostTracker
+}
+
+func newCacheRefreshHeadroomGuard(
+	sessions tree.Reader,
+	limits cacheRefreshLimitsReader,
+	tracker cost.CostTracker,
+) *cacheRefreshHeadroomGuard {
+	return &cacheRefreshHeadroomGuard{
+		reservedByRoot: make(map[string]int64),
+		sessions:       sessions,
+		limits:         limits,
+		tracker:        tracker,
+	}
+}
+
+// spendStateLocked reads live session limits and root-session spend.
+// Caller must hold g.mu when pairing the read with reservation checks.
+func (g *cacheRefreshHeadroomGuard) spendStateLocked(ctx context.Context, sessionID string) (cacherefresh.SpendSettings, int64, string) {
+	failClosed := cacherefresh.SpendSettings{EnforceCeiling: true, CeilingNanoUSD: 1}
+	trimmedSessionID := strings.TrimSpace(sessionID)
+	if trimmedSessionID == "" || g.limits == nil || g.tracker == nil {
+		return failClosed, 1, ""
+	}
+	var sess *wire.Session
+	if g.sessions != nil {
+		var err error
+		sess, err = g.sessions.Get(ctx, trimmedSessionID)
+		if err != nil || sess == nil {
+			// Missing session evidence fails closed so a configured ceiling is never bypassed.
+			return failClosed, 1, ""
+		}
+	}
+	cfg := g.limits.Effective(ctx, sess)
+	if !cfg.SpendCeilingEnabled {
+		return cacherefresh.SpendSettings{EnforceCeiling: false}, 0, ""
+	}
+	if cfg.SessionSpendCeilingUSD <= 0 {
+		return failClosed, 1, ""
+	}
+	ceilingNano, err := cost.USDToNano(cfg.SessionSpendCeilingUSD)
+	if err != nil || ceilingNano <= 0 {
+		return failClosed, 1, ""
+	}
+	rootID := g.resolveRootID(ctx, trimmedSessionID, sess)
+	if rootID == "" {
+		return failClosed, 1, ""
+	}
+	summary, err := g.tracker.Summary(ctx, wire.CostScopeSession, rootID, "")
+	if err != nil || !summary.Priced() {
+		return failClosed, 1, rootID
+	}
+	return cacherefresh.SpendSettings{
+		EnforceCeiling: true,
+		CeilingNanoUSD: ceilingNano,
+	}, summary.EstimatedNanoUsd, rootID
+}
+
+func (g *cacheRefreshHeadroomGuard) resolveRootID(ctx context.Context, sessionID string, sess *wire.Session) string {
+	if sess != nil {
+		if root := strings.TrimSpace(sess.RootSessionID); root != "" {
+			return root
+		}
+		if strings.TrimSpace(sess.ParentSessionID) == "" {
+			return sessionID
+		}
+	}
+	if g.sessions != nil {
+		return strings.TrimSpace(tree.RootID(ctx, g.sessions, sessionID))
+	}
+	return sessionID
+}
+
+func (g *cacheRefreshHeadroomGuard) SpendSettings(sessionID string) (cacherefresh.SpendSettings, int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	st, spent, _ := g.spendStateLocked(context.Background(), sessionID)
+	return st, spent
+}
+
+func (g *cacheRefreshHeadroomGuard) ReserveHeadroom(sessionID string, missNanoUSD int64) (func(), bool) {
+	g.mu.Lock()
+	st, currentSpend, rootID := g.spendStateLocked(context.Background(), sessionID)
+	if !st.EnforceCeiling {
+		g.mu.Unlock()
+		return func() {}, true
+	}
+	if rootID == "" || st.CeilingNanoUSD <= 0 || currentSpend+g.reservedByRoot[rootID]+missNanoUSD > st.CeilingNanoUSD {
+		g.mu.Unlock()
+		return nil, false
+	}
+	g.reservedByRoot[rootID] += missNanoUSD
+	g.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			g.mu.Lock()
+			g.reservedByRoot[rootID] -= missNanoUSD
+			if g.reservedByRoot[rootID] <= 0 {
+				delete(g.reservedByRoot, rootID)
+			}
+			g.mu.Unlock()
+		})
+	}, true
+}
+
+func transcriptLineageDigest(ctx context.Context, transcript sessionstore.TranscriptRepository, sessionID string) (int, string, bool) {
+	if transcript == nil {
+		return 0, "", true
+	}
+	msgs, err := transcript.GetMessages(ctx, sessionID)
+	if err != nil {
+		return 0, "", false
+	}
+	type msgFingerprint struct {
+		ID         string               `json:"id"`
+		Ord        int                  `json:"ord"`
+		Role       wire.MessageRole     `json:"role"`
+		Content    string               `json:"content"`
+		ToolCalls  []wire.ToolCall      `json:"tool_calls,omitempty"`
+		ToolResult *wire.ToolResult     `json:"tool_result,omitempty"`
+		Breakpoint wire.PromptCacheTier `json:"bp,omitempty"`
+	}
+	rows := make([]msgFingerprint, len(msgs))
+	for i, m := range msgs {
+		rows[i] = msgFingerprint{
+			ID:         m.ID,
+			Ord:        m.Ord,
+			Role:       m.Role,
+			Content:    m.Content,
+			ToolCalls:  m.ToolCalls,
+			ToolResult: m.ToolResult,
+			Breakpoint: m.PromptCacheBreakpoint,
+		}
+	}
+	raw, err := json.Marshal(rows)
+	if err != nil {
+		return 0, "", false
+	}
+	sum := sha256.Sum256(raw)
+	return len(msgs), fmt.Sprintf("%x", sum[:12]), true
+}
+
+func sessionPolicyDigest(svc *llm.Service, sess *wire.Session) string {
+	var b strings.Builder
+	if sess != nil {
+		fmt.Fprintf(&b, "mode:%s|posture:%s|root:%s|untrusted:%t", sess.Mode, sess.Posture, strings.TrimSpace(sess.WorkspaceRootID), sess.UntrustedContent)
+	}
+	if svc != nil && svc.Policy != nil {
+		scope := llm.SettingsScopeGlobal
+		projectDir := ""
+		if sess != nil && strings.TrimSpace(sess.WorkspacePath) != "" {
+			scope = llm.SettingsScopeProject
+			projectDir = strings.TrimSpace(sess.WorkspacePath)
+		}
+		if pol, err := svc.Policy.Get(scope, projectDir); err == nil {
+			if raw, err := json.Marshal(pol); err == nil {
+				sum := sha256.Sum256(raw)
+				fmt.Fprintf(&b, "|mp:%x", sum[:8])
+			}
+		}
+	}
+	return b.String()
+}
 
 // wireCacheRefresh attaches production prompt-cache refresh to llm.Service
 // (arming Registry.SetForegroundDecorator) and binds the coordinator's durable
 // wait loop so eligible active host waits transfer prefixes and settle/cancel
 // on resume, interruption, or session close.
 func (b *serveBuilder) wireCacheRefresh() {
+	b.wireCacheRefreshWithClock(nil, nil)
+}
+
+func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh <-chan time.Time) {
 	svc := b.providers.Service
 	tracker := b.providers.Costs
 	if svc == nil || tracker == nil {
@@ -28,92 +216,48 @@ func (b *serveBuilder) wireCacheRefresh() {
 		return
 	}
 	var sessionReader tree.Reader
-	if b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil {
-		sessionReader = b.storage.Sessions.Sessions
+	var transcriptRepo sessionstore.TranscriptRepository
+	if b.storage.Sessions != nil {
+		if b.storage.Sessions.Sessions != nil {
+			sessionReader = b.storage.Sessions.Sessions
+		}
+		transcriptRepo = b.storage.Sessions.Transcript
 	}
-	rootScopeID := func(ctx context.Context, sessionID string, sess *wire.Session) string {
-		if sess != nil && strings.TrimSpace(sess.ParentSessionID) == "" {
-			return sessionID
-		}
-		if sessionReader != nil {
-			if root := strings.TrimSpace(tree.RootID(ctx, sessionReader, sessionID)); root != "" {
-				return root
-			}
-		}
-		return sessionID
+	var limitsReader cacheRefreshLimitsReader
+	if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Limits != nil {
+		limitsReader = b.sessions.Manager.Limits
 	}
-	loadSession := func(ctx context.Context, sessionID string) (*wire.Session, bool) {
-		if sessionReader == nil || strings.TrimSpace(sessionID) == "" {
-			return nil, false
-		}
-		sess, err := sessionReader.Get(ctx, sessionID)
-		if err != nil || sess == nil {
-			return nil, false
-		}
-		return sess, true
-	}
-	spendSettings := func(sessionID string) (cacherefresh.SpendSettings, int64) {
-		ctx := context.Background()
-		if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Limits == nil {
-			return cacherefresh.SpendSettings{}, 0
-		}
-		sess, _ := loadSession(ctx, sessionID)
-		cfg := b.sessions.Manager.Limits.Effective(ctx, sess)
-		if !cfg.SpendCeilingEnabled || cfg.SessionSpendCeilingUSD <= 0 {
-			return cacherefresh.SpendSettings{EnforceCeiling: false}, 0
-		}
-		ceilingNano, err := cost.USDToNano(cfg.SessionSpendCeilingUSD)
-		if err != nil || ceilingNano <= 0 {
-			return cacherefresh.SpendSettings{EnforceCeiling: true, CeilingNanoUSD: 1}, 1
-		}
-		summary, err := tracker.Summary(ctx, wire.CostScopeSession, rootScopeID(ctx, sessionID, sess), "")
-		if err != nil || !summary.Priced() {
-			// Fail closed when spend enforcement is active and live spend cannot be read.
-			return cacherefresh.SpendSettings{EnforceCeiling: true, CeilingNanoUSD: 1}, 1
-		}
-		return cacherefresh.SpendSettings{
-			EnforceCeiling: true,
-			CeilingNanoUSD: ceilingNano,
-		}, summary.EstimatedNanoUsd
-	}
-
-	var headroomMu sync.Mutex
-	reservedByRoot := make(map[string]int64)
-	reserveHeadroom := func(sessionID string, missNanoUSD int64) (func(), bool) {
-		ctx := context.Background()
-		settings, currentSpend := spendSettings(sessionID)
-		if !settings.EnforceCeiling || settings.CeilingNanoUSD <= 0 {
-			return func() {}, true
-		}
-		sess, _ := loadSession(ctx, sessionID)
-		rootID := rootScopeID(ctx, sessionID, sess)
-		headroomMu.Lock()
-		if currentSpend+reservedByRoot[rootID]+missNanoUSD > settings.CeilingNanoUSD {
-			headroomMu.Unlock()
-			return nil, false
-		}
-		reservedByRoot[rootID] += missNanoUSD
-		headroomMu.Unlock()
-		var once sync.Once
-		return func() {
-			once.Do(func() {
-				headroomMu.Lock()
-				reservedByRoot[rootID] -= missNanoUSD
-				if reservedByRoot[rootID] <= 0 {
-					delete(reservedByRoot, rootID)
-				}
-				headroomMu.Unlock()
-			})
-		}, true
-	}
+	headroom := newCacheRefreshHeadroomGuard(sessionReader, limitsReader, tracker)
 
 	currentScope := func(sessionID, agentID string) cacherefresh.ScopeFingerprint {
+		ctx := context.Background()
+		var sess *wire.Session
 		if sessionReader != nil {
-			if _, exists := loadSession(context.Background(), sessionID); !exists {
+			var err error
+			sess, err = sessionReader.Get(ctx, strings.TrimSpace(sessionID))
+			if err != nil || sess == nil || sess.ArchivedAt != nil || sess.Status == wire.SessionStatusError {
 				return cacherefresh.ScopeFingerprint{}
 			}
 		}
-		return svc.LiveScope(sessionID, agentID)
+		var overrideProvider, overrideModel string
+		if sess != nil {
+			overrideProvider = strings.TrimSpace(sess.ProviderID)
+			overrideModel = strings.TrimSpace(sess.Model)
+		}
+		scope := svc.LiveScopeForRoute(sessionID, agentID, overrideProvider, overrideModel)
+		if scope.ProviderID == "" || scope.Model == "" {
+			return cacherefresh.ScopeFingerprint{}
+		}
+		if sess != nil {
+			scope.Policy = scope.Policy + "|" + sessionPolicyDigest(svc, sess)
+			msgCount, txDigest, ok := transcriptLineageDigest(ctx, transcriptRepo, sessionID)
+			if !ok {
+				return cacherefresh.ScopeFingerprint{}
+			}
+			scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|n:%d|tx:%s",
+				sessionID, sess.CompactionGeneration, sess.CurrentTurn, msgCount, txDigest)
+		}
+		return scope
 	}
 
 	ratesFor := func(providerID, model string) cacherefresh.RateSpec {
@@ -135,13 +279,15 @@ func (b *serveBuilder) wireCacheRefresh() {
 	}
 
 	mgr := svc.AttachCacheRefresh(b.startup.ctx, llm.CacheRefreshWiringConfig{
+		Clock:           clk,
+		TickCh:          tickCh,
 		HandoffTTL:      cacherefresh.DefaultHandoffTTL,
 		Horizon:         cacherefresh.DefaultRefreshHorizon,
 		LeadTime:        cacherefresh.DefaultRefreshLeadTime,
 		Ledger:          ledger,
 		Tracker:         tracker,
-		SpendSettings:   spendSettings,
-		ReserveHeadroom: reserveHeadroom,
+		SpendSettings:   headroom.SpendSettings,
+		ReserveHeadroom: headroom.ReserveHeadroom,
 		CurrentScope:    currentScope,
 		RatesFor:        ratesFor,
 	})
