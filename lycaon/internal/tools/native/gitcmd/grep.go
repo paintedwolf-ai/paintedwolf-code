@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -286,23 +287,28 @@ func (g *gitGrep) files(source grepSource) ([]grepFile, error) {
 }
 
 func (g *gitGrep) readWorktree(rel string) ([]byte, bool, error) {
-	abs := entryAbs(g.root, rel)
-	info, err := os.Lstat(abs)
-	if os.IsNotExist(err) {
+	root, err := os.OpenRoot(g.root)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = root.Close() }()
+	relPath := filepath.FromSlash(rel)
+	info, err := root.Lstat(relPath)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		target, err := os.Readlink(abs)
+		target, err := root.Readlink(relPath)
 		return []byte(target), err == nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, false, nil
 	}
 	// The descriptor-relative open refuses a parent replaced by a link.
-	f, err := fseffect.OpenRead(fseffect.Location{Root: g.root, Rel: filepath.FromSlash(rel)})
+	f, err := fseffect.OpenRead(fseffect.Location{Root: g.root, Rel: relPath})
 	if err != nil {
 		return nil, false, err
 	}
