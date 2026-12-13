@@ -64,3 +64,34 @@ describe("shell navigation and focus restoration", () => {
   });
 
 });
+
+it("retains routed return until the editor admits a deliberate stage replacement", async () => {
+  const { ownActivityDraft } = await import("../../platform/navigation/activity-navigation.ts");
+  const { setConfirmDestructivePresenter } = await import("../../platform/interaction/confirm-dialog.ts");
+  const navigation = navigationState();
+  navigation.routeToStage("running", () => navigation.setNav("running"));
+  flush();
+  const draft = ownActivityDraft("project", () => true, () => {});
+  let allow = false;
+  const restore = setConfirmDestructivePresenter(async () => allow);
+  try {
+    const placements: string[] = [];
+    const open = () => navigation.visitStage("files", () => {
+      placements.push("files");
+      navigation.setNav("files");
+    });
+    await open();
+    flush();
+    expect(placements).toEqual([]);
+    expect(navigation.routedReturn()?.stage).toBe("running");
+    allow = true;
+    await open();
+    flush();
+    expect(placements).toEqual(["files"]);
+    expect(navigation.nav()).toBe("files");
+    expect(navigation.routedReturn()).toBeNull();
+  } finally {
+    restore();
+    draft.retire();
+  }
+});
