@@ -364,19 +364,21 @@ func TestFzfHistoryFailClosedConcurrentAndPostFailReceipt(t *testing.T) {
 	testutil.FailErr(t, "seed hist.txt", os.WriteFile(filepath.Join(dir, "hist.txt"), []byte("previous\n"), 0o600))
 
 	// Denied read with write access fails closed and leaves existing history untouched.
+	allowedDir := filepath.Join(dir, "allowed")
+	testutil.FailErr(t, "mkdir allowed", os.MkdirAll(allowedDir, 0o755))
 	writeOnlyBoundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
 		{ID: "writeonly", Tools: map[string]bool{"read": true, "write": true, "command": true}, ReadGlobs: []string{"allowed/**"}},
 	})
 	woCtx := rwCtx
 	woCtx.Identity.Agent = "writeonly"
-	woPaths, err := projectpaths.NewProgramPaths(context.Background(), writeOnlyBoundary, woCtx, dir)
+	woPaths, err := projectpaths.NewProgramPaths(context.Background(), writeOnlyBoundary, woCtx, allowedDir)
 	testutil.FailErr(t, "write-only program paths", err)
 	woAuth := fzfhost.NewHostAuthority(fzfhost.HostAuthorityConfig{
 		ToolContext: woCtx,
 		Paths:       woPaths,
 		AllowedRoot: dir,
 	})
-	if created, woErr := woAuth.EnsureHistoryFile(context.Background(), "hist.txt"); woErr == nil || created {
+	if created, woErr := woAuth.EnsureHistoryFile(context.Background(), "../hist.txt"); woErr == nil || created {
 		t.Fatalf("EnsureHistoryFile with denied read = (%v, %v), want refused", created, woErr)
 	}
 	histData, err := os.ReadFile(filepath.Join(dir, "hist.txt"))
