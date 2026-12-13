@@ -70,4 +70,15 @@ func TestInterleaveSkillGuidanceAnchorsInHistoryPrefix(t *testing.T) {
 			t.Fatalf("expected turn-open preload to omit after %s boundary: %+v", noticeID, gotCompacted)
 		}
 	}
+
+	// Negative control: user/tool rows with valid-looking notice IDs are NOT turn boundaries.
+	for _, nonNotice := range []api.Message{
+		{ID: "host-history-coverage", Ord: 2, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "user text"},
+		{ID: "host-history-coverage:2:3", Ord: 2, Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "tool output"},
+	} {
+		got := testTurnContext(e).interleaveSkillGuidance(t.Context(), sess, "coordinator", inject.CoordinatorTurnFrame{}, nil, nil, []api.Message{u1, nonNotice, a2, t2})
+		if len(got) != 5 || got[1].ID != "host-skill-procedure" {
+			t.Fatalf("non-notice row %+v was wrongly treated as turn boundary: %+v", nonNotice, got)
+		}
+	}
 }

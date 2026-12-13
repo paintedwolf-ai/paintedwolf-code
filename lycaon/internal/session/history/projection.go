@@ -313,7 +313,7 @@ func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, h
 	var beforeIntent, tail, notices []api.Message
 	seenNotice := make(map[string]bool)
 	for i, msg := range history {
-		if isHistoryCoverageNoticeID(msg.ID) {
+		if messageview.IsHistoryCoverageNotice(msg) {
 			if !seenNotice[msg.ID] {
 				seenNotice[msg.ID] = true
 				notices = append(notices, msg)

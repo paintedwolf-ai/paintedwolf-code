@@ -49,10 +49,10 @@ func validateRequestIntent(source, messages []api.Message) error {
 }
 
 func restoreRequestOmissions(ctx context.Context, view *store.CompactionView, source, rows []api.Message, recall bool) ([]api.Message, error) {
-	if slices.ContainsFunc(rows, func(r api.Message) bool { return isHistoryCoverageNoticeID(r.ID) }) {
+	if slices.ContainsFunc(rows, messageview.IsHistoryCoverageNotice) {
 		updated := make([]api.Message, 0, len(rows))
 		for i, existing := range rows {
-			if !isHistoryCoverageNoticeID(existing.ID) {
+			if !messageview.IsHistoryCoverageNotice(existing) {
 				updated = append(updated, existing)
 				continue
 			}
@@ -119,7 +119,7 @@ func resolveExistingOmissionBounds(view *store.CompactionView, source, rows []ap
 		return trimmedFrom, trimmedThrough, valid, !valid
 	}
 	for _, src := range source {
-		if src.ID == row.ID || (row.ID == historyCoverageNoticeID && isHistoryCoverageNoticeID(src.ID)) {
+		if messageview.IsHistoryCoverageNotice(src) && (src.ID == row.ID || row.ID == historyCoverageNoticeID) {
 			if from, through, ok := parseOmissionSignal(src.HostSignalID); ok {
 				trimmedFrom, trimmedThrough, valid := trimRetainedOmissionBounds(from, through, withoutNotice)
 				return trimmedFrom, trimmedThrough, valid, !valid

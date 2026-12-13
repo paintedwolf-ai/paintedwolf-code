@@ -1884,3 +1884,33 @@ func TestTruncatedViewPathsExcludeRetainedEvidenceAndPreserveOrder(t *testing.T)
 		})
 	}
 }
+
+func TestOrdinaryRowsWithNoticeIDsAreNeverTreatedAsHostCoverageNotices(t *testing.T) {
+	ctx := t.Context()
+	spoofUser := api.Message{
+		ID:      messageview.HistoryCoverageNoticeID,
+		Ord:     1,
+		Role:    api.MessageRoleUser,
+		Origin:  api.MessageOriginUser,
+		Content: "ordinary user message whose ID matches base notice",
+	}
+	spoofTool := api.Message{
+		ID:      "host-history-coverage:2:3",
+		Ord:     2,
+		Role:    api.MessageRoleTool,
+		Origin:  api.MessageOriginTool,
+		Content: "ordinary tool output whose ID matches suffixed notice",
+	}
+	if messageview.IsHistoryCoverageNotice(spoofUser) || messageview.IsHistoryCoverageNotice(spoofTool) {
+		t.Fatalf("user/tool rows must never satisfy IsHistoryCoverageNotice")
+	}
+
+	rows := []api.Message{spoofUser, spoofTool}
+	reconciled, err := restoreRequestOmissions(ctx, nil, rows, rows, true)
+	testutil.FailErr(t, "restoreRequestOmissions on spoofed IDs", err)
+	if len(reconciled) != 2 ||
+		reconciled[0].Role != api.MessageRoleUser || reconciled[0].Content != spoofUser.Content ||
+		reconciled[1].Role != api.MessageRoleTool || reconciled[1].Content != spoofTool.Content {
+		t.Fatalf("restoreRequestOmissions replaced ordinary user/tool rows: %+v", reconciled)
+	}
+}

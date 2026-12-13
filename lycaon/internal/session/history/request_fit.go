@@ -268,7 +268,7 @@ func rowsFromCut(rows []api.Message, held int64) ([]api.Message, int64) {
 	for _, row := range rows {
 		lo := bounds.minOrd(row)
 		switch {
-		case isHistoryCoverageNoticeID(row.ID):
+		case messageview.IsHistoryCoverageNotice(row):
 		case row.Ord > 0 && lo < held && !row.ContextPinned:
 			if firstDropped == 0 || lo < firstDropped {
 				firstDropped = lo
@@ -333,7 +333,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 	rows := make([]api.Message, 0, len(history))
 	prior := false
 	for i, row := range history {
-		if isHistoryCoverageNoticeID(row.ID) {
+		if messageview.IsHistoryCoverageNotice(row) {
 			prior = true
 			for _, after := range history[i+1:] {
 				if after.Ord > 0 {
@@ -415,7 +415,8 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 		}
 		kept := fitted[:0:0]
 		for _, row := range fitted {
-			if !isHistoryCoverageNoticeID(row.ID) && row.ID != "host-context-trim-notice" {
+			isHostCoverage := row.Role == string(api.MessageRoleSystem) && row.Origin == api.MessageOriginHost && isHistoryCoverageNoticeID(row.ID)
+			if !isHostCoverage && row.ID != "host-context-trim-notice" {
 				kept = append(kept, row)
 			}
 		}
