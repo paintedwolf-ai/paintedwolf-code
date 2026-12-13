@@ -470,7 +470,7 @@ func TestFzfCancellationReturns130(t *testing.T) {
 	h := newHarness(t, nil)
 	req := requestFor(h, "fzf", "-f", "alpha")
 	paths := mustPaths(t, h)
-	prepared, err := h.owners.Prepare(paths, h.dispatch, req)
+	prepared, err := h.owners.Prepare(t.Context(), paths, h.dispatch, req)
 	testutil.FailErr(t, "prepare fzf", err)
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -599,14 +599,14 @@ func TestFzfConcurrentSchemesAndTiebreaksRace(t *testing.T) {
 
 func TestFzfClassifierAndPorts(t *testing.T) {
 	// 1. Pure filter with trusted empty env -> read-only.
-	c, err := ClassifyFzfInvocation([]string{"fzf", "-f", "alpha"}, map[string]string{}, nil, true)
+	c, err := commandmode.ClassifyFzfInvocation([]string{"fzf", "-f", "alpha"}, map[string]string{}, nil, true)
 	testutil.FailErr(t, "classify pure filter", err)
-	if !c.Known || c.Mode != FzfModeReadOnly {
+	if !c.Known || c.Mode != commandmode.FzfModeReadOnly {
 		t.Fatalf("pure filter = (%v, %q), want (true, read-only)", c.Known, c.Mode)
 	}
 
 	// 2. Uncertain defaults (nil env or unknown option file) -> withholds read-only.
-	uncertain, err := ClassifyFzfInvocation([]string{"fzf", "-f", "alpha"}, nil, nil, false)
+	uncertain, err := commandmode.ClassifyFzfInvocation([]string{"fzf", "-f", "alpha"}, nil, nil, false)
 	testutil.FailErr(t, "classify uncertain", err)
 	if uncertain.Known {
 		t.Fatalf("uncertain defaults must withhold read-only, got %+v", uncertain)
@@ -617,13 +617,13 @@ func TestFzfClassifierAndPorts(t *testing.T) {
 		t.Fatal("commandmode.Resolve must withhold read-only without trustworthy default facts")
 	}
 	resolvedEff, ok := commandmode.Resolve(t.Context(), []string{"fzf", "--preview", "cat {}"})
-	if !ok || resolvedEff.Mode != string(FzfModeEffect) {
+	if !ok || resolvedEff.Mode != string(commandmode.FzfModeEffect) {
 		t.Fatalf("commandmode.Resolve(--preview) = (%+v, %v), want effect", resolvedEff, ok)
 	}
 
 	// 4. Option-file revision binding and precedence (file < FZF_DEFAULT_OPTS < argv).
 	optFile := []byte("--scheme=path --preview='cat {}'\n")
-	bound, err := ClassifyFzfInvocation(
+	bound, err := commandmode.ClassifyFzfInvocation(
 		[]string{"fzf", "-f", "main"},
 		map[string]string{
 			"FZF_DEFAULT_OPTS_FILE": "/etc/fzf.opts",
@@ -633,7 +633,7 @@ func TestFzfClassifierAndPorts(t *testing.T) {
 		true,
 	)
 	testutil.FailErr(t, "classify with option file", err)
-	if !bound.Known || bound.Mode != FzfModeReadOnly {
+	if !bound.Known || bound.Mode != commandmode.FzfModeReadOnly {
 		t.Fatalf("filter mode should ignore --preview from option file: %+v", bound)
 	}
 	if bound.Options.Scheme != "history" {
@@ -668,9 +668,9 @@ func TestFzfClassifierAndPorts(t *testing.T) {
 		"default_cmd":    {argv: []string{"fzf"}, env: map[string]string{"FZF_DEFAULT_COMMAND": "rg --files"}, want: "FZF_DEFAULT_COMMAND"},
 	} {
 		t.Run("effect_"+name, func(t *testing.T) {
-			got, err := ClassifyFzfInvocation(tc.argv, tc.env, nil, true)
+			got, err := commandmode.ClassifyFzfInvocation(tc.argv, tc.env, nil, true)
 			testutil.FailErr(t, "classify "+name, err)
-			if !got.Known || got.Mode != FzfModeEffect {
+			if !got.Known || got.Mode != commandmode.FzfModeEffect {
 				t.Fatalf("%s: mode = (%v, %q), want effect", name, got.Known, got.Mode)
 			}
 			found := false
@@ -686,9 +686,9 @@ func TestFzfClassifierAndPorts(t *testing.T) {
 	}
 
 	// 6. Interactive mode & typed ports.
-	inter, err := ClassifyFzfInvocation([]string{"fzf"}, map[string]string{}, nil, true)
+	inter, err := commandmode.ClassifyFzfInvocation([]string{"fzf"}, map[string]string{}, nil, true)
 	testutil.FailErr(t, "classify interactive", err)
-	if !inter.Known || inter.Mode != FzfModeInteractive {
+	if !inter.Known || inter.Mode != commandmode.FzfModeInteractive {
 		t.Fatalf("interactive = (%v, %q), want interactive", inter.Known, inter.Mode)
 	}
 

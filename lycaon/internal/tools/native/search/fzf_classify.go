@@ -14,30 +14,11 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// FzfMode classifies the effect tier of an fzf invocation.
-type FzfMode = commandmode.FzfMode
-
-const (
-	FzfModeReadOnly    = commandmode.FzfModeReadOnly
-	FzfModeInteractive = commandmode.FzfModeInteractive
-	FzfModeEffect      = commandmode.FzfModeEffect
-)
-
-// FzfClassification records the resolved fzf mode, concrete triggers, and
-// option-file revision binding for one invocation.
-type FzfClassification = commandmode.FzfClassification
-
-// ClassifyFzfInvocation merges defaults, bound option-file snapshot bytes, and
-// explicit argv in upstream precedence order without consulting ambient OS state.
-func ClassifyFzfInvocation(argv []string, invocationEnv map[string]string, optionFileSnapshot []byte, optionFileKnown bool) (FzfClassification, error) {
-	return commandmode.ClassifyFzfInvocation(argv, invocationEnv, optionFileSnapshot, optionFileKnown)
-}
-
 // FzfTerminalRequest carries a bound, classified interactive fzf invocation to
 // the PTY terminal handler (IS09).
 type FzfTerminalRequest struct {
 	Options        *fzf.HostOptions
-	Classification FzfClassification
+	Classification commandmode.FzfClassification
 	Streams        commandprogram.Streams
 	ToolContext    tools.ToolContext
 }
@@ -53,7 +34,7 @@ type FzfTerminalPort interface {
 // together with its frozen plan and option-file revision binding (IS09).
 type FzfEffectRequest struct {
 	Options        *fzf.HostOptions
-	Classification FzfClassification
+	Classification commandmode.FzfClassification
 	Streams        commandprogram.Streams
 	ToolContext    tools.ToolContext
 	Paths          *projectpaths.ProgramPaths
@@ -75,7 +56,7 @@ var ErrFzfOptionFileChanged = errors.New("fzf option file revision changed befor
 
 // VerifyOptionFileRevision checks that currentBytes still matches the revision
 // digest bound during classification.
-func VerifyOptionFileRevision(classified FzfClassification, currentBytes []byte) error {
+func VerifyOptionFileRevision(classified commandmode.FzfClassification, currentBytes []byte) error {
 	if classified.OptionFileRevision == "" {
 		return nil
 	}
