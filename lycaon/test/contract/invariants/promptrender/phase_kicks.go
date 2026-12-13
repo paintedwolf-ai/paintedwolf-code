@@ -106,9 +106,9 @@ func phaseExitRequiredOnPassedGates(m workflowdef.Manifest, p workflowdef.PhaseD
 	}).CoordinatorPhaseExitRequired()
 }
 
-// restrictedConsumerEvidenceDigest models prior-phase/worker evidence
-// delivered via compileReviewLoopDigest to a coordinator without read minting.
-const restrictedConsumerEvidenceDigest = "## scout citations\n- [scout-1:read#1] main.go:1"
+// restrictedConsumerEvidenceDigest matches formatWorkerCitationDigest's actual
+// output shape delivered via compileReviewLoopDigest to a restricted consumer.
+const restrictedConsumerEvidenceDigest = "## scout citations\n- main.go:1 — package main"
 
 func (k *kickSweep) phaseKick(ctx context.Context, wfKey, phaseID string, ev phaseEvent, cr coordRep) error {
 	for vIdx, pv := range ev.variants {
