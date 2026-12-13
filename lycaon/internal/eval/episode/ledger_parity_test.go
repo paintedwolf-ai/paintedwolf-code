@@ -21,8 +21,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestPythonLedgerReaderMatchesApplicationReaderAndTrainingBundle(t *testing.T) {
