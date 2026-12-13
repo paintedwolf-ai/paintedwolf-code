@@ -317,7 +317,9 @@ func completeLeadingExchangeTx(ctx context.Context, qtx *db.Queries, sessionID s
 		leading = append(leading, canonical[:drop]...)
 		exchangeClosed := drop < len(canonical)
 		if validLeadingExchangeOpener(prefix[0], leading, exchangeClosed) {
-			combined := append(prefix, canonical...)
+			combined := make([]api.Message, 0, len(prefix)+len(canonical))
+			combined = append(combined, prefix...)
+			combined = append(combined, canonical...)
 			return combined, combined[0].Ord > 1, nil
 		}
 	}
