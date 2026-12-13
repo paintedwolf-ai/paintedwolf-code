@@ -115,7 +115,11 @@ func (s *sqlCompaction) GetCompactionView(ctx context.Context, sessionID string)
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	row, err := s.core.queries.GetCompactionView(ctx, sessionID)
+	return readCompactionView(ctx, s.core.queries, sessionID)
+}
+
+func readCompactionView(ctx context.Context, queries *db.Queries, sessionID string) (*CompactionView, bool, error) {
+	row, err := queries.GetCompactionView(ctx, sessionID)
 	if db.IsNoRows(err) {
 		return nil, false, nil
 	}
@@ -149,6 +153,301 @@ func (s *sqlCompaction) GetCompactionView(ctx context.Context, sessionID string)
 		view.CreatedAt = t
 	}
 	return &view, true, nil
+}
+
+// ReadHistorySnapshot reads the transcript sequence clock, active compaction
+// view, covered-watermark validity, and a bounded canonical tail in one read
+// transaction so projection never splices two store revisions or scans an
+// unbounded transcript.
+func (s *sqlCompaction) ReadHistorySnapshot(ctx context.Context, sessionID string, maxRows int) (HistorySnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return HistorySnapshot{}, err
+	}
+	if maxRows <= 0 {
+		maxRows = messageview.MaxCompactionRows
+	}
+	tx, err := s.core.db.BeginReadTx(ctx)
+	if err != nil {
+		return HistorySnapshot{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	qtx := s.core.queries.WithTx(tx)
+	seq, err := qtx.GetSessionTranscriptSeq(ctx, sessionID)
+	if err != nil {
+		if db.IsNoRows(err) {
+			return HistorySnapshot{}, ErrSessionNotFound
+		}
+		return HistorySnapshot{}, err
+	}
+	view, ok, err := readCompactionView(ctx, qtx, sessionID)
+	if err != nil {
+		return HistorySnapshot{}, err
+	}
+	var viewCurrent bool
+	if ok && view != nil {
+		vErr := validateCompactionSource(ctx, qtx, sessionID, *view)
+		if vErr != nil && !errors.Is(vErr, errCompactionSourceChanged) {
+			return HistorySnapshot{}, vErr
+		}
+		viewCurrent = vErr == nil
+	} else {
+		view = nil
+	}
+	tailRows, err := qtx.ListSessionMessagesTail(ctx, db.ListSessionMessagesTailParams{
+		SessionID: sessionID,
+		Limit:     int64(maxRows) + 1,
+	})
+	if err != nil {
+		return HistorySnapshot{}, err
+	}
+	truncated := len(tailRows) > maxRows
+	if truncated {
+		tailRows = tailRows[:maxRows]
+	}
+	canonical := make([]api.Message, 0, len(tailRows))
+	for _, r := range tailRows {
+		msg, mapErr := messageFromRow(db.ListSessionMessagesRow(r))
+		if mapErr != nil {
+			return HistorySnapshot{}, mapErr
+		}
+		canonical = append(canonical, msg)
+	}
+	reverseMessages(canonical)
+	if truncated && len(canonical) > 0 && (canonical[0].Role == api.MessageRoleTool || api.DraftRecoveryTarget(canonical[0]) != "") {
+		canonical, truncated, err = completeLeadingExchangeTx(ctx, qtx, sessionID, canonical)
+		if err != nil {
+			return HistorySnapshot{}, err
+		}
+	}
+	byID := make(map[string]api.Message, len(canonical))
+	for _, msg := range canonical {
+		if msg.ID != "" {
+			byID[msg.ID] = msg
+		}
+	}
+	var boundaryRow *api.Message
+	if view != nil && viewCurrent && view.CoveredThroughOrd > 0 &&
+		(len(canonical) == 0 || canonical[0].Ord > view.CoveredThroughOrd) {
+		bRows, bErr := qtx.ListSessionMessagesAfterOrd(ctx, db.ListSessionMessagesAfterOrdParams{
+			SessionID: sessionID,
+			Ord:       view.CoveredThroughOrd - 1,
+			Limit:     1,
+		})
+		if bErr != nil {
+			return HistorySnapshot{}, bErr
+		}
+		if len(bRows) == 1 && bRows[0].Ord == view.CoveredThroughOrd {
+			bMsg, mapErr := messageFromRow(db.ListSessionMessagesRow(bRows[0]))
+			if mapErr != nil {
+				return HistorySnapshot{}, mapErr
+			}
+			boundaryRow = &bMsg
+		}
+	}
+	currentIntentRow, err := readCurrentIntentRowTx(ctx, qtx, sessionID, byID)
+	if err != nil {
+		return HistorySnapshot{}, err
+	}
+	viewSurvivors, err := readViewSurvivorRowsTx(ctx, qtx, sessionID, view, viewCurrent, byID)
+	if err != nil {
+		return HistorySnapshot{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return HistorySnapshot{}, err
+	}
+	return HistorySnapshot{
+		TranscriptSeq:    seq,
+		View:             view,
+		ViewCurrent:      viewCurrent,
+		Canonical:        canonical,
+		Truncated:        truncated,
+		BoundaryRow:      boundaryRow,
+		CurrentIntentRow: currentIntentRow,
+		ViewSurvivorRows: viewSurvivors,
+	}, nil
+}
+
+func completeLeadingExchangeTx(ctx context.Context, qtx *db.Queries, sessionID string, canonical []api.Message) ([]api.Message, bool, error) {
+	const pageSize = 64
+	const maxLeadingExchangeRows = messageview.MaxCompactionRows
+	var prefix []api.Message
+	needExchange := true
+	beforeOrd := canonical[0].Ord
+	for needExchange && len(prefix) < maxLeadingExchangeRows {
+		beforeRows, err := qtx.ListSessionMessagesBeforeOrd(ctx, db.ListSessionMessagesBeforeOrdParams{
+			SessionID: sessionID,
+			Ord:       beforeOrd,
+			Limit:     pageSize,
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		if len(beforeRows) == 0 {
+			break
+		}
+		for _, r := range beforeRows {
+			if !needExchange || len(prefix) >= maxLeadingExchangeRows {
+				break
+			}
+			msg, mapErr := messageFromRow(db.ListSessionMessagesRow(r))
+			if mapErr != nil {
+				return nil, false, mapErr
+			}
+			prefix = append(prefix, msg)
+			needExchange = msg.Role == api.MessageRoleTool || api.DraftRecoveryTarget(msg) != ""
+		}
+		if !needExchange || len(beforeRows) < pageSize {
+			break
+		}
+		beforeOrd = beforeRows[len(beforeRows)-1].Ord
+	}
+	drop := 0
+	for drop < len(canonical) && (canonical[drop].Role == api.MessageRoleTool || api.DraftRecoveryTarget(canonical[drop]) != "") {
+		drop++
+	}
+	if !needExchange && len(prefix) > 0 {
+		reverseMessages(prefix)
+		leading := make([]api.Message, 0, len(prefix)-1+drop)
+		leading = append(leading, prefix[1:]...)
+		leading = append(leading, canonical[:drop]...)
+		exchangeClosed := drop < len(canonical)
+		if validLeadingExchangeOpener(prefix[0], leading, exchangeClosed) {
+			combined := make([]api.Message, 0, len(prefix)+len(canonical))
+			combined = append(combined, prefix...)
+			combined = append(combined, canonical...)
+			return combined, combined[0].Ord > 1, nil
+		}
+	}
+	// Opener was unreachable, wrong role, or lacked exact pair completeness:
+	// lawfully omit the entire orphaned leading exchange so no invalid tool
+	// result can ever be rendered or serialized.
+	if drop > 0 {
+		return canonical[drop:], true, nil
+	}
+	return canonical, true, nil
+}
+
+func validLeadingExchangeOpener(opener api.Message, leading []api.Message, exchangeClosed bool) bool {
+	if opener.Role == api.MessageRoleTool || api.DraftRecoveryTarget(opener) != "" {
+		return false
+	}
+	var callIDs map[string]bool
+	if opener.Role == api.MessageRoleAssistant && len(opener.ToolCalls) > 0 {
+		callIDs = make(map[string]bool, len(opener.ToolCalls))
+		for _, tc := range opener.ToolCalls {
+			if tc.ID != "" {
+				callIDs[tc.ID] = true
+			}
+		}
+	}
+	seenResults := make(map[string]bool, len(callIDs))
+	hasToolResult := false
+	for _, m := range leading {
+		if m.Role != api.MessageRoleTool {
+			continue
+		}
+		hasToolResult = true
+		if opener.Role != api.MessageRoleAssistant || m.ToolResult == nil {
+			return false
+		}
+		callID := m.ToolResult.ToolCallID
+		if !callIDs[callID] || seenResults[callID] {
+			return false
+		}
+		seenResults[callID] = true
+	}
+	if hasToolResult && exchangeClosed && len(seenResults) != len(callIDs) {
+		return false
+	}
+	return true
+}
+
+func readMessageByIDTx(ctx context.Context, qtx *db.Queries, sessionID, messageID string) (api.Message, error) {
+	position, err := qtx.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{
+		SessionID: sessionID, ID: messageID,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return api.Message{}, ErrMessageNotFound
+	}
+	if err != nil {
+		return api.Message{}, err
+	}
+	rows, err := qtx.ListSessionMessagesAfterOrd(ctx, db.ListSessionMessagesAfterOrdParams{
+		SessionID: sessionID, Ord: position.Ord - 1, Limit: 1,
+	})
+	if err != nil {
+		return api.Message{}, err
+	}
+	if len(rows) != 1 || rows[0].ID != messageID {
+		return api.Message{}, ErrMessageNotFound
+	}
+	return messageFromRow(db.ListSessionMessagesRow(rows[0]))
+}
+
+func readCurrentIntentRowTx(ctx context.Context, qtx *db.Queries, sessionID string, byID map[string]api.Message) (*api.Message, error) {
+	turn, err := qtx.GetSessionUserTurnOrdinal(ctx, sessionID)
+	if err != nil {
+		if db.IsNoRows(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if turn <= 0 {
+		return nil, nil
+	}
+	openingID, err := qtx.GetUserTurnOpeningMessageID(ctx, db.GetUserTurnOpeningMessageIDParams{
+		SessionID: sessionID, Turn: turn,
+	})
+	if db.IsNoRows(err) || openingID == "" {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if existing, ok := byID[openingID]; ok {
+		if api.IsUserIntentMessage(existing) {
+			return &existing, nil
+		}
+		return nil, nil
+	}
+	opener, err := readMessageByIDTx(ctx, qtx, sessionID, openingID)
+	if errors.Is(err, ErrMessageNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !api.IsUserIntentMessage(opener) {
+		return nil, nil
+	}
+	return &opener, nil
+}
+
+func readViewSurvivorRowsTx(ctx context.Context, qtx *db.Queries, sessionID string, view *CompactionView, viewCurrent bool, byID map[string]api.Message) (map[string]api.Message, error) {
+	if view == nil || !viewCurrent {
+		return nil, nil
+	}
+	var survivors map[string]api.Message
+	for _, row := range view.Messages {
+		if row.Ord <= 0 || row.Role != api.MessageRoleAssistant || row.CompactedChunk != nil || row.ID == "" {
+			continue
+		}
+		if _, inTail := byID[row.ID]; inTail {
+			continue
+		}
+		canonRow, err := readMessageByIDTx(ctx, qtx, sessionID, row.ID)
+		if errors.Is(err, ErrMessageNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if survivors == nil {
+			survivors = make(map[string]api.Message)
+		}
+		survivors[row.ID] = canonRow
+	}
+	return survivors, nil
 }
 
 // CompactionViewCurrent detects mutations at or below the view watermark.

@@ -32,28 +32,77 @@ type promptCacheSessionStats struct {
 	next, count                        int
 	alert                              string
 	prefix                             prefixBaseline
+	ledger                             breakBaseline
+	hasLedger                          bool
+	dispatchSeq                        uint64
+	lastAttemptID                      string
 }
 
 type promptCacheHitTracker struct {
 	mu sync.Mutex
-	// Bounded by session, provider, model, and request purpose.
+	// Bounded by session, agent, provider, model, and request purpose.
 	sessions scopedstore.LRU[*promptCacheSessionStats]
 }
 
-var globalPromptCacheHitTracker promptCacheHitTracker
+var globalPromptCacheLedger = NewPromptCacheLedger()
+
+// PromptCacheLedger provides an isolated per-caller prompt-cache break ledger
+// backed by the same tracker semantics as production telemetry.
+type PromptCacheLedger struct {
+	tracker promptCacheHitTracker
+}
+
+// NewPromptCacheLedger returns a fresh isolated prompt-cache break ledger.
+func NewPromptCacheLedger() *PromptCacheLedger {
+	return &PromptCacheLedger{}
+}
+
+// Observe records one request dispatch against this ledger and returns its
+// typed semantic-change and physical-write observation.
+func (l *PromptCacheLedger) Observe(scope observability.PromptCacheScope, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, usage modelcall.TokenUsage, started, finished time.Time, failed bool) observability.PromptCacheObservation {
+	return l.tracker.note(scope, req, policy, usage, started, finished, failed)
+}
 
 func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, usage modelcall.TokenUsage, started, finished time.Time, failed bool) observability.PromptCacheObservation {
 	identity := cacheRequestIdentity(req, policy)
+	if req.Provenance != nil {
+		if scope.AgentID == "" && strings.TrimSpace(req.Provenance.AgentID) != "" {
+			scope.AgentID = strings.TrimSpace(req.Provenance.AgentID)
+		}
+	}
+	namespace := cacheNamespaceKey(scope, req, policy)
+	scope.CacheNamespace = namespace
+	isRefresh := strings.EqualFold(strings.TrimSpace(scope.Purpose), "refresh")
+
+	var attemptID string
+	var dispatchSeq uint64
+	if req.Provenance != nil {
+		attemptID = strings.TrimSpace(req.Provenance.AttemptID)
+		dispatchSeq = req.Provenance.DispatchSeq
+	}
+
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	st, found := t.sessions.Load(promptCacheScopeKey(scope))
+	key := promptCacheScopeKey(scope)
+	st, found := t.sessions.Load(key)
 	if !found {
 		st = &promptCacheSessionStats{}
 	}
 	out := observability.PromptCacheObservation{
-		PromptCacheScope: scope, CallID: req.Debug.CallID, Time: finished,
-		PromptCache: policy.Mode.WireValue(), UsageReported: usage.Reported(), UsageIncomplete: usage.Incomplete,
-		InputTokens: usage.PromptTokens, ReadTokens: usage.CacheReadInputTokens, WrittenTokens: usage.CacheCreationInputTokens,
+		PromptCacheScope:     scope,
+		CallID:               req.Debug.CallID,
+		AttemptID:            attemptID,
+		DispatchSeq:          dispatchSeq,
+		Time:                 finished,
+		PromptCache:          policy.Mode.WireValue(),
+		UsageReported:        usage.Reported(),
+		UsageIncomplete:      usage.Incomplete,
+		InputTokens:          usage.PromptTokens,
+		ReadTokens:           usage.CacheReadInputTokens,
+		WrittenTokens:        usage.CacheCreationInputTokens,
+		Written1HTokens:      usage.CacheCreation1HInputTokens,
+		SerializationCount:   req.ControlCapture.SerializationCount(),
+		PhysicalAttemptCount: req.ControlCapture.PhysicalAttemptCount(),
 	}
 	if found {
 		out.StandingChanged = identity.standing != st.standing
@@ -65,6 +114,21 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 	out.Comparison = cacheComparison(st, found, identity, policy, usage, started, failed, out)
 	prefix := measurePrefixReuse(st.prefix, found, req, identity, out)
 	prefix.apply(&out)
+
+	curSources, receipts, wireBlocks := resolveRequestProvenance(req)
+	expired := found && policy.StandingColdAfter() > 0 && started.Sub(st.started) >= policy.StandingColdAfter()
+	isRetry := identity.retried || (attemptID != "" && attemptID == st.lastAttemptID)
+	isLate := found && (started.Before(st.started) || (dispatchSeq > 0 && st.dispatchSeq > 0 && dispatchSeq < st.dispatchSeq))
+	out.LateResponse = isLate
+
+	changes, writes, unattributed := evaluateBreakLedger(
+		st.ledger, st.hasLedger, curSources, receipts, wireBlocks, policy, namespace,
+		out.ControlsChanged, isRefresh, expired, usage,
+	)
+	out.SemanticChanges = changes
+	out.PhysicalWrites = writes
+	out.UnattributedEdits = unattributed
+
 	if out.Comparison == "comparable" {
 		st.window[st.next] = promptCacheSample{usage.PromptTokens, usage.CacheReadInputTokens, usage.CacheCreationInputTokens}
 		st.next = (st.next + 1) % promptCacheWindowSize
@@ -75,19 +139,33 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 	out.Window = st.summary()
 	out.Alert = cacheWindowAlert(out.Window)
 	out.Warn = out.Alert != "" && out.Alert != st.alert
-	// A late completion cannot replace the baseline of a newer request.
-	if !found || !started.Before(st.started) {
-		st.standing, st.tools, st.controls = identity.standing, identity.tools, identity.controls
-		st.historyCount = len(identity.history)
-		if st.historyCount > 0 {
-			st.history = identity.history[st.historyCount-1]
+
+	// A late completion, retry, refresh, or failed/unreported attempt cannot
+	// overwrite the committed foreground history baseline.
+	if !found || !isLate {
+		if !isRetry && !isRefresh {
+			st.standing, st.tools, st.controls = identity.standing, identity.tools, identity.controls
+			st.historyCount = len(identity.history)
+			if st.historyCount > 0 {
+				st.history = identity.history[st.historyCount-1]
+			}
+			st.started, st.finished = started, finished
+			st.prefix = prefix.baseline
+			st.valid = identity.valid && !identity.retried && !failed && usage.Reported() && !usage.Incomplete
+			if !failed && usage.Reported() && !usage.Incomplete {
+				st.ledger = newBreakBaseline(curSources, wireBlocks, namespace, identity.controls)
+				st.hasLedger = true
+				if dispatchSeq > 0 {
+					st.dispatchSeq = dispatchSeq
+				}
+				if attemptID != "" {
+					st.lastAttemptID = attemptID
+				}
+			}
 		}
-		st.started, st.finished = started, finished
-		st.prefix = prefix.baseline
-		st.valid = identity.valid && !identity.retried && !failed && usage.Reported() && !usage.Incomplete
 	}
 	st.alert = out.Alert
-	t.sessions.Store(promptCacheScopeKey(scope), st)
+	t.sessions.Store(key, st)
 	return out
 }
 
@@ -158,10 +236,16 @@ func NoteOllamaPromptEvalDuration(scope observability.PromptCacheScope, duration
 }
 
 func promptCacheScopeKey(scope observability.PromptCacheScope) string {
-	key, _ := json.Marshal([4]string{scope.SessionID, scope.ProviderID, scope.Model, scope.Purpose}) //nolint:errchkjson // String arrays always encode.
+	key, _ := json.Marshal([5]string{scope.SessionID, scope.AgentID, scope.ProviderID, scope.Model, scope.Purpose}) //nolint:errchkjson // String arrays always encode.
 	return string(key)
 }
 
 func PromptCacheScope(providerID, model string, debug modelcall.RequestDebug) observability.PromptCacheScope {
-	return observability.PromptCacheScope{SessionID: debug.SessionID, ProviderID: providerID, Model: model, Purpose: debug.Purpose}
+	return observability.PromptCacheScope{
+		SessionID:  debug.SessionID,
+		AgentID:    debug.AgentType,
+		ProviderID: providerID,
+		Model:      model,
+		Purpose:    debug.Purpose,
+	}
 }

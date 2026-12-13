@@ -94,6 +94,45 @@ func (m *Service) readCanonicalTail(ctx context.Context, sessionID string, bound
 	return out, truncated, nil
 }
 
+// trimCanonicalTail applies the same backward exchange-preserving hard bounds
+// as readCanonicalTail directly over an already-captured canonical snapshot.
+func trimCanonicalTail(canonical []api.Message, bounds tailWindowBounds, stop func(api.Message) bool) ([]api.Message, bool) {
+	if len(canonical) == 0 {
+		return nil, false
+	}
+	if bounds.maxRows <= 0 {
+		bounds.maxRows = UncompactedLimit
+	}
+	var rowsCount, usedTokens, usedBytes int
+	needExchange := true
+	truncated := false
+	admittedStart := len(canonical)
+	for i := len(canonical) - 1; i >= 0; i-- {
+		msgTokens := estimateSingleMessageTokens(canonical[i])
+		msgBytes := estimateSingleMessageBytes(canonical[i])
+		halted := stop != nil && stop(canonical[i])
+		if !needExchange {
+			if halted {
+				break
+			}
+			if rowsCount >= bounds.maxRows || (bounds.maxTokens > 0 && usedTokens+msgTokens > bounds.maxTokens) || (bounds.maxBytes > 0 && usedBytes+msgBytes > bounds.maxBytes) {
+				truncated = true
+				break
+			}
+		}
+		admittedStart = i
+		needExchange = canonical[i].Role == api.MessageRoleTool || api.DraftRecoveryTarget(canonical[i]) != ""
+		rowsCount++
+		usedTokens += msgTokens
+		usedBytes += msgBytes
+	}
+	out := append([]api.Message(nil), canonical[admittedStart:]...)
+	if len(out) > 0 && out[0].Ord > 1 {
+		out = out[completeExchangeStart(out, 0):]
+	}
+	return out, truncated
+}
+
 func (m *Service) readBoundedSuffix(ctx context.Context, sessionID string, afterOrd int64, bounds tailWindowBounds) ([]api.Message, bool, error) {
 	if bounds.maxRows <= 0 {
 		bounds.maxRows = UncompactedLimit
@@ -158,6 +197,29 @@ func (m *Service) restoreCanonicalTail(ctx context.Context, sess *api.Session, v
 		return nil, false, err
 	}
 	return tail, true, nil
+}
+
+func restoreCanonicalTailFromCanonical(view *store.CompactionView, canonical []api.Message, currentIntent *api.Message, cfg compaction.CompactionConfig) ([]api.Message, bool) {
+	if view == nil || view.Continuation == nil || view.Continuation.Window <= 0 || cfg.ModelContextWindow <= view.Continuation.Window || cfg.TargetTokens <= 0 {
+		return nil, false
+	}
+	bounds := canonicalTailBounds(cfg)
+	bounds.maxTokens = cfg.TargetTokens
+	bounds.maxBytes = min(4<<20, max(64<<10, cfg.TargetTokens*4))
+	tail, _ := trimCanonicalTail(canonical, bounds, nil)
+	if len(tail) == 0 {
+		return nil, false
+	}
+	if tail[0].Ord <= 1 {
+		return tail, true
+	}
+	if tail[0].Ord > view.Continuation.ThroughOrd {
+		return nil, false
+	}
+	if currentIntent != nil && api.IsUserIntentMessage(*currentIntent) {
+		tail = messageview.PreserveRequestIntent(tail, []api.Message{*currentIntent})
+	}
+	return tail, true
 }
 
 func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Session, view *store.CompactionView, history []api.Message, cfg compaction.CompactionConfig) ([]api.Message, bool) {
