@@ -33,8 +33,7 @@ func newSurveyBoundaryFixture(t *testing.T) (root string, outside string, bounda
 	tctx = tools.ToolContext{
 		Identity: tools.InvocationIdentity{Agent: "implementer", ProjectID: "proj-c12"},
 		Source: tools.InvocationSource{
-			ProjectDir: root,
-			Roots:      []projectroot.RootRef{{ID: "r1", Path: root}},
+			Roots: []projectroot.RootRef{{ID: "r1", Path: root}},
 		},
 	}
 	return root, outside, boundary, tctx
