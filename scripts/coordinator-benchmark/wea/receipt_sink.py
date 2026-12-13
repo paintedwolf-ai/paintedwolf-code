@@ -158,16 +158,76 @@ def token_forbidden_values(*tokens: str | None) -> tuple[str, ...]:
     )
 
 
+PUBLIC_NATIVE_RECEIPT_KEYS: tuple[str, ...] = (
+    "schema",
+    "tier",
+    "status",
+    "blocked_reason",
+    "stderr_tail",
+    "app_bin",
+    "app_bin_sha256",
+    "app_pid",
+    "engine_pid",
+    "engine_boot_ready",
+    "host_processes",
+    "owned_window_id",
+    "owned_window_number",
+    "pid",
+    "window_title",
+    "webkit_version",
+    "session_id",
+    "isolated_profile_dir",
+    "seeded_store_db",
+    "seeded_store_db_sha256",
+    "onboarding_dismiss_attempted",
+    "onboarding_dismiss_confirmed",
+    "onboarding_step2_sha256",
+    "onboarding_dismiss_events",
+    "navigation_events",
+    "chat_opened",
+    "atspi_home_nodes",
+    "atspi_chat_nodes",
+    "app_alive_after",
+    "keyboard_event",
+    "keyboard_events",
+    "keyboard_steps",
+    "focus_before",
+    "focus_after",
+    "focus_changed",
+    "focus_transition",
+    "atspi_before",
+    "atspi_after_step1",
+    "atspi_after",
+    "atspi_observed",
+    "atspi_focus_changed",
+    "screenshot",
+    "screenshot_before_path",
+    "screenshot_before_sha256",
+    "screenshot_before_bytes",
+    "screenshot_path",
+    "screenshot_sha256",
+    "screenshot_bytes",
+    "screenshot_changed",
+    "screenshot_dimensions",
+    "screenshot_tool",
+    "api_readback",
+    "live_api_readback",
+    "provenance",
+    "passed",
+)
+
+
 def emit_native_receipt(
     path: pathlib.Path,
     receipt: Mapping[str, Any],
     *,
     default_schema: str = "wea-native-den-linux-v1",
     default_tier: str = "native-den-linux",
+    allowlist: Iterable[str] = PUBLIC_NATIVE_RECEIPT_KEYS,
     forbidden_values: Iterable[str] = (),
     emit_stdout: bool = False,
 ) -> dict[str, Any]:
-    """Serialize, screen, persist, and optionally emit a native desktop receipt."""
+    """Serialize, screen, persist, and optionally emit an allowlisted native desktop receipt."""
     checked = serialize_and_screen(
         receipt,
         failure_receipt={
@@ -177,8 +237,76 @@ def emit_native_receipt(
             "blocked_reason": "canary_in_receipt",
             "passed": False,
         },
+        allowlist=allowlist,
         forbidden_values=forbidden_values,
     )
+    write_checked_receipt(path, checked)
+    if emit_stdout:
+        emit_checked_stdout(checked)
+    return checked.payload
+
+
+def emit_tb10_manifest(
+    path: pathlib.Path,
+    *,
+    selected_count: int,
+    variant_results: Iterable[tuple[Mapping[str, Any], Mapping[str, Any]]],
+    provenance: Mapping[str, Any],
+    forbidden_values: Iterable[str] = (),
+    emit_stdout: bool = False,
+) -> dict[str, Any]:
+    """Build, screen, persist, and optionally emit a TB10 manifest safely from checked variant receipts."""
+    pairs = list(variant_results)
+    passed_count = sum(1 for _, r in pairs if r.get("passed"))
+    failed_count = len(pairs) - passed_count
+    families = sorted({r.get("family") or var["family"] for var, r in pairs})
+    manifest = {
+        "schema": "wea-tb10-manifest-v1",
+        "card": "TB10",
+        "families": families,
+        "planned_count": selected_count,
+        "executed_count": len(pairs),
+        "passed_count": passed_count,
+        "failed_count": failed_count,
+        "all_passed": failed_count == 0 and len(pairs) == selected_count,
+        "provenance": provenance,
+        "variants": [
+            {
+                "variant_id": r.get("variant_id", var["id"]),
+                "family": r.get("family", var["family"]),
+                "verdict": r.get("verdict", "fail"),
+                "passed": bool(r.get("passed", False)),
+                "failure_reasons": list(
+                    r.get("failure_reasons")
+                    if "failure_reasons" in r
+                    else ([r["blocked_reason"]] if r.get("blocked_reason") else ["canary_in_projected_receipt"])
+                ),
+                "sqlite_total_rows": (r.get("episode") or {}).get("sqlite_total_rows", 0),
+                "captured_request_count": len((r.get("episode") or {}).get("captured_requests") or []),
+                "receipt_path": r.get("receipt_path", ""),
+                "receipt_sha256": r.get("receipt_sha256", ""),
+                "screenshot_before_sha256": (r.get("native_den") or {}).get("screenshot_before_sha256", ""),
+                "screenshot_sha256": (r.get("native_den") or {}).get("screenshot_sha256", ""),
+                "screenshot_changed": (r.get("native_den") or {}).get("screenshot_changed", False),
+                "atspi_focus_changed": (r.get("native_den") or {}).get("atspi_focus_changed", False),
+            }
+            for var, r in pairs
+        ],
+    }
+    failure_manifest = {
+        "schema": "wea-tb10-manifest-v1",
+        "card": "TB10",
+        "families": families,
+        "planned_count": selected_count,
+        "executed_count": len(pairs),
+        "passed_count": 0,
+        "failed_count": len(pairs),
+        "all_passed": False,
+        "status": "blocked",
+        "blocked_reason": "canary_in_manifest",
+        "variants": [],
+    }
+    checked = serialize_and_screen(manifest, failure_receipt=failure_manifest, forbidden_values=forbidden_values)
     write_checked_receipt(path, checked)
     if emit_stdout:
         emit_checked_stdout(checked)

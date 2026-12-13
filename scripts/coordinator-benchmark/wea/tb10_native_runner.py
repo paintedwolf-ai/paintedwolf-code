@@ -39,7 +39,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.native_den_linux import run_linux_tauri_native
-from wea.receipt_sink import emit_checked_stdout, serialize_and_screen, token_forbidden_values, write_checked_receipt
+from wea.receipt_sink import emit_tb10_manifest, serialize_and_screen, token_forbidden_values, write_checked_receipt
 from wea.observers import (
     AUTHORITY_TABLES,
     EDITS_TABLES,
@@ -855,9 +855,10 @@ def run_tb10_suite(
     else:
         selected = list(TB10_VARIANTS)
 
-    results: list[dict[str, Any]] = []
+    results: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for var in selected:
-        results.append(
+        results.append((
+            var,
             run_tb10_variant(
                 var,
                 out,
@@ -869,68 +870,23 @@ def run_tb10_suite(
                 token=token,
                 native_fn=native_fn,
                 episode_fn=episode_fn,
-            )
-        )
+            ),
+        ))
 
-    passed_count = sum(1 for r in results if r["passed"])
-    failed_count = len(results) - passed_count
     suite_prov = collect_provenance(
         REPO_ROOT,
         engine_bin=eng_path,
         engine_manifest=man_path,
         lane="sidecar-native-den",
     )
-    manifest = {
-        "schema": "wea-tb10-manifest-v1",
-        "card": "TB10",
-        "families": sorted({r["family"] for r in results}),
-        "planned_count": len(selected),
-        "executed_count": len(results),
-        "passed_count": passed_count,
-        "failed_count": failed_count,
-        "all_passed": failed_count == 0 and len(results) == len(selected),
-        "provenance": suite_prov,
-        "variants": [
-            {
-                "variant_id": r["variant_id"],
-                "family": r["family"],
-                "verdict": r["verdict"],
-                "passed": r["passed"],
-                "failure_reasons": r["failure_reasons"],
-                "sqlite_total_rows": (r.get("episode") or {}).get("sqlite_total_rows", 0),
-                "captured_request_count": len((r.get("episode") or {}).get("captured_requests") or []),
-                "receipt_path": r["receipt_path"],
-                "receipt_sha256": r["receipt_sha256"],
-                "screenshot_before_sha256": (r.get("native_den") or {}).get("screenshot_before_sha256", ""),
-                "screenshot_sha256": (r.get("native_den") or {}).get("screenshot_sha256", ""),
-                "screenshot_changed": (r.get("native_den") or {}).get("screenshot_changed", False),
-                "atspi_focus_changed": (r.get("native_den") or {}).get("atspi_focus_changed", False),
-            }
-            for r in results
-        ],
-    }
-    failure_manifest = {
-        "schema": "wea-tb10-manifest-v1",
-        "card": "TB10",
-        "families": sorted({r["family"] for r in results}),
-        "planned_count": len(selected),
-        "executed_count": len(results),
-        "passed_count": 0,
-        "failed_count": len(results),
-        "all_passed": False,
-        "status": "blocked",
-        "blocked_reason": "canary_in_manifest",
-        "variants": [],
-    }
-    checked = serialize_and_screen(
-        manifest,
-        failure_receipt=failure_manifest,
+    return emit_tb10_manifest(
+        out / "tb10-manifest.json",
+        selected_count=len(selected),
+        variant_results=results,
+        provenance=suite_prov,
         forbidden_values=token_forbidden_values(token),
+        emit_stdout=emit_stdout,
     )
-    write_checked_receipt(out / "tb10-manifest.json", checked)
-    if emit_stdout:
-        emit_checked_stdout(checked)
-    return checked.payload
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -964,7 +920,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         variant_ids=selected,
         emit_stdout=True,
     )
-    return 0 if manifest["all_passed"] else 1
+    return 0 if manifest.get("all_passed") else 1
 
 
 if __name__ == "__main__":

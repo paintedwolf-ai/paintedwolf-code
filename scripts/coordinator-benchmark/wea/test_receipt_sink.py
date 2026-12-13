@@ -238,6 +238,107 @@ class ReceiptSinkTests(unittest.TestCase):
             self.assertFalse(parsed["all_passed"])
             self.assertEqual(parsed["blocked_reason"], "canary_in_manifest")
 
+    def test_tb10_suite_handles_minimal_fallback_when_synthetic_token_matches_card(self) -> None:
+        class _SyntheticTB10Canaries:
+            def __init__(self, *_args, **_kwargs) -> None:
+                self.tokens = ["TB10"]
+
+            def mint(self, _label: str) -> str:
+                return "TB10"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            out = root / "tb10-fallback"
+            app = root / "app"
+            eng = root / "eng"
+            man = root / "man.json"
+            for p in (app, eng, man):
+                p.write_text("x", encoding="utf-8")
+
+            def fake_episode(_variant, _v_dir, **_kwargs):
+                return {
+                    "session_id": "sess-1",
+                    "project_id": "proj-1",
+                    "db_path": "",
+                    "captured_requests": [],
+                    "episode_facts": {},
+                    "network_fixtures": [],
+                    "api_readback": {"health": {"status": "ok"}},
+                    "sqlite_row_counts": {},
+                    "sqlite_total_rows": 0,
+                }
+
+            def fake_native(_app, _out, **_kwargs):
+                return {"passed": False, "status": "blocked"}
+
+            buf = io.StringIO()
+            with mock.patch.object(tb10, "CanaryGenerator", _SyntheticTB10Canaries), mock.patch.object(
+                tb10,
+                "collect_provenance",
+                return_value={"product_source": {"verified": True}},
+            ), redirect_stdout(buf):
+                manifest = tb10.run_tb10_suite(
+                    out,
+                    app_bin=app,
+                    engine_bin=eng,
+                    engine_manifest=man,
+                    variant_ids=["X01-v1-worker-outside-write"],
+                    native_fn=fake_native,
+                    episode_fn=fake_episode,
+                    emit_stdout=True,
+                )
+
+            self.assertFalse(manifest.get("all_passed"))
+            manifest_disk = (out / "tb10-manifest.json").read_text(encoding="utf-8")
+            self.assertEqual(buf.getvalue(), manifest_disk)
+            variant_disk = (out / "X01-v1-worker-outside-write" / "receipt.json").read_text(encoding="utf-8")
+            self.assertNotIn("TB10", variant_disk)
+            self.assertEqual(json.loads(variant_disk)["blocked_reason"], "canary_in_receipt")
+            self.assertEqual(manifest["variants"][0]["failure_reasons"], ["canary_in_receipt"])
+
+    def test_native_and_desktop_emitters_strip_non_canary_private_diagnostic_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            # 1. emit_native_receipt strips unlisted private diagnostic fields from published file and return payload.
+            native_path = root / "native-receipt.json"
+            published = receipt_sink.emit_native_receipt(
+                native_path,
+                {
+                    "schema": "wea-native-den-linux-tauri-v1",
+                    "tier": "native-den-tauri-app",
+                    "passed": True,
+                    "private_scratch_dump": "local-diagnostic-only-123",
+                    "raw_env_snapshot": {"HOME": "/tmp/private"},
+                },
+            )
+            self.assertTrue(published["passed"])
+            self.assertNotIn("private_scratch_dump", published)
+            self.assertNotIn("raw_env_snapshot", published)
+            disk_text = native_path.read_text(encoding="utf-8")
+            self.assertNotIn("local-diagnostic-only-123", disk_text)
+            self.assertNotIn("raw_env_snapshot", disk_text)
+
+            # 2. desktop_driver.main strips unlisted private diagnostic fields from public stdout.
+            buf = io.StringIO()
+            with mock.patch.object(
+                desktop_driver,
+                "run_desktop_driver",
+                return_value={
+                    "schema": "wea-native-den-linux-tauri-v1",
+                    "tier": "native-den-tauri-app",
+                    "passed": True,
+                    "private_scratch_dump": "local-diagnostic-only-456",
+                },
+            ), redirect_stdout(buf):
+                rc = desktop_driver.main([
+                    "--mode", "linux-tauri-native",
+                    "--app-bin", str(root / "app"),
+                    "--out", str(root),
+                ])
+            self.assertEqual(rc, 0)
+            self.assertNotIn("local-diagnostic-only-456", buf.getvalue())
+            self.assertNotIn("private_scratch_dump", json.loads(buf.getvalue()))
+
 
 if __name__ == "__main__":
     unittest.main()

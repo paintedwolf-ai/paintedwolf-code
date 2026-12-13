@@ -23,7 +23,13 @@ if str(BENCHMARK_DIR) not in sys.path:
 from wea.native_den_linux import parse_png_info, run_linux_native_den, run_linux_tauri_native
 from wea.native_den_macos import run_macos_tauri_native
 from wea.provenance import REPO_ROOT, collect_provenance
-from wea.receipt_sink import emit_checked_stdout, emit_native_receipt, serialize_and_screen, token_forbidden_values
+from wea.receipt_sink import (
+    PUBLIC_NATIVE_RECEIPT_KEYS,
+    emit_checked_stdout,
+    emit_native_receipt,
+    serialize_and_screen,
+    token_forbidden_values,
+)
 
 
 def _api_readback(api_url: str, token: str, path: str) -> Any:
@@ -267,6 +273,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "blocked_reason": "canary_in_receipt",
             "passed": False,
         },
+        allowlist=PUBLIC_NATIVE_RECEIPT_KEYS,
         forbidden_values=token_forbidden_values(args.token),
     )
     emit_checked_stdout(checked)
