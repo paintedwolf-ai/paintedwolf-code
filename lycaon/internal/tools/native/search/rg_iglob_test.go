@@ -208,13 +208,8 @@ func TestRgIglobAndGlobCaseInsensitive(t *testing.T) {
 	}
 }
 
-func TestRgIglobDifferentialAgainstRipgrep(t *testing.T) {
-	rgPath, err := lookReferencePath("rg")
-	if err != nil {
-		t.Skip("ripgrep (rg) is not installed on this host")
-	}
-	ref := reference{name: "ripgrep", path: rgPath, kind: "rg"}
-
+func runRgIglobDifferential(t *testing.T, ref reference) int {
+	t.Helper()
 	h := newHarness(t, nil)
 	cs := caseSensitiveDir(t, h.root)
 	h = newHarness(t, rgIglobFixtureTree(cs))
@@ -254,8 +249,9 @@ func TestRgIglobDifferentialAgainstRipgrep(t *testing.T) {
 		)
 	}
 
+	compared := 0
 	for _, argv := range cases {
-		t.Run(strings.Join(argv, " "), func(t *testing.T) {
+		t.Run(ref.name+" iglob "+strings.Join(argv, " "), func(t *testing.T) {
 			native := h.exec("", argv...)
 			if native.err != nil {
 				t.Fatalf("native %v: unexpected err %v", argv, native.err)
@@ -268,17 +264,22 @@ func TestRgIglobDifferentialAgainstRipgrep(t *testing.T) {
 				t.Fatalf("%v:\nnative:\n%s\nripgrep:\n%s", argv, sortedLines(native.stdout), sortedLines(refOut))
 			}
 		})
+		compared++
 	}
 
 	// Invalid globs exit with status 2 and stderr diagnostic in both ripgrep and native rg.
 	for _, badGlob := range []string{"[unclosed", "*.{md,go", "*.md,go}"} {
-		_, refStatus := runReference(t, ref, h.root, []string{"--files", "--iglob", badGlob})
-		if refStatus != 2 {
-			t.Fatalf("ripgrep invalid iglob %q status = %d, want 2", badGlob, refStatus)
-		}
-		nativeInvalid := h.exec("", "rg", "--files", "--iglob", badGlob)
-		if nativeInvalid.err != nil || nativeInvalid.result.Status != refStatus || nativeInvalid.result.PublicationEligible || nativeInvalid.stderr == "" {
-			t.Fatalf("native invalid iglob %q: err=%v result=%+v stderr=%q", badGlob, nativeInvalid.err, nativeInvalid.result, nativeInvalid.stderr)
-		}
+		t.Run(ref.name+" iglob invalid "+badGlob, func(t *testing.T) {
+			_, refStatus := runReference(t, ref, h.root, []string{"--files", "--iglob", badGlob})
+			if refStatus != 2 {
+				t.Fatalf("ripgrep invalid iglob %q status = %d, want 2", badGlob, refStatus)
+			}
+			nativeInvalid := h.exec("", "rg", "--files", "--iglob", badGlob)
+			if nativeInvalid.err != nil || nativeInvalid.result.Status != refStatus || nativeInvalid.result.PublicationEligible || nativeInvalid.stderr == "" {
+				t.Fatalf("native invalid iglob %q: err=%v result=%+v stderr=%q", badGlob, nativeInvalid.err, nativeInvalid.result, nativeInvalid.stderr)
+			}
+		})
+		compared++
 	}
+	return compared
 }
