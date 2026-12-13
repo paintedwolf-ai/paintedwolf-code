@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -142,25 +143,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 		// These states require a real wait even when workers are already idle.
 		batchPhase := loop.Policy.coordinatorBatchState(ctx, tctx.Identity.SessionID).Phase
 		batchClosed := batchPhase == batch.PhaseClosed
-		soloDurationWait := !explicitConditions && batchPhase == batch.PhasePreDispatch
 		pendingUserInput := loop.Facts.sessionHasPendingUserInput(ctx, tctx.Identity.SessionID)
-		if !batchClosed && !pendingUserInput && batchPhase != batch.PhasePreDispatch &&
-			waitSubscribesNextWorkerDone(triggers) && loop.Cycles.WorkerCycleIsIdle(ctx, tctx.Identity.SessionID) {
-			retStatus = "next_worker_done"
-			return waitAlreadySatisfied(
-				"next_worker_done",
-				"The dispatched workers have finished.",
-				triggerNames,
-			)
-		}
-		if !batchClosed && !soloDurationWait && !pendingUserInput && waitSubscribesAllWorkersIdle(triggers) && loop.Cycles.WorkerCycleIsIdle(ctx, tctx.Identity.SessionID) {
-			retStatus = "all_workers_idle"
-			return waitAlreadySatisfied(
-				"all_workers_idle",
-				"No workers are pending or running.",
-				triggerNames,
-			)
-		}
 		if !batchClosed && !pendingUserInput && waitSubscribesScanDone(triggers) && !loop.scanCycleOpen(ctx, tctx.Identity.SessionID) {
 			retStatus = "scan_done"
 			return waitAlreadySatisfied(
@@ -177,23 +160,46 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 				triggerNames,
 			)
 		}
-		until, resumed := loop.Waits.ResolveWaitUntil(ctx, tctx.Identity.SessionID, resume && !request.ExplicitMode, time.Duration(timeoutMS)*time.Millisecond)
-		if request.ResumeDeadline.After(loop.clock().Now()) {
-			until, resumed = request.ResumeDeadline, true
-		}
-		if pendingUserInput && args["timeout_ms"] == nil {
-			if pendingUntil := loop.Facts.pendingUserInputWaitDeadline(ctx, tctx.Identity.SessionID); pendingUntil.After(until) {
-				until = pendingUntil
+		var lease awaitstore.Lease
+		var until time.Time
+		var resumed bool
+		for attempt := range maxGenerationCommitAttempts {
+			workerWinner, genGuard, readErr := wholeSetDirectOutcome(ctx, loop, tctx.Identity.SessionID, triggers, explicitConditions)
+			if readErr != nil {
+				return "", readErr
 			}
-		}
-		// A new lease replaces the armed one, so a program parked on it ends first.
-		loop.interruptParkedProgram(ctx, tctx.Identity.SessionID, true)
-		lease, err := loop.park(ctx, tctx, parkRequest{
-			operation: "wait", reason: reason, until: until, untilComplete: request.UntilComplete,
-			conditions: conditions, triggers: triggers, processHandles: processHandles, workerHandles: request.WorkerHandles,
-		})
-		if err != nil {
-			return "", err
+			if workerWinner != nil {
+				retStatus = workerWinner.Kind
+				return waitImmediateCondition(*workerWinner, triggerNames)
+			}
+			if attempt == 0 {
+				until, resumed = loop.Waits.ResolveWaitUntil(ctx, tctx.Identity.SessionID, resume && !request.ExplicitMode, time.Duration(timeoutMS)*time.Millisecond)
+				if request.ResumeDeadline.After(loop.clock().Now()) {
+					until, resumed = request.ResumeDeadline, true
+				}
+				if pendingUserInput && args["timeout_ms"] == nil {
+					if pendingUntil := loop.Facts.pendingUserInputWaitDeadline(ctx, tctx.Identity.SessionID); pendingUntil.After(until) {
+						until = pendingUntil
+					}
+				}
+				// A new lease replaces the armed one, so a program parked on it ends first.
+				loop.interruptParkedProgram(ctx, tctx.Identity.SessionID, true)
+			}
+			lease, err = loop.park(ctx, tctx, parkRequest{
+				operation: "wait", reason: reason, until: until, untilComplete: request.UntilComplete,
+				conditions: conditions, triggers: triggers, processHandles: processHandles, workerHandles: request.WorkerHandles,
+				generationGuard: genGuard,
+			})
+			if errors.Is(err, awaitstore.ErrGenerationMismatch) {
+				if attempt+1 == maxGenerationCommitAttempts {
+					return "", generationMismatchReadUnknown(tctx.Identity.SessionID, "parent worker generation changed during wait admission")
+				}
+				continue
+			}
+			if err != nil {
+				return "", err
+			}
+			break
 		}
 		leaseID := lease.ID
 		retStatus = "parked"

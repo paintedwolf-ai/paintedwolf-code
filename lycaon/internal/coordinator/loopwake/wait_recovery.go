@@ -96,6 +96,13 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 		} else if until.IsZero() {
 			until = time.Now().UTC().Add(loop.Facts.capSleepDuration(ctx, lease.SessionID, MaxWaitSeconds*time.Second))
 		}
+		settled, err := reconcileRecoveredWholeSetLease(ctx, loop, store, lease, triggers)
+		if err != nil {
+			return err
+		}
+		if settled {
+			continue
+		}
 		loop.Waits.enterSleep(ctx, lease.SessionID, sleepArm{
 			until: until, untilComplete: lease.UntilComplete, reason: lease.Reason,
 			triggers: triggers, processHandles: handles, workerHandles: workerHandlesFromConditions(lease.Conditions),

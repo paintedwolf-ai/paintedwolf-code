@@ -99,30 +99,29 @@ func mapWatchReject(err error) error {
 	return err
 }
 
-func evaluateDirectCondition(ctx context.Context, loop *WaitSubscriptions, sessionID string, request waitRequest, triggers []WaitTrigger) *awaitstore.Condition {
+func evaluateDirectCondition(ctx context.Context, loop *WaitSubscriptions, sessionID string, request waitRequest, triggers []WaitTrigger) (*awaitstore.Condition, *awaitstore.ParentGenerationGuard, error) {
 	if len(request.ProcessHandles) > 0 {
 		if winner, ready := loop.processConditionOutcome(ctx, sessionID, awaitstore.Condition{Kind: "process_done", Handles: request.ProcessHandles}); ready {
-			return &winner
+			return &winner, nil, nil
 		}
+	}
+	workerWinner, genGuard, readErr := wholeSetDirectOutcome(ctx, loop, sessionID, triggers, request.ExplicitConditions)
+	if readErr != nil {
+		return nil, nil, readErr
+	}
+	if workerWinner != nil {
+		return workerWinner, genGuard, nil
 	}
 	batchPhase := loop.Policy.coordinatorBatchState(ctx, sessionID).Phase
 	batchClosed := batchPhase == batch.PhaseClosed
-	soloDurationWait := !request.ExplicitConditions && batchPhase == batch.PhasePreDispatch
 	pendingUserInput := loop.Facts.sessionHasPendingUserInput(ctx, sessionID)
-	if !batchClosed && !pendingUserInput && batchPhase != batch.PhasePreDispatch &&
-		waitSubscribesNextWorkerDone(triggers) && loop.Cycles.WorkerCycleIsIdle(ctx, sessionID) {
-		return &awaitstore.Condition{Kind: "next_worker_done", Outcome: "satisfied", Report: "The dispatched workers have finished."}
-	}
-	if !batchClosed && !soloDurationWait && !pendingUserInput && waitSubscribesAllWorkersIdle(triggers) && loop.Cycles.WorkerCycleIsIdle(ctx, sessionID) {
-		return &awaitstore.Condition{Kind: "all_workers_idle", Outcome: "satisfied", Report: "No workers are pending or running."}
-	}
 	if !batchClosed && !pendingUserInput && waitSubscribesScanDone(triggers) && !loop.scanCycleOpen(ctx, sessionID) {
-		return &awaitstore.Condition{Kind: "scan_done", Outcome: "satisfied", Report: "No security scans are pending or running for this project."}
+		return &awaitstore.Condition{Kind: "scan_done", Outcome: "satisfied", Report: "No security scans are pending or running for this project."}, genGuard, nil
 	}
 	if len(request.ProcessHandles) == 0 && !batchClosed && !pendingUserInput && waitSubscribesProcessDone(triggers) && !loop.processCycleOpen(sessionID, request.ProcessHandles) {
-		return &awaitstore.Condition{Kind: "process_done", Outcome: "satisfied", Report: "No selected commands are running for this session."}
+		return &awaitstore.Condition{Kind: "process_done", Outcome: "satisfied", Report: "No selected commands are running for this session."}, genGuard, nil
 	}
-	return nil
+	return nil, genGuard, nil
 }
 
 func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToolDeps, args map[string]any, tctx tools.ToolContext, request waitRequest) (string, error) {
@@ -132,8 +131,6 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 	}
 	sessionID := tctx.Identity.SessionID
 	triggers := ensureTimerBackstop(request.Triggers)
-	directWinner := evaluateDirectCondition(ctx, loop, sessionID, request, triggers)
-
 	timeoutMS := request.TimeoutMS
 	until, resumed := loop.Waits.ResolveWaitUntil(ctx, sessionID, request.Resume && !request.ExplicitMode, time.Duration(timeoutMS)*time.Millisecond)
 	if request.ResumeDeadline.After(watchStore.Clock().Now()) {
@@ -151,28 +148,44 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 		SessionID:   sessionID,
 		WorkerJobID: tctx.Identity.WorkerJobID,
 	}
-	selResult, err := watchStore.SelectOrPark(ctx, watch.SelectRequest{
-		Owner:        owner,
-		Handles:      request.WatchHandles,
-		DirectWinner: directWinner,
-		AllowPark:    directWinner == nil,
-		ParkLease: awaitstore.Lease{
-			SessionID:     sessionID,
-			RootSessionID: rootSessionID(tctx),
-			ProjectID:     tctx.Identity.ProjectID,
-			ProjectDir:    tctx.ActiveRootPath(),
-			ToolCallID:    tctx.Identity.ToolCallID,
-			WorkerJobID:   tctx.Identity.WorkerJobID,
-			ProfileID:     tctx.Identity.Agent,
-			Deadline:      until,
-			UntilComplete: request.UntilComplete,
-			Conditions:    request.Conditions,
-			LoopbackPorts: append([]uint16(nil), tctx.Local.LoopbackConnectPorts...),
-			Reason:        request.Reason,
-		},
-	})
-	if err != nil {
-		return "", mapWatchReject(err)
+	var selResult watch.SelectResult
+	for attempt := range maxGenerationCommitAttempts {
+		directWinner, genGuard, readErr := evaluateDirectCondition(ctx, loop, sessionID, request, triggers)
+		if readErr != nil {
+			return "", readErr
+		}
+		var err error
+		selResult, err = watchStore.SelectOrPark(ctx, watch.SelectRequest{
+			Owner:                 owner,
+			Handles:               request.WatchHandles,
+			DirectWinner:          directWinner,
+			AllowPark:             directWinner == nil,
+			ParentGenerationGuard: genGuard,
+			ParkLease: awaitstore.Lease{
+				SessionID:     sessionID,
+				RootSessionID: rootSessionID(tctx),
+				ProjectID:     tctx.Identity.ProjectID,
+				ProjectDir:    tctx.ActiveRootPath(),
+				ToolCallID:    tctx.Identity.ToolCallID,
+				WorkerJobID:   tctx.Identity.WorkerJobID,
+				ProfileID:     tctx.Identity.Agent,
+				Deadline:      until,
+				UntilComplete: request.UntilComplete,
+				Conditions:    request.Conditions,
+				LoopbackPorts: append([]uint16(nil), tctx.Local.LoopbackConnectPorts...),
+				Reason:        request.Reason,
+			},
+		})
+		if errors.Is(err, awaitstore.ErrGenerationMismatch) {
+			if attempt+1 == maxGenerationCommitAttempts {
+				return "", generationMismatchReadUnknown(sessionID, "parent worker generation changed during watch wait admission")
+			}
+			continue
+		}
+		if err != nil {
+			return "", mapWatchReject(err)
+		}
+		break
 	}
 
 	if !selResult.Parked {

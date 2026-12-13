@@ -95,6 +95,10 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		return true
 	}
 	if reason, skip := l.Policy.hostWakeSkipReason(ctx, pending.actionableInput(sessionID)); skip {
+		if reason == api.WakeReasonLookupFailed && (wake == anchor.WorkerTaskFinished || wake == anchor.LegFinished || strings.TrimSpace(pending.completingJobID) != "") {
+			l.Nudges.deferForReadRetry(ctx, sessionID, pending)
+			return true
+		}
 		pending.recordPolicySkip(reason)
 		l.Waits.parkForActiveHold(ctx, sessionID)
 		return true

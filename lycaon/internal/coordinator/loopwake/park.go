@@ -20,14 +20,15 @@ const (
 
 // parkRequest is one call parking its turn on the session's wait lease.
 type parkRequest struct {
-	operation      string
-	reason         string
-	until          time.Time
-	untilComplete  bool
-	conditions     []awaitstore.Condition
-	triggers       []WaitTrigger
-	processHandles []string
-	workerHandles  []string
+	operation       string
+	reason          string
+	until           time.Time
+	untilComplete   bool
+	conditions      []awaitstore.Condition
+	triggers        []WaitTrigger
+	processHandles  []string
+	workerHandles   []string
+	generationGuard *awaitstore.ParentGenerationGuard
 }
 
 // park arms the session's single wait lease for the calling turn and ends the
@@ -39,12 +40,17 @@ func (l *WaitSubscriptions) park(ctx context.Context, tctx tools.ToolContext, re
 	var lease awaitstore.Lease
 	if store := l.durableWaitStore(); store != nil {
 		var err error
-		lease, err = store.Arm(ctx, awaitstore.Lease{
+		toArm := awaitstore.Lease{
 			SessionID: sessionID, RootSessionID: rootSessionID(tctx), ProjectID: tctx.Identity.ProjectID,
 			ProjectDir: tctx.ActiveRootPath(), ToolCallID: tctx.Identity.ToolCallID, WorkerJobID: tctx.Identity.WorkerJobID,
 			ProfileID: tctx.Identity.Agent, Deadline: request.until, UntilComplete: request.untilComplete, Conditions: request.conditions,
 			LoopbackPorts: append([]uint16(nil), tctx.Local.LoopbackConnectPorts...), Reason: request.reason,
-		})
+		}
+		if request.generationGuard != nil {
+			lease, err = store.ArmIfGeneration(ctx, toArm, *request.generationGuard)
+		} else {
+			lease, err = store.Arm(ctx, toArm)
+		}
 		if err != nil {
 			return awaitstore.Lease{}, err
 		}

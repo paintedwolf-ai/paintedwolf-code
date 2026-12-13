@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -188,6 +189,10 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	// Prompt execution defers actionability until the wake drains.
 	if !busy && !blocked {
 		if reason, skip := l.Policy.hostWakeSkipReason(ctx, skipIn); skip {
+			if reason == api.WakeReasonLookupFailed && (wake == anchor.WorkerTaskFinished || wake == anchor.LegFinished || strings.TrimSpace(completingJobID) != "") {
+				l.deferForReadRetry(ctx, sessionID, pending)
+				return
+			}
 			pending.recordPolicySkip(reason)
 			if reason == api.WakeReasonTurnRearm {
 				l.Waits.rearmSleepAfterSkip(ctx, sessionID)
@@ -408,7 +413,7 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 			return
 		}
 		// Worker-cycle deferrals are reconsidered only after outcome acknowledgement.
-		if l.Cycles.workerCycleIdle(ctx, sessionID, "") {
+		if proj, _, err := l.Cycles.WholeSetWait(ctx, sessionID, ""); err == nil && proj.Known && (proj.Satisfied || proj.InterruptReason == workeroutcomes.WaitInterruptDecision || proj.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction) {
 			l.flushDeferredNudges(ctx, sessionID)
 		}
 		q := l.sessionPendingQueue(sessionID)
@@ -562,7 +567,11 @@ func (l *Nudges) flushDeferredWhenWorkerCycleIdle(ctx context.Context, sessionID
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	if !l.Cycles.workerCycleIdle(ctx, sessionID, completingJobID) {
+	proj, _, err := l.Cycles.WholeSetWait(ctx, sessionID, completingJobID)
+	if err != nil || !proj.Known {
+		return
+	}
+	if !proj.Satisfied && proj.InterruptReason != workeroutcomes.WaitInterruptDecision && proj.InterruptReason != workeroutcomes.WaitInterruptPrerequisiteAction {
 		return
 	}
 	l.flushDeferredNudges(ctx, sessionID)

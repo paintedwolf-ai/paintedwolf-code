@@ -85,6 +85,19 @@ func (m *Loop) Build() loopwake.LoopDeps {
 			m.Guidance.Emit(ctx, sessionID, inform, env)
 		},
 		IsCoordinatorSession: m.CoordinatorSession,
+		ParentWorkerReading: func(ctx context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
+			if m == nil || sess == nil {
+				return workeroutcomes.ParentReading{Known: true}, nil
+			}
+			if m.State != nil {
+				return m.State.ReadParent(ctx, sess)
+			}
+			return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
+				ProjectID:            sess.ProjectID,
+				CoordinatorSessionID: sess.ID,
+				Ledger:               m.Workers,
+			})
+		},
 		WorkerCycleIdle: func(ctx context.Context, sess *api.Session, completingJobID string) (bool, error) {
 			if m == nil || sess == nil {
 				return true, nil
