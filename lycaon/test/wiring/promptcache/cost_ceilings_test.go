@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -1069,17 +1070,20 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 			},
 		}
 		t.Cleanup(client.CloseIdleConnections)
-		// Boot with the REAL production pricing path (no flat testCostPricer).
+		// Boot with the REAL production pricing path (no flat testCostPricer),
+		// eagerly register the loopback provider BEFORE pricing refresh and session creation.
 		h = wiring.BuildForTestAt(t, hostDir, wiring.WithProductionCostPricer(), wiring.WithLLMClient(client))
+		testutil.FailErr(t, "eagerly register anthropic loopback provider", client.Register())
 
 		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
 		defer cancel()
 
-		// Feed differentiated offline LiteLLM rates into the real PricingHost so
-		// production pricing persists RateSnapshot and differentiates input,
-		// output, cache_read, 5m write, and 1h write rates.
+		// Feed differentiated offline LiteLLM rates (with litellm_provider="anthropic")
+		// into the real PricingHost so production pricing resolves (routeID, modelID),
+		// persists RateSnapshot, and differentiates all 5 rate tiers.
 		litellmFixture := []byte(`{
 			"claude-sonnet-4-6": {
+				"litellm_provider": "anthropic",
 				"input_cost_per_token": 0.000003,
 				"output_cost_per_token": 0.000015,
 				"cache_read_input_token_cost": 0.0000003,
@@ -1100,11 +1104,34 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 		_, err := h.Providers.Pricing.RefreshSource(ctx, "litellm")
 		testutil.FailErr(t, "refresh offline litellm pricing source", err)
 
+		// Verify production pricing resolves the exact (routeID, modelID) differentiated
+		// rates and RateSnapshot BEFORE sending any prompt.
+		preEst, err := h.Providers.Costs.Estimate(ctx, routeID, modelID, cost.TokenUsage{
+			PromptTokens:               1000,
+			CompletionTokens:           100,
+			CacheReadInputTokens:       200,
+			CacheCreationInputTokens:   300,
+			CacheCreation1HInputTokens: 100,
+		})
+		testutil.FailErr(t, "pre-send production rate lookup", err)
+		if preEst.Unpriced || preEst.RateSnapshot == nil ||
+			preEst.RateSnapshot.InputPer1K == nil || *preEst.RateSnapshot.InputPer1K != 0.003 ||
+			preEst.RateSnapshot.OutputPer1K == nil || *preEst.RateSnapshot.OutputPer1K != 0.015 ||
+			preEst.RateSnapshot.CacheReadPer1K == nil || *preEst.RateSnapshot.CacheReadPer1K != 0.0003 ||
+			preEst.RateSnapshot.CacheWritePer1K == nil || *preEst.RateSnapshot.CacheWritePer1K != 0.00375 ||
+			preEst.RateSnapshot.CacheWrite1HPer1K == nil || *preEst.RateSnapshot.CacheWrite1HPer1K != 0.006 {
+			t.Fatalf("pre-send production pricing did not resolve differentiated rates for (%s, %s): %+v", routeID, modelID, preEst)
+		}
+
 		workspaceDir := t.TempDir()
 		testutil.FailErr(t, "write sample.go", os.WriteFile(filepath.Join(workspaceDir, "sample.go"), []byte("package sample\n\nfunc Anchor() string { return \"ok\" }\n"), 0o600))
 
 		askMode := api.SessionModeAsk
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{
+			Mode:       &askMode,
+			ProviderID: routeID,
+			Model:      modelID,
+		}, workspaceDir)
 		testutil.FailErr(t, "create ask session", err)
 
 		// Seed prior history (> 1024 tokens) so send 1 exercises BOTH a nonzero 1h
@@ -1221,8 +1248,9 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 				first1hBins = c.bins
 			}
 			if c.producer == modelcall.ProducerCoordinator {
-				blocks := extractAnthropicToolResultBlocks(t, c.rawBody, toolUseID)
-				if strings.Contains(strings.Join(blocks, ""), "Anchor") {
+				if matchedID, matchedCmd, blocks, ok := extractAnthropicCommandToolPair(t, c.rawBody); ok &&
+					matchedID != "" && strings.Contains(matchedCmd, "sample.go") &&
+					strings.Contains(strings.Join(blocks, ""), "Anchor") {
 					sawCommandResult = true
 				}
 			}

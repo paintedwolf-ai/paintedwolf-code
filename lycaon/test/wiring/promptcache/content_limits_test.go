@@ -76,6 +76,13 @@ func (c *pc10AnthropicLoopbackClient) CloseIdleConnections() {
 	}
 }
 
+// Register eagerly registers the stable direct-Anthropic provider on the host
+// llm.Registry before session creation or pricing resolution.
+func (c *pc10AnthropicLoopbackClient) Register() error {
+	_, _, _, err := c.resolveRoute()
+	return err
+}
+
 func (c *pc10AnthropicLoopbackClient) resolveRoute() (modelcall.Provider, string, string, error) {
 	c.initOnce.Do(func() {
 		reg := c.registryFn()
@@ -266,6 +273,49 @@ func extractAnthropicToolResultBlocks(t *testing.T, rawBody []byte, toolUseID st
 		}
 	}
 	return blocks
+}
+
+// extractAnthropicCommandToolPair locates an assistant tool_use block for
+// "command" in an Anthropic Messages wire body, reads its actual host-generated
+// id, and returns the paired tool_result content blocks matching tool_use_id.
+func extractAnthropicCommandToolPair(t *testing.T, rawBody []byte) (toolUseID, cmdText string, resultBlocks []string, ok bool) {
+	t.Helper()
+	var req struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	testutil.FailErr(t, "unmarshal anthropic wire body", json.Unmarshal(rawBody, &req))
+	var matchedID, matchedCmd string
+	for _, msg := range req.Messages {
+		if msg.Role != "assistant" {
+			continue
+		}
+		var parts []struct {
+			Type  string         `json:"type"`
+			ID    string         `json:"id"`
+			Name  string         `json:"name"`
+			Input map[string]any `json:"input"`
+		}
+		if err := json.Unmarshal(msg.Content, &parts); err != nil {
+			continue
+		}
+		for _, part := range parts {
+			if part.Type == "tool_use" && part.Name == "command" && part.ID != "" {
+				matchedID = part.ID
+				matchedCmd, _ = part.Input["command"].(string)
+			}
+		}
+	}
+	if matchedID == "" {
+		return "", "", nil, false
+	}
+	blocks := extractAnthropicToolResultBlocks(t, rawBody, matchedID)
+	if len(blocks) == 0 {
+		return matchedID, matchedCmd, nil, false
+	}
+	return matchedID, matchedCmd, blocks, true
 }
 
 func extractSpillRelPath(content string) string {
@@ -542,6 +592,7 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	}
 	t.Cleanup(client.CloseIdleConnections)
 	h = wiring.BuildForTestAt(t, hostDir, wiring.WithLLMClient(client))
+	testutil.FailErr(t, "eagerly register utf8 anthropic provider", client.Register())
 	lim := settings.DefaultSessionLimits()
 	lim.MaxToolResultBytes = capBytes
 	h.Sessions.Manager.Limits.SetDefaults(lim)
@@ -557,7 +608,7 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	testutil.FailErr(t, "write utf8.txt", os.WriteFile(filepath.Join(workspaceDir, "utf8.txt"), []byte(sb.String()), 0o600))
 
 	askMode := api.SessionModeAsk
-	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: utf8RouteID, Model: utf8ModelID}, workspaceDir)
 	testutil.FailErr(t, "create utf8 ask session", err)
 
 	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
@@ -601,10 +652,10 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 		}
 	}
 
-	// Inspect the actual captured Anthropic wire JSON of send 2 (carrying the tool result).
-	blocks := extractAnthropicToolResultBlocks(t, sends[1].RawBody, toolUseID)
-	if len(blocks) == 0 {
-		t.Fatalf("tool_result for %s not found in captured wire JSON", toolUseID)
+	// Inspect the actual captured Anthropic wire JSON of send 2 using the host-generated tool ID.
+	matchedID, matchedCmd, blocks, ok := extractAnthropicCommandToolPair(t, sends[1].RawBody)
+	if !ok || len(blocks) == 0 || !strings.Contains(matchedCmd, "utf8.txt") {
+		t.Fatalf("paired command tool_use/tool_result not found in captured wire JSON (id=%q cmd=%q ok=%v)", matchedID, matchedCmd, ok)
 	}
 	totalBytes, validUTF8 := AggregateLogicalToolResultBytes(blocks)
 	if !validUTF8 {
@@ -871,6 +922,7 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	}
 	t.Cleanup(client.CloseIdleConnections)
 	h = wiring.BuildForTestAt(t, hostDir, wiring.WithLLMClient(client))
+	testutil.FailErr(t, "eagerly register explicit 1m anthropic provider", client.Register())
 
 	// Configure explicit 1M window on the real host limits service.
 	explicitCfg := compaction.DefaultCompactionConfig()
@@ -895,7 +947,7 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	testutil.FailErr(t, "write huge.txt", os.WriteFile(filepath.Join(workspaceDir, "huge.txt"), []byte(huge.String()), 0o600))
 
 	askMode := api.SessionModeAsk
-	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: explicitRouteID, Model: explicitModelID}, workspaceDir)
 	testutil.FailErr(t, "create explicit 1m session", err)
 
 	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 45*time.Second)
@@ -1041,10 +1093,11 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	if send2.SimResult.Bins.TotalInput > providerUsableAfterRes {
 		t.Fatalf("captured send 2 TotalInput = %d exceeded provider usable input %d", send2.SimResult.Bins.TotalInput, providerUsableAfterRes)
 	}
-	// (c) Decoded aggregate tool result size <= 524,288 bytes including truncation notice.
-	blocks := extractAnthropicToolResultBlocks(t, send2.RawBody, toolUseID)
-	if len(blocks) == 0 {
-		t.Fatalf("tool_result %s missing from captured send 2 wire JSON", toolUseID)
+	// (c) Decoded aggregate tool result size <= 524,288 bytes including truncation notice,
+	//     paired by the actual host-generated tool_use id.
+	matchedID, matchedCmd, blocks, ok := extractAnthropicCommandToolPair(t, send2.RawBody)
+	if !ok || len(blocks) == 0 || !strings.Contains(matchedCmd, "huge.txt") {
+		t.Fatalf("paired command tool_use/tool_result missing from captured send 2 wire JSON (id=%q cmd=%q ok=%v)", matchedID, matchedCmd, ok)
 	}
 	aggBytes, validUTF8 := AggregateLogicalToolResultBytes(blocks)
 	if !validUTF8 {
