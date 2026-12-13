@@ -496,3 +496,96 @@ func TestIndexedPipelineMixedSmartCaseOrientationsAndOverrides(t *testing.T) {
 		})
 	}
 }
+
+func TestIndexedReadtagsPreloadLateInvalidationCrossingLimit(t *testing.T) {
+	// Deterministically invalidate a non-candidate file right before preload
+	// Accept so the updated logical stream crosses stream_throughput_bytes,
+	// verifying pre-Accept revalidation declines before charging and falls back
+	// to reproduce the exact quota crossing.
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("HOME", cfgDir)
+
+	env := newPipeSemanticsEnv(t)
+	cat := sourcecatalog.New()
+
+	var plansMu sync.Mutex
+	var plans []commandprogram.TypedPipePlan
+	var triggerOnce sync.Once
+	mutatedPath := filepath.Join(env.Dir, "pkg", "late_noncandidate.go")
+
+	ownerTools := pipeSemanticsOwnerTools(env.Fixture)
+	ownerTools.catalog = cat
+	ownerTools.searchPlanMode = search.PlanModeAuto
+	ownerTools.searchStreamBytes = 512
+	ownerTools.onPipelinePlan = func(p commandprogram.TypedPipePlan) {
+		plansMu.Lock()
+		plans = append(plans, p)
+		plansMu.Unlock()
+	}
+	ownerTools.onBeforePreloadAccept = func() {
+		triggerOnce.Do(func() {
+			var b strings.Builder
+			b.WriteString("package pkg\n\n")
+			for i := range 30 {
+				fmt.Fprintf(&b, "func LateNonCandidateLongDeclaration%03d() int { return %d }\n", i, i)
+			}
+			_ = os.WriteFile(mutatedPath, []byte(b.String()), 0o644)
+			cat.InvalidateRoot(env.Dir, "pkg/late_noncandidate.go")
+		})
+	}
+	owners, err := ownerTools.compose(env.Recorder)
+	testutil.FailErr(t, "compose owners", err)
+	env.Runtime.Owners = owners
+
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(env.Dir, "pkg"), 0o755))
+	testutil.FailErr(t, "write target", os.WriteFile(filepath.Join(env.Dir, "pkg", "target.go"), []byte("package pkg\n\nfunc SearchSourceLateCheck() int { return 1 }\n"), 0o644))
+	testutil.FailErr(t, "write initial noncandidate", os.WriteFile(mutatedPath, []byte("package pkg\n\nfunc SmallHelper() int { return 0 }\n"), 0o644))
+	warmCatalogForEnv(t, cat, env)
+
+	// Warm declaration store on the initial small tree (well under 512B).
+	warmOut, warmErr := env.Call(t, context.Background(), `readtags --project-tags -l -e -n`)
+	testutil.FailErr(t, "warm declarations", warmErr)
+	if r := decodePipeOutcome(t, warmOut); r.Status != 0 {
+		t.Fatalf("warm declarations failed: status=%d stderr=%q", r.Status, r.Stderr)
+	}
+
+	// Now run the prefix pipeline: before Accept, onBeforePreloadAccept mutates
+	// late_noncandidate.go past the 512B budget; revalidation must decline and
+	// ordinary execution must reproduce the quota crossing refusal.
+	outOn, _ := env.Call(t, context.Background(), `readtags --project-tags -l -e -n | fzf --nth=1 -f '^SearchSource'`)
+	resOn := decodePipeOutcome(t, outOn)
+
+	ownerToolsOff := pipeSemanticsOwnerTools(env.Fixture)
+	ownerToolsOff.catalog = cat
+	ownerToolsOff.searchPlanMode = search.PlanModeForceOff
+	ownerToolsOff.searchStreamBytes = 512
+	ownersOff, err := ownerToolsOff.compose(env.Recorder)
+	testutil.FailErr(t, "compose off owners", err)
+	env.Runtime.Owners = ownersOff
+	outOff, _ := env.Call(t, context.Background(), `readtags --project-tags -l -e -n | fzf --nth=1 -f '^SearchSource'`)
+	resOff := decodePipeOutcome(t, outOff)
+
+	if resOn.Status != resOff.Status || (resOn.Refusal == nil) != (resOff.Refusal == nil) {
+		t.Fatalf("late invalidation quota parity mismatch: on=(status=%d refusal=%+v) off=(status=%d refusal=%+v)",
+			resOn.Status, resOn.Refusal, resOff.Status, resOff.Refusal)
+	}
+	if resOn.Refusal != nil && resOn.Refusal.Code != resOff.Refusal.Code {
+		t.Fatalf("late invalidation refusal code mismatch: on=%s off=%s", resOn.Refusal.Code, resOff.Refusal.Code)
+	}
+	plansMu.Lock()
+	gotPlans := append([]commandprogram.TypedPipePlan(nil), plans...)
+	plansMu.Unlock()
+	sawDecline := false
+	for _, p := range gotPlans {
+		if p.Mode == "generic" && p.Reason == "snapshot_invalidated_before_accept" {
+			sawDecline = true
+		}
+		if p.Mode == "indexed_readtags_fzf" {
+			t.Fatalf("expected late invalidation to decline before Accept, got %+v", gotPlans)
+		}
+	}
+	if !sawDecline {
+		t.Fatalf("expected snapshot_invalidated_before_accept decline, got %+v", gotPlans)
+	}
+}
