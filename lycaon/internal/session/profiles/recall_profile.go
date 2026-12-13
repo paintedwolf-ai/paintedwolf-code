@@ -15,5 +15,5 @@ func (m *Service) RecallAvailable(ctx context.Context, sess *api.Session) bool {
 		return false
 	}
 	profile, ok := m.ToolProfile(ctx, sess, profileID)
-	return ok && profile.ToolAllowed(recall.ToolName)
+	return ok && profile.RecallGeneralAllowed()
 }

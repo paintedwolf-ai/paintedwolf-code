@@ -257,6 +257,15 @@ func (b *Boundary) ProfileAllowsTool(profileID, toolName string) bool {
 	return b.AssertToolAllowed(context.Background(), profileID, toolName, ToolAccessProfile) == nil
 }
 
+// RecallRecordOnly reports whether profileID projects recall in record-only mode.
+func (b *Boundary) RecallRecordOnly(profileID string) bool {
+	if b == nil {
+		return false
+	}
+	prof, ok := b.lookupProfile(context.Background(), profileID)
+	return ok && prof.RecallRecordOnlyProjection()
+}
+
 // AssertToolAllowed checks tool profile allow/deny lists.
 func (b *Boundary) AssertToolAllowed(ctx context.Context, profileID, toolName string, access ToolAccess) error {
 	prof, ok := b.lookupProfile(ctx, profileID)

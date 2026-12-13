@@ -39,6 +39,16 @@ func (p *ProfilePolicyEngine) WaitConditions(profileID string) []string {
 	return nil
 }
 
+func (p *ProfilePolicyEngine) RecallRecordOnly(profileID string) bool {
+	if p == nil {
+		return false
+	}
+	if source, ok := p.boundary.(interface{ RecallRecordOnly(string) bool }); ok {
+		return source.RecallRecordOnly(profileID)
+	}
+	return false
+}
+
 func (p *ProfilePolicyEngine) WatchConditions(profileID string) []string {
 	if p == nil {
 		return nil
