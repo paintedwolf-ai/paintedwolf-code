@@ -896,14 +896,21 @@ func TestBindPythonArgvCatalogGrammar(t *testing.T) {
 			wantErr: "COMMAND_OPERAND_INVALID",
 		},
 		{
-			name:    "unsupported option rejects",
+			name:    "unsupported option flags bundled rejection",
 			argv:    []string{"python3", "--bogus"},
-			wantErr: "COMMAND_OPTION_UNSUPPORTED",
+			wantErr: "UNSUPPORTED_BUNDLED_OPTION",
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := command.BindPythonArgv(tc.argv)
+			if tc.wantErr == "UNSUPPORTED_BUNDLED_OPTION" {
+				testutil.FailErr(t, "BindPythonArgv", err)
+				if !got.HasUnsupportedBundledOption || got.UnsupportedOption != "--bogus" {
+					t.Fatalf("expected HasUnsupportedBundledOption=true for --bogus, got %+v", got)
+				}
+				return
+			}
 			if tc.wantErr != "" {
 				reject := toolrejection.AsToolReject(err)
 				if reject == nil || reject.Code != tc.wantErr {
