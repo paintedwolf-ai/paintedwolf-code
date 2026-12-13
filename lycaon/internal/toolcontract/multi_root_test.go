@@ -36,7 +36,6 @@ func TestMultiRootOfClassifiesEachKind(t *testing.T) {
 		"read":          toolcontract.MultiRootPathConsume,
 		"git_status":    toolcontract.MultiRootPathConsume,
 		"grep":          toolcontract.MultiRootDiscovery,
-		"summarize":     toolcontract.MultiRootDiscovery,
 		"command":       toolcontract.MultiRootCommand,
 		"verify":        toolcontract.MultiRootCommand,
 		"terminal_open": toolcontract.MultiRootCommand,
@@ -51,6 +50,11 @@ func TestMultiRootOfClassifiesEachKind(t *testing.T) {
 		}
 		if got != want {
 			t.Errorf("%s = %v want %v", tool, got, want)
+		}
+	}
+	for _, retired := range []string{"summarize", "survey_repo"} {
+		if _, declared := toolcontract.MultiRootOf(retired); declared {
+			t.Errorf("retired tool %q must be undeclared", retired)
 		}
 	}
 }

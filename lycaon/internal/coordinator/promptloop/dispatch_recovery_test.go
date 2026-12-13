@@ -39,13 +39,13 @@ func workersLoaded(string) map[string]bool {
 	return out
 }
 
-// TestLoopSummarizeParallelCappedInOneTurn verifies bounded parallel execution.
-func TestLoopSummarizeParallelCappedInOneTurn(t *testing.T) {
+// TestLoopParallelCappedInOneTurn verifies bounded parallel execution.
+func TestLoopParallelCappedInOneTurn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reg := toolstest.NewRegistry()
 		var concurrent int32
 		var peak int32
-		_ = reg.Register("summarize", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+		_ = reg.Register("web_search", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 			cur := atomic.AddInt32(&concurrent, 1)
 			for {
 				old := atomic.LoadInt32(&peak)
@@ -58,11 +58,11 @@ func TestLoopSummarizeParallelCappedInOneTurn(t *testing.T) {
 			}
 			time.Sleep(40 * time.Millisecond)
 			atomic.AddInt32(&concurrent, -1)
-			return `{"brief":["ok"],"anchors":[],"task":"t"}`, nil
+			return `{"results":[]}`, nil
 		})
-		client := llm.NewMockProvider(&llm.MockConfig{Responses: mockToolThenDone("survey", []llm.MockToolCall{
-			{ID: "tc1", Name: "summarize", Args: map[string]any{"task": "first", "path": "a.go"}},
-			{ID: "tc2", Name: "summarize", Args: map[string]any{"task": "second", "path": "b.go"}},
+		client := llm.NewMockProvider(&llm.MockConfig{Responses: mockToolThenDone("research", []llm.MockToolCall{
+			{ID: "tc1", Name: "web_search", Args: map[string]any{"query": "first", "parallel": true}},
+			{ID: "tc2", Name: "web_search", Args: map[string]any{"query": "second", "parallel": true}},
 		})})
 		store := storetest.New(t, testdbseed.DefaultProjectID)
 		deps := promptloop.StoreDeps(store)
@@ -78,16 +78,16 @@ func TestLoopSummarizeParallelCappedInOneTurn(t *testing.T) {
 		_, err = loop.Run(ctx, promptloop.PromptRunInput{
 			SessionID: sess.ID,
 			Session:   sess,
-			History:   userHistory("survey"),
+			History:   userHistory("research"),
 			ProfileID: "explore_readonly",
 		})
 		testutil.FailErr(t, "loop.Run", err)
 		peakConcurrent := atomic.LoadInt32(&peak)
 		if peakConcurrent < 2 {
-			t.Fatalf("peak concurrent summarizes = %d want >=2", peakConcurrent)
+			t.Fatalf("peak concurrent web_search = %d want >=2", peakConcurrent)
 		}
 		if peakConcurrent > 4 {
-			t.Fatalf("peak concurrent summarizes = %d exceeds cap 4", peakConcurrent)
+			t.Fatalf("peak concurrent web_search = %d exceeds cap 4", peakConcurrent)
 		}
 	})
 }

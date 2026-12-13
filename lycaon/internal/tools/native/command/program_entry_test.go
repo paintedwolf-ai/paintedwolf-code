@@ -455,18 +455,126 @@ func TestProgramEntryLaunchesNativeGapsAndRecordsThem(t *testing.T) {
 	if operation != "command" || !strings.Contains(gap, `"command":"grep"`) || !strings.Contains(gap, `"code":"COMMAND_NATIVE_FORM_UNSUPPORTED"`) {
 		t.Fatalf("gap receipt %s %s", operation, gap)
 	}
-	out, err = f.call(t, t.Context(), "external -- /bin/echo before; repo-map; external -- /bin/echo never")
+	out, err = f.call(t, t.Context(), "external -- /bin/echo before; code-rewrite; external -- /bin/echo never")
 	testutil.FailErr(t, "run refused native name", err)
 	outcome := decodeOutcome(t, out)
 	if outcome.Refusal == nil || outcome.Refusal.Code != "COMMAND_NATIVE_FORM_UNSUPPORTED" || !strings.Contains(outcome.Refusal.Feedback, "COMMAND_NATIVE_FORM_UNSUPPORTED") {
 		t.Fatalf("uninstalled native name: %s", out)
 	}
-	if outcome.Refusal.Details["command"] != "repo-map" || outcome.Refusal.Details["source_line"] != float64(1) {
+	if outcome.Refusal.Details["command"] != "code-rewrite" || outcome.Refusal.Details["source_line"] != float64(1) {
 		t.Fatalf("refusal lost its command or source: %+v", outcome.Refusal)
 	}
-	if outcome.Stdout != "before\n" || outcome.ProgramID == "" || !strings.Contains(outcome.Stderr, "repo-map: request: ") || !strings.Contains(outcome.Stderr, "[COMMAND_NATIVE_FORM_UNSUPPORTED]") {
+	if outcome.Stdout != "before\n" || outcome.ProgramID == "" || !strings.Contains(outcome.Stderr, "code-rewrite: request: ") || !strings.Contains(outcome.Stderr, "[COMMAND_NATIVE_FORM_UNSUPPORTED]") {
 		t.Fatalf("refusal replaced the partial result: %+v", outcome)
 	}
+}
+
+// A1: The three removed native orientation command words (summarize, repo-map,
+// outline) behave as ordinary external commands with no reserved native
+// handling: missing executable, admitted same-name installed fixture, and
+// policy-denied external launch preserve distinct outcomes.
+func TestProgramEntryTreatsRemovedOrientationWordsAsOrdinaryExternalCommands(t *testing.T) {
+	words := []string{"summarize", "repo-map", "outline"}
+
+	t.Run("missing executable", func(t *testing.T) {
+		// Ensure PATH contains only standard system dirs without our fixture scripts.
+		emptyBin := t.TempDir()
+		t.Setenv("PATH", emptyBin)
+		for _, word := range words {
+			t.Run(word, func(t *testing.T) {
+				f := newProgramFixture(t)
+				out, err := f.call(t, t.Context(), word+" --check")
+				testutil.FailErr(t, "run missing "+word, err)
+				outcome := decodeOutcome(t, out)
+				if outcome.Refusal != nil {
+					t.Fatalf("%s unexpectedly refused with %+v (want ordinary missing executable)", word, outcome.Refusal)
+				}
+				if outcome.NativeGaps != 0 {
+					t.Fatalf("%s recorded NativeGaps=%d, want 0 (no reserved native handling)", word, outcome.NativeGaps)
+				}
+				if outcome.Status != 127 {
+					t.Fatalf("%s missing executable status=%d, want 127 (outcome=%+v)", word, outcome.Status, outcome)
+				}
+			})
+		}
+	})
+
+	t.Run("admitted same-name installed fixture", func(t *testing.T) {
+		binDir := t.TempDir()
+		for _, word := range words {
+			script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"--fail\" ]; then echo \"fail:%s\"; exit 7; fi\necho \"external:%s:$1\"\n", word, word)
+			testutil.FailErr(t, "write fixture "+word, os.WriteFile(filepath.Join(binDir, word), []byte(script), 0o755))
+		}
+		t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		for _, word := range words {
+			t.Run(word, func(t *testing.T) {
+				f := newProgramFixture(t)
+				out, err := f.call(t, t.Context(), word+" ok")
+				testutil.FailErr(t, "run installed "+word, err)
+				outcome := decodeOutcome(t, out)
+				if outcome.Refusal != nil || outcome.NativeGaps != 0 {
+					t.Fatalf("%s unexpected refusal/gap: %+v", word, outcome)
+				}
+				if outcome.Status != 0 || outcome.Stdout != fmt.Sprintf("external:%s:ok\n", word) {
+					t.Fatalf("%s admitted outcome = %+v", word, outcome)
+				}
+
+				failOut, err := f.call(t, t.Context(), word+" --fail")
+				testutil.FailErr(t, "run failing installed "+word, err)
+				failOutcome := decodeOutcome(t, failOut)
+				if failOutcome.Refusal != nil || failOutcome.NativeGaps != 0 {
+					t.Fatalf("%s non-zero exit unexpected refusal/gap: %+v", word, failOutcome)
+				}
+				if failOutcome.Status != 7 || failOutcome.Stdout != fmt.Sprintf("fail:%s\n", word) {
+					t.Fatalf("%s non-zero exit outcome = %+v", word, failOutcome)
+				}
+			})
+		}
+	})
+
+	t.Run("policy-denied external launch", func(t *testing.T) {
+		binDir := t.TempDir()
+		for _, word := range words {
+			script := fmt.Sprintf("#!/bin/sh\necho \"should-not-run:%s\"\n", word)
+			testutil.FailErr(t, "write denied fixture "+word, os.WriteFile(filepath.Join(binDir, word), []byte(script), 0o755))
+		}
+		t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		readOnlyEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+		testutil.FailErr(t, "compile read-only effects", err)
+		for _, word := range words {
+			t.Run(word, func(t *testing.T) {
+				f := newProgramFixture(t)
+				deniedBoundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
+					ID:             "readonly_no_external",
+					Tools:          map[string]bool{"command": true},
+					CommandEffects: readOnlyEffects,
+				}})
+				f.Runtime.Boundary = deniedBoundary
+				f.Runtime.Executor = toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(deniedBoundary), f.Runtime.Registry, "readonly_no_external")
+				f.Context = func(_ string, tc *tools.ToolContext) {
+					tc.Identity.Agent = "readonly_no_external"
+				}
+				out, err := f.call(t, t.Context(), word+" ok")
+				if err != nil {
+					rej := toolrejection.AsToolReject(err)
+					if rej == nil || rej.Code == "COMMAND_NATIVE_FORM_UNSUPPORTED" {
+						t.Fatalf("%s policy denial error = %v (must not be COMMAND_NATIVE_FORM_UNSUPPORTED)", word, err)
+					}
+					if rej.Code != "COMMAND_EFFECT_NOT_ALLOWED" {
+						t.Fatalf("%s policy denial code = %q, want COMMAND_EFFECT_NOT_ALLOWED", word, rej.Code)
+					}
+					return
+				}
+				outcome := decodeOutcome(t, out)
+				if outcome.Refusal == nil || outcome.Refusal.Code != "COMMAND_EFFECT_NOT_ALLOWED" {
+					t.Fatalf("%s policy-denied outcome = %+v, want COMMAND_EFFECT_NOT_ALLOWED refusal", word, outcome)
+				}
+				if outcome.NativeGaps != 0 || strings.Contains(outcome.Stdout, "should-not-run") {
+					t.Fatalf("%s leaked execution or native gap: %+v", word, outcome)
+				}
+			})
+		}
+	})
 }
 
 func decodeOutcome(t *testing.T, out string) command.ProgramOutcome {
