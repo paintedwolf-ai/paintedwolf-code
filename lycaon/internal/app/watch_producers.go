@@ -159,8 +159,6 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 			outcome = awaitstore.OutcomeFailed
 		case api.WorkerSummaryStatusNeedsDecision:
 			outcome = awaitstore.OutcomeNeedsDecision
-		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld, api.WorkerSummaryStatusOpen:
-			// Delivery satisfies the watch even when the worker did not finish its task.
 		}
 		idle, overlay := coordinatorLevelFacts(b, ctx, parentSessionID)
 		claimed, _ := watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
