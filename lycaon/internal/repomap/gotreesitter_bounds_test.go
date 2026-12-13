@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-// TestGotreesitterProductionCallerByteBounds covers the production source-size
-// boundary guarding gotreesitter parser recovery paths (#400-#419) for Go, C#,
-// PHP, Rust, SQL, and Swift. (Note: gotreesitter.Highlighter for #400 has zero
-// production callers in lycaon/.)
+// TestGotreesitterProductionCallerByteBounds covers the repomap 256 KiB
+// source-size boundary guarding gotreesitter parser calls for Go (#409-#413),
+// C# (#401,#402,#405,#406), PHP (#414), Rust (#415-#417), SQL (#418), and
+// Swift (#419). (#400 gotreesitter.Highlighter is unreachable in lycaon/.)
 func TestGotreesitterProductionCallerByteBounds(t *testing.T) {
 	t.Parallel()
 
@@ -18,7 +18,7 @@ func TestGotreesitterProductionCallerByteBounds(t *testing.T) {
 		validSrc string
 	}{
 		{
-			name:     "go (#400,#409-#413)",
+			name:     "go (#409-#413)",
 			rel:      "sample.go",
 			validSrc: "package p\nfunc Demo(xs []int) int { total := 0; for i := 0; i < len(xs); i++ { total += xs[i] }; return total }\n",
 		},
@@ -61,10 +61,10 @@ func TestGotreesitterProductionCallerByteBounds(t *testing.T) {
 				t.Fatalf("oversized %s outcome = %+v, want Skip.Oversized=1 and zero tags", tc.rel, overOut)
 			}
 
-			// Positive control: valid source within the 256 KiB cap parses cleanly with zero Oversized skips.
+			// Positive control: valid source within the 256 KiB cap detects a real grammar and parses cleanly.
 			okOut := TagsFromBytes(t.Context(), tc.rel, []byte(tc.validSrc))
-			if okOut.Skip.Oversized != 0 || okOut.Failure != nil {
-				t.Fatalf("valid %s outcome = %+v, want Oversized=0 and nil Failure", tc.rel, okOut)
+			if okOut.Skip.Oversized != 0 || okOut.Skip.NoGrammar != 0 || okOut.Failure != nil || okOut.Language == "" {
+				t.Fatalf("valid %s outcome = %+v, want real grammar parsed with zero skips/failures", tc.rel, okOut)
 			}
 		})
 	}
