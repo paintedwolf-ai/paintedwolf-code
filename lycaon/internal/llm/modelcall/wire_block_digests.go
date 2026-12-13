@@ -222,6 +222,7 @@ func stripElementTransportMarkers(raw json.RawMessage, dialect WireDialect, kind
 		if _, isCP := obj["cachePoint"]; isCP && len(obj) == 1 {
 			return nil
 		}
+	case WireDialectUnknown, WireDialectVertexExpress, WireDialectOllama:
 	}
 	encoded, err := json.Marshal(obj)
 	if err != nil {
