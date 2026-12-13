@@ -48,12 +48,12 @@ func startNativeFzfPTY(
 	recordChild := func(r fzfhost.ChildReceipt) {
 		rec := bgprocess.PTYChildReceipt{
 			Kind:        r.Kind,
-			Command:     r.Command,
 			ExitCode:    r.ExitCode,
 			StdoutBytes: r.StdoutBytes,
 			StderrBytes: r.StderrBytes,
 			DurationMS:  r.Duration.Milliseconds(),
 			Refused:     r.Refused,
+			RefusalCode: r.RefusalCode,
 			Reason:      r.Reason,
 		}
 		receiptMu.Lock()

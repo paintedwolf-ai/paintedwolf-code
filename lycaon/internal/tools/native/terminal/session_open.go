@@ -47,8 +47,10 @@ type OpenResult struct {
 	Height   int                     `json:"height,omitempty"`
 	confine.Report
 	toolcontract.LaunchDrafts
-	Receipt       *surveyreceipt.Receipt      `json:"receipt,omitempty"`
-	ChildReceipts []bgprocess.PTYChildReceipt `json:"child_receipts,omitempty"`
+	Receipt                *surveyreceipt.Receipt      `json:"receipt,omitempty"`
+	ChildReceipts          []bgprocess.PTYChildReceipt `json:"child_receipts,omitempty"`
+	ChildReceiptsTotal     int                         `json:"child_receipts_total,omitempty"`
+	ChildReceiptsTruncated bool                        `json:"child_receipts_truncated,omitempty"`
 }
 
 // LiveListenGrantFunc resolves live local-listen authority for the active session.
@@ -250,7 +252,7 @@ func OpenHandlerWithOptions(bg *bgprocess.Registry, opts ...OpenOption) tools.To
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.Process = &api.ToolProcessHandle{Handle: handle, Running: outPayload.Running}
 		}
-		outPayload.ChildReceipts = bg.Terminal.PTYChildReceipts(tctx.Identity.SessionID, handle)
+		outPayload.ChildReceipts, outPayload.ChildReceiptsTotal, outPayload.ChildReceiptsTruncated = bg.Terminal.DrainPTYChildReceipts(tctx.Identity.SessionID, handle)
 		out, _ := literaljson.Marshal(outPayload)
 		return string(out), nil
 	}

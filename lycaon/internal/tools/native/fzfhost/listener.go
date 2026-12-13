@@ -10,11 +10,11 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
 	fzf "github.com/junegunn/fzf/src"
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 const (
@@ -31,15 +31,13 @@ type HostListenerConfig struct {
 	OnState        func() map[string]any
 }
 
-// hostListener wraps an HTTP/Unix socket listener with identity-verified cleanup.
+// hostListener wraps an HTTP/Unix socket listener with held-parent identity-verified cleanup.
 type hostListener struct {
-	server   *http.Server
-	listener net.Listener
-	sockPath string
-	sockInfo os.FileInfo
-	parentID string
-	done     chan struct{}
-	once     sync.Once
+	server     *http.Server
+	listener   net.Listener
+	heldSocket *fseffect.HeldSocketParent
+	done       chan struct{}
+	once       sync.Once
 }
 
 func (l *hostListener) Close() error {
@@ -59,35 +57,19 @@ func (l *hostListener) closeWithContext(parent context.Context) error {
 	return err
 }
 
-// cleanupOwnedSocket removes the Unix socket only when both the parent
-// directory identity and the socket inode/device identity still match the
-// exact socket bound by this listener.
+// cleanupOwnedSocket quarantines and unlinks the Unix socket strictly through
+// the held parent directory fd and verified (dev, ino) identity.
 func (l *hostListener) cleanupOwnedSocket() {
-	if l.sockPath == "" || l.sockInfo == nil {
+	if l.heldSocket == nil {
 		return
 	}
-	curParentID, err := reviewedParentIdentity(filepath.Dir(l.sockPath))
-	if err != nil || curParentID != l.parentID {
-		return
-	}
-	curInfo, err := os.Lstat(l.sockPath)
-	if err != nil {
-		return
-	}
-	if curInfo.Mode()&os.ModeSocket == 0 {
-		return
-	}
-	if !os.SameFile(l.sockInfo, curInfo) {
-		return
-	}
-	_ = os.Remove(l.sockPath)
+	_ = l.heldSocket.RemoveOwned()
+	_ = l.heldSocket.Close()
 }
 
 type boundListener struct {
 	ln            net.Listener
-	sockPath      string
-	sockInfo      os.FileInfo
-	parentID      string
+	heldSocket    *fseffect.HeldSocketParent
 	boundAddr     string
 	boundHostAddr fzf.HostListenAddr
 }
@@ -96,58 +78,46 @@ func bindHostListenerEndpoint(ctx context.Context, addr fzf.HostListenAddr) (bou
 	var lc net.ListenConfig
 	if addr.Sock != "" {
 		sockPath := addr.Sock
-		parentDir := filepath.Dir(sockPath)
-		pInfo, pErr := os.Lstat(parentDir)
-		if pErr != nil {
-			return boundListener{}, fmt.Errorf("stat socket parent %s: %w", parentDir, pErr)
-		}
-		if pInfo.Mode()&os.ModeSymlink != 0 || !pInfo.IsDir() {
+		held, err := fseffect.OpenSocketParent(sockPath)
+		if err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return boundListener{}, &RefusalError{
+					Code:   "FZF_LISTEN_REFUSED",
+					Effect: "listen",
+					Reason: "socket_path_occupied",
+					Detail: fmt.Sprintf("socket path %q already exists", sockPath),
+				}
+			}
 			return boundListener{}, &RefusalError{
 				Code:   "FZF_LISTEN_REFUSED",
 				Effect: "listen",
 				Reason: "socket_parent_invalid",
-				Detail: fmt.Sprintf("socket parent %q must be a real directory", parentDir),
+				Detail: err.Error(),
 			}
-		}
-		parentID, err := reviewedParentIdentity(parentDir)
-		if err != nil {
-			return boundListener{}, fmt.Errorf("identify socket parent %s: %w", parentDir, err)
-		}
-		// Never delete pre-existing occupants (regular files, symlinks, or sockets).
-		if _, lstatErr := os.Lstat(sockPath); lstatErr == nil {
-			return boundListener{}, &RefusalError{
-				Code:   "FZF_LISTEN_REFUSED",
-				Effect: "listen",
-				Reason: "socket_path_occupied",
-				Detail: fmt.Sprintf("socket path %q already exists", sockPath),
-			}
-		} else if !errors.Is(lstatErr, os.ErrNotExist) {
-			return boundListener{}, fmt.Errorf("stat socket path %s: %w", sockPath, lstatErr)
 		}
 
 		ln, err := lc.Listen(ctx, "unix", sockPath)
 		if err != nil {
+			_ = held.Close()
 			return boundListener{}, fmt.Errorf("listen unix %s: %w", sockPath, err)
 		}
 		if ul, ok := ln.(*net.UnixListener); ok {
 			// Disable stdlib name-based unlink so Close never removes a replaced occupant.
 			ul.SetUnlinkOnClose(false)
 		}
-		sockInfo, err := os.Lstat(sockPath)
-		if err != nil || sockInfo.Mode()&os.ModeSocket == 0 {
+		if err := held.RecordBound(); err != nil {
 			_ = ln.Close()
+			_ = held.Close()
 			return boundListener{}, &RefusalError{
 				Code:   "FZF_LISTEN_REFUSED",
 				Effect: "listen",
 				Reason: "socket_identity_unverified",
-				Detail: fmt.Sprintf("bound path %q is not a verified socket", sockPath),
+				Detail: err.Error(),
 			}
 		}
 		return boundListener{
 			ln:            ln,
-			sockPath:      sockPath,
-			sockInfo:      sockInfo,
-			parentID:      parentID,
+			heldSocket:    held,
 			boundAddr:     sockPath,
 			boundHostAddr: fzf.HostListenAddr{Sock: sockPath},
 		}, nil
@@ -240,8 +210,9 @@ func StartHostListener(ctx context.Context, cfg HostListenerConfig) (io.Closer, 
 	if cfg.CheckAuthority != nil {
 		if authErr := cfg.CheckAuthority(ctx, bound.boundHostAddr); authErr != nil {
 			_ = bound.ln.Close()
-			if bound.sockPath != "" && bound.sockInfo != nil {
-				(&hostListener{sockPath: bound.sockPath, sockInfo: bound.sockInfo, parentID: bound.parentID}).cleanupOwnedSocket()
+			if bound.heldSocket != nil {
+				_ = bound.heldSocket.RemoveOwned()
+				_ = bound.heldSocket.Close()
 			}
 			return nil, "", authErr
 		}
@@ -255,12 +226,10 @@ func StartHostListener(ctx context.Context, cfg HostListenerConfig) (io.Closer, 
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	hl = &hostListener{
-		server:   srv,
-		listener: bound.ln,
-		sockPath: bound.sockPath,
-		sockInfo: bound.sockInfo,
-		parentID: bound.parentID,
-		done:     make(chan struct{}),
+		server:     srv,
+		listener:   bound.ln,
+		heldSocket: bound.heldSocket,
+		done:       make(chan struct{}),
 	}
 
 	go func() {

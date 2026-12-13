@@ -183,6 +183,38 @@ func TestUnixSocketListenerSafety(t *testing.T) {
 			return errors.Is(statErr, os.ErrNotExist)
 		})
 	})
+
+	t.Run("parent_dir_renamed_cleanup_uses_held_parent_fd", func(t *testing.T) {
+		base := shortSocketDir(t)
+		origParent := filepath.Join(base, "a")
+		movedParent := filepath.Join(base, "b")
+		testutil.FailErr(t, "mkdir orig parent", os.Mkdir(origParent, 0o700))
+		sockPath := filepath.Join(origParent, "held.sock")
+
+		closer, _, err := StartHostListener(context.Background(), HostListenerConfig{
+			Addr: fzf.HostListenAddr{Sock: sockPath},
+		})
+		testutil.FailErr(t, "start held-parent unix listener", err)
+
+		// Rename the parent directory and place an unrelated regular file at the old pathname.
+		testutil.FailErr(t, "rename parent dir", os.Rename(origParent, movedParent))
+		testutil.FailErr(t, "recreate orig parent", os.Mkdir(origParent, 0o700))
+		decoy := []byte("decoy-at-old-pathname")
+		testutil.FailErr(t, "write decoy at old pathname", os.WriteFile(sockPath, decoy, 0o600))
+
+		testutil.FailErr(t, "close held-parent listener", closer.Close())
+
+		// Owned socket inside movedParent was removed via held parent fd.
+		if _, statErr := os.Lstat(filepath.Join(movedParent, "held.sock")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("expected owned socket removed from renamed parent via held fd, stat err=%v", statErr)
+		}
+		// Unrelated decoy at the old pathname was never touched.
+		got, readErr := os.ReadFile(sockPath)
+		testutil.FailErr(t, "read untouched decoy", readErr)
+		if !bytes.Equal(got, decoy) {
+			t.Fatalf("decoy at old pathname altered: got %q, want %q", got, decoy)
+		}
+	})
 }
 
 func TestListenerDynamicPortRestrictionsAndLiveGetPostRevocation(t *testing.T) {

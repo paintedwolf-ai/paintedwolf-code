@@ -51,16 +51,20 @@ type PTYReadResult struct {
 	Refusals               confine.SandboxRefusals
 }
 
-// PTYChildReceipt records one child command execution or refusal spawned
-// inside a native terminal session (such as fzf preview/reload/execute/transform).
+// MaxPTYChildReceipts bounds retained child receipts per native PTY handle.
+const MaxPTYChildReceipts = 32
+
+// PTYChildReceipt records structured outcome provenance for one child command
+// execution or refusal spawned inside a native terminal session. Raw expanded
+// commands and arbitrary error prose are omitted to prevent secret leakage.
 type PTYChildReceipt struct {
 	Kind        string `json:"kind"`
-	Command     string `json:"command"`
 	ExitCode    int    `json:"exit_code"`
 	StdoutBytes int    `json:"stdout_bytes"`
 	StderrBytes int    `json:"stderr_bytes,omitempty"`
 	DurationMS  int64  `json:"duration_ms,omitempty"`
 	Refused     bool   `json:"refused,omitempty"`
+	RefusalCode string `json:"refusal_code,omitempty"`
 	Reason      string `json:"reason,omitempty"`
 }
 
@@ -326,7 +330,8 @@ func (r *Terminal) PTYReport(sessionID, handle string) (confine.Report, error) {
 	return proc.facts.Report, nil
 }
 
-// RecordPTYChildReceipt appends a child command receipt to a live or settled PTY handle.
+// RecordPTYChildReceipt appends a structured child receipt into the handle's
+// bounded ring buffer (capped at MaxPTYChildReceipts).
 func (r *Terminal) RecordPTYChildReceipt(sessionID, handle string, rec PTYChildReceipt) {
 	proc, err := r.jobs.lookup(sessionID, handle)
 	if err != nil {
@@ -334,25 +339,63 @@ func (r *Terminal) RecordPTYChildReceipt(sessionID, handle string, rec PTYChildR
 	}
 	r.jobs.mu.Lock()
 	if proc.kind == processKindPTY {
-		proc.ptyChildReceipts = append(proc.ptyChildReceipts, rec)
+		proc.ptyChildReceiptsTotal++
+		if len(proc.ptyChildReceipts) >= MaxPTYChildReceipts {
+			copy(proc.ptyChildReceipts, proc.ptyChildReceipts[1:])
+			proc.ptyChildReceipts[len(proc.ptyChildReceipts)-1] = rec
+			proc.ptyChildReceiptsTruncated = true
+		} else {
+			proc.ptyChildReceipts = append(proc.ptyChildReceipts, rec)
+		}
 	}
 	r.jobs.mu.Unlock()
 }
 
-// PTYChildReceipts returns a snapshot of recorded child command receipts for a PTY handle.
-func (r *Terminal) PTYChildReceipts(sessionID, handle string) []PTYChildReceipt {
+// DrainPTYChildReceipts returns only child receipts recorded since the last
+// read cursor, advancing the cursor so repeated terminal_read calls do not
+// re-emit prior history. It also returns total count and truncation state.
+func (r *Terminal) DrainPTYChildReceipts(sessionID, handle string) ([]PTYChildReceipt, int, bool) {
 	proc, err := r.jobs.lookup(sessionID, handle)
 	if err != nil {
-		return nil
+		return nil, 0, false
 	}
 	r.jobs.mu.Lock()
 	defer r.jobs.mu.Unlock()
-	if proc.kind != processKindPTY || len(proc.ptyChildReceipts) == 0 {
-		return nil
+	if proc.kind != processKindPTY || proc.ptyChildReceiptsTotal == 0 {
+		return nil, 0, false
+	}
+	total := proc.ptyChildReceiptsTotal
+	windowStart := total - len(proc.ptyChildReceipts)
+	unreadStart := proc.ptyChildReceiptsCursor
+	evictedUnread := unreadStart < windowStart
+	if unreadStart < windowStart {
+		unreadStart = windowStart
+	}
+	var out []PTYChildReceipt
+	if unreadStart < total {
+		offset := unreadStart - windowStart
+		out = make([]PTYChildReceipt, len(proc.ptyChildReceipts)-offset)
+		copy(out, proc.ptyChildReceipts[offset:])
+	}
+	proc.ptyChildReceiptsCursor = total
+	return out, total, proc.ptyChildReceiptsTruncated || evictedUnread
+}
+
+// PTYChildReceipts returns a non-advancing snapshot of retained child receipts,
+// total count, and truncation state.
+func (r *Terminal) PTYChildReceipts(sessionID, handle string) ([]PTYChildReceipt, int, bool) {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return nil, 0, false
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	if proc.kind != processKindPTY || proc.ptyChildReceiptsTotal == 0 {
+		return nil, 0, false
 	}
 	out := make([]PTYChildReceipt, len(proc.ptyChildReceipts))
 	copy(out, proc.ptyChildReceipts)
-	return out
+	return out, proc.ptyChildReceiptsTotal, proc.ptyChildReceiptsTruncated
 }
 
 // LookupPTY accepts registered terminal handles, including exited processes.

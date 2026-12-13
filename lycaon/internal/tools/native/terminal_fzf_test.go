@@ -671,3 +671,127 @@ func TestTerminalOpenNativeFzfLiveRevocationAndChildReceipts(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminalOpenNativeFzfBoundedCursorAwareReceiptsAndRedaction(t *testing.T) {
+	t.Setenv("PATH", "")
+
+	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+	reg := tools.NewDefaultRegistry()
+
+	dir := t.TempDir()
+	secretItem := "SUPER_SECRET_TOKEN_987654.txt"
+	testutil.FailErr(t, "write secret-named fixture", os.WriteFile(filepath.Join(dir, secretItem), []byte("data\n"), 0o600))
+	testutil.FailErr(t, "write second fixture", os.WriteFile(filepath.Join(dir, "other.txt"), []byte("data\n"), 0o600))
+
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
+		{ID: "coordinator", Tools: map[string]bool{"read": true, "write": true, "command": true, "terminal_open": true}},
+	})
+	testutil.FailErr(t, "register terminal tools", native.RegisterTerminalSessionTools(reg, bg, boundary))
+
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-bounds", ProjectID: "proj-bounds", Agent: "coordinator"},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
+	}
+
+	// Open fzf with a preview callback whose expanded command includes the
+	// sensitive placeholder filename and a read-only refusal so every focus
+	// move records a structured child receipt without spawning external shells.
+	tctx.Source.ReadOnly = true
+	openRaw, err := reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
+		"command": "fzf --preview 'cat {}'",
+		"observe": "ack",
+	}, tctx)
+	testutil.FailErr(t, "terminal_open long preview session", err)
+	var opened terminal.OpenResult
+	testutil.FailErr(t, "unmarshal open", json.Unmarshal([]byte(openRaw), &opened))
+	defer func() {
+		_, _ = reg.Run(context.Background(), terminal.CloseToolName, map[string]any{"id": opened.ID}, tctx)
+	}()
+
+	// Drive more preview runs than bgprocess.MaxPTYChildReceipts (32) by toggling focus.
+	totalMoves := bgprocess.MaxPTYChildReceipts + 10
+	for i := range totalMoves {
+		key := "{Down}"
+		if i%2 == 1 {
+			key = "{Up}"
+		}
+		_, sendErr := reg.Run(context.Background(), terminal.SendToolName, map[string]any{
+			"id":      opened.ID,
+			"input":   key,
+			"observe": "ack",
+		}, tctx)
+		testutil.FailErr(t, "terminal_send focus move", sendErr)
+	}
+
+	// Record a burst directly via the ring buffer before a single terminal_read
+	// to verify bounded retention + truncation + cursor-aware drain under a small max_bytes.
+	for range bgprocess.MaxPTYChildReceipts + 5 {
+		bg.Terminal.RecordPTYChildReceipt(tctx.Identity.SessionID, opened.ID, bgprocess.PTYChildReceipt{
+			Kind:        "preview",
+			Refused:     true,
+			RefusalCode: "FZF_EXEC_REFUSED",
+			Reason:      "read_only_session",
+		})
+	}
+
+	read1Raw, err := reg.Run(context.Background(), terminal.ReadToolName, map[string]any{
+		"id":         opened.ID,
+		"idle_ms":    50.0,
+		"timeout_ms": 500.0,
+		"max_bytes":  1024.0,
+	}, tctx)
+	testutil.FailErr(t, "first terminal_read", err)
+	var read1 terminal.TerminalReadResult
+	testutil.FailErr(t, "unmarshal read1", json.Unmarshal([]byte(read1Raw), &read1))
+	receipts1JSON, err := json.Marshal(read1.ChildReceipts)
+	testutil.FailErr(t, "marshal read1 child receipts", err)
+	if strings.Contains(string(receipts1JSON), secretItem) {
+		t.Fatalf("sensitive placeholder value %q leaked into child_receipts: %s", secretItem, receipts1JSON)
+	}
+	if len(read1.ChildReceipts) > bgprocess.MaxPTYChildReceipts {
+		t.Fatalf("retained child receipts = %d, exceeds cap %d", len(read1.ChildReceipts), bgprocess.MaxPTYChildReceipts)
+	}
+	if !read1.ChildReceiptsTruncated || read1.ChildReceiptsTotal < bgprocess.MaxPTYChildReceipts+5 {
+		t.Fatalf("expected truncated=true and total>=%d, got truncated=%v total=%d", bgprocess.MaxPTYChildReceipts+5, read1.ChildReceiptsTruncated, read1.ChildReceiptsTotal)
+	}
+
+	// Second terminal_read without new child runs must NOT re-emit prior history.
+	read2Raw, err := reg.Run(context.Background(), terminal.ReadToolName, map[string]any{
+		"id":         opened.ID,
+		"idle_ms":    50.0,
+		"timeout_ms": 500.0,
+		"max_bytes":  1024.0,
+	}, tctx)
+	testutil.FailErr(t, "second terminal_read", err)
+	var read2 terminal.TerminalReadResult
+	testutil.FailErr(t, "unmarshal read2", json.Unmarshal([]byte(read2Raw), &read2))
+	if len(read2.ChildReceipts) != 0 {
+		t.Fatalf("repeat terminal_read re-emitted %d prior receipts, want 0", len(read2.ChildReceipts))
+	}
+
+	// One new preview trigger -> third terminal_read returns only that 1 new receipt.
+	bg.Terminal.RecordPTYChildReceipt(tctx.Identity.SessionID, opened.ID, bgprocess.PTYChildReceipt{
+		Kind:        "preview",
+		ExitCode:    0,
+		StdoutBytes: 12,
+	})
+	read3Raw, err := reg.Run(context.Background(), terminal.ReadToolName, map[string]any{
+		"id":         opened.ID,
+		"idle_ms":    50.0,
+		"timeout_ms": 500.0,
+		"max_bytes":  1024.0,
+	}, tctx)
+	testutil.FailErr(t, "third terminal_read", err)
+	var read3 terminal.TerminalReadResult
+	testutil.FailErr(t, "unmarshal read3", json.Unmarshal([]byte(read3Raw), &read3))
+	if len(read3.ChildReceipts) != 1 || read3.ChildReceipts[0].Kind != "preview" || read3.ChildReceipts[0].StdoutBytes != 12 {
+		t.Fatalf("third terminal_read receipts = %+v, want 1 new preview receipt", read3.ChildReceipts)
+	}
+	receipts3JSON, err := json.Marshal(read3.ChildReceipts)
+	testutil.FailErr(t, "marshal read3 child receipts", err)
+	if strings.Contains(string(receipts3JSON), secretItem) {
+		t.Fatalf("sensitive placeholder value %q leaked into third child_receipts: %s", secretItem, receipts3JSON)
+	}
+}

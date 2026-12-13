@@ -417,7 +417,8 @@ func runTmuxPopupHelper(
 ) ([]byte, int, error) {
 	if err := auth.AuthorizePopup(pCtx, tmuxSpec); err != nil {
 		if hostAuth != nil {
-			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Command: "tmux display-popup", Refused: true, Reason: err.Error()})
+			code, reason := structuredReceiptOutcome(err)
+			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Refused: true, RefusalCode: code, Reason: reason})
 		}
 		return nil, 2, err
 	}
@@ -429,14 +430,14 @@ func runTmuxPopupHelper(
 			Detail: "fzf --tmux requires an active TMUX environment",
 		}
 		if hostAuth != nil {
-			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Command: "tmux display-popup", Refused: true, Reason: ref.Reason})
+			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Refused: true, RefusalCode: ref.Code, Reason: ref.Reason})
 		}
 		return nil, 2, ref
 	}
 	tmuxPath, lookErr := lookupHelper("tmux", env)
 	if lookErr != nil {
 		if hostAuth != nil {
-			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Command: "tmux display-popup", Refused: true, Reason: lookErr.Error()})
+			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Refused: true, RefusalCode: "FZF_POPUP_REFUSED", Reason: "tmux_helper_missing"})
 		}
 		return nil, 2, fmt.Errorf("fzf --tmux requires installed tmux helper: %w", lookErr)
 	}
@@ -458,7 +459,7 @@ func runTmuxPopupHelper(
 			Detail: "confined launch plan required for tmux popup helper",
 		}
 		if hostAuth != nil {
-			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Command: tmuxPath, Refused: true, Reason: ref.Reason})
+			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Refused: true, RefusalCode: ref.Code, Reason: ref.Reason})
 		}
 		return nil, 2, ref
 	default:
@@ -471,13 +472,12 @@ func runTmuxPopupHelper(
 	if hostAuth != nil {
 		rec := ChildReceipt{
 			Kind:        "popup",
-			Command:     tmuxPath + " " + strings.Join(popupArgs, " "),
 			ExitCode:    code,
 			StdoutBytes: len(out),
 			Duration:    time.Since(start),
 		}
 		if err != nil {
-			rec.Reason = err.Error()
+			rec.RefusalCode, rec.Reason = structuredReceiptOutcome(err)
 		}
 		hostAuth.recordReceipt(rec)
 	}

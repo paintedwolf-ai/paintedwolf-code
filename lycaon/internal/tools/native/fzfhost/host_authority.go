@@ -30,18 +30,21 @@ const (
 	defaultMaxWalkerEntries           = 100_000
 	defaultMaxWalkerOutputBytes int64 = 16 << 20
 	defaultMaxChildOutputBytes  int64 = 4 << 20
+	// MaxChildReceipts bounds per-session retained child receipts when no external sink owns them.
+	MaxChildReceipts = 32
 )
 
-// ChildReceipt records one child command invocation or refusal executed on
-// behalf of a native fzf session.
+// ChildReceipt records structured provenance for one child command invocation
+// or refusal executed on behalf of a native fzf session. Raw expanded commands
+// and arbitrary error prose are intentionally omitted to prevent secret leakage.
 type ChildReceipt struct {
 	Kind        string
-	Command     string
 	ExitCode    int
 	StdoutBytes int
 	StderrBytes int
 	Duration    time.Duration
 	Refused     bool
+	RefusalCode string
 	Reason      string
 }
 
@@ -72,11 +75,13 @@ type HostAuthorityConfig struct {
 // reads/writes, confined child execution with receipts, and mid-session
 // revocation cancellation for both terminal_open and portable command fzf.
 type HostAuthority struct {
-	cfg           HostAuthorityConfig
-	mu            sync.Mutex
-	sessionCancel context.CancelFunc
-	listeners     []io.Closer
-	receipts      []ChildReceipt
+	cfg               HostAuthorityConfig
+	mu                sync.Mutex
+	sessionCancel     context.CancelFunc
+	listeners         []io.Closer
+	receipts          []ChildReceipt
+	receiptsTotal     int
+	receiptsTruncated bool
 }
 
 // NewHostAuthority constructs a host-backed EffectAuthorizer and held-path/exec owner.
@@ -128,7 +133,9 @@ func (h *HostAuthority) ReleaseListeners() {
 	}
 }
 
-// ChildReceipts returns a snapshot of recorded child command receipts.
+// ChildReceipts returns a snapshot of locally retained child receipts (bounded
+// to MaxChildReceipts). When OnChildReceipt is configured, the external owner
+// holds the bounded receipt stream to avoid duplicate accumulation.
 func (h *HostAuthority) ChildReceipts() []ChildReceipt {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -137,14 +144,46 @@ func (h *HostAuthority) ChildReceipts() []ChildReceipt {
 	return out
 }
 
+// ChildReceiptStats returns retained receipts, total count, and truncation flag.
+func (h *HostAuthority) ChildReceiptStats() ([]ChildReceipt, int, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]ChildReceipt, len(h.receipts))
+	copy(out, h.receipts)
+	return out, h.receiptsTotal, h.receiptsTruncated
+}
+
 func (h *HostAuthority) recordReceipt(r ChildReceipt) {
 	h.mu.Lock()
-	h.receipts = append(h.receipts, r)
 	cb := h.cfg.OnChildReceipt
+	if cb == nil {
+		h.receiptsTotal++
+		if len(h.receipts) >= MaxChildReceipts {
+			copy(h.receipts, h.receipts[1:])
+			h.receipts[len(h.receipts)-1] = r
+			h.receiptsTruncated = true
+		} else {
+			h.receipts = append(h.receipts, r)
+		}
+	}
 	h.mu.Unlock()
 	if cb != nil {
 		cb(r)
 	}
+}
+
+func structuredReceiptOutcome(err error) (code string, reason string) {
+	if err == nil {
+		return "", ""
+	}
+	var ref *RefusalError
+	if errors.As(err, &ref) {
+		return ref.Code, ref.Reason
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return "CONTEXT_CANCELED", "context_canceled"
+	}
+	return "EXEC_FAILED", "command_failed"
 }
 
 func (h *HostAuthority) triggerRevocation() {
@@ -223,7 +262,8 @@ func (h *HostAuthority) ReadOptionFile(ctx context.Context, optPath string) ([]b
 // AuthorizeCommand rechecks live host authority and execution permissions.
 func (h *HostAuthority) AuthorizeCommand(ctx context.Context, kind string, command string) error {
 	if err := h.CheckCurrentAuthority(ctx); err != nil {
-		h.recordReceipt(ChildReceipt{Kind: kind, Command: command, Refused: true, Reason: "authority_revoked"})
+		code, reason := structuredReceiptOutcome(err)
+		h.recordReceipt(ChildReceipt{Kind: kind, Refused: true, RefusalCode: code, Reason: reason})
 		return err
 	}
 	trimmed := strings.TrimSpace(command)
@@ -231,7 +271,7 @@ func (h *HostAuthority) AuthorizeCommand(ctx context.Context, kind string, comma
 		return &RefusalError{Code: "FZF_EFFECT_REFUSED", Effect: kind, Reason: "empty_command"}
 	}
 	if isClipboardHelperCommand(trimmed) && (!h.cfg.AllowClipboard || h.cfg.ClipboardSink == nil) {
-		h.recordReceipt(ChildReceipt{Kind: kind, Command: trimmed, Refused: true, Reason: "clipboard_not_granted"})
+		h.recordReceipt(ChildReceipt{Kind: kind, Refused: true, RefusalCode: "FZF_CLIPBOARD_REFUSED", Reason: "clipboard_not_granted"})
 		return &RefusalError{
 			Code:   "FZF_CLIPBOARD_REFUSED",
 			Effect: "clipboard",
@@ -241,7 +281,8 @@ func (h *HostAuthority) AuthorizeCommand(ctx context.Context, kind string, comma
 	}
 	if h.cfg.AllowExec != nil {
 		if err := h.cfg.AllowExec(ctx, kind, trimmed); err != nil {
-			h.recordReceipt(ChildReceipt{Kind: kind, Command: trimmed, Refused: true, Reason: err.Error()})
+			code, reason := structuredReceiptOutcome(err)
+			h.recordReceipt(ChildReceipt{Kind: kind, Refused: true, RefusalCode: code, Reason: reason})
 			return err
 		}
 		return nil
@@ -249,7 +290,7 @@ func (h *HostAuthority) AuthorizeCommand(ctx context.Context, kind string, comma
 	// Never infer execution authority merely from Launch.Kind != ""; require a
 	// real confinement owner AND non-read-only execution posture.
 	if h.cfg.Launch.Confinement == nil && h.cfg.ExecRunner == nil {
-		h.recordReceipt(ChildReceipt{Kind: kind, Command: trimmed, Refused: true, Reason: "confinement_missing"})
+		h.recordReceipt(ChildReceipt{Kind: kind, Refused: true, RefusalCode: "FZF_EXEC_REFUSED", Reason: "confinement_missing"})
 		return &RefusalError{
 			Code:   "FZF_EXEC_REFUSED",
 			Effect: kind,
@@ -258,7 +299,7 @@ func (h *HostAuthority) AuthorizeCommand(ctx context.Context, kind string, comma
 		}
 	}
 	if h.cfg.ToolContext.Source.ReadOnly {
-		h.recordReceipt(ChildReceipt{Kind: kind, Command: trimmed, Refused: true, Reason: "read_only_session"})
+		h.recordReceipt(ChildReceipt{Kind: kind, Refused: true, RefusalCode: "FZF_EXEC_REFUSED", Reason: "read_only_session"})
 		return &RefusalError{
 			Code:   "FZF_EXEC_REFUSED",
 			Effect: kind,
@@ -299,13 +340,12 @@ func (h *HostAuthority) ExecCommand(ctx context.Context, kind string, command st
 	}
 	rec := ChildReceipt{
 		Kind:        kind,
-		Command:     command,
 		ExitCode:    code,
 		StdoutBytes: len(out),
 		Duration:    time.Since(start),
 	}
 	if err != nil {
-		rec.Reason = err.Error()
+		rec.RefusalCode, rec.Reason = structuredReceiptOutcome(err)
 	}
 	h.recordReceipt(rec)
 	return out, nil, code, err
