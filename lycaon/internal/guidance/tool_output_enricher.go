@@ -259,8 +259,8 @@ func (e *ToolOutputEnricher) appendToolSpecificBanners(ctx context.Context, in E
 	if in.Tool != toolcontract.ToolAskUser || !askUserMidBatch(in) {
 		return false
 	}
-	return acc.raise("ASK_USER_MID_BATCH",
-		e.bannerMessage(ctx, "ASK_USER_MID_BATCH", map[string]any{"tool": in.Tool, "batch_phase": in.BatchPhase}))
+	return acc.raise(policycode.AskUserMidBatch,
+		e.bannerMessage(ctx, policycode.AskUserMidBatch.String(), map[string]any{"tool": in.Tool, "batch_phase": in.BatchPhase}))
 }
 
 func askUserMidBatch(in EnrichInput) bool {

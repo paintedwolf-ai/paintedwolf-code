@@ -40,7 +40,7 @@ func TestEnricher_RendersRaisedBannerFacts(t *testing.T) {
 		Tool:      "task",
 		Output:    `{"job_id":"job-1","status":"enqueued"}`,
 		Facts: ToolResultFacts{}.WithFeedback(
-			policycode.BoardEmptySkipToVerify, map[string]any{"job_id": "job-1"}, nil,
+			policycode.RepoMapEmpty, map[string]any{"job_id": "job-1"}, nil,
 		),
 	}).Output
 	for _, want := range []string{"Worker job-1 queued", "Code: BOARD_EMPTY_SKIP_TO_VERIFY"} {

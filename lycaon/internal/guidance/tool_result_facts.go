@@ -27,7 +27,7 @@ type ToolResultFacts struct {
 	// Feedback retains distinct observations; Codes is its unique code projection.
 	Feedback []api.ToolFeedback
 	// Rendered lists raised codes whose copy the output already carries.
-	Rendered []string
+	Rendered []policycode.Code
 	// Confine is the post-invoke boundary observation.
 	Confine           confine.Observation
 	CommandExitedZero bool
@@ -122,15 +122,14 @@ func (f ToolResultFacts) WithCode(code policycode.Code) ToolResultFacts {
 }
 
 // RenderedCode reports whether the output already carries code's copy.
-func (f ToolResultFacts) RenderedCode(code string) bool {
-	return slices.Contains(f.Rendered, strings.TrimSpace(code))
+func (f ToolResultFacts) RenderedCode(code policycode.Code) bool {
+	return !code.IsZero() && slices.Contains(f.Rendered, code)
 }
 
 // WithRendered raises code and records that its copy is in the output.
-func (f ToolResultFacts) WithRendered(code string) ToolResultFacts {
-	code = strings.TrimSpace(code)
+func (f ToolResultFacts) WithRendered(code policycode.Code) ToolResultFacts {
 	next := f.WithCode(code)
-	if code == "" || next.RenderedCode(code) {
+	if code.IsZero() || next.RenderedCode(code) {
 		return next
 	}
 	next.Rendered = append(slices.Clone(next.Rendered), code)
