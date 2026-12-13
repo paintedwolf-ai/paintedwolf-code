@@ -3,6 +3,10 @@
 package toolhost
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,9 +21,56 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-// TestPC04AskModeRgIglobNativeZeroExternal verifies Ask/read-only mode runs
-// rg --iglob and --glob-case-insensitive forms natively with zero external
-// processes and zero filesystem mutations.
+type fixtureEntrySnapshot struct {
+	mode    fs.FileMode
+	size    int64
+	modTime int64
+	sha256  string
+}
+
+func snapshotFixtureTree(t *testing.T, root string) map[string]fixtureEntrySnapshot {
+	t.Helper()
+	snap := map[string]fixtureEntrySnapshot{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		entry := fixtureEntrySnapshot{
+			mode:    info.Mode(),
+			size:    info.Size(),
+			modTime: info.ModTime().UnixNano(),
+		}
+		if info.Mode().IsRegular() {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			sum := sha256.Sum256(data)
+			entry.sha256 = hex.EncodeToString(sum[:])
+		}
+		snap[rel] = entry
+		return nil
+	})
+	testutil.FailErr(t, "snapshot fixture tree", err)
+	return snap
+}
+
+// TestPC04AskModeRgIglobNativeZeroExternal verifies through a composed
+// read-only profile fixture (CommandReadOnly, distinct from the shipped Ask
+// bundle configuration) that rg --iglob and --glob-case-insensitive forms run
+// through a completed native rg owner receipt with zero external processes and
+// an unchanged fixture tree.
 func TestPC04AskModeRgIglobNativeZeroExternal(t *testing.T) {
 	f := newComposedProgramFixture(t)
 	testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(f.Dir, "sub"), 0o755))
@@ -33,6 +84,8 @@ func TestPC04AskModeRgIglobNativeZeroExternal(t *testing.T) {
 		[]sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true}, CommandEffects: roClasses}})
 	f.Runtime.Boundary = roBoundary
 	f.Runtime.Executor = toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(roBoundary), f.Runtime.Registry, "fixture")
+
+	before := snapshotFixtureTree(t, f.Dir)
 
 	for _, tc := range []struct {
 		name   string
@@ -54,12 +107,25 @@ func TestPC04AskModeRgIglobNativeZeroExternal(t *testing.T) {
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("%s: stdout lines = %v, want %v", tc.name, got, tc.want)
 			}
+			var nativeRgReceipts int
+			testutil.FailErr(t, "check native rg receipt", f.Database.QueryRowContext(t.Context(),
+				`SELECT count(*) FROM invocation_program_executions
+				 WHERE program_id=? AND native_command='rg' AND state='completed'
+				   AND owner_invoked=1 AND complete=1 AND status_code=0 AND effect_certainty='none'`,
+				out.ProgramID).Scan(&nativeRgReceipts))
+			if nativeRgReceipts != 1 {
+				t.Fatalf("%s: expected 1 completed native rg owner receipt, got %d", tc.name, nativeRgReceipts)
+			}
 			var externalStarts int
 			testutil.FailErr(t, "check external launches", f.Database.QueryRowContext(t.Context(),
 				`SELECT count(*) FROM invocation_program_executions WHERE program_id=? AND native_command='external'`,
 				out.ProgramID).Scan(&externalStarts))
 			if externalStarts != 0 {
 				t.Fatalf("%s: expected 0 external launches, got %d", tc.name, externalStarts)
+			}
+			after := snapshotFixtureTree(t, f.Dir)
+			if !maps.Equal(after, before) {
+				t.Fatalf("%s: fixture tree mutated: before=%+v after=%+v", tc.name, before, after)
 			}
 		})
 	}
