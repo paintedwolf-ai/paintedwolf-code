@@ -7,7 +7,7 @@ import { isWorkerDispatchTool } from "../task/task-result-model.ts";
 import { activityCandidate } from "./activity-span-model.ts";
 import { isOutputReadTool } from "./command-activity-facts.ts";
 import { presentedToolName } from "./presented-tool-name.ts";
-import { isDiscoveryRequest, isDiscoveryTool } from "./structured/discovery.ts";
+import { isDiscoveryRequest } from "./structured/discovery.ts";
 import { classifyToolKind, type ToolPartView } from "./tool-part-model.ts";
 import {
   DISCOVERY_TOOLS,
@@ -25,7 +25,6 @@ import {
 import {
   FORM_PROGRAM_TOOLS,
   isFormProgramTool,
-  isProgramActivityTool,
   PROGRAM_ACTIVITY_TOOLS,
 } from "./tool-transcript-visibility.ts";
 
@@ -82,12 +81,10 @@ describe("presentation catalog enumeration", () => {
       const wantOutputRead = OUTPUT_READ_TOOLS.includes(tool);
       const wantWait = WAIT_TOOLS.includes(tool);
 
-      expect(isProgramActivityTool(tool), `${tool} program_activity`).toBe(wantProgram);
       expect(PROGRAM_ACTIVITY_TOOLS.has(tool), `${tool} PROGRAM_ACTIVITY_TOOLS`).toBe(wantProgram);
       expect(isFormProgramTool(tool), `${tool} form program_activity`).toBe(wantForm);
       expect(FORM_PROGRAM_TOOLS.has(tool), `${tool} FORM_PROGRAM_TOOLS`).toBe(wantForm);
 
-      expect(isDiscoveryTool(tool), `${tool} discovery`).toBe(wantDiscovery);
       expect(isDiscoveryRequest(tool, { need: "discovery:catalog" }), `${tool} discovery request`).toBe(wantDiscovery);
 
       expect(isWorkerDispatchTool(tool), `${tool} worker_dispatch`).toBe(wantDispatch);

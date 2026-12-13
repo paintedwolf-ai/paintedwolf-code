@@ -20,10 +20,6 @@ export function isFormProgramTool(toolName: string): boolean {
   return FORM_PROGRAM_TOOLS.has(presentedToolName(toolName));
 }
 
-export function isProgramActivityTool(toolName: string): boolean {
-  return PROGRAM_ACTIVITY_TOOLS.has(presentedToolName(toolName));
-}
-
 const MAX_SESSIONS = 8;
 const MAX_CALLS_PER_SESSION = 2048;
 const shown = new Map<string, Set<string>>();

@@ -4,7 +4,7 @@ import { DISCOVERY_TOOLS } from "../tool-presentation.generated.ts";
 const DISCOVERY_TOOL_SET = new Set<string>(DISCOVERY_TOOLS);
 
 /** Reports whether the tool browses deferred tool or skill catalogs. */
-export function isDiscoveryTool(tool: string): boolean {
+function isDiscoveryTool(tool: string): boolean {
   return DISCOVERY_TOOL_SET.has(presentedToolName(tool));
 }
 
