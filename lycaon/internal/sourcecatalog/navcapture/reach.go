@@ -127,43 +127,16 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 		role = ReachRoleCall
 	}
 	family := filekind.LanguageFamily(req.Language)
-	res := ReachResult{
-		Generation: 1,
-		ScopeID:    req.Manifest.ScopeID,
-		ViewID:     req.Manifest.ViewID,
-		Revision:   req.Manifest.Revision,
-		Coverage: ReachCoverage{
-			State:              "partial",
-			ManifestEnumerated: req.Manifest.Enumerated,
-			LanguageFamily:     family,
-			Role:               role,
-		},
-		Ambiguity: ReachAmbiguity{
-			VisibleDeclarations: make(map[string]int),
-			MatchCriterion:      "same_name_call_sites",
-		},
-	}
+	res := newInitialReachResult(req.Manifest, family, role)
 
 	if role == ReachRoleCall && !filekind.IsCallableLanguage(req.Language) {
 		res.Coverage.NonCallableGrammar = true
-		res.Coverage.Complete = req.Manifest.Enumerated
-		if res.Coverage.Complete {
-			res.Coverage.State = "complete"
-		} else {
-			res.Coverage.PartialReason = defaultPartialReason(req.Manifest.IncompleteReason, "manifest_incomplete")
-		}
-		return res
+		return completeManifestOnlyReach(res, req.Manifest)
 	}
 
 	normTargets := normalizeTargetNames(req.Language, req.TargetNames)
 	if len(normTargets) == 0 || family == "" {
-		res.Coverage.Complete = req.Manifest.Enumerated
-		if res.Coverage.Complete {
-			res.Coverage.State = "complete"
-		} else {
-			res.Coverage.PartialReason = defaultPartialReason(req.Manifest.IncompleteReason, "manifest_incomplete")
-		}
-		return res
+		return completeManifestOnlyReach(res, req.Manifest)
 	}
 
 	maxFileBytes := req.MaxFileBytes
@@ -282,6 +255,35 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 	} else {
 		res.Coverage.State = "partial"
 		res.Coverage.PartialReason = defaultPartialReason(partialReason, "indexing")
+	}
+	return res
+}
+
+func newInitialReachResult(manifest CaptureManifest, family string, role ReachRole) ReachResult {
+	return ReachResult{
+		Generation: 1,
+		ScopeID:    manifest.ScopeID,
+		ViewID:     manifest.ViewID,
+		Revision:   manifest.Revision,
+		Coverage: ReachCoverage{
+			State:              "partial",
+			ManifestEnumerated: manifest.Enumerated,
+			LanguageFamily:     family,
+			Role:               role,
+		},
+		Ambiguity: ReachAmbiguity{
+			VisibleDeclarations: make(map[string]int),
+			MatchCriterion:      "same_name_call_sites",
+		},
+	}
+}
+
+func completeManifestOnlyReach(res ReachResult, manifest CaptureManifest) ReachResult {
+	res.Coverage.Complete = manifest.Enumerated
+	if res.Coverage.Complete {
+		res.Coverage.State = "complete"
+	} else {
+		res.Coverage.PartialReason = defaultPartialReason(manifest.IncompleteReason, "manifest_incomplete")
 	}
 	return res
 }

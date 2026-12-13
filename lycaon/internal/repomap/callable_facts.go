@@ -117,10 +117,12 @@ func extractCallableFacts(
 		if !callableDefinitionKinds[def.Kind] || strings.TrimSpace(def.Name) == "" {
 			continue
 		}
-		if def.StartByte < 0 || def.StartByte > math.MaxUint32 || def.EndByte <= def.StartByte || def.EndByte > math.MaxUint32 {
+		startU32, okStart := intToUint32(def.StartByte)
+		endU32, okEnd := intToUint32(def.EndByte)
+		if !okStart || !okEnd || endU32 <= startU32 {
 			continue
 		}
-		node := findNodeByByteSpan(root, uint32(def.StartByte), uint32(def.EndByte))
+		node := findNodeByByteSpan(root, startU32, endU32)
 		if node == nil || node.HasError() {
 			continue
 		}
@@ -157,6 +159,13 @@ func extractCallableFacts(
 		return out[i].Name < out[j].Name
 	})
 	return out
+}
+
+func intToUint32(v int) (uint32, bool) {
+	if v < 0 || v > math.MaxUint32 {
+		return 0, false
+	}
+	return uint32(v), true
 }
 
 func buildCallableFact(
