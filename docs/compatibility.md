@@ -42,10 +42,6 @@ Revision 5 preserves each session entry’s identity, order, creation time and m
 
 Startup refuses an unknown or newer store into recovery without mutation, before opening a writer, because guessing at a shape risks rewriting history the reader does not understand. Users may skip releases; every intermediate step, its ledger record and the revision stamp commit in one transaction, and the final shape, data invariants and foreign keys must pass before commit. A failure leaves the original intact.
 
-Revision 5 also recreates the `history_busy_projects` view so its status sets are the vocabularies' declared groups. A worker keeps its project busy while its merge is `pending`, `applying` or `rebasing`; the earlier view named `conflict` and `merging`, which nothing writes, and missed the other two. No rows change.
-
-Revision 5 also rebuilds `checkpoints`. The status list drops `edited` and `challenged`, which no published build wrote; the step refuses a store that holds either. A new `carries_guidance` column records whether a resolution carried guidance, so approval review reads that column instead of probing the stored resolution payload. The step backfills it from each row's stored comments or guidance, and every other column keeps its value. The source-turn index and trigger read the declared user-intent predicate, which also excludes compaction checkpoints, as Go already did.
-
 Before any live schema transformation, the application holds the installation lease and durably captures a complete recovery snapshot of the database, retained bodies and backed-up device configuration. Restoring one is explicit and says history returns to the capture point.
 
 Each release records an immutable upgrade corpus whose semantic content must survive upgrade, a second startup and restore elsewhere; the unreleased revision's one editable fixture is `upgrade-corpus/candidate/`. A released table or column is dropped only through a registered rebuild that a released fixture exercises. Commands are in [dev tasks](dev-tasks.md).
