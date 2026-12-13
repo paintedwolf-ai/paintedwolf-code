@@ -657,10 +657,12 @@ func TestDeclarationsWarmSelective100kScaleAndLatency(t *testing.T) {
 		`INSERT INTO decl_files(path, revision_key, content_sha256, parser_version, state, error_msg, verified_seq, write_gen)
 		 VALUES(?, 'rev1', '', 'scale-v1', 'complete', '', 0, 1)`)
 	testutil.FailErr(t, "prepare insFile", err)
+	defer func() { _ = insFile.Close() }()
 	insRow, err := tx.PrepareContext(ctx,
 		`INSERT INTO decl_rows(name, fold_key, kind, path, line, ordinal, revision_key)
 		 VALUES(?, ?, 'function', ?, 3, 0, 'rev1')`)
 	testutil.FailErr(t, "prepare insRow", err)
+	defer func() { _ = insRow.Close() }()
 
 	for i := range totalFiles {
 		rel := fmt.Sprintf("d%03d/f%06d.go", i/100, i)
@@ -959,6 +961,23 @@ func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testi
 	// the changed excluded file, nor delete its previously stored shared rows,
 	// nor re-certify the broad snapshot; a subsequent broader lookup must see
 	// the updated declaration.
+	verifyExcludedMutationBehavior(t, ctx, cat, store, root, rootDir, restrictedScope, broadScope, admits, admitsDir, recExt)
+}
+
+func verifyExcludedMutationBehavior(
+	t *testing.T,
+	ctx context.Context,
+	cat *Catalog,
+	store *declarationStore,
+	root Root,
+	rootDir string,
+	restrictedScope FileScope,
+	broadScope FileScope,
+	admits func(string) bool,
+	admitsDir func(string) bool,
+	recExt *recordingDeclExtractor,
+) {
+	t.Helper()
 	writeDeclFile(t, rootDir, "secret/cred.go", "DECL function SecretSymV2\n")
 	store.markDirty([]string{"secret/cred.go"})
 

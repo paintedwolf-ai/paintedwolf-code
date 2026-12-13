@@ -41,39 +41,7 @@ func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
 	root := sourcecatalog.Root{ID: "r1", Path: rootDir}
 
 	// 1) Multi-language fixtures: Go, TypeScript, Python, Rust, C + Markdown heading decoy.
-	writeDeclFixture(t, rootDir, "lang/sample.go", `package lang
-
-type T struct{}
-
-func x() {}
-
-func SharedDecl() {}
-func SharedDeclDup() {}
-`)
-	writeDeclFixture(t, rootDir, "lang/sample.ts", `export class TsWidget {
-  renderWidget(): void {}
-}
-export function SharedDecl(): void {}
-`)
-	writeDeclFixture(t, rootDir, "lang/sample.py", `class PyService:
-    def run_task(self):
-        return 1
-
-def SharedDecl():
-    return 2
-`)
-	writeDeclFixture(t, rootDir, "lang/sample.rs", `pub struct RustEngine {}
-
-pub fn SharedDecl() {}
-`)
-	writeDeclFixture(t, rootDir, "lang/sample.c", `struct CNode {
-    int value;
-};
-
-int SharedDecl(int n) {
-    return n + 1;
-}
-`)
+	seedA07MultiLanguageFixtures(t, rootDir)
 	writeDeclFixture(t, rootDir, "README.md", "# SharedDecl\n\n## ScaleSym_000\n\nSharedDecl is mentioned in prose.\n")
 
 	// 2) >250 matching declarations across >60 files (64 files * 4 = 256 ScaleSym_* declarations).
@@ -210,4 +178,41 @@ int SharedDecl(int n) {
 	if len(upgraded.Rows) != 5 {
 		t.Fatalf("upgraded SharedDecl rows = %d, want 5", len(upgraded.Rows))
 	}
+}
+
+func seedA07MultiLanguageFixtures(t *testing.T, rootDir string) {
+	t.Helper()
+	writeDeclFixture(t, rootDir, "lang/sample.go", `package lang
+
+type T struct{}
+
+func x() {}
+
+func SharedDecl() {}
+func SharedDeclDup() {}
+`)
+	writeDeclFixture(t, rootDir, "lang/sample.ts", `export class TsWidget {
+  renderWidget(): void {}
+}
+export function SharedDecl(): void {}
+`)
+	writeDeclFixture(t, rootDir, "lang/sample.py", `class PyService:
+    def run_task(self):
+        return 1
+
+def SharedDecl():
+    return 2
+`)
+	writeDeclFixture(t, rootDir, "lang/sample.rs", `pub struct RustEngine {}
+
+pub fn SharedDecl() {}
+`)
+	writeDeclFixture(t, rootDir, "lang/sample.c", `struct CNode {
+    int value;
+};
+
+int SharedDecl(int n) {
+    return n + 1;
+}
+`)
 }

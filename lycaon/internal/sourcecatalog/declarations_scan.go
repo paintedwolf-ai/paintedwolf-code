@@ -176,15 +176,15 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		draftPaths[p] = struct{}{}
 	}
 
+	store.writeMu.Lock()
 	db, err := openDeclarationDB(ctx, store.file)
 	if err != nil {
+		store.writeMu.Unlock()
 		return DeclarationResult{}, err
 	}
-	defer func() { _ = db.Close() }()
-
-	store.writeMu.Lock()
 	meta, _, err := ensureDeclarationParserVersion(ctx, db, parserVersion)
 	store.writeMu.Unlock()
+	defer func() { _ = db.Close() }()
 	if err != nil {
 		return DeclarationResult{}, err
 	}
@@ -269,49 +269,78 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		admittedSet[f.path] = struct{}{}
 	}
 
+	revision, filesScanned, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, err := c.reconcileDeclarationStore(
+		ctx, db, store, osRoot, req, extractor, parserVersion, meta.revision,
+		dirty, proof, catalogClean, restrictedCaller, subtree, policy,
+		broadFiles, broadSet, admittedSet, drafts, draftPaths,
+		discoveryIncomplete, incompleteReasons, treeWalks,
+	)
+	if err != nil {
+		return DeclarationResult{
+			FilesScanned:      filesScanned,
+			FilesReused:       reused,
+			TreeWalks:         treeWalks,
+			ParserVersion:     parserVersion,
+			Revision:          revision,
+			Incomplete:        true,
+			IncompleteReasons: incompleteReasons,
+		}, err
+	}
+
+	allDiscErrors := make([]DeclarationFileError, 0, len(discoveryErrors)+len(prePublishErrors))
+	allDiscErrors = append(allDiscErrors, discoveryErrors...)
+	allDiscErrors = append(allDiscErrors, prePublishErrors...)
+	res, err := finalizeDeclarationResult(
+		ctx, db, store, req, extractor, parserVersion, revision, len(broadFiles),
+		subtree, policy, drafts, draftPaths, admittedSet, allDiscErrors,
+		discoveryIncomplete, incompleteReasons, filesScanned, reused, false,
+	)
+	res.TreeWalks = treeWalks
+	return res, err
+}
+
+func (c *TreeStores) reconcileDeclarationStore(
+	ctx context.Context,
+	db *sql.DB,
+	store *declarationStore,
+	osRoot *os.Root,
+	req DeclarationQuery,
+	extractor DeclarationExtractor,
+	parserVersion string,
+	revision uint64,
+	dirty dirtySnapshot,
+	proof ScopeCoverageProof,
+	catalogClean bool,
+	restrictedCaller bool,
+	subtree string,
+	policy walkPolicy,
+	broadFiles []declDiscoveredFile,
+	broadSet map[string]struct{},
+	admittedSet map[string]struct{},
+	drafts map[string][]byte,
+	draftPaths map[string]struct{},
+	discoveryIncomplete bool,
+	incompleteReasons []string,
+	treeWalks int,
+) (uint64, int, int, []DeclarationFileError, bool, []string, error) {
+	_ = treeWalks
 	existing, maxGen, err := loadDeclFiles(ctx, db)
 	if err != nil {
-		return DeclarationResult{}, err
+		return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, err
 	}
 	store.syncGenFloor(maxGen)
 	scanGen := store.nextGeneration()
 
-	// Compute tombstones ONLY for paths proven deleted within the caller's
-	// admitted scope, preserving previously valid shared rows for excluded paths
-	// and never touching excluded paths on disk.
-	var tombstones []string
-	for p := range existing {
-		if !pathInSubtree(p, subtree) {
-			continue
-		}
-		if restrictedCaller && !declarationCallerAdmitsFile(p, req.Scope, policy, req.Admits, req.AdmitsDir) {
-			continue
-		}
-		if _, ok := broadSet[p]; ok {
-			continue
-		}
-		if catalogClean {
-			// Clean exhaustive catalog proves absence.
-			tombstones = append(tombstones, p)
-			continue
-		}
-		// Under live walk (especially when discoveryIncomplete), confirm absence via
-		// held root Lstat so permission errors or transient failures never tombstone.
-		if _, lstatErr := osRoot.Lstat(filepath.FromSlash(p)); errors.Is(lstatErr, os.ErrNotExist) {
-			tombstones = append(tombstones, p)
-		}
-	}
-
-	revision := meta.revision
+	tombstones := computeDeclTombstones(osRoot, existing, broadSet, subtree, restrictedCaller, catalogClean, req, policy)
 	if len(tombstones) > 0 && !req.WarmOnly {
 		if store.isRetired() || c.isRootFenced(req.ProjectID, store.root.Path) {
-			return DeclarationResult{}, pagedview.ErrExpired
+			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, pagedview.ErrExpired
 		}
 		store.writeMu.Lock()
 		rev, published, tErr := applyDeclUpdates(ctx, db, parserVersion, scanGen, nil, tombstones)
 		store.writeMu.Unlock()
 		if tErr != nil {
-			return DeclarationResult{}, tErr
+			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, tErr
 		}
 		revision = rev
 		store.markPathsCleaned(published, dirty.seq)
@@ -320,29 +349,7 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		}
 	}
 
-	// Partition ONLY caller-admitted disk files into reused vs stale/missing so
-	// a restricted command never opens, extracts, or persists files it cannot read.
-	var stale []declDiscoveredFile
-	reused := 0
-	for _, f := range broadFiles {
-		if _, inCallerScope := admittedSet[f.path]; !inCallerScope {
-			continue
-		}
-		if _, shadowed := draftPaths[f.path]; shadowed {
-			continue
-		}
-		rec, ok := existing[f.path]
-		reqSeq := dirty.requiredSeq(f.path)
-		if ok &&
-			rec.parserVersion == parserVersion &&
-			rec.verifiedSeq >= reqSeq &&
-			declRevisionMatches(rec.revisionKey, f) {
-			reused++
-			continue
-		}
-		stale = append(stale, f)
-	}
-
+	stale, reused := partitionStaleDeclFiles(broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion)
 	maxBytes := req.MaxFileBytes
 	if maxBytes <= 0 {
 		maxBytes = maxDeclarationFileBytes
@@ -376,36 +383,80 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 			}
 		}
 		if scanErr != nil {
-			return DeclarationResult{
-				FilesScanned:      filesScanned,
-				FilesReused:       reused,
-				TreeWalks:         treeWalks,
-				ParserVersion:     parserVersion,
-				Revision:          revision,
-				Incomplete:        true,
-				IncompleteReasons: incompleteReasons,
-			}, scanErr
+			return revision, filesScanned, reused, prePublishErrors, true, incompleteReasons, scanErr
 		}
 	}
 
-	// Only independently authorized scans (no per-command Admits/AdmitsDir filter)
-	// with zero errors across the full root may certify a complete catalog snapshot.
-	// Record the verified scope mask actually scanned, never a broader scope.
 	if catalogClean && !req.WarmOnly && !discoveryIncomplete && len(prePublishErrors) == 0 &&
 		subtree == "." && len(drafts) == 0 && req.Admits == nil && req.AdmitsDir == nil {
 		store.writeMu.Lock()
 		_ = recordDeclCatalogSnapshot(ctx, db, proof.Instance, proof.Revision, dirty.seq, declScopeMask(req.Scope), true)
 		store.writeMu.Unlock()
 	}
+	return revision, filesScanned, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, nil
+}
 
-	allDiscErrors := append(discoveryErrors, prePublishErrors...)
-	res, err := finalizeDeclarationResult(
-		ctx, db, store, req, extractor, parserVersion, revision, len(broadFiles),
-		subtree, policy, drafts, draftPaths, admittedSet, allDiscErrors,
-		discoveryIncomplete, incompleteReasons, filesScanned, reused, false,
-	)
-	res.TreeWalks = treeWalks
-	return res, err
+func partitionStaleDeclFiles(
+	broadFiles []declDiscoveredFile,
+	admittedSet map[string]struct{},
+	draftPaths map[string]struct{},
+	existing map[string]declFileRecord,
+	dirty dirtySnapshot,
+	parserVersion string,
+) ([]declDiscoveredFile, int) {
+	var stale []declDiscoveredFile
+	reused := 0
+	for _, f := range broadFiles {
+		if _, inCallerScope := admittedSet[f.path]; !inCallerScope {
+			continue
+		}
+		if _, shadowed := draftPaths[f.path]; shadowed {
+			continue
+		}
+		rec, ok := existing[f.path]
+		reqSeq := dirty.requiredSeq(f.path)
+		if ok &&
+			rec.parserVersion == parserVersion &&
+			rec.verifiedSeq >= reqSeq &&
+			declRevisionMatches(rec.revisionKey, f) {
+			reused++
+			continue
+		}
+		stale = append(stale, f)
+	}
+	return stale, reused
+}
+
+func computeDeclTombstones(
+	osRoot *os.Root,
+	existing map[string]declFileRecord,
+	broadSet map[string]struct{},
+	subtree string,
+	restrictedCaller bool,
+	catalogClean bool,
+	req DeclarationQuery,
+	policy walkPolicy,
+) []string {
+	var tombstones []string
+	for p := range existing {
+		if !pathInSubtree(p, subtree) {
+			continue
+		}
+		if restrictedCaller && !declarationCallerAdmitsFile(p, req.Scope, policy, req.Admits, req.AdmitsDir) {
+			continue
+		}
+		if _, ok := broadSet[p]; ok {
+			continue
+		}
+		if catalogClean {
+			tombstones = append(tombstones, p)
+			continue
+		}
+		if _, lstatErr := osRoot.Lstat(filepath.FromSlash(p)); errors.Is(lstatErr, os.ErrNotExist) {
+			tombstones = append(tombstones, p)
+		}
+	}
+	return tombstones
 }
 
 func finalizeDeclarationResult(
@@ -469,6 +520,7 @@ func finalizeDeclarationResult(
 				result.FilesErrored++
 				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "file_oversized")
 				result.Errors = append(result.Errors, DeclarationFileError{Path: item.path, Error: item.errorMsg})
+			case DeclarationStateComplete, DeclarationStateEmpty:
 			}
 		}
 	} else {
@@ -497,6 +549,7 @@ func finalizeDeclarationResult(
 				result.FilesErrored++
 				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "file_oversized")
 				result.Errors = append(result.Errors, DeclarationFileError{Path: p, Error: rec.errorMsg})
+			case DeclarationStateComplete, DeclarationStateEmpty:
 			}
 		}
 	}
@@ -529,63 +582,11 @@ func finalizeDeclarationResult(
 		rows = filtered
 	}
 
-	// Overlay session-scoped unsaved drafts on the fly without writing to SQLite.
 	if len(drafts) > 0 {
-		draftKeys := make([]string, 0, len(drafts))
-		for p := range drafts {
-			draftKeys = append(draftKeys, p)
-		}
-		sort.Strings(draftKeys)
-		for _, relPath := range draftKeys {
-			if err := ctx.Err(); err != nil {
-				return result, err
-			}
-			if !pathInSubtree(relPath, subtree) {
-				continue
-			}
-			if !declarationCallerAdmitsFile(relPath, req.Scope, policy, req.Admits, req.AdmitsDir) {
-				continue
-			}
-			ext := extractor.ExtractDeclarations(ctx, relPath, drafts[relPath])
-			if err := ctx.Err(); err != nil {
-				return result, err
-			}
-			if ext.Err != nil || ext.Partial {
-				msg := "partial or failed parse"
-				if ext.Err != nil {
-					msg = ext.Err.Error()
-				}
-				result.Incomplete = true
-				result.FilesErrored++
-				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "draft_parse_error")
-				result.Errors = append(result.Errors, DeclarationFileError{
-					Path:  relPath,
-					Error: msg,
-				})
-				continue
-			}
-			for i, d := range ext.Declarations {
-				if d.Name == "" || d.Line < 1 || d.Kind == "heading" {
-					continue
-				}
-				ord := d.Ordinal
-				if ord == 0 {
-					ord = i
-				}
-				row := DeclarationRow{
-					Name:        d.Name,
-					FoldKey:     strings.ToLower(d.Name),
-					Kind:        d.Kind,
-					Path:        relPath,
-					Line:        d.Line,
-					Ordinal:     ord,
-					RevisionKey: "draft",
-					FromDraft:   true,
-				}
-				if declarationMatchesFilter(row, req) {
-					rows = append(rows, row)
-				}
-			}
+		var draftErr error
+		rows, draftErr = overlayDeclarationDrafts(ctx, rows, &result, req, extractor, subtree, policy, drafts)
+		if draftErr != nil {
+			return result, draftErr
 		}
 	}
 
@@ -599,6 +600,75 @@ func finalizeDeclarationResult(
 	}
 	result.Rows = rows
 	return result, nil
+}
+
+func overlayDeclarationDrafts(
+	ctx context.Context,
+	rows []DeclarationRow,
+	result *DeclarationResult,
+	req DeclarationQuery,
+	extractor DeclarationExtractor,
+	subtree string,
+	policy walkPolicy,
+	drafts map[string][]byte,
+) ([]DeclarationRow, error) {
+	draftKeys := make([]string, 0, len(drafts))
+	for p := range drafts {
+		draftKeys = append(draftKeys, p)
+	}
+	sort.Strings(draftKeys)
+	for _, relPath := range draftKeys {
+		if err := ctx.Err(); err != nil {
+			return rows, err
+		}
+		if !pathInSubtree(relPath, subtree) {
+			continue
+		}
+		if !declarationCallerAdmitsFile(relPath, req.Scope, policy, req.Admits, req.AdmitsDir) {
+			continue
+		}
+		ext := extractor.ExtractDeclarations(ctx, relPath, drafts[relPath])
+		if err := ctx.Err(); err != nil {
+			return rows, err
+		}
+		if ext.Err != nil || ext.Partial {
+			msg := "partial or failed parse"
+			if ext.Err != nil {
+				msg = ext.Err.Error()
+			}
+			result.Incomplete = true
+			result.FilesErrored++
+			result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "draft_parse_error")
+			result.Errors = append(result.Errors, DeclarationFileError{
+				Path:  relPath,
+				Error: msg,
+			})
+			continue
+		}
+		for i, d := range ext.Declarations {
+			if d.Name == "" || d.Line < 1 || d.Kind == "heading" {
+				continue
+			}
+			ord := d.Ordinal
+			if ord == 0 {
+				ord = i
+			}
+			row := DeclarationRow{
+				Name:        d.Name,
+				FoldKey:     strings.ToLower(d.Name),
+				Kind:        d.Kind,
+				Path:        relPath,
+				Line:        d.Line,
+				Ordinal:     ord,
+				RevisionKey: "draft",
+				FromDraft:   true,
+			}
+			if declarationMatchesFilter(row, req) {
+				rows = append(rows, row)
+			}
+		}
+	}
+	return rows, nil
 }
 
 // scanDeclarationBatches scans stale files in bounded batches using root-relative
@@ -883,25 +953,7 @@ func scanOneDeclarationFile(
 			readBytes:     int64(len(data)),
 		}
 	}
-	rows := make([]DeclarationRow, 0, len(ext.Declarations))
-	for i, d := range ext.Declarations {
-		if d.Name == "" || d.Line < 1 || d.Kind == "heading" {
-			continue
-		}
-		ord := d.Ordinal
-		if ord == 0 {
-			ord = i
-		}
-		rows = append(rows, DeclarationRow{
-			Name:        d.Name,
-			FoldKey:     strings.ToLower(d.Name),
-			Kind:        d.Kind,
-			Path:        f.path,
-			Line:        d.Line,
-			Ordinal:     ord,
-			RevisionKey: revKey,
-		})
-	}
+	rows := buildExtractedDeclRows(f.path, revKey, ext.Declarations)
 	if len(rows) == 0 {
 		return declFileUpdate{
 			path:          f.path,
@@ -925,6 +977,29 @@ func scanOneDeclarationFile(
 		openedInfo:    openedInfo,
 		readBytes:     int64(len(data)),
 	}
+}
+
+func buildExtractedDeclRows(relPath, revKey string, decls []ExtractedDeclaration) []DeclarationRow {
+	rows := make([]DeclarationRow, 0, len(decls))
+	for i, d := range decls {
+		if d.Name == "" || d.Line < 1 || d.Kind == "heading" {
+			continue
+		}
+		ord := d.Ordinal
+		if ord == 0 {
+			ord = i
+		}
+		rows = append(rows, DeclarationRow{
+			Name:        d.Name,
+			FoldKey:     strings.ToLower(d.Name),
+			Kind:        d.Kind,
+			Path:        relPath,
+			Line:        d.Line,
+			Ordinal:     ord,
+			RevisionKey: revKey,
+		})
+	}
+	return rows
 }
 
 // discoverDeclarationFilesFromIndex pages the pinned clean catalog index for
