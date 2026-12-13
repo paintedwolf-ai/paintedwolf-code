@@ -123,11 +123,11 @@ func TestSessionAreasMappingRoundTrip(t *testing.T) {
 		if !ok || got != want {
 			t.Errorf("ToOutsideRel(%q) = (%q, %v), want (%q, true)", raw, got, ok, want)
 		}
-		if disp, ok := areas.DisplayOutsideRel(got, "@"); !ok || disp != "@scratch/dashboard.json" {
-			t.Errorf("DisplayOutsideRel(%q, @) = (%q, %v)", got, disp, ok)
+		if disp, ok := areas.DisplayAbs(OutsideAbs(got), "@"); !ok || disp != "@scratch/dashboard.json" {
+			t.Errorf("DisplayAbs(OutsideAbs(%q), @) = (%q, %v)", got, disp, ok)
 		}
-		if disp, ok := areas.DisplayOutsideRel(got, "$"); !ok || disp != "$scratch/dashboard.json" {
-			t.Errorf("DisplayOutsideRel(%q, $) = (%q, %v)", got, disp, ok)
+		if disp, ok := areas.DisplayAbs(OutsideAbs(got), "$"); !ok || disp != "$scratch/dashboard.json" {
+			t.Errorf("DisplayAbs(OutsideAbs(%q), $) = (%q, %v)", got, disp, ok)
 		}
 	}
 	if got, ok := areas.ToOutsideRel("$scratch"); !ok || got != "Users/me/.config/paintedwolf-dev/scratch/u7jt4kczqq" {
