@@ -44,7 +44,7 @@ func TestReaderBindingsInterleavedSessionsAndIndependentExpectations(t *testing.
 	}, dirA)
 	contractcheck.FailErr(t, "create session A", err)
 	modeAsk := api.SessionModeAsk
-	const projectB = "proj-interleaved-b"
+	const projectB = "11111111-1111-4111-8111-111111111112"
 	testdbseed.InsertProject(t, h.DB, projectB)
 	testdbseed.InsertProjectRoot(t, h.DB, projectB, dirB)
 	sessB, err := h.Store.Sessions.Create(ctx, api.CreateSessionRequest{
