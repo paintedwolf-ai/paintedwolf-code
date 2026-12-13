@@ -60,11 +60,21 @@ func TestReleasedCorpusUpgradesWithoutChangingRetainedRows(t *testing.T) {
 		testutil.FailErr(t, "read retained rows", err)
 		names, err := rows.Columns()
 		testutil.FailErr(t, "read retained columns", err)
+		testutil.FailErr(t, "close column inspection", rows.Close())
+		quoted := make([]string, len(names))
+		beforeExprs := make([]string, len(names))
 		for i, name := range names {
-			names[i] = `"` + name + `"`
+			quoted[i] = `"` + name + `"`
+			beforeExprs[i] = `"` + name + `"`
+			if table == "messages" && name == "draft_status" {
+				// Revision 5 DeclaredVocabularyLists rewrites committed assistant tool drafts to step.
+				beforeExprs[i] = `CASE WHEN "role" = 'assistant' AND "draft_status" = 'committed' AND "tool_calls" IS NOT NULL AND "tool_calls" != '' AND "tool_calls" != '[]' THEN 'step' ELSE "draft_status" END AS "draft_status"`
+			}
 		}
-		columns[table] = strings.Join(names, ",")
-		before[table] = retainedRows(t, rows)
+		columns[table] = strings.Join(quoted, ",")
+		beforeRows, err := reader.QueryContext(t.Context(), "SELECT "+strings.Join(beforeExprs, ",")+" FROM "+table)
+		testutil.FailErr(t, "read retained rows", err)
+		before[table] = retainedRows(t, beforeRows)
 	}
 	released, err := inspectSchema(t.Context(), reader)
 	testutil.FailErr(t, "inspect released baseline", err)

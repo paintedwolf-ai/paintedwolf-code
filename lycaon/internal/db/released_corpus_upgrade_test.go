@@ -119,9 +119,19 @@ func tableColumns(t *testing.T, database *sql.DB) map[string][]string {
 // comparison does not depend on storage order.
 func projectedRows(t *testing.T, database *sql.DB, table string, columns []string) []string {
 	t.Helper()
+	return projectedRowsWith(t, database, table, columns, false)
+}
+
+func projectedRowsWith(t *testing.T, database *sql.DB, table string, columns []string, normalizeExpected bool) []string {
+	t.Helper()
 	quoted := make([]string, len(columns))
 	for i, column := range columns {
 		quoted[i] = `"` + column + `"`
+		if normalizeExpected && table == "messages" && column == "draft_status" &&
+			slices.Contains(columns, "role") && slices.Contains(columns, "tool_calls") {
+			// Revision 5 DeclaredVocabularyLists rewrites committed assistant tool drafts to step.
+			quoted[i] = `CASE WHEN "role" = 'assistant' AND "draft_status" = 'committed' AND "tool_calls" IS NOT NULL AND "tool_calls" != '' AND "tool_calls" != '[]' THEN 'step' ELSE "draft_status" END AS "draft_status"`
+		}
 	}
 	rows, err := database.QueryContext(t.Context(), `SELECT `+strings.Join(quoted, ",")+` FROM "`+table+`"`)
 	testutil.FailErr(t, "read "+table, err)
@@ -276,7 +286,7 @@ func TestReleasedCorpusUpgradesToCurrentAndRetainsUserData(t *testing.T) {
 			}
 			before := map[string][]string{}
 			for table, columns := range released {
-				before[table] = projectedRows(t, source, table, retainedColumns(table, columns))
+				before[table] = projectedRowsWith(t, source, table, retainedColumns(table, columns), true)
 			}
 			manifests := snapshotManifestEntries(t, source, released)
 			if len(manifests) == 0 {
