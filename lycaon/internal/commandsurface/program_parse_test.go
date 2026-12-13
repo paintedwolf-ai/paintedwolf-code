@@ -128,7 +128,7 @@ func TestEncodingVersionsAndAdmissionCeilings(t *testing.T) {
 			t.Fatalf("accepted invalid bytes: %x", source)
 		}
 	}
-	if _, err := commandsurfacetest.Admit(t, []byte(":"), commandsurface.ParseOptions{Version: 2}); err == nil {
+	if _, err := commandsurfacetest.Admit(t, []byte(":"), commandsurface.ParseOptions{Version: toolcontract.LanguageVersion + 1}); err == nil {
 		t.Fatal("accepted unknown version")
 	}
 	for _, source := range []string{strings.Repeat(" ", 65537), strings.Repeat("( ", 100) + ":" + strings.Repeat(" )", 100), "printf " + strings.Repeat("a ", 8500)} {

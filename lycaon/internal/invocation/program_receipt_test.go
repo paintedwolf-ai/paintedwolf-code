@@ -161,13 +161,7 @@ func TestProgramHostLossKeepsCompletedWriteAndUnknownAttemptSeparate(t *testing.
 
 func TestReadProgramPreservesSupportedReleaseV1ReceiptIdentities(t *testing.T) {
 	f := newProgramReceiptFixture(t)
-	// Overwrite the recorded program row to a supported-release v1 receipt
-	// with its own historical catalog digest and external owner identity.
-	const v1Digest = "sha256:v1-supported-release-catalog"
-	_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET language_version = 1, catalog_digest = ? WHERE id = ?`, v1Digest, f.program)
-	testutil.FailErr(t, "seed v1 receipt row", err)
-
-	child := f.childFor(t, "cat")
+	child := f.childFor(t, "read")
 	f.start(t, child)
 	v1Outcome := toolcontract.ProducerResult{
 		Status:              0,
@@ -183,6 +177,11 @@ func TestReadProgramPreservesSupportedReleaseV1ReceiptIdentities(t *testing.T) {
 		OutputPublishable: true,
 		DetailReference:   "output:v1-stdout",
 	}))
+	// Overwrite the recorded program row to a supported-release v1 receipt
+	// with its own historical catalog digest and external owner identity.
+	const v1Digest = "sha256:v1-supported-release-catalog"
+	_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET language_version = 1, catalog_digest = ? WHERE id = ?`, v1Digest, f.program)
+	testutil.FailErr(t, "seed v1 receipt row", err)
 
 	page, err := f.recorder.ReadProgramPage(t.Context(), f.session, f.program, "", 20)
 	testutil.FailErr(t, "read v1 receipt page", err)
@@ -213,12 +212,14 @@ func TestStoredPendingAuthorizationCheckpointBindsToAdmittingCatalogVersion(t *t
 
 	t.Run("stored v1 pending authorization preserves v1 version and restart interruption leaves zero effects", func(t *testing.T) {
 		f := newProgramReceiptFixture(t)
+		child := f.child(t)
+		testutil.FailErr(t, "hold v1 child on approval checkpoint", f.recorder.WaitChild(t.Context(), child.Invocation().Identity.ExecutionID, "approval:v1-cp"))
+
+		// Overwrite the stored program row to simulate a persisted v1 pending
+		// authorization checkpoint retained across upgrade to v2.
 		const v1Digest = "sha256:v1-pending-auth-catalog"
 		_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET language_version = 1, catalog_digest = ? WHERE id = ?`, v1Digest, f.program)
 		testutil.FailErr(t, "seed v1 pending-authorization program", err)
-
-		child := f.child(t)
-		testutil.FailErr(t, "hold v1 child on approval checkpoint", f.recorder.WaitChild(t.Context(), child.Invocation().Identity.ExecutionID, "approval:v1-cp"))
 
 		binding, err := f.recorder.ReadProgramExecutionBinding(t.Context(), f.session, child.Invocation().Identity.ExecutionID)
 		testutil.FailErr(t, "read stored v1 pending-authorization binding", err)
