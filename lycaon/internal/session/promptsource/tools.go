@@ -41,6 +41,7 @@ type Tools struct {
 	Visual        visual.Store
 	Workers       workeroutcomes.CycleLedger
 	Workspace     *sessionscope.Service
+	OutputViews   promptloop.OutputViewPublisher
 }
 
 func (m *Tools) Build() promptloop.ToolsDeps {
@@ -49,6 +50,7 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		Invocations:   m.Invocations,
 		VisualStore:   m.Visual,
 		AgentPresence: m.Presence,
+		OutputViews:   m.OutputViews,
 		DesignateProjectCover: func(ctx context.Context, projectID, rootSessionID, artifactID string) error {
 			if m.Visual == nil || m.Projects == nil {
 				return nil

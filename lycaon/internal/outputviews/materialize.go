@@ -111,7 +111,14 @@ func (m *Manager) verifyAndRepairLocked(ctx context.Context, view View, outputDi
 		m.removeTamperedDerived(view, outputDir)
 		return err
 	}
-	_, _ = m.database.ExecContext(ctx, `UPDATE session_output_views SET materialized = 1 WHERE host_id = ? AND session_id = ?`, view.HostID, view.SessionID)
+	res, err := m.database.ExecContext(ctx, `UPDATE session_output_views SET materialized = 1 WHERE host_id = ? AND session_id = ?`, view.HostID, view.SessionID)
+	if err != nil {
+		return err
+	}
+	if affected, affErr := res.RowsAffected(); affErr != nil || affected != 1 {
+		m.removeTamperedDerived(view, outputDir)
+		return ErrOutputViewNotFound
+	}
 	return nil
 }
 

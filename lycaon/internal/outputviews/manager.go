@@ -183,6 +183,9 @@ func (m *Manager) Publish(ctx context.Context, req PublishRequest) (View, error)
 		req.Representation = "text"
 	}
 
+	unlockOcc := m.lockView(req.SessionID, "occ:"+req.OccurrenceKey)
+	defer unlockOcc()
+
 	view, created, err := m.commitBinding(ctx, req, ext)
 	if err != nil {
 		return View{}, err
@@ -194,12 +197,24 @@ func (m *Manager) Publish(ctx context.Context, req PublishRequest) (View, error)
 	if err := m.materializeViewLocked(ctx, view, req.OutputDir); err != nil {
 		if created {
 			_, _ = m.database.ExecContext(ctx, `DELETE FROM session_output_views WHERE host_id = ? AND session_id = ? AND materialized = 0`, view.HostID, view.SessionID)
+			m.deleteCachedStat(view.SessionID, view.RelPath)
 			_ = scratch.RemoveResultOutput(req.OutputDir, view.HostID)
 		}
 		return View{}, err
 	}
-	if _, err := m.database.ExecContext(ctx, `UPDATE session_output_views SET materialized = 1 WHERE host_id = ? AND session_id = ?`, view.HostID, view.SessionID); err != nil {
+	res, err := m.database.ExecContext(ctx, `UPDATE session_output_views SET materialized = 1 WHERE host_id = ? AND session_id = ?`, view.HostID, view.SessionID)
+	if err != nil {
 		return View{}, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return View{}, err
+	}
+	if affected != 1 {
+		// Binding was evicted or session was deleted concurrently; remove any orphan file.
+		m.deleteCachedStat(view.SessionID, view.RelPath)
+		_ = scratch.RemoveResultOutput(req.OutputDir, view.HostID)
+		return View{}, ErrOutputViewUnavailable
 	}
 	return view, nil
 }
@@ -216,11 +231,14 @@ func (m *Manager) commitBinding(ctx context.Context, req PublishRequest, ext str
 		return View{}, false, err
 	}
 	if found {
-		if existing.BlobRelPath != req.BlobRelPath ||
+		if existing.ProjectID != req.ProjectID ||
+			existing.BlobRelPath != req.BlobRelPath ||
 			existing.BlobSHA256 != req.BlobSHA256 ||
 			existing.Representation != req.Representation ||
 			existing.Complete != req.Complete ||
-			existing.RetainedBytes != req.RetainedBytes {
+			existing.RetainedBytes != req.RetainedBytes ||
+			existing.OriginalBytes != req.OriginalBytes ||
+			existing.Origin != req.Origin {
 			return View{}, false, ErrOccurrenceConflict
 		}
 		if err := tx.Commit(); err != nil {
@@ -300,13 +318,24 @@ func (m *Manager) RecoverPending(ctx context.Context, outputDir func(context.Con
 			}
 			unlock := m.lockView(view.SessionID, view.RelPath)
 			matErr := m.materializeViewLocked(ctx, view, dir)
+			if matErr == nil {
+				res, updErr := m.database.ExecContext(ctx, `UPDATE session_output_views SET materialized = 1 WHERE host_id = ? AND session_id = ?`, view.HostID, view.SessionID)
+				if updErr != nil {
+					unlock()
+					return updErr
+				}
+				if affected, affErr := res.RowsAffected(); affErr != nil {
+					unlock()
+					return affErr
+				} else if affected != 1 {
+					m.deleteCachedStat(view.SessionID, view.RelPath)
+					_ = scratch.RemoveResultOutput(dir, view.HostID)
+				}
+			}
 			unlock()
 			if matErr != nil {
 				slog.WarnContext(ctx, "session output view remains unmaterialized", "host_id", view.HostID, "session_id", view.SessionID, "error", matErr)
 				continue
-			}
-			if _, err := m.database.ExecContext(ctx, `UPDATE session_output_views SET materialized = 1 WHERE host_id = ? AND session_id = ?`, view.HostID, view.SessionID); err != nil {
-				return err
 			}
 		}
 		if len(views) < recoveryBatchSize {
