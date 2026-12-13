@@ -32,7 +32,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -115,8 +114,7 @@ var recordOnlyRecallSchema = map[string]any{
 }
 
 func reachCtx(ctx context.Context, offered []string, withFilePrograms bool, recallSchema map[string]any) context.Context {
-	plan := toolsurface.Plan{Offered: append([]string(nil), offered...)}
-	req := toolreach.New(offered, plan)
+	req := toolreach.Offered(offered)
 	if withFilePrograms {
 		req = req.WithPrograms(func(name string) bool { return name == "cat" || name == "head" })
 	} else {
@@ -134,7 +132,7 @@ func TestStockPostInvokeOptionalInventoryCompleteness(t *testing.T) {
 	testutil.FailErr(t, "install anchor catalog", anchorcatalog.InstallBundled())
 	testutil.FailErr(t, "install OAR engine declaration", oar.InstallEngineDeclarationBundled(filepath.Join(repoRoot, "schemas")))
 
-	catalog, err := extpacks.LoadBundledEffectiveCatalog()
+	catalog, err := extpacks.CatalogForConsumers()
 	testutil.FailErr(t, "load bundled catalog", err)
 	loader, err := oar.NewLoader(filepath.Join(repoRoot, "schemas"))
 	testutil.FailErr(t, "new OAR loader", err)
@@ -539,7 +537,7 @@ func TestOverflowRetentionProductionScreeningRestartAndSameSessionGrantLoss(t *t
 	startLine := 1
 	winRes, err := f.recallSvc.Answer(t.Context(), recall.Request{
 		Query:  "handle:" + handle,
-		Caller: recall.Caller{SessionID: f.sessionID, ProjectID: f.projectID, Role: recall.RoleCoordinator},
+		Caller: recall.Caller{SessionID: f.sessionID, ProjectID: f.projectID},
 		Window: &recall.WindowRequest{StartLine: &startLine},
 	})
 	testutil.FailErr(t, "recall advisory window", err)
@@ -569,7 +567,7 @@ func TestOverflowRetentionProductionScreeningRestartAndSameSessionGrantLoss(t *t
 	restartedRecall := recall.NewService(f.sqlDB, f.dataDir)
 	winAfterRestart, err := restartedRecall.Answer(t.Context(), recall.Request{
 		Query:  "handle:" + handle,
-		Caller: recall.Caller{SessionID: f.sessionID, ProjectID: f.projectID, Role: recall.RoleCoordinator},
+		Caller: recall.Caller{SessionID: f.sessionID, ProjectID: f.projectID},
 		Window: &recall.WindowRequest{StartLine: &startLine},
 	})
 	testutil.FailErr(t, "recall after restart", err)
@@ -622,9 +620,13 @@ func TestOverflowRetentionProductionScreeningRestartAndSameSessionGrantLoss(t *t
 		t.Fatalf("derived view file should remain intact on disk during authorization check: %v", err)
 	}
 
-	// Same-session eviction + fallback: after evicting views, VerifyAndRepairView refuses
+	// Same-session eviction + fallback: after evicting the view, VerifyAndRepairView refuses
 	// and a subsequent advisory in the SAME session falls back cleanly to recall window.
-	testutil.FailErr(t, "evict same-session views on grant loss", restartedViews.EvictSession(t.Context(), f.sessionID, f.outputDir))
+	parsedRel, ok := scratch.ParseResultOutputRel(rel)
+	if !ok {
+		t.Fatalf("unexpected sibling view rel path: %q", rel)
+	}
+	testutil.FailErr(t, "evict same-session view on grant loss", restartedViews.EvictView(t.Context(), f.sessionID, parsedRel.HostID, f.outputDir))
 	if err := restartedViews.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, rel); !errors.Is(err, outputviews.ErrOutputViewNotFound) {
 		t.Fatalf("same-session view after grant loss err = %v, want ErrOutputViewNotFound", err)
 	}
@@ -650,7 +652,7 @@ func TestOverflowRetentionProductionScreeningRestartAndSameSessionGrantLoss(t *t
 	// Verify the suggested recall window call actually works on the new handle.
 	revokedWin, err := restartedRecall.Answer(t.Context(), recall.Request{
 		Query:  "handle:" + revokedHandle,
-		Caller: recall.Caller{SessionID: f.sessionID, ProjectID: f.projectID, Role: recall.RoleCoordinator},
+		Caller: recall.Caller{SessionID: f.sessionID, ProjectID: f.projectID},
 		Window: &recall.WindowRequest{StartLine: &startLine},
 	})
 	testutil.FailErr(t, "recall suggested handle after same-session grant loss", err)
@@ -670,7 +672,7 @@ func TestOverflowRetentionProductionScreeningRestartAndSameSessionGrantLoss(t *t
 	}
 	otherWin, err := restartedRecall.Answer(t.Context(), recall.Request{
 		Query:  "handle:" + handle,
-		Caller: recall.Caller{SessionID: otherSess.ID, ProjectID: f.projectID, Role: recall.RoleCoordinator},
+		Caller: recall.Caller{SessionID: otherSess.ID, ProjectID: f.projectID},
 		Window: &recall.WindowRequest{StartLine: &startLine},
 	})
 	testutil.FailErr(t, "other session recall", err)

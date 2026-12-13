@@ -25,7 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,7 +40,7 @@ func TestEnrichToolBoundsOverflowingPostInvokeWarnAndPreservesWinningDecision(t 
 	testutil.FailErr(t, "install anchor catalog", anchorcatalog.InstallBundled())
 	testutil.FailErr(t, "install OAR declaration", oar.InstallEngineDeclarationBundled(filepath.Join(repoRoot, "schemas")))
 
-	catalog, err := extpacks.LoadBundledEffectiveCatalog()
+	catalog, err := extpacks.CatalogForConsumers()
 	testutil.FailErr(t, "load bundled catalog", err)
 	loader, err := oar.NewLoader(filepath.Join(repoRoot, "schemas"))
 	testutil.FailErr(t, "new OAR loader", err)
@@ -99,7 +98,7 @@ func TestEnrichToolBoundsOverflowingPostInvokeWarnAndPreservesWinningDecision(t 
 	}, nil)
 
 	offered := []string{"command", "recall"}
-	reach := toolreach.New(offered, toolsurface.Plan{Offered: offered}).
+	reach := toolreach.Offered(offered).
 		WithPrograms(func(name string) bool { return name == "cat" }).
 		WithSchemas(map[string]map[string]any{
 			"recall": {
@@ -145,7 +144,7 @@ func TestEnrichToolBoundsOverflowingPostInvokeWarnAndPreservesWinningDecision(t 
 	startLine := 1
 	winRes, err := recall.NewService(sqlDB, dataDir).Answer(t.Context(), recall.Request{
 		Query:  "handle:" + handle,
-		Caller: recall.Caller{SessionID: sess.ID, ProjectID: projectID, Role: recall.RoleCoordinator},
+		Caller: recall.Caller{SessionID: sess.ID, ProjectID: projectID},
 		Window: &recall.WindowRequest{StartLine: &startLine},
 	})
 	testutil.FailErr(t, "recall window via EnrichTool", err)
