@@ -1,15 +1,9 @@
 # Verification engines need user namespaces to construct their command sandboxes.
+# Dynamic run-root profiles (paintedwolf-go-test, paintedwolf-smoke) are appended
+# from scripts/artifact_paths.py run-root so configured TMPDIR volumes stay aligned.
 abi <abi/4.0>,
 
 include <tunables/global>
-
-profile paintedwolf-go-test /tmp/paintedwolf-test-runs-*/**/*.test flags=(unconfined) {
-  userns,
-}
-
-profile paintedwolf-smoke /tmp/paintedwolf-test-runs-*/**/lycaon-smoke-bin-*/lycaon flags=(unconfined) {
-  userns,
-}
 
 profile paintedwolf-e2e-container /tmp/lycaon flags=(unconfined) {
   userns,

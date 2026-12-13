@@ -89,8 +89,13 @@ jobs:
         run: |
           if [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" == 1 ]]; then
             profile="$RUNNER_TEMP/paintedwolf-e2e"
+            run_root="$(python3 scripts/artifact_paths.py run-root)"
             {
               cat .github/actions/setup-verification/apparmor-verification-userns
+              printf '\nprofile paintedwolf-go-test "%s/**/*.test" flags=(unconfined) {\n  userns,\n}\n' \
+                "$run_root"
+              printf '\nprofile paintedwolf-smoke "%s/**/lycaon-smoke-bin-*/lycaon" flags=(unconfined) {\n  userns,\n}\n' \
+                "$run_root"
               printf '\nprofile paintedwolf-e2e-sidecar "%s/e2e-state/**/runtime/sidecar" flags=(unconfined) {\n  userns,\n}\n' \
                 "$(python3 scripts/artifact_paths.py artifacts "$GITHUB_WORKSPACE")"
             } > "$profile"
