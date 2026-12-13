@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerhttp"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -355,4 +356,30 @@ func TestCollectPromptStreamReceiptAccountingOnUncertainVsAnsweredFailure(t *tes
 			t.Fatalf("voided=%v unknown=%v, want voided=[] unknown=[call-cancel-after-write]", ledger.voided, ledger.unknown)
 		}
 	})
+}
+
+func TestClassifyTerminalLLMCause(t *testing.T) {
+	unanswered := providerretry.RequestDeliveryBudget(providerretry.WithDeliveryBudget(t.Context()), nil)
+	unanswered.ObserveAttemptOutcome(true, false)
+
+	answered := providerretry.RequestDeliveryBudget(providerretry.WithDeliveryBudget(t.Context()), nil)
+	answered.ObserveAttemptOutcome(true, true)
+
+	if cause, unc := classifyTerminalLLMCause(context.Canceled, unanswered); cause != api.LLMCallTerminalCauseCanceled || !unc {
+		t.Fatalf("canceled+unanswered = (%q, %v), want (canceled, true)", cause, unc)
+	}
+	if cause, unc := classifyTerminalLLMCause(&failure.ProviderSilentError{
+		Writes: 1, UncertainDelivery: true, Cause: providerhttp.ErrResponseHeaderTimeout,
+	}, unanswered); cause != api.LLMCallTerminalCauseResponseHeaderTimeout || !unc {
+		t.Fatalf("header timeout = (%q, %v), want (response_header_timeout, true)", cause, unc)
+	}
+	if cause, unc := classifyTerminalLLMCause(&failure.ProviderOverloadedError{Status: 503}, answered); cause != api.LLMCallTerminalCauseCapacityExhausted || unc {
+		t.Fatalf("overloaded = (%q, %v), want (capacity_exhausted, false)", cause, unc)
+	}
+	if cause, unc := classifyTerminalLLMCause(errors.New("boom"), unanswered); cause != api.LLMCallTerminalCauseUncertainDelivery || !unc {
+		t.Fatalf("boom+unanswered = (%q, %v), want (uncertain_delivery, true)", cause, unc)
+	}
+	if cause, unc := classifyTerminalLLMCause(errors.New("boom"), answered); cause != api.LLMCallTerminalCauseProviderError || unc {
+		t.Fatalf("boom+answered = (%q, %v), want (provider_error, false)", cause, unc)
+	}
 }
