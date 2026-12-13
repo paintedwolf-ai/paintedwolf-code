@@ -15,6 +15,9 @@ type ObservedWireAttempt struct {
 	// byte-identical concurrent sends.
 	TransportID  string
 	Route        string
+	RouteID      string
+	Model        string
+	EndpointPath string
 	ProducerKind modelcall.SessionProducerKind
 	StepIndex    int
 	BodyDigest   string
@@ -27,6 +30,8 @@ type ObservedWireAttempt struct {
 // reconciliation against an AllowanceManifest.
 type ReconcileOptions struct {
 	AllowedRoutes      []string
+	AllowedRouteIDs    []string
+	AllowedModels      []string
 	EnforceExactCounts bool
 	ObservedRefusals   map[modelcall.SessionProducerKind]int
 }
@@ -45,6 +50,8 @@ type ReconcileReport struct {
 type priorAttemptState struct {
 	producer   modelcall.SessionProducerKind
 	route      string
+	routeID    string
+	model      string
 	stepIndex  int
 	bodyDigest string
 	lastStatus int
@@ -82,6 +89,12 @@ func ReconcileObservedAttempts(manifest AllowanceManifest, attempts []ObservedWi
 		}
 		if len(opts.AllowedRoutes) > 0 && !slices.Contains(opts.AllowedRoutes, att.Route) {
 			report.Violations = append(report.Violations, fmt.Sprintf("attempt[%d]: wrong route %q (allowed %v)", i, att.Route, opts.AllowedRoutes))
+		}
+		if len(opts.AllowedRouteIDs) > 0 && !slices.Contains(opts.AllowedRouteIDs, att.RouteID) {
+			report.Violations = append(report.Violations, fmt.Sprintf("attempt[%d]: wrong route_id %q (allowed %v)", i, att.RouteID, opts.AllowedRouteIDs))
+		}
+		if len(opts.AllowedModels) > 0 && !slices.Contains(opts.AllowedModels, att.Model) {
+			report.Violations = append(report.Violations, fmt.Sprintf("attempt[%d]: wrong model %q (allowed %v)", i, att.Model, opts.AllowedModels))
 		}
 		allow, declared := allowByKind[att.ProducerKind]
 		if !declared {
@@ -131,6 +144,18 @@ func ReconcileObservedAttempts(manifest AllowanceManifest, attempts []ObservedWi
 					i, att.TransportID, prev.route, att.Route,
 				))
 			}
+			if prev.routeID != att.RouteID {
+				report.Violations = append(report.Violations, fmt.Sprintf(
+					"attempt[%d] (transport %q): route_id changed on retry (%s -> %s)",
+					i, att.TransportID, prev.routeID, att.RouteID,
+				))
+			}
+			if prev.model != att.Model {
+				report.Violations = append(report.Violations, fmt.Sprintf(
+					"attempt[%d] (transport %q): model changed on retry (%s -> %s)",
+					i, att.TransportID, prev.model, att.Model,
+				))
+			}
 			if prev.stepIndex != att.StepIndex {
 				report.Violations = append(report.Violations, fmt.Sprintf(
 					"attempt[%d] (transport %q): step changed on retry (%d -> %d)",
@@ -166,6 +191,8 @@ func ReconcileObservedAttempts(manifest AllowanceManifest, attempts []ObservedWi
 		seenTransport[att.TransportID] = &priorAttemptState{
 			producer:   att.ProducerKind,
 			route:      att.Route,
+			routeID:    att.RouteID,
+			model:      att.Model,
 			stepIndex:  att.StepIndex,
 			bodyDigest: att.BodyDigest,
 			lastStatus: att.StatusCode,
