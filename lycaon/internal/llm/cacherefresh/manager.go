@@ -98,7 +98,8 @@ func (m *Manager) RecordForegroundSuccess(prefix CandidatePrefix) bool {
 	m.dropHandoffLocked(key)
 
 	totalCheckpoint := prefix.TotalCheckpointTokens()
-	if prefix.SessionID == "" || prefix.AgentID == "" || prefix.HistoryTTL <= 0 || prefix.HistoryDeltaTokens <= 0 || totalCheckpoint <= 0 {
+	if prefix.SessionID == "" || prefix.AgentID == "" || prefix.Scope.ProviderID == "" || prefix.Scope.Model == "" ||
+		prefix.HistoryTTL <= 0 || prefix.HistoryDeltaTokens <= 0 || totalCheckpoint <= 0 {
 		return false
 	}
 	// Require provider usage confirming an eligible cache read/write reaching

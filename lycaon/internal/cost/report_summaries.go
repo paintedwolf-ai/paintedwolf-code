@@ -21,7 +21,7 @@ const costBucketSummarySQL = `, eligible AS MATERIALIZED (
  SELECT * FROM buckets WHERE status IN ('reported', 'unknown') AND (
  bucket LIKE '@%' OR status = 'unknown' OR
  (caller IN ('', 'coordinator') AND session_id = root_id) OR
- (caller = 'worker' AND parent_session_id = root_id) OR caller = 'summarizer'
+ (caller = 'worker' AND parent_session_id = root_id) OR caller IN ('summarizer', 'cache_refresh')
  )
 ), workers AS (
  SELECT bucket, COUNT(DISTINCT session_id) AS tasks FROM eligible

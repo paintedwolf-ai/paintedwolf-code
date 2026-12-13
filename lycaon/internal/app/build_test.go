@@ -655,10 +655,15 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 
 	svc, err := llm.NewService(t.Context(), nil, nil)
 	testutil.FailErr(t, "new llm service", err)
-	t.Cleanup(func() { _ = svc.Close(context.Background()) })
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = svc.Close(closeCtx)
+	})
 	testutil.FailErr(t, "put catalog entry", svc.Catalog.Put(llm.ProviderEntry{
 		ID: "anthropic-live", Kind: "anthropic", BaseURL: srv.URL,
 	}))
+	testutil.FailErr(t, "reload catalog", svc.Catalog.Reload())
 	ap := anthropic.New("anthropic-live", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
 	t.Cleanup(ap.CloseIdleConnections)
 	testutil.FailErr(t, "register anthropic-live", svc.Registry.Register(ap))
@@ -914,10 +919,15 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 
 	svc, err := llm.NewService(t.Context(), nil, nil)
 	testutil.FailErr(t, "new llm service", err)
-	t.Cleanup(func() { _ = svc.Close(context.Background()) })
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = svc.Close(closeCtx)
+	})
 	testutil.FailErr(t, "put catalog entry", svc.Catalog.Put(llm.ProviderEntry{
 		ID: "anthropic-e2e", Kind: "anthropic", BaseURL: srv.URL,
 	}))
+	testutil.FailErr(t, "reload catalog", svc.Catalog.Reload())
 	ap := anthropic.New("anthropic-e2e", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
 	t.Cleanup(ap.CloseIdleConnections)
 	testutil.FailErr(t, "register anthropic-e2e", svc.Registry.Register(ap))
@@ -1009,11 +1019,11 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 	// Advance clock to due window and trigger background scheduler tick.
 	clk.Advance(4*time.Minute + 35*time.Second)
 	tickCh <- clk.Now()
-	testutil.WaitFor(t, "scheduled app-wired refresh completes", func() bool {
+	waitForBounded(t, 10*time.Second, "scheduled app-wired refresh completes", func() bool {
 		return refreshHits.Load() == 1
 	})
 	// Wait briefly for SQLite ledger settlement to commit.
-	testutil.WaitFor(t, "SQLite ledger records refresh receipt", func() bool {
+	waitForBounded(t, 10*time.Second, "SQLite ledger records refresh receipt", func() bool {
 		sum, sumErr := tracker.Summary(t.Context(), wire.CostScopeSession, sess.ID, "")
 		return sumErr == nil && sum.EstimatedNanoUsd > 0 && sum.TokenTotals.CacheRead > 0
 	})
@@ -1178,10 +1188,15 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 
 	svc, err := llm.NewService(t.Context(), nil, nil)
 	testutil.FailErr(t, "new llm service", err)
-	t.Cleanup(func() { _ = svc.Close(context.Background()) })
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = svc.Close(closeCtx)
+	})
 	testutil.FailErr(t, "put catalog entry", svc.Catalog.Put(llm.ProviderEntry{
 		ID: "anthropic-coord", Kind: "anthropic", BaseURL: srv.URL,
 	}))
+	testutil.FailErr(t, "reload catalog", svc.Catalog.Reload())
 	ap := anthropic.New("anthropic-coord", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
 	t.Cleanup(ap.CloseIdleConnections)
 	testutil.FailErr(t, "register anthropic-coord", svc.Registry.Register(ap))
@@ -1260,10 +1275,10 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	// 2. While parked past 4m35s, trigger background cache refresh via scheduler tick.
 	clk.Advance(4*time.Minute + 35*time.Second)
 	tickCh <- clk.Now()
-	testutil.WaitFor(t, "background cache refresh fires while parked", func() bool {
+	waitForBounded(t, 10*time.Second, "background cache refresh fires while parked", func() bool {
 		return refreshHits.Load() == 1
 	})
-	testutil.WaitFor(t, "SQLite llm_calls records cache_refresh receipt", func() bool {
+	waitForBounded(t, 10*time.Second, "SQLite llm_calls records cache_refresh receipt", func() bool {
 		var cnt int
 		_ = database.QueryRowContext(t.Context(),
 			`SELECT COUNT(*) FROM llm_calls WHERE session_id = ? AND caller = ? AND completion_tokens = 0 AND estimated_nano_usd > 0`,
@@ -1281,7 +1296,9 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for automatic coordinator resume after parked tool settlement")
 	}
-	loopRef.Turns.WaitForAsyncTurns(t.Context())
+	waitCtx, cancelWait := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancelWait()
+	loopRef.Turns.WaitForAsyncTurns(waitCtx)
 
 	// 4a. Inspect actual resumed Turn 2 wire payload: paired tool_use + tool_result, no extra assistant turn.
 	wireMu.Lock()
@@ -1369,5 +1386,19 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	// 4d. Warm history read past original 5m TTL (at 7m35s!).
 	if turn1Write <= 0 || turn2Read < turn1Write {
 		t.Fatalf("expected warm resumed history read >= turn 1 cache write (%d) past original 5m TTL, got turn2Read=%d", turn1Write, turn2Read)
+	}
+}
+
+func waitForBounded(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if cond() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out after %v waiting for %s", timeout, desc)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
