@@ -149,6 +149,11 @@ func factsToContext(facts map[string]any) *GuardContext {
 		gc.Anchor = v
 	}
 	gc.DeriveToolClassFacts()
+	populateFixtureInputs(gc, facts)
+	return gc
+}
+
+func populateFixtureInputs(gc *GuardContext, facts map[string]any) {
 	decl := InstalledEngineDeclaration()
 	reservedReview := reservedReviewFactNames(decl)
 	attachFixtureReviewObservation(gc, decl, facts)
@@ -173,7 +178,6 @@ func factsToContext(facts map[string]any) *GuardContext {
 			gc.fixtureInputs[published] = v
 		}
 	}
-	return gc
 }
 
 func isDeclaredObservationFunctionName(name string) bool {
