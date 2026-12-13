@@ -65,6 +65,25 @@ func ReadParent(ctx context.Context, req ReadParentRequest) (ParentReading, erro
 	return unknownReadFailed(projectID, parentID, "parent worker generation changed during read", ErrTornWorkerRead)
 }
 
+type boundedParentReadsProvider interface {
+	BoundedParentReads() any
+}
+
+func resolveBoundedLedger(req ReadParentRequest) BoundedParentLedger {
+	if req.BoundedLedger != nil {
+		return req.BoundedLedger
+	}
+	if b, ok := req.Ledger.(BoundedParentLedger); ok {
+		return b
+	}
+	if p, ok := req.Ledger.(boundedParentReadsProvider); ok {
+		if b, ok := p.BoundedParentReads().(BoundedParentLedger); ok && b != nil {
+			return b
+		}
+	}
+	return nil
+}
+
 func resolveGenerationReader(req ReadParentRequest) ParentGenerationReader {
 	if req.Generations != nil {
 		return req.Generations
@@ -79,6 +98,11 @@ func resolveGenerationReader(req ReadParentRequest) ParentGenerationReader {
 	}
 	if gr, ok := req.Ledger.(ParentGenerationReader); ok {
 		return gr
+	}
+	if p, ok := req.Ledger.(boundedParentReadsProvider); ok {
+		if gr, ok := p.BoundedParentReads().(ParentGenerationReader); ok && gr != nil {
+			return gr
+		}
 	}
 	return nil
 }
@@ -123,10 +147,7 @@ func readParentOnce(
 	pendingOverlayByJob := map[string]api.WorkerTask{}
 	nonTerminalByJob := map[string]api.WorkerTask{}
 	if req.Ledger != nil {
-		bounded := req.BoundedLedger
-		if bounded == nil {
-			bounded, _ = req.Ledger.(BoundedParentLedger)
-		}
+		bounded := resolveBoundedLedger(req)
 		if bounded != nil {
 			pending, err := bounded.ListPendingOutcomesForParent(ctx, projectID, parentID)
 			if err != nil {

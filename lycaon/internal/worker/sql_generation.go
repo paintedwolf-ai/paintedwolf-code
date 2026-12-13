@@ -14,6 +14,16 @@ type ParentReadStore struct {
 	store *SQLStore
 }
 
+// BoundedParentReads exposes the queue's parent-scoped bounded read store so
+// ledger-only callers (workeroutcomes, workeradmission, observation) resolve
+// bounded queries and parent generation fencing without silent global fallback.
+func (q *SQLQueue) BoundedParentReads() any {
+	if q == nil {
+		return nil
+	}
+	return q.ParentReads
+}
+
 // ParentGeneration returns the durable monotonic worker-state generation for
 // parentSessionID. Existing parents with no recorded mutations return 0.
 func (s *SQLStore) ParentGeneration(ctx context.Context, parentSessionID string) (int64, error) {

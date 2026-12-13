@@ -299,6 +299,7 @@ func (m *State) ShouldNudge(
 				ProjectID:            projectID,
 				CoordinatorSessionID: parentID,
 				Ledger:               m.workers,
+				BoundedLedger:        m.boundedLedger,
 				Facts:                m.workerFacts,
 			})
 			return err == nil && reading.WholeSetWait(completingJobID).Satisfied
@@ -312,6 +313,7 @@ func (m *State) ShouldNudge(
 		ProjectID:            projectID,
 		CoordinatorSessionID: parentID,
 		Ledger:               m.workers,
+		BoundedLedger:        m.boundedLedger,
 		Facts:                m.workerFacts,
 	})
 	return err == nil && reading.WholeSetWait("").Satisfied
