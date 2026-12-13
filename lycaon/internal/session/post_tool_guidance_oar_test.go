@@ -649,7 +649,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 			FolderVars: nil,
 		})
 		base := `{"exit_code":1}`
-		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "python3 a.py"}, base, 1, raised)
+		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "pytest -q test_a.py"}, base, 1, raised)
 		if !facts.HasCode(toolrejection.PythonPathOutsideFoldersCode) {
 			t.Fatalf("expected %s advisory on managed terminal stop", toolrejection.PythonPathOutsideFoldersCode)
 		}
@@ -686,7 +686,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 		}
 		raised := guidance.ToolResultFacts{}.WithPythonOutsidePaths(first).WithPythonOutsidePaths(second)
 		base := `{"exit_code":0}`
-		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "python3 a.py && python3 b.py"}, base, 1, raised)
+		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "pytest -q test_a.py && pytest -q test_b.py"}, base, 1, raised)
 		if !facts.HasCode(toolrejection.PythonPathOutsideFoldersCode) {
 			t.Fatalf("expected %s advisory", toolrejection.PythonPathOutsideFoldersCode)
 		}
