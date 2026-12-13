@@ -2,6 +2,7 @@ package policyfacts
 
 import (
 	"context"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -22,32 +23,69 @@ func (m *Service) observeSourceNavigation(
 	sess *api.Session,
 	tool string,
 	raised guidance.ToolResultFacts,
-) {
+) (sourcenav.PendingNote, bool) {
 	if m == nil || gc == nil || sess == nil || sess.IsWorkerChild() {
-		return
+		return sourcenav.PendingNote{}, false
 	}
 	if !raised.Succeeded() || raised.SourceNav.Empty() {
-		return
+		return sourcenav.PendingNote{}, false
 	}
 	if tool != "command" && tool != "python" {
-		return
+		return sourcenav.PendingNote{}, false
 	}
 	svc := m.sourceNav
 	if svc == nil {
-		return
+		return sourcenav.PendingNote{}, false
 	}
-	note, ok := svc.Evaluate(ctx, sourcenav.EvaluateInput{
-		SessionID:   sess.ID,
-		TurnID:      raised.SourceNav.InvocationID,
-		CallerID:    sess.ID,
-		Observation: raised.SourceNav,
+	disabled := m.disabledSourceNavPolicies()
+	if disabled[sourcenav.PolicyReadContext] &&
+		disabled[sourcenav.PolicyWriteCalls] &&
+		disabled[sourcenav.PolicyAreaContext] {
+		return sourcenav.PendingNote{}, false
+	}
+	callerID := strings.TrimSpace(raised.SourceNav.CallerID)
+	if callerID == "" {
+		callerID = sess.ID
+	}
+	pending, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
+		SessionID:        sess.ID,
+		TurnID:           strings.TrimSpace(raised.SourceNav.TurnID),
+		CallerID:         callerID,
+		Observation:      raised.SourceNav,
+		DisabledPolicies: disabled,
 	})
 	if !ok {
+		return sourcenav.PendingNote{}, false
+	}
+	gc.Source.SourceNavPolicy = pending.Note.Policy
+	gc.Source.SourceNavVariant = pending.Note.Variant
+	gc.Source.SourceNavSummary = pending.Note.Summary
+	gc.Source.SourceNavPath = pending.Note.Path
+	gc.Source.SourceNavPointer = pending.Note.Pointer
+	return pending, true
+}
+
+func (m *Service) settleSourceNavigation(pending sourcenav.PendingNote, deliveredFacts guidance.ToolResultFacts) {
+	if m == nil || m.sourceNav == nil {
 		return
 	}
-	gc.Source.SourceNavPolicy = note.Policy
-	gc.Source.SourceNavVariant = note.Variant
-	gc.Source.SourceNavSummary = note.Summary
-	gc.Source.SourceNavPath = note.Path
-	gc.Source.SourceNavPointer = note.Pointer
+	delivered := deliveredFacts.HasCode(pending.Note.Policy) && deliveredFacts.RenderedCode(pending.Note.Policy)
+	m.sourceNav.Settle(pending, delivered)
+}
+
+func (m *Service) disabledSourceNavPolicies() map[string]bool {
+	out := map[string]bool{
+		sourcenav.PolicyReadContext: true,
+		sourcenav.PolicyWriteCalls:  true,
+		sourcenav.PolicyAreaContext: true,
+	}
+	if m == nil || m.Pipeline == nil || m.Pipeline.Rules() == nil {
+		return out
+	}
+	for _, rule := range m.Pipeline.Rules().All() {
+		if _, tracked := out[rule.ID]; tracked && !rule.Disabled {
+			out[rule.ID] = false
+		}
+	}
+	return out
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
 
@@ -30,85 +31,14 @@ const (
 	DefaultForegroundBudget = 25 * time.Millisecond
 )
 
-// ReadWindow describes one exact contiguous source slice delivered to the
-// model from one authorized file revision.
-type ReadWindow struct {
-	RootID      string
-	ViewID      string
-	Path        string
-	Revision    string
-	FirstLine   int
-	LastLine    int
-	Clipped     bool
-	SourceBytes []byte
-}
-
-// CommittedWrite describes one attributable committed source mutation from a
-// pinned before revision to a committed after revision in the same view.
-type CommittedWrite struct {
-	RootID         string
-	ViewID         string
-	Path           string
-	BeforeRevision string
-	AfterRevision  string
-	BeforeBytes    []byte
-	AfterBytes     []byte
-}
-
-// AreaRead describes one authorized source read observation used for first-area
-// directory context, including guest-only Python reads.
-type AreaRead struct {
-	RootID            string
-	ViewID            string
-	Dir               string
-	Path              string
-	ObservedLines     int
-	Generated         bool
-	DirectFiles       int
-	DirectDirs        int
-	SampleNames       []string
-	NearestGuides     []string
-	Language          string
-	DeclaredCallables []string
-}
-
-// Observation carries typed source navigation facts from tool execution and
-// settlement to the post-invoke OAR evaluation seam by invocation identity.
-type Observation struct {
-	InvocationID string
-	Reads        []ReadWindow
-	Writes       []CommittedWrite
-	AreaReads    []AreaRead
-}
-
-// Empty reports whether no source navigation observations were recorded.
-func (o Observation) Empty() bool {
-	return len(o.Reads) == 0 && len(o.Writes) == 0 && len(o.AreaReads) == 0
-}
-
-// Merge combines observations from staged tool execution and settlement while
-// preserving invocation-scoped facts without duplicating identical invocation IDs.
-func (o Observation) Merge(other Observation) Observation {
-	if other.Empty() {
-		return o
-	}
-	if o.Empty() {
-		return other
-	}
-	if o.InvocationID != "" && other.InvocationID != "" && o.InvocationID == other.InvocationID {
-		return o
-	}
-	out := Observation{
-		InvocationID: o.InvocationID,
-		Reads:        append(append([]ReadWindow(nil), o.Reads...), other.Reads...),
-		Writes:       append(append([]CommittedWrite(nil), o.Writes...), other.Writes...),
-		AreaReads:    append(append([]AreaRead(nil), o.AreaReads...), other.AreaReads...),
-	}
-	if out.InvocationID == "" {
-		out.InvocationID = other.InvocationID
-	}
-	return out
-}
+// Observation aliases the pure guidance carrier so tool execution, settlement,
+// and sourcenav evaluation share one typed value without creating import cycles.
+type (
+	ReadWindow     = guidance.SourceNavReadWindow
+	CommittedWrite = guidance.SourceNavCommittedWrite
+	AreaRead       = guidance.SourceNavAreaRead
+	Observation    = guidance.SourceNavObservation
+)
 
 // Note is the single winning source navigation note selected for one tool result.
 type Note struct {

@@ -24,7 +24,7 @@ type areaCandidate struct {
 func evaluateAreaContext(
 	ctx context.Context,
 	in EvaluateInput,
-	emittedAreas map[sessionAreaKey]struct{},
+	claimedAreas map[sessionAreaKey]struct{},
 	captures *navcapture.CaptureIndex,
 	manifests ManifestProvider,
 	publisher ReachPublisher,
@@ -35,10 +35,10 @@ func evaluateAreaContext(
 
 	agg := make(map[sessionAreaKey]*areaCandidate, len(in.Observation.AreaReads))
 	for _, ar := range in.Observation.AreaReads {
-		if ar.Generated || ar.ObservedLines <= 0 {
+		if ar.Generated || ar.ObservedLines <= 0 || ar.Dir == "" {
 			continue
 		}
-		dir := strings.TrimSuffix(filepath.ToSlash(strings.TrimSpace(ar.Dir)), "/")
+		dir := strings.TrimSuffix(filepath.ToSlash(ar.Dir), "/")
 		if dir == "" {
 			continue
 		}
@@ -48,7 +48,7 @@ func evaluateAreaContext(
 			viewID:    ar.ViewID,
 			dir:       dir,
 		}
-		if _, seen := emittedAreas[k]; seen {
+		if _, seen := claimedAreas[k]; seen {
 			continue
 		}
 		entry := agg[k]

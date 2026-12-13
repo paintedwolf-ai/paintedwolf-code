@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
-	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -38,7 +37,7 @@ type ToolResultFacts struct {
 	// releases it.
 	IndexWatch indexwatch.Snapshot
 	// SourceNav carries typed source read/write/area observations by invocation identity.
-	SourceNav sourcenav.Observation
+	SourceNav SourceNavObservation
 }
 
 // PythonReferencePlaces identifies one portable execution so repeated facts

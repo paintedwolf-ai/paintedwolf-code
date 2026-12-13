@@ -23,6 +23,11 @@ type writeCandidate struct {
 	primaryChange repomap.CallableChange
 }
 
+type collapsedWrite struct {
+	write         CommittedWrite
+	discontinuous bool
+}
+
 func evaluateWriteCalls(
 	ctx context.Context,
 	in EvaluateInput,
@@ -37,17 +42,18 @@ func evaluateWriteCalls(
 
 	var best writeCandidate
 	hasBest := false
-	eligibleFiles := 0
 
-	for _, w := range collapsed {
+	for _, entry := range collapsed {
 		if ctx.Err() != nil {
 			return Note{}, false
 		}
-		cand, ok := analyzeCommittedWrite(ctx, w)
+		if entry.discontinuous {
+			continue
+		}
+		cand, ok := analyzeCommittedWrite(ctx, entry.write)
 		if !ok {
 			continue
 		}
-		eligibleFiles++
 		if !hasBest || writeCandidateLess(cand, best) {
 			best = cand
 			hasBest = true
@@ -60,7 +66,7 @@ func evaluateWriteCalls(
 	return buildWriteCallsNote(ctx, in, best, len(collapsed) > 1, captures, manifests, publisher)
 }
 
-func collapseCommittedWrites(writes []CommittedWrite) []CommittedWrite {
+func collapseCommittedWrites(writes []CommittedWrite) []collapsedWrite {
 	if len(writes) == 0 {
 		return nil
 	}
@@ -70,26 +76,46 @@ func collapseCommittedWrites(writes []CommittedWrite) []CommittedWrite {
 		path   string
 	}
 	idxByKey := make(map[key]int, len(writes))
-	out := make([]CommittedWrite, 0, len(writes))
+	out := make([]collapsedWrite, 0, len(writes))
 	for _, w := range writes {
-		rel := filepath.ToSlash(strings.TrimSpace(w.Path))
-		if rel == "" {
+		// Preserve exact path identity including whitespace; only normalize separators.
+		if w.Path == "" {
 			continue
 		}
+		rel := filepath.ToSlash(w.Path)
 		w.Path = rel
 		k := key{rootID: w.RootID, viewID: w.ViewID, path: rel}
 		if idx, exists := idxByKey[k]; exists {
-			out[idx].AfterRevision = w.AfterRevision
-			out[idx].AfterBytes = w.AfterBytes
+			prev := &out[idx]
+			// Repeated writes to one path collapse only when revision continuity holds.
+			if prev.discontinuous || prev.write.AfterRevision == "" || w.BeforeRevision == "" ||
+				prev.write.AfterRevision != w.BeforeRevision {
+				prev.discontinuous = true
+				continue
+			}
+			prev.write.AfterRevision = w.AfterRevision
+			prev.write.AfterAbsent = w.AfterAbsent
+			prev.write.AfterBytes = w.AfterBytes
 			continue
 		}
 		idxByKey[k] = len(out)
-		out = append(out, w)
+		out = append(out, collapsedWrite{write: w})
 	}
 	return out
 }
 
 func analyzeCommittedWrite(ctx context.Context, w CommittedWrite) (writeCandidate, bool) {
+	if w.AfterRevision == "" && !w.AfterAbsent {
+		return writeCandidate{}, false
+	}
+	// Distinguish missing bytes (nil slice with Absent=false) from authorized empty
+	// files (non-nil empty slice) and pinned absent revisions (Absent=true).
+	if !w.BeforeAbsent && w.BeforeBytes == nil {
+		return writeCandidate{}, false
+	}
+	if !w.AfterAbsent && w.AfterBytes == nil {
+		return writeCandidate{}, false
+	}
 	if len(w.BeforeBytes) > MaxRevisionBytes || len(w.AfterBytes) > MaxRevisionBytes {
 		return writeCandidate{}, false
 	}
@@ -100,7 +126,7 @@ func analyzeCommittedWrite(ctx context.Context, w CommittedWrite) (writeCandidat
 	lang := strings.ToLower(strings.TrimSpace(grammar.Name))
 
 	var beforeCallables []repomap.CallableFact
-	if len(w.BeforeBytes) > 0 {
+	if !w.BeforeAbsent && len(w.BeforeBytes) > 0 {
 		beforeOut := repomap.TagsFromBytes(ctx, w.Path, w.BeforeBytes)
 		if beforeOut.Failure != nil {
 			return writeCandidate{}, false
@@ -109,7 +135,7 @@ func analyzeCommittedWrite(ctx context.Context, w CommittedWrite) (writeCandidat
 	}
 
 	var afterCallables []repomap.CallableFact
-	if len(w.AfterBytes) > 0 {
+	if !w.AfterAbsent && len(w.AfterBytes) > 0 {
 		afterOut := repomap.TagsFromBytes(ctx, w.Path, w.AfterBytes)
 		if afterOut.Failure != nil {
 			return writeCandidate{}, false

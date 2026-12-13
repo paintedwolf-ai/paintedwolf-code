@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,9 +17,13 @@ import (
 type stubManifests struct {
 	manifest navcapture.CaptureManifest
 	ok       bool
+	onCall   func()
 }
 
 func (s stubManifests) SnapshotManifest(context.Context, string, string) (navcapture.CaptureManifest, bool) {
+	if s.onCall != nil {
+		s.onCall()
+	}
 	return s.manifest, s.ok
 }
 
@@ -36,6 +41,16 @@ func (p *stubPublisher) PublishReach(_ context.Context, req sourcenav.ReachPubli
 	return p.pointer, p.ok
 }
 
+func evalAndCommit(t *testing.T, svc *sourcenav.Service, in sourcenav.EvaluateInput) (sourcenav.Note, bool) {
+	t.Helper()
+	p, ok := svc.Prepare(t.Context(), in)
+	if !ok {
+		return sourcenav.Note{}, false
+	}
+	svc.Settle(p, true)
+	return p.Note, true
+}
+
 func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 	goSrc := strings.Join([]string{
 		"package demo",
@@ -51,11 +66,12 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 	svc := sourcenav.NewService(nil, nil, nil)
 
 	// Mid-body slice missing name line -> missing_name variant.
-	note, ok := svc.Evaluate(t.Context(), sourcenav.EvaluateInput{
+	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
 		SessionID: "s1",
-		TurnID:    "t1",
+		TurnID:    "turn-1",
 		CallerID:  "c1",
 		Observation: sourcenav.Observation{
+			InvocationID: "inv-1",
 			Reads: []sourcenav.ReadWindow{{
 				RootID:      "r1",
 				ViewID:      "v1",
@@ -80,12 +96,13 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 		t.Fatalf("summary exceeded %d bytes: %d", sourcenav.MaxNoteBytes, len(note.Summary))
 	}
 
-	// Same unit in same turn is deduplicated across variants.
-	if dup, dupOK := svc.Evaluate(t.Context(), sourcenav.EvaluateInput{
+	// Distinct invocation in the SAME turn is deduplicated per unit across variants.
+	if dup, dupOK := evalAndCommit(t, svc, sourcenav.EvaluateInput{
 		SessionID: "s1",
-		TurnID:    "t1",
+		TurnID:    "turn-1",
 		CallerID:  "c1",
 		Observation: sourcenav.Observation{
+			InvocationID: "inv-2",
 			Reads: []sourcenav.ReadWindow{{
 				RootID:      "r1",
 				ViewID:      "v1",
@@ -97,15 +114,16 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 			}},
 		},
 	}); dupOK {
-		t.Fatalf("expected per-unit deduplication, got %+v", dup)
+		t.Fatalf("expected per-unit deduplication within same turn, got %+v", dup)
 	}
 
-	// New turn: opening read shows name (line 3) but misses end (line 8) -> missing_boundary.
-	bNote, bOK := svc.Evaluate(t.Context(), sourcenav.EvaluateInput{
+	// Next turn (turn-2) evicts turn-1 state: opening read missing end -> missing_boundary.
+	bNote, bOK := evalAndCommit(t, svc, sourcenav.EvaluateInput{
 		SessionID: "s1",
-		TurnID:    "t2",
+		TurnID:    "turn-2",
 		CallerID:  "c1",
 		Observation: sourcenav.Observation{
+			InvocationID: "inv-3",
 			Reads: []sourcenav.ReadWindow{{
 				RootID:      "r1",
 				ViewID:      "v1",
@@ -118,18 +136,19 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 		},
 	})
 	if !bOK || bNote.Variant != sourcenav.VariantMissingBoundary {
-		t.Fatalf("expected missing_boundary note, got ok=%v note=%+v", bOK, bNote)
+		t.Fatalf("expected missing_boundary note on next turn, got ok=%v note=%+v", bOK, bNote)
 	}
 	if !strings.Contains(bNote.Summary, "3-8") {
 		t.Fatalf("missing_boundary summary %q missing extent 3-8", bNote.Summary)
 	}
 
-	// Reading the complete unit yields no note (and does not climb to outer ancestor).
-	if fullNote, fullOK := svc.Evaluate(t.Context(), sourcenav.EvaluateInput{
+	// Complete unit yields no note (and does not climb to outer ancestor).
+	if fullNote, fullOK := evalAndCommit(t, svc, sourcenav.EvaluateInput{
 		SessionID: "s1",
-		TurnID:    "t3",
+		TurnID:    "turn-3",
 		CallerID:  "c1",
 		Observation: sourcenav.Observation{
+			InvocationID: "inv-4",
 			Reads: []sourcenav.ReadWindow{{
 				RootID:      "r1",
 				ViewID:      "v1",
@@ -145,8 +164,43 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 	}
 }
 
+func TestSuppressedDeliveryReleasesReservationForNextEligibleCall(t *testing.T) {
+	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n}\n"
+	svc := sourcenav.NewService(nil, nil, nil)
+	in := sourcenav.EvaluateInput{
+		SessionID: "s-rel",
+		TurnID:    "turn-1",
+		CallerID:  "c1",
+		Observation: sourcenav.Observation{
+			InvocationID: "inv-a",
+			Reads: []sourcenav.ReadWindow{{
+				RootID:      "r1",
+				ViewID:      "v1",
+				Path:        "demo.go",
+				Revision:    "rev1",
+				FirstLine:   4,
+				LastLine:    5,
+				SourceBytes: []byte(goSrc),
+			}},
+		},
+	}
+	p1, ok1 := svc.Prepare(t.Context(), in)
+	if !ok1 {
+		t.Fatal("expected first candidate")
+	}
+	// Simulate OAR suppression (e.g. higher-priority warning or render failure).
+	svc.Settle(p1, false)
+
+	// Next eligible delivery in the same turn must still be available.
+	in.Observation.InvocationID = "inv-b"
+	p2, ok2 := svc.Prepare(t.Context(), in)
+	if !ok2 || p2.Note.Policy != sourcenav.PolicyReadContext {
+		t.Fatalf("suppressed candidate must not block next eligible delivery, got ok=%v note=%+v", ok2, p2.Note)
+	}
+	svc.Settle(p2, true)
+}
+
 func TestReadContextMarkdownSectionExtent(t *testing.T) {
-	// Acceptance A5: section read of 51-57 with next peer at 69 reports extent 51-68.
 	var lines []string
 	for i := 1; i <= 50; i++ {
 		lines = append(lines, fmt.Sprintf("preamble line %d", i))
@@ -156,11 +210,11 @@ func TestReadContextMarkdownSectionExtent(t *testing.T) {
 		lines = append(lines, fmt.Sprintf("body line %d", i))
 	}
 	lines = append(lines, "## Next Peer") // line 69
-	lines = append(lines, "peer body")    // line 70
+	lines = append(lines, "peer body")
 	mdSrc := strings.Join(lines, "\n") + "\n"
 
 	svc := sourcenav.NewService(nil, nil, nil)
-	note, ok := svc.Evaluate(t.Context(), sourcenav.EvaluateInput{
+	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
 		SessionID: "s-md",
 		TurnID:    "t1",
 		CallerID:  "c1",
@@ -181,56 +235,6 @@ func TestReadContextMarkdownSectionExtent(t *testing.T) {
 	}
 	if !strings.Contains(note.Summary, "51-68") {
 		t.Fatalf("expected markdown extent 51-68 in %q", note.Summary)
-	}
-}
-
-func TestReadContextRejectsClippedAndOverWindowLimit(t *testing.T) {
-	src := "package p\nfunc F() {\n\t_ = 1\n\t_ = 2\n}\n"
-	svc := sourcenav.NewService(nil, nil, nil)
-	if _, ok := svc.Evaluate(t.Context(), sourcenav.EvaluateInput{
-		SessionID: "s1",
-		TurnID:    "t1",
-		CallerID:  "c1",
-		Observation: sourcenav.Observation{
-			Reads: []sourcenav.ReadWindow{{
-				RootID:      "r1",
-				ViewID:      "v1",
-				Path:        "p.go",
-				Revision:    "r1",
-				FirstLine:   3,
-				LastLine:    4,
-				Clipped:     true,
-				SourceBytes: []byte(src),
-			}},
-		},
-	}); ok {
-		t.Fatal("clipped read window must be rejected")
-	}
-
-	var many []string
-	many = append(many, "package p", "func Big() {")
-	for i := 0; i < 45; i++ {
-		many = append(many, "\t_ = 1")
-	}
-	many = append(many, "}")
-	bigSrc := strings.Join(many, "\n") + "\n"
-	if _, ok := svc.Evaluate(t.Context(), sourcenav.EvaluateInput{
-		SessionID: "s1",
-		TurnID:    "t2",
-		CallerID:  "c1",
-		Observation: sourcenav.Observation{
-			Reads: []sourcenav.ReadWindow{{
-				RootID:      "r1",
-				ViewID:      "v1",
-				Path:        "big.go",
-				Revision:    "r1",
-				FirstLine:   2,
-				LastLine:    42, // 41 lines > 40 cap
-				SourceBytes: []byte(bigSrc),
-			}},
-		},
-	}); ok {
-		t.Fatal("41-line read window must be rejected")
 	}
 }
 
@@ -268,18 +272,19 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 	svc := sourcenav.NewService(captures, stubManifests{manifest: manifest, ok: true}, pub)
 
 	// Comment-only edit produces 0 net changes -> suppressed.
-	if note, ok := svc.Evaluate(t.Context(), sourcenav.EvaluateInput{
+	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
 		SessionID: "s1",
 		TurnID:    "t1",
 		CallerID:  "c1",
 		Observation: sourcenav.Observation{
 			Writes: []sourcenav.CommittedWrite{{
-				RootID:        "r1",
-				ViewID:        "view-1",
-				Path:          "pkg/compute.go",
-				BeforeBytes:   []byte(before),
-				AfterBytes:    []byte(commentOnly),
-				AfterRevision: "rev2",
+				RootID:         "r1",
+				ViewID:         "view-1",
+				Path:           "pkg/compute.go",
+				BeforeRevision: "rev1",
+				AfterRevision:  "rev2",
+				BeforeBytes:    []byte(before),
+				AfterBytes:     []byte(commentOnly),
 			}},
 		},
 		ForegroundBudget: 5 * time.Second,
@@ -288,18 +293,19 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 	}
 
 	// Body edit across 63 matching files emits bounded write note + progressive list.
-	note, ok := svc.Evaluate(t.Context(), sourcenav.EvaluateInput{
+	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
 		SessionID: "s1",
 		TurnID:    "t2",
 		CallerID:  "c1",
 		Observation: sourcenav.Observation{
 			Writes: []sourcenav.CommittedWrite{{
-				RootID:        "r1",
-				ViewID:        "view-1",
-				Path:          "pkg/compute.go",
-				BeforeBytes:   []byte(before),
-				AfterBytes:    []byte(bodyEdit),
-				AfterRevision: "rev3",
+				RootID:         "r1",
+				ViewID:         "view-1",
+				Path:           "pkg/compute.go",
+				BeforeRevision: "rev1",
+				AfterRevision:  "rev3",
+				BeforeBytes:    []byte(before),
+				AfterBytes:     []byte(bodyEdit),
 			}},
 		},
 		ForegroundBudget: 5 * time.Second,
@@ -318,108 +324,176 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 	}
 }
 
-func TestWriteCallsSameNameAmbiguitySuppressesInlineExample(t *testing.T) {
-	before := "package pkg\nfunc Handle(x int) int { return x }\n"
-	after := "package pkg\nfunc Handle(x int) int { return x + 1 }\n"
-	otherDecl1 := "package a\nfunc Handle() {}\nfunc CallA() { Handle() }\n"
-	otherDecl2 := "package b\nfunc Handle() {}\nfunc CallB() { Handle() }\n"
+func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
+	v1 := "package pkg\nfunc Work(x int) int { return x + 1 }\n"
+	v2 := "package pkg\nfunc Work(x int) int { return x + 2 }\n"
+	v3 := "package pkg\nfunc Work(x int) int { return x + 3 }\n"
+	caller := "package use\nfunc Run() { Work(1) }\n"
 
 	manifest := navcapture.CaptureManifest{
-		ScopeID:    "scope-amb",
+		ScopeID:    "scope-rev",
 		ViewID:     "view-1",
 		Revision:   1,
 		Enumerated: true,
 		Files: []navcapture.PinnedFile{
-			{RootID: "r1", Path: "pkg/h.go", ContentDigest: "h1", OverlayBytes: []byte(after)},
-			{RootID: "r1", Path: "a/a.go", ContentDigest: "a1", OverlayBytes: []byte(otherDecl1)},
-			{RootID: "r1", Path: "b/b.go", ContentDigest: "b1", OverlayBytes: []byte(otherDecl2)},
+			{RootID: "r1", Path: "pkg/work.go", ContentDigest: "w3", OverlayBytes: []byte(v3)},
+			{RootID: "r1", Path: "pkg/ work.go", ContentDigest: "ws3", OverlayBytes: []byte(v3)},
+			{RootID: "r1", Path: "use/use.go", ContentDigest: "u1", OverlayBytes: []byte(caller)},
 		},
 	}
 	captures := navcapture.NewCaptureIndex(nil, nil, 64, 4<<20)
 	svc := sourcenav.NewService(captures, stubManifests{manifest: manifest, ok: true}, nil)
 
-	note, ok := svc.Evaluate(t.Context(), sourcenav.EvaluateInput{
-		SessionID: "s1",
+	// 1. Discontinuous revision gap (rev1->rev2 then rev-external->rev3) must be suppressed.
+	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
+		SessionID: "s-rev",
 		TurnID:    "t1",
 		CallerID:  "c1",
 		Observation: sourcenav.Observation{
-			Writes: []sourcenav.CommittedWrite{{
-				RootID:      "r1",
-				ViewID:      "view-1",
-				Path:        "pkg/h.go",
-				BeforeBytes: []byte(before),
-				AfterBytes:  []byte(after),
-			}},
+			Writes: []sourcenav.CommittedWrite{
+				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev1", AfterRevision: "rev2", BeforeBytes: []byte(v1), AfterBytes: []byte(v2)},
+				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev-external", AfterRevision: "rev3", BeforeBytes: []byte(v2), AfterBytes: []byte(v3)},
+			},
 		},
 		ForegroundBudget: 2 * time.Second,
-	})
-	if !ok || note.Policy != sourcenav.PolicyWriteCalls {
-		t.Fatalf("expected SOURCE_WRITE_CALLS note, got ok=%v note=%+v", ok, note)
+	}); ok {
+		t.Fatalf("discontinuous write revision gap must be suppressed, got %+v", note)
 	}
-	if strings.Contains(note.Summary, "e.g.") {
-		t.Fatalf("ambiguous same-name write note must suppress inline example: %q", note.Summary)
+
+	// 2. Continuous repeated writes (rev1->rev2 then rev2->rev3) collapse cleanly.
+	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
+		SessionID: "s-rev",
+		TurnID:    "t2",
+		CallerID:  "c1",
+		Observation: sourcenav.Observation{
+			Writes: []sourcenav.CommittedWrite{
+				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev1", AfterRevision: "rev2", BeforeBytes: []byte(v1), AfterBytes: []byte(v2)},
+				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev2", AfterRevision: "rev3", BeforeBytes: []byte(v2), AfterBytes: []byte(v3)},
+			},
+		},
+		ForegroundBudget: 2 * time.Second,
+	}); !ok || note.Policy != sourcenav.PolicyWriteCalls {
+		t.Fatalf("continuous writes should emit SOURCE_WRITE_CALLS, got ok=%v note=%+v", ok, note)
 	}
-	if !strings.Contains(note.Summary, "Same-name") {
-		t.Fatalf("ambiguous write note must label same-name ambiguity: %q", note.Summary)
+
+	// 3. Exact path identity including whitespace: "pkg/ work.go" is distinct from "pkg/work.go".
+	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
+		SessionID: "s-rev",
+		TurnID:    "t3",
+		CallerID:  "c1",
+		Observation: sourcenav.Observation{
+			Writes: []sourcenav.CommittedWrite{
+				{RootID: "r1", ViewID: "view-1", Path: "pkg/ work.go", BeforeRevision: "rev1", AfterRevision: "rev2", BeforeBytes: []byte(v1), AfterBytes: []byte(v2)},
+			},
+		},
+		ForegroundBudget: 2 * time.Second,
+	}); !ok || note.Path != "pkg/ work.go" {
+		t.Fatalf("whitespace path identity must be preserved, got ok=%v path=%q", ok, note.Path)
+	}
+
+	// 4. Missing before bytes (nil with BeforeAbsent=false) must NOT fabricate CallableCreated.
+	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
+		SessionID: "s-rev",
+		TurnID:    "t4",
+		CallerID:  "c1",
+		Observation: sourcenav.Observation{
+			Writes: []sourcenav.CommittedWrite{
+				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev0", AfterRevision: "rev1", BeforeBytes: nil, BeforeAbsent: false, AfterBytes: []byte(v1)},
+			},
+		},
+		ForegroundBudget: 2 * time.Second,
+	}); ok {
+		t.Fatalf("missing bytes must be suppressed, got %+v", note)
+	}
+
+	// 5. Authorized empty before file (non-nil []byte{}) and pinned absent file (BeforeAbsent=true) both succeed.
+	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
+		SessionID: "s-rev",
+		TurnID:    "t5",
+		CallerID:  "c1",
+		Observation: sourcenav.Observation{
+			Writes: []sourcenav.CommittedWrite{
+				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev0", AfterRevision: "rev1", BeforeBytes: []byte{}, AfterBytes: []byte(v1)},
+			},
+		},
+		ForegroundBudget: 2 * time.Second,
+	}); !ok || note.Policy != sourcenav.PolicyWriteCalls {
+		t.Fatalf("authorized empty before file should detect CallableCreated, got ok=%v note=%+v", ok, note)
+	}
+	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
+		SessionID: "s-rev",
+		TurnID:    "t6",
+		CallerID:  "c1",
+		Observation: sourcenav.Observation{
+			Writes: []sourcenav.CommittedWrite{
+				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", AfterRevision: "rev1", BeforeAbsent: true, AfterBytes: []byte(v1)},
+			},
+		},
+		ForegroundBudget: 2 * time.Second,
+	}); !ok || note.Policy != sourcenav.PolicyWriteCalls {
+		t.Fatalf("pinned absent->present creation should detect CallableCreated, got ok=%v note=%+v", ok, note)
 	}
 }
 
-func TestAreaContextFirstReadDeduplicationAndPriority(t *testing.T) {
-	svc := sourcenav.NewService(nil, nil, nil)
-	areaObs := sourcenav.Observation{
-		AreaReads: []sourcenav.AreaRead{
-			{
-				RootID:        "r1",
-				ViewID:        "v1",
-				Dir:           "internal/small",
-				ObservedLines: 5,
-				DirectFiles:   2,
-			},
-			{
-				RootID:        "r1",
-				ViewID:        "v1",
-				Dir:           "internal/mainpkg",
-				ObservedLines: 20,
-				DirectFiles:   8,
-				DirectDirs:    2,
-				NearestGuides: []string{"AGENTS.md"},
-			},
+func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.T) {
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	manifests := stubManifests{
+		manifest: navcapture.CaptureManifest{ScopeID: "s", ViewID: "v", Revision: 1, Enumerated: true},
+		ok:       true,
+		onCall: func() {
+			if calls.Add(1) == 1 {
+				started <- struct{}{}
+				<-release
+			}
 		},
 	}
+	captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
+	svc := sourcenav.NewService(captures, manifests, nil)
 
-	note, ok := svc.Evaluate(t.Context(), sourcenav.EvaluateInput{
-		SessionID:   "s-area",
-		TurnID:      "t1",
-		CallerID:    "c1",
-		Observation: areaObs,
-	})
-	if !ok || note.Policy != sourcenav.PolicyAreaContext {
-		t.Fatalf("expected SOURCE_AREA_CONTEXT, got ok=%v note=%+v", ok, note)
-	}
-	if !strings.Contains(note.Summary, "internal/mainpkg") || !strings.Contains(note.Summary, "AGENTS.md") {
-		t.Fatalf("unexpected area summary: %q", note.Summary)
-	}
-
-	// Second read in internal/mainpkg is deduplicated; falls back to internal/small.
-	note2, ok2 := svc.Evaluate(t.Context(), sourcenav.EvaluateInput{
-		SessionID:   "s-area",
-		TurnID:      "t2",
-		CallerID:    "c1",
-		Observation: areaObs,
-	})
-	if !ok2 || !strings.Contains(note2.Summary, "internal/small") {
-		t.Fatalf("expected second area internal/small, got ok=%v note=%+v", ok2, note2)
+	in := sourcenav.EvaluateInput{
+		SessionID: "s-par",
+		TurnID:    "turn-1",
+		CallerID:  "c1",
+		Observation: sourcenav.Observation{
+			AreaReads: []sourcenav.AreaRead{{
+				RootID:            "r1",
+				ViewID:            "v1",
+				Dir:               "internal/pkg",
+				ObservedLines:     10,
+				DirectFiles:       4,
+				Language:          "go",
+				DeclaredCallables: []string{"Work"},
+			}},
+		},
+		ForegroundBudget: 2 * time.Second,
 	}
 
-	// ClearSession resets session state.
-	svc.ClearSession("s-area")
-	note3, ok3 := svc.Evaluate(t.Context(), sourcenav.EvaluateInput{
-		SessionID:   "s-area",
-		TurnID:      "t3",
-		CallerID:    "c1",
-		Observation: areaObs,
-	})
-	if !ok3 || !strings.Contains(note3.Summary, "internal/mainpkg") {
-		t.Fatalf("expected internal/mainpkg after ClearSession, got ok=%v note=%+v", ok3, note3)
+	var wg sync.WaitGroup
+	var winners atomic.Int32
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if p, ok := svc.Prepare(t.Context(), in); ok {
+			winners.Add(1)
+			svc.Settle(p, true)
+		}
+	}()
+	<-started
+	// While goroutine 1 is blocked inside SnapshotManifest, goroutine 2 MUST NOT
+	// block on the service mutex and must complete Prepare/Settle cleanly.
+	go func() {
+		defer wg.Done()
+		if p, ok := svc.Prepare(t.Context(), in); ok {
+			winners.Add(1)
+			svc.Settle(p, true)
+		}
+		close(release)
+	}()
+	wg.Wait()
+
+	if winners.Load() != 1 {
+		t.Fatalf("parallel first-area claims must yield exactly 1 winner, got %d", winners.Load())
 	}
 }

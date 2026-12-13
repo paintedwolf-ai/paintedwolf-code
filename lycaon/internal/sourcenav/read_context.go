@@ -20,8 +20,7 @@ func (s lineSet) withRange(first, last int) lineSet {
 	if first <= 0 || last < first {
 		return s
 	}
-	out := append(append(lineSet(nil), s...), lineRange{first: first, last: last})
-	return out
+	return append(append(lineSet(nil), s...), lineRange{first: first, last: last})
 }
 
 func (s lineSet) contains(line int) bool {
@@ -37,8 +36,6 @@ func (s lineSet) coversSpan(first, last int) bool {
 	if first <= 0 || last < first {
 		return false
 	}
-	// Check every line in [first, last] against the union of delivered ranges.
-	// Ranges are bounded per turn, so scanning intervals is fast and exact.
 	cur := first
 	for cur <= last {
 		advanced := false
@@ -74,7 +71,7 @@ func evaluateReadContext(
 	ctx context.Context,
 	in EvaluateInput,
 	priorDelivered map[turnReadKey]lineSet,
-	emittedReads map[turnUnitKey]struct{},
+	claimedReads map[turnUnitKey]struct{},
 ) (readCandidate, bool) {
 	if len(in.Observation.Reads) == 0 {
 		return readCandidate{}, false
@@ -86,7 +83,7 @@ func evaluateReadContext(
 		if ctx.Err() != nil {
 			return readCandidate{}, false
 		}
-		cand, ok := evaluateReadWindow(ctx, in, w, priorDelivered, emittedReads)
+		cand, ok := evaluateReadWindow(ctx, in, w, priorDelivered, claimedReads)
 		if !ok {
 			continue
 		}
@@ -103,7 +100,7 @@ func evaluateReadWindow(
 	in EvaluateInput,
 	w ReadWindow,
 	priorDelivered map[turnReadKey]lineSet,
-	emittedReads map[turnUnitKey]struct{},
+	claimedReads map[turnUnitKey]struct{},
 ) (readCandidate, bool) {
 	if w.Clipped || w.FirstLine < 1 || w.LastLine < w.FirstLine {
 		return readCandidate{}, false
@@ -115,10 +112,11 @@ func evaluateReadWindow(
 	if len(w.SourceBytes) == 0 || len(w.SourceBytes) > MaxRevisionBytes {
 		return readCandidate{}, false
 	}
-	rel := filepath.ToSlash(strings.TrimSpace(w.Path))
-	if rel == "" || strings.TrimSpace(w.Revision) == "" {
+	// Preserve exact path identity including whitespace; only normalize separators.
+	if w.Path == "" || strings.TrimSpace(w.Revision) == "" {
 		return readCandidate{}, false
 	}
+	rel := filepath.ToSlash(w.Path)
 
 	out := repomap.TagsFromBytes(ctx, rel, w.SourceBytes)
 	if out.Failure != nil || len(out.Units) == 0 {
@@ -157,7 +155,7 @@ func evaluateReadWindow(
 		firstLine: unit.FirstLine,
 		lastLine:  unit.LastLine,
 	}
-	if _, already := emittedReads[unitKey]; already {
+	if _, already := claimedReads[unitKey]; already {
 		return readCandidate{}, false
 	}
 
