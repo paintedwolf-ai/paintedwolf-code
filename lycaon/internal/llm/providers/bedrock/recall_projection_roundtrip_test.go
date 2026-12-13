@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/document"
 	brtypes "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -50,14 +51,9 @@ func TestBedrockRecallProjectionRoundTrip(t *testing.T) {
 	testutil.FailErr(t, "validate against host schema", tools.ValidateToolArgs(meta.ArgsSchema, args))
 
 	// Duplicate keys in a raw Smithy document must be rejected before lossy map decode.
-	rawDup := rawJSONDocument(`{"record":{"view":"source.history","params":{"mode":"lines","mode":"diff"}}}`)
+	rawDup := document.NewLazyDocument(json.RawMessage(`{"record":{"view":"source.history","params":{"mode":"lines","mode":"diff"}}}`))
 	dupArgs, malformed := decodeDocumentArgs(rawDup)
 	if !malformed || dupArgs != nil {
 		t.Fatalf("bedrock accepted duplicate keys: args=%v malformed=%v", dupArgs, malformed)
 	}
 }
-
-type rawJSONDocument string
-
-func (d rawJSONDocument) UnmarshalSmithyDocument(v any) error { return json.Unmarshal([]byte(d), v) }
-func (d rawJSONDocument) MarshalSmithyDocument() ([]byte, error) { return []byte(d), nil }
