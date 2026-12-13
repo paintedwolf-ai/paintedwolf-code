@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -53,6 +54,11 @@ func (s *stubLiveEditorDocuments) OpenDocument(
 }
 
 func (s *stubLiveEditorDocuments) FreezeAgentReads(_, _ string) map[string]documentcore.ReadBasis {
+	return nil
+}
+
+// The open drafts in this fixture have no pending publication.
+func (*stubLiveEditorDocuments) VisitAgentPublications(context.Context, string, sourcebranch.ID, string, int, string, func(tools.EditorDocumentPublicationCandidate) error) error {
 	return nil
 }
 
@@ -100,7 +106,7 @@ func checkReadOnlyPythonSurface(t *testing.T, svc *portablepython.Service, stock
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
 			ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-ro-surface",
-			Agent:      "agent:planner",
+			Agent:      toolcontract.CoordinatorProfileID,
 			ToolCallID: "call-ro-surface",
 		},
 		Turn: tools.InvocationTurn{
@@ -120,6 +126,9 @@ func checkReadOnlyPythonSurface(t *testing.T, svc *portablepython.Service, stock
 	}
 
 	fixture := pycommandfixture.Bind(t, rt.Commands, tc.Identity.SessionID)
+	tc.Host.SessionOutputDir, tc.Host.SessionScratchDir = fixture.OutputDir, fixture.ScratchDir
+	tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
+	tc.Turn.TurnOfferedToolNames = []string{"command"}
 	out := pycommandfixture.RunCode(t, rt.Registry, fixture.Recorder, `open("blocked.txt", "w").write("should not exist")`, tc)
 	if out.PythonRuntimes[0].CleanCompletion || out.StopCode != string(pythonruntime.StopEffectNotAllowed) {
 		t.Fatalf("unexpected read-only result: %+v", out)
@@ -156,7 +165,7 @@ func checkPythonHTTPPolicyDefaults(t *testing.T, svc *portablepython.Service, st
 		t.Fatalf("nil policy http = %+v, want COMMAND_EFFECT_NOT_ALLOWED", respNilPol)
 	}
 
-	// (b) Registered toolhost python handler on a surface without
+	// (b) Registered command handler on a surface without
 	// network_egress (orchestrate_plan) stops HTTPS with COMMAND_EFFECT_NOT_ALLOWED and 0 hits.
 	var tlsHits atomic.Int32
 	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -171,10 +180,13 @@ func checkPythonHTTPPolicyDefaults(t *testing.T, svc *portablepython.Service, st
 	})
 	testutil.FailErr(t, "construct toolhost runtime", err)
 	tc := tools.ToolContext{
-		Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-no-egress", Agent: "agent:planner", ToolCallID: "call-no-egress"},
+		Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-no-egress", Agent: toolcontract.CoordinatorProfileID, ToolCallID: "call-no-egress"},
 		Turn:     tools.InvocationTurn{TurnSurfaceID: "orchestrate_plan"},
 	}
 	fixture := pycommandfixture.Bind(t, rt.Commands, tc.Identity.SessionID)
+	tc.Host.SessionOutputDir, tc.Host.SessionScratchDir = fixture.OutputDir, fixture.ScratchDir
+	tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
+	tc.Turn.TurnOfferedToolNames = []string{"command"}
 	tc.Source.ActiveRootID = "root-main"
 	tc.Source.Roots = []projectroot.RootRef{{ID: "root-main", Label: "main", Path: fixture.Dir, IsPrimary: true}}
 	out := pycommandfixture.RunCode(t, rt.Registry, fixture.Recorder, "import requests; requests.get("+strconv.Quote(tlsSrv.URL+"/no-egress-surface")+")", tc)
@@ -276,6 +288,9 @@ func checkPythonEditorDraftAndAttachedRoot(t *testing.T, svc *portablepython.Ser
 	}
 
 	fixture := pycommandfixture.Bind(t, rt.Commands, tc.Identity.SessionID)
+	tc.Host.SessionOutputDir, tc.Host.SessionScratchDir = fixture.OutputDir, fixture.ScratchDir
+	tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
+	tc.Turn.TurnOfferedToolNames = []string{"command"}
 	resp := pycommandfixture.RunCode(t, rt.Registry, fixture.Recorder, `print(open("notes.txt").read().strip() + "|" + open("@docs/guide.txt").read().strip())`, tc)
 	if !resp.PythonRuntimes[0].CleanCompletion || resp.Status != 0 {
 		t.Fatalf("live editor run failed: %+v", resp)
