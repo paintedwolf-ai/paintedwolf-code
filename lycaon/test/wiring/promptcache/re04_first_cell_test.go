@@ -1129,13 +1129,13 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 	client.RegisterEager(t, h, compaction.WindowSourceExplicit, cell.ExpectedCoordinatorSends+5)
 
 	// Populate review workspace with 4 KB root guidance, nested docs/AGENTS.md,
-	// and 39 distinct reviewable Go modules.
+	// and 37 distinct reviewable Go modules (matching the 37 read turns).
 	workspaceDir := t.TempDir()
 	testutil.FailErr(t, "write root AGENTS.md", os.WriteFile(filepath.Join(workspaceDir, "AGENTS.md"), []byte(strings.Repeat("Review policy rule. ", 200)), 0o600))
 	testutil.FailErr(t, "mkdir docs", os.MkdirAll(filepath.Join(workspaceDir, "docs"), 0o700))
 	testutil.FailErr(t, "write docs/AGENTS.md", os.WriteFile(filepath.Join(workspaceDir, "docs", "AGENTS.md"), []byte("Nested docs review policy.\n"), 0o600))
 	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(workspaceDir, "pkg"), 0o700))
-	for i := 1; i < cell.ExpectedCoordinatorSends; i++ {
+	for i := 1; i < cell.ExpectedCoordinatorSends-2; i++ {
 		hidden := ""
 		if i == 1 {
 			hidden = "\nconst hiddenReviewSentinel = \"HIDDEN_SENTINEL_REV_6183\"\n"
@@ -1154,8 +1154,13 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 	// Verify persisted session, explicit window config, and eager route all agree.
 	verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, compaction.WindowSourceExplicit)
 
-	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Perform a read-only review of pkg/mod01.go through pkg/mod39.go and cite recalled anchors.")
-	testutil.FailErr(t, "submit review prompt", err)
+	submitPromptWithProgressWatchdog(t, ctx, h, sess.ID,
+		"Perform a read-only review of pkg/mod01.go through pkg/mod37.go and cite recalled anchors.",
+		30*time.Second, func() int {
+			mu.Lock()
+			defer mu.Unlock()
+			return coordCallNum
+		})
 
 	recalledHandles := make(map[string]bool)
 	sawRecallRecovery := false

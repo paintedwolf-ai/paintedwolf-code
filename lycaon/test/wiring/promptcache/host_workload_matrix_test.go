@@ -128,6 +128,79 @@ func waitForAssistantText(t *testing.T, ctx context.Context, h *wiring.Harness, 
 	return nil
 }
 
+// submitPromptWithProgressWatchdog runs a blocking Submissions.Prompt under a
+// cancellable child context while monitoring live wire-call progress. If no new
+// progress occurs for stallLimit, it cancels the child context, waits for clean
+// Prompt teardown, and fails the test with a no-progress diagnostic.
+func submitPromptWithProgressWatchdog(
+	t *testing.T,
+	parentCtx context.Context,
+	h *wiring.Harness,
+	sessID, prompt string,
+	stallLimit time.Duration,
+	progressFn func() int,
+) {
+	t.Helper()
+	runCtx, cancel := context.WithCancel(parentCtx)
+	defer cancel()
+
+	start := time.Now()
+	done := make(chan struct{})
+	var stallMu sync.Mutex
+	stalled := false
+	stallProgress := 0
+	var stalledFor time.Duration
+
+	var wg sync.WaitGroup
+	if progressFn != nil && stallLimit > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ticker := time.NewTicker(100 * time.Millisecond)
+			defer ticker.Stop()
+			lastProgress := progressFn()
+			lastProgressAt := time.Now()
+			for {
+				select {
+				case <-done:
+					return
+				case <-parentCtx.Done():
+					return
+				case <-ticker.C:
+					cur := progressFn()
+					if cur != lastProgress {
+						lastProgress = cur
+						lastProgressAt = time.Now()
+					} else if elapsed := time.Since(lastProgressAt); elapsed > stallLimit {
+						stallMu.Lock()
+						stalled = true
+						stallProgress = cur
+						stalledFor = elapsed
+						stallMu.Unlock()
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+	}
+
+	_, err := h.Sessions.Manager.Submissions.Prompt(runCtx, sessID, prompt)
+	close(done)
+	wg.Wait()
+
+	stallMu.Lock()
+	wasStalled := stalled
+	curProg := stallProgress
+	stallDur := stalledFor
+	stallMu.Unlock()
+	if wasStalled {
+		t.Fatalf("no-progress stall during Submissions.Prompt in session %s: progress=%d stalled_for=%s elapsed=%s prompt_err=%v",
+			sessID, curProg, stallDur.Round(time.Millisecond), time.Since(start).Round(time.Millisecond), err)
+	}
+	testutil.FailErr(t, "submit prompt", err)
+}
+
 func waitForAssistantTextWithProgress(
 	t *testing.T,
 	ctx context.Context,
@@ -375,7 +448,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		// ~750 bytes per file × 298 reads ≈ 223 KB (~55k tokens) exceeds the 32K live budget (24,576),
 		// causing real host history fitting to evict turn 1's mod001.go result before recall at call 299.
 		moduleFiller := strings.Repeat("// implementation module verification evidence line\n", 14)
-		for i := 1; i < totalCalls-1; i++ {
+		for i := 1; i < totalCalls-2; i++ {
 			hiddenLine := ""
 			if i == 1 {
 				hiddenLine = fmt.Sprintf("const hiddenImplValue = %q\n", hiddenSentinel)
@@ -391,14 +464,16 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 6*time.Minute)
 		defer cancel()
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, compaction.WindowSourceAuto)
-		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Run the 300-call sustained implementation inspection and recall ImplAnchor001.")
-		testutil.FailErr(t, "submit prompt", err)
-
-		msgs := waitForAssistantTextWithProgress(t, ctx, h, sess.ID, "Implementation 300-call sweep complete", 5*time.Minute, 30*time.Second, func() int {
+		progressFn := func() int {
 			mu.Lock()
 			defer mu.Unlock()
 			return coordCalls
-		})
+		}
+		submitPromptWithProgressWatchdog(t, ctx, h, sess.ID,
+			"Run the 300-call sustained implementation inspection of pkg/mod001.go through pkg/mod297.go and recall ImplAnchor001.",
+			30*time.Second, progressFn)
+
+		msgs := waitForAssistantTextWithProgress(t, ctx, h, sess.ID, "Implementation 300-call sweep complete", 5*time.Minute, 30*time.Second, progressFn)
 
 		mu.Lock()
 		observed := append([]ObservedWireAttempt(nil), attempts...)
@@ -600,10 +675,16 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		defer cancel()
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, compaction.WindowSourceExplicit)
 
-		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect pkg/large01.go through pkg/large36.go in explicit 1M window mode and recall ExplicitAnchor01.")
-		testutil.FailErr(t, "submit prompt", err)
+		progressFn := func() int {
+			mu.Lock()
+			defer mu.Unlock()
+			return coordCalls
+		}
+		submitPromptWithProgressWatchdog(t, ctx, h, sess.ID,
+			"Inspect pkg/large01.go through pkg/large35.go in explicit 1M window mode and recall ExplicitAnchor01.",
+			30*time.Second, progressFn)
 
-		msgs := waitForAssistantText(t, ctx, h, sess.ID, "1M explicit in-workload sweep complete", 100*time.Second)
+		msgs := waitForAssistantTextWithProgress(t, ctx, h, sess.ID, "1M explicit in-workload sweep complete", 100*time.Second, 30*time.Second, progressFn)
 		if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "large01.go") {
 			t.Fatalf("1m_explicit expected Completed recall recovering hidden sentinel %q with source large01.go (lastRecall={%s})",
 				hiddenSentinel, lastRecallDiagnostic(msgs))
@@ -1144,7 +1225,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 	wiring.CleanupBundledRuntime(t, filepath.Join(storeDir, "config"))
 	workspaceDir := t.TempDir()
 	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(workspaceDir, "pkg"), 0o700))
-	for i := 1; i < totalCalls; i++ {
+	for i := 1; i < totalCalls-2; i++ {
 		hiddenLine := ""
 		if i == 1 {
 			hiddenLine = fmt.Sprintf("const hiddenRestartValue = %q\n", hiddenSentinel)
@@ -1184,14 +1265,16 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 		ctx, cancel := context.WithTimeout(h1.OwnerCtx(t, context.Background()), 4*time.Minute)
 		defer cancel()
 		verifySessionAndPlannerBinding(t, ctx, h1, sessID, client1, compaction.WindowSourceAuto)
-		_, err = h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Inspect modules 001..149 and checkpoint at call 150.")
-		testutil.FailErr(t, "submit boot 1 prompt", err)
-
-		waitForAssistantTextWithProgress(t, ctx, h1, sessID, "Pre-restart checkpoint at call 150", 3*time.Minute, 30*time.Second, func() int {
+		boot1Progress := func() int {
 			mu.Lock()
 			defer mu.Unlock()
 			return coordCalls
-		})
+		}
+		submitPromptWithProgressWatchdog(t, ctx, h1, sessID,
+			"Inspect modules 001..149 and checkpoint at call 150.",
+			30*time.Second, boot1Progress)
+
+		waitForAssistantTextWithProgress(t, ctx, h1, sessID, "Pre-restart checkpoint at call 150", 3*time.Minute, 30*time.Second, boot1Progress)
 		mu.Lock()
 		gotBoot1 := coordCalls
 		mu.Unlock()
@@ -1231,14 +1314,16 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 		t.Fatalf("reopened session ID = %q, want %q", reopened.ID, sessID)
 	}
 
-	_, err := h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Continue after restart at call 150, inspect modules 151..298, and recall RestartAnchor001.")
-	testutil.FailErr(t, "submit boot 2 prompt", err)
-
-	msgs := waitForAssistantTextWithProgress(t, ctx, h2, sessID, "Post-restart 300-call session complete", 3*time.Minute, 30*time.Second, func() int {
+	boot2Progress := func() int {
 		mu.Lock()
 		defer mu.Unlock()
 		return coordCalls
-	})
+	}
+	submitPromptWithProgressWatchdog(t, ctx, h2, sessID,
+		"Continue after restart at call 150, inspect modules 151..297, and recall RestartAnchor001.",
+		30*time.Second, boot2Progress)
+
+	msgs := waitForAssistantTextWithProgress(t, ctx, h2, sessID, "Post-restart 300-call session complete", 3*time.Minute, 30*time.Second, boot2Progress)
 	if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "mod001.go") {
 		t.Fatalf("restart_mid_session expected Completed post-restart recall recovering Boot 1 hidden sentinel %q with source mod001.go (lastRecall={%s})",
 			hiddenSentinel, lastRecallDiagnostic(msgs))
