@@ -393,7 +393,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
 					outcome := strings.TrimSpace(ev.Outcome)
 					if outcome == "" {
-						return fmt.Errorf("watch: worker event outcome required for %s", occ)
+						return false, fmt.Errorf("watch: worker event outcome required for %s", occ)
 					}
 					if ok, err := claimAndRecordSessionWatch(s, ctx, owner, reg.WatchID, occ, MatchInput{
 						SourceKind:   "next_worker_done",
