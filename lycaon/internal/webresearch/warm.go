@@ -126,16 +126,16 @@ func (w *Warmer) summarizer(projectID, projectDir string) compaction.Summarizer 
 		return nil
 	}
 	return &llm.RegistrySummarizer{
-		Registry:   w.registry,
-		Policy:     w.policy,
-		Scope:      scope,
-		ProjectID:  projectID,
-		ProjectDir: projectDir,
-		Cost:       w.Cost,
+		Registry:     w.registry,
+		Policy:       w.policy,
+		Scope:        scope,
+		ProjectID:    projectID,
+		ProjectDir:   projectDir,
+		Cost:         w.Cost,
 		Purpose:      "warm_seed",
 		ProducerKind: modelcall.ProducerWarmSeed,
-		Class:      llm.UtilityClassOverlay,
-		Plane:      w.Plane,
+		Class:        llm.UtilityClassOverlay,
+		Plane:        w.Plane,
 	}
 }
 
