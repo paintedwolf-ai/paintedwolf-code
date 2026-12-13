@@ -1793,13 +1793,31 @@ func newGroupedFailureRetrySimServer(
 		coordAttempts     int
 		perLogicalAttempt = make(map[string]int)
 		observedAttempts  []observedGroupedAttempt
+		discoveryProbes   = make(map[string]int)
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Serve non-completion metadata probes (e.g. GET /v1/models) without
-		// recording them as model-completion attempts.
-		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/messages") {
+		// Handle legitimate Anthropic model discovery (GET /v1/models or
+		// GET /models) explicitly and separately from inference attempts.
+		if r.Method == http.MethodGet && (r.URL.Path == "/v1/models" || r.URL.Path == "/models") {
+			mu.Lock()
+			discoveryProbes[r.Method+" "+r.URL.Path]++
+			mu.Unlock()
 			w.Header().Set("content-type", "application/json")
-			_, _ = w.Write([]byte(`{"data":[]}`))
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{{"id": modelID, "type": "model"}},
+			})
+			return
+		}
+		// Any other unexpected route/method must fail closed rather than being
+		// silently ignored; record it as an unattributed uncertain attempt.
+		if r.Method != http.MethodPost || (r.URL.Path != "/v1/messages" && r.URL.Path != "/messages") {
+			mu.Lock()
+			observedAttempts = append(observedAttempts, observedGroupedAttempt{
+				httpStatus: http.StatusNotFound,
+				usageClass: AttemptUsageUncertainMissing,
+			})
+			mu.Unlock()
+			http.Error(w, fmt.Sprintf("unexpected route %s %s", r.Method, r.URL.Path), http.StatusNotFound)
 			return
 		}
 		raw, _ := io.ReadAll(r.Body)
