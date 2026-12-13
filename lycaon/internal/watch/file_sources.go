@@ -258,7 +258,7 @@ func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registrat
 		curEncoded := encodePersistedManifest(curSnap)
 		s.manifests.set(reg.WatchID, altIdx, curSnap)
 		if curEncoded != "digest:"+prevDigestOnly && len(effects) == 0 {
-			return emitSourceWatchMatch(s, ctx, reg, MatchInput{
+			return emitSourceWatchMatch(s, ctx, reg, MatchInput{Alternative: altIdx,
 				SourceKind:   "file_change",
 				OccurrenceID: fmt.Sprintf("file_resync:%d:%s", altIdx, curEncoded),
 				Outcome:      "resync",
@@ -335,7 +335,7 @@ func recordFileChangeEffectsAndDiffs(s *Store, ctx context.Context, in fileChang
 		if eff.FromPath != "" {
 			ev["from_path"] = eff.FromPath
 		}
-		ok, rErr := emitSourceWatchMatch(s, ctx, in.reg, MatchInput{
+		ok, rErr := emitSourceWatchMatch(s, ctx, in.reg, MatchInput{Alternative: in.altIdx,
 			SourceKind:   "file_change",
 			OccurrenceID: "file_effect:" + eff.EffectID,
 			Outcome:      "satisfied",
@@ -382,7 +382,7 @@ func recordFileChangeEffectsAndDiffs(s *Store, ctx context.Context, in fileChang
 			ev["from_path"] = d.fromPath
 		}
 		occ := fmt.Sprintf("file_disk:%d:%s:%s:%s->%s", in.altIdx, d.op, d.path, d.beforeDigest, d.afterDigest)
-		ok, rErr := emitSourceWatchMatch(s, ctx, in.reg, MatchInput{
+		ok, rErr := emitSourceWatchMatch(s, ctx, in.reg, MatchInput{Alternative: in.altIdx,
 			SourceKind:   "file_change",
 			OccurrenceID: occ,
 			Outcome:      "satisfied",
