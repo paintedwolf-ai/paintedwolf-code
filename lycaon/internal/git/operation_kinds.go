@@ -27,6 +27,13 @@ func (r OperationRequest) continuing() bool {
 	return r.Action == "continue" || r.Action == "abort" || r.Action == "skip"
 }
 
+// resolvesConflictSide reports a worktree checkout or restore that selects
+// stage 2 (--ours) or stage 3 (--theirs) from an unmerged index.
+func (r OperationRequest) resolvesConflictSide() bool {
+	return (r.Kind == "restore" || (r.Kind == "checkout" && r.Action == "paths")) &&
+		(r.ConflictSide == "ours" || r.ConflictSide == "theirs")
+}
+
 // validRepositoryPaths admits repository-relative pathspecs; "." is the
 // whole tree for the kinds that accept it.
 func validRepositoryPaths(paths []string, whole bool) error {
@@ -123,8 +130,8 @@ func (p *operationPlan) clean() error {
 	return nil
 }
 
-// checkoutPaths writes paths from the index, or from a pinned commit into
-// both index and work tree (git checkout [REF] -- PATH).
+// checkoutPaths writes paths from the index, from a selected conflict stage,
+// or from a pinned commit into both index and work tree.
 func (p *operationPlan) checkoutPaths(ctx context.Context, dir string) error {
 	r := p.request
 	if len(r.Paths) == 0 {
@@ -133,15 +140,44 @@ func (p *operationPlan) checkoutPaths(ctx context.Context, dir string) error {
 	if err := validRepositoryPaths(r.Paths, true); err != nil {
 		return err
 	}
-	p.args = []string{"checkout", "--no-recurse-submodules"}
-	if r.Ref != "" {
-		oid, err := p.pin(ctx, dir, r.Ref)
-		if err != nil {
-			return err
+	switch r.ConflictSide {
+	case "":
+		p.args = []string{"checkout", "--no-recurse-submodules"}
+		if r.Ref != "" {
+			oid, err := p.pin(ctx, dir, r.Ref)
+			if err != nil {
+				return err
+			}
+			p.args = append(p.args, oid)
 		}
-		p.args = append(p.args, oid)
+	case "ours", "theirs":
+		if r.Ref != "" {
+			return operationRefusal("conflict_side_with_ref")
+		}
+		p.args = []string{"--literal-pathspecs", "checkout", "--no-recurse-submodules", "--" + r.ConflictSide}
+	default:
+		return operationRefusal("invalid_conflict_side")
 	}
 	p.args = append(append(p.args, "--"), r.Paths...)
+	return nil
+}
+
+// restorePaths writes worktree paths from the selected conflict index stage.
+func (p *operationPlan) restorePaths() error {
+	r := p.request
+	if len(r.Paths) == 0 {
+		return operationRefusal("explicit_paths_required")
+	}
+	if err := validRepositoryPaths(r.Paths, true); err != nil {
+		return err
+	}
+	if r.ConflictSide != "ours" && r.ConflictSide != "theirs" {
+		return operationRefusal("invalid_conflict_side")
+	}
+	if r.Ref != "" {
+		return operationRefusal("conflict_side_with_ref")
+	}
+	p.args = append([]string{"--literal-pathspecs", "restore", "--" + r.ConflictSide, "--worktree", "--"}, r.Paths...)
 	return nil
 }
 

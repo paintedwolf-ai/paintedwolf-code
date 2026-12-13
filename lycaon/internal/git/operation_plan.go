@@ -40,6 +40,8 @@ func planOperation(ctx context.Context, dir string, req OperationRequest) (opera
 		default:
 			err = p.checkout(ctx, dir)
 		}
+	case "restore":
+		err = p.restorePaths()
 	case "merge":
 		err = p.merge(ctx, dir)
 	case "stash":
@@ -128,7 +130,11 @@ func (p *operationPlan) merge(ctx context.Context, dir string) error {
 		if message == "" {
 			message = "Merge " + r.Ref
 		}
-		p.args = []string{"merge", flag, "--no-edit", "--no-autostash"}
+		autostashFlag := "--no-autostash"
+		if r.Autostash {
+			autostashFlag = "--autostash"
+		}
+		p.args = []string{"merge", flag, "--no-edit", autostashFlag}
 		if r.NoCommit {
 			p.args = append(p.args, "--no-commit")
 		}

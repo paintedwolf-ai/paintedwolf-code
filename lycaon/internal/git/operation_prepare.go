@@ -111,7 +111,7 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 		}
 	}
 	_, sequenceKind := sequenceKinds[r.Kind]
-	if len(state.Conflicts) > 0 && !(r.Kind == "merge" && (r.Action == "continue" || r.Action == "abort")) && !(sequenceKind && r.continuing()) && !r.indexOnly() && !(r.Kind == "reset" && r.Mode == "hard") {
+	if len(state.Conflicts) > 0 && !(r.Kind == "merge" && (r.Action == "continue" || r.Action == "abort")) && !(sequenceKind && r.continuing()) && !r.indexOnly() && !r.resolvesConflictSide() && !(r.Kind == "reset" && r.Mode == "hard") {
 		return operationRefusal("unresolved_conflicts", state.Conflicts...)
 	}
 	inProgress, err := sequenceInProgress(repo)
@@ -124,7 +124,7 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 		if inProgress != r.Kind {
 			return operationRefusal("no_" + strings.ReplaceAll(r.Kind, "-", "_") + "_in_progress")
 		}
-	case inProgress != "" && !r.indexOnly() && !(r.Kind == "reset" && r.Mode == "hard"):
+	case inProgress != "" && !r.indexOnly() && !r.resolvesConflictSide() && !(r.Kind == "reset" && r.Mode == "hard"):
 		return operationRefusal("operation_in_progress", inProgress)
 	}
 	return nil
@@ -283,7 +283,7 @@ func (p *preparedOperation) copyLocalChanges(ctx context.Context, repo gitrepo.R
 		recordOperationVisits(ctx, len(tracked))
 		dirty = append(dirty, tracked...)
 	}
-	dirty = uniquePaths(append(dirty, staged...))
+	dirty = uniquePaths(append(append(dirty, staged...), p.result.Before.Conflicts...))
 	for _, path := range dirty {
 		if err := assertOperationParents(repo.Root, path); err != nil {
 			return nil, err
@@ -333,7 +333,7 @@ func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Rep
 	p.result.Diagnostics = string(out)
 	p.result.After = p.result.Before // A failed rehearsal has no live effect.
 	p.result.AfterObserved = true
-	p.result.Status = operationStatus(before, after, code, runErr)
+	p.result.Status = operationStatus(p.request, before, after, code, runErr, false)
 	if runErr != nil {
 		return runErr
 	}
@@ -347,6 +347,13 @@ func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Rep
 	if !p.request.indexOnly() {
 		// Conflicting operations are reviewed too: conflict markers are file effects.
 		candidates := append([]string{}, dirty...)
+		if p.request.resolvesConflictSide() {
+			for _, path := range p.request.Paths {
+				if filepath.Clean(path) != "." {
+					candidates = append(candidates, path)
+				}
+			}
+		}
 		if !p.result.Before.Dirty && len(dirty) == 0 && !after.Dirty {
 			candidates = append(candidates, diffOperationIndexPaths(indexBefore, indexAfter)...)
 		} else {
@@ -374,6 +381,9 @@ func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Rep
 		return err
 	}
 	p.result.Paths = uniquePaths(p.result.Paths)
+	if p.result.Status == "no_op" && len(p.files) > 0 {
+		p.result.Status = "completed"
+	}
 	if !hasOperationAttributes(repo, scratch, p.result.Paths, indexBefore, indexAfter) {
 		return nil
 	}

@@ -33,6 +33,10 @@ type OperationRequest struct {
 	ReinstateIndex   bool
 	// NoCommit stops a started merge before its commit, leaving it active.
 	NoCommit bool
+	// Autostash asks merge to stash local changes before merging and reapply them afterward.
+	Autostash bool
+	// ConflictSide selects an index stage ("ours" or "theirs") for worktree checkout/restore.
+	ConflictSide string
 	// Entries are a "stage" operation's exact index changes.
 	Entries []IndexEntry
 	Review  func(context.Context, []RestoreFile) error
@@ -180,7 +184,7 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 		return result, fmt.Errorf("effect attempted; final Git state unavailable: %w", err)
 	}
 	result.AfterObserved = true
-	result.Status = operationStatus(result.Before, result.After, code, runErr)
+	result.Status = operationStatus(p.request, result.Before, result.After, code, runErr, len(p.files) > 0)
 	if result.Status == "completed" || result.Status == "no_op" || result.Status == "conflicts" {
 		if result.After.Head != p.expectedState.Head || result.After.Branch != p.expectedState.Branch || result.After.MergeHead != p.expectedState.MergeHead || result.After.Stash != p.expectedState.Stash {
 			result.Status = "failed"
@@ -194,14 +198,14 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	return result, nil
 }
 
-func operationStatus(before, after RepositoryState, code int, err error) string {
-	if len(after.Conflicts) > 0 {
+func operationStatus(req OperationRequest, before, after RepositoryState, code int, err error, hasFileEffects bool) string {
+	if !req.resolvesConflictSide() && !req.indexOnly() && len(after.Conflicts) > 0 {
 		return "conflicts"
 	}
 	if err != nil || code != 0 {
 		return "failed"
 	}
-	if reflect.DeepEqual(before, after) {
+	if !hasFileEffects && reflect.DeepEqual(before, after) {
 		return "no_op"
 	}
 	return "completed"
