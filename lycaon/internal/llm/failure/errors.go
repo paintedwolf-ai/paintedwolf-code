@@ -521,8 +521,8 @@ func AsProviderUnreachable(err error) (*ProviderUnreachableError, bool) {
 	return nil, false
 }
 
-// ErrProviderSilent marks delivered requests with no response headers.
-var ErrProviderSilent = errors.New("provider accepted the request and did not answer")
+// ErrProviderSilent marks written requests with no response headers.
+var ErrProviderSilent = errors.New("request was sent and no response headers were received")
 
 // ProviderSilentError identifies delivered work with no response headers.
 type ProviderSilentError struct {

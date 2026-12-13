@@ -427,7 +427,19 @@ func TestRoundTripWaitHooksFinalHeadersBoundary(t *testing.T) {
 		sent103 := make(chan struct{})
 		releaseFinalHeaders := make(chan struct{})
 		releaseBody := make(chan struct{})
+		var releaseFinalOnce, releaseBodyOnce sync.Once
+		unlockFinal := func() { releaseFinalOnce.Do(func() { close(releaseFinalHeaders) }) }
+		unlockBody := func() { releaseBodyOnce.Do(func() { close(releaseBody) }) }
+		var srvWG sync.WaitGroup
+		srvWG.Add(1)
+		defer func() {
+			unlockFinal()
+			unlockBody()
+			_ = ln.Close()
+			srvWG.Wait()
+		}()
 		go func() {
+			defer srvWG.Done()
 			conn, err := ln.Accept()
 			if err != nil {
 				return
@@ -447,7 +459,7 @@ func TestRoundTripWaitHooksFinalHeadersBoundary(t *testing.T) {
 			<-releaseFinalHeaders
 
 			// Send final 200 headers while keeping the body blocked.
-			_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n")
+			_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n")
 			<-releaseBody
 			_, _ = io.WriteString(conn, "done")
 		}()
@@ -494,11 +506,11 @@ func TestRoundTripWaitHooksFinalHeadersBoundary(t *testing.T) {
 			t.Fatalf("interim 103 Early Hints prematurely cleared awaiting_response (cleared=%d)", clearedCount.Load())
 		}
 
-		close(releaseFinalHeaders)
+		unlockFinal()
 		<-clearedCh
 		res := <-resCh
 		if res.err != nil {
-			close(releaseBody)
+			unlockBody()
 			t.Fatalf("client.Do failed: %v", res.err)
 		}
 		defer res.resp.Body.Close()
@@ -506,15 +518,19 @@ func TestRoundTripWaitHooksFinalHeadersBoundary(t *testing.T) {
 			t.Fatalf("wrote=%d cleared=%d, want 1/1 before body bytes arrive", wroteCount.Load(), clearedCount.Load())
 		}
 
-		close(releaseBody)
+		unlockBody()
 		body, err := io.ReadAll(res.resp.Body)
 		if err != nil || string(body) != "done" {
 			t.Fatalf("body=%q err=%v, want done/nil", string(body), err)
 		}
+		_ = res.resp.Body.Close()
+		Retire(client)
 	})
 
 	t.Run("final 503 error headers clear awaiting_response before error body read", func(t *testing.T) {
 		releaseBody := make(chan struct{})
+		var releaseOnce sync.Once
+		unlock := func() { releaseOnce.Do(func() { close(releaseBody) }) }
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.Copy(io.Discard, r.Body)
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -525,7 +541,7 @@ func TestRoundTripWaitHooksFinalHeadersBoundary(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"overloaded"}`))
 		}))
 		defer func() {
-			close(releaseBody)
+			unlock()
 			srv.Close()
 		}()
 
@@ -543,13 +559,20 @@ func TestRoundTripWaitHooksFinalHeadersBoundary(t *testing.T) {
 		if err != nil {
 			t.Fatalf("client.Do failed: %v", err)
 		}
-		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusServiceUnavailable {
+			unlock()
+			_ = resp.Body.Close()
 			t.Fatalf("status = %d, want 503", resp.StatusCode)
 		}
 		if wroteCount.Load() != 1 || clearedCount.Load() != 1 {
+			unlock()
+			_ = resp.Body.Close()
 			t.Fatalf("wrote=%d cleared=%d, want 1/1 immediately on final 503 headers before reading error body", wroteCount.Load(), clearedCount.Load())
 		}
+		unlock()
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		Retire(client)
 	})
 
 	t.Run("late WroteRequest after final headers cannot restore awaiting_response", func(t *testing.T) {
