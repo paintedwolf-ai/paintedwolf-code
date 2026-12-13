@@ -18,7 +18,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A12-opt-help"
+      "comparison_id": "A12-opt-help",
+      "fixture_id": "A12-readtags-full-dsl-suite"
     },
     {
       "canonical": "--help-expression",
@@ -33,7 +34,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A12-opt-help-expr"
+      "comparison_id": "A12-opt-help-expr",
+      "fixture_id": "A12-readtags-full-dsl-suite"
     },
     {
       "canonical": "--version",
@@ -48,7 +50,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A12-opt-version"
+      "comparison_id": "A12-opt-version",
+      "fixture_id": "A12-readtags-full-dsl-suite"
     },
     {
       "canonical": "--list",
@@ -63,7 +66,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A06-opt-list"
+      "comparison_id": "A06-opt-list",
+      "fixture_id": "readtags-list"
     },
     {
       "canonical": "--list-pseudo-tags",
@@ -78,7 +82,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A06-opt-pseudo"
+      "comparison_id": "A06-opt-pseudo",
+      "fixture_id": "readtags-pseudo-D"
     },
     {
       "canonical": "--debug",
@@ -93,7 +98,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A12-opt-debug"
+      "comparison_id": "A12-opt-debug",
+      "fixture_id": "A12-readtags-full-dsl-suite"
     },
     {
       "canonical": "--escape-output",
@@ -108,7 +114,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A06-opt-escape"
+      "comparison_id": "A06-opt-escape",
+      "fixture_id": "A12-readtags-full-dsl-suite"
     },
     {
       "canonical": "--extension-fields",
@@ -123,7 +130,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A06-opt-ext"
+      "comparison_id": "A06-opt-ext",
+      "fixture_id": "readtags-exact-ne"
     },
     {
       "canonical": "--icase-match",
@@ -138,7 +146,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A06-opt-icase"
+      "comparison_id": "A06-opt-icase",
+      "fixture_id": "A12-readtags-full-dsl-suite"
     },
     {
       "canonical": "--line-number",
@@ -153,7 +162,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A06-opt-line"
+      "comparison_id": "A06-opt-line",
+      "fixture_id": "readtags-exact-ne"
     },
     {
       "canonical": "--prefix-match",
@@ -168,7 +178,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A06-opt-prefix"
+      "comparison_id": "A06-opt-prefix",
+      "fixture_id": "readtags-prefix-ne"
     },
     {
       "canonical": "--with-pseudo-tags",
@@ -183,7 +194,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A06-opt-with-pseudo"
+      "comparison_id": "A06-opt-with-pseudo",
+      "fixture_id": "A12-readtags-full-dsl-suite"
     },
     {
       "canonical": "--tag-file",
@@ -198,7 +210,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A06-opt-tag-file"
+      "comparison_id": "A06-opt-tag-file",
+      "fixture_id": "readtags-stdin"
     },
     {
       "canonical": "--override-sort-detection",
@@ -213,7 +226,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A12-opt-sort-override"
+      "comparison_id": "A12-opt-sort-override",
+      "fixture_id": "A12-readtags-full-dsl-suite"
     },
     {
       "canonical": "--canonicalize-input",
@@ -228,7 +242,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A12-opt-canonicalize"
+      "comparison_id": "A12-opt-canonicalize",
+      "fixture_id": "A12-readtags-full-dsl-suite"
     },
     {
       "canonical": "--absolute-input",
@@ -243,7 +258,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A12-opt-absolute"
+      "comparison_id": "A12-opt-absolute",
+      "fixture_id": "A12-readtags-full-dsl-suite"
     },
     {
       "canonical": "--filter",
@@ -258,7 +274,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A12-opt-filter"
+      "comparison_id": "A12-opt-filter",
+      "fixture_id": "readtags-filter-regex"
     },
     {
       "canonical": "--sorter",
@@ -273,7 +290,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A12-opt-sorter"
+      "comparison_id": "A12-opt-sorter",
+      "fixture_id": "readtags-sorter-line-desc"
     },
     {
       "canonical": "--formatter",
@@ -288,7 +306,8 @@
         "read-only"
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
-      "comparison_id": "A12-opt-formatter"
+      "comparison_id": "A12-opt-formatter",
+      "fixture_id": "readtags-formatter-A14"
     },
     {
       "canonical": "--project-tags",
@@ -302,7 +321,8 @@
         "read-only"
       ],
       "upstream_ref": "paintedwolf-indexed-command-search:architecture.md#declarations-and-readtags",
-      "comparison_id": "A07-opt-project-tags"
+      "comparison_id": "A07-opt-project-tags",
+      "fixture_id": "A06-project-tags-attached"
     }
   ],
   "dsl_terms": {
@@ -312,392 +332,448 @@
         "description": "(#/patter/ <string>) -> <boolean>; regular expression matching",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-PATTERN"
+        "comparison_id": "A12-dsl-filter-PATTERN",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "#/PATTERN/i",
         "description": "(#/patter/i <string>) -> <boolean>; in case insensitive way",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-PATTERN_i"
+        "comparison_id": "A12-dsl-filter-PATTERN_i",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "null?",
         "description": "(null? <any>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-null"
+        "comparison_id": "A12-dsl-filter-null",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "begin",
         "description": "(begin <any:0> ... <any:n>) -> <any:n>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-begin"
+        "comparison_id": "A12-dsl-filter-begin",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "begin0",
         "description": "(begin0 <any:0> ... <any:n>) -> <any:0>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-begin0"
+        "comparison_id": "A12-dsl-filter-begin0",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "and",
         "description": "(and <any> ...) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-and"
+        "comparison_id": "A12-dsl-filter-and",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "or",
         "description": "(or <any> ...) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-or"
+        "comparison_id": "A12-dsl-filter-or",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "if",
         "description": "(if <any:cond> <any:true> <any:false>) -> <any:true>|<any:false>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-if"
+        "comparison_id": "A12-dsl-filter-if",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "cond",
         "description": "(cond (<any:cond0> ... <any:expr0>) ... (<any:condN> ... <any:exprN>)) -> <any:exprI>|false",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-cond"
+        "comparison_id": "A12-dsl-filter-cond",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "not",
         "description": "(not <any>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-not"
+        "comparison_id": "A12-dsl-filter-not",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "eq?",
         "description": "(eq? <any> <any>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-eq"
+        "comparison_id": "A12-dsl-filter-eq",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "<",
         "description": "(< <integer> <integer>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-op"
+        "comparison_id": "A12-dsl-filter-op",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": ">",
         "description": "(> <integer> <integer>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-op"
+        "comparison_id": "A12-dsl-filter-op",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "<=",
         "description": "(<= <integer> <integer>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-op"
+        "comparison_id": "A12-dsl-filter-op",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": ">=",
         "description": "(>= <integer> <integer>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-op"
+        "comparison_id": "A12-dsl-filter-op",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "prefix?",
         "description": "(prefix? <string:target> <string:prefix>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-prefix"
+        "comparison_id": "A12-dsl-filter-prefix",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "suffix?",
         "description": "(suffix? <string:target> <string:suffix>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-suffix"
+        "comparison_id": "A12-dsl-filter-suffix",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "substr?",
         "description": "(substr? <string:target> <string:substr>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-substr"
+        "comparison_id": "A12-dsl-filter-substr",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "member",
         "description": "(member <any> <list>) -> #f|<list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-member"
+        "comparison_id": "A12-dsl-filter-member",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "downcase",
         "description": "(downcase <string>|<list>) -> <string>|<list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-downcase"
+        "comparison_id": "A12-dsl-filter-downcase",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "upcase",
         "description": "(upcase <string>|<list>) -> <string>|<list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-upcase"
+        "comparison_id": "A12-dsl-filter-upcase",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "tr",
         "description": "(tr <string:target> <string:c0c1>) -> <string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-tr"
+        "comparison_id": "A12-dsl-filter-tr",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "length",
         "description": "(length <string>) -> <integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-length"
+        "comparison_id": "A12-dsl-filter-length",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "+",
         "description": "(+ <integer> <integer>) -> <integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-op"
+        "comparison_id": "A12-dsl-filter-op",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "-",
         "description": "(- <integer> <integer>) -> <integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-op"
+        "comparison_id": "A12-dsl-filter-op",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "concat",
         "description": "(concat <string> ...) -> <string>; an alias for string-append",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-concat"
+        "comparison_id": "A12-dsl-filter-concat",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "string-append",
         "description": "(string-append <string> ...) -> <string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-string_append"
+        "comparison_id": "A12-dsl-filter-string_append",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "string->regexp",
         "description": "((string->regexp <string:pattern>) <string:target>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-string_regexp"
+        "comparison_id": "A12-dsl-filter-string_regexp",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "regexp-quote",
         "description": "(regexp-quote <string>) -> <string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-regexp_quote"
+        "comparison_id": "A12-dsl-filter-regexp_quote",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "print",
         "description": "(print OBJ) -> OBJ",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-print"
+        "comparison_id": "A12-dsl-filter-print",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "printX",
         "description": "(printX EXPR) -> EXPR; do the same as `print' but this works before evaluating",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-printX"
+        "comparison_id": "A12-dsl-filter-printX",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "true",
         "description": "-> #t",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-true"
+        "comparison_id": "A12-dsl-filter-true",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "false",
         "description": "-> #f",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-false"
+        "comparison_id": "A12-dsl-filter-false",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "nil",
         "description": "-> ()",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-nil"
+        "comparison_id": "A12-dsl-filter-nil",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$",
         "description": "($ <string:field>) -> <string>|#f",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-op"
+        "comparison_id": "A12-dsl-filter-op",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$name",
         "description": "-> <string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-name"
+        "comparison_id": "A12-dsl-filter-name",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$input",
         "description": "-> <string>; input file name",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-input"
+        "comparison_id": "A12-dsl-filter-input",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$pattern",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-pattern"
+        "comparison_id": "A12-dsl-filter-pattern",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$line",
         "description": "-> #f|<integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-line"
+        "comparison_id": "A12-dsl-filter-line",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$access",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-access"
+        "comparison_id": "A12-dsl-filter-access",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$end",
         "description": "-> #f|<integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-end"
+        "comparison_id": "A12-dsl-filter-end",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$extras",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-extras"
+        "comparison_id": "A12-dsl-filter-extras",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$file",
         "description": "-> <boolean>; whether the scope is limited in the file or not.",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-file"
+        "comparison_id": "A12-dsl-filter-file",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$inherits",
         "description": "-> <list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-inherits"
+        "comparison_id": "A12-dsl-filter-inherits",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$nth",
         "description": "-> #f|<integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-nth"
+        "comparison_id": "A12-dsl-filter-nth",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$kind",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-kind"
+        "comparison_id": "A12-dsl-filter-kind",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$language",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-language"
+        "comparison_id": "A12-dsl-filter-language",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$scope",
         "description": "-> #f|<string>; $scope-kind:$scope-name",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-scope"
+        "comparison_id": "A12-dsl-filter-scope",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$scope-kind",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-scope_kind"
+        "comparison_id": "A12-dsl-filter-scope_kind",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$scope-name",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-scope_name"
+        "comparison_id": "A12-dsl-filter-scope_name",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$signature",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-signature"
+        "comparison_id": "A12-dsl-filter-signature",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$typeref",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-typeref"
+        "comparison_id": "A12-dsl-filter-typeref",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$typeref-kind",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-typeref_kind"
+        "comparison_id": "A12-dsl-filter-typeref_kind",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$typeref-name",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-typeref_name"
+        "comparison_id": "A12-dsl-filter-typeref_name",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$roles",
         "description": "-> <list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-roles"
+        "comparison_id": "A12-dsl-filter-roles",
+        "fixture_id": "readtags-filter-regex"
       },
       {
         "term": "$xpath",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
-        "comparison_id": "A12-dsl-filter-xpath"
+        "comparison_id": "A12-dsl-filter-xpath",
+        "fixture_id": "readtags-filter-regex"
       }
     ],
     "sorter": [
@@ -706,567 +782,648 @@
         "description": "(#/patter/ <string>) -> <boolean>; regular expression matching",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-PATTERN"
+        "comparison_id": "A12-dsl-sorter-PATTERN",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "#/PATTERN/i",
         "description": "(#/patter/i <string>) -> <boolean>; in case insensitive way",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-PATTERN_i"
+        "comparison_id": "A12-dsl-sorter-PATTERN_i",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "null?",
         "description": "(null? <any>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-null"
+        "comparison_id": "A12-dsl-sorter-null",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "begin",
         "description": "(begin <any:0> ... <any:n>) -> <any:n>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-begin"
+        "comparison_id": "A12-dsl-sorter-begin",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "begin0",
         "description": "(begin0 <any:0> ... <any:n>) -> <any:0>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-begin0"
+        "comparison_id": "A12-dsl-sorter-begin0",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "and",
         "description": "(and <any> ...) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-and"
+        "comparison_id": "A12-dsl-sorter-and",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "or",
         "description": "(or <any> ...) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-or"
+        "comparison_id": "A12-dsl-sorter-or",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "if",
         "description": "(if <any:cond> <any:true> <any:false>) -> <any:true>|<any:false>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-if"
+        "comparison_id": "A12-dsl-sorter-if",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "cond",
         "description": "(cond (<any:cond0> ... <any:expr0>) ... (<any:condN> ... <any:exprN>)) -> <any:exprI>|false",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-cond"
+        "comparison_id": "A12-dsl-sorter-cond",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "not",
         "description": "(not <any>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-not"
+        "comparison_id": "A12-dsl-sorter-not",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "eq?",
         "description": "(eq? <any> <any>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-eq"
+        "comparison_id": "A12-dsl-sorter-eq",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "<",
         "description": "(< <integer> <integer>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-op"
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": ">",
         "description": "(> <integer> <integer>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-op"
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "<=",
         "description": "(<= <integer> <integer>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-op"
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": ">=",
         "description": "(>= <integer> <integer>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-op"
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "prefix?",
         "description": "(prefix? <string:target> <string:prefix>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-prefix"
+        "comparison_id": "A12-dsl-sorter-prefix",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "suffix?",
         "description": "(suffix? <string:target> <string:suffix>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-suffix"
+        "comparison_id": "A12-dsl-sorter-suffix",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "substr?",
         "description": "(substr? <string:target> <string:substr>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-substr"
+        "comparison_id": "A12-dsl-sorter-substr",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "member",
         "description": "(member <any> <list>) -> #f|<list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-member"
+        "comparison_id": "A12-dsl-sorter-member",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "downcase",
         "description": "(downcase <string>|<list>) -> <string>|<list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-downcase"
+        "comparison_id": "A12-dsl-sorter-downcase",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "upcase",
         "description": "(upcase <string>|<list>) -> <string>|<list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-upcase"
+        "comparison_id": "A12-dsl-sorter-upcase",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "tr",
         "description": "(tr <string:target> <string:c0c1>) -> <string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-tr"
+        "comparison_id": "A12-dsl-sorter-tr",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "length",
         "description": "(length <string>) -> <integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-length"
+        "comparison_id": "A12-dsl-sorter-length",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "+",
         "description": "(+ <integer> <integer>) -> <integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-op"
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "-",
         "description": "(- <integer> <integer>) -> <integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-op"
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "concat",
         "description": "(concat <string> ...) -> <string>; an alias for string-append",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-concat"
+        "comparison_id": "A12-dsl-sorter-concat",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "string-append",
         "description": "(string-append <string> ...) -> <string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-string_append"
+        "comparison_id": "A12-dsl-sorter-string_append",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "string->regexp",
         "description": "((string->regexp <string:pattern>) <string:target>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-string_regexp"
+        "comparison_id": "A12-dsl-sorter-string_regexp",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "regexp-quote",
         "description": "(regexp-quote <string>) -> <string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-regexp_quote"
+        "comparison_id": "A12-dsl-sorter-regexp_quote",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "print",
         "description": "(print OBJ) -> OBJ",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-print"
+        "comparison_id": "A12-dsl-sorter-print",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "printX",
         "description": "(printX EXPR) -> EXPR; do the same as `print' but this works before evaluating",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-printX"
+        "comparison_id": "A12-dsl-sorter-printX",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "true",
         "description": "-> #t",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-true"
+        "comparison_id": "A12-dsl-sorter-true",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "false",
         "description": "-> #f",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-false"
+        "comparison_id": "A12-dsl-sorter-false",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "nil",
         "description": "-> ()",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-nil"
+        "comparison_id": "A12-dsl-sorter-nil",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$",
         "description": "($ <string:field>) -> <string>|#f",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-op"
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$name",
         "description": "-> <string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-name"
+        "comparison_id": "A12-dsl-sorter-name",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$input",
         "description": "-> <string>; input file name",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-input"
+        "comparison_id": "A12-dsl-sorter-input",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$pattern",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-pattern"
+        "comparison_id": "A12-dsl-sorter-pattern",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$line",
         "description": "-> #f|<integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-line"
+        "comparison_id": "A12-dsl-sorter-line",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$access",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-access"
+        "comparison_id": "A12-dsl-sorter-access",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$end",
         "description": "-> #f|<integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-end"
+        "comparison_id": "A12-dsl-sorter-end",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$extras",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-extras"
+        "comparison_id": "A12-dsl-sorter-extras",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$file",
         "description": "-> <boolean>; whether the scope is limited in the file or not.",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-file"
+        "comparison_id": "A12-dsl-sorter-file",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$inherits",
         "description": "-> <list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-inherits"
+        "comparison_id": "A12-dsl-sorter-inherits",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$nth",
         "description": "-> #f|<integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-nth"
+        "comparison_id": "A12-dsl-sorter-nth",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$kind",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-kind"
+        "comparison_id": "A12-dsl-sorter-kind",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$language",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-language"
+        "comparison_id": "A12-dsl-sorter-language",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$scope",
         "description": "-> #f|<string>; $scope-kind:$scope-name",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-scope"
+        "comparison_id": "A12-dsl-sorter-scope",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$scope-kind",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-scope_kind"
+        "comparison_id": "A12-dsl-sorter-scope_kind",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$scope-name",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-scope_name"
+        "comparison_id": "A12-dsl-sorter-scope_name",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$signature",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-signature"
+        "comparison_id": "A12-dsl-sorter-signature",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$typeref",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-typeref"
+        "comparison_id": "A12-dsl-sorter-typeref",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$typeref-kind",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-typeref_kind"
+        "comparison_id": "A12-dsl-sorter-typeref_kind",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$typeref-name",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-typeref_name"
+        "comparison_id": "A12-dsl-sorter-typeref_name",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$roles",
         "description": "-> <list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-roles"
+        "comparison_id": "A12-dsl-sorter-roles",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "$xpath",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-xpath"
+        "comparison_id": "A12-dsl-sorter-xpath",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "<>",
         "description": "(<> <any:a> <any:b>) -> -1|0|1; compare a b. The types of a and b must be the same.",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-op"
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "*-",
         "description": "(*- <interger:n>) -> -<integer:n>; filp the result of comparison.",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-op"
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "<or>",
         "description": "(<or> <any> ...) -> -1|0|1; evaluate arguments left to right till one of them returns -1 or 1.",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-or"
+        "comparison_id": "A12-dsl-sorter-or",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&",
         "description": "(& <string:field>) -> <string>|#f",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-op"
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&name",
         "description": "-> <string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-name"
+        "comparison_id": "A12-dsl-sorter-name",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&input",
         "description": "-> <string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-input"
+        "comparison_id": "A12-dsl-sorter-input",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&pattern",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-pattern"
+        "comparison_id": "A12-dsl-sorter-pattern",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&line",
         "description": "-> #f|<integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-line"
+        "comparison_id": "A12-dsl-sorter-line",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&access",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-access"
+        "comparison_id": "A12-dsl-sorter-access",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&end",
         "description": "-> #f|<integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-end"
+        "comparison_id": "A12-dsl-sorter-end",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&extras",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-extras"
+        "comparison_id": "A12-dsl-sorter-extras",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&file",
         "description": "-> <boolean>; whether the scope is limited in the file or not.",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-file"
+        "comparison_id": "A12-dsl-sorter-file",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&inherits",
         "description": "-> <list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-inherits"
+        "comparison_id": "A12-dsl-sorter-inherits",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&kind",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-kind"
+        "comparison_id": "A12-dsl-sorter-kind",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&language",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-language"
+        "comparison_id": "A12-dsl-sorter-language",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&nth",
         "description": "-> #f|<integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-nth"
+        "comparison_id": "A12-dsl-sorter-nth",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&scope",
         "description": "-> #f|<string>; $scope-kind:$scope-name",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-scope"
+        "comparison_id": "A12-dsl-sorter-scope",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&scope-kind",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-scope_kind"
+        "comparison_id": "A12-dsl-sorter-scope_kind",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&scope-name",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-scope_name"
+        "comparison_id": "A12-dsl-sorter-scope_name",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&signature",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-signature"
+        "comparison_id": "A12-dsl-sorter-signature",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&typeref",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-typeref"
+        "comparison_id": "A12-dsl-sorter-typeref",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&typeref-kind",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-typeref_kind"
+        "comparison_id": "A12-dsl-sorter-typeref_kind",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&typeref-name",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-typeref_name"
+        "comparison_id": "A12-dsl-sorter-typeref_name",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&roles",
         "description": "-> <list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-roles"
+        "comparison_id": "A12-dsl-sorter-roles",
+        "fixture_id": "readtags-sorter-line-desc"
       },
       {
         "term": "&xpath",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
-        "comparison_id": "A12-dsl-sorter-xpath"
+        "comparison_id": "A12-dsl-sorter-xpath",
+        "fixture_id": "readtags-sorter-line-desc"
       }
     ],
     "formatter": [
@@ -1275,399 +1432,456 @@
         "description": "(#/patter/ <string>) -> <boolean>; regular expression matching",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-PATTERN"
+        "comparison_id": "A12-dsl-formatter-PATTERN",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "#/PATTERN/i",
         "description": "(#/patter/i <string>) -> <boolean>; in case insensitive way",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-PATTERN_i"
+        "comparison_id": "A12-dsl-formatter-PATTERN_i",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "null?",
         "description": "(null? <any>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-null"
+        "comparison_id": "A12-dsl-formatter-null",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "begin",
         "description": "(begin <any:0> ... <any:n>) -> <any:n>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-begin"
+        "comparison_id": "A12-dsl-formatter-begin",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "begin0",
         "description": "(begin0 <any:0> ... <any:n>) -> <any:0>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-begin0"
+        "comparison_id": "A12-dsl-formatter-begin0",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "and",
         "description": "(and <any> ...) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-and"
+        "comparison_id": "A12-dsl-formatter-and",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "or",
         "description": "(or <any> ...) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-or"
+        "comparison_id": "A12-dsl-formatter-or",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "if",
         "description": "(if <any:cond> <any:true> <any:false>) -> <any:true>|<any:false>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-if"
+        "comparison_id": "A12-dsl-formatter-if",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "cond",
         "description": "(cond (<any:cond0> ... <any:expr0>) ... (<any:condN> ... <any:exprN>)) -> <any:exprI>|false",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-cond"
+        "comparison_id": "A12-dsl-formatter-cond",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "not",
         "description": "(not <any>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-not"
+        "comparison_id": "A12-dsl-formatter-not",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "eq?",
         "description": "(eq? <any> <any>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-eq"
+        "comparison_id": "A12-dsl-formatter-eq",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "<",
         "description": "(< <integer> <integer>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-op"
+        "comparison_id": "A12-dsl-formatter-op",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": ">",
         "description": "(> <integer> <integer>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-op"
+        "comparison_id": "A12-dsl-formatter-op",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "<=",
         "description": "(<= <integer> <integer>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-op"
+        "comparison_id": "A12-dsl-formatter-op",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": ">=",
         "description": "(>= <integer> <integer>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-op"
+        "comparison_id": "A12-dsl-formatter-op",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "prefix?",
         "description": "(prefix? <string:target> <string:prefix>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-prefix"
+        "comparison_id": "A12-dsl-formatter-prefix",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "suffix?",
         "description": "(suffix? <string:target> <string:suffix>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-suffix"
+        "comparison_id": "A12-dsl-formatter-suffix",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "substr?",
         "description": "(substr? <string:target> <string:substr>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-substr"
+        "comparison_id": "A12-dsl-formatter-substr",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "member",
         "description": "(member <any> <list>) -> #f|<list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-member"
+        "comparison_id": "A12-dsl-formatter-member",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "downcase",
         "description": "(downcase <string>|<list>) -> <string>|<list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-downcase"
+        "comparison_id": "A12-dsl-formatter-downcase",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "upcase",
         "description": "(upcase <string>|<list>) -> <string>|<list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-upcase"
+        "comparison_id": "A12-dsl-formatter-upcase",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "tr",
         "description": "(tr <string:target> <string:c0c1>) -> <string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-tr"
+        "comparison_id": "A12-dsl-formatter-tr",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "length",
         "description": "(length <string>) -> <integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-length"
+        "comparison_id": "A12-dsl-formatter-length",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "+",
         "description": "(+ <integer> <integer>) -> <integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-op"
+        "comparison_id": "A12-dsl-formatter-op",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "-",
         "description": "(- <integer> <integer>) -> <integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-op"
+        "comparison_id": "A12-dsl-formatter-op",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "concat",
         "description": "(concat <string> ...) -> <string>; an alias for string-append",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-concat"
+        "comparison_id": "A12-dsl-formatter-concat",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "string-append",
         "description": "(string-append <string> ...) -> <string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-string_append"
+        "comparison_id": "A12-dsl-formatter-string_append",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "string->regexp",
         "description": "((string->regexp <string:pattern>) <string:target>) -> <boolean>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-string_regexp"
+        "comparison_id": "A12-dsl-formatter-string_regexp",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "regexp-quote",
         "description": "(regexp-quote <string>) -> <string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-regexp_quote"
+        "comparison_id": "A12-dsl-formatter-regexp_quote",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "print",
         "description": "(print OBJ) -> OBJ",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-print"
+        "comparison_id": "A12-dsl-formatter-print",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "printX",
         "description": "(printX EXPR) -> EXPR; do the same as `print' but this works before evaluating",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-printX"
+        "comparison_id": "A12-dsl-formatter-printX",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "true",
         "description": "-> #t",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-true"
+        "comparison_id": "A12-dsl-formatter-true",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "false",
         "description": "-> #f",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-false"
+        "comparison_id": "A12-dsl-formatter-false",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "nil",
         "description": "-> ()",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-nil"
+        "comparison_id": "A12-dsl-formatter-nil",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$",
         "description": "($ <string:field>) -> <string>|#f",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-op"
+        "comparison_id": "A12-dsl-formatter-op",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$name",
         "description": "-> <string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-name"
+        "comparison_id": "A12-dsl-formatter-name",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$input",
         "description": "-> <string>; input file name",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-input"
+        "comparison_id": "A12-dsl-formatter-input",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$pattern",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-pattern"
+        "comparison_id": "A12-dsl-formatter-pattern",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$line",
         "description": "-> #f|<integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-line"
+        "comparison_id": "A12-dsl-formatter-line",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$access",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-access"
+        "comparison_id": "A12-dsl-formatter-access",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$end",
         "description": "-> #f|<integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-end"
+        "comparison_id": "A12-dsl-formatter-end",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$extras",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-extras"
+        "comparison_id": "A12-dsl-formatter-extras",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$file",
         "description": "-> <boolean>; whether the scope is limited in the file or not.",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-file"
+        "comparison_id": "A12-dsl-formatter-file",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$inherits",
         "description": "-> <list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-inherits"
+        "comparison_id": "A12-dsl-formatter-inherits",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$nth",
         "description": "-> #f|<integer>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-nth"
+        "comparison_id": "A12-dsl-formatter-nth",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$kind",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-kind"
+        "comparison_id": "A12-dsl-formatter-kind",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$language",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-language"
+        "comparison_id": "A12-dsl-formatter-language",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$scope",
         "description": "-> #f|<string>; $scope-kind:$scope-name",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-scope"
+        "comparison_id": "A12-dsl-formatter-scope",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$scope-kind",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-scope_kind"
+        "comparison_id": "A12-dsl-formatter-scope_kind",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$scope-name",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-scope_name"
+        "comparison_id": "A12-dsl-formatter-scope_name",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$signature",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-signature"
+        "comparison_id": "A12-dsl-formatter-signature",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$typeref",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-typeref"
+        "comparison_id": "A12-dsl-formatter-typeref",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$typeref-kind",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-typeref_kind"
+        "comparison_id": "A12-dsl-formatter-typeref_kind",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$typeref-name",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-typeref_name"
+        "comparison_id": "A12-dsl-formatter-typeref_name",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$roles",
         "description": "-> <list>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-roles"
+        "comparison_id": "A12-dsl-formatter-roles",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "$xpath",
         "description": "-> #f|<string>",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-xpath"
+        "comparison_id": "A12-dsl-formatter-xpath",
+        "fixture_id": "readtags-formatter-A14"
       },
       {
         "term": "list",
         "description": "(list <any> ...) -> (<any> ...)",
         "owner": "IS07",
         "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
-        "comparison_id": "A12-dsl-formatter-list"
+        "comparison_id": "A12-dsl-formatter-list",
+        "fixture_id": "readtags-formatter-A14"
       }
     ]
   },

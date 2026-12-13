@@ -303,35 +303,6 @@ func (r *IndexReader) Close() error {
 	return err
 }
 
-// StorageFiles returns the backing SQLite index database and structural checkpoint paths.
-func (r *IndexReader) StorageFiles() (indexDB, structureFile string) {
-	if r == nil || r.store == nil {
-		return "", ""
-	}
-	return r.store.file, r.store.structureFile
-}
-
-// SchemaObjects returns all table and index names present in the backing SQLite schema.
-func (r *IndexReader) SchemaObjects(ctx context.Context) ([]string, error) {
-	if r == nil || r.tx == nil {
-		return nil, errors.New("index reader is closed")
-	}
-	rows, err := r.tx.QueryContext(ctx, `SELECT type || ':' || name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var item string
-		if err := rows.Scan(&item); err != nil {
-			return nil, err
-		}
-		out = append(out, item)
-	}
-	return out, rows.Err()
-}
-
 // IndexStatus reads publication metadata without opening a reader.
 func (c *TreeStores) IndexStatus(ctx context.Context, projectID string, root Root) (TreeStatus, error) {
 	s, err := c.indexStore(ctx, projectID, root)
@@ -339,16 +310,6 @@ func (c *TreeStores) IndexStatus(ctx context.Context, projectID string, root Roo
 		return TreeStatus{}, err
 	}
 	return openStore(ctx, s, 0, c.broker)
-}
-
-// IndexStoragePaths resolves the backing SQLite index database and structural
-// checkpoint paths for a root without starting a background discovery pass.
-func (c *TreeStores) IndexStoragePaths(ctx context.Context, projectID string, root Root) (indexDB, structureFile string, err error) {
-	s, err := c.indexStore(ctx, projectID, root)
-	if err != nil {
-		return "", "", err
-	}
-	return s.file, s.structureFile, nil
 }
 
 // RootFiles is what a root's index knows about its file population.

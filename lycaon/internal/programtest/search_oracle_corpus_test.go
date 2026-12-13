@@ -112,9 +112,22 @@ func TestCompatibilityInventoriesFrozenAndComplete(t *testing.T) {
 	if len(oracles.Oracles) < 20 {
 		t.Fatalf("expected pinned upstream oracle cases, got %d", len(oracles.Oracles))
 	}
-	for _, o := range oracles.Oracles {
-		if o.Source != "upstream_oracle" || o.Gate == "" || o.Command == "" {
-			t.Fatalf("invalid oracle case: %+v", o)
-		}
+	matrix, err := LoadAcceptanceMatrix()
+	testutil.FailErr(t, "load acceptance matrix", err)
+	testutil.FailErr(t, "validate inventory-to-fixture coverage", ValidateInventoryCoverage(fzfInv, rtInv, oracles, matrix))
+
+	// Negative control 1: dropping a referenced fixture MUST fail validation.
+	dropped := oracles
+	dropped.Oracles = append([]UpstreamOracleCase(nil), oracles.Oracles[1:]...)
+	if err := ValidateInventoryCoverage(fzfInv, rtInv, dropped, matrix); err == nil {
+		t.Fatal("expected ValidateInventoryCoverage to fail when a referenced oracle fixture is dropped")
+	}
+
+	// Negative control 2: corrupting an oracle stdout_sha256 digest MUST fail validation.
+	corrupted := oracles
+	corrupted.Oracles = append([]UpstreamOracleCase(nil), oracles.Oracles...)
+	corrupted.Oracles[0].StdoutSHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
+	if err := ValidateInventoryCoverage(fzfInv, rtInv, corrupted, matrix); err == nil {
+		t.Fatal("expected ValidateInventoryCoverage to fail when an oracle stdout_sha256 is corrupted")
 	}
 }

@@ -306,6 +306,7 @@ type CompatibilityFlagEntry struct {
 	Modes        []string `json:"modes"`
 	UpstreamRef  string   `json:"upstream_ref"`
 	ComparisonID string   `json:"comparison_id"`
+	FixtureID    string   `json:"fixture_id"`
 }
 
 // HostPolicyDifference records a host-boundary difference with paired allowed/denied fixtures.
@@ -339,6 +340,7 @@ type ReadtagsDSLTerm struct {
 	Owner        string `json:"owner"`
 	UpstreamRef  string `json:"upstream_ref"`
 	ComparisonID string `json:"comparison_id"`
+	FixtureID    string `json:"fixture_id"`
 }
 
 // ReadtagsInventory is the frozen machine-readable readtags v6.2.0 compatibility inventory.
@@ -398,6 +400,135 @@ func LoadReadtagsInventory() (ReadtagsInventory, error) {
 		return ReadtagsInventory{}, err
 	}
 	return inv, nil
+}
+
+// AcceptanceGateEntry records one A01-A14 acceptance gate and its fixture IDs.
+type AcceptanceGateEntry struct {
+	ID       string   `json:"id"`
+	Title    string   `json:"title"`
+	Owner    string   `json:"owner"`
+	Suite    string   `json:"suite"`
+	Fixtures []string `json:"fixtures"`
+}
+
+// HostFixtureEntry records one host-owned fixture referenced by the matrix or inventories.
+type HostFixtureEntry struct {
+	ID     string `json:"id"`
+	Gate   string `json:"gate"`
+	Kind   string `json:"kind"`
+	Owner  string `json:"owner"`
+	Runner string `json:"runner"`
+}
+
+// AcceptanceMatrix holds the A01-A14 gate-to-fixture mapping frozen in IS01.
+type AcceptanceMatrix struct {
+	SchemaVersion string                `json:"schema_version"`
+	Gates         []AcceptanceGateEntry `json:"gates"`
+	HostFixtures  []HostFixtureEntry    `json:"host_fixtures"`
+}
+
+// LoadAcceptanceMatrix loads the frozen A01-A14 acceptance matrix.
+func LoadAcceptanceMatrix() (AcceptanceMatrix, error) {
+	raw, err := compatibilityInventoryFS.ReadFile("testdata/compatibility-inventory/acceptance-matrix-v1.json")
+	if err != nil {
+		return AcceptanceMatrix{}, err
+	}
+	var m AcceptanceMatrix
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return AcceptanceMatrix{}, err
+	}
+	return m, nil
+}
+
+// ValidateInventoryCoverage enforces referential integrity across fzf/readtags
+// inventories, upstream oracles (including exact stdout SHA-256 verification),
+// and the A01-A14 acceptance matrix.
+func ValidateInventoryCoverage(fzf FzfInventory, rt ReadtagsInventory, oracles UpstreamOracleSuite, matrix AcceptanceMatrix) error {
+	knownFixtures := make(map[string]struct{}, len(oracles.Oracles)+len(matrix.HostFixtures))
+	for _, o := range oracles.Oracles {
+		if o.ID == "" || o.Gate == "" || o.Source != "upstream_oracle" {
+			return fmt.Errorf("invalid oracle entry: %+v", o)
+		}
+		rawOut, err := hex.DecodeString(o.StdoutHex)
+		if err != nil {
+			return fmt.Errorf("oracle %s invalid stdout_hex: %w", o.ID, err)
+		}
+		sum := sha256.Sum256(rawOut)
+		if hex.EncodeToString(sum[:]) != o.StdoutSHA256 {
+			return fmt.Errorf("oracle %s stdout_sha256 mismatch: got %s, computed %x", o.ID, o.StdoutSHA256, sum)
+		}
+		knownFixtures[o.ID] = struct{}{}
+	}
+	for _, hf := range matrix.HostFixtures {
+		if hf.ID == "" || hf.Gate == "" || hf.Runner == "" {
+			return fmt.Errorf("invalid host fixture: %+v", hf)
+		}
+		knownFixtures[hf.ID] = struct{}{}
+	}
+
+	requireFixture := func(owner, fid string) error {
+		if fid == "" {
+			return fmt.Errorf("%s missing fixture_id", owner)
+		}
+		if _, ok := knownFixtures[fid]; !ok {
+			return fmt.Errorf("%s references unknown fixture_id %q", owner, fid)
+		}
+		return nil
+	}
+
+	seenGates := make(map[string]bool, 14)
+	for _, g := range matrix.Gates {
+		if len(g.Fixtures) == 0 {
+			return fmt.Errorf("gate %s has no fixtures", g.ID)
+		}
+		for _, fid := range g.Fixtures {
+			if err := requireFixture("gate:"+g.ID, fid); err != nil {
+				return err
+			}
+		}
+		seenGates[g.ID] = true
+	}
+	for i := 1; i <= 14; i++ {
+		gid := fmt.Sprintf("A%02d", i)
+		if !seenGates[gid] {
+			return fmt.Errorf("acceptance matrix missing required gate %s", gid)
+		}
+	}
+
+	for _, f := range fzf.Flags {
+		if err := requireFixture("fzf:"+f.Canonical, f.FixtureID); err != nil {
+			return err
+		}
+	}
+	for _, p := range fzf.HostPolicyDifferences {
+		if err := requireFixture("fzf-policy:"+p.ID+":allowed", p.AllowedFixture); err != nil {
+			return err
+		}
+		if err := requireFixture("fzf-policy:"+p.ID+":denied", p.DeniedFixture); err != nil {
+			return err
+		}
+	}
+	for _, opt := range rt.Options {
+		if err := requireFixture("readtags:"+opt.Canonical, opt.FixtureID); err != nil {
+			return err
+		}
+	}
+	for kind, terms := range rt.DSLTerms {
+		for _, term := range terms {
+			if err := requireFixture("readtags-dsl:"+kind+":"+term.Term, term.FixtureID); err != nil {
+				return err
+			}
+		}
+	}
+	for _, p := range rt.HostPolicyDifferences {
+		if err := requireFixture("readtags-policy:"+p.ID+":allowed", p.AllowedFixture); err != nil {
+			return err
+		}
+		if err := requireFixture("readtags-policy:"+p.ID+":denied", p.DeniedFixture); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // LoadUpstreamOracles loads the frozen upstream reference oracle cases.

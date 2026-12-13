@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -12,8 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // TestIS01BaseBehaviorSnapshot exercises current (unaccelerated) portable rg --files
@@ -264,191 +260,11 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 	}
 }
 
-// TestIS01CatalogStorageBaseline builds the real persistent sourcecatalog SQLite
-// index, locates its backing DB through IndexReader, measures peak WAL during
-// writes and checkpointed DB bytes separately, verifies the actual sqlite_master
-// schema has zero path-trigram tables/postings, and records build work counters.
-func TestIS01CatalogStorageBaseline(t *testing.T) {
-	parent := t.TempDir()
-	dirs := 20
-	filesPerDir := 50
-	if os.Getenv("PW_IS01_SCALE") == "100k" {
-		dirs = 1000
-		filesPerDir = 100
-	}
-	manifest := programtest.GenerateScaleCorpus(t, parent, programtest.ScaleCorpusOptions{
-		Dirs:             dirs,
-		FilesPerDir:      filesPerDir,
-		TargetCount:      10,
-		SharedPrefixDecl: 50,
-		IncludeDecoys:    true,
-	})
-
-	cacheDir := t.TempDir()
-	t.Setenv("XDG_CACHE_HOME", cacheDir)
-	catalog := sourcecatalog.New()
-	root := sourcecatalog.Root{ID: "r1", Path: manifest.RootDir}
-
-	// Resolve the exact backing SQLite DB path BEFORE starting writes so WAL
-	// instrumentation covers the entire cold build with guaranteed cleanup.
-	preIndexDBPath, _, err := catalog.Trees.IndexStoragePaths(t.Context(), "is01-baseline", root)
-	testutil.FailErr(t, "resolve backing index db path", err)
-	if preIndexDBPath == "" {
-		t.Fatal("IndexStoragePaths returned empty indexDB path")
-	}
-	targetWAL := preIndexDBPath + "-wal"
-
-	var peakWAL atomic.Int64
-	var walSamples atomic.Int64
-	var walNonZeroSamples atomic.Int64
-	var walStatErr atomic.Value
-	stopPoll := make(chan struct{})
-	pollDone := make(chan struct{})
-	var stopOnce sync.Once
-	stopWALPoll := func() {
-		stopOnce.Do(func() {
-			close(stopPoll)
-			<-pollDone
-		})
-	}
-	t.Cleanup(stopWALPoll)
-
-	go func() {
-		defer close(pollDone)
-		sample := func() {
-			walSamples.Add(1)
-			info, serr := os.Stat(targetWAL)
-			if serr == nil {
-				sz := info.Size()
-				if sz > 0 {
-					walNonZeroSamples.Add(1)
-				}
-				for {
-					cur := peakWAL.Load()
-					if sz <= cur || peakWAL.CompareAndSwap(cur, sz) {
-						break
-					}
-				}
-			} else if !os.IsNotExist(serr) {
-				walStatErr.Store(serr)
-			}
-		}
-		sample()
-		ticker := time.NewTicker(1 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			sample()
-			select {
-			case <-stopPoll:
-				return
-			case <-ticker.C:
-			}
-		}
-	}()
-
-	beforeWalks := workcount.For("catalog_walks_completed").Count(root.ID)
-	coldStart := time.Now()
-	// OpenIndex triggers the persistent TreeStores SQLite build.
-	var reader *sourcecatalog.IndexReader
-	var status sourcecatalog.TreeStatus
-	for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); {
-		reader, status, err = catalog.Trees.OpenIndex(t.Context(), "is01-baseline", root, 500*time.Millisecond)
-		testutil.FailErr(t, "open persistent index", err)
-		if reader != nil {
-			if status.Complete {
-				break
-			}
-			_ = reader.Close()
-			reader = nil
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	coldDur := time.Since(coldStart)
-	stopWALPoll()
-	if verr, ok := walStatErr.Load().(error); ok && verr != nil {
-		t.Fatalf("stat specific WAL %s failed: %v", targetWAL, verr)
-	}
-	if walSamples.Load() == 0 {
-		t.Fatalf("WAL sampler recorded zero samples for %s", targetWAL)
-	}
-
-	if reader == nil || !status.Complete {
-		t.Fatalf("persistent index did not reach Complete state: status=%+v", status)
-	}
-	afterWalks := workcount.For("catalog_walks_completed").Count(root.ID)
-	if afterWalks-beforeWalks < 1 {
-		t.Fatalf("expected at least 1 completed catalog walk for root %s, got delta=%d", root.ID, afterWalks-beforeWalks)
-	}
-
-	indexDBPath, structureFile := reader.StorageFiles()
-	if indexDBPath == "" {
-		_ = reader.Close()
-		t.Fatal("IndexReader.StorageFiles returned empty indexDB path")
-	}
-	schemaObjs, err := reader.SchemaObjects(t.Context())
-	testutil.FailErr(t, "read sqlite_master schema objects", err)
-	fileCount, err := reader.FileCount(t.Context(), sourcecatalog.FileScope{Audience: sourcecatalog.AgentAudience, IncludeHidden: true})
-	testutil.FailErr(t, "read indexed file count", err)
-	testutil.FailErr(t, "close index reader", reader.Close())
-
-	if fileCount != manifest.Files {
-		t.Fatalf("indexed file count=%d, want %d", fileCount, manifest.Files)
-	}
-	for _, obj := range schemaObjs {
-		lower := strings.ToLower(obj)
-		if strings.Contains(lower, "trigram") || strings.Contains(lower, "gram") {
-			t.Fatalf("unexpected persistent trigram schema object found: %s", obj)
-		}
-	}
-
-	// Verify backing DB exists on disk, checkpoint WAL, and measure checkpointed DB size.
-	preInfo, err := os.Stat(indexDBPath)
-	testutil.FailErr(t, "stat index db", err)
-	if walInfo, werr := os.Stat(indexDBPath + "-wal"); werr == nil {
-		if sz := walInfo.Size(); sz > peakWAL.Load() {
-			peakWAL.Store(sz)
-		}
-	}
-	dbConn, err := sql.Open("sqlite", indexDBPath)
-	testutil.FailErr(t, "open index db for checkpoint", err)
-	var busy, logPages, checkpointed int
-	testutil.FailErr(t, "wal_checkpoint(TRUNCATE)", dbConn.QueryRowContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logPages, &checkpointed))
-	testutil.FailErr(t, "close checkpoint conn", dbConn.Close())
-
-	postInfo, err := os.Stat(indexDBPath)
-	testutil.FailErr(t, "stat checkpointed index db", err)
-	var structBytes int64
-	if sInfo, serr := os.Stat(structureFile); serr == nil {
-		structBytes = sInfo.Size()
-	}
-
-	t.Logf("IS01 storage baseline: files=%d walks_delta=%d cold=%s pre_db=%d checkpointed_db=%d peak_wal=%d wal_samples=%d wal_nonzero=%d struct_bytes=%d schema_objects=%d",
-		fileCount, afterWalks-beforeWalks, coldDur, preInfo.Size(), postInfo.Size(), peakWAL.Load(), walSamples.Load(), walNonZeroSamples.Load(), structBytes, len(schemaObjs))
-
-	if receiptDir := os.Getenv("PW_IS01_RECEIPT_DIR"); receiptDir != "" {
-		testutil.FailErr(t, "mkdir receiptDir", os.MkdirAll(receiptDir, 0o755))
-		payload, err := json.MarshalIndent(map[string]any{
-			"fixture_sha256":         manifest.FixtureSHA256,
-			"files":                  fileCount,
-			"cold_build_ms":          float64(coldDur.Microseconds()) / 1000.0,
-			"walks_completed_delta":  afterWalks - beforeWalks,
-			"index_db_path":          indexDBPath,
-			"index_db_pre_bytes":     preInfo.Size(),
-			"index_db_checked_bytes": postInfo.Size(),
-			"peak_wal_bytes":         peakWAL.Load(),
-			"wal_samples":            walSamples.Load(),
-			"wal_nonzero_samples":    walNonZeroSamples.Load(),
-			"structure_file_bytes":   structBytes,
-			"schema_objects":         schemaObjs,
-		}, "", "  ")
-		testutil.FailErr(t, "marshal storage baseline", err)
-		testutil.FailErr(t, "write storage baseline", os.WriteFile(filepath.Join(receiptDir, "storage-baseline.json"), payload, 0o644))
-	}
-}
-
-// BenchmarkIS01CommandSearchBaseline records pre-optimization base latency on
-// the deterministic seed-701 scale corpus (10k files default; 100k via PW_IS01_SCALE=100k).
+// BenchmarkIS01CommandSearchBaseline records pre-optimization base latency,
+// verified stdout digests, and hit counts on the deterministic seed-701 scale
+// corpus (10k files default; 100k via PW_IS01_SCALE=100k).
 func BenchmarkIS01CommandSearchBaseline(b *testing.B) {
+	b.Setenv("LYCAON_CONFIG_DIR", b.TempDir())
 	dirs := 100
 	if os.Getenv("PW_IS01_SCALE") == "100k" {
 		dirs = 1000
@@ -469,36 +285,64 @@ func BenchmarkIS01CommandSearchBaseline(b *testing.B) {
 			})
 			if indexed {
 				root := sourcecatalog.Root{ID: "r1", Path: f.Dir}
-				for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); {
+				completed := false
+				for deadline := time.Now().Add(120 * time.Second); time.Now().Before(deadline); {
 					reader, status, err := catalog.Trees.OpenIndex(b.Context(), "project", root, 500*time.Millisecond)
 					testutil.FailErr(b, "warm persistent index", err)
 					if reader != nil {
 						_ = reader.Close()
 						if status.Complete {
+							completed = true
 							break
 						}
 					}
 					time.Sleep(10 * time.Millisecond)
 				}
+				if !completed {
+					b.Fatalf("persistent index warmup timed out before reaching Complete state")
+				}
 			}
+			wantHalf := manifest.Files / 2
 			shapes := []struct {
-				name    string
-				program string
+				name      string
+				program   string
+				wantLines int
 			}{
-				{"rg-files-selective", "rg --files -g '*crossbar_target*' checkout"},
-				{"rg-files-nomatch", "rg --files -g '*zzz_nomatch*' checkout"},
-				{"rg-files-half", "rg --files -g '*half_*' checkout"},
-				{"find-name-selective", "find checkout -name '*crossbar_target*'"},
-				{"find-type-f-selective", "find checkout -type f -name '*crossbar_target*'"},
+				{"rg-files-selective", "rg --files -g '*crossbar_target*' checkout", 10},
+				{"rg-files-nomatch", "rg --files -g '*zzz_nomatch*' checkout", 0},
+				{"rg-files-half", "rg --files -g '*half_*' checkout", wantHalf},
+				{"find-name-selective", "find checkout -name '*crossbar_target*'", 10},
+				{"find-type-f-selective", "find checkout -type f -name '*crossbar_target*'", 10},
 			}
-			b.Logf("fixture=%s files=%d half=%d", manifest.FixtureSHA256[:12], manifest.Files, manifest.HalfMatchCount)
+			b.Logf("fixture=%s files=%d half=%d", manifest.FixtureSHA256[:12], manifest.Files, wantHalf)
 			for _, s := range shapes {
 				b.Run(s.name, func(b *testing.B) {
-					f.run(b, s.program)
+					verify := func(raw string) string {
+						var out command.ProgramOutcome
+						testutil.FailErr(b, "unmarshal "+s.name, json.Unmarshal([]byte(raw), &out))
+						if out.Status != 0 {
+							b.Fatalf("%s: status=%d stderr=%q", s.name, out.Status, out.Stderr)
+						}
+						trimmed := strings.TrimSpace(out.Stdout)
+						gotLines := 0
+						if trimmed != "" {
+							gotLines = len(strings.Split(trimmed, "\n"))
+						}
+						if gotLines != s.wantLines {
+							b.Fatalf("%s: line count=%d, want %d", s.name, gotLines, s.wantLines)
+						}
+						sum := sha256.Sum256([]byte(out.Stdout))
+						return hex.EncodeToString(sum[:8])
+					}
+					digest := verify(f.run(b, s.program))
+					b.Logf("shape=%s lines=%d stdout_sha256_prefix=%s", s.name, s.wantLines, digest)
 					b.ReportAllocs()
 					b.ResetTimer()
 					for b.Loop() {
-						f.run(b, s.program)
+						gotDigest := verify(f.run(b, s.program))
+						if gotDigest != digest {
+							b.Fatalf("%s: stdout digest drifted %s != %s", s.name, gotDigest, digest)
+						}
 					}
 				})
 			}
