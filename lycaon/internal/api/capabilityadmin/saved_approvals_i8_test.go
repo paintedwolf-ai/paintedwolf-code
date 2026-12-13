@@ -312,10 +312,11 @@ func TestDevStoreEveningReplaySavedApprovalsList(t *testing.T) {
 	}))
 	h := &handler
 
-	base := time.Date(2026, 12, 6, 16, 12, 29, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Second)
+	base := now.Add(-24 * time.Hour)
 	chatID := "33333333-3333-3333-3333-333333333333"
 	projectID := "44444444-4444-4444-4444-444444444444"
-	exp7d := base.Add(7 * 24 * time.Hour)
+	exp7d := now.Add(7 * 24 * time.Hour)
 
 	swiftPM := pathgrant.Canonical(filepath.Join(t.TempDir(), "swiftpm"))
 	tempItems := pathgrant.Canonical(filepath.Join(t.TempDir(), "TemporaryItems"))
