@@ -73,6 +73,9 @@ func TestWorkspaceRootsPromptMarksSessionFolderAndOmittedCount(t *testing.T) {
 			}
 
 			vars := map[string]any{"project_dir": activePath, "root_count": rootCount, "workspace_roots": rows, "workspace_roots_omitted_count": omitted}
+			if sibling := prompts.SiblingRootVariable(rows); sibling != "" {
+				vars["sibling_root_variable"] = sibling
+			}
 			block, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
 			contractcheck.FailErr(t, "render workspace-roots", err)
 			assertNoHostPaths(t, "workspace-roots", block, refs)
@@ -118,9 +121,12 @@ func TestWorkspaceRootsPromptKeepsProtectedAttachmentQualified(t *testing.T) {
 
 	for kind, text := range map[string]string{"workspace": block, "notice": kick} {
 		assertNoHostPaths(t, kind, text, refs)
-		if !strings.Contains(text, "$private_folder") || !strings.Contains(text, "private-folder") || !strings.Contains(text, "(exact item access requires approval)") || strings.Contains(text, "(session folder)") {
-			t.Errorf("%s did not explain the exact-approval folder: %q", kind, text)
+		if !strings.Contains(text, "$private_folder") || !strings.Contains(text, "private-folder") || !strings.Contains(text, "(session folder)") || !strings.Contains(text, "(exact item access requires approval)") {
+			t.Errorf("%s did not render both session-folder and exact-approval marks: %q", kind, text)
 		}
+	}
+	if !strings.Contains(kick, "Relative paths and new programs start in $private_folder (session folder).") {
+		t.Errorf("roots-changed notice missing closing session-folder sentence: %q", kick)
 	}
 }
 

@@ -110,6 +110,11 @@ func (e *promptSurface) workspaceRootsForTurn(ctx context.Context, sess *api.Ses
 func mergeWorkspaceRootTurnVars(vars map[string]any, roots []map[string]any, activePath string, omittedCount int) {
 	vars["workspace_roots"] = roots
 	vars["workspace_roots_omitted_count"] = omittedCount
+	if sibling := prompts.SiblingRootVariable(roots); sibling != "" {
+		vars["sibling_root_variable"] = sibling
+	} else {
+		delete(vars, "sibling_root_variable")
+	}
 	if activePath != "" {
 		vars["project_dir"] = activePath
 	}

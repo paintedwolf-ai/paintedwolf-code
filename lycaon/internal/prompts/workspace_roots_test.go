@@ -110,3 +110,36 @@ func TestRootsChangedKickData_BoundsRows(t *testing.T) {
 		t.Fatalf("after_omitted_count = %d", got)
 	}
 }
+
+func TestRootsChangedKickData_ReservesActiveRootBeyondCap(t *testing.T) {
+	roots := make([]projectroot.RootRef, pongoplain.MaxCollectionItems+2)
+	for i := range roots {
+		roots[i] = projectroot.RootRef{
+			ID:        fmt.Sprintf("root-%d", i),
+			Label:     fmt.Sprintf("root-%d", i),
+			Variable:  fmt.Sprintf("root_%d", i),
+			Path:      fmt.Sprintf("/tmp/root-%d", i),
+			IsPrimary: i == 0,
+		}
+	}
+	active := roots[len(roots)-1]
+	data := prompts.RootsChangedKickData(projectroot.DiffRoots(roots[:1], roots), roots, active.ID)
+	after := data["after"].([]map[string]any)
+	if len(after) != pongoplain.MaxCollectionItems {
+		t.Fatalf("after count = %d want %d", len(after), pongoplain.MaxCollectionItems)
+	}
+	if got := data["after_omitted_count"].(int); got != 2 {
+		t.Fatalf("after_omitted_count = %d want 2", got)
+	}
+	last := after[len(after)-1]
+	if last["id"] != active.ID || last["is_active"] != true {
+		t.Fatalf("last row = %+v want %s active", last, active.ID)
+	}
+	out := renderRootsChanged(t, roots[:1], roots, active.ID)
+	if !strings.Contains(out, "use the workspace tools for the complete set.") {
+		t.Fatalf("capped notice missing workspace tools remedy:\n%s", out)
+	}
+	if !strings.Contains(out, "$"+active.Variable+" — "+active.Label+" (session folder)") {
+		t.Fatalf("capped notice missing reserved active root row:\n%s", out)
+	}
+}

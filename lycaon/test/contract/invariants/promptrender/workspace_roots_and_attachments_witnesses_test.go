@@ -120,8 +120,8 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 			st: withRoots(baseOne, []hoststate.RootSpec{
 				{Ref: projectroot.RootRef{ID: "r1", Label: "ssh keys", Variable: "ssh_keys", Path: restrictedPath, IsPrimary: true}, HasGit: false},
 			}),
-			wantSubstrs:    []string{"Workspace folders:", "• $ssh_keys — ssh keys (exact item access requires approval)"},
-			forbidSubstrs:  []string{restrictedPath, "(session folder)"},
+			wantSubstrs:    []string{"Workspace folders:", "• $ssh_keys — ssh keys (session folder) (exact item access requires approval)"},
+			forbidSubstrs:  []string{restrictedPath, `cat "$`},
 			wantProjectDir: false,
 		},
 		{
@@ -137,8 +137,53 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 		{
 			name:           "root_count_exceeds_max_collection_items",
 			st:             withRoots(baseOne, overflowRoots),
-			wantSubstrs:    []string{"Workspace folders:", "• $workspace_0 — workspace 0", "3 additional folders are omitted from this prompt view"},
+			wantSubstrs:    []string{"Workspace folders:", "• $workspace_0 — workspace 0", "3 additional folders are omitted from this prompt view", `cat "$workspace_1/file"`},
 			forbidSubstrs:  []string{fmt.Sprintf("$workspace_%d", pongoplain.MaxCollectionItems)},
+			wantProjectDir: true,
+		},
+		{
+			name: "root_count_exceeds_max_collection_items_active_beyond_cap",
+			st: func() hoststate.CoordinatorState {
+				st := withRoots(baseOne, overflowRoots)
+				st.ActiveRootID = overflowRoots[pongoplain.MaxCollectionItems+1].Ref.ID
+				st.HasGit = false
+				return st
+			}(),
+			wantSubstrs:    []string{"Workspace folders:", fmt.Sprintf("• $workspace_%d — workspace %d (session folder)", pongoplain.MaxCollectionItems+1, pongoplain.MaxCollectionItems+1), "3 additional folders are omitted from this prompt view", `cat "$workspace_0/file"`},
+			forbidSubstrs:  []string{fmt.Sprintf("$workspace_%d", pongoplain.MaxCollectionItems-1)},
+			wantProjectDir: true,
+		},
+		{
+			name: "dual_active_second",
+			st: pickCoordState(t, states, func(c hoststate.CoordinatorState) bool {
+				return c.SessionMode == api.SessionModeAgent && c.Posture == api.SessionPostureBuild &&
+					c.TurnProfile.SurfaceID == "implement_investigate" && c.Loading == hoststate.LoadingAllLoaded &&
+					c.RootTopology == hoststate.RootsDualActiveSecond
+			}),
+			wantSubstrs:    []string{"• $primary", "• $secondary (session folder)", `cat "$primary/file"`},
+			forbidSubstrs:  []string{`cat "$secondary/file"`},
+			wantProjectDir: true,
+		},
+		{
+			name: "draft_layout",
+			st: pickCoordState(t, states, func(c hoststate.CoordinatorState) bool {
+				return c.SessionMode == api.SessionModeAgent && c.Posture == api.SessionPostureBuild &&
+					c.TurnProfile.SurfaceID == "implement_investigate" && c.Loading == hoststate.LoadingAllLoaded &&
+					c.RootTopology == hoststate.RootsDraft
+			}),
+			wantSubstrs:    []string{"• $draft — Draft (session folder)"},
+			forbidSubstrs:  []string{"requires approval", `cat "$`},
+			wantProjectDir: true,
+		},
+		{
+			name: "dual_sibling_exact_approval",
+			st: pickCoordState(t, states, func(c hoststate.CoordinatorState) bool {
+				return c.SessionMode == api.SessionModeAgent && c.Posture == api.SessionPostureBuild &&
+					c.TurnProfile.SurfaceID == "implement_investigate" && c.Loading == hoststate.LoadingAllLoaded &&
+					c.RootTopology == hoststate.RootsDualSiblingExactApproval
+			}),
+			wantSubstrs:    []string{"• $primary (session folder)", "• $vault (exact item access requires approval)", `cat "$vault/file"`},
+			forbidSubstrs:  []string{restrictedPath},
 			wantProjectDir: true,
 		},
 	}
@@ -149,10 +194,10 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 			// Verify MergeWorkspaceRootsVars contract directly.
 			if len(tc.st.Roots) > 0 {
 				refs := make([]projectroot.RootRef, len(tc.st.Roots))
-				activeID := ""
+				activeID := tc.st.ActiveRootID
 				for i, r := range tc.st.Roots {
 					refs[i] = r.Ref
-					if r.Ref.IsPrimary {
+					if activeID == "" && r.Ref.IsPrimary {
 						activeID = r.Ref.ID
 					}
 				}
@@ -165,19 +210,21 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 			}
 
 			auth := freezeCoord(t, tc.st)
-			text := renderStandingForWitness(t, s, tc.st, "")
-			for _, want := range tc.wantSubstrs {
-				if !strings.Contains(text, want) {
-					t.Errorf("%s: standing prompt missing %q", tc.name, want)
+			for _, verifyCmd := range []string{"", "./task test:digest"} {
+				text := renderStandingForWitness(t, s, tc.st, verifyCmd)
+				for _, want := range tc.wantSubstrs {
+					if !strings.Contains(text, want) {
+						t.Errorf("%s (verify=%q): standing prompt missing %q", tc.name, verifyCmd, want)
+					}
 				}
-			}
-			for _, forbid := range tc.forbidSubstrs {
-				if strings.Contains(text, forbid) {
-					t.Errorf("%s: standing prompt unexpectedly contained %q", tc.name, forbid)
+				for _, forbid := range tc.forbidSubstrs {
+					if strings.Contains(text, forbid) {
+						t.Errorf("%s (verify=%q): standing prompt unexpectedly contained %q", tc.name, verifyCmd, forbid)
+					}
 				}
-			}
-			if viols := promptrender.EvaluateClaimsForTest(s, "workspace-roots/"+tc.name, text, auth, tc.st.SessionMode, tc.st.Posture, toolvocabtest.SubjectSelfNow(), false); len(viols) > 0 {
-				t.Errorf("%s: claim violations: %v", tc.name, viols[0])
+				if viols := promptrender.EvaluateClaimsForTest(s, "workspace-roots/"+tc.name, text, auth, tc.st.SessionMode, tc.st.Posture, toolvocabtest.SubjectSelfNow(), false); len(viols) > 0 {
+					t.Errorf("%s (verify=%q): claim violations: %v", tc.name, verifyCmd, viols[0])
+				}
 			}
 		})
 	}
