@@ -14,9 +14,10 @@ import (
 // names once per effective EngineDeclaration. Stored as an immutable pointer (never a
 // value-embedded mutex/Once) so cloning an EngineDeclaration cannot copy locks.
 type resolvedHostBindings struct {
-	set            *BindingSet
-	reservedReview map[string]bool
-	err            error
+	set                  *BindingSet
+	reservedReview       map[string]bool
+	reservedToolProperty map[string]bool
+	err                  error
 }
 
 var hostBindingsByDecl sync.Map // map[*EngineDeclaration]*resolvedHostBindings
@@ -286,9 +287,10 @@ func computeReservedReviewFactNames(decl *EngineDeclaration) map[string]bool {
 func resolveHostBindingsOnce(d *EngineDeclaration) *resolvedHostBindings {
 	bindings, err := HostBindings(d)
 	return &resolvedHostBindings{
-		set:            bindings,
-		reservedReview: computeReservedReviewFactNames(d),
-		err:            err,
+		set:                  bindings,
+		reservedReview:       computeReservedReviewFactNames(d),
+		reservedToolProperty: computeReservedToolPropertyFactNames(d),
+		err:                  err,
 	}
 }
 

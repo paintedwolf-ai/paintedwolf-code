@@ -65,7 +65,7 @@ func toolPropertyRegistrations(decl *EngineDeclaration, env *oarcore.Environment
 	return out, nil
 }
 
-func reservedToolPropertyFactNames(decl *EngineDeclaration) map[string]bool {
+func computeReservedToolPropertyFactNames(decl *EngineDeclaration) map[string]bool {
 	if decl == nil {
 		return nil
 	}
@@ -76,6 +76,13 @@ func reservedToolPropertyFactNames(decl *EngineDeclaration) map[string]bool {
 		}
 	}
 	return out
+}
+
+func reservedToolPropertyFactNames(decl *EngineDeclaration) map[string]bool {
+	if decl == nil {
+		return nil
+	}
+	return decl.resolvedHostBindings().reservedToolProperty
 }
 
 func defaultDeclaredAnchor(decl *EngineDeclaration) string {
