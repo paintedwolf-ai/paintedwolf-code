@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,11 +21,11 @@ func newNativeBoundaryFixture(t *testing.T) (root string, outside string, bounda
 	outside = t.TempDir()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load profiles", err)
-	boundary = sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
+	boundary = sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
 	tctx = tools.ToolContext{
-		Identity: tools.InvocationIdentity{Agent: "implementer"},
+		Identity: tools.InvocationIdentity{Agent: toolprofiles.DefaultToolProfileID},
 		Source: tools.InvocationSource{
-			Roots: []projectroot.RootRef{{ID: "r1", Path: root}},
+			Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}},
 		},
 	}
 	return root, outside, boundary, tctx

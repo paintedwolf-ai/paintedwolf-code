@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -29,11 +30,11 @@ func newSurveyBoundaryFixture(t *testing.T) (root string, outside string, bounda
 
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load profiles", err)
-	boundary = sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
+	boundary = sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
 	tctx = tools.ToolContext{
-		Identity: tools.InvocationIdentity{Agent: "implementer", ProjectID: "proj-c12"},
+		Identity: tools.InvocationIdentity{Agent: toolprofiles.DefaultToolProfileID, ProjectID: "proj-c12"},
 		Source: tools.InvocationSource{
-			Roots: []projectroot.RootRef{{ID: "r1", Path: root}},
+			Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}},
 		},
 	}
 	return root, outside, boundary, tctx

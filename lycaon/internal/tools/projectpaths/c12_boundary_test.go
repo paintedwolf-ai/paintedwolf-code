@@ -58,10 +58,10 @@ func TestResolveFilesystemPathAndExistingEffectAnchorBoundary(t *testing.T) {
 
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load profiles", err)
-	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
 	tctx := tools.ToolContext{
 		Source: tools.InvocationSource{
-			Roots: []projectroot.RootRef{{ID: "r1", Path: projectDir}},
+			Roots: []projectroot.RootRef{{ID: "r1", Path: projectDir, IsPrimary: true}},
 		},
 		Host: tools.InvocationHost{
 			SessionScratchDir: scratchDir,
