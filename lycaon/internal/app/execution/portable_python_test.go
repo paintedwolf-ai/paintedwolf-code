@@ -185,8 +185,8 @@ func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *porta
 	if art.StreamRef == nil || art.StreamRef.Blob.ID == "" {
 		t.Fatalf("expected real disk-backed StreamRef with Blob.ID, got %+v", art.StreamRef)
 	}
-	if len(art.Data) < 80000 {
-		t.Fatalf("retained blob bytes = %d, want >= 80000", len(art.Data))
+	if string(art.Data) != strings.Repeat("B", 80000)+"\n" {
+		t.Fatalf("retained blob differs, got %d bytes", len(art.Data))
 	}
 }
 

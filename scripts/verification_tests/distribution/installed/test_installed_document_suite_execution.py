@@ -115,8 +115,31 @@ class RecoveryTests(unittest.TestCase):
             with patch.object(recovery, "submit", return_value=(FACTS, row)):
                 self.assertFalse(recovery.python_case(None, None, "pdf", "code", "selected", marker="unique")["passed"])
 
+    def test_streamed_output_requires_a_complete_retained_line(self):
+        total = 1_100_001
+        window = dict(stream="stdout", total_bytes=total, omitted_bytes=total, ref="out", output_path="$output/program.stdout",
+                      complete=True, truncated=True)
+        body = dict(state="completed", status=0, program_id="program", stdout="", stdout_ref="out",
+                    python_runtimes=[self.stage])
+        for change, expected in (({}, True), ({"complete": False}, False), ({"ref": "another"}, False),
+                                 ({"omitted_bytes": 0}, False), ({"total_bytes": total - 1}, False)):
+            result = dict(body, outputs=[dict(window, **change)])
+            with self.subTest(change=change), patch.object(recovery, "submit", return_value=(FACTS, result)):
+                case = recovery.python_case(None, None, "output", "code", "selected", output_bytes=total)
+                self.assertEqual(case["passed"], expected)
+                self.assertEqual(case["output_retained"], expected)
+
+    def test_recovery_reopens_the_previous_program_copy(self):
+        program = "924f2240-3978-44a9-808a-c674956f1252"
+        with patch.object(recovery, "submit", return_value=(FACTS, {})) as submit:
+            recovery.python_case(None, None, "after-output", "print('ok')", "selected", readback=program)
+            self.assertIn(f'< "$output/{program}.stdout"', submit.call_args.args[-1]["command"])
+            with self.assertRaises(ValueError):
+                recovery.python_case(None, None, "after-output", "code", "selected", readback="../foreign")
+            self.assertEqual(submit.call_count, 1)
+
     def test_resource_refusal_must_come_from_the_selected_guest(self):
-        for stop in ("PYTHON_WORK_LIMIT_EXCEEDED", "PYTHON_OUTPUT_LIMIT_EXCEEDED", "PYTHON_MEMORY_LIMIT_EXCEEDED"):
+        for stop in ("PYTHON_WORK_LIMIT_EXCEEDED", "PYTHON_MEMORY_LIMIT_EXCEEDED"):
             stage = dict(self.stage, clean_completion=False, stop_code=stop)
             body = dict(state="rejected", program_id="program", refusal={"code": stop},
                         stop_code=stop, python_runtimes=[stage])
