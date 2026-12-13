@@ -2,19 +2,21 @@ package promptloop
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// A1: Retired orientation tools return literal TOOL_NOT_OFFERED and tailor
-// recovery copy to the receiving request's actual reach for command,
-// independently of live native program dispositions.
+// A1: Retired orientation tools dispatch through the real promptloop tool
+// boundary, choose literal TOOL_NOT_OFFERED, and emit typed recovery facts
+// matching the receiving request's compiled reach for command, independently
+// of live native program dispositions.
 func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 	for _, retiredTool := range []string{"summarize", "survey_repo"} {
 		if toolcontract.CommandFormTool(retiredTool) {
@@ -34,92 +36,153 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 
 	cases := []struct {
 		name               string
-		offered            []string
-		deferred           []string
-		surfaceID          string
+		build              func(t *testing.T) (*api.Session, tools.ToolContext)
+		wantCommandReach   toolreach.Status
 		wantRetiredCommand bool
-		wantFixContains    []string
-		wantFixExcludes    []string
 	}{
 		{
-			name:               "callable-successor",
-			offered:            []string{"command", "recall"},
-			surfaceID:          "implement",
+			name: "coordinator-callable-successor",
+			build: func(t *testing.T) (*api.Session, tools.ToolContext) {
+				plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement"}, 1)
+				testutil.FailErr(t, "compile implement surface", err)
+				sess := &api.Session{ID: "s-callable", WorkspacePath: t.TempDir()}
+				return sess, tools.ToolContext{
+					Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: "coordinator"},
+					Turn: tools.InvocationTurn{
+						TurnSurfaceID:        "implement",
+						TurnOfferedToolNames: plan.ImmediateNames(),
+						TurnToolPlan:         plan,
+					},
+				}
+			},
+			wantCommandReach:   toolreach.Callable,
 			wantRetiredCommand: true,
-			wantFixContains:    []string{"command("},
-			wantFixExcludes:    []string{"request_tools("},
 		},
 		{
-			name:               "loadable-successor",
-			offered:            []string{"recall", "request_tools"},
-			deferred:           []string{"command"},
-			surfaceID:          "implement",
+			name: "coordinator-loadable-successor",
+			build: func(t *testing.T) (*api.Session, tools.ToolContext) {
+				base, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement"}, 1)
+				testutil.FailErr(t, "compile implement surface", err)
+				immediate := make([]string, 0, len(base.ImmediateNames())+1)
+				for _, name := range base.ImmediateNames() {
+					if name != "command" {
+						immediate = append(immediate, name)
+					}
+				}
+				if !slices.Contains(immediate, "request_tools") {
+					immediate = append(immediate, "request_tools")
+				}
+				deferred := append(base.DeferredNames(), "command")
+				plan := toolsurface.Compile(immediate, deferred)
+				sess := &api.Session{ID: "s-loadable", WorkspacePath: t.TempDir()}
+				return sess, tools.ToolContext{
+					Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: "coordinator"},
+					Turn: tools.InvocationTurn{
+						TurnSurfaceID:        "implement",
+						TurnOfferedToolNames: plan.ImmediateNames(),
+						TurnToolPlan:         plan,
+					},
+				}
+			},
+			wantCommandReach:   toolreach.Loadable,
 			wantRetiredCommand: true,
-			wantFixContains:    []string{`request_tools(need="command")`, "command("},
 		},
 		{
-			name:               "unavailable-successor-rootless",
-			offered:            []string{"recall", "web_search"},
-			surfaceID:          "no_folder_allowlist",
+			name: "coordinator-rootless-unavailable-successor",
+			build: func(t *testing.T) (*api.Session, tools.ToolContext) {
+				plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement"}, 0)
+				testutil.FailErr(t, "compile rootless surface", err)
+				plan = filterToolPlanForRootCount(plan, 0)
+				sess := &api.Session{ID: "s-rootless"}
+				return sess, tools.ToolContext{
+					Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: "coordinator"},
+					Turn: tools.InvocationTurn{
+						TurnSurfaceID:        "implement",
+						TurnOfferedToolNames: plan.ImmediateNames(),
+						TurnToolPlan:         plan,
+					},
+				}
+			},
+			wantCommandReach:   toolreach.Absent,
 			wantRetiredCommand: false,
-			wantFixContains:    []string{"Choose an available tool"},
-			wantFixExcludes:    []string{"command(", "request_tools("},
 		},
 		{
-			name:               "unavailable-successor-restricted-worker",
-			offered:            []string{"recall"},
-			deferred:           []string{"command"},
-			surfaceID:          "worker_readonly",
+			name: "restricted-worker-unavailable-successor",
+			build: func(t *testing.T) (*api.Session, tools.ToolContext) {
+				sess := &api.Session{
+					ID:              "s-worker",
+					ParentSessionID: "s-parent",
+					AgentType:       "worker_readonly",
+					WorkspacePath:   t.TempDir(),
+				}
+				// Restricted worker profile with command deferred and no request_tools loader.
+				plan := loop.Context.compileWorkerToolPlan(t.Context(), sess, []tools.ToolMeta{
+					{Name: "recall"},
+					{Name: "command", Deferred: true},
+				}, nil)
+				return sess, tools.ToolContext{
+					Identity: tools.InvocationIdentity{
+						SessionID:       sess.ID,
+						ParentSessionID: sess.ParentSessionID,
+						Agent:           sess.AgentType,
+					},
+					Turn: tools.InvocationTurn{
+						TurnOfferedToolNames: plan.ImmediateNames(),
+						TurnToolPlan:         plan,
+					},
+				}
+			},
+			wantCommandReach:   toolreach.Absent,
 			wantRetiredCommand: false,
-			wantFixContains:    []string{"Choose an available tool"},
-			wantFixExcludes:    []string{"command(", "request_tools("},
 		},
 	}
 
 	for _, retiredTool := range []string{"summarize", "survey_repo"} {
 		for _, tc := range cases {
 			t.Run(retiredTool+"/"+tc.name, func(t *testing.T) {
-				tctx := tools.ToolContext{
-					Identity: tools.InvocationIdentity{SessionID: "s1", Agent: "coordinator"},
-					Turn: tools.InvocationTurn{
-						TurnSurfaceID:        tc.surfaceID,
-						TurnOfferedToolNames: tc.offered,
-						TurnToolPlan:         toolsurface.Compile(tc.offered, tc.deferred),
-					},
+				sess, tctx := tc.build(t)
+				reach := tools.TurnReach(tctx)
+				if got := reach.Status(retiredTool); got != toolreach.Absent {
+					t.Fatalf("retired tool %s reach = %v, want Absent", retiredTool, got)
 				}
-				reject := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s1"}, api.ToolCall{
-					Name: retiredTool,
-					Args: map[string]any{"path": "."},
-				}, tctx, "TOOL_NOT_OFFERED", nil)
-				if reject == nil {
-					t.Fatal("expected refusal")
+				if got := reach.Status("command"); got != tc.wantCommandReach {
+					t.Fatalf("command reach = %v, want %v", got, tc.wantCommandReach)
 				}
-				if reject.Code() != "TOOL_NOT_OFFERED" {
-					t.Fatalf("code = %q, want TOOL_NOT_OFFERED", reject.Code())
+
+				inv := loop.Tools.executeToolCall(
+					t.Context(),
+					sess,
+					sess.ID,
+					"orient on this repository",
+					nil,
+					api.ToolCall{ID: "call-" + retiredTool, Name: retiredTool, Args: map[string]any{"path": "."}},
+					tctx,
+					nil,
+					0,
+					"asst-1",
+					api.CoordinatorRunContext{},
+				)
+				if inv.facts.Outcome != api.ToolResultOutcomeRejected {
+					t.Fatalf("outcome = %q, want rejected", inv.facts.Outcome)
 				}
-				tr := toolrejection.AsToolReject(reject)
-				if tr == nil {
-					t.Fatal("expected ToolReject cause")
+				if !slices.Contains(inv.facts.Codes, "TOOL_NOT_OFFERED") {
+					t.Fatalf("codes = %v, want literal TOOL_NOT_OFFERED", inv.facts.Codes)
 				}
-				gotRetired, _ := tr.Data["tool_retired_to_command"].(bool)
+				if len(inv.facts.Feedback) == 0 || inv.facts.Feedback[0].Code != "TOOL_NOT_OFFERED" {
+					t.Fatalf("feedback = %+v, want TOOL_NOT_OFFERED", inv.facts.Feedback)
+				}
+				details := inv.facts.Feedback[0].Details
+				gotRetired, _ := details["tool_retired_to_command"].(bool)
 				if gotRetired != tc.wantRetiredCommand {
-					t.Fatalf("tool_retired_to_command = %v, want %v (data=%+v)", gotRetired, tc.wantRetiredCommand, tr.Data)
+					t.Fatalf("tool_retired_to_command = %v, want %v (details=%+v)", gotRetired, tc.wantRetiredCommand, details)
 				}
-				if tr.Data["tool_loadable"] != false {
-					t.Fatalf("retired tool must never be loadable: %+v", tr.Data)
+				if details["tool_loadable"] != false {
+					t.Fatalf("retired tool must never be loadable: %+v", details)
 				}
-				fix := reject.Copy["fix"]
-				for _, want := range tc.wantFixContains {
-					if !strings.Contains(fix, want) {
-						t.Errorf("fix %q missing %q", fix, want)
-					}
+				if forms, _ := details["tool_command_forms"].([]string); len(forms) != 0 {
+					t.Fatalf("retired orientation tool must not advertise removed native forms: %v", forms)
 				}
-				for _, forbid := range tc.wantFixExcludes {
-					if strings.Contains(fix, forbid) {
-						t.Errorf("fix %q unexpectedly contains %q", fix, forbid)
-					}
-				}
-				if offered, _ := tr.Data["offered_tools"].([]string); slices.Contains(offered, retiredTool) {
+				if offered, _ := details["offered_tools"].([]string); slices.Contains(offered, retiredTool) {
 					t.Fatalf("retired tool %s appeared in offered_tools: %v", retiredTool, offered)
 				}
 			})
