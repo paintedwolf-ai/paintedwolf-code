@@ -94,7 +94,7 @@ func TestRemoveAtBeforeRejectsRaceReplacementAndParentRebinding(t *testing.T) {
 			_ = os.WriteFile(linkPath, []byte("fresh-regular"), 0o600)
 		}
 
-		removed, err := store.RemoveAtBefore("tool-output/link.txt", time.Now().Add(-time.Minute))
+		removed, err := store.RemoveAtBefore("tool-output/link.txt", time.Time{})
 		if err == nil || removed {
 			t.Fatalf("RemoveAtBefore(symlink) = (%v, %v), want error", removed, err)
 		}
@@ -108,7 +108,7 @@ func TestRemoveAtBeforeRejectsRaceReplacementAndParentRebinding(t *testing.T) {
 		// Directory entry is also declined.
 		subDir := filepath.Join(dir, "subdir")
 		testutil.FailErr(t, "mkdir subdir", os.MkdirAll(subDir, 0o700))
-		removed, err = store.RemoveAtBefore("tool-output/subdir", time.Now().Add(-time.Minute))
+		removed, err = store.RemoveAtBefore("tool-output/subdir", time.Time{})
 		if err == nil || removed {
 			t.Fatalf("RemoveAtBefore(dir) = (%v, %v), want error", removed, err)
 		}
