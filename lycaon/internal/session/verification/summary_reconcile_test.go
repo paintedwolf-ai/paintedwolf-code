@@ -19,7 +19,7 @@ func TestReconcileTerminalObjectivesTrueDBCloseAndReopen(t *testing.T) {
 
 	testdbseed.InsertWorkflowRun(t, storeDB, "run-1", "sess-1", testdbseed.DefaultProjectID)
 	store := progress.NewSQLStore(storeDB)
-	bindings := invocation.NewVerificationBindingStore(storeDB)
+	bindings := invocation.NewSQLRecorder(storeDB).VerificationBindings()
 
 	mut, err := progress.PrepareMutation(map[string]any{
 		"add": []any{map[string]any{"label": "Full gate"}},
@@ -95,7 +95,7 @@ func TestReconcileTerminalObjectivesTrueDBCloseAndReopen(t *testing.T) {
 	testutil.FailErr(t, "close initial db", storeDB.Close())
 	reopenedDB := testdbfixture.OpenPath(t, dbPath)
 
-	reopenedBindings := invocation.NewVerificationBindingStore(reopenedDB)
+	reopenedBindings := invocation.NewSQLRecorder(reopenedDB).VerificationBindings()
 	reopenedProgress := progress.NewSQLStore(reopenedDB)
 
 	// Terminal programs must NEVER appear as pending/running after reopen.

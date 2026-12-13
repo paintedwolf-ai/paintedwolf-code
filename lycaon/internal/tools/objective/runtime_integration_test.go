@@ -28,6 +28,7 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	store := progress.NewSQLStore(f.Database)
 	bindings := f.Recorder.VerificationBindings()
 	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
+	t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
 	rev, rootDigest := sourceledger.VerificationState(t.Context(), ledger.Inventory, f.Dir)
 	if rev == "" || rootDigest == "" {
 		t.Fatal("fixture source identity unavailable")
@@ -157,6 +158,7 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 	store := progress.NewSQLStore(f.Database)
 	bindings := f.Recorder.VerificationBindings()
 	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
+	t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
 	rev, rootDigest := sourceledger.VerificationState(t.Context(), ledger.Inventory, f.Dir)
 	if rev == "" || rootDigest == "" {
 		t.Fatal("fixture source identity unavailable")

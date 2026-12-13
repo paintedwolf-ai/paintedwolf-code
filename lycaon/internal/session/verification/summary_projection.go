@@ -250,6 +250,9 @@ func (m *Service) VerificationSummary(ctx context.Context, sess *api.Session, hi
 			records = loaded
 		}
 	}
+	if !hasVerificationObjective(objectives) && len(settlements) == 0 && len(runningBindings) == 0 && len(records) == 0 {
+		return nil
+	}
 	configured := ""
 	if m.verifyConfig != nil && m.workspace != nil {
 		configured = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(m.workspace.SettingsPath(ctx, sess)))
@@ -284,4 +287,13 @@ func (m *Service) VerificationSummary(ctx context.Context, sess *api.Session, hi
 		Screen:                  screen,
 		Freshness:               freshness,
 	})
+}
+
+func hasVerificationObjective(rows []progress.Row) bool {
+	for _, row := range rows {
+		if row.Verification != nil {
+			return true
+		}
+	}
+	return false
 }

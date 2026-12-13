@@ -17,14 +17,6 @@ type VerificationBindingStore struct {
 	database db.Handle
 }
 
-// NewVerificationBindingStore creates a VerificationBindingStore backed by database.
-func NewVerificationBindingStore(database db.Handle) *VerificationBindingStore {
-	if database == nil {
-		return nil
-	}
-	return &VerificationBindingStore{database: database}
-}
-
 // VerificationBindings returns the verification-objective and settlement store
 // backed by the same database as the program recorder.
 func (r *SQLRecorder) VerificationBindings() *VerificationBindingStore {

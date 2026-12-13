@@ -298,6 +298,7 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 
 	workspace := t.TempDir()
 	ledger := sourceledger.New(storeDB, t.TempDir(), sourceledger.Timing{})
+	t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
 	liveRev, liveRoot := sourceledger.VerificationState(t.Context(), ledger.Inventory, workspace)
 	if liveRev == "" || liveRoot == "" {
 		t.Fatal("expected live source identity from workspace")
@@ -389,6 +390,7 @@ func TestSettlementProvisionalAndAuthoritativeOrdering(t *testing.T) {
 
 	workspace := t.TempDir()
 	ledger := sourceledger.New(storeDB, t.TempDir(), sourceledger.Timing{})
+	t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
 	liveRev, liveRoot := sourceledger.VerificationState(t.Context(), ledger.Inventory, workspace)
 
 	const checkerSrc = "tox -e full"
