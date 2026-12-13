@@ -3,6 +3,7 @@ package promptcache
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 )
 
 // HostWorkloadCellOutcome classifies the verified execution outcome of one cell
@@ -136,4 +137,37 @@ func (s Host48CellInventorySummary) ValidateComplete48Cells(
 			len(seen), len(expected), missing)
 	}
 	return nil
+}
+
+// MergeAndValidateSharded48CellInventories loads one or more sharded
+// Host48CellInventorySummary JSON files produced by -run shards, merges all
+// cell records, and validates 48-cell completeness (unique keys, no duplicates,
+// no missing cells, zero failures). When requireAll48Positive is true (PC11
+// post-PC07 qualification), all 48 cells must have outcome passed_positive.
+func MergeAndValidateSharded48CellInventories(
+	paths []string,
+	expectedWorkloads, expectedWindowModes, expectedRoutes []string,
+	requireAll48Positive bool,
+) (Host48CellInventorySummary, error) {
+	var all []HostWorkloadCellInventory
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return Host48CellInventorySummary{}, fmt.Errorf("read sharded inventory %q: %w", p, err)
+		}
+		var shard Host48CellInventorySummary
+		if err := json.Unmarshal(raw, &shard); err != nil {
+			return Host48CellInventorySummary{}, fmt.Errorf("decode sharded inventory %q: %w", p, err)
+		}
+		all = append(all, shard.Cells...)
+	}
+	merged := BuildHost48CellInventorySummary(all)
+	if err := merged.ValidateComplete48Cells(expectedWorkloads, expectedWindowModes, expectedRoutes); err != nil {
+		return merged, err
+	}
+	if requireAll48Positive && (merged.PassedPositive != len(expectedWorkloads)*len(expectedWindowModes)*len(expectedRoutes) || merged.ExpectedPrePC07Refusals != 0) {
+		return merged, fmt.Errorf("qualification requires all 48 cells passed_positive, got positive=%d pre_pc07_refusal=%d failed=%d",
+			merged.PassedPositive, merged.ExpectedPrePC07Refusals, merged.Failed)
+	}
+	return merged, nil
 }
