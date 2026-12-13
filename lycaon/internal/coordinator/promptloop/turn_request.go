@@ -108,7 +108,7 @@ type turnCandidate struct {
 	callable   []tools.ToolMeta
 	toolPlan   toolsurface.Plan
 	surfaceID  string
-	toolUse    modelcall.ToolUseMode
+	toolUse    modelcall.ToolUse
 	reader     prompts.Reader
 	messages   []api.Message
 }
