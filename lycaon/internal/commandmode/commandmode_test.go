@@ -104,9 +104,10 @@ func TestPythonEffectModeUsesDeclaredAuthority(t *testing.T) {
 			t.Errorf("Resolve(%v) = (%+v, %t), want %+v", tc.words, got, ok, tc.want)
 		}
 	}
+	wantPython := BoundInvocation{Command: "python3", Mode: "default", ReadOnlyMode: "read-only"}
 	for _, command := range []string{"python", "python3"} {
-		if got, ok := Resolve(t.Context(), []string{command, "-c", "print(42)"}); ok {
-			t.Errorf("bare interpreter %s resolved to %+v", command, got)
+		if got, ok := Resolve(t.Context(), []string{command, "-c", "print(42)"}); !ok || got != wantPython {
+			t.Errorf("bare interpreter %s resolved to (%+v, %t), want %+v", command, got, ok, wantPython)
 		}
 	}
 

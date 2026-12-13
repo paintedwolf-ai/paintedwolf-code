@@ -348,7 +348,7 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	}
 	var bound BoundArgv
 	var bindErr error
-	if native {
+	if native && spec.Name != "python3" {
 		bound, bindErr = f.e.ports.Binder.Bind(spec, fields)
 		if bindErr == nil && spec.Name != "external" {
 			if unsetErr := checkUnsetNativeCredentialSlots(f, s, bound, assigns); unsetErr != nil {
@@ -356,7 +356,7 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 			}
 		}
 	}
-	if !native || spec.Name == "external" {
+	if !native || spec.Name == "external" || spec.Name == "python3" {
 		if unsetErr := checkUnsetExternalCredentialSlots(f, s, fields, assigns); unsetErr != nil {
 			return unsetErr
 		}
