@@ -5,7 +5,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (b *serveBuilder) wireScan() error {
