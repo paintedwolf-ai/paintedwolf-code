@@ -552,7 +552,7 @@ func (l *toolInvocations) refuseToolReject(
 	refused := refusedInvocation(l.curateToolRejectOccurrence(ctx, sess, tc, toolCtx, reject))
 	refused.receipt, refused.contract = receipt, contract
 	if typed := toolrejection.AsToolReject(refused.reject); typed != nil && typed.FailureClass != "" {
-		refused.failure = rejectionFailure(refused.reject.Code(), typed.FailureClass, invocationFailureOwner(contract, toolCaptures{}), refused.facts.FeedbackFor(refused.reject.Code()).Details)
+		refused.failure = rejectionFailure(refused.reject.Code().String(), typed.FailureClass, invocationFailureOwner(contract, toolCaptures{}), refused.facts.FeedbackFor(refused.reject.Code()).Details)
 	}
 	return refused
 }
