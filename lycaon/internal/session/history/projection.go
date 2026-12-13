@@ -211,11 +211,11 @@ func (m *Service) loadBoundedCanonicalPromptHistory(ctx context.Context, sess *a
 	if refresh {
 		m.Schedule(ctx, sess)
 	}
-	notice, err := tailOmissionNotice(ctx, m.recallAvailable, sess, 0, firstTailOrd, history)
-	if err != nil || notice == nil {
+	notices, err := tailOmissionNotices(ctx, m.recallAvailable, sess, 0, firstTailOrd, history)
+	if err != nil || len(notices) == 0 {
 		return history, err
 	}
-	return insertHistoryCoverageNotice(history, notice, firstTailOrd), nil
+	return insertHistoryCoverageNotices(history, notices, firstTailOrd), nil
 }
 
 // Fit assembles prompt history and schedules durable compaction.

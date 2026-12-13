@@ -381,9 +381,9 @@ func loadBoundedCanonicalFromSlice(
 	if refresh {
 		m.Schedule(ctx, sess)
 	}
-	notice, err := tailOmissionNotice(ctx, m.recallAvailable, sess, 0, firstTailOrd, history)
-	if err != nil || notice == nil {
+	notices, err := tailOmissionNotices(ctx, m.recallAvailable, sess, 0, firstTailOrd, history)
+	if err != nil || len(notices) == 0 {
 		return history, tailAdvanced, err
 	}
-	return insertHistoryCoverageNotice(history, notice, firstTailOrd), tailAdvanced, nil
+	return insertHistoryCoverageNotices(history, notices, firstTailOrd), tailAdvanced, nil
 }

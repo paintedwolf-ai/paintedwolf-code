@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -57,30 +58,89 @@ func recallReach(ctx context.Context, recallAvailable bool) toolreach.Request {
 	return toolreach.Offered(nil)
 }
 
-// tailOmissionNotice names rows between coverage and the canonical tail that hard
-// limits left out. The opener is retained separately, so it does not count.
-func tailOmissionNotice(ctx context.Context, recallAvailable func(context.Context, *api.Session) bool, sess *api.Session, covered, oldest int64, tail []api.Message) (*api.Message, error) {
-	through := oldest - 1
-	if len(tail) > 0 && tail[0].Ord == through {
-		through--
+// omittedIntervalsInRange computes the exact contiguous omitted ordinal
+// intervals strictly inside (covered, oldest) that are absent from retained.
+func omittedIntervalsInRange(covered, oldest int64, retained []api.Message) []modelcall.HistoryOmissionInterval {
+	if oldest <= covered+1 {
+		return nil
 	}
-	if covered+1 > through {
-		return nil, nil
+	kept := make(map[int64]bool, len(retained))
+	for _, row := range retained {
+		if row.Ord > covered && row.Ord < oldest {
+			kept[row.Ord] = true
+		}
 	}
-	return omissionNotice(ctx, recallAvailable, sess, historyCoverageNoticeID, covered+1, through)
+	var intervals []modelcall.HistoryOmissionInterval
+	var start int64
+	for ord := covered + 1; ord < oldest; ord++ {
+		if kept[ord] {
+			if start > 0 {
+				intervals = append(intervals, modelcall.HistoryOmissionInterval{From: start, Through: ord - 1})
+				start = 0
+			}
+			continue
+		}
+		if start == 0 {
+			start = ord
+		}
+	}
+	if start > 0 {
+		intervals = append(intervals, modelcall.HistoryOmissionInterval{From: start, Through: oldest - 1})
+	}
+	return intervals
 }
 
-// insertHistoryCoverageNotice places notice immediately before firstTailOrd so
-// any preserved opener or earlier intent stays stably ahead of the omission gap.
-func insertHistoryCoverageNotice(history []api.Message, notice *api.Message, firstTailOrd int64) []api.Message {
-	if notice == nil {
+// tailOmissionNotice names rows between coverage and the canonical tail that hard
+// limits left out, excluding any retained rows in that span.
+func tailOmissionNotice(ctx context.Context, recallAvailable func(context.Context, *api.Session) bool, sess *api.Session, covered, oldest int64, tail []api.Message) (*api.Message, error) {
+	intervals := omittedIntervalsInRange(covered, oldest, tail)
+	if len(intervals) == 0 {
+		return nil, nil
+	}
+	last := intervals[len(intervals)-1]
+	return omissionNotice(ctx, recallAvailable, sess, historyCoverageNoticeID, last.From, last.Through)
+}
+
+// tailOmissionNotices renders one coverage notice per disjoint omitted ordinal
+// interval strictly inside (covered, oldest), excluding every retained row.
+func tailOmissionNotices(ctx context.Context, recallAvailable func(context.Context, *api.Session) bool, sess *api.Session, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
+	intervals := omittedIntervalsInRange(covered, oldest, retained)
+	if len(intervals) == 0 {
+		return nil, nil
+	}
+	out := make([]api.Message, 0, len(intervals))
+	for _, iv := range intervals {
+		notice, err := omissionNotice(ctx, recallAvailable, sess, historyCoverageNoticeID, iv.From, iv.Through)
+		if err != nil {
+			return nil, err
+		}
+		if notice != nil {
+			out = append(out, *notice)
+		}
+	}
+	return out, nil
+}
+
+// insertHistoryCoverageNotices places each omission notice immediately before
+// the first retained row following its omitted interval so preserved openers
+// and surviving older intents remain stably ordered around exact disjoint gaps.
+func insertHistoryCoverageNotices(history []api.Message, notices []api.Message, fallbackTailOrd int64) []api.Message {
+	if len(notices) == 0 {
 		return history
 	}
-	at := 0
-	for at < len(history) && history[at].Ord < firstTailOrd {
-		at++
+	out := slices.Clone(history)
+	for _, notice := range notices {
+		targetAfter := fallbackTailOrd
+		if _, through, ok := parseOmissionSignal(notice.HostSignalID); ok {
+			targetAfter = through + 1
+		}
+		at := 0
+		for at < len(out) && (out[at].Ord <= 0 || out[at].Ord < targetAfter) {
+			at++
+		}
+		out = slices.Insert(out, at, notice)
 	}
-	return slices.Insert(history, at, *notice)
+	return out
 }
 
 // omissionNotice is reference-only: it establishes no summary coverage.

@@ -1627,9 +1627,16 @@ func TestBoundedCanonicalCoverageNoticeFollowsOpenerOnBothPaths(t *testing.T) {
 				}
 				firstTailOrd := rows[2].Ord
 				from, through, ok := parseOmissionSignal(rows[1].HostSignalID)
-				if !ok || from != 1 || through != firstTailOrd-1 {
-					t.Fatalf("%s: omission signal (%q) = (%d..%d, ok=%v), want 1..%d",
+				if !ok || from != 2 || through != firstTailOrd-1 {
+					t.Fatalf("%s: omission signal (%q) = (%d..%d, ok=%v), want 2..%d (excluding retained ord 1)",
 						label, rows[1].HostSignalID, from, through, ok, firstTailOrd-1)
+				}
+				// Verify no retained row in rows overlaps the reported omission interval.
+				for _, r := range rows {
+					if r.Ord >= from && r.Ord <= through {
+						t.Fatalf("%s: reported omission [%d..%d] overlaps retained row ord=%d (%s)",
+							label, from, through, r.Ord, r.ID)
+					}
 				}
 				return firstTailOrd
 			}
@@ -1637,6 +1644,17 @@ func TestBoundedCanonicalCoverageNoticeFollowsOpenerOnBothPaths(t *testing.T) {
 			proj1, err := svc.Project(ctx, sess)
 			testutil.FailErr(t, "initial project", err)
 			firstTail1 := checkOrder(proj1, "initial")
+
+			// Verify FitRequest reconciliation preserves the exact non-overlapping interval.
+			reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, proj1...)
+			reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+			fitted1, err := svc.FitRequest(ctx, sess, proj1, modelcall.CompletionRequest{
+				Model:      "claude-sonnet",
+				Messages:   reqMsgs,
+				Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "notice-order-1"},
+			}, nil, nil)
+			testutil.FailErr(t, "fit request", err)
+			checkOrder(fitted1.Messages[1:], "fitted")
 
 			// Warm append must never flip opener-intent and host-history-coverage.
 			testutil.FailErr(t, "warm append", st.Transcript.AppendMessages(ctx, sess.ID,
@@ -1650,4 +1668,56 @@ func TestBoundedCanonicalCoverageNoticeFollowsOpenerOnBothPaths(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("disjoint omission gaps around retained opener and surviving older intent", func(t *testing.T) {
+		svc, _ := newCompactionManager(t, tightCfg)
+		sess := &api.Session{ID: "disjoint-intent-sess"}
+		retained := []api.Message{
+			{ID: "opener-1", Ord: 1, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "opener"},
+			{ID: "intent-5", Ord: 5, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "older surviving intent"},
+			{ID: "tail-20", Ord: 20, Role: api.MessageRoleAssistant, Content: "tail start"},
+			{ID: "tail-21", Ord: 21, Role: api.MessageRoleAssistant, Content: "tail end"},
+		}
+		notices, err := tailOmissionNotices(ctx, svc.recallAvailable, sess, 0, 20, retained)
+		testutil.FailErr(t, "build disjoint tail omission notices", err)
+		if len(notices) != 2 {
+			t.Fatalf("expected 2 disjoint omission notices ([2..4] and [6..19]), got %d", len(notices))
+		}
+		assembled := insertHistoryCoverageNotices(retained, notices, 20)
+		// Expected stable order: [ord 1, notice(2..4), ord 5, notice(6..19), ord 20, ord 21].
+		if len(assembled) != 6 ||
+			assembled[0].ID != "opener-1" ||
+			assembled[1].ID != historyCoverageNoticeID ||
+			assembled[2].ID != "intent-5" ||
+			assembled[3].ID != historyCoverageNoticeID ||
+			assembled[4].ID != "tail-20" ||
+			assembled[5].ID != "tail-21" {
+			t.Fatalf("unexpected assembled order: %+v", assembled)
+		}
+		f1, t1, ok1 := parseOmissionSignal(assembled[1].HostSignalID)
+		f2, t2, ok2 := parseOmissionSignal(assembled[3].HostSignalID)
+		if !ok1 || f1 != 2 || t1 != 4 || !ok2 || f2 != 6 || t2 != 19 {
+			t.Fatalf("expected disjoint signals [2..4] and [6..19], got (%d..%d, %v) and (%d..%d, %v)",
+				f1, t1, ok1, f2, t2, ok2)
+		}
+
+		// Reconcile through restoreRequestOmissions (request_intent.go) and verify both
+		// disjoint notices remain exact and strictly exclude retained rows ord 1 and ord 5.
+		reconciled, err := restoreRequestOmissions(ctx, nil, assembled, assembled, true)
+		testutil.FailErr(t, "reconcile disjoint notices", err)
+		if len(reconciled) != 6 ||
+			reconciled[0].ID != "opener-1" ||
+			reconciled[1].ID != historyCoverageNoticeID ||
+			reconciled[2].ID != "intent-5" ||
+			reconciled[3].ID != historyCoverageNoticeID ||
+			reconciled[4].ID != "tail-20" {
+			t.Fatalf("unexpected reconciled order: %+v", reconciled)
+		}
+		rf1, rt1, rok1 := parseOmissionSignal(reconciled[1].HostSignalID)
+		rf2, rt2, rok2 := parseOmissionSignal(reconciled[3].HostSignalID)
+		if !rok1 || rf1 != 2 || rt1 != 4 || !rok2 || rf2 != 6 || rt2 != 19 {
+			t.Fatalf("reconciled signals drifted: (%d..%d, %v) and (%d..%d, %v)",
+				rf1, rt1, rok1, rf2, rt2, rok2)
+		}
+	})
 }
