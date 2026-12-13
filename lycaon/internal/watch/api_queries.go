@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -175,7 +176,7 @@ func ListWatchRunsWindow(ctx context.Context, s *Store, projectID string, endedS
 	if !s.Configured() || strings.TrimSpace(projectID) == "" {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, watchRunSelect+" WHERE project_id=? AND (ended_at IS NULL OR rtrim(ended_at,'Z')>rtrim(?,'Z')) ORDER BY "+runOrder, projectID, endedSince.UTC().Format(time.RFC3339Nano))
+	rows, err := s.db.QueryContext(ctx, windowQuery, projectID, projectID, endedSince.UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return nil, err
 	}
@@ -187,6 +188,9 @@ func ListWatchRunsWindow(ctx context.Context, s *Store, projectID string, endedS
 			return nil, sErr
 		}
 		out[r.WatchID] = append(out[r.WatchID], r)
+	}
+	for _, runs := range out {
+		slices.SortFunc(runs, recentRunOrder)
 	}
 	return out, rows.Err()
 }
