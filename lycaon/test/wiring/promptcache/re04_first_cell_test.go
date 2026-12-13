@@ -248,6 +248,7 @@ type wireCorrelation struct {
 	producer  modelcall.SessionProducerKind
 	step      int
 	routeID   string
+	sessionID string
 }
 
 type wireCorrelationCtxKey struct{}
@@ -263,27 +264,35 @@ func correlationTokenFromContext(ctx context.Context) (string, error) {
 	if !ok || corr.logicalID == "" || corr.producer == "" {
 		return "", fmt.Errorf("missing per-request wire correlation in context")
 	}
-	return fmt.Sprintf("%s%s|%s|%d|%s", corrTokenPrefix, corr.logicalID, corr.producer, corr.step, corr.routeID), nil
+	return fmt.Sprintf("%s%s|%s|%d|%s|%s", corrTokenPrefix, corr.logicalID, corr.producer, corr.step, corr.routeID, corr.sessionID), nil
 }
 
-func extractRequestCorrelation(r *http.Request) (lid string, prod modelcall.SessionProducerKind, stepIdx int, routeID string) {
+func extractRequestCorrelationWithSession(r *http.Request) (lid string, prod modelcall.SessionProducerKind, stepIdx int, routeID, sessionID string) {
 	if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(auth, "Bearer "+corrTokenPrefix) {
 		raw := strings.TrimPrefix(auth, "Bearer "+corrTokenPrefix)
-		parts := strings.SplitN(raw, "|", 4)
+		parts := strings.SplitN(raw, "|", 5)
 		if len(parts) >= 3 {
 			lid = parts[0]
 			prod = modelcall.SessionProducerKind(parts[1])
 			stepIdx, _ = strconv.Atoi(parts[2])
-			if len(parts) == 4 {
+			if len(parts) >= 4 {
 				routeID = parts[3]
 			}
-			return lid, prod, stepIdx, routeID
+			if len(parts) == 5 {
+				sessionID = parts[4]
+			}
+			return lid, prod, stepIdx, routeID, sessionID
 		}
 	}
 	lid = r.Header.Get(hdrLogicalID)
 	prod = modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
 	stepIdx, _ = strconv.Atoi(r.Header.Get(hdrStepIndex))
 	routeID = strings.TrimSpace(r.Header.Get(hdrRouteID))
+	return lid, prod, stepIdx, routeID, ""
+}
+
+func extractRequestCorrelation(r *http.Request) (lid string, prod modelcall.SessionProducerKind, stepIdx int, routeID string) {
+	lid, prod, stepIdx, routeID, _ = extractRequestCorrelationWithSession(r)
 	return lid, prod, stepIdx, routeID
 }
 
@@ -343,6 +352,7 @@ func (p *pc03CorrelatingProvider) attachCorrelation(ctx context.Context, req mod
 		producer:  prodKind,
 		step:      step,
 		routeID:   p.routeID,
+		sessionID: strings.TrimSpace(req.Debug.SessionID),
 	}), nil
 }
 
@@ -750,7 +760,7 @@ func extractRecallToolTarget(raw []byte) (string, int64, error) {
 			} `json:"entries"`
 		} `json:"history"`
 	}
-	if err := json.Unmarshal([]byte(pairedContent[start:]), &payload); err != nil || payload.History == nil {
+	if err := json.NewDecoder(strings.NewReader(pairedContent[start:])).Decode(&payload); err != nil || payload.History == nil {
 		return "", 0, fmt.Errorf("decode paired recall history payload for %q: %v", recallCallID, err)
 	}
 	type coord struct {
@@ -771,6 +781,73 @@ func extractRecallToolTarget(raw []byte) (string, int64, error) {
 		return "", 0, fmt.Errorf("ambiguous tool record_request coordinates in recall index result (%d matching tool entries)", len(matches))
 	}
 	return matches[0].id, matches[0].seq, nil
+}
+
+// verifyTwoStepRecallRecovery traces the two-step recall flow by host tool call
+// ID through emitted arguments, durable SQLite outcome, and the next
+// coordinator wire request, distinguishing missing/denied calls from records
+// lacking the hidden sentinel or source hint.
+func verifyTwoStepRecallRecovery(
+	t *testing.T,
+	label string,
+	msgs []api.Message,
+	finalTurnWire []byte,
+	hiddenSentinel, sourceHint, step2Err string,
+) {
+	t.Helper()
+	if step2Err != "" {
+		t.Fatalf("%s step-2 recall target extraction failed: %s", label, step2Err)
+	}
+	var recallCalls []api.ToolCall
+	for _, m := range msgs {
+		if m.Role != api.MessageRoleAssistant {
+			continue
+		}
+		for _, tc := range m.ToolCalls {
+			if tc.Name == "recall" {
+				recallCalls = append(recallCalls, tc)
+			}
+		}
+	}
+	if len(recallCalls) < 2 {
+		t.Fatalf("%s missing step-2 recall call: observed %d recall assistant call(s) (want >= 2)", label, len(recallCalls))
+	}
+	step2Call := recallCalls[len(recallCalls)-1]
+	histArgs, _ := step2Call.Args["history"].(map[string]any)
+	msgIDArg, _ := histArgs["message_id"].(string)
+	searchArg, _ := histArgs["search"].(string)
+	if strings.TrimSpace(msgIDArg) == "" || strings.TrimSpace(searchArg) != "" {
+		t.Fatalf("%s step-2 recall call %q invalid args: message_id=%q search=%q args=%v",
+			label, step2Call.ID, msgIDArg, searchArg, step2Call.Args)
+	}
+	var step2Result *api.ToolResult
+	var step2Body string
+	for _, m := range msgs {
+		if m.Role == api.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == step2Call.ID {
+			step2Result = m.ToolResult
+			step2Body = m.Content + "\n" + m.ToolResult.Content
+			break
+		}
+	}
+	if step2Result == nil {
+		t.Fatalf("%s step-2 recall call %q has no durable tool result in SQLite", label, step2Call.ID)
+	}
+	preview := strings.TrimSpace(step2Body)
+	if len(preview) > 180 {
+		preview = preview[:180]
+	}
+	if step2Result.Outcome != api.ToolResultOutcomeCompleted {
+		t.Fatalf("%s step-2 recall call %q did not complete: outcome=%q codes=%v body=%q",
+			label, step2Call.ID, step2Result.Outcome, step2Result.Codes, preview)
+	}
+	if !strings.Contains(step2Body, hiddenSentinel) || !strings.Contains(step2Body, sourceHint) {
+		t.Fatalf("%s step-2 recall record %q missing expected hidden sentinel %q or source %q: body=%q",
+			label, step2Call.ID, hiddenSentinel, sourceHint, preview)
+	}
+	if _, ok := verifyOpenAIWireToolPairing(finalTurnWire, "recall", hiddenSentinel); !ok {
+		t.Fatalf("%s final coordinator wire request did not carry paired recall result with %q (step2=%q)",
+			label, hiddenSentinel, step2Call.ID)
+	}
 }
 
 // TestPC03RE04HostSmokeAndNegativeControl boots the real RE04 ServeApp host via
@@ -1038,6 +1115,7 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 	var mu sync.Mutex
 	coordCallNum := 0
 	totalCacheReads := 0
+	var step2RecallErr string
 	var finalTurnWire []byte
 	var attempts []ObservedWireAttempt
 
@@ -1092,6 +1170,9 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 			// using returned message_id and source_seq (without search).
 			msgID, sourceSeq, tErr := extractRecallToolTarget(raw)
 			if tErr != nil {
+				mu.Lock()
+				step2RecallErr = tErr.Error()
+				mu.Unlock()
 				http.Error(w, tErr.Error(), http.StatusBadRequest)
 				return
 			}
@@ -1162,60 +1243,37 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 			return coordCallNum
 		})
 
-	recalledHandles := make(map[string]bool)
-	sawRecallRecovery := false
-	sawFinalAnswer := false
-	var lastRecallDiag string
-	deadline := time.Now().Add(90 * time.Second)
-	for time.Now().Before(deadline) {
-		msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
-		testutil.FailErr(t, "get transcript", lErr)
-		for _, m := range msgs {
-			if m.Role == api.MessageRoleTool && m.ToolResult != nil {
-				toolBody := m.Content + "\n" + m.ToolResult.Content
-				for i := 1; i < cell.ExpectedCoordinatorSends-2; i++ {
-					anchor := fmt.Sprintf("ReviewAnchor%02d", i)
-					if strings.Contains(toolBody, anchor) {
-						recalledHandles[anchor] = true
-					}
-				}
-				if m.ToolResult.Tool == "recall" {
-					preview := strings.TrimSpace(toolBody)
-					if len(preview) > 150 {
-						preview = preview[:150]
-					}
-					lastRecallDiag = fmt.Sprintf("outcome=%q body=%q", m.ToolResult.Outcome, preview)
-					if m.ToolResult.Outcome == api.ToolResultOutcomeCompleted &&
-						strings.Contains(toolBody, "HIDDEN_SENTINEL_REV_6183") &&
-						strings.Contains(toolBody, "mod01.go") {
-						sawRecallRecovery = true
-					}
-				}
-			}
-			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "ReviewAnchor06") {
-				sawFinalAnswer = true
-			}
-		}
-		if len(recalledHandles) >= cell.ExpectedCoordinatorSends-3 && sawRecallRecovery && sawFinalAnswer {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	msgs := waitForAssistantTextWithProgress(t, ctx, h, sess.ID, "ReviewAnchor06", 90*time.Second, 30*time.Second, func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return coordCallNum
+	})
 
-	if len(recalledHandles) < cell.MinRecallHandles || !sawRecallRecovery || !sawFinalAnswer {
-		t.Fatalf("re04-40call incomplete: recalled=%d (want >= %d) sawRecallRecovery=%v sawFinalAnswer=%v lastRecall={%s}",
-			len(recalledHandles), cell.MinRecallHandles, sawRecallRecovery, sawFinalAnswer, lastRecallDiag)
+	commandReadAnchors := make(map[string]bool)
+	for _, m := range msgs {
+		if m.Role == api.MessageRoleTool && m.ToolResult != nil && m.ToolResult.Tool == "command" {
+			toolBody := m.Content + "\n" + m.ToolResult.Content
+			for i := 1; i < cell.ExpectedCoordinatorSends-2; i++ {
+				anchor := fmt.Sprintf("ReviewAnchor%02d", i)
+				if strings.Contains(toolBody, anchor) {
+					commandReadAnchors[anchor] = true
+				}
+			}
+		}
+	}
+	if len(commandReadAnchors) < cell.ExpectedCoordinatorSends-3 {
+		t.Fatalf("re04-40call command reads incomplete: saw %d anchors, want %d",
+			len(commandReadAnchors), cell.ExpectedCoordinatorSends-3)
 	}
 
 	mu.Lock()
 	observed := append([]ObservedWireAttempt(nil), attempts...)
 	reads := totalCacheReads
 	wireFinal := append([]byte(nil), finalTurnWire...)
+	gotStep2Err := step2RecallErr
 	mu.Unlock()
 
-	if _, ok := verifyOpenAIWireToolPairing(wireFinal, "recall", "HIDDEN_SENTINEL_REV_6183"); !ok {
-		t.Fatalf("re04-40call final coordinator wire request did not carry paired recall result with HIDDEN_SENTINEL_REV_6183 (lastRecall={%s})", lastRecallDiag)
-	}
+	verifyTwoStepRecallRecovery(t, "re04-40call", msgs, wireFinal, "HIDDEN_SENTINEL_REV_6183", "mod01.go", gotStep2Err)
 
 	if reads < cell.MinCacheReadTokens {
 		t.Fatalf("re04-40call expected warm prompt-cache reads >= %d, got %d", cell.MinCacheReadTokens, reads)

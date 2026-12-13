@@ -245,23 +245,6 @@ func waitForAssistantTextWithProgress(
 	return nil
 }
 
-// hasCompletedRecallWithHiddenValue requires an explicitly Completed recall
-// tool result containing BOTH a hidden sentinel (present only in the original
-// file read, never in prompts/queries/checkpoints) AND its source file hint.
-func hasCompletedRecallWithHiddenValue(msgs []api.Message, hiddenSentinel, sourceHint string) bool {
-	for _, m := range msgs {
-		if m.Role == api.MessageRoleTool && m.ToolResult != nil &&
-			m.ToolResult.Tool == "recall" &&
-			m.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
-			toolBody := m.Content + "\n" + m.ToolResult.Content
-			if strings.Contains(toolBody, hiddenSentinel) && strings.Contains(toolBody, sourceHint) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // lastRecallDiagnostic returns a concise summary of the most recent recall tool
 // result for failure diagnosis.
 func lastRecallDiagnostic(msgs []api.Message) string {
@@ -276,6 +259,52 @@ func lastRecallDiagnostic(msgs []api.Message) string {
 		}
 	}
 	return last
+}
+
+// resolveWorkerBriefFromUserMessages decodes the worker's outbound wire
+// request and inspects ONLY role="user" messages to identify the worker's
+// scoped assignment without matching filenames in shared parent context.
+func resolveWorkerBriefFromUserMessages(raw []byte) (jobID, filePath, anchor string, err error) {
+	var wire struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if uErr := json.Unmarshal(raw, &wire); uErr != nil {
+		return "", "", "", fmt.Errorf("decode worker wire request: %w", uErr)
+	}
+	var userBuf strings.Builder
+	for _, m := range wire.Messages {
+		if m.Role != "user" {
+			continue
+		}
+		var text string
+		if uErr := json.Unmarshal(m.Content, &text); uErr != nil {
+			text = string(m.Content)
+		}
+		userBuf.WriteString(text)
+		userBuf.WriteByte('\n')
+	}
+	userText := userBuf.String()
+	type spec struct {
+		jobID, filePath, anchor string
+	}
+	candidates := []spec{
+		{"worker_a", "worker_a.go", "WorkerAnchorA"},
+		{"worker_b", "worker_b.go", "WorkerAnchorB"},
+		{"worker_c", "worker_c.go", "WorkerAnchorC"},
+	}
+	var matched []spec
+	for _, c := range candidates {
+		if strings.Contains(userText, c.filePath) {
+			matched = append(matched, c)
+		}
+	}
+	if len(matched) != 1 {
+		return "", "", "", fmt.Errorf("ambiguous or missing scoped worker brief in user messages (matched=%d)", len(matched))
+	}
+	return matched[0].jobID, matched[0].filePath, matched[0].anchor, nil
 }
 
 // verifyWorkerFanoutResults enforces independent per-job send counts and
@@ -331,6 +360,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		totalCacheReads := 0
 		sawHiddenInActiveTurn2 := false
 		sawHiddenEvictedBeforeRecall := false
+		var step2RecallErr string
 		var finalTurnWire []byte
 		var attempts []ObservedWireAttempt
 
@@ -400,6 +430,9 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 				// message_id and source_seq (without search).
 				msgID, sourceSeq, tErr := extractRecallToolTarget(raw)
 				if tErr != nil {
+					mu.Lock()
+					step2RecallErr = tErr.Error()
+					mu.Unlock()
 					http.Error(w, tErr.Error(), http.StatusBadRequest)
 					return
 				}
@@ -481,6 +514,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		inTurn2 := sawHiddenInActiveTurn2
 		evicted := sawHiddenEvictedBeforeRecall
 		wireFinal := append([]byte(nil), finalTurnWire...)
+		gotStep2Err := step2RecallErr
 		mu.Unlock()
 
 		if !inTurn2 {
@@ -489,14 +523,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		if !evicted {
 			t.Fatal("implementation_long expected turn 1 hidden sentinel to leave active wire history under 32K window before recall at call 298")
 		}
-		if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "mod001.go") {
-			t.Fatalf("implementation_long expected Completed recall tool result recovering hidden sentinel %q with source mod001.go (lastRecall={%s})",
-				hiddenSentinel, lastRecallDiagnostic(msgs))
-		}
-		if _, ok := verifyOpenAIWireToolPairing(wireFinal, "recall", hiddenSentinel); !ok {
-			t.Fatalf("implementation_long final coordinator wire request did not carry paired recall result with %q (lastRecall={%s})",
-				hiddenSentinel, lastRecallDiagnostic(msgs))
-		}
+		verifyTwoStepRecallRecovery(t, "implementation_long", msgs, wireFinal, hiddenSentinel, "mod001.go", gotStep2Err)
 		if reads == 0 {
 			t.Fatal("implementation_long expected warm prompt-cache reads across 300 turns")
 		}
@@ -552,6 +579,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		var mu sync.Mutex
 		coordCalls := 0
 		totalCacheReads := 0
+		var step2RecallErr string
 		var finalTurnWire []byte
 		var attempts []ObservedWireAttempt
 
@@ -612,6 +640,9 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			case n == readTurns+2:
 				msgID, sourceSeq, tErr := extractRecallToolTarget(raw)
 				if tErr != nil {
+					mu.Lock()
+					step2RecallErr = tErr.Error()
+					mu.Unlock()
 					http.Error(w, tErr.Error(), http.StatusBadRequest)
 					return
 				}
@@ -685,20 +716,14 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			30*time.Second, progressFn)
 
 		msgs := waitForAssistantTextWithProgress(t, ctx, h, sess.ID, "1M explicit in-workload sweep complete", 100*time.Second, 30*time.Second, progressFn)
-		if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "large01.go") {
-			t.Fatalf("1m_explicit expected Completed recall recovering hidden sentinel %q with source large01.go (lastRecall={%s})",
-				hiddenSentinel, lastRecallDiagnostic(msgs))
-		}
 
 		mu.Lock()
 		observed := append([]ObservedWireAttempt(nil), attempts...)
 		reads := totalCacheReads
 		wireFinal := append([]byte(nil), finalTurnWire...)
+		gotStep2Err := step2RecallErr
 		mu.Unlock()
-		if _, ok := verifyOpenAIWireToolPairing(wireFinal, "recall", hiddenSentinel); !ok {
-			t.Fatalf("1m_explicit final coordinator wire request did not carry paired recall result with %q (lastRecall={%s})",
-				hiddenSentinel, lastRecallDiagnostic(msgs))
-		}
+		verifyTwoStepRecallRecovery(t, "1m_explicit", msgs, wireFinal, hiddenSentinel, "large01.go", gotStep2Err)
 		if reads == 0 {
 			t.Fatal("1m_explicit expected warm prompt-cache reads")
 		}
@@ -803,7 +828,7 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		var captured []ObservedWireAttempt
 		inFlightDistinct := make(map[string]int)
 		peakDistinctWorkers := 0
-		firstOverlapJobID := ""
+		firstOverlapSessionID := ""
 		overlapAchieved := make(chan struct{})
 		var overlapOnce sync.Once
 		releaseHandlers := make(chan struct{})
@@ -811,22 +836,9 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		workloadCtx, workloadCancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer workloadCancel()
 
-		resolveWorkerJob := func(body string) (jobID, filePath, anchor string) {
-			switch {
-			case strings.Contains(body, "worker_a.go"):
-				return "worker_a", "worker_a.go", "WorkerAnchorA"
-			case strings.Contains(body, "worker_b.go"):
-				return "worker_b", "worker_b.go", "WorkerAnchorB"
-			case strings.Contains(body, "worker_c.go"):
-				return "worker_c", "worker_c.go", "WorkerAnchorC"
-			default:
-				return "", "", ""
-			}
-		}
-
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
-			lid, prod, stepIdx, routeID := extractRequestCorrelation(r)
+			lid, prod, stepIdx, routeID, workerSessionID := extractRequestCorrelationWithSession(r)
 			res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter, routeID, "pc03-wf-route", "gpt-5.4")
 			if sErr != nil {
 				http.Error(w, sErr.Error(), http.StatusBadRequest)
@@ -836,30 +848,29 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 			rawStr := string(raw)
 
 			if prod == modelcall.ProducerWorker {
-				workerJobID, _, _ := resolveWorkerJob(rawStr)
-				if workerJobID == "" {
-					http.Error(w, "unidentifiable worker job brief", http.StatusBadRequest)
+				if workerSessionID == "" {
+					http.Error(w, "missing worker child SessionID in wire correlation", http.StatusBadRequest)
 					return
 				}
 				shouldWait := false
 				mu.Lock()
-				inFlightDistinct[workerJobID]++
+				inFlightDistinct[workerSessionID]++
 				distinctCount := len(inFlightDistinct)
 				if distinctCount > peakDistinctWorkers {
 					peakDistinctWorkers = distinctCount
 				}
 				if distinctCount >= 2 {
 					overlapOnce.Do(func() { close(overlapAchieved) })
-				} else if faultMode == "" && firstOverlapJobID == "" {
-					firstOverlapJobID = workerJobID
+				} else if faultMode == "" && firstOverlapSessionID == "" {
+					firstOverlapSessionID = workerSessionID
 					shouldWait = true
 				}
 				mu.Unlock()
 				defer func() {
 					mu.Lock()
-					inFlightDistinct[workerJobID]--
-					if inFlightDistinct[workerJobID] <= 0 {
-						delete(inFlightDistinct, workerJobID)
+					inFlightDistinct[workerSessionID]--
+					if inFlightDistinct[workerSessionID] <= 0 {
+						delete(inFlightDistinct, workerSessionID)
 					}
 					mu.Unlock()
 				}()
@@ -922,9 +933,9 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, nil, "Worker fanout complete across 3 distinct researcher workers.")
 				}
 			case modelcall.ProducerWorker:
-				jobID, filePath, anchor := resolveWorkerJob(rawStr)
-				if jobID == "" {
-					http.Error(w, "unidentifiable worker job brief", http.StatusBadRequest)
+				jobID, filePath, anchor, bErr := resolveWorkerBriefFromUserMessages(raw)
+				if bErr != nil {
+					http.Error(w, bErr.Error(), http.StatusBadRequest)
 					return
 				}
 				mu.Lock()
@@ -1021,7 +1032,30 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		}
 		drainWG.Wait()
 		for i, dErr := range drainErrs {
-			testutil.FailErr(t, fmt.Sprintf("DrainPendingWorkerJobs[%d]", i), dErr)
+			if dErr != nil {
+				mu.Lock()
+				prodCounts := make(map[modelcall.SessionProducerKind]int)
+				for _, a := range captured {
+					prodCounts[a.ProducerKind]++
+				}
+				gotPeak := peakDistinctWorkers
+				mu.Unlock()
+				var jobStates []string
+				rows, qErr := h.DB.QueryContext(context.Background(),
+					"SELECT status, count(*) FROM worker_jobs WHERE parent_session_id = ? GROUP BY status ORDER BY status", sess.ID)
+				if qErr == nil {
+					for rows.Next() {
+						var st string
+						var cnt int
+						if rows.Scan(&st, &cnt) == nil {
+							jobStates = append(jobStates, fmt.Sprintf("%s=%d", st, cnt))
+						}
+					}
+					_ = rows.Close()
+				}
+				t.Fatalf("DrainPendingWorkerJobs[%d]: %v (peak=%d producers=%v job_states=%v)",
+					i, dErr, gotPeak, prodCounts, jobStates)
+			}
 		}
 		waitForAssistantText(t, ctx, h, sess.ID, "Worker fanout complete", 30*time.Second)
 
@@ -1128,6 +1162,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 	var mu sync.Mutex
 	coordCalls := 0
 	firstPostRestartRead := 0
+	var step2RecallErr string
 	var finalTurnWire []byte
 	var attempts []ObservedWireAttempt
 
@@ -1199,6 +1234,9 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 		case n == totalCalls-1:
 			msgID, sourceSeq, tErr := extractRecallToolTarget(raw)
 			if tErr != nil {
+				mu.Lock()
+				step2RecallErr = tErr.Error()
+				mu.Unlock()
 				http.Error(w, tErr.Error(), http.StatusBadRequest)
 				return
 			}
@@ -1324,20 +1362,14 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 		30*time.Second, boot2Progress)
 
 	msgs := waitForAssistantTextWithProgress(t, ctx, h2, sessID, "Post-restart 300-call session complete", 3*time.Minute, 30*time.Second, boot2Progress)
-	if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "mod001.go") {
-		t.Fatalf("restart_mid_session expected Completed post-restart recall recovering Boot 1 hidden sentinel %q with source mod001.go (lastRecall={%s})",
-			hiddenSentinel, lastRecallDiagnostic(msgs))
-	}
 
 	mu.Lock()
 	observed := append([]ObservedWireAttempt(nil), attempts...)
 	firstReadAfterRestart := firstPostRestartRead
 	wireFinal := append([]byte(nil), finalTurnWire...)
+	gotStep2Err := step2RecallErr
 	mu.Unlock()
-	if _, ok := verifyOpenAIWireToolPairing(wireFinal, "recall", hiddenSentinel); !ok {
-		t.Fatalf("restart_mid_session final coordinator wire request did not carry paired recall result with %q (lastRecall={%s})",
-			hiddenSentinel, lastRecallDiagnostic(msgs))
-	}
+	verifyTwoStepRecallRecovery(t, "restart_mid_session", msgs, wireFinal, hiddenSentinel, "mod001.go", gotStep2Err)
 
 	if firstReadAfterRestart == 0 {
 		t.Fatal("restart_mid_session expected the VERY FIRST post-boot dispatch (call 151) to hit the retained warm provider cache prefix")
