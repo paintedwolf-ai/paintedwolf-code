@@ -105,7 +105,9 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 		continuing := r.Action == "continue" || r.Action == "abort"
 		if state.MergeHead == "" && state.MergeAutostashPresent {
 			if state.MergeAutostash != "" {
-				return operationObjectRefusal("merge_autostash_in_progress", state.MergeAutostash)
+				if _, err := resolveCommit(ctx, repo.Root, state.MergeAutostash+"^2"); err == nil {
+					return operationObjectRefusal("merge_autostash_in_progress", state.MergeAutostash)
+				}
 			}
 			return operationRefusal("merge_autostash_invalid")
 		}

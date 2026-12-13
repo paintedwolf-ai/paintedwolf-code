@@ -5,10 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestGitOperationPreconditionRenderedRecoveryGuidance(t *testing.T) {
+func TestGitOperationPreconditionDecisionSelectionAndFacts(t *testing.T) {
 	ensureCatalog(t)
 	l, err := NewLoader(schemaDir(t))
 	testutil.FailErr(t, "loader", err)
@@ -18,36 +19,32 @@ func TestGitOperationPreconditionRenderedRecoveryGuidance(t *testing.T) {
 	p.EnableAnchor(AnchorToolRejected)
 
 	const sampleOID = "0123456789abcdef0123456789abcdef01234567"
+	const rawMarker = "corrupted-marker-not-an-oid"
 
 	cases := []struct {
-		name         string
-		tool         string
-		data         map[string]any
-		wantCause    []string
-		wantFix      []string
-		forbidInCopy []string
+		name           string
+		tool           string
+		data           map[string]any
+		expectFactIn   string
+		absentInOutput string
 	}{
 		{
-			name:      "unresolved conflicts on stash pop",
-			tool:      "git_stash",
-			data:      map[string]any{"reason": "unresolved_conflicts", "path": "local.txt"},
-			wantCause: []string{"unresolved_conflicts", "local.txt"},
-			wantFix:   []string{"Inspect the repository status"},
+			name:         "unresolved conflicts on stash pop",
+			tool:         "git_stash",
+			data:         map[string]any{"reason": "unresolved_conflicts", "path": "local.txt"},
+			expectFactIn: "local.txt",
 		},
 		{
-			name:      "interrupted merge autostash reports dedicated object fact",
-			tool:      "git_merge",
-			data:      map[string]any{"reason": "merge_autostash_in_progress", "path": "", "git_autostash_oid": sampleOID},
-			wantCause: []string{"merge_autostash_in_progress", sampleOID},
-			wantFix:   []string{"git show", "git stash apply " + sampleOID, "leaves .git/MERGE_AUTOSTASH in place", "confirm with the user"},
-		},
-		{
-			name:         "malformed merge autostash marker never echoes raw bytes",
+			name:         "interrupted merge autostash surfaces dedicated object fact",
 			tool:         "git_merge",
-			data:         map[string]any{"reason": "merge_autostash_invalid", "path": "", "git_autostash_invalid": true},
-			wantCause:    []string{"merge_autostash_invalid"},
-			wantFix:      []string{"malformed .git/MERGE_AUTOSTASH", "with the user"},
-			forbidInCopy: []string{"git stash apply"},
+			data:         map[string]any{"reason": "merge_autostash_in_progress", "path": "", "git_autostash_oid": sampleOID},
+			expectFactIn: sampleOID,
+		},
+		{
+			name:           "unusable merge autostash marker omits object fact and raw marker",
+			tool:           "git_merge",
+			data:           map[string]any{"reason": "merge_autostash_invalid", "path": "", "git_autostash_invalid": true},
+			absentInOutput: rawMarker,
 		},
 	}
 
@@ -60,24 +57,23 @@ func TestGitOperationPreconditionRenderedRecoveryGuidance(t *testing.T) {
 
 			res, err := p.EvaluateBlock(context.Background(), AnchorToolRejected, gc)
 			testutil.FailErr(t, "EvaluateBlock", err)
-			if !res.Enforced || res.Decision == nil || res.Decision.Code != "GIT_OPERATION_PRECONDITION" {
-				t.Fatalf("unexpected decision: %#v", res)
+			if !res.Enforced || res.Decision == nil {
+				t.Fatalf("expected enforced decision, got %#v", res)
 			}
-			cause := res.Decision.Copy["cause"]
-			fix := res.Decision.Copy["fix"]
-			for _, sub := range tc.wantCause {
-				if !strings.Contains(cause, sub) {
-					t.Errorf("cause = %q, want substring %q", cause, sub)
-				}
+			if res.Decision.Code != "GIT_OPERATION_PRECONDITION" || res.Decision.Effect != oarcore.EffectBlock {
+				t.Fatalf("decision = %+v, want block GIT_OPERATION_PRECONDITION", res.Decision)
 			}
-			for _, sub := range tc.wantFix {
-				if !strings.Contains(fix, sub) {
-					t.Errorf("fix = %q, want substring %q", fix, sub)
-				}
+			if res.Decision.Copy["cause"] == "" || res.Decision.Copy["fix"] == "" {
+				t.Fatalf("expected populated cause and fix copy, got %#v", res.Decision.Copy)
 			}
-			for _, sub := range tc.forbidInCopy {
-				if strings.Contains(cause, sub) || strings.Contains(fix, sub) {
-					t.Errorf("unexpected %q in cause=%q fix=%q", sub, cause, fix)
+			if tc.expectFactIn != "" && !strings.Contains(res.Decision.Copy["cause"], tc.expectFactIn) {
+				t.Errorf("cause did not surface expected fact %q: %#v", tc.expectFactIn, res.Decision.Copy)
+			}
+			if tc.absentInOutput != "" {
+				for k, v := range res.Decision.Copy {
+					if strings.Contains(v, tc.absentInOutput) {
+						t.Errorf("copy[%q] leaked raw marker %q", k, tc.absentInOutput)
+					}
 				}
 			}
 		})

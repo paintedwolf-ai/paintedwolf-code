@@ -515,14 +515,18 @@ func TestMergeAutostashConflictContinueAndAbortDifferential(t *testing.T) {
 		t.Fatalf("pre-existing regular stash after apply = %q, want %q", gotPre, preStashOID)
 	}
 
-	// Malformed MERGE_AUTOSTASH marker is refused safely without surfacing raw contents.
-	testutil.FailErr(t, "write malformed MERGE_AUTOSTASH", os.WriteFile(filepath.Join(h.root, ".git", "MERGE_AUTOSTASH"), []byte("not-a-valid-oid\n"), 0o644))
-	bad := h.exec("git", "merge", "--autostash", "feature")
-	reject = toolrejection.AsToolReject(bad.err)
-	if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" || reject.Data["reason"] != "merge_autostash_invalid" || reject.Data["path"] != "" || reject.Data["git_autostash_invalid"] != true {
-		t.Fatalf("malformed MERGE_AUTOSTASH refusal = %+v err=%v", bad.result, bad.err)
-	}
-	if _, hasOID := reject.Data["git_autostash_oid"]; hasOID {
-		t.Fatalf("malformed MERGE_AUTOSTASH should not emit git_autostash_oid: %+v", reject.Data)
+	// Malformed, missing-object, and ordinary-commit MERGE_AUTOSTASH markers are refused safely
+	// as merge_autostash_invalid without emitting git_autostash_oid or echoing raw marker bytes.
+	headOID := strings.TrimSpace(h.git("rev-parse", "HEAD"))
+	for _, marker := range []string{"not-a-valid-oid\n", strings.Repeat("b", 40) + "\n", headOID + "\n"} {
+		testutil.FailErr(t, "write unusable MERGE_AUTOSTASH", os.WriteFile(filepath.Join(h.root, ".git", "MERGE_AUTOSTASH"), []byte(marker), 0o644))
+		bad := h.exec("git", "merge", "--autostash", "feature")
+		reject = toolrejection.AsToolReject(bad.err)
+		if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" || reject.Data["reason"] != "merge_autostash_invalid" || reject.Data["path"] != "" || reject.Data["git_autostash_invalid"] != true {
+			t.Fatalf("unusable MERGE_AUTOSTASH (%q) refusal = %+v err=%v", strings.TrimSpace(marker), bad.result, bad.err)
+		}
+		if _, hasOID := reject.Data["git_autostash_oid"]; hasOID {
+			t.Fatalf("unusable MERGE_AUTOSTASH (%q) should not emit git_autostash_oid: %+v", strings.TrimSpace(marker), reject.Data)
+		}
 	}
 }

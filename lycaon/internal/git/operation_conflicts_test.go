@@ -374,21 +374,34 @@ func TestOperationInterruptedMergeAutostashBeforeMergeHead(t *testing.T) {
 		t.Fatalf("recovered local.txt = %q, want interrupted-local-work", got)
 	}
 
-	// Malformed MERGE_AUTOSTASH marker is safely refused without echoing raw file contents.
+	// Malformed, missing-object, and ordinary-commit MERGE_AUTOSTASH markers are safely refused
+	// as merge_autostash_invalid without surfacing ObjectID or echoing raw file contents.
 	gittest.Run(t, dir, "checkout", "--", "local.txt")
-	const malformedPayload = "corrupted-marker-not-an-oid\n"
-	testutil.FailErr(t, "write malformed MERGE_AUTOSTASH", os.WriteFile(filepath.Join(dir, ".git", "MERGE_AUTOSTASH"), []byte(malformedPayload), 0o644))
-	badMeta, err := readRepositoryMetadata(t.Context(), dir)
-	testutil.FailErr(t, "read malformed metadata", err)
-	if !badMeta.MergeAutostashPresent || badMeta.MergeAutostash != "" {
-		t.Fatalf("malformed metadata = %+v, want MergeAutostashPresent=true MergeAutostash=\"\"", badMeta)
-	}
-	_, err = mgr.Operate(t.Context(), dir, OperationRequest{Kind: "merge", Ref: "feature", Autostash: true})
-	var badOpErr *OperationError
-	if !errors.As(err, &badOpErr) || badOpErr.Reason != "merge_autostash_invalid" || badOpErr.ObjectID != "" || len(badOpErr.Paths) != 0 {
-		t.Fatalf("malformed marker refusal = %v, want merge_autostash_invalid with empty ObjectID/Paths", err)
-	}
-	if strings.Contains(err.Error(), "corrupted-marker") {
-		t.Fatalf("malformed marker error echoed raw contents: %v", err)
+	for _, tc := range []struct {
+		name        string
+		marker      string
+		wantParsed  string
+		rawFragment string
+	}{
+		{"malformed", "corrupted-marker-not-an-oid\n", "", "corrupted-marker"},
+		{"missing object", strings.Repeat("a", 40) + "\n", strings.Repeat("a", 40), strings.Repeat("a", 40)},
+		{"ordinary commit", headBefore + "\n", headBefore, headBefore},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testutil.FailErr(t, "write MERGE_AUTOSTASH", os.WriteFile(filepath.Join(dir, ".git", "MERGE_AUTOSTASH"), []byte(tc.marker), 0o644))
+			badMeta, err := readRepositoryMetadata(t.Context(), dir)
+			testutil.FailErr(t, "read metadata", err)
+			if !badMeta.MergeAutostashPresent || badMeta.MergeAutostash != tc.wantParsed {
+				t.Fatalf("metadata = %+v, want MergeAutostashPresent=true MergeAutostash=%q", badMeta, tc.wantParsed)
+			}
+			_, err = mgr.Operate(t.Context(), dir, OperationRequest{Kind: "merge", Ref: "feature", Autostash: true})
+			var badOpErr *OperationError
+			if !errors.As(err, &badOpErr) || badOpErr.Reason != "merge_autostash_invalid" || badOpErr.ObjectID != "" || len(badOpErr.Paths) != 0 {
+				t.Fatalf("refusal = %v, want merge_autostash_invalid with empty ObjectID/Paths", err)
+			}
+			if strings.Contains(err.Error(), tc.rawFragment) {
+				t.Fatalf("refusal error echoed marker content %q: %v", tc.rawFragment, err)
+			}
+		})
 	}
 }
