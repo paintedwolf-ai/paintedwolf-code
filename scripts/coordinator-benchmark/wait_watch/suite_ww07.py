@@ -618,7 +618,7 @@ def run_c25_sidecar_dispatch_restart(
         checks["kept_standing_watch"] = bool(watch_id and sw.get("state") == "enabled")
 
         # 2. Trigger a due/manual run via POST /v1/projects/{id}/watches/{watch_id}/run.
-        run_resp = app.request(f"/v1/projects/{project_id}/watches/{watch_id}/run", method="POST")
+        run_resp = app.request(f"/v1/projects/{project_id}/watches/{watch_id}/run", {"revision": int(sw["revision"])}, method="POST")
         run_id = str(run_resp.get("run_id") or "")
         run_session_id = str(run_resp.get("session_id") or "")
         checks["run_dispatched"] = bool(run_id and run_session_id and run_resp.get("status") in {"running", "queued", "completed"})
