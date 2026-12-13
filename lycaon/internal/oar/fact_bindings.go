@@ -326,7 +326,7 @@ func PublishFact[T any](sp *SourcePublisher, key FactKey[T], value T) error {
 	if reg.FactType != key.Type {
 		return fmt.Errorf("oar binding %s: key type %s does not match declared type %s", key.Name, key.Type, reg.FactType)
 	}
-	return sp.pub.publishBoundValue(key.Name, value, sp.sourceSymbol)
+	return sp.pub.publishSelectedBinding(reg, value, sp.sourceSymbol)
 }
 
 func (p *FactPublisher) publishBoundValue(name string, value any, sourceSymbol string) error {
@@ -334,14 +334,18 @@ func (p *FactPublisher) publishBoundValue(name string, value any, sourceSymbol s
 	if err != nil {
 		return err
 	}
+	return p.publishSelectedBinding(reg, value, sourceSymbol)
+}
+
+func (p *FactPublisher) publishSelectedBinding(reg *BindingRegistration, value any, sourceSymbol string) error {
 	if reg.Source.Symbol != sourceSymbol {
-		return fmt.Errorf("oar binding %s: source %q cannot publish fact bound to %q", name, sourceSymbol, reg.Source.Symbol)
+		return fmt.Errorf("oar binding %s: source %q cannot publish fact bound to %q", reg.Name, sourceSymbol, reg.Source.Symbol)
 	}
 	normalized, ok := normalizeFactValue(reg.FactType, value)
 	if !ok {
-		return fmt.Errorf("oar binding %s: value of type %T does not match declared type %s", name, value, reg.FactType)
+		return fmt.Errorf("oar binding %s: value of type %T does not match declared type %s", reg.Name, value, reg.FactType)
 	}
-	return p.recordWrite(name, normalized, reg.Authority, reg.Source.Symbol)
+	return p.recordWrite(reg.Name, normalized, reg.Authority, reg.Source.Symbol)
 }
 
 func (p *FactPublisher) recordWrite(name string, value any, authority FactAuthority, sourceSymbol string) error {
