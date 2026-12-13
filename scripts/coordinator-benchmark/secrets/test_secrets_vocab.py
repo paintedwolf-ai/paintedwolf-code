@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pathlib
 import sys
+from types import SimpleNamespace
 import unittest
 
 SECRETS_DIR = pathlib.Path(__file__).resolve().parent
@@ -25,16 +26,16 @@ class SecretsVocabTests(unittest.TestCase):
         self.assertTrue(backup_restore.excluded(["config/store.db"]))
 
     def test_checker_rejects_undeclared_representation(self) -> None:
-        expected = checker.Expected(
-            counts=(1,),
+        expected = SimpleNamespace(
+            recipient_counts=(1, 0),
             version=1,
             representation="mystery_repr",
         )
         observed = checker.Delivery(
-            counts=(1,),
+            counts=(1, 0),
             version=1,
-            raw_matches=(False,),
-            replacement_matches=(True,),
+            raw_matches=(False, False),
+            replacement_matches=(True, False),
             permitted_control=True,
         )
         with self.assertRaises(ValueError):

@@ -21,28 +21,25 @@ class CustomModelVocabTests(unittest.TestCase):
 
     def test_undeclared_effect_state_raises(self) -> None:
         class _Bundle:
-            children = {}
+            children: dict[str, list[dict[str, object]]] = {}
+            calls = {
+                ("s1", "c1"): {
+                    "id": "op1",
+                    "message_id": "m1",
+                    "tool": "read",
+                    "args_sha256": receipts.args_digest({}),
+                    "effect_state": "mystery_state",
+                }
+            }
 
             def earlier(self, op):
                 return []
 
-            def match(self, call, msg):
-                return {
-                    "id": "op1",
-                    "tool": "read",
-                    "args_sha256": "abc",
-                    "invoked": True,
-                    "settlement": "settled",
-                    "semantic_outcome": "ok",
-                    "effect_state": "mystery_state",
-                    "started_at": "2026-01-01T00:00:00Z",
-                }
-
         with self.assertRaises(ValueError):
-            receipts.tool_facts(
-                {"id": "c1", "name": "read", "arguments": "{}"},
-                {"id": "m1"},
+            receipts.call_facts(
                 _Bundle(),
+                {"session_id": "s1", "message_id": "m1"},
+                {"id": "c1", "name": "read", "arguments": {}},
                 {"read"},
             )
 
