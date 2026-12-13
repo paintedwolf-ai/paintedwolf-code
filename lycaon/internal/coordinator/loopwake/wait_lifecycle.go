@@ -188,6 +188,18 @@ func (l *Waits) IsSleeping(sessionID string) bool {
 	defer st.mu.Unlock()
 	return sleepArmedLocked(st, l.nowUTC())
 }
+
+// HasInterruptedWait reports whether sessionID has an unconsumed interrupted
+// wait deadline that wait(resume=true) can legitimately resume.
+func (l *Waits) HasInterruptedWait(sessionID string) bool {
+	if l == nil || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	st := l.sleep.state(sessionID)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return !st.interruptedUntil.IsZero() && st.interruptedUntil.After(time.Now().UTC())
+}
 func (l *Waits) clearCompletedWorkflowWait(ctx context.Context, sessionID string) {
 	l.breakSleep(ctx, sessionID, "workflow_complete", false)
 	st := l.sleep.state(sessionID)
