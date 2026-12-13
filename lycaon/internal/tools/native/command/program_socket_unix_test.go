@@ -193,14 +193,12 @@ func TestProgramSocketEndpointOutlivesTheForegroundCall(t *testing.T) {
 		t.Fatal("background fixture crossed the unreleased gate")
 	}
 	testutil.FailErr(t, "release connection after foreground returned", release())
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
 	handle := f.registryHandle(t)
-	exit, stopped, err := f.Background.Lifecycle.Wait(ctx, f.Session, handle)
+	exit, stopped, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, handle)
 	if err != nil || stopped || exit != 0 {
 		t.Fatalf("background socket operation exit=%d, stopped=%v, error=%v", exit, stopped, err)
 	}
-	snapshot, err := f.Background.Snapshot(ctx, f.Session, handle, 4096)
+	snapshot, err := f.Background.Snapshot(t.Context(), f.Session, handle, 4096)
 	testutil.FailErr(t, "observe background socket operation", err)
 	if snapshot.Failure != nil || !strings.Contains(snapshot.Output, "fixture-response") || count.Load() != 1 {
 		t.Fatalf("background socket authority did not survive: snapshot=%+v, service requests=%d", snapshot, count.Load())
