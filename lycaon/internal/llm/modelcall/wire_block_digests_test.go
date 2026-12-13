@@ -17,7 +17,7 @@ func TestPopulateWireBlockDigestsCoversDialectsRolesAndExactNumbers(t *testing.T
 			{Section: ModelInputSystem, MessageIndex: -1, BlockIndex: 0},
 			{Section: ModelInputMessage, MessageIndex: 0, BlockIndex: 0},
 		}
-		populateWireBlockDigests(vw, WireDialectVertex, vBlocks)
+		populateWireBlockDigests(vw, WireDialectVertexExpress, vBlocks)
 		if vBlocks[0].ContentDigest == ([sha256.Size]byte{}) || vBlocks[1].ContentDigest == ([sha256.Size]byte{}) {
 			t.Fatalf("vertex digests not populated: %+v", vBlocks)
 		}

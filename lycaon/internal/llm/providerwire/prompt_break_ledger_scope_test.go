@@ -109,7 +109,7 @@ func TestBreakLedgerReceiptScopeRevisionKindAndReorder(t *testing.T) {
 }
 
 func TestBreakLedgerResolvesCapturedWireBlocksAndDetectsAdapterMutation(t *testing.T) {
-	tracker := newPromptCacheHitTracker()
+	var tracker promptCacheHitTracker
 	scope := observability.PromptCacheScope{SessionID: "s-wire", ProviderID: "anthropic", Model: "claude-sonnet-4-5"}
 	policy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheExplicitBreakpoints}
 	t0 := time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC)
@@ -147,11 +147,11 @@ func TestBreakLedgerResolvesCapturedWireBlocksAndDetectsAdapterMutation(t *testi
 	if got := req1.ControlCapture.Provenance().WireBlocks; len(got) != 3 || got[1].ContentDigest == ([sha256.Size]byte{}) {
 		t.Fatalf("expected populated non-zero WireBlock ContentDigest, got %+v", got)
 	}
-	tracker.note(scope, policy, req1, modelcall.TokenUsage{Present: true, PromptTokens: 100, CacheCreationInputTokens: 100}, t0, t0.Add(time.Second), nil)
+	tracker.note(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 100, CacheCreationInputTokens: 100}, t0, t0.Add(time.Second), false)
 
 	// Host ContentDigest is identical, but adapter mutated coalesced block u1 while leaving neighbor u2 untouched.
 	req2 := makeReq(wire2)
-	obs := tracker.note(scope, policy, req2, modelcall.TokenUsage{Present: true, PromptTokens: 100, CacheCreationInputTokens: 50, CacheReadInputTokens: 50}, t0.Add(2*time.Second), t0.Add(3*time.Second), nil)
+	obs := tracker.note(scope, req2, policy, modelcall.TokenUsage{Present: true, PromptTokens: 100, CacheCreationInputTokens: 50, CacheReadInputTokens: 50}, t0.Add(2*time.Second), t0.Add(3*time.Second), false)
 	if obs.UnattributedEdits != 1 {
 		t.Fatalf("expected exactly 1 unattributed adapter-only mutation on u1 (not neighbor u2), got %d (changes=%+v)", obs.UnattributedEdits, obs.SemanticChanges)
 	}
