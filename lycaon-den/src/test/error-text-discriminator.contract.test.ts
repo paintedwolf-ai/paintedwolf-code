@@ -115,10 +115,12 @@ function isErrorMessageExpr(
     if (
       ts.isIdentifier(callee) &&
       callee.text === "String" &&
-      unwrapped.arguments.length === 1 &&
-      isErrorLikeReceiver(unwrapped.arguments[0], catchVars)
+      unwrapped.arguments.length === 1
     ) {
-      return true;
+      const firstArg = unwrapped.arguments[0];
+      if (firstArg !== undefined && isErrorLikeReceiver(firstArg, catchVars)) {
+        return true;
+      }
     }
   }
   if (ts.isConditionalExpression(unwrapped)) {
@@ -262,10 +264,15 @@ function scanFunctionBody(
           report(node, `.${callee.name.text}()`);
         } else if (
           callee.name.text === "test" &&
-          node.arguments.length === 1 &&
-          isErrorMessageExpr(node.arguments[0], tainted, catchVars)
+          node.arguments.length === 1
         ) {
-          report(node, "regex .test()");
+          const firstArg = node.arguments[0];
+          if (
+            firstArg !== undefined &&
+            isErrorMessageExpr(firstArg, tainted, catchVars)
+          ) {
+            report(node, "regex .test()");
+          }
         }
       }
     }
