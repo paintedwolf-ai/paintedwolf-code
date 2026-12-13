@@ -736,9 +736,10 @@ func TestLiveOutputDisposeSessionJoinsPublisherAndBudget(t *testing.T) {
 	<-entered
 
 	disposeDone := make(chan struct{})
+	var disposeErr error
 	go func() {
 		defer close(disposeDone)
-		reg.Lifecycle.DisposeSession("sess-dispose")
+		disposeErr = reg.Lifecycle.DisposeSession(ctx, "sess-dispose", TerminationSessionClosed)
 	}()
 
 	<-stopWaiting
@@ -751,6 +752,7 @@ func TestLiveOutputDisposeSessionJoinsPublisherAndBudget(t *testing.T) {
 	close(release)
 	<-pubDone
 	<-disposeDone
+	testutil.FailErr(t, "DisposeSession", disposeErr)
 
 	if got := reg.Output.sessionLiveBudgetTotal("sess-dispose"); got != 0 {
 		t.Fatalf("expected zero session live budget after DisposeSession, got %d", got)
@@ -760,12 +762,17 @@ func TestLiveOutputDisposeSessionJoinsPublisherAndBudget(t *testing.T) {
 func TestLiveOutputMixedGenerationFailureAndOverlappingBudget(t *testing.T) {
 	ctx := t.Context()
 	outDir := t.TempDir()
-	const sessionCap int64 = 180
+	const sessionCap int64 = 240
 	sink := &testLiveOutputSink{dirs: map[string]string{"sess-mix": outDir}, maxBytes: sessionCap}
 	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
 	reg := NewRegistry(Config{RingBufferBytes: 4096}, Hooks{Projector: projector})
 	reg.SetLiveOutputSink(sink)
 
+	var netMu sync.Mutex
+	hosts := []confine.EgressHost{
+		{Host: "alpha.example.com", Allowed: true},
+		{Host: "beta.example.com", Allowed: false},
+	}
 	proc1 := &Process{
 		Handle:              "job-mix-1",
 		SessionID:           "sess-mix",
@@ -773,6 +780,15 @@ func TestLiveOutputMixedGenerationFailureAndOverlappingBudget(t *testing.T) {
 		running:             true,
 		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
 		processIOState:      processIOState{buffer: NewRingBuffer(4096)},
+		processConfinementState: processConfinementState{
+			facts: confine.SpawnFacts{
+				Network: func() []confine.EgressHost {
+					netMu.Lock()
+					defer netMu.Unlock()
+					return append([]confine.EgressHost(nil), hosts...)
+				},
+			},
+		},
 	}
 	proc2 := &Process{
 		Handle:              "job-mix-2",
@@ -783,38 +799,91 @@ func TestLiveOutputMixedGenerationFailureAndOverlappingBudget(t *testing.T) {
 		processIOState:      processIOState{buffer: NewRingBuffer(4096)},
 	}
 
-	// Gen 1 on proc1: output.txt = 20 bytes, network.jsonl = 0 bytes.
+	// Gen 1 on proc1: nonempty output.txt (20 bytes) AND nonempty network.jsonl (~80+ bytes).
 	proc1.buffer.Append("stdout", []byte(strings.Repeat("a", 20)))
 	testutil.FailErr(t, "gen1 proc1", reg.Output.publishLiveOutput(ctx, proc1, false))
+	p1NetGen1, err := os.Stat(filepath.Join(outDir, "jobs", proc1.Handle, "network.jsonl"))
+	testutil.FailErr(t, "stat proc1 gen1 network.jsonl", err)
+	if p1NetGen1.Size() == 0 {
+		t.Fatal("expected nonempty prior network.jsonl on gen1")
+	}
 
-	// Gen 2 on proc1: output.txt grows to 100 bytes (succeeds), then network.jsonl write fails.
-	proc1.buffer.Append("stdout", []byte(strings.Repeat("b", 80)))
+	// Gen 2 on proc1: output.txt grows to 80 bytes (succeeds), while network.jsonl
+	// tries to shrink/replace and FAILS. Pause before write so proc2 overlaps concurrently.
+	proc1.buffer.Append("stdout", []byte(strings.Repeat("b", 60)))
+	netMu.Lock()
+	hosts = nil
+	netMu.Unlock()
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	proc1.liveOut.testBeforeWriteHook = func() {
+		close(entered)
+		<-release
+	}
 	proc1.liveOut.testWriteFileHook = func(leaf string) error {
 		if leaf == "network.jsonl" {
 			return errors.New("injected second-file failure")
 		}
 		return nil
 	}
-	if err := reg.Output.publishLiveOutput(ctx, proc1, false); err == nil {
+
+	p1Done := make(chan error, 1)
+	go func() {
+		p1Done <- reg.Output.publishLiveOutput(ctx, proc1, false)
+	}()
+	<-entered
+
+	// Active competing writer proc2 publishes while proc1 holds its peak reservation.
+	proc2.buffer.Append("stdout", []byte(strings.Repeat("c", 160)))
+	testutil.FailErr(t, "publish competing proc2", reg.Output.publishLiveOutput(ctx, proc2, false))
+
+	close(release)
+	if err := <-p1Done; err == nil {
 		t.Fatal("expected error from injected network.jsonl failure")
 	}
+	proc1.liveOut.testBeforeWriteHook = nil
 	proc1.liveOut.testWriteFileHook = nil
 
-	// Verify proc1's newly written 100-byte output.txt is STILL accurately charged!
-	if got := reg.Output.sessionLiveBudgetTotal("sess-mix"); got != 100 {
-		t.Fatalf("expected 100 bytes charged after failed second file, got %d", got)
+	// Verify zero-headroom peak bound: old output=10 + network=90 under cap=100
+	// must NOT allow output to grow to 90 while network=90 is still on disk.
+	oldLeaves := map[string]int64{"output.txt": 10, "network.jsonl": 90}
+	zeroHeadroomFiles := []LiveEndedFile{
+		{Leaf: "output.txt", Content: bytes.Repeat([]byte("X"), 90)},
+		{Leaf: "network.jsonl", Content: nil},
+	}
+	clipDataFilesToPeakBudget(oldLeaves, zeroHeadroomFiles, 100)
+	if peak := peakBytes(oldLeaves, zeroHeadroomFiles); peak > 100 {
+		t.Fatalf("zero-headroom peak exceeded cap 100: peak=%d (out=%d, net=%d)", peak, len(zeroHeadroomFiles[0].Content), len(zeroHeadroomFiles[1].Content))
 	}
 
-	// Now competing proc2 wants 120 bytes; only 80 bytes remain under the 180-byte cap.
-	proc2.buffer.Append("stdout", []byte(strings.Repeat("c", 120)))
-	testutil.FailErr(t, "publish proc2", reg.Output.publishLiveOutput(ctx, proc2, false))
-
-	// Verify ACTUAL on-disk sizes across both handles respect sessionCap.
-	p1Info, err := os.Stat(filepath.Join(outDir, "jobs", proc1.Handle, "output.txt"))
+	// Verify ACTUAL on-disk sizes across ALL leaves of both handles respect sessionCap,
+	// and charged budget matches actual on-disk bytes with zero leftover temp staging files.
+	p1OutInfo, err := os.Stat(filepath.Join(outDir, "jobs", proc1.Handle, "output.txt"))
 	testutil.FailErr(t, "stat proc1 output.txt", err)
-	p2Info, err := os.Stat(filepath.Join(outDir, "jobs", proc2.Handle, "output.txt"))
+	p1NetInfo, err := os.Stat(filepath.Join(outDir, "jobs", proc1.Handle, "network.jsonl"))
+	testutil.FailErr(t, "stat proc1 network.jsonl", err)
+	p2OutInfo, err := os.Stat(filepath.Join(outDir, "jobs", proc2.Handle, "output.txt"))
 	testutil.FailErr(t, "stat proc2 output.txt", err)
-	if p1Info.Size()+p2Info.Size() > sessionCap {
-		t.Fatalf("actual on-disk bytes exceeded sessionCap: %d + %d > %d", p1Info.Size(), p2Info.Size(), sessionCap)
+	p2NetInfo, err := os.Stat(filepath.Join(outDir, "jobs", proc2.Handle, "network.jsonl"))
+	testutil.FailErr(t, "stat proc2 network.jsonl", err)
+
+	totalOnDisk := p1OutInfo.Size() + p1NetInfo.Size() + p2OutInfo.Size() + p2NetInfo.Size()
+	if totalOnDisk > sessionCap {
+		t.Fatalf("actual on-disk bytes across all leaves exceeded sessionCap: %d > %d (p1Out=%d p1Net=%d p2Out=%d p2Net=%d)",
+			totalOnDisk, sessionCap, p1OutInfo.Size(), p1NetInfo.Size(), p2OutInfo.Size(), p2NetInfo.Size())
+	}
+	if charged := reg.Output.sessionLiveBudgetTotal("sess-mix"); charged != totalOnDisk {
+		t.Fatalf("charged budget = %d, want exact on-disk total %d", charged, totalOnDisk)
+	}
+	// Verify no orphaned temporary staging files remain in either job directory.
+	for _, h := range []string{proc1.Handle, proc2.Handle} {
+		entries, err := os.ReadDir(filepath.Join(outDir, "jobs", h))
+		testutil.FailErr(t, "readdir job dir", err)
+		for _, e := range entries {
+			if e.Name() != "output.txt" && e.Name() != "network.jsonl" && e.Name() != "status.json" {
+				t.Fatalf("unexpected leftover staging file in %s: %s", h, e.Name())
+			}
+		}
 	}
 }

@@ -316,17 +316,21 @@ func peakBytes(oldLeaves map[string]int64, files []LiveEndedFile) int64 {
 }
 
 func clipDataFilesToPeakBudget(oldLeaves map[string]int64, files []LiveEndedFile, avail int64) {
-	// Sum of old leaf sizes that cannot be reduced below oldLeaves[leaf] during
-	// mixed-generation replacement; remaining headroom is distributed across
-	// growing leaves. If even oldLeaves exceed avail, clip new content to 0 so
-	// replacement shrinks disk usage as much as possible.
 	var oldSum int64
 	for _, f := range files {
 		oldSum += oldLeaves[f.Leaf]
 	}
 	headroom := avail - oldSum
 	if headroom <= 0 {
-		clipDataFilesToBudget(files, avail)
+		// Zero headroom: never allow any leaf to grow above its current on-disk
+		// size (prevents mixed-generation growth before another leaf shrinks).
+		for i := range files {
+			limit := int(oldLeaves[files[i].Leaf])
+			if len(files[i].Content) <= limit {
+				continue
+			}
+			clipSingleLeaf(&files[i], limit)
+		}
 		return
 	}
 	var growIndices []int
@@ -343,14 +347,20 @@ func clipDataFilesToPeakBudget(oldLeaves map[string]int64, files []LiveEndedFile
 	shareGrow := headroom / int64(len(growIndices))
 	for _, idx := range growIndices {
 		limit := int(oldLeaves[files[idx].Leaf] + shareGrow)
-		if files[idx].Leaf == "network.jsonl" {
-			files[idx].Content = cutTailJSONL(files[idx].Content, limit)
-		} else {
-			files[idx].Content = []byte(CutTail(string(files[idx].Content), limit))
-		}
-		files[idx].SHA256 = sha256Hex(files[idx].Content)
-		files[idx].Complete = false
+		clipSingleLeaf(&files[idx], limit)
 	}
+}
+
+func clipSingleLeaf(f *LiveEndedFile, limit int) {
+	if limit <= 0 {
+		f.Content = nil
+	} else if f.Leaf == "network.jsonl" {
+		f.Content = cutTailJSONL(f.Content, limit)
+	} else {
+		f.Content = []byte(CutTail(string(f.Content), limit))
+	}
+	f.SHA256 = sha256Hex(f.Content)
+	f.Complete = false
 }
 
 // OutputPathForHandle returns the stable @output/jobs/<host-id>/ or
@@ -752,39 +762,6 @@ func (r *Output) publishFallbackEndedStatus(
 	encoded = append(encoded, '\n')
 	statusFile := scratch.LiveOutputFile{Subdir: subdir, HostID: proc.Handle, Leaf: "status.json"}
 	_ = scratch.PublishLiveOutputFile(outputDir, statusFile, bytes.NewReader(encoded))
-}
-
-func clipDataFilesToBudget(files []LiveEndedFile, budget int64) {
-	if budget <= 0 {
-		for i := range files {
-			files[i].Content = nil
-			files[i].SHA256 = sha256Hex(nil)
-			files[i].Complete = false
-		}
-		return
-	}
-	nonEmpty := 0
-	for _, f := range files {
-		if len(f.Content) > 0 {
-			nonEmpty++
-		}
-	}
-	if nonEmpty == 0 {
-		return
-	}
-	share := int(budget / int64(nonEmpty))
-	for i := range files {
-		if len(files[i].Content) <= share {
-			continue
-		}
-		if files[i].Leaf == "network.jsonl" {
-			files[i].Content = cutTailJSONL(files[i].Content, share)
-		} else {
-			files[i].Content = []byte(CutTail(string(files[i].Content), share))
-		}
-		files[i].SHA256 = sha256Hex(files[i].Content)
-		files[i].Complete = false
-	}
 }
 
 // cutTailJSONL retains the newest complete newline-terminated JSONL records
