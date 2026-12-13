@@ -280,43 +280,7 @@ func (b *Boundary) RecallViewPolicy(ctx context.Context, profileID string) (gran
 	if !ok {
 		return nil, nil, false, false
 	}
-	recallDenied = prof.ToolDenied("recall")
-	grants = maps.Clone(prof.RecallViewGrants)
-	denies = maps.Clone(prof.RecallViewDenies)
-	// Support Go struct literal fixtures that populate RecallViews/DenyTools
-	// without going through ParseToolProfile.
-	if !recallDenied && len(prof.RecallViews) > 0 {
-		if grants == nil {
-			grants = make(map[string]bool, len(prof.RecallViews))
-		}
-		for _, v := range prof.RecallViews {
-			if !denies[v] {
-				grants[v] = true
-			}
-		}
-	}
-	for legacyOp, view := range LegacyRecallReaderViews {
-		if prof.ToolDenied(legacyOp) {
-			if denies == nil {
-				denies = make(map[string]bool)
-			}
-			denies[view] = true
-			delete(grants, view)
-		} else if !recallDenied && !denies[view] && prof.ToolAllowed(legacyOp) {
-			if grants == nil {
-				grants = make(map[string]bool)
-			}
-			grants[view] = true
-		}
-	}
-	if recallDenied {
-		grants = nil
-	}
-	recordOnly = prof.RecallRecordOnlyProjection()
-	if !recordOnly && !recallDenied && !prof.ToolAllowed("recall") && len(grants) > 0 {
-		recordOnly = true
-	}
-	return grants, denies, recordOnly, recallDenied
+	return maps.Clone(prof.RecallViewGrants), maps.Clone(prof.RecallViewDenies), prof.RecallRecordOnlyProjection(), prof.ToolDenied("recall")
 }
 
 // AssertToolAllowed checks tool profile allow/deny lists.

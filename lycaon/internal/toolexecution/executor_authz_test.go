@@ -224,18 +224,10 @@ func buildTurnContextFromListing(sessionID, profileID string, listed []tools.Too
 }
 
 func TestProductionExecutorRecallAuthorityListingTurnAndSchemaLossReplay(t *testing.T) {
-	stockCoordinator := sandbox.ToolProfile{
-		ID:          "coordinator",
-		Tools:       map[string]bool{"recall": true},
-		StickyTools: map[string]bool{"recall": true},
-		RecallViews: []string{"scan.list", "scan.summary", "scan.findings", "scan.compare"},
-	}
-	stockWorker := sandbox.ToolProfile{
-		ID:          "explore_readonly",
-		Tools:       map[string]bool{"recall": true},
-		StickyTools: map[string]bool{"recall": true},
-		RecallViews: []string{"scan.list", "scan.summary", "scan.findings", "scan.compare"},
-	}
+	stockCoordinator, err := sandbox.ParseToolProfile([]byte("id: coordinator\ndescription: stock coordinator\ntools:\n  recall: sticky\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\n"), sandbox.PathScopeRegistry{})
+	testutil.FailErr(t, "ParseToolProfile coordinator", err)
+	stockWorker, err := sandbox.ParseToolProfile([]byte("id: explore_readonly\ndescription: stock worker\ntools:\n  recall: sticky\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\n"), sandbox.PathScopeRegistry{})
+	testutil.FailErr(t, "ParseToolProfile worker", err)
 
 	// (1) Workflow/runtime excludes recall and all scan operations despite profile grants (coordinator + worker).
 	for _, profileID := range []string{"coordinator", "explore_readonly"} {
@@ -271,8 +263,8 @@ func TestProductionExecutorRecallAuthorityListingTurnAndSchemaLossReplay(t *test
 		t.Run("partial_scan_exclusion/"+tc.name, func(t *testing.T) {
 			var src func(context.Context, string) []sandbox.ToolProfile
 			if tc.useOverride {
-				overridden := stockCoordinator
-				overridden.DenyTools = []string{"scan_query"}
+				overridden, err := sandbox.ParseToolProfile([]byte("id: coordinator\ndescription: coordinator without scan_query\ntools:\n  recall: sticky\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\ndeny_tools:\n  - scan_query\n"), sandbox.PathScopeRegistry{})
+				testutil.FailErr(t, "ParseToolProfile overridden", err)
 				src = func(context.Context, string) []sandbox.ToolProfile {
 					return []sandbox.ToolProfile{overridden}
 				}
