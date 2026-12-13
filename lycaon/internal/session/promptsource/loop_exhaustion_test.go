@@ -237,182 +237,183 @@ type noOpObligations struct{}
 func (noOpObligations) HostObligationHeld(context.Context, string) (bool, error) { return false, nil }
 func (noOpObligations) HostObligationHoldKinds(context.Context, string) []string { return nil }
 
-func TestFreshLoopRecoveryPreservesTurnStatusAndBatchLookupErrors(t *testing.T) {
-	seedUnaccountedResult := func(t *testing.T, st *store.Repositories, sessionID string) {
-		t.Helper()
-		_, err := st.DB().ExecContext(t.Context(), `
-			INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
-			VALUES('job-rec-1', ?, ?, 'repo-researcher', 'complete', 'p', 'b', '2026-12-12T20:48:00Z')`,
-			testdbseed.DefaultProjectID, sessionID)
-		testutil.FailErr(t, "seed worker_jobs", err)
-		_, err = st.DB().ExecContext(t.Context(), `
-			INSERT INTO worker_results(id, worker_job_id, status, result_json, created_at)
-			VALUES('res-rec-1', 'job-rec-1', 'complete', '{}', '2026-12-12T20:48:01Z')`)
-		testutil.FailErr(t, "seed worker_results", err)
+func seedUnaccountedRecoveryResult(t *testing.T, st *store.Repositories, sessionID string) {
+	t.Helper()
+	_, err := st.DB().ExecContext(t.Context(), `
+		INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES('job-rec-1', ?, ?, 'repo-researcher', 'complete', 'p', 'b', '2026-12-12T20:48:00Z')`,
+		testdbseed.DefaultProjectID, sessionID)
+	testutil.FailErr(t, "seed worker_jobs", err)
+	_, err = st.DB().ExecContext(t.Context(), `
+		INSERT INTO worker_results(id, worker_job_id, status, result_json, created_at)
+		VALUES('res-rec-1', 'job-rec-1', 'complete', '{}', '2026-12-12T20:48:01Z')`)
+	testutil.FailErr(t, "seed worker_results", err)
+}
+
+func unaccountedRecoveryReading(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+	return workeroutcomes.ParentReading{
+		Known: true,
+		Workers: []workeroutcomes.WorkerReading{{
+			Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w1", WorkerName: "reader", JobID: "job-rec-1"},
+			State:             workerstate.Delivered,
+			Unaccounted:       true,
+			UnaccountedJobs:   []string{"job-rec-1"},
+			LatestResultJobID: "job-rec-1",
+		}},
+	}, nil
+}
+
+func TestFreshLoopRecoveryRetriesTransientLatestTurnStatus(t *testing.T) {
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	seedUnaccountedRecoveryResult(t, st, sess.ID)
+
+	turnStore := &flakyTurnStatusStore{
+		failCount: 2,
+		status:    store.TurnStatusComplete,
+		err:       errors.New("transient turn table busy"),
 	}
-
-	unaccountedReading := func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-		return workeroutcomes.ParentReading{
-			Known: true,
-			Workers: []workeroutcomes.WorkerReading{{
-				Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w1", WorkerName: "reader", JobID: "job-rec-1"},
-				State:             workerstate.Delivered,
-				Unaccounted:       true,
-				UnaccountedJobs:   []string{"job-rec-1"},
-				LatestResultJobID: "job-rec-1",
-			}},
-		}, nil
+	journal := execution.NewJournal(turnStore)
+	wf := &flakyWorkflowRuns{
+		run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
+		vars: map[string]any{},
 	}
-
-	t.Run("transient LatestTurnStatus error followed by live head retries and wakes", func(t *testing.T) {
-		st := storetest.New(t, testdbseed.DefaultProjectID)
-		sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-		testutil.FailErr(t, "create session", err)
-		seedUnaccountedResult(t, st, sess.ID)
-
-		turnStore := &flakyTurnStatusStore{
-			failCount: 2,
-			status:    store.TurnStatusComplete,
-			err:       errors.New("transient turn table busy"),
-		}
-		journal := execution.NewJournal(turnStore)
-		wf := &flakyWorkflowRuns{
-			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
-			vars: map[string]any{},
-		}
-		awaitDB := &awaitstore.Store{DB: st.DB()}
-		fresh := loopwake.NewLoopEngine()
-		fresh.Subscriptions.SetWaitStore(awaitDB)
-		var prompts atomic.Int32
-		deps := loopwake.LoopDeps{
-			GetSession:           st.Sessions.Get,
-			Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-			IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-			ParentWorkerReading:  unaccountedReading,
-			WorkflowSource:       &loopwake.WorkflowDomains{Runs: wf, Approvals: noOpApprovals{}, Obligations: noOpObligations{}},
-			RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
-				prompts.Add(1)
-				return &promptresult.Result{}, nil
-			},
-			LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{HostTurnBlocked: journal.HostTurnBlocked, HostTurnBlockedStatus: journal.HostTurnBlockedStatus},
-		}
-		fresh.SetDeps(deps)
-
-		testutil.FailErr(t, "RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
-		testutil.WaitFor(t, "recovered LatestTurnStatus wakes coordinator once", func() bool {
-			return prompts.Load() == 1
-		})
+	awaitDB := &awaitstore.Store{DB: st.DB()}
+	fresh := loopwake.NewLoopEngine()
+	fresh.Subscriptions.SetWaitStore(awaitDB)
+	var prompts atomic.Int32
+	fresh.SetDeps(loopwake.LoopDeps{
+		GetSession:           st.Sessions.Get,
+		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
+		ParentWorkerReading:  unaccountedRecoveryReading,
+		WorkflowSource:       &loopwake.WorkflowDomains{Runs: wf, Approvals: noOpApprovals{}, Obligations: noOpObligations{}},
+		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			prompts.Add(1)
+			return &promptresult.Result{}, nil
+		},
+		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
+			HostTurnBlocked:       journal.HostTurnBlocked,
+			HostTurnBlockedStatus: journal.HostTurnBlockedStatus,
+		},
 	})
 
-	t.Run("transient batch lookup error followed by closed batch retries and refuses to reawaken", func(t *testing.T) {
-		st := storetest.New(t, testdbseed.DefaultProjectID)
-		sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-		testutil.FailErr(t, "create session", err)
-		seedUnaccountedResult(t, st, sess.ID)
+	testutil.FailErr(t, "RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
+	testutil.WaitFor(t, "recovered LatestTurnStatus wakes coordinator once", func() bool {
+		return prompts.Load() == 1
+	})
+}
 
-		turnStore := &flakyTurnStatusStore{failCount: 0, status: store.TurnStatusComplete}
-		journal := execution.NewJournal(turnStore)
-		wf := &flakyWorkflowRuns{
-			varsErrs: 2,
-			run:      &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
-			vars:     map[string]any{"coordinator_batch": map[string]any{"phase": string(batch.PhaseClosed), "seq": 3}},
-		}
-		awaitDB := &awaitstore.Store{DB: st.DB()}
-		fresh := loopwake.NewLoopEngine()
-		fresh.Subscriptions.SetWaitStore(awaitDB)
-		var prompts atomic.Int32
-		deps := loopwake.LoopDeps{
-			GetSession:           st.Sessions.Get,
-			Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-			IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-			ParentWorkerReading:  unaccountedReading,
-			WorkflowSource:       &loopwake.WorkflowDomains{Runs: wf, Approvals: noOpApprovals{}, Obligations: noOpObligations{}},
-			RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
-				prompts.Add(1)
-				return &promptresult.Result{}, nil
-			},
-			LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{HostTurnBlocked: journal.HostTurnBlocked, HostTurnBlockedStatus: journal.HostTurnBlockedStatus},
-		}
-		fresh.SetDeps(deps)
+func TestFreshLoopRecoveryRetriesTransientBatchLookupThenRefusesClosed(t *testing.T) {
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	seedUnaccountedRecoveryResult(t, st, sess.ID)
 
-		testutil.FailErr(t, "RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
-		testutil.WaitFor(t, "retry re-reads closed batch", func() bool {
-			return wf.varsCall.Load() >= 3
-		})
-		fresh.Turns.WaitForAsyncTurns(t.Context())
-		if prompts.Load() != 0 {
-			t.Fatalf("closed batch after transient lookup error reopened turn (%d prompts)", prompts.Load())
-		}
+	turnStore := &flakyTurnStatusStore{failCount: 0, status: store.TurnStatusComplete}
+	journal := execution.NewJournal(turnStore)
+	wf := &flakyWorkflowRuns{
+		varsErrs: 2,
+		run:      &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
+		vars:     map[string]any{"coordinator_batch": map[string]any{"phase": string(batch.PhaseClosed), "seq": 3}},
+	}
+	awaitDB := &awaitstore.Store{DB: st.DB()}
+	fresh := loopwake.NewLoopEngine()
+	fresh.Subscriptions.SetWaitStore(awaitDB)
+	var prompts atomic.Int32
+	fresh.SetDeps(loopwake.LoopDeps{
+		GetSession:           st.Sessions.Get,
+		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
+		ParentWorkerReading:  unaccountedRecoveryReading,
+		WorkflowSource:       &loopwake.WorkflowDomains{Runs: wf, Approvals: noOpApprovals{}, Obligations: noOpObligations{}},
+		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			prompts.Add(1)
+			return &promptresult.Result{}, nil
+		},
+		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
+			HostTurnBlocked:       journal.HostTurnBlocked,
+			HostTurnBlockedStatus: journal.HostTurnBlockedStatus,
+		},
 	})
 
-	t.Run("persistent LatestTurnStatus error exhausts bounded recovery into production SettleBlocked", func(t *testing.T) {
-		st := storetest.New(t, testdbseed.DefaultProjectID)
-		sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-		testutil.FailErr(t, "create session", err)
-		testutil.FailErr(t, "mark session busy", st.Sessions.SetSessionStatus(t.Context(), sess.ID, api.SessionStatusBusy))
-		seedUnaccountedResult(t, st, sess.ID)
-
-		hub := events.NewMemoryHub()
-		sub, unsubscribe, err := hub.Subscribe(t.Context(), events.Subscription{
-			Project: sess.ProjectID,
-			Viewer:  testutil.HostOwner(),
-		})
-		testutil.FailErr(t, "subscribe session events", err)
-		defer unsubscribe()
-
-		status := execution.NewStatus(st.Sessions, st.Transcript)
-		status.SetPublisher(&events.Publisher{Hub: hub})
-		settlement := turnsettlement.New(st.Sessions, stubSettlementGate{}, &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
-		settlement.Clocks = turnclock.New(st.Sessions, st.Turns)
-		settlement.SetRuntime(coordinator.NewRuntime(coordinator.RuntimeDeps{}))
-
-		turnStore := &flakyTurnStatusStore{failCount: -1, err: errors.New("persistent turn db failure")}
-		journal := execution.NewJournal(turnStore)
-		prodLoop := &Loop{
-			SessionStore:    st.Sessions,
-			TranscriptStore: st.Transcript,
-			Settlement:      settlement,
-			Turns:           journal,
-		}
-		prodDeps := prodLoop.Build()
-
-		awaitDB := &awaitstore.Store{DB: st.DB()}
-		fresh := loopwake.NewLoopEngine()
-		fresh.Subscriptions.SetWaitStore(awaitDB)
-		var prompts atomic.Int32
-		fresh.SetDeps(loopwake.LoopDeps{
-			GetSession:           st.Sessions.Get,
-			Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-			IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-			ParentWorkerReading:  unaccountedReading,
-			RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
-				prompts.Add(1)
-				return &promptresult.Result{}, nil
-			},
-			LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
-				HostTurnBlocked:         prodDeps.HostTurnBlocked,
-				HostTurnBlockedStatus:   prodDeps.HostTurnBlockedStatus,
-				OnReadRecoveryExhausted: prodDeps.OnReadRecoveryExhausted,
-			},
-		})
-
-		testutil.FailErr(t, "RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
-		testutil.WaitFor(t, "persistent failure settles session idle via production OnReadRecoveryExhausted", func() bool {
-			updated, getErr := st.Sessions.Get(t.Context(), sess.ID)
-			return getErr == nil && updated.Status == api.SessionStatusIdle
-		})
-		if prompts.Load() != 0 {
-			t.Fatalf("prompts = %d on persistent LatestTurnStatus error, want 0", prompts.Load())
-		}
-		var ev api.SessionEvent
-		select {
-		case env := <-sub:
-			testutil.FailErr(t, "decode session event", json.Unmarshal(env.Data, &ev))
-			if ev.IdleDisposition != api.SessionIdleDispositionTurnError {
-				t.Fatalf("disposition = %q, want turn_error", ev.IdleDisposition)
-			}
-		case <-time.After(time.Second):
-			t.Fatal("expected visible idle event from production OnReadRecoveryExhausted")
-		}
+	testutil.FailErr(t, "RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
+	testutil.WaitFor(t, "retry re-reads closed batch", func() bool {
+		return wf.varsCall.Load() >= 3
 	})
+	fresh.Turns.WaitForAsyncTurns(t.Context())
+	if prompts.Load() != 0 {
+		t.Fatalf("closed batch after transient lookup error reopened turn (%d prompts)", prompts.Load())
+	}
+}
+
+func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStatusIntoSettleBlocked(t *testing.T) {
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testutil.FailErr(t, "mark session busy", st.Sessions.SetSessionStatus(t.Context(), sess.ID, api.SessionStatusBusy))
+	seedUnaccountedRecoveryResult(t, st, sess.ID)
+
+	hub := events.NewMemoryHub()
+	sub, unsubscribe, err := hub.Subscribe(t.Context(), events.Subscription{
+		Project: sess.ProjectID,
+		Viewer:  testutil.HostOwner(),
+	})
+	testutil.FailErr(t, "subscribe session events", err)
+	defer unsubscribe()
+
+	status := execution.NewStatus(st.Sessions, st.Transcript)
+	status.SetPublisher(&events.Publisher{Hub: hub})
+	settlement := turnsettlement.New(st.Sessions, stubSettlementGate{}, &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
+	settlement.Clocks = turnclock.New(st.Sessions, st.Turns)
+	settlement.SetRuntime(coordinator.NewRuntime(coordinator.RuntimeDeps{}))
+
+	turnStore := &flakyTurnStatusStore{failCount: -1, err: errors.New("persistent turn db failure")}
+	journal := execution.NewJournal(turnStore)
+	prodDeps := (&Loop{
+		SessionStore:    st.Sessions,
+		TranscriptStore: st.Transcript,
+		Settlement:      settlement,
+		Turns:           journal,
+	}).Build()
+
+	awaitDB := &awaitstore.Store{DB: st.DB()}
+	fresh := loopwake.NewLoopEngine()
+	fresh.Subscriptions.SetWaitStore(awaitDB)
+	var prompts atomic.Int32
+	fresh.SetDeps(loopwake.LoopDeps{
+		GetSession:           st.Sessions.Get,
+		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
+		ParentWorkerReading:  unaccountedRecoveryReading,
+		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			prompts.Add(1)
+			return &promptresult.Result{}, nil
+		},
+		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
+			HostTurnBlocked:         prodDeps.HostTurnBlocked,
+			HostTurnBlockedStatus:   prodDeps.HostTurnBlockedStatus,
+			OnReadRecoveryExhausted: prodDeps.OnReadRecoveryExhausted,
+		},
+	})
+
+	testutil.FailErr(t, "RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
+	testutil.WaitFor(t, "persistent failure settles session idle via production OnReadRecoveryExhausted", func() bool {
+		updated, getErr := st.Sessions.Get(t.Context(), sess.ID)
+		return getErr == nil && updated.Status == api.SessionStatusIdle
+	})
+	if prompts.Load() != 0 {
+		t.Fatalf("prompts = %d on persistent LatestTurnStatus error, want 0", prompts.Load())
+	}
+	var ev api.SessionEvent
+	select {
+	case env := <-sub:
+		testutil.FailErr(t, "decode session event", json.Unmarshal(env.Data, &ev))
+		if ev.IdleDisposition != api.SessionIdleDispositionTurnError {
+			t.Fatalf("disposition = %q, want turn_error", ev.IdleDisposition)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected visible idle event from production OnReadRecoveryExhausted")
+	}
 }

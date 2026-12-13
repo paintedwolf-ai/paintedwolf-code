@@ -3,6 +3,7 @@ package turnsettlement
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
@@ -344,7 +345,9 @@ func (m *Service) buildTurnSettlementFacts(hostCtx, turnCtx context.Context, ses
 		return facts
 	}
 	facts.ProgressSessionID = rootID
-	facts.ProgressVersion = int64(snap.DocumentVersion())
+	if v := snap.DocumentVersion(); v <= math.MaxInt64 {
+		facts.ProgressVersion = int64(v)
+	}
 	facts.HasProgressVersion = true
 	facts.OpenRequiredProgress = snap.HasOpenSteps()
 	if snap.RunID != "" {
