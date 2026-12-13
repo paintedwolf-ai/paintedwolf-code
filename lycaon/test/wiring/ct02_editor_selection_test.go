@@ -138,7 +138,8 @@ func (e *ct02EditorHost) invokeSelectionVerbStatus(t *testing.T, relPath string,
 
 func (e *ct02EditorHost) invokeSelectionVerb(t *testing.T, relPath string, startLine, endLine int, symbol string) {
 	t.Helper()
-	resp := e.invokeSelectionVerbStatus(t, relPath, startLine, endLine, symbol, 0)
+	doc := e.openDoc(t, relPath)
+	resp := e.invokeSelectionVerbStatus(t, relPath, startLine, endLine, symbol, int(doc.Revision))
 	if resp.Code != http.StatusAccepted {
 		t.Fatalf("invoke %s: status=%d body=%s", ct02EditorSelectionCommandID, resp.Code, resp.Body.String())
 	}
@@ -151,7 +152,7 @@ func (e *ct02EditorHost) openDoc(t *testing.T, relPath string) wire.EditorDocume
 		RootID:   e.rootID,
 		Path:     relPath,
 	})
-	if openResp.Code != http.StatusOK {
+	if openResp.Code != http.StatusOK && openResp.Code != http.StatusCreated {
 		t.Fatalf("open editor document %s: status=%d body=%s", relPath, openResp.Code, openResp.Body.String())
 	}
 	var doc wire.EditorDocument
