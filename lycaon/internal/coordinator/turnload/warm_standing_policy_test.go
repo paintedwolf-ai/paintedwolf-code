@@ -96,3 +96,65 @@ func TestWarmTurnStandingDecision003Invariants(t *testing.T) {
 		t.Fatalf("expected typed failover event in %+v", events)
 	}
 }
+
+func TestWarmTurnAbstentionEmptyOpeningAndLastLoadableRevocation(t *testing.T) {
+	t.Run("warm abstention and empty opening still defer late mid-turn speculative suggestions", func(t *testing.T) {
+		l := NewLedger()
+		all := []string{"command", "edit", "git_diff"}
+		l.BeginTurn("s-abs", opening("u1", Boundary{Cache: CacheCold, Reason: ColdFirstTurn}, all...), predict("command"))
+
+		// Warm turn opens with abstention -> speculativeDecisions == 0, yet late suggestion MUST defer!
+		l.BeginTurn("s-abs", opening("u2", warm, all...), Decision{Abstained: true})
+		applied, deferred := l.AddSpeculative("s-abs", map[string]float64{"git_diff": 0.9})
+		if len(applied) != 0 || !slices.Equal(deferred, []string{"git_diff"}) {
+			t.Fatalf("warm abstention must still defer late suggestion: applied=%v deferred=%v", applied, deferred)
+		}
+
+		// Warm turn opens with empty prediction -> late suggestion MUST still defer!
+		l.BeginTurn("s-abs", opening("u3", warm, all...), predict())
+		applied2, deferred2 := l.AddSpeculative("s-abs", map[string]float64{"edit": 0.8})
+		if len(applied2) != 0 || !slices.Equal(deferred2, []string{"edit"}) {
+			t.Fatalf("warm empty opening must still defer late suggestion: applied=%v deferred=%v", applied2, deferred2)
+		}
+	})
+
+	t.Run("withdrawing last loadable tool keeps empty set authoritative and denies Activate", func(t *testing.T) {
+		l := NewLedger()
+		l.BeginTurn("s-last", opening("u1", Boundary{Cache: CacheCold, Reason: ColdFirstTurn}, "only_tool"), predict("only_tool"))
+		rem := l.Withdraw("s-last", []string{"only_tool"}, WithdrawalPolicyRevocation)
+		if !slices.Equal(rem, []string{"only_tool"}) {
+			t.Fatalf("expected only_tool withdrawn, got %v", rem)
+		}
+		// Attempt to resurrect via Activate after loadable map is empty MUST be denied!
+		l.Activate("s-last", []string{"only_tool"}, "secret free text need")
+		if l.Active("s-last")["only_tool"] || l.Loadable("s-last", "only_tool") {
+			t.Fatal("revoking the last loadable tool must keep loadable set authoritatively empty and deny Activate")
+		}
+		for _, ev := range l.ChangeEvents("s-last") {
+			if strings.Contains(ev.Reason, "secret free text") {
+				t.Fatalf("free-text need must never be retained in ChangeEvents: %+v", ev)
+			}
+		}
+	})
+
+	t.Run("changeLog is bounded and returned slices cannot alias internal state", func(t *testing.T) {
+		l := NewLedger()
+		l.BeginTurn("s-bound", opening("u1", Boundary{Cache: CacheCold, Reason: ColdFirstTurn}, "t1", "t2"), predict("t1"))
+		for range 80 {
+			l.BeginTurn("s-bound", opening("u2", warm, "t1", "t2"), predict("t1"))
+			_, _ = l.AddSpeculative("s-bound", map[string]float64{"t2": 0.7})
+		}
+		events := l.ChangeEvents("s-bound")
+		if len(events) > maxStandingChangeEvents {
+			t.Fatalf("changeLog grew beyond bound %d: got %d", maxStandingChangeEvents, len(events))
+		}
+		if len(events) > 0 && len(events[0].Tools) > 0 {
+			orig := events[0].Tools[0]
+			events[0].Tools[0] = "MUTATED"
+			again := l.ChangeEvents("s-bound")
+			if again[0].Tools[0] != orig {
+				t.Fatalf("ChangeEvents aliased internal Tools slice: got %q, want %q", again[0].Tools[0], orig)
+			}
+		}
+	})
+}

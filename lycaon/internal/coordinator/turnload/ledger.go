@@ -76,12 +76,23 @@ type sessionLoads struct {
 	// kind is the current turn's decided kind, empty when undecided.
 	kind string
 	// Decision 003 per-turn warm-standing counters and deferral state.
+	loadableKnown        bool
 	turnWarm             bool
 	speculativeDecisions int
 	explicitExpansions   int
 	mandatoryWithdrawals int
 	deferredSpeculative  map[string]float64
 	changeLog            []StandingChangeEvent
+}
+
+const maxStandingChangeEvents = 64
+
+func (s *sessionLoads) appendChange(ev StandingChangeEvent) {
+	ev.Tools = append([]string(nil), ev.Tools...)
+	s.changeLog = append(s.changeLog, ev)
+	if len(s.changeLog) > maxStandingChangeEvents {
+		s.changeLog = append([]StandingChangeEvent(nil), s.changeLog[len(s.changeLog)-maxStandingChangeEvents:]...)
+	}
 }
 
 // WithdrawalReason classifies why a standing tool was mandatorily withdrawn.
@@ -174,7 +185,7 @@ func (l *Ledger) Activate(sessionID string, names []string, need string) {
 	var added []string
 	for _, name := range names {
 		if name = strings.TrimSpace(name); name != "" {
-			if len(s.loadable) > 0 && !s.loadable[name] {
+			if s.loadableKnown && !s.loadable[name] {
 				continue
 			}
 			s.requested[name] = need
@@ -187,11 +198,11 @@ func (l *Ledger) Activate(sessionID string, names []string, need string) {
 	if len(added) > 0 {
 		sort.Strings(added)
 		s.explicitExpansions++
-		s.changeLog = append(s.changeLog, StandingChangeEvent{
+		s.appendChange(StandingChangeEvent{
 			Kind:   StandingChangeExplicitRequest,
 			Turn:   s.openingMessageID,
 			Tools:  added,
-			Reason: need,
+			Reason: "request_tools",
 		})
 	}
 }
@@ -252,6 +263,7 @@ func (s *sessionLoads) open(opening TurnOpening) {
 			s.loadable[name] = true
 		}
 	}
+	s.loadableKnown = true
 	s.epoch = opening.HistoryEpoch
 	s.preload = nil
 	s.pointer = nil
@@ -310,7 +322,7 @@ func (l *Ledger) BeginTurn(sessionID string, opening TurnOpening, decision Decis
 	if len(addedSpec) > 0 {
 		sort.Strings(addedSpec)
 		s.speculativeDecisions = 1
-		s.changeLog = append(s.changeLog, StandingChangeEvent{
+		s.appendChange(StandingChangeEvent{
 			Kind:  StandingChangeTurnOpenSpeculative,
 			Turn:  s.openingMessageID,
 			Tools: addedSpec,
@@ -319,7 +331,7 @@ func (l *Ledger) BeginTurn(sessionID string, opening TurnOpening, decision Decis
 		s.speculativeDecisions = 1
 	}
 	if opening.Boundary.Reason == ColdModelChanged {
-		s.changeLog = append(s.changeLog, StandingChangeEvent{
+		s.appendChange(StandingChangeEvent{
 			Kind:   StandingChangeFailover,
 			Turn:   s.openingMessageID,
 			Reason: string(ColdModelChanged),
@@ -592,7 +604,7 @@ func (l *Ledger) AddSpeculative(sessionID string, tools map[string]float64) (app
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.session(sessionID)
-	if s.turnWarm && s.speculativeDecisions >= 1 {
+	if s.turnWarm {
 		if s.deferredSpeculative == nil {
 			s.deferredSpeculative = make(map[string]float64, len(tools))
 		}
@@ -609,13 +621,13 @@ func (l *Ledger) AddSpeculative(sessionID string, tools map[string]float64) (app
 		}
 		if len(deferred) > 0 {
 			sort.Strings(deferred)
-			s.changeLog = append(s.changeLog, StandingChangeEvent{
+			s.appendChange(StandingChangeEvent{
 				Kind:  StandingChangeSpeculativeDeferred,
 				Turn:  s.openingMessageID,
 				Tools: deferred,
 			})
 		}
-		return nil, deferred
+		return nil, append([]string(nil), deferred...)
 	}
 	for name, p := range tools {
 		name = strings.TrimSpace(name)
@@ -631,13 +643,13 @@ func (l *Ledger) AddSpeculative(sessionID string, tools map[string]float64) (app
 		sort.Strings(applied)
 		s.speculativeDecisions++
 		completeFamilies(s.standing, s.loadable, s.openingMessageID)
-		s.changeLog = append(s.changeLog, StandingChangeEvent{
+		s.appendChange(StandingChangeEvent{
 			Kind:  StandingChangeTurnOpenSpeculative,
 			Turn:  s.openingMessageID,
 			Tools: applied,
 		})
 	}
-	return applied, nil
+	return append([]string(nil), applied...), nil
 }
 
 // Withdraw immediately removes mandatorily unavailable or policy-revoked tools
@@ -651,6 +663,7 @@ func (l *Ledger) Withdraw(sessionID string, names []string, reason WithdrawalRea
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.session(sessionID)
+	s.loadableKnown = true
 	var removed []string
 	for _, name := range names {
 		name = strings.TrimSpace(name)
@@ -659,6 +672,7 @@ func (l *Ledger) Withdraw(sessionID string, names []string, reason WithdrawalRea
 		}
 		delete(s.loadable, name)
 		delete(s.deferredSpeculative, name)
+		delete(s.requested, name)
 		if _, had := s.standing[name]; had {
 			delete(s.standing, name)
 			removed = append(removed, name)
@@ -667,14 +681,14 @@ func (l *Ledger) Withdraw(sessionID string, names []string, reason WithdrawalRea
 	if len(removed) > 0 {
 		sort.Strings(removed)
 		s.mandatoryWithdrawals++
-		s.changeLog = append(s.changeLog, StandingChangeEvent{
+		s.appendChange(StandingChangeEvent{
 			Kind:   StandingChangeMandatoryWithdrawal,
 			Turn:   s.openingMessageID,
 			Tools:  removed,
 			Reason: string(reason),
 		})
 	}
-	return removed
+	return append([]string(nil), removed...)
 }
 
 // TurnCounters returns independent Decision 003 counts for the current turn.
@@ -710,7 +724,8 @@ func (l *Ledger) DeferredSpeculative(sessionID string) []string {
 	return sortedKeys(s.deferredSpeculative)
 }
 
-// ChangeEvents returns a copy of the typed standing-surface change events.
+// ChangeEvents returns a deep-cloned copy of the bounded typed standing-surface
+// change events so callers cannot alias internal slices.
 func (l *Ledger) ChangeEvents(sessionID string) []StandingChangeEvent {
 	if l == nil {
 		return nil
@@ -722,6 +737,9 @@ func (l *Ledger) ChangeEvents(sessionID string) []StandingChangeEvent {
 		return nil
 	}
 	out := make([]StandingChangeEvent, len(s.changeLog))
-	copy(out, s.changeLog)
+	for i, ev := range s.changeLog {
+		ev.Tools = append([]string(nil), ev.Tools...)
+		out[i] = ev
+	}
 	return out
 }
