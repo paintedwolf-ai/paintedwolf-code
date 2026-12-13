@@ -47,7 +47,7 @@ type ledgerRowsErrConnector struct {
 }
 
 func (c ledgerRowsErrConnector) Connect(context.Context) (driver.Conn, error) {
-	return ledgerRowsErrConn{nextErr: c.nextErr}, nil
+	return ledgerRowsErrConn(c), nil
 }
 
 func (c ledgerRowsErrConnector) Driver() driver.Driver { return ledgerRowsErrDriver{} }
@@ -69,7 +69,7 @@ func (ledgerRowsErrConn) Close() error              { return nil }
 func (ledgerRowsErrConn) Begin() (driver.Tx, error) { return nil, errors.New("unexpected begin") }
 
 func (c ledgerRowsErrConn) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
-	return ledgerRowsErrRows{nextErr: c.nextErr}, nil
+	return ledgerRowsErrRows(c), nil
 }
 
 type ledgerRowsErrRows struct {
