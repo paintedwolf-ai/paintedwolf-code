@@ -80,8 +80,18 @@ func TestReaderBindingsInterleavedSessionsAndIndependentExpectations(t *testing.
 		Declared:  true,
 	})
 	contractcheck.FailErr(t, "new coordinator reader A", err)
+	workerProfileID := ""
+	for _, p := range hostB.Profiles {
+		if p.ID != "" && p.ID != prompts.CoordinatorProfileID {
+			workerProfileID = p.ID
+			break
+		}
+	}
+	if workerProfileID == "" {
+		t.Fatal("no worker tool profile found in hostB.Profiles")
+	}
 	workerReaderB, err := prompts.NewReader(hostB, prompts.TurnProjection{
-		ProfileID: "worker_research",
+		ProfileID: workerProfileID,
 		Declared:  true,
 	})
 	contractcheck.FailErr(t, "new worker reader B", err)
@@ -121,7 +131,7 @@ func TestReaderBindingsInterleavedSessionsAndIndependentExpectations(t *testing.
 	assertContractScalar(t, workerVarsB, prompts.ReaderFactRootCount, 1)
 	assertContractScalar(t, workerVarsB, prompts.ReaderFactCapsVision, false)
 	assertContractScalar(t, workerVarsB, prompts.ReaderFactSurfaceID, "")
-	assertContractScalar(t, workerVarsB, prompts.ReaderFactToolProfile, "worker_research")
+	assertContractScalar(t, workerVarsB, prompts.ReaderFactToolProfile, workerProfileID)
 	assertContractScalar(t, workerVarsB, prompts.ReaderFactVisualReviewCadence, "")
 	assertContractScalar(t, workerVarsB, prompts.ReaderFactRecallMayWiden, false)
 
