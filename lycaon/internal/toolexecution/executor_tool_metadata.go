@@ -154,7 +154,7 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 		effects := e.commandEffectsForFilter(ctx, filter)
 		meta = ProjectCommandMeta(meta, effects, e.externalHidden)
 		if filter.PythonOffer != nil {
-			meta = ProjectCommandPythonMeta(meta, *filter.PythonOffer)
+			meta = tools.ProjectCommandPythonMeta(meta, *filter.PythonOffer)
 		}
 		if !e.toolVisibleForFilter(ctx, filter, "update_progress") {
 			meta.ArgsSchema = toolschema.NarrowToolSchema("command", meta.ArgsSchema, toolschema.ProjectOptions{
