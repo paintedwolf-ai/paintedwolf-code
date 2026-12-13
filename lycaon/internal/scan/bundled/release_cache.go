@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // ReleaseFetchOptions selects transport and cache policy for an exact release pin.
@@ -89,6 +90,8 @@ func lockReleaseCache(ctx context.Context, root, digest string) (*os.File, error
 	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
+	tick := workcount.StartPoll(ctx, "scan/bundled.lockReleaseCache", 100*time.Millisecond)
+	defer tick.Stop()
 	for {
 		if err := ctx.Err(); err != nil {
 			_ = file.Close()
@@ -107,6 +110,7 @@ func lockReleaseCache(ctx context.Context, root, digest string) (*os.File, error
 			_ = file.Close()
 			return nil, ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }

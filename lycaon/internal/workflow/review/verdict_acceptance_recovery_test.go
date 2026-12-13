@@ -142,7 +142,7 @@ func TestVerdictAcceptancePrecedesEvidenceAndRecoveryDoesNotRevalidate(t *testin
 			}
 			if race {
 				rejected := toolrejection.AsToolReject(err)
-				if rejected == nil || rejected.Code != policycode.SubmitVerdictReviewContextChanged || rejected.Data["review_action"] != "refresh_context" || tctx.Effects.Out.Facts.Resolution() != api.ToolResultOutcomeRejected {
+				if rejected == nil || rejected.Code != policycode.SubmitVerdictReviewContextChanged || rejected.Data["action"] != "refresh_context" || tctx.Effects.Out.Facts.FeedbackFor(policycode.SubmitVerdictReviewContextChanged).Details["action"] != "refresh_context" || tctx.Effects.Out.Facts.Resolution() != api.ToolResultOutcomeRejected {
 					t.Fatalf("missing structured fence feedback: %v", err)
 				}
 				if op.Status != "diverged" || ledger.appended != 0 {

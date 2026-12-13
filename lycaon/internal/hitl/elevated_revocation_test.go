@@ -47,7 +47,7 @@ func TestRevocationWaitsForInstallAndSeal(t *testing.T) {
 	}, presentation, reasons, []hitl.ApprovalOption{{
 		ID: "chat", Kind: hitl.ApprovalOptionLease, Scope: hitl.ApprovalGrantScopeChat, Rung: hitl.ApprovalRungChat,
 		Title: hitl.TitleAllowForThisChat, Coverage: "make", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "the command changes",
-		DecisionAction: hitl.ApprovalOptionApprove, Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &grant}},
+		DecisionAction: hitl.ApprovalOptionApprove, Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &grant}},
 	}}, hitl.FaceContext{})
 	testutil.FailErr(t, "create plan", err)
 	checkpoint, err := manager.RequestCheckpoint(ctx, hitl.CheckpointRequest{SessionID: sessionID, Kind: api.CheckpointKindToolApproval, ProposedAction: &action, ApprovalPlan: plan})

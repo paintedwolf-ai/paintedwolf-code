@@ -64,6 +64,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/diagnostics/work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Counts of work the engine started
+         * @description Monotonic counters and current gauges of engine work, keyed by subsystem and name. Compare two reads to count the work between them.
+         */
+        get: operations["getEngineWork"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/home-starts/preparation": {
         parameters: {
             query?: never;
@@ -229,6 +249,29 @@ export interface paths {
         put?: never;
         /** Resolve a settled message's navigation destinations */
         post: operations["resolveMessageNavigation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/worker-workspaces/{workspace_key}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a retention-cleared worker workspace tree
+         * @description Explicit person action to materialize an evicted copy of a worker's
+         *     project workspace back onto disk. Concurrent calls for the same
+         *     workspace share a single rebuild. If the tree is already present,
+         *     returns restored: false with an unchanged incarnation.
+         */
+        post: operations["restoreWorkerWorkspace"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1500,13 +1543,13 @@ export interface paths {
          *     unsupported_encoding (never source_binary).
          *     Successful text reads carry encoding and writable.
          *
-         *     Pass worker_id to read a write worker's file as the worker left it. A write
-         *     worker mutates an isolated overlay copy, not the project roots, so until
-         *     promote lands the change the path exists only on that overlay. With
-         *     worker_id an available overlay is the exclusive source, including when
-         *     a file is absent there; it never falls through to a primary copy.
-         *     Without an available overlay, only the project roots are searched. A worker_id that is unknown or belongs to another project
-         *     contributes no overlay — the read falls back to the project roots.
+         *     Pass workspace_key (with session_id) to read a session family's private
+         *     worker working lane strictly without fallback to project roots. Worker
+         *     reads always return writable: false, never renew retention last-use, and
+         *     never rebuild an evicted tree. Pass expected_incarnation to detect a
+         *     replaced workspace (409 worker_workspace_replaced). Combining
+         *     workspace_key with file_id, worktree_id, or include_deleted, or passing
+         *     the removed worker_id parameter, is rejected with 400 invalid_request.
          *
          *     Pass root_id to pin the read to one attached root. Omitted, every root
          *     is searched primary-first — ambiguous when two roots hold the same
@@ -2173,6 +2216,12 @@ export interface paths {
          *     back folders first, then case-insensitive by name. The browse follows
          *     the same root jail as the source read: a dir that resolves outside the
          *     selected root — including through a symlink — is denied.
+         *
+         *     Pass workspace_key (with session_id) to list a directory of a worker's
+         *     own copy of the project, resolved exactly as the source read resolves
+         *     it: strictly, with no fallback to the project roots. Combining
+         *     workspace_key with worktree_id, or passing the retired worker_id
+         *     parameter, is rejected with 400 invalid_request.
          */
         get: operations["browseProjectSource"];
         put?: never;
@@ -2620,7 +2669,7 @@ export interface paths {
         };
         /**
          * Get the AI briefing for one exact source presentation
-         * @description current accepts worker_id; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
+         * @description current accepts workspace_key and expected_incarnation, with the session_id query parameter, to brief a worker's own copy, resolved like a worker source read with no fallback to the project's copy; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
          */
         get: operations["getFileBriefing"];
         put?: never;
@@ -6051,6 +6100,31 @@ export interface components {
              */
             recovery_snapshot_at?: string;
         };
+        /** @description Named counts of work the engine started since it began, grouped by family. The engine serves it over the API and, when the profile's `settings.yaml` sets `diagnostics.work_snapshot: true`, keeps the same document in the owner-only runtime file `engine-work.json` in the profile directory, rewritten once per batch of counted changes. A caller compares two reads to count the work between them; the counts do not depend on how long that took. New names may appear in any subsystem without a format change; `format` advances only when an existing name changes meaning or a name is removed. */
+        EngineWork: {
+            /**
+             * Format: int64
+             * @description Meaning version of the counter and gauge names.
+             */
+            format: number;
+            /**
+             * Format: int64
+             * @description Increments counted since the engine started: one per count added to a family other than `periodic_wakes` and `store_statements_by_loop`, and one per store statement and committed store transaction. A document with a higher sequence reflects more counted work; periodic loop wakes and runtime values are read with the document and do not advance it.
+             */
+            sequence: number;
+            /** @description Monotonic counts by family, then by counter name or label value. A counter never falls while the engine runs, and a family appears once it has counted something. Families keyed by counter name: `runtime` (goroutines_created, gc_cycles), `store` (statements, transactions, rows and pages), `process` (launches), `source_feed` (change_flushes, changes_flushed), `scan` (root_dispatches, claims_deferred), `search` (queries, pages) and `catalog_write_admissions` (acquired, waited). Families keyed by label value: `periodic_wakes` by loop name, counting each wake of a loop that runs on a fixed period; `search_queries_by_budget` by budget (interactive, complete), counting fresh queries; `search_answer_issues` by `<budget>.<reason>`, counting each issue reason a fresh query's answer reports, once per query; `scheduled_wakes` by loop name, counting wakes such a loop armed sooner for due work; `process_launches_by_program` by the executable base name a launch runs; `process_launches_by_kind` by the launch kind of a prepared launch; `api_requests` and `api_requests_completed` by operation ID, counting requests to non-streaming operations as their route matches and as their handler returns; `api_streams_opened` and `api_streams_closed` by operation ID for event streams, which stay open until the client leaves; `catalog_walks_started`, `catalog_walks_full` and `catalog_walks_completed` by source root ID; `broker_acquired`, `broker_waited` and `broker_delayed_with_free_slot` (a grant that waited although its request fit when made) by background resource; `broker_released` by background resource, counting each granted request's release once; `broker_peak_requesters` by background resource, the most requests ever holding or awaiting it at once, which never falls; `startup_tasks`, `background_runner_starts` and `background_runner_attempts` by task name; and `model_discovery_fetches`, `model_discovery_cache_hits`, `model_discovery_joins` and `model_discovery_errors` by provider ID; `store_statements_by_loop` by periodic loop name, counting store statements run under that loop; `blocking_waits` by `<operation>.<kind>`, counting each time a caller found a resource or condition unavailable and blocked, with kinds `lease`, `lock`, `catalog_readiness`, `watcher_settle` and `discovery_fetch`; and `poll_iterations` by `<operation>.<loop>`, counting each recheck after a sleep in a loop waiting on a condition. The operation is the API operation ID of the request that waited, `startup` for recovery work while the engine starts, `prompt_run` for a session turn, or `background` for work outside any operation. */
+            counters: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+            /** @description Current amounts by family, then by name: `runtime` (goroutines), `periodic_period_ms` (each periodic loop's shortest declared period), `periodic_peak_instances` (each periodic loop's peak number of concurrent instances), `periodic_statements_per_wake` (the fixed store statements each periodic loop declares one wake runs when it finds no work, zero when it declares none), `broker_capacity` (the host admission broker's configured capacity: each resource's total under its name, the share background requests compete for under `<resource>.background` where an interactive reserve holds some back, and each lane's bound under `<resource>.per_lane` where lanes are bounded) and `declared_waits` (by `<operation>.<kind>`, the most blocking waits of that kind one run of the operation makes by design). */
+            gauges: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+        };
         /** @enum {string} */
         HostResourceStatus: "available" | "unavailable" | "unknown";
         /** @enum {string} */
@@ -6392,9 +6466,9 @@ export interface components {
             resolved_at?: string;
         };
         /** @enum {string} */
-        EventTopic: "session" | "message" | "worker" | "checkpoint" | "board" | "cost" | "llm" | "continuation_notice" | "continuation" | "activity" | "oar" | "scan" | "providers" | "model_policy" | "settings" | "workflow" | "grounding" | "findings" | "progress" | "queue" | "project" | "project_background" | "process" | "preview" | "attention" | "cli_open" | "source_changed" | "source_operation" | "file_briefing" | "briefing" | "artifact" | "agent_presence" | "editor_document" | "preflight" | "turn_clock" | "turn_load" | "chat_vault" | "source_view" | "watch.updated" | "watch_run.updated";
+        EventTopic: "session" | "message" | "worker" | "checkpoint" | "board" | "cost" | "llm" | "continuation_notice" | "continuation" | "activity" | "oar" | "scan" | "providers" | "model_policy" | "settings" | "workflow" | "grounding" | "findings" | "progress" | "queue" | "project" | "project_background" | "process" | "preview" | "attention" | "cli_open" | "source_changed" | "source_operation" | "source_index" | "file_briefing" | "briefing" | "artifact" | "agent_presence" | "editor_document" | "preflight" | "turn_clock" | "turn_load" | "chat_vault" | "source_view" | "watch.updated" | "watch_run.updated";
         /** @description Topic-discriminated EventHub SSE envelope. */
-        EventEnvelope: components["schemas"]["EventEnvelopeSession"] | components["schemas"]["EventEnvelopeMessage"] | components["schemas"]["EventEnvelopeWorker"] | components["schemas"]["EventEnvelopeCheckpoint"] | components["schemas"]["EventEnvelopeBoard"] | components["schemas"]["EventEnvelopeCost"] | components["schemas"]["EventEnvelopeLlm"] | components["schemas"]["EventEnvelopeContinuationNotice"] | components["schemas"]["EventEnvelopeContinuation"] | components["schemas"]["EventEnvelopeActivity"] | components["schemas"]["EventEnvelopeOar"] | components["schemas"]["EventEnvelopeScan"] | components["schemas"]["EventEnvelopeProviders"] | components["schemas"]["EventEnvelopeModelPolicy"] | components["schemas"]["EventEnvelopeSettings"] | components["schemas"]["EventEnvelopeWorkflow"] | components["schemas"]["EventEnvelopeGrounding"] | components["schemas"]["EventEnvelopeFindings"] | components["schemas"]["EventEnvelopeProgress"] | components["schemas"]["EventEnvelopeQueue"] | components["schemas"]["EventEnvelopeProject"] | components["schemas"]["EventEnvelopeProjectBackground"] | components["schemas"]["EventEnvelopeProcess"] | components["schemas"]["EventEnvelopePreview"] | components["schemas"]["EventEnvelopeAttention"] | components["schemas"]["EventEnvelopeCliOpen"] | components["schemas"]["EventEnvelopeSourceChanged"] | components["schemas"]["EventEnvelopeSourceOperation"] | components["schemas"]["EventEnvelopeFileBriefing"] | components["schemas"]["EventEnvelopeBriefing"] | components["schemas"]["EventEnvelopeArtifact"] | components["schemas"]["EventEnvelopeAgentPresence"] | components["schemas"]["EventEnvelopeEditorDocument"] | components["schemas"]["EventEnvelopePreflight"] | components["schemas"]["EventEnvelopeTurnClock"] | components["schemas"]["EventEnvelopeTurnLoad"] | components["schemas"]["EventEnvelopeChatVault"] | components["schemas"]["EventEnvelopeSourceView"] | components["schemas"]["EventEnvelopeWatchUpdated"] | components["schemas"]["EventEnvelopeWatchRunUpdated"];
+        EventEnvelope: components["schemas"]["EventEnvelopeSession"] | components["schemas"]["EventEnvelopeMessage"] | components["schemas"]["EventEnvelopeWorker"] | components["schemas"]["EventEnvelopeCheckpoint"] | components["schemas"]["EventEnvelopeBoard"] | components["schemas"]["EventEnvelopeCost"] | components["schemas"]["EventEnvelopeLlm"] | components["schemas"]["EventEnvelopeContinuationNotice"] | components["schemas"]["EventEnvelopeContinuation"] | components["schemas"]["EventEnvelopeActivity"] | components["schemas"]["EventEnvelopeOar"] | components["schemas"]["EventEnvelopeScan"] | components["schemas"]["EventEnvelopeProviders"] | components["schemas"]["EventEnvelopeModelPolicy"] | components["schemas"]["EventEnvelopeSettings"] | components["schemas"]["EventEnvelopeWorkflow"] | components["schemas"]["EventEnvelopeGrounding"] | components["schemas"]["EventEnvelopeFindings"] | components["schemas"]["EventEnvelopeProgress"] | components["schemas"]["EventEnvelopeQueue"] | components["schemas"]["EventEnvelopeProject"] | components["schemas"]["EventEnvelopeProjectBackground"] | components["schemas"]["EventEnvelopeProcess"] | components["schemas"]["EventEnvelopePreview"] | components["schemas"]["EventEnvelopeAttention"] | components["schemas"]["EventEnvelopeCliOpen"] | components["schemas"]["EventEnvelopeSourceChanged"] | components["schemas"]["EventEnvelopeSourceOperation"] | components["schemas"]["EventEnvelopeSourceIndex"] | components["schemas"]["EventEnvelopeFileBriefing"] | components["schemas"]["EventEnvelopeBriefing"] | components["schemas"]["EventEnvelopeArtifact"] | components["schemas"]["EventEnvelopeAgentPresence"] | components["schemas"]["EventEnvelopeEditorDocument"] | components["schemas"]["EventEnvelopePreflight"] | components["schemas"]["EventEnvelopeTurnClock"] | components["schemas"]["EventEnvelopeTurnLoad"] | components["schemas"]["EventEnvelopeChatVault"] | components["schemas"]["EventEnvelopeSourceView"] | components["schemas"]["EventEnvelopeWatchUpdated"] | components["schemas"]["EventEnvelopeWatchRunUpdated"];
         /** @description One transcript row change. message is always the full post-write row: apply it as a whole-row snapshot ordered by seq, never a field merge onto a cached row — an absent field means the row no longer has it. */
         MessageEvent: {
             /** Format: uuid */
@@ -6408,6 +6482,8 @@ export interface components {
             dependencies?: components["schemas"]["WorkerDependency"][];
             /** Format: uuid */
             worker_id: string;
+            /** @description Human-facing display label for this worker. */
+            label: string;
             /** Format: uuid */
             worker_record_id?: string;
             worker_name?: string;
@@ -7226,8 +7302,13 @@ export interface components {
             presentation: "current" | "document" | "version";
             /** @enum {string} */
             trigger: "automatic" | "manual";
-            /** Format: uuid */
-            worker_id?: string;
+            /**
+             * Format: uuid
+             * @description A worker's own copy of the project, for the current presentation.
+             */
+            workspace_key?: string;
+            /** @description Expected incarnation token for workspace_key. */
+            expected_incarnation?: string;
             /** Format: uuid */
             document_id?: string;
             document_revision?: number;
@@ -7991,7 +8072,10 @@ export interface components {
             symbol_kind?: components["schemas"]["SourceSymbolKind"];
             /** @description Code point ranges of `title` the query matched; symbol hits carry them. */
             title_highlights?: components["schemas"]["SourceSearchHighlight"][];
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the hit's source was recorded; omitted when the source has no timestamp.
+             */
             created_at?: string;
         };
         SearchFacet: {
@@ -8216,6 +8300,8 @@ export interface components {
         ViewContext: {
             /** @description Files shown in a visible editor, with that editor's selection. */
             editors: components["schemas"]["ViewEditor"][];
+            /** @description Read-only files from private worker workspaces shown in a visible viewer, most recently focused first. */
+            worker_files?: components["schemas"]["ViewWorkerFile"][];
             /** @description Files shown in a visible diff. */
             diffs: components["schemas"]["ViewPath"][];
             folder?: components["schemas"]["ViewPath"];
@@ -8230,6 +8316,13 @@ export interface components {
             path: string;
             /** @description The path as the agent was shown it, @label-qualified off the primary root. */
             display_path: string;
+            /**
+             * Format: uuid
+             * @description Worker workspace key when the path belongs to a worker workspace.
+             */
+            workspace_key?: string;
+            /** @description Worker session name when the path belongs to a worker workspace. */
+            worker_name?: string;
         };
         ViewLocation: {
             /** Format: uuid */
@@ -8274,6 +8367,7 @@ export interface components {
             /** @description The window has keyboard focus. */
             focused: boolean;
             editor: components["schemas"]["ViewReportEditor"] | null;
+            preview: components["schemas"]["ViewReportPreview"] | null;
             diff: components["schemas"]["ViewReportPath"] | null;
             folder: components["schemas"]["ViewReportPath"] | null;
             search: components["schemas"]["ViewReportSearch"] | null;
@@ -8283,6 +8377,13 @@ export interface components {
             /** Format: uuid */
             root_id: string;
             path: string;
+            /**
+             * Format: uuid
+             * @description Worker workspace key when the path belongs to a worker workspace.
+             */
+            workspace_key?: string;
+            /** @description Opaque incarnation token of the worker workspace when the report was produced. */
+            incarnation?: string;
         };
         ViewReportLocation: {
             /** Format: uuid */
@@ -8392,16 +8493,15 @@ export interface components {
             artifact_ids?: string[];
             /** @description Evidence handles produced when this tool result was committed (diet-retention exempt) */
             evidence_handles?: string[];
-            /** @description Host diet strategy override stamped at commit (e.g. preserve_structure) */
-            diet_stamp?: string;
+            diet?: components["schemas"]["MessageDiet"];
             /**
-             * @description Disambiguates preserve_structure diet stamp producers
-             * @enum {string}
+             * Format: uuid
+             * @description For an agent note, the assistant message whose tool calls it reads above. Absent on other messages and on notes recorded before the host stamped it.
              */
-            diet_stamp_source?: "overlay_merge" | "worker_envelope";
+            note_carrier_id?: string;
         };
         /** @enum {string} */
-        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation";
+        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_decision_answer" | "closeout_blocked";
         /** @enum {string} */
         MessageRole: "user" | "assistant" | "tool" | "system";
         /**
@@ -8821,6 +8921,8 @@ export interface components {
             action: "approve";
             /** @description Selects one exact opaque option from tool_approval.plan; authority is installed atomically before resolution. */
             option_id: string;
+            /** @description Required when tool_approval.plan carries path_subjects: one integer per subject naming how many folder levels above path to grant (0 for the requested path itself, 1 for its parent folder, up to the filesystem root). */
+            path_rungs?: number[];
             /** @description Required when the plan carries held_release and the option approves. Only the installed desktop shell can produce it. */
             presence?: components["schemas"]["PresenceProof"];
         };
@@ -8946,7 +9048,7 @@ export interface components {
              * @description result: how the action ended.
              * @enum {string}
              */
-            outcome?: "passed" | "failed" | "refused" | "interrupted" | "completed" | "created" | "updated" | "deleted" | "moved" | "copied" | "committed" | "merged" | "checked_out" | "answered" | "approved" | "declined" | "pass" | "fail" | "captured" | "loaded" | "canceled";
+            outcome?: "passed" | "failed" | "refused" | "interrupted" | "completed" | "created" | "updated" | "deleted" | "moved" | "copied" | "committed" | "merged" | "checked_out" | "answered" | "approved" | "declined" | "pass" | "fail" | "captured" | "loaded" | "cancellation_requested" | "canceled";
             /** @description result: process exit status. */
             exit_code?: number;
             /** @description result: HTTP response status. */
@@ -9018,7 +9120,7 @@ export interface components {
             egress?: "proxy_only" | "direct" | "local_only";
             /** @description worker: the worker's role. */
             role?: string;
-            /** @description worker: the worker's state. process: the process state. */
+            /** @description worker: the worker's state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state. */
             state?: string;
             /**
              * Format: int64
@@ -10050,7 +10152,7 @@ export interface components {
             model: string;
         };
         /** @enum {string} */
-        ApprovalCategory: "tool" | "command" | "mcp" | "path" | "host" | "write_root" | "host_resource";
+        ApprovalCategory: "tool" | "command" | "mcp" | "path" | "host" | "host_resource";
         ApprovalConfigResponse: {
             scope: components["schemas"]["SettingsScope"];
             rules: components["schemas"]["ApprovalRule"][];
@@ -10168,20 +10270,16 @@ export interface components {
             pattern: string;
             effect: components["schemas"]["ApprovalEffect"];
         };
-        /** @description One revocable host-minted approval lease. Listed by GET /v1/approval-grants and removed by POST /v1/approval-grants/revoke. Unix socket leases use category socket_path with approved_path and resolved_path. Managed-secret leases name their secrets and recipients; local connection leases remain separately revocable. */
+        /** @description One revocable host-minted approval lease. Listed by GET /v1/approval-grants and removed by POST /v1/approval-grants/revoke. Each grant carries its typed subject (the same ApprovalSubject union as checkpoint plans) in place of per-kind fields. */
         ApprovalGrant: {
             /** @description Host-classified elevated authority; empty for ordinary approvals. */
             elevated_effects?: components["schemas"]["ElevatedAccessEffect"][];
-            /** @description Display names of the protected values covered by this lease. */
-            secret_names?: string[];
-            /** @description Reviewed receivers, without secret values or fingerprints. */
-            secret_recipients?: components["schemas"]["ApprovalSecretRecipient"][];
             /** @description Opaque id bound to the complete authority and security witness. */
             id: string;
             scope: components["schemas"]["ApprovalGrantScope"];
             category: components["schemas"]["ApprovalGrantCategory"];
-            /** @description Searchable host label. For socket_path this mirrors approved_path; authority matching also checks the host-owned enforcement mode and live socket binding. Secret releases expose only a count label; their fingerprints stay host-only. */
-            pattern: string;
+            /** @description Canonical grant subject rendered by kind (same ApprovalSubject shape as checkpoint plans). Secret fingerprints and exact-action digests stay host-only and never cross the wire. */
+            subject: components["schemas"]["ApprovalSubject"];
             /** @description Host-rendered bounded-lease label. */
             title: string;
             /**
@@ -10202,16 +10300,8 @@ export interface components {
             project_id?: string;
             /** @description A folder the lease was granted from, for display only. Absent for a project with no folders attached. */
             project_dir?: string;
-            /** @description True when the granted target no longer exists on this host — a write_root whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked. */
+            /** @description True when the granted target no longer exists on this host — a path grant whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked. */
             unavailable?: boolean;
-            /** @description Number of exact actions an action_set lease covers. Exact action identities are host-only opaque digests and never cross the wire. */
-            action_count?: number;
-            /** @description Host resource ids for host_resource leases. Coverage composes per id. */
-            resource_ids?: string[];
-            /** @description Exact AF_UNIX path the human approved (socket_path grants). */
-            approved_path?: string;
-            /** @description Current host-resolved target for the approved path. */
-            resolved_path?: string;
             /** @description True when re-resolution succeeds but the target differs from the stored resolved_path (grant is not applied until renewed). */
             repointed?: boolean;
             /** @description True when expires_at is in the past (display; list may still return it briefly). */
@@ -10219,7 +10309,7 @@ export interface components {
             effective_authority?: components["schemas"]["SocketCapabilityAuthority"];
             /** @description Host copy stating the service runs outside the sandbox and may act on files, processes, devices, and network. */
             authority_warning?: string;
-            /** @description Origin of the lease (settings, checkpoint, recovery). */
+            /** @description Origin of the lease (settings, checkpoint, recovery, attachment). */
             source?: string;
             /**
              * Format: uuid
@@ -10237,7 +10327,7 @@ export interface components {
          * @description Categories that can carry reusable lease authority.
          * @enum {string}
          */
-        ApprovalGrantCategory: "tool" | "mcp" | "path" | "host" | "write_root" | "action_set" | "socket_path" | "host_resource" | "secret" | "secret_redact" | "direct_ip" | "local_listen" | "loopback_connect" | "egress_command" | "execution_capability" | "agent_policy" | "package_coordinate";
+        ApprovalGrantCategory: "tool" | "mcp" | "path" | "host" | "action_set" | "socket_path" | "host_resource" | "secret" | "secret_redact" | "direct_ip" | "local_port" | "egress_command" | "execution_capability" | "agent_policy" | "package_coordinate";
         ApprovalGrantsResponse: {
             grants: components["schemas"]["ApprovalGrant"][];
             /** @description Live ask quiets for the listed chats (suppression, not authority). */
@@ -10939,6 +11029,8 @@ export interface components {
             after_workers?: string[];
             /** Format: uuid */
             id: string;
+            /** @description Human-facing display label for this worker. */
+            label: string;
             /**
              * Format: uuid
              * @description Durable worker record identity across rounds.
@@ -11059,6 +11151,8 @@ export interface components {
             checkpoint_id?: string;
             /** Format: uuid */
             review_of?: string;
+            /** @description The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded. */
+            brief?: string;
             result?: components["schemas"]["WorkerResult"];
             failure?: components["schemas"]["WorkerFailure"];
             worker_summary?: components["schemas"]["WorkerSummaryMeta"];
@@ -11730,7 +11824,7 @@ export interface components {
          * @description Closed machine-readable error identity emitted by the private Den-sidecar API.
          * @enum {string}
          */
-        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid";
+        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "worker_workspace_not_found" | "worker_workspace_replaced" | "worker_workspace_cleared" | "worker_workspace_gone" | "worker_workspace_volume_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid";
         /** @enum {string} */
         NoticeAction: "open_ai_providers" | "retry_contribution_frame" | "prompt_retry" | "prompt_keep_going" | "prompt_rewind_and_retry";
         /** @enum {string} */
@@ -12310,15 +12404,19 @@ export interface components {
         /** @enum {string} */
         FeedbackResponseType: "text" | "single_choice" | "multi_choice" | "secret";
         WorkflowFeedbackMeta: {
-            phase_id: string;
+            /** @description The workflow phase that asked; absent for a worker's decision */
+            phase_id?: string;
             /** @description Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling. */
             prompt: string;
             response_type: components["schemas"]["FeedbackResponseType"];
             options?: string[];
             allow_other?: boolean;
             answer?: string;
-            /** @description user when a person closes the card */
-            resolved_by?: string;
+            /**
+             * @description user when a person closes the card; coordinator when the coordinator answers a worker's decision
+             * @enum {string}
+             */
+            resolved_by?: "user" | "coordinator";
             /**
              * Format: uuid
              * @description The person who closed the card; present when resolved_by is user
@@ -12581,6 +12679,8 @@ export interface components {
         WorkerDispatch: {
             /** Format: uuid */
             worker_id: string;
+            /** @description Roster display label at dispatch. Older stored dispatches may omit it. */
+            label?: string;
             /** Format: uuid */
             child_session_id?: string;
             agent_type?: string;
@@ -12938,6 +13038,15 @@ export interface components {
             entry_kind: components["schemas"]["NavigationEntryKind"];
             /** Format: uuid */
             worker_id?: string;
+            /**
+             * Format: uuid
+             * @description Worker workspace key when this target belongs to a worker's own copy of the project.
+             */
+            workspace_key?: string;
+            /** @description Opaque incarnation token of the worker workspace at resolution time. */
+            incarnation?: string;
+            /** @description Subject checkpoint identifier when a reviewer link resolves to a checkpoint. */
+            checkpoint_id?: string;
             /** @description Verified repository identifier when the target belongs to an attached Git repository. */
             repo_id?: string;
             /**
@@ -12948,6 +13057,23 @@ export interface components {
             /** @description Captured revision or immutable Git object identifier for historical navigation. */
             revision?: string;
         };
+        /** @description A read-only file from a worker workspace shown in a visible viewer. */
+        ViewWorkerFile: {
+            /**
+             * Format: uuid
+             * @description Worker workspace key addressing the worker workspace.
+             */
+            workspace_key: string;
+            /** @description Worker session name (the board name, matching instruct_worker). */
+            worker_name: string;
+            /** Format: uuid */
+            root_id: string;
+            /** @description Root-relative slash path. */
+            path: string;
+            /** @description The path as the agent was shown it, @label-qualified off the primary captured root. */
+            display_path: string;
+            selection?: components["schemas"]["ViewSelection"];
+        };
         /** @description Host-recorded source context supplied with this message; independent of evidence and filesystem inventory. */
         SourceContext: {
             locations: components["schemas"]["NavigationTarget"][];
@@ -12956,6 +13082,11 @@ export interface components {
         };
         /** @enum {string} */
         NavigationStatus: "pending" | "resolved" | "ambiguous" | "missing" | "unavailable";
+        /**
+         * @description Typed reason a worker-scoped navigation reference is unavailable.
+         * @enum {string}
+         */
+        NavigationUnavailableReason: "workspace_cleared" | "workspace_gone" | "volume_unavailable";
         /** @description A producer destination and its bounded host resolution. Navigation never supplies citation grounding. */
         NavigationReference: {
             id: string;
@@ -12975,6 +13106,7 @@ export interface components {
             file_id?: string;
             entry_kind?: components["schemas"]["NavigationEntryKind"];
             status: components["schemas"]["NavigationStatus"];
+            unavailable_reason?: components["schemas"]["NavigationUnavailableReason"];
             /** @description True only for an authored Markdown destination, rather than an inferred prose path. */
             explicit: boolean;
             /** @description The current address is absent and has retained deletion history. Availability is rechecked when opening. */
@@ -12985,6 +13117,15 @@ export interface components {
             revision?: string;
             /** Format: uuid */
             worker_id?: string;
+            /**
+             * Format: uuid
+             * @description Worker workspace key when this target belongs to a worker's own copy of the project.
+             */
+            workspace_key?: string;
+            /** @description Opaque incarnation token of the worker workspace at resolution time. */
+            incarnation?: string;
+            /** @description Subject checkpoint identifier when a reviewer link resolves to a checkpoint. */
+            checkpoint_id?: string;
             line?: number;
             end_line?: number;
             candidates?: components["schemas"]["NavigationTarget"][];
@@ -12996,6 +13137,17 @@ export interface components {
          * @enum {string}
          */
         PromptCacheTier: "standing" | "history";
+        /**
+         * @description Which producer stamped a structure-preserving diet on a message.
+         * @enum {string}
+         */
+        MessageDietSource: "overlay_merge" | "worker_envelope";
+        /** @description Host diet strategy override stamped at commit. */
+        MessageDiet: {
+            /** @description The strategy, such as preserve_structure. */
+            stamp: string;
+            source?: components["schemas"]["MessageDietSource"];
+        };
         /** @description The skill automatically read for this turn. */
         TurnLoadSkill: {
             name: string;
@@ -13150,9 +13302,24 @@ export interface components {
             resolution?: string;
         };
         /** @enum {string} */
+        ApprovalPathAccess: "read" | "write";
+        ApprovalPathSubject: {
+            /** @description The agent's spelling when it differs from the canonical path. */
+            requested?: string;
+            /** @description Canonical requested path. */
+            path: string;
+            access: components["schemas"]["ApprovalPathAccess"];
+            /** @description True when the request names a folder; false or omitted for a file. */
+            folder?: boolean;
+            /** @description True for key material or credential store paths that cannot widen beyond rung 0. */
+            exact?: boolean;
+            /** @description Missing canonical paths that approving creates, shallowest first. */
+            create?: string[];
+        };
+        /** @enum {string} */
         ApprovalPlanStage: "pre_spawn" | "pre_dial" | "pre_send";
         /** @enum {string} */
-        ApprovalSubjectKind: "action" | "action_set" | "socket_set" | "direct_ip" | "process_control" | "credential_store" | "host_execution" | "local_listen" | "loopback_connect" | "destination_set" | "write_root_set" | "read_path_set" | "secret" | "package_set";
+        ApprovalSubjectKind: "action" | "action_set" | "socket_set" | "direct_ip" | "process_control" | "credential_store" | "host_execution" | "local_port" | "destination_set" | "path_access" | "secret" | "package_set";
         ApprovalTarget: {
             kind: string;
             label: string;
@@ -13293,8 +13460,6 @@ export interface components {
             scope?: components["schemas"]["ApprovalGrantScope"];
             /** @description Optional ladder heading when a card carries a second subject (absorbed predicate or host resources). Absent means the primary ladder. */
             group?: string;
-            /** @description Host-minted directory candidate covered by this option; absent for unscoped options. */
-            directory_scope?: string;
             title: string;
             coverage: string;
             expires_when: string;
@@ -13324,8 +13489,8 @@ export interface components {
             recipients: components["schemas"]["ApprovalSecretRecipient"][];
         };
         ApprovalPlan: {
-            /** @description Host-approved directory candidates, from the containing folder outward; the first is the default. */
-            directory_scopes?: string[];
+            /** @description Canonical filesystem subjects for a path_access card; the approval selects one rung per subject. */
+            path_subjects?: components["schemas"]["ApprovalPathSubject"][];
             id: string;
             action_digest: string;
             stage: components["schemas"]["ApprovalPlanStage"];
@@ -13381,6 +13546,57 @@ export interface components {
         MessageNavigationResponse: {
             content_sha256: string;
             references: components["schemas"]["NavigationReference"][];
+        };
+        /**
+         * @description Lifecycle state of a worker's own copy of the project in a session family.
+         * @enum {string}
+         */
+        WorkerWorkspaceState: "preparing" | "recovering" | "volume_unavailable" | "ready" | "cleared" | "gone";
+        WorkerWorkspaceRoot: {
+            /** Format: uuid */
+            captured_root_id: string;
+            label: string;
+            is_primary: boolean;
+            /** @description Display prefix for Copy path ("", or "@label/" for non-primary roots), matching projectroot.DisplayPath. */
+            display_prefix?: string;
+        };
+        /** @description Summary of changed and deleted files in a disclosed worker workspace. */
+        WorkerWorkspaceChangeSummary: {
+            changed: number;
+            deleted: number;
+            /** @description Changed paths that could not be mapped to any captured root. */
+            unmapped_changes?: number;
+        };
+        /** @description Summary of one worker's own copy of the project in a session family. */
+        WorkerWorkspaceDescriptor: {
+            /** Format: uuid */
+            workspace_key: string;
+            /** @description Name people see for this workspace; the host derives it from the worker's name, agent type, or key. */
+            label: string;
+            /** Format: uuid */
+            worker_record_id?: string;
+            /** Format: uuid */
+            binding_job_id: string;
+            worker_name?: string;
+            agent_type?: string;
+            brief?: string;
+            state: components["schemas"]["WorkerWorkspaceState"];
+            incarnation?: string;
+            roots: components["schemas"]["WorkerWorkspaceRoot"][];
+            change_summary?: components["schemas"]["WorkerWorkspaceChangeSummary"];
+            changes_unavailable?: boolean;
+        };
+        /** @description Outcome of an explicit person-initiated worker workspace restore. */
+        RestoreWorkerWorkspaceResponse: {
+            descriptor: components["schemas"]["WorkerWorkspaceDescriptor"];
+            /** @description True when an evicted tree was rebuilt; false when the tree was already present. */
+            restored: boolean;
+            /** @description Current opaque incarnation token for the workspace. */
+            incarnation: string;
+            /** @description Opaque baseline paths with no stand-in on disk that could not be restored. */
+            unavailable_files: string[];
+            /** @description Opaque baseline paths where the project's current copy stood in. */
+            substituted_files: string[];
         };
         /** @description A positional window into one retained revision. offset and end_offset are rune coordinates; reading continues by requesting offset=end_offset. */
         ChatContentPage: {
@@ -14362,6 +14578,13 @@ export interface components {
             /** @description Physical project or worker workspace that served this read. */
             workspace_id: string;
             workspace_kind: components["schemas"]["SourceWorkspaceKind"];
+            /**
+             * Format: uuid
+             * @description Worker workspace key when this read was served from a worker's own copy of the project.
+             */
+            workspace_key?: string;
+            /** @description Opaque incarnation token of the worker workspace at read time. */
+            incarnation?: string;
             /** @description Normalized repo-relative path (slash-separated) */
             path: string;
             /** @description Supported host grammar for this path, matching the editor_language contribution fact. Omitted when no supported grammar applies. */
@@ -14478,6 +14701,11 @@ export interface components {
              * @description Attached root the new entry lands on; omitted uses the primary root
              */
             root_id?: string;
+            /**
+             * Format: uuid
+             * @description Worker workspace selector; always refused with 403 source_read_only.
+             */
+            workspace_key?: string;
         };
         /**
          * @description Whether edits made outside the app under a root reach the host as they happen. `live` observes every directory; `partial` misses some, and changes there surface on the next inventory pass; `faulted` means the platform stream reported an error and events since then may be missing; `unwatched` means no watcher is bound.
@@ -14802,6 +15030,11 @@ export interface components {
              * @description Attached root that contains the file.
              */
             root_id?: string;
+            /**
+             * Format: uuid
+             * @description Worker workspace selector; always refused with 403 source_read_only.
+             */
+            workspace_key?: string;
             /** @description Stable id for the client view opening the document. */
             client_id: string;
             /**
@@ -14942,6 +15175,20 @@ export interface components {
             /** @description Live client identities from the native window inventory or browser window locks. Must include client_id. Only orphan references in the calling client’s window or browser namespace are swept; send null until the inventory is ready. */
             retained_clients: string[] | null;
             document_ids: string[];
+        };
+        /** @description A read-only worker workspace document shown in a visible viewer, which has no editor document identity. */
+        ViewReportPreview: {
+            /**
+             * Format: uuid
+             * @description Worker workspace key addressing the worker workspace.
+             */
+            workspace_key: string;
+            /** @description Opaque incarnation token of the worker workspace when the report was produced. */
+            incarnation: string;
+            /** Format: uuid */
+            root_id: string;
+            path: string;
+            selection?: components["schemas"]["ViewSelection"];
         };
         EditorDocumentStatusesRequest: {
             document_ids: string[];
@@ -15331,6 +15578,11 @@ export interface components {
              * @description Attached root that contains the file.
              */
             root_id: string;
+            /**
+             * Format: uuid
+             * @description Worker workspace selector; always refused with 403 source_read_only.
+             */
+            workspace_key?: string;
             /** @description SHA-256 from the matching source read; stale bytes are refused with 409 source_write_conflict. */
             base_sha256: string;
         };
@@ -15420,6 +15672,11 @@ export interface components {
              * @description Attached root both paths must stay under; omitted uses the primary root
              */
             root_id?: string;
+            /**
+             * Format: uuid
+             * @description Worker workspace selector; always refused with 403 source_read_only.
+             */
+            workspace_key?: string;
             /** @description Existing root-relative path to rename or move */
             from: string;
             /** @description Destination root-relative path in the same root; must not already exist */
@@ -15440,6 +15697,11 @@ export interface components {
              * @description Attached root both paths must stay under; omitted uses the primary root
              */
             root_id?: string;
+            /**
+             * Format: uuid
+             * @description Worker workspace selector; always refused with 403 source_read_only.
+             */
+            workspace_key?: string;
             /** @description Existing root-relative path to copy */
             from: string;
             /** @description Destination root-relative path in the same root; must not already exist */
@@ -18081,6 +18343,11 @@ export interface components {
             access?: components["schemas"]["HostResourceAccessSetting"];
         };
         SourceTreeAddress: {
+            /**
+             * Format: uuid
+             * @description Worker workspace key for addresses inside a private worker workspace. Omit for project and outside locations.
+             */
+            workspace_key?: string;
             /** Format: uuid */
             root_id: string;
             path: string;
@@ -18096,13 +18363,14 @@ export interface components {
         };
         SourceTreeIntent: {
             disclosures?: components["schemas"]["SourceTreeDisclosure"][];
-            filter?: string;
             review?: components["schemas"]["SourceTreeReviewScope"];
             /**
              * Format: uuid
              * @description Chat whose outside locations are shown. Omit for project folders only.
              */
             chat_id?: string;
+            /** @description Include the selected chat family's private worker workspaces in the tree. */
+            include_workers?: boolean;
         };
         SourceTreeViewCreate: {
             /**
@@ -18356,6 +18624,10 @@ export interface components {
             roots: components["schemas"]["ProjectRoot"][];
             /** @description The view's chat's visible locations outside the project, in tree order after the roots. Each is also a tree root whose id is the location id. */
             outside_locations: components["schemas"]["SourceChatLocation"][];
+            /** @description The view's chat family's visible worker workspaces, in tree order after outside locations. Populated when include_workers is enabled on the tree intent. */
+            worker_workspaces?: components["schemas"]["WorkerWorkspaceDescriptor"][];
+            /** @description True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh. */
+            workers_unavailable?: boolean;
             /** @description Directory reads still pending for this view. */
             loading_directories: number;
         };
@@ -18476,14 +18748,6 @@ export interface components {
             kind: "reveal";
             address: components["schemas"]["SourceTreeAddress"];
         };
-        SourceTreeFilter: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "filter";
-            query: string;
-        };
         SourceTreeReview: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -18492,7 +18756,7 @@ export interface components {
             kind: "review";
             scope?: components["schemas"]["SourceTreeReviewScope"];
         };
-        SourceTreeCommand: components["schemas"]["SourceTreeToggle"] | components["schemas"]["SourceTreeDisclose"] | components["schemas"]["SourceTreeReveal"] | components["schemas"]["SourceTreeFilter"] | components["schemas"]["SourceTreeReview"] | components["schemas"]["SourceTreeSelectChat"];
+        SourceTreeCommand: components["schemas"]["SourceTreeToggle"] | components["schemas"]["SourceTreeDisclose"] | components["schemas"]["SourceTreeReveal"] | components["schemas"]["SourceTreeReview"] | components["schemas"]["SourceTreeSelectChat"];
         SourceTreeViewUpdate: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -18538,6 +18802,16 @@ export interface components {
             end: number;
             direction: number;
         };
+        /** @enum {string} */
+        SourceTreeSectionKind: "project" | "outside" | "workers";
+        SourceTreeSection: {
+            kind: components["schemas"]["SourceTreeSectionKind"];
+            /**
+             * Format: int64
+             * @description Host row index where this section begins.
+             */
+            start: number;
+        };
         SourceViewSpan: {
             /** Format: int64 */
             start: number;
@@ -18553,11 +18827,16 @@ export interface components {
             /** @description Opaque fingerprint of the intent, root order, and preceding tree rows. */
             fingerprint: string;
         };
+        /**
+         * @description Structured change kind for a file in a worker workspace.
+         * @enum {string}
+         */
+        WorkerWorkspaceChangeKind: "added" | "changed" | "renamed";
         SourceTreeRow: {
             address: components["schemas"]["SourceTreeAddress"];
             name: string;
             /** @enum {string} */
-            kind: "file" | "directory" | "loading" | "empty" | "error";
+            kind: "file" | "directory" | "workspace" | "loading" | "empty" | "error";
             depth: number;
             expanded: boolean;
             symlink?: boolean;
@@ -18565,6 +18844,22 @@ export interface components {
             /** Format: uuid */
             file_id?: string;
             error?: string;
+            /**
+             * Format: uuid
+             * @description Worker workspace key for kind: workspace rows.
+             */
+            workspace_key?: string;
+            workspace_state?: components["schemas"]["WorkerWorkspaceState"];
+            /** @description Current opaque incarnation token for a ready workspace row. */
+            incarnation?: string;
+            change_summary?: components["schemas"]["WorkerWorkspaceChangeSummary"];
+            /** @description True when structured change marks could not be computed for a disclosed workspace. */
+            changes_unavailable?: boolean;
+            worker_change?: components["schemas"]["WorkerWorkspaceChangeKind"];
+            /** @description Previous root-relative path when worker_change is renamed and known. */
+            renamed_from?: string;
+            /** @description True on ancestor directories inside a worker workspace that contain changed files. */
+            contains_changes?: boolean;
         };
         SourceTreeAncestor: {
             row: components["schemas"]["SourceTreeRow"];
@@ -18584,11 +18879,10 @@ export interface components {
             /** Format: uuid */
             intent_revision: string;
             projection_revision: string;
-            /**
-             * Format: int64
-             * @description Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames.
-             */
-            outside_start?: number;
+            /** @description Ordered section boundaries for this frame's revision, in host row coordinates. */
+            sections: components["schemas"]["SourceTreeSection"][];
+            /** @description True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh. */
+            workers_unavailable?: boolean;
             extent: components["schemas"]["SourceViewExtent"];
             span: components["schemas"]["SourceViewSpan"];
             /**
@@ -18596,7 +18890,7 @@ export interface components {
              * @description Resolved anchor plus offset before subtracting before, in this snapshot. Present on anchored reads, including when leading context is clamped at the beginning.
              */
             target?: number;
-            /** @description Reusable prefix proof for this frame. May be absent for filtered or review projections. */
+            /** @description Reusable prefix proof for this frame. May be absent for review projections. */
             prefix?: components["schemas"]["SourceTreeFramePrefix"];
             /** @description Largest supplied prefix proven unchanged in this snapshot. Cached rows below end retain their positions; ancestor bounds beyond end require fresh context. */
             retained_prefix?: components["schemas"]["SourceTreeFramePrefix"];
@@ -19140,6 +19434,33 @@ export interface components {
              */
             topic: "source_operation";
         };
+        /** @description One root's file index coverage after a pass starts, its first readable generation, its final generation, or a failure. Batches within a pass publish nothing. Counts and resources come from the source index summary. */
+        SourceIndexCoverageEvent: {
+            /** Format: uuid */
+            project_id: string;
+            /** Format: uuid */
+            root_id: string;
+            state: components["schemas"]["SourceIndexState"];
+            discovery_complete: boolean;
+            refreshing: boolean;
+            /**
+             * Format: uint64
+             * @description The root's published generation; zero before its first.
+             */
+            revision: number;
+            error?: string;
+        };
+        EventEnvelopeSourceIndex: components["schemas"]["EventEnvelopeBase"] & {
+            /** @constant */
+            topic: "source_index";
+            data: components["schemas"]["SourceIndexCoverageEvent"];
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            topic: "source_index";
+        };
         EventEnvelopeFileBriefing: components["schemas"]["EventEnvelopeBase"] & {
             /** @constant */
             topic: "file_briefing";
@@ -19524,6 +19845,20 @@ export interface components {
         RootId: string;
         /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
         SourceWorktreeIdQuery: string[];
+        /**
+         * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
+         *     the session family of session_id. Resolution is strict: the read never
+         *     falls back to the project's copy. The removed worker_id selector is
+         *     refused with 400 invalid_request.
+         */
+        WorkerWorkspaceKeyQuery: string;
+        /**
+         * @description Expected opaque incarnation token for workspace_key. Returns 409
+         *     worker_workspace_replaced if the workspace was replaced.
+         */
+        WorkerExpectedIncarnationQuery: string;
+        /** @description Worker workspace selector; always refused with 403 source_read_only. */
+        SourceReadOnlyWorkspaceKeyQuery: string;
         /** @description Attached root to browse; defaults to the primary root when omitted */
         SourceRootIdQuery: string;
         /** @description Root-relative, slash-separated directory; "." or omitted means the root folder */
@@ -19636,6 +19971,28 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description Diagnostics export assembly failed (diagnostics_export_failed) */
             500: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getEngineWork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Engine work counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineWork"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
             default: components["responses"]["Error"];
         };
     };
@@ -20020,6 +20377,69 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreWorkerWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+                /** @description Worker workspace key (UUIDv5) for a worker's own copy of the project in the session family. */
+                workspace_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Workspace restored or already present */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreWorkerWorkspaceResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Session or worker workspace not found in this session family */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Worker workspace was replaced by a newer incarnation (worker_workspace_replaced) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Worker workspace tree is gone and cannot be restored (worker_workspace_gone) */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Worker workspace volume unavailable or transient acquisition failure */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -22675,17 +23095,24 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
-                /** @description Recorded file ID. Required for outside files. Use without path, root_id or worker_id. */
+                /** @description Recorded file ID. Required for outside files. Use without path, root_id or workspace_key. */
                 file_id?: string;
                 /** @description Attached-root-relative path. Required when file_id is omitted. */
                 path?: string;
                 /** @description Attached root to pin the read to; omitted searches every root primary-first */
                 root_id?: string;
                 /**
-                 * @description Worker job whose live overlay contains this path. Reads stay within
-                 *     that overlay while it is available, including absent files.
+                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
+                 *     the session family of session_id. Resolution is strict: the read never
+                 *     falls back to the project's copy. The removed worker_id selector is
+                 *     refused with 400 invalid_request.
                  */
-                worker_id?: string;
+                workspace_key?: components["parameters"]["WorkerWorkspaceKeyQuery"];
+                /**
+                 * @description Expected opaque incarnation token for workspace_key. Returns 409
+                 *     worker_workspace_replaced if the workspace was replaced.
+                 */
+                expected_incarnation?: components["parameters"]["WorkerExpectedIncarnationQuery"];
                 /** @description Open retained deletion history when the exact root-addressed path is absent. Existing files always take precedence. Requires root_id or file_id; does not search history for other paths. */
                 include_deleted?: boolean;
                 /**
@@ -22740,8 +23167,17 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Physical workspace changed while the file was being read */
+            /** @description Physical workspace or worker workspace incarnation changed while the file was being read */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone) */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -22762,6 +23198,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description Worker workspace volume unavailable or transient acquisition failure */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -22772,6 +23217,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Worker workspace selector; always refused with 403 source_read_only. */
+                workspace_key?: components["parameters"]["SourceReadOnlyWorkspaceKeyQuery"];
             };
             header?: never;
             path: {
@@ -22969,6 +23416,8 @@ export interface operations {
                 root_id?: string;
                 /** @description Required true when deleting a non-empty folder */
                 recursive?: boolean;
+                /** @description Worker workspace selector; always refused with 403 source_read_only. */
+                workspace_key?: components["parameters"]["SourceReadOnlyWorkspaceKeyQuery"];
             };
             header?: never;
             path: {
@@ -24399,14 +24848,24 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
-                /** @description Recorded file ID. Required for outside files. Use without path, root_id or worker_id. */
+                /** @description Recorded file ID. Required for outside files. Use without path, root_id or workspace_key. */
                 file_id?: string;
                 /** @description Attached-root-relative path. Required when file_id is omitted. */
                 path?: string;
                 /** @description Attached root to pin the read to */
                 root_id?: string;
-                /** @description Worker job whose live overlay contains this path */
-                worker_id?: string;
+                /**
+                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
+                 *     the session family of session_id. Resolution is strict: the read never
+                 *     falls back to the project's copy. The removed worker_id selector is
+                 *     refused with 400 invalid_request.
+                 */
+                workspace_key?: components["parameters"]["WorkerWorkspaceKeyQuery"];
+                /**
+                 * @description Expected opaque incarnation token for workspace_key. Returns 409
+                 *     worker_workspace_replaced if the workspace was replaced.
+                 */
+                expected_incarnation?: components["parameters"]["WorkerExpectedIncarnationQuery"];
             };
             header?: never;
             path: {
@@ -24453,8 +24912,17 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Physical workspace changed after the image metadata read */
+            /** @description Physical workspace or worker workspace incarnation changed after the image metadata read */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone) */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24473,6 +24941,15 @@ export interface operations {
             };
             /** @description Not a sniffed image type */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Worker workspace volume unavailable or transient acquisition failure */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24647,6 +25124,18 @@ export interface operations {
                 root_id?: components["parameters"]["SourceRootIdQuery"];
                 /** @description Root-relative, slash-separated directory; "." or omitted means the root folder */
                 dir?: components["parameters"]["SourceDirQuery"];
+                /**
+                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
+                 *     the session family of session_id. Resolution is strict: the read never
+                 *     falls back to the project's copy. The removed worker_id selector is
+                 *     refused with 400 invalid_request.
+                 */
+                workspace_key?: components["parameters"]["WorkerWorkspaceKeyQuery"];
+                /**
+                 * @description Expected opaque incarnation token for workspace_key. Returns 409
+                 *     worker_workspace_replaced if the workspace was replaced.
+                 */
+                expected_incarnation?: components["parameters"]["WorkerExpectedIncarnationQuery"];
             };
             header?: never;
             path: {
@@ -24684,7 +25173,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Project, root, or directory not found */
+            /** @description Project, root, directory, or worker workspace not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -24693,8 +25182,17 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Physical workspace changed while the directory was being read */
+            /** @description Physical workspace or worker workspace incarnation changed while the directory was being read */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone) */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24704,6 +25202,15 @@ export interface operations {
             };
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
+            /** @description Worker workspace volume unavailable or transient acquisition failure */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -25796,7 +26303,20 @@ export interface operations {
                 root_id: string;
                 path: string;
                 presentation: "current" | "document" | "version";
-                worker_id?: string;
+                /** @description Optional session whose bound checkout supplies the project roots */
+                session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /**
+                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
+                 *     the session family of session_id. Resolution is strict: the read never
+                 *     falls back to the project's copy. The removed worker_id selector is
+                 *     refused with 400 invalid_request.
+                 */
+                workspace_key?: components["parameters"]["WorkerWorkspaceKeyQuery"];
+                /**
+                 * @description Expected opaque incarnation token for workspace_key. Returns 409
+                 *     worker_workspace_replaced if the workspace was replaced.
+                 */
+                expected_incarnation?: components["parameters"]["WorkerExpectedIncarnationQuery"];
                 document_id?: string;
                 document_revision?: number;
                 version_id?: string;
@@ -25823,6 +26343,15 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            /** @description Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone) */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableContent"];
             /** @description File briefings are stopping with the engine (file_briefing_unavailable) */
@@ -25839,7 +26368,10 @@ export interface operations {
     };
     requestFileBriefing: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional session whose bound checkout supplies the project roots */
+                session_id?: components["parameters"]["SourceSessionIdQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ProjectId"];
@@ -25875,6 +26407,15 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            /** @description Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone) */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableContent"];
@@ -33470,6 +34011,7 @@ export type PersonRole = components["schemas"]["PersonRole"];
 export type HostInfo = components["schemas"]["HostInfo"];
 export type HostCapability = components["schemas"]["HostCapability"];
 export type HealthResponse = components["schemas"]["HealthResponse"];
+export type EngineWork = components["schemas"]["EngineWork"];
 export type HostResourceStatus = components["schemas"]["HostResourceStatus"];
 export type HostResourceHostSupport = components["schemas"]["HostResourceHostSupport"];
 export type HostResourceExecutionSurface = components["schemas"]["HostResourceExecutionSurface"];
@@ -34108,11 +34650,15 @@ export type LoopbackPublishedContainer = components["schemas"]["LoopbackPublishe
 export type LoopbackListenerFact = components["schemas"]["LoopbackListenerFact"];
 export type NavigationEntryKind = components["schemas"]["NavigationEntryKind"];
 export type NavigationTarget = components["schemas"]["NavigationTarget"];
+export type ViewWorkerFile = components["schemas"]["ViewWorkerFile"];
 export type SourceContext = components["schemas"]["SourceContext"];
 export type NavigationStatus = components["schemas"]["NavigationStatus"];
+export type NavigationUnavailableReason = components["schemas"]["NavigationUnavailableReason"];
 export type NavigationReference = components["schemas"]["NavigationReference"];
 export type MessageVisibility = components["schemas"]["MessageVisibility"];
 export type PromptCacheTier = components["schemas"]["PromptCacheTier"];
+export type MessageDietSource = components["schemas"]["MessageDietSource"];
+export type MessageDiet = components["schemas"]["MessageDiet"];
 export type TurnLoadSkill = components["schemas"]["TurnLoadSkill"];
 export type TranscriptOrdBounds = components["schemas"]["TranscriptOrdBounds"];
 export type SessionTranscriptPage = components["schemas"]["SessionTranscriptPage"];
@@ -34128,6 +34674,8 @@ export type TaskScope = components["schemas"]["TaskScope"];
 export type WorkerDiffStat = components["schemas"]["WorkerDiffStat"];
 export type WorkerChangeReport = components["schemas"]["WorkerChangeReport"];
 export type WorkerFailure = components["schemas"]["WorkerFailure"];
+export type ApprovalPathAccess = components["schemas"]["ApprovalPathAccess"];
+export type ApprovalPathSubject = components["schemas"]["ApprovalPathSubject"];
 export type ApprovalPlanStage = components["schemas"]["ApprovalPlanStage"];
 export type ApprovalSubjectKind = components["schemas"]["ApprovalSubjectKind"];
 export type ApprovalTarget = components["schemas"]["ApprovalTarget"];
@@ -34154,6 +34702,11 @@ export type ApprovalRepeat = components["schemas"]["ApprovalRepeat"];
 export type PreviewAttachment = components["schemas"]["PreviewAttachment"];
 export type ResolveMessageNavigationRequest = components["schemas"]["ResolveMessageNavigationRequest"];
 export type MessageNavigationResponse = components["schemas"]["MessageNavigationResponse"];
+export type WorkerWorkspaceState = components["schemas"]["WorkerWorkspaceState"];
+export type WorkerWorkspaceRoot = components["schemas"]["WorkerWorkspaceRoot"];
+export type WorkerWorkspaceChangeSummary = components["schemas"]["WorkerWorkspaceChangeSummary"];
+export type WorkerWorkspaceDescriptor = components["schemas"]["WorkerWorkspaceDescriptor"];
+export type RestoreWorkerWorkspaceResponse = components["schemas"]["RestoreWorkerWorkspaceResponse"];
 export type ChatContentPage = components["schemas"]["ChatContentPage"];
 export type ChatContentMatch = components["schemas"]["ChatContentMatch"];
 export type ChatContentSearchPage = components["schemas"]["ChatContentSearchPage"];
@@ -34282,6 +34835,7 @@ export type SecretIgnoreEntry = components["schemas"]["SecretIgnoreEntry"];
 export type AddSecretIgnoreRequest = components["schemas"]["AddSecretIgnoreRequest"];
 export type SecretIgnoreCandidate = components["schemas"]["SecretIgnoreCandidate"];
 export type ReplaceEditorDocumentRetentionRequest = components["schemas"]["ReplaceEditorDocumentRetentionRequest"];
+export type ViewReportPreview = components["schemas"]["ViewReportPreview"];
 export type EditorDocumentStatusesRequest = components["schemas"]["EditorDocumentStatusesRequest"];
 export type EditorDocumentStatus = components["schemas"]["EditorDocumentStatus"];
 export type EditorDocumentStatuses = components["schemas"]["EditorDocumentStatuses"];
@@ -34611,15 +35165,17 @@ export type SourceTreeSelectChat = components["schemas"]["SourceTreeSelectChat"]
 export type SourceTreeToggle = components["schemas"]["SourceTreeToggle"];
 export type SourceTreeDisclose = components["schemas"]["SourceTreeDisclose"];
 export type SourceTreeReveal = components["schemas"]["SourceTreeReveal"];
-export type SourceTreeFilter = components["schemas"]["SourceTreeFilter"];
 export type SourceTreeReview = components["schemas"]["SourceTreeReview"];
 export type SourceTreeCommand = components["schemas"]["SourceTreeCommand"];
 export type SourceTreeViewUpdate = components["schemas"]["SourceTreeViewUpdate"];
 export type SourceComparisonViewUpdate = components["schemas"]["SourceComparisonViewUpdate"];
 export type SourceViewUpdate = components["schemas"]["SourceViewUpdate"];
 export type SourceViewportInterest = components["schemas"]["SourceViewportInterest"];
+export type SourceTreeSectionKind = components["schemas"]["SourceTreeSectionKind"];
+export type SourceTreeSection = components["schemas"]["SourceTreeSection"];
 export type SourceViewSpan = components["schemas"]["SourceViewSpan"];
 export type SourceTreeFramePrefix = components["schemas"]["SourceTreeFramePrefix"];
+export type WorkerWorkspaceChangeKind = components["schemas"]["WorkerWorkspaceChangeKind"];
 export type SourceTreeRow = components["schemas"]["SourceTreeRow"];
 export type SourceTreeAncestor = components["schemas"]["SourceTreeAncestor"];
 export type SourceTreeFrame = components["schemas"]["SourceTreeFrame"];
@@ -34678,6 +35234,8 @@ export type EventEnvelopeCliOpen = components["schemas"]["EventEnvelopeCliOpen"]
 export type EventEnvelopeSourceChanged = components["schemas"]["EventEnvelopeSourceChanged"];
 export type SourceOperationEvent = components["schemas"]["SourceOperationEvent"];
 export type EventEnvelopeSourceOperation = components["schemas"]["EventEnvelopeSourceOperation"];
+export type SourceIndexCoverageEvent = components["schemas"]["SourceIndexCoverageEvent"];
+export type EventEnvelopeSourceIndex = components["schemas"]["EventEnvelopeSourceIndex"];
 export type EventEnvelopeFileBriefing = components["schemas"]["EventEnvelopeFileBriefing"];
 export type EventEnvelopeBriefing = components["schemas"]["EventEnvelopeBriefing"];
 export type EventEnvelopeArtifact = components["schemas"]["EventEnvelopeArtifact"];

@@ -7,26 +7,19 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // ContentObservation combines attributed content with response protocol facts.
 type ContentObservation struct {
 	Segments []ContentSegment
 	// TextAction is a tool call the response wrote as text.
-	TextAction       actionenvelope.Observation
-	PortableRecovery *PortableRecoveryObservation
-	EmptyResponse    *EmptyResponseObservation
-	InvalidResponse  bool
+	TextAction      actionenvelope.Observation
+	EmptyResponse   *EmptyResponseObservation
+	InvalidResponse bool
 	// ToolCallUnparsed records a native call the provider dropped as invalid JSON.
 	ToolCallUnparsed   bool
 	ToolCallDiagnostic string
-}
-
-// PortableRecoveryObservation carries settled adapter facts to the rule. The
-// approved plan itself stays in a separate model-authored message.
-type PortableRecoveryObservation struct {
-	ModelTier, Tool, Stage string
-	NoCallsReleased        bool
 }
 
 // EmptyResponseObservation describes the frozen request for a terminal response without usable output.
@@ -38,9 +31,6 @@ type EmptyResponseObservation struct {
 // SetContentObservation records response classification without parsing prose.
 func (gc *GuardContext) SetContentObservation(observation ContentObservation) {
 	gc.SetContentSegments(observation.Segments)
-	if p := observation.PortableRecovery; p != nil {
-		gc.setPortableRecoveryFacts(p)
-	}
 	if observation.EmptyResponse != nil {
 		gc.Rejection.RejectObservation = "terminal_empty_response"
 		gc.Response = *observation.EmptyResponse
@@ -95,6 +85,55 @@ type GuardContext struct {
 	Reach        toolreach.Request
 	Published    map[string]any
 	FromScenario bool
+	// ReviewObservation carries authoritative review refusal facts projected by the
+	// review producer, isolated from generic ObservationData and Published maps.
+	ReviewObservation *ReviewObservation
+	capturedDecl      *EngineDeclaration
+}
+
+// ReviewObservation is a sealed carrier of authoritative review refusal facts bound to
+// their producer source. External packages cannot forge its fields and must construct
+// it via ReviewObservationFromReject from an authenticated toolrejection.ReviewDetails.
+type ReviewObservation struct {
+	sourceSymbol  string
+	values        map[string]any
+	authenticated bool
+}
+
+// ReviewObservationFromReject lifts a sealed toolrejection.ReviewDetails into a
+// GuardContext ReviewObservation, preserving its authentication bit.
+func ReviewObservationFromReject(rd *toolrejection.ReviewDetails) *ReviewObservation {
+	if rd == nil {
+		return nil
+	}
+	return &ReviewObservation{
+		sourceSymbol:  rd.SourceSymbol(),
+		values:        rd.CloneValues(),
+		authenticated: rd.Authenticated(),
+	}
+}
+
+func newFixtureReviewObservation(values map[string]any) *ReviewObservation {
+	return &ReviewObservation{
+		sourceSymbol:  ReviewDetailSourceSymbol,
+		values:        values,
+		authenticated: true,
+	}
+}
+
+// CaptureDeclaration pins the engine declaration captured at the start of an occurrence
+// so in-flight evaluation and copy rendering do not re-read process-global declarations.
+func (gc *GuardContext) CaptureDeclaration(decl *EngineDeclaration) {
+	if gc != nil && decl != nil {
+		gc.capturedDecl = decl
+	}
+}
+
+func (gc *GuardContext) effectiveDeclaration() *EngineDeclaration {
+	if gc != nil && gc.capturedDecl != nil {
+		return gc.capturedDecl
+	}
+	return InstalledEngineDeclaration()
 }
 
 // ClearMCPObservation zeros all MCP structural facts and clears MCPFields.

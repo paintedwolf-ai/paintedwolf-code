@@ -18,8 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
@@ -184,7 +184,7 @@ func snapshotEntries(ledger evidence.Ledger) []snapshotEntry {
 }
 
 func capRepoResponse(resp *RepoResponse) (string, error) {
-	raw, err := surveyjson.Marshal(resp)
+	raw, err := literaljson.Marshal(resp)
 	if err != nil {
 		return "", err
 	}
@@ -197,7 +197,7 @@ func capRepoResponse(resp *RepoResponse) (string, error) {
 	for low < high {
 		mid := low + (high-low+1)/2
 		resp.Snapshot = all[:mid]
-		candidate, marshalErr := surveyjson.Marshal(resp)
+		candidate, marshalErr := literaljson.Marshal(resp)
 		if marshalErr != nil {
 			return "", marshalErr
 		}
@@ -208,7 +208,7 @@ func capRepoResponse(resp *RepoResponse) (string, error) {
 		}
 	}
 	resp.Snapshot = all[:low]
-	out, err := surveyjson.Marshal(resp)
+	out, err := literaljson.Marshal(resp)
 	if err != nil {
 		return "", err
 	}

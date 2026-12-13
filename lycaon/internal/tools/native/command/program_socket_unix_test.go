@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -183,11 +182,7 @@ func TestProgramSocketBackgroundFixture(t *testing.T) {
 
 func TestProgramSocketEndpointOutlivesTheForegroundCall(t *testing.T) {
 	f, path, count := socketProgramFixture(t, "fixture-response")
-	fifo := filepath.Join(f.Dir, "connection-gate")
-	testutil.FailErr(t, "create controlled background gate", syscall.Mkfifo(fifo, 0600))
-	gate, err := os.OpenFile(fifo, os.O_RDWR|syscall.O_NONBLOCK, 0600)
-	testutil.FailErr(t, "hold background gate", err)
-	defer gate.Close()
+	fifo, release := programReleaseGate(t, f.Dir)
 	self, err := os.Executable()
 	testutil.FailErr(t, "locate background socket fixture", err)
 	reference := "{{paintedwolf-socket:" + url.PathEscape(path) + "}}"
@@ -197,8 +192,7 @@ func TestProgramSocketEndpointOutlivesTheForegroundCall(t *testing.T) {
 	if count.Load() != 0 {
 		t.Fatal("background fixture crossed the unreleased gate")
 	}
-	_, err = gate.Write([]byte{1})
-	testutil.FailErr(t, "release connection after foreground returned", err)
+	testutil.FailErr(t, "release connection after foreground returned", release())
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	handle := f.registryHandle(t)

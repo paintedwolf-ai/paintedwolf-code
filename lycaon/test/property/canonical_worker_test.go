@@ -18,7 +18,7 @@ import (
 	"pgregory.net/rapid"
 )
 
-func TestOneCanonicalWorkerCardAndSupersedeInPlace(t *testing.T) {
+func TestOneCanonicalWorkerCard(t *testing.T) {
 	ctx := context.Background()
 
 	store := storetest.New(t, testdbseed.DefaultProjectID)
@@ -96,34 +96,6 @@ func TestOneCanonicalWorkerCardAndSupersedeInPlace(t *testing.T) {
 			if canonical.WorkerSummary == nil || canonical.WorkerSummary.Status != api.WorkerSummaryStatusNeedsDecision {
 				t.Fatalf("needs_decision must be a status on the canonical row, not a second card: %#v", canonical.WorkerSummary)
 			}
-		}
-
-		preCount := len(all)
-		preContent := canonical.Content
-		failErr(t, "supersede", mgr.Runner.Transcript.SupersedeWorkerReport(ctx, sess.ID, canonicalID))
-		after, err := store.Transcript.GetMessages(ctx, sess.ID)
-		failErr(t, "get messages post-supersede", err)
-		if len(after) != preCount {
-			t.Fatalf("row count changed across supersede: was %d now %d — no physical delete on retract", preCount, len(after))
-		}
-		var superseded *api.Message
-		for i := range after {
-			if after[i].ID == canonicalID {
-				superseded = &after[i]
-			}
-		}
-		if superseded == nil {
-			t.Fatal("superseded row must remain in search (not deleted)")
-			return
-		}
-		if superseded.Kind != api.MessageKindSuperseded {
-			t.Fatalf("kind = %q want superseded — retract patches kind in place", superseded.Kind)
-		}
-		if superseded.Ord != canonicalOrd {
-			t.Fatalf("ord mutated on supersede: was %d now %d — id/ord preserved on retract", canonicalOrd, superseded.Ord)
-		}
-		if superseded.Content != preContent {
-			t.Fatalf("content mutated on supersede: was %q now %q — content preserved (row kept in search)", preContent, superseded.Content)
 		}
 	})
 }

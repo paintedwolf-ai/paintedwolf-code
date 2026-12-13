@@ -1,26 +1,32 @@
 package settings
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/socketref"
 )
 
-// sessionGrants stores explicit chat leases until the chat is disposed.
+// sessionGrants stores explicit chat leases and one-use permits until the chat is disposed.
 type sessionGrants struct {
-	mu        sync.Mutex
-	bySession scopedstore.Map[map[string]hitl.ApprovalGrant]
-	byID      map[string]string
+	mu           sync.Mutex
+	bySession    scopedstore.Map[map[string]hitl.ApprovalGrant]
+	byID         map[string]string
+	once         scopedstore.LRU[*onceGrantSlot]
+	socketLeases map[string][]*socketref.Lease
+	expiry       *time.Timer
+	closed       bool
 }
 
 func newSessionGrants() *sessionGrants { return &sessionGrants{} }
@@ -32,12 +38,26 @@ func (s *sessionGrants) put(grant hitl.ApprovalGrant) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
 	set, ok := s.bySession.Load(sessionID)
 	if !ok || set == nil {
 		set = map[string]hitl.ApprovalGrant{}
 	}
-	if existing, exists := set[grant.ID]; exists && (existing.ExpiresAt == nil || existing.ExpiresAt.After(time.Now())) {
+	if existing, exists := set[grant.ID]; exists && !existing.Unavailable && (existing.ExpiresAt == nil || existing.ExpiresAt.After(time.Now())) {
 		return false
+	}
+	leases, ok := s.acquireChatSocketLeasesLocked(sessionID, set, grant)
+	if !ok {
+		return false
+	}
+	s.closeSocketLeasesLocked(grant.ID)
+	if len(leases) > 0 {
+		if s.socketLeases == nil {
+			s.socketLeases = map[string][]*socketref.Lease{}
+		}
+		s.socketLeases[grant.ID] = leases
 	}
 	set[grant.ID] = copySecretGrant(grant)
 	s.bySession.Store(sessionID, set)
@@ -51,6 +71,9 @@ func (s *sessionGrants) put(grant hitl.ApprovalGrant) bool {
 				delete(s.byID, id)
 			}
 		}
+	}
+	if len(leases) > 0 {
+		s.scheduleSocketExpiryLocked()
 	}
 	return true
 }
@@ -109,6 +132,22 @@ func (s *sessionGrants) liveLocked(sessionID string, set map[string]hitl.Approva
 	out := make([]hitl.ApprovalGrant, 0, len(set))
 	for id, grant := range set {
 		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
+			s.closeSocketLeasesLocked(id)
+			if len(grant.SocketTargets()) > 0 {
+				grant.Unavailable = true
+				set[id] = grant
+				out = append(out, copySecretGrant(grant))
+				continue
+			}
+			if grant.Predicate.Category == hitl.ApprovalGrantCategoryDirectIP {
+				out = append(out, copySecretGrant(grant))
+				continue
+			}
+			delete(set, id)
+			delete(s.byID, id)
+			continue
+		}
+		if grant.DirectoryIdentity != "" && grant.Predicate.Path != nil && !stillCreatedDirectory(grant.Predicate.Path.Path, grant.DirectoryIdentity) {
 			delete(set, id)
 			delete(s.byID, id)
 			continue
@@ -117,6 +156,15 @@ func (s *sessionGrants) liveLocked(sessionID string, set map[string]hitl.Approva
 	}
 	s.bySession.Store(sessionID, set)
 	return out
+}
+
+func stillCreatedDirectory(path, id string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	current, err := fspath.EntryIdentity(path)
+	return err == nil && id == current
 }
 
 func (s *sessionGrants) hasExactActionSet(sessionID string) bool {
@@ -158,6 +206,8 @@ func (s *sessionGrants) revokeInstalledBy(id, operationID string) bool {
 		s.bySession.Store(sessionID, set)
 	}
 	delete(s.byID, id)
+	s.closeSocketLeasesLocked(id)
+	s.scheduleSocketExpiryLocked()
 	return true
 }
 
@@ -170,18 +220,21 @@ func (s *sessionGrants) forget(sessionID string) {
 	if set, ok := s.bySession.Load(sessionID); ok {
 		for id := range set {
 			delete(s.byID, id)
+			s.closeSocketLeasesLocked(id)
 		}
 	}
 	s.bySession.Delete(sessionID)
+	s.scheduleSocketExpiryLocked()
+	s.releaseOnceLocked(sessionID, "")
 }
 
 func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bool {
-	if grant.Predicate.Category == hitl.ApprovalGrantCategoryExecutionCapability || grant.GrantedPath != nil ||
+	if grant.Predicate.Category == hitl.ApprovalGrantCategoryExecutionCapability ||
 		grant.Predicate.Category == string(ApprovalCategorySocketPath) ||
 		grant.Predicate.Category == hitl.ApprovalGrantCategorySocketCapability ||
 		grant.Predicate.Category == hitl.ApprovalGrantCategoryDirectIP ||
+		grant.Predicate.Category == string(ApprovalCategoryLocalPort) ||
 		grant.Predicate.Category == string(ApprovalCategoryHostResource) ||
-		grant.Predicate.Category == string(ApprovalCategoryWriteRoot) ||
 		grant.Predicate.Category == string(ApprovalCategoryAgentPolicy) {
 		// Typed overlays match through their own cover functions.
 		return false
@@ -227,26 +280,38 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 	}
 	if rule.Category == ApprovalCategoryHost {
 		host, _ := action.Invocation.Args["host"].(string)
-		host = strings.ToLower(strings.TrimSpace(host))
-		site, port := hostscope.SplitTunnelPattern(rule.Pattern)
-		if opaqueEgressAction(action.Invocation.Args) {
-			// Tunnel grants bind both site and port.
-			return port != 0 && port == egressActionPort(action.Invocation.Args) && matchHostPattern(site, host)
+		subj := hitl.HostSubjectFromPattern(rule.Pattern)
+		if grant.Predicate.Host != nil && grant.Predicate.Host.Valid() {
+			subj = *grant.Predicate.Host
 		}
-		if port != 0 {
-			return false
-		}
-		// Host lease coverage uses domain pattern matching.
-		return matchHostPattern(site, host)
+		return subj.Matches(host, int(egressActionPort(action.Invocation.Args)), opaqueEgressAction(action.Invocation.Args))
 	}
 	return ruleMatches(rule, action)
 }
 
-// pathGrantCoversAction checks exact path grants through pathgrant.Covers.
+// pathGrantCoversAction checks path grants through pathgrant.Covers.
 func pathGrantCoversAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bool {
-	pattern := resolveGrantPath(grant.Predicate.Pattern, grant.ProjectDir)
-	if pattern == "" || len(action.Invocation.Files) == 0 {
+	if len(action.Invocation.Files) == 0 {
 		return false
+	}
+	var pGrant pathgrant.Path
+	if grant.Predicate.Path != nil {
+		pGrant = *grant.Predicate.Path
+		pGrant.Path = resolveGrantPath(pGrant.Path, grant.ProjectDir)
+	} else {
+		pGrant = pathgrant.Path{
+			Path:   resolveGrantPath(grant.Predicate.Pattern, grant.ProjectDir),
+			Access: pathgrant.AccessWrite,
+			Tree:   false,
+		}
+	}
+	if pGrant.Path == "" {
+		return false
+	}
+	reqAccess := pathgrant.AccessWrite
+	switch strings.TrimSpace(action.Invocation.Tool) {
+	case "read", "grep", "glob", "ls", "read_path":
+		reqAccess = pathgrant.AccessRead
 	}
 	files, root := action.Invocation.Files, action.Scope.ProjectDir
 	if action.Invocation.ResolvedFiles != nil {
@@ -255,13 +320,12 @@ func pathGrantCoversAction(grant hitl.ApprovalGrant, action hitl.ProposedAction)
 		}
 		files, root = action.Invocation.ResolvedFiles, ""
 	}
-	pGrant := pathgrant.Path{Path: pattern, Access: pathgrant.AccessWrite, Tree: false}
 	for _, file := range files {
 		if action.Invocation.ResolvedFiles != nil && !filepath.IsAbs(file) {
 			return false
 		}
 		target := resolveGrantPath(file, root)
-		if !pathgrant.CoversCanonicalTarget(pGrant, target, pathgrant.AccessWrite) {
+		if !pathgrant.CoversCanonicalTarget(pGrant, target, reqAccess) {
 			return false
 		}
 	}
@@ -309,7 +373,8 @@ func grantedPathCoversTarget(
 		reqAccess = pathgrant.AccessWrite
 	}
 	matches := func(grant hitl.ApprovalGrant) bool {
-		if grant.GrantedPath == nil || strings.TrimSpace(grant.GrantedPath.Path) == "" {
+		p := grant.Predicate.Path
+		if p == nil || strings.TrimSpace(p.Path) == "" {
 			return false
 		}
 		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
@@ -318,18 +383,14 @@ func grantedPathCoversTarget(
 		if !GrantScopeApplies(grant, action) {
 			return false
 		}
-		grantAccess := pathgrant.AccessRead
-		if grant.GrantedPath.Write {
-			grantAccess = pathgrant.AccessWrite
-		}
 		// Sensitive targets require an exact path grant.
 		if target.Sensitive || target.ProtectedSubject {
-			if grant.GrantedPath.Tree {
+			if p.Tree {
 				return false
 			}
-			return pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: grant.GrantedPath.Path, Access: grantAccess, Tree: false}, targetPath, reqAccess)
+			return pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: p.Path, Access: p.Access, Tree: false}, targetPath, reqAccess)
 		}
-		return pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: grant.GrantedPath.Path, Access: grantAccess, Tree: grant.GrantedPath.Tree}, targetPath, reqAccess)
+		return pathgrant.CoversCanonicalTarget(*p, targetPath, reqAccess)
 	}
 	if g.grants != nil {
 		for _, grant := range g.grants.live(action.Scope.ChatSession()) {
@@ -355,7 +416,7 @@ func writeRootGrantCovers(g *RuleApprovalGate, durable []ApprovalGrant, action h
 	tree := confine.ClassifyBlockedWrite(root).Kind == confine.WriteSubjectOrdinary
 	now := time.Now()
 	matches := func(grant hitl.ApprovalGrant) bool {
-		if grant.Predicate.Category != string(ApprovalCategoryWriteRoot) {
+		if grant.Predicate.Category != string(ApprovalCategoryPath) || grant.Predicate.Path == nil || grant.Predicate.Path.Access != pathgrant.AccessWrite {
 			return false
 		}
 		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
@@ -364,7 +425,14 @@ func writeRootGrantCovers(g *RuleApprovalGate, durable []ApprovalGrant, action h
 		if !GrantScopeApplies(grant, action) {
 			return false
 		}
-		return pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: grant.Predicate.Pattern, Access: pathgrant.AccessWrite, Tree: tree}, root, pathgrant.AccessWrite)
+		p := *grant.Predicate.Path
+		if !tree {
+			if p.Tree {
+				return false
+			}
+			return pathgrant.CoversCanonicalTarget(p, root, pathgrant.AccessWrite)
+		}
+		return pathgrant.CoversCanonicalTarget(p, root, pathgrant.AccessWrite)
 	}
 	if g != nil && g.grants != nil {
 		for _, grant := range g.grants.live(action.Scope.ChatSession()) {
@@ -445,5 +513,16 @@ func copySecretGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
 	grant.SecretFingerprints = append([]string(nil), grant.SecretFingerprints...)
 	grant.SecretNames = append([]string(nil), grant.SecretNames...)
 	grant.SecretRecipients = append([]secretmatch.Recipient(nil), grant.SecretRecipients...)
+	grant.Predicate.Path = clonePathPredicate(grant.Predicate.Path)
+	grant.Predicate.LocalPort = grant.Predicate.LocalPort.Clone()
+	grant.Predicate.Socket = grant.Predicate.Socket.Clone()
+	grant.Predicate.DirectIP = grant.Predicate.DirectIP.Clone()
+	grant.Predicate.ControlPlane = grant.Predicate.ControlPlane.Clone()
+	grant.Predicate.Host = grant.Predicate.Host.Clone()
+	grant.Permit = grant.Permit.Clone()
+	if grant.ExpiresAt != nil {
+		cp := *grant.ExpiresAt
+		grant.ExpiresAt = &cp
+	}
 	return grant
 }

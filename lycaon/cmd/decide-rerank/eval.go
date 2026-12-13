@@ -41,6 +41,7 @@ type pairOutcome struct {
 	BlendedRank int    `json:"blended_rank"`
 	Abstained   bool   `json:"abstained"`
 	Reason      string `json:"reason,omitempty"`
+	Fault       string `json:"fault,omitempty"`
 	ElapsedMS   int64  `json:"elapsed_ms"`
 }
 
@@ -203,7 +204,7 @@ func evaluate(ctx context.Context, cfg evalConfig) (*report, []dumpRow, error) {
 		out := pairOutcome{
 			File: p.File, Symbol: p.Symbol, Task: p.Task, Candidates: len(obs.Texts), Scored: obs.Outcome.Scored,
 			LexicalRank: rankOf(obs.Lexical, target), BlendedRank: rankOf(obs.Blended, target),
-			Abstained: obs.Outcome.Abstained, Reason: obs.Outcome.Reason, ElapsedMS: obs.Outcome.Elapsed.Milliseconds(),
+			Abstained: obs.Outcome.Abstained, Reason: string(obs.Outcome.Reason), Fault: obs.Outcome.Fault, ElapsedMS: obs.Outcome.Elapsed.Milliseconds(),
 		}
 		rep.Outcomes = append(rep.Outcomes, out)
 		lexicalRanks = append(lexicalRanks, out.LexicalRank)

@@ -12,8 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
@@ -60,7 +60,7 @@ func generateSecret(ctx context.Context, service *secretcap.Service, args map[st
 		return "", secretCapabilityFailure(err)
 	}
 	usage := SecretUsageForTurn(tctx, meta.Variable)
-	encoded, err := surveyjson.Marshal(map[string]any{
+	encoded, err := literaljson.Marshal(map[string]any{
 		"secret": meta, "variable": meta.Variable, "created": true, "value_disclosed": false,
 		"usage": usage,
 	})
@@ -201,7 +201,7 @@ func ListHandler(service *secretcap.Service) tools.ToolHandler {
 			return "", secretCapabilityFailure(err)
 		}
 		tctx.Effects.Out.StateCardFact(api.ActionFact{Kind: api.ActionFactFound, Count: len(items), Noun: "secrets"})
-		encoded, err := surveyjson.Marshal(map[string]any{"items": items, "count": len(items), "values_disclosed": false})
+		encoded, err := literaljson.Marshal(map[string]any{"items": items, "count": len(items), "values_disclosed": false})
 		return string(encoded), err
 	}
 }
@@ -243,7 +243,7 @@ func RevokeHandler(service *secretcap.Service) tools.ToolHandler {
 		if err != nil {
 			return "", secretCapabilityFailure(err)
 		}
-		encoded, err := surveyjson.Marshal(map[string]any{
+		encoded, err := literaljson.Marshal(map[string]any{
 			"secret": meta, "variable": meta.Variable, "reference": meta.Reference, "revoked": true, "value_disclosed": false,
 		})
 		return string(encoded), err

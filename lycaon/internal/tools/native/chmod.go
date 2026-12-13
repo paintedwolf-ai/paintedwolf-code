@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // ChmodTool changes permission bits on repo-relative paths within write scope.
@@ -61,7 +61,7 @@ func (t *ChmodTool) Run(ctx context.Context, args map[string]any, tctx tools.Too
 		}
 		return "", err
 	}
-	raw, err := surveyjson.Marshal(resp)
+	raw, err := literaljson.Marshal(resp)
 	if err != nil {
 		return "", err
 	}

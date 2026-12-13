@@ -120,3 +120,24 @@ func TestDerivedBoundariesYieldToIntent(t *testing.T) {
 		t.Fatal("stale derived rule survived reconciliation")
 	}
 }
+
+func TestUnavailableOutsideRootKeepsWorkerDisclosuresIndependent(t *testing.T) {
+	outside := Address{Root: "shared", Path: "src"}
+	worker := Address{WorkspaceKey: "worker", Root: "shared", Path: "src"}
+	rules := Rules{}
+	rules.Set(outside, Disclosure{Open: true})
+	rules.Set(worker, Disclosure{Open: true})
+
+	roots := map[string]Root{"shared": {Unavailable: true}}
+	rules.limitToRoots(roots)
+	rules.Set(outside, Disclosure{Open: true})
+	if rules.At(outside).Open || !rules.At(worker).Open {
+		t.Fatal("outside availability affected the wrong disclosure")
+	}
+	rules.Set(worker, Disclosure{Open: false})
+	rules.Set(worker, Disclosure{Open: true})
+	rules.limitToRootsAndWorkspaces(roots, map[string]WorkerWorkspace{"worker": {}})
+	if rules.At(outside).Open || !rules.At(worker).Open {
+		t.Fatal("worker disclosure was lost during workspace refresh")
+	}
+}

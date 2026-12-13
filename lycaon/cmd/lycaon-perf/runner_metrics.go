@@ -152,6 +152,7 @@ func quickCheck(ctx context.Context, path string) string {
 }
 
 func (s runScenarioRunner) runSoak(ctx context.Context, duration time.Duration) error {
+	defer s.trackPhase("soak")()
 	return runSoakCycles(ctx, duration, soakCycleInterval, func() error {
 		if err := s.runQueryScenarios(ctx); err != nil {
 			return err

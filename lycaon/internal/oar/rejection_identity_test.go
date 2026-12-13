@@ -3,6 +3,7 @@ package oar
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -12,8 +13,8 @@ func TestEvalSelectionUsesDeclaredPredicatesDespiteObservedRejection(t *testing.
 	loader, err := NewLoader(schemaDir(t))
 	testutil.FailErr(t, "load schema", err)
 	rules := NewRuleSet([]*Rule{
-		{ID: "APPROVAL_RULE_DENIED", Code: policycode.ApprovalRuleDenied, Kind: KindPolicy, Anchor: AnchorToolHandler, Effect: EffectBlock, Enforcement: "enforce", When: "policy_denied"},
-		{ID: "WRITE_PATH_DENIED", Code: policycode.WritePathDenied, Kind: KindPolicy, Anchor: AnchorToolHandler, Effect: EffectBlock, Enforcement: "enforce", When: "policy_denied"},
+		{ID: "APPROVAL_RULE_DENIED", Code: policycode.ApprovalRuleDenied, Kind: KindPolicy, Anchor: AnchorToolHandler, Effect: oarcore.EffectBlock, Enforcement: "enforce", When: "policy_denied"},
+		{ID: "WRITE_PATH_DENIED", Code: policycode.WritePathDenied, Kind: KindPolicy, Anchor: AnchorToolHandler, Effect: oarcore.EffectBlock, Enforcement: "enforce", When: "policy_denied"},
 	})
 	pipeline := NewGuardPipeline(rules, loader, NewCounterStore())
 	pipeline.EnableAnchor(AnchorToolHandler)

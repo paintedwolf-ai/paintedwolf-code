@@ -416,4 +416,54 @@ describe("bars above the editor", () => {
     fireEvent.click(screen.getByTestId("files-editor-save-as-live"));
     expect(saveAs).toHaveBeenCalledOnce();
   });
+
+  it("renders read-only worker banner and omits replace/version controls for worker files", () => {
+    const key = openFilesBuffer(PROJECT, {
+      rootId: "r1",
+      rootLabel: "repo",
+      path: "src/config.ts",
+      intent: "permanent",
+      workspaceKey: "ws-1",
+      incarnation: "inc-1",
+      workerLabel: "Audit imports",
+      workerDisplayPrefix: "@R2/",
+      jobId: "job-1",
+    });
+    applyFilesBufferLoad(PROJECT, key, {
+      ...PROJECT_SOURCE_IDENTITY,
+      workspace_kind: "worker",
+      file_id: "",
+      version_id: "",
+      path: "src/config.ts",
+      content: "export const x = 1;\n",
+      over_limit: false,
+      writable: false,
+      binary: false,
+      mime: "text/typescript",
+      modified_at: "2026-01-01T00:00:00Z",
+      size_bytes: 20,
+    });
+    const buf = projectFilesState(PROJECT).byKey[key];
+    expect(buf).toBeDefined();
+    if (!buf) return;
+    const onOpenCurrent = vi.fn();
+    const onOpenWorker = vi.fn();
+    render(() => (
+      <FilesEditor
+        {...editorProps(buf)}
+        editable={false}
+        onOpenCurrent={onOpenCurrent}
+        onOpenWorker={onOpenWorker}
+      />
+    ));
+    expect(screen.getByTestId("files-editor-worker-banner")).toBeTruthy();
+    expect(screen.getByTestId("files-editor-worker-label").textContent).toBe("Audit imports · read-only");
+    fireEvent.click(screen.getByTestId("files-editor-worker-open-worker"));
+    expect(onOpenWorker).toHaveBeenCalledWith("job-1");
+    fireEvent.click(screen.getByTestId("files-editor-worker-open-project"));
+    expect(onOpenCurrent).toHaveBeenCalledOnce();
+    // Clicking the toolbar copy button exercises worker Copy path in FilesEditorChrome.
+    const copyBtn = screen.queryByTestId("files-editor-copy-toolbar");
+    if (copyBtn) fireEvent.click(copyBtn);
+  });
 });

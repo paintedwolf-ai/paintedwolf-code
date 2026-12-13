@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"gopkg.in/yaml.v3"
 )
@@ -29,7 +30,7 @@ func shippedRuleDocument(t *testing.T, catalog *extpacks.EffectiveCatalog, code 
 // the host conformance runner against hand-written occurrences and decisions.
 func TestOARShippedRulesDecideHandWrittenOccurrences(t *testing.T) {
 	t.Parallel()
-	catalog := contractcheck.StockCatalog(t)
+	catalog := extpackstest.StockCatalog(t)
 	cr, err := oar.NewHostConformanceRunner(filepath.Join(contractcheck.RepoRoot(t), "schemas"), oar.InstalledEngineDeclaration())
 	contractcheck.FailErr(t, "conformance runner", err)
 

@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // CommandFailureTracker records repeated failing confined invocations per session.
@@ -44,7 +44,7 @@ func NewCommandFailureTracker() *CommandFailureTracker {
 func commandFailureApproachKey(args map[string]any) string {
 	cwd, _ := args["cwd"].(string)
 	socks, _ := args["socks_proxy"].(bool)
-	payload, err := surveyjson.Marshal(struct {
+	payload, err := literaljson.Marshal(struct {
 		Command    string `json:"command"`
 		Cwd        string `json:"cwd,omitempty"`
 		SocksProxy bool   `json:"socks_proxy,omitempty"`

@@ -7,14 +7,13 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/conditions"
-	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
@@ -99,8 +98,8 @@ func TestComposeTemplateThenStartRun(t *testing.T) {
 	_ = orchestration.LoadRequiredAgentRegistry(context.Background(), agents)
 	policy, err := workflowcomposition.LoadComposePolicy()
 	testutil.FailErr(t, "workflowcomposition.LoadComposePolicy failed", err)
-	templates, err := workflowcomposition.LoadTemplatesFromDir(extpacks.Bundled(config.PlatformFlows.Join("_templates")))
-	testutil.FailErr(t, "workflowcomposition.LoadTemplatesFromDir failed", err)
+	templates, err := workflowcomposition.LoadTemplatesEffective(extpackstest.StockCatalog(t))
+	testutil.FailErr(t, "load workflow templates", err)
 
 	sqlDB := testdbfixture.Open(t, "template.db")
 

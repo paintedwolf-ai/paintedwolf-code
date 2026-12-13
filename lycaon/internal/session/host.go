@@ -166,7 +166,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	turnExecution := execution.NewLifetime(gate)
 	turnStatus := execution.NewStatus(store.Sessions, store.Transcript)
 	turnTurns := execution.NewJournal(store.Turns)
-	namingService := naming.New(store.Sessions, store.Transcript, store.Evidence, m.Workspace, namers, tracker)
+	namingService := naming.New(store.Sessions, m.Workspace, namers, tracker)
 	turnSubmissionState := submissionstate.New(store.Sessions, store.Transcript, store.Submissions, queueStore)
 	drafts := draftqueue.New(store.Sessions, store.Submissions, queueStore, turnSubmissionState.Publish)
 	turnTranscript := transcript.New(store.Sessions, store.Transcript, store.Turns, store.People, m.Workspace)
@@ -260,6 +260,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	turnPostTurn := postturn.New(store.Sessions, store.Transcript, m.Coordinator.Guidance)
 	m.Coordinator.Batch = batchcontrol.New(store.Sessions, store.Transcript, workerState, m.Verification, m.Coordinator.Guidance)
 	turnSettlement := turnsettlement.New(store.Sessions, gate, &turnExecution.Prompt, turnStatus, m.Workspace, m.Coordinator.Batch)
+	turnSettlement.Clocks = turnClocks
 	m.Coordinator.Nudges = turnnudges.New(m.Coordinator.Loading.Ledger, turnSpend)
 	turnInstructions := instructions.New(store.Sessions, store.Transcript, turnTranscript, captures, m.Coordinator.Guidance.DeliverPending)
 	turnInstructions.SetWaitEnds(func(sessionID string) []string {

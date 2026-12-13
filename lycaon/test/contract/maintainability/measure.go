@@ -41,6 +41,10 @@ type span struct {
 func measure(ctx context.Context, tree *workingTree, sources []source) (*inventory, error) {
 	inv := &inventory{measured: newMeasurements(), dependencies: map[string][]string{}, directoryMembers: map[string]map[string][]string{"source_directories": {}, "test_directories": {}}, sources: map[string][]string{}, declarations: map[string][]span{}, methodSpans: map[string][]span{}, methods: map[string]map[string]bool{}}
 	for _, src := range sources {
+		if src.Language == "markdown" {
+			inv.measured[docsCategory(src.Path)][src.Path] = proseWords(src.Body)
+			continue
+		}
 		var lines map[int]bool
 		var err error
 		if src.Language == "go" {
@@ -197,6 +201,7 @@ func measureTree(ctx context.Context, files *workingTree, src source) (map[int]b
 	var visit func(*gotreesitter.Node) error
 	visit = func(node *gotreesitter.Node) error {
 		kind := node.Type(language)
+		// These node kinds are the size-budget measurement contract, kept apart from tsparse.NodeTextKind.
 		if kind == "comment" || kind == "line_comment" || kind == "block_comment" || kind == "hash_bang_line" {
 			return nil
 		}

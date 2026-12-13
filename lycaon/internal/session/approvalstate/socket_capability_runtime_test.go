@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/scopedstore"
-
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -32,8 +32,26 @@ func tempSocket(t *testing.T) (approved, resolved string) {
 	return path, resolved
 }
 
+func applySocketChatGrant(store hitl.CapabilityGrantStore, rootSessionID string, g confine.SocketGrant, grantID, checkpointID string, expiresAt *time.Time) bool {
+	target := hitl.ApprovalSocketTarget{ApprovedPath: g.ApprovedPath, ResolvedPath: g.ResolvedPath, Binding: g.Binding}
+	grant := hitl.ApprovalGrant{
+		ID:               grantID,
+		Scope:            hitl.ApprovalGrantScopeChat,
+		ChatSessionID:    rootSessionID,
+		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: g.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
+		ApprovedPath:     g.ApprovedPath,
+		ResolvedPath:     g.ResolvedPath,
+		Binding:          g.Binding,
+		ExpiresAt:        expiresAt,
+		OwnerOperationID: checkpointID,
+	}
+	created, err := store.ApplyGrant(grant)
+	return err == nil && created
+}
+
 func TestSocketCapabilityRuntimeTimeBoundExpires(t *testing.T) {
-	rt := approvalstate.NewSocketCapabilityRuntime()
+	store := settings.NewMemoryCapabilityGrantStore()
+	rt := approvalstate.NewSocketCapabilityRuntime(store)
 	t.Cleanup(rt.Close)
 	root := "coord-root"
 	approved, resolved := tempSocket(t)
@@ -41,50 +59,52 @@ func TestSocketCapabilityRuntimeTimeBoundExpires(t *testing.T) {
 
 	// A live time bound authorizes at the boundary.
 	future := time.Now().UTC().Add(time.Hour)
-	rt.GrantChat(root, grant, "grant_ttl", "cp-ttl", "digest-a", &future)
+	applySocketChatGrant(store, root, grant, "grant_ttl", "cp-ttl", &future)
 	if got := rt.AppliedGrants(root); len(got) != 1 {
 		t.Fatalf("live time-bound grant absent from boundary: %+v", got)
 	}
 
-	rt.RevokeByID("grant_ttl")
+	_, _ = store.RevokeGrant("grant_ttl")
 	past := time.Now().UTC().Add(-time.Minute)
-	rt.GrantChat(root, grant, "grant_ttl", "cp-ttl", "digest-a", &past)
+	applySocketChatGrant(store, root, grant, "grant_ttl", "cp-ttl", &past)
 	if got := rt.AppliedGrants(root); len(got) != 0 {
 		t.Fatalf("expired time-bound grant still authorizes: %+v", got)
 	}
 	// Expired rows remain available for review.
-	if rows := rt.ListChatGrants(root); len(rows) != 1 || rows[0].ExpiresAt == nil {
-		t.Fatalf("ListChatGrants = %+v", rows)
+	if rows := store.ListGrants(root); len(rows) != 1 || rows[0].ExpiresAt == nil {
+		t.Fatalf("ListGrants = %+v", rows)
 	}
 }
 
 func TestSocketTaskGrantKeepsSeparateInstallers(t *testing.T) {
-	rt := approvalstate.NewSocketCapabilityRuntime()
+	store := settings.NewMemoryCapabilityGrantStore()
+	rt := approvalstate.NewSocketCapabilityRuntime(store)
 	t.Cleanup(rt.Close)
 	approved, resolved := tempSocket(t)
 	grant := socketRuntimeGrant(t, approved, resolved)
-	if !rt.GrantChat("root", grant, "grant_a", "cp-1", "digest-a", nil) {
+	if !applySocketChatGrant(store, "root", grant, "grant_a", "cp-1", nil) {
 		t.Fatal("initial grant was not stored")
 	}
-	if !rt.GrantChat("root", grant, "grant_b", "cp-2", "digest-b", nil) {
+	if !applySocketChatGrant(store, "root", grant, "grant_b", "cp-2", nil) {
 		t.Fatal("second approval was not recorded")
 	}
-	if _, ok := rt.RevokeByIDInstalledBy("grant_b", "cp-2"); !ok {
-		t.Fatal("second installer could not revoke its grant")
+	if ok, err := store.RevokeGrantInstalledBy("grant_b", "cp-2"); err != nil || !ok {
+		t.Fatalf("second installer could not revoke its grant: ok=%v err=%v", ok, err)
 	}
-	rows := rt.ListChatGrants("root")
-	if len(rows) != 1 || rows[0].ID != "grant_a" || rows[0].SourceCheckpointID != "cp-1" {
+	rows := store.ListGrants("root")
+	if len(rows) != 1 || rows[0].ID != "grant_a" || rows[0].OwnerOperationID != "cp-1" {
 		t.Fatalf("first approval changed after rollback: %+v", rows)
 	}
 }
 
 func TestSocketCapabilityRuntimeTaskGrantRevalidate(t *testing.T) {
-	rt := approvalstate.NewSocketCapabilityRuntime()
+	store := settings.NewMemoryCapabilityGrantStore()
+	rt := approvalstate.NewSocketCapabilityRuntime(store)
 	t.Cleanup(rt.Close)
 	root := "coord-root"
 	approved, resolved := tempSocket(t)
 
-	rt.GrantChat(root, socketRuntimeGrant(t, approved, resolved), "grant_t", "cp-1", "digest-a", nil)
+	applySocketChatGrant(store, root, socketRuntimeGrant(t, approved, resolved), "grant_t", "cp-1", nil)
 	got := rt.AppliedGrants(root)
 	if len(got) != 1 || got[0].ResolvedPath != resolved {
 		t.Fatalf("AppliedGrants = %+v", got)
@@ -99,7 +119,8 @@ func TestSocketCapabilityRuntimeTaskGrantRevalidate(t *testing.T) {
 }
 
 func TestSocketCapabilityRuntimeApplicationCapAndDedupe(t *testing.T) {
-	rt := approvalstate.NewSocketCapabilityRuntime()
+	store := settings.NewMemoryCapabilityGrantStore()
+	rt := approvalstate.NewSocketCapabilityRuntime(store)
 	t.Cleanup(rt.Close)
 	root := "coord-root"
 	base, err := os.MkdirTemp("", "skcap") //nolint:usetesting // Short socket path.
@@ -122,34 +143,35 @@ func TestSocketCapabilityRuntimeApplicationCapAndDedupe(t *testing.T) {
 		testutil.FailErr(t, "eval", err)
 		g := socketRuntimeGrant(t, path, resolved)
 		grants = append(grants, g)
-		rt.GrantChat(root, g, "grant_t", "cp", "d", nil)
+		applySocketChatGrant(store, root, g, fmt.Sprintf("grant_t_%02d", i), "cp", nil)
 	}
 	if len(rt.AppliedGrants(root)) != confine.MaxSocketGrants {
 		t.Fatalf("applied = %d want the per-execution cap %d", len(rt.AppliedGrants(root)), confine.MaxSocketGrants)
 	}
-	if got := len(rt.ListChatGrants(root)); got != confine.MaxSocketGrants+2 {
+	if got := len(store.ListGrants(root)); got != confine.MaxSocketGrants+2 {
 		t.Fatalf("approved grants held = %d, want every approval", got)
 	}
-	rt.GrantChat(root, grants[0], "grant_t", "cp2", "d2", nil)
-	if got := len(rt.ListChatGrants(root)); got != confine.MaxSocketGrants+2 {
+	applySocketChatGrant(store, root, grants[0], "grant_t_00", "cp2", nil)
+	if got := len(store.ListGrants(root)); got != confine.MaxSocketGrants+2 {
 		t.Fatalf("re-grant of a live pair must not duplicate it, got %d", got)
 	}
 }
 
 func TestSocketCapabilityRuntimeRevokeByID(t *testing.T) {
-	rt := approvalstate.NewSocketCapabilityRuntime()
+	store := settings.NewMemoryCapabilityGrantStore()
+	rt := approvalstate.NewSocketCapabilityRuntime(store)
 	t.Cleanup(rt.Close)
 	root := "coord-root"
 	approved, resolved := tempSocket(t)
-	rt.GrantChat(root, socketRuntimeGrant(t, approved, resolved), "grant_t", "cp", "d", nil)
-	if _, ok := rt.RevokeByID("grant_t"); !ok {
-		t.Fatal("revoke found no grant")
+	applySocketChatGrant(store, root, socketRuntimeGrant(t, approved, resolved), "grant_t", "cp", nil)
+	if ok, err := store.RevokeGrant("grant_t"); err != nil || !ok {
+		t.Fatalf("revoke found no grant: ok=%v err=%v", ok, err)
 	}
 	if len(rt.AppliedGrants(root)) != 0 {
 		t.Fatalf("revoke must drop the grant, got %+v", rt.AppliedGrants(root))
 	}
-	if _, ok := rt.RevokeByID("grant_t"); ok {
-		t.Fatal("second revoke found a grant")
+	if ok, err := store.RevokeGrant("grant_t"); err != nil || ok {
+		t.Fatalf("second revoke found a grant: ok=%v err=%v", ok, err)
 	}
 }
 
@@ -198,14 +220,15 @@ func TestSocketCapabilityRuntimePermitsAreBounded(t *testing.T) {
 }
 
 func TestSocketCapabilityRuntimeAuthorizedGrants(t *testing.T) {
-	rt := approvalstate.NewSocketCapabilityRuntime()
+	store := settings.NewMemoryCapabilityGrantStore()
+	rt := approvalstate.NewSocketCapabilityRuntime(store)
 	t.Cleanup(rt.Close)
 	root := "coord-root"
 	aApproved, aResolved := tempSocket(t)
 	bApproved, bResolved := tempSocket(t)
 	ga := socketRuntimeGrant(t, aApproved, aResolved)
 	gb := socketRuntimeGrant(t, bApproved, bResolved)
-	rt.GrantChat(root, ga, "grant_t", "cp", "d", nil)
+	applySocketChatGrant(store, root, ga, "grant_t", "cp", nil)
 	rt.IssuePermit(root, hitl.EffectPermitIdentity{SessionID: "worker-1", ToolCallID: "tc-2"}, "digest-2", gb)
 
 	got := rt.AuthorizedGrants(root, hitl.EffectPermitIdentity{SessionID: "worker-1", ToolCallID: "tc-2"}, "digest-2", []confine.SocketGrant{ga, gb})
@@ -215,38 +238,34 @@ func TestSocketCapabilityRuntimeAuthorizedGrants(t *testing.T) {
 }
 
 func TestSocketCapabilityRuntimeListAllChatGrants(t *testing.T) {
-	rt := approvalstate.NewSocketCapabilityRuntime()
+	store := settings.NewMemoryCapabilityGrantStore()
+	rt := approvalstate.NewSocketCapabilityRuntime(store)
 	t.Cleanup(rt.Close)
 	approvedA, resolvedA := tempSocket(t)
 	approvedB, resolvedB := tempSocket(t)
-	rt.GrantChat("root-a", socketRuntimeGrant(t, approvedA, resolvedA), "grant_a", "cp", "d", nil)
-	rt.GrantChat("root-b", socketRuntimeGrant(t, approvedB, resolvedB), "grant_b", "cp", "d", nil)
+	applySocketChatGrant(store, "root-a", socketRuntimeGrant(t, approvedA, resolvedA), "grant_a", "cp", nil)
+	applySocketChatGrant(store, "root-b", socketRuntimeGrant(t, approvedB, resolvedB), "grant_b", "cp", nil)
 
-	all := rt.ListAllChatGrants()
+	all := store.ListGrants("")
 	if len(all) != 2 {
-		t.Fatalf("ListAllChatGrants roots = %+v want 2", all)
-	}
-	if len(all["root-a"]) != 1 || all["root-a"][0].ID != "grant_a" {
-		t.Fatalf("root-a grants = %+v", all["root-a"])
-	}
-	if len(all["root-b"]) != 1 || all["root-b"][0].ID != "grant_b" {
-		t.Fatalf("root-b grants = %+v", all["root-b"])
+		t.Fatalf("ListGrants roots = %+v want 2", all)
 	}
 
 	rt.ForgetSession("root-a")
-	all = rt.ListAllChatGrants()
-	if len(all) != 1 || len(all["root-b"]) != 1 {
-		t.Fatalf("after forget, ListAllChatGrants = %+v want only root-b", all)
+	all = store.ListGrants("")
+	if len(all) != 1 || all[0].ChatSessionID != "root-b" || all[0].ID != "grant_b" {
+		t.Fatalf("after forget, ListGrants = %+v want only root-b", all)
 	}
 }
 
 func TestSocketCapabilityRuntimeForgetSession(t *testing.T) {
-	rt := approvalstate.NewSocketCapabilityRuntime()
+	store := settings.NewMemoryCapabilityGrantStore()
+	rt := approvalstate.NewSocketCapabilityRuntime(store)
 	t.Cleanup(rt.Close)
 	root := "coord-root"
 	approved, resolved := tempSocket(t)
 	g := socketRuntimeGrant(t, approved, resolved)
-	rt.GrantChat(root, g, "grant_t", "cp", "d", nil)
+	applySocketChatGrant(store, root, g, "grant_t", "cp", nil)
 	rt.IssuePermit(root, hitl.EffectPermitIdentity{SessionID: root, ToolCallID: "tc-1"}, "digest-1", g)
 	rt.ForgetSession(root)
 	if len(rt.AppliedGrants(root)) != 0 {

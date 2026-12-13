@@ -656,7 +656,6 @@ type SourceTreeCommand struct {
 	Toggle     *SourceTreeToggle     `json:"-"`
 	Disclose   *SourceTreeDisclose   `json:"-"`
 	Reveal     *SourceTreeReveal     `json:"-"`
-	Filter     *SourceTreeFilter     `json:"-"`
 	Review     *SourceTreeReview     `json:"-"`
 	SelectChat *SourceTreeSelectChat `json:"-"`
 }
@@ -678,12 +677,6 @@ func (v SourceTreeCommand) Validate() error {
 	if v.Reveal != nil {
 		count++
 		if v.Reveal.Kind != "reveal" {
-			return fmt.Errorf("SourceTreeCommand has an inconsistent discriminator")
-		}
-	}
-	if v.Filter != nil {
-		count++
-		if v.Filter.Kind != "filter" {
 			return fmt.Errorf("SourceTreeCommand has an inconsistent discriminator")
 		}
 	}
@@ -716,9 +709,6 @@ func (v SourceTreeCommand) MarshalJSON() ([]byte, error) {
 	}
 	if v.Reveal != nil {
 		return json.Marshal(v.Reveal)
-	}
-	if v.Filter != nil {
-		return json.Marshal(v.Filter)
 	}
 	if v.Review != nil {
 		return json.Marshal(v.Review)
@@ -755,12 +745,6 @@ func (v *SourceTreeCommand) UnmarshalJSON(data []byte) error {
 			return err
 		}
 		out.Reveal = &part
-	case "filter":
-		var part SourceTreeFilter
-		if err := decodeSourceViewVariant(data, &part); err != nil {
-			return err
-		}
-		out.Filter = &part
 	case "review":
 		var part SourceTreeReview
 		if err := decodeSourceViewVariant(data, &part); err != nil {

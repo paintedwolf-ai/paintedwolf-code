@@ -38,7 +38,6 @@ import (
 )
 
 type ContextDeps struct {
-	CompactNative         func(context.Context, *api.Session) bool
 	Limits                func(context.Context, *api.Session) settings.SessionLimits
 	Tools                 tools.ToolRegistry
 	RootSessionID         func(ctx context.Context, sessionID string) string
@@ -59,7 +58,6 @@ type ContextDeps struct {
 
 	CompletionCues       *completioncue.Tracker
 	CompletionCueRules   func(context.Context, string) *oar.RuleSet
-	ProgressSnapshot     func(context.Context, string) (progress.Snapshot, error)
 	PendingProgressCount func(ctx context.Context, sess *api.Session) (int, bool)
 	ConfirmCheckCurrent  func(ctx context.Context, sess *api.Session, check completioncue.CheckFact) bool
 	ContextSurfaceDeps
@@ -158,8 +156,6 @@ type ProjectionDeps struct {
 	OnToolReject                func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts)
 	AnnouncePendingToolAsk      func(ctx context.Context, sessionID string)
 	UpdateMessage               func(ctx context.Context, sessionID, messageID string, msg api.Message) error
-	LinkPortableReplacement     func(ctx context.Context, turnID, attemptID string, link *promptresult.PortableReplacement) error
-	ClaimPortableRecovery       func(ctx context.Context, turnID, attemptID, callID string) (bool, error)
 	AdmitModelResponse          func(ctx context.Context, sessionID, attemptID string) error
 	SettledModelOutputIteration func(ctx context.Context, attemptID string) (int, error)
 	SettleModelOutput           func(ctx context.Context, out store.ModelOutput) (store.ModelOutput, error)

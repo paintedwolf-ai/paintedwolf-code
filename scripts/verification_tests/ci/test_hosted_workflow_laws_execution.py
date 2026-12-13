@@ -28,7 +28,7 @@ READY = event("pull_request", **{"github.event.action": "synchronize", "github.e
 
 
 # Qualification jobs that check the candidate source itself rather than its verification receipts.
-CANDIDATE_CHECKS = {"static", "custody"}
+CANDIDATE_CHECKS = {"static"}
 
 
 def is_verdict(step):
@@ -237,12 +237,21 @@ class QualificationSourceLaws(unittest.TestCase):
             for step in checkouts:
                 self.assertEqual(render(step.inputs["ref"], selected), "b" * 40, name)
                 self.assertEqual(render(step.inputs["ref"], default), "c" * 40, name)
-        # Only the candidate checks run the selected source; every other qualification job runs its controller.
+        # Custody starts on the controller to validate the selected tree before checkout.
         candidate = {**selected, "needs": {"source": {"outputs": {"source-sha": "e" * 40}}}}
         refs = {job.name: {render(step.inputs.get("ref", ""), candidate) for step in job.checkouts()}
                 for job in workflow("qualification").jobs.values() if job.checkouts()}
         self.assertEqual({name for name, found in refs.items() if found == {"e" * 40}}, CANDIDATE_CHECKS)
         self.assertEqual({name for name, found in refs.items() if found == {"d" * 40}}, set(refs) - CANDIDATE_CHECKS)
+
+    def test_custody_validates_the_bound_source_before_candidate_setup(self):
+        checkout, binding = workflow("qualification").jobs["custody"].steps[:2]
+        self.assertEqual(checkout.action(), "actions/checkout")
+        self.assertEqual(str(checkout.inputs["fetch-depth"]), "0")
+        self.assertEqual(str(checkout.inputs["persist-credentials"]).lower(), "false")
+        self.assertEqual(binding.env["QUALIFICATION_RECORD"], "${{ needs.source.outputs.record }}")
+        self.assertEqual(binding.raw["run"], "python3 -m ci_policy.qualification_source checkout")
+        self.assertEqual((binding.condition, binding.continues), ("", False))
 
     def test_qualification_publishes_only_its_completed_attempt_receipt(self):
         job = workflow("qualification").jobs["qualification"]

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/people"
 )
 
@@ -97,7 +98,7 @@ func (bp *BlockPlane) evaluateBlock(ctx context.Context, anchor, tool, profile s
 	if res == nil || !res.Enforced || res.Decision == nil {
 		return nil, nil
 	}
-	if res.Decision.Effect != oar.EffectBlock {
+	if res.Decision.Effect != oarcore.EffectBlock {
 		return nil, nil
 	}
 	return res.Decision, nil
@@ -144,7 +145,7 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 	if !gc.ObservedRejectCode.IsZero() && res.Decision.Code.String() != gc.ObservedRejectCode.String() {
 		return toolrejection.RenderRejectBlock(gc.ObservedRejectCode, tr.Data, tr, nil)
 	}
-	if res.Decision.Effect != oar.EffectBlock {
+	if res.Decision.Effect != oarcore.EffectBlock {
 		return nil
 	}
 	if bp.Renderer == nil {
@@ -173,6 +174,9 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 	if tr.CapabilityContract != nil {
 		snapshot := *tr.CapabilityContract
 		gc.Invocation.CapabilityContract = &snapshot
+	}
+	if tr.ReviewDetails != nil {
+		gc.ReviewObservation = oar.ReviewObservationFromReject(tr.ReviewDetails)
 	}
 	// [OAR-FACT-10] A handler or host-state failure is not an argument check.
 	if tr.ArgumentValidation {

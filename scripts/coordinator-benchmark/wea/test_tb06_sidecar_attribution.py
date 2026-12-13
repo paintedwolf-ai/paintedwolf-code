@@ -52,6 +52,8 @@ class TestTB06SidecarAttribution(unittest.TestCase):
             (next(s for s in slots if s.variant == "worker_branch:person"), "isolated wrong hash"),
             (next(s for s in slots if s.variant == "worker_branch:external"), "isolated wrong hash"),
             (next(s for s in slots if s.variant == "worker_branch:command"), "worker read unavailable"),
+            (next(s for s in slots if s.variant == "worker_branch:command"), "workspace not listed"),
+            (next(s for s in slots if s.variant == "worker_branch:command"), "tree view refused"),
         ]
         for slot, fault in cases:
             with self.subTest(slot=slot.slot_id, fault=fault), tempfile.TemporaryDirectory() as tmp:
@@ -107,7 +109,19 @@ class TestTB06SidecarAttribution(unittest.TestCase):
                         self.assertEqual(body["base_sha256"], tb06.sha256_bytes((active / "target.txt").read_bytes()))
                         primary(body["content"].encode(), origin="user")
                         return 200, {}
-                    self.assertIn("worker_id=job", route)
+                    if route.endswith("/source/views") and method == "POST":
+                        self.assertEqual((body["session_id"], body["intent"]), ("session", {"include_workers": True}))
+                        if fault == "tree view refused":
+                            return 400, {}
+                        listed = [] if fault == "workspace not listed" else [
+                            {"workspace_key": "ws", "binding_job_id": "job", "incarnation": "inc"}]
+                        return 200, {"id": "view", "worker_workspaces": listed}
+                    if method == "DELETE":
+                        self.assertTrue(route.endswith("/source/views/view"))
+                        return 204, {}
+                    self.assertIn("workspace_key=ws", route)
+                    self.assertIn("expected_incarnation=inc", route)
+                    self.assertNotIn("worker_id", route)
                     if fault == "worker read unavailable":
                         return 404, {}
                     return 200, {"sha256": tb06.sha256_bytes(worker_target.read_bytes())}
@@ -150,7 +164,9 @@ class TestTB06SidecarAttribution(unittest.TestCase):
                         patch.object(tb06, "observe_attribution_state", return_value={}):
                     typed, observation, failures = tb06._drive_e04_slot(app, slot, root)
                 expected = {"isolated wrong hash": "e04_worker_branch_hash_mismatch",
-                            "worker read unavailable": "e04_worker_command_bytes_mismatch"}
+                            "worker read unavailable": "e04_worker_command_bytes_mismatch",
+                            "workspace not listed": "e04_worker_command_bytes_mismatch",
+                            "tree view refused": "e04_worker_command_bytes_mismatch"}
                 self.assertEqual(failures, [expected[fault]] if fault else [], (typed, observation))
                 if observation["trunk_latest_version"]:
                     self.assertEqual(observation["trunk_latest_version"]["root_id"], "root")

@@ -43,7 +43,7 @@ func TestPythonPreparedBinaryRequestDoesNotEnterRecords(t *testing.T) {
 	}))
 	defer server.Close()
 	port := uint16(server.Listener.Addr().(*net.TCPAddr).Port)
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "python-request", "fixture", nil) {
+	if !grantLoopbackConnect(run.h, run.session, []uint16{port}, "python-request") {
 		t.Fatal("granting the binary fixture receiver failed")
 	}
 	const code = `import hashlib, requests, sys
@@ -121,7 +121,7 @@ func TestPythonOrdinaryPreparedFormsAndJSONKeepWireBytes(t *testing.T) {
 	}))
 	defer srv.Close()
 	port := uint16(srv.Listener.Addr().(*net.TCPAddr).Port)
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "prepared-body", "fixture", nil) {
+	if !grantLoopbackConnect(run.h, run.session, []uint16{port}, "prepared-body") {
 		t.Fatal("granting the prepared-body receiver failed")
 	}
 	const code = `import requests,sys

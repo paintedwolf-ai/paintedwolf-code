@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -72,7 +73,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		Code:        policycode.ApprovalRuleDenied,
 		Kind:        oar.KindPolicy,
 		Anchor:      oar.AnchorToolPreInvoke,
-		Effect:      oar.EffectBlock,
+		Effect:      oarcore.EffectBlock,
 		Enforcement: "enforce",
 	}
 	preInvokePipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{preInvokeRule}), nil, nil)
@@ -92,7 +93,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		Code:        policycode.ApprovalRuleDenied,
 		Kind:        oar.KindPolicy,
 		Anchor:      oar.AnchorCoordinatorPostTurn,
-		Effect:      oar.EffectBlock,
+		Effect:      oarcore.EffectBlock,
 		Enforcement: "enforce",
 	}
 	postTurnPipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{postTurnRule}), nil, nil)
@@ -143,7 +144,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		Code:        policycode.WorkerTurnNoProse,
 		Kind:        oar.KindPolicy,
 		Anchor:      oar.AnchorWorkerReportCheck,
-		Effect:      oar.EffectBlock,
+		Effect:      oarcore.EffectBlock,
 		Enforcement: "enforce",
 	}
 	workerPipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{workerRule}), nil, nil)

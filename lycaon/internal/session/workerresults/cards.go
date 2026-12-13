@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -48,6 +49,7 @@ const HostTaskCallPrefix = "task:"
 
 // WorkerDispatchRowInput is the enqueue identity for a parent-chat worker card.
 type WorkerDispatchRowInput struct {
+	Label          string
 	JobID          string
 	AgentType      string
 	Brief          string
@@ -77,12 +79,24 @@ func (m *Cards) Ensure(ctx context.Context, parentID string, in WorkerDispatchRo
 	if _, ok := EnqueuedTaskToolMessageForJob(msgs, jobID); ok {
 		return nil
 	}
-	if assistantOwnsToolCall(msgs, in.ToolCallID) {
-		return nil
-	}
 	pair, err := workerDispatchPairFrom(in)
 	if err != nil {
 		return err
+	}
+	if assistantID, call, ok := owningAssistantToolCall(msgs, in.ToolCallID); ok {
+		toolMsg := pair.Tool
+		if toolMsg.ToolResult != nil {
+			tr := *toolMsg.ToolResult
+			tr.AssistantMessageID = assistantID
+			if name := strings.TrimSpace(call.Name); name != "" && guidance.StartsWorkerRound(name) {
+				tr.Tool = name
+			}
+			if len(call.Args) > 0 {
+				tr.ToolArgs = call.Args
+			}
+			toolMsg.ToolResult = &tr
+		}
+		return m.transcript.Append(ctx, parentID, toolMsg)
 	}
 	return m.transcript.Append(ctx, parentID, pair.Assistant, pair.Tool)
 }
@@ -128,7 +142,7 @@ func workerDispatchPairFrom(in WorkerDispatchRowInput) (workerDispatchPair, erro
 		tr = &api.ToolResult{Content: content}
 	}
 	guidance.ApplyTaskDispatchMetadata("task", tr, &api.WorkerDispatch{
-		WorkerID: jobID, ChildSessionID: in.ChildSessionID, AgentType: agentType,
+		WorkerID: jobID, ChildSessionID: in.ChildSessionID, AgentType: agentType, Label: in.Label,
 	})
 	tr.Tool = "task"
 	tr.ToolCallID = toolCallID
@@ -187,8 +201,9 @@ func (m *Cards) Project(ctx context.Context, parentID, jobID string, ws *api.Wor
 		return err
 	}
 	if _, ok := EnqueuedTaskToolMessageForJob(msgs, jobID); !ok {
-		in := WorkerDispatchRowInput{JobID: jobID, AgentType: ws.AgentType}
+		in := WorkerDispatchRowInput{JobID: jobID, AgentType: ws.AgentType, Label: workeridentity.DisplayLabel(ws.WorkerName, ws.AgentType, "")}
 		if task != nil {
+			in.Label = task.Label
 			in.AgentType = task.AgentType
 			in.Brief = task.Brief
 			in.ChildSessionID = task.ChildSessionID
@@ -229,8 +244,7 @@ func promoteWorkerEnvelopeToBody(msg *api.Message, envelope string) {
 		msg.ToolResult.Content = envelope
 	}
 	// Preserve completion structure during context compaction.
-	msg.DietStamp = compaction.DietStampPreserveStructure
-	msg.DietStampSource = compaction.DietStampSourceWorkerEnvelope
+	msg.Diet = &api.MessageDiet{Stamp: compaction.DietStampPreserveStructure, Source: api.MessageDietSourceWorkerEnvelope}
 }
 
 func validateWorkerSummary(jobID string, ws *api.WorkerSummaryMeta) error {
@@ -254,7 +268,7 @@ func validateWorkerSummary(jobID string, ws *api.WorkerSummaryMeta) error {
 	if !ok {
 		return fmt.Errorf("worker summary envelope invalid")
 	}
-	if env.AgentType != ws.AgentType || workercompletion.NormalizeWorkerCompletionState(env.State) != workercompletion.NormalizeWorkerCompletionState(string(ws.Status)) {
+	if env.AgentType != ws.AgentType || env.State != string(ws.Status) {
 		return fmt.Errorf("worker summary envelope identity mismatch")
 	}
 	return nil
@@ -299,10 +313,10 @@ func EnqueuedTaskToolMessageForJob(msgs []api.Message, jobID string) (*api.Messa
 	return nil, false
 }
 
-func assistantOwnsToolCall(msgs []api.Message, toolCallID string) bool {
+func owningAssistantToolCall(msgs []api.Message, toolCallID string) (string, api.ToolCall, bool) {
 	toolCallID = strings.TrimSpace(toolCallID)
 	if toolCallID == "" {
-		return false
+		return "", api.ToolCall{}, false
 	}
 	for i := range msgs {
 		if msgs[i].Role != api.MessageRoleAssistant {
@@ -310,11 +324,11 @@ func assistantOwnsToolCall(msgs []api.Message, toolCallID string) bool {
 		}
 		for _, call := range msgs[i].ToolCalls {
 			if strings.TrimSpace(call.ID) == toolCallID {
-				return true
+				return msgs[i].ID, call, true
 			}
 		}
 	}
-	return false
+	return "", api.ToolCall{}, false
 }
 
 // isRoundDispatchRow reports a tool result that started a worker round: a

@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // SourceVersion carries the source window and metadata visible in the provider request.
@@ -38,7 +38,7 @@ func ProjectSourceHistoryVersion(content string) (SourceVersion, bool) {
 	if !ok {
 		return SourceVersion{}, false
 	}
-	encoded, err := surveyjson.Marshal(metadata)
+	encoded, err := literaljson.Marshal(metadata)
 	if err != nil {
 		return SourceVersion{}, false
 	}

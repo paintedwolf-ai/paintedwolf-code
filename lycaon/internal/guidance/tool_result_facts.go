@@ -26,6 +26,8 @@ type ToolResultFacts struct {
 	Codes []policycode.Code
 	// Feedback retains distinct observations; Codes is its unique code projection.
 	Feedback []api.ToolFeedback
+	// Rendered lists raised codes whose copy the output already carries.
+	Rendered []string
 	// Confine is the post-invoke boundary observation.
 	Confine           confine.Observation
 	CommandExitedZero bool
@@ -119,6 +121,22 @@ func (f ToolResultFacts) WithCode(code policycode.Code) ToolResultFacts {
 	return f.WithFeedback(code, nil, nil)
 }
 
+// RenderedCode reports whether the output already carries code's copy.
+func (f ToolResultFacts) RenderedCode(code string) bool {
+	return slices.Contains(f.Rendered, strings.TrimSpace(code))
+}
+
+// WithRendered raises code and records that its copy is in the output.
+func (f ToolResultFacts) WithRendered(code string) ToolResultFacts {
+	code = strings.TrimSpace(code)
+	next := f.WithCode(code)
+	if code == "" || next.RenderedCode(code) {
+		return next
+	}
+	next.Rendered = append(slices.Clone(next.Rendered), code)
+	return next
+}
+
 // WithFeedback raises one code with its details and subject.
 func (f ToolResultFacts) WithFeedback(code policycode.Code, details map[string]any, subject *api.FeedbackSubject) ToolResultFacts {
 
@@ -168,6 +186,9 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 		if code, ok := other.CodeOf(feedback.Code); ok {
 			next = next.WithFeedback(code, feedback.Details, feedback.Subject)
 		}
+	}
+	for _, code := range other.Rendered {
+		next = next.WithRendered(code)
 	}
 	next = next.WithPythonReferencePlaces(other.PythonUnresolvedPlaces...)
 	next.Confine = f.Confine.Merge(other.Confine)

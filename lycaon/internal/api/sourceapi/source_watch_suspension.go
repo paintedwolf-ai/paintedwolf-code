@@ -114,9 +114,6 @@ func uncoveredWorkspaceRoots(p *project.Project) []string {
 
 func resyncUncoveredRoots(ctx context.Context, paths []string) {
 	for _, rootPath := range paths {
-		repochange.Notify(ctx, repochange.Event{
-			ProjectDir: rootPath, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
-			Changes: []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
-		})
+		repochange.NotifyCoverageResync(ctx, rootPath)
 	}
 }

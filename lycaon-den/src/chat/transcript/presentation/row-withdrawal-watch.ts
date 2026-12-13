@@ -42,18 +42,6 @@ export function visibleRowContinuity(
       }
       continue;
     }
-    if (item.kind === "activity_span") {
-      for (const entry of item.entries) {
-        rows.set(continuityKeyOfItem(entry), entry.kind);
-      }
-      continue;
-    }
-    if (item.kind === "worker_group") {
-      for (const part of item.parts) {
-        rows.set(toolRowContinuityKey(part.id), "tool");
-      }
-      continue;
-    }
     rows.set(continuityKeyOfItem(item), item.kind);
   }
   return rows;

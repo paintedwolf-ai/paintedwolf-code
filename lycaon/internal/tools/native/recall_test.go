@@ -27,7 +27,7 @@ func TestRecallHistoryAndCoordinateReject(t *testing.T) {
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
 	sessionID := "coord-recall-1"
 	testdbseed.InsertSessionWithRoot(t, sqlDB, sessionID, testdbseed.DefaultProjectID, dir)
-	testdbseed.InsertSessionEntry(t, sqlDB, "m1", sessionID, "model_output", "m1", 1)
+	testdbseed.InsertSessionEntry(t, sqlDB, "m1", sessionID, 1)
 	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO messages (entry_id,id,session_id,role,content,origin,authority,trust_tier,ord,seq,ts)
 	VALUES ('m1','m1',?,'assistant','recovered canonical detail','model','none','untrusted',1,1,'2026-10-14T00:00:00Z')`, sessionID)
 	testutil.FailErr(t, "seed canonical message", err)

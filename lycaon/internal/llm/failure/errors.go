@@ -173,7 +173,9 @@ func AsProviderEmptyCompletion(err error) (*ProviderEmptyCompletionError, bool) 
 var ErrProviderOutputTruncated = errors.New("provider output truncated")
 
 // ProviderOutputTruncatedError carries the reported stop reason, token counts,
-// output ceiling metadata, and any truncated tool call facts.
+// output ceiling metadata, and any truncated tool call facts. Every adapter
+// reports a cut-off reply with these fields; the prompt loop's truncation path
+// reads only them.
 type ProviderOutputTruncatedError struct {
 	ProviderID          string
 	Model               string
@@ -186,14 +188,28 @@ type ProviderOutputTruncatedError struct {
 	ProviderMaxTokens   int
 	// NoAutomaticRetry settles the current request when replay cannot recover its output.
 	NoAutomaticRetry bool
-	// NoCallsReleased records adapter proof that the entire incomplete batch was withheld.
-	CallID, Artifact, ModelTier string
-	NoCallsReleased             bool
-	ToolCallTruncated           bool
-	ToolName                    string
-	ToolArgsBytes               int
-	Attempts                    int
-	RecoveryAttempted           bool
+	// NoCallsReleased records that the reply carried tool calls and none ran:
+	// a truncated reply is never dispatched. Set it with RecordCutCall or
+	// WithholdCalls.
+	NoCallsReleased   bool
+	ToolCallTruncated bool
+	ToolName          string
+	ToolArgsBytes     int
+	Attempts          int
+	RecoveryAttempted bool
+}
+
+// WithholdCalls records that the truncated reply carried tool calls. None of
+// them ran, because a truncated reply is never dispatched.
+func (e *ProviderOutputTruncatedError) WithholdCalls() {
+	e.NoCallsReleased = true
+}
+
+// RecordCutCall records the call that was open when output stopped. Its whole
+// batch is withheld with the reply.
+func (e *ProviderOutputTruncatedError) RecordCutCall(name string, argsBytes int) {
+	e.ToolCallTruncated, e.ToolName, e.ToolArgsBytes = true, name, argsBytes
+	e.WithholdCalls()
 }
 
 // OutputLimitReached reports that the provider stopped on an output token ceiling.

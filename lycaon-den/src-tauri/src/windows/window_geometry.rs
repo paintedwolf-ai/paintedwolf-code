@@ -2,12 +2,22 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "linux"))]
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(target_os = "linux"))]
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use tauri::utils::config::WindowConfig;
-use tauri::{AppHandle, Monitor, Runtime, WebviewWindow, WindowEvent};
+use tauri::{AppHandle, Monitor, Runtime};
+#[cfg(not(target_os = "linux"))]
+use tauri::{WebviewWindow, WindowEvent};
+
+#[cfg(target_os = "linux")]
+mod gtk_geometry;
+#[cfg(target_os = "linux")]
+pub use gtk_geometry::install;
 
 const FILE_NAME: &str = "window-geometry.json";
 const FORMAT_VERSION: u32 = 1;
@@ -256,6 +266,7 @@ pub fn apply_to_main_config<R: Runtime>(app: &AppHandle<R>, config: &mut WindowC
     config.height = clamped.height;
 }
 
+#[cfg(not(target_os = "linux"))]
 fn snapshot_window(window: &WebviewWindow) -> Option<WindowGeometry> {
     let minimized = window.is_minimized().unwrap_or(false);
     let fullscreen = window.is_fullscreen().unwrap_or(false);
@@ -277,6 +288,7 @@ fn snapshot_window(window: &WebviewWindow) -> Option<WindowGeometry> {
     )
 }
 
+#[cfg(not(target_os = "linux"))]
 #[derive(Default)]
 struct SaveThrottle {
     last_saved: Option<WindowGeometry>,
@@ -284,6 +296,7 @@ struct SaveThrottle {
 }
 
 /// Subscribes to main-window resize, move, and close events to persist geometry atomically.
+#[cfg(not(target_os = "linux"))]
 pub fn install(window: &WebviewWindow) {
     let tracked = window.clone();
     let throttle = Arc::new(Mutex::new(SaveThrottle::default()));

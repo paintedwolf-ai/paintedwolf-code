@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const maxExecutionStateRows = 3
@@ -97,7 +98,7 @@ func quotedExecutionValue(value string) string {
 	if value == "" || len(value) > 256 || !utf8.ValidString(value) {
 		return ""
 	}
-	raw, err := surveyjson.Marshal(value)
+	raw, err := literaljson.Marshal(value)
 	if err != nil || len(raw) > 256 {
 		return ""
 	}

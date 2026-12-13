@@ -83,6 +83,7 @@ func EventKey(task api.WorkerTask) events.PublishKey {
 // JobEvent projects a job row onto its wire event.
 func JobEvent(task api.WorkerTask) api.WorkerEvent {
 	return api.WorkerEvent{
+		Label:                task.Label,
 		WorkerID:             task.ID,
 		WorkerRecordID:       task.WorkerRecordID,
 		WorkerName:           task.WorkerName,

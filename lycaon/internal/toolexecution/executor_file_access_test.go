@@ -12,11 +12,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -94,7 +95,7 @@ func TestAllowOnceWritesExternalFileWithoutReusableAccess(t *testing.T) {
 		// Context reuse exercises the invocation-boundary approval reset.
 		tc = executed
 		tc.Identity.ToolCallID = "write-again"
-		tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: target, Write: true}}
+		tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: target, Access: pathgrant.AccessWrite}}
 	}
 }
 

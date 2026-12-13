@@ -13,7 +13,7 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Route fixture bounds.
@@ -226,5 +226,5 @@ func routeAction(drive *pageDrive, act CaptureAction) (json.RawMessage, error) {
 		return nil, err
 	}
 	drive.routes.replace(act.Routes)
-	return surveyjson.Marshal(map[string]any{"ok": true, "routes_active": len(act.Routes)})
+	return literaljson.Marshal(map[string]any{"ok": true, "routes_active": len(act.Routes)})
 }

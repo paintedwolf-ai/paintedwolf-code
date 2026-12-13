@@ -38,6 +38,7 @@ const (
 	PathDenialNonHumanRejected   PathDenialCause = "nonhuman_rejected"
 	PathDenialApprovalRule       PathDenialCause = "approval_rule"
 	PathDenialControlPlanePolicy PathDenialCause = "control_plane_policy"
+	PathDenialPathTooLong        PathDenialCause = "path_too_long"
 )
 
 var outcomes = [...]Outcome{
@@ -59,6 +60,7 @@ var outcomes = [...]Outcome{
 	{policycode.SandboxLoopbackConnectDenied, DispositionHumanDecision},
 	{policycode.SandboxLoopbackConnectRequestInvalid, DispositionRetry},
 	{policycode.SandboxReadPathDenied, DispositionHumanDecision},
+	{policycode.SandboxPathTooLong, DispositionRetry},
 	{policycode.SandboxSocketPathDenied, DispositionHumanDecision},
 	{policycode.SandboxSocketPathChanged, DispositionRetry},
 	{policycode.SandboxSocketPermitRequired, DispositionRetry},

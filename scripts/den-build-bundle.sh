@@ -429,7 +429,7 @@ elif [[ "${HOST_KIND}" == "linux" ]]; then
   echo "Linux packages:"
   find "${BUNDLE_DIR}/deb" "${BUNDLE_DIR}/rpm" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' \) -print | sed 's/^/  /'
   echo ""
-  echo "Verify: bash scripts/release-stage-platform-artifacts.sh --platform linux-<arch> ... (see docs/dev-tasks.md)"
+  echo "Verify: bash scripts/release-stage-platform-artifacts.sh --platform linux-<arch> ... (see docs/operations/release.md)"
 else
   echo ""
   echo "Bundle output under:"

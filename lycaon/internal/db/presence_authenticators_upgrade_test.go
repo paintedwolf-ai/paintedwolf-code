@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -21,7 +20,7 @@ func TestPresenceAuthenticatorMigrationKeepsAuditsAndAdmitsLinux(t *testing.T) {
 	testutil.FailErr(t, "open released store", err)
 	released, err := inspectSchema(t.Context(), source)
 	testutil.FailErr(t, "inspect released store", err)
-	if released != migrations.PresenceAuthenticators(released).From {
+	if released != releasedBaseline(t, 2) {
 		t.Fatalf("released store is %+v, not the registered revision-2 source", released)
 	}
 	var project, person string

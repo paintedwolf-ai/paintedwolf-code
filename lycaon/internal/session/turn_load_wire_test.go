@@ -81,13 +81,13 @@ func TestTurnLoadWireProjectsATurnDecision(t *testing.T) {
 }
 
 func TestTurnLoadWireAbstainedTurnCarriesNoEngineOrKind(t *testing.T) {
-	decision := turnload.Decision{Abstained: true, Reason: "engine unavailable", Candidates: []turnload.Candidate{{ID: "git_commit"}}}
+	decision := turnload.Decision{Abstained: true, Reason: string(decide.AbstainEngineUnavailable), Candidates: []turnload.Candidate{{ID: "git_commit"}}}
 	receipt := store.TurnLoadReceipt{
-		SessionID: "s1", Trigger: store.TurnLoadTriggerTurn, OpeningMessageID: "user-1", Abstained: true, Reason: "engine unavailable",
+		SessionID: "s1", Trigger: store.TurnLoadTriggerTurn, OpeningMessageID: "user-1", Abstained: true, Reason: string(decide.AbstainEngineUnavailable),
 		Decisions: decisionsJSON(t, map[string]any{"turn": decision}),
 	}
 	got := transcript.TurnLoadWire(receipt)
-	if !got.Abstained || got.Reason != "engine unavailable" || got.Engine != nil || got.Kind != nil {
+	if !got.Abstained || got.Reason != string(decide.AbstainEngineUnavailable) || got.Engine != nil || got.Kind != nil {
 		t.Fatalf("abstained projection = %+v", got)
 	}
 	if got.Tools == nil || len(got.Tools) != 0 || got.Floor == nil {
@@ -112,9 +112,9 @@ func TestTurnLoadWireProjectsRequestAndLookupMatches(t *testing.T) {
 		t.Fatalf("request names = %v, want exact then ranked best first", names)
 	}
 
-	lookup := turnload.LookupOutcome{Need: "release notes", Abstained: true, Reason: "engine unavailable"}
+	lookup := turnload.LookupOutcome{Need: "release notes", Abstained: true, Reason: string(decide.AbstainEngineUnavailable)}
 	got = transcript.TurnLoadWire(store.TurnLoadReceipt{
-		SessionID: "s1", Trigger: store.TurnLoadTriggerLookup, ToolCallID: "call-10", Abstained: true, Reason: "engine unavailable",
+		SessionID: "s1", Trigger: store.TurnLoadTriggerLookup, ToolCallID: "call-10", Abstained: true, Reason: string(decide.AbstainEngineUnavailable),
 		Decisions: decisionsJSON(t, map[string]any{"lookup": lookup}),
 	})
 	if got.Match == nil || got.Match.By != api.TurnLoadMatchByNone || len(got.Match.Names) != 0 || got.Engine != nil {
@@ -122,8 +122,8 @@ func TestTurnLoadWireProjectsRequestAndLookupMatches(t *testing.T) {
 	}
 
 	got = transcript.TurnLoadWire(store.TurnLoadReceipt{
-		SessionID: "s1", Trigger: store.TurnLoadTriggerRequest, ToolCallID: "call-11", Abstained: true, Reason: "nothing to rank",
-		Decisions: decisionsJSON(t, map[string]any{"request": turnload.RequestOutcome{Need: "", Abstained: true, Reason: "nothing to rank"}}),
+		SessionID: "s1", Trigger: store.TurnLoadTriggerRequest, ToolCallID: "call-11", Abstained: true, Reason: string(decide.AbstainNothingToRank),
+		Decisions: decisionsJSON(t, map[string]any{"request": turnload.RequestOutcome{Need: "", Abstained: true, Reason: string(decide.AbstainNothingToRank)}}),
 	})
 	if got.Match == nil || got.Match.By != api.TurnLoadMatchByNone || got.Match.Names == nil {
 		t.Fatalf("empty request must still carry a match with an empty list: %+v", got.Match)

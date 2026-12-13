@@ -8,9 +8,9 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // DecisionRecorder persists a worker's pending decision.
@@ -136,7 +136,7 @@ func DecisionHandler(deps RequestDecisionDeps) tools.ToolHandler {
 		if len(artifactIDs) > 0 {
 			body["artifact_ids"] = artifactIDs
 		}
-		raw, _ := surveyjson.Marshal(body)
+		raw, _ := literaljson.Marshal(body)
 		return string(raw), nil
 	}
 }

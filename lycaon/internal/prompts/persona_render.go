@@ -44,24 +44,11 @@ func personaVars(ctx context.Context, engine *FileTemplateEngine, agentID string
 	if !reader.Valid() {
 		return nil, "", "", nil, fmt.Errorf("persona render requires a valid reader")
 	}
-	eff := engine.Layers().Catalog
-	if eff == nil {
-		var err error
-		eff, err = extpacks.CatalogForConsumers()
-		if err != nil {
-			return nil, "", "", nil, fmt.Errorf("persona effective catalog: %w", err)
-		}
-	}
-	engine = engine.WithEffectiveCatalog(eff)
-	cfg, err := loadPersonaContractCached(eff)
+	engine, cfg, id, def, err := personaDef(engine, agentID)
 	if err != nil {
 		return nil, "", "", nil, err
 	}
-	id := strings.TrimSpace(agentID)
-	def, ok := cfg.Agents[id]
-	if !ok {
-		return nil, "", "", nil, fmt.Errorf("%w: persona contract: agent %q not in contract", ErrUnknownAgent, id)
-	}
+	eff := engine.Layers().Catalog
 	if err := requireArchetypePartials(engine.Layers(), def.Archetype, cfg.Archetypes[def.Archetype]); err != nil {
 		return nil, "", "", nil, err
 	}
@@ -90,6 +77,41 @@ func personaVars(ctx context.Context, engine *FileTemplateEngine, agentID string
 	}
 	MergeUnitVars(data, blocks)
 	return engine, id, ref, data, nil
+}
+
+// PersonaProcessSteps returns the process steps RenderPersona lists for reader.
+func PersonaProcessSteps(engine *FileTemplateEngine, agentID string, reader Reader) ([]string, error) {
+	if engine == nil {
+		return nil, fmt.Errorf("prompt engine not configured")
+	}
+	_, _, _, def, err := personaDef(engine, agentID)
+	if err != nil {
+		return nil, err
+	}
+	return resolvedProcessSteps(def, reader), nil
+}
+
+// personaDef binds engine to its effective catalog and returns agentID's contract row.
+func personaDef(engine *FileTemplateEngine, agentID string) (*FileTemplateEngine, *PersonaContract, string, AgentPersonaDef, error) {
+	eff := engine.Layers().Catalog
+	if eff == nil {
+		var err error
+		eff, err = extpacks.CatalogForConsumers()
+		if err != nil {
+			return nil, nil, "", AgentPersonaDef{}, fmt.Errorf("persona effective catalog: %w", err)
+		}
+	}
+	engine = engine.WithEffectiveCatalog(eff)
+	cfg, err := loadPersonaContractCached(eff)
+	if err != nil {
+		return nil, nil, "", AgentPersonaDef{}, err
+	}
+	id := strings.TrimSpace(agentID)
+	def, ok := cfg.Agents[id]
+	if !ok {
+		return nil, nil, "", AgentPersonaDef{}, fmt.Errorf("%w: persona contract: agent %q not in contract", ErrUnknownAgent, id)
+	}
+	return engine, cfg, id, def, nil
 }
 
 func validatePersonaContractRenderForReader(

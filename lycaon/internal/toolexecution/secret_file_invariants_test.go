@@ -6,6 +6,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"github.com/lycaon/lycaon/internal/testutil/exposure"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -40,7 +43,11 @@ func (m *invariantCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.C
 }
 
 func (m *invariantCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: m.status, Result: m.result}, nil
+	resp := &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: m.status, Result: m.result}
+	if m.status != hitl.DecisionStatusPending {
+		resp.ResolvedBy = authzledger.ResolvedByHuman
+	}
+	return resp, nil
 }
 
 func (m *invariantCheckpointMgr) ListPendingForParent(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {

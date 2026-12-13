@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -108,7 +109,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err != nil {
 			return "", err
 		}
-		prompt := formatTaskCharter(brief)
+		prompt := spawn.FormatCharter(brief)
 		files := parseTaskFilesArg(args)
 		normalizedScope := identity.Scope
 		scopePtr := &normalizedScope
@@ -179,7 +180,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		}
 
 		task.SourceArgsDigest = sourceDigest
-		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, formatTaskCharter(brief), plannedWorker)
+		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, brief, plannedWorker)
 		if err != nil {
 			return "", err
 		}
@@ -241,6 +242,7 @@ func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task 
 		tctx.Effects.Out.OwnerRef = jobID
 		tctx.Effects.Out.Dispatch = &api.WorkerDispatch{
 			WorkerID: jobID, ChildSessionID: childSessionID, AgentType: agentType,
+			Label: workeridentity.DisplayLabel(worker, agentType, workeridentity.WorkspaceKey(scope.ProjectID, task.WorkerRecordID, jobID)),
 		}
 	}
 	taskToolLog.Info("task enqueued",

@@ -4,6 +4,7 @@ package descriptors
 
 import (
 	"os"
+	"path/filepath"
 	"strconv"
 	"syscall"
 )
@@ -24,7 +25,7 @@ func ObserveNative() Observation {
 	return Observation{limit: ceiling, nativeSoft: uint64(limit.Cur), nativeHard: uint64(limit.Max), Count: len(ids), ids: ids, Available: ok}
 }
 
-func countDirectory(path string) (map[uintptr]struct{}, bool) {
+func countDirectory(path string, classes *[fdClassCount]int) (map[uintptr]struct{}, bool) {
 	dir, err := os.Open(path)
 	if err != nil {
 		return nil, false
@@ -39,6 +40,14 @@ func countDirectory(path string) (map[uintptr]struct{}, bool) {
 		id, err := strconv.Atoi(name)
 		if err == nil && id != int(dir.Fd()) {
 			ids[uintptr(id)] = struct{}{}
+			if classes != nil {
+				target, err := os.Readlink(filepath.Join(path, name))
+				class := FDClassOther
+				if err == nil {
+					class = ClassifyFDTarget(target)
+				}
+				classes[class]++
+			}
 		}
 	}
 	return ids, true

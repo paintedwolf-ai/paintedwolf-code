@@ -33,7 +33,6 @@ function ActivitySpanCard(
       renderToolEntry={(part) => (
         <ToolPartCard
           part={part()}
-          layout={props.layout}
           sessionId={props.sessionId}
         />
       )}
@@ -83,7 +82,7 @@ describe("ActivitySpanCard live layout", () => {
   it("keeps output links mounted when entries are rebuilt", () => {
     const [current, setCurrent] = createSignal(entries);
     const { container } = render(() => (
-      <ActivitySpanCard label="read" entries={current()} layout="chat" />
+      <ActivitySpanCard label="read" entries={current()} />
     ));
     clickAndCommit(container.querySelector(".den-activity-span > .den-transcript-disclosure-header")!);
     clickAndCommit(container.querySelector(".den-tool-part > .den-transcript-disclosure-header")!);
@@ -103,7 +102,7 @@ describe("ActivitySpanCard status and failures", () => {
 
   const dotStatus = (span: ActivitySpanEntry[]): string | null => {
     const { container } = render(() => (
-      <ActivitySpanCard label="read" entries={span} layout="chat" />
+      <ActivitySpanCard label="read" entries={span} />
     ));
     return container
       .querySelector('[data-testid="activity-span-card"]')
@@ -124,7 +123,7 @@ describe("ActivitySpanCard status and failures", () => {
 
   it("reports running while any grouped call is active and settles afterward", () => {
     const [current, setCurrent] = createSignal([withStatus(parts[0]!, "running"), withStatus(parts[1]!, "completed")]);
-    const { container } = render(() => <ActivitySpanCard label="read" entries={current()} layout="chat" />);
+    const { container } = render(() => <ActivitySpanCard label="read" entries={current()} />);
     const card = container.querySelector('[data-testid="activity-span-card"]')!;
     expect(card.querySelector(".den-activity-span-running")?.textContent).toBe("Running");
     expect(disclosureToggle(card).getAttribute("aria-label")).toContain("running");
@@ -136,7 +135,7 @@ describe("ActivitySpanCard status and failures", () => {
 
   it("shows the running status after the sequence in an activity group section", () => {
     const { container } = render(() => (
-      <ActivitySpanCard label="read" entries={[withStatus(parts[0]!, "running")]} layout="chat" chrome="section" sequence="Reading files" />
+      <ActivitySpanCard label="read" entries={[withStatus(parts[0]!, "running")]} chrome="section" sequence="Reading files" />
     ));
     const row = container.querySelector(".den-activity-span-chicklet--section")!;
     expect(row.firstElementChild?.classList.contains("den-activity-span-chip")).toBe(true);
@@ -148,7 +147,7 @@ describe("ActivitySpanCard status and failures", () => {
 
   it("omits the failure chip when nothing failed", () => {
     const { container } = render(() => (
-      <ActivitySpanCard label="read" entries={entries} layout="chat" />
+      <ActivitySpanCard label="read" entries={entries} />
     ));
     expect(
       container.querySelector('[data-testid="activity-span-failed"]'),
@@ -162,7 +161,6 @@ describe("ActivitySpanCard", () => {
       <ActivitySpanCard
         label="read"
         entries={entries}
-        layout="chat"
       />
     ));
     const span = container.querySelector('[data-testid="activity-span-card"]');
@@ -176,7 +174,6 @@ describe("ActivitySpanCard", () => {
       <ActivitySpanCard
         label="investigating"
         entries={[entries[0]!]}
-        layout="chat"
       />
     ));
     const span = container.querySelector('[data-testid="activity-span-card"]');
@@ -192,7 +189,6 @@ describe("ActivitySpanCard", () => {
       <ActivitySpanCard
         label="investigating"
         entries={[entries[0]!]}
-        layout="chat"
       />
     ));
     const span = container.querySelector(
@@ -247,7 +243,6 @@ describe("ActivitySpanCard", () => {
       <ActivitySpanCard
         label="investigating"
         entries={mixed}
-        layout="chat"
       />
     ));
     const span = container.querySelector('[data-testid="activity-span-card"]');
@@ -263,7 +258,6 @@ describe("ActivitySpanCard", () => {
       <ActivitySpanCard
         label="terminal"
         entries={entries}
-        layout="chat"
         sessionId="s1"
         entryKey="r1"
       />
@@ -280,7 +274,6 @@ describe("ActivitySpanCard", () => {
       <ActivitySpanCard
         label="terminal"
         entries={entries}
-        layout="chat"
         sessionId="s1"
         entryKey="r1"
       />
@@ -295,7 +288,6 @@ describe("ActivitySpanCard", () => {
       <ActivitySpanCard
         label="read"
         entries={entries}
-        layout="chat"
         sessionId="s1"
         entryKey="r1"
       />
@@ -350,7 +342,6 @@ describe("ActivitySpanCard", () => {
       <ActivitySpanCard
         label="read"
         entries={streamEntries()}
-        layout="chat"
         sessionId="s1"
         entryKey="r1"
       />
@@ -453,7 +444,6 @@ describe("ActivitySpanCard", () => {
       <ActivitySpanCard
         label="investigating"
         entries={mixed()}
-        layout="chat"
         sessionId="s1"
         entryKey="r1"
       />
@@ -517,7 +507,6 @@ describe("ActivitySpanCard", () => {
       <ActivitySpanCard
         label="web research"
         entries={webEntries}
-        layout="chat"
       />
     ));
     const span = container.querySelector('[data-testid="activity-span-card"]');
@@ -535,7 +524,7 @@ describe("ActivitySpanCard", () => {
       { kind: "index_warming", key: "iw-accordion", meta: { trigger: "fetch", tier: "crawl", hosts: ["docs.example"], pages: 2 } },
     ];
     const { container } = render(() => (
-      <ActivitySpanCard label="web research" entries={webEntries} layout="chat" sessionId="s1" entryKey="iw-span" />
+      <ActivitySpanCard label="web research" entries={webEntries} sessionId="s1" entryKey="iw-span" />
     ));
     clickAndCommit(disclosureToggle(container.querySelector('[data-testid="activity-span-card"]')));
     const tool = container.querySelector<HTMLElement>(".den-activity-span-items [data-testid='action-card']")!;
@@ -549,29 +538,11 @@ describe("ActivitySpanCard", () => {
     expect(isDisclosureOpen(tool)).toBe(false);
   });
 
-  it("uses chip layout for nested tools in any transcript layout", () => {
-    for (const layout of ["chat", "worker"] as const) {
-      const { container } = render(() => (
-        <ActivitySpanCard
-          label="read"
-          entries={entries}
-          layout={layout}
-        />
-      ));
-      const span = container.querySelector(".den-activity-span");
-      clickAndCommit(disclosureToggle(span));
-      expect(
-        container.querySelector(`.den-tool-part[data-layout="${layout}"]`),
-      ).toBeTruthy();
-    }
-  });
-
   it("marks activity-span rows with plus/minus and keeps the caret on the span header", () => {
     const { container } = render(() => (
       <ActivitySpanCard
         label="read"
         entries={entries}
-        layout="chat"
       />
     ));
     const caret = container.querySelector(
@@ -593,7 +564,6 @@ describe("ActivitySpanCard", () => {
       <ActivitySpanCard
         label="read"
         entries={entries}
-        layout="chat"
         sessionId="s1"
         entryKey="r1"
       />
@@ -657,7 +627,6 @@ describe("ActivitySpanCard", () => {
       <ActivitySpanCard
         label="investigating"
         entries={mixed}
-        layout="chat"
       />
     ));
     const span = container.querySelector(
@@ -721,7 +690,6 @@ describe("ActivitySpanCard", () => {
       <ActivitySpanCard
         label="editing"
         entries={mixed}
-        layout="chat"
       />
     ));
     const span = container.querySelector(
@@ -758,13 +726,11 @@ describe("ActivitySpanCard", () => {
         <ActivitySpanCard
           label="making changes"
           entries={writes.map((part) => ({ kind: "tool", part }))}
-          layout="chat"
           sessionId="s1"
           entryKey="span-w"
         />
         <TranscriptDiffGroup
           folds={foldFileEdits(fileEditStepsFromParts(writes))}
-          layout="chat"
           sessionId="s1"
           entryKey="turn-diffs"
         />
@@ -800,7 +766,6 @@ describe("ActivitySpanCard", () => {
       <ActivitySpanCard
         label="investigating"
         entries={sixteenEntries}
-        layout="chat"
       />
     ));
 
@@ -840,7 +805,6 @@ describe("ActivitySpanCard", () => {
         <ActivitySpanCard
           label="read"
           entries={batch}
-          layout="chat"
           sessionId={`s-${total}`}
           entryKey={`span-${total}`}
         />
@@ -865,7 +829,7 @@ describe("ActivitySpanCard", () => {
 describe("ActivitySpanCard under the WebKitGTK AT-SPI workaround", () => {
   it("shows the same collapsed span", async () => {
     await expectSameCollapsedFace(() => {
-      const view = render(() => <ActivitySpanCard label="read" entries={entries} layout="chat" />);
+      const view = render(() => <ActivitySpanCard label="read" entries={entries} />);
       return { card: () => view.container.querySelector('[data-testid="activity-span-card"]'), unmount: view.unmount };
     });
   });

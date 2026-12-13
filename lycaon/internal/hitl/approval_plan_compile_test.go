@@ -28,7 +28,13 @@ func TestSocketApprovalOptionsContinueTheHeldSocketSet(t *testing.T) {
 			ID: "socket-task", Rung: ApprovalRungChat, Scope: ApprovalGrantScopeChat,
 			Title: TitleAllowForThisChat, Coverage: "docker socket",
 			ExpiresWhen: ExpiresWhenChatDeleted, ReaskWhen: "the chat is deleted",
-			Authority: []ApprovalAuthorityDelta{{Kind: AuthoritySocketChat}},
+			Authority: []ApprovalAuthorityDelta{{Kind: AuthorityGrant, Grant: &ApprovalGrant{
+				ID: "socket-task", Scope: ApprovalGrantScopeChat, ChatSessionID: "session-1",
+				Predicate: ApprovalGrantPredicate{
+					Category: ApprovalGrantCategorySocketPath, Pattern: "/var/run/docker.sock",
+					Socket: &SocketSubject{Targets: []ApprovalSocketTarget{{ApprovedPath: "/var/run/docker.sock", ResolvedPath: "/var/run/docker.sock"}}},
+				},
+			}}},
 		}},
 	}
 	options := socketApprovalOptions(req, action)
@@ -36,8 +42,9 @@ func TestSocketApprovalOptionsContinueTheHeldSocketSet(t *testing.T) {
 		t.Fatalf("options = %d, want once and task", len(options))
 	}
 	for _, option := range options {
-		if option.Authority[0].Kind != AuthoritySocketPermit {
-			t.Fatalf("option %q first authority = %q, want socket permit", option.ID, option.Authority[0].Kind)
+		d := option.Authority[0]
+		if d.Kind != AuthorityGrant || d.Grant == nil || d.Grant.Scope != ApprovalGrantScopeOnce || d.Grant.Predicate.Socket == nil {
+			t.Fatalf("option %q first authority = %+v, want socket once grant", option.ID, d)
 		}
 	}
 }
@@ -54,7 +61,13 @@ func TestDirectIPApprovalOptionsContinueTheHeldAction(t *testing.T) {
 			ID: "direct-task", Rung: ApprovalRungChat, Scope: ApprovalGrantScopeChat,
 			Title: TitleAllowForThisChat, Coverage: "direct network",
 			ExpiresWhen: ExpiresWhenChatDeleted, ReaskWhen: "the chat is deleted",
-			Authority: []ApprovalAuthorityDelta{{Kind: AuthorityDirectIPChat, DirectIPLease: &lease}},
+			Authority: []ApprovalAuthorityDelta{{Kind: AuthorityGrant, Grant: &ApprovalGrant{
+				ID: "direct-task", Scope: ApprovalGrantScopeChat, ChatSessionID: "session-1",
+				Predicate: ApprovalGrantPredicate{
+					Category: ApprovalGrantCategoryDirectIP, Pattern: lease.CommandSummary,
+					DirectIP: &DirectIPSubject{Lease: lease},
+				},
+			}}},
 		}},
 	}
 	options, err := directIPApprovalOptions(req)
@@ -63,8 +76,9 @@ func TestDirectIPApprovalOptionsContinueTheHeldAction(t *testing.T) {
 		t.Fatalf("options = %d, want once and task", len(options))
 	}
 	for _, option := range options {
-		if option.Authority[0].Kind != AuthorityDirectIPPermit {
-			t.Fatalf("option %q first authority = %q, want direct-IP permit", option.ID, option.Authority[0].Kind)
+		d := option.Authority[0]
+		if d.Kind != AuthorityGrant || d.Grant == nil || d.Grant.Scope != ApprovalGrantScopeOnce || d.Grant.Predicate.DirectIP == nil {
+			t.Fatalf("option %q first authority = %+v, want direct-IP once grant", option.ID, d)
 		}
 	}
 }

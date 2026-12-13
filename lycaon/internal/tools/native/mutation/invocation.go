@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -156,9 +157,9 @@ func (inv *invocation) recordPin(pin toolcontract.ExecutionRevision) error {
 
 // ordinaryCodes are owner refusals the utilities report on stderr and survive.
 var ordinaryCodes = map[string]string{
-	policycode.DeleteNotFound.String(): "No such file or directory", policycode.MoveNotFound.String(): "No such file or directory", policycode.CopyNotFound.String(): "No such file or directory",
-	policycode.ReadPathNotFound.String(): "No such file or directory", policycode.DeleteNotEmpty.String(): "Directory not empty", policycode.DeleteIsDirectory.String(): "Is a directory",
-	policycode.MoveIsDirectory.String(): "Is a directory", policycode.CopyIsDirectory.String(): "Is a directory", policycode.MkdirFileExists.String(): "File exists",
+	policycode.DeleteNotFound.String(): projectpaths.UtilityMessage(syscall.ENOENT), policycode.MoveNotFound.String(): projectpaths.UtilityMessage(syscall.ENOENT), policycode.CopyNotFound.String(): projectpaths.UtilityMessage(syscall.ENOENT),
+	policycode.ReadPathNotFound.String(): projectpaths.UtilityMessage(syscall.ENOENT), policycode.DeleteNotEmpty.String(): projectpaths.UtilityMessage(syscall.ENOTEMPTY), policycode.DeleteIsDirectory.String(): projectpaths.UtilityMessage(syscall.EISDIR),
+	policycode.MoveIsDirectory.String(): projectpaths.UtilityMessage(syscall.EISDIR), policycode.CopyIsDirectory.String(): projectpaths.UtilityMessage(syscall.EISDIR), policycode.MkdirFileExists.String(): projectpaths.UtilityMessage(syscall.EEXIST),
 }
 
 // ordinary classifies an operand failure the utility survives. Authority,
@@ -173,10 +174,10 @@ func ordinary(err error) (string, bool) {
 		return "", false
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return "No such file or directory", true
+		return projectpaths.UtilityMessage(syscall.ENOENT), true
 	}
 	if errors.Is(err, os.ErrExist) {
-		return "File exists", true
+		return projectpaths.UtilityMessage(syscall.EEXIST), true
 	}
 	return "", false
 }

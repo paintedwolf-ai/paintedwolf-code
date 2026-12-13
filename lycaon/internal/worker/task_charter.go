@@ -3,6 +3,8 @@ package worker
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -110,33 +112,6 @@ func taskCharterStrings(raw map[string]any, field string, required bool) ([]stri
 	return items, nil
 }
 
-func formatTaskCharter(charter api.WorkerTaskCharter) string {
-	var out strings.Builder
-	out.WriteString(spawn.CharterGoalHeader)
-	out.WriteString(charter.Goal)
-	for _, section := range []struct {
-		title string
-		items []string
-	}{
-		{title: "Known facts", items: charter.KnownFacts},
-		{title: "Constraints", items: charter.Constraints},
-		{title: "Done when", items: charter.DoneWhen},
-		{title: "Context references", items: charter.ContextRefs},
-	} {
-		if len(section.items) == 0 {
-			continue
-		}
-		out.WriteString("\n\n")
-		out.WriteString(section.title)
-		out.WriteString(":\n- ")
-		out.WriteString(strings.Join(section.items, "\n- "))
-	}
-	if charter.SharedContext != "" {
-		out.WriteString("\n\nShared context:\n" + charter.SharedContext)
-	}
-	return out.String()
-}
-
 func invalidTaskCharter(field, reason string) error {
 	return &toolrejection.ToolReject{
 		Code: policycode.ToolArgsInvalid,
@@ -157,7 +132,7 @@ func plannedTaskCharter(planned *api.WorkerTaskCharter, args map[string]any) (ap
 		if err != nil {
 			return charter, err
 		}
-		charter.SharedContext += "\n\nCoordinator supplement:\n" + formatTaskCharter(supplemental)
+		charter.SharedContext += "\n\nCoordinator supplement:\n" + spawn.FormatCharter(supplemental)
 	} else if value, exists := args["shared_context"]; exists {
 		text, ok := value.(string)
 		if !ok || len(text) > 8192 {

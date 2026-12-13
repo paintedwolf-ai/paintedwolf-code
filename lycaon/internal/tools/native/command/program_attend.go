@@ -19,8 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // interruptGrace bounds how long an interruption waits for the program to
@@ -96,7 +96,7 @@ func (e *programEnding) content() (string, error) {
 	}
 	e.encodeOnce.Do(func() {
 		defer e.releaseNotices()
-		out, err := surveyjson.Marshal(e.settlement.outcome)
+		out, err := literaljson.Marshal(e.settlement.outcome)
 		if err != nil {
 			e.encodeErr = fmt.Errorf("command program encode: %w", err)
 			return
@@ -253,7 +253,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	if !wakeUntil.IsZero() {
 		result.WakeAt = wakeUntil.UTC().Format(time.RFC3339)
 	}
-	content, err := surveyjson.Marshal(result)
+	content, err := literaljson.Marshal(result)
 	if err != nil {
 		return "", false, false
 	}
@@ -367,7 +367,7 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 	if outcome.StopCode == "" && outcome.State != "completed" {
 		outcome.StopCode = policycode.ToolOwnerInterrupted.String()
 	}
-	content, err := surveyjson.Marshal(outcome)
+	content, err := literaljson.Marshal(outcome)
 	return string(content), err
 }
 

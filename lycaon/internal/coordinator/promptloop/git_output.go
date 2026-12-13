@@ -43,7 +43,7 @@ func projectGitDiff(ctx context.Context, hostDir string, content tooloutput.Scre
 		next := page.Offset + len(kept)
 		page.NextOffset = &next
 	}
-	out, err := git.MarshalDiffToolResponse(page, nil)
+	out, err := git.MarshalDiffToolResponse(page)
 	if err != nil {
 		return content.String(), nil //nolint:nilerr // an unencodable page keeps the screened output
 	}

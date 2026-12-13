@@ -7,11 +7,11 @@ import (
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func parsePageOpenArgs(args map[string]any) (pageOpenArgs, error) {
-	raw, err := surveyjson.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return pageOpenArgs{}, err
 	}
@@ -45,7 +45,7 @@ func parsePageOpenArgs(args map[string]any) (pageOpenArgs, error) {
 }
 
 func parsePageActArgs(args map[string]any) (pageActArgs, error) {
-	raw, err := surveyjson.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return pageActArgs{}, err
 	}
@@ -69,7 +69,7 @@ func parsePageActArgs(args map[string]any) (pageActArgs, error) {
 }
 
 func parsePageSnapshotArgs(args map[string]any) (pageSnapshotArgs, error) {
-	raw, err := surveyjson.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return pageSnapshotArgs{}, err
 	}
@@ -87,7 +87,7 @@ func parsePageSnapshotArgs(args map[string]any) (pageSnapshotArgs, error) {
 }
 
 func parsePageCloseArgs(args map[string]any) (pageCloseArgs, error) {
-	raw, err := surveyjson.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return pageCloseArgs{}, err
 	}

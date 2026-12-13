@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -25,7 +26,7 @@ func frozenFeedbackService(t *testing.T) *Service {
 }
 func TestCopy1QueuesFrozenExtensionAdvisories(t *testing.T) {
 	svc := frozenFeedbackService(t)
-	decision := &oar.Decision{Effect: oar.EffectNudge, Code: policycode.ToolArgsInvalid, Rule: "example/TOOL_ARGS_INVALID", Copy: map[string]string{"what": "Frozen extension copy"}}
+	decision := &oar.Decision{Effect: oarcore.EffectNudge, Code: policycode.ToolArgsInvalid, Rule: "example/TOOL_ARGS_INVALID", Copy: map[string]string{"what": "Frozen extension copy"}}
 	testutil.FailErr(t, "queue frozen advisory", svc.queuePolicy(t.Context(), "session", oar.AnchorCoordinatorPostTurn, decision))
 	lease := svc.kicks.LeasePolicyFeedback("session")
 	if len(lease.Entries) != 1 {

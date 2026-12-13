@@ -21,10 +21,10 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const ViewImageToolName = "view_image"
@@ -195,7 +195,7 @@ func emitHandleView(tctx tools.ToolContext, renderHandle, storedID string, raw [
 			Projected: true,
 		}
 	}
-	payload, _ := surveyjson.Marshal(viewImageResult{
+	payload, _ := literaljson.Marshal(viewImageResult{
 		Handle:       renderHandle,
 		Revision:     revision,
 		Format:       format,
@@ -272,7 +272,7 @@ func imageBytesExceeded(modelPath string, size int64, maxBytes int) error {
 }
 
 func parseViewImageArgs(args map[string]any) (viewImageArgs, error) {
-	raw, err := surveyjson.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return viewImageArgs{}, err
 	}

@@ -14,14 +14,15 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // provenanceFixture is a host whose socket table, launch lineage, and
@@ -540,22 +541,121 @@ func TestLoopbackOwnershipFollowsARealLaunch(t *testing.T) {
 	}
 }
 
+// Every registered Docker context's endpoint is discovered, the current one
+// first, after the endpoints the environment names and before the clients'
+// default service sockets.
 func TestLoopbackProvenanceDockerContextDiscovery(t *testing.T) {
-	tempHome := t.TempDir()
-	dockerDir := filepath.Join(tempHome, ".docker")
-	contextName := "test-context"
-	sum := sha256.Sum256([]byte(contextName))
-	metaDir := filepath.Join(dockerDir, "contexts", "meta", hex.EncodeToString(sum[:]))
-	testutil.FailErr(t, "create context metadata dir", os.MkdirAll(metaDir, 0o755))
+	for i, current := range []string{"", "colima", "orbstack"} {
+		home := t.TempDir()
+		dockerDir := filepath.Join(home, ".docker")
+		contexts := map[string]string{}
+		for _, name := range []string{"colima", "orbstack"} {
+			sum := sha256.Sum256([]byte(name))
+			metaDir := filepath.Join(dockerDir, "contexts", "meta", hex.EncodeToString(sum[:]))
+			testutil.FailErr(t, "create context metadata dir", os.MkdirAll(metaDir, 0o755))
+			contexts[name] = filepath.Join(home, name+".sock")
+			metaJSON := fmt.Sprintf(`{"Name":%q,"Endpoints":{"docker":{"Host":%q}}}`, name, "unix://"+contexts[name])
+			testutil.FailErr(t, "write context metadata", os.WriteFile(filepath.Join(metaDir, "meta.json"), []byte(metaJSON), 0o644))
+		}
+		testutil.FailErr(t, "write docker config", os.WriteFile(filepath.Join(dockerDir, "config.json"), fmt.Appendf(nil, `{"currentContext":%q}`, current), 0o644))
+		env := map[string]string{"HOME": home, "DOCKER_HOST": "unix:///named/docker.sock", "CONTAINERS_CONF": filepath.Join(home, "absent.conf")}
+		if i%2 == 0 {
+			// Podman's runtime directory defaults to the account's.
+			env["XDG_RUNTIME_DIR"] = "/run/user/1000"
+		}
+		got := containerEngines(t.Context(), func(key string) string { return env[key] }, 1000, nil).sockets
+		if len(got) != 6 || got[0] != "/named/docker.sock" || got[3] != "/var/run/docker.sock" || got[4] != "/run/user/1000/podman/podman.sock" || got[5] != "/run/podman/podman.sock" {
+			t.Fatalf("current %q: sockets %q", current, got)
+		}
+		if !slices.Contains(got[1:3], contexts["colima"]) || !slices.Contains(got[1:3], contexts["orbstack"]) || (current != "" && got[1] != contexts[current]) {
+			t.Fatalf("current %q: context sockets %q", current, got[1:3])
+		}
+	}
+}
 
-	expectedSocket := filepath.Join(tempHome, "test-context.sock")
-	metaJSON := fmt.Sprintf(`{"Name":%q,"Endpoints":{"docker":{"Host":%q}}}`, contextName, "unix://"+expectedSocket)
-	testutil.FailErr(t, "write context metadata", os.WriteFile(filepath.Join(metaDir, "meta.json"), []byte(metaJSON), 0o644))
-	configJSON := fmt.Sprintf(`{"currentContext":%q}`, contextName)
-	testutil.FailErr(t, "write docker config", os.WriteFile(filepath.Join(dockerDir, "config.json"), []byte(configJSON), 0o644))
+// Podman's local connections are discovered from containers.conf and the
+// connections file, which overrides it by name; its default connection comes
+// first, and connections reached over SSH name no host socket.
+func TestLoopbackProvenancePodmanConnectionDiscovery(t *testing.T) {
+	home := t.TempDir()
+	conf := filepath.Join(home, "containers.conf")
+	testutil.FailErr(t, "write containers.conf", os.WriteFile(conf, []byte(`[engine]
+active_service = "rootful"
+[engine.service_destinations.rootful]
+uri = "unix:///conf/rootful.sock"
+[engine.service_destinations.shadowed]
+uri = "unix:///conf/shadowed.sock"
+[engine.service_destinations.remote]
+uri = "ssh://core@127.0.0.1:2222/run/user/1000/podman/podman.sock"
+`), 0o644))
+	connections := filepath.Join(home, ".config", "containers", "podman-connections.json")
+	testutil.FailErr(t, "create podman config dir", os.MkdirAll(filepath.Dir(connections), 0o755))
+	for _, uid := range []int{0, 1000} {
+		for fileDefault, want := range map[string][]string{
+			"":       {"/conf/rootful.sock", "/file/local.sock", "/file/shadowed.sock"},
+			"local":  {"/file/local.sock", "/conf/rootful.sock", "/file/shadowed.sock"},
+			"remote": {"/file/local.sock", "/conf/rootful.sock", "/file/shadowed.sock"},
+		} {
+			file := fmt.Sprintf(`{"Connection":{"Default":%q,"Connections":{
+				"shadowed":{"URI":"unix:///file/shadowed.sock"},
+				"local":{"URI":"unix:///file/local.sock"}}}}`, fileDefault)
+			testutil.FailErr(t, "write podman connections", os.WriteFile(connections, []byte(file), 0o644))
+			env := map[string]string{"HOME": home, "CONTAINERS_CONF": conf}
+			if uid == 0 {
+				env["PODMAN_CONNECTIONS_CONF"] = connections
+			}
+			getenv := func(key string) string { return env[key] }
+			got, machine := podmanConnectionSockets(getenv, uid)
+			if !slices.Equal(got, want) || machine {
+				t.Fatalf("uid %d default %q: sockets %q machine %v, want %q and no machine", uid, fileDefault, got, machine, want)
+			}
+			all := containerEngines(t.Context(), getenv, uid, nil).sockets
+			if i := slices.Index(all, "/var/run/docker.sock"); i < len(want) || !slices.Equal(all[i-len(want):i], want) {
+				t.Fatalf("uid %d default %q: podman sockets not ahead of the default sockets: %q", uid, fileDefault, all)
+			}
+		}
+	}
+}
 
-	if resolved := resolveDockerContextSocket(tempHome); resolved != expectedSocket {
-		t.Fatalf("expected resolved socket %q, got %q", expectedSocket, resolved)
+// A declared Podman machine is inspected once, and its reported host socket is
+// discovered; a failed inspection finds nothing, and with no machine declared
+// nothing is inspected.
+func TestLoopbackProvenancePodmanMachineInspection(t *testing.T) {
+	const (
+		podman5  = `[{"ConfigDir":{"Path":"/home/u/.config/containers/podman/machine/applehv"},"ConnectionInfo":{"PodmanSocket":{"Path":"/tmp/podman/podman-machine-default-api.sock"},"PodmanPipe":null},"Name":"podman-machine-default","Rootful":false,"State":"running","UserModeNetworking":true}]`
+		podman4  = `[{"ConfigPath":{"Path":"/home/u/.config/containers/podman/machine/qemu/podman-machine-default.json"},"ConnectionInfo":{"PodmanSocket":{"Path":"/home/u/.local/share/containers/podman/machine/qemu/podman.sock"},"PodmanPipe":null},"Name":"podman-machine-default","State":"running"}]`
+		noSocket = `[{"ConnectionInfo":{"PodmanSocket":null,"PodmanPipe":null},"Name":"podman-machine-default","State":"stopped"}]`
+	)
+	machineConnection := `{"Connection":{"Default":"podman-machine-default","Connections":{"podman-machine-default":{"URI":"ssh://core@127.0.0.1:50000/run/user/501/podman/podman.sock","IsMachine":true}}}}`
+	plainConnection := `{"Connection":{"Connections":{"local":{"URI":"unix:///file/local.sock"}}}}`
+	for name, tc := range map[string]struct {
+		connections string
+		output      string
+		err         error
+		calls       int
+		want        []string
+		fact        podmanMachineDiscovery
+	}{
+		"podman 5":       {connections: machineConnection, output: podman5, calls: 1, want: []string{"/tmp/podman/podman-machine-default-api.sock"}, fact: podmanMachineFound},
+		"podman 4":       {connections: machineConnection, output: podman4, calls: 1, want: []string{"/home/u/.local/share/containers/podman/machine/qemu/podman.sock"}, fact: podmanMachineFound},
+		"no socket":      {connections: machineConnection, output: noSocket, calls: 1, fact: podmanMachineNoSocket},
+		"failed inspect": {connections: machineConnection, err: exec.ErrTimeout, calls: 1, fact: podmanMachineUnavailable},
+		"no machine":     {connections: plainConnection, output: podman5, calls: 0, want: []string{"/file/local.sock"}, fact: podmanMachineUndeclared},
+	} {
+		home := t.TempDir()
+		connections := filepath.Join(home, "podman-connections.json")
+		testutil.FailErr(t, "write podman connections", os.WriteFile(connections, []byte(tc.connections), 0o644))
+		env := map[string]string{"HOME": home, "CONTAINERS_CONF": filepath.Join(home, "absent.conf"), "PODMAN_CONNECTIONS_CONF": connections}
+		calls := 0
+		inspect := func(context.Context) ([]byte, error) {
+			calls++
+			return []byte(tc.output), tc.err
+		}
+		got := containerEngines(t.Context(), func(key string) string { return env[key] }, 1000, inspect)
+		want := append(slices.Clone(tc.want), "/var/run/docker.sock", "/run/user/1000/podman/podman.sock", "/run/podman/podman.sock")
+		if calls != tc.calls || got.podmanMachine != tc.fact || !slices.Equal(got.sockets, want) {
+			t.Fatalf("%s: calls %d fact %q sockets %q, want %d %q %q", name, calls, got.podmanMachine, got.sockets, tc.calls, tc.fact, want)
+		}
 	}
 }
 
@@ -660,15 +760,15 @@ func TestSandboxPortBrokersDescribeHoldersOnApprovalCards(t *testing.T) {
 	}
 	res := fixture.resolver(ctx)
 
-	loopbackBroker := &LoopbackCheckpointBroker{Provenance: res}
-	connectCard, err := loopbackBroker.buildCard(t.Context(), tools.LoopbackConnectAsk{
-		ProjectID:  "proj-current",
-		ProjectDir: "/workspace/current",
-		SessionID:  "session-current",
-		ToolName:   "bash",
-		Command:    "python3 client.py",
-		Ports:      []uint16{8000},
-	}, "session-current", "session-current", []uint16{8000})
+	portBroker := &LocalNetworkCheckpointBroker{Provenance: res}
+	connectCard, err := portBroker.buildPortCard(t.Context(), localPortCardInput{
+		ProjectID:        "proj-current",
+		ProjectDir:       "/workspace/current",
+		ToolName:         "bash",
+		Command:          "python3 client.py",
+		ConnectRequested: true,
+		ConnectPorts:     []uint16{8000},
+	}, "session-current", "session-current")
 	if err != nil {
 		t.Fatalf("build loopback card: %v", err)
 	}
@@ -684,15 +784,14 @@ func TestSandboxPortBrokersDescribeHoldersOnApprovalCards(t *testing.T) {
 		t.Fatalf("expected container_mismatch=true on target details, got %#v", connectCard.Plan.Subject.Targets[0].Details)
 	}
 
-	listenBroker := &ListenCheckpointBroker{Provenance: res}
-	listenCard, err := listenBroker.buildListenCard(t.Context(), tools.LocalListenAsk{
-		ProjectID:  "proj-current",
-		ProjectDir: "/workspace/current",
-		SessionID:  "session-current",
-		ToolName:   "bash",
-		Command:    "postgres -D data",
-		Ports:      []uint16{5432},
-	}, "session-current", "session-current", []uint16{5432})
+	listenCard, err := portBroker.buildPortCard(t.Context(), localPortCardInput{
+		ProjectID:       "proj-current",
+		ProjectDir:      "/workspace/current",
+		ToolName:        "bash",
+		Command:         "postgres -D data",
+		ListenRequested: true,
+		ListenPorts:     []uint16{5432},
+	}, "session-current", "session-current")
 	if err != nil {
 		t.Fatalf("build listen card: %v", err)
 	}

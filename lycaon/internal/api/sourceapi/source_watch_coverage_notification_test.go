@@ -230,10 +230,12 @@ func TestWatchCoverageNotificationPrunesOnDetachStopAndEmitsOnReopen(t *testing.
 			return sourcecatalog.Snapshot{}, nil
 		}
 	})
+
 	proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
 	testutil.FailErr(t, "create project", err)
 	rootA := proj.Roots[0].Path
-	rootB := t.TempDir()
+	rootB, err := project.ResolveExistingDir(t.TempDir())
+	testutil.FailErr(t, "resolve root B", err)
 	degradedA := repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 2, WatchLimit: true}
 	liveB := repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true}
 	server.Watch.CoverageForRoot = func(root string) repochange.WatchCoverage {
@@ -478,7 +480,8 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 			var rootB string
 			targetProj := proj
 			if tc.partialDetach {
-				rootB = t.TempDir()
+				rootB, err = project.ResolveExistingDir(t.TempDir())
+				testutil.FailErr(t, "resolve root B", err)
 				setCov(rootB, repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true})
 				projWithTwo := *proj
 				projWithTwo.Roots = append([]project.Root(nil), proj.Roots...)

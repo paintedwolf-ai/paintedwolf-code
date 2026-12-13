@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // waitAlreadySatisfied returns a satisfied subscription without sleeping.
@@ -18,7 +19,7 @@ func waitAlreadySatisfied(status, reason string, triggerNames []string) (string,
 			conditions = append(conditions, awaitstore.Condition{Kind: name})
 		}
 	}
-	out, err := surveyjson.Marshal(WaitToolResult{
+	out, err := literaljson.Marshal(WaitToolResult{
 		Status: status, Reason: reason, Conditions: conditions,
 	})
 	if err != nil {

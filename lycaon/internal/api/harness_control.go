@@ -221,7 +221,7 @@ func (s *HarnessControl) handleHarnessAskUser(w http.ResponseWriter, r *http.Req
 	// Publish the card to late SSE subscribers.
 	if msgs, err := s.transcriptStore.GetMessages(r.Context(), sessionID); err == nil {
 		for _, msg := range msgs {
-			if msg.WorkflowFeedback != nil && msg.WorkflowFeedback.PhaseID == handle.PhaseID {
+			if wire.IsWorkflowFeedbackMessage(msg) && msg.WorkflowFeedback != nil && msg.WorkflowFeedback.PhaseID == handle.PhaseID {
 				sess, _ := s.sessionStore.Get(r.Context(), sessionID)
 				key := ""
 				if sess != nil {

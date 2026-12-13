@@ -11,8 +11,9 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Unstarted full-pass members have no scan; PassPhase explains their state.
@@ -124,6 +125,8 @@ func (v ResultViews) waitForFullPass(ctx context.Context, passID string) (scanba
 	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
+	tick := workcount.StartPoll(ctx, "scan/toolapi.ResultViews.waitForFullPass", 250*time.Millisecond)
+	defer tick.Stop()
 	for {
 		pass, err := v.FullPasses.FullPass(ctx, passID)
 		if err != nil {
@@ -139,6 +142,7 @@ func (v ResultViews) waitForFullPass(ctx context.Context, passID string) (scanba
 		case <-ctx.Done():
 			return *pass, ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }
@@ -328,7 +332,7 @@ func aggregateScanPack(ctx context.Context, store *scanbase.ReadStore, records [
 
 func scanPathsIdentity(paths []string) string {
 	normalized := scanbase.NormalizeScanPaths(paths)
-	raw, _ := surveyjson.Marshal(normalized)
+	raw, _ := literaljson.Marshal(normalized)
 	return string(raw)
 }
 
@@ -407,7 +411,7 @@ func scanPackIdentity(scanIDs []string) string {
 }
 
 func encodeScanPackResult(out ScanPackToolResult) (string, error) {
-	raw, err := surveyjson.Marshal(out)
+	raw, err := literaljson.Marshal(out)
 	if err != nil {
 		return "", err
 	}

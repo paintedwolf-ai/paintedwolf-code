@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -282,7 +283,7 @@ func TestRenderOARResultDeliversTheWarnDecision(t *testing.T) {
 	mgr := advisoryTestManager(t)
 	res := &oar.PipelineResult{
 		Enforced: true,
-		Decision: &oar.Decision{Effect: oar.EffectWarn, Code: policycode.DoomLoopRepeatWarn},
+		Decision: &oar.Decision{Effect: oarcore.EffectWarn, Code: policycode.DoomLoopRepeatWarn},
 	}
 	refuse, blocked, err := mgr.Coordinator.Feedback.RenderResult(context.Background(), oar.AnchorToolPost, res)
 	testutil.FailErr(t, "renderOARResult", err)

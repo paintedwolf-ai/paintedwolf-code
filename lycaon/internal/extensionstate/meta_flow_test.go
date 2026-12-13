@@ -70,7 +70,7 @@ func TestInstallMetaPackPathMultiLeaf(t *testing.T) {
 	if !found {
 		t.Fatal("acme/kit not discovered")
 	}
-	cached, err := extpacks.DiscoverLockedContent(nil)
+	cached, err := extpacks.DiscoverLockedContent(t.Context(), nil)
 	testutil.FailErr(t, "DiscoverLockedContent", err)
 	ids := map[string]extpacks.PackKind{}
 	for _, pc := range cached {
@@ -205,7 +205,7 @@ func TestRemoveMetaPackKeepsInstalledMembers(t *testing.T) {
 	if _, err := os.Stat(metaDir); !os.IsNotExist(err) {
 		t.Fatal("meta dir should be gone")
 	}
-	locked, err := extpacks.DiscoverLockedContent(nil)
+	locked, err := extpacks.DiscoverLockedContent(t.Context(), nil)
 	testutil.FailErr(t, "DiscoverLockedContent", err)
 	if len(locked) != 1 || locked[0].Pack.ID != "acme/leaf-a" {
 		t.Fatalf("removing suite grouping removed installed member: %+v", locked)
