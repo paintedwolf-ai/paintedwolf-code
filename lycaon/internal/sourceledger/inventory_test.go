@@ -313,3 +313,53 @@ func TestEnsureInventorySkipsSupersededRootsGenerationAndDeletedProject(t *testi
 		t.Fatalf("current generation state = %+v, want complete at gen 2", state)
 	}
 }
+
+func TestEnsureInventoryPropagatesProjectLookupFailureAndReleasesLock(t *testing.T) {
+	st, ctx := openLedger(t)
+	root := t.TempDir()
+	t.Cleanup(func() { repochange.CloseRoot(root) })
+
+	// Trigger a real SQLite lookup error distinct from sql.ErrNoRows.
+	_, err := st.sqlDB.ExecContext(ctx, `ALTER TABLE projects RENAME TO projects_offline`)
+	testutil.FailErr(t, "rename projects table", err)
+	restored := false
+	t.Cleanup(func() {
+		if !restored {
+			_, _ = st.sqlDB.ExecContext(context.WithoutCancel(ctx), `ALTER TABLE projects_offline RENAME TO projects`)
+		}
+	})
+
+	lookupErr := st.Inventory.EnsureInventory(ctx, InventoryRequest{
+		ProjectID:       "p1",
+		RootsGeneration: 0,
+		Roots:           []RootSpec{{ID: "r1", Path: root}},
+	})
+	if lookupErr == nil {
+		t.Fatal("EnsureInventory with missing projects table = nil, want error")
+	}
+	if cov := repochange.Coverage(root); cov.Watching {
+		t.Fatalf("failed project lookup opened watcher: %+v", cov)
+	}
+	st.Inventory.inventoryMu.Lock()
+	activeJobs := len(st.Inventory.inventoryJobs)
+	st.Inventory.inventoryMu.Unlock()
+	if activeJobs != 0 {
+		t.Fatalf("failed project lookup admitted %d inventory jobs, want 0", activeJobs)
+	}
+
+	// Restore table and prove inventoryMu was released so a subsequent caller succeeds.
+	_, err = st.sqlDB.ExecContext(ctx, `ALTER TABLE projects_offline RENAME TO projects`)
+	testutil.FailErr(t, "restore projects table", err)
+	restored = true
+
+	testutil.FailErr(t, "subsequent EnsureInventory after lookup failure", st.Inventory.EnsureInventory(ctx, InventoryRequest{
+		ProjectID:       "p1",
+		RootsGeneration: 0,
+		Roots:           []RootSpec{{ID: "r1", Path: root}},
+	}))
+	state, err := st.Inventory.InventoryState(ctx, "p1", "", 0)
+	testutil.FailErr(t, "state after recovery", err)
+	if !state.Complete || state.CompletedGeneration != 0 {
+		t.Fatalf("recovered state = %+v, want complete at gen 0", state)
+	}
+}

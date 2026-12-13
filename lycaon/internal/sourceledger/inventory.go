@@ -136,10 +136,6 @@ admit:
 			s.inventoryMu.Unlock()
 			return err
 		}
-		if state.CompletedGeneration > req.RootsGeneration {
-			s.inventoryMu.Unlock()
-			return nil
-		}
 		// Incomplete watcher coverage expires ready state.
 		if state.CompletedGeneration == req.RootsGeneration &&
 			state.EpochToken == req.requestedEpoch &&
@@ -212,9 +208,6 @@ func (s *Inventory) SuspendInventory(ctx context.Context, projectID string) (res
 // inventoryRequestStale reports whether req targets a deleted project or a
 // roots_generation already superseded by a newer attach/detach mutation.
 func (s *Inventory) inventoryRequestStale(ctx context.Context, req InventoryRequest) (bool, error) {
-	if s.queries == nil {
-		return false, nil
-	}
 	proj, err := s.queries.GetProjectByID(ctx, req.ProjectID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return true, nil
