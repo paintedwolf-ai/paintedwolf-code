@@ -435,8 +435,8 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 	if slices.Contains(denyOffered, "recall") {
 		t.Fatalf("deny override did not take effect: recall still offered (%v)", denyOffered)
 	}
-	if denyOutcome != string(wire.ToolResultOutcomeRejected) || denyCode != "TOOL_PROFILE_DENIED" {
-		t.Fatalf("expected denied write rejection TOOL_PROFILE_DENIED, got outcome=%q code=%q body=%q", denyOutcome, denyCode, denyBody)
+	if denyOutcome != string(wire.ToolResultOutcomeRejected) || denyCode != "COMMAND_OPERATION_NOT_ALLOWED" {
+		t.Fatalf("expected denied write rejection COMMAND_OPERATION_NOT_ALLOWED, got outcome=%q code=%q body=%q", denyOutcome, denyCode, denyBody)
 	}
 	if _, statErr := os.Stat(filepath.Join(denyDir, "legacy_denied.txt")); !os.IsNotExist(statErr) {
 		t.Fatalf("denied write created legacy_denied.txt: %v", statErr)
