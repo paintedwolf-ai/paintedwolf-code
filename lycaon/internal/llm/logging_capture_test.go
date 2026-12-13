@@ -605,20 +605,33 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	req2 := req1
 	req2.Messages = msgs2
 	req2.ControlCapture = &modelcall.RequestControlCapture{}
-	if _, err := captureLLMComplete("anthropic-live", anthropicProf, req2, func() (*modelcall.Completion, error) {
-		return p.Complete(context.Background(), req2)
-	}); err != nil {
-		t.Fatalf("turn 2 Complete: %v", err)
+
+	// Compare all pre-Turn-2 variants against the exact same Turn-1 committed boundary state
+	// (prior boundary at h-1, index 1) using fresh adapter captures where only the tested dimension varies.
+	simProf := promptcachesim.ResolveProfile(anthropicProf.PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	probeCounter := promptcachesim.NewFixtureCounter("probe", func(s string) int { return max(1, len(s)/4) })
+
+	// 1. Same-session positive control: eligible, emits standing + bridge(h-1) + history = 3 markers.
+	sameReq := req2
+	sameReq.ControlCapture = &modelcall.RequestControlCapture{}
+	sameProj := providerwire.ProjectPromptCacheForRoute("anthropic-live", sameReq, anthropicProf.PromptCache, modelinfo.ModelCapabilities{})
+	if sameProj.BridgeConstraint != providerwire.BridgeApplied || sameProj.BridgeIndex != 1 {
+		t.Fatalf("pre-Turn-2 same-session positive control expected BridgeApplied at index 1, got %+v", sameProj)
+	}
+	wireSame := p.Prepare(sameReq, false)
+	rawSame, err := json.Marshal(wireSame)
+	if err != nil {
+		t.Fatalf("marshal wireSame: %v", err)
+	}
+	parsedSame, err := promptcachesim.ParseAnthropicRequest(rawSame, simProf, probeCounter, promptcachesim.ParseOptions{})
+	if err != nil {
+		t.Fatalf("parse wireSame: %v", err)
+	}
+	if len(parsedSame.Markers) != 3 {
+		t.Fatalf("pre-Turn-2 same-session positive control expected 3 markers (standing+bridge+history), got %d", len(parsedSame.Markers))
 	}
 
-	// Same-session positive control with active explicit profile before testing peer/rotation/expiry isolation.
-	sameProj := providerwire.ProjectPromptCacheForRoute("anthropic-live", req2, anthropicProf.PromptCache, modelinfo.ModelCapabilities{})
-	if sameProj.BridgeIndex < 0 {
-		t.Fatalf("same-session positive control expected active bridge index >= 0, got %+v", sameProj)
-	}
-
-	// Verify production peer-worker isolation (same AgentType "worker", distinct SessionID)
-	// with both projection and fresh wire capture on the same route!
+	// 2. Peer-worker isolation (same AgentType "worker", distinct SessionID) on the exact same pre-Turn-2 state.
 	peerReq := req2
 	peerReq.Debug.SessionID = "sess-live-peer-worker-2"
 	peerReq.ControlCapture = &modelcall.RequestControlCapture{}
@@ -630,7 +643,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal wirePeer: %v", err)
 	}
-	parsedPeer, err := promptcachesim.ParseAnthropicRequest(rawPeer, promptcachesim.ResolveProfile(anthropicProf.PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6"), promptcachesim.NewFixtureCounter("peer", func(s string) int { return max(1, len(s)/4) }), promptcachesim.ParseOptions{})
+	parsedPeer, err := promptcachesim.ParseAnthropicRequest(rawPeer, simProf, probeCounter, promptcachesim.ParseOptions{})
 	if err != nil {
 		t.Fatalf("parse wirePeer: %v", err)
 	}
@@ -638,7 +651,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		t.Fatalf("peer worker on same route must emit 2 markers (no inherited bridge), got %d", len(parsedPeer.Markers))
 	}
 
-	// Verify credential rotation on the SAME providerID/model/profile isolates the boundary!
+	// 3. Credential rotation on the SAME providerID/model/profile isolates the boundary on the same pre-Turn-2 state.
 	pRotated := anthropic.New("anthropic-live", srv.URL, "rotated-fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(anthropicProf.PromptCache)
 	t.Cleanup(pRotated.CloseIdleConnections)
 	reqRotated := req2
@@ -648,7 +661,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal wireRotated: %v", err)
 	}
-	parsedRotated, err := promptcachesim.ParseAnthropicRequest(rawRotated, promptcachesim.ResolveProfile(anthropicProf.PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6"), promptcachesim.NewFixtureCounter("rot", func(s string) int { return max(1, len(s)/4) }), promptcachesim.ParseOptions{})
+	parsedRotated, err := promptcachesim.ParseAnthropicRequest(rawRotated, simProf, probeCounter, promptcachesim.ParseOptions{})
 	if err != nil {
 		t.Fatalf("parse wireRotated: %v", err)
 	}
@@ -656,10 +669,57 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		t.Fatalf("credential rotation on same providerID/model must not reuse prior bridge (want 2 markers, got %d)", len(parsedRotated.Markers))
 	}
 
-	// Advance clock past 5m history TTL -> unseeded boundary must expire cleanly!
+	// Now execute actual Turn 2 and verify boundary advancement separately.
+	if _, err := captureLLMComplete("anthropic-live", anthropicProf, req2, func() (*modelcall.Completion, error) {
+		return p.Complete(context.Background(), req2)
+	}); err != nil {
+		t.Fatalf("turn 2 Complete: %v", err)
+	}
+	// Replay of req2 after Turn 2 advanced the committed boundary to req2's end must emit no bridge.
+	replayReq2 := req2
+	replayReq2.ControlCapture = &modelcall.RequestControlCapture{}
+	if replayProj := providerwire.ProjectPromptCacheForRoute("anthropic-live", replayReq2, anthropicProf.PromptCache, modelinfo.ModelCapabilities{}); replayProj.BridgeIndex != -1 {
+		t.Fatalf("replay of req2 after Turn 2 advancement must not emit bridge when boundary coincides, got %+v", replayProj)
+	}
+
+	// 4. Clock expiry probe on a Turn-3 request 24 steps past Turn 2's committed boundary:
+	// positive control before TTL expiry emits bridge, then +6m expires cleanly.
+	msgs3 := append([]api.Message(nil), msgs2...)
+	msgs3[len(msgs3)-1].PromptCacheBreakpoint = api.PromptCacheTierNone
+	turn2EndIdx := len(msgs3) - 1
+	for i := range 24 {
+		role := api.MessageRoleAssistant
+		if i%2 == 1 {
+			role = api.MessageRoleUser
+		}
+		msgs3 = append(msgs3, api.Message{
+			ID:      fmt.Sprintf("step3-%d", i),
+			Role:    role,
+			Content: fmt.Sprintf("turn 3 alternating step %d payload", i),
+		})
+	}
+	msgs3[len(msgs3)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+	req3 := req2
+	req3.Messages = msgs3
+	req3.ControlCapture = &modelcall.RequestControlCapture{}
+	if preExpProj := providerwire.ProjectPromptCacheForRoute("anthropic-live", req3, anthropicProf.PromptCache, modelinfo.ModelCapabilities{}); preExpProj.BridgeConstraint != providerwire.BridgeApplied || preExpProj.BridgeIndex != turn2EndIdx {
+		t.Fatalf("pre-expiry positive control expected BridgeApplied at %d, got %+v", turn2EndIdx, preExpProj)
+	}
 	now = now.Add(6 * time.Minute)
-	if expProj := providerwire.ProjectPromptCacheForRoute("anthropic-live", req2, anthropicProf.PromptCache, modelinfo.ModelCapabilities{}); expProj.BridgeIndex != -1 {
+	if expProj := providerwire.ProjectPromptCacheForRoute("anthropic-live", req3, anthropicProf.PromptCache, modelinfo.ModelCapabilities{}); expProj.BridgeIndex != -1 {
 		t.Fatalf("boundary past 5m TTL must expire via injected clock, got %+v", expProj)
+	}
+	wireExp := p.Prepare(req3, false)
+	rawExp, err := json.Marshal(wireExp)
+	if err != nil {
+		t.Fatalf("marshal wireExp: %v", err)
+	}
+	parsedExp, err := promptcachesim.ParseAnthropicRequest(rawExp, simProf, probeCounter, promptcachesim.ParseOptions{})
+	if err != nil {
+		t.Fatalf("parse wireExp: %v", err)
+	}
+	if len(parsedExp.Markers) != 2 {
+		t.Fatalf("expired boundary must emit 2 markers (no bridge), got %d", len(parsedExp.Markers))
 	}
 	// Restore clock to active window for remaining subtests.
 	now = time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
