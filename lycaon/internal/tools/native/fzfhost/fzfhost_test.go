@@ -223,7 +223,7 @@ func TestFzfHostBindActionsAllowedAndDenied(t *testing.T) {
 	}
 }
 
-func TestFzfHostEffectsHistoryClipboardPopupListen(t *testing.T) {
+func TestFzfHostEffectsHistoryClipboardAndPopup(t *testing.T) {
 	t.Setenv("PATH", "")
 	t.Setenv("FZF_API_KEY", "ambient-secret-must-be-ignored")
 	dir := t.TempDir()
@@ -332,6 +332,12 @@ func TestFzfHostEffectsHistoryClipboardPopupListen(t *testing.T) {
 			t.Fatalf("missing tmux helper err = %v, want missing tmux diagnostic", err)
 		}
 	})
+}
+
+func TestFzfHostEffectsListenAuthAndRevocation(t *testing.T) {
+	t.Setenv("PATH", "")
+	t.Setenv("FZF_API_KEY", "ambient-secret-must-be-ignored")
+	dir := t.TempDir()
 
 	t.Run("listener denied, admitted, auth-checked, revoked, and cleaned up", func(t *testing.T) {
 		// Denied listener refuses before opening any socket.

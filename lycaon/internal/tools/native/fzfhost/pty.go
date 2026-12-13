@@ -166,7 +166,44 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 		lookupHelper = lookupInEnvPath
 	}
 
-	callbacks := fzf.HostCallbacks{
+	callbacks := buildHostCallbacks(cwd, tempDir, env, cfg, hostAuth, auth, execFn, lookupHelper)
+
+	cols := int(cfg.WinSize.Cols)
+	rows := int(cfg.WinSize.Rows)
+	if cols == 0 {
+		cols = int(lycexec.DefaultPTYCols)
+	}
+	if rows == 0 {
+		rows = int(lycexec.DefaultPTYRows)
+	}
+
+	sess, err := fzf.NewHostSession(runCtx, classified.Options, cols, rows, cfg.Input, env, callbacks)
+	if err != nil {
+		runCancel()
+		removeTempDir()
+		return nil, err
+	}
+
+	return &NativePTY{
+		session:        sess,
+		classification: classified,
+		tempDir:        tempDir,
+		hostAuth:       hostAuth,
+		cancel:         runCancel,
+	}, nil
+}
+
+func buildHostCallbacks(
+	cwd string,
+	tempDir string,
+	env map[string]string,
+	cfg SessionConfig,
+	hostAuth *HostAuthority,
+	auth EffectAuthorizer,
+	execFn ExecCommandFunc,
+	lookupHelper func(name string, env map[string]string) (string, error),
+) fzf.HostCallbacks {
+	return fzf.HostCallbacks{
 		ExecCommand: func(callCtx context.Context, kind string, command string, callEnv map[string]string) ([]byte, []byte, int, error) {
 			if hostAuth != nil && cfg.ExecCommand == nil {
 				return hostAuth.ExecCommand(callCtx, kind, command, callEnv)
@@ -190,7 +227,7 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 			if err != nil {
 				return nil, err
 			}
-			data, err := os.ReadFile(resolved)
+			data, err := os.ReadFile(resolved) // #nosec G304 -- resolved inside admitted root
 			if err != nil {
 				if os.IsNotExist(err) {
 					return nil, nil
@@ -215,7 +252,7 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 				return err
 			}
 			var existing []string
-			if data, readErr := os.ReadFile(resolved); readErr == nil {
+			if data, readErr := os.ReadFile(resolved); readErr == nil { // #nosec G304 -- resolved inside admitted root
 				if trimmed := strings.Trim(string(data), "\n"); trimmed != "" {
 					existing = strings.Split(trimmed, "\n")
 				}
@@ -316,35 +353,9 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 			}
 			return path, nil
 		},
-		RemoveTempFile: func(path string) error {
-			return os.Remove(path)
-		},
-		OnRefusal: cfg.OnRefusal,
+		RemoveTempFile: os.Remove,
+		OnRefusal:      cfg.OnRefusal,
 	}
-
-	cols := int(cfg.WinSize.Cols)
-	rows := int(cfg.WinSize.Rows)
-	if cols == 0 {
-		cols = int(lycexec.DefaultPTYCols)
-	}
-	if rows == 0 {
-		rows = int(lycexec.DefaultPTYRows)
-	}
-
-	sess, err := fzf.NewHostSession(runCtx, classified.Options, cols, rows, cfg.Input, env, callbacks)
-	if err != nil {
-		runCancel()
-		removeTempDir()
-		return nil, err
-	}
-
-	return &NativePTY{
-		session:        sess,
-		classification: classified,
-		tempDir:        tempDir,
-		hostAuth:       hostAuth,
-		cancel:         runCancel,
-	}, nil
 }
 
 // Read implements io.Reader for lycexec.PTY.
@@ -466,7 +477,7 @@ func walkAdmittedFiles(ctx context.Context, cwd string, auth EffectAuthorizer, r
 				return ctx.Err()
 			}
 			if walkErr != nil {
-				return nil
+				return nil //nolint:nilerr // skip unreadable entry during fallback walk
 			}
 			if path == resolved {
 				return nil

@@ -28,9 +28,13 @@ type hostListener struct {
 }
 
 func (l *hostListener) Close() error {
+	return l.closeWithContext(context.Background())
+}
+
+func (l *hostListener) closeWithContext(parent context.Context) error {
 	var err error
 	l.once.Do(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Second)
 		defer cancel()
 		err = l.server.Shutdown(ctx)
 		_ = l.listener.Close()
@@ -57,16 +61,18 @@ func StartHostListener(
 	var sockPath string
 	var boundAddr string
 
+	var lc net.ListenConfig
 	if addr.Sock != "" {
 		sockPath = addr.Sock
 		if _, statErr := os.Stat(sockPath); statErr == nil {
-			if conn, dialErr := net.DialTimeout("unix", sockPath, 200*time.Millisecond); dialErr == nil {
+			dialer := &net.Dialer{Timeout: 200 * time.Millisecond}
+			if conn, dialErr := dialer.DialContext(ctx, "unix", sockPath); dialErr == nil {
 				_ = conn.Close()
 				return nil, "", fmt.Errorf("socket already in use: %s", sockPath)
 			}
 			_ = os.Remove(sockPath)
 		}
-		ln, err = net.Listen("unix", sockPath)
+		ln, err = lc.Listen(ctx, "unix", sockPath)
 		if err != nil {
 			return nil, "", fmt.Errorf("listen unix %s: %w", sockPath, err)
 		}
@@ -77,7 +83,7 @@ func StartHostListener(
 		if host == "" {
 			host = "127.0.0.1"
 		}
-		ln, err = net.Listen("tcp", fmt.Sprintf("%s:%d", host, addr.Port))
+		ln, err = lc.Listen(ctx, "tcp", fmt.Sprintf("%s:%d", host, addr.Port))
 		if err != nil {
 			return nil, "", fmt.Errorf("listen tcp %s:%d: %w", host, addr.Port, err)
 		}
@@ -148,7 +154,7 @@ func StartHostListener(
 	go func() {
 		select {
 		case <-ctx.Done():
-			_ = hl.Close()
+			_ = hl.closeWithContext(ctx)
 		case <-hl.done:
 		}
 	}()

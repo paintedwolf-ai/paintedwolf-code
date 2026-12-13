@@ -207,6 +207,9 @@ func runFzfEffect(inv *invocation, classified FzfClassification) error {
 		ToolContext: inv.tc,
 		Paths:       inv.paths,
 		Dispatch:    inv.dispatch,
+		RunFilter: func(_ context.Context) error {
+			return runFzfFilter(inv, classified.Options)
+		},
 	})
 	return applyFzfPortResult(inv, res, err)
 }
@@ -215,7 +218,9 @@ func applyFzfPortResult(inv *invocation, res toolcontract.ProducerResult, err er
 	if err != nil {
 		return err
 	}
-	inv.status = res.Status
+	if res.Status >= 0 {
+		inv.status = res.Status
+	}
 	inv.effects = res.EffectCertainty
 	if res.PublicationBasis == toolcontract.NativeComparisonPublication {
 		inv.noMatchPublishes = true

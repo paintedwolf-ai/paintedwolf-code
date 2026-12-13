@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/fzfhost"
@@ -49,8 +50,12 @@ type OpenResult struct {
 	Receipt *surveyreceipt.Receipt `json:"receipt,omitempty"`
 }
 
-// OpenHandler builds the terminal_open handler.
-func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
+// OpenHandler builds the terminal_open handler using the configured host boundary when provided.
+func OpenHandler(bg *bgprocess.Registry, boundaries ...*sandbox.Boundary) tools.ToolHandler {
+	var hostBoundary *sandbox.Boundary
+	if len(boundaries) > 0 {
+		hostBoundary = boundaries[0]
+	}
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		in, err := parseTerminalOpenArgs(args)
 		if err != nil {
@@ -154,7 +159,7 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		}
 		var handle string
 		if stages[0].Name == "fzf" {
-			handle, err = startNativeFzfPTY(ctx, bg, tctx, cwd, req, hostRunner, in.WinSize, facts)
+			handle, err = startNativeFzfPTY(ctx, bg, hostBoundary, tctx, cwd, req, hostRunner, in.WinSize, facts)
 		} else {
 			handle, err = bg.Terminal.StartPTY(
 				ctx, tctx.Identity.SessionID, tctx.Identity.ParentSessionID, tctx.Identity.ProjectID,

@@ -16,6 +16,7 @@ import (
 func startNativeFzfPTY(
 	ctx context.Context,
 	bg *bgprocess.Registry,
+	boundary *sandbox.Boundary,
 	tctx tools.ToolContext,
 	cwd string,
 	req hostcmd.Request,
@@ -32,10 +33,6 @@ func startNativeFzfPTY(
 	if allowedRoot == "" {
 		allowedRoot = cwd
 	}
-	boundary := sandbox.NewBoundary(sandbox.Config{
-		ProjectRootRequired: true,
-		RejectSymlinkEscape: true,
-	}, nil)
 	paths, err := projectpaths.NewProgramPaths(ctx, boundary, tctx, cwd)
 	if err != nil {
 		return "", err

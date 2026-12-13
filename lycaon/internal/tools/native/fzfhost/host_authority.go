@@ -369,6 +369,36 @@ func (h *HostAuthority) ReadHistoryLines(ctx context.Context, path string) ([]st
 	return strings.Split(trimmed, "\n"), nil
 }
 
+// EnsureHistoryFile implements fzf filter-mode --history setup through the
+// held-path owner: authorizes write access, leaves an existing history file
+// unchanged, and creates an empty (0-byte) history file if missing — matching
+// pinned fzf v0.73.1 behavior.
+func (h *HostAuthority) EnsureHistoryFile(ctx context.Context, path string) (created bool, err error) {
+	if _, err := h.AuthorizeHistory(ctx, path, true); err != nil {
+		return false, err
+	}
+	boundWrite, err := h.cfg.Paths.Bind(ctx, path, true)
+	if err != nil {
+		return false, &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "history_write_refused", Detail: err.Error()}
+	}
+	if boundRead, rErr := h.cfg.Paths.Bind(ctx, path, false); rErr == nil {
+		if _, readErr := readBoundFileLimited(boundRead, h.cfg.MaxHistoryBytes); readErr == nil {
+			return false, nil
+		} else if !errors.Is(readErr, os.ErrNotExist) {
+			return false, readErr
+		}
+	}
+	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.Location{Root: boundWrite.Resolved.Root.Path, Rel: boundWrite.Resolved.ScopeRel},
+		Source:   bytes.NewReader(nil),
+		Mode:     0o600,
+	})
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // AppendHistoryLine appends entry to path using held-path write authority and
 // fseffect.Replace, enforcing MaxHistoryBytes and read/write separation.
 func (h *HostAuthority) AppendHistoryLine(ctx context.Context, path string, entry string, maxSize int) error {
@@ -516,7 +546,7 @@ func (h *HostAuthority) WalkFiles(ctx context.Context, roots []string, skip []st
 	appendResult := func(absPath string) error {
 		rel, err := filepath.Rel(cwdAbs, absPath)
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // skip entries that cannot be expressed relative to cwd
 		}
 		slashed := filepath.ToSlash(rel)
 		if len(out)+1 > h.cfg.MaxWalkerEntries {
@@ -537,7 +567,7 @@ func (h *HostAuthority) WalkFiles(ctx context.Context, roots []string, skip []st
 		}
 		names, err := dir.Names(projectpaths.DirectoryNames{IncludeHidden: wopts.Hidden})
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // skip unreadable subdirectories without aborting walk
 		}
 		for _, name := range names {
 			if err := ctx.Err(); err != nil {

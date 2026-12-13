@@ -156,14 +156,14 @@ func RegisterPageSessionTools(reg *tools.DefaultRegistry, pool *browser.Pool, pa
 }
 
 // RegisterTerminalSessionTools registers terminal_open/send/read/snapshot/close.
-func RegisterTerminalSessionTools(reg *tools.DefaultRegistry, bg *bgprocess.Registry) error {
+func RegisterTerminalSessionTools(reg *tools.DefaultRegistry, bg *bgprocess.Registry, boundaries ...*sandbox.Boundary) error {
 	if reg == nil {
 		return fmt.Errorf("registry required")
 	}
 	if bg == nil {
 		return fmt.Errorf("background registry required")
 	}
-	if err := reg.Register(terminal.OpenToolName, terminal.OpenHandler(bg)); err != nil {
+	if err := reg.Register(terminal.OpenToolName, terminal.OpenHandler(bg, boundaries...)); err != nil {
 		return err
 	}
 	if err := reg.Register(terminal.SendToolName, terminal.SendHandler(bg)); err != nil {

@@ -58,6 +58,7 @@ type FzfEffectRequest struct {
 	ToolContext    tools.ToolContext
 	Paths          *projectpaths.ProgramPaths
 	Dispatch       commandprogram.Dispatch
+	RunFilter      func(context.Context) error
 }
 
 // FzfEffectPort is the typed seam IS09 implements for effect-capable fzf

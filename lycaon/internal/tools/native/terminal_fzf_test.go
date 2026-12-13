@@ -191,10 +191,13 @@ func (*nopStringCloser) Close() error { return nil }
 func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
 	t.Setenv("PATH", "")
 
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
+		{ID: "coordinator", Tools: map[string]bool{"read": true, "write": true, "command": true, "terminal_open": true}},
+	})
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register terminal tools", native.RegisterTerminalSessionTools(reg, bg))
+	testutil.FailErr(t, "register terminal tools", native.RegisterTerminalSessionTools(reg, bg, boundary))
 
 	dir := t.TempDir()
 	testutil.FailErr(t, "write crossbar.go", os.WriteFile(filepath.Join(dir, "crossbar.go"), []byte("package main\n"), 0o600))
@@ -203,7 +206,7 @@ func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
 
 	// 1. Walker hides credential files (.env) while showing ordinary project files.
 	tctx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "sess-pair", ProjectID: "proj-pair"},
+		Identity: tools.InvocationIdentity{SessionID: "sess-pair", ProjectID: "proj-pair", Agent: "coordinator"},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
 	}
@@ -256,25 +259,28 @@ func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
 		t.Fatalf("ungranted --listen-unsafe = %v, want FZF_LISTEN_REFUSED", err)
 	}
 
-	// 4. Portable command fzf --history read/write separation (no default booleans).
-	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, nil)
+	// 4. Portable command fzf --history read/write separation (no default booleans)
+	// and parity with pinned fzf v0.73.1 filter-mode semantics:
+	// --history <path> -f <query> creates an empty file if missing, leaves an existing
+	// file unchanged, and executes full ranked filter behavior through runFzfFilter.
 	searchOwners, err := search.NewOwners(native.ExecutionRevisions{Boundary: boundary}, nil, nil)
 	testutil.FailErr(t, "new search owners", err)
 	searchOwners.FzfEffect = &search.HostFzfEffectPort{}
 
 	// 4a. Read-only session refuses --history write and leaves disk untouched.
 	roCtx := tctx
+	roCtx.Identity.Agent = "coordinator"
 	roCtx.Source.ReadOnly = true
 	roPaths, err := projectpaths.NewProgramPaths(context.Background(), boundary, roCtx, dir)
 	testutil.FailErr(t, "ro program paths", err)
 	roPrep, err := searchOwners.Prepare(roPaths, nil, commandprogram.OperationRequest{
 		OperationID: "fzf",
-		Argv:        commandprogram.Fields{{Value: "fzf"}, {Value: "--history"}, {Value: "hist.txt"}, {Value: "-f"}, {Value: "alpha"}},
+		Argv:        commandprogram.Fields{{Value: "fzf"}, {Value: "--history"}, {Value: "hist.txt"}, {Value: "-f"}, {Value: "src"}},
 		Environment: []string{},
 	})
 	testutil.FailErr(t, "prepare ro history", err)
 	_, err = roPrep.InvokeOwner(context.Background(), roCtx, commandprogram.Streams{
-		Input:  ioNopCloser("alpha\nbeta\n"),
+		Input:  ioNopCloser("other/src.go\nsrc/a.go\n"),
 		Output: &strings.Builder{},
 		Error:  &strings.Builder{},
 	})
@@ -285,29 +291,55 @@ func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
 		t.Fatalf("read-only refused --history must not create hist.txt: %v", statErr)
 	}
 
-	// 4b. Writable session admits --history write inside root and persists query.
-	rwPaths, err := projectpaths.NewProgramPaths(context.Background(), boundary, tctx, dir)
+	// 4b. Writable session admits --history inside root, creates empty file when missing,
+	// and runs full ranked filter parity (src/a.go ranks above other/src.go for query "src").
+	rwCtx := tctx
+	rwCtx.Identity.Agent = "coordinator"
+	rwPaths, err := projectpaths.NewProgramPaths(context.Background(), boundary, rwCtx, dir)
 	testutil.FailErr(t, "rw program paths", err)
 	rwPrep, err := searchOwners.Prepare(rwPaths, nil, commandprogram.OperationRequest{
 		OperationID: "fzf",
-		Argv:        commandprogram.Fields{{Value: "fzf"}, {Value: "--history"}, {Value: "hist.txt"}, {Value: "-f"}, {Value: "alpha"}},
+		Argv:        commandprogram.Fields{{Value: "fzf"}, {Value: "--history"}, {Value: "hist.txt"}, {Value: "-f"}, {Value: "src"}},
 		Environment: []string{},
 	})
 	testutil.FailErr(t, "prepare rw history", err)
 	var rwOut strings.Builder
-	rwRes, err := rwPrep.InvokeOwner(context.Background(), tctx, commandprogram.Streams{
-		Input:  ioNopCloser("alpha\nbeta\n"),
+	rwRes, err := rwPrep.InvokeOwner(context.Background(), rwCtx, commandprogram.Streams{
+		Input:  ioNopCloser("other/src.go\nsrc/a.go\n"),
 		Output: &rwOut,
 		Error:  &strings.Builder{},
 	})
 	testutil.FailErr(t, "invoke rw history", err)
-	if rwRes.Status != 0 || rwOut.String() != "alpha\n" {
-		t.Fatalf("rw history result = status %d out %q", rwRes.Status, rwOut.String())
+	if rwRes.Status != 0 || rwOut.String() != "src/a.go\nother/src.go\n" {
+		t.Fatalf("rw history result = status %d out %q, want ranked src/a.go then other/src.go", rwRes.Status, rwOut.String())
 	}
 	histData, err := os.ReadFile(filepath.Join(dir, "hist.txt"))
-	testutil.FailErr(t, "read persisted hist.txt", err)
-	if string(histData) != "alpha\n" {
-		t.Fatalf("persisted hist.txt = %q, want %q", string(histData), "alpha\n")
+	testutil.FailErr(t, "read created hist.txt", err)
+	if len(histData) != 0 {
+		t.Fatalf("created hist.txt in filter mode = %q, want empty (0 bytes) matching fzf v0.73.1", string(histData))
+	}
+
+	// 4c. Existing history file is left unchanged in filter mode, and no-match returns status 1.
+	testutil.FailErr(t, "seed hist.txt", os.WriteFile(filepath.Join(dir, "hist.txt"), []byte("previous\n"), 0o600))
+	noMatchPrep, err := searchOwners.Prepare(rwPaths, nil, commandprogram.OperationRequest{
+		OperationID: "fzf",
+		Argv:        commandprogram.Fields{{Value: "fzf"}, {Value: "--history"}, {Value: "hist.txt"}, {Value: "-f"}, {Value: "zzz_nomatch"}},
+		Environment: []string{},
+	})
+	testutil.FailErr(t, "prepare no-match history", err)
+	noMatchRes, err := noMatchPrep.InvokeOwner(context.Background(), rwCtx, commandprogram.Streams{
+		Input:  ioNopCloser("other/src.go\nsrc/a.go\n"),
+		Output: &strings.Builder{},
+		Error:  &strings.Builder{},
+	})
+	testutil.FailErr(t, "invoke no-match history", err)
+	if noMatchRes.Status != 1 {
+		t.Fatalf("no-match filter history status = %d, want 1", noMatchRes.Status)
+	}
+	histData, err = os.ReadFile(filepath.Join(dir, "hist.txt"))
+	testutil.FailErr(t, "read unchanged hist.txt", err)
+	if string(histData) != "previous\n" {
+		t.Fatalf("existing hist.txt in filter mode = %q, want unchanged %q", string(histData), "previous\n")
 	}
 }
 
@@ -315,9 +347,11 @@ func TestHostAuthorityMidSessionRevocationAndChildReceipts(t *testing.T) {
 	dir := t.TempDir()
 	testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello\n"), 0o600))
 
-	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, nil)
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
+		{ID: "coordinator", Tools: map[string]bool{"read": true, "write": true, "command": true, "terminal_open": true}},
+	})
 	tctx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "sess-rev", ProjectID: "proj-rev"},
+		Identity: tools.InvocationIdentity{SessionID: "sess-rev", ProjectID: "proj-rev", Agent: "coordinator"},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
 		Local:    tools.InvocationLocal{LocalListenGranted: true},
