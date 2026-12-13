@@ -16,10 +16,14 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/authzcontext"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -355,4 +359,105 @@ func TestPathAccessRecoveryRealOSFixtures(t *testing.T) {
 			t.Fatalf("replacement directory grant was not evicted: %+v", live)
 		}
 	})
+}
+
+func TestEndToEndCheckpointSubmissionToGrantStoreRecovery(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+	workspace := filepath.Join(base, "workspace")
+	testutil.FailErr(t, "mkdir workspace", os.Mkdir(workspace, 0o700))
+	tempParent := filepath.Join(base, "TemporaryItems")
+	testutil.FailErr(t, "mkdir tempParent", os.Mkdir(tempParent, 0o700))
+	leaf := filepath.Join(tempParent, "xcode-leaf")
+	baseID, err := fspath.EntryIdentity(base)
+	testutil.FailErr(t, "identify base", err)
+
+	database := testdbfixture.Open(t, "e2e-path-recovery.db")
+	testdbseed.InsertSessionWithRoot(t, database, "sess-e2e", testdbseed.DefaultProjectID, workspace)
+	ctx := testdbseed.OwnerCaller(t, t.Context(), database)
+
+	g, _, writeRT := newPathGateFixture(t)
+	inst := &Installation{Gate: g, authorityMu: &sync.Mutex{}}
+	checkpoints := hitl.NewCheckpoints(
+		hitl.NewSQLStore(database),
+		&events.Publisher{Hub: events.NewMemoryHub()},
+		authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}},
+	)
+	checkpoints.Authority.SetApprovalAuthorityInstaller(inst)
+	actions := loadTestCheckpointActions(t)
+
+	subj, err := pathgrant.BoundaryRefusalSubject(leaf, pathgrant.AccessWrite, true)
+	testutil.FailErr(t, "BoundaryRefusalSubject", err)
+	creations, err := hitl.ApprovedCreationsForSubject(subj)
+	testutil.FailErr(t, "ApprovedCreationsForSubject", err)
+	identities, err := hitl.CapturePathIdentities(subj)
+	testutil.FailErr(t, "CapturePathIdentities", err)
+
+	action := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "write_root", Args: map[string]any{"proposed_write_root": leaf}},
+		Scope: hitl.ActionScope{
+			ProjectID: testdbseed.DefaultProjectID, ProjectDir: workspace,
+			SessionID: "sess-e2e", RootSessionID: "sess-e2e",
+		},
+	}
+	plan, err := hitl.PathAccessPlan(
+		[]pathgrant.Subject{subj},
+		action,
+		hitl.WithPathCreations(subj.Path, creations),
+		hitl.WithPathIdentities(subj.Path, identities),
+		hitl.WithPathAfterRefusal(true),
+	)
+	testutil.FailErr(t, "PathAccessPlan", err)
+
+	pending, err := checkpoints.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+		SessionID:      "sess-e2e",
+		Kind:           wire.CheckpointKindToolApproval,
+		Title:          plan.Subject.Title,
+		ToolCallID:     "call-e2e",
+		ProjectID:      testdbseed.DefaultProjectID,
+		Type:           hitl.DecisionTypeApprove,
+		ProposedAction: &action,
+		ApprovalPlan:   plan,
+	})
+	testutil.FailErr(t, "RequestCheckpoint", err)
+
+	// Immediate parent vanishes before user submits the approval.
+	testutil.FailErr(t, "remove tempParent", os.Remove(tempParent))
+
+	// Rung 0 (leaf under vanished parent) -> typed 409 parent_missing, zero grants in store.
+	_, err = checkpoints.Authority.ResolveApprovalOptionBy(ctx, "sess-e2e", pending.CheckpointID, "path_access_chat", hitl.HumanApproval().WithPathRungs([]int{0}))
+	if err == nil {
+		t.Fatal("rung 0 unexpectedly succeeded after parent vanished")
+	}
+	assertTypedPathUnavailableHTTP(t, actions, err, hitl.PathRecoveryParentMissing)
+	if len(g.ListGrants("sess-e2e")) != 0 {
+		t.Fatalf("rung 0 failure persisted grants: %+v", g.ListGrants("sess-e2e"))
+	}
+
+	// Rung 1 (vanished immediate parent itself) -> typed 409 target_missing, zero grants in store.
+	_, err = checkpoints.Authority.ResolveApprovalOptionBy(ctx, "sess-e2e", pending.CheckpointID, "path_access_chat", hitl.HumanApproval().WithPathRungs([]int{1}))
+	if err == nil {
+		t.Fatal("rung 1 (vanished parent) unexpectedly succeeded")
+	}
+	assertTypedPathUnavailableHTTP(t, actions, err, hitl.PathRecoveryTargetMissing)
+	if len(g.ListGrants("sess-e2e")) != 0 {
+		t.Fatalf("rung 1 failure persisted grants: %+v", g.ListGrants("sess-e2e"))
+	}
+
+	// Rung 2 (known valid existing ancestor `base`) -> succeeds, persists grant with DirectoryIdentity=baseID.
+	resolved, err := checkpoints.Authority.ResolveApprovalOptionBy(ctx, "sess-e2e", pending.CheckpointID, "path_access_chat", hitl.HumanApproval().WithPathRungs([]int{2}))
+	testutil.FailErr(t, "ResolveApprovalOptionBy rung 2", err)
+	if resolved.Status != hitl.DecisionStatusApproved {
+		t.Fatalf("resolved status = %q, want approved", resolved.Status)
+	}
+	grants := g.ListGrants("sess-e2e")
+	if len(grants) != 1 || grants[0].Predicate.Path == nil || grants[0].Predicate.Path.Path != base || !grants[0].Predicate.Path.Tree || grants[0].DirectoryIdentity != baseID {
+		t.Fatalf("persisted grant = %+v, want path=%q tree=true identity=%q", grants, base, baseID)
+	}
+	if roots := writeRT.SessionWriteRoots("sess-e2e", testdbseed.DefaultProjectID); len(roots) != 1 || roots[0] != base {
+		t.Fatalf("session write roots = %v, want [%q]", roots, base)
+	}
+	if _, statErr := os.Lstat(tempParent); !os.IsNotExist(statErr) {
+		t.Fatalf("vanished tempParent was recreated during ancestor grant: %v", statErr)
+	}
 }

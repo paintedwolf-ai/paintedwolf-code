@@ -3,6 +3,7 @@
 package hitl_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -165,6 +166,57 @@ func TestAfterRefusalPathAccessAllowsExplicitAncestorSelectionAndCancellation(t 
 		delta := installer.installed[0].Authority[0]
 		if len(delta.CreateDirectories) != len(creations) {
 			t.Fatalf("non-after-refusal plan dropped CreateDirectories: got %d, want %d", len(delta.CreateDirectories), len(creations))
+		}
+	})
+
+	t.Run("existing directory vs new leaf creation and up-front inaccessible rejection", func(t *testing.T) {
+		existingDir := filepath.Join(base, "existing-accessible-dir")
+		testutil.FailErr(t, "mkdir existingDir", os.Mkdir(existingDir, 0o700))
+
+		// Existing directory has no Create entries, binds its own identity, and requires checked identity.
+		existingSubj, err := pathgrant.BoundaryRefusalSubject(existingDir, pathgrant.AccessWrite, true)
+		testutil.FailErr(t, "existing BoundaryRefusalSubject", err)
+		if len(existingSubj.Create) != 0 {
+			t.Fatalf("existing directory unexpectedly has Create entries: %v", existingSubj.Create)
+		}
+		existingPlan, err := hitl.PathAccessPlan([]pathgrant.Subject{existingSubj}, testPathAction("chat-e", t.TempDir()))
+		testutil.FailErr(t, "existing PathAccessPlan", err)
+		chatOpt, ok := existingPlan.Option("path_access_chat")
+		if !ok || len(chatOpt.Authority) != 1 {
+			t.Fatalf("expected path_access_chat option, got %+v", chatOpt)
+		}
+		if len(chatOpt.Authority[0].CreateDirectories) != 0 {
+			t.Fatalf("existing directory grant should not carry CreateDirectories: %+v", chatOpt.Authority[0].CreateDirectories)
+		}
+		if !chatOpt.Authority[0].RequireCheckedPathIdentity || chatOpt.Authority[0].CheckedPathIdentities[existingDir] == "" {
+			t.Fatalf("existing directory grant missing checked identity: %+v", chatOpt.Authority[0])
+		}
+
+		// New leaf under existing parent carries Create entries distinct from existing directory.
+		newLeaf := filepath.Join(existingDir, "new-leaf")
+		leafSubj, err := pathgrant.BoundaryRefusalSubject(newLeaf, pathgrant.AccessWrite, true)
+		testutil.FailErr(t, "leaf BoundaryRefusalSubject", err)
+		if len(leafSubj.Create) != 1 || leafSubj.Create[0] != newLeaf {
+			t.Fatalf("new leaf Create = %v, want [%q]", leafSubj.Create, newLeaf)
+		}
+
+		// Inaccessible ancestor/parent up front refuses to offer unapplicable grant actions.
+		locked := filepath.Join(base, "locked-up-front")
+		lockedChild := filepath.Join(locked, "child")
+		testutil.FailErr(t, "mkdir lockedChild", os.MkdirAll(lockedChild, 0o700))
+		testutil.FailErr(t, "chmod locked 0000", os.Chmod(locked, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+
+		lockedSubj := pathgrant.Subject{
+			Path:   lockedChild,
+			Access: pathgrant.AccessWrite,
+			Folder: true,
+			Rungs:  []string{lockedChild, locked, base},
+		}
+		_, err = hitl.PathAccessPlan([]pathgrant.Subject{lockedSubj}, testPathAction("chat-locked", t.TempDir()))
+		var pathErr *hitl.PathAccessRecoveryError
+		if !errors.As(err, &pathErr) || pathErr.Reason != hitl.PathRecoveryTargetInaccessible {
+			t.Fatalf("inaccessible target PathAccessPlan err = %v, want PathAccessRecoveryError(%q)", err, hitl.PathRecoveryTargetInaccessible)
 		}
 	})
 }
