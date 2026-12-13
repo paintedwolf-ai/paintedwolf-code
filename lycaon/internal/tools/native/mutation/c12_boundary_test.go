@@ -30,12 +30,12 @@ func TestMutationUtilitiesAndInvocationBoundary(t *testing.T) {
 	traversalFile := "../" + filepath.Base(outside) + "/ext.txt"
 
 	// 1. rmdir (#766): positive removes empty in-root dir; negative refuses traversal and symlink escape.
-	res := h.exec("rmdir", "empty")
+	res := h.run("", "rmdir", "empty")
 	if res.err != nil || res.result.Status != 0 {
 		t.Fatalf("rmdir empty failed: status=%d err=%v stderr=%q", res.result.Status, res.err, res.stderr)
 	}
 	for _, bad := range []string{traversalDir, "linkdir/sub"} {
-		r := h.exec("rmdir", bad)
+		r := h.run("", "rmdir", bad)
 		if r.err == nil && r.result.Status == 0 {
 			t.Fatalf("rmdir %q succeeded, want refusal", bad)
 		}
@@ -48,12 +48,12 @@ func TestMutationUtilitiesAndInvocationBoundary(t *testing.T) {
 	}
 
 	// 2. mkdir (#768, #769, #627): positive creates in-root dir; negative refuses traversal and symlink escape.
-	res = h.exec("mkdir", "created")
+	res = h.run("", "mkdir", "created")
 	if res.err != nil || res.result.Status != 0 {
 		t.Fatalf("mkdir created failed: status=%d err=%v stderr=%q", res.result.Status, res.err, res.stderr)
 	}
 	for _, bad := range []string{traversalNewDir, "linkdir/escape-child"} {
-		r := h.exec("mkdir", bad)
+		r := h.run("", "mkdir", bad)
 		if r.err == nil && r.result.Status == 0 {
 			t.Fatalf("mkdir %q succeeded, want refusal", bad)
 		}
@@ -66,15 +66,15 @@ func TestMutationUtilitiesAndInvocationBoundary(t *testing.T) {
 	}
 
 	// 3. touch (#770) and invocation.settle (#763): positive touches in-root file; negative refuses traversal/escape with ProducerRefused (status 2).
-	res = h.exec("touch", "touched.txt")
+	res = h.run("", "touch", "touched.txt")
 	if res.err != nil || res.result.Status != 0 {
 		t.Fatalf("touch touched.txt failed: status=%d err=%v stderr=%q", res.result.Status, res.err, res.stderr)
 	}
-	r := h.exec("touch", traversalFile)
+	r := h.run("", "touch", traversalFile)
 	if r.err == nil || r.result.Terminal != toolcontract.ProducerRefused || r.result.Status != 2 {
 		t.Fatalf("touch traversal = status=%d terminal=%v err=%v stderr=%q, want ProducerRefused status 2", r.result.Status, r.result.Terminal, r.err, r.stderr)
 	}
-	if r := h.exec("touch", "linkfile"); r.err == nil && r.result.Status == 0 {
+	if r := h.run("", "touch", "linkfile"); r.err == nil && r.result.Status == 0 {
 		t.Fatal("touch linkfile succeeded on symlink escaping root")
 	}
 	if data, err := os.ReadFile(outsideFile); err != nil || string(data) != "keep" {

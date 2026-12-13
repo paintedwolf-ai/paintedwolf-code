@@ -32,9 +32,9 @@ func newSurveyBoundaryFixture(t *testing.T) (root string, outside string, bounda
 	boundary = sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
 	tctx = tools.ToolContext{
 		Identity: tools.InvocationIdentity{Agent: "implementer", ProjectID: "proj-c12"},
-		Source: tools.SourceAccess{
+		Source: tools.InvocationSource{
 			ProjectDir: root,
-			Roots:      []projectroot.RootRef{{ID: "r1", Path: root, Primary: true}},
+			Roots:      []projectroot.RootRef{{ID: "r1", Path: root}},
 		},
 	}
 	return root, outside, boundary, tctx
@@ -96,19 +96,19 @@ func TestSummarizeRelationsPatternsAndTreesBoundary(t *testing.T) {
 		t.Fatalf("resolveDocRef admitted symlink escape: %q", got)
 	}
 
-	// 2. seedDocTargets (#782) & resolveDocRefAny (#783): resolves in-root target only, never traversal or symlink escape.
-	seeds := relations.seedDocTargets(t.Context(), ".", 10)
+	// 2. seedDocLinkTargets (#782) & resolveDocRefAny (#783): resolves in-root target only, never traversal or symlink escape.
+	seeds := relations.seedDocLinkTargets(t.Context(), ".", 10)
 	foundMain := false
 	for _, s := range seeds {
 		if s == "pkg/main.go" {
 			foundMain = true
 		}
 		if strings.Contains(s, "secret.go") || s == "escape.go" {
-			t.Fatalf("seedDocTargets leaked out-of-root ref: %q", s)
+			t.Fatalf("seedDocLinkTargets leaked out-of-root ref: %q", s)
 		}
 	}
 	if !foundMain {
-		t.Fatalf("seedDocTargets missing pkg/main.go: %+v", seeds)
+		t.Fatalf("seedDocLinkTargets missing pkg/main.go: %+v", seeds)
 	}
 	if got, ok := relations.resolveDocRefAny(t.Context(), ".", traversal); ok {
 		t.Fatalf("resolveDocRefAny admitted traversal: %q", got)
@@ -189,21 +189,21 @@ func TestSurveyProbeAndBatchBoundary(t *testing.T) {
 
 	// 2. ProbeGrepBatchRecords / scanSurveyProbeTarget (#790):
 	// positive matches in-root pattern; negative refuses traversal and symlink escape.
-	batch, _, err := ProbeGrepBatchRecords(t.Context(), boundary, nil, tctx, "pkg/main.go", []SurveyGrepBatchSpec{
-		{Label: "needle", Pattern: "HelloNeedle", MaxMatches: 5},
-	})
+	batch, _, err := ProbeGrepBatchRecords(t.Context(), boundary, nil, tctx, "pkg/main.go", []SurveyGrepSpec{
+		{Label: "needle", Pattern: "HelloNeedle"},
+	}, 5)
 	testutil.FailErr(t, "ProbeGrepBatchRecords in-root", err)
 	if len(batch) != 1 || batch[0].MatchCount != 1 {
 		t.Fatalf("ProbeGrepBatchRecords(pkg/main.go) = %+v, want 1 match", batch)
 	}
-	if _, _, err := ProbeGrepBatchRecords(t.Context(), boundary, nil, tctx, traversal+"/secret.go", []SurveyGrepBatchSpec{
-		{Label: "escape", Pattern: "SecretFunc", MaxMatches: 5},
-	}); err == nil {
+	if _, _, err := ProbeGrepBatchRecords(t.Context(), boundary, nil, tctx, traversal+"/secret.go", []SurveyGrepSpec{
+		{Label: "escape", Pattern: "SecretFunc"},
+	}, 5); err == nil {
 		t.Fatal("ProbeGrepBatchRecords admitted parent traversal")
 	}
-	if _, _, err := ProbeGrepBatchRecords(t.Context(), boundary, nil, tctx, "escape.go", []SurveyGrepBatchSpec{
-		{Label: "escape", Pattern: "SecretFunc", MaxMatches: 5},
-	}); err == nil {
+	if _, _, err := ProbeGrepBatchRecords(t.Context(), boundary, nil, tctx, "escape.go", []SurveyGrepSpec{
+		{Label: "escape", Pattern: "SecretFunc"},
+	}, 5); err == nil {
 		t.Fatal("ProbeGrepBatchRecords admitted symlink escape")
 	}
 }

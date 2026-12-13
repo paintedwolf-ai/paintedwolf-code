@@ -23,9 +23,9 @@ func newNativeBoundaryFixture(t *testing.T) (root string, outside string, bounda
 	boundary = sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
 	tctx = tools.ToolContext{
 		Identity: tools.InvocationIdentity{Agent: "implementer"},
-		Source: tools.SourceAccess{
+		Source: tools.InvocationSource{
 			ProjectDir: root,
-			Roots:      []projectroot.RootRef{{ID: "r1", Path: root, Primary: true}},
+			Roots:      []projectroot.RootRef{{ID: "r1", Path: root}},
 		},
 	}
 	return root, outside, boundary, tctx
