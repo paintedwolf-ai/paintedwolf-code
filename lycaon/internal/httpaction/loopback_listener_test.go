@@ -1,12 +1,18 @@
 package httpaction
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/lineage"
@@ -248,25 +254,47 @@ func TestReportLoopbackListenerWarnsForEveryOtherSessionHolder(t *testing.T) {
 	}
 }
 
+func TestLoopbackFallbackHelperProcess(t *testing.T) {
+	if os.Getenv("PW_TEST_LOOPBACK_HELPER") != "1" {
+		return
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "listen: %v\n", err)
+		os.Exit(2)
+	}
+	defer func() { _ = ln.Close() }()
+	_, _ = fmt.Fprintln(os.Stdout, ln.Addr().String())
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	os.Exit(0)
+}
+
 func TestObserveLoopbackEndpointFallbackClassifiesSessionHolderKinds(t *testing.T) {
 	if !lineage.Supported() {
 		return
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	testutil.FailErr(t, "listen loopback", err)
-	t.Cleanup(func() { _ = ln.Close() })
-
 	lin, err := lineage.Open("httpaction-fallback-test", "session-owner")
 	testutil.FailErr(t, "open lineage", err)
-	// Keep the child pipe end open in this process so lineage.Of(os.Getpid()) attributes the listener.
-	childFD := lin.ChildFile()
+	t.Cleanup(func() { _ = lin.Close() })
+
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLoopbackFallbackHelperProcess$")
+	cmd.Env = append(os.Environ(), "PW_TEST_LOOPBACK_HELPER=1")
+	cmd.ExtraFiles = []*os.File{lin.ChildFile()}
+	stdin, err := cmd.StdinPipe()
+	testutil.FailErr(t, "helper stdin", err)
+	stdout, err := cmd.StdoutPipe()
+	testutil.FailErr(t, "helper stdout", err)
+	testutil.FailErr(t, "start helper", cmd.Start())
+	lin.Started()
 	t.Cleanup(func() {
-		_ = childFD.Close()
-		_ = lin.Close()
+		_ = stdin.Close()
+		_ = cmd.Wait()
 	})
 
-	addrPort, err := netip.ParseAddrPort(ln.Addr().String())
-	testutil.FailErr(t, "parse listener address", err)
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	testutil.FailErr(t, "read helper address", err)
+	addrPort, err := netip.ParseAddrPort(strings.TrimSpace(line))
+	testutil.FailErr(t, "parse helper address", err)
 
 	sameFact := observeLoopbackEndpointFallback(tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "session-owner"},

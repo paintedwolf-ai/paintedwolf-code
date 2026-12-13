@@ -387,7 +387,7 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 	}{
 		{
 			name: "completed_drop_prints_dropped", status: git.OperationCompleted,
-			wantStatus: 0, wantEffect: toolcontract.EffectCompleted, wantStdout: "Dropped stash@{0} (deadbeef)", wantPopDrops: true,
+			wantStatus: 0, wantEffect: toolcontract.EffectCompleted, wantStdout: "Dropped stash@{0} (deadbeefcafe)", wantPopDrops: true,
 		},
 		{
 			name: "no_op", status: git.OperationNoOp, diag: "nothing to drop",
