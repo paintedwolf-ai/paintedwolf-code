@@ -419,7 +419,7 @@ func evaluatePairedSide(
 	prevTotalInput := 0
 
 	for i, ex := range receipt.Exchanges {
-		reqTime, envReasons := validateExchangeEnvelope(i, ex, receipt.Summary, prevTS, clock.Now())
+		reqTime, envReasons := validateExchangeEnvelope(i, ex, receipt.Summary, profile, prevTS, clock.Now())
 		metrics.IntegrityReasons = append(metrics.IntegrityReasons, envReasons...)
 		if !reqTime.IsZero() && (prevTS.IsZero() || !reqTime.Before(prevTS)) && len(envReasons) == 0 {
 			prevTS = reqTime
@@ -533,18 +533,45 @@ func evaluatePairedSide(
 	return metrics, nil
 }
 
+func logicalRouteAdapterMapping(logicalRoute string) (promptcachesim.Grammar, []string, bool) {
+	switch logicalRoute {
+	case "direct_claude":
+		return promptcachesim.GrammarAnthropicMessages, []string{"/v1/messages", "/messages"}, true
+	case "automatic_prefix":
+		return promptcachesim.GrammarOpenAIChat, []string{"/v1/chat/completions", "/chat/completions"}, true
+	default:
+		return "", nil, false
+	}
+}
+
 func validateExchangeEnvelope(
 	idx int,
 	ex PairedCapturedExchange,
 	summary PairedCaptureSummary,
+	profile promptcachesim.ResolvedProfile,
 	prevTS, fallback time.Time,
 ) (time.Time, []string) {
 	var reasons []string
 	if ex.Sequence != idx+1 {
 		reasons = append(reasons, fmt.Sprintf("exchange[%d]: sequence_mismatch(got=%d,want=%d)", idx, ex.Sequence, idx+1))
 	}
-	if ex.Route == "" || ex.Route != summary.Route {
-		reasons = append(reasons, fmt.Sprintf("exchange[%d]: route_mismatch(got=%q,want=%q)", idx, ex.Route, summary.Route))
+	wantGrammar, allowedPaths, ok := logicalRouteAdapterMapping(summary.Route)
+	if !ok {
+		reasons = append(reasons, fmt.Sprintf("exchange[%d]: unsupported_logical_route(%q)", idx, summary.Route))
+	} else {
+		if profile.Grammar != wantGrammar {
+			reasons = append(reasons, fmt.Sprintf("exchange[%d]: profile_grammar_mismatch(route=%q,got=%q,want=%q)",
+				idx, summary.Route, profile.Grammar, wantGrammar))
+		}
+		pathOK := ex.Method == http.MethodPost && slices.Contains(allowedPaths, ex.Path)
+		routeOK := ex.Route == ex.Method+" "+ex.Path
+		if !pathOK || !routeOK {
+			reasons = append(reasons, fmt.Sprintf("exchange[%d]: http_route_mismatch(logical=%q,method=%q,path=%q,route=%q)",
+				idx, summary.Route, ex.Method, ex.Path, ex.Route))
+		}
+	}
+	if summary.RouteID != "" && ex.RouteID != summary.RouteID {
+		reasons = append(reasons, fmt.Sprintf("exchange[%d]: route_id_mismatch(got=%q,want=%q)", idx, ex.RouteID, summary.RouteID))
 	}
 	if ex.Model == "" || ex.Model != summary.Model {
 		reasons = append(reasons, fmt.Sprintf("exchange[%d]: envelope_model_mismatch(got=%q,want=%q)", idx, ex.Model, summary.Model))
@@ -806,17 +833,20 @@ func buildValidPairedFixturePair(t *testing.T) (PairedCaptureReceipt, PairedCapt
 		Summary: summary,
 		Exchanges: []PairedCapturedExchange{
 			{
-				Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Route: "direct_claude", RouteID: "anthropic-direct",
+				Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Method: http.MethodPost, Path: "/v1/messages",
+				Route: "POST /v1/messages", RouteID: "anthropic-direct",
 				Model: "claude-opus-4-6", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
 				HasVolatileTail: true, RawBody: buildAnthropicWireJSON(t, standing, []string{h1}, tail1, true),
 			},
 			{
-				Sequence: 2, Timestamp: "2026-12-13T12:00:05Z", Route: "direct_claude", RouteID: "anthropic-direct",
+				Sequence: 2, Timestamp: "2026-12-13T12:00:05Z", Method: http.MethodPost, Path: "/v1/messages",
+				Route: "POST /v1/messages", RouteID: "anthropic-direct",
 				Model: "claude-opus-4-6", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
 				HasVolatileTail: true, RawBody: buildAnthropicWireJSON(t, standing, []string{h1, h2}, tail2, true),
 			},
 			{
-				Sequence: 3, Timestamp: "2026-12-13T12:00:10Z", Route: "direct_claude", RouteID: "anthropic-direct",
+				Sequence: 3, Timestamp: "2026-12-13T12:00:10Z", Method: http.MethodPost, Path: "/v1/messages",
+				Route: "POST /v1/messages", RouteID: "anthropic-direct",
 				Model: "claude-opus-4-6", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
 				HasVolatileTail: true, RawBody: buildAnthropicWireJSON(t, standing, []string{h1 + "mutated ", h2, h3}, tail3, true),
 			},
@@ -827,19 +857,22 @@ func buildValidPairedFixturePair(t *testing.T) (PairedCaptureReceipt, PairedCapt
 		Summary: summary,
 		Exchanges: []PairedCapturedExchange{
 			{
-				Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Route: "direct_claude", RouteID: "anthropic-direct",
+				Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Method: http.MethodPost, Path: "/v1/messages",
+				Route: "POST /v1/messages", RouteID: "anthropic-direct",
 				Model: "claude-opus-4-6", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
 				HasVolatileTail: true, SourceProvenance: true, PrimaryCause: "first_request",
 				RawBody: buildAnthropicWireJSON(t, standing, []string{h1}, tail1, false),
 			},
 			{
-				Sequence: 2, Timestamp: "2026-12-13T12:00:05Z", Route: "direct_claude", RouteID: "anthropic-direct",
+				Sequence: 2, Timestamp: "2026-12-13T12:00:05Z", Method: http.MethodPost, Path: "/v1/messages",
+				Route: "POST /v1/messages", RouteID: "anthropic-direct",
 				Model: "claude-opus-4-6", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
 				HasVolatileTail: true, SourceProvenance: true, PrimaryCause: "history_appended",
 				RawBody: buildAnthropicWireJSON(t, standing, []string{h1, h2}, tail2, false),
 			},
 			{
-				Sequence: 3, Timestamp: "2026-12-13T12:00:10Z", Route: "direct_claude", RouteID: "anthropic-direct",
+				Sequence: 3, Timestamp: "2026-12-13T12:00:10Z", Method: http.MethodPost, Path: "/v1/messages",
+				Route: "POST /v1/messages", RouteID: "anthropic-direct",
 				Model: "claude-opus-4-6", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
 				HasVolatileTail: true, SourceProvenance: true, PrimaryCause: "history_appended",
 				RawBody: buildAnthropicWireJSON(t, standing, []string{h1, h2, h3}, tail3, false),
@@ -847,6 +880,54 @@ func buildValidPairedFixturePair(t *testing.T) (PairedCaptureReceipt, PairedCapt
 		},
 	}
 	return baseReceipt, candReceipt
+}
+
+func buildOpenAIWireJSON(t *testing.T, model, system string, history []string, tail string) json.RawMessage {
+	t.Helper()
+	type msg struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+	msgs := make([]msg, 0, len(history)+2)
+	msgs = append(msgs, msg{Role: "system", Content: system})
+	for i, h := range history {
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		msgs = append(msgs, msg{Role: role, Content: h})
+	}
+	if tail != "" {
+		msgs = append(msgs, msg{Role: "user", Content: tail})
+	}
+	raw, err := json.Marshal(map[string]any{
+		"model":    model,
+		"messages": msgs,
+	})
+	testutil.FailErr(t, "marshal openai wire JSON", err)
+	return raw
+}
+
+func mustAutomaticPrefixProfile(t *testing.T, sched promptcachesim.PriceSchedule) promptcachesim.ResolvedProfile {
+	t.Helper()
+	policy := providerprofile.PromptCachePolicy{
+		Profile:   "openai-auto-prefix",
+		Mode:      providerprofile.PromptCacheAutomaticPrefix,
+		ColdAfter: providerprofile.CacheDuration(5 * time.Minute),
+	}
+	return promptcachesim.ResolveProfile(
+		policy,
+		promptcachesim.GrammarOpenAIChat,
+		"gpt-5.4",
+		promptcachesim.WithPriceSchedule(sched),
+		promptcachesim.WithResidency(promptcachesim.ResidencyScenario{
+			Name:            "pc11-auto-prefix-deterministic",
+			AffinityMode:    "sticky",
+			ColdAfter:       5 * time.Minute,
+			BlockSizeTokens: 32,
+			StickyAffinity:  true,
+		}),
+	)
 }
 
 func TestPC11PairedBaselineVsCandidateComparison(t *testing.T) {
@@ -902,6 +983,84 @@ func TestPC11PairedBaselineVsCandidateComparison(t *testing.T) {
 	if report.EvidenceShape.Historical.TotalCalls != 645 || report.EvidenceShape.HistoricalLabel != EvidenceLabelHistoricalSample {
 		t.Fatalf("unexpected historical evidence shape metadata: %+v", report.EvidenceShape)
 	}
+
+	// Verify frozen-harness automatic_prefix (POST /v1/chat/completions) JSONL
+	// round-trip and comparison cleanly alongside direct_claude.
+	autoProfile := mustAutomaticPrefixProfile(t, sched)
+	autoSummary := PairedCaptureSummary{
+		CellID:           "review_short/131k_auto/automatic_prefix",
+		Workload:         "review_short",
+		WindowMode:       "131k_auto",
+		WindowTokens:     131072,
+		WindowSource:     "auto",
+		Route:            "automatic_prefix",
+		RouteID:          "pc03-h48-review_short-131k_auto-automatic_prefix",
+		Model:            "gpt-5.4",
+		DeciderMode:      "decidetest_fake",
+		Outcome:          "complete",
+		TotalExchanges:   2,
+		CoordinatorCalls: 2,
+		Completion: PairedCompletionEvidence{
+			FilesRead:            37,
+			RecallStep1IndexOK:   true,
+			RecallStep2RecordOK:  true,
+			RecallSentinelOnWire: true,
+			RecallSourceVerified: true,
+		},
+	}
+	sys := strings.Repeat("standing ", 128)
+	h1 := strings.Repeat("turn1 ", 64)
+	h2 := strings.Repeat("turn2 ", 64)
+	autoBase := PairedCaptureReceipt{
+		Summary: autoSummary,
+		Exchanges: []PairedCapturedExchange{
+			{
+				Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Method: http.MethodPost, Path: "/v1/chat/completions",
+				Route: "POST /v1/chat/completions", RouteID: autoSummary.RouteID,
+				Model: "gpt-5.4", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
+				RawBody: buildOpenAIWireJSON(t, "gpt-5.4", sys, []string{h1}, "tail1"),
+			},
+			{
+				Sequence: 2, Timestamp: "2026-12-13T12:00:05Z", Method: http.MethodPost, Path: "/v1/chat/completions",
+				Route: "POST /v1/chat/completions", RouteID: autoSummary.RouteID,
+				Model: "gpt-5.4", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
+				RawBody: buildOpenAIWireJSON(t, "gpt-5.4", sys, []string{h1 + "mutated ", h2}, "tail2"),
+			},
+		},
+	}
+	autoCand := PairedCaptureReceipt{
+		Summary: autoSummary,
+		Exchanges: []PairedCapturedExchange{
+			{
+				Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Method: http.MethodPost, Path: "/v1/chat/completions",
+				Route: "POST /v1/chat/completions", RouteID: autoSummary.RouteID,
+				Model: "gpt-5.4", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
+				SourceProvenance: true, PrimaryCause: "first_request",
+				RawBody: buildOpenAIWireJSON(t, "gpt-5.4", sys, []string{h1}, "tail1"),
+			},
+			{
+				Sequence: 2, Timestamp: "2026-12-13T12:00:05Z", Method: http.MethodPost, Path: "/v1/chat/completions",
+				Route: "POST /v1/chat/completions", RouteID: autoSummary.RouteID,
+				Model: "gpt-5.4", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
+				SourceProvenance: true, PrimaryCause: "history_appended",
+				RawBody: buildOpenAIWireJSON(t, "gpt-5.4", sys, []string{h1, h2}, "tail2"),
+			},
+		},
+	}
+	autoBasePath := filepath.Join(dir, "auto_base.jsonl")
+	autoCandPath := filepath.Join(dir, "auto_cand.jsonl")
+	writeTestPairedJSONL(t, autoBasePath, autoBase)
+	writeTestPairedJSONL(t, autoCandPath, autoCand)
+	loadedAutoBase, err := LoadPairedCaptureReceipt(autoBasePath)
+	testutil.FailErr(t, "load auto_prefix base JSONL", err)
+	loadedAutoCand, err := LoadPairedCaptureReceipt(autoCandPath)
+	testutil.FailErr(t, "load auto_prefix cand JSONL", err)
+	autoReport, err := ComparePairedCaptures(loadedAutoBase, loadedAutoCand, autoProfile, counter)
+	testutil.FailErr(t, "compare automatic_prefix paired captures", err)
+	if !autoReport.Comparable || !autoReport.EquivalentWork || len(autoReport.IncomparableReasons) != 0 {
+		t.Fatalf("expected comparable automatic_prefix pair, got comparable=%v reasons=%v",
+			autoReport.Comparable, autoReport.IncomparableReasons)
+	}
 }
 
 func TestPC11PairedComparabilityNegativeControls(t *testing.T) {
@@ -932,10 +1091,11 @@ func testPC11NegSingleExchangeIntegrityFaults(t *testing.T) {
 			},
 		},
 		{
-			name:       "tampered_single_exchange_wire_model_and_route",
-			wantSubstr: "wire_model_mismatch",
+			name:       "tampered_single_exchange_wire_model_and_http_route",
+			wantSubstr: "http_route_mismatch",
 			mutate: func(r *PairedCaptureReceipt) {
-				r.Exchanges[1].Route = "openrouter"
+				r.Exchanges[1].Path = "/v1/chat/completions"
+				r.Exchanges[1].Route = "POST /v1/chat/completions"
 				r.Exchanges[1].RawBody = json.RawMessage(strings.Replace(
 					string(r.Exchanges[1].RawBody), `"claude-opus-4-6"`, `"claude-haiku-4-5"`, 1))
 			},
