@@ -371,3 +371,61 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 	}
 	return nil
 }
+
+// enforceTransientToolWireCap ensures a secret-storage transient overlay never
+// resurrects raw bytes for a delivery-rejected row and strictly fits the
+// effective wire cap after handle enrichment, preserving durable redaction.
+func (l *toolBatch) enforceTransientToolWireCap(
+	ctx context.Context,
+	sess *api.Session,
+	toolName string,
+	stored *api.Message,
+	transient **api.Message,
+) error {
+	if stored == nil || transient == nil || *transient == nil {
+		return nil
+	}
+	if stored.ToolResult != nil && stored.ToolResult.Outcome == api.ToolResultOutcomeRejected {
+		*transient = nil
+		return nil
+	}
+	candidate := transientMessageFromStored(*stored, *transient)
+	if err := l.enforceCommittedToolWireCap(ctx, sess, toolName, &candidate); err != nil {
+		*transient = nil
+		return err
+	}
+	if candidate.ToolResult != nil && candidate.ToolResult.Outcome == api.ToolResultOutcomeRejected {
+		// Transient raw bytes could not fit within the wire cap; propagate the
+		// bounded refusal (which carries no raw secret) to stored and drop transient.
+		stored.Content = candidate.Content
+		if stored.ToolResult != nil {
+			stored.ToolResult.Outcome = candidate.ToolResult.Outcome
+			stored.ToolResult.Content = candidate.ToolResult.Content
+			stored.ToolResult.Codes = append([]string(nil), candidate.ToolResult.Codes...)
+		}
+		*transient = nil
+		return nil
+	}
+	// Strip the prepended evidence handle prefix before updating *transient so
+	// transientMessageFromStored re-prepends stored.EvidenceHandles cleanly once.
+	stripHandles := func(s string) string {
+		rest := s
+		for {
+			tag, after := hostmarker.SplitEvidenceHandleTag(rest)
+			if tag == "" {
+				break
+			}
+			rest = after
+		}
+		return rest
+	}
+	updated := **transient
+	updated.Content = stripHandles(candidate.Content)
+	if updated.ToolResult != nil && candidate.ToolResult != nil {
+		clone := *updated.ToolResult
+		clone.Content = stripHandles(candidate.ToolResult.Content)
+		updated.ToolResult = &clone
+	}
+	*transient = &updated
+	return nil
+}
