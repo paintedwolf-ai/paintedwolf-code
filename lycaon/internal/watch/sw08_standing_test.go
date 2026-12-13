@@ -465,7 +465,7 @@ func TestSW08ConcurrencyApprovalHoldAndOverlap(t *testing.T) {
 	}
 
 	sw1, _ := h.engine.Get(ctx, h.projectID, fiveIDs[0])
-	_, err := h.engine.Update(ctx, h.ownerID, h.projectID, sw1.WatchID, sw1.Revision, watch.StandingWatchPatch{
+	sw1, err := h.engine.Update(ctx, h.ownerID, h.projectID, sw1.WatchID, sw1.Revision, watch.StandingWatchPatch{
 		Prompt: ptrStr("Updated Prompt 1"),
 	})
 	testutil.FailErr(t, "edit during active run", err)
