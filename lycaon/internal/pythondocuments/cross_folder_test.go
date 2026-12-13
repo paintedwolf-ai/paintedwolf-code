@@ -60,7 +60,7 @@ func TestCrossFolderCopyDeleteConflictAndPartialPublication(t *testing.T) {
 		if len(report.Conflicts) != 1 || report.Conflicts[0].Target.RootID != "root-a" || report.Conflicts[0].Target.RelPath != "src.txt" {
 			t.Fatalf("unexpected conflicts: %+v", report.Conflicts)
 		}
-		if gotA, ok := store.SavedBytes("root-a", "", "src.txt"); !ok || string(gotA) != "human-updated-a" {
+		if gotA, ok := store.EffectiveBytes("root-a", "", "src.txt"); !ok || string(gotA) != "human-updated-a" {
 			t.Fatalf("root-a/src.txt = %q ok=%v, want human-updated-a", string(gotA), ok)
 		}
 		if gotB, ok := store.SavedBytes("root-b", "", "dst.txt"); !ok || string(gotB) != "from-root-a" {
@@ -129,7 +129,7 @@ func TestCrossFolderCopyDeleteConflictAndPartialPublication(t *testing.T) {
 		if len(report.Conflicts) != 1 || report.Conflicts[0].Target.RootID != "proj" {
 			t.Fatalf("expected destination conflict on proj, got %+v", report.Conflicts)
 		}
-		if gotProj, ok := store.SavedBytes("proj", "", "target.txt"); !ok || string(gotProj) != "human-proj" {
+		if gotProj, ok := store.EffectiveBytes("proj", "", "target.txt"); !ok || string(gotProj) != "human-proj" {
 			t.Fatalf("proj/target.txt = %q ok=%v, want human-proj", string(gotProj), ok)
 		}
 		// Settlement stops on first conflict; source scratch/staged.txt must remain intact with no false publication.

@@ -240,8 +240,9 @@ func TestPortablePythonReadOnlyUsesFrozenCommandEffects(t *testing.T) {
 		t.Fatalf("portable runner calls = %d, want 1 (out=%s)", runner.count(), out)
 	}
 	got := runner.last()
-	if !got.ReadOnly || got.CWD != "nested" {
-		t.Fatalf("portable runner authority = read-only %v, cwd %q, want read-only nested", got.ReadOnly, got.CWD)
+	wantCWD := filepath.ToSlash(filepath.Join(fx.Dir, "nested"))
+	if !got.ReadOnly || got.CWD != wantCWD {
+		t.Fatalf("portable runner authority = read-only %v, cwd %q, want read-only %q", got.ReadOnly, got.CWD, wantCWD)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -195,9 +196,10 @@ func TestPythonMutationDoorSetTimesReplacedBackingFileAndEditorIdentity(t *testi
 		tc := tools.ToolContext{
 			Identity: tools.InvocationIdentity{ProjectID: "proj-1"},
 			Source: tools.InvocationSource{
-				ActiveRootID:    "r1",
-				Roots:           []projectroot.RootRef{{ID: "r1", Label: "app", Path: dir}},
-				EditorDocuments: editor,
+				SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+				ActiveRootID:        "r1",
+				Roots:               []projectroot.RootRef{{ID: "r1", Label: "app", Path: dir}},
+				EditorDocuments:     editor,
 			},
 		}
 		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}

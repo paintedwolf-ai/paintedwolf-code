@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -22,18 +21,17 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 type pythonPauseApprovalGate struct {
+	hitl.ApprovalGate
 	calls atomic.Int32
 }
 
 func (g *pythonPauseApprovalGate) Evaluate(_ context.Context, _ hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	g.calls.Add(1)
-	return &hitl.ApprovalResult{
-		Decision: hitl.DecisionAsk,
-		Reason:   "test requires approval pause",
-	}, nil
+	return &hitl.ApprovalResult{}, nil
 }
 
 type pythonPauseHITL struct {
@@ -61,13 +59,13 @@ func (m *pythonPauseHITL) PollCheckpoint(_ context.Context, checkpointID string)
 	}, nil
 }
 
-func (m *pythonPauseHITL) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
+func (m *pythonPauseHITL) ResolveCheckpoint(context.Context, string, string, wire.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
 	return nil, nil
 }
-func (m *pythonPauseHITL) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
+func (m *pythonPauseHITL) ListPending(context.Context, string, *wire.CheckpointKind) ([]wire.CheckpointEvent, error) {
 	return nil, nil
 }
-func (m *pythonPauseHITL) ListPendingForParent(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
+func (m *pythonPauseHITL) ListPendingForParent(context.Context, string, *wire.CheckpointKind) ([]wire.CheckpointEvent, error) {
 	return nil, nil
 }
 func (m *pythonPauseHITL) SessionApprovalDenied(context.Context, string) (bool, error) {

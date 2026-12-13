@@ -84,7 +84,7 @@ func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRe
 					mu.Lock()
 					recorded = append(recorded, op)
 					mu.Unlock()
-					return pythonadmission.PolicyDecision{Kind: pythonadmission.DecisionAllow}
+					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 				},
 			})
 			jobs := pythonadmission.NewMemorySessionJobRegistry()
@@ -216,7 +216,7 @@ func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRe
 		obs := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
 			ExecutionID: "exec-preview-replace",
 			Policy: func(_ context.Context, _ pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
-				return pythonadmission.PolicyDecision{Kind: pythonadmission.DecisionAllow}
+				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 			},
 		})
 		jobs := pythonadmission.NewMemorySessionJobRegistry()
