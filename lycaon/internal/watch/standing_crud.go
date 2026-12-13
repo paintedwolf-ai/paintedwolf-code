@@ -330,7 +330,7 @@ func (e *StandingEngine) Update(ctx context.Context, actorPersonID, projectID, w
 		}
 	}
 
-	if err := commitStandingUpdate(ctx, e, current, prepared, actorPersonID, baseRevision, takeover, timerChanged, gateChanged || takeover, cursors, newGateBaseline, now); err != nil {
+	if err := commitStandingUpdate(ctx, e, current, prepared, actorPersonID, baseRevision, takeover, timerChanged, conditionsChanged, gateChanged || takeover, cursors, newGateBaseline, now); err != nil {
 		return StandingWatch{}, err
 	}
 	if takeover {
@@ -346,6 +346,9 @@ func (e *StandingEngine) Update(ctx context.Context, actorPersonID, projectID, w
 	}
 	if sw.State == StateEnabled {
 		armStandingWatchRuntime(e, sw, now)
+		if !conditionsChanged && !takeover {
+			e.store.heap.Upsert(KindScheduleRun, standingGapPrefix+watchID, now)
+		}
 	}
 	return sw, nil
 }
@@ -419,7 +422,7 @@ func commitStandingUpdate(
 	prepared preparedStandingInput,
 	actorPersonID string,
 	baseRevision int,
-	takeover, timerChanged, gateChanged bool,
+	takeover, timerChanged, conditionsChanged, gateChanged bool,
 	cursors map[string]string,
 	newGateBaseline string,
 	now time.Time,
@@ -457,7 +460,7 @@ func commitStandingUpdate(
 	newAnchor := current.IntervalAnchor
 	nowStr := now.UTC().Format(time.RFC3339Nano)
 	mergedCursors := reg.Cursors
-	if mergedCursors == nil {
+	if conditionsChanged || takeover || mergedCursors == nil {
 		mergedCursors = map[string]string{}
 	}
 	for k, v := range cursors {
@@ -467,12 +470,9 @@ func commitStandingUpdate(
 		newAnchor = now.UTC()
 		mergedCursors[standingLastEvalCursorKey] = nowStr
 		delete(mergedCursors, standingMissedCursorKey)
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE watch_runs SET status = 'canceled', ended_at = ?
-			 WHERE watch_id = ? AND status = 'pending' AND run_key LIKE 'timer:%'`,
-			nowStr, current.WatchID); err != nil {
-			return err
-		}
+	}
+	if err := cancelOutstandingTx(ctx, e, tx, current, nowStr); err != nil {
+		return err
 	}
 	authBytes, err := json.Marshal(prepared.Authority)
 	if err != nil {

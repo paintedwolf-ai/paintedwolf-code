@@ -158,11 +158,14 @@ func commitTimerPage(ctx context.Context, e *StandingEngine, sw StandingWatch, r
 			return err
 		}
 	}
-	completed := page.next.IsZero() && status != RunPending && isAtOnlyStandingWatch(sw.Conditions)
-	if completed {
-		if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations SET state='completed', state_reason=NULL, ended_at=?,revision=revision+1, updated_at=? WHERE watch_id=?`, nowStr, nowStr, sw.WatchID); err != nil {
+	completed := false
+	if page.next.IsZero() {
+		completed, err = finishExhaustedTx(ctx, tx, sw, now)
+		if err != nil {
 			return err
 		}
+	}
+	if completed {
 		if err := publishWatchEventTx(ctx, e, tx, "watch.updated", sw.ProjectID, "", sw.WatchID, "", sw.Revision+1); err != nil {
 			return err
 		}
@@ -178,7 +181,7 @@ func commitTimerPage(ctx context.Context, e *StandingEngine, sw StandingWatch, r
 
 func standingTimerStatusTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw StandingWatch, unchanged bool, now time.Time) (WatchRunStatus, error) {
 	if sw.Target.Kind == "existing_chat" {
-		if err := skipBusyRunsTx(ctx, e, tx, sw, "", now); err != nil {
+		if err := skipBusyTimersTx(ctx, e, tx, sw, now); err != nil {
 			return "", err
 		}
 	}

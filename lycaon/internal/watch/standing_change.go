@@ -139,17 +139,10 @@ func enqueueStandingChangeTx(ctx context.Context, e *StandingEngine, tx *sql.Tx,
 		return err
 	}
 	if pendingID != "" {
-		if active {
-			if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET condition_detail_json=?,scheduled_for=? WHERE run_id=?`, string(detailBytes), nowStr, pendingID); err != nil {
-				return err
-			}
-			return publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, pendingID, sw.Revision)
+		if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET condition_detail_json=?,scheduled_for=? WHERE run_id=?`, string(detailBytes), nowStr, pendingID); err != nil {
+			return err
 		}
-		if sw.Target.Kind == "existing_chat" {
-			if err := skipBusyRunsTx(ctx, e, tx, sw, pendingID, now); err != nil {
-				return err
-			}
-		}
+		return publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, pendingID, sw.Revision)
 	}
 	status := RunPending
 	var endedAt any
@@ -172,8 +165,8 @@ func enqueueStandingChangeTx(ctx context.Context, e *StandingEngine, tx *sql.Tx,
 	return publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, runID, sw.Revision)
 }
 
-func skipBusyRunsTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw StandingWatch, runID string, now time.Time) error {
-	rows, err := tx.QueryContext(ctx, `UPDATE watch_runs SET status='skipped_busy',ended_at=? WHERE watch_id=? AND status='pending' AND ((?='' AND run_key LIKE 'timer:%') OR run_id=?) RETURNING run_id`, now.UTC().Format(time.RFC3339Nano), sw.WatchID, runID, runID)
+func skipBusyTimersTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw StandingWatch, now time.Time) error {
+	rows, err := tx.QueryContext(ctx, `UPDATE watch_runs SET status='skipped_busy',ended_at=? WHERE watch_id=? AND status='pending' AND run_key LIKE 'timer:%' RETURNING run_id`, now.UTC().Format(time.RFC3339Nano), sw.WatchID)
 	if err != nil {
 		return err
 	}
