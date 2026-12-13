@@ -13,10 +13,15 @@ import (
 
 func decodeProviderAndPersisted(t *testing.T, rawJSON string) (rawInMem, persisted map[string]any) {
 	t.Helper()
-	decoded, truncated, malformed, _ := providerwire.DecodeToolCallArguments(rawJSON, false, true)
-	if truncated || malformed {
-		t.Fatalf("DecodeToolCallArguments(%s): truncated=%v malformed=%v", rawJSON, truncated, malformed)
+	var buf strings.Builder
+	buf.WriteString(rawJSON)
+	calls := providerwire.CollectToolCalls(map[int]*providerwire.StreamTool{
+		0: {ID: "call-1", Name: "recall", Args: buf},
+	}, false, true)
+	if len(calls) != 1 || calls[0].ArgsTruncated || calls[0].ArgsMalformed {
+		t.Fatalf("CollectToolCalls(%s) = %+v", rawJSON, calls)
 	}
+	decoded := calls[0].Args
 	if _, wrapped := decoded["record"].(interface{ RawJSONObject() (map[string]any, int) }); !wrapped && strings.Contains(rawJSON, `"record"`) {
 		t.Fatalf("expected RawSizedJSONObject wrapper on decoded record, got %T", decoded["record"])
 	}
@@ -94,12 +99,9 @@ func TestGenericRecallAndMalformedSelectorsNeverClassifyAsScanEvidence(t *testin
 	b := evidence.ActiveBinding()
 	dir := t.TempDir()
 
-	// Oversized raw record payload (>16 KiB) must not classify as scan evidence.
+	// Oversized raw record payload (>16 KiB) built through the real call builder must not classify as scan evidence.
 	oversized := `{"record":{"view":"scan.summary","params":{"scan_ids":["` + strings.Repeat("a", 17*1024) + `"]}}}`
-	oversizedInMem, _, malformed, _ := providerwire.DecodeToolCallArguments(oversized, false, true)
-	if malformed {
-		t.Fatal("oversized JSON should decode cleanly before size enforcement")
-	}
+	oversizedInMem, _ := decodeProviderAndPersisted(t, oversized)
 
 	negatives := []struct {
 		name string

@@ -2,6 +2,7 @@ package actioncard_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/actioncard"
@@ -23,10 +24,15 @@ func TestRecallScanActionCardSurvivesRawInMemoryAndPostPersistence(t *testing.T)
 	}
 
 	for _, tc := range cases {
-		rawInMem, truncated, malformed, _ := providerwire.DecodeToolCallArguments(tc.rawArgs, false, true)
-		if truncated || malformed {
-			t.Fatalf("decode %s: truncated=%v malformed=%v", tc.rawArgs, truncated, malformed)
+		var buf strings.Builder
+		buf.WriteString(tc.rawArgs)
+		calls := providerwire.CollectToolCalls(map[int]*providerwire.StreamTool{
+			0: {ID: "call-1", Name: "recall", Args: buf},
+		}, false, true)
+		if len(calls) != 1 || calls[0].ArgsTruncated || calls[0].ArgsMalformed {
+			t.Fatalf("CollectToolCalls(%s) = %+v", tc.rawArgs, calls)
 		}
+		rawInMem := calls[0].Args
 		if _, wrapped := rawInMem["record"].(interface{ RawJSONObject() (map[string]any, int) }); !wrapped {
 			t.Fatalf("expected RawSizedJSONObject wrapper on %s, got %T", tc.rawArgs, rawInMem["record"])
 		}
