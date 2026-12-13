@@ -488,3 +488,85 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 		}
 	})
 }
+
+func TestNativeQual_CommandPythonInterpreterFlags(t *testing.T) {
+	svc := newNativeQualService(t, t.TempDir())
+	boundary := newCommandStreamsBoundary(t)
+	runner := toolhost.NewCommandPythonBridge(svc, boundary, new(toolexecution.Secrets), pythonhttp.HTTPAuthority{})
+
+	t.Setenv("VIRTUAL_ENV", "")
+
+	cases := []struct {
+		name       string
+		command    string
+		wantStdout string
+	}{
+		{
+			name:       "default optimize 0 and debug true",
+			command:    `python3 -c "import sys; print(sys.flags.optimize, __debug__)"`,
+			wantStdout: "0 True\n",
+		},
+		{
+			name:       "-O sets optimize 1 and debug false",
+			command:    `python3 -O -c "import sys; print(sys.flags.optimize, __debug__)"`,
+			wantStdout: "1 False\n",
+		},
+		{
+			name:       "-OO sets optimize 2 and strips docstrings",
+			command:    "python3 -OO -c 'import sys\ndef f():\n    \"doc\"\nprint(sys.flags.optimize, __debug__, f.__doc__)'",
+			wantStdout: "2 False None\n",
+		},
+		{
+			name:       "combined -uO sets optimize 1 and debug false",
+			command:    `python3 -uO -c "import sys; print(sys.flags.optimize, __debug__)"`,
+			wantStdout: "1 False\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fix := programtest.New(t, programtest.Options{})
+			fix.Runtime.PortablePython = runner
+			raw, err := fix.Call(t, t.Context(), tc.command)
+			testutil.FailErr(t, "run "+tc.name, err)
+			var outcome command.ProgramOutcome
+			testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(raw), &outcome))
+			if outcome.Status != 0 || outcome.StopCode != "" {
+				t.Fatalf("unexpected outcome: %+v", outcome)
+			}
+			if outcome.Stdout != tc.wantStdout {
+				t.Fatalf("stdout = %q, want %q", outcome.Stdout, tc.wantStdout)
+			}
+			if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" {
+				t.Fatalf("expected bundled runtime fact, got %+v", outcome.PythonRuntimes)
+			}
+		})
+	}
+
+	t.Run("extensionless session-scratch script preserves flag-shaped program args", func(t *testing.T) {
+		fix := programtest.New(t, programtest.Options{})
+		fix.Runtime.PortablePython = runner
+		scratchDir := t.TempDir()
+		scriptPath := filepath.Join(scratchDir, "mytool")
+		scriptBody := "import sys\nprint(sys.flags.optimize, __debug__, '|'.join(sys.argv[1:]))\n"
+		testutil.FailErr(t, "write extensionless scratch script", os.WriteFile(scriptPath, []byte(scriptBody), 0o600))
+		fix.Configure = func(tc *tools.ToolContext) {
+			tc.Host.SessionScratchDir = scratchDir
+		}
+
+		raw, err := fix.Call(t, t.Context(), fmt.Sprintf("python3 -O %q -O --version -c foo", scriptPath))
+		testutil.FailErr(t, "run extensionless scratch script", err)
+		var outcome command.ProgramOutcome
+		testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(raw), &outcome))
+		if outcome.Status != 0 || outcome.StopCode != "" {
+			t.Fatalf("unexpected outcome: %+v", outcome)
+		}
+		want := "1 False -O|--version|-c|foo\n"
+		if outcome.Stdout != want {
+			t.Fatalf("stdout = %q, want %q", outcome.Stdout, want)
+		}
+		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" {
+			t.Fatalf("expected bundled runtime fact, got %+v", outcome.PythonRuntimes)
+		}
+	})
+}

@@ -3,10 +3,12 @@ package native_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -171,5 +173,56 @@ func TestVerifyWholeProgramVerdictPreservesEarlierNonzeroExecution(t *testing.T)
 	child := result.NonzeroExecutions[0]
 	if child.StatusCode == nil || *child.StatusCode != 7 || !child.OwnerInvoked || child.ExecutionID == "" || child.SourceUnitID != "submitted" || len(child.Outputs) == 0 {
 		t.Fatalf("earlier execution evidence = %+v", child)
+	}
+}
+
+func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
+	f := programtest.New(t, programtest.Options{Tools: []string{"verify"}})
+	store := settings.NewVerifyStore(t.TempDir())
+	marker := filepath.Join(f.Dir, "ran.txt")
+	recipeCmd := "printf ran > " + marker
+
+	// 1. Declare initial recipe with explicit python_runtime: bundled.
+	testutil.FailErr(t, "save initial recipe", store.SaveProject(f.Dir, settings.VerifyConfig{
+		Test:          recipeCmd,
+		PythonRuntime: command.PythonRuntimeBundled,
+	}))
+
+	tool := &native.VerifyTool{
+		Programs: f.Runtime,
+		DeclaredRecipe: func(projectDir string) (string, string) {
+			cfg, err := store.Load(projectDir)
+			if err != nil {
+				return "", ""
+			}
+			return cfg.Test, cfg.EffectivePythonRuntime()
+		},
+	}
+
+	// 2. While awaiting approval, mutate verify.yaml so test is unchanged and
+	// ONLY python_runtime changes from bundled to path.
+	testutil.FailErr(t, "mutate verify.yaml python_runtime only", store.SaveProject(f.Dir, settings.VerifyConfig{
+		Test:          recipeCmd,
+		PythonRuntime: command.PythonRuntimePath,
+	}))
+
+	// 3. Resume approval with the prior admission-bound RequestedArgs (which
+	// bound both the command and python_runtime=bundled).
+	f.Configure = func(tc *tools.ToolContext) {
+		tc.Effects.RequestedArgs = map[string]any{
+			"command":        recipeCmd,
+			"python_runtime": command.PythonRuntimeBundled,
+		}
+	}
+	_, err := f.Invoke(t, t.Context(), "verify", map[string]any{}, tool.Run)
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != "COMMAND_OPERAND_INVALID" || !reject.BeforeEffect {
+		t.Fatalf("expected before-effect COMMAND_OPERAND_INVALID on selector-only drift, got %v", err)
+	}
+	if len(f.Programs(t)) != 0 {
+		t.Fatalf("expected zero programs started on selector drift, got %v", f.Programs(t))
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatalf("selector-only drift caused side effect: marker stat err=%v", statErr)
 	}
 }
