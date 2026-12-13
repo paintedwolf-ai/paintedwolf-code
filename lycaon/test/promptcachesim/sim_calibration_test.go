@@ -567,8 +567,8 @@ func TestAutomaticPrefixLocalKVAndUnpricedReporting(t *testing.T) {
 	badAnthropic := `{"model":"claude-sonnet-4-5","messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"x","signature":"s","cache_control":{"type":"ephemeral","ttl":"5m"}}]}]}`
 	pBad, err := sim.ParseAnthropicRequest([]byte(badAnthropic), anthropicProfile(), counter, sim.ParseOptions{})
 	testutil.FailErr(t, "parse blocking violation", err)
-	resBad, err := eng.Simulate(sim.SimRequest{Namespace: nsFW, Profile: anthropicProfile(), Counter: counter, Parsed: pBad})
-	if !errors.Is(err, sim.ErrWireViolation) || !resBad.Rejected {
-		t.Fatalf("expected ErrWireViolation + Rejected, got err=%v rejected=%v", err, resBad.Rejected)
+	resBad, err := eng.Simulate(sim.SimRequest{Namespace: sim.Namespace{RouteID: "anthropic", Model: "claude-sonnet-4-5"}, Profile: anthropicProfile(), Counter: counter, Parsed: pBad})
+	if !errors.Is(err, sim.ErrWireViolation) || resBad == nil || !resBad.Rejected {
+		t.Fatalf("expected ErrWireViolation + Rejected, got err=%v res=%+v", err, resBad)
 	}
 }
