@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
@@ -95,8 +96,15 @@ func (c *testPreviewController) disposeSession(ctx context.Context, sessionID st
 func startRealPreviewListener(t *testing.T, sessionID, dir string) *pythonadmission.PreviewListener {
 	t.Helper()
 	store := pythondocuments.NewHostDocumentStore([]pythondocuments.HostRootConfig{{ID: "ws", Dir: dir}}, nil, nil)
-	overlay := pythondocuments.NewOverlayAdapter(store, []pythondocuments.RootSpec{{ID: "ws", Label: "ws", Default: true}}, nil)
-	obs := pythonadmission.NewAdmissionObserver(pythonadmission.Policy{}, nil)
+	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+		ExecutionID: "exec-" + sessionID,
+		Store:       store,
+		Roots:       []pythondocuments.RootSpec{{ID: "ws", Label: "ws", Default: true}},
+	})
+	obs := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
+		ExecutionID: "exec-" + sessionID,
+		CallID:      "call-" + sessionID,
+	})
 	pl, err := pythonadmission.StartPreviewListener(t.Context(), pythonadmission.PreviewConfig{
 		ExecutionID: "exec-" + sessionID,
 		SessionID:   sessionID,
@@ -115,6 +123,7 @@ func TestPythonPreviewSessionScopedListOutputStopAndTeardown(t *testing.T) {
 	t.Parallel()
 	wsDir := t.TempDir()
 	testutil.FailErr(t, "write preview index.html", os.WriteFile(filepath.Join(wsDir, "index.html"), []byte("<h1>preview-owned</h1>"), 0o644))
+	client := &http.Client{Timeout: 2 * time.Second}
 
 	previews := &testPreviewController{}
 	ctrl := processcontrol.New(nil, nil, nil, nil, nil)
@@ -141,7 +150,7 @@ func TestPythonPreviewSessionScopedListOutputStopAndTeardown(t *testing.T) {
 	if _, err := ctrl.StopBackgroundProcess("sess-other", jobID); err == nil {
 		t.Fatal("expected cross-session stop to fail")
 	}
-	httpResp, err := http.Get("http://" + addr + "/index.html")
+	httpResp, err := client.Get("http://" + addr + "/index.html")
 	testutil.FailErr(t, "GET preview after rejected cross-session stop", err)
 	body, err := io.ReadAll(httpResp.Body)
 	_ = httpResp.Body.Close()
@@ -161,7 +170,7 @@ func TestPythonPreviewSessionScopedListOutputStopAndTeardown(t *testing.T) {
 	if _, err := ctrl.StopBackgroundProcess("sess-owner", jobID); err == nil {
 		t.Fatal("expected repeated stop to fail")
 	}
-	if staleResp, getErr := http.Get("http://" + addr + "/index.html"); getErr == nil {
+	if staleResp, getErr := client.Get("http://" + addr + "/index.html"); getErr == nil {
 		_ = staleResp.Body.Close()
 		t.Fatalf("expected preview listener on %s closed after stop", addr)
 	}
@@ -174,11 +183,11 @@ func TestPythonPreviewSessionScopedListOutputStopAndTeardown(t *testing.T) {
 	if after := ctrl.ListBackgroundProcesses(t.Context(), "sess-teardown"); len(after) != 0 {
 		t.Fatalf("teardown preview remained listed: %+v", after)
 	}
-	if staleResp, getErr := http.Get("http://" + teardownPL.Address() + "/index.html"); getErr == nil {
+	if staleResp, getErr := client.Get("http://" + teardownPL.Address() + "/index.html"); getErr == nil {
 		_ = staleResp.Body.Close()
 		t.Fatalf("expected disposed session listener closed")
 	}
-	keeperResp, err := http.Get("http://" + keeperPL.Address() + "/index.html")
+	keeperResp, err := client.Get("http://" + keeperPL.Address() + "/index.html")
 	testutil.FailErr(t, "GET unaffected keeper preview", err)
 	_ = keeperResp.Body.Close()
 	if keeperResp.StatusCode != http.StatusOK {
@@ -234,7 +243,8 @@ func TestPythonPreviewStopPreservesOperationalErrorsAndCommandStopSchema(t *test
 	if decoded.Handle != jobID || !decoded.StopRequested || decoded.Running {
 		t.Fatalf("unexpected command_stop result: %+v", decoded)
 	}
-	if staleResp, getErr := http.Get("http://" + addr + "/index.html"); getErr == nil {
+	client := &http.Client{Timeout: 2 * time.Second}
+	if staleResp, getErr := client.Get("http://" + addr + "/index.html"); getErr == nil {
 		_ = staleResp.Body.Close()
 		t.Fatalf("expected preview listener on %s closed after command_stop", addr)
 	}
