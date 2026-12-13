@@ -35,9 +35,8 @@ func TestNativeReadRepairsDeletedAndTamperedResultViewAfterRestart(t *testing.T)
 	}, projectID)
 	testutil.FailErr(t, "create coordinator session", err)
 	workerSess, err := sqlStore.Sessions.Create(t.Context(), api.CreateSessionRequest{
-		Posture:         api.SessionPostureBuild,
-		ProjectID:       projectID,
-		ParentSessionID: sess.ID,
+		Posture:   api.SessionPostureBuild,
+		ProjectID: projectID,
 	}, projectID)
 	testutil.FailErr(t, "create worker session", err)
 

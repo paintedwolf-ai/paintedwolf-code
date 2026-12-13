@@ -79,6 +79,7 @@ func InjectOutputView(content string, meta OutputViewMetadata) string {
 	if err := decoder.Decode(&obj); err != nil {
 		return content
 	}
+	delete(obj, "wire_spill_path")
 	obj["output_path"] = outputPath
 	if meta.Representation != "" {
 		obj["output_representation"] = meta.Representation

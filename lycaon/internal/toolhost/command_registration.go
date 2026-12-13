@@ -117,6 +117,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		resolvedArgs["script"] = guestScript
 	}
 
+	preparePythonOutputDir(ctx, &tc)
 	req := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
 	req.RawArgs = resolvedArgs
 
@@ -326,14 +327,7 @@ func buildPortablePythonRequest(
 		AllowNetworkEgress: allowedEffects.Allows(pyEffectNetwork),
 		AllowExternalExec:  allowedEffects.Allows(pyEffectExternalExec),
 	}
-	if tc.Host.SessionOutputViews != nil && strings.TrimSpace(tc.Host.SessionOutputDir) != "" {
-		if err := tc.Host.SessionOutputViews.EnsureSessionViews(ctx, tc.Identity.SessionID, tc.Host.SessionOutputDir); err != nil {
-			// Withhold the @output mount and its environment binding when view
-			// verification/repair fails so the Python guest cannot consume
-			// unverified or stale files, while preserving unaffected workspace reads.
-			tc.Host.SessionOutputDir = ""
-		}
-	}
+	preparePythonOutputDir(ctx, &tc)
 	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, readOnly)
 
 	var mutationDoor pythondocuments.MutationDoor
@@ -359,6 +353,18 @@ func buildPortablePythonRequest(
 		RootSpecs:          rootSpecs,
 		Editor:             editorBridge,
 		MutationDoor:       mutationDoor,
+	}
+}
+
+func preparePythonOutputDir(ctx context.Context, tc *tools.ToolContext) {
+	if tc == nil || tc.Host.SessionOutputViews == nil || strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
+		return
+	}
+	if err := tc.Host.SessionOutputViews.EnsureSessionViews(ctx, tc.Identity.SessionID, tc.Host.SessionOutputDir); err != nil {
+		// Withhold the @output mount and its environment binding when view
+		// verification/repair fails so the Python guest cannot consume
+		// unverified or stale files, while preserving unaffected workspace reads.
+		tc.Host.SessionOutputDir = ""
 	}
 }
 

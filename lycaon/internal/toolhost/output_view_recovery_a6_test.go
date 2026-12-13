@@ -85,14 +85,16 @@ func TestOutputViewsWithholdPythonMountOnRepairFailure(t *testing.T) {
 			SessionOutputViews: failingOutputViewRepairer{err: errors.New("repair db offline")},
 		},
 	}
+	preparePythonOutputDir(t.Context(), &tc)
 	pyReq := buildPortablePythonRequest(t.Context(), nil, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
 	for _, root := range pyReq.Roots {
 		if root.ID == projectroot.VirtualOutputLabel {
 			t.Fatalf("expected @output root to be withheld on EnsureSessionViews failure, got %+v", pyReq.Roots)
 		}
 	}
-	if _, exposed := pyReq.Environment[projectroot.VirtualOutputLabel]; exposed {
-		t.Fatalf("expected output env var to be withheld on EnsureSessionViews failure, got %+v", pyReq.Environment)
+	env := buildPythonFolderEnv(tc)
+	if _, exposed := env[projectroot.VirtualOutputLabel]; exposed {
+		t.Fatalf("expected output env var to be withheld on EnsureSessionViews failure, got %+v", env)
 	}
 	foundWorkspace := false
 	for _, root := range pyReq.Roots {

@@ -138,7 +138,7 @@ func TestOutputViewsA6ShortenedJSONTextCappedPagedAndSurfaces(t *testing.T) {
 
 	// 5. No file readers + recall offered: full handle (<=256 KiB) advertises handle recovery; >256 KiB does NOT.
 	recallOnlyCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"recall"}))
-	smallWithHandle := "[evidence:read#1]\n" + strings.Repeat("x", 1024)
+	smallWithHandle := "[read#1]\n" + strings.Repeat("x", 1024)
 	gotHandleFull := loop.Tools.truncateToolResultForSessionWithMeta(
 		recallOnlyCtx, "read",
 		toolResultStorageProjection{content: smallWithHandle}, smallWithHandle,
@@ -149,7 +149,7 @@ func TestOutputViewsA6ShortenedJSONTextCappedPagedAndSurfaces(t *testing.T) {
 		t.Fatalf("expected full handle recovery on recall-only turn, got %q", gotHandleFull.content)
 	}
 
-	largeWithHandle := "[evidence:read#2]\n" + strings.Repeat("y", evidence.EvidenceCaptureBodyCapBytes+4096)
+	largeWithHandle := "[read#2]\n" + strings.Repeat("y", evidence.EvidenceCaptureBodyCapBytes+4096)
 	gotHandleBounded := loop.Tools.truncateToolResultForSessionWithMeta(
 		recallOnlyCtx, "read",
 		toolResultStorageProjection{content: largeWithHandle}, largeWithHandle,
@@ -242,7 +242,7 @@ func TestOutputViewsA6MandatoryRefusalRedactionAndBinaryMetadata(t *testing.T) {
 	gotBinary := loop.Tools.truncateToolResultForSessionWithMeta(
 		cmdCtx, "capture_page",
 		toolResultStorageProjection{content: string(binaryMeta)}, string(binaryMeta),
-		256, 64<<10, sess,
+		512, 64<<10, sess,
 		toolOutputFitMeta{toolCallID: "call-bin", occurrenceKey: "occ-bin", sessionOutputDir: outputDir},
 	)
 	_, bodyJSON, _, ok := hostmarker.SplitToolJSONBody(gotBinary.content)
