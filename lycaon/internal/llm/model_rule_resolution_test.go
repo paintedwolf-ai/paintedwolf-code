@@ -228,6 +228,10 @@ func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
 	// 4. Context window via ResolveTrueWindow with a known Registry provider declaring none.
 	reg := newTestRegistry()
 	reg.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
+		Providers: map[string]modelcall.Provider{
+			"openai-direct": &captureProvider{id: "openai-direct"},
+			"fireworks-1":   &captureProvider{id: "fireworks-1"},
+		},
 		Entries: map[string]CatalogEntry{
 			"openai-direct": {ID: "openai-direct", Kind: "openai", ModelIDNamespace: modelinfo.ModelIDNamespaceNone},
 			"fireworks-1":   {ID: "fireworks-1", Kind: "fireworks", ModelIDNamespace: modelinfo.ModelIDNamespaceFireworksAccount},

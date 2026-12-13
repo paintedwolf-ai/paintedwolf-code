@@ -486,6 +486,7 @@ providers:
     models: []
     http_retry_profile: local-runtime
     prompt_cache_profile: local
+    model_id_namespace: vendor_slash
 
   - id: azure
     kind: azure

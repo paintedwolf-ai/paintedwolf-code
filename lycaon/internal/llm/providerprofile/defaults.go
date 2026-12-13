@@ -41,12 +41,14 @@ func OpenAI() Profile {
 		// Chat-completions tool messages take text parts only.
 		ToolResultImages:         ToolResultImagesUserTurn,
 		OmitToolsWhenNotCallable: true,
+		ModelIDNamespace:         modelinfo.ModelIDNamespaceVendorSlash,
 	}
 }
 
 func OpenAIVendor() Profile {
 	profile := OpenAI()
 	profile.ReasoningEffortOff = OpenAIReasoningEffortOff
+	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
 	return profile
 }
 
@@ -103,6 +105,7 @@ func Gemini() Profile {
 	profile.GoogleThoughtSignatures = true
 	profile.SystemPreambleOnly = true
 	profile.Discovery = DiscoveryGemini
+	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
 	return profile
 }
 
@@ -117,6 +120,7 @@ func Scaleway() Profile {
 	profile := OpenAI()
 	profile.ReasoningEffortOff = OpenAIReasoningEffortOff
 	profile.ReasoningWire = ReasoningWireContent
+	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
 	return profile
 }
 
@@ -124,6 +128,7 @@ func Mistral() Profile {
 	profile := OpenAI()
 	profile.DiscoveryProfile = discovery.MistralProfile()
 	profile.ToolCallID = ToolCallIDAlphanumeric9
+	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
 	return profile
 }
 
@@ -149,6 +154,7 @@ func Vertex() Profile {
 	profile := OpenAI()
 	profile.SystemPreambleOnly = true
 	profile.Discovery = DiscoveryVertex
+	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
 	return profile
 }
 
@@ -175,12 +181,14 @@ func Azure() Profile {
 func Lmstudio() Profile {
 	profile := OpenAI()
 	profile.Discovery = DiscoveryLMStudio
+	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
 	return LocalInference(profile)
 }
 
 func Omlx() Profile {
 	profile := OpenAI()
 	profile.Discovery = DiscoveryOMLX
+	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
 	return LocalInference(profile)
 }
 
