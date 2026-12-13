@@ -132,9 +132,6 @@ func renderGo(e EnumDef) ([]byte, error) {
 		b.WriteString("\t}\n")
 		b.WriteString("}\n")
 	}
-	if err := renderGoGroups(&b, e); err != nil {
-		return nil, err
-	}
 	if e.StateMachine != nil {
 		renderGoStateMachine(&b, e)
 	}
