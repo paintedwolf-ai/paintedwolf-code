@@ -147,21 +147,32 @@ func (e *Metadata) projectRecallMeta(ctx context.Context, meta tools.ToolMeta, f
 		if op == "" {
 			continue
 		}
+		if _, retired := toolcontract.Retired(op); retired {
+			// Retired operations are intentionally absent from modern profiles'
+			// tools maps; explicit profile deny_tools and runtime denies are
+			// already recorded in pol.OperationDenies. If a legacy profile
+			// granted the retired op in tools, still honor active listing denial.
+			if pol.OperationGrants[op] {
+				opDecision, err := tools.EvaluateListVisible(ctx, e.policy, platform.PolicyContext{
+					ProfileID:  filter.ProfileID,
+					ToolAccess: filter.ToolAccess,
+					ToolName:   op,
+				})
+				if err != nil || opDecision == nil || !opDecision.Allowed {
+					opDenies[op] = true
+					delete(opGrants, op)
+				}
+			}
+			continue
+		}
 		opDecision, err := tools.EvaluateListVisible(ctx, e.policy, platform.PolicyContext{
 			ProfileID:  filter.ProfileID,
 			ToolAccess: filter.ToolAccess,
 			ToolName:   op,
 		})
-		if err != nil || (opDecision != nil && opDecision.Blocked) {
+		if err != nil || opDecision == nil || !opDecision.Allowed || opDecision.Deferred {
 			opDenies[op] = true
 			delete(opGrants, op)
-			continue
-		}
-		if _, retired := toolcontract.Retired(op); !retired {
-			if opDecision == nil || !opDecision.Allowed || opDecision.Deferred {
-				opDenies[op] = true
-				delete(opGrants, op)
-			}
 		}
 	}
 

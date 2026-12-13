@@ -154,6 +154,9 @@ func TestProductionExecutorRecallAuthorityListingTurnAndSchemaLossReplay(t *test
 			if slices.Contains(listed[0].RecallViews, "scan.findings") {
 				t.Fatalf("excluded scan.findings leaked into RecallViews: %v", listed[0].RecallViews)
 			}
+			if !slices.Contains(listed[0].RecallViews, "scan.summary") {
+				t.Fatalf("expected scan.summary in RecallViews, got %v", listed[0].RecallViews)
+			}
 			tctx := buildTurnContextFromListing("sess-2", tc.profileID, listed)
 
 			// Allowed view succeeds through production executor.
