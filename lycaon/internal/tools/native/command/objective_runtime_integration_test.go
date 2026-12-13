@@ -145,10 +145,11 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 }
 
 func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
-	const cmdSrc = "cat check.txt"
+	// sleep 0 is a native ProgramRuntime operation that records a real child
+	// execution in invocation_program_executions on both macOS and AppArmor Linux.
+	const cmdSrc = "sleep 0"
 
 	f := programtest.New(t, programtest.Options{Tools: []string{"command", "verify"}})
-	testutil.FailErr(t, "seed check target", os.WriteFile(filepath.Join(f.Dir, "check.txt"), []byte("ok\n"), 0o600))
 	store := progress.NewSQLStore(f.Database)
 	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
 	rev, rootDigest := sourceledger.VerificationState(t.Context(), ledger.Inventory, f.Dir)
