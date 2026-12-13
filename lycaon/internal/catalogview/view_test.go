@@ -479,3 +479,65 @@ func TestCacheClearDropsEveryView(t *testing.T) {
 		t.Fatalf("builds = %d, want a fresh build after clear", cache.BuildCount())
 	}
 }
+
+func TestLegacyRecallOverlayPassesCatalogViewBuild(t *testing.T) {
+	root := configlayout.FindModuleRoot()
+	stock, err := extpacks.DiscoverStockContent()
+	testutil.FailErr(t, "DiscoverStockContent", err)
+
+	dir := t.TempDir()
+	writePack(t, dir, "legacy-scan-overlay", "acme/legacy-scan-overlay", map[string]string{
+		"tools/profiles/legacy_scan_reader.yaml": strings.Join([]string{
+			"id: legacy_scan_reader",
+			"tools:",
+			"  scan_summary: sticky",
+			"  scan_query: sticky",
+			"deny_tools:",
+			"  - scan_query",
+		}, "\n") + "\n",
+	})
+	overlay := inventoryPack(t, filepath.Join(dir, "legacy-scan-overlay"), "acme/legacy-scan-overlay")
+	packs := append(append([]extpacks.PackContent(nil), stock...), overlay)
+	desired := extpacks.EmptyDesired()
+	desired.Packs = []extpacks.DesiredPack{{ID: "acme/legacy-scan-overlay"}}
+	eff := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
+		Packs:   packs,
+		Desired: desired,
+	})
+	view, err := catalogview.Build(t.Context(), root, eff)
+	testutil.FailErr(t, "Build with legacy scan overlay", err)
+
+	var found *sandbox.ToolProfile
+	for i := range view.ToolProfiles {
+		if view.ToolProfiles[i].ID == "legacy_scan_reader" {
+			found = &view.ToolProfiles[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("expected legacy_scan_reader profile in built catalog view")
+	}
+	if found.ToolAllowed("scan_summary") || found.ToolAllowed("scan_query") {
+		t.Fatalf("retired scan names must not remain callable: tools=%v", found.Tools)
+	}
+	if !found.RecallRecordOnlyProjection() || !found.RecallViewAllowed("scan.summary") || found.RecallViewAllowed("scan.findings") {
+		t.Fatalf("unexpected translated view reach: recordOnly=%v grants=%v denies=%v",
+			found.RecallRecordOnlyProjection(), found.RecallViewGrants, found.RecallViewDenies)
+	}
+
+	// Non-recall retired names (like handoff_health) remain rejected by catalogview.Build.
+	badDir := t.TempDir()
+	writePack(t, badDir, "bad-retired", "acme/bad-retired", map[string]string{
+		"tools/profiles/bad_retired.yaml": "id: bad_retired\ntools:\n  handoff_health: sticky\n",
+	})
+	badPack := inventoryPack(t, filepath.Join(badDir, "bad-retired"), "acme/bad-retired")
+	badDesired := extpacks.EmptyDesired()
+	badDesired.Packs = []extpacks.DesiredPack{{ID: "acme/bad-retired"}}
+	badEff := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
+		Packs:   append(append([]extpacks.PackContent(nil), stock...), badPack),
+		Desired: badDesired,
+	})
+	if _, err := catalogview.Build(t.Context(), root, badEff); err == nil || !strings.Contains(err.Error(), "handoff_health") {
+		t.Fatalf("expected non-recall retired tool handoff_health to fail Build, got %v", err)
+	}
+}

@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -171,6 +172,10 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 	refreshed.Turn.WorkflowRunID = base.Turn.WorkflowRunID
 	refreshed.Turn.TurnToolPlan = base.Turn.TurnToolPlan
 	refreshed.Turn.TurnPrograms = base.Turn.TurnPrograms
+	refreshed.Turn.RecallViewGrants = maps.Clone(base.Turn.RecallViewGrants)
+	refreshed.Turn.RecallViewDenies = maps.Clone(base.Turn.RecallViewDenies)
+	refreshed.Turn.RecallRecordOnly = base.Turn.RecallRecordOnly
+	refreshed.Turn.RecallExplicitlyDenied = base.Turn.RecallExplicitlyDenied
 	refreshed.Turn.TurnOfferedToolNames = slices.Clone(base.Turn.TurnOfferedToolNames)
 	refreshed.Turn.TurnOfferedToolSchemas = base.Turn.TurnOfferedToolSchemas
 	refreshed.Turn.Reader = base.Turn.Reader
@@ -282,6 +287,10 @@ func (l *toolBatch) executeToolCallsInTurn(
 	if st != nil {
 		baseToolCtx.Turn.TurnToolPlan = st.turnToolPlan
 		baseToolCtx.Turn.TurnPrograms = st.turnPrograms
+		baseToolCtx.Turn.RecallViewGrants = maps.Clone(st.recallViewGrants)
+		baseToolCtx.Turn.RecallViewDenies = maps.Clone(st.recallViewDenies)
+		baseToolCtx.Turn.RecallRecordOnly = st.recallRecordOnly
+		baseToolCtx.Turn.RecallExplicitlyDenied = st.recallExplicitlyDenied
 		baseToolCtx.Turn.TurnOfferedToolNames = slices.Clone(st.offeredToolNames)
 		baseToolCtx.Turn.TurnOfferedToolSchemas = st.offeredToolSchemas
 		baseToolCtx.Turn.Reader = st.reader

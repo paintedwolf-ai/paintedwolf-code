@@ -41,9 +41,10 @@ func recallToolContextFrom(ctx context.Context) (tools.ToolContext, bool) {
 }
 
 // TurnReachRecordAuthorizer derives fail-closed per-view authorization from
-// the turn's frozen tool reach. Only operations currently Callable on the turn
-// are admitted; Absent, rootless-denied, profile-denied, and unloaded Loadable
-// operations remain denied. Generic recall permission never widens view reach.
+// the turn's frozen tool reach and translated legacy recall policy. Only
+// views authorized by ResolveRecordSurface (or Callable operations when no
+// translated policy is attached) are admitted; Absent, rootless-denied,
+// profile-denied, and unloaded Loadable operations remain denied.
 func TurnReachRecordAuthorizer(reg *recall.RecordRegistry) recall.RecordAuthorizer {
 	return func(ctx context.Context, _ recall.Caller, view string) bool {
 		if reg == nil {
@@ -53,15 +54,37 @@ func TurnReachRecordAuthorizer(reg *recall.RecordRegistry) recall.RecordAuthoriz
 		if !ok || op == "" {
 			return false
 		}
+		tctx, hasCtx := recallToolContextFrom(ctx)
+		if hasCtx && tctx.Turn.RecallExplicitlyDenied {
+			return false
+		}
 		reach := toolreach.FromContext(ctx)
-		if !reach.Known() {
-			tctx, hasCtx := recallToolContextFrom(ctx)
-			if !hasCtx {
-				return false
-			}
+		if !reach.Known() && hasCtx {
 			if len(tctx.Turn.TurnOfferedToolNames) > 0 || tctx.Turn.TurnToolPlan.Compiled() || len(tctx.Turn.TurnOfferedToolSchemas) > 0 {
 				reach = tools.TurnReach(tctx)
 			}
+		}
+		if hasCtx && (len(tctx.Turn.RecallViewGrants) > 0 || len(tctx.Turn.RecallViewDenies) > 0 || tctx.Turn.RecallRecordOnly) {
+			if reach.Known() && reach.Status(recall.ToolName) != toolreach.Callable {
+				return false
+			}
+			in := recall.RecordPolicyInput{
+				RecallAllowed:          !tctx.Turn.RecallRecordOnly && (!reach.Known() || reach.Status(recall.ToolName) == toolreach.Callable),
+				RecallExplicitlyDenied: tctx.Turn.RecallExplicitlyDenied,
+				ViewGrants:             tctx.Turn.RecallViewGrants,
+				ViewDenies:             tctx.Turn.RecallViewDenies,
+			}
+			if reach.Known() {
+				opGrants := make(map[string]bool)
+				for _, viewOp := range reg.RegisteredViewOperations() {
+					if viewOp != "" && reach.Status(viewOp) == toolreach.Callable {
+						opGrants[viewOp] = true
+					}
+				}
+				in.OperationGrants = opGrants
+			}
+			decision := recall.ResolveRecordSurface(reg, in)
+			return decision.AuthorizedViews[view]
 		}
 		if !reach.Known() {
 			return false

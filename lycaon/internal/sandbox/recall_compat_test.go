@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -119,4 +120,118 @@ deny_tools:
 			t.Fatalf("unexpected view policy: grants=%v denies=%v", p.RecallViewGrants, p.RecallViewDenies)
 		}
 	})
+
+	t.Run("denied sticky legacy reader does not make surviving deferred grant sticky", func(t *testing.T) {
+		raw := []byte(`
+id: legacy_sticky_denied_deferred_survives
+tools:
+  scan_summary: sticky
+  scan_query: true
+deny_tools:
+  - scan_summary
+`)
+		p, err := parseToolProfileWithLiveCheck(raw, scopes, allLegacyRetired)
+		testutil.FailErr(t, "parse legacy_sticky_denied_deferred_survives", err)
+		if !p.ToolAllowed("recall") || !p.RecallRecordOnlyProjection() {
+			t.Fatalf("expected record-only recall for surviving scan.findings: tools=%v recordOnly=%v",
+				p.Tools, p.RecallRecordOnlyProjection())
+		}
+		if p.ToolSticky("recall") {
+			t.Fatal("denied sticky scan_summary must not make surviving deferred scan_query sticky")
+		}
+		if !p.ToolDeferred("recall") {
+			t.Fatal("surviving deferred scan_query must keep recall deferred")
+		}
+		if !p.ToolSticky("request_tools") {
+			t.Fatal("deferred recall entry point must keep request_tools sticky")
+		}
+		if p.RecallViewAllowed("scan.summary") || !p.RecallViewAllowed("scan.findings") {
+			t.Fatalf("unexpected view reach: grants=%v denies=%v", p.RecallViewGrants, p.RecallViewDenies)
+		}
+	})
+}
+
+func TestBoundaryRecallPolicyIsolatesProjectsSharingProfileID(t *testing.T) {
+	scopes := PathScopeRegistry{}
+	allLegacyRetired := func(name string) bool {
+		_, isLegacy := LegacyRecallReaderView(name)
+		return !isLegacy
+	}
+	baseProf, err := parseToolProfileWithLiveCheck([]byte(`
+id: worker_readonly
+tools:
+  read: sticky
+`), scopes, allLegacyRetired)
+	testutil.FailErr(t, "parse base", err)
+
+	projAProf, err := parseToolProfileWithLiveCheck([]byte(`
+id: worker_readonly
+tools:
+  scan_summary: sticky
+`), scopes, allLegacyRetired)
+	testutil.FailErr(t, "parse project A", err)
+
+	projBProf, err := parseToolProfileWithLiveCheck([]byte(`
+id: worker_readonly
+tools:
+  recall: sticky
+  scan_summary: sticky
+  scan_query: sticky
+deny_tools:
+  - scan_summary
+`), scopes, allLegacyRetired)
+	testutil.FailErr(t, "parse project B", err)
+
+	projCProf, err := parseToolProfileWithLiveCheck([]byte(`
+id: worker_readonly
+tools:
+  scan_summary: sticky
+deny_tools:
+  - recall
+`), scopes, allLegacyRetired)
+	testutil.FailErr(t, "parse project C", err)
+
+	boundary := NewBoundary(Config{}, []ToolProfile{baseProf})
+	boundary.SetProfileSource(func(_ context.Context, sessionID string) []ToolProfile {
+		switch sessionID {
+		case "sess-project-a":
+			return []ToolProfile{projAProf}
+		case "sess-project-b":
+			return []ToolProfile{projBProf}
+		case "sess-project-c":
+			return []ToolProfile{projCProf}
+		default:
+			return nil
+		}
+	})
+
+	ctxA := WithSessionID(context.Background(), "sess-project-a")
+	ctxB := WithSessionID(context.Background(), "sess-project-b")
+	ctxC := WithSessionID(context.Background(), "sess-project-c")
+
+	if !boundary.RecallRecordOnly(ctxA, "worker_readonly") {
+		t.Fatal("project A must resolve record-only recall")
+	}
+	if boundary.RecallRecordOnly(ctxB, "worker_readonly") {
+		t.Fatal("project B must resolve general recall, not record-only")
+	}
+	if boundary.RecallRecordOnly(ctxC, "worker_readonly") {
+		t.Fatal("project C with denied recall must not resolve record-only")
+	}
+
+	grantsA, deniesA, recordOnlyA, deniedA := boundary.RecallViewPolicy(ctxA, "worker_readonly")
+	if !recordOnlyA || deniedA || !grantsA["scan.summary"] || len(deniesA) != 0 {
+		t.Fatalf("unexpected project A policy: grants=%v denies=%v recordOnly=%v denied=%v",
+			grantsA, deniesA, recordOnlyA, deniedA)
+	}
+	grantsB, deniesB, recordOnlyB, deniedB := boundary.RecallViewPolicy(ctxB, "worker_readonly")
+	if recordOnlyB || deniedB || !grantsB["scan.findings"] || !deniesB["scan.summary"] {
+		t.Fatalf("unexpected project B policy: grants=%v denies=%v recordOnly=%v denied=%v",
+			grantsB, deniesB, recordOnlyB, deniedB)
+	}
+	grantsC, _, recordOnlyC, deniedC := boundary.RecallViewPolicy(ctxC, "worker_readonly")
+	if !deniedC || recordOnlyC || len(grantsC) != 0 {
+		t.Fatalf("unexpected project C policy: grants=%v recordOnly=%v denied=%v",
+			grantsC, recordOnlyC, deniedC)
+	}
 }

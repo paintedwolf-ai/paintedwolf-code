@@ -65,7 +65,7 @@ func (e *Metadata) invocationArgsSchema(ctx context.Context, sessionID, tool str
 	if tool == "command" && !e.ProfileCanPark(ctx, filter) {
 		return toolschema.PruneCommandParkSchema(schema)
 	}
-	if tool == recall.ToolName && e.ProfileRecallRecordOnly(filter) {
+	if tool == recall.ToolName && e.ProfileRecallRecordOnly(ctx, filter) {
 		return recall.ProjectRecordOnlySchema(schema)
 	}
 	return schema
@@ -157,7 +157,7 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 			meta.ArgsSchema = toolschema.PruneCommandParkSchema(meta.ArgsSchema)
 		}
 	}
-	if meta.Name == recall.ToolName && e.ProfileRecallRecordOnly(filter) {
+	if meta.Name == recall.ToolName && e.ProfileRecallRecordOnly(ctx, filter) {
 		meta.ArgsSchema = recall.ProjectRecordOnlySchema(meta.ArgsSchema)
 	}
 	return meta
@@ -165,12 +165,35 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 
 // ProfileRecallRecordOnly reports whether the profile projects recall in
 // record-only mode (translated legacy reader views without generic query/history).
-func (e *Metadata) ProfileRecallRecordOnly(filter platform.ToolFilter) bool {
+func (e *Metadata) ProfileRecallRecordOnly(ctx context.Context, filter platform.ToolFilter) bool {
 	if e == nil || e.policy == nil || filter.ProfileID == "" {
 		return false
 	}
-	source, ok := e.policy.(interface{ RecallRecordOnly(string) bool })
-	return ok && source.RecallRecordOnly(filter.ProfileID)
+	if e.listingProfile != nil {
+		ctx = e.listingProfile(ctx, filter.ProfileID)
+	}
+	source, ok := e.policy.(interface {
+		RecallRecordOnly(context.Context, string) bool
+	})
+	return ok && source.RecallRecordOnly(ctx, filter.ProfileID)
+}
+
+// RecallViewPolicy returns the profile's translated recall view grants/denies,
+// record-only flag, and whole-successor denial within the session/project ctx.
+func (e *Metadata) RecallViewPolicy(ctx context.Context, profileID string) (grants, denies map[string]bool, recordOnly, recallDenied bool) {
+	if e == nil || e.policy == nil || profileID == "" {
+		return nil, nil, false, false
+	}
+	if e.listingProfile != nil {
+		ctx = e.listingProfile(ctx, profileID)
+	}
+	source, ok := e.policy.(interface {
+		RecallViewPolicy(context.Context, string) (map[string]bool, map[string]bool, bool, bool)
+	})
+	if !ok {
+		return nil, nil, false, false
+	}
+	return source.RecallViewPolicy(ctx, profileID)
 }
 
 // ProfileCanPark reports whether the request can wait on its originating command.

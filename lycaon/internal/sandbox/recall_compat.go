@@ -87,8 +87,7 @@ func applyLegacyRecallCompatibility(
 ) {
 	tools = make(map[string]bool, len(rawTools))
 	_, generalRecallGranted := rawTools["recall"]
-	legacyGrantSticky := false
-	legacyGrantDeferred := false
+	viewSticky := make(map[string]bool)
 
 	for name, mode := range rawTools {
 		view, isLegacy := LegacyRecallReaderView(name)
@@ -98,9 +97,7 @@ func applyLegacyRecallCompatibility(
 			}
 			viewGrants[view] = true
 			if mode.Sticky {
-				legacyGrantSticky = true
-			} else {
-				legacyGrantDeferred = true
+				viewSticky[view] = true
 			}
 			if !liveCheck(name) {
 				continue
@@ -131,6 +128,7 @@ func applyLegacyRecallCompatibility(
 			}
 			viewDenies[view] = true
 			delete(viewGrants, view)
+			delete(viewSticky, view)
 			if !liveCheck(pattern) {
 				continue
 			}
@@ -142,6 +140,7 @@ func applyLegacyRecallCompatibility(
 					}
 					viewDenies[view] = true
 					delete(viewGrants, view)
+					delete(viewSticky, view)
 				}
 			}
 		}
@@ -156,16 +155,24 @@ func applyLegacyRecallCompatibility(
 	}
 
 	if !generalRecallGranted && len(viewGrants) > 0 {
-		// Restricted profile grants one or more legacy readers without general
-		// recall: offer recall in record-only projection only.
+		// Restricted profile grants one or more surviving legacy readers without
+		// general recall: offer recall in record-only projection only. Stickiness
+		// is computed strictly from surviving (non-denied) views.
 		recordOnly = true
 		tools["recall"] = true
-		if legacyGrantSticky {
+		hasSurvivingSticky := false
+		for view := range viewGrants {
+			if viewSticky[view] {
+				hasSurvivingSticky = true
+				break
+			}
+		}
+		if hasSurvivingSticky {
 			if sticky == nil {
 				sticky = make(map[string]bool)
 			}
 			sticky["recall"] = true
-		} else if legacyGrantDeferred {
+		} else {
 			if deferred == nil {
 				deferred = make(map[string]bool)
 			}
