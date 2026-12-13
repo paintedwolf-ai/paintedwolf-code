@@ -67,16 +67,18 @@ func lastHistoricalSignalBoundary(messages []Message) int {
 }
 
 // lastHistoricalKickBoundary distinguishes host kicks delivered immediately
-// before the triggering user intent of the current Prompt() turn from prior
-// consumed kicks. When the trailing message is a user intent, kicks appended
-// after the preceding assistant or earlier user-intent boundary stay live for
-// first use and expire once the assistant responds or a later user turn arrives.
+// before the triggering user intent of the current undecided turn from prior
+// consumed kicks. When the last meaningful boundary (non-note assistant or
+// user intent) is a user intent, any trailing non-decision signals (such as
+// host guidance or another fresh kick) do not expire kicks delivered after the
+// preceding assistant or earlier user-intent boundary. Those kicks stay live
+// for first use and expire once the assistant responds or a later user turn arrives.
 func lastHistoricalKickBoundary(messages []Message) int {
-	start := len(messages) - 1
-	if start >= 0 && IsUserIntentMessage(messages[start]) {
-		start--
+	lastIdx := lastHistoricalSignalBoundary(messages)
+	if lastIdx < 0 || !IsUserIntentMessage(messages[lastIdx]) {
+		return lastIdx
 	}
-	for i := start; i >= 0; i-- {
+	for i := lastIdx - 1; i >= 0; i-- {
 		isAssistant := messages[i].Role == MessageRoleAssistant && !IsAgentNoteMessage(messages[i])
 		if isAssistant || IsUserIntentMessage(messages[i]) {
 			return i

@@ -86,6 +86,12 @@ func (c *dc06ScriptedClient) reqAt(i int) modelcall.CompletionRequest {
 	return c.reqs[i]
 }
 
+func (c *dc06ScriptedClient) lastReq() modelcall.CompletionRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reqs[len(c.reqs)-1]
+}
+
 type dc06SessionHarness struct {
 	mgr   *session.Host
 	store *store.Repositories
@@ -451,7 +457,7 @@ func runHostContinuation(t *testing.T, h dc06SessionHarness) dc06FittedMetrics {
 	t.Helper()
 	_, err := h.mgr.Submissions.PromptHostTurn(t.Context(), h.sess.ID, store.PromptSubmissionOriginLoopWake, "")
 	testutil.FailErr(t, "PromptHostTurn", err)
-	if len(h.llm.reqs) == 0 {
+	if h.llm.reqCount() == 0 {
 		t.Fatal("no fitted request captured on host continuation")
 	}
 	return dc06FittedMetrics{}
@@ -466,10 +472,11 @@ func runDC06ProgressBranches(t *testing.T, defLimits settings.SessionLimits) map
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, prompt)
 		testutil.FailErr(t, "Prompt "+name, err)
 		idx := captureIdx
-		if idx < 0 || idx >= len(h.llm.reqs) {
-			idx = len(h.llm.reqs) - 1
+		count := h.llm.reqCount()
+		if idx < 0 || idx >= count {
+			idx = count - 1
 		}
-		req := h.llm.reqs[idx]
+		req := h.llm.reqAt(idx)
 		m := inspectDC06Fitted(t, name, req)
 		assertProgressLive(t, h, req, m, wantPending)
 		out[name] = m
@@ -601,7 +608,7 @@ func runDC06KickBranches(t *testing.T, defLimits settings.SessionLimits) map[str
 		_ = runHostContinuation(t, h)
 		_, err = h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Continue after historical kick.")
 		testutil.FailErr(t, "hist next", err)
-		out["historical_kick"] = inspectDC06Fitted(t, "historical_kick", h.llm.reqs[len(h.llm.reqs)-1])
+		out["historical_kick"] = inspectDC06Fitted(t, "historical_kick", h.llm.lastReq())
 	}
 
 	// Mixed historical + live kick: job-1 handled, then job-2 delivered live after assistant turn.
@@ -618,7 +625,7 @@ func runDC06KickBranches(t *testing.T, defLimits settings.SessionLimits) map[str
 		_ = runHostContinuation(t, h)
 		deliverRealWorkerKick(t, h, "job-2", "Host worker digest: second wave.", nil)
 		_ = runHostContinuation(t, h)
-		out["mixed_hist_live_kick"] = inspectDC06Fitted(t, "mixed_hist_live_kick", h.llm.reqs[len(h.llm.reqs)-1])
+		out["mixed_hist_live_kick"] = inspectDC06Fitted(t, "mixed_hist_live_kick", h.llm.lastReq())
 	}
 
 	out["older_unresolved_overlay"] = runDC06OverlayKickBranch(t, defLimits)
@@ -795,7 +802,7 @@ func runDC06LifecycleBranches(t *testing.T, defLimits settings.SessionLimits) ma
 		h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{{Content: "Summary."}}, false)
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Summarize state.")
 		testutil.FailErr(t, "ordinary_no_tools", err)
-		out["ordinary_no_tools"] = inspectDC06Fitted(t, "ordinary_no_tools", h.llm.reqs[len(h.llm.reqs)-1])
+		out["ordinary_no_tools"] = inspectDC06Fitted(t, "ordinary_no_tools", h.llm.lastReq())
 	}
 	{
 		forcedLimits := defLimits
@@ -807,7 +814,7 @@ func runDC06LifecycleBranches(t *testing.T, defLimits settings.SessionLimits) ma
 		}, true)
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Run until forced closeout.")
 		testutil.FailErr(t, "forced_closeout", err)
-		out["forced_closeout"] = inspectDC06Fitted(t, "forced_closeout", h.llm.reqs[len(h.llm.reqs)-1])
+		out["forced_closeout"] = inspectDC06Fitted(t, "forced_closeout", h.llm.lastReq())
 	}
 
 	// Real ForceCompact + History.Load + FitRequest.
@@ -824,7 +831,7 @@ func runDC06LifecycleBranches(t *testing.T, defLimits settings.SessionLimits) ma
 		testutil.FailErr(t, "ForceCompact", err)
 		_, err = h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Continue after compaction.")
 		testutil.FailErr(t, "post-compact prompt", err)
-		out["real_compaction"] = inspectDC06Fitted(t, "real_compaction", h.llm.reqs[len(h.llm.reqs)-1])
+		out["real_compaction"] = inspectDC06Fitted(t, "real_compaction", h.llm.lastReq())
 	}
 
 	// Reconstructed retry (unoffered tool call -> TOOL_NOT_OFFERED -> retry turn).
@@ -835,7 +842,7 @@ func runDC06LifecycleBranches(t *testing.T, defLimits settings.SessionLimits) ma
 		}, true)
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Attempt unavailable tool then recover.")
 		testutil.FailErr(t, "reconstructed_retry", err)
-		out["reconstructed_retry"] = inspectDC06Fitted(t, "reconstructed_retry", h.llm.reqs[len(h.llm.reqs)-1])
+		out["reconstructed_retry"] = inspectDC06Fitted(t, "reconstructed_retry", h.llm.lastReq())
 	}
 
 	// Tool+text note.
@@ -846,7 +853,7 @@ func runDC06LifecycleBranches(t *testing.T, defLimits settings.SessionLimits) ma
 		}, true)
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Run tool with status note.")
 		testutil.FailErr(t, "tool_and_text_note", err)
-		out["tool_and_text_note"] = inspectDC06Fitted(t, "tool_and_text_note", h.llm.reqs[len(h.llm.reqs)-1])
+		out["tool_and_text_note"] = inspectDC06Fitted(t, "tool_and_text_note", h.llm.lastReq())
 	}
 	return out
 }
