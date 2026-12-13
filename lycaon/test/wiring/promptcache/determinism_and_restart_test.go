@@ -160,14 +160,34 @@ func pc08AssemblyEngine(
 	return eng
 }
 
+// pc08FallbackCompaction hides store.HistorySnapshotReader so tests can
+// exercise the non-snapshot fallback projection path over the same SQLite store.
+type pc08FallbackCompaction struct {
+	history.Compaction
+}
+
 func pc08NewHistoryService(t *testing.T, st *store.Repositories, cfg compaction.CompactionConfig) *history.Service {
+	t.Helper()
+	return pc08NewHistoryServiceWithMode(t, st, cfg, true)
+}
+
+func pc08NewHistoryServiceWithMode(
+	t *testing.T,
+	st *store.Repositories,
+	cfg compaction.CompactionConfig,
+	useSnapshot bool,
+) *history.Service {
 	t.Helper()
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	workspace := sessionscope.New(st.Sessions)
+	var compStore history.Compaction = st.Compaction
+	if !useSnapshot {
+		compStore = pc08FallbackCompaction{Compaction: st.Compaction}
+	}
 	svc := history.New(
 		st.Sessions,
 		st.Transcript,
-		st.Compaction,
+		compStore,
 		lifecycle.New(st.Sessions),
 		workspace,
 		limits.New(settings.DefaultSessionLimits(), workspace),

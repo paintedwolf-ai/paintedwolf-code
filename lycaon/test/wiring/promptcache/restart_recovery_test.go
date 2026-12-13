@@ -3,6 +3,7 @@ package promptcache
 import (
 	"bytes"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -477,6 +478,144 @@ func TestPC08TrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 		}
 		if rebuildsAfterCold != 0 {
 			t.Fatalf("continuous no-loss control emitted %d rebuilds, want 0", rebuildsAfterCold)
+		}
+	})
+
+	t.Run("snapshot and fallback parity preserves surviving old intent and omission range across restart", func(t *testing.T) {
+		assertOpeningAndOmission := func(t *testing.T, label string, msgs []api.Message) string {
+			t.Helper()
+			openerIdx, noticeIdx, firstTailIdx := -1, -1, -1
+			var firstTailOrd int64
+			for i, m := range msgs {
+				if m.ID == "opener" {
+					openerIdx = i
+				}
+				if m.ID == "host-history-coverage" {
+					noticeIdx = i
+				}
+				if firstTailIdx < 0 && m.Ord > 1 {
+					firstTailIdx = i
+					firstTailOrd = m.Ord
+				}
+			}
+			if openerIdx < 0 {
+				t.Fatalf("%s: surviving old intent opener missing from fitted messages", label)
+			}
+			if noticeIdx < 0 {
+				t.Fatalf("%s: expected host-history-coverage omission notice under tight fit", label)
+			}
+			if !(openerIdx < noticeIdx && noticeIdx < firstTailIdx) {
+				t.Fatalf("%s: expected opener(%d) < notice(%d) < firstTail(%d, ord=%d)",
+					label, openerIdx, noticeIdx, firstTailIdx, firstTailOrd)
+			}
+			sig := msgs[noticeIdx].HostSignalID
+			rest, ok := strings.CutPrefix(sig, "history-omission:")
+			if !ok {
+				t.Fatalf("%s: omission notice missing history-omission signal: %q", label, sig)
+			}
+			fromStr, throughStr, ok := strings.Cut(rest, ":")
+			if !ok {
+				t.Fatalf("%s: malformed omission signal %q", label, sig)
+			}
+			fromOrd, err1 := strconv.ParseInt(fromStr, 10, 64)
+			throughOrd, err2 := strconv.ParseInt(throughStr, 10, 64)
+			if err1 != nil || err2 != nil || fromOrd < 1 || fromOrd > 2 || throughOrd != firstTailOrd-1 {
+				t.Fatalf("%s: omission signal %q does not match omitted range ending at %d",
+					label, sig, firstTailOrd-1)
+			}
+			return msgs[openerIdx].Content
+		}
+
+		runMode := func(t *testing.T, useSnapshot bool) (wireInit, wireWarm, wireRestart, wireConv []byte) {
+			t.Helper()
+			workspaceDir := t.TempDir()
+			st := storetest.New(t, testdbseed.DefaultProjectID)
+			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{
+				Posture: api.SessionPostureBuild,
+			}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			sess.AgentType = orchestration.ProfileCoordinator
+			sess.WorkspacePath = workspaceDir
+
+			err = st.Transcript.AppendMessages(ctx, sess.ID, api.Message{
+				ID:      "opener",
+				Role:    api.MessageRoleUser,
+				Content: "Surviving old user intent that must remain stable ahead of omission notices.",
+			})
+			testutil.FailErr(t, "seed opener", err)
+
+			cfg := compaction.DefaultCompactionConfig()
+			cfg.ModelContextWindow = 65536
+			cfg.HardCeilingTokens = 20000
+			cfg.TargetTokens = 10000
+			budgets := pc08FixedBudgets{window: cfg.ModelContextWindow}
+
+			largeBody := strings.Repeat("snapshot-fallback parity payload under omission bounds. ", 420)
+			for i := 1; i <= 24; i++ {
+				pc08AppendToolExchange(t, st, sess.ID, i, largeBody)
+			}
+
+			t0 := time.Date(2026, 12, 13, 13, 0, 0, 0, time.UTC)
+			env := newPC08DispatchEnv(t, t0, sess.ID)
+			eng1 := pc08AssemblyEngine(t, workspaceDir, false, []string{"read", "grep", "edit"})
+			svc1 := pc08NewHistoryServiceWithMode(t, st, cfg, useSnapshot)
+
+			out1 := env.dispatch(ctx, eng1, svc1, sess, budgets)
+			testutil.FailErr(t, "validate initial", providerwire.ValidateBreakLedger(out1.obs))
+			openerContent := assertOpeningAndOmission(t, "initial", out1.fitted.Messages)
+			standingTok := pc08StandingCheckpointTokens(out1.parsed)
+
+			env.clk.Advance(15 * time.Second)
+			pc08AppendToolExchange(t, st, sess.ID, 25, "warm append observation 25")
+			outWarm := env.dispatch(ctx, eng1, svc1, sess, budgets)
+			testutil.FailErr(t, "validate warm", providerwire.ValidateBreakLedger(outWarm.obs))
+			if got := assertOpeningAndOmission(t, "warm", outWarm.fitted.Messages); got != openerContent {
+				t.Fatalf("opening evidence changed on warm append: %q vs %q", openerContent, got)
+			}
+
+			// Fresh Service restart preserving remote simulator cache.
+			env.clk.Advance(20 * time.Second)
+			pc08AppendToolExchange(t, st, sess.ID, 26, "post-restart observation 26")
+			eng2 := pc08AssemblyEngine(t, workspaceDir, false, []string{"read", "grep", "edit"})
+			svc2 := pc08NewHistoryServiceWithMode(t, st, cfg, useSnapshot)
+			outRestart := env.dispatch(ctx, eng2, svc2, sess, budgets)
+			pc08AssertLineageValid(t, outRestart.fitted.Messages)
+			testutil.FailErr(t, "validate restart", providerwire.ValidateBreakLedger(outRestart.obs))
+			if got := assertOpeningAndOmission(t, "restart", outRestart.fitted.Messages); got != openerContent {
+				t.Fatalf("opening evidence changed on restart: %q vs %q", openerContent, got)
+			}
+			pc08AssertRewrittenIntervals(t, "restart", outRestart.simRes, standingTok, 5*time.Minute)
+			rebuiltCheckpoint := pc08EligibleCheckpointTokens(outRestart.simRes)
+
+			env.clk.Advance(15 * time.Second)
+			pc08AppendToolExchange(t, st, sess.ID, 27, "converged observation 27")
+			outConv := env.dispatch(ctx, eng2, svc2, sess, budgets)
+			pc08AssertLineageValid(t, outConv.fitted.Messages)
+			testutil.FailErr(t, "validate converged", providerwire.ValidateBreakLedger(outConv.obs))
+			if got := assertOpeningAndOmission(t, "converged", outConv.fitted.Messages); got != openerContent {
+				t.Fatalf("opening evidence changed on convergence: %q vs %q", openerContent, got)
+			}
+			wStart, _, wTok := pc08AssertRewrittenIntervals(t, "converged", outConv.simRes, rebuiltCheckpoint, 5*time.Minute)
+			if outConv.simRes.Bins.Read != rebuiltCheckpoint || wStart != rebuiltCheckpoint || wTok != pc08EligibleCheckpointTokens(outConv.simRes)-rebuiltCheckpoint {
+				t.Fatalf("converged append expected exact reuse=%d and incremental write from %d, got read=%d writeStart=%d writeTok=%d",
+					rebuiltCheckpoint, rebuiltCheckpoint, outConv.simRes.Bins.Read, wStart, wTok)
+			}
+			return out1.wire, outWarm.wire, outRestart.wire, outConv.wire
+		}
+
+		snapInit, snapWarm, snapRestart, snapConv := runMode(t, true)
+		fbInit, fbWarm, fbRestart, fbConv := runMode(t, false)
+		if !bytes.Equal(snapInit, fbInit) {
+			t.Fatalf("snapshot vs fallback initial wire differed (len %d vs %d)", len(snapInit), len(fbInit))
+		}
+		if !bytes.Equal(snapWarm, fbWarm) {
+			t.Fatalf("snapshot vs fallback warm wire differed (len %d vs %d)", len(snapWarm), len(fbWarm))
+		}
+		if !bytes.Equal(snapRestart, fbRestart) {
+			t.Fatalf("snapshot vs fallback restart wire differed (len %d vs %d)", len(snapRestart), len(fbRestart))
+		}
+		if !bytes.Equal(snapConv, fbConv) {
+			t.Fatalf("snapshot vs fallback converged wire differed (len %d vs %d)", len(snapConv), len(fbConv))
 		}
 	})
 }
