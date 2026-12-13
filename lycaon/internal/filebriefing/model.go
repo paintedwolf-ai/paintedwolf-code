@@ -28,7 +28,7 @@ type modelGenerator struct {
 
 // NewModelGenerator returns nil when provider utility calls are unavailable.
 func NewModelGenerator(service *llm.Service, tracker cost.CostTracker) Generator {
-	if !llm.ProviderUtilityCallsEnabled() || service == nil || service.Registry == nil || service.Policy == nil {
+	if service == nil || !service.UtilityCallsEnabled() || service.Registry == nil || service.Policy == nil {
 		return nil
 	}
 	return &modelGenerator{service: service, cost: tracker}

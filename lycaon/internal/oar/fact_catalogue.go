@@ -65,22 +65,6 @@ func ObservationFunctionCatalogue() []FunctionInfo {
 	return out
 }
 
-// OccurrenceFactCatalogue returns the occurrence facts in declaration order.
-func OccurrenceFactCatalogue() []FactInfo {
-	out := make([]FactInfo, 0, len(occurrenceFactDecls))
-	for _, d := range occurrenceFactDecls {
-		out = append(out, FactInfo{
-			Name:          d.name,
-			Type:          factTypeString(d.typ),
-			Class:         FactClassStructural,
-			Tier:          d.tier,
-			Profile:       d.profile,
-			PublishedName: hostPublishedName(d.name, d.tier),
-		})
-	}
-	return out
-}
-
 func hostPublishedName(name string, tier FactTier) string {
 	if tier != FactTierHost {
 		return ""

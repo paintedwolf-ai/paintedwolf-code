@@ -1,18 +1,16 @@
 package llm
 
 import (
-	"sync/atomic"
-
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 )
 
-// UtilityCallsPolicy is the typed startup setting controlling whether
-// background utility calls may dispatch to configured providers.
-type UtilityCallsPolicy uint8
+// UtilityCallsPolicy is the typed host setting controlling whether background
+// utility calls may dispatch to configured providers.
+type UtilityCallsPolicy uint32
 
 const (
-	// UtilityCallsDefault preserves the default startup behavior: enabled unless
+	// UtilityCallsDefault preserves the default behavior: enabled unless
 	// mock-only or manual-only development routing is active.
 	UtilityCallsDefault UtilityCallsPolicy = iota
 	// UtilityCallsEnabled explicitly permits provider utility dispatches.
@@ -21,17 +19,16 @@ const (
 	UtilityCallsDisabled
 )
 
-var utilityCallsPolicy atomic.Uint32
-
-// SetUtilityCallsPolicy configures the typed startup utility-call policy and
-// returns the previous value.
-func SetUtilityCallsPolicy(policy UtilityCallsPolicy) UtilityCallsPolicy {
-	return UtilityCallsPolicy(utilityCallsPolicy.Swap(uint32(policy)))
-}
-
-// CurrentUtilityCallsPolicy returns the active startup utility-call policy.
-func CurrentUtilityCallsPolicy() UtilityCallsPolicy {
-	return UtilityCallsPolicy(utilityCallsPolicy.Load())
+// Enabled reports whether provider utility calls are permitted under p.
+func (p UtilityCallsPolicy) Enabled() bool {
+	switch p {
+	case UtilityCallsEnabled:
+		return true
+	case UtilityCallsDisabled:
+		return false
+	default:
+		return !MockOnlyFromEnv() && !ManualOnlyFromEnv()
+	}
 }
 
 // MockConfig is the on-disk mock_llm.yaml shape.
@@ -78,14 +75,7 @@ func MockEnabled(testClient modelcall.LLMClient) bool {
 }
 
 // ProviderUtilityCallsEnabled reports whether background utility work may
-// dispatch to configured providers under the active startup policy.
+// dispatch to configured providers under the default environment policy.
 func ProviderUtilityCallsEnabled() bool {
-	switch CurrentUtilityCallsPolicy() {
-	case UtilityCallsEnabled:
-		return true
-	case UtilityCallsDisabled:
-		return false
-	default:
-		return !MockOnlyFromEnv() && !ManualOnlyFromEnv()
-	}
+	return UtilityCallsDefault.Enabled()
 }

@@ -6,10 +6,9 @@ import (
 )
 
 func TestRegisteredSessionProducersCompleteAndUnique(t *testing.T) {
-	specs := RegisteredSessionProducers()
-	kinds := RegisteredSessionProducerKinds()
-	if len(specs) != len(kinds) || len(specs) == 0 {
-		t.Fatalf("specs=%d kinds=%d want non-empty match", len(specs), len(kinds))
+	specs := registeredSessionProducers
+	if len(specs) == 0 {
+		t.Fatal("registeredSessionProducers is empty")
 	}
 	seen := make(map[SessionProducerKind]bool, len(specs))
 	for _, spec := range specs {
@@ -32,32 +31,37 @@ func TestRegisteredSessionProducersCompleteAndUnique(t *testing.T) {
 
 func TestResolveSessionProducerBudget(t *testing.T) {
 	// Config-capped producer respects config cap when smaller than residual window.
-	comp, ok := ResolveSessionProducerBudget(ProducerCompactionInitial, ProducerBudgetInput{
-		RouteWindow: 32768,
-	})
+	compSpec, ok := LookupSessionProducer(ProducerCompactionInitial)
 	if !ok {
 		t.Fatal("compaction_initial not registered")
 	}
+	comp := compSpec.ResolveBudget(ProducerBudgetInput{
+		RouteWindow: 32768,
+	})
 	if comp.UsesResidualCap || comp.EffectiveInputCap != 8192 {
 		t.Fatalf("compaction_initial = %+v, want config cap 8192", comp)
 	}
 
 	// Config-capped producer clamps down to residual capacity when route window is tiny.
-	tight, ok := ResolveSessionProducerBudget(ProducerCompactionInitial, ProducerBudgetInput{
+	tight := compSpec.ResolveBudget(ProducerBudgetInput{
 		RouteWindow: 4096,
 	})
-	if !ok || tight.EffectiveInputCap != 4096-1536-1024 {
+	if tight.EffectiveInputCap != 4096-1536-1024 {
 		t.Fatalf("tight compaction_initial = %+v, want clamped residual %d", tight, 4096-1536-1024)
 	}
 
 	// Residual-capped producer derives cap from route window minus reserves.
-	curate, ok := ResolveSessionProducerBudget(ProducerCurate, ProducerBudgetInput{
+	curateSpec, ok := LookupSessionProducer(ProducerCurate)
+	if !ok {
+		t.Fatal("curate not registered")
+	}
+	curate := curateSpec.ResolveBudget(ProducerBudgetInput{
 		RouteWindow:       16384,
 		OutputReserve:     1024,
 		Headroom:          1024,
 		InstructionTokens: 512,
 	})
-	if !ok || !curate.UsesResidualCap || curate.EffectiveInputCap != 16384-1024-1024-512 {
+	if !curate.UsesResidualCap || curate.EffectiveInputCap != 16384-1024-1024-512 {
 		t.Fatalf("curate = %+v, want residual cap %d", curate, 16384-1024-1024-512)
 	}
 }

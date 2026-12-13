@@ -380,8 +380,8 @@ func (c *re04ScreenedLoopbackClient) RegisterEager(t *testing.T, h *wiring.Harne
 	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "")
 	t.Setenv("LYCAON_LLM_MANUAL", "")
-	prevUtility := llm.SetUtilityCallsPolicy(llm.UtilityCallsDisabled)
-	t.Cleanup(func() { llm.SetUtilityCallsPolicy(prevUtility) })
+	prevUtility := h.Sessions.Manager.Coordinator.Model.LLMService.SetUtilityCallsPolicy(llm.UtilityCallsDisabled)
+	t.Cleanup(func() { h.Sessions.Manager.Coordinator.Model.LLMService.SetUtilityCallsPolicy(prevUtility) })
 
 	reg := c.registryFn()
 	if reg == nil {
@@ -760,8 +760,11 @@ func extractRecallToolTarget(raw []byte) (string, int64, error) {
 			} `json:"entries"`
 		} `json:"history"`
 	}
-	if err := json.NewDecoder(strings.NewReader(pairedContent[start:])).Decode(&payload); err != nil || payload.History == nil {
-		return "", 0, fmt.Errorf("decode paired recall history payload for %q: %v", recallCallID, err)
+	if err := json.NewDecoder(strings.NewReader(pairedContent[start:])).Decode(&payload); err != nil {
+		return "", 0, fmt.Errorf("decode paired recall history payload for %q: %w", recallCallID, err)
+	}
+	if payload.History == nil {
+		return "", 0, fmt.Errorf("decode paired recall history payload for %q: missing history field", recallCallID)
 	}
 	type coord struct {
 		id  string

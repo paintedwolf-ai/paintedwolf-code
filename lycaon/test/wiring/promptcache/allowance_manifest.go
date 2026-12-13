@@ -16,21 +16,14 @@ func BuildAllowanceMatrix(cfg ConfigBudgetSnapshot) ([]AllowanceManifest, error)
 	out := make([]AllowanceManifest, 0, len(workloads)*len(windows))
 	for _, w := range workloads {
 		for _, cell := range windows {
-			m, err := buildCellManifest(cfg, w, cell)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, m)
+			out = append(out, buildCellManifest(cfg, w, cell))
 		}
 	}
 	return out, nil
 }
 
-func buildCellManifest(cfg ConfigBudgetSnapshot, w WorkloadScript, cell WindowCell) (AllowanceManifest, error) {
-	inventory, err := buildSendInventory(cfg, w, cell)
-	if err != nil {
-		return AllowanceManifest{}, err
-	}
+func buildCellManifest(cfg ConfigBudgetSnapshot, w WorkloadScript, cell WindowCell) AllowanceManifest {
+	inventory := buildSendInventory(cfg, w, cell)
 	return AllowanceManifest{
 		WorkloadID:     w.ID,
 		WindowCellID:   cell.ID,
@@ -41,10 +34,10 @@ func buildCellManifest(cfg ConfigBudgetSnapshot, w WorkloadScript, cell WindowCe
 		SplitGroups:    buildSplitGroups(),
 		LocalSummarize: buildLocalSummarizeExpectation(cfg, w),
 		Assumptions:    defaultUnresolvedAssumptions(),
-	}, nil
+	}
 }
 
-func buildSendInventory(cfg ConfigBudgetSnapshot, w WorkloadScript, cell WindowCell) ([]ProducerOccurrenceAllowance, error) {
+func buildSendInventory(cfg ConfigBudgetSnapshot, w WorkloadScript, cell WindowCell) []ProducerOccurrenceAllowance {
 	var out []ProducerOccurrenceAllowance
 	// Derive every expected allowance independently from pinned YAML configs,
 	// scripted route capacity, and fixture arithmetic—never from candidate
@@ -124,7 +117,7 @@ func buildSendInventory(cfg ConfigBudgetSnapshot, w WorkloadScript, cell WindowC
 	if w.WorkerCount > 0 {
 		add(modelcall.ProducerBriefingWorkerResult, "worker_result", false, w.WorkerCount, 0, nil, "", 0, 512, 384, 128, "route_residual_capacity")
 	}
-	return out, nil
+	return out
 }
 
 func buildSplitGroups() []SplitGroupSpec {

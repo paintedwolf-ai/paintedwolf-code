@@ -2,7 +2,6 @@ package modelcall
 
 import (
 	"context"
-	"slices"
 	"strings"
 )
 
@@ -139,35 +138,10 @@ func buildSessionProducerIndex() map[SessionProducerKind]SessionProducerSpec {
 	return idx
 }
 
-// RegisteredSessionProducers returns all registered session producer specs in
-// canonical declaration order.
-func RegisteredSessionProducers() []SessionProducerSpec {
-	return slices.Clone(registeredSessionProducers)
-}
-
-// RegisteredSessionProducerKinds returns all registered session producer kinds
-// in canonical declaration order.
-func RegisteredSessionProducerKinds() []SessionProducerKind {
-	out := make([]SessionProducerKind, len(registeredSessionProducers))
-	for i, spec := range registeredSessionProducers {
-		out[i] = spec.Kind
-	}
-	return out
-}
-
 // LookupSessionProducer returns the registered spec for kind.
 func LookupSessionProducer(kind SessionProducerKind) (SessionProducerSpec, bool) {
 	spec, ok := sessionProducerIndex[kind]
 	return spec, ok
-}
-
-// ResolveSessionProducerBudget resolves the effective pre-send budget for kind.
-func ResolveSessionProducerBudget(kind SessionProducerKind, in ProducerBudgetInput) (ResolvedProducerBudget, bool) {
-	spec, ok := sessionProducerIndex[kind]
-	if !ok {
-		return ResolvedProducerBudget{}, false
-	}
-	return spec.ResolveBudget(in), true
 }
 
 // SessionProducerKindForPurpose maps a durable observability Purpose string to

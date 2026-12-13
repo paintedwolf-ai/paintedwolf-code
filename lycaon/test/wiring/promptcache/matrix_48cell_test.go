@@ -675,7 +675,7 @@ func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 		counter := promptcachesim.NewFixtureCounter("pc03-all-producers", func(s string) int { return max(1, len(s)/4) })
 		route := matrixRouteSpec{name: "automatic_prefix", routeID: "pc03-all-producers-route", routePath: "/chat/completions", modelID: "gpt-5.4", isClaude: false}
 		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, route.routeID, route.modelID)
-		kinds := modelcall.RegisteredSessionProducerKinds()
+		kinds := discoverSessionProducerKinds(t)
 		if len(kinds) == 0 {
 			t.Fatal("no registered SessionProducerKinds")
 		}
@@ -686,13 +686,13 @@ func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 			if !ok {
 				t.Fatalf("LookupSessionProducer(%q) returned false", kind)
 			}
-			resolved, ok := modelcall.ResolveSessionProducerBudget(kind, modelcall.ProducerBudgetInput{
+			resolved := spec.ResolveBudget(modelcall.ProducerBudgetInput{
 				RouteWindow:   131072,
 				OutputReserve: 1024,
 				Headroom:      1024,
 			})
-			if !ok || resolved.EffectiveInputCap <= 0 {
-				t.Fatalf("ResolveSessionProducerBudget(%q) invalid: ok=%v budget=%+v", kind, ok, resolved)
+			if resolved.EffectiveInputCap <= 0 {
+				t.Fatalf("ResolveBudget(%q) invalid: budget=%+v", kind, resolved)
 			}
 
 			req := modelcall.CompletionRequest{

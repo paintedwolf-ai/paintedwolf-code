@@ -1,14 +1,23 @@
 package promptcache
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
+	"gopkg.in/yaml.v3"
 )
 
 func assertClassificationValid(t *testing.T, registry, name string, c SourceClassification) {
@@ -73,19 +82,27 @@ func TestDynamicRegistryDiscoveryAndEmissionCoverage(t *testing.T) {
 	})
 
 	t.Run("surfaceFacts", func(t *testing.T) {
-		facts := surface.FactNames()
+		factMap := surface.SurfaceFacts{}.AsMap()
+		facts := make([]string, 0, len(factMap))
+		for fact := range factMap {
+			facts = append(facts, fact)
+		}
+		slices.Sort(facts)
 		if len(facts) == 0 {
 			t.Fatal("discovered zero surface facts")
 		}
 		seen := make(map[string]bool, len(facts))
 		for _, fact := range facts {
+			if !surface.IsKnownFact(fact) {
+				t.Errorf("surface fact %q from SurfaceFacts.AsMap is not registered in IsKnownFact", fact)
+			}
 			seen[fact] = true
 			c, ok := surfaceFactClassifications[fact]
 			if !ok {
 				t.Errorf("unclassified surface fact %q", fact)
 				continue
 			}
-			assertClassificationValid(t, "surface.FactNames", fact, c)
+			assertClassificationValid(t, "surface.SurfaceFacts", fact, c)
 		}
 		for fact := range surfaceFactClassifications {
 			if !seen[fact] {
@@ -99,30 +116,49 @@ func TestDynamicRegistryDiscoveryAndEmissionCoverage(t *testing.T) {
 		if len(guards) == 0 {
 			t.Fatal("discovered zero OAR catalogue facts")
 		}
+		guardPublished := make(map[string]bool, len(guards))
 		for _, info := range guards {
+			if info.PublishedName != "" {
+				guardPublished[info.PublishedName] = true
+			}
+			guardPublished[info.Name] = true
 			c, err := ClassifyOARFact(info, false)
 			testutil.FailErr(t, "classify OAR catalogue fact "+info.Name, err)
 			assertClassificationValid(t, "oar.FactCatalogue", info.Name, c)
 		}
 
-		occurrences := oar.OccurrenceFactCatalogue()
+		fnPublished := make(map[string]bool)
+		for _, fn := range oar.ObservationFunctionCatalogue() {
+			if fn.PublishedName != "" {
+				fnPublished[fn.PublishedName] = true
+			}
+			fnPublished[fn.Name] = true
+		}
+
+		occurrences := discoverOAROccurrenceFacts(t, guardPublished, fnPublished)
 		if len(occurrences) == 0 {
 			t.Fatal("discovered zero OAR occurrence facts")
 		}
 		for _, info := range occurrences {
+			if !oar.DeclaresCopyFact(info.PublishedName) {
+				t.Errorf("OAR occurrence fact %q is not declared in DeclaresCopyFact", info.PublishedName)
+			}
 			c, err := ClassifyOARFact(info, true)
 			testutil.FailErr(t, "classify OAR occurrence fact "+info.Name, err)
-			assertClassificationValid(t, "oar.OccurrenceFactCatalogue", info.Name, c)
+			assertClassificationValid(t, "oar.occurrence_facts", info.Name, c)
 		}
 	})
 
 	t.Run("sessionProducerKinds", func(t *testing.T) {
-		kinds := modelcall.RegisteredSessionProducerKinds()
+		kinds := discoverSessionProducerKinds(t)
 		if len(kinds) == 0 {
 			t.Fatal("discovered zero SessionProducerKind members")
 		}
 		seen := make(map[modelcall.SessionProducerKind]bool, len(kinds))
 		for _, kind := range kinds {
+			if _, ok := modelcall.LookupSessionProducer(kind); !ok {
+				t.Errorf("SessionProducerKind %q is not registered in LookupSessionProducer", kind)
+			}
 			seen[kind] = true
 			c, ok := sessionProducerClassifications[kind]
 			if !ok {
@@ -137,4 +173,68 @@ func TestDynamicRegistryDiscoveryAndEmissionCoverage(t *testing.T) {
 			}
 		}
 	})
+}
+
+func discoverOAROccurrenceFacts(t *testing.T, guardPublished, fnPublished map[string]bool) []oar.FactInfo {
+	t.Helper()
+	path := filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "host", "anchors", "oar-profile.yaml")
+	raw, err := os.ReadFile(path)
+	testutil.FailErr(t, "read oar-profile.yaml", err)
+	var doc struct {
+		HostFacts []struct {
+			Name string `yaml:"name"`
+			Type string `yaml:"type"`
+		} `yaml:"host_facts"`
+	}
+	testutil.FailErr(t, "unmarshal oar-profile.yaml", yaml.Unmarshal(raw, &doc))
+	var out []oar.FactInfo
+	for _, entry := range doc.HostFacts {
+		name := strings.TrimSpace(entry.Name)
+		if name == "" || guardPublished[name] || fnPublished[name] {
+			continue
+		}
+		out = append(out, oar.FactInfo{
+			Name:          oar.BareFactName(name),
+			Type:          strings.TrimSpace(entry.Type),
+			Class:         oar.FactClassStructural,
+			Tier:          oar.FactTierHost,
+			PublishedName: name,
+		})
+	}
+	return out
+}
+
+func discoverSessionProducerKinds(t *testing.T) []modelcall.SessionProducerKind {
+	t.Helper()
+	path := filepath.Join(configlayout.FindModuleRoot(), "internal", "llm", "modelcall", "producer_kind.go")
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, nil, 0)
+	testutil.FailErr(t, "parse producer_kind.go", err)
+	var out []modelcall.SessionProducerKind
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			ident, ok := vs.Type.(*ast.Ident)
+			if !ok || ident.Name != "SessionProducerKind" {
+				continue
+			}
+			for _, val := range vs.Values {
+				lit, ok := val.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				unquoted, err := strconv.Unquote(lit.Value)
+				testutil.FailErr(t, "unquote SessionProducerKind", err)
+				out = append(out, modelcall.SessionProducerKind(unquoted))
+			}
+		}
+	}
+	return out
 }

@@ -1,9 +1,6 @@
 package surface
 
-import (
-	"slices"
-	"strings"
-)
+import "strings"
 
 // Surface fact names for coordinator-flow.yaml condition cells.
 const (
@@ -74,14 +71,4 @@ func IsKnownFact(name string) bool {
 	}
 	_, ok := factKinds[name]
 	return ok
-}
-
-// FactNames returns every registered surface fact name in sorted order.
-func FactNames() []string {
-	out := make([]string, 0, len(factKinds))
-	for name := range factKinds {
-		out = append(out, name)
-	}
-	slices.Sort(out)
-	return out
 }

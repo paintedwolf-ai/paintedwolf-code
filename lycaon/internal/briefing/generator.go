@@ -21,7 +21,7 @@ func NewModelGenerator(service *llm.Service, tracker cost.CostTracker) Generator
 	if llm.MockOnlyFromEnv() {
 		return mockGenerator{}
 	}
-	if !llm.ProviderUtilityCallsEnabled() || service == nil || service.Policy == nil || service.Registry == nil {
+	if service == nil || !service.UtilityCallsEnabled() || service.Policy == nil || service.Registry == nil {
 		return nil
 	}
 	return &modelGenerator{service: service, cost: tracker}
