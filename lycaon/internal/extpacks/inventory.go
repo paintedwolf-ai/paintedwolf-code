@@ -75,6 +75,7 @@ func UnitKindRoots() []string {
 	}
 	return roots
 }
+
 // ProjectScope returns the project-scope class for a kind root, or 0 if unknown.
 func ProjectScope(kindRoot string) ProjectScopeClass {
 	return kindRootByName[kindRoot].Scope
@@ -84,11 +85,6 @@ func ProjectScope(kindRoot string) ProjectScopeClass {
 func ProjectDisableAllowed(kindRoot string, deviceResolved bool) bool {
 	class := ProjectScope(kindRoot)
 	return class == ScopeShared || (class == ScopeAdditive && !deviceResolved)
-}
-
-// UnitKindRoots returns the inventoried pack roots.
-func UnitKindRoots() []string {
-	return append([]string(nil), inventoryKindRoots...)
 }
 
 // KindRootForUnitID returns the matching inventory root, or empty for unknown roots.

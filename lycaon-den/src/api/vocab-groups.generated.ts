@@ -245,6 +245,7 @@ export const EVENT_TOPIC_GROUPS = {
   cli_open: [],
   source_changed: ["prompt_affecting"],
   source_operation: [],
+  source_index: [],
   file_briefing: [],
   briefing: [],
   artifact: [],
