@@ -170,8 +170,8 @@ func runCT02RetiredCodeRewriteRefused(t *testing.T) {
 			}
 		}
 		outcome, code, body := ct02FindToolResult(t, h, sess.ID, reqs, "ct02-call-retired")
-		if outcome != string(wire.ToolResultOutcomeRejected) || code == "" {
-			t.Fatalf("direct code_rewrite outcome=%q code=%q body=%q (reqs=%d), want rejected with code", outcome, code, body, len(reqs))
+		if outcome != string(wire.ToolResultOutcomeRejected) || code != "TOOL_NOT_OFFERED" {
+			t.Fatalf("direct code_rewrite outcome=%q code=%q body=%q (reqs=%d), want rejected/TOOL_NOT_OFFERED", outcome, code, body, len(reqs))
 		}
 		t.Logf("direct_call_rejects_retired_code_rewrite: outcome=%s code=%s", outcome, code)
 	})
@@ -435,8 +435,8 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 	if slices.Contains(denyOffered, "recall") {
 		t.Fatalf("deny override did not take effect: recall still offered (%v)", denyOffered)
 	}
-	if denyOutcome != string(wire.ToolResultOutcomeRejected) || denyCode == "" || denyCode == "PROGRESS_MISSING" {
-		t.Fatalf("expected denied write rejection attributed to profile deny, got outcome=%q code=%q body=%q", denyOutcome, denyCode, denyBody)
+	if denyOutcome != string(wire.ToolResultOutcomeRejected) || denyCode != "TOOL_PROFILE_DENIED" {
+		t.Fatalf("expected denied write rejection TOOL_PROFILE_DENIED, got outcome=%q code=%q body=%q", denyOutcome, denyCode, denyBody)
 	}
 	if _, statErr := os.Stat(filepath.Join(denyDir, "legacy_denied.txt")); !os.IsNotExist(statErr) {
 		t.Fatalf("denied write created legacy_denied.txt: %v", statErr)
@@ -491,13 +491,13 @@ tools:
 	WriteTestProjectApprovalsAllowWrite(t, dir)
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session", err)
-	h.SeedProgress(t, t.Context(), sess.ID)
 	_, err = h.Workflows.Manager.Starts.StartHuman(h.OwnerCtx(t, t.Context()), sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID:      wfID,
 		WorkflowVersion: "1.0.0",
 		Request:         "ct02 write probe",
 	})
 	testutil.FailErr(t, "start workflow "+wfID, err)
+	h.SeedProgress(t, t.Context(), sess.ID)
 	ct02PromptAndWait(t, h, sess.ID, "check write deny control")
 
 	reqs := conversationRequests(rec)
