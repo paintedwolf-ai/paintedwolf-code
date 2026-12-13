@@ -80,6 +80,10 @@ type Owners struct {
 
 	// overrides replaces catalog limits in fixtures that cannot reach them.
 	overrides map[string]int64
+	// indexedPageSize overrides PathCandidateQuery.PageSize in tests.
+	indexedPageSize int
+	// onIndexedPage is a test hook invoked after each non-empty NextPage call.
+	onIndexedPage func(pageNum int)
 
 	catalog toolcontract.LanguageCatalog
 	specs   map[string]toolcontract.CommandSpecification

@@ -1,6 +1,7 @@
 package search
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,8 +15,12 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
 
+// errRetryOrdinary signals that coverage was invalidated before any output or
+// frontier side effect occurred, so the caller should run ordinary traversal.
+var errRetryOrdinary = errors.New("retry ordinary traversal")
+
 // resolveCatalogScope checks whether dir is eligible for indexed candidate
-// traversal under the current PlanMode, watcher coverage, and traversal budget.
+// traversal under the current PlanMode and watcher coverage.
 func resolveCatalogScope(w *walker, dir entry) (catID, catPath, catRel string, ok bool) {
 	if w.inv.owners.PlanMode == PlanModeForceOff {
 		return "", "", "", false
@@ -43,18 +48,6 @@ func resolveCatalogScope(w *walker, dir entry) (catID, catPath, catRel string, o
 	if w.inv.owners.PlanMode == PlanModeAuto {
 		cov := repochange.Coverage(catPath)
 		if !cov.Complete || cov.Faulted {
-			return "", "", "", false
-		}
-	}
-	if w.maximum > 0 {
-		rootFiles, err := catalog.Trees.RootFileCount(
-			w.inv.ctx,
-			w.inv.tc.Identity.ProjectID,
-			sourcecatalog.Root{ID: catID, Path: catPath},
-			sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
-			0,
-		)
-		if err != nil || w.visited+int64(rootFiles.Count) >= w.maximum || (!rootFiles.Measured && w.maximum < 1000) {
 			return "", "", "", false
 		}
 	}
@@ -128,16 +121,16 @@ func coversWholeSubtree(frontiers []sourcecatalog.LiveFrontierScope, subtree str
 
 // appendRootVCSFrontier injects a live frontier for .git under catRel when
 // hidden entries are in scope, because sourcecatalog excludes VCS metadata.
-func appendRootVCSFrontier(frontiers []sourcecatalog.LiveFrontierScope, catPath, catRel string) []sourcecatalog.LiveFrontierScope {
+func appendRootVCSFrontier(frontiers []sourcecatalog.LiveFrontierScope, catPath, catRel string) ([]sourcecatalog.LiveFrontierScope, bool) {
 	gitRel := joinCatalogRel(catRel, ".git")
 	for _, f := range frontiers {
 		if f.Path == gitRel || isDescendantRel(gitRel, f.Path) {
-			return frontiers
+			return frontiers, true
 		}
 	}
 	gitAbs := filepath.Join(catPath, filepath.FromSlash(gitRel))
 	if _, err := os.Lstat(gitAbs); err != nil {
-		return frontiers
+		return frontiers, false
 	}
 	out := append(slices.Clone(frontiers), sourcecatalog.LiveFrontierScope{
 		Path:   gitRel,
@@ -150,7 +143,7 @@ func appendRootVCSFrontier(frontiers []sourcecatalog.LiveFrontierScope, catPath,
 		}
 		return strings.Compare(string(a.Reason), string(b.Reason))
 	})
-	return out
+	return out, true
 }
 
 // isRecoveryExcluded mirrors BoundDir.VisibleChild for a root-relative path.
@@ -162,52 +155,64 @@ func isRecoveryExcluded(rootPath, rel string) bool {
 	return settingsoverlay.HasRecoverySegment(abs) || settingsoverlay.IsRecoveryOnlyDir(abs)
 }
 
+func maxTraversalCursor(a, b string) string {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	if sourcecatalog.CompareTraversalOrder(a, b) >= 0 {
+		return a
+	}
+	return b
+}
+
 // mergeCandidatesAndFrontiers streams pages from it and merges disjoint live
-// frontier scopes in exact component-wise traversal order.
+// frontier scopes in exact component-wise traversal order. When NextPage
+// reports ErrCoverageInvalidated, it returns errRetryOrdinary if nothing has
+// been emitted or walked yet, or adopts the full updated Frontier() with a
+// monotonic ResumeAfter cursor so already-emitted output and already-consumed
+// frontiers are never repeated.
 func mergeCandidatesAndFrontiers(
 	it *sourcecatalog.PathCandidateIterator,
 	w *walker,
+	catRel string,
 	initialFrontiers []sourcecatalog.LiveFrontierScope,
+	started *bool,
+	highWater *string,
 	onCandidate func(sourcecatalog.PathCandidate) error,
 	onFrontier func(sourcecatalog.LiveFrontierScope) error,
-) error {
+) (resumed bool, err error) {
 	frontiers := slices.Clone(initialFrontiers)
-	knownFrontierCount := len(it.Frontier())
 	fIdx := 0
 	var page []sourcecatalog.PathCandidate
 	pIdx := 0
+	pageNum := 0
 	eof := false
-	lastEmitted := ""
 
-	adoptDynamicFrontiers := func() {
+	adoptInvalidatedFrontiers := func() {
+		cursor := maxTraversalCursor(*highWater, it.LastEmittedPath())
 		latest := it.Frontier()
-		if len(latest) <= knownFrontierCount {
-			return
-		}
-		knownFrontierCount = len(latest)
+		remaining := make([]sourcecatalog.LiveFrontierScope, 0, len(latest))
 		for _, f := range latest {
-			if lastEmitted != "" && sourcecatalog.CompareTraversalOrder(f.Path, lastEmitted) <= 0 {
+			effResume := maxTraversalCursor(f.ResumeAfter, cursor)
+			if effResume != "" &&
+				sourcecatalog.CompareTraversalOrder(f.Path, effResume) <= 0 &&
+				f.Path != catRel &&
+				!isDescendantRel(effResume, f.Path) {
 				continue
 			}
-			covered := false
-			for _, existing := range frontiers {
-				if existing.Path == f.Path || isDescendantRel(f.Path, existing.Path) {
-					covered = true
-					break
-				}
-			}
-			if !covered {
-				frontiers = append(frontiers, f)
-			}
+			f.ResumeAfter = effResume
+			remaining = append(remaining, f)
 		}
-		if fIdx < len(frontiers) {
-			slices.SortFunc(frontiers[fIdx:], func(a, b sourcecatalog.LiveFrontierScope) int {
-				if cmp := sourcecatalog.CompareTraversalOrder(a.Path, b.Path); cmp != 0 {
-					return cmp
-				}
-				return strings.Compare(string(a.Reason), string(b.Reason))
-			})
-		}
+		slices.SortFunc(remaining, func(a, b sourcecatalog.LiveFrontierScope) int {
+			if cmp := sourcecatalog.CompareTraversalOrder(a.Path, b.Path); cmp != 0 {
+				return cmp
+			}
+			return strings.Compare(string(a.Reason), string(b.Reason))
+		})
+		frontiers = append(frontiers[:fIdx], remaining...)
 	}
 
 	coveredByFrontier := func(candPath string) bool {
@@ -228,26 +233,40 @@ func mergeCandidatesAndFrontiers(
 
 	for {
 		if err := w.inv.ctx.Err(); err != nil {
-			return err
+			return resumed, err
 		}
 		if pIdx >= len(page) && !eof {
-			next, err := it.NextPage(w.inv.ctx)
-			if err != nil {
-				return err
+			next, nextErr := it.NextPage(w.inv.ctx)
+			if nextErr != nil {
+				if errors.Is(nextErr, sourcecatalog.ErrCoverageInvalidated) {
+					if !*started {
+						return false, errRetryOrdinary
+					}
+					resumed = true
+					eof = true
+					page = nil
+					pIdx = 0
+					adoptInvalidatedFrontiers()
+					continue
+				}
+				return resumed, nextErr
 			}
-			adoptDynamicFrontiers()
 			if len(next) == 0 {
 				eof = true
 				page = nil
 			} else {
 				page = next
 				pIdx = 0
+				pageNum++
+				if hook := w.inv.owners.onIndexedPage; hook != nil {
+					hook(pageNum)
+				}
 			}
 		}
 		hasCand := pIdx < len(page)
 		hasFront := fIdx < len(frontiers)
 		if !hasCand && !hasFront {
-			return nil
+			return resumed, nil
 		}
 		if hasCand {
 			cand := page[pIdx]
@@ -257,18 +276,21 @@ func mergeCandidatesAndFrontiers(
 			}
 			if !hasFront || sourcecatalog.CompareTraversalOrder(cand.Path, frontiers[fIdx].Path) < 0 {
 				pIdx++
-				lastEmitted = cand.Path
+				*highWater = maxTraversalCursor(*highWater, cand.Path)
 				if err := onCandidate(cand); err != nil {
-					return err
+					return resumed, err
 				}
 				continue
 			}
 		}
 		front := frontiers[fIdx]
 		fIdx++
-		lastEmitted = front.Path
+		*started = true
+		if front.ResumeAfter == "" {
+			*highWater = maxTraversalCursor(*highWater, front.Path)
+		}
 		if err := onFrontier(front); err != nil {
-			return err
+			return resumed, err
 		}
 	}
 }
@@ -382,11 +404,8 @@ func commonGlobLiteral(patterns []string) string {
 		}
 		allLits[i] = a.literals
 	}
-	// Check candidate substrings from first.longestLiteral (or its suffix/prefix
-	// chunks) against all other patterns' literal runs.
 	best := ""
 	for _, cand := range first.literals {
-		// Try full literal and common prefixes/suffixes (e.g. ".py" in ".pyi").
 		for start := 0; start < len(cand); start++ {
 			for end := len(cand); end > start+len(best); end-- {
 				sub := cand[start:end]
@@ -421,9 +440,9 @@ func (r *grepRun) buildRgCandidateQuery(dir entry, catRel string) sourcecatalog.
 		FollowSymlinks:        r.follow,
 		BasenameCaseSensitive: true,
 		LiteralsCaseSensitive: true,
+		PageSize:              r.inv.owners.indexedPageSize,
 	}
 
-	// Narrow from positive -g globs.
 	var posGlobs []rgGlob
 	for _, g := range r.selection.globs {
 		if !g.exclude {
@@ -467,7 +486,6 @@ func (r *grepRun) buildRgCandidateQuery(dir entry, catRel string) sourcecatalog.
 		}
 	}
 
-	// Narrow from positive -t file types.
 	if typeNames := r.inv.values("-t"); len(typeNames) > 0 {
 		var globs []string
 		for _, name := range typeNames {
@@ -522,13 +540,33 @@ func (r *grepRun) walkIndexedFileList(dir entry) (bool, error) {
 		return false, nil
 	}
 
+	logicalCount, measured, err := it.SubtreeEntryCount(r.inv.ctx)
+	if err != nil {
+		return false, err
+	}
+	if !measured {
+		return false, nil
+	}
+	if r.walker.maximum > 0 {
+		if r.walker.logicalVisited+logicalCount > r.walker.maximum {
+			return false, nil
+		}
+		// When multiple operands are present and ignore/hidden pruning may visit
+		// fewer entries than total indexed nodes, avoid overcharging a tight
+		// budget that could alter a subsequent operand's limit crossing.
+		hasPruning := !r.selection.hidden || (r.selection.unrestricted == 0 && !r.selection.noIgnore) || len(r.selection.excludeDirs) > 0 || len(r.selection.includeDirs) > 0
+		if len(r.operands) > 1 && hasPruning && r.walker.logicalVisited+logicalCount*int64(len(r.operands)) > r.walker.maximum {
+			return false, nil
+		}
+	}
+
 	filter, err := r.walker.filter(dir.bound)
 	if err != nil {
 		return true, err
 	}
 	frontiers := it.Frontier()
 	if r.selection.hidden {
-		frontiers = appendRootVCSFrontier(frontiers, catPath, catRel)
+		frontiers, _ = appendRootVCSFrontier(frontiers, catPath, catRel)
 	}
 
 	dirAdmit := map[string]bool{}
@@ -573,6 +611,10 @@ func (r *grepRun) walkIndexedFileList(dir entry) (bool, error) {
 		return true, nil
 	}
 
+	started := false
+	highWater := ""
+	frontierLogicalBefore := r.walker.logicalVisited
+
 	onCandidate := func(cand sourcecatalog.PathCandidate) error {
 		if r.stopped || cand.Path == catRel {
 			return nil
@@ -594,9 +636,7 @@ func (r *grepRun) walkIndexedFileList(dir entry) (bool, error) {
 		} else if !entryMayBeRead(filter, cand.Path) {
 			return nil
 		}
-		if err := r.walker.visit(); err != nil {
-			return err
-		}
+		r.walker.visitPhysical()
 		sub := relUnderRoot(catRel, cand.Path)
 		display := joinDisplay(dir.display, sub)
 		var ce entry
@@ -626,12 +666,17 @@ func (r *grepRun) walkIndexedFileList(dir entry) (bool, error) {
 		if _, err := r.inv.out.w.Write(nil); err != nil {
 			return err
 		}
+		started = true
 		return r.inv.out.text(display, r.nameEnd("\n"))
 	}
 
 	onFrontier := func(front sourcecatalog.LiveFrontierScope) error {
 		if r.stopped {
 			return nil
+		}
+		if front.Path == catRel && front.ResumeAfter != "" {
+			it.RecordFrontierVisit(1)
+			return r.walkResume(dir, map[[2]uint64]bool{}, catRel, front.ResumeAfter)
 		}
 		if isRecoveryExcluded(catPath, front.Path) {
 			return nil
@@ -665,22 +710,109 @@ func (r *grepRun) walkIndexedFileList(dir entry) (bool, error) {
 		switch {
 		case fe.dir():
 			ancestors := r.frontierAncestors(dir, catRel, front.Path)
+			if front.ResumeAfter != "" {
+				return r.walkResume(fe, ancestors, catRel, front.ResumeAfter)
+			}
 			return r.walk(fe, ancestors)
 		case fe.file():
+			if front.ResumeAfter != "" && sourcecatalog.CompareTraversalOrder(front.Path, front.ResumeAfter) <= 0 {
+				return nil
+			}
 			return r.searchFile(fe, r.forcedNames(true), true)
 		}
 		return nil
 	}
 
-	if err := mergeCandidatesAndFrontiers(it, r.walker, frontiers, onCandidate, onFrontier); err != nil {
+	resumed, err := mergeCandidatesAndFrontiers(it, r.walker, catRel, frontiers, &started, &highWater, onCandidate, onFrontier)
+	if errors.Is(err, errRetryOrdinary) {
+		return false, nil
+	}
+	if err != nil {
 		return true, err
+	}
+	if !resumed {
+		frontierSpent := r.walker.logicalVisited - frontierLogicalBefore
+		if remaining := logicalCount - frontierSpent; remaining > 0 {
+			if err := r.walker.chargeLogical(remaining); err != nil {
+				return true, err
+			}
+		}
 	}
 	r.walker.work.indexedPlans++
 	stats := it.Stats()
 	r.walker.work.indexedRows += stats.QueryRowsExamined
-	r.walker.work.indexedCandidates += stats.RowsReturned
+	r.walker.work.indexedCandidates += stats.QueryRowsReturned
 	r.walker.work.indexedFrontiers += stats.FrontierScopes
 	return true, nil
+}
+
+// walkResume walks dir in ordinary byte order, skipping entries <= resumeAfter
+// while descending into ancestors of resumeAfter so mid-iteration invalidation
+// never duplicates already-emitted output or re-walks consumed frontiers.
+func (r *grepRun) walkResume(dir entry, ancestors map[[2]uint64]bool, catRel, resumeAfter string) error {
+	inv := r.inv
+	if id, ok := identity(dir.stat); ok {
+		if ancestors[id] {
+			inv.warn(r.quietErrors, "%s: warning: recursive directory loop", displayOr(dir.display))
+			return nil
+		}
+		ancestors[id] = true
+		defer delete(ancestors, id)
+	}
+	children, release, err := r.walker.children(dir, r.follow)
+	defer release()
+	if err != nil {
+		if reason, ok := ordinary(err); ok {
+			inv.fail(r.quietErrors, "%s: %s", displayOr(dir.display), reason)
+			return nil
+		}
+		return err
+	}
+	for _, child := range children {
+		if r.stopped {
+			return nil
+		}
+		if _, err := r.inv.out.w.Write(nil); err != nil {
+			return err
+		}
+		if child.link && !r.follow {
+			continue
+		}
+		childRel := normalizeCatalogRel(child.bound.Resolved.ScopeRel)
+		cmp := sourcecatalog.CompareTraversalOrder(childRel, resumeAfter)
+		if cmp <= 0 {
+			if child.dir() && isDescendantRel(resumeAfter, childRel) {
+				admitted, err := r.selection.admit(child)
+				if err != nil {
+					return err
+				}
+				if admitted {
+					if err := r.walkResume(child, ancestors, catRel, resumeAfter); err != nil {
+						return err
+					}
+				}
+			}
+			continue
+		}
+		admitted, err := r.selection.admit(child)
+		if err != nil {
+			return err
+		}
+		if !admitted {
+			continue
+		}
+		switch {
+		case child.dir():
+			if err := r.walk(child, ancestors); err != nil {
+				return err
+			}
+		case child.file():
+			if err := r.searchFile(child, r.forcedNames(true), true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (r *grepRun) frontierAncestors(dir entry, catRel, frontRel string) map[[2]uint64]bool {
@@ -811,7 +943,6 @@ func classifyFindPlan(r *findRun) (findIndexPlan, bool) {
 				return false
 			}
 		default:
-			// Reject "or", "not", or unknown node types.
 			return false
 		}
 	}
@@ -821,7 +952,7 @@ func classifyFindPlan(r *findRun) (findIndexPlan, bool) {
 	return plan, true
 }
 
-func (p findIndexPlan) buildQuery(catRel, display string, minDepth, maxDepth int) sourcecatalog.PathCandidateQuery {
+func (p findIndexPlan) buildQuery(catRel, display string, minDepth, maxDepth, pageSize int) sourcecatalog.PathCandidateQuery {
 	baseDepth := 0
 	if catRel != "." {
 		baseDepth = strings.Count(catRel, "/") + 1
@@ -835,6 +966,7 @@ func (p findIndexPlan) buildQuery(catRel, display string, minDepth, maxDepth int
 		MinDepth:              baseDepth + max(1, minDepth),
 		BasenameCaseSensitive: true,
 		LiteralsCaseSensitive: true,
+		PageSize:              pageSize,
 	}
 	if maxDepth >= 0 {
 		q.HasMaxDepth = true
@@ -888,7 +1020,7 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 	if !ok {
 		return false, nil
 	}
-	query := plan.buildQuery(catRel, rootEntry.display, r.minDepth, r.maxDepth)
+	query := plan.buildQuery(catRel, rootEntry.display, r.minDepth, r.maxDepth, r.inv.owners.indexedPageSize)
 	it, status, err := r.inv.owners.Catalog.Trees.OpenPathCandidates(
 		r.inv.ctx,
 		r.inv.tc.Identity.ProjectID,
@@ -901,6 +1033,17 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 	}
 	defer func() { _ = it.Close() }()
 	if status.State != sourcecatalog.StateReady || it.Proof().Retired || coversWholeSubtree(it.Frontier(), catRel) {
+		return false, nil
+	}
+
+	logicalCount, measured, err := it.SubtreeEntryCount(r.inv.ctx)
+	if err != nil {
+		return false, err
+	}
+	if !measured {
+		return false, nil
+	}
+	if r.walker.maximum > 0 && r.walker.logicalVisited+logicalCount > r.walker.maximum {
 		return false, nil
 	}
 
@@ -917,6 +1060,7 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 		}
 	}
 
+	outBefore := r.inv.out.written
 	// Evaluate the starting directory itself (depth 0).
 	if 0 >= r.minDepth && (r.maxDepth < 0 || 0 <= r.maxDepth) {
 		if _, err := r.expr.eval(r, rootEntry); err != nil {
@@ -928,7 +1072,7 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 		return true, nil
 	}
 
-	frontiers := appendRootVCSFrontier(it.Frontier(), catPath, catRel)
+	frontiers, _ := appendRootVCSFrontier(it.Frontier(), catPath, catRel)
 
 	ancFilterMemo := map[string]bool{}
 	ancestorsAllowed := func(targetRel string) bool {
@@ -958,6 +1102,13 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 		return true
 	}
 
+	started := r.inv.out.written > outBefore
+	highWater := ""
+	if started {
+		highWater = catRel
+	}
+	frontierLogicalBefore := r.walker.logicalVisited
+
 	onCandidate := func(cand sourcecatalog.PathCandidate) error {
 		if cand.Path == catRel || plan.impossible {
 			return nil
@@ -981,27 +1132,21 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 			if filter != nil && !filter(cand.Path, false) {
 				return nil
 			}
-			if err := r.walker.visit(); err != nil {
-				return err
-			}
+			r.walker.visitPhysical()
 			ce = syntheticEntry(rootEntry, cand.Path, display, cand.Name, 0o644, false)
 			ce.depth = depth
 		case sourcecatalog.EntryKindDir:
 			if filter != nil && !filter(cand.Path, true) {
 				return nil
 			}
-			if err := r.walker.visit(); err != nil {
-				return err
-			}
+			r.walker.visitPhysical()
 			ce = syntheticEntry(rootEntry, cand.Path, display, cand.Name, fs.ModeDir|0o755, false)
 			ce.depth = depth
 		case sourcecatalog.EntryKindSymlink:
 			if filter != nil && !filter(cand.Path, false) {
 				return nil
 			}
-			if err := r.walker.visit(); err != nil {
-				return err
-			}
+			r.walker.visitPhysical()
 			ce = syntheticEntry(rootEntry, cand.Path, display, cand.Name, fs.ModeSymlink|0o777, true)
 			ce.depth = depth
 		default:
@@ -1009,9 +1154,7 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 			if !entryMayBeRead(filter, cand.Path) {
 				return nil
 			}
-			if err := r.walker.visit(); err != nil {
-				return err
-			}
+			r.walker.visitPhysical()
 			bound, st, bindErr := r.inv.paths.BindEntry(r.inv.ctx, display)
 			r.walker.work.metadata++
 			if bindErr != nil {
@@ -1043,11 +1186,19 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 				return err
 			}
 		}
+		writtenBefore := r.inv.out.written
 		_, err := r.expr.eval(r, ce)
+		if r.inv.out.written > writtenBefore {
+			started = true
+		}
 		return err
 	}
 
 	onFrontier := func(front sourcecatalog.LiveFrontierScope) error {
+		if front.Path == catRel && front.ResumeAfter != "" {
+			it.RecordFrontierVisit(1)
+			return r.visitResume(rootEntry, catRel, front.ResumeAfter)
+		}
 		depth := relDepth(catRel, front.Path)
 		if r.maxDepth >= 0 && depth > r.maxDepth {
 			return nil
@@ -1072,16 +1223,74 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 		}
 		fe.depth = depth
 		fe.start = rootEntry.start
+		if front.ResumeAfter != "" {
+			return r.visitResume(fe, catRel, front.ResumeAfter)
+		}
 		return r.visit(fe)
 	}
 
-	if err := mergeCandidatesAndFrontiers(it, r.walker, frontiers, onCandidate, onFrontier); err != nil {
+	resumed, err := mergeCandidatesAndFrontiers(it, r.walker, catRel, frontiers, &started, &highWater, onCandidate, onFrontier)
+	if errors.Is(err, errRetryOrdinary) {
+		return false, nil
+	}
+	if err != nil {
 		return true, err
+	}
+	if !resumed {
+		frontierSpent := r.walker.logicalVisited - frontierLogicalBefore
+		if remaining := logicalCount - frontierSpent; remaining > 0 {
+			if err := r.walker.chargeLogical(remaining); err != nil {
+				return true, err
+			}
+		}
 	}
 	r.walker.work.indexedPlans++
 	stats := it.Stats()
 	r.walker.work.indexedRows += stats.QueryRowsExamined
-	r.walker.work.indexedCandidates += stats.RowsReturned
+	r.walker.work.indexedCandidates += stats.QueryRowsReturned
 	r.walker.work.indexedFrontiers += stats.FrontierScopes
 	return true, nil
+}
+
+// visitResume walks e in ordinary pre-order, skipping entries <= resumeAfter
+// while descending into ancestors of resumeAfter so mid-iteration invalidation
+// never duplicates already-emitted output or re-walks consumed frontiers.
+func (r *findRun) visitResume(e entry, catRel, resumeAfter string) error {
+	if err := r.inv.ctx.Err(); err != nil {
+		return err
+	}
+	eRel := normalizeCatalogRel(e.bound.Resolved.ScopeRel)
+	if sourcecatalog.CompareTraversalOrder(eRel, resumeAfter) > 0 {
+		return r.visit(e)
+	}
+	if e.dir() || e.link {
+		var err error
+		e, err = r.walker.inspect(e)
+		if err != nil {
+			if _, ok := ordinary(err); ok {
+				return nil
+			}
+			return err
+		}
+	}
+	descend := e.dir() && !e.link && (r.maxDepth < 0 || e.depth < r.maxDepth) && (eRel == catRel || isDescendantRel(resumeAfter, eRel))
+	if !descend {
+		return nil
+	}
+	children, release, err := r.walker.children(e, r.followAll)
+	defer release()
+	if err != nil {
+		reason, ok := ordinary(err)
+		if !ok {
+			return err
+		}
+		r.inv.fail(false, "'%s': %s", e.display, reason)
+		return nil
+	}
+	for _, child := range children {
+		if err := r.visitResume(child, catRel, resumeAfter); err != nil {
+			return err
+		}
+	}
+	return nil
 }

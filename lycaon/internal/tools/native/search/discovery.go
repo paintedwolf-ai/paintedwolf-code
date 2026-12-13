@@ -136,7 +136,7 @@ func (w *walker) indexedChildren(dir entry, follow bool, opened *projectpaths.Bo
 	}
 	maximum := 0
 	if w.maximum > 0 {
-		maximum = int(max(1, w.maximum-w.visited))
+		maximum = int(max(1, w.maximum-w.logicalVisited))
 	}
 	readerKey := catID + "\x00" + catPath
 	if w.work.reader == nil || w.work.readerRoot != readerKey {
