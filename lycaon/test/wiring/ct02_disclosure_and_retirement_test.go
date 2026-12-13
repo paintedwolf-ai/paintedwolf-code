@@ -2,11 +2,11 @@ package wiring
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
@@ -352,49 +352,61 @@ func ct02FindToolResult(t *testing.T, h *Harness, sessionID string, reqs []model
 }
 
 func runCT02LegacyDenyToolsCompat(t *testing.T) {
-	// 1. Parse legacy YAML through the real profile loader (sandbox.ParseToolProfile)
-	// and validate through toolvocab.RetiredNames (used by extensionstate.InstallOp):
-	// ParseToolProfile preserves deny_tools entries for runtime enforcement, while
-	// RetiredNames rejects authored retired edit-family names with successor "command"
-	// and accepts live operation name "write".
-	legacyYAML := []byte(`id: ct02_legacy_parsed
-description: Legacy profile YAML naming retired edit-family tools
+	parseDenyYAML := func(t *testing.T, id, denyName string) sandbox.ToolProfile {
+		t.Helper()
+		raw := fmt.Sprintf(`id: %s
+description: CT02 deny_tools loader probe
 command_effects: [read_only, mutation]
 tools:
   command: sticky
   wait: sticky
 deny_tools:
-  - write
-  - edit
-  - replace_lines
-  - code_rewrite
-  - jq_edit
+  - %s
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
-`)
-	parsed, err := sandbox.ParseToolProfile(legacyYAML, nil)
-	testutil.FailErr(t, "parse legacy profile YAML", err)
-	for _, denied := range []string{"write", "edit", "replace_lines", "code_rewrite", "jq_edit"} {
-		if !parsed.ToolDenied(denied) || parsed.ToolAllowed(denied) {
-			t.Fatalf("parsed legacy profile failed to deny %q", denied)
+`, id, denyName)
+		parsed, err := sandbox.ParseToolProfile([]byte(raw), nil)
+		testutil.FailErr(t, "parse profile YAML for "+denyName, err)
+		if !parsed.ToolDenied(denyName) || parsed.ToolAllowed(denyName) {
+			t.Fatalf("parsed profile %s failed to deny %q", id, denyName)
 		}
-	}
-	if !parsed.ToolAllowed("command") || !parsed.ToolAllowed("wait") {
-		t.Fatal("parsed legacy profile unexpectedly blocked allowed command/wait")
-	}
-	vocabErr := toolvocab.RetiredNames([]sandbox.ToolProfile{parsed}, nil, nil)
-	if vocabErr == nil {
-		t.Fatal("expected toolvocab.RetiredNames to refuse authored retired edit-family names")
-	}
-	for _, retired := range []string{"code_rewrite", "edit", "jq_edit", "replace_lines"} {
-		if !strings.Contains(vocabErr.Error(), `names retired tool "`+retired+`"`) {
-			t.Fatalf("RetiredNames error missing %q: %v", retired, vocabErr)
+		if !parsed.ToolAllowed("command") || !parsed.ToolAllowed("wait") {
+			t.Fatalf("parsed profile %s unexpectedly blocked command/wait", id)
 		}
-	}
-	if strings.Contains(vocabErr.Error(), `names retired tool "write"`) {
-		t.Fatalf("RetiredNames unexpectedly treated live operation write as retired: %v", vocabErr)
+		return parsed
 	}
 
-	// 2. Paired live control vs deny_tools: [recall, write] installed-pack override:
+	// 1. Historical underscore retired tool names: ParseToolProfile loads the YAML,
+	// while toolvocab.RetiredNames returns typed *toolcontract.RetiredToolError with
+	// exact Tool, Site, and Retirement.Successors == ["command"].
+	for _, retired := range []string{"code_rewrite", "edit", "jq_edit", "replace_lines"} {
+		prof := parseDenyYAML(t, "ct02_retired_"+retired, retired)
+		err := toolvocab.RetiredNames([]sandbox.ToolProfile{prof}, nil, nil)
+		var retiredErr *toolcontract.RetiredToolError
+		if !errors.As(err, &retiredErr) {
+			t.Fatalf("RetiredNames(%q) = %v, want *toolcontract.RetiredToolError", retired, err)
+		}
+		wantSite := fmt.Sprintf("profile %q deny", prof.ID)
+		if retiredErr.Tool != retired || retiredErr.Site != wantSite || !slices.Equal(retiredErr.Retirement.Successors, []string{"command"}) {
+			t.Fatalf("RetiredToolError(%q) = {Tool:%q Site:%q Successors:%v}, want {Tool:%q Site:%q Successors:[command]}",
+				retired, retiredErr.Tool, retiredErr.Site, retiredErr.Retirement.Successors, retired, wantSite)
+		}
+	}
+
+	// 2. Separate allowed control for live command operation "write".
+	writeProf := parseDenyYAML(t, "ct02_live_write", "write")
+	if err := toolvocab.RetiredNames([]sandbox.ToolProfile{writeProf}, nil, nil); err != nil {
+		t.Fatalf("RetiredNames(write) = %v, want nil for live command operation", err)
+	}
+
+	// 3. Unpublished hyphenated native command forms are not registered retired tool names.
+	for _, form := range []string{"replace-lines", "jq-edit", "code-rewrite"} {
+		formProf := parseDenyYAML(t, "ct02_form_"+form, form)
+		if err := toolvocab.RetiredNames([]sandbox.ToolProfile{formProf}, nil, nil); err != nil {
+			t.Fatalf("RetiredNames(%q) = %v, want nil for unpublished command form", form, err)
+		}
+	}
+
+	// 4. Paired live control vs deny_tools: [recall, write] installed-pack override:
 	// proves the override took effect (recall suppressed vs control) and attributes
 	// the write rejection to deny_tools: [write] rather than generic shell failure.
 	ctrlOffered, ctrlOutcome, ctrlCode, ctrlBody, ctrlDir := ct02RunWriteDenyProbe(
