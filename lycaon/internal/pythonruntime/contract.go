@@ -101,8 +101,9 @@ type Invocation struct {
 	Module         string
 	CLI            string
 	ConsoleEntry   string
-	CWD            string
-	Args           []string
+	CWD              string
+	Args             []string
+	InterpreterFlags []string
 	Env            map[string]string
 	Stdin          io.Reader
 	Stdout         io.Writer

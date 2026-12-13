@@ -1355,4 +1355,26 @@ func TestPC01BindPythonArgvAndRuntimeParsing(t *testing.T) {
 	if _, err := command.ParsePythonRuntime("invalid"); err == nil {
 		t.Fatal("ParsePythonRuntime(invalid) expected error")
 	}
+
+	// Interpreter flags recorded vs flag-shaped program args preserved verbatim.
+	flagCases := []struct {
+		argv      []string
+		wantFlags []string
+		wantArgs  []string
+	}{
+		{argv: []string{"python3", "-O", "-c", "print(1)"}, wantFlags: []string{"-O"}},
+		{argv: []string{"python3", "-OO", "-c", "print(1)"}, wantFlags: []string{"-O", "-O"}},
+		{argv: []string{"python3", "-uO", "-c", "print(1)", "-O"}, wantFlags: []string{"-u", "-O"}, wantArgs: []string{"-O"}},
+		{argv: []string{"python3", "-u", "bin/check", "-O", "--flag"}, wantFlags: []string{"-u"}, wantArgs: []string{"-O", "--flag"}},
+	}
+	for _, fc := range flagCases {
+		bound, err := command.BindPythonArgv(fc.argv)
+		testutil.FailErr(t, "BindPythonArgv flags", err)
+		if strings.Join(bound.InterpreterFlags, ",") != strings.Join(fc.wantFlags, ",") {
+			t.Fatalf("BindPythonArgv(%v).InterpreterFlags = %v, want %v", fc.argv, bound.InterpreterFlags, fc.wantFlags)
+		}
+		if strings.Join(bound.Args, ",") != strings.Join(fc.wantArgs, ",") {
+			t.Fatalf("BindPythonArgv(%v).Args = %v, want %v", fc.argv, bound.Args, fc.wantArgs)
+		}
+	}
 }

@@ -462,6 +462,7 @@ type StageStreams struct {
 type StageAttribution struct {
 	ProgramID        string
 	StageExecutionID string
+	InterpreterFlags []string
 }
 
 // ToolRequest configures one invocation of Service.ExecuteTool.
@@ -740,9 +741,10 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		invStderr = pythonruntime.NewSealedWriter(&stderrBuf, stopLatch, DefaultMaxOutputBytes)
 	}
 	inv := pythonruntime.Invocation{
-		ExecutionID:  execID,
-		Actor:        req.Actor,
-		View:         req.View,
+		ExecutionID:      execID,
+		Actor:            req.Actor,
+		View:             req.View,
+		InterpreterFlags: append([]string(nil), req.Stage.InterpreterFlags...),
 		Surface:      req.Surface,
 		Mode:         req.Mode,
 		Code:         req.Code,

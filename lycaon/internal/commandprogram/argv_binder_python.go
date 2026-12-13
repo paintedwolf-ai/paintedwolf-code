@@ -16,6 +16,7 @@ type BoundPythonInvocation struct {
 	Script                      string
 	Module                      string
 	Args                        []string
+	InterpreterFlags            []string
 	Version                     bool
 	VersionVerbose              bool
 	Help                        bool
@@ -117,6 +118,9 @@ func BindPythonArgv(argv []string) (BoundPythonInvocation, error) {
 				i++
 				continue
 			case isSupportedPythonShortFlags(word):
+				for _, ch := range word[1:] {
+					out.InterpreterFlags = append(out.InterpreterFlags, "-"+string(ch))
+				}
 				i++
 				continue
 			default:

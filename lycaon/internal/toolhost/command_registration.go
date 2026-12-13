@@ -231,6 +231,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	req.Stage = portablepython.StageAttribution{
 		ProgramID:        cmdReq.ProgramID,
 		StageExecutionID: cmdReq.StageExecutionID,
+		InterpreterFlags: append([]string(nil), cmdReq.InterpreterFlags...),
 	}
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code

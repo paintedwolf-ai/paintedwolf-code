@@ -42,9 +42,10 @@ type BootstrapConfig struct {
 	Module         string
 	CLI            string
 	ConsoleEntry   string
-	CWD            string
-	Args           []string
-	PackagesMount  string
+	CWD              string
+	Args             []string
+	InterpreterFlags []string
+	PackagesMount    string
 	ScratchMount   string
 	HTTPBridgePath string
 }
@@ -58,7 +59,16 @@ func BuildBootstrapArgv(cfg BootstrapConfig) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []string{"python3", "-I", "-B", "-c", src}, nil
+	argv := []string{"python3", "-I", "-B"}
+	for _, flag := range cfg.InterpreterFlags {
+		switch flag {
+		case "-I", "-B":
+			// Already enforced by the isolated WASI bootstrap.
+		case "-O", "-u", "-E", "-s", "-S", "-q":
+			argv = append(argv, flag)
+		}
+	}
+	return append(argv, "-c", src), nil
 }
 
 // TrustedBootstrapSource renders the trusted Python bootstrap preamble for cfg.

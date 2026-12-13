@@ -84,6 +84,7 @@ type PythonExecutionRequest struct {
 	CLI                string
 	CWD                string
 	Args               []string
+	InterpreterFlags   []string
 	Env                map[string]string
 	Stdin              io.Reader
 	Stdout             io.Writer
@@ -500,6 +501,7 @@ func NewPythonNativeOperation(spec toolcontract.CommandSpecification, runner Pyt
 					return runManagedPython(ctx, runToolName(run), bound.Command, runner, frame, tc, mode == "read-only", request, streams, func(req *PythonExecutionRequest) error {
 						req.RequestedSelection = requestedSel
 						req.RuntimeSource = "bundled_guest"
+						req.InterpreterFlags = append([]string(nil), bound.InterpreterFlags...)
 						if bound.Version {
 							req.Mode = pythonruntime.ModeCode
 							if bound.VersionVerbose {
