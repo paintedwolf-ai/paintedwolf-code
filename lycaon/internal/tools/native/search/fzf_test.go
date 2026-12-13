@@ -19,14 +19,28 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 )
 
-const pinnedFzfOracle = "/tmp/pw-ics-oracles-darwin-arm64/bin/fzf"
+func resolvePinnedFzfOracle() string {
+	if p := os.Getenv("PW_FZF_ORACLE"); p != "" {
+		return p
+	}
+	for _, p := range []string{
+		"/tmp/pw-ics-oracles-darwin-arm64/bin/fzf",
+		"/tmp/pw-ics-oracles-linux-amd64/bin/fzf",
+	} {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return "/tmp/pw-ics-oracles-darwin-arm64/bin/fzf"
+}
 
 func runPinnedFzfOracle(t *testing.T, stdin string, args ...string) (string, int, bool) {
 	t.Helper()
-	if _, err := os.Stat(pinnedFzfOracle); err != nil {
+	bin := resolvePinnedFzfOracle()
+	if _, err := os.Stat(bin); err != nil {
 		return "", 0, false
 	}
-	cmd := exec.CommandContext(t.Context(), pinnedFzfOracle, args...)
+	cmd := exec.CommandContext(t.Context(), bin, args...)
 	cmd.Stdin = strings.NewReader(stdin)
 	cmd.Env = []string{"LC_ALL=C", "LANG=C"}
 	var stdout, stderr bytes.Buffer
@@ -259,7 +273,8 @@ func TestFzfFilterParity(t *testing.T) {
 	}
 }
 
-func TestFzfInvalidOptionAndHelpVersion(t *testing.T) {
+func TestFzfInvalidOptionAndStaticEmitters(t *testing.T) {
+	t.Setenv("PATH", "")
 	h := newHarness(t, nil)
 
 	inv := h.exec("", "fzf", "--not-a-real-fzf-flag")
@@ -275,10 +290,96 @@ func TestFzfInvalidOptionAndHelpVersion(t *testing.T) {
 		t.Fatalf("--version = (%d, %q, %v)", ver.result.Status, ver.stdout, ver.err)
 	}
 
-	help := h.exec("", "fzf", "--help")
-	if help.err != nil || help.result.Status != 0 || !strings.Contains(help.stdout, "--filter") {
-		t.Fatalf("--help = (%d, len=%d, %v)", help.result.Status, len(help.stdout), help.err)
+	oracleRuns := 0
+	for _, flag := range []string{"--help", "--man", "--bash", "--zsh", "--fish", "--nushell"} {
+		t.Run(strings.TrimPrefix(flag, "--"), func(t *testing.T) {
+			got := h.exec("", "fzf", flag)
+			if got.err != nil || got.result.Status != 0 || len(got.stdout) == 0 {
+				t.Fatalf("%s = (status=%d, len=%d, err=%v)", flag, got.result.Status, len(got.stdout), got.err)
+			}
+			if oracleOut, oracleStatus, ok := runPinnedFzfOracle(t, "", flag); ok {
+				oracleRuns++
+				if got.result.Status != oracleStatus || got.stdout != oracleOut {
+					t.Fatalf("%s oracle mismatch: status=(%d vs %d) len=(%d vs %d)", flag, got.result.Status, oracleStatus, len(got.stdout), len(oracleOut))
+				}
+			}
+		})
 	}
+	t.Logf("static emitters oracle comparisons executed: %d", oracleRuns)
+}
+
+func TestFzfRecordCapBoundariesAndMemoryMetering(t *testing.T) {
+	const cap64K = 64 << 10
+	payloadAtCap := strings.Repeat("a", cap64K)
+	payloadOverCap := strings.Repeat("a", cap64K+1)
+
+	for _, tc := range []struct {
+		name      string
+		args      []string
+		stdin     string
+		wantError bool
+	}{
+		{"exact_64k_terminated_lf", []string{"-f", "a"}, payloadAtCap + "\n", false},
+		{"exact_64k_unterminated", []string{"-f", "a"}, payloadAtCap, false},
+		{"exact_64k_terminated_nul", []string{"--read0", "--print0", "-f", "a"}, payloadAtCap + "\x00", false},
+		{"over_64k_terminated_lf", []string{"-f", "a"}, payloadOverCap + "\n", true},
+		{"over_64k_unterminated", []string{"-f", "a"}, payloadOverCap, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			h.owners.overrides = map[string]int64{"record_bytes": cap64K}
+			mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 4 << 20, State: 4 << 20})
+			testutil.FailErr(t, "new program memory", err)
+			h.owners.Revisions.Memory = mem
+
+			got := h.exec(tc.stdin, append([]string{"fzf"}, tc.args...)...)
+			if tc.wantError {
+				if got.err == nil {
+					t.Fatalf("%s: expected record_bytes error, got nil", tc.name)
+				}
+			} else {
+				if got.err != nil || got.result.Status != 0 {
+					t.Fatalf("%s: unexpected failure: status=%d err=%v", tc.name, got.result.Status, got.err)
+				}
+			}
+			if inUse := mem.InUse().Working; inUse != 0 {
+				t.Fatalf("%s: leaked Working = %d after completion", tc.name, inUse)
+			}
+		})
+	}
+
+	// Memory limit failure must refuse before allocation and release all held memory.
+	t.Run("memory_limit_refusal_and_cleanup", func(t *testing.T) {
+		h := newHarness(t, nil)
+		// Too small for slab + 64 KiB reader buffer.
+		mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 32 << 10, State: 32 << 10})
+		testutil.FailErr(t, "new program memory", err)
+		h.owners.Revisions.Memory = mem
+		got := h.exec("alpha\nbeta\n", "fzf", "-f", "alpha")
+		if got.err == nil {
+			t.Fatal("expected ProgramMemory limit refusal, got nil")
+		}
+		if inUse := mem.InUse().Working; inUse != 0 {
+			t.Fatalf("leaked Working = %d after memory refusal", inUse)
+		}
+	})
+
+	// Tail ring memory refusal must also release cleanly.
+	t.Run("tail_memory_refusal_and_cleanup", func(t *testing.T) {
+		h := newHarness(t, nil)
+		// Enough for slab + 64 KiB reader buffer, too small for 1 MiB tail records.
+		mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 512 << 10, State: 512 << 10})
+		testutil.FailErr(t, "new program memory", err)
+		h.owners.Revisions.Memory = mem
+		big := strings.Repeat("x", 100<<10) + "\n"
+		got := h.exec(strings.Repeat(big, 6), "fzf", "--tail=6", "-f", "x")
+		if got.err == nil {
+			t.Fatal("expected tail ProgramMemory limit refusal, got nil")
+		}
+		if inUse := mem.InUse().Working; inUse != 0 {
+			t.Fatalf("leaked Working = %d after tail memory refusal", inUse)
+		}
+	})
 }
 
 func TestFzfSpillMergeSortingAndFailure(t *testing.T) {
@@ -367,54 +468,77 @@ func TestFzfCancellationReturns130(t *testing.T) {
 
 func TestFzfConcurrentSchemesAndTiebreaksRace(t *testing.T) {
 	type job struct {
-		args  []string
-		stdin string
+		name       string
+		args       []string
+		stdin      string
+		frozenWant string
 	}
 	jobs := []job{
 		{
-			args:  []string{"--scheme=default", "-f", "b"},
-			stdin: "a:b\nb\nx/b\na b\n",
+			name:       "default_scheme",
+			args:       []string{"--scheme=default", "-f", "b"},
+			stdin:      "a:b\nb\nx/b\na b\n",
+			frozenWant: "b\na b\na:b\nx/b\n",
 		},
 		{
-			args:  []string{"--scheme=path", "-f", "b"},
-			stdin: "a:b\nb\nx/b\na b\n",
+			name:       "path_scheme",
+			args:       []string{"--scheme=path", "-f", "b"},
+			stdin:      "a:b\nb\nx/b\na b\n",
+			frozenWant: "b\nx/b\na:b\na b\n",
 		},
 		{
-			args:  []string{"--scheme=history", "-f", "b"},
-			stdin: "a:b\nb\nx/b\na b\n",
+			name:       "history_scheme",
+			args:       []string{"--scheme=history", "-f", "b"},
+			stdin:      "a:b\nb\nx/b\na b\n",
+			frozenWant: "a:b\nb\nx/b\na b\n",
 		},
 		{
-			args:  []string{"--scheme=default", "--tiebreak=length,begin", "-f", "src"},
-			stdin: "src/long/path/file.go\nsrc/a.go\nother/src.go\n",
+			name:       "default_tiebreak_length_begin",
+			args:       []string{"--scheme=default", "--tiebreak=length,begin", "-f", "src"},
+			stdin:      "src/long/path/file.go\nsrc/a.go\nother/src.go\n",
+			frozenWant: "src/a.go\nother/src.go\nsrc/long/path/file.go\n",
 		},
 		{
-			args:  []string{"--scheme=path", "--tiebreak=end,length", "-f", "src"},
-			stdin: "src/long/path/file.go\nsrc/a.go\nother/src.go\n",
+			name:       "path_tiebreak_end_length",
+			args:       []string{"--scheme=path", "--tiebreak=end,length", "-f", "src"},
+			stdin:      "src/long/path/file.go\nsrc/a.go\nother/src.go\n",
+			frozenWant: "other/src.go\nsrc/a.go\nsrc/long/path/file.go\n",
+		},
+		{
+			name:       "field_nth_accept_nth",
+			args:       []string{"-d", "\t", "-n", "1", "--accept-nth", "2", "-f", "srchsrc"},
+			stdin:      "OtherSym\tsrc/srchsrc.go\t10\nSearchSource\tsrc/main.go\t42\n",
+			frozenWant: "src/main.go\n",
+		},
+		{
+			name:       "field_with_nth",
+			args:       []string{"-d", ":", "--with-nth", "2", "-f", "target"},
+			stdin:      "id1:target_row\nid2:other_row\n",
+			frozenWant: "id1:target_row\n",
 		},
 	}
 
-	// Capture deterministic expected outputs sequentially first (and cross-check oracle if present).
+	// Obtain independent expected outputs from a fresh pinned fzf v0.73.1 process
+	// for every job (falling back to frozenWant only when the pinned binary is absent).
 	expected := make([]string, len(jobs))
+	oracleRuns := 0
 	for i, j := range jobs {
-		h := newHarness(t, nil)
-		r := h.exec(j.stdin, append([]string{"fzf"}, j.args...)...)
-		if r.err != nil || r.result.Status != 0 {
-			t.Fatalf("baseline job %d failed: %d %v", i, r.result.Status, r.err)
-		}
-		expected[i] = r.stdout
 		if oracleOut, oracleStatus, ok := runPinnedFzfOracle(t, j.stdin, j.args...); ok {
-			if r.result.Status != oracleStatus || r.stdout != oracleOut {
-				t.Fatalf("job %d oracle mismatch: got %q, want %q", i, r.stdout, oracleOut)
+			oracleRuns++
+			if oracleStatus != 0 {
+				t.Fatalf("oracle job %s returned status %d", j.name, oracleStatus)
 			}
+			expected[i] = oracleOut
+		} else {
+			if os.Getenv("PW_REQUIRE_FZF_ORACLE") == "1" {
+				t.Fatalf("pinned fzf oracle missing at %s", resolvePinnedFzfOracle())
+			}
+			expected[i] = j.frozenWant
 		}
 	}
+	t.Logf("independent fresh pinned fzf oracle runs executed: %d/%d", oracleRuns, len(jobs))
 
-	// Verify path and default actually differ so the test proves isolation!
-	if expected[0] == expected[1] && expected[1] == expected[2] {
-		t.Logf("note: schemes produced identical ordering for sample input")
-	}
-
-	const workers = 6
+	const workers = 7
 	const rounds = 25
 	start := make(chan struct{})
 	var wg sync.WaitGroup
@@ -431,11 +555,11 @@ func TestFzfConcurrentSchemesAndTiebreaksRace(t *testing.T) {
 				j := jobs[idx]
 				got := h.exec(j.stdin, append([]string{"fzf"}, j.args...)...)
 				if got.err != nil || got.result.Status != 0 {
-					errCh <- fmt.Errorf("worker %d round %d job %d: status=%d err=%v", workerID, r, idx, got.result.Status, got.err)
+					errCh <- fmt.Errorf("worker %d round %d job %s: status=%d err=%v", workerID, r, j.name, got.result.Status, got.err)
 					return
 				}
 				if got.stdout != expected[idx] {
-					errCh <- fmt.Errorf("worker %d round %d job %d (%v): got %q, want %q", workerID, r, idx, j.args, got.stdout, expected[idx])
+					errCh <- fmt.Errorf("worker %d round %d job %s (%v): got %q, want %q", workerID, r, j.name, j.args, got.stdout, expected[idx])
 					return
 				}
 			}

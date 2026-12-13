@@ -71,8 +71,6 @@ type Owners struct {
 	// effect-capable fzf execution (IS09).
 	FzfTerminal FzfTerminalPort
 	FzfEffect   FzfEffectPort
-	// FzfEnv carries the authorized invocation environment for fzf defaults.
-	FzfEnv map[string]string
 
 	// overrides replaces catalog limits in fixtures that cannot reach them.
 	overrides map[string]int64
@@ -180,6 +178,8 @@ func (o *Owners) SelectMode(argv commandprogram.Fields) (string, bool) {
 }
 
 // EffectMode names the catalog effect mode a bound form selects.
+// Unresolved fzf invocations conservatively select effect mode rather than
+// falling back to read-only.
 func EffectMode(argv commandprogram.BoundArgv) string {
 	switch argv.Command {
 	case "find":
@@ -189,7 +189,7 @@ func EffectMode(argv commandprogram.BoundArgv) string {
 		if mode, ok := commandmode.FzfModeFromBound(argv); ok {
 			return mode
 		}
-		return string(FzfModeReadOnly)
+		return string(FzfModeEffect)
 	default:
 		return "always"
 	}
@@ -199,6 +199,7 @@ func EffectMode(argv commandprogram.BoundArgv) string {
 // toolexecution.PreparedNativeEffect: streams reach it only after admission.
 type Prepared struct {
 	Operation string
+	Mode      string
 	Argv      commandprogram.BoundArgv
 	Review    commandprogram.ArgvReview
 	owners    *Owners
@@ -208,13 +209,17 @@ type Prepared struct {
 	spec      toolcontract.CommandSpecification
 	run       utility
 	bindErr   *commandprogram.ArgvError
+	fzfPlan   *fzfPreparedPlan
 }
 
-// Prepare binds a reached command through the catalog option grammar. It
-// performs no read. paths is the invocation's logical cwd; dispatch is the
-// evaluator frame find -exec dispatches its child operations through (nil
-// refuses -exec).
+// Prepare binds a reached command through the catalog option grammar.
 func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (Prepared, error) {
+	return o.PrepareContext(context.Background(), paths, dispatch, request)
+}
+
+// PrepareContext binds a reached command through the catalog option grammar
+// using ctx for any option-file revision capture required to freeze the plan.
+func (o *Owners) PrepareContext(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (Prepared, error) {
 	if err := request.Validate(); err != nil {
 		return Prepared{}, err
 	}
@@ -234,7 +239,23 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, dispatch commandprogr
 	}
 	review := bound.Review(o.ops[spec.Name])
 	review.PathTargets = searchPathTargets(bound)
-	return Prepared{Operation: o.ops[spec.Name], Argv: bound, Review: review, owners: o, paths: paths, dispatch: dispatch, request: request, spec: spec, run: utilities[spec.Name], bindErr: bindErr}, nil
+	mode := EffectMode(bound)
+	var fzfPlan *fzfPreparedPlan
+	if spec.Name == "fzf" && bindErr == nil {
+		plan, planMode, planErr := o.prepareFzf(ctx, paths, request, &review)
+		if planErr != nil {
+			var argvErr *commandprogram.ArgvError
+			if errors.As(planErr, &argvErr) && argvErr.Code == "COMMAND_OPERAND_INVALID" {
+				bindErr = argvErr
+			} else {
+				return Prepared{}, planErr
+			}
+		} else {
+			fzfPlan = plan
+			mode = planMode
+		}
+	}
+	return Prepared{Operation: o.ops[spec.Name], Mode: mode, Argv: bound, Review: review, owners: o, paths: paths, dispatch: dispatch, request: request, spec: spec, run: utilities[spec.Name], bindErr: bindErr, fzfPlan: fzfPlan}, nil
 }
 
 // searchPathTargets mirrors each owner's typed operand grammar. Patterns,

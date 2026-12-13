@@ -198,7 +198,7 @@
     {
       "path": "main.go",
       "sha256": "1364a7fe8cdf4a22d7f7c84c9fc730b1d96b1957027cfa9204ba40414ac23b32",
-      "included": true
+      "included": false
     },
     {
       "path": "man/man1/fzf-tmux.1",

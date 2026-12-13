@@ -3,47 +3,135 @@ package search
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"runtime"
+	"strings"
 
+	fzfassets "github.com/junegunn/fzf"
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-func runFzf(inv *invocation) error {
-	rawArgs := make([]string, 0, len(inv.request.Argv))
-	for _, f := range inv.request.Argv {
+const fzfReadBufferBytes = 64 << 10
+
+// fzfPreparedPlan is the immutable per-invocation plan frozen during Prepare.
+type fzfPreparedPlan struct {
+	classified      FzfClassification
+	optionFilePath  string
+	boundOptionPath projectpaths.BoundPath
+	hasBoundOption  bool
+}
+
+func parseFzfEnv(entries []string) map[string]string {
+	if entries == nil {
+		return nil
+	}
+	env := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		key, val, ok := strings.Cut(entry, "=")
+		if !ok || key == "" {
+			continue
+		}
+		env[key] = val
+	}
+	return env
+}
+
+func (o *Owners) prepareFzf(ctx context.Context, paths *projectpaths.ProgramPaths, request commandprogram.OperationRequest, review *commandprogram.ArgvReview) (*fzfPreparedPlan, string, error) {
+	rawArgs := make([]string, 0, len(request.Argv))
+	for _, f := range request.Argv {
 		rawArgs = append(rawArgs, f.Value)
 	}
 
-	env := inv.owners.FzfEnv
-	if env == nil {
-		env = map[string]string{}
-	}
+	env := parseFzfEnv(request.Environment)
+	var optFilePath string
 	var optFileBytes []byte
-	if path := env["FZF_DEFAULT_OPTS_FILE"]; path != "" {
-		bound, err := inv.paths.Bind(inv.ctx, path, false)
-		if err != nil {
-			return err
+	var boundOpt projectpaths.BoundPath
+	hasBoundOpt := false
+	optionFileKnown := env != nil
+
+	if env != nil {
+		if path := env["FZF_DEFAULT_OPTS_FILE"]; path != "" {
+			optFilePath = path
+			bound, err := paths.Bind(ctx, path, false)
+			if err != nil {
+				return nil, "", projectpaths.WithPathRejection(err, request.Invocation.Span)
+			}
+			captured, err := o.Revisions.CaptureBytes(ctx, paths.ToolContext(), bound.Resolved.Abs, o.readBytes())
+			if err != nil {
+				return nil, "", projectpaths.WithPathRejection(err, request.Invocation.Span)
+			}
+			optFileBytes = bytes.Clone(captured.Bytes)
+			captured.Close()
+			boundOpt = bound
+			hasBoundOpt = true
+			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: path, Write: false})
 		}
-		data, err := inv.capture(bound)
-		if err != nil {
-			return err
-		}
-		optFileBytes = data
 	}
 
-	classified, err := ClassifyFzfInvocation(rawArgs, env, optFileBytes, true)
+	classified, err := ClassifyFzfInvocation(rawArgs, env, optFileBytes, optionFileKnown)
 	if err != nil {
-		return inv.usage("", err.Error())
+		word := ""
+		var span toolcontract.SourceSpan
+		if len(request.Argv) > 1 {
+			word = request.Argv[1].Value
+			span = request.Argv[1].Span
+		}
+		return nil, "", &commandprogram.ArgvError{
+			Code:     "COMMAND_OPERAND_INVALID",
+			Word:     word,
+			Expected: err.Error(),
+			Span:     span,
+		}
 	}
-	opts := classified.Options
 
+	if classified.Options != nil && classified.Options.HistoryPath != "" {
+		review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: classified.Options.HistoryPath, Write: true})
+	}
+
+	mode := string(FzfModeEffect)
+	if classified.Known {
+		mode = string(classified.Mode)
+	}
+	return &fzfPreparedPlan{
+		classified:      classified,
+		optionFilePath:  optFilePath,
+		boundOptionPath: boundOpt,
+		hasBoundOption:  hasBoundOpt,
+	}, mode, nil
+}
+
+func runFzf(inv *invocation) error {
+	plan := inv.fzfPlan
+	if plan == nil {
+		return errors.New("fzf invocation is not prepared")
+	}
+	if !plan.classified.Known {
+		return nativeutility.Unsupported(inv.spec, inv.request.Argv[0], "fzf defaults are unavailable or untrusted; cannot run without verified invocation environment")
+	}
+	if plan.hasBoundOption {
+		currentBytes, err := inv.capture(plan.boundOptionPath)
+		if err != nil {
+			return err
+		}
+		if err := VerifyOptionFileRevision(plan.classified, currentBytes); err != nil {
+			return errors.Join(err, toolrejection.RejectInvalidArguments("COMMAND_OPTION_FILE_CHANGED", map[string]any{
+				"command": "fzf",
+				"path":    plan.optionFilePath,
+				"reason":  err.Error(),
+			}))
+		}
+	}
+
+	opts := plan.classified.Options
 	if opts.Help {
 		_, err := inv.out.WriteString(fzf.HostUsageText())
 		return err
@@ -52,16 +140,36 @@ func runFzf(inv *invocation) error {
 		_, err := inv.out.WriteString(fzf.HostVersion() + "\n")
 		return err
 	}
+	if opts.Bash {
+		_, err := inv.out.WriteString(fzfassets.BashScript())
+		return err
+	}
+	if opts.Zsh {
+		_, err := inv.out.WriteString(fzfassets.ZshScript())
+		return err
+	}
+	if opts.Fish {
+		_, err := inv.out.WriteString(fzfassets.FishScript())
+		return err
+	}
+	if opts.Nushell {
+		_, err := inv.out.WriteString(fzfassets.NushellScript())
+		return err
+	}
+	if opts.Man {
+		_, err := inv.out.Write(fzfassets.ManPage())
+		return err
+	}
 
-	switch classified.Mode {
+	switch plan.classified.Mode {
 	case FzfModeInteractive:
-		return runFzfInteractive(inv, classified)
+		return runFzfInteractive(inv, plan.classified)
 	case FzfModeEffect:
-		return runFzfEffect(inv, classified)
+		return runFzfEffect(inv, plan.classified)
 	}
 
 	if opts.Filter == nil {
-		return runFzfInteractive(inv, classified)
+		return runFzfInteractive(inv, plan.classified)
 	}
 	return runFzfFilter(inv, opts)
 }
@@ -228,9 +336,55 @@ func runFzfFilter(inv *invocation, opts *fzf.HostOptions) error {
 }
 
 func readFzfRecords(inv *invocation, delim byte, trimCR bool, recordMax int64, handle func([]byte, int32) error) error {
-	reader := bufio.NewReaderSize(inv.input, 64<<10)
+	mem := inv.owners.Revisions.Memory
+	if mem != nil {
+		releaseReader, err := mem.Reserve(inv.ctx, fzfReadBufferBytes)
+		if err != nil {
+			return err
+		}
+		defer releaseReader()
+	}
+	reader := bufio.NewReaderSize(inv.input, fzfReadBufferBytes)
+
 	var buf []byte
+	var bufHeld int64
+	defer func() {
+		if mem != nil && bufHeld > 0 {
+			mem.ReleaseBytes(bufHeld)
+		}
+	}()
+
+	appendScratch := func(p []byte) error {
+		if len(p) == 0 {
+			return nil
+		}
+		need := len(buf) + len(p)
+		if need > cap(buf) {
+			nextCap := max(need, cap(buf)*2)
+			maxCap := int(recordMax) + 2
+			if maxCap > 0 && nextCap > maxCap {
+				nextCap = max(need, maxCap)
+			}
+			delta := int64(nextCap - cap(buf))
+			if mem != nil && delta > 0 {
+				if err := mem.ReserveBytes(inv.ctx, delta); err != nil {
+					return err
+				}
+				bufHeld += delta
+			}
+			grown := make([]byte, len(buf), nextCap)
+			copy(grown, buf)
+			buf = grown
+		}
+		buf = append(buf, p...)
+		return nil
+	}
+
 	var index int32
+	extraCR := int64(0)
+	if trimCR {
+		extraCR = 1
+	}
 
 	for {
 		if err := inv.ctx.Err(); err != nil {
@@ -238,40 +392,50 @@ func readFzfRecords(inv *invocation, delim byte, trimCR bool, recordMax int64, h
 		}
 		chunk, err := reader.ReadSlice(delim)
 		if errors.Is(err, bufio.ErrBufferFull) {
-			if int64(len(buf))+int64(len(chunk)) > recordMax {
+			if int64(len(buf))+int64(len(chunk)) > recordMax+extraCR {
 				return tools.CommandLimitExceeded("record_bytes", recordMax, int64(len(buf))+int64(len(chunk)))
 			}
-			buf = append(buf, chunk...)
+			if growErr := appendScratch(chunk); growErr != nil {
+				return growErr
+			}
 			continue
 		}
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
 
+		if errors.Is(err, io.EOF) && len(buf) == 0 && len(chunk) == 0 {
+			return nil
+		}
+
+		// Strip trailing delimiter (and Windows CR) before checking payload length
+		// so exact-at-cap records at a 64 KiB ReadSlice boundary succeed consistently.
+		hasDelim := len(chunk) > 0 && chunk[len(chunk)-1] == delim
+		if hasDelim {
+			chunk = chunk[:len(chunk)-1]
+		}
+		if hasDelim && trimCR {
+			if len(chunk) > 0 && chunk[len(chunk)-1] == '\r' {
+				chunk = chunk[:len(chunk)-1]
+			} else if len(chunk) == 0 && len(buf) > 0 && buf[len(buf)-1] == '\r' {
+				buf = buf[:len(buf)-1]
+			}
+		}
+
+		payloadLen := int64(len(buf)) + int64(len(chunk))
+		if payloadLen > recordMax {
+			return tools.CommandLimitExceeded("record_bytes", recordMax, payloadLen)
+		}
+
 		var rec []byte
 		if len(buf) > 0 {
-			if int64(len(buf))+int64(len(chunk)) > recordMax {
-				return tools.CommandLimitExceeded("record_bytes", recordMax, int64(len(buf))+int64(len(chunk)))
+			if growErr := appendScratch(chunk); growErr != nil {
+				return growErr
 			}
-			buf = append(buf, chunk...)
 			rec = buf
 			buf = buf[:0]
 		} else {
 			rec = chunk
-		}
-
-		if errors.Is(err, io.EOF) && len(rec) == 0 {
-			return nil
-		}
-
-		if len(rec) > 0 && rec[len(rec)-1] == delim {
-			rec = rec[:len(rec)-1]
-			if trimCR && len(rec) > 0 && rec[len(rec)-1] == '\r' {
-				rec = rec[:len(rec)-1]
-			}
-		}
-		if int64(len(rec)) > recordMax {
-			return tools.CommandLimitExceeded("record_bytes", recordMax, int64(len(rec)))
 		}
 
 		if err := handle(rec, index); err != nil {
@@ -302,17 +466,17 @@ func readFzfTail(inv *invocation, delim byte, trimCR bool, recordMax int64, tail
 	}()
 
 	err := readFzfRecords(inv, delim, trimCR, recordMax, func(raw []byte, index int32) error {
-		copied := bytes.Clone(raw)
-		if copied == nil {
-			copied = []byte{}
-		}
-		addBytes := int64(len(copied)) + 32
+		addBytes := int64(len(raw)) + 32
 		if !full {
 			if mem != nil {
 				if err := mem.ReserveBytes(inv.ctx, addBytes); err != nil {
 					return err
 				}
 				held += addBytes
+			}
+			copied := bytes.Clone(raw)
+			if copied == nil {
+				copied = []byte{}
 			}
 			ring = append(ring, fzfTailEntry{index: index, data: copied})
 			if len(ring) == tail {
@@ -322,12 +486,18 @@ func readFzfTail(inv *invocation, delim byte, trimCR bool, recordMax int64, tail
 			return nil
 		}
 		oldBytes := int64(len(ring[pos].data)) + 32
-		if delta := addBytes - oldBytes; delta > 0 && mem != nil {
+		delta := addBytes - oldBytes
+		if delta > 0 && mem != nil {
 			if err := mem.ReserveBytes(inv.ctx, delta); err != nil {
 				return err
 			}
 			held += delta
-		} else if delta < 0 && mem != nil {
+		}
+		copied := bytes.Clone(raw)
+		if copied == nil {
+			copied = []byte{}
+		}
+		if delta < 0 && mem != nil {
 			mem.ReleaseBytes(-delta)
 			held += delta
 		}
