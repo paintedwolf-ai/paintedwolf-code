@@ -210,3 +210,35 @@ func TestWW07EditWithdrawsOnlyUnadmittedSnapshot(t *testing.T) {
 		t.Fatalf("execution=%+v current=%+v", snapshot, current)
 	}
 }
+
+func TestWW07DebounceByAlternativeSurvivesEditAndGap(t *testing.T) {
+	ctx := t.Context()
+	h := newWW07StandingHarness(t, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+	sw := createProgressWatch(t, h, "two sources", nil, awaitstore.Condition{Kind: "file_change", Root: "repo", Path: "watched.txt"}, awaitstore.Condition{Kind: "git_ref", Root: "repo", Ref: "refs/heads/main"})
+	initial := manualClaim(t, h, sw)
+	testutil.FailErr(t, "finish initial", h.engine.SettleRunByID(ctx, initial.RunID, initial.SessionID, RunCompleted))
+	for i, alt := range []int{0, 1, 0} {
+		h.clock.Advance(time.Minute)
+		_, err := recordStandingSourceTrigger(ctx, h.engine, progressRegistration(t, h, sw), MatchInput{Alternative: alt, SourceKind: sw.Conditions[alt].Kind, OccurrenceID: fmt.Sprint(i), Evidence: map[string]any{"sequence": i}}, nil)
+		testutil.FailErr(t, "observe", err)
+	}
+	edited, err := h.engine.Update(ctx, h.ownerID, h.projectID, sw.WatchID, sw.Revision, StandingWatchPatch{Name: new("renamed")})
+	testutil.FailErr(t, "rename without losing debounce", err)
+	h.clock.Advance(12 * time.Minute)
+	testutil.FailErr(t, "flush payloads", h.store.AdvanceDue(ctx))
+	var n, latest, active int
+	testutil.FailErr(t, "inspect retained alternatives", h.db.QueryRowContext(ctx, `SELECT count(*),SUM(json_extract(condition_detail_json,'$.sequence')),SUM(status='running') FROM watch_runs WHERE watch_id=? AND run_key LIKE 'change:%' AND config_generation=?`, sw.WatchID, edited.Revision).Scan(&n, &latest, &active))
+	if n != 2 || latest != 3 || active != 1 || len(h.dispatched) != 2 {
+		t.Fatalf("rows=%d payload total=%d active=%d dispatches=%v", n, latest, active, h.dispatched)
+	}
+	current := h.dispatched[1]
+	testutil.FailErr(t, "release active", h.engine.SettleRunByID(ctx, current.RunID, current.SessionID, RunCompleted))
+	if len(h.dispatched) != 2 {
+		t.Fatal("gap was bypassed")
+	}
+	h.clock.Advance(15 * time.Minute)
+	testutil.FailErr(t, "dispatch delayed row", h.store.AdvanceDue(ctx))
+	if len(h.dispatched) != 3 || h.dispatched[2].RunID == current.RunID {
+		t.Fatalf("dispatches=%v", h.dispatched)
+	}
+}

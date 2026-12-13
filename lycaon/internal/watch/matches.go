@@ -14,6 +14,7 @@ import (
 
 // MatchInput describes one producer observation to record against a watch.
 type MatchInput struct {
+	Alternative  int
 	SourceKind   string
 	OccurrenceID string
 	Outcome      string

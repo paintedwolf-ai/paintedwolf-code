@@ -66,6 +66,7 @@ func (sample *sourceSample) commit(ctx context.Context, s *Store, input *MatchIn
 		if input.OccurrenceID == "" {
 			input.OccurrenceID = input.SourceKind + ":" + next
 		}
+		input.Alternative = sample.index
 		changed, err = emitSourceWatchMatch(s, ctx, sample.reg, *input, updates)
 	}
 	if changed && err == nil {

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,7 +22,7 @@ func recordStandingSourceTrigger(ctx context.Context, e *StandingEngine, reg Reg
 		return false, &RevisionConflictError{WatchID: sw.WatchID, CurrentRevision: sw.Revision}
 	}
 	now := e.store.clock.Now()
-	change := coalescedStandingChange{OccurrenceID: match.OccurrenceID, SourceKind: match.SourceKind, Evidence: match.Evidence, ObservedAt: now.UTC().Format(time.RFC3339Nano)}
+	change := coalescedStandingChange{Alternative: match.Alternative, OccurrenceID: match.OccurrenceID, SourceKind: match.SourceKind, Evidence: match.Evidence, ObservedAt: now.UTC().Format(time.RFC3339Nano)}
 	return commitStandingChange(ctx, e, sw, &change, cursors, now)
 }
 
@@ -78,23 +80,29 @@ func commitStandingChange(ctx context.Context, e *StandingEngine, sw StandingWat
 	for k, v := range cursors {
 		reg.Cursors[k] = v
 	}
-	if observation == nil && reg.Cursors[standingPendingChangeKey] != "" {
-		var pending coalescedStandingChange
-		if err := json.Unmarshal([]byte(reg.Cursors[standingPendingChangeKey]), &pending); err != nil {
+	var pending []coalescedStandingChange
+	if raw := reg.Cursors[standingPendingChangeKey]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &pending); err != nil {
 			return false, err
 		}
-		observation = &pending
 	}
 	if observation != nil {
+		// One latest payload per configured alternative, in observation order.
+		pending = slices.DeleteFunc(pending, func(c coalescedStandingChange) bool { return c.Alternative == observation.Alternative })
+		pending = append(pending, *observation)
+	}
+	if len(pending) > 0 {
 		if now.Before(gapEnd) {
-			raw, err := json.Marshal(observation)
+			raw, err := json.Marshal(pending)
 			if err != nil {
 				return false, err
 			}
 			reg.Cursors[standingPendingChangeKey] = string(raw)
 		} else {
-			if err := enqueueStandingChangeTx(ctx, e, tx, sw, *observation, now); err != nil {
-				return false, err
+			for _, change := range pending {
+				if err := enqueueStandingChangeTx(ctx, e, tx, sw, change, now); err != nil {
+					return false, err
+				}
 			}
 			delete(reg.Cursors, standingPendingChangeKey)
 		}
@@ -123,7 +131,10 @@ func commitStandingChange(ctx context.Context, e *StandingEngine, sw StandingWat
 
 func enqueueStandingChangeTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw StandingWatch, change coalescedStandingChange, now time.Time) error {
 	runKey := fmt.Sprintf("change:%s:%s", sw.WatchID, change.OccurrenceID)
-	detailBytes, err := json.Marshal(change.Evidence)
+	detail := map[string]any{}
+	maps.Copy(detail, change.Evidence)
+	detail["alternative"] = change.Alternative
+	detailBytes, err := json.Marshal(detail)
 	if err != nil {
 		return err
 	}
@@ -137,7 +148,7 @@ func enqueueStandingChangeTx(ctx context.Context, e *StandingEngine, tx *sql.Tx,
 		return err
 	}
 	var pendingID string
-	err = tx.QueryRowContext(ctx, `SELECT run_id FROM watch_runs WHERE watch_id=? AND status IN ('pending','queued') AND reserved_at IS NULL AND run_key LIKE 'change:%' AND config_generation=? LIMIT 1`, sw.WatchID, sw.Revision).Scan(&pendingID)
+	err = tx.QueryRowContext(ctx, `SELECT run_id FROM watch_runs WHERE watch_id=? AND status IN ('pending','queued') AND reserved_at IS NULL AND run_key LIKE 'change:%' AND config_generation=? AND json_extract(condition_detail_json,'$.alternative')=? LIMIT 1`, sw.WatchID, sw.Revision, change.Alternative).Scan(&pendingID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
