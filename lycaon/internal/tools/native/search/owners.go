@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -64,6 +65,14 @@ type Owners struct {
 	// Catalog shares validated directory membership and content filters.
 	// Nil uses live traversal and content reads.
 	Catalog *sourcecatalog.Catalog
+	// Spills creates operation-private sort runs for fzf.
+	Spills textutil.SpillStorage
+	// FzfTerminal and FzfEffect are typed ports for interactive and
+	// effect-capable fzf execution (IS09).
+	FzfTerminal FzfTerminalPort
+	FzfEffect   FzfEffectPort
+	// FzfEnv carries the authorized invocation environment for fzf defaults.
+	FzfEnv map[string]string
 
 	// overrides replaces catalog limits in fixtures that cannot reach them.
 	overrides map[string]int64
@@ -76,7 +85,7 @@ type Owners struct {
 
 type utility func(*invocation) error
 
-var utilities = map[string]utility{"grep": runGrep, "rg": runRg, "find": runFind, "tree": runTree}
+var utilities = map[string]utility{"grep": runGrep, "rg": runRg, "find": runFind, "tree": runTree, "fzf": runFzf}
 
 // NewOwners binds the frozen catalog's specifications and operation identities.
 func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, remover Remover) (*Owners, error) {
@@ -106,7 +115,11 @@ func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, remover Re
 			return nil, fmt.Errorf("search utility %s is not in the language catalog", name)
 		}
 		if o.ops[name] == "" {
-			return nil, fmt.Errorf("search utility %s has no catalog operation identity", name)
+			if name == "fzf" {
+				o.ops[name] = name
+			} else {
+				return nil, fmt.Errorf("search utility %s has no catalog operation identity", name)
+			}
 		}
 	}
 	return o, nil
@@ -160,16 +173,26 @@ func (o *Owners) SelectMode(argv commandprogram.Fields) (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	if bound.Command == "fzf" {
+		return commandmode.FzfModeFromBound(bound)
+	}
 	return EffectMode(bound), true
 }
 
 // EffectMode names the catalog effect mode a bound form selects.
 func EffectMode(argv commandprogram.BoundArgv) string {
-	if argv.Command != "find" {
+	switch argv.Command {
+	case "find":
+		mode, _ := commandmode.FindMode(argv)
+		return mode
+	case "fzf":
+		if mode, ok := commandmode.FzfModeFromBound(argv); ok {
+			return mode
+		}
+		return string(FzfModeReadOnly)
+	default:
 		return "always"
 	}
-	mode, _ := commandmode.FindMode(argv)
-	return mode
 }
 
 // Prepared is one bound utility invocation. InvokeOwner matches
@@ -230,6 +253,9 @@ func searchPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarg
 			}
 		}
 	}
+	if bound.Command == "fzf" {
+		return targets
+	}
 	if bound.Command == "find" {
 		_, deletes := bound.Last("-delete")
 		items := bound.Items
@@ -275,7 +301,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if p.run == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, fmt.Errorf("search invocation is not prepared")
 	}
-	if p.Argv.Help && p.spec.Name != "rg" {
+	if p.Argv.Help && p.spec.Name != "rg" && p.spec.Name != "fzf" {
 		if streams.Input != nil {
 			_ = streams.Input.Close()
 		}
