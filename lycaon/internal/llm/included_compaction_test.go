@@ -57,17 +57,12 @@ func TestRegistrySummarizerSourceDataAndLocalDefault(t *testing.T) {
 }
 
 type captureCompactionSummarizer struct {
-	fact    string
 	prompts []string
 }
 
 func (c *captureCompactionSummarizer) Summarize(_ context.Context, _, userPrompt string, _ int) (string, error) {
 	c.prompts = append(c.prompts, userPrompt)
-	fact := c.fact
-	if fact == "" {
-		fact = "captured"
-	}
-	return `{"facts":["` + fact + `"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
+	return `{"facts":["captured"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
 }
 
 func TestCompactionPromptPlacesCoveredSourceBeforeInstructions(t *testing.T) {

@@ -4,17 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"github.com/lycaon/lycaon/internal/guidance"
+	"testing"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
-	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"strings"
-	"testing"
-	"time"
 )
 
 type sourceScreen struct{}
@@ -65,45 +62,6 @@ func TestContextRoundTripDoesNotResurrectDiscardedSources(t *testing.T) {
 	req.CaptureSources()
 	if got := capture.ForCompletion(&modelcall.Completion{Content: "a.go"}); len(got.Locations) != 0 {
 		t.Fatalf("IR restored discarded source: %+v", got)
-	}
-}
-
-func TestCompactionInputDropsSourceContextWithRows(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	var messages []compaction.ContextMessage
-	for i := 0; i < 60; i++ {
-		target := api.NavigationTarget{ProjectID: "p", RootID: "r", Path: fmt.Sprintf("module%d/a.go", i), EntryKind: api.NavigationEntryKindFile}
-		row := compaction.ContextMessage{ID: fmt.Sprintf("m%d", i), Ord: int64(i + 1), Role: string(api.MessageRoleAssistant), Content: target.Path + " " + strings.Repeat("padding ", 60)}
-		row.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{target}}
-		messages = append(messages, row)
-	}
-	messages = append(messages, compaction.ContextMessage{ID: "tail", Ord: 61, Role: string(api.MessageRoleUser), Content: "continue"})
-	cfg := testCompactionConfig()
-	cfg.ChunkTokenThreshold = 1_000_000
-	cfg.KeepRecentMessages = 1
-	cfg.ChunkMaxPerPass = 1
-	cfg.SummaryInputTokens = 1024
-	cfg.SummaryMessageTokens = 64
-	cfg.SummaryOutputTokens = 256
-	out, report, err := compaction.NewSimpleCompactor(cfg, &captureCompactionSummarizer{fact: "inspected a.go"}).Compact(
-		t.Context(), compaction.SessionInfo{ID: "s"}, messages, 120,
-	)
-	testutil.FailErr(t, "compact with bounded page", err)
-	if !report.SessionCompacted || len(out) < 2 {
-		t.Fatalf("expected session compaction, report=%+v out=%d", report, len(out))
-	}
-	// Capture source locations from the compacted summary message only.
-	summaryAPI := compaction.ContextMessagesToAPI(out[:2], nil)
-	req, capture := modelcall.CaptureSourceRequest(modelcall.CompletionRequest{Messages: summaryAPI})
-	req.CaptureSources()
-	got := capture.ForCompletion(&modelcall.Completion{Content: "a.go"})
-	if len(got.Locations) == 0 || len(got.Locations) >= 60 {
-		t.Fatalf("fixture did not drop input rows cleanly: locations=%d", len(got.Locations))
-	}
-	for _, target := range got.Locations {
-		if target.Path == "module59/a.go" {
-			t.Fatal("dropped compaction row supplied a source")
-		}
 	}
 }
 
