@@ -179,4 +179,11 @@ func TestWH08OwnerRetirementAndExpiryPublishOnce(t *testing.T) {
 	if len(outcomes) != 2 || outcomes[0] != string(OutcomeExpired) || outcomes[1] != string(OutcomeCanceled) {
 		t.Fatal(outcomes)
 	}
+	reg, err := GetSessionAgentWatch(ctx, s, owner.SessionID, handles[1])
+	testutil.FailErr(t, "read retired watch", err)
+	_, err = s.db.ExecContext(ctx, "UPDATE watch_registrations SET final_receipt_json='[]' WHERE watch_id=?", reg.WatchID)
+	testutil.FailErr(t, "seed unreadable receipt", err)
+	if _, err := AgentWatchToWire(ctx, s, reg); err == nil {
+		t.Fatal("unreadable receipt omitted from successful response")
+	}
 }

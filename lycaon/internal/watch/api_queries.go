@@ -144,9 +144,10 @@ func LoadFinalReceipt(ctx context.Context, database db.DBTX, watchID string) (*C
 	var cancelRec *CancelReceipt
 	if savedReceipt != "" {
 		var r CancelReceipt
-		if json.Unmarshal([]byte(savedReceipt), &r) == nil && r.Handle != "" {
-			cancelRec = &r
+		if err := json.Unmarshal([]byte(savedReceipt), &r); err != nil {
+			return nil, nil, nil, err
 		}
+		cancelRec = &r
 	}
 	var m RecordedMatch
 	var evidenceStr, createdStr string
