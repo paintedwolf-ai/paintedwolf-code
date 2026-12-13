@@ -40,3 +40,19 @@ func (v MessageRole) IsConversational() bool {
 func MessageRoleConversationalValues() []MessageRole {
 	return []MessageRole{MessageRoleUser, MessageRoleAssistant}
 }
+
+// IsConversational reports whether the value is in the conversational group:
+// The message is one side of the conversation between the person and the
+// agent.
+func (v MessageRole) IsConversational() bool {
+	switch v {
+	case MessageRoleUser, MessageRoleAssistant:
+		return true
+	}
+	return false
+}
+
+// MessageRoleConversationalValues returns the conversational group in vocab order.
+func MessageRoleConversationalValues() []MessageRole {
+	return []MessageRole{MessageRoleUser, MessageRoleAssistant}
+}

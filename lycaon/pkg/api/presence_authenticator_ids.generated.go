@@ -43,3 +43,18 @@ func (v PresenceAuthenticator) IsAccepted() bool {
 func PresenceAuthenticatorAcceptedValues() []PresenceAuthenticator {
 	return []PresenceAuthenticator{PresenceAuthenticatorMacOS, PresenceAuthenticatorWindows, PresenceAuthenticatorLinux}
 }
+
+// IsAccepted reports whether the value is in the accepted group:
+// authenticators a current build verifies.
+func (v PresenceAuthenticator) IsAccepted() bool {
+	switch v {
+	case PresenceAuthenticatorMacOS, PresenceAuthenticatorWindows, PresenceAuthenticatorLinux:
+		return true
+	}
+	return false
+}
+
+// PresenceAuthenticatorAcceptedValues returns the accepted group in vocab order.
+func PresenceAuthenticatorAcceptedValues() []PresenceAuthenticator {
+	return []PresenceAuthenticator{PresenceAuthenticatorMacOS, PresenceAuthenticatorWindows, PresenceAuthenticatorLinux}
+}

@@ -73,3 +73,48 @@ func (v SourceOperationState) IsTerminal() bool {
 func SourceOperationStateTerminalValues() []SourceOperationState {
 	return []SourceOperationState{SourceOperationStateCompleted, SourceOperationStateFailed, SourceOperationStateCanceled, SourceOperationStateInterrupted}
 }
+
+// IsRecoverable reports whether the value is in the recoverable group: Startup
+// recovery revisits the request.
+func (v SourceOperationState) IsRecoverable() bool {
+	switch v {
+	case SourceOperationStateQueued, SourceOperationStateRunning, SourceOperationStateFailed, SourceOperationStateInterrupted:
+		return true
+	}
+	return false
+}
+
+// SourceOperationStateRecoverableValues returns the recoverable group in vocab order.
+func SourceOperationStateRecoverableValues() []SourceOperationState {
+	return []SourceOperationState{SourceOperationStateQueued, SourceOperationStateRunning, SourceOperationStateFailed, SourceOperationStateInterrupted}
+}
+
+// IsStopped reports whether the value is in the stopped group: The request
+// ended without its own response, so the caller receives the operation status.
+func (v SourceOperationState) IsStopped() bool {
+	switch v {
+	case SourceOperationStateCanceled, SourceOperationStateInterrupted:
+		return true
+	}
+	return false
+}
+
+// SourceOperationStateStoppedValues returns the stopped group in vocab order.
+func SourceOperationStateStoppedValues() []SourceOperationState {
+	return []SourceOperationState{SourceOperationStateCanceled, SourceOperationStateInterrupted}
+}
+
+// IsTerminal reports whether the value is in the terminal group: No further
+// transition is valid.
+func (v SourceOperationState) IsTerminal() bool {
+	switch v {
+	case SourceOperationStateCompleted, SourceOperationStateFailed, SourceOperationStateCanceled, SourceOperationStateInterrupted:
+		return true
+	}
+	return false
+}
+
+// SourceOperationStateTerminalValues returns the terminal group in vocab order.
+func SourceOperationStateTerminalValues() []SourceOperationState {
+	return []SourceOperationState{SourceOperationStateCompleted, SourceOperationStateFailed, SourceOperationStateCanceled, SourceOperationStateInterrupted}
+}

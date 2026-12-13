@@ -37,3 +37,18 @@ func (v LLMCallStatus) IsSettled() bool {
 func LLMCallStatusSettledValues() []LLMCallStatus {
 	return []LLMCallStatus{LLMCallStatusReported, LLMCallStatusUnknown}
 }
+
+// IsSettled reports whether the value is in the settled group: The call ended,
+// with its usage reported or unknown, so cost reports count it.
+func (v LLMCallStatus) IsSettled() bool {
+	switch v {
+	case LLMCallStatusReported, LLMCallStatusUnknown:
+		return true
+	}
+	return false
+}
+
+// LLMCallStatusSettledValues returns the settled group in vocab order.
+func LLMCallStatusSettledValues() []LLMCallStatus {
+	return []LLMCallStatus{LLMCallStatusReported, LLMCallStatusUnknown}
+}

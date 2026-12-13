@@ -75,3 +75,18 @@ func (v ActionResultOutcome) IsUnsuccessful() bool {
 func ActionResultOutcomeUnsuccessfulValues() []ActionResultOutcome {
 	return []ActionResultOutcome{ActionResultOutcomeFailed, ActionResultOutcomeRefused, ActionResultOutcomeInterrupted, ActionResultOutcomeFail}
 }
+
+// IsUnsuccessful reports whether the value is in the unsuccessful group: The
+// action did not do what was asked; its card shows an error.
+func (v ActionResultOutcome) IsUnsuccessful() bool {
+	switch v {
+	case ActionResultOutcomeFailed, ActionResultOutcomeRefused, ActionResultOutcomeInterrupted, ActionResultOutcomeFail:
+		return true
+	}
+	return false
+}
+
+// ActionResultOutcomeUnsuccessfulValues returns the unsuccessful group in vocab order.
+func ActionResultOutcomeUnsuccessfulValues() []ActionResultOutcome {
+	return []ActionResultOutcome{ActionResultOutcomeFailed, ActionResultOutcomeRefused, ActionResultOutcomeInterrupted, ActionResultOutcomeFail}
+}

@@ -59,3 +59,34 @@ func (v Disposition) IsRetryable() bool {
 func DispositionRetryableValues() []Disposition {
 	return []Disposition{DispositionRetry}
 }
+
+// IsRecorded reports whether the value is in the recorded group: A refused
+// call records the disposition; an observation reports an effect after the
+// command ran.
+func (v Disposition) IsRecorded() bool {
+	switch v {
+	case DispositionRetry, DispositionHumanDecision, DispositionControlPlane:
+		return true
+	}
+	return false
+}
+
+// DispositionRecordedValues returns the recorded group in vocab order.
+func DispositionRecordedValues() []Disposition {
+	return []Disposition{DispositionRetry, DispositionHumanDecision, DispositionControlPlane}
+}
+
+// IsRetryable reports whether the value is in the retryable group: A corrected
+// invocation may retry, so the refusal does not settle the call.
+func (v Disposition) IsRetryable() bool {
+	switch v {
+	case DispositionRetry:
+		return true
+	}
+	return false
+}
+
+// DispositionRetryableValues returns the retryable group in vocab order.
+func DispositionRetryableValues() []Disposition {
+	return []Disposition{DispositionRetry}
+}

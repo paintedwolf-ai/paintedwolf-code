@@ -37,3 +37,18 @@ func (v BriefingTrigger) IsFired() bool {
 func BriefingTriggerFiredValues() []BriefingTrigger {
 	return []BriefingTrigger{BriefingTriggerAutomatic, BriefingTriggerManual}
 }
+
+// IsFired reports whether the value is in the fired group: A briefing ran for
+// this reason; an empty trigger means no attempt yet.
+func (v BriefingTrigger) IsFired() bool {
+	switch v {
+	case BriefingTriggerAutomatic, BriefingTriggerManual:
+		return true
+	}
+	return false
+}
+
+// BriefingTriggerFiredValues returns the fired group in vocab order.
+func BriefingTriggerFiredValues() []BriefingTrigger {
+	return []BriefingTrigger{BriefingTriggerAutomatic, BriefingTriggerManual}
+}

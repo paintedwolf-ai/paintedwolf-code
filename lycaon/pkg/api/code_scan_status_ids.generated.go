@@ -76,3 +76,49 @@ func (v CodeScanStatus) IsTerminal() bool {
 func CodeScanStatusTerminalValues() []CodeScanStatus {
 	return []CodeScanStatus{CodeScanStatusComplete, CodeScanStatusFailed, CodeScanStatusTimedOut, CodeScanStatusCanceled, CodeScanStatusSuperseded}
 }
+
+// IsActive reports whether the value is in the active group: The scan is
+// queued or running, so a new request for its path waits on it.
+func (v CodeScanStatus) IsActive() bool {
+	switch v {
+	case CodeScanStatusPending, CodeScanStatusRunning:
+		return true
+	}
+	return false
+}
+
+// CodeScanStatusActiveValues returns the active group in vocab order.
+func CodeScanStatusActiveValues() []CodeScanStatus {
+	return []CodeScanStatus{CodeScanStatusPending, CodeScanStatusRunning}
+}
+
+// IsAnswersRequest reports whether the value is in the answers_request group:
+// The scan is in flight or finished cleanly, so a request for the same
+// snapshot reuses it.
+func (v CodeScanStatus) IsAnswersRequest() bool {
+	switch v {
+	case CodeScanStatusPending, CodeScanStatusRunning, CodeScanStatusComplete:
+		return true
+	}
+	return false
+}
+
+// CodeScanStatusAnswersRequestValues returns the answers_request group in vocab order.
+func CodeScanStatusAnswersRequestValues() []CodeScanStatus {
+	return []CodeScanStatus{CodeScanStatusPending, CodeScanStatusRunning, CodeScanStatusComplete}
+}
+
+// IsTerminal reports whether the value is in the terminal group: The scan
+// ended; a workflow waiting on it is told once.
+func (v CodeScanStatus) IsTerminal() bool {
+	switch v {
+	case CodeScanStatusComplete, CodeScanStatusFailed, CodeScanStatusTimedOut, CodeScanStatusCanceled, CodeScanStatusSuperseded:
+		return true
+	}
+	return false
+}
+
+// CodeScanStatusTerminalValues returns the terminal group in vocab order.
+func CodeScanStatusTerminalValues() []CodeScanStatus {
+	return []CodeScanStatus{CodeScanStatusComplete, CodeScanStatusFailed, CodeScanStatusTimedOut, CodeScanStatusCanceled, CodeScanStatusSuperseded}
+}

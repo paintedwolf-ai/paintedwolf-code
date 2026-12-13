@@ -37,3 +37,18 @@ func (v Disposition) IsAdmitsWork() bool {
 func DispositionAdmitsWorkValues() []Disposition {
 	return []Disposition{DispositionActive}
 }
+
+// IsAdmitsWork reports whether the value is in the admits_work group: The
+// start still admits work.
+func (v Disposition) IsAdmitsWork() bool {
+	switch v {
+	case DispositionActive:
+		return true
+	}
+	return false
+}
+
+// DispositionAdmitsWorkValues returns the admits_work group in vocab order.
+func DispositionAdmitsWorkValues() []Disposition {
+	return []Disposition{DispositionActive}
+}

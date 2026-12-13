@@ -54,3 +54,33 @@ func (v EffectCertainty) IsUncertain() bool {
 func EffectCertaintyUncertainValues() []EffectCertainty {
 	return []EffectCertainty{EffectAttempted, EffectUnknown}
 }
+
+// IsPossible reports whether the value is in the possible group: The execution
+// may have had an effect, so its activity counts as admitted.
+func (v EffectCertainty) IsPossible() bool {
+	switch v {
+	case EffectCompleted, EffectAttempted, EffectUnknown:
+		return true
+	}
+	return false
+}
+
+// EffectCertaintyPossibleValues returns the possible group in vocab order.
+func EffectCertaintyPossibleValues() []EffectCertainty {
+	return []EffectCertainty{EffectCompleted, EffectAttempted, EffectUnknown}
+}
+
+// IsUncertain reports whether the value is in the uncertain group: The effect
+// may or may not have happened, so the receipt reports it as uncertain.
+func (v EffectCertainty) IsUncertain() bool {
+	switch v {
+	case EffectAttempted, EffectUnknown:
+		return true
+	}
+	return false
+}
+
+// EffectCertaintyUncertainValues returns the uncertain group in vocab order.
+func EffectCertaintyUncertainValues() []EffectCertainty {
+	return []EffectCertainty{EffectAttempted, EffectUnknown}
+}

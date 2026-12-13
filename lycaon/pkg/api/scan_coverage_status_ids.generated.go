@@ -56,3 +56,35 @@ func (v ScanCoverageStatus) IsIncompleteObservation() bool {
 func ScanCoverageStatusIncompleteObservationValues() []ScanCoverageStatus {
 	return []ScanCoverageStatus{ScanCoverageBounded, ScanCoveragePartial}
 }
+
+// IsEstablishesAbsence reports whether the value is in the establishes_absence
+// group: Every admitted file was observed, so a finding that is missing left
+// the code.
+func (v ScanCoverageStatus) IsEstablishesAbsence() bool {
+	switch v {
+	case ScanCoverageComplete, ScanCoverageBounded:
+		return true
+	}
+	return false
+}
+
+// ScanCoverageStatusEstablishesAbsenceValues returns the establishes_absence group in vocab order.
+func ScanCoverageStatusEstablishesAbsenceValues() []ScanCoverageStatus {
+	return []ScanCoverageStatus{ScanCoverageComplete, ScanCoverageBounded}
+}
+
+// IsIncompleteObservation reports whether the value is in the
+// incomplete_observation group: The scan saw less than the tree, so a missing
+// finding was not observed rather than fixed.
+func (v ScanCoverageStatus) IsIncompleteObservation() bool {
+	switch v {
+	case ScanCoverageBounded, ScanCoveragePartial:
+		return true
+	}
+	return false
+}
+
+// ScanCoverageStatusIncompleteObservationValues returns the incomplete_observation group in vocab order.
+func ScanCoverageStatusIncompleteObservationValues() []ScanCoverageStatus {
+	return []ScanCoverageStatus{ScanCoverageBounded, ScanCoveragePartial}
+}

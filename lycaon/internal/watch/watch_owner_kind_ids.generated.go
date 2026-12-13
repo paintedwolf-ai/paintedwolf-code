@@ -37,3 +37,18 @@ func (v OwnerKind) IsAgent() bool {
 func OwnerKindAgentValues() []OwnerKind {
 	return []OwnerKind{OwnerSession, OwnerJob}
 }
+
+// IsAgent reports whether the value is in the agent group: An agent in a chat
+// or a worker set the watch, so the chat's watch tools list and read it.
+func (v OwnerKind) IsAgent() bool {
+	switch v {
+	case OwnerSession, OwnerJob:
+		return true
+	}
+	return false
+}
+
+// OwnerKindAgentValues returns the agent group in vocab order.
+func OwnerKindAgentValues() []OwnerKind {
+	return []OwnerKind{OwnerSession, OwnerJob}
+}

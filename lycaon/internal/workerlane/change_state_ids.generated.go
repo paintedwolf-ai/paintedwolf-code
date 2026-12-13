@@ -55,3 +55,33 @@ func (v ChangeState) IsUnsettled() bool {
 func ChangeStateUnsettledValues() []ChangeState {
 	return []ChangeState{ChangeNone, ChangeShelved}
 }
+
+// IsSettled reports whether the value is in the settled group: The changes
+// landed or were rejected, and the disposition can no longer change.
+func (v ChangeState) IsSettled() bool {
+	switch v {
+	case ChangeLanded, ChangeRejected:
+		return true
+	}
+	return false
+}
+
+// ChangeStateSettledValues returns the settled group in vocab order.
+func ChangeStateSettledValues() []ChangeState {
+	return []ChangeState{ChangeLanded, ChangeRejected}
+}
+
+// IsUnsettled reports whether the value is in the unsettled group: Nothing
+// landed or rejected the changes, so later work may still take them.
+func (v ChangeState) IsUnsettled() bool {
+	switch v {
+	case ChangeNone, ChangeShelved:
+		return true
+	}
+	return false
+}
+
+// ChangeStateUnsettledValues returns the unsettled group in vocab order.
+func ChangeStateUnsettledValues() []ChangeState {
+	return []ChangeState{ChangeNone, ChangeShelved}
+}

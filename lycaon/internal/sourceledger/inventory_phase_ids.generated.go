@@ -41,3 +41,18 @@ func (v InventoryPhase) IsRecorded() bool {
 func InventoryPhaseRecordedValues() []InventoryPhase {
 	return []InventoryPhase{InventoryQueued, InventoryScanning, InventoryReady, InventoryError}
 }
+
+// IsRecorded reports whether the value is in the recorded group: A stored
+// inventory row holds the phase; an uninitialized project has no row.
+func (v InventoryPhase) IsRecorded() bool {
+	switch v {
+	case InventoryQueued, InventoryScanning, InventoryReady, InventoryError:
+		return true
+	}
+	return false
+}
+
+// InventoryPhaseRecordedValues returns the recorded group in vocab order.
+func InventoryPhaseRecordedValues() []InventoryPhase {
+	return []InventoryPhase{InventoryQueued, InventoryScanning, InventoryReady, InventoryError}
+}

@@ -40,3 +40,19 @@ func (v DestinationKind) IsConversation() bool {
 func DestinationKindConversationValues() []DestinationKind {
 	return []DestinationKind{DestinationRequest, DestinationAmbientWake}
 }
+
+// IsConversation reports whether the value is in the conversation group: The
+// delivery enters a chat's conversation, so diagnostics trace it to the turn
+// it woke.
+func (v DestinationKind) IsConversation() bool {
+	switch v {
+	case DestinationRequest, DestinationAmbientWake:
+		return true
+	}
+	return false
+}
+
+// DestinationKindConversationValues returns the conversation group in vocab order.
+func DestinationKindConversationValues() []DestinationKind {
+	return []DestinationKind{DestinationRequest, DestinationAmbientWake}
+}

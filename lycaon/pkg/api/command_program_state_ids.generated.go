@@ -75,3 +75,48 @@ func (v CommandProgramState) IsUnsuccessful() bool {
 func CommandProgramStateUnsuccessfulValues() []CommandProgramState {
 	return []CommandProgramState{CommandProgramStateRejected, CommandProgramStateFailed, CommandProgramStateInterrupted}
 }
+
+// IsActive reports whether the value is in the active group: The program is
+// still running or waiting on a process it started.
+func (v CommandProgramState) IsActive() bool {
+	switch v {
+	case CommandProgramStateRunning, CommandProgramStateWaiting:
+		return true
+	}
+	return false
+}
+
+// CommandProgramStateActiveValues returns the active group in vocab order.
+func CommandProgramStateActiveValues() []CommandProgramState {
+	return []CommandProgramState{CommandProgramStateRunning, CommandProgramStateWaiting}
+}
+
+// IsTerminal reports whether the value is in the terminal group: The program
+// has settled.
+func (v CommandProgramState) IsTerminal() bool {
+	switch v {
+	case CommandProgramStateCompleted, CommandProgramStateRejected, CommandProgramStateFailed, CommandProgramStateInterrupted:
+		return true
+	}
+	return false
+}
+
+// CommandProgramStateTerminalValues returns the terminal group in vocab order.
+func CommandProgramStateTerminalValues() []CommandProgramState {
+	return []CommandProgramState{CommandProgramStateCompleted, CommandProgramStateRejected, CommandProgramStateFailed, CommandProgramStateInterrupted}
+}
+
+// IsUnsuccessful reports whether the value is in the unsuccessful group: The
+// program was refused, failed or was interrupted.
+func (v CommandProgramState) IsUnsuccessful() bool {
+	switch v {
+	case CommandProgramStateRejected, CommandProgramStateFailed, CommandProgramStateInterrupted:
+		return true
+	}
+	return false
+}
+
+// CommandProgramStateUnsuccessfulValues returns the unsuccessful group in vocab order.
+func CommandProgramStateUnsuccessfulValues() []CommandProgramState {
+	return []CommandProgramState{CommandProgramStateRejected, CommandProgramStateFailed, CommandProgramStateInterrupted}
+}

@@ -56,3 +56,33 @@ func (v SourceVersionState) IsContentless() bool {
 func SourceVersionStateContentlessValues() []SourceVersionState {
 	return []SourceVersionState{SourceVersionStateDirectory, SourceVersionStateAbsent}
 }
+
+// IsContentBearing reports whether the value is in the content_bearing group:
+// The state stores bytes: file content or a link target.
+func (v SourceVersionState) IsContentBearing() bool {
+	switch v {
+	case SourceVersionStateContent, SourceVersionStateLink:
+		return true
+	}
+	return false
+}
+
+// SourceVersionStateContentBearingValues returns the content_bearing group in vocab order.
+func SourceVersionStateContentBearingValues() []SourceVersionState {
+	return []SourceVersionState{SourceVersionStateContent, SourceVersionStateLink}
+}
+
+// IsContentless reports whether the value is in the contentless group: The
+// state stores no bytes.
+func (v SourceVersionState) IsContentless() bool {
+	switch v {
+	case SourceVersionStateDirectory, SourceVersionStateAbsent:
+		return true
+	}
+	return false
+}
+
+// SourceVersionStateContentlessValues returns the contentless group in vocab order.
+func SourceVersionStateContentlessValues() []SourceVersionState {
+	return []SourceVersionState{SourceVersionStateDirectory, SourceVersionStateAbsent}
+}
