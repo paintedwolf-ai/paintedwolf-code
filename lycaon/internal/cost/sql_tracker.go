@@ -45,7 +45,7 @@ func (t *SQLTracker) BeginCall(ctx context.Context, evt UsageEvent) error {
 	if strings.TrimSpace(evt.ID) == "" {
 		return fmt.Errorf("cost call id is required")
 	}
-	guarded, err := t.checkWatchCall(ctx, evt)
+	guarded, err := t.checkWatchCall(ledgerCtx(ctx), evt)
 	if err != nil {
 		return err
 	}

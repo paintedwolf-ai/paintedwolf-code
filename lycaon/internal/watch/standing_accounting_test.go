@@ -57,6 +57,7 @@ func TestWH07IndependentRunSpendAndDurableWorkerReceipts(t *testing.T) {
 	_, err = h.db.ExecContext(ctx, "INSERT INTO watch_run_workers(job_id,run_id) VALUES('job',?)", run.RunID)
 	testutil.FailErr(t, "bind worker", err)
 	worker := call("worker", 1)
+	worker.Caller = cost.CallerWorker
 	worker.SessionID, worker.ParentSessionID = "child", root.ID
 	testutil.FailErr(t, "start worker", tracker.BeginCall(ctx, worker))
 	testutil.FailErr(t, "checkpoint", h.engine.MarkWaitingForOwnerByID(ctx, run.RunID, root.ID, ""))
