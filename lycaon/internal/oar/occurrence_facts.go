@@ -529,7 +529,6 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"rule_pattern", oarcore.TypeString, FactTierHost, ""},
 	{"rule_scope", oarcore.TypeString, FactTierHost, ""},
 	{"rule_unit_id", oarcore.TypeString, FactTierHost, ""},
-	{"sample_identifiers", oarcore.TypeString, FactTierHost, ""},
 	{"shape", oarcore.TypeString, FactTierHost, ""},
 	{"side", oarcore.TypeString, FactTierHost, ""},
 	{"size", oarcore.TypeString, FactTierHost, ""},

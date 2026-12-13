@@ -606,6 +606,9 @@
       ],
       "paintedwolf.bare_repo_scope": [
         "paintedwolf.next_steps"
+      ],
+      "paintedwolf.sample_identifiers": [
+        "paintedwolf.next_steps"
       ]
     },
     "rejection_codes": {

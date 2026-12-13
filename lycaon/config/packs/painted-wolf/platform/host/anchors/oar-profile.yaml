@@ -1565,8 +1565,6 @@ host_facts:
    type: string
  - name: paintedwolf.rule_unit_id
    type: string
- - name: paintedwolf.sample_identifiers
-   type: string
  - name: paintedwolf.shape
    type: string
  - name: paintedwolf.side
