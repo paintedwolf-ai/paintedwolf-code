@@ -16,7 +16,7 @@ type recallToolContextKey struct{}
 
 // DomainReaderFunc is the domain-service reader signature independent of
 // executable legacy tool registrations.
-type DomainReaderFunc func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error)
+type DomainReaderFunc = tools.ToolHandler
 
 // DomainViewBindings binds recall record views directly to domain-service
 // readers without depending on executable legacy tool names.
@@ -94,7 +94,7 @@ func BindRecallDomainViews(svc *recall.Service, bindings DomainViewBindings) err
 			if !ok {
 				return nil, &recall.ErrRecordUnavailable{View: view, Reason: "invocation context is unavailable"}
 			}
-			raw, err := fn(ctx, normalizeDomainParams(params), tctx)
+			raw, err := fn(ctx, maps.Clone(params), tctx)
 			if err != nil {
 				return nil, err
 			}
@@ -146,23 +146,6 @@ func decodeDomainPayload(raw string) any {
 		return raw
 	}
 	return decoded
-}
-
-// normalizeDomainParams round-trips params through JSON so domain readers
-// observe standard JSON value types (e.g. float64 numbers) consistently.
-func normalizeDomainParams(params map[string]any) map[string]any {
-	if len(params) == 0 {
-		return map[string]any{}
-	}
-	raw, err := json.Marshal(params)
-	if err != nil {
-		return maps.Clone(params)
-	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return maps.Clone(params)
-	}
-	return out
 }
 
 func buildCanonicalNextRequests(reg *recall.RecordRegistry, view string, params map[string]any, data any) (*recall.RecordContinuation, map[string]*recall.RecordContinuation) {
