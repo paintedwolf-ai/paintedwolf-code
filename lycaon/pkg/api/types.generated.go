@@ -2616,7 +2616,9 @@ type CompletionReportSetAside struct {
 
 // CompletionReportVerificationAttempt One host-observed verification attempt or check observation.
 type CompletionReportVerificationAttempt struct {
-	CheckRef           string `json:"check_ref"`
+	CheckRef string `json:"check_ref"`
+	// Host tool-call identifier in the session transcript when this attempt originated from an inspectable tool call; absent otherwise.
+	ToolCallID         string `json:"tool_call_id,omitempty"`
 	DisplayName        string `json:"display_name"`
 	ObjectiveID        string `json:"objective_id,omitempty"`
 	Subject            string `json:"subject,omitempty"`

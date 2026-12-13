@@ -468,10 +468,33 @@ func TestBuildVerificationSummaryThreeStoreDedupAndRunningProgram(t *testing.T) 
 		t.Fatalf("expected 3 unique attempts (no double-counting across stores), got %d (omitted=%d): %+v", len(summary.Attempts), summary.OmittedCount, summary.Attempts)
 	}
 	// Pass 1: call-1 (last executed exact). Pass 2: call-running-3 (latest subsequent attempt, running, no observed_verdict).
-	if summary.Attempts[0].CheckRef != "call-1" {
-		t.Fatalf("Pass 1 should be call-1, got %+v", summary.Attempts[0])
+	if summary.Attempts[0].CheckRef != "call-1" || summary.Attempts[0].ToolCallID != "call-1" {
+		t.Fatalf("Pass 1 should be call-1 with tool_call_id=call-1, got %+v", summary.Attempts[0])
 	}
-	if summary.Attempts[1].CheckRef != "call-running-3" || summary.Attempts[1].ExecutionState != "running" || summary.Attempts[1].ObservedVerdict != "" {
-		t.Fatalf("Pass 2 should be running call-running-3 with omitted observed_verdict, got %+v", summary.Attempts[1])
+	if summary.Attempts[1].CheckRef != "call-running-3" || summary.Attempts[1].ToolCallID != "call-running-3" || summary.Attempts[1].ExecutionState != "running" || summary.Attempts[1].ObservedVerdict != "" {
+		t.Fatalf("Pass 2 should be running call-running-3 with tool_call_id and omitted observed_verdict, got %+v", summary.Attempts[1])
+	}
+
+	// Verify ToolCallID is omitted when only a program_id or child_receipt_id exists
+	// (never fabricating tool_call_id from program_id or child_receipt_id).
+	noToolCallSummary := BuildVerificationSummary(SummaryInput{
+		Objectives: []progress.Row{currObj},
+		Settlements: []invocation.VerificationSettlement{{
+			ProgramID: "prog-no-call", TerminalOccurrenceID: "program_settled:prog-no-call",
+			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p2",
+			ToolCallID: "", ChildReceiptID: "child-only-1",
+			RunDisposition: "related", ExecutionState: "executed", ObservedVerdict: "failed",
+			ExitCode: intPtr(1), SourceRevision: "rev-1", SourceRootDigest: "root",
+			DisplayName: "pytest tests/a.py", SettledAt: base.Add(4 * time.Minute),
+		}},
+		CurrentRevision:   "rev-1",
+		CurrentRootDigest: "root",
+		IntentBoundary:    base,
+		CurrentTurnID:     "turn-1",
+	})
+	for _, a := range noToolCallSummary.Attempts {
+		if a.ToolCallID != "" {
+			t.Fatalf("expected empty tool_call_id when only program_id/child_receipt_id exists, got %+v", a)
+		}
 	}
 }
