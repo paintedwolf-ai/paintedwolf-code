@@ -49,7 +49,7 @@ func TestVerifyProgressObjectiveOnCompressedPDF(t *testing.T) {
 		testutil.FailErr(t, "verify PDF", err)
 		var r progress.VerificationRecord
 		testutil.FailErr(t, "read decision", json.Unmarshal([]byte(raw), &r))
-		want := []string{"verified", "failed"}[i]
+		want := []progress.VerificationStatus{progress.VerificationVerified, progress.VerificationFailed}[i]
 		if r.Decision.Status != want || len(r.History) != 1 || r.History[0].Observation.Count != 2 {
 			t.Fatalf("decision: %s", raw)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -440,7 +441,7 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 	_, _, err = s.RecordMatch(ctx, reg.WatchID, MatchInput{
 		SourceKind:   cond.Kind,
 		OccurrenceID: occID,
-		Outcome:      "satisfied",
+		Outcome:      awaitstore.OutcomeSatisfied,
 		Evidence:     ev,
 	}, map[string]string{
 		armedKey: "false",
@@ -452,7 +453,7 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 func updateWatchCursor(s *Store, ctx context.Context, watchID, key, val string) error {
 	nowStr := s.clock.Now().UTC().Format(time.RFC3339Nano)
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE watch_registrations SET cursors_json = json_set(cursors_json, ?, ?), updated_at = ? WHERE watch_id = ? AND state IN ('live', 'enabled')`,
+		updateWatchCursorSQL,
 		"$."+key, val, nowStr, watchID)
 	return err
 }
@@ -465,7 +466,7 @@ func revokeWatchAuthority(s *Store, ctx context.Context, reg Registration, sourc
 	_, _, _ = s.RecordMatch(ctx, reg.WatchID, MatchInput{
 		SourceKind:   sourceKind,
 		OccurrenceID: fmt.Sprintf("revoked:%s:%s", sourceKind, reg.WatchID),
-		Outcome:      "revoked",
+		Outcome:      awaitstore.OutcomeRevoked,
 		RetainedRef:  ref,
 		Restricted:   true,
 		Evidence: map[string]any{
@@ -624,3 +625,6 @@ func samplerPortCovered(auth Authority, port uint16) bool {
 	}
 	return auth.LoopbackGranted
 }
+
+//go:embed update_watch_cursor.sql
+var updateWatchCursorSQL string

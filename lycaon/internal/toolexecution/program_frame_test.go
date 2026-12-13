@@ -181,7 +181,7 @@ func TestNativeDispatchBindingSubstitutionsHaveNoEffects(t *testing.T) {
 					}
 					defer file.Close()
 					_, err = io.Copy(streams.Output, file)
-					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, err
+					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, err
 				}}, nil
 			}
 			switch change {

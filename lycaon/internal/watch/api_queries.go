@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,10 +36,7 @@ func ListProjectAgentWatches(ctx context.Context, s *Store, projectID string) ([
 	if !s.Configured() || strings.TrimSpace(projectID) == "" {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+`
-		FROM watch_registrations
-		WHERE project_id = ? AND owner_kind IN ('session', 'job')
-		ORDER BY created_at ASC, seq ASC, watch_id ASC`, strings.TrimSpace(projectID))
+	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+projectAgentWatchesSQL, strings.TrimSpace(projectID))
 	if err != nil {
 		return nil, err
 	}
@@ -73,10 +71,7 @@ func ListSessionAgentWatches(ctx context.Context, s *Store, sessionID string) ([
 	if !s.Configured() || strings.TrimSpace(sessionID) == "" {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+`
-		FROM watch_registrations
-		WHERE session_id = ? AND owner_kind IN ('session', 'job')
-		ORDER BY seq ASC`, strings.TrimSpace(sessionID))
+	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+sessionAgentWatchesSQL, strings.TrimSpace(sessionID))
 	if err != nil {
 		return nil, err
 	}
@@ -97,9 +92,7 @@ func GetSessionAgentWatch(ctx context.Context, s *Store, sessionID, handle strin
 	if !s.Configured() {
 		return Registration{}, &UnknownHandleError{Handle: handle}
 	}
-	reg, err := scanRegistration(s.db.QueryRowContext(ctx, `SELECT `+registrationColumns+`
-		FROM watch_registrations
-		WHERE session_id = ? AND handle = ? AND owner_kind IN ('session', 'job')`,
+	reg, err := scanRegistration(s.db.QueryRowContext(ctx, `SELECT `+registrationColumns+sessionAgentWatchSQL,
 		strings.TrimSpace(sessionID), strings.TrimSpace(handle)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Registration{}, &UnknownHandleError{Handle: handle}
@@ -176,15 +169,7 @@ func ListWatchRunsWindow(ctx context.Context, s *Store, projectID string, endedS
 		return nil, nil
 	}
 	sinceStr := endedSince.UTC().Format(time.RFC3339Nano)
-	rows, err := s.db.QueryContext(ctx, `SELECT run_id, watch_id, project_id, run_key, status,
-		scheduled_for, COALESCE(session_id, ''), missed_count, condition_detail_json,
-		COALESCE(gate_snapshot_json, ''), prompt_snapshot, spend_limit_usd, allow_unpriced,
-		created_at, COALESCE(started_at, ''), COALESCE(ended_at, '')
-		FROM watch_runs
-		WHERE project_id = ?
-		  AND (status IN ('pending', 'queued', 'running', 'waiting_for_owner')
-		       OR (ended_at IS NOT NULL AND ended_at != '' AND ended_at >= ?))
-		ORDER BY scheduled_for DESC, created_at DESC, run_id DESC`,
+	rows, err := s.db.QueryContext(ctx, watchRunsWindowSQL,
 		strings.TrimSpace(projectID), sinceStr)
 	if err != nil {
 		return nil, err
@@ -394,3 +379,15 @@ func joinDayNames(days []string) string {
 	}
 	return strings.Join(out, ", ")
 }
+
+//go:embed watch_runs_window.sql
+var watchRunsWindowSQL string
+
+//go:embed session_agent_watch.sql
+var sessionAgentWatchSQL string
+
+//go:embed session_agent_watches.sql
+var sessionAgentWatchesSQL string
+
+//go:embed project_agent_watches.sql
+var projectAgentWatchesSQL string
