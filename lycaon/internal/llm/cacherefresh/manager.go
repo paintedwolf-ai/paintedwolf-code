@@ -590,7 +590,7 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		SessionID:  sessionID,
 		ProviderID: prefix.Scope.ProviderID,
 		Model:      prefix.Scope.Model,
-		Caller:     modelcall.DispatchPurposeRefresh,
+		Caller:     cost.CallerCacheRefresh,
 		StartedAt:  startedAt,
 	}); err != nil {
 		cleanupFlight(true)
@@ -631,7 +631,7 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		CacheCreationInputTokens:   res.Usage.CacheCreationInputTokens,
 		CacheCreation1HInputTokens: res.Usage.CacheCreation1HInputTokens,
 		EstimatedNanoUSD:           &costCopy,
-		Caller:                     modelcall.DispatchPurposeRefresh,
+		Caller:                     cost.CallerCacheRefresh,
 		StartedAt:                  startedAt,
 		UsageSource:                cost.UsageFromProvider,
 	}); err != nil {

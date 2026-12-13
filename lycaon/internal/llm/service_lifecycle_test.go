@@ -468,7 +468,7 @@ func TestServiceCacheRefreshHostComposedScheduledFlow(t *testing.T) {
 
 	select {
 	case ev := <-tracker.recCh:
-		if ev.Caller != modelcall.DispatchPurposeRefresh {
+		if ev.Caller != cost.CallerCacheRefresh {
 			t.Fatalf("expected refresh caller accounting, got %q", ev.Caller)
 		}
 	case <-time.After(5 * time.Second):

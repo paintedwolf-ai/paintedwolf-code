@@ -567,7 +567,7 @@ func TestCacheRefreshHeadroomGuardConcurrencyAndFailClosed(t *testing.T) {
 		Model:            "claude-sonnet-4-6",
 		PromptTokens:     1000,
 		EstimatedNanoUSD: &settledCost,
-		Caller:           modelcall.DispatchPurposeRefresh,
+		Caller:           cost.CallerCacheRefresh,
 		UsageSource:      cost.UsageFromProvider,
 	}))
 	relA()
@@ -1202,7 +1202,7 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	testutil.FailErr(t, "put global policy", svc.Policy.PutGlobal(llm.ModelPolicy{
 		Coordinator: llm.ModelRef{ProviderID: "anthropic-coord", Model: "claude-sonnet-4-6"},
 		ThinkingOverrides: []modelcall.ThinkingOverride{{
-			ProviderID: "anthropic-coord", Model: "claude-sonnet-4-6", Enabled: &thinkOff,
+			ProviderID: "anthropic-coord", Model: "claude-sonnet-4-6", Mode: "fixed", Enabled: &thinkOff,
 		}},
 	}))
 
@@ -1279,7 +1279,7 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 		var cnt int
 		_ = database.QueryRowContext(t.Context(),
 			`SELECT COUNT(*) FROM llm_calls WHERE session_id = ? AND caller = ? AND completion_tokens = 0 AND estimated_nano_usd > 0`,
-			sess.ID, modelcall.DispatchPurposeRefresh,
+			sess.ID, cost.CallerCacheRefresh,
 		).Scan(&cnt)
 		return cnt == 1
 	})
@@ -1375,11 +1375,11 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	var refreshChargeCount, fgChargeCount int
 	testutil.FailErr(t, "count refresh charges", database.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM llm_calls WHERE session_id = ? AND caller = ? AND completion_tokens = 0`,
-		sess.ID, modelcall.DispatchPurposeRefresh,
+		sess.ID, cost.CallerCacheRefresh,
 	).Scan(&refreshChargeCount))
 	testutil.FailErr(t, "count foreground charges", database.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM llm_calls WHERE session_id = ? AND caller != ?`,
-		sess.ID, modelcall.DispatchPurposeRefresh,
+		sess.ID, cost.CallerCacheRefresh,
 	).Scan(&fgChargeCount))
 	if refreshChargeCount != 1 || fgChargeCount < 2 {
 		t.Fatalf("unexpected ledger attribution: refreshCharges=%d (want 1) fgCharges=%d (want >=2)", refreshChargeCount, fgChargeCount)
