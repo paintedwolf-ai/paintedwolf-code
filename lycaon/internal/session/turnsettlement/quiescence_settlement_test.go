@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -21,7 +22,9 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testdbseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -583,14 +586,24 @@ func TestQuiescenceSettlement_ContendedOnLoopQuiescentDuringSettlePendingHandoff
 	}
 
 	// Strictly AFTER pass 1 observed pending and while lock is STILL held:
-	// clear the pending wake and let OnLoopQuiescent -> SettlePending contend on lock.
-	h.rt.CoordinatorLoop().Nudges.ClearPending(h.sess.ID, api.WakeReasonTurnSettled)
-	endPending()
-	testutil.FailErr(t, "contending SettlePending while lock held", h.svc.SettlePending(ctx, h.sess.ID))
-	if !h.svc.deferredTurnSettlement.retryRequested[h.sess.ID] {
-		lock.Unlock()
-		t.Fatal("expected contending SettlePending to publish retry while lock held")
+	// let endPending() release execution so the real async drain drops the stale
+	// PhaseAdvanced wake and invokes the real OnLoopQuiescent -> SettlePending
+	// callback against the held prompt lock.
+	quiesceContended := make(chan struct{}, 1)
+	*h.onQuiesce = func(context.Context, string) {
+		select {
+		case quiesceContended <- struct{}{}:
+		default:
+		}
 	}
+	endPending()
+	select {
+	case <-quiesceContended:
+	case <-time.After(3 * time.Second):
+		lock.Unlock()
+		t.Fatal("real OnLoopQuiescent callback did not contend while prompt lock was held")
+	}
+	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
 
 	// Install hook to verify live registered-lock exclusion from INSIDE the retry pass.
 	var retryPassRan atomic.Int32
@@ -608,11 +621,9 @@ func TestQuiescenceSettlement_ContendedOnLoopQuiescentDuringSettlePendingHandoff
 		},
 	})
 
-	// Release pass 1's lock and run the exact post-unlock handoff boundary.
+	// Release pass 1's lock and invoke production's exact post-unlock handoff boundary.
 	lock.Unlock()
-	if keepChecking && h.svc.deferredTurnSettlement.consumeRetry(h.sess.ID) {
-		testutil.FailErr(t, "handoff retry pass", h.svc.SettlePending(ctx, h.sess.ID))
-	}
+	testutil.FailErr(t, "production post-unlock handoff", h.svc.settlePendingAfterUnlock(ctx, h.sess.ID, err1, keepChecking))
 	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
 
 	if got := retryPassRan.Load(); got != 1 {
@@ -633,6 +644,14 @@ func TestQuiescenceSettlement_ContendedOnLoopQuiescentDuringSettlePendingHandoff
 	}
 }
 
+type completedNoActiveRunWorkflow struct {
+	stubQuiescenceWorkflow
+}
+
+func (completedNoActiveRunWorkflow) ActiveBySession(context.Context, string) (*api.WorkflowRun, error) {
+	return nil, nil
+}
+
 func TestQuiescenceSettlement_CompletedWorkflowWithArmedLeaseDoesNotSpin(t *testing.T) {
 	ctx := t.Context()
 	doneSnap := progress.NewSnapshot("run-1", progress.Row{ID: "p1", Label: "done", State: progress.ProgressStateDone})
@@ -647,17 +666,28 @@ func TestQuiescenceSettlement_CompletedWorkflowWithArmedLeaseDoesNotSpin(t *test
 		},
 	)
 
-	// Arm an unrelated sleep/hold so CloseCompletedWorkflowWait returns (false, nil)
-	// while workers are idle and release() synchronously notifies OnLoopQuiescent.
-	h.rt.CoordinatorLoop().Waits.EnterSleep(
-		ctx,
-		h.sess.ID,
-		time.Now().Add(time.Hour),
-		"unrelated wait",
-		[]loopwake.WaitTrigger{loopwake.WaitTriggerTimer},
-		nil,
-		loopwake.SleepMoverHost,
-	)
+	// Wire loopWorkflowSource returning no active run so completedWorkflow returns
+	// completed=true, and wire a real awaitstore with an unrelated armed durable lease
+	// so CloseCompletedWorkflowWait returns (false, nil) while workers are idle.
+	h.svc.SetWorkflowSource(&loopwake.WorkflowDomains{
+		Runs:        completedNoActiveRunWorkflow{},
+		Approvals:   completedNoActiveRunWorkflow{},
+		Obligations: completedNoActiveRunWorkflow{},
+	})
+	database := testdbfixture.Open(t, "turnsettlement_lease.db")
+	testdbseed.InsertSession(t, database, h.sess.ID, h.sess.ProjectID)
+	awaitDB := &awaitstore.Store{DB: database}
+	h.rt.CoordinatorLoop().Subscriptions.SetWaitStore(awaitDB)
+	deadline := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	armedLease, err := awaitDB.Arm(ctx, awaitstore.Lease{
+		SessionID:  h.sess.ID,
+		ProjectID:  h.sess.ProjectID,
+		ProfileID:  "coordinator",
+		Deadline:   deadline,
+		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"cmd-1"}}},
+		Reason:     "unrelated process wait",
+	})
+	testutil.FailErr(t, "arm durable wait lease", err)
 	h.svc.deferredWorkflowCompletions.Store(h.sess.ID, "completed-run-1")
 
 	done := make(chan error, 1)
@@ -667,7 +697,7 @@ func TestQuiescenceSettlement_CompletedWorkflowWithArmedLeaseDoesNotSpin(t *test
 
 	select {
 	case err := <-done:
-		testutil.FailErr(t, "SettlePending with completed workflow and armed wait", err)
+		testutil.FailErr(t, "SettlePending with completed workflow and armed lease", err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("SettlePending spun indefinitely on CloseCompletedWorkflowWait returning (false, nil)")
 	}
@@ -675,9 +705,15 @@ func TestQuiescenceSettlement_CompletedWorkflowWithArmedLeaseDoesNotSpin(t *test
 	stillBusy, err := h.store.Sessions.Get(ctx, h.sess.ID)
 	testutil.FailErr(t, "read session after non-ready workflow wait", err)
 	if stillBusy.Status != api.SessionStatusBusy {
-		t.Fatalf("session status = %s, want busy while unrelated wait is armed", stillBusy.Status)
+		t.Fatalf("session status = %s, want busy while unrelated lease is armed", stillBusy.Status)
 	}
-	if !h.rt.CoordinatorLoop().Waits.IsSleeping(h.sess.ID) {
-		t.Fatal("expected unrelated armed wait to remain preserved")
+	if _, stillDeferred := h.svc.deferredWorkflowCompletions.Load(h.sess.ID); !stillDeferred {
+		t.Fatal("expected deferredWorkflowCompletions to remain preserved (confirming non-ready CloseCompletedWorkflowWait branch)")
+	}
+	gotLease, found, err := awaitDB.ForSession(ctx, h.sess.ID)
+	testutil.FailErr(t, "read preserved durable wait lease", err)
+	if !found || gotLease.ID != armedLease.ID || !gotLease.Deadline.Equal(armedLease.Deadline) {
+		t.Fatalf("preserved durable lease = (found=%t id=%q deadline=%v), want id=%q deadline=%v",
+			found, gotLease.ID, gotLease.Deadline, armedLease.ID, armedLease.Deadline)
 	}
 }

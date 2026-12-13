@@ -263,19 +263,30 @@ func (m *Service) SettlePending(ctx context.Context, sessionID string) error {
 	// Publish the settlement request before attempting acquisition so a concurrent
 	// lock holder that is about to unlock cannot miss a quiescence notification.
 	m.deferredTurnSettlement.markRetry(sessionID)
+	return m.settlePendingLoop(ctx, sessionID)
+}
+
+func (m *Service) settlePendingLoop(ctx context.Context, sessionID string) error {
+	lock := m.prompt.Acquire(sessionID)
+	if !lock.TryLock() {
+		return nil
+	}
+	err, keepChecking := m.settlePendingLocked(ctx, sessionID)
+	lock.Unlock()
+	return m.settlePendingAfterUnlock(ctx, sessionID, err, keepChecking)
+}
+
+func (m *Service) settlePendingAfterUnlock(ctx context.Context, sessionID string, err error, keepChecking bool) error {
 	for {
+		if err != nil || !keepChecking || !m.deferredTurnSettlement.consumeRetry(sessionID) {
+			return err
+		}
 		lock := m.prompt.Acquire(sessionID)
 		if !lock.TryLock() {
 			return nil
 		}
-		err, keepChecking := m.settlePendingLocked(ctx, sessionID)
+		err, keepChecking = m.settlePendingLocked(ctx, sessionID)
 		lock.Unlock()
-		if err != nil {
-			return err
-		}
-		if !keepChecking || !m.deferredTurnSettlement.consumeRetry(sessionID) {
-			return nil
-		}
 	}
 }
 
