@@ -309,8 +309,8 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 		if len(vs.Attempts) < 2 {
 			t.Fatalf("A1 expected >=2 attempts in summary, got %+v", vs.Attempts)
 		}
-		if vs.Attempts[0].ObservedVerdict != "failed" || vs.Attempts[0].RunDisposition != "exact" {
-			t.Fatalf("A1 attempts[0] must be failed exact full run, got %+v", vs.Attempts[0])
+		if vs.Attempts[0].ObservedVerdict != "failed" || vs.Attempts[0].RunDisposition != "exact" || vs.Attempts[0].ToolCallID == "" {
+			t.Fatalf("A1 attempts[0] must be failed exact full run with tool_call_id, got %+v", vs.Attempts[0])
 		}
 		t.Logf("A1 phase1 VerificationSummary: requested=%+v attempts=%d", vs.RequestedCheck, len(vs.Attempts))
 	})
