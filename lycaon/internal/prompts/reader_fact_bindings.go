@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -22,15 +23,11 @@ func (k ReaderScalarKey[T]) Read(vars map[string]any) (T, bool) {
 	if vars == nil {
 		return zero, false
 	}
-	if parts := strings.Split(k.Name, "."); len(parts) == 2 {
-		nested, ok := vars[parts[0]].(map[string]any)
-		if !ok {
-			return zero, false
-		}
-		v, ok := nested[parts[1]].(T)
-		return v, ok
+	raw, ok := conditions.DotPathGet(vars, k.Name)
+	if !ok {
+		return zero, false
 	}
-	v, ok := vars[k.Name].(T)
+	v, ok := raw.(T)
 	return v, ok
 }
 
@@ -671,12 +668,12 @@ func (p *ReaderPublisher) ApplyTo(out map[string]any) {
 		return
 	}
 	for name, val := range p.scalars {
-		if parts := strings.Split(name, "."); len(parts) == 2 {
-			existing, _ := out[parts[0]].(map[string]any)
+		if root, sub, hasDot := strings.Cut(name, "."); hasDot && !strings.Contains(sub, ".") {
+			existing, _ := out[root].(map[string]any)
 			nested := make(map[string]any, len(existing)+1)
 			maps.Copy(nested, existing)
-			nested[parts[1]] = cloneReaderValue(val)
-			out[parts[0]] = nested
+			nested[sub] = cloneReaderValue(val)
+			out[root] = nested
 			continue
 		}
 		out[name] = cloneReaderValue(val)
