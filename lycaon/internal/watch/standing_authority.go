@@ -74,7 +74,7 @@ func (auth Authority) Covers(saved Authority, conditions []awaitstore.Condition,
 		}
 		old, ok := boundWatchRoot(saved, c.Root)
 		current, exists := boundWatchRoot(auth, c.Root)
-		return ok && exists && old.Path == current.Path && old.BranchID == current.BranchID && old.PrivateBranch == current.PrivateBranch
+		return ok && exists && old.Path == current.Path && old.SourcePath == current.SourcePath && old.BranchID == current.BranchID && old.PrivateBranch == current.PrivateBranch
 	}
 	for _, c := range conditions {
 		if !covers(c) {

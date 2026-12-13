@@ -335,7 +335,7 @@ func TestWW08_C28_AccessScopeAndCrossProjectIsolation(t *testing.T) {
 	// Cross-project lookup and delete on projB must return 404 watch_not_found.
 	assertErrorResponse(t, env.doJSON(t, http.MethodGet, "/v1/projects/"+projB.ID+"/watches/"+sw.WatchID, nil),
 		http.StatusNotFound, "watch_not_found")
-	assertErrorResponse(t, env.doJSON(t, http.MethodDelete, "/v1/projects/"+projB.ID+"/watches/"+sw.WatchID, nil),
+	assertErrorResponse(t, env.doJSON(t, http.MethodDelete, "/v1/projects/"+projB.ID+"/watches/"+sw.WatchID+"?revision=1", nil),
 		http.StatusNotFound, "watch_not_found")
 
 	// projB watch inventory must be empty.

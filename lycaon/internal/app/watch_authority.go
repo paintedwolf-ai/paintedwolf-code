@@ -8,8 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/watch"
-	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
+	"io/fs"
 )
 
 func checkWatchAuthority(b *serveBuilder, ctx context.Context, reg watch.Registration) (bool, string, error) {
@@ -89,7 +89,10 @@ func currentWatchRoots(ctx context.Context, b *serveBuilder, sess *api.Session, 
 			return watch.Authority{}, err
 		}
 		if err := git.NewManager().ValidateWorktree(ctx, binding.Toplevel, binding.WorktreePath, binding.Branch); err != nil {
-			return watch.Authority{}, ctx.Err()
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, git.ErrWorktreeMismatch) {
+				return watch.Authority{}, nil
+			}
+			return watch.Authority{}, err
 		}
 		projected := project.WithWorktree(base, binding)
 		for i, r := range current.Roots {
@@ -106,22 +109,17 @@ func currentWatchRoots(ctx context.Context, b *serveBuilder, sess *api.Session, 
 			}
 		}
 	}
-	if task != nil && task.WorkspaceRoot != "" {
-		layout, err := workspace.LoadBranchLayout(task.WorkspaceRoot)
-		if err != nil {
+	if task != nil {
+		if task.WorkspaceRoot != "" {
+			private, err := current.WorkerBranch(task.WorkspaceRoot)
+			if errors.Is(err, fs.ErrNotExist) {
+				return watch.Authority{}, nil
+			}
+			return private, err
+		}
+		if task.EffectiveScope().IsWrite() {
 			return watch.Authority{}, nil
 		}
-		var private watch.Authority
-		for _, r := range current.Roots {
-			for _, root := range layout.Roots {
-				if root.ID == r.RootID && !root.Outside {
-					r.Path = root.Path
-					r.PrivateBranch = true
-					private.Roots = append(private.Roots, r)
-				}
-			}
-		}
-		return private, nil
 	}
 	return current, nil
 }
