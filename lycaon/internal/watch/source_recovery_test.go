@@ -12,8 +12,10 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func TestSamplerCapacityIsAtomicAcrossOwnersAndRecovery(t *testing.T) {
@@ -64,6 +66,18 @@ func TestSamplerCapacityIsAtomicAcrossOwnersAndRecovery(t *testing.T) {
 	assertCount(MaxSamplerSubscribers)
 	store = NewStore(database, clock)
 	testutil.FailErr(t, "recover full sampler", store.Recover(ctx))
+	reg, dir := newWW04ToolRegistry(t, store)
+	testutil.FailErr(t, "seed selector", os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("baseline"), 0o644))
+	invocation := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: owner.ProjectID, SessionID: owner.SessionID, ToolCallID: "at-capacity", Agent: "coordinator"},
+		Source:   tools.InvocationSource{ActiveRootID: "repo", Roots: []projectroot.RootRef{{ID: "repo", Label: "repo", Path: dir, IsPrimary: true}}},
+	}
+	_, rejection := callWW04Tool(t, reg, "watch", map[string]any{
+		"conditions": []any{map[string]any{"kind": "file_change", "root": "repo", "path": "tracked.txt"}},
+	}, invocation)
+	if rejection == nil || rejection.Code != "WATCH_CAPACITY_REACHED" || rejection.Data["reason"] != refusal.Error() {
+		t.Fatalf("saturated file selector did not surface the sampled capacity error: %+v", rejection)
+	}
 	assertCount(MaxSamplerSubscribers)
 }
 
