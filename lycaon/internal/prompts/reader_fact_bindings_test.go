@@ -805,6 +805,108 @@ func TestReaderCatalogErrorsDoNotBorrowGlobalState(t *testing.T) {
 	if _, err := DeclaredReader(&effBroken, "implementer"); err == nil {
 		t.Fatal("DeclaredReader with broken agent definition catalog must return error instead of falling back to global state")
 	}
+
+	// Otherwise-valid catalog whose worker names a missing tool profile must propagate
+	// the concrete surface resolution error rather than silently counting the worker.
+	effMissingProfile := *effA
+	effMissingProfile.Revision = effA.Revision + "-missing-worker-profile"
+	effMissingProfile.Loaded = maps.Clone(effA.Loaded)
+	missingUnit := implUnit
+	missingUnit.Content = []byte(strings.Replace(
+		string(implUnit.Content),
+		"tool_profile: implement",
+		"tool_profile: nonexistent_profile_xyz\ncapabilities:\n  - external",
+		1,
+	))
+	effMissingProfile.Loaded["agents/implementer"] = missingUnit
+
+	if _, err := NewReader(HostFacts{
+		Catalog:        &effMissingProfile,
+		Profiles:       profiles,
+		Schemas:        schemas,
+		SessionMode:    "agent",
+		RootCount:      1,
+		HasGit:         true,
+		WebSearch:      true,
+		SpawnAllowlist: []string{"implementer"},
+	}, TurnProjection{ProfileID: CoordinatorProfileID, Declared: true}); err == nil || !strings.Contains(err.Error(), "nonexistent_profile_xyz") {
+		t.Fatalf("NewReader with missing worker tool profile must fail naming nonexistent_profile_xyz, got %v", err)
+	}
+}
+
+func TestOfferedExtraToolAdmittedOnlyForProfileHas(t *testing.T) {
+	t.Parallel()
+	eff, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		t.Fatalf("CatalogForConsumers: %v", err)
+	}
+	vocab, err := BuildReaderFactVocabulary(eff)
+	if err != nil {
+		t.Fatalf("BuildReaderFactVocabulary: %v", err)
+	}
+	const extraOffer = "custom_extra_tool"
+	if vocab.Tools[extraOffer] || vocab.ReceiptTools[extraOffer] {
+		t.Fatalf("test fixture precondition: %s must be outside stock vocab.Tools and vocab.ReceiptTools", extraOffer)
+	}
+	regs := []ReaderBindingRegistration{
+		NewReaderFamilyBinding(ReaderFamilyProfileHas,
+			ReaderFactSource{Symbol: "test.profile_has", Kind: ReaderSourceCatalog},
+			ReaderApplicability{AllRoles: true}, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
+		NewReaderFamilyBinding(ReaderFamilyProfileCanRequest,
+			ReaderFactSource{Symbol: "test.profile_can_request", Kind: ReaderSourceCatalog},
+			ReaderApplicability{AllRoles: true}, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
+		NewReaderFamilyBinding(ReaderFamilyReceiptKind,
+			ReaderFactSource{Symbol: "test.receipt_kind", Kind: ReaderSourceCatalog},
+			ReaderApplicability{AllRoles: true}, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
+	}
+	set, err := AssembleReaderBindings(vocab, regs, ReaderAssemblyOptions{RequireComplete: false})
+	if err != nil {
+		t.Fatalf("AssembleReaderBindings: %v", err)
+	}
+
+	// Publisher with offered extra tool: admitted ONLY for ReaderFamilyProfileHas.
+	pub, err := set.NewPublisher(ReaderRoleWorker)
+	if err != nil {
+		t.Fatalf("NewPublisher: %v", err)
+	}
+	pub.allowOfferedTools(map[string]bool{extraOffer: true})
+
+	hasSrc, err := pub.ForSource("test.profile_has")
+	if err != nil {
+		t.Fatalf("ForSource(profile_has): %v", err)
+	}
+	if err := PublishReaderFamilyMember(hasSrc, ReaderFamilyProfileHas, extraOffer, true); err != nil {
+		t.Fatalf("expected valid offered extra tool %s to be accepted for profile_has: %v", extraOffer, err)
+	}
+
+	canReqSrc, err := pub.ForSource("test.profile_can_request")
+	if err != nil {
+		t.Fatalf("ForSource(profile_can_request): %v", err)
+	}
+	if err := PublishReaderFamilyMember(canReqSrc, ReaderFamilyProfileCanRequest, extraOffer, true); err == nil || !strings.Contains(err.Error(), "outside effective") {
+		t.Fatalf("expected out-of-catalog offer %s to be refused for profile_can_request, got %v", extraOffer, err)
+	}
+
+	receiptSrc, err := pub.ForSource("test.receipt_kind")
+	if err != nil {
+		t.Fatalf("ForSource(receipt_kind): %v", err)
+	}
+	if err := PublishReaderFamilyMember(receiptSrc, ReaderFamilyReceiptKind, extraOffer, "survey"); err == nil || !strings.Contains(err.Error(), "outside effective") {
+		t.Fatalf("expected out-of-catalog offer %s to be refused for receipt_kind, got %v", extraOffer, err)
+	}
+
+	// Fresh publisher without allowOfferedTools must refuse the same out-of-catalog offer.
+	freshPub, err := set.NewPublisher(ReaderRoleWorker)
+	if err != nil {
+		t.Fatalf("NewPublisher(fresh): %v", err)
+	}
+	freshHasSrc, err := freshPub.ForSource("test.profile_has")
+	if err != nil {
+		t.Fatalf("ForSource(fresh profile_has): %v", err)
+	}
+	if err := PublishReaderFamilyMember(freshHasSrc, ReaderFamilyProfileHas, extraOffer, true); err == nil || !strings.Contains(err.Error(), "outside effective") {
+		t.Fatalf("expected fresh publisher to refuse out-of-catalog offer %s for profile_has, got %v", extraOffer, err)
+	}
 }
 
 func assertReaderScalar[T comparable](t *testing.T, vars map[string]any, key ReaderScalarKey[T], want T) {

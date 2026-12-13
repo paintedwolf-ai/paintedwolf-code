@@ -1,6 +1,7 @@
 package prompts
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -355,7 +356,7 @@ func loadAgentSurfaceForCheckWithCatalog(catalog *extpacks.EffectiveCatalog, age
 	}
 	surface, err := LoadAgentToolSurface(profileID, nil, nil, nil, nil, profiles)
 	if err != nil {
-		return AgentToolSurfaceData{}, profiles, profileID, false, nil
+		return AgentToolSurfaceData{}, profiles, profileID, false, fmt.Errorf("load tool surface for agent %q (profile %q): %w", agentType, profileID, err)
 	}
 	return surface, profiles, profileID, true, nil
 }
