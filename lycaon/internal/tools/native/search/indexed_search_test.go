@@ -29,7 +29,9 @@ func chmodAndSyncWatch(t *testing.T, root, dir string, mode os.FileMode) {
 	testutil.WaitFor(t, "watcher observes chmod on "+dir, func() bool {
 		return repochange.CurrentEpoch(root) != before
 	})
-	repochange.SettleRootStatus(t.Context(), root, 5*time.Second)
+	if status := repochange.SettleRootStatus(t.Context(), root, 5*time.Second); status != repochange.SettleQuiet {
+		t.Fatalf("watcher did not settle quiet after chmod on %s: status=%v", dir, status)
+	}
 }
 
 func warmWatchedCatalog(t *testing.T, h *harness) *sourcecatalog.Catalog {
