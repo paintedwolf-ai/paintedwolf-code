@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func (e *Approvals) awaitApproval(
@@ -86,8 +87,16 @@ func (e *Approvals) awaitApproval(
 	} else if tool == "command" || tool == "verify" || tool == "terminal_open" {
 		action.Presentation.Command = commandsurface.PrimaryCommandLine(args, nil)
 	} else if tool == "python" {
-		if script, _ := args["script"].(string); strings.TrimSpace(script) != "" {
-			if abs, err := tools.ApprovalFolderVariablePath(tc, script); err == nil && abs != "" {
+		if script, _ := args["script"].(string); script != "" {
+			rawCwd, _ := args["cwd"].(string)
+			layout := projectpaths.BuildPythonLayout(tc, tc.Source.ReadOnly || tc.Source.AskMode)
+			if boundCwd, cwdErr := projectpaths.BindPythonCWD(ctx, tc, layout, rawCwd); cwdErr == nil {
+				if boundScript, scriptErr := projectpaths.BindPythonScript(ctx, tc, layout, boundCwd, script); scriptErr == nil && boundScript.GuestPath != "" {
+					action.Presentation.Command = boundScript.GuestPath
+				} else {
+					action.Presentation.Command = script
+				}
+			} else if abs, err := tools.ApprovalFolderVariablePath(tc, script); err == nil && abs != "" {
 				action.Presentation.Command = abs
 			} else {
 				action.Presentation.Command = script

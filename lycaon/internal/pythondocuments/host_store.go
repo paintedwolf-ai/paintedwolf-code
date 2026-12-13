@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -50,6 +51,7 @@ type MutationDoor interface {
 	RemovePath(ctx context.Context, req PublishDeleteRequest) (PublishResult, error)
 	RenamePath(ctx context.Context, req PublishMoveRequest) (PublishResult, error)
 	MkdirPath(ctx context.Context, req PublishMkdirRequest) (PublishResult, error)
+	SetTimesPath(ctx context.Context, req PublishSetTimesRequest) (PublishResult, error)
 }
 
 // HostRootConfig maps one logical RootID/Branch to a physical directory on the
@@ -121,12 +123,20 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 		return DocumentSnapshot{Target: target}, pythonruntime.ErrnoEACCES
 	}
 	if lstatErr == nil {
+		dev, ino, _ := fspath.StatDevIno(linfo)
+		atime, okAt := fseffect.AccessTime(linfo)
+		if !okAt {
+			atime = linfo.ModTime().UTC()
+		}
 		if linfo.IsDir() {
 			return DocumentSnapshot{
-				Target:  target,
-				Mode:    linfo.Mode(),
-				ModTime: linfo.ModTime().UTC(),
-				IsDir:   true,
+				Target:     target,
+				Mode:       linfo.Mode(),
+				AccessTime: atime.UTC(),
+				ModTime:    linfo.ModTime().UTC(),
+				IsDir:      true,
+				Dev:        dev,
+				Inode:      ino,
 				Revision: DocumentRevision{
 					RootID:     target.RootID,
 					Branch:     target.Branch,
@@ -142,9 +152,12 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 			return DocumentSnapshot{
 				Target:     target,
 				Mode:       linfo.Mode(),
+				AccessTime: atime.UTC(),
 				ModTime:    linfo.ModTime().UTC(),
 				IsSymlink:  true,
 				LinkTarget: linkTarget,
+				Dev:        dev,
+				Inode:      ino,
 				Revision: DocumentRevision{
 					RootID:     target.RootID,
 					Branch:     target.Branch,
@@ -211,11 +224,19 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 		return DocumentSnapshot{Target: target}, mapOSErrno(err)
 	}
 	sha := SHA256Hex(data)
+	dev, ino, _ := fspath.StatDevIno(linfo)
+	atime, okAt := fseffect.AccessTime(linfo)
+	if !okAt {
+		atime = linfo.ModTime().UTC()
+	}
 	return DocumentSnapshot{
-		Target:  target,
-		Bytes:   data,
-		Mode:    linfo.Mode(),
-		ModTime: linfo.ModTime().UTC(),
+		Target:     target,
+		Bytes:      data,
+		Mode:       linfo.Mode(),
+		AccessTime: atime.UTC(),
+		ModTime:    linfo.ModTime().UTC(),
+		Dev:        dev,
+		Inode:      ino,
 		Revision: DocumentRevision{
 			RootID:           target.RootID,
 			Branch:           target.Branch,
@@ -412,6 +433,25 @@ func (s *HostDocumentStore) PublishMkdir(ctx context.Context, req PublishMkdirRe
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
 	return s.door.MkdirPath(ctx, req)
+}
+
+func (s *HostDocumentStore) PublishSetTimes(ctx context.Context, req PublishSetTimesRequest) (PublishResult, error) {
+	root, errno := s.rootFor(req.Target)
+	if errno != pythonruntime.ErrnoSuccess {
+		return PublishResult{}, errno
+	}
+	if root.ReadOnly {
+		return PublishResult{}, pythonruntime.ErrnoEROFS
+	}
+	if root.AdmitPath != nil {
+		if err := root.AdmitPath(ctx, req.Target.RelPath, true, req.IsDir); err != nil {
+			return PublishResult{}, err
+		}
+	}
+	if s.door == nil {
+		return PublishResult{}, ErrMutationDoorUnavailable
+	}
+	return s.door.SetTimesPath(ctx, req)
 }
 
 func mapOSErrno(err error) pythonruntime.Errno {

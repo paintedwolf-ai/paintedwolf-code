@@ -135,23 +135,47 @@ func newControlBridgeFS(gate *ViewGate, httpBridge experimentalsys.FS, latch *St
 	}
 }
 
-func cleanControlPath(p string) string {
-	cleaned := path.Clean("/" + strings.TrimPrefix(p, "/"))
-	cleaned = strings.TrimPrefix(cleaned, "/")
-	if cleaned == "" {
-		return "."
+func parseControlRelPath(p string) (string, experimentalsys.Errno) {
+	if strings.ContainsRune(p, 0) {
+		return "", experimentalsys.EINVAL
 	}
-	return cleaned
+	if strings.HasPrefix(p, "/") {
+		return "", experimentalsys.EPERM
+	}
+	if p == "" || p == "." {
+		return ".", 0
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return "", experimentalsys.EPERM
+		}
+	}
+	cleaned := path.Clean(p)
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", experimentalsys.EPERM
+	}
+	return cleaned, 0
 }
 
 func (c *controlBridgeFS) OpenFile(p string, flags experimentalsys.Oflag, mode fs.FileMode) (experimentalsys.File, experimentalsys.Errno) {
 	if c.latch != nil && c.latch.Stopped() {
 		return nil, experimentalsys.EACCES
 	}
-	switch cleanControlPath(p) {
+	rel, perr := parseControlRelPath(p)
+	if perr != 0 {
+		return nil, perr
+	}
+	switch rel {
 	case ".":
+		isWrite := flags&(experimentalsys.O_WRONLY|experimentalsys.O_RDWR|experimentalsys.O_CREAT|experimentalsys.O_TRUNC|experimentalsys.O_APPEND) != 0
+		if isWrite {
+			return nil, experimentalsys.EACCES
+		}
 		return &controlBridgeDirFile{}, 0
 	case GuestActivateFile:
+		if flags&experimentalsys.O_DIRECTORY != 0 || strings.HasSuffix(p, "/") {
+			return nil, experimentalsys.ENOTDIR
+		}
 		isWrite := flags&(experimentalsys.O_WRONLY|experimentalsys.O_RDWR|experimentalsys.O_CREAT|experimentalsys.O_TRUNC|experimentalsys.O_APPEND) != 0
 		if isWrite {
 			return nil, experimentalsys.EACCES
@@ -169,10 +193,17 @@ func (c *controlBridgeFS) OpenFile(p string, flags experimentalsys.Oflag, mode f
 }
 
 func (c *controlBridgeFS) Stat(p string) (sys.Stat_t, experimentalsys.Errno) {
-	switch cleanControlPath(p) {
+	rel, perr := parseControlRelPath(p)
+	if perr != 0 {
+		return sys.Stat_t{}, perr
+	}
+	switch rel {
 	case ".":
 		return sys.Stat_t{Dev: 4, Ino: 1, Mode: fs.ModeDir | 0o700, Nlink: 1}, 0
 	case GuestActivateFile:
+		if strings.HasSuffix(p, "/") {
+			return sys.Stat_t{}, experimentalsys.ENOTDIR
+		}
 		return sys.Stat_t{Dev: 4, Ino: 3, Mode: 0o400, Nlink: 1}, 0
 	default:
 		if c.httpBridge != nil {

@@ -409,3 +409,37 @@ func checkLocationRevision(
 	}
 	return nil
 }
+
+// SetTimesPath applies surviving explicit access/modification times through the
+// reviewed metadata door (timesAgentPathChecked) with a held-target revision
+// precondition. It writes zero content bytes and does not emit a text edit.
+func (d *PythonMutationDoor) SetTimesPath(ctx context.Context, req pythondocuments.PublishSetTimesRequest) (pythondocuments.PublishResult, error) {
+	root, err := d.rootFor(req.Target)
+	if err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
+	target := d.mutationTargetFor(root, req.Target.RelPath)
+	var conflict *pythonruntime.RevisionConflict
+	err = timesAgentPathChecked(ctx, d.tctx, target, req.Access, req.Modify, func(current fseffect.Target) error {
+		if c := checkHeldTargetRevision(current, req.Target, req.BaseRevision); c != nil {
+			conflict = c
+			return &pythondocuments.RevisionConflictError{Conflict: *c}
+		}
+		return nil
+	})
+	if err != nil {
+		return pythondocuments.PublishResult{Conflict: conflict}, err
+	}
+	committed := req.BaseRevision
+	if !committed.HasIdentity() {
+		committed = pythondocuments.DocumentRevision{
+			RootID:           req.Target.RootID,
+			Branch:           req.Target.Branch,
+			DocumentRevision: "meta:set_times",
+		}
+	}
+	return pythondocuments.PublishResult{
+		CommittedRevision: committed,
+		BytesWritten:      0,
+	}, nil
+}

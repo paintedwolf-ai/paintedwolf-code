@@ -31,7 +31,7 @@ func CanonicalKeyOf(target pythonruntime.CanonicalTarget) CanonicalKey {
 }
 
 func cleanRelPath(rel string) string {
-	rel = strings.TrimSpace(rel)
+	// Preserve exact filename bytes (including leading or trailing whitespace).
 	if rel == "" || rel == "." || rel == "/" {
 		return ""
 	}

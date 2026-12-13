@@ -93,6 +93,7 @@ func (f *overlayFile) Write(p []byte) (int, pythonruntime.Errno) {
 	f.offset += int64(n)
 	f.node.contentModified = true
 	f.node.modTime = f.adapter.now().UTC()
+	f.node.mtimeExplicit = false
 	if f.node.writeOriginFrame == nil && f.writeOriginFrame != nil {
 		f.node.writeOriginFrame = f.writeOriginFrame
 	}
@@ -165,6 +166,7 @@ func (f *overlayFile) Truncate(size int64) pythonruntime.Errno {
 	}
 	f.node.contentModified = true
 	f.node.modTime = f.adapter.now().UTC()
+	f.node.mtimeExplicit = false
 	if f.node.parentOpID == "" && f.parentOpID != "" {
 		f.node.parentOpID = f.parentOpID
 	}

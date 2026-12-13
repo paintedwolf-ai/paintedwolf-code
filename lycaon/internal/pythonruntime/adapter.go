@@ -112,14 +112,16 @@ type OpenRequest struct {
 
 // StatInfo carries guest-visible file metadata along with its canonical target.
 type StatInfo struct {
-	Target    CanonicalTarget
-	Name      string
-	Size      int64
-	Mode      fs.FileMode
-	ModTime   time.Time
-	IsDir     bool
-	IsSymlink bool
-	Inode     uint64
+	Target     CanonicalTarget
+	Name       string
+	Size       int64
+	Mode       fs.FileMode
+	AccessTime time.Time
+	ModTime    time.Time
+	IsDir      bool
+	IsSymlink  bool
+	Dev        uint64
+	Inode      uint64
 }
 
 // DirEntry describes a single entry returned by WorkspaceAdapter.ReadDir.
@@ -170,6 +172,18 @@ type GuestFile interface {
 	Sync() Errno
 	Stat() (StatInfo, Errno)
 	Close() Errno
+}
+
+// TimestampAdapter is optionally implemented by WorkspaceAdapter instances
+// that support path-level timestamp mutations with explicit follow control.
+type TimestampAdapter interface {
+	Utimens(ctx context.Context, path string, atim, mtim int64, followSymlinks bool) Errno
+}
+
+// TimestampGuestFile is optionally implemented by GuestFile handles that
+// support descriptor-level timestamp mutations.
+type TimestampGuestFile interface {
+	Utimens(atim, mtim int64) Errno
 }
 
 // WorkspaceAdapter mediates all guest filesystem operations and per-program

@@ -14,6 +14,14 @@ var reservedGuestSubtrees = [...]string{
 	GuestControlBridgeMount,
 }
 
+// ReservedGuestSubtrees returns the complete guest subtrees reserved for the
+// verified Python runtime image, virtual devices, and host control bridge.
+func ReservedGuestSubtrees() []string {
+	out := make([]string, len(reservedGuestSubtrees))
+	copy(out, reservedGuestSubtrees[:])
+	return out
+}
+
 // IsReservedGuestPath reports whether guestPath equals or lies beneath a
 // reserved guest runtime, device, or control-bridge subtree.
 func IsReservedGuestPath(guestPath string) bool {
@@ -89,7 +97,7 @@ func buildDocumentSysMounts(
 		out := make([]resolvedDocMount, 0, len(inv.Mounts))
 		for _, m := range inv.Mounts {
 			if m.Adapter == nil {
-				continue
+				return nil, fmt.Errorf("mount %q has nil document adapter", m.GuestPath)
 			}
 			ns := m.Namespace
 			if ns == "" {
@@ -136,9 +144,10 @@ func buildDocumentSysMounts(
 }
 
 func resolveBootstrapCWD(fallbackMount, rawCWD string) string {
-	trimmed := strings.TrimSpace(rawCWD)
-	if strings.HasPrefix(trimmed, "/") {
-		return path.Clean(trimmed)
+	// Preserve exact bytes (including leading/trailing whitespace in directory
+	// names) for absolute host-spelled paths.
+	if strings.HasPrefix(rawCWD, "/") {
+		return path.Clean(rawCWD)
 	}
 	return normalizeGuestCWD(fallbackMount, rawCWD)
 }
