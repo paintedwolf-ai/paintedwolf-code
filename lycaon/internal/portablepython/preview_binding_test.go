@@ -187,12 +187,14 @@ func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRe
 				ExecutionID: "exec-preview-bind",
 				SessionID:   "sess-preview",
 				Actor:       "agent:coder",
-			}, screener, nil)
+				View:        "workspace",
+			}, pythonevidence.TestSecretScreener{}, nil)
 			testutil.FailErr(t, "RecordPreviewListener", ledger.RecordPreviewListener(rec, "op-preview-bind"))
 			proj := pythonevidence.ProjectForDen(ledger, pythonevidence.ViewerScope{
 				Role:      pythonevidence.RoleCoordinator,
 				SessionID: "sess-preview",
-				Actor:     "coordinator",
+				Actor:     "agent:coder",
+				View:      "workspace",
 			})
 			if len(proj.PreviewListeners) != 1 || proj.PreviewListeners[0].Directory != rec.Directory {
 				t.Fatalf("Den preview projection = %+v, want directory %q", proj.PreviewListeners, rec.Directory)
