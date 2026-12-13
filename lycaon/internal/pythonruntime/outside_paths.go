@@ -54,15 +54,16 @@ func (s *OutsidePathSummary) Clone() *OutsidePathSummary {
 	if s.Empty() {
 		return nil
 	}
-	cp := &OutsidePathSummary{
+	var samples []OutsidePathSample
+	if len(s.Samples) > 0 {
+		samples = make([]OutsidePathSample, len(s.Samples))
+		copy(samples, s.Samples)
+	}
+	return &OutsidePathSummary{
 		Attempts:   s.Attempts,
+		Samples:    samples,
 		HasOmitted: s.HasOmitted,
 	}
-	if len(s.Samples) > 0 {
-		cp.Samples = make([]OutsidePathSample, len(s.Samples))
-		copy(cp.Samples, s.Samples)
-	}
-	return cp
 }
 
 // MergeOutsidePathSummaries combines two summaries in execution order,
