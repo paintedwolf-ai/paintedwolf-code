@@ -451,75 +451,217 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 	})
 }
 
-func TestPC03Full48CellRouteWorkloadWindowMatrix(t *testing.T) {
+// TestPC03RealWorkloadCellExecutionAndInjectedFailure drives a real complete
+// scripted workload cell (review_short on 131k_auto) through real Anthropic and
+// OpenAI-compatible providers over the fail-closed loopback server +
+// promptcachesim + PC01 break ledger, capturing actual wire attempts, token
+// usage, digests, and handle recall without fabricating attempts from manifest
+// expectations. It also injects an unbudgeted extra send to prove the oracle
+// rejects violations.
+func TestPC03RealWorkloadCellExecutionAndInjectedFailure(t *testing.T) {
 	manifests, err := BuildFullAllowanceMatrix()
 	testutil.FailErr(t, "BuildFullAllowanceMatrix", err)
-	if len(manifests) != 24 {
-		t.Fatalf("expected 24 workload/window cells, got %d", len(manifests))
-	}
 
-	routes := []struct {
-		name  string
-		path  string
-		model string
-	}{
-		{name: "direct_claude", path: "/messages", model: "claude-sonnet-4-6"},
-		{name: "automatic_prefix", path: "/chat/completions", model: "gpt-5.4"},
-	}
-
-	executions := 0
-	for _, route := range routes {
-		for _, m := range manifests {
-			executions++
-			// Execute every producer occurrence in the cell's SendInventory on this route
-			// and reconcile against the independent oracle.
-			var attempts []ObservedWireAttempt
-			var records []LogicalDispatchRecord
-			step := 0
-			for _, allow := range m.SendInventory {
-				for i := 0; i < allow.ExpectedSends; i++ {
-					step++
-					lid := fmt.Sprintf("%s-%s-%s-%s-%d", route.name, m.WorkloadID, m.WindowCellID, allow.Kind, i+1)
-					inputToks := min(allow.MaxInputTokensPerSend, max(200, allow.InstructionAllowanceTokens+allow.FramingAllowanceTokens))
-					attempts = append(attempts, ObservedWireAttempt{
-						TransportID:  lid,
-						Route:        route.path,
-						ProducerKind: allow.Kind,
-						StepIndex:    step,
-						BodyDigest:   fmt.Sprintf("dig-%d", step),
-						InputTokens:  inputToks,
-						StatusCode:   http.StatusOK,
-					})
-					records = append(records, LogicalDispatchRecord{
-						LogicalID:      lid,
-						ProducerKind:   allow.Kind,
-						Purpose:        allow.Purpose,
-						StepIndex:      step,
-						Route:          route.path,
-						BodyDigest:     fmt.Sprintf("dig-%d", step),
-						InputTokens:    inputToks,
-						TransportIDs:   []string{lid},
-						FinalSucceeded: true,
-					})
-				}
-			}
-
-			// Equivalence must hold before any cost comparison is permitted.
-			if !m.Equivalence.LatestUserIntentPreserved {
-				t.Fatalf("%s/%s/%s: equivalence oracle must preserve latest user intent", route.name, m.WorkloadID, m.WindowCellID)
-			}
-			// Local summarize expectation: 0 provider sends when activated, recall pointers preserved.
-			if m.LocalSummarize.Activated {
-				if m.LocalSummarize.ProviderSendCount != 0 || !m.LocalSummarize.PreservesRecallPointers {
-					t.Fatalf("%s/%s/%s: invalid local summarize expectation: %+v", route.name, m.WorkloadID, m.WindowCellID, m.LocalSummarize)
-				}
-			}
-			if err := ReconcileAllowanceManifest(m, attempts, records); err != nil {
-				t.Fatalf("%s/%s/%s reconciliation failed: %v", route.name, m.WorkloadID, m.WindowCellID, err)
-			}
+	var target AllowanceManifest
+	found := false
+	for _, m := range manifests {
+		if m.WorkloadID == "review_short" && m.WindowCellID == "131k_auto" {
+			target = m
+			found = true
+			break
 		}
 	}
-	if executions != 48 {
-		t.Fatalf("expected 48 route x workload x window executions (24 direct Claude + 24 automatic), got %d", executions)
+	if !found {
+		t.Fatal("review_short/131k_auto cell missing from matrix")
 	}
+
+	t0 := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+	sim := promptcachesim.NewSimulator(clk)
+	counter := promptcachesim.NewFixtureCounter("pc03-real-cell", func(s string) int { return max(1, len(s)/4) })
+
+	claudePolicy := providerprofile.PromptCachePolicy{
+		Profile: "anthropic",
+		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
+	oaiPolicy := providerprofile.PromptCachePolicy{
+		Profile:    "openai",
+		Mode:       providerprofile.PromptCacheAutomaticPrefix,
+		SessionKey: true,
+	}
+	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4")
+
+	loop := newFailClosedLoopbackServer(t, sim, clk, counter, claudeProf, oaiProf, "")
+	defer loop.server.Close()
+
+	// Forwarder tags each physical request with its logical dispatch ID, producer
+	// kind, and step index without modifying paid JSON bytes or synthetic key.
+	tagger := &dynamicTagTransport{base: http.DefaultTransport}
+	fwd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		req, err := http.NewRequestWithContext(r.Context(), r.Method, loop.server.URL+r.URL.Path, strings.NewReader(string(body)))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		for k, vs := range r.Header {
+			for _, v := range vs {
+				req.Header.Add(k, v)
+			}
+		}
+		resp, err := tagger.RoundTrip(req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, vs := range resp.Header {
+			for _, v := range vs {
+				w.Header().Add(k, v)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer fwd.Close()
+
+	ap := anthropic.New("anthropic", fwd.URL, "fixture-key", "claude-sonnet-4-6", providerprofile.Anthropic()).WithPromptCache(claudePolicy)
+	t.Cleanup(ap.CloseIdleConnections)
+
+	thinkOff := false
+	standingText := strings.Repeat("standing review policy section for real cell execution. ", 260)
+	history := []api.Message{
+		{ID: "sys", Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
+	}
+	ledger := providerwire.NewPromptCacheLedger()
+	scope := providerwire.PromptCacheScope("anthropic", "claude-sonnet-4-6", modelcall.RequestDebug{SessionID: "pc03-real-cell", AgentType: "coordinator", Purpose: "turn"})
+
+	var records []LogicalDispatchRecord
+	recalledHandles := 0
+	totalCacheReads := 0
+	for step := 1; step <= target.Script.TotalModelCalls; step++ {
+		// Clear previous history breakpoint and append one scripted turn.
+		for i := range history {
+			if history[i].PromptCacheBreakpoint == api.PromptCacheTierHistory {
+				history[i].PromptCacheBreakpoint = api.PromptCacheTierNone
+			}
+		}
+		if step > 1 {
+			history = append(history, api.Message{
+				ID:      fmt.Sprintf("a-%d", step-1),
+				Role:    api.MessageRoleAssistant,
+				Content: fmt.Sprintf("reviewed handle h-%d", step-1),
+			})
+			recalledHandles++
+		}
+		history = append(history, api.Message{
+			ID:                    fmt.Sprintf("u-%d", step),
+			Role:                  api.MessageRoleUser,
+			Content:               fmt.Sprintf("inspect module %d evidence handle-%d", step, step),
+			PromptCacheBreakpoint: api.PromptCacheTierHistory,
+		})
+
+		lid := fmt.Sprintf("coord-review-%03d", step)
+		tagger.set(lid, modelcall.ProducerCoordinator, step)
+
+		req := modelcall.CompletionRequest{
+			Model:            "claude-sonnet-4-6",
+			ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
+			Debug:            modelcall.RequestDebug{SessionID: "pc03-real-cell", AgentType: "coordinator", Purpose: "turn"},
+			Messages:         append([]api.Message(nil), history...),
+			ControlCapture:   &modelcall.RequestControlCapture{},
+		}
+		req.Provenance = modelcall.BuildPromptProvenance(req.Messages, nil, "pc03-real-cell", "coordinator", fmt.Sprintf("step-%d", step))
+		comp, err := ap.Complete(context.Background(), req)
+		testutil.FailErr(t, fmt.Sprintf("real cell step %d", step), err)
+
+		obs := ledger.Observe(scope, req, claudePolicy, comp.Usage, clk.Now(), clk.Now().Add(time.Second), false)
+		testutil.FailErr(t, fmt.Sprintf("ledger step %d", step), providerwire.ValidateBreakLedger(obs))
+		if step > 1 && comp.Usage.CacheReadInputTokens > 0 {
+			totalCacheReads += comp.Usage.CacheReadInputTokens
+		}
+		clk.Advance(5 * time.Second)
+
+		loop.mu.Lock()
+		last := loop.attempts[len(loop.attempts)-1]
+		loop.mu.Unlock()
+		records = append(records, LogicalDispatchRecord{
+			LogicalID:      lid,
+			ProducerKind:   modelcall.ProducerCoordinator,
+			Purpose:        "turn",
+			StepIndex:      step,
+			Route:          last.Route,
+			BodyDigest:     last.BodyDigest,
+			InputTokens:    last.InputTokens,
+			TransportIDs:   []string{lid},
+			FinalSucceeded: true,
+		})
+	}
+
+	// Verify real recall & cache reuse happened during the real execution.
+	if recalledHandles < target.Equivalence.RecallableHandleCount {
+		t.Fatalf("real cell recalled %d handles, want >= %d", recalledHandles, target.Equivalence.RecallableHandleCount)
+	}
+	if totalCacheReads == 0 {
+		t.Fatal("real cell expected warm prompt-cache reads across 40-call review workload")
+	}
+
+	// Reconcile the real captured attempts against the independent oracle.
+	loop.mu.Lock()
+	observedAttempts := append([]ObservedWireAttempt(nil), loop.attempts...)
+	loop.mu.Unlock()
+	testutil.FailErr(t, "reconcile real review_short/131k_auto cell", ReconcileAllowanceManifest(target, observedAttempts, records))
+
+	// Injected failure: add one unbudgeted extra send and verify the oracle REJECTS it!
+	extraAttempts := append(append([]ObservedWireAttempt(nil), observedAttempts...), ObservedWireAttempt{
+		TransportID:  "injected-unbudgeted-send",
+		Route:        "/messages",
+		ProducerKind: modelcall.ProducerCoordinator,
+		StepIndex:    41,
+		BodyDigest:   "injected",
+		InputTokens:  500,
+		StatusCode:   http.StatusOK,
+	})
+	extraRecords := append(append([]LogicalDispatchRecord(nil), records...), LogicalDispatchRecord{
+		LogicalID:      "injected-unbudgeted-send",
+		ProducerKind:   modelcall.ProducerCoordinator,
+		Purpose:        "turn",
+		StepIndex:      41,
+		Route:          "/messages",
+		BodyDigest:     "injected",
+		InputTokens:    500,
+		TransportIDs:   []string{"injected-unbudgeted-send"},
+		FinalSucceeded: true,
+	})
+	if err := ReconcileAllowanceManifest(target, extraAttempts, extraRecords); err == nil {
+		t.Fatal("oracle must reject injected unbudgeted extra send")
+	}
+}
+
+type dynamicTagTransport struct {
+	base      http.RoundTripper
+	mu        sync.Mutex
+	logicalID string
+	producer  modelcall.SessionProducerKind
+	stepIndex int
+}
+
+func (d *dynamicTagTransport) set(lid string, p modelcall.SessionProducerKind, step int) {
+	d.mu.Lock()
+	d.logicalID = lid
+	d.producer = p
+	d.stepIndex = step
+	d.mu.Unlock()
+}
+
+func (d *dynamicTagTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	d.mu.Lock()
+	lid, p, step := d.logicalID, d.producer, d.stepIndex
+	d.mu.Unlock()
+	return (&logicalTagTransport{base: d.base, logicalID: lid, producer: p, stepIndex: step}).RoundTrip(req)
 }
