@@ -75,6 +75,48 @@ type sessionLoads struct {
 	openingMessageID string
 	// kind is the current turn's decided kind, empty when undecided.
 	kind string
+	// Decision 003 per-turn warm-standing counters and deferral state.
+	turnWarm             bool
+	speculativeDecisions int
+	explicitExpansions   int
+	mandatoryWithdrawals int
+	deferredSpeculative  map[string]float64
+	changeLog            []StandingChangeEvent
+}
+
+// WithdrawalReason classifies why a standing tool was mandatorily withdrawn.
+type WithdrawalReason string
+
+const (
+	WithdrawalUnavailability   WithdrawalReason = "unavailability"
+	WithdrawalPolicyRevocation WithdrawalReason = "policy_revocation"
+)
+
+// StandingChangeKind names why the standing surface changed or deferred a change.
+type StandingChangeKind string
+
+const (
+	StandingChangeTurnOpenSpeculative StandingChangeKind = "turn_open_speculative"
+	StandingChangeSpeculativeDeferred StandingChangeKind = "speculative_deferred"
+	StandingChangeExplicitRequest     StandingChangeKind = "explicit_request_tools"
+	StandingChangeMandatoryWithdrawal StandingChangeKind = "mandatory_withdrawal"
+	StandingChangeFailover            StandingChangeKind = "route_failover"
+)
+
+// StandingChangeEvent records one typed standing-surface decision or withdrawal.
+type StandingChangeEvent struct {
+	Kind   StandingChangeKind `json:"kind"`
+	Turn   string             `json:"turn,omitempty"`
+	Tools  []string           `json:"tools,omitempty"`
+	Reason string             `json:"reason,omitempty"`
+}
+
+// TurnStandingCounters reports independent per-turn counts for Decision 003.
+type TurnStandingCounters struct {
+	SpeculativeDecisions int
+	DeferredSpeculative  int
+	ExplicitExpansions   int
+	MandatoryWithdrawals int
 }
 
 // Ledger holds every session's standing surface: the schema activation store
@@ -129,13 +171,28 @@ func (l *Ledger) Activate(sessionID string, names []string, need string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.session(sessionID)
+	var added []string
 	for _, name := range names {
 		if name = strings.TrimSpace(name); name != "" {
+			if len(s.loadable) > 0 && !s.loadable[name] {
+				continue
+			}
 			s.requested[name] = need
 			if cur, standing := s.standing[name]; !standing || cur.Source != SourceRequested {
 				s.standing[name] = Load{Tool: name, Source: SourceRequested, Need: need, Turn: s.openingMessageID}
+				added = append(added, name)
 			}
 		}
+	}
+	if len(added) > 0 {
+		sort.Strings(added)
+		s.explicitExpansions++
+		s.changeLog = append(s.changeLog, StandingChangeEvent{
+			Kind:   StandingChangeExplicitRequest,
+			Turn:   s.openingMessageID,
+			Tools:  added,
+			Reason: need,
+		})
 	}
 }
 
@@ -199,6 +256,10 @@ func (s *sessionLoads) open(opening TurnOpening) {
 	s.preload = nil
 	s.pointer = nil
 	s.toolEvent = ""
+	s.turnWarm = !opening.Boundary.Cold()
+	s.speculativeDecisions = 0
+	s.explicitExpansions = 0
+	s.mandatoryWithdrawals = 0
 }
 
 // BeginTurn applies a turn decision to the standing surface. Tools the chat
@@ -223,13 +284,46 @@ func (l *Ledger) BeginTurn(sessionID string, opening TurnOpening, decision Decis
 			standing[name] = load
 		}
 	}
+	var addedSpec []string
 	for tool, p := range decision.Tools {
 		if !s.loadable[tool] {
 			continue
 		}
 		if _, kept := standing[tool]; !kept {
 			standing[tool] = Load{Tool: tool, Source: SourcePredicted, P: p, Turn: s.openingMessageID}
+			addedSpec = append(addedSpec, tool)
 		}
+	}
+	// At turn open, resolve any speculative additions deferred from the prior warm turn.
+	if !cold && len(s.deferredSpeculative) > 0 {
+		for tool, p := range s.deferredSpeculative {
+			if !s.loadable[tool] {
+				continue
+			}
+			if _, kept := standing[tool]; !kept {
+				standing[tool] = Load{Tool: tool, Source: SourcePredicted, P: p, Turn: s.openingMessageID}
+				addedSpec = append(addedSpec, tool)
+			}
+		}
+	}
+	s.deferredSpeculative = nil
+	if len(addedSpec) > 0 {
+		sort.Strings(addedSpec)
+		s.speculativeDecisions = 1
+		s.changeLog = append(s.changeLog, StandingChangeEvent{
+			Kind:  StandingChangeTurnOpenSpeculative,
+			Turn:  s.openingMessageID,
+			Tools: addedSpec,
+		})
+	} else if !decision.Abstained && len(decision.Tools) > 0 {
+		s.speculativeDecisions = 1
+	}
+	if opening.Boundary.Reason == ColdModelChanged {
+		s.changeLog = append(s.changeLog, StandingChangeEvent{
+			Kind:   StandingChangeFailover,
+			Turn:   s.openingMessageID,
+			Reason: string(ColdModelChanged),
+		})
 	}
 	completeFamilies(standing, s.loadable, s.openingMessageID)
 	s.standing = standing
@@ -485,4 +579,149 @@ func replayLoads(history []api.Message) (requested map[string]string, used map[s
 		}
 	}
 	return requested, used
+}
+
+// AddSpeculative proposes mid-turn speculative tool additions (Decision 003).
+// Within a warm turn that has already taken its turn-open speculative decision,
+// additions are deferred until the next turn open or cold boundary so the
+// standing tool surface stays stable mid-turn.
+func (l *Ledger) AddSpeculative(sessionID string, tools map[string]float64) (applied []string, deferred []string) {
+	if l == nil || strings.TrimSpace(sessionID) == "" || len(tools) == 0 {
+		return nil, nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := l.session(sessionID)
+	if s.turnWarm && s.speculativeDecisions >= 1 {
+		if s.deferredSpeculative == nil {
+			s.deferredSpeculative = make(map[string]float64, len(tools))
+		}
+		for name, p := range tools {
+			name = strings.TrimSpace(name)
+			if name == "" || !s.loadable[name] {
+				continue
+			}
+			if _, already := s.standing[name]; already {
+				continue
+			}
+			s.deferredSpeculative[name] = p
+			deferred = append(deferred, name)
+		}
+		if len(deferred) > 0 {
+			sort.Strings(deferred)
+			s.changeLog = append(s.changeLog, StandingChangeEvent{
+				Kind:  StandingChangeSpeculativeDeferred,
+				Turn:  s.openingMessageID,
+				Tools: deferred,
+			})
+		}
+		return nil, deferred
+	}
+	for name, p := range tools {
+		name = strings.TrimSpace(name)
+		if name == "" || !s.loadable[name] {
+			continue
+		}
+		if _, already := s.standing[name]; !already {
+			s.standing[name] = Load{Tool: name, Source: SourcePredicted, P: p, Turn: s.openingMessageID}
+			applied = append(applied, name)
+		}
+	}
+	if len(applied) > 0 {
+		sort.Strings(applied)
+		s.speculativeDecisions++
+		completeFamilies(s.standing, s.loadable, s.openingMessageID)
+		s.changeLog = append(s.changeLog, StandingChangeEvent{
+			Kind:  StandingChangeTurnOpenSpeculative,
+			Turn:  s.openingMessageID,
+			Tools: applied,
+		})
+	}
+	return applied, nil
+}
+
+// Withdraw immediately removes mandatorily unavailable or policy-revoked tools
+// from the standing and loadable sets (Decision 003). Withdrawals take effect
+// on the next dispatch even when multiple withdrawals occur in the same warm
+// turn, and are counted independently of speculative decisions.
+func (l *Ledger) Withdraw(sessionID string, names []string, reason WithdrawalReason) []string {
+	if l == nil || strings.TrimSpace(sessionID) == "" || len(names) == 0 {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := l.session(sessionID)
+	var removed []string
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		delete(s.loadable, name)
+		delete(s.deferredSpeculative, name)
+		if _, had := s.standing[name]; had {
+			delete(s.standing, name)
+			removed = append(removed, name)
+		}
+	}
+	if len(removed) > 0 {
+		sort.Strings(removed)
+		s.mandatoryWithdrawals++
+		s.changeLog = append(s.changeLog, StandingChangeEvent{
+			Kind:   StandingChangeMandatoryWithdrawal,
+			Turn:   s.openingMessageID,
+			Tools:  removed,
+			Reason: string(reason),
+		})
+	}
+	return removed
+}
+
+// TurnCounters returns independent Decision 003 counts for the current turn.
+func (l *Ledger) TurnCounters(sessionID string) TurnStandingCounters {
+	if l == nil {
+		return TurnStandingCounters{}
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	s := l.sessions[strings.TrimSpace(sessionID)]
+	if s == nil {
+		return TurnStandingCounters{}
+	}
+	return TurnStandingCounters{
+		SpeculativeDecisions: s.speculativeDecisions,
+		DeferredSpeculative:  len(s.deferredSpeculative),
+		ExplicitExpansions:   s.explicitExpansions,
+		MandatoryWithdrawals: s.mandatoryWithdrawals,
+	}
+}
+
+// DeferredSpeculative returns sorted tool names deferred from warm turns.
+func (l *Ledger) DeferredSpeculative(sessionID string) []string {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	s := l.sessions[strings.TrimSpace(sessionID)]
+	if s == nil || len(s.deferredSpeculative) == 0 {
+		return nil
+	}
+	return sortedKeys(s.deferredSpeculative)
+}
+
+// ChangeEvents returns a copy of the typed standing-surface change events.
+func (l *Ledger) ChangeEvents(sessionID string) []StandingChangeEvent {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	s := l.sessions[strings.TrimSpace(sessionID)]
+	if s == nil || len(s.changeLog) == 0 {
+		return nil
+	}
+	out := make([]StandingChangeEvent, len(s.changeLog))
+	copy(out, s.changeLog)
+	return out
 }
