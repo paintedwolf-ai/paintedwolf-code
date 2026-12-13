@@ -175,18 +175,23 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 	if outlineLeft > 0 {
 		outlineLeft = max(outlineLeft-time.Since(started), time.Nanosecond)
 	}
+	var indexedLookup symbolsearch.IndexedDeclarationLookup
+	if !leg.IncludeDependencies {
+		indexedLookup = indexedDeclarationsForProject(p.ID, leg.ExcludeDirs)
+	}
 	result, err := symbolsearch.Run(ctx, p, symbolsearch.Request{
-		Query:            leg.Name,
-		RootIDs:          target.rootIDs,
-		Limit:            leg.Cap,
-		CaseSensitive:    leg.Flags.CaseSensitive,
-		Exact:            leg.Flags.WholeWord,
-		ExcludeDirs:      leg.ExcludeDirs,
-		Admits:           admits,
-		Wall:             allocation.Discovery,
-		AbbreviationWall: allocation.Abbreviation,
-		OutlineWall:      outlineLeft,
-		Progress:         &entry.state,
+		Query:               leg.Name,
+		RootIDs:             target.rootIDs,
+		Limit:               leg.Cap,
+		CaseSensitive:       leg.Flags.CaseSensitive,
+		Exact:               leg.Flags.WholeWord,
+		ExcludeDirs:         leg.ExcludeDirs,
+		Admits:              admits,
+		Wall:                allocation.Discovery,
+		AbbreviationWall:    allocation.Abbreviation,
+		OutlineWall:         outlineLeft,
+		Progress:            &entry.state,
+		IndexedDeclarations: indexedLookup,
 	}, entry.discovery)
 	if err != nil {
 		return symbolProjectResult{err: err}
@@ -279,4 +284,68 @@ func logSymbolSearchDone(projectID string, result symbolsearch.Result, started t
 		"incomplete", result.Incomplete,
 		"passes", strings.Join(passes, " "),
 	)
+}
+
+func indexedDeclarationsForProject(projectID string, excludeDirs []string) symbolsearch.IndexedDeclarationLookup {
+	extractor := projectsource.DefaultDeclarationExtractor()
+	scope := sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience}
+	var admits func(string) bool
+	if len(excludeDirs) > 0 {
+		excluded := make([]string, 0, len(excludeDirs))
+		for _, dir := range excludeDirs {
+			dir = strings.Trim(strings.ReplaceAll(strings.TrimSpace(dir), "\\", "/"), "/")
+			if dir != "" {
+				excluded = append(excluded, dir)
+			}
+		}
+		if len(excluded) > 0 {
+			admits = func(rel string) bool {
+				for _, dir := range excluded {
+					if rel == dir || strings.HasPrefix(rel, dir+"/") {
+						return false
+					}
+				}
+				return true
+			}
+		}
+	}
+	return func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) ([]symbolsearch.IndexedDeclaration, bool, error) {
+		trees := sourcecatalog.Process().Trees
+		if trees == nil {
+			return nil, false, nil
+		}
+		var out []symbolsearch.IndexedDeclaration
+		for _, root := range roots {
+			catRoot := sourcecatalog.Root{ID: root.ID, Path: root.Path}
+			q := sourcecatalog.DeclarationQuery{
+				ProjectID: projectID,
+				Root:      catRoot,
+				Scope:     scope,
+				Extractor: extractor,
+				Admits:    admits,
+				WarmOnly:  true,
+			}
+			if exact {
+				q.Name = query
+				q.FoldCase = !caseSensitive
+			}
+			res, err := trees.EnumerateDeclarations(ctx, q)
+			if err != nil {
+				return nil, false, err
+			}
+			if res.Incomplete {
+				return nil, false, nil
+			}
+			for _, row := range res.Rows {
+				out = append(out, symbolsearch.IndexedDeclaration{
+					RootID: root.ID,
+					Path:   row.Path,
+					Line:   row.Line,
+					Name:   row.Name,
+					Kind:   projectsource.SourceSymbolKind(row.Kind),
+				})
+			}
+		}
+		return out, true, nil
+	}
 }
