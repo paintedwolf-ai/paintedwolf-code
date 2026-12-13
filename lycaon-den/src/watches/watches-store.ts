@@ -1,3 +1,5 @@
+import { invalidateWatchRead, readWatchSnapshot, type WatchSnapshotState } from "./watch-snapshot.ts";
+import { applyRun, isEndedRunStatus, reconcileRuns } from "./watch-runs.ts";
 import { createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../api/client.ts";
 import type {
@@ -47,25 +49,18 @@ type SessionWatchesView = {
   readonly receiptsByHandle: ReadonlyMap<string, AgentWatchReceipt>;
 };
 
-type ProjectState = {
+type ProjectState = WatchSnapshotState & {
+  deleted: Set<string>;
   standing: Map<string, StandingWatch>;
   agent: Map<string, AgentWatch>;
   revisions: Map<string, number>;
   hasUnpriced: boolean;
-  hydrated: boolean;
-  loading: boolean;
-  error: string | null;
-  generation: number;
 };
 
-type SessionState = {
+type SessionState = WatchSnapshotState & {
   watches: Map<string, AgentWatch>;
   receipts: Map<string, AgentWatchReceipt>;
   revisions: Map<string, number>;
-  hydrated: boolean;
-  loading: boolean;
-  error: string | null;
-  generation: number;
 };
 
 const ENDED_WINDOW_MS = 24 * 3_600_000;
@@ -103,13 +98,13 @@ function getProjectState(projectId: string): ProjectState {
   if (!s) {
     s = {
       standing: new Map(),
+      deleted: new Set(),
       agent: new Map(),
       revisions: new Map(),
       hasUnpriced: false,
       hydrated: false,
       loading: false,
       error: null,
-      generation: 0,
     };
     projectStates.set(projectId, s);
   }
@@ -126,20 +121,10 @@ function getSessionState(sessionId: string): SessionState {
       hydrated: false,
       loading: false,
       error: null,
-      generation: 0,
     };
     sessionStates.set(sessionId, s);
   }
   return s;
-}
-
-function isEndedRunStatus(status: WatchRun["status"]): boolean {
-  return (
-    status !== "pending" &&
-    status !== "queued" &&
-    status !== "running" &&
-    status !== "waiting_for_owner"
-  );
 }
 
 function buildProjectView(
@@ -313,64 +298,60 @@ export function sessionWatchesFor(sessionId: string): SessionWatchesView {
   return publishedSessions().get(id) ?? EMPTY_SESSION_VIEW(id);
 }
 
-function applyProjectWatchesSnapshot(
-  projectId: string,
-  snap: ProjectWatchListResponse,
-): void {
-  const id = projectId.trim();
-  if (!id) return;
-  const s = getProjectState(id);
-  s.standing.clear();
+function applyProjectWatchesSnapshot(s: ProjectState, snap: ProjectWatchListResponse) {
+  const standing = new Map<string, StandingWatch>();
   s.agent.clear();
   for (const item of snap.watches) {
-    s.revisions.set(item.watch_id, item.revision);
-    if (item.standing_watch) {
-      s.standing.set(item.watch_id, item.standing_watch);
+    const id = item.watch_id;
+    if (s.deleted.has(id)) continue;
+    const previous = s.standing.get(id);
+    if (item.standing_watch && item.owner_kind === "person") {
+      const incoming = item.standing_watch;
+      const next = previous && incoming.revision < previous.revision
+        ? previous : reconcileRuns(previous, incoming, true);
+      standing.set(id, next);
+      s.revisions.set(id, next.revision);
     } else if (item.agent_watch) {
-      s.agent.set(item.watch_id, item.agent_watch);
-      upsertSessionWatchInternal(item.agent_watch);
+      const watch = upsertSessionWatchInternal(item.agent_watch);
+      if (!watch || watch.state !== "live") continue;
+      s.agent.set(id, watch);
+      s.revisions.set(id, watch.revision);
     }
   }
+  s.standing = standing;
   s.hasUnpriced = snap.has_unpriced_standing_watch;
-  s.hydrated = true;
-  s.loading = false;
-  s.error = null;
-  publishProjectWatches(id);
 }
 
-function upsertSessionWatchInternal(
-  watch: AgentWatch,
-  receipt?: AgentWatchReceipt,
-): void {
+function reconcileAgent(s: SessionState, watch: AgentWatch, receipt?: AgentWatchReceipt) {
+  const previous = s.watches.get(watch.handle);
+  if (previous && (watch.revision < previous.revision ||
+    (previous.state === "terminal" && watch.state !== "terminal"))) return previous;
+  if (watch.revision < (s.revisions.get(watch.watch_id) ?? 0)) return;
+  s.revisions.set(watch.watch_id, watch.revision);
+  const final = receipt ?? watch.final_receipt;
+  if (final) s.receipts.set(watch.handle, final);
+  return watch;
+}
+
+function upsertSessionWatchInternal(watch: AgentWatch, receipt?: AgentWatchReceipt) {
   const sid = watch.session_id.trim();
   if (!sid) return;
   const s = getSessionState(sid);
-  const prevRev = s.revisions.get(watch.watch_id) ?? 0;
-  if (watch.revision < prevRev) return;
-  s.revisions.set(watch.watch_id, watch.revision);
-  s.watches.set(watch.handle, watch);
-  const finalRec = receipt ?? watch.final_receipt;
-  if (finalRec) s.receipts.set(watch.handle, finalRec);
-  publishSessionWatches(sid);
+  const accepted = reconcileAgent(s, watch, receipt);
+  if (accepted) {
+    s.watches.set(watch.handle, accepted);
+    publishSessionWatches(sid);
+  }
+  return accepted;
 }
 
-function applySessionWatchesSnapshot(
-  sessionId: string,
-  snap: AgentWatchListResponse,
-): void {
-  const sid = sessionId.trim();
-  if (!sid) return;
-  const s = getSessionState(sid);
-  s.watches.clear();
-  for (const w of snap.watches) {
-    s.revisions.set(w.watch_id, w.revision);
-    s.watches.set(w.handle, w);
-    if (w.final_receipt) s.receipts.set(w.handle, w.final_receipt);
+function applySessionWatchesSnapshot(s: SessionState, snap: AgentWatchListResponse) {
+  const watches = new Map<string, AgentWatch>();
+  for (const watch of snap.watches) {
+    const accepted = reconcileAgent(s, watch);
+    if (accepted) watches.set(watch.handle, accepted);
   }
-  s.hydrated = true;
-  s.loading = false;
-  s.error = null;
-  publishSessionWatches(sid);
+  s.watches = watches;
 }
 
 export function upsertStandingWatchInStore(sw: StandingWatch): void {
@@ -378,9 +359,10 @@ export function upsertStandingWatchInStore(sw: StandingWatch): void {
   if (!pid) return;
   const s = getProjectState(pid);
   const prevRev = s.revisions.get(sw.watch_id) ?? 0;
-  if (sw.revision < prevRev) return;
+  if (s.deleted.has(sw.watch_id) || sw.revision < prevRev) return;
+  invalidateWatchRead(s);
   s.revisions.set(sw.watch_id, sw.revision);
-  s.standing.set(sw.watch_id, sw);
+  s.standing.set(sw.watch_id, reconcileRuns(s.standing.get(sw.watch_id), sw, false));
   s.hasUnpriced = [...s.standing.values()].some(
     (w) => w.state === "enabled" && w.allow_unpriced,
   );
@@ -395,6 +377,8 @@ export function removeStandingWatchFromStore(
   if (!pid) return;
   const s = projectStates.get(pid);
   if (!s) return;
+  invalidateWatchRead(s);
+  s.deleted.add(watchId);
   s.standing.delete(watchId);
   s.hasUnpriced = [...s.standing.values()].some(
     (w) => w.state === "enabled" && w.allow_unpriced,
@@ -406,10 +390,14 @@ export function upsertAgentWatchInStore(
   watch: AgentWatch,
   receipt?: AgentWatchReceipt,
 ): void {
-  upsertSessionWatchInternal(watch, receipt);
+  const accepted = upsertSessionWatchInternal(watch, receipt);
+  if (!accepted || accepted !== watch) return;
+  invalidateWatchRead(getSessionState(watch.session_id));
   const pid = watch.project_id.trim();
   if (pid && projectStates.has(pid)) {
     const ps = getProjectState(pid);
+    if ((ps.revisions.get(watch.watch_id) ?? 0) > watch.revision) return;
+    invalidateWatchRead(ps);
     ps.revisions.set(watch.watch_id, watch.revision);
     if (watch.state === "live") ps.agent.set(watch.watch_id, watch);
     else ps.agent.delete(watch.watch_id);
@@ -424,19 +412,9 @@ export async function refreshProjectWatches(
   const pid = projectId.trim();
   if (!client || !pid) return;
   const s = getProjectState(pid);
-  const gen = ++s.generation;
-  s.loading = true;
-  publishProjectWatches(pid);
-  try {
-    const res = await client.listProjectWatches(pid, { owner: "all" });
-    if (s.generation !== gen) return;
-    applyProjectWatchesSnapshot(pid, res);
-  } catch (err) {
-    if (s.generation !== gen) return;
-    s.loading = false;
-    s.error = err instanceof Error ? err.message : String(err);
-    publishProjectWatches(pid);
-  }
+  return readWatchSnapshot(s, () => projectStates.get(pid) === s,
+    () => client.listProjectWatches(pid, { owner: "all" }),
+    snapshot => applyProjectWatchesSnapshot(s, snapshot), () => publishProjectWatches(pid));
 }
 
 export function ensureProjectWatchesHydrated(
@@ -457,19 +435,9 @@ export async function refreshSessionWatches(
   const sid = sessionId.trim();
   if (!client || !sid) return;
   const s = getSessionState(sid);
-  const gen = ++s.generation;
-  s.loading = true;
-  publishSessionWatches(sid);
-  try {
-    const res = await client.listWatches(sid);
-    if (s.generation !== gen) return;
-    applySessionWatchesSnapshot(sid, res);
-  } catch (err) {
-    if (s.generation !== gen) return;
-    s.loading = false;
-    s.error = err instanceof Error ? err.message : String(err);
-    publishSessionWatches(sid);
-  }
+  return readWatchSnapshot(s, () => sessionStates.get(sid) === s,
+    () => client.listWatches(sid),
+    snapshot => applySessionWatchesSnapshot(s, snapshot), () => publishSessionWatches(sid));
 }
 
 export function ensureSessionWatchesHydrated(
@@ -496,23 +464,20 @@ export function applyWatchUpdatedEvent(
   client?: LycaonClient | null,
 ): void {
   const pid = ev.project_id.trim();
-  if (ev.action === "deleted") {
+  const project = projectStates.get(pid);
+  const session = ev.session_id && sessionStates.get(ev.session_id);
+  if (ev.action === "deleted" && ev.owner_kind === "person") {
     removeStandingWatchFromStore(pid, ev.watch_id);
-    if (client && ev.session_id) {
-      void refreshSessionWatches(client, ev.session_id);
-    }
     return;
   }
-  if (ev.watch) {
+  if (ev.watch && ev.action !== "deleted") {
     applyProjectedWatch(ev.watch);
     return;
   }
-  if (client && pid && projectStates.has(pid)) {
-    void refreshProjectWatches(client, pid);
-  }
-  if (client && ev.session_id && sessionStates.has(ev.session_id)) {
-    void refreshSessionWatches(client, ev.session_id);
-  }
+  if (project?.request) invalidateWatchRead(project);
+  else if (client && project) void refreshProjectWatches(client, pid);
+  if (session && session.request) invalidateWatchRead(session);
+  else if (client && session && ev.session_id) void refreshSessionWatches(client, ev.session_id);
 }
 
 export function applyWatchRunUpdatedEvent(
@@ -520,49 +485,35 @@ export function applyWatchRunUpdatedEvent(
   client?: LycaonClient | null,
 ): void {
   const pid = ev.project_id.trim();
-  if (!pid) return;
   const s = projectStates.get(pid);
-  if (s) {
-    const sw = s.standing.get(ev.watch_id);
-    if (sw) {
-      const existingRuns = (sw.recent_runs ?? []).filter(
-        (r) => r.run_id !== ev.run.run_id,
-      );
-      const isActive =
-        ev.run.status === "running" || ev.run.status === "waiting_for_owner";
-      const nextActive = isActive
-        ? ev.run
-        : sw.active_run?.run_id === ev.run.run_id
-          ? undefined
-          : sw.active_run;
-      s.standing.set(ev.watch_id, {
-        ...sw,
-        active_run: nextActive,
-        recent_runs: [ev.run, ...existingRuns],
-        revision: Math.max(sw.revision, ev.revision),
-      });
-      publishProjectWatches(pid);
-    }
+  if (!s) return;
+  const sw = s.standing.get(ev.watch_id);
+  if (sw) {
+    s.standing.set(ev.watch_id, applyRun(sw, ev.run));
+    publishProjectWatches(pid);
   }
-  if (client && projectStates.has(pid)) {
-    void refreshProjectWatches(client, pid);
-  }
+  if (s.request) invalidateWatchRead(s);
+  else if (client) void refreshProjectWatches(client, pid);
 }
 
 export function invalidateWatchesForReconnect(
   client?: LycaonClient | null,
 ): void {
   for (const [pid, ps] of projectStates.entries()) {
+    ps.request = undefined;
     ps.hydrated = false;
     ps.loading = false;
     ps.error = null;
     if (client) void refreshProjectWatches(client, pid);
+    else publishProjectWatches(pid);
   }
   for (const [sid, ss] of sessionStates.entries()) {
+    ss.request = undefined;
     ss.hydrated = false;
     ss.loading = false;
     ss.error = null;
     if (client) void refreshSessionWatches(client, sid);
+    else publishSessionWatches(sid);
   }
 }
 
