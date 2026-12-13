@@ -59,6 +59,7 @@ func (m *Service) FitRequest(ctx context.Context, sess *api.Session, history []a
 }
 
 func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies) (modelcall.CompletionRequest, error) {
+	origReq := req
 	var policyGroups [][]api.Message
 	if policies != nil {
 		policyGroups = policies.PolicyMessageGroups(req.Messages)
@@ -146,13 +147,16 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 			return req, nil
 		}
 	}
+	promoted, ok, adoptErr := m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryNecessaryCut)
+	if adoptErr != nil {
+		return req, adoptErr
+	}
+	if ok && promoted != nil {
+		// Recompute projected history, omission, and budget coherently from the promoted view.
+		return m.fitRequest(ctx, sess, history, origReq, budgets, policies)
+	}
 	fullHistory := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(projection.history))
 	capacity := max(1, (ceiling-frameBudget.Input)*fullHistory/max(1, budget.Input-frameBudget.Input))
-	if promoted, ok, adoptErr := m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryNecessaryCut); adoptErr == nil && ok && promoted != nil {
-		view = promoted
-		key = m.cutoffKey(ctx, sess, cfg, view)
-		omission.view = view
-	}
 	var record *messageview.Continuation
 	if view != nil && view.Continuation != nil {
 		record = messageview.CloneContinuation(view.Continuation)

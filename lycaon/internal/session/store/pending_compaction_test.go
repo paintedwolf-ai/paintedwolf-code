@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -330,5 +331,189 @@ func TestPendingCompactionEnrichmentSpillOwnershipAndInvalidDiscard(t *testing.T
 	testutil.FailErr(t, "read canonical history", err)
 	if len(recovered) != 1 || recovered[0].Content != "edited canonical" {
 		t.Fatalf("canonical history damaged: %+v", recovered)
+	}
+}
+
+func TestPendingCompactionEnrichmentPromotesStoredPayloadNotCallerMutation(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dataDir, "store.db"))
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+	st := NewSQL(sqlDB)
+	st.SetDataDir(dataDir)
+
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	hostDir, err := project.EnsureHostDataDir(dataDir, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "ensure project data", err)
+
+	stagedOut := tooloutput.SpillWholeToolOutput(ctx, hostDir, tooloutput.Screened(strings.Repeat("staged payload spill ", 32)), 0)
+	attackerOut := tooloutput.SpillWholeToolOutput(ctx, hostDir, tooloutput.Screened(strings.Repeat("attacker mutated spill ", 32)), 0)
+	stagedRel := stagedOut.SpillPath
+	attackerRel := attackerOut.SpillPath
+	stagedPath := tooloutput.DiskPath(hostDir, stagedRel)
+	attackerPath := tooloutput.DiskPath(hostDir, attackerRel)
+	settled := time.Now().Add(-2 * time.Minute)
+	testutil.FailErr(t, "age attacker spill", os.Chtimes(attackerPath, settled, settled))
+
+	testutil.FailErr(t, "put baseline", st.Compaction.PutCompactionView(ctx, sess.ID, CompactionView{
+		Generation: 1,
+		Messages:   []api.Message{{ID: "sum", Role: api.MessageRoleAssistant, Content: "baseline"}},
+	}))
+
+	stagedCandidate := PendingCompactionEnrichment{
+		SourceGeneration: 1,
+		EpisodeID:        "ep:1:immutable",
+		ChunkRevision:    2,
+		TokensBefore:     500,
+		TokensAfter:      120,
+		Messages: []api.Message{{
+			ID:         "sum",
+			Role:       api.MessageRoleTool,
+			Content:    "staged canonical summary: " + stagedRel,
+			ToolResult: &api.ToolResult{Content: stagedRel},
+		}},
+		Continuation: &messageview.Continuation{
+			Format:  messageview.ContinuationFormat,
+			Summary: messageview.ContinuationSummary{Facts: []string{"stored fact"}},
+		},
+	}
+	staged, err := st.Compaction.StagePendingCompactionEnrichment(ctx, sess.ID, stagedCandidate)
+	testutil.FailErr(t, "stage candidate", err)
+	if !staged {
+		t.Fatal("expected candidate to stage")
+	}
+
+	// Mutate caller copy while preserving the exact CAS metadata tuple.
+	mutatedCaller := stagedCandidate
+	mutatedCaller.TokensBefore = 9999
+	mutatedCaller.TokensAfter = 8888
+	mutatedCaller.Messages = []api.Message{{
+		ID:         "sum",
+		Role:       api.MessageRoleTool,
+		Content:    "mutated caller content: " + attackerRel,
+		ToolResult: &api.ToolResult{Content: attackerRel},
+	}}
+	mutatedCaller.Continuation = &messageview.Continuation{
+		Format:  messageview.ContinuationFormat,
+		Summary: messageview.ContinuationSummary{Facts: []string{"mutated caller fact"}},
+	}
+
+	promoted, err := st.Compaction.PromotePendingCompactionEnrichment(ctx, sess.ID, mutatedCaller)
+	testutil.FailErr(t, "promote with mutated caller copy", err)
+	if !promoted {
+		t.Fatal("expected stored candidate to promote")
+	}
+
+	active, ok, err := st.Compaction.GetCompactionView(ctx, sess.ID)
+	testutil.FailErr(t, "get promoted active view", err)
+	if !ok || active.Generation != 2 {
+		t.Fatalf("unexpected active view: ok=%v view=%+v", ok, active)
+	}
+	if active.TokensBefore != 500 || active.TokensAfter != 120 {
+		t.Fatalf("active token counts = (%d, %d), want stored (500, 120)", active.TokensBefore, active.TokensAfter)
+	}
+	if len(active.Messages) != 1 || !strings.Contains(active.Messages[0].Content, stagedRel) || strings.Contains(active.Messages[0].Content, attackerRel) {
+		t.Fatalf("active view did not publish stored payload: %+v", active.Messages)
+	}
+	if active.Continuation == nil || len(active.Continuation.Summary.Facts) != 1 || active.Continuation.Summary.Facts[0] != "stored fact" {
+		t.Fatalf("active continuation did not match stored payload: %+v", active.Continuation)
+	}
+	if _, err := os.Lstat(stagedPath); err != nil {
+		t.Fatalf("stored spill missing after promotion: %v", err)
+	}
+	// Attacker spill must not have been registered in compaction_spill_refs.
+	reopen := NewSQL(sqlDB)
+	reopen.SetDataDir(dataDir)
+	_, err = reopen.Sessions.Get(ctx, sess.ID)
+	testutil.FailErr(t, "reconcile spills", err)
+	if _, err := os.Lstat(attackerPath); !os.IsNotExist(err) {
+		t.Fatalf("unreferenced attacker spill was unexpectedly retained: %v", err)
+	}
+}
+
+func TestPendingCompactionEnrichmentPropagatesNonStalenessErrors(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dataDir, "store.db"))
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+	st := NewSQL(sqlDB)
+	st.SetDataDir(dataDir)
+
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	hostDir, err := project.EnsureHostDataDir(dataDir, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "ensure project data", err)
+
+	testutil.FailErr(t, "append messages", st.Transcript.AppendMessages(ctx, sess.ID,
+		api.Message{ID: "m1", Role: api.MessageRoleAssistant, Content: "one"},
+		api.Message{ID: "m2", Role: api.MessageRoleAssistant, Content: "two"},
+	))
+	msgs, err := st.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read messages", err)
+
+	out := tooloutput.SpillWholeToolOutput(ctx, hostDir, tooloutput.Screened(strings.Repeat("keep prior stage spill ", 32)), 0)
+	priorRel := out.SpillPath
+	priorPath := tooloutput.DiskPath(hostDir, priorRel)
+
+	testutil.FailErr(t, "put baseline", st.Compaction.PutCompactionView(ctx, sess.ID, CompactionView{
+		Generation:        1,
+		CoveredThroughOrd: msgs[0].Ord,
+		CoveredThroughID:  msgs[0].ID,
+		SourceSeq:         msgs[0].Seq,
+		Messages:          []api.Message{{ID: "sum", Role: api.MessageRoleAssistant, Content: "baseline"}},
+	}))
+	prior := PendingCompactionEnrichment{
+		SourceGeneration:  1,
+		EpisodeID:         "ep:1:prior",
+		ChunkRevision:     1,
+		CoveredThroughOrd: msgs[0].Ord,
+		CoveredThroughID:  msgs[0].ID,
+		SourceSeq:         msgs[0].Seq,
+		Messages: []api.Message{{
+			ID:         "sum",
+			Role:       api.MessageRoleTool,
+			Content:    "prior: " + priorRel,
+			ToolResult: &api.ToolResult{Content: priorRel},
+		}},
+	}
+	staged, err := st.Compaction.StagePendingCompactionEnrichment(ctx, sess.ID, prior)
+	testutil.FailErr(t, "stage prior", err)
+	if !staged {
+		t.Fatal("expected prior to stage")
+	}
+
+	// Simulate a non-staleness storage error in shouldReplacePendingStage by
+	// passing a canceled context to the overlapping-episode validation check.
+	tx, err := sqlDB.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin tx", err)
+	defer func() { _ = tx.Rollback() }()
+	qtx := st.Compaction.(*sqlCompaction).core.queries.WithTx(tx)
+	existingRow, err := qtx.GetPendingCompactionEnrichment(ctx, sess.ID)
+	testutil.FailErr(t, "read existing stage row", err)
+
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	replace, err := shouldReplacePendingStage(canceledCtx, qtx, sess.ID, existingRow, PendingCompactionEnrichment{
+		SourceGeneration:  1,
+		EpisodeID:         "ep:1:overlapping",
+		ChunkRevision:     1,
+		CoveredThroughOrd: msgs[1].Ord,
+		CoveredThroughID:  msgs[1].ID,
+		SourceSeq:         msgs[1].Seq,
+	})
+	if err == nil || replace {
+		t.Fatalf("expected non-staleness error propagated, got replace=%v err=%v", replace, err)
+	}
+	testutil.FailErr(t, "rollback probe tx", tx.Rollback())
+
+	// Prior stage and its spill reference remain completely intact.
+	got, ok, err := st.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID)
+	testutil.FailErr(t, "get intact prior stage", err)
+	if !ok || got.EpisodeID != prior.EpisodeID {
+		t.Fatalf("prior stage damaged after error: ok=%v got=%+v", ok, got)
+	}
+	if _, err := os.Lstat(priorPath); err != nil {
+		t.Fatalf("prior stage spill missing: %v", err)
 	}
 }

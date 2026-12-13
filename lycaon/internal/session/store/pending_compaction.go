@@ -94,7 +94,11 @@ func (s *sqlCompaction) StagePendingCompactionEnrichment(ctx context.Context, se
 		return false, err
 	}
 	if err == nil {
-		if !shouldReplacePendingStage(ctx, qtx, sessionID, existing, candidate) {
+		replace, replaceErr := shouldReplacePendingStage(ctx, qtx, sessionID, existing, candidate)
+		if replaceErr != nil {
+			return false, replaceErr
+		}
+		if !replace {
 			return false, nil
 		}
 	}
@@ -133,15 +137,15 @@ func (s *sqlCompaction) StagePendingCompactionEnrichment(ctx context.Context, se
 	return true, nil
 }
 
-func shouldReplacePendingStage(ctx context.Context, qtx *db.Queries, sessionID string, existing db.GetPendingCompactionEnrichmentRow, candidate PendingCompactionEnrichment) bool {
+func shouldReplacePendingStage(ctx context.Context, qtx *db.Queries, sessionID string, existing db.GetPendingCompactionEnrichmentRow, candidate PendingCompactionEnrichment) (bool, error) {
 	if int(existing.SourceGeneration) > candidate.SourceGeneration {
-		return false
+		return false, nil
 	}
 	if int(existing.SourceGeneration) < candidate.SourceGeneration {
-		return true
+		return true, nil
 	}
 	if existing.EpisodeID == candidate.EpisodeID {
-		return candidate.ChunkRevision > existing.ChunkRevision
+		return candidate.ChunkRevision > existing.ChunkRevision, nil
 	}
 	// Overlapping episode on the same generation: replace only if existing is
 	// no longer current or the incoming episode strictly advances coverage.
@@ -149,13 +153,16 @@ func shouldReplacePendingStage(ctx context.Context, qtx *db.Queries, sessionID s
 		CoveredThroughOrd: existing.CoveredThroughOrd,
 		CoveredThroughID:  db.StringFromNull(existing.CoveredThroughMessageID),
 		SourceSeq:         existing.SourceSeq,
-	}); errors.Is(err, errCompactionSourceChanged) {
-		return true
+	}); err != nil {
+		if errors.Is(err, errCompactionSourceChanged) {
+			return true, nil
+		}
+		return false, err
 	}
 	if candidate.CoveredThroughOrd != existing.CoveredThroughOrd {
-		return candidate.CoveredThroughOrd > existing.CoveredThroughOrd
+		return candidate.CoveredThroughOrd > existing.CoveredThroughOrd, nil
 	}
-	return candidate.SourceSeq > existing.SourceSeq
+	return candidate.SourceSeq > existing.SourceSeq, nil
 }
 
 // GetPendingCompactionEnrichment returns the session's staged candidate,
@@ -200,26 +207,19 @@ func (s *sqlCompaction) GetPendingCompactionEnrichment(ctx context.Context, sess
 }
 
 // PromotePendingCompactionEnrichment validates the staged candidate again and
-// atomically publishes it as the active view, advances the session generation,
-// transfers spill references, and clears the stage by compare-and-swap.
-// Invalid/superseded candidates are discarded transactionally; any failed
-// transaction leaves prior state and references intact.
+// atomically publishes the stored staged payload as the active view, advances
+// the session generation, transfers spill references, and clears the stage by
+// compare-and-swap. Invalid/superseded candidates are discarded transactionally;
+// any failed transaction leaves prior state and references intact.
 func (s *sqlCompaction) PromotePendingCompactionEnrichment(ctx context.Context, sessionID string, expected PendingCompactionEnrichment) (bool, error) {
 	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	if len(expected.Messages) > messageview.MaxCompactionRows {
-		return false, fmt.Errorf("pending compaction enrichment exceeds its row budget")
-	}
-	viewJSON, err := json.Marshal(compactionProjection{Format: 1, Messages: expected.Messages, Continuation: expected.Continuation})
-	if err != nil {
 		return false, err
 	}
 	core := s.core
 	var reclaimRefs []messageSpillRef
 	previousGeneration := 0
 
-	err = updateSession(ctx, core, sessionID, func(sess *api.Session) {
+	err := updateSession(ctx, core, sessionID, func(sess *api.Session) {
 		previousGeneration = sess.CompactionGeneration
 		sess.CompactionGeneration = expected.SourceGeneration + 1
 	}, nil, func(tx *sql.Tx) error {
@@ -234,18 +234,28 @@ func (s *sqlCompaction) PromotePendingCompactionEnrichment(ctx context.Context, 
 		if !pendingStageMatches(cur, expected) {
 			return errPendingStageChanged
 		}
-		if previousGeneration != expected.SourceGeneration {
+		if previousGeneration != int(cur.SourceGeneration) {
+			return errPendingStageInvalid
+		}
+		var storedProjection compactionProjection
+		if decErr := json.Unmarshal([]byte(cur.ViewJson), &storedProjection); decErr != nil {
+			return errPendingStageInvalid
+		}
+		if storedProjection.Format != 1 ||
+			(storedProjection.Continuation != nil && storedProjection.Continuation.Format != messageview.ContinuationFormat) ||
+			hasDamagedContinuationProjection(storedProjection) ||
+			len(storedProjection.Messages) > messageview.MaxCompactionRows {
 			return errPendingStageInvalid
 		}
 		view := CompactionView{
-			Generation:        expected.SourceGeneration + 1,
-			Messages:          expected.Messages,
-			Continuation:      expected.Continuation,
-			CoveredThroughOrd: expected.CoveredThroughOrd,
-			CoveredThroughID:  expected.CoveredThroughID,
-			SourceSeq:         expected.SourceSeq,
-			TokensBefore:      expected.TokensBefore,
-			TokensAfter:       expected.TokensAfter,
+			Generation:        int(cur.SourceGeneration) + 1,
+			Messages:          storedProjection.Messages,
+			Continuation:      storedProjection.Continuation,
+			CoveredThroughOrd: cur.CoveredThroughOrd,
+			CoveredThroughID:  db.StringFromNull(cur.CoveredThroughMessageID),
+			SourceSeq:         cur.SourceSeq,
+			TokensBefore:      int(cur.TokensBefore),
+			TokensAfter:       int(cur.TokensAfter),
 		}
 		if valErr := validateCompactionSource(ctx, qtx, sessionID, view); valErr != nil {
 			if errors.Is(valErr, errCompactionSourceChanged) {
@@ -270,12 +280,12 @@ func (s *sqlCompaction) PromotePendingCompactionEnrichment(ctx context.Context, 
 		if upsertErr := qtx.UpsertCompactionView(ctx, db.UpsertCompactionViewParams{
 			SessionID:               sessionID,
 			Generation:              int64(view.Generation),
-			ViewJson:                string(viewJSON),
-			CoveredThroughOrd:       view.CoveredThroughOrd,
-			CoveredThroughMessageID: db.NullString(view.CoveredThroughID),
-			SourceSeq:               view.SourceSeq,
-			TokensBefore:            int64(view.TokensBefore),
-			TokensAfter:             int64(view.TokensAfter),
+			ViewJson:                cur.ViewJson,
+			CoveredThroughOrd:       cur.CoveredThroughOrd,
+			CoveredThroughMessageID: cur.CoveredThroughMessageID,
+			SourceSeq:               cur.SourceSeq,
+			TokensBefore:            cur.TokensBefore,
+			TokensAfter:             cur.TokensAfter,
 			CreatedAt:               timelayout.Format(time.Now().UTC()),
 		}); upsertErr != nil {
 			return upsertErr
@@ -283,7 +293,7 @@ func (s *sqlCompaction) PromotePendingCompactionEnrichment(ctx context.Context, 
 		if delErr := qtx.DeleteCompactionSpillRefs(ctx, sessionID); delErr != nil {
 			return delErr
 		}
-		if writeErr := writeCompactionSpillRefs(ctx, qtx, sessionID, projectID, expected.Messages); writeErr != nil {
+		if writeErr := writeCompactionSpillRefs(ctx, qtx, sessionID, projectID, storedProjection.Messages); writeErr != nil {
 			return writeErr
 		}
 		if delPendErr := qtx.DeletePendingCompactionSpillRefs(ctx, sessionID); delPendErr != nil {

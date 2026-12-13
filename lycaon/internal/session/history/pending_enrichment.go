@@ -36,6 +36,26 @@ func compactionEpisodeID(sourceGen int, coveredOrd int64, coveredID string, sour
 	return fmt.Sprintf("ep:%d:%d:%s:%d", sourceGen, coveredOrd, coveredID, sourceSeq)
 }
 
+// nextEnrichmentRevision allocates a strictly monotonic chunk revision for a
+// session, advancing past any durably staged revision left from an earlier run
+// or process lifetime so unchanged-coverage enrichments remain ordered.
+func (m *Service) nextEnrichmentRevision(ctx context.Context, sessionID string) int64 {
+	rev := m.enrichmentSeq.Add(1)
+	if m == nil || m.compactionStore == nil || sessionID == "" {
+		return rev
+	}
+	if existing, ok, err := m.compactionStore.GetPendingCompactionEnrichment(ctx, sessionID); err == nil && ok && existing != nil && existing.ChunkRevision >= rev {
+		for {
+			cur := m.enrichmentSeq.Load()
+			target := max(cur+1, existing.ChunkRevision+1)
+			if m.enrichmentSeq.CompareAndSwap(cur, target) {
+				return target
+			}
+		}
+	}
+	return rev
+}
+
 func (m *Service) resetDiscretionaryAdoption(sessionID string) {
 	if m == nil || sessionID == "" {
 		return

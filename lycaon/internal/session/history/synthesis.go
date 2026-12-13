@@ -53,6 +53,7 @@ func (m *Service) scheduleSynthesis(ctx context.Context, sc *compaction.SimpleCo
 }
 
 func (m *Service) runSynthesis(ctx context.Context, token lifecycle.Turn, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, snapshot store.CompactionView) {
+	chunkRevision := m.nextEnrichmentRevision(ctx, info.ID)
 	source := synthesisSource{
 		first: attemptSource{ord: originals[0].Ord, id: originals[0].ID},
 		last:  attemptSource{ord: originals[len(originals)-1].Ord, id: originals[len(originals)-1].ID},
@@ -89,7 +90,7 @@ func (m *Service) runSynthesis(ctx context.Context, token lifecycle.Turn, sc *co
 			if !m.Gate.MayDrain(token) {
 				return synthesisStale
 			}
-			return m.publishSynthesis(publishCtx, info, snapshot, enriched)
+			return m.publishSynthesisWithRevision(publishCtx, info, snapshot, enriched, chunkRevision)
 		})
 	})
 }
@@ -132,6 +133,10 @@ func checkSynthesisSnapshot(ctx context.Context, sessions Sessions, compactions 
 }
 
 func (m *Service) publishSynthesis(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation) error {
+	return m.publishSynthesisWithRevision(ctx, info, snapshot, enriched, m.nextEnrichmentRevision(ctx, info.ID))
+}
+
+func (m *Service) publishSynthesisWithRevision(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation, chunkRevision int64) error {
 	if err := checkSynthesisSnapshot(ctx, m.sessionStore, m.compactionStore, m.Model, info, snapshot); err != nil {
 		return err
 	}
@@ -151,7 +156,7 @@ func (m *Service) publishSynthesis(ctx context.Context, info compaction.SessionI
 	if err := fitSynthesisProjection(ctx, info, view, enriched); err != nil {
 		return err
 	}
-	return m.stageAndMaybeAdoptEnrichment(ctx, info, snapshot, view, enriched.SummaryThroughOrd)
+	return m.stageAndMaybeAdoptEnrichment(ctx, info, snapshot, view, chunkRevision)
 }
 
 // fitSynthesisProjection builds the replacement on a detached view.

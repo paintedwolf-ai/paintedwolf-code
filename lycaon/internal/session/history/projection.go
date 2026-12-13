@@ -89,11 +89,18 @@ func (m *Service) loadViewHistory(ctx context.Context, sess *api.Session, view *
 	}
 	workStart, workAdvanced := m.cutoffs.holdWorkingSetWithAdvance(m.cutoffKey(ctx, sess, cfg, view), sess.ID, tail, activeTurnAllocation(cfg))
 	if refresh && (tailAdvanced || workAdvanced) {
-		if promoted, ok, adoptErr := m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryNecessaryCut); adoptErr != nil {
+		promoted, ok, adoptErr := m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryNecessaryCut)
+		if adoptErr != nil {
 			return nil, adoptErr
-		} else if ok && promoted != nil {
-			view = promoted
-			covered = view.CoveredThroughOrd
+		}
+		if ok && promoted != nil {
+			if restored, restoredOK, restErr := m.restoreCanonicalTail(ctx, sess, promoted, cfg); restErr != nil {
+				return nil, restErr
+			} else if restoredOK {
+				return restored, nil
+			}
+			// Recompute tail, working set, and splice coherently from the promoted view.
+			return m.loadViewHistory(ctx, sess, promoted, cfg, false)
 		}
 	}
 	splice := planViewSplice(tail, view, workStart)
@@ -134,7 +141,18 @@ func (m *Service) loadBoundedCanonicalPromptHistory(ctx context.Context, sess *a
 	var tailAdvanced bool
 	history, _, tailAdvanced = m.cutoffs.holdTail(m.cutoffKey(ctx, sess, cfg, nil), sess.ID, history, truncated, limitDim, bounds)
 	if refresh && tailAdvanced {
-		_, _, _ = m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryNecessaryCut)
+		promoted, ok, adoptErr := m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryNecessaryCut)
+		if adoptErr != nil {
+			return nil, adoptErr
+		}
+		if ok && promoted != nil {
+			if restored, restoredOK, restErr := m.restoreCanonicalTail(ctx, sess, promoted, cfg); restErr != nil {
+				return nil, restErr
+			} else if restoredOK {
+				return restored, nil
+			}
+			return m.loadViewHistory(ctx, sess, promoted, cfg, false)
+		}
 	}
 	if len(history) == 0 || history[0].Ord <= 1 {
 		return history, nil

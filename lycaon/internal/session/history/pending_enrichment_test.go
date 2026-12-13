@@ -2,9 +2,11 @@ package history
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -100,7 +103,7 @@ func TestPendingEnrichmentDiscretionaryOnceAndOverlappingEpisodes(t *testing.T) 
 	}
 	pending, hasPending, err := sqlStore.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID)
 	testutil.FailErr(t, "get staged enrichment", err)
-	if !hasPending || pending == nil || pending.SourceGeneration != 2 || pending.ChunkRevision != enriched2.SummaryThroughOrd {
+	if !hasPending || pending == nil || pending.SourceGeneration != 2 || pending.ChunkRevision <= 0 {
 		t.Fatalf("unexpected staged enrichment: ok=%v pending=%+v", hasPending, pending)
 	}
 
@@ -256,5 +259,197 @@ func TestPendingEnrichmentAdoptedOnRealRestartAndSpillOwnership(t *testing.T) {
 	}))
 	if _, err := os.Lstat(spillPath); !os.IsNotExist(err) {
 		t.Fatalf("expected superseded spill reclaimed, got err=%v", err)
+	}
+}
+
+type failingPromoteCompaction struct {
+	Compaction
+	failPromote error
+}
+
+func (f *failingPromoteCompaction) PromotePendingCompactionEnrichment(ctx context.Context, sessionID string, expected store.PendingCompactionEnrichment) (bool, error) {
+	if f.failPromote != nil {
+		return false, f.failPromote
+	}
+	return f.Compaction.PromotePendingCompactionEnrichment(ctx, sessionID, expected)
+}
+
+// TestPendingEnrichmentFirstSerializedRequestAtCutAndRollback verifies that
+// FitRequest surfaces promotion errors without corrupting prior state, and on
+// retry atomically promotes and recomputes the very first serialized request
+// from the promoted view including a changed coverage boundary.
+func TestPendingEnrichmentFirstSerializedRequestAtCutAndRollback(t *testing.T) {
+	ctx := t.Context()
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 16384, 6000, 3000
+	svc, sqlStore, sess, canonical := seedEnrichmentFixture(t, cfg)
+
+	// Append enough history so FitRequest will hit a necessary hard-fit cut,
+	// and stage a pending enrichment that extends coverage past the baseline.
+	body := strings.Repeat("recorded observation ", 30)
+	for i := range 24 {
+		testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(ctx, sess.ID, turnExchange(6000+i, body)...))
+	}
+	allRows, err := sqlStore.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read all messages", err)
+	extendedRow := allRows[len(canonical)+10]
+
+	// Establish active prefix at gen 1 and spend discretionary budget.
+	loaded, err := svc.Load(ctx, sess)
+	testutil.FailErr(t, "initial load", err)
+	_ = svc.claimDiscretionaryAdoption(sess.ID, "prior-ep")
+
+	promotedSummary := "PROMOTED_EXTENDED_COVERAGE_SUMMARY"
+	promotedRecord := &messageview.Continuation{
+		Format:            messageview.ContinuationFormat,
+		Window:            cfg.ModelContextWindow,
+		ThroughOrd:        extendedRow.Ord,
+		SummaryThroughOrd: extendedRow.Ord,
+		Summary:           messageview.ContinuationSummary{Facts: []string{promotedSummary}},
+	}
+	renderedText, err := compaction.RenderContinuation(ctx, promotedRecord, true, 0)
+	testutil.FailErr(t, "render promoted continuation", err)
+	staged, err := sqlStore.Compaction.StagePendingCompactionEnrichment(ctx, sess.ID, store.PendingCompactionEnrichment{
+		SourceGeneration:  1,
+		EpisodeID:         compactionEpisodeID(1, extendedRow.Ord, extendedRow.ID, extendedRow.Seq),
+		ChunkRevision:     2,
+		CoveredThroughOrd: extendedRow.Ord,
+		CoveredThroughID:  extendedRow.ID,
+		SourceSeq:         extendedRow.Seq,
+		Continuation:      promotedRecord,
+		Messages: []api.Message{{
+			ID:           "summary",
+			Role:         api.MessageRoleAssistant,
+			Content:      renderedText,
+			ContentParts: []api.MessageContentPart{{Content: renderedText, Source: "compaction_summary"}},
+		}},
+	})
+	testutil.FailErr(t, "stage extended coverage enrichment", err)
+	if !staged {
+		t.Fatal("expected extended enrichment to stage")
+	}
+
+	// Wrap store to inject a promotion error and verify FitRequest surfaces it
+	// while leaving prior active view and staged enrichment intact.
+	injectedErr := errors.New("injected promotion failure")
+	faulty := &failingPromoteCompaction{Compaction: sqlStore.Compaction, failPromote: injectedErr}
+	svc.compactionStore = faulty
+
+	frame := strings.Repeat("Standing instructions. ", 1800)
+	budgets := fixedBudgets{window: cfg.ModelContextWindow}
+	_, err = svc.FitRequest(ctx, sess, loaded, requestFor(sess, frame, loaded), budgets, nil)
+	if !errors.Is(err, injectedErr) {
+		t.Fatalf("expected FitRequest to surface promotion error, got %v", err)
+	}
+	if sess.CompactionGeneration != 1 {
+		t.Fatalf("session generation changed on failed promotion: %d", sess.CompactionGeneration)
+	}
+	if _, hasPending, pErr := sqlStore.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID); pErr != nil || !hasPending {
+		t.Fatalf("pending stage lost after failed promotion: ok=%v err=%v", hasPending, pErr)
+	}
+
+	// Clear the failure and retry FitRequest: the very first serialized request
+	// at the cut must reflect the promoted view and its extended coverage boundary.
+	faulty.failPromote = nil
+	fitted, err := svc.FitRequest(ctx, sess, loaded, requestFor(sess, frame, loaded), budgets, nil)
+	testutil.FailErr(t, "fit request after clearing promotion error", err)
+	if fitted.Debug.HistoryCut.Generation != 2 {
+		t.Fatalf("first serialized request generation = %d, want 2", fitted.Debug.HistoryCut.Generation)
+	}
+	if fitted.Debug.HistoryCut.CoveredThroughOrd != extendedRow.Ord {
+		t.Fatalf("first serialized request CoveredThroughOrd = %d, want extended %d", fitted.Debug.HistoryCut.CoveredThroughOrd, extendedRow.Ord)
+	}
+	foundPromoted := false
+	for _, msg := range fitted.Messages {
+		if strings.Contains(msg.Content, promotedSummary) {
+			foundPromoted = true
+			break
+		}
+	}
+	if !foundPromoted {
+		t.Fatal("first serialized request at the cut did not contain the promoted summary")
+	}
+}
+
+// TestRealSynthesisOutOfOrderSameWatermarkMonotonicRevision runs two real
+// runSynthesis executions on the exact same watermark completing out of order
+// and verifies the earlier producer finishing late cannot overwrite the newer
+// staged candidate.
+func TestRealSynthesisOutOfOrderSameWatermarkMonotonicRevision(t *testing.T) {
+	ctx := t.Context()
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.SummaryInputTokens, cfg.SummaryMessageTokens = 900, 500
+	svc, sqlStore, sess, canonical := seedEnrichmentFixture(t, cfg)
+	svc.Gate = lifecycle.New(sqlStore.Sessions)
+	svc.Runner = NewRunner()
+
+	// Establish active prefix and spend discretionary adoption so both
+	// real synthesis runs stage into pending_compaction_enrichments.
+	_, err := svc.Load(ctx, sess)
+	testutil.FailErr(t, "initial load", err)
+	_ = svc.claimDiscretionaryAdoption(sess.ID, "prior-ep")
+
+	view1, ok, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
+	testutil.FailErr(t, "get baseline view", err)
+	if !ok {
+		t.Fatal("baseline view missing")
+	}
+
+	token, err := svc.Gate.Capture(ctx, sess.ID)
+	testutil.FailErr(t, "capture turn token", err)
+
+	enteredA := make(chan struct{})
+	releaseA := make(chan struct{})
+	var onceA sync.Once
+	modelA := &synthesisTestModel{callback: func() (string, error) {
+		onceA.Do(func() {
+			close(enteredA)
+			<-releaseA
+		})
+		return `{"facts":["OLDER_PRODUCER_A_FACT"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
+	}}
+	modelB := &synthesisTestModel{callback: func() (string, error) {
+		return `{"facts":["NEWER_PRODUCER_B_FACT"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
+	}}
+	compA := compaction.NewSimpleCompactor(cfg, modelA)
+	compB := compaction.NewSimpleCompactor(cfg, modelB)
+
+	// Start producer A first (captures lower monotonic chunkRevision) on exact watermark.
+	doneA := make(chan struct{})
+	go func() {
+		defer close(doneA)
+		svc.runSynthesis(ctx, token, compA, compaction.SessionInfo{ID: sess.ID}, canonical, *view1)
+	}()
+	<-enteredA
+
+	// Clear synthesisAttempts memo so producer B can run on the exact same
+	// unchanged watermark and capture a higher monotonic chunkRevision.
+	svc.synthesisAttempts.Delete(sess.ID)
+	svc.runSynthesis(ctx, token, compB, compaction.SessionInfo{ID: sess.ID}, canonical, *view1)
+
+	stagedAfterB, ok, err := sqlStore.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID)
+	testutil.FailErr(t, "get stage after producer B", err)
+	if !ok || stagedAfterB == nil || stagedAfterB.Continuation == nil {
+		t.Fatal("expected producer B to stage enrichment")
+	}
+	if len(stagedAfterB.Continuation.Summary.Facts) == 0 || stagedAfterB.Continuation.Summary.Facts[0] != "NEWER_PRODUCER_B_FACT" {
+		t.Fatalf("unexpected staged facts after B: %+v", stagedAfterB.Continuation.Summary.Facts)
+	}
+	revB := stagedAfterB.ChunkRevision
+
+	// Release producer A so it finishes late with the exact same watermark.
+	close(releaseA)
+	<-doneA
+
+	stagedAfterA, ok, err := sqlStore.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID)
+	testutil.FailErr(t, "get stage after late producer A", err)
+	if !ok || stagedAfterA == nil || stagedAfterA.Continuation == nil {
+		t.Fatal("expected stage to remain after late producer A")
+	}
+	if stagedAfterA.ChunkRevision != revB {
+		t.Fatalf("late producer A changed chunk revision from %d to %d", revB, stagedAfterA.ChunkRevision)
+	}
+	if len(stagedAfterA.Continuation.Summary.Facts) == 0 || stagedAfterA.Continuation.Summary.Facts[0] != "NEWER_PRODUCER_B_FACT" {
+		t.Fatalf("late producer A overwrote newer same-watermark candidate: %+v", stagedAfterA.Continuation.Summary.Facts)
 	}
 }

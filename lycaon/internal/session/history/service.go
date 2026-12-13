@@ -2,6 +2,7 @@ package history
 
 import (
 	"context"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -55,6 +56,7 @@ type Service struct {
 	calibration        scopedstore.LRU[tokenCalibration]
 	synthesisAttempts  scopedstore.LRU[synthesisSource]
 	enrichmentAdoption scopedstore.LRU[enrichmentAdoptionState]
+	enrichmentSeq      atomic.Int64
 	cutoffs            cutoffTracker
 	recallAvailable    func(context.Context, *api.Session) bool
 }
