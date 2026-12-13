@@ -18,7 +18,6 @@ type stepFlight struct {
 	expiry   time.Time
 	horizon  time.Time
 	gen      uint64
-	reqCtx   context.Context
 	cancel   context.CancelFunc
 	flight   *FlightBinding
 }
@@ -39,13 +38,16 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: missing}
 	}
 
-	f, early := m.beginStepFlight(ctx, sessionID, agentID)
+	reqCtx, cancel := context.WithCancel(ctx)
+	f, early := m.beginStepFlight(sessionID, agentID, cancel)
 	if early != nil {
+		cancel()
 		return *early
 	}
 	defer f.flight.Release()
+	reqCtx = withFlight(reqCtx, f.flight)
 
-	prep, early := m.prepareRefreshRequest(ctx, f)
+	prep, early := m.prepareRefreshRequest(reqCtx, f)
 	if early != nil {
 		m.cleanupFlight(f, true)
 		return *early
@@ -71,7 +73,7 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 	}
 
 	// Spare-capacity non-blocking try-admission bound to (providerID, model).
-	releaseSlot, admitted := m.hooks.TryAdmit(f.reqCtx, f.prefix.Scope.ProviderID, f.prefix.Scope.Model)
+	releaseSlot, admitted := m.hooks.TryAdmit(reqCtx, f.prefix.Scope.ProviderID, f.prefix.Scope.Model)
 	if !admitted {
 		m.cleanupFlight(f, false)
 		return RefreshOutcome{Suppressed: true, Reason: "no_spare_capacity"}
@@ -80,7 +82,7 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		defer releaseSlot()
 	}
 
-	postAdmitNow, postRel, disable, early := m.reverifyPostAdmission(ctx, f, prep, reservedHeadroom)
+	postAdmitNow, postRel, disable, early := m.reverifyPostAdmission(reqCtx, f, prep, reservedHeadroom)
 	if postRel != nil {
 		defer postRel()
 	}
@@ -89,10 +91,10 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		return *early
 	}
 
-	return m.dispatchAndSettle(ctx, f, prep, postAdmitNow)
+	return m.dispatchAndSettle(reqCtx, f, prep, postAdmitNow)
 }
 
-func (m *Manager) beginStepFlight(ctx context.Context, sessionID, agentID string) (stepFlight, *RefreshOutcome) {
+func (m *Manager) beginStepFlight(sessionID, agentID string, cancel context.CancelFunc) (stepFlight, *RefreshOutcome) {
 	m.mu.Lock()
 	m.sweepExpiredHandoffsLocked()
 	if m.stopped {
@@ -131,9 +133,7 @@ func (m *Manager) beginStepFlight(ctx context.Context, sessionID, agentID string
 	}
 
 	gen := m.genSeq.Add(1)
-	reqCtx, cancel := context.WithCancel(ctx)
 	flight := &FlightBinding{Gen: gen, OriginScope: st.prefix.Scope}
-	reqCtx = withFlight(reqCtx, flight)
 	st.inFlight = true
 	st.inFlightCancel = cancel
 	st.inFlightGen = gen
@@ -145,7 +145,6 @@ func (m *Manager) beginStepFlight(ctx context.Context, sessionID, agentID string
 		expiry:   expiry,
 		horizon:  horizon,
 		gen:      gen,
-		reqCtx:   reqCtx,
 		cancel:   cancel,
 		flight:   flight,
 	}
@@ -210,7 +209,7 @@ func (m *Manager) prepareRefreshRequest(ctx context.Context, f stepFlight) (prep
 	if fgSavings <= 0 || f.cumSpend+hitCost >= fgSavings {
 		return preparedRefresh{}, &RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "break_even_exceeded"}
 	}
-	if err := m.hooks.Screen(f.reqCtx, req); err != nil {
+	if err := m.hooks.Screen(ctx, req); err != nil {
 		return preparedRefresh{}, &RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "screening_failed"}
 	}
 
@@ -246,7 +245,7 @@ func (m *Manager) reverifyPostAdmission(
 	prep preparedRefresh,
 	reservedHeadroom bool,
 ) (time.Time, func(), bool, *RefreshOutcome) {
-	if !m.stillOwnsFlight(f.key, f.lease.LeaseID, f.gen) || f.reqCtx.Err() != nil {
+	if !m.stillOwnsFlight(f.key, f.lease.LeaseID, f.gen) || ctx.Err() != nil {
 		return time.Time{}, nil, false, &RefreshOutcome{Suppressed: true, Reason: "superseded_before_send"}
 	}
 	postAdmitNow := m.now()
@@ -309,7 +308,7 @@ func (m *Manager) dispatchAndSettle(ctx context.Context, f stepFlight, prep prep
 		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "ledger_begin_failed"}
 	}
 
-	res := m.hooks.Dispatch(f.reqCtx, prep.req)
+	res := m.hooks.Dispatch(ctx, prep.req)
 
 	// Settlement ALWAYS runs on context.WithoutCancel(ctx) so an accepted call
 	// never loses cost accounting on foreground cancellation. Price actual
