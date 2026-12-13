@@ -2050,8 +2050,8 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 			}
 		},
 	})
-	if h.Sessions.Manager.Coordinator.CoordinatorLoop() != nil {
-		h.Sessions.Manager.Coordinator.CoordinatorLoop().SetCacheRefresh(mgr)
+	if h.Sessions.Manager.Coordinator.Runtime != nil && h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop() != nil {
+		h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().SetCacheRefresh(mgr)
 	}
 
 	requiresKey := true
@@ -2068,11 +2068,11 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 	rawProv := anthropic.New(routeID, srv.URL, "fixture-key", modelEntries).
 		WithPromptCache(claudePolicy).
 		WithHTTPRetry(providerretry.ProviderHTTPRetry{
-			MaxRetries:   1,
-			InitialDelay: time.Millisecond,
-			MaxDelay:     5 * time.Millisecond,
-			Statuses:     []int{http.StatusTooManyRequests},
-			WaitHeaders:  []string{"retry-after"},
+			MaxRetries:  1,
+			MaxWaitMs:   5,
+			BackoffMs:   []int{1},
+			Statuses:    []int{http.StatusTooManyRequests},
+			WaitHeaders: []string{"retry-after"},
 		}).
 		WithHTTPClient(&http.Client{Transport: &correlationRoundTripper{base: http.DefaultTransport}})
 	t.Cleanup(rawProv.CloseIdleConnections)
@@ -2137,7 +2137,7 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 		SessionID: sess.ID,
 		AgentID:   coordAgentID,
 		LeaseID:   "pc10-grouped-park-1",
-		Category:  cacherefresh.WaitCategoryCommand,
+		Triggers:  []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
 	}) {
 		t.Fatalf("TransferToPark failed for (session=%s agent=%s)", sess.ID, coordAgentID)
 	}
