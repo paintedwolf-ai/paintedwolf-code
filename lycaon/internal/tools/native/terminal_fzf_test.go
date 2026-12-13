@@ -3,21 +3,28 @@ package native_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/fzfhost"
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -66,6 +73,7 @@ func TestTerminalOpenNativeFzfWithoutUpstreamBinary(t *testing.T) {
 	prep, err := searchOwners.Prepare(paths, nil, commandprogram.OperationRequest{
 		OperationID: "fzf",
 		Argv:        commandprogram.Fields{{Value: "fzf"}, {Value: "-f"}, {Value: "crsbr"}},
+		Environment: []string{},
 	})
 	testutil.FailErr(t, "prepare fzf filter", err)
 	var filterOut strings.Builder
@@ -179,3 +187,222 @@ func ioNopCloser(s string) *nopStringCloser { return &nopStringCloser{Reader: st
 type nopStringCloser struct{ *strings.Reader }
 
 func (*nopStringCloser) Close() error { return nil }
+
+func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
+	t.Setenv("PATH", "")
+
+	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register terminal tools", native.RegisterTerminalSessionTools(reg, bg))
+
+	dir := t.TempDir()
+	testutil.FailErr(t, "write crossbar.go", os.WriteFile(filepath.Join(dir, "crossbar.go"), []byte("package main\n"), 0o600))
+	testutil.FailErr(t, "write .env", os.WriteFile(filepath.Join(dir, ".env"), []byte("SECRET=1\n"), 0o600))
+	testutil.FailErr(t, "write opts.txt", os.WriteFile(filepath.Join(dir, "opts.txt"), []byte("--no-sort\n"), 0o600))
+
+	// 1. Walker hides credential files (.env) while showing ordinary project files.
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-pair", ProjectID: "proj-pair"},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
+	}
+	openRaw, err := reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
+		"command": "fzf",
+		"env":     map[string]any{"FZF_DEFAULT_OPTS_FILE": "opts.txt"},
+	}, tctx)
+	testutil.FailErr(t, "terminal_open with admitted opts.txt", err)
+	var opened terminal.OpenResult
+	testutil.FailErr(t, "unmarshal open", json.Unmarshal([]byte(openRaw), &opened))
+	screen := strings.Join(opened.Snapshot.Lines, "\n")
+	if !strings.Contains(screen, "crossbar.go") || strings.Contains(screen, ".env") {
+		t.Fatalf("walker visibility mismatch (must show crossbar.go, hide .env):\n%s", screen)
+	}
+	_, err = reg.Run(context.Background(), terminal.CloseToolName, map[string]any{"id": opened.ID}, tctx)
+	testutil.FailErr(t, "close walker session", err)
+
+	// 2. Option file outside root is refused at terminal_open.
+	_, err = reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
+		"command": "fzf",
+		"env":     map[string]any{"FZF_DEFAULT_OPTS_FILE": "/etc/passwd"},
+	}, tctx)
+	if reject := toolrejection.AsToolReject(err); reject == nil && !strings.Contains(err.Error(), "FZF_OPTS_FILE_REFUSED") {
+		t.Fatalf("outside-root FZF_DEFAULT_OPTS_FILE = %v, want FZF_OPTS_FILE_REFUSED", err)
+	}
+
+	// 3. Listen paired allowed vs denied through production terminal_open.
+	_, err = reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
+		"command": "fzf --listen localhost:0",
+	}, tctx)
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "FZF_LISTEN_REFUSED" {
+		t.Fatalf("ungranted --listen = %v, want FZF_LISTEN_REFUSED", err)
+	}
+	tctxListen := tctx
+	tctxListen.Local.LocalListenGranted = true
+	listenOpenRaw, err := reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
+		"command": "fzf --listen localhost:0",
+	}, tctxListen)
+	testutil.FailErr(t, "granted --listen", err)
+	var listenOpened terminal.OpenResult
+	testutil.FailErr(t, "unmarshal listen open", json.Unmarshal([]byte(listenOpenRaw), &listenOpened))
+	_, err = reg.Run(context.Background(), terminal.CloseToolName, map[string]any{"id": listenOpened.ID}, tctxListen)
+	testutil.FailErr(t, "close granted --listen", err)
+
+	// Even with LocalListenGranted, --listen-unsafe remains refused.
+	_, err = reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
+		"command": "fzf --listen-unsafe localhost:0",
+	}, tctxListen)
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "FZF_LISTEN_REFUSED" {
+		t.Fatalf("ungranted --listen-unsafe = %v, want FZF_LISTEN_REFUSED", err)
+	}
+
+	// 4. Portable command fzf --history read/write separation (no default booleans).
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, nil)
+	searchOwners, err := search.NewOwners(native.ExecutionRevisions{Boundary: boundary}, nil, nil)
+	testutil.FailErr(t, "new search owners", err)
+	searchOwners.FzfEffect = &search.HostFzfEffectPort{}
+
+	// 4a. Read-only session refuses --history write and leaves disk untouched.
+	roCtx := tctx
+	roCtx.Source.ReadOnly = true
+	roPaths, err := projectpaths.NewProgramPaths(context.Background(), boundary, roCtx, dir)
+	testutil.FailErr(t, "ro program paths", err)
+	roPrep, err := searchOwners.Prepare(roPaths, nil, commandprogram.OperationRequest{
+		OperationID: "fzf",
+		Argv:        commandprogram.Fields{{Value: "fzf"}, {Value: "--history"}, {Value: "hist.txt"}, {Value: "-f"}, {Value: "alpha"}},
+		Environment: []string{},
+	})
+	testutil.FailErr(t, "prepare ro history", err)
+	_, err = roPrep.InvokeOwner(context.Background(), roCtx, commandprogram.Streams{
+		Input:  ioNopCloser("alpha\nbeta\n"),
+		Output: &strings.Builder{},
+		Error:  &strings.Builder{},
+	})
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "FZF_HISTORY_REFUSED" {
+		t.Fatalf("read-only --history write = %v, want FZF_HISTORY_REFUSED", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "hist.txt")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("read-only refused --history must not create hist.txt: %v", statErr)
+	}
+
+	// 4b. Writable session admits --history write inside root and persists query.
+	rwPaths, err := projectpaths.NewProgramPaths(context.Background(), boundary, tctx, dir)
+	testutil.FailErr(t, "rw program paths", err)
+	rwPrep, err := searchOwners.Prepare(rwPaths, nil, commandprogram.OperationRequest{
+		OperationID: "fzf",
+		Argv:        commandprogram.Fields{{Value: "fzf"}, {Value: "--history"}, {Value: "hist.txt"}, {Value: "-f"}, {Value: "alpha"}},
+		Environment: []string{},
+	})
+	testutil.FailErr(t, "prepare rw history", err)
+	var rwOut strings.Builder
+	rwRes, err := rwPrep.InvokeOwner(context.Background(), tctx, commandprogram.Streams{
+		Input:  ioNopCloser("alpha\nbeta\n"),
+		Output: &rwOut,
+		Error:  &strings.Builder{},
+	})
+	testutil.FailErr(t, "invoke rw history", err)
+	if rwRes.Status != 0 || rwOut.String() != "alpha\n" {
+		t.Fatalf("rw history result = status %d out %q", rwRes.Status, rwOut.String())
+	}
+	histData, err := os.ReadFile(filepath.Join(dir, "hist.txt"))
+	testutil.FailErr(t, "read persisted hist.txt", err)
+	if string(histData) != "alpha\n" {
+		t.Fatalf("persisted hist.txt = %q, want %q", string(histData), "alpha\n")
+	}
+}
+
+func TestHostAuthorityMidSessionRevocationAndChildReceipts(t *testing.T) {
+	dir := t.TempDir()
+	testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello\n"), 0o600))
+
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, nil)
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-rev", ProjectID: "proj-rev"},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
+		Local:    tools.InvocationLocal{LocalListenGranted: true},
+	}
+	paths, err := projectpaths.NewProgramPaths(context.Background(), boundary, tctx, dir)
+	testutil.FailErr(t, "program paths", err)
+
+	var revoked atomic.Bool
+	confinement, _ := confine.DefaultConfinement(confine.Request{
+		ProjectDir: dir,
+		WriteRoots: []string{dir},
+		ReadRoots:  []string{dir},
+	})
+	launch := lycexec.AgentLaunch(lycexec.LaunchAgentCommand, "terminal_open", confinement)
+	launch.CurrentAuthority = func(context.Context) error {
+		if revoked.Load() {
+			return errors.New("action lease revoked mid-session")
+		}
+		return nil
+	}
+
+	hostAuth := fzfhost.NewHostAuthority(fzfhost.HostAuthorityConfig{
+		ToolContext: tctx,
+		Paths:       paths,
+		Launch:      launch,
+		AllowedRoot: dir,
+	})
+
+	// Start interactive session with live --listen and confined child execution.
+	pty, err := fzfhost.StartSession(context.Background(), fzfhost.SessionConfig{
+		Argv:          []string{"fzf", "--listen", "localhost:0", "--preview", "echo preview_ok"},
+		Cwd:           dir,
+		Env:           map[string]string{"PATH": "/usr/bin:/bin"},
+		WinSize:       lycexec.WinSize{Cols: 80, Rows: 24},
+		Input:         strings.NewReader("a.txt\n"),
+		HostAuthority: hostAuth,
+		Launch:        launch,
+	})
+	testutil.FailErr(t, "StartSession with HostAuthority", err)
+	tempDir := pty.TempDir()
+
+	// Execute one admitted child callback and confirm ChildReceipt is recorded.
+	out, _, code, execErr := hostAuth.ExecCommand(context.Background(), "preview", "echo child_receipt_ok", map[string]string{"PATH": "/usr/bin:/bin"})
+	testutil.FailErr(t, "admitted child exec", execErr)
+	if code != 0 || !strings.Contains(string(out), "child_receipt_ok") {
+		t.Fatalf("admitted child exec = code %d out %q", code, string(out))
+	}
+
+	addr := pty.Session().ListenAddr()
+	if addr == "" {
+		t.Fatal("expected active listen address before revocation")
+	}
+
+	// Revoke live authority mid-session: next callback must refuse, cancel session, and close listener.
+	revoked.Store(true)
+	_, _, _, revExecErr := hostAuth.ExecCommand(context.Background(), "execute", "echo should_not_run", map[string]string{"PATH": "/usr/bin:/bin"})
+	var ref *fzfhost.RefusalError
+	if !errors.As(revExecErr, &ref) || ref.Code != "FZF_AUTHORITY_REVOKED" {
+		t.Fatalf("post-revocation child exec = %v, want FZF_AUTHORITY_REVOKED", revExecErr)
+	}
+
+	// Confirm listener was closed on revocation.
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	if resp, httpErr := client.Get("http://" + addr + "/"); httpErr == nil {
+		_ = resp.Body.Close()
+		t.Fatalf("expected listener at %s to be closed after mid-session revocation", addr)
+	}
+
+	// Confirm ChildReceipts recorded both the allowed child and the post-revocation refusal.
+	receipts := hostAuth.ChildReceipts()
+	hasAllowed, hasRefused := false, false
+	for _, r := range receipts {
+		if !r.Refused && r.ExitCode == 0 && r.StdoutBytes > 0 {
+			hasAllowed = true
+		}
+		if r.Refused && r.Reason == "authority_revoked" {
+			hasRefused = true
+		}
+	}
+	if !hasAllowed || !hasRefused {
+		t.Fatalf("expected both allowed and refused child receipts, got %+v", receipts)
+	}
+
+	_ = pty.Close()
+	if _, statErr := os.Stat(tempDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected scoped tempDir %s removed on Close, stat err=%v", tempDir, statErr)
+	}
+}

@@ -205,6 +205,7 @@ func runFzfEffect(inv *invocation, classified FzfClassification) error {
 			Error:  inv.stderr,
 		},
 		ToolContext: inv.tc,
+		Paths:       inv.paths,
 		Dispatch:    inv.dispatch,
 	})
 	return applyFzfPortResult(inv, res, err)

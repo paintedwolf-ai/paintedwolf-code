@@ -7,8 +7,10 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/fzfhost"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func startNativeFzfPTY(
@@ -30,15 +32,33 @@ func startNativeFzfPTY(
 	if allowedRoot == "" {
 		allowedRoot = cwd
 	}
+	boundary := sandbox.NewBoundary(sandbox.Config{
+		ProjectRootRequired: true,
+		RejectSymlinkEscape: true,
+	}, nil)
+	paths, err := projectpaths.NewProgramPaths(ctx, boundary, tctx, cwd)
+	if err != nil {
+		return "", err
+	}
+
 	env := lycexec.MergeInlineEnv(req.InlineEnv, stage.Env)
-	auth := fzfhost.NewDefaultAuthorizer(fzfhost.PolicyConfig{
-		AllowedRoot:       allowedRoot,
-		AllowExec:         req.Launch.Confinement != nil || req.Launch.Kind != "",
-		AllowHistoryRead:  true,
-		AllowHistoryWrite: true,
-		AllowListen:       tools.LocalNetworkGrantOf(tctx).Listen,
-		AllowWalker:       true,
+	hostAuth := fzfhost.NewHostAuthority(fzfhost.HostAuthorityConfig{
+		ToolContext: tctx,
+		Paths:       paths,
+		Launch:      req.Launch,
+		AllowedRoot: allowedRoot,
 	})
+
+	// Bind FZF_DEFAULT_OPTS_FILE revision at prepare time through the held-path
+	// owner, matching IS04's option-file revision binding contract.
+	var expectedOptRev string
+	if optPath := env["FZF_DEFAULT_OPTS_FILE"]; optPath != "" {
+		_, rev, optErr := hostAuth.ReadOptionFile(ctx, optPath)
+		if optErr != nil {
+			return "", optErr
+		}
+		expectedOptRev = rev
+	}
 
 	return bg.Terminal.StartNativePTY(
 		ctx,
@@ -51,12 +71,13 @@ func startNativeFzfPTY(
 		facts,
 		func(runCtx context.Context, size lycexec.WinSize) (lycexec.PTY, error) {
 			return fzfhost.StartSession(runCtx, fzfhost.SessionConfig{
-				Argv:       argv,
-				Cwd:        cwd,
-				Env:        env,
-				WinSize:    size,
-				Authorizer: auth,
-				Launch:     req.Launch,
+				Argv:           argv,
+				Cwd:            cwd,
+				Env:            env,
+				WinSize:        size,
+				HostAuthority:  hostAuth,
+				Launch:         req.Launch,
+				ExpectedOptRev: expectedOptRev,
 			})
 		},
 	)

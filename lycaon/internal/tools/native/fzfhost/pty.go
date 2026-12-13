@@ -52,6 +52,7 @@ type SessionConfig struct {
 	Env                map[string]string
 	WinSize            lycexec.WinSize
 	Input              io.Reader // Nil in terminal_open (triggers FZF_DEFAULT_COMMAND or walker).
+	HostAuthority      *HostAuthority
 	Authorizer         EffectAuthorizer
 	ExecCommand        ExecCommandFunc
 	Launch             lycexec.LaunchPlan
@@ -67,6 +68,8 @@ type NativePTY struct {
 	session        *fzf.HostSession
 	classification commandmode.FzfClassification
 	tempDir        string
+	hostAuth       *HostAuthority
+	cancel         context.CancelFunc
 	cleanupOnce    sync.Once
 }
 
@@ -82,40 +85,60 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 		return nil, errors.New("fzf session requires an admitted cwd")
 	}
 
+	runCtx, runCancel := context.WithCancel(ctx)
+	hostAuth := cfg.HostAuthority
 	auth := cfg.Authorizer
+	if hostAuth != nil {
+		hostAuth.AttachCancel(runCancel)
+		if auth == nil {
+			auth = hostAuth
+		}
+	}
 	if auth == nil {
-		auth = NewDefaultAuthorizer(PolicyConfig{
-			AllowedRoot: cwd,
-			AllowWalker: true,
-		})
+		// Fail closed: never enable capabilities via default booleans.
+		auth = NewDefaultAuthorizer(PolicyConfig{AllowedRoot: cwd})
 	}
 
-	// Read FZF_DEFAULT_OPTS_FILE only within the admitted root boundary.
+	// Read FZF_DEFAULT_OPTS_FILE through the held-path owner when HostAuthority
+	// is present (never raw os.ReadFile in production paths).
 	var optFileBytes []byte
 	if optPath := env["FZF_DEFAULT_OPTS_FILE"]; optPath != "" {
-		resolved, err := resolveInsideRoot(cwd, optPath)
-		if err != nil {
-			return nil, &RefusalError{
-				Code:   "FZF_OPTS_FILE_REFUSED",
-				Effect: "option-file",
-				Reason: "path_outside_root",
-				Detail: err.Error(),
+		if hostAuth != nil {
+			data, _, err := hostAuth.ReadOptionFile(runCtx, optPath)
+			if err != nil {
+				runCancel()
+				return nil, err
 			}
+			optFileBytes = data
+		} else {
+			resolved, err := resolveInsideRoot(cwd, optPath)
+			if err != nil {
+				runCancel()
+				return nil, &RefusalError{
+					Code:   "FZF_OPTS_FILE_REFUSED",
+					Effect: "option-file",
+					Reason: "path_outside_root",
+					Detail: err.Error(),
+				}
+			}
+			data, err := os.ReadFile(resolved)
+			if err != nil {
+				runCancel()
+				return nil, fmt.Errorf("read FZF_DEFAULT_OPTS_FILE %q: %w", optPath, err)
+			}
+			optFileBytes = data
 		}
-		data, err := os.ReadFile(resolved)
-		if err != nil {
-			return nil, fmt.Errorf("read FZF_DEFAULT_OPTS_FILE %q: %w", optPath, err)
-		}
-		optFileBytes = data
 	}
 
 	classified, err := commandmode.ClassifyFzfInvocation(cfg.Argv, env, optFileBytes, true)
 	if err != nil {
+		runCancel()
 		return nil, err
 	}
 	if cfg.ExpectedOptRev != "" {
 		sum := sha256.Sum256(optFileBytes)
 		if hex.EncodeToString(sum[:]) != cfg.ExpectedOptRev {
+			runCancel()
 			return nil, errors.New("fzf option file revision changed before dispatch")
 		}
 	}
@@ -123,6 +146,7 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 	// Scoped temporary directory for {f}/{+f} placeholder files, guaranteed removed on Close.
 	tempDir, err := os.MkdirTemp("", "pw-fzf-*")
 	if err != nil {
+		runCancel()
 		return nil, fmt.Errorf("create fzf temp dir: %w", err)
 	}
 	removeTempDir := func() {
@@ -131,7 +155,11 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 
 	execFn := cfg.ExecCommand
 	if execFn == nil {
-		execFn = defaultConfinedExec(cwd, cfg.Launch)
+		if hostAuth != nil {
+			execFn = hostAuth.ExecCommand
+		} else {
+			execFn = defaultConfinedExec(cwd, cfg.Launch)
+		}
 	}
 	lookupHelper := cfg.StaticHelperLookup
 	if lookupHelper == nil {
@@ -140,15 +168,24 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 
 	callbacks := fzf.HostCallbacks{
 		ExecCommand: func(callCtx context.Context, kind string, command string, callEnv map[string]string) ([]byte, []byte, int, error) {
+			if hostAuth != nil && cfg.ExecCommand == nil {
+				return hostAuth.ExecCommand(callCtx, kind, command, callEnv)
+			}
 			if err := auth.AuthorizeCommand(callCtx, kind, command); err != nil {
 				return nil, nil, 2, err
 			}
 			return execFn(callCtx, kind, command, callEnv)
 		},
 		WalkFiles: func(walkCtx context.Context, roots []string, skip []string, wopts fzf.HostWalkerOpts) ([]string, error) {
+			if hostAuth != nil {
+				return hostAuth.WalkFiles(walkCtx, roots, skip, wopts)
+			}
 			return walkAdmittedFiles(walkCtx, cwd, auth, roots, skip, wopts)
 		},
 		ReadHistory: func(hCtx context.Context, path string) ([]string, error) {
+			if hostAuth != nil {
+				return hostAuth.ReadHistoryLines(hCtx, path)
+			}
 			resolved, err := auth.AuthorizeHistory(hCtx, path, false)
 			if err != nil {
 				return nil, err
@@ -169,6 +206,9 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 		AppendHistory: func(hCtx context.Context, path string, entry string, maxSize int) error {
 			if entry == "" {
 				return nil
+			}
+			if hostAuth != nil {
+				return hostAuth.AppendHistoryLine(hCtx, path, entry, maxSize)
 			}
 			resolved, err := auth.AuthorizeHistory(hCtx, path, true)
 			if err != nil {
@@ -200,18 +240,30 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 			if err := auth.AuthorizeClipboard(cCtx); err != nil {
 				return err
 			}
-			if cfg.WriteClipboard == nil {
+			sink := cfg.WriteClipboard
+			if sink == nil && hostAuth != nil {
+				sink = hostAuth.cfg.ClipboardSink
+			}
+			if sink == nil {
 				return &RefusalError{
 					Code:   "FZF_CLIPBOARD_REFUSED",
 					Effect: "clipboard",
 					Reason: "no_clipboard_sink",
 				}
 			}
-			return cfg.WriteClipboard(cCtx, text)
+			return sink(cCtx, text)
 		},
 		OpenPopup: func(pCtx context.Context, tmuxSpec string, _ []string) (int, error) {
 			if err := auth.AuthorizePopup(pCtx, tmuxSpec); err != nil {
 				return 2, err
+			}
+			if strings.TrimSpace(env["TMUX"]) == "" {
+				return 2, &RefusalError{
+					Code:   "FZF_POPUP_REFUSED",
+					Effect: "popup",
+					Reason: "tmux_session_missing",
+					Detail: "fzf --tmux requires an active TMUX environment",
+				}
 			}
 			if _, lookErr := lookupHelper("tmux", env); lookErr != nil {
 				return 2, fmt.Errorf("fzf --tmux requires installed tmux helper: %w", lookErr)
@@ -229,7 +281,23 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 				}
 				addr.Sock = resolved
 			}
-			return StartHostListener(lCtx, addr, apiKey, onActions, onState)
+			guardedActions := onActions
+			if hostAuth != nil && onActions != nil {
+				guardedActions = func(spec string) error {
+					if err := hostAuth.CheckCurrentAuthority(lCtx); err != nil {
+						return err
+					}
+					return onActions(spec)
+				}
+			}
+			closer, boundAddr, err := StartHostListener(lCtx, addr, apiKey, guardedActions, onState)
+			if err != nil {
+				return nil, "", err
+			}
+			if hostAuth != nil {
+				hostAuth.TrackListener(closer)
+			}
+			return closer, boundAddr, nil
 		},
 		CreateTempFile: func(data []byte) (string, error) {
 			f, err := os.CreateTemp(tempDir, "arg-*")
@@ -263,8 +331,9 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 		rows = int(lycexec.DefaultPTYRows)
 	}
 
-	sess, err := fzf.NewHostSession(ctx, classified.Options, cols, rows, cfg.Input, env, callbacks)
+	sess, err := fzf.NewHostSession(runCtx, classified.Options, cols, rows, cfg.Input, env, callbacks)
 	if err != nil {
+		runCancel()
 		removeTempDir()
 		return nil, err
 	}
@@ -273,6 +342,8 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 		session:        sess,
 		classification: classified,
 		tempDir:        tempDir,
+		hostAuth:       hostAuth,
+		cancel:         runCancel,
 	}, nil
 }
 
@@ -326,6 +397,12 @@ func (p *NativePTY) TempDir() string { return p.tempDir }
 
 func (p *NativePTY) cleanupTempDir() {
 	p.cleanupOnce.Do(func() {
+		if p.hostAuth != nil {
+			p.hostAuth.ReleaseListeners()
+		}
+		if p.cancel != nil {
+			p.cancel()
+		}
 		if p.tempDir != "" {
 			_ = os.RemoveAll(p.tempDir)
 		}

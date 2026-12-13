@@ -4,14 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"strings"
 
 	fzf "github.com/junegunn/fzf/src"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/fzfhost"
@@ -20,28 +15,25 @@ import (
 // HostFzfEffectPort implements FzfEffectPort for portable command fzf
 // invocations that carry host effects (such as --history in filter mode) while
 // preserving no-terminal refusal for interactive-only effect modes.
+// All file and permission checks delegate to fzfhost.HostAuthority backed by
+// the invocation's real ToolContext and ProgramPaths (no default booleans).
 type HostFzfEffectPort struct {
-	Authorizer fzfhost.EffectAuthorizer
-	Cwd        string
+	Cwd string
 }
 
-// RunEffect enforces option-file revision binding and host effect authorization
-// before running any effect-capable fzf invocation on the portable command path.
+// RunEffect enforces host effect authorization through the real host permission
+// and held-path owners before running any effect-capable fzf invocation on the
+// portable command path.
 func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest) (toolcontract.ProducerResult, error) {
 	if req.Options == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, errors.New("fzf options required")
 	}
 	cwd := p.Cwd
+	if cwd == "" && req.Paths != nil {
+		cwd = req.Paths.Cwd().Abs
+	}
 	if cwd == "" {
 		cwd = req.ToolContext.ActiveRootPath()
-	}
-	auth := p.Authorizer
-	if auth == nil {
-		auth = fzfhost.NewDefaultAuthorizer(fzfhost.PolicyConfig{
-			AllowedRoot:       cwd,
-			AllowHistoryRead:  true,
-			AllowHistoryWrite: true,
-		})
 	}
 
 	// Non-filter effect-capable modes require an interactive terminal surface.
@@ -59,11 +51,17 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 			}
 	}
 
-	// Filter mode with --history: authorize history path, run filter, then persist query.
-	var historyResolved string
+	hostAuth := fzfhost.NewHostAuthority(fzfhost.HostAuthorityConfig{
+		ToolContext: req.ToolContext,
+		Paths:       req.Paths,
+		AllowedRoot: cwd,
+	})
+
+	// Filter mode with --history: verify live host write authority via held-path
+	// owner BEFORE running filter or persisting query.
+	var historyPath string
 	if req.Options.HistoryPath != "" {
-		resolved, err := auth.AuthorizeHistory(ctx, req.Options.HistoryPath, true)
-		if err != nil {
+		if _, err := hostAuth.AuthorizeHistory(ctx, req.Options.HistoryPath, true); err != nil {
 			var ref *fzfhost.RefusalError
 			if errors.As(err, &ref) {
 				return toolcontract.ProducerResult{
@@ -81,7 +79,7 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 			}
 			return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
 		}
-		historyResolved = resolved
+		historyPath = req.Options.HistoryPath
 	}
 
 	matcher, err := fzf.NewHostMatcher(req.Options, *req.Options.Filter)
@@ -122,8 +120,8 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 		}
 	}
 
-	if historyResolved != "" && *req.Options.Filter != "" && cwd != "" {
-		if err := appendAdmittedHistory(cwd, historyResolved, *req.Options.Filter, req.Options.HistoryMax); err != nil {
+	if historyPath != "" && *req.Options.Filter != "" {
+		if err := hostAuth.AppendHistoryLine(ctx, historyPath, *req.Options.Filter, req.Options.HistoryMax); err != nil {
 			return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}, err
 		}
 	}
@@ -133,7 +131,7 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 		status = 1
 	}
 	certainty := toolcontract.NoEffect
-	if historyResolved != "" {
+	if historyPath != "" {
 		certainty = toolcontract.EffectCompleted
 	}
 	return toolcontract.ProducerResult{
@@ -142,28 +140,4 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 		EffectCertainty:  certainty,
 		PublicationBasis: toolcontract.NativeComparisonPublication,
 	}, nil
-}
-
-func appendAdmittedHistory(root, resolved, entry string, maxSize int) error {
-	var existing []string
-	if data, err := os.ReadFile(resolved); err == nil {
-		if trimmed := strings.Trim(string(data), "\n"); trimmed != "" {
-			existing = strings.Split(trimmed, "\n")
-		}
-	}
-	existing = append(existing, entry)
-	if maxSize > 0 && len(existing) > maxSize {
-		existing = existing[len(existing)-maxSize:]
-	}
-	rel, err := filepath.Rel(root, resolved)
-	if err != nil {
-		return fmt.Errorf("history path relative to root: %w", err)
-	}
-	content := strings.Join(existing, "\n") + "\n"
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: root, Rel: rel},
-		Source:   bytes.NewReader([]byte(content)),
-		Mode:     0o600,
-	})
-	return err
 }
