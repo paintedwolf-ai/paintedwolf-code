@@ -633,6 +633,53 @@ func TestPC03StrictProductionProducerKindRejection(t *testing.T) {
 	}
 }
 
+// verifyOpenAIWireToolPairing independently decodes an outbound OpenAI-compat
+// request's messages array and verifies that an assistant tool_call for
+// expectedToolName is paired by exact wire ID with a role="tool" message whose
+// content contains expectedAnchor.
+func verifyOpenAIWireToolPairing(raw []byte, expectedToolName, expectedAnchor string) (string, bool) {
+	var wire struct {
+		Messages []struct {
+			Role       string          `json:"role"`
+			Content    json.RawMessage `json:"content"`
+			ToolCallID string          `json:"tool_call_id"`
+			ToolCalls  []struct {
+				ID       string `json:"id"`
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return "", false
+	}
+	assistantIDs := make(map[string]bool)
+	for _, msg := range wire.Messages {
+		if msg.Role != "assistant" {
+			continue
+		}
+		for _, tc := range msg.ToolCalls {
+			if tc.Function.Name == expectedToolName && tc.ID != "" {
+				assistantIDs[tc.ID] = true
+			}
+		}
+	}
+	for _, msg := range wire.Messages {
+		if msg.Role != "tool" || !assistantIDs[msg.ToolCallID] {
+			continue
+		}
+		var textContent string
+		if err := json.Unmarshal(msg.Content, &textContent); err != nil {
+			textContent = string(msg.Content)
+		}
+		if strings.Contains(textContent, expectedAnchor) {
+			return msg.ToolCallID, true
+		}
+	}
+	return "", false
+}
+
 // TestPC03RE04HostSmokeAndNegativeControl boots the real RE04 ServeApp host via
 // wiring.BuildForTest, drives a real 2-send Ask smoke session with real `read`
 // tool execution through the real outbound screen and real Anthropic wire
@@ -654,7 +701,7 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 
 		var mu sync.Mutex
 		coordCallNum := 0
-		var turn2WireBody string
+		var turn2WireBody []byte
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
@@ -671,7 +718,7 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 				coordCallNum++
 				cacheReads += res.Bins.Read
 				if coordCallNum == 2 {
-					turn2WireBody = string(raw)
+					turn2WireBody = append([]byte(nil), raw...)
 				}
 			}
 			n := coordCallNum
@@ -782,14 +829,12 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 		mu.Lock()
 		out := append([]ObservedWireAttempt(nil), attempts...)
 		reads := cacheReads
-		wire2 := turn2WireBody
+		wire2 := append([]byte(nil), turn2WireBody...)
 		mu.Unlock()
-		wireSawTool := assistantToolCallID != "" &&
-			strings.Contains(wire2, assistantToolCallID) &&
-			strings.Contains(wire2, "ComputeCacheAnchor")
+		wireCallID, wireSawTool := verifyOpenAIWireToolPairing(wire2, "command", "ComputeCacheAnchor")
 		if !sawRealReadResult || !wireSawTool {
-			t.Logf("smoke tool diagnostic: assistantToolID=%q sawRead=%v sawWireTool=%v lastTool={%s}",
-				assistantToolCallID, sawRealReadResult, wireSawTool, lastToolDiag)
+			t.Logf("smoke tool diagnostic: assistantToolID=%q wireCallID=%q sawRead=%v sawWireTool=%v lastTool={%s}",
+				assistantToolCallID, wireCallID, sawRealReadResult, wireSawTool, lastToolDiag)
 		}
 		return out, reads, sawRealReadResult, wireSawTool, sawFinalAnswer
 	}
