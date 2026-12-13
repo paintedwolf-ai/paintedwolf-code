@@ -57,7 +57,9 @@ type Warmer struct {
 	cfg       *ConfigStore
 	// Plane limits utility-model concurrency.
 	Plane *llm.UtilityPlane
-	Cost  cost.CostTracker
+	// UtilityCallsEnabled checks the host-scoped utility-call policy when set.
+	UtilityCallsEnabled func() bool
+	Cost                cost.CostTracker
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -107,7 +109,11 @@ func (w *Warmer) caps() WarmCaps {
 }
 
 func (w *Warmer) summarizer(projectID, projectDir string) compaction.Summarizer {
-	if w.registry == nil || w.policy == nil || !llm.ProviderUtilityCallsEnabled() {
+	utilityEnabled := llm.ProviderUtilityCallsEnabled
+	if w.UtilityCallsEnabled != nil {
+		utilityEnabled = w.UtilityCallsEnabled
+	}
+	if w.registry == nil || w.policy == nil || !utilityEnabled() {
 		return nil
 	}
 	scope := llm.SettingsScopeGlobal
