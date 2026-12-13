@@ -1,7 +1,6 @@
 # Native tool manifest.
 native:
   filesystem:
-    - code_rewrite
     - restore_version
   meta:
     - request_tools
@@ -42,13 +41,11 @@ grant_target_scope:
   verify: command
   terminal_open: command
   restore_version: path
-  code_rewrite: path
 
 # Multi-root modes declare labeled paths, union discovery, command cwd, or no path.
 # Codegen: ./task codegen:native-tool-contracts
 multi_root:
   path:
-    - code_rewrite
     - restore_version
     - scan_pack
     - pack_board
@@ -132,7 +129,6 @@ requires_worker_branch:
   - python
   - verify
   - terminal_open
-  - code_rewrite
 
 # Tools whose arguments carry file content the model authored. Read by human
 # content review, the coordinator write-surface rejects, and worker completion
@@ -145,7 +141,6 @@ requires_worker_branch:
 # Codegen: ./task codegen:native-tool-contracts
 mutates_content:
   - content_apply
-  - code_rewrite
 
 # Tools that mutate a path named in their own structured arguments. The approval
 # gate reads this to classify a declared file target as a write crossing (so a
@@ -162,7 +157,6 @@ mutates_path:
   - render_view
   # capture_page writes only into a `download_dir` the model supplies.
   - capture_page
-  - code_rewrite
 
 # Tools whose arguments resolve managed-secret references, and the outbound
 # screen that reviews the resolved execution copy. command and terminal screens
@@ -246,7 +240,6 @@ execution_capabilities:
     - package_execution
   terminal_send:
     - held_terminal_input
-  code_rewrite: [file_change]
 
 # Listing one family member on a surface grants the rest. resource_implied
 # names the controls a live resource makes available. A launcher is never in
@@ -332,7 +325,6 @@ survey_neutral:
 # Codegen: ./task codegen:native-tool-contracts
 bounded_in_process:
   - restore_version
-  - code_rewrite
 
 # Session shape a tool belongs to. A profile grants capability and cannot say
 # which shape is running: explore_readonly serves scout legs and editor inspect
@@ -439,7 +431,6 @@ approval_reversibility:
   workflow_compose_from_template: reversible
   workflow_persist: reversible
   workflow_transition: reversible
-  code_rewrite: reversible
 
 # Subsystem owner for commit and recovery.
 owner:
@@ -513,7 +504,6 @@ owner:
   workflow_compose_from_template: workflows
   workflow_persist: workflows
   workflow_transition: workflows
-  code_rewrite: filesystem
 
 # Sibling execution policy for each tool.
 batch_policy:
@@ -587,7 +577,6 @@ batch_policy:
   workflow_compose_from_template: serial
   workflow_persist: serial
   workflow_transition: serial
-  code_rewrite: serial
 
 # Boolean schema arguments that explicitly enable otherwise serial same-tool
 # calls in one assistant response. Omission preserves serial execution.
@@ -681,7 +670,6 @@ lifecycle:
   workflow_compose_from_template: db_transaction
   workflow_persist: effect_attempt
   workflow_transition: db_transaction
-  code_rewrite: effect_attempt
 
 # Calls allowed in Ask. Worker and workflow calls check their resolved targets.
 ask_allowed:
@@ -725,6 +713,5 @@ ask_allowed:
   - workflow_transition
 
 chunkable_payload:
-  - code_rewrite
 
 detach_after_budget:

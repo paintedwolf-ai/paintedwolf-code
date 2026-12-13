@@ -24,11 +24,11 @@ type PinRecorder interface {
 	AppendRevisionPin(ctx context.Context, executionID string, pin toolcontract.ExecutionRevision) error
 }
 
-// Owners holds the shared operations behind jq, yq and jq-edit.
+// Owners holds the shared operations behind jq and yq.
 type Owners struct {
 	Revisions native.ExecutionRevisions
 	Pins      PinRecorder
-	// Write is the shared write door jq-edit publishes through.
+	// Write is the shared write door yq -i publishes through.
 	Write *native.WriteTool
 
 	catalog toolcontract.LanguageCatalog
@@ -40,7 +40,7 @@ type Owners struct {
 
 type utility func(*invocation) error
 
-var utilities = map[string]utility{"jq": runJq, "yq": runYq, "jq-edit": runJqEdit}
+var utilities = map[string]utility{"jq": runJq, "yq": runYq}
 
 // NewOwners binds the frozen catalog's specifications and operation identities.
 func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, write *native.WriteTool) (*Owners, error) {
@@ -173,9 +173,6 @@ func (o *Owners) Prepare(program Program, request commandprogram.OperationReques
 			review.PathTargets = []commandprogram.PathTarget{{Path: mwReq.Target, Write: true}}
 			return Prepared{Operation: o.ops[command], Mode: "-i", Argv: bound, Review: review, ManagedWrite: mwReq, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
 		}
-	}
-	if command == "jq-edit" {
-		review.PairSinks = map[string]string{"--arg": editVarsSlot}
 	}
 	review.PathTargets = queryPathTargets(bound, program.Paths)
 	return Prepared{Operation: o.ops[command], Mode: mode, Argv: bound, Review: review, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil

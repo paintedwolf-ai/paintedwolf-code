@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector: {}
 requires_facts: [paintedwolf.operation, paintedwolf.rejection_code, paintedwolf.timeout_ms]
-when: paintedwolf.operation in ["jq", "jq_edit"] && paintedwolf.rejection_code == "JQ_TIMEOUT"
+when: paintedwolf.operation == "jq" && paintedwolf.rejection_code == "JQ_TIMEOUT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq

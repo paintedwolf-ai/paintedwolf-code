@@ -304,14 +304,6 @@ func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catal
 			}
 		}
 	}
-	switch cmd {
-	case "edit":
-		sinkOptions["--new-string"] = true
-	case "replace-lines", "write":
-		sinkOptions["--content"] = true
-	case "jq-edit":
-		sinkOptions["--arg"] = true
-	}
 	for key := range sinkOptions {
 		for _, opt := range bound.Options(key) {
 			for _, v := range opt.Values {

@@ -19,4 +19,4 @@ x-paintedwolf-scenarios:
     vars:
       detail: bad args
       profile: coordinator
-      tool: edit
+      tool: command

@@ -60,7 +60,7 @@ tool_event:
   read_at: 2.8
   pointer_at: 2.4
   margin: 0.3
-  skip: [write, edit, replace_lines, code_rewrite, restore_version]
+  skip: [restore_version]
 
 # Lexical reranking sites. Each site adds weight * relevance to the top
 # max_candidates within deadline_ms.

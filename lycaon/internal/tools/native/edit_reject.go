@@ -11,14 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 )
 
-// EditArgsConflict refuses edit arguments that cannot name one replacement.
-func EditArgsConflict(detail string) error {
-	return &toolrejection.ToolReject{
-		Code: "EDIT_ARGS_CONFLICT",
-		Data: map[string]any{"detail": detail, "conflict": true},
-	}
-}
-
 // EditMiss refuses an old_string that is not in the file. When the ledger recorded
 // another actor's change during this session it states them, as recorded facts: the
 // miss itself may still be a misquote.

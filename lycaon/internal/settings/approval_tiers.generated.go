@@ -7,7 +7,6 @@ var (
 	reversibleTools = []string{
 		"answer_decision",
 		"ask_user",
-		"code_rewrite",
 		"command_output",
 		"complete_leg",
 		"fanout_plan",
@@ -85,7 +84,6 @@ var (
 	// Native operations reached through command.
 	reversibleOperations = []string{
 		"diff",
-		"edit",
 		"find",
 		"git_blame",
 		"git_branches",
@@ -98,11 +96,9 @@ var (
 		"git_status",
 		"grep",
 		"jq",
-		"jq_edit",
 		"list_dir",
 		"process_list",
 		"read",
-		"replace_lines",
 		"stat",
 		"wc",
 		"write",
@@ -135,10 +131,6 @@ var (
 
 	// Path grants match path predicates.
 	pathScopedTools = []string{
-		"code_rewrite",
-		"edit",
-		"jq_edit",
-		"replace_lines",
 		"restore_version",
 		"write",
 	}
@@ -162,11 +154,9 @@ var (
 		"capture_page",
 		"chmod",
 		"chown",
-		"code_rewrite",
 		"content_apply",
 		"copy",
 		"delete",
-		"edit",
 		"extract_archive",
 		"git_checkout",
 		"git_commit",
@@ -174,11 +164,9 @@ var (
 		"git_restore",
 		"git_stash",
 		"http_request",
-		"jq_edit",
 		"mkdir",
 		"move",
 		"render_view",
-		"replace_lines",
 		"restore_version",
 		"write",
 	}

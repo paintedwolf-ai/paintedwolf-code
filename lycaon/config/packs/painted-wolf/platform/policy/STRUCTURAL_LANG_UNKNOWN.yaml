@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector: {}
 requires_facts: [paintedwolf.detail, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.structural_languages, paintedwolf.unknown_target]
-when: paintedwolf.operation in ["grep", "code_rewrite"] && paintedwolf.rejection_code == "STRUCTURAL_LANG_UNKNOWN"
+when: paintedwolf.operation == "grep" && paintedwolf.rejection_code == "STRUCTURAL_LANG_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:structural
