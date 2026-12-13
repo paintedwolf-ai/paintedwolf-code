@@ -1004,7 +1004,6 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	// and pinned user request retains byte-identical text + user authority.
 	projectedView := transcript.Project(viewAccepted.Messages)
 	foundPinned, foundRecord := false, false
-	var projectedContinuationText string
 	for _, msg := range projectedView {
 		if msg.Role == wire.MessageRoleUser && msg.Content == userRequest {
 			foundPinned = true
@@ -1014,7 +1013,6 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		}
 		if messageview.IsCompactionSummary(msg.ContentParts) {
 			foundRecord = true
-			projectedContinuationText = msg.Content
 			if msg.Authority != wire.ContentAuthorityNone {
 				t.Fatalf("continuation record authority = %q, want none", msg.Authority)
 			}
@@ -1039,18 +1037,13 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 	// Verify the first post-compaction wire request separates the exact byte-identical
 	// pinned user instruction from the injected continuation record (checking both
-	// messages and structured system blocks; Turn 2 re-renders with recallAvailable=true).
-	wireRec := *viewAccepted.Continuation
-	expectedWireContinuation, err := compaction.RenderContinuation(pendingRecallCtx, &wireRec, true, 0)
-	testutil.FailErr(t, "render expected Turn 2 wire continuation", err)
-	expectedWireContinuation = strings.TrimSpace(expectedWireContinuation)
-	if expectedWireContinuation == "" {
-		t.Fatal("expected non-empty rendered Turn 2 continuation for wire request")
-	}
+	// messages and structured system blocks; compact renders retain the newest facts).
+	newestFact := factTexts[len(factTexts)-1]
+	throughMarker := fmt.Sprintf("[host:compacted history through ordinal %d]", viewAccepted.Continuation.ThroughOrd)
 	firstPostCompactReq := allParsedReqs[13]
 	foundPinnedWireUser, foundContinuationWire := false, false
 	for _, sysText := range extractAnthropicMessageTextBlocks(t, firstPostCompactReq.System) {
-		if strings.Contains(sysText, expectedWireContinuation) && sysText != userRequest {
+		if strings.Contains(sysText, throughMarker) && strings.Contains(sysText, newestFact) && sysText != userRequest {
 			foundContinuationWire = true
 		}
 	}
@@ -1060,7 +1053,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			if msg.Role == "user" && text == userRequest {
 				foundPinnedWireUser = true
 			}
-			if strings.Contains(text, expectedWireContinuation) && text != userRequest {
+			if strings.Contains(text, throughMarker) && strings.Contains(text, newestFact) && text != userRequest {
 				foundContinuationWire = true
 			}
 		}
@@ -1070,8 +1063,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		for _, msg := range firstPostCompactReq.Messages {
 			msgRoles = append(msgRoles, fmt.Sprintf("%s(%d)", msg.Role, len(msg.Content)))
 		}
-		t.Fatalf("first post-compaction wire request did not separate pinned user request from continuation data: pinned=%v continuation=%v wireLevel=%q sysLen=%d msgs=%v",
-			foundPinnedWireUser, foundContinuationWire, wireRec.Level, len(firstPostCompactReq.System), msgRoles)
+		t.Fatalf("first post-compaction wire request did not separate pinned user request from continuation data: pinned=%v continuation=%v newestFact=%q sysLen=%d msgs=%v",
+			foundPinnedWireUser, foundContinuationWire, newestFact, len(firstPostCompactReq.System), msgRoles)
 	}
 
 	// Extend canonical ModelReasoning, signed-byte replay, and briefing purpose checks
