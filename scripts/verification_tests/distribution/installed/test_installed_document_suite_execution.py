@@ -118,12 +118,13 @@ class RecoveryTests(unittest.TestCase):
     def test_resource_refusal_must_come_from_the_selected_guest(self):
         for stop in ("PYTHON_WORK_LIMIT_EXCEEDED", "PYTHON_OUTPUT_LIMIT_EXCEEDED", "PYTHON_MEMORY_LIMIT_EXCEEDED"):
             stage = dict(self.stage, clean_completion=False, stop_code=stop)
-            body = dict(state="refused", program_id="program", refusal={"code": stop},
+            body = dict(state="rejected", program_id="program", refusal={"code": stop},
                         stop_code=stop, python_runtimes=[stage])
             for update, expected in (({}, True), ({"python_runtimes": []}, False), ({"stop_code": "other"}, False),
+                                     ({"state": "refused"}, False),
                                      ({"python_runtimes": [dict(stage, engine_tag="other")]}, False)):
                 with self.subTest(stop=stop, update=update), patch.object(
-                        recovery, "submit", return_value=(dict(FACTS, codes=[stop]), dict(body, **update))):
+                        recovery, "submit", return_value=(dict(FACTS, outcome="rejected", codes=[stop]), dict(body, **update))):
                     case = recovery.python_case(None, None, "limit", "code", "selected", stop=stop)
                     self.assertEqual(case["passed"], expected)
 

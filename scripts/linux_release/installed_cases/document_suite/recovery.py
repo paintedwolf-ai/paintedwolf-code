@@ -45,7 +45,8 @@ def python_case(turn, provider, label, code, tag, *, marker=None, stop=None):
                and not result.get("stop_code") and not result.get("refusal") and not stage.get("stop_code")
                and stage.get("clean_completion") is True and stage.get("exit_code") == 0)
     refusal = result.get("refusal")
-    refused = (installed and stop is not None and result.get("state") == "refused"
+    refused = (installed and stop is not None and facts["outcome"] == "rejected" and stop in facts["codes"]
+               and result.get("state") == "rejected"
                and isinstance(refusal, dict) and refusal.get("code") == stop == result.get("stop_code")
                and stage.get("stop_code") == stop and stage.get("clean_completion") is False)
     return dict(facts, label=label, passed=facts["idle"] and (success or refused),
