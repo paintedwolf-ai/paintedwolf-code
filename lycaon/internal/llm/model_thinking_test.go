@@ -409,8 +409,8 @@ func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
 			"fireworks-1":   &captureProvider{id: "fireworks-1"},
 		},
 		Entries: map[string]CatalogEntry{
-			"openai-direct": {ID: "openai-direct", Kind: "openai", ModelIDNamespace: modelinfo.ModelIDNamespaceNone},
-			"fireworks-1":   {ID: "fireworks-1", Kind: "fireworks", ModelIDNamespace: modelinfo.ModelIDNamespaceFireworksAccount},
+			"openai-direct": {ID: "openai-direct", Kind: "openai", PromptCache: providerprofile.PromptCachePolicy{ModelIDNamespace: modelinfo.ModelIDNamespaceNone}},
+			"fireworks-1":   {ID: "fireworks-1", Kind: "fireworks", PromptCache: providerprofile.PromptCachePolicy{ModelIDNamespace: modelinfo.ModelIDNamespaceFireworksAccount}},
 		},
 	}))
 	win, src := ResolveTrueWindow(ModelPolicy{Coordinator: ModelRef{ProviderID: "openai-direct", Model: "accounts/fireworks/models/kimi-k2p7-code"}}, reg, windows, compaction.DefaultCompactionConfig())
@@ -426,8 +426,8 @@ func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
 	if _, ok := modelinfo.MatchThinkingRule("accounts/fireworks/models/kimi-k2p7-code"); !ok {
 		t.Fatal("model-only thinking fallback failed to strip declared fireworks namespace")
 	}
-	if got := ResolveModelCutoff("anthropic/claude-sonnet-4-6"); got != "2025-09" {
-		t.Fatalf("model-only cutoff fallback = %q, want 2025-09", got)
+	if got := ResolveModelCutoffFor(modelinfo.ModelIDNamespaceVendorSlash, "anthropic/claude-sonnet-4-6"); got != "2025-09" {
+		t.Fatalf("vendor_slash cutoff = %q, want 2025-09", got)
 	}
 	if n, ok := windows.Lookup("accounts/fireworks/models/kimi-k2p7-code"); !ok || n != 262144 {
 		t.Fatalf("model-only window fallback = (%d, %v), want (262144, true)", n, ok)
@@ -541,10 +541,10 @@ model_prompt_cache:
 	if got, ok := modelinfo.MatchThinkingRule("kept-local-model"); !ok || got.Style != string(modelinfo.ThinkStyleBooleanThink) {
 		t.Fatalf("kept local thinking rule = (%+v, %v)", got, ok)
 	}
-	if got := ResolveModelCutoff("legacy-cutoff"); got != "" {
+	if got := ResolveModelCutoffFor(modelinfo.ModelIDNamespaceNone, "legacy-cutoff"); got != "" {
 		t.Fatalf("skipped legacy cutoff rule matched: %q", got)
 	}
-	if got := ResolveModelCutoff("kept-cutoff-model"); got != "2026-02" {
+	if got := ResolveModelCutoffFor(modelinfo.ModelIDNamespaceNone, "kept-cutoff-model"); got != "2026-02" {
 		t.Fatalf("kept local cutoff rule = %q, want 2026-02", got)
 	}
 	if got := openaiPolicy.ForModel("legacy-cache"); got.Mode != providerprofile.PromptCacheAutomaticPrefix {

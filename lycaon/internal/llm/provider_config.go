@@ -151,7 +151,10 @@ func resolveProviderPromptCacheProfiles(cfg *ProviderConfig) error {
 		entry := &cfg.Providers[i]
 		name := strings.TrimSpace(entry.PromptCacheProfile)
 		if name == "" {
-			entry.PromptCache = providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheNone}
+			entry.PromptCache = providerprofile.PromptCachePolicy{
+				Mode:             providerprofile.PromptCacheNone,
+				ModelIDNamespace: entry.ModelIDNamespace,
+			}
 			continue
 		}
 		policy, ok := cfg.PromptCacheProfiles[name]

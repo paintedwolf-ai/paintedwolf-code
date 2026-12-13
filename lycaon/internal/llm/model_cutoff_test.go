@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -27,13 +28,13 @@ func TestResolveModelCutoffExactAndLongestPrefixWins(t *testing.T) {
 		{Prefixes: []string{"kimi"}, Cutoff: "2025-04"},
 		{Prefixes: []string{"kimi-k2p7"}, Cutoff: "2025-10"},
 	})
-	if got := ResolveModelCutoff("accounts/fireworks/models/KIMI-K2P7-code"); got != "2025-10" {
+	if got := ResolveModelCutoffFor(modelinfo.ModelIDNamespaceFireworksAccount, "accounts/fireworks/models/KIMI-K2P7-code"); got != "2025-10" {
 		t.Fatalf("cutoff = %q want longest prefix rule (case-insensitive)", got)
 	}
-	if got := ResolveModelCutoff("kimi-k2-instruct"); got != "2025-04" {
+	if got := ResolveModelCutoffFor(modelinfo.ModelIDNamespaceNone, "kimi-k2-instruct"); got != "2025-04" {
 		t.Fatalf("cutoff = %q want shorter prefix rule", got)
 	}
-	if got := ResolveModelCutoff("gpt-oss-120b"); got != "" {
+	if got := ResolveModelCutoffFor(modelinfo.ModelIDNamespaceNone, "gpt-oss-120b"); got != "" {
 		t.Fatalf("cutoff = %q want empty for unmatched model", got)
 	}
 }

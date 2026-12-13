@@ -58,8 +58,6 @@ type CatalogEntry struct {
 	PromptCache providerprofile.PromptCachePolicy
 	// ToolCallRejections is the provider kind's parser rejection policy.
 	ToolCallRejections providerprofile.ToolCallRejectionPolicy
-	// ModelIDNamespace is the provider kind's declared model ID namespace form.
-	ModelIDNamespace modelinfo.ModelIDNamespace
 }
 
 // SecretDestinationID is the resolved transport identity outbound secret
@@ -366,7 +364,6 @@ func resolveLocalEntry(p ProviderEntry, shipByKind map[string]ProviderEntry) (Ca
 			)
 		}
 		entry.ToolCallRejections = ship.ToolCallRejections
-		entry.ModelIDNamespace = ship.ModelIDNamespace
 	} else if profileName != "" {
 		return CatalogEntry{}, fmt.Errorf(
 			"local providers: %q: http_retry_profile %q has no provider kind template",
@@ -490,7 +487,6 @@ func catalogFromEntry(p ProviderEntry) CatalogEntry {
 		RejectionReasonsOverride:         len(p.RejectionReasons) > 0,
 		PromptCache:                      p.PromptCache,
 		ToolCallRejections:               p.ToolCallRejections,
-		ModelIDNamespace:                 p.ModelIDNamespace,
 	}
 }
 

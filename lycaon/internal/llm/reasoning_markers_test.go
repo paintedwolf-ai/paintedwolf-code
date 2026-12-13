@@ -305,7 +305,7 @@ func TestValidateThinkingRulesChecksReasoningMarkers(t *testing.T) {
 func TestReasoningMarkersCoverEveryModel(t *testing.T) {
 	withThinkingRules(t, bundledThinkingRules(t))
 	for _, model := range []string{"Qwen/Qwen3.8-Flash", "deepseek-r1:8b", "gemma4-26b", "claude-sonnet-5", "a-model-no-rule-names"} {
-		if got := modelinfo.ReasoningMarkersFor(model); got != thinkMarkers {
+		if got := modelinfo.ReasoningMarkersFor(modelinfo.ModelIDNamespaceVendorSlash, model); got != thinkMarkers {
 			t.Fatalf("%s: markers = %+v, want the default think tags", model, got)
 		}
 	}

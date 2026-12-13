@@ -116,7 +116,13 @@ func (r *Registry) ProviderNamespace(provider string) (modelinfo.ModelIDNamespac
 		return modelinfo.ModelIDNamespaceNone, false
 	}
 	if entry, ok := snapshot.entries[provider]; ok {
-		return entry.ModelIDNamespace, true
+		if entry.PromptCache.ModelIDNamespace != modelinfo.ModelIDNamespaceNone {
+			return entry.PromptCache.ModelIDNamespace, true
+		}
+		if p := snapshot.providers[provider]; p != nil {
+			return p.Profile().ModelIDNamespace, true
+		}
+		return modelinfo.ModelIDNamespaceNone, true
 	}
 	if p := snapshot.providers[provider]; p != nil {
 		return p.Profile().ModelIDNamespace, true

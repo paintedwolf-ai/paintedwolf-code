@@ -99,18 +99,6 @@ func ResolveModelCutoffFor(ns modelinfo.ModelIDNamespace, model string) string {
 	return strings.TrimSpace(rule.Cutoff)
 }
 
-// ResolveModelCutoff is the model-only fallback when no provider namespace is
-// known; prefer ResolveModelCutoffFor whenever a provider or profile is known.
-func ResolveModelCutoff(model string) string {
-	rule, ok := modelinfo.MatchModelRule(model, activeModelCutoffRules(), func(r CutoffRule) ([]string, []string, bool) {
-		return r.Models, r.Prefixes, true
-	})
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(rule.Cutoff)
-}
-
 // resolveSelectedModel uses the current catalog for a known model. Unknown
 // selections still require discovery before role and capability validation.
 func (r *registryRouting) resolveSelectedModel(ctx context.Context, providerID, model string) mergeResult {

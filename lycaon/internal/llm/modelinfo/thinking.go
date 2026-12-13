@@ -172,19 +172,11 @@ type ReasoningMarkers struct {
 // reaches the transcript.
 var DefaultReasoningMarkers = ReasoningMarkers{Open: "<think>", Close: "</think>"}
 
-// ReasoningMarkersForNamespace returns the tags to read from model's content
-// channel under a known provider namespace.
-func ReasoningMarkersForNamespace(ns ModelIDNamespace, model string) ReasoningMarkers {
+// ReasoningMarkersFor returns the tags to read from model's content channel
+// under a known provider namespace: the matching rule's own when it declares
+// some, otherwise the default.
+func ReasoningMarkersFor(ns ModelIDNamespace, model string) ReasoningMarkers {
 	if rule, ok := MatchThinkingRuleFor(ns, model); ok && rule.ReasoningMarkers != nil {
-		return *rule.ReasoningMarkers
-	}
-	return DefaultReasoningMarkers
-}
-
-// ReasoningMarkersFor is the model-only fallback when no provider namespace is
-// known; prefer ReasoningMarkersForNamespace whenever a provider is available.
-func ReasoningMarkersFor(model string) ReasoningMarkers {
-	if rule, ok := MatchThinkingRule(model); ok && rule.ReasoningMarkers != nil {
 		return *rule.ReasoningMarkers
 	}
 	return DefaultReasoningMarkers
