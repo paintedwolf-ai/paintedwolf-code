@@ -132,7 +132,7 @@ Structured tool names, `Code:` meanings, rule effects, theme tokens, and other m
 
 Path addressing is agent-public too. Structured fields and `cwd` use `@<label>/path` (`@scratch`, `@output` host-owned) or host paths; command uses `$name` variables and direct Python uses `os.environ["name"]`, both treating `@` literally.
 
-Python receipts add metadata-only `set_times` (zero bytes), record screened submitted `script` spelling alongside the resolved execution target and root-qualified preview directory, and preserve submitted-source digest continuity; historical receipts remain readable without remapping.
+Python receipts add metadata-only `set_times` (zero bytes) and root-qualified preview directories; the host executes the resolved script target separately while the ledger hashes submitted `script` spelling before screening it for display. Historical receipts remain readable without remapping.
 
 - do not reuse a retired id for a different meaning;
 - mark it deprecated and name a successor;

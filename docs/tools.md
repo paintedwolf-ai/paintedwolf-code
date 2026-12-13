@@ -65,7 +65,7 @@ The `python` tool runs a bundled, pinned CPython compiled to WebAssembly (WASI),
 - **Temporary storage.** Writable runs with session scratch mount `$scratch/.tmp` (`TMPDIR`/`TMP`/`TEMP`) as confined, untracked temp shared with `command`. Read-only or scratchless runs get a private per-call temp directory removed on exit.
 - **Files cross one boundary.** Reads use a per-call pinned view. Writes and explicit timestamp updates (`set_times`) publish in order through file-edit and metadata doors only on exit 0 without a host stop; conflicts stop publication.
 - **Network & effects.** `requests` uses the native HTTP owner (egress approval, screening, secret refs at credential positions). Read-only surfaces permit code and reads; writes and network refuse.
-- **Receipts & preview.** Receipts keep screened submitted `script` spelling alongside the resolved execution target, preserve submitted-source digest continuity, and record root-qualified preview directories.
+- **Receipts & preview.** The host executes the resolved script target separately while the ledger hashes submitted `script` spelling before screening it for display, records root-qualified preview directories, and preserves historical receipt readability.
 
 Migration examples:
 
