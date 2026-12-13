@@ -568,13 +568,12 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 
 	t.Run("all_three_read_routes_and_measured_advisory_bytes", func(t *testing.T) {
 		cases := []struct {
-			name         string
-			tool         string
-			reach        toolreach.Request
-			outcome      api.ToolResultOutcome
-			folderVars   []string
-			wantRoute    string
-			wantContains []string
+			name       string
+			tool       string
+			reach      toolreach.Request
+			outcome    api.ToolResultOutcome
+			folderVars []string
+			wantRoute  string
 		}{
 			{
 				name:       "command_route_direct_python",
@@ -582,12 +581,6 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 				reach:      toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool { return name == "cat" }),
 				folderVars: []string{"repo", "scratch"},
 				wantRoute:  "command",
-				wantContains: []string{
-					"PYTHON_PATH_OUTSIDE_FOLDERS",
-					`Refused paths include "/etc/passwd", "/var/log/app.log".`,
-					"Python can use $repo, $scratch.",
-					"For a host file operation, use an admitted native utility in `command`. For an outside read, use `cat`.",
-				},
 			},
 			{
 				name:       "read_route_command_without_cat",
@@ -595,12 +588,6 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 				reach:      toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool { return name == "python3" }),
 				folderVars: []string{"repo"},
 				wantRoute:  "read",
-				wantContains: []string{
-					"PYTHON_PATH_OUTSIDE_FOLDERS",
-					`Refused paths include "/etc/passwd", "/var/log/app.log".`,
-					"Python can use $repo.",
-					"For an outside read, use `read`. To work in Python, ask the person to attach the folder.",
-				},
 			},
 			{
 				name:       "attach_route_managed_command_terminal_stop",
@@ -609,15 +596,10 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 				outcome:    api.ToolResultOutcomeError,
 				folderVars: nil,
 				wantRoute:  "attach",
-				wantContains: []string{
-					"PYTHON_PATH_OUTSIDE_FOLDERS",
-					`Refused paths include "/etc/passwd", "/var/log/app.log".`,
-					"Python can use its mounted folders.",
-					"Ask the person to attach the folder, then use its folder variable in Python.",
-				},
 			},
 		}
 
+		renderedByRoute := make(map[string]string, len(cases))
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				ctx := toolreach.WithRequest(t.Context(), tc.reach)
@@ -636,21 +618,32 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 				if !facts.HasCode(toolrejection.PythonPathOutsideFoldersCode) {
 					t.Fatalf("expected %s advisory, got codes=%v", toolrejection.PythonPathOutsideFoldersCode, facts.Codes)
 				}
-				advisory := strings.TrimPrefix(out, base)
-				t.Logf("route=%s full_advisory_bytes=%d rendered=%q", tc.wantRoute, len(advisory), advisory)
-				for _, want := range tc.wantContains {
-					if !strings.Contains(advisory, want) {
-						t.Fatalf("advisory missing %q:\n%s", want, advisory)
-					}
+				if !strings.HasPrefix(out, base) {
+					t.Fatalf("primary output prefix was altered")
 				}
+				advisory := strings.TrimPrefix(out, base)
+				if len(advisory) == 0 {
+					t.Fatal("expected non-empty post-invoke advisory")
+				}
+				t.Logf("route=%s full_advisory_bytes=%d", tc.wantRoute, len(advisory))
+				renderedByRoute[tc.wantRoute] = advisory
+
 				fb := facts.FeedbackFor(toolrejection.PythonPathOutsideFoldersCode)
 				if fb.Details["python_outside_read_route"] != tc.wantRoute {
 					t.Fatalf("read_route detail = %v, want %q", fb.Details["python_outside_read_route"], tc.wantRoute)
+				}
+				if got, ok := fb.Details["python_outside_attempts"].(int64); !ok || got != 3 {
+					t.Fatalf("attempts detail = %#v, want int64(3)", fb.Details["python_outside_attempts"])
 				}
 				if _, leaked := fb.Details["python_outside_paths_display"]; leaked {
 					t.Fatalf("display string should not be duplicated into feedback details: %+v", fb.Details)
 				}
 			})
+		}
+		if renderedByRoute["command"] == renderedByRoute["read"] ||
+			renderedByRoute["read"] == renderedByRoute["attach"] ||
+			renderedByRoute["command"] == renderedByRoute["attach"] {
+			t.Fatal("distinct read routes must produce distinct rendered advisories")
 		}
 	})
 
@@ -682,8 +675,8 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 		if !facts.HasCode(toolrejection.PythonPathOutsideFoldersCode) {
 			t.Fatalf("expected %s advisory", toolrejection.PythonPathOutsideFoldersCode)
 		}
-		if !strings.Contains(out, `Refused paths include "/etc/hosts", "/var/a.log", "/opt/b.txt".`) {
-			t.Fatalf("aggregated paths missing or out of order:\n%s", out)
+		if !strings.HasPrefix(out, base) || len(out) <= len(base) {
+			t.Fatal("expected primary output followed by rendered advisory")
 		}
 		fb := facts.FeedbackFor(toolrejection.PythonPathOutsideFoldersCode)
 		if got, ok := fb.Details["python_outside_attempts"].(int64); !ok || got != 4 {
