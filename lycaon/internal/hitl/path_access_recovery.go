@@ -84,29 +84,30 @@ func (e *PathAccessRecoveryError) UserMessage() string {
 // CapturePathIdentities checks up-front accessibility for subject and binds
 // each existing path in its rung chain to its current filesystem identity.
 // If the subject itself (or its creation parent) cannot be accessed due to
-// permission or filesystem error, a typed *PathAccessRecoveryError is returned.
+// missing, permission, symlink, or filesystem error, a typed
+// *PathAccessRecoveryError is returned.
 func CapturePathIdentities(s pathgrant.Subject) (map[string]string, error) {
 	identities := make(map[string]string, len(s.Rungs))
 	// Check the target itself when no missing entries are planned.
 	if len(s.Create) == 0 {
 		info, err := os.Lstat(s.Path)
 		if err != nil {
-			if errors.Is(err, fs.ErrPermission) {
-				return nil, &PathAccessRecoveryError{Reason: PathRecoveryTargetInaccessible, Path: s.Path, Err: err}
+			reason := PathRecoveryUnavailable
+			if errors.Is(err, fs.ErrNotExist) {
+				reason = PathRecoveryTargetMissing
+			} else if errors.Is(err, fs.ErrPermission) {
+				reason = PathRecoveryTargetInaccessible
 			}
-			if !errors.Is(err, fs.ErrNotExist) {
-				return nil, &PathAccessRecoveryError{Reason: PathRecoveryUnavailable, Path: s.Path, Err: err}
-			}
-		} else {
-			if info.Mode()&os.ModeSymlink != 0 {
-				return nil, &PathAccessRecoveryError{Reason: PathRecoverySymlinkSubstituted, Path: s.Path}
-			}
-			id, idErr := fspath.EntryIdentity(s.Path)
-			if idErr != nil {
-				return nil, &PathAccessRecoveryError{Reason: PathRecoveryTargetInaccessible, Path: s.Path, Err: idErr}
-			}
-			identities[s.Path] = id
+			return nil, &PathAccessRecoveryError{Reason: reason, Path: s.Path, Err: err}
 		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, &PathAccessRecoveryError{Reason: PathRecoverySymlinkSubstituted, Path: s.Path}
+		}
+		id, idErr := fspath.EntryIdentity(s.Path)
+		if idErr != nil {
+			return nil, &PathAccessRecoveryError{Reason: PathRecoveryTargetInaccessible, Path: s.Path, Err: idErr}
+		}
+		identities[s.Path] = id
 	} else {
 		parentPath := filepath.Dir(s.Create[0])
 		info, err := os.Lstat(parentPath)

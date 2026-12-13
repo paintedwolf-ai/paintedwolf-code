@@ -1,0 +1,170 @@
+//go:build darwin || linux
+
+package hitl_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func TestAfterRefusalPathAccessAllowsExplicitAncestorSelectionAndCancellation(t *testing.T) {
+	base := pathgrant.Canonical(t.TempDir())
+	tempParent := filepath.Join(base, "TemporaryItems")
+	testutil.FailErr(t, "mkdir tempParent", os.Mkdir(tempParent, 0o700))
+	leaf := filepath.Join(tempParent, "xcode-leaf")
+
+	subj, err := pathgrant.BoundaryRefusalSubject(leaf, pathgrant.AccessWrite, true)
+	testutil.FailErr(t, "BoundaryRefusalSubject", err)
+	creations, err := hitl.ApprovedCreationsForSubject(subj)
+	testutil.FailErr(t, "ApprovedCreationsForSubject", err)
+	identities, err := hitl.CapturePathIdentities(subj)
+	testutil.FailErr(t, "CapturePathIdentities", err)
+
+	t.Run("explicit valid ancestor selection drops disappeared leaf creation", func(t *testing.T) {
+		sqlDB, mgr, sessionID := newTestManager(t)
+		ctx := testdbseed.OwnerCaller(t, t.Context(), sqlDB)
+		insertSession(t, sqlDB, sessionID)
+		installer := &spyPathInstaller{}
+		mgr.Authority.SetApprovalAuthorityInstaller(installer)
+
+		action := testPathAction(sessionID, t.TempDir())
+		plan, err := hitl.PathAccessPlan(
+			[]pathgrant.Subject{subj},
+			action,
+			hitl.WithPathCreations(subj.Path, creations),
+			hitl.WithPathIdentities(subj.Path, identities),
+			hitl.WithPathAfterRefusal(true),
+		)
+		testutil.FailErr(t, "PathAccessPlan", err)
+
+		resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+			SessionID:      sessionID,
+			Kind:           api.CheckpointKindToolApproval,
+			Title:          plan.Subject.Title,
+			ToolCallID:     "call-recovery-ancestor",
+			ProjectID:      action.Scope.ProjectID,
+			Type:           hitl.DecisionTypeApprove,
+			ProposedAction: &action,
+			ApprovalPlan:   plan,
+		})
+		testutil.FailErr(t, "RequestCheckpoint", err)
+
+		// Rung 2 selects `base` (two levels above `leaf`: 0=leaf, 1=tempParent, 2=base).
+		_, err = mgr.Authority.ResolveApprovalOptionBy(
+			ctx, sessionID, resp.CheckpointID, "path_access_chat",
+			hitl.HumanApproval().WithPathRungs([]int{2}),
+		)
+		testutil.FailErr(t, "ResolveApprovalOptionBy rung 2", err)
+		if len(installer.installed) != 1 {
+			t.Fatalf("installed count = %d, want 1", len(installer.installed))
+		}
+		delta := installer.installed[0].Authority[0]
+		if delta.Grant.Predicate.Path.Path != base || !delta.Grant.Predicate.Path.Tree {
+			t.Fatalf("installed grant path = %+v, want {Path:%q Tree:true}", delta.Grant.Predicate.Path, base)
+		}
+		if len(delta.CreateDirectories) != 0 {
+			t.Fatalf("after-refusal ancestor selection retained leaf CreateDirectories: %+v", delta.CreateDirectories)
+		}
+		if delta.CheckedPathIdentities[base] == "" {
+			t.Fatalf("selected ancestor lost checked path identity: %+v", delta.CheckedPathIdentities)
+		}
+	})
+
+	t.Run("canceled checkpoint installs no grant", func(t *testing.T) {
+		sqlDB, mgr, sessionID := newTestManager(t)
+		ctx := testdbseed.OwnerCaller(t, t.Context(), sqlDB)
+		insertSession(t, sqlDB, sessionID)
+		installer := &spyPathInstaller{}
+		mgr.Authority.SetApprovalAuthorityInstaller(installer)
+
+		action := testPathAction(sessionID, t.TempDir())
+		plan, err := hitl.PathAccessPlan(
+			[]pathgrant.Subject{subj},
+			action,
+			hitl.WithPathCreations(subj.Path, creations),
+			hitl.WithPathIdentities(subj.Path, identities),
+			hitl.WithPathAfterRefusal(true),
+		)
+		testutil.FailErr(t, "PathAccessPlan", err)
+
+		resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+			SessionID:      sessionID,
+			Kind:           api.CheckpointKindToolApproval,
+			Title:          plan.Subject.Title,
+			ToolCallID:     "call-recovery-cancel",
+			ProjectID:      action.Scope.ProjectID,
+			Type:           hitl.DecisionTypeApprove,
+			ProposedAction: &action,
+			ApprovalPlan:   plan,
+		})
+		testutil.FailErr(t, "RequestCheckpoint", err)
+
+		rejected, err := mgr.ResolveCheckpoint(ctx, sessionID, resp.CheckpointID, api.CheckpointKindToolApproval, &hitl.DecisionResult{
+			Approved: false,
+			Comments: "Temporary folder disappeared",
+		}, nil)
+		testutil.FailErr(t, "ResolveCheckpoint reject", err)
+		if rejected.Status != hitl.DecisionStatusRejected {
+			t.Fatalf("status = %q, want rejected", rejected.Status)
+		}
+		if len(installer.installed) != 0 {
+			t.Fatalf("canceled checkpoint installed %d grants, want 0", len(installer.installed))
+		}
+	})
+
+	t.Run("disabled Once option without AfterRefusal does not drop CreateDirectories", func(t *testing.T) {
+		sqlDB, mgr, sessionID := newTestManager(t)
+		ctx := testdbseed.OwnerCaller(t, t.Context(), sqlDB)
+		insertSession(t, sqlDB, sessionID)
+		installer := &spyPathInstaller{}
+		mgr.Authority.SetApprovalAuthorityInstaller(installer)
+
+		action := testPathAction(sessionID, t.TempDir())
+		plan, err := hitl.PathAccessPlan(
+			[]pathgrant.Subject{subj},
+			action,
+			hitl.WithPathCreations(subj.Path, creations),
+			hitl.WithPathIdentities(subj.Path, identities),
+		)
+		testutil.FailErr(t, "PathAccessPlan", err)
+		// Disable Once for an unrelated reason while AfterRefusal remains false.
+		opts := append([]hitl.ApprovalOption(nil), plan.Options...)
+		for i := range opts {
+			if opts[i].Rung == hitl.ApprovalRungOnce {
+				opts[i].Disabled = true
+				opts[i].Note = "Disabled for non-refusal policy reason."
+			}
+		}
+		plan, err = hitl.NewApprovalPlanWithPathSubjects(action, plan.Stage, plan.Subject, plan.Presentation, plan.Reasons, opts, plan.PathSubjects, hitl.FaceContext{})
+		testutil.FailErr(t, "rebuild plan with disabled Once", err)
+
+		resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+			SessionID:      sessionID,
+			Kind:           api.CheckpointKindToolApproval,
+			Title:          plan.Subject.Title,
+			ToolCallID:     "call-non-after-refusal",
+			ProjectID:      action.Scope.ProjectID,
+			Type:           hitl.DecisionTypeApprove,
+			ProposedAction: &action,
+			ApprovalPlan:   plan,
+		})
+		testutil.FailErr(t, "RequestCheckpoint", err)
+
+		_, err = mgr.Authority.ResolveApprovalOptionBy(
+			ctx, sessionID, resp.CheckpointID, "path_access_chat",
+			hitl.HumanApproval().WithPathRungs([]int{2}),
+		)
+		testutil.FailErr(t, "ResolveApprovalOptionBy rung 2", err)
+		delta := installer.installed[0].Authority[0]
+		if len(delta.CreateDirectories) != len(creations) {
+			t.Fatalf("non-after-refusal plan dropped CreateDirectories: got %d, want %d", len(delta.CreateDirectories), len(creations))
+		}
+	})
+}

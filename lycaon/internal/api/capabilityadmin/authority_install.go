@@ -85,9 +85,14 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 				grant.DirectoryIdentity = id
 			}
 		} else if grant.Predicate.Path != nil && !hitl.RestoringChatGrant(ctx) {
-			if expectedID := delta.CheckedPathIdentities[grant.Predicate.Path.Path]; expectedID != "" {
-				if err := revalidateCheckedPath(grant.Predicate.Path.Path, grant.Predicate.Path.Tree, expectedID, ops); err != nil {
+			expectedID := delta.CheckedPathIdentities[grant.Predicate.Path.Path]
+			if expectedID != "" || delta.RequireCheckedPathIdentity {
+				verifiedID, err := revalidateCheckedPath(grant.Predicate.Path.Path, grant.Predicate.Path.Tree, expectedID, ops)
+				if err != nil {
 					return nil, err
+				}
+				if grant.Predicate.Path.Tree && verifiedID != "" {
+					grant.DirectoryIdentity = verifiedID
 				}
 			}
 		}

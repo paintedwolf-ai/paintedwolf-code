@@ -18,6 +18,7 @@ type pathAccessOps struct {
 	evalSymlinks       func(string) (string, error)
 	lstat              func(string) (os.FileInfo, error)
 	entryIdentity      func(string) (string, error)
+	fileIdentity       func(*os.File) (string, error)
 	openDir            func(string) (*os.File, error)
 	mkdirApproved      func(fseffect.Location, string) (string, func(), error)
 	createApprovedFile func(fseffect.Location, string, os.FileMode) (string, func(), error)
@@ -28,6 +29,7 @@ func defaultPathAccessOps(override *pathAccessOps) pathAccessOps {
 		evalSymlinks:       filepath.EvalSymlinks,
 		lstat:              os.Lstat,
 		entryIdentity:      fspath.EntryIdentity,
+		fileIdentity:       fspath.FileIdentity,
 		openDir:            os.Open,
 		mkdirApproved:      fseffect.MkdirApproved,
 		createApprovedFile: fseffect.CreateApprovedFile,
@@ -43,6 +45,9 @@ func defaultPathAccessOps(override *pathAccessOps) pathAccessOps {
 	}
 	if override.entryIdentity != nil {
 		ops.entryIdentity = override.entryIdentity
+	}
+	if override.fileIdentity != nil {
+		ops.fileIdentity = override.fileIdentity
 	}
 	if override.openDir != nil {
 		ops.openDir = override.openDir
@@ -175,54 +180,80 @@ func realizeApprovedEntry(ctx context.Context, entry hitl.ApprovedWriteRootCreat
 // revalidateCheckedPath verifies that an existing path bound at offer time
 // still exists, is accessible, has not been replaced or substituted with a
 // symlink, and retains its checked filesystem identity before a grant persists.
-func revalidateCheckedPath(path string, tree bool, expectedID string, ops pathAccessOps) error {
+// For directories, identity is verified on a held open descriptor and returned
+// so the caller can carry DirectoryIdentity through ApplyGrant.
+func revalidateCheckedPath(path string, tree bool, expectedID string, ops pathAccessOps) (string, error) {
 	if expectedID == "" {
-		return nil
+		return "", &hitl.PathAccessRecoveryError{
+			Reason: hitl.PathRecoveryUnavailable,
+			Path:   path,
+		}
 	}
 	info, err := ops.lstat(path)
 	if err != nil {
-		return classifyTargetError(path, err)
+		return "", classifyTargetError(path, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return &hitl.PathAccessRecoveryError{
+		return "", &hitl.PathAccessRecoveryError{
 			Reason: hitl.PathRecoverySymlinkSubstituted,
 			Path:   path,
 		}
 	}
 	if tree && !info.IsDir() {
-		return &hitl.PathAccessRecoveryError{
+		return "", &hitl.PathAccessRecoveryError{
 			Reason: hitl.PathRecoveryTargetReplaced,
 			Path:   path,
 		}
 	}
 	resolved, err := ops.evalSymlinks(path)
 	if err != nil {
-		return classifyTargetError(path, err)
+		return "", classifyTargetError(path, err)
 	}
 	if resolved != path {
-		return &hitl.PathAccessRecoveryError{
+		return "", &hitl.PathAccessRecoveryError{
 			Reason: hitl.PathRecoverySymlinkSubstituted,
-			Path:   path,
-		}
-	}
-	actualID, err := ops.entryIdentity(path)
-	if err != nil {
-		return classifyTargetError(path, err)
-	}
-	if actualID != expectedID {
-		return &hitl.PathAccessRecoveryError{
-			Reason: hitl.PathRecoveryTargetReplaced,
 			Path:   path,
 		}
 	}
 	if tree {
 		f, openErr := ops.openDir(path)
 		if openErr != nil {
-			return classifyTargetError(path, openErr)
+			return "", classifyTargetError(path, openErr)
 		}
-		_ = f.Close()
+		defer func() { _ = f.Close() }()
+		fdInfo, statErr := f.Stat()
+		if statErr != nil {
+			return "", classifyTargetError(path, statErr)
+		}
+		if !fdInfo.IsDir() {
+			return "", &hitl.PathAccessRecoveryError{
+				Reason: hitl.PathRecoveryTargetReplaced,
+				Path:   path,
+			}
+		}
+		actualID, idErr := ops.fileIdentity(f)
+		if idErr != nil {
+			return "", classifyTargetError(path, idErr)
+		}
+		if actualID != expectedID {
+			return "", &hitl.PathAccessRecoveryError{
+				Reason: hitl.PathRecoveryTargetReplaced,
+				Path:   path,
+			}
+		}
+		return actualID, nil
 	}
-	return nil
+	actualID, err := ops.entryIdentity(path)
+	if err != nil {
+		return "", classifyTargetError(path, err)
+	}
+	if actualID != expectedID {
+		return "", &hitl.PathAccessRecoveryError{
+			Reason: hitl.PathRecoveryTargetReplaced,
+			Path:   path,
+		}
+	}
+	return actualID, nil
 }
 
 func classifyParentError(parentPath string, err error) error {

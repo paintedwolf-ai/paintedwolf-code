@@ -203,18 +203,31 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 	if cfg.hasReuseCeiling {
 		ceiling = cfg.reuseCeiling
 	}
+	requireIdentity := make(map[string]bool, len(subjects))
 	for _, s := range subjects {
 		if cfg.pathIdentities != nil && len(cfg.pathIdentities[s.Path]) > 0 {
+			requireIdentity[s.Path] = true
 			continue
 		}
-		if ids, idErr := CapturePathIdentities(s); idErr == nil && len(ids) > 0 {
+		ids, idErr := CapturePathIdentities(s)
+		if idErr != nil {
+			if cfg.afterRefusal {
+				return nil, idErr
+			}
+			// Mark identity required so submission cannot silently install an
+			// unchecked grant if a replacement appears later.
+			requireIdentity[s.Path] = true
+			continue
+		}
+		if len(ids) > 0 {
 			if cfg.pathIdentities == nil {
 				cfg.pathIdentities = make(map[string]map[string]string)
 			}
 			cfg.pathIdentities[s.Path] = ids
+			requireIdentity[s.Path] = true
 		}
 	}
-	options := pathAccessDurationOptions(wireSubjects, action, ceiling, cfg.creations, cfg.pathIdentities)
+	options := pathAccessDurationOptions(wireSubjects, action, ceiling, cfg.creations, cfg.pathIdentities, requireIdentity)
 	if cfg.afterRefusal {
 		for i := range options {
 			if options[i].Rung == ApprovalRungOnce {
@@ -243,7 +256,7 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 		ConsequenceCode: string(cfg.consequenceCode),
 	}
 
-	return NewApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, subject, presentation, reasons, options, wireSubjects, FaceContext{})
+	return newApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, subject, presentation, reasons, options, wireSubjects, FaceContext{}, cfg.afterRefusal)
 }
 
 func cloneApprovalPathSubjects(in []ApprovalPathSubject) []ApprovalPathSubject {
@@ -327,6 +340,7 @@ func pathAccessDurationOptions(
 	ceiling gate.Scope,
 	creations map[string][]ApprovedWriteRootCreation,
 	pathIdentities map[string]map[string]string,
+	requireIdentity map[string]bool,
 ) []ApprovalOption {
 	type durationSpec struct {
 		id      string
@@ -428,6 +442,9 @@ func pathAccessDurationOptions(
 					cloned[k] = v
 				}
 				delta.CheckedPathIdentities = cloned
+			}
+			if requireIdentity[subj.Path] {
+				delta.RequireCheckedPathIdentity = true
 			}
 			deltas = append(deltas, delta)
 		}
@@ -606,7 +623,7 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 				chosenPath = rawAncestors[chosen.rung]
 			}
 		}
-		if chosen.rung > 0 && planIsAfterRefusal(plan) && len(delta.CreateDirectories) > 0 {
+		if chosen.rung > 0 && plan.AfterRefusal && len(delta.CreateDirectories) > 0 {
 			kept := make([]ApprovedWriteRootCreation, 0, len(delta.CreateDirectories))
 			for _, entry := range delta.CreateDirectories {
 				if confine.PathAtOrUnder(chosenPath, entry.Path) {
@@ -642,18 +659,6 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 			ErrPathRungsInvalid, option.ID, subjIdx, len(resolved))
 	}
 	return out, nil
-}
-
-func planIsAfterRefusal(plan *ApprovalPlan) bool {
-	if plan == nil {
-		return false
-	}
-	for _, opt := range plan.Options {
-		if opt.Rung == ApprovalRungOnce && opt.Disabled {
-			return true
-		}
-	}
-	return false
 }
 
 func compilePathSubjects(action ProposedAction, req CheckpointRequest) []pathgrant.Subject {
