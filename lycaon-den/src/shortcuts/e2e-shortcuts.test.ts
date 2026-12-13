@@ -5,7 +5,7 @@ import {
   e2eShortcutPlatform,
   playwrightPressForChord,
 } from "../../e2e/shortcuts.ts";
-import { bindingToKeyboardEventInits, chordToKeyboardEventInit, displayBinding } from "./chord.ts";
+import { bindingToKeyboardEventInits, displayBinding } from "./chord.ts";
 import { DEFAULT_NAV_LEADER_CHORDS } from "./keymap.ts";
 import { frameKeymapSource } from "../contributions/frame-keymap.ts";
 import { STOCK_FRAME } from "../contributions/stock-frame.generated.ts";
@@ -101,10 +101,13 @@ describe("e2e shortcut helper", () => {
 
 describe("bindingToKeyboardEventInits", () => {
   it("converts single chords, sequences, and rejects invalid bindings", () => {
-    expect(chordToKeyboardEventInit("NotAKey", "macos")).toBeNull();
     expect(bindingToKeyboardEventInits("NotAKey", "macos")).toBeNull();
+    expect(bindingToKeyboardEventInits("Mod+K NotAKey", "macos")).toBeNull();
     expect(bindingToKeyboardEventInits("Mod+K", "macos")).toEqual([
       { key: "k", code: "KeyK", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false },
+    ]);
+    expect(bindingToKeyboardEventInits("?", "windows")).toEqual([
+      { key: "?", code: "Slash", metaKey: false, ctrlKey: false, altKey: false, shiftKey: true },
     ]);
     expect(bindingToKeyboardEventInits("Mod+Shift+; C", "linux")).toEqual([
       { key: ";", code: "Semicolon", metaKey: false, ctrlKey: true, altKey: false, shiftKey: true },

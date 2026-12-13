@@ -231,7 +231,7 @@ function eventKeyFor(key: string): { code: string; key: string } | null {
 }
 
 /** Builds a synthetic KeyboardEvent init for one canonical chord on a platform. */
-export function chordToKeyboardEventInit(
+function chordToKeyboardEventInit(
   canonical: string,
   platform: TauriPlatform = shortcutPlatform(),
 ): KeyboardEventLike | null {
