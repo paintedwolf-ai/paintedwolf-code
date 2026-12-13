@@ -56,12 +56,12 @@ func (f *failingLedger) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTa
 }
 
 type lifecycleFixture struct {
-	db        *db.Store
-	queue     *worker.SQLQueue
-	records   *workerrecords.Store
-	decisions *stubChildDecisions
-	approvals map[string]bool
-	recovery  map[string]bool
+	db           *db.Store
+	queue        *worker.SQLQueue
+	records      *workerrecords.Store
+	decisions    *stubChildDecisions
+	approvals    map[string]bool
+	recovery     map[string]bool
 	projectID    string
 	parentID     string
 	workspaceDir string
@@ -592,10 +592,10 @@ func TestIncidentFixtureAllConsumersAgree(t *testing.T) {
 }
 
 // TestStaleReaderRacingNewOrdinalAndRollbackAtomicity proves:
-// 1. A stale reader's observed generation is strictly invalidated when a new
-//    ordinal starts while an older result is publishing.
-// 2. A rolled-back transaction leaves neither a changed fact, a bumped
-//    generation, nor a phantom delivery.
+//  1. A stale reader's observed generation is strictly invalidated when a new
+//     ordinal starts while an older result is publishing.
+//  2. A rolled-back transaction leaves neither a changed fact, a bumped
+//     generation, nor a phantom delivery.
 func TestStaleReaderRacingNewOrdinalAndRollbackAtomicity(t *testing.T) {
 	f := newLifecycleFixture(t)
 	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
