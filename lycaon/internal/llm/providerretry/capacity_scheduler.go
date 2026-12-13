@@ -340,6 +340,7 @@ func (p ProviderHTTPRetry) WaitCapacityRetry(
 		Wait:        delay,
 		Status:      fault.Status,
 		Reason:      RetryReasonCapacity,
+		NextRetryAt: wakeAt,
 	})
 	lease := DispatchLeaseFromContext(ctx)
 	if lease != nil {

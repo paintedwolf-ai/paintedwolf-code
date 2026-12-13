@@ -56,3 +56,55 @@ func (p *Publisher) SessionActivities(sessionID string) []api.ActivityEvent {
 	})
 	return result
 }
+
+func cloneLLMCall(event api.LLMCallEvent) api.LLMCallEvent {
+	if event.CoordinatorLoop != nil {
+		cp := *event.CoordinatorLoop
+		event.CoordinatorLoop = &cp
+	}
+	if event.StartedAt != nil {
+		t := *event.StartedAt
+		event.StartedAt = &t
+	}
+	if event.NextRetryAt != nil {
+		t := *event.NextRetryAt
+		event.NextRetryAt = &t
+	}
+	return event
+}
+
+func (p *Publisher) observeLLMCall(event api.LLMCallEvent) api.LLMCallEvent {
+	event.Seq = p.llmCallSeq.Add(1)
+	if event.SessionID == "" {
+		return event
+	}
+	p.llmCallsMu.Lock()
+	defer p.llmCallsMu.Unlock()
+	if event.Status == api.LLMCallStatusActive {
+		if p.llmCalls == nil {
+			p.llmCalls = make(map[string]api.LLMCallEvent)
+		}
+		p.llmCalls[event.SessionID] = cloneLLMCall(event)
+		return event
+	}
+	if cur, ok := p.llmCalls[event.SessionID]; ok && (cur.CallID == event.CallID || event.CallID == "") {
+		delete(p.llmCalls, event.SessionID)
+	}
+	return event
+}
+
+// SessionLLMCall returns the current active logical model call snapshot for
+// sessionID at a bootstrap boundary, or nil when no model call is active.
+func (p *Publisher) SessionLLMCall(sessionID string) *api.LLMCallEvent {
+	if p == nil {
+		return nil
+	}
+	p.llmCallsMu.Lock()
+	defer p.llmCallsMu.Unlock()
+	ev, ok := p.llmCalls[strings.TrimSpace(sessionID)]
+	if !ok {
+		return nil
+	}
+	cp := cloneLLMCall(ev)
+	return &cp
+}

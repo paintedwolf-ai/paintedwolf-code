@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"sync"
 	"time"
@@ -173,11 +174,26 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 			return nil, err
 		}
 		obsCtx, readObs := httpclient.Observe(ctx)
+		obsCtx = httptrace.WithClientTrace(obsCtx, &httptrace.ClientTrace{
+			WroteRequest: func(info httptrace.WroteRequestInfo) {
+				if info.Err != nil {
+					return
+				}
+				providerretry.ObserveWait(ctx, providerretry.WaitEvent{
+					Phase:  providerretry.WaitPhaseAwaitingResponse,
+					Writes: budget.Writes() + 1,
+				})
+			},
+		})
 		started := time.Now()
 		out, err := client.Converse(obsCtx, input)
 		obs := readObs()
 		if err == nil {
 			budget.ObserveAttemptOutcome(obs.Delivered(), true)
+			providerretry.ObserveWait(ctx, providerretry.WaitEvent{
+				Phase:  providerretry.WaitPhaseCleared,
+				Writes: budget.Writes(),
+			})
 			if err := admission.Succeeded(ctx); err != nil {
 				return nil, err
 			}

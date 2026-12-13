@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/httpclient"
@@ -50,6 +51,17 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 			return nil, a.exhaustedWithRetryAfter(lastCapFault, lastBody, budget.Attempts(), lastCapRetryAfter)
 		}
 		obsCtx, readObs := httpclient.Observe(ctx)
+		obsCtx = httptrace.WithClientTrace(obsCtx, &httptrace.ClientTrace{
+			WroteRequest: func(info httptrace.WroteRequestInfo) {
+				if info.Err != nil {
+					return
+				}
+				ObserveWait(ctx, WaitEvent{
+					Phase:  WaitPhaseAwaitingResponse,
+					Writes: budget.Writes() + 1,
+				})
+			},
+		})
 		started := nowFn()
 		resp, err := a.Send(obsCtx)
 		obs := readObs()
@@ -57,6 +69,10 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 		fault := ClassifyAttempt(ctx, resp, obs, finished.Sub(started), err)
 		fault.Delivery = budget.observeOutcomeAt(obs.Delivered(), resp != nil, finished)
 		if fault.Kind == FaultNone {
+			ObserveWait(ctx, WaitEvent{
+				Phase:  WaitPhaseCleared,
+				Writes: budget.Writes(),
+			})
 			if err := admission.Succeeded(ctx); err != nil {
 				_ = resp.Body.Close()
 				return nil, err
@@ -145,6 +161,7 @@ func (a ProviderAttempt) AwaitFaultWithLease(ctx context.Context, budget *Delive
 		Status:      fault.Status,
 		Reason:      retryReasonForFault(fault),
 		Silence:     silenceOf(fault),
+		NextRetryAt: nowFn().Add(delay),
 	})
 	lease := DispatchLeaseFromContext(ctx)
 	if lease != nil {

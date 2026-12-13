@@ -232,6 +232,10 @@ components:
           type: array
           description: Current host work leases for this session. Omitted when no leases remain.
           items: {$ref: ../events.yaml#/components/schemas/ActivityEvent}
+        active_llm_call:
+          x-go-pointer: true
+          description: Current active logical model call for this session, including wait phase and host timestamps. Omitted when no model call is active.
+          $ref: ../events.yaml#/components/schemas/LLMCallEvent
         transcript: {$ref: 'messages.yaml#/components/schemas/SessionTranscriptPage'}
         progress: {$ref: ../progress.yaml#/components/schemas/ProgressDigest}
         turn_clock: {$ref: ../progress.yaml#/components/schemas/TurnClock}
