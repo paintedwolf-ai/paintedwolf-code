@@ -337,7 +337,7 @@ func (p *FactPublisher) publishBoundValue(name string, value any, sourceSymbol s
 	return p.publishSelectedBinding(reg, value, sourceSymbol)
 }
 
-func (p *FactPublisher) publishSelectedBinding(reg *BindingRegistration, value any, sourceSymbol string) error {
+func (p *FactPublisher) publishSelectedBinding(reg BindingRegistration, value any, sourceSymbol string) error {
 	if reg.Source.Symbol != sourceSymbol {
 		return fmt.Errorf("oar binding %s: source %q cannot publish fact bound to %q", reg.Name, sourceSymbol, reg.Source.Symbol)
 	}
