@@ -115,11 +115,13 @@ func advanceCutoff(rows []api.Message, alloc workingSetAllocation, floor int) in
 
 // denseGridAnchorEligible reports whether a backward grid snap (anchorStart < pickStart)
 // is eligible to preserve dense phase alignment or an initial shared tail grid.
-// It requires dense canonical ordinals, a grid-capable window under the binding
-// dimensions, hard-budget satisfaction, and at least half of the policy reserve
-// remaining as headroom in every binding dimension.
+// It requires dense canonical ordinals across the full feasible window starting
+// at floor (covering both the proposed discarded portion and surviving suffix),
+// a grid-capable window under the binding dimensions, hard-budget satisfaction,
+// and at least half of the policy reserve remaining as headroom in every binding
+// dimension.
 func denseGridAnchorEligible(rows []api.Message, alloc, reserveAlloc workingSetAllocation, floor, anchorStart int) bool {
-	if alloc.rows < PrefixGridRowStep || anchorStart <= floor || !denseCanonicalOrdinals(rows, anchorStart) {
+	if alloc.rows < PrefixGridRowStep || anchorStart <= floor || !denseCanonicalOrdinals(rows, floor) {
 		return false
 	}
 	if canonicalSuffixUsage(rows, floor).rows < PrefixGridRowStep {
@@ -139,7 +141,7 @@ func headroomRetainsHalfReserve(limit, reserveLimit, used int) bool {
 		return true
 	}
 	reserve := limit - reserveLimit
-	return (limit - used) >= reserve/2
+	return (limit - used) >= (reserve+1)/2
 }
 
 func canonicalSuffixUsage(rows []api.Message, from int) workingSetUsage {

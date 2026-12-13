@@ -222,8 +222,8 @@ func TestConstrainedWindowsHoldAndLeaveFeasibleReserve(t *testing.T) {
 	})
 
 	t.Run("grid anchor never erases feasible 32-row reserve on gapped 1..34 and 37..68", func(t *testing.T) {
-		// Exact gapped counterexample: 2-row pairs at ordinals 1..34 (34 rows) and
-		// 37..68 (32 rows) -> 66 rows total, held ord 1, allocation 64 rows, ample
+		// Exact post-anchor gapped counterexample: 2-row pairs at ordinals 1..34 (34 rows)
+		// and 37..68 (32 rows) -> 66 rows total, held ord 1, allocation 64 rows, ample
 		// tokens/bytes. Floor=2, pick=34 (ord 37, keeping 32 rows). Grid ord 32 at
 		// index 31 aligns to ord 33 (keeping 34 rows) and would violate the feasible
 		// 32-row reserve; must NOT be chosen.
@@ -241,6 +241,33 @@ func TestConstrainedWindowsHoldAndLeaveFeasibleReserve(t *testing.T) {
 		}
 		if boundary.startOrd != 37 {
 			t.Fatalf("startOrd = %d, want 37 (grid anchor 33 would keep 34 rows and violate 32-row reserve)", boundary.startOrd)
+		}
+		if kept := suffixUsage(rows, boundary.startOrd).rows; kept != 32 {
+			t.Fatalf("kept = %d rows, want exact 32", kept)
+		}
+	})
+
+	t.Run("grid anchor never erases feasible 32-row reserve on pre-anchor gap 1..10 and 13..68", func(t *testing.T) {
+		// Exact pre-anchor gapped counterexample: 2-row pairs at ordinals 1..10 (10 rows)
+		// and 13..68 (56 rows) -> 66 rows total, held ord 1, allocation 64 rows, ample
+		// tokens/bytes. The prior 64 rows fit; on append floor=2, pick=34 (ord 37, keeping
+		// 32 rows). Grid ord 32 aligns to ord 33 (keeping 36 rows); even though the
+		// surviving suffix 33..68 is dense, the gap at 11..12 inside [floor, anchorStart)
+		// disqualifies backward grid snapping so the intended 32-row reserve at ord 37 holds.
+		alloc := workingSetAllocation{rows: 64, tokens: 1 << 30, bytes: 1 << 30}
+		var rows []api.Message
+		for ord := int64(1); ord <= 9; ord += 2 {
+			rows = append(rows, ordExchange(ord, "small")...)
+		}
+		for ord := int64(13); ord <= 67; ord += 2 {
+			rows = append(rows, ordExchange(ord, "small")...)
+		}
+		boundary := selectWorkingSetBoundary(rows, alloc, 1)
+		if !boundary.advanced || boundary.limitingDimension != cutoffLimitRows {
+			t.Fatalf("advanced=%v dim=%q, want true/rows", boundary.advanced, boundary.limitingDimension)
+		}
+		if boundary.startOrd != 37 {
+			t.Fatalf("startOrd = %d, want 37 (grid anchor 33 would keep 36 rows across pre-anchor gap)", boundary.startOrd)
 		}
 		if kept := suffixUsage(rows, boundary.startOrd).rows; kept != 32 {
 			t.Fatalf("kept = %d rows, want exact 32", kept)
