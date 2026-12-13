@@ -138,3 +138,88 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 		}
 	})
 }
+
+func TestValidatedHistoryFullyCoveredAppendStructuredEditAndDisjointReceipts(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	m1, err := st.Transcript.AddMessage(ctx, sess.ID, api.Message{Role: api.MessageRoleUser, Content: "u1"})
+	testutil.FailErr(t, "add m1", err)
+	m2, err := st.Transcript.AddMessage(ctx, sess.ID, api.Message{Role: api.MessageRoleAssistant, Content: "a1"})
+	testutil.FailErr(t, "add m2", err)
+
+	// Coverage reaches the LAST row (ord 2) -> LastRetainedOrd == 0!
+	view, err := st.Compaction.SaveCompactionView(ctx, sess.ID, store.CompactionView{
+		Generation:        1,
+		CoveredThroughOrd: m2.Ord,
+		CoveredThroughID:  m2.ID,
+		Messages:          []api.Message{{ID: "sum-1", Role: api.MessageRoleSystem, Content: "summary of 1..2"}},
+	})
+	testutil.FailErr(t, "save view", err)
+
+	t0 := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	canon, err := st.Transcript.ListMessages(ctx, sess.ID)
+	testutil.FailErr(t, "list", err)
+	prior, err := SnapshotFromCanonical(view, canon, "recall=true", t0)
+	testutil.FailErr(t, "snapshot", err)
+	if prior.LastRetainedOrd != 0 {
+		t.Fatalf("expected LastRetainedOrd=0 when fully covered, got %d", prior.LastRetainedOrd)
+	}
+
+	// Append ONE row -> must return ONLY that 1 new row (NOT m1, m2 again!).
+	m3, err := st.Transcript.AddMessage(ctx, sess.ID, api.Message{Role: api.MessageRoleUser, Content: "u2"})
+	testutil.FailErr(t, "add m3", err)
+	canonAfter, err := st.Transcript.ListMessages(ctx, sess.ID)
+	testutil.FailErr(t, "list after", err)
+
+	dec, err := ValidateHistoryContinuity(ctx, st.Compaction, sess.ID, &prior, view, canonAfter, "recall=true", t0.Add(time.Minute), 5*time.Minute)
+	testutil.FailErr(t, "validate fully covered append", err)
+	if dec.State != HistoryContinuityPureAppend || len(dec.AppendedRows) != 1 || dec.AppendedRows[0].ID != m3.ID {
+		t.Fatalf("fully covered transcript + 1 append must return ONLY m3, got state=%s rows=%+v", dec.State, dec.AppendedRows)
+	}
+
+	// Nil compaction store with coverage must fail closed.
+	decNil, err := ValidateHistoryContinuity(ctx, nil, sess.ID, &prior, view, canonAfter, "recall=true", t0.Add(time.Minute), 5*time.Minute)
+	testutil.FailErr(t, "validate nil store", err)
+	if decNil.State != HistoryContinuityUnprovable || !decNil.ReprojectCanonical {
+		t.Fatalf("nil proof store with coverage must fail closed, got %+v", decNil)
+	}
+
+	// Now test structured ContentParts edit with identical Content AND disjoint receipts (ords 3 and 5, leaving 4 intact).
+	m4, err := st.Transcript.AddMessage(ctx, sess.ID, api.Message{Role: api.MessageRoleAssistant, Content: "a2"})
+	testutil.FailErr(t, "add m4", err)
+	m5, err := st.Transcript.AddMessage(ctx, sess.ID, api.Message{Role: api.MessageRoleUser, Content: "u3"})
+	testutil.FailErr(t, "add m5", err)
+	canon5, err := st.Transcript.ListMessages(ctx, sess.ID)
+	testutil.FailErr(t, "list 5", err)
+	prior5, err := SnapshotFromCanonical(view, canon5, "recall=true", t0)
+	testutil.FailErr(t, "snapshot 5", err)
+
+	// Mutate ord 3 via ContentParts ONLY (identical Content!) and ord 5 via Visibility ONLY; leave ord 4 untouched.
+	mut5 := append([]api.Message(nil), canon5...)
+	mut5[2].ContentParts = []api.ContentPart{{Kind: "text", Text: "structured-change"}}
+	mut5[4].Visibility = api.MessageVisibilityHidden
+	decDisjoint, err := ValidateHistoryContinuity(ctx, st.Compaction, sess.ID, &prior5, view, mut5, "recall=true", t0.Add(time.Minute), 5*time.Minute)
+	testutil.FailErr(t, "validate disjoint", err)
+	if decDisjoint.State != HistoryContinuityRetainedSourceChanged || !decDisjoint.ReprojectCanonical {
+		t.Fatalf("structured edit must invalidate, got %+v", decDisjoint)
+	}
+	if len(decDisjoint.Receipts) != 2 ||
+		decDisjoint.Receipts[0].OrdFrom != m3.Ord || decDisjoint.Receipts[0].OrdThrough != m3.Ord ||
+		decDisjoint.Receipts[1].OrdFrom != m5.Ord || decDisjoint.Receipts[1].OrdThrough != m5.Ord {
+		t.Fatalf("expected 2 disjoint receipts [%d..%d] and [%d..%d] excluding untouched %d, got %+v",
+			m3.Ord, m3.Ord, m5.Ord, m5.Ord, m4.Ord, decDisjoint.Receipts)
+	}
+
+	// Unordered ordinals must fail closed as Unprovable.
+	swapped := append([]api.Message(nil), canon5...)
+	swapped[2], swapped[3] = swapped[3], swapped[2]
+	decSwap, err := ValidateHistoryContinuity(ctx, st.Compaction, sess.ID, &prior5, view, swapped, "recall=true", t0.Add(time.Minute), 5*time.Minute)
+	testutil.FailErr(t, "validate unordered", err)
+	if decSwap.State != HistoryContinuityUnprovable || !decSwap.ReprojectCanonical {
+		t.Fatalf("unordered ordinals must fail closed, got %+v", decSwap)
+	}
+	_ = m1
+}
