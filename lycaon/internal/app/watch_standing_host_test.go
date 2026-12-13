@@ -204,7 +204,6 @@ func TestStandingWatchHostEventsAndDispatch(t *testing.T) {
 	sessDeleted, err := json.Marshal(api.SessionEvent{ID: "deleted-id", Action: api.SessionEventActionDeleted})
 	testutil.FailErr(t, "marshal deleted session", err)
 	observeStandingWatchEvent(t.Context(), b, engine, nil, api.EventEnvelope{Topic: api.EventTopicSession, Data: sessDeleted})
-	_ = sessionHasOpenCheckpoint(b, t.Context(), sess.ID)
 
 	var wg sync.WaitGroup
 	tracker := &standingDispatchTracker{}
@@ -283,11 +282,11 @@ func TestStandingWatchRunSettlementBarrier(t *testing.T) {
 			wantEnded:    true,
 		},
 		{
-			name:           "new_chat_waiting_for_owner",
+			name:           "completed_with_unrelated_checkpoint",
 			openCheckpoint: true,
 			wantExecuted:   true,
-			wantStatus:     watch.RunWaitingForOwner,
-			wantEnded:      false,
+			wantStatus:     watch.RunCompleted,
+			wantEnded:      true,
 		},
 		{
 			name:         "new_chat_host_blocked_no_request",
