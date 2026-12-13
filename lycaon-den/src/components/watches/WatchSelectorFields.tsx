@@ -78,7 +78,7 @@ export function WatchSelectorFields(props: Props) {
         </DenField>
       </Show>
       <Show when={props.fields.folderError || (folders() && !root())}>
-        <div class="activity-wide" role="status">
+        <div class="den-stage-activity-wide" role="status">
           {props.fields.folderError || (props.selector.root_id
             ? "This folder is missing or ambiguous. Choose an attached folder."
             : "Choose an attached project folder.")}

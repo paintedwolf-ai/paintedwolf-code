@@ -60,14 +60,14 @@ export function StandingWatchConditionFields(props: Props) {
     focus(next[Math.min(index, next.length - 1)]!.id);
   };
   return (
-    <fieldset class="activity-group" data-testid="standing-watch-conditions-fieldset">
-      <legend class="activity-heading">
+    <fieldset class="den-stage-activity-group" data-testid="standing-watch-conditions-fieldset">
+      <legend class="den-stage-activity-heading">
         <span>Conditions{props.highlighted ? " (changed)" : ""}</span>
         <DenButton type="button" variant="ghost" compact id={props.fields.id("conditions")}
           data-testid="standing-watch-add-condition" disabled={props.conditions.length >= 8}
           onClick={add}>Add condition</DenButton>
       </legend>
-      <Show when={multiple()}><p class="activity-hint">Any condition can trigger a run.</p></Show>
+      <Show when={multiple()}><p class="den-stage-activity-hint">Any condition can trigger a run.</p></Show>
       <For each={props.conditions.map(row => row.id)}>
         {(id, index) => {
           const row = () => props.conditions.find(item => item.id === id)!;
@@ -94,15 +94,15 @@ export function StandingWatchConditionFields(props: Props) {
           const setDays = (days: Day[]) => update({ ...row(), calendar: { days, times: row().calendar!.times } });
           const selector = (): WatchGate => ({ ...row(), kind: row().kind === "git_ref" ? "git_ref" : "file_change" });
           return (
-            <div class="activity-condition" data-testid={"standing-watch-condition-" + index()}>
+            <div class="den-stage-activity-condition" data-testid={"standing-watch-condition-" + index()}>
               <Show when={multiple()}>
-                <div class="activity-heading">
+                <div class="den-stage-activity-heading">
                   {label()}
                   <DenButton variant="ghost" compact type="button" aria-label={"Remove " + label()}
                     onClick={() => remove(id, index())}>Remove</DenButton>
                 </div>
               </Show>
-              <div class="activity-columns">
+              <div class="den-stage-activity-columns">
                 <DenField label="Kind">
                   <DenSelect id={field("kind")} aria-label={label() + " kind"} aria-describedby={description("kind")}
                     options={kinds} value={row().kind} onValueChange={switchKind} />
@@ -137,7 +137,7 @@ export function StandingWatchConditionFields(props: Props) {
                         onValueChange={v => setDays(v === "every_day" || v === "weekdays" ? [v] : [])} />
                     </DenField>
                     <Show when={preset() === "custom"}>
-                      <div class="activity-wide activity-days">
+                      <div class="den-stage-activity-wide den-stage-activity-days">
                         <For each={weekdays}>{day =>
                           <DenCheckbox checked={days().includes(day)}
                             onChange={event => setDays(event.currentTarget.checked ? [...days(), day] : days().filter(d => d !== day))}>
@@ -146,7 +146,7 @@ export function StandingWatchConditionFields(props: Props) {
                         }</For>
                       </div>
                     </Show>
-                    <DenField class="activity-wide" label="Times (HH:MM, separated by commas)">
+                    <DenField class="den-stage-activity-wide" label="Times (HH:MM, separated by commas)">
                       <DenInput id={field("times")} aria-label={label() + " calendar times"} aria-describedby={description("times")}
                         value={row().calendar?.times ?? ""}
                         onInput={event => update({ ...row(), calendar: { days: days(), times: event.currentTarget.value } })} />

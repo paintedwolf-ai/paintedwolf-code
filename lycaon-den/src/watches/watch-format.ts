@@ -166,7 +166,7 @@ export function formatActivitySpendHeader(
   );
   const count = activeList.length;
   const noun = count === 1 ? "standing watch" : "standing watches";
-  return `Up to ${formatNanoUsdShort(totalNano)} a day across ${count} ${noun}`;
+  return `Estimated limit ${formatNanoUsdShort(totalNano)} a day across ${count} ${noun}`;
 }
 
 export function formatStandingStateLabel(
@@ -188,12 +188,12 @@ export function formatStandingStateLabel(
   }
 }
 
-export function formatWatchRunStatus(status: WatchRun["status"]): string {
+export function formatWatchRunStatus(status: WatchRun["status"], reservedAt?: string): string {
   switch (status) {
     case "pending":
       return "Pending";
     case "queued":
-      return "Queued";
+      return reservedAt ? "Starting" : "Queued";
     case "running":
       return "Running";
     case "waiting_for_owner":

@@ -3,7 +3,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import type { StandingWatch, WatchRun } from "../../api/types.ts";
 import { viewerCalendarTimeFormat } from "../../time/calendar-time.ts";
 import { formatRelativeTime } from "../../time/time-copy.ts";
-import { formatWatchRunStatus } from "../../watches/watch-format.ts";
+import { formatHostWatchError, formatWatchRunStatus } from "../../watches/watch-format.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 
 type Props = {
@@ -33,58 +33,55 @@ export function StandingWatchRunHistory(props: Props) {
   }, { equals: (a, b) => a?.client === b?.client && a?.projectId === b?.projectId && a?.watchId === b?.watchId });
   type Request = NonNullable<ReturnType<typeof request>>;
   let active: Request | undefined;
-  let older: Request | undefined;
-  createEffect(request, (target) => {
+  let loading: Request | undefined;
+  const [error, setError] = createSignal<string>();
+  const load = async (target: Request, cursor?: string) => {
+    if (loading === target || active !== target) return;
+    loading = target;
+    setError(undefined);
+    setLoadingMore(true);
+    try {
+      const result = await target.client.listWatchRuns(target.projectId, target.watchId,
+        cursor ? { cursor, limit: 20 } : { limit: 20 });
+      if (active !== target) return;
+      setExtraRuns(previous => cursor ? [...previous, ...result.runs] : result.runs);
+      setNextCursor(result.next_cursor ?? null);
+    } catch (cause) {
+      if (active === target) setError(formatHostWatchError(cause));
+    } finally {
+      if (active === target) {
+        loading = undefined;
+        setLoadingMore(false);
+      }
+    }
+  };
+  const more = () => {
+    if (active) void load(active, nextCursor() ?? undefined);
+  };
+  createEffect(request, target => {
     active = target;
-    older = undefined;
+    loading = undefined;
     setExtraRuns([]);
     setNextCursor(null);
+    setError(undefined);
     setLoadingMore(false);
-    if (!target) return;
-    void target.client.listWatchRuns(target.projectId, target.watchId, { limit: 20 })
-      .then((res) => {
-        if (active !== target) return;
-        setExtraRuns(res.runs);
-        setNextCursor(res.next_cursor ?? null);
-      })
-      .catch(() => undefined);
+    if (target) void load(target);
     return () => { active = undefined; };
   });
 
   const mergedRuns = createMemo(() => {
     const byId = new Map<string, WatchRun>();
-    if (props.watch.active_run) {
-      byId.set(props.watch.active_run.run_id, props.watch.active_run);
-    }
-    for (const r of props.watch.recent_runs ?? []) {
-      if (!byId.has(r.run_id)) byId.set(r.run_id, r);
-    }
-    for (const r of extraRuns()) {
-      if (!byId.has(r.run_id)) byId.set(r.run_id, r);
+    for (const run of [props.watch.active_run, ...(props.watch.recent_runs ?? []), ...extraRuns()]) {
+      if (!run || run.watch_id !== props.watch.watch_id || run.project_id !== props.projectId) continue;
+      const prev = byId.get(run.run_id);
+      if (!prev || run.sequence > prev.sequence) byId.set(run.run_id, run);
     }
     return [...byId.values()].sort((a, b) =>
-      b.created_at.localeCompare(a.created_at),
+      Date.parse(b.created_at) - Date.parse(a.created_at) ||
+      b.created_at.replace(/Z$/, "").localeCompare(a.created_at.replace(/Z$/, "")) ||
+      b.run_id.localeCompare(a.run_id),
     );
   });
-
-  const loadOlder = async () => {
-    const cursor = nextCursor();
-    const target = active;
-    if (!cursor || !target || older === target) return;
-    older = target;
-    setLoadingMore(true);
-    try {
-      const res = await target.client.listWatchRuns(target.projectId, target.watchId, { cursor, limit: 20 });
-      if (active !== target) return;
-      setExtraRuns((prev) => [...prev, ...res.runs]);
-      setNextCursor(res.next_cursor ?? null);
-    } finally {
-      if (active === target) {
-        older = undefined;
-        setLoadingMore(false);
-      }
-    }
-  };
 
   return (
     <section
@@ -98,56 +95,58 @@ export function StandingWatchRunHistory(props: Props) {
       <Show
         when={mergedRuns().length > 0}
         fallback={
+          <Show when={!error() && !loadingMore() && request()}>
           <p
             class="text-den-caption text-den-text-muted"
             data-testid="standing-watch-history-empty"
           >
             No runs recorded yet.
           </p>
+          </Show>
         }
       >
         <ul class="flex flex-col gap-den-1-5" data-testid="standing-watch-history-list">
-          <For each={mergedRuns()}>
+          <For each={mergedRuns()} keyed={item => item.run_id}>
             {(run) => {
-              const stamp = run.ended_at ?? run.started_at ?? run.scheduled_at;
-              const stampMs = Date.parse(stamp);
+              const stamp = () => run().ended_at ?? run().started_at ?? run().scheduled_at;
+              const stampMs = () => Date.parse(stamp());
               return (
                 <li
-                  class="flex flex-wrap items-center justify-between gap-den-2 rounded-den-sm border border-den-line p-den-2 text-den-caption"
-                  data-testid={`standing-watch-history-row-${run.run_id}`}
+                  class="den-stage-activity-row den-stage-activity-row-main justify-between text-den-caption"
+                  data-testid={`standing-watch-history-row-${run().run_id}`}
                 >
                   <div class="flex flex-wrap items-center gap-den-2">
                     <span
                       class="font-medium text-den-text-primary"
-                      data-testid={`standing-watch-history-status-${run.run_id}`}
+                      data-testid={`standing-watch-history-status-${run().run_id}`}
                     >
-                      {formatWatchRunStatus(run.status)}
+                      {formatWatchRunStatus(run().status, run().reserved_at)}
                     </span>
                     <span
                       class="text-den-text-muted"
                       data-tip={
-                        Number.isNaN(stampMs)
+                        Number.isNaN(stampMs())
                           ? undefined
-                          : viewerCalendarTimeFormat().fullDateTime(stampMs)
+                          : viewerCalendarTimeFormat().fullDateTime(stampMs())
                       }
                     >
-                      {formatTime(stamp)}
+                      {formatTime(stamp())}
                     </span>
-                    <Show when={run.missed_count > 0}>
+                    <Show when={run().missed_count > 0}>
                       <span
                         class="text-den-text-muted"
-                        data-testid={`standing-watch-history-missed-${run.run_id}`}
+                        data-testid={`standing-watch-history-missed-${run().run_id}`}
                       >
-                        Missed {run.missed_count}
+                        Missed {run().missed_count}
                       </span>
                     </Show>
                   </div>
-                  <Show when={run.session_id} keyed>
+                  <Show when={run().session_id} keyed>
                     {(sid) => (
                       <DenButton
                         variant="ghost"
                         compact
-                        data-testid={`standing-watch-history-chat-${run.run_id}`}
+                        data-testid={`standing-watch-history-chat-${run().run_id}`}
                         onClick={() => props.onOpenSession(sid)}
                       >
                         Open chat
@@ -160,14 +159,21 @@ export function StandingWatchRunHistory(props: Props) {
           </For>
         </ul>
       </Show>
-      <Show when={nextCursor()}>
+      <Show when={loadingMore() && !nextCursor()}><p role="status">Loading runs…</p></Show>
+      <Show when={error()}>{message => (
+        <div>
+          <p role="alert" class="text-den-caption text-den-err">{message()}</p>
+          <DenButton variant="ghost" compact onClick={more}>Retry</DenButton>
+        </div>
+      )}</Show>
+      <Show when={nextCursor() && !error()}>
         <div>
           <DenButton
             variant="ghost"
             compact
             disabled={loadingMore()}
             data-testid="standing-watch-history-more"
-            onClick={() => void loadOlder()}
+            onClick={more}
           >
             {loadingMore() ? "Loading…" : "Load older runs"}
           </DenButton>

@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type {
   AgentWatch,
@@ -10,15 +10,18 @@ import { sessionTitle } from "../../chat/session/session-title.ts";
 import type { ProjectBackgroundChatGroup } from "../../project/project-background-store.ts";
 import { viewerCalendarTimeFormat } from "../../time/calendar-time.ts";
 import { formatRelativeTime } from "../../time/time-copy.ts";
-import { formatHostWatchError } from "../../watches/watch-format.ts";
 import {
   cancelSessionWatchAction,
 } from "../../watches/watches-actions.ts";
+import { formatWatchRunStatus } from "../../watches/watch-format.ts";
 import { createWatchProposal } from "./watch-proposal.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
 
+import type { ActivityActions } from "./activity-actions.ts";
+
 type Props = {
+  actions: ActivityActions;
   runningGroups: readonly ProjectBackgroundChatGroup[];
   liveAgentWatches: readonly AgentWatch[];
   outstandingRuns: readonly WatchRun[];
@@ -49,37 +52,6 @@ function formatPortsLabel(ports: readonly string[]): string {
 
 /** Section 2 of Activity: live background commands, agent watches, active standing-watch runs, and queued runs. */
 export function ActivityLiveSection(props: Props) {
-  const [busyWatchKey, setBusyWatchKey] = createSignal<string | null>(null);
-  const [watchErrors, setWatchErrors] = createSignal<ReadonlyMap<string, string>>(
-    new Map(),
-  );
-
-  const setWatchErr = (key: string, msg: string | null) => {
-    setWatchErrors((prev) => {
-      const next = new Map(prev);
-      if (msg) next.set(key, msg);
-      else next.delete(key);
-      return next;
-    });
-  };
-
-  const runWatchAction = async (
-    key: string,
-    fn: (c: LycaonClient) => Promise<unknown>,
-  ) => {
-    const client = props.client();
-    if (!client || busyWatchKey() === key) return;
-    setBusyWatchKey(key);
-    setWatchErr(key, null);
-    try {
-      await fn(client);
-    } catch (err) {
-      setWatchErr(key, formatHostWatchError(err));
-    } finally {
-      setBusyWatchKey(null);
-    }
-  };
-
   const activeRunBySession = createMemo(() => {
     const linked = new Map<string, WatchRun>();
     for (const run of props.outstandingRuns) {
@@ -116,15 +88,16 @@ export function ActivityLiveSection(props: Props) {
   const hasAnyLive = () =>
     sessionIds().length > 0 || ungrouped().length > 0;
 
-  const renderAgentWatchRow = (w: AgentWatch, nested: boolean) => {
+  const renderAgentWatchRow = (current: () => AgentWatch, nested: boolean) => {
+    const w = untrack(current);
     const key = `${w.session_id}:${w.handle}`;
     const draft = w.standing_draft;
     const proposal = draft && createWatchProposal(w, props.client, () => props.standingById);
-    const busy = () => busyWatchKey() === key || props.isDisconnected || Boolean(proposal?.busy());
-    const errText = () => proposal?.error() ?? watchErrors().get(key);
+    const busy = () => props.actions.busy(key) || props.isDisconnected || Boolean(proposal?.busy());
+    const errText = () => proposal?.error() ?? props.actions.error(key);
     return (
       <li
-        class={["flex flex-col gap-den-1-5 rounded-den-sm border border-den-line p-den-2", { "ml-den-4 bg-den-bg-base": nested }]}
+        class={["den-stage-activity-row", { "ml-den-4": nested }]}
         data-activity-row={`agent:${key}`}
         data-testid={`activity-agent-watch-${w.handle}`}
       >
@@ -138,7 +111,7 @@ export function ActivityLiveSection(props: Props) {
                   : `Watch · ${w.handle}`}
             </span>
             <span class="text-den-caption text-den-text-muted">
-              {proposal?.text() ?? w.condition_summary}
+              {proposal?.text() ?? current().condition_summary}
               <Show when={proposal?.failed()}>
                 <DenButton type="button" variant="link" onClick={() => proposal?.retry()}>Retry</DenButton>
               </Show>
@@ -150,14 +123,14 @@ export function ActivityLiveSection(props: Props) {
               when={draft != null}
               fallback={
                 <>
-                  <Show when={w.keepable}>
+                  <Show when={current().keepable}>
                     <DenButton
                       variant="secondary"
                       compact
                       disabled={busy()}
                       data-activity-action="watch-keep"
                       data-testid={`activity-watch-keep-${w.handle}`}
-                      onClick={() => props.onPrefillFromAgentWatch(w)}
+                      onClick={() => props.onPrefillFromAgentWatch(current())}
                     >
                       Keep
                     </DenButton>
@@ -168,7 +141,7 @@ export function ActivityLiveSection(props: Props) {
                     disabled={busy()}
                     data-testid={`activity-watch-cancel-${w.handle}`}
                     onClick={() =>
-                      void runWatchAction(key, (c) =>
+                      void props.actions.run(key, (c) =>
                         cancelSessionWatchAction(c, w.session_id, w.handle),
                       )
                     }
@@ -184,7 +157,7 @@ export function ActivityLiveSection(props: Props) {
                 disabled={busy() || proposal?.disabled()}
                 data-activity-action="proposal-keep"
                 data-testid={`activity-proposal-keep-${w.handle}`}
-                onClick={() => proposal?.review() ? props.onPrefillFromAgentWatch(w) : void proposal?.keep()}
+                onClick={() => proposal?.review() ? props.onPrefillFromAgentWatch(current()) : void props.actions.run(key, async () => proposal?.keep())}
               >
                 {proposal?.review() ? "Review changes" : "Keep"}
               </DenButton>
@@ -194,7 +167,7 @@ export function ActivityLiveSection(props: Props) {
                 disabled={busy()}
                 data-activity-action="proposal-edit"
                 data-testid={`activity-proposal-edit-${w.handle}`}
-                onClick={() => props.onPrefillFromAgentWatch(w)}
+                onClick={() => props.onPrefillFromAgentWatch(current())}
               >
                 Edit and keep
               </DenButton>
@@ -204,7 +177,7 @@ export function ActivityLiveSection(props: Props) {
                 disabled={busy()}
                 data-testid={`activity-proposal-dismiss-${w.handle}`}
                 onClick={() =>
-                  void runWatchAction(key, (c) =>
+                  void props.actions.run(key, (c) =>
                     cancelSessionWatchAction(c, w.session_id, w.handle),
                   )
                 }
@@ -244,23 +217,21 @@ export function ActivityLiveSection(props: Props) {
             class="flex flex-col gap-den-2"
             data-testid="activity-queued-runs"
           >
-            <For each={ungrouped()}>
+            <For each={ungrouped()} keyed={run => run.run_id}>
               {(run) => (
-                <li
-                  class="flex flex-wrap items-center justify-between gap-den-2 rounded-den-md border border-den-line bg-den-bg-surface p-den-2-5"
-                  data-activity-row={`run:${run.run_id}`}
-                  data-testid={`activity-queued-run-${run.run_id}`}
+                <li class="den-stage-activity-row den-stage-activity-row-main justify-between"
+                  data-activity-row={`run:${run().run_id}`}
+                  data-testid={`activity-queued-run-${run().run_id}`}
                 >
-                  <button
-                    type="button"
-                    class="den-chat-content-link text-den-body font-medium"
-                    data-activity-action="queued"
-                    onClick={() => props.onSelectStandingWatch(run.watch_id)}
-                  >
-                    {run.status === "pending" ? "Waiting to start" : run.status === "queued" && !run.reserved_at ? "Queued" : run.status === "waiting_for_owner" ? "Waiting for owner" : run.status === "running" ? "Running" : "Starting"} · {run.watch_name}
-                  </button>
+                  <Show when={props.standingById.has(run().watch_id)}
+                    fallback={<span>{formatWatchRunStatus(run().status, run().reserved_at)} · {run().watch_name}</span>}>
+                    <button type="button" class="den-chat-content-link text-den-body font-medium"
+                      data-activity-action="queued" onClick={() => props.onSelectStandingWatch(run().watch_id)}>
+                      {formatWatchRunStatus(run().status, run().reserved_at)} · {run().watch_name}
+                    </button>
+                  </Show>
                   <span class="text-den-caption text-den-text-muted">
-                    Scheduled {formatTimeLabel(run.scheduled_at)}
+                    Scheduled {formatTimeLabel(run().scheduled_at)}
                   </span>
                 </li>
               )}
@@ -302,13 +273,11 @@ export function ActivityLiveSection(props: Props) {
 
                 return (
                   <section
-                    class={["project-running-group flex flex-col gap-den-2 rounded-den-md border bg-den-bg-surface p-den-3", {
-                      "border-den-accent":
+                    class={["project-running-group den-stage-activity-row", {
+                      "bg-den-bg-surface":
                         props.highlightedSessionId === sessionId,
-                      "border-den-line":
-                        props.highlightedSessionId !== sessionId,
                     }]}
-                    ref={section} tabIndex={-1}
+                    ref={section} tabindex={-1}
                     data-activity-row={`session:${sessionId}`}
                     data-testid={`project-running-group-${sessionId}`}
                     aria-label={titleText()}
@@ -321,20 +290,21 @@ export function ActivityLiveSection(props: Props) {
                         >
                           {titleText()}
                         </h3>
-                        <Show when={activeRun()} keyed>
+                        <Show when={activeRun()}>
                           {(entry) => (
                             <button
                               type="button"
                               class="den-chat-content-link text-den-caption"
+                              disabled={!props.standingById.has(entry().watch_id)}
                               data-activity-action="live-run-watch"
                               data-testid={`activity-live-run-watch-${sessionId}`}
                               onClick={() =>
                                 props.onSelectStandingWatch(
-                                  entry.watch_id,
+                                  entry().watch_id,
                                 )
                               }
                             >
-                              Standing watch · {entry.watch_name}
+                              {formatWatchRunStatus(entry().status)} · {entry().watch_name}
                             </button>
                           )}
                         </Show>
@@ -371,17 +341,17 @@ export function ActivityLiveSection(props: Props) {
                               <ShowLatest when={proc()}>
                                 {(item) => (
                                   <li
-                                    class="project-running-row flex flex-col gap-den-1-5 rounded-den-sm border border-den-line p-den-2-5"
+                                    class="project-running-row den-stage-activity-row"
                                     data-testid={`project-running-row-${processId}`}
                                   >
-                                    <div class="flex items-start justify-between gap-den-3">
+                                    <div class="den-stage-activity-row-main justify-between">
                                       <code
                                         class="project-running-row__command font-mono text-den-body text-den-text-primary break-all"
                                         data-testid={`project-running-command-${processId}`}
                                       >
                                         {item().command}
                                       </code>
-                                      <div class="project-running-row__actions flex shrink-0 items-center gap-den-2">
+                                      <div class="project-running-row__actions den-stage-activity-row-actions">
                                         <DenButton
                                           variant="ghost"
                                           compact
@@ -455,7 +425,7 @@ export function ActivityLiveSection(props: Props) {
                                   </li>
                                 )}
                               </ShowLatest>
-                              <For each={derived()}>
+                              <For each={derived()} keyed={watch => watch.handle}>
                                 {(dw) => renderAgentWatchRow(dw, true)}
                               </For>
                             </>
@@ -463,7 +433,7 @@ export function ActivityLiveSection(props: Props) {
                         }}
                       </For>
 
-                      <For each={standaloneWatches()}>
+                      <For each={standaloneWatches()} keyed={watch => watch.handle}>
                         {(sw) => renderAgentWatchRow(sw, false)}
                       </For>
                     </ul>

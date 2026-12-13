@@ -14,7 +14,7 @@ function summary(seed: StandingWatchEditorSeed, repeat: boolean) {
   const when = formatWatchConditionsSummary(seed.conditions, { timeZone: seed.timeZone, repeat });
   const target = seed.targetKind === "new_chat" ? "New chat each run" : "Existing chat · " + seed.targetSessionId;
   const cost = seed.allowUnpriced ? "No daily spend limit" :
-    "Up to " + formatNanoUsdShort(seed.runSpendLimitNanoUsd * seed.dailyRunCap) + " a day";
+    "Estimated limit " + formatNanoUsdShort(seed.runSpendLimitNanoUsd * seed.dailyRunCap) + " a day";
   return [when, target, cost, seed.timeZone].filter(Boolean).join(" · ");
 }
 
