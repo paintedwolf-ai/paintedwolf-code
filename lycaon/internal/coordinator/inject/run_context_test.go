@@ -163,21 +163,21 @@ func TestActiveWorkflowInjectMakesStampedFanoutActionable(t *testing.T) {
 		t.Fatalf("UnsatisfiedGateLeaves = %v, want empty for dormant phase gate", data.UnsatisfiedGateLeaves)
 	}
 
-	block := renderTestActiveWorkflow(t, runCtx, snap, nil, nil)
-	for _, want := range []string{"`task`", "`workflow_work_id`", "all_workers_idle", "Inspect the workflow runtime"} {
-		if !strings.Contains(block, want) {
-			t.Fatalf("missing %q in:\n%s", want, block)
+	withExit := renderTestActiveWorkflow(t, runCtx, snap, nil, nil)
+	for _, want := range []string{"task", "workflow_work_id", "all_workers_idle", "Inspect the workflow runtime", "phase_list_dormant_gate", "exit_dormant_gate"} {
+		if !strings.Contains(withExit, want) {
+			t.Fatalf("missing %q in:\n%s", want, withExit)
 		}
 	}
-	_, phaseExitSection, hasPhaseExit := strings.Cut(block, "### Phase exit")
-	if !hasPhaseExit {
-		t.Fatalf("missing ### Phase exit section in:\n%s", block)
+
+	snapWithoutExit := snap
+	snapWithoutExit.PhaseExit = &PhaseExitView{Kind: "proof"}
+	withoutExit := renderTestActiveWorkflow(t, runCtx, snapWithoutExit, nil, nil)
+	if !strings.Contains(withoutExit, "phase_list_dormant_gate") {
+		t.Fatalf("missing phase_list_dormant_gate without dormant exit:\n%s", withoutExit)
 	}
-	if !strings.Contains(phaseExitSection, "`exit_dormant_gate`") {
-		t.Fatalf("missing exit dormant gate in Phase exit section:\n%s", phaseExitSection)
-	}
-	if strings.Contains(phaseExitSection, "`phase_list_dormant_gate`") {
-		t.Fatalf("phase list gate leaked into Phase exit section:\n%s", phaseExitSection)
+	if strings.Contains(withoutExit, "exit_dormant_gate") {
+		t.Fatalf("unexpected exit_dormant_gate without dormant exit:\n%s", withoutExit)
 	}
 }
 
