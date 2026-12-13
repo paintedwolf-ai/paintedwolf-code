@@ -5,9 +5,11 @@ import { filesControllerFixture } from "../../test/files-controller-fixture.ts";
 import { createFilesTreeInteraction } from "./files-tree-interaction.ts";
 import { applyFilesBufferDraft } from "../documents/project-files-buffer-io.ts";
 import { resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
-import { recordChatLocations, refreshChatLocations } from "../source/chat-locations.ts";
+import { chatLocation, chatLocationsStatus, recordChatLocations, refreshChatLocations } from "../source/chat-locations.ts";
 import { recordOutsideRoot } from "../source/outside-namespace.ts";
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
+import { createFilesTreeSource } from "./files-tree-source.ts";
+import { TREE_ROOTS, treeViewFixture } from "../../test/source-tree-view-fixture.ts";
 import type { FilesTreeHandle } from "./files-tree-context.ts";
 const history = vi.hoisted(() => ({ noteLifecycleChange: vi.fn(), refreshSourceHistory: vi.fn().mockResolvedValue(undefined), runSourceHistory: vi.fn(), reportHistoryFailure: vi.fn() }));
 vi.mock("../history/project-files-history.ts", () => ({ createSourceHistoryCommands: () => history }));
@@ -206,4 +208,82 @@ it("waits for chat-owned outside locations, ignores stale/other-chat responses, 
   recordChatLocations(f.projectId, [locA], { chatId: "chat-A", settled: true });
   flush();
   expect(f.tree.revealPath).not.toHaveBeenCalled();
+});
+
+it("cancels a pending outside reveal when a select_chat refresh fails without replaying on recovery or clearing unrelated tree state", async () => {
+  const f = fixture("chat-A");
+  const rootId = "outside";
+  const path = "home/me/notes/today.txt";
+  const locA = {
+    id: "loc-A", root_id: rootId, session_id: "chat-A", kind: "folder" as const,
+    anchor: "home/me/notes", path: "/home/me/notes", label: "notes", hidden: false, available: true,
+  };
+  recordOutsideRoot(f.projectId, rootId);
+  f.setSettled(true);
+
+  const treeFixture = treeViewFixture();
+  treeFixture.outside([locA]);
+  let failSelectChat = false;
+  treeFixture.update((command) => {
+    if (command.kind === "select_chat" && failSelectChat) {
+      throw new Error("select_chat refresh failed");
+    }
+  });
+
+  createRoot((dispose) => {
+    disposers.push(dispose);
+    createFilesTreeSource(
+      {
+        projectId: f.projectId,
+        workspaceId: "ws-failed-refresh",
+        roots: TREE_ROOTS,
+        client: treeFixture.client,
+        chatId: "chat-A",
+        activeFile: null,
+      },
+      {
+        navElement: () => undefined,
+        surfaceLive: () => true,
+        restoration: { pendingScroll: undefined, activeReveal: null },
+        virtualViewportHeight: () => 300,
+        virtualScrollTop: () => 0,
+        setVirtualScrollTop: vi.fn(),
+        setDirStates: vi.fn(),
+        presentedTree: () => ({ workspace: "ws-failed-refresh", presentation: undefined }),
+        navigationAim: () => null,
+        hasNewReaderNavigation: () => false,
+        cancelFocusNavigation: vi.fn(),
+        revealTreePath: vi.fn().mockResolvedValue(true),
+      },
+    );
+  });
+
+  await vi.waitFor(() => {
+    expect(chatLocationsStatus(f.projectId, "chat-A")).toBe("ready");
+    expect(chatLocation(f.projectId, "loc-A")?.id).toBe("loc-A");
+  });
+
+  // Invalidate locations and fail the select_chat refresh while a reveal for the previously matching path is pending.
+  failSelectChat = true;
+  refreshChatLocations(f.projectId);
+  f.interaction.revealInTree(rootId, path, false);
+  flush();
+
+  await vi.waitFor(() => expect(chatLocationsStatus(f.projectId, "chat-A")).toBe("failed"));
+  flush();
+  expect(f.tree.revealPath).not.toHaveBeenCalled();
+  // Unrelated tree state remains intact.
+  expect(chatLocation(f.projectId, "loc-A")?.id).toBe("loc-A");
+
+  // Later recovery succeeds: the cancelled reveal must NOT replay.
+  failSelectChat = false;
+  refreshChatLocations(f.projectId);
+  await vi.waitFor(() => expect(chatLocationsStatus(f.projectId, "chat-A")).toBe("ready"));
+  flush();
+  expect(f.tree.revealPath).not.toHaveBeenCalled();
+
+  // A fresh reveal after recovery works normally.
+  f.interaction.revealInTree(rootId, path, false);
+  flush();
+  expect(f.tree.revealPath).toHaveBeenCalledExactlyOnceWith("loc-A", "today.txt", false);
 });

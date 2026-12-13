@@ -106,23 +106,25 @@ export function createFilesTreeSource(props: SourceProps, deps: {
 
   function observeSession() {
     const [chatSyncPending, setChatSyncPending] = createSignal(false);
+    const [chatSyncFailed, setChatSyncFailed] = createSignal(false);
     let chatSyncSeq = 0;
     createEffect(() => {
       viewVersion();
       const current = state();
       const chat = props.chatId;
-      const failed = current?.state === "failed" || Boolean(sourceView()?.error());
-      const settled = !chat || failed || (!chatSyncPending() && current?.intent.chat_id === chat);
+      const failed = current?.state === "failed" || Boolean(sourceView()?.error()) || chatSyncFailed();
+      const settled = !failed && (!chat || (!chatSyncPending() && current?.intent.chat_id === chat));
       return {
         project: props.projectId,
         chat,
+        failed,
         settled,
         locations: current?.intent.chat_id === chat ? current?.outside_locations ?? [] : [],
         workers: current?.intent.chat_id === chat ? current?.worker_workspaces ?? [] : [],
       };
-    }, ({ project, chat, settled, locations, workers }) => {
+    }, ({ project, chat, failed, settled, locations, workers }) => {
       untrack(() => {
-        recordChatLocations(project, locations, { chatId: chat, settled });
+        recordChatLocations(project, locations, { chatId: chat, settled, failed });
         recordWorkerWorkspaces(project, workers);
       });
     });
@@ -248,6 +250,7 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       const abort = new AbortController();
       const syncToken = ++chatSyncSeq;
       setChatSyncPending(true);
+      setChatSyncFailed(false);
       untrack(() => {
         void view.open().then(current => {
           if (abort.signal.aborted) return;
@@ -255,7 +258,9 @@ export function createFilesTreeSource(props: SourceProps, deps: {
           if (current.intent.chat_id === chat && (!refresh || !chat)) return;
           return view.command({ kind: "select_chat", chat_id: chat }, undefined, abort.signal);
         }).catch(error => {
-          if (!abort.signal.aborted) reportTreeError(error);
+          if (abort.signal.aborted) return;
+          if (chatSyncSeq === syncToken) setChatSyncFailed(true);
+          reportTreeError(error);
         }).finally(() => {
           if (chatSyncSeq === syncToken) setChatSyncPending(false);
         });

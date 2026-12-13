@@ -1,7 +1,7 @@
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import type { ProjectFilesViewProps } from "../components/project-files-view-props.ts";
-import { chatLocation, chatLocationsSettled, locationRowPath, treeAddress } from "../source/chat-locations.ts";
+import { chatLocation, chatLocationsStatus, locationRowPath, treeAddress } from "../source/chat-locations.ts";
 import { isOutsideRoot, OUTSIDE_ROOT_LABEL, outsideRootId } from "../source/outside-namespace.ts";
 import { createFileContextActions, createFilePathIntents } from "../commands/file-context-actions.ts";
 import { createFilesSelection } from "../tree/files-selection.ts";
@@ -193,8 +193,12 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
     if (request.workspaceKey) {
       return { request, address: { rootId: request.rootId, path: request.path }, active: true };
     }
-    if (isOutsideRoot(projectId, request.rootId) && !chatLocationsSettled(projectId, chatId)) {
-      return;
+    if (isOutsideRoot(projectId, request.rootId)) {
+      const status = chatLocationsStatus(projectId, chatId);
+      if (status === "pending") return;
+      if (status === "failed") {
+        return { request, address: undefined, active: false };
+      }
     }
     const address = treeAddress(projectId, outsideRootId(projectId), request.rootId, request.path);
     return { request, address, active: true };

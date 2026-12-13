@@ -151,7 +151,7 @@ describe("SourcePathLink", () => {
     expect(publish).toHaveBeenCalledOnce();
     expect(publish).toHaveBeenCalledWith(expect.objectContaining({
       code: "source_path_outside_roots",
-      title: "Folder is not attached",
+      title: "Path is outside this project",
       message: "@missing/file.ts is outside the attached project folders. Attach its folder to this project to open it here.",
     }));
   });
