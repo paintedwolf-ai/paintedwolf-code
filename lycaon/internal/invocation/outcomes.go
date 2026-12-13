@@ -237,6 +237,13 @@ func (s *OutcomeStore) SettleWithOutcome(
 	if err := rec.Tuple.Validate(); err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(rec.AttributionJSON) == "" && isOutputView(rec.Tuple.ViewName) && strings.TrimSpace(rec.Tuple.TargetHandle) != "" {
+		attrJSON, err := marshalTargetAttribution(rec.Tuple.ViewName, rec.Tuple.TargetHandle)
+		if err != nil {
+			return nil, err
+		}
+		rec.AttributionJSON = attrJSON
+	}
 	if violation := validateSettlement(settlement); violation != nil {
 		return nil, recorder.refuseSettlement(ctx, rec.Tuple.ReceiptID, settlement.Invoked, violation)
 	}
@@ -478,6 +485,13 @@ func (s *OutcomeStore) CompleteHeldOutcome(
 	}
 	if strings.TrimSpace(rec.HeldHandle) == "" {
 		return fmt.Errorf("held handle is required")
+	}
+	if strings.TrimSpace(rec.AttributionJSON) == "" && isOutputView(rec.Tuple.ViewName) && strings.TrimSpace(rec.Tuple.TargetHandle) != "" {
+		attrJSON, err := marshalTargetAttribution(rec.Tuple.ViewName, rec.Tuple.TargetHandle)
+		if err != nil {
+			return err
+		}
+		rec.AttributionJSON = attrJSON
 	}
 	rec.HeldState = "settled"
 	releasePub := bloblifecycle.AcquirePublication(s.dataDir)

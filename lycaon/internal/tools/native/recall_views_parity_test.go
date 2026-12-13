@@ -1503,8 +1503,9 @@ func runRealPTYAsyncSettlementAndReplayA7(
 	// Do not emit unread output before blocking on read so the live PTY has 0
 	// unread bytes when terminal_read/recall(terminal.output) start; otherwise
 	// ReadPTY's idle_ms timer would start immediately on pre-existing output
-	// before terminal_send delivers input.
-	body := "#!/bin/sh\nIFS= read -r _\nprintf 'ASYNC_PTY_READY\\n'\n"
+	// before terminal_send delivers input. Block again after printing
+	// ASYNC_PTY_READY so both readers settle deterministically while live.
+	body := "#!/bin/sh\nIFS= read -r _\nprintf 'ASYNC_PTY_READY\\n'\nIFS= read -r _\n"
 	testutil.FailErr(t, "write async pty script", os.WriteFile(script, []byte(body), 0o755))
 
 	openPTY := func(c context.Context, tc tools.ToolContext) terminal.OpenResult {
@@ -1630,7 +1631,7 @@ func runRealPTYAsyncSettlementAndReplayA7(
 	if legRes.StartCursor != 0 || recRes.StartCursor != 0 || legRes.NextCursor == 0 || recRes.NextCursor == 0 {
 		t.Fatalf("unexpected settled PTY cursors: leg=(%d->%d) rec=(%d->%d)", legRes.StartCursor, legRes.NextCursor, recRes.StartCursor, recRes.NextCursor)
 	}
-	if !strings.Contains(legRes.Text, "ASYNC_PTY_READY") || !strings.Contains(recRes.Text, "ASYNC_PTY_READY") || legRes.Running || recRes.Running {
+	if !strings.Contains(legRes.Text, "ASYNC_PTY_READY") || !strings.Contains(recRes.Text, "ASYNC_PTY_READY") || !legRes.Running || !recRes.Running {
 		t.Fatalf("unexpected settled PTY output/state: leg=%+v rec=%+v", legRes, recRes)
 	}
 

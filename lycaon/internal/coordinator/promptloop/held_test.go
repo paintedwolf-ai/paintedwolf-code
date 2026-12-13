@@ -278,7 +278,7 @@ func runJobOutputSettlementRecoveryA7(
 	hJob, err := bg.StartProgram(ctx, bgprocess.ProgramJobSpec{
 		SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID,
 		CommandLine: "prod-recovery-job", OriginTool: "command", ToolCallID: "orig-job",
-		History: &bgprocess.ProgramHistory{Report: confine.Report{Confined: true}},
+		History: bgprocess.ProgramHistory{Report: confine.Report{Confined: true}},
 		Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
 			_, _ = io.WriteString(stdout, "job-recovery-body\n")
 			return bgprocess.ProgramJobResult{
