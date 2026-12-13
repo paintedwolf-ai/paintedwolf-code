@@ -11533,6 +11533,7 @@ export interface components {
             time_zone?: string;
             /** Format: int64 */
             delay_ms?: number;
+            /** @description A local wall minute in the watch time zone or an RFC 3339 instant with an explicit offset. */
             at?: string;
             /** Format: int64 */
             every_minutes?: number;

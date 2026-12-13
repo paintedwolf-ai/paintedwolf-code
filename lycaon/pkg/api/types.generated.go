@@ -12622,14 +12622,15 @@ func (v WatchCalendarSchedule) MarshalJSON() ([]byte, error) {
 
 // WatchCondition
 type WatchCondition struct {
-	Kind         string                 `json:"kind"`
-	ProcessID    string                 `json:"process_id,omitempty"`
-	Cursor       int64                  `json:"cursor,omitempty"`
-	URL          string                 `json:"url,omitempty"`
-	Host         string                 `json:"host,omitempty"`
-	Port         int                    `json:"port,omitempty"`
-	TimeZone     string                 `json:"time_zone,omitempty"`
-	DelayMs      *int64                 `json:"delay_ms,omitempty"`
+	Kind      string `json:"kind"`
+	ProcessID string `json:"process_id,omitempty"`
+	Cursor    int64  `json:"cursor,omitempty"`
+	URL       string `json:"url,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	TimeZone  string `json:"time_zone,omitempty"`
+	DelayMs   *int64 `json:"delay_ms,omitempty"`
+	// A local wall minute in the watch time zone or an RFC 3339 instant with an explicit offset.
 	At           string                 `json:"at,omitempty"`
 	EveryMinutes *int64                 `json:"every_minutes,omitempty"`
 	Calendar     *WatchCalendarSchedule `json:"calendar,omitempty"`

@@ -154,3 +154,33 @@ func TestWW07ExecutionChoiceAtAdmission(t *testing.T) {
 		t.Fatalf("existing chat retained overrides: %+v", chat)
 	}
 }
+
+func TestWW07KeptDelayPreservesLaterFoldInstant(t *testing.T) {
+	ctx := t.Context()
+	// 01:00:15 PDT plus 89 minutes reaches 01:29:15 PST on the repeated hour.
+	now := time.Date(2026, 11, 1, 8, 0, 15, 0, time.UTC)
+	h := newWW07StandingHarness(t, now)
+	source, err := h.store.Register(ctx, RegisterRequest{
+		Owner:      Owner{SessionID: "chat-1", ProjectID: h.projectID},
+		Standing:   &StandingDraft{Name: "Fold", Prompt: "Check"},
+		Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: (89 * time.Minute).Milliseconds()}},
+	})
+	testutil.FailErr(t, "register relative timer", err)
+	sw, _, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", source.Handle, StandingWatchInput{TimeZone: "America/Los_Angeles"}, 0)
+	testutil.FailErr(t, "keep later instant", err)
+	next, err := PreviewStandingSchedule(sw.Conditions, sw.TimeZone, sw.IntervalAnchor, now, 1)
+	testutil.FailErr(t, "preview fold", err)
+	if len(next) != 1 || !next[0].Equal(time.Date(2026, 11, 1, 9, 30, 0, 0, time.UTC)) {
+		t.Fatalf("wrong fold: %+v, %+v", next, sw.Conditions)
+	}
+	if _, err = h.engine.Update(ctx, h.ownerID, h.projectID, sw.WatchID, sw.Revision, StandingWatchPatch{
+		Conditions: []awaitstore.Condition{{Kind: "timer", At: "2026-11-02T09:00", TimeZone: "Europe/Paris"}},
+	}); err == nil {
+		t.Fatal("per-condition zone overrode watch zone")
+	}
+	edited, err := h.engine.Update(ctx, h.ownerID, h.projectID, sw.WatchID, sw.Revision, StandingWatchPatch{TimeZone: new("Asia/Tokyo")})
+	testutil.FailErr(t, "change time zone", err)
+	if edited.Conditions[0].TimeZone != "Asia/Tokyo" || edited.TimeZone != "Asia/Tokyo" || edited.Conditions[0].At != sw.Conditions[0].At {
+		t.Fatalf("zone change: %+v", edited)
+	}
+}

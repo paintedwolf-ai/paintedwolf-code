@@ -307,19 +307,16 @@ func ConvertAgentTimerForStanding(cond awaitstore.Condition, repeat bool, anchor
 		out.EveryMinutes = mins
 		return out
 	}
-	loc, err := loadConditionLocation(timeZone)
-	if err != nil || loc == nil {
-		loc = time.UTC
-	}
 	due := anchor.Add(time.Duration(cond.DelayMS) * time.Millisecond)
 	if minDue := now.Add(time.Minute); due.Before(minDue) {
 		due = minDue
 	}
-	localDue := due.In(loc).Truncate(time.Minute)
-	if due.In(loc).After(localDue) {
-		localDue = localDue.Add(time.Minute)
+	// A wall-clock minute can name two different instants during a fall-back.
+	rounded := due.UTC().Truncate(time.Minute)
+	if due.After(rounded) {
+		rounded = rounded.Add(time.Minute)
 	}
-	out.At = localDue.Format("2006-01-02T15:04")
+	out.At = rounded.Format(time.RFC3339)
 	if strings.TrimSpace(timeZone) != "" {
 		out.TimeZone = strings.TrimSpace(timeZone)
 	} else {

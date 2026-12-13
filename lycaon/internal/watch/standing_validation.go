@@ -182,6 +182,9 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 func validateStandingCondition(prefix string, c awaitstore.Condition, auth Authority, defaultTZ string, defaultLoc *time.Location, now time.Time) (awaitstore.Condition, error) {
 	switch strings.TrimSpace(c.Kind) {
 	case "timer":
+		if tz := strings.TrimSpace(c.TimeZone); tz != "" && tz != defaultTZ {
+			return awaitstore.Condition{}, invalidField(prefix+".time_zone", "choose one time zone for the standing watch")
+		}
 		if c.DelayMS != 0 {
 			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".delay_ms", Message: "standing watch timers use every_minutes, at, or calendar"}
 		}
@@ -197,19 +200,9 @@ func validateStandingCondition(prefix string, c awaitstore.Condition, auth Autho
 			out.EveryMinutes = c.EveryMinutes
 			return out, nil
 		}
-		tz, loc := strings.TrimSpace(c.TimeZone), defaultLoc
-		if tz != "" {
-			loaded, err := time.LoadLocation(tz)
-			if err != nil {
-				return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".time_zone", Message: "time_zone must be a valid IANA zone"}
-			}
-			loc = loaded
-		} else {
-			tz = defaultTZ
-		}
-		out.TimeZone = tz
+		out.TimeZone = defaultTZ
 		if strings.TrimSpace(c.At) != "" {
-			atInstant, err := resolveTimerAtInstant(strings.TrimSpace(c.At), loc)
+			atInstant, err := resolveTimerAtInstant(strings.TrimSpace(c.At), defaultLoc)
 			if err != nil {
 				return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".at", Message: "at must be YYYY-MM-DDTHH:MM or RFC 3339"}
 			}
