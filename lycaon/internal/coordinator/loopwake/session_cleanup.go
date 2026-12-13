@@ -84,6 +84,9 @@ func (l *Nudges) ForgetSession(sessionID string) {
 	})
 }
 func (l *Waits) ForgetSession(ctx context.Context, sessionID string) {
+	if cr := l.cacheRefreshManager(); cr != nil {
+		cr.CancelSession(strings.TrimSpace(sessionID))
+	}
 	for {
 		value, ok := l.sleep.LoadAndDelete(sessionID)
 		if !ok {

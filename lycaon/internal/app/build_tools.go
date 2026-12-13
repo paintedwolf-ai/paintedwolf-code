@@ -115,6 +115,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 	if err := b.wireWaitRecovery(subscriptions, waitStore); err != nil {
 		return err
 	}
+	b.wireCacheRefresh()
 
 	if err := boot.ValidateServeWiring(boot.ServeWiring{
 		PostureRegistry: b.agents.Postures,

@@ -44,8 +44,11 @@ type RequestDebug struct {
 // why a cutoff moved since the previous request, empty when none did.
 type HistoryCutFacts struct {
 	Generation                                int
+	CoveredThroughOrd                         int64
+	CoveredThroughID                          string
 	TailOrd, WorkingSetOrd, FitOrd, BodiesOrd int64
 	Change                                    string
+	Omissions                                 []HistoryOmissionInterval
 }
 
 // CommandGuidanceDebug records the command guidance templates/partials/units
@@ -53,6 +56,16 @@ type HistoryCutFacts struct {
 type CommandGuidanceDebug struct {
 	Templates []string       `json:"templates,omitempty"`
 	Facts     map[string]any `json:"facts,omitempty"`
+}
+
+// DispatchPurposeRefresh names the explicit non-generating prompt-cache
+// refresh dispatch purpose (direct Claude Messages max_tokens=0).
+const DispatchPurposeRefresh = "refresh"
+
+// IsCacheRefresh reports whether this request is a non-generating prompt-cache
+// refresh dispatch.
+func (r CompletionRequest) IsCacheRefresh() bool {
+	return strings.EqualFold(strings.TrimSpace(r.Debug.Purpose), DispatchPurposeRefresh)
 }
 
 // RequestComposition says who composed a provider request.
@@ -97,6 +110,9 @@ type CompletionRequest struct {
 	ThinkingOverride      *ThinkingOverride                     `json:"-" yaml:"-"`
 	ThinkingOverrideStyle modelinfo.ThinkStyle                  `json:"-" yaml:"-"`
 	ControlCapture        *RequestControlCapture                `json:"-" yaml:"-"`
+	// Provenance carries the transient assembly-to-wire source side-table and
+	// scoped change receipts; never serialized onto the provider wire.
+	Provenance *PromptProvenance `json:"-" yaml:"-"`
 	// Urgency orders this request against others for shared local compute.
 	Urgency       RequestUrgency `json:"-" yaml:"-"`
 	sourceCapture *SourceRequestCapture
