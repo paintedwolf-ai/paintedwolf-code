@@ -32,11 +32,10 @@ The Nix flake also provides Linux development shells (`nix develop`). Nix builds
 
 On Linux hosts with `kernel.apparmor_restrict_unprivileged_userns = 1`
 (unchecked by `setup-dev`), installed packages ship `painted-wolf-code`
-([security](security.md)); confined tests require loading the static
+([security](security.md)), keeping the sysctl intact. The static
 [verification profile](../.github/actions/setup-verification/apparmor-verification-userns)
-for test paths plus the generated sidecar rules in
-[`action.yml`](../.github/actions/setup-verification/action.yml), keeping the
-sysctl intact.
+covers compiled test binaries; [`action.yml`](../.github/actions/setup-verification/action.yml)
+generates additional rules for development sidecars.
 
 ## First-time setup
 
