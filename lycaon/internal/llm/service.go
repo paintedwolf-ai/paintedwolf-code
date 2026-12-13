@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	providercredentials "github.com/lycaon/lycaon/internal/llm/credentials"
@@ -30,12 +31,15 @@ type Service struct {
 	// Utility shares slot health, single-flight, and service budgets.
 	Utility *UtilityPlane
 	// CacheRefresh coordinates bounded proactive prompt-cache refresh during eligible host waits.
-	CacheRefresh         *cacherefresh.Manager
-	cacheRefreshSlots    *spareSlotTracker
-	cacheRefreshDone     <-chan struct{}
-	cacheRefreshRates    func(providerID, model string) cacherefresh.RateSpec
-	cacheRefreshScope    func(sessionID, agentID string) cacherefresh.ScopeFingerprint
-	cacheRefreshStanding map[string]standingSplitRecord
+	CacheRefresh          *cacherefresh.Manager
+	cacheRefreshMu        sync.Mutex
+	cacheRefreshSlots     *spareSlotTracker
+	cacheRefreshDone      <-chan struct{}
+	cacheRefreshRates     func(providerID, model string) cacherefresh.RateSpec
+	cacheRefreshScope     func(sessionID, agentID string) cacherefresh.ScopeFingerprint
+	cacheRefreshStanding  map[string]standingSplitRecord
+	cacheRefreshRoutes    map[string]foregroundRouteRecord
+	cacheRefreshPolicyRev atomic.Uint64
 	// Capacity is the coordinator/worker overload plane.
 	Capacity *CapacityGate
 	// Refusals records pairs a host declined to serve.
@@ -108,11 +112,13 @@ func (s *Service) ResetPlanes() {
 		s.Utility.Reset()
 	}
 	s.Refusals.Reset()
+	s.cacheRefreshPolicyRev.Add(1)
 	if s.CacheRefresh != nil {
 		s.CacheRefresh.InvalidateAll("service_planes_reset")
-		s.mutationMu.Lock()
+		s.cacheRefreshMu.Lock()
 		clear(s.cacheRefreshStanding)
-		s.mutationMu.Unlock()
+		clear(s.cacheRefreshRoutes)
+		s.cacheRefreshMu.Unlock()
 	}
 	if s.Capacity != nil {
 		if s.Catalog != nil {

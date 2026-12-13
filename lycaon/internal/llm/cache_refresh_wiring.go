@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,66 @@ type standingSplitRecord struct {
 	scope          cacherefresh.ScopeFingerprint
 	standingTTL    time.Duration
 	tokens         int
+}
+
+type foregroundRouteRecord struct {
+	providerID string
+	model      string
+	cacheMode  string
+	controls   string
+}
+
+func foregroundControlsKey(ov *modelcall.ThinkingOverride) string {
+	if ov == nil {
+		return ""
+	}
+	raw, err := json.Marshal(ov)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+// LiveScope computes the live ScopeFingerprint for (sessionID, agentID) from the
+// originating foreground route verified against live Catalog, Registry generation,
+// and Service policy revision.
+func (s *Service) LiveScope(sessionID, agentID string) cacherefresh.ScopeFingerprint {
+	if s == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(agentID) == "" {
+		return cacherefresh.ScopeFingerprint{}
+	}
+	s.cacheRefreshMu.Lock()
+	rec, ok := s.cacheRefreshRoutes[sessionID+"|"+agentID]
+	s.cacheRefreshMu.Unlock()
+	if !ok || rec.providerID == "" || rec.model == "" {
+		return cacherefresh.ScopeFingerprint{}
+	}
+	var route, trust string
+	if s.Catalog != nil {
+		entry, exists := s.Catalog.Get(rec.providerID)
+		if !exists {
+			return cacherefresh.ScopeFingerprint{}
+		}
+		route = strings.TrimSpace(entry.BaseURL)
+		trust = strings.TrimSpace(entry.SecretScreenTrust)
+	}
+	var gen uint64
+	if s.Registry != nil {
+		g, exists := s.Registry.ProviderGeneration(rec.providerID)
+		if !exists {
+			return cacherefresh.ScopeFingerprint{}
+		}
+		gen = g
+	}
+	return cacherefresh.ScopeFingerprint{
+		ProviderID:     rec.providerID,
+		Model:          rec.model,
+		CacheNamespace: rec.providerID + "|" + rec.model + "|" + rec.cacheMode,
+		Route:          route,
+		Credential:     fmt.Sprintf("gen:%d|trust:%s", gen, trust),
+		Policy:         fmt.Sprintf("rev:%d", s.cacheRefreshPolicyRev.Load()),
+		Controls:       rec.controls,
+		Lineage:        sessionID,
+	}
 }
 
 func standingPrefixDigest(req modelcall.CompletionRequest) ([sha256.Size]byte, bool) {
@@ -173,16 +234,17 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 			return s.Registry.rawProvider(providerID)
 		}
 	}
+	currentScope := cfg.CurrentScope
+	if currentScope == nil {
+		currentScope = s.LiveScope
+	}
 	screenFn := cfg.Screen
 	if screenFn == nil {
 		screenFn = func(ctx context.Context, req modelcall.CompletionRequest) error {
 			if s.Registry == nil || s.Registry.outboundScreen() == nil {
 				return errRefreshScreenUnavailable
 			}
-			if cfg.CurrentScope == nil {
-				return errRefreshScreenUnavailable
-			}
-			scope := cfg.CurrentScope(req.Debug.SessionID, foregroundAgentKey(req))
+			scope := currentScope(req.Debug.SessionID, foregroundAgentKey(req))
 			dest := s.resolveScreenDestination(scope.ProviderID)
 			screened, err := s.Registry.ScreenOutbound(ctx, dest, req)
 			if err != nil {
@@ -205,17 +267,14 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 		HandoffTTL:      cfg.HandoffTTL,
 		Horizon:         cfg.Horizon,
 		LeadTime:        cfg.LeadTime,
-		CurrentScope:    cfg.CurrentScope,
+		CurrentScope:    currentScope,
 		SpendSettings:   cfg.SpendSettings,
 		ReserveHeadroom: cfg.ReserveHeadroom,
 		Ledger:          cfg.Ledger,
 		Tracker:         cfg.Tracker,
 		Screen:          screenFn,
 		CheckEligibility: func(req modelcall.CompletionRequest) (bool, string) {
-			if cfg.CurrentScope == nil {
-				return false, "scope_unavailable"
-			}
-			scope := cfg.CurrentScope(req.Debug.SessionID, foregroundAgentKey(req))
+			scope := currentScope(req.Debug.SessionID, foregroundAgentKey(req))
 			if s.Refusals != nil && scope.ProviderID != "" {
 				if _, refused := s.Refusals.Refused(scope.ProviderID, req.Model); refused {
 					return false, "model_refused"
@@ -231,10 +290,7 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 			return anthropic.CheckRefreshEligibility(req, p.Profile().PromptCache)
 		},
 		ValidateWirePayload: func(req modelcall.CompletionRequest) (int, error) {
-			if cfg.CurrentScope == nil {
-				return 0, context.Canceled
-			}
-			scope := cfg.CurrentScope(req.Debug.SessionID, foregroundAgentKey(req))
+			scope := currentScope(req.Debug.SessionID, foregroundAgentKey(req))
 			p, err := resolveProvider(scope.ProviderID)
 			if err != nil || p == nil {
 				return 0, err
@@ -246,11 +302,11 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 			}
 			return v.PreparedWireBytes(req)
 		},
-		TryAdmit: func(ctx context.Context, providerID string) (func(), bool) {
+		TryAdmit: func(ctx context.Context, providerID, model string) (func(), bool) {
 			if ctx.Err() != nil {
 				return nil, false
 			}
-			if s.Capacity != nil && s.Capacity.InCooldown(providerID, "") {
+			if s.Capacity != nil && (s.Capacity.InCooldown(providerID, model) || s.Capacity.InCooldown(providerID, "")) {
 				return nil, false
 			}
 			capKey := providerID
@@ -262,10 +318,7 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 			return slots.tryAcquireRefresh(capKey)
 		},
 		Dispatch: func(ctx context.Context, req modelcall.CompletionRequest) cacherefresh.DispatchResult {
-			if cfg.CurrentScope == nil {
-				return cacherefresh.DispatchResult{Accepted: false, Err: context.Canceled}
-			}
-			scope := cfg.CurrentScope(req.Debug.SessionID, foregroundAgentKey(req))
+			scope := currentScope(req.Debug.SessionID, foregroundAgentKey(req))
 			p, err := resolveProvider(scope.ProviderID)
 			if err != nil || p == nil {
 				return cacherefresh.DispatchResult{Accepted: false, Err: err}
@@ -288,14 +341,15 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 		},
 	}
 	mgr := cacherefresh.NewManager(cfg.Clock, hooks)
-	s.mutationMu.Lock()
+	s.cacheRefreshMu.Lock()
 	s.CacheRefresh = mgr
 	s.cacheRefreshSlots = slots
 	s.cacheRefreshRates = cfg.RatesFor
-	s.cacheRefreshScope = cfg.CurrentScope
+	s.cacheRefreshScope = currentScope
 	s.cacheRefreshStanding = make(map[string]standingSplitRecord)
+	s.cacheRefreshRoutes = make(map[string]foregroundRouteRecord)
 	s.cacheRefreshDone = mgr.StartScheduler(ctx, cfg.TickCh)
-	s.mutationMu.Unlock()
+	s.cacheRefreshMu.Unlock()
 	if s.Registry != nil {
 		s.Registry.SetForegroundDecorator(s.WrapForegroundProvider)
 	}
@@ -355,8 +409,11 @@ func (p *cacheRefreshForegroundProvider) Complete(ctx context.Context, req model
 		defer release()
 	}
 	started := time.Now().UTC()
+	if p.service.CacheRefresh != nil {
+		started = p.service.CacheRefresh.Now()
+	}
 	if p.service.CacheRefresh != nil && !req.IsCacheRefresh() {
-		p.service.CacheRefresh.NoteForegroundResume(req.Debug.SessionID, foregroundAgentKey(req))
+		p.service.CacheRefresh.CancelForForeground(req.Debug.SessionID, foregroundAgentKey(req))
 	}
 	comp, err := p.inner.Complete(ctx, req)
 	if err == nil && comp != nil && !req.IsCacheRefresh() {
@@ -375,8 +432,11 @@ func (p *cacheRefreshForegroundProvider) Stream(ctx context.Context, req modelca
 		release = p.service.cacheRefreshSlots.enterForeground(capKey)
 	}
 	started := time.Now().UTC()
+	if p.service.CacheRefresh != nil {
+		started = p.service.CacheRefresh.Now()
+	}
 	if p.service.CacheRefresh != nil && !req.IsCacheRefresh() {
-		p.service.CacheRefresh.NoteForegroundResume(req.Debug.SessionID, foregroundAgentKey(req))
+		p.service.CacheRefresh.CancelForForeground(req.Debug.SessionID, foregroundAgentKey(req))
 	}
 	ch, err := p.inner.Stream(ctx, req)
 	if err != nil || req.IsCacheRefresh() || p.service.CacheRefresh == nil {
@@ -434,14 +494,25 @@ func (p *cacheRefreshForegroundProvider) recordForegroundCandidate(req modelcall
 	}
 	hist5M := usage.CacheCreationInputTokens - usage.CacheCreation1HInputTokens
 	agentID := foregroundAgentKey(req)
+	p.service.cacheRefreshMu.Lock()
+	if p.service.cacheRefreshRoutes == nil {
+		p.service.cacheRefreshRoutes = make(map[string]foregroundRouteRecord)
+	}
+	if len(p.service.cacheRefreshRoutes) >= 256 {
+		clear(p.service.cacheRefreshRoutes)
+	}
+	p.service.cacheRefreshRoutes[req.Debug.SessionID+"|"+agentID] = foregroundRouteRecord{
+		providerID: p.inner.ID(),
+		model:      req.Model,
+		cacheMode:  string(policy.Mode),
+		controls:   foregroundControlsKey(req.ThinkingOverride),
+	}
+	p.service.cacheRefreshMu.Unlock()
 	var scope cacherefresh.ScopeFingerprint
 	if p.service.cacheRefreshScope != nil {
 		scope = p.service.cacheRefreshScope(req.Debug.SessionID, agentID)
 	} else {
-		scope = cacherefresh.ScopeFingerprint{
-			ProviderID: p.inner.ID(),
-			Model:      req.Model,
-		}
+		scope = p.service.LiveScope(req.Debug.SessionID, agentID)
 	}
 	standingDigest, hasStandingBoundary := standingPrefixDigest(req)
 	if !hasStandingBoundary {
@@ -464,7 +535,7 @@ func (p *cacheRefreshForegroundProvider) recordForegroundCandidate(req modelcall
 	case usage.CacheCreation1HInputTokens > 0 && usage.CacheReadInputTokens == 0:
 		// Cold standing write observed: bind exact 1h standing token count to
 		// standing bytes digest, scope, and standing TTL.
-		p.service.mutationMu.Lock()
+		p.service.cacheRefreshMu.Lock()
 		if p.service.cacheRefreshStanding == nil {
 			p.service.cacheRefreshStanding = make(map[string]standingSplitRecord)
 		}
@@ -477,7 +548,7 @@ func (p *cacheRefreshForegroundProvider) recordForegroundCandidate(req modelcall
 			standingTTL:    standingTTL,
 			tokens:         usage.CacheCreation1HInputTokens,
 		}
-		p.service.mutationMu.Unlock()
+		p.service.cacheRefreshMu.Unlock()
 		if hist5M <= 0 {
 			return
 		}
@@ -489,10 +560,14 @@ func (p *cacheRefreshForegroundProvider) recordForegroundCandidate(req modelcall
 	default:
 		// Warm read (standing + possibly prior 5m history): reuse standing size
 		// ONLY when standing bytes digest, scope, and standing TTL all match.
-		p.service.mutationMu.Lock()
+		p.service.cacheRefreshMu.Lock()
 		rec, ok := p.service.cacheRefreshStanding[standingKey]
-		p.service.mutationMu.Unlock()
-		if !ok || rec.standingDigest != standingDigest || rec.scope != scope || rec.standingTTL != standingTTL || usage.CacheReadInputTokens < rec.tokens {
+		if ok && (rec.standingDigest != standingDigest || rec.scope != scope || rec.standingTTL != standingTTL) {
+			delete(p.service.cacheRefreshStanding, standingKey)
+			ok = false
+		}
+		p.service.cacheRefreshMu.Unlock()
+		if !ok || usage.CacheReadInputTokens < rec.tokens {
 			return
 		}
 		priorHistoryRead := usage.CacheReadInputTokens - rec.tokens
@@ -513,7 +588,7 @@ func (p *cacheRefreshForegroundProvider) recordForegroundCandidate(req modelcall
 		OriginStartedAt:          started,
 		HistoryTTL:               histTTL,
 		StandingCheckpointTokens: standingToks,
-		HistoryDeltaTokens:       hist5M,
+		HistoryDeltaTokens:       histDelta,
 		FramingUncachedTokens:    framingToks,
 		Request:                  req,
 		Scope:                    scope,

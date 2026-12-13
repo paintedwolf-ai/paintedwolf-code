@@ -148,7 +148,7 @@ func completeHooks(ledger *fakeLedgerTracker, dispatch func(context.Context, mod
 		CheckEligibility: func(modelcall.CompletionRequest) (bool, string) { return true, "" },
 		CurrentScope:     func(string, string) ScopeFingerprint { return baseScope() },
 		Screen:           func(context.Context, modelcall.CompletionRequest) error { return nil },
-		TryAdmit:         func(context.Context, string) (func(), bool) { return func() {}, true },
+		TryAdmit:         func(context.Context, string, string) (func(), bool) { return func() {}, true },
 		SpendSettings: func(string) (SpendSettings, int64) {
 			return SpendSettings{EnforceCeiling: true, CeilingNanoUSD: 1_000_000_000}, 0
 		},
@@ -260,7 +260,7 @@ func TestCacheRefreshImmutableCopyFailClosedAndLargeStandingBreakEven(t *testing
 			return DispatchResult{Accepted: true}
 		})
 		hooks.CurrentScope = func(string, string) ScopeFingerprint { return curScope }
-		hooks.TryAdmit = func(context.Context, string) (func(), bool) {
+		hooks.TryAdmit = func(context.Context, string, string) (func(), bool) {
 			// Policy/credential rotates while acquiring admission!
 			curScope.Policy = "pol-2"
 			return func() {}, true
@@ -279,7 +279,7 @@ func TestCacheRefreshImmutableCopyFailClosedAndLargeStandingBreakEven(t *testing
 			sends++
 			return DispatchResult{Accepted: true}
 		})
-		hooks2.TryAdmit = func(context.Context, string) (func(), bool) {
+		hooks2.TryAdmit = func(context.Context, string, string) (func(), bool) {
 			clk2.Advance(35 * time.Second) // pushes past 5m00s TTL
 			return func() {}, true
 		}

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,7 +20,9 @@ import (
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
@@ -272,17 +275,50 @@ func (f *hostRefreshLedgerTracker) RecordUsage(_ context.Context, ev cost.UsageE
 	return nil
 }
 
-func (f *hostRefreshLedgerTracker) SessionTotal(_ context.Context, _ string) (int64, error) {
-	return 0, nil
+func (f *hostRefreshLedgerTracker) Estimate(context.Context, string, string, cost.TokenUsage) (cost.CostEstimate, error) {
+	return cost.CostEstimate{}, nil
 }
 
-func (f *hostRefreshLedgerTracker) MonthlyTotal(_ context.Context) (int64, error) { return 0, nil }
+func (f *hostRefreshLedgerTracker) Summary(context.Context, api.CostScope, string, string) (api.CostSummary, error) {
+	return api.CostSummary{}, nil
+}
+
+func (f *hostRefreshLedgerTracker) ProjectReport(context.Context, string, cost.ReportQuery) (api.ProjectCostReport, error) {
+	return api.ProjectCostReport{}, nil
+}
+
+func (f *hostRefreshLedgerTracker) ClaimSpendWarning(context.Context, string, float64) (bool, error) {
+	return false, nil
+}
+
+func (f *hostRefreshLedgerTracker) ClearSpendWarning(context.Context, string) error { return nil }
+
+func testAnthropicDualTTLPolicy() providerprofile.PromptCachePolicy {
+	return providerprofile.PromptCachePolicy{
+		Mode: providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
+}
+
+func testRefreshRates() cacherefresh.RateSpec {
+	return cacherefresh.RateSpec{
+		Known:                    true,
+		BaseInputNanoPerToken:    3000,
+		CacheReadNanoPerToken:    300,
+		CacheWrite5MNanoPerToken: 3750,
+		CacheWrite1HNanoPerToken: 6000,
+	}
+}
 
 func TestServiceCacheRefreshHostComposedScheduledFlow(t *testing.T) {
 	t0 := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
-	prof := promptcachesim.ResolveProfile(providerprofile.Anthropic().PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	policy := testAnthropicDualTTLPolicy()
+	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 	counter := promptcachesim.NewFixtureCounter("pc12-host", func(s string) int { return max(1, len(s)/4) })
 
 	var mu sync.Mutex
@@ -292,29 +328,44 @@ func TestServiceCacheRefreshHostComposedScheduledFlow(t *testing.T) {
 		mu.Lock()
 		capturedBodies = append(capturedBodies, body)
 		mu.Unlock()
+		var raw struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		_ = json.Unmarshal(body, &raw)
+		isRefresh := raw.MaxTokens == 0
 		parsed, err := promptcachesim.ParseAnthropicRequest(body, prof, counter, promptcachesim.ParseOptions{})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		res := sim.Simulate(promptcachesim.SimRequest{
+		res, err := sim.Simulate(promptcachesim.SimRequest{
 			Profile:   prof,
 			Namespace: promptcachesim.Namespace{RouteID: "anthropic-host", Model: "claude-sonnet-4-6"},
+			Counter:   counter,
 			Parsed:    parsed,
+			IsRefresh: isRefresh,
 		})
-		write1H := res.Billing.WriteByTTL[time.Hour]
-		writeTotal := res.Billing.TotalWrites()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		write1H := res.Bins.WriteByTTL[time.Hour]
+		writeTotal := res.Bins.TotalWrites()
+		content := []map[string]any{{"type": "text", "text": "ok"}}
+		if isRefresh {
+			content = nil
+		}
 		resp := map[string]any{
 			"id":          "msg_host_refresh",
 			"type":        "message",
 			"role":        "assistant",
 			"model":       "claude-sonnet-4-6",
-			"content":     []map[string]any{{"type": "text", "text": "ok"}},
+			"content":     content,
 			"stop_reason": "end_turn",
 			"usage": map[string]any{
-				"input_tokens":                res.Billing.Uncached,
+				"input_tokens":                res.Bins.Uncached,
 				"output_tokens":               0,
-				"cache_read_input_tokens":     res.Billing.Read,
+				"cache_read_input_tokens":     res.Bins.Read,
 				"cache_creation_input_tokens": writeTotal,
 				"cache_creation": map[string]any{
 					"ephemeral_1h_input_tokens": write1H,
@@ -327,7 +378,8 @@ func TestServiceCacheRefreshHostComposedScheduledFlow(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rawProvider := anthropic.New("anthropic-host", srv.URL, "fixture-key", "claude-sonnet-4-6", providerprofile.Anthropic())
+	rawProvider := anthropic.New("anthropic-host", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
+		WithPromptCache(policy)
 	t.Cleanup(rawProvider.CloseIdleConnections)
 
 	tracker := &hostRefreshLedgerTracker{recCh: make(chan cost.UsageEvent, 4)}
@@ -338,13 +390,7 @@ func TestServiceCacheRefreshHostComposedScheduledFlow(t *testing.T) {
 		CacheNamespace: "anthropic-host|claude-sonnet-4-6|explicit_breakpoints",
 		Route:          "anthropic-host",
 	}
-	rates := cacherefresh.RateSpec{
-		Known:                    true,
-		BaseInputNanoPerToken:    3000,
-		CacheReadNanoPerToken:    300,
-		CacheWrite5MNanoPerToken: 3750,
-		CacheWrite1HNanoPerToken: 6000,
-	}
+	rates := testRefreshRates()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -407,13 +453,13 @@ func TestServiceCacheRefreshHostComposedScheduledFlow(t *testing.T) {
 	visBytes[0] = 'X'
 
 	// 2. Enter eligible typed park and trigger due refresh purely via background scheduler tick (NO Step call!).
-	if !svc.CacheRefresh.EnterPark(cacherefresh.Lease{
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
 		SessionID: "sess-host-1",
 		AgentID:   "coordinator",
 		LeaseID:   "lease-host-1",
-		Triggers:  []cacherefresh.WaitTrigger{cacherefresh.TriggerLongRunningCommand},
+		Triggers:  []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
 	}) {
-		t.Fatal("expected EnterPark to arm eligible typed wait")
+		t.Fatal("expected TransferToPark to arm eligible typed wait")
 	}
 
 	clk.Advance(4*time.Minute + 40*time.Second)
@@ -466,5 +512,496 @@ func TestServiceCacheRefreshHostComposedScheduledFlow(t *testing.T) {
 	testutil.FailErr(t, "foreground warm resume", err)
 	if c2.Usage.CacheReadInputTokens == 0 {
 		t.Fatalf("expected warm 5m history cache READ after scheduled refresh, got %+v", c2.Usage)
+	}
+}
+
+type transformingSecretScreen struct{}
+
+func (transformingSecretScreen) Screen(_ context.Context, _ ScreenDestination, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
+	mutated := req
+	mutated.Messages = append([]api.Message(nil), req.Messages...)
+	if len(mutated.Messages) > 0 {
+		mutated.Messages[0].Content = "[REDACTED_BY_SCREEN]"
+	}
+	return mutated, nil
+}
+
+type stubRefreshProvider struct {
+	id         string
+	capKey     string
+	policy     providerprofile.PromptCachePolicy
+	completeFn func(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error)
+}
+
+func (p *stubRefreshProvider) ID() string                    { return p.id }
+func (p *stubRefreshProvider) Models() []modelcall.ModelInfo { return nil }
+func (p *stubRefreshProvider) Profile() providerprofile.Profile {
+	return providerprofile.Profile{PromptCache: p.policy}
+}
+func (p *stubRefreshProvider) CapacityKey() string { return p.capKey }
+func (p *stubRefreshProvider) PreparedWireBytes(modelcall.CompletionRequest) (int, error) {
+	return 1024, nil
+}
+func (p *stubRefreshProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	return p.completeFn(ctx, req)
+}
+func (p *stubRefreshProvider) Stream(context.Context, modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	return nil, errors.New("stream unused")
+}
+
+func makeDualTTLRefreshRequest(sessionID, agentID, model, standing, history string) modelcall.CompletionRequest {
+	thinkOff := false
+	return modelcall.CompletionRequest{
+		Model:            model,
+		ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
+		Debug:            modelcall.RequestDebug{SessionID: sessionID, AgentType: "worker", Purpose: "turn"},
+		Provenance:       &modelcall.PromptProvenance{AgentID: agentID},
+		Messages: []api.Message{
+			{ID: "sys", Role: api.MessageRoleSystem, Content: standing, PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{ID: "h1", Role: api.MessageRoleUser, Content: history, PromptCacheBreakpoint: api.PromptCacheTierHistory},
+		},
+	}
+}
+
+func TestServiceCacheRefreshTransformingOutboundScreenFailsClosed(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+
+	var refreshSends atomic.Int32
+	raw := &stubRefreshProvider{
+		id:     "anthropic-screen",
+		policy: testAnthropicDualTTLPolicy(),
+		completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+			if req.IsCacheRefresh() {
+				refreshSends.Add(1)
+			}
+			return &modelcall.Completion{
+				Content: "ok",
+				Usage: modelcall.TokenUsage{
+					Present:                    true,
+					PromptTokens:               10000,
+					CacheCreationInputTokens:   10000,
+					CacheCreation1HInputTokens: 4000,
+				},
+			}, nil
+		},
+	}
+
+	reg := newTestRegistry()
+	reg.SetOutboundSecretScreen(transformingSecretScreen{})
+	tracker := &hostRefreshLedgerTracker{}
+	scope := cacherefresh.ScopeFingerprint{
+		ProviderID:     "anthropic-screen",
+		Model:          "claude-sonnet-4-6",
+		CacheNamespace: "anthropic-screen|claude-sonnet-4-6|explicit_breakpoints",
+		Route:          "https://api.anthropic.com",
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := &Service{
+		Registry: reg,
+		Capacity: NewCapacityGate(CapacityPolicy{}),
+		Refusals: providerretry.NewModelRefusalGate(),
+	}
+	svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+		Clock:           clk,
+		TickCh:          make(chan time.Time),
+		Ledger:          tracker,
+		Tracker:         tracker,
+		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		CurrentScope:    func(string, string) cacherefresh.ScopeFingerprint { return scope },
+		RatesFor:        func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+		ProviderLookup:  func(string) (modelcall.Provider, error) { return raw, nil },
+		// Leave Screen nil to exercise the real Registry.ScreenOutbound + mutation fail-closed path.
+	})
+	defer func() { _ = svc.Close(context.Background()) }()
+
+	fg := svc.WrapForegroundProvider(raw)
+	req := makeDualTTLRefreshRequest("sess-screen", "agent-1", "claude-sonnet-4-6", "standing prefix", "history prefix")
+	if _, err := fg.Complete(ctx, req); err != nil {
+		t.Fatalf("foreground complete: %v", err)
+	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: "sess-screen",
+		AgentID:   "agent-1",
+		LeaseID:   "lease-screen-1",
+		Triggers:  []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected park transfer")
+	}
+
+	clk.Advance(4*time.Minute + 35*time.Second)
+	out := svc.CacheRefresh.Step(ctx, "sess-screen", "agent-1")
+	if !out.Suppressed || !out.EndedForPark || out.Reason != "screening_failed" {
+		t.Fatalf("expected screening_failed fail-closed suppression, got %+v", out)
+	}
+	if refreshSends.Load() != 0 {
+		t.Fatalf("transforming outbound screen must cause 0 original sends, got %d", refreshSends.Load())
+	}
+}
+
+func TestServiceCacheRefreshModelSpecificCooldown(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+
+	var sendsByModel sync.Map
+	raw := &stubRefreshProvider{
+		id:     "anthropic-cool",
+		policy: testAnthropicDualTTLPolicy(),
+		completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+			if req.IsCacheRefresh() {
+				v, _ := sendsByModel.LoadOrStore(req.Model, &atomic.Int32{})
+				v.(*atomic.Int32).Add(1)
+				return &modelcall.Completion{
+					Usage: modelcall.TokenUsage{
+						Present:              true,
+						PromptTokens:         10000,
+						CacheReadInputTokens: 10000,
+					},
+				}, nil
+			}
+			return &modelcall.Completion{
+				Content: "ok",
+				Usage: modelcall.TokenUsage{
+					Present:                    true,
+					PromptTokens:               10000,
+					CacheCreationInputTokens:   10000,
+					CacheCreation1HInputTokens: 4000,
+				},
+			}, nil
+		},
+	}
+
+	tracker := &hostRefreshLedgerTracker{}
+	capGate := NewCapacityGate(CapacityPolicy{CooldownMs: 60000})
+	capGate.now = clk.Now
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := &Service{
+		Capacity: capGate,
+		Refusals: providerretry.NewModelRefusalGate(),
+	}
+	svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+		Clock:           clk,
+		TickCh:          make(chan time.Time),
+		Ledger:          tracker,
+		Tracker:         tracker,
+		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		CurrentScope: func(_ string, agentID string) cacherefresh.ScopeFingerprint {
+			model := "claude-sonnet-4-6"
+			if agentID == "agent-haiku" {
+				model = "claude-haiku-4-5"
+			}
+			return cacherefresh.ScopeFingerprint{
+				ProviderID:     "anthropic-cool",
+				Model:          model,
+				CacheNamespace: "anthropic-cool|" + model + "|explicit_breakpoints",
+			}
+		},
+		RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+		ProviderLookup: func(string) (modelcall.Provider, error) { return raw, nil },
+		Screen:         func(context.Context, modelcall.CompletionRequest) error { return nil },
+	})
+	defer func() { _ = svc.Close(context.Background()) }()
+
+	fg := svc.WrapForegroundProvider(raw)
+	if _, err := fg.Complete(ctx, makeDualTTLRefreshRequest("sess-cool", "agent-sonnet", "claude-sonnet-4-6", "standing", "history")); err != nil {
+		t.Fatalf("foreground sonnet: %v", err)
+	}
+	if _, err := fg.Complete(ctx, makeDualTTLRefreshRequest("sess-cool", "agent-haiku", "claude-haiku-4-5", "standing", "history")); err != nil {
+		t.Fatalf("foreground haiku: %v", err)
+	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: "sess-cool", AgentID: "agent-sonnet", LeaseID: "L-sonnet",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected sonnet park")
+	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: "sess-cool", AgentID: "agent-haiku", LeaseID: "L-haiku",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected haiku park")
+	}
+
+	// Advance to due time and put ONLY claude-sonnet-4-6 into model-specific cooldown.
+	clk.Advance(4*time.Minute + 35*time.Second)
+	capGate.NoteFailure("anthropic-cool", "claude-sonnet-4-6", &failure.ProviderOverloadedError{ProviderID: "anthropic-cool", Model: "claude-sonnet-4-6", Status: 503})
+
+	outSonnet := svc.CacheRefresh.Step(ctx, "sess-cool", "agent-sonnet")
+	if !outSonnet.Suppressed || outSonnet.Reason != "model_in_cooldown" {
+		t.Fatalf("expected cooled-down model suppressed with model_in_cooldown, got %+v", outSonnet)
+	}
+	if v, ok := sendsByModel.Load("claude-sonnet-4-6"); ok && v.(*atomic.Int32).Load() != 0 {
+		t.Fatalf("cooled-down model must have 0 physical sends, got %d", v.(*atomic.Int32).Load())
+	}
+
+	outHaiku := svc.CacheRefresh.Step(ctx, "sess-cool", "agent-haiku")
+	if !outHaiku.Succeeded {
+		t.Fatalf("expected unaffected model on same provider to refresh, got %+v", outHaiku)
+	}
+	vHaiku, ok := sendsByModel.Load("claude-haiku-4-5")
+	if !ok || vHaiku.(*atomic.Int32).Load() != 1 {
+		t.Fatalf("expected 1 physical send for unaffected model, got ok=%v", ok)
+	}
+}
+
+func TestServiceCacheRefreshContentionUnderSharedCapacityKey(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+
+	fgEntered := make(chan struct{})
+	fgRelease := make(chan struct{})
+	var refreshSends atomic.Int32
+
+	provA := &stubRefreshProvider{
+		id:     "anthropic-a",
+		capKey: "shared-capacity-pool",
+		policy: testAnthropicDualTTLPolicy(),
+		completeFn: func(_ context.Context, _ modelcall.CompletionRequest) (*modelcall.Completion, error) {
+			close(fgEntered)
+			<-fgRelease
+			return &modelcall.Completion{Content: "fg-done"}, nil
+		},
+	}
+	provB := &stubRefreshProvider{
+		id:     "anthropic-b",
+		capKey: "shared-capacity-pool",
+		policy: testAnthropicDualTTLPolicy(),
+		completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+			if req.IsCacheRefresh() {
+				refreshSends.Add(1)
+				return &modelcall.Completion{
+					Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10000, CacheReadInputTokens: 10000},
+				}, nil
+			}
+			return &modelcall.Completion{
+				Content: "ok",
+				Usage: modelcall.TokenUsage{
+					Present: true, PromptTokens: 10000,
+					CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
+				},
+			}, nil
+		},
+	}
+
+	tracker := &hostRefreshLedgerTracker{}
+	scopeB := cacherefresh.ScopeFingerprint{
+		ProviderID: "anthropic-b", Model: "claude-sonnet-4-6", CacheNamespace: "ns-b",
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := &Service{
+		Capacity: NewCapacityGate(CapacityPolicy{}),
+		Refusals: providerretry.NewModelRefusalGate(),
+	}
+	svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+		Clock:           clk,
+		TickCh:          make(chan time.Time),
+		Ledger:          tracker,
+		Tracker:         tracker,
+		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		CurrentScope:    func(string, string) cacherefresh.ScopeFingerprint { return scopeB },
+		RatesFor:        func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+		ProviderLookup: func(id string) (modelcall.Provider, error) {
+			if id == "anthropic-a" {
+				return provA, nil
+			}
+			return provB, nil
+		},
+		Screen: func(context.Context, modelcall.CompletionRequest) error { return nil },
+	})
+	defer func() { _ = svc.Close(context.Background()) }()
+
+	fgA := svc.WrapForegroundProvider(provA)
+	fgB := svc.WrapForegroundProvider(provB)
+
+	if _, err := fgB.Complete(ctx, makeDualTTLRefreshRequest("sess-b", "coord", "claude-sonnet-4-6", "standing", "history")); err != nil {
+		t.Fatalf("foreground B: %v", err)
+	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: "sess-b", AgentID: "coord", LeaseID: "L-b",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected park transfer for B")
+	}
+
+	// Start a foreground call on provA holding the shared CapacityKey.
+	fgDone := make(chan struct{})
+	go func() {
+		defer close(fgDone)
+		_, _ = fgA.Complete(ctx, makeDualTTLRefreshRequest("sess-a", "coord", "claude-sonnet-4-6", "s", "h"))
+	}()
+	<-fgEntered
+
+	clk.Advance(4*time.Minute + 35*time.Second)
+	out := svc.CacheRefresh.Step(ctx, "sess-b", "coord")
+	if !out.Suppressed || out.Reason != "no_spare_capacity" || out.EndedForPark {
+		t.Fatalf("expected non-blocking no_spare_capacity suppression under shared CapacityKey, got %+v", out)
+	}
+	if refreshSends.Load() != 0 {
+		t.Fatalf("expected 0 refresh sends while foreground holds shared CapacityKey, got %d", refreshSends.Load())
+	}
+
+	// Release foreground call -> next Step acquires spare slot and succeeds.
+	close(fgRelease)
+	<-fgDone
+
+	out2 := svc.CacheRefresh.Step(ctx, "sess-b", "coord")
+	if !out2.Succeeded || refreshSends.Load() != 1 {
+		t.Fatalf("expected refresh to succeed after shared CapacityKey released, got out=%+v sends=%d", out2, refreshSends.Load())
+	}
+}
+
+func TestServiceCacheRefreshStandingSplitAndPartialCoverage(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+
+	var nextUsage modelcall.TokenUsage
+	raw := &stubRefreshProvider{
+		id:     "anthropic-split",
+		policy: testAnthropicDualTTLPolicy(),
+		completeFn: func(_ context.Context, _ modelcall.CompletionRequest) (*modelcall.Completion, error) {
+			return &modelcall.Completion{Content: "ok", Usage: nextUsage}, nil
+		},
+	}
+
+	scope := cacherefresh.ScopeFingerprint{
+		ProviderID:     "anthropic-split",
+		Model:          "claude-sonnet-4-6",
+		CacheNamespace: "ns-v1",
+		Credential:     "cred-v1",
+	}
+	tracker := &hostRefreshLedgerTracker{}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := &Service{
+		Capacity: NewCapacityGate(CapacityPolicy{}),
+		Refusals: providerretry.NewModelRefusalGate(),
+	}
+	svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+		Clock:           clk,
+		TickCh:          make(chan time.Time),
+		Ledger:          tracker,
+		Tracker:         tracker,
+		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		CurrentScope:    func(string, string) cacherefresh.ScopeFingerprint { return scope },
+		RatesFor:        func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+		ProviderLookup:  func(string) (modelcall.Provider, error) { return raw, nil },
+		Screen:          func(context.Context, modelcall.CompletionRequest) error { return nil },
+	})
+	defer func() { _ = svc.Close(context.Background()) }()
+
+	fg := svc.WrapForegroundProvider(raw)
+
+	// 1. Cold standing (4000 1h) + 5m history (6000) establishes standingSplitRecord.
+	nextUsage = modelcall.TokenUsage{
+		Present: true, PromptTokens: 10000,
+		CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
+	}
+	if _, err := fg.Complete(ctx, makeDualTTLRefreshRequest("sess-split", "coord", "claude-sonnet-4-6", "standing-v1", "history-1")); err != nil {
+		t.Fatalf("cold turn: %v", err)
+	}
+	if !svc.CacheRefresh.HasHandoff("sess-split", "coord") {
+		t.Fatal("expected valid handoff after cold standing + 5m history write")
+	}
+
+	// 2. Warm prior-history hit + new 1h write for uncovered suffix MUST be declined
+	// (never omit the new 1h write from deltas or authorize replay of uncovered suffix).
+	nextUsage = modelcall.TokenUsage{
+		Present: true, PromptTokens: 12000,
+		CacheReadInputTokens:       6000,
+		CacheCreationInputTokens:   6000,
+		CacheCreation1HInputTokens: 2000,
+	}
+	if _, err := fg.Complete(ctx, makeDualTTLRefreshRequest("sess-split", "coord", "claude-sonnet-4-6", "standing-v1", "history-2")); err != nil {
+		t.Fatalf("mixed warm+1h turn: %v", err)
+	}
+	if svc.CacheRefresh.HasHandoff("sess-split", "coord") {
+		t.Fatal("mixed warm read + new 1h write must be declined (no handoff)")
+	}
+
+	// 3. Warm hit at an earlier checkpoint leaving trailing history suffix uncovered
+	// (last message is history breakpoint, PromptTokens > totalCached) MUST be declined.
+	nextUsage = modelcall.TokenUsage{
+		Present: true, PromptTokens: 12000,
+		CacheReadInputTokens: 10000,
+	}
+	if _, err := fg.Complete(ctx, makeDualTTLRefreshRequest("sess-split", "coord", "claude-sonnet-4-6", "standing-v1", "history-uncovered")); err != nil {
+		t.Fatalf("uncovered suffix turn: %v", err)
+	}
+	if svc.CacheRefresh.HasHandoff("sess-split", "coord") {
+		t.Fatal("warm hit at earlier checkpoint with uncovered suffix must not authorize replay")
+	}
+
+	// 4. Valid warm standing (4000) + warm prior history (6000) with matching digest/scope/TTL
+	// MUST succeed (even with hist5M == 0, HistoryDeltaTokens = priorHistoryRead = 6000).
+	nextUsage = modelcall.TokenUsage{
+		Present: true, PromptTokens: 10000,
+		CacheReadInputTokens: 10000,
+	}
+	if _, err := fg.Complete(ctx, makeDualTTLRefreshRequest("sess-split", "coord", "claude-sonnet-4-6", "standing-v1", "history-warm")); err != nil {
+		t.Fatalf("valid warm turn: %v", err)
+	}
+	if !svc.CacheRefresh.HasHandoff("sess-split", "coord") {
+		t.Fatal("expected valid warm standing + prior history read to produce handoff")
+	}
+
+	// 5. Standing revision invalidates standingSplitRecord -> warm read declined.
+	if _, err := fg.Complete(ctx, makeDualTTLRefreshRequest("sess-split", "coord", "claude-sonnet-4-6", "standing-v2-changed", "history-warm")); err != nil {
+		t.Fatalf("standing revision turn: %v", err)
+	}
+	if svc.CacheRefresh.HasHandoff("sess-split", "coord") {
+		t.Fatal("standing revision must invalidate standingSplitRecord")
+	}
+
+	// Re-establish cold standing record for credential invalidation check.
+	nextUsage = modelcall.TokenUsage{
+		Present: true, PromptTokens: 10000,
+		CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
+	}
+	_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-split", "coord", "claude-sonnet-4-6", "standing-v2-changed", "history-1"))
+	if !svc.CacheRefresh.HasHandoff("sess-split", "coord") {
+		t.Fatal("expected re-established cold handoff")
+	}
+
+	// 6. Credential change invalidates standingSplitRecord -> warm read declined.
+	scope.Credential = "cred-v2"
+	nextUsage = modelcall.TokenUsage{
+		Present: true, PromptTokens: 10000,
+		CacheReadInputTokens: 10000,
+	}
+	_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-split", "coord", "claude-sonnet-4-6", "standing-v2-changed", "history-warm"))
+	if svc.CacheRefresh.HasHandoff("sess-split", "coord") {
+		t.Fatal("credential change must invalidate standingSplitRecord")
+	}
+
+	// Re-establish cold standing record for namespace invalidation check.
+	nextUsage = modelcall.TokenUsage{
+		Present: true, PromptTokens: 10000,
+		CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
+	}
+	_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-split", "coord", "claude-sonnet-4-6", "standing-v2-changed", "history-1"))
+	if !svc.CacheRefresh.HasHandoff("sess-split", "coord") {
+		t.Fatal("expected re-established cold handoff before namespace change")
+	}
+
+	// 7. Namespace change invalidates standingSplitRecord -> warm read declined.
+	scope.CacheNamespace = "ns-v2"
+	nextUsage = modelcall.TokenUsage{
+		Present: true, PromptTokens: 10000,
+		CacheReadInputTokens: 10000,
+	}
+	_, _ = fg.Complete(ctx, makeDualTTLRefreshRequest("sess-split", "coord", "claude-sonnet-4-6", "standing-v2-changed", "history-warm"))
+	if svc.CacheRefresh.HasHandoff("sess-split", "coord") {
+		t.Fatal("namespace change must invalidate standingSplitRecord")
 	}
 }

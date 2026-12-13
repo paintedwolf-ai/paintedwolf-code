@@ -71,6 +71,11 @@ func NewManager(clock Clock, hooks Hooks) *Manager {
 	}
 }
 
+// Now returns the manager's clock time (or UTC wall clock when no clock was injected).
+func (m *Manager) Now() time.Time {
+	return m.now()
+}
+
 func (m *Manager) now() time.Time {
 	if m.clock != nil {
 		return m.clock.Now()
@@ -213,6 +218,27 @@ func (m *Manager) CancelForForeground(sessionID, agentID string) {
 	key := agentKey{sessionID: sessionID, agentID: agentID}
 	m.dropHandoffLocked(key)
 	m.cancelParkLocked(key)
+}
+
+// CancelSession immediately cancels and supersedes any in-flight refresh and
+// drops all transient state for every agent in sessionID (used on user prompt
+// interrupt, session stop/rewind/close, or non-wait turn completion).
+func (m *Manager) CancelSession(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key := range m.handoff {
+		if key.sessionID == sessionID {
+			m.dropHandoffLocked(key)
+		}
+	}
+	for key := range m.parks {
+		if key.sessionID == sessionID {
+			m.cancelParkLocked(key)
+		}
+	}
 }
 
 // SettleLease ends refresh ownership for a specific leaseID. A stale or
@@ -426,6 +452,10 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 	req.MaxTokens = 0
 	req.Debug.Purpose = modelcall.DispatchPurposeRefresh
 	req.Debug.SessionID = sessionID
+	// Preserve only the originating agent identity (never raw prompt sources) so
+	// downstream scope, eligibility, screening, and dispatch hooks resolve the
+	// exact originating agent even when multiple agents share one AgentType.
+	req.Provenance = &modelcall.PromptProvenance{AgentID: agentID}
 	if eligible, reason := m.hooks.CheckEligibility(req); !eligible {
 		cleanupFlight(true)
 		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: reason}
@@ -479,8 +509,8 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		}
 	}
 
-	// 6. Spare-capacity non-blocking try-admission.
-	releaseSlot, admitted := m.hooks.TryAdmit(reqCtx, prefix.Scope.ProviderID)
+	// 6. Spare-capacity non-blocking try-admission bound to (providerID, model).
+	releaseSlot, admitted := m.hooks.TryAdmit(reqCtx, prefix.Scope.ProviderID, prefix.Scope.Model)
 	if !admitted {
 		cleanupFlight(false)
 		return RefreshOutcome{Suppressed: true, Reason: "no_spare_capacity"}
@@ -721,6 +751,13 @@ func deepCloneMessage(m api.Message) api.Message {
 		tr := *m.ToolResult
 		if tr.Visual != nil {
 			vis := *tr.Visual
+			if len(vis.Bytes) > 0 {
+				vis.Bytes = append([]byte(nil), vis.Bytes...)
+			}
+			if vis.RecordedAt != nil {
+				tCopy := *vis.RecordedAt
+				vis.RecordedAt = &tCopy
+			}
 			tr.Visual = &vis
 		}
 		m.ToolResult = &tr
@@ -784,12 +821,15 @@ func (m *Manager) InvalidateAll(_ string) {
 	var cancels []context.CancelFunc
 	for key, st := range m.parks {
 		st.disabled = true
-		if st.cancel != nil {
-			cancels = append(cancels, st.cancel)
+		if st.inFlightCancel != nil {
+			cancels = append(cancels, st.inFlightCancel)
+			st.inFlightCancel = nil
 		}
 		delete(m.parks, key)
 	}
-	clear(m.handoffs)
+	for key := range m.handoff {
+		m.dropHandoffLocked(key)
+	}
 	m.mu.Unlock()
 	for _, cancel := range cancels {
 		cancel()

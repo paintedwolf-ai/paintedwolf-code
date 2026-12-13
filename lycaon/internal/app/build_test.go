@@ -17,13 +17,18 @@ import (
 	"github.com/lycaon/lycaon/internal/app/configuration"
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/app/persistence"
+	"github.com/lycaon/lycaon/internal/app/providers"
 	"github.com/lycaon/lycaon/internal/app/security"
+	"github.com/lycaon/lycaon/internal/app/server"
 	"github.com/lycaon/lycaon/internal/app/workflows"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -448,4 +453,27 @@ func TestWireSecretCapabilitiesChecksVariableAvailability(t *testing.T) {
 	if reason, holder, ok, err := asks.SecretVariableCheck(t.Context(), testdbseed.DefaultProjectID, "wire-chat", "chat", "PATH"); err != nil || ok || reason == "" || holder == "" {
 		t.Fatalf("reserved var = (reason=%q holder=%q ok=%v err=%v)", reason, holder, ok, err)
 	}
+}
+
+func TestWireCacheRefreshProductionStartup(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	database := testdbfixture.Open(t, "wire-cache-refresh.db")
+	svc, err := llm.NewService(t.Context(), nil, nil)
+	testutil.FailErr(t, "new llm service", err)
+	t.Cleanup(func() { _ = svc.Close(context.Background()) })
+
+	tracker := cost.NewSQLTracker(database, cost.NoopPricer{})
+	coordRT := &coordinator.Runtime{}
+	b := &serveBuilder{
+		startup:   startupBootstrap{ctx: t.Context()},
+		storage:   persistence.Runtime{Database: database, Sessions: sessionstore.NewSQL(database)},
+		providers: providers.Runtime{Service: svc, Costs: tracker},
+		server:    server.Runtime{Coordinator: coordRT},
+	}
+	b.wireCacheRefresh()
+	if svc.CacheRefresh == nil {
+		t.Fatal("expected wireCacheRefresh to attach live Service.CacheRefresh")
+	}
+	// Verify shutdown drains cleanly.
+	testutil.FailErr(t, "close llm service with cache refresh", svc.Close(context.Background()))
 }

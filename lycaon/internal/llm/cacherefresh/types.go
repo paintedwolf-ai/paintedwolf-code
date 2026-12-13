@@ -158,9 +158,9 @@ type Hooks struct {
 	CurrentScope func(sessionID, agentID string) ScopeFingerprint
 	// Screen runs outbound secret screening before send.
 	Screen func(ctx context.Context, req modelcall.CompletionRequest) error
-	// TryAdmit attempts non-blocking spare-capacity admission. Returns (release, true)
-	// when spare capacity was acquired, or (nil, false) when busy.
-	TryAdmit func(ctx context.Context, providerID string) (release func(), ok bool)
+	// TryAdmit attempts non-blocking spare-capacity admission for (providerID, model).
+	// Returns (release, true) when spare capacity was acquired, or (nil, false) when busy or cooled down.
+	TryAdmit func(ctx context.Context, providerID, model string) (release func(), ok bool)
 	// SpendSettings returns current user spend-ceiling settings and current spend.
 	SpendSettings func(sessionID string) (settings SpendSettings, currentSpendNanoUSD int64)
 	// ReserveHeadroom reserves full-miss headroom when spend enforcement is active.

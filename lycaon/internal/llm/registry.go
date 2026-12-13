@@ -341,6 +341,19 @@ func (r *Registry) foregroundDecorator() func(modelcall.Provider) modelcall.Prov
 	return r.foregroundDecoratorFn
 }
 
+// ProviderGeneration returns the current provider reload generation for id.
+func (r *Registry) ProviderGeneration(id string) (uint64, bool) {
+	if r == nil {
+		return 0, false
+	}
+	snap := r.snapshot.Load()
+	if snap == nil {
+		return 0, false
+	}
+	gen, ok := snap.generations[id]
+	return gen, ok
+}
+
 // rawProvider returns the underlying undecorated provider for id (package-internal
 // helper for cache refresh after outbound screening and eligibility have passed).
 func (r *Registry) rawProvider(id string) (modelcall.Provider, error) {
