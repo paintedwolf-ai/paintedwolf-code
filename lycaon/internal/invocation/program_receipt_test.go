@@ -200,14 +200,18 @@ func TestStoredPendingAuthorizationCheckpointBindsToAdmittingCatalogVersion(t *t
 		child := f.child(t)
 		testutil.FailErr(t, "hold v2 child on approval checkpoint", f.recorder.WaitChild(t.Context(), child.Invocation().Identity.ExecutionID, "approval:v2-cp"))
 
-		binding, err := invocation.ReadProgramExecutionBinding(t.Context(), f.db, f.session, child.Invocation().Identity.ExecutionID)
+		binding, err := f.recorder.ReadProgramExecutionBinding(t.Context(), f.session, child.Invocation().Identity.ExecutionID)
 		testutil.FailErr(t, "read stored v2 pending-authorization binding", err)
 		if binding.LanguageVersion != toolcontract.LanguageVersion || binding.Invocation.CatalogDigest != toolcontract.LanguageCatalogDigest() {
 			t.Fatalf("v2 pending-authorization binding mismatch: version=%d digest=%q", binding.LanguageVersion, binding.Invocation.CatalogDigest)
 		}
+		// Unchanged positive control: child can start and settle cleanly under v2.
+		f.start(t, child)
+		res := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}
+		testutil.FailErr(t, "settle unchanged v2 child", f.recorder.SettleChild(t.Context(), child.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: res, OwnerInvoked: true, OutputPublishable: true, DetailReference: "output:v2-ok"}))
 	})
 
-	t.Run("stored v1 pending authorization preserves v1 version and cannot bind as v2", func(t *testing.T) {
+	t.Run("stored v1 pending authorization preserves v1 version and restart interruption leaves zero effects", func(t *testing.T) {
 		f := newProgramReceiptFixture(t)
 		const v1Digest = "sha256:v1-pending-auth-catalog"
 		_, err := f.db.ExecContext(t.Context(), `UPDATE invocation_programs SET language_version = 1, catalog_digest = ? WHERE id = ?`, v1Digest, f.program)
@@ -216,13 +220,25 @@ func TestStoredPendingAuthorizationCheckpointBindsToAdmittingCatalogVersion(t *t
 		child := f.child(t)
 		testutil.FailErr(t, "hold v1 child on approval checkpoint", f.recorder.WaitChild(t.Context(), child.Invocation().Identity.ExecutionID, "approval:v1-cp"))
 
-		binding, err := invocation.ReadProgramExecutionBinding(t.Context(), f.db, f.session, child.Invocation().Identity.ExecutionID)
+		binding, err := f.recorder.ReadProgramExecutionBinding(t.Context(), f.session, child.Invocation().Identity.ExecutionID)
 		testutil.FailErr(t, "read stored v1 pending-authorization binding", err)
 		if binding.LanguageVersion != 1 || binding.Invocation.CatalogDigest != v1Digest {
 			t.Fatalf("stored v1 checkpoint lost v1 identity: version=%d digest=%q", binding.LanguageVersion, binding.Invocation.CatalogDigest)
 		}
 		if binding.LanguageVersion == toolcontract.LanguageVersion || binding.Invocation.CatalogDigest == toolcontract.LanguageCatalogDigest() {
 			t.Fatalf("stored v1 checkpoint must not match active v2 catalog: version=%d digest=%q", binding.LanguageVersion, binding.Invocation.CatalogDigest)
+		}
+
+		// Restart interruption settles the held v1 authorization as interrupted with zero effects (never replayed as v2).
+		interrupted, err := f.recorder.InterruptPrograms(t.Context(), f.session, "output:v1-restart")
+		testutil.FailErr(t, "interrupt held v1 program", err)
+		if interrupted != 1 {
+			t.Fatalf("interrupted %d programs, want 1", interrupted)
+		}
+		page, err := f.recorder.ReadProgramPage(t.Context(), f.session, f.program, "", 20)
+		testutil.FailErr(t, "read interrupted v1 program", err)
+		if page.Program.LanguageVersion != 1 || page.Program.State != "interrupted" || len(page.Executions) != 1 || page.Executions[0].OwnerInvoked || page.Executions[0].EffectCertainty != "none" {
+			t.Fatalf("interrupted v1 checkpoint must preserve v1 identity with zero effects: program=%+v execs=%+v", page.Program, page.Executions)
 		}
 	})
 }
