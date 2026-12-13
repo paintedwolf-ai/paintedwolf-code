@@ -151,6 +151,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	var retryAfter time.Duration
 	retries := 0
 	for {
+		retryAfter = 0
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -237,7 +238,6 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		delay := providerretry.WaitForFault(p.httpRetry, retries, fault)
 		if waitErr := attempt.AwaitFaultWithLease(ctx, budget, retries, fault, delay); waitErr != nil {
 			if errors.Is(waitErr, providerretry.ErrCapacityWindowExpired) {
-				retryAfter = 0
 				break
 			}
 			return nil, waitErr
