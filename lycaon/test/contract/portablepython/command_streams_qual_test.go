@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -602,24 +603,38 @@ func TestNativeQual_CommandBundledHelpPipAndHTTPServerLifecycle(t *testing.T) {
 		return outcome
 	}
 
-	t.Run("portablepython.help through explicit bundled command stage", func(t *testing.T) {
+	t.Run("targeted portablepython.help through explicit bundled command stage", func(t *testing.T) {
 		fix := programtest.New(t, programtest.Options{})
 		fix.Runtime.PortablePython = runner
-		outcome := callBundled(t, fix, "python3 -m portablepython.help")
-		if outcome.Status != 0 || outcome.StopCode != "" || strings.TrimSpace(outcome.Stdout) == "" {
-			t.Fatalf("unexpected portablepython.help outcome: %+v", outcome)
+		outcome := callBundled(t, fix, "python3 -m portablepython.help markdown_it")
+		if outcome.Status != 0 || outcome.StopCode != "" || !strings.Contains(outcome.Stdout, "markdown_it") {
+			t.Fatalf("unexpected targeted portablepython.help outcome: status=%d stop=%q stdout=%q", outcome.Status, outcome.StopCode, outcome.Stdout)
 		}
 		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].ExecutionID == "" || outcome.PythonRuntimes[0].ReceiptID == "" {
 			t.Fatalf("expected linked bundled guest receipt, got %+v", outcome.PythonRuntimes)
 		}
+		var persistedOwnerRef, persistedEvidenceRef string
+		testutil.FailErr(t, "query persisted help execution receipt", fix.Database.QueryRowContext(
+			t.Context(),
+			`SELECT owner_ref, evidence_ref FROM invocation_program_executions WHERE program_id = ? LIMIT 1`,
+			outcome.ProgramID,
+		).Scan(&persistedOwnerRef, &persistedEvidenceRef))
+		if persistedOwnerRef != outcome.PythonRuntimes[0].ReceiptID || persistedEvidenceRef != outcome.PythonRuntimes[0].ExecutionID {
+			t.Fatalf("persisted receipt link mismatch: db=(%q,%q) outcome=(%q,%q)",
+				persistedOwnerRef, persistedEvidenceRef, outcome.PythonRuntimes[0].ReceiptID, outcome.PythonRuntimes[0].ExecutionID)
+		}
 	})
 
-	t.Run("read-only pip list through explicit bundled command stage", func(t *testing.T) {
+	t.Run("read-only pip list under read-only authority through explicit bundled command stage", func(t *testing.T) {
 		fix := programtest.New(t, programtest.Options{})
 		fix.Runtime.PortablePython = runner
+		fix.Configure = func(tc *tools.ToolContext) {
+			tc.Source.ReadOnly = true
+			tc.Source.AskMode = true
+		}
 		outcome := callBundled(t, fix, "python3 -m pip list")
 		if outcome.Status != 0 || outcome.StopCode != "" || !strings.Contains(strings.ToLower(outcome.Stdout), "pytest") {
-			t.Fatalf("unexpected pip list outcome: status=%d stop=%q stdout=%q", outcome.Status, outcome.StopCode, outcome.Stdout)
+			t.Fatalf("unexpected read-only pip list outcome: status=%d stop=%q stdout=%q", outcome.Status, outcome.StopCode, outcome.Stdout)
 		}
 		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].ExecutionID == "" || outcome.PythonRuntimes[0].ReceiptID == "" {
 			t.Fatalf("expected linked bundled guest receipt for pip list, got %+v", outcome.PythonRuntimes)
@@ -638,24 +653,48 @@ func TestNativeQual_CommandBundledHelpPipAndHTTPServerLifecycle(t *testing.T) {
 		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].ExecutionID == "" || outcome.PythonRuntimes[0].ReceiptID == "" {
 			t.Fatalf("expected linked bundled guest receipt for http.server, got %+v", outcome.PythonRuntimes)
 		}
-		// Extract the managed loopback preview URL from stdout and verify it serves workspace content.
-		var previewURL string
-		for _, tok := range strings.Fields(outcome.Stdout) {
-			if strings.HasPrefix(tok, "http://127.0.0.1:") {
-				previewURL = strings.TrimRight(tok, ".,)/")
-				break
-			}
+
+		// Verify persisted receipt link in invocation_program_executions.
+		var persistedOwnerRef, persistedEvidenceRef string
+		testutil.FailErr(t, "query persisted http.server receipt", fix.Database.QueryRowContext(
+			t.Context(),
+			`SELECT owner_ref, evidence_ref FROM invocation_program_executions WHERE program_id = ? LIMIT 1`,
+			outcome.ProgramID,
+		).Scan(&persistedOwnerRef, &persistedEvidenceRef))
+		if persistedOwnerRef != outcome.PythonRuntimes[0].ReceiptID || persistedEvidenceRef != outcome.PythonRuntimes[0].ExecutionID {
+			t.Fatalf("persisted http.server receipt link mismatch: db=(%q,%q) outcome=(%q,%q)",
+				persistedOwnerRef, persistedEvidenceRef, outcome.PythonRuntimes[0].ReceiptID, outcome.PythonRuntimes[0].ExecutionID)
 		}
-		if previewURL == "" {
-			t.Fatalf("expected managed preview URL in http.server stdout, got %q", outcome.Stdout)
+
+		// Verify handle identity and active listing through the product service job boundary.
+		active := svc.ActivePreviewJobs()
+		if len(active) != 1 || active[0].JobID == "" || !active[0].Active || active[0].Address == "" || active[0].ExecutionID != outcome.PythonRuntimes[0].ExecutionID {
+			t.Fatalf("expected 1 active preview job matching execution %q, got %+v", outcome.PythonRuntimes[0].ExecutionID, active)
 		}
-		resp, err := http.Get(previewURL + "/index.html")
+		jobID := active[0].JobID
+		previewURL := "http://" + active[0].Address
+
+		// Bounded loopback GET serves the workspace file.
+		client := &http.Client{Timeout: 2 * time.Second}
+		resp, err := client.Get(previewURL + "/index.html")
 		testutil.FailErr(t, "GET managed http.server preview", err)
 		body, readErr := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		testutil.FailErr(t, "read preview response", readErr)
 		if resp.StatusCode != http.StatusOK || string(body) != "hello-preview\n" {
 			t.Fatalf("preview GET = %d %q, want 200 %q", resp.StatusCode, string(body), "hello-preview\n")
+		}
+
+		// Stop via product job boundary, verify removal from active jobs and listener shutdown.
+		stopCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		testutil.FailErr(t, "StopPreviewJob", svc.StopPreviewJob(stopCtx, jobID))
+		if remaining := svc.ActivePreviewJobs(); len(remaining) != 0 {
+			t.Fatalf("preview job still listed active after StopPreviewJob: %+v", remaining)
+		}
+		if afterResp, afterErr := client.Get(previewURL + "/index.html"); afterErr == nil {
+			_ = afterResp.Body.Close()
+			t.Fatalf("expected listener shutdown (connection error) after StopPreviewJob, got status %d", afterResp.StatusCode)
 		}
 	})
 }
