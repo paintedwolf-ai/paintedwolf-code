@@ -380,5 +380,66 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 		if err := loopTiny.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgTiny); err == nil || !strings.Contains(err.Error(), tooloutput.ToolResultTooLargeCode) {
 			t.Fatalf("impossible cap expected explicit %s error, got %v", tooloutput.ToolResultTooLargeCode, err)
 		}
+
+		// (d) Pre-rejected TOOL_RESULT_TOO_LARGE row with invocation metadata:
+		//     - when cap fits framing + invocation metadata, body is bounded accounting
+		//       for metadata overhead so final projected wire bytes <= cap while
+		//       preserving durable Invocation and Codes;
+		//     - when oversized metadata alone exceeds cap, fail closed with explicit
+		//       non-delivery error (never return nil over-cap).
+		makePreRejected := func(id, rev string) api.Message {
+			body := "Refused oversized output: " + strings.Repeat("detail ", 40)
+			return api.Message{
+				ID:        id,
+				Role:      api.MessageRoleTool,
+				Origin:    api.MessageOriginTool,
+				Authority: api.ContentAuthorityNone,
+				TrustTier: api.ContentTrustTierUntrusted,
+				Content:   body,
+				ToolResult: &api.ToolResult{
+					Tool:       "command",
+					ToolCallID: "tc-" + id,
+					Content:    body,
+					Outcome:    api.ToolResultOutcomeRejected,
+					Codes:      []string{tooloutput.ToolResultTooLargeCode},
+					Invocation: &api.InvocationReceipt{
+						ID:             "inv-" + id,
+						Tool:           "command",
+						ToolCallID:     "tc-" + id,
+						Status:         api.InvocationStatusRejected,
+						Invoked:        false,
+						SourceRevision: rev,
+						Failure:        &api.InvocationFailure{Code: tooloutput.ToolResultTooLargeCode},
+					},
+				},
+			}
+		}
+		// Fit case: cap accommodates invocation metadata + compact refusal.
+		msgPreFit := makePreRejected("pre-fit", "rev-1")
+		metaOverhead := toolWireProjectionBytes(msgPreFit) - len(msgPreFit.Content)
+		fitCap := metaOverhead + len("[truncated] Code: "+tooloutput.ToolResultTooLargeCode) + 8
+		loopPreFit, _ := buildLoop(t, fitCap)
+		testutil.FailErr(t, "pre-rejected fit within cap", loopPreFit.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgPreFit))
+		if gotBytes := toolWireProjectionBytes(msgPreFit); gotBytes > fitCap {
+			t.Fatalf("pre-rejected projected wire bytes = %d exceeds cap %d", gotBytes, fitCap)
+		}
+		if msgPreFit.ToolResult.Invocation == nil || msgPreFit.ToolResult.Invocation.ID != "inv-pre-fit" {
+			t.Fatalf("pre-rejected fit dropped durable Invocation receipt: %+v", msgPreFit.ToolResult.Invocation)
+		}
+		if !slices.Contains(msgPreFit.ToolResult.Codes, tooloutput.ToolResultTooLargeCode) {
+			t.Fatalf("pre-rejected fit dropped durable Codes: %v", msgPreFit.ToolResult.Codes)
+		}
+
+		// Oversized metadata case: metadata alone exceeds cap -> must fail closed.
+		msgPreOver := makePreRejected("pre-over", strings.Repeat("r", 300))
+		overCap := 120
+		loopPreOver, _ := buildLoop(t, overCap)
+		if err := loopPreOver.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgPreOver); err == nil || !strings.Contains(err.Error(), tooloutput.ToolResultTooLargeCode) {
+			t.Fatalf("pre-rejected oversized metadata must fail closed with %s, got %v (wire=%d cap=%d)",
+				tooloutput.ToolResultTooLargeCode, err, toolWireProjectionBytes(msgPreOver), overCap)
+		}
+		if msgPreOver.ToolResult.Invocation == nil || msgPreOver.ToolResult.Invocation.ID != "inv-pre-over" {
+			t.Fatalf("pre-rejected failure dropped durable Invocation receipt: %+v", msgPreOver.ToolResult.Invocation)
+		}
 	})
 }

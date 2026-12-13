@@ -1084,13 +1084,11 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 		testutil.FailErr(t, "marshal offline litellm cache", err)
 		testutil.FailErr(t, "write offline litellm cache", os.WriteFile(filepath.Join(cacheDir, "litellm.json"), cacheBytes, 0o600))
 
-		// Boot with the REAL production pricing path (no flat testCostPricer),
-		// enable only the offline-cached litellm source, then eagerly register
-		// the loopback anthropic provider and bind global coordinator/lite policy
-		// to (routeID, modelID) BEFORE pre-send pricing lookup and session creation.
+		// Boot offline with LYCAON_LLM_MOCK=1 so NewService does not start
+		// background model-feed refresh, then clear it to "0" so RoutingClient
+		// routes through LLMService.Registry and real utility calls run.
+		t.Setenv("LYCAON_LLM_MOCK", "1")
 		h := wiring.BuildForTestAt(t, hostDir, wiring.WithProductionCostPricer())
-		// Clear LYCAON_LLM_MOCK AFTER boot so RoutingClient routes through
-		// LLMService.Registry without triggering startup model-feed reloads.
 		t.Setenv("LYCAON_LLM_MOCK", "0")
 
 		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
@@ -1117,10 +1115,6 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 			modelID:  modelID,
 			bootID:   "pc10-ledger-boot1",
 		}
-		// Detach the disk model feed before registering the loopback provider so
-		// an asynchronous feed refresh listener cannot call Registry.rebuild and
-		// evict the test-registered route.
-		h.Sessions.Manager.Coordinator.Model.LLMService.Registry.SetModelFeed(ctx, nil)
 		testutil.FailErr(t, "eagerly register anthropic loopback provider",
 			h.Sessions.Manager.Coordinator.Model.LLMService.Registry.Register(regProv))
 		testutil.FailErr(t, "bind global model policy to loopback route",

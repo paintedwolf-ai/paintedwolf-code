@@ -194,20 +194,16 @@ func (r *Registry) Close(ctx context.Context) error {
 
 // SetModelFeed sets the shared model feed.
 func (r *registryDiscovery) SetModelFeed(ctx context.Context, feed *modelfeed.Feed) {
-	r.mutationMu.Lock()
 	r.modelFeed.Store(feed)
-	r.mutationMu.Unlock()
 	r.InvalidateListCache()
 	if feed == nil {
 		return
 	}
 	feed.AddRefreshListener(func() {
-		r.mutationMu.Lock()
-		defer r.mutationMu.Unlock()
 		if r.modelFeed.Load() != feed {
 			return
 		}
-		_ = r.rebuildLocked(context.WithoutCancel(ctx))
+		_ = r.rebuild(context.WithoutCancel(ctx))
 	})
 	// Publish an existing disk snapshot immediately.
 	_ = r.rebuild(ctx)
