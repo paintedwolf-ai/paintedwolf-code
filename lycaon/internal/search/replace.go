@@ -263,13 +263,14 @@ func planOneReplaceFile(
 		base.Reason = api.SearchReplaceSkipBinary
 		return base, nil
 	}
-	if read.Truncated || read.SHA256 == "" {
+	if read.Truncated {
 		base.Skipped = true
 		base.Reason = api.SearchReplaceSkipTooLarge
 		return base, nil
 	}
+	readSHA := strings.TrimSpace(read.SHA256)
 	wantSHA := strings.ToLower(strings.TrimSpace(file.SHA256))
-	if wantSHA == "" || !strings.EqualFold(read.SHA256, wantSHA) {
+	if readSHA == "" || wantSHA == "" || !strings.EqualFold(readSHA, wantSHA) {
 		base.Skipped = true
 		base.Reason = api.SearchReplaceSkipWriteConflict
 		return base, nil
@@ -291,13 +292,13 @@ func planOneReplaceFile(
 	beforeRaw, err := textfile.EncodeBounded(read.Content, read.Encoding, limits)
 	if err != nil {
 		base.Skipped = true
-		base.Reason = api.SearchReplaceSkipBinary
+		base.Reason = replaceEncodeSkipReason(err)
 		return base, nil
 	}
 	afterRaw, err := textfile.EncodeBounded(next, read.Encoding, limits)
 	if err != nil {
 		base.Skipped = true
-		base.Reason = api.SearchReplaceSkipBinary
+		base.Reason = replaceEncodeSkipReason(err)
 		return base, nil
 	}
 	base.Applied = true
@@ -352,6 +353,17 @@ func replaceSkipReason(err error) api.SearchReplaceSkipReason {
 		return api.SearchReplaceSkipNotFound
 	case errors.Is(err, ErrReplacePathDenied):
 		return api.SearchReplaceSkipPathDenied
+	default:
+		return api.SearchReplaceSkipWriteFailed
+	}
+}
+
+func replaceEncodeSkipReason(err error) api.SearchReplaceSkipReason {
+	switch {
+	case errors.Is(err, textfile.ErrTextTooLarge), errors.Is(err, textfile.ErrRawTooLarge):
+		return api.SearchReplaceSkipTooLarge
+	case errors.Is(err, textfile.ErrBinary):
+		return api.SearchReplaceSkipBinary
 	default:
 		return api.SearchReplaceSkipWriteFailed
 	}

@@ -389,16 +389,20 @@ func (s stubReplaceStore) ReadReplaceContent(_, path string) (ReplaceContentRead
 func TestPlanReplaceSkipReasons(t *testing.T) {
 	const sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	store := stubReplaceStore{
-		"binary.txt":      {read: ReplaceContentRead{Binary: true, SHA256: sha}},
-		"truncated.txt":   {read: ReplaceContentRead{Truncated: true, SHA256: sha}},
-		"no-hunks.txt":    {read: ReplaceContentRead{Content: "old", SHA256: sha, Encoding: "utf-8"}},
-		"bad-before.txt":  {read: ReplaceContentRead{Content: "old", SHA256: sha, Encoding: "bogus-enc"}},
-		"err-conflict.go": {err: ErrReplaceWriteConflict},
-		"err-large.go":    {err: ErrReplaceTooLarge},
-		"err-binary.go":   {err: ErrReplaceBinary},
-		"err-missing.go":  {err: ErrReplaceNotFound},
-		"err-denied.go":   {err: ErrReplacePathDenied},
-		"err-io.go":       {err: errors.New("disk offline")},
+		"binary.txt":       {read: ReplaceContentRead{Binary: true, SHA256: sha}},
+		"truncated.txt":    {read: ReplaceContentRead{Truncated: true, SHA256: sha}},
+		"missing-sha.txt":  {read: ReplaceContentRead{Content: "old", Encoding: textfile.UTF8}},
+		"no-hunks.txt":     {read: ReplaceContentRead{Content: "old", SHA256: sha, Encoding: textfile.UTF8}},
+		"utf16.txt":        {read: ReplaceContentRead{Content: "old", SHA256: sha, Encoding: textfile.UTF16LE}},
+		"nul-before.txt":   {read: ReplaceContentRead{Content: "old\x00", SHA256: sha, Encoding: textfile.UTF8}},
+		"bad-encoding.txt": {read: ReplaceContentRead{Content: "old", SHA256: sha, Encoding: "bogus-enc"}},
+		"oversize-pre.txt": {read: ReplaceContentRead{Content: "old" + strings.Repeat("a", replaceReadMaxBytes), SHA256: sha, Encoding: textfile.UTF8}},
+		"err-conflict.go":  {err: ErrReplaceWriteConflict},
+		"err-large.go":     {err: ErrReplaceTooLarge},
+		"err-binary.go":    {err: ErrReplaceBinary},
+		"err-missing.go":   {err: ErrReplaceNotFound},
+		"err-denied.go":    {err: ErrReplacePathDenied},
+		"err-io.go":        {err: errors.New("disk offline")},
 	}
 	cases := []struct {
 		name        string
@@ -408,9 +412,14 @@ func TestPlanReplaceSkipReasons(t *testing.T) {
 	}{
 		{"binary read", ReplaceApplyFile{RootID: "r1", Path: "binary.txt", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipBinary},
 		{"truncated read", ReplaceApplyFile{RootID: "r1", Path: "truncated.txt", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipTooLarge},
+		{"absent read sha fails closed", ReplaceApplyFile{RootID: "r1", Path: "missing-sha.txt", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipWriteConflict},
 		{"no hunks selected", ReplaceApplyFile{RootID: "r1", Path: "no-hunks.txt", SHA256: sha, HunkIndexes: []int{99}}, "new", api.SearchReplaceSkipNoHunksSelected},
-		{"unencodable before", ReplaceApplyFile{RootID: "r1", Path: "bad-before.txt", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipBinary},
-		{"after exceeds byte limit", ReplaceApplyFile{RootID: "r1", Path: "no-hunks.txt", SHA256: sha, HunkIndexes: []int{0}}, strings.Repeat("x", replaceReadMaxBytes+1), api.SearchReplaceSkipBinary},
+		{"before binary content", ReplaceApplyFile{RootID: "r1", Path: "nul-before.txt", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipBinary},
+		{"before unsupported encoding", ReplaceApplyFile{RootID: "r1", Path: "bad-encoding.txt", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipWriteFailed},
+		{"before oversize utf-8", ReplaceApplyFile{RootID: "r1", Path: "oversize-pre.txt", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipTooLarge},
+		{"after oversize utf-8 text", ReplaceApplyFile{RootID: "r1", Path: "no-hunks.txt", SHA256: sha, HunkIndexes: []int{0}}, strings.Repeat("x", replaceReadMaxBytes+1), api.SearchReplaceSkipTooLarge},
+		{"after oversize utf-16 raw bytes", ReplaceApplyFile{RootID: "r1", Path: "utf16.txt", SHA256: sha, HunkIndexes: []int{0}}, strings.Repeat("x", replaceReadMaxBytes/2+1), api.SearchReplaceSkipTooLarge},
+		{"after binary replacement", ReplaceApplyFile{RootID: "r1", Path: "no-hunks.txt", SHA256: sha, HunkIndexes: []int{0}}, "new\x00", api.SearchReplaceSkipBinary},
 		{"store write conflict", ReplaceApplyFile{RootID: "r1", Path: "err-conflict.go", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipWriteConflict},
 		{"store too large", ReplaceApplyFile{RootID: "r1", Path: "err-large.go", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipTooLarge},
 		{"store binary", ReplaceApplyFile{RootID: "r1", Path: "err-binary.go", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipBinary},
