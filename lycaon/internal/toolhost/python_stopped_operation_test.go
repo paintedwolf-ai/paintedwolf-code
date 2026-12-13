@@ -90,7 +90,7 @@ func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
 			f.Runtime.PortablePython = runner
 			const read = "with open('input.txt') as source: assert source.read() == 'fixture'"
 			testutil.FailErr(t, "seed readable file", os.WriteFile(filepath.Join(f.Dir, "input.txt"), []byte("fixture"), 0o600))
-			_, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": read + "\n" + probe.statement}, runner.Run)
+			_, err := f.Invoke(t, t.Context(), "command", map[string]any{"code": read + "\n" + probe.statement}, runner.Run)
 			testutil.FailErr(t, "invoke direct Python", err)
 			if direct == nil || direct.Code != string(pythonruntime.StopEffectNotAllowed) || direct.Data["stopped_operation"] != probe.operation || direct.Data["python_http_request"] != probe.http {
 				t.Fatalf("direct Python misclassified %s stop: %v", probe.name, direct)
