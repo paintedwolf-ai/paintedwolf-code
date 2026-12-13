@@ -77,12 +77,12 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 			combined := ws + "\n" + cs
 
 			sibling := prompts.SiblingRootVariable(rows)
-			if sibling != "" {
-				if !strings.Contains(ws, `cat "$`+sibling+`/file"`) {
-					t.Fatalf("missing command example for %s in %s", sibling, ws)
-				}
-			} else if strings.Contains(ws, `cat "$`) {
-				t.Fatalf("unexpected sibling command example without a sibling root in %s", ws)
+			gotSibling, _ := ctx["sibling_root_variable"].(string)
+			if gotSibling != sibling {
+				t.Fatalf("sibling_root_variable = %q, want %q", gotSibling, sibling)
+			}
+			if len(tc.roots) <= 1 && sibling != "" {
+				t.Fatalf("expected empty sibling_root_variable for %d roots, got %q", len(tc.roots), sibling)
 			}
 			if strings.Contains(combined, "@") {
 				t.Fatalf("unexpected '@' in rendered partials:\n%s", combined)

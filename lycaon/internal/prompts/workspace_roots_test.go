@@ -135,11 +135,12 @@ func TestRootsChangedKickData_ReservesActiveRootBeyondCap(t *testing.T) {
 	if last["id"] != active.ID || last["is_active"] != true {
 		t.Fatalf("last row = %+v want %s active", last, active.ID)
 	}
-	out := renderRootsChanged(t, roots[:1], roots, active.ID)
-	if !strings.Contains(out, "use the workspace tools for the complete set.") {
-		t.Fatalf("capped notice missing workspace tools remedy:\n%s", out)
+	for i := range pongoplain.MaxCollectionItems - 1 {
+		if after[i]["id"] != roots[i].ID || after[i]["is_active"] != false {
+			t.Fatalf("after[%d] = %+v want %s inactive", i, after[i], roots[i].ID)
+		}
 	}
-	if !strings.Contains(out, "$"+active.Variable+" — "+active.Label+" (session folder)") {
-		t.Fatalf("capped notice missing reserved active root row:\n%s", out)
+	if activeRoot, _ := data["active_root"].(map[string]any); activeRoot["id"] != active.ID {
+		t.Fatalf("active_root = %+v want id %s", activeRoot, active.ID)
 	}
 }

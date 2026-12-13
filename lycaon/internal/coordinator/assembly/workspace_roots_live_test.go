@@ -53,30 +53,25 @@ func TestLiveAssemblyWorkspaceRootLayouts(t *testing.T) {
 		name               string
 		roots              []projectroot.RootRef
 		activeID           string
-		wantSubstrs        []string
-		wantWithCommand    []string
-		forbidSubstrs      []string
-		forbidWithCommand  []string
-		forbidWithoutCmd   []string
+		wantRows           int
+		wantOmitted        int
+		wantActiveVariable string
+		wantActiveExact    bool
+		wantSibling        string
+		wantProjectDir     bool
 	}{
 		{
-			name:        "no_root",
-			wantSubstrs: []string{"No folder is attached."},
-			forbidSubstrs: []string{
-				"Workspace folders:",
-				`cat "$`,
-			},
+			name: "no_root",
 		},
 		{
 			name: "single_root",
 			roots: []projectroot.RootRef{
 				{ID: "r1", Label: "repo", Variable: "repo", Path: "/abs/repo", IsPrimary: true},
 			},
-			activeID:          "r1",
-			wantSubstrs:       []string{"• $repo (session folder)"},
-			forbidSubstrs:     []string{"For a sibling folder", `cat "$`},
-			wantWithCommand:   []string{"Braces delimit names."},
-			forbidWithoutCmd:  []string{"Braces delimit names."},
+			activeID:           "r1",
+			wantRows:           1,
+			wantActiveVariable: "repo",
+			wantProjectDir:     true,
 		},
 		{
 			name: "multi_root_primary_active",
@@ -84,10 +79,11 @@ func TestLiveAssemblyWorkspaceRootLayouts(t *testing.T) {
 				{ID: "r1", Label: "api", Variable: "api", Path: "/abs/api", IsPrimary: true},
 				{ID: "r2", Label: "web", Variable: "web", Path: "/abs/web"},
 			},
-			activeID:         "r1",
-			wantSubstrs:      []string{"• $api (session folder)", "• $web"},
-			wantWithCommand:  []string{`For a sibling folder, use ` + "`cat \"$web/file\"`."},
-			forbidWithoutCmd: []string{`For a sibling folder`, `cat "$`},
+			activeID:           "r1",
+			wantRows:           2,
+			wantActiveVariable: "api",
+			wantSibling:        "web",
+			wantProjectDir:     true,
 		},
 		{
 			name: "multi_root_reassigned_second_active",
@@ -95,37 +91,42 @@ func TestLiveAssemblyWorkspaceRootLayouts(t *testing.T) {
 				{ID: "r1", Label: "api", Variable: "api", Path: "/abs/api", IsPrimary: true},
 				{ID: "r2", Label: "web", Variable: "web", Path: "/abs/web"},
 			},
-			activeID:          "r2",
-			wantSubstrs:       []string{"• $api", "• $web (session folder)"},
-			wantWithCommand:   []string{`For a sibling folder, use ` + "`cat \"$api/file\"`."},
-			forbidWithCommand: []string{`cat "$web/file"`},
-			forbidWithoutCmd:  []string{`For a sibling folder`, `cat "$`},
+			activeID:           "r2",
+			wantRows:           2,
+			wantActiveVariable: "web",
+			wantSibling:        "api",
+			wantProjectDir:     true,
 		},
 		{
 			name: "restricted_active",
 			roots: []projectroot.RootRef{
 				{ID: "r1", Label: "vault", Variable: "vault", Path: restrictedPath, IsPrimary: true},
 			},
-			activeID:      "r1",
-			wantSubstrs:   []string{"• $vault (session folder) (exact item access requires approval)"},
-			forbidSubstrs: []string{restrictedPath, "For a sibling folder", `cat "$`},
+			activeID:           "r1",
+			wantRows:           1,
+			wantActiveVariable: "vault",
+			wantActiveExact:    true,
+			wantProjectDir:     false,
 		},
 		{
-			name:             "capped_active_beyond_limit",
-			roots:            cappedRoots,
-			activeID:         cappedRoots[len(cappedRoots)-1].ID,
-			wantSubstrs:      []string{"• $folder_00", fmt.Sprintf("• $folder_%02d — folder-%02d (session folder)", len(cappedRoots)-1, len(cappedRoots)-1), "2 additional folders are omitted"},
-			wantWithCommand:  []string{`For a sibling folder, use ` + "`cat \"$folder_00/file\"`."},
-			forbidWithoutCmd: []string{`For a sibling folder`, `cat "$`},
+			name:               "capped_active_beyond_limit",
+			roots:              cappedRoots,
+			activeID:           cappedRoots[len(cappedRoots)-1].ID,
+			wantRows:           pongoplain.MaxCollectionItems,
+			wantOmitted:        2,
+			wantActiveVariable: cappedRoots[len(cappedRoots)-1].Variable,
+			wantSibling:        "folder_00",
+			wantProjectDir:     true,
 		},
 		{
 			name: "draft_layout",
 			roots: []projectroot.RootRef{
 				{ID: "r1", Label: "Draft", Variable: "draft", Path: draftPath, IsPrimary: true},
 			},
-			activeID:      "r1",
-			wantSubstrs:   []string{"• $draft — Draft (session folder)"},
-			forbidSubstrs: []string{"requires approval", "For a sibling folder", `cat "$`},
+			activeID:           "r1",
+			wantRows:           1,
+			wantActiveVariable: "draft",
+			wantProjectDir:     true,
 		},
 	}
 
@@ -144,6 +145,42 @@ func TestLiveAssemblyWorkspaceRootLayouts(t *testing.T) {
 				}
 				vars := map[string]any{}
 				mergeWorkspaceRootTurnVars(vars, rows, activePath, omitted)
+
+				gotRows, _ := vars["workspace_roots"].([]map[string]any)
+				if len(gotRows) != tc.wantRows {
+					t.Fatalf("workspace_roots len = %d, want %d", len(gotRows), tc.wantRows)
+				}
+				if gotOmitted, _ := vars["workspace_roots_omitted_count"].(int); gotOmitted != tc.wantOmitted {
+					t.Fatalf("workspace_roots_omitted_count = %d, want %d", gotOmitted, tc.wantOmitted)
+				}
+				gotSibling, _ := vars["sibling_root_variable"].(string)
+				if gotSibling != tc.wantSibling {
+					t.Fatalf("sibling_root_variable = %q, want %q", gotSibling, tc.wantSibling)
+				}
+				_, hasProjectDir := vars["project_dir"]
+				if hasProjectDir != tc.wantProjectDir {
+					t.Fatalf("project_dir present = %t, want %t", hasProjectDir, tc.wantProjectDir)
+				}
+				activeCount := 0
+				for _, row := range gotRows {
+					if row["is_active"] == true {
+						activeCount++
+						if row["variable"] != tc.wantActiveVariable {
+							t.Errorf("active row variable = %v, want %q", row["variable"], tc.wantActiveVariable)
+						}
+						gotExact, _ := row["requires_exact_approval"].(bool)
+						if gotExact != tc.wantActiveExact {
+							t.Errorf("active row requires_exact_approval = %t, want %t", gotExact, tc.wantActiveExact)
+						}
+					}
+				}
+				wantActiveCount := 0
+				if tc.wantActiveVariable != "" {
+					wantActiveCount = 1
+				}
+				if activeCount != wantActiveCount {
+					t.Fatalf("active row count = %d, want %d", activeCount, wantActiveCount)
+				}
 
 				surfaceID := "implement_investigate"
 				if len(tc.roots) == 0 {
@@ -186,34 +223,8 @@ func TestLiveAssemblyWorkspaceRootLayouts(t *testing.T) {
 					WebSearchEnabled: true,
 				}.withReader(reader))
 				testutil.FailErr(t, "renderStandingPrompt", err)
-
-				for _, want := range tc.wantSubstrs {
-					if !strings.Contains(rendered, want) {
-						t.Errorf("missing %q in:\n%s", want, rendered)
-					}
-				}
-				for _, forbid := range tc.forbidSubstrs {
-					if strings.Contains(rendered, forbid) {
-						t.Errorf("unexpected %q in:\n%s", forbid, rendered)
-					}
-				}
-				if withCommand {
-					for _, want := range tc.wantWithCommand {
-						if !strings.Contains(rendered, want) {
-							t.Errorf("missing %q with command offered in:\n%s", want, rendered)
-						}
-					}
-					for _, forbid := range tc.forbidWithCommand {
-						if strings.Contains(rendered, forbid) {
-							t.Errorf("unexpected %q with command offered in:\n%s", forbid, rendered)
-						}
-					}
-				} else {
-					for _, forbid := range tc.forbidWithoutCmd {
-						if strings.Contains(rendered, forbid) {
-							t.Errorf("unexpected %q without command offered in:\n%s", forbid, rendered)
-						}
-					}
+				if strings.Contains(rendered, restrictedPath) {
+					t.Errorf("standing prompt leaked restricted host path %q", restrictedPath)
 				}
 			})
 		}

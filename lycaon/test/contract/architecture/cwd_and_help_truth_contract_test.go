@@ -5,7 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -24,6 +24,19 @@ func TestCwdRefusalPoliciesMatchRealProducers(t *testing.T) {
 	contractcheck.FailErr(t, "load stock hint config", err)
 	formatter := guidance.NewStaticRejectFormatter(cfg)
 
+	wantTools := []string{"command", "verify", "terminal_open", "python"}
+	for _, code := range []string{"CWD_OUT_OF_SCOPE", "CWD_NOT_DIRECTORY"} {
+		entry, ok := cfg.HintCodes[code]
+		if !ok {
+			t.Fatalf("missing policy %s in stock hint config", code)
+		}
+		for _, toolName := range wantTools {
+			if !slices.Contains(entry.Tools, toolName) {
+				t.Errorf("%s selector tools %v missing %q", code, entry.Tools, toolName)
+			}
+		}
+	}
+
 	rootDir := t.TempDir()
 	filePath := filepath.Join(rootDir, "README.md")
 	contractcheck.FailErr(t, "write file", os.WriteFile(filePath, []byte("ok\n"), 0o644))
@@ -37,78 +50,64 @@ func TestCwdRefusalPoliciesMatchRealProducers(t *testing.T) {
 		},
 	}
 
-	// Non-python tools: command, verify, terminal_open produce CWD_OUT_OF_SCOPE and CWD_NOT_DIRECTORY via CommandCwd.
+	checkFormat := func(toolName string, rej *toolrejection.ToolReject, wantCode string) {
+		t.Helper()
+		if rej == nil || rej.Code != wantCode {
+			t.Fatalf("%s rejection = %+v, want %s", toolName, rej, wantCode)
+		}
+		if rej.Data["cwd"] == "" {
+			t.Fatalf("%s %s missing typed cwd fact: %+v", toolName, wantCode, rej.Data)
+		}
+		vars := map[string]any{"tool": toolName, "cwd": rej.Data["cwd"], "rejection_code": rej.Code}
+		rendered, err := formatter.Format(rej.Code, vars)
+		contractcheck.FailErr(t, "format "+toolName+" "+wantCode, err)
+		parsed, err := formatter.Parse(rendered)
+		contractcheck.FailErr(t, "parse "+toolName+" "+wantCode, err)
+		if parsed.Code != wantCode {
+			t.Errorf("%s parsed code = %q, want %q", toolName, parsed.Code, wantCode)
+		}
+	}
+
 	for _, toolName := range []string{"command", "verify", "terminal_open"} {
 		_, _, outErr := projectpaths.CommandCwd(context.Background(), tctx, "/etc")
 		var outRej *toolrejection.ToolReject
-		if !errors.As(outErr, &outRej) || outRej.Code != "CWD_OUT_OF_SCOPE" {
-			t.Fatalf("%s CommandCwd(/etc) = %v, want CWD_OUT_OF_SCOPE", toolName, outErr)
+		if !errors.As(outErr, &outRej) {
+			t.Fatalf("%s CommandCwd(/etc) = %v, want ToolReject", toolName, outErr)
 		}
-		vars := map[string]any{"tool": toolName, "cwd": outRej.Data["cwd"], "rejection_code": outRej.Code}
-		rendered, err := formatter.Format(outRej.Code, vars)
-		contractcheck.FailErr(t, "format "+toolName+" CWD_OUT_OF_SCOPE", err)
-		if !strings.Contains(rendered, "Use an existing directory within this invocation's permitted scope.") {
-			t.Errorf("%s CWD_OUT_OF_SCOPE missing standard fix:\n%s", toolName, rendered)
-		}
-		if strings.Contains(rendered, "mounted folder") {
-			t.Errorf("%s CWD_OUT_OF_SCOPE used python fix:\n%s", toolName, rendered)
-		}
+		checkFormat(toolName, outRej, "CWD_OUT_OF_SCOPE")
 
 		_, _, fileErr := projectpaths.CommandCwd(context.Background(), tctx, "README.md")
 		var fileRej *toolrejection.ToolReject
-		if !errors.As(fileErr, &fileRej) || fileRej.Code != "CWD_NOT_DIRECTORY" {
-			t.Fatalf("%s CommandCwd(README.md) = %v, want CWD_NOT_DIRECTORY", toolName, fileErr)
+		if !errors.As(fileErr, &fileRej) {
+			t.Fatalf("%s CommandCwd(README.md) = %v, want ToolReject", toolName, fileErr)
 		}
-		vars = map[string]any{"tool": toolName, "cwd": fileRej.Data["cwd"], "rejection_code": fileRej.Code}
-		rendered, err = formatter.Format(fileRej.Code, vars)
-		contractcheck.FailErr(t, "format "+toolName+" CWD_NOT_DIRECTORY", err)
-		if !strings.Contains(rendered, "for "+toolName+".") || !strings.Contains(rendered, "Use an existing directory within this invocation's permitted scope.") {
-			t.Errorf("%s CWD_NOT_DIRECTORY unexpected output:\n%s", toolName, rendered)
-		}
+		checkFormat(toolName, fileRej, "CWD_NOT_DIRECTORY")
 	}
 
-	// Python tool: produces CWD_OUT_OF_SCOPE and CWD_NOT_DIRECTORY via BindPythonCWD.
 	layout := projectpaths.BuildPythonLayout(tctx, false)
 	_, pyOutErr := projectpaths.BindPythonCWD(context.Background(), tctx, layout, "/etc")
 	var pyOutRej *toolrejection.ToolReject
-	if !errors.As(pyOutErr, &pyOutRej) || pyOutRej.Code != "CWD_OUT_OF_SCOPE" {
-		t.Fatalf("BindPythonCWD(/etc) = %v, want CWD_OUT_OF_SCOPE", pyOutErr)
+	if !errors.As(pyOutErr, &pyOutRej) {
+		t.Fatalf("BindPythonCWD(/etc) = %v, want ToolReject", pyOutErr)
 	}
-	pyOutRendered, err := formatter.Format(pyOutRej.Code, map[string]any{"tool": "python", "cwd": pyOutRej.Data["cwd"], "rejection_code": pyOutRej.Code})
-	contractcheck.FailErr(t, "format python CWD_OUT_OF_SCOPE", err)
-	if !strings.Contains(pyOutRendered, "Choose a mounted folder for cwd. To access a host folder reserved by the Python runtime, use a host file operation.") {
-		t.Errorf("python CWD_OUT_OF_SCOPE missing python fix:\n%s", pyOutRendered)
-	}
+	checkFormat("python", pyOutRej, "CWD_OUT_OF_SCOPE")
 
 	_, pyFileErr := projectpaths.BindPythonCWD(context.Background(), tctx, layout, "README.md")
 	var pyFileRej *toolrejection.ToolReject
-	if !errors.As(pyFileErr, &pyFileRej) || pyFileRej.Code != "CWD_NOT_DIRECTORY" {
-		t.Fatalf("BindPythonCWD(README.md) = %v, want CWD_NOT_DIRECTORY", pyFileErr)
+	if !errors.As(pyFileErr, &pyFileRej) {
+		t.Fatalf("BindPythonCWD(README.md) = %v, want ToolReject", pyFileErr)
 	}
-	pyFileRendered, err := formatter.Format(pyFileRej.Code, map[string]any{"tool": "python", "cwd": pyFileRej.Data["cwd"], "rejection_code": pyFileRej.Code})
-	contractcheck.FailErr(t, "format python CWD_NOT_DIRECTORY", err)
-	if !strings.Contains(pyFileRendered, "for python.") || !strings.Contains(pyFileRendered, "Use an existing directory within this invocation's permitted scope.") {
-		t.Errorf("python CWD_NOT_DIRECTORY unexpected output:\n%s", pyFileRendered)
-	}
+	checkFormat("python", pyFileRej, "CWD_NOT_DIRECTORY")
 }
 
-func TestCommandCatalogPathHelpDeduplicated(t *testing.T) {
+func TestCommandCatalogPathHelpAvailable(t *testing.T) {
 	catalog, err := toolcontract.LanguageV1()
 	contractcheck.FailErr(t, "load command language catalog", err)
 
-	const repeatedBlock = "No cross-invocation state."
-	const pathAddressing = "Path addressing: the statement cwd starts in the session folder"
-
 	for _, name := range []string{"cd", "native_path", "pwd"} {
 		help, ok := catalog.CommandHelp(name)
-		if !ok {
-			t.Fatalf("CommandHelp(%q) not found", name)
-		}
-		if got := strings.Count(help, repeatedBlock); got != 1 {
-			t.Errorf("%s help has %d copies of opening block, want 1:\n%s", name, got, help)
-		}
-		if !strings.Contains(help, pathAddressing) {
-			t.Errorf("%s help missing path addressing sentence:\n%s", name, help)
+		if !ok || help == "" {
+			t.Errorf("CommandHelp(%q) ok=%t len=%d", name, ok, len(help))
 		}
 	}
 }

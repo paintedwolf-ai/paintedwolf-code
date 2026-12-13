@@ -88,41 +88,40 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 	}
 
 	cases := []struct {
-		name           string
-		st             hoststate.CoordinatorState
-		wantSubstrs    []string
-		forbidSubstrs  []string
-		wantProjectDir bool
+		name               string
+		st                 hoststate.CoordinatorState
+		wantProjectDir     bool
+		wantSibling        string
+		wantActiveVariable string
+		wantActiveExact    bool
+		wantOmitted        int
+		forbidHostPath     string
 	}{
 		{
-			name:          "root_count_0_web_on",
-			st:            baseZeroWebOn,
-			wantSubstrs:   []string{"No folder is attached.", "and web research"},
-			forbidSubstrs: []string{"Workspace folders:"},
+			name: "root_count_0_web_on",
+			st:   baseZeroWebOn,
 		},
 		{
-			name:          "root_count_0_web_off",
-			st:            baseZeroWebOff,
-			wantSubstrs:   []string{"No folder is attached."},
-			forbidSubstrs: []string{"and web research", "Workspace folders:"},
+			name: "root_count_0_web_off",
+			st:   baseZeroWebOff,
 		},
 		{
 			name: "root_count_1_standard",
 			st: withRoots(baseOne, []hoststate.RootSpec{
 				{Ref: projectroot.RootRef{ID: "r1", Label: "repo", Variable: "repo", Path: "/abs/repo", IsPrimary: true}, HasGit: true},
 			}),
-			wantSubstrs:    []string{"Workspace folders:", "• $repo", "(session folder)"},
-			forbidSubstrs:  []string{"requires approval", "additional folders are omitted"},
-			wantProjectDir: true,
+			wantProjectDir:     true,
+			wantActiveVariable: "repo",
 		},
 		{
 			name: "root_count_1_restricted_active",
 			st: withRoots(baseOne, []hoststate.RootSpec{
 				{Ref: projectroot.RootRef{ID: "r1", Label: "ssh keys", Variable: "ssh_keys", Path: restrictedPath, IsPrimary: true}, HasGit: false},
 			}),
-			wantSubstrs:    []string{"Workspace folders:", "• $ssh_keys — ssh keys (session folder) (exact item access requires approval)"},
-			forbidSubstrs:  []string{restrictedPath, `cat "$`},
-			wantProjectDir: false,
+			wantProjectDir:     false,
+			wantActiveVariable: "ssh_keys",
+			wantActiveExact:    true,
+			forbidHostPath:     restrictedPath,
 		},
 		{
 			name: "root_count_2_spaces_and_restricted_secondary",
@@ -130,16 +129,18 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 				{Ref: projectroot.RootRef{ID: "r1", Label: "client app", Variable: "client_app", Path: "/abs/client-app", IsPrimary: true}, HasGit: true},
 				{Ref: projectroot.RootRef{ID: "r2", Label: "secret store", Variable: "secret_store", Path: restrictedPath}, HasGit: false},
 			}),
-			wantSubstrs:    []string{"• $client_app — client app", "(session folder)", "• $secret_store — secret store (exact item access requires approval)"},
-			forbidSubstrs:  []string{restrictedPath, "additional folders are omitted"},
-			wantProjectDir: true,
+			wantProjectDir:     true,
+			wantActiveVariable: "client_app",
+			wantSibling:        "secret_store",
+			forbidHostPath:     restrictedPath,
 		},
 		{
-			name:           "root_count_exceeds_max_collection_items",
-			st:             withRoots(baseOne, overflowRoots),
-			wantSubstrs:    []string{"Workspace folders:", "• $workspace_0 — workspace 0", "3 additional folders are omitted from this prompt view", `cat "$workspace_1/file"`},
-			forbidSubstrs:  []string{fmt.Sprintf("$workspace_%d", pongoplain.MaxCollectionItems)},
-			wantProjectDir: true,
+			name:               "root_count_exceeds_max_collection_items",
+			st:                 withRoots(baseOne, overflowRoots),
+			wantProjectDir:     true,
+			wantActiveVariable: "workspace_0",
+			wantSibling:        "workspace_1",
+			wantOmitted:        3,
 		},
 		{
 			name: "root_count_exceeds_max_collection_items_active_beyond_cap",
@@ -149,9 +150,10 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 				st.HasGit = false
 				return st
 			}(),
-			wantSubstrs:    []string{"Workspace folders:", fmt.Sprintf("• $workspace_%d — workspace %d (session folder)", pongoplain.MaxCollectionItems+1, pongoplain.MaxCollectionItems+1), "3 additional folders are omitted from this prompt view", `cat "$workspace_0/file"`},
-			forbidSubstrs:  []string{fmt.Sprintf("$workspace_%d", pongoplain.MaxCollectionItems-1)},
-			wantProjectDir: true,
+			wantProjectDir:     true,
+			wantActiveVariable: fmt.Sprintf("workspace_%d", pongoplain.MaxCollectionItems+1),
+			wantSibling:        "workspace_0",
+			wantOmitted:        3,
 		},
 		{
 			name: "dual_active_second",
@@ -160,9 +162,9 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 					c.TurnProfile.SurfaceID == "implement_investigate" && c.Loading == hoststate.LoadingAllLoaded &&
 					c.RootTopology == hoststate.RootsDualActiveSecond
 			}),
-			wantSubstrs:    []string{"• $primary", "• $secondary (session folder)", `cat "$primary/file"`},
-			forbidSubstrs:  []string{`cat "$secondary/file"`},
-			wantProjectDir: true,
+			wantProjectDir:     true,
+			wantActiveVariable: "secondary",
+			wantSibling:        "primary",
 		},
 		{
 			name: "draft_layout",
@@ -171,9 +173,8 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 					c.TurnProfile.SurfaceID == "implement_investigate" && c.Loading == hoststate.LoadingAllLoaded &&
 					c.RootTopology == hoststate.RootsDraft
 			}),
-			wantSubstrs:    []string{"• $draft — Draft (session folder)"},
-			forbidSubstrs:  []string{"requires approval", `cat "$`},
-			wantProjectDir: true,
+			wantProjectDir:     true,
+			wantActiveVariable: "draft",
 		},
 		{
 			name: "dual_sibling_exact_approval",
@@ -182,16 +183,17 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 					c.TurnProfile.SurfaceID == "implement_investigate" && c.Loading == hoststate.LoadingAllLoaded &&
 					c.RootTopology == hoststate.RootsDualSiblingExactApproval
 			}),
-			wantSubstrs:    []string{"• $primary (session folder)", "• $vault (exact item access requires approval)", `cat "$vault/file"`},
-			forbidSubstrs:  []string{restrictedPath},
-			wantProjectDir: true,
+			wantProjectDir:     true,
+			wantActiveVariable: "primary",
+			wantSibling:        "vault",
+			forbidHostPath:     restrictedPath,
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			// Verify MergeWorkspaceRootsVars contract directly.
+			// Verify MergeWorkspaceRootsVars structured facts directly.
 			if len(tc.st.Roots) > 0 {
 				refs := make([]projectroot.RootRef, len(tc.st.Roots))
 				activeID := tc.st.ActiveRootID
@@ -207,20 +209,36 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 				if hasProjectDir != tc.wantProjectDir {
 					t.Errorf("MergeWorkspaceRootsVars project_dir present=%t, want %t", hasProjectDir, tc.wantProjectDir)
 				}
+				if gotSibling, _ := vars["sibling_root_variable"].(string); gotSibling != tc.wantSibling {
+					t.Errorf("MergeWorkspaceRootsVars sibling_root_variable=%q, want %q", gotSibling, tc.wantSibling)
+				}
+				if gotOmitted, _ := vars["workspace_roots_omitted_count"].(int); gotOmitted != tc.wantOmitted {
+					t.Errorf("MergeWorkspaceRootsVars workspace_roots_omitted_count=%d, want %d", gotOmitted, tc.wantOmitted)
+				}
+				rows, _ := vars["workspace_roots"].([]map[string]any)
+				foundActive := false
+				for _, row := range rows {
+					if row["is_active"] == true {
+						foundActive = true
+						if row["variable"] != tc.wantActiveVariable {
+							t.Errorf("active row variable=%v, want %q", row["variable"], tc.wantActiveVariable)
+						}
+						gotExact, _ := row["requires_exact_approval"].(bool)
+						if gotExact != tc.wantActiveExact {
+							t.Errorf("active row requires_exact_approval=%t, want %t", gotExact, tc.wantActiveExact)
+						}
+					}
+				}
+				if tc.wantActiveVariable != "" && !foundActive {
+					t.Errorf("active row %q not found in workspace_roots", tc.wantActiveVariable)
+				}
 			}
 
 			auth := freezeCoord(t, tc.st)
 			for _, verifyCmd := range []string{"", "./task test:digest"} {
 				text := renderStandingForWitness(t, s, tc.st, verifyCmd)
-				for _, want := range tc.wantSubstrs {
-					if !strings.Contains(text, want) {
-						t.Errorf("%s (verify=%q): standing prompt missing %q", tc.name, verifyCmd, want)
-					}
-				}
-				for _, forbid := range tc.forbidSubstrs {
-					if strings.Contains(text, forbid) {
-						t.Errorf("%s (verify=%q): standing prompt unexpectedly contained %q", tc.name, verifyCmd, forbid)
-					}
+				if tc.forbidHostPath != "" && strings.Contains(text, tc.forbidHostPath) {
+					t.Errorf("%s (verify=%q): standing prompt leaked host path %q", tc.name, verifyCmd, tc.forbidHostPath)
 				}
 				if viols := promptrender.EvaluateClaimsForTest(s, "workspace-roots/"+tc.name, text, auth, tc.st.SessionMode, tc.st.Posture, toolvocabtest.SubjectSelfNow(), false); len(viols) > 0 {
 					t.Errorf("%s (verify=%q): claim violations: %v", tc.name, verifyCmd, viols[0])

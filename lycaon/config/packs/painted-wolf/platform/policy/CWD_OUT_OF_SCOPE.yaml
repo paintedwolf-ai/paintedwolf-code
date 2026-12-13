@@ -8,7 +8,7 @@ selector:
     - verify
     - terminal_open
     - python
-requires_facts: [paintedwolf.cwd, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.cwd, paintedwolf.rejection_code, paintedwolf.tool_is_python]
 when: paintedwolf.rejection_code == "CWD_OUT_OF_SCOPE"
 effect: block
 x-paintedwolf-category: recoverable
@@ -17,7 +17,7 @@ message: '`{{ tool }}` cwd outside project scope'
 what: The requested working directory {{ paintedwolf.cwd }} is outside this invocation's permitted directory scope.
 cause: The working directory must resolve within the permitted directory scope.
 why: The requested directory is outside the allowed scope.
-fix: '{% if tool == "python" %}Choose a mounted folder for cwd. To access a host folder reserved by the Python runtime, use a host file operation.{% else %}Use an existing directory within this invocation''s permitted scope.{% endif %}'
+fix: '{% if paintedwolf.tool_is_python %}Choose a mounted folder for cwd. To access a host folder reserved by the Python runtime, use a host file operation.{% else %}Use an existing directory within this invocation''s permitted scope.{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
   - id: default
