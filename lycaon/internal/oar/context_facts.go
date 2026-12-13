@@ -198,6 +198,11 @@ type SourceFacts struct {
 	ReproducedSourcePath      string
 	ReproducedSourceStartLine int64
 	ReproducedSourceEndLine   int64
+	SourceNavPolicy           string
+	SourceNavVariant          string
+	SourceNavSummary          string
+	SourceNavPath             string
+	SourceNavPointer          string
 }
 
 type AccessFacts struct {

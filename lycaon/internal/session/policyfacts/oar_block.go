@@ -236,6 +236,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveHTTPRequestWebPage(gc, raised)
 	ObserveHTTPRequestLoopbackOtherSession(gc, raised)
 	ObserveSourceParsingFeedback(gc, raised)
+	m.observeSourceNavigation(ctx, gc, sess, tool, raised)
 	m.ObserveDeferredUnactivated(ctx, gc, sess.ID)
 	loopguard.ObserveDoomLoopWarn(gc, doomCompletionCountAfter, loopguard.DoomLoopMaxAttempts, tool, args)
 	if run, pattern := m.fruitlessSearchRun(sess, tool, args); run > 0 {

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/session/touchedpaths"
+	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -42,6 +43,7 @@ type Service struct {
 	authorship                 touchedpaths.AuthoredSource
 	candidateReader            candidateReader
 	optionalReads              optionalReadNotices
+	sourceNav                  *sourcenav.Service
 }
 
 // observeSocketResources names the host resources whose local service each
@@ -67,7 +69,12 @@ func (m *Service) SetScratchAvailable(fn func(ctx context.Context, sess *api.Ses
 	}
 }
 
-func New(profiles Profiles) *Service { return &Service{profiles: profiles} }
+func New(profiles Profiles) *Service {
+	return &Service{
+		profiles:  profiles,
+		sourceNav: sourcenav.NewService(nil, nil, nil),
+	}
+}
 func (m *Service) FillSessionFacts(ctx context.Context, gc *oar.GuardContext, sess *api.Session, tool string, args map[string]any) {
 	if gc == nil {
 		return

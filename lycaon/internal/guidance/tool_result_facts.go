@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,6 +37,8 @@ type ToolResultFacts struct {
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
+	// SourceNav carries typed source read/write/area observations by invocation identity.
+	SourceNav sourcenav.Observation
 }
 
 // PythonReferencePlaces identifies one portable execution so repeated facts
@@ -183,6 +186,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	if other.IndexWatch.Active() {
 		next.IndexWatch = other.IndexWatch
 	}
+	next.SourceNav = f.SourceNav.Merge(other.SourceNav)
 	return next
 }
 
