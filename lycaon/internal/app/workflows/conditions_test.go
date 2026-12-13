@@ -60,29 +60,65 @@ func buildWorkerCycleConditionRuntime(
 	return rt, queue, func() { _ = database.Close() }
 }
 
+func enqueueAndCompletePendingDelivery(t *testing.T, queue *worker.SQLQueue, name string) string {
+	t.Helper()
+	jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		ParentSessionID: "session", ProjectID: testdbseed.DefaultProjectID,
+		WorkerName: name, AgentType: "path-explorer", Prompt: "p", Brief: "b",
+		ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue "+name, err)
+	claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{
+		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "t", ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "claim "+name, err)
+	won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{
+		Status:  "complete",
+		Summary: "done",
+		CompletionReport: &api.WorkerCompletionReport{
+			LegStatus: "complete",
+			Brief:     "done",
+		},
+	})
+	testutil.FailErr(t, "complete "+name, err)
+	if !won {
+		t.Fatalf("expected completion of %s to win", name)
+	}
+	return jobID
+}
+
 func TestWorkerCycleReadyConditionEvaluation(t *testing.T) {
 	t.Parallel()
 
-	t.Run("delegates to WorkerState when configured", func(t *testing.T) {
-		t.Parallel()
-		rt, queue, _ := buildWorkerCycleConditionRuntime(t, true, true)
-		job1, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
-			ParentSessionID: "session", ProjectID: testdbseed.DefaultProjectID,
-			WorkerName: "w-state", AgentType: "path-explorer", Prompt: "p", Brief: "b",
-			ExecutionTarget: api.ExecutionTargetLocal,
+	for _, withState := range []bool{true, false} {
+		mode := "queue_fallback"
+		if withState {
+			mode = "worker_state"
+		}
+		t.Run(mode+"_terminal_publisher_exclusion", func(t *testing.T) {
+			t.Parallel()
+			rt, queue, _ := buildWorkerCycleConditionRuntime(t, true, withState)
+			job1 := enqueueAndCompletePendingDelivery(t, queue, "w1")
+			if ok, err := evalWorkerCycleReady(t, rt, ""); err != nil || ok {
+				t.Fatalf("without exclusion: ok=%t err=%v, want false nil", ok, err)
+			}
+			if ok, err := evalWorkerCycleReady(t, rt, "wrong-job"); err != nil || ok {
+				t.Fatalf("with wrong exclusion: ok=%t err=%v, want false nil", ok, err)
+			}
+			if ok, err := evalWorkerCycleReady(t, rt, job1); err != nil || !ok {
+				t.Fatalf("exact terminal publisher alone: ok=%t err=%v, want true nil", ok, err)
+			}
+			_, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+				ParentSessionID: "session", ProjectID: testdbseed.DefaultProjectID,
+				WorkerName: "w2", AgentType: "path-explorer", Prompt: "p2", Brief: "b2",
+				ExecutionTarget: api.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "enqueue sibling w2", err)
+			if ok, err := evalWorkerCycleReady(t, rt, job1); err != nil || ok {
+				t.Fatalf("with active sibling: ok=%t err=%v, want false nil", ok, err)
+			}
 		})
-		testutil.FailErr(t, "enqueue worker", err)
-		ok, err := evalWorkerCycleReady(t, rt, "")
-		testutil.FailErr(t, "evaluate WorkerState busy", err)
-		if ok {
-			t.Fatal("WorkerState must report busy when worker is queued")
-		}
-		ok, err = evalWorkerCycleReady(t, rt, job1)
-		testutil.FailErr(t, "evaluate WorkerState excluded", err)
-		if !ok {
-			t.Fatal("WorkerState must satisfy when only completing job is excluded")
-		}
-	})
+	}
 
 	t.Run("nil queue disabled path succeeds without typed-nil dereference", func(t *testing.T) {
 		t.Parallel()
@@ -116,33 +152,6 @@ func TestWorkerCycleReadyConditionEvaluation(t *testing.T) {
 		testutil.FailErr(t, "evaluate parked", err)
 		if ok {
 			t.Fatal("parked-only worker must not satisfy worker_cycle_ready")
-		}
-	})
-
-	t.Run("completing exclusion satisfies alone and blocks with live sibling", func(t *testing.T) {
-		t.Parallel()
-		rt, queue, _ := buildWorkerCycleConditionRuntime(t, true, false)
-		job1, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
-			ParentSessionID: "session", ProjectID: testdbseed.DefaultProjectID,
-			WorkerName: "w1", AgentType: "path-explorer", Prompt: "p1", Brief: "b1",
-			ExecutionTarget: api.ExecutionTargetLocal,
-		})
-		testutil.FailErr(t, "enqueue w1", err)
-		ok, err := evalWorkerCycleReady(t, rt, job1)
-		testutil.FailErr(t, "evaluate solo completing exclusion", err)
-		if !ok {
-			t.Fatal("expected solo completing job exclusion to satisfy worker_cycle_ready")
-		}
-		_, err = queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
-			ParentSessionID: "session", ProjectID: testdbseed.DefaultProjectID,
-			WorkerName: "w2", AgentType: "path-explorer", Prompt: "p2", Brief: "b2",
-			ExecutionTarget: api.ExecutionTargetLocal,
-		})
-		testutil.FailErr(t, "enqueue w2", err)
-		ok, err = evalWorkerCycleReady(t, rt, job1)
-		testutil.FailErr(t, "evaluate completing exclusion with sibling", err)
-		if ok {
-			t.Fatal("expected live sibling to block worker_cycle_ready even with completing exclusion")
 		}
 	})
 
