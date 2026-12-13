@@ -416,177 +416,175 @@ func TestHeaderWaitAtomicArbitrationStaleCallbackAndLateHeaders(t *testing.T) {
 	})
 }
 
-func TestRoundTripWaitHooksFinalHeadersBoundary(t *testing.T) {
-	t.Run("interim 103 Early Hints keeps awaiting_response active and final headers clear before body", func(t *testing.T) {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("listen: %v", err)
-		}
-		defer ln.Close()
+func TestRoundTripWaitHooksInterim103EarlyHints(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
 
-		sent103 := make(chan struct{})
-		releaseFinalHeaders := make(chan struct{})
-		releaseBody := make(chan struct{})
-		var releaseFinalOnce, releaseBodyOnce sync.Once
-		unlockFinal := func() { releaseFinalOnce.Do(func() { close(releaseFinalHeaders) }) }
-		unlockBody := func() { releaseBodyOnce.Do(func() { close(releaseBody) }) }
-		var srvWG sync.WaitGroup
-		srvWG.Add(1)
-		defer func() {
-			unlockFinal()
-			unlockBody()
-			_ = ln.Close()
-			srvWG.Wait()
-		}()
-		go func() {
-			defer srvWG.Done()
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			defer conn.Close()
-			br := bufio.NewReader(conn)
-			req, err := http.ReadRequest(br)
-			if err != nil {
-				return
-			}
-			_, _ = io.Copy(io.Discard, req.Body)
-			_ = req.Body.Close()
-
-			// Send interim 103 Early Hints and pause before final headers.
-			_, _ = io.WriteString(conn, "HTTP/1.1 103 Early Hints\r\nLink: </preload>; rel=preload\r\n\r\n")
-			close(sent103)
-			<-releaseFinalHeaders
-
-			// Send final 200 headers while keeping the body blocked.
-			_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n")
-			<-releaseBody
-			_, _ = io.WriteString(conn, "done")
-		}()
-
-		client := NewStreamingClient(time.Minute)
-		defer Retire(client)
-
-		var wroteCount, clearedCount atomic.Int32
-		wroteCh := make(chan struct{}, 1)
-		clearedCh := make(chan struct{}, 1)
-		ctx := WithResponseHeaderTimeout(t.Context(), 5*time.Minute)
-		ctx = httpclient.WithRoundTripWaitHooks(
-			ctx,
-			func() {
-				wroteCount.Add(1)
-				select {
-				case wroteCh <- struct{}{}:
-				default:
-				}
-			},
-			func() {
-				clearedCount.Add(1)
-				select {
-				case clearedCh <- struct{}{}:
-				default:
-				}
-			},
-		)
-
-		type doResult struct {
-			resp *http.Response
-			err  error
-		}
-		resCh := make(chan doResult, 1)
-		go func() {
-			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+ln.Addr().String()+"/v1/chat", strings.NewReader("hi"))
-			resp, err := client.Do(req)
-			resCh <- doResult{resp: resp, err: err}
-		}()
-
-		<-wroteCh
-		<-sent103
-		if clearedCount.Load() != 0 {
-			t.Fatalf("interim 103 Early Hints prematurely cleared awaiting_response (cleared=%d)", clearedCount.Load())
-		}
-
+	sent103 := make(chan struct{})
+	releaseFinalHeaders := make(chan struct{})
+	releaseBody := make(chan struct{})
+	var releaseFinalOnce, releaseBodyOnce sync.Once
+	unlockFinal := func() { releaseFinalOnce.Do(func() { close(releaseFinalHeaders) }) }
+	unlockBody := func() { releaseBodyOnce.Do(func() { close(releaseBody) }) }
+	var srvWG sync.WaitGroup
+	srvWG.Add(1)
+	defer func() {
 		unlockFinal()
-		<-clearedCh
-		res := <-resCh
-		if res.err != nil {
-			unlockBody()
-			t.Fatalf("client.Do failed: %v", res.err)
-		}
-		defer res.resp.Body.Close()
-		if wroteCount.Load() != 1 || clearedCount.Load() != 1 {
-			t.Fatalf("wrote=%d cleared=%d, want 1/1 before body bytes arrive", wroteCount.Load(), clearedCount.Load())
-		}
-
 		unlockBody()
-		body, err := io.ReadAll(res.resp.Body)
-		if err != nil || string(body) != "done" {
-			t.Fatalf("body=%q err=%v, want done/nil", string(body), err)
-		}
-		_ = res.resp.Body.Close()
-		Retire(client)
-	})
-
-	t.Run("final 503 error headers clear awaiting_response before error body read", func(t *testing.T) {
-		releaseBody := make(chan struct{})
-		var releaseOnce sync.Once
-		unlock := func() { releaseOnce.Do(func() { close(releaseBody) }) }
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = io.Copy(io.Discard, r.Body)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			if f, ok := w.(http.Flusher); ok {
-				f.Flush()
-			}
-			<-releaseBody
-			_, _ = w.Write([]byte(`{"error":"overloaded"}`))
-		}))
-		defer func() {
-			unlock()
-			srv.Close()
-		}()
-
-		client := NewCompleteClient(time.Minute)
-		defer Retire(client)
-
-		var wroteCount, clearedCount atomic.Int32
-		ctx := httpclient.WithRoundTripWaitHooks(
-			t.Context(),
-			func() { wroteCount.Add(1) },
-			func() { clearedCount.Add(1) },
-		)
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("hi"))
-		resp, err := client.Do(req)
+		_ = ln.Close()
+		srvWG.Wait()
+	}()
+	go func() {
+		defer srvWG.Done()
+		conn, err := ln.Accept()
 		if err != nil {
-			t.Fatalf("client.Do failed: %v", err)
+			return
 		}
-		if resp.StatusCode != http.StatusServiceUnavailable {
-			unlock()
-			_ = resp.Body.Close()
-			t.Fatalf("status = %d, want 503", resp.StatusCode)
+		defer conn.Close()
+		br := bufio.NewReader(conn)
+		req, err := http.ReadRequest(br)
+		if err != nil {
+			return
 		}
-		if wroteCount.Load() != 1 || clearedCount.Load() != 1 {
-			unlock()
-			_ = resp.Body.Close()
-			t.Fatalf("wrote=%d cleared=%d, want 1/1 immediately on final 503 headers before reading error body", wroteCount.Load(), clearedCount.Load())
-		}
-		unlock()
-		_, _ = io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
-		Retire(client)
-	})
+		_, _ = io.Copy(io.Discard, req.Body)
+		_ = req.Body.Close()
 
-	t.Run("late WroteRequest after final headers cannot restore awaiting_response", func(t *testing.T) {
-		var wroteCount, clearedCount atomic.Int32
-		gate := &roundTripPhaseGate{
-			hooks: httpclient.RoundTripWaitHooks{
-				OnWroteRequest: func() { wroteCount.Add(1) },
-				OnFinalHeaders: func() { clearedCount.Add(1) },
-			},
+		// Send interim 103 Early Hints and pause before final headers.
+		_, _ = io.WriteString(conn, "HTTP/1.1 103 Early Hints\r\nLink: </preload>; rel=preload\r\n\r\n")
+		close(sent103)
+		<-releaseFinalHeaders
+
+		// Send final 200 headers while keeping the body blocked.
+		_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n")
+		<-releaseBody
+		_, _ = io.WriteString(conn, "done")
+	}()
+
+	client := NewStreamingClient(time.Minute)
+	defer Retire(client)
+
+	var wroteCount, clearedCount atomic.Int32
+	wroteCh := make(chan struct{}, 1)
+	clearedCh := make(chan struct{}, 1)
+	ctx := WithResponseHeaderTimeout(t.Context(), 5*time.Minute)
+	ctx = httpclient.WithRoundTripWaitHooks(
+		ctx,
+		func() {
+			wroteCount.Add(1)
+			select {
+			case wroteCh <- struct{}{}:
+			default:
+			}
+		},
+		func() {
+			clearedCount.Add(1)
+			select {
+			case clearedCh <- struct{}{}:
+			default:
+			}
+		},
+	)
+
+	type doResult struct {
+		resp *http.Response
+		err  error
+	}
+	resCh := make(chan doResult, 1)
+	go func() {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+ln.Addr().String()+"/v1/chat", strings.NewReader("hi"))
+		resp, err := client.Do(req)
+		resCh <- doResult{resp: resp, err: err}
+	}()
+
+	<-wroteCh
+	<-sent103
+	if clearedCount.Load() != 0 {
+		t.Fatalf("interim 103 Early Hints prematurely cleared awaiting_response (cleared=%d)", clearedCount.Load())
+	}
+
+	unlockFinal()
+	<-clearedCh
+	res := <-resCh
+	if res.err != nil {
+		unlockBody()
+		t.Fatalf("client.Do failed: %v", res.err)
+	}
+	defer res.resp.Body.Close()
+	if wroteCount.Load() != 1 || clearedCount.Load() != 1 {
+		t.Fatalf("wrote=%d cleared=%d, want 1/1 before body bytes arrive", wroteCount.Load(), clearedCount.Load())
+	}
+
+	unlockBody()
+	body, err := io.ReadAll(res.resp.Body)
+	if err != nil || string(body) != "done" {
+		t.Fatalf("body=%q err=%v, want done/nil", string(body), err)
+	}
+	_ = res.resp.Body.Close()
+	Retire(client)
+}
+
+func TestRoundTripWaitHooksFinal503BeforeBodyRead(t *testing.T) {
+	releaseBody := make(chan struct{})
+	var releaseOnce sync.Once
+	unlock := func() { releaseOnce.Do(func() { close(releaseBody) }) }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
 		}
-		gate.notifyFinalHeaders()
-		gate.notifyWrote()
-		if clearedCount.Load() != 1 || wroteCount.Load() != 0 {
-			t.Fatalf("cleared=%d wrote=%d, want 1/0 (late write must not restore awaiting_response)", clearedCount.Load(), wroteCount.Load())
-		}
-	})
+		<-releaseBody
+		_, _ = w.Write([]byte(`{"error":"overloaded"}`))
+	}))
+	defer func() {
+		unlock()
+		srv.Close()
+	}()
+
+	client := NewCompleteClient(time.Minute)
+	defer Retire(client)
+
+	var wroteCount, clearedCount atomic.Int32
+	ctx := httpclient.WithRoundTripWaitHooks(
+		t.Context(),
+		func() { wroteCount.Add(1) },
+		func() { clearedCount.Add(1) },
+	)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("hi"))
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("client.Do failed: %v", err)
+	}
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		unlock()
+		_ = resp.Body.Close()
+		t.Fatalf("status = %d, want 503", resp.StatusCode)
+	}
+	if wroteCount.Load() != 1 || clearedCount.Load() != 1 {
+		unlock()
+		_ = resp.Body.Close()
+		t.Fatalf("wrote=%d cleared=%d, want 1/1 immediately on final 503 headers before reading error body", wroteCount.Load(), clearedCount.Load())
+	}
+	unlock()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	Retire(client)
+}
+
+func TestRoundTripWaitHooksLateWroteRequest(t *testing.T) {
+	var wroteCount, clearedCount atomic.Int32
+	gate := &roundTripPhaseGate{
+		hooks: httpclient.RoundTripWaitHooks{
+			OnWroteRequest: func() { wroteCount.Add(1) },
+			OnFinalHeaders: func() { clearedCount.Add(1) },
+		},
+	}
+	gate.notifyFinalHeaders()
+	gate.notifyWrote()
+	if clearedCount.Load() != 1 || wroteCount.Load() != 0 {
+		t.Fatalf("cleared=%d wrote=%d, want 1/0 (late write must not restore awaiting_response)", clearedCount.Load(), wroteCount.Load())
+	}
 }
