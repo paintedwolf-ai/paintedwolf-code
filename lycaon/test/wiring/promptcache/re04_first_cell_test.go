@@ -19,14 +19,56 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
 	"github.com/lycaon/lycaon/test/wiring"
+	"gopkg.in/yaml.v3"
 )
+
+type yamlAllowanceFile struct {
+	Cells map[string]yamlCellAllowance `yaml:"cells"`
+}
+
+type yamlCellAllowance struct {
+	WorkloadID                string   `yaml:"workload_id"`
+	WindowCellID              string   `yaml:"window_cell_id"`
+	WindowSource              string   `yaml:"window_source"`
+	PhysicalWindowTokens      int      `yaml:"physical_window_tokens"`
+	EffectiveLiveBudgetTokens int      `yaml:"effective_live_budget_tokens"`
+	AllowedRoutes             []string `yaml:"allowed_routes"`
+	ExpectedCoordinatorSends  int      `yaml:"expected_coordinator_sends"`
+	MaxInputTokensPerSend     int      `yaml:"max_input_tokens_per_send"`
+	MinRecallHandles          int      `yaml:"min_recall_handles"`
+	MinCacheReadTokens        int      `yaml:"min_cache_read_tokens"`
+}
+
+func loadYAMLCellAllowance(t *testing.T, cellKey string) yamlCellAllowance {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "allowances.yaml"))
+	testutil.FailErr(t, "read testdata/allowances.yaml", err)
+	var doc yamlAllowanceFile
+	testutil.FailErr(t, "decode testdata/allowances.yaml", yaml.Unmarshal(raw, &doc))
+	cell, ok := doc.Cells[cellKey]
+	if !ok {
+		t.Fatalf("cell %q missing from testdata/allowances.yaml", cellKey)
+	}
+	if cell.ExpectedCoordinatorSends <= 0 || cell.MaxInputTokensPerSend <= 0 || len(cell.AllowedRoutes) == 0 {
+		t.Fatalf("cell %q has incomplete allowance definition: %+v", cellKey, cell)
+	}
+	return cell
+}
+
+type staticCompactionSource struct {
+	cfg compaction.CompactionConfig
+}
+
+func (s staticCompactionSource) Config() compaction.CompactionConfig { return s.cfg }
 
 // re04ScreenedLoopbackClient routes real RE04 ServeApp model requests through
 // the host's real Registry.ScreenOutbound boundary and dispatches each request
@@ -40,23 +82,21 @@ type re04ScreenedLoopbackClient struct {
 	seq         atomic.Int64
 }
 
+// resolveProductionProducerKind requires an explicit registered production
+// SessionProducerKind (either on req.Debug.ProducerKind or stamped on ctx).
+// Missing or unknown kinds fail closed without guessing from Purpose or AgentType.
 func resolveProductionProducerKind(ctx context.Context, req modelcall.CompletionRequest) (modelcall.SessionProducerKind, error) {
-	if req.Debug.ProducerKind != "" {
-		return req.Debug.ProducerKind, nil
+	kind := req.Debug.ProducerKind
+	if kind == "" {
+		kind = modelcall.SessionProducerKindFromContext(ctx)
 	}
-	if kind := modelcall.SessionProducerKindFromContext(ctx); kind != "" {
-		return kind, nil
+	if kind == "" {
+		return "", fmt.Errorf("missing production SessionProducerKind (purpose=%q agent_type=%q)", req.Debug.Purpose, req.Debug.AgentType)
 	}
-	if kind := modelcall.SessionProducerKindForPurpose(req.Debug.Purpose); kind != "" {
-		return kind, nil
+	if _, ok := modelcall.LookupSessionProducer(kind); !ok {
+		return "", fmt.Errorf("unknown production SessionProducerKind %q (purpose=%q agent_type=%q)", kind, req.Debug.Purpose, req.Debug.AgentType)
 	}
-	if strings.EqualFold(strings.TrimSpace(req.Debug.AgentType), "coordinator") {
-		return modelcall.ProducerCoordinator, nil
-	}
-	if strings.EqualFold(strings.TrimSpace(req.Debug.AgentType), "worker") {
-		return modelcall.ProducerWorker, nil
-	}
-	return "", fmt.Errorf("missing production SessionProducerKind (purpose=%q agent_type=%q)", req.Debug.Purpose, req.Debug.AgentType)
+	return kind, nil
 }
 
 func (c *re04ScreenedLoopbackClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -115,7 +155,7 @@ func (c *re04ScreenedLoopbackClient) Complete(ctx context.Context, req modelcall
 	}))
 	defer fwd.Close()
 
-	ap := anthropic.New("anthropic", fwd.URL, "fixture-key", "claude-sonnet-4-6", providerprofile.Anthropic()).WithPromptCache(c.policy)
+	ap := anthropic.New("anthropic", fwd.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(c.policy)
 	defer ap.CloseIdleConnections()
 
 	thinkOff := false
@@ -140,21 +180,100 @@ func (c *re04ScreenedLoopbackClient) Stream(ctx context.Context, req modelcall.C
 	return ch, nil
 }
 
-// TestPC03RE04HostSmokeAndNegativeControl boots the real RE04 ServeApp host via
-// wiring.BuildForTest, drives a real Ask session with real `read` tool execution
-// through the real outbound screen and real Anthropic wire adapter to a
-// fail-closed loopback + promptcachesim endpoint, confirms real evidence
-// retrieval and final answer in SQLite session state, reconciles observed
-// physical attempts via ReconcileObservedAttempts, and verifies a real extra
-// tool turn causes the exact expected extra physical send and count violation.
-func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
-	cfg, err := LoadConfigBudgetSnapshot()
-	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
-	manifests, err := BuildAllowanceMatrix(cfg)
-	testutil.FailErr(t, "BuildAllowanceMatrix", err)
-	if len(manifests) != 24 {
-		t.Fatalf("expected 24 workload/window cells, got %d", len(manifests))
+// TestPC03StrictProductionProducerKindRejection proves that a missing or
+// unknown SessionProducerKind is rejected without guessing from Purpose or
+// AgentType, fails closed before emitting any wire request, and surfaces an
+// explicit violation during wire reconciliation.
+func TestPC03StrictProductionProducerKindRejection(t *testing.T) {
+	// 1. Dropped ProducerKind must be rejected even when Purpose or AgentType is populated.
+	droppedReq := modelcall.CompletionRequest{
+		Model: "claude-sonnet-4-6",
+		Debug: modelcall.RequestDebug{
+			SessionID: "pc03-missing-kind",
+			AgentType: "coordinator",
+			Purpose:   "compaction",
+		},
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hello"}},
 	}
+	if _, err := resolveProductionProducerKind(context.Background(), droppedReq); err == nil || !strings.Contains(err.Error(), "missing production SessionProducerKind") {
+		t.Fatalf("expected missing SessionProducerKind rejection, got %v", err)
+	}
+
+	// 2. Unknown/unregistered ProducerKind must be rejected.
+	unknownReq := droppedReq
+	unknownReq.Debug.ProducerKind = modelcall.SessionProducerKind("unregistered_producer")
+	if _, err := resolveProductionProducerKind(context.Background(), unknownReq); err == nil || !strings.Contains(err.Error(), "unknown production SessionProducerKind") {
+		t.Fatalf("expected unknown SessionProducerKind rejection, got %v", err)
+	}
+
+	// 3. Complete must fail closed before sending any wire request when ProducerKind is dropped.
+	var wireHits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		wireHits.Add(1)
+		http.Error(w, "should not be reached", http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+
+	var h *wiring.Harness
+	client := &re04ScreenedLoopbackClient{
+		loopbackURL: srv.URL,
+		policy: providerprofile.PromptCachePolicy{
+			Profile: "anthropic",
+			Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		},
+		registryFn: func() *llm.Registry {
+			if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
+				return nil
+			}
+			return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
+		},
+	}
+	h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
+
+	if _, err := client.Complete(context.Background(), droppedReq); err == nil || !strings.Contains(err.Error(), "missing production SessionProducerKind") {
+		t.Fatalf("Complete must fail closed on dropped ProducerKind, got %v", err)
+	}
+	if wireHits.Load() != 0 {
+		t.Fatalf("expected 0 wire sends on dropped ProducerKind, got %d", wireHits.Load())
+	}
+
+	// 4. Dropped ProducerKind at the reconciliation boundary must fail with an explicit violation.
+	smokeCell := loadYAMLCellAllowance(t, "re04-host-smoke")
+	smokeManifest := AllowanceManifest{
+		WorkloadID:   smokeCell.WorkloadID,
+		WindowCellID: smokeCell.WindowCellID,
+		SendInventory: []ProducerOccurrenceAllowance{{
+			Kind:                  modelcall.ProducerCoordinator,
+			ExpectedAttempts:      1,
+			ExpectedSends:         1,
+			MaxInputTokensPerSend: smokeCell.MaxInputTokensPerSend,
+			BudgetSource:          "allowances.yaml",
+		}},
+	}
+	rep := ReconcileObservedAttempts(smokeManifest, []ObservedWireAttempt{{
+		TransportID:  "dropped-1",
+		Route:        "/messages",
+		ProducerKind: "",
+		StepIndex:    1,
+		BodyDigest:   "abc12345",
+		InputTokens:  512,
+		StatusCode:   http.StatusOK,
+	}}, ReconcileOptions{AllowedRoutes: smokeCell.AllowedRoutes, EnforceExactCounts: true})
+	joined := strings.Join(rep.Violations, "\n")
+	if !strings.Contains(joined, "missing producer kind") {
+		t.Fatalf("expected missing producer kind violation, got:\n%s", joined)
+	}
+}
+
+// TestPC03RE04HostSmokeAndNegativeControl boots the real RE04 ServeApp host via
+// wiring.BuildForTest, drives a real 2-send Ask smoke session with real `read`
+// tool execution through the real outbound screen and real Anthropic wire
+// adapter to a fail-closed loopback + promptcachesim endpoint, confirms real
+// evidence retrieval and final answer in SQLite session state, reconciles
+// observed physical attempts via ReconcileObservedAttempts, and verifies a real
+// extra tool turn causes the exact expected extra physical send and count violation.
+func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
+	smokeCell := loadYAMLCellAllowance(t, "re04-host-smoke")
 
 	runRE04Smoke := func(t *testing.T, extraToolCalls int) (attempts []ObservedWireAttempt, cacheReads int, sawRealReadResult, sawFinalAnswer bool) {
 		t.Helper()
@@ -173,7 +292,7 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 		claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 
 		var mu sync.Mutex
-		callNum := 0
+		coordCallNum := 0
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
@@ -198,16 +317,18 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 			stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
 
 			mu.Lock()
-			callNum++
-			n := callNum
-			cacheReads += res.Billing.Read
+			if prod == modelcall.ProducerCoordinator {
+				coordCallNum++
+			}
+			n := coordCallNum
+			cacheReads += res.Bins.Read
 			attempts = append(attempts, ObservedWireAttempt{
 				TransportID:  lid,
 				Route:        r.URL.Path,
 				ProducerKind: prod,
 				StepIndex:    stepIdx,
 				BodyDigest:   hex.EncodeToString(sum[:8]),
-				InputTokens:  res.Billing.TotalInput,
+				InputTokens:  res.Bins.TotalInput,
 				StatusCode:   http.StatusOK,
 			})
 			mu.Unlock()
@@ -215,13 +336,19 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 
 			var content []map[string]any
 			stopReason := "end_turn"
-			if n <= 1+extraToolCalls {
+			if prod != modelcall.ProducerCoordinator {
+				content = []map[string]any{{"type": "text", "text": "ok"}}
+			} else if n <= 1+extraToolCalls {
 				stopReason = "tool_use"
+				targetPath := "module.go"
+				if n > 1 {
+					targetPath = fmt.Sprintf("module_extra_%d.go", n-1)
+				}
 				content = []map[string]any{{
 					"type":  "tool_use",
 					"id":    fmt.Sprintf("toolu_re04_%d", n),
 					"name":  "read",
-					"input": map[string]any{"path": "module.go"},
+					"input": map[string]any{"path": targetPath},
 				}}
 			} else {
 				content = []map[string]any{{
@@ -231,17 +358,17 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 			}
 			w.Header().Set("content-type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":          fmt.Sprintf("msg_re04_%d", n),
+				"id":          fmt.Sprintf("msg_re04_%d", stepIdx),
 				"type":        "message",
 				"role":        "assistant",
 				"model":       "claude-sonnet-4-6",
 				"content":     content,
 				"stop_reason": stopReason,
 				"usage": map[string]any{
-					"input_tokens":                res.Billing.Uncached,
+					"input_tokens":                res.Bins.Uncached,
 					"output_tokens":               24,
-					"cache_read_input_tokens":     res.Billing.Read,
-					"cache_creation_input_tokens": res.Billing.TotalWrites(),
+					"cache_read_input_tokens":     res.Bins.Read,
+					"cache_creation_input_tokens": res.Bins.TotalWrites(),
 				},
 			})
 		}))
@@ -262,8 +389,13 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 
 		workspaceDir := t.TempDir()
 		testutil.FailErr(t, "write module.go", os.WriteFile(filepath.Join(workspaceDir, "module.go"), []byte("package sample\n\nfunc ComputeCacheAnchor() string { return \"anchor\" }\n"), 0o600))
+		for i := 1; i <= extraToolCalls; i++ {
+			extraFile := filepath.Join(workspaceDir, fmt.Sprintf("module_extra_%d.go", i))
+			testutil.FailErr(t, "write extra module", os.WriteFile(extraFile, []byte(fmt.Sprintf("package sample\n\nfunc ExtraAnchor%d() string { return \"extra-%d\" }\n", i, i)), 0o600))
+		}
 
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: "ask"}, workspaceDir)
+		askMode := api.SessionModeAsk
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
 		testutil.FailErr(t, "create ask session", err)
 
 		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
@@ -273,8 +405,8 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 
 		deadline := time.Now().Add(20 * time.Second)
 		for time.Now().Before(deadline) {
-			msgs, lErr := h.Store.Transcript.ListMessages(ctx, sess.ID)
-			testutil.FailErr(t, "list transcript", lErr)
+			msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
+			testutil.FailErr(t, "get transcript", lErr)
 			for _, m := range msgs {
 				if m.Role == api.MessageRoleTool && m.ToolResult != nil && strings.Contains(m.ToolResult.Content, "ComputeCacheAnchor") {
 					sawRealReadResult = true
@@ -295,17 +427,18 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 		return out, reads, sawRealReadResult, sawFinalAnswer
 	}
 
-	// Focused 2-send RE04 smoke expectation (distinct from the full 40-call review cell).
+	// Focused 2-send RE04 smoke expectation loaded from testdata/allowances.yaml
+	// (distinct from the full 40-call review cell).
 	smokeManifest := AllowanceManifest{
-		WorkloadID:   "re04_host_smoke",
-		WindowCellID: "131k_auto",
+		WorkloadID:   smokeCell.WorkloadID,
+		WindowCellID: smokeCell.WindowCellID,
 		SendInventory: []ProducerOccurrenceAllowance{{
 			Kind:                  modelcall.ProducerCoordinator,
 			Purpose:               "turn",
-			ExpectedAttempts:      2,
-			ExpectedSends:         2,
-			MaxInputTokensPerSend: 131072,
-			BudgetSource:          "compaction.yaml",
+			ExpectedAttempts:      smokeCell.ExpectedCoordinatorSends,
+			ExpectedSends:         smokeCell.ExpectedCoordinatorSends,
+			MaxInputTokensPerSend: smokeCell.MaxInputTokensPerSend,
+			BudgetSource:          "allowances.yaml",
 		}},
 	}
 
@@ -314,37 +447,268 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 	if !sawRead || !sawAnswer {
 		t.Fatalf("RE04 host smoke incomplete: sawRead=%v sawAnswer=%v attempts=%d", sawRead, sawAnswer, len(posAttempts))
 	}
-	if posReads == 0 {
-		t.Fatal("RE04 host smoke expected warm prompt-cache read on post-tool turn")
+	if posReads < smokeCell.MinCacheReadTokens {
+		t.Fatalf("RE04 host smoke cache reads = %d, want >= %d", posReads, smokeCell.MinCacheReadTokens)
 	}
 	posReport := ReconcileObservedAttempts(smokeManifest, posAttempts, ReconcileOptions{
-		AllowedRoutes:      []string{"/messages"},
+		AllowedRoutes:      smokeCell.AllowedRoutes,
 		EnforceExactCounts: true,
 	})
 	if len(posReport.Violations) > 0 {
 		t.Fatalf("RE04 host smoke reconciliation failed: %v", posReport.Violations)
 	}
 
-	// 2. Negative control: extra real tool turn must cause 3 physical sends and an exact count violation!
+	// 2. Negative control: extra real tool turn must cause 3 physical sends and an exact count violation.
 	negAttempts, _, negRead, negAnswer := runRE04Smoke(t, 1)
 	if !negRead || !negAnswer {
-		t.Fatalf("RE04 negative control did not settle: sawRead=%v sawAnswer=%v", negRead, negAnswer)
+		t.Fatalf("RE04 negative control did not settle with both read and final answer: sawRead=%v sawAnswer=%v", negRead, negAnswer)
 	}
-	if len(negAttempts) != 3 {
-		t.Fatalf("negative control expected 3 physical sends (1 extra real tool turn), got %d", len(negAttempts))
+	if len(negAttempts) != smokeCell.ExpectedCoordinatorSends+1 {
+		t.Fatalf("negative control expected %d physical sends (1 extra real tool turn), got %d", smokeCell.ExpectedCoordinatorSends+1, len(negAttempts))
 	}
 	negReport := ReconcileObservedAttempts(smokeManifest, negAttempts, ReconcileOptions{
-		AllowedRoutes:      []string{"/messages"},
+		AllowedRoutes:      smokeCell.AllowedRoutes,
 		EnforceExactCounts: true,
 	})
-	sawCountViolation := false
-	for _, v := range negReport.Violations {
-		if strings.Contains(v, "coordinator") && (strings.Contains(v, "3") || strings.Contains(v, "expected") || strings.Contains(v, "exceed")) {
-			sawCountViolation = true
+	wantViolation := fmt.Sprintf("producer %s: extra logical sends (%d > expected %d)", modelcall.ProducerCoordinator, smokeCell.ExpectedCoordinatorSends+1, smokeCell.ExpectedCoordinatorSends)
+	if !strings.Contains(strings.Join(negReport.Violations, "\n"), wantViolation) {
+		t.Fatalf("negative control expected %q, got %v", wantViolation, negReport.Violations)
+	}
+}
+
+// TestPC03RE04Review40CallCell executes the full 40-call Ask review cell
+// (`re04-40call`) through real host wiring (wiring.BuildForTest + explicit
+// window config + real Registry.ScreenOutbound + per-request loopback forwarder
+// + real Anthropic adapter + promptcachesim.Simulator with Counter), verifying
+// real multi-file recall in SQLite state, warm cache reads, and exact
+// reconciliation against the independent YAML allowance manifest.
+func TestPC03RE04Review40CallCell(t *testing.T) {
+	cell := loadYAMLCellAllowance(t, "re04-40call")
+
+	// Cross-check the independent YAML cell against the shipped-config matrix.
+	cfg, err := LoadConfigBudgetSnapshot()
+	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
+	matrix, err := BuildAllowanceMatrix(cfg)
+	testutil.FailErr(t, "BuildAllowanceMatrix", err)
+	var matrixCell *AllowanceManifest
+	for i := range matrix {
+		if matrix[i].WorkloadID == cell.WorkloadID && matrix[i].WindowCellID == cell.WindowCellID {
+			matrixCell = &matrix[i]
 			break
 		}
 	}
-	if !sawCountViolation {
-		t.Fatalf("negative control expected coordinator count violation for 3 vs 2 sends, got %v", negReport.Violations)
+	if matrixCell == nil {
+		t.Fatalf("matrix cell %s/%s not found in BuildAllowanceMatrix", cell.WorkloadID, cell.WindowCellID)
+	}
+	if matrixCell.Window.PhysicalWindowTokens != cell.PhysicalWindowTokens || matrixCell.Window.EffectiveLiveBudgetTokens != cell.EffectiveLiveBudgetTokens {
+		t.Fatalf("allowances.yaml window (%d/%d) diverged from shipped config matrix (%d/%d)",
+			cell.PhysicalWindowTokens, cell.EffectiveLiveBudgetTokens,
+			matrixCell.Window.PhysicalWindowTokens, matrixCell.Window.EffectiveLiveBudgetTokens)
+	}
+
+	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+	sim := promptcachesim.NewSimulator(clk)
+	counter := promptcachesim.NewFixtureCounter("pc03-re04-40call", func(s string) int { return max(1, len(s)/4) })
+	claudePolicy := providerprofile.PromptCachePolicy{
+		Profile: "anthropic",
+		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
+	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+
+	var mu sync.Mutex
+	coordCallNum := 0
+	totalCacheReads := 0
+	var attempts []ObservedWireAttempt
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
+		if pErr != nil {
+			http.Error(w, pErr.Error(), http.StatusBadRequest)
+			return
+		}
+		res, sErr := sim.Simulate(promptcachesim.SimRequest{
+			Profile:   claudeProf,
+			Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
+			Counter:   counter,
+			Parsed:    parsed,
+		})
+		if sErr != nil {
+			http.Error(w, sErr.Error(), http.StatusInternalServerError)
+			return
+		}
+		sum := sha256.Sum256(raw)
+		lid := r.Header.Get(hdrLogicalID)
+		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
+		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
+
+		mu.Lock()
+		if prod == modelcall.ProducerCoordinator {
+			coordCallNum++
+		}
+		n := coordCallNum
+		totalCacheReads += res.Bins.Read
+		attempts = append(attempts, ObservedWireAttempt{
+			TransportID:  lid,
+			Route:        r.URL.Path,
+			ProducerKind: prod,
+			StepIndex:    stepIdx,
+			BodyDigest:   hex.EncodeToString(sum[:8]),
+			InputTokens:  res.Bins.TotalInput,
+			StatusCode:   http.StatusOK,
+		})
+		mu.Unlock()
+		clk.Advance(2 * time.Second)
+
+		var content []map[string]any
+		stopReason := "end_turn"
+		if prod != modelcall.ProducerCoordinator {
+			content = []map[string]any{{"type": "text", "text": "ok"}}
+		} else if n < cell.ExpectedCoordinatorSends {
+			stopReason = "tool_use"
+			content = []map[string]any{{
+				"type":  "tool_use",
+				"id":    fmt.Sprintf("toolu_re04_40_%02d", n),
+				"name":  "read",
+				"input": map[string]any{"path": fmt.Sprintf("pkg/mod%02d.go", n)},
+			}}
+		} else {
+			content = []map[string]any{{
+				"type": "text",
+				"text": "Review complete across 39 modules; verified recall anchors ReviewAnchor01, ReviewAnchor02, ReviewAnchor03, ReviewAnchor04, ReviewAnchor05, and ReviewAnchor06.",
+			}}
+		}
+		w.Header().Set("content-type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":          fmt.Sprintf("msg_re04_40_%02d", stepIdx),
+			"type":        "message",
+			"role":        "assistant",
+			"model":       "claude-sonnet-4-6",
+			"content":     content,
+			"stop_reason": stopReason,
+			"usage": map[string]any{
+				"input_tokens":                res.Bins.Uncached,
+				"output_tokens":               24,
+				"cache_read_input_tokens":     res.Bins.Read,
+				"cache_creation_input_tokens": res.Bins.TotalWrites(),
+			},
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	var h *wiring.Harness
+	client := &re04ScreenedLoopbackClient{
+		loopbackURL: srv.URL,
+		policy:      claudePolicy,
+		registryFn: func() *llm.Registry {
+			if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
+				return nil
+			}
+			return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
+		},
+	}
+	h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
+
+	// Configure explicit window config on the real host limits service.
+	explicitCfg := compaction.DefaultCompactionConfig()
+	explicitCfg.WindowSource = compaction.WindowSourceExplicit
+	explicitCfg.ModelContextWindow = cell.PhysicalWindowTokens
+	h.Sessions.Manager.Limits.SetMaxIterations(cell.ExpectedCoordinatorSends + 5)
+	h.Sessions.Manager.Limits.SetModelSources(nil, nil)
+	h.Sessions.Manager.Limits.SetFallback(staticCompactionSource{cfg: explicitCfg})
+
+	// Populate review workspace with 4 KB root guidance, nested docs/AGENTS.md,
+	// and 39 distinct reviewable Go modules.
+	workspaceDir := t.TempDir()
+	testutil.FailErr(t, "write root AGENTS.md", os.WriteFile(filepath.Join(workspaceDir, "AGENTS.md"), []byte(strings.Repeat("Review policy rule. ", 200)), 0o600))
+	testutil.FailErr(t, "mkdir docs", os.MkdirAll(filepath.Join(workspaceDir, "docs"), 0o700))
+	testutil.FailErr(t, "write docs/AGENTS.md", os.WriteFile(filepath.Join(workspaceDir, "docs", "AGENTS.md"), []byte("Nested docs review policy.\n"), 0o600))
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(workspaceDir, "pkg"), 0o700))
+	for i := 1; i < cell.ExpectedCoordinatorSends; i++ {
+		body := fmt.Sprintf("package reviewpkg\n\n// Module %02d exported review symbol.\nfunc ReviewAnchor%02d() string { return \"anchor-%02d\" }\n", i, i, i)
+		testutil.FailErr(t, fmt.Sprintf("write pkg/mod%02d.go", i), os.WriteFile(filepath.Join(workspaceDir, "pkg", fmt.Sprintf("mod%02d.go", i)), []byte(body), 0o600))
+	}
+
+	askMode := api.SessionModeAsk
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+	testutil.FailErr(t, "create ask session", err)
+
+	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 90*time.Second)
+	defer cancel()
+
+	// Verify explicit window config is active on the real session limits service.
+	gotCompCfg := h.Sessions.Manager.Limits.Compaction(ctx, sess)
+	if gotCompCfg.WindowSource != compaction.WindowSourceExplicit || gotCompCfg.ModelContextWindow != cell.PhysicalWindowTokens {
+		t.Fatalf("explicit window config not active: WindowSource=%q ModelContextWindow=%d, want %q/%d",
+			gotCompCfg.WindowSource, gotCompCfg.ModelContextWindow, compaction.WindowSourceExplicit, cell.PhysicalWindowTokens)
+	}
+
+	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Perform a read-only review of pkg/mod01.go through pkg/mod39.go and cite recalled anchors.")
+	testutil.FailErr(t, "submit review prompt", err)
+
+	recalledHandles := make(map[string]bool)
+	sawFinalAnswer := false
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
+		testutil.FailErr(t, "get transcript", lErr)
+		for _, m := range msgs {
+			if m.Role == api.MessageRoleTool && m.ToolResult != nil {
+				for i := 1; i < cell.ExpectedCoordinatorSends; i++ {
+					anchor := fmt.Sprintf("ReviewAnchor%02d", i)
+					if strings.Contains(m.ToolResult.Content, anchor) {
+						recalledHandles[anchor] = true
+					}
+				}
+			}
+			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "ReviewAnchor06") {
+				sawFinalAnswer = true
+			}
+		}
+		if len(recalledHandles) >= cell.ExpectedCoordinatorSends-1 && sawFinalAnswer {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	if len(recalledHandles) < cell.MinRecallHandles || !sawFinalAnswer {
+		t.Fatalf("re04-40call incomplete: recalled=%d (want >= %d) sawFinalAnswer=%v", len(recalledHandles), cell.MinRecallHandles, sawFinalAnswer)
+	}
+
+	mu.Lock()
+	observed := append([]ObservedWireAttempt(nil), attempts...)
+	reads := totalCacheReads
+	mu.Unlock()
+
+	if reads < cell.MinCacheReadTokens {
+		t.Fatalf("re04-40call expected warm prompt-cache reads >= %d, got %d", cell.MinCacheReadTokens, reads)
+	}
+
+	cellManifest := AllowanceManifest{
+		WorkloadID:   cell.WorkloadID,
+		WindowCellID: cell.WindowCellID,
+		SendInventory: []ProducerOccurrenceAllowance{{
+			Kind:                  modelcall.ProducerCoordinator,
+			Purpose:               "turn",
+			ExpectedAttempts:      cell.ExpectedCoordinatorSends,
+			ExpectedSends:         cell.ExpectedCoordinatorSends,
+			MaxInputTokensPerSend: cell.MaxInputTokensPerSend,
+			BudgetSource:          "allowances.yaml",
+		}},
+	}
+	report := ReconcileObservedAttempts(cellManifest, observed, ReconcileOptions{
+		AllowedRoutes:      cell.AllowedRoutes,
+		EnforceExactCounts: true,
+	})
+	if len(report.Violations) > 0 {
+		t.Fatalf("re04-40call reconciliation failed (%d attempts): %v", len(observed), report.Violations)
+	}
+	if got := report.LogicalCallsByProducer[modelcall.ProducerCoordinator]; got != cell.ExpectedCoordinatorSends {
+		t.Fatalf("re04-40call coordinator logical sends = %d, want %d", got, cell.ExpectedCoordinatorSends)
 	}
 }
