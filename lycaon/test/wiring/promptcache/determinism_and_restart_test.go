@@ -5,8 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -175,6 +179,13 @@ func pc08NewHistoryService(t *testing.T, st *store.Repositories, cfg compaction.
 	return svc
 }
 
+type pc08LoopbackRecord struct {
+	wire   []byte
+	parsed *promptcachesim.ParsedRequest
+	simRes *promptcachesim.SimResult
+	timing promptcachesim.RequestTiming
+}
+
 type pc08DispatchEnv struct {
 	t       *testing.T
 	clk     *promptcachesim.FakeClock
@@ -182,11 +193,17 @@ type pc08DispatchEnv struct {
 	counter promptcachesim.UnitCounter
 	policy  providerprofile.PromptCachePolicy
 	prof    promptcachesim.ResolvedProfile
+	srv     *httptest.Server
 	ap      *anthropic.Provider
 	ledger  *providerwire.PromptCacheLedger
 	scope   observability.PromptCacheScope
 	tools   []tools.ToolMeta
 	ns      promptcachesim.Namespace
+
+	mu        sync.Mutex
+	parseOpts promptcachesim.ParseOptions
+	seq       int
+	last      pc08LoopbackRecord
 }
 
 func newPC08DispatchEnv(t *testing.T, t0 time.Time, sessionID string) *pc08DispatchEnv {
@@ -203,34 +220,188 @@ func newPC08DispatchEnv(t *testing.T, t0 time.Time, sessionID string) *pc08Dispa
 		},
 	}
 	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	ap := anthropic.New("anthropic", "http://127.0.0.1:1", "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
-	t.Cleanup(ap.CloseIdleConnections)
+	ns := promptcachesim.Namespace{RouteID: "anthropic", Model: "claude-sonnet-4-6"}
 
-	scope := providerwire.PromptCacheScope("anthropic", "claude-sonnet-4-6", modelcall.RequestDebug{
-		SessionID: sessionID,
-		AgentType: orchestration.ProfileCoordinator,
-		Purpose:   "turn",
-	})
-	return &pc08DispatchEnv{
+	env := &pc08DispatchEnv{
 		t:       t,
 		clk:     clk,
 		sim:     sim,
 		counter: counter,
 		policy:  policy,
 		prof:    prof,
-		ap:      ap,
 		ledger:  providerwire.NewPromptCacheLedger(),
-		scope:   scope,
-		tools:   []tools.ToolMeta{pc08RecallToolMeta(t)},
-		ns:      promptcachesim.Namespace{RouteID: "anthropic", Model: "claude-sonnet-4-6"},
+		scope: providerwire.PromptCacheScope("anthropic", "claude-sonnet-4-6", modelcall.RequestDebug{
+			SessionID: sessionID,
+			AgentType: orchestration.ProfileCoordinator,
+			Purpose:   "turn",
+		}),
+		tools: []tools.ToolMeta{pc08RecallToolMeta(t)},
+		ns:    ns,
 	}
+
+	env.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/messages" {
+			http.Error(w, fmt.Sprintf("unexpected route %s %s", r.Method, r.URL.Path), http.StatusNotFound)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "read body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		env.mu.Lock()
+		opts := env.parseOpts
+		env.seq++
+		seq := env.seq
+		env.mu.Unlock()
+
+		parsed, err := promptcachesim.ParseAnthropicRequest(body, env.prof, env.counter, opts)
+		if err != nil {
+			http.Error(w, "parse anthropic: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		start := env.clk.Now()
+		timing := promptcachesim.RequestTiming{
+			Start:    start,
+			Access:   start,
+			Publish:  start.Add(200 * time.Millisecond),
+			Complete: start.Add(500 * time.Millisecond),
+		}
+		simRes, err := env.sim.Simulate(promptcachesim.SimRequest{
+			Namespace: env.ns,
+			Profile:   env.prof,
+			Counter:   env.counter,
+			Parsed:    parsed,
+			Timing:    timing,
+		})
+		if err != nil {
+			http.Error(w, "simulate: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		env.mu.Lock()
+		env.last = pc08LoopbackRecord{
+			wire:   bytes.Clone(body),
+			parsed: parsed,
+			simRes: simRes,
+			timing: timing,
+		}
+		env.mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":          fmt.Sprintf("msg_%d", seq),
+			"type":        "message",
+			"role":        "assistant",
+			"content":     []map[string]any{{"type": "text", "text": "ok"}},
+			"stop_reason": "end_turn",
+			"usage": map[string]any{
+				"input_tokens":                simRes.Bins.Uncached,
+				"output_tokens":               16,
+				"cache_read_input_tokens":     simRes.Bins.Read,
+				"cache_creation_input_tokens": simRes.Bins.TotalWrites(),
+				"cache_creation": map[string]any{
+					"ephemeral_1h_input_tokens": simRes.Bins.WriteByTTL[time.Hour],
+					"ephemeral_5m_input_tokens": simRes.Bins.WriteByTTL[5*time.Minute],
+				},
+			},
+		})
+	}))
+	t.Cleanup(env.srv.Close)
+
+	env.ap = anthropic.New("anthropic", env.srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
+	t.Cleanup(env.ap.CloseIdleConnections)
+	return env
 }
 
 type pc08DispatchOutcome struct {
 	fitted modelcall.CompletionRequest
 	wire   []byte
+	parsed *promptcachesim.ParsedRequest
 	simRes *promptcachesim.SimResult
 	obs    observability.PromptCacheObservation
+}
+
+func pc08HasVolatileTail(msgs []api.Message) bool {
+	histIdx := -1
+	for i, m := range msgs {
+		if m.PromptCacheBreakpoint == api.PromptCacheTierHistory {
+			histIdx = i
+		}
+	}
+	return histIdx >= 0 && histIdx < len(msgs)-1
+}
+
+func pc08AssertCapturedAttemptAndLineage(
+	t *testing.T,
+	capture *modelcall.RequestControlCapture,
+	httpWire []byte,
+	parsed *promptcachesim.ParsedRequest,
+	hasVolatileTail bool,
+) []byte {
+	t.Helper()
+	if capture == nil || capture.Wire == nil {
+		t.Fatal("dispatch missing RequestControlCapture / WireCapture")
+	}
+	wireBody, _, wireCount := capture.Wire.Snapshot()
+	if wireCount != 1 || len(wireBody) == 0 {
+		t.Fatalf("expected 1 serialized wire capture with non-empty body, got count=%d len=%d", wireCount, len(wireBody))
+	}
+	if !bytes.Equal(wireBody, httpWire) {
+		t.Fatalf("captured wire bytes (len %d) did not match HTTP body sent to loopback (len %d)", len(wireBody), len(httpWire))
+	}
+	if got := capture.PhysicalAttemptCount(); got != 1 {
+		t.Fatalf("expected 1 physical attempt on ControlCapture, got %d", got)
+	}
+	if len(capture.ModelInput()) == 0 {
+		t.Fatal("ControlCapture.ModelInput() was empty after Complete")
+	}
+	prov := capture.Provenance()
+	if prov == nil || len(prov.Sources) == 0 || len(prov.WireBlocks) == 0 {
+		t.Fatalf("ControlCapture.Provenance() missing mapped wire blocks: %+v", prov)
+	}
+	for i, wb := range prov.WireBlocks {
+		if len(wb.Sources) == 0 {
+			t.Fatalf("wire block %d (%s) has empty mapped source lineage", i, wb.Section)
+		}
+	}
+	if hasVolatileTail && len(parsed.Violations) > 0 {
+		t.Fatalf("volatile-tail wire legality violated: %+v", parsed.Violations)
+	}
+	return wireBody
+}
+
+func (e *pc08DispatchEnv) dispatchRequest(
+	ctx context.Context,
+	req modelcall.CompletionRequest,
+) pc08DispatchOutcome {
+	e.t.Helper()
+	hasVolatileTail := pc08HasVolatileTail(req.Messages)
+	e.mu.Lock()
+	e.parseOpts = promptcachesim.ParseOptions{HasVolatileTail: hasVolatileTail}
+	e.mu.Unlock()
+
+	capture := &modelcall.RequestControlCapture{Wire: &modelcall.WireCapture{}}
+	req.ControlCapture = capture
+
+	comp, err := e.ap.Complete(ctx, req)
+	testutil.FailErr(e.t, "anthropic.Provider.Complete", err)
+
+	e.mu.Lock()
+	rec := e.last
+	e.mu.Unlock()
+
+	wireBody := pc08AssertCapturedAttemptAndLineage(e.t, capture, rec.wire, rec.parsed, hasVolatileTail)
+	testutil.FailErr(e.t, "simulator billing conservation", rec.simRes.Bins.VerifyConservation())
+
+	obs := e.ledger.Observe(e.scope, req, e.policy, comp.Usage, rec.timing.Start, rec.timing.Complete, false)
+	return pc08DispatchOutcome{
+		fitted: req,
+		wire:   wireBody,
+		parsed: rec.parsed,
+		simRes: rec.simRes,
+		obs:    obs,
+	}
 }
 
 func (e *pc08DispatchEnv) dispatch(
@@ -268,42 +439,85 @@ func (e *pc08DispatchEnv) dispatch(
 	fitted, err := svc.FitRequest(ctx, sess, loaded, req, budgets, nil)
 	testutil.FailErr(e.t, "history.Service.FitRequest", err)
 
-	wire, err := json.Marshal(e.ap.Prepare(fitted, false))
-	testutil.FailErr(e.t, "marshal anthropic prepared wire", err)
+	return e.dispatchRequest(ctx, fitted)
+}
 
-	parsed, err := promptcachesim.ParseAnthropicRequest(wire, e.prof, e.counter, promptcachesim.ParseOptions{})
-	testutil.FailErr(e.t, "parse anthropic wire", err)
+func pc08StandingCheckpointTokens(parsed *promptcachesim.ParsedRequest) int {
+	cum := 0
+	for i, pos := range parsed.Positions {
+		cum += pos.Tokens
+		if pos.Marker != nil && pos.Marker.TTL == time.Hour {
+			return cum
+		}
+		for _, m := range parsed.Markers {
+			if m.PositionIndex == i && m.TTL == time.Hour {
+				return cum
+			}
+		}
+	}
+	return 0
+}
 
-	start := e.clk.Now()
-	timing := promptcachesim.RequestTiming{
-		Start:    start,
-		Access:   start,
-		Publish:  start.Add(200 * time.Millisecond),
-		Complete: start.Add(500 * time.Millisecond),
-	}
-	simRes, err := e.sim.Simulate(promptcachesim.SimRequest{
-		Namespace: e.ns,
-		Profile:   e.prof,
-		Counter:   e.counter,
-		Parsed:    parsed,
-		Timing:    timing,
-	})
-	testutil.FailErr(e.t, "sim.Simulate", err)
+func pc08EligibleCheckpointTokens(res *promptcachesim.SimResult) int {
+	return res.Bins.Read + res.Bins.TotalWrites()
+}
 
-	usage := modelcall.TokenUsage{
-		Present:                    true,
-		PromptTokens:               simRes.Bins.TotalInput,
-		CacheReadInputTokens:       simRes.Bins.Read,
-		CacheCreationInputTokens:   simRes.Bins.TotalWrites(),
-		CacheCreation1HInputTokens: simRes.Bins.WriteByTTL[time.Hour],
+func pc08AssertRewrittenIntervals(
+	t *testing.T,
+	label string,
+	res *promptcachesim.SimResult,
+	minReadTokens int,
+	wantWriteTTL time.Duration,
+) (writtenStart, writtenEnd, writtenTokens int) {
+	t.Helper()
+	testutil.FailErr(t, label+" billing conservation", res.Bins.VerifyConservation())
+	if res.Bins.Read < minReadTokens {
+		t.Fatalf("%s: read=%d < minReadTokens=%d (bins=%+v)", label, res.Bins.Read, minReadTokens, res.Bins)
 	}
-	obs := e.ledger.Observe(e.scope, fitted, e.policy, usage, timing.Start, timing.Complete, false)
-	return pc08DispatchOutcome{
-		fitted: fitted,
-		wire:   wire,
-		simRes: simRes,
-		obs:    obs,
+	readEnd := 0
+	writtenStart = -1
+	for _, iv := range res.Intervals {
+		switch iv.Bin {
+		case "read":
+			if iv.PrimaryCause != promptcachesim.CauseCacheHit {
+				t.Fatalf("%s: read interval [%d,%d) had cause %q, want cache_hit", label, iv.StartTokens, iv.EndTokens, iv.PrimaryCause)
+			}
+			if iv.EndTokens > readEnd {
+				readEnd = iv.EndTokens
+			}
+		case "write":
+			if iv.StartTokens < res.Bins.Read {
+				t.Fatalf("%s: write interval [%d,%d) overlapped reused prefix read=%d", label, iv.StartTokens, iv.EndTokens, res.Bins.Read)
+			}
+			if wantWriteTTL > 0 && iv.TTL != wantWriteTTL {
+				t.Fatalf("%s: write interval [%d,%d) charged TTL=%s, want %s", label, iv.StartTokens, iv.EndTokens, iv.TTL, wantWriteTTL)
+			}
+			if writtenStart < 0 || iv.StartTokens < writtenStart {
+				writtenStart = iv.StartTokens
+			}
+			if iv.EndTokens > writtenEnd {
+				writtenEnd = iv.EndTokens
+			}
+			writtenTokens += iv.EndTokens - iv.StartTokens
+		}
 	}
+	if readEnd != res.Bins.Read {
+		t.Fatalf("%s: read interval end=%d != Bins.Read=%d", label, readEnd, res.Bins.Read)
+	}
+	if writtenTokens != res.Bins.TotalWrites() {
+		t.Fatalf("%s: write interval tokens=%d != Bins.TotalWrites()=%d", label, writtenTokens, res.Bins.TotalWrites())
+	}
+	if wantWriteTTL > 0 {
+		if res.Bins.WriteByTTL[wantWriteTTL] != res.Bins.TotalWrites() {
+			t.Fatalf("%s: expected all writes (%d) charged to TTL %s, got %+v", label, res.Bins.TotalWrites(), wantWriteTTL, res.Bins.WriteByTTL)
+		}
+		for ttl, n := range res.Bins.WriteByTTL {
+			if ttl != wantWriteTTL && n != 0 {
+				t.Fatalf("%s: unexpected write=%d charged to TTL %s (want only %s)", label, n, ttl, wantWriteTTL)
+			}
+		}
+	}
+	return writtenStart, writtenEnd, writtenTokens
 }
 
 func pc08HasReceiptKind(receipts []modelcall.PromptChangeReceipt, kind modelcall.PromptChangeReceiptKind) bool {
@@ -470,25 +684,23 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 	})
 
 	t.Run("same-day clocks and configured date crossing emit dated receipt iff standing bytes change", func(t *testing.T) {
+		var (
+			t1, t2, tNext          time.Time
+			req1, req2, reqNext    modelcall.CompletionRequest
+			today1, today2, todayN string
+		)
+		// Assemble under a real fake wall clock inside synctest (no sockets inside bubble).
 		synctest.Test(t, func(t *testing.T) {
 			bctx := t.Context()
 			eng := pc08AssemblyEngine(t, workspaceDir, false, []string{"read", "grep", "edit"})
-			policy := providerprofile.Anthropic().PromptCache
-			ap := anthropic.New("anthropic", "http://127.0.0.1:1", "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
-			t.Cleanup(ap.CloseIdleConnections)
-			ledger := providerwire.NewPromptCacheLedger()
-			scope := providerwire.PromptCacheScope("anthropic", "claude-sonnet-4-6", modelcall.RequestDebug{
-				SessionID: sess.ID, AgentType: orchestration.ProfileCoordinator, Purpose: "turn",
-			})
-
-			assembleAtNow := func() (modelcall.CompletionRequest, []byte) {
+			assembleAtNow := func() modelcall.CompletionRequest {
 				eng.BeginPromptTurn(sess.ID, "")
 				eng.SetTurnSurfaceID(sess.ID, "implement_dispatch")
 				msgs, berr := eng.BuildCompletionMessages(bctx, sess, loadedOutside, nil)
 				eng.EndPromptTurn(sess.ID)
 				testutil.FailErr(t, "BuildCompletionMessages", berr)
 				thinkOff := false
-				req := modelcall.CompletionRequest{
+				r := modelcall.CompletionRequest{
 					Model:            "claude-sonnet-4-6",
 					ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
 					Messages:         msgs,
@@ -499,130 +711,128 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 						ProducerKind: modelcall.ProducerCoordinator,
 					},
 				}
-				req.Provenance = modelcall.BuildPromptProvenance(req.Messages, nil, sess.ID, sess.AgentType, "wf:1")
-				raw, merr := json.Marshal(ap.Prepare(req, false))
-				testutil.FailErr(t, "marshal wire", merr)
-				return req, raw
-			}
-
-			// Same-day clocks kept inside the 1h standing TTL around UTC midnight:
-			// 23:30 UTC -> 23:50 UTC (same day) -> 00:10 UTC (next day).
-			time.Sleep(23*time.Hour + 30*time.Minute)
-			t1 := time.Now()
-			req1, wire1 := assembleAtNow()
-			today1, err := guidance.RenderTodayLine(bctx, t1, "2025-10")
-			testutil.FailErr(t, "RenderTodayLine t1", err)
-			obs1 := ledger.Observe(scope, req1, policy, modelcall.TokenUsage{
-				Present: true, PromptTokens: 3000, CacheCreationInputTokens: 3000, CacheCreation1HInputTokens: 2400,
-			}, t1, t1.Add(time.Second), false)
-			testutil.FailErr(t, "validate obs1", providerwire.ValidateBreakLedger(obs1))
-
-			time.Sleep(20 * time.Minute)
-			t2 := time.Now()
-			req2, wire2 := assembleAtNow()
-			today2, err := guidance.RenderTodayLine(bctx, t2, "2025-10")
-			testutil.FailErr(t, "RenderTodayLine t2", err)
-
-			if !bytes.Equal(wire1, wire2) {
-				t.Fatal("same-day clock change altered coordinator standing/history wire bytes")
-			}
-			if today1 != today2 {
-				t.Fatalf("same-day clock change altered RenderTodayLine: %q vs %q", today1, today2)
-			}
-			if pc08HasReceiptKind(req2.Provenance.Receipts, modelcall.ReceiptStandingDecision) {
-				t.Fatal("same-day render must not emit a dated-standing receipt")
-			}
-			obs2 := ledger.Observe(scope, req2, policy, modelcall.TokenUsage{
-				Present: true, PromptTokens: 3000, CacheReadInputTokens: 3000,
-			}, t2, t2.Add(time.Second), false)
-			testutil.FailErr(t, "validate obs2", providerwire.ValidateBreakLedger(obs2))
-			if obs2.StandingChanged || obs2.UnattributedEdits != 0 {
-				t.Fatalf("same-day observation reported standing change or unattributed edit: %+v", obs2)
-			}
-
-			// Configured date crossing: advance past UTC midnight into day 2 (00:10 UTC).
-			time.Sleep(20 * time.Minute)
-			tNext := time.Now()
-			if tNext.UTC().Format("2006-01-02") == t1.UTC().Format("2006-01-02") {
-				t.Fatalf("clock did not cross date boundary: %s -> %s", t1, tNext)
-			}
-			reqNext, wireNext := assembleAtNow()
-			if !bytes.Equal(wire1, wireNext) {
-				t.Fatal("stock coordinator standing does not render a date and must remain byte-identical across date crossing")
-			}
-			if pc08HasReceiptKind(reqNext.Provenance.Receipts, modelcall.ReceiptStandingDecision) {
-				t.Fatal("unchanged stock coordinator standing across date crossing must not emit a dated-standing receipt")
-			}
-			obsNext := ledger.Observe(scope, reqNext, policy, modelcall.TokenUsage{
-				Present: true, PromptTokens: 3000, CacheReadInputTokens: 3000,
-			}, tNext, tNext.Add(time.Second), false)
-			testutil.FailErr(t, "validate obsNext", providerwire.ValidateBreakLedger(obsNext))
-			if obsNext.StandingChanged || obsNext.UnattributedEdits != 0 {
-				t.Fatalf("unchanged coordinator standing across date crossing reported drift: %+v", obsNext)
-			}
-
-			// Production dated-standing renderer (guidance.RenderTodayLine): date crossing
-			// genuinely changes rendered bytes, so the break ledger requires a scoped
-			// standing receipt iff the rendered standing actually changed.
-			todayNext, err := guidance.RenderTodayLine(bctx, tNext, "2025-10")
-			testutil.FailErr(t, "RenderTodayLine next day", err)
-			if todayNext == today1 {
-				t.Fatalf("RenderTodayLine did not change across date crossing: %q", todayNext)
-			}
-
-			datedLedger := providerwire.NewPromptCacheLedger()
-			datedScope := providerwire.PromptCacheScope("anthropic", "claude-sonnet-4-6", modelcall.RequestDebug{
-				SessionID: sess.ID + "-dated", AgentType: "summarizer", Purpose: "summary",
-			})
-			mkDatedReq := func(today string, withReceipt bool) modelcall.CompletionRequest {
-				msgs := []api.Message{
-					{Role: api.MessageRoleSystem, Content: today + "\n\nStatic summary instructions.", PromptCacheBreakpoint: api.PromptCacheTierStanding},
-					{ID: "u1", Ord: 1, Role: api.MessageRoleUser, Content: "Summarize session.", PromptCacheBreakpoint: api.PromptCacheTierHistory},
-				}
-				r := modelcall.CompletionRequest{Model: "claude-sonnet-4-6", Messages: msgs}
-				r.Provenance = modelcall.BuildPromptProvenance(msgs, nil, sess.ID+"-dated", "summarizer", "v1")
-				if withReceipt {
-					r.Provenance.AddReceipts(modelcall.PromptChangeReceipt{
-						Kind:     modelcall.ReceiptStandingDecision,
-						Tier:     modelcall.PromptSourceTierStanding,
-						SourceID: "standing:system_prompt",
-						Reason:   "dated_standing_rollover",
-						Revision: tNext.UTC().Format("2006-01-02"),
-					})
-				}
+				r.Provenance = modelcall.BuildPromptProvenance(r.Messages, nil, sess.ID, sess.AgentType, "wf:1")
 				return r
 			}
 
-			obsD1 := datedLedger.Observe(datedScope, mkDatedReq(today1, false), policy, modelcall.TokenUsage{
-				Present: true, PromptTokens: 400, CacheCreationInputTokens: 400,
-			}, t1, t1.Add(time.Second), false)
-			testutil.FailErr(t, "validate dated day 1", providerwire.ValidateBreakLedger(obsD1))
+			// 23:55 UTC -> 23:58 UTC (same day, within 5m history TTL) -> 00:01 UTC (date crossing).
+			time.Sleep(23*time.Hour + 55*time.Minute)
+			t1 = time.Now()
+			req1 = assembleAtNow()
+			var rerr error
+			today1, rerr = guidance.RenderTodayLine(bctx, t1, "2025-10")
+			testutil.FailErr(t, "RenderTodayLine t1", rerr)
 
-			obsD1Same := datedLedger.Observe(datedScope, mkDatedReq(today2, false), policy, modelcall.TokenUsage{
-				Present: true, PromptTokens: 400, CacheReadInputTokens: 400,
-			}, t2, t2.Add(time.Second), false)
-			testutil.FailErr(t, "validate dated same-day without receipt", providerwire.ValidateBreakLedger(obsD1Same))
+			time.Sleep(3 * time.Minute)
+			t2 = time.Now()
+			req2 = assembleAtNow()
+			today2, rerr = guidance.RenderTodayLine(bctx, t2, "2025-10")
+			testutil.FailErr(t, "RenderTodayLine t2", rerr)
 
-			// Next-day observation WITHOUT receipt must fail ValidateBreakLedger.
-			unattributedLedger := providerwire.NewPromptCacheLedger()
-			_ = unattributedLedger.Observe(datedScope, mkDatedReq(today1, false), policy, modelcall.TokenUsage{
-				Present: true, PromptTokens: 400, CacheCreationInputTokens: 400,
-			}, t1, t1.Add(time.Second), false)
-			obsUnattr := unattributedLedger.Observe(datedScope, mkDatedReq(todayNext, false), policy, modelcall.TokenUsage{
-				Present: true, PromptTokens: 400, CacheCreationInputTokens: 400,
-			}, tNext, tNext.Add(time.Second), false)
-			if err := providerwire.ValidateBreakLedger(obsUnattr); err == nil {
-				t.Fatal("dated standing change across midnight without receipt must fail ValidateBreakLedger")
+			time.Sleep(3 * time.Minute)
+			tNext = time.Now()
+			if tNext.UTC().Format("2006-01-02") == t1.UTC().Format("2006-01-02") {
+				t.Fatalf("clock did not cross date boundary: %s -> %s", t1, tNext)
 			}
-
-			// Next-day observation WITH scoped dated-standing receipt passes.
-			obsD2 := datedLedger.Observe(datedScope, mkDatedReq(todayNext, true), policy, modelcall.TokenUsage{
-				Present: true, PromptTokens: 400, CacheCreationInputTokens: 400,
-			}, tNext, tNext.Add(time.Second), false)
-			testutil.FailErr(t, "validate dated day 2 with receipt", providerwire.ValidateBreakLedger(obsD2))
-			if !obsD2.StandingChanged || obsD2.UnattributedEdits != 0 {
-				t.Fatalf("dated day 2 expected attributed standing change, got %+v", obsD2)
-			}
+			reqNext = assembleAtNow()
+			todayN, rerr = guidance.RenderTodayLine(bctx, tNext, "2025-10")
+			testutil.FailErr(t, "RenderTodayLine next day", rerr)
 		})
+
+		// Dispatch through real anthropic.Provider.Complete + strict loopback + ControlCapture.
+		coordEnv := newPC08DispatchEnv(t, t1, sess.ID)
+		out1 := coordEnv.dispatchRequest(ctx, req1)
+		testutil.FailErr(t, "validate obs1", providerwire.ValidateBreakLedger(out1.obs))
+
+		coordEnv.clk.Advance(t2.Sub(t1))
+		out2 := coordEnv.dispatchRequest(ctx, req2)
+		if !bytes.Equal(out1.wire, out2.wire) {
+			t.Fatal("same-day clock change altered coordinator standing/history wire bytes")
+		}
+		if today1 != today2 {
+			t.Fatalf("same-day clock change altered RenderTodayLine: %q vs %q", today1, today2)
+		}
+		if pc08HasReceiptKind(req2.Provenance.Receipts, modelcall.ReceiptStandingDecision) {
+			t.Fatal("same-day render must not emit a dated-standing receipt")
+		}
+		testutil.FailErr(t, "validate obs2", providerwire.ValidateBreakLedger(out2.obs))
+		if out2.obs.StandingChanged || out2.obs.UnattributedEdits != 0 {
+			t.Fatalf("same-day observation reported standing change or unattributed edit: %+v", out2.obs)
+		}
+
+		coordEnv.clk.Advance(tNext.Sub(t2))
+		outNext := coordEnv.dispatchRequest(ctx, reqNext)
+		if !bytes.Equal(out1.wire, outNext.wire) {
+			t.Fatal("stock coordinator standing does not render a date and must remain byte-identical across date crossing")
+		}
+		if pc08HasReceiptKind(reqNext.Provenance.Receipts, modelcall.ReceiptStandingDecision) {
+			t.Fatal("unchanged stock coordinator standing across date crossing must not emit a dated-standing receipt")
+		}
+		testutil.FailErr(t, "validate obsNext", providerwire.ValidateBreakLedger(outNext.obs))
+		if outNext.obs.StandingChanged || outNext.obs.UnattributedEdits != 0 {
+			t.Fatalf("unchanged coordinator standing across date crossing reported drift: %+v", outNext.obs)
+		}
+
+		// Production dated-standing renderer (guidance.RenderTodayLine): date crossing
+		// genuinely changes rendered bytes, so the break ledger requires a scoped
+		// standing receipt iff the rendered standing actually changed.
+		if todayN == today1 {
+			t.Fatalf("RenderTodayLine did not change across date crossing: %q", todayN)
+		}
+		standingPad := strings.Repeat("Static summary standing policy for dated rollover verification. ", 180)
+		mkDatedReq := func(today string, withReceipt bool) modelcall.CompletionRequest {
+			thinkOff := false
+			msgs := []api.Message{
+				{Role: api.MessageRoleSystem, Content: today + "\n\n" + standingPad, PromptCacheBreakpoint: api.PromptCacheTierStanding},
+				{ID: "u1", Ord: 1, Role: api.MessageRoleUser, Content: "Summarize session.", PromptCacheBreakpoint: api.PromptCacheTierHistory},
+			}
+			r := modelcall.CompletionRequest{
+				Model:            "claude-sonnet-4-6",
+				ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
+				Messages:         msgs,
+				Debug: modelcall.RequestDebug{
+					SessionID:    sess.ID + "-dated",
+					AgentType:    "summarizer",
+					Purpose:      "summary",
+					ProducerKind: modelcall.ProducerCoordinator,
+				},
+			}
+			r.Provenance = modelcall.BuildPromptProvenance(msgs, nil, sess.ID+"-dated", "summarizer", "v1")
+			if withReceipt {
+				r.Provenance.AddReceipts(modelcall.PromptChangeReceipt{
+					Kind:     modelcall.ReceiptStandingDecision,
+					Tier:     modelcall.PromptSourceTierStanding,
+					SourceID: "standing:system_prompt",
+					Reason:   "dated_standing_rollover",
+					Revision: tNext.UTC().Format("2006-01-02"),
+				})
+			}
+			return r
+		}
+
+		datedEnv := newPC08DispatchEnv(t, t1, sess.ID+"-dated")
+		outD1 := datedEnv.dispatchRequest(ctx, mkDatedReq(today1, false))
+		testutil.FailErr(t, "validate dated day 1", providerwire.ValidateBreakLedger(outD1.obs))
+
+		datedEnv.clk.Advance(t2.Sub(t1))
+		outD1Same := datedEnv.dispatchRequest(ctx, mkDatedReq(today2, false))
+		testutil.FailErr(t, "validate dated same-day without receipt", providerwire.ValidateBreakLedger(outD1Same.obs))
+
+		// Next-day observation WITHOUT receipt must fail ValidateBreakLedger.
+		unattrEnv := newPC08DispatchEnv(t, t1, sess.ID+"-dated-unattr")
+		_ = unattrEnv.dispatchRequest(ctx, mkDatedReq(today1, false))
+		unattrEnv.clk.Advance(tNext.Sub(t1))
+		outUnattr := unattrEnv.dispatchRequest(ctx, mkDatedReq(todayN, false))
+		if err := providerwire.ValidateBreakLedger(outUnattr.obs); err == nil {
+			t.Fatal("dated standing change across midnight without receipt must fail ValidateBreakLedger")
+		}
+
+		// Next-day observation WITH scoped dated-standing receipt passes.
+		datedEnv.clk.Advance(tNext.Sub(t2))
+		outD2 := datedEnv.dispatchRequest(ctx, mkDatedReq(todayN, true))
+		testutil.FailErr(t, "validate dated day 2 with receipt", providerwire.ValidateBreakLedger(outD2.obs))
+		if !outD2.obs.StandingChanged || outD2.obs.UnattributedEdits != 0 {
+			t.Fatalf("dated day 2 expected attributed standing change, got %+v", outD2.obs)
+		}
 	})
 }
