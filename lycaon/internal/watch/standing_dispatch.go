@@ -526,7 +526,7 @@ func pruneCompletedStandingWatches(ctx context.Context, s *Store, now time.Time)
 }
 
 func getWatchRunByID(ctx context.Context, s *Store, runID string) (WatchRun, error) {
-	return readWatchRun(ctx, s.db, runID)
+	return scanWatchRun(s.db.QueryRowContext(ctx, executionSelect+" WHERE run_id=?", strings.TrimSpace(runID)))
 }
 
 func scanWatchRun(row scanner) (WatchRun, error) {
