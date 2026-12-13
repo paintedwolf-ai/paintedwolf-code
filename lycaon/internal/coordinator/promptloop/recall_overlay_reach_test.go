@@ -231,6 +231,13 @@ func TestSyntheticRetiredProfileEffectiveReachAndForcedCalls(t *testing.T) {
 		RecallViewDenies: map[string]bool{"retired.findings": true},
 		RecallRecordOnly: true,
 	}
+	findingsAllowedProf := sandbox.ToolProfile{
+		ID:               "legacy_findings_allowed",
+		Tools:            map[string]bool{"recall": true},
+		StickyTools:      map[string]bool{"recall": true},
+		RecallViewGrants: map[string]bool{"retired.findings": true},
+		RecallRecordOnly: true,
+	}
 	wholeDeniedProf := sandbox.ToolProfile{
 		ID:               "legacy_recall_denied",
 		Tools:            map[string]bool{},
@@ -239,7 +246,7 @@ func TestSyntheticRetiredProfileEffectiveReachAndForcedCalls(t *testing.T) {
 	}
 	h.rt.Boundary.SetProfileSource(func(_ context.Context, sessionID string) []sandbox.ToolProfile {
 		if sessionID == sess.ID {
-			return []sandbox.ToolProfile{recordOnlyProf, wholeDeniedProf}
+			return []sandbox.ToolProfile{recordOnlyProf, findingsAllowedProf, wholeDeniedProf}
 		}
 		return nil
 	})
@@ -280,7 +287,9 @@ func TestSyntheticRetiredProfileEffectiveReachAndForcedCalls(t *testing.T) {
 	}
 
 	// 3. Help listing exposes only authorized retired.summary; help detail for denied
-	// retired.findings, direct dispatch, replay continuation, and save_as are denied.
+	// retired.findings, direct dispatch, replay continuation, and synthetic save_as
+	// param (distinct from real CT07 export) are denied by view authority, while the
+	// exact same four record requests succeed under an authorized profile.
 	stHelp, failHelp, outHelp, _ := h.runWorkerCall(t, sess, "legacy_scan_reader", api.ToolCall{
 		ID: "call-help", Name: recall.ToolName,
 		Args: map[string]any{"record": map[string]any{"view": "help"}},
@@ -294,22 +303,44 @@ func TestSyntheticRetiredProfileEffectiveReachAndForcedCalls(t *testing.T) {
 		t.Fatalf("help must list retired.summary and omit denied retired.findings: %s", outHelp)
 	}
 
-	for _, tc := range []struct {
-		name string
-		args map[string]any
+	findingsCases := []struct {
+		name           string
+		args           map[string]any
+		wantDispatch   bool
+		wantOutputPart string
 	}{
-		{"help_detail_denied", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "retired.findings"}}}},
-		{"direct_denied", map[string]any{"record": map[string]any{"view": "retired.findings"}}},
-		{"replay_continuation_denied", map[string]any{"record": map[string]any{"view": "retired.findings", "params": map[string]any{"cursor": "p2"}}}},
-		{"export_save_as_denied", map[string]any{"record": map[string]any{"view": "retired.findings", "params": map[string]any{"save_as": "out.json"}}}},
-	} {
+		{"help_detail", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "retired.findings"}}}, false, `"retired.findings"`},
+		{"direct", map[string]any{"record": map[string]any{"view": "retired.findings"}}, true, `"findings":[]`},
+		{"replay_continuation", map[string]any{"record": map[string]any{"view": "retired.findings", "params": map[string]any{"cursor": "p2"}}}, true, `"findings":[]`},
+		{"synthetic_save_as", map[string]any{"record": map[string]any{"view": "retired.findings", "params": map[string]any{"save_as": "out.json"}}}, true, `"findings":[]`},
+	}
+	for _, tc := range findingsCases {
 		st, fail, _, _ := h.runWorkerCall(t, sess, "legacy_scan_reader", api.ToolCall{
-			ID: "call-" + tc.name, Name: recall.ToolName, Args: tc.args,
+			ID: "call-denied-" + tc.name, Name: recall.ToolName, Args: tc.args,
 		})
-		assertRecordOnlySchemaRejected(t, tc.name, st, fail)
+		assertRecallScopeDenied(t, "denied_"+tc.name, st, fail)
 	}
 	if h.scanFindingCalls != 0 {
 		t.Fatalf("denied retired.findings must never invoke handler, got %d", h.scanFindingCalls)
+	}
+	// Paired positive control: identical record requests succeed when retired.findings is granted.
+	wantDispatches := 0
+	for _, tc := range findingsCases {
+		st, fail, out, _ := h.runWorkerCall(t, sess, "legacy_findings_allowed", api.ToolCall{
+			ID: "call-allowed-" + tc.name, Name: recall.ToolName, Args: tc.args,
+		})
+		if st != api.InvocationStatusCompleted || fail != nil {
+			t.Fatalf("allowed_%s failed: status=%s fail=%+v", tc.name, st, fail)
+		}
+		if !strings.Contains(out, tc.wantOutputPart) {
+			t.Fatalf("allowed_%s output missing %s: %s", tc.name, tc.wantOutputPart, out)
+		}
+		if tc.wantDispatch {
+			wantDispatches++
+		}
+	}
+	if h.scanFindingCalls != wantDispatches {
+		t.Fatalf("allowed retired.findings handler calls = %d, want %d", h.scanFindingCalls, wantDispatches)
 	}
 
 	// 4. Whole-successor denial omits recall and blocks forced record calls pre-handler.
