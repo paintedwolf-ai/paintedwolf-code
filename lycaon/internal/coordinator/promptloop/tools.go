@@ -569,6 +569,12 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 			}
 			return out
 		}
+		if typed := toolrejection.AsToolReject(run.runErr); typed != nil {
+			out := l.refuseToolReject(ctx, sess, run.call, run.toolCtx, typed, run.receipt, run.contract)
+			out.invoked = ownerInvoked && !typed.BeforeEffect
+			out.captures = captures
+			return out
+		}
 		out := failedInvocation(content, captures)
 		out.invoked = ownerInvoked
 		out.receipt, out.contract = run.receipt, run.contract
