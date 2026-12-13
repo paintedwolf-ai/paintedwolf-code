@@ -1,9 +1,11 @@
 package commands
 
 import (
-	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -63,13 +65,15 @@ func lastPythonStage(t *testing.T, run *secretSinkRun) (command.ProgramOutcome, 
 		if stage.ProgramID != program.ProgramID || stage.InitiatingTool != msg.ToolResult.Tool || stage.StageExecutionID == "" || stage.RuntimeKind != command.PythonRuntimeBundled || stage.ExecutionID == "" {
 			t.Fatalf("expected a single bundled Python stage in program %s", program.ProgramID)
 		}
-		for _, line := range refusedRecordLines(t, "executions.jsonl") {
-			var record pythonevidence.ExecutionRecord
-			testutil.FailErr(t, "decode guest execution", json.Unmarshal(line, &record))
+		store, err := portablepython.NewFileReceiptStore(filepath.Join(os.Getenv("LYCAON_CONFIG_DIR"), "portable-python", "receipts"))
+		testutil.FailErr(t, "open guest receipt store", err)
+		executions, err := store.LoadExecutions()
+		testutil.FailErr(t, "read guest executions", err)
+		for _, record := range executions {
 			if record.ExecutionID != stage.ExecutionID {
 				continue
 			}
-			if record.SessionID != run.session || stage.ExitCode != record.ExitCode || stage.CleanCompletion != record.CleanCompletion {
+			if record.CompletedAt.IsZero() || record.SessionID != run.session || record.CallID != stage.StageExecutionID || stage.ExitCode != record.ExitCode || stage.CleanCompletion != record.CleanCompletion {
 				t.Fatalf("Python stage disagrees with recorded execution %s", stage.ExecutionID)
 			}
 			return program, record
