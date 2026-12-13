@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostos"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 )
 
@@ -26,6 +27,11 @@ func IncludedProviderEntry() ProviderEntry {
 		EndpointStyle: EndpointStyleDerived, RequiresAPIKey: &requiresKey,
 		LocalFree: true, Platforms: []string{string(hostos.CatalogMacOS), string(hostos.CatalogLinux)},
 	}
+}
+
+func isBundledLocalModel(providerID, modelID string) bool {
+	kind, ok := providerkind.Lookup(providerID)
+	return ok && kind.BundledRuntime() && nativegen.KnownModel(modelID)
 }
 
 func (r *registryDiscovery) IncludedModel(ctx context.Context) string {
