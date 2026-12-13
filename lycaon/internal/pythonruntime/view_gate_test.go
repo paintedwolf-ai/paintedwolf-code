@@ -38,8 +38,16 @@ func TestViewGateOneWayAndControlBridge(t *testing.T) {
 	if _, errno := bridge.OpenFile(GuestActivateFile, experimentalsys.O_WRONLY, 0); errno != experimentalsys.EACCES {
 		t.Fatalf("write open activate: got %v, want EACCES", errno)
 	}
+	// Directory open on regular activation file must return ENOTDIR without activating.
+	if _, errno := bridge.OpenFile(GuestActivateFile, experimentalsys.O_RDONLY|experimentalsys.O_DIRECTORY, 0); errno != experimentalsys.ENOTDIR {
+		t.Fatalf("O_DIRECTORY open activate: got %v, want ENOTDIR", errno)
+	}
+	// Raw parent traversal into activate must return EPERM without activating.
+	if _, errno := bridge.OpenFile("../.pw_http/activate", experimentalsys.O_RDONLY, 0); errno != experimentalsys.EPERM {
+		t.Fatalf("raw traversal activate: got %v, want EPERM", errno)
+	}
 	if gate.Active() {
-		t.Fatal("refused write open must not activate ViewGate")
+		t.Fatal("refused opens must not activate ViewGate")
 	}
 
 	// First read-only open activates atomically and returns an EOF handle.
