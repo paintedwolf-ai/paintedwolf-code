@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -187,7 +188,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 
 // newOutcomeAuthorizer builds the production target-aware authorization callback
 // for durable invocation outcomes, capturing one policy engine instance per check.
-func newOutcomeAuthorizer(sessionsStore *store.Repositories, mgr *session.Manager) invocation.OutcomeAuthorizer {
+func newOutcomeAuthorizer(sessionsStore *store.Repositories, mgr *session.Host) invocation.OutcomeAuthorizer {
 	return func(c context.Context, tuple invocation.OutcomeTuple) error {
 		if sessionsStore == nil || sessionsStore.Sessions == nil ||
 			mgr == nil || mgr.Coordinator == nil || mgr.Coordinator.Guards == nil {

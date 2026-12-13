@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -14,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolpolicy/rules"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -69,16 +69,19 @@ func TestProductionOutcomeAuthorizerRestartPermittedAndRevoked(t *testing.T) {
 		AssistantMessageID: "asst-job", ToolCallID: "call-job", ToolName: "recall", Args: jobArgs, Contract: contract,
 	})
 	testutil.FailErr(t, "begin job receipt", err)
-	testutil.FailErr(t, "settle job outcome", outcomes.SettleWithOutcome(ctx, invocation.OutcomeWrite{
-		Tuple: invocation.OutcomeTuple{
-			ReceiptID: jobRec.ID, SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
-			AssistantMessageID: "asst-job", ToolCallID: "call-job", ToolName: "recall",
-			ViewName: "job.output", TargetHandle: "job-restart-1", ArgsDigest: jobRec.ArgsDigest,
-		},
-		ReceiptStatus: api.InvocationReceiptStatusCompleted,
-		Outcome:       api.ToolResultOutcomeCompleted,
-		Body:          `{"view":"job.output","data":{"handle":"job-restart-1","output":"persisted-job-body"}}`,
-	}))
+	jobTuple := invocation.OutcomeTuple{
+		ReceiptID: jobRec.ID, SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
+		AssistantMessageID: "asst-job", ToolCallID: "call-job", ToolName: "recall",
+		ViewName: "job.output", TargetHandle: "job-restart-1", ArgsDigest: jobRec.ArgsDigest,
+	}
+	_, err = outcomes.SettleWithOutcome(ctx, recorder, invocation.Settlement{
+		Status:  api.InvocationStatusCompleted,
+		Invoked: true,
+	}, invocation.OutcomeRecord{
+		Tuple:   jobTuple,
+		Outcome: api.ToolResultOutcomeCompleted,
+	}, []byte(`{"view":"job.output","data":{"handle":"job-restart-1","output":"persisted-job-body"}}`))
+	testutil.FailErr(t, "settle job outcome", err)
 
 	ptyArgs := map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": "pty-restart-1"}}}
 	testutil.FailErr(t, "append pty assistant call", st.Transcript.AppendMessages(ctx, sess.ID, api.Message{
@@ -96,15 +99,14 @@ func TestProductionOutcomeAuthorizerRestartPermittedAndRevoked(t *testing.T) {
 		ViewName: "terminal.output", TargetHandle: "pty-restart-1", ArgsDigest: ptyRec.ArgsDigest,
 	}
 	testutil.FailErr(t, "mark pty held pending", outcomes.MarkHeldPending(ctx, ptyTuple, "held-pty-restart-1"))
-	testutil.FailErr(t, "complete pty held outcome", outcomes.CompleteHeldOutcome(ctx, invocation.OutcomeWrite{
-		Tuple:         ptyTuple,
-		ReceiptStatus: api.InvocationReceiptStatusCompleted,
-		Outcome:       api.ToolResultOutcomeCompleted,
-		HeldHandle:    "held-pty-restart-1",
-		Body:          `{"view":"terminal.output","data":{"id":"pty-restart-1","text":"persisted-pty-body"}}`,
-	}))
+	testutil.FailErr(t, "complete pty held outcome", outcomes.CompleteHeldOutcome(ctx, invocation.OutcomeRecord{
+		Tuple:      ptyTuple,
+		HeldHandle: "held-pty-restart-1",
+		HeldState:  "settled",
+		Outcome:    api.ToolResultOutcomeCompleted,
+	}, []byte(`{"view":"terminal.output","data":{"id":"pty-restart-1","text":"persisted-pty-body"}}`)))
 
-	// Simulate host restart with fresh OutcomeStore, fresh session.Manager, and
+	// Simulate host restart with fresh OutcomeStore, fresh session.Host, and
 	// the real production newOutcomeAuthorizer over the same SQLite database.
 	freshOutcomes := invocation.NewOutcomeStore(sqlDB, dataDir)
 	freshMgr := session.NewHost(st, session.Models{Limits: settings.DefaultSessionLimits()}, nil)
@@ -114,7 +116,7 @@ func TestProductionOutcomeAuthorizerRestartPermittedAndRevoked(t *testing.T) {
 	prodAuth := newOutcomeAuthorizer(st, freshMgr)
 
 	// 1. Permitted job.output recovery after restart passes handle + required cursor.
-	unanswered, err := freshOutcomes.ListSessionUnansweredBoundOutcomes(ctx, sess.ID)
+	unanswered, err := freshOutcomes.ListCompletedBoundWithoutResult(ctx, sess.ID)
 	testutil.FailErr(t, "list unanswered after restart", err)
 	var jobItem *invocation.UnansweredBoundOutcome
 	for i := range unanswered {
@@ -128,7 +130,7 @@ func TestProductionOutcomeAuthorizerRestartPermittedAndRevoked(t *testing.T) {
 	}
 	jobView, err := freshOutcomes.LoadUnansweredBody(ctx, *jobItem, prodAuth)
 	testutil.FailErr(t, "load permitted job.output after restart", err)
-	if jobView.Body == "" || jobView.Tuple.TargetHandle != "job-restart-1" {
+	if len(jobView.Body) == 0 || jobView.Record.Tuple.TargetHandle != "job-restart-1" {
 		t.Fatalf("unexpected restarted job outcome: %+v", jobView)
 	}
 	var sawCommandOutputCursor bool
@@ -144,7 +146,7 @@ func TestProductionOutcomeAuthorizerRestartPermittedAndRevoked(t *testing.T) {
 	// 2. Permitted terminal.output durable held lookup after restart succeeds.
 	ptyView, err := freshOutcomes.LoadByHeldHandle(ctx, sess.ID, testdbseed.DefaultProjectID, "held-pty-restart-1", prodAuth)
 	testutil.FailErr(t, "load permitted terminal.output held handle after restart", err)
-	if ptyView.Body == "" || ptyView.Tuple.TargetHandle != "pty-restart-1" {
+	if len(ptyView.Body) == 0 || ptyView.Record.Tuple.TargetHandle != "pty-restart-1" {
 		t.Fatalf("unexpected restarted pty outcome: %+v", ptyView)
 	}
 
