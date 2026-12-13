@@ -161,7 +161,7 @@ func TestPromptLoopEnforcesRawRecordBoundAcrossCoordinatorAndWorker(t *testing.T
 		{"coordinator/outer-padded-valid", false, "coordinator", sourceHistoryLoaded, outerPaddedValid, "", true},
 		{"coordinator/16k-plus-1", false, "coordinator", sourceHistoryLoaded, over16kPlus1, "RECALL_RECORD_INVALID", false},
 		{"coordinator/whitespace-inside-record", false, "coordinator", sourceHistoryLoaded, overWhitespace, "RECALL_RECORD_INVALID", false},
-		{"coordinator/unloaded-sticky-denied", false, "coordinator", recallOnlyLoaded, outerPaddedValid, "RECALL_SCOPE_NOT_PERMITTED", false},
+		{"coordinator/unloaded-sticky-denied", false, "coordinator", recallOnlyLoaded, ungrantedWorkerHist, "RECALL_SCOPE_NOT_PERMITTED", false},
 		{"worker/exact-16k", true, "worker_readonly", sourceHistoryLoaded, exact16k, "", true},
 		{"worker/whitespace-inside-record", true, "worker_readonly", sourceHistoryLoaded, overWhitespace, "RECALL_RECORD_INVALID", false},
 		{"worker/ungranted-reader-denied", true, "worker_readonly", sourceHistoryLoaded, ungrantedWorkerHist, "RECALL_SCOPE_NOT_PERMITTED", false},
