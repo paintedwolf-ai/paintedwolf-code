@@ -313,7 +313,7 @@ func (m *Service) settlePendingLocked(ctx context.Context, sessionID string) (er
 			if hadDeferred {
 				m.deferredTurnSettlement.putEntry(sessionID, entry)
 			}
-			return err, err == nil
+			return err, false
 		}
 	}
 	sess, err := m.store.Get(ctx, sessionID)

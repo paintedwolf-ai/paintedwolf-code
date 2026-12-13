@@ -553,51 +553,74 @@ func TestQuiescenceSettlement_ContendedOnLoopQuiescentDuringSettlePendingHandoff
 		t.Fatal("expected deferred entry to remain pending while wake genuinely pending")
 	}
 
-	// 2. Overlap: clear the pending wake WITHOUT firing OnLoopQuiescent (using ClearPending
-	// while execution is still active), then verify Pending==true and Status==Busy before
-	// entering the single SettlePending call.
-	h.rt.CoordinatorLoop().Nudges.ClearPending(h.sess.ID, api.WakeReasonTurnSettled)
+	// 2. Overlap: hold the prompt lock while running the production locked pass
+	// (settlePendingLocked) which observes the pending wake (!claimed -> restores
+	// entry -> keepChecking=true). Then clear the wake and invoke a contending
+	// SettlePending while the lock is STILL held (strictly after observing pending!).
+	// Finally unlock and run the post-unlock retry pass via SettlePending, verifying
+	// live registered-lock exclusion from INSIDE the retry pass.
+	lock := h.promptMutex.Acquire(h.sess.ID)
+	lock.Lock()
 	finishExec()
 	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
 
 	preSess, err := h.store.Sessions.Get(ctx, h.sess.ID)
 	testutil.FailErr(t, "read session before overlap", err)
 	if preSess.Status != api.SessionStatusBusy || !h.svc.Pending(h.sess.ID) {
+		lock.Unlock()
 		t.Fatalf("pre-overlap invariant failed: status=%s pending=%t, want busy and pending=true", preSess.Status, h.svc.Pending(h.sess.ID))
 	}
 
-	// Pass 1 acquires a registered lock, calls Snapshot, queues a pending wake so
-	// OnTurnComplete observes it (returning UserTurnSettleOnQuiescence and restoring
-	// the entry), and a concurrent contender clears the wake and calls SettlePending
-	// while pass 1 still holds the lock. Pass 2 must acquire a fresh registered lock
-	// and settle to Idle once with NO extra external Drain.
-	var pass atomic.Int32
+	// Re-queue a pending wake under held execution so pass 1 observes !claimed.
+	endPending := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(ctx, h.sess.ID)
+	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+	err1, keepChecking := h.svc.settlePendingLocked(ctx, h.sess.ID)
+	testutil.FailErr(t, "locked pass 1 observing pending wake", err1)
+	if !keepChecking || !h.svc.Pending(h.sess.ID) {
+		endPending()
+		lock.Unlock()
+		t.Fatalf("expected locked pass 1 to restore entry with keepChecking=true, got keepChecking=%t pending=%t", keepChecking, h.svc.Pending(h.sess.ID))
+	}
+
+	// Strictly AFTER pass 1 observed pending and while lock is STILL held:
+	// clear the pending wake and let OnLoopQuiescent -> SettlePending contend on lock.
+	h.rt.CoordinatorLoop().Nudges.ClearPending(h.sess.ID, api.WakeReasonTurnSettled)
+	endPending()
+	testutil.FailErr(t, "contending SettlePending while lock held", h.svc.SettlePending(ctx, h.sess.ID))
+	if !h.svc.deferredTurnSettlement.retryRequested[h.sess.ID] {
+		lock.Unlock()
+		t.Fatal("expected contending SettlePending to publish retry while lock held")
+	}
+
+	// Install hook to verify live registered-lock exclusion from INSIDE the retry pass.
+	var retryPassRan atomic.Int32
+	var registeredLockExcluded atomic.Bool
 	h.svc.SetProgress(hookProgressReader{
-		onSnapshot: func(sCtx context.Context, _ string) (progress.Snapshot, error) {
-			if pass.Add(1) == 1 {
-				// Queue a pending wake so OnTurnComplete returns UserTurnSettleOnQuiescence.
-				endTemp := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(sCtx, h.sess.ID)
-				_ = h.rt.CoordinatorLoop().Nudges.Nudge(sCtx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
-				endTemp()
-				// Synchronously simulate OnLoopQuiescent contending on the held prompt lock
-				// (publishes retry and fails TryLock cleanly).
-				_ = h.svc.SettlePending(sCtx, h.sess.ID)
+		onSnapshot: func(context.Context, string) (progress.Snapshot, error) {
+			retryPassRan.Add(1)
+			probe := h.promptMutex.Acquire(h.sess.ID)
+			if probe.TryLock() {
+				probe.Unlock()
+			} else {
+				registeredLockExcluded.Store(true)
 			}
 			return doneSnap, nil
 		},
 	})
-	testutil.FailErr(t, "single SettlePending with contended quiescence handoff", h.svc.SettlePending(ctx, h.sess.ID))
+
+	// Release pass 1's lock and run the exact post-unlock handoff boundary.
+	lock.Unlock()
+	if keepChecking && h.svc.deferredTurnSettlement.consumeRetry(h.sess.ID) {
+		testutil.FailErr(t, "handoff retry pass", h.svc.SettlePending(ctx, h.sess.ID))
+	}
 	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
 
-	if got := pass.Load(); got < 2 {
-		t.Fatalf("expected hook to drive second registered-lock pass, got pass=%d", got)
+	if got := retryPassRan.Load(); got != 1 {
+		t.Fatalf("retry pass Snapshot calls = %d, want 1", got)
 	}
-	// Verify registry lock is cleanly released after the second pass.
-	checkLock := h.promptMutex.Acquire(h.sess.ID)
-	if !checkLock.TryLock() {
-		t.Fatal("prompt lock remained held after SettlePending returned")
+	if !registeredLockExcluded.Load() {
+		t.Fatal("retry pass did not hold a live registered prompt lock")
 	}
-	checkLock.Unlock()
 
 	updated, err := h.store.Sessions.Get(ctx, h.sess.ID)
 	testutil.FailErr(t, "read session after contended handoff", err)
@@ -607,5 +630,54 @@ func TestQuiescenceSettlement_ContendedOnLoopQuiescentDuringSettlePendingHandoff
 	disps := collectIdleDispositions(t, h.eventCh)
 	if len(disps) != 1 || disps[0] != api.SessionIdleDispositionCompleted {
 		t.Fatalf("idle dispositions = %v, want [completed]", disps)
+	}
+}
+
+func TestQuiescenceSettlement_CompletedWorkflowWithArmedLeaseDoesNotSpin(t *testing.T) {
+	ctx := t.Context()
+	doneSnap := progress.NewSnapshot("run-1", progress.Row{ID: "p1", Label: "done", State: progress.ProgressStateDone})
+	h := newQuiescenceHarness(
+		t,
+		doneSnap,
+		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
+			return api.WakeReasonNonActionable
+		},
+		func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			return &promptresult.Result{}, nil
+		},
+	)
+
+	// Arm an unrelated sleep/hold so CloseCompletedWorkflowWait returns (false, nil)
+	// while workers are idle and release() synchronously notifies OnLoopQuiescent.
+	h.rt.CoordinatorLoop().Waits.EnterSleep(
+		ctx,
+		h.sess.ID,
+		time.Now().Add(time.Hour),
+		"unrelated wait",
+		[]loopwake.WaitTrigger{loopwake.WaitTriggerTimer},
+		nil,
+		loopwake.SleepMoverHost,
+	)
+	h.svc.deferredWorkflowCompletions.Store(h.sess.ID, "completed-run-1")
+
+	done := make(chan error, 1)
+	go func() {
+		done <- h.svc.SettlePending(ctx, h.sess.ID)
+	}()
+
+	select {
+	case err := <-done:
+		testutil.FailErr(t, "SettlePending with completed workflow and armed wait", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("SettlePending spun indefinitely on CloseCompletedWorkflowWait returning (false, nil)")
+	}
+
+	stillBusy, err := h.store.Sessions.Get(ctx, h.sess.ID)
+	testutil.FailErr(t, "read session after non-ready workflow wait", err)
+	if stillBusy.Status != api.SessionStatusBusy {
+		t.Fatalf("session status = %s, want busy while unrelated wait is armed", stillBusy.Status)
+	}
+	if !h.rt.CoordinatorLoop().Waits.IsSleeping(h.sess.ID) {
+		t.Fatal("expected unrelated armed wait to remain preserved")
 	}
 }
