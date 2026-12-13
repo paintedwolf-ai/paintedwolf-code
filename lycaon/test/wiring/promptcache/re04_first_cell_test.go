@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,61 +29,99 @@ import (
 )
 
 // re04ScreenedLoopbackClient routes real RE04 ServeApp model requests through
-// the host's real Registry.ScreenOutbound boundary and then dispatches over the
-// real Anthropic adapter to the fail-closed loopback simulator server.
+// the host's real Registry.ScreenOutbound boundary and dispatches each request
+// over an isolated per-request loopback forwarder carrying correlation headers
+// without modifying paid JSON bytes or sharing mutable state across concurrent
+// calls.
 type re04ScreenedLoopbackClient struct {
-	provider   *anthropic.Provider
-	registryFn func() *llm.Registry
-	onDispatch func(logicalID string, kind modelcall.SessionProducerKind, step int)
-	seq        atomic.Int64
+	loopbackURL string
+	policy      providerprofile.PromptCachePolicy
+	registryFn  func() *llm.Registry
+	seq         atomic.Int64
 }
 
-func classifyProducerFromRequest(req modelcall.CompletionRequest) modelcall.SessionProducerKind {
-	purpose := strings.ToLower(strings.TrimSpace(req.Debug.Purpose))
-	switch {
-	case strings.Contains(purpose, "compact") || strings.Contains(purpose, "summar"):
-		return modelcall.ProducerCompaction
-	case strings.Contains(purpose, "brief"):
-		return modelcall.ProducerFileBriefing
-	case strings.Contains(purpose, "refresh"):
-		return modelcall.ProducerCacheRefresh
-	case strings.EqualFold(strings.TrimSpace(req.Debug.AgentType), "worker"):
-		return modelcall.ProducerWorker
-	default:
-		return modelcall.ProducerCoordinator
+func resolveProductionProducerKind(ctx context.Context, req modelcall.CompletionRequest) (modelcall.SessionProducerKind, error) {
+	if req.Debug.ProducerKind != "" {
+		return req.Debug.ProducerKind, nil
 	}
-}
-
-func (c *re04ScreenedLoopbackClient) prepareAndScreen(ctx context.Context, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
-	if c.registryFn != nil {
-		if reg := c.registryFn(); reg != nil {
-			var err error
-			req, err = reg.ScreenOutbound(ctx, llm.ScreenDestination{ID: "anthropic", ProviderID: "anthropic"}, req)
-			if err != nil {
-				return req, err
-			}
-		}
+	if kind := modelcall.SessionProducerKindFromContext(ctx); kind != "" {
+		return kind, nil
 	}
-	step := int(c.seq.Add(1))
-	lid := strings.TrimSpace(req.Debug.CallID)
-	if lid == "" {
-		lid = fmt.Sprintf("re04-call-%03d", step)
+	if kind := modelcall.SessionProducerKindForPurpose(req.Debug.Purpose); kind != "" {
+		return kind, nil
 	}
-	if c.onDispatch != nil {
-		c.onDispatch(lid, classifyProducerFromRequest(req), step)
+	if strings.EqualFold(strings.TrimSpace(req.Debug.AgentType), "coordinator") {
+		return modelcall.ProducerCoordinator, nil
 	}
-	thinkOff := false
-	req.Model = "claude-sonnet-4-6"
-	req.ThinkingOverride = &modelcall.ThinkingOverride{Enabled: &thinkOff}
-	return req, nil
+	if strings.EqualFold(strings.TrimSpace(req.Debug.AgentType), "worker") {
+		return modelcall.ProducerWorker, nil
+	}
+	return "", fmt.Errorf("missing production SessionProducerKind (purpose=%q agent_type=%q)", req.Debug.Purpose, req.Debug.AgentType)
 }
 
 func (c *re04ScreenedLoopbackClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	screened, err := c.prepareAndScreen(ctx, req)
+	reg := c.registryFn()
+	if reg == nil {
+		return nil, fmt.Errorf("fail-closed: RE04 llm.Registry unavailable")
+	}
+	screened, err := reg.ScreenOutbound(ctx, llm.ScreenDestination{ID: "anthropic", ProviderID: "anthropic"}, req)
 	if err != nil {
 		return nil, err
 	}
-	return c.provider.Complete(ctx, screened)
+	prodKind, err := resolveProductionProducerKind(ctx, screened)
+	if err != nil {
+		return nil, err
+	}
+	step := int(c.seq.Add(1))
+	lid := strings.TrimSpace(screened.Debug.CallID)
+	if lid == "" {
+		lid = fmt.Sprintf("re04-call-%03d", step)
+	}
+
+	// Per-request loopback forwarder injects test-only correlation headers without
+	// altering paid JSON bytes or sharing mutable state across concurrent workers.
+	fwd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, rErr := io.ReadAll(r.Body)
+		if rErr != nil {
+			http.Error(w, rErr.Error(), http.StatusInternalServerError)
+			return
+		}
+		outReq, nErr := http.NewRequestWithContext(r.Context(), r.Method, c.loopbackURL+r.URL.Path, strings.NewReader(string(body)))
+		if nErr != nil {
+			http.Error(w, nErr.Error(), http.StatusInternalServerError)
+			return
+		}
+		for k, vs := range r.Header {
+			for _, v := range vs {
+				outReq.Header.Add(k, v)
+			}
+		}
+		outReq.Header.Set(hdrLogicalID, lid)
+		outReq.Header.Set(hdrProducer, string(prodKind))
+		outReq.Header.Set(hdrStepIndex, strconv.Itoa(step))
+		resp, dErr := http.DefaultTransport.RoundTrip(outReq)
+		if dErr != nil {
+			http.Error(w, dErr.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, vs := range resp.Header {
+			for _, v := range vs {
+				w.Header().Add(k, v)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer fwd.Close()
+
+	ap := anthropic.New("anthropic", fwd.URL, "fixture-key", "claude-sonnet-4-6", providerprofile.Anthropic()).WithPromptCache(c.policy)
+	defer ap.CloseIdleConnections()
+
+	thinkOff := false
+	screened.Model = "claude-sonnet-4-6"
+	screened.ThinkingOverride = &modelcall.ThinkingOverride{Enabled: &thinkOff}
+	return ap.Complete(ctx, screened)
 }
 
 func (c *re04ScreenedLoopbackClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
@@ -101,14 +140,14 @@ func (c *re04ScreenedLoopbackClient) Stream(ctx context.Context, req modelcall.C
 	return ch, nil
 }
 
-// TestPC03RE04FirstCellAndNegativeControl boots the real RE04 ServeApp host via
-// wiring.BuildForTest, drives a real Ask session with real tool execution
-// (`read` on a workspace file) through the real outbound screen and real
-// Anthropic wire adapter to a fail-closed loopback + promptcachesim endpoint,
-// retrieves the real evidence handle from SQLite session state, reconciles
-// observed physical attempts via ReconcileObservedAttempts, and verifies a real
-// negative control (an extra unbudgeted model send) fails reconciliation.
-func TestPC03RE04FirstCellAndNegativeControl(t *testing.T) {
+// TestPC03RE04HostSmokeAndNegativeControl boots the real RE04 ServeApp host via
+// wiring.BuildForTest, drives a real Ask session with real `read` tool execution
+// through the real outbound screen and real Anthropic wire adapter to a
+// fail-closed loopback + promptcachesim endpoint, confirms real evidence
+// retrieval and final answer in SQLite session state, reconciles observed
+// physical attempts via ReconcileObservedAttempts, and verifies a real extra
+// tool turn causes the exact expected extra physical send and count violation.
+func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
 	manifests, err := BuildAllowanceMatrix(cfg)
@@ -117,12 +156,12 @@ func TestPC03RE04FirstCellAndNegativeControl(t *testing.T) {
 		t.Fatalf("expected 24 workload/window cells, got %d", len(manifests))
 	}
 
-	runRE04Session := func(t *testing.T, extraToolCalls int) (attempts []ObservedWireAttempt, cacheReads int, sawRealReadResult bool) {
+	runRE04Smoke := func(t *testing.T, extraToolCalls int) (attempts []ObservedWireAttempt, cacheReads int, sawRealReadResult, sawFinalAnswer bool) {
 		t.Helper()
 		t0 := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 		clk := promptcachesim.NewFakeClock(t0)
 		sim := promptcachesim.NewSimulator(clk)
-		counter := promptcachesim.NewFixtureCounter("pc03-re04", func(s string) int { return max(1, len(s)/4) })
+		counter := promptcachesim.NewFixtureCounter("pc03-re04-smoke", func(s string) int { return max(1, len(s)/4) })
 		claudePolicy := providerprofile.PromptCachePolicy{
 			Profile: "anthropic",
 			Mode:    providerprofile.PromptCacheExplicitBreakpoints,
@@ -134,33 +173,39 @@ func TestPC03RE04FirstCellAndNegativeControl(t *testing.T) {
 		claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 
 		var mu sync.Mutex
-		var curLID string
-		var curProd modelcall.SessionProducerKind
-		var curStep int
 		callNum := 0
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
-			parsed, err := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
+			parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
+			if pErr != nil {
+				http.Error(w, pErr.Error(), http.StatusBadRequest)
 				return
 			}
-			res := sim.Simulate(promptcachesim.SimRequest{
+			res, sErr := sim.Simulate(promptcachesim.SimRequest{
 				Profile:   claudeProf,
-				Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: "claude-sonnet-4-6"},
+				Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
+				Counter:   counter,
 				Parsed:    parsed,
 			})
+			if sErr != nil {
+				http.Error(w, sErr.Error(), http.StatusInternalServerError)
+				return
+			}
 			sum := sha256.Sum256(raw)
+			lid := r.Header.Get(hdrLogicalID)
+			prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
+			stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
+
 			mu.Lock()
 			callNum++
 			n := callNum
 			cacheReads += res.Billing.Read
 			attempts = append(attempts, ObservedWireAttempt{
-				TransportID:  curLID,
+				TransportID:  lid,
 				Route:        r.URL.Path,
-				ProducerKind: curProd,
-				StepIndex:    curStep,
+				ProducerKind: prod,
+				StepIndex:    stepIdx,
 				BodyDigest:   hex.EncodeToString(sum[:8]),
 				InputTokens:  res.Billing.TotalInput,
 				StatusCode:   http.StatusOK,
@@ -168,8 +213,6 @@ func TestPC03RE04FirstCellAndNegativeControl(t *testing.T) {
 			mu.Unlock()
 			clk.Advance(5 * time.Second)
 
-			// Scripted responder: first (1 + extraToolCalls) calls invoke real `read` on module.go,
-			// then final call answers citing the real symbol from module.go.
 			var content []map[string]any
 			stopReason := "end_turn"
 			if n <= 1+extraToolCalls {
@@ -204,22 +247,15 @@ func TestPC03RE04FirstCellAndNegativeControl(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		ap := anthropic.New("anthropic", srv.URL, "fixture-key", "claude-sonnet-4-6", providerprofile.Anthropic()).WithPromptCache(claudePolicy)
-		t.Cleanup(ap.CloseIdleConnections)
-
 		var h *wiring.Harness
 		client := &re04ScreenedLoopbackClient{
-			provider: ap,
+			loopbackURL: srv.URL,
+			policy:      claudePolicy,
 			registryFn: func() *llm.Registry {
 				if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
 					return nil
 				}
 				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
-			},
-			onDispatch: func(lid string, kind modelcall.SessionProducerKind, step int) {
-				mu.Lock()
-				curLID, curProd, curStep = lid, kind, step
-				mu.Unlock()
 			},
 		}
 		h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
@@ -235,21 +271,19 @@ func TestPC03RE04FirstCellAndNegativeControl(t *testing.T) {
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect module.go and report its exported symbol.")
 		testutil.FailErr(t, "submit prompt", err)
 
-		// Wait for real RE04 session turn to settle in SQLite transcript.
 		deadline := time.Now().Add(20 * time.Second)
 		for time.Now().Before(deadline) {
 			msgs, lErr := h.Store.Transcript.ListMessages(ctx, sess.ID)
 			testutil.FailErr(t, "list transcript", lErr)
-			hasAnswer := false
 			for _, m := range msgs {
 				if m.Role == api.MessageRoleTool && m.ToolResult != nil && strings.Contains(m.ToolResult.Content, "ComputeCacheAnchor") {
 					sawRealReadResult = true
 				}
 				if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "ComputeCacheAnchor") {
-					hasAnswer = true
+					sawFinalAnswer = true
 				}
 			}
-			if sawRealReadResult && hasAnswer {
+			if sawRealReadResult && sawFinalAnswer {
 				break
 			}
 			time.Sleep(50 * time.Millisecond)
@@ -258,12 +292,12 @@ func TestPC03RE04FirstCellAndNegativeControl(t *testing.T) {
 		out := append([]ObservedWireAttempt(nil), attempts...)
 		reads := cacheReads
 		mu.Unlock()
-		return out, reads, sawRealReadResult
+		return out, reads, sawRealReadResult, sawFinalAnswer
 	}
 
-	// Build a focused single-turn review cell expectation (2 coordinator sends: read + answer).
-	cellManifest := AllowanceManifest{
-		WorkloadID:   "re04_first_cell",
+	// Focused 2-send RE04 smoke expectation (distinct from the full 40-call review cell).
+	smokeManifest := AllowanceManifest{
+		WorkloadID:   "re04_host_smoke",
 		WindowCellID: "131k_auto",
 		SendInventory: []ProducerOccurrenceAllowance{{
 			Kind:                  modelcall.ProducerCoordinator,
@@ -275,29 +309,42 @@ func TestPC03RE04FirstCellAndNegativeControl(t *testing.T) {
 		}},
 	}
 
-	// 1. Positive control: real RE04 host turn with real `read` tool execution & evidence retrieval.
-	posAttempts, posReads, sawRead := runRE04Session(t, 0)
-	if !sawRead {
-		t.Fatal("RE04 first cell did not persist/retrieve real `read` evidence for module.go")
+	// 1. Positive control: real RE04 host turn with real `read` tool execution, evidence, and final answer.
+	posAttempts, posReads, sawRead, sawAnswer := runRE04Smoke(t, 0)
+	if !sawRead || !sawAnswer {
+		t.Fatalf("RE04 host smoke incomplete: sawRead=%v sawAnswer=%v attempts=%d", sawRead, sawAnswer, len(posAttempts))
 	}
 	if posReads == 0 {
-		t.Fatal("RE04 first cell expected warm prompt-cache read on post-tool turn")
+		t.Fatal("RE04 host smoke expected warm prompt-cache read on post-tool turn")
 	}
-	posReport := ReconcileObservedAttempts(cellManifest, posAttempts, ReconcileOptions{
+	posReport := ReconcileObservedAttempts(smokeManifest, posAttempts, ReconcileOptions{
 		AllowedRoutes:      []string{"/messages"},
 		EnforceExactCounts: true,
 	})
 	if len(posReport.Violations) > 0 {
-		t.Fatalf("RE04 first cell reconciliation failed: %v", posReport.Violations)
+		t.Fatalf("RE04 host smoke reconciliation failed: %v", posReport.Violations)
 	}
 
-	// 2. Negative control: real RE04 host turn triggering an extra unbudgeted send MUST fail reconciliation!
-	negAttempts, _, _ := runRE04Session(t, 1)
-	negReport := ReconcileObservedAttempts(cellManifest, negAttempts, ReconcileOptions{
+	// 2. Negative control: extra real tool turn must cause 3 physical sends and an exact count violation!
+	negAttempts, _, negRead, negAnswer := runRE04Smoke(t, 1)
+	if !negRead || !negAnswer {
+		t.Fatalf("RE04 negative control did not settle: sawRead=%v sawAnswer=%v", negRead, negAnswer)
+	}
+	if len(negAttempts) != 3 {
+		t.Fatalf("negative control expected 3 physical sends (1 extra real tool turn), got %d", len(negAttempts))
+	}
+	negReport := ReconcileObservedAttempts(smokeManifest, negAttempts, ReconcileOptions{
 		AllowedRoutes:      []string{"/messages"},
 		EnforceExactCounts: true,
 	})
-	if len(negReport.Violations) == 0 {
-		t.Fatalf("negative control with real extra unbudgeted send must fail reconciliation, got %+v", negReport)
+	sawCountViolation := false
+	for _, v := range negReport.Violations {
+		if strings.Contains(v, "coordinator") && (strings.Contains(v, "3") || strings.Contains(v, "expected") || strings.Contains(v, "exceed")) {
+			sawCountViolation = true
+			break
+		}
+	}
+	if !sawCountViolation {
+		t.Fatalf("negative control expected coordinator count violation for 3 vs 2 sends, got %v", negReport.Violations)
 	}
 }
