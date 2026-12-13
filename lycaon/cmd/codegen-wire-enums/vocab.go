@@ -22,7 +22,7 @@ type EnumDef struct {
 	HTTPStatus    bool          `yaml:"http_status"`
 	TSLabels      *TSLabels     `yaml:"ts_labels"`
 	StateMachine  *StateMachine `yaml:"state_machine"`
-	SQLCheck *SQLCheck `yaml:"sql_check"`
+	SQLCheck      *SQLCheck     `yaml:"sql_check"`
 	// ToolSchemas are repository paths of pack tool schemas whose lines marked
 	// "# codegen:<Name>" carry the complete value list as a flow sequence.
 	ToolSchemas []string    `yaml:"tool_schemas"`
