@@ -627,6 +627,33 @@ func TestReaderCatalogErrorsDoNotBorrowGlobalState(t *testing.T) {
 	if _, err := DeclaredReader(&effBroken, "implementer"); err == nil {
 		t.Fatal("DeclaredReader with broken agent definition catalog must return error instead of falling back to global state")
 	}
+
+	// Otherwise-valid catalog whose worker names a missing tool profile must propagate
+	// the concrete surface resolution error rather than silently counting the worker.
+	effMissingProfile := *effA
+	effMissingProfile.Revision = effA.Revision + "-missing-worker-profile"
+	effMissingProfile.Loaded = maps.Clone(effA.Loaded)
+	missingUnit := implUnit
+	missingUnit.Content = []byte(strings.Replace(
+		string(implUnit.Content),
+		"tool_profile: implement",
+		"tool_profile: nonexistent_profile_xyz\ncapabilities:\n  - external",
+		1,
+	))
+	effMissingProfile.Loaded["agents/implementer"] = missingUnit
+
+	if _, err := NewReader(HostFacts{
+		Catalog:        &effMissingProfile,
+		Profiles:       profiles,
+		Schemas:        schemas,
+		SessionMode:    "agent",
+		RootCount:      1,
+		HasGit:         true,
+		WebSearch:      true,
+		SpawnAllowlist: []string{"implementer"},
+	}, TurnProjection{ProfileID: CoordinatorProfileID, Declared: true}); err == nil || !strings.Contains(err.Error(), "nonexistent_profile_xyz") {
+		t.Fatalf("NewReader with missing worker tool profile must fail naming nonexistent_profile_xyz, got %v", err)
+	}
 }
 
 func TestOfferedExtraToolAdmittedOnlyForProfileHas(t *testing.T) {
