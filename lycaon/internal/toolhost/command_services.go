@@ -39,7 +39,6 @@ type CommandServices struct {
 	commandOutputTool *command.CommandOutputTool
 	commandStopTool   *command.CommandStopTool
 	pythonRunner      *PortablePythonRunner
-	reviews           *toolexecution.Approvals
 	paths             *toolexecution.Boundary
 }
 
@@ -170,9 +169,6 @@ func (r *CommandServices) SetBackgroundRegistry(reg *bgprocess.Registry) {
 	}
 	if programs := r.programs(); programs != nil {
 		programs.Supervisor.Background = reg
-	}
-	if r.reviews != nil {
-		r.reviews.SetBackgroundCommandResolver(r.backgroundCommandLine)
 	}
 }
 
@@ -415,8 +411,8 @@ func (r *CommandServices) RecoverProgramPublications(ctx context.Context, output
 
 // setProgramExecutor binds the executor that admits each native child.
 func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
-	if r.reviews != nil {
-		r.reviews.SetBackgroundCommandResolver(r.backgroundCommandLine)
+	if executor != nil && executor.Approvals != nil {
+		executor.Approvals.SetBackgroundCommandResolver(r.backgroundCommandLine)
 	}
 	if programs := r.programs(); programs != nil {
 		programs.Executor = executor
