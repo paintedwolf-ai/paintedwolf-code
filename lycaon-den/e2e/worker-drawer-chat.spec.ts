@@ -86,13 +86,15 @@ async function openDrawer(page: Page, projectId: string, sessionId: string, job:
   const row = page.getByTestId("workers-tab-row");
   await expect(row).toHaveCount(1);
   await expect(row).toHaveAttribute("data-job-id", job.id);
-  const delivery = page.waitForResponse((response) => {
-    const url = new URL(response.url());
+  // A refresh can supersede a request after headers but before its body arrives.
+  const delivery = page.waitForEvent("requestfinished", (request) => {
+    const url = new URL(request.url());
     return url.pathname === "/v1/workers/history" && url.searchParams.get("project_id") === projectId
       && url.searchParams.get("session_id") === sessionId && url.searchParams.get("worker") === workerId;
   });
   await row.locator("button.den-workers-tab-select").click();
-  const response = await delivery;
+  const response = await (await delivery).response();
+  if (!response) throw new Error("Worker history finished without a response.");
   expect(response.ok()).toBe(true);
   const history = await response.json() as WorkerHistoryResponse;
   expect(history.worker_id).toBe(workerId);
