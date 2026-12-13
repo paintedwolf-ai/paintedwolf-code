@@ -430,8 +430,8 @@ type InvocationEffects struct {
 	ArgsTruncated bool
 	// ArgsMalformed marks invalid JSON arguments.
 	ArgsMalformed bool
-	// RawArgsBytes records the original wire JSON byte length when decoded from a provider.
-	RawArgsBytes int
+	// RawRecordBytes records the original wire JSON byte length of the record field.
+	RawRecordBytes int
 	// CanonicalArgs preserve reference-bearing arguments for display.
 	CanonicalArgs map[string]any
 	// RequestedArgs are the arguments as sent, before the host expanded command

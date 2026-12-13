@@ -23,10 +23,10 @@ type vertexExpressInlineData struct {
 // vertexExpressFunctionCall is the model's request to invoke a tool. Args
 // arrive as a complete object; the provider does not stream partial arguments.
 type vertexExpressFunctionCall struct {
-	Name          string         `json:"name"`
-	Args          map[string]any `json:"args,omitempty"`
-	ArgsMalformed bool           `json:"-"`
-	ArgsRawBytes  int            `json:"-"`
+	Name               string         `json:"name"`
+	Args               map[string]any `json:"args,omitempty"`
+	ArgsMalformed      bool           `json:"-"`
+	ArgsRawRecordBytes int            `json:"-"`
 }
 
 func (c *vertexExpressFunctionCall) UnmarshalJSON(data []byte) error {
@@ -42,7 +42,9 @@ func (c *vertexExpressFunctionCall) UnmarshalJSON(data []byte) error {
 		args, malformed := providerwire.DecodeUniqueJSONObject(raw.Args)
 		c.Args = args
 		c.ArgsMalformed = malformed
-		c.ArgsRawBytes = len(raw.Args)
+		if !malformed && strings.TrimSpace(c.Name) == "recall" {
+			c.ArgsRawRecordBytes = providerwire.RawTopLevelFieldBytes(raw.Args, "record")
+		}
 	}
 	return nil
 }
@@ -314,8 +316,8 @@ func vertexExpressPartsToCompletion(parts []vertexExpressPart) (content, reasoni
 				Args:          args,
 				ArgsMalformed: part.FunctionCall.ArgsMalformed,
 			}
-			if part.FunctionCall.ArgsRawBytes > 0 {
-				tc.SetRawArgsBytes(part.FunctionCall.ArgsRawBytes)
+			if part.FunctionCall.ArgsRawRecordBytes > 0 {
+				tc.SetRawRecordBytes(part.FunctionCall.ArgsRawRecordBytes)
 			}
 			toolCalls = append(toolCalls, tc)
 		case part.Thought:

@@ -461,16 +461,68 @@ func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register recall", RegisterRecallTool(reg, svc))
 
-	// Both payloads exceed 16 KiB raw but shrink far below 16 KiB once normalized.
+	// 1. Exact 16 KiB record JSON value is ACCEPTED even though the enclosing
+	// {"record":...} wrapper pushes the full argument payload above 16 KiB.
+	const exactPrefix = `{"view":"worker.history","params":{"worker":"`
+	const exactSuffix = `"}}`
+	exactWorker := strings.Repeat("a", recall.MaxRecordPayloadBytes-len(exactPrefix)-len(exactSuffix))
+	exactRecordVal := exactPrefix + exactWorker + exactSuffix
+	if len(exactRecordVal) != recall.MaxRecordPayloadBytes {
+		t.Fatalf("exactRecordVal len = %d, want %d", len(exactRecordVal), recall.MaxRecordPayloadBytes)
+	}
+	exactSlot := &providerwire.StreamTool{ID: "call-exact-16k", Name: recall.ToolName}
+	exactSlot.Args.WriteString(`{"record":` + exactRecordVal + `}`)
+	exactCalls := providerwire.CollectToolCalls(map[int]*providerwire.StreamTool{0: exactSlot}, false, true)
+	if len(exactCalls) != 1 || exactCalls[0].ArgsMalformed || exactCalls[0].RawRecordBytes() != recall.MaxRecordPayloadBytes {
+		t.Fatalf("exact 16KiB decode unexpected: %+v rawRecordBytes=%d", exactCalls, exactCalls[0].RawRecordBytes())
+	}
+	exactCtx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: exactCalls[0].ID},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}, RawRecordBytes: exactCalls[0].RawRecordBytes()},
+		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "worker_history"}},
+	}
+	if _, err := reg.Run(t.Context(), recall.ToolName, exactCalls[0].Args, exactCtx); err != nil {
+		t.Fatalf("exact 16 KiB record should be accepted, got %v", err)
+	}
+	if dispatched != 1 {
+		t.Fatalf("exact 16 KiB record dispatched %d times, want 1", dispatched)
+	}
+
+	// 2. Small valid record with >16 KiB whitespace padding OUTSIDE the record
+	// value is ACCEPTED because only the record value itself is bounded.
+	outerPadRaw := `{"record":` + strings.Repeat(" ", recall.MaxRecordPayloadBytes+128) + `{"view":"worker.history","params":{"worker":"scout"}}` + strings.Repeat(" ", 64) + `}`
+	outerSlot := &providerwire.StreamTool{ID: "call-outer-pad", Name: recall.ToolName}
+	outerSlot.Args.WriteString(outerPadRaw)
+	outerCalls := providerwire.CollectToolCalls(map[int]*providerwire.StreamTool{0: outerSlot}, false, true)
+	if len(outerCalls) != 1 || outerCalls[0].ArgsMalformed || outerCalls[0].RawRecordBytes() > recall.MaxRecordPayloadBytes {
+		t.Fatalf("outer-padded decode unexpected: %+v rawRecordBytes=%d", outerCalls, outerCalls[0].RawRecordBytes())
+	}
+	outerCtx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: outerCalls[0].ID},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}, RawRecordBytes: outerCalls[0].RawRecordBytes()},
+		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "worker_history"}},
+	}
+	if _, err := reg.Run(t.Context(), recall.ToolName, outerCalls[0].Args, outerCtx); err != nil {
+		t.Fatalf("outer-padded valid record should be accepted, got %v", err)
+	}
+	if dispatched != 2 {
+		t.Fatalf("outer-padded valid record dispatched %d times, want 2", dispatched)
+	}
+
+	// 3. 16 KiB + 1 byte record value, internal whitespace >16 KiB, and JSON escapes
+	// >16 KiB are ALL rejected before dispatch even when normalized form is <16 KiB.
+	overOneByteVal := exactPrefix + exactWorker + "b" + exactSuffix
 	whitespaceRaw := `{"record":{"view":"worker.history","params":{` + strings.Repeat(" ", recall.MaxRecordPayloadBytes+128) + `"worker":"scout"}}}`
 	escapedRaw := `{"record":{"view":"worker.history","params":{"worker":"` + strings.Repeat(`\u0061`, 3000) + `"}}}`
 
 	for _, tc := range []struct {
-		name string
-		raw  string
+		name           string
+		raw            string
+		expectSmallNrm bool
 	}{
-		{"whitespace-padded", whitespaceRaw},
-		{"json-escaped", escapedRaw},
+		{"16k-plus-1", `{"record":` + overOneByteVal + `}`, false},
+		{"whitespace-inside-record", whitespaceRaw, true},
+		{"json-escaped-inside-record", escapedRaw, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			slot := &providerwire.StreamTool{ID: "call-raw-" + tc.name, Name: recall.ToolName}
@@ -479,51 +531,51 @@ func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 			if len(calls) != 1 || calls[0].ArgsMalformed {
 				t.Fatalf("streamed decode failed: %+v", calls)
 			}
-			// Confirm normalized form fits well under 16 KiB while raw exceeds 16 KiB.
-			normBytes, err := json.Marshal(calls[0].Args["record"])
-			testutil.FailErr(t, "marshal normalized", err)
-			if len(normBytes) > recall.MaxRecordPayloadBytes {
-				t.Fatalf("test fixture normalized size %d already exceeds cap", len(normBytes))
+			if tc.expectSmallNrm {
+				normBytes, err := json.Marshal(calls[0].Args["record"])
+				testutil.FailErr(t, "marshal normalized", err)
+				if len(normBytes) > recall.MaxRecordPayloadBytes {
+					t.Fatalf("test fixture normalized size %d already exceeds cap", len(normBytes))
+				}
 			}
-			if calls[0].RawArgsBytes() <= recall.MaxRecordPayloadBytes {
-				t.Fatalf("RawArgsBytes = %d, want > %d", calls[0].RawArgsBytes(), recall.MaxRecordPayloadBytes)
+			if calls[0].RawRecordBytes() <= recall.MaxRecordPayloadBytes {
+				t.Fatalf("RawRecordBytes = %d, want > %d", calls[0].RawRecordBytes(), recall.MaxRecordPayloadBytes)
 			}
 
 			tctx := tools.ToolContext{
 				Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: calls[0].ID},
-				Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}, RawArgsBytes: calls[0].RawArgsBytes()},
+				Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}, RawRecordBytes: calls[0].RawRecordBytes()},
 				Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "worker_history"}},
 			}
-			_, err = reg.Run(t.Context(), recall.ToolName, calls[0].Args, tctx)
+			_, err := reg.Run(t.Context(), recall.ToolName, calls[0].Args, tctx)
 			var rej *toolrejection.ToolReject
 			if !errors.As(err, &rej) || rej.Code != "RECALL_RECORD_INVALID" {
 				t.Fatalf("expected RECALL_RECORD_INVALID for %s, got %v", tc.name, err)
 			}
 		})
 	}
-	if dispatched != 0 {
-		t.Fatalf("oversized raw record invoked handler %d times", dispatched)
+	if dispatched != 2 {
+		t.Fatalf("oversized raw record invoked handler; dispatched=%d want 2", dispatched)
 	}
 
-	// Non-record recall query with >16 KiB raw whitespace is NOT blocked by the
-	// record-specific 16 KiB bound.
+	// 4. Non-record recall query with >16 KiB raw whitespace is NOT blocked.
 	queryRaw := `{"query":` + strings.Repeat(" ", recall.MaxRecordPayloadBytes+64) + `"needle"}`
 	qSlot := &providerwire.StreamTool{ID: "call-raw-query", Name: recall.ToolName}
 	qSlot.Args.WriteString(queryRaw)
 	qCalls := providerwire.CollectToolCalls(map[int]*providerwire.StreamTool{0: qSlot}, false, true)
-	if len(qCalls) != 1 || qCalls[0].ArgsMalformed || qCalls[0].RawArgsBytes() <= recall.MaxRecordPayloadBytes {
-		t.Fatalf("unexpected query decode: %+v rawBytes=%d", qCalls, qCalls[0].RawArgsBytes())
+	if len(qCalls) != 1 || qCalls[0].ArgsMalformed || qCalls[0].RawRecordBytes() != 0 {
+		t.Fatalf("unexpected query decode: %+v rawRecordBytes=%d", qCalls, qCalls[0].RawRecordBytes())
 	}
 	qCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: qCalls[0].ID},
-		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}, RawArgsBytes: qCalls[0].RawArgsBytes()},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}, RawRecordBytes: qCalls[0].RawRecordBytes()},
 		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall"}},
 	}
 	if _, err := reg.Run(t.Context(), recall.ToolName, qCalls[0].Args, qCtx); err != nil {
 		t.Fatalf("non-record recall query blocked by record raw bound: %v", err)
 	}
 
-	// Already-decoded caller (RawArgsBytes == 0) still enforces normalized 16 KiB cap.
+	// 5. Already-decoded caller (RawRecordBytes == 0) still enforces normalized 16 KiB cap.
 	directCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-direct"},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},

@@ -252,8 +252,8 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 						Args:          args,
 						ArgsMalformed: part.FunctionCall.ArgsMalformed,
 					}
-					if part.FunctionCall.ArgsRawBytes > 0 {
-						tc.SetRawArgsBytes(part.FunctionCall.ArgsRawBytes)
+					if part.FunctionCall.ArgsRawRecordBytes > 0 {
+						tc.SetRawRecordBytes(part.FunctionCall.ArgsRawRecordBytes)
 					}
 					toolCalls = append(toolCalls, tc)
 					if !modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{ToolCalls: toolCalls, Progress: true}) {

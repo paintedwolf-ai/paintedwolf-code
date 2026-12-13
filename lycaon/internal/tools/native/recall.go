@@ -32,10 +32,10 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 	if err := recall.ValidateSelectorExclusivity(args); err != nil {
 		return "", recallReject(err)
 	}
-	if _, hasRecord := args["record"]; hasRecord && tctx.Effects.RawArgsBytes > recall.MaxRecordPayloadBytes {
+	if _, hasRecord := args["record"]; hasRecord && tctx.Effects.RawRecordBytes > recall.MaxRecordPayloadBytes {
 		return "", recallReject(&recall.ErrRecordInvalid{
 			Field:  "record",
-			Reason: fmt.Sprintf("raw record payload %d bytes exceeds maximum of %d bytes", tctx.Effects.RawArgsBytes, recall.MaxRecordPayloadBytes),
+			Reason: fmt.Sprintf("raw record payload %d bytes exceeds maximum of %d bytes", tctx.Effects.RawRecordBytes, recall.MaxRecordPayloadBytes),
 		})
 	}
 	recordReq, err := recall.ParseAndValidateRecordArgs(args)

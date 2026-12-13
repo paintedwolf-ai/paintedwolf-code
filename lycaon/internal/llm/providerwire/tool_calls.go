@@ -239,6 +239,21 @@ func isExactDecimalInteger(s string) bool {
 	return true
 }
 
+// RawTopLevelFieldBytes returns the exact original UTF-8 byte length of a
+// top-level JSON object field's value (excluding outer wrapper and surrounding
+// whitespace, while preserving internal whitespace and escapes), or 0 if absent.
+func RawTopLevelFieldBytes(raw []byte, field string) int {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return 0
+	}
+	val, ok := top[field]
+	if !ok {
+		return 0
+	}
+	return len(bytes.TrimSpace(val))
+}
+
 // JSONHasDuplicateKeys reports whether raw JSON contains duplicate object keys
 // at any nesting level (or malformed JSON structure).
 func JSONHasDuplicateKeys(raw []byte) bool {
@@ -344,8 +359,10 @@ func CollectToolCallsWithDiagnostics(acc map[int]*StreamTool, lengthCapped, done
 		if truncated {
 			tc.SetTruncatedArgsBytes(len(raw))
 		}
-		if len(raw) > 0 {
-			tc.SetRawArgsBytes(len(raw))
+		if !malformed && strings.TrimSpace(slot.Name) == "recall" {
+			if n := RawTopLevelFieldBytes([]byte(raw), "record"); n > 0 {
+				tc.SetRawRecordBytes(n)
+			}
 		}
 		if done && tc.ID != "" {
 			diags[tc.ID] = toolcontract.ToolCallArgsDiagnostic{

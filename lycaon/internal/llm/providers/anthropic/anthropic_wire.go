@@ -44,11 +44,11 @@ type ContentBlock struct {
 	// image (user attachments and tool results on vision models)
 	Source *ImageSource `json:"source,omitempty"`
 	// tool_use
-	ID             string         `json:"id,omitempty"`
-	Name           string         `json:"name,omitempty"`
-	Input          map[string]any `json:"input,omitempty"`
-	InputMalformed bool           `json:"-"`
-	InputRawBytes  int            `json:"-"`
+	ID                  string         `json:"id,omitempty"`
+	Name                string         `json:"name,omitempty"`
+	Input               map[string]any `json:"input,omitempty"`
+	InputMalformed      bool           `json:"-"`
+	InputRawRecordBytes int            `json:"-"`
 	// tool_result
 	ToolUseID  string `json:"tool_use_id,omitempty"`
 	ResultText string `json:"content,omitempty"`
@@ -107,7 +107,9 @@ func (b *ContentBlock) UnmarshalJSON(data []byte) error {
 		args, malformed := providerwire.DecodeUniqueJSONObject(raw.Input)
 		b.Input = args
 		b.InputMalformed = malformed
-		b.InputRawBytes = len(raw.Input)
+		if !malformed && strings.TrimSpace(b.Name) == "recall" {
+			b.InputRawRecordBytes = providerwire.RawTopLevelFieldBytes(raw.Input, "record")
+		}
 	}
 	return nil
 }
@@ -380,8 +382,8 @@ func mapAnthropicResponse(resp *Response) (*modelcall.Completion, error) {
 				Args:          args,
 				ArgsMalformed: block.InputMalformed,
 			}
-			if block.InputRawBytes > 0 {
-				tc.SetRawArgsBytes(block.InputRawBytes)
+			if block.InputRawRecordBytes > 0 {
+				tc.SetRawRecordBytes(block.InputRawRecordBytes)
 			}
 			toolCalls = append(toolCalls, tc)
 		}
