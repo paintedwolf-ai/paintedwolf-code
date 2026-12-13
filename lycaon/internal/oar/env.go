@@ -109,7 +109,7 @@ func specObservationFuncs(holder *evalHolder) map[string]func(any) (any, error) 
 		name := publishedName(fn.name, fn.tier)
 		out[name] = func(arg any) (any, error) {
 			gc := holder.get()
-			if gc != nil && gc.Published != nil {
+			if gc != nil && gc.FromScenario && gc.Published != nil {
 				if v, ok := gc.Published[name]; ok {
 					return v, nil
 				}

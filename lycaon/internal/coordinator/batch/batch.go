@@ -13,6 +13,17 @@ const (
 	PhaseClosed      = "closed"
 )
 
+// AllPhases returns the closed coordinator batch lifecycle phase vocabulary in order.
+func AllPhases() []string {
+	return []string{
+		PhasePreDispatch,
+		PhaseDispatch,
+		PhaseIntegrate,
+		PhaseSynthesize,
+		PhaseClosed,
+	}
+}
+
 // Event is a host-managed batch phase transition trigger.
 type Event int
 

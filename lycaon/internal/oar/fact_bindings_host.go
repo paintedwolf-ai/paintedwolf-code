@@ -14,11 +14,17 @@ const ReviewDetailSourceSymbol = "github.com/lycaon/lycaon/internal/workflow/rev
 
 // HostBindings assembles and validates the host's typed OAR bindings against decl.
 // Required facts and functions are derived independently from decl and its resolved
-// environment (never from the registration slice itself), covering:
-//   - all engine-maintained core counters and occurrence identity facts across all anchors,
-//   - all review_detail-annotated host facts at AnchorToolRejected, and
-//   - every observation function declared in the resolved environment.
+// environment (never from the registration slice itself), covering every declared fact
+// (except external tool-property facts registered through their own domain provider),
+// review_detail-annotated host facts at AnchorToolRejected, and every observation
+// function declared in the resolved environment.
 func HostBindings(decl *EngineDeclaration) (*BindingSet, error) {
+	return HostBindingsWithDomains(decl)
+}
+
+// HostBindingsWithDomains assembles the host's typed OAR bindings together with
+// additional domain registration providers (for example, tool-property facts).
+func HostBindingsWithDomains(decl *EngineDeclaration, extra ...DomainBindingProvider) (*BindingSet, error) {
 	if decl == nil {
 		return nil, fmt.Errorf("oar host bindings: nil engine declaration")
 	}
@@ -26,7 +32,7 @@ func HostBindings(decl *EngineDeclaration) (*BindingSet, error) {
 	if err != nil {
 		return nil, err
 	}
-	regs, err := buildHostBindingRegistrations(decl, env)
+	regs, err := buildHostBindingRegistrations(decl, env, extra...)
 	if err != nil {
 		return nil, err
 	}
@@ -52,23 +58,23 @@ func requiredHostTargets(
 	decl *EngineDeclaration,
 	env *oarcore.Environment,
 ) (requiredFacts []string, requiredFactAnchors map[string][]string, requiredFns []string) {
-	factSet := map[string]bool{}
-	for name := range env.Facts {
-		if oarcore.IsEngineMaintained(name) || occurrenceIdentityFacts[name] {
-			factSet[name] = true
-		}
-	}
-	for name := range factSet {
-		requiredFacts = append(requiredFacts, name)
-	}
-	sort.Strings(requiredFacts)
-
 	requiredFactAnchors = make(map[string][]string)
 	for _, f := range decl.HostFacts {
 		if strings.TrimSpace(f.ReviewDetail) != "" {
 			requiredFactAnchors[f.Name] = []string{AnchorToolRejected}
 		}
 	}
+
+	for name := range env.Facts {
+		if _, reviewScoped := requiredFactAnchors[name]; reviewScoped {
+			continue
+		}
+		if toolPropertyFacts[name] {
+			continue
+		}
+		requiredFacts = append(requiredFacts, name)
+	}
+	sort.Strings(requiredFacts)
 
 	for name := range env.Functions {
 		requiredFns = append(requiredFns, name)
@@ -80,6 +86,7 @@ func requiredHostTargets(
 func buildHostBindingRegistrations(
 	decl *EngineDeclaration,
 	env *oarcore.Environment,
+	extra ...DomainBindingProvider,
 ) ([]BindingRegistration, error) {
 	var regs []BindingRegistration
 	regs = append(regs, engineIdentityRegistrations(env)...)
@@ -88,6 +95,31 @@ func buildHostBindingRegistrations(
 		return nil, err
 	}
 	regs = append(regs, reviewRegs...)
+	domainRegs, err := hostDomainRegistrations(decl, env)
+	if err != nil {
+		return nil, err
+	}
+	regs = append(regs, domainRegs...)
+	for _, provider := range extra {
+		if provider == nil {
+			continue
+		}
+		more, err := provider(decl, env)
+		if err != nil {
+			return nil, err
+		}
+		regs = append(regs, more...)
+	}
+	alreadyBound := make(map[string]bool, len(regs))
+	for _, reg := range regs {
+		if reg.Kind == BindingKindFact {
+			alreadyBound[reg.Name] = true
+		}
+	}
+	regs = append(regs, diagnosticProjectionRegistrations(env, alreadyBound)...)
+	if err := validateNoDuplicateProviderName(regs); err != nil {
+		return nil, err
+	}
 	regs = append(regs, hostFunctionRegistrations(env)...)
 	return regs, nil
 }
@@ -281,41 +313,21 @@ func reservedReviewFactNames(decl *EngineDeclaration) map[string]bool {
 	return out
 }
 
-// publishTypedReviewFacts enforces the closed publication boundary for migrated review
-// refusal facts using the evaluation's captured EngineDeclaration:
-//   - Any preexisting or generic value for a reserved review fact is unconditionally
-//     cleared.
-//   - Absent ReviewObservation leaves all review facts explicitly absent (zero default).
+// publishTypedReviewFactsOnPublisher enforces the closed publication boundary for
+// migrated review refusal facts directly on the occurrence's FactPublisher:
+//   - Absent ReviewObservation leaves all review facts absent (zero default).
 //   - Present ReviewObservation must be authenticated and match its declared source symbol,
 //     applicable anchor, and declared OAR type; any failure is returned directly rather
 //     than swallowed so OAR's error/diagnostic contract handles it.
-func publishTypedReviewFacts(gc *GuardContext, decl *EngineDeclaration, reserved map[string]bool, out map[string]any) error {
+func publishTypedReviewFactsOnPublisher(gc *GuardContext, pub *FactPublisher, reserved map[string]bool) error {
 	if gc == nil {
 		return nil
-	}
-	for name := range reserved {
-		delete(out, name)
 	}
 	if gc.ReviewObservation == nil {
 		return nil
 	}
 	if !gc.ReviewObservation.authenticated {
 		return fmt.Errorf("oar review binding: unauthenticated review observation")
-	}
-	if decl == nil {
-		return fmt.Errorf("oar review binding: nil captured engine declaration")
-	}
-	bindings, err := decl.HostBindingSet()
-	if err != nil {
-		return fmt.Errorf("oar review binding: %w", err)
-	}
-	pub, err := bindings.NewPublisher(EvaluationContext{
-		Anchor:      gc.Anchor,
-		SessionRole: gc.Session.Role,
-		Guard:       gc,
-	})
-	if err != nil {
-		return fmt.Errorf("oar review binding: %w", err)
 	}
 	srcPub, err := pub.ForSource(gc.ReviewObservation.sourceSymbol)
 	if err != nil {
@@ -331,8 +343,6 @@ func publishTypedReviewFacts(gc *GuardContext, decl *EngineDeclaration, reserved
 			return fmt.Errorf("oar review binding: %w", err)
 		}
 	}
-	for name, val := range pub.Project() {
-		out[name] = val
-	}
+	_ = reserved
 	return nil
 }

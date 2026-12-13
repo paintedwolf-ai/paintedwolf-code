@@ -397,9 +397,5 @@ func (p *GuardPipeline) registerFactProviders(gc *GuardContext) {
 }
 
 func isDetectorFact(name string) bool {
-	switch name {
-	case "secret_matches", "pii_entities", "prompt_injection_score", "jailbreak_score", "moderation_category", "moderation_score":
-		return true
-	}
-	return false
+	return detectorFactSet[name]
 }
