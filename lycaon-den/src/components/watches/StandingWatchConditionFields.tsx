@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, Show, untrack } from "solid-js";
 import type { WatchGate } from "../../api/types.ts";
 import type { ConditionDraft, Day } from "../../watches/watch-conditions.ts";
 import { isValidTimeZone } from "../../watches/watch-format.ts";
@@ -43,7 +43,7 @@ function localInput(at: string, zone: string) {
 }
 
 export function StandingWatchConditionFields(props: Props) {
-  let nextId = 1 + Math.max(-1, ...props.conditions.map(row => row.id));
+  let nextId = untrack(() => 1 + Math.max(-1, ...props.conditions.map(row => row.id)));
   const multiple = () => props.conditions.length > 1;
   const focus = (id: number) => queueMicrotask(() =>
     document.getElementById(props.fields.id("condition-" + id + "-kind"))?.focus());

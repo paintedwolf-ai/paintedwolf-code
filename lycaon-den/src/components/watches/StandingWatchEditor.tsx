@@ -48,7 +48,7 @@ export function StandingWatchEditor(props: Props) {
     retired = true;
     owner.retire();
   });
-  onSettled(() => focusWithoutScroll(nameInput));
+  onSettled(() => { focusWithoutScroll(nameInput); });
 
   const now = useNow("minute", () => Boolean(seed.keepSource));
   const missing = (at = now()) => {
