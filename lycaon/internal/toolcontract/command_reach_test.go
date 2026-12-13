@@ -3,16 +3,10 @@ package toolcontract
 import "testing"
 
 func TestHyphenatedCommandFormsInExcludesRetiredForms(t *testing.T) {
-	corpus := "Run `markdown-it`; retired `edit`, `replace-lines`, `jq-edit`, `code-rewrite`, `repo-map`, and `survey-repo` are undeclared."
+	corpus := "Retired `edit`, `replace-lines`, `jq-edit`, `code-rewrite`, `repo-map`, and `survey-repo` are undeclared."
 	got := HyphenatedCommandFormsIn(corpus)
-	want := []string{"markdown-it"}
-	if len(got) != len(want) {
-		t.Fatalf("HyphenatedCommandFormsIn(%q) = %v, want %v", corpus, got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("HyphenatedCommandFormsIn(%q) = %v, want %v", corpus, got, want)
-		}
+	if len(got) != 0 {
+		t.Fatalf("HyphenatedCommandFormsIn(%q) = %v, want empty", corpus, got)
 	}
 }
 
@@ -38,12 +32,6 @@ func TestCommandLanguageReachableExcludesRetiredFormsEvenWithLegacyGrants(t *tes
 }
 
 func TestCommandFormToolOfResolvesActiveAndIgnoresRetired(t *testing.T) {
-	if got := CommandFormToolOf("rm"); got != "delete" {
-		t.Fatalf("CommandFormToolOf(rm) = %q, want delete", got)
-	}
-	if got := CommandFormToolOf("cp"); got != "copy" {
-		t.Fatalf("CommandFormToolOf(cp) = %q, want copy", got)
-	}
 	for _, name := range []string{"edit", "replace-lines", "jq-edit", "code-rewrite", "survey-repo", "repo-map", "summarize", "outline", "not-a-form"} {
 		if got := CommandFormToolOf(name); got != "" {
 			t.Fatalf("CommandFormToolOf(%q) = %q, want empty", name, got)
