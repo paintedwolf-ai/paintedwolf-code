@@ -258,19 +258,12 @@ func (f *ConfinedTempFS) UtimensWithFollow(p string, atim, mtim int64, follow bo
 		}
 	}
 	var aTime, mTime *time.Time
-	now := time.Now()
 	if atim != experimentalsys.UTIME_OMIT {
 		t := time.Unix(0, atim)
-		if atim == experimentalsys.UTIME_NOW {
-			t = now
-		}
 		aTime = &t
 	}
 	if mtim != experimentalsys.UTIME_OMIT {
 		t := time.Unix(0, mtim)
-		if mtim == experimentalsys.UTIME_NOW {
-			t = now
-		}
 		mTime = &t
 	}
 	_, err := fseffect.ChangeTimes(fseffect.TimesRequest{

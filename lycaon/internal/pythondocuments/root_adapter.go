@@ -190,23 +190,14 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 }
 
 func (a *OverlayAdapter) applyNodeTimesLocked(node *overlayNode, atim, mtim int64, parentOpID string) pythonruntime.Errno {
-	now := a.now().UTC()
 	node.mu.Lock()
 	if atim != experimentalsys.UTIME_OMIT {
-		if atim == experimentalsys.UTIME_NOW {
-			node.accessTime = now
-		} else {
-			node.accessTime = time.Unix(0, atim).UTC()
-		}
+		node.accessTime = time.Unix(0, atim).UTC()
 		node.atimeExplicit = true
 		node.metadataModified = true
 	}
 	if mtim != experimentalsys.UTIME_OMIT {
-		if mtim == experimentalsys.UTIME_NOW {
-			node.modTime = now
-		} else {
-			node.modTime = time.Unix(0, mtim).UTC()
-		}
+		node.modTime = time.Unix(0, mtim).UTC()
 		node.mtimeExplicit = true
 		node.metadataModified = true
 	}
