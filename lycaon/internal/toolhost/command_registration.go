@@ -337,9 +337,6 @@ func recordCommandPythonRuntimeFact(out *tools.ToolInvocationOut, cmdReq command
 	}
 	out.WithLock(func(o *tools.ToolInvocationOut) {
 		o.Facts = o.Facts.WithPythonStageRuntimes(fact)
-		if o.PythonReceiptID == "" && strings.TrimSpace(resp.ReceiptID) != "" {
-			o.PythonReceiptID = strings.TrimSpace(resp.ReceiptID)
-		}
 	})
 }
 

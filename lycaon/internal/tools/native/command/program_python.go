@@ -323,50 +323,7 @@ func runManagedPython(
 		}
 	}
 	if resp.StopCode != "" {
-		facts := map[string]any{
-			"python_guest":        true,
-			"python_http_request": resp.HTTPRequest,
-			"command":             cmdName,
-			"reason":              resp.StopMsg,
-		}
-		if resp.ExecutionID != "" {
-			facts["execution_id"] = resp.ExecutionID
-		}
-		if resp.ReceiptID != "" {
-			facts["receipt_id"] = resp.ReceiptID
-		}
-		if resp.StdoutTruncated {
-			facts["stdout_truncated"] = true
-		}
-		if resp.StderrTruncated {
-			facts["stderr_truncated"] = true
-		}
-		if resp.Port != 0 {
-			facts["port"] = resp.Port
-		}
-		if resp.InvalidPreparedURL {
-			facts["python_invalid_prepared_url"] = true
-		}
-		if resp.ControlledHeader != "" {
-			facts["controlled_header"] = resp.ControlledHeader
-		}
-		if len(resp.Redirects) > 0 {
-			facts["redirects"] = resp.Redirects.Facts()
-		}
-		if len(resp.RedirectSecretReferences) > 0 {
-			facts["redirect_secret_references"] = resp.RedirectSecretReferences
-		}
-		if resp.SecretRequestPosition != "" {
-			facts["secret_request_position"] = resp.SecretRequestPosition
-		}
-		result := refusedResult(resp.StopCode)
-		result.EffectCertainty = effectCertainty
-		result.Evidence = evidence
-		return result, &toolrejection.ToolReject{
-			Code:         resp.StopCode,
-			Data:         facts,
-			BeforeEffect: resp.BeforeEffect && effectCertainty == toolcontract.NoEffect,
-		}
+		return pythonStopRejection(cmdName, resp, effectCertainty, evidence)
 	}
 	if resp.StageStdoutErr != nil {
 		return stageWriteFailureResult(resp.StageStdoutErr, effectCertainty, evidence), resp.StageStdoutErr
@@ -375,41 +332,7 @@ func runManagedPython(
 		return stageWriteFailureResult(resp.StageStderrErr, effectCertainty, evidence), resp.StageStderrErr
 	}
 	if stdoutIncomplete || stderrIncomplete {
-		facts := map[string]any{
-			"python_guest":      true,
-			"command":           cmdName,
-			"incomplete_stream": true,
-			"stdout_truncated":  stdoutIncomplete,
-			"stderr_truncated":  stderrIncomplete,
-		}
-		if resp.ExecutionID != "" {
-			facts["execution_id"] = resp.ExecutionID
-		}
-		if resp.ReceiptID != "" {
-			facts["receipt_id"] = resp.ReceiptID
-		}
-		status := resp.ExitCode
-		if status == 0 {
-			status = 1
-		}
-		code := string(pythonruntime.StopOutputLimitExceeded)
-		reject := &toolrejection.ToolReject{Code: code, Data: facts}
-		return toolcontract.ProducerResult{
-			Status:              status,
-			Terminal:            toolcontract.ProducerFailed,
-			Complete:            false,
-			PublicationEligible: false,
-			StopCode:            code,
-			EffectCertainty:     effectCertainty,
-			Evidence:            evidence,
-		}, &PythonIncompleteStreamError{
-			Command:         cmdName,
-			StdoutTruncated: stdoutIncomplete,
-			StderrTruncated: stderrIncomplete,
-			ExecutionID:     resp.ExecutionID,
-			ReceiptID:       resp.ReceiptID,
-			Reject:          reject,
-		}
+		return pythonIncompleteStreamResult(cmdName, resp, stdoutIncomplete, stderrIncomplete, effectCertainty, evidence)
 	}
 	return toolcontract.ProducerResult{
 		Status:              resp.ExitCode,
@@ -419,6 +342,102 @@ func runManagedPython(
 		EffectCertainty:     effectCertainty,
 		Evidence:            evidence,
 	}, nil
+}
+
+func pythonStopRejection(
+	cmdName string,
+	resp PythonExecutionResponse,
+	effectCertainty toolcontract.EffectCertainty,
+	evidence toolcontract.OperationEvidence,
+) (toolcontract.ProducerResult, error) {
+	facts := map[string]any{
+		"python_guest":        true,
+		"python_http_request": resp.HTTPRequest,
+		"command":             cmdName,
+		"reason":              resp.StopMsg,
+	}
+	if resp.ExecutionID != "" {
+		facts["execution_id"] = resp.ExecutionID
+	}
+	if resp.ReceiptID != "" {
+		facts["receipt_id"] = resp.ReceiptID
+	}
+	if resp.StdoutTruncated {
+		facts["stdout_truncated"] = true
+	}
+	if resp.StderrTruncated {
+		facts["stderr_truncated"] = true
+	}
+	if resp.Port != 0 {
+		facts["port"] = resp.Port
+	}
+	if resp.InvalidPreparedURL {
+		facts["python_invalid_prepared_url"] = true
+	}
+	if resp.ControlledHeader != "" {
+		facts["controlled_header"] = resp.ControlledHeader
+	}
+	if len(resp.Redirects) > 0 {
+		facts["redirects"] = resp.Redirects.Facts()
+	}
+	if len(resp.RedirectSecretReferences) > 0 {
+		facts["redirect_secret_references"] = resp.RedirectSecretReferences
+	}
+	if resp.SecretRequestPosition != "" {
+		facts["secret_request_position"] = resp.SecretRequestPosition
+	}
+	result := refusedResult(resp.StopCode)
+	result.EffectCertainty = effectCertainty
+	result.Evidence = evidence
+	return result, &toolrejection.ToolReject{
+		Code:         resp.StopCode,
+		Data:         facts,
+		BeforeEffect: resp.BeforeEffect && effectCertainty == toolcontract.NoEffect,
+	}
+}
+
+func pythonIncompleteStreamResult(
+	cmdName string,
+	resp PythonExecutionResponse,
+	stdoutIncomplete, stderrIncomplete bool,
+	effectCertainty toolcontract.EffectCertainty,
+	evidence toolcontract.OperationEvidence,
+) (toolcontract.ProducerResult, error) {
+	facts := map[string]any{
+		"python_guest":      true,
+		"command":           cmdName,
+		"incomplete_stream": true,
+		"stdout_truncated":  stdoutIncomplete,
+		"stderr_truncated":  stderrIncomplete,
+	}
+	if resp.ExecutionID != "" {
+		facts["execution_id"] = resp.ExecutionID
+	}
+	if resp.ReceiptID != "" {
+		facts["receipt_id"] = resp.ReceiptID
+	}
+	status := resp.ExitCode
+	if status == 0 {
+		status = 1
+	}
+	code := string(pythonruntime.StopOutputLimitExceeded)
+	reject := &toolrejection.ToolReject{Code: code, Data: facts}
+	return toolcontract.ProducerResult{
+		Status:              status,
+		Terminal:            toolcontract.ProducerFailed,
+		Complete:            false,
+		PublicationEligible: false,
+		StopCode:            code,
+		EffectCertainty:     effectCertainty,
+		Evidence:            evidence,
+	}, &PythonIncompleteStreamError{
+		Command:         cmdName,
+		StdoutTruncated: stdoutIncomplete,
+		StderrTruncated: stderrIncomplete,
+		ExecutionID:     resp.ExecutionID,
+		ReceiptID:       resp.ReceiptID,
+		Reject:          reject,
+	}
 }
 
 func stageWriteFailureResult(werr error, effectCertainty toolcontract.EffectCertainty, evidence toolcontract.OperationEvidence) toolcontract.ProducerResult {

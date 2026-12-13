@@ -452,7 +452,7 @@ function DirEntryRow(props: {
   );
   const expanded = () => row().expanded === true;
   const rowPaddingLeft = () => treeIndent(row().depth, ctx.fold());
-  const { engaged, engage, disengage } = useRowEngagement();
+  const engagement = useRowEngagement();
 
   return (
     <Show
@@ -499,10 +499,10 @@ function DirEntryRow(props: {
         data-name={row().name}
         data-isdir="true"
         data-isroot={isRoot() ? "true" : "false"}
-        onMouseOver={engage}
-        onMouseOut={disengage}
-        onFocusIn={engage}
-        onFocusOut={disengage}
+        onMouseOver={engagement.enter}
+        onMouseOut={engagement.leave}
+        onFocusIn={engagement.focus}
+        onFocusOut={engagement.blur}
         onPointerDown={(event) => {
           if (!sticky() && !location() && !isWorker()) ctx.onRowPointerDown(row().rootId, row().path, row().name, true, event);
         }}
@@ -591,7 +591,7 @@ function DirEntryRow(props: {
             {isPendingTarget() ? "Moving…" : isInvalidDropTarget() ? "Not available" : "Move here"}
           </span>
         </Show>
-        <Show when={!sticky() && engaged() && !location() && !isWorker()}>
+        <Show when={!sticky() && engagement.engaged() && !location() && !isWorker()}>
           <button
             type="button"
             class="den-files-tree__add"
