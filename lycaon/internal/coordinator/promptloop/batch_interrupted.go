@@ -145,7 +145,11 @@ func (l *toolBatch) settleToolResult(
 					}
 					return settledRun, settleErr
 				}
-				recOutcome := buildInvocationOutcomeRecord(tuple, run, ownerRef)
+				screenedContent := run.preTrimContent
+				if screenedContent == "" {
+					screenedContent = run.content
+				}
+				recOutcome := buildInvocationOutcomeRecord(tuple, run, ownerRef, screenedContent)
 				settledReceipt, err := l.Tools.Deps.InvocationOutcomes.SettleWithOutcome(
 					context.WithoutCancel(ctx),
 					sqlRec,
@@ -157,7 +161,7 @@ func (l *toolBatch) settleToolResult(
 						SourceVerdict: sourceVerdictOf(run.captures.sourceRun),
 					},
 					recOutcome,
-					[]byte(run.content),
+					[]byte(screenedContent),
 				)
 				if settledReceipt != nil {
 					run.receipt = settledReceipt
@@ -165,7 +169,7 @@ func (l *toolBatch) settleToolResult(
 				if run.releaseInflight != nil {
 					var loaded *invocation.LoadedOutcome
 					if err == nil {
-						loaded = &invocation.LoadedOutcome{Record: recOutcome, Body: []byte(run.content), RetainedBytes: int64(len(run.content))}
+						loaded = &invocation.LoadedOutcome{Record: recOutcome, Body: []byte(screenedContent), RetainedBytes: int64(len(screenedContent))}
 					}
 					run.releaseInflight(loaded, run.receipt, err)
 				}
@@ -180,7 +184,7 @@ func (l *toolBatch) settleToolResult(
 	return settledRun, settleErr
 }
 
-func buildInvocationOutcomeRecord(tuple invocation.OutcomeTuple, run toolInvocation, ownerRef string) invocation.OutcomeRecord {
+func buildInvocationOutcomeRecord(tuple invocation.OutcomeTuple, run toolInvocation, ownerRef, content string) invocation.OutcomeRecord {
 	outcome := run.facts.Resolution()
 	if outcome == "" {
 		outcome = api.ToolResultOutcomeCompleted
@@ -197,7 +201,7 @@ func buildInvocationOutcomeRecord(tuple invocation.OutcomeTuple, run toolInvocat
 	}); err == nil {
 		attrJSON = string(raw)
 	}
-	contJSON := extractContinuationJSON(run.content)
+	contJSON := extractContinuationJSON(content)
 	return invocation.OutcomeRecord{
 		Tuple:            tuple,
 		Outcome:          outcome,
@@ -336,7 +340,13 @@ func (l *toolBatch) settleRejectedInvocation(
 	}
 	settled, err := l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "rejection", run.facts.PrimaryCode(), run.captures.ownerRef)
 	if err != nil {
+		if run.releaseInflight != nil {
+			run.releaseInflight(nil, run.receipt, err)
+		}
 		return l.settlementHostFault(tc, assistantMessageID, run, err)
+	}
+	if run.releaseInflight != nil {
+		run.releaseInflight(nil, settled.receipt, invocation.ErrOutcomeUnavailable)
 	}
 	return l.settleRejectedToolCall(ctx, sess, sessionID, tc, assistantMessageID, settled)
 }

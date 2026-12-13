@@ -393,6 +393,28 @@ func runJobOutputSettlementRecoveryA7(
 	if jobDispatches.Load() != 2 {
 		t.Fatalf("recovery redispatched job.output: dispatches=%d, want 2 (1 ok + 1 rejected)", jobDispatches.Load())
 	}
+
+	// Rejection followed by same-occurrence retry must NOT hang (inflight was released
+	// by settleRejectedInvocation) and must NOT re-dispatch the underlying reader.
+	badRetryDone := make(chan toolInvocation, 1)
+	go func() {
+		badRetryDone <- loop.Tools.executeToolCall(ctx, sess, sessionID, "recall missing job.output retry", nil,
+			badTC, baseTC, nil, 0, "asst-job-bad", api.CoordinatorRunContext{})
+	}()
+	select {
+	case badRetry := <-badRetryDone:
+		if badRetry.releaseInflight != nil {
+			badRetry.releaseInflight(nil, badRetry.receipt, nil)
+		}
+		if badRetry.invoked {
+			t.Fatalf("expected rejected same-occurrence retry not to succeed as invoked: %+v", badRetry)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("same-occurrence retry after rejection hung (inflight slot leaked)")
+	}
+	if jobDispatches.Load() != 2 {
+		t.Fatalf("retry after rejection redispatched reader: dispatches=%d, want 2", jobDispatches.Load())
+	}
 }
 
 func runTerminalOutputSettlementRecoveryA7(

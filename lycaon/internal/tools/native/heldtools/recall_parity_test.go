@@ -10,10 +10,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -127,5 +129,88 @@ func TestHeldCallRealDomainSideBySideParity(t *testing.T) {
 	}, deniedCtx)
 	if !errors.As(err, &rRej) || rRej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
 		t.Fatalf("expected RECALL_SCOPE_NOT_PERMITTED for denied held.call, got %v", err)
+	}
+}
+
+func TestHeldResultDurableFallbackAndLiveAuthorizationParity(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "held-durable.db"))
+	testdbseed.InsertSessionWithRoot(t, sqlDB, "s1", testdbseed.DefaultProjectID, dir)
+
+	recorder := invocation.NewSQLRecorder(sqlDB)
+	outcomes := invocation.NewOutcomeStore(sqlDB, dir)
+	contract, ok := toolcontract.Lookup("recall")
+	if !ok {
+		t.Fatal("recall contract missing")
+	}
+	args := map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": "pty-1"}}}
+	rec, err := recorder.Begin(ctx, invocation.Start{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
+		AssistantMessageID: "asst-1", ToolCallID: "call-1", ToolName: "recall", Args: args, Contract: contract,
+	})
+	testutil.FailErr(t, "begin receipt", err)
+
+	heldReg := heldcall.New(nil, nil)
+	release := make(chan struct{})
+	handle := holdCall(t, heldReg, func(runCtx context.Context) heldcall.Settled {
+		select {
+		case <-release:
+		case <-runCtx.Done():
+		}
+		return heldcall.Settled{Content: `{"record":{"view":"terminal.output","data":{"text":"LIVE_AND_DURABLE"}}}`, Outcome: api.ToolResultOutcomeCompleted}
+	})
+	tuple := invocation.OutcomeTuple{
+		ReceiptID: rec.ID, SessionID: "s1", ProjectID: testdbseed.DefaultProjectID,
+		AssistantMessageID: "asst-1", ToolCallID: "call-1", ToolName: "recall", ViewName: "terminal.output", ArgsDigest: rec.ArgsDigest,
+	}
+	testutil.FailErr(t, "MarkHeldPending", outcomes.MarkHeldPending(ctx, tuple, handle))
+	close(release)
+	testutil.FailErr(t, "CompleteHeldOutcome", outcomes.CompleteHeldOutcome(ctx, invocation.OutcomeRecord{
+		Tuple: tuple, HeldHandle: handle, Outcome: api.ToolResultOutcomeCompleted,
+	}, []byte(`{"record":{"view":"terminal.output","data":{"text":"LIVE_AND_DURABLE"}}}`)))
+
+	authorized := true
+	auth := func(_ context.Context, got invocation.OutcomeTuple) error {
+		if !authorized || got.SessionID != "s1" || got.ProjectID != testdbseed.DefaultProjectID {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		return nil
+	}
+	s1Ctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "held_result"}},
+	}
+
+	// 1. Live registry path succeeds when authorized and fails closed when revoked.
+	liveReg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "RegisterWithOutcomes live", RegisterWithOutcomes(liveReg, heldReg, outcomes, auth))
+	liveRaw, err := liveReg.Run(ctx, "held_result", map[string]any{"handle": handle, "wait_ms": 2000}, s1Ctx)
+	testutil.FailErr(t, "live authorized held_result", err)
+	if !strings.Contains(liveRaw, "LIVE_AND_DURABLE") {
+		t.Fatalf("unexpected live held_result: %s", liveRaw)
+	}
+	authorized = false
+	_, err = liveReg.Run(ctx, "held_result", map[string]any{"handle": handle}, s1Ctx)
+	var rej *toolrejection.ToolReject
+	if !errors.As(err, &rej) || rej.Code != "RECALL_RECORD_FORBIDDEN" {
+		t.Fatalf("live held_result must enforce current view authorization when revoked, got %v", err)
+	}
+
+	// 2. Post-restart empty heldcall.Registry falls back to durable OutcomeStore with same auth.
+	freshHeld := heldcall.New(nil, nil)
+	freshOutcomes := invocation.NewOutcomeStore(sqlDB, dir)
+	restartReg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "RegisterWithOutcomes restart", RegisterWithOutcomes(restartReg, freshHeld, freshOutcomes, auth))
+	_, err = restartReg.Run(ctx, "held_result", map[string]any{"handle": handle}, s1Ctx)
+	if !errors.As(err, &rej) || rej.Code != "RECALL_RECORD_FORBIDDEN" {
+		t.Fatalf("post-restart durable held_result must deny revoked caller, got %v", err)
+	}
+	authorized = true
+	durableRaw, err := restartReg.Run(ctx, "held_result", map[string]any{"handle": handle}, s1Ctx)
+	testutil.FailErr(t, "post-restart authorized held_result", err)
+	if !strings.Contains(durableRaw, "LIVE_AND_DURABLE") || !strings.Contains(durableRaw, `"state":"settled"`) {
+		t.Fatalf("unexpected post-restart durable held_result: %s", durableRaw)
 	}
 }

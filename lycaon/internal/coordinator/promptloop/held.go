@@ -65,7 +65,7 @@ func (l *toolBatch) runHeldToolCall(
 			ViewName:           viewName,
 			ArgsDigest:         held.receipt.ArgsDigest,
 		}
-		rec := buildInvocationOutcomeRecord(tuple, run, handle)
+		rec := buildInvocationOutcomeRecord(tuple, run, handle, run.content)
 		rec.HeldHandle = handle
 		if err := l.Tools.Deps.InvocationOutcomes.CompleteHeldOutcome(context.WithoutCancel(ctx), rec, []byte(run.content)); err != nil {
 			ownerFailureLog.Warn("complete durable held outcome failed", "receipt_id", held.receipt.ID, "handle", handle, "err", err)

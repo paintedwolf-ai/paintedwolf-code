@@ -73,8 +73,8 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	invocations := invocation.NewSQLRecorder(deps.Storage.Database)
 	invocations.SetRoots(mgr.Workspace.DisplayRoots)
 	mgr.SetInvocationRecorder(invocations)
-	mgr.SetInvocationOutcomes(invocation.NewOutcomeStore(deps.Storage.Database, deps.Storage.Directory))
-	mgr.SetInvocationOutcomeAuthorizer(func(c context.Context, tuple invocation.OutcomeTuple) error {
+	outcomes := invocation.NewOutcomeStore(deps.Storage.Database, deps.Storage.Directory)
+	outcomeAuth := func(c context.Context, tuple invocation.OutcomeTuple) error {
 		sess, err := deps.Storage.Sessions.Get(c, tuple.SessionID)
 		if err != nil || sess == nil || sess.ProjectID != tuple.ProjectID {
 			return invocation.ErrOutcomeUnauthorized
@@ -88,11 +88,17 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		default:
 			return invocation.ErrOutcomeUnauthorized
 		}
+		recArgs := map[string]any{"record": map[string]any{"view": tuple.ViewName}}
+		if err := mgr.ToolPolicy.EvaluateInvoke(c, sess, "recall", recArgs); err != nil {
+			return invocation.ErrOutcomeUnauthorized
+		}
 		if err := mgr.ToolPolicy.EvaluateInvoke(c, sess, op, nil); err != nil {
 			return invocation.ErrOutcomeUnauthorized
 		}
 		return nil
-	})
+	}
+	mgr.SetInvocationOutcomes(outcomes)
+	mgr.SetInvocationOutcomeAuthorizer(outcomeAuth)
 
 	if deps.RegisterRecovery != nil {
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
@@ -196,6 +202,8 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		Store:        deps.Storage.Sessions,
 		PromptEngine: promptEngine,
 		Invocations:  invocations,
+		Outcomes:     outcomes,
+		OutcomeAuth:  outcomeAuth,
 	}, nil
 }
 

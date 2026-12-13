@@ -100,6 +100,7 @@ type toolInvocation struct {
 	failure          *api.InvocationFailure
 	sourceRevision   string
 	sourceRootDigest string
+	preTrimContent   string
 	replayed         bool
 	releaseInflight  func(*invocation.LoadedOutcome, *api.InvocationReceipt, error)
 }
@@ -291,7 +292,7 @@ func (l *toolInvocations) executeToolCall(
 			SessionID: sessionID, ProjectID: sess.ProjectID, AssistantMessageID: assistantMessageID,
 			ToolCallID: tc.ID, ToolName: tc.Name, ViewName: viewName, ArgsDigest: argsDigest,
 		}
-		auth := recallOutputOutcomeAuthorizer(ctx, sessionID, sess.ProjectID, toolCtx)
+		auth := l.recallOutputOutcomeAuthorizer(ctx, sess, sessionID, tc, toolCtx)
 		if replayed, handled := l.lookupExistingRecallOutcome(ctx, occKey, auth, def.Contract); handled {
 			return replayed
 		}
@@ -312,6 +313,8 @@ func (l *toolInvocations) executeToolCall(
 			if replayed, handled := l.lookupExistingRecallOutcome(ctx, occKey, auth, def.Contract); handled {
 				return replayed
 			}
+			// Never fall through to Begin or invoke a nil finishInflight after waiting.
+			return outcomeErrorInvocation(invocation.ErrOutcomeUnavailable, waitedRec, def.Contract)
 		}
 		// Re-check durable store after acquiring the in-flight slot.
 		if replayed, handled := l.lookupExistingRecallOutcome(ctx, occKey, auth, def.Contract); handled {
@@ -405,20 +408,25 @@ func (l *toolInvocations) executeToolCall(
 	return res
 }
 
-func recallOutputOutcomeAuthorizer(ctx context.Context, sessionID, projectID string, toolCtx tools.ToolContext) invocation.OutcomeAuthorizer {
-	return func(_ context.Context, tuple invocation.OutcomeTuple) error {
-		if tuple.SessionID != sessionID || tuple.ProjectID != projectID {
+func (l *toolInvocations) recallOutputOutcomeAuthorizer(ctx context.Context, sess *api.Session, sessionID string, tc api.ToolCall, toolCtx tools.ToolContext) invocation.OutcomeAuthorizer {
+	return func(checkCtx context.Context, tuple invocation.OutcomeTuple) error {
+		if tuple.SessionID != sessionID || tuple.ProjectID != sess.ProjectID {
 			return invocation.ErrOutcomeUnauthorized
 		}
 		op := recallOutputOperation(tuple.ViewName)
 		if op == "" {
 			return invocation.ErrOutcomeUnauthorized
 		}
+		if l.Context.Deps.Policy != nil {
+			if err := l.Context.Deps.Policy.EvaluateInvoke(checkCtx, sess, "recall", tc.Args); err != nil {
+				return invocation.ErrOutcomeUnauthorized
+			}
+		}
 		reach := toolreach.FromContext(ctx)
 		if !reach.Known() && (len(toolCtx.Turn.TurnOfferedToolNames) > 0 || toolCtx.Turn.TurnToolPlan.Compiled() || len(toolCtx.Turn.TurnOfferedToolSchemas) > 0) {
 			reach = tools.TurnReach(toolCtx)
 		}
-		if !reach.Known() || reach.Status(op) != toolreach.Callable {
+		if !reach.Known() || reach.Status("recall") != toolreach.Callable || reach.Status(op) != toolreach.Callable {
 			return invocation.ErrOutcomeUnauthorized
 		}
 		return nil

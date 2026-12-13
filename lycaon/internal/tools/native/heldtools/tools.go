@@ -56,6 +56,20 @@ func (t *ResultTool) Run(ctx context.Context, args map[string]any, tctx tools.To
 	if err != nil {
 		return "", err
 	}
+	// Enforce the exact same current view authority on live Registry.Await results
+	// whenever this held handle is bound to a private outcome record.
+	if t.Outcomes != nil {
+		if tuple, lookupErr := t.Outcomes.LookupHeldTuple(ctx, tctx.Identity.SessionID, tctx.Identity.ProjectID, handle); lookupErr == nil {
+			if t.OutcomeAuth == nil {
+				return "", &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN", Data: map[string]any{"handle": handle}}
+			}
+			if authErr := t.OutcomeAuth(ctx, tuple); authErr != nil {
+				return "", &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN", Data: map[string]any{"handle": handle}}
+			}
+		} else if !errors.Is(lookupErr, invocation.ErrOutcomeNotFound) {
+			return "", &toolrejection.ToolReject{Code: invocation.OutcomeUnavailableCode, Data: map[string]any{"handle": handle}}
+		}
+	}
 	if tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = handle
 	}
@@ -179,7 +193,13 @@ func (t *ResultTool) loadDurableHeldOutcome(ctx context.Context, handle string, 
 
 // Register adds the held-call tools to a registry.
 func Register(reg *tools.DefaultRegistry, held *heldcall.Registry) error {
-	if err := reg.Register("held_result", (&ResultTool{Registry: held}).Run); err != nil {
+	return RegisterWithOutcomes(reg, held, nil, nil)
+}
+
+// RegisterWithOutcomes adds held-call tools backed by both the live heldcall
+// registry and the durable private invocation outcome store + authorizer.
+func RegisterWithOutcomes(reg *tools.DefaultRegistry, held *heldcall.Registry, outcomes *invocation.OutcomeStore, auth invocation.OutcomeAuthorizer) error {
+	if err := reg.Register("held_result", (&ResultTool{Registry: held, Outcomes: outcomes, OutcomeAuth: auth}).Run); err != nil {
 		return err
 	}
 	return reg.Register("held_stop", (&StopTool{Registry: held}).Run)

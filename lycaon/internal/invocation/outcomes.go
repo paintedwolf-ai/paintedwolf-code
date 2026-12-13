@@ -549,6 +549,27 @@ func (s *OutcomeStore) LoadByTuple(ctx context.Context, tuple OutcomeTuple, auth
 	return s.hydrateRow(ctx, row)
 }
 
+// LookupHeldTuple returns the stored trusted tuple bound to a held handle
+// without reading blob bytes, so live held_result paths can enforce the exact
+// same current authority checks as durable fallback paths.
+func (s *OutcomeStore) LookupHeldTuple(ctx context.Context, sessionID, projectID, heldHandle string) (OutcomeTuple, error) {
+	if s == nil || s.queries == nil {
+		return OutcomeTuple{}, ErrOutcomeNotFound
+	}
+	row, err := s.queries.GetInvocationOutcomeByHeldHandle(ctx, db.GetInvocationOutcomeByHeldHandleParams{
+		SessionID:  strings.TrimSpace(sessionID),
+		ProjectID:  strings.TrimSpace(projectID),
+		HeldHandle: strings.TrimSpace(heldHandle),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return OutcomeTuple{}, ErrOutcomeNotFound
+	}
+	if err != nil {
+		return OutcomeTuple{}, err
+	}
+	return tupleFromOutcomeRow(row), nil
+}
+
 // LoadByHeldHandle retrieves a held invocation outcome after verifying current
 // authority on the row's full trusted tuple. Pending handles return ErrOutcomePending.
 func (s *OutcomeStore) LoadByHeldHandle(ctx context.Context, sessionID, projectID, heldHandle string, auth OutcomeAuthorizer) (*LoadedOutcome, error) {
