@@ -19,10 +19,21 @@ import type { ConnectionDraft } from "./mcp-connection-draft.ts";
 import { McpConnectionFields } from "./McpConnectionFields.tsx";
 import { projectDeviceManaged } from "./mcp-provider-actions.ts";
 
+const MCP_STATUS_CONFIGURED = {
+  ready: true,
+  needs_auth: false,
+  error: false,
+  rejected: false,
+  disabled: null,
+  connecting: null,
+} as const satisfies Record<NonNullable<McpProvider["status"]>, boolean | null>;
+
 export function providerIsConfigured(provider: McpProvider): boolean {
   if (isRejectedProvider(provider)) return false;
-  if (provider.status === "ready") return true;
-  if (provider.status === "needs_auth" || provider.status === "error") return false;
+  if (provider.status !== undefined) {
+    const resolved = MCP_STATUS_CONFIGURED[provider.status];
+    if (resolved !== null) return resolved;
+  }
   return Boolean(provider.enabled) && !provider.last_error;
 }
 

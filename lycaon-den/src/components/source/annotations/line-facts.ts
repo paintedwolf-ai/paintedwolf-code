@@ -1,6 +1,6 @@
 /** Projects current document coordinates and host facts into navigable line rows. */
 import type { Text } from "@codemirror/state";
-import type { SecurityFinding } from "../../../api/types.ts";
+import type { FindingLevel, SecurityFinding } from "../../../api/types.ts";
 import { relativeTimeLabel } from "../../../time/time-copy.ts";
 import type { PaintedAgentMark } from "../../../files/documents/agent-paint-lifetime.ts";
 import { attributionForLine, findingLevelLabel, type AttributionMark, type FindingLineMark } from "./knowing-gutter-model.ts";
@@ -42,7 +42,14 @@ export function agentMarkLines(doc: Text, painted: PaintedAgentMark): { first: n
 function span(first: number, last: number): string {
   return first === last ? `line ${first}` : `lines ${first}–${last}`;
 }
-const SEVERITY = ["critical", "high", "medium", "low", "info", "unknown"];
+const SEVERITY_RANK = {
+  critical: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+  info: 4,
+  unknown: 5,
+} as const satisfies Record<FindingLevel, number>;
 function currentFact(painted: PaintedAgentMark, doc: Text): LineFactRow {
   const { mark, color } = painted, source = mark.source;
   const { first, last } = agentMarkLines(doc, painted);
@@ -100,7 +107,7 @@ export function lineFacts(line: number, input: LineFactsInput): LineFacts {
     });
   }
   for (const finding of (input.findings.find(mark => mark.line === line)?.findings ?? []).slice()
-    .sort((a, b) => SEVERITY.indexOf(a.level) - SEVERITY.indexOf(b.level))) {
+    .sort((a, b) => SEVERITY_RANK[a.level] - SEVERITY_RANK[b.level])) {
     const key = finding.fingerprints.primary;
     if (findings.some(row => row.key === key)) continue;
     findings.push({ key, title: finding.message, fact: `${findingLevelLabel(finding.level)} · ${finding.tool.name}`,

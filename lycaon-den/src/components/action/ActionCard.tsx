@@ -2,6 +2,7 @@ import { For, Show, createSignal, onCleanup } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import type { ActionFact, ActionRan } from "../../api/types.ts";
+import { isActionResultOutcomeUnsuccessful } from "../../api/vocab-groups.generated.ts";
 import { ACTION_FACT_LABELS, formatActionRow, formatFact } from "../../chat/action/action-format.ts";
 import type { CardAction } from "../../chat/action/action-merge.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
@@ -224,7 +225,7 @@ function BlockHosts(props: { hosts: readonly string[] }) {
 }
 
 function dangerous(fact: ActionFact): boolean {
-  if (fact.kind === "result") return fact.outcome === "failed" || fact.outcome === "refused" || fact.outcome === "interrupted" || fact.outcome === "fail";
+  if (fact.kind === "result") return isActionResultOutcomeUnsuccessful(fact.outcome);
   if (fact.kind === "steps") return (fact.failed ?? 0) > 0;
   if (fact.kind === "found") return (fact.high ?? 0) > 0;
   return fact.kind === "stopped_by" && fact.by === "host_stop";

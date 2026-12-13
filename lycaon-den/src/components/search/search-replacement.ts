@@ -2,6 +2,7 @@ import { createSearchRefresh } from "../../search/search-refresh.ts";
 import { createEffect, createSignal, untrack } from "solid-js";
 import type { SearchReplacePreviewRequest, SearchReplacePreviewResponse } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeSearchQueryLint } from "../../api/vocab-groups.generated.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { lintFromApiError, type QueryLintError } from "../../search/search-query-model.ts";
 import {
@@ -118,11 +119,7 @@ export function createSearchReplacement({ originProjectId, query, replaceMode, r
       replaceRefresh.reset();
       setPreviewPreparing(false);
       setPreviewNotice("The replacement preview could not be prepared. Try again.");
-      if (
-        err instanceof LycaonApiError &&
-        (err.code === "search_query_invalid" ||
-          err.code === "search_pattern_invalid")
-      ) {
+      if (err instanceof LycaonApiError && isApiErrorCodeSearchQueryLint(err.code)) {
         setPreviewLint(lintFromApiError(err));
         setReplacePreview(null);
         setReplaceSelection(null);
@@ -177,11 +174,7 @@ export function createSearchReplacement({ originProjectId, query, replaceMode, r
       await refreshBuffersAfterReplace(client, projectId, applied);
       void runSearch(query());
     } catch (err) {
-      if (
-        err instanceof LycaonApiError &&
-        (err.code === "search_query_invalid" ||
-          err.code === "search_pattern_invalid")
-      ) {
+      if (err instanceof LycaonApiError && isApiErrorCodeSearchQueryLint(err.code)) {
         setApiLint({
           offset: 0,
           kind: "syntax",
