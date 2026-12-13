@@ -74,7 +74,7 @@ func nonsecretCredentialDigest(apiKey string) string {
 // against msgOrigins and returns the source index whose wire block actually
 // carries a non-nil CacheControl marker (handling thinking-only fallback and
 // omitted markers accurately).
-func lastMarkedMessageSourceIndex(messages []Message, msgOrigins []anthropicBlockOrigin) (int, bool) {
+func lastMarkedMessageSourceIndex(messages []anthropicMessage, msgOrigins []anthropicBlockOrigin) (int, bool) {
 	for i := len(msgOrigins) - 1; i >= 0; i-- {
 		o := msgOrigins[i]
 		if o.MsgIndex < 0 || o.MsgIndex >= len(messages) {

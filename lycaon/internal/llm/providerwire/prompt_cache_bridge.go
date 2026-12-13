@@ -209,49 +209,65 @@ func resolveCommittedHistoryIndex(req modelcall.CompletionRequest) int {
 	return idx
 }
 
-func conservativeStandingTokenUpperBound(req modelcall.CompletionRequest, histIdx int) int {
-	standingEnd := -1
-	for i := 0; i < histIdx && i < len(req.Messages); i++ {
-		if req.Messages[i].PromptCacheBreakpoint == api.PromptCacheTierStanding {
-			standingEnd = i
-		}
-	}
-	if standingEnd < 0 {
+func tailByteUpperBound(messages []api.Message, histIdx int) int {
+	if histIdx < 0 || histIdx >= len(messages)-1 {
 		return 0
 	}
-	rawMsgs, _ := json.Marshal(req.Messages[:standingEnd+1])
-	rawTools, _ := json.Marshal(req.Tools)
-	totalBytes := len(rawMsgs) + len(rawTools)
-	if totalBytes <= 0 {
+	raw, err := json.Marshal(messages[histIdx+1:])
+	if err != nil {
 		return 0
 	}
-	// Conservative upper bound (~3 bytes/token) so a standing-only read or
-	// same-TTL standing-only write is never mistaken for history coverage.
-	return max(1, totalBytes/3)
+	return len(raw)
 }
 
-func confirmedHistoryCacheTokens(req modelcall.CompletionRequest, histIdx int, policy providerprofile.PromptCachePolicy, usage modelcall.TokenUsage) (int, bool) {
+func confirmedHistoryCacheTokens(
+	req modelcall.CompletionRequest,
+	histIdx int,
+	policy providerprofile.PromptCachePolicy,
+	usage modelcall.TokenUsage,
+	prior PriorBoundaryRecord,
+	hasPrior bool,
+	curDigest [sha256.Size]byte,
+) (int, bool) {
 	// Never fall back to total PromptTokens (which includes unmarked volatile
 	// tails): only confirmed provider cache read/creation tokens count.
 	cached := usage.CacheReadInputTokens + usage.CacheCreationInputTokens
 	if cached <= 0 {
 		return 0, false
 	}
-	// On dual-TTL routes (e.g. 1h standing + 5m history), if all cache writes
-	// went to 1h standing with zero cache reads, history was not covered.
-	standingTTL := policy.Lifetime.Standing.Duration()
-	historyTTL := policy.Lifetime.History.Duration()
-	if standingTTL > historyTTL && historyTTL > 0 {
-		if usage.CacheCreation1HInputTokens > 0 && usage.CacheCreation1HInputTokens >= usage.CacheCreationInputTokens && usage.CacheReadInputTokens == 0 {
+	// On Anthropic and Bedrock, PromptTokens = uncachedInput + CacheRead + CacheCreation.
+	// Any uncached tokens beyond the unmarked volatile tail prove the provider
+	// stopped caching at an earlier checkpoint (e.g. standing or bridge) and did
+	// not cover the targeted history checkpoint.
+	if usage.PromptTokens > 0 {
+		uncached := usage.PromptTokens - cached
+		if uncached < 0 {
+			return 0, false
+		}
+		if histIdx == len(req.Messages)-1 {
+			if uncached > 0 {
+				return 0, false
+			}
+		} else if tailMax := tailByteUpperBound(req.Messages, histIdx); uncached > tailMax {
 			return 0, false
 		}
 	}
-	// Reject ambiguous standing-only reads (zero writes) and same-TTL
-	// standing-only writes (zero reads) where confirmed cached tokens do not
-	// strictly exceed the standing prefix upper bound.
-	if standingUpper := conservativeStandingTokenUpperBound(req, histIdx); standingUpper > 0 {
-		if (usage.CacheCreationInputTokens == 0 || usage.CacheReadInputTokens == 0) && cached <= standingUpper {
+	sameAsPrior := hasPrior && prior.BoundaryID == req.Messages[histIdx].ID && prior.PrefixDigest == curDigest
+	if !sameAsPrior {
+		// A brand-new history boundary cannot be covered with zero cache writes
+		// (a read-only response with 0 writes is at most a standing/prior-bridge hit).
+		if usage.CacheCreationInputTokens <= 0 {
 			return 0, false
+		}
+		// On dual-TTL routes (e.g. 1h standing + 5m history), a brand-new history
+		// boundary must produce strictly positive 5m cache creation tokens; if all
+		// writes went to 1h standing, history was not covered.
+		standingTTL := policy.Lifetime.Standing.Duration()
+		historyTTL := policy.Lifetime.History.Duration()
+		if standingTTL > historyTTL && historyTTL > 0 {
+			if usage.CacheCreation1HInputTokens >= usage.CacheCreationInputTokens {
+				return 0, false
+			}
 		}
 	}
 	return cached, true
@@ -267,7 +283,9 @@ func recordCommittedHistoryBoundary(providerID string, req modelcall.CompletionR
 	if histIdx < 0 {
 		return
 	}
-	cachedTokens, ok := confirmedHistoryCacheTokens(req, histIdx, policy, usage)
+	curDigest := projectedRequestPrefixDigest(req, policy, histIdx)
+	prior, hasPrior := globalPriorBoundaryStore.lookup(key, priorBoundaryNow())
+	cachedTokens, ok := confirmedHistoryCacheTokens(req, histIdx, policy, usage, prior, hasPrior, curDigest)
 	if !ok {
 		return
 	}
@@ -286,7 +304,7 @@ func recordCommittedHistoryBoundary(providerID string, req modelcall.CompletionR
 	}
 	rec := PriorBoundaryRecord{
 		BoundaryID:   req.Messages[histIdx].ID,
-		PrefixDigest: projectedRequestPrefixDigest(req, policy, histIdx),
+		PrefixDigest: curDigest,
 		PrefixTokens: cachedTokens,
 		ExpiresAt:    finished.Add(ttl),
 	}

@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Provider calls the Converse API.
@@ -329,6 +330,9 @@ func (p *Provider) buildConverseInputWithProvenance(req *modelcall.CompletionReq
 	projReq := *req
 	projReq.Messages = preparedMsgs
 	projReq.Model = model
+	if req.ControlCapture != nil {
+		req.ControlCapture.RecordCredentialGeneration(nonsecretBedrockCredentialDigest(p.region, p.apiKey))
+	}
 	proj := providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
 	checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
 	system, messages, sysOrigins, msgOrigins := projectMessagesWithOrigins(preparedMsgs, checkpoints, vision, req.Debug.SessionID)

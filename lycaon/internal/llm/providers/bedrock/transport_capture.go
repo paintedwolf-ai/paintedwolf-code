@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -180,6 +181,11 @@ func attachBedrockWireProvenanceFromOrigins(req *modelcall.CompletionRequest, sy
 
 	prov.WireBlocks = blocks
 	req.Provenance = prov
+}
+
+func nonsecretBedrockCredentialDigest(region, apiKey string) string {
+	sum := sha256.Sum256([]byte(region + "\x00" + apiKey))
+	return hex.EncodeToString(sum[:8])
 }
 
 func bedrockMsgEmittedOnWire(sourceIdx int, msgOrigins []bedrockBlockOrigin) bool {

@@ -222,7 +222,7 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 				AgentID:        agentID,
 				CacheNamespace: cacheNS,
 			},
-			Tools: []tools.Meta{{Name: "read", Description: "read file", ArgsSchema: map[string]any{"type": "object"}}},
+			Tools: []tools.ToolMeta{{Name: "read", Description: "read file", ArgsSchema: map[string]any{"type": "object"}}},
 			Messages: []api.Message{
 				{ID: "sys", Role: api.MessageRoleSystem, Content: strings.Repeat("standing ", 400), PromptCacheBreakpoint: api.PromptCacheTierStanding},
 				{ID: "h1", Role: api.MessageRoleAssistant, Content: "calling read", ToolCalls: []api.ToolCall{{ID: "tc1", Name: "read", Args: map[string]any{"path": "a.go"}}}},
@@ -253,7 +253,7 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 
 	t.Run("changed tool args under same ID, changed tool schema, media, or controls invalidate bridge", func(t *testing.T) {
 		req1 := makeTurn1("s-digest", "w1", "ns1", "claude-sonnet-4-6")
-		recordCommittedHistoryBoundary("anthropic-a", req1, claudePolicy, modelcall.TokenUsage{PromptTokens: 4000, CacheCreationInputTokens: 3500, Present: true}, time.Now().UTC())
+		recordCommittedHistoryBoundary("anthropic-a", req1, claudePolicy, modelcall.TokenUsage{PromptTokens: 3500, CacheCreationInputTokens: 3500, Present: true}, time.Now().UTC())
 
 		// Unchanged prefix after 22 alternating turns -> bridge applied.
 		req2 := extendAlternating(req1, 22)
@@ -272,7 +272,7 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 
 		// Changed tool schema -> MUST NOT bridge!
 		reqTool := extendAlternating(req1, 22)
-		reqTool.Tools = []tools.Meta{{Name: "read", Description: "read file v2", ArgsSchema: map[string]any{"type": "object"}}}
+		reqTool.Tools = []tools.ToolMeta{{Name: "read", Description: "read file v2", ArgsSchema: map[string]any{"type": "object"}}}
 		projTool := ProjectPromptCacheForRoute("anthropic-a", reqTool, claudePolicy, modelinfo.ModelCapabilities{})
 		if projTool.BridgeConstraint != BridgePriorNotSurviving {
 			t.Fatalf("changed tool schema must invalidate bridge, got %+v", projTool)
@@ -299,7 +299,7 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 
 	t.Run("same-type peer workers, route switches, and credential namespaces stay isolated", func(t *testing.T) {
 		req1 := makeTurn1("s-iso", "worker-1", "cred-a", "claude-sonnet-4-6")
-		recordCommittedHistoryBoundary("route-a", req1, claudePolicy, modelcall.TokenUsage{PromptTokens: 4000, CacheCreationInputTokens: 3500, Present: true}, time.Now().UTC())
+		recordCommittedHistoryBoundary("route-a", req1, claudePolicy, modelcall.TokenUsage{PromptTokens: 3500, CacheCreationInputTokens: 3500, Present: true}, time.Now().UTC())
 
 		// Peer worker with same AgentType ("worker") but different AgentID ("worker-2"):
 		reqPeer := extendAlternating(makeTurn1("s-iso", "worker-2", "cred-a", "claude-sonnet-4-6"), 22)
@@ -416,11 +416,12 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 			t.Fatalf("nil adapter capture must fail closed and not seed a bridge, got %+v", proj)
 		}
 
-		// 5. Standing-only read with zero writes AND same-TTL standing-only write must be rejected.
+		// 5. Standing-only read with zero writes, same-TTL standing-only write, and mixed
+		// standing read + bridge write leaving final target uncached must all be rejected!
 		reqStandRead := makeTurn1("s-stand-read", "w1", "ns1", "claude-sonnet-4-6")
 		recordCommittedHistoryBoundary("anthropic-a", reqStandRead, claudePolicy, modelcall.TokenUsage{
-			PromptTokens:             4000,
-			CacheReadInputTokens:     1000, // <= standing upper bound (~1200)
+			PromptTokens:             1000,
+			CacheReadInputTokens:     1000,
 			CacheCreationInputTokens: 0,
 			Present:                  true,
 		}, time.Now().UTC())
@@ -431,11 +432,21 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 		recordCommittedHistoryBoundary("anthropic-a", reqSameTTLStand, novaPolicy, modelcall.TokenUsage{
 			PromptTokens:             4000,
 			CacheReadInputTokens:     0,
-			CacheCreationInputTokens: 1000, // <= standing upper bound
+			CacheCreationInputTokens: 1000, // 3000 uncached tokens remain at final target
 			Present:                  true,
 		}, time.Now().UTC())
 		if proj := ProjectPromptCacheForRoute("anthropic-a", extendAlternating(reqSameTTLStand, 1), novaPolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
-			t.Fatalf("same-TTL standing-only write must not seed a history bridge, got %+v", proj)
+			t.Fatalf("same-TTL standing-only write with uncached target must not seed a history bridge, got %+v", proj)
+		}
+		reqMixedPartial := makeTurn1("s-mixed-partial", "w1", "ns1", "claude-sonnet-4-6")
+		recordCommittedHistoryBoundary("anthropic-a", reqMixedPartial, claudePolicy, modelcall.TokenUsage{
+			PromptTokens:             4000,
+			CacheReadInputTokens:     2000, // standing hit
+			CacheCreationInputTokens: 1200, // earlier bridge write, 800 uncached at final target
+			Present:                  true,
+		}, time.Now().UTC())
+		if proj := ProjectPromptCacheForRoute("anthropic-a", extendAlternating(reqMixedPartial, 22), claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+			t.Fatalf("mixed read+write leaving final target uncached must not seed a bridge, got %+v", proj)
 		}
 	})
 
