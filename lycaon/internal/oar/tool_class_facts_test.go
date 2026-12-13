@@ -190,6 +190,17 @@ func TestToolPropertyBindingsAssembleAndRejectMissing(t *testing.T) {
 	if _, err := HostBindings(&extra); err == nil || !strings.Contains(err.Error(), "paintedwolf.tool_is_unbound_probe") {
 		t.Fatalf("unbound tool_property declaration should fail assembly, got: %v", err)
 	}
+
+	// Duplicate tool_property declarations must fail Environment validation.
+	dup := *installed
+	dup.HostFacts = append(slices.Clone(installed.HostFacts), HostFactDecl{
+		Name:         "paintedwolf.tool_is_duplicate_probe",
+		Type:         "bool",
+		ToolProperty: "task",
+	})
+	if _, err := dup.Environment(); err == nil || !strings.Contains(err.Error(), "duplicate tool property") {
+		t.Fatalf("duplicate tool_property declaration should fail Environment, got: %v", err)
+	}
 }
 
 func TestToolPropertyBindingsBlockRawPublicationBypasses(t *testing.T) {
