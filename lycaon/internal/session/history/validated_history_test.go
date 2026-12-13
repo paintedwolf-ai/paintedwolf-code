@@ -1335,83 +1335,243 @@ func TestAllResultsTailUnreachableOpenerOmitsOrphansAndPreservesIntent(t *testin
 	svc, st := newCompactionManager(t, cfg)
 	reader := st.Compaction.(store.HistorySnapshotReader)
 
-	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
+	assertOrphansOmittedAndIntentPreserved := func(t *testing.T, sess *api.Session, intentID, intentBody string, snapshotCap int) {
+		t.Helper()
+		snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, snapshotCap)
+		testutil.FailErr(t, "read all-results tail snapshot", err)
+		if len(snap.Canonical) != 0 {
+			t.Fatalf("expected all orphaned leading tool results omitted (len=0), got len=%d first=%+v", len(snap.Canonical), snap.Canonical[0])
+		}
+		if !snap.Truncated {
+			t.Fatal("expected Truncated=true when orphaned tail was omitted")
+		}
+		if snap.CurrentIntentRow == nil || snap.CurrentIntentRow.ID != intentID {
+			t.Fatalf("expected CurrentIntentRow %s preserved in snapshot, got %+v", intentID, snap.CurrentIntentRow)
+		}
 
-	// Seed a user intent opener followed by a tail that exceeds MaxCompactionRows
-	// of tool results (or an all-results tail whose opener cannot be reached within
-	// the bounded scan): here we place the user intent at ord 1, then enough
-	// orphaned tool results that ReadHistorySnapshot(maxRows=4) sees ONLY tool
-	// results AND cannot reach any assistant opener.
-	// Note: ord 1 is Role=user (not Role=tool), so to hit drop==len(canonical)
-	// with unreachable opener, seed >MaxCompactionRows tool results OR test an
-	// all-results session with a recorded CurrentIntentRow.
-	// First verify ReadHistorySnapshot drops ALL orphaned tool results when
-	// every row in the bounded tail is a tool result with no assistant opener.
-	orphans := make([]api.Message, 0, messageview.MaxCompactionRows+6)
-	orphans = append(orphans, api.Message{
-		ID:      "all-res-intent",
-		Role:    api.MessageRoleUser,
-		Origin:  api.MessageOriginUser,
-		Content: "must preserve current intent",
-	})
-	for i := 1; i <= messageview.MaxCompactionRows+5; i++ {
-		orphans = append(orphans, api.Message{
-			ID:      fmt.Sprintf("all-res-tool-%d", i),
-			Role:    api.MessageRoleTool,
-			Content: fmt.Sprintf("orphan tool output %d", i),
-			ToolResult: &api.ToolResult{
-				Tool:       "read",
-				ToolCallID: fmt.Sprintf("missing-call-%d", i),
-				Content:    fmt.Sprintf("orphan tool output %d", i),
-			},
+		proj, err := svc.Project(ctx, sess)
+		testutil.FailErr(t, "project all-results tail", err)
+		var sawIntent bool
+		for _, m := range proj {
+			if m.Role == api.MessageRoleTool {
+				t.Fatalf("projected history leaked orphaned tool result: %+v", m)
+			}
+			if m.ID == intentID && m.Content == intentBody {
+				sawIntent = true
+			}
+		}
+		if !sawIntent {
+			t.Fatalf("expected projected history to preserve current user intent %s, got %+v", intentID, proj)
+		}
+
+		reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, proj...)
+		reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+		fitted, err := svc.FitRequest(ctx, sess, proj, modelcall.CompletionRequest{
+			Model:      "claude-sonnet",
+			Messages:   reqMsgs,
+			Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "all-res-" + intentID},
+		}, nil, nil)
+		testutil.FailErr(t, "fit all-results tail", err)
+		for _, m := range fitted.Messages {
+			if m.Role == api.MessageRoleTool {
+				t.Fatalf("serialized request leaked orphaned tool result: %+v", m)
+			}
+		}
+	}
+
+	t.Run("reachable wrong-opener user row before orphan tool results drops orphans and preserves intent", func(t *testing.T) {
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		rows := make([]api.Message, 0, UncompactedLimit+12)
+		rows = append(rows, api.Message{
+			ID:      "wrong-opener-intent",
+			Role:    api.MessageRoleUser,
+			Origin:  api.MessageOriginUser,
+			Content: "reachable user opener",
 		})
-	}
-	appendAndReload(t, st, sess.ID, orphans...)
-
-	// Snapshot with maxRows=8: all 8 tail rows are tool results and the scan of
-	// MaxCompactionRows cannot reach ord 1 -> drop == len(canonical) -> empty
-	// canonical slice + Truncated=true + CurrentIntentRow preserved!
-	snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, 8)
-	testutil.FailErr(t, "read all-results tail snapshot", err)
-	if len(snap.Canonical) != 0 {
-		t.Fatalf("expected all orphaned leading tool results omitted (len=0), got len=%d first=%+v", len(snap.Canonical), snap.Canonical[0])
-	}
-	if !snap.Truncated {
-		t.Fatal("expected Truncated=true when orphaned tail was omitted")
-	}
-	if snap.CurrentIntentRow == nil || snap.CurrentIntentRow.ID != "all-res-intent" {
-		t.Fatalf("expected CurrentIntentRow all-res-intent preserved in snapshot, got %+v", snap.CurrentIntentRow)
-	}
-
-	// Project through Service.Project and Service.FitRequest: current user intent
-	// MUST be preserved with ZERO orphaned tool results!
-	proj, err := svc.Project(ctx, sess)
-	testutil.FailErr(t, "project all-results tail", err)
-	var sawIntent bool
-	for _, m := range proj {
-		if m.Role == api.MessageRoleTool {
-			t.Fatalf("projected history leaked orphaned tool result: %+v", m)
+		for i := 1; i <= UncompactedLimit+10; i++ {
+			rows = append(rows, api.Message{
+				ID:      fmt.Sprintf("wrong-opener-tool-%d", i),
+				Role:    api.MessageRoleTool,
+				Content: fmt.Sprintf("orphan tool output %d", i),
+				ToolResult: &api.ToolResult{
+					Tool:       "read",
+					ToolCallID: fmt.Sprintf("missing-call-%d", i),
+					Content:    fmt.Sprintf("orphan tool output %d", i),
+				},
+			})
 		}
-		if m.ID == "all-res-intent" && m.Content == "must preserve current intent" {
-			sawIntent = true
+		appendAndReload(t, st, sess.ID, rows...)
+		assertOrphansOmittedAndIntentPreserved(t, sess, "wrong-opener-intent", "reachable user opener", 8)
+	})
+
+	t.Run("actually unreachable opener beyond MaxCompactionRows preceding tool rows drops orphans and preserves intent", func(t *testing.T) {
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		// Place >= MaxCompactionRows preceding tool rows outside BOTH the 8-row cap
+		// and Service.Project's UncompactedLimit (256-row) cap.
+		totalTools := messageview.MaxCompactionRows + UncompactedLimit + 16
+		rows := make([]api.Message, 0, totalTools+1)
+		rows = append(rows, api.Message{
+			ID:      "unreachable-intent",
+			Role:    api.MessageRoleUser,
+			Origin:  api.MessageOriginUser,
+			Content: "must preserve current intent across unreachable gap",
+		})
+		for i := 1; i <= totalTools; i++ {
+			rows = append(rows, api.Message{
+				ID:      fmt.Sprintf("unreachable-tool-%d", i),
+				Role:    api.MessageRoleTool,
+				Content: fmt.Sprintf("orphan tool output %d", i),
+				ToolResult: &api.ToolResult{
+					Tool:       "read",
+					ToolCallID: fmt.Sprintf("missing-call-%d", i),
+					Content:    fmt.Sprintf("orphan tool output %d", i),
+				},
+			})
 		}
-	}
-	if !sawIntent {
-		t.Fatalf("expected projected history to preserve current user intent, got %+v", proj)
+		appendAndReload(t, st, sess.ID, rows...)
+		assertOrphansOmittedAndIntentPreserved(t, sess, "unreachable-intent", "must preserve current intent across unreachable gap", 8)
+	})
+
+	t.Run("reachable assistant opener with wrong ToolCallID drops orphans and preserves intent", func(t *testing.T) {
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		rows := make([]api.Message, 0, UncompactedLimit+12)
+		rows = append(rows,
+			api.Message{
+				ID:      "wrong-id-intent",
+				Role:    api.MessageRoleUser,
+				Origin:  api.MessageOriginUser,
+				Content: "intent before mismatched assistant call",
+			},
+			api.Message{
+				ID:        "wrong-id-assistant",
+				Role:      api.MessageRoleAssistant,
+				Content:   "calling a different tool",
+				ToolCalls: []api.ToolCall{{ID: "unrelated-call-id", Name: "read"}},
+			},
+		)
+		for i := 1; i <= UncompactedLimit+10; i++ {
+			rows = append(rows, api.Message{
+				ID:      fmt.Sprintf("wrong-id-tool-%d", i),
+				Role:    api.MessageRoleTool,
+				Content: fmt.Sprintf("mismatched tool output %d", i),
+				ToolResult: &api.ToolResult{
+					Tool:               "read",
+					ToolCallID:         fmt.Sprintf("mismatched-call-%d", i),
+					AssistantMessageID: "wrong-id-assistant",
+					Content:            fmt.Sprintf("mismatched tool output %d", i),
+				},
+			})
+		}
+		appendAndReload(t, st, sess.ID, rows...)
+		assertOrphansOmittedAndIntentPreserved(t, sess, "wrong-id-intent", "intent before mismatched assistant call", 8)
+	})
+}
+
+func TestLeadingExchangePairCompletenessAndLivePendingCall(t *testing.T) {
+	ctx := t.Context()
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = 65536
+	cfg.HardCeilingTokens = 32768
+	cfg.TargetTokens = 24000
+	svc, st := newCompactionManager(t, cfg)
+	reader := st.Compaction.(store.HistorySnapshotReader)
+
+	fitAndVerify := func(t *testing.T, sess *api.Session, rows []api.Message, attemptID string) []api.Message {
+		t.Helper()
+		reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, rows...)
+		reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+		fitted, err := svc.FitRequest(ctx, sess, rows, modelcall.CompletionRequest{
+			Model:      "claude-sonnet",
+			Messages:   reqMsgs,
+			Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: attemptID},
+		}, nil, nil)
+		testutil.FailErr(t, "fit request", err)
+		return fitted.Messages
 	}
 
-	reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, proj...)
-	reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
-	fitted, err := svc.FitRequest(ctx, sess, proj, modelcall.CompletionRequest{
-		Model:      "claude-sonnet",
-		Messages:   reqMsgs,
-		Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "all-res-1"},
-	}, nil, nil)
-	testutil.FailErr(t, "fit all-results tail", err)
-	for _, m := range fitted.Messages {
-		if m.Role == api.MessageRoleTool {
-			t.Fatalf("serialized request leaked orphaned tool result: %+v", m)
+	t.Run("duplicate tool results for one ToolCallID drops malformed leading exchange", func(t *testing.T) {
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		appendAndReload(t, st, sess.ID,
+			api.Message{ID: "dup-u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "start"},
+			api.Message{ID: "dup-call", Role: api.MessageRoleAssistant, Content: "calling read", ToolCalls: []api.ToolCall{{ID: "call-dup", Name: "read"}}},
+			api.Message{ID: "dup-r1", Role: api.MessageRoleTool, Content: "res 1", ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "call-dup", AssistantMessageID: "dup-call", Content: "res 1"}},
+			api.Message{ID: "dup-r2", Role: api.MessageRoleTool, Content: "res 2 duplicate", ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "call-dup", AssistantMessageID: "dup-call", Content: "res 2 duplicate"}},
+			api.Message{ID: "dup-u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "next clean turn"},
+			api.Message{ID: "dup-a2", Role: api.MessageRoleAssistant, Content: "clean reply"},
+		)
+
+		// maxRows=3 cuts inside the duplicate-result exchange (starts at dup-r2).
+		snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, 3)
+		testutil.FailErr(t, "read duplicate-result snapshot", err)
+		if len(snap.Canonical) != 2 || snap.Canonical[0].ID != "dup-u2" || snap.Canonical[1].ID != "dup-a2" {
+			t.Fatalf("expected duplicate-result leading exchange dropped leaving [dup-u2, dup-a2], got %+v", snap.Canonical)
 		}
-	}
+		serialized := fitAndVerify(t, sess, snap.Canonical, "dup-1")
+		for _, m := range serialized {
+			if m.Role == api.MessageRoleTool {
+				t.Fatalf("serialized wire leaked duplicate tool result: %+v", m)
+			}
+		}
+	})
+
+	t.Run("missing sibling tool result in closed exchange drops incomplete leading exchange", func(t *testing.T) {
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		appendAndReload(t, st, sess.ID,
+			api.Message{ID: "sib-u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "read two files"},
+			api.Message{ID: "sib-call", Role: api.MessageRoleAssistant, Content: "calling A and B", ToolCalls: []api.ToolCall{{ID: "call-A", Name: "read"}, {ID: "call-B", Name: "read"}}},
+			// Only call-A has a result; call-B is missing before the subsequent closed turn!
+			api.Message{ID: "sib-rA", Role: api.MessageRoleTool, Content: "res A", ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "call-A", AssistantMessageID: "sib-call", Content: "res A"}},
+			api.Message{ID: "sib-u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "subsequent turn"},
+			api.Message{ID: "sib-a2", Role: api.MessageRoleAssistant, Content: "subsequent reply"},
+		)
+
+		// maxRows=3 cuts inside the incomplete exchange (starts at sib-rA).
+		snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, 3)
+		testutil.FailErr(t, "read missing-sibling snapshot", err)
+		if len(snap.Canonical) != 2 || snap.Canonical[0].ID != "sib-u2" || snap.Canonical[1].ID != "sib-a2" {
+			t.Fatalf("expected incomplete closed exchange dropped leaving [sib-u2, sib-a2], got %+v", snap.Canonical)
+		}
+		serialized := fitAndVerify(t, sess, snap.Canonical, "sib-1")
+		for _, m := range serialized {
+			if m.Role == api.MessageRoleTool {
+				t.Fatalf("serialized wire leaked incomplete sibling tool result: %+v", m)
+			}
+		}
+	})
+
+	t.Run("legal pending sibling call in live tail history is preserved intact", func(t *testing.T) {
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		appendAndReload(t, st, sess.ID,
+			api.Message{ID: "pend-u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "read two files live"},
+			api.Message{ID: "pend-call", Role: api.MessageRoleAssistant, Content: "calling A and B", ToolCalls: []api.ToolCall{{ID: "live-A", Name: "read"}, {ID: "live-B", Name: "read"}}},
+			// Only live-A has arrived so far; live-B is still pending at the live tail!
+			api.Message{ID: "pend-rA", Role: api.MessageRoleTool, Content: "live res A", ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "live-A", AssistantMessageID: "pend-call", Content: "live res A"}},
+		)
+
+		// maxRows=1 cuts right before pend-rA (live tail, exchangeClosed == false).
+		snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, 1)
+		testutil.FailErr(t, "read live-pending snapshot", err)
+		if len(snap.Canonical) != 2 || snap.Canonical[0].ID != "pend-call" || snap.Canonical[1].ID != "pend-rA" {
+			t.Fatalf("expected legal live pending call preserved [pend-call, pend-rA], got %+v", snap.Canonical)
+		}
+		serialized := fitAndVerify(t, sess, append([]api.Message{*snap.CurrentIntentRow}, snap.Canonical...), "pend-1")
+		var sawCall, sawResA bool
+		for _, m := range serialized {
+			if m.ID == "pend-call" && len(m.ToolCalls) == 2 {
+				sawCall = true
+			}
+			if m.ID == "pend-rA" && m.ToolResult != nil && m.ToolResult.ToolCallID == "live-A" {
+				sawResA = true
+			}
+		}
+		if !sawCall || !sawResA {
+			t.Fatalf("expected live pending exchange preserved through serialization (call=%v resA=%v)", sawCall, sawResA)
+		}
+	})
 }

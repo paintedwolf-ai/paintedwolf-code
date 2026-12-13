@@ -306,22 +306,63 @@ func completeLeadingExchangeTx(ctx context.Context, qtx *db.Queries, sessionID s
 		}
 		beforeOrd = beforeRows[len(beforeRows)-1].Ord
 	}
-	if !needExchange && len(prefix) > 0 {
-		reverseMessages(prefix)
-		combined := append(prefix, canonical...)
-		return combined, combined[0].Ord > 1, nil
-	}
-	// If the opener could not be reached within the bounded scan, lawfully omit
-	// the entire orphaned leading exchange so no orphaned tool result can be
-	// rendered or serialized.
 	drop := 0
 	for drop < len(canonical) && (canonical[drop].Role == api.MessageRoleTool || api.DraftRecoveryTarget(canonical[drop]) != "") {
 		drop++
 	}
+	if !needExchange && len(prefix) > 0 {
+		reverseMessages(prefix)
+		leading := make([]api.Message, 0, len(prefix)-1+drop)
+		leading = append(leading, prefix[1:]...)
+		leading = append(leading, canonical[:drop]...)
+		exchangeClosed := drop < len(canonical)
+		if validLeadingExchangeOpener(prefix[0], leading, exchangeClosed) {
+			combined := append(prefix, canonical...)
+			return combined, combined[0].Ord > 1, nil
+		}
+	}
+	// Opener was unreachable, wrong role, or lacked exact pair completeness:
+	// lawfully omit the entire orphaned leading exchange so no invalid tool
+	// result can ever be rendered or serialized.
 	if drop > 0 {
 		return canonical[drop:], true, nil
 	}
 	return canonical, true, nil
+}
+
+func validLeadingExchangeOpener(opener api.Message, leading []api.Message, exchangeClosed bool) bool {
+	if opener.Role == api.MessageRoleTool || api.DraftRecoveryTarget(opener) != "" {
+		return false
+	}
+	var callIDs map[string]bool
+	if opener.Role == api.MessageRoleAssistant && len(opener.ToolCalls) > 0 {
+		callIDs = make(map[string]bool, len(opener.ToolCalls))
+		for _, tc := range opener.ToolCalls {
+			if tc.ID != "" {
+				callIDs[tc.ID] = true
+			}
+		}
+	}
+	seenResults := make(map[string]bool, len(callIDs))
+	hasToolResult := false
+	for _, m := range leading {
+		if m.Role != api.MessageRoleTool {
+			continue
+		}
+		hasToolResult = true
+		if opener.Role != api.MessageRoleAssistant || m.ToolResult == nil {
+			return false
+		}
+		callID := m.ToolResult.ToolCallID
+		if !callIDs[callID] || seenResults[callID] {
+			return false
+		}
+		seenResults[callID] = true
+	}
+	if hasToolResult && exchangeClosed && len(seenResults) != len(callIDs) {
+		return false
+	}
+	return true
 }
 
 func readMessageByIDTx(ctx context.Context, qtx *db.Queries, sessionID, messageID string) (api.Message, error) {

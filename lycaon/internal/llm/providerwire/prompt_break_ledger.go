@@ -106,7 +106,11 @@ func wireShapeDigests(blocks []modelcall.WireBlockProvenance) map[string][sha256
 	}
 	out := make(map[string][sha256.Size]byte, len(bySource))
 	for id, parts := range bySource {
-		raw, _ := json.Marshal(parts)
+		raw, err := json.Marshal(parts)
+		if err != nil {
+			out[id] = sha256.Sum256([]byte("marshal_error:wire_shape:" + id + ":" + err.Error()))
+			continue
+		}
 		out[id] = sha256.Sum256(raw)
 	}
 	return out
@@ -151,15 +155,21 @@ func resolveRequestProvenance(req modelcall.CompletionRequest) ([]modelcall.Prom
 func deriveFallbackSources(req modelcall.CompletionRequest) []modelcall.PromptSourceEntry {
 	entries := make([]modelcall.PromptSourceEntry, 0, len(req.Tools)+len(req.Messages))
 	for _, meta := range req.Tools {
-		raw, _ := json.Marshal(struct {
+		raw, err := json.Marshal(struct {
 			Name, Description string
 			Args              map[string]any
 		}{meta.Name, meta.Description, meta.ArgsSchema})
+		var dig [sha256.Size]byte
+		if err != nil {
+			dig = sha256.Sum256([]byte("marshal_error:tool:" + meta.Name + ":" + err.Error()))
+		} else {
+			dig = sha256.Sum256(raw)
+		}
 		entries = append(entries, modelcall.PromptSourceEntry{
 			SourceID:      "tool:" + meta.Name,
 			Tier:          modelcall.PromptSourceTierTools,
 			RowKind:       "tool_schema",
-			ContentDigest: sha256.Sum256(raw),
+			ContentDigest: dig,
 			ByteLen:       len(raw),
 			MessageIndex:  -1,
 		})
@@ -168,6 +178,7 @@ func deriveFallbackSources(req modelcall.CompletionRequest) []modelcall.PromptSo
 	marked := false
 	for i, m := range req.Messages {
 		switch m.PromptCacheBreakpoint {
+		case api.PromptCacheTierNone:
 		case api.PromptCacheTierStanding:
 			standingEnd = i + 1
 			marked = true
@@ -188,7 +199,7 @@ func deriveFallbackSources(req modelcall.CompletionRequest) []modelcall.PromptSo
 		} else if i < historyEnd {
 			tier = modelcall.PromptSourceTierHistory
 		}
-		raw, _ := json.Marshal(struct {
+		raw, err := json.Marshal(struct {
 			Role      api.MessageRole
 			Content   string
 			Calls     []api.ToolCall
@@ -196,6 +207,12 @@ func deriveFallbackSources(req modelcall.CompletionRequest) []modelcall.PromptSo
 			Artifacts []string
 			Reasoning *api.ModelReasoning
 		}{m.Role, m.Content, cacheToolCalls(m.ToolCalls), cacheToolResult(m.ToolResult), m.ArtifactIDs, m.ModelReasoning})
+		var msgDig [sha256.Size]byte
+		if err != nil {
+			msgDig = sha256.Sum256([]byte(fmt.Sprintf("marshal_error:msg:%d:%s", i, err.Error())))
+		} else {
+			msgDig = sha256.Sum256(raw)
+		}
 		id := strings.TrimSpace(m.ID)
 		if id != "" {
 			id = fmt.Sprintf("%s:%s", tier, id)
@@ -212,7 +229,7 @@ func deriveFallbackSources(req modelcall.CompletionRequest) []modelcall.PromptSo
 			RowKind:         string(m.Role),
 			OrdFrom:         m.Ord,
 			OrdThrough:      m.Ord,
-			ContentDigest:   sha256.Sum256(raw),
+			ContentDigest:   msgDig,
 			ByteLen:         len(raw),
 			MessageIndex:    i,
 			CacheBreakpoint: m.PromptCacheBreakpoint,
@@ -239,34 +256,7 @@ func evaluateBreakLedger(
 	usage modelcall.TokenUsage,
 ) ([]observability.PromptCacheSemanticChange, []observability.PromptCachePhysicalWrite, int) {
 	if !hasBaseline {
-		var coldChanges []observability.PromptCacheSemanticChange
-		coldUnattributed := 0
-		seen := make(map[string]struct{}, len(curEntries))
-		for _, entry := range curEntries {
-			if _, dup := seen[entry.SourceID]; dup {
-				coldUnattributed++
-				coldChanges = append(coldChanges, observability.PromptCacheSemanticChange{
-					Tier:          string(entry.Tier),
-					SourceID:      entry.SourceID,
-					RowKind:       entry.RowKind,
-					OrdFrom:       entry.OrdFrom,
-					OrdThrough:    entry.OrdThrough,
-					Cause:         observability.BreakCauseHostEdit,
-					ReceiptReason: "duplicate_source_id",
-					Unattributed:  true,
-				})
-				continue
-			}
-			seen[entry.SourceID] = struct{}{}
-		}
-		cause := observability.BreakCauseInitialWrite
-		if isRefresh {
-			cause = observability.BreakCauseRefreshMiss
-		}
-		return coldChanges, expandTTLBins(usage, policy, observability.PromptCachePhysicalWrite{
-			Cause:            cause,
-			AttributionBasis: attributionBasisProviderTotal,
-		}), coldUnattributed
+		return evaluateColdBaseline(curEntries, policy, isRefresh, usage)
 	}
 
 	var changes []observability.PromptCacheSemanticChange
@@ -319,52 +309,9 @@ func evaluateBreakLedger(
 
 	// 2. Check relative order of all non-tail surviving SourceIDs independently
 	// of insertions or removals.
-	prevRank := make(map[string]int, len(prev.order))
-	rank := 0
-	for _, id := range prev.order {
-		if entry, ok := curByID[id]; ok && entry.Tier != modelcall.PromptSourceTierTail {
-			prevRank[id] = rank
-			rank++
-		}
-	}
-	maxRankSeen := -1
-	for _, id := range curOrder {
-		r, surviving := prevRank[id]
-		if !surviving {
-			continue
-		}
-		if r < maxRankSeen {
-			entry := curByID[id]
-			if _, ok := findReorderReceipt(entry, receipts); !ok {
-				unattributed++
-				changes = append(changes, observability.PromptCacheSemanticChange{
-					Tier:          string(entry.Tier),
-					SourceID:      entry.SourceID,
-					RowKind:       entry.RowKind,
-					OrdFrom:       entry.OrdFrom,
-					OrdThrough:    entry.OrdThrough,
-					Cause:         observability.BreakCauseHostEdit,
-					ReceiptReason: "reordered_survivor",
-					Unattributed:  true,
-				})
-			} else if !changedIDs[id] {
-				receipt, _ := findReorderReceipt(entry, receipts)
-				changes = append(changes, observability.PromptCacheSemanticChange{
-					Tier:          string(entry.Tier),
-					SourceID:      entry.SourceID,
-					RowKind:       entry.RowKind,
-					OrdFrom:       entry.OrdFrom,
-					OrdThrough:    entry.OrdThrough,
-					Cause:         observability.BreakCauseAuthorizedChange,
-					ReceiptKind:   string(receipt.Kind),
-					ReceiptReason: receipt.Reason,
-				})
-			}
-			changedIDs[id] = true
-			continue
-		}
-		maxRankSeen = r
-	}
+	reorderChanges, reorderUnattr := detectSurvivorReorders(prev.order, curOrder, curByID, receipts, changedIDs)
+	unattributed += reorderUnattr
+	changes = append(changes, reorderChanges...)
 
 	// 3. Check every baseline source that disappeared from current.
 	curHistRev := currentTierRevision(curEntries, modelcall.PromptSourceTierHistory)
@@ -387,42 +334,10 @@ func evaluateBreakLedger(
 		changes = append(changes, ch)
 	}
 
-	// 3b. Detect unexplained wire drift on merged multi-source blocks. When
-	// ExpectedMergedDigest is provided, compare the actual serialized wire
-	// ContentDigest directly against the expected projection of current fragments
-	// (catching simultaneous authorized A edit + unexplained serialized B drift).
-	for _, wb := range wireBlocks {
-		if len(wb.Sources) <= 1 || wb.ContentDigest == ([sha256.Size]byte{}) {
-			continue
-		}
-		drifted := false
-		if wb.ExpectedMergedDigest != ([sha256.Size]byte{}) {
-			drifted = wb.ContentDigest != wb.ExpectedMergedDigest
-		} else {
-			prevDig, existed := prev.mergedBlocks[mergedBlockKey(wb)]
-			if existed && prevDig != wb.ContentDigest {
-				anySourceChanged := false
-				for _, sp := range wb.Sources {
-					if changedIDs[sp.SourceID] {
-						anySourceChanged = true
-						break
-					}
-				}
-				drifted = !anySourceChanged
-			}
-		}
-		if drifted {
-			unattributed++
-			changes = append(changes, observability.PromptCacheSemanticChange{
-				Tier:          string(wb.Sources[0].Tier),
-				SourceID:      "wire_merged:" + mergedBlockKey(wb),
-				RowKind:       string(wb.Section),
-				Cause:         observability.BreakCauseHostEdit,
-				ReceiptReason: "adapter_merged_block_drift",
-				Unattributed:  true,
-			})
-		}
-	}
+	// 3b. Detect unexplained wire drift on merged multi-source blocks.
+	driftChanges, driftUnattr := detectMergedBlockDrift(prev, wireBlocks, changedIDs)
+	unattributed += driftUnattr
+	changes = append(changes, driftChanges...)
 
 	wirePos := indexWirePositions(curEntries, prev, wireBlocks)
 	slices.SortFunc(changes, func(a, b observability.PromptCacheSemanticChange) int {
@@ -944,4 +859,135 @@ func cacheNamespaceKey(scope observability.PromptCacheScope, req modelcall.Compl
 		return strings.TrimSpace(scope.CacheNamespace)
 	}
 	return scope.ProviderID + "|" + scope.Model + "|" + policy.Mode.WireValue()
+}
+
+func evaluateColdBaseline(
+	curEntries []modelcall.PromptSourceEntry,
+	policy providerprofile.PromptCachePolicy,
+	isRefresh bool,
+	usage modelcall.TokenUsage,
+) ([]observability.PromptCacheSemanticChange, []observability.PromptCachePhysicalWrite, int) {
+	var coldChanges []observability.PromptCacheSemanticChange
+	coldUnattributed := 0
+	seen := make(map[string]struct{}, len(curEntries))
+	for _, entry := range curEntries {
+		if _, dup := seen[entry.SourceID]; dup {
+			coldUnattributed++
+			coldChanges = append(coldChanges, observability.PromptCacheSemanticChange{
+				Tier:          string(entry.Tier),
+				SourceID:      entry.SourceID,
+				RowKind:       entry.RowKind,
+				OrdFrom:       entry.OrdFrom,
+				OrdThrough:    entry.OrdThrough,
+				Cause:         observability.BreakCauseHostEdit,
+				ReceiptReason: "duplicate_source_id",
+				Unattributed:  true,
+			})
+			continue
+		}
+		seen[entry.SourceID] = struct{}{}
+	}
+	cause := observability.BreakCauseInitialWrite
+	if isRefresh {
+		cause = observability.BreakCauseRefreshMiss
+	}
+	return coldChanges, expandTTLBins(usage, policy, observability.PromptCachePhysicalWrite{
+		Cause:            cause,
+		AttributionBasis: attributionBasisProviderTotal,
+	}), coldUnattributed
+}
+
+func detectSurvivorReorders(
+	prevOrder, curOrder []string,
+	curByID map[string]modelcall.PromptSourceEntry,
+	receipts []modelcall.PromptChangeReceipt,
+	changedIDs map[string]bool,
+) ([]observability.PromptCacheSemanticChange, int) {
+	var changes []observability.PromptCacheSemanticChange
+	unattributed := 0
+	prevRank := make(map[string]int, len(prevOrder))
+	rank := 0
+	for _, id := range prevOrder {
+		if entry, ok := curByID[id]; ok && entry.Tier != modelcall.PromptSourceTierTail {
+			prevRank[id] = rank
+			rank++
+		}
+	}
+	maxRankSeen := -1
+	for _, id := range curOrder {
+		r, surviving := prevRank[id]
+		if !surviving {
+			continue
+		}
+		if r < maxRankSeen {
+			entry := curByID[id]
+			if receipt, ok := findReorderReceipt(entry, receipts); !ok {
+				unattributed++
+				changes = append(changes, observability.PromptCacheSemanticChange{
+					Tier:          string(entry.Tier),
+					SourceID:      entry.SourceID,
+					RowKind:       entry.RowKind,
+					OrdFrom:       entry.OrdFrom,
+					OrdThrough:    entry.OrdThrough,
+					Cause:         observability.BreakCauseHostEdit,
+					ReceiptReason: "reordered_survivor",
+					Unattributed:  true,
+				})
+			} else if !changedIDs[id] {
+				changes = append(changes, observability.PromptCacheSemanticChange{
+					Tier:          string(entry.Tier),
+					SourceID:      entry.SourceID,
+					RowKind:       entry.RowKind,
+					OrdFrom:       entry.OrdFrom,
+					OrdThrough:    entry.OrdThrough,
+					Cause:         observability.BreakCauseAuthorizedChange,
+					ReceiptKind:   string(receipt.Kind),
+					ReceiptReason: receipt.Reason,
+				})
+			}
+			changedIDs[id] = true
+			continue
+		}
+		maxRankSeen = r
+	}
+	return changes, unattributed
+}
+
+func detectMergedBlockDrift(
+	prev breakBaseline,
+	wireBlocks []modelcall.WireBlockProvenance,
+	changedIDs map[string]bool,
+) ([]observability.PromptCacheSemanticChange, int) {
+	var changes []observability.PromptCacheSemanticChange
+	unattributed := 0
+	for _, wb := range wireBlocks {
+		if len(wb.Sources) <= 1 || wb.ContentDigest == ([sha256.Size]byte{}) {
+			continue
+		}
+		drifted := false
+		if wb.ExpectedMergedDigest != ([sha256.Size]byte{}) {
+			drifted = wb.ContentDigest != wb.ExpectedMergedDigest
+		} else if prevDig, existed := prev.mergedBlocks[mergedBlockKey(wb)]; existed && prevDig != wb.ContentDigest {
+			anySourceChanged := false
+			for _, sp := range wb.Sources {
+				if changedIDs[sp.SourceID] {
+					anySourceChanged = true
+					break
+				}
+			}
+			drifted = !anySourceChanged
+		}
+		if drifted {
+			unattributed++
+			changes = append(changes, observability.PromptCacheSemanticChange{
+				Tier:          string(wb.Sources[0].Tier),
+				SourceID:      "wire_merged:" + mergedBlockKey(wb),
+				RowKind:       string(wb.Section),
+				Cause:         observability.BreakCauseHostEdit,
+				ReceiptReason: "adapter_merged_block_drift",
+				Unattributed:  true,
+			})
+		}
+	}
+	return changes, unattributed
 }

@@ -45,11 +45,15 @@ func bedrockBindingFromContext(ctx context.Context) *bedrockCaptureBinding {
 // Converse HTTP request captures the actual SDK-serialized wire JSON (including
 // real cachePoint blocks and toolConfig) and sanitized headers, excluding AWS
 // SigV4 and credential headers.
-type bedrockCaptureClient struct {
-	base *http.Client
+type bedrockHTTPDoer interface {
+	Do(*http.Request) (*http.Response, error)
 }
 
-func newBedrockCaptureClient(base *http.Client) *bedrockCaptureClient {
+type bedrockCaptureClient struct {
+	base bedrockHTTPDoer
+}
+
+func newBedrockCaptureClient(base bedrockHTTPDoer) *bedrockCaptureClient {
 	return &bedrockCaptureClient{base: base}
 }
 
@@ -149,7 +153,7 @@ func attachBedrockWireProvenanceFromOrigins(req *modelcall.CompletionRequest, sy
 				Section:      modelcall.ModelInputTools,
 				MessageIndex: -1,
 				BlockIndex:   toolIdx,
-				Sources:      []modelcall.PromptSourceSpan{{SourceID: src.SourceID, Tier: src.Tier, MessageIndex: -1}},
+				Sources:      []modelcall.PromptSourceSpan{{SourceID: src.SourceID, Tier: src.Tier, MessageIndex: -1, OrdFrom: src.OrdFrom, OrdThrough: src.OrdThrough}},
 			})
 			toolIdx++
 		}

@@ -219,12 +219,6 @@ func (t *cutoffTracker) hasSession(sessionID string) bool {
 	return found
 }
 
-// takeFacts reports the current cutoffs and consumes the pending change reason.
-func (t *cutoffTracker) takeFacts(sessionID string) modelcall.HistoryCutFacts {
-	facts, _ := t.takeFactsAndReceipts(sessionID, nil, nil, nil)
-	return facts
-}
-
 // takeFactsAndReceipts reports the current cutoffs, disjoint omissions, and
 // scoped change receipts for the transition since the previous dispatch.
 func (t *cutoffTracker) takeFactsAndReceipts(sessionID string, view *store.CompactionView, original, fitted []api.Message) (modelcall.HistoryCutFacts, []modelcall.PromptChangeReceipt) {
