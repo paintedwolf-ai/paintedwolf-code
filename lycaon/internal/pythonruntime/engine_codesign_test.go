@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func writeFakeMachOBytes(t *testing.T, path string, extra byte) []byte {
@@ -339,31 +341,64 @@ func TestVerifyEngineDirCancelsInFlightCodesign(t *testing.T) {
 
 	var calls atomic.Int32
 	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+
 	codesignCommandRunner = func(ctx context.Context, _ ...string) ([]byte, error) {
 		if calls.Add(1) == 1 {
 			close(started)
 		}
-		<-ctx.Done()
-		return nil, ctx.Err()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-release:
+			return nil, errors.New("test cleanup released blocked codesign runner")
+		}
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+	safetyCtx, safetyCancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer safetyCancel()
 
 	type verifyResult struct {
 		libPath string
 		err     error
 	}
 	done := make(chan verifyResult, 1)
+	joined := false
+	defer func() {
+		cancel()
+		unblock()
+		if !joined {
+			<-done
+		}
+	}()
+
 	go func() {
 		libPath, err := VerifyEngineDir(ctx, &BundledEngineManifest{}, fx.engineDir, "darwin", "arm64", fx.art)
 		done <- verifyResult{libPath: libPath, err: err}
 	}()
 
-	<-started
+	select {
+	case <-started:
+	case res := <-done:
+		joined = true
+		t.Fatalf("VerifyEngineDir returned before codesign started: libPath=%q err=%v", res.libPath, res.err)
+	case <-safetyCtx.Done():
+		t.Fatal("timed out waiting for codesign runner admission")
+	}
+
 	cancel()
 
-	res := <-done
+	var res verifyResult
+	select {
+	case res = <-done:
+		joined = true
+	case <-safetyCtx.Done():
+		t.Fatal("timed out waiting for VerifyEngineDir to unwind after cancellation")
+	}
+
 	if res.libPath != "" {
 		t.Fatalf("expected empty libPath on canceled verification, got %q", res.libPath)
 	}
