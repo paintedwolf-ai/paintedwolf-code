@@ -32,7 +32,6 @@ func failingLaunch(_ context.Context, _ tools.ToolContext, _, _ string, _ []conf
 }
 
 func TestMutateOperandAndPreconditionRefusalsPreserveNoEffect(t *testing.T) {
-	t.Parallel()
 	h := newHarness(t)
 	h.git("reset", "--hard", "HEAD")
 	h.git("clean", "-fd")
