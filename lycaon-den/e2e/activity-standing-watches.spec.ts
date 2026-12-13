@@ -1,6 +1,7 @@
+import type { WatchRun, WatchRunListResponse } from "../src/api/types.ts";
 import { expect, type Locator, type Page } from "@playwright/test";
 import {
-  apiConfig, apiCreateProjectWithRoot, bootstrapChatSession, e2eTempDir, e2eUniqueLabel,
+  apiConfig, apiCreateProjectWithRoot, apiJson, bootstrapChatSession, e2eTempDir, e2eUniqueLabel,
   settledChatSessionId, webE2e,
 } from "./helpers.ts";
 import {
@@ -100,7 +101,7 @@ webE2e.describe("Activity standing watches", () => {
       await editor.getByLabel("Condition 1 folder").click();
       await page.getByRole("option", { name: /^reports ·/ }).click();
       await editor.getByLabel("Condition 1 file path").fill("status.txt");
-      await stage.evaluate(node => Object.assign(node.style, { width: "360px", flex: "none" }));
+      await stage.evaluate(node => { Object.assign(node.style, { width: "360px", flex: "none" }); });
       await expect.poll(() => stage.evaluate(node => node.clientWidth)).toBe(360);
       await expect(editor.getByLabel("Condition 1 folder")).toContainText("reports");
       await allowMockModel(page, editor);
@@ -162,6 +163,22 @@ webE2e.describe("Activity standing watches", () => {
           expect(watches[0]!.revision).toBeGreaterThan(basis.revision);
         }
         expect(result.watches.some(row => row.agent_watch?.handle === handle && row.agent_watch.state === "live")).toBe(false);
+        if (surface === "editor") {
+          const kept = watches[0]!;
+          const path = `/v1/projects/${project.id}/watches/${kept.watch_id}`;
+          const run = await apiJson<WatchRun>(request, "POST", `${path}/run`, { revision: kept.revision });
+          expect(run).toMatchObject({ watch_id: kept.watch_id, spend_limit_nano_usd: kept.run_spend_limit_nano_usd });
+          const readRun = async () =>
+            (await apiJson<WatchRunListResponse>(request, "GET", `${path}/runs`)).runs.find(row => row.run_id === run.run_id);
+          await expect.poll(async () => (await readRun())?.status, { timeout: 60_000 }).toBe("completed");
+          const chat = (await readRun())!.session_id;
+          expect(chat).toBeTruthy();
+          expect(chat).not.toBe(sid);
+          const activity = await openActivity(page, project.id);
+          await activity.getByTestId(`standing-watch-select-${kept.watch_id}`).click();
+          await activity.getByTestId(`standing-watch-history-chat-${run.run_id}`).click();
+          expect(await settledChatSessionId(page)).toBe(chat);
+        }
       } finally {
         await clearStandingWatches(request, project.id);
       }
