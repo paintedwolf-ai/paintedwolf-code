@@ -183,7 +183,6 @@ type metaRecord struct {
 type fileRecord struct {
 	path          string
 	revisionKey   string
-	contentSHA256 string
 	parserVersion string
 	state         DeclarationState
 	errorMsg      string
@@ -193,10 +192,9 @@ type fileRecord struct {
 
 // fileUpdate describes one scanned file ready for pre-publish recheck and commit.
 type fileUpdate struct {
-	path          string
-	revisionKey   string
-	contentSHA256 string
-	state         DeclarationState
+	path        string
+	revisionKey string
+	state       DeclarationState
 	errorMsg      string
 	verifiedSeq   uint64
 	writeGen      uint64
