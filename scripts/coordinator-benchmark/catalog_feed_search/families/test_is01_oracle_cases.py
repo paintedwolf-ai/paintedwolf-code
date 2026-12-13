@@ -9,7 +9,7 @@ import unittest
 from .cf06_lookup_symbol_query import _seed_is01_s04_targets
 from .cf07_g01 import G01_COMMANDS, G01_INDEXED_SEARCH_COMMANDS, _command_for_route, evaluate_g01_observation
 from .cf07_harness import CapturedToolCall
-from .is01_oracle_cases import build_scale_tree_spec
+from .is01_oracle_cases import build_scale_tree_spec, main as is01_main
 
 
 class TestIS01OracleCases(unittest.TestCase):
@@ -81,6 +81,10 @@ class TestIS01OracleCases(unittest.TestCase):
         self.assertIn("is01-rg-files-selective", ids)
         self.assertIn("is01-pipe-rg-fzf", ids)
         self.assertIn("is01-readtags-project", ids)
+
+        payload = is01_main(["4", "4", "2", "4"])
+        self.assertEqual(payload["files"], 16)
+        self.assertEqual(payload["half_match_count"], 8)
 
 
 if __name__ == "__main__":

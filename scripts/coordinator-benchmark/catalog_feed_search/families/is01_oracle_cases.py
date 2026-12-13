@@ -105,15 +105,16 @@ def cf07_indexed_search_commands() -> tuple[dict[str, str], ...]:
     )
 
 
-if __name__ == "__main__":
-    dirs = int(sys.argv[1]) if len(sys.argv) > 1 else 10
-    files_per_dir = int(sys.argv[2]) if len(sys.argv) > 2 else 10
-    targets = int(sys.argv[3]) if len(sys.argv) > 3 else 5
-    shared = int(sys.argv[4]) if len(sys.argv) > 4 else 25
+def main(argv: list[str] | None = None) -> dict[str, object]:
+    args = sys.argv[1:] if argv is None else argv
+    dirs = int(args[0]) if len(args) > 0 else 10
+    files_per_dir = int(args[1]) if len(args) > 1 else 10
+    targets = int(args[2]) if len(args) > 2 else 5
+    shared = int(args[3]) if len(args) > 3 else 25
     spec = build_scale_tree_spec(
         dirs=dirs, files_per_dir=files_per_dir, target_count=targets, shared_prefix_decl=shared
     )
-    print(json.dumps({
+    payload: dict[str, object] = {
         "seed": spec.seed,
         "dirs": spec.dirs,
         "files": spec.dirs * spec.files_per_dir,
@@ -121,4 +122,10 @@ if __name__ == "__main__":
         "target_paths": list(spec.target_paths),
         "prefix_decl_paths": list(spec.prefix_decl_paths),
         "fixture_sha256": spec.fixture_sha256,
-    }))
+    }
+    print(json.dumps(payload))
+    return payload
+
+
+if __name__ == "__main__":
+    main()
