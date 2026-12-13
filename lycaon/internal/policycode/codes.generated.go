@@ -39,12 +39,12 @@ var (
 	BackgroundCapReached                        = Code{"BACKGROUND_CAP_REACHED", api.ToolResultUiVisibilityBenign}
 	BackgroundHandleNotFound                    = Code{"BACKGROUND_HANDLE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	BackgroundHandleRequired                    = Code{"BACKGROUND_HANDLE_REQUIRED", api.ToolResultUiVisibilityBenign}
-	BoardEmptySkipToVerify                      = Code{"BOARD_EMPTY_SKIP_TO_VERIFY", api.ToolResultUiVisibilityBenign}
 	BrowserEngineUnavailable                    = Code{"BROWSER_ENGINE_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	BrowserUnavailable                          = Code{"BROWSER_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	CaptureActionFailed                         = Code{"CAPTURE_ACTION_FAILED", api.ToolResultUiVisibilityBenign}
 	CaptureActionFieldsUnused                   = Code{"CAPTURE_ACTION_FIELDS_UNUSED", api.ToolResultUiVisibilityBenign}
 	CaptureActionsBounds                        = Code{"CAPTURE_ACTIONS_BOUNDS", api.ToolResultUiVisibilityBenign}
+	CaptureDownloadDirDenied                    = Code{"CAPTURE_DOWNLOAD_DIR_DENIED", api.ToolResultUiVisibilityBenign}
 	CaptureModeInvalid                          = Code{"CAPTURE_MODE_INVALID", api.ToolResultUiVisibilityBenign}
 	CaptureNavigationDenied                     = Code{"CAPTURE_NAVIGATION_DENIED", api.ToolResultUiVisibilityBenign}
 	CaptureOutputOversized                      = Code{"CAPTURE_OUTPUT_OVERSIZED", api.ToolResultUiVisibilityBenign}
@@ -191,7 +191,6 @@ var (
 	FetchUrlTypeUnsupported                     = Code{"FETCH_URL_TYPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	FileChangeApprovalUnavailable               = Code{"FILE_CHANGE_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	FindInvalidType                             = Code{"FIND_INVALID_TYPE", api.ToolResultUiVisibilityBenign}
-	FindOverflowNarrow                          = Code{"FIND_OVERFLOW_NARROW", api.ToolResultUiVisibilityBenign}
 	FindPathNotFound                            = Code{"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	FindingUngrounded                           = Code{"FINDING_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	GitBisectDirtyTree                          = Code{"GIT_BISECT_DIRTY_TREE", api.ToolResultUiVisibilityBenign}
@@ -341,8 +340,6 @@ var (
 	PolicyContextChanged                        = Code{"POLICY_CONTEXT_CHANGED", api.ToolResultUiVisibilityBenign}
 	PolicyContextUnavailable                    = Code{"POLICY_CONTEXT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	PolicyWriteRequiresCommand                  = Code{"POLICY_WRITE_REQUIRES_COMMAND", api.ToolResultUiVisibilityBenign}
-	PortableRecoveryAct                         = Code{"PORTABLE_RECOVERY_ACT", api.ToolResultUiVisibilityBenign}
-	PortableRecoveryPlan                        = Code{"PORTABLE_RECOVERY_PLAN", api.ToolResultUiVisibilityBenign}
 	PostureUnknown                              = Code{"POSTURE_UNKNOWN", api.ToolResultUiVisibilityNormal}
 	PresentImageUnobserved                      = Code{"PRESENT_IMAGE_UNOBSERVED", api.ToolResultUiVisibilityBenign}
 	PresentMarkdownEmbed                        = Code{"PRESENT_MARKDOWN_EMBED", api.ToolResultUiVisibilityBenign}
@@ -436,6 +433,7 @@ var (
 	SandboxLocalNetworkDenied                   = Code{"SANDBOX_LOCAL_NETWORK_DENIED", api.ToolResultUiVisibilityBenign}
 	SandboxLoopbackConnectDenied                = Code{"SANDBOX_LOOPBACK_CONNECT_DENIED", api.ToolResultUiVisibilityBenign}
 	SandboxLoopbackConnectRequestInvalid        = Code{"SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID", api.ToolResultUiVisibilityBenign}
+	SandboxPathTooLong                          = Code{"SANDBOX_PATH_TOO_LONG", api.ToolResultUiVisibilityBenign}
 	SandboxReadPathDenied                       = Code{"SANDBOX_READ_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	SandboxSocketPathChanged                    = Code{"SANDBOX_SOCKET_PATH_CHANGED", api.ToolResultUiVisibilityBenign}
 	SandboxSocketPathDenied                     = Code{"SANDBOX_SOCKET_PATH_DENIED", api.ToolResultUiVisibilityBenign}
@@ -648,6 +646,7 @@ var (
 	WorkerImplementNoArtifact                   = Code{"WORKER_IMPLEMENT_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
 	WorkerNameUnknown                           = Code{"WORKER_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	WorkerReportRequired                        = Code{"WORKER_REPORT_REQUIRED", api.ToolResultUiVisibilityBenign}
+	WorkerResultStatusMissing                   = Code{"WORKER_RESULT_STATUS_MISSING", api.ToolResultUiVisibilityNormal}
 	WorkerScoutNoSurveyEvidence                 = Code{"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	WorkerSpendLimitReached                     = Code{"WORKER_SPEND_LIMIT_REACHED", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryNoArtifact                     = Code{"WORKER_SUMMARY_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
