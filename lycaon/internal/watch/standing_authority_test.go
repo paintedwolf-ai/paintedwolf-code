@@ -9,6 +9,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -196,7 +197,10 @@ func TestWW07RevokedDuringCaptureAndWake(t *testing.T) {
 	checked := false
 	admitted, err := TryScheduleAmbientWake(ctx, h.store, owner.SessionID, AmbientWakeGate{
 		WorkflowAdmit: func(context.Context, string) (bool, bool) { checked = true; remove(); return true, true },
-		DispatchTurn: func(context.Context, string, string, string, func() error) error {
+		DispatchTurn: func(ctx context.Context, _, _, _ string, a *sessionstore.SubmissionAdmission) error {
+			if err := admitTestWake(ctx, h.store, a); err != nil {
+				return err
+			}
 			t.Fatal("revoked source reached a provider turn")
 			return nil
 		},
