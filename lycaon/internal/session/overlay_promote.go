@@ -354,7 +354,11 @@ func InspectOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roo
 	if err != nil {
 		return nil, err
 	}
-	return workercompletion.ChangedEntriesFromPaths(paths), nil
+	entries := make([]workercompletion.ChangedEntry, 0, len(paths))
+	for _, p := range paths {
+		entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+	}
+	return entries, nil
 }
 
 func checkpointManifestChangedPaths(manifest checkpoint.Manifest, roots []projectroot.RootRef) []string {
@@ -403,7 +407,9 @@ func changedEntryKindFromLayeredFS(kind, baseKind layeredfs.EntryKind, deleted b
 		return workercompletion.ChangedEntryKindDirectory
 	case layeredfs.EntrySymlink:
 		return workercompletion.ChangedEntryKindSymlink
-	default:
+	case layeredfs.EntryRegular:
 		return workercompletion.ChangedEntryKindFile
+	default:
+		panic(fmt.Sprintf("session: unknown layeredfs entry kind %q", k))
 	}
 }

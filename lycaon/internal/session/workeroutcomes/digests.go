@@ -9,7 +9,7 @@ import (
 
 type Digests struct {
 	pending   scopedstore.LRU[string]
-	summaries scopedstore.LRU[workercompletion.ChangedPathSummary]
+	summaries scopedstore.LRU[api.ChangedPathSummary]
 }
 
 func NewDigests() *Digests { return &Digests{} }
@@ -18,14 +18,14 @@ func (m *Digests) Put(jobID, digest string) {
 		m.pending.Store(jobID, digest)
 	}
 }
-func (m *Digests) PutChangedSummary(jobID string, summary workercompletion.ChangedPathSummary) {
+func (m *Digests) PutChangedSummary(jobID string, summary api.ChangedPathSummary) {
 	jobID = strings.TrimSpace(jobID)
 	if m == nil || jobID == "" || summary.Empty() {
 		return
 	}
 	m.summaries.Store(jobID, *summary.Clone())
 }
-func (m *Digests) ChangedSummary(jobID string) (*workercompletion.ChangedPathSummary, bool) {
+func (m *Digests) ChangedSummary(jobID string) (*api.ChangedPathSummary, bool) {
 	jobID = strings.TrimSpace(jobID)
 	if m == nil || jobID == "" {
 		return nil, false

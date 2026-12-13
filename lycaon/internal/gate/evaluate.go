@@ -93,17 +93,21 @@ func (d *Decision) Reuse() Reuse {
 
 func shapeRank(s ReuseShape) int {
 	switch s {
+	case "":
+		return 0
 	case ReuseExactAction:
 		return 1
 	case ReusePredicate:
 		return 2
 	default:
-		return 0
+		panic(fmt.Sprintf("gate: unknown reuse shape %q", s))
 	}
 }
 
 func scopeRank(s Scope) int {
 	switch s {
+	case "":
+		return 0
 	case ScopeChat:
 		return 1
 	case ScopeProject:
@@ -111,7 +115,7 @@ func scopeRank(s Scope) int {
 	case ScopeDevice:
 		return 3
 	default:
-		return 0
+		panic(fmt.Sprintf("gate: unknown scope %q", s))
 	}
 }
 

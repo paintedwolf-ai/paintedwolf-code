@@ -428,6 +428,38 @@ func (t WorkerTask) PrimaryRootPath() string {
 	return strings.TrimSpace(t.WorkspacePath)
 }
 
+// AllWorkerMergeStatuses returns every declared write-overlay merge status.
+func AllWorkerMergeStatuses() []WorkerMergeStatus {
+	return []WorkerMergeStatus{
+		WorkerMergeStatusPending,
+		WorkerMergeStatusApplying,
+		WorkerMergeStatusMerged,
+		WorkerMergeStatusRebasing,
+		WorkerMergeStatusOrphaned,
+		WorkerMergeStatusRejected,
+		WorkerMergeStatusAborted,
+	}
+}
+
+// Empty reports whether the summary carries no changed entries or manifest reference.
+func (s ChangedPathSummary) Empty() bool {
+	return s.Files == 0 && s.Deleted == 0 && s.Directories == 0 &&
+		len(s.Groups) == 0 && s.GroupsOmitted == 0 && s.GroupsOmittedFiles == 0 &&
+		len(s.Sample) == 0 && s.Omitted == 0 && s.PathsRef == ""
+}
+
+// Clone returns a deep copy of s.
+func (s ChangedPathSummary) Clone() *ChangedPathSummary {
+	cp := s
+	if len(s.Groups) > 0 {
+		cp.Groups = append([]ChangedPathGroup(nil), s.Groups...)
+	}
+	if len(s.Sample) > 0 {
+		cp.Sample = append([]string(nil), s.Sample...)
+	}
+	return &cp
+}
+
 // WorkerTaskOverlayOpen reports write workers whose branch changes are not yet on primary.
 func WorkerTaskOverlayOpen(task *WorkerTask) bool {
 	if task == nil || task.Status != WorkerStatusComplete {
@@ -436,10 +468,10 @@ func WorkerTaskOverlayOpen(task *WorkerTask) bool {
 	switch task.MergeStatus {
 	case WorkerMergeStatusPending, WorkerMergeStatusApplying, WorkerMergeStatusRebasing:
 		return true
-	case WorkerMergeStatusMerged, WorkerMergeStatusRejected, WorkerMergeStatusOrphaned, WorkerMergeStatusAborted:
+	case "", WorkerMergeStatusMerged, WorkerMergeStatusRejected, WorkerMergeStatusOrphaned, WorkerMergeStatusAborted:
 		return false
 	default:
-		return false
+		panic(fmt.Sprintf("api: unknown worker merge status %q", task.MergeStatus))
 	}
 }
 

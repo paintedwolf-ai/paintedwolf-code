@@ -58,7 +58,7 @@ func FindingsHandler(gates RecordFindingGates, store findings.Store, scopeKey Fi
 			agent = strings.TrimSpace(tctx.Identity.Agent)
 		}
 		if agent == "" {
-			agent = findingAgentCoordinator
+			return "", fmt.Errorf("record_finding: actor identity required")
 		}
 
 		if gates.Grounding != nil {

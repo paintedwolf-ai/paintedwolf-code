@@ -226,8 +226,10 @@ func approvalEffectRank(e ApprovalEffect) int {
 		return 2
 	case ApprovalEffectAsk:
 		return 1
-	default:
+	case ApprovalEffectAllow:
 		return 0
+	default:
+		panic(fmt.Sprintf("settings: unknown approval effect %q", e))
 	}
 }
 

@@ -120,7 +120,7 @@ func (t *RepoTool) Survey(ctx context.Context, request RepoRequest, tctx tools.T
 	started := time.Now()
 	profileID := strings.TrimSpace(tctx.Identity.Agent)
 	if profileID == "" {
-		profileID = toolprofiles.DefaultToolProfileID
+		return RepoResponse{}, fmt.Errorf("repo survey: agent profile required")
 	}
 	readFilter, err := t.Boundary.CompileReadFilter(ctx, resolved.Root.Path, profileID)
 	if err != nil {

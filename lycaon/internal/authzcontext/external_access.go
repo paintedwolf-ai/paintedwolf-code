@@ -143,8 +143,10 @@ func deriveModes(endpoints []api.ExternalAccessEndpoint, sockets []api.ExternalA
 		switch ep.Transport {
 		case api.ExternalAccessTransportSocksTCP:
 			add(api.ExternalAccessModeMediatedSocks)
-		default:
+		case api.ExternalAccessTransportHTTPConnect, api.ExternalAccessTransportHTTPRequest:
 			add(api.ExternalAccessModeMediatedHTTP)
+		default:
+			panic(fmt.Sprintf("authzcontext: unknown external access transport %q", ep.Transport))
 		}
 	}
 	if len(sockets) > 0 {

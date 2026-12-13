@@ -18,7 +18,7 @@ func aggregateFanOutResults(mode AggregationMode, outputs []string) string {
 	case AggregationMerge:
 		return aggregateMerge(outputs)
 	default:
-		return aggregateMerge(outputs)
+		panic(fmt.Sprintf("orchestration: unknown aggregation mode %q", mode))
 	}
 }
 

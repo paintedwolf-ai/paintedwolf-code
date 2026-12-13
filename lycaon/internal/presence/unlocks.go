@@ -36,7 +36,7 @@ func IsLockReason(reason EndReason) bool {
 	case EndIdle, EndCeiling, EndRenewed, EndRestart:
 		return false
 	default:
-		return false
+		panic(fmt.Sprintf("presence: unknown end reason %q", reason))
 	}
 }
 

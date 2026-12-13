@@ -81,8 +81,10 @@ func BranchTreeChanges(ctx context.Context, branchRoot string, roots []projectro
 					}
 				}
 				add(entry.Path, workspacebaseline.ChangeCreated)
-			default:
+			case consumer.DivergenceModified, consumer.DivergenceReplacedDir:
 				add(entry.Path, workspacebaseline.ChangeModified)
+			default:
+				return nil, true, fmt.Errorf("workspace: unknown divergence kind %q for %s", entry.Kind, entry.Path)
 			}
 		}
 	} else {

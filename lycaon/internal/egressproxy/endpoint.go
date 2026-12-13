@@ -39,8 +39,10 @@ func (t Transport) Opaque() bool {
 	switch t {
 	case TransportSocksTCP, TransportHTTPConnect:
 		return true
-	default:
+	case TransportHTTPRequest:
 		return false
+	default:
+		panic(fmt.Sprintf("egressproxy: unknown transport %q", t))
 	}
 }
 

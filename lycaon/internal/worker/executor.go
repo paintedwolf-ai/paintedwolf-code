@@ -340,7 +340,7 @@ func ApplyEnqueueDefaults(task *api.WorkerTask, scope project.ProjectScope, cfg 
 		return fmt.Errorf("project_id required")
 	}
 	if strings.TrimSpace(task.AgentType) == "" {
-		task.AgentType = orchestration.ProfileImplementer
+		return fmt.Errorf("agent_type required")
 	}
 	if strings.TrimSpace(task.ProjectID) == "" {
 		task.ProjectID = scope.ProjectID

@@ -306,9 +306,14 @@ func checkoutFromRow(row db.SourceWorktrees) Checkout {
 	createdAt, _ := db.ParseTime(row.CreatedAt)
 	updatedAt, _ := db.ParseTime(row.UpdatedAt)
 	retiredAt, _ := db.ParseTime(row.RetiredAt)
-	kind := gitrepo.CheckoutLinked
-	if row.Kind == string(gitrepo.CheckoutPrimary) {
+	var kind gitrepo.CheckoutKind
+	switch gitrepo.CheckoutKind(row.Kind) {
+	case gitrepo.CheckoutPrimary:
 		kind = gitrepo.CheckoutPrimary
+	case gitrepo.CheckoutLinked:
+		kind = gitrepo.CheckoutLinked
+	default:
+		panic(fmt.Sprintf("worktrees: unknown checkout kind %q for %s", row.Kind, row.ID))
 	}
 	return Checkout{
 		ID:               row.ID,

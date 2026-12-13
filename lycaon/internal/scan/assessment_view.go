@@ -245,6 +245,7 @@ func coverageRank(status api.ScanCoverageStatus) int {
 		return 2
 	case api.ScanCoverageComplete:
 		return 3
+	default:
+		panic(fmt.Sprintf("scan: unknown coverage status %q", status))
 	}
-	return 3
 }

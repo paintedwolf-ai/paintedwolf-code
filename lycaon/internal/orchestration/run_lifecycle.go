@@ -102,6 +102,7 @@ func workflowStatusPhase(run *api.WorkflowRun) (phase string, terminal bool) {
 		return string(run.Status), true
 	case api.WorkflowRunStatusRunning, api.WorkflowRunStatusPaused, api.WorkflowRunStatusPausedOnChild:
 		return run.CurrentPhase, false
+	default:
+		panic(fmt.Sprintf("orchestration: unknown workflow run status %q", run.Status))
 	}
-	return run.CurrentPhase, false
 }

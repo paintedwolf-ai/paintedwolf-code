@@ -206,7 +206,7 @@ func winningRule(matches []ApprovalRule) (ApprovalRule, bool) {
 
 // rulePrecedenceLess reports whether a loses to b: effect first, then specificity.
 func rulePrecedenceLess(a, b ApprovalRule) bool {
-	if ae, be := effectPrecedence(a.Effect), effectPrecedence(b.Effect); ae != be {
+	if ae, be := approvalEffectRank(a.Effect), approvalEffectRank(b.Effect); ae != be {
 		return ae < be
 	}
 	return patternSpecificity(a.Pattern) < patternSpecificity(b.Pattern)
@@ -221,17 +221,6 @@ func patternSpecificity(pattern string) int {
 		}
 	}
 	return n
-}
-
-func effectPrecedence(e ApprovalEffect) int {
-	switch e {
-	case ApprovalEffectDeny:
-		return 2
-	case ApprovalEffectAsk:
-		return 1
-	default:
-		return 0
-	}
 }
 
 // matchCommandRules returns the winning rule and matching command unit.
@@ -283,7 +272,7 @@ func matchGeneralRules(rules []ApprovalRule, action hitl.ProposedAction) (Approv
 // generalRulePrecedenceLess keeps deny first, then ranks exact tools above
 // globs and tool classes.
 func generalRulePrecedenceLess(a, b ApprovalRule, action hitl.ProposedAction) bool {
-	if ae, be := effectPrecedence(a.Effect), effectPrecedence(b.Effect); ae != be {
+	if ae, be := approvalEffectRank(a.Effect), approvalEffectRank(b.Effect); ae != be {
 		return ae < be
 	}
 	if a.Category == ApprovalCategoryTool && b.Category == ApprovalCategoryTool {

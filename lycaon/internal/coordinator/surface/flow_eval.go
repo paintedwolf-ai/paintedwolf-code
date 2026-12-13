@@ -87,14 +87,22 @@ func flowFactPresent(vars map[string]any, fact string) bool {
 		return false
 	}
 	switch t := v.(type) {
+	case nil:
+		return false
 	case string:
 		return strings.TrimSpace(t) != ""
 	case bool:
 		return t
 	case int:
 		return t != 0
+	case int64:
+		return t != 0
+	case float64:
+		return t != 0
+	case []string:
+		return len(t) > 0
 	default:
-		return false
+		panic(fmt.Sprintf("surface: unsupported flow fact type %T", v))
 	}
 }
 

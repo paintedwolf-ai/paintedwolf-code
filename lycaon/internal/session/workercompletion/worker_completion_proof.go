@@ -18,8 +18,8 @@ const maxSummaryExcerptBytes = 600
 
 // WorkerCompletionProof is structured host proof compiled from a worker child session.
 type WorkerCompletionProof struct {
-	ChangedPaths   []string            `json:"changed_paths,omitempty"`
-	Changed        *ChangedPathSummary `json:"changed,omitempty"`
+	ChangedPaths   []string                `json:"changed_paths,omitempty"`
+	Changed        *api.ChangedPathSummary `json:"changed,omitempty"`
 	WorkspaceDirty bool                `json:"workspace_dirty,omitempty"`
 	MutationTools  []string            `json:"mutation_tools,omitempty"`
 	SurveyTools    []string            `json:"survey_tools,omitempty"`
@@ -80,7 +80,11 @@ func BuildWorkerCompletionProof(
 	}
 	if len(changedPaths) > 0 {
 		proof.ChangedPaths = changedPaths
-		summary := SummarizeChangedEntries(ChangedEntriesFromPaths(changedPaths), nil)
+		entries := make([]ChangedEntry, 0, len(changedPaths))
+		for _, p := range changedPaths {
+			entries = append(entries, ChangedEntry{Path: p, Kind: ChangedEntryKindFile})
+		}
+		summary := SummarizeChangedEntries(entries, nil)
 		if !summary.Empty() {
 			proof.Changed = &summary
 		}

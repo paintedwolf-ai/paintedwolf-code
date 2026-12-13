@@ -45,7 +45,7 @@ type BoardEngine struct {
 	promotePathOverlay func(sessionID string) []api.WorkerPromoteJobPathStatus
 	overlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
 	activeReservations func(sessionID string) []api.BoardReservationEntry
-	changedSummary     func(jobID string) (*workercompletion.ChangedPathSummary, bool)
+	changedSummary     func(jobID string) (*api.ChangedPathSummary, bool)
 	now                func() time.Time
 }
 
@@ -103,7 +103,7 @@ func (b *BoardEngine) SetActiveReservations(fn func(sessionID string) []api.Boar
 	b.activeReservations = fn
 }
 
-func (b *BoardEngine) SetChangedSummary(fn func(jobID string) (*workercompletion.ChangedPathSummary, bool)) {
+func (b *BoardEngine) SetChangedSummary(fn func(jobID string) (*api.ChangedPathSummary, bool)) {
 	if b == nil {
 		return
 	}

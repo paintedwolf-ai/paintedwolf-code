@@ -236,8 +236,12 @@ func boolToInt64(b bool) int64 {
 }
 
 func artifactRetentionClass(class string) string {
-	if class == "recording" {
-		return class
+	switch class {
+	case "", "artifact":
+		return "artifact"
+	case "recording":
+		return "recording"
+	default:
+		panic(fmt.Sprintf("visual: unknown artifact retention class %q", class))
 	}
-	return "artifact"
 }

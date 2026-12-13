@@ -256,7 +256,7 @@ func (f filesystemSynchronizer) stagePromotedDocument(ctx context.Context, p *pr
 	}
 	toolName := strings.TrimSpace(req.ToolName)
 	if toolName == "" {
-		toolName = "promote_overlay"
+		return nil, fmt.Errorf("editordoc: tool name required for promoted sync")
 	}
 	d.authorship = authorshipContext{
 		sessionID:  strings.TrimSpace(req.SessionID),

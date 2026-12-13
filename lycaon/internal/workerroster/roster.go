@@ -89,7 +89,7 @@ type Source struct {
 	Touches Touches
 	// Shown records the questions each request frame shows.
 	Shown          *ShownQuestions
-	ChangedSummary func(jobID string) (*workercompletion.ChangedPathSummary, bool)
+	ChangedSummary func(jobID string) (*api.ChangedPathSummary, bool)
 }
 
 // Build returns the roster for a coordinator session, bounded to MaxRows.

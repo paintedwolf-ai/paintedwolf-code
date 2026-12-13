@@ -561,8 +561,10 @@ func normalizedInput(in RecordInput) RecordInput {
 			in.Cause = "agent_tool"
 		case api.SourceChangeOriginUser:
 			in.Cause = "human_edit"
-		default:
+		case api.SourceChangeOriginExternal:
 			in.Cause = "external_observation"
+		default:
+			panic(fmt.Sprintf("sourceledger: unknown source change origin %q", in.Origin))
 		}
 	}
 	if in.CaptureQuality == "" {

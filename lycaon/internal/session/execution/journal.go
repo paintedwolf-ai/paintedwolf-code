@@ -55,8 +55,10 @@ func durableTurnOrigin(sess *api.Session, in promptinput.Input) store.TurnOrigin
 	switch in.HostSignal.Kind {
 	case api.MessageKindHostLoopWake:
 		return store.TurnOriginLoopWake
-	default:
+	case "", api.MessageKindHostKick, api.MessageKindHostNudge:
 		return store.TurnOriginGroundingRetry
+	default:
+		panic(fmt.Sprintf("execution: unknown host signal kind %q", in.HostSignal.Kind))
 	}
 }
 

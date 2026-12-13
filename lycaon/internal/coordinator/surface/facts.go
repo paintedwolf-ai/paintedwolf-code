@@ -217,6 +217,6 @@ func postureString(posture api.SessionPosture) string {
 	case api.SessionPostureVet:
 		return "vet"
 	default:
-		return "build"
+		panic(fmt.Sprintf("surface: unknown session posture %q", posture))
 	}
 }

@@ -4518,7 +4518,7 @@ SELECT
              AND ledger.left_coverage IN ('complete', 'bounded') THEN 'fixed'
         WHEN ledger.left_coverage = 'complete' THEN 'fixed'
         WHEN ledger.left_coverage IN ('bounded', 'partial') THEN 'not_observed'
-        ELSE 'unverified'
+        WHEN ledger.left_coverage IN ('', 'unavailable') THEN 'unverified'
     END AS TEXT) AS ledger_state
 FROM scan_finding_ledger AS ledger
 JOIN scan_series AS series

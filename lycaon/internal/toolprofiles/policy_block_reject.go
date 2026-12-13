@@ -18,7 +18,7 @@ func PolicyBlockReject(decision *platform.PolicyDecision, tool, profileID string
 		data = decision.RejectData
 	}
 	if code == "" {
-		code = "TOOL_PROFILE_DENIED"
+		panic(fmt.Sprintf("toolprofiles: blocked policy decision for tool %q profile %q missing reject code", tool, profileID))
 	}
 	if data == nil {
 		data = map[string]any{"tool": tool, "profile": profileID}

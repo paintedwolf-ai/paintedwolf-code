@@ -220,14 +220,30 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 	if err != nil {
 		return fmt.Errorf("%s: %w", row.Tool, err)
 	}
+	rev, err := reversibilityConstant(row.Reversibility)
+	if err != nil {
+		return fmt.Errorf("%s: %w", row.Tool, err)
+	}
+	batch, err := batchConstant(row.Batch)
+	if err != nil {
+		return fmt.Errorf("%s: %w", row.Tool, err)
+	}
+	order, err := turnOrderConstant(row.TurnOrder)
+	if err != nil {
+		return fmt.Errorf("%s: %w", row.Tool, err)
+	}
+	lifecycle, err := lifecycleConstant(row.Lifecycle)
+	if err != nil {
+		return fmt.Errorf("%s: %w", row.Tool, err)
+	}
 	b.WriteString("\t")
 	b.WriteString(strconv.Quote(row.Tool))
 	b.WriteString(": {Owner: ")
 	b.WriteString(strconv.Quote(row.Owner))
 	b.WriteString(", Reversibility: ")
-	b.WriteString(reversibilityConstant(row.Reversibility))
+	b.WriteString(rev)
 	b.WriteString(", Batch: ")
-	b.WriteString(batchConstant(row.Batch))
+	b.WriteString(batch)
 	if row.BatchOptInArg != "" {
 		b.WriteString(", BatchOptInArg: ")
 		b.WriteString(strconv.Quote(row.BatchOptInArg))
@@ -241,9 +257,9 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 		b.WriteString(strconv.Quote(row.BatchSerialWhenArg))
 	}
 	b.WriteString(", Order: ")
-	b.WriteString(turnOrderConstant(row.TurnOrder))
+	b.WriteString(order)
 	b.WriteString(", Lifecycle: ")
-	b.WriteString(lifecycleConstant(row.Lifecycle))
+	b.WriteString(lifecycle)
 	b.WriteString(", Capabilities: ")
 	b.WriteString(caps)
 	if row.AskAllowed {
@@ -259,8 +275,12 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 		b.WriteString(", DetachAfterBudget: true")
 	}
 	if row.SessionScope != "" {
+		scope, err := sessionScopeConstant(row.SessionScope)
+		if err != nil {
+			return fmt.Errorf("%s: %w", row.Tool, err)
+		}
 		b.WriteString(", SessionScope: ")
-		b.WriteString(sessionScopeConstant(row.SessionScope))
+		b.WriteString(scope)
 	}
 	if row.SocketArg != "" {
 		b.WriteString(", SocketArg: ")
@@ -270,8 +290,12 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 		b.WriteString(", BoundedInProcess: true")
 	}
 	if row.SecretReferenceSurface != "" {
+		surface, err := secretSurfaceConstant(row.SecretReferenceSurface)
+		if err != nil {
+			return fmt.Errorf("%s: %w", row.Tool, err)
+		}
 		b.WriteString(", SecretReferenceSurface: ")
-		b.WriteString(secretSurfaceConstant(row.SecretReferenceSurface))
+		b.WriteString(surface)
 	}
 	if len(row.SecretReferenceArgs) > 0 {
 		b.WriteString(", SecretReferenceArgs: []string{")
@@ -355,10 +379,14 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 	}
 	sort.Strings(tools)
 	for _, tool := range tools {
+		ident, err := multiRootIdent(multiRoot[tool])
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", tool, err)
+		}
 		b.WriteString("\t")
 		b.WriteString(strconv.Quote(tool))
 		b.WriteString(": MultiRoot")
-		b.WriteString(multiRootIdent(multiRoot[tool]))
+		b.WriteString(ident)
 		b.WriteString(",\n")
 	}
 	b.WriteString("}\n\n")
@@ -382,16 +410,16 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 }
 
 // multiRootIdent maps a capability id to its Go constant suffix.
-func multiRootIdent(capability string) string {
+func multiRootIdent(capability string) (string, error) {
 	switch capability {
 	case "path":
-		return "PathConsume"
+		return "PathConsume", nil
 	case "discovery":
-		return "Discovery"
+		return "Discovery", nil
 	case "command":
-		return "Command"
+		return "Command", nil
 	default:
-		return "None"
+		return "", fmt.Errorf("unknown multi-root capability %q", capability)
 	}
 }
 
@@ -445,73 +473,89 @@ func capabilityIdent(value string) (string, bool) {
 	}
 }
 
-func reversibilityConstant(value string) string {
+func reversibilityConstant(value string) (string, error) {
 	switch value {
+	case nativemanifest.TierReversible:
+		return "ReversibilityReversible", nil
 	case nativemanifest.TierRecoverable:
-		return "ReversibilityRecoverable"
+		return "ReversibilityRecoverable", nil
 	case nativemanifest.TierIrreversible:
-		return "ReversibilityIrreversible"
+		return "ReversibilityIrreversible", nil
 	default:
-		return "ReversibilityReversible"
+		return "", fmt.Errorf("unknown reversibility %q", value)
 	}
 }
 
-func turnOrderConstant(value string) string {
+func turnOrderConstant(value string) (string, error) {
 	switch value {
+	case nativemanifest.TurnOrderNormal:
+		return "TurnOrderNormal", nil
 	case nativemanifest.TurnOrderLate:
-		return "TurnOrderLate"
+		return "TurnOrderLate", nil
 	case nativemanifest.TurnOrderTerminal:
-		return "TurnOrderTerminal"
+		return "TurnOrderTerminal", nil
 	default:
-		return "TurnOrderNormal"
+		return "", fmt.Errorf("unknown turn_order %q", value)
 	}
 }
 
-func batchConstant(value string) string {
+func batchConstant(value string) (string, error) {
 	switch value {
+	case nativemanifest.BatchSerial:
+		return "BatchSerial", nil
 	case nativemanifest.BatchShared:
-		return "BatchShared"
+		return "BatchShared", nil
 	case nativemanifest.BatchSameTool:
-		return "BatchSameTool"
+		return "BatchSameTool", nil
 	default:
-		return "BatchSerial"
+		return "", fmt.Errorf("unknown batch %q", value)
 	}
 }
 
-func sessionScopeConstant(value string) string {
-	if value == "worker_child" {
-		return "SessionScopeWorkerChild"
+func sessionScopeConstant(value string) (string, error) {
+	switch value {
+	case "":
+		return "SessionScopeAny", nil
+	case "worker_child":
+		return "SessionScopeWorkerChild", nil
+	case "addressed_session":
+		return "SessionScopeAddressed", nil
+	default:
+		return "", fmt.Errorf("unknown session_scope %q", value)
 	}
-	return "SessionScopeAddressed"
 }
 
-func secretSurfaceConstant(value string) string {
+func secretSurfaceConstant(value string) (string, error) {
 	switch value {
 	case nativemanifest.SecretSurfaceCommand:
-		return "SecretSurfaceCommand"
+		return "SecretSurfaceCommand", nil
 	case nativemanifest.SecretSurfaceTerminal:
-		return "SecretSurfaceTerminal"
+		return "SecretSurfaceTerminal", nil
 	case nativemanifest.SecretSurfaceFile:
-		return "SecretSurfaceFile"
+		return "SecretSurfaceFile", nil
+	case nativemanifest.SecretSurfaceHTTPRequest:
+		return "SecretSurfaceHTTPRequest", nil
 	default:
-		return "SecretSurfaceHTTPRequest"
+		return "", fmt.Errorf("unknown secret_reference_surface %q", value)
 	}
 }
 
-func lifecycleConstant(value string) string {
+func lifecycleConstant(value string) (string, error) {
 	switch value {
 	case nativemanifest.LifecycleReadOnly:
-		return "LifecycleReadOnly"
+		return "LifecycleReadOnly", nil
 	case nativemanifest.LifecycleDBTransaction:
-		return "LifecycleDBTransaction"
+		return "LifecycleDBTransaction", nil
 	case nativemanifest.LifecycleJournaledMutation:
-		return "LifecycleJournaledMutation"
+		return "LifecycleJournaledMutation", nil
 	case nativemanifest.LifecycleDurableJob:
-		return "LifecycleDurableJob"
+		return "LifecycleDurableJob", nil
 	case nativemanifest.LifecycleEffectAttempt:
-		return "LifecycleEffectAttempt"
+		return "LifecycleEffectAttempt", nil
+	case nativemanifest.LifecycleEphemeralControl:
+		return "LifecycleEphemeralControl", nil
 	default:
-		return "LifecycleEphemeralControl"
+		return "", fmt.Errorf("unknown lifecycle %q", value)
 	}
 }
 

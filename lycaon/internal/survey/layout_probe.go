@@ -64,7 +64,7 @@ func runLayoutProbe(
 	if readFilter == nil && scope.Boundary != nil {
 		profileID := strings.TrimSpace(scope.ToolCtx.Identity.Agent)
 		if profileID == "" {
-			profileID = toolprofiles.DefaultToolProfileID
+			return nil, 0, ProbeCoverage{}, fmt.Errorf("layout probe: agent profile required")
 		}
 		readFilter, err = scope.Boundary.CompileReadFilter(ctx, root.Path, profileID)
 		if err != nil {

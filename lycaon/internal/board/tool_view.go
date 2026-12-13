@@ -9,7 +9,7 @@ import (
 )
 
 // ChangedSummaryLookup returns the stored changed-path summary for a worker job.
-type ChangedSummaryLookup func(jobID string) (*workercompletion.ChangedPathSummary, bool)
+type ChangedSummaryLookup func(jobID string) (*api.ChangedPathSummary, bool)
 
 // boardToolView is the model-facing JSON projection of api.BoardView for the
 // pack_board tool. It replaces full changed_paths arrays on workers and merge
@@ -64,7 +64,7 @@ type boardToolWorker struct {
 	UpdatedAt          string                               `json:"updated_at,omitempty"`
 	ReadPaths          []string                             `json:"read_paths,omitempty"`
 	ReadOmitted        int                                  `json:"read_omitted,omitempty"`
-	Changed            *workercompletion.ChangedPathSummary `json:"changed,omitempty"`
+	Changed            *api.ChangedPathSummary `json:"changed,omitempty"`
 	Reservations       []string                             `json:"reservations,omitempty"`
 }
 
@@ -80,7 +80,7 @@ type boardToolOverlayMergePlanEntry struct {
 	OverlayID            string                               `json:"overlay_id"`
 	Worker               string                               `json:"worker"`
 	AgentType            string                               `json:"agent_type,omitempty"`
-	Changed              *workercompletion.ChangedPathSummary `json:"changed,omitempty"`
+	Changed              *api.ChangedPathSummary `json:"changed,omitempty"`
 	CleanPaths           []string                             `json:"clean_paths,omitempty"`
 	CleanPathsOmitted    int                                  `json:"clean_paths_omitted,omitempty"`
 	ConflictPaths        []string                             `json:"conflict_paths,omitempty"`
@@ -113,7 +113,7 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 		GeneratedAt:       view.GeneratedAt,
 		NowLine:           view.NowLine,
 	}
-	summaryByHandle := make(map[string]*workercompletion.ChangedPathSummary, len(view.Workers))
+	summaryByHandle := make(map[string]*api.ChangedPathSummary, len(view.Workers))
 	if view.Workers != nil {
 		out.Workers = make([]boardToolWorker, 0, len(view.Workers))
 		for _, w := range view.Workers {
@@ -162,7 +162,7 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 		if len(view.OverlayMergePlan.Entries) > 0 {
 			plan.Entries = make([]boardToolOverlayMergePlanEntry, 0, len(view.OverlayMergePlan.Entries))
 			for _, e := range view.OverlayMergePlan.Entries {
-				var summary *workercompletion.ChangedPathSummary
+				var summary *api.ChangedPathSummary
 				if e.OverlayID != "" {
 					if s, ok := summaryByHandle[e.OverlayID]; ok && s != nil {
 						summary = s.Clone()
@@ -170,12 +170,6 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 						if s, ok := lookup(e.OverlayID); ok && s != nil && !s.Empty() {
 							summary = s.Clone()
 						}
-					}
-				}
-				if summary == nil && len(e.ChangedPaths) > 0 {
-					s := workercompletion.SummarizeChangedEntries(workercompletion.ChangedEntriesFromPaths(e.ChangedPaths), nil)
-					if !s.Empty() {
-						summary = &s
 					}
 				}
 				clean, cleanOmitted := boundBoardPathList(e.CleanPaths)
@@ -201,20 +195,13 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 	return out
 }
 
-func boardWorkerChangedSummary(w api.BoardWorker, lookup ChangedSummaryLookup) *workercompletion.ChangedPathSummary {
+func boardWorkerChangedSummary(w api.BoardWorker, lookup ChangedSummaryLookup) *api.ChangedPathSummary {
 	if lookup != nil && w.LatestJobID != "" {
 		if s, ok := lookup(w.LatestJobID); ok && s != nil && !s.Empty() {
 			return s.Clone()
 		}
 	}
-	if len(w.ChangedPaths) == 0 && w.ChangedOmitted <= 0 {
-		return nil
-	}
-	s := workercompletion.SummarizePartialChangedPaths(w.ChangedPaths, w.ChangedOmitted)
-	if s.Empty() {
-		return nil
-	}
-	return &s
+	return nil
 }
 
 func boundBoardPathList(paths []string) ([]string, int) {

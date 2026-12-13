@@ -43,7 +43,7 @@ type boardToolForensicCompletionReport struct {
 }
 
 type boardToolForensicChangeReport struct {
-	Changed         *workercompletion.ChangedPathSummary `json:"changed,omitempty"`
+	Changed         *api.ChangedPathSummary `json:"changed,omitempty"`
 	WorkspaceDirty  bool                                 `json:"workspace_dirty,omitempty"`
 	MutationTools   []string                             `json:"mutation_tools,omitempty"`
 	SurveyTools     []string                             `json:"survey_tools,omitempty"`
@@ -99,23 +99,14 @@ func buildBoardToolForensicWorkers(in *api.BoardForensicWorkers, lookup ChangedS
 			var chg *boardToolForensicChangeReport
 			if task.Result.ChangeReport != nil {
 				cr := task.Result.ChangeReport
-				var summary *workercompletion.ChangedPathSummary
+				var summary *api.ChangedPathSummary
 				if lookup != nil && task.ID != "" {
 					if s, ok := lookup(task.ID); ok && s != nil && !s.Empty() {
 						summary = s.Clone()
 					}
 				}
-				if summary == nil && len(cr.ChangedPaths) > 0 {
-					var suggested []string
-					if task.Scope != nil && len(task.Scope.Paths) > 0 {
-						suggested = task.Scope.Paths
-					} else {
-						suggested = task.Files
-					}
-					s := workercompletion.SummarizeChangedEntries(workercompletion.ChangedEntriesFromPaths(cr.ChangedPaths), suggested)
-					if !s.Empty() {
-						summary = &s
-					}
+				if summary == nil && cr.Changed != nil && !cr.Changed.Empty() {
+					summary = cr.Changed.Clone()
 				}
 				diffStat, diffStatOmitted := boundDiffStat(cr.DiffStat)
 				chg = &boardToolForensicChangeReport{

@@ -327,8 +327,8 @@ func recordWorkerDecisionClosed(ctx context.Context, s *Store, parentSessionID, 
 	if !s.Configured() || strings.TrimSpace(parentSessionID) == "" {
 		return nil
 	}
-	if status == "" {
-		status = "closed"
+	if strings.TrimSpace(status) == "" {
+		return fmt.Errorf("watch: worker decision close status required")
 	}
 	handle := nonEmptyHandle(workerHandle, jobID)
 	key := decisionStatusCursorKey(handle)
@@ -391,9 +391,9 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 			case "next_worker_done":
 				if (ev.Kind == "terminal" || ev.Kind == "notice" || ev.Kind == "message") &&
 					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
-					outcome := ev.Outcome
+					outcome := strings.TrimSpace(ev.Outcome)
 					if outcome == "" {
-						outcome = "satisfied"
+						return fmt.Errorf("watch: worker event outcome required for %s", occ)
 					}
 					if ok, err := claimAndRecordSessionWatch(s, ctx, owner, reg.WatchID, occ, MatchInput{
 						SourceKind:   "next_worker_done",

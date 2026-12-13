@@ -271,7 +271,7 @@ func presetSummaries(presets []ManifestPreset) []api.WorkflowPresetSummary {
 
 func (m Manifest) FirstPhase() string {
 	if len(m.Phases) == 0 {
-		return "stub"
+		return ""
 	}
 	return m.Phases[0]
 }

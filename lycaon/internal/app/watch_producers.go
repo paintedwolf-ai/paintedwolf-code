@@ -149,12 +149,16 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	}
 	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) bool {
 		_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
-		outcome := "satisfied"
-		switch status {
-		case "failed":
+		var outcome string
+		switch api.WorkerSummaryStatus(status) {
+		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusOpen:
+			outcome = "satisfied"
+		case api.WorkerSummaryStatusFailed:
 			outcome = "failed"
-		case "needs_decision":
+		case api.WorkerSummaryStatusNeedsDecision:
 			outcome = "needs_decision"
+		default:
+			panic(fmt.Sprintf("app: unknown worker terminal status %q for job %s", status, jobID))
 		}
 		idle, overlay := coordinatorLevelFacts(b, ctx, parentSessionID)
 		claimed, _ := watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
@@ -210,16 +214,12 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 						})
 					}
 				}
-				switch j.status {
-				case "completed", "complete", "failed", "partial":
-					st := j.status
-					if st == "completed" {
-						st = "complete"
-					}
+				switch api.WorkerSummaryStatus(j.status) {
+				case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusFailed, api.WorkerSummaryStatusPartial:
 					snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
 						WorkerHandle: workerName,
 						JobID:        j.id,
-						Status:       st,
+						Status:       j.status,
 					})
 				}
 			}
