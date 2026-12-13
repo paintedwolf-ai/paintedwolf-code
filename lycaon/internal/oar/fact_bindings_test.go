@@ -77,7 +77,7 @@ func completeCustomBindings(env *oarcore.Environment) []BindingRegistration {
 				if s, ok := arg.(string); ok {
 					return int64(len(s)), nil
 				}
-				return zeroValueForOARType(sig.Ret), nil
+				return int64(0), nil
 			},
 		})
 	}
@@ -335,7 +335,7 @@ func TestFactPublisherSourceImpersonationAuthorityPresenceAndWrongContext(t *tes
 	if err := pubRej.recordWrite(noteKey.Name, "diag-spoof", AuthorityDiagnostic, "diag.spoof"); err != nil {
 		t.Fatalf("lower-authority write should be ignored without error, got %v", err)
 	}
-	got, ok := noteKey.Read(pubRej.Project())
+	got, ok := pubRej.Project()[noteKey.Name].(string)
 	if !ok || got != "auth-real" {
 		t.Fatalf("authoritative value was overwritten: got %q, want %q", got, "auth-real")
 	}
