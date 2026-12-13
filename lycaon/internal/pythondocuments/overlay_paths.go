@@ -290,7 +290,7 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 	return applyOverlayDirModTime(snapshotStatInfo(snap), a.dirModTime, k), pythonruntime.ErrnoSuccess
 }
 
-func touchOverlayParentDir(dirModTime map[CanonicalKey]time.Time, canonical func(pythonruntime.CanonicalTarget) CanonicalKey, target pythonruntime.CanonicalTarget, now time.Time) {
+func touchOverlayParentDir(ctx context.Context, a *OverlayAdapter, target pythonruntime.CanonicalTarget, now time.Time) {
 	if target.Namespace != pythonruntime.NamespaceWorkspace || target.RelPath == "" {
 		return
 	}
@@ -304,11 +304,42 @@ func touchOverlayParentDir(dirModTime map[CanonicalKey]time.Time, canonical func
 		Branch:    target.Branch,
 		RelPath:   parentRel,
 	}
-	pk := canonical(parent)
-	if prev, ok := dirModTime[pk]; ok && !now.After(prev) {
-		now = prev.Add(time.Nanosecond)
+	pk := a.canonicalKey(parent)
+	effective := a.dirModTime[pk]
+	if n, ok := a.overlay[pk]; ok && n.kind == nodeDir {
+		n.mu.Lock()
+		if n.modTime.After(effective) {
+			effective = n.modTime
+		}
+		n.mu.Unlock()
 	}
-	dirModTime[pk] = now
+	if n, ok := a.readObjects[pk]; ok && n.kind == nodeDir && !n.unlinked {
+		n.mu.Lock()
+		if n.modTime.After(effective) {
+			effective = n.modTime
+		}
+		n.mu.Unlock()
+	}
+	if effective.IsZero() && a.store != nil {
+		if snap, errno := a.store.StatDocument(ctx, parent); errno == pythonruntime.ErrnoSuccess {
+			effective = snap.ModTime
+		}
+	}
+	next := now
+	if !effective.IsZero() && next.Sub(effective) < time.Millisecond {
+		next = effective.Add(time.Millisecond)
+	}
+	a.dirModTime[pk] = next
+	if n, ok := a.overlay[pk]; ok && n.kind == nodeDir {
+		n.mu.Lock()
+		n.modTime = next
+		n.mu.Unlock()
+	}
+	if n, ok := a.readObjects[pk]; ok && n.kind == nodeDir && !n.unlinked {
+		n.mu.Lock()
+		n.modTime = next
+		n.mu.Unlock()
+	}
 }
 
 func applyOverlayDirModTime(info pythonruntime.StatInfo, dirModTime map[CanonicalKey]time.Time, key CanonicalKey) pythonruntime.StatInfo {
@@ -316,9 +347,6 @@ func applyOverlayDirModTime(info pythonruntime.StatInfo, dirModTime map[Canonica
 		return info
 	}
 	if mt, ok := dirModTime[key]; ok {
-		if !mt.After(info.ModTime) {
-			mt = info.ModTime.Add(time.Nanosecond)
-		}
 		info.ModTime = mt
 	}
 	return info

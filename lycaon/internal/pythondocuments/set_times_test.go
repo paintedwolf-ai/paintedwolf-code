@@ -832,8 +832,15 @@ func TestOverlaySetTimesFdNoFollowAndPostContentFailure(t *testing.T) {
 
 func TestOverlayDirectoryModTimeAdvancesOnChildMutations(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "dir_a"), 0o755); err != nil {
+		t.Fatalf("mkdir dir_a: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "dir_b"), 0o755); err != nil {
+		t.Fatalf("mkdir dir_b: %v", err)
+	}
 	store := NewHostDocumentStore([]HostRootConfig{{ID: "ws", Dir: dir}}, nil, nil)
-	fixedNow := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	// Fixed clock deliberately behind the host directory mtime.
+	fixedNow := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	adapter := NewOverlayAdapter(OverlayConfig{
 		ExecutionID: "dir-mtime-advances",
 		Store:       store,
@@ -842,9 +849,29 @@ func TestOverlayDirectoryModTimeAdvancesOnChildMutations(t *testing.T) {
 	})
 	ctx := context.Background()
 
+	assertFloatGT := func(label string, after, before time.Time) {
+		t.Helper()
+		fa := float64(after.UnixNano()) / 1e9
+		fb := float64(before.UnixNano()) / 1e9
+		if !(fa > fb) {
+			t.Fatalf("%s: float64 mtime %g (%v) not strictly greater than %g (%v)", label, fa, after, fb, before)
+		}
+	}
+
+	rootFD, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: ".", Flags: pythonruntime.OpenRead | pythonruntime.OpenDirectory})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("open root dir fd: %v", errno)
+	}
+	defer func() { _ = rootFD.Close() }()
+
 	st0, errno := adapter.Stat(ctx, ".")
 	if errno != pythonruntime.ErrnoSuccess || !st0.IsDir {
 		t.Fatalf("initial Stat(.) = (%+v, %v)", st0, errno)
+	}
+	// Repeated reads remain stable.
+	st0Repeat, errno := adapter.Stat(ctx, ".")
+	if errno != pythonruntime.ErrnoSuccess || !st0Repeat.ModTime.Equal(st0.ModTime) {
+		t.Fatalf("repeated Stat(.) drifted: %v vs %v (err=%v)", st0Repeat.ModTime, st0.ModTime, errno)
 	}
 
 	f, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
@@ -857,23 +884,90 @@ func TestOverlayDirectoryModTimeAdvancesOnChildMutations(t *testing.T) {
 	_ = f.Close()
 
 	st1, errno := adapter.Stat(ctx, ".")
-	if errno != pythonruntime.ErrnoSuccess || !st1.ModTime.After(st0.ModTime) {
-		t.Fatalf("Stat(.) after create = %v, want strictly after %v (err=%v)", st1.ModTime, st0.ModTime, errno)
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Stat(.) after create: %v", errno)
+	}
+	assertFloatGT("create in root", st1.ModTime, st0.ModTime)
+	if fdSt1, serr := rootFD.Stat(); serr != pythonruntime.ErrnoSuccess || !fdSt1.ModTime.Equal(st1.ModTime) {
+		t.Fatalf("rootFD.Stat() after create = %v (err=%v), want %v", fdSt1.ModTime, serr, st1.ModTime)
+	}
+	// Repeated stat after mutation stays stable.
+	if st1Repeat, serr := adapter.Stat(ctx, "."); serr != pythonruntime.ErrnoSuccess || !st1Repeat.ModTime.Equal(st1.ModTime) {
+		t.Fatalf("repeated Stat(.) after create drifted: %v vs %v", st1Repeat.ModTime, st1.ModTime)
 	}
 
 	if errno := adapter.Rename(ctx, "helper_mod.py", "helper_mod2.py"); errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("rename: %v", errno)
 	}
 	st2, errno := adapter.Stat(ctx, ".")
-	if errno != pythonruntime.ErrnoSuccess || !st2.ModTime.After(st1.ModTime) {
-		t.Fatalf("Stat(.) after rename = %v, want strictly after %v (err=%v)", st2.ModTime, st1.ModTime, errno)
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Stat(.) after rename: %v", errno)
+	}
+	assertFloatGT("rename in root", st2.ModTime, st1.ModTime)
+	if fdSt2, serr := rootFD.Stat(); serr != pythonruntime.ErrnoSuccess || !fdSt2.ModTime.Equal(st2.ModTime) {
+		t.Fatalf("rootFD.Stat() after rename = %v (err=%v), want %v", fdSt2.ModTime, serr, st2.ModTime)
 	}
 
 	if errno := adapter.Unlink(ctx, "helper_mod2.py"); errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("unlink: %v", errno)
 	}
 	st3, errno := adapter.Stat(ctx, ".")
-	if errno != pythonruntime.ErrnoSuccess || !st3.ModTime.After(st2.ModTime) {
-		t.Fatalf("Stat(.) after unlink = %v, want strictly after %v (err=%v)", st3.ModTime, st2.ModTime, errno)
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Stat(.) after unlink: %v", errno)
+	}
+	assertFloatGT("unlink in root", st3.ModTime, st2.ModTime)
+
+	// Cross-directory rename advances both source and destination directories.
+	stA0, _ := adapter.Stat(ctx, "dir_a")
+	stB0, _ := adapter.Stat(ctx, "dir_b")
+	fA, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
+		Path:  "dir_a/mod.py",
+		Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+	})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("create dir_a/mod.py: %v", errno)
+	}
+	_ = fA.Close()
+	stA1, _ := adapter.Stat(ctx, "dir_a")
+	assertFloatGT("create in dir_a", stA1.ModTime, stA0.ModTime)
+	if errno := adapter.Rename(ctx, "dir_a/mod.py", "dir_b/mod.py"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("cross-dir rename: %v", errno)
+	}
+	stA2, _ := adapter.Stat(ctx, "dir_a")
+	stB1, _ := adapter.Stat(ctx, "dir_b")
+	assertFloatGT("cross-dir rename source dir_a", stA2.ModTime, stA1.ModTime)
+	assertFloatGT("cross-dir rename dest dir_b", stB1.ModTime, stB0.ModTime)
+
+	// Directory deletion + recreation preserves distinct fd identity.
+	if errno := adapter.Mkdir(ctx, "ephemeral", 0o755); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("mkdir ephemeral: %v", errno)
+	}
+	oldDirFD, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "ephemeral", Flags: pythonruntime.OpenRead | pythonruntime.OpenDirectory})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("open ephemeral fd: %v", errno)
+	}
+	defer func() { _ = oldDirFD.Close() }()
+	oldSt, _ := oldDirFD.Stat()
+	if errno := adapter.Rmdir(ctx, "ephemeral"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("rmdir ephemeral: %v", errno)
+	}
+	if errno := adapter.Mkdir(ctx, "ephemeral", 0o755); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("recreate ephemeral: %v", errno)
+	}
+	fE, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
+		Path:  "ephemeral/child.py",
+		Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+	})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("create ephemeral/child.py: %v", errno)
+	}
+	_ = fE.Close()
+	oldStAfter, _ := oldDirFD.Stat()
+	newStAfter, _ := adapter.Stat(ctx, "ephemeral")
+	if !oldStAfter.ModTime.Equal(oldSt.ModTime) {
+		t.Fatalf("unlinked oldDirFD mtime mutated across recreation: %v vs %v", oldStAfter.ModTime, oldSt.ModTime)
+	}
+	if newStAfter.Inode == oldSt.Inode {
+		t.Fatalf("recreated ephemeral dir reused old inode %d", oldSt.Inode)
 	}
 }

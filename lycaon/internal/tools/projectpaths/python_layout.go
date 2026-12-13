@@ -327,6 +327,20 @@ func (l PythonLayout) MatchAbsolute(guestPath string) (PythonMountEntry, string,
 	return best, bestRel, found
 }
 
+// PythonRequiresCWDBinding reports whether a Python invocation must bind a
+// workspace working directory. Truly rootless invocations (no configured
+// project roots, no explicit cwd, no script) and help/pip queries do not
+// require a workspace cwd.
+func PythonRequiresCWDBinding(tc tools.ToolContext, layout PythonLayout, rawCWD, script string, isHelpOrPip bool) bool {
+	if rawCWD != "" || script != "" {
+		return true
+	}
+	if isHelpOrPip {
+		return false
+	}
+	return layout.DefaultEntry != nil || len(tc.Source.Roots) > 0
+}
+
 // BindPythonCWD validates and binds a Python cwd field against layout.
 func BindPythonCWD(ctx context.Context, tc tools.ToolContext, layout PythonLayout, rawCWD string) (PythonBoundTarget, error) {
 	if reject := tools.ValidateRootsCurrent(tc); reject != nil {

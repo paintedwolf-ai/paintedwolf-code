@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
@@ -193,5 +195,71 @@ func TestPythonUnresolvedRequiredProfileStopsWorkspaceMetadata(t *testing.T) {
 		Target:    pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceScratch, RelPath: ""},
 	}); dec.Kind != pythonruntime.DecisionAllow {
 		t.Fatalf("unresolved profile scratch metadata = %+v, want DecisionAllow", dec)
+	}
+}
+
+func TestPythonRootlessAndSoleRootRemovalAfterApproval(t *testing.T) {
+	ctx := t.Context()
+	rootDir := t.TempDir()
+	tcWithRoot := tools.ToolContext{
+		Source: tools.InvocationSource{
+			ActiveRootID: "r-sole",
+			Roots: []projectroot.RootRef{{
+				ID:        "r-sole",
+				Label:     "sole",
+				Variable:  "sole",
+				Path:      rootDir,
+				IsPrimary: true,
+			}},
+		},
+	}
+	layoutWithRoot := projectpaths.BuildPythonLayout(tcWithRoot, false)
+	if !projectpaths.PythonRequiresCWDBinding(tcWithRoot, layoutWithRoot, "", "", false) {
+		t.Fatal("expected PythonRequiresCWDBinding=true when a project root is configured")
+	}
+	boundCWD, err := projectpaths.BindPythonCWD(ctx, tcWithRoot, layoutWithRoot, "")
+	testutil.FailErr(t, "bind default cwd before approval", err)
+
+	// 1. Sole root removed after default-cwd approval -> must fail closed before dispatch.
+	runner := &portablePythonRunner{service: &portablepython.Service{}}
+	tcVanished := tools.ToolContext{
+		Host: tools.HostContext{
+			BoundPython: &projectpaths.PythonBoundInvocation{
+				CWD:    boundCWD,
+				HasCWD: true,
+			},
+		},
+	}
+	_, err = runner.Run(ctx, map[string]any{"code": "print(1)"}, tcVanished)
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != "CWD_OUT_OF_SCOPE" {
+		t.Fatalf("sole root removed after approval: err=%v (reject=%+v), want CWD_OUT_OF_SCOPE", err, reject)
+	}
+
+	// 2. Truly rootless invocation (no roots, no cwd, no script) does not require cwd binding,
+	//    while explicit cwd or script still requires binding and rejects CWD_OUT_OF_SCOPE.
+	tcRootless := tools.ToolContext{}
+	rootlessLayout := projectpaths.BuildPythonLayout(tcRootless, false)
+	if projectpaths.PythonRequiresCWDBinding(tcRootless, rootlessLayout, "", "", false) {
+		t.Fatal("expected PythonRequiresCWDBinding=false for truly rootless code invocation")
+	}
+	if !projectpaths.PythonRequiresCWDBinding(tcRootless, rootlessLayout, ".", "", false) {
+		t.Fatal("expected PythonRequiresCWDBinding=true for explicit cwd on rootless context")
+	}
+	if !projectpaths.PythonRequiresCWDBinding(tcRootless, rootlessLayout, "", "run.py", false) {
+		t.Fatal("expected PythonRequiresCWDBinding=true for script on rootless context")
+	}
+	_, err = runner.Run(ctx, map[string]any{"code": "print(1)", "cwd": "."}, tcRootless)
+	if r := toolrejection.AsToolReject(err); r == nil || r.Code != "CWD_OUT_OF_SCOPE" {
+		t.Fatalf("rootless explicit cwd: err=%v (reject=%+v), want CWD_OUT_OF_SCOPE", err, r)
+	}
+	_, err = runner.Run(ctx, map[string]any{"script": "run.py"}, tcRootless)
+	if r := toolrejection.AsToolReject(err); r == nil || r.Code != "CWD_OUT_OF_SCOPE" {
+		t.Fatalf("rootless script: err=%v (reject=%+v), want CWD_OUT_OF_SCOPE", err, r)
+	}
+	// Truly rootless code invocation passes cwd binding (reaches unconfigured service, not CWD_OUT_OF_SCOPE).
+	_, err = runner.Run(ctx, map[string]any{"code": "print(1)"}, tcRootless)
+	if r := toolrejection.AsToolReject(err); r != nil && r.Code == "CWD_OUT_OF_SCOPE" {
+		t.Fatalf("truly rootless code unexpectedly rejected with CWD_OUT_OF_SCOPE: %+v", r)
 	}
 }

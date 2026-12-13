@@ -231,6 +231,9 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 			}
 		}
 		dirNode := newNodeFromSnapshot(snap, nodeDir, a.now().UTC(), snap.Inode, nil)
+		if mt, ok := a.dirModTime[k]; ok {
+			dirNode.modTime = mt
+		}
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
 			dirNode.openReadHandles = 1
 			a.readObjects[k] = dirNode
@@ -326,7 +329,7 @@ func (a *OverlayAdapter) createOverlayFileLocked(ctx context.Context, parentOpID
 		writeOriginFrame: req.OriginFrame,
 	}
 	a.overlay[k] = node
-	touchOverlayParentDir(a.dirModTime, a.canonicalKey, target, now)
+	touchOverlayParentDir(ctx, a, target, now)
 	a.recordOverlayEventLocked(parentOpID, "open", target, nil, 0, req.OriginFrame)
 	return &overlayFile{adapter: a, node: node, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
 }
@@ -466,8 +469,9 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 		a.scratch[k] = node
 	} else {
 		_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
+		delete(a.dirModTime, k)
 		a.overlay[k] = node
-		touchOverlayParentDir(a.dirModTime, a.canonicalKey, target, node.modTime)
+		touchOverlayParentDir(ctx, a, target, node.modTime)
 		a.recordOverlayEventLocked(parentOpID, "mkdir", target, nil, 0, nil)
 	}
 	return pythonruntime.ErrnoSuccess
@@ -513,7 +517,7 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 	} else {
 		delete(a.overlay, k)
 	}
-	touchOverlayParentDir(a.dirModTime, a.canonicalKey, target, a.now().UTC())
+	touchOverlayParentDir(ctx, a, target, a.now().UTC())
 	a.recordOverlayEventLocked(parentOpID, "unlink", target, nil, 0, nil)
 	return pythonruntime.ErrnoSuccess
 }
@@ -566,7 +570,8 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 	} else {
 		delete(a.overlay, k)
 	}
-	touchOverlayParentDir(a.dirModTime, a.canonicalKey, target, a.now().UTC())
+	delete(a.dirModTime, k)
+	touchOverlayParentDir(ctx, a, target, a.now().UTC())
 	a.recordOverlayEventLocked(parentOpID, "rmdir", target, nil, 0, nil)
 	return pythonruntime.ErrnoSuccess
 }
@@ -696,8 +701,8 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 	oldNode.mutationSeq = a.allocSeqLocked()
 	a.overlay[newKey] = oldNode
 	now := a.now().UTC()
-	touchOverlayParentDir(a.dirModTime, a.canonicalKey, oldTarget, now)
-	touchOverlayParentDir(a.dirModTime, a.canonicalKey, newTarget, now)
+	touchOverlayParentDir(ctx, a, oldTarget, now)
+	touchOverlayParentDir(ctx, a, newTarget, now)
 
 	prev := oldTarget
 	a.recordOverlayEventLocked(parentOpID, "rename", newTarget, &prev, int64(len(oldNode.data)), oldNode.writeOriginFrame)

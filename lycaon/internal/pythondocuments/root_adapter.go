@@ -193,8 +193,12 @@ func (a *OverlayAdapter) applyNodeTimesLocked(node *overlayNode, atim, mtim int6
 		}
 	}
 	target := node.target
+	isDir := node.kind == nodeDir
 	node.mu.Unlock()
 
+	if isDir && mtim != experimentalsys.UTIME_OMIT && target.Namespace == pythonruntime.NamespaceWorkspace {
+		delete(a.dirModTime, a.canonicalKey(target))
+	}
 	if updated && target.Namespace == pythonruntime.NamespaceWorkspace {
 		a.recordOverlayEventLocked(parentOpID, "set_times", target, nil, 0, nil)
 	}
