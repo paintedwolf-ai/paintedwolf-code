@@ -681,7 +681,9 @@ func cloneReaderValue(value any) any {
 		if v == nil {
 			return []string(nil)
 		}
-		return append([]string(nil), v...)
+		out := make([]string, len(v))
+		copy(out, v)
+		return out
 	case []map[string]any:
 		if v == nil {
 			return []map[string]any(nil)
