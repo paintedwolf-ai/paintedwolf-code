@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestPopulateWireBlockDigestsCoversDialectsRolesAndExactNumbers(t *testing.T) {
@@ -75,4 +77,36 @@ func TestPopulateWireBlockDigestsCoversDialectsRolesAndExactNumbers(t *testing.T
 			t.Fatalf("9007199254740992 and 9007199254740993 collapsed to identical digest")
 		}
 	})
+}
+
+func TestBuildPromptProvenanceClassifiesBaseAndSuffixedCoverageNotices(t *testing.T) {
+	msgs := []api.Message{
+		{ID: "sys", Role: api.MessageRoleSystem, Content: "Standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+		{ID: "u1", Ord: 1, Role: api.MessageRoleUser, Content: "opener"},
+		{ID: "host-history-coverage:2:4", Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, HostSignalID: "history-omission:2:4", Content: "gap 2..4"},
+		{ID: "u5", Ord: 5, Role: api.MessageRoleUser, Content: "older intent"},
+		{ID: "host-history-coverage", Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, HostSignalID: "history-omission:6:19", Content: "gap 6..19"},
+		{ID: "host-history-coverage:bogus", Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "not a valid interval"},
+		{ID: "a20", Ord: 20, Role: api.MessageRoleAssistant, Content: "tail", PromptCacheBreakpoint: api.PromptCacheTierHistory},
+	}
+	prov := BuildPromptProvenance(msgs, nil, "s1", "coordinator", "gen:0")
+	if prov == nil || len(prov.Sources) != len(msgs) {
+		t.Fatalf("unexpected provenance: %+v", prov)
+	}
+	byID := make(map[string]PromptSourceEntry, len(prov.Sources))
+	for _, src := range prov.Sources {
+		if _, dup := byID[src.SourceID]; dup {
+			t.Fatalf("duplicate SourceID %q", src.SourceID)
+		}
+		byID[src.SourceID] = src
+	}
+	for _, wantNotice := range []string{"history:host-history-coverage:2:4", "history:host-history-coverage"} {
+		src, ok := byID[wantNotice]
+		if !ok || src.RowKind != "omission_notice" {
+			t.Fatalf("expected %s to classify as omission_notice, got ok=%v src=%+v", wantNotice, ok, src)
+		}
+	}
+	if bogus := byID["history:host-history-coverage:bogus"]; bogus.RowKind == "omission_notice" {
+		t.Fatalf("malformed notice ID must not classify as omission_notice: %+v", bogus)
+	}
 }
