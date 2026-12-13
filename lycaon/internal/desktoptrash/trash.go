@@ -90,7 +90,9 @@ func MoveTo(ctx context.Context, path string, dest Destination) (Receipt, error)
 		return receipt, moveErr
 	}
 	identity, identityErr := fspath.EntryIdentity(receipt.Path)
+	metadata := receipt.Metadata
 	receipt = NewReceipt(receipt.Path, identity)
+	receipt.Metadata = metadata
 	return receipt, errors.Join(moveErr, identityErr)
 }
 
