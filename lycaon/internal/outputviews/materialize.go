@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -74,7 +75,7 @@ func (m *Manager) EnsureSessionViews(ctx context.Context, sessionID, outputDir s
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if m.matchesCachedStat(sessionID, view, outputDir) {
+		if m.matchesCanonicalCached(view, outputDir) {
 			continue
 		}
 		unlock := m.lockView(sessionID, view.RelPath)
@@ -100,16 +101,8 @@ func (m *Manager) EnsureSessionViews(ctx context.Context, sessionID, outputDir s
 }
 
 func (m *Manager) verifyAndRepairLocked(ctx context.Context, view View, outputDir string, alwaysVerifyDigest bool) error {
-	abs := filepath.Join(outputDir, filepath.FromSlash(view.RelPath))
-	info, err := os.Lstat(abs)
-	if err == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0o444 && info.Size() == view.RetainedBytes {
-		if !alwaysVerifyDigest && m.matchesCachedInfo(view.SessionID, view.RelPath, view.BlobSHA256, info) {
-			return nil
-		}
-		if digest, hashErr := hashRegularFile(abs); hashErr == nil && digest == view.BlobSHA256 {
-			m.recordCachedStat(view.SessionID, view.RelPath, view.BlobSHA256, info)
-			return nil
-		}
+	if m.verifyCanonicalResultView(view, outputDir, alwaysVerifyDigest) {
+		return nil
 	}
 
 	if err := m.checkRepairQuota(ctx, view); err != nil {
@@ -166,10 +159,9 @@ func (m *Manager) materializeViewLocked(ctx context.Context, view View, outputDi
 	if err := scratch.PublishResultOutput(outputDir, parsed, reader); err != nil {
 		return fmt.Errorf("%w: %v", ErrOutputViewUnavailable, err)
 	}
-	abs := filepath.Join(outputDir, filepath.FromSlash(view.RelPath))
-	if info, statErr := os.Lstat(abs); statErr == nil {
-		m.recordCachedStat(view.SessionID, view.RelPath, view.BlobSHA256, info)
-	}
+	// Do not enroll the newly materialized file unverified; clear any stale
+	// entry so the next read verifies its canonical digest before caching.
+	m.deleteCachedStat(view.SessionID, view.RelPath)
 	return nil
 }
 
@@ -259,13 +251,49 @@ func (m *Manager) listSessionViews(ctx context.Context, sessionID string) ([]Vie
 	return scanViews(rows)
 }
 
-func (m *Manager) matchesCachedStat(sessionID string, view View, outputDir string) bool {
-	abs := filepath.Join(outputDir, filepath.FromSlash(view.RelPath))
-	info, err := os.Lstat(abs)
+func (m *Manager) matchesCanonicalCached(view View, outputDir string) bool {
+	root, err := fseffect.OpenReadRoot(outputDir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	f, parentID, err := root.OpenCanonicalFile(view.RelPath)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o444 || info.Size() != view.RetainedBytes {
 		return false
 	}
-	return m.matchesCachedInfo(sessionID, view.RelPath, view.BlobSHA256, info)
+	return m.matchesCachedInfo(view.SessionID, view.RelPath, view.BlobSHA256+"|"+parentID, info)
+}
+
+func (m *Manager) verifyCanonicalResultView(view View, outputDir string, alwaysVerifyDigest bool) bool {
+	root, err := fseffect.OpenReadRoot(outputDir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	f, parentID, err := root.OpenCanonicalFile(view.RelPath)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o444 || info.Size() != view.RetainedBytes {
+		return false
+	}
+	cacheKey := view.BlobSHA256 + "|" + parentID
+	if !alwaysVerifyDigest && m.matchesCachedInfo(view.SessionID, view.RelPath, cacheKey, info) {
+		return true
+	}
+	digest, err := hashOpenedRegularFile(f)
+	if err != nil || digest != view.BlobSHA256 {
+		return false
+	}
+	m.recordCachedStat(view.SessionID, view.RelPath, cacheKey, info)
+	return true
 }
 
 func (m *Manager) matchesCachedInfo(sessionID, relPath, sha string, info os.FileInfo) bool {
@@ -303,12 +331,7 @@ func (m *Manager) lockView(sessionID, relPath string) func() {
 	}
 }
 
-func hashRegularFile(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = f.Close() }()
+func hashOpenedRegularFile(f *os.File) (string, error) {
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err

@@ -200,9 +200,9 @@ func (c *commandOutputRecovery) verifyAndRepairFile(ctx context.Context, r *Prog
 	if err := errors.Join(publishErr, body.Reader.Close()); err != nil {
 		return err
 	}
-	if file.Blob.ID != "" {
-		c.recordCanonicalFile(sessionID, outputDir, rel, file)
-	}
+	// Do not enroll the repaired file unverified; clear any stale entry so the
+	// next clean launch verifies its canonical digest before caching.
+	c.statCache().Delete(sessionID, rel)
 	return nil
 }
 
@@ -235,24 +235,6 @@ func (c *commandOutputRecovery) verifyCanonicalFile(sessionID, outputDir, rel st
 	}
 	c.statCache().Record(sessionID, rel, cacheKey, info)
 	return true
-}
-
-func (c *commandOutputRecovery) recordCanonicalFile(sessionID, outputDir, rel string, file invocation.ProgramOutputPublicationFile) {
-	root, err := fseffect.OpenReadRoot(outputDir)
-	if err != nil {
-		return
-	}
-	defer func() { _ = root.Close() }()
-	f, parentID, err := root.OpenCanonicalFile(rel)
-	if err != nil {
-		return
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o444 || info.Size() != file.Blob.Size {
-		return
-	}
-	c.statCache().Record(sessionID, rel, file.Blob.ID+"|"+parentID, info)
 }
 
 func parseCommandOutputRel(rel string) (scratch.CommandOutput, bool) {
