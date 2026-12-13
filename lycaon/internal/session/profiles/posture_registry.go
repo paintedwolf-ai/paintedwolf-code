@@ -17,11 +17,13 @@ import (
 // and its invoke rules; the tool surface comes from the workflow manifest or the
 // session's agent.
 type PostureSpec struct {
-	CommandEffects toolcontract.CommandEffects `yaml:"-"`
-	ID             api.SessionPosture          `yaml:"-"`
-	Description    string                      `yaml:"description"`
-	Rules          []string                    `yaml:"rules"`
-	Label          string                      `yaml:"label"`
+	CommandEffects  toolcontract.CommandEffects `yaml:"-"`
+	ID              api.SessionPosture          `yaml:"-"`
+	RequiresAgent   bool                        `yaml:"requires_agent"`
+	SurfaceTemplate string                      `yaml:"surface_template"`
+	Description     string                      `yaml:"description"`
+	Rules           []string                    `yaml:"rules"`
+	Label           string                      `yaml:"label"`
 }
 
 type posturesFile struct {
@@ -29,10 +31,12 @@ type posturesFile struct {
 }
 
 type postureEntryYAML struct {
-	CommandEffects []toolcontract.CommandEffectClass `yaml:"command_effects"`
-	Description    string                            `yaml:"description"`
-	Rules          []string                          `yaml:"rules"`
-	Label          string                            `yaml:"label"`
+	CommandEffects  []toolcontract.CommandEffectClass `yaml:"command_effects"`
+	RequiresAgent   bool                              `yaml:"requires_agent"`
+	SurfaceTemplate string                            `yaml:"surface_template"`
+	Description     string                            `yaml:"description"`
+	Rules           []string                          `yaml:"rules"`
+	Label           string                            `yaml:"label"`
 }
 
 // PostureRegistry resolves posture id → default rules.
@@ -65,11 +69,13 @@ func LoadPostureRegistry() (*PostureRegistry, error) {
 			return nil, fmt.Errorf("posture %q command effects: %w", id, err)
 		}
 		entries[posture] = PostureSpec{
-			ID:             posture,
-			CommandEffects: effects,
-			Description:    strings.TrimSpace(entry.Description),
-			Rules:          append([]string(nil), entry.Rules...),
-			Label:          strings.TrimSpace(entry.Label),
+			ID:              posture,
+			CommandEffects:  effects,
+			RequiresAgent:   entry.RequiresAgent,
+			SurfaceTemplate: strings.TrimSpace(entry.SurfaceTemplate),
+			Description:     strings.TrimSpace(entry.Description),
+			Rules:           append([]string(nil), entry.Rules...),
+			Label:           strings.TrimSpace(entry.Label),
 		}
 	}
 	for _, p := range sessionposture.AllSessionPostures() {

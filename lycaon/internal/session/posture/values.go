@@ -9,12 +9,7 @@ import (
 
 // AllSessionPostures is the closed posture enum.
 func AllSessionPostures() []api.SessionPosture {
-	return []api.SessionPosture{
-		api.SessionPostureSpec,
-		api.SessionPostureBuild,
-		api.SessionPostureOrchestrate,
-		api.SessionPostureVet,
-	}
+	return api.AllSessionPostureValues()
 }
 
 // Valid reports whether p is a known SessionPosture value.
