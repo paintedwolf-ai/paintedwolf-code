@@ -229,7 +229,7 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 					t.Fatalf("unexpected reject at cap=%d: %+v", maxCap, got.reject)
 				}
 				run := toolInvocation{content: got.content, facts: got.facts}
-				msg := loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, api.ToolCall{ID: "tc-1", Name: "command"}, "asst-1", api.MessageOriginTool, &run)
+				msg := loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, api.ToolCall{ID: "tc-1", Name: "command"}, "asst-1", api.MessageOriginExternal, &run)
 				if !utf8.ValidString(msg.Content) {
 					t.Fatalf("emitted framed content is invalid UTF-8")
 				}
@@ -260,7 +260,7 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 			t.Fatalf("unexpected reject for preframed payload: %+v", got.reject)
 		}
 		run := toolInvocation{content: got.content, facts: got.facts}
-		msg := loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, api.ToolCall{ID: "tc-2", Name: "command"}, "asst-2", api.MessageOriginTool, &run)
+		msg := loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, api.ToolCall{ID: "tc-2", Name: "command"}, "asst-2", api.MessageOriginExternal, &run)
 		if len(msg.Content) > maxCap {
 			t.Fatalf("reframed emitted content len=%d exceeds cap=%d", len(msg.Content), maxCap)
 		}
@@ -291,7 +291,7 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 	//    (b) unshrinkable structured JSON fails closed with bounded refusal, and
 	//    (c) impossible-to-fit cap propagates an explicit TOOL_RESULT_TOO_LARGE error.
 	t.Run("committed_wire_cap_with_handles_and_impossible_cap", func(t *testing.T) {
-		handle := "ev:00000000-0000-0000-0000-000000000001"
+		handle := "command#1"
 		jsonBody := `{"stdout":"UTF8_SENTINEL ` + strings.Repeat("abc", 120) + `","status":0}`
 		tagged := guidance.PrependHandleTag(jsonBody, handle) + "\n\nSpilled to `tool-output/x.txt`\nCode: TOOL_OUTPUT_TRUNCATED"
 
@@ -320,7 +320,7 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 			t.Fatalf("near-cap fit lost truncation code: %q", msgFit.Content)
 		}
 		// Extract the JSON body between handle tag and banner and verify valid JSON + stdout.
-		afterTag := strings.TrimPrefix(msgFit.Content, guidance.PrependHandleTag("", handle))
+		afterTag := strings.TrimSpace(strings.TrimPrefix(msgFit.Content, "["+handle+"]"))
 		sep := strings.LastIndex(afterTag, "\n\n")
 		if sep <= 0 {
 			t.Fatalf("expected structured JSON body before banner: %q", msgFit.Content)

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	storepkg "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -463,14 +464,19 @@ func messageCarriesStorageSecret(msg api.Message) bool {
 func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *testing.T) {
 	sess := &api.Session{ID: "s-transient-cap", ProjectID: "p-transient-cap"}
 	longRawSecret := storageBoundarySecret + strings.Repeat("SECRET_PAD_", 18) // ~220 bytes longer than placeholder
-	redactor := func(_ context.Context, text string) (string, *api.HostSecretRedaction) {
-		if !strings.Contains(text, longRawSecret) {
-			return text, nil
+	redactor := func(_ context.Context, msg api.Message) (api.Message, bool) {
+		out := msg
+		out.Content = strings.ReplaceAll(msg.Content, longRawSecret, "[REDACTED]")
+		if msg.ToolResult != nil {
+			clone := *msg.ToolResult
+			clone.Content = strings.ReplaceAll(msg.ToolResult.Content, longRawSecret, "[REDACTED]")
+			out.ToolResult = &clone
 		}
-		return strings.ReplaceAll(text, longRawSecret, "[REDACTED]"), &api.HostSecretRedaction{
-			Kind:  "secret",
-			Count: 1,
+		changed := out.Content != msg.Content || (out.ToolResult != nil && msg.ToolResult != nil && out.ToolResult.Content != msg.ToolResult.Content)
+		if changed {
+			out.HostSecretRedaction = api.NewHostSecretRedactionMeta([]api.RedactedSpan{{Field: "content", Start: 0, Length: 10, Kind: api.RedactionKindSecret}})
 		}
+		return out, changed
 	}
 
 	buildTestLoop := func(maxBytes int, appended *[]api.Message) *PromptLoop {
@@ -481,7 +487,7 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 				},
 			},
 			Projection: ProjectionDeps{
-				RedactForStorage: redactor,
+				RedactMessageForStorage: redactor,
 				AppendMessages: func(_ context.Context, _ string, msgs ...api.Message) error {
 					*appended = append(*appended, msgs...)
 					return nil
@@ -555,7 +561,9 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 		const capBytes = 140
 		var appended []api.Message
 		loop := buildTestLoop(capBytes, &appended)
-		rawBody := `{"stdout":"` + longRawSecret + `","status":0}`
+		// Unshrinkable metadata exceeds capBytes even after stdout shrinking, so
+		// delivery must fail closed as TOOL_RESULT_TOO_LARGE and never resurrect raw bytes.
+		rawBody := `{"stdout":"` + longRawSecret + `","meta":"` + strings.Repeat("m", 140) + `","status":0}`
 		rawMsg := api.Message{
 			ID:        "tool-reject-cap",
 			Role:      api.MessageRoleTool,

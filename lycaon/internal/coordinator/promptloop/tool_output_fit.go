@@ -230,7 +230,7 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 			// Account for the evidence handle tag prepended during commit enrichment
 			// so the initial fit reserves exact handle + projection overhead cleanly.
 			if candidate.captures.commandProgram != nil || (sess != nil && toolEvidenceEligible(candidate, tc.Name, tc.Args)) {
-				sampleHandle := "ev:" + uuid.Nil.String()
+				sampleHandle := "command#9999"
 				tagged := guidance.PrependHandleTag(probeMsg.Content, sampleHandle)
 				probeMsg.Content = tagged
 				probeMsg.ToolResult.Content = tagged
@@ -280,6 +280,19 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
 	}
 	if effectiveMaxBytes <= 0 {
+		return nil
+	}
+	// An already-refused TOOL_RESULT_TOO_LARGE delivery from fitToolOutputToProjectedWire
+	// must stay bounded in stored content without aborting the prompt loop when
+	// mandatory host invocation receipt metadata alone exceeds a tiny cap.
+	if stored.ToolResult != nil &&
+		stored.ToolResult.Outcome == api.ToolResultOutcomeRejected &&
+		strings.Contains(strings.Join(stored.ToolResult.Codes, ","), tooloutput.ToolResultTooLargeCode) {
+		if toolWireProjectionBytes(*stored) > effectiveMaxBytes && len(stored.Content) > effectiveMaxBytes {
+			bounded := fitCompactTruncationIndicator(tooloutput.ToolResultTooLargeCode, effectiveMaxBytes)
+			stored.Content = bounded
+			stored.ToolResult.Content = bounded
+		}
 		return nil
 	}
 	for pass := 0; pass < 3; pass++ {
