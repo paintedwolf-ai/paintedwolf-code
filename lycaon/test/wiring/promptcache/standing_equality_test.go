@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/spawn"
+	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/prompttest"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -52,8 +53,11 @@ func standingEqModuleRoot(t *testing.T) string {
 	return filepath.Join(filepath.Dir(file), "..", "..", "..")
 }
 
+var standingEqAnchorOnce sync.Once
+
 func newStandingEqAssemblyEngine(t *testing.T, loaded func(string) map[string]bool) *assembly.AssemblyEngine {
 	t.Helper()
+	standingEqAnchorOnce.Do(setupanchor.Install)
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: standingEqModuleRoot(t)})
 	rootsFn := func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
 		if sess == nil || strings.TrimSpace(sess.WorkspacePath) == "" {
