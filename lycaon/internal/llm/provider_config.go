@@ -86,7 +86,7 @@ type ProviderEntry struct {
 	ToolCallRejections providerprofile.ToolCallRejectionPolicy `yaml:"-"`
 	// ModelIDNamespace declares the provider's model ID prefix form, stripped
 	// before model rule lookup. Shipped kinds declare this in provider-kinds.yaml.
-	ModelIDNamespace modelinfo.ModelIDNamespace `yaml:"model_id_namespace,omitempty"`
+	ModelIDNamespace providerkind.ModelIDNamespace `yaml:"model_id_namespace,omitempty"`
 	// ModelIDNamespaceSet reports whether YAML explicitly specified model_id_namespace
 	// (including explicit "none"). It is never serialized.
 	ModelIDNamespaceSet bool `yaml:"-"`
@@ -198,7 +198,7 @@ func decodeProviderConfig(data []byte) (ProviderConfig, error) {
 	for i := range cfg.Providers {
 		provider := &cfg.Providers[i]
 		rawNS := strings.TrimSpace(string(provider.ModelIDNamespace))
-		ns, ok := modelinfo.ParseModelIDNamespace(rawNS)
+		ns, ok := providerkind.ParseModelIDNamespace(rawNS)
 		if !ok {
 			return ProviderConfig{}, fmt.Errorf("provider %q: unknown model_id_namespace %q", provider.ID, provider.ModelIDNamespace)
 		}

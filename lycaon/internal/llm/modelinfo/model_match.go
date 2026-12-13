@@ -9,53 +9,26 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
 )
 
-// ModelIDNamespace names the declared prefix form a provider kind prepends to
-// model IDs, stripped before catalog rule lookup.
-type ModelIDNamespace = providerkind.ModelIDNamespace
-
-const (
-	// ModelIDNamespaceNone means model IDs carry no provider namespace prefix.
-	ModelIDNamespaceNone = providerkind.ModelIDNamespaceNone
-	// ModelIDNamespaceFireworksAccount strips accounts/<account>/models/<model>
-	// and accounts/<account>/routers/<model>.
-	ModelIDNamespaceFireworksAccount = providerkind.ModelIDNamespaceFireworksAccount
-	// ModelIDNamespaceCloudflareScoped strips @cf/<vendor>/<model> and @hf/<vendor>/<model>.
-	ModelIDNamespaceCloudflareScoped = providerkind.ModelIDNamespaceCloudflareScoped
-	// ModelIDNamespaceVendorSlash strips <vendor>/<model>.
-	ModelIDNamespaceVendorSlash = providerkind.ModelIDNamespaceVendorSlash
-	// ModelIDNamespaceBedrockProfile strips optional <geo>.<vendor>.<model> and <vendor>.<model>.
-	ModelIDNamespaceBedrockProfile = providerkind.ModelIDNamespaceBedrockProfile
-)
-
-// declaredModelIDNamespaces lists every non-empty namespace form supported by
-// the provider kind catalog.
-var declaredModelIDNamespaces = []ModelIDNamespace{
-	ModelIDNamespaceFireworksAccount,
-	ModelIDNamespaceCloudflareScoped,
-	ModelIDNamespaceVendorSlash,
-	ModelIDNamespaceBedrockProfile,
+// DeclaredModelIDNamespaces returns the non-empty namespace forms supported
+// by the provider kind catalog.
+func DeclaredModelIDNamespaces() []providerkind.ModelIDNamespace {
+	return []providerkind.ModelIDNamespace{
+		providerkind.ModelIDNamespaceFireworksAccount,
+		providerkind.ModelIDNamespaceCloudflareScoped,
+		providerkind.ModelIDNamespaceVendorSlash,
+		providerkind.ModelIDNamespaceBedrockProfile,
+	}
 }
 
-// DeclaredModelIDNamespaces returns a copy of every non-empty namespace form
-// supported by the provider kind catalog.
-func DeclaredModelIDNamespaces() []ModelIDNamespace {
-	return slices.Clone(declaredModelIDNamespaces)
-}
-
-// ParseModelIDNamespace parses a declared model_id_namespace value.
-func ParseModelIDNamespace(raw string) (ModelIDNamespace, bool) {
-	return providerkind.ParseModelIDNamespace(raw)
-}
-
-var activeModelIDNamespaces atomic.Pointer[[]ModelIDNamespace]
+var activeModelIDNamespaces atomic.Pointer[[]providerkind.ModelIDNamespace]
 
 // SetModelIDNamespaces installs the unique non-empty namespace forms declared
 // by the active provider kind catalog. An empty list resets to the declared
 // default set.
-func SetModelIDNamespaces(namespaces []ModelIDNamespace) {
-	var unique []ModelIDNamespace
+func SetModelIDNamespaces(namespaces []providerkind.ModelIDNamespace) {
+	var unique []providerkind.ModelIDNamespace
 	for _, ns := range namespaces {
-		if ns == ModelIDNamespaceNone || slices.Contains(unique, ns) {
+		if ns == providerkind.ModelIDNamespaceNone || slices.Contains(unique, ns) {
 			continue
 		}
 		unique = append(unique, ns)
@@ -70,7 +43,7 @@ func SetModelIDNamespaces(namespaces []ModelIDNamespace) {
 // ActiveModelIDNamespaces returns a copy of the active provider namespace
 // forms, defaulting to DeclaredModelIDNamespaces when no catalog has installed
 // a set.
-func ActiveModelIDNamespaces() []ModelIDNamespace {
+func ActiveModelIDNamespaces() []providerkind.ModelIDNamespace {
 	if p := activeModelIDNamespaces.Load(); p != nil {
 		return slices.Clone(*p)
 	}
@@ -89,13 +62,13 @@ var bedrockVendorPrefixes = []string{
 
 // StripModelIDNamespace returns the normalized model ID forms produced by
 // stripping ns from modelID, in order from most-specific to bare ID.
-func StripModelIDNamespace(ns ModelIDNamespace, modelID string) []string {
+func StripModelIDNamespace(ns providerkind.ModelIDNamespace, modelID string) []string {
 	id := strings.ToLower(strings.TrimSpace(modelID))
 	if id == "" {
 		return nil
 	}
 	switch ns {
-	case ModelIDNamespaceFireworksAccount:
+	case providerkind.ModelIDNamespaceFireworksAccount:
 		rest, ok := strings.CutPrefix(id, "accounts/")
 		if !ok {
 			return nil
@@ -107,7 +80,7 @@ func StripModelIDNamespace(ns ModelIDNamespace, modelID string) []string {
 			}
 		}
 		return nil
-	case ModelIDNamespaceCloudflareScoped:
+	case providerkind.ModelIDNamespaceCloudflareScoped:
 		var rest string
 		var ok bool
 		if rest, ok = strings.CutPrefix(id, "@cf/"); !ok {
@@ -121,13 +94,13 @@ func StripModelIDNamespace(ns ModelIDNamespace, modelID string) []string {
 			return nil
 		}
 		return []string{model}
-	case ModelIDNamespaceVendorSlash:
+	case providerkind.ModelIDNamespaceVendorSlash:
 		vendor, model, ok := strings.Cut(id, "/")
 		if !ok || vendor == "" || model == "" || strings.HasPrefix(vendor, "@") || strings.Contains(model, "/") {
 			return nil
 		}
 		return []string{model}
-	case ModelIDNamespaceBedrockProfile:
+	case providerkind.ModelIDNamespaceBedrockProfile:
 		var out []string
 		cur := id
 		for _, geo := range bedrockGeoPrefixes {
@@ -151,9 +124,9 @@ func StripModelIDNamespace(ns ModelIDNamespace, modelID string) []string {
 
 // NamespaceLookupCandidatesFor returns the normalized lookup forms for modelID
 // under one known provider namespace: the raw normalized ID followed by any
-// forms stripped by ns. ModelIDNamespaceNone returns only the raw normalized ID
+// forms stripped by ns. providerkind.ModelIDNamespaceNone returns only the raw normalized ID
 // and never strips another provider's namespace.
-func NamespaceLookupCandidatesFor(ns ModelIDNamespace, modelID string) []string {
+func NamespaceLookupCandidatesFor(ns providerkind.ModelIDNamespace, modelID string) []string {
 	id := strings.ToLower(strings.TrimSpace(modelID))
 	if id == "" {
 		return nil
@@ -243,9 +216,9 @@ func ValidateModelRuleSet(tableName string, specs []ModelIDRuleSpec) error {
 }
 
 // MatchModelRuleFor resolves modelID under a known provider namespace (where
-// ModelIDNamespaceNone never strips another provider's namespace).
+// providerkind.ModelIDNamespaceNone never strips another provider's namespace).
 func MatchModelRuleFor[T any](
-	ns ModelIDNamespace,
+	ns providerkind.ModelIDNamespace,
 	modelID string,
 	rules []T,
 	specOf func(T) (models, prefixes []string, eligible bool),

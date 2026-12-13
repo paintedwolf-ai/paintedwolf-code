@@ -10,6 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -137,8 +138,8 @@ type PromptCachePolicy struct {
 	Profile string `yaml:"-"`
 	// ModelIDNamespace is the provider kind's declared model ID prefix form,
 	// stamped on load so ForModel strips only this provider's namespace.
-	ModelIDNamespace modelinfo.ModelIDNamespace `yaml:"-"`
-	Mode             PromptCacheStyle           `yaml:"mode"`
+	ModelIDNamespace providerkind.ModelIDNamespace `yaml:"-"`
+	Mode             PromptCacheStyle              `yaml:"mode"`
 	// SessionKey sends the session id as prompt_cache_key.
 	SessionKey bool `yaml:"session_key,omitempty"`
 	// AffinityHeader carries the session id so requests reach the replica

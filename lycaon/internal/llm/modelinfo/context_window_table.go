@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/tokenest"
 )
 
@@ -92,7 +93,7 @@ func ValidateModelContextWindows(rules []ModelContextWindowRule) error {
 
 // LookupFor returns the resolved rule's context_window for modelID under a
 // known provider namespace (exact ID, else longest declared prefix).
-func (w ModelContextWindows) LookupFor(ns ModelIDNamespace, modelID string) (int, bool) {
+func (w ModelContextWindows) LookupFor(ns providerkind.ModelIDNamespace, modelID string) (int, bool) {
 	rule, ok := MatchModelRuleFor(ns, modelID, w.Windows, func(r ModelContextWindowRule) ([]string, []string, bool) {
 		return r.Models, r.Prefixes, true
 	})
@@ -115,7 +116,7 @@ func (w ModelContextWindows) Lookup(modelID string) (int, bool) {
 
 // TextEncodingFor returns a declared ordinary-text encoding under a known
 // provider namespace, or an empty estimate fallback.
-func (w ModelContextWindows) TextEncodingFor(ns ModelIDNamespace, modelID string) string {
+func (w ModelContextWindows) TextEncodingFor(ns providerkind.ModelIDNamespace, modelID string) string {
 	rule, ok := MatchModelRuleFor(ns, modelID, w.Windows, func(r ModelContextWindowRule) ([]string, []string, bool) {
 		return r.Models, r.Prefixes, true
 	})

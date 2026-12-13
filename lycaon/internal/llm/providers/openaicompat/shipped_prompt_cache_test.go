@@ -6,7 +6,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 )
 
@@ -40,7 +40,7 @@ func shippedPromptCache(t *testing.T, kind string) providerprofile.PromptCachePo
 		if p.Kind == kind {
 			policy := catalog.Profiles[p.Profile]
 			policy.Profile = p.Profile
-			if ns, ok := modelinfo.ParseModelIDNamespace(p.Namespace); ok {
+			if ns, ok := providerkind.ParseModelIDNamespace(p.Namespace); ok {
 				policy.ModelIDNamespace = ns
 			}
 			return policy

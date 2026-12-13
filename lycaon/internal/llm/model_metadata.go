@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -89,7 +90,7 @@ func ValidateCutoffRules(rules []CutoffRule) error {
 // ResolveModelCutoffFor returns the knowledge-cutoff month ("YYYY-MM") for a
 // model id under a known provider namespace (exact ID, else longest declared
 // prefix), or "" when no rule matches.
-func ResolveModelCutoffFor(ns modelinfo.ModelIDNamespace, model string) string {
+func ResolveModelCutoffFor(ns providerkind.ModelIDNamespace, model string) string {
 	rule, ok := modelinfo.MatchModelRuleFor(ns, model, activeModelCutoffRules(), func(r CutoffRule) ([]string, []string, bool) {
 		return r.Models, r.Prefixes, true
 	})

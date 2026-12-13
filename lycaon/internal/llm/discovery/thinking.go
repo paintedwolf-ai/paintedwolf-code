@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 )
 
 type openRouterThinking struct {
@@ -40,7 +41,7 @@ func (r *openRouterThinking) capabilities(model string) *modelinfo.ThinkingCapab
 		c.DefaultEffort = ""
 	}
 	if r.SupportsMaxTokens {
-		if rule, ok := modelinfo.MatchThinkingRuleFor(modelinfo.ModelIDNamespaceVendorSlash, model); ok && rule.Controls != nil && rule.Controls.Budget != nil {
+		if rule, ok := modelinfo.MatchThinkingRuleFor(providerkind.ModelIDNamespaceVendorSlash, model); ok && rule.Controls != nil && rule.Controls.Budget != nil {
 			budget := *rule.Controls.Budget
 			c.Budget = &budget
 		}

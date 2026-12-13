@@ -2,6 +2,7 @@ package modelcall
 
 import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 )
 
@@ -123,7 +124,7 @@ func ResolveThinkingCapabilities(profile providerprofile.Profile, entry modelinf
 }
 
 // Explicit declarations outrank capability evidence and family defaults.
-func thinkingDeclaration(ns modelinfo.ModelIDNamespace, entry modelinfo.Entry, model string) (*modelinfo.ThinkingCapabilities, string) {
+func thinkingDeclaration(ns providerkind.ModelIDNamespace, entry modelinfo.Entry, model string) (*modelinfo.ThinkingCapabilities, string) {
 	if entry.Thinking != nil {
 		return entry.Thinking, "provider-config"
 	}

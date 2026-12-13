@@ -2,6 +2,7 @@ package modelinfo
 
 import (
 	"fmt"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -175,7 +176,7 @@ var DefaultReasoningMarkers = ReasoningMarkers{Open: "<think>", Close: "</think>
 // ReasoningMarkersFor returns the tags to read from model's content channel
 // under a known provider namespace: the matching rule's own when it declares
 // some, otherwise the default.
-func ReasoningMarkersFor(ns ModelIDNamespace, model string) ReasoningMarkers {
+func ReasoningMarkersFor(ns providerkind.ModelIDNamespace, model string) ReasoningMarkers {
 	if rule, ok := MatchThinkingRuleFor(ns, model); ok && rule.ReasoningMarkers != nil {
 		return *rule.ReasoningMarkers
 	}
@@ -279,7 +280,7 @@ func ParseContinuationPolicy(s string) (ContinuationPolicy, bool) {
 
 // ResolveContinuationPolicyFor resolves the continuation policy under a known
 // provider namespace.
-func ResolveContinuationPolicyFor(ns ModelIDNamespace, model string) ContinuationPolicy {
+func ResolveContinuationPolicyFor(ns providerkind.ModelIDNamespace, model string) ContinuationPolicy {
 	if rule, ok := MatchThinkingRuleFor(ns, model); ok {
 		if policy, ok := ParseContinuationPolicy(rule.ContinuationPolicy); ok {
 			return policy
@@ -324,13 +325,13 @@ func ParseThinkStyle(s string) (ThinkStyle, bool) {
 
 // MatchThinkingRuleFor resolves model against active thinking rules under a
 // known provider namespace.
-func MatchThinkingRuleFor(ns ModelIDNamespace, model string) (ThinkingRule, bool) {
+func MatchThinkingRuleFor(ns providerkind.ModelIDNamespace, model string) (ThinkingRule, bool) {
 	return MatchThinkingRuleInFor(ns, model, ActiveThinkingRules())
 }
 
 // MatchThinkingRuleInFor resolves model against rules under a known provider
 // namespace using exact-ID then longest-prefix matching.
-func MatchThinkingRuleInFor(ns ModelIDNamespace, model string, rules []ThinkingRule) (ThinkingRule, bool) {
+func MatchThinkingRuleInFor(ns providerkind.ModelIDNamespace, model string, rules []ThinkingRule) (ThinkingRule, bool) {
 	return MatchModelRuleFor(ns, model, rules, func(r ThinkingRule) ([]string, []string, bool) {
 		return r.Models, r.Prefixes, true
 	})

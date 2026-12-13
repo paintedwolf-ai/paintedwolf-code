@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 )
 
 // ContextLengthLookup returns a model's usable context window from a merged
@@ -17,19 +18,20 @@ type ContextLengthLookup interface {
 // ProviderNamespaceLookup optionally reports the declared model_id_namespace
 // for a provider ID so ResolveTrueWindow strips only that provider's namespace.
 type ProviderNamespaceLookup interface {
-	ProviderNamespace(provider string) (modelinfo.ModelIDNamespace, bool)
+	ProviderNamespace(provider string) (providerkind.ModelIDNamespace, bool)
 }
 
-func providerNamespace(provider string, lookup ContextLengthLookup) (modelinfo.ModelIDNamespace, bool) {
+func providerNamespace(provider string, lookup ContextLengthLookup) (providerkind.ModelIDNamespace, bool) {
 	provider = strings.TrimSpace(provider)
 	if provider == "" || lookup == nil {
-		return modelinfo.ModelIDNamespaceNone, false
+		return providerkind.ModelIDNamespaceNone, false
 	}
 	if nl, ok := lookup.(ProviderNamespaceLookup); ok {
 		return nl.ProviderNamespace(provider)
 	}
-	return modelinfo.ModelIDNamespaceNone, false
+	return providerkind.ModelIDNamespaceNone, false
 }
+
 // Resolve source labels for ResolveTrueWindow.
 const (
 	WindowResolveExplicit   = "explicit"

@@ -191,15 +191,15 @@ func TestResolveModelThinkingExactAndLongestPrefixWins(t *testing.T) {
 	}
 }
 
-func wrapWithNamespace(ns modelinfo.ModelIDNamespace, id string) string {
+func wrapWithNamespace(ns providerkind.ModelIDNamespace, id string) string {
 	switch ns {
-	case modelinfo.ModelIDNamespaceFireworksAccount:
+	case providerkind.ModelIDNamespaceFireworksAccount:
 		return "accounts/fireworks/models/" + id
-	case modelinfo.ModelIDNamespaceCloudflareScoped:
+	case providerkind.ModelIDNamespaceCloudflareScoped:
 		return "@cf/vendor/" + id
-	case modelinfo.ModelIDNamespaceVendorSlash:
+	case providerkind.ModelIDNamespaceVendorSlash:
 		return "vendor/" + id
-	case modelinfo.ModelIDNamespaceBedrockProfile:
+	case providerkind.ModelIDNamespaceBedrockProfile:
 		if strings.HasPrefix(id, "anthropic.") || strings.HasPrefix(id, "amazon.") {
 			return "us." + id
 		}
@@ -280,9 +280,9 @@ func TestShippedRuleTablesCartesianResolutionAndOrderIndependence(t *testing.T) 
 	// 2. model_prompt_cache: exact, else longest prefix, else profile default; order-independent.
 	revCache := slices.Clone(cfg.ModelPromptCache)
 	slices.Reverse(revCache)
-	profileNamespace := make(map[string]modelinfo.ModelIDNamespace)
+	profileNamespace := make(map[string]providerkind.ModelIDNamespace)
 	for _, p := range cfg.Providers {
-		if p.PromptCacheProfile != "" && p.ModelIDNamespace != modelinfo.ModelIDNamespaceNone {
+		if p.PromptCacheProfile != "" && p.ModelIDNamespace != providerkind.ModelIDNamespaceNone {
 			profileNamespace[p.PromptCacheProfile] = p.ModelIDNamespace
 		}
 	}
@@ -395,14 +395,14 @@ func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
 	// 2. Prompt cache: OpenAI policy (ModelIDNamespaceNone) does not strip vendor/ for gpt-5.6-sol.
 	openaiCache := cfg.PromptCacheProfiles["openai"]
 	openaiCache.Profile = "openai"
-	openaiCache.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
+	openaiCache.ModelIDNamespace = providerkind.ModelIDNamespaceNone
 	if got := openaiCache.ForModel("openai/gpt-5.6-sol"); got.Marker != providerprofile.PromptCacheMarkerNone {
 		t.Fatalf("OpenAI prompt cache stripped foreign vendor prefix: %+v", got)
 	}
 
 	// 3. Cutoff: ModelIDNamespaceNone does not strip foreign namespaces.
 	for _, id := range foreignIDs {
-		if got := ResolveModelCutoffFor(modelinfo.ModelIDNamespaceNone, id); got != "" {
+		if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, id); got != "" {
 			t.Fatalf("none namespace matched cutoff %q for foreign ID %q", got, id)
 		}
 	}
@@ -415,8 +415,8 @@ func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
 			"fireworks-1":   &captureProvider{id: "fireworks-1"},
 		},
 		Entries: map[string]CatalogEntry{
-			"openai-direct": {ID: "openai-direct", Kind: "openai", PromptCache: providerprofile.PromptCachePolicy{ModelIDNamespace: modelinfo.ModelIDNamespaceNone}},
-			"fireworks-1":   {ID: "fireworks-1", Kind: "fireworks", PromptCache: providerprofile.PromptCachePolicy{ModelIDNamespace: modelinfo.ModelIDNamespaceFireworksAccount}},
+			"openai-direct": {ID: "openai-direct", Kind: "openai", PromptCache: providerprofile.PromptCachePolicy{ModelIDNamespace: providerkind.ModelIDNamespaceNone}},
+			"fireworks-1":   {ID: "fireworks-1", Kind: "fireworks", PromptCache: providerprofile.PromptCachePolicy{ModelIDNamespace: providerkind.ModelIDNamespaceFireworksAccount}},
 		},
 	}))
 	win, src := ResolveTrueWindow(ModelPolicy{Coordinator: ModelRef{ProviderID: "openai-direct", Model: "accounts/fireworks/models/kimi-k2p7-code"}}, reg, windows, compaction.DefaultCompactionConfig())
@@ -432,7 +432,7 @@ func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
 	if _, ok := modelinfo.MatchThinkingRule("accounts/fireworks/models/kimi-k2p7-code"); !ok {
 		t.Fatal("model-only thinking fallback failed to strip declared fireworks namespace")
 	}
-	if got := ResolveModelCutoffFor(modelinfo.ModelIDNamespaceVendorSlash, "anthropic/claude-sonnet-4-6"); got != "2025-09" {
+	if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceVendorSlash, "anthropic/claude-sonnet-4-6"); got != "2025-09" {
 		t.Fatalf("vendor_slash cutoff = %q, want 2025-09", got)
 	}
 	if n, ok := windows.Lookup("accounts/fireworks/models/kimi-k2p7-code"); !ok || n != 262144 {
@@ -547,10 +547,10 @@ model_prompt_cache:
 	if got, ok := modelinfo.MatchThinkingRule("kept-local-model"); !ok || got.Style != string(modelinfo.ThinkStyleBooleanThink) {
 		t.Fatalf("kept local thinking rule = (%+v, %v)", got, ok)
 	}
-	if got := ResolveModelCutoffFor(modelinfo.ModelIDNamespaceNone, "legacy-cutoff"); got != "" {
+	if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "legacy-cutoff"); got != "" {
 		t.Fatalf("skipped legacy cutoff rule matched: %q", got)
 	}
-	if got := ResolveModelCutoffFor(modelinfo.ModelIDNamespaceNone, "kept-cutoff-model"); got != "2026-02" {
+	if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "kept-cutoff-model"); got != "2026-02" {
 		t.Fatalf("kept local cutoff rule = %q, want 2026-02", got)
 	}
 	if got := openaiPolicy.ForModel("legacy-cache"); got.Mode != providerprofile.PromptCacheAutomaticPrefix {
@@ -621,12 +621,12 @@ func TestAuthoritativeModelIDNamespaceAcrossKindsAndWindowPrecedence(t *testing.
 	cat, err := NewProviderCatalogAt(localPath)
 	testutil.FailErr(t, "load catalog", err)
 
-	wantNS := map[string]modelinfo.ModelIDNamespace{
-		"openai-1":       modelinfo.ModelIDNamespaceNone,
-		"compat-default": modelinfo.ModelIDNamespaceVendorSlash,
-		"compat-none":    modelinfo.ModelIDNamespaceNone,
-		"litellm-1":      modelinfo.ModelIDNamespaceVendorSlash,
-		"ollama-1":       modelinfo.ModelIDNamespaceNone,
+	wantNS := map[string]providerkind.ModelIDNamespace{
+		"openai-1":       providerkind.ModelIDNamespaceNone,
+		"compat-default": providerkind.ModelIDNamespaceVendorSlash,
+		"compat-none":    providerkind.ModelIDNamespaceNone,
+		"litellm-1":      providerkind.ModelIDNamespaceVendorSlash,
+		"ollama-1":       providerkind.ModelIDNamespaceNone,
 	}
 	providers := make(map[string]modelcall.Provider, len(wantNS))
 	entries := make(map[string]CatalogEntry, len(wantNS))

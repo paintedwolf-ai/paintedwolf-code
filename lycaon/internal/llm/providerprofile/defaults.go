@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/discovery"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 )
 
 // OpenAIReasoningEffortOff is the OpenAI wire value that disables reasoning.
@@ -41,14 +42,14 @@ func OpenAI() Profile {
 		// Chat-completions tool messages take text parts only.
 		ToolResultImages:         ToolResultImagesUserTurn,
 		OmitToolsWhenNotCallable: true,
-		ModelIDNamespace:         modelinfo.ModelIDNamespaceVendorSlash,
+		ModelIDNamespace:         providerkind.ModelIDNamespaceVendorSlash,
 	}
 }
 
 func OpenAIVendor() Profile {
 	profile := OpenAI()
 	profile.ReasoningEffortOff = OpenAIReasoningEffortOff
-	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
+	profile.ModelIDNamespace = providerkind.ModelIDNamespaceNone
 	return profile
 }
 
@@ -73,7 +74,7 @@ func Fireworks() Profile {
 	profile := OpenAI()
 	profile.ReasoningEffortOff = OpenAIReasoningEffortOff
 	profile.Discovery = DiscoveryFireworks
-	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceFireworksAccount
+	profile.ModelIDNamespace = providerkind.ModelIDNamespaceFireworksAccount
 	// Fireworks tool messages accept image parts.
 	profile.ToolResultImages = ToolResultImagesInline
 	profile.OmitToolsWhenNotCallable = true
@@ -84,7 +85,7 @@ func DeepInfra() Profile {
 	profile := OpenAI()
 	profile.ReasoningEffortOff = OpenAIReasoningEffortOff
 	profile.ReasoningWire = ReasoningWireContent
-	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceVendorSlash
+	profile.ModelIDNamespace = providerkind.ModelIDNamespaceVendorSlash
 	return profile
 }
 
@@ -92,7 +93,7 @@ func Together() Profile {
 	profile := OpenAI()
 	profile.SystemPreambleOnly = true
 	profile.DiscoveryProfile = discovery.TogetherProfile()
-	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceVendorSlash
+	profile.ModelIDNamespace = providerkind.ModelIDNamespaceVendorSlash
 	// Hybrid models use an on/off object; effort-based models keep their levels.
 	profile.Thinking = modelinfo.ThinkStyleReasoningToggle
 	profile.ThinkingStyles = []modelinfo.ThinkStyle{modelinfo.ThinkStyleEffortLevels}
@@ -105,14 +106,14 @@ func Gemini() Profile {
 	profile.GoogleThoughtSignatures = true
 	profile.SystemPreambleOnly = true
 	profile.Discovery = DiscoveryGemini
-	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
+	profile.ModelIDNamespace = providerkind.ModelIDNamespaceNone
 	return profile
 }
 
 func CloudflareWorkersAI() Profile {
 	profile := OpenAI()
 	profile.Discovery = DiscoveryCloudflareWorkersAI
-	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceCloudflareScoped
+	profile.ModelIDNamespace = providerkind.ModelIDNamespaceCloudflareScoped
 	return profile
 }
 
@@ -120,7 +121,7 @@ func Scaleway() Profile {
 	profile := OpenAI()
 	profile.ReasoningEffortOff = OpenAIReasoningEffortOff
 	profile.ReasoningWire = ReasoningWireContent
-	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
+	profile.ModelIDNamespace = providerkind.ModelIDNamespaceNone
 	return profile
 }
 
@@ -128,20 +129,20 @@ func Mistral() Profile {
 	profile := OpenAI()
 	profile.DiscoveryProfile = discovery.MistralProfile()
 	profile.ToolCallID = ToolCallIDAlphanumeric9
-	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
+	profile.ModelIDNamespace = providerkind.ModelIDNamespaceNone
 	return profile
 }
 
 func Doubleword() Profile {
 	profile := OpenAIVendor()
-	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceVendorSlash
+	profile.ModelIDNamespace = providerkind.ModelIDNamespaceVendorSlash
 	return profile
 }
 
 func Openrouter() Profile {
 	profile := OpenAI()
 	profile.DiscoveryProfile = discovery.OpenRouterProfile()
-	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceVendorSlash
+	profile.ModelIDNamespace = providerkind.ModelIDNamespaceVendorSlash
 	profile.Thinking = modelinfo.ThinkStyleReasoningObject
 	profile.ThinkingStyles = nil
 	profile.RequireProviderParameters = true
@@ -154,7 +155,7 @@ func Vertex() Profile {
 	profile := OpenAI()
 	profile.SystemPreambleOnly = true
 	profile.Discovery = DiscoveryVertex
-	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
+	profile.ModelIDNamespace = providerkind.ModelIDNamespaceNone
 	return profile
 }
 
@@ -181,21 +182,21 @@ func Azure() Profile {
 func Lmstudio() Profile {
 	profile := OpenAI()
 	profile.Discovery = DiscoveryLMStudio
-	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
+	profile.ModelIDNamespace = providerkind.ModelIDNamespaceNone
 	return LocalInference(profile)
 }
 
 func Omlx() Profile {
 	profile := OpenAI()
 	profile.Discovery = DiscoveryOMLX
-	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceNone
+	profile.ModelIDNamespace = providerkind.ModelIDNamespaceNone
 	return LocalInference(profile)
 }
 
 func Litellm() Profile {
 	profile := OpenAI()
 	profile.Discovery = DiscoveryLiteLLM
-	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceVendorSlash
+	profile.ModelIDNamespace = providerkind.ModelIDNamespaceVendorSlash
 	return LocalInference(profile)
 }
 

@@ -4,40 +4,42 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 )
 
 func TestParseAndStripModelIDNamespace(t *testing.T) {
 	for _, raw := range []string{"", "none", "fireworks_account", "cloudflare_scoped", "vendor_slash", "bedrock_profile"} {
-		if _, ok := ParseModelIDNamespace(raw); !ok {
-			t.Fatalf("ParseModelIDNamespace(%q) failed", raw)
+		if _, ok := providerkind.ParseModelIDNamespace(raw); !ok {
+			t.Fatalf("providerkind.ParseModelIDNamespace(%q) failed", raw)
 		}
 	}
-	if _, ok := ParseModelIDNamespace("bogus"); ok {
-		t.Fatal("ParseModelIDNamespace accepted unknown namespace")
+	if _, ok := providerkind.ParseModelIDNamespace("bogus"); ok {
+		t.Fatal("providerkind.ParseModelIDNamespace accepted unknown namespace")
 	}
 
 	cases := []struct {
-		ns    ModelIDNamespace
+		ns    providerkind.ModelIDNamespace
 		input string
 		want  []string
 	}{
-		{ModelIDNamespaceNone, "gpt-5.6-sol", nil},
-		{ModelIDNamespaceFireworksAccount, "accounts/fireworks/models/kimi-k2p6", []string{"kimi-k2p6"}},
-		{ModelIDNamespaceFireworksAccount, "accounts/fireworks/routers/glm-flash-latest", []string{"glm-flash-latest"}},
-		{ModelIDNamespaceFireworksAccount, "accounts/bad/extra/models/kimi-k2p6", nil},
-		{ModelIDNamespaceFireworksAccount, "kimi-k2p6", nil},
-		{ModelIDNamespaceCloudflareScoped, "@cf/openai/gpt-oss-120b", []string{"gpt-oss-120b"}},
-		{ModelIDNamespaceCloudflareScoped, "@hf/thebloke/llama-2-7b", []string{"llama-2-7b"}},
-		{ModelIDNamespaceCloudflareScoped, "@cf/missing-model", nil},
-		{ModelIDNamespaceCloudflareScoped, "gpt-oss-120b", nil},
-		{ModelIDNamespaceVendorSlash, "anthropic/claude-sonnet-4-6", []string{"claude-sonnet-4-6"}},
-		{ModelIDNamespaceVendorSlash, "@cf/openai/gpt-oss-120b", nil},
-		{ModelIDNamespaceVendorSlash, "accounts/fireworks/models/kimi-k2p6", nil},
-		{ModelIDNamespaceVendorSlash, "claude-sonnet-4-6", nil},
-		{ModelIDNamespaceBedrockProfile, "us.anthropic.claude-sonnet-4-5-20250929-v1:0", []string{"anthropic.claude-sonnet-4-5-20250929-v1:0", "claude-sonnet-4-5-20250929-v1:0"}},
-		{ModelIDNamespaceBedrockProfile, "anthropic.claude-3-5-sonnet-20241022-v2:0", []string{"claude-3-5-sonnet-20241022-v2:0"}},
-		{ModelIDNamespaceBedrockProfile, "gpt-5.6-sol", nil},
-		{ModelIDNamespaceBedrockProfile, "   ", nil},
+		{providerkind.ModelIDNamespaceNone, "gpt-5.6-sol", nil},
+		{providerkind.ModelIDNamespaceFireworksAccount, "accounts/fireworks/models/kimi-k2p6", []string{"kimi-k2p6"}},
+		{providerkind.ModelIDNamespaceFireworksAccount, "accounts/fireworks/routers/glm-flash-latest", []string{"glm-flash-latest"}},
+		{providerkind.ModelIDNamespaceFireworksAccount, "accounts/bad/extra/models/kimi-k2p6", nil},
+		{providerkind.ModelIDNamespaceFireworksAccount, "kimi-k2p6", nil},
+		{providerkind.ModelIDNamespaceCloudflareScoped, "@cf/openai/gpt-oss-120b", []string{"gpt-oss-120b"}},
+		{providerkind.ModelIDNamespaceCloudflareScoped, "@hf/thebloke/llama-2-7b", []string{"llama-2-7b"}},
+		{providerkind.ModelIDNamespaceCloudflareScoped, "@cf/missing-model", nil},
+		{providerkind.ModelIDNamespaceCloudflareScoped, "gpt-oss-120b", nil},
+		{providerkind.ModelIDNamespaceVendorSlash, "anthropic/claude-sonnet-4-6", []string{"claude-sonnet-4-6"}},
+		{providerkind.ModelIDNamespaceVendorSlash, "@cf/openai/gpt-oss-120b", nil},
+		{providerkind.ModelIDNamespaceVendorSlash, "accounts/fireworks/models/kimi-k2p6", nil},
+		{providerkind.ModelIDNamespaceVendorSlash, "claude-sonnet-4-6", nil},
+		{providerkind.ModelIDNamespaceBedrockProfile, "us.anthropic.claude-sonnet-4-5-20250929-v1:0", []string{"anthropic.claude-sonnet-4-5-20250929-v1:0", "claude-sonnet-4-5-20250929-v1:0"}},
+		{providerkind.ModelIDNamespaceBedrockProfile, "anthropic.claude-3-5-sonnet-20241022-v2:0", []string{"claude-3-5-sonnet-20241022-v2:0"}},
+		{providerkind.ModelIDNamespaceBedrockProfile, "gpt-5.6-sol", nil},
+		{providerkind.ModelIDNamespaceBedrockProfile, "   ", nil},
 	}
 	for _, tc := range cases {
 		got := StripModelIDNamespace(tc.ns, tc.input)
@@ -47,14 +49,14 @@ func TestParseAndStripModelIDNamespace(t *testing.T) {
 	}
 
 	prev := ActiveModelIDNamespaces()
-	SetModelIDNamespaces([]ModelIDNamespace{ModelIDNamespaceNone, ModelIDNamespaceVendorSlash, ModelIDNamespaceVendorSlash})
+	SetModelIDNamespaces([]providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceNone, providerkind.ModelIDNamespaceVendorSlash, providerkind.ModelIDNamespaceVendorSlash})
 	t.Cleanup(func() { SetModelIDNamespaces(prev) })
 	gotActive := ActiveModelIDNamespaces()
-	if !slices.Equal(gotActive, []ModelIDNamespace{ModelIDNamespaceVendorSlash}) {
+	if !slices.Equal(gotActive, []providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceVendorSlash}) {
 		t.Fatalf("ActiveModelIDNamespaces = %v, want [vendor_slash]", gotActive)
 	}
-	gotActive[0] = ModelIDNamespaceBedrockProfile
-	if after := ActiveModelIDNamespaces(); !slices.Equal(after, []ModelIDNamespace{ModelIDNamespaceVendorSlash}) {
+	gotActive[0] = providerkind.ModelIDNamespaceBedrockProfile
+	if after := ActiveModelIDNamespaces(); !slices.Equal(after, []providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceVendorSlash}) {
 		t.Fatalf("ActiveModelIDNamespaces mutated backing slice = %v", after)
 	}
 	SetModelIDNamespaces(nil)
@@ -62,8 +64,8 @@ func TestParseAndStripModelIDNamespace(t *testing.T) {
 	if got := ActiveModelIDNamespaces(); !slices.Equal(got, wantDeclared) {
 		t.Fatalf("ActiveModelIDNamespaces after reset = %v, want %v", got, wantDeclared)
 	}
-	wantDeclared[0] = ModelIDNamespaceNone
-	if got := DeclaredModelIDNamespaces(); got[0] != ModelIDNamespaceFireworksAccount {
+	wantDeclared[0] = providerkind.ModelIDNamespaceNone
+	if got := DeclaredModelIDNamespaces(); got[0] != providerkind.ModelIDNamespaceFireworksAccount {
 		t.Fatalf("DeclaredModelIDNamespaces mutated backing slice = %v", got)
 	}
 }
@@ -263,14 +265,14 @@ func TestMatchModelRulePrecedencePermutationsAndCollisions(t *testing.T) {
 
 	cases := []struct {
 		name  string
-		ns    ModelIDNamespace
+		ns    providerkind.ModelIDNamespace
 		probe string
 		rules []rule
 		want  string
 	}{
 		{
 			name:  "stripped exact beats raw prefix",
-			ns:    ModelIDNamespaceVendorSlash,
+			ns:    providerkind.ModelIDNamespaceVendorSlash,
 			probe: "vendor/model-x",
 			rules: []rule{
 				{name: "raw-prefix", prefixes: []string{"vendor/"}},
@@ -281,7 +283,7 @@ func TestMatchModelRulePrecedencePermutationsAndCollisions(t *testing.T) {
 		},
 		{
 			name:  "full exact beats stripped exact and prefixes",
-			ns:    ModelIDNamespaceVendorSlash,
+			ns:    providerkind.ModelIDNamespaceVendorSlash,
 			probe: "vendor/model-x",
 			rules: []rule{
 				{name: "raw-prefix", prefixes: []string{"vendor/"}},
@@ -292,7 +294,7 @@ func TestMatchModelRulePrecedencePermutationsAndCollisions(t *testing.T) {
 		},
 		{
 			name:  "equal-length cross-form prefix prefers less-stripped form deterministically",
-			ns:    ModelIDNamespaceVendorSlash,
+			ns:    providerkind.ModelIDNamespaceVendorSlash,
 			probe: "ab/cde",
 			rules: []rule{
 				{name: "raw-prefix-3", prefixes: []string{"ab/"}},
@@ -302,7 +304,7 @@ func TestMatchModelRulePrecedencePermutationsAndCollisions(t *testing.T) {
 		},
 		{
 			name:  "strictly longer stripped prefix beats shorter raw prefix",
-			ns:    ModelIDNamespaceVendorSlash,
+			ns:    providerkind.ModelIDNamespaceVendorSlash,
 			probe: "ab/cdef-1",
 			rules: []rule{
 				{name: "raw-prefix-3", prefixes: []string{"ab/"}},
@@ -312,7 +314,7 @@ func TestMatchModelRulePrecedencePermutationsAndCollisions(t *testing.T) {
 		},
 		{
 			name:  "none namespace never strips foreign vendor slash",
-			ns:    ModelIDNamespaceNone,
+			ns:    providerkind.ModelIDNamespaceNone,
 			probe: "vendor/model-x",
 			rules: []rule{
 				{name: "bare-exact", models: []string{"model-x"}},
@@ -346,10 +348,10 @@ func TestMatchModelRulePrecedencePermutationsAndCollisions(t *testing.T) {
 		{name: "shipped-exact", models: []string{"model-x"}},
 		{name: "shipped-prefix", prefixes: []string{"model-"}},
 	}
-	if got, ok := MatchModelRuleFor(ModelIDNamespaceVendorSlash, "vendor/model-x", layered, spec); !ok || got.name != "local-exact" {
+	if got, ok := MatchModelRuleFor(providerkind.ModelIDNamespaceVendorSlash, "vendor/model-x", layered, spec); !ok || got.name != "local-exact" {
 		t.Fatalf("local exact override = (%q, %v), want local-exact", got.name, ok)
 	}
-	if got, ok := MatchModelRuleFor(ModelIDNamespaceVendorSlash, "vendor/model-other", layered, spec); !ok || got.name != "local-prefix" {
+	if got, ok := MatchModelRuleFor(providerkind.ModelIDNamespaceVendorSlash, "vendor/model-other", layered, spec); !ok || got.name != "local-prefix" {
 		t.Fatalf("local prefix override = (%q, %v), want local-prefix", got.name, ok)
 	}
 }

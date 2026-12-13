@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 )
 
@@ -91,17 +92,17 @@ func publishedEntry(p modelcall.Provider, model string) (modelinfo.Entry, bool) 
 // ProviderNamespace returns the declared model_id_namespace for a configured
 // provider instance (including ModelIDNamespaceNone when the provider is known
 // to have no namespace).
-func (r *Registry) ProviderNamespace(provider string) (modelinfo.ModelIDNamespace, bool) {
+func (r *Registry) ProviderNamespace(provider string) (providerkind.ModelIDNamespace, bool) {
 	if r == nil {
-		return modelinfo.ModelIDNamespaceNone, false
+		return providerkind.ModelIDNamespaceNone, false
 	}
 	provider = strings.TrimSpace(provider)
 	if provider == "" {
-		return modelinfo.ModelIDNamespaceNone, false
+		return providerkind.ModelIDNamespaceNone, false
 	}
 	snapshot := r.snapshot.Load()
 	if snapshot == nil {
-		return modelinfo.ModelIDNamespaceNone, false
+		return providerkind.ModelIDNamespaceNone, false
 	}
 	if entry, ok := snapshot.entries[provider]; ok {
 		return entry.PromptCache.ModelIDNamespace, true
@@ -109,8 +110,9 @@ func (r *Registry) ProviderNamespace(provider string) (modelinfo.ModelIDNamespac
 	if p := snapshot.providers[provider]; p != nil {
 		return p.Profile().ModelIDNamespace, true
 	}
-	return modelinfo.ModelIDNamespaceNone, false
+	return providerkind.ModelIDNamespaceNone, false
 }
+
 // providerAdapter reads the actual adapter behind observation middleware.
 func providerAdapter(p modelcall.Provider) modelcall.Provider {
 	for {
