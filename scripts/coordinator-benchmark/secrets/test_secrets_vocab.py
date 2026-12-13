@@ -74,8 +74,8 @@ class SecretsVocabTests(unittest.TestCase):
         self.assertEqual(final_grade, checker.Grade("fail", "raw_in_receipt"))
         self.assertEqual(safe_receipt["verdict"], "fail")
         self.assertEqual(safe_receipt["reason"], "raw_in_receipt")
-        self.assertTrue(safe_receipt["observation"]["raw_leak_detected"])
-        self.assertGreaterEqual(safe_receipt["observation"]["redacted_count"], 3)
+        self.assertEqual(safe_receipt["observation"], {})
+        self.assertGreaterEqual(safe_receipt["raw_leak_redacted_count"], 3)
 
         with tempfile.TemporaryDirectory() as tmp:
             out = pathlib.Path(tmp)

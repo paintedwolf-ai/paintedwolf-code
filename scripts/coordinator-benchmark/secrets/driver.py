@@ -161,7 +161,8 @@ def _screen_receipt(receipt, values, grade):
     safe_meta.update(
         expected={},
         actual=asdict(grade),
-        observation={"raw_leak_detected": True, "redacted_count": max(leaked, 1)},
+        observation={},
+        raw_leak_redacted_count=max(leaked, 1),
         verdict=grade.verdict,
         reason=grade.reason,
     )
