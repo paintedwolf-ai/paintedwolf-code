@@ -928,8 +928,9 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	h.assertNoSecretExposure(t, string(usesJSON))
 
 	// Reinitialize screening matcher + executor wired to the reinitialized service,
-	// and verify actual reads through the executor mask both written files.
-	testutil.FailErr(t, "remember after reinit", reinitSvc.RememberProjectValues(t.Context(), "proj-a13", "sess-a13"))
+	// run startup Reconcile to restore durable screening evidence, and verify
+	// actual reads through the executor mask both written files.
+	testutil.FailErr(t, "reconcile after reinit", reinitSvc.Reconcile(t.Context()))
 	if !reinitSvc.Protects("proj-a13", h.newVal) {
 		t.Fatalf("reinitialized service lost protection for written secret")
 	}
