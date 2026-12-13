@@ -3,11 +3,13 @@ package backup
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
@@ -181,8 +183,9 @@ func verifyResolvedPathUnderRoot(realRoot, resolvedRel, entryRel string) error {
 			return &InvalidError{Detail: fmt.Sprintf("symlink target for %s resolves outside restore root", entryRel)}
 		}
 		info, err := os.Lstat(next)
-		if os.IsNotExist(err) {
-			// Remaining components do not exist on disk yet; verify none escape lexically.
+		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+			// Remaining components do not exist on disk yet (or lie under a
+			// non-directory file that restore will replace); verify none escape lexically.
 			for _, rest := range pending {
 				if rest == ".." {
 					return &InvalidError{Detail: fmt.Sprintf("symlink target for %s resolves outside restore root", entryRel)}

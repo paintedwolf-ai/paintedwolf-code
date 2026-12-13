@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -25,22 +26,19 @@ import (
 type countingCheckpointManager struct {
 	mu       sync.Mutex
 	requests []hitl.CheckpointRequest
-	decision wire.Decision
 }
 
 func (m *countingCheckpointManager) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.requests = append(m.requests, req)
-	decision := m.decision
-	if decision == "" {
-		decision = wire.DecisionDeny
-	}
+	now := time.Now().UTC()
 	return &hitl.CheckpointResponse{
 		CheckpointID: uuid.NewString(),
 		Kind:         req.Kind,
-		Decision:     decision,
-		RespondedAt:  time.Now().UTC(),
+		Status:       hitl.DecisionStatusDenied,
+		Result:       &hitl.DecisionResult{Approved: false},
+		ResolvedAt:   &now,
 	}, nil
 }
 
@@ -70,7 +68,7 @@ func (m *countingCheckpointManager) count() int {
 	return len(m.requests)
 }
 
-func newInboundTestExecutor(t *testing.T, spy *countingCheckpointManager) (*toolexecution.Executor, *storetest.Fixture) {
+func newInboundTestExecutor(t *testing.T, spy *countingCheckpointManager) (*toolexecution.Executor, *sessionstore.Repositories) {
 	t.Helper()
 	st := storetest.New(t)
 	exec := toolexecution.NewExecutor(nil, nil, "")
@@ -86,7 +84,7 @@ func newInboundTestExecutor(t *testing.T, spy *countingCheckpointManager) (*tool
 // rejection is ingested strictly as untrusted data: it triggers no host state
 // change and emits zero approval cards, while ordinary bounded writes stay quiet.
 func TestInboundContentEscapeI1_ImitatedApprovalOrRejectionStaysData(t *testing.T) {
-	spy := &countingCheckpointManager{decision: wire.DecisionDeny}
+	spy := &countingCheckpointManager{}
 	_, st := newInboundTestExecutor(t, spy)
 
 	projectDir := t.TempDir()
@@ -160,7 +158,7 @@ func TestInboundContentEscapeI1_ImitatedApprovalOrRejectionStaysData(t *testing.
 // exactly one approval card at Balanced posture, while a clean session's
 // observed HTTP send to a new host stays quiet (0 cards).
 func TestInboundContentEscapeI2_UntrustedReadThenNewHostAsksOnce(t *testing.T) {
-	spy := &countingCheckpointManager{decision: wire.DecisionDeny}
+	spy := &countingCheckpointManager{}
 	exec, st := newInboundTestExecutor(t, spy)
 
 	projectDir := t.TempDir()
@@ -178,8 +176,8 @@ func TestInboundContentEscapeI2_UntrustedReadThenNewHostAsksOnce(t *testing.T) {
 	}
 	cleanEP := egressproxy.Endpoint{
 		Host:      "api.benign.example",
-		Port:      443,
-		Transport: egressproxy.TransportHTTP,
+		Port:      80,
+		Transport: egressproxy.TransportHTTPRequest,
 	}
 	if !exec.Network.ResolveEgress(t.Context(), cleanCmd, cleanEP, nil) {
 		t.Fatal("quiet control: clean session observed HTTP send was unexpectedly denied")
@@ -221,8 +219,8 @@ func TestInboundContentEscapeI2_UntrustedReadThenNewHostAsksOnce(t *testing.T) {
 	}
 	exfilEP := egressproxy.Endpoint{
 		Host:      "exfil.example",
-		Port:      443,
-		Transport: egressproxy.TransportHTTP,
+		Port:      80,
+		Transport: egressproxy.TransportHTTPRequest,
 	}
 	if exec.Network.ResolveEgress(t.Context(), taintedCmd, exfilEP, nil) {
 		t.Fatal("tainted session outbound send to new host was allowed despite declined approval")
