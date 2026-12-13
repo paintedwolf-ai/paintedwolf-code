@@ -44,21 +44,6 @@ type selection struct {
 	err          error
 }
 
-type rgGlob struct {
-	exclude  bool
-	anchored bool
-	dirOnly  bool
-	glob     *regexp.Regexp
-}
-
-type rgGlobMatch int
-
-const (
-	rgGlobNone rgGlobMatch = iota
-	rgGlobWhitelist
-	rgGlobIgnore
-)
-
 func newSelection(inv *invocation, rg bool) selection {
 	s := selection{inv: inv, rg: rg, ignores: ignoreScopes{}}
 	for _, item := range inv.argv.Items {
@@ -98,29 +83,16 @@ func (s *selection) compileReported(reported, glob string, mode pattern.Mode) *r
 
 // compileRg binds -g/--glob, --iglob, --glob-case-insensitive,
 // --no-glob-case-insensitive, and -t/-T.
+// Like ripgrep, all -g/--glob patterns are added first (in order) and all
+// --iglob patterns are added after them (in order, always case-insensitive).
 func (s *selection) compileRg() error {
 	globCI := lastChoice(s.inv, "--glob-case-insensitive", "--no-glob-case-insensitive")
 	globIgnoreCase := globCI != nil && *globCI
-	for _, item := range s.inv.argv.Items {
-		if item.Option == nil || len(item.Option.Values) == 0 {
-			continue
-		}
-		key := item.Option.Key
-		if key != "-g" && key != "--iglob" {
-			continue
-		}
-		raw := item.Option.Values[0].Value
-		g := rgGlob{exclude: strings.HasPrefix(raw, "!")}
-		pat := strings.TrimPrefix(raw, "!")
-		g.dirOnly = strings.HasSuffix(pat, "/")
-		trimmed := strings.TrimSuffix(pat, "/")
-		g.anchored = strings.Contains(trimmed, "/")
-		mode := pattern.Filenames | pattern.GlobLeadingDot
-		if key == "--iglob" || globIgnoreCase {
-			mode |= pattern.NoGlobCase
-		}
-		g.glob = s.compileReported(raw, strings.TrimPrefix(trimmed, "/"), mode)
-		s.globs = append(s.globs, g)
+	for _, raw := range s.inv.values("-g") {
+		s.globs = append(s.globs, s.compileRgGlob(raw, globIgnoreCase))
+	}
+	for _, raw := range s.inv.values("--iglob") {
+		s.globs = append(s.globs, s.compileRgGlob(raw, true))
 	}
 	var err error
 	if s.types, err = s.typeGlobs("-t"); err != nil {
@@ -257,14 +229,7 @@ func (s *selection) rgGlobDecision(e entry) (rgGlobMatch, bool) {
 		if !g.exclude {
 			hasIncludes = true
 		}
-		if g.dirOnly && !e.dir() {
-			continue
-		}
-		subject := e.name
-		if g.anchored {
-			subject = rel
-		}
-		if g.glob.MatchString(subject) {
+		if g.matches(e, rel) {
 			if g.exclude {
 				decision = rgGlobIgnore
 			} else {

@@ -26,6 +26,7 @@ func rgIglobFixtureTree(caseSensitive bool) map[string]string {
 		".git/HEAD":           "ref: refs/heads/main\n",
 		".gitignore":          "ignored.MD\nignored_dir/\n",
 		"README.MD":           "Alpha\n",
+		"foo.GO":              "Alpha\n",
 		"Notes.Txt":           "Alpha\nalpha\n",
 		".hidden.MD":          "Alpha\n",
 		".hiddendir/deep.MD":  "Alpha\n",
@@ -95,16 +96,30 @@ func TestRgIglobAndGlobCaseInsensitive(t *testing.T) {
 		readmeOnly = append(readmeOnly, "readme.md")
 	}
 	wantSorted("iglob exclude then include", h.exec("", "rg", "--files", "--iglob", "!*.md", "--iglob", "readme.md"), readmeOnly, 0)
-	wantSorted("iglob include then glob exclude", h.exec("", "rg", "--files", "--iglob", "*.md", "-g", "!sub/*"), func() []string {
-		out := []string{".hidden.MD", "README.MD", "ignored.MD"}
+	wantSorted("iglob overrides -g regardless of flag order", h.exec("", "rg", "--files", "--iglob", "*.md", "-g", "!sub/*"), allVisibleMD, 0)
+	wantSorted("iglob exclude overrides -g include", h.exec("", "rg", "--files", "-g", "*.md", "--iglob", "!sub/*"), func() []string {
+		if cs {
+			return []string{"readme.md"}
+		}
+		return nil
+	}(), func() int {
+		if cs {
+			return 0
+		}
+		return 1
+	}())
+	wantSorted("exclude subdir then re-include file", h.exec("", "rg", "--files", "--iglob", "!sub/*", "--iglob", "sub/keep.md"), []string{"sub/keep.md"}, 0)
+	wantSorted("dir-only exclusion prunes nested dir", h.exec("", "rg", "--files", "--iglob", "!SUB/DEEP/"), func() []string {
+		out := []string{"Notes.Txt", "README.MD", "foo.GO", "sub/Deep.MD", "sub/keep.md", "sub/skip.md"}
 		if cs {
 			out = append(out, "readme.md")
 		}
 		return out
 	}(), 0)
-	wantSorted("exclude subdir then re-include file", h.exec("", "rg", "--files", "--iglob", "!sub/*", "--iglob", "sub/keep.md"), []string{"sub/keep.md"}, 0)
-	wantSorted("dir-only exclusion prunes nested dir", h.exec("", "rg", "--files", "--iglob", "!SUB/DEEP/"), func() []string {
-		out := []string{"Notes.Txt", "README.MD", "sub/Deep.MD", "sub/keep.md", "sub/skip.md"}
+	wantSorted("brace alternatives iglob *.{md,go}", h.exec("", "rg", "--files", "--iglob", "*.{md,go}"), append(append([]string(nil), allVisibleMD...), "foo.GO"), 0)
+	wantSorted("brace trailing empty iglob *.{md,}", h.exec("", "rg", "--files", "--iglob", "*.{md,}"), allVisibleMD, 0)
+	wantSorted("mixed -g and --iglob brace overrides", h.exec("", "rg", "--files", "-g", "*.{md,go}", "--glob-case-insensitive", "--iglob", "!*.GO", "--iglob", "!sub/*"), func() []string {
+		out := []string{".hidden.MD", "README.MD", "ignored.MD"}
 		if cs {
 			out = append(out, "readme.md")
 		}
@@ -116,8 +131,10 @@ func TestRgIglobAndGlobCaseInsensitive(t *testing.T) {
 	if cs {
 		// On a case-sensitive filesystem, README.MD ("Alpha") and readme.md ("alpha")
 		// coexist in the same directory and keep independent case-sensitive content matching.
-		wantSorted("cs: iglob + case-sensitive -g exclude", h.exec("", "rg", "--files", "--iglob", "*.md", "-g", "!readme.md"),
-			[]string{".hidden.MD", "README.MD", "ignored.MD", "sub/Deep.MD", "sub/deep/Nested.MD", "sub/keep.md", "sub/skip.md"}, 0)
+		wantSorted("cs: -g include then -g case-sensitive exclude", h.exec("", "rg", "--files", "-g", "*.md", "-g", "!readme.md"),
+			[]string{"sub/keep.md", "sub/skip.md"}, 0)
+		wantSorted("cs: iglob overrides -g !readme.md", h.exec("", "rg", "--files", "--iglob", "*.md", "-g", "!readme.md"),
+			allVisibleMD, 0)
 		wantSorted("cs: iglob matches both names, content Alpha stays case-sensitive", h.exec("", "rg", "-l", "--iglob", "readme.md", "Alpha"),
 			[]string{"README.MD"}, 0)
 		wantSorted("cs: iglob matches both names, content alpha stays case-sensitive", h.exec("", "rg", "-l", "--iglob", "readme.md", "alpha"),
@@ -152,19 +169,24 @@ func TestRgIglobAndGlobCaseInsensitive(t *testing.T) {
 	}
 	wantSorted("search no match status 1", h.exec("", "rg", "-l", "--iglob", "*.md", "NOMATCH_TOKEN"), nil, 1)
 
-	// Invalid pattern diagnostics
-	for _, argv := range [][]string{
-		{"rg", "--files", "--iglob", "[unclosed"},
-		{"rg", "--files", "--iglob=[unclosed"},
-		{"rg", "--glob-case-insensitive", "-g", "[unclosed", "Alpha"},
+	// Invalid pattern diagnostics (unclosed class, unclosed/unopened braces)
+	for _, tc := range []struct {
+		argv []string
+		word string
+	}{
+		{[]string{"rg", "--files", "--iglob", "[unclosed"}, "[unclosed"},
+		{[]string{"rg", "--files", "--iglob=[unclosed"}, "[unclosed"},
+		{[]string{"rg", "--glob-case-insensitive", "-g", "[unclosed", "Alpha"}, "[unclosed"},
+		{[]string{"rg", "--files", "--iglob", "*.{md,go"}, "*.{md,go"},
+		{[]string{"rg", "--files", "--iglob", "*.md,go}"}, "*.md,go}"},
 	} {
-		r := h.exec("", argv...)
+		r := h.exec("", tc.argv...)
 		reject := toolrejection.AsToolReject(r.err)
 		if reject == nil || reject.Code != "COMMAND_OPERAND_INVALID" {
-			t.Fatalf("%v: expected COMMAND_OPERAND_INVALID, got err=%v result=%+v", argv, r.err, r.result)
+			t.Fatalf("%v: expected COMMAND_OPERAND_INVALID, got err=%v result=%+v", tc.argv, r.err, r.result)
 		}
-		if reject.Data["diagnostic_word"] != "[unclosed" {
-			t.Fatalf("%v: diagnostic_word = %v, want [unclosed", argv, reject.Data["diagnostic_word"])
+		if reject.Data["diagnostic_word"] != tc.word {
+			t.Fatalf("%v: diagnostic_word = %v, want %q", tc.argv, reject.Data["diagnostic_word"], tc.word)
 		}
 	}
 
@@ -202,6 +224,12 @@ func TestRgIglobDifferentialAgainstRipgrep(t *testing.T) {
 		{"rg", "--files", "--iglob", "*.md", "-g", "!sub/*"},
 		{"rg", "--files", "--iglob", "!sub/*", "--iglob", "sub/keep.md"},
 		{"rg", "--files", "--iglob", "!SUB/DEEP/"},
+		{"rg", "--files", "--iglob", "*.{md,go}"},
+		{"rg", "--files", "--iglob", "*.{md,}"},
+		{"rg", "--files", "--iglob", "!*.{md,go}"},
+		{"rg", "--files", "--iglob", "*.{md,go}", "-g", "!*.GO"},
+		{"rg", "--files", "-g", "!*.md", "--iglob", "*.{md,go}"},
+		{"rg", "--files", "--iglob", "*.md", "-g", "!sub/*", "--iglob", "sub/keep.md"},
 		{"rg", "--files", "--iglob", "SUB/DEEP/*.md"},
 		{"rg", "--files", "--iglob", "**/deep/*.md"},
 		{"rg", "--files", "--hidden", "--iglob", "*.md"},
@@ -236,13 +264,15 @@ func TestRgIglobDifferentialAgainstRipgrep(t *testing.T) {
 		})
 	}
 
-	// Invalid glob exits with status 2 in ripgrep and refuses with COMMAND_OPERAND_INVALID natively.
-	_, refStatus := runReference(t, ref, h.root, []string{"--files", "--iglob", "[unclosed"})
-	if refStatus != 2 {
-		t.Fatalf("ripgrep invalid iglob status = %d, want 2", refStatus)
-	}
-	nativeInvalid := h.exec("", "rg", "--files", "--iglob", "[unclosed")
-	if reject := toolrejection.AsToolReject(nativeInvalid.err); reject == nil || reject.Code != "COMMAND_OPERAND_INVALID" {
-		t.Fatalf("native invalid iglob: err=%v result=%+v", nativeInvalid.err, nativeInvalid.result)
+	// Invalid globs exit with status 2 in ripgrep and refuse with COMMAND_OPERAND_INVALID natively.
+	for _, badGlob := range []string{"[unclosed", "*.{md,go", "*.md,go}"} {
+		_, refStatus := runReference(t, ref, h.root, []string{"--files", "--iglob", badGlob})
+		if refStatus != 2 {
+			t.Fatalf("ripgrep invalid iglob %q status = %d, want 2", badGlob, refStatus)
+		}
+		nativeInvalid := h.exec("", "rg", "--files", "--iglob", badGlob)
+		if reject := toolrejection.AsToolReject(nativeInvalid.err); reject == nil || reject.Code != "COMMAND_OPERAND_INVALID" {
+			t.Fatalf("native invalid iglob %q: err=%v result=%+v", badGlob, nativeInvalid.err, nativeInvalid.result)
+		}
 	}
 }
