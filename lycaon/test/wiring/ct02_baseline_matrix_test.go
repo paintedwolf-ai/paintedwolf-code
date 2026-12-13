@@ -783,14 +783,19 @@ func TestCT02BaselineMatrix(t *testing.T) {
 	rows := make([]ct02BaselineRow, 0, len(specs))
 	byID := make(map[string]ct02BaselineRow, len(specs))
 	for _, spec := range specs {
-		row := ct02RunCase(t, spec)
-		rows = append(rows, row)
-		byID[row.CaseID] = row
+		var row ct02BaselineRow
+		t.Run(spec.ID, func(t *testing.T) {
+			row = ct02RunCase(t, spec)
+		})
+		if row.CaseID != "" {
+			rows = append(rows, row)
+			byID[row.CaseID] = row
+		}
 	}
 
-	// Emit observed matrix before asserting expectations so any drift on main is recorded.
-	ct02LogObservedMatrix(t, rows)
-	if os.Getenv("PW_CT02_DUMP_BYTES") == "1" {
+	// Emit observed matrix and bytes before asserting expectations so any drift on main is recorded.
+	if testing.Verbose() {
+		ct02LogObservedMatrix(t, rows)
 		ct02LogObservedBytes(t, rows)
 	}
 
