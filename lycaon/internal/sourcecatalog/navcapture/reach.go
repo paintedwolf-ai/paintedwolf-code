@@ -118,9 +118,9 @@ type ReachResult struct {
 // cached captures and (when sound) LiteralSearch blooms at exact pinned
 // revisions.
 func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) ReachResult {
-	var startEpoch uint64
+	var startGen uint64
 	if idx != nil {
-		startEpoch = idx.scopeEpoch(req.Manifest.ScopeID)
+		startGen = idx.scopeInvalidationGen(req.Manifest.ScopeID)
 	}
 	role := req.Role
 	if role == "" {
@@ -176,7 +176,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 			partialReason = firstNonEmpty(partialReason, "canceled")
 			break
 		}
-		if idx.isScopeFenced(req.Manifest.ScopeID, startEpoch) {
+		if idx.isScopeFenced(req.Manifest.ScopeID, startGen) {
 			return invalidatedReachResult(res)
 		}
 
@@ -194,7 +194,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 		}
 
 		if idx.canDischargeViaPrefilter(req.AllowPrefilter, prefilterReq, file, rel) {
-			if idx.isScopeFenced(req.Manifest.ScopeID, startEpoch) {
+			if idx.isScopeFenced(req.Manifest.ScopeID, startGen) {
 				return invalidatedReachResult(res)
 			}
 			res.Coverage.AnalyzedFiles++
@@ -210,7 +210,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 			break
 		}
 
-		captured, skipReason, err := idx.fetchReachFileCapture(ctx, startEpoch, req, file, rel, contentID, maxFileBytes)
+		captured, skipReason, err := idx.fetchReachFileCapture(ctx, startGen, req, file, rel, contentID, maxFileBytes)
 		if err != nil {
 			if errors.Is(err, ErrScopeInvalidated) {
 				return invalidatedReachResult(res)
@@ -237,7 +237,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 		acc.foldCapture(file.RootID, rel, contentID, firstNonEmpty(captured.Language, lang), captured)
 	}
 
-	if idx.isScopeFenced(req.Manifest.ScopeID, startEpoch) {
+	if idx.isScopeFenced(req.Manifest.ScopeID, startGen) {
 		return invalidatedReachResult(res)
 	}
 
@@ -344,7 +344,7 @@ func (idx *CaptureIndex) canDischargeViaPrefilter(
 
 func (idx *CaptureIndex) fetchReachFileCapture(
 	ctx context.Context,
-	expectedEpoch uint64,
+	expectedGen uint64,
 	req ReachRequest,
 	file PinnedFile,
 	rel string,
@@ -369,7 +369,7 @@ func (idx *CaptureIndex) fetchReachFileCapture(
 		err      error
 	)
 	if idx != nil {
-		captured, err = idx.lookupOrParse(ctx, expectedEpoch, key, reader, req.Analyzer)
+		captured, err = idx.lookupOrParse(ctx, expectedGen, key, reader, req.Analyzer)
 	} else {
 		var src []byte
 		src, err = reader(ctx)

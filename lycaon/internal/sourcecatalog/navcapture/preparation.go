@@ -47,30 +47,30 @@ type completedBuildFile struct {
 // subscribers maintain incremental O(1)-per-file projected state accounted in
 // CaptureIndex.activeBytes.
 type snapshotBuild struct {
-	mu            sync.Mutex
-	key           string
-	scopeID       string
-	viewID        string
-	revision      uint64
-	family        string
-	epoch         uint64
-	manifest      CaptureManifest
-	index         *CaptureIndex
-	analyzer      CaptureAnalyzer
-	maxFileBytes  int64
-	subscribers   map[*ReachPreparation]struct{}
-	generation    uint64
-	completed     []completedBuildFile
-	retainedBytes int64
-	excludedFam   int
-	eligibleTot   int
-	finished      bool
-	invalidated   bool
-	partialWhy    string
-	changed       chan struct{}
-	done          chan struct{}
-	cancel        context.CancelFunc
-	closed        bool
+	mu              sync.Mutex
+	key             string
+	scopeID         string
+	viewID          string
+	revision        uint64
+	family          string
+	invalidationGen uint64
+	manifest        CaptureManifest
+	index           *CaptureIndex
+	analyzer        CaptureAnalyzer
+	maxFileBytes    int64
+	subscribers     map[*ReachPreparation]struct{}
+	generation      uint64
+	completed       []completedBuildFile
+	retainedBytes   int64
+	excludedFam     int
+	eligibleTot     int
+	finished        bool
+	invalidated     bool
+	partialWhy      string
+	changed         chan struct{}
+	done            chan struct{}
+	cancel          context.CancelFunc
+	closed          bool
 }
 
 func (b *snapshotBuild) notifyLocked() {
@@ -159,11 +159,11 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 	}
 
 	idx.mu.Lock()
-	epoch := idx.scopeEpochs[req.Manifest.ScopeID]
+	invalidationGen := idx.scopeInvalidationGens[req.Manifest.ScopeID]
 	build := idx.builds[key]
 	if build != nil {
 		build.mu.Lock()
-		if !build.closed && !build.invalidated && build.epoch == epoch {
+		if !build.closed && !build.invalidated && build.invalidationGen == invalidationGen {
 			sub.build = build
 			prior := append([]completedBuildFile(nil), build.completed...)
 			if len(prior) > 0 {
@@ -189,20 +189,20 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 	manifestBytes := manifestRetainedBytes(manifestCopy)
 
 	build = &snapshotBuild{
-		key:          key,
-		scopeID:      manifestCopy.ScopeID,
-		viewID:       manifestCopy.ViewID,
-		revision:     manifestCopy.Revision,
-		family:       family,
-		epoch:        epoch,
-		manifest:     manifestCopy,
-		index:        idx,
-		analyzer:     req.Analyzer,
-		maxFileBytes: maxFileBytes,
-		subscribers:  map[*ReachPreparation]struct{}{sub: {}},
-		changed:      make(chan struct{}),
-		done:         make(chan struct{}),
-		cancel:       cancel,
+		key:             key,
+		scopeID:         manifestCopy.ScopeID,
+		viewID:          manifestCopy.ViewID,
+		revision:        manifestCopy.Revision,
+		family:          family,
+		invalidationGen: invalidationGen,
+		manifest:        manifestCopy,
+		index:           idx,
+		analyzer:        req.Analyzer,
+		maxFileBytes:    maxFileBytes,
+		subscribers:     map[*ReachPreparation]struct{}{sub: {}},
+		changed:         make(chan struct{}),
+		done:            make(chan struct{}),
+		cancel:          cancel,
 	}
 	sub.build = build
 	idx.builds[key] = build
@@ -255,9 +255,9 @@ func (idx *CaptureIndex) runLateSubscriberCatchup(
 			return
 		}
 		for _, cf := range prior {
-			if ctx.Err() != nil || idx.scopeEpoch(build.scopeID) != build.epoch {
+			if ctx.Err() != nil || idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen {
 				release()
-				sub.finishCatchup(idx.scopeEpoch(build.scopeID) != build.epoch, ctx.Err() != nil)
+				sub.finishCatchup(idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen, ctx.Err() != nil)
 				return
 			}
 			var outcome snapshotFileOutcome
@@ -393,8 +393,8 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 	build.mu.Unlock()
 
 	for _, item := range items {
-		if ctx.Err() != nil || idx.scopeEpoch(build.scopeID) != build.epoch {
-			finishBuildCanceled(build, idx.scopeEpoch(build.scopeID) != build.epoch)
+		if ctx.Err() != nil || idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen {
+			finishBuildCanceled(build, idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen)
 			return
 		}
 		outcome, fenced, canceled := idx.analyzeSnapshotItem(ctx, build, item.file, item.rel, item.lang, build.maxFileBytes, build.analyzer)
@@ -422,7 +422,7 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 		}
 
 		build.mu.Lock()
-		if build.invalidated || idx.scopeEpoch(build.scopeID) != build.epoch {
+		if build.invalidated || idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen {
 			build.invalidated = true
 			build.completed = nil
 			build.partialWhy = "scope_invalidated"
@@ -521,9 +521,9 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 		relPath:   rel,
 		contentID: outcome.contentID,
 	}
-	captured, parseErr := idx.lookupOrParse(ctx, build.epoch, key, reader, analyzer)
+	captured, parseErr := idx.lookupOrParse(ctx, build.invalidationGen, key, reader, analyzer)
 	if parseErr != nil {
-		if errors.Is(parseErr, ErrScopeInvalidated) || idx.scopeEpoch(build.scopeID) != build.epoch {
+		if errors.Is(parseErr, ErrScopeInvalidated) || idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen {
 			return outcome, true, false
 		}
 		if ctx.Err() != nil {
