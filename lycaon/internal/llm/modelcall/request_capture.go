@@ -29,6 +29,11 @@ type RequestControlCapture struct {
 	input            []ModelInputSegment
 	dialect          WireDialect
 	provenance       *PromptProvenance
+	emittedHistIdx   int
+	emittedHistID    string
+	emittedHistCount int
+	hasEmittedHist   bool
+	credentialGen    string
 	// Wire receives serialized adapter requests only for an opted-in collection.
 	Wire *WireCapture
 	// RawAttemptObserver is an optional test-only hook invoked on each physical
@@ -50,6 +55,59 @@ func (c *RequestControlCapture) RecordDispatchWithDialect(req CompletionRequest,
 	}
 	c.Wire.record(&req, body)
 	c.recordControls(dialect, req.Provenance, body)
+}
+
+// RecordEmittedHistoryBoundary records the actual history-tier cache checkpoint
+// emitted by the provider adapter on the final wire payload, along with how
+// many history-tier message checkpoints were emitted on that request.
+func (c *RequestControlCapture) RecordEmittedHistoryBoundary(msgIdx int, msgID string, historyMarkerCount int) {
+	if c == nil || msgIdx < 0 || strings.TrimSpace(msgID) == "" {
+		return
+	}
+	if historyMarkerCount < 1 {
+		historyMarkerCount = 1
+	}
+	c.mu.Lock()
+	c.emittedHistIdx = msgIdx
+	c.emittedHistID = strings.TrimSpace(msgID)
+	c.emittedHistCount = historyMarkerCount
+	c.hasEmittedHist = true
+	c.mu.Unlock()
+}
+
+// LastEmittedHistoryBoundary returns the adapter-confirmed history-tier cache
+// checkpoint emitted on the wire and how many history-tier markers were emitted.
+func (c *RequestControlCapture) LastEmittedHistoryBoundary() (int, string, int, bool) {
+	if c == nil {
+		return -1, "", 0, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.hasEmittedHist {
+		return -1, "", 0, false
+	}
+	return c.emittedHistIdx, c.emittedHistID, c.emittedHistCount, true
+}
+
+// RecordCredentialGeneration stores a nonsecret credential/route generation
+// digest so cache-boundary lookups isolate across credential rotations.
+func (c *RequestControlCapture) RecordCredentialGeneration(gen string) {
+	if c == nil || strings.TrimSpace(gen) == "" {
+		return
+	}
+	c.mu.Lock()
+	c.credentialGen = strings.TrimSpace(gen)
+	c.mu.Unlock()
+}
+
+// CredentialGeneration returns the nonsecret credential/route generation digest.
+func (c *RequestControlCapture) CredentialGeneration() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.credentialGen
 }
 
 func (c *RequestControlCapture) Record(body []byte) {
