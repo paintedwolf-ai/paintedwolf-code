@@ -2,17 +2,21 @@ package sourcecatalog
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
+	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
@@ -23,11 +27,39 @@ const maxDeclarationFileBytes int64 = 4 << 20
 type declDiscoveredFile struct {
 	path        string
 	revisionKey string
-	size        int64
+	// catalogMetaOnly is true when discovered from IndexReader (size:mtime:mode)
+	// rather than live os.Lstat (size:mtime:ctime:mode).
+	catalogMetaOnly bool
+	size            int64
 }
 
-func makeDeclRevisionKey(size int64, modTime time.Time, mode uint32) string {
-	return fmt.Sprintf("%d:%d:%x", size, modTime.UnixNano(), mode)
+func makeDeclRevisionKeyFromInfo(info os.FileInfo) string {
+	stamp := directoryStampOf(info)
+	return fmt.Sprintf("%d:%d:%d:%x", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()))
+}
+
+func makeDeclCatalogMetaPrefix(size int64, modTime time.Time, mode uint32) string {
+	return fmt.Sprintf("%d:%d:", size, modTime.UnixNano())
+}
+
+// declRevisionMatches compares a stored revision_key (size:mtime:ctime:mode)
+// against a discovered file's revisionKey.
+func declRevisionMatches(stored string, f declDiscoveredFile) bool {
+	if !f.catalogMetaOnly {
+		return stored == f.revisionKey
+	}
+	// Catalog entries carry (size, mtime) without ctime; stored keys are size:mtime:ctime:mode.
+	return strings.HasPrefix(stored, f.revisionKey)
+}
+
+func (c *TreeStores) isRootFenced(projectID, rootPath string) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	fenced := c.fenced[rootBinding{projectID, rootPath}] > 0
+	c.mu.Unlock()
+	return fenced
 }
 
 // WarmDeclarations starts or coalesces a lazy background declaration scan for
@@ -95,9 +127,10 @@ func (c *TreeStores) WarmDeclarations(ctx context.Context, projectID string, roo
 }
 
 // EnumerateDeclarations returns verified source declarations for req.Root,
-// warming missing or stale files in cancellable bounded batches, overlaying
-// session-scoped unsaved drafts without writing them to shared storage, and
-// returning rows in canonical readtags order without interactive caps.
+// driving discovery from pinned catalog coverage when clean, warming missing
+// or stale files in cancellable bounded batches using root-relative held reads,
+// overlaying session-scoped unsaved drafts without writing them to shared
+// storage, and returning rows in canonical readtags order without interactive caps.
 func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQuery) (DeclarationResult, error) {
 	if err := ctx.Err(); err != nil {
 		return DeclarationResult{}, err
@@ -116,6 +149,9 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	if err != nil {
 		return DeclarationResult{}, err
 	}
+	if store.isRetired() || c.isRootFenced(req.ProjectID, store.root.Path) {
+		return DeclarationResult{}, pagedview.ErrExpired
+	}
 
 	parserVersion := extractor.ParserVersion()
 	if parserVersion == "" {
@@ -124,33 +160,20 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	if req.WarmOnly {
 		if _, statErr := os.Stat(store.file); errors.Is(statErr, os.ErrNotExist) {
 			return DeclarationResult{
-				Rows:          []DeclarationRow{},
-				Incomplete:    true,
-				ParserVersion: parserVersion,
+				Rows:              []DeclarationRow{},
+				Incomplete:        true,
+				IncompleteReasons: []string{"warm_only_uncovered"},
+				ParserVersion:     parserVersion,
 			}, nil
 		}
 	}
+
 	subtree := normalizeDir(req.SubtreePrefix)
+	policy := c.policyFor(ctx, store.root.Path).forRoot(store.root)
 	drafts := normalizeDraftOverlay(req.Drafts)
 	draftPaths := make(map[string]struct{}, len(drafts))
 	for p := range drafts {
 		draftPaths[p] = struct{}{}
-	}
-
-	allFiles, err := c.discoverDeclarationFiles(ctx, store, req.Scope, subtree)
-	if err != nil {
-		return DeclarationResult{}, err
-	}
-	admittedFiles := make([]declDiscoveredFile, 0, len(allFiles))
-	allSet := make(map[string]struct{}, len(allFiles))
-	admittedSet := make(map[string]struct{}, len(allFiles))
-	for _, f := range allFiles {
-		allSet[f.path] = struct{}{}
-		if req.Admits != nil && !req.Admits(f.path) {
-			continue
-		}
-		admittedFiles = append(admittedFiles, f)
-		admittedSet[f.path] = struct{}{}
 	}
 
 	db, err := openDeclarationDB(ctx, store.file)
@@ -160,37 +183,137 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	defer func() { _ = db.Close() }()
 
 	store.writeMu.Lock()
-	revision, _, err := ensureDeclarationParserVersion(ctx, db, parserVersion)
+	meta, _, err := ensureDeclarationParserVersion(ctx, db, parserVersion)
 	store.writeMu.Unlock()
 	if err != nil {
 		return DeclarationResult{}, err
 	}
 
-	dirtyAll, dirtyPaths := store.takeDirty()
-	existing, err := loadDeclFiles(ctx, db)
+	// Snapshot invalidation sequence WITHOUT consuming it; consumption occurs
+	// only after successful publication of the affected paths/scope.
+	dirty := store.snapshotDirty()
+
+	// Check pinned catalog coverage first to avoid whole-tree rediscovery on warm lookups.
+	var (
+		reader       *IndexReader
+		proof        ScopeCoverageProof
+		catalogClean bool
+	)
+	if r, _, rErr := c.OpenIndex(ctx, req.ProjectID, store.root, 0); rErr == nil && r != nil {
+		reader = r
+		defer func() { _ = reader.Close() }()
+		if p, frontier, pErr := reader.ValidateScopeCoverage(ctx, "."); pErr == nil && p.Clean() && len(frontier) == 0 {
+			proof = p
+			catalogClean = true
+		}
+	}
+
+	// Fast Warm Path: pinned catalog proves complete, fresh, watched coverage AND
+	// our persisted snapshot already verified this exact catalog generation for a
+	// superset of req.Scope with no newer invalidations -> ZERO tree walks, ZERO
+	// file opens, ZERO stat calls!
+	reqScopeMask := declScopeMask(req.Scope)
+	if catalogClean && meta.completeSnapshot &&
+		meta.catalogInstance == proof.Instance &&
+		meta.catalogRevision == proof.Revision &&
+		(reqScopeMask&^meta.verifiedScope) == 0 &&
+		!dirty.hasAnyAfter(meta.verifiedSeq) {
+		return finalizeDeclarationResult(ctx, db, store, req, extractor, parserVersion, meta.revision, subtree, policy, drafts, draftPaths, nil, nil, false, nil, 0, 0, true)
+	}
+
+	// Discover the broad authoritative file set (HumanAudience, IncludeHidden=true)
+	// so narrower query scopes (e.g. AgentAudience or IncludeHidden=false) never
+	// tombstone valid files in the shared store.
+	var (
+		broadFiles          []declDiscoveredFile
+		discoveryErrors     []DeclarationFileError
+		discoveryIncomplete bool
+		incompleteReasons   []string
+		treeWalks           int
+		osRoot              *os.Root
+	)
+
+	osRoot, openRootErr := os.OpenRoot(store.root.Path)
+	if openRootErr != nil {
+		if errors.Is(openRootErr, os.ErrNotExist) {
+			return DeclarationResult{}, pagedview.ErrExpired
+		}
+		return DeclarationResult{}, openRootErr
+	}
+	defer func() { _ = osRoot.Close() }()
+
+	if catalogClean {
+		// Pinned clean catalog supplies the complete regular-file population without a tree walk.
+		broadFiles, err = discoverDeclarationFilesFromIndex(ctx, reader, subtree)
+		if err != nil {
+			return DeclarationResult{}, err
+		}
+	} else {
+		treeWalks = 1
+		broadFiles, discoveryErrors, discoveryIncomplete, incompleteReasons, err = discoverDeclarationFilesFromRoot(ctx, osRoot, policy, subtree)
+		if err != nil {
+			return DeclarationResult{}, err
+		}
+	}
+
+	broadSet := make(map[string]struct{}, len(broadFiles))
+	admittedFiles := make([]declDiscoveredFile, 0, len(broadFiles))
+	admittedSet := make(map[string]struct{}, len(broadFiles))
+	for _, f := range broadFiles {
+		broadSet[f.path] = struct{}{}
+		if !declarationPathAdmitted(f.path, req.Scope, policy) {
+			continue
+		}
+		if req.Admits != nil && !req.Admits(f.path) {
+			continue
+		}
+		admittedFiles = append(admittedFiles, f)
+		admittedSet[f.path] = struct{}{}
+	}
+
+	existing, maxGen, err := loadDeclFiles(ctx, db)
 	if err != nil {
 		return DeclarationResult{}, err
 	}
+	store.syncGenFloor(maxGen)
+	scanGen := store.nextGeneration()
 
-	// Compute tombstones for deleted/renamed files within this subtree.
+	// Compute tombstones ONLY for paths proven deleted from the authoritative root
+	// population (never due to narrower Scope, Admits, or permission/walk errors).
 	var tombstones []string
 	for p := range existing {
 		if !pathInSubtree(p, subtree) {
 			continue
 		}
-		if _, ok := allSet[p]; !ok {
+		if _, ok := broadSet[p]; ok {
+			continue
+		}
+		if catalogClean {
+			// Clean exhaustive catalog proves absence.
+			tombstones = append(tombstones, p)
+			continue
+		}
+		// Under live walk (especially when discoveryIncomplete), confirm absence via
+		// held root Lstat so permission errors or transient failures never tombstone.
+		if _, lstatErr := osRoot.Lstat(filepath.FromSlash(p)); errors.Is(lstatErr, os.ErrNotExist) {
 			tombstones = append(tombstones, p)
 		}
 	}
+
+	revision := meta.revision
 	if len(tombstones) > 0 && !req.WarmOnly {
+		if store.isRetired() || c.isRootFenced(req.ProjectID, store.root.Path) {
+			return DeclarationResult{}, pagedview.ErrExpired
+		}
 		store.writeMu.Lock()
-		rev, err := applyDeclUpdates(ctx, db, parserVersion, nil, tombstones)
+		rev, published, tErr := applyDeclUpdates(ctx, db, parserVersion, scanGen, nil, tombstones)
 		store.writeMu.Unlock()
-		if err != nil {
-			return DeclarationResult{}, err
+		if tErr != nil {
+			return DeclarationResult{}, tErr
 		}
 		revision = rev
-		for _, p := range tombstones {
+		store.markPathsCleaned(published, dirty.seq)
+		for _, p := range published {
 			delete(existing, p)
 		}
 	}
@@ -203,41 +326,170 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 			continue
 		}
 		rec, ok := existing[f.path]
-		_, isDirty := dirtyPaths[f.path]
-		if ok && !dirtyAll && !isDirty && rec.revisionKey == f.revisionKey && rec.parserVersion == parserVersion {
+		reqSeq := dirty.requiredSeq(f.path)
+		if ok &&
+			rec.parserVersion == parserVersion &&
+			rec.verifiedSeq >= reqSeq &&
+			declRevisionMatches(rec.revisionKey, f) {
 			reused++
 			continue
 		}
 		stale = append(stale, f)
 	}
 
-	result := DeclarationResult{
-		FilesReused:   reused,
-		ParserVersion: parserVersion,
-		Revision:      revision,
+	maxBytes := req.MaxFileBytes
+	if maxBytes <= 0 {
+		maxBytes = maxDeclarationFileBytes
 	}
 
+	filesScanned := 0
+	var prePublishErrors []DeclarationFileError
 	if req.WarmOnly {
 		if len(stale) > 0 || len(tombstones) > 0 {
-			result.Incomplete = true
+			discoveryIncomplete = true
+			incompleteReasons = appendUniqueReason(incompleteReasons, "warm_only_uncovered")
 		}
 	} else if len(stale) > 0 {
 		batchSize := req.MaxFilesPerBatch
 		if batchSize <= 0 {
 			batchSize = defaultDeclBatchSize
 		}
-		scanned, rev, scanErr := scanDeclarationBatches(ctx, store, db, parserVersion, extractor, stale, batchSize)
-		result.FilesScanned = scanned
+		scanned, rev, pubErrs, pubReasons, scanErr := scanDeclarationBatches(
+			ctx, c, store, osRoot, db, parserVersion, scanGen, dirty.seq,
+			policy, req.Scope, req.Admits, extractor, stale, batchSize, maxBytes,
+		)
+		filesScanned = scanned
 		if rev > 0 {
-			result.Revision = rev
+			revision = rev
+		}
+		prePublishErrors = append(prePublishErrors, pubErrs...)
+		for _, r := range pubReasons {
+			incompleteReasons = appendUniqueReason(incompleteReasons, r)
+		}
+		if len(pubErrs) > 0 {
+			discoveryIncomplete = true
 		}
 		if scanErr != nil {
-			return result, scanErr
+			return DeclarationResult{
+				FilesScanned:      filesScanned,
+				FilesReused:       reused,
+				TreeWalks:         treeWalks,
+				ParserVersion:     parserVersion,
+				Revision:          revision,
+				Incomplete:        true,
+				IncompleteReasons: incompleteReasons,
+			}, scanErr
 		}
-		// Reload file states after scanning to capture any newly recorded errors.
-		existing, err = loadDeclFiles(ctx, db)
-		if err != nil {
-			return result, err
+	}
+
+	// If this was a clean, unfiltered, full-root catalog sync with no errors and no
+	// drafts shadowing disk files, record the verified catalog generation & scope
+	// in decl_meta so subsequent warm selective lookups take the zero-walk fast path.
+	if catalogClean && !req.WarmOnly && !discoveryIncomplete && len(prePublishErrors) == 0 &&
+		subtree == "." && req.Admits == nil && len(drafts) == 0 {
+		store.writeMu.Lock()
+		_ = recordDeclCatalogSnapshot(ctx, db, proof.Instance, proof.Revision, dirty.seq, reqScopeMask, true)
+		store.writeMu.Unlock()
+	}
+
+	allDiscErrors := append(discoveryErrors, prePublishErrors...)
+	res, err := finalizeDeclarationResult(
+		ctx, db, store, req, extractor, parserVersion, revision,
+		subtree, policy, drafts, draftPaths, admittedSet, allDiscErrors,
+		discoveryIncomplete, incompleteReasons, filesScanned, reused, false,
+	)
+	res.TreeWalks = treeWalks
+	return res, err
+}
+
+func finalizeDeclarationResult(
+	ctx context.Context,
+	db *sql.DB,
+	store *declarationStore,
+	req DeclarationQuery,
+	extractor DeclarationExtractor,
+	parserVersion string,
+	revision uint64,
+	subtree string,
+	policy walkPolicy,
+	drafts map[string][]byte,
+	draftPaths map[string]struct{},
+	admittedSet map[string]struct{},
+	discoveryErrors []DeclarationFileError,
+	discoveryIncomplete bool,
+	incompleteReasons []string,
+	filesScanned int,
+	filesReused int,
+	fastWarmPath bool,
+) (DeclarationResult, error) {
+	existing, _, err := loadDeclFiles(ctx, db)
+	if err != nil {
+		return DeclarationResult{}, err
+	}
+
+	result := DeclarationResult{
+		FilesScanned:      filesScanned,
+		FilesReused:       filesReused,
+		ParserVersion:     parserVersion,
+		Revision:          revision,
+		Incomplete:        discoveryIncomplete,
+		IncompleteReasons: append([]string(nil), incompleteReasons...),
+		Errors:            append([]DeclarationFileError(nil), discoveryErrors...),
+	}
+	if len(discoveryErrors) > 0 {
+		result.Incomplete = true
+		result.FilesErrored += len(discoveryErrors)
+	}
+
+	if fastWarmPath {
+		// Count reused files in scope and collect any persisted error/oversized states.
+		for p, rec := range existing {
+			if _, shadowed := draftPaths[p]; shadowed {
+				continue
+			}
+			if !pathInSubtree(p, subtree) || !declarationPathAdmitted(p, req.Scope, policy) {
+				continue
+			}
+			if req.Admits != nil && !req.Admits(p) {
+				continue
+			}
+			result.FilesReused++
+			switch rec.state {
+			case DeclarationStateError:
+				result.Incomplete = true
+				result.FilesErrored++
+				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "parse_or_read_error")
+				result.Errors = append(result.Errors, DeclarationFileError{Path: p, Error: rec.errorMsg})
+			case DeclarationStateOversized:
+				result.Incomplete = true
+				result.FilesErrored++
+				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "file_oversized")
+				result.Errors = append(result.Errors, DeclarationFileError{Path: p, Error: rec.errorMsg})
+			}
+		}
+	} else {
+		for p := range admittedSet {
+			if _, shadowed := draftPaths[p]; shadowed {
+				continue
+			}
+			rec, ok := existing[p]
+			if !ok {
+				result.Incomplete = true
+				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "uncovered_file")
+				continue
+			}
+			switch rec.state {
+			case DeclarationStateError:
+				result.Incomplete = true
+				result.FilesErrored++
+				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "parse_or_read_error")
+				result.Errors = append(result.Errors, DeclarationFileError{Path: p, Error: rec.errorMsg})
+			case DeclarationStateOversized:
+				result.Incomplete = true
+				result.FilesErrored++
+				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "file_oversized")
+				result.Errors = append(result.Errors, DeclarationFileError{Path: p, Error: rec.errorMsg})
+			}
 		}
 	}
 
@@ -248,27 +500,7 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		declFilesReused.Add(store.root.ID, int64(result.FilesReused))
 	}
 
-	// Collect persisted error diagnostics for admitted non-shadowed files.
-	for _, f := range admittedFiles {
-		if _, shadowed := draftPaths[f.path]; shadowed {
-			continue
-		}
-		rec, ok := existing[f.path]
-		if !ok {
-			result.Incomplete = true
-			continue
-		}
-		if rec.state == DeclarationStateError {
-			result.Incomplete = true
-			result.FilesErrored++
-			result.Errors = append(result.Errors, DeclarationFileError{
-				Path:  f.path,
-				Error: rec.errorMsg,
-			})
-		}
-	}
-
-	persistedRows, examined, err := queryPersistedDeclarations(ctx, db, req, draftPaths, subtree)
+	persistedRows, examined, err := queryPersistedDeclarations(ctx, db, req, draftPaths, subtree, policy)
 	if err != nil {
 		return result, err
 	}
@@ -277,13 +509,16 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		declRowsExamined.Add(store.root.ID, examined)
 	}
 
-	// Filter persisted rows against current admittedSet when WarmOnly skipped tombstones.
-	rows := persistedRows[:0]
-	for _, r := range persistedRows {
-		if _, ok := admittedSet[r.Path]; !ok {
-			continue
+	rows := persistedRows
+	if admittedSet != nil {
+		filtered := persistedRows[:0]
+		for _, r := range persistedRows {
+			if _, ok := admittedSet[r.Path]; !ok {
+				continue
+			}
+			filtered = append(filtered, r)
 		}
-		rows = append(rows, r)
+		rows = filtered
 	}
 
 	// Overlay session-scoped unsaved drafts on the fly without writing to SQLite.
@@ -314,6 +549,7 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 				}
 				result.Incomplete = true
 				result.FilesErrored++
+				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "draft_parse_error")
 				result.Errors = append(result.Errors, DeclarationFileError{
 					Path:  relPath,
 					Error: msg,
@@ -357,31 +593,41 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	return result, nil
 }
 
-// scanDeclarationBatches scans stale files in bounded batches, committing each
-// batch atomically so completed per-file work survives cancellation.
+// scanDeclarationBatches scans stale files in bounded batches using root-relative
+// held reads, enforcing the read-time byte ceiling, pre-publish identity/revision/authority
+// rechecks, and monotonic write_gen commits so completed per-file work survives cancellation.
 func scanDeclarationBatches(
 	ctx context.Context,
+	trees *TreeStores,
 	store *declarationStore,
+	osRoot *os.Root,
 	db *sql.DB,
 	parserVersion string,
+	scanGen uint64,
+	verifiedSeq uint64,
+	policy walkPolicy,
+	scope FileScope,
+	admits func(string) bool,
 	extractor DeclarationExtractor,
 	stale []declDiscoveredFile,
 	batchSize int,
-) (int, uint64, error) {
+	maxBytes int64,
+) (int, uint64, []DeclarationFileError, []string, error) {
 	scanned := 0
 	var lastRev uint64
+	var pubErrors []DeclarationFileError
+	var pubReasons []string
 
 	for start := 0; start < len(stale); start += batchSize {
 		if err := ctx.Err(); err != nil {
-			return scanned, lastRev, err
+			return scanned, lastRev, pubErrors, pubReasons, err
 		}
 		end := min(start+batchSize, len(stale))
 		chunk := stale[start:end]
 
-		// Re-check persisted file records so concurrent scanners share completed work.
-		currentFiles, err := loadDeclFiles(ctx, db)
+		currentFiles, _, err := loadDeclFiles(ctx, db)
 		if err != nil {
-			return scanned, lastRev, err
+			return scanned, lastRev, pubErrors, pubReasons, err
 		}
 
 		updates := make([]declFileUpdate, 0, len(chunk))
@@ -391,10 +637,13 @@ func scanDeclarationBatches(
 				cancelErr = err
 				break
 			}
-			if rec, ok := currentFiles[f.path]; ok && rec.revisionKey == f.revisionKey && rec.parserVersion == parserVersion {
+			if rec, ok := currentFiles[f.path]; ok &&
+				rec.parserVersion == parserVersion &&
+				rec.verifiedSeq >= verifiedSeq &&
+				declRevisionMatches(rec.revisionKey, f) {
 				continue
 			}
-			u := scanOneDeclarationFile(ctx, store.root.Path, f, extractor)
+			u := scanOneDeclarationFile(ctx, osRoot, f, extractor, verifiedSeq, scanGen, maxBytes)
 			if err := ctx.Err(); err != nil {
 				cancelErr = err
 				break
@@ -404,41 +653,196 @@ func scanDeclarationBatches(
 		}
 
 		if len(updates) > 0 {
-			// Retain all completed per-file work even if cancellation fired mid-batch.
-			commitCtx := context.WithoutCancel(ctx)
-			store.writeMu.Lock()
-			rev, commitErr := applyDeclUpdates(commitCtx, db, parserVersion, updates, nil)
-			store.writeMu.Unlock()
-			if commitErr != nil {
-				return scanned, lastRev, commitErr
+			if hook := store.beforePublish; hook != nil {
+				paths := make([]string, len(updates))
+				for i, u := range updates {
+					paths[i] = u.path
+				}
+				hook(paths)
 			}
-			lastRev = rev
+
+			// Pre-publish retirement/detach check.
+			if store.isRetired() || trees.isRootFenced(store.projectID, store.root.Path) {
+				return scanned, lastRev, pubErrors, pubReasons, pagedview.ErrExpired
+			}
+
+			// Pre-publish identity, revision, and authority recheck for each completed file.
+			verified := make([]declFileUpdate, 0, len(updates))
+			for _, u := range updates {
+				if u.openedInfo != nil && (u.state == DeclarationStateComplete || u.state == DeclarationStateEmpty) {
+					if reason, recheckErr := recheckBeforePublish(osRoot, u, policy, scope, admits); recheckErr != nil {
+						pubErrors = append(pubErrors, DeclarationFileError{Path: u.path, Error: recheckErr.Error()})
+						pubReasons = appendUniqueReason(pubReasons, reason)
+						continue
+					}
+				}
+				verified = append(verified, u)
+			}
+
+			if len(verified) > 0 {
+				commitCtx := context.WithoutCancel(ctx)
+				store.writeMu.Lock()
+				if store.isRetired() || trees.isRootFenced(store.projectID, store.root.Path) {
+					store.writeMu.Unlock()
+					return scanned, lastRev, pubErrors, pubReasons, pagedview.ErrExpired
+				}
+				rev, published, commitErr := applyDeclUpdates(commitCtx, db, parserVersion, scanGen, verified, nil)
+				store.writeMu.Unlock()
+				if commitErr != nil {
+					return scanned, lastRev, pubErrors, pubReasons, commitErr
+				}
+				lastRev = rev
+				store.markPathsCleaned(published, verifiedSeq)
+			}
 		}
 		if cancelErr != nil {
-			return scanned, lastRev, cancelErr
+			return scanned, lastRev, pubErrors, pubReasons, cancelErr
 		}
 	}
-	return scanned, lastRev, nil
+	return scanned, lastRev, pubErrors, pubReasons, nil
 }
 
-func scanOneDeclarationFile(ctx context.Context, rootPath string, f declDiscoveredFile, extractor DeclarationExtractor) declFileUpdate {
-	if f.size > maxDeclarationFileBytes {
-		return declFileUpdate{
-			path:        f.path,
-			revisionKey: f.revisionKey,
-			state:       DeclarationStateEmpty,
-		}
+// recheckBeforePublish validates that the file still has the exact same
+// filesystem identity (no symlink replacement), unchanged revision (size, mtime,
+// ctime), and remains readable and admitted right before SQLite publication.
+func recheckBeforePublish(osRoot *os.Root, u declFileUpdate, policy walkPolicy, scope FileScope, admits func(string) bool) (string, error) {
+	if !declarationPathAdmitted(u.path, scope, policy) || (admits != nil && !admits(u.path)) {
+		return "authority_revoked", errors.New("path no longer admitted before publication")
 	}
-	absPath := filepath.Join(rootPath, filepath.FromSlash(f.path))
-	data, err := os.ReadFile(absPath)
+	fsPath := filepath.FromSlash(u.path)
+	lstatInfo, err := osRoot.Lstat(fsPath)
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return "permission_denied", err
+		}
+		return "concurrent_modification", err
+	}
+	if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.Mode().IsRegular() {
+		return "symlink_or_nonregular", fmt.Errorf("file replaced by symlink or non-regular entry before publication: %s", u.path)
+	}
+	if !os.SameFile(u.openedInfo, lstatInfo) {
+		return "concurrent_modification", fmt.Errorf("file identity changed before publication: %s", u.path)
+	}
+	// Re-open briefly to verify read permission has not been revoked before
+	// checking ctime/mtime (chmod advances ctime as well as revoking access).
+	f, err := osRoot.Open(fsPath)
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return "permission_denied", err
+		}
+		return "concurrent_modification", err
+	}
+	fInfo, statErr := f.Stat()
+	_ = f.Close()
+	if statErr != nil {
+		return "concurrent_modification", statErr
+	}
+	if !os.SameFile(u.openedInfo, fInfo) {
+		return "concurrent_modification", fmt.Errorf("opened identity changed before publication: %s", u.path)
+	}
+	if lstatInfo.Size() != u.readBytes || directoryStampOf(lstatInfo) != directoryStampOf(u.openedInfo) {
+		return "concurrent_modification", fmt.Errorf("file modified before publication: %s", u.path)
+	}
+	return "", nil
+}
+
+// scanOneDeclarationFile performs a root-relative held read bounded by maxBytes,
+// verifying non-symlink regular file identity and never certifying oversized or
+// errored files as empty/complete.
+func scanOneDeclarationFile(
+	ctx context.Context,
+	osRoot *os.Root,
+	f declDiscoveredFile,
+	extractor DeclarationExtractor,
+	verifiedSeq uint64,
+	writeGen uint64,
+	maxBytes int64,
+) declFileUpdate {
+	fsPath := filepath.FromSlash(f.path)
+	lstatInfo, err := osRoot.Lstat(fsPath)
 	if err != nil {
 		return declFileUpdate{
 			path:        f.path,
 			revisionKey: f.revisionKey,
 			state:       DeclarationStateError,
 			errorMsg:    err.Error(),
+			verifiedSeq: verifiedSeq,
+			writeGen:    writeGen,
 		}
 	}
+	if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.Mode().IsRegular() {
+		return declFileUpdate{
+			path:        f.path,
+			revisionKey: makeDeclRevisionKeyFromInfo(lstatInfo),
+			state:       DeclarationStateError,
+			errorMsg:    "symlink or non-regular file refused",
+			verifiedSeq: verifiedSeq,
+			writeGen:    writeGen,
+		}
+	}
+	file, err := osRoot.Open(fsPath)
+	if err != nil {
+		return declFileUpdate{
+			path:        f.path,
+			revisionKey: makeDeclRevisionKeyFromInfo(lstatInfo),
+			state:       DeclarationStateError,
+			errorMsg:    err.Error(),
+			verifiedSeq: verifiedSeq,
+			writeGen:    writeGen,
+		}
+	}
+	defer func() { _ = file.Close() }()
+
+	openedInfo, err := file.Stat()
+	if err != nil {
+		return declFileUpdate{
+			path:        f.path,
+			revisionKey: makeDeclRevisionKeyFromInfo(lstatInfo),
+			state:       DeclarationStateError,
+			errorMsg:    err.Error(),
+			verifiedSeq: verifiedSeq,
+			writeGen:    writeGen,
+		}
+	}
+	revKey := makeDeclRevisionKeyFromInfo(openedInfo)
+	if !openedInfo.Mode().IsRegular() || !os.SameFile(lstatInfo, openedInfo) {
+		return declFileUpdate{
+			path:        f.path,
+			revisionKey: revKey,
+			state:       DeclarationStateError,
+			errorMsg:    "file identity changed during open",
+			verifiedSeq: verifiedSeq,
+			writeGen:    writeGen,
+		}
+	}
+
+	// Enforce read-time byte ceiling strictly on actual bytes read (guards against
+	// files growing after stat).
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil {
+		return declFileUpdate{
+			path:        f.path,
+			revisionKey: revKey,
+			state:       DeclarationStateError,
+			errorMsg:    err.Error(),
+			verifiedSeq: verifiedSeq,
+			writeGen:    writeGen,
+		}
+	}
+	if int64(len(data)) > maxBytes {
+		return declFileUpdate{
+			path:        f.path,
+			revisionKey: revKey,
+			state:       DeclarationStateOversized,
+			errorMsg:    fmt.Sprintf("file exceeds declaration byte ceiling (%d bytes)", maxBytes),
+			verifiedSeq: verifiedSeq,
+			writeGen:    writeGen,
+		}
+	}
+
+	sum := sha256.Sum256(data)
+	contentSHA := hex.EncodeToString(sum[:])
+
 	ext := extractor.ExtractDeclarations(ctx, f.path, data)
 	if ctx.Err() != nil {
 		return declFileUpdate{}
@@ -449,17 +853,25 @@ func scanOneDeclarationFile(ctx context.Context, rootPath string, f declDiscover
 			msg = ext.Err.Error()
 		}
 		return declFileUpdate{
-			path:        f.path,
-			revisionKey: f.revisionKey,
-			state:       DeclarationStateError,
-			errorMsg:    msg,
+			path:          f.path,
+			revisionKey:   revKey,
+			contentSHA256: contentSHA,
+			state:         DeclarationStateError,
+			errorMsg:      msg,
+			verifiedSeq:   verifiedSeq,
+			writeGen:      writeGen,
 		}
 	}
 	if !ext.Supported || len(ext.Declarations) == 0 {
 		return declFileUpdate{
-			path:        f.path,
-			revisionKey: f.revisionKey,
-			state:       DeclarationStateEmpty,
+			path:          f.path,
+			revisionKey:   revKey,
+			contentSHA256: contentSHA,
+			state:         DeclarationStateEmpty,
+			verifiedSeq:   verifiedSeq,
+			writeGen:      writeGen,
+			openedInfo:    openedInfo,
+			readBytes:     int64(len(data)),
 		}
 	}
 	rows := make([]DeclarationRow, 0, len(ext.Declarations))
@@ -478,107 +890,200 @@ func scanOneDeclarationFile(ctx context.Context, rootPath string, f declDiscover
 			Path:        f.path,
 			Line:        d.Line,
 			Ordinal:     ord,
-			RevisionKey: f.revisionKey,
+			RevisionKey: revKey,
 		})
 	}
 	if len(rows) == 0 {
 		return declFileUpdate{
-			path:        f.path,
-			revisionKey: f.revisionKey,
-			state:       DeclarationStateEmpty,
+			path:          f.path,
+			revisionKey:   revKey,
+			contentSHA256: contentSHA,
+			state:         DeclarationStateEmpty,
+			verifiedSeq:   verifiedSeq,
+			writeGen:      writeGen,
+			openedInfo:    openedInfo,
+			readBytes:     int64(len(data)),
 		}
 	}
 	return declFileUpdate{
-		path:        f.path,
-		revisionKey: f.revisionKey,
-		state:       DeclarationStateComplete,
-		rows:        rows,
+		path:          f.path,
+		revisionKey:   revKey,
+		contentSHA256: contentSHA,
+		state:         DeclarationStateComplete,
+		verifiedSeq:   verifiedSeq,
+		writeGen:      writeGen,
+		rows:          rows,
+		openedInfo:    openedInfo,
+		readBytes:     int64(len(data)),
 	}
 }
 
-// discoverDeclarationFiles lists regular files under root/subtree respecting
-// scope visibility, VCS/metadata exclusions, and walk policy boundaries.
-// It uses only directory listings / stat metadata and opens zero file contents.
-func (c *TreeStores) discoverDeclarationFiles(ctx context.Context, store *declarationStore, scope FileScope, subtree string) ([]declDiscoveredFile, error) {
-	policy := c.policyFor(ctx, store.root.Path).forRoot(store.root)
-	startDir := store.root.Path
-	if subtree != "" && subtree != "." {
-		startDir = filepath.Join(store.root.Path, filepath.FromSlash(subtree))
-	}
-	info, err := os.Lstat(startDir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	if !info.IsDir() {
-		if info.Mode().IsRegular() {
-			rel := normalizeDeclRelPath(subtree)
-			if rel != "" && declarationPathAdmitted(rel, scope, policy) {
-				return []declDiscoveredFile{{
-					path:        rel,
-					revisionKey: makeDeclRevisionKey(info.Size(), info.ModTime(), uint32(info.Mode())),
-					size:        info.Size(),
-				}}, nil
-			}
-		}
-		return nil, nil
-	}
-
+// discoverDeclarationFilesFromIndex pages the pinned clean catalog index for
+// the broadest regular-file population without touching the filesystem.
+func discoverDeclarationFilesFromIndex(ctx context.Context, reader *IndexReader, subtree string) ([]declDiscoveredFile, error) {
+	broadScope := FileScope{Audience: HumanAudience, IncludeHidden: true}
 	var out []declDiscoveredFile
-	err = filepath.WalkDir(startDir, func(abs string, d fs.DirEntry, walkErr error) error {
+	after := ""
+	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return nil, err
 		}
-		if walkErr != nil {
-			// Skip unreadable entries during discovery; explicit file reads report errors.
-			return nil
-		}
-		relFS, err := filepath.Rel(store.root.Path, abs)
+		entries, err := reader.FilePage(ctx, broadScope, after, TreeFilePageLimit)
 		if err != nil {
-			return nil
+			return nil, err
 		}
-		rel := filepath.ToSlash(relFS)
-		if rel == "." {
-			return nil
+		if len(entries) == 0 {
+			break
 		}
-		isDir := d.IsDir()
-		if isDir {
-			if skippedIndexPath(rel) || policy.boundaryPath(rel, true) != "" {
-				return filepath.SkipDir
+		for _, e := range entries {
+			after = e.Path
+			if e.IsDir || e.IsSymlink {
+				continue
 			}
-			if scope.Audience != HumanAudience && agentMetadataPath(rel) {
-				return filepath.SkipDir
+			if !pathInSubtree(e.Path, subtree) {
+				continue
 			}
-			if !scope.IncludeHidden && hiddenIndexPath(rel) {
-				return filepath.SkipDir
-			}
-			return nil
+			out = append(out, declDiscoveredFile{
+				path:            e.Path,
+				revisionKey:     makeDeclCatalogMetaPrefix(e.Size, e.Modified, e.Mode),
+				catalogMetaOnly: true,
+				size:            e.Size,
+			})
 		}
-		// Never follow symlinks when populating the shared declaration inventory.
-		if d.Type()&os.ModeSymlink != 0 {
-			return nil
+		if len(entries) < TreeFilePageLimit {
+			break
 		}
-		if !declarationPathAdmitted(rel, scope, policy) {
-			return nil
-		}
-		fi, err := d.Info()
-		if err != nil || !fi.Mode().IsRegular() {
-			return nil
-		}
-		out = append(out, declDiscoveredFile{
-			path:        rel,
-			revisionKey: makeDeclRevisionKey(fi.Size(), fi.ModTime(), uint32(fi.Mode())),
-			size:        fi.Size(),
-		})
-		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].path < out[j].path })
 	return out, nil
+}
+
+// discoverDeclarationFilesFromRoot walks the held os.Root for the broadest
+// authoritative file population (HumanAudience, IncludeHidden=true), preserving
+// every directory/stat/permission error in coverage rather than dropping it.
+func discoverDeclarationFilesFromRoot(
+	ctx context.Context,
+	osRoot *os.Root,
+	policy walkPolicy,
+	subtree string,
+) ([]declDiscoveredFile, []DeclarationFileError, bool, []string, error) {
+	startRel := "."
+	if subtree != "" && subtree != "." {
+		startRel = subtree
+	}
+	info, err := osRoot.Lstat(filepath.FromSlash(startRel))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil, false, nil, nil
+		}
+		reason := "discovery_error"
+		if errors.Is(err, os.ErrPermission) {
+			reason = "permission_denied"
+		}
+		return nil, []DeclarationFileError{{Path: startRel, Error: err.Error()}}, true, []string{reason}, nil
+	}
+	if !info.IsDir() {
+		if info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+			rel := normalizeDeclRelPath(startRel)
+			if rel != "" && !skippedIndexPath(rel) && policy.boundaryPath(rel, false) == "" {
+				return []declDiscoveredFile{{
+					path:        rel,
+					revisionKey: makeDeclRevisionKeyFromInfo(info),
+					size:        info.Size(),
+				}}, nil, false, nil, nil
+			}
+		}
+		return nil, nil, false, nil, nil
+	}
+
+	var (
+		out         []declDiscoveredFile
+		discErrors  []DeclarationFileError
+		incomplete  bool
+		reasons     []string
+		stack       = []string{startRel}
+	)
+	for len(stack) > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, false, nil, err
+		}
+		dirRel := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+
+		dirFile, openErr := osRoot.Open(filepath.FromSlash(dirRel))
+		if openErr != nil {
+			incomplete = true
+			reason := "discovery_error"
+			if errors.Is(openErr, os.ErrPermission) {
+				reason = "permission_denied"
+			}
+			reasons = appendUniqueReason(reasons, reason)
+			discErrors = append(discErrors, DeclarationFileError{Path: dirRel, Error: openErr.Error()})
+			continue
+		}
+		entries, readErr := dirFile.ReadDir(-1)
+		_ = dirFile.Close()
+		if readErr != nil {
+			incomplete = true
+			reason := "discovery_error"
+			if errors.Is(readErr, os.ErrPermission) {
+				reason = "permission_denied"
+			}
+			reasons = appendUniqueReason(reasons, reason)
+			discErrors = append(discErrors, DeclarationFileError{Path: dirRel, Error: readErr.Error()})
+			continue
+		}
+
+		for _, d := range entries {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, false, nil, err
+			}
+			name := d.Name()
+			childRel := name
+			if dirRel != "." {
+				childRel = path.Join(dirRel, name)
+			}
+			// Never follow symlinks in the shared declaration inventory.
+			if d.Type()&os.ModeSymlink != 0 {
+				continue
+			}
+			if d.IsDir() {
+				if skippedIndexPath(childRel) || policy.boundaryPath(childRel, true) != "" {
+					continue
+				}
+				stack = append(stack, childRel)
+				continue
+			}
+			if skippedIndexPath(childRel) || policy.boundaryPath(childRel, false) != "" {
+				continue
+			}
+			fi, infoErr := osRoot.Lstat(filepath.FromSlash(childRel))
+			if infoErr != nil {
+				if errors.Is(infoErr, os.ErrNotExist) {
+					continue
+				}
+				incomplete = true
+				reason := "discovery_error"
+				if errors.Is(infoErr, os.ErrPermission) {
+					reason = "permission_denied"
+				}
+				reasons = appendUniqueReason(reasons, reason)
+				discErrors = append(discErrors, DeclarationFileError{Path: childRel, Error: infoErr.Error()})
+				continue
+			}
+			if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+				continue
+			}
+			out = append(out, declDiscoveredFile{
+				path:        childRel,
+				revisionKey: makeDeclRevisionKeyFromInfo(fi),
+				size:        fi.Size(),
+			})
+		}
+	}
+
+	sort.Slice(out, func(i, j int) bool { return out[i].path < out[j].path })
+	return out, discErrors, incomplete, reasons, nil
 }
 
 func declarationPathAdmitted(rel string, scope FileScope, policy walkPolicy) bool {

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -35,14 +36,22 @@ CREATE TABLE IF NOT EXISTS decl_meta (
 	id INTEGER PRIMARY KEY CHECK(id=1),
 	parser_version TEXT NOT NULL,
 	revision INTEGER NOT NULL,
-	updated_at INTEGER NOT NULL
+	updated_at INTEGER NOT NULL,
+	catalog_instance INTEGER NOT NULL DEFAULT 0,
+	catalog_revision INTEGER NOT NULL DEFAULT 0,
+	verified_seq INTEGER NOT NULL DEFAULT 0,
+	verified_scope INTEGER NOT NULL DEFAULT 0,
+	complete_snapshot INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS decl_files (
 	path TEXT PRIMARY KEY,
 	revision_key TEXT NOT NULL,
+	content_sha256 TEXT NOT NULL DEFAULT '',
 	parser_version TEXT NOT NULL,
-	state TEXT NOT NULL CHECK(state IN ('complete','empty','error')),
-	error_msg TEXT NOT NULL DEFAULT ''
+	state TEXT NOT NULL CHECK(state IN ('complete','empty','error','oversized')),
+	error_msg TEXT NOT NULL DEFAULT '',
+	verified_seq INTEGER NOT NULL DEFAULT 0,
+	write_gen INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS decl_rows (
 	name TEXT NOT NULL,
@@ -62,9 +71,10 @@ CREATE INDEX IF NOT EXISTS decl_by_path ON decl_rows(path);
 type DeclarationState string
 
 const (
-	DeclarationStateComplete DeclarationState = "complete"
-	DeclarationStateEmpty    DeclarationState = "empty"
-	DeclarationStateError    DeclarationState = "error"
+	DeclarationStateComplete  DeclarationState = "complete"
+	DeclarationStateEmpty     DeclarationState = "empty"
+	DeclarationStateError     DeclarationState = "error"
+	DeclarationStateOversized DeclarationState = "oversized"
 )
 
 // ExtractedDeclaration is one verified declaration returned by a DeclarationExtractor.
@@ -110,7 +120,7 @@ type DeclarationRow struct {
 	FromDraft   bool
 }
 
-// DeclarationFileError reports a read or parse error for an admitted file.
+// DeclarationFileError reports a read, parse, or discovery error for an admitted file or directory.
 type DeclarationFileError struct {
 	Path  string
 	Error string
@@ -138,6 +148,8 @@ type DeclarationQuery struct {
 	// MaxFilesPerBatch bounds per-transaction work during cold/stale scanning.
 	// Zero uses defaultDeclBatchSize.
 	MaxFilesPerBatch int
+	// MaxFileBytes bounds per-file read size during scanning; zero uses maxDeclarationFileBytes.
+	MaxFileBytes int64
 	// WarmOnly skips scanning missing/stale files and returns only already-persisted
 	// rows (plus drafts), reporting Incomplete=true if any files were uncovered.
 	WarmOnly bool
@@ -148,32 +160,54 @@ type DeclarationQuery struct {
 
 // DeclarationResult is the output of EnumerateDeclarations.
 type DeclarationResult struct {
-	Rows          []DeclarationRow
-	Errors        []DeclarationFileError
-	Incomplete    bool
-	Limited       bool
-	FilesScanned  int
-	FilesReused   int
-	FilesErrored  int
-	RowsExamined  int64
-	ParserVersion string
-	Revision      uint64
+	Rows              []DeclarationRow
+	Errors            []DeclarationFileError
+	Incomplete        bool
+	IncompleteReasons []string
+	Limited           bool
+	FilesScanned      int
+	FilesReused       int
+	FilesErrored      int
+	TreeWalks         int
+	RowsExamined      int64
+	ParserVersion     string
+	Revision          uint64
+}
+
+type declMetaRecord struct {
+	parserVersion    string
+	revision         uint64
+	updatedAt        int64
+	catalogInstance  uint64
+	catalogRevision  uint64
+	verifiedSeq      uint64
+	verifiedScope    int
+	completeSnapshot bool
 }
 
 type declFileRecord struct {
 	path          string
 	revisionKey   string
+	contentSHA256 string
 	parserVersion string
 	state         DeclarationState
 	errorMsg      string
+	verifiedSeq   uint64
+	writeGen      uint64
 }
 
 type declFileUpdate struct {
-	path        string
-	revisionKey string
-	state       DeclarationState
-	errorMsg    string
-	rows        []DeclarationRow
+	path          string
+	revisionKey   string
+	contentSHA256 string
+	state         DeclarationState
+	errorMsg      string
+	verifiedSeq   uint64
+	writeGen      uint64
+	rows          []DeclarationRow
+	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
+	openedInfo os.FileInfo
+	readBytes  int64
 }
 
 // declarationStore owns one root's derived SQLite declaration inventory and
@@ -186,13 +220,21 @@ type declarationStore struct {
 	// writeMu serializes SQLite write transactions and parser-version resets.
 	writeMu sync.Mutex
 
-	mu        sync.Mutex
-	retired   bool
-	dirty     map[string]struct{}
-	dirtyAll  bool
-	warming   bool
-	warmDone  chan struct{}
-	warmCancel context.CancelFunc
+	// genSeq issues strictly monotonic write generations so an older scan
+	// finishing last can never overwrite rows published by a newer scan.
+	genSeq atomic.Uint64
+
+	mu              sync.Mutex
+	retired         bool
+	invalidationSeq uint64
+	dirtyAllSeq     uint64
+	dirtyPathSeq    map[string]uint64
+	warming         bool
+	warmDone        chan struct{}
+	warmCancel      context.CancelFunc
+
+	// test-only hook invoked right before pre-publish recheck & commit.
+	beforePublish func(paths []string)
 }
 
 var (
@@ -274,10 +316,7 @@ func (c *TreeStores) declarationStoreFor(projectID string, root Root) (*declarat
 		c.declStores = make(map[string]*declarationStore)
 	}
 	if existing, ok := c.declStores[key]; ok && existing != nil {
-		existing.mu.Lock()
-		retired := existing.retired
-		existing.mu.Unlock()
-		if !retired {
+		if !existing.isRetired() {
 			c.declMu.Unlock()
 			return existing, nil
 		}
@@ -300,10 +339,7 @@ func (c *TreeStores) declarationStoreFor(projectID string, root Root) (*declarat
 		c.declStores = make(map[string]*declarationStore)
 	}
 	if existing, ok := c.declStores[key]; ok && existing != nil {
-		existing.mu.Lock()
-		retired := existing.retired
-		existing.mu.Unlock()
-		if !retired {
+		if !existing.isRetired() {
 			return existing, nil
 		}
 	}
@@ -314,6 +350,111 @@ func (c *TreeStores) declarationStoreFor(projectID string, root Root) (*declarat
 	}
 	c.declStores[key] = s
 	return s, nil
+}
+
+func (s *declarationStore) isRetired() bool {
+	s.mu.Lock()
+	retired := s.retired
+	s.mu.Unlock()
+	return retired
+}
+
+func (s *declarationStore) nextGeneration() uint64 {
+	return s.genSeq.Add(1)
+}
+
+func (s *declarationStore) syncGenFloor(floor uint64) {
+	for {
+		cur := s.genSeq.Load()
+		if cur >= floor {
+			return
+		}
+		if s.genSeq.CompareAndSwap(cur, floor) {
+			return
+		}
+	}
+}
+
+func (s *declarationStore) markDirty(paths []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.invalidationSeq++
+	seq := s.invalidationSeq
+	if len(paths) == 0 {
+		s.dirtyAllSeq = seq
+		return
+	}
+	if s.dirtyPathSeq == nil {
+		s.dirtyPathSeq = make(map[string]uint64, len(paths))
+	}
+	for _, p := range paths {
+		if rel := normalizeDeclRelPath(p); rel != "" {
+			s.dirtyPathSeq[rel] = seq
+		} else {
+			// Root-level invalidation (e.g. ".") dirties the whole root.
+			s.dirtyAllSeq = seq
+		}
+	}
+}
+
+type dirtySnapshot struct {
+	seq     uint64
+	allSeq  uint64
+	pathSeq map[string]uint64
+}
+
+func (d dirtySnapshot) requiredSeq(rel string) uint64 {
+	req := d.allSeq
+	if ps := d.pathSeq[rel]; ps > req {
+		req = ps
+	}
+	return req
+}
+
+func (d dirtySnapshot) hasAnyAfter(verifiedSeq uint64) bool {
+	if d.allSeq > verifiedSeq {
+		return true
+	}
+	for _, s := range d.pathSeq {
+		if s > verifiedSeq {
+			return true
+		}
+	}
+	return false
+}
+
+// snapshotDirty reads the current invalidation state WITHOUT consuming it.
+// Consumption happens only after a successful commit for the verified paths/scope.
+func (s *declarationStore) snapshotDirty() dirtySnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var copyMap map[string]uint64
+	if len(s.dirtyPathSeq) > 0 {
+		copyMap = make(map[string]uint64, len(s.dirtyPathSeq))
+		for k, v := range s.dirtyPathSeq {
+			copyMap[k] = v
+		}
+	}
+	return dirtySnapshot{
+		seq:     s.invalidationSeq,
+		allSeq:  s.dirtyAllSeq,
+		pathSeq: copyMap,
+	}
+}
+
+// markPathsCleaned prunes dirtyPathSeq entries ONLY for paths that were
+// successfully published at or after their recorded invalidation sequence.
+func (s *declarationStore) markPathsCleaned(paths []string, verifiedSeq uint64) {
+	if len(paths) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range paths {
+		if cur, ok := s.dirtyPathSeq[p]; ok && cur <= verifiedSeq {
+			delete(s.dirtyPathSeq, p)
+		}
+	}
 }
 
 func openDeclarationDB(ctx context.Context, file string) (*sql.DB, error) {
@@ -337,125 +478,146 @@ func openDeclarationDB(ctx context.Context, file string) (*sql.DB, error) {
 	return db, nil
 }
 
-// ensureParserVersion checks decl_meta.parser_version and atomically discards
-// stale persisted rows if the parser version changed (including recovery after
-// an interrupted upgrade).
-func ensureDeclarationParserVersion(ctx context.Context, db *sql.DB, parserVersion string) (uint64, bool, error) {
+// ensureDeclarationParserVersion checks decl_meta.parser_version and atomically
+// discards stale persisted rows if the parser version changed.
+func ensureDeclarationParserVersion(ctx context.Context, db *sql.DB, parserVersion string) (declMetaRecord, bool, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, false, err
+		return declMetaRecord{}, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var storedVersion string
-	var revision uint64
-	err = tx.QueryRowContext(ctx, "SELECT parser_version, revision FROM decl_meta WHERE id=1").Scan(&storedVersion, &revision)
+	var meta declMetaRecord
+	var completeInt int
+	err = tx.QueryRowContext(ctx,
+		"SELECT parser_version, revision, updated_at, catalog_instance, catalog_revision, verified_seq, verified_scope, complete_snapshot FROM decl_meta WHERE id=1",
+	).Scan(&meta.parserVersion, &meta.revision, &meta.updatedAt, &meta.catalogInstance, &meta.catalogRevision, &meta.verifiedSeq, &meta.verifiedScope, &completeInt)
 	if errors.Is(err, sql.ErrNoRows) {
 		now := time.Now().UnixNano()
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO decl_meta(id, parser_version, revision, updated_at) VALUES(1, ?, 1, ?)",
+			"INSERT INTO decl_meta(id, parser_version, revision, updated_at, catalog_instance, catalog_revision, verified_seq, verified_scope, complete_snapshot) VALUES(1, ?, 1, ?, 0, 0, 0, 0, 0)",
 			parserVersion, now,
 		); err != nil {
-			return 0, false, err
+			return declMetaRecord{}, false, err
 		}
 		if err := tx.Commit(); err != nil {
-			return 0, false, err
+			return declMetaRecord{}, false, err
 		}
-		return 1, false, nil
+		return declMetaRecord{parserVersion: parserVersion, revision: 1, updatedAt: now}, false, nil
 	}
 	if err != nil {
-		return 0, false, err
+		return declMetaRecord{}, false, err
 	}
-	if storedVersion == parserVersion {
-		return revision, false, nil
+	meta.completeSnapshot = completeInt != 0
+	if meta.parserVersion == parserVersion {
+		return meta, false, nil
 	}
 
 	// Parser version changed: discard all stale rows and files transactionally.
 	if _, err := tx.ExecContext(ctx, "DELETE FROM decl_rows"); err != nil {
-		return 0, false, err
+		return declMetaRecord{}, false, err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM decl_files"); err != nil {
-		return 0, false, err
+		return declMetaRecord{}, false, err
 	}
 	now := time.Now().UnixNano()
-	newRev := revision + 1
+	newRev := meta.revision + 1
 	if _, err := tx.ExecContext(ctx,
-		"UPDATE decl_meta SET parser_version=?, revision=?, updated_at=? WHERE id=1",
+		"UPDATE decl_meta SET parser_version=?, revision=?, updated_at=?, catalog_instance=0, catalog_revision=0, verified_seq=0, verified_scope=0, complete_snapshot=0 WHERE id=1",
 		parserVersion, newRev, now,
 	); err != nil {
-		return 0, false, err
+		return declMetaRecord{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, false, err
+		return declMetaRecord{}, false, err
 	}
-	return newRev, true, nil
+	return declMetaRecord{parserVersion: parserVersion, revision: newRev, updatedAt: now}, true, nil
 }
 
-func loadDeclFiles(ctx context.Context, db *sql.DB) (map[string]declFileRecord, error) {
-	rows, err := db.QueryContext(ctx, "SELECT path, revision_key, parser_version, state, error_msg FROM decl_files")
+func loadDeclFiles(ctx context.Context, db *sql.DB) (map[string]declFileRecord, uint64, error) {
+	rows, err := db.QueryContext(ctx, "SELECT path, revision_key, content_sha256, parser_version, state, error_msg, verified_seq, write_gen FROM decl_files")
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer func() { _ = rows.Close() }()
 	out := make(map[string]declFileRecord)
+	var maxGen uint64
 	for rows.Next() {
 		var rec declFileRecord
 		var state string
-		if err := rows.Scan(&rec.path, &rec.revisionKey, &rec.parserVersion, &state, &rec.errorMsg); err != nil {
-			return nil, err
+		if err := rows.Scan(&rec.path, &rec.revisionKey, &rec.contentSHA256, &rec.parserVersion, &state, &rec.errorMsg, &rec.verifiedSeq, &rec.writeGen); err != nil {
+			return nil, maxGen, err
 		}
 		rec.state = DeclarationState(state)
+		if rec.writeGen > maxGen {
+			maxGen = rec.writeGen
+		}
 		out[rec.path] = rec
 	}
-	return out, rows.Err()
+	return out, maxGen, rows.Err()
 }
 
 // applyDeclUpdates atomically replaces per-file declarations and removes
-// tombstoned paths in a single SQLite transaction.
-func applyDeclUpdates(ctx context.Context, db *sql.DB, parserVersion string, updates []declFileUpdate, tombstones []string) (uint64, error) {
+// tombstoned paths in a single SQLite transaction, enforcing monotonic write_gen
+// so an older scan finishing last can never overwrite newer rows.
+func applyDeclUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen uint64, updates []declFileUpdate, tombstones []string) (uint64, []string, error) {
 	if len(updates) == 0 && len(tombstones) == 0 {
 		var rev uint64
 		_ = db.QueryRowContext(ctx, "SELECT revision FROM decl_meta WHERE id=1").Scan(&rev)
-		return rev, nil
+		return rev, nil, nil
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	delRows, err := tx.PrepareContext(ctx, "DELETE FROM decl_rows WHERE path=?")
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer func() { _ = delRows.Close() }()
 
-	delFile, err := tx.PrepareContext(ctx, "DELETE FROM decl_files WHERE path=?")
+	delFileGuarded, err := tx.PrepareContext(ctx, "DELETE FROM decl_files WHERE path=? AND write_gen<=?")
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	defer func() { _ = delFile.Close() }()
+	defer func() { _ = delFileGuarded.Close() }()
 
+	var publishedPaths []string
 	for _, rel := range tombstones {
-		if _, err := delRows.ExecContext(ctx, rel); err != nil {
-			return 0, err
+		res, err := delFileGuarded.ExecContext(ctx, rel, scanGen)
+		if err != nil {
+			return 0, nil, err
 		}
-		if _, err := delFile.ExecContext(ctx, rel); err != nil {
-			return 0, err
+		if affected, _ := res.RowsAffected(); affected > 0 {
+			if _, err := delRows.ExecContext(ctx, rel); err != nil {
+				return 0, nil, err
+			}
+			publishedPaths = append(publishedPaths, rel)
 		}
 	}
 
 	if len(updates) > 0 {
+		checkGen, err := tx.PrepareContext(ctx, "SELECT write_gen FROM decl_files WHERE path=?")
+		if err != nil {
+			return 0, nil, err
+		}
+		defer func() { _ = checkGen.Close() }()
+
 		upsertFile, err := tx.PrepareContext(ctx,
-			`INSERT INTO decl_files(path, revision_key, parser_version, state, error_msg)
-			 VALUES(?, ?, ?, ?, ?)
+			`INSERT INTO decl_files(path, revision_key, content_sha256, parser_version, state, error_msg, verified_seq, write_gen)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(path) DO UPDATE SET
 			   revision_key=excluded.revision_key,
+			   content_sha256=excluded.content_sha256,
 			   parser_version=excluded.parser_version,
 			   state=excluded.state,
-			   error_msg=excluded.error_msg`)
+			   error_msg=excluded.error_msg,
+			   verified_seq=excluded.verified_seq,
+			   write_gen=excluded.write_gen`)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		defer func() { _ = upsertFile.Close() }()
 
@@ -463,24 +625,34 @@ func applyDeclUpdates(ctx context.Context, db *sql.DB, parserVersion string, upd
 			`INSERT INTO decl_rows(name, fold_key, kind, path, line, ordinal, revision_key)
 			 VALUES(?, ?, ?, ?, ?, ?, ?)`)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		defer func() { _ = insRow.Close() }()
 
 		for _, u := range updates {
+			var existingGen uint64
+			err := checkGen.QueryRowContext(ctx, u.path).Scan(&existingGen)
+			if err == nil && existingGen > u.writeGen {
+				// Newer generation already published for this path: do not overwrite.
+				continue
+			}
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return 0, nil, err
+			}
 			if _, err := delRows.ExecContext(ctx, u.path); err != nil {
-				return 0, err
+				return 0, nil, err
 			}
-			if _, err := upsertFile.ExecContext(ctx, u.path, u.revisionKey, parserVersion, string(u.state), u.errorMsg); err != nil {
-				return 0, err
+			if _, err := upsertFile.ExecContext(ctx, u.path, u.revisionKey, u.contentSHA256, parserVersion, string(u.state), u.errorMsg, u.verifiedSeq, u.writeGen); err != nil {
+				return 0, nil, err
 			}
-			// Never persist declaration rows for errored/partial files.
+			publishedPaths = append(publishedPaths, u.path)
+			// Never persist declaration rows for errored/partial/oversized files.
 			if u.state != DeclarationStateComplete {
 				continue
 			}
 			for _, row := range u.rows {
 				if _, err := insRow.ExecContext(ctx, row.Name, row.FoldKey, row.Kind, row.Path, row.Line, row.Ordinal, u.revisionKey); err != nil {
-					return 0, err
+					return 0, nil, err
 				}
 			}
 		}
@@ -491,12 +663,42 @@ func applyDeclUpdates(ctx context.Context, db *sql.DB, parserVersion string, upd
 	if err := tx.QueryRowContext(ctx,
 		`UPDATE decl_meta SET revision=revision+1, updated_at=? WHERE id=1 RETURNING revision`, now,
 	).Scan(&revision); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return revision, nil
+	return revision, publishedPaths, nil
+}
+
+func declScopeMask(scope FileScope) int {
+	mask := 0
+	if scope.Audience == HumanAudience {
+		mask |= 1
+	}
+	if scope.IncludeHidden {
+		mask |= 2
+	}
+	return mask
+}
+
+func recordDeclCatalogSnapshot(ctx context.Context, db *sql.DB, instance, catalogRev, verifiedSeq uint64, scopeMask int, complete bool) error {
+	completeInt := 0
+	if complete {
+		completeInt = 1
+	}
+	_, err := db.ExecContext(ctx,
+		`UPDATE decl_meta
+		 SET catalog_instance=?,
+		     catalog_revision=?,
+		     verified_seq=MAX(verified_seq, ?),
+		     verified_scope=CASE WHEN catalog_instance=? AND catalog_revision=? THEN (verified_scope | ?) ELSE ? END,
+		     complete_snapshot=?,
+		     updated_at=?
+		 WHERE id=1 AND (catalog_instance<>? OR catalog_revision<=?)`,
+		instance, catalogRev, verifiedSeq, instance, catalogRev, scopeMask, scopeMask, completeInt, time.Now().UnixNano(), instance, catalogRev,
+	)
+	return err
 }
 
 // prefixUpperBound computes the smallest byte string strictly greater than all
@@ -514,7 +716,7 @@ func prefixUpperBound(prefix string) (string, bool) {
 	return "", false
 }
 
-func queryPersistedDeclarations(ctx context.Context, db *sql.DB, req DeclarationQuery, draftPaths map[string]struct{}, subtree string) ([]DeclarationRow, int64, error) {
+func queryPersistedDeclarations(ctx context.Context, db *sql.DB, req DeclarationQuery, draftPaths map[string]struct{}, subtree string, policy walkPolicy) ([]DeclarationRow, int64, error) {
 	var (
 		query string
 		args  []any
@@ -565,6 +767,9 @@ func queryPersistedDeclarations(ctx context.Context, db *sql.DB, req Declaration
 			continue
 		}
 		if !pathInSubtree(r.Path, subtree) {
+			continue
+		}
+		if !declarationPathAdmitted(r.Path, req.Scope, policy) {
 			continue
 		}
 		if req.Admits != nil && !req.Admits(r.Path) {
@@ -622,37 +827,11 @@ func declarationMatchesFilter(row DeclarationRow, req DeclarationQuery) bool {
 	return true
 }
 
-// markDirty records invalidated paths on a declarationStore so subsequent
-// queries re-verify those files even if filesystem timestamps did not advance.
-func (s *declarationStore) markDirty(paths []string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(paths) == 0 {
-		s.dirtyAll = true
-		s.dirty = nil
-		return
+func appendUniqueReason(reasons []string, reason string) []string {
+	if reason == "" || slices.Contains(reasons, reason) {
+		return reasons
 	}
-	if s.dirtyAll {
-		return
-	}
-	if s.dirty == nil {
-		s.dirty = make(map[string]struct{}, len(paths))
-	}
-	for _, p := range paths {
-		if rel := normalizeDeclRelPath(p); rel != "" {
-			s.dirty[rel] = struct{}{}
-		}
-	}
-}
-
-func (s *declarationStore) takeDirty() (bool, map[string]struct{}) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	all := s.dirtyAll
-	dirty := s.dirty
-	s.dirtyAll = false
-	s.dirty = nil
-	return all, dirty
+	return append(reasons, reason)
 }
 
 func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
