@@ -350,6 +350,22 @@ func applyOverlayDirModTime(info pythonruntime.StatInfo, dirModTime map[Canonica
 	return info
 }
 
+func hydrateOverlayDirModTime(dirModTime map[CanonicalKey]time.Time, key CanonicalKey, node *overlayNode) {
+	if node.kind == nodeDir {
+		if mt, ok := dirModTime[key]; ok {
+			node.modTime = mt
+		}
+	}
+}
+
+func moveOverlayDirModTime(dirModTime map[CanonicalKey]time.Time, oldKey, newKey CanonicalKey) {
+	delete(dirModTime, newKey)
+	if mt, ok := dirModTime[oldKey]; ok {
+		delete(dirModTime, oldKey)
+		dirModTime[newKey] = mt
+	}
+}
+
 func nodeStatInfo(n *overlayNode) pythonruntime.StatInfo {
 	n.mu.Lock()
 	defer n.mu.Unlock()

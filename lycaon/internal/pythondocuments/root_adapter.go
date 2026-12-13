@@ -171,7 +171,7 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 	return a.applyNodeTimesLocked(node, atim, mtim, pythonruntime.ParentOperationID(ctx))
 }
 
-func (a *OverlayAdapter) applyNodeTimesLocked(node *overlayNode, atim, mtim int64, parentOpID string) pythonruntime.Errno {
+func applyOverlayNodeTimestamps(node *overlayNode, atim, mtim int64, allocSeq func() uint64, parentOpID string) (pythonruntime.CanonicalTarget, bool, bool) {
 	updated := false
 	node.mu.Lock()
 	if atim != experimentalsys.UTIME_OMIT {
@@ -187,7 +187,7 @@ func (a *OverlayAdapter) applyNodeTimesLocked(node *overlayNode, atim, mtim int6
 		updated = true
 	}
 	if updated {
-		node.metadataSeq = a.allocSeqLocked()
+		node.metadataSeq = allocSeq()
 		if parentOpID != "" {
 			node.metadataParentOpID = parentOpID
 		}
@@ -195,7 +195,11 @@ func (a *OverlayAdapter) applyNodeTimesLocked(node *overlayNode, atim, mtim int6
 	target := node.target
 	isDir := node.kind == nodeDir
 	node.mu.Unlock()
+	return target, isDir, updated
+}
 
+func (a *OverlayAdapter) applyNodeTimesLocked(node *overlayNode, atim, mtim int64, parentOpID string) pythonruntime.Errno {
+	target, isDir, updated := applyOverlayNodeTimestamps(node, atim, mtim, a.allocSeqLocked, parentOpID)
 	if isDir && mtim != experimentalsys.UTIME_OMIT && target.Namespace == pythonruntime.NamespaceWorkspace {
 		delete(a.dirModTime, a.canonicalKey(target))
 	}

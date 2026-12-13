@@ -231,9 +231,7 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 			}
 		}
 		dirNode := newNodeFromSnapshot(snap, nodeDir, a.now().UTC(), snap.Inode, nil)
-		if mt, ok := a.dirModTime[k]; ok {
-			dirNode.modTime = mt
-		}
+		hydrateOverlayDirModTime(a.dirModTime, k, dirNode)
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
 			dirNode.openReadHandles = 1
 			a.readObjects[k] = dirNode
@@ -662,11 +660,7 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 			}
 			orig := snap.Target
 			oldNode = newNodeFromSnapshot(snap, kind, a.now().UTC(), snap.Inode, append([]byte(nil), snap.Bytes...))
-			if kind == nodeDir {
-				if mt, ok := a.dirModTime[oldKey]; ok {
-					oldNode.modTime = mt
-				}
-			}
+			hydrateOverlayDirModTime(a.dirModTime, oldKey, oldNode)
 			oldNode.originTarget = &orig
 			oldNode.parentOpID = parentOpID
 		}
@@ -705,11 +699,7 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 	oldNode.mu.Unlock()
 	oldNode.mutationSeq = a.allocSeqLocked()
 	a.overlay[newKey] = oldNode
-	delete(a.dirModTime, newKey)
-	if mt, ok := a.dirModTime[oldKey]; ok {
-		delete(a.dirModTime, oldKey)
-		a.dirModTime[newKey] = mt
-	}
+	moveOverlayDirModTime(a.dirModTime, oldKey, newKey)
 	now := a.now().UTC()
 	touchOverlayParentDir(ctx, a, oldTarget, now)
 	touchOverlayParentDir(ctx, a, newTarget, now)
