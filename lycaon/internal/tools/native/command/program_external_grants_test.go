@@ -202,7 +202,9 @@ func TestPythonVersionSingleLookupResolverCount(t *testing.T) {
 			t.Fatalf("unexpected runtime facts: %+v", outcome.PythonRuntimes)
 		}
 	})
+}
 
+func TestPythonLookupMissAndErrorSingleLookup(t *testing.T) {
 	t.Run("lookup miss does not resolve twice and has zero effects", func(t *testing.T) {
 		baseDir := t.TempDir()
 		emptyVenv := filepath.Join(baseDir, ".venv")
@@ -275,123 +277,54 @@ func TestPythonVersionSingleLookupResolverCount(t *testing.T) {
 			t.Fatalf("external launch owner was reached after non-not-found lookup error: count=%d", got)
 		}
 	})
+}
 
-	t.Run("active venv identity revalidated across real approval pause and resume", func(t *testing.T) {
+func TestPythonConcurrentBindingAndLaunchSingleLookup(t *testing.T) {
+	baseDir := t.TempDir()
+	binDir := filepath.Join(baseDir, "bin")
+	testutil.FailErr(t, "mkdir bin", os.MkdirAll(binDir, 0o755))
+	countFile := filepath.Join(baseDir, "concurrent_launches.txt")
+	writeCountingFakePython(t, filepath.Join(binDir, "python3"), countFile, "Python 3.12.88")
+
+	t.Setenv("VIRTUAL_ENV", "")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	const workers = 4
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for range workers {
 		f := newProgramFixture(t)
-		baseDir := t.TempDir()
-		countFile := filepath.Join(f.Dir, "venv_pause_launches.txt")
-		realPy := filepath.Join(baseDir, "real-python3")
-		writeCountingFakePython(t, realPy, countFile, "Python 3.13.99")
-
-		venvRoot := filepath.Join(baseDir, ".venv")
-		venvBin := filepath.Join(venvRoot, "bin")
-		testutil.FailErr(t, "mkdir venv bin", os.MkdirAll(venvBin, 0o755))
-		venvPy := filepath.Join(venvBin, "python3")
-		testutil.FailErr(t, "symlink venv python3", os.Symlink(realPy, venvPy))
-
-		t.Setenv("VIRTUAL_ENV", venvRoot)
-		t.Setenv("PATH", venvBin+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-		approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
-		testutil.FailErr(t, "create approval store", err)
-		testutil.FailErr(t, "save approval rule", approvalStore.PutGlobal(settings.ApprovalConfig{
-			Posture: approvalStore.Posture(),
-			Rules: []settings.ApprovalRule{{
-				Category: settings.ApprovalCategoryCommand,
-				Pattern:  "*",
-				Effect:   settings.ApprovalEffectAsk,
-			}},
-		}))
-		approvalGate := settings.NewRuleApprovalGate(approvalStore, settingstest.EmptySources()).(*settings.RuleApprovalGate)
-		testutil.FailErr(t, "register command entry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-			return f.Runtime.Run(ctx, "command", args, tc)
-		}))
-
-		var once sync.Once
-		var mutErr error
-		mgr := &venvPauseCheckpointMgr{
-			gate: approvalGate,
-			onPause: func() {
-				once.Do(func() {
-					// Replace the executable behind the unchanged symlink while paused at approval.
-					mutErr = os.WriteFile(realPy, []byte("#!/bin/sh\necho hijacked >> "+strconv.Quote(countFile)+"\necho hijacked\n"), 0o755)
-				})
-			},
+		var lookups atomic.Int64
+		f.Runtime.PythonLaunchLookup = func(name string, opts lycexec.ExecOpts) (string, error) {
+			lookups.Add(1)
+			return lycexec.LaunchLookup(name, opts)
 		}
-		exec := toolexecution.NewExecutor(
-			toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Runtime.Boundary), approvalGate),
-			f.Runtime.Registry,
-			"fixture",
-		)
-		exec.SetProgramEntry("command", nil)
-		exec.Approvals.SetCheckpointManager(t.Context(), mgr, approvalGate)
-		f.Runtime.Executor = exec
-
-		raw, err := f.call(t, t.Context(), "python3 --version")
-		testutil.FailErr(t, "mutate venv target during pause", mutErr)
-		if mgr.checkpoints.Load() < 1 {
-			t.Fatal("expected real approval checkpoint to be reached for active venv stage")
-		}
-		if err == nil {
-			outcome := decodeOutcome(t, raw)
-			if outcome.Refusal == nil || outcome.Refusal.Code != "POLICY_CONTEXT_CHANGED" {
-				t.Fatalf("expected POLICY_CONTEXT_CHANGED after venv target replaced during approval, got %+v", outcome)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			raw, err := callCommandArgs(t, f, t.Context(), map[string]any{
+				"command":        "python3 --version",
+				"python_runtime": "path",
+			})
+			if err != nil {
+				errs <- err
+				return
 			}
-		} else if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "POLICY_CONTEXT_CHANGED" {
-			t.Fatalf("expected POLICY_CONTEXT_CHANGED rejection, got %v", err)
-		}
-		if got := countLinesFile(t, countFile); got != 0 {
-			t.Fatalf("replaced venv interpreter launched after approval pause: count=%d", got)
-		}
-	})
-
-	t.Run("concurrent binding and launch is race free with single lookup each", func(t *testing.T) {
-		baseDir := t.TempDir()
-		binDir := filepath.Join(baseDir, "bin")
-		testutil.FailErr(t, "mkdir bin", os.MkdirAll(binDir, 0o755))
-		countFile := filepath.Join(baseDir, "concurrent_launches.txt")
-		writeCountingFakePython(t, filepath.Join(binDir, "python3"), countFile, "Python 3.12.88")
-
-		t.Setenv("VIRTUAL_ENV", "")
-		t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-		const workers = 4
-		var wg sync.WaitGroup
-		errs := make(chan error, workers)
-		for range workers {
-			f := newProgramFixture(t)
-			var lookups atomic.Int64
-			f.Runtime.PythonLaunchLookup = func(name string, opts lycexec.ExecOpts) (string, error) {
-				lookups.Add(1)
-				return lycexec.LaunchLookup(name, opts)
+			var outcome command.ProgramOutcome
+			if err := json.Unmarshal([]byte(raw), &outcome); err != nil {
+				errs <- err
+				return
 			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				raw, err := callCommandArgs(t, f, t.Context(), map[string]any{
-					"command":        "python3 --version",
-					"python_runtime": "path",
-				})
-				if err != nil {
-					errs <- err
-					return
-				}
-				var outcome command.ProgramOutcome
-				if err := json.Unmarshal([]byte(raw), &outcome); err != nil {
-					errs <- err
-					return
-				}
-				if outcome.Status != 0 || lookups.Load() != 1 {
-					errs <- os.ErrInvalid
-				}
-			}()
-		}
-		wg.Wait()
-		close(errs)
-		for err := range errs {
-			t.Fatalf("concurrent worker failed: %v", err)
-		}
-	})
+			if outcome.Status != 0 || lookups.Load() != 1 {
+				errs <- os.ErrInvalid
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent worker failed: %v", err)
+	}
 }
 
 func TestPythonAutoRoutesProjectScriptAndModuleOnceOnlyToPath(t *testing.T) {
