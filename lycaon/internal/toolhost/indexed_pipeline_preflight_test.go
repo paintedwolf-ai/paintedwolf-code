@@ -35,17 +35,18 @@ func TestIndexedPipeline100kPreflightTiming(t *testing.T) {
 	env := newPipeSemanticsEnv(t)
 	cat := sourcecatalog.New()
 
-	composeOwners := func(mode search.PlanMode, onPlan func(commandprogram.TypedPipePlan)) commandprogram.OperationRegistry {
-		ownerTools := pipeSemanticsOwnerTools(env.Fixture)
-		ownerTools.catalog = cat
-		ownerTools.searchPlanMode = mode
-		ownerTools.onPipelinePlan = onPlan
-		owners, err := ownerTools.compose(env.Recorder)
-		testutil.FailErr(t, "compose indexed pipeline owners", err)
-		return owners
-	}
-	ownersOn := composeOwners(search.PlanModeAuto, recordPlan)
-	ownersOff := composeOwners(search.PlanModeForceOff, nil)
+	ownerToolsOn := pipeSemanticsOwnerTools(env.Fixture)
+	ownerToolsOn.catalog = cat
+	ownerToolsOn.searchPlanMode = search.PlanModeAuto
+	ownerToolsOn.onPipelinePlan = recordPlan
+	ownersOn, err := ownerToolsOn.compose(env.Recorder)
+	testutil.FailErr(t, "compose ownersOn", err)
+
+	ownerToolsOff := pipeSemanticsOwnerTools(env.Fixture)
+	ownerToolsOff.catalog = cat
+	ownerToolsOff.searchPlanMode = search.PlanModeForceOff
+	ownersOff, err := ownerToolsOff.compose(env.Recorder)
+	testutil.FailErr(t, "compose ownersOff", err)
 
 	// Seed ONE 100k tree across 1,000 directories with 10 crossbar targets and 250 SearchSource declarations,
 	// shared identically by PlanModeAuto and PlanModeForceOff at the same catalog temperature.
