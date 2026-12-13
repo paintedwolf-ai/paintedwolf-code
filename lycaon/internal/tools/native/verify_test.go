@@ -263,8 +263,8 @@ func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
 		testutil.FailErr(t, "save approval rule", approvalStore.PutGlobal(settings.ApprovalConfig{
 			Posture: approvalStore.Posture(),
 			Rules: []settings.ApprovalRule{{
-				Category: settings.ApprovalCategoryTool,
-				Pattern:  "external",
+				Category: settings.ApprovalCategoryCommand,
+				Pattern:  "*",
 				Effect:   settings.ApprovalEffectAsk,
 			}},
 		}))

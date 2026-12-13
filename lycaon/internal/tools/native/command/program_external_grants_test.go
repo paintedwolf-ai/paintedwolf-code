@@ -115,8 +115,9 @@ func countLinesFile(t *testing.T, path string) int {
 
 func TestPythonVersionSingleLookupResolverCount(t *testing.T) {
 	t.Run("auto active venv resolves and launches once", func(t *testing.T) {
+		f := newProgramFixture(t)
 		baseDir := t.TempDir()
-		countFile := filepath.Join(baseDir, "venv_launches.txt")
+		countFile := filepath.Join(f.Dir, "venv_launches.txt")
 		realPy := filepath.Join(baseDir, "real-python3")
 		writeCountingFakePython(t, realPy, countFile, "Python 3.13.99")
 
@@ -129,7 +130,6 @@ func TestPythonVersionSingleLookupResolverCount(t *testing.T) {
 		t.Setenv("VIRTUAL_ENV", venvRoot)
 		t.Setenv("PATH", venvBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-		f := newProgramFixture(t)
 		var lookups atomic.Int64
 		f.Runtime.PythonLaunchLookup = func(name string, opts lycexec.ExecOpts) (string, error) {
 			lookups.Add(1)
@@ -157,8 +157,9 @@ func TestPythonVersionSingleLookupResolverCount(t *testing.T) {
 	})
 
 	t.Run("explicit path without active venv resolves and launches once", func(t *testing.T) {
+		f := newProgramFixture(t)
 		baseDir := t.TempDir()
-		countFile := filepath.Join(baseDir, "path_launches.txt")
+		countFile := filepath.Join(f.Dir, "path_launches.txt")
 		binDir := filepath.Join(baseDir, "bin")
 		testutil.FailErr(t, "mkdir bin", os.MkdirAll(binDir, 0o755))
 		writeCountingFakePython(t, filepath.Join(binDir, "python3"), countFile, "Python 3.12.77")
@@ -166,7 +167,6 @@ func TestPythonVersionSingleLookupResolverCount(t *testing.T) {
 		t.Setenv("VIRTUAL_ENV", "")
 		t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-		f := newProgramFixture(t)
 		var lookups atomic.Int64
 		f.Runtime.PythonLaunchLookup = func(name string, opts lycexec.ExecOpts) (string, error) {
 			lookups.Add(1)
@@ -270,8 +270,9 @@ func TestPythonVersionSingleLookupResolverCount(t *testing.T) {
 	})
 
 	t.Run("active venv identity revalidated across real approval pause and resume", func(t *testing.T) {
+		f := newProgramFixture(t)
 		baseDir := t.TempDir()
-		countFile := filepath.Join(baseDir, "venv_pause_launches.txt")
+		countFile := filepath.Join(f.Dir, "venv_pause_launches.txt")
 		realPy := filepath.Join(baseDir, "real-python3")
 		writeCountingFakePython(t, realPy, countFile, "Python 3.13.99")
 
@@ -284,14 +285,13 @@ func TestPythonVersionSingleLookupResolverCount(t *testing.T) {
 		t.Setenv("VIRTUAL_ENV", venvRoot)
 		t.Setenv("PATH", venvBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-		f := newProgramFixture(t)
 		approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 		testutil.FailErr(t, "create approval store", err)
 		testutil.FailErr(t, "save approval rule", approvalStore.PutGlobal(settings.ApprovalConfig{
 			Posture: approvalStore.Posture(),
 			Rules: []settings.ApprovalRule{{
-				Category: settings.ApprovalCategoryTool,
-				Pattern:  "external",
+				Category: settings.ApprovalCategoryCommand,
+				Pattern:  "*",
 				Effect:   settings.ApprovalEffectAsk,
 			}},
 		}))
@@ -388,11 +388,12 @@ func TestPythonVersionSingleLookupResolverCount(t *testing.T) {
 }
 
 func TestPythonAutoRoutesProjectScriptAndModuleOnceOnlyToPath(t *testing.T) {
+	f := newProgramFixture(t)
 	baseDir := t.TempDir()
 	binDir := filepath.Join(baseDir, "bin")
 	testutil.FailErr(t, "mkdir bin", os.MkdirAll(binDir, 0o755))
-	scriptCountFile := filepath.Join(baseDir, "script_count.txt")
-	moduleCountFile := filepath.Join(baseDir, "module_count.txt")
+	scriptCountFile := filepath.Join(f.Dir, "script_count.txt")
+	moduleCountFile := filepath.Join(f.Dir, "module_count.txt")
 
 	// Fake PATH python3 dispatches based on whether -m was passed, incrementing
 	// the corresponding side-effect counter exactly once per execution.
@@ -403,7 +404,6 @@ func TestPythonAutoRoutesProjectScriptAndModuleOnceOnlyToPath(t *testing.T) {
 	t.Setenv("VIRTUAL_ENV", "")
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	f := newProgramFixture(t)
 	stub := &countingStubPythonRunner{}
 	f.Runtime.PortablePython = stub
 	testutil.FailErr(t, "write project script", os.WriteFile(filepath.Join(f.Dir, "app.py"), []byte("print('ok:script')\n"), 0o600))
