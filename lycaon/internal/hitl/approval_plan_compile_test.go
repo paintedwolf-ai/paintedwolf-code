@@ -3,6 +3,7 @@ package hitl
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -128,6 +129,7 @@ func TestCompileCheckpointApprovalPlanExecutionCapabilities(t *testing.T) {
 			req := CheckpointRequest{
 				SessionID:  "session-1",
 				ToolCallID: "call-1",
+				Decision:   &gate.Decision{Primary: api.GateBoundary, Posture: gate.PostureStrict},
 				ProposedAction: &ProposedAction{
 					Invocation:   ActionInvocation{Tool: "command"},
 					Presentation: ActionPresentation{Command: "git status"},

@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -33,7 +34,7 @@ func TestGroundingServiceAuditFindingModesAndCircuitBreaker(t *testing.T) {
 	ctx := context.Background()
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "session-grounding"},
-		Source:   tools.InvocationSource{ProjectDir: t.TempDir()},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: t.TempDir()}}},
 	}
 	const ungroundedSummary = "Checked src/unobserved.go and confirmed the handler returns 200."
 	const ungroundedRef = "src/unobserved.go"
