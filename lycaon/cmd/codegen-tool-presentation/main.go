@@ -177,54 +177,57 @@ func renderTS(cfg Config, retirements map[string]toolRetirement) []byte {
 	writeStringArray(&b, "LONG_RUNNING_COORDINATOR_TOOLS", cfg.ToolsWithVisibility(VisibilityLongRunning))
 	b.WriteString("\n")
 
+	writeTSToolClassification(&b, cfg, retirements)
+	writeActivityPresentation(&b, cfg)
+	return b.Bytes()
+}
+
+func writeTSToolClassification(b *bytes.Buffer, cfg Config, retirements map[string]toolRetirement) {
 	b.WriteString("/** Program activity class for tools that project command-program rows. */\n")
-	writeUnionType(&b, "ToolProgramActivity", ProgramActivityValues())
+	writeUnionType(b, "ToolProgramActivity", ProgramActivityValues())
 	b.WriteString("\n")
-	writeTypedStringMap(&b, "TOOL_PROGRAM_ACTIVITY", "ToolProgramActivity", cfg.ProgramActivities())
+	writeTypedStringMap(b, "TOOL_PROGRAM_ACTIVITY", "ToolProgramActivity", cfg.ProgramActivities())
 	b.WriteString("\n")
 
 	b.WriteString("/** Tools that browse deferred tool or skill catalogs. */\n")
-	writeStringArray(&b, "DISCOVERY_TOOLS", cfg.ToolsMatching(func(e Entry) bool { return e.Discovery }))
+	writeStringArray(b, "DISCOVERY_TOOLS", cfg.ToolsMatching(func(e Entry) bool { return e.Discovery }))
 	b.WriteString("\n")
 
 	b.WriteString("/** Tools that dispatch a new worker session. */\n")
-	writeStringArray(&b, "WORKER_DISPATCH_TOOLS", cfg.ToolsMatching(func(e Entry) bool { return e.WorkerDispatch }))
+	writeStringArray(b, "WORKER_DISPATCH_TOOLS", cfg.ToolsMatching(func(e Entry) bool { return e.WorkerDispatch }))
 	b.WriteString("\n")
 
 	b.WriteString("/** Tools that read output from a running command handle. */\n")
-	writeStringArray(&b, "OUTPUT_READ_TOOLS", cfg.ToolsMatching(func(e Entry) bool { return e.OutputRead }))
+	writeStringArray(b, "OUTPUT_READ_TOOLS", cfg.ToolsMatching(func(e Entry) bool { return e.OutputRead }))
 	b.WriteString("\n")
 
 	b.WriteString("/** Tools that wait on host wake conditions. */\n")
-	writeStringArray(&b, "WAIT_TOOLS", cfg.ToolsMatching(func(e Entry) bool { return e.WaitTool }))
+	writeStringArray(b, "WAIT_TOOLS", cfg.ToolsMatching(func(e Entry) bool { return e.WaitTool }))
 	b.WriteString("\n")
 
 	b.WriteString("/** Tools whose card status comes from result.action. */\n")
-	writeStringArray(&b, "STATUS_FROM_ACTION_TOOLS", cfg.ToolsMatching(func(e Entry) bool { return e.StatusFromAction }))
+	writeStringArray(b, "STATUS_FROM_ACTION_TOOLS", cfg.ToolsMatching(func(e Entry) bool { return e.StatusFromAction }))
 	b.WriteString("\n")
 
 	b.WriteString("/** Watch-control role declared by watch-related tools. */\n")
-	writeUnionType(&b, "ToolWatchRole", WatchRoleValues())
+	writeUnionType(b, "ToolWatchRole", WatchRoleValues())
 	b.WriteString("\n")
-	writeTypedStringMap(&b, "TOOL_WATCH_ROLES", "ToolWatchRole", cfg.WatchRoles())
+	writeTypedStringMap(b, "TOOL_WATCH_ROLES", "ToolWatchRole", cfg.WatchRoles())
 	b.WriteString("\n")
 
 	b.WriteString("/** Specialized argument-title formatter declared by a tool. */\n")
-	writeUnionType(&b, "ToolTitleFormat", TitleFormatValues())
+	writeUnionType(b, "ToolTitleFormat", TitleFormatValues())
 	b.WriteString("\n")
-	writeTypedStringMap(&b, "TOOL_TITLE_FORMATS", "ToolTitleFormat", cfg.TitleFormats())
+	writeTypedStringMap(b, "TOOL_TITLE_FORMATS", "ToolTitleFormat", cfg.TitleFormats())
 	b.WriteString("\n")
 
 	b.WriteString("/** Retired tools absent from the live catalog, mapped to their first successor. */\n")
 	b.WriteString("export const TOOL_RETIREMENT_SUCCESSORS: Readonly<Record<string, string>> = {\n")
 	retiredSuccessors := cfg.RetiredSuccessors(retirements)
 	for _, name := range sortedKeys(retiredSuccessors) {
-		fmt.Fprintf(&b, "  %s: %q,\n", tsKey(name), retiredSuccessors[name])
+		fmt.Fprintf(b, "  %s: %q,\n", tsKey(name), retiredSuccessors[name])
 	}
 	b.WriteString("};\n\n")
-
-	writeActivityPresentation(&b, cfg)
-	return b.Bytes()
 }
 
 func writeActivityPresentation(b *bytes.Buffer, cfg Config) {
