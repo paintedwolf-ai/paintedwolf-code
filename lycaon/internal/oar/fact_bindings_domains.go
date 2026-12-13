@@ -1,17 +1,16 @@
 package oar
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Compiled producer symbols bound to each OAR fact domain.
 const (
 	InvocationSourceSymbol           = "github.com/lycaon/lycaon/internal/oar.InvocationFacts"
+	ToolPropertySourceSymbol         = "github.com/lycaon/lycaon/internal/oar.GuardContext.DeriveToolClassFacts"
 	InvocationRecoverySourceSymbol   = "github.com/lycaon/lycaon/internal/oarcopy.PublishInvocationRecovery"
 	SessionSourceSymbol              = "github.com/lycaon/lycaon/internal/oar.SessionFacts"
 	ProgressSourceSymbol             = "github.com/lycaon/lycaon/internal/oar.ProgressFacts"
@@ -32,536 +31,394 @@ const (
 	RecoveryToolsSourceSymbol        = "github.com/lycaon/lycaon/internal/tools.RegisterRecoveryFacts"
 	DiagnosticKnowledgeSourceSymbol  = "github.com/lycaon/lycaon/internal/oarcopy.PublishDiagnosticKnowledge"
 	DiagnosticProjectionSourceSymbol = "github.com/lycaon/lycaon/internal/oarcopy.FactsFromData"
+	NextStepsSourceSymbol            = "github.com/lycaon/lycaon/internal/oar.ResolveNextSteps"
 )
 
 // DomainBindingProvider supplies typed OAR bindings for one domain during host assembly.
 type DomainBindingProvider func(decl *EngineDeclaration, env *oarcore.Environment) ([]BindingRegistration, error)
 
-// toolPropertyFacts are owned by the tool-catalog classification domain and registered
-// through its own DomainBindingProvider rather than duplicated here.
-var toolPropertyFacts = map[string]bool{
-	"paintedwolf.tool_is_state":          true,
-	"paintedwolf.tool_is_delegation":     true,
-	"paintedwolf.tool_is_python":         true,
-	"paintedwolf.tool_is_program":        true,
-	"paintedwolf.tool_is_task":           true,
-	"paintedwolf.tool_payload_chunkable": true,
-	"paintedwolf.tool_is_handoff":        true,
+// domainFactBinding pairs ONE typed BindingRegistration (whose FactType comes from the
+// Go producer type T via NewFactKey[T], never copied from env.Facts) with ONE typed
+// publish closure writing through PublishFact[T].
+type domainFactBinding struct {
+	profile      string
+	hostOnly     bool
+	registration BindingRegistration
+	publish      func(sp *SourcePublisher, gc *GuardContext) error
 }
 
-// IsExternalToolPropertyFact reports whether name belongs to the tool-property domain.
-func IsExternalToolPropertyFact(name string) bool {
-	return toolPropertyFacts[name]
+func (b domainFactBinding) appliesToEnv(env *oarcore.Environment) bool {
+	if env == nil {
+		return false
+	}
+	if b.profile != "" {
+		return env.Profiles[b.profile]
+	}
+	if b.hostOnly {
+		return env.Host == oarcopy.HostFactNamespace
+	}
+	return true
 }
 
-type domainFactSpec struct {
-	name    string
-	kind    FactSourceKind
-	capture CapturePoint
-}
-
-func buildDomainRegistrations(
-	env *oarcore.Environment,
-	symbol string,
+func bindScalar[T any](
+	name string,
+	typ oarcore.FactType,
+	profile string,
+	source FactSource,
+	app FactApplicability,
+	capture CapturePoint,
+	absence AbsenceSemantics,
 	authority FactAuthority,
-	specs []domainFactSpec,
-) []BindingRegistration {
-	out := make([]BindingRegistration, 0, len(specs))
-	for _, spec := range specs {
-		decl, ok := env.Facts[spec.name]
-		if !ok {
-			continue
-		}
-		capPt := spec.capture
-		if capPt == "" {
-			capPt = CaptureOccurrence
-		}
-		out = append(out, BindingRegistration{
-			Kind:          BindingKindFact,
-			Name:          spec.name,
-			FactType:      decl.Type,
-			Source:        FactSource{Symbol: symbol, Kind: spec.kind},
-			Applicability: FactApplicability{AllApplicableAnchors: true},
-			Capture:       capPt,
-			Absence:       AbsenceZeroDefault,
-			Authority:     authority,
-		})
+	read func(*GuardContext) T,
+) domainFactBinding {
+	key := NewFactKey[T](name, typ)
+	return domainFactBinding{
+		profile:      profile,
+		hostOnly:     strings.HasPrefix(name, oarcopy.HostFactNamespace+"."),
+		registration: ScalarBinding(key, source, app, capture, absence, authority),
+		publish: func(sp *SourcePublisher, gc *GuardContext) error {
+			return PublishFact(sp, key, read(gc))
+		},
 	}
-	return out
 }
 
-func hostDomainRegistrations(decl *EngineDeclaration, env *oarcore.Environment) ([]BindingRegistration, error) {
-	var regs []BindingRegistration
-	regs = append(regs, invocationDomainRegistrations(env)...)
-	regs = append(regs, invocationRecoveryRegistrations(env)...)
-	regs = append(regs, sessionDomainRegistrations(env)...)
-	regs = append(regs, progressDomainRegistrations(env)...)
-	regs = append(regs, workflowDomainRegistrations(env)...)
-	regs = append(regs, workersDomainRegistrations(env)...)
-	regs = append(regs, groundingDomainRegistrations(env)...)
-	regs = append(regs, executionDomainRegistrations(env)...)
-	regs = append(regs, refusalsDomainRegistrations(env)...)
-	regs = append(regs, socketReferenceRegistrations(env)...)
-	regs = append(regs, sourceDomainRegistrations(env)...)
-	regs = append(regs, accessDomainRegistrations(env)...)
-	regs = append(regs, contentAndDetectorRegistrations(env)...)
-	regs = append(regs, rejectionAndResponseRegistrations(env)...)
-	regs = append(regs, mcpDomainRegistrations(env)...)
-	regs = append(regs, hostCounterDomainRegistrations(env)...)
-	regs = append(regs, credentialDomainRegistrations(env)...)
-	regs = append(regs, recoveryToolsDomainRegistrations(env)...)
-	regs = append(regs, diagnosticKnowledgeRegistrations(env)...)
-	return regs, nil
-}
-
-func invocationDomainRegistrations(env *oarcore.Environment) []BindingRegistration {
-	return buildDomainRegistrations(env, InvocationSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "tool", kind: SourceTypedEvent},
-		{name: "tool_args", kind: SourceTypedEvent},
-		{name: "paintedwolf.pattern_parse_ok", kind: SourceTypedEvent},
-		{name: "paintedwolf.arg_validation_errors", kind: SourceTypedEvent},
-		{name: "paintedwolf.arg_validation_reason", kind: SourceTypedEvent},
-		{name: "paintedwolf.arg_validation_field", kind: SourceTypedEvent},
-		{name: "paintedwolf.command_not_argv", kind: SourceTypedEvent},
-		{name: "paintedwolf.http_request_web_page", kind: SourceTypedEvent},
-		{name: "paintedwolf.http_request_loopback_other_session", kind: SourceTypedEvent},
-		{name: "paintedwolf.receiving_tool_summarize", kind: SourcePureDerivation},
-		{name: "paintedwolf.native_operation", kind: SourceTypedEvent},
-		{name: "paintedwolf.operation", kind: SourcePureDerivation},
-		{name: "paintedwolf.command_form", kind: SourcePureDerivation},
-	})
-}
-
-func invocationRecoveryRegistrations(env *oarcore.Environment) []BindingRegistration {
-	specs := []domainFactSpec{
-		{name: "paintedwolf.command_surface", kind: SourcePureDerivation},
-		{name: "paintedwolf.syntax_override_commands", kind: SourceCatalogProperty},
-		{name: "paintedwolf.argument_schema_matches_tool", kind: SourcePureDerivation},
-		{name: "paintedwolf.capability_contract_known", kind: SourceCatalogProperty},
-		{name: "paintedwolf.capability_request_fields", kind: SourceCatalogProperty},
+func bindOptionalScalar[T any](
+	name string,
+	typ oarcore.FactType,
+	profile string,
+	source FactSource,
+	app FactApplicability,
+	capture CapturePoint,
+	authority FactAuthority,
+	read func(*GuardContext) (T, bool),
+) domainFactBinding {
+	key := NewFactKey[T](name, typ)
+	return domainFactBinding{
+		profile:      profile,
+		hostOnly:     strings.HasPrefix(name, oarcopy.HostFactNamespace+"."),
+		registration: ScalarBinding(key, source, app, capture, AbsenceExplicitZeroDistinct, authority),
+		publish: func(sp *SourcePublisher, gc *GuardContext) error {
+			val, present := read(gc)
+			if !present {
+				return nil
+			}
+			return PublishFact(sp, key, val)
+		},
 	}
-	for _, field := range toolcontract.CapabilityRequestFields() {
-		specs = append(specs,
-			domainFactSpec{name: "paintedwolf.supports_" + field, kind: SourceCatalogProperty},
-			domainFactSpec{name: "paintedwolf.missing_capability_" + field, kind: SourcePureDerivation},
-		)
+}
+
+var allAnchorsApp = FactApplicability{AllApplicableAnchors: true}
+
+func invocationDomainBindings() []domainFactBinding {
+	srcEvent := FactSource{Symbol: InvocationSourceSymbol, Kind: SourceTypedEvent}
+	srcDeriv := FactSource{Symbol: InvocationSourceSymbol, Kind: SourcePureDerivation}
+	return []domainFactBinding{
+		bindScalar("tool", oarcore.TypeString, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Invocation.Tool }),
+		bindScalar("tool_args", oarcore.TypeMap, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) map[string]any { return mapOrEmpty(gc.Invocation.ToolArgs) }),
+		bindScalar("paintedwolf.pattern_parse_ok", oarcore.TypeBool, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Invocation.PatternParseOK }),
+		bindScalar("paintedwolf.arg_validation_errors", oarcore.TypeListString, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Invocation.ArgValidationErrors) }),
+		bindScalar("paintedwolf.arg_validation_reason", oarcore.TypeString, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Invocation.ArgValidationReason }),
+		bindScalar("paintedwolf.arg_validation_field", oarcore.TypeString, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Invocation.ArgValidationField }),
+		bindScalar("paintedwolf.command_not_argv", oarcore.TypeBool, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Invocation.CommandNotArgv }),
+		bindScalar("paintedwolf.http_request_web_page", oarcore.TypeBool, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Invocation.HTTPRequestWebPage }),
+		bindScalar("paintedwolf.http_request_loopback_other_session", oarcore.TypeBool, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Invocation.HTTPRequestLoopbackOtherSession }),
+		bindScalar("paintedwolf.receiving_tool_summarize", oarcore.TypeBool, "", srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Invocation.Tool == "summarize" }),
+		bindScalar("paintedwolf.native_operation", oarcore.TypeString, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Invocation.NativeOperation }),
+		bindScalar("paintedwolf.operation", oarcore.TypeString, "", srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string {
+				if gc.Invocation.NativeOperation != "" {
+					return gc.Invocation.NativeOperation
+				}
+				return gc.Invocation.Tool
+			}),
+		bindOptionalScalar("paintedwolf.command_form", oarcore.TypeString, "", srcDeriv, allAnchorsApp, CaptureOccurrence, AuthorityAuthoritative,
+			func(gc *GuardContext) (string, bool) {
+				form := oarcopy.CommandFormOf(gc.Invocation.NativeOperation)
+				return form, form != ""
+			}),
 	}
-	return buildDomainRegistrations(env, InvocationRecoverySourceSymbol, AuthorityAuthoritative, specs)
 }
 
-func sessionDomainRegistrations(env *oarcore.Environment) []BindingRegistration {
-	return buildDomainRegistrations(env, SessionSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "paintedwolf.unpublished_tool_text_pending", kind: SourceTypedEvent},
-		{name: "paintedwolf.mid_turn_citations_required", kind: SourceTypedEvent},
-		{name: "paintedwolf.mid_turn_citation_attempted", kind: SourceTypedEvent},
-		{name: "paintedwolf.mid_turn_evidence_unreadable", kind: SourceTypedEvent},
-		{name: "paintedwolf.last_assistant", kind: SourceTypedEvent},
-		{name: "paintedwolf.turn_tools", kind: SourceTypedEvent},
-		{name: "paintedwolf.session_mode", kind: SourceTypedEvent},
-		{name: "paintedwolf.surface", kind: SourceTypedEvent},
-		{name: "paintedwolf.scratch_available", kind: SourceTypedEvent},
-		{name: "paintedwolf.surface_may_finish", kind: SourceTypedEvent},
-		{name: "paintedwolf.is_host_cycle_turn", kind: SourceTypedEvent},
-		{name: "paintedwolf.closeout_surface", kind: SourceTypedEvent},
-		{name: "paintedwolf.pending_user_input", kind: SourceTypedEvent},
-		{name: "paintedwolf.stub_valid", kind: SourceTypedEvent},
-		{name: "paintedwolf.worker_leg", kind: SourceTypedEvent},
-		{name: "paintedwolf.phase", kind: SourceTypedEvent},
-	})
-}
-
-func progressDomainRegistrations(env *oarcore.Environment) []BindingRegistration {
-	return buildDomainRegistrations(env, ProgressSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "paintedwolf.progress_open_items", kind: SourceLedgerRecord},
-		{name: "paintedwolf.progress_has_one_open_item", kind: SourcePureDerivation},
-		{name: "paintedwolf.progress_has_open_steps", kind: SourceLedgerRecord},
-		{name: "paintedwolf.progress_reconcile_needed", kind: SourceLedgerRecord},
-		{name: "paintedwolf.progress_closure_armed", kind: SourceLedgerRecord},
-		{name: "paintedwolf.progress_gated_tool", kind: SourceLedgerRecord},
-		{name: "paintedwolf.progress_missing", kind: SourceLedgerRecord},
-		{name: "paintedwolf.closeout_has_answer", kind: SourceTypedEvent},
-		{name: "paintedwolf.closeout_only_repair_directives", kind: SourceTypedEvent},
-		{name: "paintedwolf.task_envelope_echo", kind: SourceTypedEvent},
-		{name: "paintedwolf.verify_required", kind: SourceLedgerRecord},
-		{name: "paintedwolf.verifier_pass", kind: SourceLedgerRecord},
-		{name: "paintedwolf.verify_has_command", kind: SourceLedgerRecord},
-		{name: "paintedwolf.verify_declared", kind: SourceLedgerRecord},
-	})
-}
-
-func workflowDomainRegistrations(env *oarcore.Environment) []BindingRegistration {
-	return buildDomainRegistrations(env, WorkflowSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "paintedwolf.batch_phase", kind: SourceLedgerRecord},
-		{name: "paintedwolf.batch_closed", kind: SourceLedgerRecord},
-		{name: "paintedwolf.synthesis_wrapup_tool_forbidden", kind: SourceLedgerRecord},
-		{name: "paintedwolf.review_loop_active", kind: SourceLedgerRecord},
-		{name: "paintedwolf.batch_ready_ignoring_progress", kind: SourceLedgerRecord},
-		{name: "paintedwolf.synthesis_delay_count", kind: SourceLedgerRecord},
-		{name: "paintedwolf.review_verdict_gate_open", kind: SourceLedgerRecord},
-		{name: "paintedwolf.verdict_delay_count", kind: SourceLedgerRecord},
-		{name: "paintedwolf.closeout_gates_open", kind: SourceLedgerRecord},
-		{name: "paintedwolf.closeout_gate_open_leaves", kind: SourceLedgerRecord},
-		{name: "paintedwolf.workflow_report_phase_pending", kind: SourceLedgerRecord},
-		{name: "paintedwolf.phase_obligation_pending", kind: SourceLedgerRecord},
-		{name: "paintedwolf.phase_obligation_kinds", kind: SourceLedgerRecord},
-	})
-}
-
-func workersDomainRegistrations(env *oarcore.Environment) []BindingRegistration {
-	return buildDomainRegistrations(env, WorkersSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "paintedwolf.ask_worker_writes", kind: SourceLedgerRecord},
-		{name: "paintedwolf.workers_idle", kind: SourceLedgerRecord},
-		{name: "paintedwolf.worker_spawn_blocked", kind: SourceLedgerRecord},
-		{name: "paintedwolf.active_worker_count", kind: SourceLedgerRecord},
-		{name: "paintedwolf.pending_overlay_promote", kind: SourceLedgerRecord},
-		{name: "paintedwolf.path_is_worker_branch", kind: SourceTypedEvent},
-		{name: "paintedwolf.worker_attempted_mutation", kind: SourceTypedEvent},
-		{name: "paintedwolf.scope_mode", kind: SourceLedgerRecord},
-		{name: "paintedwolf.profile_mutation_capable", kind: SourceCatalogProperty},
-		{name: "paintedwolf.base_overlay_id", kind: SourceLedgerRecord},
-		{name: "paintedwolf.base_overlay_resolves", kind: SourceLedgerRecord},
-		{name: "paintedwolf.base_overlay_checked", kind: SourceLedgerRecord},
-		{name: "paintedwolf.base_overlay_pending", kind: SourceLedgerRecord},
-		{name: "paintedwolf.active_read_count", kind: SourceLedgerRecord},
-		{name: "paintedwolf.active_write_count", kind: SourceLedgerRecord},
-		{name: "paintedwolf.max_workers", kind: SourceCatalogProperty},
-		{name: "paintedwolf.max_read_workers", kind: SourceCatalogProperty},
-		{name: "paintedwolf.max_write_workers", kind: SourceCatalogProperty},
-		{name: "paintedwolf.agent_is_scout", kind: SourceCatalogProperty},
-		{name: "paintedwolf.agent_is_implementer", kind: SourceCatalogProperty},
-	})
-}
-
-func groundingDomainRegistrations(env *oarcore.Environment) []BindingRegistration {
-	return buildDomainRegistrations(env, GroundingSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "paintedwolf.unobserved_cited_paths", kind: SourceLedgerRecord},
-		{name: "paintedwolf.unobserved_cited_urls", kind: SourceLedgerRecord},
-		{name: "paintedwolf.unobserved_cited_handles", kind: SourceLedgerRecord},
-		{name: "paintedwolf.claims_completion", kind: SourceTypedEvent},
-		{name: "paintedwolf.has_matching_ledger_job", kind: SourceLedgerRecord},
-		{name: "paintedwolf.worker_summary_present", kind: SourceLedgerRecord},
-		{name: "paintedwolf.worker_artifact_present", kind: SourceLedgerRecord},
-		{name: "paintedwolf.worker_artifact_measured", kind: SourceLedgerRecord},
-		{name: "paintedwolf.citation_unverifiable", kind: SourceLedgerRecord},
-		{name: "paintedwolf.scout_survey_evidence_present", kind: SourceLedgerRecord},
-		{name: "paintedwolf.surface_claim_ungrounded", kind: SourceLedgerRecord},
-		{name: "paintedwolf.page_measure_ungrounded", kind: SourceLedgerRecord},
-		{name: "paintedwolf.profile_surveys_project_tree", kind: SourceCatalogProperty},
-		{name: "paintedwolf.repo_known_empty", kind: SourceLedgerRecord},
-		{name: "paintedwolf.last_audit_ungrounded", kind: SourceLedgerRecord},
-		{name: "paintedwolf.grounding_escalated", kind: SourceLedgerRecord},
-	})
-}
-
-func executionDomainRegistrations(env *oarcore.Environment) []BindingRegistration {
-	return buildDomainRegistrations(env, ExecutionSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "paintedwolf.confine_applied", kind: SourceTypedEvent},
-		{name: "paintedwolf.network_mode", kind: SourceTypedEvent},
-		{name: "paintedwolf.denial_subject", kind: SourceTypedEvent},
-		{name: "paintedwolf.confine_signals", kind: SourceTypedEvent},
-		{name: "paintedwolf.failed_stages", kind: SourceTypedEvent},
-		{name: "paintedwolf.process_running", kind: SourceTypedEvent},
-		{name: "paintedwolf.settled_processes", kind: SourceTypedEvent},
-		{name: "paintedwolf.git_transport_cause", kind: SourceTypedEvent},
-		{name: "paintedwolf.git_transport_stage", kind: SourceTypedEvent},
-		{name: "paintedwolf.git_transport_destination", kind: SourceTypedEvent},
-		{name: "paintedwolf.git_transport_port", kind: SourceTypedEvent},
-		{name: "paintedwolf.git_transport_loopback_retryable", kind: SourceTypedEvent},
-		{name: "paintedwolf.git_transport_policy_reason", kind: SourceTypedEvent},
-		{name: "paintedwolf.git_transport_error_class", kind: SourceTypedEvent},
-		{name: "paintedwolf.git_transport_command", kind: SourceTypedEvent},
-		{name: "paintedwolf.git_transport_exit_code", kind: SourceTypedEvent},
-		{name: "paintedwolf.completed_stages", kind: SourceTypedEvent},
-		{name: "paintedwolf.gh_credential_store_refused", kind: SourceTypedEvent},
-		{name: "paintedwolf.ssh_failure_cause", kind: SourceTypedEvent},
-		{name: "paintedwolf.ssh_stage", kind: SourceTypedEvent},
-		{name: "paintedwolf.ssh_destination", kind: SourceTypedEvent},
-		{name: "paintedwolf.ssh_trust_path", kind: SourceTypedEvent},
-		{name: "paintedwolf.ssh_agent_socket", kind: SourceTypedEvent},
-		{name: "paintedwolf.ssh_probed_paths", kind: SourceTypedEvent},
-		{name: "paintedwolf.ssh_client_is_native_git", kind: SourceTypedEvent},
-	})
-}
-
-func refusalsDomainRegistrations(env *oarcore.Environment) []BindingRegistration {
-	return buildDomainRegistrations(env, RefusalsSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "paintedwolf.ordinary_write_paths", kind: SourceTypedEvent},
-		{name: "paintedwolf.ordinary_write_grants", kind: SourceTypedEvent},
-		{name: "paintedwolf.refused_write_paths", kind: SourceTypedEvent},
-		{name: "paintedwolf.refused_write_grants", kind: SourceTypedEvent},
-		{name: "paintedwolf.refused_read_paths", kind: SourceTypedEvent},
-		{name: "paintedwolf.optional_read_paths", kind: SourceTypedEvent},
-		{name: "paintedwolf.refused_read_grants", kind: SourceTypedEvent},
-		{name: "paintedwolf.refused_multiple_read_grants", kind: SourcePureDerivation},
-		{name: "paintedwolf.refused_credential_store_paths", kind: SourceTypedEvent},
-		{name: "paintedwolf.refused_terminal_read_paths", kind: SourceTypedEvent},
-		{name: "paintedwolf.refused_terminal_write_paths", kind: SourceTypedEvent},
-		{name: "paintedwolf.refused_socket_paths", kind: SourceTypedEvent},
-		{name: "paintedwolf.own_socket_reference_available", kind: SourceTypedEvent},
-		{name: "paintedwolf.refused_own_socket_paths", kind: SourceTypedEvent},
-		{name: "paintedwolf.refused_socket_host_resources", kind: SourceTypedEvent},
-		{name: "paintedwolf.refused_connect_ports", kind: SourceTypedEvent},
-		{name: "paintedwolf.refused_listen_ports", kind: SourceTypedEvent},
-		{name: "paintedwolf.refused_signals", kind: SourceTypedEvent},
-		{name: "paintedwolf.unsandboxed_refusals", kind: SourceTypedEvent},
-	})
-}
-
-func socketReferenceRegistrations(env *oarcore.Environment) []BindingRegistration {
-	return buildDomainRegistrations(env, SocketReferencesSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "paintedwolf.socket_path_references", kind: SourcePureDerivation},
-		{name: "paintedwolf.socket_url_references", kind: SourcePureDerivation},
-		{name: "paintedwolf.own_socket_path_references", kind: SourcePureDerivation},
-		{name: "paintedwolf.own_socket_url_references", kind: SourcePureDerivation},
-	})
-}
-
-func sourceDomainRegistrations(env *oarcore.Environment) []BindingRegistration {
-	return buildDomainRegistrations(env, SourceDomainSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "paintedwolf.worktree_stale_paths", kind: SourceTypedEvent, capture: CaptureLazy},
-		{name: "paintedwolf.worktree_leftover_paths", kind: SourceTypedEvent, capture: CaptureLazy},
-		{name: "paintedwolf.worktree_conflict_paths", kind: SourceTypedEvent, capture: CaptureLazy},
-		{name: "paintedwolf.editorconfig_mismatch", kind: SourceTypedEvent},
-		{name: "paintedwolf.git_no_repository_on_write_leg", kind: SourceTypedEvent},
-		{name: "paintedwolf.source_analysis_unavailable", kind: SourceTypedEvent},
-		{name: "paintedwolf.syntax_check_overridden", kind: SourceTypedEvent},
-		{name: "paintedwolf.reproduced_source_lines", kind: SourcePureDerivation, capture: CaptureLazy},
-		{name: "paintedwolf.reproduced_source_file_lines", kind: SourcePureDerivation, capture: CaptureLazy},
-		{name: "paintedwolf.reproduced_source_path", kind: SourcePureDerivation, capture: CaptureLazy},
-		{name: "paintedwolf.reproduced_source_start_line", kind: SourcePureDerivation, capture: CaptureLazy},
-		{name: "paintedwolf.reproduced_source_end_line", kind: SourcePureDerivation, capture: CaptureLazy},
-	})
-}
-
-func accessDomainRegistrations(env *oarcore.Environment) []BindingRegistration {
-	return buildDomainRegistrations(env, AccessSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "path_outside_scope", kind: SourcePureDerivation},
-		{name: "paintedwolf.action_host_resource_denials", kind: SourceTypedEvent},
-	})
-}
-
-func contentAndDetectorRegistrations(env *oarcore.Environment) []BindingRegistration {
-	regs := buildDomainRegistrations(env, ContentSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "paintedwolf.content_length", kind: SourcePureDerivation},
-		{name: "paintedwolf.content_roles", kind: SourceTypedEvent},
-		{name: "paintedwolf.content_origins", kind: SourceTypedEvent},
-		{name: "paintedwolf.content_authorities", kind: SourceTypedEvent},
-		{name: "paintedwolf.content_trust_tiers", kind: SourceTypedEvent},
-		{name: "paintedwolf.content_sources", kind: SourceTypedEvent},
-		{name: "paintedwolf.content_segment_count", kind: SourcePureDerivation},
-		{name: "paintedwolf.content_contains_untrusted", kind: SourcePureDerivation},
-	})
-	if env.Profiles[oarcopy.ProfileContentSafety] {
-		detectorSpecs := make([]domainFactSpec, 0, len(detectorFactNames))
-		for _, name := range detectorFactNames {
-			detectorSpecs = append(detectorSpecs, domainFactSpec{
-				name:    name,
-				kind:    SourceDetector,
-				capture: CaptureDetector,
-			})
-		}
-		regs = append(regs, buildDomainRegistrations(env, DetectorSourceSymbol, AuthorityAuthoritative, detectorSpecs)...)
+// toolPropertyDomainBindings binds the seven tool-classification facts at normal assembly.
+func toolPropertyDomainBindings() []domainFactBinding {
+	src := FactSource{Symbol: ToolPropertySourceSymbol, Kind: SourceCatalogProperty}
+	return []domainFactBinding{
+		bindScalar("paintedwolf.tool_is_state", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Invocation.ToolIsState }),
+		bindScalar("paintedwolf.tool_is_delegation", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Invocation.ToolIsDelegation }),
+		bindScalar("paintedwolf.tool_is_python", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Invocation.ToolIsPython }),
+		bindScalar("paintedwolf.tool_is_program", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Invocation.ToolIsProgram }),
+		bindScalar("paintedwolf.tool_is_task", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Invocation.ToolIsTask }),
+		bindScalar("paintedwolf.tool_payload_chunkable", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Invocation.ToolPayloadChunkable }),
+		bindScalar("paintedwolf.tool_is_handoff", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Invocation.ToolIsHandoff }),
 	}
-	return regs
 }
 
-func rejectionAndResponseRegistrations(env *oarcore.Environment) []BindingRegistration {
-	return buildDomainRegistrations(env, RejectionSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "is_directory", kind: SourceTypedEvent},
-		{name: "not_found", kind: SourceTypedEvent},
-		{name: "paintedwolf.path_denied", kind: SourceTypedEvent},
-		{name: "paintedwolf.bulk_denied", kind: SourceTypedEvent},
-		{name: "paintedwolf.binary_denied", kind: SourceTypedEvent},
-		{name: "paintedwolf.mode_denied", kind: SourceTypedEvent},
-		{name: "paintedwolf.path_escape", kind: SourceTypedEvent},
-		{name: "paintedwolf.beyond_eof", kind: SourceTypedEvent},
-		{name: "paintedwolf.not_running", kind: SourceTypedEvent},
-		{name: "paintedwolf.unsupported", kind: SourceTypedEvent},
-		{name: "paintedwolf.resource_limit", kind: SourceTypedEvent},
-		{name: "paintedwolf.conflict", kind: SourceTypedEvent},
-		{name: "paintedwolf.path_required", kind: SourceTypedEvent},
-		{name: "paintedwolf.id_required", kind: SourceTypedEvent},
-		{name: "paintedwolf.policy_denied", kind: SourceTypedEvent},
-		{name: "paintedwolf.unknown_target", kind: SourceTypedEvent},
-		{name: "paintedwolf.missing", kind: SourceTypedEvent},
-		{name: "paintedwolf.forbidden", kind: SourceTypedEvent},
-		{name: "paintedwolf.selector_empty", kind: SourceTypedEvent},
-		{name: "paintedwolf.selector_ambiguous", kind: SourceTypedEvent},
-		{name: "paintedwolf.reject_observation", kind: SourceTypedEvent},
-		{name: "paintedwolf.response_tools_callable", kind: SourceTypedEvent},
-		{name: "paintedwolf.response_structured_output", kind: SourceTypedEvent},
-	})
-}
-
-func mcpDomainRegistrations(env *oarcore.Environment) []BindingRegistration {
-	if !env.Profiles[oarcopy.ProfileMCP] {
-		return nil
+func sessionDomainBindings() []domainFactBinding {
+	src := FactSource{Symbol: SessionSourceSymbol, Kind: SourceTypedEvent}
+	return []domainFactBinding{
+		bindScalar("paintedwolf.unpublished_tool_text_pending", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.UnpublishedToolTextPending }),
+		bindScalar("paintedwolf.mid_turn_citations_required", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.MidTurnCitationsRequired }),
+		bindScalar("paintedwolf.mid_turn_citation_attempted", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.MidTurnCitationAttempted }),
+		bindScalar("paintedwolf.mid_turn_evidence_unreadable", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.MidTurnEvidenceUnreadable }),
+		bindScalar("paintedwolf.last_assistant", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Session.LastAssistant }),
+		bindScalar("paintedwolf.turn_tools", oarcore.TypeListString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Session.TurnTools) }),
+		bindScalar("paintedwolf.session_mode", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Session.SessionMode }),
+		bindScalar("paintedwolf.surface", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Session.Surface }),
+		bindScalar("paintedwolf.scratch_available", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.ScratchAvailable }),
+		bindScalar("paintedwolf.surface_may_finish", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.SurfaceMayFinish }),
+		bindScalar("paintedwolf.is_host_cycle_turn", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.IsHostCycleTurn }),
+		bindScalar("paintedwolf.closeout_surface", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.CloseoutSurface }),
+		bindScalar("paintedwolf.pending_user_input", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.PendingUserInput }),
+		bindScalar("paintedwolf.stub_valid", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.StubValid }),
+		bindScalar("paintedwolf.worker_leg", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.WorkerLeg }),
+		bindScalar("paintedwolf.phase", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Session.Phase }),
 	}
-	return buildDomainRegistrations(env, MCPSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "mcp_server_id", kind: SourceTypedEvent},
-		{name: "mcp_tool_name", kind: SourceTypedEvent},
-		{name: "mcp_qualified_tool", kind: SourceTypedEvent},
-		{name: "mcp_server_configured", kind: SourceCatalogProperty},
-		{name: "mcp_server_enabled", kind: SourceCatalogProperty},
-		{name: "mcp_configured_servers", kind: SourceCatalogProperty},
-		{name: "mcp_enabled_servers", kind: SourceCatalogProperty},
-		{name: "mcp_call_ok", kind: SourceTypedEvent},
-		{name: "mcp_error_code", kind: SourceTypedEvent},
-		{name: "mcp_schema_matched", kind: SourceTypedEvent, capture: CaptureLazy},
-		{name: "mcp_result", kind: SourceTypedEvent},
-	})
 }
 
-func hostCounterDomainRegistrations(env *oarcore.Environment) []BindingRegistration {
-	return buildDomainRegistrations(env, CountersSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "paintedwolf.repeated_rejection_code", kind: SourceLedgerRecord},
-		{name: "paintedwolf.repeat_count", kind: SourceLedgerRecord},
-		{name: "paintedwolf.fruitless_search_run", kind: SourceLedgerRecord},
-		{name: "paintedwolf.code_reject_responses", kind: SourceLedgerRecord},
-		{name: "paintedwolf.deferred_unactivated", kind: SourceLedgerRecord},
-	})
-}
-
-func credentialDomainRegistrations(env *oarcore.Environment) []BindingRegistration {
-	return buildDomainRegistrations(env, CredentialSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "paintedwolf.assignment", kind: SourceTypedEvent, capture: CaptureLazy},
-		{name: "paintedwolf.listed", kind: SourceTypedEvent, capture: CaptureLazy},
-		{name: "paintedwolf.credential_length", kind: SourcePureDerivation, capture: CaptureLazy},
-		{name: "paintedwolf.credential_distinct_words", kind: SourcePureDerivation, capture: CaptureLazy},
-		{name: "paintedwolf.credential_longest_run", kind: SourcePureDerivation, capture: CaptureLazy},
-		{name: "paintedwolf.credential_run_classes", kind: SourcePureDerivation, capture: CaptureLazy},
-		{name: "paintedwolf.credential_fingerprint", kind: SourcePureDerivation, capture: CaptureLazy},
-		{name: "paintedwolf.credential_harvested", kind: SourceLedgerRecord, capture: CaptureLazy},
-		{name: "paintedwolf.credential_ignored", kind: SourceLedgerRecord, capture: CaptureLazy},
-	})
-}
-
-func recoveryToolsDomainRegistrations(env *oarcore.Environment) []BindingRegistration {
-	specs := []domainFactSpec{
-		{name: "paintedwolf.offered_tools", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.command_operation_reachable", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.command_external_reachable", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.admitted_process_capability_fields", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.command_loadable_without_schema", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.admitted_command_forms", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.ask_user_secret_allowed", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.ask_user_loadable_without_schema", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.task_callable", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.surface_snapshot_handles", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.command_loader_call", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.uncompressed_reader_call", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.admitted_stream_edit_forms", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.stream_edit_forms_loadable_without_schema", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.admitted_archive_forms", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.archive_unzip_stream_call", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.archive_tar_list_call", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.archive_tar_extract_call", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.archive_forms_loadable_without_schema", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.admitted_mutation_forms", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.mutation_forms_loadable_without_schema", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.admitted_secret_config_forms", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.secret_jq_edit_call", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.secret_external_command_admitted", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.secret_variable_admitted", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.secret_forms_loadable_without_schema", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.admitted_source_read_forms", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.source_read_forms_loadable_without_schema", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.admitted_range_read_forms", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.range_read_forms_loadable_without_schema", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.admitted_text_search_forms", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.text_search_forms_loadable_without_schema", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.admitted_file_read_forms", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.file_read_forms_loadable_without_schema", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.admitted_raw_read_forms", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.raw_read_forms_loadable_without_schema", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.admitted_large_read_forms", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.large_read_forms_loadable_without_schema", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.admitted_read_addressing_forms", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.read_symbol_call", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.read_range_call", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.read_window_calls", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.read_addressing_forms_loadable_without_schema", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.command_jq_edit_reachable", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.command_git_config_reachable", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.command_wc_reachable", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.command_tee_reachable", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.command_sed_reachable", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.command_find_reachable", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.command_grep_reachable", kind: SourceCatalogProperty, capture: CaptureLazy},
-		{name: "paintedwolf.command_repo_map_reachable", kind: SourceCatalogProperty, capture: CaptureLazy},
+func progressDomainBindings() []domainFactBinding {
+	srcLedger := FactSource{Symbol: ProgressSourceSymbol, Kind: SourceLedgerRecord}
+	srcEvent := FactSource{Symbol: ProgressSourceSymbol, Kind: SourceTypedEvent}
+	srcDeriv := FactSource{Symbol: ProgressSourceSymbol, Kind: SourcePureDerivation}
+	return []domainFactBinding{
+		bindScalar("paintedwolf.progress_open_items", oarcore.TypeInt, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) int64 { return gc.Progress.ProgressOpenItems }),
+		bindScalar("paintedwolf.progress_has_one_open_item", oarcore.TypeBool, "", srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Progress.ProgressOpenItems == 1 }),
+		bindScalar("paintedwolf.progress_has_open_steps", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Progress.ProgressHasOpenSteps }),
+		bindScalar("paintedwolf.progress_reconcile_needed", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Progress.ProgressReconcileNeeded }),
+		bindScalar("paintedwolf.progress_closure_armed", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Progress.ProgressClosureArmed }),
+		bindScalar("paintedwolf.progress_gated_tool", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Progress.ProgressGatedTool }),
+		bindScalar("paintedwolf.progress_missing", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Progress.ProgressMissing }),
+		bindScalar("paintedwolf.closeout_has_answer", oarcore.TypeBool, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Progress.CloseoutHasAnswer }),
+		bindScalar("paintedwolf.closeout_only_repair_directives", oarcore.TypeBool, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Progress.CloseoutOnlyRepairDirectives }),
+		bindScalar("paintedwolf.task_envelope_echo", oarcore.TypeBool, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Progress.TaskEnvelopeEcho }),
+		bindScalar("paintedwolf.verify_required", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Progress.VerifyRequired }),
+		bindScalar("paintedwolf.verifier_pass", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Progress.VerifierPass }),
+		bindScalar("paintedwolf.verify_has_command", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Progress.VerifyHasCommand }),
+		bindScalar("paintedwolf.verify_declared", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Progress.VerifyDeclared }),
 	}
-	for _, fact := range CanCallFacts() {
-		specs = append(specs, domainFactSpec{
-			name:    oarcopy.HostFactNamespace + "." + fact,
-			kind:    SourceCatalogProperty,
-			capture: CaptureLazy,
-		})
-	}
-	return buildDomainRegistrations(env, RecoveryToolsSourceSymbol, AuthorityAuthoritative, specs)
 }
 
-func diagnosticKnowledgeRegistrations(env *oarcore.Environment) []BindingRegistration {
-	return buildDomainRegistrations(env, DiagnosticKnowledgeSourceSymbol, AuthorityAuthoritative, []domainFactSpec{
-		{name: "paintedwolf.revision_change_observed", kind: SourcePureDerivation},
-		{name: "paintedwolf.limit_observation_known", kind: SourcePureDerivation},
-		{name: "paintedwolf.glob_limit_known", kind: SourcePureDerivation},
-		{name: "paintedwolf.background_limit_known", kind: SourcePureDerivation},
-		{name: "paintedwolf.awaited_capacity_known", kind: SourcePureDerivation},
-		{name: "paintedwolf.failure_count_known", kind: SourcePureDerivation},
-	})
+func workflowDomainBindings() []domainFactBinding {
+	src := FactSource{Symbol: WorkflowSourceSymbol, Kind: SourceLedgerRecord}
+	return []domainFactBinding{
+		bindScalar("paintedwolf.batch_phase", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Workflow.BatchPhase }),
+		bindScalar("paintedwolf.batch_closed", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workflow.BatchClosed }),
+		bindScalar("paintedwolf.synthesis_wrapup_tool_forbidden", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workflow.SynthesisWrapupToolForbidden }),
+		bindScalar("paintedwolf.review_loop_active", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workflow.ReviewLoopActive }),
+		bindScalar("paintedwolf.batch_ready_ignoring_progress", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workflow.BatchReadyIgnoringProgress }),
+		bindScalar("paintedwolf.synthesis_delay_count", oarcore.TypeInt, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) int64 { return gc.Workflow.SynthesisDelayCount }),
+		bindScalar("paintedwolf.review_verdict_gate_open", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workflow.ReviewVerdictGateOpen }),
+		bindScalar("paintedwolf.verdict_delay_count", oarcore.TypeInt, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) int64 { return gc.Workflow.VerdictDelayCount }),
+		bindScalar("paintedwolf.closeout_gates_open", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workflow.CloseoutGatesOpen }),
+		bindScalar("paintedwolf.closeout_gate_open_leaves", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Workflow.CloseoutGateOpenLeaves }),
+		bindScalar("paintedwolf.workflow_report_phase_pending", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workflow.WorkflowReportPhasePending }),
+		bindScalar("paintedwolf.phase_obligation_pending", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workflow.PhaseObligationPending }),
+		bindScalar("paintedwolf.phase_obligation_kinds", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Workflow.PhaseObligationKinds }),
+	}
 }
 
-// diagnosticProjectionRegistrations binds copy/occurrence diagnostic metadata facts from
-// occurrenceFactDecls that are not owned by a stronger authoritative or engine domain.
-// Because it only inspects occurrenceFactDecls, an unbound structural fact in factDecls
-// still fails assembly completeness.
-func diagnosticProjectionRegistrations(
-	env *oarcore.Environment,
-	alreadyBound map[string]bool,
-) []BindingRegistration {
-	var out []BindingRegistration
-	for _, d := range occurrenceFactDecls {
-		name := publishedName(d.name, d.tier)
-		if alreadyBound[name] || toolPropertyFacts[name] {
-			continue
-		}
-		decl, ok := env.Facts[name]
-		if !ok {
-			continue
-		}
-		out = append(out, BindingRegistration{
-			Kind:          BindingKindFact,
-			Name:          name,
-			FactType:      decl.Type,
-			Source:        FactSource{Symbol: DiagnosticProjectionSourceSymbol, Kind: SourceDiagnostic},
-			Applicability: FactApplicability{AllApplicableAnchors: true},
-			Capture:       CaptureOccurrence,
-			Absence:       AbsenceZeroDefault,
-			Authority:     AuthorityDiagnostic,
-		})
+func workersDomainBindings() []domainFactBinding {
+	srcLedger := FactSource{Symbol: WorkersSourceSymbol, Kind: SourceLedgerRecord}
+	srcEvent := FactSource{Symbol: WorkersSourceSymbol, Kind: SourceTypedEvent}
+	srcCat := FactSource{Symbol: WorkersSourceSymbol, Kind: SourceCatalogProperty}
+	return []domainFactBinding{
+		bindScalar("paintedwolf.ask_worker_writes", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workers.AskWorkerWrites }),
+		bindScalar("paintedwolf.workers_idle", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workers.WorkersIdle }),
+		bindScalar("paintedwolf.worker_spawn_blocked", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workers.WorkerSpawnBlocked }),
+		bindScalar("paintedwolf.active_worker_count", oarcore.TypeInt, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) int64 { return gc.Workers.ActiveWorkerCount }),
+		bindScalar("paintedwolf.pending_overlay_promote", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workers.PendingOverlayPromote }),
+		bindScalar("paintedwolf.path_is_worker_branch", oarcore.TypeBool, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workers.PathIsWorkerBranch }),
+		bindScalar("paintedwolf.worker_attempted_mutation", oarcore.TypeBool, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workers.WorkerAttemptedMutation }),
+		bindScalar("paintedwolf.scope_mode", oarcore.TypeString, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Workers.ScopeMode }),
+		bindScalar("paintedwolf.profile_mutation_capable", oarcore.TypeBool, "", srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workers.ProfileMutationCapable }),
+		bindScalar("paintedwolf.base_overlay_id", oarcore.TypeString, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Workers.BaseOverlayID }),
+		bindScalar("paintedwolf.base_overlay_resolves", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workers.BaseOverlayResolves }),
+		bindScalar("paintedwolf.base_overlay_checked", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workers.BaseOverlayChecked }),
+		bindScalar("paintedwolf.base_overlay_pending", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workers.BaseOverlayPending }),
+		bindScalar("paintedwolf.active_read_count", oarcore.TypeInt, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) int64 { return gc.Workers.ActiveReadCount }),
+		bindScalar("paintedwolf.active_write_count", oarcore.TypeInt, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) int64 { return gc.Workers.ActiveWriteCount }),
+		bindScalar("paintedwolf.max_workers", oarcore.TypeInt, "", srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) int64 { return gc.Workers.MaxWorkers }),
+		bindScalar("paintedwolf.max_read_workers", oarcore.TypeInt, "", srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) int64 { return gc.Workers.MaxReadWorkers }),
+		bindScalar("paintedwolf.max_write_workers", oarcore.TypeInt, "", srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) int64 { return gc.Workers.MaxWriteWorkers }),
+		bindScalar("paintedwolf.agent_is_scout", oarcore.TypeBool, "", srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workers.AgentIsScout }),
+		bindScalar("paintedwolf.agent_is_implementer", oarcore.TypeBool, "", srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workers.AgentIsImplementer }),
 	}
-	return out
 }
 
-// isDiagnosticAuthoritativeFact reports whether name is registered under a specific
-// authoritative source rather than generic diagnostic projection.
-func validateNoDuplicateProviderName(regs []BindingRegistration) error {
-	seen := make(map[string]string, len(regs))
-	for _, reg := range regs {
-		if reg.Kind != BindingKindFact {
-			continue
-		}
-		key := fmt.Sprintf("%s|%v|%s|%s|%s",
-			reg.Name,
-			reg.Applicability.AllApplicableAnchors,
-			strings.Join(reg.Applicability.Anchors, ","),
-			strings.Join(reg.Applicability.EventKinds, ","),
-			strings.Join(reg.Applicability.SessionRoles, ","),
-		)
-		if prev, dup := seen[key]; dup {
-			return fmt.Errorf("oar host bindings: duplicate fact registration %s (%s and %s)", reg.Name, prev, reg.Source.Symbol)
-		}
-		seen[key] = reg.Source.Symbol
+func groundingDomainBindings() []domainFactBinding {
+	srcLedger := FactSource{Symbol: GroundingSourceSymbol, Kind: SourceLedgerRecord}
+	srcEvent := FactSource{Symbol: GroundingSourceSymbol, Kind: SourceTypedEvent}
+	srcCat := FactSource{Symbol: GroundingSourceSymbol, Kind: SourceCatalogProperty}
+	return []domainFactBinding{
+		bindScalar("paintedwolf.unobserved_cited_paths", oarcore.TypeListString, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Grounding.UnobservedCitedPaths) }),
+		bindScalar("paintedwolf.unobserved_cited_urls", oarcore.TypeListString, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Grounding.UnobservedCitedURLs) }),
+		bindScalar("paintedwolf.unobserved_cited_handles", oarcore.TypeListString, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Grounding.UnobservedCitedHandles) }),
+		bindScalar("paintedwolf.claims_completion", oarcore.TypeBool, "", srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Grounding.ClaimsCompletion }),
+		bindScalar("paintedwolf.has_matching_ledger_job", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Grounding.HasMatchingLedgerJob }),
+		bindScalar("paintedwolf.worker_summary_present", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Grounding.WorkerSummaryPresent }),
+		bindScalar("paintedwolf.worker_artifact_present", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Grounding.WorkerArtifactPresent }),
+		bindScalar("paintedwolf.worker_artifact_measured", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Grounding.WorkerArtifactMeasured }),
+		bindScalar("paintedwolf.citation_unverifiable", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Grounding.CitationUnverifiable }),
+		bindScalar("paintedwolf.scout_survey_evidence_present", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Grounding.ScoutSurveyEvidencePresent }),
+		bindScalar("paintedwolf.surface_claim_ungrounded", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Grounding.SurfaceClaimUngrounded }),
+		bindScalar("paintedwolf.page_measure_ungrounded", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Grounding.PageMeasureUngrounded }),
+		bindScalar("paintedwolf.profile_surveys_project_tree", oarcore.TypeBool, "", srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Grounding.ProfileSurveysProjectTree }),
+		bindScalar("paintedwolf.repo_known_empty", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Grounding.RepoKnownEmpty }),
+		bindScalar("paintedwolf.last_audit_ungrounded", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Grounding.LastAuditUngrounded }),
+		// Explicit presence: when authoritative GroundingEscalated is false/unset, diagnostic
+		// reason == "grounding_escalated" may still supply it; when true, authoritative wins.
+		bindOptionalScalar("paintedwolf.grounding_escalated", oarcore.TypeBool, "", srcLedger, allAnchorsApp, CaptureOccurrence, AuthorityAuthoritative,
+			func(gc *GuardContext) (bool, bool) { return true, gc.Grounding.GroundingEscalated }),
 	}
-	return nil
+}
+
+func executionDomainBindings() []domainFactBinding {
+	src := FactSource{Symbol: ExecutionSourceSymbol, Kind: SourceTypedEvent}
+	return []domainFactBinding{
+		bindScalar("paintedwolf.confine_applied", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.ConfineApplied }),
+		bindScalar("paintedwolf.network_mode", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Execution.NetworkMode }),
+		bindScalar("paintedwolf.denial_subject", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Execution.DenialSubject }),
+		bindScalar("paintedwolf.confine_signals", oarcore.TypeListString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Execution.ConfineSignals) }),
+		bindScalar("paintedwolf.failed_stages", oarcore.TypeListString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Execution.FailedStages) }),
+		bindScalar("paintedwolf.process_running", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.ProcessRunning }),
+		bindScalar("paintedwolf.settled_processes", oarcore.TypeInt, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) int64 { return gc.Execution.SettledProcesses }),
+		bindScalar("paintedwolf.git_transport_cause", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Execution.GitTransportCause }),
+		bindScalar("paintedwolf.git_transport_stage", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Execution.GitTransportStage }),
+		bindScalar("paintedwolf.git_transport_destination", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Execution.GitTransportDestination }),
+		bindScalar("paintedwolf.git_transport_port", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Execution.GitTransportPort }),
+		bindScalar("paintedwolf.git_transport_loopback_retryable", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.GitTransportLoopbackRetryable }),
+		bindScalar("paintedwolf.git_transport_policy_reason", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Execution.GitTransportPolicyReason }),
+		bindScalar("paintedwolf.git_transport_error_class", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Execution.GitTransportErrorClass }),
+		bindScalar("paintedwolf.git_transport_command", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Execution.GitTransportCommand }),
+		bindScalar("paintedwolf.git_transport_exit_code", oarcore.TypeInt, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) int64 { return gc.Execution.GitTransportExitCode }),
+		bindScalar("paintedwolf.completed_stages", oarcore.TypeListString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Execution.CompletedStages) }),
+		bindScalar("paintedwolf.gh_credential_store_refused", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.GHCredentialStoreRefused }),
+		bindScalar("paintedwolf.ssh_failure_cause", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Execution.SSHFailureCause }),
+		bindScalar("paintedwolf.ssh_stage", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Execution.SSHStage }),
+		bindScalar("paintedwolf.ssh_destination", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Execution.SSHDestination }),
+		bindScalar("paintedwolf.ssh_trust_path", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Execution.SSHTrustPath }),
+		bindScalar("paintedwolf.ssh_agent_socket", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Execution.SSHAgentSocket }),
+		bindScalar("paintedwolf.ssh_probed_paths", oarcore.TypeListString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Execution.SSHProbedPaths) }),
+		bindScalar("paintedwolf.ssh_client_is_native_git", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.SSHClientIsNativeGit }),
+	}
 }

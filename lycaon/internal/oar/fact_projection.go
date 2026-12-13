@@ -18,12 +18,27 @@ var occurrenceIdentityFacts = map[string]bool{
 	"paintedwolf.anchor": true, "paintedwolf.credential_decisions": true,
 }
 
+// ProjectActivation projects gc through the validated FactPublisher for its
+// captured declaration and returns the flat activation map.
+func ProjectActivation(gc *GuardContext) (map[string]any, error) {
+	return activationWithDeclaration(gc, gc.effectiveDeclaration())
+}
+
 func activation(gc *GuardContext) map[string]any {
 	out, _ := activationWithDeclaration(gc, gc.effectiveDeclaration())
 	return out
 }
 
 func activationWithDeclaration(gc *GuardContext, decl *EngineDeclaration) (map[string]any, error) {
+	pub, out, err := publishOccurrence(gc, decl)
+	if err != nil {
+		return out, err
+	}
+	_ = pub
+	return out, nil
+}
+
+func publishOccurrence(gc *GuardContext, decl *EngineDeclaration) (*FactPublisher, map[string]any, error) {
 	if gc == nil {
 		gc = NewGuardContext()
 	}
@@ -32,7 +47,7 @@ func activationWithDeclaration(gc *GuardContext, decl *EngineDeclaration) (map[s
 	}
 	bindings, err := decl.HostBindingSet()
 	if err != nil {
-		return nil, fmt.Errorf("oar activation: %w", err)
+		return nil, nil, fmt.Errorf("oar activation: %w", err)
 	}
 	evalAnchor := strings.TrimSpace(gc.Anchor)
 	if evalAnchor == "" {
@@ -48,35 +63,31 @@ func activationWithDeclaration(gc *GuardContext, decl *EngineDeclaration) (map[s
 		Guard:       gc,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("oar activation: %w", err)
+		return nil, nil, fmt.Errorf("oar activation: %w", err)
 	}
 	reservedReview := reservedReviewFactNames(decl)
 	// Publish diagnostic metadata first at AuthorityDiagnostic so authoritative
 	// domains and engine identity/counters always supersede it.
 	if err := publishDiagnosticMetadata(pub, gc, reservedReview); err != nil {
-		return nil, err
+		return pub, pub.Project(), err
 	}
-	if err := publishTypedDomains(pub, gc); err != nil {
-		return nil, err
+	if err := publishTypedDomainBindings(pub, gc); err != nil {
+		return pub, pub.Project(), err
 	}
 	if err := publishRecoveryToolDefaultsAndLazy(pub, gc); err != nil {
-		return nil, err
+		return pub, pub.Project(), err
 	}
 	if err := publishAuthoritativeDerivations(pub, gc); err != nil {
-		return nil, err
+		return pub, pub.Project(), err
 	}
 	if err := publishTypedReviewFactsOnPublisher(gc, pub, reservedReview); err != nil {
-		return pub.Project(), err
-	}
-	if err := publishEngineIdentityAndCounters(pub, gc); err != nil {
-		return nil, err
+		return pub, pub.Project(), err
 	}
 	out := pub.Project()
-	projectExternalToolPropertyFacts(gc, out)
 	if gc.FromScenario {
 		applyScenarioFixtureOverrides(gc, reservedReview, out)
 	}
-	return out, nil
+	return pub, out, nil
 }
 
 func defaultEvaluationAnchor(bindings *BindingSet) string {

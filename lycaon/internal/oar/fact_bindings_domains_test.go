@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestHostBindingsCoverEveryDeclaredFactExceptExternalToolProperties(t *testing.T) {
+func TestHostBindingsCoverEveryDeclaredFactWithZeroExemptions(t *testing.T) {
 	decl := InstalledEngineDeclaration()
 	if decl == nil {
 		t.Fatal("InstalledEngineDeclaration returned nil")
@@ -23,30 +23,17 @@ func TestHostBindingsCoverEveryDeclaredFactExceptExternalToolProperties(t *testi
 	bindings, err := HostBindings(decl)
 	testutil.FailErr(t, "HostBindings", err)
 
-	boundCount := 0
-	externalCount := 0
 	for name, factDecl := range env.Facts {
 		regs := bindings.FactBindings(name)
-		if IsExternalToolPropertyFact(name) {
-			externalCount++
-			if len(regs) != 0 {
-				t.Errorf("external tool-property fact %s must not be duplicated in host bindings, got %d", name, len(regs))
-			}
-			continue
-		}
 		if len(regs) == 0 {
 			t.Errorf("declared fact %s (%s) has no host binding", name, factDecl.Type)
 			continue
 		}
-		boundCount++
 		for _, reg := range regs {
 			if reg.FactType != factDecl.Type {
 				t.Errorf("fact %s binding type = %s, want %s", name, reg.FactType, factDecl.Type)
 			}
 		}
-	}
-	if boundCount == 0 || externalCount != 7 {
-		t.Fatalf("bound=%d external=%d, want bound>0 and external=7", boundCount, externalCount)
 	}
 	for name := range env.Functions {
 		if len(bindings.FunctionBindings(name)) == 0 {
@@ -54,51 +41,102 @@ func TestHostBindingsCoverEveryDeclaredFactExceptExternalToolProperties(t *testi
 		}
 	}
 
-	// Verify HostBindingsWithDomains accepts an external DomainBindingProvider cleanly
-	// and rejects duplicates.
-	toolProvider := func(_ *EngineDeclaration, e *oarcore.Environment) ([]BindingRegistration, error) {
-		var out []BindingRegistration
-		for name := range toolPropertyFacts {
-			f, ok := e.Facts[name]
-			if !ok {
-				continue
-			}
-			out = append(out, BindingRegistration{
-				Kind:          BindingKindFact,
-				Name:          name,
-				FactType:      f.Type,
-				Source:        FactSource{Symbol: "github.com/lycaon/lycaon/internal/toolcontract.InvocationClassesOf", Kind: SourceCatalogProperty},
-				Applicability: FactApplicability{AllApplicableAnchors: true},
-				Capture:       CaptureOccurrence,
-				Absence:       AbsenceZeroDefault,
-				Authority:     AuthorityAuthoritative,
-			})
-		}
-		return out, nil
-	}
-	combined, err := HostBindingsWithDomains(decl, toolProvider)
-	testutil.FailErr(t, "HostBindingsWithDomains", err)
-	for name := range toolPropertyFacts {
-		if len(combined.FactBindings(name)) != 1 {
-			t.Errorf("combined bindings for %s = %d, want 1", name, len(combined.FactBindings(name)))
-		}
-	}
-	if _, err := HostBindingsWithDomains(decl, toolProvider, toolProvider); err == nil {
-		t.Fatal("duplicate external domain provider must fail assembly")
-	}
-
-	// Verify omitting any required fact fails assembly.
+	// Prove omitting any real authoritative registration — including authoritative facts
+	// declared in occurrenceFactDecls — fails assembly without opening a diagnostic route.
 	regs, err := buildHostBindingRegistrations(decl, env)
 	testutil.FailErr(t, "buildHostBindingRegistrations", err)
-	omitted := make([]BindingRegistration, 0, len(regs)-1)
-	for _, r := range regs {
-		if r.Name == "paintedwolf.batch_phase" {
-			continue
+	for _, omit := range []string{
+		"paintedwolf.batch_phase",
+		"paintedwolf.tool_is_state",
+		"paintedwolf.offered_tools",
+		"paintedwolf.revision_change_observed",
+		"paintedwolf.command_loader_call",
+		"paintedwolf.capability_contract_known",
+		"paintedwolf.next_steps",
+		"paintedwolf.credential_length",
+	} {
+		omitted := make([]BindingRegistration, 0, len(regs)-1)
+		for _, r := range regs {
+			if r.Name == omit {
+				continue
+			}
+			omitted = append(omitted, r)
 		}
-		omitted = append(omitted, r)
+		if _, err := assembleHostBindings(decl, env, omitted); err == nil {
+			t.Errorf("omitting authoritative binding %s must fail assembly without diagnostic fallback", omit)
+		}
 	}
-	if _, err := assembleHostBindings(decl, env, omitted); err == nil {
-		t.Fatal("omitting paintedwolf.batch_phase binding must fail assembly")
+
+	// Prove HostBindingsWithDomains rejects duplicate registrations from an extra provider.
+	dupProvider := func(_ *EngineDeclaration, _ *oarcore.Environment) ([]BindingRegistration, error) {
+		return []BindingRegistration{nextStepsRegistration()}, nil
+	}
+	if _, err := HostBindingsWithDomains(decl, dupProvider); err == nil {
+		t.Fatal("duplicate external domain provider must fail assembly")
+	}
+}
+
+func TestExplicitPresenceAndAnchorApplicabilitySemantics(t *testing.T) {
+	decl := InstalledEngineDeclaration()
+	bindings, err := decl.HostBindingSet()
+	testutil.FailErr(t, "HostBindingSet", err)
+
+	// 1. Explicit zero vs absent for paintedwolf.content_length.
+	gcAbsent := NewGuardContext()
+	gcAbsent.Anchor = AnchorContentOutput
+	pubAbsent, _, err := publishOccurrence(gcAbsent, decl)
+	testutil.FailErr(t, "publishOccurrence absent content", err)
+	if pubAbsent.Present("paintedwolf.content_length") {
+		t.Fatal("content_length should be absent when ContentSet is false and ContentLength is 0")
+	}
+
+	gcExplicitZero := NewGuardContext()
+	gcExplicitZero.Anchor = AnchorContentOutput
+	gcExplicitZero.SetContentSegments([]ContentSegment{{Content: ""}})
+	pubZero, actZero, err := publishOccurrence(gcExplicitZero, decl)
+	testutil.FailErr(t, "publishOccurrence explicit empty content", err)
+	if !pubZero.Present("paintedwolf.content_length") || actZero["paintedwolf.content_length"] != int64(0) {
+		t.Fatalf("explicit empty content: present=%v val=%v, want true / 0", pubZero.Present("paintedwolf.content_length"), actZero["paintedwolf.content_length"])
+	}
+
+	// 2. Credential facts are applicable at AnchorCredentialAssignment and rejected elsewhere.
+	pubPre, err := bindings.NewPublisher(EvaluationContext{Anchor: AnchorToolPreInvoke})
+	testutil.FailErr(t, "NewPublisher pre_invoke", err)
+	credPubPre, err := pubPre.ForSource(CredentialSourceSymbol)
+	testutil.FailErr(t, "ForSource credential pre_invoke", err)
+	keyCredLen := NewFactKey[int64]("paintedwolf.credential_length", oarcore.TypeInt)
+	if err := PublishFact(credPubPre, keyCredLen, 16); err == nil {
+		t.Fatal("publishing credential_length at tool.pre_invoke must fail applicability check")
+	}
+
+	pubCred, err := bindings.NewPublisher(EvaluationContext{Anchor: AnchorCredentialAssignment})
+	testutil.FailErr(t, "NewPublisher credential.assignment", err)
+	credPub, err := pubCred.ForSource(CredentialSourceSymbol)
+	testutil.FailErr(t, "ForSource credential", err)
+	testutil.FailErr(t, "PublishFact credential_length at credential.assignment", PublishFact(credPub, keyCredLen, 16))
+	if pubCred.Project()["paintedwolf.credential_length"] != int64(16) {
+		t.Fatalf("credential_length = %v, want 16", pubCred.Project()["paintedwolf.credential_length"])
+	}
+
+	// 3. Disjoint anchor ownership for paintedwolf.assignment: authoritative at
+	// credential.assignment, diagnostic at tool.rejected.
+	gcCred := NewGuardContext()
+	gcCred.Anchor = AnchorCredentialAssignment
+	gcCred.Credential.Assignment = "API_TOKEN"
+	gcCred.ObservationData = map[string]any{"assignment": "DIAG_OVERRIDE"}
+	pubCredOcc, actCred, err := publishOccurrence(gcCred, decl)
+	testutil.FailErr(t, "publishOccurrence credential.assignment", err)
+	if actCred["paintedwolf.assignment"] != "API_TOKEN" || pubCredOcc.AuthorityOf("paintedwolf.assignment") != AuthorityAuthoritative {
+		t.Fatalf("credential.assignment assignment=%v auth=%v, want API_TOKEN/authoritative", actCred["paintedwolf.assignment"], pubCredOcc.AuthorityOf("paintedwolf.assignment"))
+	}
+
+	gcRej := NewGuardContext()
+	gcRej.Anchor = AnchorToolRejected
+	gcRej.ObservationData = map[string]any{"assignment": "LEG_ASSIGNMENT"}
+	pubRejOcc, actRej, err := publishOccurrence(gcRej, decl)
+	testutil.FailErr(t, "publishOccurrence tool.rejected", err)
+	if actRej["paintedwolf.assignment"] != "LEG_ASSIGNMENT" || pubRejOcc.AuthorityOf("paintedwolf.assignment") != AuthorityDiagnostic {
+		t.Fatalf("tool.rejected assignment=%v auth=%v, want LEG_ASSIGNMENT/diagnostic", actRej["paintedwolf.assignment"], pubRejOcc.AuthorityOf("paintedwolf.assignment"))
 	}
 }
 
@@ -117,7 +155,6 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 		activeWorkers      int64
 		settledProcs       int64
 		reproducedLines    int64
-		credentialLen      int64
 		workersIdle        bool
 		workerSpawnBlocked bool
 		claimsCompletion   bool
@@ -144,7 +181,6 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 			activeWorkers:      2,
 			settledProcs:       4,
 			reproducedLines:    19,
-			credentialLen:      12,
 			workersIdle:        false,
 			workerSpawnBlocked: true,
 			claimsCompletion:   false,
@@ -169,7 +205,6 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 			activeWorkers:      0,
 			settledProcs:       2,
 			reproducedLines:    7,
-			credentialLen:      24,
 			workersIdle:        true,
 			workerSpawnBlocked: false,
 			claimsCompletion:   true,
@@ -189,6 +224,23 @@ id: DOMAIN_BINDING_VERIFY
 on: tool.pre_invoke
 kind: policy
 effect: block
+requires_facts:
+  - paintedwolf.operation
+  - paintedwolf.batch_phase
+  - paintedwolf.scope_mode
+  - paintedwolf.network_mode
+  - paintedwolf.progress_open_items
+  - paintedwolf.synthesis_delay_count
+  - paintedwolf.active_worker_count
+  - paintedwolf.settled_processes
+  - paintedwolf.reproduced_source_lines
+  - paintedwolf.workers_idle
+  - paintedwolf.worker_spawn_blocked
+  - paintedwolf.confine_applied
+  - paintedwolf.tool_is_program
+  - mcp_server_id
+  - mcp_tool_name
+  - mcp_call_ok
 when: >-
   tool == "command"
   && paintedwolf.operation == "survey_repo"
@@ -200,10 +252,10 @@ when: >-
   && paintedwolf.active_worker_count == 2
   && paintedwolf.settled_processes == 4
   && paintedwolf.reproduced_source_lines == 19
-  && paintedwolf.credential_length == 12
   && !paintedwolf.workers_idle
   && paintedwolf.worker_spawn_blocked
   && paintedwolf.confine_applied
+  && paintedwolf.tool_is_program
   && mcp_server_id == "srv-alpha"
   && mcp_tool_name == "tool-alpha"
   && mcp_call_ok
@@ -212,8 +264,8 @@ copy:
 `)
 	loader, err := NewLoader("")
 	testutil.FailErr(t, "NewLoader", err)
-	rule, err := loader.CompileYAML(ruleYAML)
-	testutil.FailErr(t, "CompileYAML", err)
+	rule, err := loader.LoadBytes(ruleYAML, "domain_binding_verify.yaml")
+	testutil.FailErr(t, "LoadBytes", err)
 	pipe := NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
 	pipe.EnableAnchor(AnchorToolPreInvoke)
 
@@ -225,6 +277,7 @@ copy:
 			gc.Session.Role = SessionRoleCoordinator
 			gc.Invocation.Tool = tc.tool
 			gc.Invocation.NativeOperation = tc.nativeOp
+			gc.DeriveToolClassFacts()
 			gc.Workflow.BatchPhase = tc.batchPhase
 			gc.Workers.ScopeMode = tc.scopeMode
 			gc.Execution.NetworkMode = tc.networkMode
@@ -233,7 +286,6 @@ copy:
 			gc.Workers.ActiveWorkerCount = tc.activeWorkers
 			gc.Execution.SettledProcesses = tc.settledProcs
 			gc.Source.ReproducedSourceLines = tc.reproducedLines
-			gc.Credential.CredentialLength = tc.credentialLen
 			gc.Workers.WorkersIdle = tc.workersIdle
 			gc.Workers.WorkerSpawnBlocked = tc.workerSpawnBlocked
 			gc.Grounding.ClaimsCompletion = tc.claimsCompletion
@@ -274,13 +326,38 @@ copy:
 			if fired != tc.wantFire {
 				t.Fatalf("fired = %v, want %v (trace=%+v)", fired, tc.wantFire, res.Trace)
 			}
-			if tc.wantFire {
-				wantCopy := "phase=dispatch op=survey_repo mcp=srv-alpha"
-				if res.Decision.Copy.Reason != wantCopy {
-					t.Fatalf("copy.reason = %q, want %q", res.Decision.Copy.Reason, wantCopy)
-				}
+			if tc.wantFire && !strings.Contains(res.Decision.Copy, "phase=dispatch op=survey_repo mcp=srv-alpha") {
+				t.Fatalf("copy = %q, want phase=dispatch op=survey_repo mcp=srv-alpha", res.Decision.Copy)
 			}
 		})
+	}
+
+	// Prove swapping two same-type sibling fields (ProgressOpenItems <-> SynthesisDelayCount)
+	// flips the compiled rule evaluation from fire to non-fire.
+	gcSwapped := NewGuardContext()
+	gcSwapped.Anchor = AnchorToolPreInvoke
+	gcSwapped.Session.SessionID = "sess-swapped"
+	gcSwapped.Session.Role = SessionRoleCoordinator
+	gcSwapped.Invocation.Tool = "command"
+	gcSwapped.Invocation.NativeOperation = "survey_repo"
+	gcSwapped.DeriveToolClassFacts()
+	gcSwapped.Workflow.BatchPhase = batch.PhaseDispatch
+	gcSwapped.Workers.ScopeMode = string(api.TaskScopeModeWrite)
+	gcSwapped.Execution.NetworkMode = "isolated"
+	gcSwapped.Progress.ProgressOpenItems = 1   // swapped from 3
+	gcSwapped.Workflow.SynthesisDelayCount = 3 // swapped from 1
+	gcSwapped.Workers.ActiveWorkerCount = 2
+	gcSwapped.Execution.SettledProcesses = 4
+	gcSwapped.Source.ReproducedSourceLines = 19
+	gcSwapped.Workers.WorkerSpawnBlocked = true
+	gcSwapped.Execution.ConfineApplied = true
+	gcSwapped.MCP.MCPServerID = "srv-alpha"
+	gcSwapped.MCP.MCPToolName = "tool-alpha"
+	gcSwapped.MCP.MCPCallOK = true
+	resSwapped, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcSwapped)
+	testutil.FailErr(t, "EvaluateBlock swapped", err)
+	if resSwapped.Decision != nil {
+		t.Fatalf("swapped sibling int fields must not satisfy rule: %+v", resSwapped.Decision)
 	}
 }
 
@@ -301,8 +378,8 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 	gc.Published["fire_count"] = int64(999)
 	gc.Published["paintedwolf.freeform_invented"] = "should_not_appear"
 
-	// Attempt to spoof via gc.ObservationData (diagnostic authority cannot override
-	// authoritative domain writes or engine identity, and cannot invent undeclared facts).
+	// Attempt to spoof via gc.ObservationData (diagnostic collision against authoritative
+	// domain facts, engine identity, and undeclared free-form keys).
 	gc.ObservationData = map[string]any{
 		"rejection_code":        "DIAG_SPOOFED_CODE",
 		"profile":               "diag_spoofed_profile",
@@ -344,18 +421,20 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 func TestLazyObservationAndCrossSessionIsolation(t *testing.T) {
 	loader, err := NewLoader("")
 	testutil.FailErr(t, "NewLoader", err)
-	rule, err := loader.CompileYAML([]byte(`oar: "1.0"
+	rule, err := loader.LoadBytes([]byte(`oar: "1.0"
 id: LAZY_RECOVERY_CHECK
 on: tool.pre_invoke
 kind: policy
 effect: warn
+requires_facts:
+  - paintedwolf.task_callable
 when: paintedwolf.task_callable && fire_count == 0
 on_fire:
   - increment_counter
 copy:
   reason: "task callable"
-`))
-	testutil.FailErr(t, "CompileYAML", err)
+`), "lazy_recovery_check.yaml")
+	testutil.FailErr(t, "LoadBytes", err)
 	pipe := NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
 	pipe.EnableAnchor(AnchorToolPreInvoke)
 
@@ -421,7 +500,6 @@ func TestClosedFactValueVocabulariesMatchDomainSSOT(t *testing.T) {
 			t.Errorf("promote_order %q rejected: %v", order, err)
 		}
 	}
-	// Verify detector fact set matches oarcore content-safety profile SSOT.
 	profile := oarcore.StandardProfiles()[oarcopy.ProfileContentSafety]
 	if len(detectorFactNames) != len(profile.Facts) {
 		t.Fatalf("detectorFactNames=%v does not match content-safety profile=%v", detectorFactNames, profile.Facts)
