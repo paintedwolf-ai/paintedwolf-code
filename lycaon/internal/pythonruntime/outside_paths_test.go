@@ -191,6 +191,58 @@ func TestOutsidePathSummaryMergeAndSaturation(t *testing.T) {
 	}
 }
 
+func TestOutsidePathRecorderOverlongWithholdingAndDistinctOmission(t *testing.T) {
+	t.Parallel()
+
+	gate := NewViewGate()
+	gate.Activate()
+
+	t.Run("overlong_secret_spanning_boundary_withheld_safely", func(t *testing.T) {
+		rec := NewOutsidePathRecorder(gate)
+		secret := "sk-live-boundary-secret-0123456789ABCDEF"
+		overlong := "/" + strings.Repeat("x", maxRetainedRawOutsidePathBytes-10) + secret + "/tail"
+		rec.Record(overlong)
+		rec.Record(overlong) // repeat must deduplicate by original digest
+
+		got := rec.Summary()
+		if got == nil || got.Attempts != 2 || len(got.Samples) != 1 {
+			t.Fatalf("unexpected summary for repeated overlong path: %+v", got)
+		}
+		s := got.Samples[0]
+		if !s.Withheld || s.Path != "" {
+			t.Fatalf("overlong path must be withheld with empty raw text, got %+v", s)
+		}
+		if s.PathID != sha256.Sum256([]byte(overlong)) {
+			t.Fatal("overlong sample must keep original full-path digest for deduplication")
+		}
+		if got.HasOmitted {
+			t.Fatal("single deduplicated overlong path must not set HasOmitted")
+		}
+	})
+
+	t.Run("nine_short_distinct_sets_omitted_while_repeats_do_not", func(t *testing.T) {
+		recRepeats := NewOutsidePathRecorder(gate)
+		for range 3 {
+			recRepeats.Record("/a")
+			recRepeats.Record("/b")
+			recRepeats.Record("/c")
+		}
+		repSum := recRepeats.Summary()
+		if repSum == nil || repSum.Attempts != 9 || len(repSum.Samples) != 3 || repSum.HasOmitted {
+			t.Fatalf("repeated 3 paths = %+v, want attempts=9 samples=3 HasOmitted=false", repSum)
+		}
+
+		recNine := NewOutsidePathRecorder(gate)
+		for i := range 9 {
+			recNine.Record(fmt.Sprintf("/%c", 'a'+i))
+		}
+		nineSum := recNine.Summary()
+		if nineSum == nil || nineSum.Attempts != 9 || len(nineSum.Samples) != MaxOutsidePathSamples || !nineSum.HasOmitted {
+			t.Fatalf("nine distinct paths = %+v, want attempts=9 samples=8 HasOmitted=true", nineSum)
+		}
+	})
+}
+
 func loadRealRuntimesForOutsideTests(t *testing.T) []struct {
 	name string
 	rt   Runtime

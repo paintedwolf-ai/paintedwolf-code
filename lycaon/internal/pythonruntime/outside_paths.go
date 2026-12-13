@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"unicode/utf8"
 
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
@@ -28,17 +27,21 @@ const (
 )
 
 // OutsidePathSample records one distinct path refused by the catch-all root
-// filesystem after view activation.
+// filesystem after view activation. When Withheld is true, the raw path
+// exceeded maxRetainedRawOutsidePathBytes and was withheld without truncation
+// so no partial protected value can escape screening.
 type OutsidePathSample struct {
-	Path   string
-	PathID [32]byte
+	Path     string
+	PathID   [32]byte
+	Withheld bool
 }
 
 // OutsidePathSummary aggregates post-activation outside-path denials for one
 // execution or a merged sequence of managed executions within a single call.
 type OutsidePathSummary struct {
-	Attempts int32
-	Samples  []OutsidePathSample
+	Attempts   int32
+	Samples    []OutsidePathSample
+	HasOmitted bool
 }
 
 // Empty reports whether no outside-path denials were observed.
@@ -52,7 +55,8 @@ func (s *OutsidePathSummary) Clone() *OutsidePathSummary {
 		return nil
 	}
 	cp := &OutsidePathSummary{
-		Attempts: s.Attempts,
+		Attempts:   s.Attempts,
+		HasOmitted: s.HasOmitted,
 	}
 	if len(s.Samples) > 0 {
 		cp.Samples = make([]OutsidePathSample, len(s.Samples))
@@ -75,17 +79,19 @@ func MergeOutsidePathSummaries(a, b *OutsidePathSummary) *OutsidePathSummary {
 		return a.Clone()
 	}
 	out := &OutsidePathSummary{
-		Attempts: addSaturatingInt32(a.Attempts, b.Attempts),
-		Samples:  make([]OutsidePathSample, 0, min(len(a.Samples)+len(b.Samples), MaxOutsidePathSamples)),
+		Attempts:   addSaturatingInt32(a.Attempts, b.Attempts),
+		Samples:    make([]OutsidePathSample, 0, min(len(a.Samples)+len(b.Samples), MaxOutsidePathSamples)),
+		HasOmitted: a.HasOmitted || b.HasOmitted,
 	}
 	appendUnique := func(sample OutsidePathSample) {
-		if len(out.Samples) >= MaxOutsidePathSamples {
-			return
-		}
 		for _, existing := range out.Samples {
 			if existing.PathID == sample.PathID {
 				return
 			}
+		}
+		if len(out.Samples) >= MaxOutsidePathSamples {
+			out.HasOmitted = true
+			return
 		}
 		out.Samples = append(out.Samples, sample)
 	}
@@ -120,9 +126,10 @@ func addSaturatingInt32(a, b int32) int32 {
 type OutsidePathRecorder struct {
 	active atomic.Bool
 
-	mu       sync.Mutex
-	attempts int32
-	samples  []OutsidePathSample
+	mu         sync.Mutex
+	attempts   int32
+	samples    []OutsidePathSample
+	hasOmitted bool
 }
 
 // NewOutsidePathRecorder constructs a recorder subscribed to gate's one-way
@@ -152,9 +159,6 @@ func (r *OutsidePathRecorder) Record(rawPath string) {
 	if r.attempts < MaxOutsidePathAttempts {
 		r.attempts++
 	}
-	if len(r.samples) >= MaxOutsidePathSamples {
-		return
-	}
 	norm := normalizeOutsideGuestPath(rawPath)
 	digest := sha256.Sum256([]byte(norm))
 	for _, existing := range r.samples {
@@ -162,8 +166,19 @@ func (r *OutsidePathRecorder) Record(rawPath string) {
 			return
 		}
 	}
+	if len(r.samples) >= MaxOutsidePathSamples {
+		r.hasOmitted = true
+		return
+	}
+	if len(norm) > maxRetainedRawOutsidePathBytes {
+		r.samples = append(r.samples, OutsidePathSample{
+			PathID:   digest,
+			Withheld: true,
+		})
+		return
+	}
 	r.samples = append(r.samples, OutsidePathSample{
-		Path:   capRawOutsidePath(norm),
+		Path:   norm,
 		PathID: digest,
 	})
 }
@@ -181,8 +196,9 @@ func (r *OutsidePathRecorder) Summary() *OutsidePathSummary {
 	samples := make([]OutsidePathSample, len(r.samples))
 	copy(samples, r.samples)
 	return &OutsidePathSummary{
-		Attempts: r.attempts,
-		Samples:  samples,
+		Attempts:   r.attempts,
+		Samples:    samples,
+		HasOmitted: r.hasOmitted,
 	}
 }
 
@@ -195,17 +211,6 @@ func normalizeOutsideGuestPath(raw string) string {
 		return "/"
 	}
 	return cleaned
-}
-
-func capRawOutsidePath(p string) string {
-	if len(p) <= maxRetainedRawOutsidePathBytes {
-		return p
-	}
-	n := maxRetainedRawOutsidePathBytes
-	for n > 0 && !utf8.RuneStart(p[n]) {
-		n--
-	}
-	return p[:n]
 }
 
 // refusingRootFS is mounted at "/" only when the invocation has no slash

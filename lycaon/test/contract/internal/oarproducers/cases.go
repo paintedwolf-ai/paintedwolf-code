@@ -393,8 +393,15 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 				Labels: []string{"command", "handle", "query"},
 			},
 			casegen.Knob{
-				Name:   "python_outside",
-				Facts:  []string{"paintedwolf.python_outside_attempts", "paintedwolf.python_outside_paths_display", "paintedwolf.python_folders_display", "paintedwolf.python_outside_read_route"},
+				Name: "python_outside",
+				Facts: []string{
+					"paintedwolf.python_outside_attempts",
+					"paintedwolf.python_outside_paths_display",
+					"paintedwolf.python_folders_display",
+					"paintedwolf.python_outside_read_route",
+					"paintedwolf.python_outside_route_command",
+					"paintedwolf.python_outside_route_read",
+				},
 				Values: []any{false, true},
 			})
 	case entryCredential:

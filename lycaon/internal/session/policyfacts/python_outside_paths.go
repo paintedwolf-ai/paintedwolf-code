@@ -15,10 +15,11 @@ const (
 	maxPythonOutsidePathsDisplayBytes = 128
 	maxPythonFoldersDisplayBytes      = 80
 
-	pythonDisplaySep           = ", "
-	pythonDisplayOmission      = "…"
-	pythonDisplayListOmission  = ", …"
-	pythonFoldersFallbackLabel = "its mounted folders"
+	pythonDisplaySep             = ", "
+	pythonDisplayOmission        = "…"
+	pythonDisplayListOmission    = ", …"
+	pythonFoldersFallbackLabel   = "its mounted folders"
+	pythonWithheldOverlongLabel  = "(path over length limit)"
 )
 
 // projectPythonOutsidePaths converts a tool invocation's aggregated outside-path
@@ -28,7 +29,7 @@ func projectPythonOutsidePaths(ctx context.Context, obs *guidance.PythonOutsideP
 		return 0, "", "", ""
 	}
 	attempts = int64(obs.Summary.Attempts)
-	pathsDisplay = formatPythonOutsidePathsDisplay(obs.Summary.Samples)
+	pathsDisplay = formatPythonOutsidePathsDisplay(obs.Summary)
 	foldersDisplay = formatPythonFoldersDisplay(obs.FolderVars)
 	readRoute = pythonOutsideReadRoute(ctx)
 	return attempts, pathsDisplay, foldersDisplay, readRoute
@@ -45,23 +46,40 @@ func pythonOutsideReadRoute(ctx context.Context) string {
 	return "attach"
 }
 
-func formatPythonOutsidePathsDisplay(samples []pythonruntime.OutsidePathSample) string {
-	if len(samples) == 0 {
+func formatPythonOutsidePathsDisplay(summary *pythonruntime.OutsidePathSummary) string {
+	if summary == nil || len(summary.Samples) == 0 {
+		if summary != nil && summary.HasOmitted {
+			return strconv.Quote("/") + pythonDisplayListOmission
+		}
 		return strconv.Quote("/")
+	}
+	samples := summary.Samples
+	hasOmitted := summary.HasOmitted
+	rawLabel := func(s pythonruntime.OutsidePathSample) string {
+		if s.Withheld {
+			return pythonWithheldOverlongLabel
+		}
+		return s.Path
 	}
 	quoted := make([]string, len(samples))
 	for i, s := range samples {
-		quoted[i] = strconv.Quote(s.Path)
+		quoted[i] = strconv.Quote(rawLabel(s))
 	}
-	if joined := strings.Join(quoted, pythonDisplaySep); len(joined) <= maxPythonOutsidePathsDisplayBytes {
-		return joined
+	if !hasOmitted {
+		if joined := strings.Join(quoted, pythonDisplaySep); len(joined) <= maxPythonOutsidePathsDisplayBytes {
+			return joined
+		}
+	} else {
+		if joined := strings.Join(quoted, pythonDisplaySep) + pythonDisplayListOmission; len(joined) <= maxPythonOutsidePathsDisplayBytes {
+			return joined
+		}
 	}
-	if len(samples) == 1 {
-		return quoteClampedLabel(samples[0].Path, maxPythonOutsidePathsDisplayBytes)
+	if len(samples) == 1 && !hasOmitted {
+		return quoteClampedLabel(rawLabel(samples[0]), maxPythonOutsidePathsDisplayBytes)
 	}
 
 	firstBudget := maxPythonOutsidePathsDisplayBytes - len(pythonDisplayListOmission)
-	first := quoteClampedLabel(samples[0].Path, firstBudget)
+	first := quoteClampedLabel(rawLabel(samples[0]), firstBudget)
 	if first != quoted[0] {
 		return first + pythonDisplayListOmission
 	}
@@ -73,7 +91,7 @@ func formatPythonOutsidePathsDisplay(samples []pythonruntime.OutsidePathSample) 
 		remaining := len(samples) - 1 - i
 		need := len(pythonDisplaySep) + len(quoted[i])
 		reserve := 0
-		if remaining > 0 {
+		if remaining > 0 || hasOmitted {
 			reserve = len(pythonDisplayListOmission)
 		}
 		if used+need+reserve <= maxPythonOutsidePathsDisplayBytes {
@@ -81,6 +99,9 @@ func formatPythonOutsidePathsDisplay(samples []pythonruntime.OutsidePathSample) 
 			used += need
 			continue
 		}
+		return strings.Join(parts, pythonDisplaySep) + pythonDisplayListOmission
+	}
+	if hasOmitted {
 		return strings.Join(parts, pythonDisplaySep) + pythonDisplayListOmission
 	}
 	return strings.Join(parts, pythonDisplaySep)

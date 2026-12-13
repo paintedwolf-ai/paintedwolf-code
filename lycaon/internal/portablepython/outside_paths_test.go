@@ -75,6 +75,26 @@ func TestFinalizeResponseScreensOutsidePathsAndOmitsFromJSON(t *testing.T) {
 	if strings.Contains(string(rawJSON), "outside") || strings.Contains(string(rawJSON), "config.yaml") {
 		t.Fatalf("OutsidePaths leaked into ToolResponse JSON: %s", string(rawJSON))
 	}
+
+	// Secret spanning the 128-byte display boundary must be screened in full before truncation.
+	spanning := "/" + strings.Repeat("p", 115) + secret + "/end"
+	resp2 := &ToolResponse{
+		ExecutionID: "exec-screen-2",
+		OutsidePaths: &pythonruntime.OutsidePathSummary{
+			Attempts: 2,
+			Samples: []pythonruntime.OutsidePathSample{
+				{Path: spanning, PathID: sha256.Sum256([]byte(spanning))},
+				{Path: "", PathID: sha256.Sum256([]byte("overlong")), Withheld: true},
+			},
+		},
+	}
+	svc.finalizeResponse(context.Background(), ToolRequest{SessionID: "sess-1"}, resp2, svc.clock.Now(), nil, nil)
+	if strings.Contains(resp2.OutsidePaths.Samples[0].Path, secret[:12]) || strings.Contains(resp2.OutsidePaths.Samples[0].Path, secret[12:]) {
+		t.Fatalf("secret fragment survived screening: %q", resp2.OutsidePaths.Samples[0].Path)
+	}
+	if !resp2.OutsidePaths.Samples[1].Withheld || resp2.OutsidePaths.Samples[1].Path != "" {
+		t.Fatalf("withheld sample altered: %+v", resp2.OutsidePaths.Samples[1])
+	}
 }
 
 var _ pythonevidence.SecretScreener = fixedTokenScreener{}

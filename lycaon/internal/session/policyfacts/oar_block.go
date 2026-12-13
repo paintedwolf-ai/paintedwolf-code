@@ -241,6 +241,8 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		})
 		gc.ObservationData["python_outside_paths_display"] = pathsDisplay
 		gc.ObservationData["python_folders_display"] = foldersDisplay
+		gc.ObservationData["python_outside_route_command"] = readRoute == "command"
+		gc.ObservationData["python_outside_route_read"] = readRoute == "read"
 	}
 	ObserveHTTPRequestWebPage(gc, raised)
 	ObserveHTTPRequestLoopbackOtherSession(gc, raised)

@@ -88,7 +88,10 @@ func TestProjectPythonOutsidePathsBoundsAndEscaping(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				got := formatPythonOutsidePathsDisplay(tc.samples)
+				got := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
+					Attempts: int32(len(tc.samples)),
+					Samples:  tc.samples,
+				})
 				if len(got) > maxPythonOutsidePathsDisplayBytes {
 					t.Fatalf("display len = %d > %d: %q", len(got), maxPythonOutsidePathsDisplayBytes, got)
 				}
@@ -105,6 +108,46 @@ func TestProjectPythonOutsidePathsBoundsAndEscaping(t *testing.T) {
 					t.Fatalf("truncated display must include omission marker: %q", got)
 				}
 			})
+		}
+	})
+
+	t.Run("nine_short_distinct_shows_omission_while_repeats_do_not", func(t *testing.T) {
+		eightShort := make([]pythonruntime.OutsidePathSample, 8)
+		for i := range 8 {
+			eightShort[i] = outsideSample(fmt.Sprintf("/%c", 'a'+i))
+		}
+		gotNine := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
+			Attempts:   9,
+			Samples:    eightShort,
+			HasOmitted: true,
+		})
+		if len(gotNine) > maxPythonOutsidePathsDisplayBytes {
+			t.Fatalf("nine short display len = %d > %d: %q", len(gotNine), maxPythonOutsidePathsDisplayBytes, gotNine)
+		}
+		if !strings.HasSuffix(gotNine, ", …") {
+			t.Fatalf("nine short distinct names must show omission marker, got %q", gotNine)
+		}
+
+		gotRepeats := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
+			Attempts:   9,
+			Samples:    eightShort[:3],
+			HasOmitted: false,
+		})
+		if strings.Contains(gotRepeats, "…") {
+			t.Fatalf("3 distinct names repeated 9 times must not show omission marker, got %q", gotRepeats)
+		}
+	})
+
+	t.Run("withheld_overlong_sample_renders_safely", func(t *testing.T) {
+		got := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
+			Attempts: 1,
+			Samples: []pythonruntime.OutsidePathSample{{
+				PathID:   sha256.Sum256([]byte("overlong-secret")),
+				Withheld: true,
+			}},
+		})
+		if got != `"(path over length limit)"` {
+			t.Fatalf("withheld display = %q, want %q", got, `"(path over length limit)"`)
 		}
 	})
 

@@ -756,6 +756,12 @@ host_facts:
  - name: paintedwolf.python_outside_read_route
    type: string
    observation: Recovery route enum (command, read, or attach) selected from the invocation's offered capabilities.
+ - name: paintedwolf.python_outside_route_command
+   type: bool
+   observation: True when paintedwolf.python_outside_read_route selects command with native cat.
+ - name: paintedwolf.python_outside_route_read
+   type: bool
+   observation: True when paintedwolf.python_outside_read_route selects the read tool.
  - name: paintedwolf.secret_variables
    type: list<string>
  - name: paintedwolf.secret_variables_omitted
