@@ -93,16 +93,19 @@ describe("probeFontAvailability", () => {
       return out;
     };
 
+    const hasControlChar = (value: string): boolean => {
+      for (let i = 0; i < value.length; i += 1) {
+        const code = value.charCodeAt(i);
+        if (code <= 0x1f || code === 0x7f) return true;
+      }
+      return false;
+    };
+
     const tricky = 'Foo\\"Bar\\Baz\n\r\f\u0007\u007fEnd';
     probeFontAvailability(tricky);
     const candidate = seen.find((font) => font.startsWith('72px "'));
     expect(candidate).toBeDefined();
-    expect(
-      [...candidate!].some((ch) => {
-        const code = ch.charCodeAt(0);
-        return code <= 0x1f || code === 0x7f;
-      }),
-    ).toBe(false);
+    expect(hasControlChar(candidate!)).toBe(false);
     const quotedLiteral = candidate!.slice("72px ".length, candidate!.lastIndexOf(", "));
     expect(quotedLiteral).toBe('"Foo\\\\\\"Bar\\\\Baz\\a \\d \\c \\7 \\7f End"');
     expect(unescapeCssString(quotedLiteral)).toBe(tricky);
