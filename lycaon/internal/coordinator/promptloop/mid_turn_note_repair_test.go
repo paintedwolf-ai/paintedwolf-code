@@ -756,9 +756,9 @@ func TestMidTurnNoteRepairMixedScopingCancellationAndStorageError(t *testing.T) 
 	t.Run("cancellation retires pending target and restart cannot resurrect it", func(t *testing.T) {
 		h := newMidTurnRepairHarness(t)
 		st := &promptLoopTurnState{
-			history:              h.baseHistory("intent-1"),
-			turnBatchState:       turnBatchState{midTurnRepairPending: true},
-			turnStreamState:      turnStreamState{lastAssistantID: "carrier-cancel", lastAssistantContent: "canceled"},
+			history:         h.baseHistory("intent-1"),
+			turnBatchState:  turnBatchState{midTurnRepairPending: true},
+			turnStreamState: turnStreamState{lastAssistantID: "carrier-cancel", lastAssistantContent: "canceled"},
 		}
 		created, err := h.repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
 			SessionID:            h.sess.ID,

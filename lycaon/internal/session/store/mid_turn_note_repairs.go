@@ -30,21 +30,21 @@ var ErrMidTurnNoteRepairNotPending = errors.New("mid-turn note repair target is 
 // MidTurnNoteRepair records one withheld mid-turn draft eligible for
 // citation-only text repair.
 type MidTurnNoteRepair struct {
-	SessionID             string
-	CarrierID             string
-	DraftRevision         int
-	IntentID              string
-	Token                 string
-	SurfaceID             string
-	ScreenedDraftRef      string
-	ScreenedDraftText     string
-	EvidenceBoundaryJSON  string
-	Status                MidTurnNoteRepairStatus
+	SessionID              string
+	CarrierID              string
+	DraftRevision          int
+	IntentID               string
+	Token                  string
+	SurfaceID              string
+	ScreenedDraftRef       string
+	ScreenedDraftText      string
+	EvidenceBoundaryJSON   string
+	Status                 MidTurnNoteRepairStatus
 	PublishedNoteID        string
 	PublishedContentSHA256 string
 	AcceptedBodySHA256     string
 	CreatedAt              time.Time
-	UpdatedAt             time.Time
+	UpdatedAt              time.Time
 }
 
 // MidTurnNoteRepairRepository persists and atomically settles mid-turn note

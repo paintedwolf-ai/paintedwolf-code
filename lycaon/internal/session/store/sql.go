@@ -71,18 +71,18 @@ type sqlRewind struct{ core *sqlCore }
 
 // Repositories shares database transactions and session mutation serialization.
 type Repositories struct {
-	core           *sqlCore
-	People         *peoplestore.Store
-	Sessions       SessionRepository
-	Transcript     TranscriptRepository
-	Compaction     CompactionRepository
-	Turns          TurnRepository
+	core               *sqlCore
+	People             *peoplestore.Store
+	Sessions           SessionRepository
+	Transcript         TranscriptRepository
+	Compaction         CompactionRepository
+	Turns              TurnRepository
 	CompletionCues     CompletionCueRepository
 	MidTurnNoteRepairs MidTurnNoteRepairRepository
-	Submissions    SubmissionRepository
-	Attachments    AttachmentRepository
-	Evidence       EvidenceRepository
-	Rewind         RewindRepository
+	Submissions        SubmissionRepository
+	Attachments        AttachmentRepository
+	Evidence           EvidenceRepository
+	Rewind             RewindRepository
 }
 
 func mutationShard(id string) uint {

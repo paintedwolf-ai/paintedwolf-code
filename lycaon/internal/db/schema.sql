@@ -5466,4 +5466,3 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_mid_turn_note_repairs_session_token
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mid_turn_note_repairs_pending
     ON mid_turn_note_repairs(session_id) WHERE status = 'pending';
-

@@ -92,9 +92,9 @@ type turnBatchState struct {
 	statusCursorPaths      []string
 	statusCursorGroupDepth int
 	turnToolPlan           toolsurface.Plan
-	turnPrograms         *toolreach.ProgramTable
-	deliveryCoverage     map[string]string
-	midTurnRepairPending bool
+	turnPrograms           *toolreach.ProgramTable
+	deliveryCoverage       map[string]string
+	midTurnRepairPending   bool
 }
 
 type turnCloseoutState struct {
