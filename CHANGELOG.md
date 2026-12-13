@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 for the host/desktop stream (`VERSION` + `v*` git tags). See
 [`docs/dev-tasks.md`](docs/dev-tasks.md) § Release & versioning.
 
+## [Unreleased]
+
+### Changed
+
+- Portable Python mounts admitted project folders, session scratch, and read-only session output at their real host paths instead of synthetic `/workspace`, `@label`, `/scratch`, `/runtime`, or `/tmp` guest spellings. Update any scripts or workflows that referenced those retired guest paths to use relative paths, real host paths, `$<folder>` / `os.environ["<folder>"]` bindings, or `TMPDIR`.
+
 ## [1.0.3-rc2]
 
 ### Added

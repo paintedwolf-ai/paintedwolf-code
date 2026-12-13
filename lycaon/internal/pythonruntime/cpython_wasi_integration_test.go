@@ -40,6 +40,7 @@ func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *I
 		Manifest:            manifest,
 		EnforceImportAudit:  true,
 		UseTrustedBootstrap: useBootstrap,
+		WorkspaceMount:      "/test-ws",
 		ScratchRoot:         t.TempDir(),
 		Clock:               NewSystemClock(),
 		Entropy:             CryptoEntropy{},
@@ -216,8 +217,8 @@ func TestCPythonWASIMediatedWorkspaceImportsAndStopSealing(t *testing.T) {
 		if !res.CleanCompletion || res.ExitCode != 0 {
 			t.Fatalf("expected clean exit 0, got exit=%d clean=%v stderr=%q", res.ExitCode, res.CleanCompletion, res.GuestStderr)
 		}
-		if strings.TrimSpace(stdout.String()) != "from-sibling /workspace" {
-			t.Fatalf("stdout = %q, want %q", stdout.String(), "from-sibling /workspace\n")
+		if strings.TrimSpace(stdout.String()) != "from-sibling /test-ws" {
+			t.Fatalf("stdout = %q, want %q", stdout.String(), "from-sibling /test-ws\n")
 		}
 	})
 
@@ -519,28 +520,28 @@ func TestCPythonWASISubdirectoryCWD(t *testing.T) {
 			cwd:     "",
 			mode:    ModeCode,
 			code:    "from pathlib import Path; print(Path.cwd(), open('root.txt').read())",
-			wantSub: "/workspace root-data",
+			wantSub: "/test-ws root-data",
 		},
 		{
 			name:    "bench cwd code",
 			cwd:     "bench",
 			mode:    ModeCode,
 			code:    "from pathlib import Path; print(Path.cwd(), open('data.txt').read())",
-			wantSub: "/workspace/bench bench-data",
+			wantSub: "/test-ws/bench bench-data",
 		},
 		{
 			name:    "dot-slash tools/helper cwd code",
 			cwd:     "./tools/helper",
 			mode:    ModeCode,
 			code:    "from pathlib import Path; print(Path.cwd(), open('info.txt').read())",
-			wantSub: "/workspace/tools/helper helper-data",
+			wantSub: "/test-ws/tools/helper helper-data",
 		},
 		{
 			name:    "tools/helper cwd script",
 			cwd:     "tools/helper",
 			mode:    ModeScript,
 			script:  "run.py",
-			wantSub: "/workspace/tools/helper helper-data",
+			wantSub: "/test-ws/tools/helper helper-data",
 		},
 		{
 			name:    "tools/helper cwd unittest module discovery",

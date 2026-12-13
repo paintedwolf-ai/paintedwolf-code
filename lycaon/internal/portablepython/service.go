@@ -676,9 +676,32 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 
 	guestCWD := req.CWD
 	if !strings.HasPrefix(guestCWD, "/") {
-		guestCWD = pythonruntime.DefaultGuestWorkspaceMount
-		if relCWD := strings.Trim(strings.TrimSpace(req.CWD), "/"); relCWD != "" && relCWD != "." {
-			guestCWD = pythonruntime.DefaultGuestWorkspaceMount + "/" + relCWD
+		var defaultGuestPath string
+		for _, rs := range rootSpecs {
+			if rs.Default && strings.HasPrefix(rs.GuestPath, "/") {
+				defaultGuestPath = rs.GuestPath
+				break
+			}
+		}
+		if defaultGuestPath == "" {
+			for _, rs := range rootSpecs {
+				if strings.HasPrefix(rs.GuestPath, "/") {
+					defaultGuestPath = rs.GuestPath
+					break
+				}
+			}
+		}
+		if defaultGuestPath != "" {
+			guestCWD = defaultGuestPath
+			if relCWD := strings.Trim(strings.TrimSpace(req.CWD), "/"); relCWD != "" && relCWD != "." {
+				if defaultGuestPath == "/" {
+					guestCWD = "/" + relCWD
+				} else {
+					guestCWD = defaultGuestPath + "/" + relCWD
+				}
+			}
+		} else {
+			guestCWD = ""
 		}
 	}
 
@@ -946,13 +969,18 @@ func buildDocumentStore(req ToolRequest) (pythondocuments.DocumentStore, []pytho
 			if id == "" {
 				id = "default"
 			}
+			var guestPath string
+			if strings.TrimSpace(r.Dir) != "" {
+				guestPath = filepath.ToSlash(filepath.Clean(r.Dir))
+			}
 			specs = append(specs, pythondocuments.RootSpec{
-				ID:       id,
-				Label:    id,
-				Branch:   r.Branch,
-				Folding:  layeredfs.ProbeNameFolding(r.Dir),
-				Default:  i == 0,
-				ReadOnly: r.ReadOnly,
+				ID:        id,
+				Label:     id,
+				Branch:    r.Branch,
+				GuestPath: guestPath,
+				Folding:   layeredfs.ProbeNameFolding(r.Dir),
+				Default:   i == 0,
+				ReadOnly:  r.ReadOnly,
 			})
 		}
 	}

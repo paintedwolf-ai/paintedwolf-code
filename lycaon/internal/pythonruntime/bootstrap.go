@@ -11,13 +11,8 @@ import (
 )
 
 const (
-	// DefaultGuestWorkspaceMount is the default WASI mount point for the
-	// mediated workspace adapter.
-	DefaultGuestWorkspaceMount = "/workspace"
 	// DefaultGuestPackagesMount is the immutable bundled packages mount point.
 	DefaultGuestPackagesMount = "/packages"
-	// DefaultGuestScratchMount is the program-private writable temporary mount.
-	DefaultGuestScratchMount = "/tmp"
 )
 
 var scratchNames = [...]string{"TMPDIR", "TEMP", "TMP"}
@@ -80,17 +75,11 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	}
 
 	cwd := inv.CWD
-	if strings.TrimSpace(cwd) == "" {
-		cwd = DefaultGuestWorkspaceMount
-	}
 	pkgMount := cfg.PackagesMount
 	if strings.TrimSpace(pkgMount) == "" {
 		pkgMount = DefaultGuestPackagesMount
 	}
 	scratch := cfg.ScratchMount
-	if strings.TrimSpace(scratch) == "" {
-		scratch = DefaultGuestScratchMount
-	}
 	activatePath := cfg.ActivatePath
 	if strings.TrimSpace(activatePath) == "" {
 		activatePath = GuestActivatePath
@@ -444,24 +433,26 @@ def _pw_bootstrap():
         with open(activate_path, "rb") as _act:
             _act.read()
 
-    os.chdir(cwd)
+    if cwd:
+        os.chdir(cwd)
 
+    cwd_entry = [cwd] if cwd else []
     if mode == "script":
         script_path = cfg["script"]
         script_dir = os.path.dirname(os.path.abspath(script_path))
         sys.path[:] = [script_dir] + base_path
         sys.argv = [script_path] + args
     elif mode in ("module", "cli"):
-        sys.path[:] = [cwd] + base_path
+        sys.path[:] = cwd_entry + base_path
         mod_name = cfg["module"] if mode == "module" else cfg["cli"]
         if mod_name == "pytest":
             args = _pw_pytest_args(args)
         sys.argv = [mod_name] + args
     elif mode == "stdin":
-        sys.path[:] = [cwd] + base_path
+        sys.path[:] = cwd_entry + base_path
         sys.argv = ["-"] + args
     else:
-        sys.path[:] = [cwd] + base_path
+        sys.path[:] = cwd_entry + base_path
         sys.argv = ["-c"] + args
 
     try:
