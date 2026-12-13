@@ -172,11 +172,12 @@ func resolveOpenAI(p *ResolvedProfile, effective providerprofile.PromptCachePoli
 	case providerprofile.PromptCacheNone:
 		p.Lookup = LookupNone
 		return
-	}
-	p.Lookup = LookupAutomaticPrefix
-	if effective.Marker != providerprofile.PromptCacheMarkerNone {
-		p.MaxSlots = providerwire.OpenAIExplicitBreakpointLimit
-		p.LegalLocations = []MarkerLocation{LocationSystem, LocationMessages}
+	case providerprofile.PromptCacheAutomaticPrefix, providerprofile.PromptCacheExplicitBreakpoints:
+		p.Lookup = LookupAutomaticPrefix
+		if effective.Marker != providerprofile.PromptCacheMarkerNone {
+			p.MaxSlots = providerwire.OpenAIExplicitBreakpointLimit
+			p.LegalLocations = []MarkerLocation{LocationSystem, LocationMessages}
+		}
 	}
 	id := strings.ToLower(strings.TrimSpace(model))
 	if strings.HasPrefix(id, "gpt-") || strings.HasPrefix(id, "o1") || strings.HasPrefix(id, "o3") || strings.HasPrefix(id, "o4") || strings.Contains(id, "openai/gpt-") {
