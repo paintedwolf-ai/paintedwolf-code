@@ -250,7 +250,8 @@ func TestAnthropicPhysicalLookbackBoundary19Vs20AndUnpairedOmission(t *testing.T
 		return n
 	}
 
-	// Distance 19 (with an omitted unpaired tool_result in the middle): must stay within lookback -> 1 message marker (no bridge).
+	// Distance 19 (with an omitted unpaired tool_result in the middle): must stay
+	// within lookback -> 1 message marker (no bridge).
 	base19 := seedTurn1("sess-anth-19")
 	wire19 := p.Prepare(modelcall.CompletionRequest{
 		Model:          modelID,
