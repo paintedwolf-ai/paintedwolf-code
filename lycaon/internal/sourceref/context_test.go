@@ -207,7 +207,7 @@ func TestSessionAreaMentionRetentionAndWorkerIsolation(t *testing.T) {
 	if len(gotParent.Locations) != 1 || gotParent.Locations[0].FileID != "fid-parent-x" {
 		t.Fatalf("parent $scratch/x collided with worker: %+v", gotParent.Locations)
 	}
-	// Parent replying with worker's full path retains ONLY worker's file (and worker summary's $scratch/x matched workerAreas).
+	// Parent naming worker's full path retains only worker's file.
 	gotWorker := ForResponseWithAreas(parentMsgs, "See /Users/me/.config/paintedwolf-dev/scratch/worker-folder/x", parentAreas, lookup)
 	if len(gotWorker.Locations) != 1 || gotWorker.Locations[0].FileID != "fid-worker-x" {
 		t.Fatalf("worker file not retained across delivery: %+v", gotWorker.Locations)
