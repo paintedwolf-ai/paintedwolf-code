@@ -299,6 +299,55 @@ func TestIndexedReadtagsFzfFieldPushdownAndParity(t *testing.T) {
 	}
 }
 
+func TestIndexedPipelineNoFalseNegativesUnicodeSmartCaseAndCustomDelimiter(t *testing.T) {
+	envOn, catOn := newIndexedPipelineEnv(t, search.PlanModeForceOn, 0, nil)
+	envOff, _ := newIndexedPipelineEnv(t, search.PlanModeForceOff, 0, nil)
+
+	for _, dir := range []string{envOn.Dir, envOff.Dir} {
+		testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(dir, "src"), 0o755))
+		testutil.FailErr(t, "write cafe", os.WriteFile(filepath.Join(dir, "café.go"), []byte("package p\n"), 0o644))
+		testutil.FailErr(t, "write A_FOO", os.WriteFile(filepath.Join(dir, "A_FOO.go"), []byte("package p\n"), 0o644))
+		testutil.FailErr(t, "write src/app.go", os.WriteFile(filepath.Join(dir, "src", "app.go"), []byte("package src\n\nfunc Tag() int { return 1 }\n"), 0o644))
+	}
+	warmCatalogForEnv(t, catOn, envOn)
+
+	for _, tc := range []struct {
+		name    string
+		cmd     string
+		wantHit string
+	}{
+		{
+			name:    "non-ASCII candidate café.go matches ASCII query cafe",
+			cmd:     `rg --files | fzf -f 'cafe'`,
+			wantHit: "café.go",
+		},
+		{
+			name:    "per-term smart case matches A_FOO with 'A foo'",
+			cmd:     `rg --files | fzf -f 'A foo'`,
+			wantHit: "A_FOO.go",
+		},
+		{
+			name:    "custom delimiter -d ':' -n 1 spans path in readtags|fzf",
+			cmd:     `readtags --project-tags -l -e -n | fzf -d ':' -n 1 -f 'app'`,
+			wantHit: "src/app.go",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outOn, err := envOn.Call(t, t.Context(), tc.cmd)
+			testutil.FailErr(t, "indexed call", err)
+			outOff, err := envOff.Call(t, t.Context(), tc.cmd)
+			testutil.FailErr(t, "generic call", err)
+			resOn, resOff := decodePipeOutcome(t, outOn), decodePipeOutcome(t, outOff)
+			if resOn.Status != 0 || resOn.Status != resOff.Status || resOn.Stdout != resOff.Stdout {
+				t.Fatalf("parity mismatch for %s:\non=(%d %q)\noff=(%d %q)", tc.name, resOn.Status, resOn.Stdout, resOff.Status, resOff.Stdout)
+			}
+			if !strings.Contains(resOn.Stdout, tc.wantHit) {
+				t.Fatalf("missing expected match %q in %q", tc.wantHit, resOn.Stdout)
+			}
+		})
+	}
+}
+
 func TestIndexedPipelineForcedQuotaCrossingEquivalenceA14(t *testing.T) {
 	// Force a low stream_throughput_bytes budget that is crossed ONLY by
 	// discarded producer records (while matched records are tiny), and verify

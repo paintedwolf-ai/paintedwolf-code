@@ -34,6 +34,7 @@ type TypedPipeConsumerSpec struct {
 	ExactField1Substr string
 	Tail              int
 	Ansi              bool
+	RecordMaxBytes    int64
 	PlanSink          func(TypedPipePlan)
 }
 

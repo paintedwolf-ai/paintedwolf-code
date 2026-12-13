@@ -156,6 +156,20 @@ func (c countingMappedWriter) RecordSourceMapping(mapping toolcontract.StreamSou
 }
 
 // countProducerStream returns the producer's writer over sink and its count.
+func (w *countingStreamWriter) NegotiateTypedProducer(ctx context.Context, spec commandprogram.TypedPipeProducerSpec) (*commandprogram.TypedPipeSender, bool) {
+	if w == nil || w.w == nil {
+		return nil, false
+	}
+	if prod, ok := w.w.(commandprogram.TypedPipeProducer); ok {
+		return prod.NegotiateTypedProducer(ctx, spec)
+	}
+	return nil, false
+}
+
+func (w countingMappedWriter) NegotiateTypedProducer(ctx context.Context, spec commandprogram.TypedPipeProducerSpec) (*commandprogram.TypedPipeSender, bool) {
+	return w.counter.NegotiateTypedProducer(ctx, spec)
+}
+
 func countProducerStream(sink io.Writer) (io.Writer, *countingStreamWriter) {
 	counter := &countingStreamWriter{w: nonNilWriter(sink)}
 	if mappings, ok := counter.w.(commandprogram.SourceMappingRecorder); ok {
