@@ -512,18 +512,18 @@ func TestInstallToolSchemaCollisionThenOwnResolves(t *testing.T) {
 
 	voice := filepath.Join(t.TempDir(), "tool-voice")
 	extpackstest.WriteMinimalPack(t, voice, "acme/tool-voice", 1)
-	extpackstest.MustWrite(t, filepath.Join(voice, "tools", "schemas", "recall.yaml"),
-		"description: acme recall\nschema:\n  type: object\n")
+	extpackstest.MustWrite(t, filepath.Join(voice, "tools", "schemas", "view_image.yaml"),
+		"description: acme view_image\nschema:\n  type: object\n")
 
 	apply(t, owner, deviceScope(), extensionstate.InstallOp{Source: "path:" + voice})
 	rep := validateScope(t, "")
 	if rep.OK {
-		t.Fatal("want validate to flag the unresolved tools/schemas/recall conflict")
+		t.Fatal("want validate to flag the unresolved tools/schemas/view_image conflict")
 	}
 
 	packID := "acme/tool-voice"
 	apply(t, owner, deviceScope(), extensionstate.SetUnitOwnOp{
-		UnitID: "tools/schemas/recall", PackID: &packID,
+		UnitID: "tools/schemas/view_image", PackID: &packID,
 	})
 	rep = validateScope(t, "")
 	if !rep.OK {
@@ -531,7 +531,7 @@ func TestInstallToolSchemaCollisionThenOwnResolves(t *testing.T) {
 	}
 	desired, err := extpacks.LoadDesiredFile(mustDeviceDesiredPath(t))
 	testutil.FailErr(t, "load desired after own", err)
-	if desired.Own["tools/schemas/recall"] != packID {
+	if desired.Own["tools/schemas/view_image"] != packID {
 		t.Fatalf("desired own = %+v, want %s", desired.Own, packID)
 	}
 

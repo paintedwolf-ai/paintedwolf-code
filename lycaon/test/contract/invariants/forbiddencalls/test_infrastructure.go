@@ -3,7 +3,6 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
-	"path"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
