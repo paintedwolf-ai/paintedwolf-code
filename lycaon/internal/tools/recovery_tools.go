@@ -46,7 +46,7 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 			return nil
 		})
 	}
-	if !gc.Workers.ProfileMutationCapable && (request.Program("edit") || request.Status("edit") == toolreach.Callable || request.Status("write") == toolreach.Callable || request.Status("code_rewrite") == toolreach.Callable) {
+	if !gc.Workers.ProfileMutationCapable && (request.Program("patch") || request.Program("tee") || request.Status("write") == toolreach.Callable) {
 		gc.Workers.ProfileMutationCapable = true
 	}
 	put("offered_tools", func(*oar.GuardContext) any { return request.OfferedNames() })
