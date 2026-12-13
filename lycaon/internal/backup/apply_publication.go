@@ -176,7 +176,15 @@ func verifyResolvedPathUnderRoot(realRoot, resolvedRel, entryRel string) error {
 			continue
 		}
 		if part == ".." {
-			return &InvalidError{Detail: fmt.Sprintf("symlink target for %s resolves outside restore root", entryRel)}
+			if current == realRoot {
+				return &InvalidError{Detail: fmt.Sprintf("symlink target for %s resolves outside restore root", entryRel)}
+			}
+			parent := filepath.Dir(current)
+			if !pathWithinRoot(realRoot, parent) {
+				return &InvalidError{Detail: fmt.Sprintf("symlink target for %s resolves outside restore root", entryRel)}
+			}
+			current = parent
+			continue
 		}
 		next := filepath.Join(current, part)
 		if !pathWithinRoot(realRoot, next) {
@@ -185,7 +193,8 @@ func verifyResolvedPathUnderRoot(realRoot, resolvedRel, entryRel string) error {
 		info, err := os.Lstat(next)
 		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 			// Remaining components do not exist on disk yet (or lie under a
-			// non-directory file that restore will replace); verify none escape lexically.
+			// non-directory file that restore will replace); conservatively
+			// decline any remaining parent traversal.
 			for _, rest := range pending {
 				if rest == ".." {
 					return &InvalidError{Detail: fmt.Sprintf("symlink target for %s resolves outside restore root", entryRel)}
@@ -205,22 +214,26 @@ func verifyResolvedPathUnderRoot(realRoot, resolvedRel, entryRel string) error {
 			if err != nil {
 				return &InvalidError{Detail: fmt.Sprintf("symlink target for %s could not read intermediate link: %v", entryRel, err)}
 			}
-			var combined string
-			if filepath.IsAbs(linkDest) {
-				combined = filepath.Clean(linkDest)
+			// Preserve raw link component order without lexical Clean/Join so
+			// patterns like "alias/.." follow "alias" before applying "..",
+			// matching kernel path resolution.
+			destSlash := filepath.ToSlash(linkDest)
+			if filepath.IsAbs(linkDest) || strings.HasPrefix(linkDest, "/") || strings.HasPrefix(linkDest, `\`) {
+				rootSlash := strings.TrimSuffix(filepath.ToSlash(realRoot), "/")
+				switch {
+				case destSlash == rootSlash:
+					current = realRoot
+				case strings.HasPrefix(destSlash, rootSlash+"/"):
+					current = realRoot
+					expanded := splitSlashComponents(destSlash[len(rootSlash)+1:])
+					pending = append(expanded, pending...)
+				default:
+					return &InvalidError{Detail: fmt.Sprintf("symlink target for %s resolves outside restore root via %s", entryRel, next)}
+				}
 			} else {
-				combined = filepath.Clean(filepath.Join(current, linkDest))
+				expanded := splitSlashComponents(destSlash)
+				pending = append(expanded, pending...)
 			}
-			if !pathWithinRoot(realRoot, combined) {
-				return &InvalidError{Detail: fmt.Sprintf("symlink target for %s resolves outside restore root via %s", entryRel, next)}
-			}
-			relFromRoot, err := filepath.Rel(realRoot, combined)
-			if err != nil || relFromRoot == ".." || strings.HasPrefix(relFromRoot, ".."+string(filepath.Separator)) {
-				return &InvalidError{Detail: fmt.Sprintf("symlink target for %s resolves outside restore root", entryRel)}
-			}
-			current = realRoot
-			expanded := splitSlashComponents(filepath.ToSlash(relFromRoot))
-			pending = append(expanded, pending...)
 			continue
 		}
 		current = next

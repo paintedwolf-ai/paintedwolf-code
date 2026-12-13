@@ -111,6 +111,42 @@ func TestValidateSymlinkTargetAndIntermediateAliases(t *testing.T) {
 		t.Fatalf("escaping intermediate alias: got %v, want outside restore root", err)
 	}
 
+	// Existing symlink containing "escape-alias/.." must follow escape-alias
+	// before applying "..", matching kernel resolution instead of lexical Clean.
+	if err := os.Symlink("escape-alias/../victim.txt", filepath.Join(root, "files", "alias-dotdot")); err != nil {
+		t.Fatalf("symlink alias-dotdot: %v", err)
+	}
+	if err := validateSymlinkTarget(root, "files/link", []byte("alias-dotdot")); err == nil || !strings.Contains(err.Error(), "outside restore root") {
+		t.Fatalf("alias/.. escape via relative link: got %v, want outside restore root", err)
+	}
+	rawAbsEscapeDotDot := filepath.ToSlash(realRoot) + "/files/escape-alias/../victim.txt"
+	if err := os.Symlink(rawAbsEscapeDotDot, filepath.Join(root, "files", "abs-alias-dotdot")); err != nil {
+		t.Fatalf("symlink abs-alias-dotdot: %v", err)
+	}
+	if err := validateSymlinkTarget(root, "files/link", []byte("abs-alias-dotdot")); err == nil || !strings.Contains(err.Error(), "outside restore root") {
+		t.Fatalf("alias/.. escape via absolute link: got %v, want outside restore root", err)
+	}
+
+	// Legitimate in-root relative alias stepping via ".." stays allowed when
+	// every intermediate component remains inside root.
+	if err := os.MkdirAll(filepath.Join(root, "files", "sub"), 0o700); err != nil {
+		t.Fatalf("mkdir sub: %v", err)
+	}
+	if err := os.Symlink("../real/ok.txt", filepath.Join(root, "files", "sub", "inroot-parent")); err != nil {
+		t.Fatalf("symlink inroot-parent: %v", err)
+	}
+	if err := validateSymlinkTarget(root, "files/link", []byte("sub/inroot-parent")); err != nil {
+		t.Fatalf("valid in-root parent alias rejected: %v", err)
+	}
+
+	// Dangling intermediate symlink with trailing ".." after missing component is rejected.
+	if err := os.Symlink("missing-dir/../file.txt", filepath.Join(root, "files", "dangling-dotdot")); err != nil {
+		t.Fatalf("symlink dangling-dotdot: %v", err)
+	}
+	if err := validateSymlinkTarget(root, "files/link", []byte("dangling-dotdot")); err == nil || !strings.Contains(err.Error(), "outside restore root") {
+		t.Fatalf("dangling alias/..: got %v, want outside restore root", err)
+	}
+
 	// Intermediate symlink loop hits maxSymlinkResolutionHops.
 	if err := os.Symlink("loop-b", filepath.Join(root, "files", "loop-a")); err != nil {
 		t.Fatalf("symlink loop-a: %v", err)

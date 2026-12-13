@@ -188,6 +188,46 @@ func TestArchiveEscapeB2_IntermediateAliasEscapingRootRejected(t *testing.T) {
 	}
 }
 
+// C11 B2 (alias/.. resolution order): An existing symlink whose raw target is
+// "alias/.." where "alias" points outside the restore root must follow "alias"
+// before applying ".." (matching kernel resolution, not lexical Clean) and fail
+// the whole restore before publication.
+func TestArchiveEscapeB2_IntermediateAliasDotDotFailsBeforePublication(t *testing.T) {
+	t.Parallel()
+	const linkRel = "drafts/project-1/run"
+	archiveFile, _ := buildArchiveWithDraftSymlink(t, linkRel, "tricky/target")
+	restoreDir, dbPath := freshRestoreTarget(t)
+	outside := t.TempDir()
+
+	// Seed drafts/project-1/alias -> outside and drafts/project-1/tricky -> alias/..
+	// Lexical filepath.Clean would collapse "alias/.." to ".", hiding the escape.
+	aliasParent := filepath.Join(restoreDir, "drafts", "project-1")
+	testutil.FailErr(t, "mkdir alias parent", os.MkdirAll(aliasParent, 0o700))
+	testutil.FailErr(t, "create outside alias", os.Symlink(outside, filepath.Join(aliasParent, "alias")))
+	testutil.FailErr(t, "create alias/.. symlink", os.Symlink("alias/..", filepath.Join(aliasParent, "tricky")))
+
+	_, err := backup.Stage(t.Context(), backup.StageOpts{
+		ConfigDir:     restoreDir,
+		DBPath:        dbPath,
+		ArchivePath:   archiveFile,
+		SchemaVersion: db.SchemaVersion,
+	})
+	if err == nil {
+		t.Fatal("Stage accepted symlink resolving through alias/.. outside restore root")
+	}
+	if !strings.Contains(err.Error(), linkRel) {
+		t.Fatalf("Stage error %q does not name archive entry %q", err.Error(), linkRel)
+	}
+	if _, statErr := os.Lstat(backup.PendingMarkerPath(restoreDir)); !os.IsNotExist(statErr) {
+		t.Fatalf("pending marker published despite alias/.. escape: %v", statErr)
+	}
+	got, readErr := os.ReadFile(filepath.Join(restoreDir, "drafts", "existing.txt"))
+	testutil.FailErr(t, "read existing sentinel", readErr)
+	if string(got) != "untouched" {
+		t.Fatalf("live config modified before publication: %q", got)
+	}
+}
+
 // C11 B3 (missing destination semantics): A valid relative symlink whose target
 // does not yet exist on disk inside the restore root still restores unchanged.
 func TestArchiveEscapeB3_ValidRelativeSymlinkToMissingDestinationRestored(t *testing.T) {
