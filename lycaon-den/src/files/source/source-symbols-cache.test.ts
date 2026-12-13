@@ -3,7 +3,6 @@ import type { LycaonClient } from "../../api/client.ts";
 import type { SourceSymbolsResponse } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { fetchCachedSourceSymbols, resetSourceSymbolsCacheForTests } from "./source-symbols-cache.ts";
-import { recordOutsideRoot } from "./outside-namespace.ts";
 
 const response = (sha256 = "sha"): SourceSymbolsResponse => ({
   sha256, symbols: [{ name: "main", kind: "function", line: 1 }], truncated: false,
@@ -85,28 +84,26 @@ it("backs off structured analysis failures while allowing a changed revision imm
 
 describe("outside file symbols", () => {
   it("skips requests for an outside root without a fileId", async () => {
-    recordOutsideRoot("p-out", "outside-root");
     const list = vi.fn(async () => response());
     const client = stubClient({ listProjectSourceSymbols: list });
     const symbols = await fetchCachedSourceSymbols({
-      client, projectId: "p-out", rootId: "outside-root", path: "tmp/a.yml", sha256: "sha",
+      client, projectId: "p-out", rootId: "outside-root", isOutside: true, path: "tmp/a.yml", sha256: "sha",
     });
     expect(symbols).toEqual([]);
     expect(list).not.toHaveBeenCalled();
   });
 
   it("forwards fileId and isolates cache entries by fileId for outside roots", async () => {
-    recordOutsideRoot("p-out-2", "outside-root-2");
     const list = vi.fn<LycaonClient["listProjectSourceSymbols"]>(async () => response());
     const client = stubClient({ listProjectSourceSymbols: list });
     const first = await fetchCachedSourceSymbols({
-      client, projectId: "p-out-2", rootId: "outside-root-2", fileId: "file-1", path: "tmp/a.go", sha256: "sha",
+      client, projectId: "p-out-2", rootId: "outside-root-2", isOutside: true, fileId: "file-1", path: "tmp/a.go", sha256: "sha",
     });
     expect(first).toEqual(response().symbols);
     expect(list).toHaveBeenCalledTimes(1);
     expect(list.mock.calls[0]![2]).toMatchObject({ fileId: "file-1", rootId: "outside-root-2" });
     await fetchCachedSourceSymbols({
-      client, projectId: "p-out-2", rootId: "outside-root-2", fileId: "file-2", path: "tmp/a.go", sha256: "sha",
+      client, projectId: "p-out-2", rootId: "outside-root-2", isOutside: true, fileId: "file-2", path: "tmp/a.go", sha256: "sha",
     });
     expect(list).toHaveBeenCalledTimes(2);
   });

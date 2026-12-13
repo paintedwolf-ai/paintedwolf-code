@@ -10,7 +10,6 @@ import {
 import { applyFilesBufferLoad, setFilesBufferFormatSettings } from "../../../files/documents/project-files-buffer-io.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "../../../files/documents/project-files-buffer-lifecycle.ts";
 import { projectFilesState } from "../../../files/documents/files-buffer-state.ts";
-import { recordOutsideRoot } from "../../../files/source/outside-namespace.ts";
 
 function openLoaded(path: string) {
   const key = openFilesBuffer("p1", { rootId: "root-1", rootLabel: "repo", path, intent: "permanent" });
@@ -77,7 +76,6 @@ describe("format settings loading", () => {
   });
 
   it("skips host requests for buffers under the project's outside root", async () => {
-    recordOutsideRoot("p-outside", "outside-root");
     const key = openFilesBuffer("p-outside", {
       rootId: "outside-root", rootLabel: "Outside project", fileId: "file-1", path: "tmp/docker-compose.yml", intent: "permanent",
     });
@@ -89,10 +87,10 @@ describe("format settings loading", () => {
     const getProjectSourceFormatSettings = vi.fn(async () => resolved("tmp/docker-compose.yml", "outside-root", { indent_size: 2 }));
     const buffer = projectFilesState("p-outside").byKey[key]!;
     await loadFormatSettingsForBuffer({
-      client: stubClient({ getProjectSourceFormatSettings }), projectId: "p-outside", key, buffer, sessionId: "s1",
+      client: stubClient({ getProjectSourceFormatSettings }), projectId: "p-outside", key, buffer, isOutside: true, sessionId: "s1",
     });
     await refreshOpenFormatSettings({
-      client: stubClient({ getProjectSourceFormatSettings }), projectId: "p-outside", rootId: "outside-root", sessionId: "s1",
+      client: stubClient({ getProjectSourceFormatSettings }), projectId: "p-outside", rootId: "outside-root", isOutside: true, sessionId: "s1",
     });
     expect(getProjectSourceFormatSettings).not.toHaveBeenCalled();
     expect(projectFilesState("p-outside").byKey[key]?.formatSources).toBeUndefined();

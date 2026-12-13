@@ -21,7 +21,7 @@ import {
 } from "../../files/tree/file-inventory.ts";
 import { projectFilesState } from "../../files/documents/files-buffer-state.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../../files/source/files-checkout-scope.ts";
-import { outsideFileId } from "../../files/source/outside-namespace.ts";
+import { isOutsideRoot } from "../../files/source/outside-namespace.ts";
 import { fetchCachedSourceSymbols } from "../../files/source/source-symbols-cache.ts";
 import { recoverPickRefusal } from "../git/git-worktree-inspection.ts";
 import { searchCoverageNote } from "../../search/search-status.ts";
@@ -313,14 +313,16 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     const client = getLycaonClient();
     if (!buf || buf.jobId || !client) return;
     const worktreeId = bufferCheckoutWorktreeId(pid, buf, activeProjectWorktreeIds(pid));
+    const isOutside = isOutsideRoot(pid, buf.rootId);
     return { client, pid, sessionId: sessionId(), worktreeId, rootId: buf.rootId,
-      fileId: outsideFileId(pid, buf), path: buf.path, sha256: buf.baseSha256, bufferKey: buf.key };
+      isOutside, fileId: isOutside ? buf.fileId ?? undefined : undefined,
+      path: buf.path, sha256: buf.baseSha256, bufferKey: buf.key };
   }, (request) => {
     if (!request) {
       setSymbolRows([]);
       return;
     }
-    const { client, pid, sessionId, worktreeId, rootId, fileId, path, sha256, bufferKey } = request;
+    const { client, pid, sessionId, worktreeId, rootId, isOutside, fileId, path, sha256, bufferKey } = request;
     let cancelled = false;
     const timer = setTimeout(() => {
       void recoverPickRefusal("read", { projectId: pid, worktreeIds: worktreeId }, (wt) => fetchCachedSourceSymbols({
@@ -329,6 +331,7 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
         sessionId,
         ...(wt ? { worktreeId: wt } : {}),
         rootId,
+        isOutside,
         fileId,
         path,
         sha256,

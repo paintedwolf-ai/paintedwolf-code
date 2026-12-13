@@ -1,7 +1,6 @@
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceSymbol } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
-import { isOutsideRoot } from "./outside-namespace.ts";
 
 const MAX_ENTRIES = 256;
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -67,6 +66,7 @@ export async function fetchCachedSourceSymbols(args: {
   client: LycaonClient;
   projectId: string;
   rootId: string;
+  isOutside?: boolean;
   fileId?: string;
   path: string;
   sha256: string | null;
@@ -77,7 +77,7 @@ export async function fetchCachedSourceSymbols(args: {
   args.signal?.throwIfAborted();
   const sha = args.sha256?.trim() ?? "";
   if (!sha) return [];
-  if (isOutsideRoot(args.projectId, args.rootId) && !args.fileId) return [];
+  if (args.isOutside && !args.fileId) return [];
   const wtKey = Array.isArray(args.worktreeId) ? args.worktreeId.join(",") : (args.worktreeId ?? "");
   const key = [args.projectId, args.sessionId?.trim() ?? "", wtKey, args.rootId, args.fileId ?? "", args.path, sha].join("\0");
   const cache = cacheFor(args.client);
