@@ -3,7 +3,10 @@ package sourcecatalog
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"os"
 	"strings"
+	"sync"
 )
 
 type declWarmSummaryKey struct {
@@ -101,23 +104,20 @@ func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 	if err != nil {
 		return WarmDeclarationPrefixResult{}, false, err
 	}
-	if store.isRetired() || c.isRootFenced(req.ProjectID, store.root.Path) {
+	if store.isRetired() || store.isWarming() || c.isRootFenced(req.ProjectID, store.root.Path) {
 		return WarmDeclarationPrefixResult{}, false, nil
 	}
 
 	policy := c.policyFor(ctx, store.root.Path).forRoot(store.root)
 
-	store.writeMu.Lock()
-	db, err := openDeclarationDB(ctx, store.file)
-	if err != nil {
-		store.writeMu.Unlock()
+	db, releaseDB, ok, err := store.acquireWarmDB(ctx, parserVersion)
+	if err != nil || !ok {
 		return WarmDeclarationPrefixResult{}, false, err
 	}
-	store.writeMu.Unlock()
 	keepDB := false
 	defer func() {
 		if !keepDB {
-			_ = db.Close()
+			releaseDB()
 		}
 	}()
 
@@ -197,16 +197,17 @@ func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 		if err != nil || !p.Clean() || len(f) > 0 || p.Instance != snapInstance || p.Revision != snapCatalogRev {
 			return false
 		}
+		var curParser string
 		var curRev uint64
-		if err := db.QueryRowContext(rctx, "SELECT revision FROM decl_meta WHERE id=1").Scan(&curRev); err != nil {
+		if err := db.QueryRowContext(rctx, "SELECT parser_version, revision FROM decl_meta WHERE id=1").Scan(&curParser, &curRev); err != nil {
 			return false
 		}
-		return curRev == snapRevision
+		return curParser == parserVersion && curRev == snapRevision
 	}
-	closeFn := func() {
+	closeFn := sync.OnceFunc(func() {
 		_ = reader.Close()
-		_ = db.Close()
-	}
+		releaseDB()
+	})
 	return WarmDeclarationPrefixResult{
 		TotalRows:      summary.totalRows,
 		LogicalBytes:   logicalBytes,
@@ -215,6 +216,78 @@ func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 		Revalidate:     revalidate,
 		Close:          closeFn,
 	}, true, nil
+}
+
+// acquireWarmDB acquires a read lease on the pooled declaration DB without
+// creating a missing store or resetting a mismatched parser version.
+func (s *declarationStore) acquireWarmDB(ctx context.Context, parserVersion string) (*sql.DB, func(), bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, false, err
+	}
+	s.dbMu.Lock()
+	if s.isRetired() || s.isWarming() || s.dbSwitching || s.dbClosing {
+		s.dbMu.Unlock()
+		return nil, nil, false, nil
+	}
+	if s.db != nil {
+		if s.dbParserVersion != parserVersion {
+			s.dbMu.Unlock()
+			return nil, nil, false, nil
+		}
+		db := s.db
+		s.dbUsers++
+		s.dbMu.Unlock()
+		return db, s.releaseDB, true, nil
+	}
+	if s.dbUsers > 0 {
+		s.dbMu.Unlock()
+		return nil, nil, false, nil
+	}
+	s.dbSwitching = true
+	s.dbMu.Unlock()
+
+	var db *sql.DB
+	var meta declMetaRecord
+	var openErr error
+	if _, statErr := os.Stat(s.file); errors.Is(statErr, os.ErrNotExist) {
+		openErr = statErr
+	} else if statErr != nil {
+		openErr = statErr
+	} else {
+		db, openErr = openDeclarationDB(ctx, s.file)
+		if openErr == nil {
+			meta, openErr = readDeclMeta(ctx, db)
+		}
+	}
+
+	s.dbMu.Lock()
+	if openErr != nil || meta.parserVersion != parserVersion || s.isRetired() || s.isWarming() {
+		if db != nil {
+			s.dbClosing = true
+			s.dbMu.Unlock()
+			_ = db.Close()
+			s.dbMu.Lock()
+			s.dbClosing = false
+			s.dbSwitching = false
+			s.broadcastIdleLocked()
+			s.dbMu.Unlock()
+		} else {
+			s.dbSwitching = false
+			s.broadcastIdleLocked()
+			s.dbMu.Unlock()
+		}
+		if errors.Is(openErr, os.ErrNotExist) || errors.Is(openErr, sql.ErrNoRows) || openErr == nil {
+			return nil, nil, false, nil
+		}
+		return nil, nil, false, openErr
+	}
+	s.dbSwitching = false
+	s.db = db
+	s.dbParserVersion = parserVersion
+	s.dbUsers++
+	s.broadcastIdleLocked()
+	s.dbMu.Unlock()
+	return db, s.releaseDB, true, nil
 }
 
 func loadOrComputeWarmSummaryTx(
