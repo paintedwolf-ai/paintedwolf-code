@@ -149,7 +149,8 @@ func workflowVocabularyValidates(r *invariants.Run) {
 	}
 }
 
-var clientNoticeKey = regexp.MustCompile(`(?m)^  ([a-z0-9_]+): \{`)
+// Copy entries open a block; start-failure facts are one-line entries.
+var clientNoticeKey = regexp.MustCompile(`(?m)^  ([a-z0-9_]+): \{$`)
 
 // The generated client notices hold exactly the catalog's kinds.
 func generatedClientNoticesMatch(r *invariants.Run) {

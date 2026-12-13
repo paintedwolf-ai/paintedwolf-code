@@ -2,15 +2,16 @@ package terminal
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 type terminalReadArgs struct {
@@ -40,7 +41,7 @@ type TerminalReadResult struct {
 
 // ReadHandler builds the terminal_read handler.
 func ReadHandler(bg *bgprocess.Registry) tools.ToolHandler {
-	return func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		in, err := parseTerminalReadArgs(args)
 		if err != nil {
 			return "", err
@@ -50,16 +51,16 @@ func ReadHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		}
 		subject, _ := bg.CommandLine(tctx.Identity.SessionID, in.ID)
 		tctx.SetDisplaySubject(subject)
-		payload, err := readTerminal(bg, tctx, ReadToolName, in.ID, in.IdleMS, in.TimeoutMS, in.MaxBytes, false)
+		payload, err := readTerminal(ctx, bg, tctx, ReadToolName, in.ID, in.IdleMS, in.TimeoutMS, in.MaxBytes, false)
 		if err != nil {
 			return "", err
 		}
-		out, _ := surveyjson.Marshal(payload)
+		out, _ := literaljson.Marshal(payload)
 		return string(out), nil
 	}
 }
 
-func readTerminal(bg *bgprocess.Registry, tctx tools.ToolContext, tool, id string, idleMS, timeoutMS, maxBytes int, waitForOutput bool) (TerminalReadResult, error) {
+func readTerminal(ctx context.Context, bg *bgprocess.Registry, tctx tools.ToolContext, tool, id string, idleMS, timeoutMS, maxBytes int, waitForOutput bool) (TerminalReadResult, error) {
 	opts := bgprocess.PTYReadOpts{MaxBytes: maxBytes, WaitForOutput: waitForOutput}
 	if opts.MaxBytes <= 0 {
 		opts.MaxBytes = defaultTerminalReadBytes
@@ -70,7 +71,7 @@ func readTerminal(bg *bgprocess.Registry, tctx tools.ToolContext, tool, id strin
 	if timeoutMS > 0 {
 		opts.Timeout = time.Duration(timeoutMS) * time.Millisecond
 	}
-	res, err := bg.Terminal.ReadPTY(tctx.Identity.SessionID, id, opts)
+	res, err := bg.Terminal.ReadPTY(ctx, tctx.Identity.SessionID, id, opts)
 	if err != nil {
 		return TerminalReadResult{}, mapTerminalLifecycleReject(err, id)
 	}
@@ -110,7 +111,7 @@ func parseTerminalReadArgs(args map[string]any) (terminalReadArgs, error) {
 	id, _ := args["id"].(string)
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return terminalReadArgs{}, toolrejection.RejectInvalidArguments("TERMINAL_ID_REQUIRED", map[string]any{"reason": "missing_id"})
+		return terminalReadArgs{}, toolrejection.RejectInvalidArguments(policycode.TerminalIdRequired, map[string]any{"reason": "missing_id"})
 	}
 	out := terminalReadArgs{ID: id}
 	if v, ok := args["idle_ms"].(float64); ok && v > 0 {
@@ -122,7 +123,7 @@ func parseTerminalReadArgs(args map[string]any) (terminalReadArgs, error) {
 	if v, ok := args["max_bytes"].(float64); ok {
 		out.MaxBytes = int(v)
 		if out.MaxBytes < 1024 || out.MaxBytes > maxTerminalReadBytes {
-			return terminalReadArgs{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "max_bytes_out_of_range"})
+			return terminalReadArgs{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "max_bytes_out_of_range"})
 		}
 	}
 	return out, nil

@@ -3,10 +3,12 @@ package native
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -22,7 +24,7 @@ func sessionCommitStaging(ctx context.Context, gm git.GitManager, tctx tools.Too
 	// A commit in the next call includes the build's output though its window is
 	// still settling.
 	if windows := tctx.Source.History.Windows; windows != nil {
-		tools.AwaitClosingWindows(ctx, windows.OpenSessionWindows(tctx.Identity.ProjectID, tctx.Identity.SessionID), tools.WindowSettleBudget)
+		tools.AwaitClosingWindows(ctx, windows.OpenSessionWindows(tctx.Identity.ProjectID, tctx.Identity.SessionID), sourceledger.WindowSettleBudget)
 	}
 	changed, err := gm.ChangedPaths(ctx, cwd)
 	if err != nil {
@@ -35,7 +37,7 @@ func sessionCommitStaging(ctx context.Context, gm git.GitManager, tctx tools.Too
 	authored = append(authored, staged...)
 	if len(authored) == 0 {
 		return git.CommitStaging{}, &toolrejection.ToolReject{
-			Code: "GIT_COMMIT_NO_SESSION_AUTHORSHIP",
+			Code: policycode.GitCommitNoSessionAuthorship,
 			Data: map[string]any{"git_changed_path_count": len(changed)},
 		}
 	}
@@ -51,7 +53,7 @@ func sessionCommitStaging(ctx context.Context, gm git.GitManager, tctx tools.Too
 
 func commitBulkDenied(max, got int) error {
 	return &toolrejection.ToolReject{
-		Code: "GIT_COMMIT_BULK_DENIED",
+		Code: policycode.GitCommitBulkDenied,
 		Data: map[string]any{"max_paths": max, "requested": got},
 	}
 }

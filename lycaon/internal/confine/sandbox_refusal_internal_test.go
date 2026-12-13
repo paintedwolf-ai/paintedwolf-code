@@ -166,23 +166,23 @@ func TestFilesystemRefusalsFollowTheRenderedRules(t *testing.T) {
 			}
 		}
 	}
-	if got := routeRefusal(rules, "file-write-create", "/opt/example-tool/cache/state.json", false); got.Recovery != RecoverWriteRoot || got.Grant != "/opt/example-tool/cache" {
+	if got := routeRefusal(rules, "file-write-create", "/opt/example-tool/cache/state.json", false); got.Recovery != RecoverWriteRoot || got.Grant != "/opt/example-tool/cache/state.json" {
 		t.Fatalf("outside write roots routed to %+v", got)
 	}
 }
 
-// Creating a skill asks once for the tree it lands in; editing one asks for
-// the file.
-func TestRefusedAgentPolicyNamesTheLoaderTreeGrant(t *testing.T) {
+// Refused agent-policy paths report the refused path itself (D22).
+func TestRefusedAgentPolicyNamesTheRefusedPath(t *testing.T) {
 	rules, project := projectRules(t)
 	skills := filepath.Join(project, ".agents", "skills")
 	existing := filepath.Join(skills, "review", "SKILL.md")
 	testutil.FailErr(t, "create skill", os.MkdirAll(filepath.Dir(existing), 0o755))
+	newSkill := filepath.Join(skills, "ship", "SKILL.md")
 	for _, tc := range []struct {
 		name, target, grant string
 	}{
 		{"edit an existing skill", existing, existing},
-		{"create a skill", filepath.Join(skills, "ship", "SKILL.md"), skills},
+		{"create a skill", newSkill, newSkill},
 		{"instructions", filepath.Join(project, "docs", "AGENTS.md"), filepath.Join(project, "docs", "AGENTS.md")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

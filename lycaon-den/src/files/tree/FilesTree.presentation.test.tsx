@@ -311,6 +311,24 @@ it("retains unchanged roots and siblings across expand and collapse", async () =
   expect(button("src")).toBe(directory);
 });
 
+it("keeps an unavailable location focusable without opening it", async () => {
+  const id = "missing-location";
+  const fixture = treeViewFixture([treeRow(".", "directory", true), treeRow("README.md"),
+    { ...treeRow(".", "directory"), address: { root_id: id, path: "." }, name: "removed" }]);
+  fixture.outside([{ id, session_id: "chat-a", root_id: "outside", anchor: "tmp/removed", path: "/tmp/removed",
+    kind: "folder", label: "removed", hidden: false, available: false }]);
+  mount(fixture, { chatId: "chat-a" });
+  const label = (await screen.findByText("Unavailable")).closest("button")!;
+  expect(label.getAttribute("aria-disabled")).toBe("true");
+  expect(label.parentElement!.querySelector<HTMLButtonElement>(".den-files-tree__twisty")!.disabled).toBe(true);
+  label.focus();
+  fireEvent.keyDown(label, { key: "ArrowRight" });
+  fireEvent.click(label);
+  expect(document.activeElement).toBe(label);
+  expect(fixture.commands.filter(command => command.kind === "disclose" || command.kind === "toggle")).toEqual([]);
+  expect(getFileRow("README.md")).toBeTruthy();
+});
+
 it("switches outside locations without replacing the project rows", async () => {
   const root = treeRow(".", "directory", true);
   const readme = treeRow("README.md");
@@ -371,7 +389,12 @@ it("mounts row affordances only while a row is hovered or focused", async () => 
   fireEvent.mouseOver(fileRow);
   flush();
   expect(assertNamedControl(fileRow.querySelector<HTMLButtonElement>('[data-testid="files-tree-more-actions"]')!, "button")).toBeTruthy();
+  const action = screen.getByTestId("files-tree-more-actions");
+  fireEvent.focusIn(file);
   fireEvent.mouseOut(fileRow, { relatedTarget: document.body });
+  flush();
+  expect(screen.getByTestId("files-tree-more-actions")).toBe(action);
+  fireEvent.focusOut(file, { relatedTarget: document.body });
   flush();
   expect(screen.queryByTestId("files-tree-more-actions")).toBeNull();
   const dirRow = button("src").closest<HTMLElement>("[data-files-ctx='tree-row']")!;
@@ -381,7 +404,11 @@ it("mounts row affordances only while a row is hovered or focused", async () => 
   expect(dirRow.querySelector('[data-testid="files-tree-new-file"]')).toBeTruthy();
   expect(dirRow.querySelector('[data-testid="files-tree-new-folder"]')).toBeTruthy();
   expect(dirRow.querySelector(".den-files-tree__more")).toBeTruthy();
+  fireEvent.mouseOver(dirRow);
   fireEvent.focusOut(button("src"), { relatedTarget: button("README.md") });
+  flush();
+  expect(dirRow.querySelector(".den-files-tree__more")).toBeTruthy();
+  fireEvent.mouseOut(dirRow, { relatedTarget: document.body });
   flush();
   expect(dirRow.querySelector('[data-testid="files-tree-new-file"]')).toBeNull();
   expect(dirRow.querySelector(".den-files-tree__more")).toBeNull();

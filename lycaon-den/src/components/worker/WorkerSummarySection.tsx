@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, untrack, type Accessor } from "solid-js";
+import { Show, createMemo, type Accessor } from "solid-js";
 import type { WorkerTask } from "../../api/types.ts";
 import { BriefingEvidenceLink, BriefingSummary, type SummarySection } from "../../briefing/BriefingSummary.tsx";
 import { useBriefing, type BriefingTarget } from "../../briefing/briefing-live.ts";
@@ -23,7 +23,6 @@ type Props = {
   projectId?: Accessor<string | undefined>;
   inline?: boolean;
   onSelect?: () => void;
-  onPresence?: (shown: boolean) => void;
 };
 
 /**
@@ -64,9 +63,6 @@ export function WorkerSummarySection(props: Props) {
     return [];
   });
   const reference = () => view().snapshot?.result?.evidence_ref;
-  createEffect(() => sections().length > 0, (present) => {
-    untrack(() => props.onPresence?.(present));
-  });
   const body = () => (
     <>
       <BriefingSummary sections={sections()} recordId={reference()?.record_id ?? null} />

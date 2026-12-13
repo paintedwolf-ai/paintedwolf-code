@@ -59,7 +59,7 @@ func TestCurlFileBodyIsARecordedRead(t *testing.T) {
 	port, err := strconv.ParseUint(target.Port(), 10, 16)
 	testutil.FailErr(t, "listener port", err)
 	s := newProgramHost(t, gate.PostureBalanced).program(t, "curl -s -d @'"+file+"' '"+server.URL+"'", "")
-	if !s.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(s.session, []uint16{uint16(port)}, "curl-listener", "curl-fixture", nil) {
+	if !grantLoopbackConnect(s.h, s.session, []uint16{uint16(port)}, "curl-listener") {
 		t.Fatal("listener grant failed")
 	}
 	runCommandApprovingAll(t, s)

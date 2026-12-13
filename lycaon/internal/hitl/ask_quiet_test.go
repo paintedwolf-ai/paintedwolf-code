@@ -184,7 +184,7 @@ func TestQuietInstallsMatchingGrant(t *testing.T) {
 			ID: "day", Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungDay, Scope: hitl.ApprovalGrantScopeChat,
 			Title: hitl.TitleAllowFor1Day, Coverage: "c", ExpiresWhen: hitl.ExpiresIn1DayOrChatDeleted, ReaskWhen: "r",
 			DecisionAction: hitl.ApprovalOptionApprove,
-			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &dayGrant}},
+			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &dayGrant}},
 		},
 	}
 	options = append(options, hitl.QuietOptions(action, decision, nil, nil)...)
@@ -233,7 +233,7 @@ func TestQuietInstallsMatchingGrant(t *testing.T) {
 		ID: "task", Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungChat, Scope: hitl.ApprovalGrantScopeChat,
 		Title: hitl.TitleAllowForThisChat, Coverage: "c", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "r",
 		DecisionAction: hitl.ApprovalOptionApprove,
-		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &chatGrant}},
+		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &chatGrant}},
 	}
 	planWithTask, err := hitl.NewApprovalPlan(
 		action, hitl.ApprovalStagePreSpawn,
@@ -294,14 +294,14 @@ func TestQuietNeverCarriesDurableAuthority(t *testing.T) {
 			Scope: hitl.ApprovalGrantScopeProject, Title: hitl.TitleAllowForThisProject,
 			Coverage: "c", ExpiresWhen: hitl.ExpiresIn7DaysOrRevoked, ReaskWhen: "r",
 			DecisionAction: hitl.ApprovalOptionApprove,
-			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &projectGrant}},
+			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &projectGrant}},
 		},
 		{
 			ID: "device", Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungDevice,
 			Scope: hitl.ApprovalGrantScopeDevice, Title: hitl.TitleAllowOnThisDevice,
 			Coverage: "c", ExpiresWhen: hitl.ExpiresIn30DaysOrRevoked, ReaskWhen: "r",
 			DecisionAction: hitl.ApprovalOptionApprove,
-			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &deviceGrant}},
+			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &deviceGrant}},
 		},
 	}
 	options = append(options, hitl.QuietOptions(action, decision, nil, nil)...)
@@ -353,7 +353,7 @@ func TestQuietCarryingDurableGrantIsRejected(t *testing.T) {
 		ExpiresWhen: hitl.ExpiresWhenChatDeletedOrRevoked, ReaskWhen: hitl.ReaskWhenQuietRevoked,
 		DecisionAction: hitl.ApprovalOptionApprove,
 		Authority: []hitl.ApprovalAuthorityDelta{
-			{Kind: hitl.AuthorityGenericGrant, Grant: &durable},
+			{Kind: hitl.AuthorityGrant, Grant: &durable},
 			{
 				Kind: hitl.AuthorityAskQuiet, ChatSessionID: "chat-1",
 				AskQuiet: &hitl.AskQuietDelta{ID: "q1", Key: "k", Label: "l"},

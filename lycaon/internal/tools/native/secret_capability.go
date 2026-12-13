@@ -4,24 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
 	SecretGenerateTool = "secret_generate"
 	SecretListTool     = "secret_list"
 	SecretRevokeTool   = "secret_revoke"
-
-	// SecretRevokeHumanOwnedCode refuses agent revocation of a person's own material.
-	SecretRevokeHumanOwnedCode = "SECRET_REVOKE_HUMAN_OWNED"
 )
 
 func generateSecret(ctx context.Context, service *secretcap.Service, args map[string]any, tctx tools.ToolContext) (string, error) {
@@ -62,7 +60,7 @@ func generateSecret(ctx context.Context, service *secretcap.Service, args map[st
 		return "", secretCapabilityFailure(err)
 	}
 	usage := SecretUsageForTurn(tctx, meta.Variable)
-	encoded, err := surveyjson.Marshal(map[string]any{
+	encoded, err := literaljson.Marshal(map[string]any{
 		"secret": meta, "variable": meta.Variable, "created": true, "value_disclosed": false,
 		"usage": usage,
 	})
@@ -123,24 +121,24 @@ func secretCapabilityFailure(err error) error {
 		if varInvalid.Holder != "" {
 			data["secret_variable_holder"] = varInvalid.Holder
 		}
-		return &toolrejection.ToolReject{Code: "SECRET_VARIABLE_INVALID", Retryable: true, Data: data}
+		return &toolrejection.ToolReject{Code: policycode.SecretVariableInvalid, Retryable: true, Data: data}
 	}
 	if errors.Is(err, secretcap.ErrInvalidReference) {
-		return &toolrejection.ToolReject{Code: "SECRET_REFERENCE_INVALID", Retryable: true}
+		return &toolrejection.ToolReject{Code: policycode.SecretReferenceInvalid, Retryable: true}
 	}
 	if reject, ok := toolrejection.SecretCapabilityReject(err); ok {
 		return reject
 	}
-	code, retryable := "SECRET_STORE_UNAVAILABLE", false
+	code, retryable := policycode.SecretStoreUnavailable, false
 	switch {
 	case errors.Is(err, secretcap.ErrHumanAuthored):
-		code = SecretRevokeHumanOwnedCode
+		code = policycode.SecretRevokeHumanOwned
 	case errors.Is(err, secretcap.ErrInvalidGenerate):
-		code, retryable = "SECRET_GENERATE_INVALID", true
+		code, retryable = policycode.SecretGenerateInvalid, true
 	}
 	reject := &toolrejection.ToolReject{Code: code, Retryable: retryable}
 	var invalid *secretcap.ValidationError
-	if code == "SECRET_GENERATE_INVALID" && errors.As(err, &invalid) {
+	if code == policycode.SecretGenerateInvalid && errors.As(err, &invalid) {
 		reject.Data = map[string]any{"field": invalid.Field, "reason": invalid.Reason}
 	}
 	return reject
@@ -175,7 +173,7 @@ func secretGenerateInteger(args map[string]any, field string, minimum, maximum, 
 }
 
 func invalidSecretGenerateInteger(field string, minimum, maximum int) error {
-	return &toolrejection.ToolReject{Code: "SECRET_GENERATE_INVALID", Retryable: true, Data: map[string]any{"field": field, "reason": "must be an integer within the declared bounds", "min": minimum, "max": maximum}}
+	return &toolrejection.ToolReject{Code: policycode.SecretGenerateInvalid, Retryable: true, Data: map[string]any{"field": field, "reason": "must be an integer within the declared bounds", "min": minimum, "max": maximum}}
 }
 
 func secretGenerateString(args map[string]any, field string, optional bool) (string, error) {
@@ -185,7 +183,7 @@ func secretGenerateString(args map[string]any, field string, optional bool) (str
 	}
 	value, ok := raw.(string)
 	if !ok || strings.TrimSpace(value) == "" {
-		return "", &toolrejection.ToolReject{Code: "SECRET_GENERATE_INVALID", Retryable: true, Data: map[string]any{"field": field, "reason": "must be a nonempty string when supplied"}}
+		return "", &toolrejection.ToolReject{Code: policycode.SecretGenerateInvalid, Retryable: true, Data: map[string]any{"field": field, "reason": "must be a nonempty string when supplied"}}
 	}
 	return value, nil
 }
@@ -203,7 +201,7 @@ func ListHandler(service *secretcap.Service) tools.ToolHandler {
 			return "", secretCapabilityFailure(err)
 		}
 		tctx.Effects.Out.StateCardFact(api.ActionFact{Kind: api.ActionFactFound, Count: len(items), Noun: "secrets"})
-		encoded, err := surveyjson.Marshal(map[string]any{"items": items, "count": len(items), "values_disclosed": false})
+		encoded, err := literaljson.Marshal(map[string]any{"items": items, "count": len(items), "values_disclosed": false})
 		return string(encoded), err
 	}
 }
@@ -217,7 +215,7 @@ func RevokeHandler(service *secretcap.Service) tools.ToolHandler {
 		hasRef = hasRef && reference != ""
 		hasVar = hasVar && variable != ""
 		if hasRef == hasVar {
-			return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+			return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 				"tool":   SecretRevokeTool,
 				"reason": "pass exactly one of reference or variable",
 			})
@@ -237,7 +235,7 @@ func RevokeHandler(service *secretcap.Service) tools.ToolHandler {
 				if omitted > 0 {
 					data["secret_variables_omitted"] = omitted
 				}
-				return "", &toolrejection.ToolReject{Code: "SECRET_VARIABLE_UNSET", Retryable: true, Data: data}
+				return "", &toolrejection.ToolReject{Code: policycode.SecretVariableUnset, Retryable: true, Data: data}
 			}
 		} else {
 			meta, err = service.RevokeByAgent(ctx, tctx.Identity.ProjectID, tctx.ChatSessionID(), reference)
@@ -245,7 +243,7 @@ func RevokeHandler(service *secretcap.Service) tools.ToolHandler {
 		if err != nil {
 			return "", secretCapabilityFailure(err)
 		}
-		encoded, err := surveyjson.Marshal(map[string]any{
+		encoded, err := literaljson.Marshal(map[string]any{
 			"secret": meta, "variable": meta.Variable, "reference": meta.Reference, "revoked": true, "value_disclosed": false,
 		})
 		return string(encoded), err

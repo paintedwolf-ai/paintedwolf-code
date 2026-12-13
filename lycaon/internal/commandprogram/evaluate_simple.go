@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -193,7 +194,7 @@ func refuseUnsetCredential(f *frame, s commandsurface.Statement, u UnsetExpansio
 		expected = "a bound variable (prefix assignments do not apply to this command's own words)"
 	}
 	return f.expansionRefusal(s.SyntaxLocation, &ExpansionError{
-		Code:                   codeSecretVariableUnset,
+		Code:                   policycode.SecretVariableUnset,
 		Span:                   u.Span,
 		Expected:               expected,
 		UnsetVariable:          u.Name,
@@ -431,7 +432,7 @@ func (f *frame) settle(ctx context.Context, child *childRun, result toolcontract
 	if errors.As(err, &streamLimit) {
 		loc := commandsurface.SyntaxLocation{ID: commandsurface.NodeID(child.inv.Identity.NodeID), Span: child.inv.Span}
 		refusal := f.refuseLimit(loc, streamLimit.Limit, streamLimit.Observed)
-		child.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, StopCode: limitExceeded, EffectCertainty: result.EffectCertainty}, refusal)
+		child.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, StopCode: policycode.CommandLimitExceeded, EffectCertainty: result.EffectCertainty}, refusal)
 		return refusal
 	}
 	if invalid := result.Validate(); invalid != nil {
@@ -661,7 +662,7 @@ func (f *frame) setOptions(s commandsurface.Statement, fields Fields) error {
 // nativeGap is the gap an unsupported native form becomes when dispatch can
 // run the installed program instead; nil keeps the refusal.
 func (f *frame) nativeGap(ctx context.Context, spec toolcontract.CommandSpecification, argv *ArgvError, fields Fields, assigns []assignment) *toolcontract.NativeGap {
-	if argv.Code != argvOptionUnsupported && argv.Code != "COMMAND_NATIVE_FORM_UNSUPPORTED" {
+	if argv.Code.String() != policycode.CommandOptionUnsupported.String() && argv.Code != policycode.CommandNativeFormUnsupported {
 		return nil
 	}
 	gaps, ok := f.state.dispatch.(NativeGaps)
@@ -673,7 +674,7 @@ func (f *frame) nativeGap(ctx context.Context, spec toolcontract.CommandSpecific
 		return nil
 	}
 	defer releaseEnvironment()
-	gap := &toolcontract.NativeGap{Command: spec.Name, Code: argv.Code, Form: argv.Word}
+	gap := &toolcontract.NativeGap{Command: spec.Name, Code: argv.Code.String(), Form: argv.Word}
 	if !gaps.GapLaunchable(OperationRequest{OperationID: "external", Argv: fields, Environment: environment, Gap: gap, StreamPreparation: f.io}) {
 		return nil
 	}
@@ -681,7 +682,7 @@ func (f *frame) nativeGap(ctx context.Context, spec toolcontract.CommandSpecific
 }
 
 // hostRefusal writes a host refusal to the statement's stderr in shell voice.
-func (f *frame) hostRefusal(command, form, expected, code string) {
+func (f *frame) hostRefusal(command string, form string, expected string, code policycode.Code) {
 	if report := f.e.ports.Refusals; report != nil {
 		report(f.io.streams.Error, RefusalReport{Operation: command, Operand: form, Code: code, Expected: expected})
 	}

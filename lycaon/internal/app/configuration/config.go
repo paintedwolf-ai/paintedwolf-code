@@ -45,8 +45,6 @@ type Config struct {
 	TestMCPConnector mcp.SessionConnector
 	// TestMCPGlobalOverridePath isolates MCP enablement from the developer machine config.
 	TestMCPGlobalOverridePath string
-	// TestWorkflowTemplatesDir supplies compose templates in tests.
-	TestWorkflowTemplatesDir string
 	// TestScanRegistry, when set, replaces bundled scanners for deterministic scan tests.
 	TestScanRegistry scan.CodeScannerRegistry
 	// TestAdvisoryDatabase, when set, is the OSV export bundled dependency
@@ -66,6 +64,8 @@ type Config struct {
 	TestFileOperationHold func(context.Context, fileops.Request)
 	// TestProgramClock overrides the clock used for program inline wait budgets.
 	TestProgramClock commandprogram.Clock
+	// TestPresenceClock overrides the clock editor presence expires on.
+	TestPresenceClock commandprogram.Clock
 	// TestStoreCommitObserver sees each store write transaction as it commits.
 	TestStoreCommitObserver db.CommitObserver
 	// TestSecretMatcher supplies outbound secret matching in tests.

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/settings"
 )
 
 func testLease(action, request, confinement string) hitl.DirectIPLease {
@@ -17,11 +18,26 @@ func testLease(action, request, confinement string) hitl.DirectIPLease {
 	}
 }
 
+func applyDirectIPChatGrant(store hitl.CapabilityGrantStore, chatSessionID string, lease hitl.DirectIPLease, grantID, checkpointID string, expiresAt *time.Time) bool {
+	subj := &hitl.DirectIPSubject{Lease: lease}
+	grant := hitl.ApprovalGrant{
+		ID:               grantID,
+		Scope:            hitl.ApprovalGrantScopeChat,
+		ChatSessionID:    chatSessionID,
+		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryDirectIP, Pattern: subj.Pattern(), DirectIP: subj},
+		ExpiresAt:        expiresAt,
+		OwnerOperationID: checkpointID,
+	}
+	created, err := store.ApplyGrant(grant)
+	return err == nil && created
+}
+
 // Each digest participates in the lease identity.
 func TestDirectIPLeaseCoversOnlyTheExactAction(t *testing.T) {
-	rt := NewDirectIPCapabilityRuntime()
+	store := settings.NewMemoryCapabilityGrantStore()
+	rt := NewDirectIPCapabilityRuntime(store)
 	lease := testLease("action-a", "req-a", "conf-a")
-	rt.GrantChat("root", lease, "grant_a", "cp-1", nil)
+	applyDirectIPChatGrant(store, "root", lease, "grant_a", "cp-1", nil)
 
 	if !rt.LeaseCovers("root", lease) {
 		t.Fatal("the granted action is not covered by its own lease")
@@ -42,90 +58,95 @@ func TestDirectIPLeaseCoversOnlyTheExactAction(t *testing.T) {
 
 // Incomplete leases have no authority subject.
 func TestDirectIPIncompleteLeaseNeverStoresOrMatches(t *testing.T) {
-	rt := NewDirectIPCapabilityRuntime()
+	store := settings.NewMemoryCapabilityGrantStore()
+	rt := NewDirectIPCapabilityRuntime(store)
 	partial := hitl.DirectIPLease{ActionDigest: "action-a", RequestDigest: "req-a"}
-	rt.GrantChat("root", partial, "grant_a", "cp-1", nil)
+	applyDirectIPChatGrant(store, "root", partial, "grant_a", "cp-1", nil)
 	if rt.LeaseCovers("root", partial) {
 		t.Fatal("an incomplete lease matched")
 	}
-	if len(rt.ListChatGrants("root")) != 0 {
+	if len(store.ListGrants("root")) != 0 {
 		t.Fatal("an incomplete lease was stored")
 	}
-	rt.GrantChat("root", testLease("action-a", "req-a", "conf-a"), "grant_b", "cp-2", nil)
+	applyDirectIPChatGrant(store, "root", testLease("action-a", "req-a", "conf-a"), "grant_b", "cp-2", nil)
 	if rt.LeaseCovers("root", partial) {
 		t.Fatal("an incomplete probe matched a stored lease")
 	}
 }
 
 func TestDirectIPLeaseExpiryStopsCoverButKeepsTheRow(t *testing.T) {
-	rt := NewDirectIPCapabilityRuntime()
+	store := settings.NewMemoryCapabilityGrantStore()
+	rt := NewDirectIPCapabilityRuntime(store)
 	lease := testLease("action-a", "req-a", "conf-a")
 	past := time.Now().UTC().Add(-time.Minute)
-	rt.GrantChat("root", lease, "grant_a", "cp-1", &past)
+	applyDirectIPChatGrant(store, "root", lease, "grant_a", "cp-1", &past)
 
 	if rt.LeaseCovers("root", lease) {
 		t.Fatal("an expired lease still covered")
 	}
 	// Expired rows remain available for review.
-	if len(rt.ListChatGrants("root")) != 1 {
+	if len(store.ListGrants("root")) != 1 {
 		t.Fatal("the expired lease left the Settings list")
 	}
 }
 
 func TestDirectIPLeaseKeepsSeparateInstallers(t *testing.T) {
-	rt := NewDirectIPCapabilityRuntime()
+	store := settings.NewMemoryCapabilityGrantStore()
 	lease := testLease("action-a", "req-a", "conf-a")
-	rt.GrantChat("root", lease, "grant_a", "cp-1", nil)
-	if !rt.GrantChat("root", lease, "grant_b", "cp-2", nil) {
+	applyDirectIPChatGrant(store, "root", lease, "grant_a", "cp-1", nil)
+	if !applyDirectIPChatGrant(store, "root", lease, "grant_b", "cp-2", nil) {
 		t.Fatal("second approval was not recorded")
 	}
-	if got := len(rt.ListChatGrants("root")); got != 2 {
+	if got := len(store.ListGrants("root")); got != 2 {
 		t.Fatalf("approval records = %d, want 2", got)
 	}
-	if _, ok := rt.RevokeByIDInstalledBy("grant_b", "cp-2"); !ok {
-		t.Fatal("second installer could not revoke its lease")
+	if ok, err := store.RevokeGrantInstalledBy("grant_b", "cp-2"); err != nil || !ok {
+		t.Fatalf("second installer could not revoke its lease: ok=%v err=%v", ok, err)
 	}
-	if got := rt.ListChatGrants("root"); len(got) != 1 || got[0].ID != "grant_a" || got[0].SourceCheckpointID != "cp-1" {
+	if got := store.ListGrants("root"); len(got) != 1 || got[0].ID != "grant_a" || got[0].OwnerOperationID != "cp-1" {
 		t.Fatalf("first approval changed after rollback: %+v", got)
 	}
 }
 
 func TestDirectIPLeaseRevokeAndForget(t *testing.T) {
-	rt := NewDirectIPCapabilityRuntime()
+	store := settings.NewMemoryCapabilityGrantStore()
+	rt := NewDirectIPCapabilityRuntime(store)
 	lease := testLease("action-a", "req-a", "conf-a")
-	rt.GrantChat("root", lease, "grant_a", "cp-1", nil)
+	applyDirectIPChatGrant(store, "root", lease, "grant_a", "cp-1", nil)
 
-	if _, root, ok := rt.FindByID("grant_a"); !ok || root != "root" {
-		t.Fatalf("FindByID = %q, %v", root, ok)
+	if got, ok := store.FindGrantByID("grant_a"); !ok || got.ChatSessionID != "root" {
+		t.Fatalf("FindGrantByID = %+v, %v", got, ok)
 	}
-	if _, ok := rt.RevokeByID("grant_a"); !ok {
-		t.Fatal("revoke reported nothing removed")
+	if ok, err := store.RevokeGrant("grant_a"); err != nil || !ok {
+		t.Fatalf("revoke reported nothing removed: ok=%v err=%v", ok, err)
 	}
 	if rt.LeaseCovers("root", lease) {
 		t.Fatal("a revoked lease still covered")
 	}
-	if _, ok := rt.RevokeByID("grant_a"); ok {
-		t.Fatal("revoke was not idempotent")
+	if ok, err := store.RevokeGrant("grant_a"); err != nil || ok {
+		t.Fatalf("revoke was not idempotent: ok=%v err=%v", ok, err)
 	}
 
-	rt.GrantChat("root", lease, "grant_b", "cp-2", nil)
+	applyDirectIPChatGrant(store, "root", lease, "grant_b", "cp-2", nil)
 	rt.ForgetSession("root")
 	if rt.LeaseCovers("root", lease) {
 		t.Fatal("a lease survived its task")
 	}
-	if len(rt.ListAllChatGrants()) != 0 {
+	if len(store.ListGrants("")) != 0 {
 		t.Fatal("a forgotten task left rows in the unqualified list")
 	}
 }
 
 func TestApprovedDirectIPLeasesOutliveStop(t *testing.T) {
-	rt := NewDirectIPCapabilityRuntime()
-	for i := range maxDirectIPRunGrants + 8 {
+	store := settings.NewMemoryCapabilityGrantStore()
+	rt := NewDirectIPCapabilityRuntime(store)
+	const leaseCount = 40
+	for i := range leaseCount {
 		lease := testLease("action-"+string(rune('a'+i%26))+string(rune('0'+i/26)), "req", "conf")
-		rt.GrantChat("root", lease, "grant_"+lease.ActionDigest, "cp", nil)
+		applyDirectIPChatGrant(store, "root", lease, "grant_"+lease.ActionDigest, "cp", nil)
 	}
 	rt.ReleaseRun("root")
-	if got := len(rt.ListChatGrants("root")); got != maxDirectIPRunGrants+8 {
+	if got := len(store.ListGrants("root")); got != leaseCount {
 		t.Fatalf("lease count after Stop = %d, want every approved lease", got)
 	}
 }

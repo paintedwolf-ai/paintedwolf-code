@@ -48,7 +48,11 @@ func (m *Service) Begin(ctx context.Context, sessionID string, newUserTurn bool)
 	} else {
 		m.restoreTurnClock(ctx, root)
 	}
-	if started := progress.TurnStarted(root); started || opens {
+	started := progress.TurnStarted(root)
+	// This run succeeds the session's finished waits; the clock never paused
+	// between them.
+	progress.ReleaseSessionLeases(root, sessionID, true)
+	if started || opens {
 		m.recordTurnClock(ctx, root)
 	}
 	return func() {
@@ -56,6 +60,42 @@ func (m *Service) Begin(ctx context.Context, sessionID string, newUserTurn bool)
 			// Turns usually end by cancellation; the stop edge must still land.
 			m.recordTurnClock(context.WithoutCancel(ctx), root)
 		}
+	}
+}
+
+// Lease applies one edge of a host-owed wait, keyed by its activity ID, to the
+// root's clock. Only the opening edge can start the clock; the wait counts until
+// the session begins a run or settles idle.
+func (m *Service) Lease(ctx context.Context, sessionID, activityID string, active bool) {
+	if m == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(activityID) == "" {
+		return
+	}
+	root := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	if !active {
+		progress.LeaseClosed(root, activityID)
+		return
+	}
+	// A wait re-armed after a restart accrues onto the durable clock.
+	m.restoreTurnClock(ctx, root)
+	if progress.LeaseOpened(root, activityID, sessionID) {
+		m.recordTurnClock(ctx, root)
+	}
+}
+
+// SessionIdle releases every wait the settled session still holds; the clock
+// never outlives the turn.
+func (m *Service) SessionIdle(ctx context.Context, sessionID string) {
+	if m == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	root := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	stopped, unclosed := progress.ReleaseSessionLeases(root, sessionID, false)
+	if len(unclosed) > 0 {
+		slog.WarnContext(ctx, "turn clock released waits that never published a done edge",
+			"session_id", sessionID, "activity_ids", unclosed)
+	}
+	if stopped {
+		m.recordTurnClock(context.WithoutCancel(ctx), root)
 	}
 }
 

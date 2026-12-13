@@ -6,8 +6,19 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+// platformInstalls is every platform with conventions, with its declared
+// layout or none.
+func platformInstalls() map[hostos.CatalogPlatform]Install {
+	out := map[hostos.CatalogPlatform]Install{}
+	for _, platform := range hostos.Platforms() {
+		out[platform] = installs[platform]
+	}
+	return out
+}
 
 func TestInstalledMacOSHostFindsOuterPayloads(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -26,13 +37,13 @@ func TestInstalledMacOSHostFindsOuterPayloads(t *testing.T) {
 		if got := MacOSAppContents(path); got != contents {
 			t.Errorf("app contents for %q = %q, want %q", path, got, contents)
 		}
-		want := filepath.Join(contents, "Resources", "engine-root")
-		if got := engineRootForExecutable(path, "darwin"); got != want {
-			t.Errorf("payloads for %q = %q, want %q", path, got, want)
-		}
-		for _, goos := range []string{"linux", "windows"} {
-			if got := engineRootForExecutable(path, goos); got != "" {
-				t.Errorf("%s interpreted a macOS host as a bundled install: %q", goos, got)
+		for platform, install := range platformInstalls() {
+			want := ""
+			if install.AppBundle {
+				want = filepath.Join(contents, "Resources", "engine-root")
+			}
+			if got := engineRootForExecutable(path, install); got != want {
+				t.Errorf("%s payloads for %q = %q, want %q", platform, path, got, want)
 			}
 		}
 	}
@@ -75,26 +86,37 @@ func TestSiblingExecutableFollowsTheHostLayout(t *testing.T) {
 	host := filepath.Join(contents, "Helpers", "Painted Wolf Code engine.app", "Contents", "MacOS", "pw")
 	write(host, 0o755)
 	write(filepath.Join(contents, "MacOS", "helper"), 0o755)
-	if got, want := siblingExecutable(host, "helper", "darwin"), filepath.Join(contents, "MacOS", "helper"); got != want {
-		t.Errorf("bundled sibling = %q, want %q", got, want)
-	}
-
 	flat := filepath.Join(root, "build", "lycaon-dev")
 	write(flat, 0o755)
-	write(filepath.Join(root, "build", "helper"), 0o755)
-	write(filepath.Join(root, "build", "helper.exe"), 0o644)
-	write(filepath.Join(root, "build", "inert"), 0o644)
-	if got, want := siblingExecutable(flat, "helper", "darwin"), filepath.Join(root, "build", "helper"); got != want {
-		t.Errorf("development sibling = %q, want %q", got, want)
-	}
-	if got, want := siblingExecutable(flat, "helper", "windows"), filepath.Join(root, "build", "helper.exe"); got != want {
-		t.Errorf("windows sibling = %q, want %q", got, want)
-	}
-	if got := siblingExecutable(flat, "inert", "linux"); got != "" {
-		t.Errorf("resolved a file without execute permission: %q", got)
-	}
-	if got := siblingExecutable(flat, "missing", "linux"); got != "" {
-		t.Errorf("resolved a missing sibling: %q", got)
+	for _, platform := range hostos.Platforms() {
+		conventions := platform.Conventions()
+		install := platformInstalls()[platform]
+		helper := conventions.ExecutableName("helper")
+		write(filepath.Join(contents, "MacOS", helper), 0o755)
+		write(filepath.Join(root, "build", helper), 0o755)
+		inert := conventions.ExecutableName("inert")
+		write(filepath.Join(root, "build", inert), 0o644)
+
+		want := ""
+		if install.AppBundle {
+			want = filepath.Join(contents, "MacOS", helper)
+		}
+		if got := siblingExecutable(host, "helper", install, conventions); got != want {
+			t.Errorf("%s sibling of the bundled host = %q, want %q", platform, got, want)
+		}
+		if got, want := siblingExecutable(flat, "helper", install, conventions), filepath.Join(root, "build", helper); got != want {
+			t.Errorf("%s development sibling = %q, want %q", platform, got, want)
+		}
+		wantInert := ""
+		if !conventions.PermissionBits {
+			wantInert = filepath.Join(root, "build", inert)
+		}
+		if got := siblingExecutable(flat, "inert", install, conventions); got != wantInert {
+			t.Errorf("%s sibling without execute permission = %q, want %q", platform, got, wantInert)
+		}
+		if got := siblingExecutable(flat, "missing", install, conventions); got != "" {
+			t.Errorf("%s resolved a missing sibling: %q", platform, got)
+		}
 	}
 }
 
@@ -138,12 +160,17 @@ func TestLinuxHostOutsideTheInstallRootHasNoEngineRoot(t *testing.T) {
 	}
 	packaged := filepath.Join(installRoot, "bin", "pw")
 	write(packaged)
-	for _, goos := range []string{"darwin", "windows"} {
-		if got := engineRootForExecutable(packaged, goos); got != "" {
-			t.Errorf("%s interpreted a Linux package layout as its own install: %q", goos, got)
+	for platform, install := range platformInstalls() {
+		if got := engineRootForExecutable(packaged, install); got != "" {
+			t.Errorf("%s resolved a package layout outside its declared root: %q", platform, got)
 		}
-	}
-	if got := engineRootForExecutable(packaged, "linux"); got != "" {
-		t.Errorf("a temp install root resolved against the fixed package root: %q", got)
+		rooted, want := install, ""
+		if install.PackageRoot != "" {
+			rooted.PackageRoot = installRoot
+			want = filepath.Join(installRoot, LinuxEngineRootDirName)
+		}
+		if got := engineRootForExecutable(packaged, rooted); got != want {
+			t.Errorf("%s engine root for its own package layout = %q, want %q", platform, got, want)
+		}
 	}
 }

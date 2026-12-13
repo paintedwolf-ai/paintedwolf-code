@@ -34,6 +34,7 @@ import type {
   SessionEvent,
   SettingsEvent,
   SourceChangesEvent,
+  SourceIndexCoverageEvent,
   SourceOperationEvent,
   SourceViewEvent,
   TurnClock,
@@ -74,6 +75,7 @@ export type EventPayloadMap = {
   cli_open: CLIOpenEvent;
   source_changed: SourceChangesEvent;
   source_operation: SourceOperationEvent;
+  source_index: SourceIndexCoverageEvent;
   file_briefing: FileBriefingEvent;
   briefing: BriefingEvent;
   artifact: ArtifactEvent;

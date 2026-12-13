@@ -1,0 +1,10 @@
+name: MessageRole
+go_const_prefix: MessageRole
+sql_check:
+  path: lycaon/internal/db/schema.sql
+  column: role
+values:
+  - id: user
+  - id: assistant
+  - id: tool
+  - id: system

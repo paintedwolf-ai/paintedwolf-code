@@ -97,6 +97,10 @@ func (e execution) runRemoteQuery(ctx context.Context, repoDir string, args []st
 	if err != nil {
 		return nil, false
 	}
+	toolchain, err := toolchainEnv(bin)
+	if err != nil {
+		return nil, false
+	}
 	prefix, err := e.neutralizeArgs(e.resolveSSHCommand(ctx))
 	if err != nil {
 		return nil, false
@@ -115,8 +119,7 @@ func (e execution) runRemoteQuery(ctx context.Context, repoDir string, args []st
 			"GIT_CONFIG_NOSYSTEM=1",
 			"GIT_TERMINAL_PROMPT=0",
 			"GIT_PAGER=cat",
-			"GIT_EXEC_PATH=" + gitExecPath(bin),
-		}, bundledRuntimeEnv(bin)...),
+		}, toolchain...),
 	})
 	if err != nil || code != 0 {
 		return nil, false

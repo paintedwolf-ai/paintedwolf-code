@@ -66,7 +66,7 @@ func (a *Adapter) MountedViewBindingForRoot(viewID, workerID, rootID string) (pr
 	return privategit.MountedViewBinding{
 		ViewID: viewID, WorkerID: workerID, RootID: rootID,
 		TrunkDir: rm.grant.SourcePath, MountPath: rm.mountPath,
-		AdapterID: string(adapter.AdapterFUSELinux), Core: st.core,
+		Mounted: a.Facts().PreparationKind == adapter.PreparationMounted, Core: st.core,
 		MountID: rm.facts.MountID, ConnectionID: rm.facts.ConnectionID,
 		Active:   a.IsViewActive(viewID),
 		IsActive: func() bool { return a.IsViewActive(viewID) },

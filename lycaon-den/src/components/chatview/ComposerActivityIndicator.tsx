@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, flush, onCleanup, untrack } from "solid-js";
+import { Show, createEffect, createSignal, flush, onCleanup, onSettled, untrack } from "solid-js";
 import { chromeProps } from "../../styling/ui-chrome.ts";
 import type { TurnClock } from "../../api/types.ts";
 import { turnClockElapsedMs } from "../../chat/session/turn-clock.ts";
@@ -6,6 +6,7 @@ import { useNow } from "../../time/now.ts";
 import { formatElapsed } from "../../time/time-copy.ts";
 import { prefersReducedMotion } from "../../platform/interaction/reduced-motion.ts";
 import { HEIGHT_TOGGLE_TIMING } from "../../ui/height-toggle-motion.ts";
+import { registerComposerSpinner } from "../../chat/stream/spinner-composite-watch.ts";
 
 export const COMPOSER_ACTIVITY_LEAVING_ATTR = "data-leaving";
 
@@ -155,6 +156,8 @@ function ActivityLine(props: {
   const elapsed = () => turnClockElapsedMs(props.turnClock, nowMs());
   // Render elapsed time after the host starts the clock.
   const showElapsed = () => props.turnClock?.running || elapsed() > 0;
+  let spinner: HTMLSpanElement | undefined;
+  onSettled(() => (spinner ? registerComposerSpinner(spinner) : undefined));
   return (
     <p
       ref={props.ref}
@@ -166,6 +169,7 @@ function ActivityLine(props: {
       {...chromeProps()}
     >
       <span
+        ref={spinner}
         class="den-composer-activity-spinner"
         aria-hidden="true"
         data-testid="thinking-spinner"

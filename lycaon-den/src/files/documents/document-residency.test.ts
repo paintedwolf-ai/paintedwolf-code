@@ -13,6 +13,16 @@ const deferred = () => {
 };
 
 describe("document residency", () => {
+  it("keeps project and worker copies in distinct admissions across job rebinding", () => {
+    const project = { rootId: "root", path: "file.txt", fileId: "file" };
+    const worker = { ...project, workspaceKey: "worker-copy" };
+    const rebound = { ...worker, jobId: "next-job" };
+    const jobOnly = { ...project, jobId: "worker-copy" };
+    const resource = (address: typeof project) => documentResourceKey("project", address);
+    expect(new Set([project, worker, jobOnly].map(resource)).size).toBe(3);
+    expect(resource(rebound)).toBe(resource(worker));
+  });
+
   it("bounds hundreds of admitted documents by the retained working set", async () => {
     const residency = new DocumentResidency(100);
     let resident = 0;

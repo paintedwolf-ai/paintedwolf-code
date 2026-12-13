@@ -76,7 +76,7 @@ func TestReviewedRemovalRejectsWholeBatchBeforePublication(t *testing.T) {
 	extpackstest.MustWrite(t, filepath.Join(second, "policy", "ACME_TWO.yaml"), "id: ACME_TWO\nemit: banner\nmessage: hi\neffect: warn\n")
 	apply(t, owner, deviceScope(), extensionstate.InstallOp{Source: "path:" + first})
 	apply(t, owner, deviceScope(), extensionstate.InstallOp{Source: "path:" + second})
-	before, err := owner.RemovalState()
+	before, err := owner.RemovalState(t.Context())
 	testutil.FailErr(t, "read before", err)
 	_, err = tryApply(t, owner, deviceScope(), extensionstate.RemoveReviewedOp{
 		PackIDs:    []string{"acme/one", "acme/two"},
@@ -85,7 +85,7 @@ func TestReviewedRemovalRejectsWholeBatchBeforePublication(t *testing.T) {
 	if err == nil {
 		t.Fatal("changed references admitted")
 	}
-	after, err := owner.RemovalState()
+	after, err := owner.RemovalState(t.Context())
 	testutil.FailErr(t, "read after", err)
 	if before.Revision != after.Revision {
 		t.Fatal("failed batch changed extension state")
@@ -106,7 +106,7 @@ func TestReviewedRemovalDoesNotDisableBrokenRemainingPack(t *testing.T) {
 	extpackstest.MustWrite(t, filepath.Join(consumer, "contributions", "commands", "start.yaml"),
 		"id: acme/consumer:start\ntitle: Start\nscope: global\n"+
 			"action: {kind: workflow_start, workflow: missing-workflow}\n")
-	before, err := owner.RemovalState()
+	before, err := owner.RemovalState(t.Context())
 	testutil.FailErr(t, "read before", err)
 	_, err = tryApply(t, owner, deviceScope(), extensionstate.RemoveReviewedOp{
 		PackIDs: []string{"acme/provider"}, Revalidate: func(context.Context) error { return nil },
@@ -114,7 +114,7 @@ func TestReviewedRemovalDoesNotDisableBrokenRemainingPack(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "would disable other extensions") {
 		t.Fatalf("removal must refuse disabling the remaining pack: %v", err)
 	}
-	after, err := owner.RemovalState()
+	after, err := owner.RemovalState(t.Context())
 	testutil.FailErr(t, "read after", err)
 	if before.Revision != after.Revision {
 		t.Fatal("rejected removal changed extension state")

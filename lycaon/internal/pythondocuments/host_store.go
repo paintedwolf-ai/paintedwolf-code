@@ -9,8 +9,8 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -424,9 +424,9 @@ func mapOSErrno(err error) pythonruntime.Errno {
 		return pythonruntime.ErrnoEEXIST
 	case os.IsPermission(err), errors.Is(err, fseffect.ErrSymlink), errors.Is(err, fseffect.ErrInvalidPath):
 		return pythonruntime.ErrnoEACCES
-	case strings.Contains(err.Error(), "not a directory"):
+	case errors.Is(err, syscall.ENOTDIR):
 		return pythonruntime.ErrnoENOTDIR
-	case strings.Contains(err.Error(), "is a directory"):
+	case errors.Is(err, syscall.EISDIR):
 		return pythonruntime.ErrnoEISDIR
 	default:
 		return pythonruntime.ErrnoEIO

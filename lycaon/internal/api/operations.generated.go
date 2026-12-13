@@ -13,6 +13,8 @@ type generatedOperation struct {
 	Params []string
 	// RecordsPersonAction records each completed call as a person action.
 	RecordsPersonAction bool
+	// Streams marks an event-stream response that stays open until the client leaves.
+	Streams bool
 }
 
 var (
@@ -123,6 +125,7 @@ var (
 	operationGetCoordinatorContext              = generatedOperation{ID: "getCoordinatorContext", Method: "GET", Path: "/v1/sessions/{id}/coordinator-context", Params: []string{"id"}}
 	operationGetCostSummary                     = generatedOperation{ID: "getCostSummary", Method: "GET", Path: "/v1/cost/summary"}
 	operationGetElevatedAccess                  = generatedOperation{ID: "getElevatedAccess", Method: "GET", Path: "/v1/sessions/{id}/elevated-access", Params: []string{"id"}}
+	operationGetEngineWork                      = generatedOperation{ID: "getEngineWork", Method: "GET", Path: "/v1/diagnostics/work"}
 	operationGetExtensionPackUpdate             = generatedOperation{ID: "getExtensionPackUpdate", Method: "GET", Path: "/v1/extensions/packs/{pack_id}/update", Params: []string{"pack_id"}}
 	operationGetExtensionSuggestions            = generatedOperation{ID: "getExtensionSuggestions", Method: "GET", Path: "/v1/extensions/suggestions"}
 	operationGetExtensionUnit                   = generatedOperation{ID: "getExtensionUnit", Method: "GET", Path: "/v1/extensions/units/{unit_id}", Params: []string{"unit_id"}}
@@ -315,6 +318,7 @@ var (
 	operationRestoreProjectSourceCommitState    = generatedOperation{ID: "restoreProjectSourceCommitState", Method: "POST", Path: "/v1/projects/{id}/source/commits/{commit_sha}/restore", Params: []string{"id", "commit_sha"}, RecordsPersonAction: true}
 	operationRestoreProjectSourceVersion        = generatedOperation{ID: "restoreProjectSourceVersion", Method: "POST", Path: "/v1/projects/{id}/source/versions/{version_id}/restore", Params: []string{"id", "version_id"}, RecordsPersonAction: true}
 	operationRestoreRecoverySnapshot            = generatedOperation{ID: "restoreRecoverySnapshot", Method: "POST", Path: "/v1/backup/restore/recovery-snapshot", RecordsPersonAction: true}
+	operationRestoreWorkerWorkspace             = generatedOperation{ID: "restoreWorkerWorkspace", Method: "POST", Path: "/v1/sessions/{id}/worker-workspaces/{workspace_key}/restore", Params: []string{"id", "workspace_key"}, RecordsPersonAction: true}
 	operationResumeStandingWatch                = generatedOperation{ID: "resumeStandingWatch", Method: "POST", Path: "/v1/projects/{id}/watches/{watch_id}/resume", Params: []string{"id", "watch_id"}, RecordsPersonAction: true}
 	operationResumeWorkflowRun                  = generatedOperation{ID: "resumeWorkflowRun", Method: "POST", Path: "/v1/workflow-runs/{id}/resume", Params: []string{"id"}, RecordsPersonAction: true}
 	operationRetrySourceOperation               = generatedOperation{ID: "retrySourceOperation", Method: "POST", Path: "/v1/projects/{id}/source/operations/{operation_id}/retry", Params: []string{"id", "operation_id"}, RecordsPersonAction: true}
@@ -341,9 +345,9 @@ var (
 	operationStopBackgroundProcess              = generatedOperation{ID: "stopBackgroundProcess", Method: "POST", Path: "/v1/sessions/{id}/background/{process_id}/stop", Params: []string{"id", "process_id"}, RecordsPersonAction: true}
 	operationStopHomeStart                      = generatedOperation{ID: "stopHomeStart", Method: "POST", Path: "/v1/home-starts/{launch_id}/stop", Params: []string{"launch_id"}, RecordsPersonAction: true}
 	operationStopProjectBackgroundProcess       = generatedOperation{ID: "stopProjectBackgroundProcess", Method: "POST", Path: "/v1/projects/{id}/background/{process_id}/stop", Params: []string{"id", "process_id"}, RecordsPersonAction: true}
-	operationStreamSession                      = generatedOperation{ID: "streamSession", Method: "GET", Path: "/v1/sessions/{id}/stream", Params: []string{"id"}}
+	operationStreamSession                      = generatedOperation{ID: "streamSession", Method: "GET", Path: "/v1/sessions/{id}/stream", Params: []string{"id"}, Streams: true}
 	operationSubmitEditorDocumentUpdate         = generatedOperation{ID: "submitEditorDocumentUpdate", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/updates", Params: []string{"id", "document_id"}}
-	operationSubscribeEvents                    = generatedOperation{ID: "subscribeEvents", Method: "GET", Path: "/v1/events"}
+	operationSubscribeEvents                    = generatedOperation{ID: "subscribeEvents", Method: "GET", Path: "/v1/events", Streams: true}
 	operationSyncEditorDocument                 = generatedOperation{ID: "syncEditorDocument", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/sync", Params: []string{"id", "document_id"}}
 	operationTestProvider                       = generatedOperation{ID: "testProvider", Method: "POST", Path: "/v1/providers/{provider_id}/test", Params: []string{"provider_id"}}
 	operationTestWebResearchProvider            = generatedOperation{ID: "testWebResearchProvider", Method: "POST", Path: "/v1/web-research/providers/{provider_id}/test", Params: []string{"provider_id"}}
@@ -495,6 +499,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationGetCoordinatorContext,
 	operationGetCostSummary,
 	operationGetElevatedAccess,
+	operationGetEngineWork,
 	operationGetExtensionPackUpdate,
 	operationGetExtensionSuggestions,
 	operationGetExtensionUnit,
@@ -687,6 +692,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationRestoreProjectSourceCommitState,
 	operationRestoreProjectSourceVersion,
 	operationRestoreRecoverySnapshot,
+	operationRestoreWorkerWorkspace,
 	operationResumeStandingWatch,
 	operationResumeWorkflowRun,
 	operationRetrySourceOperation,

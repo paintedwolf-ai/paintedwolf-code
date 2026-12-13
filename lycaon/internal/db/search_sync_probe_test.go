@@ -30,7 +30,7 @@ func TestSearchMessageFTSTriggerOnInsert(t *testing.T) {
 		VALUES ('s1', 'p1', (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 's1', 'agent')
 	`)
 	testutil.FailErr(t, "insert session", err)
-	testdbseed.InsertSessionEntry(t, sqlDB, "e1", "s1", "utterance", "m1", 1)
+	testdbseed.InsertSessionEntry(t, sqlDB, "e1", "s1", 1)
 	_, err = sqlDB.ExecContext(ctx, `
 		INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, kind, ts)
 		VALUES ('m1', 'e1', 's1', 'user', 'hello trigger fts', 'user', 'user', 'trusted', '', '2026-01-01T00:00:00Z')
@@ -47,7 +47,7 @@ func TestSearchMessageFTSTriggerOnInsert(t *testing.T) {
 		t.Fatalf("messages_fts hits = %d, want 1", hits)
 	}
 
-	testdbseed.InsertSessionEntry(t, sqlDB, "e2", "s1", "model_output", "m2", 2)
+	testdbseed.InsertSessionEntry(t, sqlDB, "e2", "s1", 2)
 	_, err = sqlDB.ExecContext(ctx, `
 		INSERT INTO messages (
 			id, entry_id, session_id, role, content, origin, authority, trust_tier,
@@ -150,7 +150,7 @@ func TestSearchSyncMessageWriteThroughUsesTriggers(t *testing.T) {
 			}},
 		},
 	}
-	testdbseed.InsertSessionEntry(t, tx, "entry-"+msg.ID, "s1", "utterance", msg.ID, 1)
+	testdbseed.InsertSessionEntry(t, tx, "entry-"+msg.ID, "s1", 1)
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, kind, ts)
 		VALUES (?, ?, ?, ?, ?, 'user', 'user', 'trusted', '', ?)

@@ -11,6 +11,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/touchedpaths"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -180,9 +182,10 @@ func TestReproducedSourceShortCircuitsAndEnforcesCaps(t *testing.T) {
 		rule := &oar.Rule{
 			SpecVersion: "1.0",
 			ID:          "UNRELATED_POST_TURN",
+			Code:        policycodetest.Declare(t, "UNRELATED_POST_TURN"),
 			Kind:        oar.KindPolicy,
 			Anchor:      oar.AnchorCoordinatorPostTurn,
-			Effect:      oar.EffectNudge,
+			Effect:      oarcore.EffectNudge,
 			When:        "paintedwolf.workers_idle == false",
 			Enforcement: "enforce",
 		}

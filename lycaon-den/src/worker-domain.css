@@ -19,33 +19,33 @@
   color: var(--den-accent-text);
 }
 
-.den-worker-transcript-section:nth-child(1) .den-worker-transcript-section-summary { top: 0; border-top: none; }
+:nth-child(1 of .den-worker-transcript-section) .den-worker-transcript-section-summary { top: 0; border-top: none; }
 
-.den-worker-transcript-section:nth-child(2) .den-worker-transcript-section-summary { top: calc(var(--worker-header-h) - 1px); }
+:nth-child(2 of .den-worker-transcript-section) .den-worker-transcript-section-summary { top: calc(var(--worker-header-h) - 1px); }
 
-.den-worker-transcript-section:nth-child(3) .den-worker-transcript-section-summary { top: calc(2 * var(--worker-header-h) - 2px); }
+:nth-child(3 of .den-worker-transcript-section) .den-worker-transcript-section-summary { top: calc(2 * var(--worker-header-h) - 2px); }
 
-.den-worker-transcript-section:nth-child(4) .den-worker-transcript-section-summary { top: calc(3 * var(--worker-header-h) - 3px); }
+:nth-child(4 of .den-worker-transcript-section) .den-worker-transcript-section-summary { top: calc(3 * var(--worker-header-h) - 3px); }
 
-.den-worker-transcript-section:nth-child(5) .den-worker-transcript-section-summary { top: calc(4 * var(--worker-header-h) - 4px); }
+:nth-child(5 of .den-worker-transcript-section) .den-worker-transcript-section-summary { top: calc(4 * var(--worker-header-h) - 4px); }
 
-.den-worker-transcript-section:nth-child(6) .den-worker-transcript-section-summary { top: calc(5 * var(--worker-header-h) - 5px); }
+:nth-child(6 of .den-worker-transcript-section) .den-worker-transcript-section-summary { top: calc(5 * var(--worker-header-h) - 5px); }
 
-.den-worker-transcript-section:nth-last-child(1) .den-worker-transcript-section-summary { bottom: 0; }
+:nth-last-child(1 of .den-worker-transcript-section) .den-worker-transcript-section-summary { bottom: 0; }
 
-.den-worker-transcript-section:nth-last-child(2) .den-worker-transcript-section-summary { bottom: calc(var(--worker-header-h) - 1px); }
+:nth-last-child(2 of .den-worker-transcript-section) .den-worker-transcript-section-summary { bottom: calc(var(--worker-header-h) - 1px); }
 
-.den-worker-transcript-section:nth-last-child(3) .den-worker-transcript-section-summary { bottom: calc(2 * var(--worker-header-h) - 2px); }
+:nth-last-child(3 of .den-worker-transcript-section) .den-worker-transcript-section-summary { bottom: calc(2 * var(--worker-header-h) - 2px); }
 
-.den-worker-transcript-section:nth-last-child(4) .den-worker-transcript-section-summary { bottom: calc(3 * var(--worker-header-h) - 3px); }
+:nth-last-child(4 of .den-worker-transcript-section) .den-worker-transcript-section-summary { bottom: calc(3 * var(--worker-header-h) - 3px); }
 
-.den-worker-transcript-section:nth-last-child(5) .den-worker-transcript-section-summary { bottom: calc(4 * var(--worker-header-h) - 4px); }
+:nth-last-child(5 of .den-worker-transcript-section) .den-worker-transcript-section-summary { bottom: calc(4 * var(--worker-header-h) - 4px); }
 
-.den-worker-transcript-section:nth-last-child(6) .den-worker-transcript-section-summary { bottom: calc(5 * var(--worker-header-h) - 5px); }
+:nth-last-child(6 of .den-worker-transcript-section) .den-worker-transcript-section-summary { bottom: calc(5 * var(--worker-header-h) - 5px); }
 
 /* The last body fills the reading area under the full header stack, so every section
    can scroll up into its slot and the drawer ends with all headers stacked. */
-.den-worker-transcript-section:last-child .den-worker-transcript-section-body {
+:nth-last-child(1 of .den-worker-transcript-section) .den-worker-transcript-section-body {
   box-sizing: border-box;
   min-height: max(0px, calc(var(--worker-reading-h, 0px) - var(--worker-sticky-stack)));
 }
@@ -55,23 +55,23 @@
   --worker-sticky-stack: var(--worker-header-h);
 }
 
-.den-worker-transcript-pane:has(> .den-worker-transcript-section:nth-child(2)) {
+.den-worker-transcript-pane:has(> :nth-child(2 of .den-worker-transcript-section)) {
   --worker-sticky-stack: calc(2 * var(--worker-header-h) - 1px);
 }
 
-.den-worker-transcript-pane:has(> .den-worker-transcript-section:nth-child(3)) {
+.den-worker-transcript-pane:has(> :nth-child(3 of .den-worker-transcript-section)) {
   --worker-sticky-stack: calc(3 * var(--worker-header-h) - 2px);
 }
 
-.den-worker-transcript-pane:has(> .den-worker-transcript-section:nth-child(4)) {
+.den-worker-transcript-pane:has(> :nth-child(4 of .den-worker-transcript-section)) {
   --worker-sticky-stack: calc(4 * var(--worker-header-h) - 3px);
 }
 
-.den-worker-transcript-pane:has(> .den-worker-transcript-section:nth-child(5)) {
+.den-worker-transcript-pane:has(> :nth-child(5 of .den-worker-transcript-section)) {
   --worker-sticky-stack: calc(5 * var(--worker-header-h) - 4px);
 }
 
-.den-worker-transcript-pane:has(> .den-worker-transcript-section:nth-child(6)) {
+.den-worker-transcript-pane:has(> :nth-child(6 of .den-worker-transcript-section)) {
   --worker-sticky-stack: calc(6 * var(--worker-header-h) - 5px);
 }
 

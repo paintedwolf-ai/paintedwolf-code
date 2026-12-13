@@ -1,16 +1,14 @@
 package tools_test
 
 import (
-	"github.com/lycaon/lycaon/internal/toolrejection"
-
 	"errors"
 	"fmt"
 	"reflect"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestGitSerializedFailuresKeepPolicyIdentity(t *testing.T) {
@@ -22,12 +20,9 @@ func TestGitSerializedFailuresKeepPolicyIdentity(t *testing.T) {
 		{&gitexec.SigningUnsupportedError{Detail: "signer unavailable"}, "GIT_SIGNING_UNSUPPORTED"},
 		{&gitengine.UnavailableError{Reason: "missing"}, "GIT_ENGINE_UNAVAILABLE"},
 	} {
-		out, err := git.MarshalToolFailure(fmt.Errorf("git operation: %w", tc.cause))
-		if out == "" || !errors.Is(err, tc.cause) {
-			t.Fatalf("failure became successful or lost diagnostics: %q %v", out, err)
-		}
+		err := fmt.Errorf("git operation: %w", tc.cause)
 		reject := toolrejection.GitFailureObservation(err)
-		if reject == nil || reject.Code != tc.code {
+		if reject == nil || reject.Code.String() != tc.code {
 			t.Fatalf("typed failure lost its OAR identity: %#v", reject)
 		}
 		if tc.code == "GIT_REPO_CONFIG_UNSAFE" && !reflect.DeepEqual(reject.Data["keys"], []string{"merge.custom.driver"}) {

@@ -2,13 +2,18 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 )
 
 // EnumDef is one docs/openapi/vocab/<Name>.yaml file.
@@ -21,19 +26,25 @@ type EnumDef struct {
 	HTTPStatus    bool          `yaml:"http_status"`
 	TSLabels      *TSLabels     `yaml:"ts_labels"`
 	StateMachine  *StateMachine `yaml:"state_machine"`
+	SQLCheck      *SQLCheck     `yaml:"sql_check"`
 	Values        []EnumValue   `yaml:"values"`
-	sourcePath    string
+	// PolicyFamily makes the enum the codes of one policy code family, in
+	// place of listed values.
+	PolicyFamily string `yaml:"policy_family"`
+	sourcePath   string
 }
 
 type StateMachine struct {
 	Initial     []string            `yaml:"initial"`
 	Transitions map[string][]string `yaml:"transitions"`
-	SQLCheck    *SQLCheck           `yaml:"sql_check"`
 	TSFile      string              `yaml:"ts_file"`
 }
 
+// SQLCheck names the schema file and column whose IN (...) CHECK the
+// generator rewrites between the enum's codegen markers.
 type SQLCheck struct {
-	Path string `yaml:"path"`
+	Path   string `yaml:"path"`
+	Column string `yaml:"column"`
 }
 
 // TSLabels supplies static enum labels absent from wire responses.
@@ -46,15 +57,23 @@ type TSLabels struct {
 
 // EnumValue is one wire string.
 type EnumValue struct {
-	ID         string `yaml:"id"`
-	Go         string `yaml:"go"`
-	Comment    string `yaml:"comment"`
-	Label      string `yaml:"label"`
-	Payload    string `yaml:"payload"`
-	Status     int    `yaml:"status"`
-	Recovery   string `yaml:"recovery"`
-	Deprecated bool   `yaml:"deprecated"`
-	Successor  string `yaml:"successor"`
+	ID       string `yaml:"id"`
+	Go       string `yaml:"go"`
+	Comment  string `yaml:"comment"`
+	Label    string `yaml:"label"`
+	Payload  string `yaml:"payload"`
+	Status   int    `yaml:"status"`
+	Recovery string `yaml:"recovery"`
+	// ModelHistory says whether rows of a MessageKind enter model history.
+	ModelHistory string `yaml:"model_history"`
+	// DenPresentation names the Den transcript item drawn for rows of a
+	// MessageKind, or hidden.
+	DenPresentation string `yaml:"den_presentation"`
+	Deprecated      bool   `yaml:"deprecated"`
+	Successor       string `yaml:"successor"`
+	// Retired marks a value with no writer, kept so values a published build
+	// stored stay readable.
+	Retired bool `yaml:"retired"`
 }
 
 func loadVocabDir(dir string) ([]EnumDef, error) {
@@ -79,6 +98,14 @@ func loadVocabDir(dir string) ([]EnumDef, error) {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 		e.sourcePath = path
+		if family := strings.TrimSpace(e.PolicyFamily); family != "" {
+			if len(e.Values) > 0 {
+				return nil, fmt.Errorf("%s: policy_family and values are exclusive", path)
+			}
+			if e.Values, err = policyFamilyValues(hintregistry.Family(family)); err != nil {
+				return nil, fmt.Errorf("%s: %w", path, err)
+			}
+		}
 		if err := e.validate(ent.Name()); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
@@ -132,10 +159,19 @@ func (e *EnumDef) validate(fileName string) error {
 		if err := e.validateStatus(i); err != nil {
 			return err
 		}
+		if err := e.validateModelHistory(i); err != nil {
+			return err
+		}
+		if err := e.validateDenPresentation(i); err != nil {
+			return err
+		}
 	}
 	for i, value := range e.Values {
 		if value.Deprecated && value.Successor == "" {
 			return fmt.Errorf("values[%d]: deprecated value requires successor", i)
+		}
+		if value.Retired && value.Deprecated {
+			return fmt.Errorf("values[%d]: retired and deprecated are exclusive", i)
 		}
 		if !value.Deprecated && value.Successor != "" {
 			return fmt.Errorf("values[%d]: successor requires deprecated", i)
@@ -152,8 +188,55 @@ func (e *EnumDef) validate(fileName string) error {
 	if err := e.validateTSLabels(); err != nil {
 		return err
 	}
+	if err := e.validateSQLCheck(); err != nil {
+		return err
+	}
 	return e.validateStateMachine(seen)
 }
+
+// validateModelHistory requires every MessageKind value to declare whether its
+// rows enter model history, and rejects the declaration anywhere else.
+func (e *EnumDef) validateModelHistory(i int) error {
+	e.Values[i].ModelHistory = strings.TrimSpace(e.Values[i].ModelHistory)
+	declared := e.Values[i].ModelHistory
+	if e.Name != "MessageKind" {
+		if declared != "" {
+			return fmt.Errorf("values[%d]: model_history is only valid for MessageKind", i)
+		}
+		return nil
+	}
+	if declared != modelHistoryIncluded && declared != modelHistoryExcluded {
+		return fmt.Errorf("values[%d]: model_history must be %s or %s, got %q", i, modelHistoryIncluded, modelHistoryExcluded, declared)
+	}
+	return nil
+}
+
+// validateDenPresentation requires every MessageKind value to name what Den
+// draws for its rows, and rejects the declaration anywhere else. Den's type
+// check confirms each name is one of its transcript items.
+func (e *EnumDef) validateDenPresentation(i int) error {
+	e.Values[i].DenPresentation = strings.TrimSpace(e.Values[i].DenPresentation)
+	declared := e.Values[i].DenPresentation
+	if e.Name != "MessageKind" {
+		if declared != "" {
+			return fmt.Errorf("values[%d]: den_presentation is only valid for MessageKind", i)
+		}
+		return nil
+	}
+	if !denPresentationPattern.MatchString(declared) {
+		return fmt.Errorf("values[%d]: den_presentation must be a lower_snake_case Den item or %s, got %q", i, denPresentationHidden, declared)
+	}
+	return nil
+}
+
+var denPresentationPattern = regexp.MustCompile(`^[a-z][a-z_]*$`)
+
+const denPresentationHidden = "hidden"
+
+const (
+	modelHistoryIncluded = "included"
+	modelHistoryExcluded = "excluded"
+)
 
 // validateStatus requires one HTTP error status per value of an enum that
 // declares http_status, and rejects statuses anywhere else.
@@ -196,8 +279,8 @@ func (e *EnumDef) validateStateMachine(values map[string]struct{}) error {
 			}
 		}
 	}
-	if strings.TrimSpace(e.JSONSchema) == "" || e.StateMachine.SQLCheck == nil || strings.TrimSpace(e.StateMachine.SQLCheck.Path) == "" || strings.TrimSpace(e.StateMachine.TSFile) == "" {
-		return fmt.Errorf("state_machine needs json_schema, sql_check.path, and ts_file")
+	if strings.TrimSpace(e.JSONSchema) == "" || e.SQLCheck == nil || strings.TrimSpace(e.StateMachine.TSFile) == "" {
+		return fmt.Errorf("state_machine needs json_schema, sql_check, and ts_file")
 	}
 	return nil
 }
@@ -279,4 +362,45 @@ func snakeToExported(id string) string {
 		}
 	}
 	return b.String()
+}
+
+// policyFamilyValues lists the stock policy codes that declare family, each
+// with its policy message as the constant's comment.
+func policyFamilyValues(family hintregistry.Family) ([]EnumValue, error) {
+	catalog, err := extpacks.ResolveStockCatalog(context.Background(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("resolve stock policy: %w", err)
+	}
+	entries, err := hintregistry.ListEffectiveWithCatalog(catalog)
+	if err != nil {
+		return nil, err
+	}
+	var out []EnumValue
+	for _, entry := range entries {
+		if !entry.Properties.Has(family) {
+			continue
+		}
+		var body struct {
+			Message string `yaml:"message"`
+		}
+		if err := yaml.Unmarshal(entry.Body, &body); err != nil {
+			return nil, fmt.Errorf("policy %s: %w", entry.Code, err)
+		}
+		out = append(out, EnumValue{ID: entry.Code, Go: snakeToExported(strings.ToLower(entry.Code)), Comment: strings.TrimSpace(body.Message) + "."})
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("policy family %q declares no codes", family)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (e *EnumDef) validateSQLCheck() error {
+	if e.SQLCheck == nil {
+		return nil
+	}
+	if strings.TrimSpace(e.SQLCheck.Path) == "" || strings.TrimSpace(e.SQLCheck.Column) == "" {
+		return fmt.Errorf("sql_check needs path and column")
+	}
+	return nil
 }

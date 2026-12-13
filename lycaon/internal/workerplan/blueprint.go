@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SeededLeg describes one reconciled Blueprint leg in the session roster.
@@ -224,7 +225,7 @@ func legWorkerSpec(leg LegSpec, blueprintPath, revision, baseSHA, runID, phase s
 	return workerrecords.WorkerSpec{
 		AgentType:         leg.AgentType,
 		ScopeMode:         leg.ScopeMode,
-		Brief:             leg.Brief,
+		Charter:           api.WorkerTaskCharter{Goal: leg.Goal, DoneWhen: leg.Criteria},
 		WorkflowRunID:     runID,
 		WorkflowPhase:     phase,
 		WorkflowWorkID:    leg.WorkID,

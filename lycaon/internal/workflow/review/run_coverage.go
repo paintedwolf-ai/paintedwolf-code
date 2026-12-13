@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancoverage "github.com/lycaon/lycaon/internal/scan/coverage"
@@ -89,7 +90,7 @@ func (r Assignments) facts(ctx context.Context, run *api.WorkflowRun, manifest w
 		return reviewcoverage.Facts{}, nil, err
 	}
 	if current != inputRevision {
-		return reviewcoverage.Facts{}, nil, &toolrejection.ToolReject{Code: runstate.ReviewContextChangedCode, Data: map[string]any{"action": "refresh_context"}}
+		return reviewcoverage.Facts{}, nil, &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewContextChanged, Data: map[string]any{"action": "refresh_context"}}
 	}
 	facts := BuildCoverageFacts(manifest, vars, tasks, inventory.Scans)
 	facts.InputRevision = inputRevision
@@ -295,13 +296,13 @@ func (m *Coverage) ValidateReview(ctx context.Context, run *api.WorkflowRun, def
 	}
 	facts, tasks, err := m.Assignments.facts(ctx, run, manifest)
 	if errors.Is(err, runstate.ErrCoverageScansPending) {
-		return &toolrejection.ToolReject{Code: SubmitVerdictScansPendingCode, Data: map[string]any{}}, nil
+		return &toolrejection.ToolReject{Code: policycode.SubmitVerdictScansPending, Data: map[string]any{}}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	if review.Revision != facts.Revision {
-		return &toolrejection.ToolReject{Code: runstate.ReviewContextChangedCode, Data: map[string]any{"action": "refresh_context", "revision": facts.Revision}}, nil
+		return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewContextChanged, Data: map[string]any{"action": "refresh_context", "revision": facts.Revision}}, nil
 	}
 	if err := reviewcoverage.Validate(facts, *review); err != nil {
 		return coverageReject(def, err), nil
@@ -325,7 +326,7 @@ func coverageReject(_ workflowdef.ReviewLoopDef, cause error) *toolrejection.Too
 	if errors.As(cause, &validation) {
 		data["issues"] = validation.Issues
 	}
-	return &toolrejection.ToolReject{Code: workflowvalidation.ReviewLoopVerdictInvalidCode, Data: data}
+	return &toolrejection.ToolReject{Code: policycode.SubmitVerdictInvalid, Data: data}
 }
 
 // Coverage ends at the final assessment phase; report and follow-on work do not

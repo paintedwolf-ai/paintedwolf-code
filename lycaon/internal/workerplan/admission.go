@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -56,7 +57,7 @@ func planReject(tool, reason string, data map[string]any) *toolrejection.ToolRej
 	for k, v := range data {
 		out[k] = v
 	}
-	return &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: out}
+	return &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: out}
 }
 
 func blueprintReject(tool, reason, blueprintPath string) *toolrejection.ToolReject {
@@ -216,12 +217,13 @@ func (s *Service) ResolvePlannedWorkflowWork(ctx context.Context, sessionID, wor
 	if err != nil || !found {
 		return spawn.WorkflowWork{}, false, err
 	}
+	charter := w.Charter
 	return spawn.WorkflowWork{
 		RunID:     w.WorkflowRunID,
 		Phase:     w.WorkflowPhase,
 		AgentType: w.AgentType,
 		Scope:     &api.TaskScope{Mode: api.TaskScopeMode(w.ScopeMode), Paths: append([]string(nil), w.Files...)},
-		Charter:   &api.WorkerTaskCharter{Goal: w.Brief, DoneWhen: append([]string(nil), w.Criteria...)},
+		Charter:   &charter,
 	}, true, nil
 }
 

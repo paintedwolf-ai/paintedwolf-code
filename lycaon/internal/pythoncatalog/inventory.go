@@ -289,8 +289,8 @@ func RenderTargetedHelp(manifest ImageManifest, query string, managedRequestHelp
 			matchedDists = append(matchedDists, d)
 		}
 	}
-	examples := RenderPackageExamples(manifest, q)
-	hasExamples := !strings.HasPrefix(examples, "No matching on-demand examples")
+	examples, matchedExamples := RenderPackageExamples(manifest, q)
+	hasExamples := matchedExamples > 0
 
 	if len(matchedDists) == 0 && !hasExamples {
 		return "No matching Portable Python package or example. Run `python -m pip list` for the full inventory.\n"

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -137,6 +136,13 @@ func (b Boundary) DeniesDirectSockets() bool {
 	return b.Applied && (b.Network == NetworkProxyOnly || b.Network == NetworkDeny)
 }
 
+// GrantedPathSet holds reviewed ordinary path grants beyond directory write roots.
+type GrantedPathSet struct {
+	WriteFiles []string
+	ReadRoots  []string
+	ReadFiles  []string
+}
+
 // Confinement describes the box for one command.
 type Confinement struct {
 	actionBinding
@@ -149,7 +155,9 @@ type Confinement struct {
 	Roots []string
 	// GrantedWriteRoots are per-action reviewed write-root leases.
 	GrantedWriteRoots []string
-	Workspaces        WorkspaceRoots
+	// GrantedPaths holds ordinary literal write/read grants and tree read grants.
+	GrantedPaths GrantedPathSet
+	Workspaces   WorkspaceRoots
 	// ReadRoots are read-only carve-outs.
 	ReadRoots []string
 	// ReadDenyPaths are per-action read exclusions.
@@ -175,7 +183,6 @@ type Confinement struct {
 	DroppedProtectedReadGrants []ProtectedPathDrop
 	ControlPlanePermits        []*ControlPlanePermit
 	controlPlaneAccess         []ControlPlaneAccessBinding
-	sessionOutputRoot          string
 	// Network is the egress policy.
 	Network NetworkMode
 	// ProxyAddr is the action lease's HTTP endpoint.
@@ -256,12 +263,17 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 		return nil, false
 	}
 	c := &Confinement{
-		ProcessControl:              req.ProcessControl,
-		CredentialStore:             req.CredentialStore,
-		ProjectID:                   req.ProjectID,
-		Roots:                       prepared.Roots,
-		GrantedWriteRoots:           append([]string(nil), prepared.GrantedWriteRoots...),
-		Workspaces:                  WorkspaceRoots{SessionScratch: prepared.SessionScratchRoot, Action: req.ActionWorkspace},
+		ProcessControl:    req.ProcessControl,
+		CredentialStore:   req.CredentialStore,
+		ProjectID:         req.ProjectID,
+		Roots:             prepared.Roots,
+		GrantedWriteRoots: append([]string(nil), prepared.GrantedWriteRoots...),
+		GrantedPaths: GrantedPathSet{
+			WriteFiles: append([]string(nil), prepared.GrantedWriteFiles...),
+			ReadRoots:  append([]string(nil), prepared.GrantedReadRoots...),
+			ReadFiles:  append([]string(nil), prepared.GrantedReadFiles...),
+		},
+		Workspaces:                  WorkspaceRoots{SessionScratch: prepared.SessionScratchRoot, SessionOutput: req.SessionOutputRoot, Action: req.ActionWorkspace},
 		ReadRoots:                   prepared.ReadRoots,
 		ReadDenyPaths:               prepared.ReadDenyPaths,
 		View:                        prepared.View,
@@ -274,7 +286,6 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 		ProtectedReadGrants:         prepared.ProtectedReads,
 		DroppedProtectedReadGrants:  prepared.DroppedProtectedReads,
 		ControlPlanePermits:         slices.Clone(req.ControlPlanePermits),
-		sessionOutputRoot:           req.SessionOutputRoot,
 		LocalListen:                 prepared.LocalListen,
 		LocalListenPorts:            prepared.LocalListenPorts,
 		LoopbackConnect:             prepared.LoopbackConnect,
@@ -354,8 +365,8 @@ func validateProfileInputs(c Confinement) (Confinement, error) {
 	return c, nil
 }
 
-func renderSeatbeltProfile(c Confinement) (string, error) {
-	if runtime.GOOS == "darwin" {
+func renderSeatbeltProfile(c Confinement, sockets socketref.Adapter) (string, error) {
+	if sockets.CommandEndpoint {
 		if err := validateSocketRealization(c.SocketGrants, socketref.RetainedObject); err != nil {
 			return "", err
 		}
@@ -477,9 +488,10 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		rules.add(fsRule{op: opRead, matches: deny})
 		allow := workspaceReadAllowBacks(c)
 		allow = append(allow, resolveEach(c.ReadRoots)...)
+		allow = append(allow, ordinaryGrantedReadRoots(c)...)
 		allow = append(allow, c.privateWorkRoots()...)
 		addManagedReadRoots(&rules, deny, allow)
-		// An approved read grant also lifts the denials beneath it.
+		// An approved read or protected write grant also lifts the read denials beneath it (D6).
 		var subtrees, literals []string
 		for _, g := range c.ProtectedReadGrants {
 			if g.Subtree {
@@ -487,6 +499,16 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 			} else {
 				literals = append(literals, g.ResolvedPath)
 			}
+		}
+		for _, g := range c.ProtectedWriteGrants {
+			if g.Subtree {
+				subtrees = append(subtrees, g.ResolvedPath)
+			} else {
+				literals = append(literals, g.ResolvedPath)
+			}
+		}
+		if reopenedFiles := reopenedOrdinaryReadFiles(deny, c.GrantedPaths.ReadFiles); len(reopenedFiles) > 0 {
+			literals = append(literals, reopenedFiles...)
 		}
 		rules.add(fsRule{op: opRead, allow: true, matches: append(subpathMatches(subtrees, ""), literalMatches(literals, "")...)})
 		allow = append(allow, subtrees...)
@@ -526,6 +548,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	}
 	rules.add(denySpecRule(specs, FloorBaseline, FloorProtected))
 	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches(resolveEach(c.GrantedWriteRoots), "")})
+	rules.add(fsRule{op: opWrite, allow: true, matches: literalMatches(grantedWriteFileSpellings(c.GrantedPaths.WriteFiles), "")})
 	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches(workspaceAllowBacks(c), "")})
 	// The view floor precedes the protected floors, so reopening a worker's own roots never lifts them.
 	addViewStorageFloor(&rules, c.View)

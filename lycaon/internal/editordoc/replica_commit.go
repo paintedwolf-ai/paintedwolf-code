@@ -237,7 +237,7 @@ func (s *Store) commitReplica(ctx context.Context, tx *sql.Tx, d *Document) erro
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO editor_replica_updates
 		(document_id,revision,epoch,operation_id,actor_kind,person_id,client_id,update_bytes,vector,created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?)`, d.ID, d.Revision, c.epoch, c.operationID, c.actor.kind, nullableString(c.actor.personID), c.actor.clientID, s.bytes(&d.ID, &d.Revision, "update_bytes", &c.update), c.vector, ts)
+		VALUES(?,?,?,?,?,?,?,?,?,?)`, d.ID, d.Revision, c.epoch, c.operationID, c.actor.kind, nullableString(c.actor.personID), c.actor.clientID, s.bytes(ctx, &d.ID, &d.Revision, "update_bytes", &c.update), c.vector, ts)
 	if err != nil {
 		return fmt.Errorf("record document update: %w", err)
 	}
@@ -246,7 +246,7 @@ func (s *Store) commitReplica(ctx context.Context, tx *sql.Tx, d *Document) erro
 		return err
 	}
 	if len(c.checkpoint) > 0 {
-		if _, err = tx.ExecContext(ctx, `UPDATE editor_replica_heads SET checkpoint=?,checkpoint_revision=? WHERE document_id=?`, s.bytes(&d.ID, nil, "checkpoint", &c.checkpoint), d.Revision, d.ID); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE editor_replica_heads SET checkpoint=?,checkpoint_revision=? WHERE document_id=?`, s.bytes(ctx, &d.ID, nil, "checkpoint", &c.checkpoint), d.Revision, d.ID); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM editor_replica_updates WHERE document_id=? AND revision<=?`, d.ID, d.Revision); err != nil {
@@ -256,7 +256,7 @@ func (s *Store) commitReplica(ctx context.Context, tx *sql.Tx, d *Document) erro
 	if len(c.undo) > 0 {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO editor_document_changes
    (document_id,revision,epoch,operation_id,actor_kind,person_id,client_id,undo_bytes,undo_units,created_at)
-   VALUES(?,?,?,?,?,?,?,?,?,?)`, d.ID, d.Revision, c.epoch, c.operationID, c.actor.kind, nullableString(c.actor.personID), c.actor.clientID, s.bytes(&d.ID, &d.Revision, "undo_bytes", &c.undo), c.undoUnits, ts); err != nil {
+   VALUES(?,?,?,?,?,?,?,?,?,?)`, d.ID, d.Revision, c.epoch, c.operationID, c.actor.kind, nullableString(c.actor.personID), c.actor.clientID, s.bytes(ctx, &d.ID, &d.Revision, "undo_bytes", &c.undo), c.undoUnits, ts); err != nil {
 			return err
 		}
 	}
@@ -277,7 +277,7 @@ func (s *Store) commitReplica(ctx context.Context, tx *sql.Tx, d *Document) erro
 			return historyErr
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO editor_replica_receipts (document_id,operation_id,input_digest,accepted_revision,epoch,created_at,command_history)
-			VALUES(?,?,?,?,?,?,?)`, d.ID, c.operationID, c.inputDigest, d.Revision, c.epoch, ts, s.bytes(&d.ID, nil, commandHistoryBinding(c.operationID), &history))
+			VALUES(?,?,?,?,?,?,?)`, d.ID, c.operationID, c.inputDigest, d.Revision, c.epoch, ts, s.bytes(ctx, &d.ID, nil, commandHistoryBinding(c.operationID), &history))
 	}
 	return err
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // RejectFormatter is the guidance formatter surface the renderer needs.
@@ -65,33 +66,33 @@ func (r *Renderer) renderOne(ctx context.Context, stage Stage, d Decision) (Rend
 	// [OAR-COPY-1] Use the engine's frozen rendered copy, including an empty one.
 	if d.Copy != nil {
 		switch d.Effect {
-		case EffectBlock:
+		case oarcore.EffectBlock:
 			rd.Channel = ChannelToolReject
 			if stage == StagePostTurn {
 				rd.Channel = ChannelGroundingNudge
 			}
-		case EffectWarn:
+		case oarcore.EffectWarn:
 			rd.Channel = ChannelBanner
-		case EffectNudge:
+		case oarcore.EffectNudge:
 			rd.Channel = ChannelGuidanceNudge
-		case EffectAllow:
+		case oarcore.EffectAllow:
 			return rd, nil
 		default:
 			return rd, fmt.Errorf("unknown effect %q", d.Effect)
 		}
-		text, err := guidance.RenderPolicyCopy(ctx, d.Code, string(d.Effect), d.Copy, d.Data)
+		text, err := guidance.RenderPolicyCopy(ctx, d.Code.String(), string(d.Effect), d.Copy, d.Data)
 		rd.Text = text
 		return rd, err
 	}
 
 	switch d.Effect {
-	case EffectAllow:
+	case oarcore.EffectAllow:
 		return rd, nil
-	case EffectBlock:
+	case oarcore.EffectBlock:
 		if stage == StagePostTurn {
 			rd.Channel = ChannelGroundingNudge
 			if r != nil && r.Nudge != nil {
-				text, err := r.Nudge.FormatNudge(ctx, d.Code, d.Data)
+				text, err := r.Nudge.FormatNudge(ctx, d.Code.String(), d.Data)
 				if err != nil {
 					return rd, fmt.Errorf("nudge format %s: %w", d.Code, err)
 				}
@@ -101,27 +102,27 @@ func (r *Renderer) renderOne(ctx context.Context, stage Stage, d Decision) (Rend
 		}
 		rd.Channel = ChannelToolReject
 		if r != nil && r.Reject != nil {
-			text, err := r.Reject.Format(d.Code, d.Data)
+			text, err := r.Reject.Format(d.Code.String(), d.Data)
 			if err != nil {
 				return rd, fmt.Errorf("reject format %s: %w", d.Code, err)
 			}
 			rd.Text = text
 		}
 		return rd, nil
-	case EffectNudge:
+	case oarcore.EffectNudge:
 		rd.Channel = ChannelGuidanceNudge
 		if r != nil && r.Nudge != nil {
-			text, err := r.Nudge.FormatNudge(ctx, d.Code, d.Data)
+			text, err := r.Nudge.FormatNudge(ctx, d.Code.String(), d.Data)
 			if err != nil {
 				return rd, fmt.Errorf("nudge format %s: %w", d.Code, err)
 			}
 			rd.Text = text
 		}
 		return rd, nil
-	case EffectWarn:
+	case oarcore.EffectWarn:
 		rd.Channel = ChannelBanner
 		if r != nil && r.Reject != nil {
-			text, err := r.Reject.Format(d.Code, d.Data)
+			text, err := r.Reject.Format(d.Code.String(), d.Data)
 			if err != nil {
 				return rd, fmt.Errorf("banner format %s: %w", d.Code, err)
 			}

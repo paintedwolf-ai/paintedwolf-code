@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/verification"
@@ -171,7 +172,7 @@ func TestDraftWebLinks(t *testing.T) {
 	}
 	for _, source := range []string{"[spec](https://example.test/other)", "<https://example.test/other>", "see https://example.test/other now"} {
 		got := onlyOutcome(t, source, evidence.CitationRoots{}, ev)
-		if got.Outcome != guidance.CitationNotObserved || got.Code != guidance.SynthURLNotObservedCode || got.Offender != "https://example.test/other" {
+		if got.Outcome != guidance.CitationNotObserved || got.Code != policycode.SynthUrlNotObserved.String() || got.Offender != "https://example.test/other" {
 			t.Fatalf("%s = %+v", source, got)
 		}
 		if ev.URLSeen("https://example.test/other") {
@@ -180,7 +181,7 @@ func TestDraftWebLinks(t *testing.T) {
 	}
 	investigate := guidance.ResolveDraftCitations(evidence.CitationRoots{}, "implement_investigate",
 		guidance.ParseCloseoutDraft("<https://example.test/other> [read#9]", citationmd.Options{}), guidance.CloseoutEvidence{Ledger: ev}, nil)
-	if investigate.Occurrences[0].Code != guidance.InvestURLNotObservedCode || investigate.Occurrences[1].Code != guidance.InvestHandleNotObservedCode {
+	if investigate.Occurrences[0].Code != policycode.InvestUrlNotObserved.String() || investigate.Occurrences[1].Code != policycode.InvestHandleNotObserved.String() {
 		t.Fatalf("investigate codes = %+v", investigate.Occurrences)
 	}
 }
@@ -201,7 +202,7 @@ func TestDraftBareHandlesAreNotFabricated(t *testing.T) {
 			t.Errorf("%s = %+v", source, got)
 		}
 	}
-	if got := onlyOutcome(t, "[grep#2]", evidence.CitationRoots{}, ev); got.Outcome != guidance.CitationNotObserved || got.Code != guidance.SynthHandleNotInLegsCode {
+	if got := onlyOutcome(t, "[grep#2]", evidence.CitationRoots{}, ev); got.Outcome != guidance.CitationNotObserved || got.Code != policycode.SynthHandleNotInLegs.String() {
 		t.Fatalf("unknown handle = %+v", got)
 	}
 	if got := onlyOutcome(t, "[grep#1:1-2]", evidence.CitationRoots{}, ev); got.Outcome != guidance.CitationUnverifiable {
@@ -235,7 +236,7 @@ func TestDraftResolverOutcomes(t *testing.T) {
 		t.Fatalf("draft code %q differs from existing code %q", ambiguous.Code, legacy.Code)
 	}
 	wrongPath := onlyOutcome(t, `[sub/other.ts:3 "func NewBoard() {"]`, evidence.CitationRoots{}, unique)
-	if wrongPath.Outcome != guidance.CitationNotObserved || wrongPath.Code != guidance.SynthHandleNotInLegsCode {
+	if wrongPath.Outcome != guidance.CitationNotObserved || wrongPath.Code != policycode.SynthHandleNotInLegs.String() {
 		t.Fatalf("unobserved path = %+v", wrongPath)
 	}
 	if got := resolveMarkdown("[other/file.ts]", evidence.CitationRoots{}, unique); len(got.Occurrences) != 0 || len(got.Issues) != 0 {
@@ -247,7 +248,7 @@ func TestDraftResolverOutcomes(t *testing.T) {
 	if got := onlyOutcome(t, `["other/file.ts":1]`, evidence.CitationRoots{}, unique); got.Outcome != guidance.CitationNotObserved {
 		t.Fatalf("an unobserved quoted path = %+v", got)
 	}
-	if got := onlyOutcome(t, "[other.ts:3]", evidence.CitationRoots{}, unique); got.Outcome != guidance.CitationNotObserved || got.Code != guidance.SynthHandleNotInLegsCode {
+	if got := onlyOutcome(t, "[other.ts:3]", evidence.CitationRoots{}, unique); got.Outcome != guidance.CitationNotObserved || got.Code != policycode.SynthHandleNotInLegs.String() {
 		t.Fatalf("a coordinate is always an attempt: %+v", got)
 	}
 	superseded := evidence.AssembleLedger([]evidence.Record{
@@ -267,7 +268,7 @@ func TestDraftResolverOutcomes(t *testing.T) {
 		t.Fatalf("a bare path binds the active record: %+v", bare)
 	}
 	gateOnly := evidence.AssembleLedger([]evidence.Record{{Handle: "verify#1", Kind: "verify", GateType: "verify", Path: "g/h.go"}})
-	if got := onlyOutcome(t, "[g/h.go]", evidence.CitationRoots{}, gateOnly); got.Outcome != guidance.CitationUnverifiable || got.Code != guidance.SynthCitationUnverifiableCode {
+	if got := onlyOutcome(t, "[g/h.go]", evidence.CitationRoots{}, gateOnly); got.Outcome != guidance.CitationUnverifiable || got.Code != policycode.SynthCitationUnverifiable.String() {
 		t.Fatalf("a gate record is no content observation: %+v", got)
 	}
 	if got := onlyOutcome(t, `["g/../../h.go":1]`, evidence.CitationRoots{}, gateOnly); got.Outcome != guidance.CitationNotObserved {
@@ -409,11 +410,11 @@ func TestCitedEvidenceEndLine(t *testing.T) {
 		t.Fatalf("covered range = %+v", got)
 	}
 	got := evaluate(guidance.CoordinatorCitedEvidence{Path: "a.go", Line: 2, EndLine: 9})
-	if got.Code != guidance.SynthCitationUnverifiableCode || len(got.Offenders) != 1 || got.Offenders[0] != "a.go:2-9" {
+	if got.Code != policycode.SynthCitationUnverifiable.String() || len(got.Offenders) != 1 || got.Offenders[0] != "a.go:2-9" {
 		t.Fatalf("uncovered range = %+v", got)
 	}
 	for _, malformed := range []guidance.CoordinatorCitedEvidence{{Path: "a.go", EndLine: 9}, {Path: "a.go", Line: 3, EndLine: 2}} {
-		if got := evaluate(malformed); got.Code != guidance.SynthCitationUnverifiableCode {
+		if got := evaluate(malformed); got.Code != policycode.SynthCitationUnverifiable.String() {
 			t.Fatalf("malformed range %+v = %+v", malformed, got)
 		}
 	}
@@ -465,5 +466,37 @@ func TestDraftSourceLinks(t *testing.T) {
 	draft := guidance.ParseCloseoutDraft("[sec](source://s/lib/sec.go#L12)", guidance.DraftParseOptions(roots, ev))
 	if len(draft.CitedEvidence) != 1 || draft.CitedEvidence[0].Path != "@shared/lib/sec.go" {
 		t.Fatalf("metadata = %+v", draft.CitedEvidence)
+	}
+}
+
+// An artifact directive is traced only to a non-gate record whose typed
+// artifact ID names it; a body that mentions the ID is not a producer.
+func TestArtifactDirectiveTracesTypedProducerOnly(t *testing.T) {
+	t.Parallel()
+	const artifact = "33333333-3333-3333-3333-333333333333"
+	gates := append([]evidence.GateType{""}, evidence.AllGateTypes()...)
+	for _, typed := range []bool{false, true} {
+		for _, inBody := range []bool{false, true} {
+			for _, gate := range gates {
+				rec := evidence.Record{Handle: "command#1", Kind: "command", Shape: evidence.ShapeCommand, GateType: string(gate)}
+				if typed {
+					rec.ArtifactID = artifact
+				}
+				if inBody {
+					rec.Body = []string{"wrote " + artifact}
+				}
+				ev := evidence.AssembleLedger([]evidence.Record{rec})
+				draft := guidance.ParseCloseoutDraft("Done.\n[artifact: "+artifact+"]\n", citationmd.Options{})
+				got := guidance.ResolveDraftCitations(evidence.CitationRoots{}, "implement_synthesis", draft, guidance.CloseoutEvidence{Ledger: ev}, []string{artifact})
+				if len(got.Occurrences) != 1 || got.Occurrences[0].Outcome != guidance.ArtifactPresentable {
+					t.Fatalf("typed=%v body=%v gate=%q: %+v", typed, inBody, gate, got.Occurrences)
+				}
+				wantTraced := typed && gate == ""
+				resolution := got.Occurrences[0].Resolution
+				if traced := resolution.Handle != ""; traced != wantTraced {
+					t.Fatalf("typed=%v body=%v gate=%q: resolution %+v, want traced %v", typed, inBody, gate, resolution, wantTraced)
+				}
+			}
+		}
 	}
 }

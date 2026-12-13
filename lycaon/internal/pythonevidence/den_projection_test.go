@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -91,7 +92,7 @@ func buildRichTestLedger(t *testing.T) *ExecutionLedger {
 			RelPath:   "/usr/bin/rm",
 		},
 		Decision: pythonruntime.DecisionStop,
-		StopCode: pythonruntime.StopEffectNotAllowed,
+		StopCode: policycode.CommandEffectNotAllowed,
 		Reason:   "outside effect policy",
 	}, "exec-den-1", nil)
 
@@ -116,9 +117,9 @@ func buildRichTestLedger(t *testing.T) *ExecutionLedger {
 	}, "op-sys-preview")
 	testutil.FailErr(t, "RecordPreviewListener", err)
 
-	ledger.RecordScreenedModelOutput("processed 5 files with token=ghp_abcdef1234567890")
+	ledger.RecordScreenedModelOutput("processed 5 files with token=ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3")
 	ledger.RecordCompletion(false, 1, &pythonruntime.TerminalStop{
-		Code:        pythonruntime.StopRevisionConflict,
+		Code:        policycode.CommandRevisionConflict,
 		OperationID: "op-pub-conflict",
 	})
 	return ledger
@@ -166,7 +167,7 @@ func TestDenProjectionDiffsConflictsRefusalsAndUncertainExternals(t *testing.T) 
 		proj.Conflicts[0].ExpectedRevision != "rev-stale-1" || proj.Conflicts[0].ActualRevision != "rev-current-2" {
 		t.Fatalf("unexpected conflict projection: %+v", proj.Conflicts)
 	}
-	if len(proj.RefusedChildren) != 1 || proj.RefusedChildren[0].StopCode != pythonruntime.StopEffectNotAllowed {
+	if len(proj.RefusedChildren) != 1 || proj.RefusedChildren[0].StopCode != policycode.CommandEffectNotAllowed {
 		t.Fatalf("expected 1 refused child, got %+v", proj.RefusedChildren)
 	}
 	if len(proj.UncertainExternals) != 1 || !proj.UncertainExternals[0].Uncertain {
@@ -175,7 +176,7 @@ func TestDenProjectionDiffsConflictsRefusalsAndUncertainExternals(t *testing.T) 
 	if strings.Contains(strings.Join(proj.UncertainExternals[0].Argv, " "), "topsecret99") {
 		t.Fatalf("secret leaked in Den subprocess projection: %v", proj.UncertainExternals[0].Argv)
 	}
-	if len(proj.ScreenedOutputs) != 1 || strings.Contains(proj.ScreenedOutputs[0].ScreenedText, "ghp_abcdef1234567890") {
+	if len(proj.ScreenedOutputs) != 1 || strings.Contains(proj.ScreenedOutputs[0].ScreenedText, "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3") {
 		t.Fatalf("secret leaked in Den screened output projection: %+v", proj.ScreenedOutputs)
 	}
 }

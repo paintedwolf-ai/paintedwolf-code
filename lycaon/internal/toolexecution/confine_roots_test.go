@@ -1,8 +1,6 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,10 +9,13 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func rootsCtx(paths ...string) tools.ToolContext {
@@ -125,7 +126,7 @@ func TestConfineRootsUnaffectedByModelCwdSymlink(t *testing.T) {
 	testutil.FailErr(t, "symlink", os.Symlink(outside, link))
 
 	tctx := rootsCtx(proj)
-	writeRoots, err := confine.WriteRootsForBoundary(tctx.Identity.ProjectID, tools.ConfineRootsForAction(tctx), nil, "")
+	writeRoots, err := confine.WriteRootsForBoundary(tools.ConfineRootsForAction(tctx), nil, "")
 	testutil.FailErr(t, "admit write roots", err)
 
 	resolvedOutside, err := filepath.EvalSymlinks(outside)
@@ -138,7 +139,7 @@ func TestConfineRootsUnaffectedByModelCwdSymlink(t *testing.T) {
 
 	// The union ignores tool arguments, so it is identical without the symlink.
 	testutil.FailErr(t, "remove link", os.Remove(link))
-	after, err := confine.WriteRootsForBoundary(tctx.Identity.ProjectID, tools.ConfineRootsForAction(tctx), nil, "")
+	after, err := confine.WriteRootsForBoundary(tools.ConfineRootsForAction(tctx), nil, "")
 	testutil.FailErr(t, "admit unchanged roots", err)
 	if !slices.Equal(writeRoots, after) {
 		t.Fatalf("write roots changed with the symlink removed: %v vs %v", writeRoots, after)
@@ -164,7 +165,7 @@ func TestSymlinkedCwdStaysUsable(t *testing.T) {
 			t.Fatalf("roots = %v, want no path other than the project root; got %q", roots, r)
 		}
 	}
-	writeRoots, err := confine.WriteRootsForBoundary("", roots, nil, "")
+	writeRoots, err := confine.WriteRootsForBoundary(roots, nil, "")
 	testutil.FailErr(t, "admit cwd roots", err)
 	if slices.Contains(writeRoots, mustEval(t, cache)) {
 		t.Fatalf("write roots must not contain the symlink target %q", cache)
@@ -205,7 +206,7 @@ func TestValidateRootsForActionPublishRegisteredCode(t *testing.T) {
 		"attached": tools.ValidateAttachedRootsForAction([]string{"relative"}),
 		"granted":  tools.ValidateGrantedRootsForAction([]string{"relative"}),
 	} {
-		if reject == nil || reject.Code != "SANDBOX_CAPABILITY_REQUEST_INVALID" {
+		if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
 			t.Fatalf("%s reject = %+v, want SANDBOX_CAPABILITY_REQUEST_INVALID", name, reject)
 		}
 		if reject.Data["reason"] != confine.WriteRootCodeNotAbsolute {
@@ -274,7 +275,7 @@ func TestValidateAttachedRootsForActionAdmitsAncestorsAndRefusesProtectedRoots(t
 		if reject == nil {
 			t.Fatalf("%s: expected ValidateAttachedRootsForAction to refuse %q", tc.name, tc.dir)
 		}
-		if reject.Code != tc.wantCode || reject.Data["reason"] != tc.wantReason {
+		if reject.Code.String() != tc.wantCode || reject.Data["reason"] != tc.wantReason {
 			t.Fatalf("%s: reject = %+v, want code=%q reason=%q", tc.name, reject, tc.wantCode, tc.wantReason)
 		}
 	}

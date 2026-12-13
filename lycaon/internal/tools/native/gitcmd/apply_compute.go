@@ -8,13 +8,16 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // compute binds, captures and applies every section before anything lands.
@@ -77,7 +80,7 @@ func (r *applyRun) bind(s *applySection) error {
 		}
 		rel, err := filepath.Rel(r.repo.Root, bound.Resolved.Abs)
 		if err != nil || sandbox.HasParentTraversal(rel) {
-			return &toolrejection.ToolReject{Code: "GIT_PATH_DENIED", Data: map[string]any{"path": side.name, "tool": r.p.command.spec.Name}}
+			return &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": side.name, "tool": r.p.command.spec.Name}}
 		}
 		*side.rel = filepath.ToSlash(rel)
 	}
@@ -97,7 +100,7 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 		s.target, s.before = target, target.Before
 		switch {
 		case !file.IsNew && !target.Exists:
-			return "No such file or directory", nil
+			return projectpaths.UtilityMessage(syscall.ENOENT), nil
 		case (file.IsNew || file.IsRename || file.IsCopy) && target.NewExists:
 			return "already exists in working directory", nil
 		}
@@ -132,7 +135,7 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return "", &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED", Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": maximum, "observed": observed, "path": rel}}
+		return "", &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": maximum, "observed": observed, "path": rel}}
 	}
 	if r.cached {
 		s.before = content

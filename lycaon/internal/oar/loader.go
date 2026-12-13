@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
@@ -237,6 +238,7 @@ func (l *Loader) compileEntries(entries []hintregistry.Entry, tier Tier, source 
 			errs = append(errs, fmt.Sprintf("%s %s: %v", ent.Path, ent.Code, err))
 			continue
 		}
+		rule.Code = registered.Row(ent)
 		rule.Tier = tier
 		rule.Source = ent.Path.String()
 		if rule.Source == "" {
@@ -349,7 +351,7 @@ func materialize(doc *oarcore.Rule, entry guidance.HintEntry, fields oarFields) 
 		Anchor:        doc.ResolvedAnchor,
 		Selector:      documentSelector(doc),
 		Flow:          append([]string(nil), doc.Flow...),
-		Effect:        Effect(doc.Effect),
+		Effect:        doc.Effect,
 		Enforcement:   doc.Enforcement,
 		Mandatory:     doc.Mandatory,
 		OnError:       doc.OnError,

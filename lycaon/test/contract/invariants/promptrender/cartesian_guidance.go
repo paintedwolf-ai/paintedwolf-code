@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -334,10 +335,10 @@ func renderStructuralGuidanceVariants(
 		data map[string]any
 	}{
 		{"enrich/overlay-parent-rejected", map[string]any{"overlay_id": "ov-1", "parent_id": "ov-0"}},
-		{"reject/_reject", map[string]any{"effect": "warn", "code": "W1", "what": "Warn", "cause": "Cause", "why": "Why", "fix": "Adjust.", "instead": "Stop.", "execution": map[string]any{"not_started": true}}},
-		{"reject/_reject", map[string]any{"effect": "block", "code": "B1", "what": "Same", "cause": "Same", "why": "Same", "fix": "", "instead": "", "execution": map[string]any{"active": true}}},
-		{"reject/_reject", map[string]any{"effect": "block", "code": "B2", "what": "What", "execution": map[string]any{"observed": true}}},
-		{"reject/_reject", map[string]any{"effect": "block", "code": "B3", "what": "What"}},
+		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectWarn), "code": "W1", "what": "Warn", "cause": "Cause", "why": "Why", "fix": "Adjust.", "instead": "Stop.", "execution": map[string]any{"not_started": true}}},
+		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B1", "what": "Same", "cause": "Same", "why": "Same", "fix": "", "instead": "", "execution": map[string]any{"active": true}}},
+		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B2", "what": "What", "execution": map[string]any{"observed": true}}},
+		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B3", "what": "What"}},
 		{"reject/spec-posture-block", map[string]any{"phase_required": true, "phase_name": "implement", "what": "W", "cause": "C", "why": "Y", "fix": "F", "instead": "I", "required": "R", "details": "D"}},
 		{"reject/spec-posture-block", map[string]any{}},
 		{"survey/grep-empty-structural", map[string]any{"files_parsed": 0}},

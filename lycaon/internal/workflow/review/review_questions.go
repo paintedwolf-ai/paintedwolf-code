@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -99,7 +100,7 @@ func (m *Questions) Prepare(ctx context.Context, run *api.WorkflowRun, def workf
 		if len(missing) > 0 {
 			slices.Sort(missing)
 			slices.Sort(expected)
-			return vars, &toolrejection.ToolReject{Code: workflowvalidation.ReviewLoopVerdictInvalidCode, Data: map[string]any{"action": "edit_submission", "missing_claim_ids": missing, "expected_claim_ids": expected, "reason": "missing_claim_outcomes"}}
+			return vars, &toolrejection.ToolReject{Code: policycode.SubmitVerdictInvalid, Data: map[string]any{"action": "edit_submission", "missing_claim_ids": missing, "expected_claim_ids": expected, "offenders_sample": strings.Join(missing, ", "), "reason": "missing_claim_outcomes"}}
 		}
 	}
 	known, err = registerReviewQuestions(def, claims, known, facts, terminal)
@@ -181,10 +182,6 @@ func (m *Questions) WorkKnown(vars map[string]any, phase, workID string) (bool, 
 	if err != nil {
 		return false, err
 	}
-	for _, q := range questions {
-		if q.ID == workID || q.ID+"/review" == workID {
-			return true, nil
-		}
-	}
-	return false, nil
+	_, _, known := questionWorkFor(questions, workID)
+	return known, nil
 }

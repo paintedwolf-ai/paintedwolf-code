@@ -35,14 +35,14 @@ func layeringRules() []layeringRule {
 			name:         "toolcontract remains pure compiled facts",
 			fromGlob:     modulePath + "/internal/toolcontract",
 			forbidden:    modulePath + "/internal/",
-			allowImports: []string{modulePath + "/internal/nativemanifest"},
+			allowImports: []string{modulePath + "/internal/nativemanifest", modulePath + "/internal/policycode"},
 			why:          "operation facts cannot import parser, executable bindings, live capabilities or domain hubs",
 		},
 		{
 			name:         "commandprogram consumes pure contracts and parsed plans only",
 			fromGlob:     modulePath + "/internal/commandprogram",
 			forbidden:    modulePath + "/internal/",
-			allowImports: []string{modulePath + "/internal/toolcontract", modulePath + "/internal/commandsurface"},
+			allowImports: []string{modulePath + "/internal/toolcontract", modulePath + "/internal/commandsurface", modulePath + "/internal/policycode"},
 			why:          "evaluator ports are implemented by adapters; database, native tools, sessions and composition must not enter evaluation",
 		},
 
@@ -73,14 +73,22 @@ func layeringRules() []layeringRule {
 				modulePath + "/internal/fspath",
 				modulePath + "/internal/fssync",
 				modulePath + "/internal/timelayout",
+				modulePath + "/internal/workcount",
 			},
 			why: "db is the SQL adapter; depending on other internal/* packages would create cycles via every storage user",
 		},
 		{
-			name:      "descriptors remains a resource leaf",
-			fromGlob:  modulePath + "/internal/descriptors",
+			name:         "descriptors remains a resource leaf",
+			fromGlob:     modulePath + "/internal/descriptors",
+			forbidden:    modulePath + "/internal/",
+			allowImports: []string{modulePath + "/internal/workcount"},
+			why:          "the process-wide controller accounts for platform resources without depending on storage or domain owners",
+		},
+		{
+			name:      "workcount remains a counter leaf",
+			fromGlob:  modulePath + "/internal/workcount",
 			forbidden: modulePath + "/internal/",
-			why:       "the process-wide controller accounts for platform resources without depending on storage or domain owners",
+			why:       "storage and resource leaves count the work they start, so the counters may depend on nothing they count",
 		},
 		{
 			name:         "fseffect stays below database and domain packages",
@@ -129,9 +137,11 @@ func layeringRules() []layeringRule {
 			name:      "contribution is a pure leaf — no internal deps",
 			fromGlob:  modulePath + "/internal/contribution",
 			forbidden: modulePath + "/internal/",
-			// Contribution compiles against shared language and theme vocabularies.
+			// Contribution compiles against shared language and theme vocabularies
+			// and the declared platform set, a leaf with no internal imports.
 			allowImports: []string{
 				modulePath + "/internal/filekind",
+				modulePath + "/internal/hostos",
 				modulePath + "/internal/theme",
 			},
 			why: "contribution provides pure parsing/validation and the immutable compiled set; filesystem, resolver, and wire access live in their respective packages",

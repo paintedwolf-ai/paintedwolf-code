@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SUBMIT_VERDICT_CITATION_UNGROUNDED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-families: [verdict_repairable]
 message: One or more verdict citations were not observed in the session evidence ledger.
 what: "Some submitted citations do not resolve to the active review evidence union."
 cause: "Unresolved sample: {{ paintedwolf.review_ungrounded_sample }}."

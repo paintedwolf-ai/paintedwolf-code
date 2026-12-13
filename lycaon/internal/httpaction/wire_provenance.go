@@ -26,6 +26,9 @@ func wireProvenance(args map[string]any, resolution *secretcap.Resolution, sendi
 		case "query":
 			protected[0] = append(protected[0], url.QueryEscape(value))
 		case "headers":
+			if len(parts) != 3 {
+				return value
+			}
 			if i, err := strconv.Atoi(parts[1]); err == nil && parts[2] == "value" {
 				protected[i+1] = append(protected[i+1], value)
 			}
@@ -47,7 +50,7 @@ func wireProvenance(args map[string]any, resolution *secretcap.Resolution, sendi
 		case "body_text":
 			protected[body] = append(protected[body], value)
 		case "form":
-			if parts[2] == "name" || parts[2] == "filename" {
+			if len(parts) == 3 && (parts[2] == "name" || parts[2] == "filename") {
 				value = escapeQuotes(value)
 			}
 			protected[body] = append(protected[body], value)

@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-spinner-rotation"
+description = "Read whether the web view still composites a turning animation at a box on the page, which perf capture compares with the page's own animation state."
+commands.allow = ["spinner_rotation"]

@@ -15,6 +15,7 @@ vi.mock("./WorkersDrawer.tsx", () => ({ WorkersDrawer: () => null }));
 
 const worker = {
   id: "job", parent_session_id: "session", child_session_id: "child",
+  label: "implementer",
   agent_type: "implementer", status: "running" as const, created_at: "2026-01-01T00:00:00Z",
 };
 

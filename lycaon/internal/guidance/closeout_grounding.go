@@ -6,25 +6,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-const (
-	SynthURLNotObservedCode        = "SYNTH_URL_NOT_OBSERVED"
-	SynthHandleNotInLegsCode       = "SYNTH_HANDLE_NOT_IN_LEGS"
-	SynthCitationsRequiredCode     = "SYNTH_CITATIONS_REQUIRED"
-	SynthCitationUnverifiableCode  = "SYNTH_CITATION_UNVERIFIABLE"
-	SynthNoNewEvidenceCode         = "SYNTH_NO_NEW_EVIDENCE"
-	InvestHandleNotObservedCode    = "INVEST_HANDLE_NOT_OBSERVED"
-	InvestURLNotObservedCode       = "INVEST_URL_NOT_OBSERVED"
-	InvestCitationsRequiredCode    = "INVEST_CITATIONS_REQUIRED"
-	InvestCitationUnverifiableCode = "INVEST_CITATION_UNVERIFIABLE"
-	// EvidenceBodyUnavailableCode is emitted as a typed grounding diagnostic when
-	// a turn encounters an evidence record whose persisted body blob could not be decoded.
-	EvidenceBodyUnavailableCode = "EVIDENCE_BODY_UNAVAILABLE"
-	InvestNoNewEvidenceCode     = "INVEST_NO_NEW_EVIDENCE"
-	CitationRepairInvalidCode   = "CITATION_REPAIR_INVALID"
-	CitationSyntaxInvalidCode   = "CITATION_SYNTAX_INVALID"
 )
 
 // CloseoutLedgerHasCitableEvidence excludes gate records.
@@ -69,17 +52,17 @@ func BindObservedSample(report CoordinatorCompletionReport, ev evidence.Ledger, 
 
 func CloseoutCitationsRequiredCode(surfaceID string) string {
 	if strings.TrimSpace(surfaceID) == "implement_investigate" {
-		return InvestCitationsRequiredCode
+		return policycode.InvestCitationsRequired.String()
 	}
-	return SynthCitationsRequiredCode
+	return policycode.SynthCitationsRequired.String()
 }
 
 // CloseoutNoNewEvidenceCode identifies citation reuse within an intent window.
 func CloseoutNoNewEvidenceCode(surfaceID string) string {
 	if strings.TrimSpace(surfaceID) == "implement_investigate" {
-		return InvestNoNewEvidenceCode
+		return policycode.InvestNoNewEvidence.String()
 	}
-	return SynthNoNewEvidenceCode
+	return policycode.SynthNoNewEvidence.String()
 }
 
 // CloseoutCitationsSubsetOfPrior compares resolved citations with the prior
@@ -183,16 +166,16 @@ type CloseoutGroundingEval struct {
 
 func closeoutCitationRejectCodes(surfaceID string) (handleCode, urlCode string) {
 	if strings.TrimSpace(surfaceID) == "implement_investigate" {
-		return InvestHandleNotObservedCode, InvestURLNotObservedCode
+		return policycode.InvestHandleNotObserved.String(), policycode.InvestUrlNotObserved.String()
 	}
-	return SynthHandleNotInLegsCode, SynthURLNotObservedCode
+	return policycode.SynthHandleNotInLegs.String(), policycode.SynthUrlNotObserved.String()
 }
 
 func closeoutCitationUnverifiableCode(surfaceID string) string {
 	if strings.TrimSpace(surfaceID) == "implement_investigate" {
-		return InvestCitationUnverifiableCode
+		return policycode.InvestCitationUnverifiable.String()
 	}
-	return SynthCitationUnverifiableCode
+	return policycode.SynthCitationUnverifiable.String()
 }
 
 // EvaluateCloseoutCitations checks typed fields against merged evidence.

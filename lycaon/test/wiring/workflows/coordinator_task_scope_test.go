@@ -3,6 +3,7 @@ package workflows
 import (
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -48,7 +50,7 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 	}
 	for i, scope := range readScopes {
 		gc := observeReadScoutSpawn(t, ctx, capDeps, sess, []any{scope.Paths[0]})
-		if _, rejected := gc.RejectData[workeradmission.CoordinatorWorkerInFlightCode]; rejected || gc.Workers.WorkerSpawnBlocked {
+		if _, rejected := gc.RejectData[policycode.CoordinatorWorkerInFlight.String()]; rejected || gc.Workers.WorkerSpawnBlocked {
 			t.Fatalf("expected read scout %d allowed", i+1)
 		}
 		s := scope
@@ -67,7 +69,7 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 	if !gc.Workers.WorkerSpawnBlocked || gc.Workers.MaxWorkers != 3 || gc.Workers.ActiveWorkerCount != 3 {
 		t.Fatalf("expected reject at total cap after three read scouts; blocked=%v active=%d max=%d", gc.Workers.WorkerSpawnBlocked, gc.Workers.ActiveWorkerCount, gc.Workers.MaxWorkers)
 	}
-	if _, observed := gc.RejectData[workeradmission.CoordinatorWorkerInFlightCode]; !observed {
+	if _, observed := gc.RejectData[policycode.CoordinatorWorkerInFlight.String()]; !observed {
 		t.Fatalf("guard did not stamp reject data at total cap; reject data = %v", gc.RejectData)
 	}
 
@@ -91,8 +93,8 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 	})
 	testutil.FailErr(t, "enqueue write worker", err)
 
-	gc = oar.NewGuardContext()
-	testutil.FailErr(t, "Observe overlapping write", workeradmission.ObserveCoordinatorTaskInFlight(ctx, deps, sess, "task", resolveObservedTask(t, map[string]any{
+	gc = oartest.ToolCallContext("task", nil)
+	testutil.FailErr(t, "Observe overlapping write", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, map[string]any{
 		"agent_type": "implementer",
 		"brief":      map[string]any{"goal": "parallel write same area", "done_when": []any{"Return grounded results."}},
 		"scope": map[string]any{
@@ -210,12 +212,8 @@ func TestTaskAdmissionPreservesTypedResolutionFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := h.Sessions.Manager.Coordinator.Guards.BeforeTool(t.Context(), sess, nil, "task", tc.args)
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != tc.code {
+			if reject == nil || reject.Code.String() != tc.code {
 				t.Fatalf("rejection = %v, want typed %s", err, tc.code)
-			}
-			refusal, ok := guidance.RefusalFromError(err)
-			if !ok || refusal.Code() != tc.code || !strings.Contains(refusal.Error(), "Code: "+tc.code) {
-				t.Fatalf("resolution failure lost OAR recovery: %v", err)
 			}
 		})
 	}

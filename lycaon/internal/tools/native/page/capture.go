@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/contactsheet"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -15,7 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // CaptureToolName is the capture_page tool name.
@@ -39,6 +40,7 @@ type capturePageArgs struct {
 	Capture       string                  `json:"capture"`
 	Routes        []browser.RouteRule     `json:"routes"`
 	Record        *browser.RecordOpts     `json:"record"`
+	DownloadDir   string                  `json:"download_dir"`
 }
 
 type captureViewport struct {
@@ -68,9 +70,10 @@ type capturePageResult struct {
 	ActionResults []json.RawMessage `json:"action_results,omitempty"`
 	Capture       string            `json:"capture,omitempty"`
 	// Coverage tells the reader whether the frame's text was fully screened.
-	Coverage *browser.MaskCoverage   `json:"coverage,omitempty"`
-	Frames   []capturePageFrame      `json:"frames,omitempty"`
-	Timeline *timelinearchive.Report `json:"timeline,omitempty"`
+	Coverage  *browser.MaskCoverage    `json:"coverage,omitempty"`
+	Frames    []capturePageFrame       `json:"frames,omitempty"`
+	Timeline  *timelinearchive.Report  `json:"timeline,omitempty"`
+	Downloads []browser.DownloadRecord `json:"downloads,omitempty"`
 }
 
 // CaptureHandler builds the capture_page handler for driving a user's web app.
@@ -82,6 +85,10 @@ func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview
 			return "", err
 		}
 		in.ProjectDir, err = resolveCaptureProjectDir(ctx, tctx, in.ProjectDir)
+		if err != nil {
+			return "", err
+		}
+		downloadDir, err := resolveCaptureDownloadDir(ctx, tctx, in.DownloadDir)
 		if err != nil {
 			return "", err
 		}
@@ -107,19 +114,21 @@ func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview
 			height = in.Viewport.Height
 		}
 		req := browser.CaptureRequest{
-			URL:          in.URL,
-			ProjectDir:   in.ProjectDir,
-			Path:         in.Path,
-			Actions:      in.Actions,
-			Selector:     in.Selector,
-			Width:        width,
-			Height:       height,
-			Wait:         in.Wait,
-			Caption:      in.Caption,
-			Mode:         in.Capture,
-			Routes:       in.Routes,
-			CaptureScope: captureScope(tctx),
-			Loopback:     loopbackPolicy(tctx),
+			URL:            in.URL,
+			ProjectDir:     in.ProjectDir,
+			Path:           in.Path,
+			Actions:        in.Actions,
+			Selector:       in.Selector,
+			Width:          width,
+			Height:         height,
+			Wait:           in.Wait,
+			Caption:        in.Caption,
+			Mode:           in.Capture,
+			Routes:         in.Routes,
+			CaptureScope:   captureScope(tctx),
+			Loopback:       loopbackPolicy(tctx),
+			DownloadDir:    downloadDir.Abs,
+			RecordDownload: downloadRecorder(ctx, tctx, downloadDir),
 		}
 		if in.Record != nil {
 			req.Record = *in.Record
@@ -164,7 +173,7 @@ func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview
 				State: fr.State, Snapshot: fr.Snapshot, Coverage: fr.Coverage,
 			})
 		}
-		payload, _ := surveyjson.Marshal(capturePageResult{
+		payload, _ := literaljson.Marshal(capturePageResult{
 			State:         out.State,
 			Snapshot:      out.Snapshot,
 			PageEvidence:  out.PageEvidence,
@@ -179,6 +188,7 @@ func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview
 			Coverage:      out.Coverage,
 			Frames:        frames,
 			Timeline:      out.Timeline,
+			Downloads:     out.Downloads,
 		})
 		return string(payload), nil
 	}
@@ -196,7 +206,7 @@ func captureMode(mime string) string {
 }
 
 func parseCapturePageArgs(args map[string]any) (capturePageArgs, error) {
-	raw, err := surveyjson.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return capturePageArgs{}, err
 	}
@@ -212,12 +222,13 @@ func parseCapturePageArgs(args map[string]any) (capturePageArgs, error) {
 	in.Wait = strings.TrimSpace(in.Wait)
 	in.Caption = strings.TrimSpace(in.Caption)
 	in.Capture = strings.TrimSpace(in.Capture)
+	in.DownloadDir = strings.TrimSpace(in.DownloadDir)
 	mode, err := browser.NormalizeCaptureMode(in.Capture)
 	if err != nil {
 		return capturePageArgs{}, mapBrowserReject(err)
 	}
 	if in.Record != nil && mode != browser.CaptureModeTimeline {
-		return capturePageArgs{}, &toolrejection.ToolReject{Code: "CAPTURE_RECORD_INVALID", Data: map[string]any{"reason": "record_without_timeline", "capture": in.Capture}}
+		return capturePageArgs{}, &toolrejection.ToolReject{Code: policycode.CaptureRecordInvalid, Data: map[string]any{"reason": "record_without_timeline", "capture": in.Capture}}
 	}
 	if in.Record != nil {
 		if err := browser.ValidateRecordOpts(*in.Record); err != nil {
@@ -225,16 +236,16 @@ func parseCapturePageArgs(args map[string]any) (capturePageArgs, error) {
 		}
 	}
 	if in.URL == "" && in.ProjectDir == "" {
-		return capturePageArgs{}, &toolrejection.ToolReject{Code: "CAPTURE_TARGET_INVALID", Data: map[string]any{"reason": "missing_target"}}
+		return capturePageArgs{}, &toolrejection.ToolReject{Code: policycode.CaptureTargetInvalid, Data: map[string]any{"reason": "missing_target"}}
 	}
 	if in.URL != "" && in.ProjectDir != "" {
-		return capturePageArgs{}, &toolrejection.ToolReject{Code: "CAPTURE_TARGET_INVALID", Data: map[string]any{"reason": "url_and_project_dir"}}
+		return capturePageArgs{}, &toolrejection.ToolReject{Code: policycode.CaptureTargetInvalid, Data: map[string]any{"reason": "url_and_project_dir"}}
 	}
 	if in.Path != "" && in.ProjectDir == "" {
-		return capturePageArgs{}, &toolrejection.ToolReject{Code: "CAPTURE_TARGET_INVALID", Data: map[string]any{"reason": "path_without_project_dir"}}
+		return capturePageArgs{}, &toolrejection.ToolReject{Code: policycode.CaptureTargetInvalid, Data: map[string]any{"reason": "path_without_project_dir"}}
 	}
 	if in.ProcessHandle != "" && in.ProjectDir != "" {
-		return capturePageArgs{}, &toolrejection.ToolReject{Code: "CAPTURE_TARGET_INVALID", Data: map[string]any{"reason": "process_handle_with_project_dir"}}
+		return capturePageArgs{}, &toolrejection.ToolReject{Code: policycode.CaptureTargetInvalid, Data: map[string]any{"reason": "process_handle_with_project_dir"}}
 	}
 	if in.Path != "" {
 		if _, err := browser.JoinStaticEntry(in.Path); err != nil {
@@ -252,13 +263,13 @@ func requireCaptureProcess(bg *bgprocess.Registry, sessionID, urlStr, handle str
 		return nil
 	}
 	if strings.TrimSpace(urlStr) == "" {
-		return &toolrejection.ToolReject{Code: "CAPTURE_TARGET_INVALID", Data: map[string]any{"reason": "process_handle_without_url"}}
+		return &toolrejection.ToolReject{Code: policycode.CaptureTargetInvalid, Data: map[string]any{"reason": "process_handle_without_url"}}
 	}
 	if bg == nil {
-		return &toolrejection.ToolReject{Code: "CAPTURE_PROCESS_NOT_RUNNING", Data: map[string]any{"reason": "registry_unavailable", "handle": handle}}
+		return &toolrejection.ToolReject{Code: policycode.CaptureProcessNotRunning, Data: map[string]any{"reason": "registry_unavailable", "handle": handle}}
 	}
 	if err := bg.RequireRunning(sessionID, handle); err != nil {
-		code := "CAPTURE_PROCESS_NOT_RUNNING"
+		code := policycode.CaptureProcessNotRunning
 		reason := "not_running"
 		if errors.Is(err, bgprocess.ErrProcessNotFound) {
 			reason = "not_found"

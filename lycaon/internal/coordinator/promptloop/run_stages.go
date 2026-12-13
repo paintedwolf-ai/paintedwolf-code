@@ -39,11 +39,10 @@ const (
 )
 
 type promptLoopTurnState struct {
-	citationRepair       bool
-	openingUserMessageID string
-	turnID               string
-	attemptID            string
-	history              []api.Message
+	citationRepair bool
+	turnID         string
+	attemptID      string
+	history        []api.Message
 	// draftSlotID identifies the draft updated by the current model turn.
 	draftSlotID       string
 	draftSlotAppended bool
@@ -288,7 +287,7 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 				}
 				return l.Closeout.applyAssembledFinalTurn(ctx, sess, sessionID, surfaceID, st, read.Draft, assistantMsg.Content, refusal)
 			}
-			if refusal != nil && !sess.IsWorkerChild() && st.noteBlockedBatch(refusal.Code(), "") {
+			if refusal != nil && !sess.IsWorkerChild() && st.noteBlockedBatch(refusal.Code().String(), "") {
 				out.breakLoop = true
 				out.exit = loopExitBlockedLoop
 				return out, nil
@@ -553,7 +552,6 @@ func (l *PromptLoop) finalizePromptLoopRun(
 			TasksDispatchedCount: st.tasksDispatchedCount,
 			Outcome:              outcome,
 			OutputTruncated:      st.output.truncatedOutcome,
-			PortableReplacement:  st.output.portableReplacement,
 		}, nil
 	}
 	return &PromptRunResult{
@@ -565,6 +563,5 @@ func (l *PromptLoop) finalizePromptLoopRun(
 		TasksDispatchedCount: st.tasksDispatchedCount,
 		Outcome:              outcome,
 		OutputTruncated:      st.output.truncatedOutcome,
-		PortableReplacement:  st.output.portableReplacement,
 	}, nil
 }

@@ -4,9 +4,10 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
+
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -57,7 +58,7 @@ func TestAskInstructionRefusalLeavesWorkerHistoryUntouched(t *testing.T) {
 	f.round(t, "job-1", "complete", "")
 
 	_, err := f.svc.Instruct(t.Context(), f.coord, op("denied"), workerops.Instruction{
-		Worker: "surveyor", Instructions: "Edit the source", AgentType: "implementer", Brief: "Update the implementation", AskMode: true,
+		Worker: "surveyor", Instructions: "Edit the source", AgentType: "implementer", Goal: "Update the implementation", AskMode: true,
 	}, f.enqueue("job-2"))
 	requireAskWorkerRefusal(t, err)
 
@@ -81,7 +82,7 @@ func TestAskInstructionRefusalLeavesWorkerHistoryUntouched(t *testing.T) {
 
 func requireAskWorkerRefusal(t *testing.T, err error) {
 	t.Helper()
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tools.AskModeActiveCode {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SessionAskModeActive {
 		t.Fatalf("error = %v, want Ask mode refusal", err)
 	}
 }

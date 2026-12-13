@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
-	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // Finding is a detector observation evaluated by a rule condition.
@@ -100,10 +99,8 @@ func buildDetectorFactNames() []string {
 	return out
 }
 
-// ApplyFindings publishes detector observations on gc. A finding for a fact
-// outside the detector facts is refused. A double fact without a structured
-// value takes the finding's score; a list fact holding one value becomes a
-// one-element list.
+// ApplyFindings writes detector observation facts onto gc's typed Content domain.
+// A finding for a fact outside the content-safety profile is refused.
 func ApplyFindings(gc *GuardContext, findings []Finding) error {
 	if gc == nil {
 		return nil
@@ -113,62 +110,58 @@ func ApplyFindings(gc *GuardContext, findings []Finding) error {
 			return fmt.Errorf("[OAR-OPS-10] detector finding names %q, which is not a detector fact", f.Fact)
 		}
 	}
-	if gc.Published == nil {
-		gc.Published = map[string]any{}
-	}
 	for _, f := range findings {
-		value := f.Value
-		switch oarcore.FactType(declaredFactTypes[f.Fact]) {
-		case oarcore.TypeBool, oarcore.TypeInt, oarcore.TypeString, oarcore.TypeListString, oarcore.TypeMap:
-			// The detector already supplies the declared representation.
-		case oarcore.TypeDouble:
-			if value == nil {
-				value = f.Score
+		switch f.Fact {
+		case "prompt_injection_score":
+			gc.Content.PromptInjectionScore = f.Score
+		case "jailbreak_score":
+			gc.Content.JailbreakScore = f.Score
+		case "pii_entities":
+			if f.Value != nil {
+				if list, ok := f.Value.([]any); ok {
+					gc.Content.PIIEntities = list
+				} else {
+					gc.Content.PIIEntities = []any{f.Value}
+				}
 			}
-		case oarcore.TypeListMap:
-			if _, isList := value.([]any); !isList && value != nil {
-				value = []any{value}
+		case "secret_matches":
+			if f.Value != nil {
+				if list, ok := f.Value.([]any); ok {
+					gc.Content.SecretMatches = list
+				} else {
+					gc.Content.SecretMatches = []any{f.Value}
+				}
 			}
 		}
-		gc.Published[f.Fact] = value
 	}
 	return nil
 }
 
-// detectorFactState is the detector facts published before a detector rule
-// ran, restored when the rule raises.
-type detectorFactState map[string]detectorPublishedFact
-
-type detectorPublishedFact struct {
-	value   any
-	present bool
+type detectorFactState struct {
+	promptInjectionScore float64
+	jailbreakScore       float64
+	piiEntities          []any
+	secretMatches        []any
 }
 
 func captureDetectorFacts(gc *GuardContext) detectorFactState {
 	if gc == nil {
-		return nil
+		return detectorFactState{}
 	}
-	state := make(detectorFactState, len(detectorFactNames))
-	for _, name := range detectorFactNames {
-		value, present := gc.Published[name]
-		state[name] = detectorPublishedFact{value: value, present: present}
+	return detectorFactState{
+		promptInjectionScore: gc.Content.PromptInjectionScore,
+		jailbreakScore:       gc.Content.JailbreakScore,
+		piiEntities:          append([]any(nil), gc.Content.PIIEntities...),
+		secretMatches:        append([]any(nil), gc.Content.SecretMatches...),
 	}
-	return state
 }
 
 func restoreDetectorFacts(gc *GuardContext, state detectorFactState) {
 	if gc == nil {
 		return
 	}
-	for _, name := range detectorFactNames {
-		prior := state[name]
-		if prior.present {
-			if gc.Published == nil {
-				gc.Published = map[string]any{}
-			}
-			gc.Published[name] = prior.value
-		} else {
-			delete(gc.Published, name)
-		}
-	}
+	gc.Content.PromptInjectionScore = state.promptInjectionScore
+	gc.Content.JailbreakScore = state.jailbreakScore
+	gc.Content.PIIEntities = state.piiEntities
+	gc.Content.SecretMatches = state.secretMatches
 }

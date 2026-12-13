@@ -4,12 +4,11 @@ from uuid import uuid4
 
 from wea.observers import hash_file, sha256_bytes
 from wea.runner import _extract_refusal_code, _send_tool_call, _wait_pending
-from wea.tb06_history import snapshot_rewind_boundary
+from wea.tb06_history import observe_file_versions, snapshot_rewind_boundary
 from wea.tb06_sidecar_runner import (
     _complete_progress,
     _finish_turn_text,
     _http_call,
-    _list_file_versions_ro,
     _run_agent_edit_turn,
     _run_write_worker_edit,
 )
@@ -33,7 +32,7 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
     _, baseline_edit, _ = _run_agent_edit_turn(
         app, session_id, TARGET, "'baseline line'", "'pre-landing line'", prompt + " Record a baseline.",
     )
-    versions = _list_file_versions_ro(db, project_id, TARGET)
+    versions = observe_file_versions(db, project_id, TARGET)
     baseline_sha = sha256_bytes(BASE.encode())
     baseline = next((row for row in versions if row["content_sha256"] == baseline_sha and row["root_id"] == root_id), {})
     app.request(prompts, {"operation_id": str(uuid4()), "text": prompt})
@@ -58,7 +57,7 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
     anchor = next((msg["id"] for msg in app.request(messages).get("messages", [])
                    if msg.get("role") == "user" and msg.get("content") == prompt), "")
     landed_sha = sha256_bytes(LANDED.encode())
-    landed = next((row for row in _list_file_versions_ro(db, project_id, TARGET)
+    landed = next((row for row in observe_file_versions(db, project_id, TARGET)
                    if row["content_sha256"] == landed_sha and row["root_id"] == root_id
                    and row["cause"] == "overlay_promote"), {})
     checks.update(primary_unchanged_before_promotion=before_landing == baseline_sha,
@@ -108,6 +107,6 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
                           anchor_removed=all(msg.get("id") != anchor for msg in app.request(messages).get("messages", [])))
 
     checks["landing_attribution_preserved"] = any(
-        row == landed for row in _list_file_versions_ro(db, project_id, TARGET)
+        row == landed for row in observe_file_versions(db, project_id, TARGET)
     )
     return facts

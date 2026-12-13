@@ -9,13 +9,17 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -266,7 +270,7 @@ func TestTerminalEmptyResponseRendersContextualOAR(t *testing.T) {
 		if !blocked {
 			continue
 		}
-		if reject.Code() != "MODEL_RESPONSE_EMPTY" {
+		if reject.Code() != policycode.ModelResponseEmpty {
 			t.Fatalf("wrong rejection: %+v", reject)
 		}
 		for _, clause := range []struct {
@@ -320,10 +324,17 @@ func TestWriteRootBrokerReadsScratchFromTheAsk(t *testing.T) {
 }
 
 func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
-	runtime := approvalstate.NewSandboxPathGrantRuntime()
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "NewApprovalStoreAt", err)
+	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	writeRT := approvalstate.NewSandboxPathGrantRuntime()
+	writeRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
+	readRT := approvalstate.NewSandboxPathGrantRuntime()
+	readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
 	broker := &WriteRootCheckpointBroker{
-		Runtime:           runtime,
-		ReadRuntime:       runtime,
+		Runtime:           writeRT,
+		ReadRuntime:       readRT,
+		Authority:         ruleGate,
 		Checkpoints:       unusedWriteRootCheckpoints{t: t},
 		ApprovalsDisabled: func(string) bool { return true },
 	}
@@ -347,8 +358,15 @@ func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
 		t.Fatalf("resAuto = %+v, want authorized", resAuto)
 	}
 
-	exactPath := filepath.Join(t.TempDir(), ".ssh", "id_ed25519")
-	runtime.GrantSessionWriteRoot("sess", exactPath)
+	exactPath := pathgrant.Canonical(filepath.Join(t.TempDir(), ".ssh", "id_ed25519"))
+	_, err = ruleGate.ApplyGrant(hitl.ApprovalGrant{
+		ID: "grant-exact-ssh", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "sess",
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryPath, Pattern: exactPath,
+			Path: &pathgrant.Path{Path: exactPath, Access: pathgrant.AccessWrite, Tree: false},
+		},
+	})
+	testutil.FailErr(t, "ApplyGrant exact", err)
 	resExact, err := broker.Authorize(ctx, command.SandboxWriteRootAsk{
 		SessionID: "sess", ProjectDir: projectDir, ProposedWriteRoot: exactPath,
 	})

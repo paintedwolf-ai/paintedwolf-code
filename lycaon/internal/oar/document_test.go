@@ -183,7 +183,7 @@ func TestCopyDoesNotAffectTheDecision(t *testing.T) {
 		if res.Decision == nil {
 			t.Fatalf("copy %q produced no decision", what)
 		}
-		got = append(got, string(res.Decision.Effect)+"/"+res.Decision.Code)
+		got = append(got, string(res.Decision.Effect)+"/"+res.Decision.Code.String())
 	}
 	if got[0] != got[1] {
 		t.Fatalf("copy changed the decision: %q vs %q", got[0], got[1])
@@ -195,9 +195,7 @@ func TestLintPortability(t *testing.T) {
 	l := testLoader(t)
 	p, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
 	testutil.FailErr(t, "load host profile", err)
-	prev := InstalledEngineDeclaration()
-	InstallEngineDeclaration(p)
-	t.Cleanup(func() { InstallEngineDeclaration(prev) })
+	installTestDeclaration(t, p)
 
 	core, _, err := l.parseRule("PORTABLE_RULE", ruleDoc(t, map[string]any{
 		"id": "PORTABLE_RULE", "on": "agent.post_turn",

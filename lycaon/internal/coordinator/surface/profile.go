@@ -5,7 +5,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -41,7 +42,6 @@ func LoadCoordinatorSurfaceActivityLabel(surfaceID string) string {
 
 // TurnProfile is the resolved coordinator turn: surface tools and mode partials.
 type TurnProfile struct {
-	CompactNative           bool
 	SurfaceID               string
 	SurfaceTemplate         string
 	ModeRefs                []string // len 1 or 2: [base] or [base, overlay]
@@ -352,13 +352,6 @@ func CompileToolPlan(profile TurnProfile, rootCount int) (toolsurface.Plan, erro
 		return toolsurface.Plan{}, err
 	}
 	plan, err := compileToolPlan(row, rootCount)
-	if err == nil && profile.CompactNative {
-		for _, name := range row.NativeDeferred {
-			if plan.Immediate(name) {
-				plan = plan.Without(name).Defer(name)
-			}
-		}
-	}
 	if err == nil && profile.SessionMode == api.SessionModeAsk {
 		if profile.WorkflowActive && profile.PhaseCoordinatorSurface != "" {
 			if phaseRow, phaseErr := catalog.Surface(profile.PhaseCoordinatorSurface); phaseErr == nil {
@@ -379,7 +372,7 @@ func CompileToolPlan(profile TurnProfile, rootCount int) (toolsurface.Plan, erro
 		}
 		plan = applyAskCatalogCeiling(plan)
 		if !profile.WorkflowActive {
-			plan = plan.Without("ask_user", progress.AuthoringToolID)
+			plan = plan.Without("ask_user", toolcontract.ToolUpdateProgress)
 		}
 	}
 	return plan, err

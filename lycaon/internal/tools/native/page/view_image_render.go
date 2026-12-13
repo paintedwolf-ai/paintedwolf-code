@@ -7,13 +7,14 @@ import (
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // renderSVGView rasterizes the screened markup; redaction already rewrote it.
@@ -34,7 +35,7 @@ func renderSVGView(
 		scale = 1.0
 	}
 	if scale < 0.1 || scale > 4.0 {
-		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"reason": "invalid_scale",
 			"scale":  scale,
 			"min":    0.1,
@@ -51,7 +52,7 @@ func renderSVGView(
 		ScreeningGap: view.gap,
 	}
 	if !view.perceive() {
-		raw, _ := surveyjson.Marshal(res)
+		raw, _ := literaljson.Marshal(res)
 		return string(raw), nil
 	}
 	width, height := 0, 0
@@ -92,7 +93,7 @@ func renderSVGView(
 		Projected: true,
 	}
 	res.Width, res.Height = out.Canvas.Width, out.Canvas.Height
-	raw, _ := surveyjson.Marshal(res)
+	raw, _ := literaljson.Marshal(res)
 	return string(raw), nil
 }
 
@@ -117,7 +118,7 @@ func renderRasterView(tctx tools.ToolContext, rawBytes []byte, displayPath strin
 	if view.perceive() {
 		norm, err := providerwire.NormalizeImageBytes(view.bytes, view.mime, visual.MaxRasterBytes())
 		if err != nil {
-			return "", &toolrejection.ToolReject{Code: "IMAGE_CORRUPTED", Data: withImageFacts(rejectData, map[string]any{
+			return "", &toolrejection.ToolReject{Code: policycode.ImageCorrupted, Data: withImageFacts(rejectData, map[string]any{
 				"rejection_reason": err.Error(),
 			})}
 		}
@@ -133,6 +134,6 @@ func renderRasterView(tctx tools.ToolContext, rawBytes []byte, displayPath strin
 			Projected: true,
 		}
 	}
-	raw, _ := surveyjson.Marshal(res)
+	raw, _ := literaljson.Marshal(res)
 	return string(raw), nil
 }

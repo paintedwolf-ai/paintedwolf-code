@@ -47,7 +47,6 @@ import {
   visualPresentEntryKey,
 } from "../../chat/visual/visual-artifact-canonical.ts";
 import type { WorkerTranscriptCache } from "../../chat/worker/worker-transcript.ts";
-import { taskWorkerMatchesForTranscript } from "../../chat/worker/workers-model.ts";
 import type { ChatSpanBlock } from "../../chat/workflow/workflow-spans.ts";
 import { messageTimesPref } from "../../settings/chat/chat-prefs.ts";
 import { verboseModePref } from "../../settings/system/debug-prefs.ts";
@@ -107,9 +106,6 @@ export type UseTranscriptProjectionModelOptions = {
 export function useTranscriptProjectionModel(options: UseTranscriptProjectionModelOptions) {
   const projectTranscript = createTranscriptDisplayProjector();
   const transcriptItemsModel = createMemo((): TranscriptItemsModel => {
-    const common = {
-      layout: options.layout(),
-    };
     return measureSync(
       "transcript.rebuild",
       () => {
@@ -121,7 +117,6 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
           transcriptSpans?.map((span) => span.items) ??
           (transcriptItems ? [transcriptItems] : undefined);
         const projected = projectTranscript(messages, spans, {
-          ...common,
           sessionId: options.sessionId() ?? undefined,
           verboseMode: verboseModePref(),
           turnLoads: options.turnLoads(),
@@ -242,13 +237,12 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
   const spanIndexByItemKey = () => timedItemsModel().spanIndexByItemKey;
 
   // Each terminal assistant row's reviewable turn, resolved once for the whole transcript.
+  // Turn review belongs to the chat stream; the worker drawer has no walk.
   const reviewTurns = createMemo(
-    () =>
-      reviewTurnsByAssistant(
-        items(),
-        messageById(),
-        options.visibleTurnActive(),
-      ),
+    (): ReadonlyMap<string, string> =>
+      options.layout() === "chat"
+        ? reviewTurnsByAssistant(items(), messageById(), options.visibleTurnActive())
+        : new Map(),
     { equals: sameMapEntries },
   );
 
@@ -307,15 +301,6 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
   );
 
   const rowInsetPx = (key: string) => rowInsetsByItemKey().get(key) ?? 0;
-
-  const taskMatches = createMemo(
-    () => {
-      const sid = options.sessionId()?.trim();
-      if (!sid) return new Map<string, WorkerTask>();
-      return taskWorkerMatchesForTranscript(items(), options.workers(), sid);
-    },
-    { equals: sameMapEntries },
-  );
 
   const exploreContext = createMemo(
     (): CitationExploreContext => ({
@@ -471,7 +456,6 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
     tailSeam,
     rowInsetsByItemKey,
     rowInsetPx,
-    taskMatches,
     exploreContext,
     rowHeightScope,
     artifactPlacements,

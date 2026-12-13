@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // ParentPIDEnv names the process whose exit stops this engine.
@@ -34,11 +35,14 @@ func watchParentExit(ctx context.Context) <-chan struct{} {
 		defer close(gone)
 		ticker := time.NewTicker(parentPollInterval)
 		defer ticker.Stop()
+		tick := workcount.StartPeriodic("app.watchParentExit", parentPollInterval)
+		defer tick.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				tick.Wake()
 				if !osprocess.Alive(pid) {
 					slog.InfoContext(ctx, "spawning process is gone — shutting down", "parent_pid", pid)
 					return

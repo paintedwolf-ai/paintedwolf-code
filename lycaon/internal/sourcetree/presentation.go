@@ -6,7 +6,9 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/workerworkspace"
 )
 
 type presentationRoot struct {
@@ -18,12 +20,31 @@ type presentationRoot struct {
 	releaseReview func()
 }
 
+type presentationWorkerRoot struct {
+	captured        projectroot.RootRef
+	surrogate       sourcecatalog.Root
+	rules           *Rules
+	rootOpenDefault bool
+	rows            int64
+	pin             *sourcecatalog.GenerationPin
+}
+
+type presentationWorker struct {
+	workspace WorkerWorkspace
+	expanded  bool
+	mounted   bool
+	marks     *workerworkspace.ChangeMarks
+	rows      int64
+	roots     []presentationWorkerRoot
+}
+
 // Presentation retains complete coordinates independently of subsequent intent.
 type Presentation struct {
 	refs     atomic.Int64
 	revision pagedview.Revision
 	extent   pagedview.Extent
 	roots    []presentationRoot
+	workers  []presentationWorker
 }
 
 func (v *View) Capture(ctx context.Context) (*Presentation, error) {
@@ -56,6 +77,33 @@ func (v *View) Capture(ctx context.Context) (*Presentation, error) {
 			rows: root.rows, pin: pin, review: root.projection.Review, releaseReview: root.releaseReview})
 		root.releaseReview = nil
 	}
+	for i := range frame.workers {
+		w := &frame.workers[i]
+		pw := presentationWorker{
+			workspace: w.workspace,
+			expanded:  w.expanded,
+			mounted:   w.mounted,
+			marks:     w.marks,
+			rows:      w.rows,
+		}
+		for j := range w.roots {
+			rp := &w.roots[j]
+			pin, err := rp.projection.Navigation.Retain()
+			if err != nil {
+				result.Close()
+				return nil, err
+			}
+			pw.roots = append(pw.roots, presentationWorkerRoot{
+				captured:        rp.captured,
+				surrogate:       rp.surrogate,
+				rules:           rp.projection.Rules,
+				rootOpenDefault: rp.projection.RootOpenDefault,
+				rows:            rp.rows,
+				pin:             pin,
+			})
+		}
+		result.workers = append(result.workers, pw)
+	}
 	v.mu.Lock()
 	current := !v.closed && v.revision == intent
 	v.mu.Unlock()
@@ -76,6 +124,11 @@ func (p *Presentation) Close() {
 		root.pin.Release()
 		if root.releaseReview != nil {
 			root.releaseReview()
+		}
+	}
+	for _, w := range p.workers {
+		for _, rp := range w.roots {
+			rp.pin.Release()
 		}
 	}
 }
@@ -107,6 +160,38 @@ func (p *Presentation) snapshot(ctx context.Context) (*snapshot, error) {
 		positions[root.root.ID] = i
 	}
 	sort.Slice(frame.roots, func(i, j int) bool { return positions[frame.roots[i].root.ID] < positions[frame.roots[j].root.ID] })
+	for _, w := range p.workers {
+		wp := workerWorkspaceProjection{
+			workspace: w.workspace,
+			expanded:  w.expanded,
+			mounted:   w.mounted,
+			marks:     w.marks,
+			rows:      w.rows,
+		}
+		for _, rp := range w.roots {
+			nav, err := rp.pin.OpenNavigation(ctx)
+			if err != nil {
+				frame.Close()
+				return nil, err
+			}
+			proj := Projection{
+				WorkspaceKey:    w.workspace.WorkspaceKey,
+				Root:            rp.captured.ID,
+				RootOpenDefault: rp.rootOpenDefault,
+				Rules:           rp.rules,
+				Navigation:      nav,
+				ChangeMarks:     w.marks,
+				baseCache:       pagedview.NewCache[string, projectedChildren](128, 2<<20),
+			}
+			wp.roots = append(wp.roots, workerRootProjection{
+				captured:   rp.captured,
+				surrogate:  rp.surrogate,
+				projection: proj,
+				rows:       rp.rows,
+			})
+		}
+		frame.workers = append(frame.workers, wp)
+	}
 	return frame, nil
 }
 
@@ -142,6 +227,12 @@ func (p *Presentation) Bytes() int64 {
 	}
 	for _, root := range p.roots {
 		total += root.pin.RetainedBytes()
+	}
+	for _, w := range p.workers {
+		total += 256
+		for _, rp := range w.roots {
+			total += rp.pin.RetainedBytes()
+		}
 	}
 	return total
 }

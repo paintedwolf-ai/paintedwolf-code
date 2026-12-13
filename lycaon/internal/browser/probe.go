@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // ProbeUsability exercises the launch, target creation, and screenshot path used by
@@ -32,7 +33,7 @@ func ProbeUsability(ctx context.Context, opts LaunchOptions) error {
 		return cdpUnavailable("probe_screenshot_failed", err)
 	}
 	if len(raw) == 0 {
-		return browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "probe_empty_screenshot"})
+		return browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "probe_empty_screenshot"})
 	}
 	return nil
 }

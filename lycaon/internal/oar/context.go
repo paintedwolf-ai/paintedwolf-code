@@ -4,29 +4,22 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
-	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // ContentObservation combines attributed content with response protocol facts.
 type ContentObservation struct {
 	Segments []ContentSegment
 	// TextAction is a tool call the response wrote as text.
-	TextAction       actionenvelope.Observation
-	PortableRecovery *PortableRecoveryObservation
-	EmptyResponse    *EmptyResponseObservation
-	InvalidResponse  bool
+	TextAction      actionenvelope.Observation
+	EmptyResponse   *EmptyResponseObservation
+	InvalidResponse bool
 	// ToolCallUnparsed records a native call the provider dropped as invalid JSON.
 	ToolCallUnparsed   bool
 	ToolCallDiagnostic string
-}
-
-// PortableRecoveryObservation carries settled adapter facts to the rule. The
-// approved plan itself stays in a separate model-authored message.
-type PortableRecoveryObservation struct {
-	ModelTier, Tool, Stage string
-	NoCallsReleased        bool
 }
 
 // EmptyResponseObservation describes the frozen request for a terminal response without usable output.
@@ -38,9 +31,6 @@ type EmptyResponseObservation struct {
 // SetContentObservation records response classification without parsing prose.
 func (gc *GuardContext) SetContentObservation(observation ContentObservation) {
 	gc.SetContentSegments(observation.Segments)
-	if p := observation.PortableRecovery; p != nil {
-		gc.setPortableRecoveryFacts(p)
-	}
 	if observation.EmptyResponse != nil {
 		gc.Rejection.RejectObservation = "terminal_empty_response"
 		gc.Response = *observation.EmptyResponse
@@ -85,16 +75,67 @@ type GuardContext struct {
 	Response           EmptyResponseObservation
 	MCP                MCPFacts
 	Counters           CountersFacts
+	Credential         CredentialFacts
 	lazy               providerState
 	FeedbackData       map[string]any
 	Anchor             string
 	RejectData         map[string]map[string]any
 	ObservationData    map[string]any
-	ObservedRejectCode string
+	ObservedRejectCode policycode.Code
 	// Reach is the frozen model request this occurrence's reader acts on.
 	Reach        toolreach.Request
 	Published    map[string]any
 	FromScenario bool
+	// ReviewObservation carries authoritative review refusal facts projected by the
+	// review producer, isolated from generic ObservationData and Published maps.
+	ReviewObservation *ReviewObservation
+	fixtureInputs     map[string]any
+	capturedDecl      *EngineDeclaration
+}
+
+// ReviewObservation is a sealed carrier of authoritative review refusal facts bound to
+// their producer source. External packages cannot forge its fields and must construct
+// it via ReviewObservationFromReject from an authenticated toolrejection.ReviewDetails.
+type ReviewObservation struct {
+	sourceSymbol  string
+	values        map[string]any
+	authenticated bool
+}
+
+// ReviewObservationFromReject lifts a sealed toolrejection.ReviewDetails into a
+// GuardContext ReviewObservation, preserving its authentication bit.
+func ReviewObservationFromReject(rd *toolrejection.ReviewDetails) *ReviewObservation {
+	if rd == nil {
+		return nil
+	}
+	return &ReviewObservation{
+		sourceSymbol:  rd.SourceSymbol(),
+		values:        rd.CloneValues(),
+		authenticated: rd.Authenticated(),
+	}
+}
+
+func newFixtureReviewObservation(values map[string]any) *ReviewObservation {
+	return &ReviewObservation{
+		sourceSymbol:  ReviewDetailSourceSymbol,
+		values:        values,
+		authenticated: true,
+	}
+}
+
+// CaptureDeclaration pins the engine declaration captured at the start of an occurrence
+// so in-flight evaluation and copy rendering do not re-read process-global declarations.
+func (gc *GuardContext) CaptureDeclaration(decl *EngineDeclaration) {
+	if gc != nil && decl != nil {
+		gc.capturedDecl = decl
+	}
+}
+
+func (gc *GuardContext) effectiveDeclaration() *EngineDeclaration {
+	if gc != nil && gc.capturedDecl != nil {
+		return gc.capturedDecl
+	}
+	return InstalledEngineDeclaration()
 }
 
 // ClearMCPObservation zeros all MCP structural facts and clears MCPFields.
@@ -114,13 +155,47 @@ func NewGuardContext() *GuardContext {
 		Invocation: InvocationFacts{ToolArgs: map[string]any{}},
 		Access:     AccessFacts{PathOutsideScopeByTool: map[string]bool{}},
 		RejectData: map[string]map[string]any{},
-		Published:  map[string]any{"paintedwolf.native_operation": ""},
+		Published:  map[string]any{},
 		lazy: providerState{
 			providers:      map[string]FactProvider{},
 			computed:       map[string]bool{},
 			providerErrors: map[string]error{},
+			observations:   map[string]lazyObservation{},
 		},
 	}
+}
+
+// PublishLazyObservation records a lazily computed observation bound to its declared
+// producer source symbol so activation publishes it through the typed FactPublisher.
+func (gc *GuardContext) PublishLazyObservation(sourceSymbol, name string, value any) {
+	if gc == nil || strings.TrimSpace(sourceSymbol) == "" || strings.TrimSpace(name) == "" {
+		return
+	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	if gc.lazy.observations == nil {
+		gc.lazy.observations = map[string]lazyObservation{}
+	}
+	gc.lazy.observations[strings.TrimSpace(name)] = lazyObservation{
+		sourceSymbol: strings.TrimSpace(sourceSymbol),
+		value:        value,
+	}
+}
+
+func (gc *GuardContext) snapshotLazyObservations() map[string]lazyObservation {
+	if gc == nil {
+		return nil
+	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	if len(gc.lazy.observations) == 0 {
+		return nil
+	}
+	out := make(map[string]lazyObservation, len(gc.lazy.observations))
+	for k, v := range gc.lazy.observations {
+		out[k] = v
+	}
+	return out
 }
 
 // RegisterProvider registers a lazy fact provider by published fact name.
@@ -270,19 +345,13 @@ func (gc *GuardContext) DeriveToolClassFacts() {
 	if gc == nil {
 		return
 	}
-	t := gc.Invocation.Tool
-	gc.Invocation.ToolIsTask = t == "task"
-	gc.Invocation.ToolIsPython, gc.Invocation.ToolIsProgram = oarcopy.ToolExecutionClasses(t)
-	gc.Invocation.ToolIsDelegation = t == "plan_from_blueprint" || t == "instruct_worker"
-	if contract, ok := toolcontract.Lookup(t); ok {
-		gc.Invocation.ToolIsState = contract.Owner == "workflow_state"
-		gc.Invocation.ToolIsHandoff = contract.Owner == "handoff"
-		gc.Invocation.ToolPayloadChunkable = contract.ChunkablePayload
-	} else {
-		gc.Invocation.ToolIsState = strings.HasPrefix(t, "state_")
-		gc.Invocation.ToolIsHandoff = strings.HasPrefix(t, "handoff_")
-		gc.Invocation.ToolPayloadChunkable = false
-	}
+	classes := toolcontract.InvocationClassesOf(gc.Invocation.Tool)
+	gc.Invocation.ToolIsTask = classes.Task
+	gc.Invocation.ToolIsDelegation = classes.Delegation
+	gc.Invocation.ToolIsPython, gc.Invocation.ToolIsProgram = classes.Python, classes.Program
+	gc.Invocation.ToolIsState = classes.State
+	gc.Invocation.ToolIsHandoff = classes.Handoff
+	gc.Invocation.ToolPayloadChunkable = classes.PayloadChunkable
 	if gc.Session.PermissionProfile == "" {
 		gc.Session.PermissionProfile = gc.Session.Role
 	}

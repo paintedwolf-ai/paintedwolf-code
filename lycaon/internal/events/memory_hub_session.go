@@ -31,8 +31,7 @@ func (h *MemoryHub) publishSession(env api.EventEnvelope, key PublishKey, window
 		return
 	}
 	// An older pending update is superseded; a newer one still follows.
-	if pending, ok := h.pending[dkey]; ok && (pending.env.EntityRevision == 0 ||
-		env.EntityRevision == 0 || pending.env.EntityRevision <= env.EntityRevision) {
+	if pending, ok := h.pending[dkey]; ok && pending.env.EntityRevision <= env.EntityRevision {
 		delete(h.pending, dkey)
 		if timer, ok := h.timers[dkey]; ok {
 			timer.Stop()

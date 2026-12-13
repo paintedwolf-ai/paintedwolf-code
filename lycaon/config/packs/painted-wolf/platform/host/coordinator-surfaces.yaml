@@ -120,7 +120,6 @@ implement_overlay_review:
 implement_investigate:
   execution_mode: investigate
   template: agents/coordinator-surface-investigate.md
-  native_deferred: [source_history, terminal_open, watch]
   command_effects: [read_only, mutation, external_exec, network_egress]
   activity_label: Exploring the project
   mode_ref: implement-investigate

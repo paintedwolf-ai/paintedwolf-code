@@ -73,19 +73,19 @@ func (p *PackagePlan) BindCacheRoots(desiredPath, lockPath string, desired, lock
 }
 
 // PublishCacheRoots atomically promotes prepared cache roots before state.
-func (p *PackagePlan) PublishCacheRoots() error {
+func (p *PackagePlan) PublishCacheRoots(ctx context.Context) error {
 	if p == nil || p.cacheRoot == nil {
 		return nil
 	}
-	return p.cacheRoot.publish()
+	return p.cacheRoot.publish(ctx)
 }
 
 // RollbackCacheRoots restores the selected cache root and discards the candidate.
-func (p *PackagePlan) RollbackCacheRoots() error {
+func (p *PackagePlan) RollbackCacheRoots(ctx context.Context) error {
 	if p == nil || p.cacheRoot == nil {
 		return nil
 	}
-	return p.cacheRoot.rollback()
+	return p.cacheRoot.rollback(ctx)
 }
 
 // FinalizeCacheRoots discards rollback material after state publication.

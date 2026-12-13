@@ -29,7 +29,7 @@ func (s *Store) replicaHead(ctx context.Context, id string) (*ReplicaHead, error
 	var head ReplicaHead
 	err := s.db.QueryRowContext(ctx, `SELECT epoch, host_client, filesystem_client, published_checkpoint, checkpoint,
 		checkpoint_revision, vector, published_revision FROM editor_replica_heads WHERE document_id=?`, id).
-		Scan(&head.Epoch, &head.HostClient, &head.FilesystemClient, s.bytes(&id, nil, "published_checkpoint", &head.PublishedCheckpoint), s.bytes(&id, nil, "checkpoint", &head.Checkpoint), &head.CheckpointRevision, &head.Vector, &head.PublishedRevision)
+		Scan(&head.Epoch, &head.HostClient, &head.FilesystemClient, s.bytes(ctx, &id, nil, "published_checkpoint", &head.PublishedCheckpoint), s.bytes(ctx, &id, nil, "checkpoint", &head.Checkpoint), &head.CheckpointRevision, &head.Vector, &head.PublishedRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -47,7 +47,7 @@ func (s *Store) replicaUpdates(ctx context.Context, id string, after int64) ([][
 	for rows.Next() {
 		var update []byte
 		var rev int64
-		if err := rows.Scan(&rev, s.bytes(&id, &rev, "update_bytes", &update)); err != nil {
+		if err := rows.Scan(&rev, s.bytes(ctx, &id, &rev, "update_bytes", &update)); err != nil {
 			return nil, err
 		}
 		updates = append(updates, update)
@@ -60,7 +60,7 @@ func (s *Store) replicaReceipt(ctx context.Context, id, operationID string) (*Re
 	var raw []byte
 	err := s.db.QueryRowContext(ctx, `SELECT input_digest, accepted_revision, epoch, command_history
 		FROM editor_replica_receipts WHERE document_id=? AND operation_id=?`, id, operationID).
-		Scan(&receipt.InputDigest, &receipt.AcceptedRevision, &receipt.Epoch, s.bytes(&id, nil, commandHistoryBinding(operationID), &raw))
+		Scan(&receipt.InputDigest, &receipt.AcceptedRevision, &receipt.Epoch, s.bytes(ctx, &id, nil, commandHistoryBinding(operationID), &raw))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -73,8 +73,8 @@ func (s *Store) replicaReceipt(ctx context.Context, id, operationID string) (*Re
 func (s *Store) insertReplicaHead(ctx context.Context, tx *sql.Tx, id string, head *ReplicaHead) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO editor_replica_heads
 		(document_id, epoch, host_client, filesystem_client, published_checkpoint, checkpoint, checkpoint_revision, vector, published_revision)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, head.Epoch, head.HostClient, head.FilesystemClient, s.bytes(&id, nil, "published_checkpoint", &head.PublishedCheckpoint),
-		s.bytes(&id, nil, "checkpoint", &head.Checkpoint), head.CheckpointRevision, head.Vector, head.PublishedRevision)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, head.Epoch, head.HostClient, head.FilesystemClient, s.bytes(ctx, &id, nil, "published_checkpoint", &head.PublishedCheckpoint),
+		s.bytes(ctx, &id, nil, "checkpoint", &head.Checkpoint), head.CheckpointRevision, head.Vector, head.PublishedRevision)
 	return err
 }
 

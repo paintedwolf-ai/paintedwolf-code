@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -115,8 +116,8 @@ func (m *Verdicts) RecordReviewLoopVerdict(
 	op = *stored
 	projectDir := m.Resolver.ProjectDirForRun(ctx, active)
 	if err := m.Records.CommitVerdictOperation(ctx, op, active, projectDir, committedVars, out); err != nil {
-		if rejection := toolrejection.AsToolReject(err); rejection != nil && rejection.Code == runstate.ReviewContextChangedCode {
-			if resolveErr := m.Records.ResolveVerdictOperationDiverged(ctx, operationID, rejection.Code); resolveErr != nil {
+		if rejection := toolrejection.AsToolReject(err); rejection != nil && rejection.Code == policycode.SubmitVerdictReviewContextChanged {
+			if resolveErr := m.Records.ResolveVerdictOperationDiverged(ctx, operationID, rejection.Code.String()); resolveErr != nil {
 				return out, resolveErr
 			}
 			out.Valid, out.Terminal, out.CoverageIssue = false, false, rejection

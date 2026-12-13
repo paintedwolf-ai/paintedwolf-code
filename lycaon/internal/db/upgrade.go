@@ -34,20 +34,33 @@ func schemaRegistry(ctx context.Context) (*migrations.Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	var released []migrations.Baseline
-	if err := json.Unmarshal(releasedBaselinesJSON, &released); err != nil {
-		return nil, fmt.Errorf("decode released schemas: %w", err)
-	}
-	resultPaths := migrations.ToolResultPaths()
-	steps := []migrations.Step{
-		migrations.SourceNamespace(), migrations.PresenceAuthenticators(resultPaths.From), resultPaths,
-		migrations.Revision5(migrations.ComposedRecoveryFormatSource()),
-	}
-	registry, err := migrations.New(migrations.ComposedRecoveryFormatSource(), released, steps)
+	released, err := ReleasedBaselines()
 	if err != nil {
 		return nil, err
 	}
-	return registry.WithCheckpointFamilyScopes(current)
+	return migrations.New(current, released, []migrations.Step{
+		migrations.SourceNamespace(), migrations.PresenceAuthenticators(), migrations.ToolResultPaths(), migrations.Revision5(),
+	})
+}
+
+// ReleasedBaselines lists the schema revisions some released build holds.
+// Only release preparation adds to the list.
+func ReleasedBaselines() ([]migrations.Released, error) {
+	var released []migrations.Released
+	if err := json.Unmarshal(releasedBaselinesJSON, &released); err != nil {
+		return nil, fmt.Errorf("decode released schemas: %w", err)
+	}
+	return released, nil
+}
+
+// CurrentReleaseRecord is the record release preparation adds to
+// released-baselines.json when it seals the current revision.
+func CurrentReleaseRecord(ctx context.Context) (migrations.Released, error) {
+	registry, err := schemaRegistry(ctx)
+	if err != nil {
+		return migrations.Released{}, err
+	}
+	return registry.ReleaseRecord(), nil
 }
 
 // CurrentBaseline identifies the fresh-install schema.
@@ -90,12 +103,29 @@ func planUpgrade(ctx context.Context, database DBTX, registry *migrations.Regist
 	}
 	plan, err := registry.Plan(source)
 	if err != nil {
-		return plan, storeIncompatible(RecoveryReasonSchemaMismatch, source.Revision, err.Error())
+		if errors.Is(err, migrations.ErrUnsupported) {
+			return plan, storeIncompatibleWithCause(RecoveryReasonSchemaMismatch, source.Revision, err)
+		}
+		return plan, err
 	}
 	if err := registry.CheckLedger(ctx, database, source.Revision); err != nil {
-		return plan, storeIncompatible(RecoveryReasonSchemaMismatch, source.Revision, err.Error())
+		return plan, classifyLedgerFailure(err, source.Revision)
 	}
 	return plan, nil
+}
+
+func classifyLedgerFailure(err error, revision int) error {
+	if errors.Is(err, migrations.ErrLedgerMismatch) {
+		return storeIncompatibleWithCause(RecoveryReasonSchemaMismatch, revision, err)
+	}
+	classified := ClassifyStoreFailure(err)
+	var failure *StoreIncompatibleError
+	if errors.As(classified, &failure) && failure.StoreSchemaVersion == 0 {
+		result := *failure
+		result.StoreSchemaVersion = revision
+		return &result
+	}
+	return classified
 }
 
 // UpgradeStaged upgrades only a caller-owned extracted database, before restore publication.
@@ -148,7 +178,7 @@ func upgradeExistingUsing(ctx context.Context, path string, hooks UpgradeHooks, 
 	defer func() { _ = reader.Close() }()
 	plan, err := planUpgrade(ctx, reader, registry)
 	if err != nil {
-		return err
+		return ClassifyStoreFailure(err)
 	}
 	// Recorded damage is refused before any scan, capture, or migration.
 	if err := prepareIntegrity(ctx, reader); err != nil {
@@ -202,7 +232,10 @@ func classifyUpgradeFailure(err error, revision int) error {
 		return err
 	}
 	if errors.Is(err, migrations.ErrIntegrity) {
-		return storeIncompatible(RecoveryReasonIntegrityFailed, revision, err.Error())
+		return storeIncompatibleWithCause(RecoveryReasonIntegrityFailed, revision, err)
+	}
+	if errors.Is(err, migrations.ErrLedgerMismatch) || errors.Is(err, migrations.ErrUnsupported) {
+		return storeIncompatibleWithCause(RecoveryReasonSchemaMismatch, revision, err)
 	}
 	var damaged *StoreIncompatibleError
 	if classified := integrityCheckError(err, "migrate store"); errors.As(classified, &damaged) {

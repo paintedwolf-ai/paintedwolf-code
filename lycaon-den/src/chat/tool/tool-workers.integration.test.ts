@@ -22,6 +22,7 @@ describe("tool-workers integration", () => {
     });
     store.actions.setWorkers([
       {
+        label: "implementer",
         id: "job-1",
         parent_session_id: "sess-1",
         child_session_id: "child-1",
@@ -103,6 +104,7 @@ describe("tool-workers integration", () => {
     const store = createAppStore();
     store.actions.setWorkers([
       {
+        label: "implementer",
         id: "w1",
         parent_session_id: "sess-1",
         agent_type: "implementer",
@@ -111,6 +113,7 @@ describe("tool-workers integration", () => {
       },
     ]);
     store.actions.updateWorker({
+      label: "Worker",
       worker_id: "w1",
       status: "complete",
       result: { summary: "done" },

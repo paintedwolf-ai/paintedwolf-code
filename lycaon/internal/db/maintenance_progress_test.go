@@ -15,23 +15,26 @@ func TestMaintenanceProgressUnderContinuousWrites(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := &Store{writer: &sql.DB{}}
 		done := make(chan error, 1)
+		start := time.Now()
 		go func() { done <- waitForMaintenanceTurn(t.Context(), store) }()
 		synctest.Wait()
-		for tick := 1; tick <= 10; tick++ {
-			store.writeCount.Add(1)
-			time.Sleep(100 * time.Millisecond)
+		for {
+			time.Sleep(maintenanceQuietPeriod / 2)
 			synctest.Wait()
 			select {
 			case err := <-done:
 				testutil.FailErr(t, "admit bounded maintenance turn", err)
-				if tick != 10 {
-					t.Fatalf("admitted after %d busy ticks", tick)
+				if waited := time.Since(start); waited != maintenanceTurnMaxYield {
+					t.Fatalf("continuous writes deferred maintenance for %v, want %v", waited, maintenanceTurnMaxYield)
+				}
+				if progress := store.maintenanceState.counters; progress.forcedAdmissions != 1 || progress.deferrals == 0 {
+					t.Fatalf("forced turn progress = %+v", progress)
 				}
 				return
 			default:
 			}
+			store.noteWrite()
 		}
-		t.Fatal("continuous writes starved bounded maintenance")
 	})
 }
 

@@ -2,8 +2,8 @@ package toolexecution
 
 import (
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
-
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"context"
 	"crypto/sha256"
@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -144,7 +144,7 @@ func (e *Capabilities) preflightDirectIPCapability(
 	}
 	if tc.Local.SocksProxyEnv {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-			Code: isolation.CodeSocksProxyInvalid, Data: map[string]any{
+			Code: policycode.SandboxSocksProxyInvalid, Data: map[string]any{
 				"reason": "socks_proxy is incompatible with capability_request.direct_ip",
 			}})
 	}
@@ -238,7 +238,7 @@ func (e *Capabilities) preflightDirectIPCapability(
 	authorized := e.directIPRuntime != nil && e.directIPRuntime.Authorized(tc.PermitIdentity(), actionDigest)
 	if !authorized {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-			Code: isolation.CodeDirectIPAuthorizationChanged,
+			Code: policycode.SandboxDirectIpAuthorizationChanged,
 			Data: map[string]any{"reason": "approval did not install current-call direct network authority"},
 		})
 	}
@@ -314,10 +314,13 @@ func (e *Capabilities) awaitDirectIPCapability(
 		grantOffers = append(append(grantOffers, ladder...), e.Approvals.absorbedGrantOffers(action, approval)...)
 		title = "Run with direct network access"
 	}
-	permit := hitl.ApprovalAuthorityDelta{
-		Kind: hitl.AuthorityDirectIPPermit, SessionID: action.Scope.SessionID, ToolCallID: tc.Identity.ToolCallID, ExecutionID: tc.PermitIdentity().ExecutionID,
-		ActionDigest: actionDigest, DirectIPLease: &lease,
-	}
+	leaseForPermit := lease
+	leaseForPermit.ActionDigest = actionDigest
+	permit := hitl.DirectIPOnceGrantDelta(hitl.EffectPermitIdentity{
+		SessionID:   action.Scope.SessionID,
+		ToolCallID:  tc.Identity.ToolCallID,
+		ExecutionID: tc.PermitIdentity().ExecutionID,
+	}, leaseForPermit)
 	options := []hitl.ApprovalOption{{
 		ID: "approve_direct_ip_once", Kind: hitl.ApprovalOptionCurrentAction, Rung: hitl.ApprovalRungOnce,
 		Title: hitl.TitleAllowOnce, Coverage: "only this exact direct-network action",
@@ -343,7 +346,9 @@ func (e *Capabilities) awaitDirectIPCapability(
 		Detection: detectionOf(approval),
 	}, reasons, options, hitl.FaceContext{})
 	if err != nil {
-		return toolrejection.ApprovalPlanInvalid()
+		reject := toolrejection.ApprovalPlanInvalid()
+		reject.Data = map[string]any{"reason": err.Error()}
+		return reject
 	}
 	permission, err := e.Secrets.prepareSecretPermission(ctx, action.Invocation.Tool, action.Invocation.Args, tc)
 	if err != nil {
@@ -351,7 +356,9 @@ func (e *Capabilities) awaitDirectIPCapability(
 	}
 	plan, err = hitl.ComposeSecretPermission(plan, action, permission, hitl.FaceContext{})
 	if err != nil {
-		return toolrejection.ApprovalPlanInvalid()
+		reject := toolrejection.ApprovalPlanInvalid()
+		reject.Data = map[string]any{"reason": err.Error()}
+		return reject
 	}
 	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, toolApprovalRaise{
 		Action:                 action,
@@ -399,7 +406,7 @@ func (e *Capabilities) awaitDirectIPCapability(
 			AuthorizationSource:  authzledger.AuthorizationSourceHuman,
 			DeclaredDestinations: declared,
 		})
-		return isolationCheckpointReject(isolation.CodeDirectIPDenied, final)
+		return isolationCheckpointReject(policycode.SandboxDirectIpDenied, final)
 	case final.Status == hitl.DecisionStatusExpired:
 		e.emitDirectIPLifecycle(tools.DirectIPLifecycleEvent{
 			Phase:                tools.DirectIPLifecycleDenied,
@@ -409,7 +416,7 @@ func (e *Capabilities) awaitDirectIPCapability(
 			AuthorizationSource:  authzledger.AuthorizationSourceExpiry,
 			DeclaredDestinations: declared,
 		})
-		return isolationCheckpointReject(isolation.CodeDirectIPDenied, final)
+		return isolationCheckpointReject(policycode.SandboxDirectIpDenied, final)
 	case final.Status == hitl.DecisionStatusCanceled:
 		source := authzledger.AuthorizationSourceUserStop
 		if final.ResolvedBy == authzledger.ResolvedByHostStop {
@@ -423,9 +430,9 @@ func (e *Capabilities) awaitDirectIPCapability(
 			AuthorizationSource:  source,
 			DeclaredDestinations: declared,
 		})
-		return isolationCheckpointReject(isolation.CodeDirectIPDenied, final)
+		return isolationCheckpointReject(policycode.SandboxDirectIpDenied, final)
 	default:
-		return isolationCheckpointReject(isolation.CodeDirectIPDenied, final)
+		return isolationCheckpointReject(policycode.SandboxDirectIpDenied, final)
 	}
 }
 

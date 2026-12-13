@@ -10,13 +10,14 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // ChmodTool changes permission bits on repo-relative paths within write scope.
@@ -60,7 +61,7 @@ func (t *ChmodTool) Run(ctx context.Context, args map[string]any, tctx tools.Too
 		}
 		return "", err
 	}
-	raw, err := surveyjson.Marshal(resp)
+	raw, err := literaljson.Marshal(resp)
 	if err != nil {
 		return "", err
 	}
@@ -110,14 +111,14 @@ func (t *TimesTool) SetTimes(ctx context.Context, paths []string, access, modify
 			return changed, err
 		}
 		resolved, err := assertWritePath(ctx, t.Boundary, tctx, path, prof, "write", func(p string) error {
-			return &toolrejection.ToolReject{Code: "WRITE_PATH_DENIED", Data: map[string]any{"path": p}}
+			return &toolrejection.ToolReject{Code: policycode.WritePathDenied, Data: map[string]any{"path": p}}
 		})
 		if err != nil {
 			return changed, err
 		}
 		if err := timesAgentPath(ctx, tctx, resolvedMutationTarget(resolved), access, modify); err != nil {
 			if errors.Is(err, fseffect.ErrUnsupported) {
-				return changed, &toolrejection.ToolReject{Code: "COMMAND_PLATFORM_UNAVAILABLE", Data: map[string]any{"path": filepath.ToSlash(path), "capability": "timestamps"}}
+				return changed, &toolrejection.ToolReject{Code: policycode.CommandPlatformUnavailable, Data: map[string]any{"path": filepath.ToSlash(path), "capability": "timestamps"}}
 			}
 			return changed, fmt.Errorf("set times %s: %w", path, err)
 		}

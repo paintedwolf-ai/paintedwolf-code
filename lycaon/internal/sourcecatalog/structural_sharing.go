@@ -231,8 +231,9 @@ func (s *indexStore) installAdoptedStructure(ctx context.Context, next *structur
 	}
 	s.updatedPolicy.Store(&policy)
 	s.alignInitialInvalidationLocked(baselineMark)
-	s.installStructureLocked(next)
+	releases := s.installStructureLocked(next)
 	s.mu.Unlock()
+	releases.run()
 	s.recordPublication(next.complete)
 	return true, nil
 }

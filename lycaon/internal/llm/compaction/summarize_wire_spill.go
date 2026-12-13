@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const summarizeWireSpillStrategy = "spill_summarize"
@@ -42,7 +42,7 @@ func (c *ChunkCompactor) compactSpillSummarize(ctx context.Context, chunk Conten
 		return content, "", false
 	}
 	out := tooloutput.SpillWholeToolOutput(ctx, hostDataDir, tooloutput.Screened(content), chunk.MaxToolSpillBytes)
-	if out.RejectCode != "" || out.SpillPath == "" {
+	if !out.RejectCode.IsZero() || out.SpillPath == "" {
 		return content, "", false
 	}
 	rel := out.SpillPath
@@ -92,7 +92,7 @@ func summarizeSpillPointer(content, spillRel string) (string, error) {
 			ptr["gather"] = orient
 		}
 	}
-	out, err := surveyjson.Marshal(ptr)
+	out, err := literaljson.Marshal(ptr)
 	if err != nil {
 		return "", err
 	}

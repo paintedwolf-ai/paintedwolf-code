@@ -9,7 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/ingestion"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -82,7 +83,7 @@ func deniedByRules(matches []ApprovalRule, primary ApprovalRule, command string)
 		matches = []ApprovalRule{primary}
 	}
 	return &hitl.ApprovalResult{
-		Denied: true, DenyCode: hitl.CodeApprovalRuleDenied,
+		Denied: true, DenyCode: policycode.ApprovalRuleDenied,
 		MatchedRules: approvalRuleMatches(matches, command),
 	}
 }
@@ -438,15 +439,19 @@ func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hi
 		if !filepath.IsAbs(path) {
 			continue
 		}
-		if !pathWrite && exactControlPlaneRead(ctx, path) {
-			continue
+		access := pathgrant.AccessRead
+		if pathWrite {
+			access = pathgrant.AccessWrite
 		}
-		if confine.ControlPlanePathDenied(path, pathWrite, action.Scope.SessionScratchRoot, action.Scope.SessionOutputRoot) {
-			return &hitl.ApprovalResult{
-				Denied:      true,
-				DenyCode:    isolation.CodeControlPlaneDenied,
-				DenySubject: path,
-			}
+		var code policycode.Code
+		if _, subErr := pathgrant.FileToolSubject(action.Invocation.Tool, path, access, nil); pathgrant.IsPathTooLong(subErr) {
+			code = policycode.SandboxPathTooLong
+		} else if (pathWrite || !exactControlPlaneRead(ctx, path)) &&
+			confine.ControlPlanePathDenied(path, pathWrite, action.Scope.SessionScratchRoot, action.Scope.SessionOutputRoot) {
+			code = policycode.SandboxControlPlaneDenied
+		}
+		if !code.IsZero() {
+			return &hitl.ApprovalResult{Denied: true, DenyCode: code, DenySubject: path}
 		}
 	}
 	return nil

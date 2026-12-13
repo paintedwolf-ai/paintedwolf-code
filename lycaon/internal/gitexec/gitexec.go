@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -16,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitcredential"
 	"github.com/lycaon/lycaon/internal/githelper"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // Profile selects hermetic vs network-capable invocation.
@@ -53,6 +52,9 @@ type Opts struct {
 	// Input carries a host-built Git plumbing protocol, never shell text. It
 	// streams to stdin, so its size follows the operation it describes.
 	Input []byte
+	// Offline refuses every Git transport, local paths included, whatever the
+	// subcommand or repository configuration.
+	Offline bool
 }
 
 // hostConfigReader reads user transport and signing configuration.
@@ -115,7 +117,7 @@ func (e *SigningUnsupportedError) Error() string {
 }
 
 // Code returns the structured reject code for tool/API mapping.
-func (e *SigningUnsupportedError) Code() string { return "GIT_SIGNING_UNSUPPORTED" }
+func (e *SigningUnsupportedError) Code() policycode.Code { return policycode.GitSigningUnsupported }
 
 // Run invokes the bundled git with neutralization and hermetic env.
 func Run(ctx context.Context, projectDir string, args []string, opts Opts) ([]byte, int, error) {
@@ -319,16 +321,4 @@ func (e execution) buildArgvWithSigning(ctx context.Context, cwd string, opts Op
 		}
 	}
 	return append(out, diffDriverFlagArgs(args)...), network, nil
-}
-
-func gitExecPath(bin string) string {
-	return gitExecPathForOS(bin, runtime.GOOS)
-}
-
-func gitExecPathForOS(bin, goos string) string {
-	if goos == "windows" {
-		// Windows stores helpers outside cmd.
-		return filepath.Clean(filepath.Join(filepath.Dir(bin), "..", "mingw64", "libexec", "git-core"))
-	}
-	return filepath.Clean(filepath.Join(filepath.Dir(bin), "..", "libexec", "git-core"))
 }

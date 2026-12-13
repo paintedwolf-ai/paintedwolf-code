@@ -16,6 +16,7 @@ import (
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/project"
@@ -65,7 +66,7 @@ func TestSSEEndToEnd(t *testing.T) {
 		t.Fatalf("content-type=%q want text/event-stream", ct)
 	}
 
-	_ = hub.Publish(ctx, api.EventTopicSession, events.PublishKey{Project: p.ID}, api.SessionEvent{
+	_ = hub.Publish(ctx, api.EventTopicSession, events.PublishKey{Project: p.ID, EntityRevision: 1}, api.SessionEvent{
 		ID:        "session-1",
 		ProjectID: p.ID,
 		Action:    api.SessionEventActionUpdated,
@@ -153,7 +154,7 @@ func TestSSEStreamEndReleasesTheClientsLeases(t *testing.T) {
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 
 		Store: sessionFixture, Projects: project.NewSQLRegistry(sessionFixture.DB())}, Host: hostapi.HostDependencies{Events: events.NewMemoryHub()}, Source: hostapi.SourceDependencies{
-		EditorClients: editordoc.NewClientLiveness(time.Millisecond, func(clientID string) { released <- clientID })}}), nil, hostapi.TestAPIToken)
+		EditorClients: editordoc.NewClientLiveness(time.Millisecond, commandprogram.SystemClock(), func(clientID string) { released <- clientID })}}), nil, hostapi.TestAPIToken)
 	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")

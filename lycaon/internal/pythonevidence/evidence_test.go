@@ -407,17 +407,17 @@ func TestSecretScreeningBeforePersistence(t *testing.T) {
 	testutil.FailErr(t, "RecordSubprocess", ledger.RecordSubprocess(pythonadmission.SubprocessRecord{
 		ExecutionID: "exec-sec-1",
 		OperationID: "op-sub-1",
-		Argv:        []string{"curl", "-H", "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig", "https://api.example.com?access_token=tok999"},
+		Argv:        []string{"curl", "-H", "Authorization: Bearer ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3", "https://api.example.com?access_token=tok999"},
 		Decision:    pythonruntime.DecisionAllow,
 	}, "op-sys-sub-1"))
 
 	joinedArgv := strings.Join(ledger.Subprocesses()[0].Record.Argv, " ")
-	if strings.Contains(joinedArgv, "eyJhbGciOiJIUzI1NiJ9") || strings.Contains(joinedArgv, "tok999") {
+	if strings.Contains(joinedArgv, "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3") || strings.Contains(joinedArgv, "tok999") {
 		t.Fatalf("subprocess argv secret leaked: %s", joinedArgv)
 	}
 
-	modelOut := ledger.RecordScreenedModelOutput("Authorization: Basic dXNlcjpwYXNzMTIzNDU=\npassword=hunter2\n")
-	if strings.Contains(modelOut.ScreenedText, "dXNlcjpwYXNzMTIzNDU=") || strings.Contains(modelOut.ScreenedText, "hunter2") {
+	modelOut := ledger.RecordScreenedModelOutput("export GITHUB_TOKEN=ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3\n")
+	if strings.Contains(modelOut.ScreenedText, "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3") {
 		t.Fatalf("stdout secret leaked: %q", modelOut.ScreenedText)
 	}
 }

@@ -4,14 +4,14 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"io"
 	"maps"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -108,7 +108,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		DetailRef:                projection.DetailReference,
 		State:                    projection.Program.State,
 		Status:                   result.Status,
-		StopCode:                 result.StopCode,
+		StopCode:                 result.StopCode.String(),
 		ExecutedChildren:         projection.ExecutedChildren,
 		CompletedEffects:         projection.CompletedEffects,
 		UncertainEffects:         projection.UncertainEffects,
@@ -181,7 +181,7 @@ func (r *ProgramRuntime) retainProgramStream(ctx context.Context, run *programRu
 	metadata, screenErr := r.Projector.ScreenStream(ctx, scope, "capture.native", raw, output, captureprojection.StreamOptions{
 		Policy:        secretmatch.StreamPolicy{ManagedEchoes: true},
 		WorkingMemory: run.memory,
-		Bounds:        secretmatch.StreamBounds{InputBytes: maximum, OutputBytes: maximum, MemoryBytes: 32 << 20, DetectorWork: 1 << 30},
+		Bounds:        secretmatch.StreamBounds{InputBytes: maximum, OutputBytes: maximum, MemoryBytes: secretmatch.StreamMemoryBytes, DetectorWork: secretmatch.StreamDetectorWork},
 	})
 	_ = output.CloseWithError(screenErr)
 	result := <-done
@@ -354,15 +354,18 @@ func collectPublishedPythonStreams(ctx context.Context, run *programRun, streams
 	if out == nil {
 		return nil
 	}
+	// Background stages of the same program record facts under the lock.
 	var known map[string]struct{}
-	for _, obs := range out.Facts.PythonUnresolvedPlaces {
-		if len(obs.StreamReferences) > 0 {
-			if known == nil {
-				known = make(map[string]struct{}, len(obs.StreamReferences))
+	out.WithLock(func(out *tools.ToolInvocationOut) {
+		for _, obs := range out.Facts.PythonUnresolvedPlaces {
+			if len(obs.StreamReferences) > 0 {
+				if known == nil {
+					known = make(map[string]struct{}, len(obs.StreamReferences))
+				}
+				maps.Copy(known, obs.StreamReferences)
 			}
-			maps.Copy(known, obs.StreamReferences)
 		}
-	}
+	})
 	if len(known) == 0 {
 		return nil
 	}
@@ -381,7 +384,9 @@ func collectPublishedPythonStreams(ctx context.Context, run *programRun, streams
 		}
 	}
 	if len(delivered.Places) > 0 {
-		out.Facts = out.Facts.WithPythonReferencePlaces(delivered)
+		out.WithLock(func(out *tools.ToolInvocationOut) {
+			out.Facts = out.Facts.WithPythonReferencePlaces(delivered)
+		})
 	}
 	return nil
 }

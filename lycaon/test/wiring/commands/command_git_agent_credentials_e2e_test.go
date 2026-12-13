@@ -25,13 +25,15 @@ import (
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitengine"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -91,7 +93,7 @@ func TestAgentGitAuthenticatesFromInsideItsConfinement(t *testing.T) {
 	testutil.FailErr(t, "parse port", err)
 	grantLoopback := func(s *commandProgramSession) {
 		gittest.InitCommit(t, s.dir, "work")
-		if !s.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(s.session, []uint16{uint16(port)}, "git-fixture", "test-listener", nil) {
+		if !grantLoopbackConnect(s.h, s.session, []uint16{uint16(port)}, "git-fixture") {
 			t.Fatal("loopback grant failed")
 		}
 	}
@@ -103,7 +105,7 @@ func TestAgentGitAuthenticatesFromInsideItsConfinement(t *testing.T) {
 	if got := declined.outcome(t, "program-1"); got.Status == 0 || authenticated() {
 		t.Fatalf("credentials released after a declined review: %+v", got)
 	}
-	if !declined.resultNames(t, toolrejection.OutboundSecretDeniedCode) {
+	if !declined.resultNames(t, policycode.OutboundSecretDenied.String()) {
 		t.Fatalf("the result does not name the kept credential: %s", declined.result(t))
 	}
 
@@ -200,7 +202,7 @@ func TestAgentGitReachesTheGrantedSSHAgentFromInsideItsConfinement(t *testing.T)
 	if got := ungranted.outcome(t, "program-1"); strings.Contains(got.Stderr, wiring.SSHAgentAnswered) || requests() != 0 {
 		t.Fatalf("SSH agent reached Git without a capability: %d requests, stderr %q", requests(), got.Stderr)
 	}
-	if ungranted.resultNames(t, isolation.CodeTrySocketPath) || ungranted.resultNames(t, isolation.CodeSSHAgentIdentitiesRequested) {
+	if ungranted.resultNames(t, policycode.SandboxTrySocketPath.String()) || ungranted.resultNames(t, policycode.SshAgentIdentitiesRequested.String()) {
 		t.Fatalf("Git offered an agent socket without a witnessed SSH handshake: %s", ungranted.result(t))
 	}
 
@@ -214,8 +216,18 @@ func TestAgentGitReachesTheGrantedSSHAgentFromInsideItsConfinement(t *testing.T)
 	testutil.FailErr(t, "capture agent", err)
 	t.Cleanup(lease.Close)
 	grant := confine.SocketGrant{ApprovedPath: agent, ResolvedPath: fspath.CanonicalPath(agent), Binding: lease.Binding()}
-	if !granted.h.Server.Admin.Capabilities.Installation.Sockets.GrantChat(granted.session, grant, "ssh-agent", "test-agent", "", nil) {
-		t.Fatal("socket grant failed")
+	target := hitl.ApprovalSocketTarget{ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding}
+	if created, err := granted.h.Server.Admin.Capabilities.Installation.Gate.ApplyGrant(hitl.ApprovalGrant{
+		ID:               "ssh-agent",
+		Scope:            hitl.ApprovalGrantScopeChat,
+		ChatSessionID:    granted.session,
+		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: grant.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
+		ApprovedPath:     grant.ApprovedPath,
+		ResolvedPath:     grant.ResolvedPath,
+		Binding:          grant.Binding,
+		OwnerOperationID: "test-agent",
+	}); err != nil || !created {
+		t.Fatalf("socket grant failed: created=%v err=%v", created, err)
 	}
 	runCommandWithApprovals(t, granted)
 	got := granted.outcome(t, "program-1")

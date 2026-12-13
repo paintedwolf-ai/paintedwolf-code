@@ -1,35 +1,97 @@
 name: MessageKind
 go_const_prefix: MessageKind
+# Per-kind properties, each declared by every value and generated to Go and Den
+# by codegen-wire-enums (message_kind_ids.generated.go,
+# lycaon-den/src/api/message-kinds.generated.ts):
+# - model_history says whether rows of a kind enter the model's history. Rows
+#   without a kind enter it.
+# - den_presentation names the Den transcript item drawn for rows of a kind, or
+#   hidden. Den draws a row without a kind by its role.
+# A retired value has no writer. It stays so rows a published build stored
+# remain readable, and keeps the properties those rows are read with.
 values:
   - id: workflow_boundary
+    model_history: excluded
+    den_presentation: workflow_boundary
   - id: progress_complete
+    model_history: excluded
+    den_presentation: progress_complete
   - id: progress_update
+    model_history: excluded
+    den_presentation: progress_update
   - id: workflow_feedback
+    model_history: excluded
+    den_presentation: workflow_feedback
   - id: workflow_explain
     comment: "tags the host's note for a phase it holds."
+    model_history: excluded
+    den_presentation: workflow_explain
   - id: draft
     comment: "tags coordinator orchestration prose, rendered apart from the answer."
+    model_history: included
+    den_presentation: assistant
   - id: index_warming
     comment: "tags a host-initiated warming row."
+    model_history: excluded
+    den_presentation: index_warming
   - id: superseded
     comment: "tags a replaced worker completion report."
+    retired: true
+    model_history: excluded
+    den_presentation: tool
   - id: blueprint
     comment: "tags a blueprint proposal card."
+    model_history: excluded
+    den_presentation: blueprint_card
   - id: agent_note
     comment: "tags a user-visible grounded note."
+    model_history: included
+    den_presentation: assistant
   - id: completion_report
     comment: "tags an accepted grounded report."
+    model_history: included
+    den_presentation: assistant
   - id: iteration_cap_closeout
     comment: "tags an exhausted tool-loop budget."
+    model_history: included
+    den_presentation: assistant
   - id: host_kick
     comment: "tags a rendered coordinator kick. HostSignalID identifies the catalog anchor that produced the text."
+    model_history: included
+    den_presentation: hidden
   - id: coordinator_guidance
     comment: "tags a structured guidance retry. HostSignalID carries the registered guidance Code."
+    model_history: included
+    den_presentation: hidden
   - id: host_nudge
     comment: "tags host-authored steering without a catalog anchor."
+    model_history: included
+    den_presentation: hidden
+  - id: standing_watch_prompt
+    comment: "tags the stored task a standing watch run submits, drawn as a turn from the person who set up the watch. HostSignalID identifies the run."
+    model_history: included
+    den_presentation: user
   - id: host_loop_wake
     comment: "tags the exact host loop re-entry row."
+    model_history: included
+    den_presentation: hidden
   - id: host_secret_redaction_notice
     comment: "tags the transient model instruction projected from durable host-secret-redaction provenance."
+    model_history: included
+    den_presentation: hidden
   - id: user_continuation
     comment: "keeps mid-turn direction in the visible turn."
+    model_history: included
+    den_presentation: user
+  - id: worker_assignment
+    comment: "tags a coordinator's brief or instruction applied to a worker round."
+    model_history: included
+    den_presentation: user
+  - id: worker_decision_answer
+    comment: "tags the answer to a worker's request_decision; workflow_feedback carries the question, the answer and who gave it."
+    model_history: included
+    den_presentation: workflow_feedback
+  - id: closeout_blocked
+    comment: "tags the host's notice that closeout waits on open requirements. HostSignalID carries the closeout code; content is that code's catalog message."
+    model_history: excluded
+    den_presentation: host_notice

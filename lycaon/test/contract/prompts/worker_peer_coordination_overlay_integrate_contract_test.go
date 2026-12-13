@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -64,7 +65,7 @@ func TestPromoteAtomicResolutionContractP4(t *testing.T) {
 		}},
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(mergeErr, &reject) || reject.Code != worker.OverlayPromoteResolutionsRequiredCode {
+	if !errors.As(mergeErr, &reject) || reject.Code != policycode.OverlayPromoteResolutionsRequired {
 		t.Fatalf("expected resolution rejection, got %v", mergeErr)
 	}
 	reason, _ := reject.Data["reason"].(string)
@@ -93,14 +94,14 @@ func (q contractMergeQueue) Get(jobID string) (*api.WorkerTask, bool) {
 	return &cp, true
 }
 
-func (q contractMergeQueue) EnsureWorkerBranch(ctx context.Context, jobID string) (*api.WorkerTask, *worker.BranchLease, error) {
+func (q contractMergeQueue) EnsureWorkerBranch(ctx context.Context, jobID string) (*api.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
 	task, ok := q.Get(jobID)
 	if !ok {
-		return nil, nil, worker.ErrWorkerBranchUnavailable
+		return nil, nil, worker.BranchEnsureReport{}, worker.ErrWorkerBranchUnavailable
 	}
-	lease, err := worker.LeaseExistingBranch(ctx, task)
+	lease, err := worker.LeaseExistingBranch(ctx, task, worker.BranchLeaseOptions{Touch: true})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, worker.BranchEnsureReport{}, err
 	}
-	return task, lease, nil
+	return task, lease, worker.BranchEnsureReport{}, nil
 }

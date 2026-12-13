@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/publication"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -93,7 +94,7 @@ func answeredAskOffMenu(ask runstate.CoordinatorAsk) bool {
 		return false
 	}
 	for _, choice := range ask.Choices {
-		if !runstate.DecisionOptionAllowed(ask.Options, choice) {
+		if !workflowdef.OptionDeclared(ask.Options, choice) {
 			return true
 		}
 	}

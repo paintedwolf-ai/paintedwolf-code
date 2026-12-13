@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -107,19 +108,13 @@ func (s *denialInvariantStores) authority() []string {
 		if granted, ports := port.rt.SessionPorts(denialInvariantChat); granted {
 			held = append(held, fmt.Sprintf("%s session port lease %v", port.name, ports))
 		}
-		if grants := port.rt.ListChatGrants(denialInvariantChat); len(grants) > 0 {
-			held = append(held, fmt.Sprintf("%d %s chat grant(s)", len(grants), port.name))
-		}
 	}
 	for _, path := range []struct {
 		name string
 		rt   *approvalstate.SandboxPathGrantRuntime
 	}{{"write root", s.write}, {"read path", s.read}} {
-		if roots := path.rt.SessionWriteRoots(denialInvariantChat); len(roots) > 0 {
+		if roots := path.rt.SessionWriteRoots(denialInvariantChat, ""); len(roots) > 0 {
 			held = append(held, fmt.Sprintf("%s session lease %v", path.name, roots))
-		}
-		if grants := path.rt.ListChatGrants(denialInvariantChat); len(grants) > 0 {
-			held = append(held, fmt.Sprintf("%d %s chat grant(s)", len(grants), path.name))
 		}
 	}
 	return held
@@ -144,15 +139,15 @@ func denialInvariantCases(t *testing.T) []denialInvariantCase {
 	outsidePath := filepath.Join(t.TempDir(), "outside")
 	ports := []uint16{8000}
 	return []denialInvariantCase{
-		{name: "ListenCheckpointBroker.Await", request: func(ctx context.Context, s *denialInvariantStores, call string) (denialInvariantOutcome, error) {
-			b := &ListenCheckpointBroker{Checkpoints: s.checkpoints, Store: s.store.Sessions, Runtime: s.listen, Posture: strict}
-			res, err := b.Await(ctx, tools.LocalListenAsk{SessionID: s.invokingSession, ToolCallID: call, ProjectDir: projectDir, Ports: ports})
+		{name: "LocalNetworkCheckpointBroker.AwaitListen", request: func(ctx context.Context, s *denialInvariantStores, call string) (denialInvariantOutcome, error) {
+			b := &LocalNetworkCheckpointBroker{Checkpoints: s.checkpoints, Store: s.store.Sessions, Listen: s.listen, Posture: strict}
+			res, err := b.AwaitListen(ctx, tools.LocalListenAsk{SessionID: s.invokingSession, ToolCallID: call, ProjectDir: projectDir, Ports: ports})
 			return denialInvariantOutcome{res.Raised, res.Authorized, res.Denied}, err
 		}},
-		{name: "LoopbackCheckpointBroker.Await", request: func(ctx context.Context, s *denialInvariantStores, call string) (denialInvariantOutcome, error) {
-			b := &LoopbackCheckpointBroker{Checkpoints: s.checkpoints, Store: s.store.Sessions, Runtime: s.loopback,
+		{name: "LocalNetworkCheckpointBroker.AwaitLoopback", request: func(ctx context.Context, s *denialInvariantStores, call string) (denialInvariantOutcome, error) {
+			b := &LocalNetworkCheckpointBroker{Checkpoints: s.checkpoints, Store: s.store.Sessions, Loopback: s.loopback,
 				Provenance: denialInvariantProvenance{}, Posture: strict}
-			res, err := b.Await(ctx, tools.LoopbackConnectAsk{SessionID: s.invokingSession, ToolCallID: call, ProjectDir: projectDir, Ports: ports})
+			res, err := b.AwaitLoopback(ctx, tools.LoopbackConnectAsk{SessionID: s.invokingSession, ToolCallID: call, ProjectDir: projectDir, Ports: ports})
 			return denialInvariantOutcome{res.Raised, res.Authorized, res.Denied}, err
 		}},
 		{name: "LocalNetworkCheckpointBroker.AwaitCombined", request: func(ctx context.Context, s *denialInvariantStores, call string) (denialInvariantOutcome, error) {
@@ -181,7 +176,7 @@ func denialInvariantCases(t *testing.T) []denialInvariantCase {
 // (temporary, cache, and home-relative roots all are); nothing is created there.
 func denialInvariantOutsideWriteRoot(t *testing.T, projectDir string) string {
 	t.Helper()
-	roots, err := confine.WriteRootsForBoundary("", []string{projectDir}, nil, "")
+	roots, err := confine.WriteRootsForBoundary([]string{projectDir}, nil, "")
 	testutil.FailErr(t, "admit write roots", err)
 	for _, base := range []string{"/opt", "/srv", "/usr/local", "/Users/Shared"} {
 		candidate := filepath.Join(base, "paintedwolf-denial-invariant-probe")
@@ -412,8 +407,8 @@ func TestSandboxBrokerDenialInvariantCoversEveryAskEntryPoint(t *testing.T) {
 	if len(uncoveredRaisers) > 0 {
 		t.Errorf("types raising sandbox asks without a denial-invariant case: %v; add a case for each exported ask entry point", uncoveredRaisers)
 	}
-	if !askRaisers["LoopbackCheckpointBroker"] {
-		t.Error("the structural scan found no ask raised by LoopbackCheckpointBroker; the scan no longer recognizes sandbox asks, so fix denialInvariantCallsAwaitSandboxAsk")
+	if !askRaisers["LocalNetworkCheckpointBroker"] {
+		t.Error("the structural scan found no ask raised by LocalNetworkCheckpointBroker; the scan no longer recognizes sandbox asks, so fix denialInvariantCallsAwaitSandboxAsk")
 	}
 }
 
@@ -514,7 +509,7 @@ func TestAuthorizeReadAppliesDenyRulesToUnprotectedPathsAndRecordsThem(t *testin
 		{Category: string(settings.ApprovalCategoryPath), Pattern: "*.txt", Effect: "deny", UnitID: "rules/a"},
 		{Category: string(settings.ApprovalCategoryPath), Pattern: "notes/*", Effect: "deny", UnitID: "rules/b"},
 	}
-	authority := &ruleAuthority{result: &hitl.ApprovalResult{Denied: true, DenyCode: hitl.CodeApprovalRuleDenied, MatchedRules: matches}}
+	authority := &ruleAuthority{result: &hitl.ApprovalResult{Denied: true, DenyCode: policycode.ApprovalRuleDenied, MatchedRules: matches}}
 	recorder := &deniedRecorder{}
 	path := filepath.Join(t.TempDir(), "notes", "a.txt")
 
@@ -523,7 +518,7 @@ func TestAuthorizeReadAppliesDenyRulesToUnprotectedPathsAndRecordsThem(t *testin
 	if got.Authorized || got.DenialCause != isolation.PathDenialApprovalRule || len(got.DeniedRules) != 2 {
 		t.Fatalf("result = %+v, want both deny rules", got)
 	}
-	if len(recorder.denied) != 1 || recorder.denied[0].Tool != "read_path" || recorder.denied[0].RejectCode != hitl.CodeApprovalRuleDenied || len(recorder.denied[0].ApprovalRules) != 2 {
+	if len(recorder.denied) != 1 || recorder.denied[0].Tool != "read_path" || recorder.denied[0].RejectCode != policycode.ApprovalRuleDenied.String() || len(recorder.denied[0].ApprovalRules) != 2 {
 		t.Fatalf("recorded denials = %+v", recorder.denied)
 	}
 }
@@ -536,7 +531,7 @@ func TestAuthorizeReadFailsClosedWhenRulesCannotBeEvaluated(t *testing.T) {
 	if !errors.Is(err, errRules) || got.Authorized {
 		t.Fatalf("result = %+v, err = %v; want the evaluation error and no grant", got, err)
 	}
-	if len(broker.ReadRuntime.SessionWriteRoots("sess")) != 0 {
+	if len(broker.ReadRuntime.SessionWriteRoots("sess", "")) != 0 {
 		t.Fatal("an unevaluated read was granted to the chat")
 	}
 }

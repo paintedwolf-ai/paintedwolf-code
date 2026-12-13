@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Receipt records read-only survey coverage.
@@ -99,7 +99,7 @@ func New(tool, path string, pathsTouched, bytesReturned int, truncated bool) Rec
 func Attach(toolOutput string, r Receipt) string {
 	toolOutput = strings.TrimSpace(toolOutput)
 	if toolOutput == "" {
-		out, _ := surveyjson.Marshal(map[string]any{"receipt": r})
+		out, _ := literaljson.Marshal(map[string]any{"receipt": r})
 		return string(out)
 	}
 	var parsed any
@@ -107,14 +107,14 @@ func Attach(toolOutput string, r Receipt) string {
 		switch v := parsed.(type) {
 		case map[string]any:
 			v["receipt"] = r
-			out, _ := surveyjson.Marshal(v)
+			out, _ := literaljson.Marshal(v)
 			return string(out)
 		case []any:
-			out, _ := surveyjson.Marshal(map[string]any{"matches": v, "receipt": r})
+			out, _ := literaljson.Marshal(map[string]any{"matches": v, "receipt": r})
 			return string(out)
 		}
 	}
-	out, _ := surveyjson.Marshal(map[string]any{"content": toolOutput, "receipt": r})
+	out, _ := literaljson.Marshal(map[string]any{"content": toolOutput, "receipt": r})
 	return string(out)
 }
 

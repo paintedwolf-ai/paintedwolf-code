@@ -10,7 +10,7 @@ import (
 )
 
 // declaredRequestReader is the coordinator profile's request with every
-// profile tool offered and no root, the request the kick goldens record.
+// profile tool offered and no root.
 func declaredRequestReader(t *testing.T) prompts.Reader {
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()

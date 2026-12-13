@@ -12,13 +12,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/contextio"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // CopyTool copies regular files, and bounded directory trees, within write scope.
@@ -78,7 +79,7 @@ func (t *CopyTool) Run(ctx context.Context, args map[string]any, tctx tools.Tool
 		}
 		return "", err
 	}
-	raw, err := surveyjson.Marshal(resp)
+	raw, err := literaljson.Marshal(resp)
 	if err != nil {
 		return "", err
 	}
@@ -191,7 +192,7 @@ func (op *CopyOperation) copyFile(ctx context.Context, tctx tools.ToolContext, p
 	prof := tctx.ProfileID()
 	fromSlash, toSlash := filepath.ToSlash(pair.From), filepath.ToSlash(pair.To)
 	srcResolved, err := assertMutationFileSource(ctx, t.Boundary, tctx, pair.From, prof, "copy",
-		"COPY_NOT_FOUND", "COPY_IS_DIRECTORY", "COPY_SYMLINK_ESCAPE", assertCopyWritePath)
+		policycode.CopyNotFound, policycode.CopyIsDirectory, policycode.CopySymlinkEscape, assertCopyWritePath)
 	if err != nil {
 		return err
 	}
@@ -248,7 +249,7 @@ func preserveMetadata(ctx context.Context, tctx tools.ToolContext, source string
 	}
 	if err := timesAgentPath(ctx, tctx, target, access, &modify); err != nil {
 		if errors.Is(err, fseffect.ErrUnsupported) {
-			return &toolrejection.ToolReject{Code: "COMMAND_PLATFORM_UNAVAILABLE", Data: map[string]any{"path": target.Abs, "capability": "timestamps"}}
+			return &toolrejection.ToolReject{Code: policycode.CommandPlatformUnavailable, Data: map[string]any{"path": target.Abs, "capability": "timestamps"}}
 		}
 		return err
 	}
@@ -267,7 +268,7 @@ func (op *CopyOperation) stageCopyFileWithinLimit(ctx context.Context, tctx tool
 	}
 	if info.Size() > maxBytes {
 		return nil, fseffect.Result{}, &toolrejection.ToolReject{
-			Code: "COPY_SIZE_EXCEEDED",
+			Code: policycode.CopySizeExceeded,
 			Data: map[string]any{
 				"max_file_bytes": maxBytes,
 				"size":           info.Size(),
@@ -287,7 +288,7 @@ func (op *CopyOperation) stageCopyFileWithinLimit(ctx context.Context, tctx tool
 				return nil
 			}
 			return &toolrejection.ToolReject{
-				Code: "COPY_SIZE_EXCEEDED",
+				Code: policycode.CopySizeExceeded,
 				Data: map[string]any{
 					"max_file_bytes": maxBytes,
 					"size":           staged.Bytes,

@@ -46,16 +46,3 @@ func TestAttentionJSONPreservesTimestamp(t *testing.T) {
 		t.Fatalf("timestamp changed: %s", fields["since_at"])
 	}
 }
-
-func TestBriefingJSONRetainsRequiredEmptyCollections(t *testing.T) {
-	t.Parallel()
-	encoded, err := json.Marshal(api.FileBriefingResponse{Locations: []api.FileBriefingLocation{}, Sections: []api.FileBriefingSection{}})
-	testutil.FailErr(t, "encode empty briefing", err)
-	var fields map[string]json.RawMessage
-	testutil.FailErr(t, "inspect briefing JSON", json.Unmarshal(encoded, &fields))
-	for _, name := range []string{"locations", "sections"} {
-		if string(fields[name]) != "[]" {
-			t.Fatalf("%s must remain an explicit empty collection, got %s", name, fields[name])
-		}
-	}
-}

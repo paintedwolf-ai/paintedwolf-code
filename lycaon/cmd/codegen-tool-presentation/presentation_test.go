@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func loadBundled(t *testing.T) (Config, *toolschema.Config) {
@@ -98,21 +99,6 @@ func TestValidateRejectsRemovedCanonicalTitleKey(t *testing.T) {
 	}
 }
 
-func TestValidateRejectsTitleKeysOnTaskCardTool(t *testing.T) {
-	cfg, schemas := loadBundled(t)
-	entry := cfg.Tools["task"]
-	entry.TitleKeys = []string{"agent_type"}
-	cfg.Tools["task"] = entry
-
-	err := cfg.Validate(schemas)
-	if err == nil {
-		t.Fatal("expected title_keys on a kind: task tool to fail validation")
-	}
-	if !strings.Contains(err.Error(), "dead data") {
-		t.Fatalf("error should explain why TaskCard title keys are dead, got: %v", err)
-	}
-}
-
 func TestValidateRejectsUnknownKind(t *testing.T) {
 	cfg, schemas := loadBundled(t)
 	entry := cfg.Tools["read"]
@@ -160,7 +146,7 @@ func TestValidateRejectsUnknownActivityRole(t *testing.T) {
 func TestValidateRejectsPathEntryWithoutPathArg(t *testing.T) {
 	cfg, schemas := loadBundled(t)
 	entry := cfg.Tools["git_commit"]
-	entry.PathEntry = PathEntryFile
+	entry.PathEntry = api.NavigationEntryKindFile
 	cfg.Tools["git_commit"] = entry
 
 	err := cfg.Validate(schemas)
@@ -185,27 +171,12 @@ func TestFileMutationToolsDeclareFilePathEntry(t *testing.T) {
 	cfg, _ := loadBundled(t)
 	entries := cfg.PathEntries()
 	for _, name := range cfg.ToolsWithKind(KindWrite) {
-		if entries[name] != PathEntryFile {
+		if entries[name] != api.NavigationEntryKindFile {
 			t.Errorf("write-card tool %q path_entry = %q, want file", name, entries[name])
 		}
 	}
-	if entries["list_dir"] != PathEntryFolder {
+	if entries["list_dir"] != api.NavigationEntryKindFolder {
 		t.Errorf("list_dir path_entry = %q, want folder", entries["list_dir"])
-	}
-}
-
-func TestValidateRejectsLongRunningWorkerDispatch(t *testing.T) {
-	cfg, schemas := loadBundled(t)
-	entry := cfg.Tools["task"]
-	entry.Visibility = VisibilityLongRunning
-	cfg.Tools["task"] = entry
-
-	err := cfg.Validate(schemas)
-	if err == nil {
-		t.Fatal("expected kind task + long_running to fail validation")
-	}
-	if !strings.Contains(err.Error(), "render and then vanish") {
-		t.Fatalf("error should explain the withdrawn row, got: %v", err)
 	}
 }
 
@@ -213,7 +184,7 @@ func TestSurveyToolsStayGenericKind(t *testing.T) {
 	cfg, _ := loadBundled(t)
 	kinds := cfg.Kinds()
 
-	for _, tool := range []string{"find", "list_dir", "stat", "wc", "jq"} {
+	for _, tool := range []string{"find", "list_dir", "stat", "wc", "jq", "task"} {
 		if kind, ok := kinds[tool]; ok {
 			t.Errorf("tool %q should render generically, got kind %q", tool, kind)
 		}
@@ -221,7 +192,7 @@ func TestSurveyToolsStayGenericKind(t *testing.T) {
 	for tool, want := range map[string]Kind{
 		"read": KindRead, "grep": KindRead,
 		"write": KindWrite, "edit": KindWrite,
-		"command": KindCommand, "task": KindTask,
+		"command": KindCommand,
 	} {
 		if kinds[tool] != want {
 			t.Errorf("tool %q kind = %q, want %q", tool, kinds[tool], want)
@@ -252,16 +223,12 @@ func TestVisibilityClassMembership(t *testing.T) {
 		want []string
 	}{
 		{VisibilityCoordinatorInternal, []string{"git_status", "pack_board", "read_findings", "read_review", "update_progress"}},
-		{VisibilityLongRunning, []string{"command", "instruct_worker", "python", "summarize", "survey_repo", "verify", "wait"}},
+		{VisibilityLongRunning, []string{"command", "instruct_worker", "python", "summarize", "survey_repo", "task", "verify", "wait"}},
 	} {
 		got := cfg.ToolsWithVisibility(tc.vis)
 		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
 			t.Errorf("visibility %s = %v, want %v", tc.vis, got, tc.want)
 		}
-	}
-
-	if got := cfg.ToolsWithKind(KindTask); strings.Join(got, ",") != "task" {
-		t.Errorf("kind task = %v, want task", got)
 	}
 }
 
@@ -437,22 +404,41 @@ func TestLoadRejectsUnknownEntryField(t *testing.T) {
 	}
 }
 
-func TestValidateRequiresLabelsOutsideWorkerCards(t *testing.T) {
+func TestValidateRequiresLabelsForEveryTool(t *testing.T) {
 	cfg, schemas := loadBundled(t)
 	read := cfg.Tools["read"]
 	read.Label = ""
 	cfg.Tools["read"] = read
 	task := cfg.Tools["task"]
-	task.Label = "Worker"
+	task.Label = ""
 	cfg.Tools["task"] = task
 
 	err := cfg.Validate(schemas)
 	if err == nil {
-		t.Fatal("expected a missing label and a worker card label to fail validation")
+		t.Fatal("expected missing labels to fail validation")
 	}
-	for _, want := range []string{`tool "read": label is required`, `tool "task": kind task keeps its worker card`} {
+	for _, want := range []string{`tool "read": label is required`, `tool "task": label is required`} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error should contain %q, got: %v", want, err)
 		}
+	}
+}
+
+func TestValidateRequiresRecordedSoleSuccessorForRetiredPresentation(t *testing.T) {
+	cases := map[string]map[string]string{
+		"current tool":           {"read": "task"},
+		"never retired":          {"not_a_retired_tool": "task"},
+		"another successor":      {"delegate_dispatch": "instruct_worker"},
+		"successor not a tool":   {"delegate_dispatch": "not_a_real_tool"},
+		"one of many successors": {"delegate_decompose": "fanout_plan"},
+	}
+	for name, mapping := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg, schemas := loadBundled(t)
+			cfg.RetiredPresentedAs = mapping
+			if err := cfg.Validate(schemas); err == nil || !strings.Contains(err.Error(), "retired_presented_as") {
+				t.Fatalf("Validate(%v) = %v, want a retired_presented_as problem", mapping, err)
+			}
+		})
 	}
 }

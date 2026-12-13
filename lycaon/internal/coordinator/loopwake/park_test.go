@@ -12,11 +12,12 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -206,7 +207,7 @@ func TestParkedProgramInterruptions(t *testing.T) {
 			tc.end(t, f)
 			<-call.interrupted
 			status, winner := f.lease(t, call.parked.LeaseID())
-			if status != "interrupted" || winner.Kind != "program_done" || winner.Outcome != "interrupted" || winner.Code != toolrejection.ToolOwnerInterruptedCode || winner.Report != partial {
+			if status != "interrupted" || winner.Kind != "program_done" || winner.Outcome != "interrupted" || winner.Code != policycode.ToolOwnerInterrupted.String() || winner.Report != partial {
 				t.Fatalf("lease %s winner %+v", status, winner)
 			}
 			ended := f.loop.Deliveries.TakeEndedWaits(parkSession)
@@ -255,7 +256,7 @@ func TestRestartResolvesAParkedProgramFromItsReceipts(t *testing.T) {
 	})
 	testutil.FailErr(t, "recover wait leases", RecoverWaitLeases(t.Context(), after.loop.Subscriptions, after.store))
 	status, winner := after.lease(t, leaseID)
-	if status != "resolved" || winner.Outcome != "interrupted" || winner.Code != toolrejection.ToolOwnerInterruptedCode || winner.Report != receipts {
+	if status != "resolved" || winner.Outcome != "interrupted" || winner.Code != policycode.ToolOwnerInterrupted.String() || winner.Report != receipts {
 		t.Fatalf("recovered lease %s winner %+v", status, winner)
 	}
 	if delivery := <-after.resumed; delivery.LeaseID != leaseID || delivery.Condition.Report != receipts {
@@ -403,5 +404,63 @@ func TestParkedPromotionSerializesAnInterruptionOrProgramEnd(t *testing.T) {
 				f.park(t, "second", "")
 			})
 		}
+	}
+}
+
+func TestRecoveryKeepsUnacknowledgedProgramDelivery(t *testing.T) {
+	f := newParkFixture(t)
+	const other = "other-session"
+	testdbseed.InsertSession(t, f.database, other, testdbseed.DefaultProjectID)
+	for _, id := range []string{parkSession, other} {
+		_, err := f.store.Arm(t.Context(), awaitstore.Lease{
+			SessionID: id, ProjectID: testdbseed.DefaultProjectID,
+			Conditions: []awaitstore.Condition{{Kind: string(WaitTriggerProgramDone), ProgramID: id}},
+		})
+		testutil.FailErr(t, "arm parked program", err)
+	}
+	after := newParkFixtureOn(t, f.database)
+	t.Cleanup(func() { after.loop.ForgetSession(context.Background(), other) })
+	started := make(chan WaitDelivery, 2)
+	release := make(chan struct{})
+	acknowledge := sync.OnceFunc(func() { close(release) })
+	defer acknowledge()
+	deps := loopDepsForTest()
+	deps.RunWaitResume = func(ctx context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
+		started <- delivery
+		select {
+		case <-release:
+			return &promptresult.Result{}, delivery.Admitted()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	after.loop.SetDeps(deps)
+	// Hold the first admission open as recovery proceeds to the second program.
+	var programs int
+	var first WaitDelivery
+	after.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string) (string, error) {
+		programs++
+		if programs == 2 {
+			first = testutil.Receive(t, "first parked program's admission", started)
+		}
+		return "", nil
+	})
+	testutil.FailErr(t, "recover programs", RecoverWaitLeases(t.Context(), after.loop.Subscriptions, after.store))
+	if first.Pending == nil || !first.Pending() {
+		t.Fatalf("recovery replaced the first unacknowledged admission: %q", first.LeaseID)
+	}
+	second := testutil.Receive(t, "second parked program's admission", started)
+	if !second.Pending() || first.LeaseID == second.LeaseID {
+		t.Fatalf("recovery replaced a pending admission: %q, %q", first.LeaseID, second.LeaseID)
+	}
+	acknowledge()
+	after.loop.Turns.WaitForAsyncTurns(t.Context())
+	if len(started) != 0 {
+		t.Fatal("recovery started an extra admission")
+	}
+	pending, err := after.store.PendingAgentResumes(t.Context())
+	testutil.FailErr(t, "read pending admissions", err)
+	if len(pending) != 0 {
+		t.Fatalf("acknowledged admissions remain pending: %+v", pending)
 	}
 }

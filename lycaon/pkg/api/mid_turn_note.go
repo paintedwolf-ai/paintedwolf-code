@@ -2,7 +2,6 @@ package api
 
 import (
 	"crypto/sha1" //nolint:gosec // RFC 9562 version 5 names an identity; it protects nothing.
-	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -39,90 +38,6 @@ func DropDerivedMidTurnNotes(messages []Message) []Message {
 	out := messages[:0:0]
 	for _, msg := range messages {
 		if _, ok := derived[msg.ID]; ok && IsAgentNoteMessage(msg) {
-			continue
-		}
-		out = append(out, msg)
-	}
-	return out
-}
-
-func isPolicyFeedbackMessage(msg Message) bool {
-	if msg.Kind != MessageKindCoordinatorGuidance || msg.HostSignalID != "policy_feedback" {
-		return false
-	}
-	if IsInternalHostUserNudge(msg) {
-		return true
-	}
-	msg = NormalizeMessageProvenance(msg)
-	return msg.Role == MessageRoleSystem && msg.Visibility == MessageVisibilityInternal &&
-		msg.Origin == MessageOriginHost && msg.Authority == ContentAuthoritySystem
-}
-
-// PolicyFeedbackRetainNextTurn keeps a post-turn policy advisory in prompt
-// history until the session delivers its next final assistant reply.
-const PolicyFeedbackRetainNextTurn = "next_turn"
-
-type policyFeedbackMeta struct {
-	Retain string `json:"retain"`
-}
-
-func retainsPolicyFeedbackForNextTurn(msg Message) bool {
-	for _, part := range msg.ContentParts {
-		if part.Source != "policy_feedback" {
-			continue
-		}
-		var meta policyFeedbackMeta
-		if json.Unmarshal([]byte(part.Content), &meta) == nil &&
-			meta.Retain == PolicyFeedbackRetainNextTurn {
-			return true
-		}
-	}
-	return false
-}
-
-func isConsumedPolicyFeedback(msg Message, idx, lastFinalAssistant, lastBoundary int) bool {
-	if !isPolicyFeedbackMessage(msg) {
-		return false
-	}
-	if retainsPolicyFeedbackForNextTurn(msg) {
-		return idx < lastFinalAssistant
-	}
-	return idx < lastBoundary
-}
-
-// dropConsumedPolicyFeedback removes non-blocking policy advisories once superseded.
-// Advisories marked next_turn stay across the next turn's tool steps until its final reply.
-func dropConsumedPolicyFeedback(messages []Message) []Message {
-	lastFinalAssistant := -1
-	lastBoundary := -1
-	for i := len(messages) - 1; i >= 0; i-- {
-		isAssistant := messages[i].Role == MessageRoleAssistant && !IsAgentNoteMessage(messages[i])
-		if isAssistant && len(messages[i].ToolCalls) == 0 && lastFinalAssistant < 0 {
-			lastFinalAssistant = i
-		}
-		if (isAssistant || IsUserIntentMessage(messages[i])) && lastBoundary < 0 {
-			lastBoundary = i
-		}
-		if lastFinalAssistant >= 0 && lastBoundary >= 0 {
-			break
-		}
-	}
-	if lastBoundary <= 0 {
-		return messages
-	}
-	hasConsumed := false
-	for i := 0; i < lastBoundary; i++ {
-		if isConsumedPolicyFeedback(messages[i], i, lastFinalAssistant, lastBoundary) {
-			hasConsumed = true
-			break
-		}
-	}
-	if !hasConsumed {
-		return messages
-	}
-	out := make([]Message, 0, len(messages))
-	for i, msg := range messages {
-		if isConsumedPolicyFeedback(messages[i], i, lastFinalAssistant, lastBoundary) {
 			continue
 		}
 		out = append(out, msg)

@@ -50,7 +50,7 @@ func TestPythonAndCurlFlushedResponse(t *testing.T) {
 			}))
 			defer server.Close()
 			port := uint16(server.Listener.Addr().(*net.TCPAddr).Port)
-			if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "response", "fixture", nil) {
+			if !grantLoopbackConnect(run.h, run.session, []uint16{port}, "response") {
 				t.Fatal("grant failed")
 			}
 			expected := strings.Join(blocks, "")

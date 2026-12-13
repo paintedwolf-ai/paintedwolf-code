@@ -15,6 +15,20 @@ type Location struct {
 	endLineIndex   int
 }
 
+// captureGroup selects an explicit group, or the first participating nonempty
+// group when the rule leaves the choice implicit.
+func captureGroup(groups []int, group int) []int {
+	if group > 0 {
+		return groups[2*group : 2*group+2]
+	}
+	for i := 2; i < len(groups); i += 2 {
+		if groups[i] < groups[i+1] {
+			return groups[i : i+2]
+		}
+	}
+	return nil
+}
+
 func location(newlineIndices [][]int, raw string, matchIndex []int) Location {
 	if len(newlineIndices) == 0 {
 		newlineIndices = [][]int{{len(raw), len(raw) + 1}}

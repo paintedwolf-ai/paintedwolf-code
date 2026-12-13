@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"runtime"
 	"strings"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	execpkg "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/hostos"
 	logview "github.com/lycaon/lycaon/internal/logview"
 )
 
@@ -141,7 +141,7 @@ func (m modelPipe) flashStatus(text string) tea.Cmd {
 }
 
 func runPipeCommand(text, cmdline string) (stdout string, err error) {
-	shell, args := pipeShell(cmdline)
+	shell, args := pipeShell(cmdline, hostos.Host{}.Conventions().Shell, os.Getenv)
 	ctx := context.Background()
 	c, cleanup, err := execpkg.PrepareCommand(ctx, shell, args, execpkg.ExecOpts{
 		Launch: execpkg.HostLaunch("logview_pipe"),
@@ -165,17 +165,10 @@ func runPipeCommand(text, cmdline string) (stdout string, err error) {
 	return out, nil
 }
 
-func pipeShell(cmdline string) (string, []string) {
-	if runtime.GOOS == "windows" {
-		comspec := os.Getenv("ComSpec")
-		if comspec == "" {
-			comspec = "cmd.exe"
-		}
-		return comspec, []string{"/C", cmdline}
-	}
-	shell := os.Getenv("SHELL")
+func pipeShell(cmdline string, interpreter hostos.Shell, getenv func(string) string) (string, []string) {
+	shell := getenv(interpreter.Variable)
 	if shell == "" {
-		shell = "/bin/sh"
+		shell = interpreter.Default
 	}
-	return shell, []string{"-c", cmdline}
+	return shell, []string{interpreter.CommandFlag, cmdline}
 }

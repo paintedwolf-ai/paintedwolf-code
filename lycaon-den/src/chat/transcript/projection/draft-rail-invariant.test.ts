@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Message, WorkflowRun } from "../../../api/types.ts";
+import type { Message, MessageVisibility, WorkflowRun } from "../../../api/types.ts";
+import { wireVocabIds } from "../../../test/wire-vocab.ts";
 import {
   coordinatorDraftPriorCount,
   draftSummaryLine,
@@ -304,5 +305,22 @@ describe("draft rail invariant", () => {
     expect(prebuilt.some((item) => item.key === "slot" && item.kind === "draft")).toBe(true);
     const displayed = createTranscriptDisplayProjector()(messages, [prebuilt], { verboseMode: true })[0]!;
     expect(displayed.some((item) => item.key === "slot" && item.kind === "draft")).toBe(true);
+  });
+
+  it("renders every streamed row the host stamps live as a live draft", () => {
+    // The host stamps `live` on the streamed row of every turn outside a worker,
+    // whatever its tool profile; editor actions included.
+    for (const visibility of [undefined, ...wireVocabIds<MessageVisibility>("MessageVisibility")]) {
+      for (const tool_calls of [[], [{ id: "tc1", name: "read", args: {} }]]) {
+        const row: Message = {
+          id: "stream", role: "assistant", origin: "model", authority: "none", trust_tier: "trusted",
+          content: "partial reply", visibility, draft_status: "live", status: "streaming", tool_calls,
+          created_at: "t",
+        };
+        const items = createTranscriptDisplayProjector()([row], undefined, { verboseMode: true })[0]!;
+        expect(items.find((item) => item.key === "stream"), JSON.stringify(row))
+          .toMatchObject({ kind: "draft", live: true, text: "partial reply" });
+      }
+    }
   });
 });

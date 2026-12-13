@@ -39,21 +39,25 @@ func DisplayPath(roots []RootRef, activeRootID, rootID, rel string) string {
 		if root.ID != rootID {
 			continue
 		}
-		if rel == "" {
-			rel = "."
-		}
-		if rootID == activeRootIDOf(roots, activeRootID) || root.Label == "" {
-			if strings.HasPrefix(rel, "@") {
-				return "./" + rel
-			}
-			return rel
-		}
-		if rel == "." {
-			return "@" + root.Label
-		}
-		return "@" + root.Label + "/" + rel
+		return attachedDisplayPath(root, activeRootIDOf(roots, activeRootID), rel)
 	}
 	return rel
+}
+
+func attachedDisplayPath(root RootRef, activeID, rel string) string {
+	if rel == "" {
+		rel = "."
+	}
+	if root.ID == activeID || root.Label == "" {
+		if strings.HasPrefix(rel, "@") {
+			return "./" + rel
+		}
+		return rel
+	}
+	if rel == "." {
+		return "@" + root.Label
+	}
+	return "@" + root.Label + "/" + rel
 }
 
 // DisplayAbsolute renders an absolute path under one of roots in the session's
@@ -298,25 +302,18 @@ func Qualify(roots []RootRef, activeRootID string, root RootRef, abs string) str
 	if err != nil {
 		return abs
 	}
-	activeID := activeRootIDOf(roots, activeRootID)
 	rel, err := filepath.Rel(rootAbs, abs)
-	if err != nil || rel == "." {
-		if root.ID == activeID {
-			return "."
-		}
-		if root.Label != "" {
-			return "@" + root.Label
-		}
+	if err != nil {
 		return abs
 	}
-	rel = filepath.ToSlash(rel)
-	if root.ID == activeID {
-		return rel
+	if root.Outside {
+		return filepath.ToSlash(abs)
 	}
-	if root.Label != "" {
-		return "@" + root.Label + "/" + rel
+	activeID := activeRootIDOf(roots, activeRootID)
+	if rel == "." && root.ID != activeID && root.Label == "" {
+		return abs
 	}
-	return rel
+	return attachedDisplayPath(root, activeID, filepath.ToSlash(rel))
 }
 
 // ScopeRel returns the repo-relative path used for sandbox profile globs.

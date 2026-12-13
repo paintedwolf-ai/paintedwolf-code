@@ -41,7 +41,7 @@ func TestLazyMCPSchemaApplyOnPost(t *testing.T) {
 	rs := NewRuleSet([]*Rule{{
 		SpecVersion: "1.0", ID: "MCP_SCHEMA_TEST", Kind: KindPolicy,
 		Anchor: AnchorToolPost, When: when,
-		Effect: EffectWarn, Enforcement: "enforce", OnError: "fail_closed",
+		Effect: oarcore.EffectWarn, Enforcement: "enforce", OnError: "fail_closed",
 	}})
 	pipeline := NewGuardPipeline(rs, nil, NewCounterStore())
 	pipeline.EnableAnchor(AnchorToolPost)
@@ -87,7 +87,7 @@ func TestLazyMCPSchemaSkippedWithoutRefs(t *testing.T) {
 	rs := NewRuleSet([]*Rule{{
 		SpecVersion: "1.0", ID: "MCP_STRUCT_ONLY", Kind: KindPolicy,
 		Anchor: AnchorToolPost, When: when,
-		Effect: EffectWarn, Enforcement: "enforce", OnError: "fail_closed",
+		Effect: oarcore.EffectWarn, Enforcement: "enforce", OnError: "fail_closed",
 	}})
 	pipeline := NewGuardPipeline(rs, nil, NewCounterStore())
 	pipeline.EnableAnchor(AnchorToolPost)
@@ -123,7 +123,7 @@ func TestLazyMCPSchemaNeverOnPreInvoke(t *testing.T) {
 	rs := NewRuleSet([]*Rule{{
 		SpecVersion: "1.0", ID: "MCP_PRE_SCHEMA", Kind: KindPolicy,
 		Anchor: AnchorToolPreInvoke, When: when,
-		Effect: EffectBlock, Enforcement: "enforce", OnError: "fail_closed",
+		Effect: oarcore.EffectBlock, Enforcement: "enforce", OnError: "fail_closed",
 	}})
 	pipeline := NewGuardPipeline(rs, nil, NewCounterStore())
 	pipeline.EnableAnchor(AnchorToolPreInvoke)

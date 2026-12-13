@@ -366,8 +366,6 @@ func (s *summaryStore) scopeChanges(changed []string) ([]string, bool) {
 }
 
 func (c *TreeStores) summaryStore(ctx context.Context, projectID string, root Root, scope TreeScope) (*summaryStore, error) {
-	c.treeLifecycle.RLock()
-	defer c.treeLifecycle.RUnlock()
 	if scope.Key == "" {
 		return nil, errors.New("catalog read scope requires an identity")
 	}
@@ -376,41 +374,46 @@ func (c *TreeStores) summaryStore(ctx context.Context, projectID string, root Ro
 		return nil, err
 	}
 	root = cleaned[0]
-	if c.fenced[rootBinding{projectID, root.Path}] > 0 {
-		return nil, pagedview.ErrExpired
-	}
 	policy := c.policyFor(ctx, root.Path)
 	if err := policy.scope.Err(); err != nil {
 		return nil, err
 	}
 	key := "summary\x00" + rootKey(projectID, root) + "\x00" + scope.Key + fmt.Sprint(scope.PruneNestedVCS)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.trees == nil {
-		c.trees = make(map[string]projectionStore)
-	}
-	if found, ok := c.trees[key].(*summaryStore); ok && found != nil {
-		found.lastUsed = time.Now()
-		return found, nil
-	}
-	dir, err := c.treeDirPath()
-	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	sum := sha256.Sum256([]byte(summarySchema + "\x00" + key))
-	s := &summaryStore{
-		storeCore: storeCore{
-			projectID: projectID, root: root, file: filepath.Join(dir, hex.EncodeToString(sum[:])+treeFileSuffix),
-			full: true, lastUsed: time.Now(), policy: policy,
-		},
-		scope: scope,
-	}
-	c.trees[key] = s
-	c.evictTreeStores(key)
-	return s, nil
+	return admitStore(ctx, c, func(createdDir string) (*summaryStore, storeAdmission, error) {
+		if c.fenced[rootBinding{projectID, root.Path}] > 0 {
+			return nil, storeAdmission{}, pagedview.ErrExpired
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.trees == nil {
+			c.trees = make(map[string]projectionStore)
+		}
+		if found, ok := c.trees[key].(*summaryStore); ok && found != nil {
+			found.lastUsed = time.Now()
+			return found, storeAdmission{}, nil
+		}
+		dir, err := c.treeDirPath()
+		if err != nil {
+			return nil, storeAdmission{}, err
+		}
+		if dir != createdDir {
+			return nil, storeAdmission{dir: dir}, nil
+		}
+		sum := sha256.Sum256([]byte(summarySchema + "\x00" + key))
+		file := filepath.Join(dir, hex.EncodeToString(sum[:])+treeFileSuffix)
+		if gate := c.gates.covering(root.Path, file); gate != nil {
+			return nil, storeAdmission{gate: gate}, nil
+		}
+		s := &summaryStore{
+			storeCore: storeCore{
+				projectID: projectID, root: root, file: file,
+				full: true, lastUsed: time.Now(), policy: policy,
+			},
+			scope: scope,
+		}
+		c.trees[key] = s
+		return s, storeAdmission{release: c.evictTreeStores(key)}, nil
+	})
 }
 
 // SummaryReader pins one read transaction over a published summary generation.

@@ -213,7 +213,7 @@ func TestLinuxDefaultDataCannotEscapeThroughDBusActivation(t *testing.T) {
 	defer func() { _ = client.Close() }()
 	call := client.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.StartServiceByName", 0, dataActivationName, uint32(0))
 	var absent dbus.Error
-	if !errors.As(call.Err, &absent) || absent.Name != "org.freedesktop.DBus.Error.ServiceUnknown" {
+	if !errors.As(call.Err, &absent) || absent.Name != linuxbus.ErrorServiceUnknown {
 		t.Fatalf("bus activated a service the boundary refused to plant: %v", call.Err)
 	}
 	testutil.FailErr(t, "write unconfined positive-control service", os.WriteFile(service, []byte(content), 0o600))

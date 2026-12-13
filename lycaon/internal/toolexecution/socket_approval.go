@@ -1,17 +1,16 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilitygrants"
-
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
 )
 
 func (e *Capabilities) awaitSocketCapabilities(
@@ -129,8 +128,26 @@ func (e *Capabilities) awaitSocketCapabilities(
 		return err
 	}
 	if !hitl.CheckpointAuthorizes(final) {
-		return isolationCheckpointReject(isolation.CodeSocketPathDenied, final)
+		return isolationCheckpointReject(policycode.SandboxSocketPathDenied, final)
+	}
+	// An approval with no card (a live quiet) chose no option, so nothing
+	// installed the once-permits the answer grants.
+	if final.CheckpointID == "" {
+		e.issueQuietSocketPermits(tc, actionDigest, grants, direct)
 	}
 	approveCapabilitySecretPermission(ctx, tc, permission)
 	return nil
+}
+
+// issueQuietSocketPermits installs the once-permits a card's answer grants
+// when a live quiet answered it without a card.
+func (e *Capabilities) issueQuietSocketPermits(tc tools.ToolContext, actionDigest string, grants []confine.SocketGrant, direct *directIPApprovalReview) {
+	if e.socketRuntime != nil {
+		for _, grant := range grants {
+			e.socketRuntime.IssuePermit(tc.ChatSessionID(), tc.PermitIdentity(), actionDigest, grant)
+		}
+	}
+	if direct != nil && e.directIPRuntime != nil {
+		e.directIPRuntime.IssuePermit(tc.PermitIdentity(), direct.Lease.ActionDigest, direct.Lease.RequestDigest, direct.Lease.ConfinementDigest)
+	}
 }

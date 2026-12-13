@@ -12,7 +12,6 @@ import { fileEditPreviewFixture } from "../../../test/file-edit-fixture.ts";
 import { ActivityGroupCard } from "./ActivityGroupCard.tsx";
 
 const ALL_SECTIONS: readonly ActivityGroupSection[] = ["activities", "approvals", "files"];
-const EMPTY_TASK_MATCHES = new Map();
 
 function createPrng(seed: number): () => number {
   let state = seed >>> 0;
@@ -279,8 +278,6 @@ describe("ActivityGroupCard I17 mount layout and observer-seeded baseline", () =
               {(item) => (
                 <ActivityGroupCard
                   item={item}
-                  taskMatches={EMPTY_TASK_MATCHES}
-                  sessionWorkers={[]}
                   messages={[]}
                   sessionId={`s-i17-${spec.seed}`}
                   projectId="p1"
@@ -356,8 +353,6 @@ describe("ActivityGroupCard I17 mount layout and observer-seeded baseline", () =
             {(item) => (
               <ActivityGroupCard
                 item={item}
-                taskMatches={EMPTY_TASK_MATCHES}
-                sessionWorkers={[]}
                 messages={[]}
                 sessionId={`s-reconcile-${seed}`}
                 projectId="p1"

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -274,7 +275,7 @@ func TestWriteRetriesKeepTheAgentRead(t *testing.T) {
 		"path": "a.txt", "content": "one\ndone\n",
 	}, editorCtx(dir, docs))
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "EDITOR_DOCUMENT_CHANGING" {
+	if reject == nil || reject.Code != policycode.EditorDocumentChanging {
 		t.Fatalf("stale edit rejection: %v", err)
 	}
 	if len(docs.applied) != editorDocumentRetries {
@@ -300,7 +301,7 @@ func TestWriteReportsADocumentThatKeepsChanging(t *testing.T) {
 		"path": "a.txt", "content": "done\n",
 	}, editorCtx(dir, docs))
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "EDITOR_DOCUMENT_CHANGING" {
+	if reject == nil || reject.Code != policycode.EditorDocumentChanging {
 		t.Fatalf("err = %v, want EDITOR_DOCUMENT_CHANGING", err)
 	}
 	if len(docs.applied) != editorDocumentRetries {
@@ -448,7 +449,7 @@ func TestMutationRequiresARememberedRead(t *testing.T) {
 		t.Helper()
 		_, err := write.Run(t.Context(), args, tctx)
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != "EDITOR_DOCUMENT_READ_REQUIRED" {
+		if reject == nil || reject.Code != policycode.EditorDocumentReadRequired {
 			t.Fatalf("read requirement: %v", err)
 		}
 	}
@@ -480,7 +481,7 @@ func TestRewritePreviewDoesNotRequireOrAuthorizeAnAgentRead(t *testing.T) {
 	testutil.FailErr(t, "preview without a prior read", err)
 	_, err = loadAgentSourceText(t.Context(), "code_rewrite", tctx, resolved)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "EDITOR_DOCUMENT_READ_REQUIRED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.EditorDocumentReadRequired {
 		t.Fatalf("preview authorized an unseen full snapshot: %v", err)
 	}
 }

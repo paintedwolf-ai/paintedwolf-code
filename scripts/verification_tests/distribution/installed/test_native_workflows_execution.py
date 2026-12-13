@@ -61,7 +61,7 @@ class NativeWorkflowTests(unittest.TestCase):
             if mutation in {"post-install-changed", "rollback-failed"}:
                 rebound.side_effect = ValueError("selected installed payload changed")
             if mutation == "metadata-mismatch":
-                from scripts.linux_release.installed_cases.package_payload import Entry
+                from scripts.linux_release.installed_cases.native_package.payload import Entry
                 rebound.side_effect = owner.MetadataMismatch(Entry("usr/local", 0o755, 0, 0, "directory"),
                     SimpleNamespace(st_mode=stat.S_IFDIR | 0o2775, st_uid=0, st_gid=50))
             result = owner.prepare_install(final, "a" * 40, "app.deb", packages,

@@ -62,6 +62,8 @@ const (
 	UserPath            = PlatformHost + "/user-path.yaml"
 	PromptBudgets       = PlatformHost + "/prompt-budgets.yaml"
 	ReaderFacts         = PlatformHost + "/reader-facts.yaml"
+	PolicyVocabulary    = PlatformHost + "/policy-vocabulary.yaml"
+	RetiredPolicyCodes  = PlatformHost + "/retired-policy-codes.yaml"
 	RenderBudgets       = PlatformHost + "/render-budgets.yaml"
 	SourceParsing       = PlatformHost + "/source-parsing.yaml"
 	SessionLimits       = PlatformHost + "/session.yaml"
@@ -112,6 +114,12 @@ const (
 	// SecretOCRConfusions lists character equivalence classes tolerated when
 	// screening OCR-recognized text for secrets.
 	SecretOCRConfusions = SecurityHost + "/secret-ocr-confusions.yaml"
+	// SecretURLParameters names the URL query parameters whose values are
+	// credentials.
+	SecretURLParameters = SecurityHost + "/secret-url-parameters.yaml"
+	// PrivateGitConfig is the allowlist of source config keys a worker's
+	// private Git repository keeps.
+	PrivateGitConfig = SecurityHost + "/private-git-config.yaml"
 
 	// Web-research pack.
 	WebResearchHost      = StockPacks + "/web-research/host"
@@ -196,6 +204,8 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	UserPath:                 {},
 	PromptBudgets:            {},
 	ReaderFacts:              {},
+	PolicyVocabulary:         {},
+	RetiredPolicyCodes:       {},
 	RenderBudgets:            {},
 	SourceParsing:            {},
 	SessionLimits:            {},
@@ -224,6 +234,8 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	PackageRegistries:        {},
 	SecretPlaceholders:       {},
 	SecretOCRConfusions:      {},
+	SecretURLParameters:      {},
+	PrivateGitConfig:         {},
 	WebResearchProviders:     {},
 	WebResearchLimits:        {},
 	ImplementDefaultSpawn:    {},

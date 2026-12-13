@@ -22,7 +22,7 @@ func TestPythonPytestSeparatelyGrantedRedirectPort(t *testing.T) {
 	defer origin.Close()
 	for _, srv := range []*httptest.Server{origin, target} {
 		port := uint16(srv.Listener.Addr().(*net.TCPAddr).Port)
-		if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, fmt.Sprintf("pytest-redirect-%d", port), "fixture", nil) {
+		if !grantLoopbackConnect(run.h, run.session, []uint16{port}, fmt.Sprintf("pytest-redirect-%d", port)) {
 			t.Fatal("could not grant fixture port")
 		}
 	}

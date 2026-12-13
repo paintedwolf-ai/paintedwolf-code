@@ -44,7 +44,7 @@ func decodeSummarizeResponse(t *testing.T, raw string) SummarizeResponse {
 func assertSummarizeReject(t *testing.T, err error, wantCode string) {
 	t.Helper()
 	var reject *toolrejection.ToolReject
-	if err == nil || !errors.As(err, &reject) || reject.Code != wantCode {
+	if err == nil || !errors.As(err, &reject) || reject.Code.String() != wantCode {
 		t.Fatalf("err = %v, want reject code %q", err, wantCode)
 	}
 }

@@ -21,7 +21,7 @@ func (a *Mounted) BindPrivateGit(viewID, workerID string, mgr *privategit.Manage
 	bindingFor := func(r adapter.PreparedRoot) privategit.MountedViewBinding {
 		return privategit.MountedViewBinding{
 			ViewID: viewID, WorkerID: workerID, RootID: r.RootID,
-			TrunkDir: r.SourcePath, MountPath: r.WorkspacePath, AdapterID: string(a.cfg.AdapterID),
+			TrunkDir: r.SourcePath, MountPath: r.WorkspacePath, Mounted: a.Facts().PreparationKind == adapter.PreparationMounted,
 			Core: st.view.Core, MountID: "fixture:" + viewID, Active: true,
 			IsActive: func() bool { return a.IsViewActive(viewID) },
 		}

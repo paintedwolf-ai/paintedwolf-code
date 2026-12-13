@@ -35,7 +35,7 @@ func TestDetectorApplyFindingsAndWhen(t *testing.T) {
 		ID:          "DETECTOR_ECHO_THRESHOLD",
 		Kind:        KindDetector,
 		Anchor:      AnchorToolPreInvoke,
-		Effect:      EffectBlock,
+		Effect:      oarcore.EffectBlock,
 		Emit:        "guard:detector",
 		When:        "prompt_injection_score > 0.8",
 		Detector:    &DetectorRef{Ref: "detector://echo"},
@@ -49,7 +49,7 @@ func TestDetectorApplyFindingsAndWhen(t *testing.T) {
 
 	res, err := p.Evaluate(context.Background(), StagePreInvoke, NewGuardContext())
 	testutil.FailErr(t, "evaluate", err)
-	if res.Decision == nil || res.Decision.Effect != EffectBlock {
+	if res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock {
 		t.Fatalf("expected block, got %#v", res.Decision)
 	}
 
@@ -71,7 +71,7 @@ func TestDetectorOnErrorFailClosed(t *testing.T) {
 		ID:          "DETECTOR_FAIL",
 		Kind:        KindDetector,
 		Anchor:      AnchorToolPreInvoke,
-		Effect:      EffectBlock,
+		Effect:      oarcore.EffectBlock,
 		Emit:        "guard:detector",
 		When:        "prompt_injection_score > 0.8",
 		Detector:    &DetectorRef{Ref: "detector://always-fail"},
@@ -84,7 +84,7 @@ func TestDetectorOnErrorFailClosed(t *testing.T) {
 	p.SetDetectors(reg)
 	res, err := p.Evaluate(context.Background(), StagePreInvoke, NewGuardContext())
 	testutil.FailErr(t, "evaluate", err)
-	if res.Decision == nil || res.Decision.Effect != EffectBlock {
+	if res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock {
 		t.Fatalf("fail_closed should treat detector error as block, got %#v", res.Decision)
 	}
 }
@@ -92,8 +92,8 @@ func TestDetectorOnErrorFailClosed(t *testing.T) {
 // [OAR-DOC-22] Provenance never permits replacing the same qualified rule.
 func TestMergeTieredRejectsEveryDuplicateIdentity(t *testing.T) {
 	for _, tier := range []Tier{TierBuiltin, TierPack} {
-		first := NewRuleSet([]*Rule{{ID: "R1", Kind: KindPolicy, Anchor: "a", Effect: EffectBlock, Tier: TierBuiltin, Source: "builtin", Mandatory: true}})
-		second := NewRuleSet([]*Rule{{ID: "R1", Kind: KindPolicy, Anchor: "a", Effect: EffectWarn, Tier: tier, Source: "extension"}})
+		first := NewRuleSet([]*Rule{{ID: "R1", Kind: KindPolicy, Anchor: "a", Effect: oarcore.EffectBlock, Tier: TierBuiltin, Source: "builtin", Mandatory: true}})
+		second := NewRuleSet([]*Rule{{ID: "R1", Kind: KindPolicy, Anchor: "a", Effect: oarcore.EffectWarn, Tier: tier, Source: "extension"}})
 		if _, err := MergeTiered(first, second); err == nil {
 			t.Fatalf("duplicate identity accepted from %s", tier)
 		}
@@ -196,20 +196,20 @@ func TestDetectorPathsFollowContentSafetyProfile(t *testing.T) {
 		name := publishedName(d.name, d.tier)
 		_, want := contentSafety[name]
 		t.Run(name, func(t *testing.T) {
-			gc := NewGuardContext()
-			gc.Published = map[string]any{name: "before"}
-			state := captureDetectorFacts(gc)
-			gc.Published[name] = "after"
-			restoreDetectorFacts(gc, state)
-			if restored := gc.Published[name] == "before"; restored != want {
-				t.Errorf("restored after a raised detector rule = %v, want %v", restored, want)
-			}
 			if skipped := len(withoutDetectorFacts([]string{name})) == 0; skipped != want {
 				t.Errorf("skipped by detector-rule assembly = %v, want %v", skipped, want)
 			}
-			err := ApplyFindings(NewGuardContext(), []Finding{{Fact: name}})
+			gc := NewGuardContext()
+			state := captureDetectorFacts(gc)
+			err := ApplyFindings(gc, []Finding{{Fact: name, Score: 0.75, Value: []any{map[string]any{"kind": "test"}}}})
 			if published := err == nil; published != want {
 				t.Errorf("detector may publish = %v (err %v), want %v", published, err, want)
+			}
+			if want {
+				restoreDetectorFacts(gc, state)
+				if gc.Content.PromptInjectionScore != 0 || gc.Content.JailbreakScore != 0 || len(gc.Content.PIIEntities) != 0 || len(gc.Content.SecretMatches) != 0 {
+					t.Errorf("restoreDetectorFacts did not restore typed Content domain for %s", name)
+				}
 			}
 		})
 	}

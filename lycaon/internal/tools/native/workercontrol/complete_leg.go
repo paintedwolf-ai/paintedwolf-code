@@ -3,11 +3,12 @@ package workercontrol
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // CompleteLegTool is the worker closeout tool name.
@@ -20,7 +21,7 @@ func CompleteLegHandler(decode CompleteLegDecoder) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		if tools.OutOfSessionScope(CompleteLegTool, tctx) {
 			return "", &toolrejection.ToolReject{
-				Code: "COMPLETE_LEG_ADDRESSED_SESSION",
+				Code: policycode.CompleteLegAddressedSession,
 				Data: map[string]any{"tool": CompleteLegTool},
 			}
 		}
@@ -36,7 +37,7 @@ func CompleteLegHandler(decode CompleteLegDecoder) tools.ToolHandler {
 			return "", fmt.Errorf("complete_leg acceptance capture unavailable")
 		}
 
-		raw, err := surveyjson.Marshal(map[string]any{
+		raw, err := literaljson.Marshal(map[string]any{
 			"recorded":             true,
 			"leg_status":           accepted.Report.LegStatus,
 			"findings_recorded":    len(accepted.Report.Findings),

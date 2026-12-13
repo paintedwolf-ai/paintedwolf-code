@@ -45,7 +45,11 @@ func recordStepLiteral(file string, literal *ast.CompositeLit, result map[string
 		}
 		fields[name.Name] = decoded
 	}
-	if len(fields) != 2 || fields["ID"] == "" || len(fields["Checksum"]) != 64 {
+	if _, sealed := fields["Checksum"]; !sealed {
+		// Current steps take their checksum from the published-revision ledger.
+		return nil
+	}
+	if fields["ID"] == "" || len(fields["Checksum"]) != 64 {
 		return fmt.Errorf("migration %s has an incomplete identity", file)
 	}
 	if _, exists := result[fields["ID"]]; exists {
@@ -115,7 +119,9 @@ func migrationChecksums(source releaseSource) (map[string]string, error) {
 			return nil, err
 		}
 		var baselines []struct {
-			Revision int `json:"revision"`
+			Revision int    `json:"revision"`
+			Step     string `json:"step"`
+			Checksum string `json:"checksum"`
 		}
 		if err := json.Unmarshal(raw, &baselines); err != nil {
 			return nil, err
@@ -123,8 +129,16 @@ func migrationChecksums(source releaseSource) (map[string]string, error) {
 		revisions := map[int]struct{}{}
 		for _, b := range baselines {
 			revisions[b.Revision] = struct{}{}
+			if b.Step == "" {
+				continue
+			}
+			if existing, exists := result[b.Step]; exists && existing != b.Checksum {
+				return nil, fmt.Errorf("migration %s has two published checksums", b.Step)
+			}
+			result[b.Step] = b.Checksum
 		}
-		if len(result) < len(revisions) {
+		// The first published revision needs no step.
+		if len(result) < len(revisions)-1 {
 			return nil, fmt.Errorf("migration history has %d steps for %d released schema revisions", len(result), len(revisions))
 		}
 	}

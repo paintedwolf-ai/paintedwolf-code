@@ -23,7 +23,7 @@ func TestDiscoverCachedRefusesStockIDShadow(t *testing.T) {
 
 	rewritePackID(t, author, "painted-wolf/security")
 
-	found, err := extpacks.DiscoverLockedContent(nil)
+	found, err := extpacks.DiscoverLockedContent(t.Context(), nil)
 	testutil.FailErr(t, "DiscoverLockedContent", err)
 	shadow := findPack(t, found, "acme/shadow")
 	if shadow.OmitReason != extpacks.BlockedInvalid {
@@ -54,7 +54,7 @@ func TestDiscoverCachedRefusesInstalledIDMismatch(t *testing.T) {
 	installLinked(t, author)
 	rewritePackID(t, author, "acme/other")
 
-	found, err := extpacks.DiscoverLockedContent(nil)
+	found, err := extpacks.DiscoverLockedContent(t.Context(), nil)
 	testutil.FailErr(t, "DiscoverLockedContent", err)
 	shadow := findPack(t, found, "acme/shadow")
 	if shadow.OmitReason != extpacks.BlockedInvalid {
@@ -73,7 +73,7 @@ func TestDiscoverCachedKeepsMatchingID(t *testing.T) {
 	extpackstest.WriteMinimalPack(t, author, "acme/shadow", 1)
 	installLinked(t, author)
 
-	cached, err := extpacks.DiscoverLockedContent(nil)
+	cached, err := extpacks.DiscoverLockedContent(t.Context(), nil)
 	testutil.FailErr(t, "DiscoverLockedContent", err)
 	if len(cached) != 1 || cached[0].Pack.ID != "acme/shadow" {
 		t.Fatalf("cached=%+v", cached)

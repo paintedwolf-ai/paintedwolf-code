@@ -8,10 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Unstarted full-pass members have no scan; PassPhase explains their state.
@@ -123,6 +125,8 @@ func (v ResultViews) waitForFullPass(ctx context.Context, passID string) (scanba
 	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
+	tick := workcount.StartPoll(ctx, "scan/toolapi.ResultViews.waitForFullPass", 250*time.Millisecond)
+	defer tick.Stop()
 	for {
 		pass, err := v.FullPasses.FullPass(ctx, passID)
 		if err != nil {
@@ -138,6 +142,7 @@ func (v ResultViews) waitForFullPass(ctx context.Context, passID string) (scanba
 		case <-ctx.Done():
 			return *pass, ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }
@@ -327,7 +332,7 @@ func aggregateScanPack(ctx context.Context, store *scanbase.ReadStore, records [
 
 func scanPathsIdentity(paths []string) string {
 	normalized := scanbase.NormalizeScanPaths(paths)
-	raw, _ := surveyjson.Marshal(normalized)
+	raw, _ := literaljson.Marshal(normalized)
 	return string(raw)
 }
 
@@ -370,11 +375,11 @@ func loadScanPackRecords(ctx context.Context, store *scanbase.ReadStore, scanIDs
 			return nil, err
 		}
 		if record == nil {
-			return nil, &scanbase.DrilldownReject{Code: scanbase.DrilldownRejectNotFound, Data: map[string]any{"scan_id": id}}
+			return nil, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": id}}
 		}
 		if record.Status != api.CodeScanStatusComplete {
 			return nil, &scanbase.DrilldownReject{
-				Code: scanbase.DrilldownRejectNotComplete,
+				Code: policycode.ScanNotComplete,
 				Data: map[string]any{"scan_id": id, "status": string(record.Status)},
 			}
 		}
@@ -406,7 +411,7 @@ func scanPackIdentity(scanIDs []string) string {
 }
 
 func encodeScanPackResult(out ScanPackToolResult) (string, error) {
-	raw, err := surveyjson.Marshal(out)
+	raw, err := literaljson.Marshal(out)
 	if err != nil {
 		return "", err
 	}

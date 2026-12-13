@@ -25,8 +25,5 @@ hosts: [coordinator, worker]
 {% if profile_has_scan_drilldown %}
 {% if profile_has_scan_summary and profile_has_scan_query %}- **Board shows `Scan: complete`** and the question is those findings → **`scan_summary`** then **`scan_query`**.{% if profile_has_scan_list %} Do not start a threat-model from `scan_list`.{% endif %}
 {% endif %}{% endif %}
-{% if profile_has_command %}
-- **One named symbol or line range for an exact fact{% if profile_command_mutation != false %}, quote, or edit{% else %} or quote{% endif %}** → a bounded `grep -n`, `rg -n`, `cat -n FILE`, `nl`, or `sed -n 'A,Bp'` in `command`; `sed` prints no numbers to cite; one program can search then slice (`rg -n PAT FILE && sed -n 'A,Bp' FILE`). If existing evidence already answers the request, stop.
-{% endif %}
 
 Cite what a numbered read or drill tool returned; a summary or digest orients only.

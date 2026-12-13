@@ -72,7 +72,7 @@ func TestPrepareViewGitOperationMountedBindingAndCopiedWorktreeDoubleIsolation(t
 
 	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "worker_edit.txt"}, []byte("worker-new\n"), 0o644)
 	testutil.FailErr(t, "core.WriteFile worker_edit.txt", err)
-	exec := NewGitExecutor(mgr, "view-mounted", RemotePolicy{})
+	exec := NewGitExecutor(mgr, "view-mounted")
 	_, err = exec.Run(t.Context(), ".", "add", "worker_edit.txt")
 	testutil.FailErr(t, "git add", err)
 	_, err = exec.Run(t.Context(), ".", "commit", "-m", "worker mounted commit")
@@ -127,23 +127,21 @@ func verifyAbsentAndMismatchedMountBindings(t *testing.T, mgr *Manager, tmp, tru
 
 	validBase := MountedViewBinding{
 		ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary",
-		TrunkDir: trunk, MountPath: candDir, AdapterID: "fuselinux",
+		TrunkDir: trunk, MountPath: candDir, Mounted: true,
 		Core: unboundCore, MountID: "mnt-1", Active: true,
 	}
 	badBindings := []MountedViewBinding{
-		{ViewID: "wrong-view", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, AdapterID: "fuselinux", Core: unboundCore, MountID: "mnt-1", Active: true},
-		{ViewID: "view-unbound", WorkerID: "wrong-worker", RootID: "primary", TrunkDir: trunk, MountPath: candDir, AdapterID: "fuselinux", Core: unboundCore, MountID: "mnt-1", Active: true},
-		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "wrong-root", TrunkDir: trunk, MountPath: candDir, AdapterID: "fuselinux", Core: unboundCore, MountID: "mnt-1", Active: true},
-		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, AdapterID: "fuselinux", Core: otherCore, MountID: "mnt-1", Active: true},
-		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: otherTrunk, MountPath: candDir, AdapterID: "fuselinux", Core: unboundCore, MountID: "mnt-1", Active: true},
-		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: trunk, AdapterID: "fuselinux", Core: unboundCore, MountID: "mnt-1", Active: true},
-		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: filepath.Join(tmp, "missing-dir"), AdapterID: "fuselinux", Core: unboundCore, MountID: "mnt-1", Active: true},
-		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, AdapterID: "eagercopy", Core: unboundCore, MountID: "mnt-1", Active: true},
-		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, AdapterID: "materialized", Core: unboundCore, MountID: "mnt-1", Active: true},
-		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, AdapterID: "", Core: unboundCore, MountID: "mnt-1", Active: true},
-		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, AdapterID: "fuselinux", Core: unboundCore, MountID: "", Active: true},
-		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, AdapterID: "fuselinux", Core: unboundCore, MountID: "mnt-1", Active: false},
-		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, AdapterID: "fuselinux", Core: unboundCore, MountID: "mnt-1", Active: true, IsActive: func() bool { return false }},
+		{ViewID: "wrong-view", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, Mounted: true, Core: unboundCore, MountID: "mnt-1", Active: true},
+		{ViewID: "view-unbound", WorkerID: "wrong-worker", RootID: "primary", TrunkDir: trunk, MountPath: candDir, Mounted: true, Core: unboundCore, MountID: "mnt-1", Active: true},
+		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "wrong-root", TrunkDir: trunk, MountPath: candDir, Mounted: true, Core: unboundCore, MountID: "mnt-1", Active: true},
+		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, Mounted: true, Core: otherCore, MountID: "mnt-1", Active: true},
+		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: otherTrunk, MountPath: candDir, Mounted: true, Core: unboundCore, MountID: "mnt-1", Active: true},
+		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: trunk, Mounted: true, Core: unboundCore, MountID: "mnt-1", Active: true},
+		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: filepath.Join(tmp, "missing-dir"), Mounted: true, Core: unboundCore, MountID: "mnt-1", Active: true},
+		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, Mounted: false, Core: unboundCore, MountID: "mnt-1", Active: true},
+		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, Mounted: true, Core: unboundCore, MountID: "", Active: true},
+		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, Mounted: true, Core: unboundCore, MountID: "mnt-1", Active: false},
+		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, Mounted: true, Core: unboundCore, MountID: "mnt-1", Active: true, IsActive: func() bool { return false }},
 	}
 	_ = validBase
 	for i, bad := range badBindings {
@@ -173,7 +171,7 @@ func verifyLegitimatelyEmptyActiveMountedView(t *testing.T, mgr *Manager, tmp, t
 	isLive := true
 	testutil.FailErr(t, "MountedClaimWithBinding empty active", mgr.MountedClaimWithBinding(MountedViewBinding{
 		ViewID: "view-empty-active", WorkerID: "worker-empty-active", RootID: "primary",
-		TrunkDir: trunk, MountPath: emptyActiveDir, AdapterID: "nfsdarwin",
+		TrunkDir: trunk, MountPath: emptyActiveDir, Mounted: true,
 		Core: emptyCore, MountID: "mnt-empty-active", Active: true,
 		IsActive: func() bool { return isLive },
 	}))
@@ -239,7 +237,7 @@ func TestTwoWorkersSharingTrunkIsolatedViewResolution(t *testing.T) {
 	populateCopiedWorktreeTestDouble(t, fix.trunkDir, mountAlias)
 	testutil.FailErr(t, "RegisterMountedViewBinding", mgr.RegisterMountedViewBinding(MountedViewBinding{
 		ViewID: "view-alpha", WorkerID: "worker-view-alpha", RootID: "primary",
-		TrunkDir: fix.trunkDir, MountPath: mountAlias, AdapterID: "fuselinux",
+		TrunkDir: fix.trunkDir, MountPath: mountAlias, Mounted: true,
 		Core: coreAlpha, MountID: "unit-mount-alpha-rebind", Active: true,
 	}))
 	testutil.FailErr(t, "BindMountedWorktree", mgr.BindMountedWorktree("view-alpha", mountAlias))
@@ -337,12 +335,12 @@ func TestCoreGitOverlaySyncPrimaryAndSecondaryRootsToCheckpointAndExport(t *test
 
 	testutil.FailErr(t, "MountedClaimWithBinding primary", mgr.MountedClaimWithBinding(MountedViewBinding{
 		ViewID: viewID, WorkerID: "worker-multi", RootID: "primary",
-		TrunkDir: trunkPrimary, MountPath: wtPrimary, AdapterID: "nfsdarwin",
+		TrunkDir: trunkPrimary, MountPath: wtPrimary, Mounted: true,
 		Core: core, MountID: "mnt-primary", Active: true,
 	}))
 	testutil.FailErr(t, "BindSecondaryRoot second", mgr.BindSecondaryRoot(MountedViewBinding{
 		ViewID: viewID, WorkerID: "worker-multi", RootID: "second",
-		TrunkDir: trunkSecond, MountPath: wtSecond, AdapterID: "nfsdarwin",
+		TrunkDir: trunkSecond, MountPath: wtSecond, Mounted: true,
 		Core: core, MountID: "mnt-second", Active: true,
 	}))
 
@@ -494,7 +492,7 @@ func TestMountedDirectMutableGitCoherenceLockContentionAndStoreStockMetrics(t *t
 	_, err = core.WriteFile(q(".git/refs/heads/live-branch"), []byte(headOID+"\n"), 0o644)
 	testutil.FailErr(t, "WriteFile live-branch via Core", err)
 
-	exec := NewGitExecutor(mgr, viewID, RemotePolicy{})
+	exec := NewGitExecutor(mgr, viewID)
 	out, err := exec.Run(t.Context(), ".", "rev-parse", "refs/heads/live-branch")
 	testutil.FailErr(t, "GitExecutor rev-parse live-branch", err)
 	if strings.TrimSpace(out) != headOID {

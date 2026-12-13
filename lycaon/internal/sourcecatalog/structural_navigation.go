@@ -28,14 +28,37 @@ func (c *Directories) OpenCompletedNavigation(ctx context.Context, project strin
 	return pin.OpenNavigation(ctx)
 }
 
-func (s *indexStore) releaseCompletedStructureLocked() {
-	if s.pins.drained {
-		s.copySpace.Close()
-		noteStructuralProgress()
+// detachStructuresLocked takes the completed structure, the copy space once
+// pins are drained, and, when published is set and no reader pins it, the
+// published structure. The returned close releases their files and must run
+// after the caller's locks are released.
+func (s *indexStore) detachStructuresLocked(published bool) func() {
+	drained, completed := s.pins.drained, s.completed
+	s.completed = nil
+	var head *structuralGeneration
+	if published && s.structure != nil && s.pins.held[s.structure.id] == nil {
+		head, s.structure = s.structure, nil
 	}
-	if s.completed != nil {
-		s.completed.close()
-		s.completed = nil
+	return func() {
+		if drained {
+			s.copySpace.Close()
+			noteStructuralProgress()
+		}
+		if completed != nil {
+			completed.close()
+		}
+		if head != nil {
+			head.close()
+		}
+	}
+}
+
+// deferredCloses collects file releases taken under tree-store locks.
+type deferredCloses []func()
+
+func (d deferredCloses) run() {
+	for _, release := range d {
+		release()
 	}
 }
 

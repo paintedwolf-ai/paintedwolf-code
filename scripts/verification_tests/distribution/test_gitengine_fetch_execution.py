@@ -46,13 +46,13 @@ def _build_gitengine_tarball(archive_path: Path, *, git_version: str, lfs_versio
     return hashlib.sha256(archive_path.read_bytes()).hexdigest()
 
 
-def _run_fetch(pin_path: Path, dest: Path, *, target: str) -> subprocess.CompletedProcess[str]:
+def _run_fetch(pin_path: Path, dest: Path, *, target: str, args: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["GITENGINE_PIN"] = str(pin_path)
     env["GITENGINE_DEST"] = str(dest)
     env["GITENGINE_TARGET"] = target
     return subprocess.run(
-        ["bash", str(FETCH_SCRIPT)],
+        ["bash", str(FETCH_SCRIPT), *args],
         cwd=str(REPO_ROOT),
         env=env,
         stdin=subprocess.DEVNULL,
@@ -82,6 +82,8 @@ platforms:
     build: "f49d009"
     reported_version: "2.53.0"
     sha256: "{darwin_sha}"
+    git: "bin/git"
+    lfs: "bin/git-lfs"
   linux-amd64:
     git_version: "2.56.1"
     lfs_version: "3.8.1"
@@ -89,6 +91,8 @@ platforms:
     build: "paintedwolf.1"
     reported_version: "2.56.1"
     sha256: "{linux_sha}"
+    git: "bin/git"
+    lfs: "bin/git-lfs"
 """,
                 encoding="utf-8",
             )
@@ -125,6 +129,8 @@ platforms:
     build: "paintedwolf.1"
     reported_version: "2.56.1"
     sha256: "{bad_lfs_sha}"
+    git: "bin/git"
+    lfs: "bin/git-lfs"
 """,
                 encoding="utf-8",
             )
@@ -147,6 +153,8 @@ platforms:
     build: "paintedwolf.2"
     reported_version: "2.56.1"
     sha256: "{bad_git_sha}"
+    git: "bin/git"
+    lfs: "bin/git-lfs"
 """,
                 encoding="utf-8",
             )
@@ -167,12 +175,67 @@ platforms:
     build: "paintedwolf.1"
     reported_version: "2.56.1"
     sha256: "{bad_lfs_sha}"
+    git: "bin/git"
+    lfs: "bin/git-lfs"
 """,
                 encoding="utf-8",
             )
             res_mal = _run_fetch(pin_malformed, root / "dest-malformed", target="x86_64-unknown-linux-gnu")
             self.assertNotEqual(res_mal.returncode, 0)
             self.assertIn("invalid linux-amd64 version pin", res_mal.stderr)
+
+
+def _linux_pin(path: Path, url: str, sha: str) -> Path:
+    path.write_text(
+        f"""git_version: "2.56.1"
+lfs_version: "3.8.1"
+platforms:
+  linux-amd64:
+    url: "{url}"
+    build: "paintedwolf.1"
+    reported_version: "2.56.1"
+    sha256: "{sha}"
+    git: "bin/git"
+    lfs: "bin/git-lfs"
+""",
+        encoding="utf-8",
+    )
+    return path
+
+
+class GitEngineFetchLocalArchiveTests(unittest.TestCase):
+    def test_local_archive_stages_only_when_it_matches_the_pin(self):
+        with tempfile.TemporaryDirectory(prefix="pw-gitengine-archive-") as tmp:
+            root = Path(tmp)
+            archive = root / "local.tar.gz"
+            sha = _build_gitengine_tarball(archive, git_version="2.56.1", lfs_version="3.8.1")
+            unreachable = (root / "absent" / "archive.tar.gz").as_uri()
+
+            matching = _linux_pin(root / "pin.yaml", unreachable, sha)
+            dest = root / "staged"
+            res = _run_fetch(matching, dest, target="x86_64-unknown-linux-gnu", args=("--archive", str(archive)))
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertEqual((dest / "ARCHIVE_SHA256").read_text(encoding="utf-8").strip(), sha)
+
+            other = _linux_pin(root / "pin-other.yaml", unreachable, "0" * 64)
+            res_other = _run_fetch(other, root / "refused", target="x86_64-unknown-linux-gnu", args=("--archive", str(archive)))
+            self.assertNotEqual(res_other.returncode, 0)
+            self.assertFalse((root / "refused").exists())
+
+    def test_deferred_run_checks_apply_when_the_staged_tree_is_rerun(self):
+        with tempfile.TemporaryDirectory(prefix="pw-gitengine-defer-") as tmp:
+            root = Path(tmp)
+            archive = root / "local.tar.gz"
+            sha = _build_gitengine_tarball(archive, git_version="2.53.0", lfs_version="3.8.1")
+            pin = _linux_pin(root / "pin.yaml", (root / "absent.tar.gz").as_uri(), sha)
+            dest = root / "staged"
+
+            deferred = _run_fetch(pin, dest, target="x86_64-unknown-linux-gnu",
+                                  args=("--archive", str(archive), "--defer-run-checks"))
+            self.assertEqual(deferred.returncode, 0, msg=deferred.stderr)
+
+            rerun = _run_fetch(pin, dest, target="x86_64-unknown-linux-gnu")
+            self.assertNotEqual(rerun.returncode, 0)
 
 
 if __name__ == "__main__":

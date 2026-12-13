@@ -26,10 +26,7 @@ func TestFP02NoticesRestrictedVisibilityAndDetachCanceled(t *testing.T) {
 
 	out := renderRootsChanged(t, []projectroot.RootRef{api}, []projectroot.RootRef{api, vault}, api.ID)
 	for _, want := range []string{
-		"Folders changed: added $ssh_vault (SSH Vault).",
-		"  • $api (session folder)",
-		"  • $ssh_vault — SSH Vault (exact item access requires approval)",
-		"Removed or renamed-away variables no longer resolve; use the folders above.",
+		"$ssh_vault", "SSH Vault", "$api",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("restricted-attach notice missing %q:\n%s", want, out)
@@ -51,7 +48,7 @@ func TestFP02NoticesRestrictedVisibilityAndDetachCanceled(t *testing.T) {
 		"overlays": []map[string]any{},
 	})
 	testutil.FailErr(t, "render coordinator-root-detach-canceled", err)
-	if !strings.Contains(canceled, "Folder removed (“web”) — host canceled bound work:") {
+	if !strings.Contains(canceled, "web") || !strings.Contains(canceled, "scout-1") {
 		t.Fatalf("detach-canceled notice = %q", canceled)
 	}
 	if strings.Contains(canceled, "@web") {

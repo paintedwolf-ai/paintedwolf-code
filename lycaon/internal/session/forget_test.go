@@ -1,8 +1,6 @@
 package session
 
 import (
-	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
-
 	"context"
 	"fmt"
 	"os"
@@ -22,8 +20,11 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/profiles"
@@ -39,7 +40,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -84,8 +85,7 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	m.Promotion.RecordPromotePathStatus(sid, "job", []api.WorkerPromotePathStatus{{Path: "a.go"}})
 	writeRootRuntime := approvalstate.NewSandboxPathGrantRuntime()
 	m.Resources.Authority.Writes = writeRootRuntime
-
-	writeRootRuntime.GrantChat(sid, "/opt/cache", "grant-1", "cp-1", nil)
+	writeRootRuntime.Begin(sid, "/opt/cache", "call-1")
 
 	m.Resources.Queue.AppendOrdered(sid, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{})
 	progress.TurnStarted(sid)
@@ -119,8 +119,8 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	if len(forgot) != 1 || forgot[0] != sid {
 		t.Fatalf("approval gate release = %v, want [%s]", forgot, sid)
 	}
-	if len(writeRootRuntime.ListChatGrants(sid)) != 0 {
-		t.Fatal("write-root runtime survived ForgetSession")
+	if begin, _ := writeRootRuntime.Begin(sid, "/opt/cache", "call-1"); begin != approvalstate.SandboxAskMint {
+		t.Fatalf("write-root runtime pending state survived ForgetSession: %v", begin)
 	}
 
 	if got := m.Chats.Drafts.Snapshot(sid); len(got.QueueItems) != 0 || got.Revision != 0 {
@@ -135,23 +135,33 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 func TestStopKeepsTheChatsApprovedSandboxGrants(t *testing.T) {
 	m := newForgetTestManager(t)
 	var released, disposed []string
+	var gateGrants []string
+	const sid = "sess-stop"
+	writeRootRuntime := approvalstate.NewSandboxPathGrantRuntime()
+	writeRootRuntime.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
+		if session != sid {
+			return nil
+		}
+		out := make([]pathgrant.Path, 0, len(gateGrants))
+		for _, p := range gateGrants {
+			out = append(out, pathgrant.Path{Path: p, Access: pathgrant.AccessWrite, Tree: true})
+		}
+		return out
+	}, pathgrant.AccessWrite)
+	m.Resources.Authority.Writes = writeRootRuntime
+	gateGrants = []string{"/opt/cache"}
 	testutil.FailErr(t, "register run cleanup", m.Resources.RegisterCleanup("approval-run", 50, func(_ context.Context, id string) error {
 		released = append(released, id)
 		return nil
 	}))
 	testutil.FailErr(t, "register disposal", m.Resources.RegisterDisposal("approvals", 50, func(_ context.Context, id string) error {
 		disposed = append(disposed, id)
+		gateGrants = nil
 		return nil
 	}))
-	const sid = "sess-stop"
-	writeRootRuntime := approvalstate.NewSandboxPathGrantRuntime()
-	m.Resources.Authority.Writes = writeRootRuntime
-
-	writeRootRuntime.GrantChat(sid, "/opt/cache", "grant-1", "cp-1", nil)
-	writeRootRuntime.GrantSessionWriteRoot(sid, "/opt/derived")
 
 	testutil.FailErr(t, "stop", m.Chats.ReleaseRuntime(t.Context(), sid))
-	if roots := writeRootRuntime.SessionWriteRoots(sid); len(roots) != 1 || roots[0] != "/opt/cache" {
+	if roots := writeRootRuntime.SessionWriteRoots(sid, ""); len(roots) != 1 || roots[0] != "/opt/cache" {
 		t.Fatalf("roots after Stop = %v, want only the approved grant", roots)
 	}
 	if len(released) != 1 || len(disposed) != 0 {
@@ -159,7 +169,7 @@ func TestStopKeepsTheChatsApprovedSandboxGrants(t *testing.T) {
 	}
 
 	m.Resources.Dispose(t.Context(), sid)
-	if roots := writeRootRuntime.SessionWriteRoots(sid); len(roots) != 0 {
+	if roots := writeRootRuntime.SessionWriteRoots(sid, ""); len(roots) != 0 {
 		t.Fatalf("roots after delete = %v", roots)
 	}
 	if len(disposed) != 1 || disposed[0] != sid {
@@ -262,7 +272,7 @@ func TestHTTPRequestWebPageCardPointsAtFetchURL(t *testing.T) {
 	sess := &api.Session{ID: "sess-web-page"}
 	args := map[string]any{"url": "https://docs.example.test/guide"}
 	raised := func() guidance.ToolResultFacts {
-		return guidance.ToolResultFacts{}.WithFeedback(toolrejection.HTTPRequestWebPageCode, map[string]any{
+		return guidance.ToolResultFacts{}.WithFeedback(policycode.HttpRequestWebPage, map[string]any{
 			"host":         "docs.example.test",
 			"bytes":        "612480",
 			"content_type": "text/html; charset=utf-8",
@@ -281,7 +291,7 @@ func TestHTTPRequestWebPageCardPointsAtFetchURL(t *testing.T) {
 			t.Fatalf("output missing %q:\n%s", want, out)
 		}
 	}
-	if !facts.HasCode(toolrejection.HTTPRequestWebPageCode) {
+	if !facts.HasCode(policycode.HttpRequestWebPage) {
 		t.Fatalf("facts = %#v, want the web page code", facts)
 	}
 
@@ -413,7 +423,7 @@ func TestHTTPRequestLoopbackOtherSessionCardAdvisesReportingToUser(t *testing.T)
 	sess := &api.Session{ID: "sess-loopback-other"}
 	args := map[string]any{"url": "http://127.0.0.1:8000/"}
 	detail := "Port 8000 is served by `python3 -m http.server 8000`, a background command in the chat 'Tic Tac Toe Game with AI' in the project 'Tic-Tac-Toe'."
-	raised := guidance.ToolResultFacts{}.WithFeedback(toolrejection.HTTPRequestLoopbackOtherSessionCode, map[string]any{
+	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.HttpRequestLoopbackOtherSession, map[string]any{
 		"destination": "127.0.0.1:8000",
 		"port":        "8000",
 		"detail":      detail,
@@ -425,7 +435,7 @@ func TestHTTPRequestLoopbackOtherSessionCardAdvisesReportingToUser(t *testing.T)
 			t.Fatalf("output missing %q:\n%s", want, out)
 		}
 	}
-	if !facts.HasCode(toolrejection.HTTPRequestLoopbackOtherSessionCode) {
-		t.Fatalf("facts = %#v, want %s", facts, toolrejection.HTTPRequestLoopbackOtherSessionCode)
+	if !facts.HasCode(policycode.HttpRequestLoopbackOtherSession) {
+		t.Fatalf("facts = %#v, want %s", facts, policycode.HttpRequestLoopbackOtherSession)
 	}
 }

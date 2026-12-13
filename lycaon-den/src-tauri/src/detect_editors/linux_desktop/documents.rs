@@ -75,6 +75,15 @@ struct Output {
 
 /// Runs `command` to completion, stopping the child it started past `timeout`.
 fn run(mut command: Command, timeout: Duration) -> Result<Output, String> {
+    if let Some(result) = crate::external_launch::External::new(command.get_program())
+        .args(command.get_args()).broker_output(timeout, OUTPUT_LIMIT) {
+        let output = result.map_err(|error| match error.kind() {
+            std::io::ErrorKind::TimedOut => "The document portal did not answer in time.".to_string(),
+            _ => format!("Flatpak is unavailable: {error}"),
+        })?;
+        return Ok(Output { success: output.status.success(), stdout: output.stdout, stderr: output.stderr });
+    }
+    crate::child_credentials::prepare(&mut command);
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

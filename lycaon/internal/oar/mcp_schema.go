@@ -111,14 +111,16 @@ func rulesNeedMCPSchema(rules []*Rule) bool {
 	return false
 }
 
-// mcpResult is the mcp_result fact: the value an occurrence published, else
-// the binding's projected fields.
+// mcpResult is the mcp_result fact: scenario fixtures may supply it directly,
+// while production reads the binding's typed MCPFields.
 func mcpResult(gc *GuardContext) map[string]any {
 	if gc == nil {
 		return nil
 	}
-	if published, ok := gc.Published["mcp_result"].(map[string]any); ok {
-		return published
+	if gc.FromScenario {
+		if published, ok := gc.Published["mcp_result"].(map[string]any); ok {
+			return published
+		}
 	}
 	return gc.MCP.MCPFields
 }

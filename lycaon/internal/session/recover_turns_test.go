@@ -4,13 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/catalogview"
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -23,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
+	"gopkg.in/yaml.v3"
 )
 
 func TestRecoverOrphanedTurnsClearsStuckBusy(t *testing.T) {
@@ -234,29 +242,29 @@ func TestReviewGuidanceFollowsLiveVerdictGate(t *testing.T) {
 
 func TestListenPlanOffersStandardRungs(t *testing.T) {
 	t.Parallel()
-	broker := &ListenCheckpointBroker{}
-	card, err := broker.buildListenCard(t.Context(), tools.LocalListenAsk{
-		Command: "docker compose up", ToolName: "command", ProjectDir: "/tmp/proj",
-		Ports: []uint16{3000},
-	}, "child", "root", []uint16{3000})
+	broker := &LocalNetworkCheckpointBroker{}
+	card, err := broker.buildPortCard(t.Context(), localPortCardInput{
+		Command: "docker compose up", ToolName: "command", ProjectID: "proj-1", ProjectDir: "/tmp/proj",
+		ListenRequested: true, ListenPorts: []uint16{3000},
+	}, "child", "root")
 	if err != nil {
-		t.Fatalf("buildListenCard: %v", err)
+		t.Fatalf("buildPortCard: %v", err)
 	}
-	assertStandardPortRungs(t, card.Plan, hitl.ApprovalSubjectLocalListen)
+	assertStandardPortRungs(t, card.Plan, hitl.ApprovalSubjectLocalPort, hitl.LocalPort{Port: 3000, Listen: true})
 }
 
 func TestLoopbackPlanOffersStandardRungs(t *testing.T) {
 	t.Parallel()
-	broker := &LoopbackCheckpointBroker{}
-	card, err := broker.buildCard(t.Context(), tools.LoopbackConnectAsk{
-		Command: "curl localhost:8123", ToolName: "command", ProjectDir: "/tmp/proj",
-		Ports: []uint16{8123},
-	}, "root", "root", []uint16{8123})
-	testutil.FailErr(t, "buildCard", err)
-	assertStandardPortRungs(t, card.Plan, hitl.ApprovalSubjectLoopbackConnect)
+	broker := &LocalNetworkCheckpointBroker{}
+	card, err := broker.buildPortCard(t.Context(), localPortCardInput{
+		Command: "curl localhost:8123", ToolName: "command", ProjectID: "proj-1", ProjectDir: "/tmp/proj",
+		ConnectRequested: true, ConnectPorts: []uint16{8123},
+	}, "root", "root")
+	testutil.FailErr(t, "buildPortCard", err)
+	assertStandardPortRungs(t, card.Plan, hitl.ApprovalSubjectLocalPort, hitl.LocalPort{Port: 8123, Connect: true})
 }
 
-func assertStandardPortRungs(t *testing.T, plan *hitl.ApprovalPlan, kind hitl.ApprovalSubjectKind) {
+func assertStandardPortRungs(t *testing.T, plan *hitl.ApprovalPlan, kind hitl.ApprovalSubjectKind, wantPort hitl.LocalPort) {
 	t.Helper()
 	if plan == nil {
 		t.Fatal("plan is nil")
@@ -285,29 +293,25 @@ func assertStandardPortRungs(t *testing.T, plan *hitl.ApprovalPlan, kind hitl.Ap
 	if quietCount != 0 {
 		t.Fatalf("quiet options = %d want 0 when chat lease is enabled", quietCount)
 	}
-	if _, ok := seen[hitl.ApprovalRungOnce]; !ok {
-		t.Fatal("missing Allow once")
-	}
-	if _, ok := seen[hitl.ApprovalRungDay]; !ok {
-		t.Fatal("missing Allow for 1 day")
-	}
-	if _, ok := seen[hitl.ApprovalRungChat]; !ok {
-		t.Fatal("missing Allow for this chat")
-	}
-	// Local-network authority ends with the chat: the durable slot is present,
-	// disabled, and says so.
-	if project, ok := seen[hitl.ApprovalRungProject]; !ok || !project.Disabled || project.Note != hitl.NoteEndsWithChat {
-		t.Fatalf("durable slot = %+v, want disabled with the ends-with-chat note", project)
+	for _, rung := range []hitl.ApprovalOptionRung{hitl.ApprovalRungOnce, hitl.ApprovalRungDay, hitl.ApprovalRungChat, hitl.ApprovalRungProject, hitl.ApprovalRungDevice} {
+		if _, ok := seen[rung]; !ok {
+			t.Fatalf("missing rung %s", rung)
+		}
 	}
 	if plan.RecommendedOptionID != seen[hitl.ApprovalRungChat].ID {
 		t.Fatalf("face = %q, want the chat lease %q", plan.RecommendedOptionID, seen[hitl.ApprovalRungChat].ID)
 	}
-	for _, rung := range []hitl.ApprovalOptionRung{hitl.ApprovalRungDay, hitl.ApprovalRungChat} {
+	for _, rung := range []hitl.ApprovalOptionRung{hitl.ApprovalRungDay, hitl.ApprovalRungChat, hitl.ApprovalRungProject, hitl.ApprovalRungDevice} {
 		option := seen[rung]
-		for _, delta := range option.Authority {
-			if len(delta.ListenPorts) != 0 || len(delta.ConnectPorts) != 0 {
-				t.Fatalf("%s lease is port-narrowed: listen=%v connect=%v", rung, delta.ListenPorts, delta.ConnectPorts)
-			}
+		if len(option.Authority) != 1 {
+			t.Fatalf("%s authority count = %d, want 1", rung, len(option.Authority))
+		}
+		delta := option.Authority[0]
+		if delta.Kind != hitl.AuthorityGrant || delta.Grant == nil || delta.Grant.Predicate.LocalPort == nil {
+			t.Fatalf("%s delta = %+v, want grant with local_port", rung, delta)
+		}
+		if *delta.Grant.Predicate.LocalPort != wantPort {
+			t.Fatalf("%s local_port = %+v, want %+v", rung, *delta.Grant.Predicate.LocalPort, wantPort)
 		}
 	}
 }
@@ -315,16 +319,19 @@ func assertStandardPortRungs(t *testing.T, plan *hitl.ApprovalPlan, kind hitl.Ap
 func TestLocalNetworkPlanContinuesBothAxes(t *testing.T) {
 	t.Parallel()
 	broker := &LocalNetworkCheckpointBroker{}
-	card, err := broker.buildCard(t.Context(), tools.LocalNetworkAsk{
-		Command: "node server.js", ToolName: "command", ProjectDir: "/tmp/proj",
-		ListenPorts: []uint16{3000}, ConnectPorts: []uint16{3000},
+	card, err := broker.buildPortCard(t.Context(), localPortCardInput{
+		Command: "node server.js", ToolName: "command", ProjectID: "proj-1", ProjectDir: "/tmp/proj",
+		ListenRequested: true, ListenPorts: []uint16{3000}, ConnectRequested: true, ConnectPorts: []uint16{3000},
 	}, "root", "root")
-	testutil.FailErr(t, "buildCard", err)
+	testutil.FailErr(t, "buildPortCard", err)
 	if card.Decision == nil || card.Decision.Primary != api.GateCapabilityWidening {
 		t.Fatalf("primary = %v, want capability_widening", card.Decision)
 	}
 	plan := card.Plan
-	assertStandardPortRungs(t, plan, hitl.ApprovalSubjectActionSet)
+	assertStandardPortRungs(t, plan, hitl.ApprovalSubjectLocalPort, hitl.LocalPort{Port: 3000, Listen: true, Connect: true})
+	if len(plan.Subject.Targets) != 1 {
+		t.Fatalf("combined same-port targets = %d, want 1", len(plan.Subject.Targets))
+	}
 	for _, option := range plan.Options {
 		if option.Kind == hitl.ApprovalOptionQuiet {
 			continue
@@ -336,16 +343,18 @@ func TestLocalNetworkPlanContinuesBothAxes(t *testing.T) {
 }
 
 func TestListenPlanKeepsChatAuthorityOnChildSession(t *testing.T) {
-	broker := &ListenCheckpointBroker{}
-	card, err := broker.buildListenCard(t.Context(), tools.LocalListenAsk{ProjectDir: "/tmp/proj", Ports: []uint16{3000}}, "child", "root", []uint16{3000})
+	broker := &LocalNetworkCheckpointBroker{}
+	card, err := broker.buildPortCard(t.Context(), localPortCardInput{
+		ProjectDir: "/tmp/proj", ListenRequested: true, ListenPorts: []uint16{3000},
+	}, "child", "root")
 	testutil.FailErr(t, "build listen card", err)
 	if card.Action.Scope.RootSessionID != "root" || card.Action.ChatSession() != "root" || card.Action.Scope.SessionID != "child" {
 		t.Fatalf("action sessions = root %q chat %q child %q", card.Action.Scope.RootSessionID, card.Action.ChatSession(), card.Action.Scope.SessionID)
 	}
 	for _, option := range card.Plan.Options {
 		for _, delta := range option.Authority {
-			if delta.Kind == hitl.AuthorityLocalListenChat && delta.ChatSession() != "root" {
-				t.Fatalf("chat authority session = %q, want root", delta.ChatSession())
+			if delta.Kind == hitl.AuthorityGrant && delta.Grant != nil && delta.Grant.Scope == hitl.ApprovalGrantScopeChat && delta.Grant.ChatSessionID != "root" {
+				t.Fatalf("chat authority session = %q, want root", delta.Grant.ChatSessionID)
 			}
 		}
 	}
@@ -353,14 +362,29 @@ func TestListenPlanKeepsChatAuthorityOnChildSession(t *testing.T) {
 
 func TestListenDayGrantExpires(t *testing.T) {
 	t.Parallel()
+	approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "NewApprovalStoreAt", err)
+	gateStore := settings.NewRuleApprovalGate(approvalStore, settings.Sources{}).(*settings.RuleApprovalGate)
 	rt := approvalstate.NewSandboxPortGrantRuntime()
+	rt.SetPortGrantsSource(gateStore.PortGrants, approvalstate.PortDirectionListen)
+
 	past := time.Now().UTC().Add(-time.Second)
-	rt.GrantChat("chat", []uint16{8000}, "grant_day", "cp1", &past)
+	_, err = gateStore.ApplyGrant(hitl.ApprovalGrant{
+		ID: "grant_day", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8000 (listen)", LocalPort: &hitl.LocalPort{Port: 8000, Listen: true}},
+		Title:     hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000", ExpiresAt: &past,
+	})
+	testutil.FailErr(t, "ApplyGrant expired", err)
 	if granted, _ := rt.SessionPorts("chat"); granted {
 		t.Fatal("expired day grant still authorizes")
 	}
 	future := time.Now().UTC().Add(time.Hour)
-	rt.GrantChat("chat", []uint16{8000}, "grant_live", "cp2", &future)
+	_, err = gateStore.ApplyGrant(hitl.ApprovalGrant{
+		ID: "grant_live", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8000 (listen)", LocalPort: &hitl.LocalPort{Port: 8000, Listen: true}},
+		Title:     hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000", ExpiresAt: &future,
+	})
+	testutil.FailErr(t, "ApplyGrant live", err)
 	granted, ports := rt.SessionPorts("chat")
 	if !granted || len(ports) != 1 || ports[0] != 8000 {
 		t.Fatalf("live day grant: granted=%v ports=%v", granted, ports)
@@ -444,4 +468,105 @@ func TestReconcileToolResultsProjectsSettledRefusals(t *testing.T) {
 	if got.Invocation == nil || got.Invocation.Failure == nil || got.Invocation.Failure.Code != "TEST_REFUSAL" {
 		t.Fatalf("result lost its refusal code: %+v", got.Invocation)
 	}
+}
+
+const packOnlyCode = "ACME_HOUSE_DENIED"
+
+// A refusal code only an installed pack declares survives the receipt store:
+// the recovered tool result raises the pack's code, resolved against the
+// session's catalog, with the visibility the pack's row declares.
+func TestReconcileKeepsAPackOnlyRefusalCode(t *testing.T) {
+	ctx := context.Background()
+	database := testdbfixture.Open(t, "reconcile-pack-code.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	sqlStore := store.NewSQL(database)
+	mgr := NewHost(sqlStore, Models{Limits: settings.DefaultSessionLimits()}, nil)
+	recorder := invocation.NewSQLRecorder(database)
+	mgr.SetInvocationRecorder(recorder)
+	root := configlayout.FindModuleRoot()
+	surfaces, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "surfaces.yaml"))
+	testutil.FailErr(t, "surfaces", err)
+	stock, err := extpacks.DiscoverStockContent()
+	testutil.FailErr(t, "stock packs", err)
+	desired := extpacks.EmptyDesired()
+	desired.Packs = []extpacks.DesiredPack{{ID: "acme/house"}}
+	boot := extpacks.Resolve(ctx, extpacks.ResolveInput{Packs: append(stock, packWithPolicy(t)), Desired: desired})
+	mgr.SetEffectiveCatalogDeps(root, boot, surfaces)
+	mgr.Catalog.SetCatalogViewCache(catalogview.NewCache(root, slog.Default()))
+	if _, stockCode := policycode.Resolve(packOnlyCode); stockCode {
+		t.Fatalf("%s is a stock code; the case needs a pack-only code", packOnlyCode)
+	}
+	declared, ok := mgr.Catalog.PolicyCode(ctx, "", packOnlyCode)
+	if !ok {
+		t.Fatalf("the device catalog does not declare %s", packOnlyCode)
+	}
+
+	sess, err := sqlStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "Create", err)
+	contract, ok := toolcontract.Lookup("command")
+	if !ok {
+		t.Fatal("command contract is not declared")
+	}
+	testutil.FailErr(t, "append call", sqlStore.Transcript.AppendMessages(ctx, sess.ID, api.Message{
+		ID: "asst", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "call", Name: "command"}},
+	}))
+	rec, err := recorder.Begin(ctx, invocation.Start{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: sess.ID,
+		AssistantMessageID: "asst", ToolCallID: "call", ToolName: "command",
+		Args: map[string]any{}, Contract: contract,
+	})
+	testutil.FailErr(t, "begin receipt", err)
+	_, err = recorder.Settle(ctx, rec.ID, invocation.Settlement{
+		Status: api.InvocationStatusRejected, EvidenceKind: "rejection",
+		Failure: &api.InvocationFailure{Code: declared.String(), Class: "policy"},
+	})
+	testutil.FailErr(t, "settle receipt", err)
+
+	testutil.FailErr(t, "reconcile", mgr.Stops.Recovery.ReconcileToolResults(ctx, sess.ID))
+
+	msgs, err := sqlStore.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "GetMessages", err)
+	var got *api.ToolResult
+	for _, msg := range msgs {
+		if msg.ToolResult != nil && msg.ToolResult.ToolCallID == "call" {
+			got = msg.ToolResult
+		}
+	}
+	if got == nil || got.Outcome != api.ToolResultOutcomeRejected {
+		t.Fatalf("recovered result = %+v", got)
+	}
+	if len(got.Codes) != 1 || got.Codes[0] != packOnlyCode || got.UiVisibility != declared.UIVisibility() {
+		t.Fatalf("recovered result raises %v at %s, want %s at %s", got.Codes, got.UiVisibility, packOnlyCode, declared.UIVisibility())
+	}
+}
+
+func packWithPolicy(t *testing.T) extpacks.PackContent {
+	t.Helper()
+	packRoot := filepath.Join(t.TempDir(), "acme-house")
+	manifest := extpacks.Manifest{
+		ID:            "acme/house",
+		Name:          "house",
+		Compatibility: extpacks.ManifestCompatibility{ExtensionAPI: "^1.0.0"},
+		Dependencies:  map[string]extpacks.DependencyRequest{"painted-wolf/platform": {Version: "*"}},
+	}
+	data, err := yaml.Marshal(manifest)
+	testutil.FailErr(t, "marshal manifest", err)
+	testutil.FailErr(t, "mkdir policy", os.MkdirAll(filepath.Join(packRoot, "policy"), 0o755))
+	testutil.FailErr(t, "write manifest", os.WriteFile(filepath.Join(packRoot, "extension.yaml"), data, 0o644))
+	policy := `spec_version: "1.0"
+id: ` + packOnlyCode + `
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "` + packOnlyCode + `"
+effect: block
+x-paintedwolf-category: recoverable
+message: A house rule refused this call
+what: A house rule refused this call.
+`
+	testutil.FailErr(t, "write policy", os.WriteFile(filepath.Join(packRoot, "policy", packOnlyCode+".yaml"), []byte(policy), 0o644))
+	pack, err := extpacks.InventoryPack(extpacks.Pack{ID: manifest.ID, Root: extpacks.OnDisk(packRoot)}, manifest)
+	testutil.FailErr(t, "inventory pack", err)
+	return pack
 }

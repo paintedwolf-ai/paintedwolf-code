@@ -10,6 +10,7 @@ type InvocationFacts struct {
 	CapabilityContract              *toolcontract.ToolCapabilitySnapshot
 	Tool                            string
 	ToolArgs                        map[string]any
+	NativeOperation                 string
 	PatternParseOK                  bool
 	ArgValidationErrors             []string
 	ArgValidationReason             string
@@ -185,11 +186,11 @@ type RefusalsFacts struct {
 	UnsandboxedRefusals        []string
 }
 
-// publishCapabilityFamilies counts the capability families the sandbox
+// capabilityFamilyCount counts the capability families the sandbox
 // refused on this call: read grants, write grants, the credential store,
 // unsandboxed execution, ports, signals, and sockets. Each family has its own
 // capability request.
-func (r RefusalsFacts) publishCapabilityFamilies(out map[string]any) {
+func (r RefusalsFacts) capabilityFamilyCount() int64 {
 	var n int64
 	for _, refused := range []bool{
 		len(r.RefusedReadGrants) > 0,
@@ -204,7 +205,7 @@ func (r RefusalsFacts) publishCapabilityFamilies(out map[string]any) {
 			n++
 		}
 	}
-	out["refused_capability_families"] = n
+	return n
 }
 
 type SourceFacts struct {
@@ -299,12 +300,32 @@ type CountersFacts struct {
 	DeferredUnactivated int64
 }
 
+// CredentialFacts holds typed credential-candidate observations captured at
+// credential.assignment occurrences.
+type CredentialFacts struct {
+	Assignment              string
+	Listed                  bool
+	CredentialLength        int64
+	CredentialDistinctWords int64
+	CredentialLongestRun    int64
+	CredentialRunClasses    int64
+	CredentialFingerprint   string
+	CredentialHarvested     bool
+	CredentialIgnored       bool
+}
+
+type lazyObservation struct {
+	sourceSymbol string
+	value        any
+}
+
 type providerState struct {
 	mu                sync.Mutex
 	providers         map[string]FactProvider
 	computed          map[string]bool
 	providerRunning   map[string]chan struct{}
 	providerErrors    map[string]error
+	observations      map[string]lazyObservation
 	mcpSchemaComputed bool
 	mcpSchemaError    error
 }

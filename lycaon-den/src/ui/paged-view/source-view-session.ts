@@ -9,7 +9,7 @@ import { PagedViewController, type FrameLimits } from "./controller.ts";
 type Kind = SourceView["kind"];
 export type ViewOf<K extends Kind> = Extract<SourceView, { kind: K }>;
 export type FrameOf<K extends Kind> = Extract<SourceViewFrame, { kind: K }>;
-const eventListeners = new Map<string, Set<() => void>>();
+const eventListeners = new Map<string, Set<(event: SourceViewEvent) => void>>();
 const projectListeners = new Map<string, Set<() => void>>();
 const chatViews = new Map<string, Set<{ close(): Promise<void> }>>();
 /** An attached view reads itself this often so the host keeps its lease. */
@@ -43,7 +43,7 @@ export function endSourceViewsForChat(sessionId: string): void {
 
 /** Notifications refresh requested state without changing displayed coordinates. */
 export function receiveSourceViewEvent(event: SourceViewEvent): void {
-  for (const listener of eventListeners.get(event.view_id) ?? []) listener();
+  for (const listener of eventListeners.get(event.view_id) ?? []) listener(event);
 }
 
 /** Reconnects refresh every retained view for the project. */
@@ -82,6 +82,7 @@ export class SourceViewSession<K extends Kind> {
    * when the view is next attached.
    */
   private dirty = true;
+  private pendingComparisonEvent?: SourceViewEvent;
   private timer?: ReturnType<typeof setTimeout>;
   private refreshDue = 0;
   private subscribedId?: string;
@@ -90,9 +91,30 @@ export class SourceViewSession<K extends Kind> {
   private presentedFrames: readonly FrameOf<K>[] = [];
   private readonly invalidated = () => {
     if (this.errorValue) return;
+    this.pendingComparisonEvent = undefined;
     this.dirty = true;
     if (this.value) traceSourceViewState(this.value, "invalidated");
     this.scheduleRefresh();
+  };
+  private readonly receiveEvent = (event: SourceViewEvent) => {
+    // A ready comparison already holds the revision its creation event echoes.
+    const current = this.value;
+    if (
+      event.kind === "comparison" &&
+      !event.invalidated &&
+      !this.mutating &&
+      !this.pendingAcceptance &&
+      current?.state === "ready" &&
+      current.id === event.view_id &&
+      current.intent_revision === event.intent_revision &&
+      current.projection_revision === event.projection_revision
+    ) {
+      return;
+    }
+    this.invalidated();
+    if (event.kind === "comparison" && !event.invalidated) {
+      this.pendingComparisonEvent = event;
+    }
   };
 
   constructor(readonly client: SourceViewsClient, readonly projectId: string,
@@ -590,15 +612,31 @@ export class SourceViewSession<K extends Kind> {
 
   protected install(state: SourceView): ViewOf<K> {
     const checked = this.checkedState(state);
+    const finishedPreparation = this.value?.state === "preparing" && checked.state === "ready";
     this.summaryVersion++;
     this.value = checked;
+    const pending = this.pendingComparisonEvent;
+    const satisfiedEvent = pending &&
+      checked.kind === "comparison" &&
+      checked.state === "ready" &&
+      checked.id === pending.view_id &&
+      checked.intent_revision === pending.intent_revision &&
+      checked.projection_revision === pending.projection_revision;
+    if (satisfiedEvent) {
+      this.dirty = false;
+      this.pendingComparisonEvent = undefined;
+    }
+    if (satisfiedEvent || (finishedPreparation && !this.dirty)) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
     traceSourceViewState(checked, "installed");
     this.errorValue = undefined;
     if (this.subscribedId !== state.id) {
       this.unsubscribeEvents();
       let listeners = eventListeners.get(state.id);
       if (!listeners) { listeners = new Set(); eventListeners.set(state.id, listeners); }
-      listeners.add(this.invalidated); this.subscribedId = state.id;
+      listeners.add(this.receiveEvent); this.subscribedId = state.id;
       let project = projectListeners.get(this.projectId);
       if (!project) { project = new Set(); projectListeners.set(this.projectId, project); }
       project.add(this.invalidated);
@@ -610,7 +648,7 @@ export class SourceViewSession<K extends Kind> {
   private unsubscribeEvents(): void {
     if (!this.subscribedId) return;
     const listeners = eventListeners.get(this.subscribedId);
-    listeners?.delete(this.invalidated);
+    listeners?.delete(this.receiveEvent);
     if (!listeners?.size) eventListeners.delete(this.subscribedId);
     this.subscribedId = undefined;
     const project = projectListeners.get(this.projectId);

@@ -13,7 +13,7 @@ import (
 func TestWriteRootsForBoundaryMatchesBuildSeatbeltProfile(t *testing.T) {
 	proj := t.TempDir()
 	t.Setenv("LYCAON_SANDBOX_WRITE_ROOTS", "/opt/customcache-1451")
-	roots, err := confine.WriteRootsForBoundary("", []string{proj}, nil, "")
+	roots, err := confine.WriteRootsForBoundary([]string{proj}, nil, "")
 	testutil.FailErr(t, "admit write roots", err)
 	profile, err := confine.BuildSeatbeltProfile(confine.Confinement{Roots: []string{proj}})
 	testutil.FailErr(t, "BuildSeatbeltProfile", err)
@@ -29,7 +29,7 @@ func TestWriteRootsForBoundaryMatchesBuildSeatbeltProfile(t *testing.T) {
 func TestPathWithinRootsSymlinkParity(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", "/opt/paintedwolf-fixture-state")
 	proj := t.TempDir()
-	roots, err := confine.WriteRootsForBoundary("", []string{proj}, nil, "")
+	roots, err := confine.WriteRootsForBoundary([]string{proj}, nil, "")
 	testutil.FailErr(t, "admit write roots", err)
 	tmpProbe := filepath.Join(os.TempDir(), "lycaon-1451-probe")
 	if confine.PathWithinRoots(tmpProbe, roots) {

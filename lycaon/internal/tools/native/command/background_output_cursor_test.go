@@ -13,12 +13,13 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func loadCommandOutputSchemas(t *testing.T) (rawSchema, projectedSchema map[string]any) {
@@ -172,7 +173,7 @@ func TestCommandOutputLargeOffsetRetainsExactPrecision(t *testing.T) {
 			Running: true,
 		}, ""),
 	}
-	priorBytes, err := surveyjson.Marshal(priorPayload)
+	priorBytes, err := literaljson.Marshal(priorPayload)
 	testutil.FailErr(t, "encode large-offset command_output payload", err)
 
 	var priorDecoded map[string]any
@@ -235,7 +236,7 @@ func TestCommandOutputRejectsInvalidCursorsLocally(t *testing.T) {
 	for _, bad := range []any{-1, 1.5, "", "abc", "-5", "01", " 5"} {
 		args := map[string]any{"handle": handle, "cursor": bad}
 		reject := tools.ValidateCallArguments("command_output", args, projectedSchema, tctx)
-		if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+		if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 			t.Fatalf("ValidateCallArguments(%#v) = %#v, want TOOL_ARGS_INVALID", bad, reject)
 		}
 	}
@@ -244,7 +245,7 @@ func TestCommandOutputRejectsInvalidCursorsLocally(t *testing.T) {
 	for _, bad := range []any{-1, 1.5, "", "abc", "-5", "01", "9999999999999999999", true} {
 		_, runErr := outputTool.Run(t.Context(), map[string]any{"handle": handle, "cursor": bad}, tctx)
 		var reject *toolrejection.ToolReject
-		if !errors.As(runErr, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+		if !errors.As(runErr, &reject) || reject.Code != policycode.ToolArgsInvalid {
 			t.Fatalf("Run(%#v) err = %v, want TOOL_ARGS_INVALID ToolReject", bad, runErr)
 		}
 	}

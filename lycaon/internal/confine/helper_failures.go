@@ -59,6 +59,12 @@ const (
 	CommandNotFoundExit = 127
 )
 
+// HelperFailureLine is the one line the helper writes for err before exiting;
+// ReportsExecDenied and ReportsCommandNotFound parse it.
+func HelperFailureLine(err error) string {
+	return HelperStderrPrefix + err.Error() + "\n"
+}
+
 // CommandNotFoundError is returned when the confine helper cannot resolve argv0 on PATH
 // before applying the sandbox.
 type CommandNotFoundError struct {

@@ -25,18 +25,18 @@ func TestNewGuardPipelineWiresLoaderDetectors(t *testing.T) {
 	l.SetDetectors(reg)
 	rule := &Rule{
 		ID: "DET", Kind: KindDetector, Anchor: AnchorToolPreInvoke,
-		Effect: EffectWarn, Enforcement: "enforce", OnError: "fail_open",
+		Effect: oarcore.EffectWarn, Enforcement: "enforce", OnError: "fail_open",
 		Detector: &DetectorRef{Ref: "detector://error"},
 	}
 	later := &Rule{
 		ID: "LATER", Kind: KindPolicy, Anchor: AnchorToolPreInvoke,
-		When: "true", Effect: EffectWarn, Enforcement: "enforce",
+		When: "true", Effect: oarcore.EffectWarn, Enforcement: "enforce",
 	}
 	p := NewGuardPipeline(NewRuleSet([]*Rule{rule, later}), l, NewCounterStore())
 	p.EnableAnchor(AnchorToolPreInvoke)
 	res, err := p.EvaluateBlock(context.Background(), AnchorToolPreInvoke, NewGuardContext())
 	testutil.FailErr(t, "eval", err)
-	if res.Decision == nil || res.Decision.Code != "LATER" {
+	if res.Decision == nil || res.Decision.Rule != "LATER" {
 		t.Fatalf("decision = %+v, want LATER after fail_open detector", res.Decision)
 	}
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
@@ -15,7 +16,7 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 	w := f.createWorker(t, "create-long", workerrecords.WorkerSpec{
 		Name:           "long-runner",
 		ChildSessionID: "child-long",
-		Brief:          "Maintain parser invariants",
+		Charter:        api.WorkerTaskCharter{Goal: "Maintain parser invariants"},
 		BlueprintPath:  "plans/parser.md",
 		WorkflowWorkID: "work-parser",
 	})

@@ -20,8 +20,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const WorkerSummaryTooLongCode = "WORKER_SUMMARY_TOO_LONG"
-
 type WorkerSummaryFinalizeOpts struct {
 	hostTurns HostTurnRunner
 	// WorkerJobID scopes every transcript read.
@@ -178,12 +176,12 @@ func FinalizeWorkerSummaryForCanceled(
 }
 
 func canceledWorkerOutcome(outcome WorkerSummaryOutcome, reason string) WorkerSummaryOutcome {
-	outcome.Status = "partial"
+	outcome.Status = string(api.WorkerSummaryStatusPartial)
 	if outcome.Report.DeclaredLegStatus == "" {
 		outcome.Report.DeclaredLegStatus = outcome.Report.LegStatus
 	}
-	if outcome.Report.LegStatus == "" || outcome.Report.LegStatus == "complete" {
-		outcome.Report.LegStatus = "partial"
+	if outcome.Report.LegStatus == "" || outcome.Report.LegStatus == workercompletion.LegStatusComplete {
+		outcome.Report.LegStatus = workercompletion.LegStatusPartial
 	}
 	outcome.Report.RemainingRisk = AppendRemainingRisk(outcome.Report.RemainingRisk, reason)
 	return outcome
@@ -218,9 +216,9 @@ func acceptedWorkerOutcome(accepted *api.WorkerReportAcceptance) WorkerSummaryOu
 
 func StateFromLegStatus(status string) string {
 	switch strings.TrimSpace(strings.ToLower(status)) {
-	case "complete":
+	case workercompletion.LegStatusComplete:
 		return string(api.WorkerSummaryStatusComplete)
-	case "partial", "blocked":
+	case workercompletion.LegStatusPartial, workercompletion.LegStatusBlocked:
 		return string(api.WorkerSummaryStatusPartial)
 	default:
 		return ""
@@ -245,7 +243,7 @@ func missingReportOutcome(ctx context.Context, childSessionID, agentType string,
 	}
 	return WorkerSummaryOutcome{
 		Status:         string(api.WorkerSummaryStatusFailed),
-		HintCode:       evaluated.HintCode,
+		HintCode:       evaluated.HintCode.String(),
 		PolicyFeedback: evaluated.PolicyFeedback(),
 		Grounding:      &evaluated.Grounding,
 		Provenance:     provenance,

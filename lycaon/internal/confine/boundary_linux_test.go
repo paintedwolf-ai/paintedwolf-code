@@ -59,6 +59,28 @@ func TestCompileFilesystemPlanMasksDenialsInsideGrants(t *testing.T) {
 	}
 }
 
+// A literal write grant names one entry: a file becomes a file rule, and a
+// folder opens nothing beneath it, while a subtree grant opens the folder.
+func TestCompileFilesystemPlanLiteralWriteNamesOneEntry(t *testing.T) {
+	base := t.TempDir()
+	file := filepath.Join(base, "notes.txt")
+	testutil.FailErr(t, "create file", os.WriteFile(file, nil, 0o600))
+	folder := filepath.Join(base, "exact")
+	tree := filepath.Join(base, "tree")
+	for _, dir := range []string{folder, tree} {
+		testutil.FailErr(t, "mkdir", os.Mkdir(dir, 0o700))
+	}
+	var rules FilesystemRules
+	rules.add(fsRule{op: opWrite, allow: true, matches: literalMatches([]string{file, folder}, "")})
+	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches([]string{tree}, "")})
+	fs, err := compileFilesystemPlan(rules)
+	testutil.FailErr(t, "compile", err)
+	want := linuxsandbox.Filesystem{WriteRoots: []string{tree}, WriteFiles: []string{file}}
+	if got := sortedPlan(fs); !reflect.DeepEqual(got, want) {
+		t.Fatalf("plan = %+v\nwant %+v", got, want)
+	}
+}
+
 // A later grant for a masked path lifts the mask instead of restoring beneath it.
 func TestCompileFilesystemPlanLiftsMaskForLaterGrant(t *testing.T) {
 	proj := t.TempDir()

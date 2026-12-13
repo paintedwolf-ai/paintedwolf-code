@@ -23,9 +23,9 @@ func (m *Service) BeforeTool(
 	args map[string]any,
 ) (string, bool, error) {
 	var identity workeradmission.TaskIdentity
-	if tool == "task" && sess != nil && surface.IsCoordinatorParent(sess) {
+	if tool == "task" && sess != nil {
 		var err error
-		identity, err = m.resolveTaskIdentity(ctx, sess, args)
+		identity, err = m.taskIdentities.Resolve(ctx, sess.ID, args)
 		if err != nil {
 			return "", false, err
 		}
@@ -64,7 +64,7 @@ func (m *Service) BeforeTool(
 		guard.ObserveCoordinatorSynthesisWrapupTool(surfaceID, tool, tools.ToolOffered(ctx, tool), gc)
 		guard.ObserveVerifyCommandUndeclared(tool, declaredVerify, args, gc)
 		guard.ObserveProgressReconcileOnSynthesis(surfaceID, currentProgress, args, gc)
-		return workeradmission.ObserveCoordinatorTaskInFlight(ctx, guardDeps, sess, tool, identity, gc)
+		return workeradmission.ObserveTaskDispatch(ctx, guardDeps, sess, identity, gc)
 	}); skip || err != nil {
 		if reject != nil {
 			return "", false, reject

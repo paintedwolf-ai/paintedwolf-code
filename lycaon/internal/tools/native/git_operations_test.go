@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/git"
@@ -74,7 +75,7 @@ func TestGitMutationAdmitsRootBeforePathlessOrDotOperations(t *testing.T) {
 		tc := nativefixture.Context(t.TempDir())
 		tc.Source.Roots = nil
 		_, err := (GitMutations{Git: partialOperationGit{}, Boundary: nativefixture.Boundary(t)}).Operate(t.Context(), tc, git.OperationRequest{Kind: "merge", Paths: paths})
-		if rejection := toolrejection.AsToolReject(err); rejection == nil || rejection.Code != "PROJECT_HAS_NO_ROOTS" {
+		if rejection := toolrejection.AsToolReject(err); rejection == nil || rejection.Code != policycode.ProjectHasNoRoots {
 			t.Fatalf("paths %v root admission = %v", paths, err)
 		}
 	}
@@ -120,7 +121,7 @@ func setupAdapterWorkerView(t *testing.T, trunkDir, adapter string) (*privategit
 	testutil.FailErr(t, "seed wtDoubleDir README.md", os.WriteFile(filepath.Join(wtDoubleDir, "README.md"), readmeBytes, 0o644))
 	testutil.FailErr(t, "MountedClaimWithBinding", mgr.MountedClaimWithBinding(privategit.MountedViewBinding{
 		ViewID: viewID, WorkerID: workerID, RootID: "primary",
-		TrunkDir: trunkDir, MountPath: wtDoubleDir, AdapterID: adapter,
+		TrunkDir: trunkDir, MountPath: wtDoubleDir, Mounted: true,
 		Core: core, MountID: "unit-mount-" + adapter, Active: true,
 	}))
 	wtDir, finish, _, err := privategit.PrepareManagerViewOperation(t.Context(), mgr, trunkDir, workerID)
@@ -214,7 +215,7 @@ func TestWorkerGitRejectsUnbranchedWriteLegAndBlocksNativeGitInternalsWrite(t *t
 		t.Helper()
 		_, opErr := GitMutations{Git: git.NewManager(), Boundary: nativefixture.Boundary(t), PrivateGit: mgr}.Operate(t.Context(), tc, git.OperationRequest{Kind: "checkout", Branch: "main"})
 		var reject *toolrejection.ToolReject
-		if !errors.As(opErr, &reject) || reject.Code != "GIT_OPERATION_PRECONDITION" {
+		if !errors.As(opErr, &reject) || reject.Code != policycode.GitOperationPrecondition {
 			t.Fatalf("%s: expected GIT_OPERATION_PRECONDITION, got %v", name, opErr)
 		}
 	}

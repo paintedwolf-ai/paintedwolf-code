@@ -18,6 +18,7 @@ const baseBoard = {
 describe("reconcileWorkersFromBoard", () => {
   const row = (id: string, extra: Partial<WorkerTask> = {}): WorkerTask => ({
     id,
+    label: "implementer",
     agent_type: "implementer",
     status: "complete",
     created_at: "t",

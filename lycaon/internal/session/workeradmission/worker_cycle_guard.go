@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
@@ -23,27 +24,25 @@ type WorkerCycleGuardDeps struct {
 	RepoKnownEmpty func(ctx context.Context, workspacePath string) bool
 }
 
-// ObserveCoordinatorTaskInFlight publishes coordinator task guard facts.
-func ObserveCoordinatorTaskInFlight(
+// ObserveTaskDispatch publishes the requested worker's guard facts for any
+// session that calls task, so the policy never judges the caller's own profile.
+func ObserveTaskDispatch(
 	ctx context.Context,
 	deps WorkerCycleGuardDeps,
 	sess *api.Session,
-	toolName string,
 	identity TaskIdentity,
 	gc *oar.GuardContext,
 ) error {
-	if gc == nil || strings.TrimSpace(strings.ToLower(toolName)) != "task" || sess == nil || !surface.IsCoordinatorParent(sess) {
+	if gc == nil || sess == nil || gc.Invocation.Tool != "task" {
 		return nil
 	}
-	gc.Invocation.Tool = "task"
-	gc.DeriveToolClassFacts()
-	if deps.PhaseGuardState != nil {
+	if deps.PhaseGuardState != nil && surface.IsCoordinatorParent(sess) {
 		state := deps.PhaseGuardState(ctx, sess.ID)
 		if state.PhaseObligationPending {
 			gc.Session.Phase = state.Phase
 			gc.Workflow.PhaseObligationPending = true
 			gc.Workflow.PhaseObligationKinds = strings.Join(state.PendingObligationKinds, ", ")
-			gc.PutRejectData("WORKFLOW_OBLIGATION_PENDING", map[string]any{
+			gc.PutRejectData(policycode.WorkflowObligationPending.String(), map[string]any{
 				"phase":                  state.Phase,
 				"phase_obligation_kinds": gc.Workflow.PhaseObligationKinds,
 			})
@@ -60,7 +59,7 @@ func ObserveCoordinatorTaskInFlight(
 		return nil
 	}
 	if gc.Grounding.RepoKnownEmpty && !gc.Workers.ProfileMutationCapable && gc.Grounding.ProfileSurveysProjectTree {
-		observeCoordinatorTaskScope(gc, RepoEmptyReadOnlyWorkerCode, scope, nil, caps, agentType, "")
+		observeCoordinatorTaskScope(gc, policycode.RepoEmptyReadOnlyWorker.String(), scope, nil, caps, agentType, "")
 		return nil
 	}
 	if rejection, vErr := ValidateStackedBase(ctx, deps.Workers, sess.ID, sess.WorkspacePath, scope); vErr != nil {
@@ -93,7 +92,7 @@ func ObserveCoordinatorTaskInFlight(
 	if !gc.Workers.WorkerSpawnBlocked {
 		return nil
 	}
-	observeCoordinatorTaskScope(gc, CoordinatorWorkerInFlightCode, scope, active, caps, agentType, "")
+	observeCoordinatorTaskScope(gc, policycode.CoordinatorWorkerInFlight.String(), scope, active, caps, agentType, "")
 	return nil
 }
 
@@ -133,10 +132,10 @@ func publishOverlayBaseFacts(gc *oar.GuardContext, scope api.TaskScope, code str
 	case "":
 		gc.Workers.BaseOverlayResolves = gc.Workers.BaseOverlayID != ""
 		gc.Workers.BaseOverlayPending = gc.Workers.BaseOverlayID != ""
-	case OverlayBaseMissingCode:
+	case policycode.OverlayBaseMissing.String():
 		gc.Workers.BaseOverlayResolves = false
 		gc.Workers.BaseOverlayPending = false
-	case OverlayBaseNotPendingCode:
+	case policycode.OverlayBaseNotPending.String():
 		gc.Workers.BaseOverlayResolves = true
 		gc.Workers.BaseOverlayPending = false
 	}
@@ -165,7 +164,7 @@ func observeCoordinatorTaskScope(
 		gc.Workers.ActiveWorkerCount = int64(len(active))
 		gc.Workers.WorkersIdle = len(active) == 0
 	}
-	if code == CoordinatorWorkerInFlightCode {
+	if code == policycode.CoordinatorWorkerInFlight.String() {
 		data["max_workers"] = caps.MaxTotal
 		data["active_read_count"] = gc.Workers.ActiveReadCount
 		data["active_write_count"] = gc.Workers.ActiveWriteCount

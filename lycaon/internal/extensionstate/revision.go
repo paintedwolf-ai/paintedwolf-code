@@ -1,6 +1,7 @@
 package extensionstate
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -67,8 +68,8 @@ func readStateSnapshot(projectDir string) (stateSnapshot, error) {
 }
 
 // takeStateSnapshot reads under the intent locks for a consistent view.
-func takeStateSnapshot(projectDir string) (stateSnapshot, error) {
-	release, err := extpacks.AcquireIntentLocks([]string{projectDir})
+func takeStateSnapshot(ctx context.Context, projectDir string) (stateSnapshot, error) {
+	release, err := extpacks.AcquireIntentLocks(ctx, []string{projectDir})
 	if err != nil {
 		return stateSnapshot{}, err
 	}

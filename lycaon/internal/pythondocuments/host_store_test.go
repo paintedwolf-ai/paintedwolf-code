@@ -521,3 +521,39 @@ func TestHostDocumentStoreListDirSymlinks(t *testing.T) {
 		}
 	}
 }
+
+func TestHostDocumentStoreMapsPathKindErrorsByErrno(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "create file", os.WriteFile(filepath.Join(root, "file.txt"), []byte("x"), 0o644))
+	testutil.FailErr(t, "create directory", os.Mkdir(filepath.Join(root, "dir"), 0o755))
+	store := NewHostDocumentStore([]HostRootConfig{{ID: "workspace", Dir: root}}, nil, nil)
+	target := func(rel string) pythonruntime.CanonicalTarget {
+		return pythonruntime.CanonicalTarget{RootID: "workspace", RelPath: rel}
+	}
+
+	if _, errno := store.ListDir(t.Context(), target("file.txt")); errno != pythonruntime.ErrnoENOTDIR {
+		t.Fatalf("list a file as a directory: errno %v, want ENOTDIR", errno)
+	}
+	if _, errno := store.ReadDocument(t.Context(), target("file.txt/child")); errno != pythonruntime.ErrnoENOTDIR {
+		t.Fatalf("read below a file: errno %v, want ENOTDIR", errno)
+	}
+
+	_, fileAsDir := os.ReadDir(filepath.Join(root, "file.txt", "child"))
+	_, dirAsFile := os.ReadFile(filepath.Join(root, "dir"))
+	for _, tc := range []struct {
+		err  error
+		want pythonruntime.Errno
+	}{
+		{fileAsDir, pythonruntime.ErrnoENOTDIR},
+		{dirAsFile, pythonruntime.ErrnoEISDIR},
+		{errors.New(fileAsDir.Error()), pythonruntime.ErrnoEIO},
+		{errors.New(dirAsFile.Error()), pythonruntime.ErrnoEIO},
+	} {
+		editor := newTestEditorBridge(root)
+		editor.captureErr = fmt.Errorf("capture draft: %w", tc.err)
+		withEditor := NewHostDocumentStore([]HostRootConfig{{ID: "workspace", Dir: root}}, editor, nil)
+		if _, errno := withEditor.ReadDocument(t.Context(), target("file.txt")); errno != tc.want {
+			t.Fatalf("editor capture error %v: errno %v, want %v", tc.err, errno, tc.want)
+		}
+	}
+}

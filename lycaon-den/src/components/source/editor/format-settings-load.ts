@@ -6,6 +6,7 @@ import { setFilesBufferFormatSettings } from "../../../files/documents/project-f
 import { projectFilesState, type FileBuffer } from "../../../files/documents/files-buffer-state.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../../../files/source/files-checkout-scope.ts";
 import type { FileBufferKey } from "../../../files/components/project-files-model.ts";
+import { recoverPickRefusal } from "../../git/git-worktree-inspection.ts";
 
 const refreshGeneration = new Map<string, number>();
 
@@ -23,9 +24,9 @@ type Resolution = { ok: true; sources: FormatSources } | { ok: false };
 /** A failed resolution is reported, not read as "nothing declared". */
 async function resolveFormatSettings(args: ResolveArgs): Promise<Resolution> {
   try {
-    const resolved = args.worktreeId
-      ? await args.client.getProjectSourceFormatSettings(args.projectId, args.path, args.rootId, args.sessionId, args.worktreeId)
-      : await args.client.getProjectSourceFormatSettings(args.projectId, args.path, args.rootId, args.sessionId);
+    const resolved = await recoverPickRefusal("read", { projectId: args.projectId, worktreeIds: args.worktreeId }, (wt) => wt
+      ? args.client.getProjectSourceFormatSettings(args.projectId, args.path, args.rootId, args.sessionId, wt)
+      : args.client.getProjectSourceFormatSettings(args.projectId, args.path, args.rootId, args.sessionId));
     rememberFormatConfigNames(args.projectId, resolved.config_names);
     return { ok: true, sources: resolved.sources };
   } catch {

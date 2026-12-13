@@ -13,7 +13,9 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browserengine"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Timeline recording bounds.
@@ -51,15 +53,15 @@ func (o RecordOpts) tail() time.Duration {
 // ValidateRecordOpts checks recording options before a drive starts.
 func ValidateRecordOpts(o RecordOpts) error {
 	if len(o.Watch) > MaxRecordWatch {
-		return browserengine.Reject("CAPTURE_RECORD_INVALID", map[string]any{"reason": "too_many_watch_selectors", "count": len(o.Watch), "max": MaxRecordWatch})
+		return browserengine.Reject(policycode.CaptureRecordInvalid, map[string]any{"reason": "too_many_watch_selectors", "count": len(o.Watch), "max": MaxRecordWatch})
 	}
 	for _, sel := range o.Watch {
 		if strings.TrimSpace(sel) == "" {
-			return browserengine.Reject("CAPTURE_RECORD_INVALID", map[string]any{"reason": "empty_watch_selector"})
+			return browserengine.Reject(policycode.CaptureRecordInvalid, map[string]any{"reason": "empty_watch_selector"})
 		}
 	}
 	if o.TailMS != nil && (*o.TailMS < 0 || *o.TailMS > MaxRecordTailMS) {
-		return browserengine.Reject("CAPTURE_RECORD_INVALID", map[string]any{"reason": "bad_tail", "tail_ms": *o.TailMS, "max_tail_ms": MaxRecordTailMS})
+		return browserengine.Reject(policycode.CaptureRecordInvalid, map[string]any{"reason": "bad_tail", "tail_ms": *o.TailMS, "max_tail_ms": MaxRecordTailMS})
 	}
 	return nil
 }
@@ -134,7 +136,7 @@ func startRecorderSession(ctx context.Context, held *rod.Page, opts RecordOpts) 
 		s.detach(ctx)
 		return nil, err
 	}
-	watch, err := surveyjson.Marshal(map[string]any{"binding": recordBinding, "watch": opts.Watch})
+	watch, err := literaljson.Marshal(map[string]any{"binding": recordBinding, "watch": opts.Watch})
 	if err != nil {
 		return fail(err)
 	}
@@ -262,6 +264,8 @@ func (s *recorderSession) sampleRegions(ctx context.Context, page *rod.Page) fun
 		defer close(done)
 		ticker := time.NewTicker(regionSampleInterval)
 		defer ticker.Stop()
+		tick := workcount.StartPeriodic("browser.recorderSession.sampleRegions", regionSampleInterval)
+		defer tick.Stop()
 		sampledEpoch := s.currentGeometryEpoch()
 		sampledAt := time.Now()
 		take(pageIn(page, ctx))
@@ -270,6 +274,7 @@ func (s *recorderSession) sampleRegions(ctx context.Context, page *rod.Page) fun
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				tick.Wake()
 				epoch := s.currentGeometryEpoch()
 				if epoch == sampledEpoch && time.Since(sampledAt) < regionSampleFloor {
 					continue
@@ -296,7 +301,7 @@ func pageIn(page *rod.Page, ctx context.Context) *rod.Page {
 
 // regionKey identifies a sample's geometry, so unchanged text is screened once.
 func regionKey(regions PageRegions) string {
-	raw, err := surveyjson.Marshal(regions)
+	raw, err := literaljson.Marshal(regions)
 	if err != nil {
 		return ""
 	}

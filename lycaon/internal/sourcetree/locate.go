@@ -19,6 +19,7 @@ type Location struct {
 type Ancestor struct {
 	Address    Address
 	Name       string
+	Kind       string
 	Depth      int
 	Index, End int64
 	Deleted    bool
@@ -26,7 +27,7 @@ type Ancestor struct {
 
 // Locate is read-only. A hidden descendant resolves to its nearest visible ancestor.
 func (p *Projection) Locate(ctx context.Context, rel string) (Location, error) {
-	location := Location{Address: Address{Root: p.Root, Path: "."}, Visible: rel == "."}
+	location := Location{Address: Address{WorkspaceKey: p.WorkspaceKey, Root: p.Root, Path: "."}, Visible: rel == "."}
 	if rel == "." {
 		return location, nil
 	}
@@ -136,7 +137,7 @@ func (p *Projection) Ancestors(ctx context.Context, row Row) ([]Ancestor, error)
 		if err != nil {
 			return nil, err
 		}
-		ancestors = append(ancestors, Ancestor{Deleted: node.Visible && node.Virtual, Address: Address{Root: p.Root, Path: paths[i]}, Name: path.Base(paths[i]), Depth: len(paths) - i - 1, Index: index, End: index + 1 + children})
+		ancestors = append(ancestors, Ancestor{Deleted: node.Visible && node.Virtual, Address: Address{WorkspaceKey: p.WorkspaceKey, Root: p.Root, Path: paths[i]}, Name: path.Base(paths[i]), Kind: "directory", Depth: len(paths) - i - 1, Index: index, End: index + 1 + children})
 	}
 	return ancestors, nil
 }
@@ -162,7 +163,13 @@ func (p *Projection) ancestorIndex(ctx context.Context, rel string, parent *Ance
 }
 
 func validAddress(address Address) bool {
-	if address.Root == "" || address.Path == "" || strings.HasPrefix(address.Path, "/") || strings.ContainsRune(address.Path, 0) {
+	if address.Root == "" || address.Path == "" || strings.HasPrefix(address.Path, "/") ||
+		strings.ContainsAny(address.Path, "\x00") ||
+		strings.ContainsAny(address.Root, "\x00\x01") ||
+		strings.ContainsAny(address.WorkspaceKey, "\x00\x01") {
+		return false
+	}
+	if address.WorkspaceKey != "" && address.Root == address.WorkspaceKey && address.Path != "." {
 		return false
 	}
 	return path.Clean(address.Path) == address.Path && address.Path != ".." && !strings.HasPrefix(address.Path, "../")

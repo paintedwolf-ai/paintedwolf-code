@@ -3,6 +3,7 @@ package confine_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -10,74 +11,33 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func repositoryAnchor(path string) string {
-	return (confine.FloorRecovery{Grant: confine.GrantRepositoryTree}).GrantPath(path)
-}
-
 func mkdirFixture(t *testing.T, path string) {
 	t.Helper()
 	testutil.FailErr(t, "create fixture dir", os.MkdirAll(path, 0o700))
 }
 
-// Recorded locations group files by their nearest work tree.
-func TestOutsideFileLocationNamesTheEnclosingWorkTree(t *testing.T) {
-	home := fspath.CanonicalPath(t.TempDir())
-	t.Setenv("HOME", home)
-	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "paintedwolf"))
-
-	repo := filepath.Join(home, "src", "repo")
-	mkdirFixture(t, filepath.Join(repo, ".git"))
-	inner := filepath.Join(repo, "vendor", "inner")
-	mkdirFixture(t, filepath.Join(inner, ".git"))
-	worktree := filepath.Join(home, "src", "worktree")
-	writeFixtureFile(t, filepath.Join(worktree, ".git"))
-	plain := filepath.Join(home, "notes")
-	mkdirFixture(t, plain)
-
-	decoy := filepath.Join(home, "decoy")
-	mkdirFixture(t, filepath.Join(decoy, "sub"))
-	testutil.FailErr(t, "symlink .git marker", os.Symlink(filepath.Join(repo, ".git"), filepath.Join(decoy, ".git")))
-
-	link := filepath.Join(home, "link")
-	testutil.FailErr(t, "symlink to repo", os.Symlink(repo, link))
-
-	for _, tc := range []struct {
-		name, path, want string
-	}{
-		{"nested build output", filepath.Join(repo, "site", "out", "index.html"), repo},
-		{"direct child", filepath.Join(repo, "README.md"), repo},
-		{"nearest work tree wins", filepath.Join(inner, "dist", "a.js"), inner},
-		{"worktree marker file", filepath.Join(worktree, "dist", "a.js"), worktree},
-		{"no work tree keeps the containing directory", filepath.Join(plain, "todo.txt"), plain},
-		{"symlinked marker is not a work tree", filepath.Join(decoy, "sub", "a.txt"), filepath.Join(decoy, "sub")},
-		{"symlinked component resolves to the real checkout", filepath.Join(link, "site", "index.html"), repo},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := repositoryAnchor(tc.path); got != tc.want {
-				t.Fatalf("repository anchor for %s = %s, want %s", tc.path, got, tc.want)
-			}
-			if got := confine.FloorOutsideWriteRoots.Recovery().GrantPath(tc.path); got != filepath.Dir(tc.path) {
-				t.Fatalf("outside write for %s proposed %q, want its containing directory", tc.path, got)
-			}
-		})
+// TestRefusalGrantsReportRefusedPathsDirectly verifies D22: refusals report the
+// refused paths themselves (no derived containing directory or repository tree),
+// deduplicated by containment, marking refused folder creations with trailing "/".
+func TestRefusalGrantsReportRefusedPathsDirectly(t *testing.T) {
+	dir := fspath.CanonicalPath(t.TempDir())
+	file := filepath.Join(dir, "sub", "out.txt")
+	if got := confine.FloorOutsideWriteRoots.Recovery().GrantPath(file); got != file {
+		t.Fatalf("outside write GrantPath(%q) = %q, want %q", file, got, file)
 	}
-}
 
-// A home repository remains an outside location when it contains protected state.
-func TestOutsideLocationAnchorsToHomeRepository(t *testing.T) {
-	home := fspath.CanonicalPath(t.TempDir())
-	t.Setenv("HOME", home)
-	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(fspath.CanonicalPath(t.TempDir()), "paintedwolf"))
-	mkdirFixture(t, filepath.Join(home, ".git"))
-	dir := filepath.Join(home, "scratch")
-	mkdirFixture(t, dir)
-
-	if got := repositoryAnchor(filepath.Join(dir, "a.txt")); got != home {
-		t.Fatalf("grant = %s, want %s", got, home)
+	newDir := filepath.Join(dir, "newdir")
+	child := filepath.Join(newDir, "notes.txt")
+	refusals := confine.SandboxRefusals{
+		Refusals: []confine.SandboxRefusal{
+			{Operation: "file-write-create", Target: newDir, Recovery: confine.RecoverWriteRoot, Grant: newDir, Layer: confine.FloorOutsideWriteRoots, CreatesDirectory: true},
+			{Operation: "file-write-create", Target: child, Recovery: confine.RecoverWriteRoot, Grant: child, Layer: confine.FloorOutsideWriteRoots},
+		},
 	}
-	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "paintedwolf"))
-	if got := repositoryAnchor(filepath.Join(dir, "a.txt")); got != home {
-		t.Fatalf("home repository anchor = %s, want %s", got, home)
+	got := refusals.Grants(confine.AccessWrite)
+	want := []string{newDir + "/"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Grants(AccessWrite) = %v, want %v", got, want)
 	}
 }
 

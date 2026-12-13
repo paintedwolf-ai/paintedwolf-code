@@ -284,6 +284,7 @@ function buildMultiIntervalTurnFixture(baseOrd = 1297): Message[] {
       id: "note-364",
       role: "assistant",
       kind: "agent_note",
+      note_carrier_id: "carrier-363",
       origin: "model",
       authority: "none",
       trust_tier: "trusted",
@@ -421,7 +422,7 @@ describe("SessionTranscript stacked activity groups", () => {
     noteToolCallShownInFlight(sessionId, "a-298:call-115");
     const turn = buildMultiIntervalTurnFixture(1297);
     const projectChat = (rows: readonly Message[]) =>
-      createTranscriptDisplayProjector()(rows, undefined, { layout: "chat", sessionId })[0] ?? [];
+      createTranscriptDisplayProjector()(rows, undefined, { sessionId })[0] ?? [];
 
     const [messages, setMessages] = createSignal<Message[]>(turn.slice(0, 1));
     const { container } = render(() => (

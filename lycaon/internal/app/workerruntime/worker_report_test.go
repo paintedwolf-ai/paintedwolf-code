@@ -9,9 +9,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/sessions"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
+
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -112,7 +113,7 @@ func TestWorkerReportRefusesAResultThatIsNotTheWorkersEarlier(t *testing.T) {
 	invocation := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: "child"}}
 	record, err := runtime.DecodeCompleteLeg(t.Context(), map[string]any{"leg_status": "partial", "brief": "Observed result", "cited_results": []any{"res-9"}}, invocation, nil)
 	var reject *toolrejection.ToolReject
-	if record != nil || !errors.As(err, &reject) || reject.Code != workercompletion.ResultNotEarlierCode {
+	if record != nil || !errors.As(err, &reject) || reject.Code != policycode.CompleteLegResultNotEarlier {
 		t.Fatalf("foreign result citation accepted: %+v, %v", record, err)
 	}
 }
@@ -133,7 +134,7 @@ func TestReviewSubjectNamesResolvesSubjectWorkerAndResult(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue producer job", err)
 	prod, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "op-prod"}, workerrecords.WorkerSpec{
-		Name: "parser", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Brief: "Write parser",
+		Name: "parser", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Charter: api.WorkerTaskCharter{Goal: "Write parser"},
 	})
 	testutil.FailErr(t, "create producer worker", err)
 	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "op-prod-r1"}, prod.WorkerID, workerrecords.RoundSpec{
@@ -150,7 +151,7 @@ func TestReviewSubjectNamesResolvesSubjectWorkerAndResult(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue reviewer job", err)
 	rev, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "op-rev"}, workerrecords.WorkerSpec{
-		Name: "checker", AgentType: "reviewer", ScopeMode: workerrecords.ScopeRead, Brief: "Review parser",
+		Name: "checker", AgentType: "reviewer", ScopeMode: workerrecords.ScopeRead, Charter: api.WorkerTaskCharter{Goal: "Review parser"},
 	})
 	testutil.FailErr(t, "create reviewer worker", err)
 	subjectJSON, err := json.Marshal(workerrecords.ReviewSubject{
@@ -186,7 +187,7 @@ func TestWorkerBaseRevisionLookup(t *testing.T) {
 
 	_, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "op-self"}, workerrecords.WorkerSpec{
 		Name: "self-worker", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
-		Brief: "Self lookup", ChildSessionID: "child-self", BaseSHA: selfSHA,
+		Charter: api.WorkerTaskCharter{Goal: "Self lookup"}, ChildSessionID: "child-self", BaseSHA: selfSHA,
 	})
 	testutil.FailErr(t, "create self worker", err)
 	if got := runtime.workerBaseRevision(t.Context(), &api.WorkerTask{ParentSessionID: "parent"}, "child-self"); got != selfSHA {
@@ -199,7 +200,7 @@ func TestWorkerBaseRevisionLookup(t *testing.T) {
 	testutil.FailErr(t, "enqueue round worker", err)
 	roundWorker, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "op-round"}, workerrecords.WorkerSpec{
 		Name: "round-worker", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
-		Brief: "Round lookup", BaseSHA: roundSHA,
+		Charter: api.WorkerTaskCharter{Goal: "Round lookup"}, BaseSHA: roundSHA,
 	})
 	testutil.FailErr(t, "create round worker", err)
 	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "op-round-r1"}, roundWorker.WorkerID, workerrecords.RoundSpec{

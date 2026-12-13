@@ -115,7 +115,7 @@ def package_rows(root, source, controller, architecture, partial):
 
 
 def prepare(api, repository, repository_id, run_id, artifact_id, controller, source_repository,
-            source_commit, source_tree, architecture, output, *, partial=False):
+            source_commit, source_tree, architecture, output, *, partial=False, with_nix_source_build=False):
     selected=select(api,repository,repository_id,run_id,artifact_id,controller,architecture,partial)
     source=facts(source_repository,source_commit)
     if source['source_tree']!=source_tree:
@@ -152,6 +152,11 @@ def prepare(api, repository, repository_id, run_id, artifact_id, controller, sou
             final={'format_version':1,'source_commit':source_commit,'artifacts':artifacts}
             report={'format_version':1,'source':source,'provenance':selected,'partial':partial,
                     'qualification_authority':False,'publication_authority':False}
+            if with_nix_source_build and not partial:
+                from .nix_source_build import select as select_nix_build
+                proof = select_nix_build(api, selected, source, architecture, Path(temporary) / 'nix-stamp')
+                if proof is not None:
+                    report['nix_source_build'] = proof
             for name,value in [('final-artifacts.json',final),('candidate-selection.json',report)]:
                 (output/name).write_text(json.dumps(value,sort_keys=True,indent=2)+'\n')
             return report
@@ -170,11 +175,13 @@ def main(arguments=None):
     parser.add_argument('--source-repository',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--partial',action='store_true')
+    parser.add_argument('--with-nix-source-build', action='store_true')
     args=parser.parse_args(arguments)
     try:
         from scripts.ci_policy.github import api
         prepare(api,args.repository,args.repository_id,args.run_id,args.artifact_id,args.controller_commit,
-                args.source_repository,args.source_commit,args.source_tree,args.architecture,args.output,partial=args.partial)
+                args.source_repository,args.source_commit,args.source_tree,args.architecture,args.output,partial=args.partial,
+                with_nix_source_build=args.with_nix_source_build)
     except (OSError,ValueError,TypeError,KeyError) as error:
         parser.exit(1,'Native installed fixture selection refused: '+str(error)+'\n')
     return 0

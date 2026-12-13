@@ -2,24 +2,18 @@ package store
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // FinishTurn atomically settles the active attempt and turn head.
 func (t *sqlTurns) FinishTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) (Turn, error) {
 	var turn Turn
-	err := finishTurnSQL(ctx, t.core, turnID, attemptID, status, finalOutputID, resultJSON, failure, false, &turn)
+	err := finishTurnSQL(ctx, t.core, turnID, attemptID, status, finalOutputID, resultJSON, failure, &turn)
 	if err != nil {
 		return Turn{}, err
 	}
@@ -33,10 +27,10 @@ func (t *sqlTurns) SettleTurn(ctx context.Context, turnID, attemptID string, sta
 		return err
 	}
 	defer lease.Release()
-	return finishTurnSQL(ctx, t.core, turnID, attemptID, status, finalOutputID, resultJSON, failure, false, nil)
+	return finishTurnSQL(ctx, t.core, turnID, attemptID, status, finalOutputID, resultJSON, failure, nil)
 }
 
-func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string, memoryInterrupted bool, readback *Turn) error {
+func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string, readback *Turn) error {
 	if status != TurnStatusComplete && status != TurnStatusFailed && status != TurnStatusInterrupted {
 		return fmt.Errorf("invalid terminal turn status %q", status)
 	}
@@ -58,12 +52,6 @@ func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, st
 	if rows != 1 {
 		return fmt.Errorf("turn attempt claim lost: %s", attemptID)
 	}
-	if memoryInterrupted {
-		resultJSON, err = appendPortableMemoryNotice(ctx, s, tx, q, turnID, attemptID)
-		if err != nil {
-			return err
-		}
-	}
 	rows, err = q.FinishTurnHead(ctx, db.FinishTurnHeadParams{
 		Status: string(status), FinalOutputID: finalOutputID, ResultJson: resultJSON,
 		Error: failure, UpdatedAt: finishedAt, CompletedAt: db.NullString(finishedAt),
@@ -80,7 +68,7 @@ func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, st
 		if err != nil {
 			return err
 		}
-		*readback, err = s.turnFromDB(row)
+		*readback, err = s.turnFromDB(ctx, row)
 		if err != nil {
 			return err
 		}
@@ -135,7 +123,7 @@ func recoverTurnsSQL(ctx context.Context, s *sqlCore) ([]Turn, error) {
 	}
 	var out []Turn
 	for _, row := range rows {
-		turn, convertErr := s.turnFromDB(row)
+		turn, convertErr := s.turnFromDB(ctx, row)
 		if convertErr != nil {
 			return nil, convertErr
 		}
@@ -199,7 +187,7 @@ func recoverTurnsForSessionSQL(ctx context.Context, s *sqlCore, sessionID string
 	}
 	var out []Turn
 	for _, row := range rows {
-		turn, convertErr := s.turnFromDB(row)
+		turn, convertErr := s.turnFromDB(ctx, row)
 		if convertErr != nil {
 			return nil, convertErr
 		}
@@ -211,8 +199,8 @@ func recoverTurnsForSessionSQL(ctx context.Context, s *sqlCore, sessionID string
 	return out, nil
 }
 
-func (s *sqlCore) turnFromDB(row db.Turns) (Turn, error) {
-	opened, err := s.openJournal("turn", row.ID, row.ProjectID, row.SessionID, row.InputJson)
+func (s *sqlCore) turnFromDB(ctx context.Context, row db.Turns) (Turn, error) {
+	opened, err := s.openJournal(ctx, "turn", row.ID, row.ProjectID, row.SessionID, row.InputJson)
 	if err != nil {
 		return Turn{}, err
 	}
@@ -272,9 +260,7 @@ func interruptUnpublishedAttempts(ctx context.Context, q *db.Queries, sessionID,
 	}
 	for _, r := range rows {
 		reason := "Turn interrupted; the model output outcome is unconfirmed."
-		if r.RecoveryClaimed != 0 {
-			reason = "The host stopped during a reserved tool recovery. Check saved results before continuing."
-		} else if r.ProviderCompleted != 0 {
+		if r.ProviderCompleted != 0 {
 			reason = "The provider completed, but its output was not durably published."
 		}
 		n, err := q.InterruptUnpublishedAttempt(ctx, db.InterruptUnpublishedAttemptParams{Reason: reason, Stamp: stamp, AttemptID: r.AttemptID, TurnID: r.TurnID})
@@ -297,78 +283,4 @@ func interruptUnpublishedAttempts(ctx context.Context, q *db.Queries, sessionID,
 		}
 	}
 	return nil
-}
-
-// ClaimPortableRecovery reserves the only fresh portable recovery for this human turn.
-func (t *sqlTurns) ClaimPortableRecovery(ctx context.Context, turnID, attemptID, callID string) (bool, error) {
-	if turnID == "" || attemptID == "" || callID == "" {
-		return false, nil
-	}
-	n, err := t.core.queries.ClaimPortableRecovery(ctx, db.ClaimPortableRecoveryParams{
-		CallID: callID, TurnID: turnID, AttemptID: db.NullString(attemptID),
-	})
-	return n == 1, err
-}
-
-var ErrPortableRecoveryChanged = errors.New("portable recovery reservation or progress changed")
-
-// LinkPortableReplacement fences the selected call before the ordinary tool path can execute it.
-func (t *sqlTurns) LinkPortableReplacement(ctx context.Context, turnID, attemptID string, link *promptresult.PortableReplacement) error {
-	if link == nil || link.ToolCallID == "" || link.Action == nil || link.Action.CallID == "" || (link.ProgressReceiptID == "") != (link.ProgressStamp == "") {
-		return fmt.Errorf("incomplete portable replacement")
-	}
-	body, err := json.Marshal(link)
-	if err != nil {
-		return err
-	}
-	n, err := t.core.queries.LinkPortableReplacement(ctx, db.LinkPortableReplacementParams{TurnID: turnID, AttemptID: db.NullString(attemptID), CallID: link.OriginalCallID, Replacement: string(body), ProgressStamp: link.ProgressStamp})
-	if err == nil && n != 1 {
-		return ErrPortableRecoveryChanged
-	}
-	return err
-}
-
-// SettleMemoryInterruptedTurn records the provider failure and any confirmed tool
-// receipt in one transaction. The transcript append publishes its ordinary outbox event.
-func (t *sqlTurns) SettleMemoryInterruptedTurn(ctx context.Context, turnID, attemptID, failure string) error {
-	lease, err := acquireTurnStorage(ctx)
-	if err != nil {
-		return err
-	}
-	defer lease.Release()
-	if err := finishTurnSQL(ctx, t.core, turnID, attemptID, TurnStatusFailed, "", "", failure, true, nil); err != nil {
-		return err
-	}
-	t.core.outbox.Notify()
-	return nil
-}
-
-func appendPortableMemoryNotice(ctx context.Context, s *sqlCore, tx *sql.Tx, q *db.Queries, turnID, attemptID string) (string, error) {
-	r, err := q.CompletedPortableFollowupReceipt(ctx, db.CompletedPortableFollowupReceiptParams{TurnID: turnID, AttemptID: db.NullString(attemptID)})
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	var result promptresult.Result
-	if err := json.Unmarshal([]byte(r.ResultJson.String), &result); err != nil {
-		return "", err
-	}
-	label := "The command ran."
-	if r.ToolName == "python" {
-		label = "The Python tool ran."
-	}
-	msg := api.Message{
-		ID: uuid.NewString(), Role: api.MessageRoleAssistant, Origin: api.MessageOriginHost,
-		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Visibility: api.MessageVisibilityTranscript,
-		Content: label + " There wasn’t enough available memory for the local model to finish its reply.",
-	}
-	if err := appendMessagesTx(ctx, s, tx, r.SessionID, msg); err != nil {
-		return "", err
-	}
-	result.MessageID = msg.ID
-	result.PortableReplacement.InvocationReceiptID = r.ReceiptID
-	raw, err := json.Marshal(result)
-	return string(raw), err
 }

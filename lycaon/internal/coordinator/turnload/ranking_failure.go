@@ -1,8 +1,6 @@
 package turnload
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"math"
 
@@ -20,15 +18,17 @@ const (
 	RankingFault       RankingFailure = "fault"
 )
 
+// rankingFailure projects decide's classification of err onto the failure
+// vocabulary the calling model sees.
 func rankingFailure(err error) RankingFailure {
-	switch {
-	case errors.Is(err, decide.ErrUnavailable):
+	switch decide.AbstainReasonFor(err) {
+	case decide.AbstainEngineUnavailable:
 		return RankingUnavailable
-	case errors.Is(err, decide.ErrDisabled):
+	case decide.AbstainEngineDisabled:
 		return RankingDisabled
-	case errors.Is(err, decide.ErrDeadline), errors.Is(err, context.DeadlineExceeded):
+	case decide.AbstainDeadline:
 		return RankingTimeout
-	case errors.Is(err, context.Canceled):
+	case decide.AbstainCanceled:
 		return RankingCanceled
 	default:
 		return RankingFault

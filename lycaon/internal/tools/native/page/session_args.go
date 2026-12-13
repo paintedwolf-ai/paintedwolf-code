@@ -2,15 +2,16 @@ package page
 
 import (
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/browser"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func parsePageOpenArgs(args map[string]any) (pageOpenArgs, error) {
-	raw, err := surveyjson.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return pageOpenArgs{}, err
 	}
@@ -24,16 +25,16 @@ func parsePageOpenArgs(args map[string]any) (pageOpenArgs, error) {
 	in.ProcessHandle = strings.TrimSpace(in.ProcessHandle)
 	in.Wait = strings.TrimSpace(in.Wait)
 	if in.URL == "" && in.ProjectDir == "" {
-		return pageOpenArgs{}, &toolrejection.ToolReject{Code: "CAPTURE_TARGET_INVALID", Data: map[string]any{"reason": "missing_target"}}
+		return pageOpenArgs{}, &toolrejection.ToolReject{Code: policycode.CaptureTargetInvalid, Data: map[string]any{"reason": "missing_target"}}
 	}
 	if in.URL != "" && in.ProjectDir != "" {
-		return pageOpenArgs{}, &toolrejection.ToolReject{Code: "CAPTURE_TARGET_INVALID", Data: map[string]any{"reason": "url_and_project_dir"}}
+		return pageOpenArgs{}, &toolrejection.ToolReject{Code: policycode.CaptureTargetInvalid, Data: map[string]any{"reason": "url_and_project_dir"}}
 	}
 	if in.Path != "" && in.ProjectDir == "" {
-		return pageOpenArgs{}, &toolrejection.ToolReject{Code: "CAPTURE_TARGET_INVALID", Data: map[string]any{"reason": "path_without_project_dir"}}
+		return pageOpenArgs{}, &toolrejection.ToolReject{Code: policycode.CaptureTargetInvalid, Data: map[string]any{"reason": "path_without_project_dir"}}
 	}
 	if in.ProcessHandle != "" && in.ProjectDir != "" {
-		return pageOpenArgs{}, &toolrejection.ToolReject{Code: "CAPTURE_TARGET_INVALID", Data: map[string]any{"reason": "process_handle_with_project_dir"}}
+		return pageOpenArgs{}, &toolrejection.ToolReject{Code: policycode.CaptureTargetInvalid, Data: map[string]any{"reason": "process_handle_with_project_dir"}}
 	}
 	if in.Path != "" {
 		if _, err := browser.JoinStaticEntry(in.Path); err != nil {
@@ -44,7 +45,7 @@ func parsePageOpenArgs(args map[string]any) (pageOpenArgs, error) {
 }
 
 func parsePageActArgs(args map[string]any) (pageActArgs, error) {
-	raw, err := surveyjson.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return pageActArgs{}, err
 	}
@@ -54,10 +55,10 @@ func parsePageActArgs(args map[string]any) (pageActArgs, error) {
 	}
 	in.ID = strings.TrimSpace(in.ID)
 	if in.ID == "" {
-		return pageActArgs{}, &toolrejection.ToolReject{Code: "PAGE_ID_REQUIRED", Data: map[string]any{"reason": "missing_id"}}
+		return pageActArgs{}, &toolrejection.ToolReject{Code: policycode.PageIdRequired, Data: map[string]any{"reason": "missing_id"}}
 	}
 	if len(in.Actions) == 0 {
-		return pageActArgs{}, &toolrejection.ToolReject{Code: "CAPTURE_TARGET_INVALID", Data: map[string]any{"reason": "missing_actions", "capture_actions_required": true}}
+		return pageActArgs{}, &toolrejection.ToolReject{Code: policycode.CaptureTargetInvalid, Data: map[string]any{"reason": "missing_actions", "capture_actions_required": true}}
 	}
 	if in.Record != nil {
 		if err := browser.ValidateRecordOpts(*in.Record); err != nil {
@@ -68,7 +69,7 @@ func parsePageActArgs(args map[string]any) (pageActArgs, error) {
 }
 
 func parsePageSnapshotArgs(args map[string]any) (pageSnapshotArgs, error) {
-	raw, err := surveyjson.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return pageSnapshotArgs{}, err
 	}
@@ -80,13 +81,13 @@ func parsePageSnapshotArgs(args map[string]any) (pageSnapshotArgs, error) {
 	in.Selector = strings.TrimSpace(in.Selector)
 	in.Caption = strings.TrimSpace(in.Caption)
 	if in.ID == "" {
-		return pageSnapshotArgs{}, &toolrejection.ToolReject{Code: "PAGE_ID_REQUIRED", Data: map[string]any{"reason": "missing_id"}}
+		return pageSnapshotArgs{}, &toolrejection.ToolReject{Code: policycode.PageIdRequired, Data: map[string]any{"reason": "missing_id"}}
 	}
 	return in, nil
 }
 
 func parsePageCloseArgs(args map[string]any) (pageCloseArgs, error) {
-	raw, err := surveyjson.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return pageCloseArgs{}, err
 	}
@@ -98,7 +99,7 @@ func parsePageCloseArgs(args map[string]any) (pageCloseArgs, error) {
 	in.Selector = strings.TrimSpace(in.Selector)
 	in.Caption = strings.TrimSpace(in.Caption)
 	if in.ID == "" {
-		return pageCloseArgs{}, &toolrejection.ToolReject{Code: "PAGE_ID_REQUIRED", Data: map[string]any{"reason": "missing_id"}}
+		return pageCloseArgs{}, &toolrejection.ToolReject{Code: policycode.PageIdRequired, Data: map[string]any{"reason": "missing_id"}}
 	}
 	return in, nil
 }

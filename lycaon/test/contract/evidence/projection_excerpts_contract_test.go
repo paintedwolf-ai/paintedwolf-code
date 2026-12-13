@@ -8,8 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	wire "github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
@@ -171,7 +171,7 @@ func checkEvidenceProjection(t *testing.T, tool string, row evidenceProjectionRo
 		callID = invocation.ToolCallID
 		receipt = &wire.CommandProgramReceipt{ID: "program-1", ParentReceiptID: invocation.ID, State: "completed", StatusCode: &status}
 		if tool == "command" {
-			payload, err := surveyjson.Marshal(map[string]any{
+			payload, err := literaljson.Marshal(map[string]any{
 				"program_id": receipt.ID, "detail_ref": "output:program-source:" + receipt.ID,
 				"state": receipt.State, "status": status, "stdout": content, "stderr": "",
 			})

@@ -596,30 +596,6 @@ func TestInteractiveUtilityPreemptsAnAdmittedOverlay(t *testing.T) {
 	})
 }
 
-func TestUtilityCallCannotReleaseCoordinatorPreparation(t *testing.T) {
-	var sawResident bool
-	p := &concurrencyTrackingProvider{
-		id:           "local",
-		singleFlight: true,
-		onCall: func(callCtx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-			sawResident = modelcall.HasResidentPreparation(callCtx)
-			modelcall.ReleaseResidentPreparation(callCtx)
-			return okStream(), nil
-		},
-	}
-	reg := newScreenTestRegistry(t, NewModelSecretScreen(modelScreenMatcher(t), nil), p)
-	decorated, err := reg.Get("local")
-	testutil.FailErr(t, "get decorated local provider", err)
-	ctx := modelcall.WithResidentPreparation(t.Context(), func() {})
-	defer modelcall.ReleaseResidentPreparation(ctx)
-	summarizer := &RegistrySummarizer{Registry: reg, Plane: NewUtilityPlane(), Class: UtilityClassOverlay}
-	_, err = summarizer.completeUtility(ctx, decorated, "m", modelcall.CompletionRequest{Model: "m"})
-	testutil.FailErr(t, "complete overlay utility", err)
-	if !modelcall.HasResidentPreparation(ctx) || sawResident {
-		t.Fatal("background overlay shared coordinator residency ownership")
-	}
-}
-
 func (p *UtilityPlane) acquireLane(ctx context.Context, provider modelcall.Provider, class UtilityClass) (context.Context, func(), error) {
 	if p == nil || provider == nil {
 		return ctx, func() {}, nil

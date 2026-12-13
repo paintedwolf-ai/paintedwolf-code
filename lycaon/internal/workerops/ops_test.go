@@ -163,7 +163,7 @@ func TestInstructStartsARoundAndAccountsForTheResult(t *testing.T) {
 		t.Fatalf("before = %+v", v)
 	}
 	receipt, err := f.svc.Instruct(t.Context(), f.coord, op("instruct-1"), workerops.Instruction{
-		Worker: "surveyor", Instructions: "implement the fix you found", AgentType: "implementer", Brief: "Fix the parser",
+		Worker: "surveyor", Instructions: "implement the fix you found", AgentType: "implementer", Goal: "Fix the parser",
 	}, f.enqueue("job-2"))
 	testutil.FailErr(t, "instruct", err)
 	if receipt.Outcome != workerops.OutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" || receipt.Accounted != "result-job-1" {
@@ -177,7 +177,7 @@ func TestInstructStartsARoundAndAccountsForTheResult(t *testing.T) {
 	}
 	w, err := f.records.Worker(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "worker", err)
-	if w.AgentType != "implementer" || w.ScopeMode != "write" || w.Brief != "Fix the parser" || w.ChildSessionID != "child" {
+	if w.AgentType != "implementer" || w.ScopeMode != "write" || w.Charter.Goal != "Fix the parser" || w.ChildSessionID != "child" {
 		t.Fatalf("worker = %+v", w)
 	}
 	if v := f.state(t); v.State != workerstate.Working || v.Reason != workerstate.ReasonQueued {

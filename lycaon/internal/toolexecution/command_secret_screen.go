@@ -2,17 +2,18 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // SetSecretMatcher installs argument screening.
@@ -44,9 +45,7 @@ func (e *Secrets) screenArgvSecrets(
 	if !screened {
 		return nil
 	}
-	// A value a person holds is screened wherever it goes, since the handoff
-	// refuses it without a reviewed release.
-	if !e.actionCanEgress(ctx, tc) && len(secretUseFrom(ctx)) == 0 && !tc.Effects.Secrets.HoldsPersonValues() {
+	if !e.argvSecretsScreened(ctx, tc) {
 		return nil
 	}
 	known, err := tc.Effects.Secrets.Matches(e.secretMatcher, func(string) bool { return true })
@@ -88,7 +87,7 @@ func (e *Secrets) screenArgvSecretGroup(ctx context.Context, tool string, args m
 	finding.SecretNames = secretmatch.ManagedNames(matches)
 	if finding.Managed() {
 		finding.Recipients = secretUseFrom(ctx)
-		finding.ConnectPorts = secretUseConnectPorts(ctx)
+		finding.ConnectPorts = e.requestedServiceConnections(ctx, tc)
 		finding.RecipientsLocal = argvSecretRecipientsLocal(ctx)
 	}
 	if line := commandsurface.PrimaryCommandLine(args, nil); line != "" {
@@ -160,6 +159,13 @@ func visitArgvStrings(ctx context.Context, value any, label string, visit func(l
 }
 
 // actionCanEgress uses the executor's confinement request.
+// argvSecretsScreened reports whether process arguments need a secret screen:
+// they can leave the host, they name recipients, or they carry a value a person
+// holds, which the handoff refuses without a reviewed release.
+func (e *Secrets) argvSecretsScreened(ctx context.Context, tc tools.ToolContext) bool {
+	return e.actionCanEgress(ctx, tc) || len(secretUseFrom(ctx)) > 0 || tc.Effects.Secrets.HoldsPersonValues()
+}
+
 func (e *Secrets) actionCanEgress(ctx context.Context, tc tools.ToolContext) bool {
 	req := e.Boundary.actionConfineRequest(ctx, tc)
 	if tc.Direct.DirectIPAuthorized && req.Egress != confine.EgressDirectIP {
@@ -231,7 +237,7 @@ func argvSecretReject(
 		_, destination = argvSecretDestination(tc)
 	}
 	reject := &toolrejection.ToolReject{
-		Code: toolrejection.OutboundSecretDeniedCode,
+		Code: policycode.OutboundSecretDenied,
 		Data: map[string]any{
 			"surface": string(surface),
 			"rule_id": strings.TrimSpace(match.RuleID),
@@ -258,7 +264,7 @@ func argvSecretFaultReject(
 		stage = fault.Stage
 	}
 	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, nil, &toolrejection.ToolReject{
-		Code: toolrejection.OutboundSecretScreenFailedCode,
+		Code: policycode.OutboundSecretScreenFailed,
 		Data: map[string]any{
 			"surface":     string(surface),
 			"rule_id":     strings.TrimSpace(match.RuleID),

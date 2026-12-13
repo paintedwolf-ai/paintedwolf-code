@@ -34,7 +34,7 @@ func TestLostCustodianKeyOffersAResetThatStartsAFreshVault(t *testing.T) {
 	if _, err := backend.Snapshot(); !errors.Is(err, ErrIdentityMissing) || errors.Is(err, ErrCustodianUnavailable) {
 		t.Fatalf("lost key: %v, want a missing identity", err)
 	}
-	testutil.FailErr(t, "reset after a lost key", vault.purge())
+	testutil.FailErr(t, "reset after a lost key", vault.purge(t.Context()))
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Fatalf("reset left the unopenable vault: %v", err)
 	}
@@ -55,7 +55,7 @@ func TestUnreachableCustodianIsNotAMissingKeyAndPreservesTheVault(t *testing.T) 
 	if _, err := backend.Snapshot(); !errors.Is(err, ErrCustodianUnavailable) || errors.Is(err, ErrIdentityMissing) || errors.Is(err, ErrVaultCorrupt) {
 		t.Fatalf("unreachable custodian: %v, want custodian unavailable", err)
 	}
-	if err := vault.purge(); !errors.Is(err, ErrCustodianUnavailable) {
+	if err := vault.purge(t.Context()); !errors.Is(err, ErrCustodianUnavailable) {
 		t.Fatalf("purge while the custodian is unreachable: %v, want a refusal", err)
 	}
 	current, err := os.ReadFile(path)

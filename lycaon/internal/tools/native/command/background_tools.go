@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -17,7 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // CommandOutputTool returns buffered stdout/stderr for a background process handle.
@@ -31,7 +32,7 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	}
 	handle, _ := args["handle"].(string)
 	if handle == "" {
-		return "", &toolrejection.ToolReject{Code: "BACKGROUND_HANDLE_REQUIRED", Data: map[string]any{}}
+		return "", &toolrejection.ToolReject{Code: policycode.BackgroundHandleRequired, Data: map[string]any{}}
 	}
 	subject, _ := t.Registry.CommandLine(tctx.Identity.SessionID, handle)
 	tctx.SetDisplaySubject(subject)
@@ -58,7 +59,7 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	payload.ExecFailure = snapshot.Failure
 	payload.ProgramStopCode = snapshot.ProgramStopCode
 	t.Registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(payload.SandboxRefusals))
-	encoded, err := surveyjson.Marshal(payload)
+	encoded, err := literaljson.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("command_output encode: %w", err)
 	}
@@ -127,7 +128,7 @@ func isCanonicalDecimalOffset(s string) bool {
 }
 
 func invalidCommandOutputCursor() error {
-	return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+	return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 		"tool":                 "command_output",
 		"argument_schema_tool": "command_output",
 		"field":                "cursor",
@@ -221,7 +222,7 @@ func (t *CommandStopTool) Run(ctx context.Context, args map[string]any, tctx too
 	}
 	handle, _ := args["handle"].(string)
 	if handle == "" {
-		return "", &toolrejection.ToolReject{Code: "BACKGROUND_HANDLE_REQUIRED", Data: map[string]any{}}
+		return "", &toolrejection.ToolReject{Code: policycode.BackgroundHandleRequired, Data: map[string]any{}}
 	}
 	subject, _ := t.Registry.CommandLine(tctx.Identity.SessionID, handle)
 	tctx.SetDisplaySubject(subject)
@@ -232,7 +233,7 @@ func (t *CommandStopTool) Run(ctx context.Context, args map[string]any, tctx too
 		}
 		return "", err
 	}
-	encoded, err := surveyjson.Marshal(toolkit.ProcessStopResult{
+	encoded, err := literaljson.Marshal(toolkit.ProcessStopResult{
 		Handle: handle, StopRequested: out.StopRequested, Running: out.Running, ExitCode: out.ExitCode,
 		TerminationReason: string(out.TerminationReason),
 	})
@@ -250,9 +251,9 @@ func (t *CommandStopTool) Run(ctx context.Context, args map[string]any, tctx too
 func missingCommandHandleReject(reg *bgprocess.Registry, sessionID, handle string) error {
 	data := map[string]any{"handle": handle}
 	if reg == nil || !reg.HasRunning(sessionID) {
-		return &toolrejection.ToolReject{Code: "COMMAND_OUTPUT_NO_LIVE_JOB", Data: data}
+		return &toolrejection.ToolReject{Code: policycode.CommandOutputNoLiveJob, Data: data}
 	}
-	return &toolrejection.ToolReject{Code: "BACKGROUND_HANDLE_NOT_FOUND", Data: data}
+	return &toolrejection.ToolReject{Code: policycode.BackgroundHandleNotFound, Data: data}
 }
 
 func commandStartError(err error) error {
@@ -268,13 +269,13 @@ func commandStartError(err error) error {
 	var backgroundCapacity *bgprocess.BackgroundCapacityError
 	if errors.As(err, &backgroundCapacity) {
 		return &toolrejection.ToolReject{
-			Code: "BACKGROUND_CAP_REACHED",
+			Code: policycode.BackgroundCapReached,
 			Data: map[string]any{"background_limit": backgroundCapacity.Limit, "live_terminal_ids": backgroundCapacity.TerminalIDs, "live_command_handles": backgroundCapacity.CommandHandles},
 		}
 	}
 	var capacity *bgprocess.AwaitedCapacityError
 	if errors.As(err, &capacity) {
-		return &toolrejection.ToolReject{Code: "COMMAND_CONCURRENCY_CAP_REACHED", Data: map[string]any{
+		return &toolrejection.ToolReject{Code: policycode.CommandConcurrencyCapReached, Data: map[string]any{
 			"max_awaited": capacity.Limit, "count": len(capacity.Handles),
 			"live_command_handles": capacity.Handles,
 		}}
@@ -283,9 +284,9 @@ func commandStartError(err error) error {
 	if !errors.As(err, &conflict) {
 		return err
 	}
-	code := "COMMAND_IN_FLIGHT"
+	code := policycode.CommandInFlight
 	if errors.Is(conflict, bgprocess.ErrDuplicateRunning) {
-		code = "COMMAND_DUPLICATE_RUNNING"
+		code = policycode.CommandDuplicateRunning
 	}
 	return &toolrejection.ToolReject{Code: code, Data: map[string]any{
 		"handles": conflict.Handles, "handles_text": strings.Join(conflict.Handles, ", "),

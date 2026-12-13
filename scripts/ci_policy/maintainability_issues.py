@@ -14,9 +14,9 @@ from pathlib import Path
 from .budget_evidence import read_snapshot
 from .budget_issues import expected
 from .budget_workstreams import plan
+from .budget_snapshot import MEMORY, SHA
 from .budget_history import ROOT, MainChanges, checkpoint, intake, merged_pulls
 from .github import api, pages, repository
-from .budget_snapshot import SHA
 
 
 def eligible(run, repo):
@@ -26,9 +26,6 @@ def eligible(run, repo):
             and run.get('status') == 'completed' and isinstance(run.get('head_sha'), str)
             and run.get('conclusion') in {'success', 'failure'}
             and SHA.fullmatch(run['head_sha']) is not None)
-
-
-MEMORY_CATEGORIES = frozenset({'package_memory_ordinary', 'package_memory_race'})
 
 
 class Holds:
@@ -47,7 +44,7 @@ class Holds:
         pair = (row['category'], row['id'])
         if pair in self.records:
             return True
-        if row['category'] in MEMORY_CATEGORIES and pair not in self.memory_observed:
+        if row['category'] in MEMORY and pair not in self.memory_observed:
             self.records[pair] = {
                 'category': row['category'], 'id': row['id'], 'report_source': self.source,
                 'main': self.changes.main, 'reason': 'memory_observation_unavailable',

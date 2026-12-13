@@ -1,20 +1,11 @@
 package oar
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
 )
-
-var engineCounterFacts = map[string]struct{}{
-	"fire_count": {}, "breaker_count": {}, "same_code_reject_run": {}, "same_call_run": {},
-	"paintedwolf.repeat_count": {}, "paintedwolf.fruitless_search_run": {},
-	"paintedwolf.code_reject_responses": {}, "paintedwolf.credential_decisions": {},
-}
-
-var detectorFacts = map[string]struct{}{
-	"secret_matches": {},
-}
 
 var expensiveFacts = map[string]struct{}{
 	"paintedwolf.unobserved_cited_paths": {}, "paintedwolf.unobserved_cited_urls": {},
@@ -31,75 +22,8 @@ var expensiveFacts = map[string]struct{}{
 	"paintedwolf.reproduced_source_end_line":   {},
 }
 
-type FactInfo struct {
-	Name          string
-	Type          string
-	Class         string
-	Tier          FactTier
-	Profile       string
-	PublishedName string
-}
-
-type FunctionInfo struct {
-	Name          string
-	Signature     string
-	Tier          FactTier
-	Profile       string
-	PublishedName string
-}
-
-func FactCatalogue() []FactInfo {
-	out := make([]FactInfo, 0, len(factDecls))
-	for _, d := range factDecls {
-		out = append(out, FactInfo{
-			Name:          d.name,
-			Type:          string(d.typ),
-			Class:         factClass(d.name),
-			Tier:          d.tier,
-			Profile:       d.profile,
-			PublishedName: publishedHostName(d.name, d.tier),
-		})
-	}
-	return out
-}
-
-func ObservationFunctionCatalogue() []FunctionInfo {
-	out := make([]FunctionInfo, 0, len(observationFns))
-	for _, f := range observationFns {
-		out = append(out, FunctionInfo{
-			Name:          f.name,
-			Signature:     "(string) -> " + string(f.ret),
-			Tier:          f.tier,
-			Profile:       f.profile,
-			PublishedName: publishedHostName(f.name, f.tier),
-		})
-	}
-	return out
-}
-
-func factClass(name string) string {
-	name = PublishedFactName(name)
-	if _, ok := engineCounterFacts[name]; ok {
-		return "engine_counter"
-	}
-	if _, ok := detectorFacts[name]; ok {
-		return "detector"
-	}
-	if _, ok := expensiveFacts[name]; ok {
-		return "derived"
-	}
-	return "structural"
-}
-
-func publishedHostName(name string, tier FactTier) string {
-	if tier != FactTierHost {
-		return ""
-	}
-	return oarcopy.HostFactNamespace + "." + name
-}
-
 func PublishedFactName(name string) string {
-	if published := publishedHostName(name, bareFactTiers[name]); published != "" {
+	if published := hostPublishedName(name, bareFactTiers[name]); published != "" {
 		return published
 	}
 	return name
@@ -146,25 +70,36 @@ func TestFactCatalogueMatchesConditionEnvironment(t *testing.T) {
 	}
 }
 
-// TestFactCatalogue_Classes pins the derived class taxonomy to the closed set
-// the docs render, and spot-checks each derivation source.
-func TestFactCatalogue_Classes(t *testing.T) {
-	valid := map[string]bool{"structural": true, "derived": true, "engine_counter": true, "detector": true}
-	byName := map[string]FactInfo{}
-	for _, f := range FactCatalogue() {
-		if !valid[f.Class] {
-			t.Fatalf("fact %q has unknown class %q", f.Name, f.Class)
+// Engine counters are exactly the facts whose values follow the counts the
+// engine keeps; every other fact ignores them.
+func TestFactCatalogueCountersFollowEngineCounts(t *testing.T) {
+	counted := NewGuardContext()
+	counts := reflect.ValueOf(&counted.Counters).Elem()
+	for i := range counts.NumField() {
+		if counts.Field(i).Kind() == reflect.Int64 {
+			counts.Field(i).SetInt(int64(i + 1))
 		}
-		byName[f.Name] = f
 	}
-	for name, want := range map[string]string{
-		"tool":              "structural",
-		"claims_completion": "derived",
-		"repeat_count":      "engine_counter",
-		"secret_matches":    "detector",
-	} {
-		if got := byName[name].Class; got != want {
-			t.Fatalf("fact %q class = %q want %q", name, got, want)
+	zero, moved := mustActivation(t, NewGuardContext()), mustActivation(t, counted)
+	for _, f := range FactCatalogue() {
+		name := PublishedFactName(f.Name)
+		follows := !reflect.DeepEqual(zero[name], moved[name])
+		if follows != (f.Class == FactClassEngineCounter) {
+			t.Errorf("fact %q has class %q; follows engine counts = %v", f.Name, f.Class, follows)
+		}
+	}
+}
+
+func TestFactCatalogueClassesAreClosed(t *testing.T) {
+	for _, f := range FactCatalogue() {
+		switch f.Class {
+		case FactClassStructural, FactClassEngineCounter:
+		case FactClassDetector:
+			if f.Tier != FactTierStandard {
+				t.Errorf("detector fact %q is %s tier", f.Name, f.Tier)
+			}
+		default:
+			t.Errorf("fact %q has class %q", f.Name, f.Class)
 		}
 	}
 }

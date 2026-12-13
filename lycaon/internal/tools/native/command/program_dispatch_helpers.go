@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -23,7 +24,7 @@ var _ commandprogram.NestedCommand = (*ProgramDispatcher)(nil)
 // same admission and receipts as any reached command.
 func (d *ProgramDispatcher) RunNested(ctx context.Context, parent commandprogram.OperationRequest, argv commandprogram.Fields, environment map[string]string, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	if len(argv) == 0 {
-		return refusedResult("COMMAND_OPERAND_INVALID"), fmt.Errorf("nested command requires a program")
+		return refusedResult(policycode.CommandOperandInvalid), fmt.Errorf("nested command requires a program")
 	}
 	streams.Output = d.syncWriter(streams.Output)
 	streams.Error = d.syncWriter(streams.Error)
@@ -114,7 +115,7 @@ func (d *ProgramDispatcher) BeginExecution(ctx context.Context, invocation toolc
 		err        error
 	)
 	if native {
-		definition, err = catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
+		definition, err = toolcontract.CatalogCommandOperation(spec, d.run.catalog.Language.Limits)
 	} else {
 		definition, err = d.structuralDefinition(command)
 	}
@@ -288,15 +289,6 @@ func (m markingWriter) Write(p []byte) (int, error) {
 		m.tracker.wrote = true
 	}
 	return m.w.Write(p)
-}
-
-func definitionHasCommand(definition toolcontract.OperationDefinition, name string) bool {
-	for _, cmd := range definition.ReadOnlyFacts().Commands {
-		if cmd.Name == name {
-			return true
-		}
-	}
-	return false
 }
 
 func selectEffectMode(spec toolcontract.CommandSpecification, requested string) string {
@@ -531,7 +523,7 @@ func (d *ProgramDispatcher) childSpec(argv []string) (toolcontract.CommandSpecif
 // destination path and its expected and observed revisions.
 func revisionConflict(err error) *toolcontract.RevisionConflict {
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "COMMAND_REVISION_CONFLICT" {
+	if reject == nil || reject.Code != policycode.CommandRevisionConflict {
 		return nil
 	}
 	path, _ := reject.Data["path"].(string)
@@ -548,7 +540,7 @@ func programResourceRefusal(reject *toolrejection.ToolReject) bool {
 		return false
 	}
 	switch reject.Code {
-	case "COMMAND_LIMIT_EXCEEDED", "GREP_MATCH_BUDGET", "JQ_INPUT_TOO_LARGE":
+	case policycode.CommandLimitExceeded, policycode.GrepMatchBudget, policycode.JqInputTooLarge:
 		return true
 	default:
 		return false

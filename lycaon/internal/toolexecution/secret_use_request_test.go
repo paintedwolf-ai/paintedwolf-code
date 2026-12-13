@@ -11,12 +11,17 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -50,7 +55,7 @@ func TestSecretUseRequiresExplicitHTTPOriginsAndManagedReference(t *testing.T) {
 	} {
 		_, err := parseSecretUse("command", catalogContract(t, "command"), args(tc.service))
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "SECRET_USE_SERVICE_INVALID" {
+		if !errors.As(err, &reject) || reject.Code != policycode.SecretUseServiceInvalid {
 			t.Fatalf("service %v: got %v, want SECRET_USE_SERVICE_INVALID", tc.service, err)
 		}
 		if reject.Data["field"] != "secret_use.services[0]" {
@@ -66,7 +71,7 @@ func TestSecretUseRequiresExplicitHTTPOriginsAndManagedReference(t *testing.T) {
 		"secret_use": map[string]any{"services": []any{reference}},
 	})
 	var exampleReject *toolrejection.ToolReject
-	if !errors.As(err, &exampleReject) || exampleReject.Code != "SECRET_USE_SERVICE_INVALID" {
+	if !errors.As(err, &exampleReject) || exampleReject.Code != policycode.SecretUseServiceInvalid {
 		t.Fatalf("origin example: got %v, want SECRET_USE_SERVICE_INVALID", err)
 	}
 	if exampleReject.Data["secret_use_origin_example"] != "http://127.0.0.1:3000" {
@@ -78,7 +83,7 @@ func TestSecretUseRequiresExplicitHTTPOriginsAndManagedReference(t *testing.T) {
 		"secret_use": map[string]any{"services": []any{reference}},
 	})
 	var dynCredReject *toolrejection.ToolReject
-	if !errors.As(err, &dynCredReject) || dynCredReject.Code != "SECRET_USE_SERVICE_INVALID" {
+	if !errors.As(err, &dynCredReject) || dynCredReject.Code != policycode.SecretUseServiceInvalid {
 		t.Fatalf("dynamic cred option: got %v, want SECRET_USE_SERVICE_INVALID", err)
 	}
 	if dynCredReject.Data["secret_use_origin_example"] != "http://127.0.0.1:3000" {
@@ -96,7 +101,7 @@ func TestSecretUseRequiresExplicitHTTPOriginsAndManagedReference(t *testing.T) {
 			"secret_use": map[string]any{"services": []any{reference}},
 		})
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != "SECRET_USE_SERVICE_INVALID" {
+		if !errors.As(err, &rej) || rej.Code != policycode.SecretUseServiceInvalid {
 			t.Fatalf("cmd %q: got %v, want SECRET_USE_SERVICE_INVALID", cmd, err)
 		}
 		if _, hasExample := rej.Data["secret_use_origin_example"]; hasExample {
@@ -112,7 +117,7 @@ func TestSecretUseRequiresExplicitHTTPOriginsAndManagedReference(t *testing.T) {
 		t.Fatal("reference only in secret_use.services must be refused")
 	} else {
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "SECRET_USE_WITHOUT_REFERENCE" {
+		if !errors.As(err, &reject) || reject.Code != policycode.SecretUseWithoutReference {
 			t.Fatalf("reference only in services: got %v, want SECRET_USE_WITHOUT_REFERENCE", err)
 		}
 	}
@@ -129,7 +134,7 @@ func TestSecretUseRequiresExplicitHTTPOriginsAndManagedReference(t *testing.T) {
 		t.Fatal("service permission without a managed value")
 	} else {
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "SECRET_USE_WITHOUT_REFERENCE" {
+		if !errors.As(err, &reject) || reject.Code != policycode.SecretUseWithoutReference {
 			t.Fatalf("missing structured rejection: %v", err)
 		}
 	}
@@ -174,7 +179,7 @@ func TestArgvSecretRecipientsLocalFollowsDeclaredServices(t *testing.T) {
 // "" for any other error.
 func invalidArguments(err error) string {
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid {
 		return ""
 	}
 	tool, _ := reject.Data["tool"].(string)
@@ -366,4 +371,49 @@ func TestSecretsBindingsAndLiveVariables(t *testing.T) {
 		t.Fatalf("LiveSecretVariables = (%v, %d)", names, omitted)
 	}
 	s.SetSecretResolver(nil)
+}
+
+func TestServiceConnectionReviewFollowsLiveChatAuthority(t *testing.T) {
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "open approval store", err)
+	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	secrets := &Secrets{Approvals: &Approvals{approvalGate: gate}}
+	ports := []uint16{8080, 9090}
+	ctx := withSecretUse(t.Context(), &secretUseDeclaration{connectPorts: slices.Clone(ports)})
+	check := func(chat, project string, want []uint16) {
+		t.Helper()
+		tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "worker", RootSessionID: chat, ProjectID: project}}
+		if got := secrets.requestedServiceConnections(ctx, tc); !slices.Equal(got, want) {
+			t.Fatalf("connections for %s/%s = %v, want %v", chat, project, got, want)
+		}
+		if !slices.Equal(secretUseConnectPorts(ctx), ports) {
+			t.Fatal("grant lookup changed declared ports")
+		}
+	}
+	grant := func(id string, port hitl.LocalPort) {
+		t.Helper()
+		applied, err := gate.ApplyGrant(hitl.ApprovalGrant{
+			ID: id, Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat", ProjectID: "project",
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, LocalPort: &port, Pattern: port.Pattern()},
+		})
+		testutil.FailErr(t, "apply port grant", err)
+		if !applied {
+			t.Fatalf("port grant %s was not applied", id)
+		}
+	}
+	check("chat", "project", ports)
+	grant("listen", hitl.LocalPort{AnyPort: true, Listen: true})
+	check("chat", "project", ports)
+	grant("first", hitl.LocalPort{Port: 8080, Connect: true})
+	check("chat", "project", []uint16{9090})
+	grant("all", hitl.LocalPort{AnyPort: true, Connect: true})
+	check("chat", "project", nil)
+	check("other", "project", ports)
+	check("chat", "other", ports)
+	revoked, err := gate.RevokeGrant("all")
+	testutil.FailErr(t, "revoke port grant", err)
+	if !revoked {
+		t.Fatal("port grant was not revoked")
+	}
+	check("chat", "project", []uint16{9090})
 }

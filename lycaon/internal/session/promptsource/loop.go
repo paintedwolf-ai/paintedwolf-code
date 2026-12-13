@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/session/submissions"
 	"github.com/lycaon/lycaon/internal/session/turnadmission"
+	"github.com/lycaon/lycaon/internal/session/turnclock"
 	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -31,6 +32,7 @@ type ActiveRuns interface {
 type Loop struct {
 	ActiveRuns      ActiveRuns
 	Admission       *turnadmission.Service
+	Clocks          *turnclock.Service
 	Events          *events.Publisher
 	Frame           inject.CoordinatorTurnFrameSource
 	Grounding       Grounding
@@ -198,7 +200,7 @@ func (m *Loop) Escalated(sessionID string) bool {
 	return m.Grounding.IsEscalated(sessionID)
 }
 func (m *Loop) PublishWaitLease(ctx context.Context, sessionID string, lease loopwake.WaitLease) {
-	if m == nil || m.Events == nil {
+	if m == nil {
 		return
 	}
 	sessionID = strings.TrimSpace(sessionID)
@@ -207,6 +209,10 @@ func (m *Loop) PublishWaitLease(ctx context.Context, sessionID string, lease loo
 	}
 	// Terminal events outlive the turn that armed them.
 	ctx = context.WithoutCancel(ctx)
+	m.Clocks.Lease(ctx, sessionID, lease.ActivityID, lease.Active)
+	if m.Events == nil {
+		return
+	}
 	sess, err := m.SessionStore.Get(ctx, sessionID)
 	if err != nil || sess == nil {
 		return

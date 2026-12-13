@@ -117,7 +117,7 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 		t.Fatalf("expected .git/HEAD readable through live FUSE mount, got %q err=%v", string(mountedHeadRaw), err)
 	}
 
-	gitExec := privategit.NewGitExecutor(gitMgr, viewID, privategit.RemotePolicy{})
+	gitExec := privategit.NewGitExecutor(gitMgr, viewID)
 	workerHeadOID := commitThroughPrivateGit(t, gitExec, trunkInitialHead)
 
 	// Exercise unrestricted shell `git` subprocesses directly inside mountPath (with cwd = mountPath).

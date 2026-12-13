@@ -52,7 +52,7 @@ func startSecretUseRecorder(t *testing.T, run *secretSinkRun) (string, func() []
 	testutil.FailErr(t, "parse recorder url", err)
 	port, err := strconv.ParseUint(parsed.Port(), 10, 16)
 	testutil.FailErr(t, "parse recorder port", err)
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{uint16(port)}, "secret-use-recorder", "test-listener", nil) {
+	if !grantLoopbackConnect(run.h, run.session, []uint16{uint16(port)}, "secret-use-recorder") {
 		t.Fatal("loopback grant failed")
 	}
 	return server.URL, func() []string {

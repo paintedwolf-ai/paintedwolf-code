@@ -41,6 +41,7 @@ class Installation:
         info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
         self.executable = app / "Contents/MacOS" / info["CFBundleExecutable"]
         self.owned = {}
+        self.engine_paths = {}
         self.last_observation = {"state": "not_observed"}
         self.launched_at = time.time()
 
@@ -76,6 +77,8 @@ class Installation:
                 identity = process_identity(pid)
                 if identity:
                     self.owned[pid] = (identity, commands[executable])
+                    if commands[executable] == 2:
+                        self.engine_paths[pid] = executable
         changed = True
         while changed:
             changed = False
@@ -126,7 +129,8 @@ class Installation:
         if not isinstance(health, dict) or health.get("version") != version or health.get("status") != "ok":
             return None
         self.last_observation["state"] = "healthy"
-        return {"health": health, "engine_pid": pid, "app_pid": app_pid, "port": port}
+        return {"health": health, "engine_pid": pid, "app_pid": app_pid, "port": port,
+                "engine_executable": self.engine_paths[pid]}
 
     def healthy(self, version: str):
         try:

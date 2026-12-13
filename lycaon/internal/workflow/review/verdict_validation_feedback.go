@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -19,16 +20,17 @@ func verdictInvalidDetails(outline string, err error) map[string]any {
 	return data
 }
 
-// publishReviewDetail copies a declared observation while preserving the feedback payload.
-func publishReviewDetail[T any](data, details map[string]any, detail, fact string) error {
+// publishReviewDetail projects a typed review refusal detail using its generated OAR FactKey
+// into the authoritative ReviewDetails payload keyed by published OAR fact name.
+func publishReviewDetail[T any](values, details map[string]any, detail string, key oar.FactKey[T]) error {
 	raw, exists := details[detail]
 	if !exists {
 		return nil
 	}
 	value, ok := raw.(T)
 	if !ok {
-		return fmt.Errorf("review detail %s has type %T, expected %T", detail, raw, value)
+		return fmt.Errorf("review detail %s (%s) has type %T, expected %T", detail, key.Name, raw, value)
 	}
-	data[fact] = value
+	values[key.Name] = value
 	return nil
 }

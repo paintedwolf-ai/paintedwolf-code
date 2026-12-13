@@ -1,0 +1,57 @@
+# Keys a worker's private Git repository copies from its source repository's
+# config. This file is the allowlist: the private Git sanitizer
+# (lycaon/internal/layeredfs/privategit) keeps exactly these keys and drops
+# every other key, section and include. A key spelled section.<name>.variable
+# matches every subsection; section.variable matches the key without one.
+# Sections and variables compare without case, as Git compares them.
+#
+# A key belongs here only when the private repository reads the source's data
+# wrongly without it, and only when Git never runs its value as a program,
+# hook, helper, filter or driver.
+version: 1
+groups:
+  - reason: Git reads the repository's on-disk format from these keys.
+    keys:
+      - core.repositoryformatversion
+      - extensions.objectformat
+      - extensions.compatobjectformat
+      - extensions.refstorage
+      - extensions.partialclone
+      - extensions.preciousobjects
+  - reason: Status and checkout compare the copied index with the copied files the way the source does.
+    keys:
+      - core.filemode
+      - core.symlinks
+      - core.ignorecase
+      - core.precomposeunicode
+      - core.autocrlf
+      - core.eol
+      - core.safecrlf
+      - core.protecthfs
+      - core.protectntfs
+  - reason: Branches keep their upstreams, and remotes keep their addresses and refspecs.
+    keys:
+      - remote.pushdefault
+      - remote.<name>.url
+      - remote.<name>.pushurl
+      - remote.<name>.fetch
+      - remote.<name>.push
+      - remote.<name>.tagopt
+      - remote.<name>.prune
+      - remote.<name>.prunetags
+      - remote.<name>.promisor
+      - remote.<name>.partialclonefilter
+      - branch.<name>.remote
+      - branch.<name>.pushremote
+      - branch.<name>.merge
+      - branch.<name>.rebase
+      - submodule.<name>.url
+      - submodule.<name>.active
+  - reason: Commits made in the private repository carry the source repository's identity.
+    keys:
+      - user.name
+      - user.email
+      - author.name
+      - author.email
+      - committer.name
+      - committer.email

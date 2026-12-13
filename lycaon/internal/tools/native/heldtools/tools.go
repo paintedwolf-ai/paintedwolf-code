@@ -6,14 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // MaxAwait bounds how long held_result waits for a running call.
@@ -60,10 +61,10 @@ func (t *ResultTool) Run(ctx context.Context, args map[string]any, tctx tools.To
 	if settled := status.Settled; settled != nil {
 		payload.State = "settled"
 		payload.Outcome = string(settled.Outcome)
-		payload.Codes = settled.Facts.Codes
+		payload.Codes = policycode.Strings(settled.Facts.Codes)
 		payload.Result = encodeResult(settled.Content)
 	}
-	encoded, err := surveyjson.Marshal(payload)
+	encoded, err := literaljson.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("held_result encode: %w", err)
 	}
@@ -75,7 +76,7 @@ func encodeResult(content string) json.RawMessage {
 	if trimmed := strings.TrimSpace(content); trimmed != "" && json.Valid([]byte(trimmed)) {
 		return json.RawMessage(trimmed)
 	}
-	encoded, err := surveyjson.Marshal(content)
+	encoded, err := literaljson.Marshal(content)
 	if err != nil {
 		return json.RawMessage(`""`)
 	}
@@ -106,7 +107,7 @@ func (t *StopTool) Run(_ context.Context, args map[string]any, tctx tools.ToolCo
 	if tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = handle
 	}
-	encoded, err := surveyjson.Marshal(toolkit.ProcessStopResult{
+	encoded, err := literaljson.Marshal(toolkit.ProcessStopResult{
 		Handle: result.Handle, StopRequested: result.Running, Running: result.Running,
 	})
 	if err != nil {
@@ -116,7 +117,7 @@ func (t *StopTool) Run(_ context.Context, args map[string]any, tctx tools.ToolCo
 }
 
 func notFound(handle string) error {
-	return &toolrejection.ToolReject{Code: "HELD_CALL_NOT_FOUND", Data: map[string]any{"handle": handle}}
+	return &toolrejection.ToolReject{Code: policycode.HeldCallNotFound, Data: map[string]any{"handle": handle}}
 }
 
 // Register adds the held-call tools to a registry.

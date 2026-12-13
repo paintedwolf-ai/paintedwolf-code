@@ -11,8 +11,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/grantedpath"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/grantedpath"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -21,7 +22,7 @@ import (
 func TestSedStagedApprovalRetainsFinalWriteAuthorityAndInputs(t *testing.T) {
 	p := newProgramHost(t)
 	for _, posture := range []gate.Posture{gate.PostureLight, gate.PostureBalanced, gate.PostureStrict} {
-		for _, option := range []string{"approve_current_action", "recommended"} {
+		for _, option := range []string{"once", "recommended"} {
 			t.Run(string(posture)+"/"+option, func(t *testing.T) {
 				p.usePosture(t, posture)
 				script := filepath.Join(outsideCommandFolder(t), "write.sed")
@@ -40,9 +41,9 @@ func TestSedStagedApprovalRetainsFinalWriteAuthorityAndInputs(t *testing.T) {
 				if string(data) != "first note\nsecond note\n" {
 					t.Fatalf("staged write = %q", data)
 				}
-				if option == "approve_current_action" {
+				if option == "once" {
 					for path, mode := range map[string]grantedpath.Mode{script: grantedpath.ModeRead, written: grantedpath.ModeWrite} {
-						if grant, ok := s.h.Sessions.GrantedPath.Covers(s.session, "", path, mode); ok {
+						if grant, ok := grantedPaths(t, s).Covers(s.session, "", path, mode); ok {
 							t.Fatalf("current-action approval installed reusable authority: %+v", grant)
 						}
 					}
@@ -66,7 +67,7 @@ func TestSedDisclosedWriteDeclinePreservesDestination(t *testing.T) {
 			testutil.FailErr(t, "seed destination", os.WriteFile(written, []byte(original), 0o600))
 			testutil.FailErr(t, "seed disclosed write script", os.WriteFile(script, []byte("w "+written+"\n"), 0o600))
 			s := p.program(t, "sed -f '"+script+"' notes.txt", "")
-			cards := runCommandWithApprovals(t, s, "approve_current_action", "decline")
+			cards := runCommandWithApprovals(t, s, "once", "decline")
 			if !slices.Contains(cards[0].ToolApproval.Plan.Reasons, wire.GateOutsideRootsRead) || !slices.Contains(cards[1].ToolApproval.Plan.Reasons, wire.GateOutsideRootsWrite) {
 				t.Fatalf("source and derived effect reviews = %+v", cards)
 			}
@@ -78,7 +79,7 @@ func TestSedDisclosedWriteDeclinePreservesDestination(t *testing.T) {
 			if string(data) != original {
 				t.Fatalf("declined effect changed destination: %q", data)
 			}
-			if grant, ok := s.h.Sessions.GrantedPath.Covers(s.session, "", written, grantedpath.ModeWrite); ok {
+			if grant, ok := grantedPaths(t, s).Covers(s.session, "", written, grantedpath.ModeWrite); ok {
 				t.Fatalf("declined effect installed write authority: %+v", grant)
 			}
 		})
@@ -126,4 +127,16 @@ func assertStagedSedReviewedInputs(t *testing.T, s *commandProgramSession, scrip
 	if !ok || !readsOK || !reflect.DeepEqual(targets["write"], []any{written}) || !slices.Contains(reads, any(script)) {
 		t.Fatalf("receipt omitted disclosed target: %+v", arguments)
 	}
+}
+
+// grantedPaths reads the session's path grants from its approval gate.
+func grantedPaths(t *testing.T, s *commandProgramSession) *grantedpath.Runtime {
+	t.Helper()
+	reader, ok := s.h.Sessions.ApprovalGate.(hitl.PathGrantReader)
+	if !ok {
+		t.Fatalf("approval gate %T does not read path grants", s.h.Sessions.ApprovalGate)
+	}
+	rt := grantedpath.NewRuntime()
+	rt.SetPathGrantsSource(reader.PathGrants)
+	return rt
 }

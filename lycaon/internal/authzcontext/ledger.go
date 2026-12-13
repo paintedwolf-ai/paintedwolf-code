@@ -111,6 +111,7 @@ func (l *Ledger) eventWith(ctx context.Context, in RecordInput, latestContext fu
 		GrantIDs:            in.Detail.GrantIDs,
 		SubjectKind:         in.Detail.SubjectKind,
 		SubjectTitle:        in.Detail.SubjectTitle,
+		HostPattern:         in.Detail.HostPattern,
 		Gate:                in.Detail.Gate,
 		Reasons:             in.Detail.Reasons,
 		ExternalAccess:      in.Detail.ExternalAccess,

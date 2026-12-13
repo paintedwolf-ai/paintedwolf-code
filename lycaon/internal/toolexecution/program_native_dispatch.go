@@ -9,12 +9,13 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -135,6 +136,9 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err != nil {
 		return result, err
 	}
+	for _, grant := range tc.Socket.SocketGrants {
+		_ = socketref.RetainForInvocation(ctx, grant.Binding)
+	}
 	child := &tools.ToolInvocationOut{}
 	tc.Effects.Out = child
 	defer func() {
@@ -225,6 +229,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		firstWait.Do(func() { observer.BeforeNativeApprovalWait(ctx, effect.Operation, checkpointID) })
 	})
 	boundaryStarted = true
+	ctx = egressgate.WithReviewedRecipients(ctx)
 	canonical, tc, boundaryApproved, err := e.applyPreInvokeBoundary(ctx, facts.Identity, surface.profile, arguments.values, tc)
 	if err != nil {
 		return result, err
@@ -361,8 +366,8 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		return result, errors.Join(err, invalid)
 	}
 	if e.Rejections.takeCapabilityDenial(tc.Identity.SessionID, tc.Identity.ToolCallID, tc.EffectActionID()) {
-		result.HostStopCode = approvaloutcome.CodeApprovalDenied
-		err = errors.Join(err, e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalDenied))
+		result.HostStopCode = policycode.ApprovalDenied.String()
+		err = errors.Join(err, e.Approvals.approvalRefusal(policycode.ApprovalDenied))
 	}
 	if rejected := toolrejection.AsToolReject(err); rejected != nil && (!ownerStarted || result.Producer.Terminal == toolcontract.ProducerRefused) {
 		rejected = toolrejection.CompleteFailureMetadata(rejected, facts.Identity, facts.Contract.Owner)

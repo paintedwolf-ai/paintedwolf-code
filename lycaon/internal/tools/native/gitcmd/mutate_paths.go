@@ -9,13 +9,16 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func resolveCommandDir(ctx context.Context, p Prepared, stderr io.Writer, write bool) (string, int, error) {
@@ -31,9 +34,9 @@ func resolveCommandDir(ctx context.Context, p Prepared, stderr io.Writer, write 
 			return "", 0, err
 		}
 		if info, err := os.Stat(bound.Resolved.Abs); err != nil || !info.IsDir() {
-			reason := "No such file or directory"
+			reason := projectpaths.UtilityMessage(syscall.ENOENT)
 			if err == nil {
-				reason = "Not a directory"
+				reason = projectpaths.UtilityMessage(syscall.ENOTDIR)
 			}
 			_, _ = fmt.Fprintf(stderr, "fatal: cannot change to '%s': %s\n", next, reason)
 			return "", 128, nil
@@ -103,7 +106,7 @@ func repoRelPaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPath
 		}
 		rel, err := filepath.Rel(cleanRepo, bound.Resolved.Abs)
 		if err != nil || sandbox.HasParentTraversal(rel) {
-			return nil, &toolrejection.ToolReject{Code: "GIT_PATH_DENIED", Data: map[string]any{"path": raw, "tool": p.command.spec.Name}}
+			return nil, &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": raw, "tool": p.command.spec.Name}}
 		}
 		out = append(out, filepath.ToSlash(rel))
 	}

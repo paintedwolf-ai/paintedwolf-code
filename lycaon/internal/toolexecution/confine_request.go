@@ -2,10 +2,12 @@ package toolexecution
 
 import (
 	"context"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -18,6 +20,8 @@ type PathPreflightResult struct {
 	DeniedRules        []hitl.ApprovalRuleMatch
 	UserGuidance       string
 	ControlPlanePermit *confine.ControlPlanePermit
+	// FileAccess is exact authority the review approved for this call only.
+	FileAccess []pathgrant.Path
 }
 
 // SessionWriteRootOverlay returns the session tree’s approved write paths.
@@ -113,11 +117,31 @@ func (e *Boundary) overlayWriteRoots(ctx context.Context, tctx tools.ToolContext
 	return tools.UniqueRoots(roots)
 }
 
+// PathGrantsSource returns active path grants for a chat session and project.
+type PathGrantsSource func(session, project string) []pathgrant.Path
+
+// SetPathGrantsSource supplies unified path grants to review and execution.
+func (e *Boundary) SetPathGrantsSource(fn PathGrantsSource) {
+	if e != nil {
+		e.pathGrantsSource = fn
+	}
+}
+
+func (e *Boundary) pathGrants(tctx tools.ToolContext) []pathgrant.Path {
+	if e == nil || e.pathGrantsSource == nil {
+		return nil
+	}
+	return e.pathGrantsSource(tctx.ChatSessionID(), strings.TrimSpace(tctx.Identity.ProjectID))
+}
+
 // ActionConfineInputsForContext maps an invocation context onto the one
 // per-action confine construction input (hitl.ActionConfineRequest).
 
 // actionConfineRequest is the executor's gate-side view of the request the
 // spawn path will apply for this action.
 func (e *Boundary) actionConfineRequest(ctx context.Context, tctx tools.ToolContext) confine.Request {
+	if e != nil && e.pathGrantsSource != nil {
+		tctx.Files.PathGrants = e.pathGrants(tctx)
+	}
 	return hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tctx, e.overlayWriteRoots(ctx, tctx)))
 }

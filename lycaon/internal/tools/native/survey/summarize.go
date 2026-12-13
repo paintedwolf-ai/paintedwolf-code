@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/decide"
@@ -18,9 +19,9 @@ import (
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // SummarizeTool assembles a bounded briefing pack.
@@ -143,7 +144,7 @@ func (t *SummarizeTool) Run(ctx context.Context, args map[string]any, tctx tools
 	if err != nil {
 		return "", err
 	}
-	raw, err := surveyjson.Marshal(resp)
+	raw, err := literaljson.Marshal(resp)
 	if err != nil {
 		return "", fmt.Errorf("summarize encode: %w", err)
 	}
@@ -189,13 +190,13 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 
 	if pattern != "" && pathArg == "" && len(paths) == 0 {
 		return SummarizeResponse{}, nil, &toolrejection.ToolReject{
-			Code: "SUMMARIZE_PATTERN_NEEDS_PATH",
+			Code: policycode.SummarizePatternNeedsPath,
 			Data: map[string]any{},
 		}
 	}
 	if content == "" && !hasRepo {
 		return SummarizeResponse{}, nil, &toolrejection.ToolReject{
-			Code: "SUMMARIZE_NO_INPUT",
+			Code: policycode.SummarizeNoInput,
 			Data: map[string]any{
 				"need_one_of": []string{"path", "paths", "content"},
 				"hint":        `call summarize with a path, e.g. {"path":"README.md"} — task is optional`,
@@ -205,7 +206,7 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 	if content != "" {
 		n := len(content)
 		if n > t.Caps.Gather.InlineMaxBytes {
-			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: "SUMMARIZE_CONTENT_TOO_LARGE", Data: map[string]any{"bytes": n, "cap": t.Caps.Gather.InlineMaxBytes}}
+			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: policycode.SummarizeContentTooLarge, Data: map[string]any{"bytes": n, "cap": t.Caps.Gather.InlineMaxBytes}}
 		}
 		// Preserve short unstructured content verbatim.
 		if n < t.Caps.Gather.InlineMinBytes && !hasRepo {
@@ -244,7 +245,7 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 	// Reserve room for the complete response envelope.
 	engine.WireFit = func(r summarize.Result) int {
 		gatherer.stampWork(&r)
-		raw, err := surveyjson.Marshal(buildSummarizeResponse(r))
+		raw, err := literaljson.Marshal(buildSummarizeResponse(r))
 		if err != nil {
 			return 0
 		}
@@ -261,10 +262,10 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 	}
 	if err != nil {
 		if errors.Is(err, summarize.ErrNoMaterial) {
-			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: "SUMMARIZE_NO_MATERIAL", Data: gatherer.sources.noMaterialData(req)}
+			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: policycode.SummarizeNoMaterial, Data: gatherer.sources.noMaterialData(req)}
 		}
 		if errors.Is(err, summarize.ErrInvalidCursor) || errors.Is(err, sourcecatalog.ErrTreeCursor) {
-			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: "SUMMARIZE_CURSOR_STALE", Data: map[string]any{"cursor": cursor}}
+			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: policycode.SummarizeCursorStale, Data: map[string]any{"cursor": cursor}}
 		}
 		return SummarizeResponse{}, nil, err
 	}
@@ -298,7 +299,7 @@ func inlinePassthroughResult(task, content string) summarize.Result {
 				LineCount: strings.Count(content, "\n") + 1, ParseHealth: "ok",
 			}},
 			Substance: []summarize.PackWindow{{
-				Path: "inline", StartLine: 1, Body: content,
+				Inline: true, Path: "inline", StartLine: 1, Body: content,
 			}},
 		},
 		Coverage: summarize.Coverage{Complete: true},
@@ -399,7 +400,7 @@ func estimateWireEnvelopeTokens(caps summarize.Caps) int {
 	stub := summarize.Result{
 		Task: "x",
 	}
-	raw, err := surveyjson.Marshal(buildSummarizeResponse(stub))
+	raw, err := literaljson.Marshal(buildSummarizeResponse(stub))
 	if err != nil {
 		return 0
 	}

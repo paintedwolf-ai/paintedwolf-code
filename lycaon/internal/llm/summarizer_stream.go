@@ -93,7 +93,6 @@ func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provide
 	}
 	req = r.utilityRequest(ctx, req)
 	adm := r.newUtilityAdmission(p, r.utilityClass())
-	ctx = modelcall.WithoutResidentPreparation(ctx)
 	attempt := r.beginUtilityCall(ctx, p, model)
 	defer attempt.close()
 	callID, occupy := r.beginLaneCall(ctx, attempt.callID, attempt.provider, model)

@@ -2,15 +2,15 @@ package turnguards
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/curationctx"
-	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/toolfeedback"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/pkg/api"
 
+	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (m *Service) WorkerAdmission() workeradmission.WorkerCycleGuardDeps {
@@ -63,17 +63,17 @@ func (m *Service) observeAskWorkerWrites(ctx context.Context, sess *api.Session,
 	}
 	var reject *toolrejection.ToolReject
 	switch tool {
-	case "task":
+	case toolcontract.ToolTask:
 		reject = toolrejection.AsToolReject(workeradmission.RequireAskReadScope(tool, identity.MutationCapable, true, identity.Scope))
 		if reject != nil && identity.AgentType != "" {
 			reject.Data["agent_type"] = identity.AgentType
 		}
-	case "instruct_worker":
+	case toolcontract.ToolInstructWorker:
 		if m.checkAskInstruction != nil {
 			reject = toolrejection.AsToolReject(m.checkAskInstruction(ctx, sess.ID, args))
 		}
 	}
-	if reject == nil || reject.Code != "SESSION_ASK_MODE_ACTIVE" {
+	if reject == nil || reject.Code != policycode.SessionAskModeActive {
 		return
 	}
 	gc.Workers.AskWorkerWrites = true
@@ -89,18 +89,4 @@ func (m *Service) observeAskWorkerWrites(ctx context.Context, sess *api.Session,
 	if sm, ok := reject.Data["scope_mode"].(string); ok {
 		gc.Workers.ScopeMode = sm
 	}
-}
-
-func (m *Service) resolveTaskIdentity(ctx context.Context, sess *api.Session, args map[string]any) (workeradmission.TaskIdentity, error) {
-	identity, err := m.taskIdentities.Resolve(ctx, sess.ID, args)
-	reject := toolrejection.AsToolReject(err)
-	if reject == nil {
-		return identity, err
-	}
-	ctx = curationctx.WithSession(ctx, curationctx.Session{SessionID: sess.ID, ProjectID: sess.ProjectID, OwnerPersonID: sess.OwnerPersonID, Posture: string(sess.Posture), Agent: "coordinator"})
-	plane := &toolfeedback.BlockPlane{Pipeline: m.ToolPolicy.Pipeline, Renderer: m.Feedback.Renderer()}
-	if rendered := plane.RejectObservation(ctx, "task", "coordinator", args, reject); rendered != nil {
-		return identity, rendered
-	}
-	return identity, toolrejection.RenderReject(reject, m.Rejects)
 }

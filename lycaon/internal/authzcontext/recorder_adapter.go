@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -50,7 +51,7 @@ func (a LedgerRecorder) AppendToolDenied(ctx context.Context, rec authzledger.To
 	}
 	rejectCode := rec.RejectCode
 	if rejectCode == "" {
-		rejectCode = "approval_denied"
+		rejectCode = policycode.ApprovalDenied.String()
 	}
 	tier := rec.Tier
 	if tier == "" {
@@ -320,20 +321,25 @@ func humanGateRecordInput(rec authzledger.HumanGateRecord) RecordInput {
 }
 
 func approvalRecordFromWire(rec authzledger.ApprovalDecisionRecord) RecordInput {
+	action := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{
+			Tool:       rec.Tool,
+			Args:       rec.Args,
+			Files:      rec.Files,
+			ToolCallID: rec.ToolCallID,
+		},
+		Scope: hitl.ActionScope{
+			ProjectDir: rec.ProjectDir,
+			SessionID:  rec.SessionID,
+		},
+	}
 	tier := rec.Tier
 	if tier == "" {
-		tier = settings.TierLabel(settings.ClassifyTier(hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{
-				Tool:       rec.Tool,
-				Args:       rec.Args,
-				Files:      rec.Files,
-				ToolCallID: rec.ToolCallID,
-			},
-			Scope: hitl.ActionScope{
-				ProjectDir: rec.ProjectDir,
-				SessionID:  rec.SessionID,
-			},
-		}))
+		tier = settings.TierLabel(settings.ClassifyTier(action))
+	}
+	hostPattern := ""
+	if rule := settings.GrantPredicateForAction(action); rule.Category == settings.ApprovalCategoryHost {
+		hostPattern = rule.Pattern
 	}
 	out := RecordInput{
 		SessionID:        rec.SessionID,
@@ -357,6 +363,7 @@ func approvalRecordFromWire(rec authzledger.ApprovalDecisionRecord) RecordInput 
 			GrantIDs:         rec.GrantIDs,
 			SubjectKind:      rec.SubjectKind,
 			SubjectTitle:     rec.SubjectTitle,
+			HostPattern:      hostPattern,
 			Gate:             rec.Gate,
 			Reasons:          rec.Reasons,
 			ApprovalRules:    rec.ApprovalRules,

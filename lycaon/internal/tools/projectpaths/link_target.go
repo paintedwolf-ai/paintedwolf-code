@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -47,7 +48,7 @@ func AdmitLinkTargetRoots(linkAbs, target string, roots []string) error {
 			return nil
 		}
 	}
-	return &PathError{Code: "SURVEY_PATH_ESCAPE", Operand: target, Cause: errors.New("symbolic link target is outside attached roots and session scratch")}
+	return &PathError{Code: policycode.SurveyPathEscape, Operand: target, Cause: errors.New("symbolic link target is outside attached roots and session scratch")}
 }
 
 func prospectiveLinkTarget(address string) (string, error) {

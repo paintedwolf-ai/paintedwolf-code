@@ -55,7 +55,7 @@ func TestProgramSurfaceDefinitionsCompileOncePerDeclaration(t *testing.T) {
 	}
 	spec := catalog.Commands[0]
 	first := programOperationDefinition(read, nil)
-	compiled, err := catalogOperationDefinition(spec, catalog.Language.Limits)
+	compiled, err := toolcontract.CatalogCommandOperation(spec, catalog.Language.Limits)
 	if err != nil {
 		t.Fatalf("compile catalog definition: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestProgramSurfaceDefinitionsCompileOncePerDeclaration(t *testing.T) {
 		if programOperationDefinition(read, nil).Digest() != first.Digest() {
 			t.Fatal("program definition changed between derivations")
 		}
-		again, err := catalogOperationDefinition(spec, catalog.Language.Limits)
+		again, err := toolcontract.CatalogCommandOperation(spec, catalog.Language.Limits)
 		if err != nil || again.Digest() != compiled.Digest() {
 			t.Fatalf("catalog definition changed between compilations: %v", err)
 		}

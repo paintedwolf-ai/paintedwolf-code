@@ -95,11 +95,18 @@ def session_environment(session: dict) -> dict:
     bus = runtime / "bus"
     if info.st_uid != os.getuid() or not stat.S_ISSOCK(bus.stat().st_mode):
         raise CaseUnavailable("native graphical session bus is unavailable")
+    data_dirs = ":".join((
+        str(home / ".local/share/flatpak/exports/share"),
+        "/var/lib/flatpak/exports/share",
+        "/usr/local/share",
+        "/usr/share",
+    ))
     result = {"HOME": str(home), "USER": home.name, "LOGNAME": home.name,
               "PATH": "/run/current-system/sw/bin:/usr/bin:/bin", "LC_ALL": "C.UTF-8",
               "XDG_RUNTIME_DIR": str(runtime), "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + str(bus),
               "XDG_SESSION_ID": session["id"], "XDG_SESSION_TYPE": session["Type"],
-              "XDG_CURRENT_DESKTOP": session["Desktop"]}
+              "XDG_CURRENT_DESKTOP": session["Desktop"],
+              "XDG_DATA_DIRS": data_dirs}
     if session["Type"] == "wayland":
         sockets = [path for path in runtime.glob("wayland-*") if stat.S_ISSOCK(path.lstat().st_mode)
                    and path.lstat().st_uid == os.getuid()]

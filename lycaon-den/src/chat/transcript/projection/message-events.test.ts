@@ -224,6 +224,7 @@ describe("applyMessageEvent", () => {
     const store = createAppStore();
     store.actions.setWorkers([
       {
+        label: "implementer",
         id: "job-1",
         parent_session_id: "parent-1",
         agent_type: "implementer",
@@ -260,7 +261,7 @@ describe("applyMessageEvent", () => {
     ).toBe(true);
 
     await vi.advanceTimersByTimeAsync(100);
-    expect(store.state.workerTranscripts["job-1"]?.rows?.[0]?.content).toBe("Early");
+    expect(store.state.workerTranscripts["child-1"]?.rows?.[0]?.content).toBe("Early");
     vi.useRealTimers();
   });
 
@@ -281,6 +282,7 @@ describe("applyMessageEvent", () => {
             '{"job_id":"job-1","child_session_id":"child-1","status":"enqueued"}',
           tool: "task",
           dispatch: {
+            label: "Build team",
             worker_id: "job-1",
             child_session_id: "child-1",
           },
@@ -292,6 +294,7 @@ describe("applyMessageEvent", () => {
     expect(store.state.workers).toHaveLength(1);
     expect(store.state.workers[0]).toMatchObject({
       id: "job-1",
+      label: "Build team",
       parent_session_id: "parent-1",
       child_session_id: "child-1",
     });
@@ -302,6 +305,7 @@ describe("applyMessageEvent", () => {
     const store = createAppStore();
     store.actions.setWorkers([
       {
+        label: "implementer",
         id: "job-1",
         parent_session_id: "parent-1",
         child_session_id: "child-1",
@@ -318,18 +322,19 @@ describe("applyMessageEvent", () => {
         message: { id: "a1", worker_id: "job-1", role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const, content: "Hi", created_at: "t" },
       }),
     ).toBe(true);
-    expect(store.state.workerTranscripts["job-1"]?.rows).toBeUndefined();
+    expect(store.state.workerTranscripts["child-1"]?.rows).toBeUndefined();
 
     await vi.advanceTimersByTimeAsync(100);
-    expect(store.state.workerTranscripts["job-1"]?.rows?.[0]?.content).toBe("Hi");
+    expect(store.state.workerTranscripts["child-1"]?.rows?.[0]?.content).toBe("Hi");
     vi.useRealTimers();
   });
 
-  it("routes a resumed child-session row to its exact worker job", async () => {
+  it("routes a later round's row into the worker's one child-session transcript", async () => {
     vi.useFakeTimers();
     const store = createAppStore();
     store.actions.setWorkers([
       {
+        label: "repo-researcher",
         id: "job-old",
         parent_session_id: "parent-1",
         child_session_id: "child-1",
@@ -338,6 +343,7 @@ describe("applyMessageEvent", () => {
         created_at: "t1",
       },
       {
+        label: "repo-researcher",
         id: "job-new",
         parent_session_id: "parent-1",
         child_session_id: "child-1",
@@ -365,8 +371,8 @@ describe("applyMessageEvent", () => {
     ).toBe(true);
 
     await vi.advanceTimersByTimeAsync(100);
-    expect(store.state.workerTranscripts["job-old"]?.rows).toBeUndefined();
-    expect(store.state.workerTranscripts["job-new"]?.rows?.[0]?.id).toBe("a-new");
+    expect(Object.keys(store.state.workerTranscripts)).toEqual(["child-1"]);
+    expect(store.state.workerTranscripts["child-1"]?.rows?.[0]?.id).toBe("a-new");
     vi.useRealTimers();
   });
 

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
@@ -39,10 +40,10 @@ type ConditionDependencies struct {
 	Agents                  *orchestration.MemoryAgentRegistry
 	Postures                *profiles.PostureRegistry
 	EffectiveCatalog        *extpacks.EffectiveCatalog
-	TestTemplatesDir        string
 	ProjectSettingsGate     *settings.ProjectSurfaceGate
 	SourceVerifyPassed      func(ctx context.Context, sessionID string) (bool, error)
 	DeliveryReported        func(ctx context.Context, sessionID, runID, phase string) (bool, error)
+	PolicyCodes             registered.SessionCodes
 }
 
 // BuildConditions initializes condition evaluation, rules engine, and composition services.
@@ -121,13 +122,7 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 		composer.Policy = composePolicy
 	}
 
-	loadTemplates := func() (workflowcomposition.TemplateCatalog, error) {
-		if deps.TestTemplatesDir != "" {
-			return workflowcomposition.LoadTemplatesFromDir(extpacks.OnDisk(deps.TestTemplatesDir))
-		}
-		return workflowcomposition.LoadTemplatesEffective(deps.EffectiveCatalog)
-	}
-	templates, err := loadTemplates()
+	templates, err := workflowcomposition.LoadTemplatesEffective(deps.EffectiveCatalog)
 	if err != nil {
 		return fmt.Errorf("workflow templates: %w", err)
 	}
@@ -148,7 +143,7 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 		return fmt.Errorf("posture rule engine: %w", err)
 	}
 	r.Rules = ruleEngine
-	r.ProjectRules = rules.NewProjectRulesOverlay(r.Conditions)
+	r.ProjectRules = rules.NewProjectRulesOverlay(r.Conditions, deps.PolicyCodes)
 	r.Rules.Overlay = r.ProjectRules
 	if deps.ProjectSettingsGate != nil {
 		r.Rules.ProjectSettingsApply = deps.ProjectSettingsGate.Applies

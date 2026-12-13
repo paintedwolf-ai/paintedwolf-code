@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -115,8 +116,8 @@ func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) 
 			}},
 		}},
 	})
-	if reject := toolrejection.AsToolReject(mergeErr); reject == nil || reject.Code != worker.OverlayPromoteResolutionsRequiredCode {
-		t.Fatalf("promote error = %v, want typed %s refusal for the out-of-range hunk", mergeErr, worker.OverlayPromoteResolutionsRequiredCode)
+	if reject := toolrejection.AsToolReject(mergeErr); reject == nil || reject.Code != policycode.OverlayPromoteResolutionsRequired {
+		t.Fatalf("promote error = %v, want typed %s refusal for the out-of-range hunk", mergeErr, policycode.OverlayPromoteResolutionsRequired)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "safe.go")); !os.IsNotExist(statErr) {
 		t.Fatalf("rejected promote changed safe.go: %v", statErr)
@@ -236,14 +237,14 @@ func (q replayMergeQueue) Get(jobID string) (*wire.WorkerTask, bool) {
 	return &cp, true
 }
 
-func (q replayMergeQueue) EnsureWorkerBranch(ctx context.Context, jobID string) (*wire.WorkerTask, *worker.BranchLease, error) {
+func (q replayMergeQueue) EnsureWorkerBranch(ctx context.Context, jobID string) (*wire.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
 	task, ok := q.Get(jobID)
 	if !ok {
-		return nil, nil, worker.ErrWorkerBranchUnavailable
+		return nil, nil, worker.BranchEnsureReport{}, worker.ErrWorkerBranchUnavailable
 	}
-	lease, err := worker.LeaseExistingBranch(ctx, task)
+	lease, err := worker.LeaseExistingBranch(ctx, task, worker.BranchLeaseOptions{Touch: true})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, worker.BranchEnsureReport{}, err
 	}
-	return task, lease, nil
+	return task, lease, worker.BranchEnsureReport{}, nil
 }

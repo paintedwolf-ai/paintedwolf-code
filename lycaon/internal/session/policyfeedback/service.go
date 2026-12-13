@@ -7,6 +7,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,10 +23,10 @@ func (m *Service) RenderResult(ctx context.Context, anchor string, res *oar.Pipe
 	if res == nil || !res.Enforced || res.Decision == nil {
 		return nil, false, nil
 	}
-	blocks := res.Decision.Effect == oar.EffectBlock
+	blocks := res.Decision.Effect == oarcore.EffectBlock
 	var fallback *guidance.Refusal
 	if blocks {
-		fallback = guidance.NewRefusal(res.Decision.Code, res.Decision.Code).WithPolicyCopy(res.Decision.Copy).
+		fallback = guidance.NewRefusal(res.Decision.Code, res.Decision.Code.String()).WithPolicyCopy(res.Decision.Copy).
 			WithDetails(Details(res.Decision.Rule, res.Decision.Data), Subject("", res.Decision.Data))
 	}
 	if m.renderer == nil {
@@ -44,7 +46,7 @@ func (m *Service) RenderResult(ctx context.Context, anchor string, res *oar.Pipe
 		}
 	}
 	if len(bodies) > 0 {
-		ref := guidance.NewRefusal("", strings.Join(bodies, "\n")).WithPolicyCopy(res.Decision.Copy)
+		ref := guidance.NewRefusal(policycode.Code{}, strings.Join(bodies, "\n")).WithPolicyCopy(res.Decision.Copy)
 		if !blocks {
 			ref.Facts.Outcome = api.ToolResultOutcomeCompleted
 		}
@@ -84,22 +86,22 @@ func (m *Service) DeliverPostToolResult(ctx context.Context, anchor, output stri
 		return output, facts
 	}
 	decision := res.Decision
-	if decision.Effect == oar.EffectNudge {
+	if decision.Effect == oarcore.EffectNudge {
 		return output, facts
 	}
 	banner, _, err := m.RenderResult(ctx, anchor, res)
-	if decision.Effect == oar.EffectBlock {
+	if decision.Effect == oarcore.EffectBlock {
 		facts.ContentReplaced = true
 		facts = facts.WithFeedback(decision.Code, Details(decision.Rule, decision.Data), Subject("", decision.Data)).WithOutcome(api.ToolResultOutcomeRejected)
 		if err != nil || banner == nil {
 			return "", facts
 		}
-		return banner.Body, facts
+		return banner.Body, facts.WithRendered(decision.Code)
 	}
 	if err != nil || banner == nil || strings.TrimSpace(banner.Body) == "" {
 		return output, facts
 	}
-	return output + "\n" + banner.Body, facts.WithFeedback(decision.Code, Details(decision.Rule, decision.Data), Subject("", decision.Data))
+	return output + "\n" + banner.Body, facts.WithFeedback(decision.Code, Details(decision.Rule, decision.Data), Subject("", decision.Data)).WithRendered(decision.Code)
 }
 
 func (m *Service) Renderer() *oar.Renderer { return m.renderer }

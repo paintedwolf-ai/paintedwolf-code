@@ -3,11 +3,13 @@ package platform
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -25,7 +27,7 @@ type PolicyContext struct {
 	// ResolvedFiles holds physical path identities for the invocation.
 	ResolvedFiles      []string
 	NativePathTargets  []hitl.NativePathTarget
-	ApprovedFileAccess []hitl.GrantedPathDelta
+	ApprovedFileAccess []pathgrant.Path
 	// Dynamic tool identities come from the host registry.
 	ApprovalCategory string
 	ApprovalSubject  string
@@ -84,7 +86,7 @@ type PolicyDecision struct {
 	Allowed bool
 	Blocked bool
 	// The executor renders structured refusals into the tool envelope.
-	RejectCode string
+	RejectCode policycode.Code
 	RejectData map[string]any
 	// BlockReason is the operator-facing cause recorded in the authz ledger.
 	BlockReason        string

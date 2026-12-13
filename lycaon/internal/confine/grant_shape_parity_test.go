@@ -107,11 +107,11 @@ func (f grantShapeFixture) shapes() map[string]confine.Confinement {
 		}),
 		"read grant at the denial": shape(func(c *confine.Confinement) {
 			c.ReadDenyPaths = []string{f.data}
-			c.ProtectedReadGrants = grant(f.data)
+			c.ProtectedReadGrants = grant(f.data + string(filepath.Separator))
 		}),
 		"read grant above the denial": shape(func(c *confine.Confinement) {
 			c.ReadDenyPaths = []string{f.data}
-			c.ProtectedReadGrants = grant(f.project)
+			c.ProtectedReadGrants = grant(f.project + string(filepath.Separator))
 		}),
 		"read root above the denial": shape(func(c *confine.Confinement) { c.ReadDenyPaths = []string{f.data}; c.ReadRoots = []string{f.project} }),
 		"read root above the floors": shape(func(c *confine.Confinement) { c.ReadRoots = []string{filepath.Dir(f.home)} }),
@@ -120,12 +120,12 @@ func (f grantShapeFixture) shapes() map[string]confine.Confinement {
 			c.ReadRoots = []string{filepath.Join(f.data, "nested")}
 		}),
 		"write grant of a file":       shape(func(c *confine.Confinement) { c.ProtectedWriteGrants = grant(certificate) }),
-		"write grant at the floor":    shape(func(c *confine.Confinement) { c.ProtectedWriteGrants = grant(f.data) }),
-		"write grant above the floor": shape(func(c *confine.Confinement) { c.ProtectedWriteGrants = grant(f.project) }),
+		"write grant at the floor":    shape(func(c *confine.Confinement) { c.ProtectedWriteGrants = grant(f.data + string(filepath.Separator)) }),
+		"write grant above the floor": shape(func(c *confine.Confinement) { c.ProtectedWriteGrants = grant(f.project + string(filepath.Separator)) }),
 		"reviewed root":               shape(func(c *confine.Confinement) { c.GrantedWriteRoots = []string{f.project} }),
 		"reviewed and protected": shape(func(c *confine.Confinement) {
 			c.GrantedWriteRoots = []string{f.project}
-			c.ProtectedWriteGrants = grant(f.data)
+			c.ProtectedWriteGrants = grant(f.data + string(filepath.Separator))
 		}),
 		"reviewed root outside":  shape(func(c *confine.Confinement) { c.GrantedWriteRoots = []string{f.outside} }),
 		"reviewed home":          shape(func(c *confine.Confinement) { c.GrantedWriteRoots = []string{f.home} }),
@@ -134,7 +134,7 @@ func (f grantShapeFixture) shapes() map[string]confine.Confinement {
 			c.PolicyWriteGrants = grant(filepath.Join(f.project, "AGENTS.md"))
 		}),
 		"policy grant under a protected grant": shape(func(c *confine.Confinement) {
-			c.ProtectedWriteGrants = grant(f.project)
+			c.ProtectedWriteGrants = grant(f.project + string(filepath.Separator))
 			c.PolicyWriteGrants = grant(filepath.Join(f.project, "AGENTS.md"))
 		}),
 	}
@@ -181,7 +181,7 @@ func TestReadRootDoesNotLiftTheDenialsBeneathIt(t *testing.T) {
 	if got := rules.Verdict(confine.AccessRead, filepath.Join(f.project, "src", "main.go")); !got.Allowed {
 		t.Errorf("read root refused an ordinary file: %+v", got)
 	}
-	c.ProtectedReadGrants = []confine.ProtectedPathGrant{confine.NewProtectedPathGrant(f.project)}
+	c.ProtectedReadGrants = []confine.ProtectedPathGrant{confine.NewProtectedPathGrant(f.project + string(filepath.Separator))}
 	if got := confine.BoundaryOf(&c).Filesystem.Verdict(confine.AccessRead, secret); !got.Allowed {
 		t.Errorf("an approved directory grant did not lift the denial beneath it: %+v", got)
 	}

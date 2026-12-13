@@ -19,8 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/progress"
-	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -37,7 +36,6 @@ import (
 )
 
 type ContextDeps struct {
-	CompactNative         func(context.Context, *api.Session) bool
 	Limits                func(context.Context, *api.Session) settings.SessionLimits
 	Tools                 tools.ToolRegistry
 	RootSessionID         func(ctx context.Context, sessionID string) string
@@ -58,7 +56,6 @@ type ContextDeps struct {
 
 	CompletionCues       *completioncue.Tracker
 	CompletionCueRules   func(context.Context, string) *oar.RuleSet
-	ProgressSnapshot     func(context.Context, string) (progress.Snapshot, error)
 	PendingProgressCount func(ctx context.Context, sess *api.Session) (int, bool)
 	ConfirmCheckCurrent  func(ctx context.Context, sess *api.Session, check completioncue.CheckFact) bool
 	ContextSurfaceDeps
@@ -114,6 +111,9 @@ type ToolsDeps struct {
 	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
 	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (handle string, patchedContent string, err error)
 	RecordSourceRunEvidence     func(ctx context.Context, sessionID string, sess *api.Session, toolName string, run tools.SourceRunCapture)
+	// PolicyCode resolves a code carried by identifier against the policy rows
+	// of the session's catalog, including pack and project rows.
+	PolicyCode func(ctx context.Context, sessionID, id string) (policycode.Code, bool)
 }
 
 type CloseoutDeps struct {
@@ -154,8 +154,6 @@ type ProjectionDeps struct {
 	OnToolReject                func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts)
 	AnnouncePendingToolAsk      func(ctx context.Context, sessionID string)
 	UpdateMessage               func(ctx context.Context, sessionID, messageID string, msg api.Message) error
-	LinkPortableReplacement     func(ctx context.Context, turnID, attemptID string, link *promptresult.PortableReplacement) error
-	ClaimPortableRecovery       func(ctx context.Context, turnID, attemptID, callID string) (bool, error)
 	AdmitModelResponse          func(ctx context.Context, sessionID, attemptID string) error
 	SettledModelOutputIteration func(ctx context.Context, attemptID string) (int, error)
 	SettleModelOutput           func(ctx context.Context, out store.ModelOutput) (store.ModelOutput, error)

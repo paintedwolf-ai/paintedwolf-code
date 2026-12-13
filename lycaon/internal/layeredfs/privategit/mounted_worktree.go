@@ -55,15 +55,6 @@ func mountBindingKey(viewID, rootID string) string {
 	return strings.TrimSpace(viewID) + "\x00" + strings.TrimSpace(rootID)
 }
 
-func isValidMountedAdapterID(adapterID string) bool {
-	switch strings.ToLower(strings.TrimSpace(adapterID)) {
-	case "", "eagercopy", "materialized", "none":
-		return false
-	default:
-		return true
-	}
-}
-
 func hasMountIdentityFact(b MountedViewBinding) bool {
 	return strings.TrimSpace(b.MountID) != "" || strings.TrimSpace(b.ConnectionID) != ""
 }
@@ -282,7 +273,7 @@ func verifyActiveMountedView(mgr *Manager, view *managedView, repoLayoutWorktree
 		return fmt.Errorf("%w: view %q root %q has no registered mounted view binding", ErrMountedWorktreeUnavailable, view.viewID, view.rootID)
 	}
 	if view.kernelMounted {
-		if binding.ViewID != view.viewID || binding.RootID != view.rootID || (view.workerID != "" && binding.WorkerID != "" && binding.WorkerID != view.workerID) || binding.Core != view.core || !isValidMountedAdapterID(binding.AdapterID) || !hasMountIdentityFact(binding) || !isBindingLive(binding) || filepath.Clean(binding.MountPath) != filepath.Clean(view.worktreeDir) {
+		if binding.ViewID != view.viewID || binding.RootID != view.rootID || (view.workerID != "" && binding.WorkerID != "" && binding.WorkerID != view.workerID) || binding.Core != view.core || !binding.Mounted || !hasMountIdentityFact(binding) || !isBindingLive(binding) || filepath.Clean(binding.MountPath) != filepath.Clean(view.worktreeDir) {
 			return fmt.Errorf("%w: kernel-mounted view %q binding is inactive or mismatched", ErrMountedWorktreeUnavailable, view.viewID)
 		}
 		return nil
@@ -318,8 +309,8 @@ func validateMountedViewBinding(
 	if b.Core == nil || expectedCore == nil || b.Core != expectedCore || b.Core.ViewID() != coreViewID {
 		return "", fmt.Errorf("%w: binding Core instance does not match view %q", ErrMountedWorktreeUnavailable, expectedViewID)
 	}
-	if !isValidMountedAdapterID(b.AdapterID) || !hasMountIdentityFact(b) || !isBindingLive(b) {
-		return "", fmt.Errorf("%w: binding for view %q has invalid adapter, missing MountID, or inactive lifecycle", ErrMountedWorktreeUnavailable, expectedViewID)
+	if !b.Mounted || !hasMountIdentityFact(b) || !isBindingLive(b) {
+		return "", fmt.Errorf("%w: binding for view %q is not from a mounting adapter, has no MountID, or inactive lifecycle", ErrMountedWorktreeUnavailable, expectedViewID)
 	}
 	cleanBT, cleanET := canonicalCleanPath(b.TrunkDir), canonicalCleanPath(expectedTrunkDir)
 	cleanBM, cleanEM := canonicalCleanPath(b.MountPath), canonicalCleanPath(expectedMountDir)

@@ -77,7 +77,7 @@ func (s *Presentation) HandleCreateSourcePresentation(w http.ResponseWriter, r *
 		return
 	}
 	read, releaseRead := view.read()
-	if read.navigation.tree != nil && read.navigation.treeIntent.Filter == "" && !read.reviewing.reviewPreparing {
+	if read.navigation.tree != nil && !read.reviewing.reviewPreparing {
 		read.presentation, err = read.navigation.tree.Capture(r.Context())
 	}
 	var summary wire.SourceView

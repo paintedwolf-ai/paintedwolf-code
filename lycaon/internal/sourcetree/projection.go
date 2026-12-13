@@ -8,27 +8,44 @@ import (
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/workerworkspace"
+	"github.com/lycaon/lycaon/internal/workspace"
 )
 
 type Row struct {
-	Address    Address
-	Name, Kind string
-	Error      string
-	Depth      int
-	Expanded   bool
-	Symlink    bool
-	Deleted    bool
+	Address            Address
+	Name, Kind         string
+	Error              string
+	Depth              int
+	Expanded           bool
+	Symlink            bool
+	Deleted            bool
+	WorkspaceKey       string
+	WorkspaceState     workerworkspace.State
+	Incarnation        string
+	ChangeSummary      *workerworkspace.ChangeSummary
+	ChangesUnavailable bool
+	WorkerChange       workspace.WorkerChangeKind
+	RenamedFrom        string
+	ContainsChanges    bool
 }
 type Projection struct {
-	Root       string
-	Navigation *sourcecatalog.Navigation
-	Rules      *Rules
-	Review     *ReviewProjection
-	baseCache  *pagedview.Cache[string, projectedChildren]
+	WorkspaceKey    string
+	Root            string
+	RootOpenDefault bool
+	Navigation      *sourcecatalog.Navigation
+	Rules           *Rules
+	Review          *ReviewProjection
+	ChangeMarks     *workerworkspace.ChangeMarks
+	baseCache       *pagedview.Cache[string, projectedChildren]
 }
 type replacement struct {
 	entry                  sourcecatalog.Entry
 	rank, original, weight int64
+}
+
+func (p *Projection) addr(rel string) Address {
+	return Address{WorkspaceKey: p.WorkspaceKey, Root: p.Root, Path: rel}
 }
 
 func (p *Projection) open(ctx context.Context, dir string) (bool, error) {
@@ -37,7 +54,7 @@ func (p *Projection) open(ctx context.Context, dir string) (bool, error) {
 		return false, err
 	}
 	if node.Visible && node.Virtual {
-		return p.Rules.atDefault(Address{Root: p.Root, Path: dir}, true).Open, nil
+		return p.Rules.atDefault(p.addr(dir), true).Open, nil
 	}
 	rule, err := p.rule(ctx, dir)
 	if err != nil {
@@ -99,7 +116,7 @@ func (p *Projection) computeBaseChildren(ctx context.Context, dir string) (int64
 		return 0, nil, err
 	}
 	replacements := []replacement{}
-	for _, child := range p.Rules.Branches(Address{Root: p.Root, Path: dir}) {
+	for _, child := range p.Rules.Branches(p.addr(dir)) {
 		entry, err := p.Navigation.Entry(ctx, child)
 		if errors.Is(err, pagedview.ErrMissing) {
 			continue
@@ -141,9 +158,16 @@ func (p *Projection) computeBaseChildren(ctx context.Context, dir string) (int64
 	return total, replacements, nil
 }
 
+func (p *Projection) rootOpen() bool {
+	if p.RootOpenDefault {
+		return true
+	}
+	return p.Rules.At(p.addr(".")).Open
+}
+
 func (p *Projection) Count(ctx context.Context) (int64, error) {
 	children, err := p.children(ctx, ".")
-	if !p.Rules.At(Address{Root: p.Root, Path: "."}).Open {
+	if !p.rootOpen() {
 		return 1, err
 	}
 	return 1 + children, err
@@ -177,7 +201,8 @@ func (p *Projection) Select(ctx context.Context, rank int64) (Row, error) {
 	if rank < 0 {
 		return Row{}, pagedview.ErrRange
 	}
-	row := Row{Address: Address{Root: p.Root, Path: "."}, Kind: "directory", Expanded: p.Rules.At(Address{Root: p.Root, Path: "."}).Open}
+	row := Row{Address: p.addr("."), Kind: "directory", Expanded: p.rootOpen()}
+	decorateWorkerRow(&row, p.ChangeMarks)
 	for {
 		if rank == 0 {
 			return row, nil
@@ -206,7 +231,7 @@ func (p *Projection) Select(ctx context.Context, rank int64) (Row, error) {
 			return Row{}, err
 		}
 
-		row = Row{Address: Address{Root: p.Root, Path: entry.Path}, Name: entry.Name, Kind: "file", Depth: row.Depth + 1, Symlink: entry.IsSymlink}
+		row = Row{Address: p.addr(entry.Path), Name: entry.Name, Kind: "file", Depth: row.Depth + 1, Symlink: entry.IsSymlink}
 		node, err := p.reviewNode(ctx, entry.Path)
 		if err != nil {
 			return Row{}, err
@@ -219,6 +244,7 @@ func (p *Projection) Select(ctx context.Context, rank int64) (Row, error) {
 				return Row{}, err
 			}
 		}
+		decorateWorkerRow(&row, p.ChangeMarks)
 		rank = offset
 	}
 }
@@ -261,9 +287,12 @@ func (p *Projection) rule(ctx context.Context, dir string) (Disclosure, error) {
 		return Disclosure{}, err
 	}
 	if node.Visible && node.Virtual {
-		return p.Rules.atDefault(Address{Root: p.Root, Path: dir}, true), nil
+		return p.Rules.atDefault(p.addr(dir), true), nil
 	}
-	rule := p.Rules.At(Address{Root: p.Root, Path: dir})
+	if dir == "." && p.RootOpenDefault {
+		return Disclosure{Open: true, Explicit: true}, nil
+	}
+	rule := p.Rules.At(p.addr(dir))
 	if rule.Recursive {
 		allowed, err := p.recursiveAllowed(ctx, dir)
 		if err != nil {

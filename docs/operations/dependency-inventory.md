@@ -95,7 +95,7 @@ Held packages, restricted update policies, and high-friction upgrades, even when
 | Name | Pinned | Upstream | Urgency | Friction | Dependabot | Notes |
 |---|---|---|---|---|---|---|
 | Chrome headless shell (Chrome for Testing) | `158.0.8127.107` | Stable current | **Critical** | **High** | — | **Urgency:** Renders adversarial web content. `internal/browser` launches it with `NoSandbox` because host confinement replaces Chrome's own sandbox, so V8 and Blink fixes matter directly.<br>**Friction:** Update the version and the per-platform SHA-256 values in `chrome_pin.go`. Provision with `./task browser:ensure` and check that `go-rod` still drives the new CDP protocol. Re-verify confinement with `./task test:seatbelt`, `./task test:confine:linux`, and the CI `confinement` job. The macOS bundle Developer ID–signs the tree. |
-| Git and Git LFS (dugite-native, paintedwolf-git on Linux) | Git `2.56.1`<br>LFS `3.8.1`<br>dugite build `238326e`<br>paintedwolf-git build `paintedwolf.1` | Git current<br>LFS current<br>dugite `2.56.1`<br>paintedwolf-git `2.56.1+paintedwolf.1` | **Critical** | **High** | — | **Urgency:** Git runs against untrusted repositories and remotes on the workstation.<br>**Friction:** Pinned per platform in `lycaon/config/gitengine/pin.yaml`. Dugite trails upstream Git, so a newer Git is usable only once a dugite release ships it; Linux needs a matching paintedwolf-git release. Follow the [bump procedure](../dependencies.md#bump-procedure), including the parity suite. The fetch fails closed on a hash mismatch, prunes to a 40 MB Unix and 140 MB Windows budget, and the macOS bundle signs every Mach-O with Developer ID and hardened runtime. |
+| Git and Git LFS (dugite-native, paintedwolf-git on Linux) | Git `2.56.1`<br>LFS `3.8.1`<br>dugite build `238326e`<br>paintedwolf-git build `paintedwolf.1` | Git current<br>LFS current<br>dugite `2.56.1`<br>paintedwolf-git `2.56.1+paintedwolf.1` | **Critical** | **High** | — | **Urgency:** Git runs against untrusted repositories and remotes on the workstation.<br>**Friction:** Pinned per platform in `lycaon/config/gitengine/pin.yaml`. Dugite trails upstream Git, so a newer Git is usable only once a dugite release ships it; Linux needs a matching paintedwolf-git release. Follow the [git toolchain bump](#git-toolchain-bump), including the parity suite. The fetch fails closed on a hash mismatch, prunes to a 40 MB Unix and 140 MB Windows budget, and the macOS bundle signs every Mach-O with Developer ID and hardened runtime. |
 | Opengrep | `1.30.0+paintedwolf.40` | Opengrep `2.1.0`<br>fork current | **High** | **High** | — | **Urgency:** SAST engine for secret screening and code policy.<br>**Friction:** Downstream fork in `paintedwolf-ai/paintedwolf-opengrep`, recorded in `bundled-manifest.yaml`, which pins `darwin/arm64`, `linux/amd64`, and `linux/arm64` artifacts. Authenticate a release with `./task scan:opengrep:select -- --tag <tag> --expected-commit <sha> <release.json>`, then run `./task test:scanners` so first-party and vendored rules still load. |
 | Document core | yrs `0.27.4` | yrs `0.28.2` | **High** | **High** | — | **Urgency:** Divergence in CRDT state loses user edits.<br>**Friction:** Built by `scripts/build-document-core.sh` into the native `pw-document-core`, which the host runs confined beside itself and every release signs and probes. Den binds CodeMirror to Yjs text and the host applies Yrs updates, so a bump must stay update-compatible with Den's `yjs`. Treat a 0.x minor bump as breaking. |
 | `third_party/gotreesitter` | `v0.52.0` | `v0.59.0` | **Moderate** | **High** | — | **Urgency:** Parses repository source into symbols and outlines.<br>**Friction:** `third_party/gotreesitter.patch` covers Swift optional-binding recovery, comment-only PowerShell programs, and TypeScript/TSX finalization inside the parse timeout. The rationale and update procedure are in [`third_party/README.md`](../../third_party/README.md). |
@@ -180,7 +180,7 @@ successful upstream refresh. After Go bumps, refresh the vendored database befor
    * **Unreachable or no fix:** record the call-path analysis and a `reviewed` date in
      `lycaon/govulncheck-allowlist.yaml`, following the existing `docker/docker` entries.
 3. **Respond to engine CVEs.**
-   * **Git:** follow the [bump procedure](../dependencies.md#bump-procedure) with a fixed
+   * **Git:** follow the [git toolchain bump](#git-toolchain-bump) with a fixed
      dugite-native and `paintedwolf-git` release.
    * **Chrome:** update the version and hashes in
      `lycaon/internal/browserengine/chrome_pin.go`. Provision with `./task browser:ensure`, then
@@ -208,3 +208,32 @@ successful upstream refresh. After Go bumps, refresh the vendored database befor
   each patch that upstream has absorbed.
 * **Charm v2, `ureq` 3, and TypeScript 7:** keep the current majors until the migration is
   scheduled as its own work.
+
+### Engine bumps
+
+#### Git toolchain bump
+
+1. Edit `lycaon/config/gitengine/pin.yaml`: versions, URL or build, and the new SHA-256 per platform.
+2. Run `./task gitengine:fetch` and confirm it exits zero. A hash mismatch deletes the download and fails.
+3. Run the git parity suite against a reference git (`LYCAON_GIT_REFERENCE` set;
+   `lycaon/test/integration/git_parity_test.go`). It covers large-file storage driven from a path
+   containing a space, which is what every installed path looks like.
+4. Commit the pin. Never commit the extracted `engine-root/gitengine/` tree.
+
+For a CVE in git, git-lfs or a statically linked library, bump to a fixed dugite-native release and
+a fixed `paintedwolf-git` release together.
+
+#### OCR engine bump
+
+1. Change the inputs in `paintedwolf-ai/paintedwolf-tesseract` and publish a release there.
+2. Verify its attestation:
+   `gh attestation verify release.json --repo paintedwolf-ai/paintedwolf-tesseract --signer-workflow paintedwolf-ai/paintedwolf-tesseract/.github/workflows/release.yml`.
+3. Copy `engine_version`, `producer.tag`, `producer.commit` (its `source_commit`), the trained-data
+   digests and each platform's archive URL, digest, size and executable digest from `release.json`
+   into `lycaon/config/runtime/ocrengine/pin.yaml`.
+4. On Linux, run `./task den:stage-engine -- --ocr-only`, then
+   `LYCAON_OCR_REQUIRED=1 ./task test:digest -- ./internal/ocrengine/... ./internal/visualscreen/...`.
+
+For a recognition-profile change, keep the producer binary and base payloads, pin each supplemental
+model to `trained_data_source`, update the profile and repeat engine-required qualification on both
+architectures.

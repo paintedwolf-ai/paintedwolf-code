@@ -7,10 +7,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func gitCmd(t *testing.T, dir string, args ...string) {
@@ -30,29 +29,19 @@ func initGitCheckout(t *testing.T, dir string, files map[string]string) {
 	gitCmd(t, dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "fixture")
 }
 
-func installTreeGrants(t *testing.T, dirs ...string) {
+func installTreeGrants(t *testing.T, h *harness, dirs ...string) {
 	t.Helper()
-	var canonical []string
 	for _, dir := range dirs {
 		resolved, err := filepath.EvalSymlinks(dir)
 		if err != nil {
 			resolved = filepath.Clean(dir)
 		}
-		canonical = append(canonical, resolved)
+		h.tc.Files.PathGrants = append(h.tc.Files.PathGrants, pathgrant.Path{
+			Path:   resolved,
+			Access: pathgrant.AccessRead,
+			Tree:   true,
+		})
 	}
-	release := projectpaths.SetGrantedAccessSource(func(_, _, abs string, write bool) (projectpaths.Access, bool) {
-		if write {
-			return projectpaths.Access{}, false
-		}
-		for _, root := range canonical {
-			rel, err := filepath.Rel(root, abs)
-			if err == nil && (rel == "." || filepath.IsLocal(rel)) {
-				return projectpaths.Access{Path: root, Tree: true}, true
-			}
-		}
-		return projectpaths.Access{}, false
-	})
-	t.Cleanup(release)
 }
 
 func TestWorktreeIdentityMemoizesPerOperandRootWithoutGitSubprocesses(t *testing.T) {
@@ -78,7 +67,7 @@ func TestWorktreeIdentityMemoizesPerOperandRootWithoutGitSubprocesses(t *testing
 	testutil.FailErr(t, "mkdir nested repo", os.MkdirAll(nestedRepo, 0o755))
 	initGitCheckout(t, nestedRepo, map[string]string{"sub.go": "package sub\n"})
 
-	installTreeGrants(t, wtBranch, wtDetached, plainClone)
+	installTreeGrants(t, h, wtBranch, wtDetached, plainClone)
 	rootsBefore := slices.Clone(h.tc.Source.Roots)
 
 	// Make Git unavailable on PATH during the walk to prove zero subprocesses run.
@@ -142,7 +131,7 @@ func TestWorktreeIdentityFileGrantNeverAdmitsParentListing(t *testing.T) {
 	gitCmd(t, h.root, "worktree", "add", "-q", "-b", "feat/file-grant", wt)
 
 	allowedFile := filepath.Join(wt, "pkg/allowed.go")
-	h.tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: allowedFile}}
+	h.tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: allowedFile, Access: pathgrant.AccessRead}}
 
 	r := h.exec("", "grep", "NeedleToken", allowedFile)
 	r.expect(t, "exact file grant read", "NeedleToken\n", "", 0)
@@ -175,7 +164,7 @@ func TestWorktreeIdentityPartialRootAndMovedCheckout(t *testing.T) {
 	wt := filepath.Join(extBase, "wt-partial")
 	moved := filepath.Join(extBase, "wt-moved")
 	gitCmd(t, repoRoot, "worktree", "add", "-q", "-b", "feat/partial", wt)
-	installTreeGrants(t, extBase)
+	installTreeGrants(t, h, extBase)
 
 	inScope := h.exec("", "find", filepath.Join(wt, "packages/a"), "-name", "*.go")
 	inScope.expect(t, "mapped partial subtree", filepath.Join(wt, "packages/a/in.go")+"\n", "", 0)

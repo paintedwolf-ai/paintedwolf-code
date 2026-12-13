@@ -14,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -689,7 +691,8 @@ type occurrence struct {
 	cell      AuthCell
 	sessID    string
 	tool      string
-	code      string
+	code      policycode.Code
+	mcpCode   string
 	data      map[string]any
 	fields    []fieldValue
 	confine   confine.Observation
@@ -728,7 +731,15 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 		case name == "tool":
 			o.tool = v.(string)
 		case name == "code":
-			o.code = v.(string)
+			code := v.(string)
+			o.code, _ = registered.Lookup(code)
+			if strings.HasPrefix(code, mcp.MCPServerCodePrefix) {
+				// A server code stays the machine code; undeclared, it raises MCP_TOOL_ERROR.
+				o.mcpCode = code
+				if o.code.IsZero() {
+					o.code = policycode.McpToolError
+				}
+			}
 		case name == "surface":
 			o.cell.SurfaceID = v.(string)
 		case name == "mode":
@@ -893,7 +904,7 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			_, _ = h.Policy.FormatDoomLoopReject(cctx, o.sessID, o.tool, maps.Clone(o.data), o.doomCount, o.doomCode)
 			break
 		}
-		_ = h.BlockPlane.RejectObservation(cctx, o.tool, o.cell.ProfileID, nil, &toolrejection.ToolReject{Code: o.code, Data: o.data})
+		_ = h.BlockPlane.RejectObservation(cctx, o.tool, o.cell.ProfileID, nil, &toolrejection.ToolReject{Code: o.code, MCPServerCode: o.mcpCode, Data: o.data})
 	case entryBlock:
 		_, _, _ = h.Policy.Block(cctx, o.rule.Anchor, sess, o.tool, nil, func(gc *oar.GuardContext) error {
 			if o.rule.Anchor == oar.AnchorWorkerReportCheck && o.recipient == RecipientWorker {

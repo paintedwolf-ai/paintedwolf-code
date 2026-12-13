@@ -56,7 +56,7 @@ func TestPythonOnceReviewsRepeatedManagedLoopback(t *testing.T) {
 			out := lastPythonResponse(t, run)
 			var stop string
 			if out.Stop != nil {
-				stop = string(out.Stop.Code)
+				stop = out.Stop.Code.String()
 			}
 			if reviews != tc.want || !out.CleanCompletion || strings.TrimSpace(out.Stdout) != "complete" || ordinary.Load() != tc.plain || protected.Load() != tc.protected || bad.Load() != 0 {
 				t.Fatalf("reviews=%+v expected=%+v ordinary=%d protected=%d invalid=%d stop=%s", reviews, tc.want, ordinary.Load(), protected.Load(), bad.Load(), stop)
@@ -85,8 +85,8 @@ func (reviews *loopbackReviewCounts) approve(t *testing.T, card wire.CheckpointE
 	plan := card.ToolApproval.Plan
 	hasPort, hasSecret := false, false
 	for _, target := range plan.Subject.Targets {
-		if target.Kind == "loopback_connect" {
-			if fmt.Sprint(target.Details["connect_ports"]) != fmt.Sprintf("[%d]", port) {
+		if target.Kind == string(wire.ApprovalSubjectKindLocalPort) {
+			if fmt.Sprint(target.Details["port"]) != fmt.Sprint(port) {
 				t.Fatal("card did not identify the exact local port")
 			}
 			hasPort = true
@@ -99,7 +99,7 @@ func (reviews *loopbackReviewCounts) approve(t *testing.T, card wire.CheckpointE
 		} else {
 			reviews.port++
 		}
-		return "approve_loopback_connect_once"
+		return "approve_local_port_once"
 	}
 	if plan.Presentation.Gate == wire.GateFirstHost && plan.Presentation.Tool == "python" && plan.Presentation.Command == "Python HTTP GET" {
 		reviews.firstHost++

@@ -13,8 +13,8 @@ import (
 )
 
 func TestCadenceSettlesWholeBurstBeforeScanning(t *testing.T) {
-	cadence, store := newTestCadence(t, newTestClock())
-	cadence.Now = nil
+	clock := newTestClock()
+	cadence, store := newTestCadence(t, clock)
 	cadence.Gates.Gates.Cadence.WriteBurstSettleMs = 120
 	root := t.TempDir()
 	testutil.FailErr(t, "attach root", cadence.BaselineRoot(t.Context(), root))
@@ -24,13 +24,15 @@ func TestCadenceSettlesWholeBurstBeforeScanning(t *testing.T) {
 	for _, name := range []string{"a.go", "b.go", "c.go"} {
 		testutil.FailErr(t, "write burst member", os.WriteFile(filepath.Join(root, name), []byte("package main\n"), 0o600))
 		testutil.FailErr(t, "note burst member", noteCadenceWrites(t.Context(), cadence, root, []string{name}))
-		time.Sleep(30 * time.Millisecond)
+		clock.Advance(cadenceCfg(cadence).WriteBurstSettle() / 2)
 		rows, err := store.Reads.ListByCanonicalPath(t.Context(), canonical)
 		testutil.FailErr(t, "check unsettled burst", err)
 		if len(rows) != 0 {
 			t.Fatalf("unsettled burst already enqueued %d scans", len(rows))
 		}
 	}
+	// The running loop wakes at the settled deadline without another notification.
+	clock.Advance(cadenceCfg(cadence).WriteBurstSettle())
 	testutil.WaitFor(t, "all three scans are recorded", func() bool {
 		rows, err := store.Reads.ListByCanonicalPath(t.Context(), canonical)
 		return err == nil && len(rows) == 3

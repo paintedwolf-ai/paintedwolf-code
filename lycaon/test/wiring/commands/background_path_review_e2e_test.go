@@ -79,9 +79,9 @@ func TestIndependentBackgroundRefusalRaisesOneFutureReview(t *testing.T) {
 	if len(cards) != 1 || cards[0].ToolApproval == nil {
 		t.Fatalf("path reviews = %+v, want one card: witness=%+v output=%+v", cards, witness, settled.Output)
 	}
-	targets := cards[0].ToolApproval.Plan.Subject.Targets
-	if len(targets) != 1 || targets[0].Kind != "write_root" || targets[0].Label != outside {
-		t.Fatalf("review targets = %+v, want the containing folder", targets)
+	subjects := cards[0].ToolApproval.Plan.PathSubjects
+	if len(subjects) != 1 || subjects[0].Path != target || subjects[0].Access != wire.ApprovalPathAccessWrite {
+		t.Fatalf("review path subjects = %+v, want the refused write", subjects)
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatalf("the refused write changed the host: %v", err)

@@ -1,0 +1,113 @@
+{
+  "description": "Every maintainability tracking category, once: the suite that measures it, the scope its artifact identifies (a file, a directory's immediate entries, a Go type across its package directory, or a Go package's memory), and whether a review may record its structural shape. The maintainability contract embeds this file; the budget scripts read it.",
+  "suites": {
+    "maintainability": {
+      "policy": [
+        "lycaon/test/contract/maintainability-budgets.yaml"
+      ]
+    },
+    "memory": {
+      "policy": [
+        "scripts/ci_policy/resources.json",
+        "scripts/ci_policy/resources.py",
+        "scripts/go-test-exec.py",
+        "lycaon/go.mod",
+        "lycaon/go.sum"
+      ]
+    }
+  },
+  "categories": {
+    "source_files": {
+      "suite": "maintainability",
+      "scope": "file",
+      "shaped": false,
+      "unit": "lines",
+      "measures": "Code-bearing physical lines of maintained production source",
+      "remedy": "Separate cohesive responsibilities; moving comments or squeezing statements does not improve structure."
+    },
+    "test_files": {
+      "suite": "maintainability",
+      "scope": "file",
+      "shaped": false,
+      "unit": "lines",
+      "measures": "Code-bearing physical lines of tests and test support",
+      "remedy": "Group scenarios by the behavior they prove and keep reusable fixtures explicit."
+    },
+    "source_directories": {
+      "suite": "maintainability",
+      "scope": "directory",
+      "shaped": true,
+      "unit": "files",
+      "measures": "Immediate handwritten production source files",
+      "remedy": "Group cohesive features with clear dependencies; moving files alone does not reduce receiver coupling."
+    },
+    "test_directories": {
+      "suite": "maintainability",
+      "scope": "directory",
+      "shaped": true,
+      "unit": "files",
+      "measures": "Immediate handwritten test and test-support source files",
+      "remedy": "Group tests by their contracts while preserving discovery and tier membership."
+    },
+    "go_struct_fields": {
+      "suite": "maintainability",
+      "scope": "type",
+      "shaped": true,
+      "unit": "fields",
+      "measures": "Named production struct fields; each name and embedded field counts",
+      "remedy": "Distinguish runtime dependencies, construction bundles, and data records; choose a cohesive design and preserve explicit dependencies."
+    },
+    "go_receiver_methods": {
+      "suite": "maintainability",
+      "scope": "type",
+      "shaped": true,
+      "unit": "methods",
+      "measures": "Distinct production receiver methods across package files",
+      "remedy": "Review API cohesion and consumer needs; a focused adapter may retain several methods, while unrelated behavior should have a clear boundary."
+    },
+    "go_receiver_lines": {
+      "suite": "maintainability",
+      "scope": "type",
+      "shaped": true,
+      "unit": "lines",
+      "measures": "Code-bearing physical lines of production receiver methods across package files and build variants",
+      "remedy": "Review behavior and lifecycle together; simplify, consolidate, or separate real responsibilities while preserving synchronization."
+    },
+    "ts_local_dependencies": {
+      "suite": "maintainability",
+      "scope": "file",
+      "shaped": true,
+      "unit": "modules",
+      "measures": "Distinct resolved local imports and re-exports, including type-only and literal dynamic imports",
+      "remedy": "Clarify feature boundaries and dependencies; avoid a barrel that conceals the same coupling."
+    },
+    "concept_docs": {
+      "suite": "maintainability",
+      "scope": "file",
+      "shaped": false,
+      "unit": "words",
+      "measures": "Words outside fenced code in a handwritten design page under docs/",
+      "remedy": "Keep the problem, model, invariants, and tradeoffs; link to the schema, catalog, or code that states the details instead of restating it."
+    },
+    "operations_docs": {
+      "suite": "maintainability",
+      "scope": "file",
+      "shaped": false,
+      "unit": "words",
+      "measures": "Words outside fenced code in a handwritten page under docs/operations/",
+      "remedy": "Keep why each step holds; link to the Taskfile, verification plan, or scripts that state the procedure instead of restating it."
+    },
+    "package_memory_ordinary": {
+      "suite": "memory",
+      "scope": "package",
+      "shaped": false,
+      "lane": "ordinary"
+    },
+    "package_memory_race": {
+      "suite": "memory",
+      "scope": "package",
+      "shaped": false,
+      "lane": "race"
+    }
+  }
+}

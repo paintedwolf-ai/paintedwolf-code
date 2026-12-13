@@ -15,15 +15,6 @@ export function groundingHostAddedNote(attemptCount: number): string {
 
 export const GROUNDING_PROVENANCE_MARK = "↳";
 
-export const GROUNDING_BADGE_ARIA_GROUNDED =
-  "Citations grounded in captured evidence — open evidence in worker panel";
-export const GROUNDING_BADGE_ARIA_PARTIAL =
-  "Some citations couldn't be traced — open evidence in worker panel";
-export const GROUNDING_BADGE_TITLE_GROUNDED =
-  "All citations grounded in captured tool output";
-export const GROUNDING_BADGE_TITLE_PARTIAL =
-  "Some citations not found in captured output";
-
 export const GROUNDING_HEADLINE_NO_WORK = "No citations to trace";
 export const GROUNDING_HEADLINE_EVIDENCE_OPTIONAL =
   "No sources checked. This message cites none, and none were required.";

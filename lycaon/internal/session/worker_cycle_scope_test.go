@@ -2,11 +2,13 @@ package session_test
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -17,8 +19,8 @@ import (
 
 func observeTaskInFlight(t *testing.T, ctx context.Context, deps workeradmission.WorkerCycleGuardDeps, sess *api.Session, args map[string]any) *oar.GuardContext {
 	t.Helper()
-	gc := oar.NewGuardContext()
-	testutil.FailErr(t, "workeradmission.ObserveCoordinatorTaskInFlight", workeradmission.ObserveCoordinatorTaskInFlight(ctx, deps, sess, "task", resolveObservedTask(t, args), gc))
+	gc := oartest.ToolCallContext("task", nil)
+	testutil.FailErr(t, "workeradmission.ObserveTaskDispatch", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, args), gc))
 	return gc
 }
 
@@ -53,7 +55,7 @@ func TestObserveCoordinatorTaskReadRepoWideAllowed(t *testing.T) {
 			"paths": []any{"**"},
 		},
 	})
-	if evaluateHasCode(t, gc, workeradmission.TaskScopeWriteRequiredCode) {
+	if evaluateHasCode(t, gc, policycode.TaskScopeWriteRequired.String()) {
 		t.Fatal("expected read ** allowed")
 	}
 }
@@ -83,10 +85,10 @@ func TestObserveCoordinatorTaskMutationAgentRequiresWriteScope(t *testing.T) {
 			"agent_type": agentType,
 			"brief":      testTaskBrief("fix without write scope"),
 		})
-		if !evaluateHasCode(t, gc, workeradmission.TaskScopeWriteRequiredCode) {
+		if !evaluateHasCode(t, gc, policycode.TaskScopeWriteRequired.String()) {
 			t.Fatalf("%s: expected TASK_SCOPE_WRITE_REQUIRED", agentType)
 		}
-		if !strings.Contains(formatObserved(t, guidance.NewStaticRejectFormatter(cfg), gc, workeradmission.TaskScopeWriteRequiredCode), workeradmission.TaskScopeWriteRequiredCode) {
+		if !strings.Contains(formatObserved(t, guidance.NewStaticRejectFormatter(cfg), gc, policycode.TaskScopeWriteRequired.String()), policycode.TaskScopeWriteRequired.String()) {
 			t.Fatalf("%s: format missing code", agentType)
 		}
 	}
@@ -98,7 +100,7 @@ func TestObserveCoordinatorTaskMutationAgentRequiresWriteScope(t *testing.T) {
 			"paths": []any{"internal/auth/**"},
 		},
 	})
-	if !evaluateHasCode(t, gc, workeradmission.TaskScopeWriteRequiredCode) {
+	if !evaluateHasCode(t, gc, policycode.TaskScopeWriteRequired.String()) {
 		t.Fatal("implementer read scope: expected TASK_SCOPE_WRITE_REQUIRED")
 	}
 }
@@ -127,10 +129,10 @@ func TestObserveCoordinatorTaskReadOnlyProfileRejectsWriteScope(t *testing.T) {
 			"paths": []any{"docs/report.md"},
 		},
 	})
-	if !evaluateHasCode(t, gc, workeradmission.TaskScopeProfileReadOnlyCode) {
+	if !evaluateHasCode(t, gc, policycode.TaskScopeProfileReadOnly.String()) {
 		t.Fatal("expected TASK_SCOPE_PROFILE_READ_ONLY")
 	}
-	if !strings.Contains(formatObserved(t, guidance.NewStaticRejectFormatter(cfg), gc, workeradmission.TaskScopeProfileReadOnlyCode), workeradmission.TaskScopeProfileReadOnlyCode) {
+	if !strings.Contains(formatObserved(t, guidance.NewStaticRejectFormatter(cfg), gc, policycode.TaskScopeProfileReadOnly.String()), policycode.TaskScopeProfileReadOnly.String()) {
 		t.Fatal("format missing TASK_SCOPE_PROFILE_READ_ONLY")
 	}
 }
@@ -156,7 +158,7 @@ func TestObserveCoordinatorTaskImplementerWriteScopeAllowed(t *testing.T) {
 			"paths": []any{"internal/http/**"},
 		},
 	})
-	if evaluateHasCode(t, gc, workeradmission.TaskScopeWriteRequiredCode) || evaluateHasCode(t, gc, workeradmission.TaskScopeProfileReadOnlyCode) {
+	if evaluateHasCode(t, gc, policycode.TaskScopeWriteRequired.String()) || evaluateHasCode(t, gc, policycode.TaskScopeProfileReadOnly.String()) {
 		t.Fatal("implementer write scope must be allowed")
 	}
 }
@@ -181,7 +183,7 @@ func TestObserveCoordinatorTaskWritePathsOptional(t *testing.T) {
 			"mode": "write",
 		},
 	})
-	if evaluateHasCode(t, gc, workeradmission.TaskScopeWriteRequiredCode) || evaluateHasCode(t, gc, workeradmission.TaskScopeProfileReadOnlyCode) {
+	if evaluateHasCode(t, gc, policycode.TaskScopeWriteRequired.String()) || evaluateHasCode(t, gc, policycode.TaskScopeProfileReadOnly.String()) {
 		t.Fatal("write mode without suggested paths must be allowed")
 	}
 }
@@ -207,7 +209,7 @@ func TestObserveCoordinatorTaskRepoWideSuggestionAllowed(t *testing.T) {
 			"paths": []any{"**/*"},
 		},
 	})
-	if evaluateHasCode(t, gc, workeradmission.TaskScopeWriteRequiredCode) || evaluateHasCode(t, gc, workeradmission.TaskScopeProfileReadOnlyCode) {
+	if evaluateHasCode(t, gc, policycode.TaskScopeWriteRequired.String()) || evaluateHasCode(t, gc, policycode.TaskScopeProfileReadOnly.String()) {
 		t.Fatal("repo-wide suggested paths must be allowed")
 	}
 }
@@ -244,7 +246,7 @@ func TestParallelWriteWorkersNonOverlappingAllowed(t *testing.T) {
 			"paths": []any{"internal/billing/invoice.go"},
 		},
 	})
-	if evaluateHasCode(t, gc, workeradmission.CoordinatorWorkerInFlightCode) {
+	if evaluateHasCode(t, gc, policycode.CoordinatorWorkerInFlight.String()) {
 		t.Fatal("expected parallel non-overlapping write allowed")
 	}
 }
@@ -281,7 +283,7 @@ func TestParallelWriteWorkersOverlappingAllowed(t *testing.T) {
 			"paths": []any{"shellsim/parser.py"},
 		},
 	})
-	if evaluateHasCode(t, gc, workeradmission.CoordinatorWorkerInFlightCode) {
+	if evaluateHasCode(t, gc, policycode.CoordinatorWorkerInFlight.String()) {
 		t.Fatal("expected overlapping write allowed (no spawn-time reject)")
 	}
 }
@@ -311,7 +313,7 @@ func TestParallelReadScoutsAllowedUnderReadCap(t *testing.T) {
 	}
 	for i := 0; i < 3; i++ {
 		gc := observeTaskInFlight(t, ctx, deps, sess, readScoutArgs)
-		if evaluateHasCode(t, gc, workeradmission.CoordinatorWorkerInFlightCode) || gc.Workers.WorkerSpawnBlocked {
+		if evaluateHasCode(t, gc, policycode.CoordinatorWorkerInFlight.String()) || gc.Workers.WorkerSpawnBlocked {
 			t.Fatalf("expected read scout %d allowed", i+1)
 		}
 		_, err := q.Enqueue(ctx, api.WorkerTask{
@@ -325,7 +327,7 @@ func TestParallelReadScoutsAllowedUnderReadCap(t *testing.T) {
 		testutil.FailErr(t, "Enqueue", err)
 	}
 	gc := observeTaskInFlight(t, ctx, deps, sess, readScoutArgs)
-	if !evaluateHasCode(t, gc, workeradmission.CoordinatorWorkerInFlightCode) || !gc.Workers.WorkerSpawnBlocked {
+	if !evaluateHasCode(t, gc, policycode.CoordinatorWorkerInFlight.String()) || !gc.Workers.WorkerSpawnBlocked {
 		t.Fatal("expected reject at read cap")
 	}
 	if gc.Workers.MaxReadWorkers != 3 || gc.Workers.ActiveReadCount != 3 {
@@ -372,11 +374,11 @@ func TestObserveCoordinatorTaskRejectsExploreReadonlyOnEmptyRepo(t *testing.T) {
 				"paths": []any{"**"},
 			},
 		})
-		if !evaluateHasCode(t, gc, workeradmission.RepoEmptyReadOnlyWorkerCode) {
-			t.Fatalf("%s: expected %s", agentType, workeradmission.RepoEmptyReadOnlyWorkerCode)
+		if !evaluateHasCode(t, gc, policycode.RepoEmptyReadOnlyWorker.String()) {
+			t.Fatalf("%s: expected %s", agentType, policycode.RepoEmptyReadOnlyWorker)
 		}
-		if !strings.Contains(formatObserved(t, guidance.NewStaticRejectFormatter(cfg), gc, workeradmission.RepoEmptyReadOnlyWorkerCode), workeradmission.RepoEmptyReadOnlyWorkerCode) {
-			t.Fatalf("%s: format missing %s", agentType, workeradmission.RepoEmptyReadOnlyWorkerCode)
+		if !strings.Contains(formatObserved(t, guidance.NewStaticRejectFormatter(cfg), gc, policycode.RepoEmptyReadOnlyWorker.String()), policycode.RepoEmptyReadOnlyWorker.String()) {
+			t.Fatalf("%s: format missing %s", agentType, policycode.RepoEmptyReadOnlyWorker)
 		}
 	}
 	gc := observeTaskInFlight(t, ctx, deps, sess, map[string]any{
@@ -387,7 +389,7 @@ func TestObserveCoordinatorTaskRejectsExploreReadonlyOnEmptyRepo(t *testing.T) {
 			"paths": []any{"README.md"},
 		},
 	})
-	if evaluateHasCode(t, gc, workeradmission.RepoEmptyReadOnlyWorkerCode) {
+	if evaluateHasCode(t, gc, policycode.RepoEmptyReadOnlyWorker.String()) {
 		t.Fatal("implementer must remain allowed on empty repo")
 	}
 	gc = observeTaskInFlight(t, ctx, deps, sess, map[string]any{
@@ -397,7 +399,7 @@ func TestObserveCoordinatorTaskRejectsExploreReadonlyOnEmptyRepo(t *testing.T) {
 			"mode": "read",
 		},
 	})
-	if evaluateHasCode(t, gc, workeradmission.RepoEmptyReadOnlyWorkerCode) {
+	if evaluateHasCode(t, gc, policycode.RepoEmptyReadOnlyWorker.String()) {
 		t.Fatal("web-researcher must remain allowed on empty repo")
 	}
 	surveys, ok := prompts.AgentSurveysProjectTree("web-researcher")
@@ -428,7 +430,7 @@ func TestObserveCoordinatorTaskAllowsMissingSuggestedPath(t *testing.T) {
 			"paths": []any{"src/coropa/mcp", "src/coropa/providers"},
 		},
 	})
-	if evaluateHasCode(t, gc, workeradmission.TaskScopeWriteRequiredCode) || evaluateHasCode(t, gc, workeradmission.TaskScopeProfileReadOnlyCode) {
+	if evaluateHasCode(t, gc, policycode.TaskScopeWriteRequired.String()) || evaluateHasCode(t, gc, policycode.TaskScopeProfileReadOnly.String()) {
 		t.Fatal("missing suggested paths must not block dispatch")
 	}
 }

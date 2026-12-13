@@ -140,7 +140,7 @@ export function AskUserDock(props: Props) {
   // Returns the row to clear if submission fails.
   const stampOptimisticAnswer = (
     answer: string,
-    resolvedBy: string,
+    resolvedBy: NonNullable<WorkflowFeedbackMeta["resolved_by"]>,
   ): string | undefined => {
     const store = props.appStore;
     const id = (props.entryKey ?? "").trim();

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -48,7 +49,7 @@ func TestPythonAndCurlNativeHeaderReview(t *testing.T) {
 	svc.SetDefaultTLS(pyhttpfixture.TLS(server))
 	run.seed(t, "ca.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})))
 	port := uint16(server.Listener.Addr().(*net.TCPAddr).Port)
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "headers", "fixture", nil) {
+	if !grantLoopbackConnect(run.h, run.session, []uint16{port}, "headers") {
 		t.Fatal("grant failed")
 	}
 	py := func(code string) wiring.CitableStep {
@@ -71,7 +72,7 @@ func TestPythonAndCurlNativeHeaderReview(t *testing.T) {
 	})
 	result := lastPythonResponse(t, run)
 	outcomes := run.outcomes(t)
-	if result.Stop == nil || result.Stop.Code != "HTTP_REQUEST_HEADER_CONTROLLED" || result.Stop.ControlledHeader != "Upgrade" || len(outcomes) != 6 || outcomes[5].stopCode != "HTTP_REQUEST_HEADER_CONTROLLED" {
+	if result.Stop == nil || result.Stop.Code != policycode.HttpRequestHeaderControlled || result.Stop.ControlledHeader != "Upgrade" || len(outcomes) != 6 || outcomes[5].stopCode != "HTTP_REQUEST_HEADER_CONTROLLED" {
 		t.Fatalf("reserved header: python=%v curl=%v", result.Stop, outcomes)
 	}
 	for _, outcome := range outcomes[:5] {
@@ -108,7 +109,7 @@ func TestPythonAndCurlHostOverrideOnDeniedRoute(t *testing.T) {
 	}))
 	defer origin.Close()
 	port := origin.Listener.Addr().(*net.TCPAddr).AddrPort().Port()
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "headers", "fixture", nil) {
+	if !grantLoopbackConnect(run.h, run.session, []uint16{port}, "headers") {
 		t.Fatal("origin grant failed")
 	}
 	run.script.Steps = []wiring.CitableStep{
@@ -119,7 +120,7 @@ func TestPythonAndCurlHostOverrideOnDeniedRoute(t *testing.T) {
 	promptAnsweringCards(t, session, "compare the refused redirect with a Host override")
 	python := lastPythonResponse(t, run)
 	curl := session.outcome(t, "call-c")
-	if python.Stop == nil || python.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" || curl.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || originHits.Load() != 2 || destinationHits.Load() != 0 {
+	if python.Stop == nil || python.Stop.Code != policycode.SandboxTryLoopbackConnect || curl.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || originHits.Load() != 2 || destinationHits.Load() != 0 {
 		t.Fatalf("Host override on refused route: python=%v curl=%s origin=%d destination=%d", python.Stop, curl.StopCode, originHits.Load(), destinationHits.Load())
 	}
 }

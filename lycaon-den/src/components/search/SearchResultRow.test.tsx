@@ -56,6 +56,21 @@ describe("SearchResultRow single-line list rows", () => {
     expect(row.textContent).not.toContain("1.00");
   });
 
+  it.each([undefined, "", "not a time"])("leaves the age empty without a timestamp (%s)", (createdAt) => {
+    render(() => (
+      <SearchResultRow
+        hit={{ ...citationHit(), created_at: createdAt }}
+        selected={false}
+        gridTemplate="120px 1fr 160px 80px"
+        onSelect={() => undefined}
+        onPivot={() => undefined}
+        onNavigate={() => undefined}
+      />
+    ));
+    const row = screen.getByTestId("search-result-row");
+    expect(row.querySelector('[data-column="age"]')?.textContent).toBe("");
+  });
+
   it.each(["code", "evidence"] as const)(
     "applies code case sensitivity only to %s results",
     (hitKind) => {

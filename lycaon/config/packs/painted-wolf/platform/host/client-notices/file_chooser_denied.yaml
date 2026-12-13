@@ -1,0 +1,4 @@
+scope: app
+title: File chooser access denied
+message: The desktop file chooser refused this request.
+suggested_action: Check the desktop’s file chooser permissions, then try again.

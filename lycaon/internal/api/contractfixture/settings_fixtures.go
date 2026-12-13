@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/filebriefing"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/session"
@@ -142,8 +143,10 @@ func SeedToolAndWriteRootGrants(t *testing.T, srv *hostapi.Server, base string) 
 	if _, err := srv.Admin.Project.Trust.Settings.Approvals.UpsertGlobalGrant(makeGrant(settings.ApprovalCategoryTool, "read", "Allow read for this project")); err != nil {
 		testutil.FailErr(t, "upsert tool lease", err)
 	}
-	if _, err := srv.Admin.Project.Trust.Settings.Approvals.UpsertGlobalGrant(makeGrant(settings.ApprovalCategoryWriteRoot, writeRoot, "Allow write root")); err != nil {
-		testutil.FailErr(t, "upsert write_root", err)
+	pathGrant := makeGrant(settings.ApprovalCategoryPath, writeRoot, "Allow write root")
+	pathGrant.Path = &pathgrant.Path{Path: writeRoot, Access: pathgrant.AccessWrite, Tree: true}
+	if _, err := srv.Admin.Project.Trust.Settings.Approvals.UpsertGlobalGrant(pathGrant); err != nil {
+		testutil.FailErr(t, "upsert path grant", err)
 	}
 	listResp, err := AuthedHTTPGet(base + "/v1/approval-grants")
 	testutil.FailErr(t, "list grants", err)
@@ -165,10 +168,10 @@ func SeedToolAndWriteRootGrants(t *testing.T, srv *hostapi.Server, base string) 
 		switch g.Category {
 		case wire.ApprovalGrantCategoryTool:
 			toolID = g.ID
-		case wire.ApprovalGrantCategoryWriteRoot:
+		case wire.ApprovalGrantCategoryPath:
 			writeRootID = g.ID
 			if g.Unavailable {
-				t.Fatalf("existing write_root should be available: %+v", g)
+				t.Fatalf("existing path grant should be available: %+v", g)
 			}
 		default:
 		}

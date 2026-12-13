@@ -12,7 +12,8 @@ import (
 
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browserengine"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Route fixture bounds.
@@ -63,7 +64,7 @@ func (r RouteRule) answers() bool {
 // ValidateRoutes checks a route table before it reaches a page.
 func ValidateRoutes(rules []RouteRule) error {
 	if len(rules) > MaxRoutes {
-		return browserengine.Reject("CAPTURE_ROUTE_INVALID", map[string]any{"reason": "too_many_routes", "count": len(rules), "max": MaxRoutes})
+		return browserengine.Reject(policycode.CaptureRouteInvalid, map[string]any{"reason": "too_many_routes", "count": len(rules), "max": MaxRoutes})
 	}
 	total := 0
 	for i, r := range rules {
@@ -72,7 +73,7 @@ func ValidateRoutes(rules []RouteRule) error {
 			for j := 0; j+1 < len(extra); j += 2 {
 				data[fmt.Sprint(extra[j])] = extra[j+1]
 			}
-			return browserengine.Reject("CAPTURE_ROUTE_INVALID", data)
+			return browserengine.Reject(policycode.CaptureRouteInvalid, data)
 		}
 		if strings.TrimSpace(r.URL) == "" {
 			return invalid("missing_url")
@@ -107,7 +108,7 @@ func ValidateRoutes(rules []RouteRule) error {
 		total += size
 	}
 	if total > MaxRouteBodiesBytes {
-		return browserengine.Reject("CAPTURE_ROUTE_INVALID", map[string]any{"reason": "bodies_too_large", "bytes": total, "max_bytes": MaxRouteBodiesBytes})
+		return browserengine.Reject(policycode.CaptureRouteInvalid, map[string]any{"reason": "bodies_too_large", "bytes": total, "max_bytes": MaxRouteBodiesBytes})
 	}
 	return nil
 }
@@ -225,5 +226,5 @@ func routeAction(drive *pageDrive, act CaptureAction) (json.RawMessage, error) {
 		return nil, err
 	}
 	drive.routes.replace(act.Routes)
-	return surveyjson.Marshal(map[string]any{"ok": true, "routes_active": len(act.Routes)})
+	return literaljson.Marshal(map[string]any{"ok": true, "routes_active": len(act.Routes)})
 }

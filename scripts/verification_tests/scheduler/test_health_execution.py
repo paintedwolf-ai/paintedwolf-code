@@ -343,7 +343,7 @@ health.annotate(queue, {{"runs": [{self.entry!r}], "operations": []}})
                                             "PW_SOURCE_SNAPSHOT_COMMIT": "0" * 40}), \
                     patch.object(execute, "task_command", return_value=[sys.executable, "-c", "pass"]):
                 execution.lock_file(batch_lease)
-                executor = execute.Executor(queue, batch_dir)
+                executor = execute.Executor(queue, batch_dir, (batch_lease.fileno(),))
                 executor.interested = lambda _: True
                 job = executor.start_stage([(plan["requests"][0], stage, [], 0)], "stage-001", pool)
                 progress_paths = list(job["reservation"].entry["activity_paths"])

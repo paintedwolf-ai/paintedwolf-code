@@ -134,7 +134,7 @@ func TestDecideAbstainsOnFaultsAndAbsence(t *testing.T) {
 		t.Fatalf("absent = %+v", got)
 	}
 	fake := &decidetest.Fake{Err: decide.ErrDeadline}
-	if got := Decide(context.Background(), fake, testSpec(), State{}, fixtureCandidates()); !got.Abstained || got.Reason != "deadline exceeded" {
+	if got := Decide(context.Background(), fake, testSpec(), State{}, fixtureCandidates()); !got.Abstained || got.Reason != string(decide.AbstainDeadline) {
 		t.Fatalf("deadline = %+v", got)
 	}
 	fake = &decidetest.Fake{Err: errors.New("boom")}

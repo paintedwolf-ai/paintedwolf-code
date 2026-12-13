@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -30,17 +31,6 @@ type coordinatorTurnRequest struct {
 func (st *promptLoopTurnState) requestFrame() *inject.CoordinatorTurnFrame {
 	if st == nil {
 		return nil
-	}
-	if r := st.portableRecovery(); r != nil {
-		frame := inject.CoordinatorTurnFrame{}
-		if st.coordinatorFrameReady {
-			frame = st.coordinatorFrame
-		}
-		frame.RequestTools = []string{}
-		if r.actionBasis != nil {
-			frame.RequestTools = []string{"command", "python"}
-		}
-		return &frame
 	}
 	if st.coordinatorFrameReady {
 		frame := st.coordinatorFrame
@@ -73,7 +63,6 @@ func (l *modelTurn) buildTurnRequest(
 	if frame != nil {
 		frameValue = *frame
 		st.coordinatorFrame = frameValue
-		st.coordinatorFrame.RequestTools = nil
 		st.coordinatorFrame.SessionState = nil
 	}
 	if st != nil && st.proseTurn(sess, iterIndex, maxIter) {
@@ -90,8 +79,8 @@ func (l *modelTurn) buildTurnRequest(
 		retained := l.Closeout.Deps.CloseoutStallState(ctx, sessionID)
 		st.citationRepair = retained.Active && retained.CitationRepair
 		if st.citationRepair {
-			toolPlan = toolPlan.Without("ask_user")
-			turnTools = slices.DeleteFunc(slices.Clone(turnTools), func(t tools.ToolMeta) bool { return t.Name == "ask_user" })
+			toolPlan = toolPlan.Without(toolcontract.ToolAskUser)
+			turnTools = slices.DeleteFunc(slices.Clone(turnTools), func(t tools.ToolMeta) bool { return t.Name == toolcontract.ToolAskUser })
 		}
 	}
 
@@ -109,21 +98,6 @@ func (l *modelTurn) buildTurnRequest(
 		toolUse = modelcall.ToolUseForbidden
 		callable = []tools.ToolMeta{}
 	}
-	if st != nil && st.output.portable != nil {
-		r := st.output.portable
-		if !r.acceptsOffer(sess, toolUse, turnTools) {
-			return coordinatorTurnRequest{}, r.failure
-		}
-		if r.actionBasis == nil {
-			turnTools = nil
-			toolUse = modelcall.ToolUseForbidden
-		} else {
-			turnTools = slices.DeleteFunc(slices.Clone(turnTools), func(t tools.ToolMeta) bool { return !portableTool(t.Name) })
-		}
-		callable = turnTools
-		toolPlan = toolsurface.Compile(offeredToolNames(turnTools), nil)
-		projection.Plan, projection.DeferredSchemas = toolPlan, nil
-	}
 	reader, readerErr := l.Context.requestReader(ctx, sess, projection, callable)
 	if readerErr != nil {
 		slog.WarnContext(ctx, "request reader unavailable; reader-gated copy omitted", "session_id", sessionID, "error", readerErr)
@@ -137,9 +111,6 @@ func (l *modelTurn) buildTurnRequest(
 		st.reader = reader
 	}
 	messages = l.appendCompletionCue(ctx, sess, sessionID, profileID, history, messages, callable, toolUse, st)
-	if r := st.portableRecovery(); r != nil {
-		messages = r.messages(messages)
-	}
 	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentInput, oar.ContentObservation{Segments: oarContentSegments(messages)}, "", nil); blocked {
 		return coordinatorTurnRequest{}, reject
 	}
@@ -179,10 +150,6 @@ func (l *modelTurn) buildTurnRequest(
 	}
 	req.Tools = turnTools
 	req.ToolUse = toolUse
-	req.AgentToolAttempt = sess.Mode == api.SessionModeAgent && !sess.IsWorkerChild() && req.ToolsCallable()
-	if st != nil && st.output.portable != nil {
-		st.output.portable.configure(&req)
-	}
 	var policyBinding tools.AgentPolicyBinding
 	if l.Context.Deps.PrepareAgentPolicy != nil {
 		var bindErr error

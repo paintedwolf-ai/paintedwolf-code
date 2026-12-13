@@ -3,11 +3,11 @@ package hitl
 import (
 	"context"
 	"database/sql"
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
-	"github.com/lycaon/lycaon/internal/authzledger"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -138,6 +138,8 @@ func approvalRecordInput(row StoredCheckpoint, status DecisionStatus) authzledge
 		rec.SelectedOptionID = row.Result.OptionID
 		rec.GrantIDs = append([]string(nil), row.Result.GrantIDs...)
 		switch row.Result.GrantScope {
+		case ApprovalGrantScopeOnce:
+			rec.GrantScope = authzledger.GrantScopeOnce
 		case ApprovalGrantScopeChat:
 			rec.GrantScope = authzledger.GrantScopeSession
 		case ApprovalGrantScopeProject, ApprovalGrantScopeDevice:
@@ -149,12 +151,12 @@ func approvalRecordInput(row StoredCheckpoint, status DecisionStatus) authzledge
 		rec.Outcome = authzledger.OutcomeAllowed
 	default:
 		rec.Outcome = authzledger.OutcomeDenied
-		rec.RejectCode = approvaloutcome.CodeApprovalDenied
+		rec.RejectCode = policycode.ApprovalDenied.String()
 		if status == DecisionStatusExpired {
-			rec.RejectCode = approvaloutcome.CodeApprovalExpired
+			rec.RejectCode = policycode.ApprovalExpired.String()
 		}
 		if status == DecisionStatusCanceled {
-			rec.RejectCode = approvaloutcome.CodeApprovalCanceled
+			rec.RejectCode = policycode.ApprovalCanceled.String()
 		}
 	}
 	return rec

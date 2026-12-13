@@ -28,6 +28,10 @@ type Finding struct {
 	// Captured secret
 	Secret string
 
+	// Half-open byte interval covering the capture in the original fragment.
+	SecretStart int `json:"-"`
+	SecretEnd   int `json:"-"`
+
 	// File is the name of the file containing the finding
 	File        string
 	SymlinkFile string

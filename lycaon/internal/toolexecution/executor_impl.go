@@ -7,14 +7,15 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -24,9 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsecrets"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// networkEgressTool is the synthetic ProposedAction.Tool for an egress approval.
-const networkEgressTool = "network"
 
 // Invoke runs policy checks then delegates to the tool registry.
 func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[string]any, tc tools.ToolContext) (out string, err error) {
@@ -97,6 +95,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 		return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, toolrejection.AsToolReject(parseErr))
 	}
 	ctx = withSecretUse(ctx, secretUse)
+	ctx = egressgate.WithReviewedRecipients(ctx)
 	args, tc, _, err = e.applyPreInvokeBoundary(ctx, qualifiedName, profileID, args, tc)
 	if err != nil {
 		return "", err
@@ -122,7 +121,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 
 	if err != nil {
 		if capabilityDenied && toolrejection.AsToolReject(err) == nil {
-			return out, fmt.Errorf("%w\n\n%s", err, e.Approvals.outcomeMessage(approvaloutcome.CodeApprovalDenied, nil))
+			return out, fmt.Errorf("%w\n\n%s", err, e.Approvals.outcomeMessage(policycode.ApprovalDenied.String(), nil))
 		}
 		if host := toolrejection.HostRefusal(err); host != nil {
 			return out, host
@@ -210,7 +209,7 @@ func (e *Executor) validateInvocation(
 		def, ok := e.definitionFor(qualifiedName)
 		if !ok {
 			return &toolrejection.ToolReject{
-				Code:         toolrejection.ToolOwnerFailedCode,
+				Code:         policycode.ToolOwnerFailed,
 				FailureClass: api.FailureClassOwnerError,
 				Data: map[string]any{
 					"tool":   qualifiedName,
@@ -250,14 +249,14 @@ func validateCommandCaptureArgs(args map[string]any) *toolrejection.ToolReject {
 	if hasCommandCaptureFlag(args, "terminal_capture") {
 		for _, key := range []string{"snapshot_capture", "progress_update", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
 			if hasCommandCaptureFlag(args, key) {
-				return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "terminal_capture_incompatible", "field": key})
+				return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "terminal_capture_incompatible", "field": key})
 			}
 		}
 	}
 	if hasCommandCaptureFlag(args, "snapshot_capture") {
 		for _, key := range []string{"terminal_capture", "progress_update", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
 			if hasCommandCaptureFlag(args, key) {
-				return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "snapshot_capture_incompatible", "field": key})
+				return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "snapshot_capture_incompatible", "field": key})
 			}
 		}
 	}
@@ -289,7 +288,7 @@ func (e *Executor) prepareWorkerBranch(ctx context.Context, tool, profileID stri
 	}
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil {
-		reject = &toolrejection.ToolReject{Code: "WORKER_BRANCH_CLAIM_FAILED", Data: map[string]any{"tool": tool, "reason": err.Error()}}
+		reject = &toolrejection.ToolReject{Code: policycode.WorkerBranchClaimFailed, Data: map[string]any{"tool": tool, "reason": err.Error()}}
 	}
 	reject = toolrejection.CompleteFailureMetadata(reject, tool, tc.Invocation.Contract.Owner)
 	return tc, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
@@ -304,7 +303,7 @@ func (e *Executor) ensureWorkerBranchIfNeeded(ctx context.Context, tool string, 
 	}
 	if tc.Source.WorkerCoord == nil {
 		return tc, &toolrejection.ToolReject{
-			Code: "WORKER_BRANCH_CLAIM_FAILED",
+			Code: policycode.WorkerBranchClaimFailed,
 			Data: map[string]any{"tool": tool, "reason": "worker branch coordinator not configured"},
 		}
 	}
@@ -383,6 +382,7 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 	}
 	tc.Files.FileChangeReview = e.Boundary.fileChangeReviewer(tool, args, tc)
 	tc.Invocation.EntryTool = tool
+	ctx = egressgate.WithReviewedRecipients(ctx)
 	out, err := e.Metadata.registry.Run(ctx, tool, args, tc)
 	if tr := toolrejection.AsToolReject(err); tr != nil {
 		return out, e.Rejections.settleReject(ctx, tool, profileID, args, toolrejection.CompleteFailureMetadata(tr, tool, tc.Invocation.Contract.Owner))

@@ -10,7 +10,7 @@ import type {
   GitBranchEntry,
   GitRepoEntry,
 } from "../api/types.ts";
-import type { GitWorkspaceStatus } from "../chat/actions/git-workspace-status.ts";
+import { GitStatusLoadingError, type GitWorkspaceStatus } from "../chat/actions/git-workspace-status.ts";
 
 // Complete the DOM publication between separate user actions.
 function click(element: HTMLElement) {
@@ -829,6 +829,28 @@ describe("GitStrip", () => {
       await vi.advanceTimersByTimeAsync(5_000);
       expect(refresh).toHaveBeenCalledTimes(4);
 
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["the first snapshot is loading", new GitStatusLoadingError("loading"), true],
+    ["each read raced a newer snapshot", new GitStatusLoadingError("changed"), false],
+    ["the read failed", new Error("sidecar restarting"), false],
+  ] as const)("keeps rechecking a failed status read only when %s", async (_case, error, polls) => {
+    vi.useFakeTimers();
+    try {
+      const refresh = vi.fn(async () => undefined);
+      const repos = [repo({ repo_id: "rtest", label: "Orchard", status_pending: false })];
+      const view = render(() => (
+        <GitStrip {...base} status={loadFailed(error)} repos={repos} onRefreshRepos={refresh} />
+      ));
+      expect(refresh).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      if (polls) expect(refresh.mock.calls.length).toBeGreaterThan(1);
+      else expect(refresh).toHaveBeenCalledTimes(1);
       view.unmount();
     } finally {
       vi.useRealTimers();

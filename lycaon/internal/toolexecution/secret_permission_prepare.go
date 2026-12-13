@@ -1,9 +1,9 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 
@@ -29,7 +29,7 @@ func (e *Secrets) prepareSecretPermission(ctx context.Context, tool string, args
 		if fault, ok := secretmatch.Faulted(failure); ok {
 			stage = fault.Stage
 		}
-		failure = &toolrejection.ToolReject{Code: toolrejection.OutboundSecretScreenFailedCode, Data: map[string]any{
+		failure = &toolrejection.ToolReject{Code: policycode.OutboundSecretScreenFailed, Data: map[string]any{
 			"surface": string(surface), "rule_id": secretmatch.ManagedRuleID, "shape": "Protected value", "fault_stage": stage,
 		}}
 	}()
@@ -41,12 +41,14 @@ func (e *Secrets) prepareSecretPermission(ctx context.Context, tool string, args
 	var local bool
 	switch {
 	case declared.ProcessArguments():
-		destination, label = argvSecretDestination(tc)
+		predicted := tc
 		if request, _ := capabilityrequest.ParseCapabilityRequest(args); request != nil && request.DirectIP != nil {
-			predicted := tc
 			predicted.Direct.DirectIPAuthorized = true
-			destination, label = argvSecretDestination(predicted)
 		}
+		if !e.argvSecretsScreened(ctx, predicted) {
+			return nil, nil
+		}
+		destination, label = argvSecretDestination(predicted)
 		local = argvSecretRecipientsLocal(ctx)
 	case declared == toolcontract.SecretSurfaceHTTPRequest:
 		included = func(path string) bool { return secretmatch.HTTPArgumentConsumed(args, path) }
@@ -129,8 +131,20 @@ func (e *Secrets) prepareSecretPermission(ctx context.Context, tool string, args
 			Held: heldRelease(finding, custody, recipients),
 		},
 		Offers: offers, Fingerprints: finding.Fingerprints,
-		ConnectPorts: append([]uint16(nil), secretUseConnectPorts(ctx)...),
+		ConnectPorts: e.requestedServiceConnections(ctx, tc),
 	}, nil
+}
+
+// A service declaration names recipients even when a live grant already covers the connection.
+func (e *Secrets) requestedServiceConnections(ctx context.Context, tc tools.ToolContext) []uint16 {
+	ports := secretUseConnectPorts(ctx)
+	var grants []hitl.LocalPort
+	if len(ports) > 0 && e.Approvals != nil {
+		if reader, ok := e.Approvals.approvalGate.(hitl.PortGrantReader); ok {
+			grants = reader.PortGrants(tc.ChatSessionID(), tc.Identity.ProjectID)
+		}
+	}
+	return hitl.MissingServiceConnections(ports, grants)
 }
 
 func secretInvocationCovered(resolution *secretcap.Resolution, fingerprints []secretmatch.SecretFingerprint, recipients []secretmatch.Recipient) bool {

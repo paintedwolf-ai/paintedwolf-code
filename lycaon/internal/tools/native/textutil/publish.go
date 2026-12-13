@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -27,7 +28,7 @@ func (inv *invocation) openDestination(operand commandprogram.Field) (commandpro
 		return commandprogram.NewProcessSubstitutionStagedOutput(writer), nil
 	}
 	if inv.ports.Publication == nil {
-		return nil, toolrejection.RejectInvalidArguments("COMMAND_PLATFORM_UNAVAILABLE", map[string]any{"command": inv.spec.Name, "capability": "the program's redirect publication owner"})
+		return nil, toolrejection.RejectInvalidArguments(policycode.CommandPlatformUnavailable, map[string]any{"command": inv.spec.Name, "capability": "the program's redirect publication owner"})
 	}
 	stage, err := inv.ports.Publication.Open(inv.ctx, commandprogram.OutputDestination{
 		Invocation: inv.request.Invocation,

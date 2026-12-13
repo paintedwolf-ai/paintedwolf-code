@@ -8,11 +8,12 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
-	"github.com/lycaon/lycaon/internal/session/workercloseout"
+
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -36,6 +37,7 @@ func TestAppendWorkerSummaryAndTags(t *testing.T) {
 	testutil.FailErr(t, "create child", err)
 	long := strings.Repeat("x", 5000)
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        long,
 		DelegationID:   "dep-1",
 		LegID:          "leg-1",
@@ -92,12 +94,12 @@ func TestAppendWorkerSummaryOverBudgetRetainsPolicyFeedback(t *testing.T) {
 	if strings.Contains(msgs[1].WorkerSummary.Envelope, long) {
 		t.Fatalf("envelope still contains the uncapped survey")
 	}
-	if !strings.Contains(msgs[1].WorkerSummary.Envelope, workercloseout.WorkerSummaryTooLongCode) {
-		t.Fatalf("envelope = %q must retain %s from the evaluated budget", msgs[1].WorkerSummary.Envelope, workercloseout.WorkerSummaryTooLongCode)
+	if !strings.Contains(msgs[1].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong.String()) {
+		t.Fatalf("envelope = %q must retain %s from the evaluated budget", msgs[1].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong)
 	}
 }
 
-func TestAppendWorkerSummaryEmptyStatusPartial(t *testing.T) {
+func TestAppendWorkerSummaryWithoutReportRaisesReportMissing(t *testing.T) {
 	ctx := context.Background()
 	store := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
@@ -108,7 +110,8 @@ func TestAppendWorkerSummaryEmptyStatusPartial(t *testing.T) {
 	child, err := store.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create child", err)
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
-		JobID: "job-empty", ChildSessionID: child.ID, AgentType: "implementer",
+		Status: string(api.WorkerSummaryStatusPartial),
+		JobID:  "job-empty", ChildSessionID: child.ID, AgentType: "implementer",
 	}); err != nil {
 		testutil.FailErr(t, "mgr.AppendWorkerSummary failed", err)
 	}
@@ -127,6 +130,29 @@ func TestAppendWorkerSummaryEmptyStatusPartial(t *testing.T) {
 	if !strings.Contains(toolEnvelope, `hint_code="WORKER_COMPLETION_REPORT_MISSING"`) &&
 		!strings.Contains(toolEnvelope, "WORKER_COMPLETION_REPORT_MISSING") {
 		t.Fatalf("tool envelope = %q want WORKER_COMPLETION_REPORT_MISSING", toolEnvelope)
+	}
+}
+
+func TestAppendWorkerSummaryRefusesAnUndeclaredStatus(t *testing.T) {
+	ctx := context.Background()
+	store := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	parent, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session in store", err)
+	child, err := store.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "create child", err)
+	for _, status := range []string{"", "unrecognized"} {
+		if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+			Status: status, Summary: "The worker wrote text.",
+			JobID: "job-undeclared", ChildSessionID: child.ID, AgentType: "implementer",
+		}); err == nil {
+			t.Fatalf("status %q was accepted", status)
+		}
+	}
+	msgs, err := store.Transcript.GetMessages(ctx, parent.ID)
+	testutil.FailErr(t, "store.GetMessages failed", err)
+	if len(msgs) != 0 {
+		t.Fatalf("refused summaries wrote %d messages", len(msgs))
 	}
 }
 

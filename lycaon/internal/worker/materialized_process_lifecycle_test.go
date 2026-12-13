@@ -174,7 +174,7 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	if !ok {
 		t.Fatal("restart lost worker")
 	}
-	task, lease, err := queue.Branches.EnsureWorkerBranch(t.Context(), fields[0])
+	task, lease, _, err := queue.Branches.EnsureWorkerBranch(t.Context(), fields[0])
 	testutil.FailErr(t, "lease recovered worker branch", err)
 	cleaned := false
 	t.Cleanup(func() {

@@ -66,7 +66,7 @@ func TestPlacedWorkerSurvivesEjectAndRelocatesThroughBackup(t *testing.T) {
 	if !ok || read.WorkspaceRoot != root {
 		t.Fatalf("resolved root while ejected = %+v", read)
 	}
-	if _, _, err := queue.Branches.EnsureWorkerBranch(ctx, id); !errors.Is(err, ErrWorkerBranchUnavailable) {
+	if _, _, _, err := queue.Branches.EnsureWorkerBranch(ctx, id); !errors.Is(err, ErrWorkerBranchUnavailable) {
 		t.Fatalf("ensure while ejected = %v", err)
 	}
 	testutil.FailErr(t, "upgrade readiness with an absent volume", backup.ValidateLiveReferences(ctx, database, dataDir))
@@ -76,7 +76,7 @@ func TestPlacedWorkerSurvivesEjectAndRelocatesThroughBackup(t *testing.T) {
 	}
 
 	volume.Remount(t)
-	_, lease, err := queue.Branches.EnsureWorkerBranch(ctx, id)
+	_, lease, _, err := queue.Branches.EnsureWorkerBranch(ctx, id)
 	testutil.FailErr(t, "ensure after remount", err)
 	body, err := os.ReadFile(filepath.Join(lease.Root, "main.go"))
 	lease.Release()

@@ -242,10 +242,12 @@ func decodeOllamaStream(ctx context.Context, body io.Reader, providerID, model s
 				}
 				terminal := modelcall.StreamChunk{ToolCalls: ollamaToolCallsToAPI(rawToolCalls), Usage: usage, Done: true}
 				if resp.DoneReason == "length" {
-					terminal.Err = &failure.ProviderOutputTruncatedError{
+					truncated := &failure.ProviderOutputTruncatedError{
 						ProviderID: providerID, Model: model, FinishReason: resp.DoneReason,
 						PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens, ContextTokens: contextTokens,
 					}
+					modelcall.RecordToolCalls(truncated, terminal.ToolCalls)
+					terminal.Err = truncated
 				}
 				modelcall.SendChunk(ctx, ch, terminal)
 				return

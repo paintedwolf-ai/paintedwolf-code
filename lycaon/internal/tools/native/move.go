@@ -7,12 +7,13 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // MoveTool moves files through the reviewed write capabilities.
@@ -70,7 +71,7 @@ func (t *MoveTool) Run(ctx context.Context, args map[string]any, tctx tools.Tool
 		}
 		return "", err
 	}
-	raw, err := surveyjson.Marshal(resp)
+	raw, err := literaljson.Marshal(resp)
 	if err != nil {
 		return "", err
 	}
@@ -189,7 +190,7 @@ func (t *MoveTool) moveSource(ctx context.Context, tctx tools.ToolContext, from 
 	if statErr == nil && info.IsDir() && directories {
 		return entry, nil
 	}
-	resolved, err := assertMutationFileSource(ctx, t.Boundary, tctx, from, prof, "move", "MOVE_NOT_FOUND", "MOVE_IS_DIRECTORY", "MOVE_SYMLINK_ESCAPE", assertMoveWritePath)
+	resolved, err := assertMutationFileSource(ctx, t.Boundary, tctx, from, prof, "move", policycode.MoveNotFound, policycode.MoveIsDirectory, policycode.MoveSymlinkEscape, assertMoveWritePath)
 	if err != nil {
 		return projectpaths.Resolved{}, err
 	}

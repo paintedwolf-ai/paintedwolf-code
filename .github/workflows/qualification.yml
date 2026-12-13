@@ -145,8 +145,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.source.outputs.source-sha }}
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Verify the bound main tree before running candidate tools
+        env:
+          QUALIFICATION_RECORD: ${{ needs.source.outputs.record }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: lycaon/go.mod
@@ -175,6 +181,9 @@ jobs:
           (cd lycaon && go build -tags=paintedwolf_release -o "$release/macosreleaseprobe" ./cmd/lycaon/testdata/macosreleaseprobe)
           PW_UNSIGNED_RELEASE_DIR="$release" ./task test:digest -- ./cmd/lycaon \
             -run '^TestMacOSUnsignedReleaseCustodyRefusalPreservesLegacyFilesAndRefusesTokenPrint$' -count=1
+
+      - name: Verify the versioned corpus with the prepared release engine
+        run: ./task release:preflight -- --require-corpus --sidecar "$RUNNER_TEMP/unsigned-release/pw"
 
   qualification:
     if: ${{ !cancelled() }}

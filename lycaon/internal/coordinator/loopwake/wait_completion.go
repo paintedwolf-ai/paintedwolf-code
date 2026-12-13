@@ -5,8 +5,9 @@ import (
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // waitAlreadySatisfied returns a satisfied subscription without sleeping.
@@ -17,7 +18,7 @@ func waitAlreadySatisfied(status, reason string, triggerNames []string) (string,
 			conditions = append(conditions, awaitstore.Condition{Kind: name})
 		}
 	}
-	out, err := surveyjson.Marshal(WaitToolResult{
+	out, err := literaljson.Marshal(WaitToolResult{
 		Status: status, Reason: reason, Conditions: conditions,
 	})
 	if err != nil {
@@ -39,7 +40,7 @@ func ParkedCompletionEndsCycle(completion *api.ToolCompletion) bool {
 
 // AskUserEndsCycle reports a pending successful ask.
 func AskUserEndsCycle(toolName, toolContent string, succeeded bool) bool {
-	if !succeeded || strings.TrimSpace(strings.ToLower(toolName)) != "ask_user" {
+	if !succeeded || strings.TrimSpace(strings.ToLower(toolName)) != toolcontract.ToolAskUser {
 		return false
 	}
 	return toolResultStatus(toolContent) == "pending"

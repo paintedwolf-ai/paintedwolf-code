@@ -17,9 +17,13 @@ function row(ord: number): TranscriptItem {
 
 function activitySpanRow(startOrd: number, count: number): TranscriptItem {
   return {
-    kind: "activity_span",
+    kind: "activity_group",
     key: `span-${startOrd}`,
-    label: "reading files",
+    sectionOrder: ["activities"],
+    approvals: [],
+    folds: [],
+    headline: "reading files",
+    anchorMessageId: `msg-${startOrd}`,
     entries: Array.from({ length: count }, (_, i) => ({
       kind: "tool" as const,
       part: {

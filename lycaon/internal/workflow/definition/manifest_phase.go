@@ -34,11 +34,13 @@ type UserFeedbackPrompt struct {
 	Prompt       string
 	ResponseType FeedbackResponseType
 	Options      []string
-	AllowOther   bool
-	ArtifactID   string
-	ArtifactIDs  []string
-	Purpose      string
-	Secret       *SecretInputSpec
+	// RejectOptions are the options that decline the phase instead of advancing it.
+	RejectOptions []string
+	AllowOther    bool
+	ArtifactID    string
+	ArtifactIDs   []string
+	Purpose       string
+	Secret        *SecretInputSpec
 }
 
 // ResolvedResponseType defaults an empty ResponseType to text.

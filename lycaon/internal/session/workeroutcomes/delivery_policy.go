@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -85,7 +86,7 @@ func (m *DeliveryPolicy) Evaluate(ctx context.Context, env workercompletion.Work
 	if err != nil {
 		return out, fmt.Errorf("render worker delivery policy: %w", err)
 	}
-	text := res.Decision.Code
+	text := res.Decision.Code.String()
 	if feedback != nil && feedback.Body != "" {
 		text = feedback.Body
 	}
@@ -93,14 +94,14 @@ func (m *DeliveryPolicy) Evaluate(ctx context.Context, env workercompletion.Work
 		out.Blocked = true
 		out.Envelope = env
 		out.Envelope.State = string(api.WorkerSummaryStatusPartial)
-		out.Envelope.HintCode = res.Decision.Code
+		out.Envelope.HintCode = res.Decision.Code.String()
 		out.Envelope.Summary = text
 		out.Envelope.Digest = text
 		out.Envelope.Body = ""
 		out.Envelope.Proof = workercompletion.WorkerCompletionProof{}
 		out.Envelope.Report = workercompletion.WorkerCompletionReport{}
 		out.Envelope.DecisionRequest = nil
-	} else if res.Decision.Effect == oar.EffectWarn || res.Decision.Effect == oar.EffectNudge {
+	} else if res.Decision.Effect == oarcore.EffectWarn || res.Decision.Effect == oarcore.EffectNudge {
 		out.Envelope.Summary = strings.TrimSpace(env.Summary + "\n" + text)
 		out.Envelope.Digest = strings.TrimSpace(env.Digest + "\n" + text)
 	}

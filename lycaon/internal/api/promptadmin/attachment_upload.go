@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/workcount"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -139,11 +140,14 @@ func (s *Attachments) RunPromptAttachmentMaintenance(ctx context.Context) error 
 	sweep()
 	ticker := time.NewTicker(promptAttachmentMaintenanceInterval)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("api/promptadmin.Attachments.RunPromptAttachmentMaintenance", promptAttachmentMaintenanceInterval)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 			sweep()
 		}
 	}

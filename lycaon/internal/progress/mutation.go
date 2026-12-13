@@ -2,6 +2,7 @@ package progress
 
 import (
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -53,11 +54,11 @@ func (m Mutation) IsEmpty() bool {
 
 // MutationRejection carries a catalog rejection code and structured facts.
 type MutationRejection struct {
-	Code string
+	Code policycode.Code
 	Data map[string]any
 }
 
-func (e *MutationRejection) Error() string { return e.Code }
+func (e *MutationRejection) Error() string { return e.Code.String() }
 
 // MutationResult records committed row changes and handle acknowledgement.
 type MutationResult struct {
@@ -181,13 +182,13 @@ func ValidateMutation(m Mutation) error {
 	}
 	if len(m.Replace) > 0 && (len(m.Add) > 0 || len(m.Update) > 0 || len(m.Remove) > 0) {
 		return &MutationRejection{
-			Code: "PROGRESS_CONFLICTING_OPERATIONS",
+			Code: policycode.ProgressConflictingOperations,
 			Data: map[string]any{"reason": "replace_with_incremental_edits"},
 		}
 	}
 	if len(m.Replace) > MaxAuthorProgressRows {
 		return &MutationRejection{
-			Code: "PROGRESS_TOO_MANY_ROWS",
+			Code: policycode.ProgressTooManyRows,
 			Data: map[string]any{"row_count": len(m.Replace), "max_rows": MaxAuthorProgressRows},
 		}
 	}
@@ -210,7 +211,7 @@ func ValidateMutation(m Mutation) error {
 		}
 		if _, dup := removed[id]; dup {
 			return &MutationRejection{
-				Code: "PROGRESS_CONFLICTING_OPERATIONS",
+				Code: policycode.ProgressConflictingOperations,
 				Data: map[string]any{"reason": "duplicate_target_id", "id": id},
 			}
 		}
@@ -223,19 +224,19 @@ func ValidateMutation(m Mutation) error {
 		}
 		if _, dup := updated[u.ID]; dup {
 			return &MutationRejection{
-				Code: "PROGRESS_CONFLICTING_OPERATIONS",
+				Code: policycode.ProgressConflictingOperations,
 				Data: map[string]any{"reason": "duplicate_target_id", "id": u.ID},
 			}
 		}
 		if _, clash := removed[u.ID]; clash {
 			return &MutationRejection{
-				Code: "PROGRESS_CONFLICTING_OPERATIONS",
+				Code: policycode.ProgressConflictingOperations,
 				Data: map[string]any{"reason": "update_and_remove_same_id", "id": u.ID},
 			}
 		}
 		if u.State == nil && u.Label == nil && u.Objective == nil {
 			return &MutationRejection{
-				Code: "PROGRESS_CONFLICTING_OPERATIONS",
+				Code: policycode.ProgressConflictingOperations,
 				Data: map[string]any{"reason": "empty_update", "id": u.ID},
 			}
 		}
@@ -266,7 +267,7 @@ func ValidateMutation(m Mutation) error {
 			}
 			if _, clash := removed[a.AfterID]; clash {
 				return &MutationRejection{
-					Code: "PROGRESS_CONFLICTING_OPERATIONS",
+					Code: policycode.ProgressConflictingOperations,
 					Data: map[string]any{"reason": "anchor_removed_in_same_call", "id": a.AfterID},
 				}
 			}

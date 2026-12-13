@@ -2,6 +2,7 @@ package gitengine
 
 import (
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -16,72 +17,160 @@ type pinFile struct {
 }
 
 type platformPin struct {
-	GitVersion      string `yaml:"git_version,omitempty"`
-	LFSVersion      string `yaml:"lfs_version,omitempty"`
-	URL             string `yaml:"url"`
-	Build           string `yaml:"build"`
-	ReportedVersion string `yaml:"reported_version"`
-	SHA256          string `yaml:"sha256"`
+	GitVersion      string   `yaml:"git_version,omitempty"`
+	LFSVersion      string   `yaml:"lfs_version,omitempty"`
+	URL             string   `yaml:"url"`
+	Build           string   `yaml:"build"`
+	ReportedVersion string   `yaml:"reported_version"`
+	SHA256          string   `yaml:"sha256"`
+	Git             string   `yaml:"git"`
+	LFS             string   `yaml:"lfs"`
+	ExecPath        string   `yaml:"exec_path"`
+	RuntimePath     []string `yaml:"runtime_path,omitempty"`
+	HostCABundle    bool     `yaml:"host_ca_bundle,omitempty"`
 }
 
-var (
-	pinOnce        sync.Once
-	pinGit         string
-	pinReportedGit string
-	pinErr         error
-)
+// Layout is a pinned toolchain's staged layout, with paths relative to its
+// root, and what it needs from the host. The pin declares it per platform.
+type Layout struct {
+	// Git is the git executable.
+	Git string
+	// LFS is the Git LFS executable.
+	LFS string
+	// ExecPath is the directory of Git's helper programs.
+	ExecPath string
+	// RuntimePath lists directories the toolchain's helpers need ahead of the
+	// host's PATH.
+	RuntimePath []string
+	// HostCABundle is true when the toolchain ships no trust store and its TLS
+	// library has no usable default, so it needs the host's CA bundle.
+	HostCABundle bool
+}
 
-func resolvePlatformVersions(p pinFile, goos, goarch string) (gitVersion, lfsVersion, reportedVersion string, err error) {
+// Root is the toolchain root a git executable at bin implies.
+func (l Layout) Root(bin string) string {
+	root := filepath.Clean(bin)
+	for range strings.Split(l.Git, "/") {
+		root = filepath.Dir(root)
+	}
+	return root
+}
+
+// pinnedPlatform is one platform's resolved pin.
+type pinnedPlatform struct {
+	gitVersion, lfsVersion, reportedVersion string
+	layout                                  Layout
+}
+
+func resolvePlatform(p pinFile, goos, goarch string) (pinnedPlatform, error) {
 	platform, ok := p.Platforms[platformKey(goos, goarch)]
 	if !ok {
-		return "", "", "", fmt.Errorf("gitengine: pin.yaml missing platform entry for %s/%s", goos, goarch)
+		return pinnedPlatform{}, missingPlatformError(goos, goarch)
 	}
-	gitVersion = strings.TrimSpace(platform.GitVersion)
-	if gitVersion == "" {
-		gitVersion = strings.TrimSpace(p.GitVersion)
+	resolved := pinnedPlatform{
+		gitVersion:      strings.TrimSpace(platform.GitVersion),
+		lfsVersion:      strings.TrimSpace(platform.LFSVersion),
+		reportedVersion: strings.TrimSpace(platform.ReportedVersion),
+		layout: Layout{
+			Git:          platform.Git,
+			LFS:          platform.LFS,
+			ExecPath:     platform.ExecPath,
+			RuntimePath:  platform.RuntimePath,
+			HostCABundle: platform.HostCABundle,
+		},
 	}
-	if gitVersion == "" {
-		return "", "", "", fmt.Errorf("gitengine: pin.yaml missing git_version")
+	if resolved.gitVersion == "" {
+		resolved.gitVersion = strings.TrimSpace(p.GitVersion)
 	}
-	lfsVersion = strings.TrimSpace(platform.LFSVersion)
-	if lfsVersion == "" {
-		lfsVersion = strings.TrimSpace(p.LFSVersion)
+	if resolved.gitVersion == "" {
+		return pinnedPlatform{}, fmt.Errorf("gitengine: pin.yaml missing git_version")
 	}
-	reportedVersion = strings.TrimSpace(platform.ReportedVersion)
-	if reportedVersion == "" {
-		return "", "", "", fmt.Errorf("gitengine: pin.yaml missing reported version for %s/%s", goos, goarch)
+	if resolved.lfsVersion == "" {
+		resolved.lfsVersion = strings.TrimSpace(p.LFSVersion)
 	}
-	return gitVersion, lfsVersion, reportedVersion, nil
+	if resolved.reportedVersion == "" {
+		return pinnedPlatform{}, fmt.Errorf("gitengine: pin.yaml missing reported version for %s/%s", goos, goarch)
+	}
+	for _, rel := range append([]string{platform.Git, platform.LFS, platform.ExecPath}, platform.RuntimePath...) {
+		if rel == "" || !filepath.IsLocal(filepath.FromSlash(rel)) {
+			return pinnedPlatform{}, fmt.Errorf("gitengine: pin.yaml layout for %s/%s has invalid path %q", goos, goarch, rel)
+		}
+	}
+	return resolved, nil
 }
 
-func loadPinnedGitVersion() (string, error) {
-	pinOnce.Do(func() {
-		data, err := config.Read(config.GitEnginePin)
+func loadPin() (pinFile, error) {
+	data, err := config.Read(config.GitEnginePin)
+	if err != nil {
+		return pinFile{}, err
+	}
+	var p pinFile
+	err = config.DecodeYAML(data, &p)
+	return p, err
+}
+
+// declaredPlatforms resolves every platform the pin declares, keyed by Go
+// target "goos-goarch". One invalid entry refuses the whole pin.
+var declaredPlatforms = sync.OnceValues(func() (map[string]pinnedPlatform, error) {
+	p, err := loadPin()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]pinnedPlatform, len(p.Platforms))
+	for key := range p.Platforms {
+		goos, goarch, _ := strings.Cut(key, "-")
+		platform, err := resolvePlatform(p, goos, goarch)
 		if err != nil {
-			pinErr = err
-			return
+			return nil, err
 		}
-		var p pinFile
-		if err := config.DecodeYAML(data, &p); err != nil {
-			pinErr = err
-			return
-		}
-		gitVersion, _, reportedVersion, err := resolvePlatformVersions(p, runtime.GOOS, runtime.GOARCH)
-		if err != nil {
-			pinErr = err
-			return
-		}
-		pinGit = gitVersion
-		pinReportedGit = reportedVersion
-	})
-	return pinGit, pinErr
+		out[key] = platform
+	}
+	return out, nil
+})
+
+// DeclaredLayouts lists every pinned platform's layout, keyed by Go target
+// "goos-goarch".
+func DeclaredLayouts() (map[string]Layout, error) {
+	platforms, err := declaredPlatforms()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]Layout, len(platforms))
+	for key, platform := range platforms {
+		out[key] = platform.layout
+	}
+	return out, nil
+}
+
+// PinnedLayout is the running platform's entry in DeclaredLayouts.
+func PinnedLayout() (Layout, error) {
+	layouts, err := DeclaredLayouts()
+	if err != nil {
+		return Layout{}, err
+	}
+	return runningEntry(layouts)
 }
 
 func loadPinnedReportedVersion() (string, error) {
-	if _, err := loadPinnedGitVersion(); err != nil {
+	platforms, err := declaredPlatforms()
+	if err != nil {
 		return "", err
 	}
-	return pinReportedGit, nil
+	platform, err := runningEntry(platforms)
+	return platform.reportedVersion, err
+}
+
+// runningEntry selects the running Go target's entry from a per-platform map.
+func runningEntry[T any](entries map[string]T) (T, error) {
+	entry, ok := entries[platformKey(runtime.GOOS, runtime.GOARCH)]
+	if !ok {
+		return entry, missingPlatformError(runtime.GOOS, runtime.GOARCH)
+	}
+	return entry, nil
+}
+
+func missingPlatformError(goos, goarch string) error {
+	return fmt.Errorf("gitengine: pin.yaml missing platform entry for %s/%s", goos, goarch)
 }
 
 func platformKey(goos, goarch string) string {

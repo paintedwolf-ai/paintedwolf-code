@@ -423,3 +423,73 @@ func TestStructuralInvalidationRefreshesDirectoryObservation(t *testing.T) {
 		t.Fatalf("entries after structural invalidation = %+v", entries)
 	}
 }
+
+// A shared directory flight may begin before a caller's invalidation; the
+// caller must still receive a listing at least as new as that invalidation.
+func TestObservationIsNoOlderThanTheCallersInvalidation(t *testing.T) {
+	for _, dir := range []string{".", "nested"} {
+		t.Run(dir, func(t *testing.T) {
+			catalog, root := indexFixture(t)
+			writeIndexFile(t, root.Path, "nested/kept.txt", "source")
+			catalog.Trees.broker = backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
+				backgroundwork.ResourceDirectory: {Total: 1, PerLane: 1},
+			})
+			store, err := catalog.Trees.indexStore(t.Context(), "p", root)
+			testutil.FailErr(t, "open index store", err)
+			hold, err := catalog.Trees.broker.Acquire(t.Context(), backgroundwork.Request{
+				Key: "held", Lane: root.Path, Priority: backgroundwork.PriorityProactive,
+				Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory},
+			})
+			testutil.FailErr(t, "hold directory worker", err)
+			released := false
+			release := func() {
+				if !released {
+					released = true
+					hold()
+				}
+			}
+			defer release()
+
+			users := func() int {
+				store.navigation.mu.Lock()
+				defer store.navigation.mu.Unlock()
+				return store.navigation.users
+			}
+			idle := users()
+			earlier := make(chan error, 1)
+			go func() {
+				_, err := catalog.Directories.ObserveDirectory(t.Context(), "p", root, dir, DirectoryRead{Priority: backgroundwork.PriorityProactive})
+				earlier <- err
+			}()
+			// The flight records its mark before it holds the root and queues for a worker.
+			testutil.WaitFor(t, "the earlier flight waits for a directory worker", func() bool { return users() > idle })
+
+			created := filepath.ToSlash(filepath.Join(dir, "created.txt"))
+			writeIndexFile(t, root.Path, created, "new")
+			catalog.InvalidateRoot(root.Path, created)
+			required := store.observationMark(dir)
+
+			later := make(chan DirectoryObservation, 1)
+			laterErr := make(chan error, 1)
+			go func() {
+				observation, err := catalog.Directories.ObserveDirectory(t.Context(), "p", root, dir, DirectoryRead{Priority: backgroundwork.PriorityIntegrity})
+				later <- observation
+				laterErr <- err
+			}()
+			store.observationInterests.mu.Lock()
+			group := store.observationInterests.groups[dir]
+			store.observationInterests.mu.Unlock()
+			testutil.WaitFor(t, "the later caller joins the directory", func() bool {
+				return group.Priority(backgroundwork.PriorityProactive) == backgroundwork.PriorityIntegrity
+			})
+			release()
+
+			testutil.FailErr(t, "earlier observation", <-earlier)
+			observation := <-later
+			testutil.FailErr(t, "later observation", <-laterErr)
+			if observation.Invalidation < required {
+				t.Fatalf("observation of %q predates the caller's invalidation: observed mark %d, required %d", dir, observation.Invalidation, required)
+			}
+		})
+	}
+}

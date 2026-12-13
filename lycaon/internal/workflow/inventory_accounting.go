@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // InventoryAccounting answers scan_query's accounting views from a run's
@@ -47,7 +48,7 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 		switch key {
 		case "scan_ids", "view", "inventory_revision", "selector", "offset", "limit", "project_dir":
 		default:
-			return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "scan_query", "field": key, "reason": "accounting_requires_complete_inventory"}}
+			return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "scan_query", "field": key, "reason": "accounting_requires_complete_inventory"}}
 		}
 	}
 	run, err := m.Runs.ActiveBySession(ctx, sessionID)
@@ -55,7 +56,7 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 		return "", err
 	}
 	if run == nil {
-		return "", &toolrejection.ToolReject{Code: workflowreview.SubmitVerdictUnavailableCode, Data: map[string]any{"reason": "no_active_workflow_run"}}
+		return "", &toolrejection.ToolReject{Code: policycode.ScanQueryAccountingInactive, Data: map[string]any{"reason": "no_active_workflow_run"}}
 	}
 	unlock := m.Vars.Lock(run.ID)
 	defer unlock()
@@ -75,7 +76,7 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 		return "", err
 	}
 	if !inventory.Settled {
-		return "", &toolrejection.ToolReject{Code: workflowreview.SubmitVerdictScansPendingCode}
+		return "", &toolrejection.ToolReject{Code: policycode.SubmitVerdictScansPending}
 	}
 	var ids []string
 	for _, scan := range inventory.Scans {
@@ -96,14 +97,14 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 	slices.Sort(requested)
 	requested = slices.Compact(requested)
 	if !slices.Equal(ids, requested) {
-		return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"field": "scan_ids", "reason": "run_bound_scan_set_required"}}
+		return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": "scan_ids", "reason": "run_bound_scan_set_required"}}
 	}
 	revision, err := scanfindings.InventoryRevision(inventory.Scans)
 	if err != nil {
 		return "", err
 	}
 	if expected, _ := args["inventory_revision"].(string); expected != "" && expected != revision {
-		return "", &toolrejection.ToolReject{Code: "SCAN_INVENTORY_STALE", Data: map[string]any{"inventory_revision": revision}}
+		return "", &toolrejection.ToolReject{Code: policycode.ScanInventoryStale, Data: map[string]any{"inventory_revision": revision}}
 	}
 	verdicts, err := workflowpresentation.ReviewVerdicts(ctx, m.Verdicts, run, manifest)
 	if err != nil {
@@ -160,7 +161,7 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 		out["next_offset"] = end
 		out["truncated"] = true
 	}
-	raw, err := surveyjson.Marshal(out)
+	raw, err := literaljson.Marshal(out)
 	if err != nil {
 		return "", fmt.Errorf("encode inventory accounting: %w", err)
 	}

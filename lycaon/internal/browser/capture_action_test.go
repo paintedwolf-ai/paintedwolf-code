@@ -77,3 +77,26 @@ func TestLocatorSummaryEmptyWhenUntargeted(t *testing.T) {
 		t.Fatalf("locatorSummary = %q", got)
 	}
 }
+
+func TestActionResultSurvivesUnavailableEffectRecording(t *testing.T) {
+	const label = "Save <draft> & close"
+	const reason = "recorder rejected <frame> & stopped"
+	effect := actionEffect{startErr: errors.New(reason)}
+	raw, err := effect.attach(nil, json.RawMessage(`{"ok":true,"label":"Save <draft> & close"}`))
+	testutil.FailErr(t, "attach unavailable recording", err)
+	var result struct {
+		OK     bool
+		Label  string
+		Effect struct {
+			Recorded *bool
+			Reason   string
+		}
+	}
+	testutil.FailErr(t, "decode action result", json.Unmarshal(raw, &result))
+	if !result.OK || result.Label != label || result.Effect.Recorded == nil || *result.Effect.Recorded || result.Effect.Reason != reason {
+		t.Fatalf("unexpected action result: %s", raw)
+	}
+	if !strings.Contains(string(raw), label) || !strings.Contains(string(raw), reason) {
+		t.Fatalf("action result must retain literal UI text: %s", raw)
+	}
+}

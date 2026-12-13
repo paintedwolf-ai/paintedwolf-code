@@ -54,20 +54,33 @@ def restore(repository, row):
             'or draft state has changed. Enable auto-merge again when it is ready.')})
 
 
+def required_checks(repository):
+    """The status checks main's rules require, as the repository declares them."""
+    rules = api(f'repos/{repository}/rules/branches/main')
+    contexts = {check['context'] for rule in rules if rule.get('type') == 'required_status_checks'
+                for check in rule['parameters']['required_status_checks']}
+    if not contexts:
+        raise ValueError('main declares no required status checks')
+    return contexts
+
+
 def checks(repository, sha):
+    """Each required check as its latest check run or commit status reports it."""
+    required = required_checks(repository)
     runs = list(pages(f'repos/{repository}/commits/{sha}/check-runs', 'check_runs'))
-    relevant = [r for r in runs if r['name'] in {'check', 'DCO-owned'}]
     latest = {}
-    for row in relevant:
-        if row['name'] not in latest or row['id'] > latest[row['name']]['id']:
+    for row in runs:
+        if row['name'] in required and (row['name'] not in latest or row['id'] > latest[row['name']]['id']):
             latest[row['name']] = row
     if any(r['status'] == 'completed' and r['conclusion'] not in {'success', 'neutral', 'skipped'} for r in latest.values()):
         return 'failed'
-    statuses = api(f'repos/{repository}/commits/{sha}/status')['statuses']
-    dco = next((r['state'] for r in statuses if r['context'] == 'DCO-owned'), None)
-    if dco == 'failure':
+    statuses = {r['context']: r['state'] for r in api(f'repos/{repository}/commits/{sha}/status')['statuses']
+                if r['context'] in required}
+    if any(state in {'failure', 'error'} for state in statuses.values()):
         return 'failed'
-    return 'passed' if latest.get('check', {}).get('conclusion') == 'success' and dco == 'success' else 'pending'
+    passed = all(latest.get(name, {}).get('conclusion') == 'success' or statuses.get(name) == 'success'
+                 for name in required)
+    return 'passed' if passed else 'pending'
 
 
 def blocked(pull):

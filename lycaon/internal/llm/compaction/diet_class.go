@@ -20,13 +20,6 @@ const (
 // DietStampPreserveStructure is the host override for structure-preserving compact.
 const DietStampPreserveStructure = string(evidence.TranscriptDietPreserveStructure)
 
-// Diet stamp sources (OpenAPI Message.diet_stamp_source).
-const (
-	DietStampSourceOverlayMerge = "overlay_merge"
-	// The completion envelope survives deletion of its worker session.
-	DietStampSourceWorkerEnvelope = "worker_envelope"
-)
-
 // MessageDietClass is the single gate result for transcript diet routing.
 type MessageDietClass struct {
 	Eligibility string
@@ -49,7 +42,7 @@ func ClassifyMessageDiet(in ClassifyMessageDietInput) MessageDietClass {
 		return MessageDietClass{Eligibility: DietEligibilityEligible, Strategy: evidence.TranscriptDietAgeDefault}
 	}
 	msg := in.Messages[in.Index]
-	if msg.ContextPinned || msg.ModelReasoning != nil || msg.CompactionCheckpoint || messageview.IsCompactionSummary(msg.ContentParts) || msg.DietStampSource == DietStampSourceWorkerEnvelope {
+	if msg.ContextPinned || msg.ModelReasoning != nil || msg.CompactionCheckpoint || messageview.IsCompactionSummary(msg.ContentParts) || (msg.Diet != nil && msg.Diet.Source == api.MessageDietSourceWorkerEnvelope) {
 		return MessageDietClass{Eligibility: DietEligibilityPinned}
 	}
 	if !in.ForceEligible {
@@ -71,9 +64,7 @@ func lastAssistantIndex(messages []ContextMessage) int {
 }
 
 func resolveDietStrategy(msg ContextMessage, binding *evidence.Binding) evidence.TranscriptDiet {
-	stamp := strings.TrimSpace(msg.DietStamp)
-	source := strings.TrimSpace(msg.DietStampSource)
-	if stamp == DietStampPreserveStructure || source == DietStampSourceOverlayMerge {
+	if diet := msg.Diet; diet != nil && (strings.TrimSpace(diet.Stamp) == DietStampPreserveStructure || diet.Source == api.MessageDietSourceOverlayMerge) {
 		return evidence.TranscriptDietPreserveStructure
 	}
 	if binding == nil {

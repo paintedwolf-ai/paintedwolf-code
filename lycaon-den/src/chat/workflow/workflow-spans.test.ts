@@ -819,6 +819,7 @@ describe("workflow-spans", () => {
     ];
     const workers: WorkerTask[] = [
       {
+        label: "implementer",
         id: "job-1",
         parent_session_id: "s1",
         child_session_id: "child-1",

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,10 +17,12 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -83,22 +84,7 @@ func CanonicalCommandKey(tctx tools.ToolContext, args map[string]any) string {
 
 // commandEgressIdentity supplies the shared subject for posture, leases, and attribution.
 func commandEgressIdentity(tctx tools.ToolContext, toolName, commandLine string) confine.EgressCommand {
-	identity := confine.EgressCommand{
-		OwnedLoopbackPorts: append([]uint16(nil), tctx.Local.OwnedLoopbackPorts...),
-		SessionID:          tctx.Identity.SessionID,
-		RootSessionID:      tctx.ChatSessionID(),
-		ProjectID:          tctx.Identity.ProjectID,
-		ProjectDir:         tctx.ActiveRootPath(),
-		ToolCallID:         tctx.Identity.ToolCallID,
-		ActionID:           tctx.EffectActionID(),
-		ToolName:           toolName,
-		CommandLine:        commandLine,
-	}
-	if tctx.Files.PackageExecution != nil {
-		identity.DeclaredHosts = append([]string(nil), tctx.Files.PackageExecution.AllowedHosts...)
-		identity.ReducedPackageExecution = true
-	}
-	return identity
+	return tools.CommandEgressIdentity(tctx, toolName, commandLine)
 }
 
 // commandNetworkPosture is the ask-line in force for this dispatch.
@@ -511,7 +497,7 @@ func rejectPwdEnvMismatch(tctx tools.ToolContext, args map[string]any, canonical
 		return nil
 	}
 	return &toolrejection.ToolReject{
-		Code: "COMMAND_PWD_NOT_CWD",
+		Code: policycode.CommandPwdNotCwd,
 		Data: map[string]any{
 			"command": canonicalCommand,
 			"cwd":     commandDirDisplay(tctx, cwdDisplay),

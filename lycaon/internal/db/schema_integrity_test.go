@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -342,19 +342,19 @@ func TestMessagesRejectDuplicatePositiveOrdAndSeq(t *testing.T) {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	testdbseed.InsertSession(t, sqlDB, "session", testdbseed.DefaultProjectID)
 	const now = "2026-01-01T00:00:00Z"
-	testdbseed.InsertSessionEntry(t, sqlDB, "entry-first", "session", "utterance", "first", 1)
+	testdbseed.InsertSessionEntry(t, sqlDB, "entry-first", "session", 1)
 	_, err = sqlDB.ExecContext(t.Context(), `
 		INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, seq, ord, ts)
 		VALUES ('first', 'entry-first', 'session', 'user', 'a', 'user', 'user', 'trusted', 1, 1, ?)
 	`, now)
 	testutil.FailErr(t, "insert first message", err)
-	testdbseed.InsertSessionEntry(t, sqlDB, "entry-duplicate-ord", "session", "utterance", "duplicate-ord", 2)
+	testdbseed.InsertSessionEntry(t, sqlDB, "entry-duplicate-ord", "session", 2)
 	_, err = sqlDB.ExecContext(t.Context(), `
 		INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, seq, ord, ts)
 		VALUES ('duplicate-ord', 'entry-duplicate-ord', 'session', 'user', 'b', 'user', 'user', 'trusted', 2, 1, ?)
 	`, now)
 	assertConstraintContains(t, err, "UNIQUE")
-	testdbseed.InsertSessionEntry(t, sqlDB, "entry-duplicate-seq", "session", "utterance", "duplicate-seq", 3)
+	testdbseed.InsertSessionEntry(t, sqlDB, "entry-duplicate-seq", "session", 3)
 	_, err = sqlDB.ExecContext(t.Context(), `
 		INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, seq, ord, ts)
 		VALUES ('duplicate-seq', 'entry-duplicate-seq', 'session', 'user', 'b', 'user', 'user', 'trusted', 1, 2, ?)
@@ -399,7 +399,7 @@ func TestInvocationReceiptRejectsMalformedTerminalIsolation(t *testing.T) {
 			'attempt', 'abandon', 'completed', 1, 'attempt',
 			?, 'control_plane', '2026-01-01T00:00:00Z'
 		)
-	`, testdbseed.DefaultProjectID, isolation.CodeControlPlaneDenied)
+	`, testdbseed.DefaultProjectID, policycode.SandboxControlPlaneDenied.String())
 	assertConstraintContains(t, err, "CHECK constraint failed")
 
 	_, err = sqlDB.ExecContext(t.Context(), `
@@ -417,7 +417,7 @@ func TestInvocationReceiptRejectsMalformedTerminalIsolation(t *testing.T) {
 			?, 'isolation_rejection', 0,
 			'2026-01-01T00:00:00Z'
 		)
-	`, testdbseed.DefaultProjectID, isolation.CodeControlPlaneDenied, isolation.CodeControlPlaneDenied)
+	`, testdbseed.DefaultProjectID, policycode.SandboxControlPlaneDenied.String(), policycode.SandboxControlPlaneDenied.String())
 	assertConstraintContains(t, err, "CHECK constraint failed")
 }
 
@@ -446,7 +446,7 @@ func TestInvocationReceiptAcceptsOwnerSeamTerminalRejection(t *testing.T) {
 				'2026-01-01T00:00:00Z'
 			)
 		`, fmt.Sprintf("receipt-%d", invoked), testdbseed.DefaultProjectID, fmt.Sprintf("call-%d", invoked), invoked,
-			isolation.CodeControlPlaneDenied, isolation.CodeControlPlaneDenied)
+			policycode.SandboxControlPlaneDenied.String(), policycode.SandboxControlPlaneDenied.String())
 		testutil.FailErr(t, fmt.Sprintf("insert terminal rejection invoked=%d", invoked), err)
 	}
 }

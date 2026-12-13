@@ -9,11 +9,12 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // HeldCallRunner supervises a call that may outlive its foreground wait.
@@ -79,7 +80,7 @@ func heldSettled(tool string, run toolInvocation) heldcall.Settled {
 
 // heldRunning is the result a call returns when it outlives its wait.
 func heldRunning(tool string, outcome heldcall.Outcome, held heldToolCall) toolInvocation {
-	encoded, err := surveyjson.Marshal(heldcall.Result{
+	encoded, err := literaljson.Marshal(heldcall.Result{
 		Running: true, Handle: outcome.Handle, Tool: tool, WaitedMs: outcome.Waited.Milliseconds(),
 	})
 	if err != nil {
@@ -109,13 +110,13 @@ func (l *toolBatch) refuseHeldCall(
 ) toolInvocation {
 	var duplicate *heldcall.DuplicateError
 	var capacity *heldcall.CapacityError
-	var code string
+	var code policycode.Code
 	var data map[string]any
 	switch {
 	case errors.As(err, &duplicate):
-		code, data = "HELD_CALL_DUPLICATE_RUNNING", map[string]any{"handle": duplicate.Handle}
+		code, data = policycode.HeldCallDuplicateRunning, map[string]any{"handle": duplicate.Handle}
 	case errors.As(err, &capacity):
-		code, data = "HELD_CALL_CAP_REACHED", map[string]any{
+		code, data = policycode.HeldCallCapReached, map[string]any{
 			"limit": capacity.Limit, "handles": capacity.Handles, "handles_text": strings.Join(capacity.Handles, ", "),
 		}
 	default:
