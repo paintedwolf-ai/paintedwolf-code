@@ -763,6 +763,14 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 	if !outD.Suppressed || outD.Reason != "scope_changed" || refreshSends.Load() != 0 {
 		t.Fatalf("origin prefix truncation while parked must invalidate scope with 0 sends, got out=%+v sends=%d", outD, refreshSends.Load())
 	}
+
+	// Subcase E: Missing/unavailable DB revision proof fails closed.
+	if _, ok := queryBoundedPrefixRevision(t.Context(), nil, sess.ID, 1); ok {
+		t.Fatal("nil database handle must fail closed on bounded prefix revision proof")
+	}
+	if _, ok := queryBoundedPrefixRevision(t.Context(), database, "", 1); ok {
+		t.Fatal("empty sessionID must fail closed on bounded prefix revision proof")
+	}
 }
 
 func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {

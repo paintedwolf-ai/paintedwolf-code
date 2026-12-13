@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/cost"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -143,76 +143,47 @@ type latchedPrefixBound struct {
 	maxOrd     int64
 }
 
-// boundedPrefixLineageDigest stream-hashes canonical transcript rows with
-// Ord <= boundOrd directly into SHA-256 without copying the transcript.
-// Messages appended after boundOrd (such as a normal assistant tool-call row
-// persisted between foreground return and durable park) do not alter the
-// origin prefix digest, while any edit, redaction, or truncation within
-// Ord <= boundOrd invalidates it immediately.
-func boundedPrefixLineageDigest(ctx context.Context, transcript sessionstore.TranscriptRepository, sessionID string, boundOrd int64) (prefixCount int, resolvedBoundOrd int64, digest string, ok bool) {
-	if transcript == nil {
-		return 0, 0, "", true
-	}
-	msgs, err := transcript.GetMessages(ctx, sessionID)
-	if err != nil {
-		return 0, 0, "", false
-	}
-	var observedMaxOrd int64
-	for i := range msgs {
-		if msgs[i].Ord > observedMaxOrd {
-			observedMaxOrd = msgs[i].Ord
-		}
+type prefixRevisionProof struct {
+	boundOrd     int64
+	rowCount     int64
+	maxOrd       int64
+	maxSeq       int64
+	sumSeq       int64
+	maxScreenGen int64
+}
+
+// queryBoundedPrefixRevision reads a bounded SQLite revision proof for rows
+// with ord <= boundOrd using idx_messages_session_ord without materializing
+// transcript bodies. Authorized suffix appends (ord > boundOrd, such as an
+// assistant tool-call row persisted between foreground return and durable park)
+// leave the proof unchanged, while any edit/redaction/truncation within
+// ord <= boundOrd changes rowCount, maxOrd, seq aggregates, or screen generation.
+// Missing or unreadable DB state fails closed (ok == false).
+func queryBoundedPrefixRevision(ctx context.Context, database db.ReadHandle, sessionID string, boundOrd int64) (prefixRevisionProof, bool) {
+	if database == nil || strings.TrimSpace(sessionID) == "" {
+		return prefixRevisionProof{}, false
 	}
 	if boundOrd <= 0 {
-		boundOrd = observedMaxOrd
-	}
-	h := sha256.New()
-	enc := json.NewEncoder(h)
-	type boundedRow struct {
-		ID                   string                        `json:"id"`
-		Ord                  int64                         `json:"ord"`
-		Seq                  int64                         `json:"seq,omitempty"`
-		Role                 wire.MessageRole              `json:"role"`
-		Origin               wire.MessageOrigin            `json:"origin,omitempty"`
-		Authority            wire.ContentAuthority         `json:"authority,omitempty"`
-		TrustTier            wire.ContentTrustTier         `json:"trust_tier,omitempty"`
-		Visibility           wire.MessageVisibility        `json:"visibility,omitempty"`
-		Content              string                        `json:"content"`
-		ContentParts         []wire.MessageContentPart     `json:"content_parts,omitempty"`
-		HostSecretRedaction  *wire.HostSecretRedactionMeta `json:"host_secret_redaction,omitempty"`
-		ToolCalls            []wire.ToolCall               `json:"tool_calls,omitempty"`
-		ToolResult           *wire.ToolResult              `json:"tool_result,omitempty"`
-		CompactionCheckpoint bool                          `json:"compaction_checkpoint,omitempty"`
-		Breakpoint           wire.PromptCacheTier          `json:"bp,omitempty"`
-	}
-	for i := range msgs {
-		m := &msgs[i]
-		if boundOrd > 0 && m.Ord > boundOrd {
-			continue
+		var headOrd int64
+		if err := database.QueryRowContext(ctx,
+			`SELECT COALESCE(MAX(ord), 0) FROM messages WHERE session_id = ?`,
+			sessionID,
+		).Scan(&headOrd); err != nil {
+			return prefixRevisionProof{}, false
 		}
-		prefixCount++
-		if err := enc.Encode(boundedRow{
-			ID:                   m.ID,
-			Ord:                  m.Ord,
-			Seq:                  m.Seq,
-			Role:                 m.Role,
-			Origin:               m.Origin,
-			Authority:            m.Authority,
-			TrustTier:            m.TrustTier,
-			Visibility:           m.Visibility,
-			Content:              m.Content,
-			ContentParts:         m.ContentParts,
-			HostSecretRedaction:  m.HostSecretRedaction,
-			ToolCalls:            m.ToolCalls,
-			ToolResult:           m.ToolResult,
-			CompactionCheckpoint: m.CompactionCheckpoint,
-			Breakpoint:           m.PromptCacheBreakpoint,
-		}); err != nil {
-			return 0, 0, "", false
-		}
+		boundOrd = headOrd
 	}
-	sum := h.Sum(nil)
-	return prefixCount, boundOrd, fmt.Sprintf("%x", sum[:12]), true
+	var proof prefixRevisionProof
+	proof.boundOrd = boundOrd
+	if err := database.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(MAX(ord), 0), COALESCE(MAX(seq), 0), COALESCE(SUM(seq), 0), COALESCE(MAX(secret_screen_generation), 0)
+		 FROM messages
+		 WHERE session_id = ? AND ord <= ?`,
+		sessionID, boundOrd,
+	).Scan(&proof.rowCount, &proof.maxOrd, &proof.maxSeq, &proof.sumSeq, &proof.maxScreenGen); err != nil {
+		return prefixRevisionProof{}, false
+	}
+	return proof, true
 }
 
 func sessionPolicyDigest(svc *llm.Service, sess *wire.Session) string {
@@ -256,12 +227,12 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 		return
 	}
 	var sessionReader tree.Reader
-	var transcriptRepo sessionstore.TranscriptRepository
-	if b.storage.Sessions != nil {
-		if b.storage.Sessions.Sessions != nil {
-			sessionReader = b.storage.Sessions.Sessions
-		}
-		transcriptRepo = b.storage.Sessions.Transcript
+	if b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil {
+		sessionReader = b.storage.Sessions.Sessions
+	}
+	var revDB db.ReadHandle
+	if b.storage.Database != nil {
+		revDB = b.storage.Database
 	}
 	var limitsReader cacheRefreshLimitsReader
 	if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Limits != nil {
@@ -302,20 +273,21 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 				}
 				boundMu.Unlock()
 			}
-			prefixCount, resolvedBoundOrd, txDigest, ok := boundedPrefixLineageDigest(ctx, transcriptRepo, sessionID, boundOrd)
+			proof, ok := queryBoundedPrefixRevision(ctx, revDB, sessionID, boundOrd)
 			if !ok {
 				return cacherefresh.ScopeFingerprint{}
 			}
-			if boundOrd <= 0 && resolvedBoundOrd > 0 {
+			if boundOrd <= 0 && proof.boundOrd > 0 {
 				boundMu.Lock()
 				if len(latchedBounds) >= 256 {
 					clear(latchedBounds)
 				}
-				latchedBounds[boundKey] = latchedPrefixBound{captureSeq: captureSeq, maxOrd: resolvedBoundOrd}
+				latchedBounds[boundKey] = latchedPrefixBound{captureSeq: captureSeq, maxOrd: proof.boundOrd}
 				boundMu.Unlock()
 			}
-			scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|ord:%d|n:%d|tx:%s",
-				sessionID, sess.CompactionGeneration, sess.CurrentTurn, resolvedBoundOrd, prefixCount, txDigest)
+			scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|ord:%d|n:%d|mo:%d|ms:%d|ss:%d|sg:%d",
+				sessionID, sess.CompactionGeneration, sess.CurrentTurn,
+				proof.boundOrd, proof.rowCount, proof.maxOrd, proof.maxSeq, proof.sumSeq, proof.maxScreenGen)
 		}
 		return scope
 	}
