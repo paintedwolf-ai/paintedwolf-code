@@ -85,7 +85,7 @@ func (reviews *loopbackReviewCounts) approve(t *testing.T, card wire.CheckpointE
 	plan := card.ToolApproval.Plan
 	hasPort, hasSecret := false, false
 	for _, target := range plan.Subject.Targets {
-		if target.Kind == string(wire.ApprovalSubjectKindLocalPort) {
+		if target.Kind == wire.ApprovalTargetKindLocalPort {
 			if fmt.Sprint(target.Details["port"]) != fmt.Sprint(port) {
 				t.Fatal("card did not identify the exact local port")
 			}
