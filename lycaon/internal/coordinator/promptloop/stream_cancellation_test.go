@@ -254,16 +254,21 @@ func TestOARContentSegmentsPreserveDeveloperRoleAndAuthority(t *testing.T) {
 	}
 }
 
-// Only the declared trusted tier reads as trusted; anything else is unknown
-// unless it is declared untrusted.
+// Only the declared trusted tier reads as trusted; empty and unknown stay
+// unknown, and any undeclared tier fails closed as untrusted.
 func TestOARContentTrustTierTrustsOnlyDeclaredTrust(t *testing.T) {
-	for _, tier := range []api.ContentTrustTier{api.ContentTrustTierTrusted, api.ContentTrustTierUntrusted, api.ContentTrustTierUnknown, "", "verified"} {
-		want := "unknown"
-		if tier == api.ContentTrustTierTrusted || tier == api.ContentTrustTierUntrusted {
-			want = string(tier)
-		}
-		if got := oarContentSegment("x", api.MessageRoleUser, api.MessageOriginUser, api.ContentAuthorityUser, tier, "").TrustTier; got != want {
-			t.Errorf("tier %q: %q, want %q", tier, got, want)
+	for _, tc := range []struct {
+		tier api.ContentTrustTier
+		want string
+	}{
+		{api.ContentTrustTierTrusted, string(api.ContentTrustTierTrusted)},
+		{api.ContentTrustTierUntrusted, string(api.ContentTrustTierUntrusted)},
+		{api.ContentTrustTierUnknown, string(api.ContentTrustTierUnknown)},
+		{"", string(api.ContentTrustTierUnknown)},
+		{"verified", string(api.ContentTrustTierUntrusted)},
+	} {
+		if got := oarContentSegment("x", api.MessageRoleUser, api.MessageOriginUser, api.ContentAuthorityUser, tc.tier, "").TrustTier; got != tc.want {
+			t.Errorf("tier %q: %q, want %q", tc.tier, got, tc.want)
 		}
 	}
 }

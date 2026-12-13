@@ -272,6 +272,7 @@ func (e *Approvals) compileToolApprovalPlanForPrepared(in toolApprovalRaise) (*h
 	}
 	return plan, true
 }
+
 func (e *Approvals) recordAskSuppressed(ctx context.Context, in toolApprovalRaise, cause string) {
 	if e == nil || e.authzRecorder == nil {
 		return
