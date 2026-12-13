@@ -8,7 +8,20 @@ import {
 } from "./source-corpus.ts";
 import { VITEST_REPOSITORY_SCAN_TIMEOUT_MS } from "./vitest-timeouts.ts";
 
-const EXEMPTIONS: ReadonlyMap<string, string> = new Map([]);
+const EXEMPTIONS: ReadonlyMap<string, string> = new Map([
+  [
+    "lycaon-den/src/watches/watch-format.ts:formatHostWatchError",
+    "deduplicates display prefix when formatting error title and message together",
+  ],
+  [
+    "lycaon-den/src/home/launch/home-outbox.ts:readBlob",
+    "routed finding: awaits tagged Rust home-outbox missing-blob command error",
+  ],
+  [
+    "lycaon-den/src/search/search-query-model.ts:formatLintMessage",
+    "routed finding: awaits typed empty_query QueryLintError kind instead of message equality",
+  ],
+]);
 
 const FORBIDDEN_STRING_METHODS = new Set(["includes", "startsWith"]);
 const NORMALIZING_STRING_METHODS = new Set([

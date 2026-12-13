@@ -8,7 +8,12 @@ import {
 } from "./source-corpus.ts";
 import { VITEST_REPOSITORY_SCAN_TIMEOUT_MS } from "./vitest-timeouts.ts";
 
-const EXEMPTIONS: ReadonlyMap<string, string> = new Map([]);
+const EXEMPTIONS: ReadonlyMap<string, string> = new Map([
+  [
+    "lycaon-den/src/chat/transcript/projection/draft-model.ts:isCoordinatorIntermediateStep",
+    "awaiting #3671 to replace tool_calls emptiness check with DraftStatus step",
+  ],
+]);
 
 function propertyNameText(name: ts.PropertyName): string | undefined {
   if (ts.isIdentifier(name) || ts.isStringLiteral(name)) {
