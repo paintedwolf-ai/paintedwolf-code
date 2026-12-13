@@ -167,15 +167,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		}
 	}
 	e.call.detach()
-	if out := e.callTC.Effects.Out; out != nil {
-		program := e.run.tc.Effects.Out
-		out.MergeChild(program, tools.MergeProgram)
-		out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
-		out.ProgramRefusal = program.ProgramRefusal
-		if out.PythonReceiptID == "" && program.PythonReceiptID != "" {
-			out.PythonReceiptID = program.PythonReceiptID
-		}
-	}
+	copyProgramEnvelope(e.callTC.Effects.Out, e.run.tc.Effects.Out)
 	r.reviewProgramPathRefusals(callCtx, e.run)
 	stateObservation(e.callTC, e.run.window.fact())
 	stateGitNoRepository(e)
@@ -455,6 +447,18 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		releaseFeedback()
 	}
 	return settlement, nil
+}
+
+func copyProgramEnvelope(out, program *tools.ToolInvocationOut) {
+	if out == nil || program == nil {
+		return
+	}
+	out.MergeChild(program, tools.MergeProgram)
+	out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
+	out.ProgramRefusal = program.ProgramRefusal
+	if out.PythonReceiptID == "" && program.PythonReceiptID != "" {
+		out.PythonReceiptID = program.PythonReceiptID
+	}
 }
 
 func attachPythonStageRuntimes(out *tools.ToolInvocationOut, outcome *ProgramOutcome) {
