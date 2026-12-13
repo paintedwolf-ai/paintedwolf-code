@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -358,13 +359,16 @@ func indexedDeclarationsForProject(projectID string, excludeDirs []string, onCol
 			if exact {
 				q.Name = query
 				q.FoldCase = !caseSensitive
+			} else if query != "" {
+				q.Subseq = query
+				q.FoldCase = !caseSensitive
 			}
 			res, err := trees.EnumerateDeclarations(ctx, q)
 			if err != nil {
 				return nil, false, err
 			}
 			if res.Incomplete {
-				if onColdRoot != nil {
+				if onColdRoot != nil && !slices.Contains(res.IncompleteReasons, "warm_only_warming") {
 					onColdRoot(catRoot)
 				}
 				return nil, false, nil
