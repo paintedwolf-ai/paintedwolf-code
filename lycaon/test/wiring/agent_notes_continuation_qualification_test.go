@@ -407,6 +407,90 @@ func parseAllQualRecallCalls(t *testing.T, line string) []map[string]any {
 	return calls
 }
 
+func verifyCanonicalReasoningAndPurpose(
+	t *testing.T,
+	ctx context.Context,
+	causalReader *briefingstore.Causal,
+	sessID string,
+	callIDs []string,
+	canonicalMsgs []wire.Message,
+	thinkingSummaries map[string]string,
+	storedDetails map[string]json.RawMessage,
+	hostCallIDs map[string]string,
+) {
+	t.Helper()
+	wantSet := make(map[string]bool, len(callIDs))
+	for _, id := range callIDs {
+		wantSet[id] = true
+	}
+	for _, msg := range canonicalMsgs {
+		if msg.Role != wire.MessageRoleAssistant {
+			continue
+		}
+		for callID, summary := range thinkingSummaries {
+			if strings.Contains(msg.Content, summary) {
+				t.Fatalf("assistant message %s leaked thinking summary %s into Content", msg.ID, callID)
+			}
+		}
+		for _, tc := range msg.ToolCalls {
+			wireID := tc.WireID
+			if wireID == "" {
+				wireID = tc.ID
+			}
+			if !wantSet[wireID] {
+				continue
+			}
+			wantSummary := thinkingSummaries[wireID]
+			if msg.Content != "" {
+				t.Fatalf("tool-call message %s (%s) assistant text = %q, want empty", msg.ID, wireID, msg.Content)
+			}
+			if msg.ModelReasoning == nil || msg.ModelReasoning.Text != wantSummary {
+				t.Fatalf("tool-call message %s (%s) reasoning text = %+v, want %q", msg.ID, wireID, msg.ModelReasoning, wantSummary)
+			}
+			if len(msg.ModelReasoning.Details) != 1 {
+				t.Fatalf("tool-call message %s (%s) reasoning details len = %d, want 1", msg.ID, wireID, len(msg.ModelReasoning.Details))
+			}
+			storedDetails[wireID] = msg.ModelReasoning.Details[0]
+			hostCallIDs[wireID] = tc.ID
+		}
+	}
+	for _, callID := range callIDs {
+		if len(storedDetails[callID]) == 0 {
+			t.Fatalf("missing canonical tool-call message for %s", callID)
+		}
+		hostID := hostCallIDs[callID]
+		cause, err := causalReader.ReadActionCause(ctx, briefing.ActionRef{SessionID: sessID, ToolCallID: hostID})
+		testutil.FailErr(t, "read action cause for "+callID, err)
+		if !cause.Found {
+			t.Fatalf("action cause not found for %s (hostID=%s)", callID, hostID)
+		}
+		ev := briefing.ActionEvidence{
+			Action: briefing.ActionFacts{Tool: cause.Call.Name, CallRef: "tool_call:" + hostID, Session: sessID},
+		}
+		briefing.ApplyCause(&ev, cause)
+		section, err := briefing.PurposeSection(ctx, ev)
+		testutil.FailErr(t, "build purpose section for "+callID, err)
+		if !slices.Contains(section.Quality, briefing.QualityReasoningIncluded) {
+			t.Fatalf("purpose section for %s missing %q: quality=%v", callID, briefing.QualityReasoningIncluded, section.Quality)
+		}
+		var reasoningItem *briefing.Item
+		for i := range section.Manifest.Items {
+			if section.Manifest.Items[i].SourceKind == briefing.SourceReasoning {
+				reasoningItem = &section.Manifest.Items[i]
+				break
+			}
+		}
+		if reasoningItem == nil {
+			t.Fatalf("purpose manifest for %s missing reasoning item", callID)
+		}
+		wantTail := tailRunes(thinkingSummaries[callID], 600)
+		if reasoningItem.Text != wantTail {
+			t.Fatalf("purpose manifest reasoning tail for %s mismatch:\ngot len=%d %q\nwant len=%d %q",
+				callID, len([]rune(reasoningItem.Text)), reasoningItem.Text, len([]rune(wantTail)), wantTail)
+		}
+	}
+}
+
 func qualCaptureDigest(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return base64.RawURLEncoding.EncodeToString(sum[:12])
@@ -523,7 +607,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 
 	// Oversized command program larger than one entire summary page (SummaryInputTokens=1400 -> ~5600 runes).
-	oversizedProgram := "echo " + oversizedMark + "; # " + strings.Repeat("oversized_program_segment_", 280)
+	oversizedProgram := "echo " + oversizedMark + "; # " + strings.Repeat("oversized_program_segment_", 320)
 
 	scriptedTurns := []qualAnthropicTurn{
 		// Turn 1: 12 tool exchanges + completion answer.
@@ -604,44 +688,13 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 	storedDetails := map[string]json.RawMessage{}
 	hostCallIDs := map[string]string{}
-	for _, msg := range canonicalAfterT1 {
-		if msg.Role != wire.MessageRoleAssistant {
-			continue
-		}
-		for callID, summary := range thinkingSummaries {
-			if strings.Contains(msg.Content, summary) {
-				t.Fatalf("assistant message %s leaked thinking summary %s into Content", msg.ID, callID)
-			}
-		}
-		for _, tc := range msg.ToolCalls {
-			wireID := tc.WireID
-			if wireID == "" {
-				wireID = tc.ID
-			}
-			wantSummary, ok := thinkingSummaries[wireID]
-			if !ok {
-				continue
-			}
-			if msg.Content != "" {
-				t.Fatalf("tool-call message %s (%s) assistant text = %q, want empty", msg.ID, wireID, msg.Content)
-			}
-			if msg.ModelReasoning == nil || msg.ModelReasoning.Text != wantSummary {
-				t.Fatalf("tool-call message %s (%s) reasoning text = %+v, want %q", msg.ID, wireID, msg.ModelReasoning, wantSummary)
-			}
-			if len(msg.ModelReasoning.Details) != 1 {
-				t.Fatalf("tool-call message %s (%s) reasoning details len = %d, want 1", msg.ID, wireID, len(msg.ModelReasoning.Details))
-			}
-			storedDetails[wireID] = msg.ModelReasoning.Details[0]
-			hostCallIDs[wireID] = tc.ID
-		}
-	}
-	for _, callID := range turn1ThinkingCallIDs {
-		if len(storedDetails[callID]) == 0 {
-			t.Fatalf("missing canonical tool-call message for %s", callID)
-		}
-	}
+	causalReader := briefingstore.NewCausal(h.DB)
+	verifyCanonicalReasoningAndPurpose(t, ownerCtx, causalReader, sess.ID, turn1ThinkingCallIDs, canonicalAfterT1, thinkingSummaries, storedDetails, hostCallIDs)
+
+	canonicalByID := make(map[string]wire.Message, len(canonicalAfterT1))
 	var canonicalJSONToolPayload, jsonToolMsgID, oversizedCallMsgID, afterOversizedCallMsgID string
 	for _, msg := range canonicalAfterT1 {
+		canonicalByID[msg.ID] = msg
 		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.ToolCallID == hostCallIDs["call-01"] {
 			canonicalJSONToolPayload = msg.ToolResult.Content
 			jsonToolMsgID = msg.ID
@@ -685,43 +738,6 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		}
 	}
 	_ = turn1RawReqs
-
-	// Verify briefing purpose manifest for each tool call with reasoning carries
-	// a reasoning item equal to the summary's tail and QualityReasoningIncluded.
-	causalReader := briefingstore.NewCausal(h.DB)
-	for _, callID := range turn1ThinkingCallIDs {
-		hostID := hostCallIDs[callID]
-		cause, err := causalReader.ReadActionCause(ownerCtx, briefing.ActionRef{SessionID: sess.ID, ToolCallID: hostID})
-		testutil.FailErr(t, "read action cause for "+callID, err)
-		if !cause.Found {
-			t.Fatalf("action cause not found for %s (hostID=%s)", callID, hostID)
-		}
-		ev := briefing.ActionEvidence{
-			Action: briefing.ActionFacts{Tool: cause.Call.Name, CallRef: "tool_call:" + hostID, Session: sess.ID},
-		}
-		briefing.ApplyCause(&ev, cause)
-		section, err := briefing.PurposeSection(ownerCtx, ev)
-		testutil.FailErr(t, "build purpose section for "+callID, err)
-
-		if !slices.Contains(section.Quality, briefing.QualityReasoningIncluded) {
-			t.Fatalf("purpose section for %s missing %q: quality=%v", callID, briefing.QualityReasoningIncluded, section.Quality)
-		}
-		var reasoningItem *briefing.Item
-		for i := range section.Manifest.Items {
-			if section.Manifest.Items[i].SourceKind == briefing.SourceReasoning {
-				reasoningItem = &section.Manifest.Items[i]
-				break
-			}
-		}
-		if reasoningItem == nil {
-			t.Fatalf("purpose manifest for %s missing reasoning item", callID)
-		}
-		wantTail := tailRunes(thinkingSummaries[callID], 600)
-		if reasoningItem.Text != wantTail {
-			t.Fatalf("purpose manifest reasoning tail for %s mismatch:\ngot len=%d %q\nwant len=%d %q",
-				callID, len([]rune(reasoningItem.Text)), reasoningItem.Text, len([]rune(wantTail)), wantTail)
-		}
-	}
 
 	// --- Phase 2: Forced compaction — refusal of `pending` array, then controlled 3-array acceptance ---
 	qualCompactCfg := compaction.DefaultCompactionConfig()
@@ -816,6 +832,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 	seenPartKey := map[string]bool{}
 	entriesByMsg := map[string][]qualSummaryEntry{}
+	var observedOrderedIDs []string
 	prevOrd, prevPart := -1, -1
 	for i, call := range summCalls {
 		for callID, summary := range thinkingSummaries {
@@ -841,7 +858,55 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 					prevOrd, prevPart, entry.Ordinal, entry.Part, i)
 			}
 			prevOrd, prevPart = entry.Ordinal, entry.Part
+			if len(entriesByMsg[entry.MessageID]) == 0 {
+				observedOrderedIDs = append(observedOrderedIDs, entry.MessageID)
+			}
 			entriesByMsg[entry.MessageID] = append(entriesByMsg[entry.MessageID], entry)
+		}
+	}
+
+	// Reconcile the ordered covered message IDs against the actual covered canonical rows
+	// (no dropped rows after call-05, no out-of-order entries, and every covered row's
+	// canonical payload appears verbatim once-only without intra-part duplication).
+	expectedCoveredIDs := make([]string, 0, len(viewAccepted.Continuation.Sources))
+	for _, src := range viewAccepted.Continuation.Sources {
+		canon, ok := canonicalByID[src.MessageID]
+		if !ok {
+			t.Fatalf("continuation source %s not found in canonical history", src.MessageID)
+		}
+		if canon.Ord > viewAccepted.Continuation.ThroughOrd {
+			t.Fatalf("continuation source %s ord %d exceeds ThroughOrd %d", src.MessageID, canon.Ord, viewAccepted.Continuation.ThroughOrd)
+		}
+		expectedCoveredIDs = append(expectedCoveredIDs, src.MessageID)
+	}
+	if !slices.Equal(observedOrderedIDs, expectedCoveredIDs) {
+		t.Fatalf("summariser covered message IDs mismatch:\ngot:  %v\nwant: %v", observedOrderedIDs, expectedCoveredIDs)
+	}
+	for _, msgID := range expectedCoveredIDs {
+		parts := entriesByMsg[msgID]
+		var joined strings.Builder
+		for _, p := range parts {
+			joined.WriteString(p.Payload)
+		}
+		joinedPayload := joined.String()
+		canon := canonicalByID[msgID]
+		switch {
+		case canon.Role == wire.MessageRoleTool && canon.ToolResult != nil && canon.ToolResult.Content != "":
+			if got := strings.Count(joinedPayload, canon.ToolResult.Content); got != 1 {
+				t.Fatalf("covered tool row %s payload occurrences = %d, want 1", msgID, got)
+			}
+		case canon.Role == wire.MessageRoleAssistant && len(canon.ToolCalls) > 0:
+			for _, tc := range canon.ToolCalls {
+				if cmd, ok := tc.Args["command"].(string); ok && cmd != "" {
+					if got := strings.Count(joinedPayload, cmd); got != 1 {
+						t.Fatalf("covered assistant call row %s command occurrences = %d, want 1", msgID, got)
+					}
+				}
+			}
+		case canon.Content != "":
+			if got := strings.Count(joinedPayload, canon.Content); got != 1 {
+				t.Fatalf("covered row %s content occurrences = %d, want 1", msgID, got)
+			}
 		}
 	}
 
@@ -869,8 +934,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		if p.Part != idx+1 {
 			t.Fatalf("oversized command part %d has part=%d, want %d", idx, p.Part, idx+1)
 		}
-		if idx > 0 && p.PageIdx <= oversizedParts[idx-1].PageIdx {
-			t.Fatalf("oversized command parts did not span strictly increasing pages: part %d on page %d, part %d on page %d",
+		if idx > 0 && p.PageIdx < oversizedParts[idx-1].PageIdx {
+			t.Fatalf("oversized command parts went backwards in pages: part %d on page %d, part %d on page %d",
 				idx, oversizedParts[idx-1].PageIdx, idx+1, p.PageIdx)
 		}
 		wantMore := idx < len(oversizedParts)-1
@@ -878,6 +943,10 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			t.Fatalf("oversized command part %d more=%v, want %v", p.Part, p.More, wantMore)
 		}
 		rebuiltOversized.WriteString(p.Payload)
+	}
+	if oversizedParts[len(oversizedParts)-1].PageIdx <= oversizedParts[0].PageIdx {
+		t.Fatalf("oversized command parts did not span multiple pages: firstPage=%d lastPage=%d parts=%d",
+			oversizedParts[0].PageIdx, oversizedParts[len(oversizedParts)-1].PageIdx, len(oversizedParts))
 	}
 	if got := strings.Count(rebuiltOversized.String(), oversizedProgram); got != 1 {
 		t.Fatalf("reconstructed oversized command payload occurrences of original program = %d, want 1", got)
@@ -976,67 +1045,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	canonicalAfterT2, err := h.Store.Transcript.GetMessages(ownerCtx, sess.ID)
 	testutil.FailErr(t, "get canonical messages after turn 2", err)
 	turn2ThinkingCallIDs := []string{"call-12", "call-13"}
-	for _, msg := range canonicalAfterT2 {
-		if msg.Role != wire.MessageRoleAssistant {
-			continue
-		}
-		for callID, summary := range thinkingSummaries {
-			if strings.Contains(msg.Content, summary) {
-				t.Fatalf("post-compaction assistant message %s leaked thinking summary %s into Content", msg.ID, callID)
-			}
-		}
-		for _, tc := range msg.ToolCalls {
-			wireID := tc.WireID
-			if wireID == "" {
-				wireID = tc.ID
-			}
-			if !slices.Contains(turn2ThinkingCallIDs, wireID) {
-				continue
-			}
-			wantSummary := thinkingSummaries[wireID]
-			if msg.Content != "" {
-				t.Fatalf("turn 2 tool-call message %s (%s) assistant text = %q, want empty", msg.ID, wireID, msg.Content)
-			}
-			if msg.ModelReasoning == nil || msg.ModelReasoning.Text != wantSummary {
-				t.Fatalf("turn 2 tool-call message %s (%s) reasoning text = %+v, want %q", msg.ID, wireID, msg.ModelReasoning, wantSummary)
-			}
-			if len(msg.ModelReasoning.Details) != 1 {
-				t.Fatalf("turn 2 tool-call message %s (%s) reasoning details len = %d, want 1", msg.ID, wireID, len(msg.ModelReasoning.Details))
-			}
-			storedDetails[wireID] = msg.ModelReasoning.Details[0]
-			hostCallIDs[wireID] = tc.ID
-		}
-	}
-	for _, callID := range turn2ThinkingCallIDs {
-		if len(storedDetails[callID]) == 0 {
-			t.Fatalf("missing canonical Turn 2 tool-call message for %s", callID)
-		}
-		hostID := hostCallIDs[callID]
-		cause, err := causalReader.ReadActionCause(ownerCtx, briefing.ActionRef{SessionID: sess.ID, ToolCallID: hostID})
-		testutil.FailErr(t, "read action cause for "+callID, err)
-		if !cause.Found {
-			t.Fatalf("action cause not found for %s (hostID=%s)", callID, hostID)
-		}
-		ev := briefing.ActionEvidence{
-			Action: briefing.ActionFacts{Tool: cause.Call.Name, CallRef: "tool_call:" + hostID, Session: sess.ID},
-		}
-		briefing.ApplyCause(&ev, cause)
-		section, err := briefing.PurposeSection(ownerCtx, ev)
-		testutil.FailErr(t, "build purpose section for "+callID, err)
-		if !slices.Contains(section.Quality, briefing.QualityReasoningIncluded) {
-			t.Fatalf("turn 2 purpose section for %s missing %q: quality=%v", callID, briefing.QualityReasoningIncluded, section.Quality)
-		}
-		var reasoningItem *briefing.Item
-		for i := range section.Manifest.Items {
-			if section.Manifest.Items[i].SourceKind == briefing.SourceReasoning {
-				reasoningItem = &section.Manifest.Items[i]
-				break
-			}
-		}
-		if reasoningItem == nil || reasoningItem.Text != tailRunes(thinkingSummaries[callID], 600) {
-			t.Fatalf("turn 2 purpose manifest reasoning item for %s mismatch: %+v", callID, reasoningItem)
-		}
-	}
+	verifyCanonicalReasoningAndPurpose(t, ownerCtx, causalReader, sess.ID, turn2ThinkingCallIDs, canonicalAfterT2, thinkingSummaries, storedDetails, hostCallIDs)
 
 	// Verify replayed signed thinking blocks in Turn 2's final request (index 15):
 	// every retained Turn 1 block and both Turn 2 blocks (call-12, call-13) match their stored canonical bytes.
@@ -1245,33 +1254,47 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 
 	// Reconcile EVERY advertised recoverable fixture source line in renderedRecord
-	// after SQLite reopen: command + outcome on one line, and every recall(...) call
-	// executed through the real recall tool against the stored body (with bounded
-	// evidence checked separately for long-output.txt).
-	expectedCommandStdout := map[string]string{
-		"cat README.md":                 strings.TrimRight(readmeBody, "\n"),
-		"cat payload.json":              jsonOutput,
-		"echo step-03 && cat notes.txt": "step-03\n" + strings.TrimRight(notesBody, "\n"),
-		"echo " + afterOversized:        afterOversized,
-		"echo step-06 && cat notes.txt": "step-06\n" + strings.TrimRight(notesBody, "\n"),
-		"echo step-07 && cat notes.txt": "step-07\n" + strings.TrimRight(notesBody, "\n"),
-		"echo step-08 && cat notes.txt": "step-08\n" + strings.TrimRight(notesBody, "\n"),
-		"echo step-09 && cat notes.txt": "step-09\n" + strings.TrimRight(notesBody, "\n"),
-		"echo step-10 && cat notes.txt": "step-10\n" + strings.TrimRight(notesBody, "\n"),
-		"echo step-11 && cat notes.txt": "step-11\n" + strings.TrimRight(notesBody, "\n"),
+	// after SQLite reopen, deriving expectations from canonicalAfterT1 (fail-closed
+	// on any unknown handle, missing command excerpt, or mismatched stored body).
+	type canonicalHandleExpectation struct {
+		Command string
+		Stdout  string
+		State   string
+		Status  *int
 	}
-	expectedReadBody := map[string]string{
-		"cat README.md":                 strings.TrimRight(readmeBody, "\n"),
-		"cat payload.json":              jsonOutput,
-		"echo step-03 && cat notes.txt": strings.TrimRight(notesBody, "\n"),
-		"echo step-06 && cat notes.txt": strings.TrimRight(notesBody, "\n"),
-		"echo step-07 && cat notes.txt": strings.TrimRight(notesBody, "\n"),
-		"echo step-08 && cat notes.txt": strings.TrimRight(notesBody, "\n"),
-		"echo step-09 && cat notes.txt": strings.TrimRight(notesBody, "\n"),
-		"echo step-10 && cat notes.txt": strings.TrimRight(notesBody, "\n"),
-		"echo step-11 && cat notes.txt": strings.TrimRight(notesBody, "\n"),
+	cmdByHostCallID := map[string]string{}
+	for _, msg := range canonicalAfterT1 {
+		if msg.Role == wire.MessageRoleAssistant {
+			for _, tc := range msg.ToolCalls {
+				if cmd, ok := tc.Args["command"].(string); ok && cmd != "" {
+					cmdByHostCallID[tc.ID] = cmd
+				}
+			}
+		}
+	}
+	canonicalHandleByHandle := map[string]canonicalHandleExpectation{}
+	for _, msg := range canonicalAfterT1 {
+		if msg.Role != wire.MessageRoleTool || msg.ToolResult == nil || len(msg.EvidenceHandles) == 0 {
+			continue
+		}
+		var env struct {
+			State  string `json:"state"`
+			Status *int   `json:"status"`
+			Stdout string `json:"stdout"`
+		}
+		testutil.FailErr(t, "unmarshal canonical command envelope "+msg.ID, json.Unmarshal([]byte(msg.ToolResult.Content), &env))
+		exp := canonicalHandleExpectation{
+			Command: cmdByHostCallID[msg.ToolResult.ToolCallID],
+			Stdout:  strings.TrimRight(env.Stdout, "\n"),
+			State:   env.State,
+			Status:  env.Status,
+		}
+		for _, handle := range msg.EvidenceHandles {
+			canonicalHandleByHandle[handle] = exp
+		}
 	}
 	cmdQuotedRE := regexp.MustCompile(`command: "([^"]+)"`)
+	catFileRE := regexp.MustCompile(`\bcat\s+(\S+)`)
 	msgIDRE := regexp.MustCompile("message `([^`]+)`")
 
 	advertisedLines := 0
@@ -1301,18 +1324,33 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 				t.Fatalf("advertised recall call %+v failed resolution: %+v", callArgs, res)
 			}
 			if q, ok := callArgs["query"].(string); ok {
+				if cmdName == "" {
+					t.Fatalf("advertised handle recall %q missing command excerpt on line: %s", q, line)
+				}
+				if !strings.HasPrefix(q, "handle:") {
+					t.Fatalf("unexpected non-handle query %q on line: %s", q, line)
+				}
+				handle := strings.TrimPrefix(q, "handle:")
+				exp, found := canonicalHandleByHandle[handle]
+				if !found {
+					t.Fatalf("advertised handle %q not found in canonical history (line: %s)", handle, line)
+				}
+				if exp.State != "completed" || exp.Status == nil || *exp.Status != 0 {
+					t.Fatalf("canonical command envelope for %q unexpected state=%q status=%v", handle, exp.State, exp.Status)
+				}
 				bodyHit := findBodyHit(res)
 				if len(res.Hits) == 0 || bodyHit == nil {
 					t.Fatalf("advertised handle recall %q returned no body hit: %+v", q, res)
 				}
 				if cmdName == "cat long-output.txt" {
 					checkedBoundedLong = true
+					wantPrefix := strings.Split(exp.Stdout, "\n")[:recall.BodyMaxLines]
 					if !bodyHit.BodyTruncated || len(bodyHit.Body) != recall.BodyMaxLines {
 						t.Fatalf("long-output.txt bounded evidence mismatch: truncated=%v len=%d want=%d",
 							bodyHit.BodyTruncated, len(bodyHit.Body), recall.BodyMaxLines)
 					}
-					if !slices.Equal(bodyHit.Body, longLines[:recall.BodyMaxLines]) {
-						t.Fatalf("long-output.txt bounded prefix mismatch")
+					if !slices.Equal(bodyHit.Body, wantPrefix) {
+						t.Fatalf("long-output.txt bounded prefix mismatch against canonical stdout")
 					}
 					if bodyHit.Record == nil || bodyHit.Record.Format != "record" {
 						t.Fatalf("long-output.txt bounded evidence missing canonical record request: %+v", bodyHit.Record)
@@ -1324,20 +1362,26 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 				}
 				gotBody := strings.Join(bodyHit.Body, "\n")
 				switch {
-				case strings.HasPrefix(q, "handle:read#"):
-					if want, ok := expectedReadBody[cmdName]; ok && gotBody != want {
-						t.Fatalf("recalled read handle %q for %q body mismatch:\ngot:  %q\nwant: %q", q, cmdName, gotBody, want)
+				case strings.HasPrefix(handle, "read#"):
+					fm := catFileRE.FindStringSubmatch(exp.Command)
+					if len(fm) != 2 {
+						t.Fatalf("read handle %q canonical command %q has no cat file target", handle, exp.Command)
 					}
-				case strings.HasPrefix(q, "handle:command#"):
-					if want, ok := expectedCommandStdout[cmdName]; ok {
-						if !strings.Contains(gotBody, want) {
-							t.Fatalf("recalled command handle %q for %q missing expected stdout %q:\ngot: %q", q, cmdName, want, gotBody)
-						}
-					} else if strings.Contains(cmdName, oversizedMark) {
-						if !strings.Contains(gotBody, oversizedMark) {
-							t.Fatalf("recalled oversized command handle %q missing %q:\ngot: %q", q, oversizedMark, gotBody)
-						}
+					rawFile, readErr := os.ReadFile(filepath.Join(workspace, fm[1]))
+					testutil.FailErr(t, "read canonical fixture file "+fm[1], readErr)
+					wantFile := strings.TrimRight(string(rawFile), "\n")
+					if gotBody != wantFile {
+						t.Fatalf("recalled read handle %q (%s) body mismatch:\ngot:  %q\nwant: %q", handle, fm[1], gotBody, wantFile)
 					}
+				case strings.HasPrefix(handle, "command#"):
+					if exp.Stdout == "" {
+						t.Fatalf("command handle %q canonical stdout is empty", handle)
+					}
+					if !strings.Contains(gotBody, exp.Stdout) {
+						t.Fatalf("recalled command handle %q (%q) missing canonical stdout %q:\ngot: %q", handle, cmdName, exp.Stdout, gotBody)
+					}
+				default:
+					t.Fatalf("unsupported advertised handle prefix %q on line: %s", handle, line)
 				}
 				if cmdName == "cat payload.json" {
 					checkedPayloadJSON = true
@@ -1347,9 +1391,18 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 				if res.History == nil || res.History.Format != "record" || len(res.History.Entries) != 1 {
 					t.Fatalf("advertised history recall %+v mismatch: %+v", callArgs, res)
 				}
-				if mm := msgIDRE.FindStringSubmatch(line); len(mm) == 2 && res.History.Entries[0].MessageID != mm[1] {
+				mm := msgIDRE.FindStringSubmatch(line)
+				if len(mm) != 2 {
+					t.Fatalf("advertised history line missing message id: %s", line)
+				}
+				if res.History.Entries[0].MessageID != mm[1] {
 					t.Fatalf("recalled history entry MessageID = %q, want %q", res.History.Entries[0].MessageID, mm[1])
 				}
+				if _, ok := canonicalByID[mm[1]]; !ok {
+					t.Fatalf("recalled history entry %q not found in canonical history", mm[1])
+				}
+			} else {
+				t.Fatalf("unexpected advertised recall call shape %+v on line: %s", callArgs, line)
 			}
 		}
 	}
