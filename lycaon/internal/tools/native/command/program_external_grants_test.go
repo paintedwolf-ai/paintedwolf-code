@@ -858,3 +858,87 @@ func TestPythonEvaluatorRefusalsRenderThroughRealOAR(t *testing.T) {
 		}
 	})
 }
+
+func TestPythonClusteredShortFlagsRoutingAndArgvPreservation(t *testing.T) {
+	baseDir := t.TempDir()
+	pathBin := filepath.Join(baseDir, "path-bin")
+	testutil.FailErr(t, "mkdir path bin", os.MkdirAll(pathBin, 0o755))
+	pathCount := filepath.Join(baseDir, "path_count.txt")
+	pathBody := "#!/bin/sh\necho x >> " + strconv.Quote(pathCount) + "\nfor a in \"$@\"; do printf '[%s]\\n' \"$a\"; done\n"
+	testutil.FailErr(t, "write path python3", os.WriteFile(filepath.Join(pathBin, "python3"), []byte(pathBody), 0o755))
+
+	venvRoot := filepath.Join(baseDir, ".venv")
+	venvBin := filepath.Join(venvRoot, "bin")
+	testutil.FailErr(t, "mkdir venv bin", os.MkdirAll(venvBin, 0o755))
+	venvCount := filepath.Join(baseDir, "venv_count.txt")
+	venvBody := "#!/bin/sh\necho x >> " + strconv.Quote(venvCount) + "\nfor a in \"$@\"; do printf '<%s>\\n' \"$a\"; done\n"
+	testutil.FailErr(t, "write venv python3", os.WriteFile(filepath.Join(venvBin, "python3"), []byte(venvBody), 0o755))
+
+	t.Setenv("VIRTUAL_ENV", "")
+	t.Setenv("PATH", pathBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	f := newProgramFixture(t)
+	stub := &countingStubPythonRunner{}
+	f.Runtime.PortablePython = stub
+	testutil.FailErr(t, "write workspace script", os.WriteFile(filepath.Join(f.Dir, "app.py"), []byte("print(1)\n"), 0o600))
+	scratchScript := filepath.Join(f.ScratchDir, "helper.py")
+	testutil.FailErr(t, "write scratch script", os.WriteFile(scratchScript, []byte("print(2)\n"), 0o600))
+
+	// 1. Auto: -uc 'print(42)' routes to bundled once (zero PATH launches).
+	raw, err := f.call(t, t.Context(), `python3 -uc 'print(42)'`)
+	testutil.FailErr(t, "auto -uc bundled", err)
+	out := decodeOutcome(t, raw)
+	if out.Status != 0 || stub.calls.Load() != 1 || countLinesFile(t, pathCount) != 0 || len(out.PythonRuntimes) != 1 || out.PythonRuntimes[0].RuntimeKind != "bundled" {
+		t.Fatalf("auto -uc expected bundled once: stub=%d path=%d out=%+v", stub.calls.Load(), countLinesFile(t, pathCount), out)
+	}
+
+	// 2. Auto: -Imthis --flag routes to PATH once with verbatim argv (zero bundled calls).
+	raw, err = f.call(t, t.Context(), `python3 -Imthis --flag`)
+	testutil.FailErr(t, "auto -Imthis path", err)
+	out = decodeOutcome(t, raw)
+	if out.Status != 0 || out.Stdout != "[-Imthis]\n[--flag]\n" || stub.calls.Load() != 1 || countLinesFile(t, pathCount) != 1 {
+		t.Fatalf("auto -Imthis expected PATH once with verbatim argv: stub=%d path=%d out=%+v", stub.calls.Load(), countLinesFile(t, pathCount), out)
+	}
+
+	// 3. Auto: clustered -uW ignore app.py --flag resolves workspace script -> PATH once.
+	raw, err = f.call(t, t.Context(), `python3 -uW ignore app.py --flag`)
+	testutil.FailErr(t, "auto -uW workspace script", err)
+	out = decodeOutcome(t, raw)
+	if out.Status != 0 || out.Stdout != "[-uW]\n[ignore]\n[app.py]\n[--flag]\n" || stub.calls.Load() != 1 || countLinesFile(t, pathCount) != 2 {
+		t.Fatalf("auto -uW workspace script expected PATH once: stub=%d path=%d out=%+v", stub.calls.Load(), countLinesFile(t, pathCount), out)
+	}
+
+	// 4. Auto: clustered -uXutf8 <scratch>/helper.py routes to bundled and refuses before effects (zero fallback).
+	raw, err = f.call(t, t.Context(), fmt.Sprintf("python3 -uXutf8 %q", scratchScript))
+	if err == nil {
+		out = decodeOutcome(t, raw)
+		if out.StopCode != "COMMAND_OPTION_UNSUPPORTED" && (out.Refusal == nil || out.Refusal.Code != "COMMAND_OPTION_UNSUPPORTED") {
+			t.Fatalf("expected COMMAND_OPTION_UNSUPPORTED for scratch -uXutf8, got %+v", out)
+		}
+	} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "COMMAND_OPTION_UNSUPPORTED" {
+		t.Fatalf("expected COMMAND_OPTION_UNSUPPORTED rejection, got %v", err)
+	}
+	if stub.calls.Load() != 1 || countLinesFile(t, pathCount) != 2 {
+		t.Fatalf("refused scratch -uXutf8 must not invoke bundled or PATH: stub=%d path=%d", stub.calls.Load(), countLinesFile(t, pathCount))
+	}
+
+	// 5. Explicit python_runtime=path preserves -uc verbatim on PATH.
+	raw, err = callCommandArgs(t, f, t.Context(), map[string]any{"command": `python3 -uc 'print(42)'`, "python_runtime": "path"})
+	testutil.FailErr(t, "explicit path -uc", err)
+	out = decodeOutcome(t, raw)
+	if out.Status != 0 || out.Stdout != "[-uc]\n[print(42)]\n" || stub.calls.Load() != 1 || countLinesFile(t, pathCount) != 3 {
+		t.Fatalf("explicit path -uc mismatch: stub=%d path=%d out=%+v", stub.calls.Load(), countLinesFile(t, pathCount), out)
+	}
+
+	// 6. Active venv preserves -uc verbatim on active venv (distinct owner from PATH and bundled).
+	t.Setenv("VIRTUAL_ENV", venvRoot)
+	t.Setenv("PATH", venvBin+string(os.PathListSeparator)+pathBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fVenv := newProgramFixture(t)
+	fVenv.Runtime.PortablePython = stub
+	raw, err = fVenv.call(t, t.Context(), `python3 -uc 'print(42)'`)
+	testutil.FailErr(t, "active venv -uc", err)
+	out = decodeOutcome(t, raw)
+	if out.Status != 0 || out.Stdout != "<-uc>\n<print(42)>\n" || stub.calls.Load() != 1 || countLinesFile(t, pathCount) != 3 || countLinesFile(t, venvCount) != 1 {
+		t.Fatalf("active venv -uc mismatch: stub=%d path=%d venv=%d out=%+v", stub.calls.Load(), countLinesFile(t, pathCount), countLinesFile(t, venvCount), out)
+	}
+}
