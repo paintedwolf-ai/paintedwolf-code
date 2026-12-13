@@ -261,8 +261,12 @@ describe("MW03 model wait projection, reconnect, ordering, and session isolation
       tokens: {},
     });
 
-    // Reconnect snapshot reports no active call.
-    store.actions.installSessionBootstrap(makeBootstrap(makeSession("sess-1", "idle"), undefined));
+    // Reconnect snapshot reports no active call after call-old finished at seq 5.
+    store.actions.installSessionBootstrap(
+      makeBootstrap(makeSession("sess-1", "idle"), undefined, {
+        active_llm_call_seq: 5,
+      }),
+    );
     expect(store.state.sessionActivity["sess-1"]?.llmTurn).toBeUndefined();
 
     // Delayed event for call-old arrives after reconnect: must be ignored.
