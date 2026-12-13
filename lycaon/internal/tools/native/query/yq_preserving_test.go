@@ -66,3 +66,40 @@ func TestYqInPlacePreservesJSONYAMLAndTOMLAndRefusesLossy(t *testing.T) {
 		t.Fatalf("explicit -o json conversion = %q", got)
 	}
 }
+
+// TestYqInPlaceJSONNumberFidelityAndDuplicateKeyRefusal verifies that
+// non-binary-exact decimals, exponents, and high-precision decimals survive
+// untouched while genuine numeric updates apply, and duplicate JSON object
+// members (direct, nested, escape-equivalent) are refused before mutation.
+func TestYqInPlaceJSONNumberFidelityAndDuplicateKeyRefusal(t *testing.T) {
+	numJSON := "{\"flag\":false,\"tenth\":0.10,\"exp\":1e2,\"small\":1.0e-3,\"precise\":12345678901234567890.123456789,\"count\":5}\n"
+	h := newHarness(t, map[string]string{
+		"nums.json":       numJSON,
+		"dup_direct.json": "{\"a\":1,\"a\":2,\"other\":\"keep\"}\n",
+		"dup_nested.json": "{\"nested\":{\"k\":1,\"k\":2},\"other\":\"keep\"}\n",
+		"dup_escape.json": "{\"a\":1,\"\\u0061\":2,\"other\":\"keep\"}\n",
+	})
+
+	// Unrelated update preserves all untouched numeric literals verbatim.
+	h.exec("", "yq", "-i", ".flag = true", "nums.json").expect(t, "yq -i unrelated field", "", 0)
+	want := strings.Replace(numJSON, `"flag":false`, `"flag":true`, 1)
+	if got := h.disk("nums.json"); got != want {
+		t.Fatalf("numeric literals changed:\n got: %q\nwant: %q", got, want)
+	}
+
+	// Genuine numeric update applies cleanly while other literals remain verbatim.
+	h.exec("", "yq", "-i", ".count = 42", "nums.json").expect(t, "yq -i numeric update", "", 0)
+	want2 := strings.Replace(want, `"count":5`, `"count":42`, 1)
+	if got := h.disk("nums.json"); got != want2 {
+		t.Fatalf("numeric update lost literals:\n got: %q\nwant: %q", got, want2)
+	}
+
+	// Duplicate JSON members refuse before any mutation.
+	for _, name := range []string{"dup_direct.json", "dup_nested.json", "dup_escape.json"} {
+		before := h.disk(name)
+		h.exec("", "yq", "-i", `.other = "changed"`, name).refused(t, name, "JQ_EDIT_LOSSY")
+		if got := h.disk(name); got != before {
+			t.Fatalf("%s mutated despite duplicate-key refusal: %q", name, got)
+		}
+	}
+}

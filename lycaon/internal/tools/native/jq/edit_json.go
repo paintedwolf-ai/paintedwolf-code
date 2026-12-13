@@ -71,6 +71,9 @@ func parseJSONToken(dec *json.Decoder, tok json.Token, pos string, depth int, or
 				return nil, err
 			}
 			key, _ := keyTok.(string)
+			if _, dup := obj[key]; dup {
+				return nil, &errLossy{kind: "duplicate_key"}
+			}
 			order.note(pos, key)
 			token, err := dec.Token()
 			if err != nil {

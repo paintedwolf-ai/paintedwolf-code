@@ -401,6 +401,32 @@ func TestA13ScalarTargetValidationPrecedesSecretResolution(t *testing.T) {
 	}
 	exposure.Absent(t, raw, h.oldVal)
 	exposure.Absent(t, raw, h.newVal)
+
+	// Duplicate JSON object members (direct, nested, escape-equivalent) refuse
+	// with ZERO secret lookups and leave all bytes unchanged.
+	dupFixtures := map[string]string{
+		"dup_direct.json": "{\"a\":1,\"a\":2,\"other\":\"keep\"}\n",
+		"dup_nested.json": "{\"nested\":{\"k\":1,\"k\":2},\"other\":\"keep\"}\n",
+		"dup_escape.json": "{\"a\":1,\"\\u0061\":2,\"other\":\"keep\"}\n",
+	}
+	for name, body := range dupFixtures {
+		p := filepath.Join(h.fixture.Dir, name)
+		testutil.FailErr(t, "seed "+name, os.WriteFile(p, []byte(body), 0o600))
+		callsBefore := h.resolveCalls.Load()
+		out, raw, runErr := h.run(t.Context(), `yq -i --arg v "$NEW" '.other = $v' `+name)
+		if runErr == nil && out.Status == 0 {
+			t.Fatalf("%s unexpectedly succeeded: %s", name, raw)
+		}
+		if h.resolveCalls.Load() != callsBefore {
+			t.Fatalf("%s triggered %d secret lookup(s), want 0", name, h.resolveCalls.Load()-callsBefore)
+		}
+		disk, err := os.ReadFile(p)
+		testutil.FailErr(t, "read "+name, err)
+		if string(disk) != body {
+			t.Fatalf("%s mutated despite duplicate-key refusal: %q", name, string(disk))
+		}
+		exposure.Absent(t, raw, h.newVal)
+	}
 }
 
 // TestA13PortableEditEquivalentsAndRevisionConflict exercises line ranges,
