@@ -5,6 +5,8 @@ import type { CitationGrounding, Message, WorkerHistoryResponse, WorkerTask } fr
 import { createTranscriptDisplayProjector } from "../../chat/transcript/projection/transcript-display-projection.ts";
 import type { DisplayTranscriptItem } from "../../chat/transcript/projection/transcript-item-model.ts";
 import { acceptedReport, asWorkerChildSession, transcriptCatalog } from "../../chat/transcript/test/transcript-catalog.ts";
+import { sessionWorkers } from "../../chat/actions/chat-actions.ts";
+import { normalizeWorkerEvent } from "../../chat/worker/workers-model.ts";
 import { hydrateWorkerTranscripts } from "../../chat/worker/worker-transcript.ts";
 import { loadWorkerTranscriptPage } from "../../chat/worker/worker-transcript-load-more.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
@@ -162,6 +164,24 @@ describe("the worker drawer's Activity section", () => {
       const assignments = () => new Map(drawn.filter((r) => r.component === "UserBubble").map((r) => [r.key, r.props]));
       await waitFor(() => expect(assignments().get("job-2-brief")).toMatchObject({ attribution: "Coordinator", content: replaced }));
       expect(assignments().get("job-1-brief")).toMatchObject({ attribution: "Coordinator", content: original });
+    });
+
+    it("loads both rounds from live events before any roster response", async () => {
+      const appStore = createAppStore();
+      const getWorkerHistory = vi.fn().mockResolvedValue(history(false));
+      setLycaonClientForTest(stubClient({ getWorkerHistory }));
+      for (const round of [1, 2]) {
+        appStore.actions.updateWorker(normalizeWorkerEvent({
+          worker_id: `job-${round}`, round, worker_record_id: "rec-1", child_session_id: "child-1",
+          label: "implement", status: "complete",
+        }, { kind: "session", project_id: "proj-1", session_id: "parent-1" }));
+      }
+      const view = render(() => <WorkerTranscript workerId="job-2" workers={sessionWorkers(appStore, "parent-1")}
+        appStore={appStore} projectDir="/tmp/p" />);
+      await waitFor(() => expect(view.getAllByTestId("worker-history-round")).toHaveLength(2));
+      expect(getWorkerHistory.mock.calls[0]?.slice(0, 2)).toEqual([
+        "proj-1", expect.objectContaining({ sessionId: "parent-1", worker: "rec-1" }),
+      ]);
     });
 
     for (const reversed of [false, true]) {

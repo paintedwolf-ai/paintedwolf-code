@@ -4,6 +4,7 @@ import type { Error as WireError, UpdateExtensionUnitRequest } from "../src/api/
 import {
   expect,
   type APIRequestContext,
+  type Locator,
 } from "@playwright/test";
 import {
   activateProject,
@@ -126,8 +127,22 @@ webE2e("disabling and enabling an extension unit keeps its detail usable", async
   const panel = page.getByTestId("project-extensions-panel");
   await panel.getByRole("searchbox", { name: "Search…", exact: true }).fill("workflows/bugbash");
   await panel.getByTestId(`extensions-unit-row-${encodeURIComponent("workflows/bugbash")}`).click();
-  await panel.getByTestId("extensions-unit-disable").click();
-  await expect(panel.getByRole("button", { name: "Re-enable", exact: true })).toBeVisible();
-  await panel.getByRole("button", { name: "Re-enable", exact: true }).click();
-  await expect(panel.getByTestId("extensions-unit-disable")).toBeVisible();
+  const toggle = async (control: Locator, enabled: boolean) => {
+    const mutation = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return response.request().method() === "PATCH" && url.pathname === `/v1/extensions/units/${encodeURIComponent("workflows/bugbash")}`
+        && url.searchParams.get("project_id") === project.id && url.searchParams.get("scope") === "project";
+    });
+    await control.click();
+    const response = await mutation;
+    expect(response.request().postDataJSON()).toMatchObject({ enabled });
+    expect(response.ok()).toBe(true);
+  };
+  const disable = panel.getByTestId("extensions-unit-disable");
+  const enable = panel.getByRole("button", { name: "Re-enable", exact: true });
+  await toggle(disable, false);
+  await expect(enable).toBeVisible();
+  await toggle(enable, true);
+  await expect(disable).toBeVisible();
+  await expect(disable).toBeEnabled();
 });
