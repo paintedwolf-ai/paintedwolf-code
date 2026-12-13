@@ -313,7 +313,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 		case checkpoint.ActionWriteRegular, checkpoint.ActionReplaceDirWithRegular:
 			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(ch.MergedBytes), Encoding: textfile.UTF8})
 		default:
-			return PromoteOutput{}, fmt.Errorf("promote preview: unknown checkpoint action %q for %s", ch.Action, rel)
+			return PromoteAssessment{}, false, fmt.Errorf("promote preview: unknown checkpoint action %q for %s", ch.Action, rel)
 		}
 	}
 	for _, conf := range cpPreview.Conflicts {

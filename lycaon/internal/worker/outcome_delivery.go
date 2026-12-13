@@ -238,7 +238,7 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 		if err := p.Outcomes.OnWorkerComplete(ctx, task.ID, result); err != nil {
 			return fmt.Errorf("deliver cancellation for %s: %w", task.ID, err)
 		}
-	case api.WorkerStatusQueued, api.WorkerStatusRunning:
+	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting:
 		return nil
 	default:
 		return fmt.Errorf("deliver outcome for %s: unknown worker status %q", task.ID, task.Status)
