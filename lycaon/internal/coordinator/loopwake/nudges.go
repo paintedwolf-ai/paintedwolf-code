@@ -624,7 +624,7 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 		d.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
 		return
 	}
-	if d.retryEpisode != 0 && d.retryEpisode == st.exhaustedEpisode {
+	if d.retryEpisode != 0 && d.retryEpisode <= st.exhaustedEpisode {
 		st.mu.Unlock()
 		d.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
 		return
@@ -717,6 +717,10 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 			return
 		}
 		for _, item := range batch {
+			if l.isRetryEpisodeExhausted(sessionID, item.retryEpisode) {
+				item.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
+				continue
+			}
 			l.deliverNudge(retryCtx, sessionID, item)
 		}
 		l.schedulePendingDrain(retryCtx, sessionID, false)
@@ -736,6 +740,21 @@ func (l *Nudges) effectiveMaxReadRetryAttempts() int {
 		return l.maxReadRetryAttempts
 	}
 	return defaultMaxReadRetryAttempts
+}
+
+func (l *Nudges) isRetryEpisodeExhausted(sessionID string, episode uint64) bool {
+	if l == nil || episode == 0 {
+		return false
+	}
+	val, ok := l.retryTimers.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return false
+	}
+	st := val.(*completionRetryState)
+	st.mu.Lock()
+	exhausted := episode <= st.exhaustedEpisode
+	st.mu.Unlock()
+	return exhausted
 }
 
 func (l *Nudges) hasReadRetryPending(sessionID string) bool {

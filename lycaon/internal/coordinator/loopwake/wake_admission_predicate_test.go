@@ -3,11 +3,13 @@ package loopwake
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -501,6 +503,21 @@ func TestWakeAdmissionPredicate_FreshWakeDuringBlockedExhaustionNotificationReco
 	}
 	h.loop.Nudges.setDeps(deps)
 
+	var wakeMu sync.Mutex
+	var deliveredWakes []anchor.ID
+	turnDeps := h.loop.Turns.loopDeps()
+	origRunPrompt := turnDeps.RunPrompt
+	turnDeps.RunPrompt = func(runCtx context.Context, in HostWakeActionableInput) (*promptresult.Result, error) {
+		wakeMu.Lock()
+		deliveredWakes = append(deliveredWakes, in.Wake)
+		wakeMu.Unlock()
+		if origRunPrompt != nil {
+			return origRunPrompt(runCtx, in)
+		}
+		return &promptresult.Result{}, nil
+	}
+	h.loop.Turns.setDeps(turnDeps)
+
 	// Episode 1 has two siblings that fail persistently until sibling 1 triggers
 	// OnReadRecoveryExhausted (blocked on exhaustEntered while st.inFlight > 0).
 	h.setReading(workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, errors.New("episode 1 persistent"))
@@ -543,5 +560,11 @@ func TestWakeAdmissionPredicate_FreshWakeDuringBlockedExhaustionNotificationReco
 	}
 	if got := h.promptCount.Load(); got != 1 {
 		t.Fatalf("recovered prompt count = %d, want 1", got)
+	}
+	wakeMu.Lock()
+	gotWakes := append([]anchor.ID(nil), deliveredWakes...)
+	wakeMu.Unlock()
+	if len(gotWakes) != 1 || gotWakes[0] != anchor.LoopWake {
+		t.Fatalf("delivered wakes = %v, want [%s] only (stale PhaseAdvanced sibling must not deliver)", gotWakes, anchor.LoopWake)
 	}
 }
