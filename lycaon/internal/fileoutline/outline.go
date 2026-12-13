@@ -38,8 +38,12 @@ type Result struct {
 	Errors       []SyntaxDiagnostic   `json:"errors,omitempty"`
 	ParseFailure *tsparse.Failure     `json:"parse_failure,omitempty"`
 	Diagnostics  *repomap.Diagnostics `json:"diagnostics,omitempty"`
-	// Definitions retain source spans for internal consumers.
+	// Definitions, Calls, Units, and Callables retain internal source facts for
+	// navigation consumers and never appear on published wire or briefing payloads.
 	Definitions []repomap.DefinitionSpan `json:"-"`
+	Calls       []repomap.CallReference  `json:"-"`
+	Units       []repomap.StructuralUnit `json:"-"`
+	Callables   []repomap.CallableFact   `json:"-"`
 }
 
 // embeddedScriptLanguages require a regex pass for inline definitions.
@@ -180,6 +184,9 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 	res.Language = outcome.Language
 	res.ParseFailure = outcome.Failure
 	res.Definitions = append([]repomap.DefinitionSpan(nil), outcome.Definitions...)
+	res.Calls = append([]repomap.CallReference(nil), outcome.Calls...)
+	res.Units = append([]repomap.StructuralUnit(nil), outcome.Units...)
+	res.Callables = append([]repomap.CallableFact(nil), outcome.Callables...)
 	if outcome.Language == "markdown" {
 		res.Source = "markdown"
 		for _, definition := range outcome.Definitions {

@@ -14,6 +14,9 @@ import (
 type FileTagOutcome struct {
 	Tags        []Tag
 	Definitions []DefinitionSpan
+	Calls       []CallReference
+	Units       []StructuralUnit
+	Callables   []CallableFact
 	Language    string
 	Failure     *tsparse.Failure
 	Skip        SkipStats
@@ -104,22 +107,40 @@ func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
 		if !strings.HasPrefix(tag.Kind, "definition.") {
 			continue
 		}
+		startByte := int(tag.Range.StartByte)
+		endByte := int(tag.Range.EndByte)
+		startRow := int(tag.Range.StartPoint.Row)
+		endRow := int(tag.Range.EndPoint.Row)
+		endCol := int(tag.Range.EndPoint.Column)
+		firstLine, lastLine := InclusiveLineSpan(startByte, endByte, startRow, endRow, endCol)
+		nameLine := int(tag.NameRange.StartPoint.Row) + 1
+		if tag.NameRange.EndByte <= tag.NameRange.StartByte {
+			nameLine = firstLine
+		}
 		out = append(out, DefinitionSpan{
 			Kind:      strings.TrimPrefix(tag.Kind, "definition."),
 			Name:      tag.Name,
-			StartByte: int(tag.Range.StartByte),
-			EndByte:   int(tag.Range.EndByte),
-			StartRow:  int(tag.Range.StartPoint.Row),
+			StartByte: startByte,
+			EndByte:   endByte,
+			StartRow:  startRow,
 			StartCol:  int(tag.Range.StartPoint.Column),
-			EndRow:    int(tag.Range.EndPoint.Row),
-			EndCol:    int(tag.Range.EndPoint.Column),
+			EndRow:    endRow,
+			EndCol:    endCol,
+			NameLine:  nameLine,
+			FirstLine: firstLine,
+			LastLine:  lastLine,
 		})
 	}
 	return out
 }
 
-// tagWithRecover returns only complete bounded parses.
-func tagWithRecover(tg *gotreesitter.Tagger, parse func() (*gotreesitter.Tree, error)) (tags []gotreesitter.Tag, err error) {
+// tagWithRecover returns only complete bounded parses and runs optional
+// single-parse CST extraction before releasing the tree.
+func tagWithRecover(
+	tg *gotreesitter.Tagger,
+	parse func() (*gotreesitter.Tree, error),
+	inspect func(tree *gotreesitter.Tree, raw []gotreesitter.Tag),
+) (tags []gotreesitter.Tag, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			tags, err = nil, &tsparse.Failure{Reason: "panic", Cause: fmt.Errorf("tag extraction panic: %v", recovered)}
@@ -130,7 +151,11 @@ func tagWithRecover(tg *gotreesitter.Tagger, parse func() (*gotreesitter.Tree, e
 		return nil, err
 	}
 	defer tree.Release()
-	return tg.TagTree(tree), nil
+	raw := tg.TagTree(tree)
+	if inspect != nil {
+		inspect(tree, raw)
+	}
+	return raw, nil
 }
 
 func tagSourceWithGrammar(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, cache *taggerCache) FileTagOutcome {
@@ -148,16 +173,23 @@ func tagSourceWithGrammar(ctx context.Context, rel string, src []byte, entry gra
 		}
 		return FileTagOutcome{Language: entry.Name, Skip: skip, Failure: parsed.failure}
 	}
+	defs := definitionSpans(parsed.tags)
 	tags := definitionTags(rel, entry.Name, parsed.tags, src)
 	if len(tags) == 0 {
 		return FileTagOutcome{
-			Language: entry.Name,
-			Skip:     SkipStats{NoTags: 1},
+			Calls:     parsed.calls,
+			Units:     parsed.units,
+			Callables: parsed.callables,
+			Language:  entry.Name,
+			Skip:      SkipStats{NoTags: 1},
 		}
 	}
 	return FileTagOutcome{
 		Tags:        tags,
-		Definitions: definitionSpans(parsed.tags),
+		Definitions: defs,
+		Calls:       parsed.calls,
+		Units:       parsed.units,
+		Callables:   parsed.callables,
 		Language:    entry.Name,
 	}
 }

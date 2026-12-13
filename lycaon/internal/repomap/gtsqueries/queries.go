@@ -78,6 +78,9 @@ var tagsQueries = map[string]string{
 `,
 	"jsonnet": `
 (field (fieldname) @name) @definition.field
+(bind (id) @name (params)) @definition.function
+(functioncall (id) @name) @reference.call
+(functioncall (fieldaccess (id) @name .)) @reference.call
 `,
 	"ini": `
 (section (section_name) @name) @definition.section
@@ -211,6 +214,8 @@ var tagsQueries = map[string]string{
   name: (word) @name) @definition.function
 (variable_assignment
   name: (variable_name) @name) @definition.variable
+(command
+  name: (command_name (word) @name)) @reference.call
 `,
 	"fish": `
 (function_definition (word) @name) @definition.function
@@ -227,6 +232,8 @@ var tagsQueries = map[string]string{
 (class_statement (type_identifier) @name) @definition.class
 (class_method_definition (function_name) @name) @definition.method
 (enum_statement (type_identifier) @name) @definition.type
+(command (command_name) @name) @reference.call
+(invokation_expression (member_name (simple_name) @name)) @reference.call
 `,
 	"tcl": `
 (procedure (simple_word) @name) @definition.function
@@ -235,11 +242,16 @@ var tagsQueries = map[string]string{
 (subroutine_declaration_statement (bareword) @name) @definition.function
 (package_statement (package) @name) @definition.module
 (method_declaration_statement (bareword) @name) @definition.method
+(ambiguous_function_call_expression function: (function) @name) @reference.call
+(function_call_expression function: (function) @name) @reference.call
+(method_call_expression method: (method) @name) @reference.call
 `,
 	"groovy": `
 (function_definition function: (identifier) @name) @definition.function
 (function_declaration function: (identifier) @name) @definition.function
 (class_definition name: (identifier) @name) @definition.class
+(function_call function: (identifier) @name) @reference.call
+(function_call function: (dotted_identifier (identifier) @name .)) @reference.call
 `,
 	"php": `
 (function_definition (name) @name) @definition.function
@@ -248,6 +260,9 @@ var tagsQueries = map[string]string{
 (interface_declaration (name) @name) @definition.interface
 (trait_declaration (name) @name) @definition.type
 (enum_declaration (name) @name) @definition.type
+(function_call_expression function: (name) @name) @reference.call
+(member_call_expression name: (name) @name) @reference.call
+(scoped_call_expression name: (name) @name) @reference.call
 `,
 	"twig": `
 (macro_statement (method) @name) @definition.function
@@ -273,6 +288,7 @@ var tagsQueries = map[string]string{
 (module_definition (module_binding (module_name) @name)) @definition.module
 (class_definition (class_binding (class_name) @name)) @definition.class
 (method_definition (method_name) @name) @definition.method
+(application_expression function: (value_path (value_name) @name)) @reference.call
 `,
 	"elm": `
 (value_declaration (function_declaration_left (lower_case_identifier) @name)) @definition.function
@@ -301,9 +317,17 @@ var tagsQueries = map[string]string{
   (sym_lit) @_def
   (sym_lit) @name
   (#match? @_def "^(def|defn|defn-|defmacro|defmulti|defprotocol|defrecord|deftype|ns)$")) @definition.function
+(list_lit
+  .
+  (sym_lit) @name
+  (#not-match? @name "^(def|defn|defn-|defmacro|defmulti|defprotocol|defrecord|deftype|ns|fn|let|if|do|when|loop|quote|var)$")) @reference.call
 `,
 	"commonlisp": `
 (defun (defun_header (sym_lit) @name)) @definition.function
+(list_lit
+  .
+  (sym_lit) @name
+  (#not-match? @name "^(defun|defmacro|defvar|defparameter|defconstant|let|let\\*|if|cond|progn|lambda|quote|setq)$")) @reference.call
 `,
 	"elisp": `
 (function_definition (symbol) @name) @definition.function
@@ -449,6 +473,8 @@ var tagsQueries = map[string]string{
 (classlessPredicate (predicateName) @name) @definition.function
 (dataclass (className) @name) @definition.class
 (module (moduleName) @name) @definition.module
+(call_or_unqual_agg_expr (aritylessPredicateExpr (literalId) @name)) @reference.call
+(qualified_expr (qualifiedRhs (predicateName) @name)) @reference.call
 `,
 	"sql": `
 (create_function_statement (identifier) @name) @definition.function
@@ -496,6 +522,14 @@ var tagsQueries = map[string]string{
 `,
 
 	// --- General purpose ---
+	"apex": `
+(method_declaration name: (identifier) @name) @definition.method
+(class_declaration name: (identifier) @name) @definition.class
+(interface_declaration name: (identifier) @name) @definition.interface
+(enum_declaration name: (identifier) @name) @definition.type
+(constructor_declaration name: (identifier) @name) @definition.constructor
+(method_invocation name: (identifier) @name) @reference.call
+`,
 	"c": `
 (function_definition
   declarator: (function_declarator declarator: (identifier) @name)) @definition.function
@@ -507,6 +541,23 @@ var tagsQueries = map[string]string{
   (type_qualifier) @_qual
   declarator: (init_declarator declarator: (identifier) @name)
   (#eq? @_qual "const")) @definition.constant
+(call_expression
+  function: (identifier) @name) @reference.call
+(call_expression
+  function: (field_expression
+    field: (field_identifier) @name)) @reference.call
+`,
+	"c_sharp": `
+(method_declaration name: (identifier) @name) @definition.method
+(class_declaration name: (identifier) @name) @definition.class
+(interface_declaration name: (identifier) @name) @definition.interface
+(enum_declaration name: (identifier) @name) @definition.type
+(constructor_declaration name: (identifier) @name) @definition.constructor
+(invocation_expression
+  function: (identifier) @name) @reference.call
+(invocation_expression
+  function: (member_access_expression
+    name: (identifier) @name)) @reference.call
 `,
 	"cpp": `
 (function_definition
@@ -522,6 +573,25 @@ var tagsQueries = map[string]string{
   (type_qualifier) @_qual
   declarator: (init_declarator declarator: (identifier) @name)
   (#eq? @_qual "const")) @definition.constant
+(call_expression
+  function: (identifier) @name) @reference.call
+(call_expression
+  function: (field_expression
+    field: (field_identifier) @name)) @reference.call
+(call_expression
+  function: (qualified_identifier
+    name: (identifier) @name)) @reference.call
+`,
+	"dart": `
+(class_definition name: (identifier) @name) @definition.class
+(enum_declaration name: (identifier) @name) @definition.type
+(enum_constant name: (identifier) @name) @definition.enum_member
+(mixin_declaration (identifier) @name) @definition.mixin
+(function_signature name: (identifier) @name) @definition.function
+(constructor_signature name: (identifier) @name) @definition.constructor
+(getter_signature name: (identifier) @name) @definition.method
+((identifier) @name . (selector (argument_part))) @reference.call
+((selector (unconditional_assignable_selector (identifier) @name)) . (selector (argument_part))) @reference.call
 `,
 	"go": `
 (function_declaration name: (identifier) @name) @definition.function
@@ -530,6 +600,90 @@ var tagsQueries = map[string]string{
   (type_spec name: (type_identifier) @name)) @definition.type
 (const_spec name: (identifier) @name) @definition.constant
 (var_spec name: (identifier) @name) @definition.variable
+(call_expression
+  function: (identifier) @name) @reference.call
+(call_expression
+  function: (selector_expression
+    field: (field_identifier) @name)) @reference.call
+`,
+	"java": `
+(method_declaration name: (identifier) @name) @definition.method
+(class_declaration name: (identifier) @name) @definition.class
+(interface_declaration name: (identifier) @name) @definition.interface
+(enum_declaration name: (identifier) @name) @definition.type
+(constructor_declaration name: (identifier) @name) @definition.constructor
+(method_invocation name: (identifier) @name) @reference.call
+`,
+	"javascript": `
+(function_declaration name: (identifier) @name) @definition.function
+(generator_function_declaration name: (identifier) @name) @definition.function
+(class_declaration name: (identifier) @name) @definition.class
+(method_definition name: (property_identifier) @name) @definition.method
+(call_expression
+  function: (identifier) @name) @reference.call
+(call_expression
+  function: (member_expression
+    property: (property_identifier) @name)) @reference.call
+`,
+	"kotlin": `
+(class_declaration "interface" (type_identifier) @name) @definition.interface
+(class_declaration (type_identifier) @name (enum_class_body)) @definition.enum
+(class_declaration "class" (type_identifier) @name (class_body)) @definition.class
+(object_declaration (type_identifier) @name) @definition.object
+(function_declaration (simple_identifier) @name) @definition.function
+(enum_entry (simple_identifier) @name) @definition.enum_member
+(type_alias (type_identifier) @name) @definition.type
+(call_expression (simple_identifier) @name) @reference.call
+(call_expression
+  (navigation_expression
+    (navigation_suffix (simple_identifier) @name))) @reference.call
+`,
+	"lua": `
+(function_declaration name: (identifier) @name) @definition.function
+(function_declaration name: (dot_index_expression field: (identifier) @name)) @definition.method
+(function_declaration name: (method_index_expression method: (identifier) @name)) @definition.method
+(function_call name: (identifier) @name) @reference.call
+(function_call name: (dot_index_expression field: (identifier) @name)) @reference.call
+(function_call name: (method_index_expression method: (identifier) @name)) @reference.call
+`,
+	"python": `
+(function_definition name: (identifier) @name) @definition.function
+(class_definition name: (identifier) @name) @definition.class
+(call function: (identifier) @name) @reference.call
+(call function: (attribute attribute: (identifier) @name)) @reference.call
+`,
+	"rust": `
+(function_item name: (identifier) @name) @definition.function
+(function_signature_item name: (identifier) @name) @definition.function
+(struct_item name: (type_identifier) @name) @definition.type
+(enum_item name: (type_identifier) @name) @definition.type
+(trait_item name: (type_identifier) @name) @definition.type
+(call_expression function: (identifier) @name) @reference.call
+(call_expression function: (field_expression field: (field_identifier) @name)) @reference.call
+(call_expression function: (scoped_identifier name: (identifier) @name)) @reference.call
+`,
+	"scala": `
+(trait_definition name: (identifier) @name) @definition.interface
+(class_definition name: (identifier) @name) @definition.class
+(object_definition name: (identifier) @name) @definition.object
+(enum_definition name: (identifier) @name) @definition.enum
+(function_declaration name: (identifier) @name) @definition.function
+(function_definition name: (identifier) @name) @definition.function
+(simple_enum_case (identifier) @name) @definition.enum_member
+(call_expression function: (identifier) @name) @reference.call
+(call_expression function: (field_expression field: (identifier) @name)) @reference.call
+`,
+	"solidity": `
+(contract_declaration name: (identifier) @name) @definition.class
+(interface_declaration name: (identifier) @name) @definition.interface
+(library_declaration name: (identifier) @name) @definition.class
+(struct_declaration name: (identifier) @name) @definition.type
+(enum_declaration name: (identifier) @name) @definition.type
+(function_definition name: (identifier) @name) @definition.function
+(modifier_definition name: (identifier) @name) @definition.method
+(event_definition name: (identifier) @name) @definition.event
+(call_expression (expression (identifier) @name)) @reference.call
+(call_expression (expression (member_expression (identifier) @name .))) @reference.call
 `,
 	"typescript": `
 (function_declaration name: (identifier) @name) @definition.function
@@ -542,6 +696,28 @@ var tagsQueries = map[string]string{
 (lexical_declaration
   "const"
   (variable_declarator name: (identifier) @name)) @definition.constant
+(call_expression
+  function: (identifier) @name) @reference.call
+(call_expression
+  function: (member_expression
+    property: (property_identifier) @name)) @reference.call
+`,
+	"tsx": `
+(function_declaration name: (identifier) @name) @definition.function
+(generator_function_declaration name: (identifier) @name) @definition.function
+(class_declaration name: (type_identifier) @name) @definition.class
+(method_definition name: (property_identifier) @name) @definition.method
+(type_alias_declaration name: (type_identifier) @name) @definition.type
+(interface_declaration name: (type_identifier) @name) @definition.interface
+(enum_declaration name: (identifier) @name) @definition.type
+(lexical_declaration
+  "const"
+  (variable_declarator name: (identifier) @name)) @definition.constant
+(call_expression
+  function: (identifier) @name) @reference.call
+(call_expression
+  function: (member_expression
+    property: (property_identifier) @name)) @reference.call
 `,
 	"swift": `
 (function_declaration name: (simple_identifier) @name) @definition.function
@@ -550,12 +726,17 @@ var tagsQueries = map[string]string{
 (class_declaration declaration_kind: ["struct" "enum"] name: (type_identifier) @name) @definition.type
 (protocol_declaration name: (type_identifier) @name) @definition.interface
 (typealias_declaration name: (type_identifier) @name) @definition.type
+(call_expression (simple_identifier) @name) @reference.call
+(call_expression
+  (navigation_expression
+    (navigation_suffix (simple_identifier) @name))) @reference.call
 `,
 	"ruby": `
 (class name: (constant) @name) @definition.class
 (module name: (constant) @name) @definition.module
 (method name: (identifier) @name) @definition.method
 (singleton_method name: (identifier) @name) @definition.method
+(call method: (identifier) @name) @reference.call
 `,
 	"elixir": `
 (call
@@ -570,22 +751,32 @@ var tagsQueries = map[string]string{
   target: (identifier) @_def
   (arguments (identifier) @name)
   (#match? @_def "^(def|defp|defmacro|defmacrop|defguard|defguardp)$")) @definition.function
+(call
+  target: (identifier) @name
+  (#not-match? @name "^(def|defp|defmacro|defmacrop|defguard|defguardp|defmodule|defprotocol|defimpl)$")) @reference.call
+(call
+  target: (dot right: (identifier) @name)) @reference.call
 `,
 	"julia": `
 (function_definition (signature (call_expression (identifier) @name))) @definition.function
 (assignment (call_expression (identifier) @name)) @definition.function
 (struct_definition (type_head (identifier) @name)) @definition.type
+(call_expression (identifier) @name) @reference.call
+(call_expression (field_expression (identifier) . (identifier) @name)) @reference.call
 `,
 	"r": `
 (binary_operator
   lhs: (identifier) @name
   rhs: (function_definition)) @definition.function
+(call function: (identifier) @name) @reference.call
+(call function: (namespace_operator rhs: (identifier) @name)) @reference.call
 `,
 
 	// --- Misc DSLs ---
 	"circom": `
 (template_definition name: (identifier) @name) @definition.class
 (function_definition name: (identifier) @name) @definition.function
+(call_expression (identifier) @name) @reference.call
 `,
 	"nix": `
 (binding (attrpath (identifier) @name)) @definition.field
@@ -713,6 +904,10 @@ var tagsQueries = map[string]string{
   (symbol) @_def
   (symbol) @name
   (#match? @_def "^(define|define-syntax)$")) @definition.variable
+(list
+  .
+  (symbol) @name
+  (#not-match? @name "^(define|define-syntax|lambda|let|let\\*|letrec|if|cond|begin|quote|set!)$")) @reference.call
 `,
 	"requirements": `
 (requirement (package) @name) @definition.field
