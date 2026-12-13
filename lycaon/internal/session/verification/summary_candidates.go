@@ -19,6 +19,10 @@ var defaultSummaryMatcher = sync.OnceValues(func() (*secretmatch.Matcher, error)
 })
 
 func defaultSummaryScreen(s string) string {
+	return defaultSummaryScreenWithContext(context.Background(), s)
+}
+
+func defaultSummaryScreenWithContext(ctx context.Context, s string) string {
 	if s == "" {
 		return ""
 	}
@@ -27,7 +31,7 @@ func defaultSummaryScreen(s string) string {
 	if err != nil || matcher == nil {
 		return "[REDACTED]"
 	}
-	out, _ = matcher.ProjectLabeledWhere(context.Background(), "", out, nil)
+	out, _ = matcher.ProjectLabeledWhere(ctx, "", out, nil)
 	return out
 }
 
@@ -245,7 +249,7 @@ func (c *candidateCollector) addProgressHistory(objectives []progress.Row) {
 			if checkRef == "" {
 				checkRef = row.ID
 			}
-			match := string(SourceUnknown)
+			var match string
 			if v.Objective.Artifact.Kind == "source_tree" {
 				match = string(sourceMatch(v.Objective.Artifact.Version, v.Objective.Artifact.Identity, c.in.CurrentRevision, c.in.CurrentRootDigest))
 			} else if h.Decision.Reason != "unavailable_or_stale_subject" {

@@ -1,4 +1,4 @@
-package command
+package objective
 
 import (
 	"bufio"
@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/argv"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -24,9 +25,45 @@ type ResolvedObjective struct {
 	RootSessionID string
 }
 
-// ValidateCommandObjectiveArgs validates objective_id on command calls before
-// launch. Returns (objectiveID, hasObjective, rejectErr).
-func ValidateCommandObjectiveArgs(args map[string]any) (string, bool, error) {
+// BindAdmission validates and resolves an optional objective_id on command/verify
+// admission, returning nil when no objective_id was supplied.
+func BindAdmission(
+	ctx context.Context,
+	store progress.Store,
+	rootSession func(context.Context, string) string,
+	tc tools.ToolContext,
+	tool, source string,
+	args map[string]any,
+) (*invocation.ProgramObjectiveBinding, error) {
+	objID, ok := args["objective_id"].(string)
+	if !ok || strings.TrimSpace(objID) == "" {
+		return nil, nil
+	}
+	if tool == "command" {
+		if _, _, err := ValidateCommandArgs(args); err != nil {
+			return nil, err
+		}
+	}
+	resolved, err := Resolve(ctx, store, rootSession, tc, tool, objID)
+	if err != nil {
+		return nil, err
+	}
+	return &invocation.ProgramObjectiveBinding{
+		SessionID:      tc.Identity.SessionID,
+		RootSessionID:  resolved.RootSessionID,
+		ToolCallID:     tc.Identity.ToolCallID,
+		ToolName:       tool,
+		RunDisposition: ClassifyRunDisposition(resolved.Objective, source),
+		DisplayName:    ScreenDisplayText(ctx, source),
+		Objective:      resolved.Objective,
+		DeclaredAt:     resolved.DeclaredAt,
+		AdmittedAt:     time.Now().UTC(),
+	}, nil
+}
+
+// ValidateCommandArgs validates objective_id on command calls before launch.
+// Returns (objectiveID, hasObjective, rejectErr).
+func ValidateCommandArgs(args map[string]any) (string, bool, error) {
 	raw, present := args["objective_id"]
 	if !present || raw == nil {
 		return "", false, nil
@@ -39,14 +76,17 @@ func ValidateCommandObjectiveArgs(args map[string]any) (string, bool, error) {
 			"reason": "objective_id must match p<N>",
 		})
 	}
-	if !VerificationRequested(args) {
+	verificationRequested, _ := args["verification"].(bool)
+	if !verificationRequested {
 		return "", false, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
 			"tool":   "command",
 			"field":  "verification",
 			"reason": "objective_id on command requires verification: true",
 		})
 	}
-	if CaptureInvocation(args) {
+	_, terminal := args["terminal_capture"]
+	_, snapshot := args["snapshot_capture"]
+	if terminal || snapshot {
 		return "", false, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
 			"tool":   "command",
 			"field":  "objective_id",
@@ -56,9 +96,9 @@ func ValidateCommandObjectiveArgs(args map[string]any) (string, bool, error) {
 	return id, true, nil
 }
 
-// ResolveObjective resolves a declared progress verification objective for the
-// current session and user intent. Shared by verify and command.
-func ResolveObjective(
+// Resolve resolves a declared progress verification objective for the current
+// session and user intent. Shared by verify and command.
+func Resolve(
 	ctx context.Context,
 	store progress.Store,
 	rootSession func(context.Context, string) string,
