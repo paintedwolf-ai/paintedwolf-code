@@ -64,6 +64,7 @@ func runPromptLoopRecallCall(
 
 	rec := newRecordingRecorder()
 	deps := promptloop.StoreDeps(sessionStore)
+	deps.Context.HostFacts = testHostFacts
 	deps.Context.LoadedTools = loadedTools
 	deps.Context.Tools, deps.Tools.Invocations = reg, rec
 	deps.Context.Limits = loopTestLimits(2)
