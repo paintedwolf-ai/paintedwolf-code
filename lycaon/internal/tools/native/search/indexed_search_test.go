@@ -13,10 +13,24 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+// chmodAndSyncWatch applies mode after Watch is bound and waits for the watcher
+// to observe and settle the inode metadata change so no late event arrives
+// mid-assertion after the catalog settles.
+func chmodAndSyncWatch(t *testing.T, root, dir string, mode os.FileMode) {
+	t.Helper()
+	before := repochange.CurrentEpoch(root)
+	testutil.FailErr(t, "chmod "+dir, os.Chmod(dir, mode))
+	testutil.WaitFor(t, "watcher observes chmod on "+dir, func() bool {
+		return repochange.CurrentEpoch(root) != before
+	})
+	repochange.SettleRootStatus(t.Context(), root, 5*time.Second)
+}
 
 func warmWatchedCatalog(t *testing.T, h *harness) *sourcecatalog.Catalog {
 	t.Helper()
@@ -110,8 +124,8 @@ func TestIndexedRgFileListParityA01(t *testing.T) {
 	repochangetest.Acquire(t)
 	repochangetest.Watch(t, h.root)
 	if os.Geteuid() != 0 {
-		testutil.FailErr(t, "chmod denied", os.Chmod(deniedDir, 0o000))
 		t.Cleanup(func() { _ = os.Chmod(deniedDir, 0o755) })
+		chmodAndSyncWatch(t, h.root, deniedDir, 0o000)
 	}
 	cat := discoveryCatalog(t)
 	root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
@@ -490,8 +504,8 @@ func TestIndexedMidIterationInvalidation(t *testing.T) {
 			repochangetest.Acquire(t)
 			repochangetest.Watch(t, h.root)
 			if os.Geteuid() != 0 {
-				testutil.FailErr(t, "chmod 0_denied", os.Chmod(deniedDir, 0o000))
 				t.Cleanup(func() { _ = os.Chmod(deniedDir, 0o755) })
+				chmodAndSyncWatch(t, h.root, deniedDir, 0o000)
 			}
 			cat := discoveryCatalog(t)
 			root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
@@ -573,11 +587,11 @@ func TestIndexedDeniedSubtreeWithoutHits(t *testing.T) {
 
 	repochangetest.Acquire(t)
 	repochangetest.Watch(t, h.root)
-	testutil.FailErr(t, "chmod denied before warm", os.Chmod(denied, 0o000))
 	t.Cleanup(func() {
 		_ = os.Chmod(denied, 0o755)
 		_ = os.Chmod(denied2, 0o755)
 	})
+	chmodAndSyncWatch(t, h.root, denied, 0o000)
 
 	cat := discoveryCatalog(t)
 	root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
