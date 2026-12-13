@@ -1039,11 +1039,11 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	// pinned user instruction from the injected continuation record (checking both
 	// messages and structured system blocks; compact renders retain the newest facts).
 	newestFact := factTexts[len(factTexts)-1]
-	throughMarker := fmt.Sprintf("[host:compacted history through ordinal %d]", viewAccepted.Continuation.ThroughOrd)
+	throughCoord := fmt.Sprintf(`"through_ord":%d`, viewAccepted.Continuation.ThroughOrd)
 	firstPostCompactReq := allParsedReqs[13]
 	foundPinnedWireUser, foundContinuationWire := false, false
 	for _, sysText := range extractAnthropicMessageTextBlocks(t, firstPostCompactReq.System) {
-		if strings.Contains(sysText, throughMarker) && strings.Contains(sysText, newestFact) && sysText != userRequest {
+		if strings.Contains(sysText, throughCoord) && strings.Contains(sysText, newestFact) && sysText != userRequest {
 			foundContinuationWire = true
 		}
 	}
@@ -1053,7 +1053,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			if msg.Role == "user" && text == userRequest {
 				foundPinnedWireUser = true
 			}
-			if strings.Contains(text, throughMarker) && strings.Contains(text, newestFact) && text != userRequest {
+			if strings.Contains(text, throughCoord) && strings.Contains(text, newestFact) && text != userRequest {
 				foundContinuationWire = true
 			}
 		}
