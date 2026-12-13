@@ -115,7 +115,7 @@ func FindingLevelRank(level FindingLevel) int {
 // FindingLevelAtOrAbove reports whether level meets the configured gate floor.
 func FindingLevelAtOrAbove(level, floor FindingLevel) bool {
 	if floor == "" {
-		floor = FindingLevelHigh
+		return false
 	}
 	return FindingLevelRank(level) <= FindingLevelRank(floor)
 }

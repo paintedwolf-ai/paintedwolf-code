@@ -1,6 +1,8 @@
 package findings
 
 import (
+	"fmt"
+
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -14,11 +16,15 @@ func CountFindingsByLevel(findings []api.SecurityFinding) map[string]int {
 		string(api.FindingLevelInfo):     0,
 	}
 	for _, f := range findings {
-		level := f.Level
-		if level == "" {
-			level = api.FindingLevelInfo
+		switch f.Level {
+		case api.FindingLevelCritical, api.FindingLevelHigh, api.FindingLevelMedium,
+			api.FindingLevelLow, api.FindingLevelInfo, api.FindingLevelUnknown:
+			out[string(f.Level)]++
+		case "":
+			out[string(api.FindingLevelUnknown)]++
+		default:
+			panic(fmt.Sprintf("findings: unknown finding level %q", f.Level))
 		}
-		out[string(level)]++
 	}
 	return out
 }
@@ -29,11 +35,15 @@ func BuildSarifStatistics(findings []api.SecurityFinding) map[string]any {
 	byKind := map[string]int{}
 	rules := map[string]int{}
 	for _, f := range findings {
-		level := string(f.Level)
-		if level == "" {
-			level = string(api.FindingLevelInfo)
+		switch f.Level {
+		case api.FindingLevelCritical, api.FindingLevelHigh, api.FindingLevelMedium,
+			api.FindingLevelLow, api.FindingLevelInfo, api.FindingLevelUnknown:
+			byLevel[string(f.Level)]++
+		case "":
+			byLevel[string(api.FindingLevelUnknown)]++
+		default:
+			panic(fmt.Sprintf("findings: unknown finding level %q", f.Level))
 		}
-		byLevel[level]++
 		kind := string(FindingKind(f))
 		byKind[kind]++
 		if f.RuleID != "" {
