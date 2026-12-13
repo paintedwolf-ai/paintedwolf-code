@@ -47,6 +47,17 @@ func reserveStandingRun(ctx context.Context, e *StandingEngine, sw StandingWatch
  WHERE (watch_id=? OR session_id=?) AND (reserved_at IS NOT NULL OR status IN ('running','waiting_for_owner')))`, sw.WatchID, target).Scan(&occupied); err != nil || occupied {
 		return false, err
 	}
+	if target != "" {
+		var raw string
+		err := tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT wake_admissions_json FROM watch_session_state WHERE session_id=?),'[]')", target).Scan(&raw)
+		if err != nil {
+			return false, err
+		}
+		if _, due := checkHourlyWakeBudget(raw, now); !due.IsZero() {
+			e.retryProjectAt(sw.ProjectID, due)
+			return false, nil
+		}
+	}
 	if strings.HasPrefix(run.RunKey, "change:") {
 		var last string
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(last_started_at,'') FROM standing_watch_settings WHERE watch_id=?`, sw.WatchID).Scan(&last); err != nil {
@@ -90,6 +101,10 @@ func reserveStandingRun(ctx context.Context, e *StandingEngine, sw StandingWatch
 	return !full, commitStandingTx(e, tx)
 }
 
+func (e *StandingEngine) retryProjectAt(projectID string, due time.Time) {
+	e.store.heap.scheduleEarlier(DeadlineEntry{Key: DeadlineKey{KindScheduleRun, standingRetryPrefix + projectID}, DueAt: due})
+}
+
 // AdmitRunTx converts one exclusive reservation to a start inside the host submission transaction.
 func (e *StandingEngine) AdmitRunTx(ctx context.Context, tx *sql.Tx, runID, sessionID string) error {
 	var snapshot string
@@ -121,6 +136,15 @@ func (e *StandingEngine) AdmitRunTx(ctx context.Context, tx *sql.Tx, runID, sess
 	if !targetOK {
 		return ErrStandingWithdrawn
 	}
+	if sw.Target.Kind == "existing_chat" {
+		var idle bool
+		if err := tx.QueryRowContext(ctx, "SELECT status='idle' FROM sessions WHERE id=?", sessionID).Scan(&idle); err != nil {
+			return err
+		}
+		if !idle {
+			return ErrStandingBusy
+		}
+	}
 	now := e.store.clock.Now()
 	if sw.Target.Kind == "existing_chat" {
 		if sessionID != sw.Target.SessionID {
@@ -131,7 +155,7 @@ func (e *StandingEngine) AdmitRunTx(ctx context.Context, tx *sql.Tx, runID, sess
 			return err
 		}
 		if !ok {
-			e.store.heap.Upsert(KindScheduleRun, standingRetryPrefix+sw.ProjectID, retryAt)
+			e.retryProjectAt(sw.ProjectID, retryAt)
 			return ErrStandingBusy
 		}
 	}
@@ -202,6 +226,10 @@ func (e *StandingEngine) ValidateRunExecution(ctx context.Context, sw StandingWa
 		return err
 	}
 	if fresh.ModelID != sw.ModelID {
+		if sw.Target.Kind == "new_chat" {
+			return ErrStandingWithdrawn
+		}
+		e.retryProjectAt(sw.ProjectID, e.store.clock.Now())
 		return ErrStandingBusy
 	}
 	return nil

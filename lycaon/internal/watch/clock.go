@@ -103,6 +103,18 @@ func (d *DeadlineHeap) Upsert(kind DeadlineKind, id string, dueAt time.Time) {
 	d.insertLocked(&DeadlineEntry{Key: key, DueAt: dueAt})
 }
 
+// Different targets share one project dispatch deadline. Preserve the earliest retry.
+func (d *DeadlineHeap) scheduleEarlier(entry DeadlineEntry) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if current := d.byKey[entry.Key]; current == nil {
+		d.insertLocked(&entry)
+	} else if entry.DueAt.Before(current.DueAt) {
+		current.DueAt = entry.DueAt
+		heap.Fix(&d.items, current.index)
+	}
+}
+
 // A concurrent edit may have installed a replacement while this item was in flight.
 func (d *DeadlineHeap) scheduleIfAbsent(entry DeadlineEntry) {
 	d.mu.Lock()
