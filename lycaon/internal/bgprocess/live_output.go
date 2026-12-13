@@ -526,7 +526,6 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	r.jobs.mu.Lock()
 	projector := r.projector
 	r.jobs.mu.Unlock()
-	scope := processCaptureScope(proc)
 	var dataFiles []LiveEndedFile
 	subdir := scratch.JobOutputsSubdir
 	kindName := "job"
@@ -536,20 +535,25 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		var termBytes []byte
 		if !screeningUnavailable && !projection.Empty {
 			stripped, strippedAny := StripVTFrom(entryVT, projection.Text, finalize)
+			uncertain := projection.UncertainSuffixBytes
 			if strippedAny {
-				rescreened, err := r.ProjectCapturedText(ctx, proc.ProjectID, proc.RootSessionID, proc.SessionID, "capture.terminal", stripped)
-				if err != nil {
+				if projector == nil {
 					screeningUnavailable = true
 				} else {
-					termBytes = []byte(rescreened)
+					rescreened, _, u, release, err := r.screenWindow(ctx, proc, projector, stripped)
+					release()
+					if err != nil {
+						screeningUnavailable = true
+					} else {
+						termBytes = []byte(rescreened)
+						uncertain = u
+					}
 				}
 			} else {
 				termBytes = []byte(stripped)
 			}
-			if !finalize && !screeningUnavailable && projector != nil && len(termBytes) > 0 {
-				if hold := projector.UncertainSuffixBytes(ctx, scope, string(termBytes)); hold > 0 && hold <= len(termBytes) {
-					termBytes = termBytes[:len(termBytes)-hold]
-				}
+			if !finalize && !screeningUnavailable && uncertain > 0 && uncertain <= len(termBytes) {
+				termBytes = termBytes[:len(termBytes)-uncertain]
 			}
 		}
 		dataFiles = append(dataFiles, LiveEndedFile{
@@ -563,10 +567,8 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		var outBytes []byte
 		if !screeningUnavailable && !projection.Empty {
 			outBytes = []byte(joinOutputChunks(projection.Chunks))
-			if !finalize && projector != nil && len(outBytes) > 0 {
-				if hold := projector.UncertainSuffixBytes(ctx, scope, string(outBytes)); hold > 0 && hold <= len(outBytes) {
-					outBytes = outBytes[:len(outBytes)-hold]
-				}
+			if !finalize && projection.UncertainSuffixBytes > 0 && projection.UncertainSuffixBytes <= len(outBytes) {
+				outBytes = outBytes[:len(outBytes)-projection.UncertainSuffixBytes]
 			}
 		}
 		netBytes := encodeNetworkJSONL(confinement.Network())

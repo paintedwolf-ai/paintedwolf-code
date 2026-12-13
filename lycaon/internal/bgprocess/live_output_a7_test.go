@@ -581,6 +581,7 @@ func TestLiveOutputVTCrossingEvictionAndSplitSecretTicks(t *testing.T) {
 
 			// Tick 1: append near-complete sensitive fragment; tick 1 MUST withhold the fragment itself!
 			proc.buffer.Append("stdout", []byte(nearComplete))
+			reg.Output.publishStream(ctx, proc, "stdout", 0)
 			testutil.FailErr(t, "tick 1 near-complete split", reg.Output.publishLiveOutput(ctx, proc, false))
 			gen1Bytes, err := os.ReadFile(dataPath)
 			testutil.FailErr(t, "read gen 1", err)
@@ -589,26 +590,36 @@ func TestLiveOutputVTCrossingEvictionAndSplitSecretTicks(t *testing.T) {
 			}
 			stGen1 := readStatusJSON(t, statusPath)
 
-			// Force ring eviction across the split before tick 2 writes the final byte + benign suffix.
-			proc.buffer.Append("stdout", []byte(strings.Repeat("pad-", 16)+"\n"))
-			proc.buffer.Append("stdout", []byte(sentinel[len(sentinel)-1:]+" benign-after\n"))
-			testutil.FailErr(t, "tick 2 after eviction", reg.Output.publishLiveOutput(ctx, proc, false))
+			// Append final byte DIRECTLY (contiguous match, no padding between pieces),
+			// then append benign trailing text to advance the ring head partway into
+			// the match before tick 2 publication.
+			proc.buffer.Append("stdout", []byte(sentinel[len(sentinel)-1:]))
+			reg.Output.publishStream(ctx, proc, "stdout", 0)
+			proc.buffer.Append("stdout", []byte(" benign-after-1\n"))
+			reg.Output.publishStream(ctx, proc, "stdout", 0)
+			proc.buffer.Append("stdout", []byte(" benign-after-2\n"))
+			reg.Output.publishStream(ctx, proc, "stdout", 0)
+
+			testutil.FailErr(t, "tick 2 after partial eviction", reg.Output.publishLiveOutput(ctx, proc, false))
 			gen2Bytes, err := os.ReadFile(dataPath)
 			testutil.FailErr(t, "read gen 2", err)
 			combined := string(gen1Bytes) + string(gen2Bytes)
-			if strings.Contains(combined, sentinel) || strings.Contains(combined, nearComplete) {
-				t.Fatalf("tick 1 + tick 2 snapshots reconstructed secret fragment: %q", combined)
+			if strings.Contains(combined, sentinel) || strings.Contains(combined, nearComplete) || strings.Contains(string(gen2Bytes), sentinel[len(sentinel)-8:]) {
+				t.Fatalf("tick 1 + tick 2 snapshots leaked or reconstructed secret: gen1=%q gen2=%q", string(gen1Bytes), string(gen2Bytes))
 			}
-			if !strings.Contains(string(gen2Bytes), "benign-after\n") {
-				t.Fatalf("tick 2 lost benign neighbor: %q", string(gen2Bytes))
+			if !strings.Contains(string(gen2Bytes), "benign-after-2\n") {
+				t.Fatalf("tick 2 lost benign trailing text: %q", string(gen2Bytes))
 			}
 			stGen2 := readStatusJSON(t, statusPath)
+			if !stGen2.Truncated || stGen2.EvictedBytes <= 0 {
+				t.Fatalf("expected ring eviction across match, got %+v", stGen2)
+			}
 			if stGen2.Generation <= stGen1.Generation {
 				t.Fatalf("expected generation to advance: %d <= %d", stGen2.Generation, stGen1.Generation)
 			}
 			verifyFileDigest(t, dataPath, stGen2.Files[tc.leaf], stGen2.Generation)
 
-			// Finalize and verify retained representation also never contains the secret.
+			// Finalize and verify retained representation also suppresses the secret.
 			reg.jobs.mu.Lock()
 			proc.running = false
 			proc.hasExit = true
@@ -621,9 +632,36 @@ func TestLiveOutputVTCrossingEvictionAndSplitSecretTicks(t *testing.T) {
 			lastRetained := sink.retained[len(sink.retained)-1]
 			sink.mu.Unlock()
 			for _, rf := range lastRetained.Files {
-				if strings.Contains(string(rf.Content), sentinel) || strings.Contains(string(rf.Content), nearComplete) {
+				if strings.Contains(string(rf.Content), sentinel) || strings.Contains(string(rf.Content), nearComplete) || strings.Contains(string(rf.Content), sentinel[len(sentinel)-8:]) {
 					t.Fatalf("retained %s leaked secret: %q", rf.Leaf, string(rf.Content))
 				}
+			}
+
+			// Completion WITHOUT eviction: tick 1 withholds near-complete prefix,
+			// tick 2 completes contiguous secret and masks it with reference token.
+			noEvict := &Process{
+				Handle:              tc.name + "-split-noevict",
+				SessionID:           "sess-vt",
+				ProjectID:           "proj-1",
+				kind:                tc.kind,
+				running:             true,
+				processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+				processIOState:      processIOState{buffer: NewRingBuffer(1024), originTool: "command"},
+			}
+			noEvictPath := filepath.Join(outDir, tc.subdir, noEvict.Handle, tc.leaf)
+			noEvict.buffer.Append("stdout", []byte("head "+nearComplete))
+			testutil.FailErr(t, "no-evict tick 1", reg.Output.publishLiveOutput(ctx, noEvict, false))
+			ne1, err := os.ReadFile(noEvictPath)
+			testutil.FailErr(t, "read no-evict tick 1", err)
+			if string(ne1) != "head " {
+				t.Fatalf("no-evict tick 1 = %q, want %q", string(ne1), "head ")
+			}
+			noEvict.buffer.Append("stdout", []byte(sentinel[len(sentinel)-1:]+" tail\n"))
+			testutil.FailErr(t, "no-evict tick 2", reg.Output.publishLiveOutput(ctx, noEvict, false))
+			ne2, err := os.ReadFile(noEvictPath)
+			testutil.FailErr(t, "read no-evict tick 2", err)
+			if strings.Contains(string(ne2), sentinel) || !strings.Contains(string(ne2), "head ") || !strings.Contains(string(ne2), " tail\n") {
+				t.Fatalf("no-evict tick 2 unexpected content: %q", string(ne2))
 			}
 		})
 	}

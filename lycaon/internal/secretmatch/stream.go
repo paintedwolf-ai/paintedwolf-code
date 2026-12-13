@@ -192,6 +192,13 @@ func (s *streamScreen) advance(ctx context.Context, dst io.Writer, window, overl
 	if err := s.streamEncodedEchoes(ctx, mask.text, harvestUntil); err != nil {
 		return err
 	}
+	if eof && end == len(raw) {
+		uncertain, err := s.streamUncertainSuffix(ctx, mask.text)
+		if err != nil {
+			return err
+		}
+		s.result.UncertainSuffixBytes = uncertain
+	}
 	s.catalog = next
 	cutoff := harvestUntil
 	// Do not split a pending covered interval. Later windows may extend it and the

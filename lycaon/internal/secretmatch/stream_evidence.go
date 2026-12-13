@@ -72,46 +72,91 @@ func (m *Matcher) streamEvidence(ctx context.Context, memory *streamMemory) ([]s
 	return out, nil
 }
 
-// UncertainSuffixBytes returns the longest trailing byte suffix of text that
-// matches a non-empty proper prefix of any registered/harvested secret needle
-// in ctx. Live snapshot publishers withhold this uncertain tail until either
-// more bytes resolve it (masking a full match or proving a non-match) or the
-// producer ends.
-func (m *Matcher) UncertainSuffixBytes(ctx context.Context, text string) int {
-	if m == nil || len(text) == 0 {
+// streamUncertainSuffix computes in strictly linear KMP time O(|needle|) per
+// needle the longest trailing byte suffix of text that is a non-empty proper
+// prefix of any needle in s.needles. It reuses the exact bounded needle snapshot
+// loaded by ScreenBytes, charges scratch memory and detector work against
+// s.memory and s.bounds.DetectorWork, and honors ctx cancellation.
+func (s *streamScreen) streamUncertainSuffix(ctx context.Context, text string) (int, error) {
+	if len(s.needles) == 0 || len(text) == 0 {
+		return 0, nil
+	}
+	// If a full match already covers the very end of the stream, no unredacted
+	// partial prefix remains at the tail.
+	streamEnd := s.base + int64(len(s.buffer))
+	for _, hit := range s.hits.values {
+		if hit.end >= streamEnd {
+			return 0, nil
+		}
+	}
+	origin := max(int(s.inputOrigin-s.base), 0)
+	if origin >= len(text) {
+		return 0, nil
+	}
+	body := text[origin:]
+	var work int64
+	longest := 0
+	for i := range s.needles {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		needle := s.needles[i].needle.text
+		m := len(needle) - 1 // strictly proper prefix
+		if m <= longest || m <= 0 {
+			continue
+		}
+		tailLen := min(len(body), m)
+		if tailLen <= longest {
+			continue
+		}
+		stepWork := int64(m + tailLen)
+		work += stepWork
+		if work > s.bounds.DetectorWork {
+			return 0, &StreamLimitError{"screen_work_units", s.bounds.DetectorWork, work}
+		}
+		lpsCharge := int64(m) * 4
+		if err := s.memory.take(lpsCharge); err != nil {
+			return 0, err
+		}
+		matched := kmpProperPrefixSuffixLen(needle[:m], body[len(body)-tailLen:])
+		s.memory.release(lpsCharge)
+		if matched > longest {
+			longest = matched
+		}
+	}
+	return longest, nil
+}
+
+// kmpProperPrefixSuffixLen returns the length of the longest prefix of pat that
+// is a suffix of tail, in strictly linear O(len(pat) + len(tail)) time.
+func kmpProperPrefixSuffixLen(pat, tail string) int {
+	m := len(pat)
+	if m == 0 || len(tail) == 0 {
 		return 0
 	}
-	local, _ := ctx.Value(screeningValuesKey{}).([]Remembered)
-	var source []HarvestedValue
-	if m.harvestSource != nil {
-		source = m.harvestSource(ctx)
-	}
-	longest := 0
-	checkSecret := func(secret string, nonDisclosable bool) {
-		if secret == "" || len(secret) > MaxSecretBytes {
-			return
+	lps := make([]int, m)
+	for i, k := 1, 0; i < m; i++ {
+		for k > 0 && pat[i] != pat[k] {
+			k = lps[k-1]
 		}
-		for _, n := range harvestNeedles(secret, MinNeedleRunes(nonDisclosable)) {
-			needle := n.text
-			if len(needle) < 2 {
-				continue
-			}
-			maxK := min(len(text), len(needle)-1)
-			for k := maxK; k > longest; k-- {
-				if text[len(text)-k:] == needle[:k] {
-					longest = k
-					break
-				}
+		if pat[i] == pat[k] {
+			k++
+			lps[i] = k
+		}
+	}
+	k := 0
+	for i := 0; i < len(tail); i++ {
+		for k > 0 && tail[i] != pat[k] {
+			k = lps[k-1]
+		}
+		if tail[i] == pat[k] {
+			k++
+			if k == m && i+1 < len(tail) {
+				k = lps[k-1]
 			}
 		}
 	}
-	for _, v := range source {
-		checkSecret(v.Secret, v.NonDisclosable)
-	}
-	for _, v := range local {
-		checkSecret(v.Secret, v.NonDisclosable)
-	}
-	return longest
+	return k
 }
 
 func (m *Matcher) streamHarvest(ctx context.Context, text string, base, until int64, eof bool, needles []streamNeedle, hits *streamHits) error {

@@ -35,10 +35,10 @@ func (r *Output) ReadCommandOutput(ctx context.Context, sessionID, handle string
 	return snapshot, nil
 }
 
-func (r *Output) screenWindow(ctx context.Context, proc *Process, projector *captureprojection.Projector, raw string) (string, []secretmatch.StreamSpan, func(), error) {
+func (r *Output) screenWindow(ctx context.Context, proc *Process, projector *captureprojection.Projector, raw string) (string, []secretmatch.StreamSpan, int, func(), error) {
 	memory, err := r.screenMemory()
 	if err != nil {
-		return "", nil, func() {}, err
+		return "", nil, 0, func() {}, err
 	}
 	out := projectionText{ctx: ctx, memory: memory}
 	var spans []secretmatch.StreamSpan
@@ -57,15 +57,15 @@ func (r *Output) screenWindow(ctx context.Context, proc *Process, projector *cap
 			return nil
 		},
 	}
-	_, err = projector.ScreenStream(ctx, processCaptureScope(proc), "capture.process", strings.NewReader(raw), &out, options)
+	meta, err := projector.ScreenStream(ctx, processCaptureScope(proc), "capture.process", strings.NewReader(raw), &out, options)
 	if err != nil {
-		return "", spans, release, err
+		return "", spans, 0, release, err
 	}
 	if err := memory.ReserveBytes(ctx, int64(len(out.data))); err != nil {
-		return "", spans, release, err
+		return "", spans, 0, release, err
 	}
 	charged += int64(len(out.data))
-	return string(out.data), spans, release, nil
+	return string(out.data), spans, meta.UncertainSuffixBytes, release, nil
 }
 
 // projectedChunks assigns each replacement once while keeping source offsets.

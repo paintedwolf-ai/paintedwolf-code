@@ -27,6 +27,7 @@ type StreamMetadata struct {
 	Redacted, Complete                     bool
 	CatalogVersion, ClassificationRevision string
 	ManagedGeneration                      uint64
+	UncertainSuffixBytes                   int
 }
 
 // ScreenStream emits only screened bytes. The source must honor its own context
@@ -63,18 +64,9 @@ func (p *Projector) ScreenStream(ctx context.Context, scope Scope, label string,
 	metadata.ClassificationRevision = result.ClassificationRevision
 	metadata.RawSHA256 = hex.EncodeToString(raw.Sum(nil))
 	metadata.EmittedSHA256 = hex.EncodeToString(emitted.Sum(nil))
+	metadata.UncertainSuffixBytes = result.UncertainSuffixBytes
 	metadata.Complete = err == nil
 	return metadata, err
-}
-
-// UncertainSuffixBytes returns the longest trailing byte suffix of text that
-// could still complete a registered/harvested secret in scope on a live stream.
-func (p *Projector) UncertainSuffixBytes(ctx context.Context, scope Scope, text string) int {
-	if p == nil || p.matcher == nil || len(text) == 0 {
-		return 0
-	}
-	ctx = scopeContext(ctx, scope)
-	return p.matcher.UncertainSuffixBytes(ctx, text)
 }
 
 type streamHashWriter struct {

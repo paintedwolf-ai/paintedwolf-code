@@ -1,0 +1,72 @@
+package secretmatch
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestStreamUncertainSuffixLinearBoundedAndCancelable(t *testing.T) {
+	// 16 KiB repeated-prefix secret: quadratic prefix checking would take ~134M
+	// comparisons; linear KMP completes in O(n) (~32K ops).
+	repeated := strings.Repeat("a", 16383) + "Z"
+	matcher := &Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []HarvestedValue {
+		return []HarvestedValue{{
+			Secret:         repeated,
+			RuleID:         ManagedRuleID,
+			Title:          ManagedRuleTitle,
+			Source:         SourceRememberedMatch,
+			NonDisclosable: true,
+			Reference:      "{{paintedwolf-secret:018ff2db-85f7-7f31-8da2-b9e81cd1a150}}",
+		}}
+	})
+
+	input := "benign\n" + strings.Repeat("a", 16383)
+	bounds := StreamBounds{
+		InputBytes:   1 << 20,
+		OutputBytes:  1 << 20,
+		MemoryBytes:  StreamMemoryBytes,
+		DetectorWork: StreamDetectorWork,
+	}
+
+	var out bytes.Buffer
+	res, err := matcher.ScreenBytes(t.Context(), strings.NewReader(input), &out, "capture.process", StreamPolicy{ManagedEchoes: true}, bounds, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("ScreenBytes repeated-prefix failed: %v", err)
+	}
+	if res.UncertainSuffixBytes != 16383 {
+		t.Fatalf("UncertainSuffixBytes = %d, want 16383", res.UncertainSuffixBytes)
+	}
+
+	// Nonmatching suffix resolves safely with UncertainSuffixBytes == 0.
+	out.Reset()
+	resNonMatch, err := matcher.ScreenBytes(t.Context(), strings.NewReader(input+"X"), &out, "capture.process", StreamPolicy{ManagedEchoes: true}, bounds, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("ScreenBytes nonmatch failed: %v", err)
+	}
+	if resNonMatch.UncertainSuffixBytes != 0 {
+		t.Fatalf("nonmatching suffix UncertainSuffixBytes = %d, want 0", resNonMatch.UncertainSuffixBytes)
+	}
+
+	// Tight DetectorWork limit fails closed with *StreamLimitError.
+	tight := bounds
+	tight.DetectorWork = 100
+	out.Reset()
+	_, err = matcher.ScreenBytes(t.Context(), strings.NewReader(input), &out, "capture.process", StreamPolicy{ManagedEchoes: true}, tight, nil, nil, nil)
+	var limErr *StreamLimitError
+	if !errors.As(err, &limErr) {
+		t.Fatalf("expected *StreamLimitError under tight DetectorWork, got %v", err)
+	}
+
+	// Canceled context fails closed with context.Canceled.
+	cancelCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	out.Reset()
+	_, err = matcher.ScreenBytes(cancelCtx, strings.NewReader(input), &out, "capture.process", StreamPolicy{ManagedEchoes: true}, bounds, nil, nil, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
