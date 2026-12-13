@@ -152,7 +152,7 @@ VALUES (?, ?, '', ?, 'approved', 'approve', 'fixture', '', 'bash', '', ?, '2026-
 			testutil.FailErr(t, "upgrade fixture store", upErr)
 			t.Cleanup(func() { _ = upgraded.Close() })
 
-			hitlStore := NewSQLStore(upgraded.DB())
+			hitlStore := NewSQLStore(upgraded)
 			gotTool, err := hitlStore.Get(t.Context(), "cp-tool-"+version)
 			testutil.FailErr(t, "get upgraded tool checkpoint", err)
 			if gotTool == nil || gotTool.Result == nil || !gotTool.Result.Approved || gotTool.Result.Comments != "released-tool-wrapped" || gotTool.ContentResult != nil {
@@ -170,7 +170,7 @@ VALUES (?, ?, '', ?, 'approved', 'approve', 'fixture', '', 'bash', '', ?, '2026-
 				"cp-content-" + version: contentWrapped,
 			} {
 				var storedRaw string
-				testutil.FailErr(t, "read raw result_json", upgraded.DB().QueryRowContext(
+				testutil.FailErr(t, "read raw result_json", upgraded.QueryRowContext(
 					t.Context(), `SELECT result_json FROM checkpoints WHERE id = ?`, id,
 				).Scan(&storedRaw))
 				if storedRaw != wantRaw {
