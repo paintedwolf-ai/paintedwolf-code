@@ -755,8 +755,6 @@ func recordDeclCatalogSnapshot(ctx context.Context, db *sql.DB, instance, catalo
 	return err
 }
 
-// prefixUpperBound computes the smallest byte string strictly greater than all
-// strings starting with prefix, or ("", false) when all bytes are 0xFF.
 func distinctRunes(s string, maxCount int) []rune {
 	var out []rune
 	for _, r := range s {
@@ -787,6 +785,8 @@ func runeSubseqMatch(haystack, needle string) bool {
 	return false
 }
 
+// prefixUpperBound computes the smallest byte string strictly greater than all
+// strings starting with prefix, or ("", false) when all bytes are 0xFF.
 func prefixUpperBound(prefix string) (string, bool) {
 	b := []byte(prefix)
 	for i := len(b) - 1; i >= 0; i-- {

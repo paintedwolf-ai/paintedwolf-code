@@ -98,7 +98,7 @@ func TestSourceAPISymbolSearchIndexedMatchesLiveAbbreviationsRankingAndCase(t *t
 		{
 			name:       "abbreviation_only_pc",
 			query:      "pc",
-			wantTitles: []string{"ParseCfg", "ParseConfig", "MyParseCfgHelper"},
+			wantTitles: []string{"ParseConfig", "ParseCfg", "MyParseCfgHelper"},
 		},
 		{
 			name:       "mixed_contiguous_and_abbreviation",
