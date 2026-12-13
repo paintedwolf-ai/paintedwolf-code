@@ -57,23 +57,40 @@ func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, de
 	if !isPaintedWolfHost(decl) {
 		return nil
 	}
-	sp, err := pub.ForSource(RecoveryToolsSourceSymbol)
-	if err != nil {
-		return fmt.Errorf("oar recovery defaults: %w", err)
-	}
-	for _, fn := range []func() error{
-		func() error { return PublishFact(sp, keyCommandOperationReachable, false) },
-		func() error { return PublishFact(sp, keyCommandExternalReachable, false) },
-		func() error { return PublishFact(sp, keyAdmittedProcessCapFields, []string{}) },
-		func() error { return PublishFact(sp, keyCommandLoadableWithoutSchema, false) },
-		func() error { return PublishFact(sp, keyAdmittedCommandForms, []string{}) },
-		func() error { return PublishFact(sp, keyAskUserSecretAllowed, false) },
-		func() error { return PublishFact(sp, keyAskUserLoadableWithoutSchema, false) },
-		func() error { return PublishFact(sp, keyTaskCallable, false) },
-		func() error { return PublishFact(sp, keySurfaceSnapshotHandles, []string{}) },
-	} {
-		if err := fn(); err != nil {
+	env := pub.set.Environment()
+	var sp *SourcePublisher
+	publishDefault := func(name string, fn func(*SourcePublisher) error) error {
+		if _, declared := env.Facts[name]; !declared {
+			return nil
+		}
+		if sp == nil {
+			var err error
+			sp, err = pub.ForSource(RecoveryToolsSourceSymbol)
+			if err != nil {
+				return fmt.Errorf("oar recovery defaults: %w", err)
+			}
+		}
+		if err := fn(sp); err != nil {
 			return fmt.Errorf("oar recovery defaults: %w", err)
+		}
+		return nil
+	}
+	for _, item := range []struct {
+		name string
+		fn   func(*SourcePublisher) error
+	}{
+		{keyCommandOperationReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, keyCommandOperationReachable, false) }},
+		{keyCommandExternalReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, keyCommandExternalReachable, false) }},
+		{keyAdmittedProcessCapFields.Name, func(p *SourcePublisher) error { return PublishFact(p, keyAdmittedProcessCapFields, []string{}) }},
+		{keyCommandLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, keyCommandLoadableWithoutSchema, false) }},
+		{keyAdmittedCommandForms.Name, func(p *SourcePublisher) error { return PublishFact(p, keyAdmittedCommandForms, []string{}) }},
+		{keyAskUserSecretAllowed.Name, func(p *SourcePublisher) error { return PublishFact(p, keyAskUserSecretAllowed, false) }},
+		{keyAskUserLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, keyAskUserLoadableWithoutSchema, false) }},
+		{keyTaskCallable.Name, func(p *SourcePublisher) error { return PublishFact(p, keyTaskCallable, false) }},
+		{keySurfaceSnapshotHandles.Name, func(p *SourcePublisher) error { return PublishFact(p, keySurfaceSnapshotHandles, []string{}) }},
+	} {
+		if err := publishDefault(item.name, item.fn); err != nil {
+			return err
 		}
 	}
 	lazyObs := gc.snapshotLazyObservations()
@@ -102,27 +119,31 @@ func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, decl *Engin
 	if gc == nil || len(gc.ObservationData) == 0 || !isPaintedWolfHost(decl) {
 		return nil
 	}
-	diagPub, err := pub.Diagnostic(DiagnosticProjectionSourceSymbol)
-	if err != nil {
-		return err
-	}
 	raw := oarcopy.FactsFromData(gc.ObservationData)
 	names := make([]string, 0, len(raw))
 	for name := range raw {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	var diagPub *DiagnosticPublisher
 	for _, name := range names {
 		if !strings.HasPrefix(name, oarcopy.HostFactNamespace+".") || occurrenceIdentityFacts[name] || reservedReview[name] || name == "paintedwolf.command_form" {
 			continue
 		}
-		decl, ok := pub.set.Environment().Facts[name]
+		factDecl, ok := pub.set.Environment().Facts[name]
 		if !ok {
 			continue
 		}
-		val, ok := coerceDiagnosticBoundaryValue(decl.Type, raw[name])
+		val, ok := coerceDiagnosticBoundaryValue(factDecl.Type, raw[name])
 		if !ok {
 			continue
+		}
+		if diagPub == nil {
+			var err error
+			diagPub, err = pub.Diagnostic(DiagnosticProjectionSourceSymbol)
+			if err != nil {
+				return err
+			}
 		}
 		if err := pub.publishDiagnosticValue(name, val, diagPub.sourceSymbol); err != nil {
 			// Diagnostic metadata cannot override engine-authority facts or publish into
@@ -228,13 +249,19 @@ func publishDerivedMap(pub *FactPublisher, sourceSymbol string, m map[string]any
 	if len(m) == 0 {
 		return nil
 	}
+	env := pub.set.Environment()
+	names := make([]string, 0, len(m))
+	for name := range m {
+		if _, declared := env.Facts[name]; declared {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
 	sp, err := pub.ForSource(sourceSymbol)
 	if err != nil {
 		return fmt.Errorf("oar derived %s: %w", sourceSymbol, err)
-	}
-	names := make([]string, 0, len(m))
-	for name := range m {
-		names = append(names, name)
 	}
 	sort.Strings(names)
 	for _, name := range names {
@@ -338,6 +365,8 @@ func decodeFixtureFactValue(typ oarcore.FactType, raw any) any {
 			}
 			return out
 		}
+	case oarcore.TypeBool, oarcore.TypeString, oarcore.TypeMap:
+		return raw
 	}
 	return raw
 }

@@ -140,12 +140,12 @@ func buildHostBindingRegistrations(
 	}
 	regs = append(regs, reviewRegs...)
 	if isPaintedWolf {
-		regs = append(regs, invocationRecoveryRegistrations()...)
-		regs = append(regs, socketReferenceRegistrations()...)
-		regs = append(regs, diagnosticKnowledgeRegistrations()...)
-		regs = append(regs, nextStepsRegistration())
-		regs = append(regs, recoveryToolsDomainRegistrations()...)
-		regs = append(regs, diagnosticProjectionRegistrations(decl, env)...)
+		regs = appendDeclaredFactRegistrations(regs, env, invocationRecoveryRegistrations())
+		regs = appendDeclaredFactRegistrations(regs, env, socketReferenceRegistrations())
+		regs = appendDeclaredFactRegistrations(regs, env, diagnosticKnowledgeRegistrations())
+		regs = appendDeclaredFactRegistrations(regs, env, []BindingRegistration{nextStepsRegistration()})
+		regs = appendDeclaredFactRegistrations(regs, env, recoveryToolsDomainRegistrations())
+		regs = appendDeclaredFactRegistrations(regs, env, diagnosticProjectionRegistrations(decl, env))
 	}
 	for _, provider := range extra {
 		if provider == nil {
@@ -162,6 +162,15 @@ func buildHostBindingRegistrations(
 	}
 	regs = append(regs, hostFunctionRegistrations(decl, env)...)
 	return regs, nil
+}
+
+func appendDeclaredFactRegistrations(dst []BindingRegistration, env *oarcore.Environment, src []BindingRegistration) []BindingRegistration {
+	for _, reg := range src {
+		if _, declared := env.Facts[reg.Name]; declared {
+			dst = append(dst, reg)
+		}
+	}
+	return dst
 }
 
 // typedReviewDetailBinding pairs one compiled FactKey[T] registration (never copied from
@@ -281,7 +290,7 @@ func hostFunctionRegistrations(decl *EngineDeclaration, env *oarcore.Environment
 		),
 	}
 	if isPaintedWolfHost(decl) {
-		regs = append(regs,
+		for _, reg := range []BindingRegistration{
 			CallableBinding(
 				NewFunctionKey[string, string](oarcopy.HostFactNamespace+".tool_arg_string", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeString}),
 				FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.EvalToolArgString", Kind: SourceTypedEvent, Description: "string tool argument accessor"},
@@ -306,7 +315,11 @@ func hostFunctionRegistrations(decl *EngineDeclaration, env *oarcore.Environment
 					return EvalToolArgBool(evalCtx.Guard, key), nil
 				},
 			),
-		)
+		} {
+			if _, declared := env.Functions[reg.Name]; declared {
+				regs = append(regs, reg)
+			}
+		}
 	}
 	if env.Profiles[oarcopy.ProfileMCP] {
 		regs = append(regs,
