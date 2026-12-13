@@ -178,7 +178,7 @@ class InstalledL4bDriversTests(unittest.TestCase):
                 patch.object(ui_adapter, 'invocations', return_value=rows) as observed:
             clock.monotonic.side_effect = [0, 0]
             clock.sleep.side_effect = AssertionError('a complete result must settle on its first observation')
-            self.assertEqual(turn.wait(), rows)
+            self.assertEqual(turn.wait(include_result=True), rows)
         observed.assert_called_once()
         self.assertEqual(observed.call_args.args[2], ['capture_page'])
         self.assertTrue(observed.call_args.kwargs['include_result'])

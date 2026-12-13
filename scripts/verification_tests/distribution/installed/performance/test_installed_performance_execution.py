@@ -342,8 +342,8 @@ class InstalledPerformanceTests(unittest.TestCase):
             if command[0] == 'loginctl':
                 self.assertEqual(command[2], '3')
                 return 'Type=x11\nState=active\nRemote=no'
-            if command[0] == 'glxinfo':
-                return 'OpenGL renderer string: llvmpipe'
+            if command[-1].endswith('graphics_device.py'):
+                return '{"kind":"software","device":"EGL_MESA_device_software"}'
             return None
 
         with patch.dict(os.environ, {'DISPLAY': ':0', 'LIBGL_ALWAYS_SOFTWARE': '1'}), \

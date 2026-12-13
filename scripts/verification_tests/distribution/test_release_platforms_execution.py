@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 from release_distribution_contract import confirmation
-from release_distribution_contract.platforms import load_platforms, package_urls
+from release_distribution_contract.platforms import detached_signatures, load_platforms, package_urls
 from update_keys import load_registry, release_binding
 from updater_signature import rehearsal_signature
 
@@ -91,6 +91,7 @@ class PublicPlatformTests(unittest.TestCase):
         for row in ROWS:
             stem = f"painted-wolf-code_v{VERSION}_{row['updater_key']}"
             names = [f"{stem}.{ext}{suffix}" for ext in row["package_extensions"] for suffix in ("", ".sha256")]
+            names += [f"{stem}.{ext}.sig" for ext in detached_signatures(row)]
             if row["updater_extension"] is not None:
                 names += [f"{stem}.{row['updater_extension']}", f"{stem}.{row['updater_extension']}.sig"]
             for name in names:
