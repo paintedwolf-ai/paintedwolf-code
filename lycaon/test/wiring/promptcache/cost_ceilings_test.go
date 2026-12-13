@@ -1466,12 +1466,13 @@ func (c *countingUsageClient) Stream(ctx context.Context, req modelcall.Completi
 // screening run end-to-end while attaching loopback test correlation metadata.
 type pc10CorrelatingAnthropicProvider struct {
 	*anthropic.Provider
-	routeID      string
-	modelID      string
-	bootID       string
-	seq          atomic.Int64
-	coordAgentMu sync.Mutex
-	coordAgent   string
+	routeID          string
+	modelID          string
+	bootID           string
+	preserveThinking bool
+	seq              atomic.Int64
+	coordAgentMu     sync.Mutex
+	coordAgent       string
 }
 
 func (p *pc10CorrelatingAnthropicProvider) lastCoordAgentID() string {
@@ -1506,7 +1507,7 @@ func (p *pc10CorrelatingAnthropicProvider) Complete(ctx context.Context, req mod
 	if strings.TrimSpace(req.Model) == "" {
 		req.Model = p.modelID
 	}
-	if !req.IsCacheRefresh() && req.ThinkingOverride == nil {
+	if !p.preserveThinking && !req.IsCacheRefresh() && req.ThinkingOverride == nil {
 		thinkOff := false
 		req.ThinkingOverride = &modelcall.ThinkingOverride{Enabled: &thinkOff}
 	}
@@ -1844,13 +1845,22 @@ func newGroupedFailureRetrySimServer(
 		)
 		isRefresh := prod == modelcall.ProducerRefresh
 		if isRefresh {
+			actualRoute := strings.TrimSpace(gotRoute)
+			if actualRoute == "" || actualRoute != routeID {
+				http.Error(w, fmt.Sprintf("refresh route mismatch: got %q want %q", actualRoute, routeID), http.StatusBadRequest)
+				return
+			}
 			parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
 			if pErr != nil {
 				http.Error(w, pErr.Error(), http.StatusBadRequest)
 				return
 			}
+			if parsed.Model != modelID {
+				http.Error(w, fmt.Sprintf("refresh model mismatch: got %q want %q", parsed.Model, modelID), http.StatusBadRequest)
+				return
+			}
 			res, sErr = sim.Simulate(promptcachesim.SimRequest{
-				Namespace: promptcachesim.Namespace{RouteID: gotRoute, Model: parsed.Model},
+				Namespace: promptcachesim.Namespace{RouteID: actualRoute, Model: parsed.Model},
 				Profile:   claudeProf,
 				Counter:   counter,
 				Parsed:    parsed,
@@ -2078,10 +2088,11 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 		WithHTTPClient(&http.Client{Transport: &correlationRoundTripper{base: http.DefaultTransport}})
 	t.Cleanup(rawProv.CloseIdleConnections)
 	regProv := &pc10CorrelatingAnthropicProvider{
-		Provider: rawProv,
-		routeID:  routeID,
-		modelID:  modelID,
-		bootID:   "pc10-grouped-boot1",
+		Provider:         rawProv,
+		routeID:          routeID,
+		modelID:          modelID,
+		bootID:           "pc10-grouped-boot1",
+		preserveThinking: true,
 	}
 	testutil.FailErr(t, "register grouped anthropic provider", llmSvc.Registry.Register(regProv))
 	testutil.FailErr(t, "bind global model policy to grouped route", llmSvc.Policy.PutGlobal(llm.ModelPolicy{
