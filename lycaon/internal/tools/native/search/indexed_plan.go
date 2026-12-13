@@ -593,158 +593,17 @@ func (r *grepRun) walkIndexedFileList(dir entry) (bool, error) {
 		}
 	}
 
-	dirAdmit := map[string]bool{}
-	admitAncestors := func(targetRel string) (bool, error) {
-		sub := relUnderRoot(catRel, targetRel)
-		if sub == "" {
-			return true, nil
-		}
-		parts := strings.Split(sub, "/")
-		if len(parts) <= 1 {
-			return true, nil
-		}
-		curRel := catRel
-		curDisp := dir.display
-		for _, seg := range parts[:len(parts)-1] {
-			curRel = joinCatalogRel(curRel, seg)
-			curDisp = joinDisplay(curDisp, seg)
-			if cached, seen := dirAdmit[curRel]; seen {
-				if !cached {
-					return false, nil
-				}
-				continue
-			}
-			if isRecoveryExcluded(catPath, curRel) {
-				dirAdmit[curRel] = false
-				return false, nil
-			}
-			if filter != nil && !filter(curRel, true) {
-				dirAdmit[curRel] = false
-				return false, nil
-			}
-			ancEntry := syntheticEntry(dir, curRel, curDisp, seg, fs.ModeDir|0o755, false)
-			admitted, err := r.selection.admit(ancEntry)
-			if err != nil {
-				return false, err
-			}
-			dirAdmit[curRel] = admitted
-			if !admitted {
-				return false, nil
-			}
-		}
-		return true, nil
-	}
+	admitAncestors := r.newIndexedAncestorAdmitter(dir, catPath, catRel, filter)
 
 	started := false
 	highWater := ""
 	frontierLogicalBefore := r.walker.logicalVisited
 
 	onCandidate := func(cand sourcecatalog.PathCandidate) error {
-		if r.stopped || cand.Path == catRel {
-			return nil
-		}
-		if cand.Kind != sourcecatalog.EntryKindRegular && cand.Kind != sourcecatalog.EntryKindUnknown {
-			return nil
-		}
-		if (cand.AgentMetadata || strings.Contains(cand.Path, settingsoverlay.DirName())) && isRecoveryExcluded(catPath, cand.Path) {
-			return nil
-		}
-		ancOK, err := admitAncestors(cand.Path)
-		if err != nil || !ancOK {
-			return err
-		}
-		if cand.Kind == sourcecatalog.EntryKindRegular {
-			if filter != nil && !filter(cand.Path, false) {
-				return nil
-			}
-		} else if !entryMayBeRead(filter, cand.Path) {
-			return nil
-		}
-		r.walker.visitPhysical()
-		sub := relUnderRoot(catRel, cand.Path)
-		display := joinDisplay(dir.display, sub)
-		var ce entry
-		if cand.Kind == sourcecatalog.EntryKindRegular {
-			ce = syntheticEntry(dir, cand.Path, display, cand.Name, 0o644, false)
-		} else {
-			bound, st, bindErr := r.inv.paths.BindEntry(r.inv.ctx, display)
-			r.walker.work.metadata++
-			if bindErr != nil {
-				if _, ok := ordinary(bindErr); ok {
-					return nil
-				}
-				return bindErr
-			}
-			if !st.Mode.IsRegular() || st.Mode&fs.ModeSymlink != 0 {
-				return nil
-			}
-			if filter != nil && !filter(bound.Resolved.ScopeRel, false) {
-				return nil
-			}
-			ce = entry{display: display, name: cand.Name, bound: bound, stat: st, depth: relDepth(catRel, cand.Path), start: dir.start}
-		}
-		admitted, err := r.selection.admit(ce)
-		if err != nil || !admitted {
-			return err
-		}
-		if _, err := r.inv.out.w.Write(nil); err != nil {
-			return err
-		}
-		started = true
-		return r.inv.out.text(display, r.nameEnd("\n"))
+		return r.evalIndexedRgCandidate(dir, catPath, catRel, filter, admitAncestors, cand, &started)
 	}
-
 	onFrontier := func(front sourcecatalog.LiveFrontierScope) error {
-		if r.stopped {
-			return nil
-		}
-		if front.Path == catRel && front.ResumeAfter != "" {
-			it.RecordFrontierVisit(1)
-			return r.walkResume(dir, map[[2]uint64]bool{}, catRel, front.ResumeAfter)
-		}
-		if isRecoveryExcluded(catPath, front.Path) {
-			return nil
-		}
-		ancOK, err := admitAncestors(front.Path)
-		if err != nil || !ancOK {
-			return err
-		}
-		if !entryMayBeRead(filter, front.Path) {
-			return nil
-		}
-		frontDisp := joinDisplay(dir.display, relUnderRoot(catRel, front.Path))
-		it.RecordFrontierVisit(1)
-		fe, err := r.walker.operand(frontDisp, r.follow)
-		if err != nil {
-			if _, ok := ordinary(err); ok {
-				return nil
-			}
-			return err
-		}
-		if fe.link && !r.follow {
-			return nil
-		}
-		if filter != nil && !filter(fe.bound.Resolved.ScopeRel, fe.dir()) {
-			return nil
-		}
-		admitted, err := r.selection.admit(fe)
-		if err != nil || !admitted {
-			return err
-		}
-		switch {
-		case fe.dir():
-			ancestors := r.frontierAncestors(dir, catRel, front.Path)
-			if front.ResumeAfter != "" {
-				return r.walkResume(fe, ancestors, catRel, front.ResumeAfter)
-			}
-			return r.walk(fe, ancestors)
-		case fe.file():
-			if front.ResumeAfter != "" && sourcecatalog.CompareTraversalOrder(front.Path, front.ResumeAfter) <= 0 {
-				return nil
-			}
-			return r.searchFile(fe, r.forcedNames(true), true)
-		}
-		return nil
+		return r.visitIndexedRgFrontier(it, dir, catPath, catRel, filter, admitAncestors, front)
 	}
 
 	resumed, err := mergeCandidatesAndFrontiers(it, r.walker, catRel, frontiers, &started, &highWater, onCandidate, onFrontier)
@@ -768,6 +627,168 @@ func (r *grepRun) walkIndexedFileList(dir entry) (bool, error) {
 	r.walker.work.indexedCandidates += stats.QueryRowsReturned
 	r.walker.work.indexedFrontiers += stats.FrontierScopes
 	return true, nil
+}
+
+func (r *grepRun) newIndexedAncestorAdmitter(dir entry, catPath, catRel string, filter func(string, bool) bool) func(string) (bool, error) {
+	dirAdmit := map[string]bool{}
+	return func(targetRel string) (bool, error) {
+		sub := relUnderRoot(catRel, targetRel)
+		if sub == "" {
+			return true, nil
+		}
+		parts := strings.Split(sub, "/")
+		if len(parts) <= 1 {
+			return true, nil
+		}
+		curRel := catRel
+		curDisp := dir.display
+		for _, seg := range parts[:len(parts)-1] {
+			curRel = joinCatalogRel(curRel, seg)
+			curDisp = joinDisplay(curDisp, seg)
+			if cached, seen := dirAdmit[curRel]; seen {
+				if !cached {
+					return false, nil
+				}
+				continue
+			}
+			if isRecoveryExcluded(catPath, curRel) || (filter != nil && !filter(curRel, true)) {
+				dirAdmit[curRel] = false
+				return false, nil
+			}
+			ancEntry := syntheticEntry(dir, curRel, curDisp, seg, fs.ModeDir|0o755, false)
+			admitted, err := r.selection.admit(ancEntry)
+			if err != nil {
+				return false, err
+			}
+			dirAdmit[curRel] = admitted
+			if !admitted {
+				return false, nil
+			}
+		}
+		return true, nil
+	}
+}
+
+func (r *grepRun) evalIndexedRgCandidate(
+	dir entry,
+	catPath, catRel string,
+	filter func(string, bool) bool,
+	admitAncestors func(string) (bool, error),
+	cand sourcecatalog.PathCandidate,
+	started *bool,
+) error {
+	if r.stopped || cand.Path == catRel {
+		return nil
+	}
+	if cand.Kind != sourcecatalog.EntryKindRegular && cand.Kind != sourcecatalog.EntryKindUnknown {
+		return nil
+	}
+	if (cand.AgentMetadata || strings.Contains(cand.Path, settingsoverlay.DirName())) && isRecoveryExcluded(catPath, cand.Path) {
+		return nil
+	}
+	ancOK, err := admitAncestors(cand.Path)
+	if err != nil || !ancOK {
+		return err
+	}
+	if cand.Kind == sourcecatalog.EntryKindRegular {
+		if filter != nil && !filter(cand.Path, false) {
+			return nil
+		}
+	} else if !entryMayBeRead(filter, cand.Path) {
+		return nil
+	}
+	r.walker.visitPhysical()
+	sub := relUnderRoot(catRel, cand.Path)
+	display := joinDisplay(dir.display, sub)
+	var ce entry
+	if cand.Kind == sourcecatalog.EntryKindRegular {
+		ce = syntheticEntry(dir, cand.Path, display, cand.Name, 0o644, false)
+	} else {
+		bound, st, bindErr := r.inv.paths.BindEntry(r.inv.ctx, display)
+		r.walker.work.metadata++
+		if bindErr != nil {
+			if _, ok := ordinary(bindErr); ok {
+				return nil
+			}
+			return bindErr
+		}
+		if !st.Mode.IsRegular() || st.Mode&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if filter != nil && !filter(bound.Resolved.ScopeRel, false) {
+			return nil
+		}
+		ce = entry{display: display, name: cand.Name, bound: bound, stat: st, depth: relDepth(catRel, cand.Path), start: dir.start}
+	}
+	admitted, err := r.selection.admit(ce)
+	if err != nil || !admitted {
+		return err
+	}
+	if _, err := r.inv.out.w.Write(nil); err != nil {
+		return err
+	}
+	*started = true
+	return r.inv.out.text(display, r.nameEnd("\n"))
+}
+
+func (r *grepRun) visitIndexedRgFrontier(
+	it *sourcecatalog.PathCandidateIterator,
+	dir entry,
+	catPath, catRel string,
+	filter func(string, bool) bool,
+	admitAncestors func(string) (bool, error),
+	front sourcecatalog.LiveFrontierScope,
+) error {
+	if r.stopped {
+		return nil
+	}
+	if front.Path == catRel && front.ResumeAfter != "" {
+		it.RecordFrontierVisit(1)
+		return r.walkResume(dir, map[[2]uint64]bool{}, catRel, front.ResumeAfter)
+	}
+	if isRecoveryExcluded(catPath, front.Path) {
+		return nil
+	}
+	ancOK, err := admitAncestors(front.Path)
+	if err != nil || !ancOK {
+		return err
+	}
+	if !entryMayBeRead(filter, front.Path) {
+		return nil
+	}
+	frontDisp := joinDisplay(dir.display, relUnderRoot(catRel, front.Path))
+	it.RecordFrontierVisit(1)
+	fe, err := r.walker.operand(frontDisp, r.follow)
+	if err != nil {
+		if _, ok := ordinary(err); ok {
+			return nil
+		}
+		return err
+	}
+	if fe.link && !r.follow {
+		return nil
+	}
+	if filter != nil && !filter(fe.bound.Resolved.ScopeRel, fe.dir()) {
+		return nil
+	}
+	admitted, err := r.selection.admit(fe)
+	if err != nil || !admitted {
+		return err
+	}
+	switch {
+	case fe.dir():
+		ancestors := r.frontierAncestors(dir, catRel, front.Path)
+		if front.ResumeAfter != "" {
+			return r.walkResume(fe, ancestors, catRel, front.ResumeAfter)
+		}
+		return r.walk(fe, ancestors)
+	case fe.file():
+		if front.ResumeAfter != "" && sourcecatalog.CompareTraversalOrder(front.Path, front.ResumeAfter) <= 0 {
+			return nil
+		}
+		return r.searchFile(fe, r.forcedNames(true), true)
+	}
+	return nil
 }
 
 // walkResume walks dir in ordinary byte order, skipping entries <= resumeAfter
@@ -1098,8 +1119,48 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 
 	frontiers, _ := appendRootVCSFrontier(it.Frontier(), catPath, catRel)
 
+	ancestorsAllowed := newFindAncestorChecker(catPath, catRel, filter)
+
+	started := r.inv.out.written > outBefore
+	highWater := ""
+	if started {
+		highWater = catRel
+	}
+	frontierLogicalBefore := r.walker.logicalVisited
+
+	onCandidate := func(cand sourcecatalog.PathCandidate) error {
+		return r.evalIndexedFindCandidate(rootEntry, plan, catPath, catRel, filter, ancestorsAllowed, cand, &started)
+	}
+	onFrontier := func(front sourcecatalog.LiveFrontierScope) error {
+		return r.visitIndexedFindFrontier(it, rootEntry, catPath, catRel, filter, ancestorsAllowed, front)
+	}
+
+	resumed, err := mergeCandidatesAndFrontiers(it, r.walker, catRel, frontiers, &started, &highWater, onCandidate, onFrontier)
+	if errors.Is(err, errRetryOrdinary) {
+		return false, nil
+	}
+	if err != nil {
+		return true, err
+	}
+	if !resumed {
+		frontierSpent := r.walker.logicalVisited - frontierLogicalBefore
+		if remaining := logicalCount - frontierSpent; remaining > 0 {
+			if err := r.walker.chargeLogical(remaining); err != nil {
+				return true, err
+			}
+		}
+	}
+	r.walker.work.indexedPlans++
+	stats := it.Stats()
+	r.walker.work.indexedRows += stats.QueryRowsExamined
+	r.walker.work.indexedCandidates += stats.QueryRowsReturned
+	r.walker.work.indexedFrontiers += stats.FrontierScopes
+	return true, nil
+}
+
+func newFindAncestorChecker(catPath, catRel string, filter func(string, bool) bool) func(string) bool {
 	ancFilterMemo := map[string]bool{}
-	ancestorsAllowed := func(targetRel string) bool {
+	return func(targetRel string) bool {
 		sub := relUnderRoot(catRel, targetRel)
 		if sub == "" {
 			return true
@@ -1125,155 +1186,153 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 		}
 		return true
 	}
+}
 
-	started := r.inv.out.written > outBefore
-	highWater := ""
-	if started {
-		highWater = catRel
+func (r *findRun) evalIndexedFindCandidate(
+	rootEntry entry,
+	plan findIndexPlan,
+	catPath, catRel string,
+	filter func(string, bool) bool,
+	ancestorsAllowed func(string) bool,
+	cand sourcecatalog.PathCandidate,
+	started *bool,
+) error {
+	if cand.Path == catRel || plan.impossible {
+		return nil
 	}
-	frontierLogicalBefore := r.walker.logicalVisited
+	depth := relDepth(catRel, cand.Path)
+	if depth < r.minDepth || (r.maxDepth >= 0 && depth > r.maxDepth) {
+		return nil
+	}
+	if (cand.AgentMetadata || strings.Contains(cand.Path, settingsoverlay.DirName())) && isRecoveryExcluded(catPath, cand.Path) {
+		return nil
+	}
+	if !ancestorsAllowed(cand.Path) {
+		return nil
+	}
+	sub := relUnderRoot(catRel, cand.Path)
+	display := joinDisplay(rootEntry.display, sub)
 
-	onCandidate := func(cand sourcecatalog.PathCandidate) error {
-		if cand.Path == catRel || plan.impossible {
-			return nil
-		}
-		depth := relDepth(catRel, cand.Path)
-		if depth < r.minDepth || (r.maxDepth >= 0 && depth > r.maxDepth) {
-			return nil
-		}
-		if (cand.AgentMetadata || strings.Contains(cand.Path, settingsoverlay.DirName())) && isRecoveryExcluded(catPath, cand.Path) {
-			return nil
-		}
-		if !ancestorsAllowed(cand.Path) {
-			return nil
-		}
-		sub := relUnderRoot(catRel, cand.Path)
-		display := joinDisplay(rootEntry.display, sub)
-
-		var ce entry
-		switch cand.Kind {
-		case sourcecatalog.EntryKindRegular:
-			if filter != nil && !filter(cand.Path, false) {
-				return nil
-			}
-			r.walker.visitPhysical()
-			ce = syntheticEntry(rootEntry, cand.Path, display, cand.Name, 0o644, false)
-			ce.depth = depth
-		case sourcecatalog.EntryKindDir:
-			if filter != nil && !filter(cand.Path, true) {
-				return nil
-			}
-			r.walker.visitPhysical()
-			ce = syntheticEntry(rootEntry, cand.Path, display, cand.Name, fs.ModeDir|0o755, false)
-			ce.depth = depth
-		case sourcecatalog.EntryKindSymlink:
-			if filter != nil && !filter(cand.Path, false) {
-				return nil
-			}
-			r.walker.visitPhysical()
-			ce = syntheticEntry(rootEntry, cand.Path, display, cand.Name, fs.ModeSymlink|0o777, true)
-			ce.depth = depth
-		default:
-			// EntryKindUnknown or EntryKindOther: fall back to live no-follow inspection.
-			if !entryMayBeRead(filter, cand.Path) {
-				return nil
-			}
-			r.walker.visitPhysical()
-			bound, st, bindErr := r.inv.paths.BindEntry(r.inv.ctx, display)
-			r.walker.work.metadata++
-			if bindErr != nil {
-				if _, ok := ordinary(bindErr); ok {
-					return nil
-				}
-				return bindErr
-			}
-			isDir := st.Mode.IsDir()
-			if filter != nil && !filter(bound.Resolved.ScopeRel, isDir) {
-				return nil
-			}
-			ce = entry{
-				display: display,
-				name:    cand.Name,
-				bound:   bound,
-				stat:    st,
-				depth:   depth,
-				start:   rootEntry.start,
-				link:    st.Mode&fs.ModeSymlink != 0,
-			}
-		}
-
-		if err := r.inv.ctx.Err(); err != nil {
+	ce, keep, err := r.buildIndexedFindEntry(rootEntry, filter, cand, display, depth)
+	if err != nil || !keep {
+		return err
+	}
+	if err := r.inv.ctx.Err(); err != nil {
+		return err
+	}
+	if !r.actions {
+		if _, err := r.inv.out.w.Write(nil); err != nil {
 			return err
 		}
-		if !r.actions {
-			if _, err := r.inv.out.w.Write(nil); err != nil {
-				return err
-			}
+	}
+	writtenBefore := r.inv.out.written
+	_, err = r.expr.eval(r, ce)
+	if r.inv.out.written > writtenBefore {
+		*started = true
+	}
+	return err
+}
+
+func (r *findRun) buildIndexedFindEntry(
+	rootEntry entry,
+	filter func(string, bool) bool,
+	cand sourcecatalog.PathCandidate,
+	display string,
+	depth int,
+) (entry, bool, error) {
+	switch cand.Kind {
+	case sourcecatalog.EntryKindRegular:
+		if filter != nil && !filter(cand.Path, false) {
+			return entry{}, false, nil
 		}
-		writtenBefore := r.inv.out.written
-		_, err := r.expr.eval(r, ce)
-		if r.inv.out.written > writtenBefore {
-			started = true
+		r.walker.visitPhysical()
+		ce := syntheticEntry(rootEntry, cand.Path, display, cand.Name, 0o644, false)
+		ce.depth = depth
+		return ce, true, nil
+	case sourcecatalog.EntryKindDir:
+		if filter != nil && !filter(cand.Path, true) {
+			return entry{}, false, nil
+		}
+		r.walker.visitPhysical()
+		ce := syntheticEntry(rootEntry, cand.Path, display, cand.Name, fs.ModeDir|0o755, false)
+		ce.depth = depth
+		return ce, true, nil
+	case sourcecatalog.EntryKindSymlink:
+		if filter != nil && !filter(cand.Path, false) {
+			return entry{}, false, nil
+		}
+		r.walker.visitPhysical()
+		ce := syntheticEntry(rootEntry, cand.Path, display, cand.Name, fs.ModeSymlink|0o777, true)
+		ce.depth = depth
+		return ce, true, nil
+	default:
+		if !entryMayBeRead(filter, cand.Path) {
+			return entry{}, false, nil
+		}
+		r.walker.visitPhysical()
+		bound, st, bindErr := r.inv.paths.BindEntry(r.inv.ctx, display)
+		r.walker.work.metadata++
+		if bindErr != nil {
+			if _, ok := ordinary(bindErr); ok {
+				return entry{}, false, nil
+			}
+			return entry{}, false, bindErr
+		}
+		if filter != nil && !filter(bound.Resolved.ScopeRel, st.Mode.IsDir()) {
+			return entry{}, false, nil
+		}
+		return entry{
+			display: display,
+			name:    cand.Name,
+			bound:   bound,
+			stat:    st,
+			depth:   depth,
+			start:   rootEntry.start,
+			link:    st.Mode&fs.ModeSymlink != 0,
+		}, true, nil
+	}
+}
+
+func (r *findRun) visitIndexedFindFrontier(
+	it *sourcecatalog.PathCandidateIterator,
+	rootEntry entry,
+	catPath, catRel string,
+	filter func(string, bool) bool,
+	ancestorsAllowed func(string) bool,
+	front sourcecatalog.LiveFrontierScope,
+) error {
+	if front.Path == catRel && front.ResumeAfter != "" {
+		it.RecordFrontierVisit(1)
+		return r.visitResume(rootEntry, catRel, front.ResumeAfter)
+	}
+	depth := relDepth(catRel, front.Path)
+	if r.maxDepth >= 0 && depth > r.maxDepth {
+		return nil
+	}
+	if isRecoveryExcluded(catPath, front.Path) || !ancestorsAllowed(front.Path) {
+		return nil
+	}
+	if !entryMayBeRead(filter, front.Path) {
+		return nil
+	}
+	frontDisp := joinDisplay(rootEntry.display, relUnderRoot(catRel, front.Path))
+	it.RecordFrontierVisit(1)
+	fe, err := r.walker.operand(frontDisp, false)
+	if err != nil {
+		if _, ok := ordinary(err); ok {
+			return nil
 		}
 		return err
 	}
-
-	onFrontier := func(front sourcecatalog.LiveFrontierScope) error {
-		if front.Path == catRel && front.ResumeAfter != "" {
-			it.RecordFrontierVisit(1)
-			return r.visitResume(rootEntry, catRel, front.ResumeAfter)
-		}
-		depth := relDepth(catRel, front.Path)
-		if r.maxDepth >= 0 && depth > r.maxDepth {
-			return nil
-		}
-		if isRecoveryExcluded(catPath, front.Path) || !ancestorsAllowed(front.Path) {
-			return nil
-		}
-		if !entryMayBeRead(filter, front.Path) {
-			return nil
-		}
-		frontDisp := joinDisplay(rootEntry.display, relUnderRoot(catRel, front.Path))
-		it.RecordFrontierVisit(1)
-		fe, err := r.walker.operand(frontDisp, false)
-		if err != nil {
-			if _, ok := ordinary(err); ok {
-				return nil
-			}
-			return err
-		}
-		if filter != nil && !filter(fe.bound.Resolved.ScopeRel, fe.dir()) {
-			return nil
-		}
-		fe.depth = depth
-		fe.start = rootEntry.start
-		if front.ResumeAfter != "" {
-			return r.visitResume(fe, catRel, front.ResumeAfter)
-		}
-		return r.visit(fe)
+	if filter != nil && !filter(fe.bound.Resolved.ScopeRel, fe.dir()) {
+		return nil
 	}
-
-	resumed, err := mergeCandidatesAndFrontiers(it, r.walker, catRel, frontiers, &started, &highWater, onCandidate, onFrontier)
-	if errors.Is(err, errRetryOrdinary) {
-		return false, nil
+	fe.depth = depth
+	fe.start = rootEntry.start
+	if front.ResumeAfter != "" {
+		return r.visitResume(fe, catRel, front.ResumeAfter)
 	}
-	if err != nil {
-		return true, err
-	}
-	if !resumed {
-		frontierSpent := r.walker.logicalVisited - frontierLogicalBefore
-		if remaining := logicalCount - frontierSpent; remaining > 0 {
-			if err := r.walker.chargeLogical(remaining); err != nil {
-				return true, err
-			}
-		}
-	}
-	r.walker.work.indexedPlans++
-	stats := it.Stats()
-	r.walker.work.indexedRows += stats.QueryRowsExamined
-	r.walker.work.indexedCandidates += stats.QueryRowsReturned
-	r.walker.work.indexedFrontiers += stats.FrontierScopes
-	return true, nil
+	return r.visit(fe)
 }
 
 // visitResume walks e in ordinary pre-order, skipping entries <= resumeAfter

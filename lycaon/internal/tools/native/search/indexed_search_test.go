@@ -112,8 +112,6 @@ func TestIndexedRgFileListParityA01(t *testing.T) {
 	if os.Geteuid() != 0 {
 		testutil.FailErr(t, "chmod denied", os.Chmod(deniedDir, 0o000))
 		t.Cleanup(func() { _ = os.Chmod(deniedDir, 0o755) })
-		// Allow fsnotify chmod event to advance repochange epoch before warming catalog.
-		time.Sleep(150 * time.Millisecond)
 	}
 	cat := discoveryCatalog(t)
 	root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
@@ -494,7 +492,6 @@ func TestIndexedMidIterationInvalidation(t *testing.T) {
 			if os.Geteuid() != 0 {
 				testutil.FailErr(t, "chmod 0_denied", os.Chmod(deniedDir, 0o000))
 				t.Cleanup(func() { _ = os.Chmod(deniedDir, 0o755) })
-				time.Sleep(150 * time.Millisecond)
 			}
 			cat := discoveryCatalog(t)
 			root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
@@ -581,7 +578,6 @@ func TestIndexedDeniedSubtreeWithoutHits(t *testing.T) {
 		_ = os.Chmod(denied, 0o755)
 		_ = os.Chmod(denied2, 0o755)
 	})
-	time.Sleep(150 * time.Millisecond)
 
 	cat := discoveryCatalog(t)
 	root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
