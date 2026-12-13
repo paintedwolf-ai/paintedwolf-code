@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extstatetest"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -120,6 +122,8 @@ func buildHarnessWithProfilePack(t *testing.T, pack *profileOverridePack, mock m
 		b.WriteString("\n")
 	}
 	testutil.FailErr(t, "write extensions.yaml", os.WriteFile(filepath.Join(configDir, "extensions.yaml"), []byte(b.String()), 0o600))
+	t.Setenv("LYCAON_CONFIG_DIR", configDir)
+	extstatetest.Apply(t, extstatetest.Owner(t), extstatetest.DeviceScope(), extensionstate.LockOp{})
 	wiring.CleanupBundledRuntime(t, configDir)
 	return wiring.BuildForTestAt(t, testDir, wiring.WithLLMClient(mock))
 }
