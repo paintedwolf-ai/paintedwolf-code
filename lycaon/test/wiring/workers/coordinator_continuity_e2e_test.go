@@ -738,10 +738,17 @@ func assertTracedFileGrounding(t *testing.T, msg api.Message, wantPathSuffix str
 	t.Fatalf("expected cited evidence entry for %s:%d, got %+v", wantPathSuffix, wantLine, msg.Grounding.CitedEvidence)
 }
 
-func assertWaitLeaseWinner(t *testing.T, ctx context.Context, db *sql.DB, label, leaseID, wantKind string) {
+func assertWaitLeaseWinner(
+	t *testing.T,
+	ctx context.Context,
+	q interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	},
+	label, leaseID, wantKind string,
+) {
 	t.Helper()
 	var leaseStatus, winnerJSON string
-	err := db.QueryRowContext(ctx,
+	err := q.QueryRowContext(ctx,
 		`SELECT status, COALESCE(winner_json, '') FROM wait_leases WHERE id = ?`,
 		leaseID,
 	).Scan(&leaseStatus, &winnerJSON)

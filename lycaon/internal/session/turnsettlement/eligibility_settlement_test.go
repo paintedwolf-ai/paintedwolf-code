@@ -320,9 +320,13 @@ func TestFinish_DC03DC04DispositionGovernsIdleSleepRegistration(t *testing.T) {
 
 type dynamicProgressReader struct {
 	version *atomic.Int64
+	calls   *atomic.Int32
 }
 
 func (d dynamicProgressReader) Snapshot(context.Context, string) (progress.Snapshot, error) {
+	if d.calls != nil {
+		d.calls.Add(1)
+	}
 	v := uint64(max(0, d.version.Load()))
 	return progress.Snapshot{
 		Rows: []progress.Row{{ID: "p1", State: progress.ProgressStateDone, Label: "Done"}},
@@ -363,8 +367,9 @@ func TestDeferredQuiescenceSettlement_RechecksEligibilityAndContendedHandoff(t *
 			svc.SetRuntime(rt)
 
 			var progVer atomic.Int64
+			var snapCalls atomic.Int32
 			progVer.Store(2)
-			svc.SetProgress(dynamicProgressReader{version: &progVer})
+			svc.SetProgress(dynamicProgressReader{version: &progVer, calls: &snapCalls})
 
 			rt.CoordinatorLoop().SetDeps(loopwake.LoopDeps{
 				GetSession: func(context.Context, string) (*api.Session, error) {
@@ -379,9 +384,10 @@ func TestDeferredQuiescenceSettlement_RechecksEligibilityAndContendedHandoff(t *
 				},
 			})
 
+			// Hold prompt execution while queuing a loop wake so Finish defers with UserTurnSettleOnQuiescence.
+			endExec := rt.CoordinatorLoop().Admission.BeginPromptExecution(ctx, sess.ID)
 			svc.Begin(sess.ID)
-			// Queue a pending loop wake so Finish defers with UserTurnSettleOnQuiescence.
-			_ = rt.CoordinatorLoop().Nudges.Nudge(ctx, sess.ID, anchor.LoopWake, "", "", anchor.Envelope{})
+			_ = rt.CoordinatorLoop().Nudges.Nudge(ctx, sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
 			svc.NoteEligibility(sess.ID, &promptresult.EligibilityDisposition{
 				Status:           promptresult.EligibilityStatusEligible,
 				WorkerGeneration: 7,
@@ -389,30 +395,50 @@ func TestDeferredQuiescenceSettlement_RechecksEligibilityAndContendedHandoff(t *
 			})
 			testutil.FailErr(t, "finish deferred quiescence turn", svc.Finish(ctx, sess.ID, false, true, ""))
 			if !svc.Pending(sess.ID) {
+				endExec()
 				t.Fatal("expected deferred quiescence settlement to stay pending while loop wake is queued")
 			}
 			if got := svc.Eligibility(sess.ID); got == nil || got.WorkerGeneration != 7 || got.ProgressVersion != 2 {
+				endExec()
 				t.Fatalf("deferred Eligibility after Finish = %+v, want (gen=7, ver=2)", got)
 			}
 
-			// Simulate a contended SettlePending while the prompt lock is held and quiescence completes.
+			// Acquire the prompt lock as the existing holder and run pass 1 while the wake is still pending.
 			lock := mutexes.Acquire(sess.ID)
 			lock.Lock()
+			err1, keepChecking := svc.settlePendingLocked(ctx, sess.ID)
+			testutil.FailErr(t, "locked pass 1 observing pending wake", err1)
+			if !keepChecking || !svc.Pending(sess.ID) {
+				endExec()
+				lock.Unlock()
+				t.Fatalf("expected locked pass 1 to preserve entry with keepChecking=true, got keepChecking=%t pending=%t", keepChecking, svc.Pending(sess.ID))
+			}
+
+			// Strictly AFTER pass 1 observed pending and while lock is STILL held:
+			// release the wake, optionally advance progress version, and invoke the
+			// contending SettlePending against the held prompt lock.
+			endExec()
 			rt.CoordinatorLoop().Nudges.ClearPending(sess.ID, api.WakeReasonTurnSettled)
 			if tc.advanceProgVer {
 				progVer.Store(3)
 			}
-			// Contended caller sees TryLock fail but publishes retry marker before returning.
+			beforeRecheck := snapCalls.Load()
 			testutil.FailErr(t, "contended SettlePending while locked", svc.SettlePending(ctx, sess.ID))
 			lock.Unlock()
 
-			// Post-unlock SettlePending consumes the handoff and rechecks entry.eligibility.
-			testutil.FailErr(t, "post-unlock SettlePending", svc.SettlePending(ctx, sess.ID))
+			// Run ONLY the original holder's post-unlock handoff (no second public SettlePending).
+			testutil.FailErr(t, "original holder settlePendingAfterUnlock", svc.settlePendingAfterUnlock(ctx, sess.ID, err1, keepChecking))
+			if gotCalls := snapCalls.Load() - beforeRecheck; gotCalls < 1 {
+				t.Fatalf("expected deferred quiescence recheck to read progress snapshot, got %d reads", gotCalls)
+			}
 
 			after, err := sessionStore.Sessions.Get(ctx, sess.ID)
 			testutil.FailErr(t, "read session after contended settlement", err)
 			if after.Status != tc.wantStatus {
 				t.Fatalf("session status = %q, want %q", after.Status, tc.wantStatus)
+			}
+			if tc.advanceProgVer && svc.Pending(sess.ID) {
+				t.Fatal("stale progress version must clear deferred settlement via UserTurnContinues")
 			}
 		})
 	}
