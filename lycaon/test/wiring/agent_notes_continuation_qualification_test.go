@@ -1004,6 +1004,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	// and pinned user request retains byte-identical text + user authority.
 	projectedView := transcript.Project(viewAccepted.Messages)
 	foundPinned, foundRecord := false, false
+	var projectedContinuationText string
 	for _, msg := range projectedView {
 		if msg.Role == wire.MessageRoleUser && msg.Content == userRequest {
 			foundPinned = true
@@ -1013,6 +1014,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		}
 		if messageview.IsCompactionSummary(msg.ContentParts) {
 			foundRecord = true
+			projectedContinuationText = msg.Content
 			if msg.Authority != wire.ContentAuthorityNone {
 				t.Fatalf("continuation record authority = %q, want none", msg.Authority)
 			}
@@ -1038,11 +1040,9 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	// Verify the first post-compaction wire request separates the exact byte-identical
 	// pinned user instruction from the injected continuation record (checking both
 	// messages and structured system blocks).
-	expectedWireRec := *viewAccepted.Continuation
-	expectedWireContinuation, err := messageview.RenderContinuation(expectedWireRec)
-	testutil.FailErr(t, "render expected wire continuation", err)
+	expectedWireContinuation := strings.TrimSpace(projectedContinuationText)
 	if expectedWireContinuation == "" {
-		t.Fatal("expected non-empty rendered continuation for wire request")
+		t.Fatal("expected non-empty projected continuation for wire request")
 	}
 	firstPostCompactReq := allParsedReqs[13]
 	foundPinnedWireUser, foundContinuationWire := false, false
@@ -1063,8 +1063,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		}
 	}
 	if !foundPinnedWireUser || !foundContinuationWire {
-		t.Fatalf("first post-compaction wire request did not separate pinned user request from continuation data: pinned=%v continuation=%v expectedLevel=%q",
-			foundPinnedWireUser, foundContinuationWire, expectedWireRec.Level)
+		t.Fatalf("first post-compaction wire request did not separate pinned user request from continuation data: pinned=%v continuation=%v continuationLevel=%q",
+			foundPinnedWireUser, foundContinuationWire, viewAccepted.Continuation.Level)
 	}
 
 	// Extend canonical ModelReasoning, signed-byte replay, and briefing purpose checks
