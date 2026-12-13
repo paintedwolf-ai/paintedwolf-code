@@ -416,6 +416,7 @@ mod tests {
                 remaining -= count as u64;
             }
         });
+        #[cfg(unix)]
         let started = Instant::now();
         let response = transfer_client()
             .expect("scale client")
@@ -454,6 +455,7 @@ mod tests {
             std::fs::read_dir(&dir).expect("no temporary files").count(),
             2
         );
+        #[cfg(unix)]
         if let Ok(report) = std::env::var("PW_BACKUP_TRANSFER_REPORT") {
             let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
             assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) }, 0);
