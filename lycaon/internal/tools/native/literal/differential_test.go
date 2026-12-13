@@ -11,18 +11,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gnuref"
 )
 
 // referenceFamily names the compatibility target a host binary must be
 // before it can judge a form: GNU coreutils and diffutils for their
 // utilities, vim's xxd, and any canonical hexdump -C.
-var referenceFamily = map[string]testutil.ReferenceFamily{
-	"cat": testutil.GNUCoreutils, "head": testutil.GNUCoreutils, "tail": testutil.GNUCoreutils, "nl": testutil.GNUCoreutils,
-	"wc": testutil.GNUCoreutils, "ls": testutil.GNUCoreutils, "stat": testutil.GNUCoreutils, "base64": testutil.GNUCoreutils,
-	"sha1sum": testutil.GNUCoreutils, "sha256sum": testutil.GNUCoreutils, "sha512sum": testutil.GNUCoreutils, "md5sum": testutil.GNUCoreutils,
-	"diff": testutil.GNUDiffutils, "xxd": "xxd", "hexdump": "hexdump",
-	"od": testutil.GNUCoreutils, "du": testutil.GNUCoreutils, "cmp": testutil.GNUDiffutils, "strings": "GNU Binutils",
+var referenceFamily = map[string]gnuref.ReferenceFamily{
+	"cat": gnuref.GNUCoreutils, "head": gnuref.GNUCoreutils, "tail": gnuref.GNUCoreutils, "nl": gnuref.GNUCoreutils,
+	"wc": gnuref.GNUCoreutils, "ls": gnuref.GNUCoreutils, "stat": gnuref.GNUCoreutils, "base64": gnuref.GNUCoreutils,
+	"sha1sum": gnuref.GNUCoreutils, "sha256sum": gnuref.GNUCoreutils, "sha512sum": gnuref.GNUCoreutils, "md5sum": gnuref.GNUCoreutils,
+	"diff": gnuref.GNUDiffutils, "xxd": "xxd", "hexdump": "hexdump",
+	"od": gnuref.GNUCoreutils, "du": gnuref.GNUCoreutils, "cmp": gnuref.GNUDiffutils, "strings": "GNU Binutils",
 }
 
 // differentialCases are forms whose catalog contract is the reference's own
@@ -74,11 +74,11 @@ var differentialCases = []struct {
 func referenceBinary(ctx context.Context, name string) (string, bool) {
 	family := referenceFamily[name]
 	switch family {
-	case testutil.GNUCoreutils:
+	case gnuref.GNUCoreutils:
 		// Version 9 introduced the device major/minor directives.
-		return testutil.GNUReference(ctx, name, testutil.GNUCoreutils, "v9")
-	case testutil.GNUDiffutils, testutil.GNUFindutils, testutil.GNUSed:
-		return testutil.GNUReference(ctx, name, family, "v0")
+		return gnuref.GNUReference(ctx, name, gnuref.GNUCoreutils, "v9")
+	case gnuref.GNUDiffutils, gnuref.GNUFindutils, gnuref.GNUSed:
+		return gnuref.GNUReference(ctx, name, family, "v0")
 	}
 	for _, candidate := range []string{"g" + name, name} {
 		path, err := exec.LookPath(candidate)

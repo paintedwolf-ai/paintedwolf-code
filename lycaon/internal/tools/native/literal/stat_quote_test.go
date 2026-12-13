@@ -7,11 +7,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gnuref"
 )
 
 func TestStatQuotedNames(t *testing.T) {
 	h := formHarness(t)
-	reference, available := testutil.GNUReference(t.Context(), "stat", testutil.GNUCoreutils, "v9.12")
+	reference, available := gnuref.GNUReference(t.Context(), "stat", gnuref.GNUCoreutils, "v9.12")
 	if available {
 		t.Logf("checking stat name rendering against %s", reference)
 	}
