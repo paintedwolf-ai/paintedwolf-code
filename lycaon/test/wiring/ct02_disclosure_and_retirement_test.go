@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -41,6 +41,26 @@ func ct02ToolDefBytes(t *testing.T, req modelcall.CompletionRequest) int {
 	raw, err := json.Marshal(req.Tools)
 	testutil.FailErr(t, "marshal tool definitions", err)
 	return len(raw)
+}
+
+func ct02WriteProfileOverridePack(t *testing.T, packID, profileFile, profileYAML string) string {
+	t.Helper()
+	dir := t.TempDir()
+	extYAML := fmt.Sprintf(`manifest_version: 1
+id: %s
+name: CT02 Override Fixture
+version: 1.0.0
+compatibility:
+  extension_api: "^1.0.0"
+dependencies:
+  painted-wolf/platform:
+    version: "^1.0.0"
+`, packID)
+	testutil.FailErr(t, "write extension.yaml", os.WriteFile(filepath.Join(dir, "extension.yaml"), []byte(extYAML), 0o600))
+	profDir := filepath.Join(dir, "tools", "profiles")
+	testutil.FailErr(t, "mkdir tools/profiles", os.MkdirAll(profDir, 0o700))
+	testutil.FailErr(t, "write profile yaml", os.WriteFile(filepath.Join(profDir, profileFile), []byte(profileYAML), 0o600))
+	return dir
 }
 
 func ct02PromptAndWait(t *testing.T, h *Harness, sessionID, text string) {
@@ -113,6 +133,16 @@ func runCT02RetiredCodeRewriteRefused(t *testing.T) {
 	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "get transcript messages", err)
 	assertRejectedCall := func(callID string) string {
+		for i := len(reqs) - 1; i >= 0; i-- {
+			for _, m := range reqs[i].Messages {
+				if m.Role == wire.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == callID {
+					if m.ToolResult.Outcome != wire.ToolResultOutcomeRejected {
+						t.Fatalf("call %s outcome=%q, want rejected (body=%q)", callID, m.ToolResult.Outcome, m.Content)
+					}
+					return ct02ParseRejectCode(m.Content)
+				}
+			}
+		}
 		for _, m := range msgs {
 			if m.Role == wire.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == callID {
 				if m.ToolResult.Outcome != wire.ToolResultOutcomeRejected {
@@ -229,16 +259,23 @@ func runCT02CoordinatorResourcePromotion(t *testing.T) {
 				FollowUpText: "Background job launched with explicit deny.",
 			}},
 		}))
-		h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
+		denyPack := ct02WriteProfileOverridePack(t, "fixture/ct02-deny-cmd-out", "coordinator.yaml", `id: coordinator
+description: CT02 explicit deny command_output override
+command_effects: [read_only, mutation, external_exec, network_egress]
+tools:
+  command: sticky
+  command_output: sticky
+  command_stop: sticky
+  wait: sticky
+deny_tools:
+  - command_output
+wait_conditions: [process_done, watch_match, http_ready, port_ready]
+`)
+		h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop(), WithInstalledPack(denyPack))
 		h.Start(t)
 
 		dir := t.TempDir()
 		WriteTestProjectApprovalsAllowWrite(t, dir)
-		profDir := filepath.Join(dir, settingsoverlay.DirName(), "tools", "profiles")
-		testutil.FailErr(t, "mkdir profiles", os.MkdirAll(profDir, 0o755))
-		overlay := "id: coordinator\ndeny_tools:\n  - command_output\n"
-		testutil.FailErr(t, "write coordinator override", os.WriteFile(filepath.Join(profDir, "coordinator.yaml"), []byte(overlay), 0o600))
-
 		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 		testutil.FailErr(t, "create session", err)
 		ct02PromptAndWait(t, h, sess.ID, "start background job denied")
@@ -258,16 +295,25 @@ func runCT02LegacyDenyToolsCompat(t *testing.T) {
 			FollowUpText: "Legacy deny profile loaded.",
 		}},
 	}))
-	h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
+	legacyPack := ct02WriteProfileOverridePack(t, "fixture/ct02-legacy-deny", "coordinator.yaml", `id: coordinator
+description: CT02 legacy deny_tools override
+command_effects: [read_only, mutation, external_exec, network_egress]
+tools:
+  command: sticky
+  wait: sticky
+deny_tools:
+  - write
+  - edit
+  - replace_lines
+  - code_rewrite
+  - jq_edit
+wait_conditions: [process_done, watch_match, http_ready, port_ready]
+`)
+	h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop(), WithInstalledPack(legacyPack))
 	h.Start(t)
 
 	dir := t.TempDir()
 	WriteTestProjectApprovalsAllowWrite(t, dir)
-	profDir := filepath.Join(dir, settingsoverlay.DirName(), "tools", "profiles")
-	testutil.FailErr(t, "mkdir profiles", os.MkdirAll(profDir, 0o755))
-	legacyDeny := "id: coordinator\ndeny_tools:\n  - write\n  - edit\n  - replace_lines\n  - code_rewrite\n  - jq_edit\n"
-	testutil.FailErr(t, "write legacy deny profile", os.WriteFile(filepath.Join(profDir, "coordinator.yaml"), []byte(legacyDeny), 0o600))
-
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session", err)
 	ct02PromptAndWait(t, h, sess.ID, "check legacy deny_tools")
