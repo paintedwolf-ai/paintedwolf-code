@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 // ReaderScalarKey is a typed identifier for one scalar Reader fact declared in reader-facts.yaml.
@@ -481,6 +482,7 @@ func checkReaderRolesCovered(kind ReaderBindingKind, name string, regs []ReaderB
 type ReaderPublisher struct {
 	set           *ReaderBindingSet
 	role          string
+	offeredTools  map[string]bool
 	scalars       map[string]any
 	scalarPresent map[string]bool
 	scalarAuth    map[string]ReaderFactAuthority
@@ -488,6 +490,20 @@ type ReaderPublisher struct {
 	families      map[string]map[string]any
 	familyAuth    map[string]map[string]ReaderFactAuthority
 	familySource  map[string]map[string]string
+}
+
+func (p *ReaderPublisher) allowOfferedTools(offered map[string]bool) {
+	if p == nil || len(offered) == 0 {
+		return
+	}
+	if p.offeredTools == nil {
+		p.offeredTools = make(map[string]bool, len(offered))
+	}
+	for name, ok := range offered {
+		if ok && toolschema.ValidToolName(name) {
+			p.offeredTools[name] = true
+		}
+	}
 }
 
 // NewPublisher creates a request-scoped publisher for role (coordinator or worker).
@@ -591,7 +607,7 @@ func (p *ReaderPublisher) publishFamilyMemberValue(pattern, member string, value
 	if member == "" {
 		return fmt.Errorf("reader family %s: empty member name", pattern)
 	}
-	if !p.set.memberInDomain(spec, member) {
+	if !p.memberInDomain(spec, member) {
 		return fmt.Errorf("reader family %s: member %q is outside effective %s domain", pattern, member, spec.Over)
 	}
 	if !matchesReaderType(reg.Type, value) {
@@ -641,6 +657,13 @@ func (p *ReaderPublisher) selectFamily(pattern string) (ReaderBindingRegistratio
 		}
 	}
 	return ReaderBindingRegistration{}, fmt.Errorf("reader family %s: not applicable to role %q", pattern, p.role)
+}
+
+func (p *ReaderPublisher) memberInDomain(spec ReaderFactFamilySpec, member string) bool {
+	if p.set.memberInDomain(spec, member) {
+		return true
+	}
+	return spec.Over == "tools" && spec.Prefix != "receipt_kind" && p.offeredTools[member]
 }
 
 func (s *ReaderBindingSet) memberInDomain(spec ReaderFactFamilySpec, member string) bool {

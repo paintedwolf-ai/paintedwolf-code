@@ -45,12 +45,14 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 	vocab := testReaderVocab(t)
 
 	t.Run("closed_contract_accepts_complete_vocab", func(t *testing.T) {
+		t.Parallel()
 		if _, err := AssembleReaderBindings(vocab, completeTestReaderRegs(), ReaderAssemblyOptions{RequireComplete: true}); err != nil {
 			t.Fatalf("complete reader bindings failed: %v", err)
 		}
 	})
 
 	t.Run("rejects_missing_scalar_in_closed_mode", func(t *testing.T) {
+		t.Parallel()
 		regs := completeTestReaderRegs()[1:] // omits web_search_enabled
 		_, err := AssembleReaderBindings(vocab, regs, ReaderAssemblyOptions{RequireComplete: true})
 		if err == nil || !strings.Contains(err.Error(), "missing binding") || !strings.Contains(err.Error(), "web_search_enabled") {
@@ -59,6 +61,7 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 	})
 
 	t.Run("rejects_uncovered_role", func(t *testing.T) {
+		t.Parallel()
 		regs := completeTestReaderRegs()
 		regs[0].Applicability = ReaderApplicability{Roles: []string{ReaderRoleCoordinator}}
 		_, err := AssembleReaderBindings(vocab, regs, ReaderAssemblyOptions{RequireComplete: true})
@@ -68,6 +71,7 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 	})
 
 	t.Run("rejects_duplicate_or_overlapping_roles", func(t *testing.T) {
+		t.Parallel()
 		regs := completeTestReaderRegs()
 		dup := regs[0]
 		dup.Source.Symbol = "test.reader.duplicate"
@@ -79,6 +83,7 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 	})
 
 	t.Run("rejects_extra_undeclared_scalar_and_family", func(t *testing.T) {
+		t.Parallel()
 		extra := NewReaderScalarBinding(ReaderScalarKey[bool]{Name: "undeclared_flag", Type: "bool"},
 			ReaderFactSource{Symbol: "test.extra", Kind: ReaderSourceSession},
 			ReaderApplicability{AllRoles: true}, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession)
@@ -97,6 +102,7 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 	})
 
 	t.Run("rejects_type_and_domain_mismatches", func(t *testing.T) {
+		t.Parallel()
 		badType := NewReaderScalarBinding(ReaderScalarKey[string]{Name: "web_search_enabled", Type: "string"},
 			ReaderFactSource{Symbol: "test.bad_type", Kind: ReaderSourceSession},
 			ReaderApplicability{AllRoles: true}, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession)
@@ -115,6 +121,7 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 	})
 
 	t.Run("rejects_wrong_context_impersonation_and_out_of_domain_family_member", func(t *testing.T) {
+		t.Parallel()
 		workerOnly := NewReaderScalarBinding(ReaderFactHasGit,
 			ReaderFactSource{Symbol: "test.worker_only", Kind: ReaderSourceSession},
 			ReaderApplicability{Roles: []string{ReaderRoleWorker}}, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession)
