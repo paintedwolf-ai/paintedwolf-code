@@ -528,6 +528,7 @@ func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedg
 		Admits:        admits,
 		AdmitsDir:     admitsDir,
 		Limit:         0,
+		RowBudget:     ledger.reserveHeld,
 	}
 
 	// Push down exact/prefix lookup safely to the ordered declaration index.
