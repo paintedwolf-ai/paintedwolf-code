@@ -50,15 +50,11 @@ func TestBedrockRecallProjectionRoundTrip(t *testing.T) {
 	testutil.FailErr(t, "validate against bedrock schema", tools.ValidateToolArgs(wireSchema, args))
 	testutil.FailErr(t, "validate against host schema", tools.ValidateToolArgs(meta.ArgsSchema, args))
 
-	// Duplicate keys in a raw Smithy document must be rejected before lossy map decode.
-	rawDup := document.NewLazyDocument(json.RawMessage(`{"record":{"view":"source.history","params":{"mode":"lines","mode":"diff"}}}`))
-	dupArgs, malformed := decodeDocumentArgs(rawDup)
-	if !malformed || dupArgs != nil {
-		t.Fatalf("bedrock accepted duplicate keys: args=%v malformed=%v", dupArgs, malformed)
-	}
-
-	// Reserialized Smithy SDK documents are decoded as plain maps (not wrapped
-	// as original wire bytes), leaving host normalized bounds enforcement intact.
+	// AWS Smithy SDK document.NewLazyDocument encodes Go maps (it does not
+	// preserve raw wire JSON bytes or duplicate keys). Verify that a valid SDK
+	// document decodes cleanly as a plain map[string]any (not RawSizedJSONObject),
+	// leaving host normalized bounds enforcement intact while decodeDocumentArgs
+	// still delegates raw JSON bytes to providerwire.DecodeUniqueJSONObject.
 	validDoc := document.NewLazyDocument(map[string]any{
 		"record": map[string]any{
 			"view":   "source.history",
