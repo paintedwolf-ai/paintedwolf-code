@@ -123,7 +123,7 @@ func TestToolhostFzfPerInvocationDefaultsAndConcurrentIsolation(t *testing.T) {
 	wg.Wait()
 	close(errCh)
 	for err := range errCh {
-		t.Fatal(err)
+		testutil.FailErr(t, "concurrent fzf worker", err)
 	}
 }
 
