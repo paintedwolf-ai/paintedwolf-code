@@ -254,8 +254,17 @@ func TestDeclarationsRootDetachBeforePublishAbortsPublication(t *testing.T) {
 	writeDeclFile(t, rootDir, "detach.go", "DECL function DetachedSym\n")
 	store, err := cat.Trees.declarationStoreFor("p1", root)
 	testutil.FailErr(t, "store", err)
+	detachDone := make(chan error, 1)
+	var detachStarted atomic.Bool
 	store.beforePublish = func(paths []string) {
-		_ = cat.Trees.ReleaseTreeRoot(context.Background(), rootDir)
+		if detachStarted.CompareAndSwap(false, true) {
+			go func() {
+				detachDone <- cat.Trees.ReleaseTreeRoot(context.Background(), rootDir)
+			}()
+			testutil.WaitFor(t, "concurrent root detach marks declaration store retired", func() bool {
+				return store.isRetired()
+			})
+		}
 	}
 
 	_, err = cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
@@ -263,6 +272,10 @@ func TestDeclarationsRootDetachBeforePublishAbortsPublication(t *testing.T) {
 	})
 	if !errors.Is(err, pagedview.ErrExpired) {
 		t.Fatalf("err = %v, want pagedview.ErrExpired after root detach", err)
+	}
+	testutil.FailErr(t, "join concurrent root detach", <-detachDone)
+	if _, statErr := os.Stat(store.file); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected detached declaration DB file removed, statErr=%v", statErr)
 	}
 }
 
