@@ -443,16 +443,17 @@ func TestHostFactParsedEvidenceNotTextual(t *testing.T) {
 		loader, err := oar.NewLoader(filepath.Join(contractcheck.RepoRoot(t), "schemas"))
 		contractcheck.FailErr(t, "new OAR loader", err)
 		rawRule, err := json.Marshal(map[string]any{
-			"spec_version": "1.0",
-			"id":           "TEXT_PROSE_NOT_CONSUMER_RULE",
-			"namespace":    "test.hostfacts",
-			"kind":         "policy",
-			"on":           oar.AnchorToolRejected,
-			"selector":     map[string]any{},
-			"effect":       "block",
-			"when":         `paintedwolf.review_reason == "active"`,
-			"what":         "Mentions paintedwolf.review_expected_call only in prose, not in when:",
-			"cause":        "Documentation text mentioning paintedwolf.review_terminal_value is not a parsed reference.",
+			"spec_version":   "1.0",
+			"id":             "TEXT_PROSE_NOT_CONSUMER_RULE",
+			"namespace":      "test.hostfacts",
+			"kind":           "policy",
+			"on":             oar.AnchorToolRejected,
+			"selector":       map[string]any{},
+			"requires_facts": []string{"paintedwolf.review_reason"},
+			"effect":         "block",
+			"when":           `paintedwolf.review_reason == "active"`,
+			"what":           "Mentions paintedwolf.review_expected_call only in prose, not in when:",
+			"cause":          "Documentation text mentioning paintedwolf.review_terminal_value is not a parsed reference.",
 		})
 		contractcheck.FailErr(t, "marshal rule JSON", err)
 		rule, err := loader.LoadRuleJSON(rawRule)
