@@ -110,8 +110,18 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	// progress.Store and verification_summary must remain consistent and unverified/failed (never verified).
 	snapFinal, err := store.Snapshot(t.Context(), f.Session)
 	testutil.FailErr(t, "snapshot after AfterJobs", err)
-	if snapFinal.Rows[0].Verification.Decision.Status == "verified" {
-		t.Fatalf("launcher exit 0 erroneously certified objective despite & child exit 7: %+v", snapFinal.Rows[0].Verification)
+	var objRow *progress.Row
+	for i := range snapFinal.Rows {
+		if snapFinal.Rows[i].ID == objID {
+			objRow = &snapFinal.Rows[i]
+			break
+		}
+	}
+	if objRow == nil || objRow.Verification == nil {
+		t.Fatalf("objective %s missing from progress snapshot: %+v", objID, snapFinal.Rows)
+	}
+	if objRow.Verification.Decision.Status == "verified" {
+		t.Fatalf("launcher exit 0 erroneously certified objective despite & child exit 7: %+v", objRow.Verification)
 	}
 	finalSummary := verification.BuildVerificationSummary(verification.SummaryInput{
 		Objectives:        snapFinal.Rows,
