@@ -1,12 +1,15 @@
 package command_test
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -37,47 +40,118 @@ func TestAskNativeGitInspectionZeroFallbackAndUnchangedRepo(t *testing.T) {
 	runGitCLI(t, bin, f.Dir, "add", "--", "MixedCase/Conflict File.txt", "-dash.txt")
 	runGitCLI(t, bin, f.Dir, "commit", "-q", "-m", "Main ALPHA Beta")
 
-	// Create a real conflict without failing the test (merge returns 1).
-	if err := runGitAllowConflict(bin, f.Dir, "merge", "side"); err != nil {
-		testutil.FailErr(t, "merge conflict setup", err)
+	// Trigger a real merge conflict and assert the conflict exit status (1).
+	runGitExpectConflict(t, bin, f.Dir, "merge", "side")
+
+	// Snapshot both worktree files and .git (including index) before running Ask inspection.
+	repoBefore := snapshotTreeBytes(t, f.Dir)
+	wantScratch := fspath.CanonicalPath(f.ScratchDir)
+
+	stages := []struct {
+		name    string
+		program string
+		oracle  []string
+	}{
+		{
+			name:    "log-ignore-case-all-match-date-short",
+			program: `git log -i --grep=alpha --grep=beta --all-match --date=short --format=%ad:%s -n 1`,
+			oracle:  []string{"log", "-i", "--grep=alpha", "--grep=beta", "--all-match", "--date=short", "--format=%ad:%s", "-n", "1"},
+		},
+		{
+			name:    "log-fixed-strings",
+			program: `git log -F --grep='[Core]+' --oneline`,
+			oracle:  []string{"log", "-F", "--grep=[Core]+", "--oneline"},
+		},
+		{
+			name:    "log-extended-regexp-leading-dash-pathspec",
+			program: `git log -E --grep='Main|Init' --oneline -- -dash.txt`,
+			oracle:  []string{"log", "-E", "--grep=Main|Init", "--oneline", "--", "-dash.txt"},
+		},
+		{
+			name:    "diff-filter-unmerged",
+			program: `git diff --diff-filter=U --name-only`,
+			oracle:  []string{"diff", "--diff-filter=U", "--name-only"},
+		},
+		{
+			name:    "diff-filter-exclude-unmerged-empty",
+			program: `git diff --diff-filter=u --name-only`,
+			oracle:  []string{"diff", "--diff-filter=u", "--name-only"},
+		},
+		{
+			name:    "ls-files-unmerged-leading-dash",
+			program: `git ls-files -u -- -dash.txt`,
+			oracle:  []string{"ls-files", "-u", "--", "-dash.txt"},
+		},
+		{
+			name:    "ls-files-unmerged-nul-mixed-case",
+			program: `git ls-files -u -z -- "MixedCase/Conflict File.txt"`,
+			oracle:  []string{"ls-files", "-u", "-z", "--", "MixedCase/Conflict File.txt"},
+		},
+		{
+			name:    "status-porcelain-v2-leading-dash",
+			program: `git status --porcelain=v2 -- -dash.txt`,
+			oracle:  []string{"status", "--porcelain=v2", "--", "-dash.txt"},
+		},
+		{
+			name:    "show-stage-1-leading-dash",
+			program: `git show :1:-dash.txt`,
+			oracle:  []string{"show", ":1:-dash.txt"},
+		},
+		{
+			name:    "show-stage-2-leading-dash",
+			program: `git show :2:-dash.txt`,
+			oracle:  []string{"show", ":2:-dash.txt"},
+		},
+		{
+			name:    "show-stage-3-leading-dash",
+			program: `git show :3:-dash.txt`,
+			oracle:  []string{"show", ":3:-dash.txt"},
+		},
 	}
 
-	gitDirBefore := snapshotTreeBytes(t, filepath.Join(f.Dir, ".git"))
-	f.resetLaunches()
+	for _, stage := range stages {
+		t.Run(stage.name, func(t *testing.T) {
+			f.resetLaunches()
+			raw, err := f.Call(t, t.Context(), stage.program)
+			testutil.FailErr(t, "ask "+stage.name, err)
+			out := decodeOutcome(t, raw)
 
-	program := strings.Join([]string{
-		`git log -i --grep=alpha --grep=beta --all-match --date=short --format=%ad:%s -n 1`,
-		`git log -F --grep='[Core]+' --oneline`,
-		`git log -E --grep='Main|Init' --oneline -- -dash.txt`,
-		`git diff --diff-filter=U --name-only`,
-		`git ls-files -u -- -dash.txt`,
-		`git status --porcelain=v2 -- -dash.txt`,
-		`git show :1:-dash.txt`,
-		`git show :2:-dash.txt`,
-		`git show :3:-dash.txt`,
-	}, "; ")
+			wantStdout, wantStderr, wantStatus := runGitOracle(t, bin, f.Dir, stage.oracle...)
+			if out.Refusal != nil || out.Status != wantStatus {
+				t.Fatalf("%s: outcome status=%d refusal=%+v, want status=%d", stage.name, out.Status, out.Refusal, wantStatus)
+			}
+			if out.Stdout != wantStdout || out.Stderr != wantStderr {
+				t.Fatalf("%s:\nstdout=%q\nwant  =%q\nstderr=%q\nwant  =%q", stage.name, out.Stdout, wantStdout, out.Stderr, wantStderr)
+			}
+			if out.ExecutedChildren != 1 || out.NativeGaps != 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || len(out.NonzeroExecutions) != 0 {
+				t.Fatalf("%s: unexpected execution summary children=%d native_gaps=%d completed_effects=%d uncertain_effects=%d nonzero=%+v",
+					stage.name, out.ExecutedChildren, out.NativeGaps, out.CompletedEffects, out.UncertainEffects, out.NonzeroExecutions)
+			}
 
-	raw, err := f.Call(t, t.Context(), program)
-	testutil.FailErr(t, "ask native git inspection", err)
-	out := decodeOutcome(t, raw)
-	if out.Status != 0 || out.Refusal != nil {
-		t.Fatalf("ask inspection outcome = %+v", out)
+			launches := f.recordedLaunches()
+			if len(launches) != 1 {
+				t.Fatalf("%s: expected exactly 1 native confined Git launch, got %d", stage.name, len(launches))
+			}
+			conf := launches[0].Confinement
+			if conf == nil {
+				t.Fatalf("%s: launch missing confinement", stage.name)
+			}
+			if conf.Network != confine.NetworkProxyOnly || len(conf.DirectIPPermits) != 0 || conf.SocksProxyEnv {
+				t.Fatalf("%s: unexpected network confinement: network=%v directIP=%v socks=%t", stage.name, conf.Network, conf.DirectIPPermits, conf.SocksProxyEnv)
+			}
+			if len(conf.GrantedWriteRoots) != 0 || len(conf.Roots) != 0 || fspath.CanonicalPath(conf.Workspaces.SessionScratch) != wantScratch {
+				t.Fatalf("%s: write roots = %v (granted=%v) scratch=%q, want only scratch %q", stage.name, conf.Roots, conf.GrantedWriteRoots, conf.Workspaces.SessionScratch, wantScratch)
+			}
+		})
 	}
-	for _, want := range []string{"Main ALPHA Beta", "Init [Core]+ Alpha", "-dash.txt", "dash base", "dash main", "dash side"} {
-		if !strings.Contains(out.Stdout, want) {
-			t.Fatalf("stdout missing %q:\n%s", want, out.Stdout)
-		}
-	}
 
-	gitDirAfter := snapshotTreeBytes(t, filepath.Join(f.Dir, ".git"))
-	assertTreeSnapshotEqual(t, ".git directory and index", gitDirBefore, gitDirAfter)
-
-	if len(f.recordedLaunches()) == 0 {
-		t.Fatal("expected native confined Git launches, got none")
-	}
+	// Verify both the worktree files and .git/index are byte-for-byte unchanged.
+	repoAfter := snapshotTreeBytes(t, f.Dir)
+	assertTreeSnapshotEqual(t, "worktree and .git repository", repoBefore, repoAfter)
 }
 
-func runGitAllowConflict(bin, dir string, args ...string) error {
+func runGitExpectConflict(t *testing.T, bin, dir string, args ...string) {
+	t.Helper()
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(),
@@ -88,11 +162,32 @@ func runGitAllowConflict(bin, dir string, args ...string) error {
 		"GIT_COMMITTER_NAME=Tester",
 		"GIT_COMMITTER_EMAIL=tester@example.test",
 	)
-	if err := cmd.Run(); err != nil {
-		if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 {
-			return nil
-		}
-		return err
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("git %v: expected merge conflict exit 1, got err=%v output=%s", args, err, out)
 	}
-	return nil
+}
+
+func runGitOracle(t *testing.T, bin, dir string, args ...string) (string, string, int) {
+	t.Helper()
+	cmd := exec.Command(bin, append([]string{"-c", "color.ui=false"}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_PAGER=cat",
+		"GIT_OPTIONAL_LOCKS=0",
+	)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	status := 0
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		status = exit.ExitCode()
+	} else if err != nil {
+		testutil.FailErr(t, "run bundled git oracle", err)
+	}
+	return stdout.String(), stderr.String(), status
 }

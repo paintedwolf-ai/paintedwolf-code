@@ -320,12 +320,15 @@ func TestInspectionCatalogDeclaresNewFormsAndPorcelainVersions(t *testing.T) {
 		byName[spec.Name] = spec
 	}
 
-	hasForm := func(name string, spelling string) (toolcontract.OptionForm, bool) {
+	hasForm := func(name, scope, spelling string) (toolcontract.OptionForm, bool) {
 		spec, ok := byName[name]
 		if !ok {
 			return toolcontract.OptionForm{}, false
 		}
 		for _, f := range spec.Forms {
+			if f.Scope != scope {
+				continue
+			}
 			for _, s := range f.Spellings {
 				if s == spelling {
 					return f, true
@@ -336,38 +339,38 @@ func TestInspectionCatalogDeclaresNewFormsAndPorcelainVersions(t *testing.T) {
 	}
 
 	for _, want := range []struct {
-		cmd, spelling, consumption string
-		arity                      int
+		cmd, scope, spelling, consumption string
+		arity                             int
 	}{
-		{"git log", "-i", "fixed", 0},
-		{"git log", "--regexp-ignore-case", "fixed", 0},
-		{"git log", "--all-match", "fixed", 0},
-		{"git log", "-F", "fixed", 0},
-		{"git log", "--fixed-strings", "fixed", 0},
-		{"git log", "-E", "fixed", 0},
-		{"git log", "--extended-regexp", "fixed", 0},
-		{"git log", "--date", "fixed", 1},
-		{"git diff", "--diff-filter", "fixed", 1},
-		{"git diff", "-M", "optional-attached-value", -1},
-		{"git diff", "--find-renames", "optional-attached-value", -1},
-		{"git diff", "-C", "optional-attached-value", -1},
-		{"git diff", "--find-copies", "optional-attached-value", -1},
-		{"git diff", "--find-copies-harder", "fixed", 0},
-		{"git ls-files", "-u", "fixed", 0},
-		{"git ls-files", "--unmerged", "fixed", 0},
-		{"git status", "--porcelain", "optional-attached-value", -1},
+		{"git log", "subcommand", "-i", "fixed", 0},
+		{"git log", "subcommand", "--regexp-ignore-case", "fixed", 0},
+		{"git log", "subcommand", "--all-match", "fixed", 0},
+		{"git log", "subcommand", "-F", "fixed", 0},
+		{"git log", "subcommand", "--fixed-strings", "fixed", 0},
+		{"git log", "subcommand", "-E", "fixed", 0},
+		{"git log", "subcommand", "--extended-regexp", "fixed", 0},
+		{"git log", "subcommand", "--date", "fixed", 1},
+		{"git diff", "subcommand", "--diff-filter", "fixed", 1},
+		{"git diff", "subcommand", "-M", "optional-attached-value", -1},
+		{"git diff", "subcommand", "--find-renames", "optional-attached-value", -1},
+		{"git diff", "subcommand", "-C", "optional-attached-value", -1},
+		{"git diff", "subcommand", "--find-copies", "optional-attached-value", -1},
+		{"git diff", "subcommand", "--find-copies-harder", "fixed", 0},
+		{"git ls-files", "subcommand", "-u", "fixed", 0},
+		{"git ls-files", "subcommand", "--unmerged", "fixed", 0},
+		{"git status", "subcommand", "--porcelain", "optional-attached-value", -1},
 	} {
-		form, ok := hasForm(want.cmd, want.spelling)
+		form, ok := hasForm(want.cmd, want.scope, want.spelling)
 		if !ok {
-			t.Fatalf("%s missing declared option %s", want.cmd, want.spelling)
+			t.Fatalf("%s missing declared %s option %s", want.cmd, want.scope, want.spelling)
 		}
 		if form.Arity != want.arity || form.Consumption != want.consumption {
-			t.Fatalf("%s %s = arity:%d consumption:%q, want arity:%d consumption:%q",
-				want.cmd, want.spelling, form.Arity, form.Consumption, want.arity, want.consumption)
+			t.Fatalf("%s %s (%s) = arity:%d consumption:%q, want arity:%d consumption:%q",
+				want.cmd, want.spelling, want.scope, form.Arity, form.Consumption, want.arity, want.consumption)
 		}
 	}
 
-	porcelain, ok := hasForm("git status", "--porcelain")
+	porcelain, ok := hasForm("git status", "subcommand", "--porcelain")
 	if !ok || porcelain.ValueRole != "v1|v2" {
 		t.Fatalf("git status --porcelain value_role = %q, want v1|v2", porcelain.ValueRole)
 	}
