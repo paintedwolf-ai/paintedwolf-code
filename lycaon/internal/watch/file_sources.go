@@ -6,8 +6,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -83,8 +85,8 @@ func (m *manifestStore) removeWatch(watchID string) {
 	m.mu.Unlock()
 }
 
-func fileLedgerOrdCursorKey() string {
-	return "file:ledger_ord"
+func fileLedgerOrdCursorKey(index int) string {
+	return fmt.Sprintf("file:ledger_ord:%d", index)
 }
 
 func fileManifestCursorKey(altIdx int) string {
@@ -103,7 +105,11 @@ func initFileAndGitBaselines(ctx context.Context, s *Store, req *RegisterRequest
 		if err != nil {
 			return nil, nil, false, err
 		}
-		req.Cursors[fileLedgerOrdCursorKey()] = strconv.FormatInt(maxOrd, 10)
+		for i, c := range req.Conditions {
+			if c.Kind == "file_change" {
+				req.Cursors[fileLedgerOrdCursorKey(i)] = strconv.FormatInt(maxOrd, 10)
+			}
+		}
 	}
 
 	manifests := map[int]map[string]string{}
@@ -111,6 +117,7 @@ func initFileAndGitBaselines(ctx context.Context, s *Store, req *RegisterRequest
 	for altIdx, cond := range req.Conditions {
 		switch cond.Kind {
 		case "git_ref":
+			seedObservation(req.Cursors, altIdx)
 			grant, ok := boundWatchRoot(req.Authority, cond.Root)
 			if !ok || grant.Path == "" {
 				return nil, nil, false, invalidField(fmt.Sprintf("conditions.%d.root", altIdx), "watch root is unavailable")
@@ -121,6 +128,7 @@ func initFileAndGitBaselines(ctx context.Context, s *Store, req *RegisterRequest
 			}
 			req.Cursors[gitRefCursorKey(altIdx)] = formatGitRefState(oid, exists)
 		case "file_change":
+			seedObservation(req.Cursors, altIdx)
 			rootCount++
 			if rootCount > MaxReconcileRoots {
 				gap := &MatchInput{
@@ -194,19 +202,17 @@ func decodePersistedManifest(raw string) (snap map[string]string, digestOnly str
 }
 
 type ledgerEffectRow struct {
-	EffectID   string
-	Ordinal    int64
-	RootID     string
-	Path       string
-	FromPath   string
-	Op         string
-	AfterSHA   string
-	Origin     string
-	Cause      string
-	SessionID  string
-	JobID      string
-	ActorClass string
-	IsOwn      bool
+	BranchID, FromRootID string
+	EffectID             string
+	Ordinal              int64
+	RootID               string
+	Path                 string
+	FromPath             string
+	Op                   string
+	AfterSHA             string
+	Cause                string
+	ActorClass           string
+	IsOwn                bool
 }
 
 func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registration, altIdx int, cond awaitstore.Condition) (bool, error) {
@@ -218,12 +224,17 @@ func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registrat
 		return true, markSourceWatchUnavailable(s, ctx, reg)
 	}
 
-	prevSnap, hasInMem := s.manifests.get(reg.WatchID, altIdx)
-	var prevDigestOnly string
-	if !hasInMem {
-		prevSnap, prevDigestOnly = decodePersistedManifest(reg.Cursors[fileManifestCursorKey(altIdx)])
+	persisted := reg.Cursors[fileManifestCursorKey(altIdx)]
+	prevSnap, digest := decodePersistedManifest(persisted)
+	if digest != "" {
+		if snap, ok := s.manifests.get(reg.WatchID, altIdx); ok && encodePersistedManifest(snap) == persisted {
+			prevSnap = snap
+		}
 	}
-
+	through, err := currentProjectLedgerOrdinal(s, ctx, reg.Owner.ProjectID)
+	if err != nil {
+		return false, err
+	}
 	curSnap, exceeded, gapReason, err := scanBoundedManifest(grant.Path, cond.Path, cond.Glob)
 	if err != nil {
 		return true, markSourceWatchUnavailable(s, ctx, reg)
@@ -232,183 +243,114 @@ func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registrat
 		return true, err
 	}
 	if exceeded {
-		if reg.Owner.Kind != OwnerPerson {
-			_, _, _ = s.RecordMatch(ctx, reg.WatchID, MatchInput{
-				SourceKind:   "file_change",
-				OccurrenceID: fmt.Sprintf("file_gap:%d:%s", altIdx, gapReason),
-				Outcome:      "coverage_exceeded",
-				Evidence: map[string]any{
-					"kind": "file_change",
-					"root": cond.Root,
-					"path": cond.Path,
-					"gap":  gapReason,
-				},
-			}, nil)
-		}
-		return true, markSourceWatchUnavailable(s, ctx, reg)
+		return sourceCoverageGap(ctx, s, reg, altIdx, cond, gapReason)
 	}
-
-	lastOrd, _ := strconv.ParseInt(reg.Cursors[fileLedgerOrdCursorKey()], 10, 64)
-	effects, maxOrd, err := queryNewLedgerEffects(s, ctx, reg.WatchID, reg.Owner, grant, lastOrd)
+	last, err := strconv.ParseInt(reg.Cursors[fileLedgerOrdCursorKey(altIdx)], 10, 64)
 	if err != nil {
 		return false, err
 	}
-
-	if prevSnap == nil && prevDigestOnly != "" {
-		curEncoded := encodePersistedManifest(curSnap)
-		s.manifests.set(reg.WatchID, altIdx, curSnap)
-		if curEncoded != "digest:"+prevDigestOnly && len(effects) == 0 {
-			return emitSourceWatchMatch(s, ctx, reg, MatchInput{
-				SourceKind:   "file_change",
-				OccurrenceID: fmt.Sprintf("file_resync:%d:%s", altIdx, curEncoded),
-				Outcome:      "resync",
-				Evidence: map[string]any{
-					"kind":        "file_change",
-					"root":        cond.Root,
-					"path":        cond.Path,
-					"resync":      true,
-					"actor_class": "unattributed",
-				},
-			}, map[string]string{
-				fileManifestCursorKey(altIdx): curEncoded,
-				fileLedgerOrdCursorKey():      strconv.FormatInt(maxOrd, 10),
-			})
-		}
+	effects, err := queryNewLedgerEffects(s, ctx, reg.WatchID, reg.Owner, grant, cond, last, through)
+	if errors.Is(err, errLedgerCoverage) {
+		return sourceCoverageGap(ctx, s, reg, altIdx, cond, "ledger_budget_exceeded")
 	}
-	if prevSnap == nil {
-		s.manifests.set(reg.WatchID, altIdx, curSnap)
-		_ = updateWatchCursor(s, ctx, reg.WatchID, fileManifestCursorKey(altIdx), encodePersistedManifest(curSnap))
-		return false, nil
+	if err != nil {
+		return false, err
 	}
-
-	return recordFileChangeEffectsAndDiffs(s, ctx, fileChangeReconcileInput{
-		reg:      reg,
-		altIdx:   altIdx,
-		cond:     cond,
-		grant:    grant,
-		prevSnap: prevSnap,
-		curSnap:  curSnap,
-		effects:  effects,
-		lastOrd:  lastOrd,
-		maxOrd:   maxOrd,
-	})
-}
-
-type fileChangeReconcileInput struct {
-	reg      Registration
-	altIdx   int
-	cond     awaitstore.Condition
-	grant    WatchRootGrant
-	prevSnap map[string]string
-	curSnap  map[string]string
-	effects  []ledgerEffectRow
-	lastOrd  int64
-	maxOrd   int64
-}
-
-func recordFileChangeEffectsAndDiffs(s *Store, ctx context.Context, in fileChangeReconcileInput) (bool, error) {
-	coveredPaths := map[string]bool{}
-	matchedAny := false
-	curEncoded := encodePersistedManifest(in.curSnap)
-
-	for _, eff := range in.effects {
-		matchesPath := selectorMatchesRelPath(eff.Path, in.cond.Path, in.cond.Glob)
-		matchesFrom := eff.FromPath != "" && selectorMatchesRelPath(eff.FromPath, in.cond.Path, in.cond.Glob)
-		if !matchesPath && !matchesFrom {
-			continue
+	sample := beginSample(reg, altIdx)
+	matched := false
+	for _, effect := range effects {
+		var input *MatchInput
+		if !effect.IsOwn || cond.IncludeOwn {
+			evidence := map[string]any{"kind": "file_change", "root": cond.Root, "path": effect.Path, "op": effect.Op, "effect_id": effect.EffectID, "actor_class": effect.ActorClass}
+			if effect.FromPath != "" {
+				evidence["from_path"] = effect.FromPath
+			}
+			input = &MatchInput{SourceKind: "file_change", OccurrenceID: "file_effect:" + effect.EffectID, Outcome: "satisfied", Evidence: evidence}
 		}
-		coveredPaths[eff.Path] = true
-		if eff.FromPath != "" {
-			coveredPaths[eff.FromPath] = true
+		updates := map[string]string{fileLedgerOrdCursorKey(altIdx): strconv.FormatInt(effect.Ordinal, 10)}
+		if prevSnap != nil {
+			applyLedgerEffect(prevSnap, effect)
+			updates[fileManifestCursorKey(altIdx)] = encodePersistedManifest(prevSnap)
 		}
-		if !in.cond.IncludeOwn && eff.IsOwn {
-			continue
+		changed, err := sample.commit(ctx, s, input, updates)
+		if err != nil {
+			return matched, err
 		}
-		ev := map[string]any{
-			"kind":        "file_change",
-			"root":        in.cond.Root,
-			"path":        eff.Path,
-			"op":          eff.Op,
-			"effect_id":   eff.EffectID,
-			"actor_class": eff.ActorClass,
+		if !changed && input != nil {
+			// A rename can already have been presented by its other selector.
+			changed, err = sample.advance(ctx, s, updates)
+			if changed {
+				maps.Copy(sample.reg.Cursors, updates)
+			}
+			input = nil
 		}
-		if eff.FromPath != "" {
-			ev["from_path"] = eff.FromPath
+		if err != nil || !changed {
+			return matched, err
 		}
-		ok, rErr := emitSourceWatchMatch(s, ctx, in.reg, MatchInput{
-			SourceKind:   "file_change",
-			OccurrenceID: "file_effect:" + eff.EffectID,
-			Outcome:      "satisfied",
-			Evidence:     ev,
-		}, map[string]string{
-			fileLedgerOrdCursorKey():         strconv.FormatInt(eff.Ordinal, 10),
-			fileManifestCursorKey(in.altIdx): curEncoded,
-		})
-		if rErr != nil {
-			return matchedAny, rErr
-		}
-		if ok {
-			matchedAny = true
-			if !in.reg.Lifecycle.Repeat && in.reg.Owner.Kind != OwnerPerson {
-				s.manifests.set(in.reg.WatchID, in.altIdx, in.curSnap)
+		if input != nil {
+			matched = true
+			if !reg.Lifecycle.Repeat {
 				return true, nil
 			}
 		}
 	}
+	return sample.recordDiskChanges(ctx, s, cond, prevSnap, curSnap, through, matched, len(effects) > 0)
+}
 
-	diffs := diffManifests(in.prevSnap, in.curSnap)
-	for _, d := range diffs {
-		if coveredPaths[d.path] || (d.fromPath != "" && coveredPaths[d.fromPath]) {
-			continue
+func sourceCoverageGap(ctx context.Context, s *Store, reg Registration, index int, cond awaitstore.Condition, reason string) (bool, error) {
+	if reg.Owner.Kind != OwnerPerson {
+		sample := beginSample(reg, index)
+		changed, err := sample.commit(ctx, s, &MatchInput{SourceKind: "file_change", Outcome: "coverage_exceeded", Evidence: map[string]any{
+			"kind": "file_change", "root": cond.Root, "path": cond.Path, "gap": reason,
+		}}, map[string]string{})
+		if err != nil || !changed {
+			return false, err
 		}
-		effectID, actorClass, isOwn := lookupLatestPathEffect(s, ctx, in.reg.WatchID, in.reg.Owner, in.grant, d.path, d.afterDigest)
-		if !in.cond.IncludeOwn && isOwn {
-			continue
-		}
-		if effectID == "" {
-			actorClass = "unattributed"
-		}
-		ev := map[string]any{
-			"kind":        "file_change",
-			"root":        in.cond.Root,
-			"path":        d.path,
-			"op":          d.op,
-			"actor_class": actorClass,
-		}
-		if effectID != "" {
-			ev["effect_id"] = effectID
-		}
-		if d.fromPath != "" {
-			ev["from_path"] = d.fromPath
-		}
-		occ := fmt.Sprintf("file_disk:%d:%s:%s:%s->%s", in.altIdx, d.op, d.path, d.beforeDigest, d.afterDigest)
-		ok, rErr := emitSourceWatchMatch(s, ctx, in.reg, MatchInput{
-			SourceKind:   "file_change",
-			OccurrenceID: occ,
-			Outcome:      "satisfied",
-			Evidence:     ev,
-		}, map[string]string{
-			fileLedgerOrdCursorKey():         strconv.FormatInt(in.maxOrd, 10),
-			fileManifestCursorKey(in.altIdx): curEncoded,
-		})
-		if rErr != nil {
-			return matchedAny, rErr
-		}
-		if ok {
-			matchedAny = true
-			if !in.reg.Lifecycle.Repeat && in.reg.Owner.Kind != OwnerPerson {
-				s.manifests.set(in.reg.WatchID, in.altIdx, in.curSnap)
+	}
+	return true, markSourceWatchUnavailable(s, ctx, reg)
+}
+
+func (sample *sourceSample) recordDiskChanges(ctx context.Context, s *Store, cond awaitstore.Condition, previous, current map[string]string, through int64, matched, hasLedger bool) (bool, error) {
+	manifest, ledger := fileManifestCursorKey(sample.index), fileLedgerOrdCursorKey(sample.index)
+	encoded := encodePersistedManifest(current)
+	ordinal := strconv.FormatInt(through, 10)
+	updates := map[string]string{manifest: encoded, ledger: ordinal}
+	if previous == nil && !hasLedger && encoded != sample.reg.Cursors[manifest] {
+		return sample.commit(ctx, s, &MatchInput{SourceKind: "file_change", Outcome: "resync", Evidence: map[string]any{
+			"kind": "file_change", "root": cond.Root, "path": cond.Path, "resync": true, "actor_class": "unattributed",
+		}}, updates)
+	}
+	if previous != nil {
+		for _, d := range diffManifests(previous, current) {
+			ev := map[string]any{"kind": "file_change", "root": cond.Root, "path": d.path, "op": d.op, "actor_class": "unattributed"}
+			if d.fromPath != "" {
+				ev["from_path"] = d.fromPath
+				delete(previous, d.fromPath)
+			}
+			if d.op == "delete" {
+				delete(previous, d.path)
+			} else {
+				previous[d.path] = d.afterDigest
+			}
+			updates[manifest] = encodePersistedManifest(previous)
+			ok, err := sample.commit(ctx, s, &MatchInput{SourceKind: "file_change", Outcome: "satisfied", Evidence: ev}, updates)
+			if err != nil || !ok {
+				return matched, err
+			}
+			matched = true
+			if !sample.reg.Lifecycle.Repeat {
 				return true, nil
 			}
 		}
 	}
-
-	s.manifests.set(in.reg.WatchID, in.altIdx, in.curSnap)
-	if in.maxOrd > in.lastOrd || len(diffs) > 0 {
-		_ = updateWatchCursor(s, ctx, in.reg.WatchID, fileLedgerOrdCursorKey(), strconv.FormatInt(in.maxOrd, 10))
-		_ = updateWatchCursor(s, ctx, in.reg.WatchID, fileManifestCursorKey(in.altIdx), curEncoded)
+	if sample.reg.Cursors[ledger] != ordinal || sample.reg.Cursors[manifest] != encoded {
+		updates[manifest] = encoded
+		if ok, err := sample.commit(ctx, s, nil, updates); err != nil || !ok {
+			return matched, err
+		}
 	}
-	return matchedAny, nil
+	s.manifests.set(sample.reg.WatchID, sample.index, current)
+	return matched, nil
 }
 
 type manifestDiff struct {
@@ -477,165 +419,6 @@ func currentProjectLedgerOrdinal(s *Store, ctx context.Context, projectID string
 		return 0, err
 	}
 	return maxOrd.Int64, nil
-}
-
-func queryNewLedgerEffects(s *Store, ctx context.Context, watchID string, owner Owner, grant WatchRootGrant, afterOrdinal int64) ([]ledgerEffectRow, int64, error) {
-	if strings.TrimSpace(owner.ProjectID) == "" {
-		return nil, afterOrdinal, nil
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT e.id, e.ordinal, e.root_id, e.path, e.from_path, e.op,
-		COALESCE(v.content_sha256, ''), o.origin, o.cause, o.session_id, o.job_id
-		FROM source_effects e
-		JOIN source_operations o ON o.id = e.operation_id
-		LEFT JOIN source_versions v ON v.id = e.after_version_id
-		WHERE e.project_id = ? AND e.ordinal > ? AND o.branch_id = ?
-		  AND (? = '' OR e.root_id = ? OR e.from_root_id = ?)
-		ORDER BY e.ordinal ASC LIMIT 256`,
-		owner.ProjectID, afterOrdinal, grant.BranchID,
-		grant.RootID, grant.RootID, grant.RootID)
-	if err != nil {
-		return nil, afterOrdinal, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []ledgerEffectRow
-	maxOrd := afterOrdinal
-	for rows.Next() {
-		var r ledgerEffectRow
-		if err := rows.Scan(&r.EffectID, &r.Ordinal, &r.RootID, &r.Path, &r.FromPath, &r.Op,
-			&r.AfterSHA, &r.Origin, &r.Cause, &r.SessionID, &r.JobID); err != nil {
-			return nil, maxOrd, err
-		}
-		if r.Ordinal > maxOrd {
-			maxOrd = r.Ordinal
-		}
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, maxOrd, err
-	}
-	_ = rows.Close()
-	for i := range out {
-		out[i].ActorClass, out[i].IsOwn = classifyEffectRow(s, ctx, watchID, owner, out[i])
-	}
-	return out, maxOrd, nil
-}
-
-func lookupLatestPathEffect(s *Store, ctx context.Context, watchID string, owner Owner, grant WatchRootGrant, relPath, afterDigest string) (string, string, bool) {
-	if strings.TrimSpace(owner.ProjectID) == "" {
-		return "", "", false
-	}
-	wantSHA, _ := strings.CutPrefix(afterDigest, "sha256:")
-	var r ledgerEffectRow
-	err := s.db.QueryRowContext(ctx, `SELECT e.id, e.ordinal, e.root_id, e.path, e.from_path, e.op,
-		COALESCE(v.content_sha256, ''), o.origin, o.cause, o.session_id, o.job_id
-		FROM source_effects e
-		JOIN source_operations o ON o.id = e.operation_id
-		LEFT JOIN source_versions v ON v.id = e.after_version_id
-		WHERE e.project_id = ? AND o.branch_id = ? AND e.path = ?
-		  AND (? = '' OR e.root_id = ?)
-		ORDER BY e.ordinal DESC LIMIT 1`,
-		owner.ProjectID, grant.BranchID, relPath, grant.RootID, grant.RootID).Scan(
-		&r.EffectID, &r.Ordinal, &r.RootID, &r.Path, &r.FromPath, &r.Op,
-		&r.AfterSHA, &r.Origin, &r.Cause, &r.SessionID, &r.JobID)
-	if err != nil {
-		return "", "", false
-	}
-	if wantSHA != "" && r.AfterSHA != "" && r.AfterSHA != wantSHA {
-		return "", "", false
-	}
-	if afterDigest == "absent" && r.Op != "delete" {
-		return "", "", false
-	}
-	actorClass, isOwn := classifyEffectRow(s, ctx, watchID, owner, r)
-	return r.EffectID, actorClass, isOwn
-}
-
-type effectContribRow struct {
-	origin    string
-	sessionID string
-	jobID     string
-}
-
-func queryEffectContribs(s *Store, ctx context.Context, effectID string) []effectContribRow {
-	cRows, err := s.db.QueryContext(ctx, `SELECT o.origin, o.session_id, o.job_id
-		FROM source_version_contributions c
-		JOIN source_versions v ON v.id = c.author_version_id
-		JOIN source_operations o ON o.id = v.operation_id
-		JOIN source_effects e ON e.after_version_id = c.version_id
-		WHERE e.id = ?`, effectID)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = cRows.Close() }()
-	var contribs []effectContribRow
-	for cRows.Next() {
-		var c effectContribRow
-		if cRows.Scan(&c.origin, &c.sessionID, &c.jobID) == nil {
-			contribs = append(contribs, c)
-		}
-	}
-	if cRows.Err() != nil {
-		return nil
-	}
-	return contribs
-}
-
-func classifyEffectRow(s *Store, ctx context.Context, watchID string, owner Owner, row ledgerEffectRow) (actorClass string, isOwn bool) {
-	contribs := queryEffectContribs(s, ctx, row.EffectID)
-	if len(contribs) == 0 {
-		contribs = []effectContribRow{{origin: row.Origin, sessionID: row.SessionID, jobID: row.JobID}}
-	}
-
-	firstClass := singleContribActorClass(contribs[0], owner.SessionID)
-	actorClass = firstClass
-	if owner.Kind == OwnerPerson {
-		allOwnRun := len(contribs) > 0
-		for _, c := range contribs {
-			cls := singleContribActorClass(c, "")
-			if cls != firstClass {
-				actorClass = "mixed"
-			}
-			if !isStandingWatchRunSession(ctx, s, watchID, c.sessionID, c.jobID) {
-				allOwnRun = false
-			}
-		}
-		return actorClass, allOwnRun
-	}
-	allOwn := row.Cause != "overlay_promote"
-	for _, c := range contribs {
-		cls := singleContribActorClass(c, owner.SessionID)
-		if cls != firstClass {
-			actorClass = "mixed"
-		}
-		if c.origin != "agent" || strings.TrimSpace(c.sessionID) != owner.SessionID {
-			allOwn = false
-			continue
-		}
-		if owner.Kind == OwnerJob {
-			if strings.TrimSpace(c.jobID) != owner.WorkerJobID {
-				allOwn = false
-			}
-		} else if strings.TrimSpace(c.jobID) != "" {
-			allOwn = false
-		}
-	}
-	return actorClass, allOwn
-}
-
-func singleContribActorClass(c effectContribRow, viewerSessionID string) string {
-	switch c.origin {
-	case "agent":
-		if strings.TrimSpace(c.sessionID) != "" && strings.TrimSpace(c.sessionID) == strings.TrimSpace(viewerSessionID) {
-			return "you"
-		}
-		return "agent"
-	case "user":
-		return "user"
-	case "external":
-		return "external"
-	default:
-		return "unknown"
-	}
 }
 
 func scanBoundedManifest(rootPath, selectorPath, globPattern string) (map[string]string, bool, string, error) {

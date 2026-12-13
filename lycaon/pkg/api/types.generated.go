@@ -7524,6 +7524,10 @@ type ProjectWatch struct {
 
 // ProjectWatchListResponse
 type ProjectWatchListResponse struct {
+	// Monotone project watch event position, independent of the editable watch revision.
+	Sequence int64 `json:"sequence"`
+	// Outstanding standing runs and all runs ended in the last 24 hours, including completed or deleted watches.
+	Runs                     []WatchRun     `json:"runs"`
 	Watches                  []ProjectWatch `json:"watches"`
 	DailySpendCapNanoUsd     int64          `json:"daily_spend_cap_nano_usd"`
 	HasUnpricedStandingWatch bool           `json:"has_unpriced_standing_watch"`
@@ -7534,6 +7538,9 @@ type ProjectWatchListResponse struct {
 func (v ProjectWatchListResponse) MarshalJSON() ([]byte, error) {
 	type wire ProjectWatchListResponse
 	value := wire(v)
+	if value.Runs == nil {
+		value.Runs = []WatchRun{}
+	}
 	if value.Watches == nil {
 		value.Watches = []ProjectWatch{}
 	}
@@ -11569,21 +11576,23 @@ type StandingWatch struct {
 	Target           StandingWatchTarget `json:"target"`
 	WorkflowID       string              `json:"workflow_id"`
 	// Model override. An empty value uses the project model when the watch runs.
-	ModelID              string               `json:"model_id"`
-	RunSpendLimitNanoUsd int64                `json:"run_spend_limit_nano_usd"`
-	AllowUnpriced        bool                 `json:"allow_unpriced"`
-	DailyRunCap          int                  `json:"daily_run_cap"`
-	TimeZone             string               `json:"time_zone"`
-	State                string               `json:"state"`
-	StateReason          *string              `json:"state_reason,omitempty"`
-	KeptFrom             *StandingWatchOrigin `json:"kept_from,omitempty"`
-	NextRunAt            *time.Time           `json:"next_run_at,omitempty"`
-	LastOutcome          string               `json:"last_outcome,omitempty"`
-	ActiveRun            *WatchRun            `json:"active_run,omitempty"`
-	RecentRuns           []WatchRun           `json:"recent_runs,omitempty"`
-	Revision             int                  `json:"revision"`
-	CreatedAt            time.Time            `json:"created_at"`
-	UpdatedAt            time.Time            `json:"updated_at"`
+	ModelID              string `json:"model_id"`
+	RunSpendLimitNanoUsd int64  `json:"run_spend_limit_nano_usd"`
+	AllowUnpriced        bool   `json:"allow_unpriced"`
+	// UTC instant when the current run allowance resets.
+	DailyResetAt time.Time            `json:"daily_reset_at,omitempty"`
+	DailyRunCap  int                  `json:"daily_run_cap"`
+	TimeZone     string               `json:"time_zone"`
+	State        string               `json:"state"`
+	StateReason  *string              `json:"state_reason,omitempty"`
+	KeptFrom     *StandingWatchOrigin `json:"kept_from,omitempty"`
+	NextRunAt    *time.Time           `json:"next_run_at,omitempty"`
+	LastOutcome  string               `json:"last_outcome,omitempty"`
+	ActiveRun    *WatchRun            `json:"active_run,omitempty"`
+	RecentRuns   []WatchRun           `json:"recent_runs,omitempty"`
+	Revision     int                  `json:"revision"`
+	CreatedAt    time.Time            `json:"created_at"`
+	UpdatedAt    time.Time            `json:"updated_at"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -12622,14 +12631,15 @@ func (v WatchCalendarSchedule) MarshalJSON() ([]byte, error) {
 
 // WatchCondition
 type WatchCondition struct {
-	Kind         string                 `json:"kind"`
-	ProcessID    string                 `json:"process_id,omitempty"`
-	Cursor       int64                  `json:"cursor,omitempty"`
-	URL          string                 `json:"url,omitempty"`
-	Host         string                 `json:"host,omitempty"`
-	Port         int                    `json:"port,omitempty"`
-	TimeZone     string                 `json:"time_zone,omitempty"`
-	DelayMs      *int64                 `json:"delay_ms,omitempty"`
+	Kind      string `json:"kind"`
+	ProcessID string `json:"process_id,omitempty"`
+	Cursor    int64  `json:"cursor,omitempty"`
+	URL       string `json:"url,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	TimeZone  string `json:"time_zone,omitempty"`
+	DelayMs   *int64 `json:"delay_ms,omitempty"`
+	// A local wall minute in the watch time zone or an RFC 3339 instant with an explicit offset.
 	At           string                 `json:"at,omitempty"`
 	EveryMinutes *int64                 `json:"every_minutes,omitempty"`
 	Calendar     *WatchCalendarSchedule `json:"calendar,omitempty"`
@@ -12642,6 +12652,8 @@ type WatchCondition struct {
 
 // WatchEvent
 type WatchEvent struct {
+	// Monotone project watch event position, independent of the editable watch revision.
+	Sequence  int64         `json:"sequence"`
 	Action    string        `json:"action"`
 	WatchID   string        `json:"watch_id"`
 	OwnerKind string        `json:"owner_kind"`
@@ -12663,6 +12675,10 @@ type WatchGate struct {
 
 // WatchRun
 type WatchRun struct {
+	// Monotone project watch event position, independent of the editable watch revision.
+	Sequence          int64          `json:"sequence"`
+	WatchState        string         `json:"watch_state"`
+	ReservedAt        *time.Time     `json:"reserved_at,omitempty"`
 	RunID             string         `json:"run_id"`
 	WatchID           string         `json:"watch_id"`
 	WatchName         string         `json:"watch_name"`

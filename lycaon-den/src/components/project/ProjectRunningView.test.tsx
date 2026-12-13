@@ -259,7 +259,7 @@ describe("ProjectRunningView", () => {
         watches: [],
         daily_spend_cap_nano_usd: 0,
         has_unpriced_standing_watch: false,
-        enabled_standing_total: 0,
+        sequence: 1, runs: [], enabled_standing_total: 0,
       })),
       stopProjectBackgroundProcess: vi.fn(
         () =>
@@ -367,7 +367,7 @@ describe("ProjectRunningView", () => {
         watches: [],
         daily_spend_cap_nano_usd: 0,
         has_unpriced_standing_watch: false,
-        enabled_standing_total: 0,
+        sequence: 1, runs: [], enabled_standing_total: 0,
       })),
       stopProjectBackgroundProcess: stopFn,
     });
@@ -457,7 +457,7 @@ describe("ProjectRunningView", () => {
         listProjectWatches: vi.fn(async () => ({
           daily_spend_cap_nano_usd: 0,
           has_unpriced_standing_watch: false,
-          enabled_standing_total: 0,
+          sequence: 1, runs: [], enabled_standing_total: 0,
           watches: [
             {
               watch_id: "00000000-0000-4000-8000-000000000001",
@@ -499,7 +499,7 @@ describe("ProjectRunningView", () => {
         listProjectWatches: vi.fn(async () => ({
           daily_spend_cap_nano_usd: 16_000_000_000,
           has_unpriced_standing_watch: false,
-          enabled_standing_total: 1,
+          sequence: 1, runs: [], enabled_standing_total: 1,
           watches: [],
         })),
       }),
@@ -534,7 +534,7 @@ describe("ProjectRunningView", () => {
     resolveProjectWatches({
       watches: [{ watch_id: standingId, project_id: projectId, owner_kind: "person",
         revision: standing.revision, standing_watch: standing }],
-      daily_spend_cap_nano_usd: 0, has_unpriced_standing_watch: false, enabled_standing_total: 1,
+      daily_spend_cap_nano_usd: 0, has_unpriced_standing_watch: false, sequence: 1, runs: [], enabled_standing_total: 1,
     });
     const input = await screen.findByTestId<HTMLInputElement>("standing-watch-name-input");
     await waitFor(() => expect(input.value).toBe("Release review"));

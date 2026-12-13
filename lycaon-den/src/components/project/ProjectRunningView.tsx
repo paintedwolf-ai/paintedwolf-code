@@ -133,8 +133,7 @@ function ActivityStage(props: Props) {
   };
   const anyRows = () => Boolean(
     watches().standingWatches.length || background().runningGroups.length ||
-    watches().liveAgentWatches.length || watches().activeRunBySession.size ||
-    watches().queuedRuns.length || background().recentlyEnded.length || watches().recentlyEndedRuns.length,
+    watches().liveAgentWatches.length || watches().outstandingRuns.length || background().recentlyEnded.length || watches().recentlyEndedRuns.length,
   );
   const stageError = () => {
     if (!client() || editor()) return;
@@ -208,9 +207,8 @@ function ActivityStage(props: Props) {
               <ActivityLiveSection
                 runningGroups={background().runningGroups}
                 liveAgentWatches={watches().liveAgentWatches}
-                activeRunBySession={watches().activeRunBySession}
+                outstandingRuns={watches().outstandingRuns}
                 standingById={watches().standingById}
-                queuedRuns={watches().queuedRuns}
                 highlightedSessionId={highlighted()}
                 sessionRequest={destination.sessionRequest()}
                 onRevealSession={(serial, group) => {

@@ -8,7 +8,32 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/workspace"
 )
+
+// WorkerBranch intersects the current project grants with the worker's private layout.
+// The stored layout describes source paths. Only the materialized branch may be probed.
+func (auth Authority) WorkerBranch(root string) (Authority, error) {
+	refs, err := workspace.BranchRootRefs(root)
+	if err != nil {
+		return Authority{}, err
+	}
+	parent := auth
+	auth.Roots = nil
+	auth.RootPaths = nil
+	auth.ProjectDir = root
+	for _, ref := range refs {
+		grant, ok := boundWatchRoot(parent, ref.ID)
+		if !ok || ref.Outside {
+			continue
+		}
+		grant.SourcePath, grant.Path = grant.Path, ref.Path
+		grant.PrivateBranch = true
+		auth.Roots = append(auth.Roots, grant)
+		auth.RootPaths = append(auth.RootPaths, grant.Path)
+	}
+	return auth, nil
+}
 
 func bindAgentSources(req *RegisterRequest) error {
 	req.Conditions = slices.Clone(req.Conditions)

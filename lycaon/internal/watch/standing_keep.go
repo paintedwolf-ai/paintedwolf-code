@@ -45,6 +45,9 @@ func (e *StandingEngine) replayKeep(ctx context.Context, q db.DBTX, reg Registra
 	if err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
+	if err := filterFinalReceipt(ctx, e.store, reg, receipt); err != nil {
+		return StandingWatch{}, CancelReceipt{}, err
+	}
 	return sw, *receipt, nil
 }
 
@@ -154,7 +157,10 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	if agentReg.Lifecycle.State != StateLive {
 		return e.replayKeep(ctx, e.store.db, agentReg, digest)
 	}
-	if !now.Before(agentReg.Lifecycle.ExpiresAt) {
+	if expiredAgent(agentReg, now) {
+		if err := expireWatch(ctx, e.store, agentReg.WatchID, now); err != nil {
+			return StandingWatch{}, CancelReceipt{}, err
+		}
 		return StandingWatch{}, CancelReceipt{}, &KeepUnavailableError{Handle: handle, Reason: "watch expired"}
 	}
 	if allowed, _, checkErr := checkWatchAuthority(e.store, ctx, agentReg); checkErr != nil {
@@ -240,7 +246,13 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	if err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
-	if stopped || !now.Before(liveAgent.Lifecycle.ExpiresAt) || liveAgent.Lifecycle.Revision != agentReg.Lifecycle.Revision || liveAgent.Owner != agentReg.Owner {
+	if expiredAgent(liveAgent, now) {
+		if err := commitExpiry(ctx, e.store, tx, liveAgent, now); err != nil {
+			return StandingWatch{}, CancelReceipt{}, err
+		}
+		return StandingWatch{}, CancelReceipt{}, &KeepUnavailableError{Handle: handle, Reason: "watch expired"}
+	}
+	if stopped || liveAgent.Lifecycle.Revision != agentReg.Lifecycle.Revision || liveAgent.Owner != agentReg.Owner {
 		return StandingWatch{}, CancelReceipt{}, &KeepUnavailableError{Handle: handle, Reason: "watch changed or ended"}
 	}
 	if err := verifyStandingRoots(ctx, tx, prepared.ProjectID, prepared.Authority, prepared.Conditions, prepared.Gate); err != nil {
@@ -261,6 +273,9 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 		if err != nil {
 			return StandingWatch{}, CancelReceipt{}, err
 		}
+		if err := cancelOutstandingTx(ctx, e, tx, basis, now.UTC().Format(time.RFC3339Nano)); err != nil {
+			return StandingWatch{}, CancelReceipt{}, err
+		}
 		standingID = replacesID
 		if standingRev, err = applyReplacesKeepTx(ctx, tx, actorPersonID, prepared, basis, cursors, gateBaselineJSON, now); err != nil {
 			return StandingWatch{}, CancelReceipt{}, err
@@ -276,13 +291,23 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	if err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
-	publishWatchEventTx(ctx, e, tx, "watch.updated", liveAgent.Owner.ProjectID, liveAgent.Owner.SessionID, liveAgent.WatchID, "", liveAgent.Lifecycle.Revision+1)
-	publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", standingID, "", standingRev)
+
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", liveAgent.Owner.ProjectID, liveAgent.Owner.SessionID, liveAgent.WatchID, "", liveAgent.Lifecycle.Revision+1); err != nil {
+		return StandingWatch{}, CancelReceipt{}, err
+	}
+
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", standingID, "", standingRev); err != nil {
+		return StandingWatch{}, CancelReceipt{}, err
+	}
+	if err := reserveSampledAlternatives(ctx, tx, prepared.Conditions); err != nil {
+		return StandingWatch{}, CancelReceipt{}, err
+	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return StandingWatch{}, CancelReceipt{}, db.UniqueConflict(err)
 	}
 	retireWatchRuntime(e.store, liveAgent.WatchID)
 	if replacesID != "" {
+		e.notifyRunCapacity(prepared.ProjectID)
 		retireWatchRuntime(e.store, replacesID)
 	}
 	if action == takeWatch {

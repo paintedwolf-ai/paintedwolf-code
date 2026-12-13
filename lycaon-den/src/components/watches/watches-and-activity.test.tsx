@@ -122,7 +122,7 @@ describe("standing watch run history", () => {
     const second = makeStandingWatch({ watch_id: "second-watch", name: "Second watch" });
     const [watch, setWatch] = createSignal(first);
     const run = (owner: StandingWatch, id: string, timestamp: string): WatchRun => ({
-      run_id: id, watch_id: owner.watch_id, watch_name: owner.name, project_id: owner.project_id,
+      sequence: 1, watch_state: owner.state, run_id: id, watch_id: owner.watch_id, watch_name: owner.name, project_id: owner.project_id,
       status: "completed", scheduled_at: timestamp, created_at: timestamp, missed_count: 0,
       spend_limit_nano_usd: owner.run_spend_limit_nano_usd, allow_unpriced: false,
     });
@@ -398,7 +398,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
           ],
           daily_spend_cap_nano_usd: 16_000_000_000,
           has_unpriced_standing_watch: false,
-          enabled_standing_total: 1,
+          sequence: 1, runs: [], enabled_standing_total: 1,
         })),
       }),
       PROJ_ID,
@@ -450,7 +450,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
         watches: [],
         daily_spend_cap_nano_usd: 0,
         has_unpriced_standing_watch: false,
-        enabled_standing_total: 0,
+        sequence: 1, runs: [], enabled_standing_total: 0,
       })),
     });
 
@@ -701,7 +701,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
           watches: [],
           daily_spend_cap_nano_usd: 0,
           has_unpriced_standing_watch: false,
-          enabled_standing_total: 0,
+          sequence: 1, runs: [], enabled_standing_total: 0,
         })),
       }),
       PROJ_ID,
@@ -709,6 +709,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
 
     let currentStanding = makeStandingWatch();
     const queuedRun: WatchRun = {
+      sequence: 1, watch_state: currentStanding.state,
       run_id: "00000000-0000-4000-8000-000000000301",
       watch_id: currentStanding.watch_id,
       watch_name: currentStanding.name,
@@ -769,7 +770,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
         ],
         daily_spend_cap_nano_usd: 16_000_000_000,
         has_unpriced_standing_watch: false,
-        enabled_standing_total: 1,
+        sequence: 1, runs: [], enabled_standing_total: 1,
       })),
     });
 
@@ -904,6 +905,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
 
     // SSE delete settles the list, clears notice and dot, and updates the chat header.
     applyWatchUpdatedEvent({
+      sequence: 2,
       action: "deleted",
       watch_id: currentStanding.watch_id,
       owner_kind: "person",
@@ -1052,7 +1054,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
         ],
         daily_spend_cap_nano_usd: 0,
         has_unpriced_standing_watch: false,
-        enabled_standing_total: 0,
+        sequence: 1, runs: [], enabled_standing_total: 0,
       })),
       updateWatchDelivery: vi.fn(async (_sid, handle, req) =>
         makeAgentWatch({ handle, delivery: req.delivery, revision: 2 }),
@@ -1070,7 +1072,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       runStandingWatchNow: vi.fn(async () => ({
         run_id: "00000000-0000-4000-8000-000000000401",
         watch_id: disabledSW.watch_id,
-        watch_name: disabledSW.name,
+        watch_name: disabledSW.name, sequence: 1, watch_state: "enabled" as const,
         project_id: PROJ_ID,
         status: "running" as const,
         scheduled_at: "2026-04-20T12:00:00Z",
@@ -1131,6 +1133,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     // Exercise ActivityLiveSection directly with background processes, derived watches, active runs, and actions.
     const liveStanding = makeStandingWatch({ name: "Deploy check", revision: 2 });
     const activeRun: WatchRun = {
+      sequence: 1, watch_state: liveStanding.state,
       run_id: "00000000-0000-4000-8000-000000000501",
       watch_id: liveStanding.watch_id,
       watch_name: liveStanding.name,
@@ -1232,11 +1235,8 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
           proposalReplace,
           proposalDismiss,
         ]}
-        activeRunBySession={
-          new Map([["sess-run", { watch: liveStanding, run: activeRun }]])
-        }
+        outstandingRuns={[activeRun]}
         standingById={new Map([[liveStanding.watch_id, liveStanding]])}
-        queuedRuns={[]}
         highlightedSessionId={SESS_ID}
         isDisconnected={false}
         isStopping={() => false}
