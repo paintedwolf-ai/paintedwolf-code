@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -72,7 +71,7 @@ func TestPromptLoopEnforcesRawRecordBoundAcrossCoordinatorAndWorker(t *testing.T
 			svc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(svc.RecordRegistry()))
 			svc.SetRecordOperationGate(func(context.Context, recall.Caller, string, string, map[string]any) error { return nil })
 
-			reg := toolstest.NewRegistry()
+			reg := tools.NewDefaultRegistry()
 			testutil.FailErr(t, "register recall", native.RegisterRecallTool(reg, svc))
 			def, _ := reg.Definition(recall.ToolName)
 			def.Meta.ArgsSchema = meta.ArgsSchema
