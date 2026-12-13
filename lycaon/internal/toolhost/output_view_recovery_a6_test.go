@@ -295,8 +295,8 @@ print("ws=" + open("ok.txt").read().strip())`
 	embedTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator"},
 		Source: tools.InvocationSource{
-			Roots:        []projectroot.RootRef{{ID: "primary", Label: "repo", Path: f.Dir}},
-			ActiveRootID: "primary",
+			Roots:        []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true}},
+			ActiveRootID: "r1",
 		},
 		Host: tools.InvocationHost{
 			SessionScratchDir:  f.ScratchDir,
@@ -315,7 +315,7 @@ print("keep=" + os.environ.get("KEEP", ""))
 print("ws=" + open("ok.txt").read().strip())`,
 		CWD:    ".",
 		Env:    map[string]string{"output": "/workspace/@output", "KEEP": "yes"},
-		RootID: "primary",
+		RootID: "r1",
 	})
 	testutil.FailErr(t, "run direct ExecuteCommand with pre-populated output env", err)
 	if !strings.Contains(embedResp.Stdout, "has_output=False") ||
