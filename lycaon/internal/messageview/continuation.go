@@ -25,6 +25,7 @@ type Continuation struct {
 	Format              int                  `json:"format"`
 	SummaryThroughOrd   int64                `json:"summary_through_ord"`
 	ThroughOrd          int64                `json:"through_ord"`
+	NextSummaryPageID   uint64               `json:"next_summary_page_id,omitempty"`
 	RecordedRows        int                  `json:"recorded_rows,omitempty"`
 	RecordedRowsClipped bool                 `json:"-"`
 	RemovedRows         int                  `json:"removed_rows"`
@@ -37,11 +38,12 @@ type Continuation struct {
 }
 
 // ContinuationSummaryItem records one model-authored clue and the transcript
-// ordinal range of the page that produced it.
+// ordinal range and page identity of the page that produced it.
 type ContinuationSummaryItem struct {
 	Text     string `json:"text"`
 	StartOrd int64  `json:"start_ord"`
 	EndOrd   int64  `json:"end_ord"`
+	PageID   uint64 `json:"page_id,omitempty"`
 }
 
 // ContinuationSummary contains model-authored navigation clues, not host state.
@@ -53,15 +55,17 @@ type ContinuationSummary struct {
 
 // ContinuationSource records the disposition of one removed observation.
 type ContinuationSource struct {
-	MessageID   string                 `json:"message_id"`
-	Ord         int64                  `json:"ord"`
-	Command     string                 `json:"command,omitempty"`
-	Conclusion  string                 `json:"conclusion,omitempty"`
-	Tool        string                 `json:"tool,omitempty"`
-	Handles     []string               `json:"handles,omitempty"`
-	Disposition string                 `json:"disposition"`
-	Tokens      int                    `json:"tokens"`
-	Execution   *ContinuationExecution `json:"execution,omitempty"`
+	MessageID       string                 `json:"message_id"`
+	Ord             int64                  `json:"ord"`
+	Command         string                 `json:"command,omitempty"`
+	Conclusion      string                 `json:"conclusion,omitempty"`
+	Tool            string                 `json:"tool,omitempty"`
+	Handles         []string               `json:"handles,omitempty"`
+	Disposition     string                 `json:"disposition"`
+	SummaryPages    []uint64               `json:"summary_pages,omitempty"`
+	SummaryComplete bool                   `json:"summary_complete,omitempty"`
+	Tokens          int                    `json:"tokens"`
+	Execution       *ContinuationExecution `json:"execution,omitempty"`
 }
 
 // HasRecordedDetail identifies a command or report with a recorded observation.
@@ -81,6 +85,7 @@ func CloneContinuation(record *Continuation) *Continuation {
 	copy.Sources = append([]ContinuationSource(nil), record.Sources...)
 	for i := range copy.Sources {
 		copy.Sources[i].Handles = append([]string(nil), record.Sources[i].Handles...)
+		copy.Sources[i].SummaryPages = append([]uint64(nil), record.Sources[i].SummaryPages...)
 		if record.Sources[i].Execution != nil {
 			execution := *record.Sources[i].Execution
 			if execution.ExitCode != nil {
