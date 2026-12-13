@@ -252,7 +252,9 @@ func validateContinuitySnapshotCore(
 	evictedReceipts := buildDisjointReceiptsWithKind(evictedOrds, modelcall.ReceiptTailCutoffAdvanced, cutoffTailAdvanced)
 	if len(changedOrds) > 0 {
 		disjoint := buildDisjointOrdinalReceipts(changedOrds, "retained_suffix_mutated")
-		receipts := append(evictedReceipts, disjoint...)
+		receipts := make([]modelcall.PrefixReceipt, 0, len(evictedReceipts)+len(disjoint))
+		receipts = append(receipts, evictedReceipts...)
+		receipts = append(receipts, disjoint...)
 		return HistoryContinuityDecision{
 			State:              HistoryContinuityRetainedSourceChanged,
 			ReprojectCanonical: true,
