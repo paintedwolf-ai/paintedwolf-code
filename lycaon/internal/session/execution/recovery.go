@@ -156,27 +156,17 @@ func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context
 }
 
 // unansweredToolMessage projects the receipt's recorded outcome. An interrupted
-// owner left no outcome; a completed receipt retains its completed outcome and
-// owner reference without re-dispatch; a settled refusal keeps its code.
+// owner left no outcome; a settled refusal keeps only its code.
 func unansweredToolMessage(item invocation.UnansweredReceipt) api.Message {
 	rec := item.Receipt
 	var toolResult *api.ToolResult
-	switch rec.Status {
-	case api.InvocationStatusInterrupted:
+	if rec.Status == api.InvocationStatusInterrupted {
 		content := "The host stopped while this tool was in flight."
 		toolResult = guidance.ComposeToolResult(content, guidance.ToolResultFacts{
 			Outcome: api.ToolResultOutcomeError,
 			Codes:   []string{toolrejection.ToolOwnerInterruptedCode},
 		}, nil)
-	case api.InvocationStatusCompleted:
-		content := "The tool completed and settled its invocation receipt before transcript persistence finished."
-		if ref := strings.TrimSpace(rec.Evidence.OwnerRef); ref != "" {
-			content = fmt.Sprintf("The tool completed and settled its invocation receipt (owner_ref=%s) before transcript persistence finished.", ref)
-		}
-		toolResult = guidance.ComposeToolResult(content, guidance.ToolResultFacts{
-			Outcome: api.ToolResultOutcomeCompleted,
-		}, nil)
-	default:
+	} else {
 		toolResult = settledRefusalResult(rec)
 	}
 	toolResult.Tool = rec.Tool

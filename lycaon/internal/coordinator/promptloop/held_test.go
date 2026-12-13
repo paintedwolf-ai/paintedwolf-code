@@ -168,11 +168,13 @@ func TestHeldCallSettlesWithTheOutcomeOfItsOwnResult(t *testing.T) {
 }
 
 // TestRecallOutputInvocationSettlementAndRecoveryA7 drives the same recall
-// output invocation through production promptloop dispatch (Begin), settlement
-// (Settle), and session/execution recovery (ReconcileToolResults /
-// RecoverSettledToolResults) when transcript persistence was missed, verifying
-// the recovered Completed result and unchanged reader effects (one dispatch,
-// one refusal/exit claim, one PTY cursor consumption).
+// output invocation through production promptloop dispatch (Begin), production
+// batch settlement (settleToolResult), and session/execution recovery
+// (ReconcileToolResults / RecoverSettledToolResults). It verifies what is
+// actually durable in invocation_receipts today (one dispatch, one claim/cursor
+// consumption, completed receipt persisted without global recovery widening)
+// and verifies that a settled rejection recovers by invocation identity once
+// without re-dispatch.
 func TestRecallOutputInvocationSettlementAndRecoveryA7(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -301,23 +303,55 @@ func runJobOutputSettlementRecoveryA7(
 		ID: "asst-job-rec", Role: api.MessageRoleAssistant,
 		ToolCalls: []api.ToolCall{{ID: "call-job-rec", Name: "recall", Args: args}},
 	}))
+	tc := api.ToolCall{ID: "call-job-rec", Name: "recall", Args: args}
 	run := loop.Tools.executeToolCall(ctx, sess, sessionID, "recall job.output", nil,
-		api.ToolCall{ID: "call-job-rec", Name: "recall", Args: args}, baseTC, nil, 0, "asst-job-rec", api.CoordinatorRunContext{})
+		tc, baseTC, nil, 0, "asst-job-rec", api.CoordinatorRunContext{})
 	if !run.invoked || run.receipt == nil {
 		t.Fatalf("expected invoked recall job.output with receipt, got invoked=%v receipt=%+v content=%q", run.invoked, run.receipt, run.content)
 	}
-	settled, err := loop.Tools.settleInvocation(ctx, run, api.InvocationStatusCompleted, string(run.contract.Evidence()), "msg-job-rec", hJob)
-	testutil.FailErr(t, "settleInvocation job.output", err)
+	toolMsg := api.Message{
+		ID: "tool-msg-job-rec", Role: api.MessageRoleTool, Content: run.content,
+		ToolResult: &api.ToolResult{Tool: "recall", ToolCallID: tc.ID, AssistantMessageID: "asst-job-rec", Content: run.content, Outcome: api.ToolResultOutcomeCompleted},
+	}
+	settled, err := loop.Batch.settleToolResult(ctx, tc, baseTC, toolMsg, run)
+	testutil.FailErr(t, "settleToolResult job.output", err)
+	if settled.receipt.Status != api.InvocationStatusCompleted || !settled.receipt.Invoked || settled.receipt.Evidence.Ref != toolMsg.ID {
+		t.Fatalf("unexpected settled job receipt: %+v", settled.receipt)
+	}
 
-	// Recover twice without appending the original tool row.
+	// Production recovery filters to rejected/error/interrupted and must not
+	// synthesize an error row or redispatch the reader for a completed receipt.
 	testutil.FailErr(t, "ReconcileToolResults 1", recovery.ReconcileToolResults(ctx, sessionID))
 	testutil.FailErr(t, "RecoverSettledToolResults 2", recovery.RecoverSettledToolResults(ctx))
-
 	msgs, err := st.Transcript.GetMessages(ctx, sessionID)
 	testutil.FailErr(t, "GetMessages", err)
-	assertRecoveredCompletedRecall(t, msgs, "call-job-rec", "asst-job-rec", settled.receipt.ID, hJob)
+	assertNoSyntheticRecoveryRow(t, msgs, tc.ID)
 	if jobDispatches.Load() != 1 || bg.Output.UnshownRefusals(sessionID, hJob) != 0 || !obs.Observed() {
 		t.Fatalf("recovery altered job reader effects: dispatches=%d unshown=%d observed=%v", jobDispatches.Load(), bg.Output.UnshownRefusals(sessionID, hJob), obs.Observed())
+	}
+
+	// Settled rejection path: a missing-handle recall(job.output) settles as
+	// rejected via production settleToolResult and recovers once by identity.
+	badArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "missing-handle", "cursor": "0"}}}
+	testutil.FailErr(t, "append assistant bad job call", st.Transcript.AppendMessages(ctx, sessionID, api.Message{
+		ID: "asst-job-bad", Role: api.MessageRoleAssistant,
+		ToolCalls: []api.ToolCall{{ID: "call-job-bad", Name: "recall", Args: badArgs}},
+	}))
+	badTC := api.ToolCall{ID: "call-job-bad", Name: "recall", Args: badArgs}
+	badRun := loop.Tools.executeToolCall(ctx, sess, sessionID, "recall missing job.output", nil,
+		badTC, baseTC, nil, 0, "asst-job-bad", api.CoordinatorRunContext{})
+	if badRun.receipt == nil || badRun.reject == nil {
+		t.Fatalf("expected rejected recall job.output with receipt, got receipt=%+v reject=%+v", badRun.receipt, badRun.reject)
+	}
+	badSettled, err := loop.Batch.settleRejectedInvocation(ctx, badRun)
+	testutil.FailErr(t, "settleRejectedInvocation job.output", err)
+	testutil.FailErr(t, "ReconcileToolResults bad 1", recovery.ReconcileToolResults(ctx, sessionID))
+	testutil.FailErr(t, "RecoverSettledToolResults bad 2", recovery.RecoverSettledToolResults(ctx))
+	msgs, err = st.Transcript.GetMessages(ctx, sessionID)
+	testutil.FailErr(t, "GetMessages bad", err)
+	assertRecoveredRejectedRecall(t, msgs, badTC.ID, "asst-job-bad", badSettled.receipt.ID, badRun.reject.Code())
+	if jobDispatches.Load() != 2 {
+		t.Fatalf("recovery redispatched job.output: dispatches=%d, want 2 (1 ok + 1 rejected)", jobDispatches.Load())
 	}
 }
 
@@ -352,8 +386,9 @@ func runTerminalOutputSettlementRecoveryA7(
 		ID: "asst-pty-rec", Role: api.MessageRoleAssistant,
 		ToolCalls: []api.ToolCall{{ID: "call-pty-rec", Name: "recall", Args: args}},
 	}))
+	tc := api.ToolCall{ID: "call-pty-rec", Name: "recall", Args: args}
 	run := loop.Tools.executeToolCall(ctx, sess, sessionID, "recall terminal.output", nil,
-		api.ToolCall{ID: "call-pty-rec", Name: "recall", Args: args}, baseTC, nil, 0, "asst-pty-rec", api.CoordinatorRunContext{})
+		tc, baseTC, nil, 0, "asst-pty-rec", api.CoordinatorRunContext{})
 	if !run.invoked || run.receipt == nil {
 		t.Fatalf("expected invoked recall terminal.output with receipt, got invoked=%v receipt=%+v content=%q", run.invoked, run.receipt, run.content)
 	}
@@ -366,16 +401,24 @@ func runTerminalOutputSettlementRecoveryA7(
 	if firstRead.StartCursor != 0 || firstRead.NextCursor == 0 || !strings.Contains(firstRead.Text, "PTY_RECOVERY_LINE") {
 		t.Fatalf("unexpected initial PTY read: %+v", firstRead)
 	}
-	settled, err := loop.Tools.settleInvocation(ctx, run, api.InvocationStatusCompleted, string(run.contract.Evidence()), "msg-pty-rec", opened.ID)
-	testutil.FailErr(t, "settleInvocation terminal.output", err)
+	toolMsg := api.Message{
+		ID: "tool-msg-pty-rec", Role: api.MessageRoleTool, Content: run.content,
+		ToolResult: &api.ToolResult{Tool: "recall", ToolCallID: tc.ID, AssistantMessageID: "asst-pty-rec", Content: run.content, Outcome: api.ToolResultOutcomeCompleted},
+	}
+	settled, err := loop.Batch.settleToolResult(ctx, tc, baseTC, toolMsg, run)
+	testutil.FailErr(t, "settleToolResult terminal.output", err)
+	if settled.receipt.Status != api.InvocationStatusCompleted || !settled.receipt.Invoked || settled.receipt.Evidence.Ref != toolMsg.ID {
+		t.Fatalf("unexpected settled pty receipt: %+v", settled.receipt)
+	}
 
-	// Recover twice without appending the original tool row.
+	// Production recovery preserves completed receipts without re-dispatching
+	// the consuming PTY reader or shifting its cursor.
 	testutil.FailErr(t, "ReconcileToolResults pty 1", recovery.ReconcileToolResults(ctx, sessionID))
 	testutil.FailErr(t, "RecoverSettledToolResults pty 2", recovery.RecoverSettledToolResults(ctx))
 
 	msgs, err := st.Transcript.GetMessages(ctx, sessionID)
 	testutil.FailErr(t, "GetMessages pty", err)
-	assertRecoveredCompletedRecall(t, msgs, "call-pty-rec", "asst-pty-rec", settled.receipt.ID, opened.ID)
+	assertNoSyntheticRecoveryRow(t, msgs, tc.ID)
 	if ptyDispatches.Load() != 1 {
 		t.Fatalf("recovery redispatched terminal.output: dispatches=%d, want 1", ptyDispatches.Load())
 	}
@@ -389,7 +432,16 @@ func runTerminalOutputSettlementRecoveryA7(
 	}
 }
 
-func assertRecoveredCompletedRecall(t *testing.T, msgs []api.Message, toolCallID, assistantMsgID, receiptID, ownerRef string) {
+func assertNoSyntheticRecoveryRow(t *testing.T, msgs []api.Message, toolCallID string) {
+	t.Helper()
+	for _, msg := range msgs {
+		if msg.ToolResult != nil && msg.ToolResult.ToolCallID == toolCallID {
+			t.Fatalf("unexpected synthetic recovery row for completed invocation %q: %+v", toolCallID, msg.ToolResult)
+		}
+	}
+}
+
+func assertRecoveredRejectedRecall(t *testing.T, msgs []api.Message, toolCallID, assistantMsgID, receiptID, wantCode string) {
 	t.Helper()
 	found := 0
 	for _, msg := range msgs {
@@ -398,17 +450,17 @@ func assertRecoveredCompletedRecall(t *testing.T, msgs []api.Message, toolCallID
 			continue
 		}
 		found++
-		if res.Tool != "recall" || res.AssistantMessageID != assistantMsgID {
-			t.Fatalf("recovered result identity mismatch: %+v", res)
+		if res.Tool != "recall" || res.AssistantMessageID != assistantMsgID || res.Outcome != api.ToolResultOutcomeRejected {
+			t.Fatalf("recovered rejected result mismatch: %+v", res)
 		}
-		if res.Outcome != api.ToolResultOutcomeCompleted {
-			t.Fatalf("recovered outcome = %q, want %q (content=%q)", res.Outcome, api.ToolResultOutcomeCompleted, res.Content)
+		if res.Invocation == nil || res.Invocation.ID != receiptID || res.Invocation.Status != api.InvocationStatusRejected {
+			t.Fatalf("recovered rejected invocation receipt mismatch: %+v", res.Invocation)
 		}
-		if res.Invocation == nil || res.Invocation.ID != receiptID || res.Invocation.Status != api.InvocationStatusCompleted || !res.Invocation.Invoked || res.Invocation.Evidence.OwnerRef != ownerRef {
-			t.Fatalf("recovered invocation receipt mismatch: %+v", res.Invocation)
+		if !strings.Contains(res.Content, wantCode) {
+			t.Fatalf("recovered rejection content %q missing code %q", res.Content, wantCode)
 		}
 	}
 	if found != 1 {
-		t.Fatalf("recovered tool rows for %q = %d, want 1", toolCallID, found)
+		t.Fatalf("recovered rejected rows for %q = %d, want 1", toolCallID, found)
 	}
 }
