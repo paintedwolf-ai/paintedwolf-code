@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -58,13 +60,27 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 	t.Run("phase1", func(t *testing.T) {
 		var phase1Step atomic.Int32
 		c1 := &continuityReplayClient{
-			coordFn: func(_ context.Context, _ modelcall.CompletionRequest) modelcall.Completion {
-				switch phase1Step.Add(1) {
+			coordFn: func(_ context.Context, req modelcall.CompletionRequest) modelcall.Completion {
+				step := phase1Step.Add(1)
+				t.Logf("phase1 coord step=%d msgs=%d tools=%d", step, len(req.Messages), len(req.Tools))
+				if step >= 3 {
+					for i := len(req.Messages) - 1; i >= 0; i-- {
+						if req.Messages[i].Role != api.MessageRoleSystem {
+							p := req.Messages[i].Content
+							if len(p) > 220 {
+								p = p[:220]
+							}
+							t.Logf("  phase1 last non-sys[%d] role=%s content=%q", i, req.Messages[i].Role, p)
+							break
+						}
+					}
+				}
+				switch step {
 				case 1:
 					return modelcall.Completion{ToolCalls: []api.ToolCall{{
 						ID:   uuid.NewString(),
 						Name: "request_tools",
-						Args: map[string]any{"names": []any{"task", "wait", "ask_user"}},
+						Args: map[string]any{"names": []any{"task", "wait", "ask_user", "read_file"}},
 					}}}
 				case 2:
 					args := wiring.TaskToolArgs("path-explorer", "Inspect doc.txt.")
@@ -92,51 +108,109 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 						Name: "wait",
 						Args: map[string]any{"conditions": []any{map[string]any{"kind": "all_workers_idle"}}},
 					}}}
+				case 4:
+					if mode == restartCrashGapNoHold {
+						return modelcall.Completion{Content: "Waiting for worker w-recover to complete."}
+					}
+					t.Errorf("unexpected extra phase1 call #%d under genuine hold", step)
+					return modelcall.Completion{Content: "Phase 1 unexpected extra call."}
 				default:
+					t.Errorf("unexpected extra phase1 call #%d", step)
 					return modelcall.Completion{Content: "Phase 1 unexpected extra call."}
 				}
 			},
 		}
-		h1 := wiring.BuildForTestAt(t, stateDir, wiring.WithLLMClient(c1), wiring.WithoutCoordinatorLoop())
+		h1 := wiring.BuildForTestAt(t, stateDir, wiring.WithLLMClient(c1))
 		ctx := h1.OwnerCtx(t, t.Context())
 		sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, projDir)
 		testutil.FailErr(t, "create session", err)
-		wiring.AttachDefaultAmbient(t, h1, ctx, sess.ID)
+		h1.SeedProgress(t, ctx, sess.ID)
 		sessID = sess.ID
 		projectID = sess.ProjectID
 
-		_, err = h1.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Check doc.txt via worker.")
-		testutil.FailErr(t, "phase 1 prompt", err)
-
-		// Seed sufficient real transcript history (> TargetTokens) AFTER the initial prompt so
-		// ForceCompact itself compacts chunks and advances CompactionGeneration beyond beforeGen.
+		// Seed realistic pre-prompt transcript history BEFORE dispatch so auto-compaction
+		// advances CompactionGeneration realistically with zero post-dispatch user messages.
 		st := sessionstore.NewSQL(h1.DB)
 		beforeSess, err := st.Sessions.Get(ctx, sess.ID)
 		testutil.FailErr(t, "read pre-compaction session", err)
 		beforeGen := beforeSess.CompactionGeneration
-		bigBody := strings.Repeat("subsystem audit observation payload with distinct repository findings\n", 1200)
-		seedMsgs := make([]api.Message, 0, 28)
-		for i := range 14 {
+		bigBody := strings.Repeat("subsystem audit observation payload with distinct repository findings\n", 550)
+		seedMsgs := make([]api.Message, 0, 44)
+		for i := range 22 {
 			seedMsgs = append(seedMsgs,
 				api.Message{ID: uuid.NewString(), Role: api.MessageRoleUser, Content: "Audit pass " + string(rune('A'+i))},
 				api.Message{ID: uuid.NewString(), Role: api.MessageRoleAssistant, Content: bigBody},
 			)
 		}
-		testutil.FailErr(t, "append pre-compaction history", st.Transcript.AppendMessages(ctx, sess.ID, seedMsgs...))
+		testutil.FailErr(t, "append pre-prompt history", st.Transcript.AppendMessages(ctx, sess.ID, seedMsgs...))
 
-		report, err := h1.Sessions.Manager.Runner.History.ForceCompact(ctx, sess.ID)
-		testutil.FailErr(t, "real ForceCompact", err)
-		if (!report.SessionCompacted && report.ChunksCompacted == 0) || report.CompactionGeneration <= beforeGen {
-			t.Fatalf("ForceCompact did not advance compaction generation (before=%d): %+v", beforeGen, report)
-		}
-		compactedGen = report.CompactionGeneration
+		_, err = h1.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Check doc.txt via worker.")
+		testutil.FailErr(t, "phase 1 prompt", err)
 
-		tasks, err := h1.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID)
-		testutil.FailErr(t, "list phase 1 tasks", err)
-		if len(tasks) != 1 {
-			t.Fatalf("phase 1 workers = %d, want 1", len(tasks))
+		// Wait for Phase 1's prompt turn to dispatch w-recover and arm wait/ask_user.
+		awaitStore1 := &await.Store{DB: h1.DB}
+		testutil.WaitFor(t, "phase 1 worker dispatched and wait or hold armed", func() bool {
+			tks, listErr := h1.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID)
+			if listErr != nil || len(tks) != 1 {
+				return false
+			}
+			workerJobID = tks[0].ID
+			if mode == restartFreshDeliveryUnderGenuineHold {
+				active, rErr := h1.Workflows.Manager.Store.Runs.ActiveBySession(ctx, sess.ID)
+				if rErr != nil || active == nil {
+					return false
+				}
+				ui, uErr := h1.Workflows.Manager.Presentation.ComputeRunUI(ctx, active)
+				if uErr != nil || ui.PendingFeedback == nil {
+					return false
+				}
+				runID, askPhaseID = active.ID, ui.PendingFeedback.PhaseID
+				return true
+			}
+			_, hasLease, lErr := awaitStore1.ForSession(ctx, sess.ID)
+			return lErr == nil && hasLease
+		})
+
+		// Require the Phase 1 turn to have finished cleanly (not Error/Preparing,
+		// no active prompt execution) while preserving the real armed wait lease
+		// or genuine ask_user hold before shutdown.
+		testutil.WaitFor(t, "phase 1 turn parked cleanly before cold restart", func() bool {
+			if h1.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Admission.PromptExecutionActive(sess.ID) {
+				return false
+			}
+			cur, sErr := st.Sessions.Get(ctx, sess.ID)
+			if sErr != nil || cur == nil {
+				return false
+			}
+			if cur.Status == api.SessionStatusError || cur.Status == api.SessionStatusPreparing {
+				return false
+			}
+			return cur.Status == api.SessionStatusBusy || cur.Status == api.SessionStatusIdle
+		})
+		curBeforeClose, err := st.Sessions.Get(ctx, sess.ID)
+		testutil.FailErr(t, "read phase 1 status before cold restart", err)
+		t.Logf("phase1 pre-shutdown status=%s", curBeforeClose.Status)
+		if mode == restartCrashGapNoHold {
+			if curBeforeClose.Status != api.SessionStatusBusy {
+				t.Fatalf("expected busy status while wait lease is armed before cold restart, got %s", curBeforeClose.Status)
+			}
+			if _, hasLease, lErr := awaitStore1.ForSession(ctx, sess.ID); lErr != nil || !hasLease {
+				t.Fatalf("expected armed wait lease before cold restart: hasLease=%t err=%v", hasLease, lErr)
+			}
 		}
-		workerJobID = tasks[0].ID
+		afterSess, err := st.Sessions.Get(ctx, sess.ID)
+		testutil.FailErr(t, "read post-prompt compacted session", err)
+		if afterSess.CompactionGeneration <= beforeGen {
+			// If auto-compaction did not trigger during Prompt, force-compact now.
+			report, compactErr := h1.Sessions.Manager.Runner.History.ForceCompact(ctx, sess.ID)
+			testutil.FailErr(t, "real ForceCompact", compactErr)
+			if report.CompactionGeneration <= beforeGen {
+				t.Fatalf("compaction did not advance generation (before=%d): %+v", beforeGen, report)
+			}
+			compactedGen = report.CompactionGeneration
+		} else {
+			compactedGen = afterSess.CompactionGeneration
+		}
 
 		if mode == restartCrashGapNoHold {
 			// Exercise the crash gap: commit the worker outcome BEFORE restart with no wake queued.
@@ -185,11 +259,37 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 	// Phase 2 opens a fresh harness on the closed stateDir.
 	t.Run("phase2", func(t *testing.T) {
 		var phase2Calls atomic.Int32
+		var turnMu sync.Mutex
+		distinctTurns := map[string]bool{}
 		var workerRead atomic.Bool
+		var h2 *wiring.Harness
+		var ctx2 context.Context
 		c2 := &continuityReplayClient{
-			coordFn: func(_ context.Context, _ modelcall.CompletionRequest) modelcall.Completion {
-				phase2Calls.Add(1)
-				return modelcall.Completion{Content: "Recovered after cold restart with no new user prompt."}
+			coordFn: func(reqCtx context.Context, _ modelcall.CompletionRequest) modelcall.Completion {
+				call := phase2Calls.Add(1)
+				turnID := actionoutcome.CurrentTurn(reqCtx).ID()
+				turnMu.Lock()
+				if turnID != "" {
+					distinctTurns[turnID] = true
+				}
+				turnMu.Unlock()
+				t.Logf("phase2 coord call=%d turn=%s", call, turnID)
+				switch call {
+				case 1:
+					args := h2.ProgressUpdateArgs(t, ctx2, sessID, "## Progress\n- [x] wiring test plan\n")
+					if handles := ackHandles(t, ctx2, h2, projectID, sessID); len(handles) > 0 {
+						args["acknowledge_results"] = handles
+					}
+					return modelcall.Completion{ToolCalls: []api.ToolCall{
+						reads("doc.txt"),
+						{ID: uuid.NewString(), Name: "update_progress", Args: args},
+					}}
+				case 2:
+					return modelcall.Completion{Content: "Recovered after cold restart with no new user prompt [doc.txt:1]."}
+				default:
+					t.Errorf("unexpected extra phase2 coordinator call #%d (turn=%s)", call, turnID)
+					return modelcall.Completion{Content: "Recovered after cold restart with no new user prompt [doc.txt:1]."}
+				}
 			},
 			workerFn: func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.Completion {
 				if !workerRead.Swap(true) {
@@ -200,8 +300,8 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 				}}
 			},
 		}
-		h2 := wiring.BuildForTestAt(t, stateDir, wiring.WithLLMClient(c2))
-		ctx2 := h2.OwnerCtx(t, t.Context())
+		h2 = wiring.BuildForTestAt(t, stateDir, wiring.WithLLMClient(c2))
+		ctx2 = h2.OwnerCtx(t, t.Context())
 
 		// Verify persisted compaction generation and view survived cold restart.
 		st2 := sessionstore.NewSQL(h2.DB)
@@ -249,7 +349,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 		}
 
 		testutil.WaitFor(t, "drained autonomous coordinator recovery after cold restart", func() bool {
-			if phase2Calls.Load() < 1 {
+			if phase2Calls.Load() < 2 {
 				return false
 			}
 			curSess, sErr := st2.Sessions.Get(ctx2, sessID)
@@ -259,24 +359,33 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 			if _, hasLease, lErr := awaitStore2.ForSession(ctx2, sessID); lErr != nil || hasLease {
 				return false
 			}
+			if h2.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Nudges.HasPendingLoopWakes(sessID) {
+				return false
+			}
 			pending, pErr := h2.Workers.Queue.ListPendingOutcomes(ctx2)
 			return pErr == nil && len(pending) == 0
 		})
-		if got := phase2Calls.Load(); got != 1 {
-			t.Fatalf("autonomous coordinator resumes = %d, want 1", got)
+		turnMu.Lock()
+		turnCount := len(distinctTurns)
+		turnMu.Unlock()
+		if got := phase2Calls.Load(); got != 2 || turnCount != 1 {
+			t.Fatalf("autonomous coordinator calls=%d distinct_turns=%d, want 2 calls in 1 turn", got, turnCount)
 		}
 		msgs, err := h2.Sessions.Manager.Runner.Transcript.GetMessages(ctx2, sessID)
 		testutil.FailErr(t, "load reopened transcript", err)
 		recoveredCount := 0
 		for _, m := range msgs {
-			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "Recovered after cold restart") {
+			if m.Role == api.MessageRoleAssistant &&
+				m.Kind == api.MessageKindCompletionReport &&
+				strings.Contains(m.Content, "Recovered after cold restart") &&
+				m.Grounding != nil {
 				recoveredCount++
 			}
 		}
 		if recoveredCount != 1 {
-			t.Fatalf("recovered publications = %d, want 1", recoveredCount)
+			t.Fatalf("promoted recovered completion reports = %d, want 1", recoveredCount)
 		}
-		t.Logf("DC07_COLD_RESTART mode=%d project=%s compacted_gen=%d phase2_calls=%d recovered_publications=%d",
-			mode, projectID, compactedGen, phase2Calls.Load(), recoveredCount)
+		t.Logf("DC07_COLD_RESTART mode=%d project=%s compacted_gen=%d phase2_calls=%d distinct_turns=%d recovered_publications=%d",
+			mode, projectID, compactedGen, phase2Calls.Load(), turnCount, recoveredCount)
 	})
 }

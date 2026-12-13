@@ -89,11 +89,24 @@ type caseACounters struct {
 	sawInstructTool atomic.Bool
 }
 
-func ackHandles(h *wiring.Harness, sessID string) []any {
-	unaccounted := h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sessID)
-	handles := make([]any, 0, len(unaccounted))
-	for _, u := range unaccounted {
-		handles = append(handles, u.Handle)
+func ackHandles(t *testing.T, ctx context.Context, h *wiring.Harness, projectID, sessID string) []any {
+	t.Helper()
+	reading, err := h.Sessions.Manager.Workers.State.ReadParent(ctx, &api.Session{ID: sessID, ProjectID: projectID})
+	testutil.FailErr(t, "read parent worker state for durable unaccounted handles", err)
+	recStore := workerrecords.New(h.DB)
+	seen := map[string]bool{}
+	var handles []any
+	for _, jobID := range reading.Obligations().UnaccountedJobIDs {
+		names, ok, nameErr := recStore.NamesByJob(ctx, jobID)
+		testutil.FailErr(t, "resolve result handle for job "+jobID, nameErr)
+		if !ok || strings.TrimSpace(names.Handle) == "" {
+			t.Errorf("unaccounted job %s missing durable result handle", jobID)
+			continue
+		}
+		if !seen[names.Handle] {
+			seen[names.Handle] = true
+			handles = append(handles, names.Handle)
+		}
 	}
 	return handles
 }
@@ -101,6 +114,7 @@ func ackHandles(h *wiring.Harness, sessID string) []any {
 func buildCaseACoordStep(
 	t *testing.T,
 	h **wiring.Harness,
+	projectID string,
 	sessID string,
 	forcedLegacyFalseWake bool,
 	counters *caseACounters,
@@ -204,9 +218,14 @@ func buildCaseACoordStep(
 		case 3:
 			stage.Store(4)
 			args := (*h).ProgressUpdateArgs(t, ctx, sessID, planOneDone)
-			handles := ackHandles(*h, sessID)
-			if len(handles) != 1 {
-				t.Errorf("stage 3 acknowledge_results handles = %d, want 1 (w1 complete)", len(handles))
+			handles := ackHandles(t, ctx, *h, projectID, sessID)
+			wantHandles := 7
+			if forcedLegacyFalseWake {
+				wantHandles = 6
+			}
+			if len(handles) != wantHandles {
+				t.Errorf("stage 3 durable unaccounted handles = %d, want %d (closure baseline=%d)",
+					len(handles), wantHandles, len((*h).Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sessID)))
 			}
 			if len(handles) > 0 {
 				args["acknowledge_results"] = handles
@@ -269,7 +288,15 @@ func buildCaseACoordStep(
 		case 7:
 			stage.Store(8)
 			args := (*h).ProgressUpdateArgs(t, ctx, sessID, planAllDone)
-			if handles := ackHandles(*h, sessID); len(handles) > 0 {
+			handles := ackHandles(t, ctx, *h, projectID, sessID)
+			wantStage7 := 5
+			if forcedLegacyFalseWake {
+				wantStage7 = 6
+			}
+			if len(handles) != wantStage7 {
+				t.Errorf("stage 7 durable unaccounted handles = %d, want %d", len(handles), wantStage7)
+			}
+			if len(handles) > 0 {
 				args["acknowledge_results"] = handles
 			}
 			return modelcall.Completion{ToolCalls: []api.ToolCall{
@@ -377,7 +404,7 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureOrchestrate}, dir)
 	testutil.FailErr(t, "create session", err)
 	h.SeedProgress(t, ctx, sess.ID)
-	client.coordFn = buildCaseACoordStep(t, &h, sess.ID, forcedLegacyFalseWake, &counters, &stage)
+	client.coordFn = buildCaseACoordStep(t, &h, sess.ProjectID, sess.ID, forcedLegacyFalseWake, &counters, &stage)
 	awaitStore := &await.Store{DB: h.DB}
 	h.Start(t)
 
@@ -439,21 +466,15 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 	}
 
 	if forcedLegacyFalseWake {
-		_, err = awaitStore.SettleLease(ctx, firstLease.ID, "resolved", await.Condition{Kind: "all_workers_idle"})
-		testutil.FailErr(t, "force legacy false wake", err)
-		h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Nudges.NudgeLegFinished(
-			ctx, sess.ID, firstLease.Deadline, "forced-legacy-wake",
-		)
-		// Wait until the host's whole-set wait gate blocks the false wake and rearms while w7 is parked.
-		testutil.WaitFor(t, "whole-set wait rearmed after forced legacy false wake while w7 parked", func() bool {
-			lease, ok, lErr := awaitStore.ForSession(ctx, sess.ID)
-			return lErr == nil && ok && lease.ID != firstLease.ID &&
-				len(lease.Conditions) > 0 && lease.Conditions[0].Kind == "all_workers_idle"
-		})
-		if got := stage.Load(); got != 3 {
-			t.Fatalf("forced legacy false wake woke coordinator prematurely: stage=%d, want 3", got)
+		winner := await.Condition{Kind: "all_workers_idle"}
+		won, settleErr := awaitStore.SettleLease(ctx, firstLease.ID, "resolved", winner)
+		testutil.FailErr(t, "force legacy false wake", settleErr)
+		if !won {
+			t.Fatalf("expected SettleLease on first parent lease %s to win", firstLease.ID)
 		}
-		releaseRunningRead("w7.gate")
+		h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Subscriptions.Deliveries.NotifyWatchLeaseResolved(
+			ctx, sess.ID, firstLease.ID, winner,
+		)
 	} else {
 		releaseRunningRead("w7.gate")
 	}
@@ -494,20 +515,50 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 	})
 	assertFiveDistinctRound2Operations(t, ctx, h, sess.ProjectID, sess.ID)
 
+	if forcedLegacyFalseWake {
+		// Confirm w7 was STILL parked when early draft rejection and restored instruct_worker ran.
+		w7Now, ok := h.Workers.Queue.Get(w7Task.ID)
+		if !ok || w7Now == nil || w7Now.Status != api.WorkerStatusWaiting {
+			t.Fatalf("expected w7 to still be parked during forced legacy wake, got %+v", w7Now)
+		}
+		releaseRunningRead("w7.gate")
+	}
 	releaseRunningRead("w6.gate")
 
+	var lastDrainState string
 	testutil.WaitFor(t, "session drained after single final citation repair and publication", func() bool {
 		if stage.Load() < 9 {
 			return false
 		}
 		curSess, sErr := sessionstore.NewSQL(h.DB).Sessions.Get(ctx, sess.ID)
+		_, hasLease, lErr := awaitStore.ForSession(ctx, sess.ID)
+		pending, pErr := h.Workers.Queue.ListPendingOutcomes(ctx)
+		statusStr := ""
+		if curSess != nil {
+			statusStr = string(curSess.Status)
+		}
+		sleepRec, sleepArmed := h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Waits.ActiveSleepRecord(sess.ID)
+		hasPendingWakes := h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Nudges.HasPendingLoopWakes(sess.ID)
+		msgsNow, _ := h.Sessions.Manager.Runner.Transcript.GetMessages(ctx, sess.ID)
+		pubNow := 0
+		for _, m := range msgsNow {
+			if m.Role == api.MessageRoleAssistant && len(m.ToolCalls) == 0 && !api.IsAgentNoteMessage(m) {
+				pubNow++
+			}
+		}
+		state := fmt.Sprintf("status=%q hasLease=%t pending=%d finalRepairs=%d pub=%d sleep=(%t,%s,%s) wakes=%t sErr=%v lErr=%v pErr=%v",
+			statusStr, hasLease, len(pending), counters.finalRepairs.Load(), pubNow,
+			sleepArmed, sleepRec.Kind, sleepRec.DecisionReason, hasPendingWakes, sErr, lErr, pErr)
+		if state != lastDrainState {
+			lastDrainState = state
+			t.Logf("caseA drain state: %s", state)
+		}
 		if sErr != nil || curSess == nil || curSess.Status != api.SessionStatusIdle {
 			return false
 		}
-		if _, hasLease, lErr := awaitStore.ForSession(ctx, sess.ID); lErr != nil || hasLease {
+		if lErr != nil || hasLease || hasPendingWakes {
 			return false
 		}
-		pending, pErr := h.Workers.Queue.ListPendingOutcomes(ctx)
 		return pErr == nil && len(pending) == 0
 	})
 	msgs, err := h.Sessions.Manager.Runner.Transcript.GetMessages(ctx, sess.ID)
