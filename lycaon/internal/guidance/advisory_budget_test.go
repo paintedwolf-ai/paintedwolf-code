@@ -50,19 +50,23 @@ func TestIsOptionalPostInvokeWarnClassification(t *testing.T) {
 
 func TestAdvisoryBudgetTracksCombinedCeilingAndSeparators(t *testing.T) {
 	b := guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes)
-	if got := b.RemainingFor(guidance.MaxOptionalPostInvokeWarnBytes); got != 600 {
-		t.Fatalf("first remaining = %d, want 600", got)
+	// First warning appended to non-empty output needs 1-byte leading newline: 600 - 1 = 599.
+	if got := b.RemainingFor(guidance.MaxOptionalPostInvokeWarnBytes, true); got != 599 {
+		t.Fatalf("first remaining (with sep) = %d, want 599", got)
 	}
-	b.Record(strings.Repeat("a", 600))
-	// Second item must account for the 1-byte newline separator: 1200 - 600 - 1 = 599.
-	if got := b.RemainingFor(guidance.MaxOptionalPostInvokeWarnBytes); got != 599 {
+	b.Record(strings.Repeat("a", 599), true)
+	if b.Used() != 600 {
+		t.Fatalf("used after first = %d, want 600", b.Used())
+	}
+	// Second item also needs 1-byte newline separator: 1200 - 600 - 1 = 599.
+	if got := b.RemainingFor(guidance.MaxOptionalPostInvokeWarnBytes, true); got != 599 {
 		t.Fatalf("second remaining = %d, want 599", got)
 	}
-	b.Record(strings.Repeat("b", 599))
+	b.Record(strings.Repeat("b", 599), true)
 	if b.Used() != 1200 {
 		t.Fatalf("used = %d, want 1200", b.Used())
 	}
-	if got := b.RemainingFor(guidance.MaxOptionalPostInvokeWarnBytes); got != 0 {
+	if got := b.RemainingFor(guidance.MaxOptionalPostInvokeWarnBytes, true); got != 0 {
 		t.Fatalf("third remaining = %d, want 0", got)
 	}
 }

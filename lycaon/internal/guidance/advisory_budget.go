@@ -126,33 +126,37 @@ func NewOptionalAdvisoryBudget(limit int) *AdvisoryBudget {
 }
 
 // RemainingFor returns the maximum UTF-8 bytes available for the next optional
-// warning whose per-item ceiling is itemCap, accounting for the newline
-// separator when an earlier optional warning has already been emitted.
-func (b *AdvisoryBudget) RemainingFor(itemCap int) int {
-	if b == nil {
-		return itemCap
-	}
+// warning body whose per-item ceiling (including its leading separator when
+// needsSep is true) is itemCap.
+func (b *AdvisoryBudget) RemainingFor(itemCap int, needsSep bool) int {
 	sep := 0
-	if b.count > 0 {
+	if needsSep {
 		sep = 1
+	}
+	capBody := itemCap - sep
+	if capBody <= 0 {
+		return 0
+	}
+	if b == nil {
+		return capBody
 	}
 	avail := b.limit - b.used - sep
 	if avail <= 0 {
 		return 0
 	}
-	if itemCap > 0 && avail > itemCap {
-		return itemCap
+	if avail > capBody {
+		return capBody
 	}
 	return avail
 }
 
-// Record charges rendered (plus separator when not the first warning) against
-// the combined budget.
-func (b *AdvisoryBudget) Record(rendered string) {
+// Record charges rendered (plus 1 byte for its leading separator when needsSep
+// is true) against the combined budget.
+func (b *AdvisoryBudget) Record(rendered string, needsSep bool) {
 	if b == nil || rendered == "" {
 		return
 	}
-	if b.count > 0 {
+	if needsSep {
 		b.used++
 	}
 	b.used += len(rendered)

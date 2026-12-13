@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -26,7 +25,7 @@ type AdvisoryRetentionDeps struct {
 	DataDir                string
 	OutputViews            *outputviews.Manager
 	CommitAdvisoryEvidence func(ctx context.Context, sessionID, projectID, sourceTool, detail string, truncated bool) (string, error)
-	ScreenText             func(ctx context.Context, sessionID, text string) string
+	ScreenText             func(ctx context.Context, sessionID, text string) (string, error)
 	MaxRetentionBytes      int
 }
 
@@ -67,34 +66,34 @@ type boundedWarnOutcome struct {
 
 func (m *Service) boundOptionalPostInvokeWarn(
 	ctx context.Context,
-	anchor string,
 	decision *oar.Decision,
 	initialBody string,
+	needsSep bool,
 	meta AdvisoryDeliveryMeta,
 ) boundedWarnOutcome {
 	details := Details(decision.Rule, decision.Data)
-	ceiling := guidance.OptionalPostInvokeCeiling(decision.Code)
-	if meta.Budget != nil {
-		ceiling = meta.Budget.RemainingFor(ceiling)
-	}
-	if ceiling <= 0 {
-		return boundedWarnOutcome{details: details, omitted: true}
-	}
-	if len(initialBody) <= ceiling && utf8.ValidString(initialBody) {
+	itemCap := guidance.OptionalPostInvokeCeiling(decision.Code)
+	ceiling := meta.Budget.RemainingFor(itemCap, needsSep)
+	if ceiling > 0 && len(initialBody) <= ceiling && utf8.ValidString(initialBody) {
 		if meta.Budget != nil {
-			meta.Budget.Record(initialBody)
+			meta.Budget.Record(initialBody, needsSep)
 		}
 		return boundedWarnOutcome{text: initialBody, details: details}
 	}
 
+	// Retain authorized detail even when remaining inline budget is zero so
+	// omitted warnings do not drop full diagnostic custody.
 	ret := m.retainAdvisoryOverflow(ctx, decision, initialBody, meta)
 	details = attachAdvisoryRetentionDetails(details, ret)
+	if ceiling <= 0 {
+		return boundedWarnOutcome{details: details, omitted: true, overflow: true, retention: ret}
+	}
 	rendered, ok := renderBoundedAdvisory(ctx, decision, ceiling, toolreach.FromContext(ctx), ret)
 	if !ok {
 		return boundedWarnOutcome{details: details, omitted: true, overflow: true, retention: ret}
 	}
 	if meta.Budget != nil {
-		meta.Budget.Record(rendered)
+		meta.Budget.Record(rendered, needsSep)
 	}
 	return boundedWarnOutcome{text: rendered, details: details, overflow: true, retention: ret}
 }
@@ -105,22 +104,23 @@ func (m *Service) retainAdvisoryOverflow(
 	fullRender string,
 	meta AdvisoryDeliveryMeta,
 ) advisoryRetentionResult {
+	if m == nil || m.retention.ScreenText == nil {
+		return advisoryRetentionResult{complete: false, unavailableReason: "screening_unavailable"}
+	}
 	fullDetail, producerComplete := buildAdvisoryDetailDocument(decision, fullRender, meta)
-	screened := fullDetail
-	if m != nil && m.retention.ScreenText != nil {
-		screened = m.retention.ScreenText(ctx, meta.SessionID, screened)
+	screened, screenErr := m.retention.ScreenText(ctx, meta.SessionID, fullDetail)
+	if screenErr != nil {
+		slog.WarnContext(ctx, "advisory overflow screening failed closed", "code", decision.Code, "session_id", meta.SessionID, "error", screenErr)
+		return advisoryRetentionResult{complete: false, unavailableReason: "screening_unavailable"}
 	}
 	maxBytes := guidance.MaxAdvisoryDetailRetentionBytes
-	if m != nil && m.retention.MaxRetentionBytes > 0 {
+	if m.retention.MaxRetentionBytes > 0 {
 		maxBytes = m.retention.MaxRetentionBytes
 	}
 	retained, withinLimit := guidance.BoundRetentionDetail(screened, maxBytes)
 	complete := producerComplete && withinLimit
 
 	res := advisoryRetentionResult{complete: complete}
-	if m == nil {
-		return res
-	}
 	if m.retention.OutputViews != nil && strings.TrimSpace(m.retention.DataDir) != "" &&
 		strings.TrimSpace(meta.SessionID) != "" && strings.TrimSpace(meta.ProjectID) != "" &&
 		strings.TrimSpace(meta.SessionOutputDir) != "" {
@@ -169,6 +169,12 @@ func (m *Service) retainAdvisoryOverflow(
 			slog.WarnContext(ctx, "advisory evidence commit failed", "code", decision.Code, "session_id", meta.SessionID, "error", err)
 		} else {
 			res.evidenceHandle = strings.TrimSpace(handle)
+		}
+	}
+	if res.outputPath == "" && res.evidenceHandle == "" {
+		res.complete = false
+		if res.unavailableReason == "" {
+			res.unavailableReason = "unavailable"
 		}
 	}
 	return res
@@ -371,12 +377,33 @@ func renderBoundedAdvisory(
 	return "", false
 }
 
+func canReadOutputFile(reach toolreach.Request) bool {
+	if !reach.Known() {
+		return false
+	}
+	if reach.Status("read") == toolreach.Callable || reach.Status("python") == toolreach.Callable {
+		return true
+	}
+	if reach.Status("command") == toolreach.Callable {
+		for _, prog := range []string{"cat", "head", "tail", "sed", "grep", "read", "python"} {
+			if reach.Program(prog) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func canRecallWindow(reach toolreach.Request) bool {
+	if !reach.Known() || reach.Status("recall") != toolreach.Callable {
+		return false
+	}
+	return reach.AcceptsField("recall", "query") && reach.AcceptsField("recall", "window")
+}
+
 func buildAdvisoryPointers(reach toolreach.Request, ret advisoryRetentionResult) (longPtr, shortPtr string) {
-	canReadFile := !reach.Known() ||
-		reach.Status("command") == toolreach.Callable ||
-		reach.Status("read") == toolreach.Callable ||
-		reach.Status("python") == toolreach.Callable
-	canRecall := !reach.Known() || reach.Status("recall") == toolreach.Callable
+	canReadFile := canReadOutputFile(reach)
+	canRecall := canRecallWindow(reach)
 
 	prefix := "Full detail"
 	if !ret.complete {
@@ -482,35 +509,4 @@ func boolFromAny(raw any, fallback bool) bool {
 		return v
 	}
 	return fallback
-}
-
-// DeliverOptionalPostInvokeWarns bounds and combines multiple optional
-// tool.post_invoke warn decisions under the shared 600B per-warn / 1,200B
-// combined UTF-8 byte ceilings while preserving mandatory decisions verbatim
-// outside the optional budget.
-func (m *Service) DeliverOptionalPostInvokeWarns(
-	ctx context.Context,
-	anchor string,
-	output string,
-	decisions []*oar.Decision,
-	meta AdvisoryDeliveryMeta,
-) (string, guidance.ToolResultFacts) {
-	facts := guidance.ToolResultFacts{}
-	if meta.Budget == nil {
-		meta.Budget = guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes)
-	}
-	cur := output
-	for _, d := range decisions {
-		if d == nil {
-			continue
-		}
-		res := &oar.PipelineResult{Enforced: true, Decision: d}
-		var step guidance.ToolResultFacts
-		cur, step = m.DeliverPostToolResult(WithAdvisoryDeliveryMeta(ctx, meta), anchor, cur, res)
-		facts = facts.Merge(step)
-		if d.Effect == oarcore.EffectBlock {
-			break
-		}
-	}
-	return cur, facts
 }

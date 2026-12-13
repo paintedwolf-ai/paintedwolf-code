@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -31,6 +32,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// Synthetic GitHub PAT shape recognized by the production bundled secretmatch ruleset.
+const syntheticTestSecret = "ghp_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8"
 
 type advisoryFixture struct {
 	dataDir   string
@@ -62,6 +66,9 @@ func newAdvisoryFixture(t *testing.T, maxSessionBytes int64) *advisoryFixture {
 	dirs, err := folders.Ensure(sess.ID)
 	testutil.FailErr(t, "ensure session dirs", err)
 
+	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	testutil.FailErr(t, "build production secret matcher", err)
+
 	views := outputviews.New(sqlDB, dataDir, maxSessionBytes)
 	recallSvc := recall.NewService(sqlDB, dataDir)
 	svc := policyfeedback.New()
@@ -70,8 +77,8 @@ func newAdvisoryFixture(t *testing.T, maxSessionBytes int64) *advisoryFixture {
 		DataDir:                dataDir,
 		OutputViews:            views,
 		CommitAdvisoryEvidence: sqlStore.Evidence.CommitAdvisoryDetail,
-		ScreenText: func(_ context.Context, _ string, text string) string {
-			return strings.ReplaceAll(text, "SYNTHETIC_SECRET_SENTINEL_9999", "[REDACTED:secret]")
+		ScreenText: func(ctx context.Context, _ string, text string) (string, error) {
+			return matcher.RedactString(ctx, text), nil
 		},
 	})
 	return &advisoryFixture{
@@ -87,9 +94,33 @@ func newAdvisoryFixture(t *testing.T, maxSessionBytes int64) *advisoryFixture {
 	}
 }
 
-func reachCtx(ctx context.Context, offered ...string) context.Context {
+var fullRecallSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"query":  map[string]any{"type": "string"},
+		"window": map[string]any{"type": "object"},
+	},
+}
+
+var recordOnlyRecallSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"record": map[string]any{"type": "object"},
+	},
+}
+
+func reachCtx(ctx context.Context, offered []string, withFilePrograms bool, recallSchema map[string]any) context.Context {
 	plan := toolsurface.Plan{Offered: append([]string(nil), offered...)}
-	return toolreach.WithRequest(ctx, toolreach.New(offered, plan))
+	req := toolreach.New(offered, plan)
+	if withFilePrograms {
+		req = req.WithPrograms(func(name string) bool { return name == "cat" || name == "head" })
+	} else {
+		req = req.WithPrograms(func(string) bool { return false })
+	}
+	if recallSchema != nil {
+		req = req.WithSchemas(map[string]map[string]any{"recall": recallSchema})
+	}
+	return toolreach.WithRequest(ctx, req)
 }
 
 func TestStockPostInvokeOptionalInventoryCompleteness(t *testing.T) {
@@ -156,10 +187,7 @@ func TestSmallOptionalPostInvokeMessagesRemainUnchanged(t *testing.T) {
 		res := &oar.PipelineResult{Enforced: true, Decision: d}
 		expectedRef, _, err := f.svc.RenderResult(t.Context(), oar.AnchorToolPost, res)
 		testutil.FailErr(t, "render baseline", err)
-		if len(expectedRef.Body) > guidance.MaxOptionalPostInvokeWarnBytes {
-			t.Fatalf("%s baseline unexpectedly exceeded 600B: %d", d.Code, len(expectedRef.Body))
-		}
-		ctx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), "command", "recall"), policyfeedback.AdvisoryDeliveryMeta{
+		ctx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
 			SessionID:        f.sessionID,
 			ProjectID:        f.projectID,
 			ToolName:         "command",
@@ -298,7 +326,6 @@ func TestA13ComposedRenderMatrixAcrossAllEligiblePolicies(t *testing.T) {
 					"fix":     "Verify the intended result.",
 				},
 			},
-			// Lower 240-byte source navigation note ceiling.
 			{
 				Effect: oarcore.EffectWarn, Code: "SOURCE_READ_CONTEXT", Category: "informational",
 				Copy: map[string]string{
@@ -310,17 +337,23 @@ func TestA13ComposedRenderMatrixAcrossAllEligiblePolicies(t *testing.T) {
 	}
 
 	readers := []struct {
-		name      string
-		offered   []string
-		wantFile  bool
-		wantRec   bool
-		outputDir bool
+		name         string
+		offered      []string
+		filePrograms bool
+		recallSchema map[string]any
+		unknownReach bool
+		wantFile     bool
+		wantRec      bool
+		outputDir    bool
 	}{
-		{"command_and_recall", []string{"command", "recall"}, true, true, true},
-		{"command_only", []string{"command"}, true, false, true},
-		{"python_only", []string{"python"}, true, false, true},
-		{"recall_only_no_files", []string{"recall"}, false, true, false},
-		{"no_reader", []string{"wait"}, false, false, true},
+		{"command_and_recall", []string{"command", "recall"}, true, fullRecallSchema, false, true, true, true},
+		{"command_only_with_cat", []string{"command"}, true, nil, false, true, false, true},
+		{"command_without_file_programs", []string{"command"}, false, nil, false, false, false, true},
+		{"python_only", []string{"python"}, false, nil, false, true, false, true},
+		{"recall_only_window_capable", []string{"recall"}, false, fullRecallSchema, false, false, true, false},
+		{"recall_record_only_no_window", []string{"recall"}, false, recordOnlyRecallSchema, false, false, false, false},
+		{"no_reader", []string{"wait"}, false, nil, false, false, false, true},
+		{"unknown_reach_fails_closed", nil, false, nil, true, false, false, true},
 	}
 
 	for _, r := range readers {
@@ -331,7 +364,11 @@ func TestA13ComposedRenderMatrixAcrossAllEligiblePolicies(t *testing.T) {
 				if r.outputDir {
 					outDir = f.outputDir
 				}
-				ctx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), r.offered...), policyfeedback.AdvisoryDeliveryMeta{
+				baseCtx := t.Context()
+				if !r.unknownReach {
+					baseCtx = reachCtx(baseCtx, r.offered, r.filePrograms, r.recallSchema)
+				}
+				ctx := policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, policyfeedback.AdvisoryDeliveryMeta{
 					SessionID:        f.sessionID,
 					ProjectID:        f.projectID,
 					ToolName:         "command",
@@ -346,16 +383,18 @@ func TestA13ComposedRenderMatrixAcrossAllEligiblePolicies(t *testing.T) {
 				if !strings.HasPrefix(got, producerStdout+"\n") {
 					t.Fatalf("%s/%s mutated producer stdout: %q", r.name, d.Code, got)
 				}
-				warnText := strings.TrimPrefix(got, producerStdout+"\n")
+				// Verify exact delivered delta INCLUDING the leading newline separator added by Service!
+				deliveredDelta := got[len(producerStdout):]
 				ceiling := guidance.OptionalPostInvokeCeiling(d.Code)
-				if len(warnText) > ceiling {
-					t.Fatalf("%s/%s exceeded %d UTF-8 bytes: got %d bytes:\n%s", r.name, d.Code, ceiling, len(warnText), warnText)
+				if len(deliveredDelta) > ceiling {
+					t.Fatalf("%s/%s delivered delta (including leading newline) exceeded %d UTF-8 bytes: got %d bytes:\n%s", r.name, d.Code, ceiling, len(deliveredDelta), deliveredDelta)
 				}
+				warnText := strings.TrimPrefix(deliveredDelta, "\n")
 				if !utf8.ValidString(warnText) {
 					t.Fatalf("%s/%s produced invalid UTF-8", r.name, d.Code)
 				}
 				if !strings.HasPrefix(warnText, ">>> Tool feedback\n") || !strings.HasSuffix(warnText, "\nCode: "+d.Code) {
-					t.Fatalf("%s/%s did not preserve complete template framing (possible byte slice):\n%s", r.name, d.Code, warnText)
+					t.Fatalf("%s/%s did not preserve complete template framing:\n%s", r.name, d.Code, warnText)
 				}
 				if strings.Contains(warnText, "\nCode: FAKE") || strings.ContainsRune(warnText, '\u202e') || strings.Contains(warnText, "\x1b") {
 					t.Fatalf("%s/%s leaked malicious control/bidi characters inline:\n%q", r.name, d.Code, warnText)
@@ -376,7 +415,7 @@ func TestA13ComposedRenderMatrixAcrossAllEligiblePolicies(t *testing.T) {
 						t.Fatalf("%s/%s advisory view mode = %o, want 0444", r.name, d.Code, info.Mode().Perm())
 					}
 				} else if strings.Contains(warnText, "@output/") {
-					t.Fatalf("%s/%s advertised @output/ path without accessible file reader:\n%s", r.name, d.Code, warnText)
+					t.Fatalf("%s/%s advertised @output/ path without usable file reader:\n%s", r.name, d.Code, warnText)
 				}
 				if !r.wantFile && r.wantRec {
 					handle, _ := fb.Details["advisory_evidence_handle"].(string)
@@ -387,21 +426,71 @@ func TestA13ComposedRenderMatrixAcrossAllEligiblePolicies(t *testing.T) {
 						t.Fatalf("%s/%s recall-only reader missing evidence handle %q:\n%s", r.name, d.Code, handle, warnText)
 					}
 				}
-				if !r.wantFile && !r.wantRec {
-					if strings.Contains(warnText, "@output/") || strings.Contains(warnText, "recall") {
-						t.Fatalf("%s/%s emitted dangling pointer with no reader:\n%s", r.name, d.Code, warnText)
-					}
+				if !r.wantRec && strings.Contains(warnText, "recall") {
+					t.Fatalf("%s/%s advertised recall without usable recall window access:\n%s", r.name, d.Code, warnText)
 				}
 			}
 		})
 	}
 }
 
-func TestOverflowRetentionRecallWindowRestartAndGrantLoss(t *testing.T) {
+func TestScreeningFailsClosedWhenAbsentOrErrored(t *testing.T) {
+	for _, mode := range []string{"nil_screener", "error_screener"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
+			var screenFn func(context.Context, string, string) (string, error)
+			if mode == "error_screener" {
+				screenFn = func(context.Context, string, string) (string, error) {
+					return "", errors.New("matcher unavailable")
+				}
+			}
+			f.svc.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{
+				DataDir:                f.dataDir,
+				OutputViews:            f.views,
+				CommitAdvisoryEvidence: f.sessions.Evidence.CommitAdvisoryDetail,
+				ScreenText:             screenFn,
+			})
+			d := &oar.Decision{
+				Effect:   oarcore.EffectWarn,
+				Code:     toolrejection.GrepStoppedFilesCode,
+				Category: "informational",
+				Copy: map[string]string{
+					"message": "grep stopped searching some files",
+					"what":    "grep stopped searching " + strings.Repeat(syntheticTestSecret+" ", 30),
+				},
+			}
+			ctx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
+				SessionID:        f.sessionID,
+				ProjectID:        f.projectID,
+				ToolName:         "command",
+				ToolCallID:       "call-fail-closed",
+				OccurrenceKey:    "occ-fail-closed",
+				SessionOutputDir: f.outputDir,
+				Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+			})
+			got, facts := f.svc.DeliverPostToolResult(ctx, oar.AnchorToolPost, "ok", &oar.PipelineResult{Enforced: true, Decision: d})
+			fb := facts.FeedbackFor(toolrejection.GrepStoppedFilesCode)
+			if fb.Details["advisory_detail_unavailable_reason"] != "screening_unavailable" {
+				t.Fatalf("expected screening_unavailable, got %+v", fb.Details)
+			}
+			if _, hasPath := fb.Details["advisory_output_path"]; hasPath {
+				t.Fatal("fail-closed screening unexpectedly wrote sibling @output/ view")
+			}
+			if _, hasHandle := fb.Details["advisory_evidence_handle"]; hasHandle {
+				t.Fatal("fail-closed screening unexpectedly committed evidence handle")
+			}
+			if strings.Contains(got, "@output/") || strings.Contains(got, "advisory#") || strings.Contains(got, syntheticTestSecret) {
+				t.Fatalf("fail-closed inline render leaked pointer or secret:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestOverflowRetentionProductionScreeningRestartAndSameSessionGrantLoss(t *testing.T) {
 	f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
 	items := make([]string, 30)
 	for i := range items {
-		items[i] = fmt.Sprintf("dir/file_%02d_SYNTHETIC_SECRET_SENTINEL_9999.go:%d", i, i+1)
+		items[i] = fmt.Sprintf("dir/file_%02d_%s.go:%d", i, syntheticTestSecret, i+1)
 	}
 	decision := &oar.Decision{
 		Effect:   oarcore.EffectWarn,
@@ -414,7 +503,7 @@ func TestOverflowRetentionRecallWindowRestartAndGrantLoss(t *testing.T) {
 			"cause":   "Budget exceeded.",
 		},
 	}
-	ctx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), "command", "recall"), policyfeedback.AdvisoryDeliveryMeta{
+	ctx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
 		SessionID:        f.sessionID,
 		ProjectID:        f.projectID,
 		ToolName:         "command",
@@ -431,21 +520,17 @@ func TestOverflowRetentionRecallWindowRestartAndGrantLoss(t *testing.T) {
 	if outPath == "" || handle != "advisory#1" {
 		t.Fatalf("expected both sibling view and advisory#1 handle, got outPath=%q handle=%q", outPath, handle)
 	}
-	if strings.Contains(got, "SYNTHETIC_SECRET_SENTINEL_9999") {
+	if strings.Contains(got, syntheticTestSecret) {
 		t.Fatal("raw synthetic secret leaked in inline advisory")
 	}
-	// Verify sibling view on disk is screened and reports partial coverage accurately.
+	// Verify BOTH persisted destinations redacted the synthetic secret via production secretmatch.
 	rel := strings.TrimPrefix(outPath, "@output/")
 	rawView, err := os.ReadFile(filepath.Join(f.outputDir, filepath.FromSlash(rel)))
 	testutil.FailErr(t, "read sibling advisory view", err)
-	if strings.Contains(string(rawView), "SYNTHETIC_SECRET_SENTINEL_9999") {
-		t.Fatal("raw synthetic secret leaked into sibling @output/ view")
-	}
-	if !strings.Contains(string(rawView), "[REDACTED:secret]") {
-		t.Fatal("expected screened secret marker in sibling @output/ view")
+	if strings.Contains(string(rawView), syntheticTestSecret) {
+		t.Fatal("production secretmatch did not redact synthetic secret in sibling @output/ view")
 	}
 
-	// Verify CT09 window-readable evidence handle works end-to-end.
 	startLine := 1
 	winRes, err := f.recallSvc.Answer(t.Context(), recall.Request{
 		Query:  "handle:" + handle,
@@ -463,8 +548,8 @@ func TestOverflowRetentionRecallWindowRestartAndGrantLoss(t *testing.T) {
 			joined.WriteByte('\n')
 		}
 	}
-	if strings.Contains(joined.String(), "SYNTHETIC_SECRET_SENTINEL_9999") || !strings.Contains(joined.String(), "[REDACTED:secret]") {
-		t.Fatalf("recall window body not properly screened: %q", joined.String())
+	if strings.Contains(joined.String(), syntheticTestSecret) {
+		t.Fatalf("production secretmatch did not redact synthetic secret in recall window:\n%s", joined.String())
 	}
 
 	// Restart: fresh outputviews.Manager and recall.Service after deleting derived file.
@@ -487,7 +572,42 @@ func TestOverflowRetentionRecallWindowRestartAndGrantLoss(t *testing.T) {
 		t.Fatalf("recall window unavailable after restart: %+v", winAfterRestart.Window)
 	}
 
-	// Loss of grant / cross-session isolation: another session cannot access either view or handle.
+	// Same-session grant loss: revoke session output views and file reader access in the SAME session.
+	testutil.FailErr(t, "evict same-session views on grant loss", restartedViews.EvictSession(t.Context(), f.sessionID, f.outputDir))
+	if err := restartedViews.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, rel); !errors.Is(err, outputviews.ErrOutputViewNotFound) {
+		t.Fatalf("same-session view after grant loss err = %v, want ErrOutputViewNotFound", err)
+	}
+	// Subsequent advisory in the SAME session with lost file grant falls back cleanly to recall window.
+	revokedCtx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"recall"}, false, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
+		SessionID:        f.sessionID,
+		ProjectID:        f.projectID,
+		ToolName:         "command",
+		ToolCallID:       "call-grep-revoked",
+		OccurrenceKey:    "occ-grep-revoked",
+		Revision:         "rev-43",
+		SessionOutputDir: "",
+		Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+	})
+	revokedGot, revokedFacts := f.svc.DeliverPostToolResult(revokedCtx, oar.AnchorToolPost, "grep-stdout", &oar.PipelineResult{Enforced: true, Decision: decision})
+	if strings.Contains(revokedGot, "@output/") {
+		t.Fatalf("same-session revoked file grant advertised @output/ path:\n%s", revokedGot)
+	}
+	revokedHandle, _ := revokedFacts.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details["advisory_evidence_handle"].(string)
+	if revokedHandle == "" || !strings.Contains(revokedGot, revokedHandle) {
+		t.Fatalf("same-session revoked file grant did not advertise usable recall handle %q:\n%s", revokedHandle, revokedGot)
+	}
+	// Verify the suggested recall window call actually works on the new handle.
+	revokedWin, err := restartedRecall.Answer(t.Context(), recall.Request{
+		Query:  "handle:" + revokedHandle,
+		Caller: recall.Caller{SessionID: f.sessionID, ProjectID: f.projectID, Role: recall.RoleCoordinator},
+		Window: &recall.WindowRequest{StartLine: &startLine},
+	})
+	testutil.FailErr(t, "recall suggested handle after same-session grant loss", err)
+	if revokedWin.Window == nil || revokedWin.Window.Status != recall.WindowStatusOK {
+		t.Fatalf("suggested recall window failed: %+v", revokedWin.Window)
+	}
+
+	// Cross-session isolation: another session cannot access either view or handle.
 	otherSess, err := f.sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{
 		Posture: api.SessionPostureBuild, ProjectID: f.projectID,
 	}, f.projectID)
@@ -509,7 +629,7 @@ func TestOverflowRetentionRecallWindowRestartAndGrantLoss(t *testing.T) {
 
 	// Quota exceeded on sibling view falls back cleanly to CT09 recall handle without dangling @output/ path.
 	tight := newAdvisoryFixture(t, 16)
-	tightCtx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), "command", "recall"), policyfeedback.AdvisoryDeliveryMeta{
+	tightCtx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
 		SessionID:        tight.sessionID,
 		ProjectID:        tight.projectID,
 		ToolName:         "command",
@@ -531,60 +651,95 @@ func TestOverflowRetentionRecallWindowRestartAndGrantLoss(t *testing.T) {
 	}
 }
 
-func TestManyOptionalWarningsCombinedCeilingAndMandatoryPreservation(t *testing.T) {
+func TestZeroRemainingBudgetStillRetainsAndDistinguishesOccurrencesRevisionsAndReplays(t *testing.T) {
 	f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
 	big := strings.Repeat("x", 900)
-	var optionalDecisions []*oar.Decision
-	for i := 0; i < 6; i++ {
-		optionalDecisions = append(optionalDecisions, &oar.Decision{
+	mkDecision := func(tag string) *oar.Decision {
+		return &oar.Decision{
 			Effect:   oarcore.EffectWarn,
 			Code:     toolrejection.GrepStoppedFilesCode,
 			Category: "informational",
 			Copy: map[string]string{
-				"message": fmt.Sprintf("grep stopped searching batch %d", i),
-				"what":    fmt.Sprintf("Batch %d stopped searching %s.", i, big),
+				"message": "grep stopped searching " + tag,
+				"what":    "Batch " + tag + " stopped searching " + big + ".",
 				"cause":   "Budget exceeded.",
 			},
-		})
+		}
 	}
+
+	// 1. Replay of identical (session, occurrence, revision, code) is idempotent.
+	baseMeta := policyfeedback.AdvisoryDeliveryMeta{
+		SessionID: f.sessionID, ProjectID: f.projectID, ToolName: "command", ToolCallID: "call-1",
+		OccurrenceKey: "occ-1", Revision: "rev-A", SessionOutputDir: f.outputDir,
+		Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+	}
+	baseCtx := reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema)
+	_, facts1 := f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorToolPost, "out", &oar.PipelineResult{Enforced: true, Decision: mkDecision("A")})
+	_, factsReplay := f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorToolPost, "out", &oar.PipelineResult{Enforced: true, Decision: mkDecision("A")})
+	p1 := facts1.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details["advisory_output_path"]
+	pReplay := factsReplay.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details["advisory_output_path"]
+	if p1 == "" || p1 != pReplay {
+		t.Fatalf("idempotent replay produced different paths: %v vs %v", p1, pReplay)
+	}
+
+	// 2. Different revision produces a distinct sibling view.
+	revBMeta := baseMeta
+	revBMeta.Revision = "rev-B"
+	_, factsRevB := f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, revBMeta), oar.AnchorToolPost, "out", &oar.PipelineResult{Enforced: true, Decision: mkDecision("B")})
+	pRevB := factsRevB.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details["advisory_output_path"]
+	if pRevB == "" || pRevB == p1 {
+		t.Fatalf("distinct revision did not get distinct sibling view: revA=%v revB=%v", p1, pRevB)
+	}
+
+	// 3. Duplicate (session, occurrence, revision, code) with conflicting content is refused (never overwrites).
+	_, factsConflict := f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorToolPost, "out", &oar.PipelineResult{Enforced: true, Decision: mkDecision("CONFLICT")})
+	if factsConflict.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details["advisory_detail_unavailable_reason"] != "unavailable" {
+		t.Fatalf("conflicting replay did not refuse overwrite: %+v", factsConflict.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details)
+	}
+
+	// 4. Exhaust combined 1,200B budget across multiple warnings, then verify zero remaining budget STILL retains overflow detail.
 	budget := guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes)
-	meta := policyfeedback.AdvisoryDeliveryMeta{
-		SessionID:        f.sessionID,
-		ProjectID:        f.projectID,
-		ToolName:         "command",
-		ToolCallID:       "call-many",
-		OccurrenceKey:    "occ-many",
-		SessionOutputDir: f.outputDir,
-		Budget:           budget,
+	cur := "base"
+	var omittedFacts guidance.ToolResultFacts
+	for i := 0; i < 8; i++ {
+		meta := policyfeedback.AdvisoryDeliveryMeta{
+			SessionID: f.sessionID, ProjectID: f.projectID, ToolName: "command",
+			ToolCallID: fmt.Sprintf("call-many-%d", i), OccurrenceKey: fmt.Sprintf("occ-many-%d", i),
+			Revision: "rev-many", SessionOutputDir: f.outputDir, Budget: budget,
+		}
+		var step guidance.ToolResultFacts
+		cur, step = f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, meta), oar.AnchorToolPost, cur, &oar.PipelineResult{Enforced: true, Decision: mkDecision(fmt.Sprintf("%d", i))})
+		if !step.RenderedCode(toolrejection.GrepStoppedFilesCode) {
+			omittedFacts = step
+		}
 	}
-	got, _ := f.svc.DeliverOptionalPostInvokeWarns(reachCtx(t.Context(), "command", "recall"), oar.AnchorToolPost, "base", optionalDecisions, meta)
-	inline := strings.TrimPrefix(got, "base\n")
-	if len(inline) > guidance.MaxCombinedOptionalPostInvokeWarnBytes {
-		t.Fatalf("combined optional warnings exceeded 1200B: got %d bytes", len(inline))
+	deliveredDelta := cur[len("base"):]
+	if len(deliveredDelta) > guidance.MaxCombinedOptionalPostInvokeWarnBytes {
+		t.Fatalf("combined delivered delta (including leading newlines) exceeded 1200B: got %d bytes", len(deliveredDelta))
 	}
-	if budget.Used() > guidance.MaxCombinedOptionalPostInvokeWarnBytes {
-		t.Fatalf("budget.Used() = %d, want <= 1200", budget.Used())
+	if budget.Used() != len(deliveredDelta) {
+		t.Fatalf("budget.Used()=%d disagrees with exact delivered delta=%d", budget.Used(), len(deliveredDelta))
 	}
-	// Now deliver a mandatory recoverable warning (>900B) and a credential.assignment warning:
-	// both must be preserved verbatim outside the optional budget!
+	omittedFB := omittedFacts.FeedbackFor(toolrejection.GrepStoppedFilesCode)
+	if omittedFB.Details["advisory_output_path"] == nil || omittedFB.Details["advisory_evidence_handle"] == nil {
+		t.Fatalf("omitted warning at zero remaining budget failed to retain authorized detail: %+v", omittedFB.Details)
+	}
+
+	// 5. Mandatory recoverable warning (>900B) and credential.assignment warning stay verbatim outside optional budget.
 	mandatoryText := "Mandatory approval required for " + strings.Repeat("/protected/path/", 60)
 	mandatory := &oar.Decision{
-		Effect:   oarcore.EffectWarn,
-		Code:     "SANDBOX_TRY_READ_PATH",
-		Category: "recoverable",
-		Copy:     map[string]string{"what": mandatoryText},
+		Effect: oarcore.EffectWarn, Code: "SANDBOX_TRY_READ_PATH", Category: "recoverable",
+		Copy: map[string]string{"what": mandatoryText},
 	}
-	withMandatory, _ := f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(t.Context(), meta), oar.AnchorToolPost, got, &oar.PipelineResult{Enforced: true, Decision: mandatory})
+	withMandatory, _ := f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorToolPost, cur, &oar.PipelineResult{Enforced: true, Decision: mandatory})
 	if !strings.Contains(withMandatory, mandatoryText) {
 		t.Fatal("mandatory recoverable warning was shrunk or omitted by optional budget")
 	}
 	credWarn := &oar.Decision{
-		Effect:   oarcore.EffectWarn,
-		Code:     "CREDENTIAL_ASSIGNMENT_WARN",
-		Category: "informational",
-		Copy:     map[string]string{"what": mandatoryText},
+		Effect: oarcore.EffectWarn, Code: "CREDENTIAL_ASSIGNMENT_WARN", Category: "informational",
+		Copy: map[string]string{"what": mandatoryText},
 	}
-	withCred, _ := f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(t.Context(), meta), oar.AnchorCredentialAssignment, withMandatory, &oar.PipelineResult{Enforced: true, Decision: credWarn})
+	withCred, _ := f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorCredentialAssignment, withMandatory, &oar.PipelineResult{Enforced: true, Decision: credWarn})
 	if strings.Count(withCred, mandatoryText) != 2 {
 		t.Fatal("credential.assignment anchor warning was affected by tool.post_invoke optional budget")
 	}
@@ -603,19 +758,19 @@ func TestNeverSplitsNameAndNeverFabricatesIncompleteTotal(t *testing.T) {
 			"what":    "The command exited successfully with protected reads withheld at [" + hugeName + "].",
 		},
 	}
-	ctx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), "wait"), policyfeedback.AdvisoryDeliveryMeta{
+	ctx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"wait"}, false, nil), policyfeedback.AdvisoryDeliveryMeta{
 		SessionID: f.sessionID, ProjectID: f.projectID, ToolName: "command", ToolCallID: "call-nosplit", OccurrenceKey: "occ-nosplit",
 		Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})
 	got, _ := f.svc.DeliverPostToolResult(ctx, oar.AnchorToolPost, "ok", &oar.PipelineResult{Enforced: true, Decision: d})
-	warn := strings.TrimPrefix(got, "ok\n")
-	if len(warn) > guidance.MaxOptionalPostInvokeWarnBytes {
-		t.Fatalf("exceeded 600B: %d", len(warn))
+	delta := got[len("ok"):]
+	if len(delta) > guidance.MaxOptionalPostInvokeWarnBytes {
+		t.Fatalf("delivered delta exceeded 600B: %d", len(delta))
 	}
-	if strings.Contains(warn, "very_long_unsplittable_filename_") {
-		t.Fatalf("oversized filename was split inline instead of omitted whole:\n%s", warn)
+	if strings.Contains(delta, "very_long_unsplittable_filename_") {
+		t.Fatalf("oversized filename was split inline instead of omitted whole:\n%s", delta)
 	}
-	if !strings.Contains(warn, "incomplete coverage") {
-		t.Fatalf("expected explicit incomplete coverage instead of fabricated total:\n%s", warn)
+	if !strings.Contains(delta, "incomplete coverage") {
+		t.Fatalf("expected explicit incomplete coverage instead of fabricated total:\n%s", delta)
 	}
 }

@@ -31,11 +31,11 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 				if b.storage.Sessions != nil && b.storage.Sessions.Evidence != nil {
 					commitEvidence = b.storage.Sessions.Evidence.CommitAdvisoryDetail
 				}
-				var screenText func(ctx context.Context, sessionID, text string) string
+				var screenText func(ctx context.Context, sessionID, text string) (string, error)
 				if b.security != nil && b.security.Matcher != nil {
 					matcher := b.security.Matcher
-					screenText = func(ctx context.Context, _ string, text string) string {
-						return matcher.RedactString(ctx, text)
+					screenText = func(ctx context.Context, _ string, text string) (string, error) {
+						return matcher.RedactString(ctx, text), nil
 					}
 				}
 				b.sessions.Manager.Coordinator.Feedback.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{

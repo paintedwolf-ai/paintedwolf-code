@@ -103,11 +103,15 @@ func (m *Service) DeliverPostToolResult(ctx context.Context, anchor, output stri
 	}
 	if guidance.IsOptionalPostInvokeWarn(anchor, string(decision.Effect), decision.Category, decision.Code) {
 		meta := AdvisoryDeliveryMetaFromContext(ctx)
-		bounded := m.boundOptionalPostInvokeWarn(ctx, anchor, decision, banner.Body, meta)
+		needsSep := output != ""
+		bounded := m.boundOptionalPostInvokeWarn(ctx, decision, banner.Body, needsSep, meta)
 		if bounded.omitted || strings.TrimSpace(bounded.text) == "" {
 			return output, facts.WithFeedback(decision.Code, bounded.details, Subject("", decision.Data))
 		}
-		return output + "\n" + bounded.text, facts.WithFeedback(decision.Code, bounded.details, Subject("", decision.Data)).WithRendered(decision.Code)
+		if needsSep {
+			return output + "\n" + bounded.text, facts.WithFeedback(decision.Code, bounded.details, Subject("", decision.Data)).WithRendered(decision.Code)
+		}
+		return bounded.text, facts.WithFeedback(decision.Code, bounded.details, Subject("", decision.Data)).WithRendered(decision.Code)
 	}
 	return output + "\n" + banner.Body, facts.WithFeedback(decision.Code, Details(decision.Rule, decision.Data), Subject("", decision.Data)).WithRendered(decision.Code)
 }
