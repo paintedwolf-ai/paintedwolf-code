@@ -210,28 +210,31 @@ func TestHeldSessionRefusesOneActionDirectNetwork(t *testing.T) {
 func TestCombinedCapabilityDenialRaisesTheTargetsCode(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		kind string
-		want policycode.Code
-		path bool
+		name    string
+		kind    string
+		details map[string]any
+		want    policycode.Code
+		path    bool
 	}{
-		{"write_root", policycode.SandboxWriteRootDenied, true},
-		{"credential_file", policycode.SandboxWriteRootDenied, true},
-		{"key_material", policycode.SandboxWriteRootDenied, true},
-		{"read_path", policycode.SandboxReadPathDenied, true},
-		{"socket", policycode.SandboxSocketPathDenied, true},
-		{"process_control", policycode.SandboxExecutionCapabilityDenied, false},
-		{"credential_store", policycode.SandboxExecutionCapabilityDenied, false},
-		{"host_execution", policycode.SandboxExecutionCapabilityDenied, false},
-		{"direct_ip", policycode.SandboxDirectIpDenied, false},
-		{"local_listen", policycode.SandboxLocalNetworkDenied, false},
-		{"loopback_connect", policycode.SandboxLocalNetworkDenied, false},
-		{"process", policycode.SandboxApprovalUnavailable, false},
+		{"write_root", "write_root", nil, policycode.SandboxWriteRootDenied, true},
+		{"credential_file", "credential_file", nil, policycode.SandboxWriteRootDenied, true},
+		{"key_material", "key_material", nil, policycode.SandboxWriteRootDenied, true},
+		{"read_path", "read_path", nil, policycode.SandboxReadPathDenied, true},
+		{"socket", "socket", nil, policycode.SandboxSocketPathDenied, true},
+		{"process_control", "process_control", nil, policycode.SandboxExecutionCapabilityDenied, false},
+		{"credential_store", "credential_store", nil, policycode.SandboxExecutionCapabilityDenied, false},
+		{"host_execution", "host_execution", nil, policycode.SandboxExecutionCapabilityDenied, false},
+		{"direct_ip", "direct_ip", nil, policycode.SandboxDirectIpDenied, false},
+		{"local_port_both", "local_port", map[string]any{"listen": true, "connect": true}, policycode.SandboxLocalNetworkDenied, false},
+		{"local_port_listen", "local_port", map[string]any{"listen": true}, policycode.SandboxLocalListenDenied, false},
+		{"local_port_connect", "local_port", map[string]any{"connect": true}, policycode.SandboxLoopbackConnectDenied, false},
+		{"process", "process", nil, policycode.SandboxApprovalUnavailable, false},
 	}
 	for _, tc := range cases {
-		plan := &hitl.ApprovalPlan{Subject: hitl.ApprovalSubject{Targets: []hitl.ApprovalTarget{{Kind: tc.kind, Label: " /srv/target "}}}}
+		plan := &hitl.ApprovalPlan{Subject: hitl.ApprovalSubject{Targets: []hitl.ApprovalTarget{{Kind: tc.kind, Label: " /srv/target ", Details: tc.details}}}}
 		code, path := capabilityReviewDenialCodeAndPath(plan)
 		if code != tc.want || (path == "/srv/target") != tc.path {
-			t.Fatalf("%s target = (%s, %q), want %s with path %t", tc.kind, code, path, tc.want, tc.path)
+			t.Fatalf("%s target = (%s, %q), want %s with path %t", tc.name, code, path, tc.want, tc.path)
 		}
 	}
 	if code, path := capabilityReviewDenialCodeAndPath(nil); code != policycode.SandboxApprovalUnavailable || path != "" {
