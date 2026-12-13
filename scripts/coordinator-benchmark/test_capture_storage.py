@@ -388,5 +388,5 @@ class CaptureLayoutTests(unittest.TestCase):
                 spec = {'prelude': [{'id': 'step'}]}
                 self.assertEqual(focused_evidence.prepared_case(capture, {'session_id': session}, spec)['preparation'], entry)
                 self.assertEqual(ledger.scripted_outcome(capture, job)['kind'], 'complete')
-                facts = episode_evidence.export(capture, {'session_id': session}, capture)
+                facts = episode_evidence.export(capture, {'session_id': session}, self.HERE.parent.parent)
                 self.assertEqual((facts['version'], facts['root_session_id'], len(facts['verification'])), (episode_evidence.VERSION, session, 1))

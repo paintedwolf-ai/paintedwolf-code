@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
 // PathExcludeGroup is one ecosystem's dependency and build directories.
@@ -32,6 +33,7 @@ type NotExcludedPattern struct {
 // PathExcludesConfig is the shared scan, summary, and snapshot path floor.
 type PathExcludesConfig struct {
 	Version     int                   `yaml:"version"`
+	OverlayDir  string                `yaml:"overlay_dir"`
 	Groups      []PathExcludeGroup    `yaml:"groups"`
 	NoVendorDir []NoVendorDirLanguage `yaml:"no_vendor_dir"`
 	NotExcluded []NotExcludedPattern  `yaml:"not_excluded"`
@@ -112,6 +114,9 @@ func LoadPathExcludes() (*PathExcludesConfig, error) {
 	}
 	if len(cfg.Groups) == 0 {
 		return nil, fmt.Errorf("%s: no exclude groups", config.ScanExcludes)
+	}
+	if cfg.OverlayDir != "" && cfg.OverlayDir != settingsoverlay.DirName() {
+		return nil, fmt.Errorf("%s: overlay_dir %q disagrees with %q", config.ScanExcludes, cfg.OverlayDir, settingsoverlay.DirName())
 	}
 	return &cfg, nil
 }

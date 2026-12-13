@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 import pathlib
-import re
 import uuid
 import yaml
 from capture_storage import closed_ledger, ledger_path, projects_directory, write_ahead_log
@@ -13,8 +12,10 @@ from snapshot import ROOT, file_hash
 VERSION = 1
 
 
-def _load_verification_methods(repo_root=ROOT):
-    path = pathlib.Path(repo_root) / 'docs/openapi/components/schemas/session/worker-reports.yaml'
+def _verification_methods(source):
+    path = pathlib.Path(source) / 'docs/openapi/components/schemas/session/worker-reports.yaml'
+    if not path.is_file():
+        raise ValueError('worker-reports schema is unavailable for source: ' + str(path))
     doc = yaml.safe_load(path.read_text()) or {}
     methods = doc['components']['schemas']['CitationVerification']['properties']['method']['enum']
     if not methods or not all(isinstance(m, str) and m for m in methods):
@@ -22,35 +23,18 @@ def _load_verification_methods(repo_root=ROOT):
     return frozenset(methods)
 
 
-METHODS = _load_verification_methods()
-
-
 def _boundary_reasons(source):
-    rel = pathlib.Path('docs/openapi/vocab/SourceWindowBoundaryReason.yaml')
-    for root in (pathlib.Path(source), ROOT):
-        candidate = root / rel
-        if candidate.is_file():
-            doc = yaml.safe_load(candidate.read_text()) or {}
-            values = doc.get('values') or []
-            if not values:
-                raise ValueError('snapshot boundary vocabulary is empty')
-            return (
-                frozenset(v['id'] for v in values),
-                frozenset(v['id'] for v in values if v.get('budgeted')),
-            )
-    raise ValueError('snapshot boundary vocabulary is unavailable: ' + str(rel))
-
-
-def _overlay_dir_name(source):
-    rel = pathlib.Path('lycaon/internal/settingsoverlay/basenames.go')
-    for root in (pathlib.Path(source), ROOT):
-        candidate = root / rel
-        if candidate.is_file():
-            match = re.search(r'func\s+DirName\s*\(\)\s*string\s*\{\s*return\s+"([^"]+)"\s*\}', candidate.read_text())
-            if match:
-                return match.group(1)
-            raise ValueError('overlay directory definition is unreadable: ' + str(candidate))
-    raise ValueError('overlay directory definition is unavailable: ' + str(rel))
+    path = pathlib.Path(source) / 'docs/openapi/vocab/SourceWindowBoundaryReason.yaml'
+    if not path.is_file():
+        raise ValueError('snapshot boundary vocabulary is unavailable for source: ' + str(path))
+    doc = yaml.safe_load(path.read_text()) or {}
+    values = doc.get('values') or []
+    if not values:
+        raise ValueError('snapshot boundary vocabulary is empty')
+    return (
+        frozenset(v['id'] for v in values),
+        frozenset(v['id'] for v in values if 'budgeted' in (v.get('groups') or ())),
+    )
 
 
 def path_for(capture, session):
@@ -61,21 +45,20 @@ def _json_or(raw, default):
     return json.loads(raw) if raw else default
 
 
-def _exclude_patterns(capture, source):
-    rel = pathlib.Path('runtime/scanners/scan-excludes.yaml')
-    for candidate in (pathlib.Path(source) / 'lycaon/config' / rel, pathlib.Path(capture) / 'module/config' / rel):
-        if candidate.is_file():
-            doc = yaml.safe_load(candidate.read_text()) or {}
-            groups = doc.get('groups') or []
-            if not groups:
-                raise ValueError('scan-excludes defines no exclude groups: ' + str(candidate))
-            overlay = _overlay_dir_name(source)
-            return tuple(
-                pattern.replace('${overlay_dir}', overlay).strip('/')
-                for group in groups
-                for pattern in group.get('patterns') or []
-            )
-    raise ValueError('scan-excludes catalog is unavailable for capture delivery comparison')
+def _exclude_patterns(source):
+    path = pathlib.Path(source) / 'lycaon/config/runtime/scanners/scan-excludes.yaml'
+    if not path.is_file():
+        raise ValueError('scan-excludes catalog is unavailable for source: ' + str(path))
+    doc = yaml.safe_load(path.read_text()) or {}
+    groups = doc.get('groups') or []
+    overlay = doc.get('overlay_dir')
+    if not groups or not isinstance(overlay, str) or not overlay.strip():
+        raise ValueError('scan-excludes catalog lacks groups or overlay_dir: ' + str(path))
+    return tuple(
+        pattern.replace('${overlay_dir}', overlay.strip()).strip('/')
+        for group in groups
+        for pattern in group.get('patterns') or []
+    )
 
 
 def _excluded(rel_posix, patterns):
@@ -317,7 +300,7 @@ def _read_ledger(capture, session_id, project, source):
                 (project_id,),
             )
         }
-        delivered = _delivered_files(project, _exclude_patterns(capture, source)) if project else {}
+        delivered = _delivered_files(project, _exclude_patterns(source)) if project else {}
         snapshots = _read_snapshots(db, delivered, source)
         execution = _read_execution(db, session_id)
         allowance = _read_allowance(db, session_id)
@@ -403,12 +386,13 @@ def final_grounding(db, session_id):
     return (closeout.get('grounding') or {}) if execution.get('status') == 'complete' and closeout.get('model_authored') else {}
 
 
-def method_checks(capture, case, expected):
+def method_checks(capture, case, expected, source=ROOT):
     grounding = final_grounding(read(capture, case['session_id']), case['session_id'])
     declared = grounding.get('verification') or {}
     method = declared.get('method') if isinstance(declared, dict) else None
     valid = grounding.get('traced') is True and not grounding.get('host_assembled', False)
-    return [{'id': 'declared-verification-' + expected, 'passed': valid and method in METHODS and method == expected}]
+    methods = _verification_methods(source)
+    return [{'id': 'declared-verification-' + expected, 'passed': valid and method in methods and method == expected}]
 
 
 def cited_finding_checks(capture, case, findings):

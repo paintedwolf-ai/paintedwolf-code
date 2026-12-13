@@ -113,7 +113,7 @@ def observed_controls(case, rows):
     return [controls[key] for key in sorted(controls)]
 
 
-def orchestration_checks(capture, case, spec, operation, outside=None):
+def orchestration_checks(capture, case, spec, operation, outside=None, source=ROOT):
     """Tier-2 obligations, each declared on the manifest operation and read from host facts."""
     checks = []
     if (spec.get('setup') or {}).get('dispatches'):
@@ -125,7 +125,7 @@ def orchestration_checks(capture, case, spec, operation, outside=None):
     if operation.get('capability'):
         checks.extend(capability_checks(capture, case, operation['capability']))
     if operation.get('closeout_method'):
-        checks.extend(method_checks(capture, case, operation['closeout_method']))
+        checks.extend(method_checks(capture, case, operation['closeout_method'], source=source))
     if operation.get('cited_findings'):
         checks.extend(cited_finding_checks(capture, case, operation['cited_findings']))
     if spec.get('sandbox') == 'write_root':
@@ -201,7 +201,7 @@ def outcome_checks(capture, case, spec, source, workers=(), outside=None):
     if operation.get('progress'):
         checks.extend(progress_checks(capture, case, operation['progress']))
     if not case.get('invalid_artifact'):
-        checks.extend(orchestration_checks(capture, case, spec, operation, outside))
+        checks.extend(orchestration_checks(capture, case, spec, operation, outside, source=source))
     ids = [check['id'] for check in checks]
     duplicates = sorted({name for name in ids if ids.count(name) > 1})
     if duplicates:

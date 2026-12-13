@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/scan/rules"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -16,6 +17,9 @@ func TestLoadPathExcludesBundledDefault(t *testing.T) {
 	}
 	if cfg.Version != 1 {
 		t.Fatalf("version = %d, want 1", cfg.Version)
+	}
+	if cfg.OverlayDir != settingsoverlay.DirName() {
+		t.Fatalf("overlay_dir = %q, want %q", cfg.OverlayDir, settingsoverlay.DirName())
 	}
 	patterns := cfg.Patterns()
 	if len(patterns) < 20 {
