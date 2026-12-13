@@ -190,3 +190,7 @@ func TestBedrockToolTurnBudgetStaysUnderCatalogCeiling(t *testing.T) {
 		t.Fatalf("maxTokens = %d, want the %d orchestration room when no ceiling is known", got, modelcall.OrchestrationMaxTokens)
 	}
 }
+
+func (p *Provider) buildConverseInput(req modelcall.CompletionRequest, model string) *bedrockruntime.ConverseInput {
+	return p.buildConverseInputWithProvenance(&req, model)
+}

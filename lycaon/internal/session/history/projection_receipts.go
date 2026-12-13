@@ -282,6 +282,7 @@ func fittedTierBounds(messages []api.Message) (standingEnd, historyEnd int) {
 	markedStanding := false
 	for i, m := range messages {
 		switch m.PromptCacheBreakpoint {
+		case api.PromptCacheTierNone:
 		case api.PromptCacheTierStanding:
 			standingEnd = i + 1
 			markedStanding = true
