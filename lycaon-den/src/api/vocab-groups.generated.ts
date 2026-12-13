@@ -1025,16 +1025,16 @@ export function isSourceOperationStateTerminal(value: string | undefined): boole
   return isSourceOperationState(value) && (SOURCE_OPERATION_STATE_GROUPS[value] as readonly SourceOperationStateGroup[]).includes("terminal");
 }
 
-export type WorkerStatusGroup = "executing" | "in_progress" | "unsuccessful";
+export type WorkerStatusGroup = "executing" | "in_progress" | "terminal" | "unsuccessful";
 
 /** The groups each WorkerStatus value belongs to. */
 export const WORKER_STATUS_GROUPS = {
   pending: ["executing"],
   running: ["executing", "in_progress"],
   waiting: ["in_progress"],
-  complete: [],
-  failed: ["unsuccessful"],
-  canceled: ["unsuccessful"],
+  complete: ["terminal"],
+  failed: ["terminal", "unsuccessful"],
+  canceled: ["terminal", "unsuccessful"],
   held: ["in_progress"],
 } as const satisfies Record<WorkerStatus, readonly WorkerStatusGroup[]>;
 
@@ -1057,6 +1057,14 @@ export function isWorkerStatusExecuting(value: string | undefined): boolean {
  */
 export function isWorkerStatusInProgress(value: string | undefined): boolean {
   return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("in_progress");
+}
+
+/**
+ * terminal: The worker has finished its lifecycle and can no longer be
+ * canceled.
+ */
+export function isWorkerStatusTerminal(value: string | undefined): boolean {
+  return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("terminal");
 }
 
 /**

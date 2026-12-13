@@ -8,16 +8,6 @@ import (
 	"time"
 )
 
-// IsTerminal reports whether the worker task status has reached a terminal state.
-func (s WorkerStatus) IsTerminal() bool {
-	switch s {
-	case WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled:
-		return true
-	default:
-		return false
-	}
-}
-
 // ParseWorkerSummaryStatus returns the settlement status a value names, and
 // false for any value outside the WorkerSummaryStatus vocabulary.
 func ParseWorkerSummaryStatus(value string) (WorkerSummaryStatus, bool) {

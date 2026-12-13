@@ -61,6 +61,21 @@ func WorkerStatusInProgressValues() []WorkerStatus {
 	return []WorkerStatus{WorkerStatusRunning, WorkerStatusWaiting, WorkerStatusHeld}
 }
 
+// IsTerminal reports whether the value is in the terminal group: The worker
+// has finished its lifecycle and can no longer be canceled.
+func (v WorkerStatus) IsTerminal() bool {
+	switch v {
+	case WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusTerminalValues returns the terminal group in vocab order.
+func WorkerStatusTerminalValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled}
+}
+
 // IsUnsuccessful reports whether the value is in the unsuccessful group: The
 // worker ended in failure or cancellation.
 func (v WorkerStatus) IsUnsuccessful() bool {

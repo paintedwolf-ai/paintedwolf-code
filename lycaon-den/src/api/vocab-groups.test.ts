@@ -3,6 +3,8 @@ import * as vocab from "./vocab-groups.generated.ts";
 import { isProjectedAttachmentKind, isReferenceKind, type ComposerPendingKind } from "../chat/composer/composer-attachments.ts";
 import { isTerminalProgressStep } from "../chat/progress/progress-model.ts";
 import { isWorkerTaskActive } from "../chat/session/session-activity.ts";
+import { canCancelWorker } from "../chat/worker/workers-model.ts";
+import type { WorkerTask } from "./types.ts";
 import { TRANSCRIPT_ITEM_KIND_META, isTranscriptItemKind, type TranscriptItemKind } from "../chat/transcript/projection/transcript-item-model.ts";
 import { ledgerStateIsAbsent } from "../lib/ledger-display.ts";
 import { isActiveScanStatus, isTerminalScanStatus } from "../lib/scan-display.ts";
@@ -179,6 +181,7 @@ const GENERATED_VOCAB_SPECS: readonly GroupSpec[] = [
     predicates: {
       executing: vocab.isWorkerStatusExecuting,
       in_progress: vocab.isWorkerStatusInProgress,
+      terminal: vocab.isWorkerStatusTerminal,
       unsuccessful: vocab.isWorkerStatusUnsuccessful,
     },
   },
@@ -238,7 +241,9 @@ describe("generated vocabulary groupings", () => {
     }
     for (const status of Object.keys(vocab.WORKER_STATUS_GROUPS) as (keyof typeof vocab.WORKER_STATUS_GROUPS)[]) {
       expect(isWorkerTaskActive(status)).toBe(vocab.isWorkerStatusExecuting(status));
+      expect(canCancelWorker({ status } as WorkerTask)).toBe(!vocab.isWorkerStatusTerminal(status));
     }
+    expect(canCancelWorker({ status: "__unknown_status__" } as unknown as WorkerTask)).toBe(false);
     for (const state of Object.keys(vocab.FINDING_LEDGER_STATE_GROUPS) as (keyof typeof vocab.FINDING_LEDGER_STATE_GROUPS)[]) {
       expect(ledgerStateIsAbsent(state)).toBe(vocab.isFindingLedgerStateAbsent(state));
     }
