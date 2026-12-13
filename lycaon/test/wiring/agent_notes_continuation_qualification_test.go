@@ -823,11 +823,13 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	// Seed enough exchanges to span >= 3 pages of 8 facts (>= 24 facts total,
 	// exceeding the 16-fact cap) with empty completed/reacquire arrays so evicted
 	// pages keep zero surviving items in any array.
+	evictWorkspace, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval eviction workspace symlinks", err)
 	evictSess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
 		ProviderID: "anthropic",
 		Model:      "claude-opus-5-5",
 		Posture:    wire.SessionPostureBuild,
-	}, workspace)
+	}, evictWorkspace)
 	testutil.FailErr(t, "create eviction session", err)
 	exitZero := 0
 	var evictSeed []wire.Message
