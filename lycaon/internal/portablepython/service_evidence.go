@@ -225,10 +225,16 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	}
 	resp.InlineBudgetBytes = budget
 
-	screenedStdout, redStdout := pythonevidence.ScreenText(scr, resp.Stdout)
-	screenedStderr, redStderr := pythonevidence.ScreenText(scr, resp.Stderr)
+	screenedStdout, redStdout := resp.Stdout, 0
+	if !resp.StageStdoutUsed {
+		screenedStdout, redStdout = pythonevidence.ScreenText(scr, resp.Stdout)
+	}
+	screenedStderr, redStderr := resp.Stderr, 0
+	if !resp.StageStderrUsed {
+		screenedStderr, redStderr = pythonevidence.ScreenText(scr, resp.Stderr)
+	}
 	resp.UnresolvedPlaces = unresolvedPlaces(screenedStdout, screenedStderr, docs, scr)
-	redactedTotal := redStdout + redStderr
+	redactedTotal := resp.RedactedCount + redStdout + redStderr
 
 	if resp.Stop != nil && resp.Stop.Reason != "" {
 		cp := *resp.Stop

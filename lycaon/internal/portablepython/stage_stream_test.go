@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
 type consumerClosedStubError struct{}
@@ -19,7 +20,6 @@ func (consumerClosedStubError) Error() string        { return "consumer closed" 
 func (consumerClosedStubError) ConsumerClosed() bool { return true }
 
 func TestStageStreamWriterPreservesBinaryNULIncompleteUTF8AndSplitWrites(t *testing.T) {
-	// Raw payload with NUL bytes, high binary bytes, and multi-byte UTF-8 split across writes.
 	chunks := [][]byte{
 		{0x00, 0xff, 0xfe, 0x00},
 		{0xe2, 0x9c},       // first 2 bytes of U+2713 (✓)
@@ -32,7 +32,7 @@ func TestStageStreamWriterPreservesBinaryNULIncompleteUTF8AndSplitWrites(t *test
 	}
 
 	var sink bytes.Buffer
-	w := newStageStreamWriter(&sink, 64)
+	w := newStageStreamWriter(&sink, 64, nil)
 	for _, c := range chunks {
 		n, err := w.Write(c)
 		if err != nil || n != len(c) {
@@ -55,7 +55,7 @@ func TestStageStreamWriterBoundsPreviewMemoryAboveInlineLimit(t *testing.T) {
 	)
 	sinkHash := sha256.New()
 	var sinkCount int64
-	w := newStageStreamWriter(countingHashWriter{h: sinkHash, n: &sinkCount}, retentionLimit)
+	w := newStageStreamWriter(countingHashWriter{h: sinkHash, n: &sinkCount}, retentionLimit, nil)
 
 	srcHash := sha256.New()
 	chunk := bytes.Repeat([]byte("a"), 137) // odd chunk size
@@ -86,14 +86,14 @@ func TestStageStreamWriterBoundsPreviewMemoryAboveInlineLimit(t *testing.T) {
 	if !w.Truncated() {
 		t.Fatal("expected Truncated=true above retention limit")
 	}
-	if got := len(w.PreviewString()); got != retentionLimit+secretBoundarySlack {
-		t.Fatalf("captured length = %d, want bounded %d", got, retentionLimit+secretBoundarySlack)
+	if got := len(w.PreviewString()); got != retentionLimit {
+		t.Fatalf("screened retained length = %d, want bounded %d", got, retentionLimit)
 	}
 }
 
 func TestStageStreamWriterBackpressureAndConsumerClosure(t *testing.T) {
 	pr, pw := io.Pipe()
-	w := newStageStreamWriter(pw, 128)
+	w := newStageStreamWriter(pw, 128, nil)
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -107,7 +107,6 @@ func TestStageStreamWriterBackpressureAndConsumerClosure(t *testing.T) {
 		errCh <- nil
 	}()
 
-	// Read only the first 5 bytes ("line\n") and close like `head -n 1`.
 	buf := make([]byte, 5)
 	if _, err := io.ReadFull(pr, buf); err != nil {
 		t.Fatalf("ReadFull failed: %v", err)
@@ -167,14 +166,18 @@ func TestDeliverFastPathStreamsMarksUsedOnPartialWriteError(t *testing.T) {
 	}
 }
 
-type replaceSecretScreener struct{ secret string }
+type replaceSecretScreener struct{ secrets []string }
 
 func (s replaceSecretScreener) ScreenText(in string) (string, int) {
-	n := strings.Count(in, s.secret)
-	if n == 0 {
-		return in, 0
+	out := in
+	total := 0
+	for _, sec := range s.secrets {
+		if n := strings.Count(out, sec); n > 0 {
+			out = strings.ReplaceAll(out, sec, "[REDACTED]")
+			total += n
+		}
 	}
-	return strings.ReplaceAll(in, s.secret, "[REDACTED]"), n
+	return out, total
 }
 
 func TestStageStreamSecretsScreenedInPreviewAndRetainedStore(t *testing.T) {
@@ -183,7 +186,7 @@ func TestStageStreamSecretsScreenedInPreviewAndRetainedStore(t *testing.T) {
 		retentionLimit = 256 * 1024
 	)
 	secret := "sk-live-secret-999999"
-	scr := replaceSecretScreener{secret: secret}
+	scr := replaceSecretScreener{secrets: []string{secret}}
 	retained := pythonevidence.NewTestRetainedArtifactStore(pythonevidence.RetainedArtifactConfig{
 		Screener:         scr,
 		MaxArtifactBytes: retentionLimit,
@@ -194,14 +197,13 @@ func TestStageStreamSecretsScreenedInPreviewAndRetainedStore(t *testing.T) {
 		inlineBudget:  inlineBudget,
 	}
 
-	// Build a payload with:
-	// 1. A secret spanning the 64-byte inline cutoff, split across two Write calls.
-	// 2. A distinct tail well beyond the inline cutoff (total ~80,008 bytes, within retentionLimit).
+	// Secret spans the 64-byte inline cutoff across split writes, with a distinct
+	// 80,008-byte tail within retentionLimit.
 	var stageSink bytes.Buffer
-	w := newStageStreamWriter(&stageSink, retentionLimit)
-	prefix := strings.Repeat("a", 56) // 56 bytes
-	splitLeft := secret[:10]          // bytes 56..66 (spans 64-byte inline cutoff!)
-	splitRight := secret[10:]         // bytes 66..77
+	w := newStageStreamWriter(&stageSink, retentionLimit, scr)
+	prefix := strings.Repeat("a", 56)
+	splitLeft := secret[:10]
+	splitRight := secret[10:]
 	middle := strings.Repeat("b", 79900)
 	distinctTail := "-DISTINCT-TAIL-MARKER</p>\n"
 	for _, chunk := range []string{prefix + splitLeft, splitRight + middle, distinctTail} {
@@ -214,9 +216,11 @@ func TestStageStreamSecretsScreenedInPreviewAndRetainedStore(t *testing.T) {
 		t.Fatalf("raw stage sink length=%d, want %d (exact unmodified bytes)", stageSink.Len(), len(wantRaw))
 	}
 
+	w.Finish()
 	resp := &ToolResponse{
 		ExecutionID:          "exec-secret-screen",
 		Stdout:               w.PreviewString(),
+		RedactedCount:        w.RedactedCount(),
 		StdoutTruncated:      w.Truncated(),
 		StageStdoutUsed:      w.Used(),
 		StageStdoutDelivered: w.Delivered(),
@@ -224,7 +228,6 @@ func TestStageStreamSecretsScreenedInPreviewAndRetainedStore(t *testing.T) {
 	scope := pythonevidence.ViewerScope{Role: pythonevidence.RoleCoordinator, SessionID: "sess-1", Actor: "agent", View: "workspace"}
 	svc.screenResponseOutput(context.Background(), ToolRequest{InlineBudgetBytes: inlineBudget}, resp, scope, "stage-1", scr, nil)
 
-	// Zero secret fragments in model preview (neither full secret nor prefix/suffix fragments).
 	for _, frag := range []string{secret, "sk-live-", "secret-999999"} {
 		if strings.Contains(resp.Stdout, frag) {
 			t.Fatalf("model-facing preview leaked secret fragment %q: %q", frag, resp.Stdout)
@@ -238,8 +241,6 @@ func TestStageStreamSecretsScreenedInPreviewAndRetainedStore(t *testing.T) {
 			resp.StdoutTruncated, resp.RedactedCount, resp.RetainedStdoutArtifactID)
 	}
 
-	// Retained artifact must contain the FULL screened content including the distinct tail beyond the inline cutoff,
-	// with zero secret fragments.
 	retainedArtifact, err := retained.Get(context.Background(), scope, resp.RetainedStdoutArtifactID)
 	if err != nil {
 		t.Fatalf("read retained artifact: %v", err)
@@ -252,6 +253,78 @@ func TestStageStreamSecretsScreenedInPreviewAndRetainedStore(t *testing.T) {
 	}
 	if !strings.HasSuffix(retainedText, distinctTail) {
 		t.Fatalf("retained artifact lost distinct tail beyond inline cutoff (len=%d)", len(retainedText))
+	}
+}
+
+func TestStageStreamLongMaxSecretSpanningRetentionBoundaryWithShorteningPrefix(t *testing.T) {
+	const (
+		inlineBudget   = 128
+		retentionLimit = 128 * 1024
+	)
+	// Earlier long secret (32 KiB) redacts down to "[REDACTED]", shortening the
+	// prefix by ~32 KiB and pulling a second MaxSecretBytes (64 KiB) protected
+	// value across the retention boundary!
+	earlySecret := "EARLY-" + strings.Repeat("E", 32*1024-12) + "-END01"
+	boundarySecret := "BOUNDARY-" + strings.Repeat("B", secretmatch.MaxSecretBytes-16) + "-END02!"
+	if len(boundarySecret) != secretmatch.MaxSecretBytes {
+		t.Fatalf("boundarySecret length = %d, want %d", len(boundarySecret), secretmatch.MaxSecretBytes)
+	}
+	scr := replaceSecretScreener{secrets: []string{earlySecret, boundarySecret}}
+	retained := pythonevidence.NewTestRetainedArtifactStore(pythonevidence.RetainedArtifactConfig{
+		Screener:         scr,
+		MaxArtifactBytes: retentionLimit,
+	})
+	svc := &Service{
+		screener:      scr,
+		retainedStore: retained,
+		inlineBudget:  inlineBudget,
+	}
+
+	var stageSink bytes.Buffer
+	w := newStageStreamWriter(&stageSink, retentionLimit, scr)
+	// Write in split chunks spanning both the 2*MaxSecretBytes sliding window and retentionLimit.
+	full := strings.Repeat("p", 16*1024) + earlySecret + strings.Repeat("m", 100*1024) + boundarySecret + strings.Repeat("t", 64*1024)
+	for off := 0; off < len(full); off += 7919 {
+		end := min(off+7919, len(full))
+		if _, err := io.WriteString(w, full[off:end]); err != nil {
+			t.Fatalf("Write failed at %d: %v", off, err)
+		}
+	}
+	// Raw stage sink receives every exact byte independently.
+	if stageSink.Len() != len(full) || stageSink.String() != full {
+		t.Fatalf("raw stage sink mismatch: len=%d want=%d", stageSink.Len(), len(full))
+	}
+
+	w.Finish()
+	resp := &ToolResponse{
+		ExecutionID:          "exec-long-boundary-secret",
+		Stdout:               w.PreviewString(),
+		RedactedCount:        w.RedactedCount(),
+		StdoutTruncated:      w.Truncated(),
+		StageStdoutUsed:      w.Used(),
+		StageStdoutDelivered: w.Delivered(),
+	}
+	scope := pythonevidence.ViewerScope{Role: pythonevidence.RoleCoordinator, SessionID: "sess-1", Actor: "agent", View: "workspace"}
+	svc.screenResponseOutput(context.Background(), ToolRequest{InlineBudgetBytes: inlineBudget}, resp, scope, "stage-1", scr, nil)
+
+	retainedArtifact, err := retained.Get(context.Background(), scope, resp.RetainedStdoutArtifactID)
+	if err != nil {
+		t.Fatalf("read retained artifact: %v", err)
+	}
+	retainedText := string(retainedArtifact.Data)
+	for _, forbidden := range []string{"EARLY-", "-END01", "BOUNDARY-", "-END02!", strings.Repeat("B", 64)} {
+		if strings.Contains(resp.Stdout, forbidden) {
+			t.Fatalf("model preview leaked fragment %q", forbidden)
+		}
+		if strings.Contains(retainedText, forbidden) {
+			t.Fatalf("retained artifact leaked fragment %q", forbidden)
+		}
+	}
+	if len(retainedText) != retentionLimit {
+		t.Fatalf("retained artifact length = %d, want exact retentionLimit %d", len(retainedText), retentionLimit)
+	}
+	if !resp.StdoutTruncated || resp.RedactedCount < 2 {
+		t.Fatalf("expected truncated with >=2 redactions, got truncated=%v redacted=%d", resp.StdoutTruncated, resp.RedactedCount)
 	}
 }
 

@@ -715,13 +715,13 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	var invStdout io.Writer = &stdoutBuf
 	var invStderr io.Writer = &stderrBuf
 	if req.StageStdout != nil {
-		stdoutStage = newStageStreamWriter(req.StageStdout, retentionLimit)
+		stdoutStage = newStageStreamWriter(req.StageStdout, retentionLimit, req.HTTP.DestinationScreener)
 		invStdout = stdoutStage
 	} else if streamingStage && explicitOutputLimit <= 0 {
 		invStdout = pythonruntime.NewSealedWriter(&stdoutBuf, stopLatch, DefaultMaxOutputBytes)
 	}
 	if req.StageStderr != nil {
-		stderrStage = newStageStreamWriter(req.StageStderr, retentionLimit)
+		stderrStage = newStageStreamWriter(req.StageStderr, retentionLimit, req.HTTP.DestinationScreener)
 		invStderr = stderrStage
 	} else if streamingStage && explicitOutputLimit <= 0 {
 		invStderr = pythonruntime.NewSealedWriter(&stderrBuf, stopLatch, DefaultMaxOutputBytes)
@@ -762,12 +762,17 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 
 	stdoutOut := stdoutBuf.String()
+	redactedPre := 0
 	if stdoutStage != nil {
+		stdoutStage.Finish()
 		stdoutOut = stdoutStage.PreviewString()
+		redactedPre += stdoutStage.RedactedCount()
 	}
 	stderrOut := stderrBuf.String()
 	if stderrStage != nil {
+		stderrStage.Finish()
 		stderrOut = stderrStage.PreviewString()
+		redactedPre += stderrStage.RedactedCount()
 	}
 	if stderrOut == "" && res.GuestStderr != "" {
 		stderrOut = res.GuestStderr
@@ -782,6 +787,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		CleanCompletion:      res.CleanCompletion,
 		Stdout:               stdoutOut,
 		Stderr:               stderrOut,
+		RedactedCount:        redactedPre,
 		StdoutTruncated:      stdoutStage.Truncated(),
 		StderrTruncated:      stderrStage.Truncated(),
 		StageStdoutUsed:      stdoutStage.Used(),
