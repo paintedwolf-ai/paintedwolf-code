@@ -119,6 +119,7 @@ func (c *candidateCollector) PrintResults(matchingNodes *list.List) error {
 
 func (c *candidateCollector) PrintedAnything() bool { return len(c.nodes) > 0 }
 func (c *candidateCollector) SetAppendix(io.Reader) {}
+func (c *candidateCollector) SetNulSepOutput(bool)  {}
 
 // candidateNodeToValue converts a yqlib CandidateNode directly into Go values
 // while keeping exact decimal/exponent numeric literals as json.Number.
@@ -127,11 +128,6 @@ func candidateNodeToValue(n *yqlib.CandidateNode) (any, error) {
 		return nil, nil
 	}
 	switch n.Kind {
-	case yqlib.DocumentNode:
-		if len(n.Content) == 0 {
-			return nil, nil
-		}
-		return candidateNodeToValue(n.Content[0])
 	case yqlib.AliasNode:
 		if n.Alias != nil {
 			return candidateNodeToValue(n.Alias)
