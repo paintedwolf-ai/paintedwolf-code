@@ -96,7 +96,7 @@ func TestSummarizeParseFeedbackCountsEveryFailureAndBoundsItsExamples(t *testing
 				t.Fatalf("%d failures emitted %d feedback entries", count, len(out.Facts.Feedback))
 			}
 			f := out.Facts.Feedback[0]
-			if f.Code != policycode.SourceAnalysisUnavailable || f.Subject == nil || f.Subject.ID != paths[0] ||
+			if f.Code != policycode.SourceAnalysisUnavailable.String() || f.Subject == nil || f.Subject.ID != paths[0] ||
 				f.Details["parse_failure_count"] != count || !reflect.DeepEqual(f.Details["parse_paths"], paths) {
 				t.Fatalf("%d parse failures projected as %+v", count, f)
 			}
