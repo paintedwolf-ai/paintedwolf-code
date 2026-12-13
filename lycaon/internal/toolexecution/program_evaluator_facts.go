@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -15,7 +16,7 @@ type ProgramOutcomeLedger interface {
 }
 
 func evaluatorOutcomeFacts(parent toolcontract.OperationInvocation, tc tools.ToolContext, projection invocation.ProgramProjection) (map[string]any, error) {
-	if projection.ParentTool != "command" || projection.ParentToolCallID != tc.Identity.ToolCallID || projection.ParentSessionID != parent.SessionID || projection.Program.ID != parent.Identity.ProgramID || projection.Program.CatalogDigest != parent.CatalogDigest {
+	if !toolreach.ProgramBacked(projection.ParentTool) || projection.ParentToolCallID != tc.Identity.ToolCallID || projection.ParentSessionID != parent.SessionID || projection.Program.ID != parent.Identity.ProgramID || projection.Program.CatalogDigest != parent.CatalogDigest {
 		return nil, fmt.Errorf("evaluator feedback does not match its invocation")
 	}
 	return programOutcomeFacts(projection)
