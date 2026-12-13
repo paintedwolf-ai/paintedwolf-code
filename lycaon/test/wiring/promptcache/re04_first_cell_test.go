@@ -72,20 +72,6 @@ type staticCompactionSource struct {
 
 func (s staticCompactionSource) Config() compaction.CompactionConfig { return s.cfg }
 
-type staticContextLookup struct {
-	providerID string
-	modelID    string
-	window     int
-}
-
-func (l staticContextLookup) ContextLength(provider, model string) int {
-	if strings.EqualFold(strings.TrimSpace(provider), strings.TrimSpace(l.providerID)) &&
-		strings.EqualFold(strings.TrimSpace(model), strings.TrimSpace(l.modelID)) {
-		return l.window
-	}
-	return 0
-}
-
 func formatSanitizedWireViolations(res *promptcachesim.SimResult) string {
 	if res == nil || len(res.Violations) == 0 {
 		return "none"
@@ -345,43 +331,54 @@ func (c *re04ScreenedLoopbackClient) RegisterEager(t *testing.T, h *wiring.Harne
 	compCfg.WindowSource = windowSource
 	compCfg.ModelContextWindow = win
 	h.Sessions.Manager.Limits.SetMaxIterations(maxIterations)
-	h.Sessions.Manager.Limits.SetModelSources(nil, staticContextLookup{
-		providerID: provID,
-		modelID:    modelID,
-		window:     win,
-	})
-	h.Sessions.Manager.Limits.SetFallback(staticCompactionSource{cfg: compCfg})
+	if windowSource == compaction.WindowSourceExplicit {
+		h.Sessions.Manager.Limits.SetModelSources(nil, reg)
+		h.Sessions.Manager.Limits.SetFallback(staticCompactionSource{cfg: compCfg})
+	} else {
+		h.Sessions.Manager.Limits.SetModelSources(h.Sessions.Manager.Coordinator.Model.LLMService.Policy, reg)
+		h.Sessions.Manager.Limits.SetFallback(nil)
+	}
 }
 
-// verifySessionAndPlannerBinding confirms that the persisted session's
-// (ProviderID, Model) and the effective planner window agree with the eagerly
-// registered route before any prompt is dispatched.
+// verifySessionAndPlannerBinding confirms that the production Registry physical
+// window, the persisted session's (ProviderID, Model), and the effective planner
+// window & WindowSource (computed independently from shipped YAML config) all
+// agree with the eagerly registered cell route before any prompt is dispatched.
 func verifySessionAndPlannerBinding(t *testing.T, ctx context.Context, h *wiring.Harness, sessID string, client *re04ScreenedLoopbackClient, windowSource string) *api.Session {
 	t.Helper()
+	cfgSnap, err := LoadConfigBudgetSnapshot()
+	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
+
+	reg := h.Sessions.Manager.Coordinator.Model.LLMService.Registry
+	if reg == nil {
+		t.Fatal("host llm.Registry unavailable")
+	}
+	if gotPhys := reg.ContextLength(client.providerID, client.modelID); gotPhys != client.windowTokens {
+		t.Fatalf("Registry.ContextLength(%q, %q) = %d, want declared physical window %d",
+			client.providerID, client.modelID, gotPhys, client.windowTokens)
+	}
+
 	persisted, err := h.Store.Sessions.Get(ctx, sessID)
 	testutil.FailErr(t, "load persisted session", err)
 	if persisted.ProviderID != client.providerID || persisted.Model != client.modelID {
 		t.Fatalf("persisted session binding = (%q, %q), want (%q, %q)", persisted.ProviderID, persisted.Model, client.providerID, client.modelID)
 	}
+
 	gotCfg := h.Sessions.Manager.Limits.Compaction(ctx, persisted)
+	wantSource := windowSource
+	if wantSource == "" {
+		wantSource = compaction.WindowSourceAuto
+	}
+	if gotCfg.WindowSource != wantSource {
+		t.Fatalf("effective planner WindowSource = %q, want %q", gotCfg.WindowSource, wantSource)
+	}
 	wantWindow := client.windowTokens
-	if windowSource != compaction.WindowSourceExplicit {
-		pct := gotCfg.LiveBudgetPct
-		if pct <= 0 {
-			pct = compaction.DefaultLiveBudgetPct
-		}
-		maxLive := gotCfg.MaxLiveBudgetTokens
-		if maxLive <= 0 {
-			maxLive = compaction.DefaultMaxLiveBudgetTokens
-		}
-		wantWindow = min(client.windowTokens*pct/100, maxLive)
+	if wantSource == compaction.WindowSourceAuto {
+		wantWindow = min(client.windowTokens*cfgSnap.LiveBudgetPct/100, cfgSnap.MaxLiveBudgetTokens)
 	}
 	if gotCfg.ModelContextWindow != wantWindow {
 		t.Fatalf("effective planner window = %d (source=%q), want %d (declared=%d mode=%q)",
-			gotCfg.ModelContextWindow, gotCfg.WindowSource, wantWindow, client.windowTokens, windowSource)
-	}
-	if windowSource == compaction.WindowSourceExplicit && gotCfg.WindowSource != compaction.WindowSourceExplicit {
-		t.Fatalf("effective planner WindowSource = %q, want %q", gotCfg.WindowSource, compaction.WindowSourceExplicit)
+			gotCfg.ModelContextWindow, gotCfg.WindowSource, wantWindow, client.windowTokens, wantSource)
 	}
 	return persisted
 }
