@@ -427,7 +427,7 @@ func TestBuildTurnRequestRealHistoryRejectedInputNoSideEffects(t *testing.T) {
 		Messages: append([]api.Message{standing}, rows...),
 	}, generous, nil)
 	testutil.FailErr(t, "subsequent FitRequest", err)
-	if fitted.Debug.HistoryCut != nil {
+	if fitted.Debug.HistoryCut != (modelcall.HistoryCutFacts{}) {
 		t.Fatalf("premature HistoryCut leaked into subsequent request: %+v", fitted.Debug.HistoryCut)
 	}
 	if len(fitted.Messages) != len(rows)+1 {

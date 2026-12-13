@@ -78,8 +78,8 @@ func TestPreviewFitRequestLeavesCutoffsAndSessionUntouched(t *testing.T) {
 	if held, bodies := svc.cutoffs.peekHeldFit(key, sess.ID, rows); held != 0 || bodies != 0 {
 		t.Fatalf("PreviewFitRequest recorded fit cut: held=%d bodies=%d, want 0/0", held, bodies)
 	}
-	if facts := svc.cutoffs.takeFacts(sess.ID); facts != nil {
-		t.Fatalf("PreviewFitRequest recorded cutoff facts: %+v, want nil", facts)
+	if facts := svc.cutoffs.takeFacts(sess.ID); facts != (modelcall.HistoryCutFacts{}) {
+		t.Fatalf("PreviewFitRequest recorded cutoff facts: %+v, want zero", facts)
 	}
 
 	impossibleBudgets := fixedWindowBudgets{window: 200, output: 128, headroom: 64}
@@ -96,7 +96,7 @@ func TestPreviewFitRequestLeavesCutoffsAndSessionUntouched(t *testing.T) {
 	if held, _ := svc.cutoffs.peekHeldFit(key, sess.ID, rows); held == 0 {
 		t.Fatal("FitRequest did not record expected fit cut for tight window")
 	}
-	if fitted.Debug.HistoryCut == nil {
+	if fitted.Debug.HistoryCut == (modelcall.HistoryCutFacts{}) {
 		t.Fatal("FitRequest did not report HistoryCut debug facts")
 	}
 }
