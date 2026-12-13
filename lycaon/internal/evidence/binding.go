@@ -272,13 +272,52 @@ func (b *Binding) ToolKindForArgs(toolName string, args map[string]any) string {
 	return ""
 }
 
+const maxEvidenceRecordPayloadBytes = 16 * 1024
+
+func unwrapRecordObject(raw any) (map[string]any, bool) {
+	switch rv := raw.(type) {
+	case map[string]any:
+		return rv, rv != nil
+	case interface{ RawJSONObject() (map[string]any, int) }:
+		m, rawBytes := rv.RawJSONObject()
+		if rawBytes > maxEvidenceRecordPayloadBytes {
+			return nil, false
+		}
+		return m, m != nil
+	default:
+		return nil, false
+	}
+}
+
 func recordViewFromArgs(args map[string]any) string {
 	if args == nil {
 		return ""
 	}
-	rec, ok := args["record"].(map[string]any)
-	if !ok || rec == nil {
+	rawRecord, exists := args["record"]
+	if !exists {
 		return ""
+	}
+	for key := range args {
+		if key != "record" {
+			return ""
+		}
+	}
+	rec, ok := unwrapRecordObject(rawRecord)
+	if !ok {
+		return ""
+	}
+	for key, val := range rec {
+		switch key {
+		case "view":
+		case "params":
+			if val != nil {
+				if _, ok := val.(map[string]any); !ok {
+					return ""
+				}
+			}
+		default:
+			return ""
+		}
 	}
 	view, _ := rec["view"].(string)
 	return strings.TrimSpace(view)

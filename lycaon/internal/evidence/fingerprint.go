@@ -232,8 +232,8 @@ func recordParamStringArg(args map[string]any, key string) string {
 	if args == nil {
 		return ""
 	}
-	rec, ok := args["record"].(map[string]any)
-	if !ok || rec == nil {
+	rec, ok := unwrapRecordObject(args["record"])
+	if !ok {
 		return ""
 	}
 	params, ok := rec["params"].(map[string]any)

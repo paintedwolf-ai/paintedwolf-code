@@ -12,7 +12,6 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
-	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
@@ -137,13 +136,8 @@ func TestA11ScanViewsParityTwoProjectsBaselinesAndPacks(t *testing.T) {
 	canonA, err := scanbase.CanonicalPath(projectA)
 	testutil.FailErr(t, "canonA", err)
 	scaScanID := "scan-sca-pack-1"
-	scaFinding := scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{
-		DriverID: "lycaon-sca",
-		RuleID:   "CVE-2026-0001",
-		Level:    wire.FindingLevelHigh,
-		Kind:     wire.FindingKindSCA,
-		URI:      "go.mod",
-	})
+	scaFinding := findingstest.Finding("CVE-2026-0001", wire.FindingLevelHigh, "", "go.mod", 1)
+	scaFinding.Kind = wire.FindingKindSCA
 	testutil.FailErr(t, "insert sca scan", store.Runs.Insert(ctx, wire.CodeScan{
 		ID:              scaScanID,
 		CanonicalPath:   canonA,
@@ -154,7 +148,7 @@ func TestA11ScanViewsParityTwoProjectsBaselinesAndPacks(t *testing.T) {
 		FindingsByLevel: map[string]int{"high": 1},
 		Findings:        []wire.SecurityFinding{scaFinding},
 		Warnings: []wire.ScanWarning{
-			{Kind: wire.ScanWarningParseError, File: "pkg/broken.go", StartLine: 12, Construct: "parse_error", Message: "syntax error"},
+			{Kind: "file_partial_semantics", File: "pkg/broken.go", StartLine: 12, Construct: "indirect", Message: "partial semantics"},
 		},
 		CreatedAt: time.Now().UTC(),
 	}, nil, ""))
@@ -206,7 +200,7 @@ func TestA11ScanViewsParityTwoProjectsBaselinesAndPacks(t *testing.T) {
 	}{
 		{"findings filtered", map[string]any{"scan_ids": []any{newA}, "view": "findings", "level": "critical", "limit": 1}},
 		{"findings groups", map[string]any{"scan_ids": []any{newA, scaScanID}, "view": "groups", "limit": 1}},
-		{"findings coverage", map[string]any{"scan_ids": []any{scaScanID}, "view": "coverage", "warning_kind": string(wire.ScanWarningParseError)}},
+		{"findings coverage", map[string]any{"scan_ids": []any{scaScanID}, "view": "coverage", "warning_kind": "file_partial_semantics"}},
 		{"findings accounting", map[string]any{
 			"scan_ids":           []any{"sast-new"},
 			"view":               "accounting",
@@ -267,12 +261,6 @@ func TestA11ScanViewsParityTwoProjectsBaselinesAndPacks(t *testing.T) {
 
 	// 5. Denied operation enforcement: generic recall without scan_query offered must deny scan.findings.
 	deniedCtx := recallToolContext("sess-a", projectA, "recall", "scan_list")
-	deniedCtx = tools.ToolContext{
-		Identity:  deniedCtx.Identity,
-		Workspace: deniedCtx.Workspace,
-		Turn:      deniedCtx.Turn,
-		Effects:   deniedCtx.Effects,
-	}
 	_, err = reg.Run(toolreach.WithRequest(ctx, tools.TurnReach(deniedCtx)), "recall", map[string]any{
 		"record": map[string]any{"view": "scan.findings", "params": map[string]any{"scan_ids": []any{newA}}},
 	}, deniedCtx)

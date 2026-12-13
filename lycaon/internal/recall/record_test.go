@@ -382,9 +382,9 @@ func TestRecordRegistryExtensibilityAndCanonicalNextRequest(t *testing.T) {
 		CanonicalExample: map[string]any{"job_id": "job-1", "cursor": 0},
 	}))
 
-	testutil.FailErr(t, "register scan.findings", reg.Register(recall.ViewSpec{
-		Name:        "scan.findings",
-		Description: "Filter and page scan findings with nested filters, arrays, numbers, and booleans.",
+	testutil.FailErr(t, "register custom.findings", reg.Register(recall.ViewSpec{
+		Name:        "custom.findings",
+		Description: "Filter and page custom findings with nested filters, arrays, numbers, and booleans.",
 		ParamsSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -408,8 +408,8 @@ func TestRecordRegistryExtensibilityAndCanonicalNextRequest(t *testing.T) {
 		CanonicalExample: map[string]any{"run_id": "scan-1", "open_only": true},
 	}))
 
-	// Valid compound scan filter passes and produces a valid canonical next_request.
-	next, err := reg.CanonicalNextRequest("scan.findings", map[string]any{
+	// Valid compound filter passes and produces a valid canonical next_request.
+	next, err := reg.CanonicalNextRequest("custom.findings", map[string]any{
 		"run_id":     "scan-1",
 		"severities": []any{"high", "critical"},
 		"open_only":  true,
@@ -421,7 +421,7 @@ func TestRecordRegistryExtensibilityAndCanonicalNextRequest(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "canonical next request", err)
-	if next.Record.View != "scan.findings" {
+	if next.Record.View != "custom.findings" {
 		t.Fatalf("unexpected next request: %+v", next)
 	}
 
@@ -438,7 +438,7 @@ func TestRecordRegistryExtensibilityAndCanonicalNextRequest(t *testing.T) {
 
 	// Wrong type (string "true" instead of JSON boolean) is rejected by closed host validator.
 	if err := reg.ValidateRequest(recall.RecordRequest{
-		View:   "scan.findings",
+		View:   "custom.findings",
 		Params: map[string]any{"run_id": "scan-1", "open_only": "true"},
 	}); err == nil {
 		t.Fatal("expected string boolean to be rejected by closed host validator")
@@ -446,7 +446,7 @@ func TestRecordRegistryExtensibilityAndCanonicalNextRequest(t *testing.T) {
 
 	// Unknown nested filter field is rejected.
 	if err := reg.ValidateRequest(recall.RecordRequest{
-		View: "scan.findings",
+		View: "custom.findings",
 		Params: map[string]any{
 			"run_id": "scan-1",
 			"filter": map[string]any{"unknown_nested": 1},

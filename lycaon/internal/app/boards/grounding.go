@@ -153,9 +153,7 @@ func (r *Runtime) wireRecallTool() error {
 			accounting = r.deps.Workflows.Manager.Inventory
 		}
 		var settingsSvc *settings.Service
-		if r.deps.Settings != nil {
-			settingsSvc = r.deps.Settings.Service
-		}
+		settingsSvc = r.deps.Settings.Service
 		scanHandlers := r.deps.Scanning.RecordViewHandlers(r.deps.Execution.Rejections, settingsSvc, accounting)
 		bindings.ScanList = scanHandlers.List
 		bindings.ScanSummary = scanHandlers.Summary
