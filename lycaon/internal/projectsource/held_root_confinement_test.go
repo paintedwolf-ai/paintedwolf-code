@@ -16,8 +16,8 @@ type testProjectSource struct {
 	roots []projectroot.RootRef
 }
 
-func (t testProjectSource) SourceID() string                { return "proj-1" }
-func (t testProjectSource) WorkspaceID() string             { return "ws-1" }
+func (t testProjectSource) SourceID() string                   { return "proj-1" }
+func (t testProjectSource) WorkspaceID() string                { return "ws-1" }
 func (t testProjectSource) SourceRoots() []projectroot.RootRef { return t.roots }
 
 func TestProjectSourceHeldRootReadWriteAndRecoveryArea(t *testing.T) {

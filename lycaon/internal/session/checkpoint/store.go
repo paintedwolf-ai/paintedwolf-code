@@ -67,11 +67,11 @@ type Manifest struct {
 
 // Store keeps pre-images outside the project tree.
 type Store struct {
-	stateRoot     string
-	root          string
-	projectDir    string
-	references    store.CheckpointRepository
-	objects       *sourceblob.Store
+	stateRoot         string
+	root              string
+	projectDir        string
+	references        store.CheckpointRepository
+	objects           *sourceblob.Store
 	pendingObject     store.CheckpointObject
 	maxCaptureBytes   int64
 	beforeCaptureOpen func()
@@ -295,7 +295,7 @@ func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, s
 		return PathEntry{Op: OpAbsent}, false, nil
 	}
 	if openRootErr != nil {
-		return PathEntry{}, true, nil //nolint:nilerr // uncapturable root is skipped, not an error
+		return PathEntry{}, true, nil
 	}
 	defer func() { _ = root.Close() }()
 
@@ -304,7 +304,7 @@ func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, s
 		return PathEntry{Op: OpAbsent}, false, nil
 	}
 	if statErr != nil {
-		return PathEntry{}, true, nil //nolint:nilerr // uncapturable path is skipped, not an error
+		return PathEntry{}, true, nil
 	}
 	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
 		return PathEntry{}, true, nil
@@ -321,13 +321,13 @@ func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, s
 		return PathEntry{Op: OpAbsent}, false, nil
 	}
 	if openErr != nil {
-		return PathEntry{}, true, nil //nolint:nilerr // unreadable path is skipped, not an error
+		return PathEntry{}, true, nil
 	}
 	defer func() { _ = f.Close() }()
 
 	finfo, fstatErr := f.Stat()
 	if fstatErr != nil || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
-		return PathEntry{}, true, nil //nolint:nilerr // raced or non-regular path is skipped, not an error
+		return PathEntry{}, true, nil
 	}
 	checkedSize := finfo.Size()
 	if checkedSize < 0 || checkedSize > limit {
@@ -338,7 +338,7 @@ func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, s
 	}
 	data, readErr := io.ReadAll(io.LimitReader(f, checkedSize+1))
 	if readErr != nil {
-		return PathEntry{}, true, nil //nolint:nilerr // unreadable path is skipped, not an error
+		return PathEntry{}, true, nil
 	}
 	if int64(len(data)) != checkedSize {
 		return PathEntry{}, true, nil
