@@ -145,8 +145,6 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 		}
 		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnavailable, task.ID, ErrWorkerBranchGone)
 	}
-	var materialized workspacebaseline.MaterializeReport
-	var didRebuild bool
 	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
 		release()
 		return nil, BranchEnsureReport{}, fmt.Errorf("clear checkpoint mark before rebuild %s: %w", task.ID, err)
