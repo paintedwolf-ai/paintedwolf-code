@@ -251,13 +251,13 @@ func attachFittedProvenance(
 		}
 		digest, n := fittedMessageDigest(msg)
 		rebuilt = append(rebuilt, modelcall.PromptSourceEntry{
-			SourceID:      fittedSourceID(tier, i, msg),
-			Tier:          tier,
-			RowKind:       fittedRowKind(tier, msg),
-			OrdFrom:       msg.Ord,
-			OrdThrough:    msg.Ord,
-			Lineage:       lineage,
-			Revision:      rev,
+			SourceID:        fittedSourceID(tier, i, msg),
+			Tier:            tier,
+			RowKind:         fittedRowKind(tier, msg),
+			OrdFrom:         msg.Ord,
+			OrdThrough:      msg.Ord,
+			Lineage:         lineage,
+			Revision:        rev,
 			ContentDigest:   digest,
 			ByteLen:         n,
 			MessageIndex:    i,

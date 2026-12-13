@@ -41,13 +41,13 @@ func BuildPromptProvenance(
 		tier := provenanceTierForIndex(i, standingEnd, historyEnd)
 		digest, n := provenanceMessageDigest(msg)
 		prov.Sources = append(prov.Sources, PromptSourceEntry{
-			SourceID:      provenanceSourceID(tier, i, msg),
-			Tier:          tier,
-			RowKind:       provenanceRowKind(tier, msg),
-			OrdFrom:       msg.Ord,
-			OrdThrough:    msg.Ord,
-			Lineage:       sessionID,
-			Revision:      revision,
+			SourceID:        provenanceSourceID(tier, i, msg),
+			Tier:            tier,
+			RowKind:         provenanceRowKind(tier, msg),
+			OrdFrom:         msg.Ord,
+			OrdThrough:      msg.Ord,
+			Lineage:         sessionID,
+			Revision:        revision,
 			ContentDigest:   digest,
 			ByteLen:         n,
 			MessageIndex:    i,

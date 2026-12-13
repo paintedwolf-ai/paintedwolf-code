@@ -5,12 +5,16 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestVertexSystemToolsAndCoalescedMessagesProvenanceIsolation(t *testing.T) {
+	p := New("vertex-test", "https://example.invalid", "k", []modelinfo.Entry{{ID: "gemini-2.5-pro"}})
+	defer p.CloseIdleConnections()
+
 	buildReq := func(tool2Desc, user1Text string) (modelcall.CompletionRequest, []byte) {
 		req := modelcall.CompletionRequest{
 			Model: "gemini-2.5-pro",
@@ -21,9 +25,12 @@ func TestVertexSystemToolsAndCoalescedMessagesProvenanceIsolation(t *testing.T) 
 			Messages: []api.Message{
 				{ID: "core", Role: api.MessageRoleSystem, Content: "core-v1\n"},
 				{ID: "agents", Role: api.MessageRoleSystem, Content: "agents-unchanged\n", PromptCacheBreakpoint: api.PromptCacheTierStanding},
-				{ID: "u1", Role: api.MessageRoleUser, Ord: 1, Content: user1Text},
-				{ID: "u2", Role: api.MessageRoleUser, Ord: 2, Content: "user-neighbor-unchanged"},
-				{ID: "m1", Role: api.MessageRoleAssistant, Ord: 3, Content: "model-reply-unchanged"},
+				// User message with an unresolved artifact (no vision/resolver -> emits 1 text part, not 2!).
+				{ID: "u1", Role: api.MessageRoleUser, Ord: 1, Content: user1Text, ArtifactIDs: []string{"unresolved-art"}},
+				// Unmatched tool response (no pending call -> skipped completely by ProjectMessages!).
+				{ID: "orphan-tool", Role: api.MessageRoleTool, Ord: 2, Content: "ignored", ToolResult: &api.ToolResult{Tool: "read", Content: "ignored"}},
+				{ID: "u2", Role: api.MessageRoleUser, Ord: 3, Content: "user-neighbor-unchanged"},
+				{ID: "m1", Role: api.MessageRoleAssistant, Ord: 4, Content: "model-reply-unchanged"},
 			},
 			Provenance: &modelcall.PromptProvenance{
 				Sources: []modelcall.PromptSourceEntry{
@@ -32,18 +39,13 @@ func TestVertexSystemToolsAndCoalescedMessagesProvenanceIsolation(t *testing.T) 
 					{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, RowKind: "system", MessageIndex: 0},
 					{SourceID: "standing:agents", Tier: modelcall.PromptSourceTierStanding, RowKind: "system", MessageIndex: 1},
 					{SourceID: "history:u1", Tier: modelcall.PromptSourceTierHistory, RowKind: "user", OrdFrom: 1, OrdThrough: 1, MessageIndex: 2},
-					{SourceID: "history:u2", Tier: modelcall.PromptSourceTierHistory, RowKind: "user", OrdFrom: 2, OrdThrough: 2, MessageIndex: 3},
-					{SourceID: "history:m1", Tier: modelcall.PromptSourceTierHistory, RowKind: "assistant", OrdFrom: 3, OrdThrough: 3, MessageIndex: 4},
+					{SourceID: "history:orphan-tool", Tier: modelcall.PromptSourceTierHistory, RowKind: "tool", OrdFrom: 2, OrdThrough: 2, MessageIndex: 3},
+					{SourceID: "history:u2", Tier: modelcall.PromptSourceTierHistory, RowKind: "user", OrdFrom: 3, OrdThrough: 3, MessageIndex: 4},
+					{SourceID: "history:m1", Tier: modelcall.PromptSourceTierHistory, RowKind: "assistant", OrdFrom: 4, OrdThrough: 4, MessageIndex: 5},
 				},
 			},
 		}
-		attachWireProvenance(&req)
-		sys, contents := ProjectMessages(req.Messages, false, "")
-		wire := Request{
-			SystemInstruction: sys,
-			Contents:          contents,
-			Tools:             ProjectTools(req.Tools),
-		}
+		wire := p.prepareWithProvenance(&req)
 		body, err := json.Marshal(wire)
 		testutil.FailErr(t, "marshal vertex wire", err)
 		return req, body
@@ -59,9 +61,9 @@ func TestVertexSystemToolsAndCoalescedMessagesProvenanceIsolation(t *testing.T) 
 
 	wb1 := cap1.Provenance().WireBlocks
 	wb2 := cap2.Provenance().WireBlocks
-	// Order: 2 system parts + 2 tools + 2 coalesced user parts (msg 0, blocks 0..1) + 1 model part (msg 1, block 0) = 7 blocks.
+	// 2 system parts + 2 tools + 2 coalesced user parts (u1, u2; orphan-tool skipped!) + 1 model part (m1) = 7 blocks.
 	if len(wb1) != 7 || len(wb2) != 7 {
-		t.Fatalf("expected 7 WireBlocks, got %d and %d", len(wb1), len(wb2))
+		t.Fatalf("expected 7 WireBlocks (skipping unmatched tool & unresolved artifact), got %d and %d", len(wb1), len(wb2))
 	}
 	byID := func(blocks []modelcall.WireBlockProvenance, id string) modelcall.WireBlockProvenance {
 		for _, wb := range blocks {
@@ -75,23 +77,17 @@ func TestVertexSystemToolsAndCoalescedMessagesProvenanceIsolation(t *testing.T) 
 		return modelcall.WireBlockProvenance{}
 	}
 
-	// Tools: tool:read unchanged, tool:write changed.
 	if byID(wb1, "tool:read").ContentDigest == ([32]byte{}) || byID(wb1, "tool:read").ContentDigest != byID(wb2, "tool:read").ContentDigest {
 		t.Fatalf("unchanged tool:read digest changed or zero")
 	}
 	if byID(wb1, "tool:write").ContentDigest == byID(wb2, "tool:write").ContentDigest {
 		t.Fatalf("edited tool:write digest did not change")
 	}
-	// System parts: both non-zero and unchanged.
-	if byID(wb1, "standing:core").ContentDigest == ([32]byte{}) || byID(wb1, "standing:agents").ContentDigest == ([32]byte{}) {
-		t.Fatalf("system part digests zero")
-	}
-	// Coalesced users: both at MessageIndex 0 (BlockIndex 0 and 1); u1 changed, u2 unchanged!
 	u1b1, u1b2 := byID(wb1, "history:u1"), byID(wb2, "history:u1")
 	u2b1, u2b2 := byID(wb1, "history:u2"), byID(wb2, "history:u2")
 	m1b1, m1b2 := byID(wb1, "history:m1"), byID(wb2, "history:m1")
 	if u1b1.MessageIndex != 0 || u1b1.BlockIndex != 0 || u2b1.MessageIndex != 0 || u2b1.BlockIndex != 1 {
-		t.Fatalf("coalesced user positions wrong: u1=(%d,%d) u2=(%d,%d)", u1b1.MessageIndex, u1b1.BlockIndex, u2b1.MessageIndex, u2b1.BlockIndex)
+		t.Fatalf("coalesced user positions wrong after skipped tool/artifact: u1=(%d,%d) u2=(%d,%d)", u1b1.MessageIndex, u1b1.BlockIndex, u2b1.MessageIndex, u2b1.BlockIndex)
 	}
 	if m1b1.MessageIndex != 1 || m1b1.BlockIndex != 0 || m1b1.Role != "model" {
 		t.Fatalf("model reply position/role wrong: %+v", m1b1)

@@ -99,7 +99,7 @@ type CompletionRequest struct {
 	AttemptBudget         *CompletionBudget                     `json:"-" yaml:"-"`
 	ThinkingOverride      *ThinkingOverride                     `json:"-" yaml:"-"`
 	ThinkingOverrideStyle modelinfo.ThinkStyle                  `json:"-" yaml:"-"`
-	ControlCapture *RequestControlCapture `json:"-" yaml:"-"`
+	ControlCapture        *RequestControlCapture                `json:"-" yaml:"-"`
 	// Provenance carries the transient assembly-to-wire source side-table and
 	// scoped change receipts; never serialized onto the provider wire.
 	Provenance *PromptProvenance `json:"-" yaml:"-"`

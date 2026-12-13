@@ -281,9 +281,9 @@ func TestSystemPreambleWithProvenancePreservesMergedSources(t *testing.T) {
 
 func TestPartialReceiptAndModeLabelDoNotAuthorizeHistoryEdit(t *testing.T) {
 	entry := modelcall.PromptSourceEntry{
-		SourceID: "history:span",
-		Tier:     modelcall.PromptSourceTierHistory,
-		OrdFrom:  1,
+		SourceID:   "history:span",
+		Tier:       modelcall.PromptSourceTierHistory,
+		OrdFrom:    1,
 		OrdThrough: 10,
 	}
 	partial := modelcall.PromptChangeReceipt{
