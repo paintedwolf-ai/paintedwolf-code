@@ -357,16 +357,18 @@ type ReadtagsInventory struct {
 
 // UpstreamOracleCase is one pinned upstream reference output captured in IS01.
 type UpstreamOracleCase struct {
-	ID           string   `json:"id"`
-	Gate         string   `json:"gate"`
-	Source       string   `json:"source"`
-	Command      string   `json:"command"`
-	Argv         []string `json:"argv"`
-	StdinHex     string   `json:"stdin_hex"`
-	StdoutHex    string   `json:"stdout_hex"`
-	StdoutSHA256 string   `json:"stdout_sha256"`
-	Stderr       string   `json:"stderr"`
-	Status       int      `json:"status"`
+	ID            string   `json:"id"`
+	Gate          string   `json:"gate"`
+	Source        string   `json:"source"`
+	Command       string   `json:"command"`
+	Argv          []string `json:"argv"`
+	PtyKeysHex    string   `json:"pty_keys_hex,omitempty"`
+	StdinHex      string   `json:"stdin_hex"`
+	StdoutHex     string   `json:"stdout_hex"`
+	StdoutFullLen int      `json:"stdout_full_len,omitempty"`
+	StdoutSHA256  string   `json:"stdout_sha256"`
+	Stderr        string   `json:"stderr"`
+	Status        int      `json:"status"`
 }
 
 // UpstreamOracleSuite holds the pinned upstream reference suite from IS01.
@@ -441,23 +443,31 @@ func LoadAcceptanceMatrix() (AcceptanceMatrix, error) {
 }
 
 // ValidateInventoryCoverage enforces referential integrity across fzf/readtags
-// inventories, upstream oracles (including exact stdout SHA-256 verification),
-// and the A01-A14 acceptance matrix.
+// inventories, upstream oracles (including exact stdout SHA-256 verification and
+// argv flag-spelling checks rejecting unrelated substitutions), and the A01-A14
+// acceptance matrix.
 func ValidateInventoryCoverage(fzf FzfInventory, rt ReadtagsInventory, oracles UpstreamOracleSuite, matrix AcceptanceMatrix) error {
 	knownFixtures := make(map[string]struct{}, len(oracles.Oracles)+len(matrix.HostFixtures))
+	oracleByID := make(map[string]UpstreamOracleCase, len(oracles.Oracles))
 	for _, o := range oracles.Oracles {
 		if o.ID == "" || o.Gate == "" || o.Source != "upstream_oracle" {
 			return fmt.Errorf("invalid oracle entry: %+v", o)
+		}
+		if len(o.StdoutSHA256) != 64 {
+			return fmt.Errorf("oracle %s missing 64-hex stdout_sha256", o.ID)
 		}
 		rawOut, err := hex.DecodeString(o.StdoutHex)
 		if err != nil {
 			return fmt.Errorf("oracle %s invalid stdout_hex: %w", o.ID, err)
 		}
-		sum := sha256.Sum256(rawOut)
-		if hex.EncodeToString(sum[:]) != o.StdoutSHA256 {
-			return fmt.Errorf("oracle %s stdout_sha256 mismatch: got %s, computed %x", o.ID, o.StdoutSHA256, sum)
+		if o.StdoutFullLen == 0 || o.StdoutFullLen == len(rawOut) {
+			sum := sha256.Sum256(rawOut)
+			if hex.EncodeToString(sum[:]) != o.StdoutSHA256 {
+				return fmt.Errorf("oracle %s stdout_sha256 mismatch: got %s, computed %x", o.ID, o.StdoutSHA256, sum)
+			}
 		}
 		knownFixtures[o.ID] = struct{}{}
+		oracleByID[o.ID] = o
 	}
 	for _, hf := range matrix.HostFixtures {
 		if hf.ID == "" || hf.Gate == "" || hf.Runner == "" {
@@ -474,6 +484,17 @@ func ValidateInventoryCoverage(fzf FzfInventory, rt ReadtagsInventory, oracles U
 			return fmt.Errorf("%s references unknown fixture_id %q", owner, fid)
 		}
 		return nil
+	}
+
+	argvHasSpelling := func(argv, spellings []string) bool {
+		for _, a := range argv {
+			for _, sp := range spellings {
+				if a == sp || strings.HasPrefix(a, sp+"=") {
+					return true
+				}
+			}
+		}
+		return false
 	}
 
 	seenGates := make(map[string]bool, 14)
@@ -496,8 +517,12 @@ func ValidateInventoryCoverage(fzf FzfInventory, rt ReadtagsInventory, oracles U
 	}
 
 	for _, f := range fzf.Flags {
-		if err := requireFixture("fzf:"+f.Canonical, f.FixtureID); err != nil {
-			return err
+		o, ok := oracleByID[f.FixtureID]
+		if !ok {
+			return fmt.Errorf("fzf:%s must reference a pinned upstream oracle, got %q", f.Canonical, f.FixtureID)
+		}
+		if !argvHasSpelling(o.Argv, f.Spellings) {
+			return fmt.Errorf("fzf:%s oracle %s argv %v does not exercise any spelling in %v", f.Canonical, o.ID, o.Argv, f.Spellings)
 		}
 	}
 	for _, p := range fzf.HostPolicyDifferences {
@@ -509,8 +534,18 @@ func ValidateInventoryCoverage(fzf FzfInventory, rt ReadtagsInventory, oracles U
 		}
 	}
 	for _, opt := range rt.Options {
-		if err := requireFixture("readtags:"+opt.Canonical, opt.FixtureID); err != nil {
-			return err
+		if opt.Canonical == "--project-tags" {
+			if err := requireFixture("readtags:"+opt.Canonical, opt.FixtureID); err != nil {
+				return err
+			}
+			continue
+		}
+		o, ok := oracleByID[opt.FixtureID]
+		if !ok {
+			return fmt.Errorf("readtags:%s must reference a pinned upstream oracle, got %q", opt.Canonical, opt.FixtureID)
+		}
+		if !argvHasSpelling(o.Argv, opt.Spellings) {
+			return fmt.Errorf("readtags:%s oracle %s argv %v does not exercise any spelling in %v", opt.Canonical, o.ID, o.Argv, opt.Spellings)
 		}
 	}
 	for kind, terms := range rt.DSLTerms {

@@ -20,6 +20,21 @@
   "note": "Pinned upstream reference outputs ONLY. Actual base Painted Wolf Code behavior is recorded separately in IS01 receipts with no milestone gate marked passed on base.",
   "oracles": [
     {
+      "id": "fzf-accent-fold",
+      "gate": "A04",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "-f",
+        "cafe"
+      ],
+      "stdin_hex": "636166c3a90a636166650a",
+      "stdout_hex": "636166c3a90a636166650a",
+      "stdout_sha256": "92c146e0b70b230a432068c62e84baf3707f3859d3c2870feac9b03993967253",
+      "stderr": "",
+      "status": 0
+    },
+    {
       "id": "fzf-basic-filter",
       "gate": "A04",
       "source": "upstream_oracle",
@@ -31,38 +46,6 @@
       "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a43726f73736261722e7473780a6f746865720a",
       "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a43726f73736261722e7473780a",
       "stdout_sha256": "638d574070b23043788484dd2bfd12b1f19b160dea0eb4b32f58c5cb31d60a01",
-      "stderr": "",
-      "status": 0
-    },
-    {
-      "id": "fzf-no-match",
-      "gate": "A04",
-      "source": "upstream_oracle",
-      "command": "fzf",
-      "argv": [
-        "-f",
-        "zzz"
-      ],
-      "stdin_hex": "616c7068610a626574610a",
-      "stdout_hex": "",
-      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stderr": "",
-      "status": 1
-    },
-    {
-      "id": "fzf-nul-lf-filename",
-      "gate": "A04",
-      "source": "upstream_oracle",
-      "command": "fzf",
-      "argv": [
-        "--read0",
-        "--print0",
-        "-f",
-        "ab"
-      ],
-      "stdin_hex": "610a6200616200",
-      "stdout_hex": "616200610a6200",
-      "stdout_sha256": "4a3f08a29dc5a5f42aec2e38f5f373e8de7c3eb37894f24ee1298b1210ed4530",
       "stderr": "",
       "status": 0
     },
@@ -82,21 +65,6 @@
       "status": 0
     },
     {
-      "id": "fzf-accent-fold",
-      "gate": "A04",
-      "source": "upstream_oracle",
-      "command": "fzf",
-      "argv": [
-        "-f",
-        "cafe"
-      ],
-      "stdin_hex": "636166c3a90a636166650a",
-      "stdout_hex": "636166c3a90a636166650a",
-      "stdout_sha256": "92c146e0b70b230a432068c62e84baf3707f3859d3c2870feac9b03993967253",
-      "stderr": "",
-      "status": 0
-    },
-    {
       "id": "fzf-extended-or-neg",
       "gate": "A04",
       "source": "upstream_oracle",
@@ -108,25 +76,6 @@
       "stdin_hex": "666f6f6261720a62617a6261720a6d796261720a666f6f310a",
       "stdout_hex": "666f6f310a666f6f6261720a6d796261720a",
       "stdout_sha256": "6e184b1316e1c2255267c6d909fe6dbb37db5b9d8fe72589ced60dd48bbc4935",
-      "stderr": "",
-      "status": 0
-    },
-    {
-      "id": "fzf-field-nth-decoy",
-      "gate": "A11",
-      "source": "upstream_oracle",
-      "command": "fzf",
-      "argv": [
-        "-d",
-        "\t",
-        "-n",
-        "1",
-        "-f",
-        "srchsrc"
-      ],
-      "stdin_hex": "536561726368536f757263650964656d6f2e6309310a4f7468657253796d09737263687372635f6465636f792e6309320a",
-      "stdout_hex": "536561726368536f757263650964656d6f2e6309310a",
-      "stdout_sha256": "d53b6e0cb25e1a94f09ab36eef8ce1ced21ca2526ab492b467e31e8becd19c2f",
       "stderr": "",
       "status": 0
     },
@@ -152,18 +101,69 @@
       "status": 0
     },
     {
-      "id": "fzf-scheme-path",
+      "id": "fzf-field-nth-decoy",
       "gate": "A11",
       "source": "upstream_oracle",
       "command": "fzf",
       "argv": [
-        "--scheme=path",
+        "-d",
+        "\t",
+        "-n",
+        "1",
         "-f",
-        "b"
+        "srchsrc"
       ],
-      "stdin_hex": "613a620a620a612f620a",
-      "stdout_hex": "620a612f620a613a620a",
-      "stdout_sha256": "9c7e6588f146643d00e75fd994400e61a20fa73539bb2c5e44b8793c00cd65e8",
+      "stdin_hex": "536561726368536f757263650964656d6f2e6309310a4f7468657253796d09737263687372635f6465636f792e6309320a",
+      "stdout_hex": "536561726368536f757263650964656d6f2e6309310a",
+      "stdout_sha256": "d53b6e0cb25e1a94f09ab36eef8ce1ced21ca2526ab492b467e31e8becd19c2f",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "fzf-no-match",
+      "gate": "A04",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "-f",
+        "zzz"
+      ],
+      "stdin_hex": "616c7068610a626574610a",
+      "stdout_hex": "",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "",
+      "status": 1
+    },
+    {
+      "id": "fzf-no-sort",
+      "gate": "A04",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-sort",
+        "-f",
+        "a"
+      ],
+      "stdin_hex": "7a610a610a62610a",
+      "stdout_hex": "7a610a610a62610a",
+      "stdout_sha256": "40efe5500f07b752edb852c2d1a381afb373bd6e057b1789bf20f61aacb597a4",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "fzf-nul-lf-filename",
+      "gate": "A04",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--read0",
+        "--print0",
+        "-f",
+        "ab"
+      ],
+      "stdin_hex": "610a6200616200",
+      "stdout_hex": "616200610a6200",
+      "stdout_sha256": "4a3f08a29dc5a5f42aec2e38f5f373e8de7c3eb37894f24ee1298b1210ed4530",
       "stderr": "",
       "status": 0
     },
@@ -184,6 +184,22 @@
       "status": 0
     },
     {
+      "id": "fzf-scheme-path",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--scheme=path",
+        "-f",
+        "b"
+      ],
+      "stdin_hex": "613a620a620a612f620a",
+      "stdout_hex": "620a612f620a613a620a",
+      "stdout_sha256": "9c7e6588f146643d00e75fd994400e61a20fa73539bb2c5e44b8793c00cd65e8",
+      "stderr": "",
+      "status": 0
+    },
+    {
       "id": "fzf-tiebreak-end",
       "gate": "A11",
       "source": "upstream_oracle",
@@ -200,35 +216,3773 @@
       "status": 0
     },
     {
-      "id": "fzf-no-sort",
+      "id": "oracle-fzf-accept-nth",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--accept-nth",
+        "1",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-algo",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--algo",
+        "v2",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-ambidouble",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--ambidouble",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-ansi",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--ansi",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-async",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--async",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-bash",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--bash"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "232323206b65792d62696e64696e67732e62617368202323230a2320202020205f5f5f5f2020202020205f5f5f5f0a23202020202f205f5f2f5f5f5f20202f205f5f2f0a232020202f202f5f2f5f20202f202f202f5f0a2320202f205f5f2f202f202f5f2f205f5f2f0a23202f5f2f2020202f5f5f5f2f5f2f206b65792d62696e64696e67732e626173680a230a23202d2024465a465f4354524c5f545f434f4d4d414e440a23202d2024465a465f4354524c5f545f4f5054530a23202d2024465a465f4354524c5f525f434f4d4d414e440a23202d2024465a465f4354524c5f525f4f5054530a23202d2024465a465f414c545f435f434f4d4d414e440a23",
+      "stdout_full_len": 29042,
+      "stdout_sha256": "3c673e03e27f351cc35c5051a35d9735cf7545df6bb7a4e713f3108bac730f1a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-bench",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--bench",
+        "1",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "invalid duration for --bench: 1\n",
+      "status": 2
+    },
+    {
+      "id": "oracle-fzf-bind",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--bind",
+        "ctrl-a:select-all",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-black",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--black",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-bold",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--bold",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-border",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--border",
+        "rounded",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-border-label",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--border-label",
+        "lbl",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-border-label-pos",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--border-label-pos",
+        "0",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-clear",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--clear",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-color",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--color",
+        "dark",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-cycle",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--cycle",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-delimiter",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--delimiter",
+        "\t",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-ellipsis",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--ellipsis",
+        "..",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-enabled",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--enabled",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-exact",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--exact",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "",
+      "status": 1
+    },
+    {
+      "id": "oracle-fzf-exit-0",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--exit-0",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-expect",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--expect",
+        "enter",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-extended",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--extended",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-extended-exact",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--extended-exact",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "",
+      "status": 1
+    },
+    {
+      "id": "oracle-fzf-filepath-word",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--filepath-word",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-filter",
       "gate": "A04",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--filter",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-fish",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--fish"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "232323206b65792d62696e64696e67732e66697368202323230a2320202020205f5f5f5f2020202020205f5f5f5f0a23202020202f205f5f2f5f5f5f20202f205f5f2f0a232020202f202f5f2f5f20202f202f202f5f0a2320202f205f5f2f202f202f5f2f205f5f2f0a23202f5f2f2020202f5f5f5f2f5f2f206b65792d62696e64696e67732e666973680a230a23202d2024465a465f4354524c5f545f434f4d4d414e440a23202d2024465a465f4354524c5f545f4f5054530a23202d2024465a465f4354524c5f525f434f4d4d414e440a23202d2024465a465f4354524c5f525f4f5054530a23202d2024465a465f414c545f435f434f4d4d414e440a23",
+      "stdout_full_len": 15439,
+      "stdout_sha256": "711ffaf5e617951b6662698cec5ca1b756faa2a704e083667f3bae99b26be251",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-footer",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--footer",
+        "ftr",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-footer-border",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--footer-border",
+        "rounded",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-footer-label",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--footer-label",
+        "fl",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-footer-label-pos",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--footer-label-pos",
+        "0",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-force-tty-in",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--force-tty-in",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-freeze-left",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--freeze-left",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "number of fields required\n",
+      "status": 2
+    },
+    {
+      "id": "oracle-fzf-freeze-right",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--freeze-right",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "number of fields required\n",
+      "status": 2
+    },
+    {
+      "id": "oracle-fzf-gap",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--gap",
+        "1",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-gap-line",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--gap-line",
+        "-",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "unknown option: -\n",
+      "status": 2
+    },
+    {
+      "id": "oracle-fzf-ghost",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--ghost",
+        "type...",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-gutter",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--gutter",
+        " ",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-gutter-raw",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--gutter-raw",
+        " ",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-header",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--header",
+        "hdr",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-header-border",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--header-border",
+        "rounded",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-header-first",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--header-first",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-header-label",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--header-label",
+        "hl",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-header-label-pos",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--header-label-pos",
+        "0",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-header-lines",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--header-lines",
+        "1",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a",
+      "stdout_full_len": 12,
+      "stdout_sha256": "e7cfe6474dd525c571618ee5effb65f77f912e489a5f1343e54e5b20578ae9d8",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-header-lines-border",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--header-lines-border",
+        "rounded",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-height",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--height",
+        "40%",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-help",
+      "gate": "A04",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--help"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "667a6620697320616e20696e7465726163746976652066696c7465722070726f6772616d20666f7220616e79206b696e64206f66206c6973742e0a0a497420696d706c656d656e74732061202266757a7a7922206d61746368696e6720616c676f726974686d2c20736f20796f752063616e20717569636b6c79207479706520696e207061747465726e730a77697468206f6d6974746564206368617261637465727320616e64207374696c6c206765742074686520726573756c747320796f752077616e742e0a0a50726f6a6563742055524c3a2068747470733a2f2f6769746875622e636f6d2f6a756e6567756e6e2f667a660a417574686f723a204a75",
+      "stdout_full_len": 13170,
+      "stdout_sha256": "2cfcf9b0ca1cf58777bb143421a1b4d3bce8cc31a1339a6e5fe4ff47a970731e",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-highlight-line",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--highlight-line",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-history",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--history",
+        "/dev/null",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-history-size",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--history-size",
+        "100",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-hscroll",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--hscroll",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-hscroll-off",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--hscroll-off",
+        "5",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-id-nth",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--id-nth",
+        "1",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-ignore-case",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--ignore-case",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-info",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--info",
+        "inline",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-info-command",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--info-command",
+        "echo ok",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-inline-info",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--inline-info",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-input-border",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--input-border",
+        "rounded",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-input-label",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--input-label",
+        "in",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-input-label-pos",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--input-label-pos",
+        "0",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-jump-labels",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--jump-labels",
+        "asdf",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-keep-right",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--keep-right",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-layout",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--layout",
+        "reverse",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-list-border",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--list-border",
+        "rounded",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-list-label",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--list-label",
+        "ls",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-list-label-pos",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--list-label-pos",
+        "0",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-listen",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--listen",
+        "127.0.0.1:0",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-literal",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--literal",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-man",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--man"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "667a662831292020202020202020202020202020202020667a66202d206120636f6d6d616e642d6c696e652066757a7a792066696e64657220202020202020202020202020202020667a662831290a0a0a0a4e084e4108414d084d4508450a20202020202020667a66202d206120636f6d6d616e642d6c696e652066757a7a792066696e6465720a0a0a5308535908594e084e4f084f5008505308534908495308530a20202020202020667a66205b5f086f5f08705f08745f08695f086f5f086e5f08735d0a0a0a4408444508455308534308435208524908495008505408544908494f084f4e084e0a20202020202020667a6620697320616e20696e746572",
+      "stdout_full_len": 132773,
+      "stdout_sha256": "64a029f0ddd0159b3686fe89f6060f5fbb1fcc05a352869eef47566ec03fd69c",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-margin",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--margin",
+        "1",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-marker",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--marker",
+        "*",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-marker-multi-line",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--marker-multi-line",
+        "123",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-min-height",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--min-height",
+        "10",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-multi",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--multi",
+        "2",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-multi-line",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--multi-line",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-256",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-256",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-ambidouble",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-ambidouble",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-ansi",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-ansi",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-black",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-black",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-bold",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-bold",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-border",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-border",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-border-label",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-border-label",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-clear",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-clear",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-color",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-color",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-cycle",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-cycle",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-exact",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-exact",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-exit-0",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-exit-0",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-expect",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-expect",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-extended",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-extended",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-filepath-word",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-filepath-word",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-footer",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-footer",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-footer-border",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-footer-border",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-footer-label",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-footer-label",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-force-tty-in",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-force-tty-in",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-gap",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-gap",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-gap-line",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-gap-line",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-header",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-header",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-header-border",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-header-border",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-header-first",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-header-first",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-header-label",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-header-label",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-header-lines",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-header-lines",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-header-lines-border",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-header-lines-border",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-height",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-height",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-highlight-line",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-highlight-line",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-history",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-history",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-hscroll",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-hscroll",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-id-nth",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-id-nth",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-ignore-case",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-ignore-case",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a",
+      "stdout_full_len": 12,
+      "stdout_sha256": "e7cfe6474dd525c571618ee5effb65f77f912e489a5f1343e54e5b20578ae9d8",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-info",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-info",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-info-command",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-info-command",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-inline-info",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-inline-info",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-input",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-input",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-input-border",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-input-border",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-input-label",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-input-label",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-keep-right",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-keep-right",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-list-border",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-list-border",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-list-label",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-list-label",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-listen",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-listen",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-literal",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-literal",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-margin",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-margin",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-mouse",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-mouse",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-multi",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-multi",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-multi-line",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-multi-line",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-padding",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-padding",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-preview",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-preview",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-preview-border",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-preview-border",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-preview-label",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-preview-label",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-print-query",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-print-query",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-print0",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-print0",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-raw",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-raw",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-read0",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-read0",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-reverse",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-reverse",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-scrollbar",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-scrollbar",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-select-1",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-select-1",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-separator",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-separator",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-sort",
+      "gate": "A11",
       "source": "upstream_oracle",
       "command": "fzf",
       "argv": [
         "--no-sort",
         "-f",
-        "a"
+        "crsbr"
       ],
-      "stdin_hex": "7a610a610a62610a",
-      "stdout_hex": "7a610a610a62610a",
-      "stdout_sha256": "40efe5500f07b752edb852c2d1a381afb373bd6e057b1789bf20f61aacb597a4",
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "43726f73736261722e7473780a63726f73736261722e74730a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "c25021cc47c34c0ffe7cb21f12214afa0a5518651b3f47bff33d1cf1473bc28c",
       "stderr": "",
       "status": 0
     },
     {
-      "id": "readtags-prefix-ne",
+      "id": "oracle-fzf-no-tac",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-tac",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-tail",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-tail",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-tmux",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-tmux",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-track",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-track",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-tty-default",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-tty-default",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-unicode",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-unicode",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-winpty",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-winpty",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-wrap",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-wrap",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-no-wrap-word",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-wrap-word",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-nth",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--nth",
+        "1",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-nushell",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--nushell",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "232323206b65792d62696e64696e67732e6e75202323230a2320202020205f5f5f5f2020202020205f5f5f5f0a23202020202f205f5f2f5f5f5f20202f205f5f2f0a232020202f202f5f2f5f20202f202f202f5f0a2320202f205f5f2f202f202f5f2f205f5f2f0a23202f5f2f2020202f5f5f5f2f5f2f206b65792d62696e64696e67732e6e750a230a23202d2024465a465f544d55582020202020202020202020202020202864656661756c743a2030290a23202d2024465a465f544d55585f4f5054530a23202d2024465a465f544d55585f48454947485420202020202020202864656661756c743a20343025290a23202d2024465a465f4354524c5f54",
+      "stdout_full_len": 27838,
+      "stdout_sha256": "067050aada975ff1e907ccff832adfeab0e9e52a5239741bea1482e7eb4bf2fc",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-padding",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--padding",
+        "1",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-phony",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--phony",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-pointer",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--pointer",
+        ">",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-preview",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--preview",
+        "echo {}",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-preview-border",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--preview-border",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-preview-label",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--preview-label",
+        "pl",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-preview-label-pos",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--preview-label-pos",
+        "0",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-preview-window",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--preview-window",
+        "right:50%",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-preview-wrap-sign",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--preview-wrap-sign",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "unknown option: crsbr\n",
+      "status": 2
+    },
+    {
+      "id": "oracle-fzf-print-query",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--print-query",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63727362720a63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 31,
+      "stdout_sha256": "925ef1673783cba53d0c63c1af08d7d0a1c9c5753777e577beefb623bc3e2992",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-print0",
+      "gate": "A04",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--print0",
+        "-f",
+        "ab"
+      ],
+      "stdin_hex": "610a6200616200",
+      "stdout_hex": "620061620000",
+      "stdout_full_len": 6,
+      "stdout_sha256": "b7d037a8bf00f52cc39a00d85c244ad3772c5aeac9dc6790c57a0202c132086b",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-profile-block",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--profile-block",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "unknown option: crsbr\n",
+      "status": 2
+    },
+    {
+      "id": "oracle-fzf-profile-cpu",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--profile-cpu",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "unknown option: crsbr\n",
+      "status": 2
+    },
+    {
+      "id": "oracle-fzf-profile-mem",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--profile-mem",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "unknown option: crsbr\n",
+      "status": 2
+    },
+    {
+      "id": "oracle-fzf-profile-mutex",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--profile-mutex",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "unknown option: crsbr\n",
+      "status": 2
+    },
+    {
+      "id": "oracle-fzf-prompt",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--prompt",
+        "> ",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-proxy-script",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--proxy-script",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "unknown option: crsbr\n",
+      "status": 2
+    },
+    {
+      "id": "oracle-fzf-pty-cancel",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-mouse"
+      ],
+      "pty_keys_hex": "1b",
+      "stdin_hex": "616c7068612e676f0a63726f73736261722e74730a626574612e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "",
+      "status": 130
+    },
+    {
+      "id": "oracle-fzf-pty-select",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--no-mouse"
+      ],
+      "pty_keys_hex": "63727362720d",
+      "stdin_hex": "616c7068612e676f0a63726f73736261722e74730a626574612e676f0a",
+      "stdout_hex": "63726f73736261722e74730a",
+      "stdout_full_len": 12,
+      "stdout_sha256": "e7cfe6474dd525c571618ee5effb65f77f912e489a5f1343e54e5b20578ae9d8",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-query",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--query",
+        "crsbr",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-raw",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--raw",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-read0",
+      "gate": "A04",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--read0",
+        "-f",
+        "ab"
+      ],
+      "stdin_hex": "610a6200616200",
+      "stdout_hex": "61620a610a620a",
+      "stdout_full_len": 7,
+      "stdout_sha256": "7b10062cba33d1515e6fca0fdaccc0ebac607583a725003b0520cf24c56a68d2",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-reverse",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--reverse",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-scheme",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--scheme",
+        "path",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-scroll-off",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--scroll-off",
+        "2",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-scrollbar",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--scrollbar",
+        "|",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-select-1",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--select-1",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-separator",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--separator",
+        "-",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-smart-case",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--smart-case",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-sort",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--sort",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-style",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--style",
+        "default",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-sync",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--sync",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-tabstop",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--tabstop",
+        "4",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-tac",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--tac",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-tail",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--tail",
+        "100",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-threads",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--threads",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "number of threads required\n",
+      "status": 2
+    },
+    {
+      "id": "oracle-fzf-tiebreak",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--tiebreak",
+        "length",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-tmux",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--tmux",
+        "center,50%",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-toggle-sort",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--toggle-sort",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "unsupported key: -f\n",
+      "status": 2
+    },
+    {
+      "id": "oracle-fzf-track",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--track",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-tty-default",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--tty-default",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "unknown option: crsbr\n",
+      "status": 2
+    },
+    {
+      "id": "oracle-fzf-unicode",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--unicode",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-version",
+      "gate": "A04",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--version"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "302e37332028646576656c290a",
+      "stdout_full_len": 13,
+      "stdout_sha256": "e7bfc3b71052a5ed13fc7a9013f6865d6c2e5e003e2ef393b7951a448546e134",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-walker",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--walker",
+        "file,dir",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-walker-root",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--walker-root",
+        ".",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-walker-skip",
+      "gate": "A13",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--walker-skip",
+        ".git",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-with-nth",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--with-nth",
+        "1",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-with-shell",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--with-shell",
+        "sh -c",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-wrap",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--wrap",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-wrap-sign",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--wrap-sign",
+        ">",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-wrap-word",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--wrap-word",
+        "-f",
+        "crsbr"
+      ],
+      "stdin_hex": "43726f73736261722e7473780a63726f73736261722e74730a6f746865722e676f0a",
+      "stdout_hex": "63726f73736261722e74730a43726f73736261722e7473780a",
+      "stdout_full_len": 25,
+      "stdout_sha256": "21f2fe2af4f458226c9b3b74f05200c50297b32750d6eeba422b644e535771bd",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-fzf-zsh",
+      "gate": "A11",
+      "source": "upstream_oracle",
+      "command": "fzf",
+      "argv": [
+        "--zsh"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "232323206b65792d62696e64696e67732e7a7368202323230a2320202020205f5f5f5f2020202020205f5f5f5f0a23202020202f205f5f2f5f5f5f20202f205f5f2f0a232020202f202f5f2f5f20202f202f202f5f0a2320202f205f5f2f202f202f5f2f205f5f2f0a23202f5f2f2020202f5f5f5f2f5f2f206b65792d62696e64696e67732e7a73680a230a23202d2024465a465f4354524c5f545f434f4d4d414e440a23202d2024465a465f4354524c5f545f4f5054530a23202d2024465a465f4354524c5f525f434f4d4d414e440a23202d2024465a465f4354524c5f525f4f5054530a23202d2024465a465f414c545f435f434f4d4d414e440a23202d",
+      "stdout_full_len": 23617,
+      "stdout_sha256": "c6c50fa8ed3f2b7af2d232f8f7411b14c7103697aa073664355aab02c58ab1e2",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-absolute-input",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--absolute-input",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b6574092f707269766174652f7661722f666f6c646572732f6b362f747736633466777834713738795f3136676b7433766c726830303030676e2f542f746d7038743070307131672f64656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f0a536561726368536f75726365092f707269766174652f7661722f666f6c646572732f6b362f747736633466777834713738795f3136676b7433766c726830303030676e2f542f746d7038743070307131672f64656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f0a",
+      "stdout_full_len": 256,
+      "stdout_sha256": "1f94ab699595e70763d94578a37b15f30fc6c16546df2ca48bf1f58aff86b502",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-canonicalize-input",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--canonicalize-input",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f0a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f0a",
+      "stdout_full_len": 118,
+      "stdout_sha256": "aaa338a7f334a6aceca54b9ba61850e758641bd3c00645e4e05d3bfa47c2bfe4",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-debug",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--debug",
+        "-",
+        "SearchSource"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f0a",
+      "stdout_full_len": 59,
+      "stdout_sha256": "3c23fedaa69768d21ad3ee37d4678446d23f9803e791d96a6aef6bbaf9c67d33",
+      "stderr": "/tmp/pw-ics-oracles-darwin-arm64/bin/readtags: searching for \"SearchSource\" in \"tags\"\n",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-escape-output",
       "gate": "A06",
       "source": "upstream_oracle",
       "command": "readtags",
       "argv": [
-        "-p",
-        "-ne",
-        "-",
-        "SearchSo"
+        "--escape-output",
+        "-l"
       ],
       "stdin_hex": "",
-      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a3209747970657265663a747970656e616d653a696e740a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a3109747970657265663a747970656e616d653a696e740a",
-      "stdout_sha256": "9e010c25ae5171c80e2884a18ff31b7dbd71f74525259b1458f7e3aa6936c327",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f0a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f0a",
+      "stdout_full_len": 118,
+      "stdout_sha256": "aaa338a7f334a6aceca54b9ba61850e758641bd3c00645e4e05d3bfa47c2bfe4",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-extension-fields",
+      "gate": "A06",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--extension-fields",
+        "-",
+        "SearchSource"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a6609747970657265663a747970656e616d653a696e740a",
+      "stdout_full_len": 89,
+      "stdout_sha256": "44d5d1ae91e1d4f3d5a1866ba30d0bee65709ae4044b86f843234b34d311d77d",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-filter",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--filter",
+        "(eq? $name \"SearchSource\")",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f0a",
+      "stdout_full_len": 59,
+      "stdout_sha256": "3c23fedaa69768d21ad3ee37d4678446d23f9803e791d96a6aef6bbaf9c67d33",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-formatter",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--formatter",
+        "(list $name \":\" $line #t)",
+        "-ne",
+        "-",
+        "SearchSource"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263653a310a",
+      "stdout_full_len": 15,
+      "stdout_sha256": "97b9182a29451461344769e51afc30e4ffde20e9d8e79aa006f5a2172c30fb9f",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-help",
+      "gate": "A06",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--help"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "46696e64207461672066696c6520656e7472696573206d61746368696e6720737065636966696564206e616d65732e0a0a55736167653a200a202020202f746d702f70772d6963732d6f7261636c65732d64617277696e2d61726d36342f62696e2f7265616474616773202d68207c202d2d68656c700a20202020202020205072696e7420746869732068656c70206d6573736167652e0a202020202f746d702f70772d6963732d6f7261636c65732d64617277696e2d61726d36342f62696e2f7265616474616773202d4820504f535450524f434553534f52207c202d2d68656c702d65787072657373696f6e20504f535450524f434553534f520a202020",
+      "stdout_full_len": 2147,
+      "stdout_sha256": "e8e3dd52baa999838ab75030ae9ca35275294d87477722438d7e22200813ce44",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-help-expression",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--help-expression",
+        "filter"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "46696c7465722065787072657373696f6e3a200a2020202020232f5041545445524e2f3a2028232f7061747465722f203c737472696e673e29202d3e203c626f6f6c65616e3e3b20726567756c61722065787072657373696f6e206d61746368696e670a2020202020202020202020202020203a2028232f7061747465722f203c737472696e673e203c696e74656765723e29202d3e203c737472696e673e7c22223b2065787461637420612067726f7570206d61746368696e6720746f20746865207061747465726e0a2020202020202020202020202020203a2028232f7061747465722f203c737472696e673e203c696e74656765723e203c616e793a64",
+      "stdout_full_len": 3373,
+      "stdout_sha256": "97c6c2b2de90adefe7702d0b90ab268ab91f81720c119c496eae66b94e586a12",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-icase-match",
+      "gate": "A06",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--icase-match",
+        "-",
+        "searchsource"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f0a",
+      "stdout_full_len": 59,
+      "stdout_sha256": "3c23fedaa69768d21ad3ee37d4678446d23f9803e791d96a6aef6bbaf9c67d33",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-line-number",
+      "gate": "A06",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--line-number",
+        "-e",
+        "-",
+        "SearchSource"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a3109747970657265663a747970656e616d653a696e740a",
+      "stdout_full_len": 96,
+      "stdout_sha256": "83007d84786e89f2b5737a36ef65c1fee6fe0e109d0d7a77201c8c355d862a8a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-list",
+      "gate": "A06",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--list"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f0a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f0a",
+      "stdout_full_len": 118,
+      "stdout_sha256": "aaa338a7f334a6aceca54b9ba61850e758641bd3c00645e4e05d3bfa47c2bfe4",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-list-pseudo-tags",
+      "gate": "A06",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--list-pseudo-tags"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "215f5441475f45585452415f4445534352495054494f4e09616e6f6e796d6f7573092f496e636c756465207461677320666f72206e6f6e2d6e616d6564206f626a65637473206c696b65206c616d6264612f0a215f5441475f45585452415f4445534352495054494f4e0966696c6553636f7065092f496e636c7564652074616773206f662066696c652073636f70652f0a215f5441475f45585452415f4445534352495054494f4e0970736575646f092f496e636c7564652070736575646f20746167732f0a215f5441475f45585452415f4445534352495054494f4e09737562706172736572092f496e636c75646520746167732067656e657261746564",
+      "stdout_full_len": 2276,
+      "stdout_sha256": "5e33360feb643b70aed7cb9dde49b024ba87070d1459466218fead2b502ede24",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-override-sort-detection",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--override-sort-detection",
+        "yes",
+        "-",
+        "SearchSource"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "",
+      "stdout_full_len": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "/tmp/pw-ics-oracles-darwin-arm64/bin/readtags: unknown sort method for --override-sort-detection option\n",
+      "status": 1
+    },
+    {
+      "id": "oracle-readtags-prefix-match",
+      "gate": "A06",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--prefix-match",
+        "-",
+        "Search"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f0a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f0a",
+      "stdout_full_len": 118,
+      "stdout_sha256": "aaa338a7f334a6aceca54b9ba61850e758641bd3c00645e4e05d3bfa47c2bfe4",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-sorter",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--sorter",
+        "(<> $line &line)",
+        "-ne",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a3109747970657265663a747970656e616d653a696e740a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a3209747970657265663a747970656e616d653a696e740a",
+      "stdout_full_len": 192,
+      "stdout_sha256": "d1f27f92c7828a5d50be33f457ea2e2b335ea02f2d8e1908feba2b07d50cbc8f",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-tag-file",
+      "gate": "A06",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--tag-file",
+        "tags",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f0a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f0a",
+      "stdout_full_len": 118,
+      "stdout_sha256": "aaa338a7f334a6aceca54b9ba61850e758641bd3c00645e4e05d3bfa47c2bfe4",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-version",
+      "gate": "A06",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--version"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "362e322e300a",
+      "stdout_full_len": 6,
+      "stdout_sha256": "143d44a26fb0a34265b64a4b268daa11cd45a7200d8c4b23b844cc3028cff6db",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "oracle-readtags-with-pseudo-tags",
+      "gate": "A06",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "--with-pseudo-tags",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "215f5441475f45585452415f4445534352495054494f4e09616e6f6e796d6f7573092f496e636c756465207461677320666f72206e6f6e2d6e616d6564206f626a65637473206c696b65206c616d6264612f0a215f5441475f45585452415f4445534352495054494f4e0966696c6553636f7065092f496e636c7564652074616773206f662066696c652073636f70652f0a215f5441475f45585452415f4445534352495054494f4e0970736575646f092f496e636c7564652070736575646f20746167732f0a215f5441475f45585452415f4445534352495054494f4e09737562706172736572092f496e636c75646520746167732067656e657261746564",
+      "stdout_full_len": 2394,
+      "stdout_sha256": "5986a5be07faac487b488b88fec79a167f890f2fd86fee2ce59e3cbc8a0fe7e4",
       "stderr": "",
       "status": 0
     },
@@ -245,6 +3999,53 @@
       "stdin_hex": "",
       "stdout_hex": "536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a3109747970657265663a747970656e616d653a696e740a",
       "stdout_sha256": "83007d84786e89f2b5737a36ef65c1fee6fe0e109d0d7a77201c8c355d862a8a",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "readtags-filter-regex",
+      "gate": "A12",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-Q",
+        "(#/Search.*/ $name)",
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f0a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f0a",
+      "stdout_sha256": "aaa338a7f334a6aceca54b9ba61850e758641bd3c00645e4e05d3bfa47c2bfe4",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "readtags-formatter-A14",
+      "gate": "A14",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-F",
+        "(list $input \":\" $line #t)",
+        "-",
+        "SearchSource"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "64656d6f2e633a310a",
+      "stdout_sha256": "d4c70e4c0c0ea2c15037bc4c56937f1b715be49b69f8efa2b2342190c9e5d25f",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "id": "readtags-list",
+      "gate": "A06",
+      "source": "upstream_oracle",
+      "command": "readtags",
+      "argv": [
+        "-l"
+      ],
+      "stdin_hex": "",
+      "stdout_hex": "48656c70657246756e63096f746865722e63092f5e696e742048656c70657246756e6328766f696429207b72657475726e20333b7d242f0a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f0a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f0a",
+      "stdout_sha256": "13f21340134822f8b41e0f849190a9baebd0e4cd7fdc7aac61bafd0e11329583",
       "stderr": "",
       "status": 0
     },
@@ -281,33 +4082,32 @@
       "status": 1
     },
     {
-      "id": "readtags-list",
+      "id": "readtags-missing-implicit",
       "gate": "A06",
       "source": "upstream_oracle",
       "command": "readtags",
       "argv": [
-        "-l"
+        "-",
+        "SearchSource"
       ],
       "stdin_hex": "",
-      "stdout_hex": "48656c70657246756e63096f746865722e63092f5e696e742048656c70657246756e6328766f696429207b72657475726e20333b7d242f0a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f0a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f0a",
-      "stdout_sha256": "13f21340134822f8b41e0f849190a9baebd0e4cd7fdc7aac61bafd0e11329583",
-      "stderr": "",
-      "status": 0
+      "stdout_hex": "",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "/tmp/pw-ics-oracles-darwin-arm64/bin/readtags: cannot open tag file: No such file or directory: tags\n",
+      "status": 1
     },
     {
-      "id": "readtags-stdin",
+      "id": "readtags-prefix-ne",
       "gate": "A06",
       "source": "upstream_oracle",
       "command": "readtags",
       "argv": [
-        "-t",
-        "-",
         "-p",
         "-ne",
         "-",
-        "Search"
+        "SearchSo"
       ],
-      "stdin_hex": "215f5441475f45585452415f4445534352495054494f4e09616e6f6e796d6f7573092f496e636c756465207461677320666f72206e6f6e2d6e616d6564206f626a65637473206c696b65206c616d6264612f0a215f5441475f45585452415f4445534352495054494f4e0966696c6553636f7065092f496e636c7564652074616773206f662066696c652073636f70652f0a215f5441475f45585452415f4445534352495054494f4e0970736575646f092f496e636c7564652070736575646f20746167732f0a215f5441475f45585452415f4445534352495054494f4e09737562706172736572092f496e636c75646520746167732067656e65726174656420627920737562706172736572732f0a215f5441475f4649454c445f4445534352495054494f4e0965706f6368092f746865206c617374206d6f6469666965642074696d65206f662074686520696e7075742066696c6520286f6e6c7920666f7220465c2f66696c65206b696e6420746167292f0a215f5441475f4649454c445f4445534352495054494f4e0966696c65092f46696c652d726573747269637465642073636f70696e672f0a215f5441475f4649454c445f4445534352495054494f4e09696e707574092f696e7075742066696c652f0a215f5441475f4649454c445f4445534352495054494f4e096c696e65092f4c696e65206e756d626572206f662074616720646566696e6974696f6e2f0a215f5441475f4649454c445f4445534352495054494f4e096e616d65092f746167206e616d652f0a215f5441475f4649454c445f4445534352495054494f4e097061747465726e092f7061747465726e2f0a215f5441475f4649454c445f4445534352495054494f4e0974797065726566092f5479706520616e64206e616d65206f662061207661726961626c65206f7220747970656465662f0a215f5441475f46494c455f464f524d41540932092f657874656e64656420666f726d61743b202d2d666f726d61743d312077696c6c206e6f7420617070656e64203b2220746f206c696e65732f0a215f5441475f46494c455f534f525445440931092f303d756e736f727465642c20313d736f727465642c20323d666f6c64636173652f0a215f5441475f4b494e445f4445534352495054494f4e214309642c6d6163726f092f6d6163726f20646566696e6974696f6e732f0a215f5441475f4b494e445f4445534352495054494f4e214309652c656e756d657261746f72092f656e756d657261746f7273202876616c75657320696e7369646520616e20656e756d65726174696f6e292f0a215f5441475f4b494e445f4445534352495054494f4e214309662c66756e6374696f6e092f66756e6374696f6e20646566696e6974696f6e732f0a215f5441475f4b494e445f4445534352495054494f4e214309672c656e756d092f656e756d65726174696f6e206e616d65732f0a215f5441475f4b494e445f4445534352495054494f4e214309682c686561646572092f696e636c75646564206865616465722066696c65732f0a215f5441475f4b494e445f4445534352495054494f4e2143096d2c6d656d626572092f7374727563742c20616e6420756e696f6e206d656d626572732f0a215f5441475f4b494e445f4445534352495054494f4e214309732c737472756374092f737472756374757265206e616d65732f0a215f5441475f4b494e445f4445534352495054494f4e214309742c74797065646566092f74797065646566732f0a215f5441475f4b494e445f4445534352495054494f4e214309752c756e696f6e092f756e696f6e206e616d65732f0a215f5441475f4b494e445f4445534352495054494f4e214309762c7661726961626c65092f7661726961626c6520646566696e6974696f6e732f0a215f5441475f4f55545055545f4558434d44096d69786564092f6e756d6265722c207061747465726e2c206d697865642c206f7220636f6d62696e6556322f0a215f5441475f4f55545055545f46494c4553455009736c617368092f736c617368206f72206261636b736c6173682f0a215f5441475f4f55545055545f4d4f444509752d6374616773092f752d6374616773206f7220652d63746167732f0a215f5441475f4f55545055545f56455253494f4e09312e31092f63757272656e742e6167652f0a215f5441475f5041525345525f56455253494f4e214309312e31092f63757272656e742e6167652f0a215f5441475f5041545445524e5f4c454e4754485f4c494d4954093936092f3020666f72206e6f206c696d69742f0a215f5441475f50524f435f435744092f707269766174652f7661722f666f6c646572732f6b362f747736633466777834713738795f3136676b7433766c726830303030676e2f542f746d7079757767626878672f092f2f0a215f5441475f50524f4752414d5f415554484f5209556e6976657273616c204374616773205465616d092f2f0a215f5441475f50524f4752414d5f4e414d4509556e6976657273616c204374616773092f446572697665642066726f6d20457875626572616e742043746167732f0a215f5441475f50524f4752414d5f55524c0968747470733a2f2f63746167732e696f2f092f6f6666696369616c20736974652f0a215f5441475f50524f4752414d5f56455253494f4e09362e322e30092f76362e322e302f0a215f5441475f524f4c455f4445534352495054494f4e21432166756e6374696f6e09666f726569676e6465636c092f6465636c6172656420696e20666f726569676e206c616e6775616765732f0a215f5441475f524f4c455f4445534352495054494f4e214321686561646572096c6f63616c092f6c6f63616c206865616465722f0a215f5441475f524f4c455f4445534352495054494f4e2143216865616465720973797374656d092f73797374656d206865616465722f0a215f5441475f524f4c455f4445534352495054494f4e2143216d6163726f09756e646566092f756e646566696e65642f0a215f5441475f524f4c455f4445534352495054494f4e21432173747275637409666f726569676e6465636c092f6465636c6172656420696e20666f726569676e206c616e6775616765732f0a48656c70657246756e63096f746865722e63092f5e696e742048656c70657246756e6328766f696429207b72657475726e20333b7d242f3b220966096c696e653a3109747970657265663a747970656e616d653a696e740a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b220966096c696e653a3209747970657265663a747970656e616d653a696e740a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b220966096c696e653a3109747970657265663a747970656e616d653a696e740a",
+      "stdin_hex": "",
       "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a3209747970657265663a747970656e616d653a696e740a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a3109747970657265663a747970656e616d653a696e740a",
       "stdout_sha256": "9e010c25ae5171c80e2884a18ff31b7dbd71f74525259b1458f7e3aa6936c327",
       "stderr": "",
@@ -324,39 +4124,6 @@
       "stdin_hex": "",
       "stdout_hex": "215f5441475f45585452415f4445534352495054494f4e09616e6f6e796d6f7573092f496e636c756465207461677320666f72206e6f6e2d6e616d6564206f626a65637473206c696b65206c616d6264612f0a215f5441475f45585452415f4445534352495054494f4e0966696c6553636f7065092f496e636c7564652074616773206f662066696c652073636f70652f0a215f5441475f45585452415f4445534352495054494f4e0970736575646f092f496e636c7564652070736575646f20746167732f0a215f5441475f45585452415f4445534352495054494f4e09737562706172736572092f496e636c75646520746167732067656e65726174656420627920737562706172736572732f0a215f5441475f4649454c445f4445534352495054494f4e0965706f6368092f746865206c617374206d6f6469666965642074696d65206f662074686520696e7075742066696c6520286f6e6c7920666f7220465c2f66696c65206b696e6420746167292f0a215f5441475f4649454c445f4445534352495054494f4e0966696c65092f46696c652d726573747269637465642073636f70696e672f0a215f5441475f4649454c445f4445534352495054494f4e09696e707574092f696e7075742066696c652f0a215f5441475f4649454c445f4445534352495054494f4e096c696e65092f4c696e65206e756d626572206f662074616720646566696e6974696f6e2f0a215f5441475f4649454c445f4445534352495054494f4e096e616d65092f746167206e616d652f0a215f5441475f4649454c445f4445534352495054494f4e097061747465726e092f7061747465726e2f0a215f5441475f4649454c445f4445534352495054494f4e0974797065726566092f5479706520616e64206e616d65206f662061207661726961626c65206f7220747970656465662f0a215f5441475f46494c455f464f524d41540932092f657874656e64656420666f726d61743b202d2d666f726d61743d312077696c6c206e6f7420617070656e64203b2220746f206c696e65732f0a215f5441475f46494c455f534f525445440931092f303d756e736f727465642c20313d736f727465642c20323d666f6c64636173652f0a215f5441475f4b494e445f4445534352495054494f4e214309642c6d6163726f092f6d6163726f20646566696e6974696f6e732f0a215f5441475f4b494e445f4445534352495054494f4e214309652c656e756d657261746f72092f656e756d657261746f7273202876616c75657320696e7369646520616e20656e756d65726174696f6e292f0a215f5441475f4b494e445f4445534352495054494f4e214309662c66756e6374696f6e092f66756e6374696f6e20646566696e6974696f6e732f0a215f5441475f4b494e445f4445534352495054494f4e214309672c656e756d092f656e756d65726174696f6e206e616d65732f0a215f5441475f4b494e445f4445534352495054494f4e214309682c686561646572092f696e636c75646564206865616465722066696c65732f0a215f5441475f4b494e445f4445534352495054494f4e2143096d2c6d656d626572092f7374727563742c20616e6420756e696f6e206d656d626572732f0a215f5441475f4b494e445f4445534352495054494f4e214309732c737472756374092f737472756374757265206e616d65732f0a215f5441475f4b494e445f4445534352495054494f4e214309742c74797065646566092f74797065646566732f0a215f5441475f4b494e445f4445534352495054494f4e214309752c756e696f6e092f756e696f6e206e616d65732f0a215f5441475f4b494e445f4445534352495054494f4e214309762c7661726961626c65092f7661726961626c6520646566696e6974696f6e732f0a215f5441475f4f55545055545f4558434d44096d69786564092f6e756d6265722c207061747465726e2c206d697865642c206f7220636f6d62696e6556322f0a215f5441475f4f55545055545f46494c4553455009736c617368092f736c617368206f72206261636b736c6173682f0a215f5441475f4f55545055545f4d4f444509752d6374616773092f752d6374616773206f7220652d63746167732f0a215f5441475f4f55545055545f56455253494f4e09312e31092f63757272656e742e6167652f0a215f5441475f5041525345525f56455253494f4e214309312e31092f63757272656e742e6167652f0a215f5441475f5041545445524e5f4c454e4754485f4c494d4954093936092f3020666f72206e6f206c696d69742f0a215f5441475f50524f435f435744092f707269766174652f7661722f666f6c646572732f6b362f747736633466777834713738795f3136676b7433766c726830303030676e2f542f746d7079757767626878672f092f2f0a215f5441475f50524f4752414d5f415554484f5209556e6976657273616c204374616773205465616d092f2f0a215f5441475f50524f4752414d5f4e414d4509556e6976657273616c204374616773092f446572697665642066726f6d20457875626572616e742043746167732f0a215f5441475f50524f4752414d5f55524c0968747470733a2f2f63746167732e696f2f092f6f6666696369616c20736974652f0a215f5441475f50524f4752414d5f56455253494f4e09362e322e30092f76362e322e302f0a215f5441475f524f4c455f4445534352495054494f4e21432166756e6374696f6e09666f726569676e6465636c092f6465636c6172656420696e20666f726569676e206c616e6775616765732f0a215f5441475f524f4c455f4445534352495054494f4e214321686561646572096c6f63616c092f6c6f63616c206865616465722f0a215f5441475f524f4c455f4445534352495054494f4e2143216865616465720973797374656d092f73797374656d206865616465722f0a215f5441475f524f4c455f4445534352495054494f4e2143216d6163726f09756e646566092f756e646566696e65642f0a215f5441475f524f4c455f4445534352495054494f4e21432173747275637409666f726569676e6465636c092f6465636c6172656420696e20666f726569676e206c616e6775616765732f0a",
       "stdout_sha256": "7df96db056ad4ebe77963df6be4df6383efdf2aa94c5f3e5cbf15f440f2d8ee3",
-      "stderr": "",
-      "status": 0
-    },
-    {
-      "id": "readtags-formatter-A14",
-      "gate": "A14",
-      "source": "upstream_oracle",
-      "command": "readtags",
-      "argv": [
-        "-F",
-        "(list $input \":\" $line #t)",
-        "-",
-        "SearchSource"
-      ],
-      "stdin_hex": "",
-      "stdout_hex": "64656d6f2e633a310a",
-      "stdout_sha256": "d4c70e4c0c0ea2c15037bc4c56937f1b715be49b69f8efa2b2342190c9e5d25f",
-      "stderr": "",
-      "status": 0
-    },
-    {
-      "id": "readtags-filter-regex",
-      "gate": "A12",
-      "source": "upstream_oracle",
-      "command": "readtags",
-      "argv": [
-        "-Q",
-        "(#/Search.*/ $name)",
-        "-l"
-      ],
-      "stdin_hex": "",
-      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f0a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f0a",
-      "stdout_sha256": "aaa338a7f334a6aceca54b9ba61850e758641bd3c00645e4e05d3bfa47c2bfe4",
       "stderr": "",
       "status": 0
     },
@@ -378,19 +4145,23 @@
       "status": 0
     },
     {
-      "id": "readtags-missing-implicit",
+      "id": "readtags-stdin",
       "gate": "A06",
       "source": "upstream_oracle",
       "command": "readtags",
       "argv": [
+        "-t",
         "-",
-        "SearchSource"
+        "-p",
+        "-ne",
+        "-",
+        "Search"
       ],
-      "stdin_hex": "",
-      "stdout_hex": "",
-      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stderr": "/tmp/pw-ics-oracles-darwin-arm64/bin/readtags: cannot open tag file: No such file or directory: tags\n",
-      "status": 1
+      "stdin_hex": "215f5441475f45585452415f4445534352495054494f4e09616e6f6e796d6f7573092f496e636c756465207461677320666f72206e6f6e2d6e616d6564206f626a65637473206c696b65206c616d6264612f0a215f5441475f45585452415f4445534352495054494f4e0966696c6553636f7065092f496e636c7564652074616773206f662066696c652073636f70652f0a215f5441475f45585452415f4445534352495054494f4e0970736575646f092f496e636c7564652070736575646f20746167732f0a215f5441475f45585452415f4445534352495054494f4e09737562706172736572092f496e636c75646520746167732067656e65726174656420627920737562706172736572732f0a215f5441475f4649454c445f4445534352495054494f4e0965706f6368092f746865206c617374206d6f6469666965642074696d65206f662074686520696e7075742066696c6520286f6e6c7920666f7220465c2f66696c65206b696e6420746167292f0a215f5441475f4649454c445f4445534352495054494f4e0966696c65092f46696c652d726573747269637465642073636f70696e672f0a215f5441475f4649454c445f4445534352495054494f4e09696e707574092f696e7075742066696c652f0a215f5441475f4649454c445f4445534352495054494f4e096c696e65092f4c696e65206e756d626572206f662074616720646566696e6974696f6e2f0a215f5441475f4649454c445f4445534352495054494f4e096e616d65092f746167206e616d652f0a215f5441475f4649454c445f4445534352495054494f4e097061747465726e092f7061747465726e2f0a215f5441475f4649454c445f4445534352495054494f4e0974797065726566092f5479706520616e64206e616d65206f662061207661726961626c65206f7220747970656465662f0a215f5441475f46494c455f464f524d41540932092f657874656e64656420666f726d61743b202d2d666f726d61743d312077696c6c206e6f7420617070656e64203b2220746f206c696e65732f0a215f5441475f46494c455f534f525445440931092f303d756e736f727465642c20313d736f727465642c20323d666f6c64636173652f0a215f5441475f4b494e445f4445534352495054494f4e214309642c6d6163726f092f6d6163726f20646566696e6974696f6e732f0a215f5441475f4b494e445f4445534352495054494f4e214309652c656e756d657261746f72092f656e756d657261746f7273202876616c75657320696e7369646520616e20656e756d65726174696f6e292f0a215f5441475f4b494e445f4445534352495054494f4e214309662c66756e6374696f6e092f66756e6374696f6e20646566696e6974696f6e732f0a215f5441475f4b494e445f4445534352495054494f4e214309672c656e756d092f656e756d65726174696f6e206e616d65732f0a215f5441475f4b494e445f4445534352495054494f4e214309682c686561646572092f696e636c75646564206865616465722066696c65732f0a215f5441475f4b494e445f4445534352495054494f4e2143096d2c6d656d626572092f7374727563742c20616e6420756e696f6e206d656d626572732f0a215f5441475f4b494e445f4445534352495054494f4e214309732c737472756374092f737472756374757265206e616d65732f0a215f5441475f4b494e445f4445534352495054494f4e214309742c74797065646566092f74797065646566732f0a215f5441475f4b494e445f4445534352495054494f4e214309752c756e696f6e092f756e696f6e206e616d65732f0a215f5441475f4b494e445f4445534352495054494f4e214309762c7661726961626c65092f7661726961626c6520646566696e6974696f6e732f0a215f5441475f4f55545055545f4558434d44096d69786564092f6e756d6265722c207061747465726e2c206d697865642c206f7220636f6d62696e6556322f0a215f5441475f4f55545055545f46494c4553455009736c617368092f736c617368206f72206261636b736c6173682f0a215f5441475f4f55545055545f4d4f444509752d6374616773092f752d6374616773206f7220652d63746167732f0a215f5441475f4f55545055545f56455253494f4e09312e31092f63757272656e742e6167652f0a215f5441475f5041525345525f56455253494f4e214309312e31092f63757272656e742e6167652f0a215f5441475f5041545445524e5f4c454e4754485f4c494d4954093936092f3020666f72206e6f206c696d69742f0a215f5441475f50524f435f435744092f707269766174652f7661722f666f6c646572732f6b362f747736633466777834713738795f3136676b7433766c726830303030676e2f542f746d7079757767626878672f092f2f0a215f5441475f50524f4752414d5f415554484f5209556e6976657273616c204374616773205465616d092f2f0a215f5441475f50524f4752414d5f4e414d4509556e6976657273616c204374616773092f446572697665642066726f6d20457875626572616e742043746167732f0a215f5441475f50524f4752414d5f55524c0968747470733a2f2f63746167732e696f2f092f6f6666696369616c20736974652f0a215f5441475f50524f4752414d5f56455253494f4e09362e322e30092f76362e322e302f0a215f5441475f524f4c455f4445534352495054494f4e21432166756e6374696f6e09666f726569676e6465636c092f6465636c6172656420696e20666f726569676e206c616e6775616765732f0a215f5441475f524f4c455f4445534352495054494f4e214321686561646572096c6f63616c092f6c6f63616c206865616465722f0a215f5441475f524f4c455f4445534352495054494f4e2143216865616465720973797374656d092f73797374656d206865616465722f0a215f5441475f524f4c455f4445534352495054494f4e2143216d6163726f09756e646566092f756e646566696e65642f0a215f5441475f524f4c455f4445534352495054494f4e21432173747275637409666f726569676e6465636c092f6465636c6172656420696e20666f726569676e206c616e6775616765732f0a48656c70657246756e63096f746865722e63092f5e696e742048656c70657246756e6328766f696429207b72657475726e20333b7d242f3b220966096c696e653a3109747970657265663a747970656e616d653a696e740a536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b220966096c696e653a3209747970657265663a747970656e616d653a696e740a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b220966096c696e653a3109747970657265663a747970656e616d653a696e740a",
+      "stdout_hex": "536561726368536f636b65740964656d6f2e63092f5e696e7420536561726368536f636b657428766f696429207b72657475726e20323b7d242f3b22096b696e643a66096c696e653a3209747970657265663a747970656e616d653a696e740a536561726368536f757263650964656d6f2e63092f5e696e7420536561726368536f7572636528766f696429207b72657475726e20313b7d242f3b22096b696e643a66096c696e653a3109747970657265663a747970656e616d653a696e740a",
+      "stdout_sha256": "9e010c25ae5171c80e2884a18ff31b7dbd71f74525259b1458f7e3aa6936c327",
+      "stderr": "",
+      "status": 0
     },
     {
       "id": "rg-files-nomatch",

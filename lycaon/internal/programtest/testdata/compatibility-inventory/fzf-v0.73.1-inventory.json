@@ -18,7 +18,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A04-help-man",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-man"
     },
     {
       "canonical": "--bash",
@@ -32,7 +32,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A04-help-bash",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-bash"
     },
     {
       "canonical": "--zsh",
@@ -46,7 +46,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A04-help-zsh",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-zsh"
     },
     {
       "canonical": "--fish",
@@ -60,7 +60,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A04-help-fish",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-fish"
     },
     {
       "canonical": "--nushell",
@@ -75,7 +75,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-nushell",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-nushell"
     },
     {
       "canonical": "--help",
@@ -90,7 +90,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A04-help-help",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-help"
     },
     {
       "canonical": "--version",
@@ -104,7 +104,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A04-help-version",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-version"
     },
     {
       "canonical": "--no-winpty",
@@ -119,7 +119,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-winpty",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-winpty"
     },
     {
       "canonical": "--tmux",
@@ -135,7 +135,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-effect-tmux",
-      "fixture_id": "A13-pty-select-and-cancel"
+      "fixture_id": "oracle-fzf-tmux"
     },
     {
       "canonical": "--no-tmux",
@@ -151,7 +151,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-tmux",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-tmux"
     },
     {
       "canonical": "--tty-default",
@@ -166,7 +166,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-tty-default",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-tty-default"
     },
     {
       "canonical": "--no-tty-default",
@@ -181,7 +181,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-tty-default",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-tty-default"
     },
     {
       "canonical": "--force-tty-in",
@@ -196,7 +196,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-force-tty-in",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-force-tty-in"
     },
     {
       "canonical": "--no-force-tty-in",
@@ -211,7 +211,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-force-tty-in",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-force-tty-in"
     },
     {
       "canonical": "--proxy-script",
@@ -226,7 +226,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-proxy-script",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-proxy-script"
     },
     {
       "canonical": "--extended",
@@ -242,7 +242,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-extended",
-      "fixture_id": "fzf-extended-or-neg"
+      "fixture_id": "oracle-fzf-extended"
     },
     {
       "canonical": "--exact",
@@ -258,7 +258,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-exact",
-      "fixture_id": "fzf-extended-or-neg"
+      "fixture_id": "oracle-fzf-exact"
     },
     {
       "canonical": "--extended-exact",
@@ -273,7 +273,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-extended-exact",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-extended-exact"
     },
     {
       "canonical": "--no-extended",
@@ -288,7 +288,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-no-extended",
-      "fixture_id": "fzf-extended-or-neg"
+      "fixture_id": "oracle-fzf-no-extended"
     },
     {
       "canonical": "--no-exact",
@@ -303,7 +303,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-exact",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-exact"
     },
     {
       "canonical": "--query",
@@ -319,7 +319,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-query",
-      "fixture_id": "fzf-basic-filter"
+      "fixture_id": "oracle-fzf-query"
     },
     {
       "canonical": "--filter",
@@ -335,7 +335,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-filter",
-      "fixture_id": "fzf-basic-filter"
+      "fixture_id": "oracle-fzf-filter"
     },
     {
       "canonical": "--literal",
@@ -350,7 +350,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-literal",
-      "fixture_id": "fzf-extended-or-neg"
+      "fixture_id": "oracle-fzf-literal"
     },
     {
       "canonical": "--no-literal",
@@ -365,7 +365,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-literal",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-literal"
     },
     {
       "canonical": "--algo",
@@ -380,7 +380,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-algo",
-      "fixture_id": "fzf-extended-or-neg"
+      "fixture_id": "oracle-fzf-algo"
     },
     {
       "canonical": "--scheme",
@@ -395,7 +395,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-scheme",
-      "fixture_id": "fzf-scheme-path"
+      "fixture_id": "oracle-fzf-scheme"
     },
     {
       "canonical": "--expect",
@@ -410,7 +410,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-expect",
-      "fixture_id": "A13-pty-select-and-cancel"
+      "fixture_id": "oracle-fzf-expect"
     },
     {
       "canonical": "--no-expect",
@@ -425,7 +425,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-expect",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-expect"
     },
     {
       "canonical": "--enabled",
@@ -441,7 +441,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-enabled",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-enabled"
     },
     {
       "canonical": "--phony",
@@ -457,7 +457,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-phony",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-phony"
     },
     {
       "canonical": "--no-input",
@@ -472,7 +472,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-input",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-input"
     },
     {
       "canonical": "--tiebreak",
@@ -487,7 +487,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-tiebreak",
-      "fixture_id": "fzf-tiebreak-end"
+      "fixture_id": "oracle-fzf-tiebreak"
     },
     {
       "canonical": "--bind",
@@ -502,7 +502,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-effect-bind",
-      "fixture_id": "A13-callback-denied-and-revoked"
+      "fixture_id": "oracle-fzf-bind"
     },
     {
       "canonical": "--color",
@@ -517,7 +517,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-color",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-color"
     },
     {
       "canonical": "--toggle-sort",
@@ -532,7 +532,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-toggle-sort",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-toggle-sort"
     },
     {
       "canonical": "--delimiter",
@@ -548,7 +548,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-delimiter",
-      "fixture_id": "fzf-field-nth-decoy"
+      "fixture_id": "oracle-fzf-delimiter"
     },
     {
       "canonical": "--nth",
@@ -564,7 +564,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-nth",
-      "fixture_id": "fzf-field-nth-decoy"
+      "fixture_id": "oracle-fzf-nth"
     },
     {
       "canonical": "--freeze-left",
@@ -579,7 +579,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-freeze-left",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-freeze-left"
     },
     {
       "canonical": "--freeze-right",
@@ -594,7 +594,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-freeze-right",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-freeze-right"
     },
     {
       "canonical": "--with-nth",
@@ -609,7 +609,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-with-nth",
-      "fixture_id": "fzf-field-nth-decoy"
+      "fixture_id": "oracle-fzf-with-nth"
     },
     {
       "canonical": "--accept-nth",
@@ -624,7 +624,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-accept-nth",
-      "fixture_id": "fzf-field-accept-nth"
+      "fixture_id": "oracle-fzf-accept-nth"
     },
     {
       "canonical": "--sort",
@@ -640,7 +640,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-sort",
-      "fixture_id": "fzf-no-sort"
+      "fixture_id": "oracle-fzf-sort"
     },
     {
       "canonical": "--no-sort",
@@ -655,7 +655,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-no-sort",
-      "fixture_id": "fzf-no-sort"
+      "fixture_id": "oracle-fzf-no-sort"
     },
     {
       "canonical": "--raw",
@@ -670,7 +670,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-raw",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-raw"
     },
     {
       "canonical": "--no-raw",
@@ -685,7 +685,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-raw",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-raw"
     },
     {
       "canonical": "--track",
@@ -700,7 +700,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-track",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-track"
     },
     {
       "canonical": "--no-track",
@@ -715,7 +715,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-track",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-track"
     },
     {
       "canonical": "--id-nth",
@@ -730,7 +730,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-id-nth",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-id-nth"
     },
     {
       "canonical": "--no-id-nth",
@@ -745,7 +745,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-id-nth",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-id-nth"
     },
     {
       "canonical": "--tac",
@@ -760,7 +760,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-tac",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-tac"
     },
     {
       "canonical": "--no-tac",
@@ -775,7 +775,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-no-tac",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-tac"
     },
     {
       "canonical": "--tail",
@@ -790,7 +790,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-tail",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-tail"
     },
     {
       "canonical": "--no-tail",
@@ -805,7 +805,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-tail",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-tail"
     },
     {
       "canonical": "--smart-case",
@@ -820,7 +820,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-smart-case",
-      "fixture_id": "fzf-extended-or-neg"
+      "fixture_id": "oracle-fzf-smart-case"
     },
     {
       "canonical": "--ignore-case",
@@ -836,7 +836,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-ignore-case",
-      "fixture_id": "fzf-extended-or-neg"
+      "fixture_id": "oracle-fzf-ignore-case"
     },
     {
       "canonical": "--no-ignore-case",
@@ -851,7 +851,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-ignore-case",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-ignore-case"
     },
     {
       "canonical": "--multi",
@@ -867,7 +867,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-multi",
-      "fixture_id": "A13-pty-select-and-cancel"
+      "fixture_id": "oracle-fzf-multi"
     },
     {
       "canonical": "--no-multi",
@@ -882,7 +882,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-multi",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-multi"
     },
     {
       "canonical": "--ansi",
@@ -897,7 +897,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-ansi",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-ansi"
     },
     {
       "canonical": "--no-ansi",
@@ -912,7 +912,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-no-ansi",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-ansi"
     },
     {
       "canonical": "--no-mouse",
@@ -927,7 +927,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-mouse",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-mouse"
     },
     {
       "canonical": "--no-color",
@@ -942,7 +942,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-color",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-color"
     },
     {
       "canonical": "--no-256",
@@ -957,7 +957,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-256",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-256"
     },
     {
       "canonical": "--black",
@@ -972,7 +972,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-black",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-black"
     },
     {
       "canonical": "--no-black",
@@ -987,7 +987,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-black",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-black"
     },
     {
       "canonical": "--bold",
@@ -1002,7 +1002,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-bold",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-bold"
     },
     {
       "canonical": "--no-bold",
@@ -1017,7 +1017,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-bold",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-bold"
     },
     {
       "canonical": "--layout",
@@ -1032,7 +1032,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-layout",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-layout"
     },
     {
       "canonical": "--reverse",
@@ -1047,7 +1047,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-reverse",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-reverse"
     },
     {
       "canonical": "--no-reverse",
@@ -1062,7 +1062,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-reverse",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-reverse"
     },
     {
       "canonical": "--cycle",
@@ -1077,7 +1077,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-cycle",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-cycle"
     },
     {
       "canonical": "--highlight-line",
@@ -1092,7 +1092,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-highlight-line",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-highlight-line"
     },
     {
       "canonical": "--no-highlight-line",
@@ -1107,7 +1107,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-highlight-line",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-highlight-line"
     },
     {
       "canonical": "--no-cycle",
@@ -1122,7 +1122,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-cycle",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-cycle"
     },
     {
       "canonical": "--wrap",
@@ -1137,7 +1137,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-wrap",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-wrap"
     },
     {
       "canonical": "--no-wrap",
@@ -1152,7 +1152,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-wrap",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-wrap"
     },
     {
       "canonical": "--wrap-word",
@@ -1167,7 +1167,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-wrap-word",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-wrap-word"
     },
     {
       "canonical": "--no-wrap-word",
@@ -1182,7 +1182,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-wrap-word",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-wrap-word"
     },
     {
       "canonical": "--wrap-sign",
@@ -1197,7 +1197,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-wrap-sign",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-wrap-sign"
     },
     {
       "canonical": "--multi-line",
@@ -1212,7 +1212,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-multi-line",
-      "fixture_id": "A13-pty-select-and-cancel"
+      "fixture_id": "oracle-fzf-multi-line"
     },
     {
       "canonical": "--no-multi-line",
@@ -1227,7 +1227,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-multi-line",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-multi-line"
     },
     {
       "canonical": "--keep-right",
@@ -1242,7 +1242,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-keep-right",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-keep-right"
     },
     {
       "canonical": "--no-keep-right",
@@ -1257,7 +1257,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-no-keep-right",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-keep-right"
     },
     {
       "canonical": "--hscroll",
@@ -1272,7 +1272,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-hscroll",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-hscroll"
     },
     {
       "canonical": "--no-hscroll",
@@ -1287,7 +1287,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-hscroll",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-hscroll"
     },
     {
       "canonical": "--hscroll-off",
@@ -1302,7 +1302,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-hscroll-off",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-hscroll-off"
     },
     {
       "canonical": "--scroll-off",
@@ -1317,7 +1317,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-scroll-off",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-scroll-off"
     },
     {
       "canonical": "--filepath-word",
@@ -1332,7 +1332,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-filepath-word",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-filepath-word"
     },
     {
       "canonical": "--no-filepath-word",
@@ -1347,7 +1347,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-filepath-word",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-filepath-word"
     },
     {
       "canonical": "--info",
@@ -1362,7 +1362,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-info",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-info"
     },
     {
       "canonical": "--info-command",
@@ -1377,7 +1377,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-info-command",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-info-command"
     },
     {
       "canonical": "--no-info-command",
@@ -1392,7 +1392,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-info-command",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-info-command"
     },
     {
       "canonical": "--no-info",
@@ -1407,7 +1407,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-info",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-info"
     },
     {
       "canonical": "--inline-info",
@@ -1422,7 +1422,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-inline-info",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-inline-info"
     },
     {
       "canonical": "--no-inline-info",
@@ -1437,7 +1437,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-inline-info",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-inline-info"
     },
     {
       "canonical": "--separator",
@@ -1452,7 +1452,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-separator",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-separator"
     },
     {
       "canonical": "--no-separator",
@@ -1467,7 +1467,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-separator",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-separator"
     },
     {
       "canonical": "--ghost",
@@ -1482,7 +1482,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-ghost",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-ghost"
     },
     {
       "canonical": "--scrollbar",
@@ -1497,7 +1497,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-scrollbar",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-scrollbar"
     },
     {
       "canonical": "--no-scrollbar",
@@ -1512,7 +1512,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-scrollbar",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-scrollbar"
     },
     {
       "canonical": "--jump-labels",
@@ -1527,7 +1527,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-jump-labels",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-jump-labels"
     },
     {
       "canonical": "--select-1",
@@ -1543,7 +1543,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-select-1",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-select-1"
     },
     {
       "canonical": "--no-select-1",
@@ -1558,7 +1558,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-select-1",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-select-1"
     },
     {
       "canonical": "--exit-0",
@@ -1574,7 +1574,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-exit-0",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-exit-0"
     },
     {
       "canonical": "--no-exit-0",
@@ -1589,7 +1589,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-exit-0",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-exit-0"
     },
     {
       "canonical": "--read0",
@@ -1604,7 +1604,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-read0",
-      "fixture_id": "fzf-nul-lf-filename"
+      "fixture_id": "oracle-fzf-read0"
     },
     {
       "canonical": "--no-read0",
@@ -1619,7 +1619,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-read0",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-read0"
     },
     {
       "canonical": "--print0",
@@ -1634,7 +1634,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-print0",
-      "fixture_id": "fzf-nul-lf-filename"
+      "fixture_id": "oracle-fzf-print0"
     },
     {
       "canonical": "--no-print0",
@@ -1649,7 +1649,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-print0",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-print0"
     },
     {
       "canonical": "--print-query",
@@ -1664,7 +1664,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-print-query",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-print-query"
     },
     {
       "canonical": "--no-print-query",
@@ -1679,7 +1679,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-print-query",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-print-query"
     },
     {
       "canonical": "--prompt",
@@ -1694,7 +1694,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-prompt",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-prompt"
     },
     {
       "canonical": "--gutter",
@@ -1709,7 +1709,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-gutter",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-gutter"
     },
     {
       "canonical": "--gutter-raw",
@@ -1724,7 +1724,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-gutter-raw",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-gutter-raw"
     },
     {
       "canonical": "--pointer",
@@ -1739,7 +1739,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-pointer",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-pointer"
     },
     {
       "canonical": "--marker",
@@ -1754,7 +1754,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-marker",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-marker"
     },
     {
       "canonical": "--marker-multi-line",
@@ -1769,7 +1769,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-marker-multi-line",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-marker-multi-line"
     },
     {
       "canonical": "--sync",
@@ -1784,7 +1784,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-sync",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-sync"
     },
     {
       "canonical": "--async",
@@ -1800,7 +1800,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-async",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-async"
     },
     {
       "canonical": "--no-history",
@@ -1815,7 +1815,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-history",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-history"
     },
     {
       "canonical": "--history",
@@ -1830,7 +1830,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-effect-history",
-      "fixture_id": "A13-history-denied"
+      "fixture_id": "oracle-fzf-history"
     },
     {
       "canonical": "--history-size",
@@ -1845,7 +1845,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-effect-history-size",
-      "fixture_id": "A13-history-denied"
+      "fixture_id": "oracle-fzf-history-size"
     },
     {
       "canonical": "--no-header",
@@ -1860,7 +1860,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-header",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-header"
     },
     {
       "canonical": "--no-header-lines",
@@ -1875,7 +1875,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-header-lines",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-header-lines"
     },
     {
       "canonical": "--header",
@@ -1890,7 +1890,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-header",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-header"
     },
     {
       "canonical": "--header-lines",
@@ -1905,7 +1905,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-header-lines",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-header-lines"
     },
     {
       "canonical": "--no-footer",
@@ -1920,7 +1920,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-footer",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-footer"
     },
     {
       "canonical": "--footer",
@@ -1935,7 +1935,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-footer",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-footer"
     },
     {
       "canonical": "--header-first",
@@ -1950,7 +1950,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-header-first",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-header-first"
     },
     {
       "canonical": "--no-header-first",
@@ -1965,7 +1965,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-header-first",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-header-first"
     },
     {
       "canonical": "--gap",
@@ -1980,7 +1980,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-gap",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-gap"
     },
     {
       "canonical": "--no-gap",
@@ -1995,7 +1995,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-gap",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-gap"
     },
     {
       "canonical": "--gap-line",
@@ -2010,7 +2010,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-gap-line",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-gap-line"
     },
     {
       "canonical": "--no-gap-line",
@@ -2025,7 +2025,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-gap-line",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-gap-line"
     },
     {
       "canonical": "--ellipsis",
@@ -2040,7 +2040,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-ellipsis",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-ellipsis"
     },
     {
       "canonical": "--preview",
@@ -2055,7 +2055,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-effect-preview",
-      "fixture_id": "A13-callback-denied-and-revoked"
+      "fixture_id": "oracle-fzf-preview"
     },
     {
       "canonical": "--no-preview",
@@ -2070,7 +2070,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-preview",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-preview"
     },
     {
       "canonical": "--preview-window",
@@ -2085,7 +2085,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-effect-preview-window",
-      "fixture_id": "A13-callback-denied-and-revoked"
+      "fixture_id": "oracle-fzf-preview-window"
     },
     {
       "canonical": "--no-preview-border",
@@ -2100,7 +2100,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-preview-border",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-preview-border"
     },
     {
       "canonical": "--preview-border",
@@ -2115,7 +2115,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-effect-preview-border",
-      "fixture_id": "A13-callback-denied-and-revoked"
+      "fixture_id": "oracle-fzf-preview-border"
     },
     {
       "canonical": "--preview-wrap-sign",
@@ -2130,7 +2130,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-effect-preview-wrap-sign",
-      "fixture_id": "A13-callback-denied-and-revoked"
+      "fixture_id": "oracle-fzf-preview-wrap-sign"
     },
     {
       "canonical": "--height",
@@ -2145,7 +2145,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-height",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-height"
     },
     {
       "canonical": "--min-height",
@@ -2160,7 +2160,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-min-height",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-min-height"
     },
     {
       "canonical": "--no-height",
@@ -2175,7 +2175,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-height",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-height"
     },
     {
       "canonical": "--no-margin",
@@ -2190,7 +2190,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-margin",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-margin"
     },
     {
       "canonical": "--no-padding",
@@ -2205,7 +2205,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-padding",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-padding"
     },
     {
       "canonical": "--no-border",
@@ -2220,7 +2220,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-border",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-border"
     },
     {
       "canonical": "--border",
@@ -2235,7 +2235,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-border",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-border"
     },
     {
       "canonical": "--list-border",
@@ -2250,7 +2250,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-list-border",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-list-border"
     },
     {
       "canonical": "--no-list-border",
@@ -2265,7 +2265,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-list-border",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-list-border"
     },
     {
       "canonical": "--no-list-label",
@@ -2280,7 +2280,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-list-label",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-list-label"
     },
     {
       "canonical": "--list-label",
@@ -2295,7 +2295,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-list-label",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-list-label"
     },
     {
       "canonical": "--list-label-pos",
@@ -2310,7 +2310,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-list-label-pos",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-list-label-pos"
     },
     {
       "canonical": "--no-header-border",
@@ -2325,7 +2325,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-header-border",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-header-border"
     },
     {
       "canonical": "--header-border",
@@ -2340,7 +2340,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-header-border",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-header-border"
     },
     {
       "canonical": "--no-header-lines-border",
@@ -2355,7 +2355,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-header-lines-border",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-header-lines-border"
     },
     {
       "canonical": "--header-lines-border",
@@ -2370,7 +2370,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-header-lines-border",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-header-lines-border"
     },
     {
       "canonical": "--no-header-label",
@@ -2385,7 +2385,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-header-label",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-header-label"
     },
     {
       "canonical": "--header-label",
@@ -2400,7 +2400,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-header-label",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-header-label"
     },
     {
       "canonical": "--header-label-pos",
@@ -2415,7 +2415,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-header-label-pos",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-header-label-pos"
     },
     {
       "canonical": "--no-footer-border",
@@ -2430,7 +2430,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-footer-border",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-footer-border"
     },
     {
       "canonical": "--footer-border",
@@ -2445,7 +2445,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-footer-border",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-footer-border"
     },
     {
       "canonical": "--no-footer-label",
@@ -2460,7 +2460,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-footer-label",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-footer-label"
     },
     {
       "canonical": "--footer-label",
@@ -2475,7 +2475,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-footer-label",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-footer-label"
     },
     {
       "canonical": "--footer-label-pos",
@@ -2490,7 +2490,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-footer-label-pos",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-footer-label-pos"
     },
     {
       "canonical": "--no-input-border",
@@ -2505,7 +2505,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-input-border",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-input-border"
     },
     {
       "canonical": "--input-border",
@@ -2520,7 +2520,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-input-border",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-input-border"
     },
     {
       "canonical": "--no-input-label",
@@ -2535,7 +2535,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-input-label",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-input-label"
     },
     {
       "canonical": "--input-label",
@@ -2550,7 +2550,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-input-label",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-input-label"
     },
     {
       "canonical": "--input-label-pos",
@@ -2565,7 +2565,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-input-label-pos",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-input-label-pos"
     },
     {
       "canonical": "--no-border-label",
@@ -2580,7 +2580,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-border-label",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-border-label"
     },
     {
       "canonical": "--border-label",
@@ -2595,7 +2595,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-border-label",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-border-label"
     },
     {
       "canonical": "--border-label-pos",
@@ -2610,7 +2610,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-border-label-pos",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-border-label-pos"
     },
     {
       "canonical": "--no-preview-label",
@@ -2625,7 +2625,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-preview-label",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-preview-label"
     },
     {
       "canonical": "--preview-label",
@@ -2640,7 +2640,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-effect-preview-label",
-      "fixture_id": "A13-callback-denied-and-revoked"
+      "fixture_id": "oracle-fzf-preview-label"
     },
     {
       "canonical": "--preview-label-pos",
@@ -2655,7 +2655,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-effect-preview-label-pos",
-      "fixture_id": "A13-callback-denied-and-revoked"
+      "fixture_id": "oracle-fzf-preview-label-pos"
     },
     {
       "canonical": "--style",
@@ -2670,7 +2670,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-style",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-style"
     },
     {
       "canonical": "--no-unicode",
@@ -2685,7 +2685,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-unicode",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-unicode"
     },
     {
       "canonical": "--unicode",
@@ -2700,7 +2700,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-unicode",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-unicode"
     },
     {
       "canonical": "--ambidouble",
@@ -2715,7 +2715,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-ambidouble",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-ambidouble"
     },
     {
       "canonical": "--no-ambidouble",
@@ -2730,7 +2730,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-ambidouble",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-ambidouble"
     },
     {
       "canonical": "--margin",
@@ -2745,7 +2745,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-margin",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-margin"
     },
     {
       "canonical": "--padding",
@@ -2760,7 +2760,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-padding",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-padding"
     },
     {
       "canonical": "--tabstop",
@@ -2775,7 +2775,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-tabstop",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-tabstop"
     },
     {
       "canonical": "--with-shell",
@@ -2790,7 +2790,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A11-core-with-shell",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-with-shell"
     },
     {
       "canonical": "--listen",
@@ -2806,7 +2806,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-effect-listen",
-      "fixture_id": "A13-listener-denied"
+      "fixture_id": "oracle-fzf-listen"
     },
     {
       "canonical": "--no-listen",
@@ -2822,7 +2822,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-listen",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-listen"
     },
     {
       "canonical": "--clear",
@@ -2837,7 +2837,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-clear",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-clear"
     },
     {
       "canonical": "--no-clear",
@@ -2852,7 +2852,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-no-clear",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-no-clear"
     },
     {
       "canonical": "--walker",
@@ -2867,7 +2867,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-effect-walker",
-      "fixture_id": "A13-pty-select-and-cancel"
+      "fixture_id": "oracle-fzf-walker"
     },
     {
       "canonical": "--walker-root",
@@ -2882,7 +2882,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-effect-walker-root",
-      "fixture_id": "A13-pty-select-and-cancel"
+      "fixture_id": "oracle-fzf-walker-root"
     },
     {
       "canonical": "--walker-skip",
@@ -2897,7 +2897,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-effect-walker-skip",
-      "fixture_id": "A13-pty-select-and-cancel"
+      "fixture_id": "oracle-fzf-walker-skip"
     },
     {
       "canonical": "--threads",
@@ -2912,7 +2912,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-threads",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-threads"
     },
     {
       "canonical": "--bench",
@@ -2927,7 +2927,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-bench",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-bench"
     },
     {
       "canonical": "--profile-cpu",
@@ -2942,7 +2942,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-profile-cpu",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-profile-cpu"
     },
     {
       "canonical": "--profile-mem",
@@ -2957,7 +2957,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-profile-mem",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-profile-mem"
     },
     {
       "canonical": "--profile-block",
@@ -2972,7 +2972,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-profile-block",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-profile-block"
     },
     {
       "canonical": "--profile-mutex",
@@ -2987,7 +2987,7 @@
       ],
       "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
       "comparison_id": "A13-ui-profile-mutex",
-      "fixture_id": "A04-fzf-help-and-modes"
+      "fixture_id": "oracle-fzf-profile-mutex"
     }
   ],
   "environment_variables": [

@@ -346,7 +346,13 @@ func BenchmarkIS01CommandSearchBaseline(b *testing.B) {
 								b.Fatalf("%s: inline line count=%d, want %d", s.name, gotLines, s.wantLines)
 							}
 						}
-						sum := sha256.Sum256([]byte(out.Stdout))
+						payload := []byte(out.Stdout)
+						if out.Truncated && len(payload) > 4096 {
+							// Truncated inline previews append a per-call output ref footer;
+							// hash the deterministic leading path prefix for loop stability.
+							payload = payload[:4096]
+						}
+						sum := sha256.Sum256(payload)
 						return hex.EncodeToString(sum[:8])
 					}
 					digest := verify(f.run(b, s.program))

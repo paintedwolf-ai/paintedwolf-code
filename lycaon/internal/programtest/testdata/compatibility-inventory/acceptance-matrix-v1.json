@@ -147,6 +147,8 @@
       "owner": "IS09",
       "suite": "internal/tools/native/terminal + internal/tools/native/search",
       "fixtures": [
+        "oracle-fzf-pty-select",
+        "oracle-fzf-pty-cancel",
         "A13-pty-select-and-cancel",
         "A13-listener-allowed",
         "A13-listener-denied",

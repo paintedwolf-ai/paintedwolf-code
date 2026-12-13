@@ -130,4 +130,12 @@ func TestCompatibilityInventoriesFrozenAndComplete(t *testing.T) {
 	if err := ValidateInventoryCoverage(fzfInv, rtInv, corrupted, matrix); err == nil {
 		t.Fatal("expected ValidateInventoryCoverage to fail when an oracle stdout_sha256 is corrupted")
 	}
+
+	// Negative control 3: substituting an unrelated oracle (whose argv lacks the flag) MUST fail.
+	substituted := fzfInv
+	substituted.Flags = append([]CompatibilityFlagEntry(nil), fzfInv.Flags...)
+	substituted.Flags[0].FixtureID = "fzf-basic-filter"
+	if err := ValidateInventoryCoverage(substituted, rtInv, oracles, matrix); err == nil {
+		t.Fatal("expected ValidateInventoryCoverage to reject an unrelated fixture substitution")
+	}
 }

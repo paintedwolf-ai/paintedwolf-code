@@ -19,7 +19,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A12-opt-help",
-      "fixture_id": "A12-readtags-full-dsl-suite"
+      "fixture_id": "oracle-readtags-help"
     },
     {
       "canonical": "--help-expression",
@@ -35,7 +35,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A12-opt-help-expr",
-      "fixture_id": "A12-readtags-full-dsl-suite"
+      "fixture_id": "oracle-readtags-help-expression"
     },
     {
       "canonical": "--version",
@@ -51,7 +51,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A12-opt-version",
-      "fixture_id": "A12-readtags-full-dsl-suite"
+      "fixture_id": "oracle-readtags-version"
     },
     {
       "canonical": "--list",
@@ -67,7 +67,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A06-opt-list",
-      "fixture_id": "readtags-list"
+      "fixture_id": "oracle-readtags-list"
     },
     {
       "canonical": "--list-pseudo-tags",
@@ -83,7 +83,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A06-opt-pseudo",
-      "fixture_id": "readtags-pseudo-D"
+      "fixture_id": "oracle-readtags-list-pseudo-tags"
     },
     {
       "canonical": "--debug",
@@ -99,7 +99,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A12-opt-debug",
-      "fixture_id": "A12-readtags-full-dsl-suite"
+      "fixture_id": "oracle-readtags-debug"
     },
     {
       "canonical": "--escape-output",
@@ -115,7 +115,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A06-opt-escape",
-      "fixture_id": "A12-readtags-full-dsl-suite"
+      "fixture_id": "oracle-readtags-escape-output"
     },
     {
       "canonical": "--extension-fields",
@@ -131,7 +131,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A06-opt-ext",
-      "fixture_id": "readtags-exact-ne"
+      "fixture_id": "oracle-readtags-extension-fields"
     },
     {
       "canonical": "--icase-match",
@@ -147,7 +147,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A06-opt-icase",
-      "fixture_id": "A12-readtags-full-dsl-suite"
+      "fixture_id": "oracle-readtags-icase-match"
     },
     {
       "canonical": "--line-number",
@@ -163,7 +163,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A06-opt-line",
-      "fixture_id": "readtags-exact-ne"
+      "fixture_id": "oracle-readtags-line-number"
     },
     {
       "canonical": "--prefix-match",
@@ -179,7 +179,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A06-opt-prefix",
-      "fixture_id": "readtags-prefix-ne"
+      "fixture_id": "oracle-readtags-prefix-match"
     },
     {
       "canonical": "--with-pseudo-tags",
@@ -195,7 +195,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A06-opt-with-pseudo",
-      "fixture_id": "A12-readtags-full-dsl-suite"
+      "fixture_id": "oracle-readtags-with-pseudo-tags"
     },
     {
       "canonical": "--tag-file",
@@ -211,7 +211,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A06-opt-tag-file",
-      "fixture_id": "readtags-stdin"
+      "fixture_id": "oracle-readtags-tag-file"
     },
     {
       "canonical": "--override-sort-detection",
@@ -227,7 +227,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A12-opt-sort-override",
-      "fixture_id": "A12-readtags-full-dsl-suite"
+      "fixture_id": "oracle-readtags-override-sort-detection"
     },
     {
       "canonical": "--canonicalize-input",
@@ -243,7 +243,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A12-opt-canonicalize",
-      "fixture_id": "A12-readtags-full-dsl-suite"
+      "fixture_id": "oracle-readtags-canonicalize-input"
     },
     {
       "canonical": "--absolute-input",
@@ -259,7 +259,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A12-opt-absolute",
-      "fixture_id": "A12-readtags-full-dsl-suite"
+      "fixture_id": "oracle-readtags-absolute-input"
     },
     {
       "canonical": "--filter",
@@ -275,7 +275,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A12-opt-filter",
-      "fixture_id": "readtags-filter-regex"
+      "fixture_id": "oracle-readtags-filter"
     },
     {
       "canonical": "--sorter",
@@ -291,7 +291,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A12-opt-sorter",
-      "fixture_id": "readtags-sorter-line-desc"
+      "fixture_id": "oracle-readtags-sorter"
     },
     {
       "canonical": "--formatter",
@@ -307,7 +307,7 @@
       ],
       "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
       "comparison_id": "A12-opt-formatter",
-      "fixture_id": "readtags-formatter-A14"
+      "fixture_id": "oracle-readtags-formatter"
     },
     {
       "canonical": "--project-tags",
