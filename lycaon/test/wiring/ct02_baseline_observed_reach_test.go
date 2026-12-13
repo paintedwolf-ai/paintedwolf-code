@@ -209,13 +209,16 @@ func ct02RunObservedProbe(t *testing.T, spec ct02CaseSpec, action ct02ObservedAc
 				if m.Role != api.MessageRoleTool || m.ToolResult == nil {
 					continue
 				}
-				if m.ToolResult.ToolCallID == callID || m.ToolResult.Tool == action.CallName {
+				if m.ToolResult.ToolCallID == callID {
 					outcome = string(m.ToolResult.Outcome)
 					rejectCode = ct02ParseRejectCode(m.Content)
 					break
 				}
 			}
 		}
+	}
+	if outcome == "no_result" {
+		outcome = "missing_evidence"
 	}
 
 	profileID := first.Debug.ProfileID
@@ -377,7 +380,9 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 			spec: ct02CaseSpec{ID: "ask:plain", Posture: api.SessionPostureBuild, Mode: api.SessionModeAsk},
 			actions: []ct02ObservedAction{
 				reqTools("scan_query"),
+				reqTools("scan_pack"),
 				reqTools("code_rewrite"),
+				directCall("scan_pack", map[string]any{}),
 				cmdForm("edit", "edit --help"),
 			},
 		},
@@ -385,7 +390,9 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 			spec: ct02CaseSpec{ID: "ask:workflow_recon", Posture: api.SessionPostureBuild, Mode: api.SessionModeAsk, WorkflowID: "recon-pack", WorkflowVersion: "1.0.1"},
 			actions: []ct02ObservedAction{
 				reqTools("worker_history"),
+				reqTools("scan_pack"),
 				reqTools("code_rewrite"),
+				directCall("scan_pack", map[string]any{}),
 				cmdForm("edit", "edit --help"),
 			},
 		},
@@ -393,7 +400,9 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 			spec: ct02CaseSpec{ID: "ask:workflow_observe_plan", Posture: api.SessionPostureBuild, Mode: api.SessionModeAsk, CustomSurface: "observe_plan"},
 			actions: []ct02ObservedAction{
 				reqTools("worker_history"),
+				reqTools("scan_pack"),
 				reqTools("code_rewrite"),
+				directCall("scan_pack", map[string]any{}),
 				cmdForm("edit", "edit --help"),
 			},
 		},
@@ -535,7 +544,17 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 			t.Fatalf("ask:workflow_observe_plan missing promoted tool %q (promoted=%v)", want, observePlanPromoted)
 		}
 	}
-	if slices.Contains(reconPromoted, "scan_pack") || slices.Contains(observePlanPromoted, "scan_pack") {
-		t.Fatalf("Ask mode unexpectedly promoted scan_pack (recon=%v observe_plan=%v)", reconPromoted, observePlanPromoted)
+	for _, askCase := range []string{"ask:plain", "ask:workflow_recon", "ask:workflow_observe_plan"} {
+		if slices.Contains(turn0Offers[askCase], "scan_pack") {
+			t.Fatalf("%s unexpectedly offered scan_pack in complete Ask offer: %v", askCase, turn0Offers[askCase])
+		}
+	}
+	for _, r := range rows {
+		if strings.HasPrefix(r.CaseID, "ask:") && r.Target == "scan_pack" {
+			if r.Turn0Offered || r.PostLoadOffered {
+				t.Fatalf("%s %s scan_pack unexpectedly offered (turn0=%v postLoad=%v outcome=%s code=%s)",
+					r.CaseID, r.Kind, r.Turn0Offered, r.PostLoadOffered, r.Outcome, r.RejectCode)
+			}
+		}
 	}
 }
