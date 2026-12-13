@@ -1,7 +1,6 @@
 package toolhost
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,14 +12,14 @@ import (
 
 func TestComposedCommandRefusalsFollowRecordedAdmission(t *testing.T) {
 	for _, tc := range []struct {
-		name, tool, source, code string
-		needsChecklist           bool
-		wantAdmission            bool
-		wantEffects              bool
+		name, source, code string
+		needsChecklist     bool
+		wantAdmission      bool
+		wantEffects        bool
 	}{
 		{name: "redirect replace", source: "cat <<'EOF' > target\ntext\nEOF", code: "PROGRESS_MISSING", needsChecklist: true},
 		{name: "redirect append", source: "printf 'text' >> target", code: "PROGRESS_MISSING", needsChecklist: true},
-		{name: "survey outside roots", tool: "survey_repo", code: "SURVEY_PATH_ESCAPE"},
+		{name: "read outside roots", source: "cat ../outside", code: "SURVEY_PATH_ESCAPE"},
 		{name: "listener query invalid port", source: "lsof -i :0", code: "COMMAND_OPERAND_INVALID"},
 		{name: "listener query invalid state", source: "lsof -i :80 -sTCP:ESTABLISHED", code: "COMMAND_OPERAND_INVALID"},
 		{name: "invalid sleep duration", source: "sleep bogus", code: "COMMAND_OPERAND_INVALID"},
@@ -30,7 +29,7 @@ func TestComposedCommandRefusalsFollowRecordedAdmission(t *testing.T) {
 		{name: "invalid job signal", source: "kill -s BOGUS 123", code: "COMMAND_OPERAND_INVALID"},
 		{name: "nohup reserved redirect", source: "nohup printf x > nohup.out", code: "COMMAND_OPTION_UNSUPPORTED"},
 		{name: "redirect refused after read", source: "ls; printf text > target", code: "PROGRESS_MISSING", needsChecklist: true, wantAdmission: true},
-		{name: "survey refused after write", source: "printf text > target; repo-map --path ../outside", code: "SURVEY_PATH_ESCAPE", wantAdmission: true, wantEffects: true},
+		{name: "read refused after write", source: "printf text > target; cat ../outside", code: "SURVEY_PATH_ESCAPE", wantAdmission: true, wantEffects: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newComposedProgramFixture(t)
@@ -47,17 +46,7 @@ func TestComposedCommandRefusalsFollowRecordedAdmission(t *testing.T) {
 					}
 				}
 			}
-			var raw string
-			var err error
-			if tc.tool == "survey_repo" {
-				handler := f.Runtime.Registry.Run
-				raw, err = f.Invoke(t, t.Context(), tc.tool, map[string]any{"path": "../outside", "bundle": "layout_overview"},
-					func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
-						return handler(ctx, tc.tool, args, call)
-					})
-			} else {
-				raw, err = f.Call(t, t.Context(), tc.source)
-			}
+			raw, err := f.Call(t, t.Context(), tc.source)
 			testutil.FailErr(t, "invoke fixture program", err)
 			result := decodeProgramOutcome(t, raw)
 			refusal := out.ProgramRefusal
