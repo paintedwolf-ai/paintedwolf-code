@@ -96,7 +96,7 @@ func ruleDenyDecision(eval platform.PolicyContext, approval *hitl.ApprovalResult
 		Blocked:     true,
 		RejectCode:  approval.DenyCode,
 		RejectData:  denyRejectData(eval, approval),
-		BlockReason: approval.DenyCode,
+		BlockReason: approval.DenyCode.String(),
 		Approval:    approval,
 	}
 }
