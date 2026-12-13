@@ -43,13 +43,13 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 		{
 			name: "coordinator-callable-successor",
 			build: func(t *testing.T) (*api.Session, tools.ToolContext) {
-				plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement"}, 1)
-				testutil.FailErr(t, "compile implement surface", err)
+				plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 1)
+				testutil.FailErr(t, "compile implement_investigate surface", err)
 				sess := &api.Session{ID: "s-callable", WorkspacePath: t.TempDir()}
 				return sess, tools.ToolContext{
 					Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: "coordinator"},
 					Turn: tools.InvocationTurn{
-						TurnSurfaceID:        "implement",
+						TurnSurfaceID:        "implement_investigate",
 						TurnOfferedToolNames: plan.ImmediateNames(),
 						TurnToolPlan:         plan,
 					},
@@ -61,8 +61,8 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 		{
 			name: "coordinator-loadable-successor",
 			build: func(t *testing.T) (*api.Session, tools.ToolContext) {
-				base, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement"}, 1)
-				testutil.FailErr(t, "compile implement surface", err)
+				base, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 1)
+				testutil.FailErr(t, "compile implement_investigate surface", err)
 				immediate := make([]string, 0, len(base.ImmediateNames())+1)
 				for _, name := range base.ImmediateNames() {
 					if name != "command" {
@@ -78,7 +78,7 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 				return sess, tools.ToolContext{
 					Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: "coordinator"},
 					Turn: tools.InvocationTurn{
-						TurnSurfaceID:        "implement",
+						TurnSurfaceID:        "implement_investigate",
 						TurnOfferedToolNames: plan.ImmediateNames(),
 						TurnToolPlan:         plan,
 					},
@@ -90,14 +90,14 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 		{
 			name: "coordinator-rootless-unavailable-successor",
 			build: func(t *testing.T) (*api.Session, tools.ToolContext) {
-				plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement"}, 0)
+				plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 0)
 				testutil.FailErr(t, "compile rootless surface", err)
 				plan = filterToolPlanForRootCount(plan, 0)
 				sess := &api.Session{ID: "s-rootless"}
 				return sess, tools.ToolContext{
 					Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: "coordinator"},
 					Turn: tools.InvocationTurn{
-						TurnSurfaceID:        "implement",
+						TurnSurfaceID:        "implement_investigate",
 						TurnOfferedToolNames: plan.ImmediateNames(),
 						TurnToolPlan:         plan,
 					},
