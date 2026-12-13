@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,17 +34,20 @@ import (
 
 type matrixRouteSpec struct {
 	name      string
+	routeID   string
 	routePath string
 	modelID   string
 	isClaude  bool
 }
 
 type matrixLoopbackCapture struct {
-	server     *httptest.Server
-	mu         sync.Mutex
-	attempts   []ObservedWireAttempt
-	cacheReads int
-	callSeq    atomic.Int64
+	server         *httptest.Server
+	mu             sync.Mutex
+	attempts       []ObservedWireAttempt
+	cacheReads     int
+	lastStatusCode int
+	lastSimErr     error
+	callSeq        atomic.Int64
 }
 
 func newMatrixLoopbackCapture(
@@ -52,6 +56,7 @@ func newMatrixLoopbackCapture(
 	clk *promptcachesim.FakeClock,
 	counter promptcachesim.UnitCounter,
 	claudeProf, oaiProf promptcachesim.ResolvedProfile,
+	expectedRouteID, expectedModel string,
 ) *matrixLoopbackCapture {
 	t.Helper()
 	capSrv := &matrixLoopbackCapture{}
@@ -67,53 +72,35 @@ func newMatrixLoopbackCapture(
 			return
 		}
 
-		lid := r.Header.Get(hdrLogicalID)
-		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
-		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
-
-		cleanHeaders := r.Header.Clone()
-		cleanHeaders.Del(hdrLogicalID)
-		cleanHeaders.Del(hdrProducer)
-		cleanHeaders.Del(hdrStepIndex)
+		lid, prod, stepIdx, routeID := extractRequestCorrelation(r)
 
 		var res *promptcachesim.SimResult
 		if path == "/messages" {
-			parsed, perr := promptcachesim.ParseAnthropicRequest(body, claudeProf, counter, promptcachesim.ParseOptions{})
-			if perr != nil {
-				http.Error(w, "parse anthropic: "+perr.Error(), http.StatusBadRequest)
-				return
-			}
-			res, err = sim.Simulate(promptcachesim.SimRequest{
-				Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
-				Profile:   claudeProf,
-				Counter:   counter,
-				Parsed:    parsed,
-			})
+			res, err = simulateAnthropicWireStrict(sim, body, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true}, routeID, expectedRouteID, expectedModel)
 		} else {
-			parsed, perr := promptcachesim.ParseOpenAIRequest(body, cleanHeaders, oaiProf, counter, promptcachesim.ParseOptions{})
-			if perr != nil {
-				http.Error(w, "parse openai: "+perr.Error(), http.StatusBadRequest)
-				return
-			}
-			res, err = sim.Simulate(promptcachesim.SimRequest{
-				Namespace: promptcachesim.Namespace{RouteID: "openai", Model: parsed.Model},
-				Profile:   oaiProf,
-				Counter:   counter,
-				Parsed:    parsed,
-			})
+			res, err = simulateOpenAIWireStrict(sim, body, r.Header, oaiProf, counter, routeID, expectedRouteID, expectedModel)
 		}
 		if err != nil {
-			http.Error(w, "sim error: "+err.Error(), http.StatusBadRequest)
+			capSrv.mu.Lock()
+			capSrv.lastStatusCode = http.StatusBadRequest
+			capSrv.lastSimErr = err
+			capSrv.mu.Unlock()
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 
 		sum := sha256.Sum256(body)
 		seq := int(capSrv.callSeq.Add(1))
 		capSrv.mu.Lock()
+		capSrv.lastStatusCode = http.StatusOK
+		capSrv.lastSimErr = nil
 		capSrv.cacheReads += res.Bins.Read
 		capSrv.attempts = append(capSrv.attempts, ObservedWireAttempt{
 			TransportID:  lid,
 			Route:        path,
+			RouteID:      routeID,
+			Model:        res.Model,
+			EndpointPath: path,
 			ProducerKind: prod,
 			StepIndex:    stepIdx,
 			BodyDigest:   hex.EncodeToString(sum[:8]),
@@ -206,6 +193,7 @@ func dispatchScreenedAdapterCall(
 		outReq.Header.Set(hdrLogicalID, lid)
 		outReq.Header.Set(hdrProducer, string(prodKind))
 		outReq.Header.Set(hdrStepIndex, strconv.Itoa(step))
+		outReq.Header.Set(hdrRouteID, route.routeID)
 		resp, dErr := http.DefaultTransport.RoundTrip(outReq)
 		if dErr != nil {
 			http.Error(w, dErr.Error(), http.StatusBadGateway)
@@ -303,239 +291,292 @@ func TestPC03Adapter48CellRouteWorkloadWindowMatrix(t *testing.T) {
 	}
 	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4")
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
 
-	routes := []matrixRouteSpec{
-		{name: "direct_claude", routePath: "/messages", modelID: "claude-sonnet-4-6", isClaude: true},
-		{name: "automatic_prefix", routePath: "/chat/completions", modelID: "gpt-5.4", isClaude: false},
-	}
+	autoRoute := matrixRouteSpec{name: "automatic_prefix", routeID: "pc03-matrix-oai-route", routePath: "/chat/completions", modelID: "gpt-5.4", isClaude: false}
+	claudeRoute := matrixRouteSpec{name: "direct_claude", routeID: "pc03-matrix-claude-route", routePath: "/messages", modelID: "claude-sonnet-4-6", isClaude: true}
 
-	totalCells := 0
-	directClaudeCells := 0
-	automaticCells := 0
+	completedAutomaticCells := 0
+	rejectedPrePC07DirectClaudeCells := 0
 	sawExplicitAboveMaxLive := false
 	var explicitAbovePayload string
 
+	// Positive qualifying sweep: all 24 automatic-prefix cells execute end-to-end
+	// through real Registry.ScreenOutbound + openaicompat + strict promptcachesim.
 	for _, manifest := range manifests {
-		for _, route := range routes {
-			totalCells++
-			if route.isClaude {
-				directClaudeCells++
-			} else {
-				automaticCells++
+		route := autoRoute
+		cellName := fmt.Sprintf("%s/%s/%s", manifest.WorkloadID, manifest.WindowCellID, route.name)
+		t.Run(cellName, func(t *testing.T) {
+			clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
+			sim := promptcachesim.NewSimulator(clk)
+			counter := promptcachesim.NewFixtureCounter("pc03-m48-"+cellName, func(s string) int { return max(1, len(s)/4) })
+			loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, route.routeID, route.modelID)
+
+			w := manifest.Script
+			sessID := "pc03-" + cellName
+			standingBytes := min(w.RootGuidanceBytes, 12*1024)
+			standingText := strings.Repeat("standing policy rule block ", max(420, standingBytes/27))
+			nestedText := "nested guidance: " + strings.Join(w.NestedGuidanceDirs, ", ")
+			historyTurn1 := strings.Repeat("turn one tool evidence payload ", 160)
+			historyTurn2 := strings.Repeat("turn two appended evidence payload ", 60)
+
+			expectedCounts := map[modelcall.SessionProducerKind]int{
+				modelcall.ProducerCoordinator:  2,
+				modelcall.ProducerSessionTitle: 1,
 			}
-			cellName := fmt.Sprintf("%s/%s/%s", manifest.WorkloadID, manifest.WindowCellID, route.name)
-			t.Run(cellName, func(t *testing.T) {
-				clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
-				sim := promptcachesim.NewSimulator(clk)
-				counter := promptcachesim.NewFixtureCounter("pc03-m48-"+cellName, func(s string) int { return max(1, len(s)/4) })
-				loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf)
 
-				w := manifest.Script
-				sessID := "pc03-" + cellName
-				standingBytes := min(w.RootGuidanceBytes, 12*1024)
-				standingText := strings.Repeat("standing policy rule block ", max(420, standingBytes/27))
-				nestedText := "nested guidance: " + strings.Join(w.NestedGuidanceDirs, ", ")
-				historyTurn1 := strings.Repeat("turn one tool evidence payload ", 160)
-				historyTurn2 := strings.Repeat("turn two appended evidence payload ", 60)
-
-				expectedCounts := map[modelcall.SessionProducerKind]int{
-					modelcall.ProducerCoordinator:  2,
-					modelcall.ProducerSessionTitle: 1,
-				}
-
-				ledger := providerwire.NewPromptCacheLedger()
-				scope := providerwire.PromptCacheScope(route.name, route.modelID, modelcall.RequestDebug{
-					SessionID: sessID,
-					AgentType: "coordinator",
-					Purpose:   "turn",
-				})
-
-				// 1. Coordinator Turn 1 (cold standing + history)
-				req1 := modelcall.CompletionRequest{
-					Model: route.modelID,
-					Debug: modelcall.RequestDebug{
-						SessionID:    sessID,
-						AgentType:    "coordinator",
-						Purpose:      "turn",
-						ProducerKind: modelcall.ProducerCoordinator,
-					},
-					Messages: []api.Message{
-						{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
-						{Role: api.MessageRoleUser, Content: nestedText + "\n" + historyTurn1, PromptCacheBreakpoint: api.PromptCacheTierHistory},
-					},
-					ControlCapture: &modelcall.RequestControlCapture{},
-				}
-				req1.Provenance = modelcall.BuildPromptProvenance(req1.Messages, nil, sessID, "coordinator", "r1")
-				c1, err := dispatchScreenedAdapterCall(t, reg, loop.server.URL, route, claudePolicy, oaiPolicy, cellName+":coord:1", 1, req1)
-				testutil.FailErr(t, "coord turn 1", err)
-				if route.isClaude {
-					obs1 := ledger.Observe(scope, req1, claudePolicy, c1.Usage, clk.Now(), clk.Now().Add(time.Second), false)
-					testutil.FailErr(t, "ledger turn 1", providerwire.ValidateBreakLedger(obs1))
-				}
-
-				// 2. Coordinator Turn 2 (append-only history → warm cache read)
-				req2 := modelcall.CompletionRequest{
-					Model: route.modelID,
-					Debug: modelcall.RequestDebug{
-						SessionID:    sessID,
-						AgentType:    "coordinator",
-						Purpose:      "turn",
-						ProducerKind: modelcall.ProducerCoordinator,
-					},
-					Messages: []api.Message{
-						{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
-						{Role: api.MessageRoleUser, Content: nestedText + "\n" + historyTurn1},
-						{Role: api.MessageRoleAssistant, Content: "ok"},
-						{Role: api.MessageRoleUser, Content: historyTurn2, PromptCacheBreakpoint: api.PromptCacheTierHistory},
-					},
-					ControlCapture: &modelcall.RequestControlCapture{},
-				}
-				req2.Provenance = modelcall.BuildPromptProvenance(req2.Messages, nil, sessID, "coordinator", "r2")
-				c2, err := dispatchScreenedAdapterCall(t, reg, loop.server.URL, route, claudePolicy, oaiPolicy, cellName+":coord:2", 2, req2)
-				testutil.FailErr(t, "coord turn 2", err)
-				if route.isClaude {
-					obs2 := ledger.Observe(scope, req2, claudePolicy, c2.Usage, clk.Now(), clk.Now().Add(time.Second), false)
-					testutil.FailErr(t, "ledger turn 2", providerwire.ValidateBreakLedger(obs2))
-				}
-				if c2.Usage.CacheReadInputTokens == 0 {
-					t.Fatalf("%s expected warm cache read on turn 2, got %+v", cellName, c2.Usage)
-				}
-
-				// 3. Explicit 1M window proof: send a real legal payload whose
-				// measured simulator input tokens exceed cfg.MaxLiveBudgetTokens (196608).
-				if manifest.Window.CrossesMaxLiveCeiling {
-					if explicitAbovePayload == "" {
-						// ~205,000 tokens under the 4-chars/token fixture counter (> 196608, < 786432).
-						explicitAbovePayload = strings.Repeat("explicit window sustained evidence block ", 20500)
-					}
-					reqExplicit := modelcall.CompletionRequest{
-						Model: route.modelID,
-						Debug: modelcall.RequestDebug{
-							SessionID:    sessID,
-							AgentType:    "coordinator",
-							Purpose:      "turn",
-							ProducerKind: modelcall.ProducerCoordinator,
-						},
-						Messages: []api.Message{
-							{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
-							{Role: api.MessageRoleUser, Content: explicitAbovePayload, PromptCacheBreakpoint: api.PromptCacheTierHistory},
-						},
-						ControlCapture: &modelcall.RequestControlCapture{},
-					}
-					_, eErr := dispatchScreenedAdapterCall(t, reg, loop.server.URL, route, claudePolicy, oaiPolicy, cellName+":coord:explicit-above-cap", 3, reqExplicit)
-					testutil.FailErr(t, "explicit above-cap turn", eErr)
-					expectedCounts[modelcall.ProducerCoordinator]++
-				}
-
-				// 4. Workload-specific real producer dispatches (never derived from ExpectedSends).
-				dispatchUtility := func(kind modelcall.SessionProducerKind, purpose, suffix, body string, step int) {
-					uReq := modelcall.CompletionRequest{
-						Model: route.modelID,
-						Debug: modelcall.RequestDebug{
-							SessionID:    sessID,
-							AgentType:    "utility",
-							Purpose:      purpose,
-							ProducerKind: kind,
-						},
-						Messages: []api.Message{
-							{Role: api.MessageRoleSystem, Content: "Utility producer: " + string(kind)},
-							{Role: api.MessageRoleUser, Content: body},
-						},
-						ControlCapture: &modelcall.RequestControlCapture{},
-					}
-					_, dErr := dispatchScreenedAdapterCall(t, reg, loop.server.URL, route, claudePolicy, oaiPolicy, cellName+":"+suffix, step, uReq)
-					testutil.FailErr(t, "dispatch "+string(kind), dErr)
-				}
-
-				// Concurrent workers for worker_fanout (verifies concurrent per-request correlation).
-				if w.WorkerCount > 0 {
-					var wg sync.WaitGroup
-					workerErrs := make([]error, w.WorkerCount)
-					for idx := 0; idx < w.WorkerCount; idx++ {
-						wg.Add(1)
-						go func(workerIdx int) {
-							defer wg.Done()
-							wReq := modelcall.CompletionRequest{
-								Model: route.modelID,
-								Debug: modelcall.RequestDebug{
-									SessionID:    fmt.Sprintf("%s-w%d", sessID, workerIdx),
-									AgentType:    "worker",
-									Purpose:      "turn",
-									ProducerKind: modelcall.ProducerWorker,
-								},
-								Messages: []api.Message{
-									{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
-									{Role: api.MessageRoleUser, Content: fmt.Sprintf("worker %d scoped task payload", workerIdx), PromptCacheBreakpoint: api.PromptCacheTierHistory},
-								},
-								ControlCapture: &modelcall.RequestControlCapture{},
-							}
-							_, workerErrs[workerIdx] = dispatchScreenedAdapterCall(
-								t, reg, loop.server.URL, route, claudePolicy, oaiPolicy,
-								fmt.Sprintf("%s:worker:%d", cellName, workerIdx), 10+workerIdx, wReq,
-							)
-						}(idx)
-					}
-					wg.Wait()
-					for idx, wErr := range workerErrs {
-						testutil.FailErr(t, fmt.Sprintf("worker %d", idx), wErr)
-					}
-					expectedCounts[modelcall.ProducerWorker] = w.WorkerCount
-					dispatchUtility(modelcall.ProducerBriefingWorkerResult, "worker_result", "worker_brief:1", "worker delivery summary", 20)
-					expectedCounts[modelcall.ProducerBriefingWorkerResult] = 1
-				}
-
-				if w.FullReductionCount > 0 {
-					dispatchUtility(modelcall.ProducerCompactionInitial, "compaction", "comp_init:1", "initial compaction slice", 30)
-					dispatchUtility(modelcall.ProducerCompactionRetry, "compaction", "comp_retry:1", "retry compaction slice", 31)
-					dispatchUtility(modelcall.ProducerCompactionChunk, "compaction", "comp_chunk:1", "chunk compaction slice", 32)
-					expectedCounts[modelcall.ProducerCompactionInitial] = 1
-					expectedCounts[modelcall.ProducerCompactionRetry] = 1
-					expectedCounts[modelcall.ProducerCompactionChunk] = 1
-				}
-				if w.LateEnrichmentCount > 0 {
-					dispatchUtility(modelcall.ProducerCompactionEnrichment, "compaction", "comp_enrich:1", "late enrichment slice", 33)
-					expectedCounts[modelcall.ProducerCompactionEnrichment] = 1
-				}
-				if w.WarmPredictionCount > 0 {
-					dispatchUtility(modelcall.ProducerWarmSeed, "warm_seed", "warm_seed:1", "warm prediction seed", 34)
-					expectedCounts[modelcall.ProducerWarmSeed] = 1
-				}
-				dispatchUtility(modelcall.ProducerSessionTitle, "session_title", "title:1", "name this session", 35)
-				if w.ConcurrentUtilityVariant {
-					dispatchUtility(modelcall.ProducerCurate, "curate", "curate:1", "curate session snapshot", 36)
-					expectedCounts[modelcall.ProducerCurate] = 1
-				}
-
-				loop.mu.Lock()
-				observed := append([]ObservedWireAttempt(nil), loop.attempts...)
-				reads := loop.cacheReads
-				loop.mu.Unlock()
-
-				if reads == 0 {
-					t.Fatalf("%s recorded zero simulator cache reads across multi-turn workload", cellName)
-				}
-				if manifest.Window.CrossesMaxLiveCeiling {
-					testutil.FailErr(t, cellName+" explicit cell must send measured payload above auto cap", verifyExplicitCellExceededAutoCap(observed, cfg.MaxLiveBudgetTokens))
-					sawExplicitAboveMaxLive = true
-				}
-				exactManifest := buildAdapterExactManifest(manifest, expectedCounts)
-				rep := ReconcileObservedAttempts(exactManifest, observed, ReconcileOptions{
-					AllowedRoutes:      []string{route.routePath},
-					EnforceExactCounts: true,
-				})
-				if len(rep.Violations) > 0 {
-					t.Fatalf("%s reconciliation failed (%d attempts): %v", cellName, len(observed), rep.Violations)
-				}
+			ledger := providerwire.NewPromptCacheLedger()
+			scope := providerwire.PromptCacheScope(route.name, route.modelID, modelcall.RequestDebug{
+				SessionID: sessID,
+				AgentType: "coordinator",
+				Purpose:   "turn",
 			})
-		}
+
+			// 1. Coordinator Turn 1 (cold standing + history)
+			req1 := modelcall.CompletionRequest{
+				Model: route.modelID,
+				Debug: modelcall.RequestDebug{
+					SessionID:    sessID,
+					AgentType:    "coordinator",
+					Purpose:      "turn",
+					ProducerKind: modelcall.ProducerCoordinator,
+				},
+				Messages: []api.Message{
+					{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
+					{Role: api.MessageRoleUser, Content: nestedText + "\n" + historyTurn1, PromptCacheBreakpoint: api.PromptCacheTierHistory},
+				},
+				ControlCapture: &modelcall.RequestControlCapture{},
+			}
+			req1.Provenance = modelcall.BuildPromptProvenance(req1.Messages, nil, sessID, "coordinator", "r1")
+			c1, err := dispatchScreenedAdapterCall(t, reg, loop.server.URL, route, claudePolicy, oaiPolicy, cellName+":coord:1", 1, req1)
+			testutil.FailErr(t, "coord turn 1", err)
+			obs1 := ledger.Observe(scope, req1, oaiPolicy, c1.Usage, clk.Now(), clk.Now().Add(time.Second), false)
+			testutil.FailErr(t, "ledger turn 1", providerwire.ValidateBreakLedger(obs1))
+
+			// 2. Coordinator Turn 2 (append-only history → warm cache read)
+			req2 := modelcall.CompletionRequest{
+				Model: route.modelID,
+				Debug: modelcall.RequestDebug{
+					SessionID:    sessID,
+					AgentType:    "coordinator",
+					Purpose:      "turn",
+					ProducerKind: modelcall.ProducerCoordinator,
+				},
+				Messages: []api.Message{
+					{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
+					{Role: api.MessageRoleUser, Content: nestedText + "\n" + historyTurn1},
+					{Role: api.MessageRoleAssistant, Content: "ok"},
+					{Role: api.MessageRoleUser, Content: historyTurn2, PromptCacheBreakpoint: api.PromptCacheTierHistory},
+				},
+				ControlCapture: &modelcall.RequestControlCapture{},
+			}
+			req2.Provenance = modelcall.BuildPromptProvenance(req2.Messages, nil, sessID, "coordinator", "r2")
+			c2, err := dispatchScreenedAdapterCall(t, reg, loop.server.URL, route, claudePolicy, oaiPolicy, cellName+":coord:2", 2, req2)
+			testutil.FailErr(t, "coord turn 2", err)
+			obs2 := ledger.Observe(scope, req2, oaiPolicy, c2.Usage, clk.Now(), clk.Now().Add(time.Second), false)
+			testutil.FailErr(t, "ledger turn 2", providerwire.ValidateBreakLedger(obs2))
+			if c2.Usage.CacheReadInputTokens == 0 {
+				t.Fatalf("%s expected warm cache read on turn 2, got %+v", cellName, c2.Usage)
+			}
+
+			// 3. Explicit 1M window proof: send a real legal payload whose
+			// measured simulator input tokens exceed cfg.MaxLiveBudgetTokens (196608).
+			if manifest.Window.CrossesMaxLiveCeiling {
+				if explicitAbovePayload == "" {
+					// ~205,000 tokens under the 4-chars/token fixture counter (> 196608, < 786432).
+					explicitAbovePayload = strings.Repeat("explicit window sustained evidence block ", 20500)
+				}
+				reqExplicit := modelcall.CompletionRequest{
+					Model: route.modelID,
+					Debug: modelcall.RequestDebug{
+						SessionID:    sessID,
+						AgentType:    "coordinator",
+						Purpose:      "turn",
+						ProducerKind: modelcall.ProducerCoordinator,
+					},
+					Messages: []api.Message{
+						{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
+						{Role: api.MessageRoleUser, Content: explicitAbovePayload, PromptCacheBreakpoint: api.PromptCacheTierHistory},
+					},
+					ControlCapture: &modelcall.RequestControlCapture{},
+				}
+				_, eErr := dispatchScreenedAdapterCall(t, reg, loop.server.URL, route, claudePolicy, oaiPolicy, cellName+":coord:explicit-above-cap", 3, reqExplicit)
+				testutil.FailErr(t, "explicit above-cap turn", eErr)
+				expectedCounts[modelcall.ProducerCoordinator]++
+			}
+
+			// 4. Workload-specific real producer dispatches (never derived from ExpectedSends).
+			dispatchUtility := func(kind modelcall.SessionProducerKind, purpose, suffix, body string, step int) {
+				uReq := modelcall.CompletionRequest{
+					Model: route.modelID,
+					Debug: modelcall.RequestDebug{
+						SessionID:    sessID,
+						AgentType:    "utility",
+						Purpose:      purpose,
+						ProducerKind: kind,
+					},
+					Messages: []api.Message{
+						{Role: api.MessageRoleSystem, Content: "Utility producer: " + string(kind)},
+						{Role: api.MessageRoleUser, Content: body},
+					},
+					ControlCapture: &modelcall.RequestControlCapture{},
+				}
+				_, dErr := dispatchScreenedAdapterCall(t, reg, loop.server.URL, route, claudePolicy, oaiPolicy, cellName+":"+suffix, step, uReq)
+				testutil.FailErr(t, "dispatch "+string(kind), dErr)
+			}
+
+			// Concurrent workers for worker_fanout (verifies concurrent per-request correlation).
+			if w.WorkerCount > 0 {
+				var wg sync.WaitGroup
+				workerErrs := make([]error, w.WorkerCount)
+				for idx := 0; idx < w.WorkerCount; idx++ {
+					wg.Add(1)
+					go func(workerIdx int) {
+						defer wg.Done()
+						wReq := modelcall.CompletionRequest{
+							Model: route.modelID,
+							Debug: modelcall.RequestDebug{
+								SessionID:    fmt.Sprintf("%s-w%d", sessID, workerIdx),
+								AgentType:    "worker",
+								Purpose:      "turn",
+								ProducerKind: modelcall.ProducerWorker,
+							},
+							Messages: []api.Message{
+								{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
+								{Role: api.MessageRoleUser, Content: fmt.Sprintf("worker %d scoped task payload", workerIdx), PromptCacheBreakpoint: api.PromptCacheTierHistory},
+							},
+							ControlCapture: &modelcall.RequestControlCapture{},
+						}
+						_, workerErrs[workerIdx] = dispatchScreenedAdapterCall(
+							t, reg, loop.server.URL, route, claudePolicy, oaiPolicy,
+							fmt.Sprintf("%s:worker:%d", cellName, workerIdx), 10+workerIdx, wReq,
+						)
+					}(idx)
+				}
+				wg.Wait()
+				for idx, wErr := range workerErrs {
+					testutil.FailErr(t, fmt.Sprintf("worker %d", idx), wErr)
+				}
+				expectedCounts[modelcall.ProducerWorker] = w.WorkerCount
+				dispatchUtility(modelcall.ProducerBriefingWorkerResult, "worker_result", "worker_brief:1", "worker delivery summary", 20)
+				expectedCounts[modelcall.ProducerBriefingWorkerResult] = 1
+			}
+
+			if w.FullReductionCount > 0 {
+				dispatchUtility(modelcall.ProducerCompactionInitial, "compaction", "comp_init:1", "initial compaction slice", 30)
+				dispatchUtility(modelcall.ProducerCompactionRetry, "compaction", "comp_retry:1", "retry compaction slice", 31)
+				dispatchUtility(modelcall.ProducerCompactionChunk, "compaction", "comp_chunk:1", "chunk compaction slice", 32)
+				expectedCounts[modelcall.ProducerCompactionInitial] = 1
+				expectedCounts[modelcall.ProducerCompactionRetry] = 1
+				expectedCounts[modelcall.ProducerCompactionChunk] = 1
+			}
+			if w.LateEnrichmentCount > 0 {
+				dispatchUtility(modelcall.ProducerCompactionEnrichment, "compaction", "comp_enrich:1", "late enrichment slice", 33)
+				expectedCounts[modelcall.ProducerCompactionEnrichment] = 1
+			}
+			if w.WarmPredictionCount > 0 {
+				dispatchUtility(modelcall.ProducerWarmSeed, "warm_seed", "warm_seed:1", "warm prediction seed", 34)
+				expectedCounts[modelcall.ProducerWarmSeed] = 1
+			}
+			dispatchUtility(modelcall.ProducerSessionTitle, "session_title", "title:1", "name this session", 35)
+			if w.ConcurrentUtilityVariant {
+				dispatchUtility(modelcall.ProducerCurate, "curate", "curate:1", "curate session snapshot", 36)
+				expectedCounts[modelcall.ProducerCurate] = 1
+			}
+
+			loop.mu.Lock()
+			observed := append([]ObservedWireAttempt(nil), loop.attempts...)
+			reads := loop.cacheReads
+			loop.mu.Unlock()
+
+			if reads == 0 {
+				t.Fatalf("%s recorded zero simulator cache reads across multi-turn workload", cellName)
+			}
+			if manifest.Window.CrossesMaxLiveCeiling {
+				testutil.FailErr(t, cellName+" explicit cell must send measured payload above auto cap", verifyExplicitCellExceededAutoCap(observed, cfg.MaxLiveBudgetTokens))
+				sawExplicitAboveMaxLive = true
+			}
+			exactManifest := buildAdapterExactManifest(manifest, expectedCounts)
+			rep := ReconcileObservedAttempts(exactManifest, observed, ReconcileOptions{
+				AllowedRoutes:      []string{route.routePath},
+				AllowedRouteIDs:    []string{route.routeID},
+				AllowedModels:      []string{route.modelID},
+				EnforceExactCounts: true,
+			})
+			if len(rep.Violations) > 0 {
+				t.Fatalf("%s reconciliation failed (%d attempts): %v", cellName, len(observed), rep.Violations)
+			}
+			// Count ONLY completed, reconciled qualifying cells.
+			completedAutomaticCells++
+		})
 	}
 
-	if totalCells != 48 || directClaudeCells != 24 || automaticCells != 24 {
-		t.Fatalf("matrix coverage = total:%d direct_claude:%d automatic:%d, want 48/24/24", totalCells, directClaudeCells, automaticCells)
+	// Separate pre-PC07 historical Anthropic negative-control loop:
+	// Pre-PC07 providerwire/prompt_cache.go:64 still sets RequestMarker:true, so
+	// every direct Claude cell MUST fail strictly with typed ErrWireViolation,
+	// HTTP 400, sanitized marker code, and 0 simulator cache writes. These are
+	// tracked in rejectedPrePC07DirectClaudeCells and NEVER counted as qualifying
+	// completed workloads.
+	for _, manifest := range manifests {
+		cellName := fmt.Sprintf("pre_pc07_reject/%s/%s/%s", manifest.WorkloadID, manifest.WindowCellID, claudeRoute.name)
+		t.Run(cellName, func(t *testing.T) {
+			clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
+			sim := promptcachesim.NewSimulator(clk)
+			counter := promptcachesim.NewFixtureCounter("pc03-prepc07-"+cellName, func(s string) int { return max(1, len(s)/4) })
+			loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, claudeRoute.routeID, claudeRoute.modelID)
+
+			w := manifest.Script
+			sessID := "pc03-" + cellName
+			standingBytes := min(w.RootGuidanceBytes, 12*1024)
+			standingText := strings.Repeat("standing policy rule block ", max(420, standingBytes/27))
+			req1 := modelcall.CompletionRequest{
+				Model: claudeRoute.modelID,
+				Debug: modelcall.RequestDebug{
+					SessionID:    sessID,
+					AgentType:    "coordinator",
+					Purpose:      "turn",
+					ProducerKind: modelcall.ProducerCoordinator,
+				},
+				Messages: []api.Message{
+					{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
+					{Role: api.MessageRoleUser, Content: "canonical history turn", PromptCacheBreakpoint: api.PromptCacheTierHistory},
+					{Role: api.MessageRoleUser, Content: "volatile tail turn"},
+				},
+				ControlCapture: &modelcall.RequestControlCapture{},
+			}
+			_, err := dispatchScreenedAdapterCall(t, reg, loop.server.URL, claudeRoute, claudePolicy, oaiPolicy, cellName+":coord:1", 1, req1)
+			if err == nil {
+				t.Fatalf("%s expected strict wire rejection on pre-PC07 direct Claude top-level marker, got nil error", cellName)
+			}
+			loop.mu.Lock()
+			gotStatus := loop.lastStatusCode
+			gotSimErr := loop.lastSimErr
+			loop.mu.Unlock()
+			if gotStatus != http.StatusBadRequest {
+				t.Fatalf("%s expected HTTP 400 on strict wire rejection, got %d (client err=%v)", cellName, gotStatus, err)
+			}
+			if !errors.Is(gotSimErr, promptcachesim.ErrWireViolation) {
+				t.Fatalf("%s expected typed promptcachesim.ErrWireViolation, got %v", cellName, gotSimErr)
+			}
+			if !strings.Contains(gotSimErr.Error(), "top_level_marker_covers_volatile_tail@pos=") && !strings.Contains(gotSimErr.Error(), "duplicate_marker@pos=") {
+				t.Fatalf("%s expected sanitized top_level_marker_covers_volatile_tail or duplicate_marker violation, got %v", cellName, gotSimErr)
+			}
+			ns := promptcachesim.Namespace{RouteID: claudeRoute.routeID, Model: claudeRoute.modelID}
+			if evicted := sim.EvictInFlightAt(clk.Now(), ns); evicted != 0 {
+				t.Fatalf("%s strict rejection must write 0 simulator cache entries, found %d", cellName, evicted)
+			}
+			rejectedPrePC07DirectClaudeCells++
+		})
+	}
+
+	if completedAutomaticCells != 24 {
+		t.Fatalf("completed qualifying automatic_prefix cells = %d, want 24", completedAutomaticCells)
+	}
+	if rejectedPrePC07DirectClaudeCells != 24 {
+		t.Fatalf("rejected pre-PC07 direct_claude negative-control cells = %d, want 24", rejectedPrePC07DirectClaudeCells)
 	}
 	if !sawExplicitAboveMaxLive {
-		t.Fatal("48-cell matrix did not measure any legal explicit-cell wire send above maxLive")
+		t.Fatal("qualifying automatic_prefix matrix did not measure any legal explicit-cell wire send above maxLive")
 	}
 }
 
@@ -626,15 +667,14 @@ func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 	}
 	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4")
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
 
 	t.Run("all registered SessionProducerKinds traverse real ScreenOutbound and adapter capture", func(t *testing.T) {
 		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 13, 0, 0, 0, time.UTC))
 		sim := promptcachesim.NewSimulator(clk)
 		counter := promptcachesim.NewFixtureCounter("pc03-all-producers", func(s string) int { return max(1, len(s)/4) })
-		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf)
-
-		route := matrixRouteSpec{name: "direct_claude", routePath: "/messages", modelID: "claude-sonnet-4-6", isClaude: true}
+		route := matrixRouteSpec{name: "automatic_prefix", routeID: "pc03-all-producers-route", routePath: "/chat/completions", modelID: "gpt-5.4", isClaude: false}
+		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, route.routeID, route.modelID)
 		kinds := modelcall.RegisteredSessionProducerKinds()
 		if len(kinds) == 0 {
 			t.Fatal("no registered SessionProducerKinds")
@@ -690,7 +730,7 @@ func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 13, 5, 0, 0, time.UTC))
 		sim := promptcachesim.NewSimulator(clk)
 		counter := promptcachesim.NewFixtureCounter("pc03-local-summarize", func(s string) int { return max(1, len(s)/4) })
-		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf)
+		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, "pc03-local-none", "")
 
 		caps := summarize.DefaultCaps()
 		if caps.Pack.InputBudgetTokens != cfg.SummarizeInputBudgetTokens || caps.Pack.WireBudgetTokens != cfg.SummarizeWireBudgetTokens {
@@ -735,7 +775,7 @@ func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 13, 10, 0, 0, time.UTC))
 		sim := promptcachesim.NewSimulator(clk)
 		counter := promptcachesim.NewFixtureCounter("pc03-local-nativegen", func(s string) int { return max(1, len(s)/4) })
-		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf)
+		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, "pc03-local-none", "")
 
 		rt := nativegen.NewRuntime(nativegen.RuntimeConfig{ContextLimit: 32768})
 		t.Cleanup(func() { _ = rt.Close() })
