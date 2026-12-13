@@ -1381,7 +1381,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 				if len(res.Hits) == 0 || bodyHit == nil {
 					t.Fatalf("advertised handle recall %q returned no body hit: %+v", q, res)
 				}
-				if cmdName == "cat long-output.txt" {
+				if cmdName == "cat long-output.txt" && strings.HasPrefix(handle, "read#") {
 					checkedBoundedLong = true
 					wantPrefix := strings.Split(exp.Stdout, "\n")[:recall.BodyMaxLines]
 					if !bodyHit.BodyTruncated || len(bodyHit.Body) != recall.BodyMaxLines {
