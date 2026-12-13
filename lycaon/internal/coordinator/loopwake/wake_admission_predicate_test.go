@@ -9,8 +9,17 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerstate"
 )
+
+func waitForRetryQuiescent(t *testing.T, ctx context.Context, h *wholeSetHarness) {
+	t.Helper()
+	testutil.WaitFor(t, "retry callback and async turns quiescent", func() bool {
+		return !h.loop.Nudges.HasPendingLoopWakes(h.sessionID) && !h.loop.Turns.Busy()
+	})
+	h.loop.Turns.WaitForAsyncTurns(ctx)
+}
 
 func runningWorkerReading(projectID, sessID string, decision, prereq bool) workeroutcomes.ParentReading {
 	r := workeroutcomes.ParentReading{
@@ -193,17 +202,13 @@ func TestWakeAdmissionPredicate_IntermittentFinalRecheckFailureBoundsRecoveryWit
 		t.Fatalf("read recovery did not exhaust within 3s (reads=%d finalFailures=%d prompts=%d)", rc, finalRecheckFailures.Load(), h.promptCount.Load())
 	}
 
-	// Verify quiescence and no extra scheduling via the async drain barrier and
-	// timer/queue state directly (no sleep, before any manual cleanup).
-	h.loop.Turns.WaitForAsyncTurns(ctx)
+	// Synchronize with retry callback completion (inFlight--) and async turns.
+	waitForRetryQuiescent(t, ctx, h)
 	if h.loop.Nudges.readRetryArmed(h.sessionID) {
 		t.Fatal("read retry timer remained armed after exhaustion")
 	}
 	if h.loop.Nudges.sessionPendingQueue(h.sessionID).hasDeferred() {
 		t.Fatal("deferred wake remained queued after read recovery exhaustion")
-	}
-	if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
-		t.Fatal("HasPendingLoopWakes remained true after read recovery exhaustion")
 	}
 	if got := h.promptCount.Load(); got != 0 {
 		t.Fatalf("prompts during failed final recheck = %d, want 0", got)
@@ -257,12 +262,9 @@ func TestWakeAdmissionPredicate_TwoSiblingsInSameRetryBatchExhaustOnceWithoutStr
 		t.Fatal("two-sibling retry batch did not exhaust within 3s")
 	}
 
-	h.loop.Turns.WaitForAsyncTurns(ctx)
+	waitForRetryQuiescent(t, ctx, h)
 	if h.loop.Nudges.readRetryArmed(h.sessionID) {
 		t.Fatal("read retry timer remained armed after exhaustion")
-	}
-	if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
-		t.Fatal("HasPendingLoopWakes remained true after two-sibling exhaustion")
 	}
 	if got := exhausted.Load(); got != 1 {
 		t.Fatalf("OnReadRecoveryExhausted calls = %d, want 1", got)
@@ -361,9 +363,9 @@ func TestWakeAdmissionPredicate_LaterIndependentWakeRecoversWithoutInterveningPr
 	case <-time.After(3 * time.Second):
 		t.Fatal("episode 1 did not exhaust within 3s")
 	}
-	h.loop.Turns.WaitForAsyncTurns(ctx)
-	if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
-		t.Fatal("episode 1 left stranded pending wakes")
+	waitForRetryQuiescent(t, ctx, h)
+	if got := h.promptCount.Load(); got != 0 {
+		t.Fatalf("episode 1 prompts = %d, want 0", got)
 	}
 
 	// Episode 2: with NO intervening successful prompt, a later independent wake hits
@@ -476,5 +478,70 @@ func TestWakeAdmissionPredicate_TwoSiblingsRecoverOnLastRetryAndStayVisibleDurin
 	}
 	if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
 		t.Fatal("HasPendingLoopWakes remained true after both siblings recovered")
+	}
+}
+
+func TestWakeAdmissionPredicate_FreshWakeDuringBlockedExhaustionNotificationRecovers(t *testing.T) {
+	ctx := t.Context()
+	h := newWholeSetHarness(t, "sess-admit-blocked-notify")
+	h.loop.Nudges.retryBaseDelay = 10 * time.Millisecond
+	h.loop.Nudges.maxReadRetryAttempts = 2
+
+	var exhausted atomic.Int32
+	exhaustEntered := make(chan struct{})
+	releaseExhaust := make(chan struct{})
+	var enterOnce atomic.Bool
+	deps := h.loop.Nudges.loopDeps()
+	deps.OnReadRecoveryExhausted = func(_ context.Context, _ string, _ error) {
+		exhausted.Add(1)
+		if enterOnce.CompareAndSwap(false, true) {
+			close(exhaustEntered)
+			<-releaseExhaust
+		}
+	}
+	h.loop.Nudges.setDeps(deps)
+
+	// Episode 1 has two siblings that fail persistently until sibling 1 triggers
+	// OnReadRecoveryExhausted (blocked on exhaustEntered while st.inFlight > 0).
+	h.setReading(workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, errors.New("episode 1 persistent"))
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+
+	select {
+	case <-exhaustEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("did not enter OnReadRecoveryExhausted within 3s")
+	}
+
+	// While OnReadRecoveryExhausted is blocked (st.inFlight > 0), submit a fresh
+	// independent wake that hits 1 transient failure, then let storage recover.
+	var ep2FirstFail atomic.Bool
+	h.mu.Lock()
+	h.onRead = func(_ int) {
+		if ep2FirstFail.Load() {
+			h.setReading(workeroutcomes.ParentReading{
+				ProjectID:            h.projectID,
+				CoordinatorSessionID: h.sessionID,
+				Known:                true,
+				Generation:           3,
+			}, nil)
+		}
+	}
+	h.mu.Unlock()
+
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+	ep2FirstFail.Store(true)
+	close(releaseExhaust)
+
+	testutil.WaitFor(t, "fresh wake recovered after blocked exhaustion notification", func() bool {
+		return h.promptCount.Load() == 1 && !h.loop.Nudges.HasPendingLoopWakes(h.sessionID)
+	})
+	h.loop.Turns.WaitForAsyncTurns(ctx)
+
+	if got := exhausted.Load(); got != 1 {
+		t.Fatalf("OnReadRecoveryExhausted calls = %d, want 1", got)
+	}
+	if got := h.promptCount.Load(); got != 1 {
+		t.Fatalf("recovered prompt count = %d, want 1", got)
 	}
 }

@@ -631,7 +631,7 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 	}
 	maxAttempts := l.effectiveMaxReadRetryAttempts()
 	if d.retryEpisode == 0 {
-		if st.episode == 0 || (st.episode == st.exhaustedEpisode && !st.armed && len(st.pending) == 0 && st.inFlight == 0) {
+		if st.episode == 0 || (st.episode == st.exhaustedEpisode && !st.armed && len(st.pending) == 0) {
 			st.episode++
 			st.attempt = 0
 			st.lastErr = causeErr
