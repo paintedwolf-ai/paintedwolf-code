@@ -467,6 +467,7 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 	}
 	if l.Nudges != nil {
 		l.Nudges.resetSettlementContinuations(sessionID)
+		l.Nudges.resetReadRetryAttempts(sessionID)
 	}
 	return UserTurnSettled
 }
@@ -581,6 +582,7 @@ func (l *Waits) installIdleAfterHostSleep(
 	}
 	if l.Nudges != nil {
 		l.Nudges.resetSettlementContinuations(sessionID)
+		l.Nudges.resetReadRetryAttempts(sessionID)
 	}
 	return UserTurnSettled
 }

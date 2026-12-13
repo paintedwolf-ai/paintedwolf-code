@@ -212,10 +212,10 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	// A wake about a running worker is actionable while its job runs.
 	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.AboutRunningWorker(wake)
 	if !perJobWake {
-		if proj, _, readErr := l.Cycles.WholeSetWait(ctx, sessionID, completingJobID); readErr != nil || !proj.Known {
+		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, completingJobID); readErr != nil {
 			l.deferForReadRetry(ctx, sessionID, pending, readErr)
 			return
-		} else if !proj.Satisfied && proj.InterruptReason != workeroutcomes.WaitInterruptDecision && proj.InterruptReason != workeroutcomes.WaitInterruptPrerequisiteAction {
+		} else if !admissible {
 			l.deferNudge(ctx, sessionID, pending)
 			return
 		}
@@ -224,10 +224,10 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	state, reason, _ := l.Admission.decision(ctx, sessionID)
 	busy := state == api.WakeStateDeferred
 	if !perJobWake {
-		if proj, _, readErr := l.Cycles.WholeSetWait(ctx, sessionID, ""); readErr != nil || !proj.Known {
+		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); readErr != nil {
 			l.deferForReadRetry(ctx, sessionID, pending, readErr)
 			return
-		} else if !proj.Satisfied && proj.InterruptReason != workeroutcomes.WaitInterruptDecision && proj.InterruptReason != workeroutcomes.WaitInterruptPrerequisiteAction {
+		} else if !admissible {
 			l.deferNudge(ctx, sessionID, pending)
 			return
 		}
@@ -523,9 +523,12 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 		if _, ready := l.Deliveries.waitWinner(sessionID); ready {
 			return
 		}
-		// Worker-cycle deferrals are reconsidered only after outcome acknowledgement.
-		if proj, _, err := l.Cycles.WholeSetWait(ctx, sessionID, ""); err == nil && proj.Known && (proj.Satisfied || proj.InterruptReason == workeroutcomes.WaitInterruptDecision || proj.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction) {
-			l.flushDeferredNudges(ctx, sessionID)
+		// Worker-cycle deferrals are reconsidered only after outcome acknowledgement,
+		// unless a bounded read-retry backoff timer is currently armed.
+		if !l.readRetryArmed(sessionID) {
+			if admissible, err := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); err == nil && admissible {
+				l.flushDeferredNudges(ctx, sessionID)
+			}
 		}
 		q := l.sessionPendingQueue(sessionID)
 		pending, ok := q.pop()
@@ -580,12 +583,13 @@ const (
 )
 
 type completionRetryState struct {
-	mu      sync.Mutex
-	timer   *time.Timer
-	armed   bool
-	attempt int
-	stopped bool
-	lastErr error
+	mu        sync.Mutex
+	timer     *time.Timer
+	armed     bool
+	exhausted bool
+	attempt   int
+	stopped   bool
+	lastErr   error
 }
 
 // deferForReadRetry preserves a worker-completion wake after a transient
@@ -618,15 +622,19 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, causeE
 	if causeErr != nil {
 		st.lastErr = causeErr
 	}
-	if st.stopped || st.armed {
+	if st.stopped || st.armed || st.exhausted {
 		st.mu.Unlock()
 		return
 	}
 	maxAttempts := l.effectiveMaxReadRetryAttempts()
 	if st.attempt >= maxAttempts {
+		st.exhausted = true
 		lastErr := st.lastErr
 		attempts := st.attempt
 		st.mu.Unlock()
+		for _, d := range l.sessionPendingQueue(sessionID).drainDeferred() {
+			d.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
+		}
 		slog.WarnContext(retryCtx, "worker state read recovery exhausted; surfacing recoverable host failure",
 			"component", loopLogComponent,
 			"session_id", sessionID,
@@ -667,15 +675,40 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, causeE
 		}
 		l.flushDeferredNudges(retryCtx, sessionID)
 		l.schedulePendingDrain(retryCtx, sessionID, false)
-		if !l.sessionPendingQueue(sessionID).hasDeferred() {
-			st.mu.Lock()
-			if !st.armed {
-				st.attempt = 0
-				st.lastErr = nil
-			}
-			st.mu.Unlock()
-		}
 	})
+	st.mu.Unlock()
+}
+
+func (l *Nudges) readRetryArmed(sessionID string) bool {
+	if l == nil {
+		return false
+	}
+	val, ok := l.retryTimers.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return false
+	}
+	st := val.(*completionRetryState)
+	st.mu.Lock()
+	armed := st.armed
+	st.mu.Unlock()
+	return armed
+}
+
+func (l *Nudges) resetReadRetryAttempts(sessionID string) {
+	if l == nil {
+		return
+	}
+	val, ok := l.retryTimers.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return
+	}
+	st := val.(*completionRetryState)
+	st.mu.Lock()
+	if !st.armed {
+		st.attempt = 0
+		st.exhausted = false
+		st.lastErr = nil
+	}
 	st.mu.Unlock()
 }
 
@@ -709,11 +742,7 @@ func (l *Nudges) flushDeferredWhenWorkerCycleIdle(ctx context.Context, sessionID
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	proj, _, err := l.Cycles.WholeSetWait(ctx, sessionID, completingJobID)
-	if err != nil || !proj.Known {
-		return
-	}
-	if !proj.Satisfied && proj.InterruptReason != workeroutcomes.WaitInterruptDecision && proj.InterruptReason != workeroutcomes.WaitInterruptPrerequisiteAction {
+	if admissible, err := l.Cycles.wakeAdmissionState(ctx, sessionID, completingJobID); err != nil || !admissible {
 		return
 	}
 	l.flushDeferredNudges(ctx, sessionID)
