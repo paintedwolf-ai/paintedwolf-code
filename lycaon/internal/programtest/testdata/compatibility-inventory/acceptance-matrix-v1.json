@@ -160,7 +160,12 @@
         "A13-clipboard-denied",
         "oracle-fzf-pty-bind-select-all",
         "oracle-fzf-pty-bind-change-query",
-        "oracle-fzf-pty-bind-abort"
+        "oracle-fzf-pty-bind-abort",
+        "oracle-fzf-pty-bind-transform-query",
+        "oracle-fzf-pty-bind-transform",
+        "oracle-fzf-pty-bind-reload-sync",
+        "oracle-fzf-pty-bind-trigger",
+        "oracle-fzf-pty-bind-execute-silent"
       ]
     },
     {

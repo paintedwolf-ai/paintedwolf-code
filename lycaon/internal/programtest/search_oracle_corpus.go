@@ -361,6 +361,7 @@ type UpstreamOracleCase struct {
 	ID            string   `json:"id"`
 	Gate          string   `json:"gate"`
 	Source        string   `json:"source"`
+	ExerciseKind  string   `json:"exercise_kind,omitempty"`
 	Command       string   `json:"command"`
 	Argv          []string `json:"argv"`
 	PtyKeysHex    string   `json:"pty_keys_hex,omitempty"`
@@ -565,18 +566,40 @@ func ValidateInventoryCoverage(fzf FzfInventory, rt ReadtagsInventory, oracles U
 			return fmt.Errorf("fzf:%s oracle %s argv %v does not exercise any spelling in %v", f.Canonical, o.ID, o.Argv, f.Spellings)
 		}
 	}
-	if len(fzf.Actions) < 80 {
-		return fmt.Errorf("expected complete fzf action inventory, got %d", len(fzf.Actions))
+	if len(fzf.Actions) < 168 {
+		return fmt.Errorf("expected complete fzf action inventory (parseSingleActionList + isExecuteAction), got %d", len(fzf.Actions))
 	}
+	actionSpellings := make(map[string]struct{}, 180)
 	for _, act := range fzf.Actions {
 		o, ok := oracleByID[act.FixtureID]
 		if !ok {
 			return fmt.Errorf("fzf-action:%s must reference a pinned upstream oracle, got %q", act.Canonical, act.FixtureID)
 		}
-		joined := strings.Join(o.Argv, " ")
-		if !strings.Contains(joined, act.Canonical) {
-			return fmt.Errorf("fzf-action:%s oracle %s argv %v does not exercise action %q", act.Canonical, o.ID, o.Argv, act.Canonical)
+		if o.ExerciseKind != "parse_only" {
+			return fmt.Errorf("fzf-action:%s oracle %s must be labeled exercise_kind=parse_only, got %q", act.Canonical, o.ID, o.ExerciseKind)
 		}
+		joined := strings.Join(o.Argv, " ")
+		for _, sp := range act.Spellings {
+			actionSpellings[sp] = struct{}{}
+			if !strings.Contains(joined, sp) {
+				return fmt.Errorf("fzf-action:%s oracle %s argv %v does not exercise spelling %q", act.Canonical, o.ID, o.Argv, sp)
+			}
+		}
+	}
+	if len(actionSpellings) != 176 {
+		return fmt.Errorf("expected 176 total fzf action spellings across parseSingleActionList and isExecuteAction, got %d", len(actionSpellings))
+	}
+	ptyInteractiveCount := 0
+	for _, o := range oracles.Oracles {
+		if o.ExerciseKind == "pty_interactive" {
+			if o.PtyKeysHex == "" {
+				return fmt.Errorf("pty_interactive oracle %s missing pty_keys_hex", o.ID)
+			}
+			ptyInteractiveCount++
+		}
+	}
+	if ptyInteractiveCount < 10 {
+		return fmt.Errorf("expected at least 10 pty_interactive fzf oracles, got %d", ptyInteractiveCount)
 	}
 	for _, p := range fzf.HostPolicyDifferences {
 		if err := requireAuthority("fzf-policy:"+p.ID+":allowed", p.AllowedFixture, "admit"); err != nil {
