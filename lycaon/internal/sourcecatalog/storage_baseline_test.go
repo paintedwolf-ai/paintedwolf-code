@@ -185,21 +185,23 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 		}
 	}
 
-	// Incremental update measurement: mutate one file and notify the catalog.
-	incTarget := filepath.Join(rootDir, "d0000", "half_f000000.go")
-	testutil.FailErr(t, "mutate file for incremental build", os.WriteFile(incTarget, []byte("package d0000\n\nfunc Sym000000() int { return 999 }\n"), 0o644))
+	// Incremental update measurement: add one file and notify the catalog with structural path.
+	incTarget := filepath.Join(rootDir, "d0000", "inc_added.go")
+	testutil.FailErr(t, "add file for incremental build", os.WriteFile(incTarget, []byte("package d0000\n\nfunc IncAdded() int { return 999 }\n"), 0o644))
 	incFullBefore := workcount.For("catalog_walks_full").Count(root.ID)
 	incCPUBefore := cpuTimeSeconds()
 	incStart := time.Now()
-	catalog.InvalidateRootChange(rootDir, []string{"d0000/half_f000000.go"}, repochange.StructuralPathSet{})
+	catalog.InvalidateRootChange(rootDir, []string{"d0000/inc_added.go"}, repochange.StructuralPathSet{Paths: []string{"d0000/inc_added.go"}})
 	var incReader *IndexReader
 	var incStatus TreeStatus
+	incAdvanced := false
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
 		incReader, incStatus, err = catalog.Trees.OpenIndex(t.Context(), "is01-baseline", root, 200*time.Millisecond)
 		testutil.FailErr(t, "reopen after incremental change", err)
 		if incReader != nil {
 			_ = incReader.Close()
 			if incStatus.Complete && incStatus.Revision > status.Revision {
+				incAdvanced = true
 				break
 			}
 		}
@@ -208,6 +210,12 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	incDur := time.Since(incStart)
 	incCPU := cpuTimeSeconds() - incCPUBefore
 	incFullDelta := workcount.For("catalog_walks_full").Count(root.ID) - incFullBefore
+	if !incAdvanced {
+		t.Fatalf("incremental update did not advance revision from %d", status.Revision)
+	}
+	if incFullDelta != 0 {
+		t.Fatalf("expected 0 full walks on named incremental change, got %d", incFullDelta)
+	}
 
 	// Checkpoint and measure final DB bytes separately from peak WAL.
 	preInfo, err := os.Stat(store.file)

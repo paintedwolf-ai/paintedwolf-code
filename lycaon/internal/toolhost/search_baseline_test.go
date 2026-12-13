@@ -317,25 +317,40 @@ func BenchmarkIS01CommandSearchBaseline(b *testing.B) {
 			b.Logf("fixture=%s files=%d half=%d", manifest.FixtureSHA256[:12], manifest.Files, wantHalf)
 			for _, s := range shapes {
 				b.Run(s.name, func(b *testing.B) {
+					// Verify exact full-stream count before the timed loop (handles shapes
+					// whose full stdout exceeds the inline ProgramOutcome projection cap).
+					countRaw := f.run(b, s.program+" | wc -l")
+					var countOut command.ProgramOutcome
+					testutil.FailErr(b, "unmarshal count "+s.name, json.Unmarshal([]byte(countRaw), &countOut))
+					var gotCount int
+					if _, err := fmt.Sscanf(strings.TrimSpace(countOut.Stdout), "%d", &gotCount); err != nil {
+						b.Fatalf("%s: parse wc -l output %q: %v", s.name, countOut.Stdout, err)
+					}
+					if gotCount != s.wantLines {
+						b.Fatalf("%s: full stream line count=%d, want %d", s.name, gotCount, s.wantLines)
+					}
+
 					verify := func(raw string) string {
 						var out command.ProgramOutcome
 						testutil.FailErr(b, "unmarshal "+s.name, json.Unmarshal([]byte(raw), &out))
 						if out.Status != 0 {
 							b.Fatalf("%s: status=%d stderr=%q", s.name, out.Status, out.Stderr)
 						}
-						trimmed := strings.TrimSpace(out.Stdout)
-						gotLines := 0
-						if trimmed != "" {
-							gotLines = len(strings.Split(trimmed, "\n"))
-						}
-						if gotLines != s.wantLines {
-							b.Fatalf("%s: line count=%d, want %d", s.name, gotLines, s.wantLines)
+						if !out.Truncated {
+							trimmed := strings.TrimSpace(out.Stdout)
+							gotLines := 0
+							if trimmed != "" {
+								gotLines = len(strings.Split(trimmed, "\n"))
+							}
+							if gotLines != s.wantLines {
+								b.Fatalf("%s: inline line count=%d, want %d", s.name, gotLines, s.wantLines)
+							}
 						}
 						sum := sha256.Sum256([]byte(out.Stdout))
 						return hex.EncodeToString(sum[:8])
 					}
 					digest := verify(f.run(b, s.program))
-					b.Logf("shape=%s lines=%d stdout_sha256_prefix=%s", s.name, s.wantLines, digest)
+					b.Logf("shape=%s lines=%d stdout_sha256_prefix=%s", s.name, gotCount, digest)
 					b.ReportAllocs()
 					b.ResetTimer()
 					for b.Loop() {
