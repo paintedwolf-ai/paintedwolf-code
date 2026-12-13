@@ -361,8 +361,26 @@ func checkInstalledAuthorityRefusals(t *testing.T, ctx context.Context, rt execu
 	wsDir := t.TempDir()
 	testutil.FailErr(t, "mkdir .git/hooks", os.MkdirAll(filepath.Join(wsDir, ".git", "hooks"), 0o755))
 	testutil.FailErr(t, "write .git/config", os.WriteFile(filepath.Join(wsDir, ".git", "config"), []byte("[core]\n"), 0o644))
+	testutil.FailErr(t, "write readable.txt", os.WriteFile(filepath.Join(wsDir, "readable.txt"), []byte("ok-root\n"), 0o644))
+	subDir := filepath.Join(wsDir, "sub")
+	testutil.FailErr(t, "mkdir sub", os.MkdirAll(subDir, 0o755))
+	testutil.FailErr(t, "write sub/child.txt", os.WriteFile(filepath.Join(subDir, "child.txt"), []byte("ok-sub\n"), 0o644))
 
-	// 4a. Restricted worker (worker_readonly) on broader surface (implement_investigate) stays restricted.
+	// 4a. Restricted worker (worker_readonly) on broader surface (implement_investigate)
+	// can still enter root and subdirectory cwds and read, while writes remain stopped.
+	roReadRoot := runInstalledPython(t, ctx, rt, map[string]any{
+		"code": `import os; print(os.getcwd() + "|" + open("readable.txt").read().strip())`,
+	}, workspaceTC("sess-worker-ro-read-root", "worker_readonly", "implement_investigate", wsDir))
+	if !roReadRoot.CleanCompletion || strings.TrimSpace(roReadRoot.Stdout) != filepath.ToSlash(wsDir)+"|ok-root" {
+		t.Fatalf("worker_readonly root read = %+v, want %q", roReadRoot, filepath.ToSlash(wsDir)+"|ok-root")
+	}
+	roReadSub := runInstalledPython(t, ctx, rt, map[string]any{
+		"code": `import os; print(os.getcwd() + "|" + open("child.txt").read().strip())`,
+		"cwd":  "sub",
+	}, workspaceTC("sess-worker-ro-read-sub", "worker_readonly", "implement_investigate", wsDir))
+	if !roReadSub.CleanCompletion || strings.TrimSpace(roReadSub.Stdout) != filepath.ToSlash(subDir)+"|ok-sub" {
+		t.Fatalf("worker_readonly sub read = %+v, want %q", roReadSub, filepath.ToSlash(subDir)+"|ok-sub")
+	}
 	roResp := runInstalledPython(t, ctx, rt, map[string]any{
 		"code": `open("worker_ro.txt", "w").write("nope")`,
 	}, workspaceTC("sess-worker-ro", "worker_readonly", "implement_investigate", wsDir))
@@ -373,15 +391,41 @@ func checkInstalledAuthorityRefusals(t *testing.T, ctx context.Context, rt execu
 		t.Fatalf("worker_ro.txt must not exist, err=%v", err)
 	}
 
-	// 4b. Failed / unresolved profile lookup on broader surface fails closed (never widens to pyEffectAll).
+	// 4b. Failed / unresolved profile lookup on broader surface fails closed before user
+	// code runs (never widens to pyEffectAll) for both write and read-only payloads at root and subdir.
 	unkResp := runInstalledPython(t, ctx, rt, map[string]any{
-		"code": `open("unknown_profile.txt", "w").write("nope")`,
+		"code": `print("SHOULD_NOT_RUN"); open("unknown_profile.txt", "w").write("nope")`,
 	}, workspaceTC("sess-unknown-prof", "nonexistent_profile_xyz", "implement_investigate", wsDir))
 	if unkResp.CleanCompletion || unkResp.Stop == nil || unkResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
 		t.Fatalf("unresolved profile on implement_investigate = %+v, want COMMAND_EFFECT_NOT_ALLOWED", unkResp)
 	}
+	if strings.Contains(unkResp.Stdout, "SHOULD_NOT_RUN") {
+		t.Fatalf("unresolved profile ran user code: stdout=%q", unkResp.Stdout)
+	}
 	if _, err := os.Stat(filepath.Join(wsDir, "unknown_profile.txt")); !os.IsNotExist(err) {
 		t.Fatalf("unknown_profile.txt must not exist, err=%v", err)
+	}
+	for _, tcCase := range []struct {
+		name string
+		cwd  string
+		file string
+	}{
+		{"root", "", "readable.txt"},
+		{"sub", "sub", "child.txt"},
+	} {
+		args := map[string]any{
+			"code": `print("SHOULD_NOT_RUN"); print(open("` + tcCase.file + `").read())`,
+		}
+		if tcCase.cwd != "" {
+			args["cwd"] = tcCase.cwd
+		}
+		roUnk := runInstalledPython(t, ctx, rt, args, workspaceTC("sess-unknown-ro-"+tcCase.name, "nonexistent_profile_xyz", "implement_investigate", wsDir))
+		if roUnk.CleanCompletion || roUnk.Stop == nil || roUnk.Stop.Code != pythonruntime.StopEffectNotAllowed {
+			t.Fatalf("unresolved profile read-only (%s) = %+v, want COMMAND_EFFECT_NOT_ALLOWED", tcCase.name, roUnk)
+		}
+		if strings.Contains(roUnk.Stdout, "SHOULD_NOT_RUN") {
+			t.Fatalf("unresolved profile read-only (%s) ran user code: stdout=%q", tcCase.name, roUnk.Stdout)
+		}
 	}
 
 	// 4c. Protected paths (.git/hooks/pre-commit and .git/config) blocked even for implement profile.

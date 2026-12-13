@@ -353,7 +353,7 @@ func buildPortablePythonRequest(
 	readOnly bool,
 ) (portablepython.ToolRequest, projectpaths.PythonLayout) {
 	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
-	allowedEffects := resolvePythonAllowedEffects(ctx, boundary, tc)
+	allowedEffects, unresolvedProfile := resolvePythonAllowedEffects(ctx, boundary, tc)
 	source := toolcontract.PythonSource{
 		Worker: tc.Identity.WorkerJobID != "", OnBranch: tc.Source.WorkerBranchRoot != "", ReadOnly: readOnly || tc.Source.ReadOnly,
 	}
@@ -389,7 +389,7 @@ func buildPortablePythonRequest(
 		InitiatingTool:     initiatingTool,
 		ReadOnly:           readOnly,
 		AllowedEffects:     runnerEffects,
-		Policy:             buildPythonSessionPolicy(tc, readOnly),
+		Policy:             buildPythonSessionPolicy(tc, readOnly, unresolvedProfile),
 		Roots:              roots,
 		RootSpecs:          rootSpecs,
 		TempLayout: portablepython.TempLayoutConfig{
@@ -402,7 +402,7 @@ func buildPortablePythonRequest(
 	}, layout
 }
 
-func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmission.PolicyEvaluator {
+func buildPythonSessionPolicy(tc tools.ToolContext, readOnly, unresolvedProfile bool) pythonadmission.PolicyEvaluator {
 	return func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 		switch op.Family {
 		case pythonruntime.EffectPreviewListener:
@@ -424,6 +424,16 @@ func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmissi
 				Condition: pythonadmission.ConditionEffectDenied,
 				Reason:    fmt.Sprintf("%s not permitted by default python session policy", op.Family),
 			}
+
+		case pythonruntime.EffectFilesystemMetadata, pythonruntime.EffectFilesystemRead, pythonruntime.EffectFilesystemWrite:
+			if unresolvedProfile && op.Target.Namespace == pythonruntime.NamespaceWorkspace {
+				return pythonadmission.PolicyDecision{
+					Kind:      pythonruntime.DecisionStop,
+					Condition: pythonadmission.ConditionEffectDenied,
+					Reason:    fmt.Sprintf("workspace operation blocked: unresolved profile %q", tc.ProfileID()),
+				}
+			}
+			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 
 		default:
 			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
@@ -456,11 +466,12 @@ var (
 // from the active profile (via sandbox.Boundary) and turn surface (via
 // surfacecatalog.RestrictCommandEffects). The shared request policy applies
 // the invocation workspace and root mode to these effects.
-func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext) toolcontract.CommandEffects {
+func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext) (toolcontract.CommandEffects, bool) {
 	hasProfile := boundary != nil
 	hasSurface := tc.Turn.TurnSurfaceID != ""
 	hasProfileOrSurface := hasProfile || hasSurface
 	var allowed toolcontract.CommandEffects
+	unresolvedProfile := false
 	if hasProfile {
 		if profileEffects, err := boundary.CommandEffects(ctx, tc.ProfileID()); err == nil {
 			allowed = profileEffects
@@ -468,6 +479,7 @@ func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary
 			// Fail closed: an unresolved required profile MUST NEVER widen
 			// effective permissions to pyEffectAll even when a surface is present.
 			allowed = pyEffectReadOnly
+			unresolvedProfile = true
 		}
 	} else if hasSurface {
 		// No profile configured, but a surface was explicitly named: start
@@ -484,9 +496,9 @@ func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary
 	}
 
 	if !hasProfileOrSurface {
-		return pyEffectMutation
+		return pyEffectMutation, false
 	}
-	return allowed
+	return allowed, unresolvedProfile
 }
 
 // formTools are callable tools that run through their native command form.

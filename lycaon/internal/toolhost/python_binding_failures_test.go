@@ -14,11 +14,15 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
@@ -118,5 +122,74 @@ func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 		if state != step.state || certainty != step.certainty || stop != step.stop {
 			t.Fatalf("durable %s state=%s certainty=%s stop=%s", step.name, state, certainty, stop)
 		}
+	}
+}
+
+func TestPythonUnresolvedRequiredProfileStopsWorkspaceMetadata(t *testing.T) {
+	f := newComposedProgramFixture(t)
+	ctx := t.Context()
+
+	// Nil boundary must not mark an unresolved profile.
+	nilEffects, nilUnresolved := resolvePythonAllowedEffects(ctx, nil, tools.ToolContext{
+		Identity: tools.InvocationIdentity{Agent: "nonexistent_profile_xyz"},
+	})
+	if nilUnresolved || !nilEffects.Allows(toolcontract.CommandMutation) {
+		t.Fatalf("nil boundary = (%v, %v), want (mutation allowed, unresolved=false)", nilEffects, nilUnresolved)
+	}
+
+	// Valid restricted profile resolves cleanly without unresolvedProfile stop.
+	roTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{Agent: "worker_readonly", SessionID: "sess-ro"},
+		Turn:     tools.InvocationTurn{TurnSurfaceID: "implement_investigate"},
+	}
+	roEffects, roUnresolved := resolvePythonAllowedEffects(ctx, f.Boundary, roTC)
+	if roUnresolved || roEffects.Allows(toolcontract.CommandMutation) {
+		t.Fatalf("worker_readonly = (%v, %v), want (no mutation, unresolved=false)", roEffects, roUnresolved)
+	}
+	roPolicy := buildPythonSessionPolicy(roTC, false, roUnresolved)
+	if dec := roPolicy(ctx, pythonruntime.ReachedOperation{
+		Family:    pythonruntime.EffectFilesystemMetadata,
+		Operation: "stat",
+		Target:    pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RelPath: ""},
+	}); dec.Kind != pythonruntime.DecisionAllow {
+		t.Fatalf("valid restricted profile root metadata = %+v, want DecisionAllow", dec)
+	}
+
+	// Unresolved required profile keeps read-only fallback and stops workspace metadata/read/write.
+	unkTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{Agent: "nonexistent_profile_xyz", SessionID: "sess-unk"},
+		Turn:     tools.InvocationTurn{TurnSurfaceID: "implement_investigate"},
+	}
+	unkEffects, unkUnresolved := resolvePythonAllowedEffects(ctx, f.Boundary, unkTC)
+	if !unkUnresolved || unkEffects.Allows(toolcontract.CommandMutation) {
+		t.Fatalf("unresolved profile = (%v, %v), want (no mutation, unresolved=true)", unkEffects, unkUnresolved)
+	}
+	unkPolicy := buildPythonSessionPolicy(unkTC, false, unkUnresolved)
+	for _, tcCase := range []struct {
+		name   string
+		family pythonruntime.EffectFamily
+		rel    string
+	}{
+		{"root_metadata", pythonruntime.EffectFilesystemMetadata, ""},
+		{"subdir_metadata", pythonruntime.EffectFilesystemMetadata, "sub"},
+		{"workspace_read", pythonruntime.EffectFilesystemRead, "readable.txt"},
+		{"workspace_write", pythonruntime.EffectFilesystemWrite, "unknown_profile.txt"},
+	} {
+		dec := unkPolicy(ctx, pythonruntime.ReachedOperation{
+			Family:    tcCase.family,
+			Operation: "stat",
+			Target:    pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RelPath: tcCase.rel},
+		})
+		if dec.Kind != pythonruntime.DecisionStop || dec.Condition != pythonadmission.ConditionEffectDenied {
+			t.Fatalf("unresolved profile %s = %+v, want DecisionStop(ConditionEffectDenied)", tcCase.name, dec)
+		}
+	}
+	// Non-workspace namespace metadata (e.g. scratch) is not treated as a workspace profile stop.
+	if dec := unkPolicy(ctx, pythonruntime.ReachedOperation{
+		Family:    pythonruntime.EffectFilesystemMetadata,
+		Operation: "stat",
+		Target:    pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceScratch, RelPath: ""},
+	}); dec.Kind != pythonruntime.DecisionAllow {
+		t.Fatalf("unresolved profile scratch metadata = %+v, want DecisionAllow", dec)
 	}
 }
