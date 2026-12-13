@@ -1084,11 +1084,6 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 		testutil.FailErr(t, "marshal offline litellm cache", err)
 		testutil.FailErr(t, "write offline litellm cache", os.WriteFile(filepath.Join(cacheDir, "litellm.json"), cacheBytes, 0o600))
 
-		// Disable background model-feed refresh before boot so startup refresh
-		// cannot race with eagerly registered loopback providers on llm.Registry.
-		prevUtility := llm.SetUtilityCallsPolicy(llm.UtilityCallsDisabled)
-		t.Cleanup(func() { llm.SetUtilityCallsPolicy(prevUtility) })
-
 		// Boot with the REAL production pricing path (no flat testCostPricer),
 		// enable only the offline-cached litellm source, then eagerly register
 		// the loopback anthropic provider and bind global coordinator/lite policy
@@ -1122,6 +1117,10 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 			modelID:  modelID,
 			bootID:   "pc10-ledger-boot1",
 		}
+		// Detach the disk model feed before registering the loopback provider so
+		// an asynchronous feed refresh listener cannot call Registry.rebuild and
+		// evict the test-registered route.
+		h.Sessions.Manager.Coordinator.Model.LLMService.Registry.SetModelFeed(ctx, nil)
 		testutil.FailErr(t, "eagerly register anthropic loopback provider",
 			h.Sessions.Manager.Coordinator.Model.LLMService.Registry.Register(regProv))
 		testutil.FailErr(t, "bind global model policy to loopback route",
@@ -1169,6 +1168,11 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 			api.Message{ID: "ledger-prior-2", Role: api.MessageRoleAssistant, Content: priorBody},
 		))
 
+		reg := h.Sessions.Manager.Coordinator.Model.LLMService.Registry
+		if !reg.IsConfigured(routeID) {
+			gen, ok := reg.ProviderGeneration(routeID)
+			t.Fatalf("registered route %q lost before Prompt dispatch (gen=%d ok=%v)", routeID, gen, ok)
+		}
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect sample.go with command.")
 		testutil.FailErr(t, "submit prompt", err)
 
