@@ -521,7 +521,7 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 		relPath:   rel,
 		contentID: outcome.contentID,
 	}
-	captured, parseErr := idx.lookupOrParse(ctx, key, reader, analyzer)
+	captured, parseErr := idx.lookupOrParse(ctx, build.epoch, key, reader, analyzer)
 	if parseErr != nil {
 		if errors.Is(parseErr, ErrScopeInvalidated) || idx.scopeEpoch(build.scopeID) != build.epoch {
 			return outcome, true, false

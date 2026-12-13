@@ -876,3 +876,142 @@ func TestAuthoritativePinsMissingAndStaleDigest(t *testing.T) {
 		t.Fatalf("background stale digest must report partial stale_pin with 0 rows: cov=%+v rows=%+v", bgStale.Coverage, bgStale.Rows)
 	}
 }
+
+type hookErrContext struct {
+	context.Context
+	onErr func()
+}
+
+func (c *hookErrContext) Err() error {
+	if c.onErr != nil {
+		c.onErr()
+	}
+	return c.Context.Err()
+}
+
+func TestLookupReachBetweenFileInvalidationFencesStaleRequest(t *testing.T) {
+	rootRev := t.TempDir()
+	rootAlive := t.TempDir()
+	writeTestFile(t, rootRev, "a.go", "package p\nfunc F() { TargetA() }\n")
+	writeTestFile(t, rootRev, "b.go", "package p\nfunc G() { TargetA() }\n")
+	writeTestFile(t, rootAlive, "ok.go", "package p\nfunc H() { AliveCall() }\n")
+
+	cat := sourcecatalog.New()
+	var (
+		analyzedA   atomic.Bool
+		analyzedB   atomic.Bool
+		invalidated atomic.Bool
+	)
+	analyzer := func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
+		capRes, err := outlineCaptureAnalyzer(ctx, path, src)
+		if path == "a.go" {
+			analyzedA.Store(true)
+		}
+		if path == "b.go" {
+			analyzedB.Store(true)
+		}
+		return capRes, err
+	}
+
+	// Trigger InvalidateScope strictly between file 1 (a.go, already cached
+	// with zero active flights) and file 2 (b.go).
+	ctxBetween := &hookErrContext{
+		Context: t.Context(),
+		onErr: func() {
+			if analyzedA.Load() && cat.Captures.Stats().Entries == 1 && !invalidated.Swap(true) {
+				cat.Captures.InvalidateScope("scope-revoked")
+			}
+		},
+	}
+
+	revManifest := navcapture.CaptureManifest{
+		ScopeID: "scope-revoked", ViewID: "v1", Revision: 1, Enumerated: true,
+		Files: []navcapture.PinnedFile{
+			pinDiskFile(t, "r-rev", rootRev, "a.go"),
+			pinDiskFile(t, "r-rev", rootRev, "b.go"),
+		},
+	}
+	revRes := cat.Captures.LookupReach(ctxBetween, navcapture.ReachRequest{
+		Manifest: revManifest, Language: "go", TargetNames: []string{"TargetA"}, Analyzer: analyzer,
+	})
+	if !invalidated.Load() {
+		t.Fatal("expected deterministic between-file invalidation hook to fire")
+	}
+	if revRes.Coverage.Complete || revRes.Coverage.PartialReason != "scope_invalidated" || len(revRes.Rows) != 0 || revRes.DistinctSites != 0 {
+		t.Fatalf("stale LookupReach leaked rows or claimed complete after between-file invalidation: %+v", revRes)
+	}
+	if analyzedB.Load() {
+		t.Fatal("stale LookupReach must not parse file 2 after scope invalidation")
+	}
+	if got := cat.Captures.Stats().Entries; got != 0 {
+		t.Fatalf("stale LookupReach must not repopulate fresh cache after invalidation, got %d entries", got)
+	}
+
+	// Prefilter-only scan must also honor between-file scope invalidation.
+	rootPre := t.TempDir()
+	writeTestFile(t, rootPre, "p1.go", "package p\nfunc P1() {}\n")
+	writeTestFile(t, rootPre, "p2.go", "package p\nfunc P2() {}\n")
+	preFiles := []navcapture.PinnedFile{
+		pinDiskFile(t, "r-pre", rootPre, "p1.go"),
+		pinDiskFile(t, "r-pre", rootPre, "p2.go"),
+	}
+	for _, f := range preFiles {
+		read := cat.Literals.BeginRead(rootPre, sourcecatalog.Entry{RootID: f.RootID, Path: f.Path, Size: f.Size}, f.Version)
+		if read != nil {
+			src, err := os.ReadFile(filepath.Join(rootPre, f.Path))
+			testutil.FailErr(t, "read for bloom", err)
+			r := read.Wrap(t.Context(), strings.NewReader(string(src)))
+			buf := make([]byte, len(src)+16)
+			for {
+				_, rerr := r.Read(buf)
+				if rerr != nil {
+					break
+				}
+			}
+			read.Commit()
+			read.Close()
+		}
+	}
+	var preErrCalls atomic.Int32
+	var preInvalidated atomic.Bool
+	ctxPre := &hookErrContext{
+		Context: t.Context(),
+		onErr: func() {
+			if preErrCalls.Add(1) == 2 && !preInvalidated.Swap(true) {
+				cat.Captures.InvalidateScope("scope-prefilter")
+			}
+		},
+	}
+	preManifest := navcapture.CaptureManifest{
+		ScopeID: "scope-prefilter", ViewID: "v1", Revision: 1, Enumerated: true,
+		Files: preFiles,
+	}
+	preRes := cat.Captures.LookupReach(ctxPre, navcapture.ReachRequest{
+		Manifest:       preManifest,
+		Language:       "go",
+		TargetNames:    []string{"AbsentTargetSymbol"},
+		AllowPrefilter: true,
+		Analyzer:       outlineCaptureAnalyzer,
+	})
+	if !preInvalidated.Load() {
+		t.Fatal("expected prefilter between-file invalidation hook to fire")
+	}
+	if preRes.Coverage.Complete || preRes.Coverage.PartialReason != "scope_invalidated" {
+		t.Fatalf("prefilter-only LookupReach missed scope invalidation fence: %+v", preRes.Coverage)
+	}
+
+	// Independent scope must remain unaffected and complete normally.
+	aliveManifest := navcapture.CaptureManifest{
+		ScopeID: "scope-alive", ViewID: "v1", Revision: 1, Enumerated: true,
+		Files: []navcapture.PinnedFile{pinDiskFile(t, "r-ok", rootAlive, "ok.go")},
+	}
+	aliveRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
+		Manifest: aliveManifest, Language: "go", TargetNames: []string{"AliveCall"}, Analyzer: outlineCaptureAnalyzer,
+	})
+	if !aliveRes.Coverage.Complete || aliveRes.DistinctSites != 1 || aliveRes.Rows[0].Name != "AliveCall" {
+		t.Fatalf("independent scope-alive failed after scope-revoked invalidation: %+v", aliveRes)
+	}
+	if got := cat.Captures.Stats().Entries; got != 1 {
+		t.Fatalf("expected 1 cached entry (scope-alive only), got %d", got)
+	}
+}

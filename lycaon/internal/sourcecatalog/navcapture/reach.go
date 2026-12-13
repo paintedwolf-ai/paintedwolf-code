@@ -118,6 +118,10 @@ type ReachResult struct {
 // cached captures and (when sound) LiteralSearch blooms at exact pinned
 // revisions.
 func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) ReachResult {
+	var startEpoch uint64
+	if idx != nil {
+		startEpoch = idx.scopeEpoch(req.Manifest.ScopeID)
+	}
 	role := req.Role
 	if role == "" {
 		role = ReachRoleCall
@@ -185,7 +189,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 			continue
 		}
 
-		lang := resolveManifestFileLanguage(rel, file.Language)
+		lang := resolvePinnedFileLanguage(rel, file.Language)
 		if filekind.LanguageFamily(lang) != family {
 			res.Coverage.ExcludedFamilyFiles++
 			continue
@@ -198,6 +202,9 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 			}
 			partialReason = firstNonEmpty(partialReason, "canceled")
 			break
+		}
+		if idx.isScopeFenced(req.Manifest.ScopeID, startEpoch) {
+			return invalidatedReachResult(res)
 		}
 
 		if effectiveFileSize(file) > maxFileBytes {
@@ -214,6 +221,9 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 		}
 
 		if idx.canDischargeViaPrefilter(req.AllowPrefilter, prefilterReq, file, rel) {
+			if idx.isScopeFenced(req.Manifest.ScopeID, startEpoch) {
+				return invalidatedReachResult(res)
+			}
 			res.Coverage.AnalyzedFiles++
 			res.Coverage.PrefilterDischarged++
 			continue
@@ -227,7 +237,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 			break
 		}
 
-		captured, skipReason, err := idx.fetchReachFileCapture(ctx, req, file, rel, contentID, maxFileBytes)
+		captured, skipReason, err := idx.fetchReachFileCapture(ctx, startEpoch, req, file, rel, contentID, maxFileBytes)
 		if err != nil {
 			if errors.Is(err, ErrScopeInvalidated) {
 				return invalidatedReachResult(res)
@@ -252,6 +262,10 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 		parsedCount++
 		res.Coverage.AnalyzedFiles++
 		acc.foldCapture(file.RootID, rel, contentID, firstNonEmpty(captured.Language, lang), captured)
+	}
+
+	if idx.isScopeFenced(req.Manifest.ScopeID, startEpoch) {
+		return invalidatedReachResult(res)
 	}
 
 	res.Rows = acc.rows
@@ -282,7 +296,7 @@ func isReachFileExcluded(rootID, rel, excludeRootID, excludePath, excludeSubtree
 	return excludeSubtree != "" && (rel == excludeSubtree || strings.HasPrefix(rel, excludeSubtree+"/"))
 }
 
-func resolveManifestFileLanguage(rel, declared string) string {
+func resolvePinnedFileLanguage(rel, declared string) string {
 	lang := strings.ToLower(strings.TrimSpace(declared))
 	if lang != "" {
 		return lang
@@ -293,7 +307,7 @@ func resolveManifestFileLanguage(rel, declared string) string {
 	return ""
 }
 
-func effectiveFileSize(file ManifestFile) int64 {
+func effectiveFileSize(file PinnedFile) int64 {
 	if file.OverlayBytes != nil {
 		return int64(len(file.OverlayBytes))
 	}
@@ -312,7 +326,7 @@ func firstNonEmpty(primary, fallback string) string {
 func (idx *CaptureIndex) canDischargeViaPrefilter(
 	allow bool,
 	prefilterReq litprefilter.Requirement,
-	file ManifestFile,
+	file PinnedFile,
 	rel string,
 ) bool {
 	if !allow || idx == nil || idx.literals == nil || file.OverlayBytes != nil || prefilterReq.Empty() || !hasObservation(file.Version) {
@@ -328,8 +342,9 @@ func (idx *CaptureIndex) canDischargeViaPrefilter(
 
 func (idx *CaptureIndex) fetchReachFileCapture(
 	ctx context.Context,
+	expectedEpoch uint64,
 	req ReachRequest,
-	file ManifestFile,
+	file PinnedFile,
 	rel string,
 	contentID string,
 	maxFileBytes int64,
@@ -352,7 +367,7 @@ func (idx *CaptureIndex) fetchReachFileCapture(
 		err      error
 	)
 	if idx != nil {
-		captured, err = idx.lookupOrParse(ctx, key, reader, req.Analyzer)
+		captured, err = idx.lookupOrParse(ctx, expectedEpoch, key, reader, req.Analyzer)
 	} else {
 		var src []byte
 		src, err = reader(ctx)
@@ -373,6 +388,10 @@ func invalidatedReachResult(res ReachResult) ReachResult {
 	res.Rows = nil
 	res.DistinctFiles = 0
 	res.DistinctSites = 0
+	res.Ambiguity = ReachAmbiguity{
+		VisibleDeclarations: make(map[string]int),
+		MatchCriterion:      "same_name_call_sites",
+	}
 	res.Coverage.Complete = false
 	res.Coverage.State = "partial"
 	res.Coverage.PartialReason = "scope_invalidated"

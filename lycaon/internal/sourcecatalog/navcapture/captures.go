@@ -310,10 +310,19 @@ func (idx *CaptureIndex) scopeEpoch(scopeID string) uint64 {
 	return idx.scopeEpochs[scopeID]
 }
 
+func (idx *CaptureIndex) isScopeFenced(scopeID string, expectedEpoch uint64) bool {
+	if idx == nil {
+		return false
+	}
+	return idx.scopeEpoch(scopeID) != expectedEpoch
+}
+
 // lookupOrParse returns cached captures for key or runs analyzer once under
-// single-flight coalescing, fenced against concurrent InvalidateScope calls.
+// single-flight coalescing, fenced against concurrent InvalidateScope calls
+// relative to expectedEpoch.
 func (idx *CaptureIndex) lookupOrParse(
 	ctx context.Context,
+	expectedEpoch uint64,
 	key captureCacheKey,
 	readBytes func(context.Context) ([]byte, error),
 	analyzer CaptureAnalyzer,
@@ -321,16 +330,16 @@ func (idx *CaptureIndex) lookupOrParse(
 	if ctx.Err() != nil {
 		return FileCapture{}, ctx.Err()
 	}
-	var (
-		flight *captureFlight
-		epoch  uint64
-	)
+	var flight *captureFlight
 	for {
 		if ctx.Err() != nil {
 			return FileCapture{}, ctx.Err()
 		}
 		idx.mu.Lock()
-		epoch = idx.scopeEpochs[key.scopeID]
+		if idx.scopeEpochs[key.scopeID] != expectedEpoch {
+			idx.mu.Unlock()
+			return FileCapture{}, ErrScopeInvalidated
+		}
 		if elem := idx.entries[key]; elem != nil {
 			idx.hits++
 			idx.order.MoveToFront(elem)
@@ -338,7 +347,7 @@ func (idx *CaptureIndex) lookupOrParse(
 			idx.mu.Unlock()
 			return capCopy, nil
 		}
-		if active := idx.flights[key]; active != nil && active.epoch == epoch && !active.invalidated {
+		if active := idx.flights[key]; active != nil && active.epoch == expectedEpoch && !active.invalidated {
 			idx.joins++
 			idx.mu.Unlock()
 			select {
@@ -346,7 +355,7 @@ func (idx *CaptureIndex) lookupOrParse(
 				return FileCapture{}, ctx.Err()
 			case <-active.done:
 				idx.mu.Lock()
-				fenced := idx.scopeEpochs[key.scopeID] != epoch || active.invalidated
+				fenced := idx.scopeEpochs[key.scopeID] != expectedEpoch || active.invalidated
 				idx.mu.Unlock()
 				if fenced {
 					return FileCapture{}, ErrScopeInvalidated
@@ -357,7 +366,7 @@ func (idx *CaptureIndex) lookupOrParse(
 				return cloneFileCapture(active.capture), active.err
 			}
 		}
-		flight = &captureFlight{done: make(chan struct{}), epoch: epoch}
+		flight = &captureFlight{done: make(chan struct{}), epoch: expectedEpoch}
 		idx.flights[key] = flight
 		idx.misses++
 		idx.mu.Unlock()
@@ -378,8 +387,9 @@ func (idx *CaptureIndex) lookupOrParse(
 	retained := cloneFileCapture(captured)
 	weight := fileCaptureBytes(key, retained)
 
+	ctxErr := ctx.Err()
 	idx.mu.Lock()
-	fenced := idx.scopeEpochs[key.scopeID] != epoch || flight.invalidated
+	fenced := idx.scopeEpochs[key.scopeID] != expectedEpoch || flight.invalidated
 	if fenced {
 		flight.capture = FileCapture{}
 		flight.err = ErrScopeInvalidated
@@ -392,7 +402,7 @@ func (idx *CaptureIndex) lookupOrParse(
 	}
 	flight.capture = retained
 	flight.err = err
-	if err == nil && ctx.Err() == nil && !retained.ParseIncomplete && !retained.ParseFailed && weight <= idx.maxBytes/4 {
+	if err == nil && ctxErr == nil && !retained.ParseIncomplete && !retained.ParseFailed && weight <= idx.maxBytes/4 {
 		idx.storeLocked(key, retained, weight)
 	}
 	if idx.flights[key] == flight {
