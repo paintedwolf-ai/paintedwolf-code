@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"os"
@@ -109,26 +110,29 @@ func TestManagedCleanupLeavesReplacementAndExternalTargetIntact(t *testing.T) {
 
 func TestManagedCleanupRefusesInvalidInputsCanceledContextAndNonRegularMarker(t *testing.T) {
 	m := ManagedFiles{DataDir: t.TempDir()}
+	projID := uuid.NewString()
+	opID := uuid.NewString()
 
-	if state, err := m.Remove(t.Context(), "../bad", "op-1", true); err == nil || state != wire.ManagedFilesStatePending {
+	if state, err := m.Remove(t.Context(), "../bad", opID, true); err == nil || state != wire.ManagedFilesStatePending {
 		t.Fatalf("invalid project id = (%q, %v), want pending + error", state, err)
 	}
 
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if state, err := m.Remove(canceled, "proj-1", "op-1", true); !errors.Is(err, context.Canceled) || state != wire.ManagedFilesStatePending {
+	if state, err := m.Remove(canceled, projID, opID, true); !errors.Is(err, context.Canceled) || state != wire.ManagedFilesStatePending {
 		t.Fatalf("canceled context = (%q, %v), want pending + context.Canceled", state, err)
 	}
 
 	missingBase := ManagedFiles{DataDir: filepath.Join(t.TempDir(), "missing")}
-	if state, err := missingBase.Remove(t.Context(), "proj-1", "op-1", true); err == nil || state != wire.ManagedFilesStatePending {
+	if state, err := missingBase.Remove(t.Context(), projID, opID, true); err == nil || state != wire.ManagedFilesStatePending {
 		t.Fatalf("missing base dir = (%q, %v), want pending + error", state, err)
 	}
 
-	original, _, err := m.paths("proj-1", "op-dir-marker")
+	markerOpID := uuid.NewString()
+	original, _, err := m.paths(projID, markerOpID)
 	testutil.FailErr(t, "paths", err)
-	testutil.FailErr(t, "mkdir original", os.MkdirAll(filepath.Join(original, ".removal-op-dir-marker"), 0o700))
-	if state, err := m.Remove(t.Context(), "proj-1", "op-dir-marker", true); err != nil || state != wire.ManagedFilesStateRetained {
+	testutil.FailErr(t, "mkdir original", os.MkdirAll(filepath.Join(original, ".removal-"+markerOpID), 0o700))
+	if state, err := m.Remove(t.Context(), projID, markerOpID, true); err != nil || state != wire.ManagedFilesStateRetained {
 		t.Fatalf("non-regular marker = (%q, %v), want retained + nil", state, err)
 	}
 }
