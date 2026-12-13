@@ -214,6 +214,8 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		})
 	}
 	meter := NewWorkMeter(inv.Limits.MaxGuestWork, inv.Limits.MaxHostWork, inv.Limits.MaxStagedBytes, latch)
+	gate := resolveInvocationViewGate(r.useTrustedBootstrap, inv)
+	accounting := NewExecutionAccounting()
 	procExit := &procExitTracker{}
 	execCtx = context.WithValue(execCtx, procExitContextKey{}, procExit)
 	if r.memLimitPgs > 0 {
@@ -224,11 +226,24 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	}
 
 	var (
-		argv []string
-		err  error
+		invScratch    string
+		tempGuestPath = strings.TrimSpace(inv.TempGuestPath)
+		err           error
 	)
+	if inv.TempHostFS == nil {
+		invScratch, err = os.MkdirTemp(r.scratchRoot, "pw-py-scratch-*")
+		if err != nil {
+			return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
+		}
+		defer func() { _ = os.RemoveAll(invScratch) }()
+		if tempGuestPath == "" {
+			tempGuestPath = DefaultGuestScratchMount
+		}
+	}
+
+	var argv []string
 	if r.useTrustedBootstrap {
-		cwd := normalizeGuestCWD(r.workspaceMount, inv.CWD)
+		cwd := resolveBootstrapCWD(r.workspaceMount, inv.CWD)
 		argv, err = BuildBootstrapArgv(BootstrapConfig{
 			Mode:           inv.Mode,
 			Code:           inv.Code,
@@ -239,7 +254,8 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 			CWD:            cwd,
 			Args:           inv.Args,
 			PackagesMount:  DefaultGuestPackagesMount,
-			ScratchMount:   DefaultGuestScratchMount,
+			ScratchMount:   tempGuestPath,
+			ActivatePath:   GuestActivatePath,
 			HTTPBridgePath: inv.HTTPBridgePath,
 		})
 	} else {
@@ -249,14 +265,6 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		return nil, err
 	}
 
-	// Create a fresh program-private scratch directory per invocation and clean
-	// it up deterministically after the guest module closes.
-	invScratch, err := os.MkdirTemp(r.scratchRoot, "pw-py-scratch-*")
-	if err != nil {
-		return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
-	}
-	defer func() { _ = os.RemoveAll(invScratch) }()
-
 	var stderrCapture bytes.Buffer
 	stderrTarget := io.Writer(&stderrCapture)
 	if inv.Stderr != nil {
@@ -265,7 +273,10 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	sealedStdout := NewSealedWriter(inv.Stdout, latch, inv.Limits.MaxOutputBytes)
 	sealedStderr := NewSealedWriter(stderrTarget, latch, inv.Limits.MaxOutputBytes)
 
-	modCfg, wsFS := r.buildModuleConfig(execCtx, inv, argv, sealedStdout, sealedStderr, latch, meter, invScratch)
+	modCfg, err := r.buildModuleConfig(execCtx, inv, gate, accounting, argv, sealedStdout, sealedStderr, latch, meter, invScratch, tempGuestPath)
+	if err != nil {
+		return nil, err
+	}
 
 	var (
 		mod       api.Module
@@ -309,10 +320,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		mod, runErr = r.rt.InstantiateModule(execCtx, r.compiled, modCfg)
 	}
 
-	var unclosedWriteDescs int64
-	if wsFS != nil {
-		unclosedWriteDescs = wsFS.OpenWriteDescriptors()
-	}
+	unclosedWriteDescs := accounting.OpenWriteDescriptors()
 
 	if mod != nil {
 		if mem := mod.Memory(); mem != nil {
@@ -367,12 +375,19 @@ func wasiClockResolution(nanos int64) sys.ClockResolution {
 func (r *WazeroRuntime) buildModuleConfig(
 	execCtx context.Context,
 	inv Invocation,
+	gate *ViewGate,
+	accounting *ExecutionAccounting,
 	argv []string,
 	stdout, stderr io.Writer,
 	latch *StopLatch,
 	meter *WorkMeter,
 	invScratch string,
-) (wazero.ModuleConfig, *WorkspaceSysFS) {
+	tempGuestPath string,
+) (wazero.ModuleConfig, error) {
+	docMounts, err := buildDocumentSysMounts(execCtx, inv, r.workspaceMount, gate, accounting, latch, meter)
+	if err != nil {
+		return nil, err
+	}
 	cfg := wazero.NewModuleConfig().
 		WithName("").
 		WithArgs(argv...).
@@ -409,27 +424,30 @@ func (r *WazeroRuntime) buildModuleConfig(
 			}
 		}
 	}
-	if invScratch != "" {
-		fsCfg = fsCfg.WithDirMount(invScratch, DefaultGuestScratchMount)
-	}
-	var wsFS *WorkspaceSysFS
-	if inv.Workspace != nil {
-		wsFS = NewWorkspaceSysFS(WorkspaceSysFSConfig{
-			Context:     execCtx,
-			ExecutionID: inv.ExecutionID,
-			Namespace:   NamespaceWorkspace,
-			Adapter:     inv.Workspace,
-			Observer:    inv.Observer,
-			Latch:       latch,
-			Meter:       meter,
-		})
+	if inv.TempHostFS != nil && tempGuestPath != "" {
 		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
-			fsCfg = sysCfg.WithSysFSMount(wsFS, r.workspaceMount)
+			fsCfg = sysCfg.WithSysFSMount(inv.TempHostFS, tempGuestPath)
+		}
+	} else if invScratch != "" {
+		fsCfg = fsCfg.WithDirMount(invScratch, tempGuestPath)
+	}
+	for _, dm := range docMounts {
+		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
+			fsCfg = sysCfg.WithSysFSMount(dm.fs, dm.guestPath)
+		}
+	}
+	httpBridgeFS := inv.ExtraSysMounts[GuestControlBridgeMount]
+	if gate != nil || httpBridgeFS != nil {
+		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
+			fsCfg = sysCfg.WithSysFSMount(newControlBridgeFS(gate, httpBridgeFS, latch), GuestControlBridgeMount)
 		}
 	}
 	if len(inv.ExtraSysMounts) > 0 {
 		mounts := make([]string, 0, len(inv.ExtraSysMounts))
 		for m := range inv.ExtraSysMounts {
+			if m == GuestControlBridgeMount {
+				continue
+			}
 			mounts = append(mounts, m)
 		}
 		sort.Strings(mounts)
@@ -441,7 +459,7 @@ func (r *WazeroRuntime) buildModuleConfig(
 			}
 		}
 	}
-	return cfg.WithFSConfig(fsCfg), wsFS
+	return cfg.WithFSConfig(fsCfg), nil
 }
 
 func (r *WazeroRuntime) classifyOutcome(execCtx context.Context, latch *StopLatch, runErr error, res *ExecutionResult) {

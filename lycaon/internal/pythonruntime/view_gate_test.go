@@ -1,0 +1,157 @@
+package pythonruntime
+
+import (
+	"context"
+	"io/fs"
+	"testing"
+
+	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
+)
+
+func TestViewGateOneWayAndControlBridge(t *testing.T) {
+	t.Parallel()
+
+	gate := NewViewGate()
+	if gate.Active() {
+		t.Fatal("new gate must start inactive")
+	}
+	activatedCount := 0
+	gate.OnActivate(func() { activatedCount++ })
+
+	bridge := newControlBridgeFS(gate, nil, nil)
+
+	// Stat and directory open/readdir must not activate.
+	if st, errno := bridge.Stat(GuestActivateFile); errno != 0 || st.Mode != 0o400 {
+		t.Fatalf("stat activate: st=%+v errno=%v", st, errno)
+	}
+	if dir, errno := bridge.OpenFile(".", experimentalsys.O_RDONLY, 0); errno != 0 {
+		t.Fatalf("open bridge dir: %v", errno)
+	} else {
+		_, _ = dir.Readdir(-1)
+		_ = dir.Close()
+	}
+	if gate.Active() || activatedCount != 0 {
+		t.Fatal("stat/readdir must not activate ViewGate")
+	}
+
+	// Write open must be refused without activating.
+	if _, errno := bridge.OpenFile(GuestActivateFile, experimentalsys.O_WRONLY, 0); errno != experimentalsys.EACCES {
+		t.Fatalf("write open activate: got %v, want EACCES", errno)
+	}
+	if gate.Active() {
+		t.Fatal("refused write open must not activate ViewGate")
+	}
+
+	// First read-only open activates atomically and returns an EOF handle.
+	f, errno := bridge.OpenFile(GuestActivateFile, experimentalsys.O_RDONLY, 0)
+	if errno != 0 {
+		t.Fatalf("first read-only open activate: %v", errno)
+	}
+	buf := make([]byte, 8)
+	if n, rerr := f.Read(buf); n != 0 || rerr != 0 {
+		t.Fatalf("activate read: n=%d err=%v, want EOF", n, rerr)
+	}
+	if _, werr := f.Write([]byte("x")); werr != experimentalsys.EACCES {
+		t.Fatalf("activate write: got %v, want EACCES", werr)
+	}
+	_ = f.Close()
+
+	if !gate.Active() || activatedCount != 1 {
+		t.Fatalf("gate active=%v count=%d, want true/1", gate.Active(), activatedCount)
+	}
+
+	// Subsequent opens are rejected and do not re-trigger subscribers.
+	if _, errno := bridge.OpenFile(GuestActivateFile, experimentalsys.O_RDONLY, 0); errno != experimentalsys.EACCES {
+		t.Fatalf("second open activate: got %v, want EACCES", errno)
+	}
+	if activatedCount != 1 {
+		t.Fatalf("subscriber fired %d times, want 1", activatedCount)
+	}
+}
+
+func TestWorkspaceSysFSPreActivationSeparation(t *testing.T) {
+	t.Parallel()
+
+	gate := NewViewGate()
+	acc := NewExecutionAccounting()
+	obs := &countingObserver{}
+	adapter := newMemWorkspaceAdapter(map[string][]byte{"secret.txt": []byte("hidden")})
+
+	wsFS := NewWorkspaceSysFS(WorkspaceSysFSConfig{
+		Context:     context.Background(),
+		ExecutionID: "pre-act-test",
+		Namespace:   NamespaceWorkspace,
+		RootID:      "root-1",
+		Adapter:     adapter,
+		Observer:    obs,
+		ViewGate:    gate,
+		Accounting:  acc,
+	})
+
+	// Preopen metadata works without enumerating or calling observer/adapter.
+	if st, errno := wsFS.Stat("."); errno != 0 || !st.Mode.IsDir() {
+		t.Fatalf("pre-activation Stat(.): st=%+v errno=%v", st, errno)
+	}
+	dirFile, errno := wsFS.OpenFile(".", experimentalsys.O_RDONLY, 0)
+	if errno != 0 {
+		t.Fatalf("pre-activation OpenFile(.): %v", errno)
+	}
+	if _, rerr := dirFile.Readdir(-1); rerr != experimentalsys.EACCES {
+		t.Fatalf("pre-activation Readdir(.): got %v, want EACCES", rerr)
+	}
+	_ = dirFile.Close()
+
+	// File lookups before activation return ENOENT without touching observer.
+	if _, errno := wsFS.Stat("secret.txt"); errno != experimentalsys.ENOENT {
+		t.Fatalf("pre-activation Stat(secret.txt): got %v, want ENOENT", errno)
+	}
+	if _, errno := wsFS.OpenFile("secret.txt", experimentalsys.O_RDONLY, 0); errno != experimentalsys.ENOENT {
+		t.Fatalf("pre-activation OpenFile(secret.txt): got %v, want ENOENT", errno)
+	}
+	if obs.admitted != 0 {
+		t.Fatalf("observer saw %d calls before activation, want 0", obs.admitted)
+	}
+
+	// After one-way activation, normal admission and reads succeed.
+	gate.Activate()
+	f, errno := wsFS.OpenFile("secret.txt", experimentalsys.O_RDONLY, 0)
+	if errno != 0 {
+		t.Fatalf("post-activation OpenFile(secret.txt): %v", errno)
+	}
+	_ = f.Close()
+	if obs.admitted == 0 {
+		t.Fatal("observer must see operations after activation")
+	}
+}
+
+type countingObserver struct {
+	admitted int
+}
+
+func (c *countingObserver) Admit(_ context.Context, _ ReachedOperation) (OperationDecision, error) {
+	c.admitted++
+	return OperationDecision{Kind: DecisionAllow}, nil
+}
+
+func (c *countingObserver) RecordOutcome(_ context.Context, _ string, _ OperationOutcome) {}
+
+func TestValidateInvocationMounts(t *testing.T) {
+	t.Parallel()
+
+	// Root "/" is allowed (reserved subtrees take precedence during lookup).
+	if err := validateInvocationMounts([]MountSpec{{GuestPath: "/"}}); err != nil {
+		t.Fatalf("slash mount should be valid: %v", err)
+	}
+	// Reserved subtrees and descendants are rejected.
+	for _, bad := range []string{"/dev", "/dev/sub", "/packages", "/packages/x", "/usr/local/lib", "/usr/local/lib/py", "/.pw_http", "/.pw_http/x"} {
+		if err := validateInvocationMounts([]MountSpec{{GuestPath: bad}}); err == nil {
+			t.Fatalf("reserved mount %q should be rejected", bad)
+		}
+	}
+	// Duplicate guest paths are rejected.
+	if err := validateInvocationMounts([]MountSpec{{GuestPath: "/a"}, {GuestPath: "/a/"}}); err == nil {
+		t.Fatal("duplicate guest mount should be rejected")
+	}
+	// Sanity check unused import.
+	_ = fs.ModeDir
+}

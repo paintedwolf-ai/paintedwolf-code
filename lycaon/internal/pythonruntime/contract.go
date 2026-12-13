@@ -89,6 +89,16 @@ type ResourceUsage struct {
 	Duration        time.Duration `json:"duration"`
 }
 
+// MountSpec describes one host-spelled document mount in an Invocation.
+type MountSpec struct {
+	GuestPath string
+	Namespace Namespace
+	RootID    string
+	Branch    string
+	Adapter   WorkspaceAdapter
+	ReadOnly  bool
+}
+
 // Invocation configures one fresh guest execution.
 type Invocation struct {
 	ExecutionID    string
@@ -109,6 +119,10 @@ type Invocation struct {
 	Stderr         io.Writer
 	Limits         ResourceLimits
 	Workspace      WorkspaceAdapter
+	Mounts         []MountSpec
+	ViewGate       *ViewGate
+	TempGuestPath  string
+	TempHostFS     experimentalsys.FS
 	Observer       OperationObserver
 	StopLatch      *StopLatch
 	ExtraSysMounts map[string]experimentalsys.FS

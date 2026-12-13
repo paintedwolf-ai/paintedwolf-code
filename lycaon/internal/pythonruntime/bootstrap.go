@@ -46,6 +46,7 @@ type BootstrapConfig struct {
 	Args           []string
 	PackagesMount  string
 	ScratchMount   string
+	ActivatePath   string
 	HTTPBridgePath string
 }
 
@@ -90,6 +91,10 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	if strings.TrimSpace(scratch) == "" {
 		scratch = DefaultGuestScratchMount
 	}
+	activatePath := cfg.ActivatePath
+	if strings.TrimSpace(activatePath) == "" {
+		activatePath = GuestActivatePath
+	}
 
 	payload := struct {
 		MaxBodyBytes   int      `json:"max_body_bytes"`
@@ -103,6 +108,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		Args           []string `json:"args"`
 		PackagesMount  string   `json:"packages_mount"`
 		ScratchMount   string   `json:"scratch_mount"`
+		ActivatePath   string   `json:"activate_path,omitempty"`
 		HTTPBridgePath string   `json:"http_bridge_path,omitempty"`
 	}{
 		MaxBodyBytes:   limits.HTTPRequestBodyBytes,
@@ -116,6 +122,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		Args:           cfg.Args,
 		PackagesMount:  pkgMount,
 		ScratchMount:   scratch,
+		ActivatePath:   activatePath,
 		HTTPBridgePath: inv.HTTPBridgePath,
 	}
 	if payload.Args == nil {
@@ -396,15 +403,48 @@ def _pw_bootstrap():
     sys.dont_write_bytecode = True
 
     cwd = cfg["cwd"]
-    os.chdir(cwd)
-
     mode = cfg["mode"]
     args = list(cfg["args"])
     pkg_mount = cfg["packages_mount"]
 
-    base_path = [p for p in sys.path if p and p != ""]
+    base_path = [
+        p for p in sys.path
+        if p and (p == pkg_mount or p == "/usr/local/lib" or p.startswith("/usr/local/lib/"))
+    ]
     if pkg_mount and pkg_mount not in base_path:
         base_path.append(pkg_mount)
+    sys.path[:] = list(base_path)
+
+    if cfg.get("http_bridge_path"):
+        _pw_install_http_bridge(cfg["http_bridge_path"], cfg["max_body_bytes"])
+    _pw_install_pytest_defaults()
+    _pw_install_interruptible_sleep()
+
+    import types as _pw_types
+    _cli_entry = None
+    if mode == "cli":
+        import importlib, inspect
+        sys.path[:] = [pkg_mount] + [p for p in base_path if p != pkg_mount]
+        mod_name, attr = cfg["console_entry"].split(":")
+        module = importlib.import_module(mod_name)
+        origin = os.path.realpath(module.__file__)
+        if os.path.commonpath((pkg_mount, origin)) != pkg_mount:
+            raise ImportError("console script module is outside bundled packages")
+        entry = module
+        for part in attr.split("."):
+            entry = getattr(entry, part)
+        owner = inspect.getmodule(entry)
+        owner_file = getattr(owner, "__file__", None)
+        if not owner_file or os.path.commonpath((pkg_mount, os.path.realpath(owner_file))) != pkg_mount:
+            raise ImportError("console script callable is outside bundled packages")
+        _cli_entry = entry
+
+    activate_path = cfg.get("activate_path")
+    if activate_path:
+        with open(activate_path, "rb") as _act:
+            _act.read()
+
+    os.chdir(cwd)
 
     if mode == "script":
         script_path = cfg["script"]
@@ -412,10 +452,7 @@ def _pw_bootstrap():
         sys.path[:] = [script_dir] + base_path
         sys.argv = [script_path] + args
     elif mode in ("module", "cli"):
-        if mode == "cli":
-            sys.path[:] = [pkg_mount] + [p for p in base_path if p != pkg_mount]
-        else:
-            sys.path[:] = [cwd] + base_path
+        sys.path[:] = [cwd] + base_path
         mod_name = cfg["module"] if mode == "module" else cfg["cli"]
         if mod_name == "pytest":
             args = _pw_pytest_args(args)
@@ -427,12 +464,6 @@ def _pw_bootstrap():
         sys.path[:] = [cwd] + base_path
         sys.argv = ["-c"] + args
 
-    if cfg.get("http_bridge_path"):
-        _pw_install_http_bridge(cfg["http_bridge_path"], cfg["max_body_bytes"])
-    _pw_install_pytest_defaults()
-    _pw_install_interruptible_sleep()
-
-    import types as _pw_types
     try:
         if mode == "code":
             _main = _pw_types.ModuleType("__main__")
@@ -462,22 +493,7 @@ def _pw_bootstrap():
         elif mode == "module":
             runpy.run_module(cfg["module"], run_name="__main__", alter_sys=True)
         elif mode == "cli":
-            import importlib, inspect
-            mod_name, attr = cfg["console_entry"].split(":")
-            module = importlib.import_module(mod_name)
-            origin = os.path.realpath(module.__file__)
-            if os.path.commonpath((pkg_mount, origin)) != pkg_mount:
-                raise ImportError("console script module is outside bundled packages")
-            entry = module
-            for part in attr.split("."):
-                entry = getattr(entry, part)
-            owner = inspect.getmodule(entry)
-            owner_file = getattr(owner, "__file__", None)
-            if not owner_file or os.path.commonpath((pkg_mount, os.path.realpath(owner_file))) != pkg_mount:
-                raise ImportError("console script callable is outside bundled packages")
-            # Resolve and verify the bundled entry before making project imports available.
-            sys.path[:] = [cwd] + base_path
-            raise SystemExit(entry())
+            raise SystemExit(_cli_entry())
     except SystemExit as exc:
         if exc.code is not None and exc.code != 0:
             raise
