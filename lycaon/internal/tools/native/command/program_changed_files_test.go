@@ -10,13 +10,19 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/navigationref"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceref"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -528,5 +534,174 @@ func TestProductionSmallContextBudgetAlwaysPreservesOverflowPointer(t *testing.T
 	testutil.FailErr(t, "marshal small-context outcome", err)
 	if len(encoded) > totalBudget {
 		t.Fatalf("serialized outcome %d bytes exceeds small context budget %d", len(encoded), totalBudget)
+	}
+}
+
+func TestHeavilyEscapedStreamsReWindowToPreserveOverflowPointerOn12KiBBudget(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", cfg)
+	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
+	folders := scratch.New(cfg)
+	own, err := folders.Ensure("sess-escaped")
+	testutil.FailErr(t, "ensure session folders", err)
+
+	appDir := resolvedTempDir(t)
+	database := testdbfixture.Open(t, "escaped-budget.db")
+	testdbseed.InsertWorkflowRun(t, database, "run-escaped", "sess-escaped", testdbseed.DefaultProjectID)
+	recorder := invocation.NewSQLRecorder(database)
+	blobs := blobstore.Store{Root: t.TempDir()}
+	rt := &ProgramRuntime{
+		Recorder:  recorder,
+		Blobs:     blobs,
+		Projector: captureprojection.New(&secretmatch.Matcher{}, nil),
+	}
+	ctx := t.Context()
+
+	out := &tools.ToolInvocationOut{}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-escaped"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "app", Path: appDir, IsPrimary: true}}, ActiveRootID: "r1"},
+		Host:     tools.InvocationHost{ModelContextWindow: 16384, SessionScratchDir: own.Scratch, SessionOutputDir: own.Output},
+		Effects:  tools.InvocationEffects{Out: out},
+	}
+	for i := range 200 {
+		tc.RecordChangedFile(filepath.Join(appDir, fmt.Sprintf("pkg-%03d/file-%03d.go", i, i)))
+	}
+
+	// 10 KiB of heavily escaped JSON characters (`"`, `\`, `\n`) encodes to ~20 KiB
+	// in JSON, far exceeding the 12 KiB budget if only raw stream bytes are bounded.
+	line := strings.Repeat(`\"`, 31) + "\n" // 63 bytes -> 126 JSON bytes per line
+	rawStdout := strings.Repeat(line, 165)   // ~10.4 KiB raw -> ~20.8 KiB JSON-encoded
+	stdoutStream := newProgramStream(ctx, 64<<10, &outputSpillAccount{}, nil)
+	defer func() { _ = stdoutStream.Close() }()
+	_, err = stdoutStream.Write([]byte(rawStdout))
+	testutil.FailErr(t, "write escaped stdout", err)
+	stderrStream := newProgramStream(ctx, 64<<10, &outputSpillAccount{}, nil)
+	defer func() { _ = stderrStream.Close() }()
+
+	memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 32 << 20, State: 64 << 20})
+	testutil.FailErr(t, "NewProgramMemory", err)
+	programID := "00000000-0000-0000-0000-000000000002"
+	run := &programRun{
+		tc:     tc,
+		root:   toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: programID}},
+		memory: memory,
+	}
+	scope := captureprojection.Scope{SessionID: "sess-escaped"}
+	staged, err := rt.screenProgramOutputs(ctx, run, stdoutStream, stderrStream, scope)
+	testutil.FailErr(t, "screenProgramOutputs", err)
+	defer staged.close()
+	for i := range staged {
+		testutil.FailErr(t, "window initial stream", reWindowProgramStream(ctx, run, &staged[i], staged[i].budget))
+	}
+
+	outcome := ProgramOutcome{
+		ProgramID:        programID,
+		DetailRef:        "output:program-source:" + programID,
+		State:            "completed",
+		Status:           0,
+		ExecutedChildren: 1,
+		CompletedEffects: 200,
+	}
+	populateOutcomeStreams(&outcome, staged)
+	initialEncoded, err := literaljson.Marshal(outcome)
+	testutil.FailErr(t, "marshal initial escaped-stream outcome", err)
+	totalBudget := CommandOutputBudget(tc.Host.ModelContextWindow)
+	if len(initialEncoded) <= totalBudget {
+		t.Fatalf("expected initial escaped-stream outcome (%d bytes) to exceed budget (%d bytes)", len(initialEncoded), totalBudget)
+	}
+	testutil.FailErr(t, "fitStagedStreamsToReceiptBudget", rt.fitStagedStreamsToReceiptBudget(ctx, run, nil, staged, &outcome))
+	fitted, err := applyChangedFiles(run, outcome)
+	testutil.FailErr(t, "applyChangedFiles", err)
+
+	encoded, err := literaljson.Marshal(fitted)
+	testutil.FailErr(t, "marshal fitted escaped-stream outcome", err)
+	if len(encoded) > totalBudget {
+		t.Fatalf("serialized escaped-stream outcome %d bytes exceeds budget %d", len(encoded), totalBudget)
+	}
+	wantPath := "$output/" + programID + ".effects"
+	if fitted.ChangedFilesPath != wantPath || !fitted.ChangedFilesTruncated || fitted.OmittedChangedFiles == 0 {
+		t.Fatalf("escaped-stream outcome lost overflow pointer: path=%q truncated=%v omitted=%d", fitted.ChangedFilesPath, fitted.ChangedFilesTruncated, fitted.OmittedChangedFiles)
+	}
+	if len(fitted.Outputs) != 1 || !fitted.Outputs[0].Truncated || fitted.Outputs[0].TotalBytes != int64(len(rawStdout)) || fitted.Outputs[0].OmittedBytes <= 0 {
+		t.Fatalf("re-windowed stdout metadata inaccurate: %+v", fitted.Outputs)
+	}
+	win := fitted.Outputs[0]
+	if win.HeadEndByte+win.OmittedBytes != win.TailStartByte {
+		t.Fatalf("inconsistent window ranges: head=%d omitted=%d tail=%d", win.HeadEndByte, win.OmittedBytes, win.TailStartByte)
+	}
+
+	// Verify $output/<programID>.effects is reachable through projectpaths.ReadSession.
+	reads := projectpaths.NewReadSession(nil, tc)
+	defer reads.Close()
+	resolved, err := reads.Resolve(ctx, "@output/"+programID+".effects")
+	testutil.FailErr(t, "resolve published effects file", err)
+	f, err := reads.Open(ctx, resolved)
+	testutil.FailErr(t, "open published effects file", err)
+	_ = f.Close()
+}
+
+func TestExternalMergeSortDedupLargeSkewedMultiChunk(t *testing.T) {
+	const (
+		totalInputs = 20000
+		chunkCap    = 512 // forces ~40 chunks/runs across all 3 passes
+	)
+	inputs := make([]string, 0, totalInputs)
+	want := make([]string, 0, 7000)
+	seen := make(map[string]struct{}, 7000)
+	prefixSeen := map[string]struct{}{
+		"prefix/already-in-memory.go": {},
+	}
+
+	for i := range totalInputs {
+		var p string
+		switch {
+		case i%17 == 0:
+			p = "prefix/already-in-memory.go"
+		case i%3 == 0:
+			// Heavy skew: 50 hot paths repeated hundreds of times.
+			p = fmt.Sprintf("hot/skew-%02d.go", i%50)
+		default:
+			p = fmt.Sprintf("pkg/mod-%04d/file-%04d.go", i%6000, i%6000)
+		}
+		inputs = append(inputs, "/abs/"+p)
+		if _, inPrefix := prefixSeen[p]; inPrefix {
+			continue
+		}
+		if _, dup := seen[p]; !dup {
+			seen[p] = struct{}{}
+			want = append(want, p)
+		}
+	}
+
+	displayCalls := 0
+	var got []string
+	uniqueCount, err := dedupSpilledChangedFiles(
+		func(fn func(string) error) error {
+			for _, in := range inputs {
+				if err := fn(in); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		func(abs string) string {
+			displayCalls++
+			return strings.TrimPrefix(abs, "/abs/")
+		},
+		prefixSeen,
+		chunkCap,
+		func(display string) error {
+			got = append(got, display)
+			return nil
+		},
+	)
+	testutil.FailErr(t, "dedupSpilledChangedFiles", err)
+
+	if displayCalls != len(inputs) {
+		t.Fatalf("displayFn called %d times, want exact single canonicalization pass (%d)", displayCalls, len(inputs))
+	}
+	if uniqueCount != len(want) || !slices.Equal(got, want) {
+		t.Fatalf("dedup mismatch: uniqueCount=%d got=%d want=%d", uniqueCount, len(got), len(want))
 	}
 }

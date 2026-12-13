@@ -1,12 +1,11 @@
 package command
 
 import (
+	"context"
 	"errors"
-	"hash/fnv"
-	"io"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -143,123 +142,143 @@ func fitChangedFiles(base ProgramOutcome, effects []string, preOmitted, budget i
 	return candidate(best), nil
 }
 
-func fnv64aBucket(s string, buckets uint64) uint64 {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(s))
-	return h.Sum64() % buckets
-}
-
-// markSpilledDuplicates identifies duplicate entries among spilled paths using
-// bounded O(MaxChangedFiles) memory via hash-partitioned passes over the single
-// spool, returning a compact bitset where bit i is set iff spilled entry i is
-// empty, already in prefixSeen, or a repeat of an earlier spilled entry.
-func markSpilledDuplicates(tc tools.ToolContext, prefixSeen map[string]struct{}, spilledCount int) ([]uint64, int, error) {
-	if spilledCount == 0 {
-		return nil, 0, nil
-	}
-	numBuckets := uint64(max(1, (spilledCount+tools.MaxChangedFiles-1)/tools.MaxChangedFiles))
-	dupBits := make([]uint64, (spilledCount+63)/64)
-	setDup := func(idx int) { dupBits[idx/64] |= 1 << uint(idx%64) }
-	isDup := func(idx int) bool { return (dupBits[idx/64] & (1 << uint(idx%64))) != 0 }
-
-	uniqueSpilled := 0
-	for bucket := range numBuckets {
-		bucketSeen := make(map[string]struct{})
-		idx := 0
-		err := tc.Effects.Out.WalkSpilledChangedFiles(func(absPath string) error {
-			cur := idx
-			idx++
-			if cur >= spilledCount {
-				return nil
-			}
-			display := commandDirDisplay(tc, absPath)
-			if display == "" {
-				setDup(cur)
-				return nil
-			}
-			if _, inPrefix := prefixSeen[display]; inPrefix {
-				setDup(cur)
-				return nil
-			}
-			if fnv64aBucket(display, numBuckets) != bucket {
-				return nil
-			}
-			if _, exists := bucketSeen[display]; exists {
-				setDup(cur)
-				return nil
-			}
-			bucketSeen[display] = struct{}{}
-			uniqueSpilled++
-			return nil
-		})
-		if err != nil {
-			return nil, 0, err
+func populateOutcomeStreams(out *ProgramOutcome, staged screenedProgramOutputs) {
+	out.Outputs = nil
+	out.Truncated = false
+	out.Stdout, out.StdoutRef = "", ""
+	out.Stderr, out.StderrRef = "", ""
+	for _, stream := range staged {
+		window := stream.window
+		if window.OutputPath != "" {
+			out.Outputs = append(out.Outputs, window)
+			out.Truncated = out.Truncated || window.Truncated
+		}
+		if stream.name == "stdout" {
+			out.Stdout, out.StdoutRef = stream.inline, window.Ref
+		} else {
+			out.Stderr, out.StderrRef = stream.inline, window.Ref
 		}
 	}
-	_ = isDup
-	return dupBits, uniqueSpilled, nil
 }
 
-// publishChangedFilesOverflow streams all unique recorded changed file paths
-// (both in-memory and spilled) in exact first-seen order as unambiguous JSONL
-// (one JSON-encoded string per line) into $output/<programID>.effects using
-// bounded memory, returning the exact count of unique entries written.
-func publishChangedFilesOverflow(tc tools.ToolContext, programID string, prefix []string, spilledCount int) (int, error) {
-	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" || tc.Effects.Out == nil {
-		return len(prefix), nil
-	}
-	prefixSeen := make(map[string]struct{}, len(prefix))
-	for _, entry := range prefix {
-		prefixSeen[entry] = struct{}{}
-	}
-	dupBits, uniqueSpilled, err := markSpilledDuplicates(tc, prefixSeen, spilledCount)
+func reWindowProgramStream(ctx context.Context, run *programRun, output *screenedProgramOutput, budget int) error {
+	program := run.root.Identity.ProgramID
+	reference := "output:program:" + program + ":" + output.name
+	outputPath := "$output/" + program + "." + output.name
+	body, err := output.spill.Open(ctx)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	isDup := func(idx int) bool { return (dupBits[idx/64] & (1 << uint(idx%64))) != 0 }
+	sample, err := sampleOutput(body, budget)
+	if err := errors.Join(err, body.Close()); err != nil {
+		return err
+	}
+	complete := !output.stream.truncated && output.spill.Complete
+	inline, window, ranges, err := sample.window(ctx, programRunOutputReach(ctx, run), output.name, reference, outputPath, complete)
+	if err != nil {
+		return err
+	}
+	window.Limit = outputDeliveryLimit(output.spill.Failure)
+	output.budget = budget
+	output.inline = inline
+	output.window = window
+	output.ranges = ranges
+	return nil
+}
 
-	pr, pw := io.Pipe()
-	writeErrCh := make(chan error, 1)
-	go func() {
-		writeLine := func(display string) error {
-			encoded, err := literaljson.Marshal(display)
-			if err != nil {
+// fitStagedStreamsToReceiptBudget shrinks and re-windows inline stdout/stderr
+// streams whenever JSON escaping or metadata pushes the serialized receipt
+// (including overflow pointer metadata when changed files are present) over
+// CommandOutputBudget, keeping Outputs windows and retained ranges accurate.
+func (r *ProgramRuntime) fitStagedStreamsToReceiptBudget(
+	ctx context.Context,
+	run *programRun,
+	outputs *invocation.ProgramOutputRetention,
+	staged screenedProgramOutputs,
+	out *ProgramOutcome,
+) error {
+	if len(staged) == 0 || !hasChangedFiles(run.tc) {
+		return nil
+	}
+	totalBudget := CommandOutputBudget(run.tc.Host.ModelContextWindow)
+	effects, preOmitted, incomplete := snapshotChangedFiles(run.tc)
+	programID := run.root.Identity.ProgramID
+	effectsPath := ""
+	if !incomplete && strings.TrimSpace(run.tc.Host.SessionOutputDir) != "" {
+		effectsPath = "$output/" + programID + ".effects"
+	}
+
+	probeFits := func(base ProgramOutcome) (bool, error) {
+		probe := base
+		probe.OmittedChangedFiles = max(1, len(effects)+preOmitted)
+		probe.ChangedFilesPath = effectsPath
+		probe.ChangedFilesTruncated = true
+		encoded, err := literaljson.Marshal(probe)
+		if err != nil {
+			return false, err
+		}
+		return len(encoded) <= totalBudget, nil
+	}
+
+	if fits, err := probeFits(*out); err != nil || fits {
+		return err
+	}
+
+	var stdoutTotal, stderrTotal int
+	currentBudget := 0
+	for _, s := range staged {
+		currentBudget += s.budget
+		if s.name == "stdout" {
+			stdoutTotal = int(s.window.TotalBytes)
+		} else {
+			stderrTotal = int(s.window.TotalBytes)
+		}
+	}
+
+	applyStreamBudget := func(budget int) error {
+		outB, errB := splitStreamBudgets(budget, stdoutTotal, stderrTotal)
+		for i := range staged {
+			b := errB
+			if staged[i].name == "stdout" {
+				b = outB
+			}
+			if err := reWindowProgramStream(ctx, run, &staged[i], b); err != nil {
 				return err
 			}
-			_, err = pw.Write(append(encoded, '\n'))
+		}
+		populateOutcomeStreams(out, staged)
+		return nil
+	}
+
+	lo, hi := 0, currentBudget
+	best := 0
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		if err := applyStreamBudget(mid); err != nil {
 			return err
 		}
-		var err error
-		for _, entry := range prefix {
-			if err = writeLine(entry); err != nil {
-				break
+		fits, err := probeFits(*out)
+		if err != nil {
+			return err
+		}
+		if fits {
+			best = mid
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	if err := applyStreamBudget(best); err != nil {
+		return err
+	}
+	if outputs != nil {
+		for _, stream := range staged {
+			if err := outputs.AttachDeliveryWindow(ctx, programID, stream.window); err != nil {
+				return err
 			}
 		}
-		if err == nil && spilledCount > 0 {
-			idx := 0
-			err = tc.Effects.Out.WalkSpilledChangedFiles(func(absPath string) error {
-				cur := idx
-				idx++
-				if cur >= spilledCount || isDup(cur) {
-					return nil
-				}
-				return writeLine(commandDirDisplay(tc, absPath))
-			})
-		}
-		_ = pw.CloseWithError(err)
-		writeErrCh <- err
-	}()
-	publishErr := scratch.PublishCommandOutput(
-		tc.Host.SessionOutputDir,
-		scratch.CommandOutput{ProgramID: programID, Stream: "effects"},
-		pr,
-	)
-	_ = pr.Close()
-	writeErr := <-writeErrCh
-	if err := errors.Join(publishErr, writeErr); err != nil {
-		return 0, err
 	}
-	return len(prefix) + uniqueSpilled, nil
+	return nil
 }
 
 func applyChangedFiles(run *programRun, out ProgramOutcome) (ProgramOutcome, error) {
@@ -295,7 +314,7 @@ func applyChangedFiles(run *programRun, out ProgramOutcome) (ProgramOutcome, err
 		return fitted, nil
 	}
 	if fitted.ChangedFilesPath != "" {
-		totalUnique, pubErr := publishChangedFilesOverflow(run.tc, programID, effects, preOmitted)
+		totalUnique, pubErr := publishChangedFilesOverflowWithChunkCap(run.tc, programID, effects, preOmitted > 0, defaultSpillDedupChunkCap)
 		if pubErr != nil {
 			// Never advertise an incomplete overflow page as complete; preserve
 			// committed effects and truncation without failing the command.

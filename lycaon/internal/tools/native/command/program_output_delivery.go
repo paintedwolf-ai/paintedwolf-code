@@ -130,18 +130,12 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			run.tc.Effects.Out.CommandProgram.Outputs = append([]api.CommandProgramOutputWindow(nil), out.Outputs...)
 		}()
 	}
+	populateOutcomeStreams(&out, staged)
+	if err := r.fitStagedStreamsToReceiptBudget(ctx, run, outputs, staged, &out); err != nil {
+		return ProgramOutcome{}, err
+	}
 	for _, stream := range staged {
 		err := r.recordProgramStreamDelivery(ctx, run, stream)
-		window := stream.window
-		if window.OutputPath != "" {
-			out.Outputs = append(out.Outputs, window)
-			out.Truncated = out.Truncated || window.Truncated
-		}
-		if stream.name == "stdout" {
-			out.Stdout, out.StdoutRef = stream.inline, window.Ref
-		} else {
-			out.Stderr, out.StderrRef = stream.inline, window.Ref
-		}
 		if err != nil {
 			if !recordOutputScreenLimit(run.tc, &out, projection.Program.StatusCode, err) {
 				return out, err
