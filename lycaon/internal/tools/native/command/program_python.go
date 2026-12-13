@@ -190,7 +190,7 @@ func runManagedPython(
 		}
 		result := refusedResult(reject.Code)
 		if n, ok := reject.Data["prior_completed_effects"].(int); ok && n > 0 {
-			result.EffectCertainty = toolcontract.EffectOccurred
+			result.EffectCertainty = toolcontract.EffectCompleted
 		}
 		return result, reject
 	}
