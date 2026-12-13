@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -374,29 +375,56 @@ func TestRecallDomainViewsPreserveInt64CursorsAbove2Pow53(t *testing.T) {
 		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "worker_history"}},
 	}
 
-	raw1, err := reg.Run(t.Context(), recall.ToolName, map[string]any{
-		"record": map[string]any{"view": "worker.history", "params": map[string]any{"worker": "scout"}},
-	}, tctx)
+	// 1. Decode initial request through production streamed CollectToolCalls.
+	initRaw := `{"record":{"view":"worker.history","params":{"worker":"scout","before":9007199254740993}}}`
+	slot := &providerwire.StreamTool{ID: "call-init", Name: recall.ToolName}
+	slot.Args.WriteString(initRaw[:68])
+	slot.Args.WriteString(initRaw[68:])
+	streamCalls := providerwire.CollectToolCalls(map[int]*providerwire.StreamTool{0: slot}, false, true)
+	if len(streamCalls) != 1 || streamCalls[0].ArgsMalformed {
+		t.Fatalf("streamed decode failed: %+v", streamCalls)
+	}
+
+	raw1, err := reg.Run(t.Context(), recall.ToolName, streamCalls[0].Args, tctx)
 	testutil.FailErr(t, "page 1", err)
 	if !strings.Contains(raw1, `"before":`+bigBefore) || !strings.Contains(raw1, `"before_round":`+bigRound) {
 		t.Fatalf("page 1 rounded >2^53 cursors: %s", raw1)
 	}
 
-	// Decode page 1 with UseNumber, extract NextRequests, and follow both through DecodeRawRecallJSON.
+	// 2. Follow serialized NextRequests through production non-streamed
+	// DecodeToolCallArguments and DecodeUniqueJSONObject without precision loss.
 	dec := json.NewDecoder(strings.NewReader(raw1))
 	dec.UseNumber()
 	var res1 recall.Result
 	testutil.FailErr(t, "decode page 1", dec.Decode(&res1))
 
-	for _, key := range []string{"messages", "rounds"} {
-		contRaw, err := json.Marshal(res1.Record.NextRequests[key])
-		testutil.FailErr(t, "marshal "+key, err)
-		contArgs, err := recall.DecodeRawRecallJSON(contRaw)
-		testutil.FailErr(t, "decode raw "+key, err)
-		_, err = reg.Run(t.Context(), recall.ToolName, contArgs, tctx)
-		testutil.FailErr(t, "follow "+key, err)
+	msgRaw, err := json.Marshal(res1.Record.NextRequests["messages"])
+	testutil.FailErr(t, "marshal messages next", err)
+	msgArgs, truncated, malformed, _ := providerwire.DecodeToolCallArguments(string(msgRaw), false, true)
+	if truncated || malformed {
+		t.Fatalf("non-streamed DecodeToolCallArguments failed on messages next: %s", msgRaw)
 	}
+	_, err = reg.Run(t.Context(), recall.ToolName, msgArgs, tctx)
+	testutil.FailErr(t, "follow messages next", err)
+
+	roundRaw, err := json.Marshal(res1.Record.NextRequests["rounds"])
+	testutil.FailErr(t, "marshal rounds next", err)
+	roundArgs, uMalformed := providerwire.DecodeUniqueJSONObject(roundRaw)
+	if uMalformed {
+		t.Fatalf("DecodeUniqueJSONObject failed on rounds next: %s", roundRaw)
+	}
+	_, err = reg.Run(t.Context(), recall.ToolName, roundArgs, tctx)
+	testutil.FailErr(t, "follow rounds next", err)
+
 	if receivedBefore != bigBefore || receivedRound != bigRound {
 		t.Fatalf("followed cursors = (before:%s, before_round:%s), want (%s, %s)", receivedBefore, receivedRound, bigBefore, bigRound)
+	}
+}
+
+func TestDecodeDomainPayloadPreservesTrailingTextFallback(t *testing.T) {
+	raw := `{"ok":true} trailing non-json suffix`
+	got := decodeDomainPayload(raw)
+	if str, ok := got.(string); !ok || str != raw {
+		t.Fatalf("decodeDomainPayload dropped trailing text: got %T(%#v), want raw %q", got, got, raw)
 	}
 }

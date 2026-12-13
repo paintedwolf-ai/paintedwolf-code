@@ -617,7 +617,7 @@ func validateWorkflowReviewParams(params map[string]any) error {
 	return nil
 }
 
-const maxSafeFloatInt = 1 << 53
+const maxSafeFloatInt = (1 << 53) - 1
 
 func int64FromAny(v any) (int64, bool) {
 	switch n := v.(type) {

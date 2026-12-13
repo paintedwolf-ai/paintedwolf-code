@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"strings"
 
@@ -145,6 +146,9 @@ func decodeDomainPayload(raw string) any {
 	dec.UseNumber()
 	var decoded any
 	if err := dec.Decode(&decoded); err != nil {
+		return raw
+	}
+	if _, err := dec.Token(); err != io.EOF {
 		return raw
 	}
 	return decoded

@@ -165,7 +165,7 @@ func parseWindowArgs(args map[string]any) (*recall.WindowRequest, error) {
 	return w, nil
 }
 
-const maxSafeFloatInt = 1 << 53
+const maxSafeFloatInt = (1 << 53) - 1
 
 func strictInt64Arg(v any) (int64, bool) {
 	switch n := v.(type) {

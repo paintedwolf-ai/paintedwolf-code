@@ -1,10 +1,13 @@
 package providerwire
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
+	"math"
 	"sort"
 	"strings"
 
@@ -80,7 +83,8 @@ func DecodeToolCallArguments(raw string, lengthCapped, done bool) (args map[stri
 			return nil, false, true, ToolArgsOutcomeMalformed
 		}
 	}
-	if err := json.Unmarshal([]byte(trimmed), &args); err != nil {
+	args, err := decodeObjectPreservingLargeInts([]byte(trimmed))
+	if err != nil {
 		switch {
 		case lengthCapped:
 			return nil, true, false, ToolArgsOutcomeTruncated
@@ -104,7 +108,8 @@ func DecodeToolCallArguments(raw string, lengthCapped, done bool) (args map[stri
 }
 
 // DecodeUniqueJSONObject decodes a JSON object while rejecting duplicate object
-// keys at any nesting level before lossy map unmarshaling.
+// keys at any nesting level before lossy map unmarshaling and preserving exact
+// integers at or above 2^53 as json.Number.
 func DecodeUniqueJSONObject(raw []byte) (map[string]any, bool) {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || trimmed == "null" {
@@ -113,11 +118,70 @@ func DecodeUniqueJSONObject(raw []byte) (map[string]any, bool) {
 	if JSONHasDuplicateKeys([]byte(trimmed)) {
 		return nil, true
 	}
-	var out map[string]any
-	if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
+	out, err := decodeObjectPreservingLargeInts([]byte(trimmed))
+	if err != nil {
 		return nil, true
 	}
 	return out, false
+}
+
+const maxSafeFloat64Int = (1 << 53) - 1
+
+func decodeObjectPreservingLargeInts(raw []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var val any
+	if err := dec.Decode(&val); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("unexpected trailing JSON token")
+	}
+	if val == nil {
+		return nil, nil
+	}
+	obj, ok := val.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("JSON value is not an object")
+	}
+	return normalizeWireNumbers(obj).(map[string]any), nil
+}
+
+// normalizeWireNumbers converts ordinary numbers within IEEE-754 exact integer
+// range (< 2^53) or fractional numbers to float64 for compatibility with
+// existing tools, while preserving integers >= 2^53 (and int64 overflows) as
+// exact json.Number so cursors/IDs never silently round.
+func normalizeWireNumbers(v any) any {
+	switch tv := v.(type) {
+	case map[string]any:
+		for k, val := range tv {
+			tv[k] = normalizeWireNumbers(val)
+		}
+		return tv
+	case []any:
+		for i, val := range tv {
+			tv[i] = normalizeWireNumbers(val)
+		}
+		return tv
+	case json.Number:
+		s := tv.String()
+		if !strings.ContainsAny(s, ".eE") {
+			if n, err := tv.Int64(); err == nil {
+				if n >= -maxSafeFloat64Int && n <= maxSafeFloat64Int {
+					return float64(n)
+				}
+				return tv
+			}
+			// Integer literal overflowing int64 stays json.Number so validators reject it.
+			return tv
+		}
+		if f, err := tv.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return f
+		}
+		return tv
+	default:
+		return v
+	}
 }
 
 // JSONHasDuplicateKeys reports whether raw JSON contains duplicate object keys

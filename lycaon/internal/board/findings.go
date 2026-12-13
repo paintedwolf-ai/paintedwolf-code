@@ -90,7 +90,7 @@ func findingIndex(raw any) (int64, error) {
 			return n, nil
 		}
 	case float64:
-		if v >= 0 && v <= 1<<53 && v == float64(int64(v)) {
+		if v >= 0 && v <= (1<<53)-1 && v == float64(int64(v)) {
 			return int64(v), nil
 		}
 	case int:
