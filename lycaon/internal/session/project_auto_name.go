@@ -43,6 +43,9 @@ func (m *Host) SetScratchFolders(folders *scratch.Folders) {
 		m.Runner.Execution.SetScratch(folders)
 		m.Chats.SetScratch(folders)
 		m.Runner.Transcript.SetScratch(folders)
+		if m.Runner.History != nil {
+			m.Runner.History.SetScratch(folders)
+		}
 		if m.Workers != nil && m.Workers.Summaries != nil {
 			m.Workers.Summaries.SetScratch(folders)
 		}

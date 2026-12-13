@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -58,6 +59,8 @@ type SessionInfo struct {
 	// RecallAvailable permits recall instructions in the continuation record.
 	RecallAvailable  bool
 	ChunkProjections messageview.ChunkProjectionStore
+	SessionAreas     projectroot.SessionAreas
+	AreasForSession  func(sessionID string) projectroot.SessionAreas `json:"-"`
 }
 
 // SimpleCompactor implements tiered chunk-first then session summarization compaction.
@@ -139,7 +142,7 @@ func (c *SimpleCompactor) Compact(ctx context.Context, info SessionInfo, message
 	return
 }
 
-func compactionReplacement(out, tail []ContextMessage, structured compactionSummary, summary string) []ContextMessage {
+func compactionReplacement(out, tail []ContextMessage, structured compactionSummary, summary string, areas projectroot.SessionAreas) []ContextMessage {
 	checkpoint := ContextMessage{
 		ID:           uuid.NewString(),
 		Role:         string(api.MessageRoleUser),
@@ -162,7 +165,7 @@ func compactionReplacement(out, tail []ContextMessage, structured compactionSumm
 		Role:    string(api.MessageRoleAssistant),
 		Content: summary,
 		ContextMessageProvenance: ContextMessageProvenance{
-			SourceContext: sourceref.Mentioned(structured.SourceContext, summary),
+			SourceContext: sourceref.MentionedWithAreas(structured.SourceContext, summary, areas),
 			Origin:        api.MessageOriginModel,
 			Authority:     api.ContentAuthorityNone,
 			TrustTier:     summaryTier,

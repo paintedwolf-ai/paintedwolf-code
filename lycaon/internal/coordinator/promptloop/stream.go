@@ -150,8 +150,12 @@ func (l *modelTurn) runAssistantStreamTurn(
 		return api.Message{}, nil, err
 	}
 	clearStream()
+	var areas projectroot.SessionAreas
+	if l.Deps.SessionAreasFor != nil {
+		areas = l.Deps.SessionAreasFor(ctx, sessionID)
+	}
 	promptAssistant, err := l.Projection.settleAssistantStreamTurn(
-		ctx, sessionID, st, assistantMsg, completion, tokens, outputID, modelIteration, sess != nil && !sess.IsWorkerChild(),
+		ctx, sessionID, st, assistantMsg, completion, tokens, outputID, modelIteration, sess != nil && !sess.IsWorkerChild(), areas,
 	)
 	if err != nil {
 		return api.Message{}, completion, withdrawFailedDraft(err)
@@ -173,9 +177,10 @@ func (l *turnProjection) settleAssistantStreamTurn(
 	outputID string,
 	iteration int,
 	coordinatorSpeaks bool,
+	areas projectroot.SessionAreas,
 ) (api.Message, error) {
 	assistantMsg.Content = completion.Content
-	assistantMsg.SourceContext = sourceref.Mentioned(completion.SourceContext, completion.Content)
+	assistantMsg.SourceContext = sourceref.MentionedWithAreas(completion.SourceContext, completion.Content, areas)
 	assistantMsg.ModelReasoning = completion.ModelReasoning()
 	assistantMsg.ToolCalls = sanitizeToolCallsForExecution(completion.ToolCalls)
 	if len(assistantMsg.ToolCalls) == 0 {
