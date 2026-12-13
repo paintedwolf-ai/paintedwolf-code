@@ -307,6 +307,7 @@ func (g *CapacityGate) Await(ctx context.Context, providerID, model string) erro
 		Wait:        left,
 		Status:      http.StatusServiceUnavailable,
 		Reason:      providerretry.RetryReasonCooldown,
+		NextRetryAt: wakeAt,
 	})
 	if waitFn == nil {
 		waitFn = providerretry.SleepHTTPRetry

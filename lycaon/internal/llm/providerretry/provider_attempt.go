@@ -6,10 +6,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptrace"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/httpclient"
+	"github.com/lycaon/lycaon/internal/llm/providerhttp"
 )
 
 const providerErrorBodyLimit = 1 << 20
@@ -51,17 +52,27 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 			return nil, a.exhaustedWithRetryAfter(lastCapFault, lastBody, budget.Attempts(), lastCapRetryAfter)
 		}
 		obsCtx, readObs := httpclient.Observe(ctx)
-		obsCtx = httptrace.WithClientTrace(obsCtx, &httptrace.ClientTrace{
-			WroteRequest: func(info httptrace.WroteRequestInfo) {
-				if info.Err != nil {
-					return
-				}
+		var wroteThisAttempt atomic.Bool
+		obsCtx = providerhttp.WithRoundTripWaitHooks(
+			obsCtx,
+			func() {
+				wroteThisAttempt.Store(true)
 				ObserveWait(ctx, WaitEvent{
 					Phase:  WaitPhaseAwaitingResponse,
 					Writes: budget.Writes() + 1,
 				})
 			},
-		})
+			func() {
+				writes := budget.Writes()
+				if wroteThisAttempt.Load() {
+					writes++
+				}
+				ObserveWait(ctx, WaitEvent{
+					Phase:  WaitPhaseCleared,
+					Writes: writes,
+				})
+			},
+		)
 		started := nowFn()
 		resp, err := a.Send(obsCtx)
 		obs := readObs()
@@ -69,10 +80,6 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 		fault := ClassifyAttempt(ctx, resp, obs, finished.Sub(started), err)
 		fault.Delivery = budget.observeOutcomeAt(obs.Delivered(), resp != nil, finished)
 		if fault.Kind == FaultNone {
-			ObserveWait(ctx, WaitEvent{
-				Phase:  WaitPhaseCleared,
-				Writes: budget.Writes(),
-			})
 			if err := admission.Succeeded(ctx); err != nil {
 				_ = resp.Body.Close()
 				return nil, err

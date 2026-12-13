@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"net/http/httptrace"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -174,26 +174,32 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 			return nil, err
 		}
 		obsCtx, readObs := httpclient.Observe(ctx)
-		obsCtx = httptrace.WithClientTrace(obsCtx, &httptrace.ClientTrace{
-			WroteRequest: func(info httptrace.WroteRequestInfo) {
-				if info.Err != nil {
-					return
-				}
+		var wroteThisAttempt atomic.Bool
+		obsCtx = providerhttp.WithRoundTripWaitHooks(
+			obsCtx,
+			func() {
+				wroteThisAttempt.Store(true)
 				providerretry.ObserveWait(ctx, providerretry.WaitEvent{
 					Phase:  providerretry.WaitPhaseAwaitingResponse,
 					Writes: budget.Writes() + 1,
 				})
 			},
-		})
+			func() {
+				writes := budget.Writes()
+				if wroteThisAttempt.Load() {
+					writes++
+				}
+				providerretry.ObserveWait(ctx, providerretry.WaitEvent{
+					Phase:  providerretry.WaitPhaseCleared,
+					Writes: writes,
+				})
+			},
+		)
 		started := time.Now()
 		out, err := client.Converse(obsCtx, input)
 		obs := readObs()
 		if err == nil {
 			budget.ObserveAttemptOutcome(obs.Delivered(), true)
-			providerretry.ObserveWait(ctx, providerretry.WaitEvent{
-				Phase:  providerretry.WaitPhaseCleared,
-				Writes: budget.Writes(),
-			})
 			if err := admission.Succeeded(ctx); err != nil {
 				return nil, err
 			}
