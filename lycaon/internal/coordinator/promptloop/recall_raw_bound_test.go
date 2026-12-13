@@ -156,7 +156,7 @@ func TestPromptLoopRawRecordBoundIsInvocationLocalAcrossSameAndRewrittenIDs(t *t
 		svc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(svc.RecordRegistry()))
 		svc.SetRecordOperationGate(func(context.Context, recall.Caller, string, string, map[string]any) error { return nil })
 
-		reg := toolstest.NewRegistry()
+		reg := tools.NewDefaultRegistry()
 		testutil.FailErr(t, "register recall", native.RegisterRecallTool(reg, svc))
 		def, _ := reg.Definition(recall.ToolName)
 		def.Meta.ArgsSchema = meta.ArgsSchema
