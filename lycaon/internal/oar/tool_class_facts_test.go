@@ -250,3 +250,113 @@ func TestToolPropertyBindingsBlockRawPublicationBypasses(t *testing.T) {
 		t.Fatalf("expected undeclared anchor error, got: %v", err)
 	}
 }
+
+func TestToolPropertyDeclarationContractEnforcedAtAssemblyAndRuntime(t *testing.T) {
+	t.Parallel()
+	installed := InstalledEngineDeclaration()
+	if installed == nil {
+		t.Fatal("installed engine declaration is nil")
+	}
+
+	cloneWithMutation := func(mutate func([]HostFactDecl)) *EngineDeclaration {
+		d := *installed
+		d.bindingCache = nil
+		d.HostFacts = slices.Clone(installed.HostFacts)
+		mutate(d.HostFacts)
+		return &d
+	}
+
+	// 1. Same-type swap on existing names (tool_is_task <-> tool_is_python) must fail assembly.
+	swapped := cloneWithMutation(func(facts []HostFactDecl) {
+		for i := range facts {
+			switch facts[i].Name {
+			case "paintedwolf.tool_is_task":
+				facts[i].ToolProperty = "python"
+			case "paintedwolf.tool_is_python":
+				facts[i].ToolProperty = "task"
+			}
+		}
+	})
+	if _, err := HostBindings(swapped); err == nil || !strings.Contains(err.Error(), "belongs to") {
+		t.Fatalf("swapped tool_property bindings must fail HostBindings, got: %v", err)
+	}
+
+	// 2. Missing tool_property metadata on an existing tool-property fact name must fail assembly.
+	missingMeta := cloneWithMutation(func(facts []HostFactDecl) {
+		for i := range facts {
+			if facts[i].Name == "paintedwolf.tool_is_task" {
+				facts[i].ToolProperty = ""
+			}
+		}
+	})
+	if _, err := HostBindings(missingMeta); err == nil || !strings.Contains(err.Error(), "missing required tool_property") {
+		t.Fatalf("missing tool_property metadata must fail HostBindings, got: %v", err)
+	}
+
+	// 3. Unknown unique tool_property key on an existing name must fail assembly.
+	unknownKey := cloneWithMutation(func(facts []HostFactDecl) {
+		for i := range facts {
+			if facts[i].Name == "paintedwolf.tool_is_task" {
+				facts[i].ToolProperty = "unknown_unique_key"
+			}
+		}
+	})
+	if _, err := HostBindings(unknownKey); err == nil || !strings.Contains(err.Error(), "unknown tool_property") {
+		t.Fatalf("unknown tool_property key must fail HostBindings, got: %v", err)
+	}
+
+	// 4. Non-bool type on a declared tool_property fact must fail assembly.
+	wrongType := cloneWithMutation(func(facts []HostFactDecl) {
+		for i := range facts {
+			if facts[i].Name == "paintedwolf.tool_is_task" {
+				facts[i].Type = "string"
+			}
+		}
+	})
+	if _, err := HostBindings(wrongType); err == nil || !strings.Contains(err.Error(), "want bool") {
+		t.Fatalf("non-bool tool_property fact must fail HostBindings, got: %v", err)
+	}
+
+	// 5. Partial conformance declaration preserves legitimate subsets, isolates bindings
+	// per-catalog, and publishes from the real runtime InvocationClassesOf source.
+	partial := *installed
+	partial.bindingCache = nil
+	partial.HostFacts = []HostFactDecl{
+		{Name: "paintedwolf.tool_is_task", Type: "bool", ToolProperty: "task"},
+	}
+	partialBindings, err := HostBindings(&partial)
+	testutil.FailErr(t, "partial conformance HostBindings", err)
+	if len(partialBindings.FactBindings("paintedwolf.tool_is_task")) != 1 {
+		t.Fatalf("partial declaration should bind paintedwolf.tool_is_task")
+	}
+	if len(partialBindings.FactBindings("paintedwolf.tool_is_python")) != 0 {
+		t.Fatalf("partial declaration must not bind undeclared paintedwolf.tool_is_python")
+	}
+	if len(partialBindings.FactBindings("paintedwolf.tool_is_state")) != 0 {
+		t.Fatalf("partial declaration must not bind undeclared paintedwolf.tool_is_state")
+	}
+
+	for _, tc := range []struct {
+		tool string
+		want bool
+	}{
+		{tool: "task", want: true},
+		{tool: "python", want: false},
+		{tool: "read_file", want: false},
+	} {
+		gc := NewGuardContext()
+		gc.Anchor = AnchorToolPreInvoke
+		gc.Invocation.Tool = tc.tool
+		pub, act, err := publishOccurrence(gc, &partial)
+		testutil.FailErr(t, "publishOccurrence partial "+tc.tool, err)
+		if got, ok := act["paintedwolf.tool_is_task"].(bool); !ok || got != tc.want {
+			t.Errorf("partial activation tool=%s: tool_is_task = %v (ok=%v), want %v", tc.tool, act["paintedwolf.tool_is_task"], ok, tc.want)
+		}
+		if _, leaked := act["paintedwolf.tool_is_python"]; leaked {
+			t.Errorf("partial activation tool=%s: undeclared paintedwolf.tool_is_python leaked into activation", tc.tool)
+		}
+		if src := pub.writtenBy["paintedwolf.tool_is_task"]; src != toolcontract.ToolPropertySourceSymbol {
+			t.Errorf("partial writtenBy[paintedwolf.tool_is_task] = %q, want %q", src, toolcontract.ToolPropertySourceSymbol)
+		}
+	}
+}

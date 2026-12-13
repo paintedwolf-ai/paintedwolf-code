@@ -310,7 +310,6 @@ func engineIdentityDomainBindings() []domainFactBinding {
 func allTypedDomainBindings() []domainFactBinding {
 	var all []domainFactBinding
 	all = append(all, invocationDomainBindings()...)
-	all = append(all, toolPropertyDomainBindings()...)
 	all = append(all, sessionDomainBindings()...)
 	all = append(all, progressDomainBindings()...)
 	all = append(all, workflowDomainBindings()...)

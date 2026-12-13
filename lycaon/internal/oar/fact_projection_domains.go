@@ -25,18 +25,25 @@ func publishTypedDomainBindings(pub *FactPublisher, gc *GuardContext, decl *Engi
 		if !matchesEvaluationContext(b.registration.Applicability, pub.evalCtx) {
 			continue
 		}
-		sp, ok := sourcePubs[b.registration.Source.Symbol]
-		if !ok {
-			var err error
-			sp, err = pub.ForSource(b.registration.Source.Symbol)
-			if err != nil {
-				return fmt.Errorf("oar typed domain %s: %w", b.registration.Name, err)
-			}
-			sourcePubs[b.registration.Source.Symbol] = sp
+		if err := publishOneDomainBinding(pub, gc, b, sourcePubs); err != nil {
+			return err
 		}
-		if err := b.publish(sp, gc); err != nil {
+	}
+	return publishToolPropertyBindings(pub, gc, decl, sourcePubs)
+}
+
+func publishOneDomainBinding(pub *FactPublisher, gc *GuardContext, b domainFactBinding, sourcePubs map[string]*SourcePublisher) error {
+	sp, ok := sourcePubs[b.registration.Source.Symbol]
+	if !ok {
+		var err error
+		sp, err = pub.ForSource(b.registration.Source.Symbol)
+		if err != nil {
 			return fmt.Errorf("oar typed domain %s: %w", b.registration.Name, err)
 		}
+		sourcePubs[b.registration.Source.Symbol] = sp
+	}
+	if err := b.publish(sp, gc); err != nil {
+		return fmt.Errorf("oar typed domain %s: %w", b.registration.Name, err)
 	}
 	return nil
 }

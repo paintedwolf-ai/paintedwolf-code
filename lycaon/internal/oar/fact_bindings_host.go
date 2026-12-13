@@ -139,6 +139,11 @@ func buildHostBindingRegistrations(
 		return nil, err
 	}
 	regs = append(regs, reviewRegs...)
+	toolPropRegs, err := toolPropertyRegistrations(decl, env)
+	if err != nil {
+		return nil, err
+	}
+	regs = append(regs, toolPropRegs...)
 	if isPaintedWolf {
 		regs = appendDeclaredFactRegistrations(regs, env, invocationRecoveryRegistrations())
 		regs = appendDeclaredFactRegistrations(regs, env, socketReferenceRegistrations())
