@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
 )
@@ -31,10 +34,14 @@ func checkpointResultJSON(result *DecisionResult, contentResult *ContentApplyRes
 
 // decodeCheckpointResult reads the stored shape and refuses any other.
 func decodeCheckpointResult(stored sql.NullString) (*DecisionResult, *ContentApplyResolve, error) {
-	if !stored.Valid || stored.String == "" {
+	if !stored.Valid || strings.TrimSpace(stored.String) == "" {
 		return nil, nil, nil
 	}
-	decoder := json.NewDecoder(bytes.NewReader([]byte(stored.String)))
+	raw := bytes.TrimSpace([]byte(stored.String))
+	if raw[0] != '{' {
+		return nil, nil, fmt.Errorf("unrecognized stored shape: expected JSON object")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var wrapper struct {
 		Tool         json.RawMessage `json:"tool"`
@@ -43,16 +50,23 @@ func decodeCheckpointResult(stored sql.NullString) (*DecisionResult, *ContentApp
 	if err := decoder.Decode(&wrapper); err != nil {
 		return nil, nil, fmt.Errorf("unrecognized stored shape: %w", err)
 	}
+	var trailing struct{}
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return nil, nil, fmt.Errorf("unrecognized stored shape: trailing JSON data")
+		}
+		return nil, nil, fmt.Errorf("unrecognized stored shape: trailing data: %w", err)
+	}
 	var out storedCheckpointResult
-	if len(wrapper.Tool) > 0 && string(wrapper.Tool) != "null" {
+	if toolRaw := bytes.TrimSpace(wrapper.Tool); len(toolRaw) > 0 && !bytes.Equal(toolRaw, []byte("null")) {
 		out.Tool = &DecisionResult{}
-		if err := json.Unmarshal(wrapper.Tool, out.Tool); err != nil {
+		if err := json.Unmarshal(toolRaw, out.Tool); err != nil {
 			return nil, nil, fmt.Errorf("tool result: %w", err)
 		}
 	}
-	if len(wrapper.ContentApply) > 0 && string(wrapper.ContentApply) != "null" {
+	if contentRaw := bytes.TrimSpace(wrapper.ContentApply); len(contentRaw) > 0 && !bytes.Equal(contentRaw, []byte("null")) {
 		out.ContentApply = &ContentApplyResolve{}
-		if err := json.Unmarshal(wrapper.ContentApply, out.ContentApply); err != nil {
+		if err := json.Unmarshal(contentRaw, out.ContentApply); err != nil {
 			return nil, nil, fmt.Errorf("content apply result: %w", err)
 		}
 	}
