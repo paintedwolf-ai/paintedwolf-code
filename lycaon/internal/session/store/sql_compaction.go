@@ -268,34 +268,55 @@ func (s *sqlCompaction) ReadHistorySnapshot(ctx context.Context, sessionID strin
 }
 
 func completeLeadingExchangeTx(ctx context.Context, qtx *db.Queries, sessionID string, canonical []api.Message) ([]api.Message, bool, error) {
-	beforeRows, err := qtx.ListSessionMessagesBeforeOrd(ctx, db.ListSessionMessagesBeforeOrdParams{
-		SessionID: sessionID,
-		Ord:       canonical[0].Ord,
-		Limit:     16,
-	})
-	if err != nil {
-		return nil, false, err
-	}
+	const pageSize = 64
+	const maxLeadingExchangeRows = messageview.MaxCompactionRows
 	var prefix []api.Message
 	needExchange := true
-	for _, r := range beforeRows {
-		if !needExchange {
+	beforeOrd := canonical[0].Ord
+	for needExchange && len(prefix) < maxLeadingExchangeRows {
+		beforeRows, err := qtx.ListSessionMessagesBeforeOrd(ctx, db.ListSessionMessagesBeforeOrdParams{
+			SessionID: sessionID,
+			Ord:       beforeOrd,
+			Limit:     pageSize,
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		if len(beforeRows) == 0 {
 			break
 		}
-		msg, mapErr := messageFromRow(db.ListSessionMessagesRow(r))
-		if mapErr != nil {
-			return nil, false, mapErr
+		for _, r := range beforeRows {
+			if !needExchange || len(prefix) >= maxLeadingExchangeRows {
+				break
+			}
+			msg, mapErr := messageFromRow(db.ListSessionMessagesRow(r))
+			if mapErr != nil {
+				return nil, false, mapErr
+			}
+			prefix = append(prefix, msg)
+			needExchange = msg.Role == api.MessageRoleTool || api.DraftRecoveryTarget(msg) != ""
 		}
-		prefix = append(prefix, msg)
-		needExchange = msg.Role == api.MessageRoleTool || api.DraftRecoveryTarget(msg) != ""
+		if !needExchange || len(beforeRows) < pageSize {
+			break
+		}
+		beforeOrd = beforeRows[len(beforeRows)-1].Ord
 	}
-	if len(prefix) == 0 {
-		return canonical, true, nil
+	if !needExchange && len(prefix) > 0 {
+		reverseMessages(prefix)
+		combined := append(prefix, canonical...)
+		return combined, combined[0].Ord > 1, nil
 	}
-	reverseMessages(prefix)
-	combined := append(prefix, canonical...)
-	stillTruncated := combined[0].Ord > 1
-	return combined, stillTruncated, nil
+	// If the opener could not be reached within the bounded scan, lawfully omit
+	// the entire orphaned leading exchange so no orphaned tool result can be
+	// rendered or serialized.
+	drop := 0
+	for drop < len(canonical) && (canonical[drop].Role == api.MessageRoleTool || api.DraftRecoveryTarget(canonical[drop]) != "") {
+		drop++
+	}
+	if drop > 0 && drop < len(canonical) {
+		return canonical[drop:], true, nil
+	}
+	return canonical, true, nil
 }
 
 func readMessageByIDTx(ctx context.Context, qtx *db.Queries, sessionID, messageID string) (api.Message, error) {

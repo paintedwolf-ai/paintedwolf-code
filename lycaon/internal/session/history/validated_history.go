@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -282,22 +281,24 @@ func validateContinuitySnapshotCore(
 	if dupDec != nil {
 		return *dupDec, nil
 	}
-	windowStart := firstPositiveOrd(snap.Canonical)
-	if dec, lost := checkBoundarySurvival(prior, byOrd, snap.BoundaryRow, snap.Truncated, windowStart); lost {
+	tailStart := boundedTailStart(snap)
+	if dec, lost := checkBoundarySurvival(prior, byOrd, snap.BoundaryRow, snap.Truncated, tailStart); lost {
 		return dec, nil
 	}
-	changedOrds, evictedOrds, err := detectRetainedMutations(prior, byOrd, snap.Truncated, windowStart)
+	changedOrds, evictedOrds, err := detectRetainedMutations(prior, byOrd, snap.Truncated, tailStart)
 	if err != nil {
 		return HistoryContinuityDecision{}, err
 	}
+	evictedReceipts := buildDisjointReceiptsWithKind(evictedOrds, modelcall.ReceiptTailCutoffAdvanced, cutoffTailAdvanced)
 	if len(changedOrds) > 0 {
 		disjoint := buildDisjointOrdinalReceipts(changedOrds, "retained_suffix_mutated")
+		receipts := append(evictedReceipts, disjoint...)
 		return HistoryContinuityDecision{
 			State:              HistoryContinuityRetainedSourceChanged,
 			ReprojectCanonical: true,
 			AffectedOrdFrom:    disjoint[0].OrdFrom,
 			AffectedOrdThrough: disjoint[len(disjoint)-1].OrdThrough,
-			Receipts:           disjoint,
+			Receipts:           receipts,
 		}, nil
 	}
 	watermark := max(prior.LastRetainedOrd, prior.CoveredThroughOrd)
@@ -312,18 +313,10 @@ func validateContinuitySnapshotCore(
 		ReprojectCanonical: false,
 		AppendedRows:       appended,
 	}
-	if len(evictedOrds) > 0 {
-		slices.Sort(evictedOrds)
-		from, through := evictedOrds[0], evictedOrds[len(evictedOrds)-1]
-		dec.AffectedOrdFrom = from
-		dec.AffectedOrdThrough = through
-		dec.Receipts = []modelcall.PromptChangeReceipt{{
-			Kind:       modelcall.ReceiptTailCutoffAdvanced,
-			Tier:       modelcall.PromptSourceTierHistory,
-			OrdFrom:    from,
-			OrdThrough: through,
-			Reason:     cutoffTailAdvanced,
-		}}
+	if len(evictedReceipts) > 0 {
+		dec.AffectedOrdFrom = evictedReceipts[0].OrdFrom
+		dec.AffectedOrdThrough = evictedReceipts[len(evictedReceipts)-1].OrdThrough
+		dec.Receipts = evictedReceipts
 	}
 	return dec, nil
 }
@@ -469,13 +462,26 @@ func indexCanonicalOrdinals(canonical []api.Message) (map[int64]api.Message, *Hi
 	return byOrd, nil
 }
 
-func firstPositiveOrd(rows []api.Message) int64 {
-	for _, m := range rows {
-		if m.Ord > 0 {
-			return m.Ord
+func boundedTailStart(snap store.HistorySnapshot) int64 {
+	var first, second int64
+	var firstID string
+	for _, m := range snap.Canonical {
+		if m.Ord <= 0 {
+			continue
 		}
+		if first == 0 {
+			first = m.Ord
+			firstID = m.ID
+			continue
+		}
+		second = m.Ord
+		break
 	}
-	return 0
+	if snap.Truncated && first > 0 && second > first+1 &&
+		snap.CurrentIntentRow != nil && snap.CurrentIntentRow.ID == firstID {
+		return second
+	}
+	return first
 }
 
 func checkBoundarySurvival(prior *PriorHistorySnapshot, byOrd map[int64]api.Message, boundaryRow *api.Message, truncated bool, windowStart int64) (HistoryContinuityDecision, bool) {
@@ -527,15 +533,15 @@ func checkBoundarySurvival(prior *PriorHistorySnapshot, byOrd map[int64]api.Mess
 	return HistoryContinuityDecision{}, false
 }
 
-func detectRetainedMutations(prior *PriorHistorySnapshot, byOrd map[int64]api.Message, truncated bool, windowStart int64) (changedOrds []int64, evictedOrds []int64, err error) {
+func detectRetainedMutations(prior *PriorHistorySnapshot, byOrd map[int64]api.Message, truncated bool, tailStart int64) (changedOrds []int64, evictedOrds []int64, err error) {
 	for ord, wantDig := range prior.RetainedDigests {
-		if truncated && windowStart > 0 && ord < windowStart {
-			evictedOrds = append(evictedOrds, ord)
-			continue
-		}
 		row, ok := byOrd[ord]
 		if !ok {
-			changedOrds = append(changedOrds, ord)
+			if truncated && tailStart > 0 && ord < tailStart {
+				evictedOrds = append(evictedOrds, ord)
+			} else {
+				changedOrds = append(changedOrds, ord)
+			}
 			continue
 		}
 		gotDig, digErr := CanonicalRowDigest(row)

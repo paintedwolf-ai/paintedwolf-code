@@ -1092,3 +1092,236 @@ func TestFullBoundedTailAppendsAndToolPairBoundary(t *testing.T) {
 		}
 	})
 }
+
+func TestWideToolExchange30CallsPreservedOrLawfullyOmittedAtWireBoundary(t *testing.T) {
+	ctx := t.Context()
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = 65536
+	cfg.HardCeilingTokens = 32768
+	cfg.TargetTokens = 24000
+	svc, st := newCompactionManager(t, cfg)
+	reader := st.Compaction.(store.HistorySnapshotReader)
+
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	// Build a 30-call parallel tool exchange:
+	// ord 1: user opener
+	// ord 2: assistant with 30 tool calls
+	// ord 3..32: 30 tool results
+	// ord 33..34: subsequent user/assistant tail
+	const numCalls = 30
+	calls := make([]api.ToolCall, numCalls)
+	for i := range numCalls {
+		calls[i] = api.ToolCall{ID: fmt.Sprintf("wide-tc-%02d", i+1), Name: "read"}
+	}
+	msgs := make([]api.Message, 0, numCalls+4)
+	msgs = append(msgs,
+		api.Message{ID: "wide-u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "inspect 30 files"},
+		api.Message{ID: "wide-call-opener", Role: api.MessageRoleAssistant, Content: "reading 30 files", ToolCalls: calls},
+	)
+	for i := range numCalls {
+		msgs = append(msgs, api.Message{
+			ID:      fmt.Sprintf("wide-res-%02d", i+1),
+			Role:    api.MessageRoleTool,
+			Content: fmt.Sprintf("result body %02d", i+1),
+			ToolResult: &api.ToolResult{
+				Tool:               "read",
+				ToolCallID:         calls[i].ID,
+				AssistantMessageID: "wide-call-opener",
+				Content:            fmt.Sprintf("result body %02d", i+1),
+			},
+		})
+	}
+	msgs = append(msgs,
+		api.Message{ID: "wide-u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "summarize findings"},
+		api.Message{ID: "wide-a2", Role: api.MessageRoleAssistant, Content: "summarizing 30 files"},
+	)
+	appendAndReload(t, st, sess.ID, msgs...)
+
+	// Read with maxRows=12: raw tail starts at ord 23 (20 results past the opener at ord 2, >16!).
+	snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, 12)
+	testutil.FailErr(t, "read snapshot with wide 30-call exchange", err)
+	if len(snap.Canonical) == 0 || snap.Canonical[0].ID != "wide-call-opener" {
+		t.Fatalf("expected multi-page completion to reach wide-call-opener (ord 2), got len=%d first=%+v", len(snap.Canonical), snap.Canonical[:min(2, len(snap.Canonical))])
+	}
+	// Verify every tool result in the snapshot is preceded by its owning assistant call.
+	seenCalls := make(map[string]bool, numCalls)
+	toolResults := 0
+	for _, m := range snap.Canonical {
+		for _, tc := range m.ToolCalls {
+			seenCalls[tc.ID] = true
+		}
+		if m.Role == api.MessageRoleTool && m.ToolResult != nil {
+			if !seenCalls[m.ToolResult.ToolCallID] {
+				t.Fatalf("orphaned tool result %q in snapshot", m.ToolResult.ToolCallID)
+			}
+			toolResults++
+		}
+	}
+	if toolResults != numCalls {
+		t.Fatalf("expected all %d tool results in completed exchange, got %d", numCalls, toolResults)
+	}
+
+	// Verify at the outbound fitted/serialized boundary (Service.Load + Service.FitRequest).
+	hist, err := svc.Load(ctx, sess)
+	testutil.FailErr(t, "load wide exchange", err)
+	reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, hist...)
+	reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+	fitted, err := svc.FitRequest(ctx, sess, hist, modelcall.CompletionRequest{
+		Model:      "claude-sonnet",
+		Messages:   reqMsgs,
+		Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "wide-1"},
+	}, nil, nil)
+	testutil.FailErr(t, "fit wide exchange", err)
+	wireCalls := make(map[string]bool, numCalls)
+	for _, m := range fitted.Messages {
+		for _, tc := range m.ToolCalls {
+			wireCalls[tc.ID] = true
+		}
+		if m.Role == api.MessageRoleTool && m.ToolResult != nil && !wireCalls[m.ToolResult.ToolCallID] {
+			t.Fatalf("serialized wire request stranded tool result %q without its owning assistant call", m.ToolResult.ToolCallID)
+		}
+	}
+
+	// Lawful whole-exchange omission under pressure when no opener can be reached:
+	sessOrphan, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create orphan session", err)
+	appendAndReload(t, st, sessOrphan.ID,
+		api.Message{ID: "orphan-r1", Role: api.MessageRoleTool, Content: "orphan 1", ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "missing-call", Content: "orphan 1"}},
+		api.Message{ID: "orphan-r2", Role: api.MessageRoleTool, Content: "orphan 2", ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "missing-call-2", Content: "orphan 2"}},
+		api.Message{ID: "clean-u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "fresh request"},
+		api.Message{ID: "clean-a1", Role: api.MessageRoleAssistant, Content: "fresh reply"},
+	)
+	snapOrphan, err := reader.ReadHistorySnapshot(ctx, sessOrphan.ID, 3)
+	testutil.FailErr(t, "read snapshot with unreachable opener", err)
+	for _, m := range snapOrphan.Canonical {
+		if m.Role == api.MessageRoleTool {
+			t.Fatalf("expected lawful whole-exchange omission of unreachable leading tool results, got %+v", m)
+		}
+	}
+}
+
+func TestDisjointEvictionsAroundRetainedIntentAndConcurrentGapEditOnBreakLedger(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 13, 0, 0, 0, time.UTC)
+
+	// Build prior canonical rows 1..8 where ord 3 is the retained user intent.
+	priorRows := []api.Message{
+		{ID: "g1", Ord: 1, Seq: 1, Role: api.MessageRoleUser, Content: "old u1"},
+		{ID: "g2", Ord: 2, Seq: 2, Role: api.MessageRoleAssistant, Content: "old a1"},
+		{ID: "g3-intent", Ord: 3, Seq: 3, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "retained user intent"},
+		{ID: "g4", Ord: 4, Seq: 4, Role: api.MessageRoleAssistant, Content: "old a2"},
+		{ID: "g5", Ord: 5, Seq: 5, Role: api.MessageRoleUser, Content: "old u2"},
+		{ID: "g6", Ord: 6, Seq: 6, Role: api.MessageRoleAssistant, Content: "tail a3"},
+		{ID: "g7", Ord: 7, Seq: 7, Role: api.MessageRoleUser, Content: "tail u3"},
+		{ID: "g8", Ord: 8, Seq: 8, Role: api.MessageRoleAssistant, Content: "tail a4"},
+	}
+	priorSnap := store.HistorySnapshot{
+		TranscriptSeq:    8,
+		Canonical:        priorRows,
+		CurrentIntentRow: &priorRows[2],
+	}
+	prior, err := SnapshotFromHistorySnapshot(priorSnap, "recall=true", t0)
+	testutil.FailErr(t, "build prior snapshot", err)
+
+	// Next gapped truncated window: [3 (retained intent), 6, 7 (edited!), 8, 9 (append)]
+	// Evicted: [1..2] and [4..5] around retained intent 3, PLUS concurrent edit on retained ord 7.
+	intentRow := priorRows[2]
+	edited7 := priorRows[6]
+	edited7.Content = "tail u3 EDITED"
+	edited7.Seq = 9
+	appended9 := api.Message{ID: "g9", Ord: 9, Seq: 10, Role: api.MessageRoleUser, Content: "new u4"}
+	nextSnap := store.HistorySnapshot{
+		TranscriptSeq:    10,
+		Truncated:        true,
+		CurrentIntentRow: &intentRow,
+		Canonical:        []api.Message{intentRow, priorRows[5], edited7, priorRows[7], appended9},
+	}
+
+	dec, err := ValidateHistoryContinuityFromSnapshot(&prior, nextSnap, "recall=true", t0.Add(time.Minute), 5*time.Minute)
+	testutil.FailErr(t, "validate gapped eviction + concurrent retained edit", err)
+	if dec.State != HistoryContinuityRetainedSourceChanged || !dec.ReprojectCanonical {
+		t.Fatalf("expected RetainedSourceChanged, got %+v", dec)
+	}
+
+	// Must have 3 disjoint receipts preserving independent causes:
+	// [1..2] tail_cutoff_advanced, [4..5] tail_cutoff_advanced, [7..7] lineage_changed.
+	// NONE may cover retained intent ordinal 3 in the gap!
+	var sawEvict12, sawEvict45, sawEdit7 bool
+	for _, rc := range dec.Receipts {
+		if rc.OrdFrom <= 3 && rc.OrdThrough >= 3 {
+			t.Fatalf("disjoint eviction/edit receipt must NEVER span retained intent ord 3: %+v", rc)
+		}
+		if rc.Kind == modelcall.ReceiptTailCutoffAdvanced && rc.OrdFrom == 1 && rc.OrdThrough == 2 {
+			sawEvict12 = true
+		}
+		if rc.Kind == modelcall.ReceiptTailCutoffAdvanced && rc.OrdFrom == 4 && rc.OrdThrough == 5 {
+			sawEvict45 = true
+		}
+		if rc.Kind == modelcall.ReceiptLineageChanged && rc.OrdFrom == 7 && rc.OrdThrough == 7 {
+			sawEdit7 = true
+		}
+	}
+	if !sawEvict12 || !sawEvict45 || !sawEdit7 {
+		t.Fatalf("expected disjoint receipts [1..2] tail, [4..5] tail, [7..7] lineage; got %+v", dec.Receipts)
+	}
+
+	// Verify on providerwire.PromptCacheLedger + ValidateBreakLedger:
+	// 1. Clean transition with those exact disjoint receipts PASSES.
+	// 2. Simultaneous unauthorized mutation on retained intent ord 3 in the gap FAILS!
+	policy := providerprofile.PromptCachePolicy{
+		Mode:      providerprofile.PromptCacheExplicitBreakpoints,
+		ColdAfter: providerprofile.CacheDuration(5 * time.Minute),
+	}
+	scope := observability.PromptCacheScope{SessionID: "gap-sess", AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
+
+	buildLedgerReq := func(rows []api.Message, receipts []modelcall.PromptChangeReceipt, seq uint64) modelcall.CompletionRequest {
+		msgs := make([]api.Message, 0, len(rows)+1)
+		msgs = append(msgs, api.Message{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding})
+		for i, r := range rows {
+			if i == len(rows)-1 {
+				r.PromptCacheBreakpoint = api.PromptCacheTierHistory
+			}
+			msgs = append(msgs, r)
+		}
+		req := modelcall.CompletionRequest{
+			Model:    "claude-sonnet",
+			Messages: msgs,
+			Provenance: &modelcall.PromptProvenance{
+				AgentID:     "coordinator",
+				DispatchSeq: seq,
+				AttemptID:   fmt.Sprintf("gap-att-%d", seq),
+			},
+		}
+		attachFittedProvenance(&req, "gap-sess", modelcall.HistoryCutFacts{Generation: 0}, receipts)
+		return req
+	}
+
+	req1 := buildLedgerReq(priorRows, nil, 1)
+	req2Clean := buildLedgerReq(nextSnap.Canonical, dec.Receipts, 2)
+
+	ledgerClean := providerwire.NewPromptCacheLedger()
+	obs1 := ledgerClean.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 800, CacheCreationInputTokens: 800}, t0, t0.Add(time.Second), false)
+	testutil.FailErr(t, "validate gap baseline", providerwire.ValidateBreakLedger(obs1))
+	obs2Clean := ledgerClean.Observe(scope, req2Clean, policy, modelcall.TokenUsage{Present: true, PromptTokens: 600, CacheReadInputTokens: 200, CacheCreationInputTokens: 400}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
+	testutil.FailErr(t, "validate clean disjoint eviction + ord 7 edit", providerwire.ValidateBreakLedger(obs2Clean))
+
+	// Now inject an unauthorized mutation on retained intent ord 3 in the gap!
+	ledgerTampered := providerwire.NewPromptCacheLedger()
+	obs1T := ledgerTampered.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 800, CacheCreationInputTokens: 800}, t0, t0.Add(time.Second), false)
+	testutil.FailErr(t, "validate tampered baseline", providerwire.ValidateBreakLedger(obs1T))
+	req2Tampered := req2Clean
+	req2Tampered.Provenance = req2Clean.Provenance.Clone()
+	for i := range req2Tampered.Provenance.Sources {
+		if req2Tampered.Provenance.Sources[i].OrdFrom == 3 {
+			req2Tampered.Provenance.Sources[i].ContentDigest = sha256.Sum256([]byte("UNAUTHORIZED-INTENT-GAP-MUTATION"))
+		}
+	}
+	obs2Tampered := ledgerTampered.Observe(scope, req2Tampered, policy, modelcall.TokenUsage{Present: true, PromptTokens: 600, CacheReadInputTokens: 200, CacheCreationInputTokens: 400}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
+	if err := providerwire.ValidateBreakLedger(obs2Tampered); err == nil {
+		t.Fatal("ValidateBreakLedger must fail on unauthorized mutation to retained intent ord 3 in the gap")
+	}
+	if obs2Tampered.UnattributedEdits == 0 {
+		t.Fatal("expected unattributed edit recorded for retained intent ord 3")
+	}
+}

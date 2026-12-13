@@ -52,6 +52,13 @@ func disjointOmissionIntervals(original, fitted []api.Message) []modelcall.Histo
 }
 
 func buildDisjointOrdinalReceipts(ords []int64, reason string) []modelcall.PromptChangeReceipt {
+	return buildDisjointReceiptsWithKind(ords, modelcall.ReceiptLineageChanged, reason)
+}
+
+func buildDisjointReceiptsWithKind(ords []int64, kind modelcall.PromptChangeReceiptKind, reason string) []modelcall.PromptChangeReceipt {
+	if len(ords) == 0 {
+		return nil
+	}
 	slices.Sort(ords)
 	ords = slices.Compact(ords)
 	var out []modelcall.PromptChangeReceipt
@@ -62,7 +69,7 @@ func buildDisjointOrdinalReceipts(ords []int64, reason string) []modelcall.Promp
 			continue
 		}
 		out = append(out, modelcall.PromptChangeReceipt{
-			Kind:       modelcall.ReceiptLineageChanged,
+			Kind:       kind,
 			Tier:       modelcall.PromptSourceTierHistory,
 			OrdFrom:    start,
 			OrdThrough: end,
@@ -71,7 +78,7 @@ func buildDisjointOrdinalReceipts(ords []int64, reason string) []modelcall.Promp
 		start, end = ord, ord
 	}
 	out = append(out, modelcall.PromptChangeReceipt{
-		Kind:       modelcall.ReceiptLineageChanged,
+		Kind:       kind,
 		Tier:       modelcall.PromptSourceTierHistory,
 		OrdFrom:    start,
 		OrdThrough: end,
