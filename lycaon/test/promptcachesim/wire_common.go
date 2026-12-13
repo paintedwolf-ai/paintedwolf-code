@@ -43,6 +43,20 @@ func applyVolatileTail(parsed *ParsedRequest, opts ParseOptions) {
 			parsed.Positions[i].Volatile = true
 		}
 	}
+	// Decision 001 / I6: explicit checkpoints must not cover volatile tail
+	// positions across any grammar (Claude, Bedrock, or marker-capable proxies).
+	// Record non-blocking violations so bad baselines can still be measured while
+	// acceptance checks reject marked tails.
+	for _, m := range parsed.Markers {
+		if m.PositionIndex >= 0 && m.PositionIndex < len(parsed.Positions) && parsed.Positions[m.PositionIndex].Volatile {
+			parsed.Violations = append(parsed.Violations, WireViolation{
+				Code:     "marker_covers_volatile_tail",
+				Message:  fmt.Sprintf("explicit cache marker at position %d covers volatile tail content (Decision 001)", m.PositionIndex),
+				Position: m.PositionIndex,
+				Blocking: false,
+			})
+		}
+	}
 }
 
 func hasVolatileTail(parsed *ParsedRequest, opts ParseOptions) bool {
