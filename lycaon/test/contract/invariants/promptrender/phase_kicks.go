@@ -112,6 +112,9 @@ func (k *kickSweep) phaseKick(ctx context.Context, wfKey, phaseID string, ev pha
 			continue
 		}
 		data := maps.Clone(pv)
+		if !cr.auth.Reader.Mints()["read"] {
+			delete(data, "evidence_digest")
+		}
 		if err := prompts.MergeCoordinatorKickVarsForTools(data, cr.auth.Reader); err != nil {
 			return err
 		}
