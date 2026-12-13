@@ -166,7 +166,7 @@ func NewPythonNativeOperation(spec toolcontract.CommandSpecification, runner Pyt
 				Mode:   mode,
 				Review: review,
 				Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-					return runManagedPython(ctx, bound.Command, runner, frame, tc, mode == "read-only", request, streams, func(req *PythonExecutionRequest) error {
+					return runManagedPython(ctx, runToolName(run), bound.Command, runner, frame, tc, mode == "read-only", request, streams, func(req *PythonExecutionRequest) error {
 						req.Mode = bound.Mode
 						req.Code = bound.Code
 						req.Script = scriptPath

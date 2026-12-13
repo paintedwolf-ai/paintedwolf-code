@@ -93,6 +93,10 @@ func (w *stageStreamWriter) SinkErr() error {
 	return w.sinkErr
 }
 
+func (w *stageStreamWriter) Used() bool {
+	return w != nil && w.sink != nil
+}
+
 func (w *stageStreamWriter) Delivered() bool {
 	if w == nil {
 		return false
@@ -107,9 +111,13 @@ func deliverFastPathStreams(req ToolRequest, resp *ToolResponse) {
 		return
 	}
 	if req.StageStdout != nil {
+		resp.StageStdoutUsed = true
 		if resp.Stdout != "" {
-			if _, err := io.WriteString(req.StageStdout, resp.Stdout); err != nil {
+			n, err := io.WriteString(req.StageStdout, resp.Stdout)
+			if err != nil {
 				resp.StageStdoutErr = err
+			} else if n < len(resp.Stdout) {
+				resp.StageStdoutErr = io.ErrShortWrite
 			} else {
 				resp.StageStdoutDelivered = true
 			}
@@ -118,9 +126,13 @@ func deliverFastPathStreams(req ToolRequest, resp *ToolResponse) {
 		}
 	}
 	if req.StageStderr != nil {
+		resp.StageStderrUsed = true
 		if resp.Stderr != "" {
-			if _, err := io.WriteString(req.StageStderr, resp.Stderr); err != nil {
+			n, err := io.WriteString(req.StageStderr, resp.Stderr)
+			if err != nil {
 				resp.StageStderrErr = err
+			} else if n < len(resp.Stderr) {
+				resp.StageStderrErr = io.ErrShortWrite
 			} else {
 				resp.StageStderrDelivered = true
 			}

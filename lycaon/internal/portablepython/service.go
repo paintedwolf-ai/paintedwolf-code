@@ -526,6 +526,8 @@ type ToolResponse struct {
 	Usage                    pythonruntime.ResourceUsage              `json:"usage"`
 	EvidenceSummary          *pythonevidence.PythonActivityProjection `json:"evidence_summary,omitempty"`
 	ReceiptID                string                                   `json:"-"`
+	StageStdoutUsed          bool                                     `json:"-"`
+	StageStderrUsed          bool                                     `json:"-"`
 	StageStdoutDelivered     bool                                     `json:"-"`
 	StageStderrDelivered     bool                                     `json:"-"`
 	StageStdoutErr           error                                    `json:"-"`
@@ -621,8 +623,9 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 
 	// Apply production default limits whenever any limit field is unset.
-	// When streaming to command stage sinks with no explicit MaxOutputBytes,
-	// let the command stream's own throughput budget govern stage output.
+	// When streaming to a command stage sink with no explicit MaxOutputBytes,
+	// let that stage stream's throughput budget govern it while still bounding
+	// any unattached buffered stream independently at DefaultMaxOutputBytes.
 	streamingStage := req.StageStdout != nil || req.StageStderr != nil
 	explicitOutputLimit := req.Limits.MaxOutputBytes
 	limits := applyDefaultLimits(req.Limits)
@@ -705,10 +708,14 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if req.StageStdout != nil {
 		stdoutStage = newStageStreamWriter(req.StageStdout, inlineBudget+1)
 		invStdout = stdoutStage
+	} else if streamingStage && explicitOutputLimit <= 0 {
+		invStdout = pythonruntime.NewSealedWriter(&stdoutBuf, stopLatch, DefaultMaxOutputBytes)
 	}
 	if req.StageStderr != nil {
 		stderrStage = newStageStreamWriter(req.StageStderr, inlineBudget+1)
 		invStderr = stderrStage
+	} else if streamingStage && explicitOutputLimit <= 0 {
+		invStderr = pythonruntime.NewSealedWriter(&stderrBuf, stopLatch, DefaultMaxOutputBytes)
 	}
 	inv := pythonruntime.Invocation{
 		ExecutionID:  execID,
@@ -768,6 +775,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Stderr:               stderrOut,
 		StdoutTruncated:      stdoutStage.Truncated(),
 		StderrTruncated:      stderrStage.Truncated(),
+		StageStdoutUsed:      stdoutStage.Used(),
+		StageStderrUsed:      stderrStage.Used(),
 		StageStdoutDelivered: stdoutStage.Delivered(),
 		StageStderrDelivered: stderrStage.Delivered(),
 		StageStdoutErr:       stdoutStage.SinkErr(),

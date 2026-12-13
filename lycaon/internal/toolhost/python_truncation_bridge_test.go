@@ -2,12 +2,16 @@ package toolhost
 
 import (
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 func TestCommandPythonResponseCarriesTruncationReceiptAndEffects(t *testing.T) {
@@ -129,4 +133,62 @@ func TestCommandPythonResponseEffectCertaintyAndBeforeEffect(t *testing.T) {
 			t.Fatal("expected BeforeEffect=false for partial publication failure")
 		}
 	})
+}
+
+func TestRecordCommandPythonRuntimeFactPreservesInitiatingToolAndConcurrentStages(t *testing.T) {
+	out := &tools.ToolInvocationOut{}
+	const stages = 8
+	var wg sync.WaitGroup
+	for i := range stages {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			toolName := "command"
+			if i%2 == 1 {
+				toolName = "verify"
+			}
+			cmdReq := command.PythonExecutionRequest{
+				InitiatingTool:   toolName,
+				CommandName:      "python3",
+				ProgramID:        "prog-concurrent",
+				StageExecutionID: fmt.Sprintf("stage-%d", i),
+			}
+			resp := &portablepython.ToolResponse{
+				ExecutionID:      fmt.Sprintf("exec-%d", i),
+				ReceiptID:        fmt.Sprintf("rcpt-%d", i),
+				Backend:          pythonruntime.BackendNativeAOT,
+				ExitCode:         0,
+				CleanCompletion:  true,
+				UnresolvedPlaces: []pythonruntime.ReferencePlace{{Kind: "file", Path: fmt.Sprintf("f-%d.txt", i), Count: 1}},
+			}
+			recordCommandPythonPlaces(out, resp)
+			recordCommandPythonRuntimeFact(out, cmdReq, resp)
+		}(i)
+	}
+	wg.Wait()
+
+	if len(out.Facts.PythonStageRuntimes) != stages {
+		t.Fatalf("recorded %d runtime facts, want %d", len(out.Facts.PythonStageRuntimes), stages)
+	}
+	if len(out.Facts.PythonUnresolvedPlaces) != stages {
+		t.Fatalf("recorded %d unresolved place observations, want %d", len(out.Facts.PythonUnresolvedPlaces), stages)
+	}
+	seenReceipts := map[string]bool{}
+	sawVerify := false
+	sawCommand := false
+	for _, fact := range out.Facts.PythonStageRuntimes {
+		seenReceipts[fact.ReceiptID] = true
+		if fact.InitiatingTool == "verify" {
+			sawVerify = true
+		}
+		if fact.InitiatingTool == "command" {
+			sawCommand = true
+		}
+	}
+	if len(seenReceipts) != stages {
+		t.Fatalf("expected %d distinct per-stage receipts, got %d", stages, len(seenReceipts))
+	}
+	if !sawVerify || !sawCommand {
+		t.Fatalf("expected both verify and command initiating tools preserved, sawVerify=%v sawCommand=%v", sawVerify, sawCommand)
+	}
 }

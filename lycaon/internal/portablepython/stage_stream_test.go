@@ -2,10 +2,15 @@ package portablepython
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"io"
+	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
 type consumerClosedStubError struct{}
@@ -134,4 +139,102 @@ func (c countingHashWriter) Write(p []byte) (int, error) {
 	n, err := c.h.Write(p)
 	*c.n += int64(n)
 	return n, err
+}
+
+type failingPrefixWriter struct {
+	err error
+}
+
+func (f failingPrefixWriter) Write(p []byte) (int, error) {
+	return min(len(p), 2), f.err
+}
+
+func TestDeliverFastPathStreamsMarksUsedOnPartialWriteError(t *testing.T) {
+	boom := errors.New("broken pipe")
+	resp := &ToolResponse{Stdout: "hello", Stderr: "warn"}
+	deliverFastPathStreams(ToolRequest{
+		StageStdout: failingPrefixWriter{err: boom},
+		StageStderr: failingPrefixWriter{err: boom},
+	}, resp)
+	if !resp.StageStdoutUsed || !resp.StageStderrUsed {
+		t.Fatalf("expected Used=true on both sinks after partial write error, got %+v", resp)
+	}
+	if resp.StageStdoutDelivered || resp.StageStderrDelivered {
+		t.Fatalf("expected Delivered=false after partial write error, got %+v", resp)
+	}
+	if !errors.Is(resp.StageStdoutErr, boom) || !errors.Is(resp.StageStderrErr, boom) {
+		t.Fatalf("expected sink errors preserved, got stdout=%v stderr=%v", resp.StageStdoutErr, resp.StageStderrErr)
+	}
+}
+
+type replaceSecretScreener struct{ secret string }
+
+func (s replaceSecretScreener) ScreenText(in string) (string, int) {
+	n := strings.Count(in, s.secret)
+	if n == 0 {
+		return in, 0
+	}
+	return strings.ReplaceAll(in, s.secret, "[REDACTED]"), n
+}
+
+func TestStageStreamSecretsScreenedInPreviewAndRetainedStore(t *testing.T) {
+	secret := "sk-live-secret-999999"
+	scr := replaceSecretScreener{secret: secret}
+	retained := pythonevidence.NewTestRetainedArtifactStore(pythonevidence.RetainedArtifactConfig{Screener: scr})
+	svc := &Service{
+		screener:      scr,
+		retainedStore: retained,
+		inlineBudget:  64,
+	}
+
+	var stageSink bytes.Buffer
+	w := newStageStreamWriter(&stageSink, 65)
+	payload := "prefix-" + secret + "-" + strings.Repeat("z", 128)
+	if _, err := io.WriteString(w, payload); err != nil {
+		t.Fatalf("Write failed: %v", err)
+	}
+	// Raw stage sink gets exact unmodified bytes.
+	if stageSink.String() != payload {
+		t.Fatal("raw stage sink did not receive exact unmodified bytes")
+	}
+
+	resp := &ToolResponse{
+		ExecutionID:          "exec-secret-screen",
+		Stdout:               w.PreviewString(),
+		StdoutTruncated:      w.Truncated(),
+		StageStdoutUsed:      w.Used(),
+		StageStdoutDelivered: w.Delivered(),
+	}
+	scope := pythonevidence.ViewerScope{Role: pythonevidence.RoleCoordinator, SessionID: "sess-1", Actor: "agent", View: "workspace"}
+	svc.screenResponseOutput(context.Background(), ToolRequest{InlineBudgetBytes: 64}, resp, scope, "stage-1", scr, nil)
+
+	if strings.Contains(resp.Stdout, secret) {
+		t.Fatalf("model-facing preview leaked secret: %q", resp.Stdout)
+	}
+	if !resp.StdoutTruncated || resp.RedactedCount == 0 || resp.RetainedStdoutArtifactID == "" {
+		t.Fatalf("expected truncated+redacted+retained preview, got truncated=%v redacted=%d artifact=%q",
+			resp.StdoutTruncated, resp.RedactedCount, resp.RetainedStdoutArtifactID)
+	}
+	retainedBytes, err := retained.Get(context.Background(), scope, resp.RetainedStdoutArtifactID)
+	if err != nil {
+		t.Fatalf("read retained artifact: %v", err)
+	}
+	if strings.Contains(string(retainedBytes), secret) {
+		t.Fatalf("retained artifact leaked secret: %q", string(retainedBytes))
+	}
+}
+
+func TestSingleStageSinkKeepsUnattachedStreamBounded(t *testing.T) {
+	var buf bytes.Buffer
+	latch := pythonruntime.NewStopLatch(func() {})
+	bounded := pythonruntime.NewSealedWriter(&buf, latch, 16)
+	if _, err := bounded.Write([]byte("0123456789abcdef")); err != nil {
+		t.Fatalf("write within cap failed: %v", err)
+	}
+	if _, err := bounded.Write([]byte("overflow")); !errors.Is(err, pythonruntime.ErrOutputLimitExceeded) {
+		t.Fatalf("expected ErrOutputLimitExceeded on unattached stream overflow, got %v", err)
+	}
+	if !latch.Stopped() || latch.Stop().Code != pythonruntime.StopOutputLimitExceeded {
+		t.Fatalf("expected StopOutputLimitExceeded latched, got %+v", latch.Stop())
+	}
 }

@@ -195,7 +195,11 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		return command.PythonExecutionResponse{}, errors.New("portable python runtime is not configured")
 	}
 
-	req := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
+	initiatingTool := strings.TrimSpace(cmdReq.InitiatingTool)
+	if initiatingTool == "" {
+		initiatingTool = "command"
+	}
+	req := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, initiatingTool, cmdReq.ReadOnly)
 	req.ProgramID = cmdReq.ProgramID
 	req.StageExecutionID = cmdReq.StageExecutionID
 	req.Mode = cmdReq.Mode
@@ -268,9 +272,13 @@ func recordCommandPythonRuntimeFact(out *tools.ToolInvocationOut, cmdReq command
 	if cmdName == "" {
 		cmdName = "python"
 	}
-	out.Facts = out.Facts.WithPythonStageRuntimes(guidance.PythonStageRuntimeFact{
+	initiatingTool := strings.TrimSpace(cmdReq.InitiatingTool)
+	if initiatingTool == "" {
+		initiatingTool = "command"
+	}
+	fact := guidance.PythonStageRuntimeFact{
 		Command:          cmdName,
-		InitiatingTool:   "command",
+		InitiatingTool:   initiatingTool,
 		ProgramID:        cmdReq.ProgramID,
 		StageExecutionID: cmdReq.StageExecutionID,
 		RuntimeKind:      "bundled",
@@ -282,10 +290,13 @@ func recordCommandPythonRuntimeFact(out *tools.ToolInvocationOut, cmdReq command
 		ExitCode:         resp.ExitCode,
 		CleanCompletion:  resp.CleanCompletion,
 		StopCode:         stopCode,
-	})
-	if out.PythonReceiptID == "" && strings.TrimSpace(resp.ReceiptID) != "" {
-		out.PythonReceiptID = strings.TrimSpace(resp.ReceiptID)
 	}
+	out.WithLock(func(o *tools.ToolInvocationOut) {
+		o.Facts = o.Facts.WithPythonStageRuntimes(fact)
+		if o.PythonReceiptID == "" && strings.TrimSpace(resp.ReceiptID) != "" {
+			o.PythonReceiptID = strings.TrimSpace(resp.ReceiptID)
+		}
+	})
 }
 
 func commandPythonEffectCertainty(resp *portablepython.ToolResponse) toolcontract.EffectCertainty {
@@ -326,6 +337,8 @@ func commandPythonResponseFromTool(resp *portablepython.ToolResponse) command.Py
 		Stderr:               resp.Stderr,
 		StdoutTruncated:      resp.StdoutTruncated,
 		StderrTruncated:      resp.StderrTruncated,
+		StageStdoutUsed:      resp.StageStdoutUsed,
+		StageStderrUsed:      resp.StageStderrUsed,
 		StageStdoutDelivered: resp.StageStdoutDelivered,
 		StageStderrDelivered: resp.StageStderrDelivered,
 		StageStdoutErr:       resp.StageStdoutErr,
@@ -377,7 +390,9 @@ func recordCommandPythonPlaces(out *tools.ToolInvocationOut, resp *portablepytho
 			obs.StreamReferences[stream[span[0]:span[1]]] = struct{}{}
 		}
 	}
-	out.Facts = out.Facts.WithPythonReferencePlaces(obs)
+	out.WithLock(func(o *tools.ToolInvocationOut) {
+		o.Facts = o.Facts.WithPythonReferencePlaces(obs)
+	})
 }
 
 func executePortablePython(ctx context.Context, svc *portablepython.Service, tc tools.ToolContext, req portablepython.ToolRequest) (*portablepython.ToolResponse, error) {

@@ -21,6 +21,7 @@ import (
 // PythonExecutionRequest carries a managed Portable Python command invocation
 // from the command evaluator to the Portable Python runtime service.
 type PythonExecutionRequest struct {
+	InitiatingTool   string
 	CommandName      string
 	ProgramID        string
 	StageExecutionID string
@@ -53,6 +54,8 @@ type PythonExecutionResponse struct {
 	Stderr                   string
 	StdoutTruncated          bool
 	StderrTruncated          bool
+	StageStdoutUsed          bool
+	StageStderrUsed          bool
 	StageStdoutDelivered     bool
 	StageStderrDelivered     bool
 	StageStdoutErr           error
@@ -123,7 +126,7 @@ func pytestNativeOperation(spec toolcontract.CommandSpecification, runner Python
 				Mode:   mode,
 				Review: review,
 				Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-					return runManagedPython(ctx, spec.Name, runner, frame, tc, mode == "read-only", request, streams, func(req *PythonExecutionRequest) error {
+					return runManagedPython(ctx, runToolName(run), spec.Name, runner, frame, tc, mode == "read-only", request, streams, func(req *PythonExecutionRequest) error {
 						req.Mode = pythonruntime.ModeCLI
 						req.CLI = "pytest"
 						req.Args = args
@@ -135,7 +138,7 @@ func pytestNativeOperation(spec toolcontract.CommandSpecification, runner Python
 	}
 }
 
-func markdownItNativeOperation(spec toolcontract.CommandSpecification, runner PythonRunner) NativeOperation {
+func markdownItNativeOperation(spec toolcontract.CommandSpecification, runner PythonRunner, run *programRun) NativeOperation {
 	return NativeOperation{
 		ClosedForms: true,
 		Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (NativePrepared, error) {
@@ -146,7 +149,7 @@ func markdownItNativeOperation(spec toolcontract.CommandSpecification, runner Py
 				Mode:   "default",
 				Review: review,
 				Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-					return runManagedPython(ctx, spec.Name, runner, frame, tc, true, request, streams, func(req *PythonExecutionRequest) error {
+					return runManagedPython(ctx, runToolName(run), spec.Name, runner, frame, tc, true, request, streams, func(req *PythonExecutionRequest) error {
 						req.Mode = pythonruntime.ModeCLI
 						req.CLI = "markdown-it"
 						req.Args = args
@@ -157,6 +160,13 @@ func markdownItNativeOperation(spec toolcontract.CommandSpecification, runner Py
 			}, nil
 		},
 	}
+}
+
+func runToolName(run *programRun) string {
+	if run != nil && strings.TrimSpace(run.tool) != "" {
+		return strings.TrimSpace(run.tool)
+	}
+	return "command"
 }
 
 func selectPythonEffectMode(spec toolcontract.CommandSpecification, run *programRun) (string, error) {
@@ -171,6 +181,7 @@ func selectPythonEffectMode(spec toolcontract.CommandSpecification, run *program
 
 func runManagedPython(
 	ctx context.Context,
+	initiatingTool string,
 	cmdName string,
 	runner PythonRunner,
 	frame *projectpaths.ProgramPaths,
@@ -199,6 +210,7 @@ func runManagedPython(
 		}
 	}
 	req := PythonExecutionRequest{
+		InitiatingTool:   initiatingTool,
 		CommandName:      cmdName,
 		ProgramID:        request.Invocation.Identity.ProgramID,
 		StageExecutionID: request.Invocation.Identity.ExecutionID,
@@ -231,8 +243,10 @@ func runManagedPython(
 		outClass = classifyOutputStream(streams.Output)
 		errClass = classifyOutputStream(streams.Error)
 	}
-	stdoutIncomplete := !resp.StageStdoutDelivered && resp.StdoutTruncated && outClass.feedsDownstream()
-	stderrIncomplete := !resp.StageStderrDelivered && resp.StderrTruncated && errClass.feedsDownstream()
+	stdoutOwned := resp.StageStdoutUsed || resp.StageStdoutDelivered || resp.StageStdoutErr != nil
+	stderrOwned := resp.StageStderrUsed || resp.StageStderrDelivered || resp.StageStderrErr != nil
+	stdoutIncomplete := !stdoutOwned && resp.StdoutTruncated && outClass.feedsDownstream()
+	stderrIncomplete := !stderrOwned && resp.StderrTruncated && errClass.feedsDownstream()
 	effectCertainty := resp.EffectCertainty
 	if effectCertainty == "" {
 		effectCertainty = toolcontract.NoEffect
@@ -243,12 +257,14 @@ func runManagedPython(
 		EvidenceRef: resp.ExecutionID,
 	}
 
-	if !resp.StageStdoutDelivered && !stdoutIncomplete && resp.Stdout != "" && streams.Output != nil {
+	// Never forward a preview to a sink that was already attached/attempted by
+	// the Python runtime (including partial writes followed by an error).
+	if !stdoutOwned && !stdoutIncomplete && resp.Stdout != "" && streams.Output != nil {
 		if _, werr := io.WriteString(streams.Output, resp.Stdout); werr != nil {
 			return stageWriteFailureResult(werr, effectCertainty, evidence), werr
 		}
 	}
-	if !resp.StageStderrDelivered && !stderrIncomplete && resp.Stderr != "" && streams.Error != nil {
+	if !stderrOwned && !stderrIncomplete && resp.Stderr != "" && streams.Error != nil {
 		if _, werr := io.WriteString(streams.Error, resp.Stderr); werr != nil {
 			return stageWriteFailureResult(werr, effectCertainty, evidence), werr
 		}
