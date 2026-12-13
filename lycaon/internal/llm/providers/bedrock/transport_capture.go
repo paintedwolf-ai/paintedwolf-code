@@ -3,6 +3,7 @@ package bedrock
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"io"
 	"net/http"
 	"strings"
@@ -195,11 +196,19 @@ func attachBedrockWireProvenance(req *modelcall.CompletionRequest) {
 
 	if len(sysIndices) > 0 {
 		// Bedrock merges all leading system rows into a single system text block.
+		// Stamp each span's FragmentDigest from its projected text so editing
+		// one merged standing source never implicates an unchanged neighbor.
+		spans := prov.SpansForMessageIndices(sysIndices...)
+		for i := range spans {
+			if idx := spans[i].MessageIndex; idx >= 0 && idx < len(req.Messages) {
+				spans[i].FragmentDigest = sha256.Sum256([]byte(strings.TrimSpace(req.Messages[idx].Content)))
+			}
+		}
 		sysBlock := modelcall.WireBlockProvenance{
 			Section:      modelcall.ModelInputSystem,
 			MessageIndex: -1,
 			BlockIndex:   0,
-			Sources:      prov.SpansForMessageIndices(sysIndices...),
+			Sources:      spans,
 		}
 		blocks = append([]modelcall.WireBlockProvenance{sysBlock}, blocks...)
 	}

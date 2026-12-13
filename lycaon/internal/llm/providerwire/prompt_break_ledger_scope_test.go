@@ -17,9 +17,14 @@ func TestBreakLedgerReceiptScopeRevisionKindAndReorder(t *testing.T) {
 	}
 	entryA := modelcall.PromptSourceEntry{
 		SourceID: "history:row-a", Tier: modelcall.PromptSourceTierHistory,
-		RowKind: "user", OrdFrom: 10, OrdThrough: 20, Revision: "rev-2",
+		RowKind: "tool", OrdFrom: 10, OrdThrough: 20, Revision: "rev-2",
 		ContentDigest: sha256.Sum256([]byte("row-a-v1")), ByteLen: 100, MessageIndex: 1,
 		CacheBreakpoint: api.PromptCacheTierHistory,
+	}
+	entryUser := modelcall.PromptSourceEntry{
+		SourceID: "history:user-1", Tier: modelcall.PromptSourceTierHistory,
+		RowKind: "user", OrdFrom: 5, OrdThrough: 5, Revision: "rev-2",
+		ContentDigest: sha256.Sum256([]byte("user-1-v1")), ByteLen: 50, MessageIndex: 0,
 	}
 	entryB := modelcall.PromptSourceEntry{
 		SourceID: "history:row-b", Tier: modelcall.PromptSourceTierHistory,
@@ -76,6 +81,22 @@ func TestBreakLedgerReceiptScopeRevisionKindAndReorder(t *testing.T) {
 		}
 		if !foundReorder {
 			t.Fatalf("missing unattributed reordered_survivor for history:row-a in %+v", changes)
+		}
+	})
+
+	t.Run("rejects ReceiptToolBodyProjected on plain user history row with matching ID and tier", func(t *testing.T) {
+		userBase := newBreakBaseline([]modelcall.PromptSourceEntry{entryUser}, nil, "ns-1", [sha256.Size]byte{})
+		editedUser := entryUser
+		editedUser.ContentDigest = sha256.Sum256([]byte("user-1-v2"))
+		rcpt := modelcall.PromptChangeReceipt{
+			Kind:     modelcall.ReceiptToolBodyProjected,
+			Tier:     modelcall.PromptSourceTierHistory,
+			SourceID: entryUser.SourceID,
+			Revision: "rev-2",
+		}
+		_, _, unattr := evaluateBreakLedger(userBase, true, []modelcall.PromptSourceEntry{editedUser}, []modelcall.PromptChangeReceipt{rcpt}, nil, policy, "ns-1", false, false, false, usage)
+		if unattr != 1 {
+			t.Fatalf("expected ReceiptToolBodyProjected to be rejected on user row, got unattributed=%d", unattr)
 		}
 	})
 

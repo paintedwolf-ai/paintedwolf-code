@@ -1,6 +1,7 @@
 package vertexexpress
 
 import (
+	"crypto/sha256"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -50,11 +51,17 @@ func attachWireProvenance(req *modelcall.CompletionRequest) {
 	}
 
 	if len(sysIndices) > 0 {
+		spans := prov.SpansForMessageIndices(sysIndices...)
+		for i := range spans {
+			if idx := spans[i].MessageIndex; idx >= 0 && idx < len(req.Messages) {
+				spans[i].FragmentDigest = sha256.Sum256([]byte(strings.TrimSpace(req.Messages[idx].Content)))
+			}
+		}
 		sysBlock := modelcall.WireBlockProvenance{
 			Section:      modelcall.ModelInputSystem,
 			MessageIndex: -1,
 			BlockIndex:   0,
-			Sources:      prov.SpansForMessageIndices(sysIndices...),
+			Sources:      spans,
 		}
 		blocks = append([]modelcall.WireBlockProvenance{sysBlock}, blocks...)
 	}

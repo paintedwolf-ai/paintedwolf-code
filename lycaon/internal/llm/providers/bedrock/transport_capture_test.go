@@ -124,3 +124,40 @@ func TestBedrockTransportCaptureRecordsSDKWireAndExcludesSigV4Headers(t *testing
 		t.Fatalf("attempt 2 = %+v", attempts[1])
 	}
 }
+
+func TestBedrockMergedSystemStampsPerSourceFragmentDigests(t *testing.T) {
+	req1 := modelcall.CompletionRequest{
+		Model: "anthropic.claude-sonnet-4-5",
+		Messages: []api.Message{
+			{ID: "core", Role: api.MessageRoleSystem, Content: "core-v1"},
+			{ID: "agents", Role: api.MessageRoleSystem, Content: "agents-unchanged", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{ID: "u1", Role: api.MessageRoleUser, Content: "hello"},
+		},
+		Provenance: &modelcall.PromptProvenance{
+			Sources: []modelcall.PromptSourceEntry{
+				{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, RowKind: "system", MessageIndex: 0},
+				{SourceID: "standing:agents", Tier: modelcall.PromptSourceTierStanding, RowKind: "system", MessageIndex: 1},
+				{SourceID: "history:u1", Tier: modelcall.PromptSourceTierHistory, RowKind: "user", MessageIndex: 2},
+			},
+		},
+	}
+	req2 := req1
+	req2.Messages = append([]api.Message(nil), req1.Messages...)
+	req2.Messages[0].Content = "core-v2"
+	req2.Provenance = req1.Provenance.Clone()
+
+	attachBedrockWireProvenance(&req1)
+	attachBedrockWireProvenance(&req2)
+
+	sys1 := req1.Provenance.WireBlocks[0]
+	sys2 := req2.Provenance.WireBlocks[0]
+	if len(sys1.Sources) != 2 || len(sys2.Sources) != 2 {
+		t.Fatalf("expected 2 merged system spans, got %d and %d", len(sys1.Sources), len(sys2.Sources))
+	}
+	if sys1.Sources[0].FragmentDigest == ([32]byte{}) || sys1.Sources[0].FragmentDigest == sys2.Sources[0].FragmentDigest {
+		t.Fatalf("edited merged source fragment digest did not change")
+	}
+	if sys1.Sources[1].FragmentDigest == ([32]byte{}) || sys1.Sources[1].FragmentDigest != sys2.Sources[1].FragmentDigest {
+		t.Fatalf("unchanged merged neighbor fragment digest changed or zero")
+	}
+}

@@ -135,11 +135,26 @@ func ReceiptKindAllowsTier(k PromptChangeReceiptKind, tier PromptSourceTier) boo
 	}
 }
 
+// ReceiptKindAllowsRowKind reports whether receipt kind k is compatible with
+// entry's RowKind (for example, ReceiptToolBodyProjected only authorizes tool
+// rows, never plain user or assistant history rows).
+func ReceiptKindAllowsRowKind(k PromptChangeReceiptKind, rowKind string) bool {
+	if rowKind == "" {
+		return true
+	}
+	switch k {
+	case ReceiptToolBodyProjected:
+		return rowKind == string(api.MessageRoleTool)
+	default:
+		return true
+	}
+}
+
 // Covers reports whether this receipt authorizes a change to the entire entry.
 // An unscoped receipt (empty SourceID and zero ordinal range) authorizes nothing.
 // When Revision or an ordinal range is supplied alongside SourceID, both must match.
 func (r PromptChangeReceipt) Covers(entry PromptSourceEntry) bool {
-	if !IsValidReceiptKind(r.Kind) || !ReceiptKindAllowsTier(r.Kind, entry.Tier) || r.Tier != entry.Tier {
+	if !IsValidReceiptKind(r.Kind) || !ReceiptKindAllowsTier(r.Kind, entry.Tier) || !ReceiptKindAllowsRowKind(r.Kind, entry.RowKind) || r.Tier != entry.Tier {
 		return false
 	}
 	if r.Revision != "" && entry.Revision != r.Revision {
