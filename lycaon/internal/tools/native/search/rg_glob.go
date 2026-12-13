@@ -126,8 +126,9 @@ func filterBraceParts(parts []string) []string {
 	return []string{""}
 }
 
-func findFirstBraceGroup(pat string) (openIdx, closeIdx int, parts []string, err error) {
-	openIdx, closeIdx = -1, -1
+func findFirstBraceGroup(pat string) (int, int, []string, error) {
+	openIdx := -1
+	var parts []string
 	inClass := false
 	classStart := -1
 	nest := 0
@@ -166,8 +167,7 @@ func findFirstBraceGroup(pat string) (openIdx, closeIdx int, parts []string, err
 			nest--
 			if nest == 0 {
 				parts = append(parts, pat[partStart:i])
-				closeIdx = i
-				return openIdx, closeIdx, parts, nil
+				return openIdx, i, parts, nil
 			}
 		}
 	}
