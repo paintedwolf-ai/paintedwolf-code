@@ -51,6 +51,35 @@ func disjointOmissionIntervals(original, fitted []api.Message) []modelcall.Histo
 	return intervals
 }
 
+func buildDisjointOrdinalReceipts(ords []int64, reason string) []modelcall.PromptChangeReceipt {
+	slices.Sort(ords)
+	ords = slices.Compact(ords)
+	var out []modelcall.PromptChangeReceipt
+	start, end := ords[0], ords[0]
+	for _, ord := range ords[1:] {
+		if ord == end+1 {
+			end = ord
+			continue
+		}
+		out = append(out, modelcall.PromptChangeReceipt{
+			Kind:       modelcall.ReceiptLineageChanged,
+			Tier:       modelcall.PromptSourceTierHistory,
+			OrdFrom:    start,
+			OrdThrough: end,
+			Reason:     reason,
+		})
+		start, end = ord, ord
+	}
+	out = append(out, modelcall.PromptChangeReceipt{
+		Kind:       modelcall.ReceiptLineageChanged,
+		Tier:       modelcall.PromptSourceTierHistory,
+		OrdFrom:    start,
+		OrdThrough: end,
+		Reason:     reason,
+	})
+	return out
+}
+
 // buildCutoffReceipts translates a cutoff state transition into scoped
 // PromptChangeReceipts with exact affected ordinal intervals and IDs.
 func buildCutoffReceipts(

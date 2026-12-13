@@ -282,10 +282,11 @@ func validateContinuitySnapshotCore(
 	if dupDec != nil {
 		return *dupDec, nil
 	}
-	if dec, lost := checkBoundarySurvival(prior, byOrd, snap.BoundaryRow); lost {
+	windowStart := firstPositiveOrd(snap.Canonical)
+	if dec, lost := checkBoundarySurvival(prior, byOrd, snap.BoundaryRow, snap.Truncated, windowStart); lost {
 		return dec, nil
 	}
-	changedOrds, err := detectRetainedMutations(prior, byOrd)
+	changedOrds, evictedOrds, err := detectRetainedMutations(prior, byOrd, snap.Truncated, windowStart)
 	if err != nil {
 		return HistoryContinuityDecision{}, err
 	}
@@ -306,11 +307,25 @@ func validateContinuitySnapshotCore(
 			appended = append(appended, m)
 		}
 	}
-	return HistoryContinuityDecision{
+	dec := HistoryContinuityDecision{
 		State:              HistoryContinuityPureAppend,
 		ReprojectCanonical: false,
 		AppendedRows:       appended,
-	}, nil
+	}
+	if len(evictedOrds) > 0 {
+		slices.Sort(evictedOrds)
+		from, through := evictedOrds[0], evictedOrds[len(evictedOrds)-1]
+		dec.AffectedOrdFrom = from
+		dec.AffectedOrdThrough = through
+		dec.Receipts = []modelcall.PromptChangeReceipt{{
+			Kind:       modelcall.ReceiptTailCutoffAdvanced,
+			Tier:       modelcall.PromptSourceTierHistory,
+			OrdFrom:    from,
+			OrdThrough: through,
+			Reason:     cutoffTailAdvanced,
+		}}
+	}
+	return dec, nil
 }
 
 func checkCoveredContinuity(prior *PriorHistorySnapshot, snap store.HistorySnapshot) (HistoryContinuityDecision, bool) {
@@ -454,7 +469,16 @@ func indexCanonicalOrdinals(canonical []api.Message) (map[int64]api.Message, *Hi
 	return byOrd, nil
 }
 
-func checkBoundarySurvival(prior *PriorHistorySnapshot, byOrd map[int64]api.Message, boundaryRow *api.Message) (HistoryContinuityDecision, bool) {
+func firstPositiveOrd(rows []api.Message) int64 {
+	for _, m := range rows {
+		if m.Ord > 0 {
+			return m.Ord
+		}
+	}
+	return 0
+}
+
+func checkBoundarySurvival(prior *PriorHistorySnapshot, byOrd map[int64]api.Message, boundaryRow *api.Message, truncated bool, windowStart int64) (HistoryContinuityDecision, bool) {
 	if prior.CoveredThroughOrd > 0 {
 		row, ok := byOrd[prior.CoveredThroughOrd]
 		if !ok && boundaryRow != nil && boundaryRow.Ord == prior.CoveredThroughOrd {
@@ -478,6 +502,11 @@ func checkBoundarySurvival(prior *PriorHistorySnapshot, byOrd map[int64]api.Mess
 		return HistoryContinuityDecision{}, false
 	}
 	if prior.BoundaryOrd > 0 {
+		if truncated && windowStart > 0 && prior.BoundaryOrd < windowStart {
+			// The prior boundary slid outside the bounded tail query due to
+			// lawful tail pressure; do not misclassify it as a lost boundary.
+			return HistoryContinuityDecision{}, false
+		}
 		row, ok := byOrd[prior.BoundaryOrd]
 		if !ok || row.ID != prior.BoundaryID {
 			return HistoryContinuityDecision{
@@ -498,17 +527,20 @@ func checkBoundarySurvival(prior *PriorHistorySnapshot, byOrd map[int64]api.Mess
 	return HistoryContinuityDecision{}, false
 }
 
-func detectRetainedMutations(prior *PriorHistorySnapshot, byOrd map[int64]api.Message) ([]int64, error) {
-	var changedOrds []int64
+func detectRetainedMutations(prior *PriorHistorySnapshot, byOrd map[int64]api.Message, truncated bool, windowStart int64) (changedOrds []int64, evictedOrds []int64, err error) {
 	for ord, wantDig := range prior.RetainedDigests {
+		if truncated && windowStart > 0 && ord < windowStart {
+			evictedOrds = append(evictedOrds, ord)
+			continue
+		}
 		row, ok := byOrd[ord]
 		if !ok {
 			changedOrds = append(changedOrds, ord)
 			continue
 		}
-		gotDig, err := CanonicalRowDigest(row)
-		if err != nil {
-			return nil, err
+		gotDig, digErr := CanonicalRowDigest(row)
+		if digErr != nil {
+			return nil, nil, digErr
 		}
 		if gotDig != wantDig {
 			changedOrds = append(changedOrds, ord)
@@ -521,7 +553,7 @@ func detectRetainedMutations(prior *PriorHistorySnapshot, byOrd map[int64]api.Me
 			}
 		}
 	}
-	return changedOrds, nil
+	return changedOrds, evictedOrds, nil
 }
 
 func maxCanonicalSeq(view *store.CompactionView, canonical []api.Message) int64 {
@@ -535,33 +567,4 @@ func maxCanonicalSeq(view *store.CompactionView, canonical []api.Message) int64 
 		}
 	}
 	return seq
-}
-
-func buildDisjointOrdinalReceipts(ords []int64, reason string) []modelcall.PromptChangeReceipt {
-	slices.Sort(ords)
-	ords = slices.Compact(ords)
-	var out []modelcall.PromptChangeReceipt
-	start, end := ords[0], ords[0]
-	for _, ord := range ords[1:] {
-		if ord == end+1 {
-			end = ord
-			continue
-		}
-		out = append(out, modelcall.PromptChangeReceipt{
-			Kind:       modelcall.ReceiptLineageChanged,
-			Tier:       modelcall.PromptSourceTierHistory,
-			OrdFrom:    start,
-			OrdThrough: end,
-			Reason:     reason,
-		})
-		start, end = ord, ord
-	}
-	out = append(out, modelcall.PromptChangeReceipt{
-		Kind:       modelcall.ReceiptLineageChanged,
-		Tier:       modelcall.PromptSourceTierHistory,
-		OrdFrom:    start,
-		OrdThrough: end,
-		Reason:     reason,
-	})
-	return out
 }
