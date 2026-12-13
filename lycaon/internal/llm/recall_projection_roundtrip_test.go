@@ -130,16 +130,17 @@ func TestRecallProviderProjectionRoundTrips(t *testing.T) {
 
 	reg := newRoundTripRegistry(t)
 
-	// Project through OpenAI-compatible, Anthropic, and Vertex Express adapters.
-	openaiTools := openaicompat.ProjectTools([]tools.ToolMeta{fullMeta})
+	// Project through OpenAI-compatible, Anthropic, and Vertex Express adapters
+	// after the mandatory tools.ProjectProviderToolMeta gate.
+	openaiTools := openaicompat.ProjectTools([]tools.ToolMeta{projectedMeta})
 	if len(openaiTools) != 1 || openaiTools[0].Function == nil {
 		t.Fatalf("openaicompat.ProjectTools returned %+v", openaiTools)
 	}
-	anthropicTools := anthropic.ProjectTools([]tools.ToolMeta{fullMeta})
+	anthropicTools := anthropic.ProjectTools([]tools.ToolMeta{projectedMeta})
 	if len(anthropicTools) != 1 {
 		t.Fatalf("anthropic.ProjectTools returned %+v", anthropicTools)
 	}
-	vertexTools := vertexexpress.ProjectTools([]tools.ToolMeta{fullMeta})
+	vertexTools := vertexexpress.ProjectTools([]tools.ToolMeta{projectedMeta})
 	if len(vertexTools) != 1 {
 		t.Fatalf("vertexexpress.ProjectTools returned %+v", vertexTools)
 	}
