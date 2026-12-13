@@ -49,6 +49,7 @@ func recallCoordinateRejectFacts(err *recall.ErrHistoryCoordinates) map[string]a
 		facts["recall_history_body_missing"] = true
 	case recall.HistoryDefectSearch:
 		facts["recall_history_search_invalid"] = true
+	case recall.HistoryDefectNone:
 	}
 	return facts
 }

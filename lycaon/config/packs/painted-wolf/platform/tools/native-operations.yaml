@@ -409,86 +409,87 @@ lifecycle:
 # (command-language-v1). An operation that is also a catalog command is
 # declared there only. Stages and fields: lycaon/internal/nativemanifest/activity.go.
 command_activity:
-  command:
-    - {when: always, group: "Running programs", label: "Run process", phase: execute, process: true}
-  survey_repo:
-    - {when: always, group: "Mapping codebase", label: "Map repository", phase: inspect, subject: bundle}
-  git_commit:
-    - {when: always, group: "Recording Git changes", label: "Create commit", phase: mutate}
-  git_status:
-    - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
-    - {when: always, group: "Inspecting Git", label: "Check Git status", phase: inspect}
-  git_diff:
-    - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
-    - {when: always, group: "Inspecting Git", label: "Compare Git changes", phase: inspect}
-  git_show:
-    - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
-    - {when: always, group: "Inspecting Git", label: "Compare Git changes", phase: inspect}
-  git_log:
-    - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
-    - {when: always, group: "Inspecting Git", label: "Read Git history", phase: inspect}
-  git_blame:
-    - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
-    - {when: always, group: "Inspecting Git", label: "Read Git history", phase: inspect}
-  git_checkout:
-    - {when: not_read_only, group: "Managing Git branches", label: "Switch branch", phase: mutate}
-    - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
-  git_merge:
-    - {when: not_read_only, group: "Managing Git branches", label: "Merge or rebase", phase: mutate}
-    - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
-  git_restore:
-    - {when: not_read_only, group: "Managing Git branches", label: "Stash or restore", phase: mutate}
-    - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
-  git_stash:
-    - {when: not_read_only, group: "Managing Git branches", label: "Stash or restore", phase: mutate}
-    - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
-  git_ref:
-    - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
-    - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
-  git_branches:
-    - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
-    - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
-  git_compare:
-    - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
-    - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
-  git_stash_list:
-    - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
-    - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
-  code_rewrite:
-    - {when: mutation, group: "Editing files", label: "Rewrite code", phase: mutate}
-  jq_edit:
-    - {when: mutation, group: "Editing files", label: "Update data file", phase: mutate}
-  replace_lines:
-    - {when: mutation, group: "Editing files", label: "Edit file", phase: mutate}
-  write:
-    - {when: mutation, group: "Editing files", label: "Write file", phase: mutate}
-  extract_archive:
-    - {when: mutation, group: "Archiving files", label: "Extract or archive", phase: mutate}
-  move:
-    - {when: mutation, group: "Managing files", label: "Move or copy files", phase: mutate}
-  copy:
-    - {when: mutation, group: "Managing files", label: "Move or copy files", phase: mutate}
-  delete:
-    - {when: mutation, group: "Managing files", label: "Remove files", phase: mutate}
-  http_request:
-    - {when: otherwise, group: "Accessing the network", label: "Fetch URL", phase: execute}
-  process_signal:
-    - {when: otherwise, group: "Controlling processes", label: "Stop process", phase: execute}
-  list_dir:
-    - {when: otherwise, group: "Searching codebase", label: "Find files", phase: inspect}
-  process_list:
-    - {when: otherwise, group: "Inspecting processes", label: "Check processes", phase: inspect}
+  operations:
+    command:
+      - {when: always, group: "Running programs", label: "Run process", phase: execute, process: true}
+    survey_repo:
+      - {when: always, group: "Mapping codebase", label: "Map repository", phase: inspect, subject: bundle}
+    git_commit:
+      - {when: always, group: "Recording Git changes", label: "Create commit", phase: mutate}
+    git_status:
+      - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
+      - {when: always, group: "Inspecting Git", label: "Check Git status", phase: inspect}
+    git_diff:
+      - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
+      - {when: always, group: "Inspecting Git", label: "Compare Git changes", phase: inspect}
+    git_show:
+      - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
+      - {when: always, group: "Inspecting Git", label: "Compare Git changes", phase: inspect}
+    git_log:
+      - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
+      - {when: always, group: "Inspecting Git", label: "Read Git history", phase: inspect}
+    git_blame:
+      - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
+      - {when: always, group: "Inspecting Git", label: "Read Git history", phase: inspect}
+    git_checkout:
+      - {when: not_read_only, group: "Managing Git branches", label: "Switch branch", phase: mutate}
+      - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
+    git_merge:
+      - {when: not_read_only, group: "Managing Git branches", label: "Merge or rebase", phase: mutate}
+      - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
+    git_restore:
+      - {when: not_read_only, group: "Managing Git branches", label: "Stash or restore", phase: mutate}
+      - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
+    git_stash:
+      - {when: not_read_only, group: "Managing Git branches", label: "Stash or restore", phase: mutate}
+      - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
+    git_ref:
+      - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
+      - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
+    git_branches:
+      - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
+      - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
+    git_compare:
+      - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
+      - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
+    git_stash_list:
+      - {when: not_read_only, group: "Recording Git changes", label: "Change Git state", phase: mutate}
+      - {when: always, group: "Inspecting Git", label: "List Git refs", phase: inspect}
+    code_rewrite:
+      - {when: mutation, group: "Editing files", label: "Rewrite code", phase: mutate}
+    jq_edit:
+      - {when: mutation, group: "Editing files", label: "Update data file", phase: mutate}
+    replace_lines:
+      - {when: mutation, group: "Editing files", label: "Edit file", phase: mutate}
+    write:
+      - {when: mutation, group: "Editing files", label: "Write file", phase: mutate}
+    extract_archive:
+      - {when: mutation, group: "Archiving files", label: "Extract or archive", phase: mutate}
+    move:
+      - {when: mutation, group: "Managing files", label: "Move or copy files", phase: mutate}
+    copy:
+      - {when: mutation, group: "Managing files", label: "Move or copy files", phase: mutate}
+    delete:
+      - {when: mutation, group: "Managing files", label: "Remove files", phase: mutate}
+    http_request:
+      - {when: otherwise, group: "Accessing the network", label: "Fetch URL", phase: execute}
+    process_signal:
+      - {when: otherwise, group: "Controlling processes", label: "Stop process", phase: execute}
+    list_dir:
+      - {when: otherwise, group: "Searching codebase", label: "Find files", phase: inspect}
+    process_list:
+      - {when: otherwise, group: "Inspecting processes", label: "Check processes", phase: inspect}
 
-# Presentations for executions no entry presents, keyed by the typed fact
-# selecting each: a background launch, an evaluator construct, a mutation, a
-# network egress, a read-only read of named paths, other read-only output,
-# and any other run. A mutation naming no written path and read-only output
-# inside a pipeline or naming no path present as support rows.
-command_activity_defaults:
-  background_job: {when: always, group: "Running programs", label: "Start background job", phase: execute}
-  construct: {when: always, group: "Running commands", label: "Run command", phase: execute, role: container}
-  mutation: {when: always, group: "Editing files", label: "Write file", phase: mutate}
-  network: {when: always, group: "Accessing the network", label: "Fetch URL", phase: execute}
-  read: {when: always, group: "Reading files", label: "Read file", phase: inspect}
-  filter: {when: always, group: "Processing output", label: "Filter output", phase: inspect}
-  run: {when: always, group: "Running commands", label: "Run command", phase: execute}
+  # Presentations for executions no entry presents, keyed by the typed fact
+  # selecting each: a background launch, an evaluator construct, a mutation, a
+  # network egress, a read-only read of named paths, other read-only output,
+  # and any other run. A mutation naming no written path and read-only output
+  # inside a pipeline or naming no path present as support rows.
+  defaults:
+    background_job: {when: always, group: "Running programs", label: "Start background job", phase: execute}
+    construct: {when: always, group: "Running commands", label: "Run command", phase: execute, role: container}
+    mutation: {when: always, group: "Editing files", label: "Write file", phase: mutate}
+    network: {when: always, group: "Accessing the network", label: "Fetch URL", phase: execute}
+    read: {when: always, group: "Reading files", label: "Read file", phase: inspect}
+    filter: {when: always, group: "Processing output", label: "Filter output", phase: inspect}
+    run: {when: always, group: "Running commands", label: "Run command", phase: execute}

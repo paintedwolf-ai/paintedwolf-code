@@ -6,15 +6,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestResourceRejectionPreservesActualAdmissionAndExistingCause(t *testing.T) {
 	catalog, err := toolcontract.LanguageV1()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "toolcontract.LanguageV1 failed", err)
 	accounts := toolcontract.MemoryAccountLimits(catalog.Language.Limits)
 	if len(accounts) == 0 {
 		t.Fatal("catalog declares no memory accounts")
@@ -34,7 +33,7 @@ func TestResourceRejectionPreservesActualAdmissionAndExistingCause(t *testing.T)
 		}
 	}
 	unnamed := &toolcontract.ProgramMemoryLimitError{Maximum: 1, Observed: 2}
-	if err := CommandResourceRejection(unnamed); err != unnamed {
+	if err := CommandResourceRejection(unnamed); !errors.Is(err, unnamed) {
 		t.Fatal("invented a catalog limit for a refusal naming none")
 	}
 }

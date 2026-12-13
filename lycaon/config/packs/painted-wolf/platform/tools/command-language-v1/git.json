@@ -1668,6 +1668,24 @@
             "read"
           ],
           "mode": "query"
+        },
+        {
+          "requires": [
+            "read",
+            "write",
+            "review",
+            "revision",
+            "recovery"
+          ],
+          "mode": "create-ref",
+          "when": [
+            {
+              "min_operands": 1,
+              "no_option": [
+                "--list"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -1825,6 +1843,24 @@
             "read"
           ],
           "mode": "query"
+        },
+        {
+          "requires": [
+            "read",
+            "write",
+            "review",
+            "revision",
+            "recovery"
+          ],
+          "mode": "create-ref",
+          "when": [
+            {
+              "min_operands": 1,
+              "no_option": [
+                "-l"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [

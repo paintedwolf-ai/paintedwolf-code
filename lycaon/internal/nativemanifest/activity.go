@@ -36,7 +36,7 @@ const (
 	ActivityRoleContainer = "container"
 )
 
-// Presentations command_activity_defaults declares for executions that no
+// Presentations command_activity.defaults declares for executions that no
 // command or operation entry presents, keyed by the typed fact selecting each.
 const (
 	ActivityDefaultBackgroundJob = "background_job"
@@ -56,7 +56,7 @@ var activityDefaultKeys = []string{
 // ActivityEntry declares how executions of a command or native operation
 // present in command activity rows. The command language catalog declares
 // it per command (activity) and native-operations.yaml per operation that is
-// not also a catalog command (command_activity). Group and label are display
+// not also a catalog command (command_activity.operations). Group and label are display
 // copy Den shows as written.
 type ActivityEntry struct {
 	When  string `yaml:"when" json:"when"`
@@ -118,32 +118,41 @@ func (e ActivityEntry) RowRole() string {
 	return e.Role
 }
 
+// CommandActivity is one manifest's command activity presentation.
+type CommandActivity struct {
+	// Operations presents executions of operations that are not command
+	// language catalog commands.
+	Operations map[string][]ActivityEntry `yaml:"operations"`
+	// Defaults presents executions no entry presents.
+	Defaults map[string]ActivityEntry `yaml:"defaults"`
+}
+
 // ValidateCommandActivity checks known operation names and every entry.
 func (c Config) ValidateCommandActivity(known func(string) bool) error {
 	for _, key := range activityDefaultKeys {
-		entry, ok := c.CommandActivityDefaults[key]
+		entry, ok := c.CommandActivity.Defaults[key]
 		if !ok {
-			return fmt.Errorf("command_activity_defaults: %q is not declared", key)
+			return fmt.Errorf("command_activity.defaults: %q is not declared", key)
 		}
 		if err := entry.Validate(); err != nil {
-			return fmt.Errorf("command_activity_defaults[%s]: %w", key, err)
+			return fmt.Errorf("command_activity.defaults[%s]: %w", key, err)
 		}
 	}
-	for key := range c.CommandActivityDefaults {
+	for key := range c.CommandActivity.Defaults {
 		if !slices.Contains(activityDefaultKeys, key) {
-			return fmt.Errorf("command_activity_defaults: unknown fact %q", key)
+			return fmt.Errorf("command_activity.defaults: unknown fact %q", key)
 		}
 	}
-	for operation, entries := range c.CommandActivity {
+	for operation, entries := range c.CommandActivity.Operations {
 		if !known(operation) && !c.HasOperation(operation) {
-			return fmt.Errorf("command_activity: unknown operation %q", operation)
+			return fmt.Errorf("command_activity.operations: unknown operation %q", operation)
 		}
 		if len(entries) == 0 {
-			return fmt.Errorf("command_activity[%s]: no entries", operation)
+			return fmt.Errorf("command_activity.operations[%s]: no entries", operation)
 		}
 		for i, entry := range entries {
 			if err := entry.Validate(); err != nil {
-				return fmt.Errorf("command_activity[%s][%d]: %w", operation, i, err)
+				return fmt.Errorf("command_activity.operations[%s][%d]: %w", operation, i, err)
 			}
 		}
 	}

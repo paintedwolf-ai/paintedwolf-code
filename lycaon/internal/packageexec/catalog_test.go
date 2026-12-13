@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -79,44 +78,7 @@ func TestCatalogCoversHighRiskPackageActions(t *testing.T) {
 			if execution.Packages[0].Name != test.name {
 				t.Fatalf("package = %q, want %q", execution.Packages[0].Name, test.name)
 			}
-			for _, rule := range cat.byExecutable {
-				for _, candidate := range rule {
-					if candidate.manager.ID == test.manager && !maps.Equal(execution.CacheEnvironment, candidate.manager.CacheEnvironment) &&
-						(len(execution.CacheEnvironment) > 0 || len(candidate.manager.CacheEnvironment) > 0) {
-						t.Fatalf("cache environment = %v, want the manager's declaration %v", execution.CacheEnvironment, candidate.manager.CacheEnvironment)
-					}
-				}
-			}
 		})
-	}
-}
-
-func TestCacheEnvironmentStaysBelowTheCacheConvention(t *testing.T) {
-	for _, test := range []struct {
-		env  map[string]string
-		seen map[string]string
-		ok   bool
-	}{
-		{env: map[string]string{"TOOL_CACHE": "tool/store"}, ok: true},
-		{env: map[string]string{"tool_cache2": "tool"}, ok: true},
-		{env: map[string]string{"": "tool"}},
-		{env: map[string]string{"2TOOL": "tool"}},
-		{env: map[string]string{"TOOL-CACHE": "tool"}},
-		{env: map[string]string{"TOOL_CACHE": ""}},
-		{env: map[string]string{"TOOL_CACHE": "."}},
-		{env: map[string]string{"TOOL_CACHE": "/abs"}},
-		{env: map[string]string{"TOOL_CACHE": "../tool"}},
-		{env: map[string]string{"TOOL_CACHE": "tool/"}},
-		{env: map[string]string{"TOOL_CACHE": "tool"}, seen: map[string]string{"TOOL_CACHE": "other"}},
-		{env: map[string]string{"TOOL_CACHE": "tool"}, seen: map[string]string{"TOOL_CACHE": "tool"}, ok: true},
-	} {
-		seen := test.seen
-		if seen == nil {
-			seen = map[string]string{}
-		}
-		if err := validCacheEnvironment(test.env, seen); (err == nil) != test.ok {
-			t.Errorf("validCacheEnvironment(%v, %v) = %v, want ok=%v", test.env, test.seen, err, test.ok)
-		}
 	}
 }
 

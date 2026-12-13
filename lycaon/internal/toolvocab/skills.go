@@ -1,7 +1,6 @@
 package toolvocab
 
 import (
-	"context"
 	"crypto/sha256"
 	"fmt"
 	"maps"
@@ -113,7 +112,7 @@ func UnreachableNames(c *Catalog, corpus string, reachable map[string]bool) []st
 		add(name)
 	}
 	if !reachable[toolcontract.ReachCommandMutation] {
-		for _, name := range commandmode.MutatingMixedModeInvocationsIn(context.Background(), corpus) {
+		for _, name := range commandmode.MutatingMixedModeInvocationsIn(corpus) {
 			add(name)
 		}
 	}

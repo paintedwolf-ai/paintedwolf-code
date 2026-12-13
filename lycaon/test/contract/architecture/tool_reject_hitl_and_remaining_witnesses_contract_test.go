@@ -77,9 +77,9 @@ func batch6AuthorityScope(site rejectinventory.Site) bool {
 		"internal/toolexecution/file_change_review_gate.go":
 		return true
 	case "internal/toolexecution/direct_ip_capability.go":
-		return site.Line == 146
+		return site.Line == 147
 	case "internal/toolexecution/execution_capability_review.go":
-		return site.Line == 65 || site.Line == 164
+		return site.Line == 66 || site.Line == 165
 	case "internal/toolexecution/approval_plan_reject.go":
 		return site.Line == 48
 	default:
@@ -196,7 +196,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/hostresources.LocalServiceEndpoint.Transport",
 	)
 
-	// 4. internal/toolexecution/direct_ip_capability.go:146 — socks_proxy incompatible with direct_ip.
+	// 4. internal/toolexecution/direct_ip_capability.go:147 — socks_proxy incompatible with direct_ip.
 	execDirectIPSocks := newBatch6Executor(t, nil)
 	socksTC := baseTC
 	socksTC.Local.SocksProxyEnv = true
@@ -215,7 +215,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.SocksProxyEnv",
 	)
 
-	// 5. internal/toolexecution/execution_capability_review.go:65 — evaluatePreSpawn nil (no approvalGate).
+	// 5. internal/toolexecution/execution_capability_review.go:66 — evaluatePreSpawn nil (no approvalGate).
 	execHostNoGate := newBatch6Executor(t, nil)
 	_, err = execHostNoGate.Invoke(ctx, "command", map[string]any{
 		"command":            "echo host",
@@ -235,7 +235,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		Cited:     []gate.Fact{{Gate: api.GateUnobservedChannel, Key: "boundary.execution", Value: "host_execution", Source: "host"}},
 	}
 
-	// 6. internal/toolexecution/execution_capability_review.go:164 —
+	// 6. internal/toolexecution/execution_capability_review.go:165 —
 	// checkpoint rejected -> SANDBOX_EXECUTION_CAPABILITY_DENIED.
 	execHostRejected := newBatch6Executor(t, nil)
 	execHostRejected.Approvals.SetCheckpointManager(

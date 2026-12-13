@@ -264,7 +264,7 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 	}
 	c := &Confinement{
 		ProcessControl:    req.ProcessControl,
-		CredentialStore:   req.CredentialStore,
+		CredentialStore:   CredentialStoreAccess{Granted: req.CredentialStore, Declared: req.OSCredentialStores},
 		ProjectID:         req.ProjectID,
 		Roots:             prepared.Roots,
 		GrantedWriteRoots: append([]string(nil), prepared.GrantedWriteRoots...),

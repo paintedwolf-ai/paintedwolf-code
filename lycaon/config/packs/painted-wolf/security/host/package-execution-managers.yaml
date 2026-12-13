@@ -44,16 +44,13 @@ wrappers:
 # `registry` names an entry in package-registries.yaml. download_hosts are
 # general-purpose sites a manager also fetches from; only a recognized package
 # action's boundary allows them.
-# cache_environment maps a manager's cache variables to directories below the
-# OS cache convention; a package execution sets them so its stores land in a
-# default write root rather than inside the tool's home.
+# A manager's cache, telemetry and home variables are declared in the toolchain
+# catalog (internal/toolchain/catalog.yaml), keyed by the manager id.
 managers:
   - id: npm
     system: NPM
     spec_syntax: at_suffix
     registry: npm
-    cache_environment:
-      npm_config_cache: npm
     commands:
       - executable: npx
         operation: remote_execute
@@ -91,8 +88,6 @@ managers:
     system: NPM
     spec_syntax: at_suffix
     registry: npm
-    cache_environment:
-      npm_config_store_dir: pnpm/store
     commands:
       - executable: pnpx
         operation: remote_execute
@@ -124,8 +119,6 @@ managers:
     system: NPM
     spec_syntax: at_suffix
     registry: npm
-    cache_environment:
-      YARN_CACHE_FOLDER: yarn
     commands:
       - executable: yarn
         verbs: [dlx]
@@ -145,8 +138,6 @@ managers:
     system: NPM
     spec_syntax: at_suffix
     registry: npm
-    cache_environment:
-      BUN_INSTALL_CACHE_DIR: bun
     commands:
       - executable: bunx
         operation: remote_execute
@@ -176,8 +167,6 @@ managers:
     system: PYPI
     spec_syntax: double_equals
     registry: pypi
-    cache_environment:
-      PIP_CACHE_DIR: pip
     commands:
       - executable: pip
         verbs: [install]
@@ -299,8 +288,6 @@ managers:
     system: PYPI
     spec_syntax: double_equals
     registry: pypi
-    cache_environment:
-      UV_CACHE_DIR: uv
     commands:
       - executable: uvx
         operation: remote_execute
@@ -361,8 +348,6 @@ managers:
     system: CARGO
     spec_syntax: at_suffix
     registry: crates
-    cache_environment:
-      CARGO_HOME: cargo
     commands:
       - executable: cargo
         verbs: [install]
@@ -381,8 +366,6 @@ managers:
     system: GO
     spec_syntax: at_suffix
     registry: go
-    cache_environment:
-      GOCACHE: go-build
     commands:
       - executable: go
         verbs: [install]
@@ -404,9 +387,6 @@ managers:
     system: NUGET
     spec_syntax: name_only
     registry: nuget
-    cache_environment:
-      NUGET_HTTP_CACHE_PATH: NuGet/http-cache
-      NUGET_PLUGINS_CACHE_PATH: NuGet/plugin-cache
     commands:
       - executable: dotnet
         verbs: [tool, install]

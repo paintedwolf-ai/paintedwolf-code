@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -16,9 +17,7 @@ import (
 func TestReadDoorAdmitsExactlyDeclaredReadOnlyForms(t *testing.T) {
 	t.Parallel()
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "toolcontract.ReadOnlyLanguageV1 failed", err)
 	admitted, refused := 0, 0
 	for _, spec := range catalog.Commands {
 		words := strings.Fields(spec.Name)
@@ -86,12 +85,15 @@ func readDoorSamples(spec toolcontract.CommandSpecification, sub []string) [][]s
 		conditions = append(conditions, operation.When...)
 	}
 	for _, condition := range conditions {
-		var words []string
+		words := make([]string, 0, condition.MinOperands+len(condition.AnyOption))
 		for _, option := range condition.AnyOption {
 			words = append(words, optionWords(spec, option)...)
 		}
 		if len(condition.FirstOperand) > 0 {
-			words = append([]string{condition.FirstOperand[0]}, words...)
+			words = append(words, condition.FirstOperand[0])
+		}
+		for i := min(1, len(condition.FirstOperand)); i < condition.MinOperands; i++ {
+			words = append(words, "ref")
 		}
 		add(words)
 	}

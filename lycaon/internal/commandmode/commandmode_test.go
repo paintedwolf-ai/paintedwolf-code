@@ -173,7 +173,7 @@ func TestMutatingMixedModeInvocationsFollowDeclaredModes(t *testing.T) {
 						continue
 					}
 					selected, _ := spec.Effect(inv.Mode)
-					flagged := len(MutatingMixedModeInvocationsIn(t.Context(), "`"+strings.Join(words, " ")+"`")) > 0
+					flagged := len(MutatingMixedModeInvocationsIn("`"+strings.Join(words, " ")+"`")) > 0
 					if selected.Mutates() != flagged {
 						t.Errorf("%v selects %q (mutates %t) but flagged %t", words, inv.Mode, selected.Mutates(), flagged)
 					}

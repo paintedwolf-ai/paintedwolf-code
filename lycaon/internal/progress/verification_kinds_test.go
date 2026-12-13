@@ -7,18 +7,17 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // The update_progress tool schema offers exactly the artifact and check kinds
 // verification declares, and every declared check names its adapter.
 func TestVerificationKindsMatchTheToolSchema(t *testing.T) {
 	data, err := config.Read(config.ToolSchemasDir.Join("update_progress.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "config.Read failed", err)
 	var schema any
 	if err := yaml.Unmarshal(data, &schema); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "unmarshal YAML document", err)
 	}
 	var artifacts, predicates []string
 	var walk func(any)
@@ -48,12 +47,12 @@ func TestVerificationKindsMatchTheToolSchema(t *testing.T) {
 		}
 	}
 	walk(schema)
-	declaredArtifacts := make([]string, 0, len(VerificationArtifactKinds))
-	for _, kind := range VerificationArtifactKinds {
+	declaredArtifacts := make([]string, 0, len(verificationArtifactKinds))
+	for _, kind := range verificationArtifactKinds {
 		declaredArtifacts = append(declaredArtifacts, string(kind))
 	}
 	declaredPredicates := []string{}
-	for _, kind := range VerificationPredicateKinds() {
+	for kind := range verificationPredicates {
 		declaredPredicates = append(declaredPredicates, string(kind))
 		if verificationPredicates[kind].method == "" || verificationPredicates[kind].unobserved == "" {
 			t.Errorf("check %q declares no adapter or unobserved reason", kind)

@@ -291,13 +291,14 @@ func (m markingWriter) Write(p []byte) (int, error) {
 	return m.w.Write(p)
 }
 
+// selectEffectMode is the declared mode an owner requested, or the command's
+// one mode. A command with several modes and no declared request selects
+// none, so binding refuses it rather than classing it as one of them.
 func selectEffectMode(spec toolcontract.CommandSpecification, requested string) string {
-	for _, effect := range spec.Effects {
-		if effect.Mode == requested && requested != "" {
-			return requested
-		}
+	if _, ok := spec.Effect(requested); ok {
+		return requested
 	}
-	if len(spec.Effects) > 0 {
+	if len(spec.Effects) == 1 {
 		return spec.Effects[0].Mode
 	}
 	return ""
