@@ -64,6 +64,15 @@ func (r *RegistrySummarizer) utilityRequest(ctx context.Context, req modelcall.C
 	if strings.TrimSpace(req.Debug.Purpose) == "" && r != nil {
 		req.Debug.Purpose = r.Purpose
 	}
+	if req.Debug.ProducerKind == "" {
+		if kind := modelcall.SessionProducerKindFromContext(ctx); kind != "" {
+			req.Debug.ProducerKind = kind
+		} else if r != nil && r.ProducerKind != "" {
+			req.Debug.ProducerKind = r.ProducerKind
+		} else {
+			req.Debug.ProducerKind = modelcall.SessionProducerKindForPurpose(req.Debug.Purpose)
+		}
+	}
 	if r != nil {
 		req.Debug.ProjectID = firstNonEmpty(req.Debug.ProjectID, r.ProjectID)
 		req.Debug.ProjectDir = firstNonEmpty(req.Debug.ProjectDir, r.ProjectDir)
@@ -89,6 +98,9 @@ func (r *RegistrySummarizer) newUtilityAdmission(p modelcall.Provider, class Uti
 func (r *RegistrySummarizer) completeUtility(ctx context.Context, p modelcall.Provider, model string, req modelcall.CompletionRequest) (resp *modelcall.Completion, err error) {
 	defer func() { trainingcapture.ObserveUtility(ctx, r.Purpose, err) }()
 	req = r.utilityRequest(ctx, req)
+	if budgetErr := r.checkUtilityRequestBudget(ctx, p, model, req); budgetErr != nil {
+		return nil, budgetErr
+	}
 	class := r.utilityClass()
 	observe := r.observingLiteSlot(ctx, p)
 	if observe && r != nil && r.Plane != nil && !r.Plane.allowLite() {

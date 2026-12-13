@@ -1,9 +1,38 @@
 package llm
 
 import (
+	"sync/atomic"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 )
+
+// UtilityCallsPolicy is the typed startup setting controlling whether
+// background utility calls may dispatch to configured providers.
+type UtilityCallsPolicy uint8
+
+const (
+	// UtilityCallsDefault preserves the default startup behavior: enabled unless
+	// mock-only or manual-only development routing is active.
+	UtilityCallsDefault UtilityCallsPolicy = iota
+	// UtilityCallsEnabled explicitly permits provider utility dispatches.
+	UtilityCallsEnabled
+	// UtilityCallsDisabled explicitly disables provider utility dispatches.
+	UtilityCallsDisabled
+)
+
+var utilityCallsPolicy atomic.Uint32
+
+// SetUtilityCallsPolicy configures the typed startup utility-call policy and
+// returns the previous value.
+func SetUtilityCallsPolicy(policy UtilityCallsPolicy) UtilityCallsPolicy {
+	return UtilityCallsPolicy(utilityCallsPolicy.Swap(uint32(policy)))
+}
+
+// CurrentUtilityCallsPolicy returns the active startup utility-call policy.
+func CurrentUtilityCallsPolicy() UtilityCallsPolicy {
+	return UtilityCallsPolicy(utilityCallsPolicy.Load())
+}
 
 // MockConfig is the on-disk mock_llm.yaml shape.
 type MockConfig struct {
@@ -48,7 +77,15 @@ func MockEnabled(testClient modelcall.LLMClient) bool {
 	return MockOnlyFromEnv()
 }
 
-// ProviderUtilityCallsEnabled keeps background utility work off configured providers in test modes.
+// ProviderUtilityCallsEnabled reports whether background utility work may
+// dispatch to configured providers under the active startup policy.
 func ProviderUtilityCallsEnabled() bool {
-	return !MockOnlyFromEnv() && !ManualOnlyFromEnv()
+	switch CurrentUtilityCallsPolicy() {
+	case UtilityCallsEnabled:
+		return true
+	case UtilityCallsDisabled:
+		return false
+	default:
+		return !MockOnlyFromEnv() && !ManualOnlyFromEnv()
+	}
 }

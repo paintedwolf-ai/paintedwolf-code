@@ -31,6 +31,8 @@ type RequestDebug struct {
 	WorkflowRevision int64
 	// Purpose labels one-shot utility completions.
 	Purpose string
+	// ProducerKind names the typed session producer that composed this dispatch.
+	ProducerKind SessionProducerKind
 	// CommandGuidance records rendered command-guidance templates and facts.
 	CommandGuidance *CommandGuidanceDebug
 	// ReaderFingerprint identifies the prompt Reader this request projects;

@@ -92,6 +92,9 @@ func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provide
 		MaxTokens: r.answerTokens(ctx, p, model, maxTokens),
 	}
 	req = r.utilityRequest(ctx, req)
+	if budgetErr := r.checkUtilityRequestBudget(ctx, p, model, req); budgetErr != nil {
+		return streamLiteResult{setupErr: budgetErr}
+	}
 	adm := r.newUtilityAdmission(p, r.utilityClass())
 	attempt := r.beginUtilityCall(ctx, p, model)
 	defer attempt.close()

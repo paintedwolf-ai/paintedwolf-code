@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/webindex"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -131,7 +132,8 @@ func (w *Warmer) summarizer(projectID, projectDir string) compaction.Summarizer 
 		ProjectID:  projectID,
 		ProjectDir: projectDir,
 		Cost:       w.Cost,
-		Purpose:    "warm_seed",
+		Purpose:      "warm_seed",
+		ProducerKind: modelcall.ProducerWarmSeed,
 		Class:      llm.UtilityClassOverlay,
 		Plane:      w.Plane,
 	}

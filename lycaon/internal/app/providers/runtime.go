@@ -134,9 +134,10 @@ func (b *Runtime) RegistryPolicy() (*llm.Registry, *llm.PolicyStore) {
 func (b *Runtime) BindCurator() {
 	if b.Service != nil && b.Service.Registry != nil && b.Service.Policy != nil && llm.ProviderUtilityCallsEnabled() {
 		curator := b.Service.BindSummarizer(&llm.RegistrySummarizer{
-			Fallback: compaction.TruncateSummarizer{},
-			Cost:     b.Costs,
-			Purpose:  "curate",
+			Fallback:     compaction.TruncateSummarizer{},
+			Cost:         b.Costs,
+			Purpose:      "curate",
+			ProducerKind: modelcall.ProducerCurate,
 		})
 		b.Curator = curator
 	}

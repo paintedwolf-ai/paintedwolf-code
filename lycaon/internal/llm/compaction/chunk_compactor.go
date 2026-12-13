@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -264,7 +265,7 @@ func (c *ChunkCompactor) summarizeChunk(ctx context.Context, chunk ContentChunk,
 	if err != nil {
 		return "", err
 	}
-	return c.summarize.Summarize(ctx, systemPrompt, prompt, c.cfg.ChunkTargetTokens)
+	return c.summarize.Summarize(modelcall.WithSessionProducerKind(ctx, modelcall.ProducerCompactionChunk), systemPrompt, prompt, c.cfg.ChunkTargetTokens)
 }
 
 // truncateHeadTail keeps head and tail portions within token budget.
