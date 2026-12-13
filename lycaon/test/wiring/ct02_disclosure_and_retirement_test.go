@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -26,7 +27,7 @@ func TestCT02DisclosureAndRetirement(t *testing.T) {
 	t.Run("worker_isolation_preserved", runCT02WorkerIsolation)
 }
 
-func ct02OfferedNames(req llm.ChatRequest) []string {
+func ct02OfferedNames(req modelcall.CompletionRequest) []string {
 	out := make([]string, 0, len(req.Tools))
 	for _, td := range req.Tools {
 		out = append(out, td.Name)
@@ -35,11 +36,18 @@ func ct02OfferedNames(req llm.ChatRequest) []string {
 	return out
 }
 
-func ct02ToolDefBytes(t *testing.T, req llm.ChatRequest) int {
+func ct02ToolDefBytes(t *testing.T, req modelcall.CompletionRequest) int {
 	t.Helper()
 	raw, err := json.Marshal(req.Tools)
 	testutil.FailErr(t, "marshal tool definitions", err)
 	return len(raw)
+}
+
+func ct02PromptAndWait(t *testing.T, h *Harness, sessionID, text string) {
+	t.Helper()
+	_, err := h.Sessions.Manager.Submissions.Prompt(t.Context(), sessionID, text)
+	testutil.FailErr(t, "prompt "+text, err)
+	WaitForSessionIdleGate(t, h, t.Context(), sessionID)
 }
 
 func runCT02RetiredFormsCatalog(t *testing.T) {
@@ -91,7 +99,7 @@ func runCT02RetiredCodeRewriteRefused(t *testing.T) {
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session", err)
 
-	h.SendMessageAndWait(t, t.Context(), sess.ID, "probe retired code_rewrite")
+	ct02PromptAndWait(t, h, sess.ID, "probe retired code_rewrite")
 	reqs := conversationRequests(rec)
 	if len(reqs) == 0 {
 		t.Fatal("expected at least one model request")
@@ -144,7 +152,7 @@ func runCT02CoordinatorDisclosureNarrowed(t *testing.T) {
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session", err)
 
-	h.SendMessageAndWait(t, t.Context(), sess.ID, "check narrowed disclosure")
+	ct02PromptAndWait(t, h, sess.ID, "check narrowed disclosure")
 	reqs := conversationRequests(rec)
 	if len(reqs) < 2 {
 		t.Fatalf("expected 2 requests (initial + post-request_tools), got %d", len(reqs))
@@ -170,7 +178,7 @@ func runCT02CoordinatorDisclosureNarrowed(t *testing.T) {
 	}
 	if testing.Verbose() {
 		t.Logf("post_removal_bytes surface=coordinator_build offered=%d system_bytes=%d tool_def_bytes=%d",
-			len(reqs[0].Tools), len(reqs[0].System), ct02ToolDefBytes(t, reqs[0]))
+			len(reqs[0].Tools), len(reqs[0].SystemPrompt()), ct02ToolDefBytes(t, reqs[0]))
 	}
 }
 
@@ -195,7 +203,7 @@ func runCT02CoordinatorResourcePromotion(t *testing.T) {
 		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 		testutil.FailErr(t, "create session", err)
 
-		h.SendMessageAndWait(t, t.Context(), sess.ID, "start background job")
+		ct02PromptAndWait(t, h, sess.ID, "start background job")
 		reqs := conversationRequests(rec)
 		if len(reqs) < 2 {
 			t.Fatalf("expected 2 requests, got %d", len(reqs))
@@ -233,7 +241,7 @@ func runCT02CoordinatorResourcePromotion(t *testing.T) {
 
 		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 		testutil.FailErr(t, "create session", err)
-		h.SendMessageAndWait(t, t.Context(), sess.ID, "start background job denied")
+		ct02PromptAndWait(t, h, sess.ID, "start background job denied")
 
 		for i, req := range conversationRequests(rec) {
 			if slices.Contains(ct02OfferedNames(req), "command_output") {
@@ -262,7 +270,7 @@ func runCT02LegacyDenyToolsCompat(t *testing.T) {
 
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session", err)
-	h.SendMessageAndWait(t, t.Context(), sess.ID, "check legacy deny_tools")
+	ct02PromptAndWait(t, h, sess.ID, "check legacy deny_tools")
 
 	reqs := conversationRequests(rec)
 	if len(reqs) == 0 {
