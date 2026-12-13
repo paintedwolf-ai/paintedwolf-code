@@ -126,7 +126,7 @@ func TestPythonLedgerReaderMatchesApplicationReaderAndTrainingBundle(t *testing.
 	// Seed verification JSONL in the declared projects directory.
 	verifyStore := inspector.NewJSONLStore("evidence")
 	testutil.FailErr(t, "append verification", verifyStore.Append(t.Context(), filepath.Join(configDir, project.HostProjectsDirName, projectID), evidence.Record{
-		ID: "ev-1", Type: evidence.GateTypeVerify, Slot: "tests", RunID: rootID, Verdict: "passed",
+		RecordID: "ev-1", GateType: string(evidence.GateTypeVerify), Slot: "tests", RunID: rootID, GateVerdict: "passed",
 	}))
 
 	_, err = database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`)
