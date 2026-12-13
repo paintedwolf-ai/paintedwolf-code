@@ -335,6 +335,70 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 		if projSmall.BridgeConstraint != BridgeBelowMinPrefix || projSmall.BridgeIndex != -1 {
 			t.Fatalf("Nova below 1000 tokens must report BridgeBelowMinPrefix, got %+v", projSmall)
 		}
+
+		// Above Nova's 20000-token maximum must report BridgeAboveMaxPrefix!
+		reqNovaBig := makeTurn1("s-nova-big", "w1", "ns1", "amazon.nova-pro-v1:0")
+		recordCommittedHistoryBoundary("bedrock-1", reqNovaBig, novaPolicy, modelcall.TokenUsage{PromptTokens: 25000, CacheCreationInputTokens: 25000, Present: true}, time.Now().UTC())
+		projBig := ProjectPromptCacheForRoute("bedrock-1", extendAlternating(reqNovaBig, 1), novaPolicy, modelinfo.ModelCapabilities{})
+		if projBig.BridgeConstraint != BridgeAboveMaxPrefix || projBig.BridgeIndex != -1 {
+			t.Fatalf("Nova above 20000 tokens must report BridgeAboveMaxPrefix, got %+v", projBig)
+		}
+	})
+
+	t.Run("PC02-consistent Claude model minimum bounds including Opus 4.5, older Haiku, and unsourced versions", func(t *testing.T) {
+		cases := []struct {
+			model   string
+			wantMin int
+		}{
+			{"claude-opus-4-5", 4096},
+			{"claude-opus-4-6", 4096},
+			{"claude-haiku-4-5", 4096},
+			{"claude-sonnet-4-6", 2048},
+			{"claude-3-5-haiku-20241022", 2048},
+			{"claude-3-haiku-20240307", 2048},
+			{"claude-sonnet-4-5", 1024},
+			{"claude-opus-4-1", 1024},
+			{"claude-opus-4-7", 0}, // unsourced version must not guess
+		}
+		for _, tc := range cases {
+			if got := claudeMinEligibleTokens(tc.model); got != tc.wantMin {
+				t.Fatalf("claudeMinEligibleTokens(%q) = %d, want %d", tc.model, got, tc.wantMin)
+			}
+		}
+	})
+
+	t.Run("zero cached tokens, standing-only 1h write, or adapter-omitted marker never seed a bridge", func(t *testing.T) {
+		// 1. Small prefix + large unmarked tail with 0 cached tokens (PromptTokens=5000 but cache read/write=0).
+		reqZero := makeTurn1("s-zero-cache", "w1", "ns1", "claude-sonnet-4-6")
+		recordCommittedHistoryBoundary("anthropic-a", reqZero, claudePolicy, modelcall.TokenUsage{PromptTokens: 5000, CacheReadInputTokens: 0, CacheCreationInputTokens: 0, Present: true}, time.Now().UTC())
+		if proj := ProjectPromptCacheForRoute("anthropic-a", extendAlternating(reqZero, 22), claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+			t.Fatalf("zero cached tokens must never seed a bridge, got %+v", proj)
+		}
+
+		// 2. Standing-only 1h write (CacheCreation1HInputTokens == CacheCreationInputTokens, CacheReadInputTokens == 0).
+		reqStandingOnly := makeTurn1("s-standing-only", "w1", "ns1", "claude-sonnet-4-6")
+		recordCommittedHistoryBoundary("anthropic-a", reqStandingOnly, claudePolicy, modelcall.TokenUsage{
+			PromptTokens:               4000,
+			CacheCreationInputTokens:   2500,
+			CacheCreation1HInputTokens: 2500,
+			CacheReadInputTokens:       0,
+			Present:                    true,
+		}, time.Now().UTC())
+		if proj := ProjectPromptCacheForRoute("anthropic-a", extendAlternating(reqStandingOnly, 22), claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+			t.Fatalf("standing-only 1h write must not seed a history bridge, got %+v", proj)
+		}
+
+		// 3. Adapter-omitted history marker (ControlCapture attached with no emitted history boundary).
+		reqOmitted := makeTurn1("s-omitted", "w1", "ns1", "claude-sonnet-4-6")
+		reqOmitted.ControlCapture = &modelcall.RequestControlCapture{}
+		recordCommittedHistoryBoundary("anthropic-a", reqOmitted, claudePolicy, modelcall.TokenUsage{
+			PromptTokens:             4000,
+			CacheCreationInputTokens: 3500,
+			Present:                  true,
+		}, time.Now().UTC())
+		if proj := ProjectPromptCacheForRoute("anthropic-a", extendAlternating(reqOmitted, 22), claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+			t.Fatalf("adapter-omitted history marker must not seed a bridge, got %+v", proj)
+		}
 	})
 
 	t.Run("expired boundary is evicted on lookup and failed/late NotePromptCacheUsage never overwrites", func(t *testing.T) {

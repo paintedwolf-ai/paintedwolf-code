@@ -52,16 +52,17 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	standingText := strings.Repeat("standing policy section for prompt cache minimum threshold. ", 260)
 	historyText := strings.Repeat("initial fitted history context for bridge lookup verification. ", 120)
 
-	// Turn 1: real Complete through captureLLMComplete WITHOUT manual RecordCommittedHistoryBoundary.
+	// Turn 1: real Complete through captureLLMComplete WITHOUT manual RecordCommittedHistoryBoundary
+	// and WITHOUT prepopulating test-only Provenance.CacheNamespace.
+	now := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	providerwire.SetPriorBoundaryClock(func() time.Time { return now })
+	t.Cleanup(func() { providerwire.SetPriorBoundaryClock(nil) })
+
 	req1 := modelcall.CompletionRequest{
 		Model:            "claude-sonnet-4-6",
 		ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
-		Debug:            modelcall.RequestDebug{SessionID: "sess-live-bridge", AgentType: "coordinator", Purpose: "turn"},
-		Provenance: &modelcall.PromptProvenance{
-			AgentID:        "coord-live-1",
-			CacheNamespace: "ns-live-1",
-			DispatchSeq:    1,
-		},
+		ControlCapture:   &modelcall.RequestControlCapture{},
+		Debug:            modelcall.RequestDebug{SessionID: "sess-live-bridge", AgentType: "worker", Purpose: "turn"},
 		Messages: []api.Message{
 			{ID: "sys", Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
 			{ID: "h-1", Role: api.MessageRoleUser, Content: historyText, PromptCacheBreakpoint: api.PromptCacheTierHistory},
@@ -93,16 +94,27 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	msgs2[len(msgs2)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
 	req2 := req1
 	req2.Messages = msgs2
-	req2.Provenance = &modelcall.PromptProvenance{
-		AgentID:        "coord-live-1",
-		CacheNamespace: "ns-live-1",
-		DispatchSeq:    2,
-	}
+	req2.ControlCapture = &modelcall.RequestControlCapture{}
 	if _, err := captureLLMComplete("anthropic-live", providerprofile.Anthropic(), req2, func() (*modelcall.Completion, error) {
 		return p.Complete(context.Background(), req2)
 	}); err != nil {
 		t.Fatalf("turn 2 Complete: %v", err)
 	}
+
+	// Verify production peer-worker isolation (same AgentType "worker", distinct SessionID)
+	// and unseeded TTL expiry transition using the injected clock!
+	peerReq := req2
+	peerReq.Debug.SessionID = "sess-live-peer-worker-2"
+	if peerProj := providerwire.ProjectPromptCacheForRoute("anthropic-live", peerReq, providerprofile.Anthropic().PromptCache, modelinfo.ModelCapabilities{}); peerProj.BridgeIndex != -1 {
+		t.Fatalf("peer worker with distinct SessionID must not inherit boundary: %+v", peerProj)
+	}
+	// Advance clock past 5m history TTL -> unseeded boundary must expire cleanly!
+	now = now.Add(6 * time.Minute)
+	if expProj := providerwire.ProjectPromptCacheForRoute("anthropic-live", req2, providerprofile.Anthropic().PromptCache, modelinfo.ModelCapabilities{}); expProj.BridgeIndex != -1 {
+		t.Fatalf("boundary past 5m TTL must expire via injected clock, got %+v", expProj)
+	}
+	// Restore clock to active window for remaining subtests.
+	now = time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 
 	mu.Lock()
 	if len(bodies) != 2 {
@@ -179,9 +191,18 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 			})
 		}
 		msgsP[len(msgsP)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
-		reqP := req1
+		// Re-seed Turn 1 for parallel tool subtest (after clock expiry test above).
+		reqP1 := req1
+		reqP1.Debug.SessionID = "sess-parallel-30"
+		reqP1.ControlCapture = &modelcall.RequestControlCapture{}
+		if _, err := captureLLMComplete("anthropic-live", providerprofile.Anthropic(), reqP1, func() (*modelcall.Completion, error) {
+			return p.Complete(context.Background(), reqP1)
+		}); err != nil {
+			t.Fatalf("parallel turn 1 Complete: %v", err)
+		}
+		reqP := reqP1
 		reqP.Messages = msgsP
-		reqP.Provenance = &modelcall.PromptProvenance{AgentID: "coord-live-1", CacheNamespace: "ns-live-1", DispatchSeq: 3}
+		reqP.ControlCapture = &modelcall.RequestControlCapture{}
 
 		// Record turn 1 into simP first.
 		resP1 := simP.Simulate(promptcachesim.SimRequest{
@@ -219,7 +240,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	t.Run("captureLLMStream terminal path seeds boundary on success and skips on error", func(t *testing.T) {
 		reqStream := req1
 		reqStream.Debug.SessionID = "sess-stream-bridge"
-		reqStream.Provenance = &modelcall.PromptProvenance{AgentID: "stream-w1", CacheNamespace: "ns-stream", DispatchSeq: 1}
+		reqStream.ControlCapture = nil // stream mock below has no adapter prepare; test telemetry hook directly
 
 		// Failed stream must NOT seed boundary.
 		chFail, err := captureLLMStream(context.Background(), "anthropic-live", providerprofile.Anthropic(), reqStream, func() (<-chan modelcall.StreamChunk, error) {
@@ -235,7 +256,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		}
 		reqNext := req2
 		reqNext.Debug.SessionID = "sess-stream-bridge"
-		reqNext.Provenance = &modelcall.PromptProvenance{AgentID: "stream-w1", CacheNamespace: "ns-stream", DispatchSeq: 2}
+		reqNext.ControlCapture = nil
 		if proj := providerwire.ProjectPromptCacheForRoute("anthropic-live", reqNext, providerprofile.Anthropic().PromptCache, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
 			t.Fatalf("failed stream must not seed prior boundary, got %+v", proj)
 		}

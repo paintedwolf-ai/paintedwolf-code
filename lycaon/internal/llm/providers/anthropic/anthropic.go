@@ -89,6 +89,17 @@ func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, strea
 	breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
 	system, messages, sysOrigins, msgOrigins := projectMessagesWithOrigins(preparedMsgs, breakpoints, vision, req.Debug.SessionID, p.id, model)
 	attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+	if req.ControlCapture != nil {
+		for i := len(breakpoints) - 1; i >= 0; i-- {
+			bp := breakpoints[i]
+			if bp.Tier == api.PromptCacheTierHistory && bp.Index >= 0 && bp.Index < len(preparedMsgs) {
+				if msgEmittedOnWire(bp.Index, msgOrigins) {
+					req.ControlCapture.RecordEmittedHistoryBoundary(bp.Index, preparedMsgs[bp.Index].ID)
+					break
+				}
+			}
+		}
+	}
 
 	out := p.resolveRequestControls(projReq, model)
 	out.System = system

@@ -29,6 +29,9 @@ type RequestControlCapture struct {
 	input            []ModelInputSegment
 	dialect          WireDialect
 	provenance       *PromptProvenance
+	emittedHistIdx   int
+	emittedHistID    string
+	hasEmittedHist   bool
 	// Wire receives serialized adapter requests only for an opted-in collection.
 	Wire *WireCapture
 	// RawAttemptObserver is an optional test-only hook invoked on each physical
@@ -50,6 +53,33 @@ func (c *RequestControlCapture) RecordDispatchWithDialect(req CompletionRequest,
 	}
 	c.Wire.record(&req, body)
 	c.recordControls(dialect, req.Provenance, body)
+}
+
+// RecordEmittedHistoryBoundary records the actual history-tier cache checkpoint
+// emitted by the provider adapter on the final wire payload.
+func (c *RequestControlCapture) RecordEmittedHistoryBoundary(msgIdx int, msgID string) {
+	if c == nil || msgIdx < 0 || strings.TrimSpace(msgID) == "" {
+		return
+	}
+	c.mu.Lock()
+	c.emittedHistIdx = msgIdx
+	c.emittedHistID = strings.TrimSpace(msgID)
+	c.hasEmittedHist = true
+	c.mu.Unlock()
+}
+
+// LastEmittedHistoryBoundary returns the adapter-confirmed history-tier cache
+// checkpoint emitted on the wire, if any.
+func (c *RequestControlCapture) LastEmittedHistoryBoundary() (int, string, bool) {
+	if c == nil {
+		return -1, "", false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.hasEmittedHist {
+		return -1, "", false
+	}
+	return c.emittedHistIdx, c.emittedHistID, true
 }
 
 func (c *RequestControlCapture) Record(body []byte) {

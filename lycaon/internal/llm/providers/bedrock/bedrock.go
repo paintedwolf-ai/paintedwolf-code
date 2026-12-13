@@ -333,6 +333,17 @@ func (p *Provider) buildConverseInputWithProvenance(req *modelcall.CompletionReq
 	checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
 	system, messages, sysOrigins, msgOrigins := projectMessagesWithOrigins(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
 	attachBedrockWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+	if req.ControlCapture != nil {
+		for i := len(checkpoints) - 1; i >= 0; i-- {
+			bp := checkpoints[i]
+			if bp.Tier == api.PromptCacheTierHistory && bp.Index >= 0 && bp.Index < len(preparedMsgs) {
+				if bedrockMsgEmittedOnWire(bp.Index, msgOrigins) {
+					req.ControlCapture.RecordEmittedHistoryBoundary(bp.Index, preparedMsgs[bp.Index].ID)
+					break
+				}
+			}
+		}
+	}
 
 	var temperature *float32
 	if entry.ID != "" {

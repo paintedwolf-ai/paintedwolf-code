@@ -61,3 +61,12 @@ func attachWireProvenanceFromOrigins(req *modelcall.CompletionRequest, sysOrigin
 	prov.WireBlocks = blocks
 	req.Provenance = prov
 }
+
+func msgEmittedOnWire(sourceIdx int, msgOrigins []anthropicBlockOrigin) bool {
+	for _, o := range msgOrigins {
+		if o.SourceIndex == sourceIdx {
+			return true
+		}
+	}
+	return false
+}

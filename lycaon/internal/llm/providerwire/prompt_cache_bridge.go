@@ -27,11 +27,12 @@ const (
 	BridgeSlotLimit          BridgeConstraint = "slot_limit"
 	BridgeIneligiblePosition BridgeConstraint = "ineligible_position"
 	BridgeBelowMinPrefix     BridgeConstraint = "below_min_prefix"
+	BridgeAboveMaxPrefix     BridgeConstraint = "above_max_prefix"
 )
 
 // PriorBoundaryRecord holds the last successful eligible history boundary
-// identity, projected prefix digest, prefix token count, and TTL expiry for one
-// scoped agent/route/namespace.
+// identity, projected prefix digest, confirmed cached token count, and TTL
+// expiry for one scoped agent/route/namespace.
 type PriorBoundaryRecord struct {
 	BoundaryID   string
 	PrefixDigest [sha256.Size]byte
@@ -42,15 +43,35 @@ type PriorBoundaryRecord struct {
 type priorBoundaryStore struct {
 	mu      sync.Mutex
 	records scopedstore.LRU[PriorBoundaryRecord]
+	nowFn   func() time.Time
 }
 
 var globalPriorBoundaryStore = &priorBoundaryStore{}
+
+func priorBoundaryNow() time.Time {
+	globalPriorBoundaryStore.mu.Lock()
+	fn := globalPriorBoundaryStore.nowFn
+	globalPriorBoundaryStore.mu.Unlock()
+	if fn != nil {
+		return fn().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// SetPriorBoundaryClock injects a deterministic clock for prior-boundary TTL
+// checks (passing nil restores time.Now).
+func SetPriorBoundaryClock(fn func() time.Time) {
+	globalPriorBoundaryStore.mu.Lock()
+	globalPriorBoundaryStore.nowFn = fn
+	globalPriorBoundaryStore.mu.Unlock()
+}
 
 type explicitBridgeRules struct {
 	MaxSlots             int
 	LookbackLimit        int
 	CollapseLikeToolRuns bool
 	MinPrefixTokens      int
+	MaxPrefixTokens      int
 }
 
 func explicitProfileBridgeRules(policy providerprofile.PromptCachePolicy, model string) explicitBridgeRules {
@@ -62,32 +83,84 @@ func explicitProfileBridgeRules(policy providerprofile.PromptCachePolicy, model 
 			LookbackLimit:        0,
 			CollapseLikeToolRuns: false,
 			MinPrefixTokens:      1000,
+			MaxPrefixTokens:      20000,
 		}
 	case strings.Contains(id, "claude-") || strings.Contains(id, "anthropic.claude-") || policy.Profile == "anthropic":
 		return explicitBridgeRules{
 			MaxSlots:             AnthropicExplicitBreakpointLimit,
 			LookbackLimit:        20,
 			CollapseLikeToolRuns: true,
-			MinPrefixTokens:      claudeMinEligibleTokens(id),
+			MinPrefixTokens:      claudeMinEligibleTokens(model),
 		}
 	default:
 		return explicitBridgeRules{
 			MaxSlots:             AnthropicExplicitBreakpointLimit,
 			LookbackLimit:        0,
 			CollapseLikeToolRuns: false,
-			MinPrefixTokens:      0,
 		}
 	}
 }
 
-func claudeMinEligibleTokens(modelID string) int {
+func normalizeClaudeModelID(model string) string {
+	id := strings.ToLower(strings.TrimSpace(model))
+	if idx := strings.LastIndex(id, "/"); idx >= 0 {
+		id = id[idx+1:]
+	}
+	if idx := strings.LastIndex(id, "anthropic."); idx >= 0 {
+		id = id[idx+len("anthropic."):]
+	}
+	return strings.ReplaceAll(id, ".", "-")
+}
+
+func matchesClaudeVersion(id, base string) bool {
+	if id == base {
+		return true
+	}
+	if !strings.HasPrefix(id, base) {
+		return false
+	}
+	rest := id[len(base):]
+	if rest == "-latest" || strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, "-v") {
+		return true
+	}
+	if len(rest) >= 9 && rest[0] == '-' {
+		allDigits := true
+		for i := 1; i <= 8; i++ {
+			if rest[i] < '0' || rest[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits && (len(rest) == 9 || rest[9] == '-' || rest[9] == ':') {
+			return true
+		}
+	}
+	return false
+}
+
+// claudeMinEligibleTokens matches PC02's sourced Anthropic prompt-caching bounds
+// exactly (unsourced Claude versions return 0 rather than guessing).
+func claudeMinEligibleTokens(model string) int {
+	id := normalizeClaudeModelID(model)
+	if idx := strings.Index(id, "claude-"); idx > 0 {
+		id = id[idx:]
+	}
 	switch {
-	case strings.Contains(modelID, "opus-4-6"), strings.Contains(modelID, "opus-4.6"),
-		strings.Contains(modelID, "haiku-4-5"), strings.Contains(modelID, "haiku-4.5"):
+	case matchesClaudeVersion(id, "claude-haiku-4-5") ||
+		matchesClaudeVersion(id, "claude-opus-4-5") ||
+		matchesClaudeVersion(id, "claude-opus-4-6"):
 		return 4096
-	case strings.Contains(modelID, "sonnet-4-6"), strings.Contains(modelID, "sonnet-4.6"):
+	case matchesClaudeVersion(id, "claude-sonnet-4-6") ||
+		matchesClaudeVersion(id, "claude-3-5-haiku") ||
+		matchesClaudeVersion(id, "claude-3-haiku"):
 		return 2048
-	case modelID != "":
+	case matchesClaudeVersion(id, "claude-sonnet-4-5") ||
+		matchesClaudeVersion(id, "claude-sonnet-4") ||
+		matchesClaudeVersion(id, "claude-opus-4-1") ||
+		matchesClaudeVersion(id, "claude-opus-4") ||
+		matchesClaudeVersion(id, "claude-3-7-sonnet") ||
+		matchesClaudeVersion(id, "claude-3-5-sonnet") ||
+		matchesClaudeVersion(id, "claude-3-opus"):
 		return 1024
 	default:
 		return 0
@@ -99,27 +172,36 @@ func priorBoundaryScopeKey(providerID string, req modelcall.CompletionRequest, p
 	if sess == "" {
 		return ""
 	}
-	agentID := strings.TrimSpace(req.Debug.AgentType)
-	var cacheNS string
-	if req.Provenance != nil {
-		if id := strings.TrimSpace(req.Provenance.AgentID); id != "" {
-			agentID = id
-		}
-		cacheNS = strings.TrimSpace(req.Provenance.CacheNamespace)
+	scope := PromptCacheScope(strings.TrimSpace(providerID), strings.TrimSpace(req.Model), req.Debug)
+	if req.Provenance != nil && strings.TrimSpace(req.Provenance.AgentID) != "" {
+		scope.AgentID = strings.TrimSpace(req.Provenance.AgentID)
 	}
-	raw, _ := json.Marshal([7]string{
+	namespace := cacheNamespaceKey(scope, req, policy)
+	raw, _ := json.Marshal([9]string{
 		sess,
-		agentID,
-		strings.TrimSpace(providerID),
+		strings.TrimSpace(req.Debug.ParentSessionID),
+		scope.AgentID,
+		strings.TrimSpace(req.Debug.ProfileID),
+		scope.ProviderID,
 		strings.TrimSpace(policy.Profile),
-		strings.TrimSpace(req.Model),
+		scope.Model,
 		strings.TrimSpace(req.Debug.Purpose),
-		cacheNS,
+		namespace,
 	})
 	return string(raw)
 }
 
 func resolveCommittedHistoryIndex(req modelcall.CompletionRequest) int {
+	// When the adapter's RequestControlCapture is attached, strictly require
+	// adapter-confirmed evidence that a history-tier checkpoint was emitted on
+	// the wire (an omitted/dropped marker must never seed a bridge).
+	if req.ControlCapture != nil {
+		idx, id, ok := req.ControlCapture.LastEmittedHistoryBoundary()
+		if !ok || idx < 0 || idx >= len(req.Messages) || req.Messages[idx].ID != id {
+			return -1
+		}
+		return idx
+	}
 	histIdx := -1
 	for i := len(req.Messages) - 1; i >= 0; i-- {
 		if req.Messages[i].PromptCacheBreakpoint == api.PromptCacheTierHistory {
@@ -130,59 +212,26 @@ func resolveCommittedHistoryIndex(req modelcall.CompletionRequest) int {
 	if histIdx < 0 || req.Messages[histIdx].ID == "" {
 		return -1
 	}
-	// When final adapter wire evidence is attached, confirm that the history
-	// boundary message actually survived onto the wire payload.
-	if req.Provenance != nil && len(req.Provenance.WireBlocks) > 0 {
-		survived := false
-		for _, wb := range req.Provenance.WireBlocks {
-			for _, span := range wb.Sources {
-				if span.MessageIndex == histIdx {
-					survived = true
-					break
-				}
-			}
-			if survived {
-				break
-			}
-		}
-		if !survived {
-			return -1
-		}
-	}
 	return histIdx
 }
 
-func estimatePrefixTokens(req modelcall.CompletionRequest, endIdx int, usage modelcall.TokenUsage) int {
-	if cached := usage.CacheReadInputTokens + usage.CacheCreationInputTokens; cached > 0 {
-		return cached
+func confirmedHistoryCacheTokens(policy providerprofile.PromptCachePolicy, usage modelcall.TokenUsage) (int, bool) {
+	// Never fall back to total PromptTokens (which includes unmarked volatile
+	// tails): only confirmed provider cache read/creation tokens count.
+	cached := usage.CacheReadInputTokens + usage.CacheCreationInputTokens
+	if cached <= 0 {
+		return 0, false
 	}
-	if usage.PromptTokens > 0 {
-		return usage.PromptTokens
-	}
-	if req.Provenance != nil && len(req.Provenance.WireBlocks) > 0 {
-		bytes := 0
-		for _, wb := range req.Provenance.WireBlocks {
-			if wb.Section == modelcall.ModelInputSystem || wb.Section == modelcall.ModelInputTools {
-				bytes += wb.ByteLen
-				continue
-			}
-			for _, span := range wb.Sources {
-				if span.MessageIndex >= 0 && span.MessageIndex <= endIdx {
-					bytes += wb.ByteLen
-					break
-				}
-			}
-		}
-		if bytes > 0 {
-			return max(1, bytes/4)
+	// On dual-TTL routes (e.g. 1h standing + 5m history), if all cache writes
+	// went to 1h standing with zero cache reads, history was not covered.
+	standingTTL := policy.Lifetime.Standing.Duration()
+	historyTTL := policy.Lifetime.History.Duration()
+	if standingTTL > historyTTL && historyTTL > 0 {
+		if usage.CacheCreation1HInputTokens > 0 && usage.CacheCreation1HInputTokens >= usage.CacheCreationInputTokens && usage.CacheReadInputTokens == 0 {
+			return 0, false
 		}
 	}
-	rawMsgs, _ := json.Marshal(req.Messages[:endIdx+1])
-	rawTools, _ := json.Marshal(req.Tools)
-	if total := len(rawMsgs) + len(rawTools); total > 0 {
-		return max(1, total/4)
-	}
-	return 0
+	return cached, true
 }
 
 func recordCommittedHistoryBoundary(providerID string, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, usage modelcall.TokenUsage, finished time.Time) {
@@ -195,6 +244,10 @@ func recordCommittedHistoryBoundary(providerID string, req modelcall.CompletionR
 	if histIdx < 0 {
 		return
 	}
+	cachedTokens, ok := confirmedHistoryCacheTokens(policy, usage)
+	if !ok {
+		return
+	}
 	ttl := policy.Lifetime.History.Duration()
 	if ttl <= 0 {
 		ttl = policy.StandingColdAfter()
@@ -202,13 +255,16 @@ func recordCommittedHistoryBoundary(providerID string, req modelcall.CompletionR
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
-	if finished.IsZero() {
-		finished = time.Now().UTC()
+	globalPriorBoundaryStore.mu.Lock()
+	hasClock := globalPriorBoundaryStore.nowFn != nil
+	globalPriorBoundaryStore.mu.Unlock()
+	if hasClock || finished.IsZero() {
+		finished = priorBoundaryNow()
 	}
 	rec := PriorBoundaryRecord{
 		BoundaryID:   req.Messages[histIdx].ID,
 		PrefixDigest: projectedRequestPrefixDigest(req, policy, histIdx),
-		PrefixTokens: estimatePrefixTokens(req, histIdx, usage),
+		PrefixTokens: cachedTokens,
 		ExpiresAt:    finished.Add(ttl),
 	}
 	globalPriorBoundaryStore.mu.Lock()
@@ -216,12 +272,10 @@ func recordCommittedHistoryBoundary(providerID string, req modelcall.CompletionR
 	globalPriorBoundaryStore.mu.Unlock()
 }
 
-// RecordCommittedHistoryBoundary records the last successful eligible history
-// boundary (its durable ID and full projected prefix digest) for the scoped
-// request so the next warm append can place a bridge checkpoint when the prior
-// boundary leaves lookback.
-func RecordCommittedHistoryBoundary(req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy) {
-	recordCommittedHistoryBoundary("", req, policy, modelcall.TokenUsage{}, time.Now().UTC())
+// RecordCommittedHistoryBoundary records a confirmed history boundary for tests
+// that supply explicit usage evidence.
+func RecordCommittedHistoryBoundary(req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, usage modelcall.TokenUsage) {
+	recordCommittedHistoryBoundary("", req, policy, usage, priorBoundaryNow())
 }
 
 // ForgetCommittedHistoryBoundary removes the scoped prior history boundary.
@@ -338,6 +392,7 @@ type BridgePlanInput struct {
 	PriorBoundaryIndex    int
 	HistoryLifetime       time.Duration
 	MinPrefixTokens       int
+	MaxPrefixTokens       int
 	PriorPrefixTokens     int
 }
 
@@ -492,6 +547,10 @@ func PlanCheckpointsWithBridge(in BridgePlanInput) BridgePlanResult {
 	}
 	if in.MinPrefixTokens > 0 && in.PriorPrefixTokens > 0 && in.PriorPrefixTokens < in.MinPrefixTokens {
 		res.Constraint = BridgeBelowMinPrefix
+		return res
+	}
+	if in.MaxPrefixTokens > 0 && in.PriorPrefixTokens > in.MaxPrefixTokens {
+		res.Constraint = BridgeAboveMaxPrefix
 		return res
 	}
 

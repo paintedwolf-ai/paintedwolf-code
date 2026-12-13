@@ -75,7 +75,7 @@ func ProjectPromptCacheForRoute(providerID string, req modelcall.CompletionReque
 		// would cover a volatile tail.
 		base := dedupeBreakpoints(promptCacheBreakpoints(req.Messages, policy.Lifetime))
 		proj := PromptCacheProjection{Breakpoints: base, BridgeIndex: -1}
-		if prior, ok := globalPriorBoundaryStore.lookup(priorBoundaryScopeKey(providerID, req, policy), time.Now().UTC()); ok {
+		if prior, ok := globalPriorBoundaryStore.lookup(priorBoundaryScopeKey(providerID, req, policy), priorBoundaryNow()); ok {
 			rules := explicitProfileBridgeRules(policy, req.Model)
 			plan := PlanCheckpointsWithBridge(BridgePlanInput{
 				Messages:             req.Messages,
@@ -89,6 +89,7 @@ func ProjectPromptCacheForRoute(providerID string, req modelcall.CompletionReque
 				Policy:               policy,
 				HistoryLifetime:      policy.Lifetime.History.Duration(),
 				MinPrefixTokens:      rules.MinPrefixTokens,
+				MaxPrefixTokens:      rules.MaxPrefixTokens,
 				PriorPrefixTokens:    prior.PrefixTokens,
 			})
 			proj.Breakpoints = plan.Breakpoints
