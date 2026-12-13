@@ -12,8 +12,6 @@ var longRunningSet = map[string]struct{}{
 	"command":         {},
 	"instruct_worker": {},
 	"python":          {},
-	"summarize":       {},
-	"survey_repo":     {},
 	"task":            {},
 	"verify":          {},
 	"wait":            {},
@@ -109,8 +107,6 @@ var activityRoles = map[string]string{
 	"stat":                           "investigation",
 	"state_start":                    "coordination",
 	"submit_verdict":                 "coordination",
-	"summarize":                      "investigation",
-	"survey_repo":                    "investigation",
 	"task":                           "coordination",
 	"terminal_close":                 "command",
 	"terminal_open":                  "command",
@@ -226,8 +222,6 @@ var actionLabels = map[string]string{
 	"stat":                           "File details",
 	"state_start":                    "Workflow state",
 	"submit_verdict":                 "Verdict",
-	"summarize":                      "Summarize",
-	"survey_repo":                    "Map codebase",
 	"task":                           "Start worker",
 	"terminal_close":                 "Terminal session",
 	"terminal_open":                  "Terminal session",
@@ -386,8 +380,6 @@ var titleKeys = map[string][]string{
 	"stat":                           {"paths"},
 	"state_start":                    {"workflow_id", "blueprint_path"},
 	"submit_verdict":                 {},
-	"summarize":                      {"task", "path"},
-	"survey_repo":                    {"bundle", "path"},
 	"task":                           {"name"},
 	"terminal_close":                 {},
 	"terminal_open":                  {"command", "cwd"},
@@ -416,4 +408,6 @@ var titleKeys = map[string][]string{
 var fallbackTitleKeys = []string{"path", "file", "file_path", "command", "pattern", "query", "name_glob", "blueprint_path", "recipe", "url", "ref", "message", "to_agent", "tools", "paths", "refs"}
 var retiredPresentedAs = map[string]string{
 	"delegate_dispatch": "task",
+	"summarize":         "command",
+	"survey_repo":       "command",
 }

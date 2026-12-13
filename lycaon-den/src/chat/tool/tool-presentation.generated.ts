@@ -137,8 +137,6 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   stat: ["paths"],
   state_start: ["workflow_id", "blueprint_path"],
   submit_verdict: [],
-  summarize: ["task", "path"],
-  survey_repo: ["bundle", "path"],
   task: ["name"],
   terminal_close: [],
   terminal_open: ["command", "cwd"],
@@ -289,8 +287,6 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   stat: "File details",
   state_start: "Workflow state",
   submit_verdict: "Verdict",
-  summarize: "Summarize",
-  survey_repo: "Map codebase",
   task: "Start worker",
   terminal_close: "Terminal session",
   terminal_open: "Terminal session",
@@ -387,8 +383,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   source_history: "Loading file history…",
   stat: "Checking files…",
   submit_verdict: "Recording the verdict…",
-  summarize: "Summarizing…",
-  survey_repo: "Surveying…",
   task: "Spawning worker…",
   terminal_close: "Closing terminal…",
   terminal_open: "Opening terminal…",
@@ -426,8 +420,6 @@ export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
   "command",
   "instruct_worker",
   "python",
-  "summarize",
-  "survey_repo",
   "task",
   "verify",
   "wait",
@@ -436,6 +428,8 @@ export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
 /** Retired tools in saved transcripts, presented as their successor. */
 export const RETIRED_TOOL_PRESENTED_AS: Readonly<Record<string, string>> = {
   delegate_dispatch: "task",
+  summarize: "command",
+  survey_repo: "command",
 };
 
 export type ToolActivityRole =
@@ -559,8 +553,6 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   stat: { headline: "checking file metadata", weight: 1, role: "investigation" },
   state_start: { headline: "coordinating", weight: 0, role: "coordination" },
   submit_verdict: { headline: "recording review", weight: 3, role: "coordination" },
-  summarize: { headline: "summarizing source", weight: 3, role: "investigation" },
-  survey_repo: { headline: "mapping codebase", weight: 3, role: "investigation" },
   task: { headline: "delegating work", weight: 6, role: "coordination" },
   terminal_close: { headline: "running commands", weight: 3, role: "command" },
   terminal_open: { headline: "running commands", weight: 3, role: "command" },

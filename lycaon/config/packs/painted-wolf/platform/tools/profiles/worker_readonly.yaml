@@ -4,7 +4,6 @@ description: >
   `coordinator_profile`.
 command_effects: [read_only]
 tools:
-  summarize: sticky
   command: sticky
   python: sticky
   command_output: sticky

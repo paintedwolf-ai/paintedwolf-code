@@ -588,6 +588,33 @@
       ],
       "paintedwolf.max_lines": [
         "paintedwolf.max_rows"
+      ],
+      "paintedwolf.receiving_tool_summarize": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.summary_source_limited": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.summary_skipped_count": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.summary_skipped_paths": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.bundle": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.bare_repo_scope": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.grep_nested_repeat": [
+        "paintedwolf.limit_id"
+      ],
+      "paintedwolf.missing_paths": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.sample_identifiers": [
+        "paintedwolf.next_steps"
       ]
     },
     "rejection_codes": {
@@ -798,7 +825,34 @@
       "BOARD_EMPTY_SKIP_TO_VERIFY": {
         "content_contract": "paintedwolf.board_empty_skip_to_verify",
         "version": 1
-      }
+      },
+      "SUMMARIZE_CONTENT_TOO_LARGE": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "SUMMARIZE_CURSOR_STALE": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "SUMMARIZE_NO_INPUT": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "SURVEY_GLOB_INVALID": [
+        "COMMAND_OPERAND_INVALID"
+      ],
+      "SUMMARIZE_NO_MATERIAL": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "SUMMARIZE_PATHS_MISSING": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "SUMMARIZE_PATTERN_NEEDS_PATH": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "SURVEY_BUNDLE_REQUIRED": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "SURVEY_BUNDLE_UNKNOWN": [
+        "TOOL_NOT_OFFERED"
+      ]
     },
     "tools": {
       "chmod": [
@@ -979,7 +1033,13 @@
       "workflow_user_feedback": {
         "content_contract": "paintedwolf.workflow_run_context",
         "version": 1
-      }
+      },
+      "summarize": [
+        "command"
+      ],
+      "survey_repo": [
+        "command"
+      ]
     },
     "workflow_terms": {
       "delegation_active": [

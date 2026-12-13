@@ -214,5 +214,4 @@ func registerSingleProgramReachFacts(
 	put("command_grep_reachable", func() any {
 		return callableAdmitted && request.ProgramInvocation(ctx, "grep", "-n", "PATTERN", "FILE")
 	})
-	put("command_repo_map_reachable", func() any { return callableAdmitted && request.ProgramInvocation(ctx, "repo-map") })
 }

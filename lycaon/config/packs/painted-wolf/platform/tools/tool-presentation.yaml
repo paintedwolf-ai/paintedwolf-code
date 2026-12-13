@@ -69,6 +69,8 @@ fallback_title_keys:
 
 retired_presented_as:
   delegate_dispatch: task
+  summarize: command
+  survey_repo: command
 
 tools:
   instruct_worker:
@@ -455,18 +457,6 @@ tools:
     # verdict is an object; no key here can produce a display string.
     title_keys: []
     activity: {headline: "recording review", salience: primary, role: coordination}
-  summarize:
-    label: "Summarize"
-    title_keys: [task, path]
-    running_label: "Summarizing…"
-    visibility: long_running
-    activity: {headline: "summarizing source", salience: primary, role: investigation}
-  survey_repo:
-    label: "Map codebase"
-    title_keys: [bundle, path]
-    running_label: "Surveying…"
-    visibility: long_running
-    activity: {headline: "mapping codebase", salience: primary, role: investigation}
   skills_read:
     label: "Load skill"
     kind: skill

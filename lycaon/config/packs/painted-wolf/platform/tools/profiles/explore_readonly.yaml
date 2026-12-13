@@ -2,8 +2,6 @@ id: explore_readonly
 description: Read-only exploration — command in read-only mode and metadata tools
 command_effects: [read_only]
 tools:
-  survey_repo: sticky
-  summarize: sticky
   command: sticky
   python: sticky
   command_output: sticky
