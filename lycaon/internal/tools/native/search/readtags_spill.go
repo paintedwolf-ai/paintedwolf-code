@@ -7,7 +7,6 @@ import (
 	"io"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 )
@@ -217,7 +216,7 @@ func spillSortAndEmitTags(
 		runs          []textutil.SpillRun
 		spilledSize   int64
 		spillReleases []func()
-		admission     tooloutput.SpillAdmission = inv.owners.Admission
+		admission     = inv.owners.Admission
 	)
 
 	defer func() {
@@ -307,6 +306,16 @@ func spillSortAndEmitTags(
 	}
 
 	// Phase 2: stable k-way merge across all spill runs.
+	return mergeSpillRuns(inv.ctx, ledger, runs, cmp, emit)
+}
+
+func mergeSpillRuns(
+	ctx context.Context,
+	ledger *rtMemoryLedger,
+	runs []textutil.SpillRun,
+	cmp func(a, b tagEntry) (int, error),
+	emit func(tagEntry) error,
+) error {
 	type mergeHead struct {
 		reader textutil.RunReader
 		rec    spilledTagRecord
@@ -353,7 +362,7 @@ func spillSortAndEmitTags(
 	}
 
 	for i, run := range runs {
-		if err := inv.ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		reader, err := run.Open(defaultMaxSpillRecord, growReader)
@@ -367,7 +376,7 @@ func spillSortAndEmitTags(
 	}
 
 	for {
-		if err := inv.ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		best := -1

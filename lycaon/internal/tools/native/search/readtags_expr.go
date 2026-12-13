@@ -68,10 +68,15 @@ type rtListFrame struct {
 }
 
 // parseReadtagsExpr parses one S-expression using an explicit list stack and
-// enforces all token, string, regex, node, and nesting caps before growth.
-func parseReadtagsExpr(src string, lim readtagsExprLimits) (*rtExpr, error) {
+// enforces all token, string, regex, node, nesting, and ProgramMemory caps before growth.
+func parseReadtagsExpr(src string, lim readtagsExprLimits, ledger *rtMemoryLedger) (*rtExpr, error) {
 	if lim.MaxInputBytes > 0 && len(src) > lim.MaxInputBytes {
 		return nil, tools.CommandLimitExceeded("readtags_expr_input_bytes", int64(lim.MaxInputBytes), int64(len(src)))
+	}
+	if ledger != nil && len(src) > 0 {
+		if err := ledger.reserveHeld(int64(len(src))); err != nil {
+			return nil, err
+		}
 	}
 
 	var (
@@ -86,6 +91,11 @@ func parseReadtagsExpr(src string, lim readtagsExprLimits) (*rtExpr, error) {
 		nodes++
 		if lim.MaxNodes > 0 && nodes > lim.MaxNodes {
 			return tools.CommandLimitExceeded("readtags_expr_nodes", int64(lim.MaxNodes), int64(nodes))
+		}
+		if ledger != nil {
+			if err := ledger.reserveHeld(64 + int64(len(node.Str))); err != nil {
+				return err
+			}
 		}
 		if len(stack) > 0 {
 			top := stack[len(stack)-1]

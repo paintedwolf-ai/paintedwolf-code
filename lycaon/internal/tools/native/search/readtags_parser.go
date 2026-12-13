@@ -443,6 +443,35 @@ func canonicalizeTagInput(input, procCwd string, absolute bool) string {
 	return cleaned
 }
 
+// estimateTagLineBytes returns a conservative upper bound on the formatted line
+// length so ProgramMemory is charged before allocating the strings.Builder.
+func estimateTagLineBytes(e tagEntry, extFields, lineNumber, escape bool) int64 {
+	scale := int64(1)
+	if escape {
+		scale = 2
+	}
+	n := int64(len(e.Name)+len(e.File))*scale + 24
+	if !e.HasNumericAddress {
+		n += int64(len(e.AddressPattern))
+	}
+	if extFields {
+		n += 4
+		if e.Kind != "" {
+			n += 6 + int64(len(e.Kind))*scale
+		}
+		if e.FileScope {
+			n += 6
+		}
+		if lineNumber && e.AddressLine > 0 {
+			n += 28
+		}
+		for _, f := range e.Fields {
+			n += 2 + int64(len(f.Key)) + int64(len(f.Value))*scale
+		}
+	}
+	return n
+}
+
 // formatTagLine formats one regular tag entry according to -e, -n, -E.
 func formatTagLine(e tagEntry, extFields, lineNumber, escape bool) string {
 	var b strings.Builder
