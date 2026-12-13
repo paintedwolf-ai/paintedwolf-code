@@ -6,13 +6,13 @@ import (
 	"context"
 	"errors"
 	"io"
-	"runtime"
 	"strings"
 
 	fzfassets "github.com/junegunn/fzf"
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -261,7 +261,7 @@ func runFzfFilter(inv *invocation, opts *fzf.HostOptions) error {
 		recordMax = 1 << 20
 	}
 	delim := byte('\n')
-	trimCR := runtime.GOOS == "windows"
+	trimCR := (hostos.Host{}).Conventions().CRLFLineEndings
 	if opts.ReadZero {
 		delim = 0
 		trimCR = false
