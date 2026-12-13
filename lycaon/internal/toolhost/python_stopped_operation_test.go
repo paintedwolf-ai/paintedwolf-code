@@ -180,8 +180,8 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 	spec, err := surfCatalog.Surface(sc.id)
 	testutil.FailErr(t, "load surface "+sc.id, err)
 	floor := spec.FloorTools()
-	if !slices.Contains(floor, "command") || !slices.Contains(floor, "python") {
-		t.Fatalf("%s floor = %v, want both command and python", sc.id, floor)
+	if !slices.Contains(floor, "command") || slices.Contains(floor, "python") {
+		t.Fatalf("%s floor = %v, want command without retired standalone python", sc.id, floor)
 	}
 
 	ps, err := rt.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
@@ -234,7 +234,7 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 		},
 	}
 
-	req := buildPortablePythonRequest(ctx, rt.Boundary, pythonhttp.HTTPAuthority{}, rt.Executor.Secrets, baseTC, "python", false)
+	req := buildPortablePythonRequest(ctx, rt.Boundary, pythonhttp.HTTPAuthority{}, rt.Executor.Secrets, baseTC, "command", false)
 	if !req.ReadOnly {
 		t.Fatalf("%s buildPortablePythonRequest ReadOnly = false, want true", sc.id)
 	}
@@ -312,25 +312,27 @@ func assertBR09LivePythonOnCoordinatingSurface(
 	t.Helper()
 	ctx := t.Context()
 
-	// 1. Read-only python admitted through full Executor.Invoke boundary.
+	// 1. Read-only bundled python stage admitted through full Executor.Invoke boundary.
 	readTC := baseTC
 	readTC.Effects.Out = &tools.ToolInvocationOut{}
-	rawRead, err := rt.Executor.Invoke(ctx, "python", map[string]any{
-		"code": `with open("input.txt") as f: print(f.read().strip())`,
+	rawRead, err := rt.Executor.Invoke(ctx, "command", map[string]any{
+		"command":        `python3 -c 'with open("input.txt") as f: print(f.read().strip())'`,
+		"python_runtime": "bundled",
 	}, readTC)
 	testutil.FailErr(t, surfaceID+" read-only python", err)
-	var readResp portablepython.ToolResponse
+	var readResp command.ProgramOutcome
 	testutil.FailErr(t, surfaceID+" decode read-only response", json.Unmarshal([]byte(rawRead), &readResp))
-	if !readResp.CleanCompletion || !strings.Contains(readResp.Stdout, "fixture-read-only") {
+	if readResp.Status != 0 || !strings.Contains(readResp.Stdout, "fixture-read-only") {
 		t.Fatalf("%s read-only python unexpected response: %+v", surfaceID, readResp)
 	}
 	fmt.Fprintf(receipt, "### Read-only python (admitted)\n\n```\n%s\n```\n\n", strings.TrimSpace(readResp.Stdout))
 
-	// 2. Mutating python refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED + live facts.
+	// 2. Mutating bundled python stage refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED + live facts.
 	mutTC := baseTC
 	mutTC.Effects.Out = &tools.ToolInvocationOut{}
-	_, mutErr := rt.Executor.Invoke(ctx, "python", map[string]any{
-		"code": `open("blocked.txt", "w").write("should-not-write")`,
+	_, mutErr := rt.Executor.Invoke(ctx, "command", map[string]any{
+		"command":        `python3 -c 'open("blocked.txt", "w").write("should-not-write")'`,
+		"python_runtime": "bundled",
 	}, mutTC)
 	if mutErr == nil {
 		t.Fatalf("%s mutating python must be refused", surfaceID)
@@ -343,11 +345,12 @@ func assertBR09LivePythonOnCoordinatingSurface(
 	}
 	fmt.Fprintf(receipt, "### Mutating python (refused)\n\n```text\n%s\n```\n\n", strings.TrimSpace(mutErr.Error()))
 
-	// 3. Network-egress python refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED + live facts.
+	// 3. Network-egress bundled python stage refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED + live facts.
 	egressTC := baseTC
 	egressTC.Effects.Out = &tools.ToolInvocationOut{}
-	_, egressErr := rt.Executor.Invoke(ctx, "python", map[string]any{
-		"code": `import requests; requests.get("https://example.invalid/")`,
+	_, egressErr := rt.Executor.Invoke(ctx, "command", map[string]any{
+		"command":        `python3 -c 'import requests; requests.get("https://example.invalid/")'`,
+		"python_runtime": "bundled",
 	}, egressTC)
 	if egressErr == nil {
 		t.Fatalf("%s egress python must be refused", surfaceID)
