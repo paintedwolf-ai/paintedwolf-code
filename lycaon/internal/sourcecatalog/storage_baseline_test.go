@@ -1,6 +1,7 @@
 package sourcecatalog
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -63,6 +64,7 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	totalFiles := generateIS01ScaleFiles(t, rootDir, dirs, filesPerDir)
 
 	catalog := New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
 	root := Root{ID: "is01-r1", Path: rootDir}
 
 	// Admit store metadata BEFORE starting writes so we sample the exact WAL path
