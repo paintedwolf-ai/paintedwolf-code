@@ -88,10 +88,14 @@ func TestPromptLoopEnforcesRawRecordBoundAcrossCoordinatorAndWorker(t *testing.T
 		t.Fatal("recall schema missing")
 	}
 
-	// Both coordinator and worker_readonly declare source_history: sticky in their
-	// real profile configs, while worker_readonly never grants worker_history.
+	// Both coordinator and worker_readonly declare recall: sticky and
+	// source_history: sticky in their real profile configs, while worker_readonly
+	// never grants worker_history.
+	recallOnlyLoaded := func(string) map[string]bool {
+		return map[string]bool{"recall": true}
+	}
 	sourceHistoryLoaded := func(string) map[string]bool {
-		return map[string]bool{"source_history": true}
+		return map[string]bool{"recall": true, "source_history": true}
 	}
 
 	const exactPrefix = `{"view":"source.history","params":{"mode":"lines","path":"`
@@ -116,7 +120,7 @@ func TestPromptLoopEnforcesRawRecordBoundAcrossCoordinatorAndWorker(t *testing.T
 		{"coordinator/outer-padded-valid", "", "coordinator", sourceHistoryLoaded, outerPaddedValid, "", true},
 		{"coordinator/16k-plus-1", "", "coordinator", sourceHistoryLoaded, over16kPlus1, "RECALL_RECORD_INVALID", false},
 		{"coordinator/whitespace-inside-record", "", "coordinator", sourceHistoryLoaded, overWhitespace, "RECALL_RECORD_INVALID", false},
-		{"coordinator/unloaded-sticky-denied", "", "coordinator", nil, outerPaddedValid, "RECALL_SCOPE_NOT_PERMITTED", false},
+		{"coordinator/unloaded-sticky-denied", "", "coordinator", recallOnlyLoaded, outerPaddedValid, "RECALL_SCOPE_NOT_PERMITTED", false},
 		{"worker/exact-16k", "coord-parent", "worker_readonly", sourceHistoryLoaded, exact16k, "", true},
 		{"worker/whitespace-inside-record", "coord-parent", "worker_readonly", sourceHistoryLoaded, overWhitespace, "RECALL_RECORD_INVALID", false},
 		{"worker/ungranted-reader-denied", "coord-parent", "worker_readonly", sourceHistoryLoaded, ungrantedWorkerHist, "RECALL_SCOPE_NOT_PERMITTED", false},
@@ -158,7 +162,7 @@ func TestPromptLoopRawRecordBoundIsInvocationLocalAcrossSameAndRewrittenIDs(t *t
 		t.Fatal("recall schema missing")
 	}
 	sourceHistoryLoaded := func(string) map[string]bool {
-		return map[string]bool{"source_history": true}
+		return map[string]bool{"recall": true, "source_history": true}
 	}
 
 	overWhitespace := `{"record":{"view":"source.history","params":{` + strings.Repeat(" ", recall.MaxRecordPayloadBytes+64) + `"mode":"lines","path":"a.go"}}}`
