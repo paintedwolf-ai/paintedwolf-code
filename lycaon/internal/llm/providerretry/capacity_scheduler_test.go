@@ -51,6 +51,14 @@ func (c *fakeClock) Sleep(ctx context.Context, d time.Duration) error {
 
 func zeroJitter(time.Duration) time.Duration { return 0 }
 
+func runProviderAttemptsErr(ctx context.Context, attempt ProviderAttempt) error {
+	resp, err := RunProviderAttempts(ctx, attempt)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	return err
+}
+
 func capacityTestPolicy(clk *fakeClock, statuses ...int) ProviderHTTPRetry {
 	if len(statuses) == 0 {
 		statuses = []int{http.StatusServiceUnavailable}
@@ -143,7 +151,7 @@ func TestCapacitySchedulerPersistentOverloadStopsBeforeExpiry(t *testing.T) {
 	var sendOffsets []time.Duration
 	ctx := WithDeliveryBudget(t.Context(), WithBudgetClock(clk.Now), WithCapacityWindow(5*time.Minute))
 
-	_, err := RunProviderAttempts(ctx, ProviderAttempt{
+	err := runProviderAttemptsErr(ctx, ProviderAttempt{
 		ProviderID: "opaque-route-99",
 		Model:      "opaque-model-7",
 		Policy:     policy,
@@ -259,7 +267,7 @@ func TestCapacitySchedulerRetryAfterFormatsMalformedAndBeyondBudget(t *testing.T
 		policy := capacityTestPolicy(clk)
 		writes := 0
 		ctx := WithDeliveryBudget(t.Context(), WithBudgetClock(clk.Now), WithCapacityWindow(5*time.Minute))
-		_, err := RunProviderAttempts(ctx, ProviderAttempt{
+		err := runProviderAttemptsErr(ctx, ProviderAttempt{
 			ProviderID: "r", Model: "m", Policy: policy,
 			Send: func(sendCtx context.Context) (*http.Response, error) {
 				markWrite(sendCtx)
@@ -290,7 +298,7 @@ func TestCapacitySchedulerShortCallerLimitAndMixedRateLimitSequence(t *testing.T
 		policy := capacityTestPolicy(clk)
 		var sendOffsets []time.Duration
 		ctx := WithDeliveryBudget(t.Context(), WithBudgetClock(clk.Now), WithCapacityWindow(5*time.Minute), WithCallerLimit(10*time.Second))
-		_, err := RunProviderAttempts(ctx, ProviderAttempt{
+		err := runProviderAttemptsErr(ctx, ProviderAttempt{
 			ProviderID: "r", Model: "m", Policy: policy,
 			Send: func(sendCtx context.Context) (*http.Response, error) {
 				markWrite(sendCtx)
@@ -346,7 +354,7 @@ func TestCapacitySchedulerRefusalAndCancellationStopImmediately(t *testing.T) {
 		clk := newFakeClock(t0)
 		policy := capacityTestPolicy(clk)
 		writes := 0
-		_, err := RunProviderAttempts(t.Context(), ProviderAttempt{
+		err := runProviderAttemptsErr(t.Context(), ProviderAttempt{
 			ProviderID: "r", Model: "m", Policy: policy,
 			Send: func(sendCtx context.Context) (*http.Response, error) {
 				markWrite(sendCtx)
@@ -368,7 +376,7 @@ func TestCapacitySchedulerRefusalAndCancellationStopImmediately(t *testing.T) {
 			return sleepCtx.Err()
 		}, zeroJitter)
 		writes := 0
-		_, err := RunProviderAttempts(ctx, ProviderAttempt{
+		err := runProviderAttemptsErr(ctx, ProviderAttempt{
 			ProviderID: "r", Model: "m", Policy: policy,
 			Send: func(sendCtx context.Context) (*http.Response, error) {
 				markWrite(sendCtx)
@@ -426,7 +434,7 @@ func TestCapacitySchedulerBusyReacquirePastExpiryReturnsPromptlyWithoutSendOrLea
 	}
 	ctx := WithDispatchLease(WithDeliveryBudget(t.Context(), WithBudgetClock(clk.Now), WithCapacityWindow(50*time.Millisecond)), lease)
 	writes := 0
-	_, err := RunProviderAttempts(ctx, ProviderAttempt{
+	err := runProviderAttemptsErr(ctx, ProviderAttempt{
 		ProviderID: "r", Model: "m", Policy: policy,
 		Send: func(sendCtx context.Context) (*http.Response, error) {
 			markWrite(sendCtx)
@@ -493,7 +501,7 @@ func TestCapacitySchedulerRateWaitCrossingExpiryReturnsWithoutSend(t *testing.T)
 
 	writes := 0
 	ctx := WithDeliveryBudget(t.Context(), WithBudgetClock(clk.Now), WithCapacityWindow(40*time.Millisecond))
-	_, err := RunProviderAttempts(ctx, ProviderAttempt{
+	err := runProviderAttemptsErr(ctx, ProviderAttempt{
 		ProviderID: "r",
 		Model:      "m",
 		Policy:     policy,
@@ -557,7 +565,7 @@ func TestCapacitySchedulerPreservesDistinctAdmissionErrorAndMixed503Then429Bound
 
 		writes := 0
 		ctx := WithDeliveryBudget(t.Context(), WithBudgetClock(clk.Now), WithCapacityWindow(500*time.Millisecond))
-		_, err := RunProviderAttempts(ctx, ProviderAttempt{
+		err := runProviderAttemptsErr(ctx, ProviderAttempt{
 			ProviderID: "r", Model: "m", Policy: policy,
 			Send: func(sendCtx context.Context) (*http.Response, error) {
 				markWrite(sendCtx)
@@ -612,7 +620,7 @@ func TestCapacitySchedulerPreservesDistinctAdmissionErrorAndMixed503Then429Bound
 
 		writes := 0
 		ctx := WithDeliveryBudget(t.Context(), WithBudgetClock(clk.Now), WithCapacityWindow(40*time.Millisecond))
-		_, err := RunProviderAttempts(ctx, ProviderAttempt{
+		err := runProviderAttemptsErr(ctx, ProviderAttempt{
 			ProviderID: "r", Model: "m", Policy: policy,
 			Send: func(sendCtx context.Context) (*http.Response, error) {
 				markWrite(sendCtx)
@@ -630,7 +638,9 @@ func TestCapacitySchedulerPreservesDistinctAdmissionErrorAndMixed503Then429Bound
 			t.Fatalf("writes = %d, want 2 (503 + 429; delayed retry must not send past capacity expiry)", writes)
 		}
 	})
+}
 
+func TestCapacitySchedulerMixed503ThenNonAdaptive429Bound(t *testing.T) {
 	t.Run("mixed 503 then non-adaptive 429 with long Retry-After terminates promptly without late reacquire or stale Retry-After", func(t *testing.T) {
 		t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 		clk := newFakeClock(t0)
@@ -660,7 +670,7 @@ func TestCapacitySchedulerPreservesDistinctAdmissionErrorAndMixed503Then429Bound
 
 		writes := 0
 		ctx := WithDispatchLease(WithDeliveryBudget(t.Context(), WithBudgetClock(clk.Now), WithCapacityWindow(50*time.Millisecond)), lease)
-		_, err := RunProviderAttempts(ctx, ProviderAttempt{
+		err := runProviderAttemptsErr(ctx, ProviderAttempt{
 			ProviderID: "r", Model: "m", Policy: policy,
 			Send: func(sendCtx context.Context) (*http.Response, error) {
 				markWrite(sendCtx)
