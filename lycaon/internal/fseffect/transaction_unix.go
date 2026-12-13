@@ -570,7 +570,7 @@ func platformTimes(req TimesRequest) error {
 		return err
 	}
 	if req.BeforeCommit != nil {
-		if err := req.BeforeCommit(targetAt{parent: &parent}); err != nil {
+		if err := req.BeforeCommit(targetAt{parent: parent}); err != nil {
 			return err
 		}
 	}

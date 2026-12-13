@@ -62,9 +62,22 @@ HTTP runs as `curl` in a program, served by the native HTTP owner that every fir
 The `python` tool runs a bundled, pinned CPython compiled to WebAssembly (WASI), with a fixed package set from its verified image manifest. No Python install is needed, and the guest has no host subprocesses.
 
 - **A fresh guest per call.** No interpreter state, open file or secret value survives into the next call, so a receipt accounts for everything its call could touch and a failed call leaves nothing behind.
-- **Files cross one boundary.** Reads come through a per-call workspace view, pinned at the revision the call first saw. Writes stay in that view and are published, in order, through the ordinary file-edit path only when the program exits 0 with no host stop; otherwise nothing is published. A file changed outside the call stops publication there as a conflict. Published edits appear in **Files edited** and source history like any agent edit.
+- **One path spelling with command.** Admitted project folders, session scratch, and read-only session output mount at their host paths (a worker sees its branch view), and direct Python receives the usable folder variables in `os.environ`. Literal `/workspace` and `/tmp` name real host paths when admitted rather than synthetic storage. Runtime image subtrees (`/usr/local/lib`, `/packages`, `/dev`, and `/.pw_http`) stay reserved; attachments at or below those subtrees are omitted from Python and accessed through host file operations.
+- **Temporary storage.** Writable runs with session scratch receive `$scratch/.tmp` in `TMPDIR`, `TMP`, and `TEMP` as confined, untracked temporary storage shared with `command`. Read-only runs and runs without session scratch receive a private per-call temporary directory removed on exit.
+- **Files cross one boundary.** Reads come through a per-call workspace view, pinned at the revision the call first saw. Writes and explicit timestamp updates (`set_times`) stay in that view and are published, in order, through the ordinary file-edit and metadata doors only when the program exits 0 with no host stop; otherwise nothing is published. A file changed outside the call stops publication there as a conflict. Published edits appear in **Files edited** and source history like any agent edit.
 - **Network goes through the native HTTP owner.** `requests` calls receive the same egress approval and screening as `curl`. A managed secret is a reference in `os.environ`, resolved only at credential positions in those requests ([Secrets](secrets.md#value-metadata-and-reference)).
 - **The surface's effects apply.** In a read-only turn Python can run code and read permitted files; writes and network refuse.
+
+Migration examples for saved scripts:
+
+| Need | Supported spelling |
+|---|---|
+| File in the current directory | `Path.cwd() / "report.json"` |
+| File in another folder, direct Python | `Path(os.environ["api"]) / "input.json"`, where `api` is the folder’s actual variable |
+| Tracked scratch result | `Path(os.environ["scratch"]) / "result.json"` when scratch is available |
+| Temporary file | `tempfile.TemporaryDirectory()` or `tempfile.NamedTemporaryFile()` |
+| Structured script and cwd | `cwd: "$api/tests"` with `script: "check.py"` executes the script in `tests` |
+| Package font | `/packages/fonts/DejaVuSans.ttf` remains image content |
 
 Each call leaves a durable, screened receipt: files read and changed, conflicts, refusals, network requests, exit and stop. The activity row is titled from `purpose`, fixed at call time, and shows how the call ended from host facts only.
 
