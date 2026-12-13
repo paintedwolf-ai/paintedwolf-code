@@ -3,6 +3,7 @@ package oar
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -153,7 +154,7 @@ func coerceDiagnosticBoundaryValue(typ oarcore.FactType, value any) (any, bool) 
 		case int64:
 			return n, true
 		case float64:
-			if n == float64(int64(n)) {
+			if n >= -0x1p63 && n < 0x1p63 && math.Trunc(n) == n {
 				return int64(n), true
 			}
 		}
@@ -304,7 +305,7 @@ func publishFixtureObservations(pub *FactPublisher, gc *GuardContext, decl *Engi
 func decodeFixtureFactValue(typ oarcore.FactType, raw any) any {
 	switch typ {
 	case oarcore.TypeInt:
-		if f, ok := raw.(float64); ok && f == float64(int64(f)) {
+		if f, ok := raw.(float64); ok && f >= -0x1p63 && f < 0x1p63 && math.Trunc(f) == f {
 			return int64(f)
 		}
 	case oarcore.TypeDouble:

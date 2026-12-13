@@ -621,11 +621,12 @@ cause: "{{ paintedwolf.review_reason }}"
 
 	t.Run("captured_declaration_is_used_even_when_installed_declaration_reloads", func(t *testing.T) {
 		reloaded := *installed
-		reloaded.HostFacts = append([]HostFactDecl(nil), installed.HostFacts...)
-		for i := range reloaded.HostFacts {
-			if reloaded.HostFacts[i].Name == "paintedwolf.review_reason" {
-				reloaded.HostFacts[i].ReviewDetail = ""
+		reloaded.HostFacts = make([]HostFactDecl, 0, len(installed.HostFacts))
+		for _, f := range installed.HostFacts {
+			if f.Name == "paintedwolf.review_reason" {
+				continue
 			}
+			reloaded.HostFacts = append(reloaded.HostFacts, f)
 		}
 
 		prev := InstalledEngineDeclaration()
@@ -726,11 +727,12 @@ func TestHostBindingSetCachesOnceAcrossConcurrentReadsAndReload(t *testing.T) {
 	// Shallow-copying installed and mutating HostFacts WITHOUT resetting any private field
 	// must never inherit installed's stale snapshot or mutate installed.
 	shallow := *installed
-	shallow.HostFacts = append([]HostFactDecl(nil), installed.HostFacts...)
-	for i := range shallow.HostFacts {
-		if shallow.HostFacts[i].Name == "paintedwolf.review_reason" {
-			shallow.HostFacts[i].ReviewDetail = ""
+	shallow.HostFacts = make([]HostFactDecl, 0, len(installed.HostFacts))
+	for _, f := range installed.HostFacts {
+		if f.Name == "paintedwolf.review_reason" {
+			continue
 		}
+		shallow.HostFacts = append(shallow.HostFacts, f)
 	}
 	if reservedReviewFactNames(&shallow)["paintedwolf.review_reason"] {
 		t.Fatal("shallow-copied declaration without review_reason review_detail inherited stale reserved set")

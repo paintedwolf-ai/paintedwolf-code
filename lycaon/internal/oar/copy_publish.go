@@ -42,13 +42,14 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 
 // errorBlockDecision builds a fail_closed or substitute-rule block decision when
 // rule evaluation or fact publication failed, without evaluating a partial activation.
+// When activation fails, Copy is omitted rather than rendered from partial facts.
 func errorBlockDecision(r *Rule, gc *GuardContext, data map[string]any) Decision {
 	if data == nil {
 		data = rejectDataFor(gc, r.ID)
 	}
-	facts, err := ProjectActivation(gc)
-	if err != nil {
-		facts = data
+	var renderedCopy map[string]string
+	if facts, err := ProjectActivation(gc); err == nil {
+		renderedCopy = RenderRuleCopy(r, facts)
 	}
 	return Decision{
 		Effect: r.Effect,
@@ -56,6 +57,6 @@ func errorBlockDecision(r *Rule, gc *GuardContext, data map[string]any) Decision
 		Rule:   r.Qualified(),
 		Data:   data,
 		OnFire: append([]OnFireAction(nil), r.OnFire...),
-		Copy:   RenderRuleCopy(r, facts),
+		Copy:   renderedCopy,
 	}
 }
