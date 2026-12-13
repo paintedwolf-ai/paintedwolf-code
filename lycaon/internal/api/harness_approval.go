@@ -224,7 +224,8 @@ func applyHarnessDeclaredEndpoints(cpReq *hitl.CheckpointRequest, req harnessToo
 	}
 	action := cpReq.ProposedAction
 	action.Invocation.Tool = "network"
-	declared, action.Invocation.Args := hitl.BindDeclaredEndpoints(req.DeclaredHosts, &action.Execution.Contained)
+	declared, args := hitl.BindDeclaredEndpoints(req.DeclaredHosts, &action.Execution.Contained)
+	action.Invocation.Args = args
 	count := declared.HostCount
 	noun := "endpoints"
 	if count == 1 {
