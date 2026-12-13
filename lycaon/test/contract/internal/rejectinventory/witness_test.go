@@ -13,16 +13,16 @@ func sampleInventory() Inventory {
 		Sites: []Site{
 			{
 				Rel:       "internal/example/handler.go",
-				Line:      42,
+				line:      42,
 				Func:      "github.com/lycaon/lycaon/internal/example.Handler",
 				Target:    "github.com/lycaon/lycaon/internal/toolrejection.ToolReject",
 				Codes:     []string{"EXAMPLE_DENIED"},
 				Authority: true,
-				Decisions: []Route{
+				Decisions: []DecisionContext{
 					{
 						Rel:    "internal/example/handler.go",
 						Line:   40,
-						Inputs: []Input{{Kind: "call", Symbol: "github.com/lycaon/lycaon/internal/example.Admit"}},
+						Inputs: []Input{{Expr: "Admit()", Producer: "github.com/lycaon/lycaon/internal/example.Admit", Resolved: true}},
 					},
 				},
 			},
