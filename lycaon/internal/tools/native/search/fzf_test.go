@@ -3,6 +3,8 @@ package search
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -20,24 +22,31 @@ import (
 )
 
 func resolvePinnedFzfOracle() string {
-	if p := os.Getenv("PW_FZF_ORACLE"); p != "" {
-		return p
+	return strings.TrimSpace(os.Getenv("PW_FZF_ORACLE"))
+}
+
+func pinnedFzfOracleSHA256(bin string) string {
+	if bin == "" {
+		return ""
 	}
-	for _, p := range []string{
-		"/tmp/pw-ics-oracles-darwin-arm64/bin/fzf",
-		"/tmp/pw-ics-oracles-linux-amd64/bin/fzf",
-	} {
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
+	data, err := os.ReadFile(bin) // #nosec G304 -- explicit opt-in test oracle path
+	if err != nil {
+		return ""
 	}
-	return "/tmp/pw-ics-oracles-darwin-arm64/bin/fzf"
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 func runPinnedFzfOracle(t *testing.T, stdin string, args ...string) (string, int, bool) {
 	t.Helper()
 	bin := resolvePinnedFzfOracle()
+	if bin == "" {
+		return "", 0, false
+	}
 	if _, err := os.Stat(bin); err != nil {
+		if os.Getenv("PW_REQUIRE_FZF_ORACLE") == "1" {
+			t.Fatalf("required PW_FZF_ORACLE missing at %s: %v", bin, err)
+		}
 		return "", 0, false
 	}
 	cmd := exec.CommandContext(t.Context(), bin, args...)
@@ -550,7 +559,8 @@ func TestFzfConcurrentSchemesAndTiebreaksRace(t *testing.T) {
 			expected[i] = j.frozenWant
 		}
 	}
-	t.Logf("independent fresh pinned fzf oracle runs executed: %d/%d", oracleRuns, len(jobs))
+	oracleBin := resolvePinnedFzfOracle()
+	t.Logf("independent fresh pinned fzf oracle runs executed: %d/%d (bin=%s sha256=%s)", oracleRuns, len(jobs), oracleBin, pinnedFzfOracleSHA256(oracleBin))
 
 	const workers = 7
 	const rounds = 25
