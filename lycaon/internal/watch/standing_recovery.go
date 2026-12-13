@@ -2,6 +2,7 @@ package watch
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"time"
@@ -65,6 +66,17 @@ func (e *StandingEngine) reconcileExecutions(ctx context.Context, sessionID stri
 	}
 	if err := rows.Err(); err != nil {
 		return err
+	}
+	if !startup && len(runs) == 0 {
+		var projectID string
+		err := e.store.db.QueryRowContext(ctx, "SELECT project_id FROM sessions WHERE id=? AND status='idle'", sessionID).Scan(&projectID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return dispatchStandingOrRetry(ctx, e, projectID)
 	}
 	for _, r := range runs {
 		if err := r.reconcile(ctx, e, startup); err != nil {
