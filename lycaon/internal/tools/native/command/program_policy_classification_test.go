@@ -1311,11 +1311,10 @@ func TestPythonCommandSettlementDerivesDeterministicReceiptAndPreservesParent(t 
 		runOrder := func(firstStageFinishesFirst bool) (string, []guidance.PythonStageRuntimeFact) {
 			t.Helper()
 			callOut := &tools.ToolInvocationOut{}
-			fix := programtest.New(t, programtest.Options{
-				Configure: func(tc *tools.ToolContext) {
-					tc.Effects.Out = callOut
-				},
-			})
+			fix := programtest.New(t, programtest.Options{})
+			fix.Configure = func(tc *tools.ToolContext) {
+				tc.Effects.Out = callOut
+			}
 			stage1Done := make(chan struct{})
 			stage2Done := make(chan struct{})
 			fix.Runtime.PortablePython = stubPythonRunner{
@@ -1392,11 +1391,10 @@ func TestPythonCommandSettlementDerivesDeterministicReceiptAndPreservesParent(t 
 
 	t.Run("preserves existing parent PythonReceiptID and captures failed nested stage receipt", func(t *testing.T) {
 		parentOut := &tools.ToolInvocationOut{PythonReceiptID: "existing-parent-rcpt"}
-		fix := programtest.New(t, programtest.Options{
-			Configure: func(tc *tools.ToolContext) {
-				tc.Effects.Out = parentOut
-			},
-		})
+		fix := programtest.New(t, programtest.Options{})
+		fix.Configure = func(tc *tools.ToolContext) {
+			tc.Effects.Out = parentOut
+		}
 		fix.Runtime.PortablePython = stubPythonRunner{
 			fn: func(_ context.Context, req command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
 				if req.ToolCtx.Effects.Out != nil {
