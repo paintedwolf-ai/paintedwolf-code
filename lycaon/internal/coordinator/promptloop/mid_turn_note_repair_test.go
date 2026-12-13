@@ -163,6 +163,15 @@ func (h *midTurnRepairHarness) newTurnState(intentID string) *promptLoopTurnStat
 	}
 }
 
+func (h *midTurnRepairHarness) captureBoundary(t *testing.T) string {
+	t.Helper()
+	raw, err := guidance.CaptureMidTurnEvidenceBoundary(guidance.CloseoutEvidence{
+		Ledger: evidence.AssembleLedger(h.ledger.records),
+	}, nil)
+	testutil.FailErr(t, "capture boundary", err)
+	return raw
+}
+
 func (h *midTurnRepairHarness) lastToken(t *testing.T) string {
 	t.Helper()
 	if len(h.notices) == 0 {
@@ -473,9 +482,10 @@ func TestMidTurnNoteRepairOptionalMixedAndLiteralMarkdown(t *testing.T) {
 			SurfaceID:            publishingSurface,
 			ScreenedDraftRef:     "carrier-lit",
 			ScreenedDraftText:    "Updating app.go.",
-			EvidenceBoundaryJSON: `{"handles":["read#1"]}`,
+			EvidenceBoundaryJSON: h.captureBoundary(t),
 		})
 		testutil.FailErr(t, "seed pending", err)
+		st.midTurnRepairPending = true
 
 		fenced := api.Message{
 			ID:      "fenced-1",
@@ -509,20 +519,48 @@ func TestMidTurnNoteRepairRestartUnavailableEvidenceAndStaleTurn(t *testing.T) {
 			SurfaceID:            publishingSurface,
 			ScreenedDraftRef:     "carrier-r1",
 			ScreenedDraftText:    "Working on it.",
-			EvidenceBoundaryJSON: `{"handles":["read#1"]}`,
+			EvidenceBoundaryJSON: h.captureBoundary(t),
 		})
 		testutil.FailErr(t, "create pending", err)
 
-		// Same intent, note not in history -> restored (remains pending).
-		h.loop.reconcileMidTurnNoteRepairOnStart(ctx, h.sess, h.sess.ID, h.baseHistory("intent-1"))
+		// Same intent, carrier is latest continuation, note not in history -> restored (remains pending).
+		histEligible := append(h.baseHistory("intent-1"),
+			api.Message{ID: "carrier-r1", Role: api.MessageRoleAssistant, Content: "Working on it."},
+			api.Message{ID: "tool-res-r1", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{AssistantMessageID: "carrier-r1"}},
+		)
+		stEligible := &promptLoopTurnState{history: histEligible}
+		testutil.FailErr(t, "reconcile eligible", h.loop.reconcileMidTurnNoteRepairOnStart(ctx, h.sess, h.sess.ID, stEligible))
 		pending, err := h.repos.MidTurnNoteRepairs.GetPendingMidTurnNoteRepair(ctx, h.sess.ID)
 		testutil.FailErr(t, "get pending after eligible restart", err)
-		if pending == nil || pending.Token != created.Token {
-			t.Fatalf("expected pending target preserved on eligible restart, got %+v", pending)
+		if pending == nil || pending.Token != created.Token || !stEligible.midTurnRepairPending {
+			t.Fatalf("expected pending target preserved on eligible restart, got pending=%+v flag=%v", pending, stEligible.midTurnRepairPending)
+		}
+
+		// Intervening continuation after carrier -> retired on restart!
+		histContinued := append(append([]api.Message(nil), histEligible...),
+			api.Message{ID: "later-assistant", Role: api.MessageRoleAssistant, Content: "Continuing work."},
+		)
+		stContinued := &promptLoopTurnState{history: histContinued}
+		testutil.FailErr(t, "reconcile intervening continuation", h.loop.reconcileMidTurnNoteRepairOnStart(ctx, h.sess, h.sess.ID, stContinued))
+		pending, err = h.repos.MidTurnNoteRepairs.GetPendingMidTurnNoteRepair(ctx, h.sess.ID)
+		testutil.FailErr(t, "get pending after intervening continuation", err)
+		if pending != nil || stContinued.midTurnRepairPending {
+			t.Fatalf("intervening continuation before restart must retire target, got pending=%+v flag=%v", pending, stContinued.midTurnRepairPending)
 		}
 
 		// Different intent -> retired on restart.
-		h.loop.reconcileMidTurnNoteRepairOnStart(ctx, h.sess, h.sess.ID, h.baseHistory("intent-2"))
+		_, err = h.repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
+			SessionID:            h.sess.ID,
+			CarrierID:            "carrier-r1b",
+			IntentID:             "intent-1",
+			SurfaceID:            publishingSurface,
+			ScreenedDraftRef:     "carrier-r1b",
+			ScreenedDraftText:    "Working on it.",
+			EvidenceBoundaryJSON: h.captureBoundary(t),
+		})
+		testutil.FailErr(t, "create pending for intent test", err)
+		stDiffIntent := &promptLoopTurnState{history: h.baseHistory("intent-2")}
+		testutil.FailErr(t, "reconcile different intent", h.loop.reconcileMidTurnNoteRepairOnStart(ctx, h.sess, h.sess.ID, stDiffIntent))
 		pending, err = h.repos.MidTurnNoteRepairs.GetPendingMidTurnNoteRepair(ctx, h.sess.ID)
 		testutil.FailErr(t, "get pending after different intent restart", err)
 		if pending != nil {
@@ -537,17 +575,21 @@ func TestMidTurnNoteRepairRestartUnavailableEvidenceAndStaleTurn(t *testing.T) {
 			SurfaceID:            publishingSurface,
 			ScreenedDraftRef:     "carrier-r2",
 			ScreenedDraftText:    "Working on it.",
-			EvidenceBoundaryJSON: `{"handles":["read#1"]}`,
+			EvidenceBoundaryJSON: h.captureBoundary(t),
 		})
 		testutil.FailErr(t, "create second pending", err)
-		histWithNote := append(h.baseHistory("intent-2"), api.Message{
-			ID:            api.MidTurnNoteID("carrier-r2"),
-			Role:          api.MessageRoleAssistant,
-			Kind:          api.MessageKindAgentNote,
-			NoteCarrierID: "carrier-r2",
-			Content:       "Working on it [read#1].",
-		})
-		h.loop.reconcileMidTurnNoteRepairOnStart(ctx, h.sess, h.sess.ID, histWithNote)
+		histWithNote := append(h.baseHistory("intent-2"),
+			api.Message{ID: "carrier-r2", Role: api.MessageRoleAssistant, Content: "Working on it."},
+			api.Message{
+				ID:            api.MidTurnNoteID("carrier-r2"),
+				Role:          api.MessageRoleAssistant,
+				Kind:          api.MessageKindAgentNote,
+				NoteCarrierID: "carrier-r2",
+				Content:       "Working on it [read#1].",
+			},
+		)
+		stWithNote := &promptLoopTurnState{history: histWithNote}
+		testutil.FailErr(t, "reconcile already published", h.loop.reconcileMidTurnNoteRepairOnStart(ctx, h.sess, h.sess.ID, stWithNote))
 		pending, err = h.repos.MidTurnNoteRepairs.GetPendingMidTurnNoteRepair(ctx, h.sess.ID)
 		testutil.FailErr(t, "get pending after already-published restart", err)
 		if pending != nil {
@@ -565,9 +607,10 @@ func TestMidTurnNoteRepairRestartUnavailableEvidenceAndStaleTurn(t *testing.T) {
 			SurfaceID:            publishingSurface,
 			ScreenedDraftRef:     "carrier-ev-err",
 			ScreenedDraftText:    "Updating app.go.",
-			EvidenceBoundaryJSON: `{"handles":["read#1"]}`,
+			EvidenceBoundaryJSON: h.captureBoundary(t),
 		})
 		testutil.FailErr(t, "create pending", err)
+		st.midTurnRepairPending = true
 
 		h.ledger.err = errors.New("evidence store unavailable")
 		repairMsg := api.Message{
@@ -611,16 +654,30 @@ func TestMidTurnNoteRepairRestartUnavailableEvidenceAndStaleTurn(t *testing.T) {
 	})
 }
 
-type failingPublishRepairRepo struct {
+type spyRepairRepo struct {
 	store.MidTurnNoteRepairRepository
-	publishErr error
+	publishErr      error
+	retireErr       error
+	retireCalls     int
+	onBeforePublish func()
 }
 
-func (f failingPublishRepairRepo) PublishMidTurnNoteRepairTx(ctx context.Context, sessionID, token string, note api.Message, contentSHA256 string) error {
+func (f *spyRepairRepo) RetirePendingMidTurnNoteRepair(ctx context.Context, sessionID string) error {
+	f.retireCalls++
+	if f.retireErr != nil {
+		return f.retireErr
+	}
+	return f.MidTurnNoteRepairRepository.RetirePendingMidTurnNoteRepair(ctx, sessionID)
+}
+
+func (f *spyRepairRepo) PublishMidTurnNoteRepairTx(ctx context.Context, sessionID, token, intentID string, note api.Message, contentSHA256, acceptedBodySHA256 string) error {
+	if f.onBeforePublish != nil {
+		f.onBeforePublish()
+	}
 	if f.publishErr != nil {
 		return f.publishErr
 	}
-	return f.MidTurnNoteRepairRepository.PublishMidTurnNoteRepairTx(ctx, sessionID, token, note, contentSHA256)
+	return f.MidTurnNoteRepairRepository.PublishMidTurnNoteRepairTx(ctx, sessionID, token, intentID, note, contentSHA256, acceptedBodySHA256)
 }
 
 // Coordinator review findings:
@@ -640,7 +697,7 @@ func TestMidTurnNoteRepairMixedScopingCancellationAndStorageError(t *testing.T) 
 			SurfaceID:            publishingSurface,
 			ScreenedDraftRef:     "carrier-A",
 			ScreenedDraftText:    "Draft A.",
-			EvidenceBoundaryJSON: `{"handles":["read#1"]}`,
+			EvidenceBoundaryJSON: h.captureBoundary(t),
 		})
 		testutil.FailErr(t, "create target A", err)
 
@@ -651,9 +708,10 @@ func TestMidTurnNoteRepairMixedScopingCancellationAndStorageError(t *testing.T) 
 			SurfaceID:            publishingSurface,
 			ScreenedDraftRef:     "carrier-B",
 			ScreenedDraftText:    "Draft B.",
-			EvidenceBoundaryJSON: `{"handles":["read#1"]}`,
+			EvidenceBoundaryJSON: h.captureBoundary(t),
 		})
 		testutil.FailErr(t, "create target B", err)
+		st.midTurnRepairPending = true
 
 		// Send stale mixed response referencing retired token A + tool call.
 		mixedCalls := []api.ToolCall{{ID: "call-stale-mix", Name: "task", Args: map[string]any{"agent_type": "implement", "prompt": "mutate app.go"}}}
@@ -697,7 +755,11 @@ func TestMidTurnNoteRepairMixedScopingCancellationAndStorageError(t *testing.T) 
 
 	t.Run("cancellation retires pending target and restart cannot resurrect it", func(t *testing.T) {
 		h := newMidTurnRepairHarness(t)
-		st := &promptLoopTurnState{history: h.baseHistory("intent-1"), lastAssistantID: "carrier-cancel", lastAssistantContent: "canceled"}
+		st := &promptLoopTurnState{
+			history:              h.baseHistory("intent-1"),
+			turnBatchState:       turnBatchState{midTurnRepairPending: true},
+			turnStreamState:      turnStreamState{lastAssistantID: "carrier-cancel", lastAssistantContent: "canceled"},
+		}
 		created, err := h.repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
 			SessionID:            h.sess.ID,
 			CarrierID:            "carrier-cancel",
@@ -705,7 +767,7 @@ func TestMidTurnNoteRepairMixedScopingCancellationAndStorageError(t *testing.T) 
 			SurfaceID:            publishingSurface,
 			ScreenedDraftRef:     "carrier-cancel",
 			ScreenedDraftText:    "Draft before cancel.",
-			EvidenceBoundaryJSON: `{"handles":["read#1"]}`,
+			EvidenceBoundaryJSON: h.captureBoundary(t),
 		})
 		testutil.FailErr(t, "create pending", err)
 
@@ -713,7 +775,7 @@ func TestMidTurnNoteRepairMixedScopingCancellationAndStorageError(t *testing.T) 
 		testutil.FailErr(t, "finalize on cancel", err)
 
 		// Restart reconciliation cannot resurrect the retired target.
-		h.loop.reconcileMidTurnNoteRepairOnStart(ctx, h.sess, h.sess.ID, h.baseHistory("intent-1"))
+		testutil.FailErr(t, "reconcile after cancel", h.loop.reconcileMidTurnNoteRepairOnStart(ctx, h.sess, h.sess.ID, st))
 		pending, err := h.repos.MidTurnNoteRepairs.GetPendingMidTurnNoteRepair(ctx, h.sess.ID)
 		testutil.FailErr(t, "get pending after cancel", err)
 		if pending != nil {
@@ -743,13 +805,13 @@ func TestMidTurnNoteRepairMixedScopingCancellationAndStorageError(t *testing.T) 
 			SurfaceID:            publishingSurface,
 			ScreenedDraftRef:     "carrier-stor",
 			ScreenedDraftText:    "Draft with storage error.",
-			EvidenceBoundaryJSON: `{"handles":["read#1"]}`,
+			EvidenceBoundaryJSON: h.captureBoundary(t),
 		})
 		testutil.FailErr(t, "create pending", err)
 
 		// Exhaust the target first, then verify a storage-failing repo still rejects as stale (never resurrects).
 		testutil.FailErr(t, "exhaust target", h.repos.MidTurnNoteRepairs.ExhaustPendingMidTurnNoteRepair(ctx, h.sess.ID, created.Token))
-		h.loop.Closeout.Deps.MidTurnNoteRepairs = failingPublishRepairRepo{
+		h.loop.Closeout.Deps.MidTurnNoteRepairs = &spyRepairRepo{
 			MidTurnNoteRepairRepository: h.repos.MidTurnNoteRepairs,
 			publishErr:                  errors.New("disk I/O error"),
 		}
@@ -772,9 +834,10 @@ func TestMidTurnNoteRepairMixedScopingCancellationAndStorageError(t *testing.T) 
 			SurfaceID:            publishingSurface,
 			ScreenedDraftRef:     "carrier-stor-2",
 			ScreenedDraftText:    "Draft 2.",
-			EvidenceBoundaryJSON: `{"handles":["read#1"]}`,
+			EvidenceBoundaryJSON: h.captureBoundary(t),
 		})
 		testutil.FailErr(t, "create pending 2", err)
+		st.midTurnRepairPending = true
 		attempt2 := api.Message{
 			ID:      "stor-err-2",
 			Role:    api.MessageRoleAssistant,
@@ -786,6 +849,234 @@ func TestMidTurnNoteRepairMixedScopingCancellationAndStorageError(t *testing.T) 
 		}
 		if len(countAgentNotes(t, h.repos, h.sess.ID)) != 0 {
 			t.Fatal("failed atomic publish must not leave a note in transcript")
+		}
+	})
+}
+
+// Explicit tests for coordinator review changes 1–4:
+// - Malformed reserved control + mutation tool call
+// - Duplicate accepted delivery after evidence eviction vs unpublished with evicted evidence
+// - No unconditional SQL UPDATE on ordinary turns, retirement storage failure, canceled context, concurrent replacement
+// - In-place handle mutation behind reused handle rejected
+func TestMidTurnNoteRepairCoordinatorReviewHardening(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("malformed reserved control blocks mutation tool call without exhausting pending target", func(t *testing.T) {
+		h := newMidTurnRepairHarness(t)
+		st := h.newTurnState("intent-1")
+		pending, err := h.repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
+			SessionID:            h.sess.ID,
+			CarrierID:            "carrier-mal",
+			IntentID:             "intent-1",
+			SurfaceID:            publishingSurface,
+			ScreenedDraftRef:     "carrier-mal",
+			ScreenedDraftText:    "Draft.",
+			EvidenceBoundaryJSON: h.captureBoundary(t),
+		})
+		testutil.FailErr(t, "create pending", err)
+		st.midTurnRepairPending = true
+
+		calls := []api.ToolCall{{ID: "call-mal", Name: "task", Args: map[string]any{"agent_type": "implement", "prompt": "mutate"}}}
+		malformed := api.Message{
+			ID:        "malformed-1",
+			Role:      api.MessageRoleAssistant,
+			Content:   "[repair-note: ]\nDraft [read#1].",
+			ToolCalls: calls,
+		}
+		res, err := h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{
+			ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}},
+		}, 1, 10, publishingSurface, "Update app.go", st, malformed, &modelcall.Completion{ToolCalls: calls})
+		testutil.FailErr(t, "malformed control turn", err)
+		if !res.continueLoop || res.breakLoop || h.mutations != 0 {
+			t.Fatalf("malformed control must block tools and continue: res=%+v mutations=%d", res, h.mutations)
+		}
+		last := h.notices[len(h.notices)-1]
+		if last.observation != guidance.MidTurnObservation(guidance.MidTurnNoteRepairInvalidCode) || last.data["mid_turn_repair_reason"] != "malformed_control" {
+			t.Fatalf("expected malformed_control invalid notice, got %+v", last)
+		}
+		stillPending, err := h.repos.MidTurnNoteRepairs.GetPendingMidTurnNoteRepair(ctx, h.sess.ID)
+		testutil.FailErr(t, "get pending", err)
+		if stillPending == nil || stillPending.Token != pending.Token {
+			t.Fatalf("malformed control must NOT exhaust valid pending target, got %+v", stillPending)
+		}
+	})
+
+	t.Run("evicted evidence allows duplicate accepted replay on published token but rejects unpublished pending token", func(t *testing.T) {
+		h := newMidTurnRepairHarness(t)
+		st := h.newTurnState("intent-1")
+		pubTarget, err := h.repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
+			SessionID:            h.sess.ID,
+			CarrierID:            "carrier-evict-pub",
+			IntentID:             "intent-1",
+			SurfaceID:            publishingSurface,
+			ScreenedDraftRef:     "carrier-evict-pub",
+			ScreenedDraftText:    "Updating app.go.",
+			EvidenceBoundaryJSON: h.captureBoundary(t),
+		})
+		testutil.FailErr(t, "create pub target", err)
+		st.midTurnRepairPending = true
+
+		body := "Updating app.go [read#1]."
+		first := api.Message{ID: "pub-1", Role: api.MessageRoleAssistant, Content: "[repair-note: " + pubTarget.Token + "]\n" + body}
+		_, err = h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{}, 1, 10, publishingSurface, "Update app.go", st, first, &modelcall.Completion{})
+		testutil.FailErr(t, "initial publish", err)
+
+		// Evict all live evidence!
+		h.ledger.records = nil
+		h.ledger.err = errors.New("evidence evicted")
+
+		// Duplicate accepted delivery on published token MUST still succeed via durable digest!
+		dup := api.Message{ID: "pub-dup", Role: api.MessageRoleAssistant, Content: "[repair-note: " + pubTarget.Token + "]\n" + body}
+		res, err := h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{}, 2, 10, publishingSurface, "Update app.go", st, dup, &modelcall.Completion{})
+		testutil.FailErr(t, "duplicate after eviction", err)
+		if !res.continueLoop || h.notices[len(h.notices)-1].observation != guidance.MidTurnObservation(guidance.MidTurnNoteRepairPublishedCode) {
+			t.Fatalf("duplicate accepted replay after evidence eviction must succeed, got res=%+v notice=%+v", res, h.notices[len(h.notices)-1])
+		}
+
+		// Competing body on published token after eviction MUST be rejected as STALE.
+		compete := api.Message{ID: "pub-compete", Role: api.MessageRoleAssistant, Content: "[repair-note: " + pubTarget.Token + "]\nUpdating app.go [app.go:1]."}
+		_, err = h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{}, 3, 10, publishingSurface, "Update app.go", st, compete, &modelcall.Completion{})
+		testutil.FailErr(t, "competing after eviction", err)
+		if h.notices[len(h.notices)-1].observation != guidance.MidTurnObservation(guidance.MidTurnNoteRepairStaleCode) {
+			t.Fatalf("competing body must be stale, got %+v", h.notices[len(h.notices)-1])
+		}
+
+		// Unpublished pending token with evicted evidence MUST FAIL!
+		unpub, err := h.repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
+			SessionID:            h.sess.ID,
+			CarrierID:            "carrier-evict-unpub",
+			IntentID:             "intent-1",
+			SurfaceID:            publishingSurface,
+			ScreenedDraftRef:     "carrier-evict-unpub",
+			ScreenedDraftText:    "Another draft.",
+			EvidenceBoundaryJSON: `{"handle_digests":{"read#1":"deadbeef"}}`,
+		})
+		testutil.FailErr(t, "create unpub", err)
+		st.midTurnRepairPending = true
+		unpubMsg := api.Message{ID: "unpub-1", Role: api.MessageRoleAssistant, Content: "[repair-note: " + unpub.Token + "]\nAnother draft [read#1]."}
+		_, err = h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{}, 4, 10, publishingSurface, "Update app.go", st, unpubMsg, &modelcall.Completion{})
+		testutil.FailErr(t, "unpublished with evicted evidence", err)
+		if h.notices[len(h.notices)-1].observation != guidance.MidTurnObservation(guidance.MidTurnNoteRepairInvalidCode) {
+			t.Fatalf("unpublished repair with evicted evidence must fail, got %+v", h.notices[len(h.notices)-1])
+		}
+	})
+
+	t.Run("no unconditional retire SQL on ordinary turns, fail-closed on retirement error and canceled context", func(t *testing.T) {
+		h := newMidTurnRepairHarness(t)
+		spy := &spyRepairRepo{MidTurnNoteRepairRepository: h.repos.MidTurnNoteRepairs}
+		h.loop.Closeout.Deps.MidTurnNoteRepairs = spy
+		st := h.newTurnState("intent-1")
+
+		// Ordinary turn when no pending repair exists must NOT invoke RetirePendingMidTurnNoteRepair.
+		ordinary := api.Message{ID: "ord-1", Role: api.MessageRoleAssistant, Content: "Regular response."}
+		handled, _, err := h.loop.handleMidTurnNoteRepair(ctx, h.sess, h.sess.ID, publishingSurface, st, ordinary, &modelcall.Completion{})
+		testutil.FailErr(t, "ordinary turn", err)
+		if handled || spy.retireCalls != 0 {
+			t.Fatalf("expected handled=false and 0 retire SQL calls on ordinary turn, got handled=%v retireCalls=%d", handled, spy.retireCalls)
+		}
+
+		// When a pending target exists and retirement fails, fail closed!
+		st.midTurnRepairPending = true
+		spy.retireErr = errors.New("retire write failed")
+		_, _, err = h.loop.handleMidTurnNoteRepair(ctx, h.sess, h.sess.ID, publishingSurface, st, ordinary, &modelcall.Completion{})
+		if err == nil || !strings.Contains(err.Error(), "retire write failed") {
+			t.Fatalf("expected retirement error surfaced fail-closed, got %v", err)
+		}
+
+		// Canceled context fails closed!
+		spy.retireErr = nil
+		canceledCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		_, _, err = h.loop.handleMidTurnNoteRepair(canceledCtx, h.sess, h.sess.ID, publishingSurface, st, ordinary, &modelcall.Completion{})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled fail-closed, got %v", err)
+		}
+	})
+
+	t.Run("concurrent replacement during validation cannot commit stale target", func(t *testing.T) {
+		h := newMidTurnRepairHarness(t)
+		st := h.newTurnState("intent-1")
+		orig, err := h.repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
+			SessionID:            h.sess.ID,
+			CarrierID:            "carrier-race-1",
+			IntentID:             "intent-1",
+			SurfaceID:            publishingSurface,
+			ScreenedDraftRef:     "carrier-race-1",
+			ScreenedDraftText:    "Race draft 1.",
+			EvidenceBoundaryJSON: h.captureBoundary(t),
+		})
+		testutil.FailErr(t, "create orig", err)
+		st.midTurnRepairPending = true
+
+		var replacement store.MidTurnNoteRepair
+		spy := &spyRepairRepo{
+			MidTurnNoteRepairRepository: h.repos.MidTurnNoteRepairs,
+			onBeforePublish: func() {
+				// Simulate concurrent replacement arriving right after validation, before SQL commit!
+				replacement, err = h.repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
+					SessionID:            h.sess.ID,
+					CarrierID:            "carrier-race-2",
+					IntentID:             "intent-1",
+					SurfaceID:            publishingSurface,
+					ScreenedDraftRef:     "carrier-race-2",
+					ScreenedDraftText:    "Race draft 2.",
+					EvidenceBoundaryJSON: h.captureBoundary(t),
+				})
+				testutil.FailErr(t, "concurrent replacement", err)
+			},
+		}
+		h.loop.Closeout.Deps.MidTurnNoteRepairs = spy
+
+		attempt := api.Message{
+			ID:      "race-attempt",
+			Role:    api.MessageRoleAssistant,
+			Content: "[repair-note: " + orig.Token + "]\nRace draft 1 [read#1].",
+		}
+		res, err := h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{}, 1, 10, publishingSurface, "Update app.go", st, attempt, &modelcall.Completion{})
+		testutil.FailErr(t, "concurrent race turn", err)
+		if !res.continueLoop || h.notices[len(h.notices)-1].observation != guidance.MidTurnObservation(guidance.MidTurnNoteRepairStaleCode) {
+			t.Fatalf("stale target replaced during validation must fail as stale, got res=%+v notice=%+v", res, h.notices[len(h.notices)-1])
+		}
+		if len(countAgentNotes(t, h.repos, h.sess.ID)) != 0 {
+			t.Fatal("stale target must not publish note after concurrent replacement")
+		}
+		pending, err := h.repos.MidTurnNoteRepairs.GetPendingMidTurnNoteRepair(ctx, h.sess.ID)
+		testutil.FailErr(t, "get pending replacement", err)
+		if pending == nil || pending.Token != replacement.Token {
+			t.Fatalf("expected newer replacement target preserved, got %+v", pending)
+		}
+	})
+
+	t.Run("in-place handle mutation behind reused handle cannot ground earlier draft", func(t *testing.T) {
+		h := newMidTurnRepairHarness(t)
+		st := h.newTurnState("intent-1")
+		target, err := h.repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
+			SessionID:            h.sess.ID,
+			CarrierID:            "carrier-inplace",
+			IntentID:             "intent-1",
+			SurfaceID:            publishingSurface,
+			ScreenedDraftRef:     "carrier-inplace",
+			ScreenedDraftText:    "Checking app.go.",
+			EvidenceBoundaryJSON: h.captureBoundary(t),
+		})
+		testutil.FailErr(t, "create target", err)
+		st.midTurnRepairPending = true
+
+		// Mutate read#1 in place after capture!
+		h.ledger.records[0].Body = []string{"package app // mutated in place after dispatch"}
+
+		attempt := api.Message{
+			ID:      "inplace-attempt",
+			Role:    api.MessageRoleAssistant,
+			Content: "[repair-note: " + target.Token + "]\nChecking app.go [read#1].",
+		}
+		res, err := h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{}, 1, 10, publishingSurface, "Update app.go", st, attempt, &modelcall.Completion{})
+		testutil.FailErr(t, "in-place mutation turn", err)
+		if !res.continueLoop || h.notices[len(h.notices)-1].observation != guidance.MidTurnObservation(guidance.MidTurnNoteRepairInvalidCode) {
+			t.Fatalf("mutated handle must be rejected as invalid, got res=%+v notice=%+v", res, h.notices[len(h.notices)-1])
+		}
+		if len(countAgentNotes(t, h.repos, h.sess.ID)) != 0 {
+			t.Fatal("mutated handle must not publish note")
 		}
 	})
 }

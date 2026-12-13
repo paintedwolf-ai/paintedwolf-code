@@ -40,9 +40,10 @@ type MidTurnNoteRepair struct {
 	ScreenedDraftText     string
 	EvidenceBoundaryJSON  string
 	Status                MidTurnNoteRepairStatus
-	PublishedNoteID       string
+	PublishedNoteID        string
 	PublishedContentSHA256 string
-	CreatedAt             time.Time
+	AcceptedBodySHA256     string
+	CreatedAt              time.Time
 	UpdatedAt             time.Time
 }
 
@@ -54,7 +55,7 @@ type MidTurnNoteRepairRepository interface {
 	GetMidTurnNoteRepairByToken(ctx context.Context, sessionID, token string) (*MidTurnNoteRepair, error)
 	RetirePendingMidTurnNoteRepair(ctx context.Context, sessionID string) error
 	ExhaustPendingMidTurnNoteRepair(ctx context.Context, sessionID, token string) error
-	PublishMidTurnNoteRepairTx(ctx context.Context, sessionID, token string, note api.Message, contentSHA256 string) error
+	PublishMidTurnNoteRepairTx(ctx context.Context, sessionID, token, intentID string, note api.Message, contentSHA256, acceptedBodySHA256 string) error
 }
 
 type sqlMidTurnNoteRepairs struct {
@@ -113,7 +114,7 @@ func (r *sqlMidTurnNoteRepairs) CreatePendingMidTurnNoteRepair(ctx context.Conte
 
 	if _, err := tx.ExecContext(ctx, `
 UPDATE mid_turn_note_repairs
-SET status = 'retired', updated_at = ?
+SET status = 'retired', screened_draft_text = '', evidence_boundary_json = '{}', updated_at = ?
 WHERE session_id = ? AND status = 'pending'`, nowStr, repair.SessionID); err != nil {
 		return MidTurnNoteRepair{}, fmt.Errorf("retire prior pending mid-turn note repair: %w", err)
 	}
@@ -133,8 +134,8 @@ WHERE session_id = ? AND carrier_id = ?`, repair.SessionID, repair.CarrierID).Sc
 INSERT INTO mid_turn_note_repairs (
 	session_id, carrier_id, draft_revision, intent_id, token, surface_id,
 	screened_draft_ref, screened_draft_text, evidence_boundary_json,
-	status, published_note_id, published_content_sha256, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', '', ?, ?)`,
+	status, published_note_id, published_content_sha256, accepted_body_sha256, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', '', '', ?, ?)`,
 		repair.SessionID, repair.CarrierID, repair.DraftRevision, repair.IntentID,
 		repair.Token, repair.SurfaceID, repair.ScreenedDraftRef, repair.ScreenedDraftText,
 		repair.EvidenceBoundaryJSON, nowStr, nowStr,
@@ -155,7 +156,7 @@ func scanMidTurnNoteRepair(row *sql.Row) (*MidTurnNoteRepair, error) {
 		&rec.SessionID, &rec.CarrierID, &rec.DraftRevision, &rec.IntentID,
 		&rec.Token, &rec.SurfaceID, &rec.ScreenedDraftRef, &rec.ScreenedDraftText,
 		&rec.EvidenceBoundaryJSON, &status, &rec.PublishedNoteID,
-		&rec.PublishedContentSHA256, &createdAt, &updatedAt,
+		&rec.PublishedContentSHA256, &rec.AcceptedBodySHA256, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -172,7 +173,7 @@ func scanMidTurnNoteRepair(row *sql.Row) (*MidTurnNoteRepair, error) {
 const selectMidTurnNoteRepairColumns = `
 SELECT session_id, carrier_id, draft_revision, intent_id, token, surface_id,
        screened_draft_ref, screened_draft_text, evidence_boundary_json,
-       status, published_note_id, published_content_sha256, created_at, updated_at
+       status, published_note_id, published_content_sha256, accepted_body_sha256, created_at, updated_at
 FROM mid_turn_note_repairs`
 
 func (r *sqlMidTurnNoteRepairs) GetPendingMidTurnNoteRepair(ctx context.Context, sessionID string) (*MidTurnNoteRepair, error) {
@@ -215,7 +216,7 @@ func (r *sqlMidTurnNoteRepairs) RetirePendingMidTurnNoteRepair(ctx context.Conte
 	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err := r.core.db.ExecContext(ctx, `
 UPDATE mid_turn_note_repairs
-SET status = 'retired', updated_at = ?
+SET status = 'retired', screened_draft_text = '', evidence_boundary_json = '{}', updated_at = ?
 WHERE session_id = ? AND status = 'pending'`, nowStr, sessionID)
 	return err
 }
@@ -235,25 +236,27 @@ func (r *sqlMidTurnNoteRepairs) ExhaustPendingMidTurnNoteRepair(ctx context.Cont
 	if token != "" {
 		_, err := r.core.db.ExecContext(ctx, `
 UPDATE mid_turn_note_repairs
-SET status = 'exhausted', updated_at = ?
+SET status = 'exhausted', screened_draft_text = '', evidence_boundary_json = '{}', updated_at = ?
 WHERE session_id = ? AND token = ? AND status = 'pending'`, nowStr, sessionID, token)
 		return err
 	}
 	_, err := r.core.db.ExecContext(ctx, `
 UPDATE mid_turn_note_repairs
-SET status = 'exhausted', updated_at = ?
+SET status = 'exhausted', screened_draft_text = '', evidence_boundary_json = '{}', updated_at = ?
 WHERE session_id = ? AND status = 'pending'`, nowStr, sessionID)
 	return err
 }
 
-// PublishMidTurnNoteRepairTx atomically marks the pending repair target as
-// published and appends the repaired agent note in the same transaction.
-func (r *sqlMidTurnNoteRepairs) PublishMidTurnNoteRepairTx(ctx context.Context, sessionID, token string, note api.Message, contentSHA256 string) error {
+// PublishMidTurnNoteRepairTx atomically verifies pending + intent eligibility,
+// marks the repair target published (clearing obsolete draft/boundary payloads),
+// and appends the repaired agent note in the same transaction.
+func (r *sqlMidTurnNoteRepairs) PublishMidTurnNoteRepairTx(ctx context.Context, sessionID, token, intentID string, note api.Message, contentSHA256, acceptedBodySHA256 string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	token = strings.TrimSpace(token)
+	intentID = strings.TrimSpace(intentID)
 	if sessionID == "" || token == "" {
 		return fmt.Errorf("session_id and token are required")
 	}
@@ -261,9 +264,16 @@ func (r *sqlMidTurnNoteRepairs) PublishMidTurnNoteRepairTx(ctx context.Context, 
 	return r.transcript.AppendMessagesWith(ctx, sessionID, func(tx *sql.Tx) ([]api.Message, error) {
 		res, err := tx.ExecContext(ctx, `
 UPDATE mid_turn_note_repairs
-SET status = 'published', published_note_id = ?, published_content_sha256 = ?, updated_at = ?
-WHERE session_id = ? AND token = ? AND status = 'pending'`,
-			note.ID, strings.TrimSpace(contentSHA256), nowStr, sessionID, token)
+SET status = 'published',
+    published_note_id = ?,
+    published_content_sha256 = ?,
+    accepted_body_sha256 = ?,
+    screened_draft_text = '',
+    evidence_boundary_json = '{}',
+    updated_at = ?
+WHERE session_id = ? AND token = ? AND intent_id = ? AND status = 'pending'`,
+			note.ID, strings.TrimSpace(contentSHA256), strings.TrimSpace(acceptedBodySHA256),
+			nowStr, sessionID, token, intentID)
 		if err != nil {
 			return nil, fmt.Errorf("mark mid-turn note repair published: %w", err)
 		}

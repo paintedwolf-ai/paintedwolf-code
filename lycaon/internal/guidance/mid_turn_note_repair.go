@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
@@ -20,21 +21,39 @@ const (
 	MidTurnNoteRepairPublishedCode = "MID_TURN_NOTE_REPAIR_PUBLISHED"
 )
 
-const midTurnRepairPrefix = "[repair-note:"
+const (
+	midTurnRepairPrefix           = "[repair-note:"
+	maxMidTurnBoundaryHandles     = 64
+	maxMidTurnBoundaryPresentable = 32
+)
 
-// MidTurnNoteRepairControl is a parsed [repair-note: <token>] control header
-// and its trailing candidate note body.
+// MidTurnNoteRepairParseStatus classifies the first standalone non-blank line
+// of an assistant response outside outer-literal Markdown.
+type MidTurnNoteRepairParseStatus int
+
+const (
+	MidTurnNoteRepairNotControl MidTurnNoteRepairParseStatus = iota
+	MidTurnNoteRepairValidControl
+	MidTurnNoteRepairMalformedControl
+)
+
+// MidTurnNoteRepairControl is a classified [repair-note: ...] header and its
+// trailing candidate note body.
 type MidTurnNoteRepairControl struct {
-	Token string
-	Body  string
+	Status MidTurnNoteRepairParseStatus
+	Token  string
+	Body   string
 }
 
-// ParseMidTurnNoteRepairControl recognizes a standalone [repair-note: <token>]
-// on the first non-blank line of text, strictly outside outer literal Markdown
-// zones (fenced code blocks, indented code blocks, inline code spans, HTML).
-func ParseMidTurnNoteRepairControl(text string) (MidTurnNoteRepairControl, bool) {
+// ParseMidTurnNoteRepairControl classifies the first non-blank line of text
+// outside outer-literal Markdown zones (fenced code blocks, indented code
+// blocks, inline code spans, raw HTML). Any non-literal line starting with
+// "[repair-note:" that fails strict standalone token syntax returns
+// MidTurnNoteRepairMalformedControl rather than NotControl so it is never
+// treated as ordinary output or allowed to dispatch accompanying tool calls.
+func ParseMidTurnNoteRepairControl(text string) MidTurnNoteRepairControl {
 	if text == "" {
-		return MidTurnNoteRepairControl{}, false
+		return MidTurnNoteRepairControl{Status: MidTurnNoteRepairNotControl}
 	}
 	offset := 0
 	for offset < len(text) {
@@ -50,55 +69,148 @@ func ParseMidTurnNoteRepairControl(text string) (MidTurnNoteRepairControl, bool)
 			offset = nextOffset
 			continue
 		}
-		if !strings.HasPrefix(trimmed, midTurnRepairPrefix) || !strings.HasSuffix(trimmed, "]") {
-			return MidTurnNoteRepairControl{}, false
+		if !strings.HasPrefix(trimmed, midTurnRepairPrefix) {
+			return MidTurnNoteRepairControl{Status: MidTurnNoteRepairNotControl}
 		}
 		// Never treat control text inside literal Markdown as a host control.
 		if citationmd.InOuterLiteralZone(text, offset, lineEnd) {
-			return MidTurnNoteRepairControl{}, false
+			return MidTurnNoteRepairControl{Status: MidTurnNoteRepairNotControl}
+		}
+		if !strings.HasSuffix(trimmed, "]") {
+			return MidTurnNoteRepairControl{Status: MidTurnNoteRepairMalformedControl}
 		}
 		inner := strings.TrimSpace(trimmed[len(midTurnRepairPrefix) : len(trimmed)-1])
 		if inner == "" || strings.ContainsAny(inner, " \t\r\n[]") {
-			return MidTurnNoteRepairControl{}, false
+			return MidTurnNoteRepairControl{Status: MidTurnNoteRepairMalformedControl}
 		}
 		body := ""
 		if nextOffset < len(text) {
 			body = strings.TrimSpace(text[nextOffset:])
 		}
-		return MidTurnNoteRepairControl{Token: inner, Body: body}, true
-	}
-	return MidTurnNoteRepairControl{}, false
-}
-
-// MidTurnEvidenceBoundary snapshots the pre-dispatch citable evidence boundary
-// of a withheld mid-turn draft so post-dispatch tool results can never
-// retroactively ground the draft.
-type MidTurnEvidenceBoundary struct {
-	Handles     []string `json:"handles"`
-	Presentable []string `json:"presentable,omitempty"`
-}
-
-// CaptureMidTurnEvidenceBoundary serializes the pre-dispatch evidence boundary.
-func CaptureMidTurnEvidenceBoundary(ev CloseoutEvidence, presentable []string) (string, error) {
-	handles := make([]string, 0, len(ev.Handles))
-	for h := range ev.Handles {
-		if trimmed := strings.TrimSpace(h); trimmed != "" {
-			handles = append(handles, trimmed)
+		return MidTurnNoteRepairControl{
+			Status: MidTurnNoteRepairValidControl,
+			Token:  inner,
+			Body:   body,
 		}
 	}
-	sort.Strings(handles)
+	return MidTurnNoteRepairControl{Status: MidTurnNoteRepairNotControl}
+}
 
-	pres := make([]string, 0, len(presentable))
+// NormalizeMidTurnNoteRepairBodyDigest computes a deterministic SHA-256 hex
+// digest of a submitted repair body so duplicate accepted deliveries can be
+// recognized durably even after live evidence eviction.
+func NormalizeMidTurnNoteRepairBodyDigest(body string) string {
+	normalized := strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
+	sum := sha256.Sum256([]byte(normalized))
+	return hex.EncodeToString(sum[:])
+}
+
+// MidTurnEvidenceBoundary is a bounded pre-dispatch evidence boundary snapshot.
+// HandleDigests pins at most maxMidTurnBoundaryHandles handles to their exact
+// pre-dispatch record digest so neither post-dispatch handles nor in-place
+// mutations behind a reused handle can retroactively ground an earlier draft.
+type MidTurnEvidenceBoundary struct {
+	WatermarkSeq  int               `json:"watermark_seq,omitempty"`
+	HandleDigests map[string]string `json:"handle_digests,omitempty"`
+	Presentable   []string          `json:"presentable,omitempty"`
+}
+
+// MidTurnEvidenceRecordDigest computes a compact 64-bit hex digest of the
+// pre-dispatch citable state of one evidence record.
+func MidTurnEvidenceRecordDigest(rec evidence.Record) string {
+	h := sha256.New()
+	writeField := func(k, v string) {
+		_, _ = h.Write([]byte(k))
+		_, _ = h.Write([]byte{'='})
+		_, _ = h.Write([]byte(v))
+		_, _ = h.Write([]byte{0})
+	}
+	writeField("id", rec.RecordID)
+	writeField("handle", rec.Handle)
+	writeField("kind", rec.Kind)
+	writeField("shape", rec.Shape)
+	writeField("fidelity", rec.Fidelity)
+	writeField("tool", rec.SourceTool)
+	writeField("superseded", rec.SupersededBy)
+	writeField("survey", strconv.FormatBool(rec.Survey))
+	writeField("truncated", strconv.FormatBool(rec.Truncated))
+	writeField("path", rec.Path)
+	writeField("root", rec.RootID)
+	writeField("url", rec.URL)
+	writeField("artifact", rec.ArtifactID)
+	writeField("custody_seq", strconv.Itoa(rec.CustodySeq()))
+	for _, r := range rec.LineRanges {
+		writeField("range", strconv.Itoa(r.Start)+"-"+strconv.Itoa(r.End))
+	}
+	for _, line := range rec.Body {
+		writeField("body", line)
+	}
+	sum := h.Sum(nil)
+	return hex.EncodeToString(sum[:8])
+}
+
+// CaptureMidTurnEvidenceBoundary serializes a bounded pre-dispatch evidence
+// boundary, prioritizing the most recently observed handles up to
+// maxMidTurnBoundaryHandles.
+func CaptureMidTurnEvidenceBoundary(ev CloseoutEvidence, presentable []string) (string, error) {
+	ordered := make([]string, 0, len(ev.Handles))
+	watermark := 0
+	for h, rec := range ev.Handles {
+		if trimmed := strings.TrimSpace(h); trimmed != "" {
+			ordered = append(ordered, trimmed)
+		}
+		if seq := rec.CustodySeq(); seq > watermark {
+			watermark = seq
+		}
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		ri, rj := ev.Handles[ordered[i]], ev.Handles[ordered[j]]
+		if ri.CustodySeq() != rj.CustodySeq() {
+			return ri.CustodySeq() > rj.CustodySeq()
+		}
+		ki, oi := evidence.ParseHandleOrdinal(ordered[i])
+		kj, oj := evidence.ParseHandleOrdinal(ordered[j])
+		if oi != oj {
+			return oi > oj
+		}
+		if ki != kj {
+			return ki < kj
+		}
+		return ordered[i] < ordered[j]
+	})
+
+	limit := min(len(ordered), maxMidTurnBoundaryHandles)
+	digests := make(map[string]string, limit)
+	for _, h := range ordered {
+		if len(digests) >= maxMidTurnBoundaryHandles {
+			break
+		}
+		trimmed := strings.TrimSpace(h)
+		if trimmed == "" {
+			continue
+		}
+		rec, ok := ev.Handles[trimmed]
+		if !ok {
+			continue
+		}
+		digests[trimmed] = MidTurnEvidenceRecordDigest(rec)
+	}
+
+	pres := make([]string, 0, min(len(presentable), maxMidTurnBoundaryPresentable))
 	for _, id := range presentable {
 		if trimmed := strings.TrimSpace(id); trimmed != "" {
 			pres = append(pres, trimmed)
 		}
 	}
 	sort.Strings(pres)
+	if len(pres) > maxMidTurnBoundaryPresentable {
+		pres = pres[len(pres)-maxMidTurnBoundaryPresentable:]
+	}
 
 	raw, err := json.Marshal(MidTurnEvidenceBoundary{
-		Handles:     handles,
-		Presentable: pres,
+		WatermarkSeq:  watermark,
+		HandleDigests: digests,
+		Presentable:   pres,
 	})
 	if err != nil {
 		return "", fmt.Errorf("marshal mid-turn evidence boundary: %w", err)
@@ -118,24 +230,26 @@ func ParseMidTurnEvidenceBoundary(raw string) (MidTurnEvidenceBoundary, error) {
 	return b, nil
 }
 
-// IntersectCloseoutEvidence restricts live evidence to the recorded
-// pre-dispatch boundary, preserving body-unavailability flags for kept handles.
+// IntersectCloseoutEvidence restricts live evidence to handles present in the
+// pre-dispatch boundary whose record digest still matches the pre-dispatch
+// state. Both post-dispatch handles and in-place mutated handles are excluded.
 func IntersectCloseoutEvidence(live CloseoutEvidence, boundary MidTurnEvidenceBoundary) CloseoutEvidence {
-	allowed := make(map[string]struct{}, len(boundary.Handles))
-	for _, h := range boundary.Handles {
-		if trimmed := strings.TrimSpace(h); trimmed != "" {
-			allowed[trimmed] = struct{}{}
-		}
-	}
-	records := make([]evidence.Record, 0, len(allowed))
+	records := make([]evidence.Record, 0, len(boundary.HandleDigests))
+	kept := make(map[string]struct{}, len(boundary.HandleDigests))
 	for h, rec := range live.Handles {
-		if _, ok := allowed[h]; ok {
-			records = append(records, rec)
+		wantDigest, ok := boundary.HandleDigests[h]
+		if !ok || wantDigest == "" {
+			continue
 		}
+		if MidTurnEvidenceRecordDigest(rec) != wantDigest {
+			continue
+		}
+		records = append(records, rec)
+		kept[h] = struct{}{}
 	}
 	var unavailable map[string]struct{}
 	for _, h := range live.UnavailableBodyHandles() {
-		if _, ok := allowed[h]; ok {
+		if _, ok := kept[h]; ok {
 			if unavailable == nil {
 				unavailable = make(map[string]struct{})
 			}
@@ -149,7 +263,7 @@ func IntersectCloseoutEvidence(live CloseoutEvidence, boundary MidTurnEvidenceBo
 	if len(live.currentHandles) > 0 {
 		out.currentHandles = make(map[string]bool)
 		for h := range live.currentHandles {
-			if _, ok := allowed[h]; ok {
+			if _, ok := kept[h]; ok {
 				out.currentHandles[h] = true
 			}
 		}
@@ -157,7 +271,7 @@ func IntersectCloseoutEvidence(live CloseoutEvidence, boundary MidTurnEvidenceBo
 	if len(live.handleToolCalls) > 0 {
 		out.handleToolCalls = make(map[string]string)
 		for h, callID := range live.handleToolCalls {
-			if _, ok := allowed[h]; ok {
+			if _, ok := kept[h]; ok {
 				out.handleToolCalls[h] = callID
 			}
 		}

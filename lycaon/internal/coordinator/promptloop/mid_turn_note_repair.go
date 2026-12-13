@@ -16,40 +16,82 @@ import (
 )
 
 // reconcileMidTurnNoteRepairOnStart restores a pending repair target across
-// restarts only when it belongs to the current user intent and its note has
-// not already been published in history; otherwise it retires the target.
-func (l *PromptLoop) reconcileMidTurnNoteRepairOnStart(ctx context.Context, sess *api.Session, sessionID string, history []api.Message) {
-	if l == nil || l.Closeout == nil || l.Closeout.Deps.MidTurnNoteRepairs == nil || sess == nil || sess.IsWorkerChild() {
-		return
+// restarts only when it belongs to the current user intent, its note has not
+// already been published in history, and no subsequent assistant turn, newer
+// carrier, or tool continuation occurred after the carrier. Otherwise it
+// retires the target fail-closed.
+func (l *PromptLoop) reconcileMidTurnNoteRepairOnStart(ctx context.Context, sess *api.Session, sessionID string, st *promptLoopTurnState) error {
+	if l == nil || l.Closeout == nil || l.Closeout.Deps.MidTurnNoteRepairs == nil || sess == nil || sess.IsWorkerChild() || st == nil {
+		return nil
 	}
 	pending, err := l.Closeout.Deps.MidTurnNoteRepairs.GetPendingMidTurnNoteRepair(ctx, sessionID)
 	if err != nil {
-		slog.WarnContext(ctx, "load pending mid-turn note repair on start", "session_id", sessionID, "error", err)
-		return
+		return err
 	}
 	if pending == nil {
-		return
+		st.midTurnRepairPending = false
+		return nil
 	}
 	noteID := api.MidTurnNoteID(pending.CarrierID)
-	alreadyPublished := slices.ContainsFunc(history, func(msg api.Message) bool {
+	alreadyPublished := slices.ContainsFunc(st.history, func(msg api.Message) bool {
 		return msg.ID == noteID
 	})
-	if alreadyPublished || strings.TrimSpace(pending.IntentID) != currentUserIntentID(history) {
-		l.retirePendingMidTurnNoteRepair(ctx, sessionID)
+	eligible := !alreadyPublished &&
+		strings.TrimSpace(pending.IntentID) == currentUserIntentID(st.history) &&
+		carrierStillLatestContinuation(st.history, pending.CarrierID)
+	if !eligible {
+		if err := l.Closeout.Deps.MidTurnNoteRepairs.RetirePendingMidTurnNoteRepair(ctx, sessionID); err != nil {
+			return err
+		}
+		st.midTurnRepairPending = false
+		return nil
 	}
+	st.midTurnRepairPending = true
+	return nil
 }
 
-func (l *PromptLoop) retirePendingMidTurnNoteRepair(ctx context.Context, sessionID string) {
+// carrierStillLatestContinuation reports whether carrierID is present in
+// history and no later assistant turn, user message, or tool result for a
+// different carrier occurred after it.
+func carrierStillLatestContinuation(history []api.Message, carrierID string) bool {
+	carrierID = strings.TrimSpace(carrierID)
+	if carrierID == "" {
+		return false
+	}
+	carrierIdx := -1
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].ID == carrierID {
+			carrierIdx = i
+			break
+		}
+	}
+	if carrierIdx < 0 {
+		return false
+	}
+	for _, msg := range history[carrierIdx+1:] {
+		if msg.Origin == api.MessageOriginHost {
+			continue
+		}
+		if msg.Role == api.MessageRoleTool && msg.ToolResult != nil && strings.TrimSpace(msg.ToolResult.AssistantMessageID) == carrierID {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func (l *PromptLoop) retirePendingMidTurnNoteRepair(ctx context.Context, sessionID string, st *promptLoopTurnState) error {
 	if l == nil || l.Batch == nil {
-		return
+		return nil
 	}
-	l.Batch.retirePendingMidTurnNoteRepair(ctx, sessionID)
+	return l.Batch.retirePendingMidTurnNoteRepair(ctx, sessionID, st)
 }
 
-// handleMidTurnNoteRepair intercepts [repair-note: <token>] responses at the
+// handleMidTurnNoteRepair intercepts [repair-note: ...] responses at the
 // coordinator response boundary before closeout selection or tool dispatch.
 // Ordinary responses (without the control form) retire any pending repair
-// target and return handled=false so normal processing proceeds.
+// target fail-closed (without touching SQL when none is pending) and return
+// handled=false so normal processing proceeds.
 func (l *PromptLoop) handleMidTurnNoteRepair(
 	ctx context.Context,
 	sess *api.Session,
@@ -62,10 +104,22 @@ func (l *PromptLoop) handleMidTurnNoteRepair(
 	if l == nil || sess == nil || sess.IsWorkerChild() {
 		return false, out, nil
 	}
-	ctrl, ok := guidance.ParseMidTurnNoteRepairControl(assistantMsg.Content)
-	if !ok {
-		l.retirePendingMidTurnNoteRepair(ctx, sessionID)
+	ctrl := guidance.ParseMidTurnNoteRepairControl(assistantMsg.Content)
+	if ctrl.Status == guidance.MidTurnNoteRepairNotControl {
+		if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
+			return true, out, err
+		}
 		return false, out, nil
+	}
+	if ctrl.Status == guidance.MidTurnNoteRepairMalformedControl {
+		// Malformed reserved control header: block any accompanying tool calls,
+		// do not close the turn, and do not exhaust any valid pending target.
+		if err := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMsg.ID, guidance.MidTurnNoteRepairInvalidCode); err != nil {
+			return true, out, err
+		}
+		l.notifyMidTurnRepairOutcome(ctx, sess, sessionID, surfaceID, guidance.MidTurnNoteRepairInvalidCode, "malformed_control", st.history)
+		out.continueLoop = true
+		return true, out, nil
 	}
 
 	repo := l.Closeout.Deps.MidTurnNoteRepairs
@@ -76,10 +130,14 @@ func (l *PromptLoop) handleMidTurnNoteRepair(
 		if repo != nil {
 			rec, err := repo.GetMidTurnNoteRepairByToken(ctx, sessionID, ctrl.Token)
 			if err != nil {
-				slog.WarnContext(ctx, "lookup mid-turn note repair on mixed response", "session_id", sessionID, "error", err)
-			} else if rec != nil && rec.Status == store.MidTurnNoteRepairPending && strings.TrimSpace(rec.IntentID) == currentIntent {
+				return true, out, err
+			}
+			if rec != nil && rec.Status == store.MidTurnNoteRepairPending && strings.TrimSpace(rec.IntentID) == currentIntent {
 				if err := repo.ExhaustPendingMidTurnNoteRepair(ctx, sessionID, rec.Token); err != nil {
-					slog.WarnContext(ctx, "exhaust pending mid-turn note repair on mixed response", "session_id", sessionID, "error", err)
+					return true, out, err
+				}
+				if st != nil {
+					st.midTurnRepairPending = false
 				}
 			}
 		}
@@ -113,8 +171,8 @@ func (l *PromptLoop) handleMidTurnNoteRepair(
 		return true, out, nil
 	}
 
-	// Check duplicate accepted delivery FIRST before rejecting a non-pending
-	// token, keeping session (enforced by lookup) and intent isolation intact.
+	// Check duplicate accepted delivery FIRST using the durable body digest
+	// before any live evidence lookup, keeping session and intent isolation intact.
 	if rec.Status == store.MidTurnNoteRepairPublished {
 		return l.handleDuplicatePublishedRepair(ctx, sess, sessionID, surfaceID, currentIntent, st, assistantMsg, rec, ctrl)
 	}
@@ -131,7 +189,12 @@ func (l *PromptLoop) handleMidTurnNoteRepair(
 	val, evErr := l.validateMidTurnNoteRepairCandidate(ctx, sess, sessionID, st.history, rec, ctrl.Body)
 	if evErr != nil {
 		slog.WarnContext(ctx, "mid-turn note repair evidence unavailable", "session_id", sessionID, "error", evErr)
-		_ = repo.ExhaustPendingMidTurnNoteRepair(ctx, sessionID, rec.Token)
+		if err := repo.ExhaustPendingMidTurnNoteRepair(ctx, sessionID, rec.Token); err != nil {
+			return true, out, err
+		}
+		if st != nil {
+			st.midTurnRepairPending = false
+		}
 		if err := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMsg.ID, guidance.MidTurnNoteRepairInvalidCode); err != nil {
 			return true, out, err
 		}
@@ -140,7 +203,12 @@ func (l *PromptLoop) handleMidTurnNoteRepair(
 		return true, out, nil
 	}
 	if !val.Valid {
-		_ = repo.ExhaustPendingMidTurnNoteRepair(ctx, sessionID, rec.Token)
+		if err := repo.ExhaustPendingMidTurnNoteRepair(ctx, sessionID, rec.Token); err != nil {
+			return true, out, err
+		}
+		if st != nil {
+			st.midTurnRepairPending = false
+		}
 		if err := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMsg.ID, guidance.MidTurnNoteRepairInvalidCode); err != nil {
 			return true, out, err
 		}
@@ -163,12 +231,17 @@ func (l *PromptLoop) handleMidTurnNoteRepair(
 	var lastTS time.Time
 	stampCommitOrderTS(&note, &lastTS)
 	stored, transient := l.Projection.storageSafeMessage(ctx, note)
+	acceptedBodySHA := guidance.NormalizeMidTurnNoteRepairBodyDigest(ctrl.Body)
 
-	if err := repo.PublishMidTurnNoteRepairTx(ctx, sessionID, rec.Token, stored, val.ContentSHA256); err != nil {
+	if err := repo.PublishMidTurnNoteRepairTx(ctx, sessionID, rec.Token, currentIntent, stored, val.ContentSHA256, acceptedBodySHA); err != nil {
 		if errors.Is(err, store.ErrMidTurnNoteRepairNotPending) || errors.Is(err, store.ErrDuplicateMessageID) {
 			latest, getErr := repo.GetMidTurnNoteRepairByToken(ctx, sessionID, ctrl.Token)
-			if getErr == nil && latest != nil && latest.Status == store.MidTurnNoteRepairPublished &&
-				strings.TrimSpace(latest.IntentID) == currentIntent && latest.PublishedContentSHA256 == val.ContentSHA256 {
+			if getErr != nil {
+				return true, out, getErr
+			}
+			if latest != nil && latest.Status == store.MidTurnNoteRepairPublished &&
+				strings.TrimSpace(latest.IntentID) == currentIntent &&
+				latest.AcceptedBodySHA256 != "" && latest.AcceptedBodySHA256 == acceptedBodySHA {
 				if rerr := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMsg.ID, guidance.MidTurnNoteRepairPublishedCode); rerr != nil {
 					return true, out, rerr
 				}
@@ -186,6 +259,9 @@ func (l *PromptLoop) handleMidTurnNoteRepair(
 		return true, out, err
 	}
 
+	if st != nil {
+		st.midTurnRepairPending = false
+	}
 	if err := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMsg.ID, guidance.MidTurnNoteRepairPublishedCode); err != nil {
 		return true, out, err
 	}
@@ -213,16 +289,8 @@ func (l *PromptLoop) handleDuplicatePublishedRepair(
 		out.continueLoop = true
 		return true, out, nil
 	}
-	val, evErr := l.validateMidTurnNoteRepairCandidate(ctx, sess, sessionID, st.history, rec, ctrl.Body)
-	if evErr != nil {
-		if err := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMsg.ID, guidance.MidTurnNoteRepairInvalidCode); err != nil {
-			return true, out, err
-		}
-		l.notifyMidTurnRepairOutcome(ctx, sess, sessionID, surfaceID, guidance.MidTurnNoteRepairInvalidCode, "evidence_unavailable", st.history)
-		out.continueLoop = true
-		return true, out, nil
-	}
-	if val.Valid && rec.PublishedContentSHA256 != "" && val.ContentSHA256 == rec.PublishedContentSHA256 {
+	bodySHA := guidance.NormalizeMidTurnNoteRepairBodyDigest(ctrl.Body)
+	if rec.AcceptedBodySHA256 != "" && bodySHA == rec.AcceptedBodySHA256 {
 		if err := l.retractMidTurnRepairTurn(ctx, sessionID, st, assistantMsg.ID, guidance.MidTurnNoteRepairPublishedCode); err != nil {
 			return true, out, err
 		}

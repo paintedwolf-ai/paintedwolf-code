@@ -5455,6 +5455,7 @@ CREATE TABLE IF NOT EXISTS mid_turn_note_repairs (
     status TEXT NOT NULL CHECK (status IN ('pending', 'published', 'exhausted', 'retired')),
     published_note_id TEXT NOT NULL DEFAULT '',
     published_content_sha256 TEXT NOT NULL DEFAULT '',
+    accepted_body_sha256 TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (session_id, carrier_id, draft_revision)

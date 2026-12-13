@@ -55,7 +55,9 @@ func (l *toolBatch) publishMidTurnText(
 		if history, err = l.commitMidTurnNote(ctx, sessionID, history, note, lastToolTS, st); err != nil {
 			return history, err
 		}
-		l.retirePendingMidTurnNoteRepair(ctx, sessionID)
+		if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
+			return history, err
+		}
 	}
 	if audit.Outcome == guidance.MidTurnWithhold && guidance.MidTurnNoteChargesFriction(audit.Code) && l.Closeout.Deps.RecordGroundingFriction != nil {
 		l.Closeout.Deps.RecordGroundingFriction(ctx, sessionID)
@@ -63,12 +65,14 @@ func (l *toolBatch) publishMidTurnText(
 	hasWait := slices.ContainsFunc(toolCalls, func(call api.ToolCall) bool { return call.Name == "wait" })
 	waitVis := guard.DeriveWaitVisibility(history)
 	if hasWait && waitVis.NeedsFallback() {
-		l.retirePendingMidTurnNoteRepair(ctx, sessionID)
+		if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
+			return history, err
+		}
 		return l.settleExhaustedVisibility(ctx, sess, sessionID, history, carrierID, surfaceID, lastToolTS, st)
 	}
 	if audit.Outcome == guidance.MidTurnWithhold {
 		if audit.Code == guidance.MidTurnNoteUngroundedCode && !(hasWait && waitVis.Pending()) {
-			l.recordPendingMidTurnNoteRepair(ctx, sessionID, history, carrierID, surfaceID, res, &audit)
+			l.recordPendingMidTurnNoteRepair(ctx, sessionID, history, carrierID, surfaceID, res, &audit, st)
 		}
 		l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, audit)
 	}
@@ -143,6 +147,7 @@ func (l *toolBatch) recordPendingMidTurnNoteRepair(
 	carrierID, surfaceID string,
 	res midTurnCarrierAudit,
 	audit *guidance.MidTurnNoteAudit,
+	st *promptLoopTurnState,
 ) {
 	if l == nil || l.Closeout == nil || l.Closeout.Deps.MidTurnNoteRepairs == nil || audit == nil {
 		return
@@ -165,19 +170,29 @@ func (l *toolBatch) recordPendingMidTurnNoteRepair(
 		slog.WarnContext(ctx, "persist pending mid-turn note repair", "session_id", sessionID, "carrier_id", carrierID, "error", err)
 		return
 	}
+	if st != nil {
+		st.midTurnRepairPending = true
+	}
 	if audit.Data == nil {
 		audit.Data = map[string]any{}
 	}
 	audit.Data["mid_turn_repair_token"] = created.Token
 }
 
-func (l *toolBatch) retirePendingMidTurnNoteRepair(ctx context.Context, sessionID string) {
+func (l *toolBatch) retirePendingMidTurnNoteRepair(ctx context.Context, sessionID string, st *promptLoopTurnState) error {
 	if l == nil || l.Closeout == nil || l.Closeout.Deps.MidTurnNoteRepairs == nil {
-		return
+		return nil
+	}
+	if st != nil && !st.midTurnRepairPending {
+		return nil
 	}
 	if err := l.Closeout.Deps.MidTurnNoteRepairs.RetirePendingMidTurnNoteRepair(ctx, sessionID); err != nil {
-		slog.WarnContext(ctx, "retire pending mid-turn note repair", "session_id", sessionID, "error", err)
+		return err
 	}
+	if st != nil {
+		st.midTurnRepairPending = false
+	}
+	return nil
 }
 
 // commitMidTurnNote persists through the storage-safe path. A duplicate means an

@@ -92,8 +92,9 @@ type turnBatchState struct {
 	statusCursorPaths      []string
 	statusCursorGroupDepth int
 	turnToolPlan           toolsurface.Plan
-	turnPrograms           *toolreach.ProgramTable
-	deliveryCoverage       map[string]string
+	turnPrograms         *toolreach.ProgramTable
+	deliveryCoverage     map[string]string
+	midTurnRepairPending bool
 }
 
 type turnCloseoutState struct {
@@ -539,7 +540,9 @@ func (l *PromptLoop) finalizePromptLoopRun(
 		return nil, err
 	}
 	if loopExit != loopExitToolBoundary {
-		l.retirePendingMidTurnNoteRepair(ctx, sessionID)
+		if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
+			return nil, err
+		}
 	}
 	if st.lastAssistantID == "" && !st.turnEndedGuidanceReject && loopExit != loopExitSecretWithheld && loopExit != loopExitOutputTruncated && l.Closeout.canCloseWithoutAnswer(sess) {
 		if _, err := l.Closeout.endWithClosing(ctx, sess, sessionID, l.Context.promptTurnSurface(sessionID), st); err != nil {
