@@ -214,6 +214,26 @@ func TestEvaluateRedirectsPublishOnlyEligibleOutput(t *testing.T) {
 	}
 }
 
+func TestEvaluateRejectsOldV1PlanAndPendingAuthorizationBeforeDispatch(t *testing.T) {
+	f := newEvalFixture(t)
+	parsed, err := commandsurface.ParseProgram("python3 -c 'print(1)'", commandsurface.ParseOptions{})
+	testutil.FailErr(t, "parse program", err)
+	defer parsed.Close()
+
+	// Simulate an old v1 plan / in-flight pending authorization from a prior release.
+	v1Plan := parsed.Plan()
+	v1Plan.Version = 1
+	v1Plan.CatalogDigest = "sha256:v1-prior-release-catalog"
+
+	_, err = Evaluate(t.Context(), v1Plan, f.ports)
+	if err == nil {
+		t.Fatal("expected old v1 plan to be rejected before evaluation under v2 catalog")
+	}
+	if len(f.log.calls) != 0 {
+		t.Fatalf("old v1 plan dispatched stages under v2 semantics: %q", f.log.argv())
+	}
+}
+
 func TestEvaluateHereDocumentIsStdin(t *testing.T) {
 	f := newEvalFixture(t)
 	program := "x=value\ncat <<EOF\nline $x\nEOF\ncat <<'EOF'\nraw $x\nEOF\n"

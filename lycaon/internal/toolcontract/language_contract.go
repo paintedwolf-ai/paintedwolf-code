@@ -1,7 +1,7 @@
 package toolcontract
 
 // LanguageVersion is the syntax contract frozen before runtime implementation.
-const LanguageVersion = 1
+const LanguageVersion = 2
 
 // SourceSpan uses zero-based UTF-8 byte offsets with an exclusive end; line and
 // UTF-8 byte column are one-based. The containing unit supplies source identity.

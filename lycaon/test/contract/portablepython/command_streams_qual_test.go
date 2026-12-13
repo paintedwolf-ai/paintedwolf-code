@@ -581,3 +581,81 @@ func TestNativeQual_CommandPythonInterpreterFlags(t *testing.T) {
 		}
 	})
 }
+
+func TestNativeQual_CommandBundledHelpPipAndHTTPServerLifecycle(t *testing.T) {
+	svc := newNativeQualService(t, t.TempDir())
+	boundary := newCommandStreamsBoundary(t)
+	runner := toolhost.NewPortablePythonRunner(svc, boundary, new(toolexecution.Secrets), pythonhttp.HTTPAuthority{})
+	t.Setenv("VIRTUAL_ENV", "")
+
+	callBundled := func(t *testing.T, fix *programtest.Fixture, cmd string) command.ProgramOutcome {
+		t.Helper()
+		raw, err := fix.Invoke(t, t.Context(), "command", map[string]any{
+			"command":        cmd,
+			"python_runtime": "bundled",
+		}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			return fix.Runtime.Run(ctx, "command", args, tc)
+		})
+		testutil.FailErr(t, "run bundled command "+cmd, err)
+		var outcome command.ProgramOutcome
+		testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(raw), &outcome))
+		return outcome
+	}
+
+	t.Run("portablepython.help through explicit bundled command stage", func(t *testing.T) {
+		fix := programtest.New(t, programtest.Options{})
+		fix.Runtime.PortablePython = runner
+		outcome := callBundled(t, fix, "python3 -m portablepython.help")
+		if outcome.Status != 0 || outcome.StopCode != "" || strings.TrimSpace(outcome.Stdout) == "" {
+			t.Fatalf("unexpected portablepython.help outcome: %+v", outcome)
+		}
+		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].ExecutionID == "" || outcome.PythonRuntimes[0].ReceiptID == "" {
+			t.Fatalf("expected linked bundled guest receipt, got %+v", outcome.PythonRuntimes)
+		}
+	})
+
+	t.Run("read-only pip list through explicit bundled command stage", func(t *testing.T) {
+		fix := programtest.New(t, programtest.Options{})
+		fix.Runtime.PortablePython = runner
+		outcome := callBundled(t, fix, "python3 -m pip list")
+		if outcome.Status != 0 || outcome.StopCode != "" || !strings.Contains(strings.ToLower(outcome.Stdout), "pytest") {
+			t.Fatalf("unexpected pip list outcome: status=%d stop=%q stdout=%q", outcome.Status, outcome.StopCode, outcome.Stdout)
+		}
+		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].ExecutionID == "" || outcome.PythonRuntimes[0].ReceiptID == "" {
+			t.Fatalf("expected linked bundled guest receipt for pip list, got %+v", outcome.PythonRuntimes)
+		}
+	})
+
+	t.Run("managed http.server preview handle lifecycle through explicit bundled command stage", func(t *testing.T) {
+		fix := programtest.New(t, programtest.Options{})
+		fix.Runtime.PortablePython = runner
+		testutil.FailErr(t, "write preview index.html", os.WriteFile(filepath.Join(fix.Dir, "index.html"), []byte("hello-preview\n"), 0o600))
+
+		outcome := callBundled(t, fix, "python3 -m http.server 0")
+		if outcome.Status != 0 || outcome.StopCode != "" {
+			t.Fatalf("unexpected http.server outcome: %+v refusal=%+v", outcome, outcome.Refusal)
+		}
+		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].ExecutionID == "" || outcome.PythonRuntimes[0].ReceiptID == "" {
+			t.Fatalf("expected linked bundled guest receipt for http.server, got %+v", outcome.PythonRuntimes)
+		}
+		// Extract the managed loopback preview URL from stdout and verify it serves workspace content.
+		var previewURL string
+		for _, tok := range strings.Fields(outcome.Stdout) {
+			if strings.HasPrefix(tok, "http://127.0.0.1:") {
+				previewURL = strings.TrimRight(tok, ".,)/")
+				break
+			}
+		}
+		if previewURL == "" {
+			t.Fatalf("expected managed preview URL in http.server stdout, got %q", outcome.Stdout)
+		}
+		resp, err := http.Get(previewURL + "/index.html")
+		testutil.FailErr(t, "GET managed http.server preview", err)
+		body, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		testutil.FailErr(t, "read preview response", readErr)
+		if resp.StatusCode != http.StatusOK || string(body) != "hello-preview\n" {
+			t.Fatalf("preview GET = %d %q, want 200 %q", resp.StatusCode, string(body), "hello-preview\n")
+		}
+	})
+}
