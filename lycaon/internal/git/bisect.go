@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -117,7 +116,7 @@ func readBisectRefsFast(dir string, state *BisectState) bool {
 	if !ok || repo.CommonDir == "" {
 		return false
 	}
-	if packed, err := os.ReadFile(filepath.Join(repo.CommonDir, "packed-refs")); err == nil && bytes.Contains(packed, []byte("refs/bisect/")) {
+	if hasBisect, err := packedRefsHasBisect(repo.CommonDir); err != nil || hasBisect {
 		return false
 	}
 	refsDir := filepath.Join(repo.CommonDir, "refs", "bisect")
@@ -234,24 +233,24 @@ func ClearBisect(ctx context.Context, dir string) error {
 	return nil
 }
 
+// clearBisectRefsAfterReadDir is an optional test hook invoked between
+// enumerating refs/bisect and removing its entries.
+var clearBisectRefsAfterReadDir func()
+
 func clearBisectRefsFast(dir string) bool {
 	repo, ok := gitrepo.Discover(dir)
 	if !ok || repo.CommonDir == "" {
 		return false
 	}
-	root, err := os.OpenRoot(repo.CommonDir)
+	if hasBisect, err := packedRefsHasBisect(repo.CommonDir); err != nil || hasBisect {
+		return false
+	}
+	commonRoot, err := os.OpenRoot(repo.CommonDir)
 	if err != nil {
 		return false
 	}
-	defer func() { _ = root.Close() }()
-	if pf, err := root.Open("packed-refs"); err == nil {
-		packed, readErr := io.ReadAll(pf)
-		_ = pf.Close()
-		if readErr == nil && bytes.Contains(packed, []byte("refs/bisect/")) {
-			return false
-		}
-	}
-	refsInfo, err := root.Lstat("refs")
+	defer func() { _ = commonRoot.Close() }()
+	refsInfo, err := commonRoot.Lstat("refs")
 	if errors.Is(err, fs.ErrNotExist) {
 		return true
 	}
@@ -259,14 +258,19 @@ func clearBisectRefsFast(dir string) bool {
 		return false
 	}
 	bisectRel := filepath.Join("refs", "bisect")
-	bisectInfo, err := root.Lstat(bisectRel)
+	bisectInfo, err := commonRoot.Lstat(bisectRel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return true
 	}
 	if err != nil || !bisectInfo.IsDir() {
 		return false
 	}
-	bisectDir, err := root.Open(bisectRel)
+	bisectRoot, err := commonRoot.OpenRoot(bisectRel)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = bisectRoot.Close() }()
+	bisectDir, err := bisectRoot.Open(".")
 	if err != nil {
 		return false
 	}
@@ -279,11 +283,14 @@ func clearBisectRefsFast(dir string) bool {
 	if err != nil {
 		return false
 	}
+	if clearBisectRefsAfterReadDir != nil {
+		clearBisectRefsAfterReadDir()
+	}
 	for _, entry := range entries {
 		if entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
 			return false
 		}
-		if err := root.Remove(filepath.Join(bisectRel, entry.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := bisectRoot.Remove(entry.Name()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return false
 		}
 	}
