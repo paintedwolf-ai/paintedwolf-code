@@ -368,8 +368,15 @@ func publishProfileAndRunnerScalars(
 	allReachable := toolNameSet(append(slices.Clone(offered), requestable...))
 	mutationCapable := toolSetMutationCapable(allReachable, runnerMutates)
 	connects := command.mutation && command.externalExec
+	bundledPythonAvail := offeredSet["command"] && host.PythonServices.Runtime
+	var bundledPythonImports []string
+	if bundledPythonAvail && host.PythonServices.PublicImports != nil {
+		bundledPythonImports = slices.Clone(host.PythonServices.PublicImports)
+	}
 
 	return firstErr(
+		PublishReaderScalar(buildPub, ReaderFactBundledPythonAvailable, bundledPythonAvail),
+		PublishReaderScalar(buildPub, ReaderFactBundledPythonPublicImports, bundledPythonImports),
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandMutation, command.mutation),
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandExternalExec, command.externalExec),
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandNetworkEgress, command.networkEgress),
