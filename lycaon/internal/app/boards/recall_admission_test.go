@@ -81,6 +81,7 @@ func TestBoardsRecallProductionAdmissionSideEffectFreeHelpAndDispatchReject(t *t
 	// tool.rejected occurrences while ordinary dispatch records exactly one.
 	rejectedEvents := 0
 	pipeline := oar.NewGuardPipeline(oar.NewRuleSet(nil), nil, nil)
+	pipeline.EnableAnchor(oar.AnchorToolRejected)
 	pipeline.SetRuleSetFor(func(context.Context, string) *oar.RuleSet {
 		rejectedEvents++
 		return oar.NewRuleSet(nil)
