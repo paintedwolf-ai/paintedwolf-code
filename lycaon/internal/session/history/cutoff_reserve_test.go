@@ -285,7 +285,9 @@ func TestConstrainedWindowsHoldAndLeaveFeasibleReserve(t *testing.T) {
 			}
 		})
 	})
+}
 
+func TestConstrainedWindowGridAnchorPreservesFeasibleReserve(t *testing.T) {
 	t.Run("grid anchor never erases feasible reserve on dense 1..40 held 29", func(t *testing.T) {
 		// Exact regression case: dense 2-row assistant/tool pairs at ordinals 1..40,
 		// held ord 29, row allocation 10, ample tokens/bytes. Floor is index 30 (ord 31)
@@ -409,7 +411,9 @@ func TestConstrainedWindowsHoldAndLeaveFeasibleReserve(t *testing.T) {
 			})
 		}
 	})
+}
 
+func TestConstrainedWindowsVariableSizesOversizedAndFinalFit(t *testing.T) {
 	t.Run("variable sizes and gapped ordinals hold while fitting", func(t *testing.T) {
 		alloc := workingSetAllocation{rows: 64, tokens: 1 << 30, bytes: 12_000}
 		var rows []api.Message
