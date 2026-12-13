@@ -99,7 +99,7 @@ func (b *snapshotBuild) invalidate() {
 		b.index.releaseActiveBytes(releaseBuild)
 	}
 	for _, sub := range subs {
-		sub.clearRetained()
+		sub.invalidateCatchup()
 	}
 	b.cancel()
 }
@@ -107,28 +107,34 @@ func (b *snapshotBuild) invalidate() {
 // ReachPreparation is one incremental selection view (target names, role,
 // exclusions) attached to a shared snapshotBuild.
 type ReachPreparation struct {
-	mu                sync.Mutex
-	build             *snapshotBuild
-	req               ReachRequest
-	normTargets       map[string]string
-	excludePath       string
-	excludeSubtree    string
-	rows              []ReachRow
-	rowsDirty         bool
-	seenRows          map[rowDedupKey]struct{}
-	seenFiles         map[string]struct{}
-	visibleDecls      map[string]int
-	analyzedFiles     int
-	skippedFiles      int
-	processedEligible int
-	skipReason        string
-	quotaExceeded     bool
-	retainedBytes     int64
-	unsubscribed      bool
+	mu                 sync.Mutex
+	build              *snapshotBuild
+	req                ReachRequest
+	normTargets        map[string]string
+	excludePath        string
+	excludeSubtree     string
+	rows               []ReachRow
+	rowsDirty          bool
+	seenRows           map[rowDedupKey]struct{}
+	seenFiles          map[string]struct{}
+	visibleDecls       map[string]int
+	analyzedFiles      int
+	skippedFiles       int
+	processedEligible  int
+	skipReason         string
+	quotaExceeded      bool
+	retainedBytes      int64
+	catchingUp         bool
+	catchupInvalidated bool
+	catchupCancel      context.CancelFunc
+	done               chan struct{}
+	unsubscribed       bool
 }
 
 // StartPreparation attaches an incremental selection view to ONE shared bounded
 // background snapshot build keyed by (ScopeID, ViewID, Revision, LanguageFamily).
+// Late subscribers catch up asynchronously under bounded background admission
+// without delaying the subscribing foreground call.
 func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest) *ReachPreparation {
 	role := req.Role
 	if role == "" {
@@ -150,6 +156,7 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 		seenRows:       make(map[rowDedupKey]struct{}),
 		seenFiles:      make(map[string]struct{}),
 		visibleDecls:   make(map[string]int),
+		done:           make(chan struct{}),
 	}
 
 	idx.mu.Lock()
@@ -159,16 +166,19 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 		build.mu.Lock()
 		if !build.closed && !build.invalidated && build.epoch == epoch {
 			sub.build = build
-			// Catch up the late subscriber over already-completed files using
-			// cached captures (or re-parse if evicted from the bounded LRU).
 			prior := append([]completedBuildFile(nil), build.completed...)
+			if len(prior) > 0 {
+				sub.catchingUp = true
+			}
 			build.subscribers[sub] = struct{}{}
 			build.mu.Unlock()
 			idx.mu.Unlock()
-			for _, cf := range prior {
-				outcome := idx.replayCompletedFile(ctx, build, cf)
-				sub.applyOutcome(outcome)
-			}
+
+			catchupCtx, catchupCancel := context.WithCancel(context.WithoutCancel(ctx))
+			sub.mu.Lock()
+			sub.catchupCancel = catchupCancel
+			sub.mu.Unlock()
+			go idx.runLateSubscriberCatchup(catchupCtx, build, sub, prior)
 			return sub
 		}
 		build.mu.Unlock()
@@ -177,6 +187,7 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 	buildCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	manifestCopy := req.Manifest
 	manifestCopy.Files = append([]PinnedFile(nil), req.Manifest.Files...)
+	manifestBytes := manifestRetainedBytes(manifestCopy)
 
 	build = &snapshotBuild{
 		key:          key,
@@ -199,19 +210,134 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 	idx.backgroundBuilds.Add(1)
 	idx.mu.Unlock()
 
+	go func() {
+		<-build.done
+		close(sub.done)
+	}()
+
+	if !idx.reserveActiveBytes(manifestBytes) {
+		build.mu.Lock()
+		build.partialWhy = "quota_cap"
+		build.finished = true
+		build.notifyLocked()
+		build.mu.Unlock()
+		close(build.done)
+		cancel()
+		return sub
+	}
+	build.mu.Lock()
+	build.retainedBytes += manifestBytes
+	build.mu.Unlock()
+
 	go idx.runSnapshotBuild(buildCtx, build)
 	return sub
 }
 
-func (idx *CaptureIndex) replayCompletedFile(ctx context.Context, build *snapshotBuild, cf completedBuildFile) snapshotFileOutcome {
-	if cf.skipped {
-		return snapshotFileOutcome{
-			file: cf.file, rel: cf.rel, lang: cf.lang, contentID: cf.contentID,
-			skipped: true, skipWhy: cf.skipWhy,
+func (idx *CaptureIndex) runLateSubscriberCatchup(
+	ctx context.Context,
+	build *snapshotBuild,
+	sub *ReachPreparation,
+	prior []completedBuildFile,
+) {
+	defer close(sub.done)
+	if len(prior) > 0 {
+		lane := build.scopeID
+		if lane == "" {
+			lane = "navigation"
 		}
+		release, err := idx.broker.Acquire(ctx, backgroundwork.Request{
+			Key:       "nav-catchup:" + build.key,
+			Lane:      lane,
+			Priority:  backgroundwork.PriorityProactive,
+			Resources: []backgroundwork.Resource{backgroundwork.ResourceCPU, backgroundwork.ResourceIO},
+		})
+		if err != nil {
+			sub.finishCatchup(false, true)
+			return
+		}
+		for _, cf := range prior {
+			if ctx.Err() != nil || idx.scopeEpoch(build.scopeID) != build.epoch {
+				release()
+				sub.finishCatchup(idx.scopeEpoch(build.scopeID) != build.epoch, ctx.Err() != nil)
+				return
+			}
+			var outcome snapshotFileOutcome
+			if cf.skipped {
+				outcome = snapshotFileOutcome{
+					file: cf.file, rel: cf.rel, lang: cf.lang, contentID: cf.contentID,
+					skipped: true, skipWhy: cf.skipWhy,
+				}
+			} else {
+				var fenced, canceled bool
+				outcome, fenced, canceled = idx.analyzeSnapshotItem(ctx, build, cf.file, cf.rel, cf.lang, build.maxFileBytes, build.analyzer)
+				if fenced || canceled {
+					release()
+					sub.finishCatchup(fenced, canceled)
+					return
+				}
+			}
+			sub.applyOutcome(outcome)
+			build.mu.Lock()
+			build.notifyLocked()
+			build.mu.Unlock()
+		}
+		release()
+		sub.finishCatchup(false, false)
 	}
-	outcome, _, _ := idx.analyzeSnapshotItem(ctx, build, cf.file, cf.rel, cf.lang, build.maxFileBytes, build.analyzer)
-	return outcome
+	select {
+	case <-build.done:
+	case <-ctx.Done():
+	}
+}
+
+func (p *ReachPreparation) finishCatchup(fenced, canceled bool) {
+	p.mu.Lock()
+	p.catchingUp = false
+	var release int64
+	if fenced {
+		p.catchupInvalidated = true
+		p.skipReason = "scope_invalidated"
+		release = p.retainedBytes
+		p.retainedBytes = 0
+		p.rows = nil
+		p.seenRows = nil
+		p.seenFiles = nil
+		p.visibleDecls = nil
+	} else if canceled && p.skipReason == "" {
+		p.skipReason = "canceled"
+	}
+	b := p.build
+	p.mu.Unlock()
+	if b != nil && b.index != nil && release > 0 {
+		b.index.releaseActiveBytes(release)
+	}
+	if b != nil {
+		b.mu.Lock()
+		b.notifyLocked()
+		b.mu.Unlock()
+	}
+}
+
+func (p *ReachPreparation) invalidateCatchup() {
+	p.mu.Lock()
+	p.catchupInvalidated = true
+	p.catchingUp = false
+	p.skipReason = "scope_invalidated"
+	cancel := p.catchupCancel
+	release := p.retainedBytes
+	p.retainedBytes = 0
+	p.rows = nil
+	p.seenRows = nil
+	p.seenFiles = nil
+	p.visibleDecls = nil
+	b := p.build
+	p.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if b != nil && b.index != nil && release > 0 {
+		b.index.releaseActiveBytes(release)
+	}
 }
 
 func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBuild) {
@@ -315,7 +441,6 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 		}
 		build.mu.Unlock()
 
-		// Incrementally update every attached subscriber in O(matches in this file).
 		for _, sub := range subs {
 			sub.applyOutcome(outcome)
 		}
@@ -421,7 +546,7 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 func (p *ReachPreparation) applyOutcome(o snapshotFileOutcome) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.unsubscribed {
+	if p.unsubscribed || p.catchupInvalidated {
 		return
 	}
 	if isExcludedFile(o.file.RootID, o.rel, p.req.ExcludeRootID, p.excludePath, p.excludeSubtree) {
@@ -550,23 +675,9 @@ func (p *ReachPreparation) applyOutcome(o snapshotFileOutcome) {
 	}
 }
 
-func (p *ReachPreparation) clearRetained() {
-	p.mu.Lock()
-	release := p.retainedBytes
-	p.retainedBytes = 0
-	p.rows = nil
-	p.seenRows = nil
-	p.seenFiles = nil
-	p.visibleDecls = nil
-	b := p.build
-	p.mu.Unlock()
-	if b != nil && b.index != nil && release > 0 {
-		b.index.releaseActiveBytes(release)
-	}
-}
-
 // Snapshot returns the current atomic generation projected for this subscriber
-// without rescanning previously processed files.
+// without rescanning previously processed files. A late subscriber stays
+// partial until its own asynchronous catch-up finishes.
 func (p *ReachPreparation) Snapshot() ReachResult {
 	b := p.build
 	b.mu.Lock()
@@ -574,11 +685,35 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 	invalidated := b.invalidated
 	finished := b.finished
 	excludedFam := b.excludedFam
-	eligibleTot := b.eligibleTot
-	completedLen := len(b.completed)
 	partialWhy := b.partialWhy
 	enumerated := b.manifest.Enumerated
 	b.mu.Unlock()
+
+	p.mu.Lock()
+	subInvalidated := p.catchupInvalidated
+	catchingUp := p.catchingUp
+	if p.rowsDirty {
+		sortReachRows(p.rows)
+		p.rowsDirty = false
+	}
+	var rowsCopy []ReachRow
+	if len(p.rows) > 0 {
+		rowsCopy = append([]ReachRow(nil), p.rows...)
+	}
+	distinctFiles := len(p.seenFiles)
+	distinctSites := len(p.rows)
+	analyzedFiles := p.analyzedFiles
+	skippedFiles := p.skippedFiles
+	processedEligible := p.processedEligible
+	skipReason := partialWhy
+	if skipReason == "" {
+		skipReason = p.skipReason
+	}
+	visibleCopy := make(map[string]int, len(p.visibleDecls))
+	for k, v := range p.visibleDecls {
+		visibleCopy[k] = v
+	}
+	p.mu.Unlock()
 
 	res := ReachResult{
 		Generation: gen,
@@ -598,7 +733,7 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 		},
 	}
 
-	if invalidated {
+	if invalidated || subInvalidated {
 		res.Coverage.PartialReason = "scope_invalidated"
 		return res
 	}
@@ -613,46 +748,32 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 		return res
 	}
 
-	p.mu.Lock()
-	if p.rowsDirty {
-		sortReachRows(p.rows)
-		p.rowsDirty = false
-	}
-	if len(p.rows) > 0 {
-		res.Rows = append([]ReachRow(nil), p.rows...)
-	}
-	res.DistinctFiles = len(p.seenFiles)
-	res.DistinctSites = len(p.rows)
-	res.Coverage.AnalyzedFiles = p.analyzedFiles
-	res.Coverage.SkippedFiles = p.skippedFiles
-	processedEligible := p.processedEligible
-	skipReason := partialWhy
-	if skipReason == "" {
-		skipReason = p.skipReason
-	}
-	visibleCopy := make(map[string]int, len(p.visibleDecls))
-	for k, v := range p.visibleDecls {
-		visibleCopy[k] = v
-	}
-	p.mu.Unlock()
-
+	res.Rows = rowsCopy
+	res.DistinctFiles = distinctFiles
+	res.DistinctSites = distinctSites
+	res.Coverage.AnalyzedFiles = analyzedFiles
+	res.Coverage.SkippedFiles = skippedFiles
 	res.Ambiguity = computeAmbiguity(visibleCopy, p.normTargets)
 
 	if enumerated {
-		remaining := 0
-		if !finished && completedLen < eligibleTot {
-			remaining = countRemainingEligible(b.manifest.Files, b.family, p.req.ExcludeRootID, p.excludePath, p.excludeSubtree) - processedEligible
-			if remaining < 0 {
-				remaining = 0
-			}
+		totalForSub := countRemainingEligible(b.manifest.Files, b.family, p.req.ExcludeRootID, p.excludePath, p.excludeSubtree)
+		remaining := totalForSub - processedEligible
+		if remaining < 0 {
+			remaining = 0
 		}
-		res.Coverage.EligibleFiles = processedEligible + remaining
-		res.Coverage.PendingFiles = remaining
+		if finished && !catchingUp && skipReason != "" && skipReason != "indexing" {
+			// Terminal partial build (e.g. quota_cap or canceled).
+			res.Coverage.EligibleFiles = totalForSub
+			res.Coverage.PendingFiles = remaining
+		} else {
+			res.Coverage.EligibleFiles = totalForSub
+			res.Coverage.PendingFiles = remaining
+		}
 	} else {
 		res.Coverage.EligibleFiles = processedEligible
 	}
 
-	complete := finished && enumerated && res.Coverage.PendingFiles == 0 && res.Coverage.SkippedFiles == 0 && skipReason == ""
+	complete := finished && !catchingUp && enumerated && res.Coverage.PendingFiles == 0 && res.Coverage.SkippedFiles == 0 && skipReason == ""
 	res.Coverage.Complete = complete
 	if complete {
 		res.Coverage.State = "complete"
@@ -665,12 +786,16 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 }
 
 // WaitGeneration blocks until the shared build advances past afterGen,
-// finishes, or ctx is canceled.
+// finishes (including this subscriber's catch-up), or ctx is canceled.
 func (p *ReachPreparation) WaitGeneration(ctx context.Context, afterGen uint64) (ReachResult, bool) {
 	b := p.build
 	for {
 		b.mu.Lock()
-		if b.generation > afterGen || b.finished || b.invalidated {
+		p.mu.Lock()
+		subDone := !p.catchingUp
+		subInv := p.catchupInvalidated
+		p.mu.Unlock()
+		if b.generation > afterGen || (b.finished && subDone) || b.invalidated || subInv {
 			b.mu.Unlock()
 			return p.Snapshot(), true
 		}
@@ -685,12 +810,13 @@ func (p *ReachPreparation) WaitGeneration(ctx context.Context, afterGen uint64) 
 	}
 }
 
-// Done closes when the shared snapshot build finishes or is canceled.
-func (p *ReachPreparation) Done() <-chan struct{} { return p.build.done }
+// Done closes when both the shared snapshot build and this subscriber's
+// asynchronous catch-up finish or are canceled.
+func (p *ReachPreparation) Done() <-chan struct{} { return p.done }
 
 // Unsubscribe detaches this selection view from the shared snapshot build,
-// releases its retained bytes immediately, and cancels the build once no
-// subscribers remain.
+// cancels any in-flight catch-up, releases its retained bytes immediately, and
+// cancels the shared build once no subscribers remain.
 func (p *ReachPreparation) Unsubscribe() {
 	p.mu.Lock()
 	if p.unsubscribed {
@@ -698,6 +824,8 @@ func (p *ReachPreparation) Unsubscribe() {
 		return
 	}
 	p.unsubscribed = true
+	p.catchingUp = false
+	cancelCatchup := p.catchupCancel
 	releaseSub := p.retainedBytes
 	p.retainedBytes = 0
 	p.rows = nil
@@ -707,6 +835,9 @@ func (p *ReachPreparation) Unsubscribe() {
 	b := p.build
 	p.mu.Unlock()
 
+	if cancelCatchup != nil {
+		cancelCatchup()
+	}
 	if b != nil && b.index != nil && releaseSub > 0 {
 		b.index.releaseActiveBytes(releaseSub)
 	}
@@ -739,6 +870,14 @@ func (p *ReachPreparation) Unsubscribe() {
 			b.index.mu.Unlock()
 		}
 	}
+}
+
+func manifestRetainedBytes(m CaptureManifest) int64 {
+	size := int64(128 + len(m.ScopeID) + len(m.ViewID) + len(m.IncompleteReason))
+	for _, f := range m.Files {
+		size += int64(96 + len(f.RootID) + len(f.RootPath) + len(f.Path) + len(f.Language) + len(f.ContentDigest) + len(f.OverlayBytes))
+	}
+	return size
 }
 
 func reachRowBytes(row ReachRow) int64 {

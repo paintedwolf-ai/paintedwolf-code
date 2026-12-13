@@ -499,9 +499,9 @@ func TestActiveBuildRetentionBudgetAndRelease(t *testing.T) {
 		files = append(files, pinDiskFile(t, "r1", root, rel))
 	}
 
-	// Small byte budget: enough for bounded progress, must never exceed budget,
-	// and must report truthful partial status (quota_cap) when exhausted.
-	const tightBudget int64 = 4096
+	// Small byte budget: enough for manifest + bounded progress, must never
+	// exceed budget, and must report truthful partial status (quota_cap) when exhausted.
+	const tightBudget int64 = 12 * 1024
 	idx := sourcecatalog.NewCaptureIndex(nil, nil, 64, tightBudget)
 	manifest := sourcecatalog.CaptureManifest{
 		ScopeID: "budget-scope", ViewID: "v1", Revision: 1, Enumerated: true, Files: files,
@@ -556,6 +556,117 @@ doneWait:
 	}
 	if afterStats.Bytes >= peakStats.Bytes {
 		t.Fatalf("expected total retained bytes to drop after release: peak=%d after=%d", peakStats.Bytes, afterStats.Bytes)
+	}
+}
+
+func TestLateSubscriberAsyncCatchUpEvictionAndRevocation(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, "a.go", "package p\nfunc CallA() { TargetLate() }\n")
+	writeTestFile(t, root, "b.go", "package p\nfunc CallB() { TargetOther() }\n")
+
+	// Tiny LRU entry limit (maxEntries=1) guarantees a.go is evicted once b.go is parsed.
+	idx := sourcecatalog.NewCaptureIndex(nil, nil, 1, 1<<20)
+
+	var aParses atomic.Int64
+	catchupBlocked := make(chan struct{})
+	releaseCatchup := make(chan struct{})
+	gatedAnalyzer := func(ctx context.Context, path string, src []byte) (sourcecatalog.FileCapture, error) {
+		if path == "a.go" {
+			if aParses.Add(1) == 2 {
+				close(catchupBlocked)
+				select {
+				case <-releaseCatchup:
+				case <-ctx.Done():
+					return sourcecatalog.FileCapture{}, ctx.Err()
+				}
+			}
+		}
+		return outlineCaptureAnalyzer(ctx, path, src)
+	}
+
+	manifest := sourcecatalog.CaptureManifest{
+		ScopeID: "late-scope", ViewID: "v1", Revision: 1, Enumerated: true,
+		Files: []sourcecatalog.PinnedFile{
+			pinDiskFile(t, "r1", root, "a.go"),
+			pinDiskFile(t, "r1", root, "b.go"),
+		},
+	}
+
+	// First subscriber runs the shared build to completion (a.go gets evicted by b.go).
+	sub1 := idx.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: manifest, Language: "go", TargetNames: []string{"TargetOther"}, Analyzer: gatedAnalyzer,
+	})
+	defer sub1.Unsubscribe()
+	<-sub1.Done()
+	if !sub1.Snapshot().Coverage.Complete {
+		t.Fatalf("sub1 expected complete, got %+v", sub1.Snapshot().Coverage)
+	}
+
+	// Late subscriber attaches AFTER sub1's build finished; foreground StartPreparation
+	// must return immediately without blocking on evicted a.go re-parse.
+	start := time.Now()
+	subLate := idx.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: manifest, Language: "go", TargetNames: []string{"TargetLate"}, Analyzer: gatedAnalyzer,
+	})
+	defer subLate.Unsubscribe()
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("StartPreparation blocked foreground call for %s", elapsed)
+	}
+
+	select {
+	case <-catchupBlocked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for async catch-up to re-parse evicted a.go")
+	}
+
+	// While catch-up is blocked, subLate MUST remain partial even though shared build is finished.
+	partialSnap := subLate.Snapshot()
+	if partialSnap.Coverage.Complete || partialSnap.Coverage.State != "partial" || partialSnap.Coverage.PendingFiles == 0 {
+		t.Fatalf("late subscriber must remain partial during catch-up: %+v", partialSnap.Coverage)
+	}
+
+	// Release catch-up and verify truthful transition from partial -> complete.
+	close(releaseCatchup)
+	<-subLate.Done()
+	finalSnap := subLate.Snapshot()
+	if !finalSnap.Coverage.Complete || finalSnap.DistinctSites != 1 || finalSnap.Rows[0].Path != "a.go" {
+		t.Fatalf("late subscriber final = %+v (rows=%+v), want complete with a.go match", finalSnap.Coverage, finalSnap.Rows)
+	}
+
+	// Revocation during blocked late catch-up fences and stops immediately.
+	idx2 := sourcecatalog.NewCaptureIndex(nil, nil, 1, 1<<20)
+	var aParses2 atomic.Int64
+	revBlocked := make(chan struct{})
+	revRelease := make(chan struct{})
+	revAnalyzer := func(ctx context.Context, path string, src []byte) (sourcecatalog.FileCapture, error) {
+		if path == "a.go" && aParses2.Add(1) == 2 {
+			close(revBlocked)
+			<-revRelease
+			return outlineCaptureAnalyzer(context.Background(), path, src)
+		}
+		return outlineCaptureAnalyzer(ctx, path, src)
+	}
+	subRev1 := idx2.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: manifest, Language: "go", TargetNames: []string{"TargetOther"}, Analyzer: revAnalyzer,
+	})
+	defer subRev1.Unsubscribe()
+	<-subRev1.Done()
+
+	subRevLate := idx2.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: manifest, Language: "go", TargetNames: []string{"TargetLate"}, Analyzer: revAnalyzer,
+	})
+	defer subRevLate.Unsubscribe()
+	select {
+	case <-revBlocked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for revocable late catch-up")
+	}
+	idx2.InvalidateScope("late-scope")
+	close(revRelease)
+	<-subRevLate.Done()
+	revSnap := subRevLate.Snapshot()
+	if revSnap.Coverage.Complete || revSnap.Coverage.PartialReason != "scope_invalidated" || len(revSnap.Rows) != 0 {
+		t.Fatalf("revoked late catch-up leaked data: %+v", revSnap)
 	}
 }
 
