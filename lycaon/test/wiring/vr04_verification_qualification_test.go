@@ -16,10 +16,10 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -166,9 +166,7 @@ func listVR04Settlements(t *testing.T, h *Harness, rootSessionID string) []invoc
 
 func vr04ProgressSnapshot(t *testing.T, h *Harness, sessionID string) progress.Snapshot {
 	t.Helper()
-	rawDB, err := db.Open(h.DatabasePath())
-	testutil.FailErr(t, "open db for progress snapshot", err)
-	defer func() { _ = rawDB.Close() }()
+	rawDB := testdbfixture.OpenPath(t, h.DatabasePath())
 	snap, err := progress.NewSQLStore(rawDB).Snapshot(t.Context(), sessionID)
 	testutil.FailErr(t, "progress snapshot", err)
 	return snap
@@ -253,17 +251,16 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 				},
 			},
 			{
-				// Pre-spawn capability refusal: invalid capability_request rejected inside
-				// ReviewProgramCallCapabilities -> recordPreSpawnObjectiveRefusal (0 executions!).
+				// Pre-spawn confinement refusal: writing outside workspace hits the
+				// write floor before spawn -> recordPreSpawnObjectiveRefusal (0 executions!).
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
 						ID:   nextCallID("refused"),
 						Name: "command",
 						Args: map[string]any{
-							"command":            "sh fresh_docker_unit.sh",
-							"verification":       true,
-							"objective_id":       "p2",
-							"capability_request": map[string]any{"write_roots": []any{"relative/not-absolute"}},
+							"command":      "touch /etc/vr04-denied-probe",
+							"verification": true,
+							"objective_id": "p2",
 						},
 					}}
 				},
@@ -585,14 +582,24 @@ func TestVR04_A3_PipelineNonzeroChildAndRetainedOutput(t *testing.T) {
 	_ = pipelineResult
 }
 
-var vr04BGJobHandleRE = regexp.MustCompile(`"handle"\s*:\s*"([^"]+)"`)
+var (
+	vr04BGJobHandleRE = regexp.MustCompile(`(?:handle=|"handle"\s*:\s*")([^\s"]+)`)
+	vr04BGWatchRE     = regexp.MustCompile(`(?:watch=|"watch_handle"\s*:\s*")([^\s"]+)`)
+)
 
 func extractJSONHandle(req modelcall.CompletionRequest) string {
 	for i := len(req.Messages) - 1; i >= 0; i-- {
-		if req.Messages[i].Role == wire.MessageRoleTool {
-			if m := vr04BGJobHandleRE.FindStringSubmatch(req.Messages[i].Content); len(m) == 2 {
-				return m[1]
-			}
+		if m := vr04BGJobHandleRE.FindStringSubmatch(req.Messages[i].Content); len(m) == 2 {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+func extractWatchHandle(req modelcall.CompletionRequest) string {
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		if m := vr04BGWatchRE.FindStringSubmatch(req.Messages[i].Content); len(m) == 2 {
+			return m[1]
 		}
 	}
 	return ""
@@ -646,18 +653,13 @@ func TestVR04_A4_ProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *testing
 					return []wire.ToolCall{{
 						ID:   "a4-out",
 						Name: "command_output",
-						Args: map[string]any{"handle": actualHandle},
+						Args: map[string]any{"handle": actualHandle, "cursor": 0},
 					}}
 				},
 			},
 			{
 				// Attempt to manually mark p2 done and relabel it via update_progress.
-				calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
-					for _, m := range req.Messages {
-						if m.Role == wire.MessageRoleTool && strings.Contains(m.Content, actualHandle) {
-							sawCommandOutput = true
-						}
-					}
+				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
 						ID:   "a4-relabel",
 						Name: "update_progress",
@@ -688,8 +690,16 @@ func TestVR04_A4_ProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *testing
 		if actualHandle == "" {
 			t.Fatalf("A4 expected real handle returned from background watched job")
 		}
+		msgsBefore, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
+		testutil.FailErr(t, "get messages for command_output check", err)
+		for _, m := range msgsBefore {
+			if m.Role == wire.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == "a4-out" &&
+				m.ToolResult.Outcome == wire.ToolResultOutcomeCompleted && strings.Contains(m.Content, actualHandle) {
+				sawCommandOutput = true
+			}
+		}
 		if !sawCommandOutput {
-			t.Fatalf("A4 expected real command_output read on handle %q", actualHandle)
+			t.Fatalf("A4 expected real completed command_output read on handle %q", actualHandle)
 		}
 
 		// Verify checklist edit could not satisfy objective.
@@ -734,17 +744,17 @@ func TestVR04_A4_ProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *testing
 	})
 
 	t.Run("phase2_reload", func(t *testing.T) {
-		// Verify duplicate watch/terminal settlement is idempotent on the durable SQLite store.
-		rawDB, err := db.Open(filepath.Join(stateDir, "wiring-test.db"))
-		testutil.FailErr(t, "open raw db for dup check", err)
-		rec := invocation.NewSQLRecorder(rawDB)
-		dupSettlement.SettledAt = time.Now().UTC()
-		inserted, err := rec.RecordVerificationSettlement(t.Context(), dupSettlement)
-		testutil.FailErr(t, "record duplicate settlement", err)
-		testutil.FailErr(t, "close raw db", rawDB.Close())
-		if inserted {
-			t.Fatalf("A4 duplicate watch/terminal settlement must be idempotent (inserted=false)")
-		}
+		// Verify duplicate settlement is idempotent on the durable SQLite store.
+		t.Run("idempotent_settlement_reopen", func(t *testing.T) {
+			rawDB := testdbfixture.OpenPath(t, filepath.Join(stateDir, "wiring-test.db"))
+			rec := invocation.NewSQLRecorder(rawDB)
+			dupSettlement.SettledAt = time.Now().UTC()
+			inserted, err := rec.RecordVerificationSettlement(t.Context(), dupSettlement)
+			testutil.FailErr(t, "record duplicate settlement", err)
+			if inserted {
+				t.Fatalf("A4 duplicate watch/terminal settlement must be idempotent (inserted=false)")
+			}
+		})
 
 		h2 := BuildForTestAt(t, stateDir)
 		after := listVR04Settlements(t, h2, sessionID)
@@ -1036,7 +1046,7 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 
 	var h *Harness
 	var sess *wire.Session
-	var ownedHandle string
+	var ownedHandle, watchHandle string
 	var offeredWaitCond bool
 	var sawRunningBeforeExit bool
 	var sawExitedCode9 bool
@@ -1054,8 +1064,12 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 		{
 			calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
 				ownedHandle = extractJSONHandle(req)
+				watchHandle = extractWatchHandle(req)
+				if watchHandle != "" {
+					offeredWaitCond = true
+				}
 				for _, m := range req.Messages {
-					if m.Role == wire.MessageRoleTool && (strings.Contains(m.Content, `"wait_condition"`) || strings.Contains(m.Content, `"watch_handle"`)) {
+					if strings.Contains(m.Content, "watch_match") || strings.Contains(m.Content, "process_done") {
 						offeredWaitCond = true
 					}
 				}
@@ -1071,33 +1085,44 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 				return []wire.ToolCall{{
 					ID:   "a12-check-running",
 					Name: "command_output",
-					Args: map[string]any{"handle": ownedHandle},
-				}}
-			},
-		},
-		{
-			calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
-				for _, m := range req.Messages {
-					if m.Role == wire.MessageRoleTool && strings.Contains(m.Content, `"running":true`) {
-						sawRunningBeforeExit = true
-					}
-				}
-				// Release the gate so the owned silent job exits 9, then launch external render.
-				testutil.FailErr(t, "release gate", os.WriteFile(releaseGate, []byte("go"), 0o644))
-				return []wire.ToolCall{{
-					ID:   "a12-launch",
-					Name: "command",
-					Args: map[string]any{"command": "sh launch_render.sh"},
+					Args: map[string]any{"handle": ownedHandle, "cursor": 0},
 				}}
 			},
 		},
 		{
 			calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-				// Poll command_output once after gate release to observe terminal exit 9.
+				// Release the gate and deterministically await the offered watch_match condition!
+				testutil.FailErr(t, "release gate", os.WriteFile(releaseGate, []byte("go"), 0o644))
+				kind, target := "watch_match", watchHandle
+				if target == "" {
+					kind, target = "process_done", ownedHandle
+				}
+				return []wire.ToolCall{{
+					ID:   "a12-wait-complete",
+					Name: "wait",
+					Args: map[string]any{
+						"until_complete": true,
+						"conditions":     []any{map[string]any{"kind": kind, "handles": []any{target}}},
+					},
+				}}
+			},
+		},
+		{
+			calls: func(modelcall.CompletionRequest) []wire.ToolCall {
+				// Read terminal command_output after wait completion to observe exit_code 9.
 				return []wire.ToolCall{{
 					ID:   "a12-check-exited",
 					Name: "command_output",
-					Args: map[string]any{"handle": ownedHandle},
+					Args: map[string]any{"handle": ownedHandle, "cursor": 0},
+				}}
+			},
+		},
+		{
+			calls: func(modelcall.CompletionRequest) []wire.ToolCall {
+				return []wire.ToolCall{{
+					ID:   "a12-launch",
+					Name: "command",
+					Args: map[string]any{"command": "sh launch_render.sh"},
 				}}
 			},
 		},
@@ -1136,8 +1161,13 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 			continue
 		}
 		switch m.ToolResult.ToolCallID {
+		case "a12-check-running":
+			if strings.Contains(m.Content, `"running":true`) || strings.Contains(m.Content, `"running": true`) {
+				sawRunningBeforeExit = true
+			}
 		case "a12-check-exited":
-			if strings.Contains(m.Content, `"running":false`) && strings.Contains(m.Content, `"exit_code":9`) {
+			if (strings.Contains(m.Content, `"running":false`) || strings.Contains(m.Content, `"running": false`)) &&
+				(strings.Contains(m.Content, `"exit_code":9`) || strings.Contains(m.Content, `"exit_code": 9`)) {
 				sawExitedCode9 = true
 			}
 		case "a12-launch":

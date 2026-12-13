@@ -12,12 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -281,7 +282,13 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 
 			_, err = h2.Sessions.Manager.Submissions.HostTurnWithAdmission(
 				t.Context(), sessionID, store.PromptSubmissionOriginGroundingRetry,
-				promptinput.Input{Text: surface.HostLoopWakeSentinel}, nil,
+				promptinput.Input{
+					Text: surface.HostLoopWakeSentinel,
+					HostSignal: &promptinput.HostSignal{
+						Kind: wire.MessageKindHostLoopWake,
+						ID:   string(anchor.LoopWake),
+					},
+				}, nil,
 			)
 			testutil.FailErr(t, "HostTurn same intent for pending repair", err)
 
@@ -308,11 +315,11 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 		})
 
 		// Evict ALL live evidence records directly from closed SQLite before Boot 3!
-		rawDB, err := db.Open(filepath.Join(stateDir, "wiring-test.db"))
-		testutil.FailErr(t, "open sqlite for eviction", err)
-		_, err = rawDB.ExecContext(t.Context(), `DELETE FROM evidence_records WHERE session_id = ?`, sessionID)
-		testutil.FailErr(t, "evict evidence_records", err)
-		testutil.FailErr(t, "close sqlite after eviction", rawDB.Close())
+		t.Run("evict_evidence_records_before_boot3", func(t *testing.T) {
+			rawDB := testdbfixture.OpenPath(t, filepath.Join(stateDir, "wiring-test.db"))
+			_, err := rawDB.ExecContext(t.Context(), `DELETE FROM evidence_records WHERE session_id = ?`, sessionID)
+			testutil.FailErr(t, "evict evidence_records", err)
+		})
 
 		// Boot 3: Reopen SQLite AFTER evidence eviction, reconstruct coordinator, and
 		// ACTUALLY replay the ACCEPTED same-intent [repair-note: <token>] via LoopWake!
@@ -334,7 +341,13 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 
 			_, err := h3.Sessions.Manager.Submissions.HostTurnWithAdmission(
 				t.Context(), sessionID, store.PromptSubmissionOriginGroundingRetry,
-				promptinput.Input{Text: surface.HostLoopWakeSentinel}, nil,
+				promptinput.Input{
+					Text: surface.HostLoopWakeSentinel,
+					HostSignal: &promptinput.HostSignal{
+						Kind: wire.MessageKindHostLoopWake,
+						ID:   string(anchor.LoopWake),
+					},
+				}, nil,
 			)
 			testutil.FailErr(t, "HostTurn same intent for accepted duplicate replay after eviction", err)
 
@@ -633,17 +646,9 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 		watcherDone := make(chan struct{})
 		var watcherStarted atomic.Bool
 
-		vr04WatchRE := regexp.MustCompile(`"watch_handle"\s*:\s*"([^"]+)"`)
 		extractWaitTarget := func(req modelcall.CompletionRequest) {
 			bgHandle = extractJSONHandle(req)
-			for i := len(req.Messages) - 1; i >= 0; i-- {
-				if req.Messages[i].Role == wire.MessageRoleTool {
-					if m := vr04WatchRE.FindStringSubmatch(req.Messages[i].Content); len(m) == 2 {
-						watchHandle = m[1]
-						break
-					}
-				}
-			}
+			watchHandle = extractWatchHandle(req)
 			if watchHandle != "" {
 				waitKind, waitTarget = "watch_match", watchHandle
 			} else {
