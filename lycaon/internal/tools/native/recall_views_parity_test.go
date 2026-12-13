@@ -70,7 +70,7 @@ func TestRecallRecordViewsSideBySideParityAndCanonicalNextRequests(t *testing.T)
 
 	// All 5 operations are Callable on this turn.
 	offered := []string{"recall", "held_result", "source_history", "worker_history", "read_findings", "read_review"}
-	plan := toolsurface.NewPlan(offered, nil)
+	plan := toolsurface.Compile(offered, nil)
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
@@ -300,7 +300,7 @@ func TestTurnReachRecordAuthorizerRequiresCallableAndHonorsDenies(t *testing.T) 
 	testutil.FailErr(t, "register recall", RegisterRecallTool(reg, svc))
 
 	// Deferred-but-Loadable (request_tools offered) is NOT admitted as Callable.
-	loadablePlan := toolsurface.NewPlan([]string{"recall", "request_tools"}, []string{"worker_history", "read_findings"})
+	loadablePlan := toolsurface.Compile([]string{"recall", "request_tools"}, []string{"worker_history", "read_findings"})
 	loadableCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
