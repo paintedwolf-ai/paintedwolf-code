@@ -119,54 +119,103 @@ func buildHostBindingRegistrations(
 }
 
 func engineIdentityRegistrations(env *oarcore.Environment) []BindingRegistration {
-	engineFacts := []struct {
-		name   string
-		kind   FactSourceKind
-		symbol string
-		cap    CapturePoint
-	}{
-		{"fire_count", SourceEngineCounter, "github.com/lycaon/lycaon/internal/oar.CounterStore", CaptureEngineCounter},
-		{"breaker_count", SourceEngineCounter, "github.com/lycaon/lycaon/internal/oar.CounterStore", CaptureEngineCounter},
-		{"same_code_reject_run", SourceEngineCounter, "github.com/lycaon/lycaon/internal/oar.CounterStore", CaptureEngineCounter},
-		{"same_call_run", SourceEngineCounter, "github.com/lycaon/lycaon/internal/oar.CounterStore", CaptureEngineCounter},
-		{"paintedwolf.anchor", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.publishOccurrenceAnchor", CaptureOccurrence},
-		{"paintedwolf.rejection_code", SourceTypedEvent, "github.com/lycaon/lycaon/internal/toolfeedback.ApplyToolRejectObservations", CaptureOccurrence},
-		{"paintedwolf.session_role", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.GuardContext", CaptureOccurrence},
-		{"paintedwolf.tool_profile", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.GuardContext", CaptureOccurrence},
-		{"paintedwolf.session_posture", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.GuardContext", CaptureOccurrence},
-		{"paintedwolf.principal", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.GuardContext", CaptureOccurrence},
-		{"paintedwolf.principal_roles", SourceTypedEvent, "github.com/lycaon/lycaon/internal/oar.GuardContext", CaptureOccurrence},
-		{"paintedwolf.credential_decisions", SourceEngineCounter, "github.com/lycaon/lycaon/internal/oar.CounterStore", CaptureEngineCounter},
+	allAnchors := FactApplicability{AllApplicableAnchors: true}
+	counterSrc := FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.CounterStore", Kind: SourceEngineCounter}
+	anchorSrc := FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.publishOccurrenceAnchor", Kind: SourceTypedEvent}
+	rejectSrc := FactSource{Symbol: "github.com/lycaon/lycaon/internal/toolfeedback.ApplyToolRejectObservations", Kind: SourceTypedEvent}
+	guardSrc := FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.GuardContext", Kind: SourceTypedEvent}
+
+	candidates := []BindingRegistration{
+		ScalarBinding(NewFactKey[int64]("fire_count", oarcore.TypeInt), counterSrc, allAnchors, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[int64]("breaker_count", oarcore.TypeInt), counterSrc, allAnchors, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[int64]("same_code_reject_run", oarcore.TypeInt), counterSrc, allAnchors, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[int64]("same_call_run", oarcore.TypeInt), counterSrc, allAnchors, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[string]("paintedwolf.anchor", oarcore.TypeString), anchorSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[string]("paintedwolf.rejection_code", oarcore.TypeString), rejectSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[string]("paintedwolf.session_role", oarcore.TypeString), guardSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[string]("paintedwolf.tool_profile", oarcore.TypeString), guardSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[string]("paintedwolf.session_posture", oarcore.TypeString), guardSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[string]("paintedwolf.principal", oarcore.TypeString), guardSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[[]string]("paintedwolf.principal_roles", oarcore.TypeListString), guardSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
+		ScalarBinding(NewFactKey[int64]("paintedwolf.credential_decisions", oarcore.TypeInt), counterSrc, allAnchors, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
 	}
-	out := make([]BindingRegistration, 0, len(engineFacts))
-	for _, item := range engineFacts {
-		decl, ok := env.Facts[item.name]
-		if !ok {
+	out := make([]BindingRegistration, 0, len(candidates))
+	for _, reg := range candidates {
+		if _, ok := env.Facts[reg.Name]; !ok {
 			continue
 		}
-		src := FactSource{Symbol: item.symbol, Kind: item.kind}
-		app := FactApplicability{AllApplicableAnchors: true}
-		switch decl.Type {
-		case oarcore.TypeInt:
-			out = append(out, ScalarBinding(NewFactKey[int64](item.name, oarcore.TypeInt), src, app, item.cap, AbsenceZeroDefault, AuthorityEngine))
-		case oarcore.TypeString:
-			out = append(out, ScalarBinding(NewFactKey[string](item.name, oarcore.TypeString), src, app, item.cap, AbsenceZeroDefault, AuthorityEngine))
-		case oarcore.TypeListString:
-			out = append(out, ScalarBinding(NewFactKey[[]string](item.name, oarcore.TypeListString), src, app, item.cap, AbsenceZeroDefault, AuthorityEngine))
-		default:
-			out = append(out, BindingRegistration{
-				Kind:          BindingKindFact,
-				Name:          item.name,
-				FactType:      decl.Type,
-				Source:        src,
-				Applicability: app,
-				Capture:       item.cap,
-				Absence:       AbsenceZeroDefault,
-				Authority:     AuthorityEngine,
-			})
-		}
+		out = append(out, reg)
 	}
 	return out
+}
+
+// typedReviewDetailBinding pairs one compiled FactKey[T] registration (never copied from
+// env.Facts) with a typed publish closure that writes through PublishFact[T] using that
+// exact same key.
+type typedReviewDetailBinding struct {
+	registration BindingRegistration
+	publish      func(sp *SourcePublisher, raw any) error
+}
+
+func bindReviewDetail[T any](
+	detailKey string,
+	key FactKey[T],
+	extract func(raw any) (T, bool),
+) typedReviewDetailBinding {
+	src := FactSource{
+		Symbol:      ReviewDetailSourceSymbol,
+		Kind:        SourceReviewDetail,
+		Description: fmt.Sprintf("review refusal detail %q", detailKey),
+	}
+	app := FactApplicability{Anchors: []string{AnchorToolRejected}}
+	return typedReviewDetailBinding{
+		registration: ScalarBinding(key, src, app, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
+		publish: func(sp *SourcePublisher, raw any) error {
+			val, ok := extract(raw)
+			if !ok {
+				return fmt.Errorf("oar binding %s: value of type %T does not match declared type %s", key.Name, raw, key.Type)
+			}
+			return PublishFact(sp, key, val)
+		},
+	}
+}
+
+func extractReviewString(raw any) (string, bool) {
+	v, ok := raw.(string)
+	return v, ok
+}
+
+func extractReviewStringList(raw any) ([]string, bool) {
+	v, ok := raw.([]string)
+	return v, ok
+}
+
+func extractReviewInt(raw any) (int64, bool) {
+	switch v := raw.(type) {
+	case int:
+		return int64(v), true
+	case int64:
+		return v, true
+	default:
+		return 0, false
+	}
+}
+
+// shippedReviewDetailBindings binds the compiled review refusal facts with their exact
+// declared FactKey[T] shared between registration and publication.
+var shippedReviewDetailBindings = map[string]typedReviewDetailBinding{
+	"paintedwolf.review_reason":            bindReviewDetail("reason", NewFactKey[string]("paintedwolf.review_reason", oarcore.TypeString), extractReviewString),
+	"paintedwolf.review_expected_call":     bindReviewDetail("expected_call", NewFactKey[string]("paintedwolf.review_expected_call", oarcore.TypeString), extractReviewString),
+	"paintedwolf.review_unknown_groups":    bindReviewDetail("unknown_groups", NewFactKey[[]string]("paintedwolf.review_unknown_groups", oarcore.TypeListString), extractReviewStringList),
+	"paintedwolf.review_scan_id_groups":    bindReviewDetail("scan_id_groups", NewFactKey[[]string]("paintedwolf.review_scan_id_groups", oarcore.TypeListString), extractReviewStringList),
+	"paintedwolf.review_empty_set_asides":  bindReviewDetail("empty_set_asides", NewFactKey[[]string]("paintedwolf.review_empty_set_asides", oarcore.TypeListString), extractReviewStringList),
+	"paintedwolf.review_missing_reviewers": bindReviewDetail("missing_reviewers", NewFactKey[[]string]("paintedwolf.review_missing_reviewers", oarcore.TypeListString), extractReviewStringList),
+	"paintedwolf.review_uncited_reviewers": bindReviewDetail("uncited_reviewers", NewFactKey[[]string]("paintedwolf.review_uncited_reviewers", oarcore.TypeListString), extractReviewStringList),
+	"paintedwolf.review_ungrounded_sample": bindReviewDetail("ungrounded_sample", NewFactKey[[]string]("paintedwolf.review_ungrounded_sample", oarcore.TypeListString), extractReviewStringList),
+	"paintedwolf.review_observed_handles":  bindReviewDetail("observed_handles", NewFactKey[[]string]("paintedwolf.review_observed_handles", oarcore.TypeListString), extractReviewStringList),
+	"paintedwolf.review_attempt":           bindReviewDetail("attempt", NewFactKey[int64]("paintedwolf.review_attempt", oarcore.TypeInt), extractReviewInt),
+	"paintedwolf.review_iteration_cap":     bindReviewDetail("iteration_cap", NewFactKey[int64]("paintedwolf.review_iteration_cap", oarcore.TypeInt), extractReviewInt),
+	"paintedwolf.review_terminal_value":    bindReviewDetail("terminal_value", NewFactKey[string]("paintedwolf.review_terminal_value", oarcore.TypeString), extractReviewString),
 }
 
 func reviewDetailRegistrations(decl *EngineDeclaration, env *oarcore.Environment) ([]BindingRegistration, error) {
@@ -182,6 +231,11 @@ func reviewDetailRegistrations(decl *EngineDeclaration, env *oarcore.Environment
 		if !ok {
 			return nil, fmt.Errorf("oar host bindings: review detail fact %s missing from environment", f.Name)
 		}
+		if typed, ok := shippedReviewDetailBindings[f.Name]; ok {
+			out = append(out, typed.registration)
+			continue
+		}
+		// Dynamic custom-declaration review detail extension.
 		out = append(out, BindingRegistration{
 			Kind:     BindingKindFact,
 			Name:     f.Name,
@@ -411,16 +465,9 @@ func publishTypedReviewFacts(gc *GuardContext, decl *EngineDeclaration, reserved
 	for _, name := range names {
 		raw := gc.ReviewObservation.values[name]
 		var pubErr error
-		switch v := raw.(type) {
-		case string:
-			pubErr = PublishFact(srcPub, NewFactKey[string](name, oarcore.TypeString), v)
-		case int:
-			pubErr = PublishFact(srcPub, NewFactKey[int](name, oarcore.TypeInt), v)
-		case int64:
-			pubErr = PublishFact(srcPub, NewFactKey[int64](name, oarcore.TypeInt), v)
-		case []string:
-			pubErr = PublishFact(srcPub, NewFactKey[[]string](name, oarcore.TypeListString), v)
-		default:
+		if typed, ok := shippedReviewDetailBindings[name]; ok {
+			pubErr = typed.publish(srcPub, raw)
+		} else {
 			pubErr = pub.publishBoundValue(name, raw, srcPub.sourceSymbol)
 		}
 		if pubErr != nil {

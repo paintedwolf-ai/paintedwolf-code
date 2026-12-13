@@ -319,6 +319,13 @@ func PublishFact[T any](sp *SourcePublisher, key FactKey[T], value T) error {
 	if sp == nil || sp.pub == nil {
 		return fmt.Errorf("oar binding publisher: nil source publisher for %s", key.Name)
 	}
+	reg, err := sp.pub.set.selectFactBinding(key.Name, sp.pub.evalCtx)
+	if err != nil {
+		return err
+	}
+	if reg.FactType != key.Type {
+		return fmt.Errorf("oar binding %s: key type %s does not match declared type %s", key.Name, key.Type, reg.FactType)
+	}
 	return sp.pub.publishBoundValue(key.Name, value, sp.sourceSymbol)
 }
 
