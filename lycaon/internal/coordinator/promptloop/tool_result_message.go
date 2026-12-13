@@ -404,9 +404,11 @@ func (l *toolInvocations) refreshSpillBannerForEvidenceHandle(
 	}
 	// Verify the host-owned trailing boundary before computing or applying any
 	// replacement so untrusted payload bytes are never matched or mutated.
-	bodyPrefix, closingTrailer, ok := splitHostSpillFooter(content, spill.initialBanner)
-	if !ok {
-		return content
+	hasPlainSuffix := strings.HasSuffix(content, spill.initialBanner)
+	if !hasPlainSuffix {
+		if _, ok := datamark.ReplaceTrailingSuffix(content, spill.initialBanner, spill.initialBanner); !ok {
+			return content
+		}
 	}
 	vars := make(map[string]any, len(spill.hintVars)+2)
 	for k, v := range spill.hintVars {
@@ -423,25 +425,13 @@ func (l *toolInvocations) refreshSpillBannerForEvidenceHandle(
 	}
 	hint := guidance.EnvelopeHintMessage(hintCtx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, spill.hintCode, vars)
 	refreshed := guidance.AppendOutputBanner("", spill.hintCode, hint)
-	return bodyPrefix + refreshed + closingTrailer
-}
-
-// splitHostSpillFooter splits content strictly at the host-owned trailing
-// banner boundary (either at EOF or immediately preceding the host datamark
-// closing trailer). It never searches inside untrusted payload bytes.
-func splitHostSpillFooter(content, initialBanner string) (bodyPrefix, closingTrailer string, ok bool) {
-	if strings.HasSuffix(content, initialBanner) {
-		return content[:len(content)-len(initialBanner)], "", true
+	if hasPlainSuffix {
+		return content[:len(content)-len(spill.initialBanner)] + refreshed
 	}
-	if datamark.Framed(content) {
-		if idx := strings.LastIndex(content, "\n⟪/"); idx >= 0 && strings.HasSuffix(content, "⟫") {
-			inner := content[:idx]
-			if strings.HasSuffix(inner, initialBanner) {
-				return inner[:len(inner)-len(initialBanner)], content[idx:], true
-			}
-		}
+	if updated, ok := datamark.ReplaceTrailingSuffix(content, spill.initialBanner, refreshed); ok {
+		return updated
 	}
-	return "", "", false
+	return content
 }
 
 // toolOutputField reads a string member of the last JSON object in a tool's

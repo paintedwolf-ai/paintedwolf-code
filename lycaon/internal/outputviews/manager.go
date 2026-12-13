@@ -190,7 +190,9 @@ func (m *Manager) Publish(ctx context.Context, req PublishRequest) (View, error)
 
 	if err := m.materializeViewLocked(ctx, view, req.OutputDir); err != nil {
 		if created {
-			_, _ = m.database.ExecContext(ctx, `DELETE FROM session_output_views WHERE host_id = ? AND session_id = ? AND materialized = 0`, view.HostID, view.SessionID)
+			if _, delErr := m.database.ExecContext(ctx, `DELETE FROM session_output_views WHERE host_id = ? AND session_id = ? AND materialized = 0`, view.HostID, view.SessionID); delErr != nil {
+				slog.WarnContext(ctx, "delete pending output view binding after materialization failure", "session_id", view.SessionID, "host_id", view.HostID, "error", delErr)
+			}
 			m.deleteCachedStat(view.SessionID, view.RelPath)
 			_ = scratch.RemoveResultOutput(req.OutputDir, view.HostID)
 		}

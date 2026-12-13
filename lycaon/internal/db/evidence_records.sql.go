@@ -52,6 +52,31 @@ func (q *Queries) FindSourceDeliveryHandle(ctx context.Context, arg FindSourceDe
 	return handle, err
 }
 
+const getEvidenceRecordBodyMetaByHandle = `-- name: GetEvidenceRecordBodyMetaByHandle :one
+SELECT project_id, content_blob_sha256, truncated
+FROM evidence_records
+WHERE session_id = ? AND handle = ?
+LIMIT 1
+`
+
+type GetEvidenceRecordBodyMetaByHandleParams struct {
+	SessionID string `json:"session_id"`
+	Handle    string `json:"handle"`
+}
+
+type GetEvidenceRecordBodyMetaByHandleRow struct {
+	ProjectID         string `json:"project_id"`
+	ContentBlobSha256 string `json:"content_blob_sha256"`
+	Truncated         int64  `json:"truncated"`
+}
+
+func (q *Queries) GetEvidenceRecordBodyMetaByHandle(ctx context.Context, arg GetEvidenceRecordBodyMetaByHandleParams) (GetEvidenceRecordBodyMetaByHandleRow, error) {
+	row := q.db.QueryRowContext(ctx, getEvidenceRecordBodyMetaByHandle, arg.SessionID, arg.Handle)
+	var i GetEvidenceRecordBodyMetaByHandleRow
+	err := row.Scan(&i.ProjectID, &i.ContentBlobSha256, &i.Truncated)
+	return i, err
+}
+
 const hasUntrustedEvidence = `-- name: HasUntrustedEvidence :one
 SELECT EXISTS (
     SELECT 1 FROM evidence_records

@@ -148,21 +148,18 @@ func evidenceOrdinalFromHandle(handle string) int {
 // authoritative evidence store, is complete (not truncated), has an intact
 // backing blob, and matches the retained screened bytes by exact digest.
 func (ev *sqlEvidence) ResolveEvidenceHandleFull(ctx context.Context, sessionID, handle, expectedSHA256 string, expectedBytes int64) bool {
-	if ev == nil || ev.core == nil || ev.core.db == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(handle) == "" || len(expectedSHA256) != 64 || expectedBytes <= 0 {
+	if ev == nil || ev.core == nil || ev.core.queries == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(handle) == "" || len(expectedSHA256) != 64 || expectedBytes <= 0 {
 		return false
 	}
-	var projectID, blobSHA string
-	var truncated int
-	err := ev.core.db.QueryRowContext(ctx, `
-		SELECT project_id, content_blob_sha256, truncated
-		FROM evidence_records
-		WHERE session_id = ? AND handle = ?
-		LIMIT 1`, sessionID, handle).Scan(&projectID, &blobSHA, &truncated)
-	if err != nil || truncated != 0 || strings.TrimSpace(blobSHA) == "" {
+	row, err := ev.core.queries.GetEvidenceRecordBodyMetaByHandle(ctx, db.GetEvidenceRecordBodyMetaByHandleParams{
+		SessionID: sessionID,
+		Handle:    handle,
+	})
+	if err != nil || row.Truncated != 0 || strings.TrimSpace(row.ContentBlobSha256) == "" {
 		return false
 	}
 	rec := evidence.Record{Handle: handle}
-	if ev.core.unmarshalEvidenceBody(projectID, blobSHA, &rec) || len(rec.Body) == 0 || len(rec.Body) > recall.BodyMaxLines {
+	if ev.core.unmarshalEvidenceBody(row.ProjectID, row.ContentBlobSha256, &rec) || len(rec.Body) == 0 || len(rec.Body) > recall.BodyMaxLines {
 		return false
 	}
 	body := strings.Join(rec.Body, "\n")

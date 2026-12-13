@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/scratch"
 )
@@ -30,6 +31,14 @@ type commandOutputRecovery struct {
 // RecoverProgramPublications replays sealed output publication after restart.
 func (r *ProgramRuntime) RecoverProgramPublications(ctx context.Context, outputDir func(context.Context, string) (string, error)) error {
 	return r.outputRecovery.recoverAll(ctx, r, outputDir)
+}
+
+func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context, key evidence.ProgramPublicationKey, outputDir func(context.Context, string) (string, error)) error {
+	return r.outputRecovery.recoverOne(ctx, r, key, outputDir)
+}
+
+func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context, outputs *invocation.ProgramOutputRetention, session, program, outputDir string) error {
+	return r.outputRecovery.materialize(ctx, r, outputs, session, program, outputDir)
 }
 
 // RepairCommandOutputView verifies one existing command stream view under
@@ -76,7 +85,7 @@ func (c *commandOutputRecovery) recoverAll(ctx context.Context, r *ProgramRuntim
 			return err
 		}
 		for _, key := range keys {
-			if err := c.recoverOne(ctx, r, key, outputDir); err != nil {
+			if err := r.recoverProgramPublication(ctx, key, outputDir); err != nil {
 				slog.WarnContext(ctx, "command output publication remains pending", "program_id", key.ProgramID, "error", err)
 			}
 			after = key.ProgramID
@@ -99,7 +108,7 @@ func (c *commandOutputRecovery) recoverOne(ctx context.Context, r *ProgramRuntim
 	if err != nil {
 		return err
 	}
-	if err := c.materialize(ctx, r, outputs, key.SessionID, key.ProgramID, dir); err != nil {
+	if err := r.materializeProgramOutputs(ctx, outputs, key.SessionID, key.ProgramID, dir); err != nil {
 		return err
 	}
 	return r.Provenance.MarkProgramPublicationMaterialized(ctx, key.SessionID, key.ProgramID)
@@ -190,7 +199,7 @@ func (c *commandOutputRecovery) verifyAndRepairFile(ctx context.Context, r *Prog
 				return nil
 			}
 			c.hashes.Add(1)
-			if digest, hashErr := hashFileSHA256(abs); hashErr == nil && file.Blob.MatchesContentDigest(digest) {
+			if digest, hashErr := hashOutputFileSHA256(outputDir, rel); hashErr == nil && file.Blob.MatchesContentDigest(digest) {
 				c.statCache().Record(sessionID, rel, file.Blob.ID, info)
 				return nil
 			}
@@ -256,12 +265,24 @@ func parseCommandOutputRel(rel string) (scratch.CommandOutput, bool) {
 	return out, true
 }
 
-func hashFileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
+func hashOutputFileSHA256(outputDir, rel string) (string, error) {
+	root, err := fseffect.OpenReadRoot(outputDir)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.OpenExact(rel)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("command output view is not a regular file")
+	}
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
