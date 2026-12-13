@@ -397,23 +397,25 @@ func TestPublishLLMCallErrorPrefersCanceledContext(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			projectID := eventFixtureProject(t)
 			hub := events.NewMemoryHub()
-			sub, unsub := hub.Subscribe(events.Filter{})
+			pub := &events.Publisher{Hub: hub}
+			loop := NewPromptLoop(PromptLoopDeps{
+				Projection: ProjectionDeps{Events: pub},
+			})
+			sub, unsub, err := hub.Subscribe(t.Context(), events.Subscription{Project: projectID, Viewer: testutil.HostOwner()})
+			testutil.FailErr(t, "hub.Subscribe failed", err)
 			defer unsub()
 
-			pub := &events.Publisher{Hub: hub}
-			mt := &modelTurn{
-				Projection: Projection{Deps: ProjectionDeps{Events: pub}},
-			}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 
 			budget := providerretry.RequestDeliveryBudget(providerretry.WithDeliveryBudget(t.Context()), nil)
 			budget.ObserveAttemptOutcome(true, tc.answered)
 
-			mt.publishLLMCallError(
+			loop.Model.publishLLMCallError(
 				ctx,
-				&api.Session{ID: "sess-cancel", ProjectID: "proj-1"},
+				&api.Session{ID: "sess-cancel", ProjectID: projectID},
 				"sess-cancel",
 				"call-cancel",
 				"openai-1",
@@ -423,6 +425,7 @@ func TestPublishLLMCallErrorPrefersCanceledContext(t *testing.T) {
 				errors.New("interrupted during wait"),
 				nil,
 			)
+			hub.FlushDebounced()
 
 			select {
 			case ev := <-sub:
