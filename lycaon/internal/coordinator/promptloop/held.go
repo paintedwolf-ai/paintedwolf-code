@@ -51,6 +51,7 @@ func (l *toolBatch) runHeldToolCall(
 	var asyncSettled toolInvocation
 
 	viewName := recallOutputViewName(tc)
+	targetHandle := recallOutputTargetHandle(tc)
 	completeDurableHeld := func(handle string, run toolInvocation) {
 		if viewName == "" || l.Tools.Deps.InvocationOutcomes == nil || held.receipt == nil || handle == "" {
 			return
@@ -64,6 +65,7 @@ func (l *toolBatch) runHeldToolCall(
 			ToolName:           held.receipt.Tool,
 			ViewName:           viewName,
 			ArgsDigest:         held.receipt.ArgsDigest,
+			TargetHandle:       targetHandle,
 		}
 		rec := buildInvocationOutcomeRecord(tuple, run, handle, run.content)
 		rec.HeldHandle = handle
@@ -79,9 +81,15 @@ func (l *toolBatch) runHeldToolCall(
 		title += " · " + detail
 	}
 	outcome, err := l.Tools.Deps.HeldCalls.Run(ctx, heldcall.Spec{
-		DisplayTitle: title,
-		ProjectID:    sess.ProjectID, SessionID: sess.ID, ToolCallID: tc.ID, Tool: tc.Name,
-		ArgsDigest: held.argsDigest, Budget: l.heldCallBudget(),
+		DisplayTitle:  title,
+		ProjectID:     sess.ProjectID,
+		SessionID:     sess.ID,
+		ToolCallID:    tc.ID,
+		Tool:          tc.Name,
+		ProtectedView: viewName,
+		TargetHandle:  targetHandle,
+		ArgsDigest:    held.argsDigest,
+		Budget:        l.heldCallBudget(),
 	}, func(runCtx context.Context) heldcall.Settled {
 		run := held.run(runCtx)
 		settled = run

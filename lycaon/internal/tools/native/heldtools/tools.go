@@ -56,9 +56,38 @@ func (t *ResultTool) Run(ctx context.Context, args map[string]any, tctx tools.To
 	if err != nil {
 		return "", err
 	}
-	// Enforce the exact same current view authority on live Registry.Await results
-	// whenever this held handle is bound to a private outcome record.
-	if t.Outcomes != nil {
+	// Enforce current view authority on live Registry.Await results for any
+	// protected reader call (tracked independently on status.ProtectedView even
+	// if PruneSessionOutcomes deleted the outcome row) OR any bound outcome row.
+	if status.ProtectedView != "" {
+		if t.OutcomeAuth == nil {
+			return "", &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN", Data: map[string]any{"handle": handle}}
+		}
+		var tuple invocation.OutcomeTuple
+		var lookupErr error
+		if t.Outcomes != nil {
+			tuple, lookupErr = t.Outcomes.LookupHeldTuple(ctx, tctx.Identity.SessionID, tctx.Identity.ProjectID, handle)
+		} else {
+			lookupErr = invocation.ErrOutcomeNotFound
+		}
+		authTuple := tuple
+		if lookupErr != nil {
+			authTuple = invocation.OutcomeTuple{
+				SessionID:    tctx.Identity.SessionID,
+				ProjectID:    tctx.Identity.ProjectID,
+				ToolName:     status.Tool,
+				ViewName:     status.ProtectedView,
+				TargetHandle: status.TargetHandle,
+			}
+		}
+		if authErr := t.OutcomeAuth(ctx, authTuple); authErr != nil {
+			return "", &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN", Data: map[string]any{"handle": handle}}
+		}
+		// Fail closed if the protected binding itself is missing (e.g., pruned while live).
+		if lookupErr != nil {
+			return "", &toolrejection.ToolReject{Code: invocation.OutcomeUnavailableCode, Data: map[string]any{"handle": handle}}
+		}
+	} else if t.Outcomes != nil {
 		if tuple, lookupErr := t.Outcomes.LookupHeldTuple(ctx, tctx.Identity.SessionID, tctx.Identity.ProjectID, handle); lookupErr == nil {
 			if t.OutcomeAuth == nil {
 				return "", &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN", Data: map[string]any{"handle": handle}}

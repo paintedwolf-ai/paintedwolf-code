@@ -133,6 +133,7 @@ func (l *toolBatch) settleToolResult(
 					ToolName:           run.receipt.Tool,
 					ViewName:           viewName,
 					ArgsDigest:         run.receipt.ArgsDigest,
+					TargetHandle:       recallOutputTargetHandle(tc),
 				}
 				// A held-handle acknowledgment in the transcript is NOT final delivery.
 				if run.captures.process != nil && run.captures.process.Running && run.captures.ownerRef != "" {
@@ -196,6 +197,7 @@ func buildInvocationOutcomeRecord(tuple invocation.OutcomeTuple, run toolInvocat
 	attrJSON := ""
 	if raw, err := json.Marshal(map[string]any{
 		"view":            tuple.ViewName,
+		"target_handle":   tuple.TargetHandle,
 		"owner_ref":       ownerRef,
 		"source_revision": run.sourceRevision,
 	}); err == nil {
@@ -226,6 +228,31 @@ func extractContinuationJSON(content string) string {
 	}
 	if len(parsed.Record.NextRequests) > 0 {
 		return string(parsed.Record.NextRequests)
+	}
+	return ""
+}
+
+func recallOutputTargetHandle(tc api.ToolCall) string {
+	if tc.Name != "recall" || tc.Args == nil {
+		return ""
+	}
+	rawRec := tc.Args["record"]
+	if wrapped, ok := rawRec.(providerwire.RawSizedJSONObject); ok {
+		rawRec = wrapped.Object
+	}
+	recMap, ok := rawRec.(map[string]any)
+	if !ok {
+		return ""
+	}
+	params, ok := recMap["params"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	if h, ok := params["handle"].(string); ok && h != "" {
+		return h
+	}
+	if id, ok := params["id"].(string); ok && id != "" {
+		return id
 	}
 	return ""
 }
@@ -334,6 +361,14 @@ func (l *toolBatch) settleRejectedInvocation(
 	assistantMessageID string,
 	run toolInvocation,
 ) singleToolOutcome {
+	// Replay authorization denial on an already-settled receipt must NOT attempt
+	// a second Settle; return the refusal with the stored receipt unchanged.
+	if run.replayed {
+		if run.releaseInflight != nil {
+			run.releaseInflight(nil, run.receipt, invocation.ErrOutcomeUnauthorized)
+		}
+		return l.settleRejectedToolCall(ctx, sess, sessionID, tc, assistantMessageID, run)
+	}
 	if run.failure == nil {
 		code := run.facts.PrimaryCode()
 		run.failure = rejectionFailure(code, "host_rejection", invocationFailureOwner(run.contract, run.captures), run.facts.FeedbackFor(code).Details)

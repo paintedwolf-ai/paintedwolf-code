@@ -353,16 +353,28 @@ func runJobOutputSettlementRecoveryA7(
 		t.Fatalf("same-occurrence retry redispatched reader: dispatches=%d, want 1", jobDispatches.Load())
 	}
 
-	// Revoked reach at the SAME session/project denies replay fail-closed.
+	// Revoked reach at the SAME session/project through executeOneToolCall:
+	// returns RECALL_RECORD_FORBIDDEN with stored receipt unchanged, zero
+	// settlement host fault, no body leak, and zero second dispatch.
 	revokedTC := baseTC
 	revokedTC.Turn = tools.InvocationTurn{
 		TurnOfferedToolNames: []string{"recall"},
 		TurnToolPlan:         toolsurface.Compile([]string{"recall"}, nil),
 	}
-	revokedRun := loop.Tools.executeToolCall(ctx, sess, sessionID, "recall job.output revoked", nil,
-		tc, revokedTC, nil, 0, "asst-job-rec", api.CoordinatorRunContext{})
-	if revokedRun.facts.Outcome != api.ToolResultOutcomeRejected || !revokedRun.facts.HasCode("RECALL_RECORD_FORBIDDEN") {
-		t.Fatalf("revoked reach must fail closed with RECALL_RECORD_FORBIDDEN, got facts=%+v content=%q", revokedRun.facts, revokedRun.content)
+	revokedOut := loop.Batch.executeOneToolCall(ctx, sess, sessionID, "recall job.output revoked", nil,
+		tc, revokedTC, nil, "asst-job-rec", api.CoordinatorRunContext{})
+	if revokedOut.endTurn != nil {
+		t.Fatalf("revoked replay caused unexpected endTurn/settlement fault: %+v", revokedOut.endTurn)
+	}
+	res := revokedOut.toolMsg.ToolResult
+	if res == nil || res.Outcome != api.ToolResultOutcomeRejected || !strings.Contains(res.Content, "RECALL_RECORD_FORBIDDEN") {
+		t.Fatalf("revoked executeOneToolCall must return RECALL_RECORD_FORBIDDEN, got %+v", res)
+	}
+	if strings.Contains(res.Content, "job-recovery-body") {
+		t.Fatalf("revoked executeOneToolCall leaked job body: %q", res.Content)
+	}
+	if res.Invocation == nil || res.Invocation.ID != settled.receipt.ID || res.Invocation.Status != api.InvocationStatusCompleted {
+		t.Fatalf("revoked replay mutated stored receipt: %+v", res.Invocation)
 	}
 	if jobDispatches.Load() != 1 {
 		t.Fatalf("revoked replay redispatched reader: dispatches=%d, want 1", jobDispatches.Load())

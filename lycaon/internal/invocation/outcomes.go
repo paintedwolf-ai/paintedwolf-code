@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -59,6 +60,7 @@ type OutcomeTuple struct {
 	ToolName           string
 	ViewName           string
 	ArgsDigest         string
+	TargetHandle       string
 }
 
 // Validate checks that every required trusted tuple field is present.
@@ -718,6 +720,7 @@ func (s *OutcomeStore) LoadUnansweredBody(ctx context.Context, item UnansweredBo
 		ToolName:           item.Receipt.Tool,
 		ViewName:           stored.ViewName,
 		ArgsDigest:         item.Receipt.ArgsDigest,
+		TargetHandle:       stored.TargetHandle,
 	}
 	if stored != receiptTuple || stored.Validate() != nil {
 		return nil, fmt.Errorf("%w: stored outcome binding mismatch for receipt %q", ErrOutcomeUnavailable, item.Receipt.ID)
@@ -999,7 +1002,21 @@ func tupleFromOutcomeRow(row db.InvocationOutcomes) OutcomeTuple {
 		ToolName:           row.ToolName,
 		ViewName:           row.ViewName,
 		ArgsDigest:         row.ArgsDigest,
+		TargetHandle:       extractTargetHandleFromAttribution(row.AttributionJson),
 	}
+}
+
+func extractTargetHandleFromAttribution(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	var attr struct {
+		TargetHandle string `json:"target_handle"`
+	}
+	if err := json.Unmarshal([]byte(raw), &attr); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(attr.TargetHandle)
 }
 
 func unansweredBoundFromGlobalRow(r db.ListCompletedBoundOutcomesWithoutResultRow) (UnansweredBoundOutcome, error) {
@@ -1031,6 +1048,7 @@ func unansweredBoundFromGlobalRow(r db.ListCompletedBoundOutcomesWithoutResultRo
 				ReceiptID: r.ID, SessionID: r.OutcomeSessionID, ProjectID: r.OutcomeProjectID,
 				AssistantMessageID: r.OutcomeAssistantMessageID, ToolCallID: r.OutcomeToolCallID,
 				ToolName: r.OutcomeToolName, ViewName: r.ViewName, ArgsDigest: r.OutcomeArgsDigest,
+				TargetHandle: extractTargetHandleFromAttribution(r.AttributionJson),
 			},
 			HeldHandle: r.HeldHandle, HeldState: r.HeldState, Outcome: api.ToolResultOutcome(r.OutcomeKind),
 			FactsJSON: r.FactsJson, AttributionJSON: r.AttributionJson, ContinuationJSON: r.ContinuationJson,

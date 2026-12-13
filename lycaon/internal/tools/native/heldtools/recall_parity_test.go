@@ -153,13 +153,19 @@ func TestHeldResultDurableFallbackAndLiveAuthorizationParity(t *testing.T) {
 
 	heldReg := heldcall.New(nil, nil)
 	release := make(chan struct{})
-	handle := holdCall(t, heldReg, func(runCtx context.Context) heldcall.Settled {
+	out, err := heldReg.Run(ctx, heldcall.Spec{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1", ToolCallID: "call-1",
+		Tool: "recall", ProtectedView: "terminal.output", TargetHandle: "pty-1",
+		ArgsDigest: rec.ArgsDigest, Budget: 1,
+	}, func(runCtx context.Context) heldcall.Settled {
 		select {
 		case <-release:
 		case <-runCtx.Done():
 		}
 		return heldcall.Settled{Content: `{"record":{"view":"terminal.output","data":{"text":"LIVE_AND_DURABLE"}}}`, Outcome: api.ToolResultOutcomeCompleted}
 	})
+	testutil.FailErr(t, "hold protected recall call", err)
+	handle := out.Handle
 	tuple := invocation.OutcomeTuple{
 		ReceiptID: rec.ID, SessionID: "s1", ProjectID: testdbseed.DefaultProjectID,
 		AssistantMessageID: "asst-1", ToolCallID: "call-1", ToolName: "recall", ViewName: "terminal.output", ArgsDigest: rec.ArgsDigest,
@@ -212,5 +218,21 @@ func TestHeldResultDurableFallbackAndLiveAuthorizationParity(t *testing.T) {
 	testutil.FailErr(t, "post-restart authorized held_result", err)
 	if !strings.Contains(durableRaw, "LIVE_AND_DURABLE") || !strings.Contains(durableRaw, `"state":"settled"`) {
 		t.Fatalf("unexpected post-restart durable held_result: %s", durableRaw)
+	}
+
+	// 3. Prune outcome row while live held call is still in heldReg:
+	// revoked grant must still get RECALL_RECORD_FORBIDDEN, and authorized caller
+	// must fail closed with INVOCATION_OUTCOME_UNAVAILABLE (never bypassing auth).
+	outcomes.SetLimits(4<<20, 1)
+	testutil.FailErr(t, "PruneSessionOutcomes while live", outcomes.PruneSessionOutcomes(ctx, "s1"))
+	authorized = false
+	_, err = liveReg.Run(ctx, "held_result", map[string]any{"handle": handle}, s1Ctx)
+	if !errors.As(err, &rej) || rej.Code != "RECALL_RECORD_FORBIDDEN" {
+		t.Fatalf("pruned live protected call must still enforce revoked auth, got %v", err)
+	}
+	authorized = true
+	_, err = liveReg.Run(ctx, "held_result", map[string]any{"handle": handle}, s1Ctx)
+	if !errors.As(err, &rej) || rej.Code != invocation.OutcomeUnavailableCode {
+		t.Fatalf("pruned live protected call must fail closed with INVOCATION_OUTCOME_UNAVAILABLE, got %v", err)
 	}
 }

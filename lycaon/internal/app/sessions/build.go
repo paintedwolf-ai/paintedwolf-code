@@ -80,19 +80,29 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 			return invocation.ErrOutcomeUnauthorized
 		}
 		op := ""
+		opArgs := map[string]any{}
+		recParams := map[string]any{}
 		switch tuple.ViewName {
 		case "job.output":
 			op = "command_output"
+			if tuple.TargetHandle != "" {
+				opArgs["handle"] = tuple.TargetHandle
+				recParams["handle"] = tuple.TargetHandle
+			}
 		case "terminal.output":
 			op = "terminal_read"
+			if tuple.TargetHandle != "" {
+				opArgs["id"] = tuple.TargetHandle
+				recParams["id"] = tuple.TargetHandle
+			}
 		default:
 			return invocation.ErrOutcomeUnauthorized
 		}
-		recArgs := map[string]any{"record": map[string]any{"view": tuple.ViewName}}
+		recArgs := map[string]any{"record": map[string]any{"view": tuple.ViewName, "params": recParams}}
 		if err := mgr.ToolPolicy.EvaluateInvoke(c, sess, "recall", recArgs); err != nil {
 			return invocation.ErrOutcomeUnauthorized
 		}
-		if err := mgr.ToolPolicy.EvaluateInvoke(c, sess, op, nil); err != nil {
+		if err := mgr.ToolPolicy.EvaluateInvoke(c, sess, op, opArgs); err != nil {
 			return invocation.ErrOutcomeUnauthorized
 		}
 		return nil
