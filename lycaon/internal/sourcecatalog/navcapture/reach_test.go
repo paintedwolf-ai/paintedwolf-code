@@ -1,4 +1,4 @@
-package sourcecatalog_test
+package navcapture_test
 
 import (
 	"context"
@@ -15,15 +15,16 @@ import (
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func outlineCaptureAnalyzer(ctx context.Context, path string, src []byte) (sourcecatalog.FileCapture, error) {
+func outlineCaptureAnalyzer(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
 	res := fileoutline.AnalyzeText(ctx, path, src)
 	if ctx.Err() != nil {
-		return sourcecatalog.FileCapture{}, ctx.Err()
+		return navcapture.FileCapture{}, ctx.Err()
 	}
-	fc := sourcecatalog.FileCapture{
+	fc := navcapture.FileCapture{
 		Language: res.Language,
 	}
 	if res.ParseFailure != nil {
@@ -36,7 +37,7 @@ func outlineCaptureAnalyzer(ctx context.Context, path string, src []byte) (sourc
 		return fc, nil
 	}
 	for _, d := range res.Definitions {
-		fc.Definitions = append(fc.Definitions, sourcecatalog.CaptureDefinition{
+		fc.Definitions = append(fc.Definitions, navcapture.CaptureDefinition{
 			Kind:      d.Kind,
 			Name:      d.Name,
 			NameLine:  d.NameLine,
@@ -47,7 +48,7 @@ func outlineCaptureAnalyzer(ctx context.Context, path string, src []byte) (sourc
 		})
 	}
 	for _, c := range res.Calls {
-		fc.Calls = append(fc.Calls, sourcecatalog.CaptureCall{
+		fc.Calls = append(fc.Calls, navcapture.CaptureCall{
 			Name:      c.Name,
 			Line:      c.Line,
 			StartByte: c.StartByte,
@@ -57,18 +58,17 @@ func outlineCaptureAnalyzer(ctx context.Context, path string, src []byte) (sourc
 	return fc, nil
 }
 
-func pinDiskFile(t *testing.T, rootID, rootPath, rel string) sourcecatalog.PinnedFile {
+func pinDiskFile(t *testing.T, rootID, rootPath, rel string) navcapture.PinnedFile {
 	t.Helper()
 	full := filepath.Join(rootPath, filepath.FromSlash(rel))
 	info, err := os.Stat(full)
 	testutil.FailErr(t, "stat pinned file", err)
 	obs := fspath.ObserveFile(info)
-	return sourcecatalog.PinnedFile{
+	return navcapture.PinnedFile{
 		RootID:   rootID,
 		RootPath: rootPath,
 		Path:     rel,
 		Size:     obs.Size,
-		Entry:    sourcecatalog.Entry{RootID: rootID, Path: rel, Size: obs.Size},
 		Version:  obs,
 		ReadBytes: func(context.Context) ([]byte, error) {
 			return os.ReadFile(full)
@@ -92,12 +92,12 @@ func TestReachFamiliesAmbiguityAndOverlays(t *testing.T) {
 	writeTestFile(t, root, "py/other.py", "def render(x):\n    return x\nrender(3)\n")
 
 	cat := sourcecatalog.New()
-	manifest := sourcecatalog.CaptureManifest{
+	manifest := navcapture.CaptureManifest{
 		ScopeID:    "scope-a",
 		ViewID:     "view-1",
 		Revision:   1,
 		Enumerated: true,
-		Files: []sourcecatalog.PinnedFile{
+		Files: []navcapture.PinnedFile{
 			pinDiskFile(t, "r1", root, "src/lib.ts"),
 			pinDiskFile(t, "r1", root, "src/app.tsx"),
 			pinDiskFile(t, "r1", root, "src/call_only.js"),
@@ -107,11 +107,11 @@ func TestReachFamiliesAmbiguityAndOverlays(t *testing.T) {
 	}
 
 	// Search JS/TS/TSX family for calls named "render", excluding src/lib.ts.
-	res := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	res := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest:      manifest,
 		Language:      "typescript",
 		TargetNames:   []string{"render"},
-		Role:          sourcecatalog.ReachRoleCall,
+		Role:          navcapture.ReachRoleCall,
 		ExcludeRootID: "r1",
 		ExcludePath:   "src/lib.ts",
 		Analyzer:      outlineCaptureAnalyzer,
@@ -131,11 +131,11 @@ func TestReachFamiliesAmbiguityAndOverlays(t *testing.T) {
 	}
 
 	// Same-name ambiguity: include src/lib.ts as well so both render declarations are visible.
-	resAll := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	resAll := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest:    manifest,
 		Language:    "typescript",
 		TargetNames: []string{"render"},
-		Role:        sourcecatalog.ReachRoleCall,
+		Role:        navcapture.ReachRoleCall,
 		Analyzer:    outlineCaptureAnalyzer,
 	})
 	if !resAll.Ambiguity.Ambiguous || resAll.Ambiguity.VisibleDeclarations["render"] != 2 {
@@ -146,12 +146,12 @@ func TestReachFamiliesAmbiguityAndOverlays(t *testing.T) {
 	}
 
 	// Pinned overlay version: later disk edit never leaks into pinned overlay snapshot.
-	overlayManifest := sourcecatalog.CaptureManifest{
+	overlayManifest := navcapture.CaptureManifest{
 		ScopeID:    "scope-a",
 		ViewID:     "view-overlay",
 		Revision:   2,
 		Enumerated: true,
-		Files: []sourcecatalog.PinnedFile{
+		Files: []navcapture.PinnedFile{
 			{
 				RootID:       "r1",
 				RootPath:     root,
@@ -161,11 +161,11 @@ func TestReachFamiliesAmbiguityAndOverlays(t *testing.T) {
 		},
 	}
 	writeTestFile(t, root, "src/call_only.js", "diskChanged(99);\n")
-	overlayRes := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	overlayRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest:    overlayManifest,
 		Language:    "javascript",
 		TargetNames: []string{"pinnedOnly"},
-		Role:        sourcecatalog.ReachRoleCall,
+		Role:        navcapture.ReachRoleCall,
 		Analyzer:    outlineCaptureAnalyzer,
 	})
 	if overlayRes.DistinctSites != 1 || overlayRes.Rows[0].Name != "pinnedOnly" {
@@ -180,14 +180,14 @@ func TestReachPrefilterAndCoverageAccounting(t *testing.T) {
 	writeTestFile(t, root, "c.go", "package p\nfunc Unrelated() { other() }\n")
 
 	cat := sourcecatalog.New()
-	files := []sourcecatalog.PinnedFile{
+	files := []navcapture.PinnedFile{
 		pinDiskFile(t, "r1", root, "a.go"),
 		pinDiskFile(t, "r1", root, "b.go"),
 		pinDiskFile(t, "r1", root, "c.go"),
 	}
 	// Populate LiteralSearch blooms for exact pinned versions.
 	for _, f := range files {
-		read := cat.Literals.BeginRead(root, f.Entry, f.Version)
+		read := cat.Literals.BeginRead(root, sourcecatalog.Entry{RootID: f.RootID, Path: f.Path, Size: f.Size}, f.Version)
 		if read != nil {
 			src, err := os.ReadFile(filepath.Join(root, f.Path))
 			testutil.FailErr(t, "read for bloom", err)
@@ -204,14 +204,14 @@ func TestReachPrefilterAndCoverageAccounting(t *testing.T) {
 		}
 	}
 
-	manifest := sourcecatalog.CaptureManifest{
+	manifest := navcapture.CaptureManifest{
 		ScopeID: "scope-prefilter", ViewID: "v1", Revision: 1, Enumerated: true, Files: files,
 	}
-	res := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	res := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest:       manifest,
 		Language:       "go",
 		TargetNames:    []string{"Target"},
-		Role:           sourcecatalog.ReachRoleCall,
+		Role:           navcapture.ReachRoleCall,
 		AllowPrefilter: true,
 		Analyzer:       outlineCaptureAnalyzer,
 	})
@@ -223,11 +223,11 @@ func TestReachPrefilterAndCoverageAccounting(t *testing.T) {
 	}
 
 	// Bounded MaxParseFiles alone cannot establish complete coverage (splits pending vs skipped).
-	partialRes := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	partialRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest:      manifest,
 		Language:      "go",
 		TargetNames:   []string{"Target"},
-		Role:          sourcecatalog.ReachRoleCall,
+		Role:          navcapture.ReachRoleCall,
 		MaxParseFiles: 1,
 		Analyzer:      outlineCaptureAnalyzer,
 	})
@@ -239,11 +239,11 @@ func TestReachPrefilterAndCoverageAccounting(t *testing.T) {
 	unenumManifest := manifest
 	unenumManifest.Enumerated = false
 	unenumManifest.IncompleteReason = "root_boundary"
-	unenumRes := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	unenumRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest:    unenumManifest,
 		Language:    "go",
 		TargetNames: []string{"Target"},
-		Role:        sourcecatalog.ReachRoleCall,
+		Role:        navcapture.ReachRoleCall,
 		Analyzer:    outlineCaptureAnalyzer,
 	})
 	if unenumRes.Coverage.Complete || unenumRes.Coverage.PartialReason != "root_boundary" {
@@ -251,11 +251,11 @@ func TestReachPrefilterAndCoverageAccounting(t *testing.T) {
 	}
 
 	// Declarative non-callable grammar produces 0 call rows by definition.
-	declRes := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	declRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest:    manifest,
 		Language:    "json",
 		TargetNames: []string{"host"},
-		Role:        sourcecatalog.ReachRoleCall,
+		Role:        navcapture.ReachRoleCall,
 		Analyzer:    outlineCaptureAnalyzer,
 	})
 	if !declRes.Coverage.NonCallableGrammar || !declRes.Coverage.Complete || len(declRes.Rows) != 0 {
@@ -272,24 +272,24 @@ func TestReachScopeIsolationInvalidationAndSharedPreparation(t *testing.T) {
 
 	cat := sourcecatalog.New()
 	var parseCount atomic.Int64
-	countingAnalyzer := func(ctx context.Context, path string, src []byte) (sourcecatalog.FileCapture, error) {
+	countingAnalyzer := func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
 		parseCount.Add(1)
 		return outlineCaptureAnalyzer(ctx, path, src)
 	}
 
 	// Two distinct policy scopes with identical paths and bytes cannot share cache visibility.
-	m1 := sourcecatalog.CaptureManifest{
+	m1 := navcapture.CaptureManifest{
 		ScopeID: "policy-scope-1", ViewID: "v1", Revision: 1, Enumerated: true,
-		Files: []sourcecatalog.PinnedFile{pinDiskFile(t, "r1", root1, "same.go")},
+		Files: []navcapture.PinnedFile{pinDiskFile(t, "r1", root1, "same.go")},
 	}
-	m2 := sourcecatalog.CaptureManifest{
+	m2 := navcapture.CaptureManifest{
 		ScopeID: "policy-scope-2", ViewID: "v1", Revision: 1, Enumerated: true,
-		Files: []sourcecatalog.PinnedFile{pinDiskFile(t, "r2", root2, "same.go")},
+		Files: []navcapture.PinnedFile{pinDiskFile(t, "r2", root2, "same.go")},
 	}
-	_ = cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	_ = cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest: m1, Language: "go", TargetNames: []string{"Ping"}, Analyzer: countingAnalyzer,
 	})
-	_ = cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	_ = cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest: m2, Language: "go", TargetNames: []string{"Ping"}, Analyzer: countingAnalyzer,
 	})
 	if parseCount.Load() != 2 {
@@ -297,7 +297,7 @@ func TestReachScopeIsolationInvalidationAndSharedPreparation(t *testing.T) {
 	}
 
 	// Shared preparation: two subscribers share one background snapshot build.
-	req := sourcecatalog.ReachRequest{
+	req := navcapture.ReachRequest{
 		Manifest: m1, Language: "go", TargetNames: []string{"Ping"}, Analyzer: countingAnalyzer,
 	}
 	buildsBefore := cat.Captures.Stats().BackgroundBuilds
@@ -317,7 +317,7 @@ func TestReachScopeIsolationInvalidationAndSharedPreparation(t *testing.T) {
 
 	// InvalidateRoot forces re-parse after modification/delete.
 	cat.InvalidateRoot(root1, "same.go")
-	_ = cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	_ = cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest: m1, Language: "go", TargetNames: []string{"Ping"}, Analyzer: countingAnalyzer,
 	})
 	if parseCount.Load() != 3 {
@@ -336,13 +336,13 @@ func TestSharedPreparationProgressiveGenerationsDifferentTargets(t *testing.T) {
 	releaseC := make(chan struct{})
 	var parseCount atomic.Int64
 
-	gatedAnalyzer := func(ctx context.Context, path string, src []byte) (sourcecatalog.FileCapture, error) {
+	gatedAnalyzer := func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
 		if path == "c.go" {
 			close(enteredC)
 			select {
 			case <-releaseC:
 			case <-ctx.Done():
-				return sourcecatalog.FileCapture{}, ctx.Err()
+				return navcapture.FileCapture{}, ctx.Err()
 			}
 		}
 		parseCount.Add(1)
@@ -352,12 +352,12 @@ func TestSharedPreparationProgressiveGenerationsDifferentTargets(t *testing.T) {
 	// Pin files (with overlay bytes on a.go to verify pinned identity across later edits).
 	fileA := pinDiskFile(t, "r1", root, "a.go")
 	fileA.OverlayBytes = []byte("package p\nfunc CallA() { Alpha() }\n")
-	manifest := sourcecatalog.CaptureManifest{
+	manifest := navcapture.CaptureManifest{
 		ScopeID:    "prog-scope",
 		ViewID:     "prog-view",
 		Revision:   7,
 		Enumerated: true,
-		Files: []sourcecatalog.PinnedFile{
+		Files: []navcapture.PinnedFile{
 			fileA,
 			pinDiskFile(t, "r1", root, "b.go"),
 			pinDiskFile(t, "r1", root, "c.go"),
@@ -365,11 +365,11 @@ func TestSharedPreparationProgressiveGenerationsDifferentTargets(t *testing.T) {
 	}
 
 	// Two different target sets on the same cold view share ONE snapshot build.
-	prepAlpha := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+	prepAlpha := cat.Captures.StartPreparation(t.Context(), navcapture.ReachRequest{
 		Manifest: manifest, Language: "go", TargetNames: []string{"Alpha"}, Analyzer: gatedAnalyzer,
 	})
 	defer prepAlpha.Unsubscribe()
-	prepBeta := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+	prepBeta := cat.Captures.StartPreparation(t.Context(), navcapture.ReachRequest{
 		Manifest: manifest, Language: "go", TargetNames: []string{"Beta"}, Analyzer: gatedAnalyzer,
 	})
 	defer prepBeta.Unsubscribe()
@@ -432,7 +432,7 @@ func TestInvalidateScopeFencesBlockedParseAndPreservesOtherScopes(t *testing.T) 
 
 	// Analyzer that ignores ctx on rev.go to simulate an in-flight parse that
 	// finishes *after* InvalidateScope has already returned.
-	blockingAnalyzer := func(ctx context.Context, path string, src []byte) (sourcecatalog.FileCapture, error) {
+	blockingAnalyzer := func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
 		if path == "rev.go" {
 			close(enteredBlocked)
 			<-releaseBlocked
@@ -441,21 +441,21 @@ func TestInvalidateScopeFencesBlockedParseAndPreservesOtherScopes(t *testing.T) 
 		return outlineCaptureAnalyzer(ctx, path, src)
 	}
 
-	revManifest := sourcecatalog.CaptureManifest{
+	revManifest := navcapture.CaptureManifest{
 		ScopeID: "scope-revoked", ViewID: "v1", Revision: 1, Enumerated: true,
-		Files: []sourcecatalog.PinnedFile{pinDiskFile(t, "r-rev", rootRevoked, "rev.go")},
+		Files: []navcapture.PinnedFile{pinDiskFile(t, "r-rev", rootRevoked, "rev.go")},
 	}
-	aliveManifest := sourcecatalog.CaptureManifest{
+	aliveManifest := navcapture.CaptureManifest{
 		ScopeID: "scope-alive", ViewID: "v1", Revision: 1, Enumerated: true,
-		Files: []sourcecatalog.PinnedFile{pinDiskFile(t, "r-ok", rootAlive, "ok.go")},
+		Files: []navcapture.PinnedFile{pinDiskFile(t, "r-ok", rootAlive, "ok.go")},
 	}
 
-	revPrep := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+	revPrep := cat.Captures.StartPreparation(t.Context(), navcapture.ReachRequest{
 		Manifest: revManifest, Language: "go", TargetNames: []string{"SecretCall"}, Analyzer: blockingAnalyzer,
 	})
 	defer revPrep.Unsubscribe()
 
-	alivePrep := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+	alivePrep := cat.Captures.StartPreparation(t.Context(), navcapture.ReachRequest{
 		Manifest: aliveManifest, Language: "go", TargetNames: []string{"AliveCall"}, Analyzer: blockingAnalyzer,
 	})
 	defer alivePrep.Unsubscribe()
@@ -495,7 +495,7 @@ func TestInvalidateScopeFencesBlockedParseAndPreservesOtherScopes(t *testing.T) 
 func TestActiveBuildRetentionBudgetAndRelease(t *testing.T) {
 	root := t.TempDir()
 	const fileCount = 50
-	files := make([]sourcecatalog.PinnedFile, 0, fileCount)
+	files := make([]navcapture.PinnedFile, 0, fileCount)
 	for i := 0; i < fileCount; i++ {
 		rel := fmt.Sprintf("f_%03d.go", i)
 		writeTestFile(t, root, rel, fmt.Sprintf("package p\nfunc F%d() { TargetA(); TargetB() }\n", i))
@@ -505,15 +505,15 @@ func TestActiveBuildRetentionBudgetAndRelease(t *testing.T) {
 	// Small byte budget: enough for manifest + bounded progress, must never
 	// exceed budget, and must report truthful partial status (quota_cap) when exhausted.
 	const tightBudget int64 = 12 * 1024
-	idx := sourcecatalog.NewCaptureIndex(nil, nil, 64, tightBudget)
-	manifest := sourcecatalog.CaptureManifest{
+	idx := navcapture.NewCaptureIndex(nil, nil, 64, tightBudget)
+	manifest := navcapture.CaptureManifest{
 		ScopeID: "budget-scope", ViewID: "v1", Revision: 1, Enumerated: true, Files: files,
 	}
 
-	subA := idx.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+	subA := idx.StartPreparation(t.Context(), navcapture.ReachRequest{
 		Manifest: manifest, Language: "go", TargetNames: []string{"TargetA"}, Analyzer: outlineCaptureAnalyzer,
 	})
-	subB := idx.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+	subB := idx.StartPreparation(t.Context(), navcapture.ReachRequest{
 		Manifest: manifest, Language: "go", TargetNames: []string{"TargetB"}, Analyzer: outlineCaptureAnalyzer,
 	})
 
@@ -568,35 +568,35 @@ func TestLateSubscriberAsyncCatchUpEvictionAndRevocation(t *testing.T) {
 	writeTestFile(t, root, "b.go", "package p\nfunc CallB() { TargetOther() }\n")
 
 	// Tiny LRU entry limit (maxEntries=1) guarantees a.go is evicted once b.go is parsed.
-	idx := sourcecatalog.NewCaptureIndex(nil, nil, 1, 1<<20)
+	idx := navcapture.NewCaptureIndex(nil, nil, 1, 1<<20)
 
 	var aParses atomic.Int64
 	catchupBlocked := make(chan struct{})
 	releaseCatchup := make(chan struct{})
-	gatedAnalyzer := func(ctx context.Context, path string, src []byte) (sourcecatalog.FileCapture, error) {
+	gatedAnalyzer := func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
 		if path == "a.go" {
 			if aParses.Add(1) == 2 {
 				close(catchupBlocked)
 				select {
 				case <-releaseCatchup:
 				case <-ctx.Done():
-					return sourcecatalog.FileCapture{}, ctx.Err()
+					return navcapture.FileCapture{}, ctx.Err()
 				}
 			}
 		}
 		return outlineCaptureAnalyzer(ctx, path, src)
 	}
 
-	manifest := sourcecatalog.CaptureManifest{
+	manifest := navcapture.CaptureManifest{
 		ScopeID: "late-scope", ViewID: "v1", Revision: 1, Enumerated: true,
-		Files: []sourcecatalog.PinnedFile{
+		Files: []navcapture.PinnedFile{
 			pinDiskFile(t, "r1", root, "a.go"),
 			pinDiskFile(t, "r1", root, "b.go"),
 		},
 	}
 
 	// First subscriber runs the shared build to completion (a.go gets evicted by b.go).
-	sub1 := idx.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+	sub1 := idx.StartPreparation(t.Context(), navcapture.ReachRequest{
 		Manifest: manifest, Language: "go", TargetNames: []string{"TargetOther"}, Analyzer: gatedAnalyzer,
 	})
 	defer sub1.Unsubscribe()
@@ -608,7 +608,7 @@ func TestLateSubscriberAsyncCatchUpEvictionAndRevocation(t *testing.T) {
 	// Late subscriber attaches AFTER sub1's build finished; foreground StartPreparation
 	// must return immediately without blocking on evicted a.go re-parse.
 	start := time.Now()
-	subLate := idx.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+	subLate := idx.StartPreparation(t.Context(), navcapture.ReachRequest{
 		Manifest: manifest, Language: "go", TargetNames: []string{"TargetLate"}, Analyzer: gatedAnalyzer,
 	})
 	defer subLate.Unsubscribe()
@@ -637,11 +637,11 @@ func TestLateSubscriberAsyncCatchUpEvictionAndRevocation(t *testing.T) {
 	}
 
 	// Revocation during blocked late catch-up fences and stops immediately.
-	idx2 := sourcecatalog.NewCaptureIndex(nil, nil, 1, 1<<20)
+	idx2 := navcapture.NewCaptureIndex(nil, nil, 1, 1<<20)
 	var aParses2 atomic.Int64
 	revBlocked := make(chan struct{})
 	revRelease := make(chan struct{})
-	revAnalyzer := func(ctx context.Context, path string, src []byte) (sourcecatalog.FileCapture, error) {
+	revAnalyzer := func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
 		if path == "a.go" && aParses2.Add(1) == 2 {
 			close(revBlocked)
 			<-revRelease
@@ -649,13 +649,13 @@ func TestLateSubscriberAsyncCatchUpEvictionAndRevocation(t *testing.T) {
 		}
 		return outlineCaptureAnalyzer(ctx, path, src)
 	}
-	subRev1 := idx2.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+	subRev1 := idx2.StartPreparation(t.Context(), navcapture.ReachRequest{
 		Manifest: manifest, Language: "go", TargetNames: []string{"TargetOther"}, Analyzer: revAnalyzer,
 	})
 	defer subRev1.Unsubscribe()
 	<-subRev1.Done()
 
-	subRevLate := idx2.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+	subRevLate := idx2.StartPreparation(t.Context(), navcapture.ReachRequest{
 		Manifest: manifest, Language: "go", TargetNames: []string{"TargetLate"}, Analyzer: revAnalyzer,
 	})
 	defer subRevLate.Unsubscribe()
@@ -676,7 +676,7 @@ func TestLateSubscriberAsyncCatchUpEvictionAndRevocation(t *testing.T) {
 func TestCaptureIndexLargeRepoMeasurements(t *testing.T) {
 	root := t.TempDir()
 	const fileCount = 240
-	files := make([]sourcecatalog.PinnedFile, 0, fileCount)
+	files := make([]navcapture.PinnedFile, 0, fileCount)
 	for i := 0; i < fileCount; i++ {
 		rel := fmt.Sprintf("pkg%02d/file_%03d.go", i%12, i)
 		var content string
@@ -690,13 +690,13 @@ func TestCaptureIndexLargeRepoMeasurements(t *testing.T) {
 	}
 
 	cat := sourcecatalog.New()
-	manifest := sourcecatalog.CaptureManifest{
+	manifest := navcapture.CaptureManifest{
 		ScopeID: "bench-scope", ViewID: "v1", Revision: 1, Enumerated: true, Files: files,
 	}
 
 	// Cold shared preparation (measures active-build + cache retention).
 	prepStart := time.Now()
-	prep := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+	prep := cat.Captures.StartPreparation(t.Context(), navcapture.ReachRequest{
 		Manifest: manifest, Language: "go", TargetNames: []string{"TargetDispatch"}, Analyzer: outlineCaptureAnalyzer,
 	})
 	<-prep.Done()
@@ -708,7 +708,7 @@ func TestCaptureIndexLargeRepoMeasurements(t *testing.T) {
 
 	// Warm lookup hitting capture cache (0 extra parses).
 	warmStart := time.Now()
-	warmRes := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	warmRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest: manifest, Language: "go", TargetNames: []string{"TargetDispatch"}, Analyzer: outlineCaptureAnalyzer,
 	})
 	warmDur := time.Since(warmStart)
@@ -737,7 +737,7 @@ func TestEmptyOverlayTruncationAndRestoration(t *testing.T) {
 	diskFile := pinDiskFile(t, "r1", root, "app.go")
 
 	// Warm disk bloom and capture cache.
-	if read := cat.Literals.BeginRead(root, diskFile.Entry, diskFile.Version); read != nil {
+	if read := cat.Literals.BeginRead(root, sourcecatalog.Entry{RootID: diskFile.RootID, Path: diskFile.Path, Size: diskFile.Size}, diskFile.Version); read != nil {
 		r := read.Wrap(t.Context(), strings.NewReader(diskSrc))
 		buf := make([]byte, len(diskSrc)+16)
 		for {
@@ -748,11 +748,11 @@ func TestEmptyOverlayTruncationAndRestoration(t *testing.T) {
 		read.Commit()
 		read.Close()
 	}
-	warmManifest := sourcecatalog.CaptureManifest{
+	warmManifest := navcapture.CaptureManifest{
 		ScopeID: "ov-scope", ViewID: "v-disk", Revision: 1, Enumerated: true,
-		Files: []sourcecatalog.PinnedFile{diskFile},
+		Files: []navcapture.PinnedFile{diskFile},
 	}
-	warmRes := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	warmRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest: warmManifest, Language: "go", TargetNames: []string{"Ping"}, AllowPrefilter: true, Analyzer: outlineCaptureAnalyzer,
 	})
 	if !warmRes.Coverage.Complete || warmRes.DistinctSites != 1 {
@@ -762,19 +762,19 @@ func TestEmptyOverlayTruncationAndRestoration(t *testing.T) {
 	// Truncate to empty via non-nil empty OverlayBytes ([]byte{}) while keeping disk Version populated.
 	emptyOverlayFile := diskFile
 	emptyOverlayFile.OverlayBytes = []byte{}
-	emptyManifest := sourcecatalog.CaptureManifest{
+	emptyManifest := navcapture.CaptureManifest{
 		ScopeID: "ov-scope", ViewID: "v-empty", Revision: 2, Enumerated: true,
-		Files: []sourcecatalog.PinnedFile{emptyOverlayFile},
+		Files: []navcapture.PinnedFile{emptyOverlayFile},
 	}
 
-	fgEmpty := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	fgEmpty := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest: emptyManifest, Language: "go", TargetNames: []string{"Ping"}, AllowPrefilter: true, Analyzer: outlineCaptureAnalyzer,
 	})
 	if !fgEmpty.Coverage.Complete || fgEmpty.DistinctSites != 0 || fgEmpty.Coverage.PrefilterDischarged != 0 {
 		t.Fatalf("foreground empty overlay reused disk state: cov=%+v sites=%d", fgEmpty.Coverage, fgEmpty.DistinctSites)
 	}
 
-	bgEmptyPrep := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+	bgEmptyPrep := cat.Captures.StartPreparation(t.Context(), navcapture.ReachRequest{
 		Manifest: emptyManifest, Language: "go", TargetNames: []string{"Ping"}, Analyzer: outlineCaptureAnalyzer,
 	})
 	defer bgEmptyPrep.Unsubscribe()
@@ -785,17 +785,17 @@ func TestEmptyOverlayTruncationAndRestoration(t *testing.T) {
 	}
 
 	// Restore disk file (OverlayBytes == nil): both foreground and background see Ping() again.
-	restoredManifest := sourcecatalog.CaptureManifest{
+	restoredManifest := navcapture.CaptureManifest{
 		ScopeID: "ov-scope", ViewID: "v-restored", Revision: 3, Enumerated: true,
-		Files: []sourcecatalog.PinnedFile{diskFile},
+		Files: []navcapture.PinnedFile{diskFile},
 	}
-	fgRestored := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	fgRestored := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest: restoredManifest, Language: "go", TargetNames: []string{"Ping"}, AllowPrefilter: true, Analyzer: outlineCaptureAnalyzer,
 	})
 	if !fgRestored.Coverage.Complete || fgRestored.DistinctSites != 1 {
 		t.Fatalf("foreground restored = %+v (sites=%d), want 1 site", fgRestored.Coverage, fgRestored.DistinctSites)
 	}
-	bgRestoredPrep := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+	bgRestoredPrep := cat.Captures.StartPreparation(t.Context(), navcapture.ReachRequest{
 		Manifest: restoredManifest, Language: "go", TargetNames: []string{"Ping"}, Analyzer: outlineCaptureAnalyzer,
 	})
 	defer bgRestoredPrep.Unsubscribe()
@@ -810,9 +810,9 @@ func TestAuthoritativePinsMissingAndStaleDigest(t *testing.T) {
 	cat := sourcecatalog.New()
 
 	// 1. Missing authoritative pin (no OverlayBytes, no ContentDigest, !Version.Known).
-	unpinnedManifest := sourcecatalog.CaptureManifest{
+	unpinnedManifest := navcapture.CaptureManifest{
 		ScopeID: "pin-scope", ViewID: "v1", Revision: 1, Enumerated: true,
-		Files: []sourcecatalog.PinnedFile{
+		Files: []navcapture.PinnedFile{
 			{
 				RootID:   "r1",
 				RootPath: t.TempDir(),
@@ -824,7 +824,7 @@ func TestAuthoritativePinsMissingAndStaleDigest(t *testing.T) {
 			},
 		},
 	}
-	unpinnedRes := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	unpinnedRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest: unpinnedManifest, Language: "go", TargetNames: []string{"Ping"}, Analyzer: outlineCaptureAnalyzer,
 	})
 	if unpinnedRes.Coverage.Complete || unpinnedRes.Coverage.SkippedFiles != 1 || unpinnedRes.Coverage.PartialReason != "missing_pin" {
@@ -841,9 +841,9 @@ func TestAuthoritativePinsMissingAndStaleDigest(t *testing.T) {
 		t.Fatalf("fixture length mismatch: %d vs %d", len(oldContent), len(newContent))
 	}
 	oldSum := sha256.Sum256(oldContent)
-	staleManifest := sourcecatalog.CaptureManifest{
+	staleManifest := navcapture.CaptureManifest{
 		ScopeID: "pin-scope", ViewID: "v2", Revision: 2, Enumerated: true,
-		Files: []sourcecatalog.PinnedFile{
+		Files: []navcapture.PinnedFile{
 			{
 				RootID:        "r1",
 				RootPath:      t.TempDir(),
@@ -856,7 +856,7 @@ func TestAuthoritativePinsMissingAndStaleDigest(t *testing.T) {
 			},
 		},
 	}
-	fgStale := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	fgStale := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest: staleManifest, Language: "go", TargetNames: []string{"NewCall", "OldCall"}, Analyzer: outlineCaptureAnalyzer,
 	})
 	if fgStale.Coverage.Complete || fgStale.Coverage.SkippedFiles != 1 || fgStale.Coverage.PartialReason != "stale_pin" || len(fgStale.Rows) != 0 {
@@ -866,7 +866,7 @@ func TestAuthoritativePinsMissingAndStaleDigest(t *testing.T) {
 		t.Fatalf("stale reader must not populate cache for prior digest, got %d entries", cat.Captures.Stats().Entries)
 	}
 
-	bgStalePrep := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+	bgStalePrep := cat.Captures.StartPreparation(t.Context(), navcapture.ReachRequest{
 		Manifest: staleManifest, Language: "go", TargetNames: []string{"NewCall", "OldCall"}, Analyzer: outlineCaptureAnalyzer,
 	})
 	defer bgStalePrep.Unsubscribe()

@@ -1,4 +1,4 @@
-package sourcecatalog
+package navcapture
 
 import (
 	"context"
@@ -26,7 +26,6 @@ type PinnedFile struct {
 	Path          string // root-relative slash path
 	Language      string // optional; resolved from Path via filekind when empty
 	Size          int64
-	Entry         Entry
 	Version       fspath.FileObservation
 	ContentDigest string
 	// OverlayBytes, when non-nil, supplies pinned in-memory overlay content
@@ -258,11 +257,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 		// all requested names are covered by LiteralSearch's bloom.
 		if req.AllowPrefilter && idx != nil && idx.literals != nil && file.OverlayBytes == nil && !prefilterReq.Empty() && hasObservation(file.Version) {
 			idx.prefilterChecked.Add(1)
-			entry := file.Entry
-			if entry.Path == "" {
-				entry.Path = rel
-			}
-			if idx.literals.CanPruneBytes(file.RootPath, prefilterReq, entry, file.Version) {
+			if idx.literals.CanPrunePath(file.RootPath, prefilterReq, rel, file.Version) {
 				idx.prefilterPruned.Add(1)
 				res.Coverage.AnalyzedFiles++
 				res.Coverage.PrefilterDischarged++

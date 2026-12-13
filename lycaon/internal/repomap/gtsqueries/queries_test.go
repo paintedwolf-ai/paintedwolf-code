@@ -178,7 +178,7 @@ var querySamples = map[string]string{
 
 // Queries need both valid node types and a definition match.
 func TestCuratedQueries(t *testing.T) {
-	for name, query := range tagsQueries {
+	for name, query := range allCuratedQueries() {
 		query := strings.TrimSpace(query)
 		t.Run(name, func(t *testing.T) {
 			if query == "" {
@@ -217,9 +217,10 @@ func TestCuratedQueries(t *testing.T) {
 
 // TestNoOrphanSamples keeps samples aligned with queries.
 func TestNoOrphanSamples(t *testing.T) {
+	curated := allCuratedQueries()
 	for name := range querySamples {
-		if _, ok := tagsQueries[name]; !ok {
-			t.Errorf("%s: sample has no corresponding query in tagsQueries", name)
+		if _, ok := curated[name]; !ok {
+			t.Errorf("%s: sample has no corresponding query in curated tags queries", name)
 		}
 	}
 }

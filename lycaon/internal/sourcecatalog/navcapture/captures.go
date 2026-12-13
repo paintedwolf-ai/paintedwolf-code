@@ -1,4 +1,4 @@
-package sourcecatalog
+package navcapture
 
 import (
 	"container/list"
@@ -15,7 +15,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/litprefilter"
 )
+
+// LiteralPruner is the narrow exact-revision negative prefilter port satisfied
+// by sourcecatalog.LiteralSearch.
+type LiteralPruner interface {
+	CanPrunePath(rootPath string, req litprefilter.Requirement, relPath string, version fspath.FileObservation) bool
+}
 
 // ErrScopeInvalidated reports that a capture lookup was fenced by scope
 // invalidation before its result could be cached or delivered.
@@ -126,13 +133,13 @@ type CaptureIndex struct {
 	prefilterPruned  atomic.Int64
 	backgroundBuilds atomic.Int64
 
-	literals *LiteralSearch
+	literals LiteralPruner
 	broker   *backgroundwork.Broker
 }
 
 // NewCaptureIndex creates a bounded CaptureIndex backed by the given literal
 // search prefilter and background work broker.
-func NewCaptureIndex(literals *LiteralSearch, broker *backgroundwork.Broker, maxEntries int, maxBytes int64) *CaptureIndex {
+func NewCaptureIndex(literals LiteralPruner, broker *backgroundwork.Broker, maxEntries int, maxBytes int64) *CaptureIndex {
 	if maxEntries <= 0 {
 		maxEntries = defaultCaptureCacheEntries
 	}
@@ -518,4 +525,16 @@ func cloneFileCapture(c FileCapture) FileCapture {
 
 func hasObservation(obs fspath.FileObservation) bool {
 	return obs.Known && obs.Size > 0 && obs.Links > 0
+}
+
+func cleanAbs(p string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return filepath.Clean(trimmed)
+	}
+	return filepath.Clean(abs)
 }
