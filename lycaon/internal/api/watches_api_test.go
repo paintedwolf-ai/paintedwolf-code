@@ -177,10 +177,10 @@ func TestStandingWatchCRUDAndProjectListing(t *testing.T) {
 	rec := env.doJSON(t, http.MethodPost, "/v1/projects/"+proj.ID+"/watches", wire.CreateStandingWatchRequest{
 		Name:    "Unpriced check",
 		Prompt:  "Review main",
-		ModelID: env.unpricedMdl,
+		ModelID: new(env.unpricedMdl),
 		Conditions: []wire.WatchCondition{{
 			Kind:         "timer",
-			EveryMinutes: 60,
+			EveryMinutes: new(int64(60)),
 		}},
 	})
 	assertErrorResponse(t, rec, http.StatusUnprocessableEntity, "watch_spend_unenforceable")
@@ -198,8 +198,8 @@ func TestStandingWatchCRUDAndProjectListing(t *testing.T) {
 	rec = env.doJSON(t, http.MethodPost, "/v1/projects/"+proj.ID+"/watches", wire.CreateStandingWatchRequest{
 		Name:                 "Weekday commit review",
 		Prompt:               "Summarize new commits on main.",
-		RunSpendLimitNanoUsd: 2_000_000_000,
-		DailyRunCap:          5,
+		RunSpendLimitNanoUsd: new(int64(2_000_000_000)),
+		DailyRunCap:          new(5),
 		TimeZone:             "America/New_York",
 		Conditions: []wire.WatchCondition{{
 			Kind: "timer",
@@ -223,7 +223,7 @@ func TestStandingWatchCRUDAndProjectListing(t *testing.T) {
 		Prompt: "Duplicate",
 		Conditions: []wire.WatchCondition{{
 			Kind:         "timer",
-			EveryMinutes: 30,
+			EveryMinutes: new(int64(30)),
 		}},
 	})
 	assertErrorResponse(t, rec, http.StatusConflict, "watch_name_taken")
@@ -266,8 +266,8 @@ func TestStandingWatchLifecycleRunsAndProvenance(t *testing.T) {
 	rec := env.doJSON(t, http.MethodPost, "/v1/projects/"+proj.ID+"/watches", wire.CreateStandingWatchRequest{
 		Name:                 "Weekday commit review",
 		Prompt:               "Summarize new commits on main.",
-		RunSpendLimitNanoUsd: 2_000_000_000,
-		DailyRunCap:          5,
+		RunSpendLimitNanoUsd: new(int64(2_000_000_000)),
+		DailyRunCap:          new(5),
 		TimeZone:             "America/New_York",
 		Conditions: []wire.WatchCondition{{
 			Kind: "timer",
@@ -620,10 +620,18 @@ func TestSessionWatchKeepCancelAndSSEReconnectReceipts(t *testing.T) {
 		t.Fatalf("expected dismissed outcome, got %+v", cancelResp)
 	}
 
-	keepPlain := env.doJSON(t, http.MethodPost, "/v1/sessions/"+sess.ID+"/watches/"+plainRec.Handle+"/keep", wire.KeepWatchRequest{
+	keepURL := "/v1/sessions/" + sess.ID + "/watches/" + plainRec.Handle + "/keep"
+	for _, field := range []string{"daily_run_cap", "min_gap_minutes", "run_spend_limit_nano_usd"} {
+		refused := env.doJSON(t, http.MethodPost, keepURL, map[string]any{"name": "Keep", "prompt": "Review", field: 0})
+		if refused.Code < 400 || refused.Code >= 500 {
+			t.Fatalf("zero %s: %d %s", field, refused.Code, refused.Body.String())
+		}
+	}
+	request := wire.KeepWatchRequest{
 		Name:   "Every 15m status",
-		Prompt: "Check CI every 15m.",
-	})
+		Prompt: "Check CI every 15m.", AllowUnpriced: new(false),
+	}
+	keepPlain := env.doJSON(t, http.MethodPost, keepURL, request)
 	if keepPlain.Code != http.StatusOK {
 		t.Fatalf("keepWatch status=%d body=%s", keepPlain.Code, keepPlain.Body.String())
 	}
@@ -632,7 +640,13 @@ func TestSessionWatchKeepCancelAndSSEReconnectReceipts(t *testing.T) {
 	if keepResp.Receipt.TerminalOutcome != "kept" || keepResp.Receipt.StandingWatchID != keepResp.StandingWatch.WatchID {
 		t.Fatalf("expected kept receipt naming standing watch, got %+v", keepResp)
 	}
-	if len(keepResp.StandingWatch.Conditions) != 1 || keepResp.StandingWatch.Conditions[0].EveryMinutes != 15 {
+	replay := env.doJSON(t, http.MethodPost, keepURL, request)
+	var retried wire.KeepWatchResponse
+	testutil.FailErr(t, "decode retried Keep", json.Unmarshal(replay.Body.Bytes(), &retried))
+	if replay.Code != http.StatusOK || retried.Receipt.StandingWatchID != keepResp.StandingWatch.WatchID || retried.StandingWatch.DailyRunCap != 8 || retried.StandingWatch.AllowUnpriced {
+		t.Fatalf("retry result: %d %+v", replay.Code, retried)
+	}
+	if len(keepResp.StandingWatch.Conditions) != 1 || keepResp.StandingWatch.Conditions[0].EveryMinutes == nil || *keepResp.StandingWatch.Conditions[0].EveryMinutes != 15 {
 		t.Fatalf("expected delay_ms converted to every_minutes=15, got %+v", keepResp.StandingWatch.Conditions)
 	}
 

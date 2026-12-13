@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -505,6 +506,21 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 
 	manifests, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "load workflow manifests", err)
+	registered := manifests.All()
+	var selected workflowdef.Manifest
+	for _, m := range manifests.List() {
+		if m.Attach.Policy == workflowdef.AttachPolicySessionCreate && !m.Retired {
+			selected = m
+			break
+		}
+	}
+	if selected.ID == "" {
+		t.Fatal("missing ambient workflow fixture")
+	}
+	selected.ID = "watch-review"
+	selected.Attach.Policy = ""
+	registered[workflowdef.ManifestKey(selected.ID, selected.Version)] = selected
+	manifests = workflowdef.NewRegistry(registered)
 	wfMgr := workflow.NewManager(workflowpersistence.New(database), repos, manifests, nil)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 16, 0, 0, 0, time.UTC))
@@ -515,6 +531,7 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 		mu          sync.Mutex
 		assertedErr error
 		executed    bool
+		observed    []string
 	)
 	subs := submissions.New(
 		repos.Sessions, repos.Submissions, repos.People, queue.New(),
@@ -522,9 +539,18 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
 		func(runCtx context.Context, sid string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
-			err := wfMgr.Policy.AssertSessionRunnable(runCtx, sid)
+			session, err := repos.Sessions.Get(runCtx, sid)
+			if err != nil {
+				return nil, err
+			}
+			active, err := wfMgr.Ambient.Runs.ActiveBySession(runCtx, sid)
+			if err != nil || active == nil {
+				return nil, errors.New("missing workflow at submission")
+			}
+			err = wfMgr.Policy.AssertSessionRunnable(runCtx, sid)
 			mu.Lock()
 			executed = true
+			observed = append(observed, session.ProviderID+":"+session.Model+"/"+active.WorkflowID)
 			assertedErr = err
 			mu.Unlock()
 			return &promptresult.Result{}, err
@@ -542,7 +568,9 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 
 	var wg sync.WaitGroup
 	tracker := &standingDispatchTracker{}
+	defaultModel := "mock:original"
 	engine.SetCallbacks(watch.StandingCallbacks{
+		ProjectDefaults: func(context.Context, []string) (string, string, string) { return "default", defaultModel, "UTC" },
 		RunDispatcher: func(dCtx context.Context, sw watch.StandingWatch, run watch.WatchRun, promptText string) (watch.StandingRunDispatchOutcome, error) {
 			out, dErr := dispatchStandingWatchRun(b, dCtx, &wg, engine, tracker, sw, run, promptText)
 			wg.Wait()
@@ -559,6 +587,10 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 	})
 	testutil.FailErr(t, "create standing watch", err)
 
+	if sw.ModelID != "" {
+		t.Fatalf("model default frozen as %q", sw.ModelID)
+	}
+	defaultModel = "mock:current"
 	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
 
@@ -574,6 +606,21 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 	}
 	if run.Status != watch.RunCompleted {
 		t.Fatalf("run.Status = %q, want completed", run.Status)
+	}
+
+	custom, err := engine.Create(ctx, ownerPerson.ID, watch.StandingWatchInput{
+		ProjectID: testdbseed.DefaultProjectID, Name: "Selected", Prompt: "Run",
+		ModelID: new("mock:override"), WorkflowID: selected.ID,
+		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 60}},
+	})
+	testutil.FailErr(t, "create selected workflow", err)
+	_, err = engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, custom.WatchID, custom.Revision)
+	testutil.FailErr(t, "dispatch selected workflow", err)
+	if len(observed) != 2 || !strings.HasPrefix(observed[0], "mock:current/") || observed[1] != "mock:override/"+selected.ID {
+		t.Fatalf("model and workflow at submission: %v", observed)
+	}
+	if _, _, err := watchWorkflow(ctx, wfMgr.Ambient, rootDir, "", "unknown-workflow"); err == nil {
+		t.Fatal("unknown workflow accepted")
 	}
 }
 

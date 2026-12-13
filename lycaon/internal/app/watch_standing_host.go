@@ -91,6 +91,9 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 	var wg sync.WaitGroup
 	tracker := &standingDispatchTracker{}
 	engine.SetCallbacks(watch.StandingCallbacks{
+		ResolveExecution: func(ctx context.Context, sw watch.StandingWatch) (string, error) {
+			return resolveWatchExecution(ctx, b, sw)
+		},
 		ModelPriceCheck: func(ctx context.Context, projectID, modelID string) (bool, error) {
 			return standingModelPriceCheck(b, ctx, projectID, modelID)
 		},
@@ -204,7 +207,7 @@ func sessionHasOpenCheckpoint(b *serveBuilder, ctx context.Context, sessionID st
 func standingModelPriceCheck(b *serveBuilder, ctx context.Context, _, modelID string) (bool, error) {
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" || b.providers.Costs == nil {
-		return true, nil
+		return false, nil
 	}
 	providerID, model := splitProviderModelID(modelID)
 	if est, estErr := b.providers.Costs.Estimate(ctx, providerID, model, cost.TokenUsage{PromptTokens: 1000, CompletionTokens: 1000}); estErr == nil {
@@ -242,7 +245,7 @@ func standingProjectDefaults(b *serveBuilder, roots []string) (string, string, s
 	}
 
 	modelID := ""
-	if b.providers.Service != nil && len(roots) > 0 {
+	if b.providers.Service != nil && b.providers.Service.Policy != nil {
 		if policy, err := b.providers.Service.Policy.GetForProjectRoots(roots); err == nil {
 			if policy.Coordinator.ProviderID != "" && policy.Coordinator.Model != "" {
 				modelID = policy.Coordinator.ProviderID + ":" + policy.Coordinator.Model
@@ -305,7 +308,7 @@ func dispatchStandingWatchRun(
 		}
 	}
 	if b.workflows != nil && b.workflows.Manager != nil && b.workflows.Manager.Ambient != nil {
-		if _, wfErr := b.workflows.Manager.Ambient.EnsureSessionWorkflow(ownerCtx, sessionID); wfErr != nil {
+		if wfErr := attachWatchWorkflow(ownerCtx, b.workflows.Manager.Ambient, sessionID, sw); wfErr != nil {
 			return watch.StandingRunDispatchOutcome{SessionID: sessionID}, wfErr
 		}
 	}

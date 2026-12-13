@@ -21,7 +21,7 @@ const (
 	DefaultRunSpendLimitUSD     = 2.00
 	MinRunSpendLimitUSD         = 0.10
 	MaxRunSpendLimitUSD         = 100.00
-	DefaultDailyRunCap          = 24
+	DefaultDailyRunCap          = 8
 	MinDailyRunCap              = 1
 	MaxDailyRunCap              = 96
 	MinEveryMinutes             = 15
@@ -108,12 +108,13 @@ type StandingWatchInput struct {
 	MinGapMinutes    *int                   `json:"min_gap_minutes,omitempty"`
 	Target           *StandingTarget        `json:"target,omitempty"`
 	WorkflowID       string                 `json:"workflow_id,omitempty"`
-	ModelID          string                 `json:"model_id,omitempty"`
+	ModelID          *string                `json:"model_id,omitempty"`
 	RunSpendLimitUSD *float64               `json:"run_spend_limit_usd,omitempty"`
 	AllowUnpriced    *bool                  `json:"allow_unpriced,omitempty"`
 	DailyRunCap      *int                   `json:"daily_run_cap,omitempty"`
 	TimeZone         string                 `json:"time_zone,omitempty"`
-	Enable           *bool                  `json:"-"`
+	Enable           *bool                  `json:"enable,omitempty"`
+	ClearGate        bool                   `json:"clear_gate,omitempty"`
 }
 
 // StandingWatchPatch carries partial edits to an existing standing watch.
@@ -180,6 +181,7 @@ type WatchEventPublisher func(ctx context.Context, tx *sql.Tx, topic, projectID,
 
 // StandingCallbacks bundles host integration hooks for standing watches.
 type StandingCallbacks struct {
+	ResolveExecution   func(context.Context, StandingWatch) (string, error)
 	ModelPriceCheck    ModelPriceCheck
 	SessionTargetCheck SessionTargetCheck
 	ProjectDefaults    ProjectDefaultsFunc
