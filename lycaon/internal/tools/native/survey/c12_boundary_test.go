@@ -101,7 +101,8 @@ func TestSummarizeRelationsPatternsAndTreesBoundary(t *testing.T) {
 		t.Fatalf("resolveDocRef admitted symlink escape: %q", got)
 	}
 
-	// 2. seedDocLinkTargets (#782) & resolveDocRefAny (#783): resolves in-root target only, never traversal or symlink escape.
+	// 2. seedDocLinkTargets (#782) & resolveDocRefAny (#783): resolves in-root
+	// target only, never traversal or symlink escape.
 	seeds := relations.seedDocLinkTargets(t.Context(), ".", 10)
 	foundMain := false
 	for _, s := range seeds {

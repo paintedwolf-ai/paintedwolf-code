@@ -65,7 +65,8 @@ func TestMutationUtilitiesAndInvocationBoundary(t *testing.T) {
 		t.Fatalf("outside escape-child was created: stat err = %v", err)
 	}
 
-	// 3. touch (#770) and invocation.settle (#763): positive touches in-root file; negative refuses traversal/escape with ProducerRefused (status 2).
+	// 3. touch (#770) and invocation.settle (#763): positive touches in-root file;
+	// negative refuses traversal/escape with ProducerRefused (status 2).
 	res = h.run("", "touch", "touched.txt")
 	if res.err != nil || res.result.Status != 0 {
 		t.Fatalf("touch touched.txt failed: status=%d err=%v stderr=%q", res.result.Status, res.err, res.stderr)
