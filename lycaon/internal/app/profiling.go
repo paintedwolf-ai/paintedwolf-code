@@ -55,11 +55,6 @@ func (a *ServeApp) startProfileServer(ctx context.Context) error {
 	return nil
 }
 
-// AuthenticatedProfileHandler returns the bearer-token-gated profiling handler.
-func AuthenticatedProfileHandler(token string) http.Handler {
-	return authenticatedProfileHandler(token)
-}
-
 func authenticatedProfileHandler(token string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /debug/pprof/", pprof.Index)

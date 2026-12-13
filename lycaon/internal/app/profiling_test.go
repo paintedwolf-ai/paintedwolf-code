@@ -56,3 +56,51 @@ func TestProfileServerLifecycleUsesOwnedListener(t *testing.T) {
 		t.Fatalf("close profile server: %v", err)
 	}
 }
+
+// C11 L2: Every profiling endpoint refuses requests without a bearer token or
+// with a wrong token (401), while an authenticated request succeeds.
+func TestLocalProcessEscapeL2_ProfilingEndpointsRequireBearerToken(t *testing.T) {
+	t.Parallel()
+	const token = "escape-suite-pprof-token"
+	handler := authenticatedProfileHandler(token)
+
+	endpoints := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/debug/pprof/"},
+		{http.MethodGet, "/debug/pprof/cmdline"},
+		{http.MethodGet, "/debug/pprof/profile?seconds=1"},
+		{http.MethodGet, "/debug/pprof/symbol"},
+		{http.MethodPost, "/debug/pprof/symbol"},
+		{http.MethodGet, "/debug/pprof/trace?seconds=1"},
+	}
+
+	for _, ep := range endpoints {
+		for _, authCase := range []struct {
+			name   string
+			header string
+		}{
+			{name: "missing_token", header: ""},
+			{name: "wrong_token", header: "Bearer wrong-pprof-token"},
+		} {
+			req := httptest.NewRequestWithContext(t.Context(), ep.method, ep.path, nil)
+			if authCase.header != "" {
+				req.Header.Set("Authorization", authCase.header)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Errorf("%s %s [%s]: status = %d, want 401", ep.method, ep.path, authCase.name, rec.Code)
+			}
+		}
+	}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authenticated GET /debug/pprof/ = %d, want 200", rec.Code)
+	}
+}

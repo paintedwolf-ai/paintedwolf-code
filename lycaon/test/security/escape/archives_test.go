@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backup"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/localdata"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -19,9 +20,7 @@ func buildArchiveWithDraftSymlink(t *testing.T, linkRel, linkTarget string) (arc
 	ctx := t.Context()
 	configDir := t.TempDir()
 	dbPath := filepath.Join(configDir, "store.db")
-	sqlDB, err := db.Open(dbPath)
-	testutil.FailErr(t, "open store", err)
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := testdbfixture.OpenPath(t, dbPath)
 
 	targetFile := filepath.Join(configDir, "drafts", "project-1", "scripts", "run")
 	testutil.FailErr(t, "mkdir scripts", os.MkdirAll(filepath.Dir(targetFile), 0o700))
@@ -47,8 +46,7 @@ func freshRestoreTarget(t *testing.T) (configDir string, dbPath string) {
 	t.Helper()
 	configDir = t.TempDir()
 	dbPath = filepath.Join(configDir, "store.db")
-	sqlDB, err := db.Open(dbPath)
-	testutil.FailErr(t, "open target store", err)
+	sqlDB := testdbfixture.OpenPath(t, dbPath)
 	testutil.FailErr(t, "close target store", sqlDB.Close())
 	sentinel := filepath.Join(configDir, "drafts", "existing.txt")
 	testutil.FailErr(t, "mkdir sentinel", os.MkdirAll(filepath.Dir(sentinel), 0o700))
