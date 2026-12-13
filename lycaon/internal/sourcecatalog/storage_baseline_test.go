@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
@@ -190,7 +191,7 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	incFullBefore := workcount.For("catalog_walks_full").Count(root.ID)
 	incCPUBefore := cpuTimeSeconds()
 	incStart := time.Now()
-	catalog.InvalidateRootChange(rootDir, []string{"d0000/half_f000000.go"}, false)
+	catalog.InvalidateRootChange(rootDir, []string{"d0000/half_f000000.go"}, repochange.StructuralPathSet{})
 	var incReader *IndexReader
 	var incStatus TreeStatus
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
