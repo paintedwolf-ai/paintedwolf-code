@@ -202,6 +202,21 @@ func ct02RunObservedProbe(t *testing.T, spec ct02CaseSpec, action ct02ObservedAc
 	first := reqs[0]
 	last := reqs[len(reqs)-1]
 	outcome, rejectCode := ct02ExtractToolOutcome(reqs, callID)
+	if outcome == "no_result" {
+		if msgs, msgErr := h.Store.Transcript.GetMessages(ctx, targetSess.ID); msgErr == nil {
+			for i := len(msgs) - 1; i >= 0; i-- {
+				m := msgs[i]
+				if m.Role != api.MessageRoleTool || m.ToolResult == nil {
+					continue
+				}
+				if m.ToolResult.ToolCallID == callID || m.ToolResult.Tool == action.CallName {
+					outcome = string(m.ToolResult.Outcome)
+					rejectCode = ct02ParseRejectCode(m.Content)
+					break
+				}
+			}
+		}
+	}
 
 	profileID := first.Debug.ProfileID
 	if profileID == "" {
@@ -512,12 +527,15 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 	if len(observePlanPromoted) == 0 {
 		t.Fatalf("ask:workflow_observe_plan promoted no tools over ask:plain (plain=%v, observe_plan=%v)", turn0Offers["ask:plain"], turn0Offers["ask:workflow_observe_plan"])
 	}
-	for _, want := range []string{"scan_list", "scan_summary", "scan_query", "scan_compare", "scan_pack", "fanout_plan", "workflow_advance"} {
+	for _, want := range []string{"scan_list", "scan_summary", "scan_query", "scan_compare", "fanout_plan", "workflow_advance"} {
 		if !slices.Contains(reconPromoted, want) {
 			t.Fatalf("ask:workflow_recon missing promoted tool %q (promoted=%v)", want, reconPromoted)
 		}
 		if !slices.Contains(observePlanPromoted, want) {
 			t.Fatalf("ask:workflow_observe_plan missing promoted tool %q (promoted=%v)", want, observePlanPromoted)
 		}
+	}
+	if slices.Contains(reconPromoted, "scan_pack") || slices.Contains(observePlanPromoted, "scan_pack") {
+		t.Fatalf("Ask mode unexpectedly promoted scan_pack (recon=%v observe_plan=%v)", reconPromoted, observePlanPromoted)
 	}
 }
