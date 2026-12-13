@@ -26,10 +26,24 @@ func TestManagedPytestAndMarkdownItFromSiblingAfterCD(t *testing.T) {
 	base := t.TempDir()
 	mainDir := filepath.Join(base, "main")
 	sibDir := filepath.Join(base, "sib")
+	sibSubDir := filepath.Join(sibDir, "sub")
 	testutil.FailErr(t, "mkdir main", os.MkdirAll(mainDir, 0o755))
-	testutil.FailErr(t, "mkdir sib", os.MkdirAll(sibDir, 0o755))
-	testutil.FailErr(t, "write test_sib.py", os.WriteFile(filepath.Join(sibDir, "test_sib.py"), []byte("import os\ndef test_cwd_is_sibling():\n    assert os.getcwd() == os.environ['sib']\n"), 0o644))
-	testutil.FailErr(t, "write doc.md", os.WriteFile(filepath.Join(sibDir, "doc.md"), []byte("# Sibling Heading\n"), 0o644))
+	testutil.FailErr(t, "mkdir sib/sub", os.MkdirAll(sibSubDir, 0o755))
+
+	wantSubPath := filepath.ToSlash(sibSubDir)
+	testPy := `import os
+def test_sibling_subdir_env_and_relative_input():
+    assert "sib" not in os.environ, f"unexported folder variable leaked: {os.environ.get('sib')}"
+    assert os.environ.get("EXPORTED_TAG") == "from_cmd"
+    assert os.getcwd() == ` + "`" + wantSubPath + "`" + `.strip("` + "`" + `")
+    assert open("local.txt").read().strip() == "SIB_SUB_INPUT"
+`
+	testPy = strings.ReplaceAll(testPy, "`", "\"")
+	testutil.FailErr(t, "write main local.txt", os.WriteFile(filepath.Join(mainDir, "local.txt"), []byte("MAIN_INPUT\n"), 0o644))
+	testutil.FailErr(t, "write sib/sub local.txt", os.WriteFile(filepath.Join(sibSubDir, "local.txt"), []byte("SIB_SUB_INPUT\n"), 0o644))
+	testutil.FailErr(t, "write test_sib.py", os.WriteFile(filepath.Join(sibSubDir, "test_sib.py"), []byte(testPy), 0o644))
+	testutil.FailErr(t, "write main doc.md", os.WriteFile(filepath.Join(mainDir, "doc.md"), []byte("# Main Heading\n"), 0o644))
+	testutil.FailErr(t, "write sib/sub doc.md", os.WriteFile(filepath.Join(sibSubDir, "doc.md"), []byte("# Sibling Subdir Heading\n"), 0o644))
 
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
@@ -46,23 +60,34 @@ func TestManagedPytestAndMarkdownItFromSiblingAfterCD(t *testing.T) {
 		},
 	}
 
-	t.Run("managed pytest after cd to sibling", func(t *testing.T) {
+	t.Run("managed pytest from sibling subdir keeps folder vars unexported", func(t *testing.T) {
 		raw, err := rt.Registry.Run(context.Background(), "command", map[string]any{
-			"command": "cd \"$sib\" && pytest -q test_sib.py",
+			"command": "cd \"$sib/sub\" && EXPORTED_TAG=from_cmd pytest -q test_sib.py",
 		}, tc)
-		testutil.FailErr(t, "run managed pytest from sibling", err)
+		testutil.FailErr(t, "run managed pytest from sibling subdir", err)
 		if !strings.Contains(raw, "1 passed") {
-			t.Fatalf("managed pytest from sibling did not pass: %s", raw)
+			t.Fatalf("managed pytest from sibling subdir did not pass: %s", raw)
 		}
 	})
 
-	t.Run("managed markdown-it after cd to sibling", func(t *testing.T) {
+	t.Run("managed markdown-it from sibling subdir resolves relative input", func(t *testing.T) {
 		raw, err := rt.Registry.Run(context.Background(), "command", map[string]any{
-			"command": "cd \"$sib\" && markdown-it doc.md",
+			"command": "cd \"$sib/sub\" && markdown-it doc.md",
 		}, tc)
-		testutil.FailErr(t, "run managed markdown-it from sibling", err)
-		if !strings.Contains(raw, "<h1>Sibling Heading</h1>") {
-			t.Fatalf("managed markdown-it from sibling output = %s, want <h1>Sibling Heading</h1>", raw)
+		testutil.FailErr(t, "run managed markdown-it from sibling subdir", err)
+		if !strings.Contains(raw, "<h1>Sibling Subdir Heading</h1>") {
+			t.Fatalf("managed markdown-it from sibling subdir output = %s, want <h1>Sibling Subdir Heading</h1>", raw)
+		}
+	})
+
+	t.Run("read-only managed python refuses writes in sibling subdir", func(t *testing.T) {
+		roTC := tc
+		roTC.Source.ReadOnly = true
+		_, _ = rt.Registry.Run(context.Background(), "command", map[string]any{
+			"command": "cd \"$sib/sub\" && python3 -c \"open('blocked.txt', 'w').write('nope')\"",
+		}, roTC)
+		if _, statErr := os.Stat(filepath.Join(sibSubDir, "blocked.txt")); !os.IsNotExist(statErr) {
+			t.Fatalf("read-only managed python must not create blocked.txt (err=%v)", statErr)
 		}
 	})
 }
