@@ -5,8 +5,11 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -130,5 +133,110 @@ func TestMidTurnNoteRepairsLifecycleAndAtomicPublish(t *testing.T) {
 	}
 	if noteCount != 1 {
 		t.Fatalf("expected exactly 1 published note in transcript, got %d", noteCount)
+	}
+}
+
+func TestMidTurnNoteRepairOutboxEventsPublishReplayRollback(t *testing.T) {
+	ctx := t.Context()
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	repos := store.NewSQL(database)
+	repos.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()), &events.Publisher{})
+
+	sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	countMessageEvents := func() int {
+		t.Helper()
+		var n int
+		testutil.FailErr(t, "count message outbox events", database.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM event_outbox WHERE topic = ? AND session_id = ?`,
+			string(api.EventTopicMessage), sess.ID).Scan(&n))
+		return n
+	}
+
+	// Private repair bookkeeping (create, retire, exhaust) emits zero message events.
+	first, err := repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
+		SessionID:            sess.ID,
+		CarrierID:            "carrier-ob-1",
+		IntentID:             "intent-1",
+		SurfaceID:            "implement_routing",
+		ScreenedDraftRef:     "carrier-ob-1",
+		ScreenedDraftText:    "Draft 1.",
+		EvidenceBoundaryJSON: `{"handle_digests":{"read#1":"deadbeef"}}`,
+	})
+	testutil.FailErr(t, "create first", err)
+	testutil.FailErr(t, "retire first", repos.MidTurnNoteRepairs.RetirePendingMidTurnNoteRepair(ctx, sess.ID))
+
+	second, err := repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
+		SessionID:            sess.ID,
+		CarrierID:            "carrier-ob-2",
+		IntentID:             "intent-1",
+		SurfaceID:            "implement_routing",
+		ScreenedDraftRef:     "carrier-ob-2",
+		ScreenedDraftText:    "Draft 2.",
+		EvidenceBoundaryJSON: `{"handle_digests":{"read#1":"deadbeef"}}`,
+	})
+	testutil.FailErr(t, "create second", err)
+	testutil.FailErr(t, "exhaust second", repos.MidTurnNoteRepairs.ExhaustPendingMidTurnNoteRepair(ctx, sess.ID, second.Token))
+	if got := countMessageEvents(); got != 0 {
+		t.Fatalf("private repair bookkeeping emitted %d message events, want 0 (first=%s)", got, first.Token)
+	}
+
+	// Rollback on ineligible publish leaves 0 message rows and 0 outbox message events.
+	third, err := repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
+		SessionID:            sess.ID,
+		CarrierID:            "carrier-ob-3",
+		IntentID:             "intent-1",
+		SurfaceID:            "implement_routing",
+		ScreenedDraftRef:     "carrier-ob-3",
+		ScreenedDraftText:    "Draft 3.",
+		EvidenceBoundaryJSON: `{"handle_digests":{"read#1":"deadbeef"}}`,
+	})
+	testutil.FailErr(t, "create third", err)
+	note := api.Message{
+		ID:            api.MidTurnNoteID("carrier-ob-3"),
+		Role:          api.MessageRoleAssistant,
+		Kind:          api.MessageKindAgentNote,
+		NoteCarrierID: "carrier-ob-3",
+		Visibility:    api.MessageVisibilityTranscript,
+		Content:       "Draft 3 [read#1].",
+	}
+	err = repos.MidTurnNoteRepairs.PublishMidTurnNoteRepairTx(ctx, sess.ID, third.Token, "wrong-intent", note, "sha-3", "body-sha-3")
+	if !errors.Is(err, store.ErrMidTurnNoteRepairNotPending) {
+		t.Fatalf("expected ErrMidTurnNoteRepairNotPending on rollback, got %v", err)
+	}
+	if got := countMessageEvents(); got != 0 {
+		t.Fatalf("rolled-back publish left %d outbox message events, want 0", got)
+	}
+	msgs, err := repos.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "get messages after rollback", err)
+	if len(msgs) != 0 {
+		t.Fatalf("rolled-back publish left %d message rows, want 0", len(msgs))
+	}
+
+	// Actual publication emits exactly 1 outbox message event and 1 message row.
+	testutil.FailErr(t, "publish third", repos.MidTurnNoteRepairs.PublishMidTurnNoteRepairTx(ctx, sess.ID, third.Token, "intent-1", note, "sha-3", "body-sha-3"))
+	if got := countMessageEvents(); got != 1 {
+		t.Fatalf("actual publication emitted %d outbox message events, want 1", got)
+	}
+	msgs, err = repos.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "get messages after publish", err)
+	if len(msgs) != 1 || msgs[0].ID != note.ID {
+		t.Fatalf("expected 1 published note row, got %+v", msgs)
+	}
+
+	// Duplicate replay adds 0 new outbox message events and 0 new message rows.
+	err = repos.MidTurnNoteRepairs.PublishMidTurnNoteRepairTx(ctx, sess.ID, third.Token, "intent-1", note, "sha-3", "body-sha-3")
+	if !errors.Is(err, store.ErrMidTurnNoteRepairNotPending) {
+		t.Fatalf("expected ErrMidTurnNoteRepairNotPending on replay, got %v", err)
+	}
+	if got := countMessageEvents(); got != 1 {
+		t.Fatalf("duplicate replay changed outbox message events to %d, want 1", got)
+	}
+	msgs, err = repos.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "get messages after replay", err)
+	if len(msgs) != 1 {
+		t.Fatalf("duplicate replay changed message row count to %d, want 1", len(msgs))
 	}
 }
