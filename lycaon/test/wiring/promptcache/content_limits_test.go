@@ -59,21 +59,18 @@ type capturedAnthropicSend struct {
 	SimResult    *promptcachesim.SimResult
 }
 
-// sectionTokenBoundaries computes exact token offsets for the standing section
-// (tools + system) and the last marked history checkpoint in a parsed Anthropic
-// wire request.
-func sectionTokenBoundaries(parsed *promptcachesim.ParsedRequest) (standingEnd, historyMarkerEnd int) {
+// standingSectionEnd returns the exact token offset at the end of the standing
+// sections (tools + system) independently of where the candidate placed markers.
+func standingSectionEnd(parsed *promptcachesim.ParsedRequest) int {
 	offset := 0
+	standingEnd := 0
 	for _, pos := range parsed.Positions {
 		offset += pos.Tokens
 		if pos.Section == promptcachesim.LocationTools || pos.Section == promptcachesim.LocationSystem {
 			standingEnd = offset
 		}
-		if pos.Section == promptcachesim.LocationMessages && pos.Marker != nil {
-			historyMarkerEnd = offset
-		}
 	}
-	return standingEnd, historyMarkerEnd
+	return standingEnd
 }
 
 // proveTierHitsFromIntervals verifies standing and history tier hits strictly
@@ -322,7 +319,7 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
+		parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
 		if pErr != nil {
 			http.Error(w, pErr.Error(), http.StatusBadRequest)
 			return
@@ -638,7 +635,7 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
+		parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
 		if pErr != nil {
 			http.Error(w, pErr.Error(), http.StatusBadRequest)
 			return
@@ -929,15 +926,18 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	}
 
 	// Prove standing and history tier hits on send 2 strictly from matched "read"
-	// intervals in simRes.Intervals against send 1's standing & history boundaries.
-	standingEnd1, historyEnd1 := sectionTokenBoundaries(send1.Parsed)
-	if standingEnd1 <= 0 || historyEnd1 <= standingEnd1 {
-		t.Fatalf("send 1 boundaries invalid: standingEnd=%d historyEnd=%d", standingEnd1, historyEnd1)
+	// intervals in simRes.Intervals against the independently expected end of the
+	// scripted eligible prefix (standingEnd + scripted priorHistoryTokens), never
+	// letting a candidate-placed earlier marker shrink the interval proof.
+	standingEnd1 := standingSectionEnd(send1.Parsed)
+	expectedHistoryEnd := standingEnd1 + priorHistoryTokens
+	if standingEnd1 <= 0 || expectedHistoryEnd <= standingEnd1 {
+		t.Fatalf("send 1 boundaries invalid: standingEnd=%d expectedHistoryEnd=%d", standingEnd1, expectedHistoryEnd)
 	}
-	send2TierHits := proveTierHitsFromIntervals(send2.SimResult.Intervals, standingEnd1, historyEnd1)
+	send2TierHits := proveTierHitsFromIntervals(send2.SimResult.Intervals, standingEnd1, expectedHistoryEnd)
 	if !send2TierHits["standing"] || !send2TierHits["history"] {
-		t.Fatalf("send 2 interval proof failed: tierHits=%+v standingEnd=%d historyEnd=%d intervals=%+v",
-			send2TierHits, standingEnd1, historyEnd1, send2.SimResult.Intervals)
+		t.Fatalf("send 2 interval proof failed: tierHits=%+v standingEnd=%d expectedHistoryEnd=%d intervals=%+v",
+			send2TierHits, standingEnd1, expectedHistoryEnd, send2.SimResult.Intervals)
 	}
 
 	// Map real dispatch CallIDs to scripted logical slots without aliasing
@@ -1066,7 +1066,7 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	withColdRewrite[1].Bins = coldBins
 	withColdRewrite[1].TierHits = proveTierHitsFromIntervals(
 		[]promptcachesim.IntervalRecord{{StartTokens: 0, EndTokens: coldBins.TotalInput, Bin: "write", TTL: 5 * time.Minute}},
-		standingEnd1, historyEnd1,
+		standingEnd1, expectedHistoryEnd,
 	)
 	coldRep := EvaluateWorkloadCost("explicit_1m_cold_rewrite_neg", preDeclaredRef, withColdRewrite)
 	for _, want := range []struct {
