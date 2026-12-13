@@ -467,7 +467,8 @@ func TestBuildVerificationSummaryThreeStoreDedupAndRunningProgram(t *testing.T) 
 	if len(summary.Attempts) != 3 || summary.OmittedCount != 0 {
 		t.Fatalf("expected 3 unique attempts (no double-counting across stores), got %d (omitted=%d): %+v", len(summary.Attempts), summary.OmittedCount, summary.Attempts)
 	}
-	// Pass 1: call-1 (last executed exact). Pass 2: call-running-3 (latest subsequent attempt, running, no observed_verdict).
+	// Pass 1: call-1 (last executed exact).
+	// Pass 2: call-running-3 (latest subsequent attempt, running, no observed_verdict).
 	if summary.Attempts[0].CheckRef != "call-1" || summary.Attempts[0].ToolCallID != "call-1" {
 		t.Fatalf("Pass 1 should be call-1 with tool_call_id=call-1, got %+v", summary.Attempts[0])
 	}
