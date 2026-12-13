@@ -1454,3 +1454,93 @@ func TestServiceCacheRefreshFlightBindingCancellationAndSupersession(t *testing.
 		}
 	})
 }
+
+type blockingTailStreamProvider struct {
+	*stubRefreshProvider
+	releaseClose chan struct{}
+}
+
+func (p *blockingTailStreamProvider) Stream(_ context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	ch := make(chan modelcall.StreamChunk, 2)
+	go func() {
+		defer close(ch)
+		ch <- modelcall.StreamChunk{
+			Content: "calling tool",
+			Done:    true,
+			Usage: modelcall.TokenUsage{
+				Present:                    true,
+				PromptTokens:               30000,
+				CompletionTokens:           50,
+				CacheCreationInputTokens:   30000,
+				CacheCreation1HInputTokens: 20000,
+			},
+		}
+		<-p.releaseClose
+	}()
+	return ch, nil
+}
+
+func TestForegroundStreamRecordsCandidateBeforeTerminalChunk(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
+	releaseClose := make(chan struct{})
+	defer close(releaseClose)
+
+	stub := &blockingTailStreamProvider{
+		stubRefreshProvider: &stubRefreshProvider{
+			id:     "anthropic-stream-order",
+			policy: testAnthropicDualTTLPolicy(),
+		},
+		releaseClose: releaseClose,
+	}
+	tracker := &hostRefreshLedgerTracker{}
+	svc := &Service{
+		Capacity: NewCapacityGate(CapacityPolicy{}),
+		Refusals: providerretry.NewModelRefusalGate(),
+	}
+	svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+		Clock:           clk,
+		TickCh:          make(chan time.Time),
+		Ledger:          tracker,
+		Tracker:         tracker,
+		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		CurrentScope: func(string, string) cacherefresh.ScopeFingerprint {
+			return cacherefresh.ScopeFingerprint{ProviderID: "anthropic-stream-order", Model: "claude-sonnet-4-6"}
+		},
+		RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+		ProviderLookup: func(string) (modelcall.Provider, error) { return stub, nil },
+		Screen:         func(context.Context, modelcall.CompletionRequest) error { return nil },
+	})
+	defer func() { _ = svc.Close(context.Background()) }()
+
+	fg := svc.WrapForegroundProvider(stub)
+	stream, err := fg.Stream(ctx, makeDualTTLRefreshRequest("sess-stream-order", "coord", "claude-sonnet-4-6", "standing", "history"))
+	if err != nil {
+		t.Fatalf("Stream: %v", err)
+	}
+	var gotDone bool
+	for chunk := range stream {
+		if chunk.Done {
+			gotDone = true
+			// Inner provider channel is still open; TransferToPark MUST succeed
+			// immediately on the terminal chunk without racing channel close.
+			if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+				SessionID: "sess-stream-order",
+				AgentID:   "coord",
+				LeaseID:   "L-stream-order",
+				Triggers:  []cacherefresh.WaitTriggerKind{cacherefresh.TriggerSessionProgram},
+			}) {
+				t.Fatal("TransferToPark returned false on terminal chunk before inner stream closed")
+			}
+			break
+		}
+	}
+	if !gotDone {
+		t.Fatal("expected terminal chunk")
+	}
+	if !svc.CacheRefresh.HasActivePark("sess-stream-order", "coord") {
+		t.Fatal("expected active park after terminal-chunk TransferToPark")
+	}
+}

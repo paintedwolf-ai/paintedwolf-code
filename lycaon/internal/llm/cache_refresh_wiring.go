@@ -135,10 +135,25 @@ func standingPrefixDigest(req modelcall.CompletionRequest) ([sha256.Size]byte, b
 	if standingEnd < 0 {
 		return [sha256.Size]byte{}, false
 	}
+	type standingMsg struct {
+		Role                  api.MessageRole          `json:"role"`
+		Content               string                   `json:"content"`
+		ContentParts          []api.MessageContentPart `json:"content_parts,omitempty"`
+		PromptCacheBreakpoint api.PromptCacheTier      `json:"prompt_cache_breakpoint,omitempty"`
+	}
+	msgs := make([]standingMsg, 0, standingEnd+1)
+	for _, m := range req.Messages[:standingEnd+1] {
+		msgs = append(msgs, standingMsg{
+			Role:                  m.Role,
+			Content:               m.Content,
+			ContentParts:          m.ContentParts,
+			PromptCacheBreakpoint: m.PromptCacheBreakpoint,
+		})
+	}
 	raw, err := json.Marshal(struct {
-		Messages []api.Message
+		Messages []standingMsg
 		Tools    any
-	}{req.Messages[:standingEnd+1], req.Tools})
+	}{msgs, req.Tools})
 	if err != nil {
 		return [sha256.Size]byte{}, false
 	}
@@ -581,6 +596,7 @@ func (p *cacheRefreshForegroundProvider) Stream(ctx context.Context, req modelca
 		}
 		var lastUsage modelcall.TokenUsage
 		var streamErr error
+		var recorded bool
 		for chunk := range ch {
 			if chunk.Err != nil {
 				streamErr = chunk.Err
@@ -588,12 +604,16 @@ func (p *cacheRefreshForegroundProvider) Stream(ctx context.Context, req modelca
 			if chunk.Usage.Reported() {
 				lastUsage = chunk.Usage
 			}
+			if chunk.Done && !recorded && streamErr == nil && lastUsage.Reported() && !lastUsage.Incomplete {
+				p.recordForegroundCandidate(req, lastUsage, started)
+				recorded = true
+			}
 			if !modelcall.SendChunk(ctx, out, chunk) {
 				modelcall.DrainStream(ch)
 				return
 			}
 		}
-		if streamErr == nil && lastUsage.Reported() && !lastUsage.Incomplete {
+		if !recorded && streamErr == nil && lastUsage.Reported() && !lastUsage.Incomplete {
 			p.recordForegroundCandidate(req, lastUsage, started)
 		}
 	}()
@@ -705,10 +725,12 @@ func (p *cacheRefreshForegroundProvider) recordForegroundCandidate(req modelcall
 		return
 	default:
 		// Warm read (standing + possibly prior 5m history): reuse standing size
-		// ONLY when standing bytes digest, scope, and standing TTL all match.
+		// ONLY when standing bytes digest, standing-relevant scope fields
+		// (excluding transcript lineage, which advances on every turn), and
+		// standing TTL all match.
 		p.service.cacheRefreshMu.Lock()
 		rec, ok := p.service.cacheRefreshStanding[standingKey]
-		if ok && (rec.standingDigest != standingDigest || rec.scope != scope || rec.standingTTL != standingTTL) {
+		if ok && (rec.standingDigest != standingDigest || !standingScopeEqual(rec.scope, scope) || rec.standingTTL != standingTTL) {
 			delete(p.service.cacheRefreshStanding, standingKey)
 			ok = false
 		}
@@ -741,6 +763,18 @@ func (p *cacheRefreshForegroundProvider) recordForegroundCandidate(req modelcall
 		OriginUsage:              usage,
 		Rates:                    rates,
 	})
+}
+
+func standingScopeEqual(a, b cacherefresh.ScopeFingerprint) bool {
+	return a.ProviderID == b.ProviderID &&
+		a.Model == b.Model &&
+		a.CacheNamespace == b.CacheNamespace &&
+		a.Route == b.Route &&
+		a.Credential == b.Credential &&
+		a.Policy == b.Policy &&
+		a.Controls == b.Controls &&
+		a.ProjectID == b.ProjectID &&
+		a.ParentSessionID == b.ParentSessionID
 }
 
 func foregroundAgentKey(req modelcall.CompletionRequest) string {
