@@ -122,7 +122,9 @@ func factsToContext(facts map[string]any) *GuardContext {
 	gc.DeriveToolClassFacts()
 	decl := InstalledEngineDeclaration()
 	reservedReview := reservedReviewFactNames(decl)
+	reservedToolProp := reservedToolPropertyFactNames(decl)
 	attachFixtureReviewObservation(gc, decl, facts)
+	attachFixtureToolPropertyObservation(gc, decl, facts)
 	gc.Published = make(map[string]any, len(facts))
 	for k, v := range facts {
 		published := k
@@ -131,7 +133,7 @@ func factsToContext(facts map[string]any) *GuardContext {
 				published = publishedName(k, FactTierHost)
 			}
 		}
-		if reservedReview[k] || reservedReview[published] {
+		if reservedReview[k] || reservedReview[published] || reservedToolProp[k] || reservedToolProp[published] {
 			continue
 		}
 		gc.Published[k] = v
@@ -165,6 +167,32 @@ func attachFixtureReviewObservation(gc *GuardContext, decl *EngineDeclaration, f
 	}
 	if len(values) > 0 {
 		gc.ReviewObservation = newFixtureReviewObservation(values)
+	}
+}
+
+// attachFixtureToolPropertyObservation routes migrated tool_property fixture inputs through
+// the typed tool-property publisher so scenario/conformance fixtures undergo the same type
+// and binding validation as production occurrences.
+func attachFixtureToolPropertyObservation(gc *GuardContext, decl *EngineDeclaration, facts map[string]any) {
+	if gc == nil || decl == nil || len(facts) == 0 {
+		return
+	}
+	values := make(map[string]any)
+	for _, f := range decl.HostFacts {
+		if strings.TrimSpace(f.ToolProperty) == "" {
+			continue
+		}
+		raw, ok := facts[f.Name]
+		if !ok {
+			raw, ok = facts[BareFactName(f.Name)]
+		}
+		if !ok {
+			continue
+		}
+		values[f.Name] = raw
+	}
+	if len(values) > 0 {
+		gc.toolPropertyOverrides = values
 	}
 }
 

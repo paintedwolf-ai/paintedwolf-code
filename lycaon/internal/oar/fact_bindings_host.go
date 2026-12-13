@@ -58,6 +58,11 @@ func requiredHostTargets(
 			factSet[name] = true
 		}
 	}
+	for _, f := range decl.HostFacts {
+		if strings.TrimSpace(f.ToolProperty) != "" {
+			factSet[f.Name] = true
+		}
+	}
 	for name := range factSet {
 		requiredFacts = append(requiredFacts, name)
 	}
@@ -88,6 +93,11 @@ func buildHostBindingRegistrations(
 		return nil, err
 	}
 	regs = append(regs, reviewRegs...)
+	toolPropRegs, err := toolPropertyRegistrations(decl, env)
+	if err != nil {
+		return nil, err
+	}
+	regs = append(regs, toolPropRegs...)
 	regs = append(regs, hostFunctionRegistrations(env)...)
 	return regs, nil
 }

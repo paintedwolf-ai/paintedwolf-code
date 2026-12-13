@@ -34,10 +34,11 @@ func activationWithDeclaration(gc *GuardContext, decl *EngineDeclaration) (map[s
 	}
 	if gc != nil {
 		reservedReview := reservedReviewFactNames(decl)
+		reservedToolProp := reservedToolPropertyFactNames(decl)
 		for name, value := range oarcopy.FactsFromData(gc.ObservationData) {
 			// Rejection presentation metadata cannot replace canonical protocol observations
-			// or bypass migrated typed review bindings.
-			if !strings.HasPrefix(name, "paintedwolf.") || occurrenceIdentityFacts[name] || reservedReview[name] {
+			// or bypass migrated typed review or tool-property bindings.
+			if !strings.HasPrefix(name, "paintedwolf.") || occurrenceIdentityFacts[name] || reservedReview[name] || reservedToolProp[name] {
 				continue
 			}
 			// Host presentation fields are declared strings; serialize structured values at the boundary.
@@ -53,7 +54,7 @@ func activationWithDeclaration(gc *GuardContext, decl *EngineDeclaration) (map[s
 			out[name] = value
 		}
 		for name, value := range gc.Published {
-			if reservedReview[name] {
+			if reservedReview[name] || reservedToolProp[name] {
 				continue
 			}
 			out[name] = value
@@ -84,9 +85,13 @@ func activationWithDeclaration(gc *GuardContext, decl *EngineDeclaration) (map[s
 		if len(gc.Refusals.RefusedOwnSocketPaths) > 0 || len(gc.Refusals.OwnSocketReferences) > 0 {
 			oarcopy.PublishOwnSocketReferences(out, gc.Refusals.RefusedOwnSocketPaths, gc.Refusals.OwnSocketReferences)
 		}
-		// Migrated typed review refusal facts run after all generic/diagnostic projection stages
-		// so subsequent projection cannot overwrite reserved migrated names.
+		// Migrated typed review refusal and catalog tool-property facts run after all
+		// generic/diagnostic projection stages so subsequent projection cannot overwrite
+		// reserved migrated names.
 		if err := publishTypedReviewFacts(gc, decl, reservedReview, out); err != nil {
+			return out, err
+		}
+		if err := publishTypedToolPropertyFacts(gc, decl, reservedToolProp, out); err != nil {
 			return out, err
 		}
 
@@ -202,13 +207,6 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"worktree_stale_paths":                strList(gc.Source.WorktreeStalePaths),
 		"worktree_leftover_paths":             strList(gc.Source.WorktreeLeftoverPaths),
 		"worktree_conflict_paths":             strList(gc.Source.WorktreeConflictPaths),
-		"tool_is_state":                       gc.Invocation.ToolIsState,
-		"tool_is_delegation":                  gc.Invocation.ToolIsDelegation,
-		"tool_is_python":                      gc.Invocation.ToolIsPython,
-		"tool_is_program":                     gc.Invocation.ToolIsProgram,
-		"tool_is_task":                        gc.Invocation.ToolIsTask,
-		"tool_payload_chunkable":              gc.Invocation.ToolPayloadChunkable,
-		"tool_is_handoff":                     gc.Invocation.ToolIsHandoff,
 		"unobserved_cited_paths":              strList(gc.Grounding.UnobservedCitedPaths),
 		"unobserved_cited_urls":               strList(gc.Grounding.UnobservedCitedURLs),
 		"unobserved_cited_handles":            strList(gc.Grounding.UnobservedCitedHandles),

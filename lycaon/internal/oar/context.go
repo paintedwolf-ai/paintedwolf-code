@@ -88,7 +88,10 @@ type GuardContext struct {
 	// ReviewObservation carries authoritative review refusal facts projected by the
 	// review producer, isolated from generic ObservationData and Published maps.
 	ReviewObservation *ReviewObservation
-	capturedDecl      *EngineDeclaration
+	// toolPropertyOverrides carries fixture-only overrides for migrated tool-property
+	// facts so scenario/conformance fixtures route through the typed publisher.
+	toolPropertyOverrides map[string]any
+	capturedDecl          *EngineDeclaration
 }
 
 // ReviewObservation is a sealed carrier of authoritative review refusal facts bound to

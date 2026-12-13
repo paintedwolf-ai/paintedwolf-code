@@ -87,6 +87,7 @@ type AnchorProfileMap struct {
 // namespace ([OAR-FACT-15]).
 type HostFactDecl struct {
 	ReviewDetail string `yaml:"review_detail,omitempty" json:"-"`
+	ToolProperty string `yaml:"tool_property,omitempty" json:"-"`
 	Name         string `yaml:"name" json:"name"`
 	Type         string `yaml:"type" json:"type"`
 	Observation  string `yaml:"observation,omitempty" json:"observation,omitempty"`
