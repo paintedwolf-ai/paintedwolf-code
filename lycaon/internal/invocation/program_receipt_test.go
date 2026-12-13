@@ -194,6 +194,39 @@ func TestReadProgramPreservesSupportedReleaseV1ReceiptIdentities(t *testing.T) {
 	}
 }
 
+func TestStoredPendingAuthorizationCheckpointBindsToAdmittingCatalogVersion(t *testing.T) {
+	t.Run("current v2 pending authorization matches active catalog version and digest", func(t *testing.T) {
+		f := newProgramReceiptFixture(t)
+		child := f.child(t)
+		testutil.FailErr(t, "hold v2 child on approval checkpoint", f.recorder.WaitChild(t.Context(), child.Invocation().Identity.ExecutionID, "approval:v2-cp"))
+
+		binding, err := invocation.ReadProgramExecutionBinding(t.Context(), f.db, f.session, child.Invocation().Identity.ExecutionID)
+		testutil.FailErr(t, "read stored v2 pending-authorization binding", err)
+		if binding.LanguageVersion != toolcontract.LanguageVersion || binding.Invocation.CatalogDigest != toolcontract.LanguageCatalogDigest() {
+			t.Fatalf("v2 pending-authorization binding mismatch: version=%d digest=%q", binding.LanguageVersion, binding.Invocation.CatalogDigest)
+		}
+	})
+
+	t.Run("stored v1 pending authorization preserves v1 version and cannot bind as v2", func(t *testing.T) {
+		f := newProgramReceiptFixture(t)
+		const v1Digest = "sha256:v1-pending-auth-catalog"
+		_, err := f.db.ExecContext(t.Context(), `UPDATE invocation_programs SET language_version = 1, catalog_digest = ? WHERE id = ?`, v1Digest, f.program)
+		testutil.FailErr(t, "seed v1 pending-authorization program", err)
+
+		child := f.child(t)
+		testutil.FailErr(t, "hold v1 child on approval checkpoint", f.recorder.WaitChild(t.Context(), child.Invocation().Identity.ExecutionID, "approval:v1-cp"))
+
+		binding, err := invocation.ReadProgramExecutionBinding(t.Context(), f.db, f.session, child.Invocation().Identity.ExecutionID)
+		testutil.FailErr(t, "read stored v1 pending-authorization binding", err)
+		if binding.LanguageVersion != 1 || binding.Invocation.CatalogDigest != v1Digest {
+			t.Fatalf("stored v1 checkpoint lost v1 identity: version=%d digest=%q", binding.LanguageVersion, binding.Invocation.CatalogDigest)
+		}
+		if binding.LanguageVersion == toolcontract.LanguageVersion || binding.Invocation.CatalogDigest == toolcontract.LanguageCatalogDigest() {
+			t.Fatalf("stored v1 checkpoint must not match active v2 catalog: version=%d digest=%q", binding.LanguageVersion, binding.Invocation.CatalogDigest)
+		}
+	})
+}
+
 func TestProgramForReceiptFindsOnlyTheProgramThatReceiptLaunched(t *testing.T) {
 	f := newProgramReceiptFixture(t)
 	got, err := f.recorder.ProgramForReceipt(t.Context(), f.session, f.parent)

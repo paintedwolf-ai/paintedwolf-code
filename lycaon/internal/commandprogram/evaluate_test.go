@@ -215,23 +215,44 @@ func TestEvaluateRedirectsPublishOnlyEligibleOutput(t *testing.T) {
 }
 
 func TestEvaluateRejectsOldV1PlanAndPendingAuthorizationBeforeDispatch(t *testing.T) {
-	f := newEvalFixture(t)
-	parsed, err := commandsurface.ParseProgram("python3 -c 'print(1)'", commandsurface.ParseOptions{})
+	parsed, err := commandsurface.ParseProgram("echo ok", commandsurface.ParseOptions{})
 	testutil.FailErr(t, "parse program", err)
 	defer parsed.Close()
 
-	// Simulate an old v1 plan / in-flight pending authorization from a prior release.
-	v1Plan := parsed.Plan()
-	v1Plan.Version = 1
-	v1Plan.CatalogDigest = "sha256:v1-prior-release-catalog"
+	t.Run("matching current v2 version and digest succeeds as positive control", func(t *testing.T) {
+		f := newEvalFixture(t)
+		out, err := Evaluate(t.Context(), parsed.Plan(), f.ports)
+		testutil.FailErr(t, "current v2 plan", err)
+		if out.Status != 0 || len(f.log.calls) != 1 {
+			t.Fatalf("expected current v2 plan to dispatch once, status=%d calls=%d", out.Status, len(f.log.calls))
+		}
+	})
 
-	_, err = Evaluate(t.Context(), v1Plan, f.ports)
-	if err == nil {
-		t.Fatal("expected old v1 plan to be rejected before evaluation under v2 catalog")
-	}
-	if len(f.log.calls) != 0 {
-		t.Fatalf("old v1 plan dispatched stages under v2 semantics: %q", f.log.argv())
-	}
+	t.Run("version-only mismatch (v1 plan with current digest) refuses before dispatch", func(t *testing.T) {
+		f := newEvalFixture(t)
+		v1Plan := parsed.Plan()
+		v1Plan.Version = 1 // mutate version ONLY
+		_, err := Evaluate(t.Context(), v1Plan, f.ports)
+		if err == nil {
+			t.Fatal("expected v1 version-only mismatch to be rejected before evaluation")
+		}
+		if len(f.log.calls) != 0 {
+			t.Fatalf("v1 version-only mismatch dispatched stages: %q", f.log.argv())
+		}
+	})
+
+	t.Run("digest-only mismatch (current v2 version with stale digest) refuses before dispatch", func(t *testing.T) {
+		f := newEvalFixture(t)
+		stalePlan := parsed.Plan()
+		stalePlan.CatalogDigest = "sha256:stale-prior-catalog-digest" // mutate digest ONLY
+		_, err := Evaluate(t.Context(), stalePlan, f.ports)
+		if err == nil {
+			t.Fatal("expected digest-only mismatch to be rejected before evaluation")
+		}
+		if len(f.log.calls) != 0 {
+			t.Fatalf("digest-only mismatch dispatched stages: %q", f.log.argv())
+		}
+	})
 }
 
 func TestEvaluateHereDocumentIsStdin(t *testing.T) {
