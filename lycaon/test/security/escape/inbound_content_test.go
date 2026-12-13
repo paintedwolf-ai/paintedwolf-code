@@ -20,10 +20,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 type countingCheckpointManager struct {
+	hitl.CheckpointManager
 	mu       sync.Mutex
 	requests []hitl.CheckpointRequest
 }
@@ -36,33 +36,17 @@ func (m *countingCheckpointManager) RequestCheckpoint(_ context.Context, req hit
 	return &hitl.CheckpointResponse{
 		CheckpointID: uuid.NewString(),
 		Kind:         req.Kind,
-		Status:       wire.CheckpointStatusRejected,
+		Status:       hitl.DecisionStatusRejected,
 		Result:       &hitl.DecisionResult{Approved: false},
 		ResolvedAt:   &now,
 	}, nil
 }
 
-func (m *countingCheckpointManager) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
-	return nil, nil
-}
-
-func (m *countingCheckpointManager) ResolveCheckpoint(context.Context, string, string, wire.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
-	return nil, nil
-}
-
-func (m *countingCheckpointManager) ListPendingForParent(context.Context, string, *wire.CheckpointKind) ([]wire.CheckpointEvent, error) {
-	return nil, nil
-}
-
-func (m *countingCheckpointManager) ListPending(context.Context, string, *wire.CheckpointKind) ([]wire.CheckpointEvent, error) {
-	return nil, nil
-}
-
-func (m *countingCheckpointManager) OldestPendingCheckpoints(context.Context) (map[string]time.Time, error) {
-	return nil, nil
-}
-
 func (m *countingCheckpointManager) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
+func (m *countingCheckpointManager) SessionApprovalDenied(context.Context, string) (bool, error) {
 	return false, nil
 }
 
