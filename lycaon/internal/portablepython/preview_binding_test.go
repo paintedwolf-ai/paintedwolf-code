@@ -24,7 +24,8 @@ func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRe
 	ctx := context.Background()
 	base := t.TempDir()
 	mainDir := filepath.Join(base, "main")
-	docsDir := filepath.Join(base, "docs-ghp_secretToken12345678901234567890")
+	syntheticSecret := "synthetic-" + strings.Repeat("k", 16)
+	docsDir := filepath.Join(base, "docs-"+syntheticSecret)
 	siteDir := filepath.Join(docsDir, "site")
 	subEscapeDir := filepath.Join(siteDir, "sub_escape")
 	testutil.FailErr(t, "mkdir main", os.MkdirAll(mainDir, 0o755))
@@ -88,27 +89,27 @@ func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRe
 				},
 			})
 			jobs := pythonadmission.NewMemorySessionJobRegistry()
-			screener := pythonevidence.TestSecretScreener{}
+			screenDisplay := func(raw string) string {
+				return strings.ReplaceAll(raw, syntheticSecret, "[REDACTED]")
+			}
 			pl, err := pythonadmission.StartPreviewListener(ctx, pythonadmission.PreviewConfig{
-				ExecutionID: "exec-preview-bind",
-				CallID:      "call-preview-bind",
-				CWD:         tc.cwd,
-				Args:        []string{"--directory", tc.dir, "0"},
-				Workspace:   overlay,
-				Observer:    obs,
-				JobRegistry: jobs,
-				ScreenDisplay: func(raw string) string {
-					screened, _ := screener.ScreenText(raw)
-					return screened
-				},
+				ExecutionID:   "exec-preview-bind",
+				CallID:        "call-preview-bind",
+				CWD:           tc.cwd,
+				Args:          []string{"--directory", tc.dir, "0"},
+				Workspace:     overlay,
+				Observer:      obs,
+				JobRegistry:   jobs,
+				ScreenDisplay: screenDisplay,
 			})
 			testutil.FailErr(t, "StartPreviewListener", err)
 			defer func() { _ = pl.Stop(ctx) }()
 
 			// Display spelling is screened and separate from canonical targets.
 			rec := pl.Record()
-			if strings.Contains(rec.Directory, "ghp_secretToken") {
-				t.Fatalf("preview display directory leaked secret token: %q", rec.Directory)
+			wantScreenedDir := screenDisplay(filepath.ToSlash(siteDir))
+			if rec.Directory == "" || rec.Directory != wantScreenedDir || strings.Contains(rec.Directory, syntheticSecret) {
+				t.Fatalf("preview display directory = %q, want %q", rec.Directory, wantScreenedDir)
 			}
 
 			// Valid index.html request.
@@ -186,12 +187,14 @@ func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRe
 				ExecutionID: "exec-preview-bind",
 				SessionID:   "sess-preview",
 				Actor:       "agent:coder",
-			}, screener, nil)
+				View:        "workspace",
+			}, pythonevidence.TestSecretScreener{}, nil)
 			testutil.FailErr(t, "RecordPreviewListener", ledger.RecordPreviewListener(rec, "op-preview-bind"))
 			proj := pythonevidence.ProjectForDen(ledger, pythonevidence.ViewerScope{
 				Role:      pythonevidence.RoleCoordinator,
 				SessionID: "sess-preview",
-				Actor:     "coordinator",
+				Actor:     "agent:coder",
+				View:      "workspace",
 			})
 			if len(proj.PreviewListeners) != 1 || proj.PreviewListeners[0].Directory != rec.Directory {
 				t.Fatalf("Den preview projection = %+v, want directory %q", proj.PreviewListeners, rec.Directory)
