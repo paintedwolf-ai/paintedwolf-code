@@ -2486,6 +2486,12 @@ type WatchRunCharges struct {
 	Missing          int64  `json:"missing"`
 }
 
+type WatchRunInvocations struct {
+	SessionID  string `json:"session_id"`
+	ToolCallID string `json:"tool_call_id"`
+	RunID      string `json:"run_id"`
+}
+
 type WatchRunWorkers struct {
 	JobID string `json:"job_id"`
 	RunID string `json:"run_id"`

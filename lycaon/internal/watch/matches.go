@@ -60,7 +60,7 @@ func recordObservation(ctx context.Context, s *Store, watchID string, input Matc
 	if expiredAgent(preReg, now) {
 		return RecordedMatch{}, false, commitExpiry(ctx, s, tx, preReg, now)
 	}
-	if preReg.Lifecycle.State != StateLive {
+	if (preReg.Lifecycle.State != StateLive && input.SourceKind != "process_output") || !acceptsObservation(preReg, cursorUpdates) {
 		return RecordedMatch{}, false, nil
 	}
 	if allowed, _, err := checkWatchAuthority(s, ctx, preReg); err != nil {
@@ -76,6 +76,11 @@ func recordObservation(ctx context.Context, s *Store, watchID string, input Matc
 		return RecordedMatch{}, false, err
 	}
 
+	if input.SourceKind == "process_output" {
+		if done, err := coalesceOutputTx(ctx, s, tx, preReg, &input, now); done || err != nil || preReg.Lifecycle.State != StateLive {
+			return RecordedMatch{}, false, err
+		}
+	}
 	if presentation != nil {
 		decision, err := claimPresentationTx(ctx, tx, now, preReg.Owner, input.OccurrenceID, ClaimWatchEvidence, false, "")
 		if err != nil {

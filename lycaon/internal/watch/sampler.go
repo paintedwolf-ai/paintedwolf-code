@@ -166,9 +166,6 @@ func subscribeWatchSampler(s *Store, reg Registration, now time.Time) {
 		if !ok {
 			continue
 		}
-		if s.sampler.subscriberCountLocked() >= MaxSamplerSubscribers {
-			break
-		}
 		gid := probeGroupID(key)
 		grp, exists := s.sampler.groupsByID[gid]
 		if !exists {

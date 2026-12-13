@@ -89,6 +89,9 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 		return RegisterReceipt{}, err
 	}
 	if !replayed {
+		if err := reserveSampledAlternatives(ctx, tx, reg.Conditions); err != nil {
+			return RegisterReceipt{}, err
+		}
 		if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision); err != nil {
 			return RegisterReceipt{}, err
 		}
@@ -114,6 +117,15 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 		receipt = reconcileInitialProcessClaims(s, ctx, reg, receipt, initialMatches)
 		if receipt.PendingMatches > 0 && reg.Owner.Kind == OwnerSession && reg.Lifecycle.Delivery == DeliveryWake {
 			s.OfferAmbientWake(reg.Owner.SessionID)
+		}
+	}
+	if !replayed && !sourceLostOnInit && reg.Lifecycle.State == StateLive && hasReplaySource(reg.Conditions) {
+		if err := replayProducerFacts(ctx, s, reg); err != nil {
+			return RegisterReceipt{}, err
+		}
+		receipt, err = readRegistrationReceipt(ctx, s, reg.WatchID)
+		if err != nil {
+			return RegisterReceipt{}, err
 		}
 	}
 	if receipt.StandingDraft {
