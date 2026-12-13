@@ -17,6 +17,7 @@ import zipfile
 
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 REPO_ROOT = HERE.parents[2]
 ENGINE_TAG = "pw-cpython-wasi-engine-v-test"
 IMAGE_ID = "verified-image"
@@ -26,7 +27,12 @@ RESULT = {
     "engine_tag": ENGINE_TAG,
     "clean_completion": True,
     "exit_code": 0,
-    "stdout_truncated": True,
+    "program_id": "program-1",
+    "stage_execution_id": "stage-1",
+    "receipt_id": "exec-qualified",
+    "initiating_tool": "command",
+    "runtime_kind": "bundled",
+    "requested_selection": "bundled",
 }
 REOPEN_OBSERVATION = {
     "status": "PASS",
@@ -36,6 +42,11 @@ REOPEN_OBSERVATION = {
     "files_reopened_has_artifact_name": True,
     "files_reopened_has_marker": True,
 }
+
+
+def command_outcome(stage):
+    return {"state": "completed", "status": 0, "program_id": RESULT["program_id"],
+            "python_runtimes": [stage]}
 
 
 def load_driver(name):
@@ -240,7 +251,7 @@ class InstalledScenario:
     def write_execution_evidence(self):
         assert self.workspace.is_dir()
         assert (self.workspace / ("workbook.py" if self.workbook else "py09_witness.py")).is_file()
-        json_file(self.result_path, self.result)
+        json_file(self.result_path, command_outcome(self.result))
         cfg = Path(self.sidecar_profiles[0])
         json_file(cfg / "executions.jsonl", {**RESULT, "runtime_image_id": IMAGE_ID, "actor": "implement"})
         for receipt in ("admissions.jsonl", "publications.jsonl"):
@@ -282,7 +293,7 @@ class InstalledQualificationTest(unittest.TestCase):
     def scenario(self, driver, **kwargs):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        return InstalledScenario(Path(tmp.name), load_driver(driver), **kwargs)
+        return InstalledScenario(Path(tmp.name).resolve(), load_driver(driver), **kwargs)
 
     def test_installed_workbook_verifies_current_pin_and_execution(self):
         scenario = self.scenario("verify-build-to-tool")
@@ -305,7 +316,7 @@ class InstalledQualificationTest(unittest.TestCase):
         self.assertFalse((scenario.out / "staged-verdict.json").exists())
 
     def test_installed_probe_rejects_a_different_execution_receipt(self):
-        scenario = self.scenario("verify-build-to-tool", result={**RESULT, "execution_id": "wrong-execution"})
+        scenario = self.scenario("verify-build-to-tool", result={**RESULT, "execution_id": "wrong-execution", "receipt_id": "wrong-execution"})
         with self.assertRaisesRegex(AssertionError, "different executions"):
             scenario.run_main()
         self.assertFalse((scenario.out / "staged-verdict.json").exists())
@@ -341,7 +352,19 @@ class InstalledQualificationTest(unittest.TestCase):
         self.assertEqual(verdict["status"], "PARTIAL")
         self.assertTrue(all(proc.stopped for proc in scenario.processes))
 
-    def test_provider_advertises_and_records_python_tool_result(self):
+    def test_qualification_requires_a_single_linked_bundled_stage(self):
+        parse = load_driver("verify-build-to-tool").parse_execution_response
+        linked = command_outcome(RESULT)
+        self.assertEqual(parse("notice\n" + json.dumps(linked)), RESULT)
+        for value in (RESULT, {**linked, "status": 1}, {**linked, "python_runtimes": [RESULT, RESULT]},
+                      command_outcome({**RESULT, "runtime_kind": "path"}),
+                      command_outcome({**RESULT, "requested_selection": "auto"}),
+                      command_outcome({**RESULT, "program_id": "other"}),
+                      command_outcome({**RESULT, "receipt_id": "other"})):
+            with self.subTest(value=value):
+                self.assertIsNone(parse(json.dumps(value)))
+
+    def test_provider_advertises_and_records_bundled_command(self):
         for name, script in (("verify-build-to-tool", "workbook.py"),
                              ("verify-py09-den-reopen", "py09_witness.py"),
                              ("verify-py09-macos-tauri-reopen", "py09_witness.py")):
@@ -364,14 +387,18 @@ class InstalledQualificationTest(unittest.TestCase):
                     bad_json = urllib.request.Request(base + "/api/chat", data=b"{", method="POST")
                     with urllib.request.urlopen(bad_json) as response:
                         call = json.load(response)["message"]["tool_calls"][0]["function"]
-                    self.assertEqual(call, {"name": "python", "arguments": {"script": script}})
+                    self.assertEqual(call["name"], "command")
+                    arguments = call["arguments"]
+                    self.assertEqual(arguments["command"], "python3 " + script)
+                    self.assertEqual(arguments["python_runtime"], "bundled")
+                    self.assertTrue(arguments["progress_update"]["replace"])
                     _, completion = client.req("POST", "/api/chat", {"messages": [{"role": "tool", "content": "ok"}]})
                     self.assertTrue(completion["done"])
                     if name == "verify-build-to-tool":
                         self.assertFalse(result.exists())
-                        response = json.dumps(RESULT)
+                        response = json.dumps(command_outcome(RESULT))
                         client.req("POST", "/api/chat", {"messages": [{"role": "tool", "content": response}]})
-                        self.assertEqual(json.loads(result.read_text()), RESULT)
+                        self.assertEqual(json.loads(result.read_text()), command_outcome(RESULT))
                     else:
                         self.assertEqual(result.read_text(), "ok")
                     self.assertEqual(len(requests.read_text().splitlines()), 3 if name == "verify-build-to-tool" else 2)
