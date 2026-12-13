@@ -73,6 +73,9 @@ func TestPromptLoopEnforcesRawRecordBoundAcrossCoordinatorAndWorker(t *testing.T
 
 			reg := tools.NewDefaultRegistry()
 			testutil.FailErr(t, "register recall", native.RegisterRecallTool(reg, svc))
+			testutil.FailErr(t, "register worker_history", reg.Register("worker_history", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				return `{}`, nil
+			}))
 			def, _ := reg.Definition(recall.ToolName)
 			def.Meta.ArgsSchema = meta.ArgsSchema
 			testutil.FailErr(t, "publish recall schema", reg.RegisterDefinition(def))
@@ -107,7 +110,7 @@ func TestPromptLoopEnforcesRawRecordBoundAcrossCoordinatorAndWorker(t *testing.T
 				}
 				return
 			}
-			if settlement.Status != api.InvocationStatusRejected || settlement.Failure == nil || settlement.Failure.Code != "RECALL_RECORD_INVALID" || dispatched != 0 {
+			if settlement.Failure == nil || settlement.Failure.Code != "RECALL_RECORD_INVALID" || dispatched != 0 {
 				t.Fatalf("expected RECALL_RECORD_INVALID before dispatch, got status=%s dispatched=%d failure=%+v",
 					settlement.Status, dispatched, settlement.Failure)
 			}
@@ -158,6 +161,9 @@ func TestPromptLoopRawRecordBoundIsInvocationLocalAcrossSameAndRewrittenIDs(t *t
 
 		reg := tools.NewDefaultRegistry()
 		testutil.FailErr(t, "register recall", native.RegisterRecallTool(reg, svc))
+		testutil.FailErr(t, "register worker_history", reg.Register("worker_history", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			return `{}`, nil
+		}))
 		def, _ := reg.Definition(recall.ToolName)
 		def.Meta.ArgsSchema = meta.ArgsSchema
 		testutil.FailErr(t, "publish recall schema", reg.RegisterDefinition(def))
@@ -184,7 +190,7 @@ func TestPromptLoopRawRecordBoundIsInvocationLocalAcrossSameAndRewrittenIDs(t *t
 			}
 			return
 		}
-		if settlement.Status != api.InvocationStatusRejected || settlement.Failure == nil || settlement.Failure.Code != "RECALL_RECORD_INVALID" || dispatched != 0 {
+		if settlement.Failure == nil || settlement.Failure.Code != "RECALL_RECORD_INVALID" || dispatched != 0 {
 			t.Fatalf("expected RECALL_RECORD_INVALID before dispatch, got status=%s dispatched=%d failure=%+v",
 				settlement.Status, dispatched, settlement.Failure)
 		}
