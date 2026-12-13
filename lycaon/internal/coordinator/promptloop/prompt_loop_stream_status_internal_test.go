@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/cost"
@@ -381,5 +382,47 @@ func TestClassifyTerminalLLMCause(t *testing.T) {
 	}
 	if cause, unc := classifyTerminalLLMCause(errors.New("boom"), answered); cause != api.LLMCallTerminalCauseProviderError || unc {
 		t.Fatalf("boom+answered = (%q, %v), want (provider_error, false)", cause, unc)
+	}
+}
+
+func TestPublishLLMCallErrorPrefersCanceledContext(t *testing.T) {
+	hub := events.NewMemoryHub()
+	sub, unsub := hub.Subscribe(events.Filter{})
+	defer unsub()
+
+	pub := &events.Publisher{Hub: hub}
+	mt := &modelTurn{
+		Projection: Projection{Deps: ProjectionDeps{Events: pub}},
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	budget := providerretry.RequestDeliveryBudget(providerretry.WithDeliveryBudget(t.Context()), nil)
+	budget.ObserveAttemptOutcome(true, true)
+
+	mt.publishLLMCallError(
+		ctx,
+		&api.Session{ID: "sess-cancel", ProjectID: "proj-1"},
+		"sess-cancel",
+		"call-cancel",
+		"openai-1",
+		"opaque-model-1",
+		time.Now().UTC(),
+		budget,
+		errors.New("interrupted during backoff"),
+		nil,
+	)
+
+	select {
+	case ev := <-sub:
+		var got api.LLMCallEvent
+		if err := json.Unmarshal(ev.Payload, &got); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if got.TerminalCause != api.LLMCallTerminalCauseCanceled {
+			t.Fatalf("terminal_cause = %q, want %q", got.TerminalCause, api.LLMCallTerminalCauseCanceled)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for canceled llm_call event")
 	}
 }

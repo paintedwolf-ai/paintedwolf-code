@@ -246,7 +246,11 @@ func (l *modelTurn) publishLLMCallError(
 		return
 	}
 	started := startedAt.UTC()
-	cause, uncertain := classifyTerminalLLMCause(causeErr, budget)
+	effectiveErr := causeErr
+	if !errors.Is(effectiveErr, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) {
+		effectiveErr = context.Canceled
+	}
+	cause, uncertain := classifyTerminalLLMCause(effectiveErr, budget)
 	writes := 0
 	if budget != nil {
 		writes = budget.Writes()
