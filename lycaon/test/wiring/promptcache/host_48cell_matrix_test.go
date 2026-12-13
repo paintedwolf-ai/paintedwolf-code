@@ -542,6 +542,32 @@ func countCompletedCommandToolResults(msgs []api.Message) int {
 	return n
 }
 
+// verifyCompletedCommandReadSequence verifies that durable completed `command`
+// tool results in SQLite match the exact expected ordered list of `cat <path>`
+// reads with no duplicates or missing files.
+func verifyCompletedCommandReadSequence(t *testing.T, label string, msgs []api.Message, expectedPaths []string) int {
+	t.Helper()
+	var gotCmds []string
+	for _, m := range msgs {
+		if m.Role == api.MessageRoleTool && m.ToolResult != nil &&
+			m.ToolResult.Tool == "command" &&
+			m.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
+			cmd, _ := m.ToolResult.ToolArgs["command"].(string)
+			gotCmds = append(gotCmds, strings.TrimSpace(cmd))
+		}
+	}
+	if len(gotCmds) != len(expectedPaths) {
+		t.Fatalf("%s durable completed command reads = %d, want exact %d", label, len(gotCmds), len(expectedPaths))
+	}
+	for i, wantPath := range expectedPaths {
+		wantCmd := "cat " + wantPath
+		if gotCmds[i] != wantCmd {
+			t.Fatalf("%s command read sequence mismatch at index %d: got %q, want %q", label, i, gotCmds[i], wantCmd)
+		}
+	}
+	return len(gotCmds)
+}
+
 // verifyTwoStepRecallForRoute validates both recall steps against durable
 // SQLite state (step-1 index record_request, step-2 record entry.content and
 // source hint) and against the final coordinator wire request for both
@@ -996,10 +1022,11 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		if len(rep.Violations) > 0 {
 			t.Fatalf("%s reconciliation failed: %v", cellID, rep.Violations)
 		}
-		observedReads := countCompletedCommandToolResults(msgs)
-		if observedReads != readTurns {
-			t.Fatalf("%s durable completed command reads = %d, want %d", cellID, observedReads, readTurns)
+		expectedPaths := make([]string, 0, readTurns)
+		for i := 1; i <= readTurns; i++ {
+			expectedPaths = append(expectedPaths, fmt.Sprintf("pkg/mod%03d.go", i))
 		}
+		observedReads := verifyCompletedCommandReadSequence(t, cellID, msgs, expectedPaths)
 		inv.Outcome = HostCellOutcomePassedPositive
 		inv.ActualHostCompletions = countCompletionsByRole(observed)
 		inv.ReachedWork.FilesRead = observedReads
@@ -1476,11 +1503,15 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		if len(rep.Violations) > 0 {
 			t.Fatalf("%s reconciliation failed: %v", cellID, rep.Violations)
 		}
-		observedReads := countCompletedCommandToolResults(msgs)
-		wantReads := (restartCall - 1) + (totalCalls - 2 - restartCall)
-		if observedReads != wantReads {
-			t.Fatalf("%s durable completed command reads = %d, want %d", cellID, observedReads, wantReads)
+		// Boot 1 reads mod001..mod149 (149) + Boot 2 reads mod151..mod297 (147) = 296.
+		expectedPaths := make([]string, 0, 296)
+		for i := 1; i < restartCall; i++ {
+			expectedPaths = append(expectedPaths, fmt.Sprintf("pkg/mod%03d.go", i))
 		}
+		for i := restartCall + 1; i < totalCalls-2; i++ {
+			expectedPaths = append(expectedPaths, fmt.Sprintf("pkg/mod%03d.go", i))
+		}
+		observedReads := verifyCompletedCommandReadSequence(t, cellID, msgs, expectedPaths)
 		inv.Outcome = HostCellOutcomePassedPositive
 		inv.ActualHostCompletions = countCompletionsByRole(observed)
 		inv.ReachedWork.FilesRead = observedReads
