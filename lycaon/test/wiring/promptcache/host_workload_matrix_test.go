@@ -11,9 +11,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -118,20 +119,27 @@ func hasCompletedRecallWithHiddenValue(msgs []api.Message, hiddenSentinel, sourc
 }
 
 // verifyWorkerFanoutResults enforces independent per-job send counts and
-// distinct per-job hidden payloads (catching swapped results and per-job count
-// skew even when aggregate worker totals match).
+// distinct per-job hidden payloads in deterministic sorted job order (catching
+// swapped results and per-job count skew even when aggregate worker totals match).
 func verifyWorkerFanoutResults(jobSends map[string]int, jobPayloads map[string]string, expectedSendsPerJob int, expectedHiddenByJob map[string]string) error {
-	for job, wantHidden := range expectedHiddenByJob {
+	jobs := make([]string, 0, len(expectedHiddenByJob))
+	for job := range expectedHiddenByJob {
+		jobs = append(jobs, job)
+	}
+	slices.Sort(jobs)
+	for _, job := range jobs {
+		wantHidden := expectedHiddenByJob[job]
 		if got := jobSends[job]; got != expectedSendsPerJob {
-			return fmt.Errorf("worker job %s sends = %d, want %d", job, got, expectedSendsPerJob)
+			return fmt.Errorf("worker job send count mismatch (%s): got %d, want %d", job, got, expectedSendsPerJob)
 		}
 		payload := jobPayloads[job]
 		if !strings.Contains(payload, wantHidden) {
-			return fmt.Errorf("worker job %s swapped/mismatched payload: missing %q", job, wantHidden)
+			return fmt.Errorf("swapped/mismatched payload (%s): missing %q", job, wantHidden)
 		}
-		for otherJob, otherHidden := range expectedHiddenByJob {
+		for _, otherJob := range jobs {
+			otherHidden := expectedHiddenByJob[otherJob]
 			if otherJob != job && strings.Contains(payload, otherHidden) {
-				return fmt.Errorf("worker job %s swapped/mismatched payload: unexpectedly contains %s's %q", job, otherJob, otherHidden)
+				return fmt.Errorf("swapped/mismatched payload (%s): unexpectedly contains %s's %q", job, otherJob, otherHidden)
 			}
 		}
 	}
@@ -173,9 +181,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 				return
 			}
 			sum := sha256.Sum256(raw)
-			lid := r.Header.Get(hdrLogicalID)
-			prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
-			stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
+			lid, prod, stepIdx, _ := extractRequestCorrelation(r)
 
 			mu.Lock()
 			if prod == modelcall.ProducerCoordinator {
@@ -232,8 +238,12 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		wiring.CleanupBundledRuntime(t, filepath.Join(storeDir, "config"))
 		var h *wiring.Harness
 		client := &re04ScreenedLoopbackClient{
-			loopbackURL: srv.URL,
-			policy:      oaiPolicy,
+			loopbackURL:  srv.URL,
+			policy:       oaiPolicy,
+			providerID:   "pc03-impl-32k-route",
+			modelID:      "gpt-5.4",
+			windowTokens: 32768,
+			bootID:       "impl-32k-boot1",
 			registryFn: func() *llm.Registry {
 				if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
 					return nil
@@ -241,6 +251,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
+		t.Cleanup(client.CloseIdleConnections)
 		h = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client))
 		configureHostWindow(h, 32768, compaction.WindowSourceAuto, totalCalls+10)
 
@@ -339,9 +350,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 				return
 			}
 			sum := sha256.Sum256(raw)
-			lid := r.Header.Get(hdrLogicalID)
-			prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
-			stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
+			lid, prod, stepIdx, _ := extractRequestCorrelation(r)
 
 			mu.Lock()
 			if prod == modelcall.ProducerCoordinator {
@@ -391,8 +400,12 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		wiring.CleanupBundledRuntime(t, filepath.Join(storeDir, "config"))
 		var h *wiring.Harness
 		client := &re04ScreenedLoopbackClient{
-			loopbackURL: srv.URL,
-			policy:      oaiPolicy,
+			loopbackURL:  srv.URL,
+			policy:       oaiPolicy,
+			providerID:   "pc03-impl-1m-route",
+			modelID:      "gpt-5.4",
+			windowTokens: 1048576,
+			bootID:       "impl-1m-boot1",
 			registryFn: func() *llm.Registry {
 				if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
 					return nil
@@ -400,6 +413,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
+		t.Cleanup(client.CloseIdleConnections)
 		h = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client))
 		configureHostWindow(h, 1048576, compaction.WindowSourceExplicit, totalCalls+10)
 
@@ -506,149 +520,212 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		},
 	}
 
-	t0 := time.Date(2026, 12, 13, 16, 0, 0, 0, time.UTC)
-	clk := promptcachesim.NewFakeClock(t0)
-	sim := promptcachesim.NewSimulator(clk)
-	counter := promptcachesim.NewFixtureCounter("pc03-host-worker-fanout", func(s string) int { return max(1, len(s)/4) })
-	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
-	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
+	runWorkerFanoutCapture := func(t *testing.T, faultMode string) (observed []ObservedWireAttempt, reads int, gotJobSends map[string]int, gotJobPayloads map[string]string, maxConcurrent int) {
+		t.Helper()
+		t0 := time.Date(2026, 12, 13, 16, 0, 0, 0, time.UTC)
+		clk := promptcachesim.NewFakeClock(t0)
+		sim := promptcachesim.NewSimulator(clk)
+		counter := promptcachesim.NewFixtureCounter("pc03-host-worker-fanout-"+faultMode, func(s string) int { return max(1, len(s)/4) })
+		oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
+		oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
 
-	var mu sync.Mutex
-	coordCalls := 0
-	totalCacheReads := 0
-	jobSends := make(map[string]int)
-	jobPayloads := make(map[string]string)
-	var attempts []ObservedWireAttempt
+		var mu sync.Mutex
+		coordCalls := 0
+		totalCacheReads := 0
+		jobSends := make(map[string]int)
+		jobPayloads := make(map[string]string)
+		var captured []ObservedWireAttempt
+		var inFlightWorkers atomic.Int32
+		var peakWorkers atomic.Int32
+		overlapReady := make(chan struct{})
+		var overlapOnce sync.Once
 
-	resolveWorkerJob := func(body string) (jobID, filePath, anchor string) {
-		switch {
-		case strings.Contains(body, "worker_a.go"):
-			return "worker_a", "worker_a.go", "WorkerAnchorA"
-		case strings.Contains(body, "worker_b.go"):
-			return "worker_b", "worker_b.go", "WorkerAnchorB"
-		case strings.Contains(body, "worker_c.go"):
-			return "worker_c", "worker_c.go", "WorkerAnchorC"
-		default:
-			return "", "", ""
-		}
-	}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter)
-		if sErr != nil {
-			http.Error(w, sErr.Error(), http.StatusBadRequest)
-			return
-		}
-		sum := sha256.Sum256(raw)
-		lid := r.Header.Get(hdrLogicalID)
-		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
-		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
-		rawStr := string(raw)
-
-		mu.Lock()
-		if prod == modelcall.ProducerCoordinator {
-			coordCalls++
-		}
-		n := coordCalls
-		totalCacheReads += res.Bins.Read
-		attempts = append(attempts, ObservedWireAttempt{
-			TransportID:  lid,
-			Route:        r.URL.Path,
-			ProducerKind: prod,
-			StepIndex:    stepIdx,
-			BodyDigest:   hex.EncodeToString(sum[:8]),
-			InputTokens:  res.Bins.TotalInput,
-			StatusCode:   http.StatusOK,
-		})
-		mu.Unlock()
-		clk.Advance(1 * time.Second)
-
-		switch prod {
-		case modelcall.ProducerCoordinator:
-			if n == 1 {
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, []openAIToolCallSpec{
-					{ID: "call_wf_a", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_a.go and report WorkerAnchorA.")},
-					{ID: "call_wf_b", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_b.go and report WorkerAnchorB.")},
-					{ID: "call_wf_c", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_c.go and report WorkerAnchorC.")},
-				}, "")
-			} else {
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, nil, "Worker fanout complete across 3 distinct researcher workers.")
+		resolveWorkerJob := func(body string) (jobID, filePath, anchor string) {
+			switch {
+			case strings.Contains(body, "worker_a.go"):
+				return "worker_a", "worker_a.go", "WorkerAnchorA"
+			case strings.Contains(body, "worker_b.go"):
+				return "worker_b", "worker_b.go", "WorkerAnchorB"
+			case strings.Contains(body, "worker_c.go"):
+				return "worker_c", "worker_c.go", "WorkerAnchorC"
+			default:
+				return "", "", ""
 			}
-		case modelcall.ProducerWorker:
-			jobID, filePath, anchor := resolveWorkerJob(rawStr)
-			if jobID == "" {
-				http.Error(w, "unidentifiable worker job brief", http.StatusBadRequest)
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter)
+			if sErr != nil {
+				http.Error(w, sErr.Error(), http.StatusBadRequest)
 				return
 			}
+			sum := sha256.Sum256(raw)
+			lid, prod, stepIdx, _ := extractRequestCorrelation(r)
+			rawStr := string(raw)
+
+			if prod == modelcall.ProducerWorker {
+				cur := inFlightWorkers.Add(1)
+				for {
+					prev := peakWorkers.Load()
+					if cur <= prev || peakWorkers.CompareAndSwap(prev, cur) {
+						break
+					}
+				}
+				if cur >= 2 {
+					overlapOnce.Do(func() { close(overlapReady) })
+				} else if faultMode == "" {
+					// Briefly hold first worker so a sibling goroutine genuinely overlaps in-flight.
+					select {
+					case <-overlapReady:
+					case <-time.After(150 * time.Millisecond):
+					}
+				}
+				defer inFlightWorkers.Add(-1)
+			}
+
 			mu.Lock()
-			jobSends[jobID]++
-			if strings.Contains(rawStr, `"role":"tool"`) {
-				jobPayloads[jobID] = rawStr
+			if prod == modelcall.ProducerCoordinator {
+				coordCalls++
 			}
+			n := coordCalls
+			totalCacheReads += res.Bins.Read
+			captured = append(captured, ObservedWireAttempt{
+				TransportID:  lid,
+				Route:        r.URL.Path,
+				ProducerKind: prod,
+				StepIndex:    stepIdx,
+				BodyDigest:   hex.EncodeToString(sum[:8]),
+				InputTokens:  res.Bins.TotalInput,
+				StatusCode:   http.StatusOK,
+			})
 			mu.Unlock()
-			if !strings.Contains(rawStr, `"role":"tool"`) {
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
-					ID:   fmt.Sprintf("call_w_%s_%d", jobID, stepIdx),
-					Name: "read",
-					Args: map[string]any{"path": filePath},
-				}}, "")
-			} else {
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, nil,
-					wiring.MockWorkerCompletionJSON("complete", fmt.Sprintf("Inspected %s and verified %s.", filePath, anchor), []string{"inspect " + filePath}))
+			clk.Advance(1 * time.Second)
+
+			switch prod {
+			case modelcall.ProducerCoordinator:
+				if n == 1 {
+					writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, []openAIToolCallSpec{
+						{ID: "call_wf_a", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_a.go and report WorkerAnchorA.")},
+						{ID: "call_wf_b", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_b.go and report WorkerAnchorB.")},
+						{ID: "call_wf_c", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_c.go and report WorkerAnchorC.")},
+					}, "")
+				} else {
+					writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, nil, "Worker fanout complete across 3 distinct researcher workers.")
+				}
+			case modelcall.ProducerWorker:
+				jobID, filePath, anchor := resolveWorkerJob(rawStr)
+				if jobID == "" {
+					http.Error(w, "unidentifiable worker job brief", http.StatusBadRequest)
+					return
+				}
+				mu.Lock()
+				jobSends[jobID]++
+				sendsForJob := jobSends[jobID]
+				if strings.Contains(rawStr, `"role":"tool"`) {
+					jobPayloads[jobID] = rawStr
+				}
+				mu.Unlock()
+
+				// Capture-boundary fault injection for negative controls.
+				readPath := filePath
+				if faultMode == "swap_ab" && jobID == "worker_a" {
+					readPath = "worker_b.go"
+				}
+				if sendsForJob == 1 {
+					writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
+						ID:   fmt.Sprintf("call_w_%s_%d", jobID, stepIdx),
+						Name: "read",
+						Args: map[string]any{"path": readPath},
+					}}, "")
+				} else if faultMode == "extra_worker_send" && jobID == "worker_a" && sendsForJob == 2 {
+					writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_w_%s_extra_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
+						ID:   fmt.Sprintf("call_w_%s_extra_%d", jobID, stepIdx),
+						Name: "read",
+						Args: map[string]any{"path": "worker_extra.go"},
+					}}, "")
+				} else {
+					writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, nil,
+						wiring.MockWorkerCompletionJSON("complete", fmt.Sprintf("Inspected %s and verified %s.", filePath, anchor), []string{"inspect " + filePath}))
+				}
+			default:
+				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_u_%d", stepIdx), res, nil, "ok")
 			}
-		default:
-			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_u_%d", stepIdx), res, nil, "ok")
+		}))
+		t.Cleanup(srv.Close)
+
+		var h *wiring.Harness
+		client := &re04ScreenedLoopbackClient{
+			loopbackURL:  srv.URL,
+			policy:       oaiPolicy,
+			providerID:   "pc03-wf-route",
+			modelID:      "gpt-5.4",
+			windowTokens: 131072,
+			bootID:       "wf-" + faultMode + "-boot1",
+			registryFn: func() *llm.Registry {
+				if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
+					return nil
+				}
+				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
+			},
 		}
-	}))
-	t.Cleanup(srv.Close)
+		t.Cleanup(client.CloseIdleConnections)
+		h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
+		h.Start(t)
 
-	var h *wiring.Harness
-	client := &re04ScreenedLoopbackClient{
-		loopbackURL: srv.URL,
-		policy:      oaiPolicy,
-		registryFn: func() *llm.Registry {
-			if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
-				return nil
-			}
-			return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
-		},
+		workspaceDir := t.TempDir()
+		testutil.FailErr(t, "write worker_a.go", os.WriteFile(filepath.Join(workspaceDir, "worker_a.go"), []byte("package wf\n\nfunc WorkerAnchorA() string { return \"HIDDEN_WORKER_A_9101\" }\n"), 0o600))
+		testutil.FailErr(t, "write worker_b.go", os.WriteFile(filepath.Join(workspaceDir, "worker_b.go"), []byte("package wf\n\nfunc WorkerAnchorB() string { return \"HIDDEN_WORKER_B_9202\" }\n"), 0o600))
+		testutil.FailErr(t, "write worker_c.go", os.WriteFile(filepath.Join(workspaceDir, "worker_c.go"), []byte("package wf\n\nfunc WorkerAnchorC() string { return \"HIDDEN_WORKER_C_9303\" }\n"), 0o600))
+		testutil.FailErr(t, "write worker_extra.go", os.WriteFile(filepath.Join(workspaceDir, "worker_extra.go"), []byte("package wf\n\nfunc WorkerExtra() string { return \"extra\" }\n"), 0o600))
+
+		askMode := api.SessionModeAsk
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, Model: "gpt-5.4"}, workspaceDir)
+		testutil.FailErr(t, "create ask session", err)
+
+		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 60*time.Second)
+		defer cancel()
+		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Fan out 3 parallel researcher workers to inspect worker_a.go, worker_b.go, and worker_c.go.")
+		testutil.FailErr(t, "submit worker fanout prompt", err)
+
+		// Drain with 3 concurrent drainer goroutines so the 3 queued workers overlap in-flight.
+		var drainWG sync.WaitGroup
+		drainErrs := make([]error, 3)
+		for i := 0; i < 3; i++ {
+			drainWG.Add(1)
+			go func(idx int) {
+				defer drainWG.Done()
+				drainErrs[idx] = wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, sess.ID)
+			}(i)
+		}
+		drainWG.Wait()
+		for i, dErr := range drainErrs {
+			testutil.FailErr(t, fmt.Sprintf("DrainPendingWorkerJobs[%d]", i), dErr)
+		}
+		waitForAssistantText(t, ctx, h, sess.ID, "Worker fanout complete", 30*time.Second)
+
+		mu.Lock()
+		observed = append([]ObservedWireAttempt(nil), captured...)
+		reads = totalCacheReads
+		gotJobSends = make(map[string]int, len(jobSends))
+		for k, v := range jobSends {
+			gotJobSends[k] = v
+		}
+		gotJobPayloads = make(map[string]string, len(jobPayloads))
+		for k, v := range jobPayloads {
+			gotJobPayloads[k] = v
+		}
+		mu.Unlock()
+		return observed, reads, gotJobSends, gotJobPayloads, int(peakWorkers.Load())
 	}
-	h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
-	h.Start(t)
 
-	workspaceDir := t.TempDir()
-	testutil.FailErr(t, "write worker_a.go", os.WriteFile(filepath.Join(workspaceDir, "worker_a.go"), []byte("package wf\n\nfunc WorkerAnchorA() string { return \"HIDDEN_WORKER_A_9101\" }\n"), 0o600))
-	testutil.FailErr(t, "write worker_b.go", os.WriteFile(filepath.Join(workspaceDir, "worker_b.go"), []byte("package wf\n\nfunc WorkerAnchorB() string { return \"HIDDEN_WORKER_B_9202\" }\n"), 0o600))
-	testutil.FailErr(t, "write worker_c.go", os.WriteFile(filepath.Join(workspaceDir, "worker_c.go"), []byte("package wf\n\nfunc WorkerAnchorC() string { return \"HIDDEN_WORKER_C_9303\" }\n"), 0o600))
-
-	askMode := api.SessionModeAsk
-	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
-	testutil.FailErr(t, "create ask session", err)
-
-	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 60*time.Second)
-	defer cancel()
-	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Fan out 3 parallel researcher workers to inspect worker_a.go, worker_b.go, and worker_c.go.")
-	testutil.FailErr(t, "submit worker fanout prompt", err)
-
-	testutil.FailErr(t, "DrainPendingWorkerJobs", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, sess.ID))
-	waitForAssistantText(t, ctx, h, sess.ID, "Worker fanout complete", 30*time.Second)
-
-	mu.Lock()
-	observed := append([]ObservedWireAttempt(nil), attempts...)
-	reads := totalCacheReads
-	gotJobSends := make(map[string]int, len(jobSends))
-	for k, v := range jobSends {
-		gotJobSends[k] = v
-	}
-	gotJobPayloads := make(map[string]string, len(jobPayloads))
-	for k, v := range jobPayloads {
-		gotJobPayloads[k] = v
-	}
-	mu.Unlock()
-
+	// 1. Positive control: distinct payloads, true concurrent worker overlap (>= 2 in-flight), exact pre-declared counts.
+	observed, reads, gotJobSends, gotJobPayloads, peak := runWorkerFanoutCapture(t, "")
 	if reads == 0 {
 		t.Fatal("worker_fanout expected warm prompt-cache reads")
+	}
+	if peak < 2 {
+		t.Fatalf("worker_fanout expected true concurrent worker overlap (peak >= 2), got %d", peak)
 	}
 	testutil.FailErr(t, "verify distinct worker payloads and per-job send counts",
 		verifyWorkerFanoutResults(gotJobSends, gotJobPayloads, expectedSendsPerJob, expectedHiddenByJob))
@@ -661,38 +738,29 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		t.Fatalf("worker_fanout reconciliation against pre-declared manifest failed: %v", rep.Violations)
 	}
 
-	// Negative control (a): swapped worker result (worker_a <-> worker_b) MUST fail.
-	swappedPayloads := map[string]string{
-		"worker_a": gotJobPayloads["worker_b"],
-		"worker_b": gotJobPayloads["worker_a"],
-		"worker_c": gotJobPayloads["worker_c"],
-	}
-	if err := verifyWorkerFanoutResults(gotJobSends, swappedPayloads, expectedSendsPerJob, expectedHiddenByJob); err == nil || !strings.Contains(err.Error(), "swapped/mismatched payload") {
-		t.Fatalf("expected swapped worker payload rejection, got %v", err)
+	// 2. Capture-boundary negative control (a): swapped worker_a -> worker_b.go read fails verification.
+	_, _, swapSends, swapPayloads, _ := runWorkerFanoutCapture(t, "swap_ab")
+	if err := verifyWorkerFanoutResults(swapSends, swapPayloads, expectedSendsPerJob, expectedHiddenByJob); err == nil || !strings.Contains(err.Error(), "swapped/mismatched payload") {
+		t.Fatalf("expected capture-boundary swapped worker payload rejection, got %v", err)
 	}
 
-	// Negative control (b): per-job count skew (3+1+2 = 6 aggregate) MUST fail.
-	skewedSends := map[string]int{"worker_a": 3, "worker_b": 1, "worker_c": 2}
-	if err := verifyWorkerFanoutResults(skewedSends, gotJobPayloads, expectedSendsPerJob, expectedHiddenByJob); err == nil || !strings.Contains(err.Error(), "sends = 3, want 2") {
-		t.Fatalf("expected per-job count skew rejection even with matching aggregate total, got %v", err)
+	// 3. Capture-boundary negative control (b): real extra worker_a send (7 > 6) fails both per-job check and EnforceExactCounts.
+	extraObs, _, extraSends, extraPayloads, _ := runWorkerFanoutCapture(t, "extra_worker_send")
+	if err := verifyWorkerFanoutResults(extraSends, extraPayloads, expectedSendsPerJob, expectedHiddenByJob); err == nil || !strings.Contains(err.Error(), "worker job send count mismatch") {
+		t.Fatalf("expected capture-boundary per-job send count mismatch, got %v", err)
 	}
-
-	// Negative control (c): injected extra worker send (7 vs pre-declared 6) MUST fail EnforceExactCounts.
-	withExtraWorker := append(append([]ObservedWireAttempt(nil), observed...), ObservedWireAttempt{
-		TransportID:  "injected-extra-worker-send",
-		Route:        "/chat/completions",
-		ProducerKind: modelcall.ProducerWorker,
-		StepIndex:    99,
-		BodyDigest:   "extra001",
-		InputTokens:  1200,
-		StatusCode:   http.StatusOK,
-	})
-	extraRep := ReconcileObservedAttempts(fanoutManifest, withExtraWorker, ReconcileOptions{
+	extraRep := ReconcileObservedAttempts(fanoutManifest, extraObs, ReconcileOptions{
 		AllowedRoutes:      []string{"/chat/completions"},
 		EnforceExactCounts: true,
 	})
 	if !strings.Contains(strings.Join(extraRep.Violations, "\n"), "producer worker: extra logical sends (7 > expected 6)") {
-		t.Fatalf("expected extra worker send violation (7 > 6), got %v", extraRep.Violations)
+		t.Fatalf("expected capture-boundary extra worker send violation (7 > 6), got %v", extraRep.Violations)
+	}
+
+	// 4. Deterministic per-job count skew check (3+1+2 = 6 aggregate) MUST fail with deterministic category regardless of map order.
+	skewedSends := map[string]int{"worker_a": 3, "worker_b": 1, "worker_c": 2}
+	if err := verifyWorkerFanoutResults(skewedSends, gotJobPayloads, expectedSendsPerJob, expectedHiddenByJob); err == nil || !strings.Contains(err.Error(), "worker job send count mismatch") {
+		t.Fatalf("expected deterministic worker job send count mismatch on aggregate-preserving skew, got %v", err)
 	}
 }
 
@@ -731,9 +799,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 			return
 		}
 		sum := sha256.Sum256(raw)
-		lid := r.Header.Get(hdrLogicalID)
-		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
-		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
+		lid, prod, stepIdx, _ := extractRequestCorrelation(r)
 
 		mu.Lock()
 		if prod == modelcall.ProducerCoordinator {
@@ -809,8 +875,12 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 	t.Run("boot_1_calls_1_to_150", func(t *testing.T) {
 		var h1 *wiring.Harness
 		client1 := &re04ScreenedLoopbackClient{
-			loopbackURL: srv.URL,
-			policy:      oaiPolicy,
+			loopbackURL:  srv.URL,
+			policy:       oaiPolicy,
+			providerID:   "pc03-r150-route",
+			modelID:      "gpt-5.4",
+			windowTokens: 131072,
+			bootID:       "r150-boot1",
 			registryFn: func() *llm.Registry {
 				if h1 == nil || h1.Sessions == nil || h1.Sessions.Manager == nil {
 					return nil
@@ -818,6 +888,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 				return h1.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
+		t.Cleanup(client1.CloseIdleConnections)
 		h1 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client1))
 		configureHostWindow(h1, 131072, compaction.WindowSourceAuto, totalCalls+10)
 
@@ -843,8 +914,12 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 	// Boot 2: fresh ServeApp on the same storeDir while provider cache simulator remains warm.
 	var h2 *wiring.Harness
 	client2 := &re04ScreenedLoopbackClient{
-		loopbackURL: srv.URL,
-		policy:      oaiPolicy,
+		loopbackURL:  srv.URL,
+		policy:       oaiPolicy,
+		providerID:   "pc03-r150-route",
+		modelID:      "gpt-5.4",
+		windowTokens: 131072,
+		bootID:       "r150-boot2",
 		registryFn: func() *llm.Registry {
 			if h2 == nil || h2.Sessions == nil || h2.Sessions.Manager == nil {
 				return nil
@@ -852,6 +927,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 			return h2.Sessions.Manager.Coordinator.Model.LLMService.Registry
 		},
 	}
+	t.Cleanup(client2.CloseIdleConnections)
 	h2 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client2))
 	configureHostWindow(h2, 131072, compaction.WindowSourceAuto, totalCalls+10)
 

@@ -131,6 +131,7 @@ func simulateOpenAIWireStrict(
 	cleanHeaders.Del(hdrLogicalID)
 	cleanHeaders.Del(hdrProducer)
 	cleanHeaders.Del(hdrStepIndex)
+	cleanHeaders.Del("Authorization")
 	parsed, pErr := promptcachesim.ParseOpenAIRequest(raw, cleanHeaders, oaiProf, counter, promptcachesim.ParseOptions{})
 	if pErr != nil {
 		return nil, fmt.Errorf("parse openai: %w", pErr)
@@ -183,16 +184,114 @@ func writeOpenAIToolOrTextResponse(w http.ResponseWriter, id string, res *prompt
 	})
 }
 
-// re04ScreenedLoopbackClient routes real RE04 ServeApp model requests through
-// the host's real Registry.ScreenOutbound boundary and dispatches each request
-// over an isolated per-request loopback forwarder carrying correlation headers
-// without modifying paid JSON bytes or sharing mutable state across concurrent
-// calls.
+type wireCorrelation struct {
+	logicalID string
+	producer  modelcall.SessionProducerKind
+	step      int
+	routeID   string
+}
+
+type wireCorrelationCtxKey struct{}
+
+const corrTokenPrefix = "pc03-corr|"
+
+func withWireCorrelation(ctx context.Context, corr wireCorrelation) context.Context {
+	return context.WithValue(ctx, wireCorrelationCtxKey{}, corr)
+}
+
+func correlationTokenFromContext(ctx context.Context) (string, error) {
+	corr, ok := ctx.Value(wireCorrelationCtxKey{}).(wireCorrelation)
+	if !ok || corr.logicalID == "" || corr.producer == "" {
+		return "", fmt.Errorf("missing per-request wire correlation in context")
+	}
+	return fmt.Sprintf("%s%s|%s|%d|%s", corrTokenPrefix, corr.logicalID, corr.producer, corr.step, corr.routeID), nil
+}
+
+func extractRequestCorrelation(r *http.Request) (lid string, prod modelcall.SessionProducerKind, stepIdx int, routeID string) {
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(auth, "Bearer "+corrTokenPrefix) {
+		raw := strings.TrimPrefix(auth, "Bearer "+corrTokenPrefix)
+		parts := strings.SplitN(raw, "|", 4)
+		if len(parts) >= 3 {
+			lid = parts[0]
+			prod = modelcall.SessionProducerKind(parts[1])
+			stepIdx, _ = strconv.Atoi(parts[2])
+			if len(parts) == 4 {
+				routeID = parts[3]
+			}
+			return lid, prod, stepIdx, routeID
+		}
+	}
+	lid = r.Header.Get(hdrLogicalID)
+	prod = modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
+	stepIdx, _ = strconv.Atoi(r.Header.Get(hdrStepIndex))
+	return lid, prod, stepIdx, ""
+}
+
+// re04ScreenedLoopbackClient registers ONE stable per-cell provider on the host
+// llm.Registry once per boot with the cell's declared physical context window,
+// correlates each concurrent request via context-bound bearer metadata without
+// changing provider identity or rewriting req.Model, and rejects missing
+// production ProducerKind or CallID fail-closed.
 type re04ScreenedLoopbackClient struct {
-	loopbackURL string
-	policy      providerprofile.PromptCachePolicy
-	registryFn  func() *llm.Registry
-	seq         atomic.Int64
+	loopbackURL  string
+	policy       providerprofile.PromptCachePolicy
+	providerID   string
+	modelID      string
+	windowTokens int
+	bootID       string
+	registryFn   func() *llm.Registry
+	seq          atomic.Int64
+
+	initOnce  sync.Once
+	initErr   error
+	decorated modelcall.Provider
+	rawProv   *openaicompat.Provider
+}
+
+func (c *re04ScreenedLoopbackClient) CloseIdleConnections() {
+	if c != nil && c.rawProv != nil {
+		c.rawProv.CloseIdleConnections()
+	}
+}
+
+func (c *re04ScreenedLoopbackClient) resolveRoute() (modelcall.Provider, string, error) {
+	c.initOnce.Do(func() {
+		reg := c.registryFn()
+		if reg == nil {
+			c.initErr = fmt.Errorf("fail-closed: RE04 llm.Registry unavailable")
+			return
+		}
+		provID := strings.TrimSpace(c.providerID)
+		if provID == "" {
+			provID = "pc03-openai-route"
+		}
+		modelID := strings.TrimSpace(c.modelID)
+		if modelID == "" {
+			modelID = "gpt-5.4"
+		}
+		win := c.windowTokens
+		if win <= 0 {
+			win = 131072
+		}
+		op := openaicompat.New(provID, c.loopbackURL, "fixture-key", []modelinfo.Entry{{ID: modelID, ContextLength: win}}).
+			WithPromptCache(c.policy).
+			WithTokenSource(correlationTokenFromContext)
+		if err := reg.Register(op); err != nil {
+			op.CloseIdleConnections()
+			c.initErr = fmt.Errorf("register stable loopback provider %s: %w", provID, err)
+			return
+		}
+		dec, err := reg.Get(provID)
+		if err != nil {
+			op.CloseIdleConnections()
+			c.initErr = fmt.Errorf("resolve stable loopback provider %s via Registry.Get: %w", provID, err)
+			return
+		}
+		c.providerID = provID
+		c.rawProv = op
+		c.decorated = dec
+	})
+	return c.decorated, c.providerID, c.initErr
 }
 
 // resolveProductionProducerKind requires an explicit registered production
@@ -213,71 +312,30 @@ func resolveProductionProducerKind(ctx context.Context, req modelcall.Completion
 }
 
 func (c *re04ScreenedLoopbackClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	reg := c.registryFn()
-	if reg == nil {
-		return nil, fmt.Errorf("fail-closed: RE04 llm.Registry unavailable")
+	decorated, routeID, err := c.resolveRoute()
+	if err != nil {
+		return nil, err
 	}
 	prodKind, err := resolveProductionProducerKind(ctx, req)
 	if err != nil {
 		return nil, err
 	}
+	callID := strings.TrimSpace(req.Debug.CallID)
+	if callID == "" {
+		return nil, fmt.Errorf("missing production dispatch CallID (producer=%s purpose=%q)", prodKind, req.Debug.Purpose)
+	}
 	step := int(c.seq.Add(1))
-	lid := strings.TrimSpace(req.Debug.CallID)
-	if lid == "" {
-		lid = fmt.Sprintf("re04-call-%03d", step)
+	bootPrefix := strings.TrimSpace(c.bootID)
+	if bootPrefix == "" {
+		bootPrefix = "boot1"
 	}
-
-	// Per-request loopback forwarder injects test-only correlation headers without
-	// altering paid JSON bytes or sharing mutable state across concurrent workers.
-	fwd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, rErr := io.ReadAll(r.Body)
-		if rErr != nil {
-			http.Error(w, rErr.Error(), http.StatusInternalServerError)
-			return
-		}
-		outReq, nErr := http.NewRequestWithContext(r.Context(), r.Method, c.loopbackURL+r.URL.Path, strings.NewReader(string(body)))
-		if nErr != nil {
-			http.Error(w, nErr.Error(), http.StatusInternalServerError)
-			return
-		}
-		for k, vs := range r.Header {
-			for _, v := range vs {
-				outReq.Header.Add(k, v)
-			}
-		}
-		outReq.Header.Set(hdrLogicalID, lid)
-		outReq.Header.Set(hdrProducer, string(prodKind))
-		outReq.Header.Set(hdrStepIndex, strconv.Itoa(step))
-		resp, dErr := http.DefaultTransport.RoundTrip(outReq)
-		if dErr != nil {
-			http.Error(w, dErr.Error(), http.StatusBadGateway)
-			return
-		}
-		defer resp.Body.Close()
-		for k, vs := range resp.Header {
-			for _, v := range vs {
-				w.Header().Add(k, v)
-			}
-		}
-		w.WriteHeader(resp.StatusCode)
-		_, _ = io.Copy(w, resp.Body)
-	}))
-	defer fwd.Close()
-
-	// Bind loopback at the production Registry transport boundary so every call
-	// traverses Registry.Get -> decorateProvider (OutboundSecretScreen, thinking
-	// policy, budgeting, rate gate) -> real openaicompat adapter.
-	providerID := fmt.Sprintf("pc03-loopback-%d", step)
-	op := openaicompat.New(providerID, fwd.URL, "fixture-key", []modelinfo.Entry{{ID: "gpt-5.4", ContextLength: 1048576}}).WithPromptCache(c.policy)
-	defer op.CloseIdleConnections()
-	if rErr := reg.Register(op); rErr != nil {
-		return nil, fmt.Errorf("register loopback provider %s: %w", providerID, rErr)
-	}
-	decorated, gErr := reg.Get(providerID)
-	if gErr != nil {
-		return nil, fmt.Errorf("resolve loopback provider %s via Registry.Get: %w", providerID, gErr)
-	}
-	req.Model = "gpt-5.4"
+	lid := bootPrefix + ":" + callID
+	ctx = withWireCorrelation(ctx, wireCorrelation{
+		logicalID: lid,
+		producer:  prodKind,
+		step:      step,
+		routeID:   routeID,
+	})
 	return decorated.Complete(ctx, req)
 }
 
@@ -346,12 +404,19 @@ func TestPC03StrictProductionProducerKindRejection(t *testing.T) {
 		},
 	}
 	h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
+	t.Cleanup(client.CloseIdleConnections)
 
 	if _, err := client.Complete(context.Background(), droppedReq); err == nil || !strings.Contains(err.Error(), "missing production SessionProducerKind") {
 		t.Fatalf("Complete must fail closed on dropped ProducerKind, got %v", err)
 	}
+	missingCallIDReq := droppedReq
+	missingCallIDReq.Debug.ProducerKind = modelcall.ProducerCoordinator
+	missingCallIDReq.Debug.CallID = ""
+	if _, err := client.Complete(context.Background(), missingCallIDReq); err == nil || !strings.Contains(err.Error(), "missing production dispatch CallID") {
+		t.Fatalf("Complete must fail closed on missing CallID, got %v", err)
+	}
 	if wireHits.Load() != 0 {
-		t.Fatalf("expected 0 wire sends on dropped ProducerKind, got %d", wireHits.Load())
+		t.Fatalf("expected 0 wire sends on dropped ProducerKind/CallID, got %d", wireHits.Load())
 	}
 
 	// 4. Dropped ProducerKind at the reconciliation boundary must fail with an explicit violation.
@@ -412,9 +477,7 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 				return
 			}
 			sum := sha256.Sum256(raw)
-			lid := r.Header.Get(hdrLogicalID)
-			prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
-			stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
+			lid, prod, stepIdx, _ := extractRequestCorrelation(r)
 
 			mu.Lock()
 			if prod == modelcall.ProducerCoordinator {
@@ -450,8 +513,12 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 
 		var h *wiring.Harness
 		client := &re04ScreenedLoopbackClient{
-			loopbackURL: srv.URL,
-			policy:      oaiPolicy,
+			loopbackURL:  srv.URL,
+			policy:       oaiPolicy,
+			providerID:   "pc03-smoke-route",
+			modelID:      "gpt-5.4",
+			windowTokens: smokeCell.PhysicalWindowTokens,
+			bootID:       "smoke-boot1",
 			registryFn: func() *llm.Registry {
 				if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
 					return nil
@@ -459,6 +526,7 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
+		t.Cleanup(client.CloseIdleConnections)
 		h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
 
 		workspaceDir := t.TempDir()
@@ -600,9 +668,7 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 			return
 		}
 		sum := sha256.Sum256(raw)
-		lid := r.Header.Get(hdrLogicalID)
-		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
-		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
+		lid, prod, stepIdx, _ := extractRequestCorrelation(r)
 
 		mu.Lock()
 		if prod == modelcall.ProducerCoordinator {
@@ -642,8 +708,12 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 
 	var h *wiring.Harness
 	client := &re04ScreenedLoopbackClient{
-		loopbackURL: srv.URL,
-		policy:      oaiPolicy,
+		loopbackURL:  srv.URL,
+		policy:       oaiPolicy,
+		providerID:   "pc03-40call-route",
+		modelID:      "gpt-5.4",
+		windowTokens: cell.PhysicalWindowTokens,
+		bootID:       "review40-boot1",
 		registryFn: func() *llm.Registry {
 			if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
 				return nil
@@ -651,6 +721,7 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 			return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 		},
 	}
+	t.Cleanup(client.CloseIdleConnections)
 	h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
 
 	// Configure explicit window config on the real host limits service.
@@ -793,9 +864,7 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 			return
 		}
 		sum := sha256.Sum256(raw)
-		lid := r.Header.Get(hdrLogicalID)
-		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
-		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
+		lid, prod, stepIdx, _ := extractRequestCorrelation(r)
 
 		mu.Lock()
 		if prod == modelcall.ProducerCoordinator {
@@ -841,8 +910,12 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 	t.Run("pre-restart boot", func(t *testing.T) {
 		var h1 *wiring.Harness
 		client1 := &re04ScreenedLoopbackClient{
-			loopbackURL: srv.URL,
-			policy:      oaiPolicy,
+			loopbackURL:  srv.URL,
+			policy:       oaiPolicy,
+			providerID:   "pc03-restart-route",
+			modelID:      "gpt-5.4",
+			windowTokens: smokeCell.PhysicalWindowTokens,
+			bootID:       "restart-boot1",
 			registryFn: func() *llm.Registry {
 				if h1 == nil || h1.Sessions == nil || h1.Sessions.Manager == nil {
 					return nil
@@ -850,6 +923,7 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 				return h1.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
+		t.Cleanup(client1.CloseIdleConnections)
 		h1 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client1))
 
 		askMode := api.SessionModeAsk
@@ -886,8 +960,12 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 	// resident provider cache simulator remains warm.
 	var h2 *wiring.Harness
 	client2 := &re04ScreenedLoopbackClient{
-		loopbackURL: srv.URL,
-		policy:      oaiPolicy,
+		loopbackURL:  srv.URL,
+		policy:       oaiPolicy,
+		providerID:   "pc03-restart-route",
+		modelID:      "gpt-5.4",
+		windowTokens: smokeCell.PhysicalWindowTokens,
+		bootID:       "restart-boot2",
 		registryFn: func() *llm.Registry {
 			if h2 == nil || h2.Sessions == nil || h2.Sessions.Manager == nil {
 				return nil
@@ -895,6 +973,7 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 			return h2.Sessions.Manager.Coordinator.Model.LLMService.Registry
 		},
 	}
+	t.Cleanup(client2.CloseIdleConnections)
 	h2 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client2))
 
 	ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 30*time.Second)
