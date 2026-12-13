@@ -767,7 +767,12 @@ func matchesReaderType(typ string, value any) bool {
 func cloneReaderValue(value any) any {
 	switch v := value.(type) {
 	case []string:
-		return slices.Clone(v)
+		if v == nil {
+			return []string(nil)
+		}
+		out := make([]string, len(v))
+		copy(out, v)
+		return out
 	case []map[string]any:
 		if v == nil {
 			return []map[string]any(nil)

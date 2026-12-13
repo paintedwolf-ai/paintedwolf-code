@@ -465,7 +465,9 @@ func normalizeFactValue(typ oarcore.FactType, value any) (any, bool) {
 		if v == nil {
 			return []string{}, true
 		}
-		return append([]string(nil), v...), true
+		out := make([]string, len(v))
+		copy(out, v)
+		return out, true
 	case oarcore.TypeMap:
 		if value == nil {
 			return map[string]any{}, true
