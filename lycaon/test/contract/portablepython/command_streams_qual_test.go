@@ -126,7 +126,7 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 		})
 		fix.Runtime.PortablePython = runner
 
-		raw, err := fix.Call(t, t.Context(), "printf 'abcd\\n' | markdown-it | wc -c")
+		raw, err := fix.Call(t, t.Context(), "markdown-it <<< 'abcd' | wc -c")
 		testutil.FailErr(t, "markdown-it stdin pipeline", err)
 		var outcome command.ProgramOutcome
 		testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(raw), &outcome))

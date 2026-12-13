@@ -1048,7 +1048,27 @@ func TestPythonStageEarlyConsumerCloseHeadAndBinaryRedirectAndSubstitution(t *te
 	})
 
 	t.Run("command substitution strips trailing newlines", func(t *testing.T) {
-		fix := programtest.New(t, programtest.Options{})
+		var sawArg string
+		fix := programtest.New(t, programtest.Options{
+			Natives: func(string) map[string]command.NativeOperation {
+				return map[string]command.NativeOperation{
+					"echo": {
+						Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+							args := req.Argv.Values()[1:]
+							return command.NativePrepared{
+								Mode:   "default",
+								Review: commandprogram.BoundArgv{Command: "echo"}.Review("echo"),
+								Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+									sawArg = strings.Join(args, " ")
+									_, _ = io.WriteString(streams.Output, sawArg+"\n")
+									return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+								},
+							}, nil
+						},
+					},
+				}
+			},
+		})
 		fix.Runtime.PortablePython = stubPythonRunner{
 			fn: func(_ context.Context, req command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
 				_, _ = io.WriteString(req.Stdout, "value\n\n\n")
@@ -1063,8 +1083,8 @@ func TestPythonStageEarlyConsumerCloseHeadAndBinaryRedirectAndSubstitution(t *te
 
 		out, err := fix.Call(t, t.Context(), `v=$(markdown-it in.md); echo "[$v]"`)
 		testutil.FailErr(t, "substitution should succeed", err)
-		if !strings.Contains(out, "[value]") {
-			t.Fatalf("expected newline-stripped substitution [value], got %q", out)
+		if sawArg != "[value]" || !strings.Contains(out, "[value]") {
+			t.Fatalf("expected newline-stripped substitution [value], got arg=%q out=%q", sawArg, out)
 		}
 	})
 }
