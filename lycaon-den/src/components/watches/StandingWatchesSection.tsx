@@ -6,10 +6,7 @@ import {
   formatStandingStateLabel,
   formatWatchConditionsSummary,
 } from "../../watches/watch-format.ts";
-import {
-  formatRunInTimeZone,
-  type StandingWatchEditorSeed,
-} from "../../watches/watch-schedule-preview.ts";
+import { formatRunInTimeZone } from "../../watches/watch-schedule-preview.ts";
 import {
   deleteProjectStandingWatchAction,
   pauseProjectStandingWatchAction,
@@ -19,31 +16,6 @@ import {
 import { BrowseOverflowMenu } from "../browse/BrowseOverflowMenu.tsx";
 import type { ContextMenuItem } from "../ContextMenu.tsx";
 import { StandingWatchRunHistory } from "./StandingWatchRunHistory.tsx";
-
-export function seedFromExistingStandingWatch(
-  w: StandingWatch,
-): StandingWatchEditorSeed {
-  return {
-    mode: "edit",
-    watchId: w.watch_id,
-    revision: w.revision,
-    name: w.name,
-    prompt: w.prompt,
-    conditions: w.conditions.map((c) => ({ ...c })),
-    gate: w.gate ? { ...w.gate } : null,
-    minGapMinutes: w.min_gap_minutes,
-    targetKind: w.target.kind,
-    targetSessionId: w.target.session_id ?? "",
-    workflowId: w.workflow_id,
-    modelId: w.model_id,
-    runSpendLimitNanoUsd: w.run_spend_limit_nano_usd,
-    allowUnpriced: w.allow_unpriced,
-    dailyRunCap: w.daily_run_cap,
-    timeZone: w.time_zone,
-    enableDisabledTakeover: w.state === "disabled",
-    changedFields: new Set(),
-  };
-}
 
 type Props = {
   projectId: string;

@@ -32,7 +32,7 @@ export function viewerTimeZone(): string {
 
 export function isValidTimeZone(tz: string): boolean {
   const trimmed = tz.trim();
-  if (!trimmed) return false;
+  if (!trimmed || /^[+-]/.test(trimmed)) return false;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: trimmed });
     return true;

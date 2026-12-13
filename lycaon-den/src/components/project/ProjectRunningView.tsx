@@ -11,16 +11,8 @@ import {
   stopProjectBackgroundCommand,
 } from "../../project/project-background-store.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
-import {
-  DEFAULT_DAILY_RUN_CAP,
-  DEFAULT_MIN_GAP_MINUTES,
-  DEFAULT_RUN_SPEND_LIMIT_NANO_USD,
-  formatActivitySpendHeader,
-  viewerTimeZone,
-} from "../../watches/watch-format.ts";
-import {
-  type StandingWatchEditorSeed,
-} from "../../watches/watch-schedule-preview.ts";
+import { formatActivitySpendHeader } from "../../watches/watch-format.ts";
+import { createBlankEditorSeed, type StandingWatchEditorSeed } from "../../watches/watch-schedule-preview.ts";
 import {
   ensureProjectWatchesHydrated,
   projectWatchesFor,
@@ -47,26 +39,6 @@ type Props = {
   back?: StageBack | null;
   onOpenSession: (sessionId: string) => void;
 };
-
-function createBlankEditorSeed(): StandingWatchEditorSeed {
-  return {
-    mode: "create",
-    name: "",
-    prompt: "",
-    conditions: [{ kind: "timer", every_minutes: 60 }],
-    gate: null,
-    minGapMinutes: DEFAULT_MIN_GAP_MINUTES,
-    targetKind: "new_chat",
-    targetSessionId: "",
-    workflowId: "default",
-    modelId: "",
-    runSpendLimitNanoUsd: DEFAULT_RUN_SPEND_LIMIT_NANO_USD,
-    allowUnpriced: false,
-    dailyRunCap: DEFAULT_DAILY_RUN_CAP,
-    timeZone: viewerTimeZone(),
-    changedFields: new Set(),
-  };
-}
 
 /** Activity's project boundary retires pending lookups and edits on a forced switch. */
 export function ProjectRunningView(props: Props) {

@@ -88,7 +88,7 @@ function reviewFixture() {
       project_id: projectId, session_id: sessionId, condition_summary: "Every hour",
       conditions: [{ kind: "timer", every_minutes: 60 }],
       delivery: "collect", repeat: true, derived: false, keepable: true, state: "live",
-      revision: 1, expires_at: "2026-05-01T00:00:00Z",
+      revision: 1, expires_at: new Date(Date.now() + 86400000).toISOString(),
       created_at: "2026-04-20T12:00:00Z", updated_at: "2026-04-20T12:00:00Z",
       standing_draft: { name: "Release review", prompt: "Review the release", replaces: standingId },
     };

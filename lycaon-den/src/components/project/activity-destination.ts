@@ -1,15 +1,14 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import { LycaonApiError } from "../../api/http.ts";
+import { lookupStandingWatch } from "../../watches/watch-lookup.ts";
 import type { StandingWatch } from "../../api/types.ts";
 import { activityFocusRequest, clearActivityFocusRequest } from "../../platform/navigation/open-running.ts";
 import { projectBackgroundFor } from "../../project/project-background-store.ts";
-import { buildEditorSeedFromAgentWatch, type StandingWatchEditorSeed } from "../../watches/watch-schedule-preview.ts";
+import { seedFromExistingStandingWatch, buildEditorSeedFromAgentWatch, type StandingWatchEditorSeed } from "../../watches/watch-schedule-preview.ts";
 import {
   ensureSessionWatchesHydrated, projectWatchesFor, refreshSessionWatches,
   sessionWatchesFor, upsertStandingWatchInStore,
 } from "../../watches/watches-store.ts";
-import { seedFromExistingStandingWatch } from "../watches/StandingWatchesSection.tsx";
 
 type Destination =
   | { kind: "create" }
@@ -79,7 +78,7 @@ export function createActivityDestination(
     if (source && (!view.hydrated || view.loading || view.error)) return;
     const found = source && view.byHandle.get(source.handle);
     if (source && (!found || found.project_id !== projectId || found.session_id !== source.sessionId ||
-      found.state !== "live" || !found.keepable || found.owner_kind !== "session")) return unavailable;
+      found.state !== "live" || Date.parse(found.expires_at) <= Date.now() || !found.keepable || found.owner_kind !== "session")) return unavailable;
     const id = found ? found.standing_draft?.replaces : watchId;
     const basis = id ? project.standingById.get(id) : undefined;
     if (id && !basis) return { serial, id, client: backend };
@@ -104,12 +103,9 @@ export function createActivityDestination(
     if (!request) return;
     const { serial, id, client } = request;
     let current = true;
-    void client.getProjectWatch(projectId, id).then(item => {
+    void lookupStandingWatch(client, projectId, id).then(watch => {
       if (!current || disposed || intent()?.serial !== serial) return;
-      const watch = item.standing_watch;
-      if (item.owner_kind !== "person" || item.project_id !== projectId || item.watch_id !== id ||
-          !watch || watch.project_id !== projectId || watch.watch_id !== id ||
-          (proposal() && watch.state === "completed")) {
+      if (!watch || (proposal() && watch.state === "completed")) {
         finish({ serial, destination: { kind: "unavailable" } });
       } else if (watch.state === "completed") {
         finish({ serial, destination: { kind: "completed", watch } });
@@ -117,11 +113,8 @@ export function createActivityDestination(
         upsertStandingWatchInStore(watch);
         if (!projectWatchesFor(projectId).standingById.has(id)) finish({ serial, destination: { kind: "unavailable" } });
       }
-    }).catch(error => {
-      if (!current || disposed || intent()?.serial !== serial) return;
-      if (error instanceof LycaonApiError && error.status === 404) {
-        finish({ serial, destination: { kind: "unavailable" } });
-      } else setFailed(request);
+    }).catch(() => {
+      if (current && !disposed && intent()?.serial === serial) setFailed(request);
     });
     return () => { current = false; };
   });
