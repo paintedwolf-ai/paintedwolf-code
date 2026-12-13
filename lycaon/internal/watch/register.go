@@ -59,11 +59,13 @@ func (s *Store) Register(ctx context.Context, req RegisterRequest) (RegisterRece
 			normalized.Cursors[k] = v
 		}
 		initialMatches = append([]MatchInput(nil), baseMatches...)
+		var coordGuard *awaitstore.ParentGenerationGuard
 		if normalized.Repeat || len(initialMatches) == 0 {
-			coordMatches, coordCursors, cErr := collectInitialCoordinatorMatches(ctx, s, normalized)
+			coordMatches, coordCursors, guard, cErr := collectInitialCoordinatorMatches(ctx, s, normalized)
 			if cErr != nil {
 				return RegisterReceipt{}, cErr
 			}
+			coordGuard = guard
 			for k, v := range coordCursors {
 				normalized.Cursors[k] = v
 			}
@@ -77,7 +79,7 @@ func (s *Store) Register(ctx context.Context, req RegisterRequest) (RegisterRece
 		}
 
 		var commitErr error
-		receipt, reg, replayed, commitErr = commitRegisteredWatchTx(ctx, s, normalized, now, initialMatches)
+		receipt, reg, replayed, commitErr = commitRegisteredWatchTx(ctx, s, normalized, now, initialMatches, coordGuard)
 		if errors.Is(commitErr, awaitstore.ErrGenerationMismatch) {
 			if attempt+1 == maxWatchGenerationAttempts {
 				return RegisterReceipt{}, commitErr

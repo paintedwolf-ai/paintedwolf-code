@@ -275,3 +275,160 @@ func TestAllWorkersIdleWatchGenerationGuardInitialAndRescanRaces(t *testing.T) {
 		t.Fatal("expected fresh all_workers_idle event at current generation to commit")
 	}
 }
+
+func TestAllWorkersIdleBusyToIdleRegistrationRace(t *testing.T) {
+	database := testdbfixture.Open(t, "watch_busy_to_idle_race.db")
+	testdbseed.InsertSession(t, database, "parent-busy-idle", testdbseed.DefaultProjectID)
+	store := NewStore(database, nil)
+	ctx := t.Context()
+	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-busy-idle"}
+	expires := time.Now().UTC().Add(5 * time.Minute)
+
+	gen1 := bumpWatchParentGen(t, database, owner.SessionID)
+	calls := 0
+	store.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
+		calls++
+		if calls == 1 {
+			// Last worker finishes and bumps generation BEFORE Register commits!
+			_ = bumpWatchParentGen(t, database, owner.SessionID)
+			return WorkerWatchStateSnapshot{
+				HasWorkerCycle:      true,
+				AllWorkersIdle:      false,
+				ParentGeneration:    gen1,
+				HasParentGeneration: true,
+			}, nil
+		}
+		return WorkerWatchStateSnapshot{
+			HasWorkerCycle:      true,
+			AllWorkersIdle:      true,
+			ParentGeneration:    gen1 + 1,
+			HasParentGeneration: true,
+		}, nil
+	})
+
+	reg, err := store.Register(ctx, RegisterRequest{
+		Owner:      owner,
+		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+		ExpiresAt:  expires,
+	})
+	testutil.FailErr(t, "Register busy-to-idle race", err)
+	if calls != 2 {
+		t.Fatalf("lookup calls = %d, want 2 (retry after busy-to-idle generation bump)", calls)
+	}
+	if reg.PendingMatches != 1 {
+		t.Fatalf("PendingMatches = %d, want 1 (must not miss idle transition during Register)", reg.PendingMatches)
+	}
+	sel, err := store.SelectOrPark(ctx, SelectRequest{
+		Owner:     owner,
+		Handles:   []string{reg.Handle},
+		AllowPark: true,
+		ParkLease: awaitstore.Lease{SessionID: owner.SessionID, ProjectID: owner.ProjectID, Deadline: expires},
+	})
+	testutil.FailErr(t, "SelectOrPark busy-to-idle", err)
+	if sel.Parked || len(sel.Matches) != 1 || sel.Matches[0].SourceKind != "all_workers_idle" || sel.Matches[0].Outcome != "satisfied" {
+		t.Fatalf("expected immediate all_workers_idle match, got parked=%v matches=%+v", sel.Parked, sel.Matches)
+	}
+}
+
+func TestAllWorkersIdleDelayedOldBusyAndInterruptNeverRearmCursor(t *testing.T) {
+	database := testdbfixture.Open(t, "watch_delayed_rearm.db")
+	testdbseed.InsertSession(t, database, "parent-delayed-rearm", testdbseed.DefaultProjectID)
+	store := NewStore(database, nil)
+	ctx := t.Context()
+	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-delayed-rearm"}
+	expires := time.Now().UTC().Add(5 * time.Minute)
+
+	gen1 := bumpWatchParentGen(t, database, owner.SessionID)
+	store.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
+		return WorkerWatchStateSnapshot{
+			HasWorkerCycle:      true,
+			AllWorkersIdle:      false,
+			ParentGeneration:    gen1,
+			HasParentGeneration: true,
+		}, nil
+	})
+
+	// Repeating watch stays live across episodes so level cursor rearming is observable.
+	reg, err := store.Register(ctx, RegisterRequest{
+		Owner:      owner,
+		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+		Repeat:     true,
+		ExpiresAt:  expires,
+	})
+	testutil.FailErr(t, "Register repeating watch", err)
+
+	// Episode 1: workers reach idle at gen2 -> commits once and disarms level cursor.
+	gen2 := bumpWatchParentGen(t, database, owner.SessionID)
+	claimed, err := store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+		Kind:                "state",
+		AllWorkersIdle:      true,
+		ParentGeneration:    gen2,
+		HasParentGeneration: true,
+	})
+	testutil.FailErr(t, "RecordWorkerEvent idle ep1", err)
+	if !claimed {
+		t.Fatal("expected episode 1 idle match to commit")
+	}
+	sel1, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+	testutil.FailErr(t, "SelectOrPark ep1", err)
+	if len(sel1.Matches) != 1 || sel1.Matches[0].SourceKind != "all_workers_idle" {
+		t.Fatalf("expected 1 ep1 match, got %+v", sel1.Matches)
+	}
+
+	// Delayed old busy event from stale gen1 must NOT rearm the cursor.
+	claimed, err = store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+		Kind:                "state",
+		AllWorkersIdle:      false,
+		ParentGeneration:    gen1,
+		HasParentGeneration: true,
+	})
+	testutil.FailErr(t, "RecordWorkerEvent delayed busy", err)
+	if claimed {
+		t.Fatal("delayed busy must not claim")
+	}
+
+	// Delayed old decision interrupt from stale gen1 must NOT rearm the cursor or emit a match.
+	claimed, err = store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+		Kind:                     "state",
+		JobID:                    "job-old-ask",
+		AllWorkersIdle:           false,
+		WholeSetInterruptReason:  wholeSetInterruptDecision,
+		WholeSetInterruptHandles: []string{"old-worker"},
+		ParentGeneration:         gen1,
+		HasParentGeneration:      true,
+	})
+	testutil.FailErr(t, "RecordWorkerEvent delayed interrupt", err)
+	if claimed {
+		t.Fatal("delayed interrupt at stale generation must not commit or rearm")
+	}
+
+	// Unchanged idle event at gen2 must NOT emit a second episode because cursor stayed disarmed.
+	claimed, err = store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+		Kind:                "state",
+		AllWorkersIdle:      true,
+		ParentGeneration:    gen2,
+		HasParentGeneration: true,
+	})
+	testutil.FailErr(t, "RecordWorkerEvent unchanged idle", err)
+	if claimed {
+		t.Fatal("unchanged idle at gen2 must not emit a second episode after stale busy/interrupt")
+	}
+
+	// Verify durable cursor state and zero additional pending matches.
+	regs, err := liveSessionWatches(store, ctx, owner.SessionID)
+	testutil.FailErr(t, "liveSessionWatches", err)
+	if len(regs) != 1 {
+		t.Fatalf("live watches = %d, want 1", len(regs))
+	}
+	if got := regs[0].Cursors[levelArmedCursorKey("all_workers_idle", 0)]; got != "false" {
+		t.Fatalf("durable armed cursor = %q, want \"false\"", got)
+	}
+	if got := regs[0].Cursors[levelEpisodeCursorKey("all_workers_idle", 0)]; got != "1" {
+		t.Fatalf("durable episode cursor = %q, want \"1\"", got)
+	}
+	sel2, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+	testutil.FailErr(t, "SelectOrPark after stale events", err)
+	if len(sel2.Matches) != 0 {
+		t.Fatalf("expected 0 extra deliveries, got %+v", sel2.Matches)
+	}
+}
