@@ -280,6 +280,9 @@ type InvocationTurn struct {
 	RecallViewDenies       map[string]bool
 	RecallRecordOnly       bool
 	RecallExplicitlyDenied bool
+	// TurnRootCount freezes the attached project root count for this model turn.
+	TurnRootCount      int
+	TurnRootCountKnown bool
 	// Reader projects the model request that carried the call; it is invalid
 	// for non-model callers and when the request's host facts were unavailable.
 	Reader prompts.Reader

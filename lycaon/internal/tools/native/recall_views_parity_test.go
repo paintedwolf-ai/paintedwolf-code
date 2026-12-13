@@ -599,3 +599,137 @@ func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 		t.Fatalf("expected RECALL_RECORD_INVALID for already-decoded oversized record, got %v", err)
 	}
 }
+
+func TestTurnReachRecordAuthorizerStrictIntersection(t *testing.T) {
+	dir := t.TempDir()
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
+	sessionID := "intersection-1"
+	testdbseed.InsertSessionWithRoot(t, sqlDB, sessionID, testdbseed.DefaultProjectID, dir)
+
+	reg := tools.NewDefaultRegistry()
+	svc := recall.NewService(sqlDB, dir)
+	sourceCalls, scanCalls := 0, 0
+	testutil.FailErr(t, "bind source.history", BindRecallDomainViews(svc, DomainViewBindings{
+		SourceHistory: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			sourceCalls++
+			return `{"mode":"lines","rows":[]}`, nil
+		},
+	}))
+	testutil.FailErr(t, "register scan.summary", svc.RecordRegistry().Register(recall.ViewSpec{
+		Name:         "scan.summary",
+		Operation:    "scan_summary",
+		Description:  "Read scan summary.",
+		ParamsSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
+		Handler: func(context.Context, recall.Caller, map[string]any) (*recall.RecordResult, error) {
+			scanCalls++
+			return &recall.RecordResult{View: "scan.summary", Status: "ok", Data: map[string]any{"ok": true}}, nil
+		},
+	}))
+
+	workflowBlocked := false
+	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	svc.SetRecordVisibility(func(_ context.Context, _ recall.Caller, view string) bool {
+		return !(workflowBlocked && view == "scan.summary")
+	})
+	svc.SetRecordOperationGate(func(_ context.Context, _ recall.Caller, view, _ string, _ map[string]any) error {
+		if workflowBlocked && view == "scan.summary" {
+			return &recall.ErrRecordDenied{View: view, Reason: "blocked by workflow/resource gate"}
+		}
+		return nil
+	})
+	testutil.FailErr(t, "register recall", RegisterRecallTool(reg, svc))
+
+	callView := func(turn tools.InvocationTurn, view string) (string, error) {
+		tctx := tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
+			Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+			Turn:     turn,
+		}
+		return reg.Run(t.Context(), recall.ToolName, map[string]any{"record": map[string]any{"view": view}}, tctx)
+	}
+	assertDenied := func(t *testing.T, label string, turn tools.InvocationTurn, view string) {
+		t.Helper()
+		helpOut, err := callView(turn, "help")
+		testutil.FailErr(t, label+" help", err)
+		if strings.Contains(helpOut, `"`+view+`"`) {
+			t.Fatalf("%s: help must omit %s, got %s", label, view, helpOut)
+		}
+		_, err = callView(turn, view)
+		var rej *toolrejection.ToolReject
+		if !errors.As(err, &rej) || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
+			t.Fatalf("%s: expected RECALL_SCOPE_NOT_PERMITTED for %s, got %v", label, view, err)
+		}
+	}
+
+	// 1. Missing-authority negative: unknown reach fails closed even with ViewGrants.
+	missingAuth := tools.InvocationTurn{
+		RecallViewGrants: map[string]bool{"source.history": true, "scan.summary": true},
+		RecallRecordOnly: true,
+	}
+	assertDenied(t, "missing_authority_live", missingAuth, "source.history")
+	assertDenied(t, "missing_authority_retired", missingAuth, "scan.summary")
+
+	// 2. Deferred/unloaded restriction + paired positive controls.
+	liveDeferred := tools.InvocationTurn{
+		TurnToolPlan:     toolsurface.Compile([]string{"recall"}, []string{"source_history"}),
+		RecallViewGrants: map[string]bool{"source.history": true},
+		TurnRootCount:    1, TurnRootCountKnown: true,
+	}
+	assertDenied(t, "live_deferred_unloaded", liveDeferred, "source.history")
+	liveCallable := tools.InvocationTurn{
+		TurnToolPlan:     toolsurface.Compile([]string{"recall", "source_history"}, nil),
+		RecallViewGrants: map[string]bool{"source.history": true},
+		TurnRootCount:    1, TurnRootCountKnown: true,
+	}
+	if _, err := callView(liveCallable, "source.history"); err != nil {
+		t.Fatalf("live_callable positive failed: %v", err)
+	}
+
+	retiredDeferred := tools.InvocationTurn{
+		TurnToolPlan:     toolsurface.Compile([]string{"request_tools"}, []string{"recall"}),
+		RecallViewGrants: map[string]bool{"scan.summary": true},
+		RecallRecordOnly: true,
+		TurnRootCount:    1, TurnRootCountKnown: true,
+	}
+	assertDenied(t, "retired_recall_deferred", retiredDeferred, "scan.summary")
+	retiredCallable := tools.InvocationTurn{
+		TurnToolPlan:     toolsurface.Compile([]string{"recall"}, nil),
+		RecallViewGrants: map[string]bool{"scan.summary": true},
+		RecallRecordOnly: true,
+		TurnRootCount:    1, TurnRootCountKnown: true,
+	}
+	if _, err := callView(retiredCallable, "scan.summary"); err != nil {
+		t.Fatalf("retired_callable positive failed: %v", err)
+	}
+
+	// 3. Rootless restriction + paired positive controls.
+	rootlessLive := liveCallable
+	rootlessLive.TurnRootCount = 0
+	assertDenied(t, "rootless_live", rootlessLive, "source.history")
+	rootlessRetired := retiredCallable
+	rootlessRetired.TurnRootCount = 0
+	assertDenied(t, "rootless_retired", rootlessRetired, "scan.summary")
+
+	// 4. Workflow/resource gate restriction before help and dispatch + paired positive.
+	workflowBlocked = true
+	assertDenied(t, "workflow_resource_denied", retiredCallable, "scan.summary")
+	workflowBlocked = false
+	if _, err := callView(retiredCallable, "scan.summary"); err != nil {
+		t.Fatalf("workflow_resource positive failed: %v", err)
+	}
+
+	// 5. Preserved denied-view and whole-tool gates.
+	deniedViewTurn := liveCallable
+	deniedViewTurn.RecallViewDenies = map[string]bool{"source.history": true}
+	assertDenied(t, "explicit_view_deny", deniedViewTurn, "source.history")
+
+	wholeDeniedTurn := liveCallable
+	wholeDeniedTurn.RecallExplicitlyDenied = true
+	_, err = callView(wholeDeniedTurn, "source.history")
+	if !errors.As(err, &rej) || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
+		t.Fatalf("whole_tool_deny expected RECALL_SCOPE_NOT_PERMITTED, got %v", err)
+	}
+	if sourceCalls != 1 || scanCalls != 2 {
+		t.Fatalf("unexpected handler counts: sourceCalls=%d (want 1) scanCalls=%d (want 2)", sourceCalls, scanCalls)
+	}
+}

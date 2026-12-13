@@ -176,6 +176,8 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 	refreshed.Turn.RecallViewDenies = maps.Clone(base.Turn.RecallViewDenies)
 	refreshed.Turn.RecallRecordOnly = base.Turn.RecallRecordOnly
 	refreshed.Turn.RecallExplicitlyDenied = base.Turn.RecallExplicitlyDenied
+	refreshed.Turn.TurnRootCount = base.Turn.TurnRootCount
+	refreshed.Turn.TurnRootCountKnown = base.Turn.TurnRootCountKnown
 	refreshed.Turn.TurnOfferedToolNames = slices.Clone(base.Turn.TurnOfferedToolNames)
 	refreshed.Turn.TurnOfferedToolSchemas = base.Turn.TurnOfferedToolSchemas
 	refreshed.Turn.Reader = base.Turn.Reader
@@ -291,6 +293,8 @@ func (l *toolBatch) executeToolCallsInTurn(
 		baseToolCtx.Turn.RecallViewDenies = maps.Clone(st.recallViewDenies)
 		baseToolCtx.Turn.RecallRecordOnly = st.recallRecordOnly
 		baseToolCtx.Turn.RecallExplicitlyDenied = st.recallExplicitlyDenied
+		baseToolCtx.Turn.TurnRootCount = st.turnRootCount
+		baseToolCtx.Turn.TurnRootCountKnown = st.turnRootCountKnown
 		baseToolCtx.Turn.TurnOfferedToolNames = slices.Clone(st.offeredToolNames)
 		baseToolCtx.Turn.TurnOfferedToolSchemas = st.offeredToolSchemas
 		baseToolCtx.Turn.Reader = st.reader

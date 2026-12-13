@@ -97,6 +97,8 @@ type turnBatchState struct {
 	recallViewDenies       map[string]bool
 	recallRecordOnly       bool
 	recallExplicitlyDenied bool
+	turnRootCount          int
+	turnRootCountKnown     bool
 	deliveryCoverage       map[string]string
 }
 
