@@ -494,8 +494,10 @@ func (p *Provider) CloseIdleConnections() {
 		case *http.Client:
 			providerhttp.Retire(client)
 		case *bedrockCaptureClient:
-			if client != nil && client.base != nil {
-				providerhttp.Retire(client.base)
+			if client != nil {
+				if hc, ok := client.base.(*http.Client); ok && hc != nil {
+					providerhttp.Retire(hc)
+				}
 			}
 		}
 	}
