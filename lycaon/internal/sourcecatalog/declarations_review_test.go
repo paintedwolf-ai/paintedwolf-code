@@ -880,12 +880,18 @@ func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testi
 		t.Fatalf("denied subtree/drafts invoked extractor: %v", recExt.snapshot())
 	}
 
-	// 2. Attach watcher, warm the tree catalog, and perform an independently
-	// authorized project-wide warm (broadScope, Admits=nil).
+	// 2. Attach watcher, wait for clean watched catalog index, and perform an
+	// independently authorized project-wide warm (broadScope, Admits=nil).
 	startWatch()
-	reader, _, err := cat.Trees.OpenIndex(ctx, "p-auth", root, 0)
-	testutil.FailErr(t, "OpenIndex", err)
-	_ = reader.Close()
+	testutil.WaitFor(t, "clean watched index auth", func() bool {
+		idx, _, oErr := cat.Trees.OpenIndex(ctx, "p-auth", root, 2*time.Second)
+		if oErr != nil || idx == nil {
+			return false
+		}
+		p, frontier, pErr := idx.ValidateScopeCoverage(ctx, ".")
+		_ = idx.Close()
+		return pErr == nil && p.Clean() && len(frontier) == 0
+	})
 
 	recExt.reset()
 	broadRes, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
