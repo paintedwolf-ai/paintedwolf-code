@@ -75,13 +75,26 @@ func (p *Provider) Profile() providerprofile.Profile { return p.profile }
 
 // Prepare projects a completion onto the native content wire.
 func (p *Provider) Prepare(req modelcall.CompletionRequest) Request {
-	model := p.ResolveModel(req)
+	return p.prepareWithProvenance(&req)
+}
+
+func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest) Request {
+	model := p.ResolveModel(*req)
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
-	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	system, contents := ProjectMessages(req.Messages, vision, req.Debug.SessionID)
+	msgs := providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
+	var system *vertexExpressContent
+	var contents []vertexExpressContent
+	if req.Provenance != nil {
+		var sysOrigins []int
+		var msgOrigins []vertexPartOrigin
+		system, contents, sysOrigins, msgOrigins = projectMessagesWithOrigins(msgs, vision, req.Debug.SessionID)
+		attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+	} else {
+		system, contents = ProjectMessages(msgs, vision, req.Debug.SessionID)
+	}
 
-	cfg := p.resolveRequestControls(req, model)
+	cfg := p.resolveRequestControls(*req, model)
 	out := Request{Contents: contents, SystemInstruction: system, Tools: ProjectTools(req.Tools), GenerationConfig: &cfg}
 	if len(req.Tools) > 0 && !req.ToolsCallable() {
 		out.ToolConfig = &vertexExpressToolConfig{FunctionCallingConfig: vertexExpressFunctionCallingConfig{Mode: "NONE"}}
@@ -111,13 +124,15 @@ func (p *Provider) newHTTPRequest(ctx context.Context, url string, body []byte) 
 }
 
 func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	body, err := literaljson.Marshal(p.Prepare(req))
+	body, err := literaljson.Marshal(p.prepareWithProvenance(&req))
 	if err != nil {
 		return nil, err
 	}
 	model := p.ResolveModel(req)
 	url := p.modelURL(model, "generateContent", false)
-	req.ControlCapture.Record(body)
+	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectVertexExpress, body)
+	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
+	ctx, attemptSlot := modelcall.WithAttemptSeqSlot(ctx)
 	resp, err := p.doGenerateContentWithHTTPRetry(ctx, model, url, body)
 	if err != nil {
 		return nil, err
@@ -149,6 +164,9 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	if out == nil {
 		return nil, &failure.ProviderEmptyCompletionError{ProviderID: p.id, Model: model, Retryable: true}
 	}
+	if seq := int(attemptSlot.Load()); seq > 0 {
+		req.ControlCapture.BindPhysicalAttemptUsage(seq, modelcall.AttemptOutcomeSucceeded, &out.Usage)
+	}
 	// Reasoning alone does not make a transcript turn nonempty.
 	hasOutput := out.Content != "" || len(out.ToolCalls) > 0
 	if !hasOutput && failure.IsOutputLimitFinishReason(wire.Candidates[0].FinishReason) {
@@ -162,18 +180,20 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 }
 
 func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	body, err := literaljson.Marshal(p.Prepare(req))
+	body, err := literaljson.Marshal(p.prepareWithProvenance(&req))
 	if err != nil {
 		return nil, err
 	}
 	model := p.ResolveModel(req)
 	url := p.modelURL(model, "streamGenerateContent", true)
-	req.ControlCapture.Record(body)
+	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectVertexExpress, body)
+	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
+	ctx, attemptSlot := modelcall.WithAttemptSeqSlot(ctx)
 	resp, err := p.doGenerateContentWithHTTPRetry(ctx, model, url, body) //nolint:bodyclose // The reader goroutine closes the body.
 	if err != nil {
 		return nil, err
 	}
-	return p.streamFromResponse(ctx, req, resp), nil
+	return p.streamFromResponse(ctx, req, resp, int(attemptSlot.Load())), nil
 }
 
 func (p *Provider) doGenerateContentWithHTTPRetry(ctx context.Context, model, url string, body []byte) (*http.Response, error) {
@@ -187,7 +207,8 @@ func (p *Provider) doGenerateContentWithHTTPRetry(ctx context.Context, model, ur
 			if err != nil {
 				return nil, err
 			}
-			return p.client.Do(httpReq)
+			resp, _, err := providerwire.RecordHTTPAttempt(attemptCtx, modelcall.AttemptCaptureFromContext(attemptCtx), modelcall.WireDialectVertexExpress, httpReq, body, p.client.Do)
+			return resp, err
 		},
 		Describe: vertexExpressHTTPError,
 	})
@@ -195,14 +216,23 @@ func (p *Provider) doGenerateContentWithHTTPRetry(ctx context.Context, model, ur
 
 // streamFromResponse folds full SSE frames into incremental host chunks.
 // Usage totals replace earlier values.
-func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.CompletionRequest, resp *http.Response) <-chan modelcall.StreamChunk {
+func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.CompletionRequest, resp *http.Response, attemptSeq int) <-chan modelcall.StreamChunk {
 	model := p.ResolveModel(req)
 	ch := make(chan modelcall.StreamChunk)
+	binder := modelcall.NewStreamAttemptBinder(req.ControlCapture, attemptSeq)
 	go func() {
 		defer close(ch)
 		defer func() { _ = resp.Body.Close() }()
 
 		var usage modelcall.TokenUsage
+		streamOutcome := modelcall.AttemptOutcomeUnknown
+		defer func() {
+			binder.ObserveUsage(usage)
+			if streamOutcome == modelcall.AttemptOutcomeUnknown && ctx.Err() != nil {
+				streamOutcome = modelcall.AttemptOutcomeCanceled
+			}
+			binder.Finish(streamOutcome)
+		}()
 		var toolCalls []api.ToolCall
 		var finishReason string
 		var promptBlockReason string
@@ -268,6 +298,11 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			}
 		}
 		if err := failure.ClassifyStreamEnd(ctx, p.id, model, scanner.Err(), sawTerminal, sawOutput || len(toolCalls) > 0, promptBlockReason, promptBlockReason == ""); err != nil {
+			if ctx.Err() != nil {
+				streamOutcome = modelcall.AttemptOutcomeCanceled
+			} else {
+				streamOutcome = modelcall.AttemptOutcomeFailed
+			}
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: err, Usage: usage, Done: true})
 			return
 		}
@@ -286,6 +321,7 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: err, Usage: usage, FinishReason: finishReason, Done: true})
 			return
 		}
+		streamOutcome = modelcall.AttemptOutcomeSucceeded
 		modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{ToolCalls: toolCalls, Usage: usage, FinishReason: finishReason, Done: true, Err: modelcall.OutputTruncation(req, p.id, model, finishReason, usage, len(toolCalls) > 0)})
 	}()
 	return ch

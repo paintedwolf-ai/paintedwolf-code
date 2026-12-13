@@ -137,11 +137,12 @@ func (s *Service) Namer(purpose, projectDir, sessionID, projectID string) Utilit
 		return nil
 	}
 	sum := s.BindSummarizer(&RegistrySummarizer{
-		Scope:      SettingsScopeProject,
-		ProjectID:  projectID,
-		ProjectDir: projectDir,
-		Purpose:    purpose,
-		Class:      UtilityClassGift,
+		Scope:        SettingsScopeProject,
+		ProjectID:    projectID,
+		ProjectDir:   projectDir,
+		Purpose:      purpose,
+		ProducerKind: modelcall.SessionProducerKindForPurpose(purpose),
+		Class:        UtilityClassGift,
 	})
 	if sessionID != "" {
 		sum.Cost = nil // session cost is attached by the caller when needed
