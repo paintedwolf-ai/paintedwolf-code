@@ -59,7 +59,12 @@ func TestBedrockRecallProjectionRoundTrip(t *testing.T) {
 
 	// Reserialized Smithy SDK documents are decoded as plain maps (not wrapped
 	// as original wire bytes), leaving host normalized bounds enforcement intact.
-	validDoc := document.NewLazyDocument(json.RawMessage(`{"record":{"view":"source.history","params":{"mode":"lines","path":"a.go"}}}`))
+	validDoc := document.NewLazyDocument(map[string]any{
+		"record": map[string]any{
+			"view":   "source.history",
+			"params": map[string]any{"mode": "lines", "path": "a.go"},
+		},
+	})
 	validArgs, validMalformed := decodeDocumentArgs(validDoc)
 	if validMalformed {
 		t.Fatalf("bedrock rejected valid document")
