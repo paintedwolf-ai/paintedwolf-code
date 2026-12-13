@@ -654,7 +654,7 @@ func (l *toolBatch) executeOneToolCall(
 		return attachRejectReceipt(l.refuseToolCall(tc, assistantMessageID, reject), settled.receipt)
 	}
 
-	if program := run.captures.commandProgram; program != nil && program.State == "rejected" {
+	if program := run.captures.commandProgram; program != nil && program.State == string(api.InvocationStatusRejected) {
 		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected).WithCode(l.Tools.storedCode(ctx, sessionID, program.StopCode))
 	}
 	toolMsg := l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &run)

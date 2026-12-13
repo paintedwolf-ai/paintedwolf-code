@@ -253,7 +253,8 @@ func assertPathDenialPreflights(
 	bp *toolfeedback.BlockPlane,
 	denyRule *settings.ApprovalRule,
 	res PathPreflightResult,
-	wantWriteCode, wantReadCode, wantGuidance string,
+	wantWriteCode, wantReadCode policycode.Code,
+	wantGuidance string,
 	wantRuleFields bool,
 ) {
 	t.Helper()
@@ -275,7 +276,7 @@ func assertPathDenialPreflights(
 	}
 	target := filepath.Join(t.TempDir(), "restricted", "out")
 
-	checkErr := func(label string, err error, wantCode string) {
+	checkErr := func(label string, err error, wantCode policycode.Code) {
 		t.Helper()
 		refusal, ok := guidance.RefusalFromError(err)
 		if !ok || refusal == nil || refusal.Code() != wantCode {
