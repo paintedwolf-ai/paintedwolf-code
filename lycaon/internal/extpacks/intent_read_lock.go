@@ -1,12 +1,13 @@
 package extpacks
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 )
 
 // AcquireIntentLocks serializes device and project intent reads.
-func AcquireIntentLocks(projectDirs []string) (func(), error) {
+func AcquireIntentLocks(ctx context.Context, projectDirs []string) (func(), error) {
 	devicePath, err := DeviceDesiredPath()
 	if err != nil {
 		return nil, err
@@ -27,19 +28,14 @@ func AcquireIntentLocks(projectDirs []string) (func(), error) {
 	}
 	releases := make([]func(), 0, len(paths))
 	for _, path := range paths {
-		unlock := lockExtensionPath(path)
-		releaseFile, lockErr := lockExtensionPathAcrossProcesses(path)
+		release, lockErr := lockExtensionPath(ctx, path)
 		if lockErr != nil {
-			unlock()
 			for i := len(releases) - 1; i >= 0; i-- {
 				releases[i]()
 			}
 			return nil, lockErr
 		}
-		releases = append(releases, func() {
-			releaseFile()
-			unlock()
-		})
+		releases = append(releases, release)
 	}
 	return func() {
 		for i := len(releases) - 1; i >= 0; i-- {

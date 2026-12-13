@@ -18,8 +18,8 @@ import (
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // BindPublishedSourceSnapshot replaces a warming source identity.
@@ -99,15 +99,15 @@ func (s *RunStore) EnsureAssessment(ctx context.Context, draft AssessmentDraft) 
 		draft.CreatedAt = time.Now().UTC()
 	}
 	scanners := UniqueSortedStrings(draft.RequiredScanners)
-	scannersJSON, err := surveyjson.Marshal(scanners)
+	scannersJSON, err := literaljson.Marshal(scanners)
 	if err != nil {
 		return "", err
 	}
-	pathsJSON, err := surveyjson.Marshal(NormalizeScanPaths(draft.Target.Paths))
+	pathsJSON, err := literaljson.Marshal(NormalizeScanPaths(draft.Target.Paths))
 	if err != nil {
 		return "", err
 	}
-	deletedJSON, err := surveyjson.Marshal(NormalizeScanPaths(draft.Target.DeletedPaths))
+	deletedJSON, err := literaljson.Marshal(NormalizeScanPaths(draft.Target.DeletedPaths))
 	if err != nil {
 		return "", err
 	}
@@ -178,7 +178,7 @@ func normalizeExecutionIdentity(scannerID string, manifest *api.ScanExecutionMan
 		}
 	}
 	if fingerprint = strings.TrimSpace(fingerprint); fingerprint == "" {
-		raw, err := surveyjson.Marshal(manifest)
+		raw, err := literaljson.Marshal(manifest)
 		if err != nil {
 			return nil, "", "", err
 		}
@@ -204,7 +204,7 @@ func scanReuseKey(scan api.CodeScan, baseSnapshotID string) (string, error) {
 	if strings.TrimSpace(scan.ScannerID) != "" {
 		categories = nil
 	}
-	raw, err := surveyjson.Marshal(reuseIdentity{
+	raw, err := literaljson.Marshal(reuseIdentity{
 		BaseSnapshotID:       baseSnapshotID,
 		Categories:           categories,
 		TargetKind:           scan.TargetKind,
@@ -243,15 +243,15 @@ func (s *RunStore) ensureAssessmentForScan(ctx context.Context, scan api.CodeSca
 }
 
 func insertRunFactsTx(ctx context.Context, tx *sql.Tx, scan api.CodeScan, baseSnapshotID string) error {
-	manifestJSON, err := surveyjson.Marshal(scan.ExecutionManifest)
+	manifestJSON, err := literaljson.Marshal(scan.ExecutionManifest)
 	if err != nil {
 		return err
 	}
-	pathsJSON, err := surveyjson.Marshal(scan.TargetPaths)
+	pathsJSON, err := literaljson.Marshal(scan.TargetPaths)
 	if err != nil {
 		return err
 	}
-	deletedJSON, err := surveyjson.Marshal(scan.DeletedPaths)
+	deletedJSON, err := literaljson.Marshal(scan.DeletedPaths)
 	if err != nil {
 		return err
 	}
@@ -485,7 +485,7 @@ func commitFindingSetTx(ctx context.Context, tx *sql.Tx, scan *api.CodeScan, fin
 		}
 	}
 	SortFindingsByIdentity(findings)
-	warningsJSON, err := surveyjson.Marshal(warnings)
+	warningsJSON, err := literaljson.Marshal(warnings)
 	if err != nil {
 		return "", nil, coverage, err
 	}
@@ -501,7 +501,7 @@ func commitFindingSetTx(ctx context.Context, tx *sql.Tx, scan *api.CodeScan, fin
 		return "", nil, coverage, err
 	}
 	for ordinal, finding := range findings {
-		raw, err := surveyjson.Marshal(finding)
+		raw, err := literaljson.Marshal(finding)
 		if err != nil {
 			return "", nil, coverage, err
 		}
@@ -509,7 +509,7 @@ func commitFindingSetTx(ctx context.Context, tx *sql.Tx, scan *api.CodeScan, fin
 			return "", nil, coverage, err
 		}
 	}
-	rollupJSON, err := surveyjson.Marshal(rollupFindings(findings))
+	rollupJSON, err := literaljson.Marshal(rollupFindings(findings))
 	if err != nil {
 		return "", nil, coverage, err
 	}

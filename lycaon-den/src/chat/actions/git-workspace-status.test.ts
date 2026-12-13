@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadGitWorkspaceStatus } from "./git-workspace-status.ts";
+import { GitStatusLoadingError, loadGitWorkspaceStatus } from "./git-workspace-status.ts";
 import { LycaonApiError } from "../../api/http.ts";
 
 const summary = {
@@ -38,8 +38,18 @@ describe("loadGitWorkspaceStatus", () => {
   it("does not publish an empty file list when no coherent snapshot becomes available", async () => {
     const getGitStatus = vi.fn(async () => ({ ...summary, revision: 0 }));
     const listGitChanges = vi.fn();
-    await expect(loadGitWorkspaceStatus({ getGitStatus, listGitChanges }, "p1", "repo-1")).rejects.toThrow("Git status is still loading");
+    const read = loadGitWorkspaceStatus({ getGitStatus, listGitChanges }, "p1", "repo-1");
+    await expect(read).rejects.toBeInstanceOf(GitStatusLoadingError);
+    await expect(read).rejects.toMatchObject({ reason: "loading" });
     expect(listGitChanges).not.toHaveBeenCalled();
+  });
+
+  it("reports a changed snapshot when every file read races a newer revision", async () => {
+    const getGitStatus = vi.fn(async () => summary);
+    const listGitChanges = vi.fn(async () => ({ repo_id: "repo-1", revision: 8, refreshing: false, files: [] }));
+    const read = loadGitWorkspaceStatus({ getGitStatus, listGitChanges }, "p1", "repo-1");
+    await expect(read).rejects.toBeInstanceOf(GitStatusLoadingError);
+    await expect(read).rejects.toMatchObject({ reason: "changed" });
   });
   it("answers with the changed files of a published revision that is refreshing behind", async () => {
     const files = [

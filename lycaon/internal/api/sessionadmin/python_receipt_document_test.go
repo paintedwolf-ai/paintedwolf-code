@@ -177,12 +177,12 @@ func TestPythonReceiptDocumentA20OpenFromCardPageSearchAndReopen(t *testing.T) {
 
 	// Open the receipt scope from the action card's Receipt link.
 	zero := 0
-	card := actioncard.ForResult(wire.ToolResult{
+	card := actioncard.ForResult(actioncard.ResultInput{Result: wire.ToolResult{
 		Tool:            "python",
 		ToolArgs:        map[string]any{"purpose": "Analyze CSVs", "code": "print('ok')"},
 		CardFacts:       []wire.ActionFact{{Kind: wire.ActionFactResult, Outcome: "passed", ExitCode: &zero}},
 		PythonReceiptID: execID,
-	}, nil)
+	}})
 	if card == nil {
 		t.Fatal("expected python action card")
 	}

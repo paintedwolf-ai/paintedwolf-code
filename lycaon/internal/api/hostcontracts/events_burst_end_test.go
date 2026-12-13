@@ -53,7 +53,7 @@ func TestEventStreamEndsBurstWithComment(t *testing.T) {
 	if !strings.Contains(line, "connected") {
 		t.Fatalf("stream preamble = %q, want a connected comment", line)
 	}
-	testutil.FailErr(t, "publish session event failed", hub.Publish(t.Context(), api.EventTopicSession, events.PublishKey{Project: p.ID}, api.SessionEvent{
+	testutil.FailErr(t, "publish session event failed", hub.Publish(t.Context(), api.EventTopicSession, events.PublishKey{Project: p.ID, EntityRevision: 1}, api.SessionEvent{
 		ID: "session-1", ProjectID: p.ID, Action: api.SessionEventActionUpdated, Status: api.SessionStatusIdle,
 	}))
 

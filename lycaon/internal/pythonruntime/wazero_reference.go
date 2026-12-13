@@ -88,8 +88,12 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 		rtCfg = wazero.NewRuntimeConfigInterpreter()
 	}
 	rtCfg = rtCfg.WithCloseOnContextDone(true)
+	// The memory limit is enforced by memoryLimitAllocator, not the runtime's
+	// page cap: a capped grow fails before any host code can record the stop.
 	if cfg.DefaultMemoryLimitPages > 0 {
-		rtCfg = rtCfg.WithMemoryLimitPages(cfg.DefaultMemoryLimitPages)
+		if err := checkStaticMemoryLimit(cfg.WasmBytes, cfg.DefaultMemoryLimitPages); err != nil {
+			return nil, err
+		}
 	}
 	rt := wazero.NewRuntimeWithConfig(ctx, rtCfg)
 	wasiCtx := experimental.WithFunctionListenerFactory(ctx, newProcExitListenerFactory())
@@ -212,6 +216,12 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	meter := NewWorkMeter(inv.Limits.MaxGuestWork, inv.Limits.MaxHostWork, inv.Limits.MaxStagedBytes, latch)
 	procExit := &procExitTracker{}
 	execCtx = context.WithValue(execCtx, procExitContextKey{}, procExit)
+	if r.memLimitPgs > 0 {
+		execCtx = experimental.WithMemoryAllocator(execCtx, memoryLimitAllocator{
+			limitBytes: uint64(r.memLimitPgs) * wasmPageBytes,
+			latch:      latch,
+		})
+	}
 
 	var (
 		argv []string
@@ -306,7 +316,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 
 	if mod != nil {
 		if mem := mod.Memory(); mem != nil {
-			peakPages = mem.Size() / 65536
+			peakPages = mem.Size() / wasmPageBytes
 		}
 		_ = mod.Close(context.WithoutCancel(execCtx))
 	}
@@ -480,17 +490,10 @@ func (r *WazeroRuntime) classifyOutcome(execCtx context.Context, latch *StopLatc
 		return
 	}
 
-	errMsg := runErr.Error()
-	if strings.Contains(strings.ToLower(errMsg), "memory") || strings.Contains(strings.ToLower(errMsg), "out of bounds") {
-		latch.Trigger(TerminalStop{
-			Code:   StopMemoryLimitExceeded,
-			Reason: errMsg,
-		})
-	}
 	res.ExitCode = 1
 	res.Stop = latch.Stop()
 	res.CleanCompletion = false
-	res.Diagnostics = append(res.Diagnostics, errMsg)
+	res.Diagnostics = append(res.Diagnostics, runErr.Error())
 }
 
 // AuditCompiledModule inspects an already-compiled wazero module's imported

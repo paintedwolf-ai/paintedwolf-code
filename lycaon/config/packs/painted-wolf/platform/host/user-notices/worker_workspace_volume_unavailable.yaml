@@ -1,0 +1,9 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Worker workspace drive not connected
+message: >-
+  The volume storing this worker's workspace is not currently connected.
+suggested_action: Reconnect the drive and try again.
+scenarios:
+  - id: default
+    vars: {}

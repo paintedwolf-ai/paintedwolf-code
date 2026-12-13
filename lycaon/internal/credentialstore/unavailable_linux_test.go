@@ -139,7 +139,7 @@ func TestServiceOutageCannotPurgeRecoverableCredentials(t *testing.T) {
 	original, err := os.ReadFile(path)
 	testutil.FailErr(t, "read ciphertext", err)
 	for _, lost := range []custody{unavailableCustody(t), probeCustody(hangingUpService(t))} {
-		if err := (&vaultFile{path: path, provider: lost.provider(path)}).purge(); err == nil {
+		if err := (&vaultFile{path: path, provider: lost.provider(path)}).purge(t.Context()); err == nil {
 			t.Fatal("an unavailable custodian allowed credential removal")
 		}
 		current, err := os.ReadFile(path)

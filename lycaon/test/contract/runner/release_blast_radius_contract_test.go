@@ -38,8 +38,7 @@ var manifestRequiredKeys = []string{
 // releaseCandidateCorpus is the fixture this candidate ships.
 func releaseCandidateCorpus(t *testing.T, root string) string {
 	t.Helper()
-	version := strings.TrimSpace(contractcheck.ReadRepoFile(t, root, "VERSION"))
-	return filepath.Join(root, "lycaon", "testdata", "upgrade-corpus", version)
+	return filepath.Join(root, "lycaon", "testdata", "upgrade-corpus", "candidate")
 }
 
 func TestReleaseBlastRadiusNoCredentialsInCorpus(t *testing.T) {

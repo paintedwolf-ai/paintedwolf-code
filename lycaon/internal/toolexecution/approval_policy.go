@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -76,13 +77,7 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 		return nil, err
 	}
 	if approval.Denied {
-		return &platform.PolicyDecision{
-			Blocked:     true,
-			RejectCode:  approval.DenyCode,
-			RejectData:  denyRejectData(eval, approval),
-			BlockReason: approval.DenyCode,
-			Approval:    approval,
-		}, nil
+		return ruleDenyDecision(eval, approval), nil
 	}
 	if approval.Required() && !hitl.CurrentActionReviewCovers(action, approval.Decision, approval.DetectionCitation, approval.MatchedRules) {
 		return &platform.PolicyDecision{
@@ -93,6 +88,36 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 		}, nil
 	}
 	return &platform.PolicyDecision{Allowed: true}, nil
+}
+
+// ruleDenyDecision is the policy decision for an action a deny rule refuses.
+func ruleDenyDecision(eval platform.PolicyContext, approval *hitl.ApprovalResult) *platform.PolicyDecision {
+	return &platform.PolicyDecision{
+		Blocked:     true,
+		RejectCode:  approval.DenyCode,
+		RejectData:  denyRejectData(eval, approval),
+		BlockReason: approval.DenyCode,
+		Approval:    approval,
+	}
+}
+
+// stageDenyRule refuses a program stage that a deny rule names, before the
+// run, even when the stage's profile would refuse it once reached.
+func (e *Executor) stageDenyRule(ctx context.Context, tool, profileID string, args map[string]any, tc tools.ToolContext, confReq confine.Request) error {
+	if e.Approvals.approvalGate == nil {
+		return nil
+	}
+	eval := e.Boundary.preInvokePolicyContext(tool, profileID, args, tc, confReq)
+	// A deny on the entry that reaches the stage refuses it too, whether or
+	// not the stage binds a native operation.
+	eval.EntryTool = tc.Invocation.EntryTool
+	approval, err := e.Approvals.approvalGate.Evaluate(ctx, proposedActionFromPolicy(eval))
+	if err != nil || !approval.Denied {
+		return err
+	}
+	decision := ruleDenyDecision(eval, approval)
+	e.Approvals.recordToolDenied(ctx, eval, decision, approval)
+	return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
 }
 
 func executionBoundaryDigestForPolicy(confReq confine.Request) string {
@@ -135,7 +160,7 @@ func filesFromArgs(tool string, args map[string]any) []string {
 	if args == nil {
 		return nil
 	}
-	if targets := nativePathTargetsFromArgs(args); targets != nil {
+	if targets := nativePathTargetsFromArgs(tool, args); targets != nil {
 		files := make([]string, 0, len(targets))
 		for _, target := range targets {
 			files = append(files, target.Path)
@@ -145,25 +170,9 @@ func filesFromArgs(tool string, args map[string]any) []string {
 	if commandStreamTools[tool] {
 		return commandStreamFiles(args)
 	}
-	// Static pages read the mounted tree; path selects a URL inside that tree.
 	switch tool {
-	case "page_open", "capture_page", "measure_page":
-		dir, _ := args["project_dir"].(string)
-		if dir = strings.TrimSpace(dir); dir != "" {
-			entry, _ := args["path"].(string)
-			rel := strings.TrimPrefix(path.Clean("/"+strings.TrimSpace(entry)), "/")
-			if rel == "" {
-				rel = "index.html"
-			}
-			target := filepath.Join(dir, filepath.FromSlash(rel))
-			files := []string{dir, target}
-			// Static directory URLs fall back to index.html.
-			if !strings.HasSuffix(rel, "index.html") {
-				files = append(files, filepath.Join(target, "index.html"))
-			}
-			return files
-		}
-		return nil
+	case "page_open", "measure_page":
+		return staticPageFiles(args)
 	}
 	var files []string
 	appendString := func(v any) {
@@ -193,7 +202,10 @@ func filesFromArgs(tool string, args map[string]any) []string {
 
 // nativePathTargetsFromArgs consumes the owner-bound projection. It never
 // guesses file operands from an argv word or a command's help prose.
-func nativePathTargetsFromArgs(args map[string]any) []hitl.NativePathTarget {
+func nativePathTargetsFromArgs(tool string, args map[string]any) []hitl.NativePathTarget {
+	if tool == "capture_page" {
+		return capturePathTargets(args)
+	}
 	raw, present := args["path_targets"]
 	if !present {
 		return nil
@@ -267,7 +279,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs), policyWritePaths(confReq)...),
 			ResolvedFiles:       append(append([]string(nil), eval.ResolvedFiles...), policyWritePaths(confReq)...),
 			NativePathTargets:   append([]hitl.NativePathTarget(nil), eval.NativePathTargets...),
-			ApprovedFileAccess:  append([]hitl.GrantedPathDelta(nil), eval.ApprovedFileAccess...),
+			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
 			CurrentActionReview: eval.CurrentActionReview,
 			ActionID:            eval.ActionID,
 		},
@@ -330,4 +342,38 @@ func denyRejectData(eval platform.PolicyContext, approval *hitl.ApprovalResult) 
 	}
 	data["rule_match_count"] = strconv.Itoa(len(approval.MatchedRules))
 	return data
+}
+
+// staticPageFiles names the mounted tree a static page reads; path selects a URL
+// inside that tree, so a page without project_dir reads no file.
+func staticPageFiles(args map[string]any) []string {
+	dir, _ := args["project_dir"].(string)
+	if dir = strings.TrimSpace(dir); dir == "" {
+		return nil
+	}
+	entry, _ := args["path"].(string)
+	rel := strings.TrimPrefix(path.Clean("/"+strings.TrimSpace(entry)), "/")
+	if rel == "" {
+		rel = "index.html"
+	}
+	target := filepath.Join(dir, filepath.FromSlash(rel))
+	files := []string{dir, target}
+	// Static directory URLs fall back to index.html.
+	if !strings.HasSuffix(rel, "index.html") {
+		files = append(files, filepath.Join(target, "index.html"))
+	}
+	return files
+}
+
+// capturePathTargets reads the mounted page and writes only into download_dir,
+// so a capture without a download destination stays a read.
+func capturePathTargets(args map[string]any) []hitl.NativePathTarget {
+	targets := []hitl.NativePathTarget{}
+	for _, file := range staticPageFiles(args) {
+		targets = append(targets, hitl.NativePathTarget{Path: file})
+	}
+	if dir, _ := args["download_dir"].(string); strings.TrimSpace(dir) != "" {
+		targets = append(targets, hitl.NativePathTarget{Path: strings.TrimSpace(dir), Write: true})
+	}
+	return targets
 }

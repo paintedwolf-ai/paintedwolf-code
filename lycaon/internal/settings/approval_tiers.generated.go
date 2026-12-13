@@ -161,6 +161,7 @@ var (
 
 	// Declared write targets undergo protected-sink checks.
 	pathMutatingTools = []string{
+		"capture_page",
 		"chmod",
 		"chown",
 		"code_rewrite",

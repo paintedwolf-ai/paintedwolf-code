@@ -12,8 +12,8 @@ import stat
 from ..support_matrix import package_extensions
 from ..installed_evidence import artifacts
 from ..campaign.runtime import bind
-from .package_native import command, current_package, operations, owner_commands
-from .package_payload import MetadataMismatch, inspect
+from .native_package.native import command, current_package, operations, owner_commands
+from .native_package.payload import MetadataMismatch, inspect
 from .products import require_owned_guest
 from .records import CaseUnavailable, retain
 

@@ -16,7 +16,7 @@ import tempfile
 from ..payload import load as load_payload
 from ..support_matrix import architectures, machines
 from .. import installed_evidence as evidence
-from ..installed_cases.package_payload import (
+from ..installed_cases.native_package.payload import (
     SETUID_LAUNCHER as RELATIVE_SETUID_LAUNCHER,
     inspect,
     stable,

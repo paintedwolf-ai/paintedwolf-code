@@ -1,7 +1,8 @@
 # Sidecar image for Tier B Docker E2E.
 # Extends the pinned Go Trixie toolchain image with the ELF runtime libraries
 # required by the managed chrome-headless-shell binary used by capture_page.
-FROM golang:1.27.4-trixie
+ARG GO_VERSION
+FROM golang:${GO_VERSION}-trixie
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libnss3 \

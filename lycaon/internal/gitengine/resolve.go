@@ -6,17 +6,21 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	execpkg "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 func resolve() (installation, error) {
+	layout, err := PinnedLayout()
+	if err != nil {
+		return installation{}, err
+	}
 	bin := ""
-	if path := strings.TrimSpace(os.Getenv(EnvGitBinary)); path != "" && testEnvArmed() && isExecutable(path) {
+	if path := strings.TrimSpace(os.Getenv(EnvGitBinary)); path != "" && testEnvArmed() && isExecutable(path, hostos.Host{}.Conventions()) {
 		bin = path
 	}
 	if bin == "" {
@@ -28,7 +32,7 @@ func resolve() (installation, error) {
 	if err := assertPinnedVersion(bin); err != nil {
 		return installation{}, err
 	}
-	return installation{binary: bin, lfs: lfsForBinary(bin, runtime.GOOS)}, nil
+	return installation{binary: bin, lfs: filepath.Join(layout.Root(bin), filepath.FromSlash(layout.LFS))}, nil
 }
 
 func testEnvArmed() bool {
@@ -37,39 +41,28 @@ func testEnvArmed() bool {
 
 // BundledBinary returns the executable in an engine resource root.
 func BundledBinary(root string) string {
+	layout, err := PinnedLayout()
+	if err != nil {
+		return ""
+	}
+	return bundledBinary(root, layout, hostos.Host{}.Conventions())
+}
+
+// bundledBinary finds layout's executable under root when conventions let it run.
+func bundledBinary(root string, layout Layout, conventions hostos.Conventions) string {
 	if root == "" {
 		return ""
 	}
-	gitRel, _ := engineBinaryPaths(runtime.GOOS)
-	bin := filepath.Join(root, "gitengine", gitRel)
-	if isExecutable(bin) {
+	bin := filepath.Join(root, "gitengine", filepath.FromSlash(layout.Git))
+	if isExecutable(bin, conventions) {
 		return bin
 	}
 	return ""
 }
 
-func engineBinaryPaths(goos string) (gitRel, lfsRel string) {
-	if goos == "windows" {
-		return filepath.Join("cmd", "git.exe"), filepath.Join("mingw64", "libexec", "git-core", "git-lfs.exe")
-	}
-	return filepath.Join("bin", "git"), filepath.Join("bin", "git-lfs")
-}
-
-func isExecutable(path string) bool {
+func isExecutable(path string, conventions hostos.Conventions) bool {
 	st, err := os.Stat(path) //nolint:gosec // G703 — test override or fixed bundle path
-	if err != nil || st.IsDir() {
-		return false
-	}
-	return runtime.GOOS == "windows" || st.Mode()&0o111 != 0
-}
-
-func lfsForBinary(gitBin, goos string) string {
-	if goos == "windows" {
-		root := filepath.Dir(filepath.Dir(gitBin))
-		_, lfsRel := engineBinaryPaths(goos)
-		return filepath.Join(root, lfsRel)
-	}
-	return filepath.Join(filepath.Dir(gitBin), "git-lfs")
+	return err == nil && !st.IsDir() && conventions.Executable(st.Mode())
 }
 
 func assertPinnedVersion(bin string) error {

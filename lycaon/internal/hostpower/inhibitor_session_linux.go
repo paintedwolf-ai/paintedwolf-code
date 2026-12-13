@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/lycaon/lycaon/internal/linuxbus"
 )
 
 const (
@@ -90,7 +91,7 @@ func (l *sessionLease) Release() error {
 			l.releaseError = l.release(ctx)
 			cancel()
 			var remote dbus.Error
-			if errors.As(l.releaseError, &remote) && (remote.Name == "org.freedesktop.DBus.Error.NameHasNoOwner" || remote.Name == "org.freedesktop.DBus.Error.ServiceUnknown" || remote.Name == "org.freedesktop.DBus.Error.Disconnected") {
+			if errors.As(l.releaseError, &remote) && (remote.Name == linuxbus.ErrorNameHasNoOwner || remote.Name == linuxbus.ErrorServiceUnknown || remote.Name == linuxbus.ErrorDisconnected) {
 				l.releaseError = nil
 			}
 		}

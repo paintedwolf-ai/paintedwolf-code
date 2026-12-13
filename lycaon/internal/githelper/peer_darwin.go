@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/githelper/peerproc"
 )
 
 func enableListenerCredentials(string, string, syscall.RawConn) error { return nil }
@@ -46,28 +46,5 @@ func verifyPeer(conn *net.UnixConn, helper, gitBinary string, served ServedProce
 	if int(credentials.Uid) != os.Getuid() {
 		return nil, errors.New("git helper peer runs as another user")
 	}
-	started, ok := osprocess.StartTime(peer)
-	if !ok {
-		return nil, errors.New("git helper peer is not running")
-	}
-	if exe, err := processExecutable(peer); err != nil || !sameFile(exe, helper) {
-		return nil, errors.New("git helper peer is not this executable")
-	}
-	if err := descendsFromServedGit(peer, gitBinary, served); err != nil {
-		return nil, err
-	}
-	if current, ok := osprocess.StartTime(peer); !ok || current != started {
-		return nil, errors.New("git helper peer exited during verification")
-	}
-	return nil, nil
-}
-
-func processExecutable(pid int) (string, error) { return osprocess.ExecutablePath(pid) }
-
-func parentProcess(pid int) (int, error) {
-	parent, ok := osprocess.ParentPID(pid)
-	if !ok {
-		return 0, fmt.Errorf("process %d is not running", pid)
-	}
-	return parent, nil
+	return nil, peerproc.Verify(peer, served.PID, served.Start, helper, gitBinary)
 }

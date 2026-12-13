@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/db"
 )
 
 type preparedStandingInput struct {
@@ -373,10 +374,10 @@ func insertStandingWatchTx(
 		allow_unpriced, daily_run_cap, time_zone, interval_anchor,
 		kept_from_session_id, kept_from_handle
 	) VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''))`,
-		watchID, in.ProjectID, in.Name, strings.ToLower(in.Name), in.Prompt, gateStr, gateBaselineJSON,
+		watchID, in.ProjectID, in.Name, foldStandingName(in.Name), in.Prompt, gateStr, gateBaselineJSON,
 		in.MinGapMinutes, string(targetBytes), in.WorkflowID, in.ModelID, in.RunSpendLimitUSD,
 		boolToInt(in.AllowUnpriced), in.DailyRunCap, in.TimeZone, nowStr, keptSess, keptHandle); err != nil {
-		return "", mapStandingSQLiteErr(err, in.Name)
+		return "", db.UniqueConflict(err)
 	}
 	return watchID, nil
 }
@@ -458,10 +459,10 @@ func applyReplacesKeepTx(
 		    min_gap_minutes = ?, target_json = ?, workflow_id = ?, model_id = ?,
 		    run_spend_limit_usd = ?, allow_unpriced = ?, daily_run_cap = ?, time_zone = ?, interval_anchor = ?
 		WHERE watch_id = ?`,
-		in.Name, strings.ToLower(in.Name), in.Prompt, gateStr, gateBaselineJSON,
+		in.Name, foldStandingName(in.Name), in.Prompt, gateStr, gateBaselineJSON,
 		in.MinGapMinutes, string(targetBytes), in.WorkflowID, in.ModelID,
 		in.RunSpendLimitUSD, boolToInt(in.AllowUnpriced), in.DailyRunCap, in.TimeZone, nowStr, replacesID); err != nil {
-		return 0, mapStandingSQLiteErr(err, in.Name)
+		return 0, db.UniqueConflict(err)
 	}
 	return nextRev, nil
 }

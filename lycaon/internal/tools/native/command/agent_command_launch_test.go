@@ -52,7 +52,7 @@ func TestAgentCommandLaunchInjectsPackageCacheEnv(t *testing.T) {
 				if !confine.PathAtOrUnder(fspath.CanonicalPath(val), fspath.CanonicalPath(cacheBase)) {
 					t.Fatalf("expected %s to point within %s, got %s", key, cacheBase, val)
 				}
-				roots, err := confine.WriteRootsForBoundary("", nil, nil, "")
+				roots, err := confine.WriteRootsForBoundary(nil, nil, "")
 				if err != nil || !slices.Contains(roots, fspath.CanonicalPath(cacheBase)) {
 					t.Fatalf("package execution cache %s is outside its actual default boundary: %v", key, err)
 				}

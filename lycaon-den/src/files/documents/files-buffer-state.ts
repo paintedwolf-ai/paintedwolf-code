@@ -1,7 +1,8 @@
+import { workerFileScope } from "./project-files-buffer-kind.ts";
 import { type ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 import { $PROXY, createSignal, createStore, getObserver, runWithOwner, type StoreSetter } from "solid-js";
-import type { ProjectSourceReadResponse, SourceEncoding } from "../../api/types.ts";
+import type { ProjectSourceReadResponse, SourceEncoding, WorkerWorkspaceChangeKind } from "../../api/types.ts";
 import { type IndentInfo } from "../../components/source/editor/indent-detect.ts";
 import type { EditorConfigProps } from "../../components/source/editor/editorconfig.ts";
 import { type EolKind } from "../../components/source/editor/eol.ts";
@@ -16,6 +17,9 @@ import { type DiffsAddress } from "../review/diffs-address.ts";
 import type { EditorEditingBlock } from "./editor-draft.ts";
 
 let payloadGeneration = 0;
+
+/** Typed lifecycle fault on an open worker document. */
+export type WorkerFault = "replaced" | "cleared" | "gone" | "volume_unavailable";
 
 export type FileBufferContent =
   | { state: "unloaded" }
@@ -67,6 +71,24 @@ export type FileBuffer = {
   documentRevision: number | null;
   /** Worker whose live overlay serves this read-only view. */
   jobId?: string;
+  /** Worker workspace key addressing this worker's own copy of the project. */
+  workspaceKey?: string;
+  /** Incarnation token of the worker workspace when resolved/loaded. */
+  incarnation?: string;
+  /** Human label for the worker workspace. */
+  workerLabel?: string;
+  /** Display prefix for Copy path ("", or "@label/" for non-primary roots). */
+  workerDisplayPrefix?: string;
+  /** Structured change kind in this worker workspace. */
+  workerChange?: WorkerWorkspaceChangeKind;
+  /** Previous path when workerChange is renamed. */
+  workerRenamedFrom?: string;
+  /** True when change status could not be computed for this worker workspace. */
+  workerChangesUnavailable?: boolean;
+  /** True when change status was observed for this worker file in a ready workspace. */
+  workerChangeKnown?: boolean;
+  /** Typed lifecycle fault on an open worker document. */
+  workerFault?: WorkerFault | null;
   /** Scroll and emphasis target, cleared after presentation. */
   revealLine?: number | null;
   /** 1-based column paired with revealLine (quick-open `:line:col`). */
@@ -143,8 +165,18 @@ export type FileBuffer = {
 /** Explicit navigation takes precedence over background presentation changes. */
 export type AimOrigin = "reader" | "presentation";
 
+/** The checkout a workspace root resolved to in the latest published workspace. */
+export type WorkspaceRootCheckout = {
+  path: string;
+  /** "" for the project folder, "worktree:<id>" for a worktree. */
+  branchId: string;
+  repoId?: string;
+  worktreeId?: string;
+};
+
 export type ProjectFilesState = {
-  rootBranches: Record<string, string>;
+  /** Root checkout facts by root id; written only by `adoptFilesWorkspaceRoots`. */
+  rootCheckouts: Record<string, WorkspaceRootCheckout>;
   order: FileBufferKey[];
   byKey: Record<FileBufferKey, FileBuffer>;
   /** The buffer the editor is presenting; moves only to one that has content. */
@@ -159,7 +191,7 @@ export type ProjectFilesState = {
 
 /** Fresh containers per project namespace. */
 export function emptyFilesState(): ProjectFilesState {
-  return { rootBranches: {}, order: [], byKey: {}, activeKey: null, pendingKey: null, aimOrigin: null, aimRevision: 0 };
+  return { rootCheckouts: {}, order: [], byKey: {}, activeKey: null, pendingKey: null, aimOrigin: null, aimRevision: 0 };
 }
 
 /** Read-only stand-in for a project with no buffers yet. */
@@ -340,13 +372,14 @@ export function filesBufferBase(buffer: Pick<FileBuffer, "content" | "documentId
 }
 
 export function bufferKeyAtAddress(
-  state: ProjectFilesState, rootId: string, path: string, jobId?: string, branchId?: string,
+  state: ProjectFilesState, rootId: string, path: string, jobId?: string, branchId?: string, workspaceKey?: string,
 ): FileBufferKey | null {
-  const wantedJob = jobId?.trim() ?? "";
-  const wantedBranch = wantedJob ? undefined : (branchId ?? state.rootBranches[rootId]);
+  const wantedScope = workerFileScope({ workspaceKey, jobId });
+  const wantedBranch = wantedScope ? undefined : (branchId ?? state.rootCheckouts[rootId]?.branchId);
   const matches = (candidate: FileBufferKey) => {
     const buffer = state.byKey[candidate];
-    if (!buffer || buffer.rootId !== rootId || buffer.path !== path || (buffer.jobId ?? "") !== wantedJob) return false;
+    if (!buffer || buffer.rootId !== rootId || buffer.path !== path) return false;
+    if (workerFileScope(buffer) !== wantedScope) return false;
     if (wantedBranch !== undefined && buffer.branchId !== undefined && buffer.branchId !== wantedBranch) return false;
     return true;
   };

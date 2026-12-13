@@ -83,7 +83,7 @@ func TestMountedWorkerWorkflowCheckpointCrashRecoveryAndStackedPromotion(t *test
 	}
 	_ = finishPrep()
 
-	gitExec := privategit.NewGitExecutor(gitMgr, parentViewID, privategit.RemotePolicy{})
+	gitExec := privategit.NewGitExecutor(gitMgr, parentViewID)
 	if _, err := gitExec.Run(t.Context(), ".", "add", "README.md", "parent_feature.txt"); err != nil {
 		t.Fatalf("git add: %v", err)
 	}
@@ -188,7 +188,7 @@ func verifyRecoveredMountAndStackedChild(
 	if err != nil || string(gotFeat) != "parent-feature-v1\n" {
 		t.Fatalf("expected parent_feature.txt restored on recovered mount, got %q err=%v", string(gotFeat), err)
 	}
-	recGit := privategit.NewGitExecutor(gitMgr, recRes.ViewID, privategit.RemotePolicy{})
+	recGit := privategit.NewGitExecutor(gitMgr, recRes.ViewID)
 	gotHead, err := recGit.Run(t.Context(), ".", "rev-parse", "HEAD")
 	if err != nil || strings.TrimSpace(gotHead) != headOIDA {
 		t.Fatalf("expected recovered HEAD %s, got %q err=%v", headOIDA, strings.TrimSpace(gotHead), err)

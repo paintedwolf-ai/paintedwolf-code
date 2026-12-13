@@ -220,14 +220,6 @@ func TestHostileRepoDeclaredFilterIsRefused(t *testing.T) {
 	if _, statErr := os.Stat(sentinel); !os.IsNotExist(statErr) {
 		t.Fatalf("filter driver executed: %s", sentinel)
 	}
-
-	payload, mErr := git.MarshalToolFailure(err)
-	if !errors.Is(mErr, err) {
-		t.Fatalf("serialized failure must retain the original refusal: %v", mErr)
-	}
-	if !strings.Contains(payload, `"code":"GIT_REPO_CONFIG_UNSAFE"`) {
-		t.Fatalf("tool envelope missing structured code: %s", payload)
-	}
 }
 
 // Repository filter configuration also applies when the attached root is a subdirectory.

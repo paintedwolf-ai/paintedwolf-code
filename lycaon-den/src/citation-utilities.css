@@ -65,60 +65,6 @@ list-style: none;
 }
 
 
-@utility den-citation-grounding-chicklet {
-display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  font-size: var(--text-den-overline);
-  font-weight: 600;
-  padding: 1px 8px;
-  border-radius: var(--den-radius-pill);
-  line-height: 1.35;
-}
-
-
-.den-citation-grounding-chicklet-inert .den-citation-grounding-chicklet {
-  border-radius: var(--den-radius-sm);
-}
-
-
-@utility den-citation-grounding-chicklet--partial {
-color: var(--den-status-running);
-  background: color-mix(in srgb, var(--den-status-running) 12%, transparent);
-}
-
-
-@utility den-citation-grounding-chicklet--traced {
-color: var(--den-text-muted);
-  background: color-mix(in srgb, var(--den-text-muted) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--den-line) 80%, transparent);
-}
-
-
-@utility den-citation-grounding-chicklet-btn {
-display: inline-flex;
-  padding: 0;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  font: inherit;
-  appearance: none;
-  &:focus-visible {
-    outline: 2px solid var(--den-accent-signal);
-    outline-offset: 2px;
-    border-radius: var(--den-radius-pill);
-  }
-}
-
-
-@utility den-citation-grounding-chicklet-mark {
-font-size: var(--text-den-micro);
-  font-weight: 700;
-  line-height: 1;
-}
-
-
 @utility den-citation-grounding-citation {
 padding: 8px 10px;
   border-radius: var(--den-radius-shell);

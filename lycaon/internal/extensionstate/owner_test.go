@@ -57,7 +57,7 @@ func testOwner(t *testing.T) *extensionstate.Owner {
 
 func currentRevision(t *testing.T, owner *extensionstate.Owner, projectDir string) string {
 	t.Helper()
-	revision, err := owner.CurrentRevision(projectDir)
+	revision, err := owner.CurrentRevision(t.Context(), projectDir)
 	testutil.FailErr(t, "current revision", err)
 	return revision
 }
@@ -278,7 +278,7 @@ func TestInstallLinkedDevelopmentPack(t *testing.T) {
 		t.Fatal("lock must carry the linked package")
 	}
 
-	content, err := extpacks.DiscoverAllContent(nil)
+	content, err := extpacks.DiscoverAllContent(t.Context(), nil)
 	testutil.FailErr(t, "discover", err)
 	eff := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
 		Packs: content, Desired: result.Desired,

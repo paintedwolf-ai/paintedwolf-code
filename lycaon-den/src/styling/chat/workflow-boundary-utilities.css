@@ -23,22 +23,10 @@ flex: 1;
 }
 
 
-@media (prefers-reduced-motion: reduce) {
-  .den-chat-stream-jump,
-  .den-chat-stream-jump--visible {
-    transition:
-      opacity 140ms var(--den-ease),
-      visibility 0ms linear 140ms,
-      background var(--den-duration) var(--den-ease),
-      color var(--den-duration) var(--den-ease);
-  }
-  .den-chat-stream-jump--visible {
-    transition:
-      opacity 120ms var(--den-ease),
-      visibility 0ms,
-      background var(--den-duration) var(--den-ease),
-      color var(--den-duration) var(--den-ease);
-  }
+@utility den-host-notice {
+  color: var(--den-text-muted);
+  border-left: 2px solid var(--den-line);
+  padding-left: 10px;
 }
 
 /* The activity label stays visible with reduced motion. */

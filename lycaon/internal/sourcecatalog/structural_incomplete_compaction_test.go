@@ -20,7 +20,10 @@ func TestCheckpointCompactsIncompleteHeadWithoutWritingIt(t *testing.T) {
 		g, err := b.seal(ctx, int64(seq))
 		testutil.FailErr(t, "seal partial generation", err)
 		b.close()
-		store.installStructureLocked(g)
+		store.mu.Lock()
+		releases := store.installStructureLocked(g)
+		store.mu.Unlock()
+		releases.run()
 	}
 	old, err := store.retainGeneration(0, true)
 	testutil.FailErr(t, "pin old incomplete head", err)
