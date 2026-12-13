@@ -1,8 +1,11 @@
 import { readSourceText } from "../../test/stylesheet-source.ts";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { findCallExpressions, findFunction, hasAwaitCall } from "./ast-helpers.ts";
 import {
   denSrc,
+  denTypeScriptFile,
+  shellCorpus,
   shellSource,
   type InvariantEntry,
 } from "./common.ts";
@@ -17,17 +20,16 @@ function assertPlace01(): void {
     /export const DEFAULT_PLACEMENT: StagePlacement = "inline"/,
   );
   const shell = shellSource();
-  const saves = shell.match(/saveStagePlacementMode\(/g) ?? [];
-  expect(saves).toHaveLength(1);
-  expect(shell).toContain("const applyStagePlacement");
-  // A repeat press reads the committed placement, so the commit cannot wait on the window.
-  const placementSource = readSourceText(join(denSrc, "components/shell/shell-stage-placement.ts"));
-  const apply = placementSource.slice(
-    placementSource.indexOf("const applyStagePlacement"),
-    placementSource.indexOf("// Startup width is claimed"),
+  const saves = shellCorpus().flatMap((file) =>
+    findCallExpressions(file.ast, "saveStagePlacementMode"),
   );
-  expect(apply).toContain("saveStagePlacementMode(");
-  expect(apply).not.toMatch(/await claimStageChrome/);
+  expect(saves).toHaveLength(1);
+  // A repeat press reads the committed placement, so the commit cannot wait on the window.
+  const placementAst = denTypeScriptFile("components/shell/shell-stage-placement.ts").ast;
+  const applyFn = findFunction(placementAst, "applyStagePlacement");
+  expect(applyFn).toBeDefined();
+  expect(findCallExpressions(applyFn!, "saveStagePlacementMode").length).toBeGreaterThan(0);
+  expect(hasAwaitCall(applyFn!, "claimStageChrome")).toBe(false);
   expect(shell).toMatch(
     /layout\.toggleSplit[\s\S]*?applyStagePlacement/,
   );

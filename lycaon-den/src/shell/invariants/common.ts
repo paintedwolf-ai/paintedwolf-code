@@ -1,5 +1,7 @@
-import { loadSourceCorpus } from "../../test/source-corpus.ts";
-import { readSourceText } from "../../test/stylesheet-source.ts";
+import {
+  loadTypeScriptCorpus,
+  type TypeScriptSourceFile,
+} from "../../test/source-corpus.ts";
 import { execSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,16 +19,28 @@ export type InvariantEntry = {
   roots?: string;
   allowGlobs?: string[];
   note?: string;
-  structural?: () => void;
+  structural?: () => void | Promise<void>;
 };
 
 export const PROJECTS_REGISTRY_ALLOWLIST = ["platform/connection/app-connection.ts"];
 
-/** Combines the shell with its sibling controllers and components. */
+/** All non-test TypeScript/TSX sources under `components/shell`. */
+export function shellCorpus(): readonly TypeScriptSourceFile[] {
+  return loadTypeScriptCorpus(join(denSrc, "components/shell"), { excludeTests: true }).files;
+}
+
+/** Loads a single non-test TypeScript/TSX source under `lycaon-den/src` with its AST. */
+export function denTypeScriptFile(rel: string): TypeScriptSourceFile {
+  const file = loadTypeScriptCorpus(denSrc, { excludeTests: true }).file(rel);
+  if (!file) {
+    throw new Error(`TypeScript source file not found in den corpus: ${rel}`);
+  }
+  return file;
+}
+
+/** Combines all non-test shell sources under `components/shell`. */
 export function shellSource(): string {
-  const parts = loadSourceCorpus(join(denSrc, "components/shell"), { extensions: [".ts", ".tsx"], excludeTests: true })
-    .select((file) => /^(?:shell-[\w-]+\.tsx?|(?:Shell|Workspace|ChatWorkspace|ProjectDialogs)\w*\.tsx|session-navigation\.ts)$/.test(file.rel));
-  return [readSourceText(join(denSrc, "components/shell/Shell.tsx")), ...parts.map((file) => file.text)].join("\n");
+  return shellCorpus().map((file) => file.text).join("\n");
 }
 
 export function relativeToDenSrc(absPath: string): string {
@@ -73,9 +87,9 @@ export function rgRequired(
   return rgMatches(pattern, roots, opts?.excludeGlobs);
 }
 
-export function assertInvariant(entry: InvariantEntry): void {
+export async function assertInvariant(entry: InvariantEntry): Promise<void> {
   if (entry.structural) {
-    entry.structural();
+    await entry.structural();
     return;
   }
   if (!entry.pattern || !entry.roots) {
