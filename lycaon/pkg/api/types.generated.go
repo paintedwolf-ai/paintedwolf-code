@@ -11569,21 +11569,23 @@ type StandingWatch struct {
 	Target           StandingWatchTarget `json:"target"`
 	WorkflowID       string              `json:"workflow_id"`
 	// Model override. An empty value uses the project model when the watch runs.
-	ModelID              string               `json:"model_id"`
-	RunSpendLimitNanoUsd int64                `json:"run_spend_limit_nano_usd"`
-	AllowUnpriced        bool                 `json:"allow_unpriced"`
-	DailyRunCap          int                  `json:"daily_run_cap"`
-	TimeZone             string               `json:"time_zone"`
-	State                string               `json:"state"`
-	StateReason          *string              `json:"state_reason,omitempty"`
-	KeptFrom             *StandingWatchOrigin `json:"kept_from,omitempty"`
-	NextRunAt            *time.Time           `json:"next_run_at,omitempty"`
-	LastOutcome          string               `json:"last_outcome,omitempty"`
-	ActiveRun            *WatchRun            `json:"active_run,omitempty"`
-	RecentRuns           []WatchRun           `json:"recent_runs,omitempty"`
-	Revision             int                  `json:"revision"`
-	CreatedAt            time.Time            `json:"created_at"`
-	UpdatedAt            time.Time            `json:"updated_at"`
+	ModelID              string `json:"model_id"`
+	RunSpendLimitNanoUsd int64  `json:"run_spend_limit_nano_usd"`
+	AllowUnpriced        bool   `json:"allow_unpriced"`
+	// UTC instant when the current run allowance resets.
+	DailyResetAt time.Time            `json:"daily_reset_at,omitempty"`
+	DailyRunCap  int                  `json:"daily_run_cap"`
+	TimeZone     string               `json:"time_zone"`
+	State        string               `json:"state"`
+	StateReason  *string              `json:"state_reason,omitempty"`
+	KeptFrom     *StandingWatchOrigin `json:"kept_from,omitempty"`
+	NextRunAt    *time.Time           `json:"next_run_at,omitempty"`
+	LastOutcome  string               `json:"last_outcome,omitempty"`
+	ActiveRun    *WatchRun            `json:"active_run,omitempty"`
+	RecentRuns   []WatchRun           `json:"recent_runs,omitempty"`
+	Revision     int                  `json:"revision"`
+	CreatedAt    time.Time            `json:"created_at"`
+	UpdatedAt    time.Time            `json:"updated_at"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.

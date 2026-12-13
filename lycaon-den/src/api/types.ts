@@ -11678,6 +11678,11 @@ export interface components {
             /** Format: int64 */
             run_spend_limit_nano_usd: number;
             allow_unpriced: boolean;
+            /**
+             * Format: date-time
+             * @description UTC instant when the current run allowance resets.
+             */
+            daily_reset_at?: string;
             daily_run_cap: number;
             time_zone: string;
             /** @enum {string} */

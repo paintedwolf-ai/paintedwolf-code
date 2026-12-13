@@ -82,6 +82,7 @@ type StandingWatch struct {
 	ModelID             string                 `json:"model_id"`
 	RunSpendLimitUSD    float64                `json:"run_spend_limit_usd"`
 	AllowUnpriced       bool                   `json:"allow_unpriced"`
+	DailyResetAt        time.Time              `json:"daily_reset_at"`
 	DailyRunCap         int                    `json:"daily_run_cap"`
 	TimeZone            string                 `json:"time_zone"`
 	State               State                  `json:"state"`

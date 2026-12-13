@@ -65,6 +65,8 @@ CREATE TABLE standing_watch_settings (
     model_id TEXT NOT NULL DEFAULT '',
     run_spend_limit_usd REAL NOT NULL DEFAULT 2.00 CHECK (run_spend_limit_usd >= 0.10 AND run_spend_limit_usd <= 100.00),
     allow_unpriced INTEGER NOT NULL DEFAULT 0 CHECK (allow_unpriced IN (0,1)),
+    billing_start_ns INTEGER NOT NULL DEFAULT 0,
+    billing_reset_ns INTEGER NOT NULL DEFAULT 0,
     daily_run_cap INTEGER NOT NULL DEFAULT 8 CHECK (daily_run_cap >= 1 AND daily_run_cap <= 96),
     time_zone TEXT NOT NULL CHECK (time_zone != ''),
     interval_anchor TEXT NOT NULL,
@@ -80,7 +82,8 @@ CREATE INDEX idx_standing_watch_settings_project_fk ON standing_watch_settings(p
 
 CREATE TABLE watch_runs (
     run_id TEXT PRIMARY KEY,
-    watch_id TEXT NOT NULL REFERENCES watch_registrations(watch_id) ON DELETE CASCADE,
+    watch_id TEXT NOT NULL,
+    billing_start_ns INTEGER,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     run_key TEXT NOT NULL UNIQUE CHECK (run_key != ''),
     status TEXT NOT NULL CHECK (status IN (
@@ -111,6 +114,65 @@ CREATE UNIQUE INDEX idx_watch_runs_active_session ON watch_runs(session_id)
 CREATE INDEX idx_watch_runs_watch_fk ON watch_runs(watch_id, created_at DESC);
 CREATE INDEX idx_watch_runs_project_status ON watch_runs(project_id, status, scheduled_for);
 CREATE INDEX idx_watch_runs_session_fk ON watch_runs(session_id) WHERE session_id IS NOT NULL;
+
+CREATE TABLE watch_run_workers (
+    job_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES watch_runs(run_id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX idx_watch_run_workers_run_fk ON watch_run_workers(run_id);
+
+CREATE INDEX idx_watch_runs_day ON watch_runs(watch_id, billing_start_ns);
+
+-- Bind a call once, before provider I/O. Reusing the chat or worker for a
+-- later run must not move a delayed receipt to that run. Retention may
+-- compact the original receipt before a long-lived checkpoint resumes.
+CREATE TABLE watch_run_charges (
+    call_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES watch_runs(run_id) ON DELETE CASCADE,
+    estimated_nano_usd INTEGER NOT NULL,
+    missing INTEGER NOT NULL CHECK (missing IN (0,1))
+) STRICT;
+CREATE INDEX idx_watch_run_charges_run_fk ON watch_run_charges(run_id);
+
+CREATE VIEW watch_billable_sessions AS
+SELECT s.id AS session_id, r.run_id
+FROM sessions s JOIN watch_runs r ON s.root_session_id = r.session_id
+WHERE r.status IN ('running','waiting_for_owner') AND (
+    s.id = r.session_id OR NOT EXISTS (
+        SELECT 1 FROM worker_jobs j WHERE j.child_session_id = s.id AND j.status IN ('running','waiting')
+    ) OR EXISTS (
+        SELECT 1 FROM worker_jobs j JOIN watch_run_workers w ON j.id = w.job_id
+        WHERE j.child_session_id = s.id AND j.status IN ('running','waiting') AND w.run_id = r.run_id
+    )
+);
+
+CREATE VIEW watch_call_estimates AS
+SELECT id, CASE WHEN no_charge = 1 THEN 0 ELSE COALESCE(estimated_nano_usd, 0) END AS amount,
+    (no_charge = 0 AND status != 'started' AND
+     (status = 'unknown' OR unpriced = 1 OR unpriced_tokens > 0 OR unpriced_cache_tokens > 0
+      OR estimated_nano_usd IS NULL OR usage_source = 'provider_partial')) AS missing
+FROM llm_calls;
+
+CREATE TRIGGER watch_charge_started AFTER INSERT ON llm_calls
+BEGIN
+    INSERT INTO watch_run_charges(call_id, run_id, estimated_nano_usd, missing)
+    SELECT NEW.id, s.run_id, c.amount, c.missing
+    FROM watch_billable_sessions s JOIN watch_call_estimates c ON c.id = NEW.id
+    WHERE s.session_id = NEW.session_id
+    ON CONFLICT(call_id) DO NOTHING;
+END;
+
+CREATE TRIGGER watch_charge_reported AFTER UPDATE ON llm_calls
+BEGIN
+    UPDATE watch_run_charges SET (estimated_nano_usd, missing) =
+        (SELECT amount, missing FROM watch_call_estimates WHERE id = NEW.id)
+    WHERE call_id = NEW.id;
+END;
+
+CREATE TRIGGER watch_charge_void AFTER DELETE ON llm_calls WHEN OLD.status = 'started'
+BEGIN
+    DELETE FROM watch_run_charges WHERE call_id = OLD.id;
+END;
 
 CREATE TABLE standing_watch_chat_provenance (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,

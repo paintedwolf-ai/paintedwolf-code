@@ -17,7 +17,7 @@ import (
 const standingWatchColumns = `wr.watch_id, wr.project_id, COALESCE(wr.owner_person_id, ''),
 	sws.name, sws.prompt, wr.conditions_json, wr.authority_json, COALESCE(sws.gate_json, ''),
 	sws.min_gap_minutes, sws.target_json, sws.workflow_id, sws.model_id,
-	sws.run_spend_limit_usd, sws.allow_unpriced, sws.daily_run_cap, sws.time_zone,
+	sws.run_spend_limit_usd, sws.allow_unpriced, sws.daily_run_cap, sws.time_zone,sws.billing_start_ns,sws.billing_reset_ns,
 	wr.state, COALESCE(wr.state_reason, ''), sws.interval_anchor, sws.consecutive_failures,
 	COALESCE(sws.kept_from_session_id, ''), COALESCE(sws.kept_from_handle, ''),
 	COALESCE(sws.last_outcome, ''), wr.revision, wr.created_at, wr.updated_at, COALESCE(wr.ended_at, '')`
@@ -27,16 +27,22 @@ func scanStandingWatch(row scanner, now time.Time) (StandingWatch, error) {
 	var condJSON, authJSON, gateJSON, targetJSON, state, anchorStr string
 	var keptSess, keptHandle, createdAt, updatedAt, endedAt string
 	var allowUnpriced int
+	var dayStart, dayReset int64
 	if err := row.Scan(
 		&sw.WatchID, &sw.ProjectID, &sw.OwnerPersonID,
 		&sw.Name, &sw.Prompt, &condJSON, &authJSON, &gateJSON,
 		&sw.MinGapMinutes, &targetJSON, &sw.WorkflowID, &sw.ModelID,
-		&sw.RunSpendLimitUSD, &allowUnpriced, &sw.DailyRunCap, &sw.TimeZone,
+		&sw.RunSpendLimitUSD, &allowUnpriced, &sw.DailyRunCap, &sw.TimeZone, &dayStart, &dayReset,
 		&state, &sw.StateReason, &anchorStr, &sw.ConsecutiveFailures,
 		&keptSess, &keptHandle, &sw.LastOutcome, &sw.Revision, &createdAt, &updatedAt, &endedAt,
 	); err != nil {
 		return StandingWatch{}, err
 	}
+	day, err := watchBillingDay(sw.TimeZone, now, dayStart, dayReset)
+	if err != nil {
+		return StandingWatch{}, err
+	}
+	sw.DailyResetAt = day.reset
 	sw.AllowUnpriced = allowUnpriced == 1
 	sw.State = State(state)
 	if err := json.Unmarshal([]byte(condJSON), &sw.Conditions); err != nil {
@@ -439,6 +445,9 @@ func commitStandingUpdate(
 		return err
 	}
 	if err := checkUniqueStandingNameTx(ctx, tx, current.ProjectID, prepared.Name, current.WatchID); err != nil {
+		return err
+	}
+	if err := extendBillingDayTx(ctx, tx, current, prepared.TimeZone, now); err != nil {
 		return err
 	}
 	newOwner, newState, newReason := current.OwnerPersonID, current.State, current.StateReason

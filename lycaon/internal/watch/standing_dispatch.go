@@ -623,21 +623,6 @@ func activeRunForWatchTx(ctx context.Context, tx *sql.Tx, watchID string) (strin
 	return runID, err == nil, err
 }
 
-func countDispatchedRunsTodayTx(ctx context.Context, tx *sql.Tx, watchID, tz string, now time.Time) (int, error) {
-	loc, err := loadConditionLocation(tz)
-	if err != nil || loc == nil {
-		loc = time.UTC
-	}
-	localNow := now.In(loc)
-	dayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc).UTC().Format(time.RFC3339Nano)
-	dayEnd := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1).UTC().Format(time.RFC3339Nano)
-	var count int
-	err = tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM watch_runs WHERE watch_id = ? AND started_at IS NOT NULL AND started_at >= ? AND started_at < ?`,
-		watchID, dayStart, dayEnd).Scan(&count)
-	return count, err
-}
-
 // foldStandingName is the one definition of standing_watch_settings.name_folded,
 // the key of its (project_id, name_folded) unique index. Every write and the
 // uniqueness read derive the column from it.
