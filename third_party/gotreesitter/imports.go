@@ -19,7 +19,17 @@ const (
 )
 
 // Dependency reports whether the ref names a module the source depends on.
-func (k ImportKind) Dependency() bool { return k != ImportKindPackage }
+// Unknown or empty kinds return false rather than inferring a dependency.
+func (k ImportKind) Dependency() bool {
+	switch k {
+	case ImportKindImport, ImportKindFromImport, ImportKindLoad:
+		return true
+	case ImportKindPackage:
+		return false
+	default:
+		return false
+	}
+}
 
 // ImportRef is a compact language-neutral dependency declaration extracted
 // from a syntax tree.
