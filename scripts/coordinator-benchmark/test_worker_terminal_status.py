@@ -178,13 +178,13 @@ class TypedOracleRegressionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cf09_presentation.extract_declared_facts({"state": "undeclared_state_xyz"})
 
-        ans = driver_adapters.adapt_replace_responses(
-            {"files": [{"root_id": "r1", "path": "a.txt", "sha256": "abc"}]},
+        ans = driver_adapters.map_replace_apply_to_answer(
             {"files": [{"root_id": "r1", "path": "a.txt", "applied": False, "skipped": True, "code": "sha_mismatch"}]},
+            {"files": [{"root_id": "r1", "path": "a.txt", "sha256": "abc"}]},
             disk_hashes_by_key={("r1", "a.txt"): "def"},
-            drifted={("r1", "a.txt")},
+            drifted_keys={("r1", "a.txt")},
         )
-        self.assertTrue(ans.observations[0].refused_drift)
+        self.assertTrue(ans.files[0].refused_drift)
 
 
 if __name__ == "__main__":
