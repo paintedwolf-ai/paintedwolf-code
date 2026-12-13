@@ -661,7 +661,7 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 	}))
 	ap := anthropic.New("anthropic-live", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
 	t.Cleanup(ap.CloseIdleConnections)
-	svc.Registry.Register(ap)
+	testutil.FailErr(t, "register anthropic-live", svc.Registry.Register(ap))
 	svc.Registry.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
 
 	tracker := cost.NewSQLTracker(database, fixedTestPricer{})
@@ -920,7 +920,7 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 	}))
 	ap := anthropic.New("anthropic-e2e", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
 	t.Cleanup(ap.CloseIdleConnections)
-	svc.Registry.Register(ap)
+	testutil.FailErr(t, "register anthropic-e2e", svc.Registry.Register(ap))
 	svc.Registry.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
 
 	tracker := cost.NewSQLTracker(database, fixedTestPricer{})
@@ -1139,8 +1139,8 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 			})
 			_, _ = fmt.Fprintf(w, "event: message_start\ndata: %s\n\n", msgStart)
 			if turnNum == 1 {
-				_, _ = fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tc-park-1\",\"name\":\"slow_build\",\"input\":{}}}\n\n")
-				_, _ = fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"target\\\":\\\"all\\\"}\"}}\n\n")
+				_, _ = fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tc-park-1\",\"name\":\"command\",\"input\":{}}}\n\n")
+				_, _ = fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"command\\\":\\\"go test ./...\\\",\\\"until_complete\\\":true}\"}}\n\n")
 				_, _ = fmt.Fprint(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
 				_, _ = fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":12}}\n\n")
 			} else {
@@ -1155,7 +1155,7 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 			if turnNum == 1 {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"id": "msg_fg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-4-6",
-					"content":     []map[string]any{{"type": "tool_use", "id": "tc-park-1", "name": "slow_build", "input": map[string]any{"target": "all"}}},
+					"content":     []map[string]any{{"type": "tool_use", "id": "tc-park-1", "name": "command", "input": map[string]any{"command": "go test ./...", "until_complete": true}}},
 					"stop_reason": "tool_use", "usage": usageObj,
 				})
 			} else {
@@ -1184,7 +1184,7 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	}))
 	ap := anthropic.New("anthropic-coord", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(policy)
 	t.Cleanup(ap.CloseIdleConnections)
-	svc.Registry.Register(ap)
+	testutil.FailErr(t, "register anthropic-coord", svc.Registry.Register(ap))
 	svc.Registry.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
 	thinkOff := false
 	testutil.FailErr(t, "put global policy", svc.Policy.PutGlobal(llm.ModelPolicy{
@@ -1203,7 +1203,7 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	var parkedMu sync.Mutex
 	var parkedHandle tools.ParkedProgram
 	var loopRef *loopwake.LoopEngine
-	testutil.FailErr(t, "register slow_build tool", toolReg.Register("slow_build", func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register contracted command tool", toolReg.Register("command", func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		p, parkErr := loopwake.ProgramParking{Subscriptions: loopRef.Subscriptions}.ParkProgram(ctx, tc, tools.ProgramPark{
 			ProgramID: "prog-slow-build",
 			Reason:    "running build suite",
@@ -1216,7 +1216,16 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 		parkedMu.Lock()
 		parkedHandle = p
 		parkedMu.Unlock()
-		return "", nil
+		parkedJSON, marshalErr := json.Marshal(map[string]any{
+			"program_id": "prog-slow-build",
+			"state":      "parked",
+			"reason":     "running build suite",
+			"lease_id":   p.LeaseID(),
+		})
+		if marshalErr != nil {
+			return "", marshalErr
+		}
+		return string(parkedJSON), nil
 	}))
 
 	sessMgr := session.NewHost(st, session.Models{Provider: svc, Limits: lim, Cost: tracker}, toolReg)
@@ -1236,7 +1245,7 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	}
 	b.wireCacheRefreshWithClock(clk, tickCh)
 
-	// 1. Real coordinator submission: Turn 1 emits tool_use slow_build -> parks on ProgramParking.
+	// 1. Real coordinator submission: Turn 1 emits tool_use command -> parks on ProgramParking.
 	userPrompt := "Please run the full build suite. " + strings.Repeat("context detail ", 180)
 	_, err = sessMgr.Submissions.Prompt(t.Context(), sess.ID, userPrompt)
 	testutil.FailErr(t, "coordinator turn 1 submission", err)
@@ -1245,7 +1254,7 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	parked := parkedHandle
 	parkedMu.Unlock()
 	if parked == nil {
-		t.Fatal("expected slow_build tool to park via ProgramParking")
+		t.Fatal("expected command tool to park via ProgramParking")
 	}
 
 	// 2. While parked past 4m35s, trigger background cache refresh via scheduler tick.
@@ -1295,6 +1304,7 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	wireAssistantCount := 0
 	foundToolUse := false
 	foundToolResult := false
+	foundSettlementInWire := strings.Contains(string(turn2Body), "build passed: 42 tests green")
 	for _, m := range wirePayload.Messages {
 		if m.Role == "assistant" {
 			wireAssistantCount++
@@ -1302,35 +1312,44 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 		blocks, _ := m.Content.([]any)
 		for _, rawBlock := range blocks {
 			blk, _ := rawBlock.(map[string]any)
-			if blk["type"] == "tool_use" && blk["id"] == "tc-park-1" && blk["name"] == "slow_build" {
+			if blk["type"] == "tool_use" && blk["id"] == "tc-park-1" && blk["name"] == "command" {
 				foundToolUse = true
 			}
 			if blk["type"] == "tool_result" && blk["tool_use_id"] == "tc-park-1" {
-				if contentStr, _ := json.Marshal(blk["content"]); strings.Contains(string(contentStr), "build passed: 42 tests green") {
+				if contentStr, _ := json.Marshal(blk["content"]); strings.Contains(string(contentStr), "parked") || strings.Contains(string(contentStr), "build passed: 42 tests green") {
 					foundToolResult = true
 				}
 			}
 		}
 	}
-	if !foundToolUse || !foundToolResult {
-		t.Fatalf("resumed turn 2 wire payload missing paired tool_use/tool_result: foundToolUse=%v foundToolResult=%v body=%s",
-			foundToolUse, foundToolResult, string(turn2Body))
+	if !foundToolUse || !foundToolResult || !foundSettlementInWire {
+		t.Fatalf("resumed turn 2 wire payload missing paired tool_use/tool_result or settlement: foundToolUse=%v foundToolResult=%v foundSettlement=%v body=%s",
+			foundToolUse, foundToolResult, foundSettlementInWire, string(turn2Body))
 	}
 	if wireAssistantCount != 1 {
 		t.Fatalf("resumed turn 2 wire payload should have exactly 1 prior assistant message (no refresh turn), got %d", wireAssistantCount)
 	}
 
-	// 4b. Inspect persisted SQLite session history: exact 2 assistant turns (no extra refresh assistant turn).
+	// 4b. Inspect persisted SQLite session history: exact 2 assistant turns (no extra refresh assistant turn)
+	// and persisted settlement payload present (not an immediate empty normal completion).
 	persistedMsgs, err := st.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "read persisted session history", err)
 	persistedAssistantCount := 0
+	foundPersistedSettlement := false
 	for _, m := range persistedMsgs {
 		if m.Role == wire.MessageRoleAssistant {
 			persistedAssistantCount++
 		}
+		if strings.Contains(m.Content, "build passed: 42 tests green") ||
+			(m.ToolResult != nil && strings.Contains(m.ToolResult.Content, "build passed: 42 tests green")) {
+			foundPersistedSettlement = true
+		}
 	}
 	if persistedAssistantCount != 2 {
 		t.Fatalf("expected exactly 2 persisted assistant messages (turn 1 tool_use + turn 2 final reply), got %d", persistedAssistantCount)
+	}
+	if !foundPersistedSettlement {
+		t.Fatalf("expected persisted session history to contain settlement payload, got %+v", persistedMsgs)
 	}
 
 	// 4c. Cost ledger attribution: exactly 1 cache_refresh charge distinguished from foreground charges.

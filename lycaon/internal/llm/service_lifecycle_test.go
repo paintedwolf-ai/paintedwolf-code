@@ -1125,14 +1125,14 @@ func TestServiceCacheRefreshProviderRotationAtLedgerBarrierSendsZero(t *testing.
 	}
 
 	reg := newTestRegistry()
-	reg.Register(oldProv)
+	testutil.FailErr(t, "register oldProv", reg.Register(oldProv))
 	reg.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
 
 	tracker := &barrierLedgerTracker{
 		onBegin: func() {
 			// Rotate provider in Registry right at the Ledger.BeginCall barrier
 			// (after post-admission scope check, immediately before Dispatch).
-			reg.Register(newProv)
+			_ = reg.Register(newProv)
 		},
 	}
 
