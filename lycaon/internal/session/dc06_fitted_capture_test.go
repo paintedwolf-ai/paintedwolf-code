@@ -593,78 +593,82 @@ func runDC06KickBranches(t *testing.T, defLimits settings.SessionLimits) map[str
 		out["mixed_hist_live_kick"] = inspectDC06Fitted(t, "mixed_hist_live_kick", h.llm.reqs[len(h.llm.reqs)-1])
 	}
 
-	// Older result with unhandled write overlay in ledger followed by a newer live result.
-	{
-		h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{
-			{Content: "Waiting."},
-			{Content: "Deferred overlay."},
-			{Content: "Reviewing overlay and job-2."},
-		}, true)
-		ovTask := wire.WorkerTask{
-			ID:              "job-ov",
-			ProjectID:       testdbseed.DefaultProjectID,
-			ParentSessionID: h.sess.ID,
-			AgentType:       "fixer",
-			Status:          wire.WorkerStatusComplete,
-			Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite},
-			WorkspaceRoot:   "/tmp/dc06-ov",
-			WorkspacePath:   "/tmp/dc06-ov",
-			MergeStatus:     wire.WorkerMergeStatusPending,
-			Result: &wire.WorkerResult{
-				Status:  "complete",
-				Summary: "Patch ready in src/ov.go.",
-			},
-		}
-		job2Task := wire.WorkerTask{
-			ID:              "job-2",
-			ProjectID:       testdbseed.DefaultProjectID,
-			ParentSessionID: h.sess.ID,
-			AgentType:       "reviewer",
-			Status:          wire.WorkerStatusComplete,
-			Result: &wire.WorkerResult{
-				Status:  "complete",
-				Summary: "Second worker finished.",
-			},
-		}
-		ledger := &dc06CycleLedger{
-			tasks:   []wire.WorkerTask{ovTask, job2Task},
-			pending: []wire.WorkerTask{ovTask},
-		}
-		h.mgr.Workers.State.SetWorkers(ledger)
-		h.mgr.Coordinator.Guidance.SetWorkers(ledger)
-		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Coordinate overlay worker.")
-		testutil.FailErr(t, "overlay init", err)
-		deliverRealWorkerKick(t, h, "job-ov", "Host worker digest: patch ready in overlay.", map[string]any{
-			"worker_result": map[string]any{
-				"worker": "fixer", "leg_status": "complete", "result_handle": "result-ov-1",
-				"disposition": "pending", "changed": []string{"src/ov.go"},
-			},
-		})
-		_ = runHostContinuation(t, h)
-		deliverRealWorkerKick(t, h, "job-2", "Host worker digest: second worker finished.", map[string]any{
-			"worker_result": map[string]any{
-				"worker": "reviewer", "leg_status": "complete", "result_handle": "result-2",
-				"disposition": "none", "acknowledged": false,
-			},
-		})
-		before := len(h.llm.reqs)
-		_ = runHostContinuation(t, h)
-		req := h.llm.reqs[before]
-		ws := h.mgr.Workers.State.ForSession(ctx, h.sess)
-		if !slices.Contains(ws.PendingOverlayIDs, "job-ov") {
-			t.Fatalf("older_unresolved_overlay expected job-ov still outstanding in worker state, got %v", ws.PendingOverlayIDs)
-		}
-		if findMessageContaining(req, "result-2") == "" {
-			t.Fatal("older_unresolved_overlay missing live handle result-2")
-		}
-		m := inspectDC06Fitted(t, "older_unresolved_overlay", req)
-		if !slices.Contains(m.toolNames, "promote_overlay") {
-			t.Fatalf("older_unresolved_overlay expected promote_overlay permitted in offered tools, got %v", m.toolNames)
-		}
-		m.retainedOvHandle = findMessageContaining(req, "result-ov-1") != "" && findMessageContaining(req, "src/ov.go") != ""
-		out["older_unresolved_overlay"] = m
-	}
+	out["older_unresolved_overlay"] = runDC06OverlayKickBranch(t, defLimits)
 	return out
+}
+
+func runDC06OverlayKickBranch(t *testing.T, defLimits settings.SessionLimits) dc06FittedMetrics {
+	t.Helper()
+	ctx := t.Context()
+	// Older result with unhandled write overlay in ledger followed by a newer live result.
+	h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{
+		{Content: "Waiting."},
+		{Content: "Deferred overlay."},
+		{Content: "Reviewing overlay and job-2."},
+	}, true)
+	ovTask := wire.WorkerTask{
+		ID:              "job-ov",
+		ProjectID:       testdbseed.DefaultProjectID,
+		ParentSessionID: h.sess.ID,
+		AgentType:       "fixer",
+		Status:          wire.WorkerStatusComplete,
+		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite},
+		WorkspaceRoot:   "/tmp/dc06-ov",
+		WorkspacePath:   "/tmp/dc06-ov",
+		MergeStatus:     wire.WorkerMergeStatusPending,
+		Result: &wire.WorkerResult{
+			Status:  "complete",
+			Summary: "Patch ready in src/ov.go.",
+		},
+	}
+	job2Task := wire.WorkerTask{
+		ID:              "job-2",
+		ProjectID:       testdbseed.DefaultProjectID,
+		ParentSessionID: h.sess.ID,
+		AgentType:       "reviewer",
+		Status:          wire.WorkerStatusComplete,
+		Result: &wire.WorkerResult{
+			Status:  "complete",
+			Summary: "Second worker finished.",
+		},
+	}
+	ledger := &dc06CycleLedger{
+		tasks:   []wire.WorkerTask{ovTask, job2Task},
+		pending: []wire.WorkerTask{ovTask},
+	}
+	h.mgr.Workers.State.SetWorkers(ledger)
+	h.mgr.Coordinator.Guidance.SetWorkers(ledger)
+	_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Coordinate overlay worker.")
+	testutil.FailErr(t, "overlay init", err)
+	deliverRealWorkerKick(t, h, "job-ov", "Host worker digest: patch ready in overlay.", map[string]any{
+		"worker_result": map[string]any{
+			"worker": "fixer", "leg_status": "complete", "result_handle": "result-ov-1",
+			"disposition": "pending", "changed": []string{"src/ov.go"},
+		},
+	})
+	_ = runHostContinuation(t, h)
+	deliverRealWorkerKick(t, h, "job-2", "Host worker digest: second worker finished.", map[string]any{
+		"worker_result": map[string]any{
+			"worker": "reviewer", "leg_status": "complete", "result_handle": "result-2",
+			"disposition": "none", "acknowledged": false,
+		},
+	})
+	before := len(h.llm.reqs)
+	_ = runHostContinuation(t, h)
+	req := h.llm.reqs[before]
+	ws := h.mgr.Workers.State.ForSession(ctx, h.sess)
+	if !slices.Contains(ws.PendingOverlayIDs, "job-ov") {
+		t.Fatalf("older_unresolved_overlay expected job-ov still outstanding in worker state, got %v", ws.PendingOverlayIDs)
+	}
+	if findMessageContaining(req, "result-2") == "" {
+		t.Fatal("older_unresolved_overlay missing live handle result-2")
+	}
+	m := inspectDC06Fitted(t, "older_unresolved_overlay", req)
+	if !slices.Contains(m.toolNames, "promote_overlay") {
+		t.Fatalf("older_unresolved_overlay expected promote_overlay permitted in offered tools, got %v", m.toolNames)
+	}
+	m.retainedOvHandle = findMessageContaining(req, "result-ov-1") != "" && findMessageContaining(req, "src/ov.go") != ""
+	return m
 }
 
 func runDC06VerificationBranches(t *testing.T, defLimits settings.SessionLimits) map[string]dc06FittedMetrics {
