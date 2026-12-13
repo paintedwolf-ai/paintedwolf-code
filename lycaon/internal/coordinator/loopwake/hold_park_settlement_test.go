@@ -61,7 +61,7 @@ func TestHoldParksDoNotImpersonateExplicitWaitTool(t *testing.T) {
 			deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 				return workeroutcomes.ParentReading{
 					CoordinatorSessionID: h.sessionID,
-					Generation:           12,
+					Generation:           0,
 					Known:                true,
 				}, nil
 			}
@@ -81,7 +81,7 @@ func TestHoldParksDoNotImpersonateExplicitWaitTool(t *testing.T) {
 			got := h.loop.Waits.OnTurnComplete(ctx, h.sessionID, TurnSettlementFacts{
 				Origin:                      TurnOriginHost,
 				OrdinarySettled:             &settled,
-				ObservedWorkerGeneration:    12,
+				ObservedWorkerGeneration:    0,
 				HasObservedWorkerGeneration: true,
 			})
 			if got != UserTurnSettled {
@@ -105,7 +105,7 @@ func TestExplicitWaitToolStillSurvivesSleepBreakBeforeFinish(t *testing.T) {
 	deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 		return workeroutcomes.ParentReading{
 			CoordinatorSessionID: h.sessionID,
-			Generation:           4,
+			Generation:           0,
 			Known:                true,
 		}, nil
 	}
@@ -120,7 +120,7 @@ func TestExplicitWaitToolStillSurvivesSleepBreakBeforeFinish(t *testing.T) {
 	got := h.loop.Waits.OnTurnComplete(ctx, h.sessionID, TurnSettlementFacts{
 		Origin:                      TurnOriginHost,
 		OrdinarySettled:             &settled,
-		ObservedWorkerGeneration:    4,
+		ObservedWorkerGeneration:    0,
 		HasObservedWorkerGeneration: true,
 	})
 	if got != UserTurnContinues {
