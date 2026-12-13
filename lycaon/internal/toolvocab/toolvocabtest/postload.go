@@ -96,6 +96,14 @@ func checkSingleCommandSegment(reach toolreach.Request, allowMut bool, seg strin
 			return true, ""
 		}
 	}
+	if words[0] == "fzf" {
+		// Prose examples have no ambient FZF_DEFAULT_OPTS / FZF_DEFAULT_OPTS_FILE;
+		// classify pure filter/static examples against empty defaults while keeping
+		// runtime commandmode.Resolve conservative when env facts are absent.
+		if classified, err := commandmode.ClassifyFzfInvocation(words, map[string]string{}, nil, true); err == nil && classified.Known && classified.Mode == commandmode.FzfModeReadOnly && reach.Program("fzf") {
+			return true, ""
+		}
+	}
 	if bound, ok := commandmode.Resolve(context.Background(), words); ok {
 		return false, fmt.Sprintf("command mode %s[%s] in %q is not admitted", bound.Command, bound.Mode, seg)
 	}
