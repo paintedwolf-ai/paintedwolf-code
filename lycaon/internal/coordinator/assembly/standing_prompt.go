@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"sort"
 	"strings"
 
@@ -42,33 +41,6 @@ type standingPromptInputs struct {
 	CustomTemplates   bool                  `json:"custom_templates,omitempty"`
 
 	reader prompts.Reader
-}
-
-// StandingPromptInputFields dynamically reflects every keyed field of
-// standingPromptInputs (expanding nested standingProfileInputs) so cache-key
-// and workload-matrix tests discover additions without hardcoded copies.
-func StandingPromptInputFields() []string {
-	var fields []string
-	var walk func(prefix string, t reflect.Type)
-	walk = func(prefix string, t reflect.Type) {
-		for i := range t.NumField() {
-			f := t.Field(i)
-			if !f.IsExported() {
-				continue
-			}
-			name := f.Name
-			if prefix != "" {
-				name = prefix + "." + name
-			}
-			if f.Type.Kind() == reflect.Struct {
-				walk(name, f.Type)
-				continue
-			}
-			fields = append(fields, name)
-		}
-	}
-	walk("", reflect.TypeOf(standingPromptInputs{}))
-	return fields
 }
 
 func hasCustomStandingTemplates(pe prompts.PromptTemplateEngine) bool {

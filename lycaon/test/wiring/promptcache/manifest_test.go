@@ -78,6 +78,17 @@ func TestAllowanceMatrixCompletenessAndIndependence(t *testing.T) {
 				t.Fatalf("%s/%s %s has non-positive input allowance %d",
 					m.WorkloadID, m.WindowCellID, item.Kind, item.MaxInputTokensPerSend)
 			}
+			if item.BudgetSource == "" {
+				t.Fatalf("%s/%s %s missing independent budget source", m.WorkloadID, m.WindowCellID, item.Kind)
+			}
+			if item.InstructionAllowanceTokens <= 0 || item.FramingAllowanceTokens <= 0 {
+				t.Fatalf("%s/%s %s missing instruction/framing allowance (%d/%d)",
+					m.WorkloadID, m.WindowCellID, item.Kind, item.InstructionAllowanceTokens, item.FramingAllowanceTokens)
+			}
+			if item.PayloadAllowanceTokens < 0 || item.PayloadAllowanceTokens > item.MaxInputTokensPerSend {
+				t.Fatalf("%s/%s %s invalid payload allowance %d (max %d)",
+					m.WorkloadID, m.WindowCellID, item.Kind, item.PayloadAllowanceTokens, item.MaxInputTokensPerSend)
+			}
 		}
 		if len(m.Assumptions) == 0 {
 			t.Fatalf("%s/%s must document unresolved PC01/PC02 assumptions", m.WorkloadID, m.WindowCellID)

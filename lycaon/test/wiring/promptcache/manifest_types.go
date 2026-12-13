@@ -18,14 +18,14 @@ const (
 
 // WindowCell defines one physical-window × budget-mode sweep cell.
 type WindowCell struct {
-	ID                         string
-	PhysicalWindowTokens       int
-	Mode                       WindowSourceMode
-	EffectiveLiveBudgetTokens  int
-	CrossesMaxLiveCeiling      bool
-	CrossesContentCeilings     []string
-	ExpectedOutputReserve      int
-	ExpectedHeadroom           int
+	ID                        string
+	PhysicalWindowTokens      int
+	Mode                      WindowSourceMode
+	EffectiveLiveBudgetTokens int
+	CrossesMaxLiveCeiling     bool
+	CrossesContentCeilings    []string
+	ExpectedOutputReserve     int
+	ExpectedHeadroom          int
 }
 
 // ConfigBudgetSnapshot holds independent size allowances loaded directly from
@@ -39,22 +39,22 @@ type ConfigBudgetSnapshot struct {
 	KicksLimitBytes                 int
 	AgentsMDInjectMaxBytes          int
 
-	MaxLiveBudgetTokens             int
-	LiveBudgetPct                   int
-	BudgetTriggerPct                int
-	TargetTokensPct                 int
-	SummaryInputTokens              int
-	SummaryRetryInputTokens         int
-	SummaryOutputTokens             int
-	ChunkTokenThreshold             int
-	ChunkTargetTokens               int
-	ChunkMaxPerPass                 int
+	MaxLiveBudgetTokens     int
+	LiveBudgetPct           int
+	BudgetTriggerPct        int
+	TargetTokensPct         int
+	SummaryInputTokens      int
+	SummaryRetryInputTokens int
+	SummaryOutputTokens     int
+	ChunkTokenThreshold     int
+	ChunkTargetTokens       int
+	ChunkMaxPerPass         int
 
-	FileBriefingPromptBudgetTokens  int
-	FileBriefingMaxOutputTokens     int
+	FileBriefingPromptBudgetTokens int
+	FileBriefingMaxOutputTokens    int
 
-	SummarizeInputBudgetTokens      int
-	SummarizeWireBudgetTokens       int
+	SummarizeInputBudgetTokens int
+	SummarizeWireBudgetTokens  int
 }
 
 type rawPromptBudgets struct {
@@ -179,28 +179,31 @@ type WorkloadScript struct {
 // EquivalenceOracle defines the required behavioral outcome that must pass
 // before cost comparison is permitted.
 type EquivalenceOracle struct {
-	RequiredToolEffects      []string
-	RecallableHandleCount    int
+	RequiredToolEffects       []string
+	RecallableHandleCount     int
 	LatestUserIntentPreserved bool
 	ExpectedWorkerCompletions int
-	MaxStalledSteps          int
+	MaxStalledSteps           int
 }
 
 // ProducerOccurrenceAllowance pins the independent send inventory and size
 // allowance for one SessionProducerKind within a workload/window cell.
 type ProducerOccurrenceAllowance struct {
-	Kind                      modelcall.SessionProducerKind
-	Purpose                   string
-	CorrelationPrefix         string
-	ExpectedAttempts          int
-	ExpectedSends             int
-	ExpectedPreSendRefusals   int
-	AllowedRetries            int
-	ExpectedRefusalCode       string
-	MaxInputTokensPerSend     int
-	MaxOutputTokensPerSend    int
-	BudgetSource              string
-	UsesResidualRouteCap      bool
+	Kind                       modelcall.SessionProducerKind
+	Purpose                    string
+	CorrelationPrefix          string
+	ExpectedAttempts           int
+	ExpectedSends              int
+	ExpectedPreSendRefusals    int
+	AllowedRetrySteps          []int
+	ExpectedRefusalCode        string
+	MaxInputTokensPerSend      int
+	PayloadAllowanceTokens     int
+	InstructionAllowanceTokens int
+	FramingAllowanceTokens     int
+	MaxOutputTokensPerSend     int
+	BudgetSource               string
+	UsesResidualRouteCap       bool
 }
 
 // SplitGroupSpec pins adapter split/group identities, wrapper budgets, and

@@ -46,90 +46,83 @@ func buildCellManifest(cfg ConfigBudgetSnapshot, w WorkloadScript, cell WindowCe
 
 func buildSendInventory(cfg ConfigBudgetSnapshot, w WorkloadScript, cell WindowCell) ([]ProducerOccurrenceAllowance, error) {
 	var out []ProducerOccurrenceAllowance
-	add := func(kind modelcall.SessionProducerKind, sends, refusals, retries int, refusalCode string, cfgIn, cfgOut int) error {
-		spec, ok := modelcall.LookupSessionProducer(kind)
-		if !ok {
-			return fmt.Errorf("unregistered producer kind %q", kind)
+	// Derive every expected allowance independently from pinned YAML configs,
+	// scripted route capacity, and fixture arithmetic—never from candidate
+	// spec.ResolveBudget—so a defective production resolver fails verification.
+	add := func(
+		kind modelcall.SessionProducerKind,
+		purpose string,
+		isForeground bool,
+		sends, refusals int,
+		retrySteps []int,
+		refusalCode string,
+		cfgIn, cfgOut, instrTokens, framingTokens int,
+		budgetSource string,
+	) {
+		outReserve := cfgOut
+		if outReserve <= 0 {
+			outReserve = cell.ExpectedOutputReserve
 		}
-		resolved := spec.ResolveBudget(modelcall.ProducerBudgetInput{
-			RouteWindow:           cell.PhysicalWindowTokens,
-			OutputReserve:         cell.ExpectedOutputReserve,
-			Headroom:              cell.ExpectedHeadroom,
-			ConfigInputCapTokens:  cfgIn,
-			ConfigOutputCapTokens: cfgOut,
-		})
-		maxIn := resolved.EffectiveInputCap
-		if spec.IsForeground {
-			maxIn = cell.EffectiveLiveBudgetTokens
-			if cell.CrossesMaxLiveCeiling {
-				// Legal explicit request above maxLive (196608) up to physical residual.
-				maxIn = min(cell.EffectiveLiveBudgetTokens, cell.PhysicalWindowTokens-cell.ExpectedOutputReserve-cell.ExpectedHeadroom)
-			}
+		physicalResidual := max(0, cell.PhysicalWindowTokens-outReserve-cell.ExpectedHeadroom)
+		usesResidual := false
+		maxIn := cfgIn
+		if isForeground {
+			maxIn = min(cell.EffectiveLiveBudgetTokens, physicalResidual)
+		} else if maxIn <= 0 {
+			maxIn = physicalResidual
+			usesResidual = true
+		} else if maxIn > physicalResidual {
+			maxIn = physicalResidual
 		}
+		payloadCap := max(0, maxIn-instrTokens-framingTokens)
 		out = append(out, ProducerOccurrenceAllowance{
-			Kind:                    kind,
-			Purpose:                 spec.Purpose,
-			CorrelationPrefix:       fmt.Sprintf("%s:%s:%s", w.ID, cell.ID, kind),
-			ExpectedAttempts:        sends + refusals,
-			ExpectedSends:           sends,
-			ExpectedPreSendRefusals: refusals,
-			AllowedRetries:          retries,
-			ExpectedRefusalCode:     refusalCode,
-			MaxInputTokensPerSend:   maxIn,
-			MaxOutputTokensPerSend:  resolved.OutputReserve,
-			BudgetSource:            resolved.Source,
-			UsesResidualRouteCap:    resolved.UsesResidualCap,
+			Kind:                       kind,
+			Purpose:                    purpose,
+			CorrelationPrefix:          fmt.Sprintf("%s:%s:%s", w.ID, cell.ID, kind),
+			ExpectedAttempts:           sends + refusals,
+			ExpectedSends:              sends,
+			ExpectedPreSendRefusals:    refusals,
+			AllowedRetrySteps:          retrySteps,
+			ExpectedRefusalCode:        refusalCode,
+			MaxInputTokensPerSend:      maxIn,
+			PayloadAllowanceTokens:     payloadCap,
+			InstructionAllowanceTokens: instrTokens,
+			FramingAllowanceTokens:     framingTokens,
+			MaxOutputTokensPerSend:     outReserve,
+			BudgetSource:               budgetSource,
+			UsesResidualRouteCap:       usesResidual,
 		})
-		return nil
 	}
 
+	coordInstr := cfg.CoordinatorTripartiteLimitBytes/4 + cfg.CoordinatorToolsLimitBytes/4
+	workerInstr := cfg.WorkerPersonaLimitBytes/4 + cfg.WorkerToolsLimitBytes/4
 	coordCalls := w.TotalModelCalls
 	workerCalls := 0
 	if w.WorkerCount > 0 {
 		workerCalls = w.WorkerCount * 15
 		coordCalls = w.TotalModelCalls - workerCalls
 	}
-	if err := add(modelcall.ProducerCoordinator, coordCalls, 0, 1, "", 0, cell.ExpectedOutputReserve); err != nil {
-		return nil, err
-	}
+	add(modelcall.ProducerCoordinator, "", true, coordCalls, 0, []int{2}, "", 0, cell.ExpectedOutputReserve, coordInstr, 256, "live_budget")
 	if workerCalls > 0 {
-		if err := add(modelcall.ProducerWorker, workerCalls, 0, 1, "", 0, cell.ExpectedOutputReserve); err != nil {
-			return nil, err
-		}
+		add(modelcall.ProducerWorker, "", true, workerCalls, 0, []int{2}, "", 0, cell.ExpectedOutputReserve, workerInstr, 192, "live_budget")
 	}
 	if w.FullReductionCount > 0 {
-		if err := add(modelcall.ProducerCompactionInitial, w.FullReductionCount, 0, 1, "", cfg.SummaryInputTokens, cfg.SummaryOutputTokens); err != nil {
-			return nil, err
-		}
-		if err := add(modelcall.ProducerCompactionRetry, 1, 0, 0, "", cfg.SummaryRetryInputTokens, cfg.SummaryOutputTokens); err != nil {
-			return nil, err
-		}
-		if err := add(modelcall.ProducerCompactionChunk, w.FullReductionCount, 0, 0, "", cfg.ChunkTokenThreshold, cfg.ChunkTargetTokens); err != nil {
-			return nil, err
-		}
+		add(modelcall.ProducerCompactionInitial, "compaction", false, w.FullReductionCount, 0, []int{1}, "", cfg.SummaryInputTokens, cfg.SummaryOutputTokens, 512, 128, "compaction.summary_input_tokens")
+		add(modelcall.ProducerCompactionRetry, "compaction", false, 1, 0, nil, "", cfg.SummaryRetryInputTokens, cfg.SummaryOutputTokens, 512, 128, "compaction.summary_retry_input_tokens")
+		add(modelcall.ProducerCompactionChunk, "compaction", false, w.FullReductionCount, 0, nil, "", cfg.ChunkTokenThreshold, cfg.ChunkTargetTokens, 384, 128, "compaction.chunk_token_threshold")
 	}
 	if w.LateEnrichmentCount > 0 {
-		if err := add(modelcall.ProducerCompactionEnrichment, w.LateEnrichmentCount, 0, 1, "", cfg.SummaryInputTokens, cfg.SummaryOutputTokens); err != nil {
-			return nil, err
-		}
+		add(modelcall.ProducerCompactionEnrichment, "compaction", false, w.LateEnrichmentCount, 0, []int{1}, "", cfg.SummaryInputTokens, cfg.SummaryOutputTokens, 512, 128, "compaction.summary_input_tokens")
 	}
 	if w.WarmPredictionCount > 0 {
-		if err := add(modelcall.ProducerWarmSeed, w.WarmPredictionCount, 1, 0, "provider_context_too_small", 0, 512); err != nil {
-			return nil, err
-		}
+		add(modelcall.ProducerWarmSeed, "warm_seed", false, w.WarmPredictionCount, 1, nil, "provider_context_too_small", 0, 512, 512, 128, "route_residual_capacity")
 	}
-	if err := add(modelcall.ProducerSessionTitle, 1, 0, 1, "", 0, 1024); err != nil {
-		return nil, err
-	}
+	add(modelcall.ProducerSessionTitle, "session_title", false, 1, 0, []int{1}, "", 0, 1024, 256, 64, "route_residual_capacity")
 	if w.ConcurrentUtilityVariant {
-		if err := add(modelcall.ProducerCurate, 1, 0, 1, "", 0, 1024); err != nil {
-			return nil, err
-		}
+		add(modelcall.ProducerCurate, "curate", false, 1, 0, []int{1}, "", 0, 1024, 512, 128, "route_residual_capacity")
 	}
 	if w.WorkerCount > 0 {
-		if err := add(modelcall.ProducerBriefingWorkerResult, w.WorkerCount, 0, 0, "", 0, 512); err != nil {
-			return nil, err
-		}
+		add(modelcall.ProducerBriefingWorkerResult, "worker_result", false, w.WorkerCount, 0, nil, "", 0, 512, 384, 128, "route_residual_capacity")
 	}
 	return out, nil
 }
