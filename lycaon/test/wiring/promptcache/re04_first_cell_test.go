@@ -320,7 +320,7 @@ func (c *re04ScreenedLoopbackClient) RegisterEager(t *testing.T, h *wiring.Harne
 	if policyStore := h.Sessions.Manager.Coordinator.Model.LLMService.Policy; policyStore != nil {
 		testutil.FailErr(t, "bind global model policy to loopback route", policyStore.PutGlobal(llm.ModelPolicy{
 			Coordinator: llm.ModelRef{ProviderID: provID, Model: modelID},
-			AgentPool: llm.AgentPoolPolicy{
+			AgentPool: llm.AgentPool{
 				Selection: llm.PoolSelectionFirst,
 				Models:    []llm.ModelRef{{ProviderID: provID, Model: modelID}},
 			},
@@ -1084,7 +1084,7 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 		t.Fatalf("reopened session ID = %q, want %q", reopened.ID, sessID)
 	}
 
-	_, err = h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Continue after service restart and confirm RestartAnchor.")
+	_, err := h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Continue after service restart and confirm RestartAnchor.")
 	testutil.FailErr(t, "submit post-restart prompt", err)
 
 	postSettled := false

@@ -991,7 +991,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 		t.Fatalf("reopened session ID = %q, want %q", reopened.ID, sessID)
 	}
 
-	_, err = h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Continue after restart at call 150, inspect modules 151..298, and recall RestartAnchor001.")
+	_, err := h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Continue after restart at call 150, inspect modules 151..298, and recall RestartAnchor001.")
 	testutil.FailErr(t, "submit boot 2 prompt", err)
 
 	msgs := waitForAssistantText(t, ctx, h2, sessID, "Post-restart 300-call session complete", 100*time.Second)
