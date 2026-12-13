@@ -38,14 +38,14 @@ type ApprovalPathSubject struct {
 type PathAccessPlanOption func(*pathAccessPlanConfig)
 
 type pathAccessPlanConfig struct {
-	decision        *gate.Decision
-	reuseCeiling    gate.Scope
-	hasReuseCeiling bool
-	tool            string
-	command         string
-	consequenceBand api.ConsequenceBand
-	consequenceCode api.ConsequenceCode
-	approvalRules   []ApprovalRuleMatch
+	decision          *gate.Decision
+	reuseCeiling      gate.Scope
+	hasReuseCeiling   bool
+	tool              string
+	command           string
+	consequenceBand   api.ConsequenceBand
+	consequenceCode   api.ConsequenceCode
+	approvalRules     []ApprovalRuleMatch
 	creations         map[string][]ApprovedWriteRootCreation
 	pathIdentities    map[string]map[string]string
 	identityInspector *pathIdentityInspector
