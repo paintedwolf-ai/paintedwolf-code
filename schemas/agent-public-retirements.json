@@ -255,15 +255,15 @@
     },
     "paintedwolf.batch_ready_ignoring_progress": {
       "version": 1,
-      "summary": "Host fact of type bool; replaced by shared assignment report eligibility gating."
+      "summary": "Open progress blocks idle-worker closeout through PROGRESS_OPEN_BEFORE_CLOSEOUT regardless of batch readiness."
     },
     "paintedwolf.synthesis_delay_count": {
       "version": 1,
-      "summary": "Host fact of type int; replaced by shared assignment report eligibility gating."
+      "summary": "Open progress blocks idle-worker closeout through PROGRESS_OPEN_BEFORE_CLOSEOUT regardless of prior synthesis delays; delay counting is retired."
     },
     "paintedwolf.turn_tools": {
       "version": 1,
-      "summary": "Host fact of type list<string>; removed unused host fact with no active anchor consumers."
+      "summary": "Host-cycle closeout checks apply through shared assignment report eligibility gating regardless of whether tools ran in the turn."
     }
   },
   "vocabularies": {
