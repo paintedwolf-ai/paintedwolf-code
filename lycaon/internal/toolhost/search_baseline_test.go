@@ -183,7 +183,7 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 	}
 }
 
-func verifyIS01LosslessRawCapture(t *testing.T, f *programtest.Fixture) {
+func verifyIS01LosslessRawCapture(t *testing.T, f *perfFixture) {
 	t.Helper()
 	t.Run("lossless-invalid-utf8-raw-capture", func(t *testing.T) {
 		rawFile := filepath.Join(f.Dir, "invalid_utf8.bin")
