@@ -430,7 +430,7 @@ func TestPublishLLMCallErrorPrefersCanceledContext(t *testing.T) {
 			select {
 			case ev := <-sub:
 				var got api.LLMCallEvent
-				if err := json.Unmarshal(ev.Payload, &got); err != nil {
+				if err := json.Unmarshal(ev.Data, &got); err != nil {
 					t.Fatalf("unmarshal: %v", err)
 				}
 				if got.TerminalCause != api.LLMCallTerminalCauseCanceled {
