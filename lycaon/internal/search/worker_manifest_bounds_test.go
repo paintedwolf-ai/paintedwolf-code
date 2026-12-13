@@ -22,7 +22,8 @@ func TestWorkerManifestRowsBounds(t *testing.T) {
 		t.Fatalf("grounded summary rows = %+v, want nil", rows)
 	}
 
-	// Negative: ungrounded summary with non-manifest text emits only the single fallback summary row (no spurious path rows).
+	// Negative: ungrounded summary with non-manifest text emits only the single
+	// fallback summary row (no spurious path rows).
 	empty := api.Message{
 		ID:            "m3",
 		Content:       "no manifest paths here",

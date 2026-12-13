@@ -103,7 +103,9 @@ func TestInvokeNativeArgumentMergeAndDisclosureBounds(t *testing.T) {
 			}, nil
 		},
 	}
-	observer := nativeStartFunc(func(context.Context, toolcontract.BoundOperation, string, toolcontract.ReviewedOperationInputs) error { return nil })
+	observer := nativeStartFunc(func(context.Context, toolcontract.BoundOperation, string, toolcontract.ReviewedOperationInputs) error {
+		return nil
+	})
 	if _, err := executor.InvokeNative(t.Context(), frame, surface, stageMemory(t, 64<<20), nativeProgressFixture{owner}, observer, badEffect, tc); err == nil {
 		t.Fatal("expected InvokeNative to reject disclosure with mismatched InvokeOwner attribution")
 	}
