@@ -168,13 +168,55 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(parentOpID string, ov *ov
 	return &overlayFile{adapter: a, node: ov, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
 }
 
+func snapshotAccessTime(snap DocumentSnapshot, fallback time.Time) time.Time {
+	if !snap.AccessTime.IsZero() {
+		return snap.AccessTime
+	}
+	if !snap.ModTime.IsZero() {
+		return snap.ModTime
+	}
+	return fallback
+}
+
+func newNodeFromSnapshot(snap DocumentSnapshot, kind nodeKind, fallbackTime time.Time, inode uint64) *overlayNode {
+	baseAt := snapshotAccessTime(snap, fallbackTime)
+	baseMt := snap.ModTime
+	if baseMt.IsZero() {
+		baseMt = baseAt
+	}
+	if inode == 0 {
+		inode = snap.Inode
+	}
+	return &overlayNode{
+		kind:       kind,
+		target:     snap.Target,
+		data:       append([]byte(nil), snap.Bytes...),
+		mode:       snap.Mode,
+		accessTime: baseAt,
+		modTime:    baseMt,
+		dev:        snap.Dev,
+		inode:      inode,
+		linkTarget: snap.LinkTarget,
+	}
+}
+
+func markKeyUnlinked(readObjects, overlay map[CanonicalKey]*overlayNode, k CanonicalKey) {
+	if ro, ok := readObjects[k]; ok {
+		ro.mu.Lock()
+		ro.unlinked = true
+		ro.mu.Unlock()
+		delete(readObjects, k)
+	}
+	if existing, ok := overlay[k]; ok && existing.kind != nodeTombstone {
+		existing.mu.Lock()
+		existing.unlinked = true
+		existing.mu.Unlock()
+	}
+}
+
 func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKey, snap DocumentSnapshot, req pythonruntime.OpenRequest, isWrite bool) (pythonruntime.GuestFile, pythonruntime.Errno) {
 	if req.Flags&(pythonruntime.OpenCreate|pythonruntime.OpenExclusive) == (pythonruntime.OpenCreate | pythonruntime.OpenExclusive) {
 		return nil, pythonruntime.ErrnoEEXIST
-	}
-	baseAt := snap.AccessTime
-	if baseAt.IsZero() {
-		baseAt = snap.ModTime
 	}
 	if snap.IsDir {
 		if isWrite {
@@ -186,15 +228,8 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 				return &overlayFile{adapter: a, node: existing, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
 			}
 		}
-		dirNode := &overlayNode{
-			kind:       nodeDir,
-			target:     snap.Target,
-			mode:       snap.Mode,
-			accessTime: baseAt,
-			modTime:    snap.ModTime,
-			dev:        snap.Dev,
-			inode:      snap.Inode,
-		}
+		dirNode := newNodeFromSnapshot(snap, nodeDir, time.Time{}, snap.Inode)
+		dirNode.data = nil
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
 			dirNode.openReadHandles = 1
 			a.readObjects[k] = dirNode
@@ -208,7 +243,6 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 	if req.Flags&pythonruntime.OpenRead != 0 || !isWrite {
 		readOpID = a.recordDocumentReadWitnessLocked(parentOpID, snap, req.OriginFrame)
 	}
-	data := append([]byte(nil), snap.Bytes...)
 	if !isWrite {
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
 			if existing, ok := a.readObjects[k]; ok && !existing.unlinked {
@@ -216,22 +250,14 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 				return &overlayFile{adapter: a, node: existing, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
 			}
 		}
-		roNode := &overlayNode{
-			kind:       nodeFile,
-			target:     snap.Target,
-			data:       data,
-			mode:       snap.Mode,
-			accessTime: baseAt,
-			modTime:    snap.ModTime,
-			dev:        snap.Dev,
-			inode:      snap.Inode,
-		}
+		roNode := newNodeFromSnapshot(snap, nodeFile, time.Time{}, snap.Inode)
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
 			roNode.openReadHandles = 1
 			a.readObjects[k] = roNode
 		}
 		return &overlayFile{adapter: a, node: roNode, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
 	}
+	data := append([]byte(nil), snap.Bytes...)
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
 		data = nil
 	}
@@ -251,21 +277,13 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 		}
 	}
 	if node == nil {
-		node = &overlayNode{
-			kind:             nodeFile,
-			target:           snap.Target,
-			data:             data,
-			mode:             snap.Mode,
-			accessTime:       baseAt,
-			modTime:          a.now().UTC(),
-			dev:              snap.Dev,
-			inode:            snap.Inode,
-			createdInOverlay: false,
-			contentModified:  req.Flags&pythonruntime.OpenTruncate != 0,
-			mutationSeq:      a.allocSeqLocked(),
-			parentOpID:       parentOpID,
-			writeOriginFrame: req.OriginFrame,
-		}
+		node = newNodeFromSnapshot(snap, nodeFile, time.Time{}, snap.Inode)
+		node.data = data
+		node.modTime = a.now().UTC()
+		node.contentModified = req.Flags&pythonruntime.OpenTruncate != 0
+		node.mutationSeq = a.allocSeqLocked()
+		node.parentOpID = parentOpID
+		node.writeOriginFrame = req.OriginFrame
 	}
 	a.overlay[k] = node
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
@@ -473,17 +491,7 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 		return pythonruntime.ErrnoSuccess
 	}
 	parentOpID := pythonruntime.ParentOperationID(ctx)
-	if ro, ok := a.readObjects[k]; ok {
-		ro.mu.Lock()
-		ro.unlinked = true
-		ro.mu.Unlock()
-		delete(a.readObjects, k)
-	}
-	if existing, ok := a.overlay[k]; ok && existing.kind != nodeTombstone {
-		existing.mu.Lock()
-		existing.unlinked = true
-		existing.mu.Unlock()
-	}
+	markKeyUnlinked(a.readObjects, a.overlay, k)
 	if a.existedInHostLocked(ctx, target) {
 		_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
 		a.overlay[k] = &overlayNode{
@@ -534,17 +542,7 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 		return pythonruntime.ErrnoSuccess
 	}
 	parentOpID := pythonruntime.ParentOperationID(ctx)
-	if ro, ok := a.readObjects[k]; ok {
-		ro.mu.Lock()
-		ro.unlinked = true
-		ro.mu.Unlock()
-		delete(a.readObjects, k)
-	}
-	if existing, ok := a.overlay[k]; ok && existing.kind != nodeTombstone {
-		existing.mu.Lock()
-		existing.unlinked = true
-		existing.mu.Unlock()
-	}
+	markKeyUnlinked(a.readObjects, a.overlay, k)
 	if a.existedInHostLocked(ctx, target) {
 		_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
 		a.overlay[k] = &overlayNode{
@@ -646,24 +644,9 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 				kind = nodeSymlink
 			}
 			orig := snap.Target
-			baseAt := snap.AccessTime
-			if baseAt.IsZero() {
-				baseAt = snap.ModTime
-			}
-			oldNode = &overlayNode{
-				kind:             kind,
-				target:           snap.Target,
-				data:             append([]byte(nil), snap.Bytes...),
-				mode:             snap.Mode,
-				accessTime:       baseAt,
-				modTime:          snap.ModTime,
-				dev:              snap.Dev,
-				inode:            snap.Inode,
-				linkTarget:       snap.LinkTarget,
-				createdInOverlay: false,
-				originTarget:     &orig,
-				parentOpID:       parentOpID,
-			}
+			oldNode = newNodeFromSnapshot(snap, kind, time.Time{}, snap.Inode)
+			oldNode.originTarget = &orig
+			oldNode.parentOpID = parentOpID
 		}
 	}
 	if oldKey == newKey {

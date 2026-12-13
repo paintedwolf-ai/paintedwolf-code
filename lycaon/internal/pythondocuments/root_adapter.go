@@ -152,36 +152,15 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 		} else if snap.IsSymlink {
 			kind = nodeSymlink
 		}
-		baseAt := snap.AccessTime
-		if baseAt.IsZero() {
-			baseAt = snap.ModTime
-		}
-		if baseAt.IsZero() {
-			baseAt = a.now().UTC()
-		}
-		baseMt := snap.ModTime
-		if baseMt.IsZero() {
-			baseMt = baseAt
-		}
-		ino := snap.Inode
-		if ino == 0 {
-			ino = a.allocInodeLocked()
-		}
 		if ro, hasRO := a.readObjects[k]; hasRO && !ro.unlinked {
 			delete(a.readObjects, k)
 			node = ro
 		} else {
-			node = &overlayNode{
-				kind:       kind,
-				target:     snap.Target,
-				data:       append([]byte(nil), snap.Bytes...),
-				mode:       snap.Mode,
-				accessTime: baseAt,
-				modTime:    baseMt,
-				dev:        snap.Dev,
-				inode:      ino,
-				linkTarget: snap.LinkTarget,
+			ino := snap.Inode
+			if ino == 0 {
+				ino = a.allocInodeLocked()
 			}
+			node = newNodeFromSnapshot(snap, kind, a.now().UTC(), ino)
 		}
 		a.overlay[k] = node
 	}
