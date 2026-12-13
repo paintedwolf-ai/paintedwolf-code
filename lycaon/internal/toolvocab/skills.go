@@ -222,6 +222,21 @@ func skillVocabularyProblems(c *Catalog, skill skills.Skill) []string {
 		texts = append(texts, string(body))
 	}
 	for _, text := range texts {
+		for _, span := range ExtractInlineBackticks(text) {
+			for _, seg := range SplitCommandChain(span.Span) {
+				word := FirstCommandWord(seg)
+				if word == "" {
+					continue
+				}
+				candidate := word
+				if strings.Contains(word, "-") {
+					candidate = strings.ReplaceAll(word, "-", "_")
+				}
+				if err := toolcontract.RetiredUse(fmt.Sprintf("skill %q body", skill.Name), candidate); err != nil {
+					problems = append(problems, err.Error())
+				}
+			}
+		}
 		for _, m := range profileHasIdentifier.FindAllStringSubmatch(text, -1) {
 			name := m[1]
 			if profileHasCapabilityAliases[name] || c.KnownName(name) {

@@ -72,6 +72,39 @@ func TestSkillProcedureRejectsRetiredOperationNames(t *testing.T) {
 			}
 		})
 	}
+	// Authored skill bodies using backticked retired forms (including flags and
+	// hyphenated spellings) are rejected by ValidateSkills, while ordinary prose
+	// mentioning words like "edit" or "replace lines" is not treated as a call.
+	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	testutil.FailErr(t, "build mutation effects", err)
+	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{
+		{ID: "mutating", Tools: map[string]bool{"command": true}, CommandEffects: mutation},
+	}, toolvocab.Provenance{})
+	testutil.FailErr(t, "build tool catalog", err)
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"edit_flag", "Run `edit --path a.go --old-string a --new-string b`."},
+		{"replace_lines_hyphen", "Run `replace-lines --path a.go --start 1 --end 2 --content x`."},
+		{"jq_edit_hyphen", "Run `jq-edit --path a.json --query '.a = 1'`."},
+		{"code_rewrite_hyphen", "Run `code-rewrite --path a.go --pattern a --rewrite b`."},
+		{"code_rewrite_underscore", "Run `code_rewrite` to transform code."},
+	} {
+		t.Run("retired_body/"+tc.name, func(t *testing.T) {
+			sk := skills.Skill{Name: "bad-" + tc.name, Body: tc.body}
+			if err := validateWith(t, catalog, "mutating", sk); err == nil {
+				t.Fatalf("ValidateSkills accepted retired executable form in body %q", tc.body)
+			}
+		})
+	}
+	proseOnly := skills.Skill{
+		Name: "prose-only",
+		Body: "Edit the file carefully, replace lines when needed, and verify with `sed -i 's/a/b/' FILE`.",
+	}
+	if err := validateWith(t, catalog, "mutating", proseOnly); err != nil {
+		t.Fatalf("ordinary prose was wrongly rejected as a retired invocation: %v", err)
+	}
 }
 
 func TestSkillToolsOfferedGatesStockSkillsByRenderedBody(t *testing.T) {

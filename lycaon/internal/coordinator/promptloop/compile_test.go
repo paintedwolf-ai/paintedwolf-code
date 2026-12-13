@@ -104,6 +104,41 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 	}
 }
 
+func TestAllCommandSurfacesPromoteJobControlsWithLiveResources(t *testing.T) {
+	catalog, err := surfacecatalog.Load()
+	testutil.FailErr(t, "load coordinator surfaces", err)
+	sess := &api.Session{ID: "s-res", WorkspacePath: "/tmp/repo"}
+	emptyLoop := NewPromptLoop(PromptLoopDeps{})
+	liveLoop := NewPromptLoop(PromptLoopDeps{
+		Context: ContextDeps{
+			LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
+				return toolcontract.ResourcePresence{CommandJobs: true}
+			},
+		},
+	})
+	for _, id := range catalog.SurfaceIDs() {
+		row, rowErr := catalog.Surface(id)
+		testutil.FailErr(t, "load surface "+id, rowErr)
+		if !slices.Contains(row.FloorTools(), "command") && !slices.Contains(row.LoadableTools(), "command") {
+			continue
+		}
+		basePlan, compileErr := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: id}, 1)
+		testutil.FailErr(t, "compile surface "+id, compileErr)
+		emptyPlan := emptyLoop.Context.compileRuntimeToolPlanForSurface(t.Context(), basePlan, id, api.CoordinatorRunContext{}, nil, nil, tools.MCPToolPlan{}, false, sess)
+		for _, name := range []string{"command_output", "command_stop"} {
+			if emptyPlan.Addressable(name) {
+				t.Errorf("surface %s offered %s without live/retained job: %v", id, name, emptyPlan.AddressableNames())
+			}
+		}
+		livePlan := liveLoop.Context.compileRuntimeToolPlanForSurface(t.Context(), basePlan, id, api.CoordinatorRunContext{}, nil, nil, tools.MCPToolPlan{}, false, sess)
+		for _, name := range []string{"command_output", "command_stop"} {
+			if !livePlan.Immediate(name) {
+				t.Errorf("surface %s failed to promote %s with live/retained job: %v", id, name, livePlan.ImmediateNames())
+			}
+		}
+	}
+}
+
 func TestCompiledRootlessSurfaceRejectsRuntimeOpenWorldTools(t *testing.T) {
 	plan := toolsurface.Compile([]string{"request_tools", "mcp_coropa_intel_search"}, []string{"write"})
 	plan = filterToolPlanForRootCount(plan, 0)
