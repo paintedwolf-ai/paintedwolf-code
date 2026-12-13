@@ -224,6 +224,7 @@ func buildReaderFacts(
 	}
 
 	offeredSet := toolNameSet(offered)
+	pub.allowOfferedTools(offeredSet)
 	command := commandEffectFlags(offeredSet["command"], effects)
 	reachHeld := readerProfileHeldSet(profile, offeredSet, effects, host.CommandExternalHidden)
 	rawCanRequest := requestableToolSet(offered, requestable)

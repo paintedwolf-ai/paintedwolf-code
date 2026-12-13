@@ -127,9 +127,6 @@ func publishProfileHasFamily(
 		if _, isScalar := declaredReaderFactScalars["profile_has_"+name]; isScalar {
 			continue
 		}
-		if !vocab.Tools[name] {
-			continue
-		}
 		offered := true
 		if !webSearch && (name == "fetch_url" || name == "web_search") {
 			offered = false
