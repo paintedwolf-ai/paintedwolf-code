@@ -849,12 +849,37 @@ func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testi
 	if _, leaked := storedFiles[".hidden/hid.go"]; leaked {
 		t.Fatalf("cold restricted command persisted .hidden/hid.go")
 	}
-	meta, err := loadDeclMeta(ctx, db)
-	testutil.FailErr(t, "loadDeclMeta", err)
+	meta, _, err := ensureDeclarationParserVersion(ctx, db, "test-v1")
+	testutil.FailErr(t, "ensureDeclarationParserVersion", err)
 	if meta.completeSnapshot {
 		t.Fatalf("cold restricted command must not certify complete_snapshot")
 	}
 	_ = db.Close()
+
+	// Denied subtree start and denied-path draft overlays must not leak diagnostics,
+	// invoke the extractor, or return rows.
+	recExt.reset()
+	deniedSubtreeRes, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID:     "p-auth",
+		Root:          root,
+		Scope:         restrictedScope,
+		SubtreePrefix: "secret",
+		Admits:        admits,
+		AdmitsDir:     admitsDir,
+		Drafts: DeclarationDraftOverlay{
+			"secret/cred.go": []byte("DECL function DraftSecretSym\n"),
+			"denied_file.go": []byte("DECL function DraftDeniedSym\n"),
+		},
+		Extractor: recExt,
+	})
+	testutil.FailErr(t, "denied subtree enumerate", err)
+	if len(deniedSubtreeRes.Rows) != 0 || len(deniedSubtreeRes.Errors) != 0 || deniedSubtreeRes.Incomplete {
+		t.Fatalf("denied subtree = rows=%+v errs=%+v incomplete=%v, want empty clean",
+			deniedSubtreeRes.Rows, deniedSubtreeRes.Errors, deniedSubtreeRes.Incomplete)
+	}
+	if len(recExt.snapshot()) != 0 {
+		t.Fatalf("denied subtree/drafts invoked extractor: %v", recExt.snapshot())
+	}
 
 	// 2. Warm the tree catalog and perform an independently authorized project-wide
 	// warm (broadScope, Admits=nil).
@@ -929,7 +954,7 @@ func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testi
 	// nor re-certify the broad snapshot; a subsequent broader lookup must see
 	// the updated declaration.
 	writeDeclFile(t, rootDir, "secret/cred.go", "DECL function SecretSymV2\n")
-	cat.Trees.NotifyDeclarationChange("p-auth", root.Path, []string{"secret/cred.go"})
+	store.markDirty([]string{"secret/cred.go"})
 
 	recExt.reset()
 	afterMutRestricted, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{

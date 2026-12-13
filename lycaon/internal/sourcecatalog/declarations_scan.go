@@ -967,9 +967,10 @@ func discoverDeclarationFilesFromIndex(ctx context.Context, reader *IndexReader,
 	return out, nil
 }
 
-// discoverDeclarationFilesFromRoot walks the held os.Root for the broadest
-// authoritative file population (HumanAudience, IncludeHidden=true), preserving
-// every directory/stat/permission error in coverage rather than dropping it.
+// discoverDeclarationFilesFromRoot walks the held os.Root within the caller's
+// admitted scope, ancestor, and file filters, skipping denied directories and
+// files before Lstat/Open while preserving admitted directory/stat/permission
+// errors in coverage rather than dropping them.
 func discoverDeclarationFilesFromRoot(
 	ctx context.Context,
 	osRoot *os.Root,
@@ -982,7 +983,8 @@ func discoverDeclarationFilesFromRoot(
 	startRel := "."
 	if subtree != "" && subtree != "." {
 		startRel = subtree
-		if !declarationAncestorsAdmitted(startRel, scope, policy, admitsDir) {
+		if !declarationCallerAdmitsDir(startRel, scope, policy, admitsDir) &&
+			!declarationCallerAdmitsFile(startRel, scope, policy, admits, admitsDir) {
 			return nil, nil, false, nil, nil
 		}
 	}
