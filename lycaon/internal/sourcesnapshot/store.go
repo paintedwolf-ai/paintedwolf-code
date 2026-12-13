@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/db"
@@ -53,6 +54,8 @@ type Store struct {
 	onCapture func(abs string)
 	// onSurvey reports roots walked in full.
 	onSurvey func(root string)
+	// settleRoot overrides repochange.SettleRootStatus in white-box tests.
+	settleRoot func(ctx context.Context, root string, maxWait time.Duration) repochange.SettleStatus
 
 	mu   sync.Mutex
 	jobs map[string]*buildJob

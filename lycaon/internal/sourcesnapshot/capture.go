@@ -24,8 +24,9 @@ const (
 )
 
 type rootCapture struct {
-	candidate *rootCandidate
-	plan      deltaPlan
+	candidate       *rootCandidate
+	plan            deltaPlan
+	confirmRequired bool
 }
 
 func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (Snapshot, uint64, bool, error) {
@@ -54,13 +55,18 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 	for _, root := range req.Roots {
 		rootReq := req
 		var plan deltaPlan
+		confirmRequired := false
 		// Content verification reads every file; incremental capture settles the watcher first.
 		if req.Verify == VerifyContent {
 			plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyExplicitVerifyContent}
 		} else if req.Unwatched {
 			plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyIncompleteWatcher}
 		} else {
-			switch repochange.SettleRootStatus(ctx, root.Path, deltaQuietWait) {
+			settle := s.settleRoot
+			if settle == nil {
+				settle = repochange.SettleRootStatus
+			}
+			switch settle(ctx, root.Path, deltaQuietWait) {
 			case repochange.SettleQuiet, repochange.SettleUnwatched:
 				plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
 			case repochange.SettleUnproven:
@@ -75,6 +81,14 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 					}
 					plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
 				}
+			case repochange.SettleBarrierTimedOut:
+				// The platform watcher daemon did not echo its sentinel before
+				// deltaQuietWait while in-process delivery is healthy: verify
+				// admitted content directly and confirm stability instead of
+				// trusting incremental deltas.
+				rootReq.Verify = VerifyContent
+				plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyIncompleteWatcher}
+				confirmRequired = true
 			default:
 				unsettledWait = true
 				plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
@@ -84,7 +98,7 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 		if err != nil {
 			return Snapshot{}, 0, false, err
 		}
-		captures = append(captures, rootCapture{candidate: candidate, plan: plan})
+		captures = append(captures, rootCapture{candidate: candidate, plan: plan, confirmRequired: confirmRequired})
 	}
 
 	stalled := 0
@@ -97,8 +111,8 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 			switch {
 			case c.unstableFiles():
 				moved = true
-			case req.Unwatched || !repochange.Coverage(root.Path).Complete:
-				// Incomplete watcher coverage requires a confirming survey.
+			case req.Unwatched || capture.confirmRequired || !repochange.Coverage(root.Path).Complete:
+				// Incomplete watcher coverage or a timed-out barrier requires a confirming survey.
 				if c.surveyed && !c.confirmed {
 					reads, err := s.confirm(ctx, req, c)
 					if err != nil {
@@ -148,7 +162,7 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 	for _, capture := range captures {
 		c := capture.candidate
 		unstable += len(c.unstable)
-		if len(c.unstable) > 0 || req.Unwatched || !repochange.Coverage(c.root.Path).Complete {
+		if len(c.unstable) > 0 || req.Unwatched || capture.confirmRequired || !repochange.Coverage(c.root.Path).Complete {
 			quality = CaptureObserved
 		}
 	}
@@ -401,7 +415,7 @@ func (s *Store) publishCandidates(ctx context.Context, req Request, captures []r
 		}
 		for i, capture := range captures {
 			c := capture.candidate
-			exact := quality == CaptureExact && repochange.Coverage(c.root.Path).Complete
+			exact := quality == CaptureExact && !capture.confirmRequired && repochange.Coverage(c.root.Path).Complete
 			if !exact {
 				allExact = false
 			}

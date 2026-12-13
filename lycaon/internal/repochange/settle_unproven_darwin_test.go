@@ -57,3 +57,17 @@ func TestFSEventsNoSentinelAndMultiPumpReportSettleUnproven(t *testing.T) {
 		}
 	})
 }
+
+func TestFSEventsCancelSentinelReportsPendingState(t *testing.T) {
+	w := &fseventsPlatformWatcher{
+		sentinels: map[string]chan struct{}{
+			"s-1": make(chan struct{}),
+		},
+	}
+	if !w.cancelSentinel("s-1") {
+		t.Fatal("cancelSentinel(pending) = false, want true")
+	}
+	if w.cancelSentinel("s-1") {
+		t.Fatal("cancelSentinel(already popped) = true, want false")
+	}
+}

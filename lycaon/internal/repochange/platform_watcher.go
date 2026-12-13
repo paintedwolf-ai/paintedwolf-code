@@ -39,6 +39,11 @@ const (
 	// SettleUnsettled means the barrier or expedited delivery wait timed out
 	// or was canceled before settling; authoritative callers must fail closed.
 	SettleUnsettled
+	// SettleBarrierTimedOut means the platform watcher daemon did not echo its
+	// sentinel before the settle deadline while the caller context remained
+	// live and in-process observer delivery was not blocked. Callers must not
+	// trust incremental deltas and should verify admitted content directly.
+	SettleBarrierTimedOut
 )
 
 // flushingPlatformWatcher is implemented by platform watchers that can flush

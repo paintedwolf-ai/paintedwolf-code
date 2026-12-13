@@ -245,4 +245,44 @@ func TestUnprovableAndUnsettledBarrierBehaviour(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("barrier timeout verifies content directly without trusting stale deltas", func(t *testing.T) {
+		store := openSnapshotStore(t)
+		root := t.TempDir()
+		writeSource(t, root, "a.go", "package a // v1\n")
+		coverRoot(t, root)
+
+		initial, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
+		testutil.FailErr(t, "initial Ensure", err)
+		if initial.Quality != CaptureExact {
+			t.Fatalf("initial quality = %q, want exact", initial.Quality)
+		}
+
+		// Hold debounce so the edit below is not delivered to deltaTracker while
+		// the platform watcher barrier reports a timeout.
+		restoreDebounce := repochange.UseDebounce(t.Context(), 10*time.Second)
+		t.Cleanup(restoreDebounce)
+		store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+			return repochange.SettleBarrierTimedOut
+		}
+
+		writeSource(t, root, "a.go", "package a // v2\n")
+		surveys := surveyCount(t, store)
+		snap, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
+		testutil.FailErr(t, "Ensure under barrier timeout", err)
+		if snap.Quality != CaptureExact {
+			t.Fatalf("quality = %q, want %q", snap.Quality, CaptureExact)
+		}
+		if snap.MerkleSHA256 == initial.MerkleSHA256 {
+			t.Fatal("barrier timeout reused stale snapshot instead of reading updated disk content")
+		}
+		if got := surveys(); got < 2 {
+			t.Fatalf("surveys = %d, want >= 2 (direct survey + confirming survey)", got)
+		}
+		got := snapshotContentHashes(t, store, snap)
+		want := diskContentHashes(t, root)
+		if got["a.go"] != want["a.go"] {
+			t.Fatalf("a.go hash = %q, want %q", got["a.go"], want["a.go"])
+		}
+	})
 }

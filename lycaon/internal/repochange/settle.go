@@ -49,7 +49,30 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 	w := r.byDir[key]
 	r.mu.Unlock()
 	if w != nil {
-		if status := w.flushStatus(settleCtx); status != SettleQuiet {
+		// Expedite a freshly bound watcher's opening resync before flushing so
+		// its event loop starts immediately instead of waiting on DefaultDebounce.
+		if w.isStarting() {
+			r.debounce.expedite(key)
+		}
+		switch status := w.flushStatus(settleCtx); status {
+		case SettleQuiet:
+		case SettleBarrierTimedOut:
+			if ctx.Err() != nil {
+				return SettleUnsettled
+			}
+			if pending := r.debounce.expedite(key); len(pending) > 0 {
+				drainCtx, drainCancel := context.WithTimeout(ctx, DefaultDebounce)
+				defer drainCancel()
+				for _, done := range pending {
+					select {
+					case <-done:
+					case <-drainCtx.Done():
+						return SettleUnsettled
+					}
+				}
+			}
+			return SettleBarrierTimedOut
+		default:
 			return status
 		}
 	}

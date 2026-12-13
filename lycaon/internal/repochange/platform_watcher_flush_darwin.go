@@ -92,15 +92,19 @@ func (w *fseventsPlatformWatcher) flushViaSentinel(ctx context.Context, sp fseve
 		w.cancelSentinel(token)
 		return SettleUnsettled
 	case <-ctx.Done():
-		w.cancelSentinel(token)
+		if w.cancelSentinel(token) {
+			return SettleBarrierTimedOut
+		}
 		return SettleUnsettled
 	}
 }
 
-func (w *fseventsPlatformWatcher) cancelSentinel(token string) {
+func (w *fseventsPlatformWatcher) cancelSentinel(token string) bool {
 	w.mu.Lock()
+	_, pending := w.sentinels[token]
 	delete(w.sentinels, token)
 	w.mu.Unlock()
+	return pending
 }
 
 func (w *fseventsPlatformWatcher) drainStream(stream *fsevents.EventStream) bool {
