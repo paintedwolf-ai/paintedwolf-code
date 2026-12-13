@@ -299,8 +299,6 @@ func buildReaderFacts(
 		ProfileHasPageControls:        hasToolFamily(offeredSet, "page"),
 		ProfileHasRetrieval:           profileHasRetrievalTool(offeredSet),
 		ProfileHasScanDrilldown:       profileHasScanDrilldownTools(offeredSet),
-		ProfileHasSummarize:           offeredSet["summarize"] || toolcontract.CommandLanguageReachable("summarize", reachHeld),
-		ProfileHasSurveyRepo:          offeredSet["survey_repo"] || toolcontract.CommandLanguageReachable("repo-map", reachHeld),
 		ProfileHasTerminalCapture:     command.externalExec,
 		ProfileCanParkCommand:         toolschema.SchemaAcceptsField(effectiveSchemas["command"], "until_complete"),
 		ProfileHasWriteTools:          len(writeTools) > 0 || command.mutation,

@@ -100,7 +100,7 @@ Health reports product, store, and schema revisions as distinct facts. Product S
 
 Prefer additive fields. A breaking shape needs an explicit discriminator: advance `overlay_format` in `overlay.yaml`, the desired-state format or the lock format rather than guessing from keys. Retain a bounded older reader only where the format contract requires one. Documents with their own version (such as `ignores.yaml` and `source-scope.yaml`) follow the same rule, and an unknown shape is refused without modification.
 
-Project overlays never hold device credentials or grants. `model-policy.yaml` names two artifacts: the device file is `device-config`, and `{project}/.paintedwolf/model-policy.yaml` is `user-repo` content under the primary root's `overlay_format`. Formats are in [project overlay](project-overlay.md).
+Project overlays never hold device credentials or grants. `model-policy.yaml` names two artifacts: the device file is `device-config`, and `{project}/.paintedwolf/model-policy.yaml` is `user-repo` content under the primary root's `overlay_format`. Formats are in [project overlay](project-overlay.md). Legacy `.paintedwolf/survey/` project survey bundles left from earlier releases are ignored without error once `survey_repo` is retired.
 
 ## Automated release compatibility
 
@@ -120,7 +120,7 @@ changing a pack version, while a version bump alone does not prove compatibility
 
 ## Prompt overrides
 
-Project and site prompt overrides persist independently of the bundled templates, so changing prompt composition must consider their include paths, slots and template variables. A missing dependency fails rendering; the host never silently omits it. The author-facing rules are on the website's prompts SDK page.
+Project and site prompt overrides persist independently of the bundled templates, so changing prompt composition must consider their include paths, slots and template variables. A missing dependency fails rendering; the host never silently omits it. Removed reader template variables (including `profile_has_summarize` and `profile_has_survey_repo`) follow the undeclared reader-fact treatment: an override that still reads them renders with those variables `false` and logs a load note naming the template and variable (`prompts: unknown reader fact <var> in <ref>`). The author-facing rules are on the website's prompts SDK page.
 
 ### Writer and reader qualification
 

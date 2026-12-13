@@ -11,8 +11,17 @@ type CommandResultProvenance struct {
 	program    api.CommandProgramReceipt
 }
 
+// historicalCommandFormTools records retired command-backed tools so persisted
+// receipts remain readable after their active command-form dispositions are
+// removed.
+var historicalCommandFormTools = map[string]bool{
+	"summarize":    true,
+	"survey_repo":  true,
+	"code_rewrite": true,
+}
+
 func commandResultTool(tool string) bool {
-	return tool == "command" || toolcontract.CommandFormTool(tool)
+	return tool == "command" || toolcontract.CommandFormTool(tool) || historicalCommandFormTools[tool]
 }
 
 func commandReceiptBound(result *api.ToolResult) bool {
@@ -20,7 +29,7 @@ func commandReceiptBound(result *api.ToolResult) bool {
 		return false
 	}
 	p, inv := result.CommandProgram, result.Invocation
-	return p.ID != "" && inv.ID != "" && p.ParentReceiptID == inv.ID && commandResultTool(inv.Tool) && inv.ToolCallID != "" && inv.ToolCallID == result.ToolCallID && (inv.Invoked || (p.State == "rejected" && inv.Status == api.InvocationStatusRejected))
+	return p.ID != "" && inv.ID != "" && p.ParentReceiptID == inv.ID && inv.Tool == result.Tool && inv.ToolCallID != "" && inv.ToolCallID == result.ToolCallID && (inv.Invoked || (p.State == "rejected" && inv.Status == api.InvocationStatusRejected))
 }
 
 func CommandProvenance(result *api.ToolResult) *CommandResultProvenance {
@@ -46,7 +55,7 @@ func CommandProvenance(result *api.ToolResult) *CommandResultProvenance {
 
 // Restore keeps compaction measurement and provider projection on the same facts.
 func (p *CommandResultProvenance) Restore(result *api.ToolResult) {
-	if p == nil || p.program.ID == "" || result == nil || result.Tool != "command" || result.ToolCallID != p.invocation.ToolCallID {
+	if p == nil || p.program.ID == "" || result == nil || !commandResultTool(result.Tool) || result.Tool != p.invocation.Tool || result.ToolCallID != p.invocation.ToolCallID {
 		return
 	}
 	invocation, program := p.invocation, p.program
