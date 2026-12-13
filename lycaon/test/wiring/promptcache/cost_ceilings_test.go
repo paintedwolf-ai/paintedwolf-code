@@ -1,6 +1,7 @@
 package promptcache
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1346,447 +1347,7 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 	})
 
 	t.Run("real_grouped_sends_with_failure_retry_and_refresh_parity", func(t *testing.T) {
-		const (
-			routeID       = "pc10-grouped-claude-route"
-			modelID       = "claude-sonnet-4-6"
-			outputPerCall = 24
-			toolUseID     = "toolu_grouped_cmd_1"
-		)
-		t0 := time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC)
-		clk := promptcachesim.NewFakeClock(t0)
-		sim := promptcachesim.NewSimulator(clk)
-		counter := promptcachesim.NewFixtureCounter("pc10-grouped", func(s string) int { return max(1, len(s)/4) })
-		claudePolicy := providerprofile.PromptCachePolicy{
-			Profile: "anthropic",
-			Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-			Lifetime: providerprofile.PromptCacheLifetime{
-				Standing: providerprofile.CacheDuration(time.Hour),
-				History:  providerprofile.CacheDuration(5 * time.Minute),
-			},
-		}
-		claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, modelID)
-
-		type observedGroupedCall struct {
-			rawCallID    string
-			producer     modelcall.SessionProducerKind
-			bins         promptcachesim.BillingBins
-			outputTokens int
-		}
-
-		var (
-			mu             sync.Mutex
-			coordAttempts  int
-			failedAttempts atomic.Int32
-			observedCalls  []observedGroupedCall
-		)
-
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			raw, _ := io.ReadAll(r.Body)
-			callID, prod, stepIdx, gotRoute := extractRequestCorrelation(r)
-
-			mu.Lock()
-			attemptN := 0
-			if prod == modelcall.ProducerCoordinator {
-				coordAttempts++
-				attemptN = coordAttempts
-			}
-			mu.Unlock()
-
-			// Inject a real transient HTTP 429 failure on the first attempt of
-			// coordinator call 2 so anthropic.Provider exercises its retry path.
-			if prod == modelcall.ProducerCoordinator && attemptN == 2 {
-				failedAttempts.Add(1)
-				w.Header().Set("Retry-After", "0")
-				w.WriteHeader(http.StatusTooManyRequests)
-				_, _ = w.Write([]byte(`{"type":"error","error":{"type":"rate_limit_error","message":"transient 429"}}`))
-				return
-			}
-
-			var (
-				res  *promptcachesim.SimResult
-				sErr error
-			)
-			isRefresh := prod == modelcall.ProducerRefresh
-			if isRefresh {
-				parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
-				if pErr != nil {
-					http.Error(w, pErr.Error(), http.StatusBadRequest)
-					return
-				}
-				res, sErr = sim.Simulate(promptcachesim.SimRequest{
-					Namespace: promptcachesim.Namespace{RouteID: gotRoute, Model: parsed.Model},
-					Profile:   claudeProf,
-					Counter:   counter,
-					Parsed:    parsed,
-					IsRefresh: true,
-				})
-			} else {
-				res, sErr = simulateAnthropicWireStrict(
-					sim, raw, claudeProf, counter,
-					promptcachesim.ParseOptions{HasVolatileTail: true},
-					gotRoute, routeID, modelID,
-				)
-			}
-			if sErr != nil {
-				http.Error(w, sErr.Error(), http.StatusBadRequest)
-				return
-			}
-
-			_, rawCallID, hasSep := strings.Cut(callID, ":")
-			if !hasSep {
-				rawCallID = callID
-			}
-			outToks := outputPerCall
-			var content []map[string]any
-			stopReason := "end_turn"
-			switch {
-			case isRefresh:
-				outToks = 0
-				content = nil
-			case prod == modelcall.ProducerCoordinator && attemptN == 1:
-				stopReason = "tool_use"
-				content = []map[string]any{{
-					"type":  "tool_use",
-					"id":    toolUseID,
-					"name":  "command",
-					"input": map[string]any{"command": "cat sample.go"},
-				}}
-			case prod == modelcall.ProducerCoordinator:
-				content = []map[string]any{{"type": "text", "text": "GROUPED_PARITY_DONE"}}
-			default:
-				content = []map[string]any{{"type": "text", "text": "Grouped Session"}}
-			}
-
-			mu.Lock()
-			observedCalls = append(observedCalls, observedGroupedCall{
-				rawCallID:    rawCallID,
-				producer:     prod,
-				bins:         res.Bins,
-				outputTokens: outToks,
-			})
-			mu.Unlock()
-			clk.Advance(2 * time.Second)
-
-			w.Header().Set("content-type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":          fmt.Sprintf("msg_grouped_%d", stepIdx),
-				"type":        "message",
-				"role":        "assistant",
-				"model":       modelID,
-				"content":     content,
-				"stop_reason": stopReason,
-				"usage": map[string]any{
-					"input_tokens":                res.Bins.Uncached,
-					"output_tokens":               outToks,
-					"cache_read_input_tokens":     res.Bins.Read,
-					"cache_creation_input_tokens": res.Bins.TotalWrites(),
-					"cache_creation": map[string]any{
-						"ephemeral_5m_input_tokens": res.Bins.WriteByTTL[5*time.Minute],
-						"ephemeral_1h_input_tokens": res.Bins.WriteByTTL[time.Hour],
-					},
-				},
-			})
-		}))
-		defer srv.Close()
-
-		hostDir := t.TempDir()
-		wiring.CleanupBundledRuntime(t, filepath.Join(hostDir, "config"))
-		cacheDir := enginepaths.PricingCacheRootUnder(hostDir)
-		testutil.FailErr(t, "mkdir pricing cache", os.MkdirAll(cacheDir, 0o750))
-		nowUTC := time.Now().UTC()
-		diffRatePayload := map[string]any{
-			"input_per_1k":          0.003,
-			"output_per_1k":         0.015,
-			"cache_read_per_1k":     0.0003,
-			"cache_write_per_1k":    0.00375,
-			"cache_write_1h_per_1k": 0.006,
-			"currency":              "USD",
-		}
-		cacheBytes, err := json.Marshal(map[string]any{
-			"format":              2,
-			"source_id":           "litellm",
-			"fetched_at":          nowUTC.Format(time.RFC3339Nano),
-			"source_last_updated": nowUTC.Format(time.RFC3339Nano),
-			"status":              "ok",
-			"rates": []map[string]any{
-				{"kind": "anthropic", "model_id": modelID, "rate": diffRatePayload},
-				{"kind": routeID, "model_id": modelID, "rate": diffRatePayload},
-			},
-		})
-		testutil.FailErr(t, "marshal offline litellm cache", err)
-		testutil.FailErr(t, "write offline litellm cache", os.WriteFile(filepath.Join(cacheDir, "litellm.json"), cacheBytes, 0o600))
-
-		configDir := filepath.Join(hostDir, "config")
-		testutil.FailErr(t, "mkdir pricing config dir", os.MkdirAll(configDir, 0o750))
-		pricingYAML := "cost_tracking_enabled: true\nsources:\n  - id: litellm\n    enabled: true\n  - id: models-dev\n    enabled: false\n  - id: ai-pricing-fyi\n    enabled: false\n"
-		testutil.FailErr(t, "write offline pricing.yaml", os.WriteFile(filepath.Join(configDir, "pricing.yaml"), []byte(pricingYAML), 0o600))
-
-		t.Setenv("LYCAON_LLM_MOCK", "1")
-		h := wiring.BuildForTestAt(t, hostDir, wiring.WithProductionCostPricer(), wiring.WithModelFeedFixture())
-		t.Setenv("LYCAON_LLM_MOCK", "0")
-
-		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
-		defer cancel()
-
-		patchBody := `{"cost_tracking_enabled":true,"sources":[{"id":"litellm","enabled":true},{"id":"models-dev","enabled":false},{"id":"ai-pricing-fyi","enabled":false}]}`
-		patchReq := httptest.NewRequestWithContext(ctx, http.MethodPatch, "/v1/settings/pricing", strings.NewReader(patchBody))
-		patchReq.Header.Set("Authorization", "Bearer "+h.APIToken)
-		patchReq.Header.Set("Content-Type", "application/json")
-		patchW := httptest.NewRecorder()
-		h.Server.ServeHTTP(patchW, patchReq)
-		if patchW.Code != http.StatusOK {
-			t.Fatalf("PATCH pricing status=%d body=%s", patchW.Code, patchW.Body.String())
-		}
-
-		llmSvc := h.Sessions.Manager.Coordinator.Model.LLMService
-		tracker := h.Sessions.Manager.Coordinator.Model.Cost
-		ledger, ok := tracker.(cost.CallLedger)
-		if !ok {
-			t.Fatalf("production Cost tracker %T does not implement cost.CallLedger", tracker)
-		}
-
-		var projectIDMu sync.Mutex
-		var activeProjectID string
-		mgr := llmSvc.AttachCacheRefresh(ctx, llm.CacheRefreshWiringConfig{
-			Clock:           clk,
-			TickCh:          make(chan time.Time),
-			HandoffTTL:      cacherefresh.DefaultHandoffTTL,
-			Horizon:         cacherefresh.DefaultRefreshHorizon,
-			LeadTime:        cacherefresh.DefaultRefreshLeadTime,
-			Ledger:          ledger,
-			Tracker:         tracker,
-			SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
-			ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
-			CurrentScope: func(sessionID, agentID string) cacherefresh.ScopeFingerprint {
-				scope := llmSvc.LiveScope(sessionID, agentID)
-				if scope.ProviderID == "" || scope.Model == "" {
-					return cacherefresh.ScopeFingerprint{}
-				}
-				projectIDMu.Lock()
-				scope.ProjectID = activeProjectID
-				projectIDMu.Unlock()
-				return scope
-			},
-			RatesFor: func(providerID, model string) cacherefresh.RateSpec {
-				est, eErr := tracker.Estimate(context.Background(), providerID, model, cost.TokenUsage{PromptTokens: 1})
-				if eErr != nil || est.RateSnapshot == nil {
-					return cacherefresh.RateSpec{}
-				}
-				r := est.RateSnapshot
-				if r.InputPer1K == nil || r.CacheReadPer1K == nil || r.CacheWritePer1K == nil || r.CacheWrite1HPer1K == nil {
-					return cacherefresh.RateSpec{}
-				}
-				rateCopy := *r
-				return cacherefresh.RateSpec{
-					Known:                    true,
-					BaseInputNanoPerToken:    int64(math.Round(*r.InputPer1K * 1e6)),
-					CacheReadNanoPerToken:    int64(math.Round(*r.CacheReadPer1K * 1e6)),
-					CacheWrite5MNanoPerToken: int64(math.Round(*r.CacheWritePer1K * 1e6)),
-					CacheWrite1HNanoPerToken: int64(math.Round(*r.CacheWrite1HPer1K * 1e6)),
-					RateSnapshot:             &rateCopy,
-					PricingSource:            est.PricingSource,
-					PricedAsOf:               est.PricedAsOf,
-				}
-			},
-		})
-		if h.Sessions.Manager.Coordinator.CoordinatorLoop() != nil {
-			h.Sessions.Manager.Coordinator.CoordinatorLoop().SetCacheRefresh(mgr)
-		}
-
-		requiresKey := true
-		modelEntries := []modelinfo.Entry{{ID: modelID, ContextLength: 131072, ReasoningEffort: "off"}}
-		testutil.FailErr(t, "persist grouped provider in catalog", llmSvc.PutProvider(ctx, llm.ProviderEntry{
-			ID:             routeID,
-			Kind:           "anthropic",
-			BaseURL:        srv.URL,
-			RequiresAPIKey: &requiresKey,
-			Models:         modelEntries,
-		}))
-		testutil.FailErr(t, "persist grouped provider credential", llmSvc.SetProviderCredential(ctx, routeID, "fixture-key"))
-
-		rawProv := anthropic.New(routeID, srv.URL, "fixture-key", modelEntries).
-			WithPromptCache(claudePolicy).
-			WithHTTPRetry(providerretry.ProviderHTTPRetry{
-				MaxRetries:   1,
-				InitialDelay: time.Millisecond,
-				MaxDelay:     5 * time.Millisecond,
-				Statuses:     []int{http.StatusTooManyRequests},
-				WaitHeaders:  []string{"retry-after"},
-			}).
-			WithHTTPClient(&http.Client{Transport: &correlationRoundTripper{base: http.DefaultTransport}})
-		t.Cleanup(rawProv.CloseIdleConnections)
-		regProv := &pc10CorrelatingAnthropicProvider{
-			Provider: rawProv,
-			routeID:  routeID,
-			modelID:  modelID,
-			bootID:   "pc10-grouped-boot1",
-		}
-		testutil.FailErr(t, "register grouped anthropic provider", llmSvc.Registry.Register(regProv))
-		testutil.FailErr(t, "bind global model policy to grouped route", llmSvc.Policy.PutGlobal(llm.ModelPolicy{
-			Coordinator: llm.ModelRef{ProviderID: routeID, Model: modelID},
-			Lite:        llm.ModelRef{ProviderID: routeID, Model: modelID},
-		}))
-
-		workspaceDir := t.TempDir()
-		testutil.FailErr(t, "write sample.go", os.WriteFile(filepath.Join(workspaceDir, "sample.go"), []byte("package sample\n\nfunc Anchor() string { return \"ok\" }\n"), 0o600))
-
-		askMode := api.SessionModeAsk
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{
-			Mode:       &askMode,
-			ProviderID: routeID,
-			Model:      modelID,
-		}, workspaceDir)
-		testutil.FailErr(t, "create grouped ask session", err)
-		projectIDMu.Lock()
-		activeProjectID = sess.ProjectID
-		projectIDMu.Unlock()
-
-		priorBody := strings.Repeat("canonical prior context segment ", 200)
-		testutil.FailErr(t, "seed prior history", h.Store.Transcript.AppendMessages(ctx, sess.ID,
-			api.Message{ID: "grouped-prior-1", Role: api.MessageRoleUser, Content: priorBody},
-			api.Message{ID: "grouped-prior-2", Role: api.MessageRoleAssistant, Content: priorBody},
-		))
-
-		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect sample.go with command.")
-		testutil.FailErr(t, "submit grouped prompt", err)
-
-		settled := false
-		deadline := time.Now().Add(20 * time.Second)
-		for time.Now().Before(deadline) {
-			msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
-			testutil.FailErr(t, "get transcript", lErr)
-			for _, m := range msgs {
-				if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "GROUPED_PARITY_DONE") {
-					settled = true
-					break
-				}
-			}
-			if settled {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-		if !settled {
-			t.Fatal("grouped parity workload did not settle after 429 retry")
-		}
-		if failedAttempts.Load() != 1 {
-			t.Fatalf("expected exactly 1 failed HTTP 429 attempt before retry, got %d", failedAttempts.Load())
-		}
-
-		// Exercise a real PC12 cacherefresh send in the same grouped session.
-		coordAgentID := regProv.lastCoordAgentID()
-		if !llmSvc.CacheRefresh.TransferToPark(cacherefresh.Lease{
-			SessionID: sess.ID,
-			AgentID:   coordAgentID,
-			LeaseID:   "pc10-grouped-park-1",
-			Category:  cacherefresh.WaitCategoryCommand,
-		}) {
-			t.Fatalf("TransferToPark failed for (session=%s agent=%s)", sess.ID, coordAgentID)
-		}
-		clk.Advance(4*time.Minute + 35*time.Second)
-		refreshOut := llmSvc.CacheRefresh.Step(ctx, sess.ID, coordAgentID)
-		if !refreshOut.Attempted || !refreshOut.Succeeded || refreshOut.CallID == "" {
-			t.Fatalf("expected real PC12 refresh to succeed, got %+v", refreshOut)
-		}
-
-		sqlDB, err := db.Open(filepath.Join(hostDir, "wiring-test.db"))
-		testutil.FailErr(t, "open wiring-test.db", err)
-		t.Cleanup(func() { _ = sqlDB.Close() })
-
-		type ledgerRowWithScope struct {
-			receipt   LedgerCallReceipt
-			sessionID string
-		}
-		queryLedgerByID := func() map[string]ledgerRowWithScope {
-			rows, qErr := sqlDB.QueryContext(ctx, `
-				SELECT id, COALESCE(session_id, ''), caller, status, prompt_tokens, completion_tokens, cache_read_tokens,
-				       cache_write_tokens, cache_write_1h_tokens, COALESCE(estimated_nano_usd, 0),
-				       unpriced, rate_snapshot
-				FROM llm_calls
-				WHERE project_id = ?
-			`, sess.ProjectID)
-			testutil.FailErr(t, "query llm_calls", qErr)
-			defer rows.Close()
-			out := make(map[string]ledgerRowWithScope)
-			for rows.Next() {
-				var r LedgerCallReceipt
-				var sid string
-				testutil.FailErr(t, "scan llm_calls row", rows.Scan(
-					&r.ID, &sid, &r.Caller, &r.Status, &r.PromptTokens, &r.CompletionTokens,
-					&r.CacheReadTokens, &r.CacheWriteTokens, &r.CacheWrite1HTokens,
-					&r.EstimatedNanoUSD, &r.Unpriced, &r.RateSnapshotJSON,
-				))
-				out[r.ID] = ledgerRowWithScope{receipt: r, sessionID: sid}
-			}
-			testutil.FailErr(t, "iterate llm_calls", rows.Err())
-			return out
-		}
-
-		var ledgerByID map[string]ledgerRowWithScope
-		var snap []observedGroupedCall
-		settleDeadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(settleDeadline) {
-			mu.Lock()
-			snap = append([]observedGroupedCall(nil), observedCalls...)
-			mu.Unlock()
-			ledgerByID = queryLedgerByID()
-			allSettled := len(snap) >= 3
-			for _, c := range snap {
-				entry, exists := ledgerByID[c.rawCallID]
-				if !exists || entry.receipt.Status != "reported" {
-					allSettled = false
-					break
-				}
-			}
-			if allSettled {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-
-		diffTariff, err := ParseIndependentTariffRates("0.003", "0.00375", "0.006", "0.0003", "0.015")
-		testutil.FailErr(t, "parse differentiated tariff", err)
-
-		var expectedSessionNano, expectedProjectNano, expectedRefreshNano int64
-		var sawRefresh bool
-		for _, c := range snap {
-			entry, exists := ledgerByID[c.rawCallID]
-			if !exists {
-				t.Fatalf("captured grouped call %s (%s) missing from llm_calls ledger", c.rawCallID, c.producer)
-			}
-			row := entry.receipt
-			testutil.FailErr(t, "grouped ledger parity for "+c.rawCallID, VerifyLedgerRowParity(row, c.bins, c.outputTokens, diffTariff))
-			wantNano, rErr := IndependentReferenceChargeNanoUSD(c.bins, c.outputTokens, diffTariff)
-			testutil.FailErr(t, "independent charge for "+c.rawCallID, rErr)
-			expectedProjectNano += wantNano
-			if entry.sessionID == sess.ID {
-				expectedSessionNano += wantNano
-			}
-			if c.producer == modelcall.ProducerRefresh {
-				sawRefresh = true
-				expectedRefreshNano += wantNano
-				if row.Caller != string(cost.CallerCacheRefresh) || c.outputTokens != 0 || c.bins.Read <= 0 {
-					t.Fatalf("refresh call %s unexpected shape: caller=%s out=%d bins=%+v", c.rawCallID, row.Caller, c.outputTokens, c.bins)
-				}
-			}
-		}
-		if !sawRefresh || expectedRefreshNano <= 0 {
-			t.Fatalf("expected settled real PC12 refresh call in grouped ledger, sawRefresh=%v nano=%d", sawRefresh, expectedRefreshNano)
-		}
-
-		sessSummary, err := tracker.Summary(ctx, api.CostScopeSession, sess.ID, "")
-		testutil.FailErr(t, "grouped session CostSummary", err)
-		if sessSummary.EstimateCoverage != api.CostEstimateComplete || sessSummary.EstimatedNanoUsd != expectedSessionNano {
-			t.Fatalf("grouped session CostSummary = (coverage=%s nano=%d) want (complete, %d)", sessSummary.EstimateCoverage, sessSummary.EstimatedNanoUsd, expectedSessionNano)
-		}
-		if sessSummary.CacheRefresh == nil || sessSummary.CacheRefresh.EstimatedNanoUsd != expectedRefreshNano {
-			t.Fatalf("grouped session CacheRefresh breakdown = %+v want %d nanoUSD", sessSummary.CacheRefresh, expectedRefreshNano)
-		}
-		projSummary, err := tracker.Summary(ctx, api.CostScopeProject, "", sess.ProjectID)
-		testutil.FailErr(t, "grouped project CostSummary", err)
-		if projSummary.EstimateCoverage != api.CostEstimateComplete || projSummary.EstimatedNanoUsd != expectedProjectNano {
-			t.Fatalf("grouped project CostSummary = (coverage=%s nano=%d) want (complete, %d)", projSummary.EstimateCoverage, projSummary.EstimatedNanoUsd, expectedProjectNano)
-		}
+		runRealGroupedFailureRetryRefreshParity(t)
 	})
 
 	t.Run("negative_control_unpriced_tracking_off", func(t *testing.T) {
@@ -1967,4 +1528,715 @@ func (p *pc10CorrelatingAnthropicProvider) Stream(ctx context.Context, req model
 	ch <- modelcall.StreamChunk{Content: comp.Content, ToolCalls: comp.ToolCalls, Usage: comp.Usage, Done: true}
 	close(ch)
 	return ch, nil
+}
+
+// AttemptUsageClass classifies each physical HTTP attempt's billing certainty.
+type AttemptUsageClass string
+
+const (
+	AttemptUsageKnownBilled             AttemptUsageClass = "known_billed_usage"
+	AttemptUsageKnownRejectedNoBillable AttemptUsageClass = "known_rejected_no_billable_usage"
+	AttemptUsageUncertainMissing        AttemptUsageClass = "uncertain_missing_usage"
+)
+
+type observedGroupedAttempt struct {
+	rawCallID     string
+	logicalCallID string
+	stepIndex     int
+	attemptIndex  int
+	producer      modelcall.SessionProducerKind
+	routeID       string
+	httpStatus    int
+	rawBody       []byte
+	messageCount  int
+	usageClass    AttemptUsageClass
+	bins          promptcachesim.BillingBins
+	outputTokens  int
+}
+
+type groupedLedgerRow struct {
+	receipt   LedgerCallReceipt
+	sessionID string
+}
+
+type groupedAccountingSummary struct {
+	TotalPhysicalAttempts int
+	PaidBilledAttempts    int
+	KnownRejectedAttempts int
+	RetryAttemptCount     int
+	ExpectedSessionNano   int64
+	ExpectedProjectNano   int64
+	ExpectedRefreshNano   int64
+	SawRefresh            bool
+}
+
+func canonicalAnthropicWireJSON(raw []byte) ([]byte, int, error) {
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, 0, fmt.Errorf("unmarshal anthropic wire body: %w", err)
+	}
+	msgCount := 0
+	if msgs, ok := payload["messages"].([]any); ok {
+		msgCount = len(msgs)
+	}
+	canon, err := json.Marshal(payload)
+	if err != nil {
+		return nil, 0, fmt.Errorf("marshal canonical anthropic wire body: %w", err)
+	}
+	return canon, msgCount, nil
+}
+
+func verifyGroupedRetryWireEquivalence(logicalID string, group []observedGroupedAttempt) error {
+	if len(group) < 2 {
+		return nil
+	}
+	byAttempt := make(map[int]observedGroupedAttempt, len(group))
+	for _, a := range group {
+		byAttempt[a.attemptIndex] = a
+	}
+	first, ok := byAttempt[1]
+	if !ok {
+		return fmt.Errorf("logical call %s missing attempt 1 (dropped failed attempt)", logicalID)
+	}
+	firstCanon, _, err := canonicalAnthropicWireJSON(first.rawBody)
+	if err != nil {
+		return fmt.Errorf("logical call %s attempt 1 wire canonicalize: %w", logicalID, err)
+	}
+	for idx := 2; idx <= len(group); idx++ {
+		cur, exists := byAttempt[idx]
+		if !exists {
+			return fmt.Errorf("logical call %s missing contiguous attempt %d", logicalID, idx)
+		}
+		if cur.rawCallID != first.rawCallID || cur.stepIndex != first.stepIndex ||
+			cur.producer != first.producer || cur.routeID != first.routeID ||
+			cur.messageCount != first.messageCount {
+			return fmt.Errorf("logical call %s attempt %d binding mismatch vs attempt 1", logicalID, idx)
+		}
+		curCanon, _, err := canonicalAnthropicWireJSON(cur.rawBody)
+		if err != nil {
+			return fmt.Errorf("logical call %s attempt %d wire canonicalize: %w", logicalID, idx, err)
+		}
+		if !bytes.Equal(firstCanon, curCanon) {
+			return fmt.Errorf("logical call %s attempt %d wire payload drifted from failed attempt 1", logicalID, idx)
+		}
+	}
+	return nil
+}
+
+func verifyGroupedAttemptsAccounting(
+	attempts []observedGroupedAttempt,
+	ledgerByID map[string]groupedLedgerRow,
+	sessionID string,
+	tariff IndependentTariffRates,
+	wantMinRejected int,
+) (groupedAccountingSummary, error) {
+	if len(attempts) == 0 {
+		return groupedAccountingSummary{}, errors.New("no physical attempts captured")
+	}
+	type attemptKey struct {
+		logicalID string
+		attempt   int
+	}
+	seenAttempt := make(map[attemptKey]struct{}, len(attempts))
+	seenBilledCall := make(map[string]struct{}, len(attempts))
+	byLogical := make(map[string][]observedGroupedAttempt)
+	var sum groupedAccountingSummary
+
+	for _, a := range attempts {
+		if a.logicalCallID == "" || a.rawCallID == "" || a.attemptIndex <= 0 {
+			return sum, fmt.Errorf("invalid attempt identity: %+v", a)
+		}
+		k := attemptKey{logicalID: a.logicalCallID, attempt: a.attemptIndex}
+		if _, dup := seenAttempt[k]; dup {
+			return sum, fmt.Errorf("duplicate physical attempt (%s, attempt=%d)", a.logicalCallID, a.attemptIndex)
+		}
+		seenAttempt[k] = struct{}{}
+		byLogical[a.logicalCallID] = append(byLogical[a.logicalCallID], a)
+		sum.TotalPhysicalAttempts++
+
+		switch a.usageClass {
+		case AttemptUsageKnownBilled:
+			if a.httpStatus != http.StatusOK {
+				return sum, fmt.Errorf("billed attempt %s had non-200 status %d", a.rawCallID, a.httpStatus)
+			}
+			if _, dup := seenBilledCall[a.rawCallID]; dup {
+				return sum, fmt.Errorf("duplicate billed attempt for call %s", a.rawCallID)
+			}
+			seenBilledCall[a.rawCallID] = struct{}{}
+			entry, exists := ledgerByID[a.rawCallID]
+			if !exists {
+				return sum, fmt.Errorf("billed call %s (%s) missing from llm_calls ledger", a.rawCallID, a.producer)
+			}
+			if err := VerifyLedgerRowParity(entry.receipt, a.bins, a.outputTokens, tariff); err != nil {
+				return sum, fmt.Errorf("ledger parity for %s: %w", a.rawCallID, err)
+			}
+			wantNano, err := IndependentReferenceChargeNanoUSD(a.bins, a.outputTokens, tariff)
+			if err != nil {
+				return sum, fmt.Errorf("independent charge for %s: %w", a.rawCallID, err)
+			}
+			sum.ExpectedProjectNano += wantNano
+			if entry.sessionID == sessionID {
+				sum.ExpectedSessionNano += wantNano
+			}
+			if a.producer == modelcall.ProducerRefresh {
+				if entry.receipt.Caller != string(cost.CallerCacheRefresh) || a.outputTokens != 0 || a.bins.Read <= 0 {
+					return sum, fmt.Errorf("refresh call %s unexpected shape: caller=%s out=%d bins=%+v",
+						a.rawCallID, entry.receipt.Caller, a.outputTokens, a.bins)
+				}
+				sum.SawRefresh = true
+				sum.ExpectedRefreshNano += wantNano
+			}
+			sum.PaidBilledAttempts++
+
+		case AttemptUsageKnownRejectedNoBillable:
+			if a.httpStatus != http.StatusTooManyRequests && a.httpStatus < 500 {
+				return sum, fmt.Errorf("known rejected attempt %s unexpected status %d", a.rawCallID, a.httpStatus)
+			}
+			sum.KnownRejectedAttempts++
+
+		case AttemptUsageUncertainMissing:
+			return sum, fmt.Errorf("attempt (%s, attempt=%d) has uncertain/missing usage; cannot treat as zero-cost rejection",
+				a.logicalCallID, a.attemptIndex)
+
+		default:
+			return sum, fmt.Errorf("attempt (%s, attempt=%d) has unknown usage class %q",
+				a.logicalCallID, a.attemptIndex, a.usageClass)
+		}
+	}
+
+	for lid, group := range byLogical {
+		if len(group) == 1 && group[0].attemptIndex != 1 {
+			return sum, fmt.Errorf("logical call %s starts at attempt %d (dropped prior attempt)", lid, group[0].attemptIndex)
+		}
+		if err := verifyGroupedRetryWireEquivalence(lid, group); err != nil {
+			return sum, err
+		}
+		if len(group) > 1 {
+			sum.RetryAttemptCount += len(group) - 1
+		}
+	}
+	if sum.TotalPhysicalAttempts != sum.PaidBilledAttempts+sum.KnownRejectedAttempts {
+		return sum, fmt.Errorf("physical attempt accounting mismatch: total=%d paid=%d rejected=%d",
+			sum.TotalPhysicalAttempts, sum.PaidBilledAttempts, sum.KnownRejectedAttempts)
+	}
+	if sum.KnownRejectedAttempts < wantMinRejected {
+		return sum, fmt.Errorf("known rejected attempts = %d, want >= %d", sum.KnownRejectedAttempts, wantMinRejected)
+	}
+	if len(ledgerByID) != sum.PaidBilledAttempts {
+		return sum, fmt.Errorf("paid SQLite llm_calls count = %d, want %d (must not invent paid row for 429)",
+			len(ledgerByID), sum.PaidBilledAttempts)
+	}
+	if !sum.SawRefresh || sum.ExpectedRefreshNano <= 0 {
+		return sum, fmt.Errorf("missing settled PC12 refresh in grouped accounting: saw=%v nano=%d",
+			sum.SawRefresh, sum.ExpectedRefreshNano)
+	}
+	return sum, nil
+}
+
+func assertGroupedAccountingNegativeControls(
+	t *testing.T,
+	snap []observedGroupedAttempt,
+	ledgerByID map[string]groupedLedgerRow,
+	sessionID string,
+	tariff IndependentTariffRates,
+) {
+	t.Helper()
+
+	// 1. Dropping the failed HTTP 429 attempt must fail verification.
+	var droppedFailed []observedGroupedAttempt
+	for _, a := range snap {
+		if a.usageClass == AttemptUsageKnownRejectedNoBillable {
+			continue
+		}
+		droppedFailed = append(droppedFailed, a)
+	}
+	if _, err := verifyGroupedAttemptsAccounting(droppedFailed, ledgerByID, sessionID, tariff, 1); err == nil {
+		t.Fatal("negative control: dropping failed 429 attempt must fail grouped accounting verification")
+	}
+
+	// 2. Duplicating an attempt must fail verification.
+	duplicated := append(append([]observedGroupedAttempt(nil), snap...), snap[0])
+	if _, err := verifyGroupedAttemptsAccounting(duplicated, ledgerByID, sessionID, tariff, 1); err == nil {
+		t.Fatal("negative control: duplicating an attempt must fail grouped accounting verification")
+	}
+
+	// 3. Substituting UncertainMissingUsage must fail closed (never zero-cost).
+	uncertain := append([]observedGroupedAttempt(nil), snap...)
+	mutated := false
+	for i := range uncertain {
+		if uncertain[i].usageClass == AttemptUsageKnownRejectedNoBillable {
+			uncertain[i].usageClass = AttemptUsageUncertainMissing
+			mutated = true
+			break
+		}
+	}
+	if !mutated {
+		t.Fatal("negative control setup: expected a rejected attempt to mutate")
+	}
+	if _, err := verifyGroupedAttemptsAccounting(uncertain, ledgerByID, sessionID, tariff, 1); err == nil {
+		t.Fatal("negative control: UncertainMissingUsage must fail closed rather than defaulting to 0")
+	}
+}
+
+func newGroupedFailureRetrySimServer(
+	clk *promptcachesim.FakeClock,
+	sim *promptcachesim.Simulator,
+	claudeProf promptcachesim.ResolvedProfile,
+	counter promptcachesim.UnitCounter,
+	routeID, modelID, toolUseID string,
+	outputPerCall int,
+) (*httptest.Server, func() []observedGroupedAttempt) {
+	var (
+		mu                sync.Mutex
+		coordAttempts     int
+		perLogicalAttempt = make(map[string]int)
+		observedAttempts  []observedGroupedAttempt
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		callID, prod, stepIdx, gotRoute := extractRequestCorrelation(r)
+		_, rawCallID, hasSep := strings.Cut(callID, ":")
+		if !hasSep {
+			rawCallID = callID
+		}
+		_, msgCount, _ := canonicalAnthropicWireJSON(raw)
+
+		// Capture EVERY physical HTTP attempt BEFORE any rejection branch.
+		mu.Lock()
+		perLogicalAttempt[callID]++
+		attemptIdx := perLogicalAttempt[callID]
+		attemptN := 0
+		if prod == modelcall.ProducerCoordinator {
+			coordAttempts++
+			attemptN = coordAttempts
+		}
+		recIdx := len(observedAttempts)
+		observedAttempts = append(observedAttempts, observedGroupedAttempt{
+			rawCallID:     rawCallID,
+			logicalCallID: callID,
+			stepIndex:     stepIdx,
+			attemptIndex:  attemptIdx,
+			producer:      prod,
+			routeID:       gotRoute,
+			rawBody:       append([]byte(nil), raw...),
+			messageCount:  msgCount,
+			usageClass:    AttemptUsageUncertainMissing,
+		})
+		mu.Unlock()
+
+		// Inject a real transient HTTP 429 failure on the first attempt of
+		// coordinator call 2 so anthropic.Provider exercises its retry path.
+		if prod == modelcall.ProducerCoordinator && attemptN == 2 {
+			mu.Lock()
+			observedAttempts[recIdx].httpStatus = http.StatusTooManyRequests
+			observedAttempts[recIdx].usageClass = AttemptUsageKnownRejectedNoBillable
+			mu.Unlock()
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"rate_limit_error","message":"transient 429"}}`))
+			return
+		}
+
+		var (
+			res  *promptcachesim.SimResult
+			sErr error
+		)
+		isRefresh := prod == modelcall.ProducerRefresh
+		if isRefresh {
+			parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
+			if pErr != nil {
+				http.Error(w, pErr.Error(), http.StatusBadRequest)
+				return
+			}
+			res, sErr = sim.Simulate(promptcachesim.SimRequest{
+				Namespace: promptcachesim.Namespace{RouteID: gotRoute, Model: parsed.Model},
+				Profile:   claudeProf,
+				Counter:   counter,
+				Parsed:    parsed,
+				IsRefresh: true,
+			})
+		} else {
+			res, sErr = simulateAnthropicWireStrict(
+				sim, raw, claudeProf, counter,
+				promptcachesim.ParseOptions{HasVolatileTail: true},
+				gotRoute, routeID, modelID,
+			)
+		}
+		if sErr != nil {
+			http.Error(w, sErr.Error(), http.StatusBadRequest)
+			return
+		}
+
+		outToks := outputPerCall
+		var content []map[string]any
+		stopReason := "end_turn"
+		switch {
+		case isRefresh:
+			outToks = 0
+			content = nil
+		case prod == modelcall.ProducerCoordinator && attemptN == 1:
+			stopReason = "tool_use"
+			content = []map[string]any{{
+				"type":  "tool_use",
+				"id":    toolUseID,
+				"name":  "command",
+				"input": map[string]any{"command": "cat sample.go"},
+			}}
+		case prod == modelcall.ProducerCoordinator:
+			content = []map[string]any{{"type": "text", "text": "GROUPED_PARITY_DONE"}}
+		default:
+			content = []map[string]any{{"type": "text", "text": "Grouped Session"}}
+		}
+
+		mu.Lock()
+		observedAttempts[recIdx].httpStatus = http.StatusOK
+		observedAttempts[recIdx].usageClass = AttemptUsageKnownBilled
+		observedAttempts[recIdx].bins = res.Bins
+		observedAttempts[recIdx].outputTokens = outToks
+		mu.Unlock()
+		clk.Advance(2 * time.Second)
+
+		w.Header().Set("content-type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":          fmt.Sprintf("msg_grouped_%d", stepIdx),
+			"type":        "message",
+			"role":        "assistant",
+			"model":       modelID,
+			"content":     content,
+			"stop_reason": stopReason,
+			"usage": map[string]any{
+				"input_tokens":                res.Bins.Uncached,
+				"output_tokens":               outToks,
+				"cache_read_input_tokens":     res.Bins.Read,
+				"cache_creation_input_tokens": res.Bins.TotalWrites(),
+				"cache_creation": map[string]any{
+					"ephemeral_5m_input_tokens": res.Bins.WriteByTTL[5*time.Minute],
+					"ephemeral_1h_input_tokens": res.Bins.WriteByTTL[time.Hour],
+				},
+			},
+		})
+	}))
+	snapshot := func() []observedGroupedAttempt {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]observedGroupedAttempt(nil), observedAttempts...)
+	}
+	return srv, snapshot
+}
+
+func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
+	t.Helper()
+	const (
+		routeID       = "pc10-grouped-claude-route"
+		modelID       = "claude-sonnet-4-6"
+		outputPerCall = 24
+		toolUseID     = "toolu_grouped_cmd_1"
+	)
+	t0 := time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+	sim := promptcachesim.NewSimulator(clk)
+	counter := promptcachesim.NewFixtureCounter("pc10-grouped", func(s string) int { return max(1, len(s)/4) })
+	claudePolicy := providerprofile.PromptCachePolicy{
+		Profile: "anthropic",
+		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
+	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, modelID)
+	srv, snapshotAttempts := newGroupedFailureRetrySimServer(
+		clk, sim, claudeProf, counter, routeID, modelID, toolUseID, outputPerCall,
+	)
+	defer srv.Close()
+
+	hostDir := t.TempDir()
+	wiring.CleanupBundledRuntime(t, filepath.Join(hostDir, "config"))
+	cacheDir := enginepaths.PricingCacheRootUnder(hostDir)
+	testutil.FailErr(t, "mkdir pricing cache", os.MkdirAll(cacheDir, 0o750))
+	nowUTC := time.Now().UTC()
+	diffRatePayload := map[string]any{
+		"input_per_1k":          0.003,
+		"output_per_1k":         0.015,
+		"cache_read_per_1k":     0.0003,
+		"cache_write_per_1k":    0.00375,
+		"cache_write_1h_per_1k": 0.006,
+		"currency":              "USD",
+	}
+	cacheBytes, err := json.Marshal(map[string]any{
+		"format":              2,
+		"source_id":           "litellm",
+		"fetched_at":          nowUTC.Format(time.RFC3339Nano),
+		"source_last_updated": nowUTC.Format(time.RFC3339Nano),
+		"status":              "ok",
+		"rates": []map[string]any{
+			{"kind": "anthropic", "model_id": modelID, "rate": diffRatePayload},
+			{"kind": routeID, "model_id": modelID, "rate": diffRatePayload},
+		},
+	})
+	testutil.FailErr(t, "marshal offline litellm cache", err)
+	testutil.FailErr(t, "write offline litellm cache", os.WriteFile(filepath.Join(cacheDir, "litellm.json"), cacheBytes, 0o600))
+
+	configDir := filepath.Join(hostDir, "config")
+	testutil.FailErr(t, "mkdir pricing config dir", os.MkdirAll(configDir, 0o750))
+	pricingYAML := "cost_tracking_enabled: true\nsources:\n  - id: litellm\n    enabled: true\n  - id: models-dev\n    enabled: false\n  - id: ai-pricing-fyi\n    enabled: false\n"
+	testutil.FailErr(t, "write offline pricing.yaml", os.WriteFile(filepath.Join(configDir, "pricing.yaml"), []byte(pricingYAML), 0o600))
+
+	t.Setenv("LYCAON_LLM_MOCK", "1")
+	h := wiring.BuildForTestAt(t, hostDir, wiring.WithProductionCostPricer(), wiring.WithModelFeedFixture())
+	t.Setenv("LYCAON_LLM_MOCK", "0")
+
+	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
+	defer cancel()
+
+	patchBody := `{"cost_tracking_enabled":true,"sources":[{"id":"litellm","enabled":true},{"id":"models-dev","enabled":false},{"id":"ai-pricing-fyi","enabled":false}]}`
+	patchReq := httptest.NewRequestWithContext(ctx, http.MethodPatch, "/v1/settings/pricing", strings.NewReader(patchBody))
+	patchReq.Header.Set("Authorization", "Bearer "+h.APIToken)
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchW := httptest.NewRecorder()
+	h.Server.ServeHTTP(patchW, patchReq)
+	if patchW.Code != http.StatusOK {
+		t.Fatalf("PATCH pricing status=%d body=%s", patchW.Code, patchW.Body.String())
+	}
+
+	llmSvc := h.Sessions.Manager.Coordinator.Model.LLMService
+	tracker := h.Sessions.Manager.Coordinator.Model.Cost
+	ledger, ok := tracker.(cost.CallLedger)
+	if !ok {
+		t.Fatalf("production Cost tracker %T does not implement cost.CallLedger", tracker)
+	}
+
+	var projectIDMu sync.Mutex
+	var activeProjectID string
+	mgr := llmSvc.AttachCacheRefresh(ctx, llm.CacheRefreshWiringConfig{
+		Clock:           clk,
+		TickCh:          make(chan time.Time),
+		HandoffTTL:      cacherefresh.DefaultHandoffTTL,
+		Horizon:         cacherefresh.DefaultRefreshHorizon,
+		LeadTime:        cacherefresh.DefaultRefreshLeadTime,
+		Ledger:          ledger,
+		Tracker:         tracker,
+		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		CurrentScope: func(sessionID, agentID string) cacherefresh.ScopeFingerprint {
+			scope := llmSvc.LiveScope(sessionID, agentID)
+			if scope.ProviderID == "" || scope.Model == "" {
+				return cacherefresh.ScopeFingerprint{}
+			}
+			projectIDMu.Lock()
+			scope.ProjectID = activeProjectID
+			projectIDMu.Unlock()
+			return scope
+		},
+		RatesFor: func(providerID, model string) cacherefresh.RateSpec {
+			est, eErr := tracker.Estimate(context.Background(), providerID, model, cost.TokenUsage{PromptTokens: 1})
+			if eErr != nil || est.RateSnapshot == nil {
+				return cacherefresh.RateSpec{}
+			}
+			r := est.RateSnapshot
+			if r.InputPer1K == nil || r.CacheReadPer1K == nil || r.CacheWritePer1K == nil || r.CacheWrite1HPer1K == nil {
+				return cacherefresh.RateSpec{}
+			}
+			rateCopy := *r
+			return cacherefresh.RateSpec{
+				Known:                    true,
+				BaseInputNanoPerToken:    int64(math.Round(*r.InputPer1K * 1e6)),
+				CacheReadNanoPerToken:    int64(math.Round(*r.CacheReadPer1K * 1e6)),
+				CacheWrite5MNanoPerToken: int64(math.Round(*r.CacheWritePer1K * 1e6)),
+				CacheWrite1HNanoPerToken: int64(math.Round(*r.CacheWrite1HPer1K * 1e6)),
+				RateSnapshot:             &rateCopy,
+				PricingSource:            est.PricingSource,
+				PricedAsOf:               est.PricedAsOf,
+			}
+		},
+	})
+	if h.Sessions.Manager.Coordinator.CoordinatorLoop() != nil {
+		h.Sessions.Manager.Coordinator.CoordinatorLoop().SetCacheRefresh(mgr)
+	}
+
+	requiresKey := true
+	modelEntries := []modelinfo.Entry{{ID: modelID, ContextLength: 131072, ReasoningEffort: "off"}}
+	testutil.FailErr(t, "persist grouped provider in catalog", llmSvc.PutProvider(ctx, llm.ProviderEntry{
+		ID:             routeID,
+		Kind:           "anthropic",
+		BaseURL:        srv.URL,
+		RequiresAPIKey: &requiresKey,
+		Models:         modelEntries,
+	}))
+	testutil.FailErr(t, "persist grouped provider credential", llmSvc.SetProviderCredential(ctx, routeID, "fixture-key"))
+
+	rawProv := anthropic.New(routeID, srv.URL, "fixture-key", modelEntries).
+		WithPromptCache(claudePolicy).
+		WithHTTPRetry(providerretry.ProviderHTTPRetry{
+			MaxRetries:   1,
+			InitialDelay: time.Millisecond,
+			MaxDelay:     5 * time.Millisecond,
+			Statuses:     []int{http.StatusTooManyRequests},
+			WaitHeaders:  []string{"retry-after"},
+		}).
+		WithHTTPClient(&http.Client{Transport: &correlationRoundTripper{base: http.DefaultTransport}})
+	t.Cleanup(rawProv.CloseIdleConnections)
+	regProv := &pc10CorrelatingAnthropicProvider{
+		Provider: rawProv,
+		routeID:  routeID,
+		modelID:  modelID,
+		bootID:   "pc10-grouped-boot1",
+	}
+	testutil.FailErr(t, "register grouped anthropic provider", llmSvc.Registry.Register(regProv))
+	testutil.FailErr(t, "bind global model policy to grouped route", llmSvc.Policy.PutGlobal(llm.ModelPolicy{
+		Coordinator: llm.ModelRef{ProviderID: routeID, Model: modelID},
+		Lite:        llm.ModelRef{ProviderID: routeID, Model: modelID},
+	}))
+
+	workspaceDir := t.TempDir()
+	testutil.FailErr(t, "write sample.go", os.WriteFile(filepath.Join(workspaceDir, "sample.go"), []byte("package sample\n\nfunc Anchor() string { return \"ok\" }\n"), 0o600))
+
+	askMode := api.SessionModeAsk
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{
+		Mode:       &askMode,
+		ProviderID: routeID,
+		Model:      modelID,
+	}, workspaceDir)
+	testutil.FailErr(t, "create grouped ask session", err)
+	projectIDMu.Lock()
+	activeProjectID = sess.ProjectID
+	projectIDMu.Unlock()
+
+	priorBody := strings.Repeat("canonical prior context segment ", 200)
+	testutil.FailErr(t, "seed prior history", h.Store.Transcript.AppendMessages(ctx, sess.ID,
+		api.Message{ID: "grouped-prior-1", Role: api.MessageRoleUser, Content: priorBody},
+		api.Message{ID: "grouped-prior-2", Role: api.MessageRoleAssistant, Content: priorBody},
+	))
+
+	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect sample.go with command.")
+	testutil.FailErr(t, "submit grouped prompt", err)
+
+	settled := false
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
+		testutil.FailErr(t, "get transcript", lErr)
+		for _, m := range msgs {
+			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "GROUPED_PARITY_DONE") {
+				settled = true
+				break
+			}
+		}
+		if settled {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !settled {
+		t.Fatal("grouped parity workload did not settle after 429 retry")
+	}
+
+	// Exercise a real PC12 cacherefresh send in the same grouped session.
+	coordAgentID := regProv.lastCoordAgentID()
+	if !llmSvc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: sess.ID,
+		AgentID:   coordAgentID,
+		LeaseID:   "pc10-grouped-park-1",
+		Category:  cacherefresh.WaitCategoryCommand,
+	}) {
+		t.Fatalf("TransferToPark failed for (session=%s agent=%s)", sess.ID, coordAgentID)
+	}
+	clk.Advance(4*time.Minute + 35*time.Second)
+	refreshOut := llmSvc.CacheRefresh.Step(ctx, sess.ID, coordAgentID)
+	if !refreshOut.Attempted || !refreshOut.Succeeded || refreshOut.CallID == "" {
+		t.Fatalf("expected real PC12 refresh to succeed, got %+v", refreshOut)
+	}
+
+	sqlDB, err := db.Open(filepath.Join(hostDir, "wiring-test.db"))
+	testutil.FailErr(t, "open wiring-test.db", err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	queryLedgerByID := func() map[string]groupedLedgerRow {
+		rows, qErr := sqlDB.QueryContext(ctx, `
+			SELECT id, COALESCE(session_id, ''), caller, status, prompt_tokens, completion_tokens, cache_read_tokens,
+			       cache_write_tokens, cache_write_1h_tokens, COALESCE(estimated_nano_usd, 0),
+			       unpriced, rate_snapshot
+			FROM llm_calls
+			WHERE project_id = ?
+		`, sess.ProjectID)
+		testutil.FailErr(t, "query llm_calls", qErr)
+		defer rows.Close()
+		out := make(map[string]groupedLedgerRow)
+		for rows.Next() {
+			var r LedgerCallReceipt
+			var sid string
+			testutil.FailErr(t, "scan llm_calls row", rows.Scan(
+				&r.ID, &sid, &r.Caller, &r.Status, &r.PromptTokens, &r.CompletionTokens,
+				&r.CacheReadTokens, &r.CacheWriteTokens, &r.CacheWrite1HTokens,
+				&r.EstimatedNanoUSD, &r.Unpriced, &r.RateSnapshotJSON,
+			))
+			out[r.ID] = groupedLedgerRow{receipt: r, sessionID: sid}
+		}
+		testutil.FailErr(t, "iterate llm_calls", rows.Err())
+		return out
+	}
+
+	var ledgerByID map[string]groupedLedgerRow
+	var snap []observedGroupedAttempt
+	settleDeadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(settleDeadline) {
+		snap = snapshotAttempts()
+		ledgerByID = queryLedgerByID()
+		allSettled := len(snap) >= 4
+		for _, a := range snap {
+			if a.usageClass == AttemptUsageUncertainMissing {
+				allSettled = false
+				break
+			}
+			if a.usageClass != AttemptUsageKnownBilled {
+				continue
+			}
+			entry, exists := ledgerByID[a.rawCallID]
+			if !exists || entry.receipt.Status != "reported" {
+				allSettled = false
+				break
+			}
+		}
+		for _, entry := range ledgerByID {
+			if entry.receipt.Status != "reported" {
+				allSettled = false
+				break
+			}
+		}
+		if allSettled {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	diffTariff, err := ParseIndependentTariffRates("0.003", "0.00375", "0.006", "0.0003", "0.015")
+	testutil.FailErr(t, "parse differentiated tariff", err)
+
+	summary, err := verifyGroupedAttemptsAccounting(snap, ledgerByID, sess.ID, diffTariff, 1)
+	testutil.FailErr(t, "verify grouped attempts accounting", err)
+	if summary.KnownRejectedAttempts != 1 || summary.RetryAttemptCount != 1 {
+		t.Fatalf("expected 1 known rejected 429 attempt and 1 retry, got %+v", summary)
+	}
+	if summary.TotalPhysicalAttempts != summary.PaidBilledAttempts+1 {
+		t.Fatalf("expected total physical attempts = paid+1, got %+v", summary)
+	}
+
+	assertGroupedAccountingNegativeControls(t, snap, ledgerByID, sess.ID, diffTariff)
+
+	sessSummary, err := tracker.Summary(ctx, api.CostScopeSession, sess.ID, "")
+	testutil.FailErr(t, "grouped session CostSummary", err)
+	if sessSummary.EstimateCoverage != api.CostEstimateComplete || sessSummary.EstimatedNanoUsd != summary.ExpectedSessionNano {
+		t.Fatalf("grouped session CostSummary = (coverage=%s nano=%d) want (complete, %d)",
+			sessSummary.EstimateCoverage, sessSummary.EstimatedNanoUsd, summary.ExpectedSessionNano)
+	}
+	if sessSummary.CacheRefresh == nil || sessSummary.CacheRefresh.EstimatedNanoUsd != summary.ExpectedRefreshNano {
+		t.Fatalf("grouped session CacheRefresh breakdown = %+v want %d nanoUSD",
+			sessSummary.CacheRefresh, summary.ExpectedRefreshNano)
+	}
+	projSummary, err := tracker.Summary(ctx, api.CostScopeProject, "", sess.ProjectID)
+	testutil.FailErr(t, "grouped project CostSummary", err)
+	if projSummary.EstimateCoverage != api.CostEstimateComplete || projSummary.EstimatedNanoUsd != summary.ExpectedProjectNano {
+		t.Fatalf("grouped project CostSummary = (coverage=%s nano=%d) want (complete, %d)",
+			projSummary.EstimateCoverage, projSummary.EstimatedNanoUsd, summary.ExpectedProjectNano)
+	}
 }
