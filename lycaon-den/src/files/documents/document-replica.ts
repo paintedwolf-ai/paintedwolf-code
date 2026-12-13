@@ -292,8 +292,6 @@ export class DocumentReplica {
   /** Commits pending updates, retirements, and format intents in one transaction; a checkpoint joins when due. */
   async preserve({ checkpoint: requested = false } = {}): Promise<void> {
     if (!this.historyInitialized) return;
-    clearTimeout(this.preservationTimer);
-    this.preservationTimer = undefined;
     try {
       await this.persist(async () => {
         this.preserveBatch();
@@ -603,6 +601,7 @@ export class DocumentReplica {
     if (!this.preservationTimer) this.preservationTimer = setTimeout(() => {
       this.preservationTimer = undefined;
       void this.preserve().then(() => {
+        if (this.stopped || !this.pendingCount) return;
         this.status = "pending";
         this.notify();
         this.scheduleDelivery();
@@ -628,6 +627,9 @@ export class DocumentReplica {
   }
 
   async flush(): Promise<void> {
+    // Only a flush takes over delivery from the pending edit. A checkpoint just stores it.
+    clearTimeout(this.preservationTimer);
+    this.preservationTimer = undefined;
     clearTimeout(this.timer);
     this.timer = undefined;
     const previous = this.delivery ?? Promise.resolve();
@@ -916,6 +918,7 @@ export class DocumentReplica {
       if (revision === this.history.revision) break;
     }
     this.stopped = true;
+    clearTimeout(this.preservationTimer);
     clearTimeout(this.timer);
     clearTimeout(this.checkpointTimer);
     clearTimeout(this.presenceTimer);

@@ -1,4 +1,5 @@
 import type {
+  EventScope,
   WorkerContextUsage,
   WorkerTask,
   WorkerEvent,
@@ -124,6 +125,7 @@ export function workerRowTitleDisambiguated(
 export function workerStoreFingerprint(worker: WorkerTask): string {
   return [
     worker.id,
+    worker.project_id ?? "",
     worker.label,
     worker.status,
     worker.worker_record_id ?? "",
@@ -504,15 +506,13 @@ export function workerDispatchParamRows(
   return rows;
 }
 
-/** Fill parent_session_id when worker SSE omits it on the active session. */
-export function normalizeWorkerEvent(
-  event: WorkerEvent,
-  activeSessionId?: string | null,
-): WorkerEvent {
-  if (event.parent_session_id?.trim()) return event;
-  const parentId = activeSessionId?.trim();
-  if (!parentId) return event;
-  return { ...event, parent_session_id: parentId };
+/** Worker events carry the project on their envelope, independently of the displayed chat. */
+export function normalizeWorkerEvent(event: WorkerEvent, scope: EventScope): WorkerEvent & Pick<WorkerTask, "project_id"> {
+  return {
+    ...event,
+    project_id: scope.kind === "device" ? undefined : scope.project_id,
+    parent_session_id: event.parent_session_id?.trim() || (scope.kind === "session" ? scope.session_id : undefined),
+  };
 }
 
 /** Build a worker SSE-shaped row from an authoritative task() tool result. */
