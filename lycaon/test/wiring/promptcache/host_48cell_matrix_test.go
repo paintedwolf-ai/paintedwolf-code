@@ -537,15 +537,15 @@ func resolveAnthropicWorkerBriefFromUserMessages(raw []byte) (jobID, filePath, a
 		}
 	}
 	userText := userBuf.String()
-	type spec struct{ jobID, filePath, anchor string }
+	type spec struct{ jobID, filePath, anchor, briefGoal string }
 	candidates := []spec{
-		{"worker_a", "worker_a.go", "WorkerAnchorA"},
-		{"worker_b", "worker_b.go", "WorkerAnchorB"},
-		{"worker_c", "worker_c.go", "WorkerAnchorC"},
+		{"worker_a", "worker_a.go", "WorkerAnchorA", "Inspect worker_a.go and report WorkerAnchorA."},
+		{"worker_b", "worker_b.go", "WorkerAnchorB", "Inspect worker_b.go and report WorkerAnchorB."},
+		{"worker_c", "worker_c.go", "WorkerAnchorC", "Inspect worker_c.go and report WorkerAnchorC."},
 	}
 	var matched []spec
 	for _, c := range candidates {
-		if strings.Contains(userText, c.filePath) {
+		if strings.Contains(userText, c.briefGoal) {
 			matched = append(matched, c)
 		}
 	}
