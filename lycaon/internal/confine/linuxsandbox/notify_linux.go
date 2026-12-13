@@ -509,6 +509,7 @@ type targetProcess struct {
 	listener int
 	id       uint64
 	pid      int
+	tid      int
 	pidfd    int
 	handles  *processHandles
 	cache    *targetHandles
@@ -529,7 +530,7 @@ func (s *supervisor) openTarget(listener int, n seccompNotif) (*targetProcess, e
 	if err != nil {
 		return nil, err
 	}
-	t := &targetProcess{listener: listener, id: n.ID, pid: caller.tgid, pidfd: handles.pidfd, handles: handles, cache: s.targets, caller: caller}
+	t := &targetProcess{listener: listener, id: n.ID, pid: caller.tgid, tid: int(n.PID), pidfd: handles.pidfd, handles: handles, cache: s.targets, caller: caller}
 	// The pidfd is live, so it names this thread group's process and not an
 	// earlier one with its number, and the call is still pending, so the
 	// thread whose status named that group is still in it.

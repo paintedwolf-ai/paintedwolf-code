@@ -14,7 +14,7 @@ import (
 func TestPathCallFramesRoundTrip(t *testing.T) {
 	for _, op := range []string{callOpen, callMkdir, callMknod, callSymlink, callLink, callRename, callUnlink, callTruncate, callListener, callSessionBind, callMetadata} {
 		want := pathCall{Op: op, Absolute: 2, Dirs: 2, Mode: 0o644, Umask: 0o22, Flags: 1 << 40,
-			Dev: 7, Resolve: 3, Notification: 1<<63 + 5, Caller: 4242, Path: "a", NewPath: "b/c", Content: ""}
+			Dev: 7, Resolve: 3, Notification: 1<<63 + 5, Caller: 4242, Thread: 4243, Path: "a", NewPath: "b/c", Content: ""}
 		raw, err := encodePathCall(want)
 		testutil.FailErr(t, "encodePathCall failed", err)
 		got, err := decodePathCall(raw)
@@ -43,7 +43,7 @@ func TestPathCallFramesRefuseMalformedInput(t *testing.T) {
 		name string
 		at   int
 		b    byte
-	}{{"op zero", 0, 0}, {"op unknown", 0, byte(len(callOps))}, {"dirs", 2, 3}, {"reserved", 3, 1}, {"caller", 51, 0xff}} {
+	}{{"op zero", 0, 0}, {"op unknown", 0, byte(len(callOps))}, {"dirs", 2, 3}, {"reserved", 3, 1}, {"caller", 51, 0xff}, {"thread", 59, 0xff}} {
 		b := append([]byte{}, raw...)
 		b[mutate.at] = mutate.b
 		bad[mutate.name] = b

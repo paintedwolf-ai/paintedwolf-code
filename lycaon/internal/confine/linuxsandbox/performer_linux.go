@@ -61,6 +61,9 @@ type pathCall struct {
 	Notification uint64 `json:"notification,omitempty"`
 	// Caller is the calling process, echoed back so a refusal names it.
 	Caller int `json:"caller,omitempty"`
+	// Thread is the calling OS thread (seccomp notification PID), used to match
+	// an interrupted unlink when the kernel restarts it after a signal.
+	Thread int `json:"thread,omitempty"`
 }
 
 // slots places the received directories at the positions of the call's
@@ -231,6 +234,7 @@ func servePathCalls(fd int) error {
 	}
 	floors := newCreationFloors(fs)
 	listener := -1
+	var pendingUnlinks interruptedUnlinks
 	oob := make([]byte, unix.CmsgSpace(4*2))
 	for {
 		n, oobn, ok := recvPathCall(fd, buf, oob)
@@ -245,9 +249,20 @@ func servePathCalls(fd int) error {
 			continue
 		}
 		result, opened := pathResult{Errno: int(unix.EINVAL)}, -1
+		var (
+			unlinkKey unlinkTarget
+			hasUnlink bool
+			tid       int
+		)
 		if decoded && call.Dirs == len(dirs) {
 			if slots, ok := call.slots(dirs); ok {
+				tid = unlinkThreadKey(call)
+				unlinkKey, hasUnlink = unlinkTargetOf(call, slots)
+				matchedInterrupted := pendingUnlinks.consume(tid, unlinkKey, hasUnlink)
 				result, opened = floors.perform(call, slots)
+				if matchedInterrupted && result.Refusal == nil && result.Errno == int(unix.ENOENT) {
+					result.Errno = 0
+				}
 			}
 		}
 		for _, dir := range dirs {
@@ -257,6 +272,9 @@ func servePathCalls(fd int) error {
 		if call.Notification != 0 && listener >= 0 && result.Refusal == nil {
 			if !answerKernel(listener, call, result, opened) {
 				undoInterruptedCreate(call, opened)
+				if hasUnlink && result.Errno == 0 {
+					pendingUnlinks.record(tid, unlinkKey)
+				}
 			}
 			if opened >= 0 {
 				_ = unix.Close(opened)

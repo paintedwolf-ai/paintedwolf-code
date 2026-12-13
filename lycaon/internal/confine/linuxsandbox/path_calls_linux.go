@@ -100,7 +100,7 @@ func (s *supervisor) performPath(target *targetProcess, n seccompNotif) (int64, 
 		return 0, unix.EINTR, true
 	}
 	// The performer executes the call inside the sandbox's filesystem view.
-	call.Notification, call.Caller = target.id, target.pid
+	call.Notification, call.Caller, call.Thread = target.id, target.pid, target.tid
 	if err := performer.forward(call, dirs); err != nil {
 		return 0, unix.EACCES, false
 	}
