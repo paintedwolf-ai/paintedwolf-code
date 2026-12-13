@@ -590,8 +590,22 @@ var tagsQueries = map[string]string{
 (function_signature name: (identifier) @name) @definition.function
 (constructor_signature name: (identifier) @name) @definition.constructor
 (getter_signature name: (identifier) @name) @definition.method
-((identifier) @name . (selector (argument_part))) @reference.call
-((selector (unconditional_assignable_selector (identifier) @name)) . (selector (argument_part))) @reference.call
+(_ (identifier) @name . (selector (argument_part))) @reference.call
+(_ (selector (unconditional_assignable_selector (identifier) @name)) . (selector (argument_part))) @reference.call
+`,
+	"hack": `
+(function_declaration name: (identifier) @name) @definition.function
+(method_declaration name: (identifier) @name) @definition.method
+(class_declaration name: (identifier) @name) @definition.class
+(interface_declaration name: (identifier) @name) @definition.interface
+(enum_declaration name: (identifier) @name) @definition.type
+(call_expression (qualified_identifier (identifier) @name .)) @reference.call
+(call_expression (selection_expression (qualified_identifier (identifier) @name .))) @reference.call
+`,
+	"move": `
+(function_declaration name: (identifier) @name) @definition.function
+(enum_declaration name: (identifier) @name) @definition.type
+(call_expression (name_access_chain (identifier) @name .)) @reference.call
 `,
 	"go": `
 (function_declaration name: (identifier) @name) @definition.function
@@ -897,11 +911,13 @@ var tagsQueries = map[string]string{
 (list
   .
   (symbol) @_def
-  (list (symbol) @name)
+  .
+  (list . (symbol) @name)
   (#match? @_def "^define$")) @definition.function
 (list
   .
   (symbol) @_def
+  .
   (symbol) @name
   (#match? @_def "^(define|define-syntax)$")) @definition.variable
 (list

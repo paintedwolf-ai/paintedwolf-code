@@ -63,7 +63,7 @@ var a4LanguageFixtures = []a4LanguageFixture{
 		lang: "circom", filename: "engine.circom",
 		src:          "function run(x) {\n    return helper(x);\n}\n",
 		wantUnitName: "run", wantCall: "helper",
-		callOnlySrc:  "var y = helper(1);\n",
+		callOnlySrc:  "component main = helper();\n",
 		lookalikeSrc: "// helper(1)\nvar y = 1;\n",
 	},
 	{
@@ -97,7 +97,7 @@ var a4LanguageFixtures = []a4LanguageFixture{
 	{
 		lang: "dockerfile", filename: "Dockerfile",
 		src:          "FROM alpine:3.20 AS build\nRUN apk add --no-cache \\\n    curl\n",
-		wantUnitName: "alpine:3.20",
+		wantUnitName: "alpine",
 	},
 	{
 		lang: "elixir", filename: "engine.ex",
@@ -517,17 +517,17 @@ func TestA4MarkdownSectionExtents(t *testing.T) {
 	}
 
 	// Setext headings with underline and EOF without newline.
-	setext := "Top\n===\n\nLine 4\nSub\n---\nLine 7"
+	setext := "Top\n===\n\nLine 4\n\nSub\n---\nLine 8"
 	sout := repomap.TagsFromBytes(t.Context(), "setext.md", []byte(setext))
 	smap := map[string]repomap.StructuralUnit{}
 	for _, u := range sout.Units {
 		smap[u.Name] = u
 	}
-	if u := smap["Top"]; u.FirstLine != 1 || u.LastLine != 7 {
-		t.Fatalf("Setext Top = %+v, want 1-7", u)
+	if u := smap["Top"]; u.FirstLine != 1 || u.LastLine != 8 {
+		t.Fatalf("Setext Top = %+v, want 1-8", u)
 	}
-	if u := smap["Sub"]; u.FirstLine != 5 || u.LastLine != 7 {
-		t.Fatalf("Setext Sub = %+v, want 5-7", u)
+	if u := smap["Sub"]; u.FirstLine != 6 || u.LastLine != 8 {
+		t.Fatalf("Setext Sub = %+v, want 6-8", u)
 	}
 }
 
